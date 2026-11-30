@@ -2150,9 +2150,9 @@ mod window_tests {
         let want_panes = |d: u32, xs: &[f32]| {
             dpi::set(d);
             let first = status_pane_w(0);
-            assert!(xs.iter().any(|&x| x == first), "{d}: the first pane's line at {first}: {xs:?}");
+            assert!(xs.contains(&first), "{d}: the first pane's line at {first}: {xs:?}");
             let second = first + status_pane_w(1);
-            assert!(xs.iter().any(|&x| x == second), "{d}: the second pane's line at {second}: {xs:?}");
+            assert!(xs.contains(&second), "{d}: the second pane's line at {second}: {xs:?}");
         };
         for d in [96, 120, 168, 192] {
             let xs = lines(Skin::OfficeXp, d);
