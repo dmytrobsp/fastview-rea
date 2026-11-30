@@ -2239,7 +2239,9 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
         }
     };
     let press = ui.input(|i| i.pointer.primary_pressed().then(|| crate::lanes::press_pos(i)).flatten());
-    if let Some(q) = press.filter(|q| track.contains(*q)) {
+    // Only a press on the bar itself: a menu or a dropdown lying over it takes the press (#296 review).
+    let layer = ui.layer_id();
+    if let Some(q) = press.filter(|q| track.contains(*q) && ui.ctx().layer_id_at(*q) == Some(layer)) {
         let part = part_at(q);
         if part != 0 {
             ui.data_mut(|d| d.insert_temp(rep_id, (part, now + crate::lanes::SCROLL_REPEAT_FIRST)));
@@ -2252,7 +2254,9 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
     }
     if let Some((part, next)) = ui.data(|d| d.get_temp::<(i8, f64)>(rep_id)) {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(15));
-        let still = resp.interact_pointer_pos().is_some_and(|q| part.abs() == 1 || part_at(q) == part);
+        // Only while the pointer is on that arrow, or on the track beyond the thumb: a system bar pauses a held
+        // arrow or track when the pointer slides off it (clone: a pointer moved off the arrow in 0.1 s gave no repeat).
+        let still = resp.interact_pointer_pos().is_some_and(|q| track.contains(q) && part_at(q) == part);
         if now >= next && still {
             ui.data_mut(|d| d.insert_temp(rep_id, (part, now + crate::lanes::SCROLL_REPEAT_EVERY)));
             return Some(dg::scroll_step(pos, part > 0, m));
@@ -3221,17 +3225,17 @@ mod tests {
     fn holding_a_plane_scroll_bars_arrow_repeats() {
         for horizontal in [false, true] {
             let mut bar = Bar::new(horizontal, 2500);
-            bar.dt = 0.016;
+            bar.dt = 0.004;
             // The press on the forward arrow's room (the last 16 px of the 300).
             let first = press(&mut bar, 295.0);
             assert_eq!(first, Some(2600), "the press steps at once, horizontal {horizontal}");
             bar.pos = 2600;
             let got = hold(&mut bar, 1.5);
             let at: Vec<f64> = got.iter().map(|g| g.0).collect();
-            assert!(at[0] > 0.38 && at[0] < 0.45, "the first repeat after 0.4 s: {at:?}");
+            assert!(at[0] > 0.395 && at[0] < 0.42, "the first repeat after 0.4 s: {at:?}");
             let gaps: Vec<f64> = at.windows(2).map(|w| w[1] - w[0]).collect();
-            assert!(gaps.iter().all(|g| (0.055..0.085).contains(g)), "then every 62.5 ms: {gaps:?}");
-            assert!((15..=19).contains(&got.len()), "{} repeats in 1.5 s", got.len());
+            assert!(gaps.iter().all(|g| (0.0615..0.0675).contains(g)), "then every 62.5 ms, not 50: {gaps:?}");
+            assert!((16..=18).contains(&got.len()), "{} repeats in 1.5 s", got.len());
             release(&mut bar, 295.0);
             assert!(hold(&mut bar, 0.5).is_empty(), "released, it stops");
         }
@@ -3276,5 +3280,48 @@ mod tests {
             });
             assert_eq!(thumb.map(|r| r.top()), Some(row), "position {pos}");
         }
+    }
+
+    /// A press on a menu or dropdown lying over a plane's bar is the popup's, not the bar's.
+    #[test]
+    fn a_press_on_a_popup_over_a_plane_scroll_bar_does_not_step_it() {
+        let mut bar = Bar::new(false, 2500);
+        let at = bar.at(250.0);
+        let track = bar.track();
+        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let run = |bar: &mut Bar, events: Vec<egui::Event>| {
+            bar.t += bar.dt;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(bar.t), events, ..Default::default() };
+            let (pos, horizontal) = (bar.pos, bar.horizontal);
+            let mut got = None;
+            let _ = bar.ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| got = scrollbar(ui, track, horizontal, pos, 5000, 5000, "bar"));
+                egui::Area::new(egui::Id::new("popup")).order(egui::Order::Foreground).fixed_pos(track.min - Vec2::new(40.0, 0.0)).show(ctx, |ui| {
+                    ui.allocate_exact_size(Vec2::new(120.0, 300.0), egui::Sense::click());
+                });
+            });
+            got
+        };
+        run(&mut bar, vec![]);
+        run(&mut bar, vec![egui::Event::PointerMoved(at)]);
+        run(&mut bar, vec![]);
+        let down = run(&mut bar, vec![ev(true)]);
+        run(&mut bar, vec![ev(false)]);
+        assert_eq!(down, None, "the popup has the press");
+    }
+
+    /// #296 review (clone: the pointer slid off a held arrow before its first repeat: one step only): a held arrow
+    /// or track repeats only while the pointer is on it.
+    #[test]
+    fn a_held_plane_scroll_bar_arrow_pauses_when_the_pointer_leaves_it() {
+        let mut bar = Bar::new(false, 2500);
+        bar.dt = 0.016;
+        assert_eq!(press(&mut bar, 295.0), Some(2600));
+        bar.pos = 2600;
+        // Off the bar, to the side, then back on the arrow.
+        bar.frame(vec![egui::Event::PointerMoved(Pos2::new(300.0, 395.0))]);
+        assert!(hold(&mut bar, 1.0).is_empty(), "off the arrow: no repeat");
+        bar.frame(vec![egui::Event::PointerMoved(bar.at(295.0))]);
+        assert!(!hold(&mut bar, 0.3).is_empty(), "back on it: it goes on");
     }
 }

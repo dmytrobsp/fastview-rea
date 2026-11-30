@@ -334,8 +334,8 @@ pub fn integer_extent(ch: &Characteristic, figs: &[Option<FigureValues>]) -> f64
 fn scan_region(ring: &[Pt]) -> IShapes {
     /// A guard against a runaway figure (near-parallel lines meeting a million
     /// units away would build a million rectangles). Above it the old float ring
-    /// is used, so the lost row is not modelled there: not exact above 4096 rows.
-    const MAX_ROWS: f64 = 4096.0;
+    /// is used, so the lost row is not modelled there: not exact above 262144 rows (a circle that tall is its whole-unit box).
+    const MAX_ROWS: f64 = 262_144.0;
     let n = ring.len();
     if n < 3 || ring.iter().any(|p| !p[0].is_finite() || !p[1].is_finite()) {
         return Vec::new();
@@ -418,8 +418,9 @@ fn ellipse_path(l: f64, t: f64, r: f64, b: f64) -> [Pt; 13] {
     ellipse_beziers(l, t, r, b).map(|p| [rnd(p[0]), rnd(p[1])])
 }
 
-/// The polygon a Bézier path (3k + 1 points) flattens to. GDI flattens each
-/// cubic adaptively: the curve is halved again and again at its parameter's
+/// The polygon a Bézier path (3k + 1 points) flattens to. Modelled (fitted to
+/// clone probes, not read from GDI's code) as GDI's adaptive flattening of each
+/// cubic: the curve is halved again and again at its parameter's
 /// midpoint (so its vertices lie at parameters k / 2ⁿ, the step per piece and
 /// not per curve) until the control polygon of the piece is flat, its second
 /// differences `P0 − 2·P1 + P2` and `P1 − 2·P2 + P3` at most [`FLAT`] in each
@@ -485,7 +486,14 @@ fn device_region(v: &FigureValues) -> IShapes {
             // row and left column of clone probes (60 of them equal, #194,
             // #283), none lost for an odd width.
             let (l, t, rt, b) = ((cx - r).floor(), (-(cy + r)).floor(), (cx + r).ceil() - 1.0, (r - cy).ceil() - 1.0);
-            let region = if rt > l && b > t { scan_region(&flatten_bezier(&ellipse_beziers(l, t, rt, b))) } else { Vec::new() };
+            let region = if rt > l && b > t && b - t <= 200_000.0 {
+                scan_region(&flatten_bezier(&ellipse_beziers(l, t, rt, b)))
+            } else if rt > l && b > t {
+                // Far beyond any characteristic: the box itself, whole.
+                vec![vec![vec![[l, t], [rt, t], [rt, b], [l, b]]]]
+            } else {
+                Vec::new()
+            };
             (region, [cx.ceil(), cy.ceil()])
         }
         FigureValues::Ellipse { center: [cx, cy], width, height, angle } => {

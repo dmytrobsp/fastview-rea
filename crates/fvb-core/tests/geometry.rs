@@ -471,3 +471,24 @@ fn shipped_dif_characteristics_fill() {
     }
     assert!(n > 10, "{n} DIF characteristics");
 }
+
+/// #296 review: a circle far beyond any characteristic keeps a whole box (the scan conversion's row guard
+/// once gave 99999 for r = 100000 and a fractional extent for 10^12).
+#[test]
+fn a_huge_circles_extent_is_whole() {
+    for r in [100000.0, 1.0e12] {
+        let ext = extent_of(&format!(r#"<circle mode="on" radius="{r}" xcenter="0" ycenter="0"/>"#));
+        assert_eq!(ext.fract(), 0.0, "r {r}: {ext}");
+        assert!(ext >= r - 1.0, "r {r}: {ext}");
+    }
+}
+
+/// #272, the one known difference of 151 clone probes: a 67 x 30 ellipse turned 126 degrees at (-28, 0) keeps an
+/// extent of 50 in the original; the model's flattening splits one piece of its left tip (second differences
+/// 0.672 px, the model's bound 2/3) that the original leaves whole, so ours reaches 51. Pinned as it is, so a
+/// change of the rule shows here (no bound in 0.657-0.671 gives 50 without breaking other probes).
+#[test]
+fn the_one_ellipse_probe_that_still_differs_from_the_original() {
+    let ext = extent_of(r#"<ellipse mode="on" xcenter="-28" ycenter="0" width="67" height="30" angle="126"/>"#);
+    assert_eq!(ext, 51.0, "the original gives 50");
+}
