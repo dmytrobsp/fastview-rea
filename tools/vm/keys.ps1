@@ -45,6 +45,7 @@ public static class In {
   [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr h);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
   [StructLayout(LayoutKind.Sequential)] public struct CURSORINFO { public int cbSize; public int flags; public IntPtr hCursor; public int x; public int y; }
@@ -208,16 +209,22 @@ function Stop-Run([string]$Why) {
     Stop-Started
     exit 3
 }
+# From then on $p is the child; true when it has just been taken (also called before every step below: a launcher
+# whose GPU start fails slowly starts the child after the wait).
+function Follow-Child {
+    if ($script:p.Id -ne $root.Id) { return $false }
+    $kid = @(Get-CimInstance Win32_Process -Filter "Name='$img' AND ParentProcessId=$($root.Id)" -ErrorAction SilentlyContinue) | Select-Object -First 1
+    if (-not $kid) { return $false }
+    $q = Get-Process -Id $kid.ProcessId -ErrorAction SilentlyContinue
+    if (-not $q) { return $false }
+    $script:p = $q
+    "following the child process $($q.Id) of the launcher $($root.Id)" | Out-File $log -Append -Encoding utf8
+    return $true
+}
 $t0 = Get-Date
 while ($true) {
     $p.Refresh()
-    if ($p.Id -eq $root.Id) {
-        $kid = @(Get-CimInstance Win32_Process -Filter "Name='$img' AND ParentProcessId=$($root.Id)" -ErrorAction SilentlyContinue) | Select-Object -First 1
-        if ($kid) {
-            $q = Get-Process -Id $kid.ProcessId -ErrorAction SilentlyContinue
-            if ($q) { $p = $q; "following the child process $($p.Id) of the launcher $($root.Id)" | Out-File $log -Append -Encoding utf8 }
-        }
-    }
+    Follow-Child | Out-Null
     if ($p.HasExited) {
         $code = $p.ExitCode
         $q = @(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($Exe)) -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }) | Select-Object -First 1
@@ -225,13 +232,23 @@ while ($true) {
         $p = $q
     }
     $sec = ((Get-Date) - $t0).TotalSeconds
-    if ($sec -ge $WaitSec -and $p.MainWindowHandle -ne 0) { break }
+    # The launcher's window may be hung (a GPU start that fails slowly): the child is not there yet, so keep looking
+    # for it after the wait while the window of the launcher is hung or still has none (IsHungAppWindow is true after
+    # 5 s without an answer); a launcher that stays hung to the end of the time is a failure, not a window to drive.
+    $hung = ($p.Id -eq $root.Id -and $p.MainWindowHandle -ne 0 -and [In]::IsHungAppWindow($p.MainWindowHandle))
+    if ($sec -ge $WaitSec -and $p.MainWindowHandle -ne 0 -and -not $hung) { break }
+    if ($hung -and $sec -ge $WaitSec + 24) { Stop-Run "the window of the program is hung and no child process took over after $([int]$sec) s: no key was sent" }
     if ($sec -ge $WaitSec + 24) { Stop-Run "no window of the program after $([int]$sec) s: no key was sent" }
     Start-Sleep -Milliseconds 200
 }
 $ok = $wsh.AppActivate($p.Id)
 "activated $ok pid $($p.Id)" | Out-File $log -Append -Encoding utf8
 foreach ($k in ($Keys -split ';')) {
+    # The child may appear while the steps run (the launcher's slow GPU failure): drive it from now on.
+    if (Follow-Child) {
+        for ($w = 0; $w -lt 50; $w++) { $p.Refresh(); if ($p.HasExited -or $p.MainWindowHandle -ne 0) { break }; Start-Sleep -Milliseconds 200 }
+        $ok = $wsh.AppActivate($p.Id); "activated $ok pid $($p.Id)" | Out-File $log -Append -Encoding utf8
+    }
     if (-not $k) { Start-Sleep -Milliseconds 1500; continue }
     if ($k -match '^(R|D)?CLICK (\d+),(\d+)(?:,(\d+))?$') {
         $x = [int]$Matches[2]; $y = [int]$Matches[3]
