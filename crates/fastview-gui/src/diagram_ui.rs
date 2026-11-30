@@ -2178,10 +2178,11 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
     let (lo, len) = (arrow, (full - 2.0 * arrow).max(1.0));
     let thumb_len = (len * page as f32 / 10000.0).max(8.0).min(len);
     let free = (len - thumb_len).max(1.0);
-    let pos = pos.clamp(0, m.max(0));
+    // The position runs to M + 1 (clone: a drag to the end reads 7038 of 10000 - 2963); the thumb sits at the end from M on.
+    let pos = pos.clamp(0, m.max(0) + 1);
     // The thumb's first row is the whole pixel below (clone: ten steps of the original's thumb, 535, 538, 540 ... 554,
     // where rounding gave 536 ... 549).
-    let start = lo + (free * pos as f32 / m.max(1) as f32).floor();
+    let start = lo + (free * pos.min(m.max(0)) as f32 / m.max(1) as f32).floor();
     let hot = resp.hovered() || resp.dragged();
     if hot {
         crate::lanes::paint_hot_arrows(p, track, horizontal, true, 0.0);
@@ -2200,7 +2201,7 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
     let menu = crate::lanes::scroll_menu(ui, resp.id, &resp, track, horizontal, names);
     if menu.open {
         return match menu.chosen {
-            Some((0, at_click)) => Some((((at_click - lo - thumb_len / 2.0) / free * m as f32).round() as i32).clamp(0, m.max(0))),
+            Some((0, at_click)) => Some((((at_click - lo - thumb_len / 2.0) / free * m as f32).round() as i32).clamp(0, m.max(0) + 1)),
             Some((1 | 2, _)) => Some(0),
             Some((3 | 5, _)) => Some(dg::scroll_step(pos, false, m)),
             Some((4 | 6, _)) => Some(dg::scroll_step(pos, true, m)),
@@ -2217,7 +2218,7 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
     if resp.dragged() && ui.data(|d| d.get_temp::<bool>(grab_id)).unwrap_or(false) {
         let q = resp.interact_pointer_pos()?;
         let v = ((at(q) - thumb_len / 2.0) / free * m as f32).round() as i32;
-        return Some(v.clamp(0, m.max(0)));
+        return Some(v.clamp(0, m.max(0) + 1));
     }
     // The arrows and the track act on the press (the position ±100) and then repeat while the button is held
     // (#282; clone: the first repeat 0.4 s after the press, then every 0.0625 s, the system's 0.4 s and 0.05 s
@@ -3323,5 +3324,25 @@ mod tests {
         assert!(hold(&mut bar, 1.0).is_empty(), "off the arrow: no repeat");
         bar.frame(vec![egui::Event::PointerMoved(bar.at(295.0))]);
         assert!(!hold(&mut bar, 0.3).is_empty(), "back on it: it goes on");
+    }
+
+    /// #296 follow-up (clone: a drag to the end leaves the original's position at 7038 = M + 1 of 10000 - 2963):
+    /// a drag past the end reaches M + 1.
+    #[test]
+    fn dragging_a_plane_scroll_bars_thumb_to_the_end_reaches_m_plus_one() {
+        let mut bar = Bar::new(false, 2500);
+        let thumb_at = bar.at(150.0);
+        let ev = |pressed| egui::Event::PointerButton { pos: thumb_at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        bar.frame(vec![egui::Event::PointerMoved(thumb_at)]);
+        bar.frame(vec![]);
+        bar.frame(vec![ev(true)]);
+        let mut last = None;
+        for along in [200.0, 260.0, 299.0] {
+            if let Some(p) = bar.frame(vec![egui::Event::PointerMoved(bar.at(along))]).0 {
+                last = Some(p);
+                bar.pos = p;
+            }
+        }
+        assert_eq!(last, Some(5001));
     }
 }
