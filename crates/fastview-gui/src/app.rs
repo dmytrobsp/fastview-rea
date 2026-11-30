@@ -1215,6 +1215,7 @@ impl Doc {
                         // A later formula reads this one through the accessor and the phasor cache: flagged.
                         self.reflag_computed(*j);
                         done.push(self.computed[*j].as_core());
+                        self.push_key_alias(&mut done, *j);
                     }
                     Def::Loose(i) if create_loose => {
                         let (name, formula) = self.loose_defs[*i].clone();
@@ -1230,6 +1231,7 @@ impl Doc {
                         let j = self.computed.len() - 1;
                         self.reflag_computed(j);
                         done.push(self.computed[j].as_core());
+                        self.push_key_alias(&mut done, j);
                     }
                     Def::Loose(_) => {}
                 }
@@ -1255,6 +1257,17 @@ impl Doc {
         }
         self.prune_groups();
         Ok(())
+    }
+
+    /// A formula channel showing an AliasName is also there to the later definitions under its definition's name
+    /// (the original's batch inserts a channel of that name each time, so they resolve; ours updates the channel in
+    /// place, IMPROVEMENTS "A batch after a formula channel's alias").
+    fn push_key_alias(&self, done: &mut Vec<fvb_core::quick::ComputedChannel>, j: usize) {
+        if let Some(k) = self.computed[j].key.clone() {
+            let mut c = self.computed[j].as_core();
+            c.name = k;
+            done.push(c);
+        }
     }
 
     /// The formula batch `0x415780` over the record's channels as the accessor `0x426020` returns them
@@ -2096,7 +2109,7 @@ impl Doc {
         // whole list: the older formula channels take the current values
         // and correction too (L9.103); an old one failing aborts the batch
         // — its box, nothing added (`0x416ed6`–`0x416f69`).
-        let new_names = fvb_core::quick::batch_names(&d.osc, d.computed.iter().map(|c| c.name.as_str()).chain(d.loose_defs.iter().map(|l| l.0.as_str())), batch);
+        let new_names = fvb_core::quick::batch_names(&d.osc, d.computed.iter().flat_map(|c| [c.name.as_str(), c.def_name()]).chain(d.loose_defs.iter().map(|l| l.0.as_str())), batch);
         let before = (d.computed.len(), d.loose_defs.clone());
         if let Err(e) = d.try_reevaluate_formulas_before(show_primary, &new_names) {
             return Err(e.to_string());

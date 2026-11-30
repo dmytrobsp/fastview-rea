@@ -328,7 +328,8 @@ impl Doc {
         let (i, id) = match k {
             ChanKey::Analog(i) => (i, &self.osc.analog.get(i)?.id),
             ChanKey::Digital(d) => (self.osc.analog.len() + d, &self.osc.digital.get(d)?.id),
-            ChanKey::Computed(_) => return None,
+            // A formula channel shows its definition's name (`+0x64`, `0x4292e0`) after an AliasName (#256).
+            ChanKey::Computed(j) => return self.computed.get(j).and_then(|c| c.key.clone()),
         };
         // After a switch the name's bytes decoded now (the keys are lossy
         // once an 866 reading best-fitted them: «¦» comes back as «?»).
@@ -843,7 +844,7 @@ impl Doc {
 
     /// The second half: the formula channels (the batch, `0x415780`), then the new channels' own sections and the
     /// comments. The alerts it raises (a failing batch) are returned for the caller to show.
-    pub(crate) fn settings_formulas(&mut self, pass: SettingsPass) -> Vec<String> {
+    pub(crate) fn settings_formulas(&mut self, pass: SettingsPass, prog: Option<&fvb_core::comtrade::Progress>) -> Vec<String> {
         let d = self;
         let SettingsPass { comment_recs, calc } = pass;
         let mut alerts = Vec::new();
@@ -853,7 +854,7 @@ impl Doc {
             // before it kept as channels and the failing one left in the list (clone, #174 / #247: «good, good,
             // failing» shows both good channels, the box once, and all three rows in the list). A row whose name
             // the record already uses enters the list under the name the batch gives it (`0x41699d`, «<name>_2»).
-            let names = fvb_core::quick::batch_names(&d.osc, d.computed.iter().map(|c| c.name.as_str()).chain(d.loose_defs.iter().map(|l| l.0.as_str())), &calc);
+            let names = fvb_core::quick::batch_names(&d.osc, d.computed.iter().flat_map(|c| [c.name.as_str(), c.def_name()]).chain(d.loose_defs.iter().map(|l| l.0.as_str())), &calc);
             for (n, (_, f)) in names.into_iter().zip(&calc) {
                 d.loose_defs.push((n, f.clone()));
             }
@@ -862,7 +863,16 @@ impl Doc {
                 alerts.push(e.to_string());
             }
         }
+        // The section reader `0x427d20` ends in the per-channel recompute `0x428490` (`0x427f06`), which adds the step
+        // per sample for every analog-kind channel, formula channels included: `0x44f5b0` runs it for each one the
+        // batch made (`0x44f93b`-`0x44f9ab`), so the bar keeps moving after the batch (#32, #289).
+        let step = prog.map_or(0, |p| p.step_per_sample(&d.osc));
         for j in 0..d.computed.len() {
+            if let Some(p) = prog.filter(|_| is_formula(&d.computed[j])) {
+                p.advance(step.wrapping_mul(d.computed[j].samples.len() as u32));
+                #[cfg(test)]
+                d.bar_trace.push(p.pos.load(std::sync::atomic::Ordering::Relaxed));
+            }
             let Some(sec) = d.set.tree.section(d.computed[j].def_name()).cloned() else { continue };
             let cur = ChannelRec { show_flags: d.computed_flags(j), primary_mul: 1.0, secondary_mul: 1.0, alias: String::new(), custom_color: None };
             let r = recset::read_channel(&sec, &cur);
@@ -920,7 +930,7 @@ impl Doc {
             return;
         }
         let mut alerts: Vec<String> = self.batch_error.take().into_iter().collect();
-        alerts.extend(self.settings_formulas(pass));
+        alerts.extend(self.settings_formulas(pass, prog));
         self.set.modified = false;
         if !self.osc.analog.is_empty() {
             self.selection.insert(ChanKey::Analog(0));
@@ -939,7 +949,7 @@ impl App {
         let Some(d) = self.docs.get_mut(di) else { return };
         let pass = d.settings_read(from_command);
         self.recompute_doc(di);
-        for m in self.docs[di].settings_formulas(pass) {
+        for m in self.docs[di].settings_formulas(pass, None) {
             self.dlg.push_alert(m);
         }
         // The diagram windows and the view re-read their sections.
@@ -1867,7 +1877,10 @@ mod tests {
         assert_eq!(d.computed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Хт7", "Y"], "the alias is the shown name; no alias, the formula's");
         assert_eq!(crate::chandlg::row_name(d, ChanKey::Computed(0)), "Хт7");
         assert_eq!(d.definition_pairs(), vec![("X".to_string(), "Ua+Ub".to_string()), ("Y".to_string(), "Ua-Ub".to_string())]);
-        // A full recompute re-evaluates the definitions by their own names: no channel is added, none renamed.
+        // Ours updates the aliased channel in place by its definition's name: no channel is added, none renamed.
+        // (The original's batch looks a definition up by the SHOWN name, finds none, and inserts a duplicate channel X
+        // on every later batch; ours differs on purpose, the user's decision of 2026-11-30: IMPROVEMENTS
+        // "A batch after a formula channel's alias".)
         let n = d.computed.len();
         app.recompute_doc(di);
         let d = &app.docs[di];
@@ -1886,6 +1899,102 @@ mod tests {
         app.persist = false;
         let di = open(&mut app, &cfg);
         assert_eq!(app.docs[di].computed.iter().map(|c| (c.name.as_str(), c.def_name())).collect::<Vec<_>>(), [("Хт7", "X"), ("Y", "Y")]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A `.set` defining X = Ua+Ub (aliased "Хт7"), Z = X*2 and W = Z+1.
+    fn write_alias_set(dir: &Path) {
+        let xml = "<settings><category name=\"CalculatedChannels\" Channel0=\"X,Ua+Ub\" Channel1=\"Z,X*2\" Channel2=\"W,Z+1\"/><category name=\"X\" AliasName=\"Хт7\"/></settings>";
+        std::fs::write(dir.join("rec.set"), fvb_core::settree::utf16le_crlf(xml)).unwrap();
+    }
+
+    /// #256 review C1: a formula naming the aliased channel keeps resolving after a recompute (the definitions after
+    /// it too): Z = 2·X after an inversion, no box.
+    #[test]
+    fn a_formula_naming_an_aliased_channel_still_resolves_after_a_recompute() {
+        let dir = temp_dir("fmalias_dep");
+        let cfg = write_record(&dir);
+        write_alias_set(&dir);
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &cfg);
+        app.docs[di].chans[0].invert = true;
+        app.recompute_doc(di);
+        let d = &app.docs[di];
+        assert!(d.batch_error.is_none() && app.dlg.alert().is_none());
+        let by = |n: &str| d.computed.iter().find(|c| c.name == n).unwrap().samples.clone();
+        let (x, z, w) = (by("Хт7"), by("Z"), by("W"));
+        assert!(x.iter().any(|v| v.abs() > 1e-9));
+        assert!(x.iter().zip(&z).all(|(x, z)| (2.0 * x - z).abs() < 1e-9), "Z = 2 X");
+        assert!(z.iter().zip(&w).all(|(z, w)| (z + 1.0 - w).abs() < 1e-9), "W = Z + 1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #256 review I1: the formula editor lists the definition's name; «Рассчитать» and leaving the page add no
+    /// channel and no definition.
+    #[test]
+    fn the_formula_editor_lists_the_definition_not_the_alias() {
+        let dir = temp_dir("fmalias_page");
+        let cfg = write_record(&dir);
+        write_alias_set(&dir);
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &cfg);
+        let before = app.docs[di].definition_pairs();
+        app.formula_page_open();
+        assert_eq!(app.formula_page.rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["X", "Z", "W"]);
+        let n = app.docs[di].computed.len();
+        app.formula_page.dirty = true;
+        app.fp_apply();
+        assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
+        assert_eq!(app.docs[di].computed.len(), n, "no channel added");
+        assert_eq!(app.docs[di].definition_pairs(), before);
+        // Another row edited, then the page left.
+        app.formula_page.rows[1].1 = "X*3".into();
+        app.formula_page.dirty = true;
+        app.fp_kill_active();
+        let d = &app.docs[di];
+        assert_eq!((d.computed.len(), d.loose_defs.len()), (n, 0), "no duplicate definition");
+        assert_eq!(d.computed.iter().map(|c| c.def_name()).collect::<Vec<_>>(), ["X", "Z", "W"]);
+        assert_eq!(d.computed[0].name, "Хт7");
+        assert_eq!(d.definition_pairs()[1].1, "X*3");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #256 review I3: «Каналы» reads «<alias> (X)» for the aliased formula channel and refuses another channel's
+    /// rename to X (`0x4292e0` returns a formula channel's `+0x64`; the renames `0x435ddf`, `0x465f90` compare it).
+    #[test]
+    fn an_aliased_formula_channel_shows_its_definition_name_and_guards_it() {
+        let dir = temp_dir("fmalias_names");
+        let cfg = write_record(&dir);
+        write_alias_set(&dir);
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &cfg);
+        let d = &mut app.docs[di];
+        assert_eq!(d.original_name(ChanKey::Computed(0)).as_deref(), Some("X"));
+        assert_eq!(d.original_name(ChanKey::Computed(1)), None, "an unaliased one has none");
+        assert_eq!(crate::chandlg::rename(d, ChanKey::Analog(0), "X"), Err(crate::chandlg::MSG_NAME_TAKEN));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #289 / #32, review I4: with the `.set`'s formula channels the bar keeps advancing after the batch, a step per
+    /// sample for each (the section reader's recompute `0x428490`, `0x44f5b0`).
+    #[test]
+    fn the_bar_advances_for_each_formula_channel_after_the_batch() {
+        let dir = temp_dir("barformula");
+        let cfg = write_bar_record(&dir);
+        let xml = "<settings><category name=\"CalculatedChannels\" Channel0=\"X,Ua+Ia\" Channel1=\"Y,X*2\"/></settings>";
+        std::fs::write(dir.join("bar.set"), fvb_core::settree::utf16le_crlf(xml)).unwrap();
+        let (doc, p) = open_counted(&cfg);
+        assert_eq!(doc.computed.len(), 2);
+        let t = &doc.bar_trace;
+        let build_end = t[t.len() - 3];
+        let step = p.step_per_sample(&doc.osc);
+        assert!(step > 0);
+        assert_eq!(t[t.len() - 2] - build_end, step * 400);
+        assert_eq!(*t.last().unwrap() - build_end, step * 800, "the last step comes after the batch");
+        assert!(t[t.len() - 2] > build_end);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
