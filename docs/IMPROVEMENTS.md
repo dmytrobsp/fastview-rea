@@ -316,8 +316,8 @@ misbehaves and the better behaviour is obvious (the maintainer,
   value typed goes into every selected cell whose own text differs from it when the edit commits — Enter, losing the
   focus or a press on no cell commit and keep the selection, a click on another cell commits and resets the selection
   to that cell; Esc cancels the edit and keeps the selection (neither closes the dialog). Dragging a selection past the
-  list's view scrolls it. With the list focused the arrows move the selection (Shift extends it), F2 or Enter edit the anchor cell
-  and a typed digit starts an edit replacing the text. The drawing of the selected cells, the `%g` formatting and OK / Cancel
+  list's view scrolls it. With the list focused the arrows move the selection (Shift extends it), F2 edits the anchor cell
+  and a typed digit starts an edit replacing the text; with no edit open Enter and Esc are the dialog's OK and Cancel. The drawing of the selected cells, the `%g` formatting and OK / Cancel
   are the original's; a commit changes only the selected cells whose text differs (the original compares the edited
   cell's text only, so a group whose edited cell already holds the value is left as it is). Reason: the user's request
   (2026-11-27): the familiar spreadsheet way instead of a double-click scheme nobody finds.

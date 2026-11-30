@@ -1140,8 +1140,9 @@ impl App {
                 ui.interact(rows, list_id, Sense::click());
                 let list_focused = crate::dialogs::tab_stop(ui, list_id, crate::dialogs::StopKind::Other);
                 // The keyboard, Excel's way, with the list focused (#214): the
-                // arrows move the selection (Shift extends it), F2 / Enter
-                // open the edit on the anchor, a typed digit starts one.
+                // arrows move the selection (Shift extends it), F2
+                // opens the edit on the anchor, a typed digit starts one; with
+                // no edit open Enter / Esc are the dialog's OK / Cancel.
                 if list_focused && st.edit.is_none() && !key_used {
                     // The dialog manager keeps the arrows from egui for the focused stop.
                     let arrows = crate::dialogs::focused_arrows(ui, list_id);
@@ -1150,7 +1151,7 @@ impl App {
                             egui::Event::Text(t) if t.chars().next().is_some_and(|c| c.is_ascii_digit() || c == '-' || c == '.') => Some(t.clone()),
                             _ => None,
                         });
-                        (i.key_pressed(egui::Key::F2) || i.key_pressed(egui::Key::Enter), typed)
+                        (i.key_pressed(egui::Key::F2), typed)
                     });
                     let arrow = arrows.first().map(|k| match k {
                         egui::Key::ArrowUp => (0, -1, 0),
@@ -1899,9 +1900,6 @@ mod ui_tests {
         assert_eq!(h.app.dlg.coef.as_ref().unwrap().edit.as_ref().map(|e| e.0), Some((2, 1)), "the anchor's edit");
         h.key(egui::Key::Escape);
         assert!(h.app.dlg.coef.as_ref().unwrap().edit.is_none());
-        h.key(egui::Key::Enter);
-        assert_eq!(h.app.dlg.coef.as_ref().unwrap().edit.as_ref().map(|e| e.0), Some((2, 1)), "Enter edits too");
-        h.key(egui::Key::Escape);
         h.frame(vec![egui::Event::Text("7".into())]);
         h.frame(vec![]);
         let st = h.app.dlg.coef.as_ref().unwrap();
@@ -1910,6 +1908,9 @@ mod ui_tests {
         let st = h.app.dlg.coef.as_ref().unwrap();
         assert!(st.edit.is_none());
         assert_eq!((2..5).map(|r| (st.cells[r][0].as_str(), st.cells[r][1].as_str())).collect::<Vec<_>>(), [("7", "7"); 3]);
+        // With no edit open Enter is the dialog's OK (#214): it closes the dialog.
+        h.key(egui::Key::Enter);
+        assert!(h.app.dlg.coef.is_none(), "Enter with no edit open presses OK");
     }
 
     /// A list of 40 rows (taller than its view), opened and settled.
