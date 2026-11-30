@@ -128,28 +128,22 @@ fn status_reserve(right: f32, ext: f32, maximised: bool, ext_hidden: bool) -> (f
     }
 }
 
-/// Where the older looks' last pane draws its right bracket line, from the layout's right edge, which is the last
-/// pixel of the visible client (#241; clone, #167: 22 px from the last pixel the window shows at 125 %, 27 at 150 %,
-/// at 100 % 18). The 175 / 200 % entries continue the step, not measured.
+/// Where the older looks' last pane draws its right line, from the layout's right edge, which is the last pixel of the
+/// visible client (#241; clone, #167 / #285: 22 px from the last pixel the window shows at 125 %, 27 at 150 %, at 100 % 18,
+/// 31 at 175 % and 35 at 200 %: five steps, then four).
 fn status_pane_line_offset() -> f32 {
-    dpi::measured5([18.0, 23.0, 28.0, 33.0, 38.0])
-}
-
-/// The left bracket line the original draws at the scaled looks only, from the layout's right edge (the visible
-/// client's): 184 / 266 px from the last pixel the window shows at 125 / 150 % (clone, Office XP and Windows XP; none
-/// at 100 %). Not measured at 175 / 200 %, where none is drawn.
-fn status_pane_left_line_offset() -> Option<f32> {
-    match dpi::dpi() {
-        120 => Some(185.0),
-        144 => Some(267.0),
-        _ => None,
-    }
+    dpi::measured5([18.0, 23.0, 28.0, 32.0, 36.0])
 }
 
 /// How much further right the extended pane's text starts in the older looks than `status_text_inset` puts it (clone:
 /// the original's ink 3 px further right than ours at 125 % (after the bracket fix) and, by the first run, 3 at 150 %; 100 % none, 175 / 200 % held).
 fn status_ext_text_shift() -> f32 {
     dpi::measured5([0.0, 3.0, 3.0, 3.0, 3.0])
+}
+
+/// The older looks' pane line at `x`: one pixel wide, 4 px short of the status bar's top and bottom.
+fn status_pane_line_rect(r: egui::Rect, x: f32) -> egui::Rect {
+    egui::Rect::from_min_max(egui::pos2(x, r.bottom() - dpi::s(24.0) + 4.0), egui::pos2(x + 1.0, r.bottom() - 4.0))
 }
 
 /// The dots' pitch in px at the system DPI (measured at 150 %: 4).
@@ -1081,7 +1075,8 @@ impl App {
         // A hidden pane leaves no gap: the rest move left (VM). A pane that does not fit before the extended one is
         // not shown (VM, 150 % at 1280 px: «Гор. визир 2:» and the panes after it gone); a later pane narrow
         // enough still is (clone, 175 / 200 %, see `status_pane_places`).
-        for (i, x, w) in status_pane_places(r.left(), room, &hidden) {
+        let places = status_pane_places(r.left(), room, &hidden);
+        for &(i, x, w) in &places {
             let text = &s[i];
             let clip = egui::Rect::from_min_max(egui::pos2(x, r.top()), egui::pos2(x + w - 2.0, r.bottom()));
             painter.with_clip_rect(clip).text(egui::pos2(x + status_text_inset(), r.center().y), egui::Align2::LEFT_CENTER, text, font.clone(), p.status_text);
@@ -1114,14 +1109,17 @@ impl App {
             for (rect, c) in status_grip_shapes(self.skin.status_grip(), r.right(), r.bottom()) {
                 painter.rect_filled(rect, 0.0, c);
             }
-            // The older looks' last pane: a line at its right ([`status_pane_line_offset`]) and, at 125 / 150 %, one at
-            // its left ([`status_pane_left_line_offset`]), both 4 px short of the bar's top and bottom (clone, #167).
+            // The older looks' last pane: a line at its right ([`status_pane_line_offset`]), 4 px short of the bar's top
+            // and bottom (clone, #167).
             if let Some(c) = self.skin.status_pane_line() {
-                let line = |x: f32| egui::Rect::from_min_max(egui::pos2(x, r.bottom() - dpi::s(24.0) + 4.0), egui::pos2(x + 1.0, r.bottom() - 4.0));
-                painter.rect_filled(line(r.right() - status_pane_line_offset()), 0.0, c);
-                if let Some(off) = status_pane_left_line_offset().filter(|_| ext_shown) {
-                    painter.rect_filled(line(r.right() - off), 0.0, c);
-                }
+                painter.rect_filled(status_pane_line_rect(r, r.right() - status_pane_line_offset()), 0.0, c);
+            }
+        }
+        // The older looks (Office XP, Windows XP) also close every shown pane with the same line at its right edge,
+        // maximised or not (clone, #285: 100 / 125 / 175 / 200 %, every pane of the bar).
+        if let Some(c) = self.skin.status_pane_line() {
+            for &(_, x, w) in &places {
+                painter.rect_filled(status_pane_line_rect(r, x + w), 0.0, c);
             }
         }
         // CMFCRibbonStatusBar's right-click: its configuration menu.
@@ -2111,21 +2109,60 @@ mod window_tests {
         assert_eq!((Skin::OfficeXp.status_pane_line(), Skin::WinXp.status_pane_line(), Skin::Win2000.status_pane_line()), (Some(egui::Color32::from_gray(160)), Some(egui::Color32::from_gray(180)), None));
     }
 
-    /// #167 (clone, 125 / 150 %): the older looks' extended pane: its right bracket line 23 / 28 px from the layout's
-    /// edge (the visible client's), the text 3 px further right than the blue look's inset puts it, and a second
-    /// bracket line left of the pane at the scaled looks only.
+    /// #167 / #285 (clone, 100 - 200 %): the older looks' extended pane: its right line 18 / 23 / 28 / 32 / 36 px
+    /// from the layout's edge (the visible client's, one more than the last pixel's distance), and its text 3 px
+    /// further right than the blue look's inset puts it at the scaled looks.
     #[test]
     fn the_older_looks_extended_pane_follows_the_clone() {
-        for (d, line, shift) in [(96, 18.0, 0.0), (120, 23.0, 3.0), (144, 28.0, 3.0)] {
+        for (d, line, shift) in [(96, 18.0, 0.0), (120, 23.0, 3.0), (144, 28.0, 3.0), (168, 32.0, 3.0), (192, 36.0, 3.0)] {
             dpi::set(d);
             assert_eq!((status_pane_line_offset(), status_ext_text_shift()), (line, shift), "{d}");
         }
         dpi::set(96);
-        assert_eq!(status_pane_left_line_offset(), None, "none at 100 %");
-        dpi::set(120);
-        assert_eq!(status_pane_left_line_offset(), Some(185.0));
-        dpi::set(144);
-        assert_eq!(status_pane_left_line_offset(), Some(267.0));
+    }
+
+    /// #285 (clone, Office XP and Windows XP, 100 / 125 / 175 / 200 %): the older looks close every shown status pane
+    /// with a line at its right edge, and the last pane with one near the grip; the Windows 2000 look and the Office
+    /// 2007 looks draw none. The first pane's line is `status_pane_w(0)` from the bar's left edge.
+    #[test]
+    fn the_older_looks_close_every_status_pane_with_a_line() {
+        use theme::Skin;
+        let lines = |skin: Skin, d: u32| {
+            dpi::set(d);
+            let mut app = demo(&[]);
+            app.skin = skin;
+            let ctx = egui::Context::default();
+            let size = Vec2::new(1320.0, 860.0);
+            frames(&mut app, &ctx, size, vec![vec![], vec![], vec![]]);
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(ctx.input(|i| i.time) + 0.05), ..Default::default() };
+            let out = ctx.run(raw, |ctx| app.frame_ui(ctx));
+            let mut xs: Vec<f32> = Vec::new();
+            for cs in &out.shapes {
+                if let egui::Shape::Rect(r) = &cs.shape {
+                    if (r.fill == egui::Color32::from_gray(160) || r.fill == egui::Color32::from_gray(180)) && r.rect.width() == 1.0 && r.rect.height() > 8.0 && r.rect.max.y > size.y - 40.0 {
+                        xs.push(r.rect.min.x);
+                    }
+                }
+            }
+            xs.sort_by(|a, b| a.total_cmp(b));
+            xs
+        };
+        let want_panes = |d: u32, xs: &[f32]| {
+            dpi::set(d);
+            let first = status_pane_w(0);
+            assert!(xs.iter().any(|&x| x == first), "{d}: the first pane's line at {first}: {xs:?}");
+            let second = first + status_pane_w(1);
+            assert!(xs.iter().any(|&x| x == second), "{d}: the second pane's line at {second}: {xs:?}");
+        };
+        for d in [96, 120, 168, 192] {
+            let xs = lines(Skin::OfficeXp, d);
+            want_panes(d, &xs);
+            // Every shown pane plus the last pane's own line near the grip.
+            assert!(xs.len() >= 3, "{d}: {xs:?}");
+            assert_eq!(lines(Skin::WinXp, d), xs, "{d}: Windows XP draws the same lines");
+            assert!(lines(Skin::Win2000, d).is_empty(), "{d}: Windows 2000 draws none");
+            assert!(lines(Skin::Blue, d).is_empty(), "{d}: the Office 2007 looks draw none");
+        }
         dpi::set(96);
     }
 
