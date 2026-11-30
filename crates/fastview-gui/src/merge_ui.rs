@@ -66,9 +66,6 @@ pub struct MergeBar {
     pub status: String,
     /// The close button as last drawn.
     pub close: Option<egui::Rect>,
-    /// Set by an undo / redo: the bar stays up while no pasted lane is left (the original keeps it through
-    /// the paste's undo, #231). Cleared once the pasted lanes are there again.
-    pub kept: bool,
     /// What «Канал 2» last showed: after an undo of the paste the combo keeps its text (clone, #231).
     pub last2: Option<String>,
     /// The same for «Канал 1».
@@ -849,16 +846,11 @@ impl App {
         }
         let Some(mut bar) = self.merge.clone() else { return };
         // The pasted lanes of the active document, if it has any: the combos show them live. Otherwise (the paste
-        // undone, another document in front, none open) a kept bar stays as it was drawn, its combos not refilled
-        // (clone, #231: the original keeps the bar over another document and after the last one closed).
+        // undone, another document in front, the pasted-into one closed, none open) the bar stays as it was drawn,
+        // its combos not refilled: the original's bar ignores which document is open and what it holds (clone, #231
+        // and #261: after the paste's undo, with a paste still pending over another document and after the pasted-into
+        // document closed). Only its close button and a merge hide it.
         let live = doc_ai.filter(|&a| !self.docs[a].pending.is_empty());
-        if live.is_none() && !bar.kept {
-            self.merge = None;
-            return;
-        }
-        if live.is_some() {
-            bar.kept = false;
-        }
         let (mut sync, mut join) = (false, false);
         // CMergeBar's fixed layout (`0x479aa0`, `0x479db0`, `0x479e80`): the
         // method combo 1088 at (110, 10), 170 wide, the channel combos 1089 /

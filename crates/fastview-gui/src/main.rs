@@ -5524,6 +5524,51 @@ mod window_tests {
         assert_eq!((w.app.merge.as_ref().unwrap().last1.clone(), w.app.merge.as_ref().unwrap().last2.clone()), (l1, l2));
     }
 
+    /// #261 (clone: a pasted lane pending in one record, a second record opened, the first closed): the merge bar stays
+    /// over another document, back on the pasted one it shows its lanes again, and it stays after the pasted-into
+    /// document is closed with its paste still pending — its combos as last drawn, never refilled from the other
+    /// record. The bar's own close button hides it; with nothing pending in the front document it undoes nothing.
+    #[test]
+    fn the_merge_bar_with_a_pending_paste_outlives_the_document_switch_and_close() {
+        let mut w = Win::new();
+        let ai = w.app.active.unwrap();
+        w.app.docs[ai].selection = [app::ChanKey::Analog(0)].into_iter().collect();
+        w.app.copy_channels_for_merge();
+        w.app.paste_channels_for_merge();
+        w.idle(3);
+        assert!(w.app.merge.is_some() && !w.app.docs[ai].pending.is_empty(), "a paste is pending");
+        let (l1, l2) = {
+            let m = w.app.merge.as_ref().unwrap();
+            (m.last1.clone(), m.last2.clone())
+        };
+        assert!(l1.is_some() && l2.is_some(), "the combos were filled from the pasted document");
+        // Another document comes to the front.
+        w.app.dispatch(app::Command::Demo);
+        w.idle(3);
+        assert!(w.app.docs.len() == 2 && w.app.active == Some(1), "the second record is in front");
+        assert!(w.app.merge.is_some(), "the bar stays over the other document");
+        assert_eq!(w.app.merge.as_ref().unwrap().last1, l1, "«Канал 1» is not refilled from it");
+        assert_eq!(w.app.merge.as_ref().unwrap().last2, l2, "«Канал 2» is not refilled from it");
+        assert!(!w.app.docs[ai].pending.is_empty(), "the paste is still pending in the first record");
+        // Back on the pasted record the bar shows its lanes.
+        w.app.dispatch(app::Command::ActivateDoc(0));
+        w.idle(3);
+        assert!(w.app.merge.is_some() && !w.app.docs[0].pending.is_empty());
+        // The pasted-into record closes with its paste pending: the bar stays.
+        w.app.dispatch(app::Command::CloseDoc(0));
+        w.idle(3);
+        assert_eq!(w.app.docs.len(), 1, "the pasted record is closed");
+        assert!(w.app.merge.is_some(), "the bar stays after the pasted-into record closed");
+        assert_eq!((w.app.merge.as_ref().unwrap().last1.clone(), w.app.merge.as_ref().unwrap().last2.clone()), (l1, l2));
+        // Its close button hides it; the front record had nothing pending, so nothing is undone.
+        let undo_before = w.app.docs[0].undo.len();
+        let at = w.app.merge.as_ref().and_then(|m| m.close).expect("the close button drawn").center();
+        w.press(egui::PointerButton::Primary, at, at);
+        w.idle(2);
+        assert!(w.app.merge.is_none(), "the bar hidden");
+        assert_eq!(w.app.docs[0].undo.len(), undo_before, "no undo ran");
+    }
+
     /// #44 at the lane menu's call site: near the screen's foot the menu's bottom edge lies at the point.
     #[test]
     fn the_lane_menu_near_the_foot_opens_upward_from_the_point() {
