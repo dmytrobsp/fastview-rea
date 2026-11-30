@@ -299,10 +299,8 @@ impl Progress {
     }
 
     /// The recompute phase's counter (`0x428490`, `0x428809`): the original adds `step` per sample of every analog
-    /// channel while its values are rebuilt, `step` = ⌊T / (N·C)⌋ (`0x450c17`), N the first channel's samples, C all
-    /// analog + digital channels. Per analog channel, what it adds; the caller adds each with [`Progress::advance`]
-    /// as it builds that channel's derived values (#32), so the bar reaches its last value when the build does, not
-    /// at the end of the parse.
+    /// channel while its values are rebuilt. This is that `step` = ⌊T / (N·C)⌋ (`0x450c17`), N the first channel's
+    /// samples, C all analog + digital channels; 0 when N·C is 0.
     pub fn step_per_sample(&self, rec: &Oscillogram) -> u32 {
         let n = rec.analog.first().map(|c| c.samples.len()).or_else(|| rec.digital.first().map(|c| c.samples.len())).unwrap_or(0);
         let c = rec.analog.len() + rec.digital.len();
@@ -310,15 +308,11 @@ impl Progress {
         self.total.load(Ordering::Relaxed).checked_div(nc).unwrap_or(0)
     }
 
-    /// Per analog channel, what the recompute adds ([`Progress::step_per_sample`] × its samples).
+    /// Per analog channel, what the recompute adds ([`Progress::step_per_sample`] × its samples); the caller adds
+    /// each with [`Progress::advance`] as it builds that channel's derived values (#32), so the bar reaches its last
+    /// value when the build does, not at the end of the parse.
     pub fn recompute_steps(&self, rec: &Oscillogram) -> Vec<u32> {
-        let n = rec.analog.first().map(|c| c.samples.len()).or_else(|| rec.digital.first().map(|c| c.samples.len())).unwrap_or(0);
-        let c = rec.analog.len() + rec.digital.len();
-        let nc = (n as u64 * c as u64) as u32;
-        if nc == 0 {
-            return vec![0; rec.analog.len()];
-        }
-        let step = self.total.load(Ordering::Relaxed) / nc;
+        let step = self.step_per_sample(rec);
         rec.analog.iter().map(|ch| step.wrapping_mul(ch.samples.len() as u32)).collect()
     }
 
