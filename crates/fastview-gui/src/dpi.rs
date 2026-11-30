@@ -187,7 +187,7 @@ pub fn dy(px: f32) -> f32 {
 /// Which of a bitmap's `n` rows (its first a line) shows on row `i` of the
 /// `h` it is stretched over: the first on the first, the rest spread
 /// evenly (the identity at `h == n`). The 24-row status bitmaps are the exception: their first 8 rows are single
-/// rows (each shown once, however tall the bar), the other 16 form eight groups of rows, each group drawn as many
+/// rows (each shown once on a bar taller than 24 rows), the other 16 form eight groups of rows, each group drawn as many
 /// rows tall as the bar's height leaves (#285).
 pub fn stretch_row(i: usize, h: usize, n: usize) -> usize {
     // The 24-row status bitmaps (#285, clone, the original at 100 - 200 %): the first 8 rows stay single, the other 16

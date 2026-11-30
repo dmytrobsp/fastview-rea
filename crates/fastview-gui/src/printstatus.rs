@@ -258,15 +258,13 @@ mod imp {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetDlgItem, GetWindowTextW};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindowTextW};
 
         #[test]
         fn the_page_line_is_the_pages_number() {
             assert_eq!(page_text(3), "Стр. 3");
         }
 
-        /// The real window (made hidden, never shown): its class, title, size (the measured client plus the frame), the
-        /// fields, the page line, and the cancel button flagging the abort.
         /// The cancel button holds the focus (MFC's dialog gives it to its first tab stop): Enter and Space, run through
         /// the dialog manager as the abort procedure's pump does, cancel the job.
         #[test]
@@ -294,6 +292,8 @@ mod imp {
             }
         }
 
+        /// The real window (made hidden, never shown): its class, title, size (the measured client plus the frame), the
+        /// fields, the page line, and the cancel button flagging the abort.
         #[test]
         fn the_status_window_shows_the_job_and_cancels_it() {
             let s = Status::open_with(0, "REC.cfg", "Принтер 1", "PORTPROMPT:", false);
