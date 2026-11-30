@@ -513,16 +513,28 @@ fn items<C: Clone>(ui: &mut egui::Ui, entries: &[Entry<C>], open: &mut Option<us
 }
 
 /// Where a popup menu of `size` opens for the point `at` on `screen` (CMFCPopupMenu's layout, mfc120u about
-/// `0x100dd75e`–`0x100dd7b4`; the clone at 125 %): at the point when it fits below it; otherwise upward from
-/// the point, its bottom edge at the point, clamped to the top of the monitor's work area (the lane menu near
-/// the foot opened at y 0). Horizontally the original moves a menu past the right edge to 1 px inside the work
-/// area; `constrain` leaves it flush (1 px). Difference: ours is confined to the window's client (the work
-/// area when maximised); a menu taller than that is cut to it and scrolls (`show`).
+/// `0x100dd600`–`0x100dd733`; the clone at 125 % and with a work area shrunk by an appbar): at the point when
+/// it fits below it; otherwise upward from the point, its bottom edge at the point, when it fits there (the
+/// lane menu near the foot); when it fits neither way it stays under the point, cut to the room below, if
+/// that is at least the room above (the ribbon's «Стиль» menu in a 150 px work area, #290), else it goes
+/// to the top of the work area. Horizontally the original moves a menu past the right edge to 1 px inside
+/// the work area; `constrain` leaves it flush (1 px). Difference: ours is confined to the window's client
+/// (the work area when maximised); a menu taller than that is cut to it and scrolls (`show`).
 pub fn menu_origin(at: Pos2, size: Vec2, screen: Rect) -> Pos2 {
-    if at.y + size.y > screen.bottom() {
-        Pos2::new(at.x, (at.y - size.y).max(screen.top()))
+    menu_place(at, size, screen).0
+}
+
+/// [`menu_origin`] with the height the menu may have there (it is cut to it): the room below the point
+/// when the menu stays under it, the work area's height otherwise.
+pub fn menu_place(at: Pos2, size: Vec2, screen: Rect) -> (Pos2, f32) {
+    if at.y + size.y <= screen.bottom() {
+        (at, screen.bottom() - at.y)
+    } else if at.y - size.y >= screen.top() {
+        (Pos2::new(at.x, at.y - size.y), screen.height())
+    } else if screen.bottom() - at.y >= at.y - screen.top() {
+        (at, screen.bottom() - at.y)
     } else {
-        at
+        (Pos2::new(at.x, screen.top()), screen.height())
     }
 }
 
@@ -589,6 +601,12 @@ fn work_in_client(ppp: f32, at: Pos2) -> Option<Rect> {
 pub fn menu_pos(ctx: &egui::Context, id: egui::Id, at: Pos2) -> Pos2 {
     let size = ctx.memory(|m| m.area_rect(id)).map_or(Vec2::ZERO, |r| r.size());
     menu_origin(at, size, bounds(ctx, at))
+}
+
+/// The height the menu of Area `id` may have at the point `at` ([`menu_place`], last pass's size).
+pub fn menu_avail(ctx: &egui::Context, id: egui::Id, at: Pos2) -> f32 {
+    let size = ctx.memory(|m| m.area_rect(id)).map_or(Vec2::ZERO, |r| r.size());
+    menu_place(at, size, bounds(ctx, at)).1
 }
 
 
@@ -728,7 +746,7 @@ fn scrolled<R>(ui: &mut egui::Ui, avail: f32, scroll: &mut f32, add: impl FnOnce
 /// is taller than it, as [`show`]'s are; the scroll state is kept in the context.
 pub fn cut_to_screen<R>(ui: &mut egui::Ui, id: egui::Id, at: Pos2, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let ctx = ui.ctx().clone();
-    let avail = bounds(&ctx, at).height();
+    let avail = menu_avail(&ctx, id, at);
     let key = id.with("fv_cut");
     let (mut tall, mut scroll) = ctx.data(|d| d.get_temp::<(bool, f32)>(key)).unwrap_or((false, 0.0));
     if ctx.memory(|m| m.area_rect(id)).is_some_and(|r| r.height() > avail) {
@@ -744,7 +762,7 @@ pub fn reveal(ctx: &egui::Context, id: egui::Id, at: Pos2, top: f32, h: f32) {
     let key = id.with("fv_cut");
     let (tall, scroll) = ctx.data(|d| d.get_temp::<(bool, f32)>(key)).unwrap_or((false, 0.0));
     if tall {
-        let view = view_height(bounds(ctx, at).height());
+        let view = view_height(menu_avail(ctx, id, at));
         ctx.data_mut(|d| d.insert_temp(key, (tall, scroll_to_show(scroll, top, h, view))));
     }
 }
@@ -814,7 +832,7 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
         }
         // The highlight stays in view in a cut menu (the keys move it, the scroll follows).
         if let (true, Some(h), true) = (menu.tall, menu.hot, up || down || home || end) {
-            menu.scroll = scroll_to_show(menu.scroll, row_top(entries, h, menu.pad), row_pitch(), view_height(bounds(ctx, menu.pos).height()));
+            menu.scroll = scroll_to_show(menu.scroll, row_top(entries, h, menu.pad), row_pitch(), view_height(menu_avail(ctx, area_id(base, menu.serial), menu.pos)));
         }
         let into_sub = (right || enter) && sub_entries(menu.hot).is_some();
         if into_sub {
@@ -840,7 +858,7 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
         });
     };
     let root_id = area_id(base, menu.serial);
-    let avail = bounds(ctx, menu.pos).height();
+    let avail = menu_avail(ctx, root_id, menu.pos);
     // Taller than the screen: cut to it and scrolled (once seen so, always: the cut menu is never taller).
     if ctx.memory(|m| m.area_rect(root_id)).is_some_and(|r| r.height() > avail) {
         menu.tall = true;
@@ -980,6 +998,40 @@ mod tests {
             let tall = Vec2::new(200.0, 900.0);
             assert_eq!(menu_origin(Pos2::new(5.0, 790.0), tall, screen).y, 0.0, "{k}: taller than the screen: the top");
         }
+    }
+
+    /// A menu that fits neither below its point nor above it stays under the point, cut to the room
+    /// below, when that room is at least the room above; otherwise it goes to the work area's top (clone,
+    /// the ribbon's «Стиль» menu in a 150 px work area, and the lane menu taller than a 332 px one; #290).
+    #[test]
+    fn a_menu_that_fits_neither_way_stays_under_the_point_when_there_is_more_room_below() {
+        let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 150.0));
+        let size = Vec2::new(160.0, 140.0);
+        let under = Pos2::new(300.0, 52.0);
+        assert_eq!(menu_place(under, size, area), (under, 98.0), "under the button, cut to the room below");
+        let low = Pos2::new(300.0, 100.0);
+        assert_eq!(menu_place(low, size, area), (Pos2::new(300.0, 0.0), 150.0), "more room above: the top");
+        assert_eq!(menu_place(Pos2::new(300.0, 140.0), size, area).0, Pos2::new(300.0, 0.0), "fits above: bottom at the point");
+    }
+
+    /// Through an open menu: in a 150 px area the six-row menu opens under its point, cut (an arrow band
+    /// at the foot), not moved up over what lies above (#290).
+    #[test]
+    fn an_open_menu_in_a_short_area_stays_under_its_point_cut() {
+        let entries: Vec<Entry<u8>> = (0..6).map(|n| Entry::item(format!("item {n}"), true, Mark::None, n)).collect();
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 150.0));
+        let at = Pos2::new(300.0, 52.0);
+        let mut m = PopMenu::new(1, at).unpadded();
+        let mut r = Rect::NOTHING;
+        for _ in 0..6 {
+            let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ctx| {
+                show(ctx, "t", &mut m, &entries);
+                r = ctx.memory(|mem| mem.area_rect(area_id("t", 1))).unwrap();
+            });
+        }
+        assert!((r.top() - at.y).abs() < 1.5, "stays under the point: top {}", r.top());
+        assert!(r.bottom() <= screen.bottom() + 0.5, "cut to the work area: bottom {}", r.bottom());
     }
 
     /// The same through an open menu: after its sizing pass the menu's bottom edge lies at the point.
