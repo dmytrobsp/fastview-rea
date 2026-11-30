@@ -69,6 +69,13 @@ impl WinMetrics {
 /// L9.406). The smallest lane's 70 px plus an edge of the view is only how the number looks, not its rule.
 pub const VBAR_FLOOR: f32 = 74.0;
 
+/// [`VBAR_FLOOR`] at the system DPI: 74 at 100 / 125 / 150 / 200 %, 75 at 175 % (#285, clone, the first-run frame stepped
+/// 1 px at a time in both programs by the same path: the original's bar appears at a frame height 1 px later than ours
+/// did at 175 % with the view the same height at that frame, 74 at 125 % once the path is the same).
+pub fn vbar_floor() -> f32 {
+    crate::dpi::measured5([74.0, 74.0, 74.0, 75.0, 74.0])
+}
+
 /// The width the view measures for its first zoom (`0x45c430`, `GetClientRect` of the view, in its
 /// `OnInitialUpdate` `0x45ab70`), from the MDI client `area_w` × `area_h`, the lanes' total height
 /// `lanes_h`, the ruler band's `band` (30, 75 with the difference band) and the system DPI's
@@ -102,7 +109,7 @@ pub fn view_width_at_creation(area_w: f32, area_h: f32, lanes_h: f32, band: f32,
     // The view: the child's frame (the borders and the caption) and its own edge (4), then the
     // horizontal bar.
     let view_h = child_h - m.caption - 2.0 * m.border() - 4.0 - m.scroll;
-    let vbar = view_h >= VBAR_FLOOR && lanes_h > view_h - band + 2.0;
+    let vbar = view_h >= vbar_floor() && lanes_h > view_h - band + 2.0;
     (area_w - step * k - 2.0 * m.border() - 4.0 - if vbar { m.scroll } else { 0.0 }).max(1.0)
 }
 
@@ -473,6 +480,9 @@ mod tests {
         assert_eq!(w(54.0), w(73.0));
         assert_eq!(w(100.0), w(74.0), "the bar stays above the floor");
         assert_eq!(VBAR_FLOOR, 74.0);
+        crate::dpi::set(168);
+        assert_eq!(vbar_floor(), 75.0);
+        crate::dpi::set(96);
     }
 
     /// #69, a frame restored maximised on 1280 × 800 (the MDI area 566 × 359, VM, the record
