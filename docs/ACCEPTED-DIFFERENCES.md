@@ -40,6 +40,8 @@ maintainer), **issue**.
   px: L9.274, L9.334, L9.355); and egui rasterises glyphs, not GDI with ClearType, so text looks a little heavier
   (L9.280).
 - **Where it shows**: side by side, in label widths and stroke weight; layout, wording and behaviour are the same.
+  Narrower ribbon groups also make each step of «Главная»'s reduction come 12–16 px of frame width earlier or later
+  than the original's; the order and the states are the original's (L9.444, #225).
 - **Why it isn't fixed**: Segoe UI can't be shipped, every layout is tuned to Tahoma (the maintainer's choice of font,
   2026-10-24), and GDI's rasterisation isn't available outside Windows.
 - **Decided**: 2026-10-30, the maintainer.
