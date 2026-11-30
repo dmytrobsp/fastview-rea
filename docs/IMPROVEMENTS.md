@@ -308,11 +308,11 @@ misbehaves and the better behaviour is obvious (the maintainer,
   Reason: a time with no data behind it reads as zeros, and its line is not on a sample (#260, the user's ruling of
   2026-11-30).
 - **Infinite samples of a formula lane on paper (#260).** The original's printed page puts a formula lane's infinite
-  samples (a zero ratio in a formula, 1 / 0) on the lane's top edge and draws a thin line from the lane's first point up to
-  the top of the printed area, through the lanes above — unlike its own screen, which puts them on the lowest row (clone,
-  Print to PDF of a record with such a lane; the cause is out-of-range coordinates reaching the printer's device context,
-  not a rule of the program). Ours prints the paper like the screen. Reason: the stray line crosses other lanes; the
-  decision of the user, 2026-11-30.
+  samples (a formula dividing by zero, e.g. by a channel with zero samples) on the lane's top edge and draws a thin
+  line from the lane's first point up to the top of the printed area, through the lanes above — unlike its own screen,
+  which puts them on the lowest row (clone, Print to PDF of a record with such a lane; the cause is probably
+  out-of-range coordinates reaching the printer's device context, not a rule of the program). Ours prints the paper
+  like the screen. Reason: the stray line crosses other lanes; the decision of the user, 2026-11-30.
 - **Keys in a popup menu cut to the work area reach every row (#216).** In the original (CMFCPopupMenu, a work area
   smaller than the menu; the ribbon's «Стиль» menu walked on a clone, a context menu not walked by keys) ↓ keeps the highlighted row in view by
   scrolling, but once the list is scrolled the rows above the window are out of the keys' reach: ↑ from the first

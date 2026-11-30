@@ -533,7 +533,12 @@ impl App {
                 }
             }
             m => {
-                let (Some(c1), Some(c2)) = (bar.ch1, bar.ch2) else {
+                // A choice left from another document (the combos are rebuilt
+                // from the front one, a stale key only shows a blank combo)
+                // counts as none.
+                let c1 = bar.ch1.filter(|k| d.base_channels().contains(k));
+                let c2 = bar.ch2.filter(|&i| d.pending.get(i).is_some_and(|p| p.pasted.channel.is_ok()));
+                let (Some(c1), Some(c2)) = (c1, c2) else {
                     self.merge.as_mut().unwrap().status = "Выберите каналы".into();
                     return;
                 };
@@ -1346,6 +1351,41 @@ mod tests {
         assert_eq!(app.merge.as_ref().unwrap().status, before, "the bar's text stays");
         app.dlg.push_alert("второе");
         assert_eq!(app.dlg.alerts.len(), 2, "queued, not overwritten");
+    }
+
+    /// «Синхронизация» by a component with a «Канал 1» / «Канал 2» left from
+    /// another document: the choice counts as none (#303), no panic.
+    #[test]
+    fn a_stale_channel_choice_counts_as_none() {
+        let mut app = demo_app();
+        let n = app.active_doc().unwrap().osc.analog.len();
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        let mut osc = fvb_core::comtrade::parse(crate::app::DEMO_CFG, crate::app::DEMO_DAT).unwrap();
+        osc.analog.truncate(1);
+        osc.digital.clear();
+        app.add_doc(crate::app::Doc::new(osc, "one".into()));
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        assert!(n > 1);
+        let valid1 = app.active_doc().unwrap().base_channels()[0];
+        let pending = app.active_doc().unwrap().pending.len();
+        // Stale «Канал 1» (another document's channel, a formula past the end) and a stale «Канал 2» (past the pending
+        // list), each against a good partner, for both methods.
+        let cases = [(ChanKey::Analog(n - 1), 0), (ChanKey::Computed(99), 0), (valid1, pending)];
+        for method in [1, 2] {
+            for (c1, c2) in cases {
+                let bar = app.merge.as_mut().unwrap();
+                bar.method = method;
+                bar.status.clear();
+                bar.ch1 = Some(c1);
+                bar.ch2 = Some(c2);
+                app.synchronise();
+                assert_eq!(app.merge.as_ref().unwrap().status, "Выберите каналы", "method {method}, {c1:?} / {c2}");
+            }
+        }
     }
 
     /// A file that does not load: "<file> - <message>" in an MB_OK box

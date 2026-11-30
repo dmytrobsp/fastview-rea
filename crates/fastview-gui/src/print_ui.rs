@@ -728,10 +728,15 @@ mod tests {
             match dismiss {
                 Some(k) => frame(&ctx, &mut app, key(k)),
                 None => {
-                    // Its OK button, by the mnemonic-free route: the focused default button's Enter is the same key;
-                    // here the flag the button sets is simulated through the box's own return.
-                    app.print.setup_dlg.as_mut().unwrap().invalid = false;
-                    app.print.setup_dlg.as_mut().unwrap().focus_top = true;
+                    // Its OK button, pressed at its drawn rectangle: 75 x 23, 15 px from the client's right edge,
+                    // 10 px under the white area (the 42 px strip); the aim is inside it whatever the frame's width.
+                    let area = ctx.memory(|m| m.area_rect(egui::Id::new("fv_ps_refusal"))).expect("the box is shown");
+                    let at = egui::Pos2::new(area.right() - 15.0 - 37.0 - 3.0, area.bottom() - 24.0);
+                    let btn = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                    frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at)]);
+                    frame(&ctx, &mut app, vec![btn(true)]);
+                    assert!(app.print.setup_dlg.as_ref().is_some_and(|d| d.invalid), "a press alone does not dismiss it");
+                    frame(&ctx, &mut app, vec![btn(false)]);
                 }
             }
             assert!(app.print.setup_dlg.as_ref().is_some_and(|d| !d.invalid), "{dismiss:?}: the box is gone, Page Setup stays");
