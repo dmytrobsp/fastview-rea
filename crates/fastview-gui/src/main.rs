@@ -1923,6 +1923,46 @@ mod window_tests {
         dpi::set(96);
     }
 
+    /// The caption row's toolbar and caption glyphs as the original draws them (clone, 100 - 200 %, a normal window,
+    /// rows from the window's top): the glass's rim rows down a column near its right end, the close button's cross
+    /// (its box, its distance into the button).
+    #[test]
+    fn the_toolbar_glass_and_the_close_cross_are_the_originals_at_every_scale() {
+        let fonts = app_fonts();
+        // Maximised glass rows + the caption's extra rows (2 / 3 / 4 / 4 / 5); the glass's right end; the cross.
+        let cases = [(1.0, 7, 27, 131, 16, 10, 10), (1.25, 8, 34, 156, 20, 12, 13), (1.5, 6, 46, 182, 25, 15, 15), (1.75, 7, 60, 206, 30, 15, 19), (2.0, 7, 76, 231, 33, 20, 19)];
+        for (native, top, bottom, right, cross_x, n, cross_top) in cases {
+            chrome_dpi(Some(native));
+            let px = Vec2::new((1000.0 * native).round(), (700.0 * native).round());
+            let mut app = demo(&[]);
+            app.own_caption = true;
+            let c = raster::render_native(px, native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 5], |ctx| app.frame_ui(ctx));
+            let gray = |x: usize, y: usize| {
+                let p = c.px[y * c.w + x];
+                (p[0] as u32 + p[1] as u32 + p[2] as u32) / 3
+            };
+            // The glass: a column 14 px (100 %) inside its right end, the rows lighter than white.
+            let col = (right as f32 - 14.0 * native) as usize;
+            let rows: Vec<usize> = (2..c.h).skip_while(|&y| gray(col, y) >= 246).take_while(|&y| y < ribbon::caption_h() as usize && gray(col, y) < 246).collect();
+            assert_eq!((rows.first().copied(), rows.last().copied()), (Some(top), Some(bottom)), "{native}: the glass's rows");
+            // The cross: dark pixels in the close button.
+            let bw = [46, 58, 69, 80, 92][cases.iter().position(|c| c.0 == native).unwrap()];
+            let (x0, x1) = (c.w - bw + 2, c.w - 2);
+            let dark: Vec<(usize, usize)> = (3..ribbon::caption_h() as usize - 1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| gray(x, y) < 150).collect();
+            let (xa, xb) = (dark.iter().map(|p| p.0).min().unwrap(), dark.iter().map(|p| p.0).max().unwrap());
+            let (ya, yb) = (dark.iter().map(|p| p.1).min().unwrap(), dark.iter().map(|p| p.1).max().unwrap());
+            assert_eq!((xa - (c.w - bw), xb - xa + 1, yb - ya + 1, ya), (cross_x, n, n, cross_top), "{native}: the close cross");
+            // The customise arrow's glyph (a bar over a triangle): its box.
+            let (cx, cy, cw, ch) = [(143, 14, 5, 6), (171, 17, 6, 8), (200, 21, 8, 9), (228, 28, 9, 11), (256, 36, 10, 12)][cases.iter().position(|c| c.0 == native).unwrap()];
+            let ds: Vec<(usize, usize)> = (3..ribbon::caption_h() as usize - 1).flat_map(|y| (cx - 4..cx + cw + 4).map(move |x| (x, y))).filter(|&(x, y)| gray(x, y) < 190).collect();
+            let (xa, xb) = (ds.iter().map(|p| p.0).min().unwrap(), ds.iter().map(|p| p.0).max().unwrap());
+            let (ya, yb) = (ds.iter().map(|p| p.1).min().unwrap(), ds.iter().map(|p| p.1).max().unwrap());
+            assert_eq!((xa, xb - xa + 1, ya, yb - ya + 1), (cx, cw, cy, ch), "{native}: the customise arrow's glyph");
+            let _ = right;
+        }
+        dpi::set(96);
+    }
+
     /// #12: the ОМП result bar is CMFCCaptionBar's own height (created with
     /// −1, `0x474cbd`), 33 px at 100 % and its font's height more above —
     /// 41 at 150 % — its face's lines on its first and last rows.
