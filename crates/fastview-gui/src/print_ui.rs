@@ -739,6 +739,44 @@ mod tests {
         }
     }
 
+    /// #292 (clone): the margin refusal's box is centred over the Page Setup dialog (its owner, as comdlg32's message
+    /// box over its dialog), wherever that dialog is, not at the screen's centre or top. Page Setup is moved by its
+    /// caption first (the place it was dragged to), so the owner's centre is not the screen's.
+    #[test]
+    fn the_margin_refusal_is_centred_over_page_setup() {
+        let enter = || vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+        let mut app = App::new();
+        app.persist = false;
+        app.dispatch(Command::Demo);
+        let ctx = egui::Context::default();
+        app.print_open();
+        app.page_setup_open();
+        app.print.setup_dlg.as_mut().unwrap().mm = [20.0, 150.0, 20.0, 149.0];
+        for _ in 0..4 {
+            frame(&ctx, &mut app, vec![]);
+        }
+        // The caption drag's result (`Dlg::show` keeps the place a dialog reached).
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("Параметры страницы").with("fv_dlg_moved"), egui::Pos2::new(60.0, 40.0)));
+        for _ in 0..3 {
+            frame(&ctx, &mut app, vec![]);
+        }
+        frame(&ctx, &mut app, enter());
+        assert!(app.print.setup_dlg.as_ref().is_some_and(|d| d.invalid), "the box is up");
+        let screen_centre = egui::Pos2::new(600.0, 450.0);
+        // The box's own first frames (the sizing pass) and the settled ones.
+        for n in 0..6 {
+            frame(&ctx, &mut app, vec![]);
+            let setup = ctx.memory(|m| m.area_rect(egui::Id::new("Параметры страницы"))).expect("Page Setup is shown");
+            assert!((setup.center() - screen_centre).length() > 100.0, "Page Setup is not at the screen's centre: {setup:?}");
+            let refusal = ctx.memory(|m| m.area_rect(egui::Id::new("fv_ps_refusal")));
+            if n >= 3 {
+                let refusal = refusal.expect("the box is a window of its own, not Page Setup's");
+                let d = refusal.center() - setup.center();
+                assert!(d.x.abs() <= 2.0 && d.y.abs() <= 2.0, "frame {n}: the box {refusal:?} is centred over Page Setup {setup:?}");
+            }
+        }
+    }
+
     #[test]
     fn the_preview_sheet_leaves_sixteen_pixels_of_height() {
         let page = Vec2::new(850.0, 1100.0);
