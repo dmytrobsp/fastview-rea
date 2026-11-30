@@ -238,6 +238,9 @@ impl App {
         };
         let job = self.print_job(di, dev, setup);
         let fonts = self.print.fonts.clone();
+        // The printing status window, up before the first page is made and over the frame until the job ends (#262);
+        // the PDF file entry has none.
+        let status = printer.as_deref().map(|p| crate::printstatus::Status::open(crate::sysdlg::owner(), &self.docs[di].title(), p));
         // With nothing ticked MFC still prints one empty sheet.
         let imgs: Vec<Canvas> = if job.pages.is_empty() {
             vec![Canvas::white(dev.w, dev.h)]
@@ -250,7 +253,8 @@ impl App {
             // its modal loop where it is called: outside the egui frame, from a posted message, like every system
             // dialog (#190).
             Some(p) => {
-                let job = crate::sysdlg::Job::Print(Box::new(move || spool::print(&p, &title, &imgs, &dev, &setup).is_ok()));
+                let status = status.expect("opened for a printer");
+                let job = crate::sysdlg::Job::Print(Box::new(move || spool::print(&p, &title, &imgs, &dev, &setup, &status).is_ok()));
                 self.pick(job, |app, _, done| {
                     // MFC's OnFilePrint: a printer DC that fails or a StartDoc
                     // of −1 shows string 61702 in an MB_OK box (`0x10232bcf`,
@@ -736,6 +740,44 @@ mod tests {
             frame(&ctx, &mut app, vec![]);
             assert_eq!(ctx.memory(|m| m.focused()), Some(egui::Id::new(("fv_ps_mm", 1))), "{dismiss:?}: the Top field has the focus");
             assert!(app.print.setup_dlg.is_some());
+        }
+    }
+
+    /// #292 (clone): the margin refusal's box is centred over the Page Setup dialog (its owner, as comdlg32's message
+    /// box over its dialog), wherever that dialog is, not at the screen's centre or top. Page Setup is moved by its
+    /// caption first (the place it was dragged to), so the owner's centre is not the screen's.
+    #[test]
+    fn the_margin_refusal_is_centred_over_page_setup() {
+        let enter = || vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+        let mut app = App::new();
+        app.persist = false;
+        app.dispatch(Command::Demo);
+        let ctx = egui::Context::default();
+        app.print_open();
+        app.page_setup_open();
+        app.print.setup_dlg.as_mut().unwrap().mm = [20.0, 150.0, 20.0, 149.0];
+        for _ in 0..4 {
+            frame(&ctx, &mut app, vec![]);
+        }
+        // The caption drag's result (`Dlg::show` keeps the place a dialog reached).
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("Параметры страницы").with("fv_dlg_moved"), egui::Pos2::new(60.0, 40.0)));
+        for _ in 0..3 {
+            frame(&ctx, &mut app, vec![]);
+        }
+        frame(&ctx, &mut app, enter());
+        assert!(app.print.setup_dlg.as_ref().is_some_and(|d| d.invalid), "the box is up");
+        let screen_centre = egui::Pos2::new(600.0, 450.0);
+        // The box's own first frames (the sizing pass) and the settled ones.
+        for n in 0..6 {
+            frame(&ctx, &mut app, vec![]);
+            let setup = ctx.memory(|m| m.area_rect(egui::Id::new("Параметры страницы"))).expect("Page Setup is shown");
+            assert!((setup.center() - screen_centre).length() > 100.0, "Page Setup is not at the screen's centre: {setup:?}");
+            let refusal = ctx.memory(|m| m.area_rect(egui::Id::new("fv_ps_refusal")));
+            if n >= 3 {
+                let refusal = refusal.expect("the box is a window of its own, not Page Setup's");
+                let d = refusal.center() - setup.center();
+                assert!(d.x.abs() <= 2.0 && d.y.abs() <= 2.0, "frame {n}: the box {refusal:?} is centred over Page Setup {setup:?}");
+            }
         }
     }
 
