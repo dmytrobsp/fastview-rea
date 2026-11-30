@@ -1959,7 +1959,37 @@ mod window_tests {
             let (xa, xb) = (ds.iter().map(|p| p.0).min().unwrap(), ds.iter().map(|p| p.0).max().unwrap());
             let (ya, yb) = (ds.iter().map(|p| p.1).min().unwrap(), ds.iter().map(|p| p.1).max().unwrap());
             assert_eq!((xa, xb - xa + 1, ya, yb - ya + 1), (cx, cw, cy, ch), "{native}: the customise arrow's glyph");
-            let _ = right;
+        }
+        dpi::set(96);
+    }
+
+    /// #224 (clone, 100 / 125 / 175 / 200 %): the title's first dark row, from the window's top, maximised 11 / 13 / 22 / 29
+    /// and in a normal window 13 / 16 / 26 / 34 (the frame's extra rows lie above the content); looked for (the first row with a pixel
+    /// darker than 64) in the band around the title's middle, 25 px right of the window's centre, above the caption row's end.
+    #[test]
+    fn the_titles_first_dark_row_is_the_originals_in_both_kinds_of_window() {
+        let fonts = app_fonts();
+        let cases = [(1.0, 11, 13), (1.25, 13, 16), (1.75, 22, 26), (2.0, 29, 34)];
+        for (native, maximised_row, normal_row) in cases {
+            for (maximised, want) in [(true, maximised_row), (false, normal_row)] {
+                chrome_dpi(Some(native));
+                let px = Vec2::new((1000.0 * native).round(), (700.0 * native).round());
+                let mut app = demo(&[]);
+                app.own_caption = true;
+                let hook = move |ctx: &egui::Context, raw: &mut egui::RawInput| {
+                    device_screen(ctx, raw);
+                    raw.viewports.entry(egui::ViewportId::ROOT).or_default().maximized = Some(maximised);
+                };
+                let c = raster::render_native(px, native, |ctx| device_options(ctx, Some(native)), hook, Some(&fonts), vec![vec![]; 5], |ctx| app.frame_ui(ctx));
+                let mid = (500.0 * native + 25.0 * native) as usize;
+                let band = mid - (40.0 * native) as usize..mid + (40.0 * native) as usize;
+                let gray = |x: usize, y: usize| {
+                    let p = c.px[y * c.w + x];
+                    (p[0] as u32 + p[1] as u32 + p[2] as u32) / 3
+                };
+                let first = (0..ribbon::caption_h() as usize).find(|&y| band.clone().any(|x| gray(x, y) < 64));
+                assert_eq!(first, Some(want), "{native}, maximised {maximised}: the title's first dark row");
+            }
         }
         dpi::set(96);
     }
