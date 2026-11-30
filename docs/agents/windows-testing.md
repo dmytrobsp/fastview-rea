@@ -98,8 +98,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File $h rm             # always, 
   trailing `CLOSE` step). `FV_GPU=1` on a `run` of a clone without the partition fails at once. When ours' GPU start
   fails its launcher stays alive with a hung window and runs the software runner as a child: `keys.ps1` follows the
   child (so the module list and the warning are the child's) and stops both; it looks for the child before every step, not
-  only while it waits for the window, so a GPU failure that comes late (after the 6 s wait, the launcher's window already
-  hung) cannot leave it driving the launcher. It costs: a partitionable host GPU with a driver in the DriverStore, about 5
+  only while it waits for the window: the wait goes on while the launcher's window is hung (exit 3, "does not answer",
+  if no child takes over in time), and a failure after the wait has ended costs only the steps before the child appears,
+  which go to the launcher; from the first step after it appears the child is driven. It costs: a partitionable host GPU with a driver in the DriverStore, about 5
   minutes for `new` and about 7 GB of overlay (the copied driver is most of it; a plain clone is 2 GB), and a clone still
   has no network. The host driver and the guest's must be the same files: renew the clone after a driver update.
 - **Exit codes**, the same in `hyperv.ps1` and `clone.sh`: `exec` and `desk` return the guest command's exit code (`desk`

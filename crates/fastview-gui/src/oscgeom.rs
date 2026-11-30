@@ -70,11 +70,11 @@ impl WinMetrics {
 #[cfg(test)]
 pub const VBAR_FLOOR: f32 = 74.0;
 
-/// [`VBAR_FLOOR`] at the system DPI: 74 at 100 / 125 / 150 / 200 %, 75 at 175 % (#285, clone, the first-run frame stepped
+/// [`VBAR_FLOOR`] at the system DPI: 75 at exactly 175 % (168 dpi), 74 at every other scale, measured or not (#285, clone, the first-run frame stepped
 /// 1 px at a time in both programs by the same path: the original's bar appears at a frame height 1 px later than ours
 /// did at 175 % with the view the same height at that frame, 74 at 125 % once the path is the same).
 pub fn vbar_floor() -> f32 {
-    crate::dpi::measured5([74.0, 74.0, 74.0, 75.0, 74.0])
+    if crate::dpi::dpi() == 168 { 75.0 } else { 74.0 }
 }
 
 /// The width the view measures for its first zoom (`0x45c430`, `GetClientRect` of the view, in its
@@ -481,8 +481,10 @@ mod tests {
         assert_eq!(w(54.0), w(73.0));
         assert_eq!(w(100.0), w(74.0), "the bar stays above the floor");
         assert_eq!(VBAR_FLOOR, 74.0);
-        crate::dpi::set(168);
-        assert_eq!(vbar_floor(), 75.0);
+        for (d, f) in [(96, 74.0), (120, 74.0), (144, 74.0), (156, 74.0), (168, 75.0), (180, 74.0), (192, 74.0), (216, 74.0), (240, 74.0), (288, 74.0)] {
+            crate::dpi::set(d);
+            assert_eq!(vbar_floor(), f, "{d} dpi");
+        }
         crate::dpi::set(96);
     }
 

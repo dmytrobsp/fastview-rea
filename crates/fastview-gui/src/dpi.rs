@@ -190,7 +190,7 @@ pub fn dy(px: f32) -> f32 {
 pub fn stretch_row(i: usize, h: usize, n: usize) -> usize {
     // The 24-row status bitmaps (#285, clone, the original at 100 - 200 %): the first 8 rows stay single, the other 16
     // are 8 groups (2, 2, 2, 2, 2, 3, 2, 1 rows) each drawn this many rows tall, by the bar's height.
-    if n == 24 && matches!(h, 30 | 36 | 42 | 48) && i < 8 {
+    if n == 24 && h > 24 && i < 8 {
         return i;
     }
     if n == 24 && i >= 8 {
@@ -201,6 +201,10 @@ pub fn stretch_row(i: usize, h: usize, n: usize) -> usize {
             48 => Some([5; 8]),
             _ => None,
         };
+        // Other bar heights (225 % and up, custom scales): the same eight groups spread evenly, as 48 px is exactly.
+        let even = [(h - 8) / 8; 8];
+        let rest = (h - 8) % 8;
+        let runs = runs.or_else(|| (h > 24).then(|| { let mut r = even; for b in r.iter_mut().take(rest) { *b += 1; } r }));
         if let Some(runs) = runs.filter(|r| 8 + r.iter().sum::<usize>() == h) {
             const GROUP_START: [usize; 9] = [8, 10, 12, 14, 16, 18, 21, 23, 24];
             let mut left = i - 8;
@@ -263,6 +267,9 @@ mod tests {
         };
         assert_eq!(runs(42), vec![4, 5, 4, 4, 4, 5, 4, 4]);
         assert_eq!(runs(30), vec![3, 3, 2, 3, 3, 3, 3, 2]);
+        assert_eq!(runs(36), vec![4, 3, 4, 3, 4, 4, 3, 3]);
+        assert_eq!(runs(48), vec![5; 8]);
+        assert_eq!(runs(60), vec![7, 7, 7, 7, 6, 6, 6, 6]);
         assert_eq!((0..8).map(|i| stretch_row(i, 42, 24)).collect::<Vec<_>>(), (0..8).collect::<Vec<_>>());
         assert_eq!((0..24).map(|i| stretch_row(i, 24, 24)).collect::<Vec<_>>(), (0..24).collect::<Vec<_>>());
     }

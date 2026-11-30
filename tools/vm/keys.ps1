@@ -237,7 +237,7 @@ while ($true) {
     # 5 s without an answer); a launcher that stays hung to the end of the time is a failure, not a window to drive.
     $hung = ($p.Id -eq $root.Id -and $p.MainWindowHandle -ne 0 -and [In]::IsHungAppWindow($p.MainWindowHandle))
     if ($sec -ge $WaitSec -and $p.MainWindowHandle -ne 0 -and -not $hung) { break }
-    if ($hung -and $sec -ge $WaitSec + 24) { Stop-Run "the window of the program is hung and no child process took over after $([int]$sec) s: no key was sent" }
+    if ($hung -and $sec -ge $WaitSec + 24) { Stop-Run "the window of the program does not answer (and no child process took over) after $([int]$sec) s: no key was sent" }
     if ($sec -ge $WaitSec + 24) { Stop-Run "no window of the program after $([int]$sec) s: no key was sent" }
     Start-Sleep -Milliseconds 200
 }
