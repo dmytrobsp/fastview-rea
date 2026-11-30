@@ -948,14 +948,14 @@ impl App {
                     });
                 }
                 if let (Some(h), true) = (hot, list_keys.0 || list_keys.1) {
-                    crate::popmenu::reveal(ui.ctx(), list_id.with(serial), lit.left_bottom(), true, h as f32 * crate::popmenu::row_pitch(), crate::popmenu::row_pitch());
+                    crate::popmenu::reveal(ui.ctx(), list_id.with(serial), lit.left_bottom(), Some(lit.top()), h as f32 * crate::popmenu::row_pitch(), crate::popmenu::row_pitch());
                 }
                 if list_keys.2 {
                     activate = hot.and_then(|h| order.get(h).copied());
                 }
                 let area = egui::Area::new(list_id.with(serial)).kind(egui::UiKind::Menu).order(egui::Order::Foreground).fixed_pos(lit.left_bottom() - egui::vec2(0.0, 1.0)).constrain_to(crate::popmenu::bounds(ui.ctx(), lit.left_bottom())).show(ui.ctx(), |ui| {
                     crate::popmenu::mfc_frame(ui, |ui| {
-                        crate::popmenu::cut_to_screen(ui, list_id.with(serial), lit.left_bottom(), true, |ui| {
+                        crate::popmenu::cut_to_screen(ui, list_id.with(serial), lit.left_bottom(), Some(lit.top()), |ui| {
                             for (k, i) in order.iter().copied().enumerate() {
                                 if crate::popmenu::mark_item_icon(ui, &self.docs[i].title(), None, true, None, hot == Some(k), Some(&window)).clicked() {
                                     activate = Some(i);
@@ -1146,12 +1146,12 @@ impl App {
     fn status_config_menu(&mut self, ctx: &egui::Context, texts: &[String; 6]) {
         let Some((at, opened)) = self.status_menu else { return };
         let id = egui::Id::new("fv_status_menu");
-        let pos = crate::popmenu::menu_pos(ctx, id, at, false);
+        let pos = crate::popmenu::menu_pos(ctx, id, at, None);
         let mut toggle = None;
         let area = egui::Area::new(id).kind(egui::UiKind::Menu).order(egui::Order::Foreground).fixed_pos(pos).constrain_to(crate::popmenu::bounds(ctx, at)).show(ctx, |ui| {
             crate::popmenu::mfc_frame_with(ui, true, false, |ui| {
                 crate::popmenu::title_band(ui, "Конфигурация строки состояния");
-                crate::popmenu::cut_to_screen(ui, id, at, false, |ui| {
+                crate::popmenu::cut_to_screen(ui, id, at, None, |ui| {
                     for (i, t) in texts.iter().map(String::as_str).chain(Some("НТЦ Механотроника")).enumerate() {
                         if i == 6 {
                             crate::popmenu::panel_separator(ui);
@@ -6363,10 +6363,30 @@ mod window_tests {
             assert_eq!(w.ctx.memory(|m| m.focused()), ctl, "{key:?}: the focus stays on the tab control");
         }
         w.key(egui::Key::ArrowLeft);
+        assert_eq!(w.app.analysis_tab, app::AnalysisTab::Differential);
         w.key(egui::Key::ArrowDown);
         assert_eq!(w.ctx.memory(|m| m.focused()), ctl, "↓ stays on another page too");
+        // Tab leaves it for the new page's first stop: the first stop of a fresh sheet on that page.
+        let first_of_page = {
+            let mut f = sheet(app::AnalysisTab::Differential);
+            f.held = egui::Modifiers::SHIFT;
+            f.key(egui::Key::Tab);
+            f.held = egui::Modifiers::NONE;
+            f.key(egui::Key::Tab);
+            f.ctx.memory(|m| m.focused())
+        };
         w.key(egui::Key::Tab);
-        assert_ne!(w.ctx.memory(|m| m.focused()), ctl, "Tab leaves it for the new page's first control");
+        assert_eq!(w.ctx.memory(|m| m.focused()), first_of_page, "Tab leaves it for the new page's first control");
+        assert_ne!(first_of_page, ctl);
+        // ← on the first page stays there, the focus on the control.
+        let (mut w, ctl) = to_tab_control();
+        for _ in 0..5 {
+            w.key(egui::Key::ArrowLeft);
+        }
+        assert_eq!(w.app.analysis_tab, app::AnalysisTab::Symmetric);
+        w.key(egui::Key::ArrowLeft);
+        assert_eq!(w.app.analysis_tab, app::AnalysisTab::Symmetric, "← on the first page stays");
+        assert_eq!(w.ctx.memory(|m| m.focused()), ctl);
         // ↑ from the tab control's neighbour: the list goes back to «Удалить все»; other pages end at the list.
         for tab in [app::AnalysisTab::Symmetric, app::AnalysisTab::Zero, app::AnalysisTab::PhasePhase, app::AnalysisTab::Phase, app::AnalysisTab::Differential] {
             let w = sheet(tab);

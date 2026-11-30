@@ -84,17 +84,17 @@ pub struct PopMenu {
     pub scroll: f32,
     /// Opened from a button or a ribbon element (a parent button in MFC's layout): a menu that fits neither
     /// below nor above its point compares the room on both sides ([`menu_place`]). Context menus do not.
-    pub anchored: bool,
+    pub anchor_top: Option<f32>,
 }
 
 impl PopMenu {
     pub fn new(serial: u64, pos: Pos2) -> Self {
-        PopMenu { serial, pos, sub: None, hot: None, sub_hot: None, in_sub: false, pad: true, tall: false, scroll: 0.0, anchored: false }
+        PopMenu { serial, pos, sub: None, hot: None, sub_hot: None, in_sub: false, pad: true, tall: false, scroll: 0.0, anchor_top: None }
     }
 
-    /// A menu opened from a button or ribbon element ([`PopMenu::anchored`]).
-    pub fn anchored(mut self) -> Self {
-        self.anchored = true;
+    /// A menu opened from a button or ribbon element whose top is `button_top` ([`PopMenu::anchor_top`]).
+    pub fn anchored(mut self, button_top: f32) -> Self {
+        self.anchor_top = Some(button_top);
         self
     }
 
@@ -523,30 +523,32 @@ fn items<C: Clone>(ui: &mut egui::Ui, entries: &[Entry<C>], open: &mut Option<us
 
 /// Where a popup menu of `size` opens for the point `at` on `screen` (CMFCPopupMenu's layout, mfc120u about
 /// `0x100dd600`–`0x100dd733`; the clone at 125 % and with a work area shrunk by an appbar): at the point when
-/// it fits below it; otherwise upward from the point, its bottom edge at the point, when it fits there (the
-/// lane menu near the foot); when it fits neither way it stays under the point, cut to the room below, if
-/// that is at least the room above (the ribbon's «Стиль» menu in a 150 px work area, #290), else it goes
-/// to the top of the work area. Horizontally the original moves a menu past the right edge to 1 px inside
-/// the work area; `constrain` leaves it flush (1 px). Difference: ours is confined to the window's client
-/// (the work area when maximised); a menu taller than that is cut to it and scrolls (`show`).
-pub fn menu_origin(at: Pos2, size: Vec2, screen: Rect, anchored: bool) -> Pos2 {
-    menu_place(at, size, screen, anchored).0
+/// it fits below it. A context menu (`anchor` None: no parent button) then goes upward from the point, its
+/// bottom edge at the point, clamped to the work area's top (the lane menu near the foot, `0x100dd75e`–
+/// `0x100dd7b4`). A menu opened from a button or ribbon element (`anchor` = the button's top; the point is its
+/// bottom) is tried above the BUTTON (its bottom at the button's top); when it fits neither way the rooms
+/// are measured from the button's top (above: top - work top; below: work bottom - top): at least as much
+/// below keeps the menu under the point, cut to the room below (the ribbon's «Стиль» menu in a 150 px
+/// work area, #290), else it goes to the top of the work area. Horizontally the original moves a menu
+/// past the right edge to 1 px inside the work area; `constrain` leaves it flush (1 px). Difference: ours is
+/// confined to the window's client (the work area when maximised); a menu taller than that is cut to it
+/// and scrolls (`show`).
+pub fn menu_origin(at: Pos2, size: Vec2, screen: Rect, anchor: Option<f32>) -> Pos2 {
+    menu_place(at, size, screen, anchor).0
 }
 
 /// [`menu_origin`] with the height the menu may have there (it is cut to it): the room below the point
 /// when the menu stays under it, the work area's height otherwise.
-pub fn menu_place(at: Pos2, size: Vec2, screen: Rect, anchored: bool) -> (Pos2, f32) {
-    if !anchored {
-        // A context menu has no parent button: the layout's other path (0x100dd75e-0x100dd7b4), its bottom at
-        // the point, clamped to the work area's top, cut to the area.
+pub fn menu_place(at: Pos2, size: Vec2, screen: Rect, anchor: Option<f32>) -> (Pos2, f32) {
+    let Some(btn_top) = anchor else {
         let pos = if at.y + size.y > screen.bottom() { Pos2::new(at.x, (at.y - size.y).max(screen.top())) } else { at };
         return (pos, screen.height());
-    }
+    };
     if at.y + size.y <= screen.bottom() {
         (at, screen.bottom() - at.y)
-    } else if at.y - size.y >= screen.top() {
-        (Pos2::new(at.x, at.y - size.y), screen.height())
-    } else if screen.bottom() - at.y >= at.y - screen.top() {
+    } else if btn_top - size.y >= screen.top() {
+        (Pos2::new(at.x, btn_top - size.y), screen.height())
+    } else if screen.bottom() - btn_top >= btn_top - screen.top() {
         (at, screen.bottom() - at.y)
     } else {
         (Pos2::new(at.x, screen.top()), screen.height())
@@ -613,15 +615,15 @@ fn work_in_client(ppp: f32, at: Pos2) -> Option<Rect> {
 
 /// [`menu_origin`] for the area `id`, whose height is last pass's (an area's first pass is a hidden
 /// sizing one, so the menu is never seen at the wrong place).
-pub fn menu_pos(ctx: &egui::Context, id: egui::Id, at: Pos2, anchored: bool) -> Pos2 {
+pub fn menu_pos(ctx: &egui::Context, id: egui::Id, at: Pos2, anchor: Option<f32>) -> Pos2 {
     let size = ctx.memory(|m| m.area_rect(id)).map_or(Vec2::ZERO, |r| r.size());
-    menu_origin(at, size, bounds(ctx, at), anchored)
+    menu_origin(at, size, bounds(ctx, at), anchor)
 }
 
 /// The height the menu of Area `id` may have at the point `at` ([`menu_place`], last pass's size).
-pub fn menu_avail(ctx: &egui::Context, id: egui::Id, at: Pos2, anchored: bool) -> f32 {
+pub fn menu_avail(ctx: &egui::Context, id: egui::Id, at: Pos2, anchor: Option<f32>) -> f32 {
     let size = ctx.memory(|m| m.area_rect(id)).map_or(Vec2::ZERO, |r| r.size());
-    menu_place(at, size, bounds(ctx, at), anchored).1
+    menu_place(at, size, bounds(ctx, at), anchor).1
 }
 
 
@@ -759,9 +761,9 @@ fn scrolled<R>(ui: &mut egui::Ui, avail: f32, scroll: &mut f32, add: impl FnOnce
 
 /// The rows of the Area `id`'s menu, cut to the screen and scrolled when the menu (as last drawn)
 /// is taller than it, as [`show`]'s are; the scroll state is kept in the context.
-pub fn cut_to_screen<R>(ui: &mut egui::Ui, id: egui::Id, at: Pos2, anchored: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+pub fn cut_to_screen<R>(ui: &mut egui::Ui, id: egui::Id, at: Pos2, anchor: Option<f32>, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let ctx = ui.ctx().clone();
-    let avail = menu_avail(&ctx, id, at, anchored);
+    let avail = menu_avail(&ctx, id, at, anchor);
     let key = id.with("fv_cut");
     let (mut tall, mut scroll) = ctx.data(|d| d.get_temp::<(bool, f32)>(key)).unwrap_or((false, 0.0));
     if ctx.memory(|m| m.area_rect(id)).is_some_and(|r| r.height() > avail) {
@@ -773,11 +775,11 @@ pub fn cut_to_screen<R>(ui: &mut egui::Ui, id: egui::Id, at: Pos2, anchored: boo
 }
 
 /// Scroll the cut menu of Area `id` (see [`cut_to_screen`]) so that the rows `top..top + h` show.
-pub fn reveal(ctx: &egui::Context, id: egui::Id, at: Pos2, anchored: bool, top: f32, h: f32) {
+pub fn reveal(ctx: &egui::Context, id: egui::Id, at: Pos2, anchor: Option<f32>, top: f32, h: f32) {
     let key = id.with("fv_cut");
     let (tall, scroll) = ctx.data(|d| d.get_temp::<(bool, f32)>(key)).unwrap_or((false, 0.0));
     if tall {
-        let view = view_height(menu_avail(ctx, id, at, anchored));
+        let view = view_height(menu_avail(ctx, id, at, anchor));
         ctx.data_mut(|d| d.insert_temp(key, (tall, scroll_to_show(scroll, top, h, view))));
     }
 }
@@ -847,7 +849,7 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
         }
         // The highlight stays in view in a cut menu (the keys move it, the scroll follows).
         if let (true, Some(h), true) = (menu.tall, menu.hot, up || down || home || end) {
-            menu.scroll = scroll_to_show(menu.scroll, row_top(entries, h, menu.pad), row_pitch(), view_height(menu_avail(ctx, area_id(base, menu.serial), menu.pos, menu.anchored)));
+            menu.scroll = scroll_to_show(menu.scroll, row_top(entries, h, menu.pad), row_pitch(), view_height(menu_avail(ctx, area_id(base, menu.serial), menu.pos, menu.anchor_top)));
         }
         let into_sub = (right || enter) && sub_entries(menu.hot).is_some();
         if into_sub {
@@ -873,7 +875,7 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
         });
     };
     let root_id = area_id(base, menu.serial);
-    let avail = menu_avail(ctx, root_id, menu.pos, menu.anchored);
+    let avail = menu_avail(ctx, root_id, menu.pos, menu.anchor_top);
     // Taller than the screen: cut to it and scrolled (once seen so, always: the cut menu is never taller).
     if ctx.memory(|m| m.area_rect(root_id)).is_some_and(|r| r.height() > avail) {
         menu.tall = true;
@@ -882,7 +884,7 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
     let root = egui::Area::new(root_id)
         .kind(egui::UiKind::Menu)
         .order(egui::Order::Foreground)
-        .fixed_pos(menu_pos(ctx, root_id, menu.pos, menu.anchored))
+        .fixed_pos(menu_pos(ctx, root_id, menu.pos, menu.anchor_top))
         .constrain_to(bounds(ctx, menu.pos))
         .show(ctx, |ui| {
             frame_ui(ui, &mut |ui| {
@@ -1005,29 +1007,37 @@ mod tests {
             let h = (22.0 * 9.0 * k).round();
             let size = Vec2::new(200.0 * k, h);
             let near = Pos2::new(300.0, 800.0 - h / 3.0);
-            assert_eq!(menu_origin(near, size, screen, false), Pos2::new(300.0, near.y - h), "{k}");
+            assert_eq!(menu_origin(near, size, screen, None), Pos2::new(300.0, near.y - h), "{k}");
             let fits = Pos2::new(300.0, 800.0 - h);
-            assert_eq!(menu_origin(fits, size, screen, false), fits, "{k}: exactly fitting");
+            assert_eq!(menu_origin(fits, size, screen, None), fits, "{k}: exactly fitting");
             let high = Pos2::new(40.0, 123.0);
-            assert_eq!(menu_origin(high, size, screen, false), high, "{k}: plenty of room");
+            assert_eq!(menu_origin(high, size, screen, None), high, "{k}: plenty of room");
             let tall = Vec2::new(200.0, 900.0);
-            assert_eq!(menu_origin(Pos2::new(5.0, 790.0), tall, screen, false).y, 0.0, "{k}: taller than the screen: the top");
+            assert_eq!(menu_origin(Pos2::new(5.0, 790.0), tall, screen, None).y, 0.0, "{k}: taller than the screen: the top");
         }
     }
 
-    /// A menu opened from a button or ribbon element that fits neither below its point nor above it stays
-    /// under the point, cut to the room below, when that room is at least the room above; otherwise it
-    /// goes to the work area's top (mfc120u 0x100dd695-0x100dd733, taken only with a parent button; clone: the
-    /// ribbon's «Стиль» menu in a 150 px work area; #290).
+    /// A menu opened from a button or ribbon element that fits neither below its point nor above its
+    /// button stays under the point, cut to the room below, when the room below the button's top is at least
+    /// the room above it; otherwise it goes to the work area's top (mfc120u 0x100dd695-0x100dd733, taken only
+    /// with a parent button; clone: the ribbon's «Стиль» menu in a 150 px work area; #290). The rooms are measured
+    /// from the button's top, and the menu goes above the button (its bottom at the button's top).
     #[test]
     fn an_anchored_menu_that_fits_neither_way_stays_under_the_point_when_there_is_more_room_below() {
         let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 150.0));
         let size = Vec2::new(160.0, 140.0);
+        // A 22 px button: top 30, the point (its bottom) 52.
         let under = Pos2::new(300.0, 52.0);
-        assert_eq!(menu_place(under, size, area, true), (under, 98.0), "under the button, cut to the room below");
-        let low = Pos2::new(300.0, 100.0);
-        assert_eq!(menu_place(low, size, area, true), (Pos2::new(300.0, 0.0), 150.0), "more room above: the top");
-        assert_eq!(menu_place(Pos2::new(300.0, 140.0), size, area, true).0, Pos2::new(300.0, 0.0), "fits above: bottom at the point");
+        assert_eq!(menu_place(under, size, area, Some(30.0)), (under, 98.0), "under the button, cut to the room below");
+        // Room below the button's top (150 - 75 = 75) less than above (75): equal keeps it under; a button lower by one px does not.
+        let (at, top) = (Pos2::new(300.0, 97.0), 75.0);
+        assert_eq!(menu_place(at, size, area, Some(top)), (at, 53.0), "equal rooms: under");
+        assert_eq!(menu_place(Pos2::new(300.0, 98.0), size, area, Some(76.0)), (Pos2::new(300.0, 0.0), 150.0), "more room above: the top");
+        // The decision is the button's, not the point's: the point (bottom) is in the lower half but the button's top is not.
+        let (at, top) = (Pos2::new(300.0, 80.0), 74.0);
+        assert_eq!(menu_place(at, size, area, Some(top)).0, at, "button top 74 < 75: more room below its top, so under");
+        let roomy = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 400.0));
+        assert_eq!(menu_place(Pos2::new(300.0, 300.0), size, roomy, Some(278.0)).0, Pos2::new(300.0, 278.0 - 140.0), "fits above the button: its bottom at the button's top");
     }
 
     /// A context menu has no parent button: the layout's other path keeps the old rule, its bottom at the
@@ -1038,8 +1048,8 @@ mod tests {
         let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 150.0));
         let size = Vec2::new(160.0, 140.0);
         let under = Pos2::new(300.0, 52.0);
-        assert_eq!(menu_place(under, size, area, false), (Pos2::new(300.0, 0.0), 150.0), "more room below, still the top");
-        assert_eq!(menu_place(Pos2::new(300.0, 10.0), size, area, false), (Pos2::new(300.0, 10.0), 150.0), "fits below: at the point");
+        assert_eq!(menu_place(under, size, area, None), (Pos2::new(300.0, 0.0), 150.0), "more room below, still the top");
+        assert_eq!(menu_place(Pos2::new(300.0, 10.0), size, area, None), (Pos2::new(300.0, 10.0), 150.0), "fits below: at the point");
     }
 
     /// Through an open anchored menu: in a 150 px area the six-row menu opens under its point, cut (an arrow band
@@ -1050,7 +1060,7 @@ mod tests {
         let ctx = egui::Context::default();
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 150.0));
         let at = Pos2::new(300.0, 52.0);
-        let mut m = PopMenu::new(1, at).unpadded().anchored();
+        let mut m = PopMenu::new(1, at).unpadded().anchored(30.0);
         let mut r = Rect::NOTHING;
         for _ in 0..6 {
             let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ctx| {
@@ -1156,7 +1166,7 @@ mod tests {
             let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), time: Some(t), events, ..Default::default() }, |ctx| {
                 let a = egui::Area::new(id).fixed_pos(Pos2::new(100.0, 0.0)).constrain(true).show(ctx, |ui| {
                     mfc_frame(ui, |ui| {
-                        cut_to_screen(ui, id, Pos2::new(100.0, 0.0), false, |ui| {
+                        cut_to_screen(ui, id, Pos2::new(100.0, 0.0), None, |ui| {
                             for n in 0..50 {
                                 mark_item_hot(ui, &format!("row {n}"), true, None, false);
                             }
