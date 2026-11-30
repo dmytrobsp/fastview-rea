@@ -925,7 +925,7 @@ impl Doc {
     /// record's path and files, the text encodings, then the `<base>.set` read — the `.set` file, its settings and
     /// the formula channels it defines, evaluated off the UI thread — and channel 0 selected (`0x44f245`). The
     /// alerts it raises are left in [`Doc::open_alerts`].
-    pub(crate) fn finish_open(&mut self, path: &std::path::Path, cff: fvb_core::comtrade::CffSections, enc: Encoding, prog: Option<&fvb_core::comtrade::Progress>) {
+    pub(crate) fn finish_open(&mut self, path: &std::path::Path, cff: fvb_core::comtrade::CffSections, enc: Encoding) {
         self.path = Some(path.to_path_buf());
         self.rec_path = Some(path.to_path_buf());
         self.cff = cff;
@@ -940,18 +940,13 @@ impl Doc {
         if pass.unchanged {
             self.flagged = self.osc.clone();
             self.series_gen += 1;
-            // The open's build stands: it is the counted one.
-            if let Some(p) = prog {
-                p.advance(p.recompute_steps(&self.osc).iter().fold(0u32, |a, &s| a.wrapping_add(s)));
-            }
         } else {
-            // The ОМП is not shown in a document just opened: no re-run to do. The counted build is this one, the
-            // first to use the `.set`'s flags, ratios and rate: the bar ends with it (#32).
+            // The ОМП is not shown in a document just opened: no re-run to do.
             #[cfg(test)]
             {
                 self.open_recomputes += 1;
             }
-            self.recompute_signals_counted(prog);
+            self.recompute_signals();
             alerts.extend(self.batch_error.take());
         }
         alerts.extend(self.settings_formulas(pass));
@@ -2020,33 +2015,6 @@ mod tests {
         let (runs, opened, again) = open_and_recompute(&cfg);
         assert_eq!(runs, 1);
         assert_eq!(opened, again);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// #32: a `.set` that changes what the recompute reads (an inverted channel) is applied before the bar's build:
-    /// the open's first build is not counted, the bar reaches its end only with the build that uses the `.set`.
-    #[test]
-    fn the_bar_ends_after_the_build_that_uses_the_set() {
-        let dir = temp_dir("barset");
-        let cfg = write_record(&dir);
-        let mut app = App::new();
-        app.persist = false;
-        let di = open(&mut app, &cfg);
-        app.docs[di].chans[1].invert = true;
-        app.recompute_doc(di);
-        app.track_settings();
-        assert!(app.save_active());
-        drop(app);
-        let prog = fvb_core::comtrade::Progress::default();
-        let (osc, cff) = crate::app::parse_file_for_test(&cfg, &prog);
-        let mut doc = Doc::new_progress(osc, "rec".into(), Some(&prog));
-        let ord = std::sync::atomic::Ordering::Relaxed;
-        let after_parse = prog.pos.load(ord);
-        assert!(prog.percent() < 100);
-        doc.finish_open(&cfg, cff, Encoding::Cp1251, Some(&prog));
-        assert_eq!(doc.open_recomputes, 1, "the `.set` changed the inputs");
-        assert!(prog.pos.load(ord) > after_parse && prog.percent() == 100, "the bar ends with the build that used the inverted channel");
-        assert!(doc.chans[1].invert);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

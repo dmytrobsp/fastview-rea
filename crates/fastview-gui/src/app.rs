@@ -585,12 +585,6 @@ fn parse_file(path: &std::path::Path, enc: Encoding, prog: Option<&fvb_core::com
     }
 }
 
-/// [`parse_file`] with a progress counter, for tests of the open's bar.
-#[cfg(test)]
-pub(crate) fn parse_file_for_test(path: &std::path::Path, prog: &fvb_core::comtrade::Progress) -> (Oscillogram, fvb_core::comtrade::CffSections) {
-    parse_file(path, Encoding::Cp1251, Some(prog)).unwrap()
-}
-
 /// Parse a record and build its document on the loader's thread: the
 /// original's phase 2 (`0x428490` through the `.set` apply `0x44f5b0`, the
 /// per-sample recompute) runs there too, under the progress dialog.
@@ -603,7 +597,7 @@ pub(crate) fn open_file(path: &std::path::Path, enc: Encoding, prog: Option<&fvb
             return doc;
         }
         // The `.set` read and its formula channels too (#32): the UI thread only adds the document.
-        doc.finish_open(path, cff, enc, prog);
+        doc.finish_open(path, cff, enc);
         doc
     })
 }
@@ -907,12 +901,16 @@ impl Doc {
         Self::new_progress(osc, name, None)
     }
 
-    /// [`Doc::new`] on the loader's thread (#32, L9.332). The build the `.set` may still change (stored flags,
-    /// primary values, ratios, the rate) is not counted here: the open's counter is advanced by [`Doc::finish_open`],
-    /// once the `.set` is known (the original has one recompute, `0x44f5b0`, and it is the counted one), so the bar
-    /// reaches its last value when the values the document keeps are built. A cancel stops the build at the next
-    /// channel (the document is then thrown away).
+    /// [`Doc::new`] on the loader's thread, advancing the open's counter as the derived arrays are built (#32,
+    /// L9.332): the original's recompute phase (`0x428490`) adds its steps while each channel is rebuilt, so the bar
+    /// reaches its last value when the build is done, not when the parse is. Half of the phase's steps are added once
+    /// the shown values and the phasors are in, the rest as each channel's sliding RMS is built; a cancel stops the
+    /// build at the next channel (the document is then thrown away).
     pub fn new_progress(osc: Oscillogram, name: String, prog: Option<&fvb_core::comtrade::Progress>) -> Self {
+        let steps = prog.map(|p| p.recompute_steps(&osc)).unwrap_or_default();
+        // The 32-bit counter wraps as the original's does.
+        let total = steps.iter().fold(0u32, |a, &s| a.wrapping_add(s));
+        let first_half = total / 2;
         let corr = fvb_core::freqcorr::of(&osc);
         let np = |i: usize| osc.period_of(osc.analog[i].own_rate).max(2);
         let chans: Vec<ChanView> = (0..osc.analog.len()).map(|i| ChanView::new(&osc.analog[i], i)).collect();
@@ -920,6 +918,10 @@ impl Doc {
         let shown: Vec<Option<Vec<f64>>> = (0..osc.analog.len()).map(|i| shown_series(&osc.analog[i], &chans[i], whole_period_mean(&osc.analog[i].samples, np(i)), shown_factor(&osc.analog[i], &chans[i]))).collect();
         let series: Vec<&[f64]> = (0..osc.analog.len()).map(|i| shown[i].as_deref().unwrap_or(&osc.analog[i].samples)).collect();
         let analysis = Analysis::compute_over(&osc, &series, corr);
+        if let Some(p) = prog {
+            p.advance(first_half);
+        }
+        let mut left = total - first_half;
         let mut rms: Vec<Vec<f64>> = Vec::with_capacity(series.len());
         for (i, x) in series.iter().enumerate() {
             if prog.is_some_and(|p| p.cancelled()) {
@@ -927,6 +929,12 @@ impl Doc {
                 break;
             }
             rms.push(fvb_core::freqcorr::sliding_rms(corr.map(|c| c.at_rate(osc.analog[i].own_rate)), i, x, np(i)));
+            if let Some(p) = prog {
+                // This channel's share of the second half; the last takes what is left.
+                let by = if i + 1 == series.len() { left } else { (steps[i] - steps[i] / 2).min(left) };
+                p.advance(by);
+                left -= by;
+            }
         }
         let dc_mean = osc.analog.iter().enumerate().map(|(i, c)| (whole_period_mean(&c.samples, np(i)), whole_period_mean(&adc_codes(c), np(i)))).collect();
         let flagged = osc.clone();
@@ -999,17 +1007,7 @@ impl Doc {
     /// Rebuild everything derived from the channel values after a flag
     /// change (the original's full recompute, `FUN_00428490` per channel):
     /// the flagged record, its RMS and phasors, and the formula channels.
-    #[cfg(test)]
     pub fn recompute(&mut self, show_primary: bool) {
-        self.recompute_counted(show_primary, None);
-    }
-
-    /// [`Doc::recompute`] advancing an open's counter (#32): half of the phase's steps once the phasors are in, the
-    /// rest as each channel's sliding RMS is built, the last channel taking what is left.
-    pub fn recompute_counted(&mut self, show_primary: bool, prog: Option<&fvb_core::comtrade::Progress>) {
-        let steps = prog.map(|p| p.recompute_steps(&self.osc)).unwrap_or_default();
-        let total = steps.iter().fold(0u32, |a, &s| a.wrapping_add(s));
-        let mut left = total - total / 2;
         // The record may have been re-timed or re-scaled (file parameters,
         // coefficients): rebuild the copy and the whole-period DC from it.
         self.flagged = self.osc.clone();
@@ -1023,20 +1021,12 @@ impl Doc {
             // Every readout sums the samples as the accessor returns them: times the shown factor.
             self.shown[i] = shown_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i].0, shown_factor(&self.osc.analog[i], &self.chans[i]));
             self.rms[i] = fvb_core::freqcorr::sliding_rms(self.corr_of(i), i, self.shown_samples(i), self.period_of(i));
-            if let Some(p) = prog {
-                let by = if i + 1 == steps.len() { left } else { (steps[i] - steps[i] / 2).min(left) };
-                p.advance(by);
-                left -= by;
-            }
         }
         self.flag_digital(false);
         // The correction reads the frequency channel as stored (L9.65).
         let series: Vec<&[f64]> = (0..self.osc.analog.len()).map(|i| self.shown_samples(i)).collect();
         let analysis = Analysis::compute_over(&self.flagged, &series, fvb_core::freqcorr::of(&self.osc));
         self.analysis = analysis;
-        if let Some(p) = prog {
-            p.advance(total / 2);
-        }
         // The copy was just taken: no name to bring over.
         let create = std::mem::take(&mut self.batch_makes_rows);
         // The batch's failure is its box (`0x415780` catches and posts, #174); a recompute that is no batch stays silent.
@@ -4564,11 +4554,9 @@ ASCII
         assert!(after_parse.1 < 100, "the parse leaves the bar short of its end: {after_parse:?}");
         let steps: u64 = p.recompute_steps(&osc).iter().map(|&s| u64::from(s)).sum();
         assert!(steps > 0);
-        let mut doc = Doc::new_progress(osc, "r".into(), Some(&p));
-        assert_eq!(p.pos.load(std::sync::atomic::Ordering::Relaxed), after_parse.0, "the first build is not counted: the `.set` may change it");
-        doc.finish_open(&cfg, Default::default(), Encoding::Cp1251, Some(&p));
+        let _doc = Doc::new_progress(osc, "r".into(), Some(&p));
         let pos = p.pos.load(std::sync::atomic::Ordering::Relaxed);
-        assert_eq!(u64::from(pos), u64::from(after_parse.0) + steps, "the open added exactly the recompute steps");
+        assert_eq!(u64::from(pos), u64::from(after_parse.0) + steps, "the build added exactly the recompute steps");
         assert_eq!(p.percent(), 100);
         std::fs::remove_dir_all(&dir).ok();
     }
