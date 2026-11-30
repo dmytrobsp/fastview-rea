@@ -5525,6 +5525,37 @@ mod window_tests {
         assert_eq!((w.app.merge.as_ref().unwrap().last1.clone(), w.app.merge.as_ref().unwrap().last2.clone()), (l1, l2));
     }
 
+    /// #261 follow-up (clone, two runs, each record shortened by 4 ms = its trigger offset, as after any merge):
+    /// «Объединить» pressed over a record with nothing pending runs the whole routine and hides the bar.
+    #[test]
+    fn the_merge_button_with_nothing_pending_merges_all_the_same() {
+        let mut w = Win::new();
+        let ai = w.app.active.unwrap();
+        w.app.docs[ai].selection = [app::ChanKey::Analog(0)].into_iter().collect();
+        w.app.copy_channels_for_merge();
+        w.app.paste_channels_for_merge();
+        w.idle(3);
+        // The reference: the ordinary merge of the pending lane.
+        let mut r = Win::new();
+        let ri = r.app.active.unwrap();
+        r.app.docs[ri].selection = [app::ChanKey::Analog(0)].into_iter().collect();
+        r.app.copy_channels_for_merge();
+        r.app.paste_channels_for_merge();
+        r.app.merge_records();
+        let shortened = r.app.docs[ri].osc.time.len();
+        // Another record in front, nothing pending in it.
+        w.app.dispatch(app::Command::Demo);
+        w.idle(3);
+        let front = w.app.active.unwrap();
+        assert!(w.app.docs[front].pending.is_empty() && w.app.merge.is_some());
+        let before = w.app.docs[front].osc.time.len();
+        w.app.merge_records();
+        assert!(shortened < before, "a merge shortens the record");
+        assert_eq!(w.app.docs[front].osc.time.len(), shortened, "the same shortening with nothing pending");
+        assert!(w.app.merge.is_none(), "the bar is hidden");
+        assert!(w.app.docs[front].set.modified, "the record is marked");
+    }
+
     /// #261 (clone: a pasted lane pending in one record, a second record opened, the first closed): the merge bar stays
     /// over another document, back on the pasted one it shows its lanes again, and it stays after the pasted-into
     /// document is closed with its paste still pending — its combos as last drawn, never refilled from the other

@@ -604,7 +604,10 @@ impl App {
     pub(crate) fn merge_records(&mut self) {
         let Some(ai) = self.active else { return };
         let d = &mut self.docs[ai];
-        if d.pending.is_empty() {
+        // «Объединить» with nothing pending runs the whole routine (0x47d990 leaves early only for a record with no
+        // channels): the time grid is rebuilt (the record shortens as after any merge), the batch and the silent ОМП
+        // run, the record is marked and the bar is hidden (clone, two runs, #261).
+        if d.osc.analog.is_empty() && d.osc.digital.is_empty() {
             return;
         }
         // Pending channels are read through the accessor too (`0x47e3fb`,
