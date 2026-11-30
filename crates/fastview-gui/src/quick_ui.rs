@@ -486,6 +486,15 @@ impl App {
                     // and a press on it gives it no focus).
                     crate::dialogs::group_continue(ui);
                     crate::dialogs::arrow_only_stop(ui, ui.id().with("fv_quick_bar"), bar, true);
+                    // On the formula page the sheet's own tab control (SysTabControl32, hidden by the bar's look)
+                    // follows the list in that span and keeps the arrows; it is the end of the Tab order
+                    // (clone 0.7.2: ↓ from the list reaches it, ↑ / ↓ stay, Tab -> the first control,
+                    // Shift+Tab -> the last button). The other pages' controls live in a page dialog of their own
+                    // and have no such neighbour.
+                    if self.analysis_tab == AnalysisTab::Formula {
+                        crate::dialogs::group_continue(ui);
+                        crate::dialogs::arrow_keeper_at_end(ui, ui.id().with("fv_quick_tabctl"), egui::Rect::from_min_size(bar.min, egui::vec2(1.0, 1.0)));
+                    }
                     let ok = page_index(self.analysis_tab).is_none_or(|i| self.quick[i].ok_enabled(self.analysis_tab));
                     ok_now = ok;
                     let (bw, bh, by) = (dx(75.0), dy(23.0), page_h + dy(6.0));
