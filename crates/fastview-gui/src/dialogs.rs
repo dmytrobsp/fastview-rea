@@ -289,7 +289,10 @@ impl<'o> Dlg<'o> {
                 // From a control with no tab stop (the page list, a progress bar) the dialog manager
                 // starts at that control: the next / previous stop after it in the template's order.
                 let focus = ctx.memory(|m| m.focused());
-                if let Some(at) = focus.filter(|f| !ring.iter().any(|s| s.0 == *f)).and_then(|f| items.iter().position(|s| s.0 == f)) {
+                let at_end = ctx.data(|d| d.get_temp::<(u64, egui::Id)>(id.with("fv_tab_end"))).filter(|(p, _)| p + 2 >= ctx.cumulative_pass_nr()).map(|e| e.1);
+                if focus.is_some() && focus == at_end {
+                    next = ring[if back { n - 1 } else { 0 }].0;
+                } else if let Some(at) = focus.filter(|f| !ring.iter().any(|s| s.0 == *f)).and_then(|f| items.iter().position(|s| s.0 == f)) {
                     let m = items.len();
                     if let Some(id) = (1..m).map(|i| items[if back { (at + m - i) % m } else { (at + i) % m }].0).find(|id| ring.iter().any(|s| s.0 == *id)) {
                         next = id;
@@ -1392,8 +1395,33 @@ pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, border: Color32, rows:
 /// the quick-analysis sheet's page list): it joins the arrow span being drawn and can hold the focus
 /// (a press on it gives none).
 pub fn arrow_only_stop(ui: &egui::Ui, id: egui::Id, r: Rect, enabled: bool) {
+    arrow_stop(ui, id, r, enabled, GroupKind::Bar, true);
+}
+
+/// A control with no tab stop that keeps the arrows (the property sheet's SysTabControl32, which the
+/// clone showed after the page list on the formula page): with `in_span` the arrows reach it along its span
+/// (`group_continue` before it) and never leave it; without, it is only a focus holder (the other pages).
+/// In the dialog manager's Tab order it is the end: Tab from it goes to the first stop, Shift+Tab to the
+/// last one (clone, formula page: Tab -> the page's first control, Shift+Tab -> the last button).
+/// Returns the arrow keys pressed while it holds the focus (the caller reads ← / →).
+pub fn arrow_keeper_at_end(ui: &egui::Ui, id: egui::Id, r: Rect, in_span: bool) -> Vec<egui::Key> {
+    arrow_stop(ui, id, r, true, GroupKind::Other, in_span);
+    if let Some(d) = cur_dlg(ui.ctx()) {
+        let pass = ui.ctx().cumulative_pass_nr();
+        ui.ctx().data_mut(|m| m.insert_temp(d.with("fv_tab_end"), (pass, id)));
+    }
+    if ui.ctx().memory(|m| m.has_focus(id)) {
+        take_arrows(ui.ctx())
+    } else {
+        Vec::new()
+    }
+}
+
+fn arrow_stop(ui: &egui::Ui, id: egui::Id, r: Rect, enabled: bool, kind: GroupKind, in_span: bool) {
     ui.interact(r, id, egui::Sense::focusable_noninteractive());
-    group_item(ui, id, GroupKind::Bar, enabled);
+    if in_span {
+        group_item(ui, id, kind, enabled);
+    }
     if ui.ctx().memory(|m| m.has_focus(id)) {
         // The dialog manager takes its arrows too (it is no edit).
         let pass = ui.ctx().cumulative_pass_nr();

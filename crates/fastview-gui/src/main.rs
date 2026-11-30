@@ -948,14 +948,14 @@ impl App {
                     });
                 }
                 if let (Some(h), true) = (hot, list_keys.0 || list_keys.1) {
-                    crate::popmenu::reveal(ui.ctx(), list_id.with(serial), lit.left_bottom(), h as f32 * crate::popmenu::row_pitch(), crate::popmenu::row_pitch());
+                    crate::popmenu::reveal(ui.ctx(), list_id.with(serial), lit.left_bottom(), Some(lit.top()), h as f32 * crate::popmenu::row_pitch(), crate::popmenu::row_pitch());
                 }
                 if list_keys.2 {
                     activate = hot.and_then(|h| order.get(h).copied());
                 }
                 let area = egui::Area::new(list_id.with(serial)).kind(egui::UiKind::Menu).order(egui::Order::Foreground).fixed_pos(lit.left_bottom() - egui::vec2(0.0, 1.0)).constrain_to(crate::popmenu::bounds(ui.ctx(), lit.left_bottom())).show(ui.ctx(), |ui| {
                     crate::popmenu::mfc_frame(ui, |ui| {
-                        crate::popmenu::cut_to_screen(ui, list_id.with(serial), lit.left_bottom(), |ui| {
+                        crate::popmenu::cut_to_screen(ui, list_id.with(serial), lit.left_bottom(), Some(lit.top()), |ui| {
                             for (k, i) in order.iter().copied().enumerate() {
                                 if crate::popmenu::mark_item_icon(ui, &self.docs[i].title(), None, true, None, hot == Some(k), Some(&window)).clicked() {
                                     activate = Some(i);
@@ -1146,12 +1146,12 @@ impl App {
     fn status_config_menu(&mut self, ctx: &egui::Context, texts: &[String; 6]) {
         let Some((at, opened)) = self.status_menu else { return };
         let id = egui::Id::new("fv_status_menu");
-        let pos = crate::popmenu::menu_pos(ctx, id, at);
+        let pos = crate::popmenu::menu_pos(ctx, id, at, None);
         let mut toggle = None;
         let area = egui::Area::new(id).kind(egui::UiKind::Menu).order(egui::Order::Foreground).fixed_pos(pos).constrain_to(crate::popmenu::bounds(ctx, at)).show(ctx, |ui| {
             crate::popmenu::mfc_frame_with(ui, true, false, |ui| {
                 crate::popmenu::title_band(ui, "Конфигурация строки состояния");
-                crate::popmenu::cut_to_screen(ui, id, at, |ui| {
+                crate::popmenu::cut_to_screen(ui, id, at, None, |ui| {
                     for (i, t) in texts.iter().map(String::as_str).chain(Some("НТЦ Механотроника")).enumerate() {
                         if i == 6 {
                             crate::popmenu::panel_separator(ui);
@@ -6269,7 +6269,130 @@ mod window_tests {
         // The formula editor (340): ↓ from the last button reaches the list.
         let w = sheet(app::AnalysisTab::Formula);
         let spans = crate::dialogs::arrow_spans(&w.ctx, "fv_quick_sheet");
-        assert!(spans.iter().any(|s| s.last() == Some(&GroupKind::Bar) && s.contains(&GroupKind::Push) && s.len() > 2), "{spans:?}");
+        assert!(spans.iter().any(|s| s.contains(&GroupKind::Bar) && s.contains(&GroupKind::Push) && s.len() > 2), "{spans:?}");
+    }
+
+    /// Pages 538 / 539 / 543 of the quick-analysis sheet: no check, radio or push button shares a span with
+    /// the page list, so the arrows never reach it (clone focus traces: 538's radios go on to the edit /
+    /// stay, 539's stay, 543's three radios go round among themselves; the combos and edits that end
+    /// these pages' last spans keep the arrows) (#284).
+    #[test]
+    fn the_page_list_is_out_of_the_arrows_reach_on_the_combo_ended_pages() {
+        use crate::dialogs::GroupKind;
+        for tab in [app::AnalysisTab::PhasePhase, app::AnalysisTab::Phase, app::AnalysisTab::Differential] {
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::QuickAnalysis);
+            w.app.analysis_tab = tab;
+            w.idle(4);
+            let spans = crate::dialogs::arrow_spans(&w.ctx, "fv_quick_sheet");
+            let with_bar: Vec<_> = spans.iter().filter(|s| s.contains(&GroupKind::Bar)).collect();
+            assert_eq!(with_bar.len(), 1, "{tab:?}: {spans:?}");
+            assert!(with_bar[0].iter().all(|k| matches!(k, GroupKind::Bar | GroupKind::Other)), "{tab:?}: the list's span holds a control the arrows leave from: {spans:?}");
+        }
+    }
+
+    /// The formula page (340): ↓ from the page list reaches the property sheet's tab control, which
+    /// keeps the arrows (↑ / ↓ stay) and is the end of the Tab order (Tab -> the page's first control,
+    /// Shift+Tab -> the last sheet button), and ← / → on it switch the page with the focus staying on it;
+    /// the other pages have no such control after the list (#273, clone focus traces).
+    #[test]
+    fn the_formula_pages_tab_control_follows_the_page_list_in_the_arrow_walk() {
+        use crate::dialogs::{focused_kind, GroupKind};
+        let sheet = |tab: app::AnalysisTab| {
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::QuickAnalysis);
+            w.app.analysis_tab = tab;
+            w.idle(4);
+            w
+        };
+        let kind = |w: &Win| focused_kind(&w.ctx, "fv_quick_sheet");
+        // The ring's first and last stops, by Shift+Tab (from the initial focus: the last) and Tab after it (the first).
+        let (last_stop, first_stop) = {
+            let mut w = sheet(app::AnalysisTab::Formula);
+            w.held = egui::Modifiers::SHIFT;
+            w.key(egui::Key::Tab);
+            let last = w.ctx.memory(|m| m.focused());
+            w.held = egui::Modifiers::NONE;
+            w.key(egui::Key::Tab);
+            (last, w.ctx.memory(|m| m.focused()))
+        };
+        assert_ne!(last_stop, first_stop);
+        let to_tab_control = || {
+            let mut w = sheet(app::AnalysisTab::Formula);
+            for _ in 0..40 {
+                if kind(&w) == Some(GroupKind::Push) {
+                    break;
+                }
+                w.key(egui::Key::Tab);
+            }
+            assert_eq!(kind(&w), Some(GroupKind::Push), "a button of the page reached by Tab");
+            // The page's seven buttons, then the list, then the tab control.
+            for _ in 0..6 {
+                w.key(egui::Key::ArrowDown);
+            }
+            w.key(egui::Key::ArrowDown);
+            assert_eq!(kind(&w), Some(GroupKind::Bar), "↓ from «Удалить все» reaches the page list");
+            w.key(egui::Key::ArrowDown);
+            assert_eq!(kind(&w), Some(GroupKind::Other), "↓ from the list reaches the tab control");
+            let ctl = w.ctx.memory(|m| m.focused());
+            for key in [egui::Key::ArrowDown, egui::Key::ArrowUp, egui::Key::ArrowDown] {
+                w.key(key);
+                assert_eq!(w.ctx.memory(|m| m.focused()), ctl, "the tab control keeps the arrows");
+            }
+            (w, ctl)
+        };
+        for back in [true, false] {
+            let (mut w, ctl) = to_tab_control();
+            w.held = if back { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE };
+            w.key(egui::Key::Tab);
+            let want = if back { last_stop } else { first_stop };
+            assert_eq!(w.ctx.memory(|m| m.focused()), want, "{} from the tab control reaches the ring's {} stop", if back { "Shift+Tab" } else { "Tab" }, if back { "last" } else { "first" });
+            assert_ne!(want, ctl);
+        }
+        // ← / → on it switch to the previous / next page and the focus stays on it (clone); the ends stay.
+        let (mut w, ctl) = to_tab_control();
+        for (key, want) in [
+            (egui::Key::ArrowLeft, app::AnalysisTab::Differential),
+            (egui::Key::ArrowLeft, app::AnalysisTab::Phase),
+            (egui::Key::ArrowRight, app::AnalysisTab::Differential),
+            (egui::Key::ArrowRight, app::AnalysisTab::Formula),
+            (egui::Key::ArrowRight, app::AnalysisTab::Formula),
+        ] {
+            w.key(key);
+            assert_eq!(w.app.analysis_tab, want, "{key:?}");
+            assert_eq!(w.ctx.memory(|m| m.focused()), ctl, "{key:?}: the focus stays on the tab control");
+        }
+        w.key(egui::Key::ArrowLeft);
+        assert_eq!(w.app.analysis_tab, app::AnalysisTab::Differential);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(w.ctx.memory(|m| m.focused()), ctl, "↓ stays on another page too");
+        // Tab leaves it for the new page's first stop: the first stop of a fresh sheet on that page.
+        let first_of_page = {
+            let mut f = sheet(app::AnalysisTab::Differential);
+            f.held = egui::Modifiers::SHIFT;
+            f.key(egui::Key::Tab);
+            f.held = egui::Modifiers::NONE;
+            f.key(egui::Key::Tab);
+            f.ctx.memory(|m| m.focused())
+        };
+        w.key(egui::Key::Tab);
+        assert_eq!(w.ctx.memory(|m| m.focused()), first_of_page, "Tab leaves it for the new page's first control");
+        assert_ne!(first_of_page, ctl);
+        // ← on the first page stays there, the focus on the control.
+        let (mut w, ctl) = to_tab_control();
+        for _ in 0..5 {
+            w.key(egui::Key::ArrowLeft);
+        }
+        assert_eq!(w.app.analysis_tab, app::AnalysisTab::Symmetric);
+        w.key(egui::Key::ArrowLeft);
+        assert_eq!(w.app.analysis_tab, app::AnalysisTab::Symmetric, "← on the first page stays");
+        assert_eq!(w.ctx.memory(|m| m.focused()), ctl);
+        // ↑ from the tab control's neighbour: the list goes back to «Удалить все»; other pages end at the list.
+        for tab in [app::AnalysisTab::Symmetric, app::AnalysisTab::Zero, app::AnalysisTab::PhasePhase, app::AnalysisTab::Phase, app::AnalysisTab::Differential] {
+            let w = sheet(tab);
+            let spans = crate::dialogs::arrow_spans(&w.ctx, "fv_quick_sheet");
+            assert!(spans.iter().all(|s| s.last() != Some(&GroupKind::Other) || !s.contains(&GroupKind::Bar)), "{tab:?}: {spans:?}");
+        }
     }
 
     /// A pane that slides out on hover (a foreground layer, no press) does not take the merge bar's
@@ -6476,7 +6599,7 @@ mod window_tests {
             w
         };
         let w = page(app::AnalysisTab::Formula);
-        has(&w, "fv_quick_sheet", &[Other, Push, Push, Push, Push, Push, Push, Push, Bar]);
+        has(&w, "fv_quick_sheet", &[Other, Push, Push, Push, Push, Push, Push, Push, Bar, Other]);
         let w = page(app::AnalysisTab::Symmetric);
         has(&w, "fv_quick_sheet", &[Other, Check]);
         let w = page(app::AnalysisTab::PhasePhase);
@@ -6646,7 +6769,7 @@ mod window_tests {
         check(&page(app::AnalysisTab::Phase), "fv_quick_sheet", &["ORR", "PP"]);
         check(&page(app::AnalysisTab::Differential), "fv_quick_sheet", &["ORRRRPp", "RRRO", "RRR", "cB", "PP"]);
         let mut w = page(app::AnalysisTab::Formula);
-        check(&w, "fv_quick_sheet", &["OPPPPPPPB", "PP"]);
+        check(&w, "fv_quick_sheet", &["OPPPPPPPBO", "PP"]);
         w.app.open_formula_dlg();
         w.idle(4);
         check(&w, "fv_add_formula", &["OOPP"]);
