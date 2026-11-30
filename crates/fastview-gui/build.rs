@@ -46,8 +46,8 @@ fn png(n: usize, rgba: &[u8]) -> Vec<u8> {
 }
 
 /// An RGBA picture as an .ico entry's DIB: a BITMAPINFOHEADER of twice the
-/// height (picture and mask), the 32-bit BGRA rows bottom-up, the all-clear
-/// 1-bit AND mask (the alpha channel does the shaping).
+/// height (picture and mask), the 32-bit BGRA rows bottom-up, the 1-bit
+/// AND mask set where the pixel is mostly clear.
 fn dib(n: usize, rgba: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend(40u32.to_le_bytes());

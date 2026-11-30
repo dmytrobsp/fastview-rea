@@ -1013,7 +1013,15 @@ impl App {
                                         ui.painter().with_clip_rect(er).text(er.left_center() + Vec2::new(2.0, 0.0), egui::Align2::LEFT_CENTER, text.as_str(), crate::dialogs::dlg_font(), ink);
                                         continue;
                                     }
-                                    let te = ui.put(er, egui::TextEdit::singleline(text).id(egui::Id::new(("fv_ch_rename", k))).frame(false).margin(egui::Margin::symmetric(1.0, 0.0)).desired_width(er.width() - 2.0));
+                                    // The edit opens with its caret at the start of the text (clone: F2, then typing
+                                    // gives the typed text before the name).
+                                    let eid = egui::Id::new(("fv_ch_rename", k));
+                                    if egui::TextEdit::load_state(ui.ctx(), eid).is_none() {
+                                        let mut state = egui::text_edit::TextEditState::default();
+                                        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(0))));
+                                        state.store(ui.ctx(), eid);
+                                    }
+                                    let te = ui.put(er, egui::TextEdit::singleline(text).id(eid).frame(false).margin(egui::Margin::symmetric(1.0, 0.0)).desired_width(er.width() - 2.0));
                                     te.request_focus();
                                     if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                                         st.rename = None;
@@ -1031,6 +1039,8 @@ impl App {
                                     }
                                     continue;
                                 }
+                                // A finished rename leaves no caret behind: the next one starts at the text's start.
+                                ui.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(egui::Id::new(("fv_ch_rename", key))));
                                 let resp = ui.interact(r, ui.id().with(("fv_ch_name", key)), Sense::click());
                                 // Every name in black; a renamed channel's original
                                 // name follows in (150, 150, 150) (`0x4342e3`–`0x434416`).
@@ -1153,8 +1163,9 @@ impl App {
                 ui.interact(rows, list_id, Sense::click());
                 let list_focused = crate::dialogs::tab_stop(ui, list_id, crate::dialogs::StopKind::Other);
                 // The keyboard, Excel's way, with the list focused (#214): the
-                // arrows move the selection (Shift extends it), F2 / Enter
-                // open the edit on the anchor, a typed digit starts one.
+                // arrows move the selection (Shift extends it), F2
+                // opens the edit on the anchor, a typed digit starts one; with
+                // no edit open Enter / Esc are the dialog's OK / Cancel.
                 if list_focused && st.edit.is_none() && !key_used {
                     // The dialog manager keeps the arrows from egui for the focused stop.
                     let arrows = crate::dialogs::focused_arrows(ui, list_id);
@@ -1163,7 +1174,7 @@ impl App {
                             egui::Event::Text(t) if t.chars().next().is_some_and(|c| c.is_ascii_digit() || c == '-' || c == '.') => Some(t.clone()),
                             _ => None,
                         });
-                        (i.key_pressed(egui::Key::F2) || i.key_pressed(egui::Key::Enter), typed)
+                        (i.key_pressed(egui::Key::F2), typed)
                     });
                     let arrow = arrows.first().map(|k| match k {
                         egui::Key::ArrowUp => (0, -1, 0),
@@ -1188,7 +1199,9 @@ impl App {
                         if let Some(p) = ui.input(|i| i.pointer.latest_pos()) {
                             let beyond = if p.y < rows.top() { p.y - rows.top() } else if p.y > rows.bottom() { p.y - rows.bottom() } else { 0.0 };
                             if beyond != 0.0 {
-                                ui.scroll_with_delta(Vec2::new(0.0, -beyond.signum() * (beyond.abs() * 0.4).clamp(3.0, 40.0)));
+                                // Px per 1/60 s, so the speed does not depend on the display's rate.
+                                let per_frame = ui.input(|i| i.stable_dt).clamp(1.0 / 240.0, 0.1) * 60.0;
+                                ui.scroll_with_delta(Vec2::new(0.0, -beyond.signum() * (beyond.abs() * 0.4).clamp(3.0, 40.0) * per_frame));
                                 ui.ctx().request_repaint();
                             }
                         }
@@ -1721,6 +1734,28 @@ mod ui_tests {
         assert_eq!(h.app.docs[0].osc.analog[0].id, "Ua");
     }
 
+    /// The rename edit opens with its caret at the start of the text, each time (clone: typing "Pren" in
+    /// the edit of a row named "Ua" gives "PrenUa").
+    #[test]
+    fn the_rename_edit_opens_with_the_caret_at_the_start() {
+        let mut h = Harness::new();
+        h.app.dispatch(Command::ChannelsDialog);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        for _ in 0..2 {
+            h.click(ch_cell(h.ch_origin(), Some(0), 0));
+            h.frame(vec![]);
+            h.frame(vec![egui::Event::Text("Pren".into())]);
+            h.frame(vec![]);
+            let text = h.app.dlg.channels.as_ref().unwrap().rename.as_ref().unwrap().1.clone();
+            assert!(text.starts_with("Pren") && text.ends_with("Ua"), "{text}");
+            // The edit ends (Enter would commit the typed name).
+            h.app.dlg.channels.as_mut().unwrap().rename = None;
+            h.frame(vec![]);
+            h.frame(vec![]);
+        }
+    }
+
     /// A click on another name commits the running rename, then starts
     /// that row's (VM: IA → «X», IB's edit open).
     #[test]
@@ -1915,9 +1950,6 @@ mod ui_tests {
         assert_eq!(h.app.dlg.coef.as_ref().unwrap().edit.as_ref().map(|e| e.0), Some((2, 1)), "the anchor's edit");
         h.key(egui::Key::Escape);
         assert!(h.app.dlg.coef.as_ref().unwrap().edit.is_none());
-        h.key(egui::Key::Enter);
-        assert_eq!(h.app.dlg.coef.as_ref().unwrap().edit.as_ref().map(|e| e.0), Some((2, 1)), "Enter edits too");
-        h.key(egui::Key::Escape);
         h.frame(vec![egui::Event::Text("7".into())]);
         h.frame(vec![]);
         let st = h.app.dlg.coef.as_ref().unwrap();
@@ -1926,6 +1958,9 @@ mod ui_tests {
         let st = h.app.dlg.coef.as_ref().unwrap();
         assert!(st.edit.is_none());
         assert_eq!((2..5).map(|r| (st.cells[r][0].as_str(), st.cells[r][1].as_str())).collect::<Vec<_>>(), [("7", "7"); 3]);
+        // With no edit open Enter is the dialog's OK (#214): it closes the dialog.
+        h.key(egui::Key::Enter);
+        assert!(h.app.dlg.coef.is_none(), "Enter with no edit open presses OK");
     }
 
     /// A list of 40 rows (taller than its view), opened and settled.
@@ -2009,6 +2044,11 @@ mod ui_tests {
         h.ptr(Pos2::new(a.x, view.bottom() - 5.0), None, NONE);
         let early = h.sel().iter().map(|c| c.0).max().unwrap();
         assert!(early <= last + 1, "hidden rows are not selected by geometry");
+        // The pointer below the view, before the list has scrolled (one frame): the hit is
+        // clamped to the visible rows, so a row hidden under the edge is not selected.
+        h.ptr(below, None, NONE);
+        let clamped = h.sel().iter().map(|c| c.0).max().unwrap();
+        assert!(clamped <= last + 1, "a pointer below the view clamps to the visible rows: {clamped} vs {last}");
         for _ in 0..30 {
             h.ptr(below, None, NONE);
         }
