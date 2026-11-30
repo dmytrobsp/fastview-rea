@@ -308,7 +308,8 @@ impl App {
         let d = &self.docs[di];
         let rmar = dev.margin_rect(setup);
         let k = dev.k();
-        let client_w = if self.view_width > 1.0 { self.view_width } else { 1000.0 };
+        // The view's client width, the vertical bar left out (`GetClientRect`, as #47 / #250 on screen).
+        let client_w = if self.client_width() > 1.0 { self.client_width() } else { 1000.0 };
         let (w_scr, h_scr) = ((rmar.width() / k).floor().max(1.0), (rmar.height() / k).floor().max(1.0));
         let r = w_scr / client_w;
         let page_h = (h_scr / r).floor().max(1.0);
@@ -1163,6 +1164,27 @@ mod dump {
         assert!(size.y > 4.0 * size.x, "the capped aspect: {size:?}");
         assert!(ss < (1.0 / ppp).ceil(), "the cap binds: {ss}");
         assert!(size.x * size.y * (ppp * ss) * (ppp * ss) <= SLICE_RASTER_MAX_PX * 1.01, "{ss}");
+    }
+
+    /// #257: the oscillogram's print plan scales by the view's client width (`GetClientRect`, `0x4054b0` / `0x405970`),
+    /// which leaves out the vertical scroll bar, not by the whole view's width.
+    #[test]
+    fn the_print_plan_reads_the_client_width_without_the_vertical_bar() {
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let setup = PageSetup::default();
+        let dev = Device::sheet(&setup, 110.0);
+        app.view_width = 1234.0;
+        app.view_rects = Some((Rect::from_min_size(Pos2::ZERO, Vec2::new(1234.0, 500.0)), Rect::from_min_size(Pos2::ZERO, Vec2::new(1217.0, 500.0))));
+        let plan = app.osc_plan(0, &dev, &setup);
+        assert_eq!(plan.client_w, 1217.0, "the plot's width, the bar left out");
+        // The page's height in client px follows the same ratio R = printable width / client width.
+        let rmar = dev.margin_rect(&setup);
+        let r = (rmar.width() / dev.k()).floor() / 1217.0;
+        assert_eq!(plan.page_h, ((rmar.height() / dev.k()).floor() / r).floor());
+        // No view drawn yet: the width that was set.
+        app.view_rects = None;
+        assert_eq!(app.osc_plan(0, &dev, &setup).client_w, 1234.0);
     }
 
     #[test]
