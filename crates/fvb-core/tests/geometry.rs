@@ -504,3 +504,18 @@ fn two_huge_circles_combine_quickly() {
     assert_eq!(ext.fract(), 0.0);
     assert!(t0.elapsed().as_secs_f64() < 2.0, "{:?}", t0.elapsed());
 }
+
+/// #296 re-review 2: a big circle cut by a wedge keeps its exact region (no bounding-box shortcut): r 2500 at the
+/// origin `and` a thin wedge along the diagonal (y between 0.9 x and 1.1 x) reaches 1858, not the box's 2499.
+#[test]
+fn a_big_circle_cut_by_a_wedge_is_exact() {
+    for (r, lo, hi) in [(2500.0, 1850.0, 1866.0), (6000.0, 4400.0, 4600.0)] {
+        let far = r * 1.1;
+        let body = format!(
+            r#"{}<circle mode="on" type="and" radius="{r}" xcenter="0" ycenter="0"/>"#,
+            polypoint(&[(0.0, 0.0), (far, far * 0.9), (far, far * 1.1)])
+        );
+        let ext = extent_of(&body);
+        assert!(ext >= lo && ext <= hi, "r {r}: {ext}");
+    }
+}
