@@ -238,6 +238,9 @@ impl App {
         };
         let job = self.print_job(di, dev, setup);
         let fonts = self.print.fonts.clone();
+        // The printing status window, up before the first page is made and over the frame until the job ends (#262);
+        // the PDF file entry has none.
+        let status = printer.as_deref().map(|p| crate::printstatus::Status::open(crate::sysdlg::owner(), &self.docs[di].title(), p));
         // With nothing ticked MFC still prints one empty sheet.
         let imgs: Vec<Canvas> = if job.pages.is_empty() {
             vec![Canvas::white(dev.w, dev.h)]
@@ -250,7 +253,8 @@ impl App {
             // its modal loop where it is called: outside the egui frame, from a posted message, like every system
             // dialog (#190).
             Some(p) => {
-                let job = crate::sysdlg::Job::Print(Box::new(move || spool::print(&p, &title, &imgs, &dev, &setup).is_ok()));
+                let status = status.expect("opened for a printer");
+                let job = crate::sysdlg::Job::Print(Box::new(move || spool::print(&p, &title, &imgs, &dev, &setup, &status).is_ok()));
                 self.pick(job, |app, _, done| {
                     // MFC's OnFilePrint: a printer DC that fails or a StartDoc
                     // of −1 shows string 61702 in an MB_OK box (`0x10232bcf`,
