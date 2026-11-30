@@ -6055,6 +6055,21 @@ mod window_tests {
         assert_eq!(focused(&w), cancel, "and back");
     }
 
+    /// A load in flight with the progress dialog up is modal as the original's (DIALOG 492): the frame takes no
+    /// input while it is shown (docs/IMPROVEMENTS.md, "The window never waits for the loader").
+    #[test]
+    fn a_big_load_in_flight_blocks_the_frames_input() {
+        let mut w = Win::new();
+        w.idle(3);
+        assert!(!w.app.modal_up);
+        let _tx = w.app.test_hold_loading();
+        w.idle(3);
+        assert!(w.app.modal_up, "the loading dialog is up: the frame is modal");
+        let at = w.view_state();
+        w.key(egui::Key::ArrowRight);
+        assert_eq!(w.view_state(), at, "the view takes no key while the load runs");
+    }
+
     /// The quick-analysis sheet's page list is the last member of the last span of a page: on a clone
     /// (536, 537, the formula page) ↓ from the last control of that span moves the focus to the list and
     /// the next arrow goes round; a lone «Отключить» passes the focus to the list and back (#239). The

@@ -335,8 +335,9 @@ misbehaves and the better behaviour is obvious (the maintainer,
   dialog (`0x44f1f8`–`0x44f245`, `0x44f311`–`0x44f352`, the worker `0x44f410`; L9.31). Ours never waits: «Отмена»
   drops the load at once and the loader stops at its next poll unseen, and a small record is read on the thread too.
   The counters, the 500 ms bar steps and the cancel rules are the original's. Reason: a window that does not answer
-  after a cancel looks like a hang; the difference is small. Whether ours blocks input to the frame during a load as
-  the original's modal dialog does was not checked. The record: L9.31, L9.268, L9.332, L9.441.
+  after a cancel looks like a hang; the difference is small. Ours blocks input to the frame while the progress
+  dialog is up, as the original's modal dialog does: DIALOG 492 is drawn by `dialogs::dlg`, so `modal_up` holds and the
+  frame takes no pointer or key input (a test pins it). The record: L9.31, L9.268, L9.332, L9.441.
 - **Alt+F4 right after a pane's caption ✕ (#43).** Observed on a clone: right after the caption ✕ hid the vector
   diagram's pane, an Alt+F4 did nothing in the original (the window stayed and nothing was saved); on its own Alt+F4
   closes the window. The cause was not read. Ours closes the window every time. Reason: it looks like a focus slip,
