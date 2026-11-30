@@ -165,7 +165,9 @@ mod win {
         held != 0 && current != 0 && current != held
     }
 
-    /// Whether our frame is minimised, or the foreground window is another program's (or none).
+    /// Whether our frame is minimised, or the foreground window is another program's. No foreground window
+    /// at all is not counted: Windows reports none for an instant while the activation changes, and the pick must
+    /// not end on one tick of the timer (Win+D, Alt+Tab and the Start menu all put a window of another program in front).
     fn frame_displaced() -> bool {
         let Some(f) = crate::minsize::frame() else { return false };
         // SAFETY: queries only.
@@ -178,7 +180,7 @@ mod win {
             if !fg.is_null() {
                 GetWindowThreadProcessId(fg, &mut pid);
             }
-            fg.is_null() || pid != GetCurrentProcessId()
+            !fg.is_null() && pid != GetCurrentProcessId()
         }
     }
 

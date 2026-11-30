@@ -6292,8 +6292,8 @@ mod window_tests {
 
     /// The formula page (340): ↓ from the page list reaches the property sheet's tab control, which
     /// keeps the arrows (↑ / ↓ stay) and is the end of the Tab order (Tab -> the page's first control,
-    /// Shift+Tab -> the last sheet button); the other pages have no such control after the list (#273,
-    /// clone focus traces).
+    /// Shift+Tab -> the last sheet button), and ← / → on it switch the page with the focus staying on it;
+    /// the other pages have no such control after the list (#273, clone focus traces).
     #[test]
     fn the_formula_pages_tab_control_follows_the_page_list_in_the_arrow_walk() {
         use crate::dialogs::{focused_kind, GroupKind};
@@ -6305,7 +6305,18 @@ mod window_tests {
             w
         };
         let kind = |w: &Win| focused_kind(&w.ctx, "fv_quick_sheet");
-        let walk = |back: bool| {
+        // The ring's first and last stops, by Shift+Tab (from the initial focus: the last) and Tab after it (the first).
+        let (last_stop, first_stop) = {
+            let mut w = sheet(app::AnalysisTab::Formula);
+            w.held = egui::Modifiers::SHIFT;
+            w.key(egui::Key::Tab);
+            let last = w.ctx.memory(|m| m.focused());
+            w.held = egui::Modifiers::NONE;
+            w.key(egui::Key::Tab);
+            (last, w.ctx.memory(|m| m.focused()))
+        };
+        assert_ne!(last_stop, first_stop);
+        let to_tab_control = || {
             let mut w = sheet(app::AnalysisTab::Formula);
             for _ in 0..40 {
                 if kind(&w) == Some(GroupKind::Push) {
@@ -6327,14 +6338,34 @@ mod window_tests {
                 w.key(key);
                 assert_eq!(w.ctx.memory(|m| m.focused()), ctl, "the tab control keeps the arrows");
             }
+            (w, ctl)
+        };
+        for back in [true, false] {
+            let (mut w, ctl) = to_tab_control();
             w.held = if back { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE };
             w.key(egui::Key::Tab);
-            assert_ne!(w.ctx.memory(|m| m.focused()), ctl);
-            (kind(&w), w.ctx.memory(|m| m.focused()))
-        };
-        assert_eq!(walk(true).0, Some(GroupKind::Push), "Shift+Tab from the tab control reaches the last sheet button");
-        let (k, _) = walk(false);
-        assert_eq!(k, Some(GroupKind::Other), "Tab from the tab control wraps to the page's first control (the list view)");
+            let want = if back { last_stop } else { first_stop };
+            assert_eq!(w.ctx.memory(|m| m.focused()), want, "{} from the tab control reaches the ring's {} stop", if back { "Shift+Tab" } else { "Tab" }, if back { "last" } else { "first" });
+            assert_ne!(want, ctl);
+        }
+        // ← / → on it switch to the previous / next page and the focus stays on it (clone); the ends stay.
+        let (mut w, ctl) = to_tab_control();
+        for (key, want) in [
+            (egui::Key::ArrowLeft, app::AnalysisTab::Differential),
+            (egui::Key::ArrowLeft, app::AnalysisTab::Phase),
+            (egui::Key::ArrowRight, app::AnalysisTab::Differential),
+            (egui::Key::ArrowRight, app::AnalysisTab::Formula),
+            (egui::Key::ArrowRight, app::AnalysisTab::Formula),
+        ] {
+            w.key(key);
+            assert_eq!(w.app.analysis_tab, want, "{key:?}");
+            assert_eq!(w.ctx.memory(|m| m.focused()), ctl, "{key:?}: the focus stays on the tab control");
+        }
+        w.key(egui::Key::ArrowLeft);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(w.ctx.memory(|m| m.focused()), ctl, "↓ stays on another page too");
+        w.key(egui::Key::Tab);
+        assert_ne!(w.ctx.memory(|m| m.focused()), ctl, "Tab leaves it for the new page's first control");
         // ↑ from the tab control's neighbour: the list goes back to «Удалить все»; other pages end at the list.
         for tab in [app::AnalysisTab::Symmetric, app::AnalysisTab::Zero, app::AnalysisTab::PhasePhase, app::AnalysisTab::Phase, app::AnalysisTab::Differential] {
             let w = sheet(tab);
