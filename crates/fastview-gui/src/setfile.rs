@@ -595,7 +595,7 @@ impl Doc {
             // shown in 866 is saved as «(ўбв.)»).
             let key = match (&c.name_raw, pending) {
                 (Some(r), true) => comtrade::decode_bytes(&r.bytes, Encoding::Cp1251),
-                _ => c.name.clone(),
+                _ => c.def_name().to_string(),
             };
             let (flags, known) = if pending {
                 ((self.computed_flags(j) & !flag::COMPUTED) | flag::PENDING | if c.adc_counts { flag::ADC } else { 0 }, (known_c & !flag::COMPUTED) | flag::PENDING | flag::ADC)
@@ -614,6 +614,8 @@ impl Doc {
             // formula channel's alias is the file's own.
             let alias = if pending {
                 c.name_raw.as_ref().filter(|r| r.alias).map_or_else(String::new, |_| c.name.clone())
+            } else if c.key.is_some() {
+                c.name.clone()
             } else {
                 t.section(&key).map_or_else(String::new, |s| s.get_str("AliasName", ""))
             };
@@ -861,7 +863,7 @@ impl Doc {
             }
         }
         for j in 0..d.computed.len() {
-            let Some(sec) = d.set.tree.section(&d.computed[j].name).cloned() else { continue };
+            let Some(sec) = d.set.tree.section(d.computed[j].def_name()).cloned() else { continue };
             let cur = ChannelRec { show_flags: d.computed_flags(j), primary_mul: 1.0, secondary_mul: 1.0, alias: String::new(), custom_color: None };
             let r = recset::read_channel(&sec, &cur);
             let c = &mut d.computed[j];
@@ -879,6 +881,12 @@ impl Doc {
             c.mode = mode_of(r.show_flags);
             if let Some(v) = r.custom_color {
                 (c.color, c.custom_color) = (from_colorref(v), true);
+            }
+            // A non-empty AliasName becomes the shown name (`0x427d20`: `0x427e1d`–`0x427e66`, the same for a formula
+            // channel as for a file one; #256), the definition's name kept as its key (`ch+0x64`). Nothing refuses a
+            // name another channel has: the reader compares only with the empty string.
+            if is_formula(c) && !r.alias.is_empty() && r.alias != c.name {
+                c.key = Some(std::mem::replace(&mut c.name, r.alias));
             }
             d.reflag_computed(j);
         }
@@ -1818,7 +1826,8 @@ mod tests {
         let mut app = App::new();
         app.persist = false;
         let di = open(&mut app, &cfg);
-        assert_eq!(app.docs[di].computed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["X"]);
+        // The alias is the shown name (#256); the definition and the section keep "X".
+        assert_eq!(app.docs[di].computed.iter().map(|c| (c.name.as_str(), c.def_name())).collect::<Vec<_>>(), [("Хт", "X")]);
         let mut t = app.docs[di].set.tree.clone();
         app.docs[di].store_settings(&mut t, false);
         for k in [key.as_str(), "X"] {
@@ -1833,12 +1842,50 @@ mod tests {
         again.load_bytes(&std::fs::read(dir.join("rec.set")).unwrap());
         assert_eq!(again.section(&key).unwrap().get_dbl("PrimaryMul", 0.0), 1234.5);
         assert_eq!(again.section("X").unwrap().get_dbl("SecondaryMul", 0.0), 7.25);
-        // A section that never held any writes 1 / 1 and no alias, as the constructors give.
+        // A section that was removed writes 1 / 1 (as the constructors give) and the alias the channel now holds (`+0x6c`).
         let mut t2 = app.docs[di].set.tree.clone();
         t2.sections.remove("X");
         app.docs[di].store_settings(&mut t2, false);
         let x = t2.section("X").unwrap();
-        assert_eq!((x.get_dbl("PrimaryMul", 0.0), x.get_dbl("SecondaryMul", 0.0), x.get_str("AliasName", "-")), (1.0, 1.0, String::new()));
+        assert_eq!((x.get_dbl("PrimaryMul", 0.0), x.get_dbl("SecondaryMul", 0.0), x.get_str("AliasName", "-")), (1.0, 1.0, "Хт".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #256, `0x427d20` (`0x427e1d`–`0x427e66`; a clone run): a hand-edited formula channel's non-empty AliasName is
+    /// shown as its name, like a file channel's. The definition keeps its own name (`ch+0x64`): the list, the
+    /// section and later recomputes use it, the alias is written back, and nothing else in the file changes.
+    #[test]
+    fn a_formula_channels_alias_is_its_shown_name() {
+        let dir = temp_dir("fmalias");
+        let cfg = write_record(&dir);
+        let xml = "<settings><category name=\"CalculatedChannels\" Channel0=\"X,Ua+Ub\" Channel1=\"Y,Ua-Ub\"/><category name=\"X\" AliasName=\"Хт7\" ShowFlags=\"225\"/></settings>";
+        std::fs::write(dir.join("rec.set"), fvb_core::settree::utf16le_crlf(xml)).unwrap();
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &cfg);
+        let d = &app.docs[di];
+        assert_eq!(d.computed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Хт7", "Y"], "the alias is the shown name; no alias, the formula's");
+        assert_eq!(crate::chandlg::row_name(d, ChanKey::Computed(0)), "Хт7");
+        assert_eq!(d.definition_pairs(), vec![("X".to_string(), "Ua+Ub".to_string()), ("Y".to_string(), "Ua-Ub".to_string())]);
+        // A full recompute re-evaluates the definitions by their own names: no channel is added, none renamed.
+        let n = d.computed.len();
+        app.recompute_doc(di);
+        let d = &app.docs[di];
+        assert_eq!((d.computed.len(), d.computed[0].name.as_str(), d.computed[0].def_name()), (n, "Хт7", "X"));
+        // The section stays under the definition's name with the alias in it; no section under the alias.
+        let mut t = d.set.tree.clone();
+        d.store_settings(&mut t, false);
+        assert_eq!(t.section("X").unwrap().get_str("AliasName", "-"), "Хт7");
+        assert!(t.section("Хт7").is_none());
+        assert_eq!(t.section("Y").unwrap().get_str("AliasName", "-"), "");
+        // Through a save and an open again.
+        app.docs[di].set.modified = true;
+        assert!(app.save_active());
+        drop(app);
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &cfg);
+        assert_eq!(app.docs[di].computed.iter().map(|c| (c.name.as_str(), c.def_name())).collect::<Vec<_>>(), [("Хт7", "X"), ("Y", "Y")]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

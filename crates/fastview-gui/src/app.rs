@@ -346,6 +346,10 @@ impl ChanView {
 #[derive(Debug, Clone)]
 pub struct Computed {
     pub name: String,
+    /// The name the channel was defined under (`ch+0x64`), kept while the shown name is the `.set`'s AliasName
+    /// (`0x427d20` copies it into the shown name, `ch+0x68`, #256): the definition list, the formula editor's rows and
+    /// the channel's section in the `.set` keep it. `None`: the shown name is the definition's.
+    pub key: Option<String>,
     pub formula: String,
     pub samples: Vec<f64>,
     pub color: egui::Color32,
@@ -411,6 +415,11 @@ pub struct Computed {
 static NEXT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl Computed {
+    /// The name of the channel's definition: the list's row, the `.set` section (`ch+0x64`).
+    pub fn def_name(&self) -> &str {
+        self.key.as_deref().unwrap_or(&self.name)
+    }
+
     /// The canonical unit the readouts and the eligibility tests read
     /// (`0x414c30`): none in ADC mode (a pasted lane takes the mode).
     pub fn canon_unit(&self) -> &str {
@@ -425,6 +434,7 @@ impl Computed {
         let samples_raw = samples.clone();
         Computed {
             name,
+            key: None,
             formula,
             samples,
             color,
@@ -1144,10 +1154,10 @@ impl Doc {
     /// in the present order: the channels, then the rows).
     pub fn definition_list(&self) -> Vec<Def> {
         let mut v: Vec<Def> = (0..self.computed.len()).filter(|&j| crate::setfile::is_formula(&self.computed[j])).map(Def::Chan).collect();
-        v.extend((0..self.loose_defs.len()).filter(|&i| !self.computed.iter().any(|c| c.name == self.loose_defs[i].0)).map(Def::Loose));
+        v.extend((0..self.loose_defs.len()).filter(|&i| !self.computed.iter().any(|c| c.def_name() == self.loose_defs[i].0)).map(Def::Loose));
         let pos = |d: &Def| {
             let n = match d {
-                Def::Chan(j) => &self.computed[*j].name,
+                Def::Chan(j) => self.computed[*j].def_name(),
                 Def::Loose(i) => &self.loose_defs[*i].0,
             };
             self.def_order.iter().position(|o| o == n).unwrap_or(usize::MAX)
@@ -1161,7 +1171,7 @@ impl Doc {
         self.definition_list()
             .into_iter()
             .map(|d| match d {
-                Def::Chan(j) => (self.computed[j].name.clone(), self.computed[j].formula.clone()),
+                Def::Chan(j) => (self.computed[j].def_name().to_string(), self.computed[j].formula.clone()),
                 Def::Loose(i) => self.loose_defs[i].clone(),
             })
             .collect()
@@ -1178,7 +1188,7 @@ impl Doc {
         let names: Vec<String> = seq
             .iter()
             .map(|d| match d {
-                Def::Chan(j) => self.computed[*j].name.clone(),
+                Def::Chan(j) => self.computed[*j].def_name().to_string(),
                 Def::Loose(i) => self.loose_defs[*i].0.clone(),
             })
             .collect();
@@ -1197,7 +1207,7 @@ impl Doc {
                 let tail: Vec<String> = names[si + 1..].iter().cloned().chain(new_names.iter().cloned()).collect();
                 match def {
                     Def::Chan(j) => {
-                        let batch = [(self.computed[*j].name.clone(), self.computed[*j].formula.clone())];
+                        let batch = [(self.computed[*j].def_name().to_string(), self.computed[*j].formula.clone())];
                         let mut out = self.eval_formulas_before(&done, &batch, &tail, show_primary)?;
                         if let Some(new) = out.pop() {
                             self.computed[*j].set_values(new.samples, new.phasors);

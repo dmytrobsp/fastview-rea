@@ -109,7 +109,7 @@ impl App {
         let Some(d) = self.active_doc_mut() else { return };
         let mut loose = Vec::new();
         for (name, formula) in rows {
-            match d.computed.iter_mut().find(|c| c.name == name && crate::setfile::is_formula(c)) {
+            match d.computed.iter_mut().find(|c| c.def_name() == name && crate::setfile::is_formula(c)) {
                 Some(c) => c.formula = formula,
                 None => loose.push((name, formula)),
             }
@@ -186,9 +186,9 @@ impl App {
         d.sync_flagged_names();
         let before = d.computed.clone();
         for (ri, (name, formula)) in rows.iter().enumerate() {
-            let found = d.computed.iter().position(|c| c.name == *name).or_else(|| {
+            let found = d.computed.iter().position(|c| c.def_name() == *name).or_else(|| {
                 let l = name.to_lowercase();
-                d.computed.iter().position(|c| c.name.to_lowercase() == l)
+                d.computed.iter().position(|c| c.def_name().to_lowercase() == l)
             });
             let existing: Vec<_> = d.computed.iter().enumerate().filter(|(i, _)| Some(*i) != found).map(|(_, c)| c.as_core()).collect();
             let batch = [(name.clone(), formula.clone())];
