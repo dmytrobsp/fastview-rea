@@ -286,9 +286,11 @@ fn unit_rect(x: f64, y: f64) -> IShapes {
 /// diamond's apex reaching 51 scales as 50; #226, clone); a circle is the
 /// `Ellipse` of its box rounded outward, drawn into a path (`0x40a170`), so
 /// — GDI's compatible mode, the DC's default — without the box's right and
-/// bottom edges and, from the path's scan conversion, its top row and left
-/// column (VM: «БМРЗ - Защита генераторов (с 2025 г.в.)» scales to 64 Ом, an
-/// 8 Ом cell, not 65 / 9); an ellipse is drawn into a path as the box
+/// bottom edges, its Béziers flattened and converted by [`scan_region`] as
+/// they are, not rounded to the grid: an even box's tips lie off the lattice,
+/// so the tip row and column have no pixel (VM: «БМРЗ - Защита генераторов
+/// (с 2025 г.в.)» scales to 64 Ом, an 8 Ом cell, not 65 / 9; 92 probes, bare
+/// and clipped by a band of rows, #283); an ellipse is drawn into a path as the box
 /// ⌊−a/2⌋…⌈a/2⌉−1 × ⌊−b/2⌋…⌈b/2⌉−1 (no right or bottom edge), the path read
 /// back, its points turned about the origin, rounded and moved to
 /// (R(cx), R(−cy)), and the turned path converted to a region (`0x40a5d0`),
@@ -386,10 +388,10 @@ fn scan_region(ring: &[Pt]) -> IShapes {
     out
 }
 
-/// GDI's `Ellipse` path of the box `l..r` × `t..b` as `GetPath` gives it:
-/// four Béziers from the right end (kappa 0.5523), every point on the pixel
-/// grid (nearest, ties up).
-fn ellipse_path(l: f64, t: f64, r: f64, b: f64) -> [Pt; 13] {
+/// GDI's `Ellipse` path of the box `l..r` × `t..b` (the corners inclusive): four
+/// Béziers from the right end, kappa 0.5523, the points as exact as the path
+/// holds them.
+fn ellipse_beziers(l: f64, t: f64, r: f64, b: f64) -> [Pt; 13] {
     const K: f64 = 0.552_284_749_830_793_6;
     let (cx, cy, rx, ry) = ((l + r) / 2.0, (t + b) / 2.0, (r - l) / 2.0, (b - t) / 2.0);
     let (kx, ky) = (K * rx, K * ry);
@@ -408,7 +410,12 @@ fn ellipse_path(l: f64, t: f64, r: f64, b: f64) -> [Pt; 13] {
         [cx + rx, cy - ky],
         [cx + rx, cy],
     ]
-    .map(|p| [rnd(p[0]), rnd(p[1])])
+}
+
+/// The same as `GetPath` gives it back: every point on the pixel grid
+/// (nearest, ties up).
+fn ellipse_path(l: f64, t: f64, r: f64, b: f64) -> [Pt; 13] {
+    ellipse_beziers(l, t, r, b).map(|p| [rnd(p[0]), rnd(p[1])])
 }
 
 /// The polygon a Bézier path (3k + 1 points) flattens to. GDI flattens each
@@ -468,12 +475,18 @@ fn device_region(v: &FigureValues) -> IShapes {
         }
         FigureValues::Circle { center: [cx, cy], radius } => {
             let r = radius.abs();
-            // `Ellipse` into a path in GDI's compatible mode leaves out the
-            // box's right and bottom edges (L9.285), and `PathToRegion`'s scan
-            // conversion its top row and left column, the tips (clone, #194).
-            let (l, t, rt, b) = ((cx - r).floor() + 1.0, (-(cy + r)).floor() + 1.0, (cx + r).ceil() - 1.0, (r - cy).ceil() - 1.0);
-            let ring = ellipse_points([(l + rt) / 2.0, (t + b) / 2.0], (rt - l) / 2.0, (b - t) / 2.0, 0.0);
-            (simplify_ring(ring), [cx.ceil(), cy.ceil()])
+            // The `Ellipse` of the box rounded outward, drawn into a path in
+            // GDI's compatible mode — the box's right and bottom edges left
+            // out (L9.285) — and converted by `PathToRegion` straight away
+            // (`0x40a170`; the ellipse's goes through `GetPath`, which rounds
+            // its points to the grid). The path's tips lie off the lattice
+            // when the box has an even width (its centre half a unit from the
+            // grid), and a tip's row or column has no pixel then: the lost top
+            // row and left column of clone probes (60 of them equal, #194,
+            // #283), none lost for an odd width.
+            let (l, t, rt, b) = ((cx - r).floor(), (-(cy + r)).floor(), (cx + r).ceil() - 1.0, (r - cy).ceil() - 1.0);
+            let region = if rt > l && b > t { scan_region(&flatten_bezier(&ellipse_beziers(l, t, rt, b))) } else { Vec::new() };
+            (region, [cx.ceil(), cy.ceil()])
         }
         FigureValues::Ellipse { center: [cx, cy], width, height, angle } => {
             let (a, b) = (width.abs(), height.abs());

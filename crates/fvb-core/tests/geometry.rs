@@ -236,6 +236,70 @@ fn the_flattening_of_a_turned_ellipse_halves_each_piece_to_a_half_pixel() {
     }
 }
 
+/// #283: a circle is the `Ellipse` of its box rounded outward, drawn into a path straight away
+/// (`0x40a170`, not rounded to the grid as the ellipse's `GetPath` round trip does), its right and bottom
+/// edges left out, then converted by the scan rule: the lost top row and left column are the tips of a
+/// path whose centre is half a unit off the grid (an even box), and an odd box keeps them. A region's
+/// box is whole whatever clips it. 39 clone probes (original 5.2.1; synthetic circles at the plane
+/// scale's 50 | 51 step, bare or cut to a band of rows by a wide rectangle: whether the extent reached 51 or
+/// stayed 50); each row is (x centre, y centre, radius, the band rectangle's x0, y0, x1, y1, reaches 51).
+#[test]
+fn a_circles_region_is_its_ellipse_path_scan_converted() {
+    let probes: &[(f64, f64, f64, Option<[f64; 4]>, bool)] = &[
+        (-39.0, 0.0, 12.0, None, false),
+        (-40.0, 0.0, 12.0, None, true),
+        (0.0, 40.0, 12.0, None, true),
+        (0.0, 31.0, 20.5, None, true),
+        (0.0, 18.0, 33.3, None, true),
+        (0.0, 12.0, 40.0, None, true),
+        (0.0, 7.0, 44.7, None, true),
+        (0.0, 39.5, 12.0, None, true),
+        (0.0, 18.5, 33.0, None, true),
+        (0.0, 7.5, 44.0, None, true),
+        (-18.0, -24.0, 35.7, Some([-100.0, -12.0, 100.0, 4.0]), true),
+        (-12.5, -19.5, 39.0, Some([-100.0, -15.0, 100.0, 3.0]), true),
+        (26.0, 39.0, 27.5, Some([-100.0, 17.0, 100.0, 27.0]), false),
+        (30.0, 10.5, 36.5, Some([-100.0, -28.0, 100.0, -20.0]), false),
+        (31.5, -9.0, 28.5, Some([-100.0, 11.0, 100.0, 29.0]), true),
+        (-3.5, 22.0, 47.0, Some([-100.0, 15.0, 100.0, 27.0]), false),
+        (-20.0, -29.5, 44.7, Some([-100.0, 2.0, 100.0, 8.0]), true),
+        (-29.0, 22.0, 49.7, Some([-100.0, -35.0, 100.0, -22.0]), false),
+        (-27.0, -11.5, 26.3, Some([-100.0, -2.0, 100.0, 16.0]), true),
+        (22.5, 36.5, 28.0, Some([-100.0, 12.0, 100.0, 30.0]), false),
+        (-3.0, -1.5, 56.5, Some([-100.0, 28.0, 100.0, 34.0]), true),
+        (8.5, 17.5, 54.0, Some([-100.0, -25.0, 100.0, -17.0]), false),
+        (2.0, -8.5, 49.0, Some([-100.0, -14.0, 100.0, 4.0]), false),
+        (-15.0, -6.0, 40.5, Some([-100.0, 11.0, 100.0, 18.0]), true),
+        (-8.5, 7.5, 43.5, Some([-100.0, -14.0, 100.0, 3.0]), true),
+        (-34.5, 16.0, 52.5, Some([-100.0, -43.0, 100.0, -34.0]), false),
+        (-16.0, 28.5, 34.3, Some([-100.0, 21.0, 100.0, 37.0]), true),
+        (-9.0, 13.5, 47.7, Some([-100.0, -16.0, 100.0, -9.0]), false),
+        (-20.5, -2.5, 39.3, Some([-100.0, -39.0, 100.0, -26.0]), true),
+        (-14.5, 17.0, 56.3, Some([-100.0, -35.0, 100.0, -25.0]), true),
+        (4.5, -7.5, 57.0, Some([-100.0, 25.0, 100.0, 35.0]), true),
+        (36.0, -16.5, 27.0, Some([-100.0, 5.0, 100.0, 14.0]), false),
+        (14.5, -29.5, 35.7, Some([-100.0, -44.0, 100.0, -29.0]), false),
+        (29.5, 12.0, 47.3, Some([-100.0, -38.0, 100.0, -30.0]), false),
+        (-22.5, -17.5, 50.0, Some([-100.0, 22.0, 100.0, 37.0]), true),
+        (-13.0, -3.5, 45.5, Some([-100.0, 20.0, 100.0, 27.0]), true),
+        (-31.0, 26.0, 29.5, Some([-100.0, -12.0, 100.0, 4.0]), false),
+        (22.5, 32.0, 28.7, Some([-100.0, 18.0, 100.0, 25.0]), false),
+        (-24.0, 5.0, 42.5, Some([-100.0, -39.0, 100.0, -28.0]), false),
+    ];
+    for (cx, cy, r, clip, reaches) in probes {
+        let body = match clip {
+            Some([x0, y0, x1, y1]) => format!(
+                r#"{}<circle mode="on" type="and" xcenter="{cx}" ycenter="{cy}" radius="{r}"/>"#,
+                polypoint(&[(*x0, *y0), (*x1, *y0), (*x1, *y1), (*x0, *y1)])
+            ),
+            None => format!(r#"<circle mode="on" xcenter="{cx}" ycenter="{cy}" radius="{r}"/>"#),
+        };
+        let ext = extent_of(&body);
+        assert_eq!(ext >= 51.0, *reaches, "circle r {r} at ({cx}, {cy}), band {clip:?}: extent {ext}");
+        assert_eq!(ext.fract(), 0.0, "a region's box is whole: circle r {r} at ({cx}, {cy}), band {clip:?}");
+    }
+}
+
 /// Figures fold in document order: A, then `not` B, then `or` C gives
 /// (A − B) ∪ C — C survives inside the cut-out. Grouping all unions before
 /// the differences would erase it.
