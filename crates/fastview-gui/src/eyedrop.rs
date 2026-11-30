@@ -66,6 +66,12 @@ pub trait ScreenSource {
     fn capture_lost(&self) -> bool {
         false
     }
+    /// True when the frame was minimised or deactivated (Win+D, Alt+Tab, another program's window in
+    /// front) or the helper popup lost its place while the mode ran: the mode ends, the starting colour
+    /// goes back (#275).
+    fn displaced(&self) -> bool {
+        false
+    }
     /// Shows the picker's cursor (the system's cross; the original's own
     /// picker artwork is not reused) wherever the pointer is.
     fn show_cursor(&mut self) {}
@@ -141,13 +147,14 @@ impl ScreenSource for NoScreen {
 mod win {
     use super::ScreenSource;
     use eframe::egui::Color32;
-    use windows_sys::Win32::Foundation::{HWND, POINT};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC, CLR_INVALID};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetCapture, ReleaseCapture, SetCapture};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetSystemMetrics, LoadCursorW, RegisterClassW, SetCursor, ShowWindow, IDC_CROSS, SM_CXVIRTUALSCREEN,
-        SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOWNOACTIVATE, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, IsIconic, IsWindowVisible, KillTimer, SetTimer, WM_TIMER, LoadCursorW, RegisterClassW, SetCursor, ShowWindow, IDC_CROSS, SM_CXVIRTUALSCREEN,
+        SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_SHOWNOACTIVATE, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     };
 
     /// Whether the capture, now held by `current` (0: nobody), counts as
@@ -156,6 +163,36 @@ mod win {
     /// up reaches our passes.
     pub fn lost(held: isize, current: isize) -> bool {
         held != 0 && current != 0 && current != held
+    }
+
+    /// Whether our frame is minimised, or the foreground window is another program's (or none).
+    fn frame_displaced() -> bool {
+        let Some(f) = crate::minsize::frame() else { return false };
+        // SAFETY: queries only.
+        unsafe {
+            if IsIconic(f) != 0 {
+                return true;
+            }
+            let fg = GetForegroundWindow();
+            let mut pid = 0u32;
+            if !fg.is_null() {
+                GetWindowThreadProcessId(fg, &mut pid);
+            }
+            fg.is_null() || pid != GetCurrentProcessId()
+        }
+    }
+
+    /// The popup's window procedure: a timer hides it once the frame is minimised or deactivated, so it
+    /// never stays over the desktop while the frame runs no frames (the message loop still turns).
+    unsafe extern "system" fn shield_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if msg == WM_TIMER {
+            if frame_displaced() {
+                KillTimer(h, 1);
+                ShowWindow(h, SW_HIDE);
+            }
+            return 0;
+        }
+        DefWindowProcW(h, msg, w, l)
     }
 
     fn wide(s: &str) -> Vec<u16> {
@@ -172,7 +209,7 @@ mod win {
         unsafe {
             let wc = WNDCLASSW {
                 style: 0,
-                lpfnWndProc: Some(DefWindowProcW),
+                lpfnWndProc: Some(shield_proc),
                 cbClsExtra: 0,
                 cbWndExtra: 0,
                 hInstance: GetModuleHandleW(std::ptr::null()),
@@ -252,6 +289,7 @@ mod win {
                     );
                     if !pop.is_null() {
                         ShowWindow(pop, SW_SHOWNOACTIVATE);
+                        SetTimer(pop, 1, 100, None);
                         self.shield = pop as isize;
                     }
                 }
@@ -288,6 +326,11 @@ mod win {
         fn capture_lost(&self) -> bool {
             // SAFETY: a query.
             lost(self.held, unsafe { GetCapture() } as isize)
+        }
+
+        fn displaced(&self) -> bool {
+            // SAFETY: a query on our own popup.
+            self.shield != 0 && (unsafe { IsWindowVisible(self.shield as HWND) } == 0 || frame_displaced())
         }
 
         fn show_cursor(&mut self) {
