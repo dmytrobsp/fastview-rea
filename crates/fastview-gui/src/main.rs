@@ -6153,6 +6153,25 @@ mod window_tests {
         assert!(spans.iter().any(|s| s.contains(&GroupKind::Bar) && s.contains(&GroupKind::Push) && s.len() > 2), "{spans:?}");
     }
 
+    /// Pages 538 / 539 / 543 of the quick-analysis sheet: no check, radio or push button shares a span with
+    /// the page list, so the arrows never reach it (clone focus traces: 538's radios go on to the edit /
+    /// stay, 539's stay, 543's three radios go round among themselves; the combos and edits that end
+    /// these pages' last spans keep the arrows) (#284).
+    #[test]
+    fn the_page_list_is_out_of_the_arrows_reach_on_the_combo_ended_pages() {
+        use crate::dialogs::GroupKind;
+        for tab in [app::AnalysisTab::PhasePhase, app::AnalysisTab::Phase, app::AnalysisTab::Differential] {
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::QuickAnalysis);
+            w.app.analysis_tab = tab;
+            w.idle(4);
+            let spans = crate::dialogs::arrow_spans(&w.ctx, "fv_quick_sheet");
+            let with_bar: Vec<_> = spans.iter().filter(|s| s.contains(&GroupKind::Bar)).collect();
+            assert_eq!(with_bar.len(), 1, "{tab:?}: {spans:?}");
+            assert!(with_bar[0].iter().all(|k| matches!(k, GroupKind::Bar | GroupKind::Other)), "{tab:?}: the list's span holds a control the arrows leave from: {spans:?}");
+        }
+    }
+
     /// The formula page (340): ↓ from the page list reaches the property sheet's tab control, which
     /// keeps the arrows (↑ / ↓ stay) and is the end of the Tab order (Tab -> the page's first control,
     /// Shift+Tab -> the last sheet button); the other pages have no such control after the list (#273,
