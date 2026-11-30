@@ -391,9 +391,9 @@ impl OscView<'_> {
                             }
                         }
                         // A pasted lane's curve goes through the same painter as a file lane's (`0x429490` clips by the lane's
-            // region only for a window-zoomed channel): a sample at, or left of, the divider shows over the label
-            // column as the clone showed (#259).
-            Lane::Computed(j) if doc.pending_of(j).is_some() => self.pasted_analog(lp, j, top, h, (lo, hi), doc.computed[j].color),
+                        // region only for a window-zoomed channel): a sample at, or left of, the divider shows over the label
+                        // column as the clone showed (#259).
+                                    Lane::Computed(j) if doc.pending_of(j).is_some() => self.pasted_analog(lp, j, top, h, (lo, hi), doc.computed[j].color),
                         Lane::Computed(j) => {
                             // The display cache (`0x429490` reads ch+0x2c).
                             let c = &doc.computed[j];

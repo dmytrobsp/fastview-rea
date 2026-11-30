@@ -1029,7 +1029,7 @@ mod tests {
         // A 22 px button: top 30, the point (its bottom) 52.
         let under = Pos2::new(300.0, 52.0);
         assert_eq!(menu_place(under, size, area, Some(30.0)), (under, 98.0), "under the button, cut to the room below");
-        // Room below the button's top (150 - 75 = 75) less than above (75): equal keeps it under; a button lower by one px does not.
+        // Room below the button's top (150 - 75 = 75) equal to the room above (75): equal keeps it under; a button lower by one px does not.
         let (at, top) = (Pos2::new(300.0, 97.0), 75.0);
         assert_eq!(menu_place(at, size, area, Some(top)), (at, 53.0), "equal rooms: under");
         assert_eq!(menu_place(Pos2::new(300.0, 98.0), size, area, Some(76.0)), (Pos2::new(300.0, 0.0), 150.0), "more room above: the top");
