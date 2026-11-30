@@ -12,23 +12,49 @@ use crate::tips::{self, TipImage};
 use crate::dpi::{img, s};
 use eframe::egui::{self, Color32, RichText};
 
-/// The ribbon's rows at the system DPI (#12; VM at 100 / 125 / 150 %): the
-/// caption row 30 / 36 / 43 px, the tab row 23 / 30 / 35, a panel's
-/// caption band 16 / 22 / 26. At 175 / 200 % (#224, clone, a 1000 × 700 frame, the original against ours) the tab
-/// row's line lies 99 / 118 px from the window's top and the body's bottom line 150 / 169 px under it: the caption
-/// row 59 / 73 px, the band 29 / 32 (the 3-point rule had extrapolated 50 / 57 and 30 / 34). The body's bottom line
-/// lies 2 rows above the original's (150 / 169 under the tab line) as at 125 / 150 %: ours draws two brush rows under
-/// it, so the info band below starts where the original's does (259 / 297 px from the top).
+thread_local! {
+    /// Whether the window is a normal (restored) one, not a maximised one: the frame sets it each frame
+    /// (`set_normal_window`). The original's ribbon sits 2 px lower in a normal window than in a maximised one (the
+    /// frame's top border is not hidden; the stack above the MDI area is 2 px taller too) and its caption and tab rows
+    /// split that differently.
+    static NORMAL_WINDOW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+pub(crate) fn set_normal_window(normal: bool) {
+    NORMAL_WINDOW.with(|n| n.set(normal));
+}
+
+fn normal_window() -> bool {
+    NORMAL_WINDOW.with(|n| n.get())
+}
+
+/// The ribbon's rows at the system DPI, 100 / 125 / 150 / 175 / 200 % (clone, the original: its first row of the
+/// tab strip, the body's top line, its bottom line, from the window's top; #12, #224, #278): maximised the caption
+/// row 30 / 36 / 43 / 57 / 72 px (the body's top line at 53 / 66 / 78 / 97 / 116, its bottom line at 143 / 178 / 210
+/// / 250 / 288), in a normal window 32 / 39 / 47 / 61 / 77 (the body's lines 2 px lower: 55 / 68 / 80 / 99 / 118
+/// and 145 / 180 / 212 / 252 / 290).
 pub(crate) fn caption_h() -> f32 {
-    crate::dpi::measured5([30.0, 36.0, 43.0, 59.0, 73.0])
+    if normal_window() {
+        crate::dpi::measured5([32.0, 39.0, 47.0, 61.0, 77.0])
+    } else {
+        crate::dpi::measured5([30.0, 36.0, 43.0, 57.0, 72.0])
+    }
 }
 
+/// The tab row: from the caption's end to the body's top line (23 / 30 / 35 / 40 / 44 maximised, 23 / 29 / 33 / 38 /
+/// 41 in a normal window).
 fn tab_row_h() -> f32 {
-    crate::dpi::measured(23.0, 30.0, 35.0)
+    if normal_window() {
+        crate::dpi::measured5([23.0, 29.0, 33.0, 38.0, 41.0])
+    } else {
+        crate::dpi::measured5([23.0, 30.0, 35.0, 40.0, 44.0])
+    }
 }
 
+/// A panel's caption band, 16 / 22 / 26 / 31 / 34 px: the body's bottom line lies 90 / 112 / 132 / 153 / 172 px
+/// under its top line in both kinds of window.
 fn band_h() -> f32 {
-    crate::dpi::measured5([16.0, 22.0, 26.0, 29.0, 32.0])
+    crate::dpi::measured5([16.0, 22.0, 26.0, 31.0, 34.0])
 }
 
 /// The large buttons' text line (our stand-in font's).
@@ -2648,20 +2674,32 @@ pub(crate) fn caption_buttons(ui: &mut egui::Ui) {
 mod tests {
     use super::*;
 
-    /// #224 (clone, 175 / 200 %): the ribbon's tab line lies 99 / 118 px from the window's top and the body's bottom
-    /// line 150 / 169 px under it; at 100 / 125 / 150 % the rows are as measured before.
+    /// #224, #278 (clone, the original, rows from the window's top, 100 / 125 / 150 / 175 / 200 %): the end of the
+    /// caption row, the body's top line and its bottom line, in a maximised window and in a normal one (2 px lower).
     #[test]
-    fn the_ribbon_rows_follow_the_clone_at_175_and_200() {
-        for (dpi, tab_line, body) in [(168, 99.0, 148.0), (192, 118.0, 167.0)] {
-            crate::dpi::set(dpi);
-            let tab = crate::dpi::measured(23.0, 30.0, 35.0);
-            assert_eq!(caption_h() + tab, tab_line, "{dpi}");
-            // The body's bottom line lies its inner height and one row under the tab line.
-            assert_eq!(body_inner() + 1.0, body, "{dpi} body");
+    fn the_ribbon_rows_are_the_originals_at_every_scale_and_in_both_kinds_of_window() {
+        let max = [(96, 30.0, 53.0, 143.0), (120, 36.0, 66.0, 178.0), (144, 43.0, 78.0, 210.0), (168, 57.0, 97.0, 250.0), (192, 72.0, 116.0, 288.0)];
+        let normal = [(96, 32.0, 55.0, 145.0), (120, 39.0, 68.0, 180.0), (144, 47.0, 80.0, 212.0), (168, 61.0, 99.0, 252.0), (192, 77.0, 118.0, 290.0)];
+        for (is_normal, rows) in [(false, max), (true, normal)] {
+            set_normal_window(is_normal);
+            for (dpi, caption, top, bottom) in rows {
+                crate::dpi::set(dpi);
+                let case = format!("{dpi} dpi, normal {is_normal}");
+                assert_eq!(caption_h(), caption, "{case}: caption");
+                assert_eq!(caption_h() + tab_row_h(), top, "{case}: body top line");
+                assert_eq!(ribbon_bottom(), bottom, "{case}: body bottom line");
+            }
         }
-        for (dpi, c, b) in [(96, 30.0, 16.0), (120, 36.0, 22.0), (144, 43.0, 26.0)] {
+        set_normal_window(true);
+        crate::dpi::set(96);
+    }
+
+    /// A panel's caption band (clone, 100 - 200 %).
+    #[test]
+    fn a_panels_caption_band_is_the_originals() {
+        for (dpi, band) in [(96, 16.0), (120, 22.0), (144, 26.0), (168, 31.0), (192, 34.0)] {
             crate::dpi::set(dpi);
-            assert_eq!((caption_h(), band_h()), (c, b), "{dpi}");
+            assert_eq!(band_h(), band, "{dpi}");
         }
         crate::dpi::set(96);
     }

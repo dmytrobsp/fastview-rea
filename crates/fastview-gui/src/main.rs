@@ -1426,6 +1426,9 @@ impl App {
         }
 
         let pal = self.skin.palette();
+        // The original's ribbon sits 2 px lower in a normal window than in a maximised one, the MDI area with it
+        // (clone, #278): the ribbon's rows follow (`ribbon::caption_h`), what lies under it does not.
+        ribbon::set_normal_window(!ctx.input(|i| i.viewport().maximized.unwrap_or(false)));
         // The auto-hide strips of the left, right and top edges take the
         // frame's outermost space, before the ribbon and the bars.
         self.strips_outer(ctx);
@@ -1447,11 +1450,7 @@ impl App {
         // 232), (185, 212, 247)) and 4 px of (191, 219, 255).
         use crate::oscgeom::PixelLines;
         let strip = self.skin.splitter();
-        // The original's ribbon is 2 px taller in a normal window than in a maximised one (clone,
-        // the ribbon bar 148 / 215 / 154 px against 146 / 213 visible at 100 % / 150 %: the stack
-        // above the MDI area is 223 / 290 normal, 221 / 288 maximised): ours puts them here.
-        let normal_extra = if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) { 0.0 } else { 2.0 };
-        egui::TopBottomPanel::top("fv_under_ribbon").exact_height(6.0 + normal_extra).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |ui| {
+        egui::TopBottomPanel::top("fv_under_ribbon").exact_height(6.0).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |ui| {
             let r = ui.max_rect();
             if let Some(b) = pal.bands {
                 ui.painter().px_hline(r.x_range(), r.top(), egui::Stroke::new(1.0f32, b.under_ribbon[1]));
@@ -1898,7 +1897,7 @@ mod window_tests {
         let fonts = app_fonts();
         let rgb = |c: egui::Color32| [c.r(), c.g(), c.b()];
         let (line, status, caption) = (rgb(egui::Color32::from_rgb(157, 179, 209)), rgb(egui::Color32::from_rgb(0x56, 0x7D, 0xB0)), rgb(egui::Color32::from_rgb(184, 207, 233)));
-        for (native, body, bar, cap, steps) in [(1.0, 143, 24, 20, [0, 0, 0, 0]), (1.25, 178, 30, 29, [0, 0, 0, 0]), (1.5, 210, 36, 33, [0, 1, 0, 1])] {
+        for (native, body, bar, cap, steps) in [(1.0, 145, 24, 20, [0, 0, 0, 0]), (1.25, 180, 30, 29, [0, 0, 0, 0]), (1.5, 212, 36, 33, [0, 1, 0, 1])] {
             chrome_dpi(Some(native));
             let mut app = demo(&[]);
             let mut got = [9usize; 4];
@@ -2190,14 +2189,14 @@ mod window_tests {
 
     /// #12 on a monitor at another scale than the system's: the content
     /// 1:1 there (`device_window`), the chrome at the system DPI — the
-    /// ribbon's bottom line on row 210 for a 150 % system on a 100 %
-    /// monitor, 143 for a 100 % system on a 150 % one.
+    /// ribbon's bottom line on row 212 (a normal window) for a 150 % system on a 100 %
+    /// monitor, 145 for a 100 % system on a 150 % one.
     #[test]
     fn the_chrome_keeps_the_system_dpi_on_another_monitor() {
         let px = Vec2::new(1280.0, 722.0);
         let fonts = app_fonts();
         let line = [157, 179, 209];
-        for (system, monitor, body) in [(1.5, 1.0, 210), (1.0, 1.5, 143), (1.25, 1.5, 178)] {
+        for (system, monitor, body) in [(1.5, 1.0, 212), (1.0, 1.5, 145), (1.25, 1.5, 180)] {
             dpi::set(96);
             chrome_dpi(Some(system));
             let mut app = demo(&[]);
@@ -2279,7 +2278,7 @@ mod window_tests {
     /// scale and Windows resizing the window to keep its size in points —
     /// settles within a frame to device pixels again (one pixel per
     /// point), the chrome staying at the system DPI (fixed for the
-    /// process: the ribbon's bottom line on row 143 / 178 / 210), and
+    /// process: the ribbon's bottom line, a normal window's, on row 145 / 180 / 212), and
     /// stays there: a further frame paints the same picture. Headless this
     /// is the egui side only: the real WM_DPICHANGED resize and a
     /// monitor's own rendering need hardware.
@@ -2288,7 +2287,7 @@ mod window_tests {
         let px = Vec2::new(1100.0, 700.0);
         let fonts = app_fonts();
         let line = [157, 179, 209];
-        for (system, from, to, body) in [(1.0, 1.0, 1.5, 143), (1.25, 1.25, 1.75, 178), (1.5, 1.5, 1.0, 210), (1.0, 1.5, 1.25, 143)] {
+        for (system, from, to, body) in [(1.0, 1.0, 1.5, 145), (1.25, 1.25, 1.75, 180), (1.5, 1.5, 1.0, 212), (1.0, 1.5, 1.25, 145)] {
             dpi::set(96);
             chrome_dpi(Some(system));
             let after = (px * (to / from)).round();
