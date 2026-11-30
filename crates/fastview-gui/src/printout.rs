@@ -278,10 +278,15 @@ const S_URL: &str = "www.mtrele.ru";
 /// The printed slice's bitmap resolution (`0x405970`, VM).
 const SLICE_PPI: f32 = 136.0;
 
-/// The most pixels the supersampled slice raster may have (a few times the A4 page at the slice's resolution): a
-/// margin rectangle a few pixels wide plans a slice thousands of times taller than the page, and drawing it at a
-/// pixel a point would allocate gigabytes.
-const SLICE_RASTER_MAX_PX: f32 = 16_000_000.0;
+/// The most pixels one band of the supersampled slice raster may have (a few times the A4 page at the slice's
+/// resolution): the rasteriser's accumulator costs 12 bytes a pixel, so this is about 200 MB. A slice taller than that
+/// is drawn and shrunk in bands of whole output rows ([`slice_band_rows`] of [`SLICE_BAND_PX`]), so its memory stays bounded however tall.
+const SLICE_BAND_PX: f32 = 16_000_000.0;
+
+/// The most pixels the supersampled raster of a whole slice more than four times taller than wide may have, over all
+/// its bands (time, not memory: about eight bands). A margin rectangle a few pixels wide plans a slice thousands of
+/// times taller than the page; past this the supersampling gives way below a pixel a point.
+const SLICE_RASTER_MAX_PX: f32 = 128_000_000.0;
 
 /// The supersampling of the slice drawn at `k` px a point (< 1: drawn at about a pixel a point and shrunk keeping
 /// ink): `⌈1 / k⌉`, but for a slice taller than four times its width never more than keeps its raster within
@@ -295,6 +300,12 @@ fn slice_oversample(size: Vec2, k: f32) -> f32 {
     }
     let area = (size.x * size.y * k * k).max(1.0);
     ss.min((SLICE_RASTER_MAX_PX / area).sqrt().floor().max(1.0))
+}
+
+/// How many output rows one band of a slice `w_ras` px wide, supersampled by `ss`, takes: its raster stays within
+/// `band_px` (one row at least).
+fn slice_band_rows(w_ras: usize, ss: f32, band_px: f32) -> usize {
+    ((band_px / (w_ras.max(1) as f32 * ss)).floor() as usize).max(1)
 }
 
 /// The header/footer font: «Arial» 12 screen px cell height.
@@ -326,11 +337,12 @@ impl App {
     }
 
     /// Paint oscillogram slice `slice` of the stacked print image (`0x405970`
-    /// with `Draw` in print mode) on a `client_w` × `page_h` screen.
-    fn paint_osc_slice(&self, ctx: &egui::Context, di: usize, plan: &OscPlan, slice: usize) {
+    /// with `Draw` in print mode) on a `client_w` × `page_h` screen (or the band of it from `y_off` down).
+    fn paint_osc_slice(&self, ctx: &egui::Context, di: usize, plan: &OscPlan, slice: usize, y_off: f32) {
         let doc = &self.docs[di];
         let painter = ctx.layer_painter(egui::LayerId::background());
-        let dy = -(slice as f32) * plan.page_h;
+        // `y_off`: the band's top within the slice, when the slice is drawn in bands.
+        let dy = -(slice as f32) * plan.page_h - y_off;
         let total = plan.pages as f32 * plan.page_h;
         let rows: Vec<Row> = lanes::lane_layout(doc, self.y_analog);
         let abs_time = self.time_unit == crate::app::TimeUnit::Absolute;
@@ -474,6 +486,30 @@ impl App {
         }
     }
 
+    /// Oscillogram slice `slice` of the job at `k` px a point; below a pixel a point drawn supersampled and shrunk
+    /// keeping ink, in bands of at most `band_px` raster pixels (#277: the whole slice's raster of a view much wider
+    /// than the margin rectangle would not fit in memory, so it is drawn a band of output rows at a time).
+    fn slice_image(&self, fonts: &egui::FontDefinitions, job: &Job, slice: usize, k: f32, band_px: f32) -> Canvas {
+        let plan = &job.plan;
+        let size = Vec2::new(plan.client_w, plan.page_h);
+        let (w, h) = (((size.x * k).round() as usize).max(1), ((size.y * k).round() as usize).max(1));
+        if k >= 1.0 {
+            return raster::render(size, k, Some(fonts), |ctx| self.paint_osc_slice(ctx, job.di, plan, slice, 0.0));
+        }
+        let ss = slice_oversample(size, k);
+        let w_ras = ((size.x * k * ss).round() as usize).max(1);
+        let rows = slice_band_rows(w_ras, ss, band_px);
+        // Bands of whole output rows: each source row block is exactly `ss` raster rows, a band's edge or none.
+        let mut out = Canvas::white(w, h);
+        for a in (0..h).step_by(rows) {
+            let b = (a + rows).min(h);
+            let band = Vec2::new(size.x, (b - a) as f32 / k);
+            let img = raster::render(band, k * ss, Some(fonts), |ctx| self.paint_osc_slice(ctx, job.di, plan, slice, a as f32 / k)).shrink_ink(w, b - a);
+            out.px[a * w..b * w].copy_from_slice(&img.px);
+        }
+        out
+    }
+
     /// Render page `idx` of a job.
     pub fn render_page(&mut self, fonts: &egui::FontDefinitions, job: &Job, idx: usize, preview: bool) -> Canvas {
         let (dev, plan) = (&job.dev, &job.plan);
@@ -496,15 +532,7 @@ impl App {
                 // test would drop the thin ones in a beat pattern, an
                 // average would pale them.
                 // At `k` px a point, every 1 px line kept in its colour.
-                let at = |k: f32| {
-                    let (w, h) = (((size.x * k).round() as usize).max(1), ((size.y * k).round() as usize).max(1));
-                    if k < 1.0 {
-                        let ss = slice_oversample(size, k);
-                        raster::render(size, k * ss, Some(fonts), |ctx| this.paint_osc_slice(ctx, job.di, plan, slice)).shrink_ink(w, h)
-                    } else {
-                        raster::render(size, k, Some(fonts), |ctx| this.paint_osc_slice(ctx, job.di, plan, slice))
-                    }
-                };
+                let at = |k: f32| this.slice_image(fonts, job, slice, k, SLICE_BAND_PX);
                 // A real print (`0x405970`): the view's painter into a memory
                 // bitmap (MM_ISOTROPIC, about 136 px an inch — VM: A4 at 600
                 // dpi, 910 px across R) stretched onto R, so a line is a
@@ -1185,6 +1213,55 @@ mod dump {
         // No view drawn yet: the width that was set.
         app.view_rects = None;
         assert_eq!(app.osc_plan(0, &dev, &setup).client_w, 1234.0);
+    }
+
+    /// #277: a margin rectangle more than four times taller than wide (80 mm left and right on A4 portrait) on a view
+    /// wider than about 1730 pt used to cap the supersampling below `⌈1 / k⌉`, so a one-pixel line fell under a pixel a
+    /// point and printed paler. The supersampling is kept (the slice drawn in bands), its memory bounded.
+    #[test]
+    fn a_tall_narrow_slice_on_a_wide_view_keeps_full_supersampling_in_bounded_bands() {
+        let setup = PageSetup { margins: [8000, 2000, 8000, 2000], portrait: true };
+        let dev = Device::sheet(&setup, 110.0);
+        let rdev = dev.margin_rect(&setup);
+        for view in [1800.0f32, 2560.0, 4000.0] {
+            let (w_scr, h_scr) = ((rdev.width() / dev.k()).floor(), (rdev.height() / dev.k()).floor());
+            let page_h = (h_scr / (w_scr / view)).floor();
+            let size = Vec2::new(view, page_h);
+            assert!(size.y > 4.0 * size.x, "the capped aspect: {size:?}");
+            let ppp = rdev.width().floor() / view;
+            let ss = slice_oversample(size, ppp);
+            assert_eq!(ss, (1.0 / ppp).ceil(), "view {view}: every line keeps at least a pixel");
+            assert!(ppp * ss >= 1.0);
+            // The raster is drawn in bands, each within the bound.
+            let w_ras = (size.x * ppp * ss).round() as usize;
+            let rows = slice_band_rows(w_ras, ss, SLICE_BAND_PX);
+            assert!(rows >= 1 && (rows * w_ras) as f32 * ss <= SLICE_BAND_PX * 1.01, "{rows} rows of {w_ras} x {ss}");
+        }
+    }
+
+    /// The bands of a slice join to the image the whole slice gives: a thin line crossing a band's edge stays whole.
+    #[test]
+    fn a_slice_drawn_in_bands_equals_the_slice_drawn_whole() {
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        app.docs[0].print_ticks = [true, false, false, false, false];
+        let setup = PageSetup::default();
+        let job = app.print_job(0, Device::sheet(&setup, 60.0), setup);
+        let fonts = egui::FontDefinitions::default();
+        let k = job.dev.margin_rect(&job.setup).width().floor() / job.plan.client_w;
+        assert!(k < 1.0, "a shrunk slice: {k}");
+        let whole = app.slice_image(&fonts, &job, 0, k, SLICE_BAND_PX);
+        // Bands of a few output rows (the band's pixels bound: a few rows of the supersampled raster).
+        let ss = slice_oversample(Vec2::new(job.plan.client_w, job.plan.page_h), k);
+        let w_ras = (job.plan.client_w * k * ss).round();
+        let banded = app.slice_image(&fonts, &job, 0, k, w_ras * ss * 7.0);
+        assert_eq!((banded.w, banded.h), (whole.w, whole.h));
+        let diff = banded.px.iter().zip(&whole.px).filter(|(a, b)| a != b).count();
+        // A thin curve at a pixel's edge may flip by float rounding of the band's offset (a few of a thousand pixels);
+        // a seam (a missing or doubled row at a band's edge) would show far more.
+        assert!(diff * 100 < whole.px.len(), "{diff} of {} pixels differ", whole.px.len());
+        let seams: usize = (7..whole.h).step_by(7).map(|y| (0..whole.w).filter(|&x| banded.get(x, y) != whole.get(x, y)).count()).sum();
+        assert!(seams * 100 < whole.w * (whole.h / 7), "{seams} differing pixels on the band edges");
     }
 
     #[test]
