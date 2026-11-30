@@ -1144,16 +1144,25 @@ mod dump {
             frame(&mut c, r);
         }
         // The oscillogram pages under the margins that leave 27 px or nothing (110 dpi: the preview's sheet): the plan
-        // is huge but the raster is bounded, so each renders at once and is the sheet.
-        for margins in [[21000, 2000, 0, 0], [10450, 2000, 10450, 2000]] {
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
-            app.docs[0].print_ticks = [true, false, false, false, false];
-            let setup = PageSetup { margins, portrait: true };
-            let job = app.print_job(0, Device::sheet(&setup, 110.0), setup);
-            let c = app.render_page(&egui::FontDefinitions::default(), &job, 0, false);
-            assert_eq!((c.w, c.h), (job.dev.w, job.dev.h), "the page is the sheet: {margins:?}");
-        }
+        // is huge but the raster is bounded. The empty rectangle renders at once and is the sheet; the 27 px wide one
+        // (which hits the cap, ~16 Mpx and most of 10 s to rasterise) is checked through the plan's arithmetic.
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        app.docs[0].print_ticks = [true, false, false, false, false];
+        let setup = PageSetup { margins: [21000, 2000, 0, 0], portrait: true };
+        let job = app.print_job(0, Device::sheet(&setup, 110.0), setup);
+        let c = app.render_page(&egui::FontDefinitions::default(), &job, 0, false);
+        assert_eq!((c.w, c.h), (job.dev.w, job.dev.h), "the page is the sheet");
+        let setup = PageSetup { margins: [10450, 2000, 10450, 2000], portrait: true };
+        let job = app.print_job(0, Device::sheet(&setup, 110.0), setup);
+        let rdev = job.dev.margin_rect(&job.setup);
+        assert!(rdev.width() >= 1.0 && rdev.height() >= 1.0, "a narrow, not an empty, rectangle");
+        let size = Vec2::new(job.plan.client_w, job.plan.page_h);
+        let ppp = rdev.width().max(1.0).floor() / job.plan.client_w;
+        let ss = slice_oversample(size, ppp);
+        assert!(size.y > 4.0 * size.x, "the capped aspect: {size:?}");
+        assert!(ss < (1.0 / ppp).ceil(), "the cap binds: {ss}");
+        assert!(size.x * size.y * (ppp * ss) * (ppp * ss) <= SLICE_RASTER_MAX_PX * 1.01, "{ss}");
     }
 
     #[test]
