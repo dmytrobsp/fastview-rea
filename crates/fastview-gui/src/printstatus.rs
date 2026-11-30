@@ -20,7 +20,7 @@ impl Status {
 
 #[cfg(windows)]
 pub use imp::{abort_proc, Status};
-#[cfg(not(test))]
+#[cfg(all(windows, not(test)))]
 pub use imp::current;
 
 #[cfg(windows)]
