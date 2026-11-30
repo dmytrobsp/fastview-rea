@@ -40,6 +40,7 @@ mod persist;
 mod popmenu;
 mod print_ui;
 mod printout;
+mod printstatus;
 mod quick_ui;
 mod raster;
 mod recdlg;
