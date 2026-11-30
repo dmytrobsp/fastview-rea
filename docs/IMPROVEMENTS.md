@@ -95,11 +95,16 @@ misbehaves and the better behaviour is obvious (the maintainer,
   `.dat` or a `.cff` (always binary) stores 32-bit ints: there such codes
   are lost in ours as in the original — ours saturates to the nearest
   bound (±2147483647 / −2147483648), the original writes −2147483648.
-- **One compute at open.** The original recomputes every channel when
-  applying the `.set` (`0x44f5b0`); ours spares that pass at an open when
-  the settings change nothing it reads (the result is the same, tested).
-  Reason: a shorter open for a big record (the `.set` apply runs on the loader's thread, so the gain is the
-  progress dialog's wait).
+- **A batch after a formula channel's alias (#256).** The original's batch (`0x415780`) finds a definition's channel
+  by the channel's shown name (`0x42e810` / `0x42e940` -> `0x42edf0` -> `0x401bd0`, `+0x68`). After a `.set` gives a
+  formula channel an AliasName, the definition's name (`+0x64`) matches no shown name, so every later batch (a full
+  recompute, a flag command, «Рассчитать», the quick analysis) inserts a duplicate channel under the definition's name
+  and leaves the aliased channel frozen with its old values. Ours matches the definition to its channel by the
+  definition's name and updates the aliased channel in place, adding nothing; later formulas that name the definition
+  or the alias both resolve. For the same reason an aliased channel's definition name also counts as taken for
+  generated formula names and in the formula editor's name check, where the original compares shown names only
+  (`0x48bed0`, `0x486a50`) and can end with two definitions of one name; ours gives «X_2». Reason: a duplicate
+  channel on a flag click and a frozen channel are visible failures; the user's decision of 2026-11-30.
 
 - **ASCII times past 2³¹ µs (#212).** The original's ASCII loader converts a row's rounded µs time to 32 bits
   (`0x4518b7` via `0x411bf0`): in a record longer than about 35.8 minutes every later row's time saturates at the
