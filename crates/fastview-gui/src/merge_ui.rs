@@ -1370,19 +1370,22 @@ mod tests {
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
         assert!(n > 1);
+        let valid1 = app.active_doc().unwrap().base_channels()[0];
+        let pending = app.active_doc().unwrap().pending.len();
+        // Stale «Канал 1» (another document's channel, a formula past the end) and a stale «Канал 2» (past the pending
+        // list), each against a good partner, for both methods.
+        let cases = [(ChanKey::Analog(n - 1), 0), (ChanKey::Computed(99), 0), (valid1, pending)];
         for method in [1, 2] {
-            let bar = app.merge.as_mut().unwrap();
-            bar.method = method;
-            bar.ch1 = Some(ChanKey::Analog(n - 1));
-            bar.ch2 = Some(0);
-            app.synchronise();
-            assert_eq!(app.merge.as_ref().unwrap().status, "Выберите каналы", "method {method}");
+            for (c1, c2) in cases {
+                let bar = app.merge.as_mut().unwrap();
+                bar.method = method;
+                bar.status.clear();
+                bar.ch1 = Some(c1);
+                bar.ch2 = Some(c2);
+                app.synchronise();
+                assert_eq!(app.merge.as_ref().unwrap().status, "Выберите каналы", "method {method}, {c1:?} / {c2}");
+            }
         }
-        // A formula past the end of the front document's list.
-        let bar = app.merge.as_mut().unwrap();
-        bar.ch1 = Some(ChanKey::Computed(99));
-        app.synchronise();
-        assert_eq!(app.merge.as_ref().unwrap().status, "Выберите каналы");
     }
 
     /// A file that does not load: "<file> - <message>" in an MB_OK box
