@@ -184,6 +184,18 @@ fn omp_parameters_drop_the_position_with_the_run() {
     h.key(Key::Enter);
     assert!(h.app.omp_ui.dialog.is_none() && h.doc().omp.shown, "the run is done");
     assert!(!h.kept(), "OK with the run: dropped");
+    // OK with a good set while a pasted lane is pending: no run (a bit-14 channel exists, `0x454ad0`), so no refresh.
+    let mut h = H::new();
+    ground(&mut h.app);
+    h.doc().selection.insert(crate::app::ChanKey::Analog(0));
+    h.app.copy_channels_for_merge();
+    h.app.paste_channels_for_merge();
+    assert!(crate::omp_ui::has_pending_paste(h.doc()), "a pasted lane is pending");
+    h.mark();
+    h.open(Command::OmpParams);
+    h.key(Key::Enter);
+    assert!(h.app.omp_ui.dialog.is_none() && !h.doc().omp.shown, "OK closed the dialog and ran nothing");
+    assert!(h.kept(), "OK with a pasted lane pending: kept");
 }
 
 /// «Анализ» (`0x449890`): a run refreshes the views, the clearing toggle (`0x4a17a0`) does not.
