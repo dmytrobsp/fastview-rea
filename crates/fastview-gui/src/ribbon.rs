@@ -29,7 +29,7 @@ fn normal_window() -> bool {
 }
 
 /// The ribbon's rows at the system DPI, 100 / 125 / 150 / 175 / 200 % (clone, the original: its first row of the
-/// tab strip, the body's top line, its bottom line, from the window's top; #12, #224, #278): maximised the caption
+/// tab strip, the body's top line, its bottom line, from the window's top; #12, #224): maximised the caption
 /// row 30 / 36 / 43 / 57 / 72 px (the body's top line at 53 / 66 / 78 / 97 / 116, its bottom line at 143 / 178 / 210
 /// / 250 / 288), in a normal window 32 / 39 / 47 / 61 / 77 (the body's lines 2 px lower: 55 / 68 / 80 / 99 / 118
 /// and 145 / 180 / 212 / 252 / 290).
@@ -39,6 +39,32 @@ pub(crate) fn caption_h() -> f32 {
     } else {
         crate::dpi::measured5([30.0, 36.0, 43.0, 57.0, 72.0])
     }
+}
+
+/// A maximised window's caption row, the height the caption row's content (the quick-access toolbar, the title) is laid
+/// out in: in a normal window the original's frame adds the rest on top (2 / 3 / 4 / 4 / 5 px) and the content keeps
+/// its distance from the row's end (clone, #224: the title and the toolbar's rows 2 / 3 px lower than maximised at
+/// 100 / 125 %).
+fn caption_content_h() -> f32 {
+    crate::dpi::measured5([30.0, 36.0, 43.0, 57.0, 72.0])
+}
+
+/// What a normal window's caption row has above the content's row.
+fn caption_pad() -> f32 {
+    caption_h() - caption_content_h()
+}
+
+/// The content's centre lies this many px above the row's: the original's toolbar and title at 125 % are one row
+/// higher than the row's middle gives (clone, both kinds of window).
+fn caption_nudge() -> f32 {
+    crate::dpi::measured5([0.0, 1.0, 0.0, 0.0, 0.0])
+}
+
+/// How much lower than a maximised window's the app button and the toolbar's glass lie (a pixel higher than the
+/// normal window's own rows when maximised, L9.225): the normal window's extra rows add to it (clone, 100 %: the
+/// glass's and the hot buttons' faces 2 px lower than maximised).
+fn caption_shift() -> f32 {
+    caption_pad() - 1.0
 }
 
 /// The tab row: from the caption's end to the body's top line (23 / 30 / 35 / 40 / 44 maximised, 23 / 29 / 33 / 38 /
@@ -132,7 +158,7 @@ impl App {
         // The older looks' flat button is 41 px about the same centre (VM).
         let orb_d = s(if p.orb_flat.is_some() { 41.0 } else { 45.0 });
         // Maximised, the caption's content sits a pixel higher (VM).
-        let max_up = if ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false)) { 1.0 } else { 0.0 };
+        let max_up = -caption_shift();
         let orb = p.app_orb.map(|c| (egui::Rect::from_center_size(full.min + egui::vec2(s(3.0) + s(45.0) / 2.0, s(2.0) + s(45.0) / 2.0 - max_up), egui::vec2(orb_d, orb_d)), c));
         // Office 2007's quick-access toolbar in the caption: its glass
         // frame (RIBBON_CAPTION_QA_GLASS, VM): from under the orb to x 131,
@@ -157,8 +183,9 @@ impl App {
         let row_gap = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = 0.0;
         // ---- Row 1: quick-access toolbar + title + style/help ----
+        ui.add_space(caption_pad());
         ui.horizontal(|ui| {
-            ui.set_height(caption_h());
+            ui.set_height(caption_content_h() - 2.0 * caption_nudge());
             ui.add_space(s(4.0));
             if orb.is_none() {
                 draw_logo(ui, s(18.0), p.accent);
@@ -434,15 +461,15 @@ impl App {
                     // The style's TextCenter: off for Aqua (left-aligned);
                     // else 25 px right of the window's centre, maximised or
                     // not (VM: 1305.5 of 2560, 1193 of a 216–2120 window),
-                    // a pixel lower when maximised (rows 11–22).
+                    // rows 11–22 maximised, 2 / 3 px lower (the frame's top border) in a normal window.
                     let mid = ui.ctx().screen_rect().center().x + s(25.0);
                     let x = if self.skin == Skin::Aqua { free.left() + s(4.0) } else { (mid - w / 2.0).min(free.right() - w).max(free.left()) };
-                    let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-                    let y = free.center().y - g.size().y / 2.0 + if max { 1.0 } else { 0.0 };
+                    let y = free.center().y - g.size().y / 2.0 + 1.0;
                     ui.painter().with_clip_rect(free).galley(egui::pos2(x, y), g, Color32::BLACK);
                 });
             }
         });
+        ui.add_space(2.0 * caption_nudge());
 
         // ---- Row 2: tab strip ----
         // Print preview: MFC's own category is the only one shown
@@ -2587,6 +2614,17 @@ impl App {
 /// The application button's title (the menu id is derived from it).
 pub const APP_MENU_TITLE: &str = "Файл ▾";
 
+/// The top row of a caption button's glyph, from the window's top (clone, the original's close cross: maximised at
+/// 100 / 125 / 150 / 175 / 200 % rows 9 / 11 / 13 / 17 / 17, in a normal window 10 / 13 / 15 / 19 / 19; Windows centres
+/// it in the system's caption, not in the ribbon's taller row).
+fn caption_glyph_top() -> f32 {
+    if normal_window() {
+        crate::dpi::measured5([10.0, 13.0, 15.0, 19.0, 19.0])
+    } else {
+        crate::dpi::measured5([9.0, 11.0, 13.0, 17.0, 17.0])
+    }
+}
+
 /// A caption button's glyph in its 10 px box (VM, Windows 11): close an
 /// ×; maximise a square; restore a 8 px square with the corner of a
 /// second one 2 px up and right; minimise a 10 px line.
@@ -2594,7 +2632,7 @@ fn caption_glyph(p: &egui::Painter, r: egui::Rect, k: u8, max: bool, col: Color3
     // The 10 px glyph box 16 px into the button, 6 px over its middle
     // (VM: the boxes at x + 16, y 9 maximised; the dash at x + 17, y 14);
     // at > 100 % Windows' larger glyphs.
-    let o = egui::pos2(r.left() + s(16.0), (r.center().y - s(6.0)).round());
+    let o = egui::pos2(r.left() + s(16.0), r.top() + caption_glyph_top());
     let z = |v: f32| if crate::dpi::unscaled() { v } else { (v * crate::dpi::k()).round() };
     // A 1 px run from (x0, y0) to (x1, y1) inclusive, in the box.
     let run = |x0: f32, y0: f32, x1: f32, y1: f32| {
@@ -2637,6 +2675,8 @@ pub(crate) fn caption_buttons(ui: &mut egui::Ui) {
     let focused = ui.ctx().input(|i| i.viewport().focused.unwrap_or(true));
     for k in 0..3 {
         let (r, resp) = ui.allocate_exact_size(egui::vec2(s(46.0), h), egui::Sense::click());
+        // In the ribbon's row (the content's height, under the normal window's extra rows): the whole caption row.
+        let r = if h < caption_h() { egui::Rect::from_min_size(r.min - egui::vec2(0.0, caption_pad()), egui::vec2(r.width(), caption_h())) } else { r };
         let close = k == 0;
         // The maximise button also answers `WM_NCHITTEST` (the snap-layout flyout, `winframe`): the
         // pointer over it is then non-client input, the hover known from the frame's messages.
@@ -2674,7 +2714,7 @@ pub(crate) fn caption_buttons(ui: &mut egui::Ui) {
 mod tests {
     use super::*;
 
-    /// #224, #278 (clone, the original, rows from the window's top, 100 / 125 / 150 / 175 / 200 %): the end of the
+    /// #224 (clone, the original, rows from the window's top, 100 / 125 / 150 / 175 / 200 %): the end of the
     /// caption row, the body's top line and its bottom line, in a maximised window and in a normal one (2 px lower).
     #[test]
     fn the_ribbon_rows_are_the_originals_at_every_scale_and_in_both_kinds_of_window() {
@@ -2691,6 +2731,22 @@ mod tests {
             }
         }
         set_normal_window(true);
+        crate::dpi::set(96);
+    }
+
+    /// The caption row's content (toolbar, title) keeps the maximised row's height and, in a normal window, its distance
+    /// from the row's end: the frame's extra rows lie above it, 2 / 3 / 4 / 4 / 5 px (clone, the title's and the toolbar's
+    /// rows 2 / 3 px lower than maximised at 100 / 125 %).
+    #[test]
+    fn a_normal_windows_caption_content_lies_below_the_frames_extra_rows() {
+        for (dpi, pad) in [(96, 2.0), (120, 3.0), (144, 4.0), (168, 4.0), (192, 5.0)] {
+            crate::dpi::set(dpi);
+            set_normal_window(false);
+            assert_eq!((caption_pad(), caption_content_h()), (0.0, caption_h()), "{dpi} maximised");
+            set_normal_window(true);
+            assert_eq!(caption_pad(), pad, "{dpi} normal");
+            assert_eq!(caption_pad() + caption_content_h(), caption_h(), "{dpi}");
+        }
         crate::dpi::set(96);
     }
 

@@ -1359,6 +1359,10 @@ impl App {
         dialogs::track_input(ctx);
         dialogs::route_combo_keys(ctx);
         self.device_pixels(ctx);
+        // The original's ribbon sits 2 px lower in a normal window than in a maximised one (clone, #224): the ribbon's
+        // rows follow (`ribbon::caption_h`), set first so nothing in the frame sees the previous frame's kind. The MDI
+        // area moves down with it; the 6 px strip under the ribbon is the same in both kinds.
+        ribbon::set_normal_window(!ctx.input(|i| i.viewport().maximized.unwrap_or(false)));
         sysdlg::set_wake(ctx);
         self.poll_sysdlg(ctx);
         self.run_deferred(ctx);
@@ -1427,9 +1431,6 @@ impl App {
         }
 
         let pal = self.skin.palette();
-        // The original's ribbon sits 2 px lower in a normal window than in a maximised one, the MDI area with it
-        // (clone, #278): the ribbon's rows follow (`ribbon::caption_h`), what lies under it does not.
-        ribbon::set_normal_window(!ctx.input(|i| i.viewport().maximized.unwrap_or(false)));
         // The auto-hide strips of the left, right and top edges take the
         // frame's outermost space, before the ribbon and the bars.
         self.strips_outer(ctx);
