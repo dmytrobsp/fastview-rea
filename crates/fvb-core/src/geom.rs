@@ -334,8 +334,8 @@ pub fn integer_extent(ch: &Characteristic, figs: &[Option<FigureValues>]) -> f64
 fn scan_region(ring: &[Pt]) -> IShapes {
     /// A guard against a runaway figure (near-parallel lines meeting a million
     /// units away would build a million rectangles). Above it the old float ring
-    /// is used, so the lost row is not modelled there: not exact above 262144 rows (a circle that tall is its whole-unit box).
-    const MAX_ROWS: f64 = 262_144.0;
+    /// is used, so the lost row is not modelled there: not exact above 4096 rows (a circle that tall is its whole-unit box).
+    const MAX_ROWS: f64 = 4096.0;
     let n = ring.len();
     if n < 3 || ring.iter().any(|p| !p[0].is_finite() || !p[1].is_finite()) {
         return Vec::new();
@@ -486,11 +486,14 @@ fn device_region(v: &FigureValues) -> IShapes {
             // row and left column of clone probes (60 of them equal, #194,
             // #283), none lost for an odd width.
             let (l, t, rt, b) = ((cx - r).floor(), (-(cy + r)).floor(), (cx + r).ceil() - 1.0, (r - cy).ceil() - 1.0);
-            let region = if rt > l && b > t && b - t <= 200_000.0 {
+            let region = if rt > l && b > t && b - t <= 4000.0 {
                 scan_region(&flatten_bezier(&ellipse_beziers(l, t, rt, b)))
             } else if rt > l && b > t {
-                // Far beyond any characteristic: the box itself, whole.
-                vec![vec![vec![[l, t], [rt, t], [rt, b], [l, b]]]]
+                // Far beyond any characteristic (the scan and the folds would take seconds): the box itself, whole,
+                // less the tip column / row an even box loses (its centre half a unit off the lattice).
+                let left = l + if (t + b).rem_euclid(2.0) == 1.0 { 1.0 } else { 0.0 };
+                let top = t + if (l + rt).rem_euclid(2.0) == 1.0 { 1.0 } else { 0.0 };
+                vec![vec![vec![[left, top], [rt, top], [rt, b], [left, b]]]]
             } else {
                 Vec::new()
             };

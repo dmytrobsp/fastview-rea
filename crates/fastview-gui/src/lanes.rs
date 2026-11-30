@@ -1416,6 +1416,8 @@ enum Act {
     /// The horizontal bar's position as the wheel left it: the first sample, the samples shown and the record's with it.
     SetHPos(Option<(usize, usize, usize, usize, i64)>),
     SetVScroll(f32),
+    /// The vertical bar's own command: its position (the offset clamps it in the view).
+    SetVBar(f32),
     PlaceComment(crate::comments::Comment, bool),
     CommentDrag(usize, crate::comments::Part),
     MoveComment(usize, crate::comments::Part, usize, Option<(ChanKey, Option<f64>)>),
@@ -1780,8 +1782,9 @@ impl App {
             let page = (client.height() - scroll_w() + 2.0 - band).max(0.0);
             let range = (content_h - page + 1.0).max(0.0);
             // WM_VSCROLL `0x45d870`: a page is a line, 100 px.
-            if let Some(v) = scrollbar(ui, vrect, false, -vscroll, range, page, VSCROLL_LINE, VSCROLL_LINE, 1.0) {
-                actions.push(Act::SetVScroll(-v));
+            let bar_value = doc.vbar_pos.filter(|(_, at)| *at == vscroll).map_or(-vscroll, |(p, _)| p);
+            if let Some(v) = scrollbar(ui, vrect, false, bar_value, range, page, VSCROLL_LINE, VSCROLL_LINE, 1.0) {
+                actions.push(Act::SetVBar(v));
             }
         }
 
@@ -2241,6 +2244,10 @@ impl App {
                 Act::SetFirst(v) => d.first = v.min(hmax_c),
                 Act::SetHPos(k) => d.hscroll_pos = k,
                 Act::SetVScroll(v) => d.vscroll = v.clamp(vmin_c, 0.0),
+                Act::SetVBar(v) => {
+                    d.vscroll = (-v).clamp(vmin_c, 0.0);
+                    d.vbar_pos = Some((v, d.vscroll));
+                }
                 Act::PlaceComment(c, drag) => {
                     // The tools are one-shot: a moment ends here, a level line or
                     // an area when the button is released.
@@ -4213,6 +4220,89 @@ mod menu_tests {
             })
             .expect("the thumb");
         assert!((thumb - want).abs() < 0.01, "thumb {thumb}, wanted {want}");
+    }
+
+    /// #296 review: the vertical bar keeps the position its command set (`0x45d870` calls SetScrollPos with the
+    /// command's value, then clamps the offset): scrolled to the end the thumb meets the down arrow though the offset
+    /// stops short of the range, and a step back starts from the range's end.
+    #[test]
+    fn the_vertical_scroll_bars_thumb_reaches_the_end_and_steps_back_from_it() {
+        let mut h = Harness::new();
+        h.app.y_analog = 400.0;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let doc = h.doc();
+        let band = g::RULER_H + if doc.diff_band { g::DIFF_BAND_H } else { 0.0 };
+        let content: f32 = lane_layout(doc, h.app.y_analog).iter().map(|r| r.h).sum();
+        let bar = h
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::from_gray(240) && r.rect.height() > 100.0 && r.rect.width() < 40.0 => Some(r.rect),
+                _ => None,
+            })
+            .expect("the bar");
+        let page = bar.height() - scroll_w() + 2.0 - band;
+        let range = content - page + 1.0;
+        let down = Pos2::new(bar.center().x, bar.bottom() - 4.0);
+        let up = Pos2::new(bar.center().x, bar.top() + 4.0);
+        for _ in 0..30 {
+            h.button(down, egui::PointerButton::Primary);
+        }
+        h.frame(vec![egui::Event::PointerMoved(Pos2::new(5.0, 5.0))]);
+        h.frame(vec![]);
+        let thumb = h
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::from_gray(133) && r.rect.width() == 2.0 => Some(r.rect),
+                _ => None,
+            })
+            .expect("the thumb");
+        // The thumb's end meets the arrow's room less the line's 1 px inset.
+        assert!((thumb.bottom() - (bar.bottom() - bar.width() - 1.0)).abs() <= 1.5, "thumb ends {} of {}", thumb.bottom(), bar.bottom());
+        h.button(up, egui::PointerButton::Primary);
+        assert_eq!(h.doc().vscroll, -(range - VSCROLL_LINE), "a step back starts from the range's end");
+    }
+
+    /// #296 re-review: the lanes' bar takes a press only on its own layer (a popup over it has it), and a held arrow
+    /// repeats only while the pointer is on it.
+    #[test]
+    fn the_lanes_bar_ignores_a_press_under_a_popup_and_pauses_off_its_arrow() {
+        let rect = Rect::from_min_size(Pos2::new(400.0, 100.0), Vec2::new(16.0, 300.0));
+        let arrow = Pos2::new(408.0, 395.0);
+        let run = |popup: bool| {
+            let ctx = egui::Context::default();
+            let mut t = 0.0;
+            let mut frame = |events: Vec<egui::Event>| {
+                t += 0.016;
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+                let mut got = None;
+                let _ = ctx.run(raw, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| got = scrollbar(ui, rect, false, 10.0, 100.0, 50.0, 5.0, 50.0, 0.0));
+                    if popup {
+                        egui::Area::new(egui::Id::new("popup")).order(egui::Order::Foreground).fixed_pos(Pos2::new(360.0, 100.0)).show(ctx, |ui| {
+                            ui.allocate_exact_size(Vec2::new(120.0, 300.0), egui::Sense::click());
+                        });
+                    }
+                });
+                got
+            };
+            let ev = |pressed| egui::Event::PointerButton { pos: arrow, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            frame(vec![]);
+            frame(vec![egui::Event::PointerMoved(arrow)]);
+            frame(vec![]);
+            let down = frame(vec![ev(true)]);
+            // The pointer slides off the arrow, past the first repeat.
+            frame(vec![egui::Event::PointerMoved(Pos2::new(300.0, 395.0))]);
+            let mut repeats = 0;
+            for _ in 0..60 {
+                repeats += usize::from(frame(vec![]).is_some());
+            }
+            (down, repeats)
+        };
+        assert_eq!(run(false), (Some(15.0), 0), "a press steps, then off the arrow no repeat");
+        assert_eq!(run(true).0, None, "the popup has the press");
     }
 
     /// Dragging the thumb follows the pointer along the bar wherever it

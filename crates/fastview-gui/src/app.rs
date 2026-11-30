@@ -807,6 +807,9 @@ pub struct Doc {
     pub xscale: Option<f64>,
     /// Vertical scroll offset of the lanes (`view+0xf8`, ≤ 0).
     pub vscroll: f32,
+    /// Where the vertical bar's last command put its position and the offset that left (`0x45d870` sets the position to
+    /// the command's value itself, then clamps the offset): the thumb keeps it while the offset is as left.
+    pub vbar_pos: Option<(f32, f32)>,
     /// «Разница между визирами» band (`doc+0x870`, on for a new document).
     pub diff_band: bool,
     /// Per-channel one-cycle RMS of the flagged values.
@@ -968,6 +971,7 @@ impl Doc {
             hscroll_pos: None,
             xscale: None,
             vscroll: 0.0,
+            vbar_pos: None,
             diff_band: true,
             rms,
             shown,

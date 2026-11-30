@@ -492,3 +492,15 @@ fn the_one_ellipse_probe_that_still_differs_from_the_original() {
     let ext = extent_of(r#"<ellipse mode="on" xcenter="-28" ycenter="0" width="67" height="30" angle="126"/>"#);
     assert_eq!(ext, 51.0, "the original gives 50");
 }
+
+/// #296 re-review: two big circles combined recompute in a moment (the scan of a 200 000-row circle and the fold of
+/// two such regions took 7.9 s).
+#[test]
+fn two_huge_circles_combine_quickly() {
+    let t0 = std::time::Instant::now();
+    let ext = extent_of(
+        r#"<circle mode="on" radius="99999" xcenter="0" ycenter="0"/><circle mode="on" type="and" radius="99999" xcenter="500" ycenter="300"/>"#,
+    );
+    assert_eq!(ext.fract(), 0.0);
+    assert!(t0.elapsed().as_secs_f64() < 2.0, "{:?}", t0.elapsed());
+}
