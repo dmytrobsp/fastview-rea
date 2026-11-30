@@ -2243,7 +2243,11 @@ impl App {
                 Act::EndDrag => self.vizir_drag = None,
                 Act::SetFirst(v) => d.first = v.min(hmax_c),
                 Act::SetHPos(k) => d.hscroll_pos = k,
-                Act::SetVScroll(v) => d.vscroll = v.clamp(vmin_c, 0.0),
+                Act::SetVScroll(v) => {
+                    d.vscroll = v.clamp(vmin_c, 0.0);
+                    // Not the bar's command: the thumb follows the offset again.
+                    d.vbar_pos = None;
+                }
                 Act::SetVBar(v) => {
                     d.vscroll = (-v).clamp(vmin_c, 0.0);
                     d.vbar_pos = Some((v, d.vscroll));
@@ -2322,7 +2326,11 @@ impl App {
         }
         if let Some(d) = self.docs.get_mut(ai) {
             d.first = d.first.min(hmax_c);
-            d.vscroll = d.vscroll.clamp(vmin_c, 0.0);
+            let clamped = d.vscroll.clamp(vmin_c, 0.0);
+            if clamped != d.vscroll {
+                d.vscroll = clamped;
+                d.vbar_pos = None;
+            }
         }
         // The view's OnScrollBy (`0x468f00`) ends in the refresh-all (`0x468f3d`), as does its mouse routine
         // `0x45dc10` once a click has selected a channel (`0x45e312`) and a mouse-move branch after `0x45a820`
@@ -4263,6 +4271,41 @@ mod menu_tests {
         assert!((thumb.bottom() - (bar.bottom() - bar.width() - 1.0)).abs() <= 1.5, "thumb ends {} of {}", thumb.bottom(), bar.bottom());
         h.button(up, egui::PointerButton::Primary);
         assert_eq!(h.doc().vscroll, -(range - VSCROLL_LINE), "a step back starts from the range's end");
+    }
+
+    /// The position a bar command left belongs to that command's offset only: when the wheel (or a clamp) moves the
+    /// offset, the thumb follows the offset, and does not come back to the stale position when the wheel returns to the
+    /// offset the command left.
+    #[test]
+    fn the_bars_command_position_is_gone_once_the_offset_moves_another_way() {
+        let mut h = Harness::new();
+        h.app.y_analog = 400.0;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let bar = h
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::from_gray(240) && r.rect.height() > 100.0 && r.rect.width() < 40.0 => Some(r.rect),
+                _ => None,
+            })
+            .expect("the bar");
+        let down = Pos2::new(bar.center().x, bar.bottom() - 4.0);
+        for _ in 0..30 {
+            h.button(down, egui::PointerButton::Primary);
+        }
+        let end = h.doc().vscroll;
+        let left = h.doc().vbar_pos.expect("the command's position");
+        assert!(left.0 > -end, "the thumb is past the offset's own limit: {left:?}");
+        // The wheel up by 30 px and back down: the same offset again.
+        let at = Pos2::new(600.0, h.row(0).y);
+        let wheel = |d: f32| egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, d), modifiers: egui::Modifiers::NONE };
+        h.frame_mod(vec![egui::Event::PointerMoved(at), wheel(30.0)], egui::Modifiers::NONE);
+        assert_eq!(h.doc().vscroll, end + 30.0);
+        assert_eq!(h.doc().vbar_pos, None, "the wheel moved the offset: the command's position is gone");
+        h.frame_mod(vec![egui::Event::PointerMoved(at), wheel(-30.0)], egui::Modifiers::NONE);
+        assert_eq!(h.doc().vscroll, end, "back at the offset the command left");
+        assert_eq!(h.doc().vbar_pos, None, "and the thumb follows the offset, not the old position");
     }
 
     /// #296 re-review: the lanes' bar takes a press only on its own layer (a popup over it has it), and a held arrow
