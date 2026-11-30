@@ -1430,8 +1430,9 @@ impl Doc {
     }
 
     /// 32802 / 32803 (`0x45c4f0`): `f` ×2 (below 1.0) / ÷2 (not below the
-    /// fit scale), anchored on В1 if shown, else В2, else В3; `first` is then
-    /// clamped to the record.
+    /// fit scale), anchored on В1 if shown, else В2, else В3. A zoom-out clamps `first` to `n − T − 1` (`T` the columns
+    /// of the new scale); both ends in the bar update (`0x45d4a0`), which lowers it to `n − visible` (a zoom-in has no
+    /// clamp of its own: #291) and keeps it at 0 or more.
     pub fn zoom_x(&mut self, zoom_in: bool, width: f32, left: f32) {
         use crate::oscgeom as g;
         let n = self.osc.sample_count();
@@ -1441,9 +1442,11 @@ impl Doc {
             .into_iter()
             .zip(self.v_shown)
             .find_map(|(s, on)| on.then_some(s));
-        let (f, first) = if zoom_in { g::zoom_in(f, self.first, anchor) } else { g::zoom_out(f, fit, self.first, anchor) };
-        let vis = g::visible_count(width, left, f);
-        self.xscale = Some(f);
+        let (nf, first) = if zoom_in { g::zoom_in(f, self.first, anchor) } else { g::zoom_out(f, fit, self.first, anchor) };
+        let vis = g::visible_count(width, left, nf);
+        self.xscale = Some(nf);
+        // A refused zoom-out skips its clamp (`0x45c725`); the bar update still runs.
+        let first = if zoom_in || nf == f { first } else { first.min(g::zoom_out_max_first(n, vis)) };
         self.first = first.min(g::max_first(n, vis));
     }
 

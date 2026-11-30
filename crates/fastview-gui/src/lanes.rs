@@ -4183,6 +4183,56 @@ mod menu_tests {
         assert_eq!(h.doc().first, want, "the first sample is clamped with the client width");
     }
 
+    /// #291: the horizontal bar's last first sample is `N − V` (`0x45d4a0`, `0x45d6d0`, `0x45d990`), one past what the
+    /// view held to before: a clone run on a 60-sample record (four zoom steps in, four Shift+wheel notches) left the
+    /// original with the first sample at 45 and 15 samples in view (N - V), the bar's position 10001.
+    #[test]
+    fn shift_wheel_after_a_zoom_reaches_the_bars_last_first_sample() {
+        let mut h = cut_harness(60);
+        let at = Pos2::new(600.0, h.row(0).y);
+        h.button(at, egui::PointerButton::Primary);
+        for _ in 0..4 {
+            h.wheel(at, 1.0, egui::Modifiers::CTRL);
+        }
+        assert_eq!(h.doc().first, 0);
+        for _ in 0..4 {
+            h.wheel(at, -1.0, egui::Modifiers::SHIFT);
+        }
+        let (first, v, n, pos, _) = h.doc().hscroll_pos.expect("set by the notches");
+        assert!(v > 0 && v < n, "a record wider than the view: {v} of {n}");
+        assert_eq!(h.doc().first, n - v, "the last notch stops at N - V, the bar's end");
+        assert_eq!(first, n - v);
+        // The bar's position is at its end (10000, or the 10001 a sum landing on it keeps, as the original's does).
+        assert!(pos >= 10000, "the thumb is at the end: {pos}");
+        // The bar's range shows (N > V) and its thumb is at the end.
+        assert!(g::max_first(n, v) > 0);
+    }
+
+    /// #291: a zoom-in has no clamp of its own; the bar update that ends every zoom step lowers the first sample to
+    /// `N − V` and no further. A zoom-out clamps to `N − T − 1` first (`T = V + 1`, the whole columns of the new scale).
+    #[test]
+    fn the_zoom_clamps_are_the_originals() {
+        use crate::oscgeom as g;
+        let n = 400;
+        let mut h = cut_harness(n);
+        let (_, plot) = h.app.view_rects.expect("the view was drawn");
+        let left = h.app.view_left;
+        let fit = g::fit_scale(plot.width(), n);
+        // Zoom in from twice the fit scale with the first sample past the end.
+        h.app.active_doc_mut().unwrap().xscale = Some(fit * 2.0);
+        h.app.active_doc_mut().unwrap().first = n;
+        h.app.dispatch(Command::ZoomX(true));
+        let v = g::visible_count(plot.width(), left, fit * 4.0);
+        assert_eq!(h.doc().first, n - v, "zoom-in: the bar update's N - V");
+        // Zoom out from four times the fit scale: the zoom's own clamp is N - T - 1, under the bar's N - V.
+        h.app.active_doc_mut().unwrap().xscale = Some(fit * 4.0);
+        h.app.active_doc_mut().unwrap().first = n;
+        h.app.dispatch(Command::ZoomX(false));
+        let v = g::visible_count(plot.width(), left, fit * 2.0);
+        assert!(n > v + 2, "the scale shows part of the record: {v} of {n}");
+        assert_eq!(h.doc().first, n - (v + 1) - 1, "zoom-out: N - T - 1");
+    }
+
     /// Holding an arrow keeps scrolling after a delay; holding the track
     /// pages until the thumb reaches the pointer.
     #[test]
