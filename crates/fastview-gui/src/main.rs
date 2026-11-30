@@ -484,16 +484,17 @@ fn window_scale(w: &impl winit::raw_window_handle::HasWindowHandle) -> Option<f3
 fn main() -> eframe::Result<()> {
     // Before the work area is read (`default_frame_size`).
     let scale = system_scale();
+    // The ribbon draws the caption row (L9.150): no system decorations,
+    // unless `FV_SYSTEM_TITLEBAR` asks for them (before the minimum size, which
+    // includes the border ring only when undecorated).
+    let own_caption = std::env::var_os("FV_SYSTEM_TITLEBAR").is_none();
+    winframe::set_undecorated(own_caption);
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1320.0, 860.0])
         .with_min_inner_size(min_visible_at(scale.map_or(96, |s| (s * 96.0).round() as u32)))
         .with_title(app::APP_TITLE)
         .with_icon(app_icon())
         .with_drag_and_drop(true);
-    // The ribbon draws the caption row (L9.150): no system decorations,
-    // unless `FV_SYSTEM_TITLEBAR` asks for them.
-    let own_caption = std::env::var_os("FV_SYSTEM_TITLEBAR").is_none();
-    winframe::set_undecorated(own_caption);
     viewport = viewport.with_decorations(!own_caption);
     // `LoadState` restores the frame's saved window placement; on a first
     // run the frame is CW_USEDEFAULT's: placed by Windows, three quarters of
@@ -6052,6 +6053,21 @@ mod window_tests {
         assert!(bar.is_some() && bar != cancel, "→ moves the focus to the progress bar");
         w.key(egui::Key::ArrowUp);
         assert_eq!(focused(&w), cancel, "and back");
+    }
+
+    /// A load in flight with the progress dialog up is modal as the original's (DIALOG 492): the frame takes no
+    /// input while it is shown (docs/IMPROVEMENTS.md, "The window never waits for the loader").
+    #[test]
+    fn a_big_load_in_flight_blocks_the_frames_input() {
+        let mut w = Win::new();
+        w.idle(3);
+        assert!(!w.app.modal_up);
+        let _tx = w.app.test_hold_loading();
+        w.idle(3);
+        assert!(w.app.modal_up, "the loading dialog is up: the frame is modal");
+        let at = w.view_state();
+        w.key(egui::Key::ArrowRight);
+        assert_eq!(w.view_state(), at, "the view takes no key while the load runs");
     }
 
     /// The quick-analysis sheet's page list is the last member of the last span of a page: on a clone

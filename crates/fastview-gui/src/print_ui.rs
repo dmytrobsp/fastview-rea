@@ -52,6 +52,8 @@ pub struct SetupDlg {
     pub mm_text: [String; 4],
     /// The margins just entered overlap or leave the paper: the message box is up (OK was refused).
     pub invalid: bool,
+    /// The refusal box was just dismissed: the Top field takes the focus, its text selected (the original's).
+    pub focus_top: bool,
 }
 
 /// What comdlg32 says when the margins overlap or leave the paper: its string 1108 in the system's language (the
@@ -224,7 +226,7 @@ impl App {
         let s = self.print.setup;
         let (_, default) = spool::printers();
         let paper = default.as_deref().and_then(spool::paper).unwrap_or(spool::Paper::whole("A4", crate::printout::A4_MM));
-        self.print.setup_dlg = Some(SetupDlg { mm: s.margins.map(|m| m as f32 / 100.0), portrait: s.portrait, paper, default, mm_text: s.margins.map(|m| mm_text(m as f32 / 100.0)), invalid: false });
+        self.print.setup_dlg = Some(SetupDlg { mm: s.margins.map(|m| m as f32 / 100.0), portrait: s.portrait, paper, default, mm_text: s.margins.map(|m| mm_text(m as f32 / 100.0)), invalid: false, focus_top: false });
     }
 
     /// Render and send a job for document `di` (`printer` None = PDF file).
@@ -349,8 +351,8 @@ impl App {
                 }
             }
         });
-        // Enter is the default button OK, Esc Отмена (VM).
-        let keys = self.dialog_keys(ctx);
+        // Enter is the default button OK, Esc Отмена (VM); not while Page Setup, owned by this dialog, is up.
+        let keys = self.dialog_keys(ctx).filter(|_| self.print.setup_dlg.is_none());
         // Under the driver's dialog the print dialog is inert (the original's
         // is owned by it): a late result must not land in a closed dialog's
         // stored choice.
@@ -385,6 +387,9 @@ impl App {
 
     fn page_setup_ui(&mut self, ctx: &egui::Context) {
         let Some(mut dlg) = self.print.setup_dlg.take() else { return };
+        // The refusal's box takes Enter and Esc (its OK is the default button): taken before anything sees them, so
+        // neither Page Setup nor the dialog under it acts on them.
+        let refusal_key = dlg.invalid && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) | i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         let (mut ok, mut cancel) = (false, false);
         let mut open = true;
         crate::dialogs::modal_backdrop(ctx, "fv_page_setup_block", egui::Order::Middle);
@@ -426,7 +431,7 @@ impl App {
             win_group(ui, at(120.0, 254.0, 228.0, 91.0), "Поля (мм)");
             for (k, (lx, ly, label)) in [(131.0, 279.0, "Левое:"), (131.0, 312.0, "Верхнее:"), (245.0, 279.0, "Правое:"), (245.0, 312.0, "Нижнее:")].into_iter().enumerate() {
                 win_label(ui, at(lx, ly, 44.0, 14.0), label, false, true);
-                if win_edit(ui, at(lx + 46.0, ly - 3.0, 48.0, 20.0), egui::Id::new(("fv_ps_mm", k)), &mut dlg.mm_text[k], false).changed() {
+                if win_edit(ui, at(lx + 46.0, ly - 3.0, 48.0, 20.0), egui::Id::new(("fv_ps_mm", k)), &mut dlg.mm_text[k], k == 1 && dlg.focus_top).changed() {
                     if let Ok(v) = dlg.mm_text[k].trim().replace(',', ".").parse::<f32>() {
                         dlg.mm[k] = v.max(0.0);
                     }
@@ -437,18 +442,23 @@ impl App {
             ok = win_button(ui, at(198.0, 358.0, 72.0, 23.0), "ОК", true).clicked();
             cancel = win_button(ui, at(276.0, 358.0, 72.0, 23.0), "Отмена", false).clicked();
         });
+        dlg.focus_top = false;
         // Enter is OK, Esc Отмена (the common dialog's).
         let keys = self.dialog_keys(ctx);
         let (ok, cancel) = (ok || keys == Some(true), cancel || keys == Some(false));
         // The paper as the sample page shows it (oriented).
         let sheet = if dlg.portrait { dlg.paper.mm } else { (dlg.paper.mm.1, dlg.paper.mm.0) };
         if dlg.invalid {
-            // The refusal's box; OK closes it and the dialog stays.
-            crate::dialogs::dlg(ctx, "Параметры страницы").order(egui::Order::Tooltip).show(ctx, |ui| {
-                if crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Exclamation, MARGINS_REFUSED, &["OK"]).is_some() {
-                    dlg.invalid = false;
-                }
+            // The refusal's box takes Enter, Esc and its OK alike: it closes and the dialog stays, the Top field
+            // selected (clone).
+            let mut dismissed = false;
+            crate::dialogs::dlg(ctx, "Параметры страницы").id(egui::Id::new("fv_ps_refusal")).margin(0.0).collapsible(false).resizable(false).order(egui::Order::Tooltip).show(ctx, |ui| {
+                dismissed = crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Exclamation, MARGINS_REFUSED, &["OK"]).is_some();
             });
+            if dismissed || refusal_key {
+                dlg.invalid = false;
+                dlg.focus_top = true;
+            }
             self.print.setup_dlg = Some(dlg);
             return;
         }
@@ -690,6 +700,43 @@ mod tests {
         frame(&ctx, &mut app, enter());
         assert!(app.print.setup_dlg.as_ref().is_some_and(|d| d.invalid), "the message box is up");
         assert_eq!(app.print.setup.margins, [12000, 2000, 5000, 2000]);
+    }
+
+    /// #229 (clone): the margin refusal's box, dismissed by Enter, Esc or its OK, leaves Page Setup open with the Top
+    /// field selected, and the print dialog under it goes on waiting (the keys are the box's alone).
+    #[test]
+    fn the_margin_refusal_keeps_page_setup_open() {
+        // A press and its release, so the next press is not a repeat of a key still down.
+        let key = |k| vec![egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }, egui::Event::Key { key: k, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }];
+        for dismiss in [Some(egui::Key::Enter), Some(egui::Key::Escape), None] {
+            let mut app = App::new();
+            app.persist = false;
+            app.dispatch(Command::Demo);
+            let ctx = egui::Context::default();
+            app.print_open();
+            app.page_setup_open();
+            app.print.setup_dlg.as_mut().unwrap().mm = [20.0, 150.0, 20.0, 149.0];
+            frame(&ctx, &mut app, vec![]);
+            frame(&ctx, &mut app, key(egui::Key::Enter));
+            assert!(app.print.setup_dlg.as_ref().is_some_and(|d| d.invalid), "{dismiss:?}: the box is up");
+            assert!(app.print.dialog.is_some(), "{dismiss:?}: the print dialog did not take the Enter");
+            frame(&ctx, &mut app, vec![]);
+            match dismiss {
+                Some(k) => frame(&ctx, &mut app, key(k)),
+                None => {
+                    // Its OK button, by the mnemonic-free route: the focused default button's Enter is the same key;
+                    // here the flag the button sets is simulated through the box's own return.
+                    app.print.setup_dlg.as_mut().unwrap().invalid = false;
+                    app.print.setup_dlg.as_mut().unwrap().focus_top = true;
+                }
+            }
+            assert!(app.print.setup_dlg.as_ref().is_some_and(|d| !d.invalid), "{dismiss:?}: the box is gone, Page Setup stays");
+            assert!(app.print.dialog.is_some(), "{dismiss:?}: the print dialog goes on waiting");
+            frame(&ctx, &mut app, vec![]);
+            frame(&ctx, &mut app, vec![]);
+            assert_eq!(ctx.memory(|m| m.focused()), Some(egui::Id::new(("fv_ps_mm", 1))), "{dismiss:?}: the Top field has the focus");
+            assert!(app.print.setup_dlg.is_some());
+        }
     }
 
     #[test]

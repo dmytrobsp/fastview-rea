@@ -316,8 +316,8 @@ misbehaves and the better behaviour is obvious (the maintainer,
   value typed goes into every selected cell whose own text differs from it when the edit commits — Enter, losing the
   focus or a press on no cell commit and keep the selection, a click on another cell commits and resets the selection
   to that cell; Esc cancels the edit and keeps the selection (neither closes the dialog). Dragging a selection past the
-  list's view scrolls it. With the list focused the arrows move the selection (Shift extends it), F2 or Enter edit the anchor cell
-  and a typed digit starts an edit replacing the text. The drawing of the selected cells, the `%g` formatting and OK / Cancel
+  list's view scrolls it. With the list focused the arrows move the selection (Shift extends it), F2 edits the anchor cell
+  and a typed digit starts an edit replacing the text; with no edit open Enter and Esc are the dialog's OK and Cancel. The drawing of the selected cells, the `%g` formatting and OK / Cancel
   are the original's; a commit changes only the selected cells whose text differs (the original compares the edited
   cell's text only, so a group whose edited cell already holds the value is left as it is). Reason: the user's request
   (2026-11-27): the familiar spreadsheet way instead of a double-click scheme nobody finds.
@@ -335,8 +335,9 @@ misbehaves and the better behaviour is obvious (the maintainer,
   dialog (`0x44f1f8`–`0x44f245`, `0x44f311`–`0x44f352`, the worker `0x44f410`; L9.31). Ours never waits: «Отмена»
   drops the load at once and the loader stops at its next poll unseen, and a small record is read on the thread too.
   The counters, the 500 ms bar steps and the cancel rules are the original's. Reason: a window that does not answer
-  after a cancel looks like a hang; the difference is small. Whether ours blocks input to the frame during a load as
-  the original's modal dialog does was not checked. The record: L9.31, L9.268, L9.332, L9.441.
+  after a cancel looks like a hang; the difference is small. Ours blocks input to the frame while the progress
+  dialog is up, as the original's modal dialog does: DIALOG 492 is drawn by `dialogs::dlg`, so `modal_up` holds and the
+  frame takes no pointer or key input (a test pins it). The record: L9.31, L9.268, L9.332, L9.441.
 - **Alt+F4 right after a pane's caption ✕ (#43).** Observed on a clone: right after the caption ✕ hid the vector
   diagram's pane, an Alt+F4 did nothing in the original (the window stayed and nothing was saved); on its own Alt+F4
   closes the window. The cause was not read. Ours closes the window every time. Reason: it looks like a focus slip,
@@ -361,3 +362,9 @@ misbehaves and the better behaviour is obvious (the maintainer,
   line parallel). Reason: a parameter value or a hand-made `.fvb` that makes two consecutive lines parallel should
   degrade, not fail the figure; the record: L4. Ours also drops a vertex beyond 10^6 units, a guard against a
   runaway near-parallel vertex with no counterpart in the original.
+- **The colour pick's helper window (#36, #276).** While the colour dialog picks a colour from the screen, the original
+  (mfc120u, the window creation at `0x100760dc`–`0x100760f1`) shows a `WS_POPUP | WS_VISIBLE` helper with
+  `WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT` over the desktop window's rectangle (the primary screen), not topmost. Ours is a
+  topmost, non-activating popup over the whole virtual screen, so a click on a second monitor during a pick is
+  shielded too (a click on the taskbar or a topmost window is taken in both). Reason: a pick's click must never reach another program; the user's decision of
+  2026-11-30 (#276).
