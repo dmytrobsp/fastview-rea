@@ -560,7 +560,7 @@ impl App {
                     if self.strip_inset[1] > 0.0 || self.strip_inset[2] > 0.0 {
                         // The ribbon's panel is narrower than the window by the right strip: the buttons
                         // lie that much inside it already.
-                        ui.add_space((3.0 * s(46.0) - self.strip_inset[1]).max(0.0));
+                        ui.add_space((3.0 * caption_button_w() - self.strip_inset[1]).max(0.0));
                     } else {
                         caption_buttons(ui);
                     }
@@ -2783,6 +2783,13 @@ fn caption_glyph_top() -> f32 {
     }
 }
 
+/// A caption button's width at 100 / 125 / 150 / 175 / 200 % (clone, the original: 46 / 58 / 69 / 80 / 92 px, not the
+/// scaled 46): the buttons' rects, their hover face, the glyphs' edge, the strip's inset and the snap-layout hit rect
+/// (`views.rs`) all take it from here.
+pub(crate) fn caption_button_w() -> f32 {
+    crate::dpi::measured5([46.0, 58.0, 69.0, 80.0, 92.0])
+}
+
 /// A caption button's glyph, as the original's frame draws it (clone, 100 - 200 %): a square box `n` px each way
 /// (10 / 12 / 15 / 15 / 20), its lines 1 px thick (2 px at 200 %), its left edge 16 / 20 / 25 / 30 / 33 px into a close
 /// button, 16 / 19 / 23 / 29 / 32 into a maximise button and 17 / 19 / 23 / 28 / 33 into a minimise one, the minimise
@@ -2797,9 +2804,8 @@ fn caption_glyph(p: &egui::Painter, r: egui::Rect, k: u8, max: bool, col: Color3
         1 => m([16.0, 19.0, 23.0, 29.0, 32.0]),
         _ => m([17.0, 19.0, 23.0, 28.0, 33.0]),
     };
-    // From the window's right edge (the three buttons are `s(46.0)` wide here, the original's 46 / 58 / 69 / 80 / 92 px).
-    let edge = r.right() + k as f32 * s(46.0);
-    let o = egui::pos2(edge - ((k as f32 + 1.0) * m([46.0, 58.0, 69.0, 80.0, 92.0]) - x_in), r.top() + caption_glyph_top());
+    // From the button's left edge (the buttons are `caption_button_w` wide).
+    let o = egui::pos2(r.left() + x_in, r.top() + caption_glyph_top());
     // A filled run of whole pixels from (x0, y0) to (x1, y1) exclusive, in the box.
     let run = |x0: f32, y0: f32, x1: f32, y1: f32| {
         p.rect_filled(egui::Rect::from_min_max(o + egui::vec2(x0, y0), o + egui::vec2(x1, y1)), 0.0, col);
@@ -2842,7 +2848,7 @@ pub(crate) fn caption_buttons(ui: &mut egui::Ui) {
     ui.spacing_mut().item_spacing.x = 0.0;
     let focused = ui.ctx().input(|i| i.viewport().focused.unwrap_or(true));
     for k in 0..3 {
-        let (r, resp) = ui.allocate_exact_size(egui::vec2(s(46.0), h), egui::Sense::click());
+        let (r, resp) = ui.allocate_exact_size(egui::vec2(caption_button_w(), h), egui::Sense::click());
         // In the ribbon's row (the content's height, under the normal window's extra rows): the whole caption row.
         let r = if h < caption_h() { egui::Rect::from_min_size(r.min - egui::vec2(0.0, caption_pad()), egui::vec2(r.width(), caption_h())) } else { r };
         let close = k == 0;
@@ -2863,7 +2869,7 @@ pub(crate) fn caption_buttons(ui: &mut egui::Ui) {
         // Under the pointer (VM, maximised): a 45 × 28 face from a pixel
         // left of the button — (245) or the close button's (196, 43, 28).
         if hot {
-            let face = egui::Rect::from_min_size(egui::pos2(r.left() - 1.0, r.top()), egui::vec2(s(46.0) - 1.0, caption_h() - 2.0));
+            let face = egui::Rect::from_min_size(egui::pos2(r.left() - 1.0, r.top()), egui::vec2(caption_button_w() - 1.0, caption_h() - 2.0));
             ui.painter().rect_filled(face, 0.0, if close { Color32::from_rgb(196, 43, 28) } else { Color32::from_gray(245) });
         }
         let col = if close && hot { Color32::WHITE } else if focused || hot { Color32::BLACK } else { Color32::from_gray(163) };
@@ -2933,6 +2939,28 @@ mod tests {
     fn the_blank_panel_collapses_to_its_image_alone() {
         assert!(!collapsed_shows_arrow(" "));
         assert!(collapsed_shows_arrow("Вычисления"));
+    }
+
+    /// The caption buttons are the original's measured widths (clone, 100 - 200 %), not the scaled 46: each button's
+    /// rect, the glyphs' edge in it, and the three together.
+    #[test]
+    fn the_caption_buttons_are_the_originals_widths() {
+        for (dpi, w) in [(96, 46.0), (120, 58.0), (144, 69.0), (168, 80.0), (192, 92.0)] {
+            crate::dpi::set(dpi);
+            assert_eq!(caption_button_w(), w, "{dpi}");
+            let ctx = egui::Context::default();
+            let mut rects = Vec::new();
+            let _ = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 200.0))), ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.horizontal(caption_buttons);
+                    // The maximise button's published rect, device pixels at 1 px per point.
+                    rects.extend(crate::winframe::max_button());
+                });
+            });
+            let r = rects.first().copied().expect("the maximise button is published");
+            assert_eq!((r[2] - r[0]) as f32, w, "{dpi}: the middle button's width");
+        }
+        crate::dpi::set(96);
     }
 
     /// The maximise button is published as live only while no modal dialog is up (the original's frame is

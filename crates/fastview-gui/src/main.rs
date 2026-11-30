@@ -7573,16 +7573,20 @@ mod window_tests {
     #[test]
     fn the_maximise_button_is_published_for_the_frame() {
         let size = Vec2::new(1280.0, 800.0);
-        let mut app = demo(&[]);
-        app.own_caption = true;
-        let ctx = egui::Context::default();
-        idle_delays(&mut app, &ctx, size, 3);
-        let r = winframe::max_button().expect("the caption's maximise button is published");
-        let w = dpi::s(46.0).round() as i32;
-        assert_eq!(r[2] - r[0], w, "one caption button wide: {r:?}");
-        assert_eq!(r[2], size.x as i32 - w, "the middle one of three at the right edge: {r:?}");
-        assert!(r[1] == 0 && r[3] > 20 && r[3] < 50, "on the caption row: {r:?}");
-        assert!(winframe::on_max_button(r[0] + 3, 5) && !winframe::on_max_button(r[2] + 3, 5) && !winframe::on_max_button(r[0] - 3, 5));
+        // The measured button widths (46 / 58 / 69 / 80 / 92 px), not the scaled 46.
+        for (d, w) in [(96, 46), (120, 58), (144, 69), (168, 80), (192, 92)] {
+            dpi::set(d);
+            let mut app = demo(&[]);
+            app.own_caption = true;
+            let ctx = egui::Context::default();
+            idle_delays(&mut app, &ctx, size, 3);
+            let r = winframe::max_button().expect("the caption's maximise button is published");
+            assert_eq!(r[2] - r[0], w, "{d}: one caption button wide: {r:?}");
+            assert_eq!(r[2], size.x as i32 - w, "{d}: the middle one of three at the right edge: {r:?}");
+            assert!(r[1] == 0 && r[3] > 20 && r[3] < 100, "{d}: on the caption row: {r:?}");
+            assert!(winframe::on_max_button(r[0] + 3, 5) && !winframe::on_max_button(r[2] + 3, 5) && !winframe::on_max_button(r[0] - 3, 5));
+        }
+        dpi::set(96);
     }
 
     #[test]

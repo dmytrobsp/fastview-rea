@@ -1039,7 +1039,7 @@ impl App {
     /// The window's three buttons' row: the caption row at the right edge.
     fn caption_buttons_row(&self, ctx: &egui::Context) -> egui::Rect {
         let screen = ctx.screen_rect();
-        egui::Rect::from_min_max(egui::pos2(screen.right() - 3.0 * crate::dpi::s(46.0), screen.top()), egui::pos2(screen.right(), screen.top() + crate::ribbon::caption_h()))
+        egui::Rect::from_min_max(egui::pos2(screen.right() - 3.0 * crate::ribbon::caption_button_w(), screen.top()), egui::pos2(screen.right(), screen.top() + crate::ribbon::caption_h()))
     }
 
     /// A slid-out pane: drawn over the content in `rect`. The area is exactly `rect`: a pane part-way out lays out
