@@ -62,9 +62,9 @@ maintainer), **issue**.
 ## Scroll-bar timing and animation, the first window's position
 
 - **What differs**: the original's scroll-bar arrows repeat at the system's settings and its scroll bars animate on
-  hover as Windows 11 draws them; ours repeats after 0.4 s every 0.05 s (Windows' defaults) and draws without the
-  animation (L9.40, L9.226). A first window's position is Windows' cascade position, which depends on system state
-  (L9.349).
+  hover as Windows 11 draws them; ours repeats after 0.4 s, then every 62.5 ms (the system's defaults: 50 ms on its
+  15.6 ms timer, as measured on clones) and draws without the animation (L9.40, L9.226). A first window's position is
+  Windows' cascade position, which depends on system state (L9.349).
 - **Where it shows**: only with non-default system settings, in a hover animation, or in a first window's exact
   position.
 - **Why it isn't fixed**: system state and Windows' own drawing; the defaults already match.
