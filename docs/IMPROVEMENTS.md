@@ -362,3 +362,9 @@ misbehaves and the better behaviour is obvious (the maintainer,
   line parallel). Reason: a parameter value or a hand-made `.fvb` that makes two consecutive lines parallel should
   degrade, not fail the figure; the record: L4. Ours also drops a vertex beyond 10^6 units, a guard against a
   runaway near-parallel vertex with no counterpart in the original.
+- **The colour pick's helper window (#36, #276).** While the colour dialog picks a colour from the screen, the original
+  (mfc120u, the window creation at `0x100760dc`–`0x100760f1`) shows a `WS_POPUP | WS_VISIBLE` helper with
+  `WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT` over the desktop window's rectangle (the primary screen), not topmost. Ours is a
+  topmost, non-activating popup over the whole virtual screen, so a click on a second monitor, or on a window kept on
+  top, during a pick is shielded too. Reason: a pick's click must never reach another program; the user's decision of
+  2026-11-30 (#276).
