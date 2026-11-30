@@ -197,8 +197,14 @@ fn cups_option(line: &str, key: &str) -> Option<String> {
 }
 
 /// Print rendered pages on `printer` as a job named `title`.
-pub fn print(printer: &str, title: &str, pages: &[Canvas], dev: &Device, setup: &PageSetup) -> Result<(), String> {
-    imp::print(printer, title, pages, dev, setup)
+pub fn print(printer: &str, title: &str, pages: &[Canvas], dev: &Device, setup: &PageSetup, status: &crate::printstatus::Status) -> Result<(), String> {
+    imp::print(printer, title, pages, dev, setup, status)
+}
+
+/// The port of `printer` as the spooler names it (the status window's «Порт»).
+#[cfg(windows)]
+pub fn port(printer: &str) -> String {
+    imp::details(printer)[2].clone()
 }
 
 /// The paper of a CUPS printer: the starred choice of the `PageSize` line of
@@ -326,7 +332,7 @@ mod imp {
         Some(Device::printable(setup.oriented(p.mm), setup.oriented_margins(p.margins), PDF_DPI))
     }
 
-    pub fn print(printer: &str, title: &str, pages: &[Canvas], dev: &Device, _setup: &PageSetup) -> Result<(), String> {
+    pub fn print(printer: &str, title: &str, pages: &[Canvas], dev: &Device, _setup: &PageSetup, _status: &crate::printstatus::Status) -> Result<(), String> {
         let path = std::env::temp_dir().join(format!("fastview-print-{}.pdf", std::process::id()));
         std::fs::write(&path, pdf_bytes(pages, dev)).map_err(|e| e.to_string())?;
         let out = Command::new("lp").args(["-d", printer, "-t", title]).arg(&path).output().map_err(|e| format!("lp: {e}"))?;
@@ -353,7 +359,7 @@ mod imp {
         ClosePrinter, DocumentPropertiesW, EnumPrintersW, GetDefaultPrinterW, GetPrinterW, OpenPrinterW, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_INFO_2W,
         PRINTER_INFO_4W,
     };
-    use windows_sys::Win32::Storage::Xps::{EndDoc, EndPage, StartDocW, StartPage, DOCINFOW};
+    use windows_sys::Win32::Storage::Xps::{AbortDoc, EndDoc, EndPage, SetAbortProc, StartDocW, StartPage, DOCINFOW};
 
     /// The status as the common print dialog words it, in comdlg32's own
     /// strings (the system's language — VM: «Ready»): string 1536 for none,
@@ -702,18 +708,28 @@ mod imp {
         })
     }
 
-    pub fn print(printer: &str, title: &str, pages: &[Canvas], _dev: &Device, setup: &PageSetup) -> Result<(), String> {
+    pub fn print(printer: &str, title: &str, pages: &[Canvas], _dev: &Device, setup: &PageSetup, status: &crate::printstatus::Status) -> Result<(), String> {
         let hdc = dc(printer, setup).ok_or("Принтер недоступен.")?;
         let name = wide(title);
         let info = DOCINFOW { cbSize: std::mem::size_of::<DOCINFOW>() as i32, lpszDocName: name.as_ptr(), lpszOutput: std::ptr::null(), lpszDatatype: std::ptr::null(), fwType: 0 };
         // SAFETY: the DIB rows are padded to 4 bytes as BITMAPINFO says;
         // the DC is deleted at the end.
         unsafe {
+            // GDI calls the abort procedure while it spools: it pumps the status window's messages and answers
+            // «keep going» until the user cancels.
+            SetAbortProc(hdc, Some(crate::printstatus::abort_proc));
             if StartDocW(hdc, &info) <= 0 {
                 DeleteDC(hdc);
-                return Err("Не удалось начать печать.".into());
+                // A cancel in the status window while the driver's dialog was up is the user's, not a failure.
+                return if status.aborted() { Ok(()) } else { Err("Не удалось начать печать.".into()) };
             }
-            for c in pages {
+            for (n, c) in pages.iter().enumerate() {
+                if status.aborted() {
+                    AbortDoc(hdc);
+                    DeleteDC(hdc);
+                    return Ok(());
+                }
+                status.page(n as u32 + 1);
                 let stride = (c.w * 3).div_ceil(4) * 4;
                 let mut bits = vec![0u8; stride * c.h];
                 for y in 0..c.h {
@@ -741,7 +757,12 @@ mod imp {
                 StretchDIBits(hdc, 0, 0, w, h, 0, 0, w, h, bits.as_ptr() as *const _, &bmi, DIB_RGB_COLORS, SRCCOPY);
                 EndPage(hdc);
             }
-            EndDoc(hdc);
+            // An aborted job is `AbortDoc`, a finished one `EndDoc`.
+            if status.aborted() {
+                AbortDoc(hdc);
+            } else {
+                EndDoc(hdc);
+            }
             DeleteDC(hdc);
         }
         Ok(())

@@ -347,7 +347,9 @@ impl App {
         let runner: Box<dyn FnOnce() -> Picked + Send> = {
             // Only the print, whose driver raises its own dialog: the file dialogs and the finder's delete open
             // where Windows puts them.
-            let owner = if wants_centring(&job) { owner() } else { 0 };
+            // The printing status window is the job's owner (the driver's dialog is owned by it, as in the original),
+            // else the active window.
+            let owner = if wants_centring(&job) { Some(crate::printstatus::current()).filter(|&h| h != 0).unwrap_or_else(owner) } else { 0 };
             Box::new(move || centre::around(owner, || run(job)))
         };
         #[cfg(all(not(windows), not(test)))]
