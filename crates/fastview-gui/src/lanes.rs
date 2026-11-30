@@ -3010,7 +3010,10 @@ pub(crate) fn lane_stats(
             }
             let rms = fvb_core::freqcorr::rms_at(corr, fvb_core::freqcorr::OTHER, &c.samples, k_main, n_own, 1);
             let a1 = fvb_core::freqcorr::fundamental_at(corr, fvb_core::freqcorr::OTHER, &c.samples, k_main, n_own) * gain;
-            (c.name.clone(), fvb_core::units::Shown::computed(&c.unit), c.color, mx, mn, rms, a1, series(k_main))
+            // A NaN sample reads 0 through the accessor (`0x426020`): the header shows «0 В» for an all-NaN
+            // formula lane (clone, #243).
+            let val = Some(series(k_main)).filter(|v| !v.is_nan()).unwrap_or(0.0);
+            (c.name.clone(), fvb_core::units::Shown::computed(&c.unit), c.color, mx, mn, rms, a1, val)
         }
         Lane::Digital(i) => {
             let d = &doc.osc.digital[*i];
@@ -3878,6 +3881,10 @@ mod menu_tests {
             _ => false,
         });
         assert!(line, "the Polyline through the NaN points");
+        // The header's value reads the NaN as 0 (clone: «0 В»), not as no number.
+        let (.., val) = lane_stats(h.doc(), &Lane::Computed(0), 3);
+        assert_eq!(val, 0.0);
+        assert!(fvb_core::views::stats_value_text(val, "V").is_some());
     }
 
     /// #243: a file lane with finite and infinite samples (a hand-set shown series; a finite ratio cannot make one) is
