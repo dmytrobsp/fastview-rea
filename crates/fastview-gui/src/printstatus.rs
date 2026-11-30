@@ -31,13 +31,13 @@ mod imp {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        AdjustWindowRectEx, CreateDialogIndirectParamW, CreateWindowExW, DestroyWindow, DispatchMessageW, GetWindowRect, IsDialogMessageW, PeekMessageW, PostQuitMessage, SendMessageW, SetDlgItemTextW,
-        SetWindowPos, ShowWindow, TranslateMessage, BS_PUSHBUTTON, DLGTEMPLATE, IDCANCEL, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, WM_COMMAND, WM_QUIT,
+        AdjustWindowRectEx, CreateDialogIndirectParamW, CreateWindowExW, DestroyWindow, DispatchMessageW, GetDlgItem, GetWindowRect, IsDialogMessageW, PeekMessageW, PostQuitMessage, SendMessageW, SetDlgItemTextW,
+        SetWindowPos, ShowWindow, TranslateMessage, BS_PUSHBUTTON, DLGTEMPLATE, IDCANCEL, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, WM_COMMAND, WM_NEXTDLGCTL, WM_QUIT,
         WM_SETFONT, WS_CAPTION, WS_CHILD, WS_GROUP, WS_POPUP, WS_TABSTOP, WS_VISIBLE,
     };
 
     /// The measured layout, in client pixels at 100 % scale (clone; tuned against the original side by side): the
-    /// client is 270 x 134; the heading is centred over it; the four rows (document, page, printer, port) have their
+    /// client is 270 x 140 (`CLIENT`); the heading is centred over it; the four rows (document, page, printer, port) have their
     /// labels right-aligned to end at x = 107 and their values starting at x = 119; the rows are a little under 20 px
     /// apart; the cancel button is 58 x 20, centred, below the last row.
     const CLIENT: (i32, i32) = (270, 140);
@@ -164,6 +164,8 @@ mod imp {
                     child("STATIC", "", WS_GROUP, id, (VALUE.0, y, VALUE.1, ROW_H));
                 }
                 child("BUTTON", "Отмена", BS_PUSHBUTTON as u32 | WS_TABSTOP, IDCANCEL, BUTTON);
+                // The cancel button has the focus, as in MFC's dialog (its first tab stop): Enter and Space press it.
+                SendMessageW(hwnd, WM_NEXTDLGCTL, GetDlgItem(hwnd, IDCANCEL) as usize, 1);
                 // The outer size of the measured client.
                 let mut r = RECT { left: 0, top: 0, right: scale_x(CLIENT.0), bottom: scale_y(CLIENT.1) };
                 AdjustWindowRectEx(&mut r, style, 0, 0);
@@ -265,6 +267,33 @@ mod imp {
 
         /// The real window (made hidden, never shown): its class, title, size (the measured client plus the frame), the
         /// fields, the page line, and the cancel button flagging the abort.
+        /// The cancel button holds the focus (MFC's dialog gives it to its first tab stop): Enter and Space, run through
+        /// the dialog manager as the abort procedure's pump does, cancel the job.
+        #[test]
+        fn enter_and_space_cancel_the_job() {
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, VK_RETURN, VK_SPACE};
+            use windows_sys::Win32::UI::WindowsAndMessaging::{WM_KEYDOWN, WM_KEYUP};
+            for vk in [VK_RETURN, VK_SPACE] {
+                let s = Status::open_with(0, "REC.cfg", "Принтер 1", "PORTPROMPT:", false);
+                assert!(!s.aborted());
+                // The message goes to the focus window, as the thread's loop has it (GetMessage's hwnd).
+                // SAFETY: a query on our own dialog.
+                let target = unsafe { GetFocus() };
+                assert!(target == unsafe { GetDlgItem(s.hwnd as HWND, IDCANCEL) }, "the focus is the cancel button's");
+                let key = |message| MSG { hwnd: target, message, wParam: vk as usize, lParam: 0, time: 0, pt: windows_sys::Win32::Foundation::POINT { x: 0, y: 0 } };
+                // SAFETY: messages for our own dialog, on its thread.
+                unsafe {
+                    for m in [WM_KEYDOWN, WM_KEYUP] {
+                        let msg = key(m);
+                        if IsDialogMessageW(s.hwnd as HWND, &msg) == 0 {
+                            DispatchMessageW(&msg);
+                        }
+                    }
+                }
+                assert!(s.aborted(), "key {vk:#x} pressed the cancel button");
+            }
+        }
+
         #[test]
         fn the_status_window_shows_the_job_and_cancels_it() {
             let s = Status::open_with(0, "REC.cfg", "Принтер 1", "PORTPROMPT:", false);
