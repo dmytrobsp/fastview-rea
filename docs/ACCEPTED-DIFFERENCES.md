@@ -262,3 +262,33 @@ maintainer), **issue**.
   against.
 - **Decided**: 2026-11-27, the controller (triage of open issues).
 - **Issue**: [#59](https://github.com/dmytrobsp/fastview-rea/issues/59).
+
+## The colour pick's ring on an unmatched colour
+
+- **What differs**: while «Выбор...» of the colour dialog previews a colour that matches no cell of the hexagon, the
+  original keeps the ring on the previously selected cell; ours shows the ring on no cell until the colour matches one
+  (L9.448; clone, 0.7.2's small-features re-review).
+- **Where it shows**: only during a pick, over a colour the hexagon doesn't hold.
+- **Why it isn't fixed**: a transient look during the pick; the picked colour and the swatch are the same.
+- **Decided**: 2026-11-30, the controller with the user.
+- **Issue**: [#276](https://github.com/dmytrobsp/fastview-rea/issues/276).
+
+## The plane's centre line in a tiny printed margin rectangle
+
+- **What differs**: when page margins leave the circle / differential page's margin rectangle under about 150 device
+  px, ours prints the plane's centre line one point left of the original's (ours lays the plane out in whole points, the
+  original in device pixels; clone, Print to PDF at 600 dpi, 0.7.2's print-3).
+- **Where it shows**: only with margins that leave a few centimetres of the sheet, and only by one point.
+- **Why it isn't fixed**: invisible at any usable margin; matching would mean a device-pixel layout for one case.
+- **Decided**: 2026-11-30, the controller with the user.
+- **Issue**: [#278](https://github.com/dmytrobsp/fastview-rea/issues/278).
+
+## The scroll-bar context menu's frame
+
+- **What differs**: the scroll-bar menu (Scroll Here, the ends, the pages, the lines) has the system's items, order and
+  rules in both programs, but ours draws it in its own popup look (the gutter, MFC's colours) where the original shows
+  Windows 11's own menu (L9.445).
+- **Where it shows**: the menu's frame and colours on a right-click over a scroll bar.
+- **Why it isn't fixed**: ours draws every menu itself; the commands and their effect are the same.
+- **Decided**: 2026-11-30, the controller with the user.
+- **Issue**: [#281](https://github.com/dmytrobsp/fastview-rea/issues/281).
