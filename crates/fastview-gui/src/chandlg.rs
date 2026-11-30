@@ -1176,7 +1176,9 @@ impl App {
                         if let Some(p) = ui.input(|i| i.pointer.latest_pos()) {
                             let beyond = if p.y < rows.top() { p.y - rows.top() } else if p.y > rows.bottom() { p.y - rows.bottom() } else { 0.0 };
                             if beyond != 0.0 {
-                                ui.scroll_with_delta(Vec2::new(0.0, -beyond.signum() * (beyond.abs() * 0.4).clamp(3.0, 40.0)));
+                                // Px per 1/60 s, so the speed does not depend on the display's rate.
+                                let per_frame = ui.input(|i| i.stable_dt).clamp(1.0 / 240.0, 0.1) * 60.0;
+                                ui.scroll_with_delta(Vec2::new(0.0, -beyond.signum() * (beyond.abs() * 0.4).clamp(3.0, 40.0) * per_frame));
                                 ui.ctx().request_repaint();
                             }
                         }
@@ -1994,6 +1996,11 @@ mod ui_tests {
         h.ptr(Pos2::new(a.x, view.bottom() - 5.0), None, NONE);
         let early = h.sel().iter().map(|c| c.0).max().unwrap();
         assert!(early <= last + 1, "hidden rows are not selected by geometry");
+        // The pointer below the view, before the list has scrolled (one frame): the hit is
+        // clamped to the visible rows, so a row hidden under the edge is not selected.
+        h.ptr(below, None, NONE);
+        let clamped = h.sel().iter().map(|c| c.0).max().unwrap();
+        assert!(clamped <= last + 1, "a pointer below the view clamps to the visible rows: {clamped} vs {last}");
         for _ in 0..30 {
             h.ptr(below, None, NONE);
         }
