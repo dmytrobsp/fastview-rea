@@ -1223,6 +1223,14 @@ pub(crate) fn scroll_menu(ui: &mut egui::Ui, id: egui::Id, r: &egui::Response, r
     ScrollMenu { open: true, chosen: out.chosen.map(|k| (k, at_click)) }
 }
 
+/// A held scroll-bar arrow or track: the first repeat comes this long after the press, as measured in the
+/// original (clones, the planes' bars, #282: 404 and 409 ms after the press that already stepped; the
+/// oscillogram's: 424 ms) ...
+pub(crate) const SCROLL_REPEAT_FIRST: f64 = 0.4;
+/// ... and the next ones this far apart: the system's 50 ms on its 15.6 ms timer comes out as four ticks,
+/// 62.5 ms (the planes' bars: 25 repeats in 1568 ms; the oscillogram's: 59 and 74 ms).
+pub(crate) const SCROLL_REPEAT_EVERY: f64 = 0.0625;
+
 /// A window scroll bar (the view's own `SB_HORZ` / `SB_VERT`, `0x45d4a0`)
 /// over `[0, max]` with a page of `page`: arrow buttons step by `line`, the
 /// track by one page, the thumb drags. Shown disabled (no thumb, inert) when
@@ -1325,7 +1333,7 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
     }
     // Arrows and track act on the press and then repeat while the button
     // is held (window scroll bar behaviour; the track stops once the thumb
-    // reaches the pointer). Delays are the system's [I]: 0.4 s, then 0.05 s.
+    // reaches the pointer): [`SCROLL_REPEAT_FIRST`], then [`SCROLL_REPEAT_EVERY`].
     let rep_id = id.with("repeat");
     let now = ui.input(|i| i.time);
     let before_thumb = |q: Pos2| if horizontal { q.x < thumb.left() } else { q.y < thumb.top() };
@@ -1352,7 +1360,7 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
     if let Some(at) = press.filter(|p| r.rect.contains(*p)) {
         let part = part_at(at);
         if part != 0 {
-            ui.data_mut(|d| d.insert_temp(rep_id, (part, now + 0.4)));
+            ui.data_mut(|d| d.insert_temp(rep_id, (part, now + SCROLL_REPEAT_FIRST)));
             return Some((value + step_of(part)).clamp(0.0, max));
         }
     }
@@ -1365,7 +1373,7 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
         // The track repeats only while the pointer is still beyond the thumb.
         let still = r.interact_pointer_pos().is_some_and(|q| part.abs() == 1 || part_at(q) == part);
         if now >= next && still {
-            ui.data_mut(|d| d.insert_temp(rep_id, (part, now + 0.05)));
+            ui.data_mut(|d| d.insert_temp(rep_id, (part, now + SCROLL_REPEAT_EVERY)));
             return Some((value + step_of(part)).clamp(0.0, max));
         }
     }

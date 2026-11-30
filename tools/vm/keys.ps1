@@ -21,7 +21,9 @@
 # floating pane's mini-frame moved so that its top-left corner is at x,y,
 # its size kept), "CLIPEMF name.emf" (the clipboard's enhanced metafile
 # saved into shots/), "SCROLL name.txt" (the scroll bars of the front window
-# and its descendants: range, page and position — appended to shots/).
+# and its descendants: range, page and position — appended to shots/), "HOLDLOG x,y,ms,H|V,name.txt[,range]" (the left
+# button held at x,y for ms milliseconds on a window scroll bar of range 0..10000, or `range`: its position logged
+# whenever it changes, as "t_ms pos", into shots/).
 # Logs next to itself.
 param([Parameter(Mandatory)][string]$Exe, [string]$Open = '', [string]$ArgLine = '', [string]$Keys = '', [int]$WaitSec = 6, [string]$Shot = '', [switch]$Leave, [switch]$Soft, [string]$SoftLog = '')
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -134,6 +136,30 @@ public static class In {
   }
   public static string Scroll() {
     var o = new System.Text.StringBuilder(); Scroll(GetForegroundWindow(), 0, o); return o.ToString();
+  }
+  // The first window under h whose bar (0 = SB_HORZ, 1 = SB_VERT) has range max `max`, and a bar's position.
+  public static IntPtr BarWindow(IntPtr h, int bar, int max) {
+    var si = new SCROLLINFO(); si.cbSize = (uint)Marshal.SizeOf(typeof(SCROLLINFO)); si.fMask = 0x1F;
+    if (GetScrollInfo(h, bar, ref si) && si.nMax == max) return h;
+    for (IntPtr c = GetWindow(h, 5); c != IntPtr.Zero; c = GetWindow(c, 2)) { IntPtr r = BarWindow(c, bar, max); if (r != IntPtr.Zero) return r; }
+    return IntPtr.Zero;
+  }
+  public static int BarPos(IntPtr h, int bar) {
+    var si = new SCROLLINFO(); si.cbSize = (uint)Marshal.SizeOf(typeof(SCROLLINFO)); si.fMask = 0x1F;
+    return GetScrollInfo(h, bar, ref si) ? si.nPos : int.MinValue;
+  }
+  // The left button held at x,y for ms milliseconds, the bar's position logged whenever it changes: "t_ms pos" lines.
+  public static string HoldLog(int x, int y, int ms, int bar, int max) {
+    IntPtr w = BarWindow(GetForegroundWindow(), bar, max);
+    if (w == IntPtr.Zero) return "no bar with range " + max + "\n";
+    var o = new System.Text.StringBuilder(); SetCursorPos(x, y); System.Threading.Thread.Sleep(150);
+    int last = BarPos(w, bar); o.AppendFormat("before {0}\n", last);
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    mouse_event(0x2, 0, 0, 0, UIntPtr.Zero);
+    while (sw.ElapsedMilliseconds < ms) { int p = BarPos(w, bar); if (p != last) { o.AppendFormat("{0} {1}\n", sw.ElapsedMilliseconds, p); last = p; } }
+    mouse_event(0x4, 0, 0, 0, UIntPtr.Zero);
+    System.Threading.Thread.Sleep(300); o.AppendFormat("after {0}\n", BarPos(w, bar));
+    return o.ToString();
   }
   [DllImport("user32.dll")] public static extern IntPtr GetClipboardData(uint f);
   [DllImport("gdi32.dll")] public static extern uint GetEnhMetaFileBits(IntPtr h, uint n, byte[] buf);
@@ -301,6 +327,11 @@ foreach ($k in ($Keys -split ';')) {
         if ($b) { [IO.File]::WriteAllBytes((Join-Path (Join-Path $here 'shots') $Matches[1]), $b) } else { "no EMF" | Out-File $log -Append -Encoding utf8 }
     } elseif ($k -match '^CLIP (.+)$') {
         "--- after step $($k)`n" + [In]::Clip() | Out-File (Join-Path (Join-Path $here 'shots') $Matches[1]) -Append -Encoding utf8
+    } elseif ($k -match '^HOLDLOG (\d+),(\d+),(\d+),([HV]),([^,]+)(?:,(\d+))?$') {
+        # The left button held at x,y for ms milliseconds on a window scroll bar of range 0..10000 (or the range
+        # given last), H or V: the bar's position logged whenever it changes (t in ms from the press), into shots/.
+        $range = if ($Matches[6]) { [int]$Matches[6] } else { 10000 }
+        [In]::HoldLog([int]$Matches[1], [int]$Matches[2], [int]$Matches[3], $(if ($Matches[4] -eq 'H') { 0 } else { 1 }), $range) | Out-File (Join-Path (Join-Path $here 'shots') $Matches[5]) -Encoding utf8
     } elseif ($k -match '^SCROLL (.+)$') {
         "--- after step $($k)`n" + [In]::Scroll() | Out-File (Join-Path (Join-Path $here 'shots') $Matches[1]) -Append -Encoding utf8
     } elseif ($k -match '^TREE (.+)$') {

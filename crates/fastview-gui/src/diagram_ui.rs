@@ -2205,16 +2205,55 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
             _ => None,
         };
     }
-    if resp.dragged() {
+    // The thumb drags only when the press began on it (clone: a press on the track pages and is not a drag,
+    // however the pointer then moves).
+    let grab_id = resp.id.with("grab");
+    if resp.drag_started() {
+        let on_thumb = ui.input(|i| i.pointer.press_origin()).is_some_and(|o| track.contains(o) && at(o) >= start && at(o) < start + thumb_len);
+        ui.data_mut(|d| d.insert_temp(grab_id, on_thumb));
+    }
+    if resp.dragged() && ui.data(|d| d.get_temp::<bool>(grab_id)).unwrap_or(false) {
         let q = resp.interact_pointer_pos()?;
         let v = ((at(q) - thumb_len / 2.0) / free * m as f32).round() as i32;
         return Some(v.clamp(0, m.max(0)));
     }
-    if resp.clicked() {
-        let q = resp.interact_pointer_pos()?;
-        let forward = at(q) > start + thumb_len;
-        if forward || at(q) < start {
-            return Some(dg::scroll_step(pos, forward, m));
+    // The arrows and the track act on the press (the position ±100) and then repeat while the button is held
+    // (#282; clone: the first repeat 0.4 s after the press, then every 0.0625 s, the system's 0.4 s and 0.05 s
+    // on its 15.6 ms timer; the track stops once the thumb reaches the pointer).
+    let rep_id = resp.id.with("repeat");
+    let now = ui.input(|i| i.time);
+    let part_at = |q: Pos2| -> i8 {
+        let a = at(q);
+        if a < 0.0 {
+            -1
+        } else if a >= len {
+            1
+        } else if a < start {
+            -2
+        } else if a < start + thumb_len {
+            0
+        } else {
+            2
+        }
+    };
+    let press = ui.input(|i| i.pointer.primary_pressed().then(|| crate::lanes::press_pos(i)).flatten());
+    if let Some(q) = press.filter(|q| track.contains(*q)) {
+        let part = part_at(q);
+        if part != 0 {
+            ui.data_mut(|d| d.insert_temp(rep_id, (part, now + crate::lanes::SCROLL_REPEAT_FIRST)));
+            return Some(dg::scroll_step(pos, part > 0, m));
+        }
+    }
+    if !resp.is_pointer_button_down_on() {
+        ui.data_mut(|d| d.remove::<(i8, f64)>(rep_id));
+        return None;
+    }
+    if let Some((part, next)) = ui.data(|d| d.get_temp::<(i8, f64)>(rep_id)) {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(15));
+        let still = resp.interact_pointer_pos().is_some_and(|q| part.abs() == 1 || part_at(q) == part);
+        if now >= next && still {
+            ui.data_mut(|d| d.insert_temp(rep_id, (part, now + crate::lanes::SCROLL_REPEAT_EVERY)));
+            return Some(dg::scroll_step(pos, part > 0, m));
         }
     }
     None
@@ -3022,11 +3061,13 @@ mod tests {
         t: f64,
         horizontal: bool,
         pos: i32,
+        /// The time one frame takes.
+        dt: f64,
     }
 
     impl Bar {
         fn new(horizontal: bool, pos: i32) -> Bar {
-            Bar { ctx: egui::Context::default(), t: 0.0, horizontal, pos }
+            Bar { ctx: egui::Context::default(), t: 0.0, horizontal, pos, dt: 0.05 }
         }
 
         /// The bar's track: 16 px thick, 300 px long.
@@ -3039,7 +3080,7 @@ mod tests {
         }
 
         fn frame(&mut self, events: Vec<egui::Event>) -> (Option<i32>, Vec<egui::epaint::ClippedShape>) {
-            self.t += 0.05;
+            self.t += self.dt;
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(self.t), events, ..Default::default() };
             let (track, horizontal, pos) = (self.track(), self.horizontal, self.pos);
             let mut got = None;
@@ -3141,6 +3182,81 @@ mod tests {
             // 300 px less two 16 px arrows is 268, the thumb 134 of it: the click 166 from the track's start is
             // 150 past the first arrow, 83 from the thumb's start when the thumb is centred on it: 5000 · 83 / 134.
             assert_eq!(picks, [Some(3097), Some(0), Some(0), Some(2900), Some(3100), Some(2900), Some(3100)], "horizontal {horizontal}");
+        }
+    }
+    /// The left button pressed at `along` the bar, the pointer already there.
+    fn press(bar: &mut Bar, along: f32) -> Option<i32> {
+        let at = bar.at(along);
+        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        bar.frame(vec![egui::Event::PointerMoved(at)]);
+        bar.frame(vec![]);
+        bar.frame(vec![ev(true)]).0
+    }
+
+    fn release(bar: &mut Bar, along: f32) {
+        let at = bar.at(along);
+        bar.frame(vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }]);
+    }
+
+    /// Runs `secs` of frames with the button held, feeding every position the bar returns back to it;
+    /// the seconds since the press of each one.
+    fn hold(bar: &mut Bar, secs: f64) -> Vec<(f64, i32)> {
+        let t0 = bar.t;
+        let mut got = Vec::new();
+        while bar.t - t0 < secs {
+            if let Some(p) = bar.frame(vec![]).0 {
+                bar.pos = p;
+                got.push((bar.t - t0, p));
+            }
+        }
+        got
+    }
+
+    /// #282 (clone: 3 s on a plane's bar, its position logged): an arrow or the track acts at once on the
+    /// press, not on the release, and repeats while the button stays down, the first time 0.4 s after the press
+    /// and then every 62.5 ms (the system's 50 ms on a 15.6 ms timer).
+    #[test]
+    fn holding_a_plane_scroll_bars_arrow_repeats() {
+        for horizontal in [false, true] {
+            let mut bar = Bar::new(horizontal, 2500);
+            bar.dt = 0.016;
+            // The press on the forward arrow's room (the last 16 px of the 300).
+            let first = press(&mut bar, 295.0);
+            assert_eq!(first, Some(2600), "the press steps at once, horizontal {horizontal}");
+            bar.pos = 2600;
+            let got = hold(&mut bar, 1.5);
+            let at: Vec<f64> = got.iter().map(|g| g.0).collect();
+            assert!(at[0] > 0.38 && at[0] < 0.45, "the first repeat after 0.4 s: {at:?}");
+            let gaps: Vec<f64> = at.windows(2).map(|w| w[1] - w[0]).collect();
+            assert!(gaps.iter().all(|g| (0.055..0.085).contains(g)), "then every 62.5 ms: {gaps:?}");
+            assert!((15..=19).contains(&got.len()), "{} repeats in 1.5 s", got.len());
+            release(&mut bar, 295.0);
+            assert!(hold(&mut bar, 0.5).is_empty(), "released, it stops");
+        }
+    }
+
+    /// #282 (clone): the track repeats only while the thumb is short of the pointer, and a press on it is not
+    /// a thumb drag, whatever the pointer then does.
+    #[test]
+    fn holding_a_plane_scroll_bars_track_pages_up_to_the_pointer() {
+        for horizontal in [false, true] {
+            let mut bar = Bar::new(horizontal, 2500);
+            bar.dt = 0.016;
+            // 300 px less two 16 px arrows is 268, the thumb 134 of it: along 250 is 234 into the track, under
+            // the thumb once it starts past 100: from a position of 5000 · 100 / 134 = 3731 on.
+            let first = press(&mut bar, 250.0);
+            assert_eq!(first, Some(2600), "horizontal {horizontal}");
+            bar.pos = 2600;
+            let got = hold(&mut bar, 6.0);
+            let last = got.last().expect("it repeats").1;
+            assert!((3731..3900).contains(&last), "paging stopped with the thumb under the pointer: {last}");
+            // Pointer moves far along the bar while it is still held: no drag.
+            let away = bar.at(40.0);
+            let pos = bar.pos;
+            bar.frame(vec![egui::Event::PointerMoved(away)]);
+            bar.frame(vec![egui::Event::PointerMoved(bar.at(30.0))]);
+            let moved = bar.frame(vec![egui::Event::PointerMoved(bar.at(20.0))]).0;
+            assert_eq!(moved, None, "a press on the track is not a drag (was {pos})");
         }
     }
 
