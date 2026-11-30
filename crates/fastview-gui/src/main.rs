@@ -7694,6 +7694,31 @@ mod window_tests {
         assert_eq!(app.diag.circle.thumb, [None; 2]);
     }
 
+    /// #280 (clone): where a zoomed plane's two scroll bars meet, the window paints a (240) gray square, as
+    /// wide and tall as the bars (16 px at 100 %); ours left it white.
+    #[test]
+    fn the_corner_where_a_planes_scroll_bars_meet_is_gray() {
+        let fonts = app_fonts();
+        for (dpi_v, native, bar) in [(96u32, 1.0f32, 16usize), (144, 1.5, 25)] {
+            dpi::set(dpi_v);
+            let mut app = demo(&[]);
+            app.diag.circle.z = 2.0;
+            let c = raster::render_native(Vec2::new(700.0, 500.0), native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 3], |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui));
+            });
+            // The vertical bar's column, from the bottom up: the corner, then the bar's own gray.
+            let x = c.w - bar / 2;
+            let gray = |y: usize| c.px[y * c.w + x] == [240, 240, 240];
+            let run = (0..c.h).rev().take_while(|&y| gray(y)).count();
+            assert!(run >= bar + 4, "{dpi_v}: the gray runs on above the corner's {bar} rows, {run} rows");
+            // Row by row the corner is as wide as the bar: gray across its whole width.
+            let y = c.h - bar / 2;
+            let across = (0..c.w).rev().take_while(|&x| c.px[y * c.w + x] == [240, 240, 240]).count();
+            assert!(across >= bar, "{dpi_v}: the corner is {bar} px wide, gray {across}");
+        }
+        dpi::set(96);
+    }
+
     /// #173 (clone, 125 / 150 %): the circle diagram's property grid takes the same MFC global font as
     /// «Параметры ОМП»'s: its rows are 17 / 23 / 27 px apart (ours had the system scale of 17: 21 / 26).
     #[test]

@@ -1300,7 +1300,7 @@ pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, border: Color32, rows:
     let content = if max_off > 0.0 { Rect::from_min_max(inner.min, Pos2::new(inner.right() - sb, inner.bottom())) } else { inner };
     if max_off > 0.0 {
         let bar = Rect::from_min_max(Pos2::new(content.right(), inner.top()), inner.max);
-        if let Some(v) = crate::lanes::scrollbar(ui, bar, false, off, max_off, page, rh, page) {
+        if let Some(v) = crate::lanes::scrollbar(ui, bar, false, off, max_off, page, rh, page, 0.0) {
             off = v;
         }
     }

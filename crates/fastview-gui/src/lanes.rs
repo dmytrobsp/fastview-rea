@@ -1132,15 +1132,18 @@ fn analog_at(y: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -> Option<(usize, f64)
 /// 100 %: the glyph is centred on the bar's `⌊thickness / 2⌋`, its tip end 6
 /// (vertical bar) or 5 px (horizontal) from the start, and from the end 6 px
 /// (a horizontal bar, an even vertical one) or 5 (an odd vertical one); at
-/// other system scales it grows with the dpi, unmeasured.
-pub(crate) fn paint_hot_arrows(p: &egui::Painter, rect: Rect, horizontal: bool, enabled: bool) {
+/// other system scales it grows with the dpi, unmeasured. `hidden_end` is the
+/// room the bar has beyond its painted end, under the frame: the oscillogram's
+/// vertical bar, 16 px wide, shows 5 rows below its arrow where it has 6 at the
+/// top (clone, #280; a 17 px bar was the first guess of that).
+pub(crate) fn paint_hot_arrows(p: &egui::Painter, rect: Rect, horizontal: bool, enabled: bool, hidden_end: f32) {
     let glyph = Color32::from_gray(if enabled { 133 } else { 180 });
     let k = crate::dpi::dpi() as f32 / 96.0;
     let thick = if horizontal { rect.height() } else { rect.width() };
     let mid = (thick / 2.0).floor();
     let (start, end) = match (horizontal, thick % 2.0 == 1.0) {
         (true, _) => (5.0, 6.0),
-        (false, false) => (6.0, 6.0),
+        (false, false) => (6.0, 6.0 - hidden_end),
         (false, true) => (6.0, 5.0),
     };
     // (across the bar from its middle, along it from the glyph's tip end)
@@ -1238,7 +1241,7 @@ pub(crate) const SCROLL_REPEAT_EVERY: f64 = 0.0625;
 /// `page` sizes the thumb (nPage); `line` / `jump` are the steps of an
 /// arrow / a click on the track.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: f32, max: f32, page: f32, line: f32, jump: f32) -> Option<f32> {
+pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: f32, max: f32, page: f32, line: f32, jump: f32, hidden_end: f32) -> Option<f32> {
     let p = ui.painter_at(rect);
     // Windows 11's bar (VM): a BTNFACE track; idle, the arrows hidden (their
     // room kept) and the thumb a 2 px (133, 133, 133) line along the
@@ -1264,7 +1267,7 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
     };
     let (dec, inc) = (along(0.0, arrow), along(len - arrow, len));
     if hot {
-        paint_hot_arrows(&p, rect, horizontal, enabled);
+        paint_hot_arrows(&p, rect, horizontal, enabled, hidden_end);
     }
     if !enabled {
         return None;
@@ -1738,16 +1741,18 @@ impl App {
         let hmax = g::max_first(n, visible);
         if hbar_on {
             let hbar = Rect::from_min_max(Pos2::new(full.left(), client.bottom()), Pos2::new(plot_right, full.bottom()));
-            if let Some(v) = scrollbar(ui, hbar, true, first as f32, hmax as f32, visible as f32, visible as f32, visible as f32) {
+            if let Some(v) = scrollbar(ui, hbar, true, first as f32, hmax as f32, visible as f32, visible as f32, visible as f32, 0.0) {
                 actions.push(Act::SetFirst(v.round().max(0.0) as usize));
             }
         }
         if vbar {
             ui.painter().rect_filled(Rect::from_min_max(Pos2::new(plot_right, client.bottom()), full.max), 0.0, Color32::from_gray(236));
-            let vrect = Rect::from_min_max(Pos2::new(plot_right, client.top()), Pos2::new(client.right(), client.bottom()));
+            // The bar's room is the system metric wide, 17 px at 100 %, but the bar the view paints in it is one
+            // less, starting a column right of the plot: the first column stays the view's white (clone, #280).
+            let vrect = Rect::from_min_max(Pos2::new(plot_right + 1.0, client.top()), Pos2::new(client.right(), client.bottom()));
             let page = (client.height() - band).max(0.0);
             // WM_VSCROLL `0x45d870`: a page is a line, 100 px.
-            if let Some(v) = scrollbar(ui, vrect, false, -vscroll, -vmin, page, VSCROLL_LINE, VSCROLL_LINE) {
+            if let Some(v) = scrollbar(ui, vrect, false, -vscroll, -vmin, page, VSCROLL_LINE, VSCROLL_LINE, 1.0) {
                 actions.push(Act::SetVScroll(-v));
             }
         }
@@ -4064,6 +4069,41 @@ mod menu_tests {
         assert!(item(&h, "К левому краю").is_none(), "closed");
     }
 
+    /// #280 (clone): the vertical bar's room is the system metric wide, 17 px at 100 %, but the bar the view
+    /// paints in it is 16, a column right of the plot; the room's first column stays white.
+    #[test]
+    fn the_vertical_scroll_bar_starts_a_column_right_of_the_plot() {
+        let mut h = Harness::new();
+        h.app.y_analog = 400.0;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let bars: Vec<Rect> = h
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::from_gray(240) && r.rect.height() > 100.0 && r.rect.width() < 40.0 => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        let plot_right = SCREEN.x - 8.0 - VSCROLL_W;
+        let bar = *bars.iter().find(|r| r.left() == plot_right + 1.0 && r.right() == SCREEN.x - 8.0).unwrap_or_else(|| panic!("{bars:?}"));
+        // Under the pointer its arrows are the bar's: the tips 6 rows in from the top and 5 from the bottom (the
+        // bar has a row more below, under the frame).
+        h.frame(vec![egui::Event::PointerMoved(bar.center())]);
+        h.frame(vec![]);
+        let glyphs: Vec<Rect> = h
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Path(p) if p.fill == Color32::from_gray(133) => Some(Rect::from_points(&p.points)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(glyphs.len(), 2, "both arrows under the pointer");
+        assert_eq!(glyphs.iter().map(|g| g.top()).fold(f32::MAX, f32::min), bar.top() + 6.0);
+        assert_eq!(glyphs.iter().map(|g| g.bottom()).fold(f32::MIN, f32::max), bar.bottom() - 5.0);
+    }
+
     /// Dragging the thumb follows the pointer along the bar wherever it
     /// wanders above or below it (the drag used to stop once the thumb had
     /// moved away from the press point).
@@ -5091,7 +5131,7 @@ mod menu_tests {
                 let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
                 ctx.run(raw, |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        scrollbar(ui, rect, horizontal, 10.0, 100.0, 50.0, 5.0, 50.0);
+                        scrollbar(ui, rect, horizontal, 10.0, 100.0, 50.0, 5.0, 50.0, 0.0);
                     });
                 })
                 .shapes

@@ -1414,6 +1414,8 @@ impl App {
         // Scroll bars.
         let lim = (dg::max_pan(pan.0, view.z), dg::max_pan(pan.1, view.z));
         if let Some((page, m)) = sb {
+            // Where the bars meet the window paints its (240) gray square, 16 × 16 at 100 % (clone, #280).
+            painter.rect_filled(Rect::from_min_max(client.max, full.max), 0.0, Color32::from_gray(240));
             let hb = Rect::from_min_max(Pos2::new(full.left(), client.bottom()), Pos2::new(client.right(), full.bottom()));
             let vb = Rect::from_min_max(Pos2::new(client.right(), full.top()), Pos2::new(full.right(), client.bottom()));
             if let Some(pos) = scrollbar(ui, hb, true, view.thumb_pos(true, lim.0, m), page, m, (MENU_ID, "h", gi)) {
@@ -2182,7 +2184,7 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
     let start = lo + (free * pos as f32 / m.max(1) as f32).floor();
     let hot = resp.hovered() || resp.dragged();
     if hot {
-        crate::lanes::paint_hot_arrows(p, track, horizontal, true);
+        crate::lanes::paint_hot_arrows(p, track, horizontal, true, 0.0);
     }
     let w = if hot { 6.0 } else { 2.0 };
     let mid = (thick - w) / 2.0;
