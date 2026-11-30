@@ -7659,6 +7659,41 @@ mod window_tests {
         dpi::set(96);
     }
 
+    /// #279 (clone): a Page Down on a zoomed plane's scroll bar leaves the thumb where the command put it
+    /// (the handlers `0x437f00` / `0x437ff0` set the scroll position to the value itself: 2 px lower in the
+    /// original) although the view, which pans by whole cells, does not move; ours put it back from the pan.
+    #[test]
+    fn a_page_on_a_planes_scroll_bar_moves_its_thumb_though_the_pan_stays() {
+        let fonts = app_fonts();
+        dpi::set(96);
+        let mut app = demo(&[]);
+        app.diag.circle.z = 2.0;
+        let size = Vec2::new(700.0, 500.0);
+        let shot = |app: &mut App, passes: Vec<Vec<egui::Event>>| {
+            raster::render_native(size, 1.0, |ctx| device_options_on(true, ctx, Some(1.0)), device_screen, Some(&fonts), passes, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui));
+            })
+        };
+        // The vertical bar's thumb: the rows of its middle column in the thumb's gray.
+        let thumb = |c: &raster::Canvas| {
+            let x = c.w - 9;
+            let rows: Vec<usize> = (0..c.h).filter(|&y| c.px[y * c.w + x] == [133, 133, 133]).collect();
+            (*rows.first().expect("a thumb"), *rows.last().unwrap())
+        };
+        let before = thumb(&shot(&mut app, vec![vec![]; 3]));
+        let pan_before = (app.diag.circle.ox, app.diag.circle.oy);
+        // A click on the track below the thumb pages forward by 100 of the 5000.
+        let at = Pos2::new(size.x - 8.0, before.1 as f32 + 20.0);
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let away = egui::Event::PointerMoved(Pos2::new(5.0, 5.0));
+        let after = thumb(&shot(&mut app, vec![vec![], vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![away.clone()], vec![away.clone()], vec![]]));
+        assert_eq!((app.diag.circle.ox, app.diag.circle.oy), pan_before, "the view pans by whole cells: not at all for 100 of 5000");
+        assert!(after.0 > before.0, "the thumb moved down with the command: {before:?} to {after:?}");
+        // Any other pan (a wheel notch, a button) puts the thumb back where the pan says.
+        app.diag.circle.pan(false, 1, 100);
+        assert_eq!(app.diag.circle.thumb, [None; 2]);
+    }
+
     /// #173 (clone, 125 / 150 %): the circle diagram's property grid takes the same MFC global font as
     /// «Параметры ОМП»'s: its rows are 17 / 23 / 27 px apart (ours had the system scale of 17: 21 / 26).
     #[test]

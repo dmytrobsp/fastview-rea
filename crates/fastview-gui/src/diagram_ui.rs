@@ -1216,6 +1216,7 @@ impl App {
         // Device px against 800·s (`0x43b72f`) — in points against 800.
         if dg::zoom_resets(char_ext, sc.ppu[0]) {
             view.z = 1.0;
+            view.thumb = [None; 2];
             sc = dg::plane_scale_s(w, h, 1.0, max, ps);
         }
         let cell = sc.cell_pt;
@@ -1415,11 +1416,11 @@ impl App {
         if let Some((page, m)) = sb {
             let hb = Rect::from_min_max(Pos2::new(full.left(), client.bottom()), Pos2::new(client.right(), full.bottom()));
             let vb = Rect::from_min_max(Pos2::new(client.right(), full.top()), Pos2::new(full.right(), client.bottom()));
-            if let Some(pos) = scrollbar(ui, hb, true, dg::scroll_pos(view.ox, lim.0, m), page, m, (MENU_ID, "h", gi)) {
-                view.ox = if view.z <= 1.0 { 0 } else { dg::pan_from_scroll(pos, lim.0, m) };
+            if let Some(pos) = scrollbar(ui, hb, true, view.thumb_pos(true, lim.0, m), page, m, (MENU_ID, "h", gi)) {
+                view.scroll_to(true, pos, lim.0, m);
             }
-            if let Some(pos) = scrollbar(ui, vb, false, dg::scroll_pos(view.oy, lim.1, m), page, m, (MENU_ID, "v", gi)) {
-                view.oy = if view.z <= 1.0 { 0 } else { dg::pan_from_scroll(pos, lim.1, m) };
+            if let Some(pos) = scrollbar(ui, vb, false, view.thumb_pos(false, lim.1, m), page, m, (MENU_ID, "v", gi)) {
+                view.scroll_to(false, pos, lim.1, m);
             }
         }
         // Wheel (`0x437ae0`): one step per WM_MOUSEWHEEL; wParam is
@@ -2176,7 +2177,9 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
     let thumb_len = (len * page as f32 / 10000.0).max(8.0).min(len);
     let free = (len - thumb_len).max(1.0);
     let pos = pos.clamp(0, m.max(0));
-    let start = lo + free * pos as f32 / m.max(1) as f32;
+    // The thumb's first row is the whole pixel below (clone: ten steps of the original's thumb, 535, 538, 540 ... 554,
+    // where rounding gave 536 ... 549).
+    let start = lo + (free * pos as f32 / m.max(1) as f32).floor();
     let hot = resp.hovered() || resp.dragged();
     if hot {
         crate::lanes::paint_hot_arrows(p, track, horizontal, true);
@@ -3138,6 +3141,22 @@ mod tests {
             // 300 px less two 16 px arrows is 268, the thumb 134 of it: the click 166 from the track's start is
             // 150 past the first arrow, 83 from the thumb's start when the thumb is centred on it: 5000 · 83 / 134.
             assert_eq!(picks, [Some(3097), Some(0), Some(0), Some(2900), Some(3100), Some(2900), Some(3100)], "horizontal {horizontal}");
+        }
+    }
+
+    /// #279 (clone): the thumb's first row is the pixel below the position's exact place, not the nearest (ten
+    /// steps of the original's thumb on a zoomed plane: 535, 538, 540, 542, 544, 546, 548, 550, 552, 554).
+    #[test]
+    fn a_plane_scroll_bars_thumb_starts_on_the_whole_pixel_below() {
+        for (pos, row) in [(3500, 210.0), (3800, 218.0), (4700, 242.0)] {
+            // 300 less two 16 px arrows is 268, the thumb 134 of it, 134 px to travel over 5000: 93.8, 101.8, 125.96 px.
+            let mut bar = Bar::new(false, pos);
+            let (_, shapes) = bar.frame(vec![]);
+            let thumb = shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Rect(r) if r.fill == Color32::from_gray(133) => Some(r.rect),
+                _ => None,
+            });
+            assert_eq!(thumb.map(|r| r.top()), Some(row), "position {pos}");
         }
     }
 }
