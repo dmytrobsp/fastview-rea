@@ -486,6 +486,31 @@ impl App {
                     // and a press on it gives it no focus).
                     crate::dialogs::group_continue(ui);
                     crate::dialogs::arrow_only_stop(ui, ui.id().with("fv_quick_bar"), bar, true);
+                    // The sheet's own tab control (SysTabControl32, behind the pages). Traced on a clone: on the formula
+                    // page it follows the list in that span (↓ from the list reaches it; on the other pages the walk
+                    // does not), keeps ↑ / ↓, is the end of the Tab order (Tab -> the first control, Shift+Tab -> the
+                    // last button), and ← / → on it switch to the previous / next page with the focus staying on it.
+                    let formula = self.analysis_tab == AnalysisTab::Formula;
+                    if formula {
+                        crate::dialogs::group_continue(ui);
+                    }
+                    let keys = crate::dialogs::arrow_keeper_at_end(ui, ui.id().with("fv_quick_tabctl"), egui::Rect::from_min_size(bar.min, egui::vec2(1.0, 1.0)), formula);
+                    for key in keys {
+                        let step = match key {
+                            egui::Key::ArrowLeft => -1i32,
+                            egui::Key::ArrowRight => 1,
+                            _ => continue,
+                        };
+                        const PAGES: [AnalysisTab; 6] = [AnalysisTab::Symmetric, AnalysisTab::Zero, AnalysisTab::PhasePhase, AnalysisTab::Phase, AnalysisTab::Differential, AnalysisTab::Formula];
+                        let at = PAGES.iter().position(|t| *t == self.analysis_tab).unwrap_or(0) as i32;
+                        if let Some(&tab) = PAGES.get((at + step).max(-1) as usize) {
+                            if self.analysis_tab == AnalysisTab::Formula {
+                                self.fp_kill_active();
+                            }
+                            self.analysis_tab = tab;
+                            self.quick_show_page();
+                        }
+                    }
                     let ok = page_index(self.analysis_tab).is_none_or(|i| self.quick[i].ok_enabled(self.analysis_tab));
                     ok_now = ok;
                     let (bw, bh, by) = (dx(75.0), dy(23.0), page_h + dy(6.0));

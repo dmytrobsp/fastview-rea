@@ -102,7 +102,7 @@ impl App {
             ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
             ctx.request_repaint();
             let evs = eyedrop::input_events(&ctx.input(|i| i.events.clone()));
-            match e.step(&evs, self.screen.pixel(), st.new, self.screen.capture_lost()) {
+            match e.step(&evs, self.screen.pixel(), st.new, self.screen.capture_lost() || self.screen.displaced()) {
                 Step::Preview(c) => {
                     st.new = c;
                     st.pick = Some(e);
@@ -432,6 +432,7 @@ mod tests {
         pixel: Option<Color32>,
         released: u32,
         lost: bool,
+        displaced: bool,
     }
     struct Fake(Rc<RefCell<Log>>);
     impl ScreenSource for Fake {
@@ -446,6 +447,9 @@ mod tests {
         }
         fn capture_lost(&self) -> bool {
             self.0.borrow().lost
+        }
+        fn displaced(&self) -> bool {
+            self.0.borrow().displaced
         }
     }
 
@@ -527,6 +531,21 @@ mod tests {
         frame(&mut app, &ctx, vec![key(egui::Key::Tab), key(egui::Key::Space), egui::Event::Text("x".into())]);
         assert!(state(&ctx).unwrap().pick.is_some());
         assert_eq!(log.borrow().released, 0);
+    }
+
+    /// The frame minimised or deactivated mid-pick (Win+D, Alt+Tab), or the helper popup out of place,
+    /// ends the pick as a lost capture does: the starting colour goes back and the capture is released (#275).
+    #[test]
+    fn a_displaced_frame_ends_the_pick_and_restores_the_start() {
+        let (mut app, ctx, log) = picking();
+        frame(&mut app, &ctx, vec![]);
+        assert!(state(&ctx).unwrap().pick.is_some(), "an ordinary frame keeps the pick");
+        log.borrow_mut().displaced = true;
+        frame(&mut app, &ctx, vec![]);
+        let st = state(&ctx).unwrap();
+        assert!(st.pick.is_none());
+        assert_eq!(st.new, START);
+        assert_eq!(log.borrow().released, 1);
     }
 
     #[test]

@@ -303,6 +303,14 @@ impl Progress {
     /// analog + digital channels. Per analog channel, what it adds; the caller adds each with [`Progress::advance`]
     /// as it builds that channel's derived values (#32), so the bar reaches its last value when the build does, not
     /// at the end of the parse.
+    pub fn step_per_sample(&self, rec: &Oscillogram) -> u32 {
+        let n = rec.analog.first().map(|c| c.samples.len()).or_else(|| rec.digital.first().map(|c| c.samples.len())).unwrap_or(0);
+        let c = rec.analog.len() + rec.digital.len();
+        let nc = (n as u64 * c as u64) as u32;
+        self.total.load(Ordering::Relaxed).checked_div(nc).unwrap_or(0)
+    }
+
+    /// Per analog channel, what the recompute adds ([`Progress::step_per_sample`] × its samples).
     pub fn recompute_steps(&self, rec: &Oscillogram) -> Vec<u32> {
         let n = rec.analog.first().map(|c| c.samples.len()).or_else(|| rec.digital.first().map(|c| c.samples.len())).unwrap_or(0);
         let c = rec.analog.len() + rec.digital.len();

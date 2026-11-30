@@ -34,7 +34,7 @@ impl App {
         let rows = self
             .active_doc()
             .map(|d| {
-                let mut rows: Vec<(String, String)> = d.computed.iter().filter(|c| crate::setfile::is_formula(c)).map(|c| (c.name.clone(), c.formula.clone())).collect();
+                let mut rows: Vec<(String, String)> = d.computed.iter().filter(|c| crate::setfile::is_formula(c)).map(|c| (c.def_name().to_string(), c.formula.clone())).collect();
                 let loose = d.loose_defs.iter().filter(|(n, _)| !rows.iter().any(|r| r.0 == *n)).cloned().collect::<Vec<_>>();
                 rows.extend(loose);
                 // In the order the list was last written in (rows it does not know keep theirs, after).
@@ -54,7 +54,7 @@ impl App {
         }
         let names: Vec<String> = self.formula_page.rows.iter().map(|r| r.0.clone()).collect();
         if let Some(d) = self.active_doc_mut() {
-            d.removing_channels(|d| d.computed.retain(|c| !crate::setfile::is_formula(c) || names.contains(&c.name)));
+            d.removing_channels(|d| d.computed.retain(|c| !crate::setfile::is_formula(c) || names.contains(&c.def_name().to_string())));
             d.channels_changed();
         }
     }
@@ -68,7 +68,7 @@ impl App {
             return Some(af::MSG_BAD_NAME);
         }
         let d = self.active_doc()?;
-        let taken = d.osc.analog.iter().map(|c| c.id.as_str()).chain(d.osc.digital.iter().map(|c| c.id.as_str())).chain(d.computed.iter().map(|c| c.name.as_str()));
+        let taken = d.osc.analog.iter().map(|c| c.id.as_str()).chain(d.osc.digital.iter().map(|c| c.id.as_str())).chain(d.computed.iter().flat_map(|c| [c.name.as_str(), c.def_name()]));
         let other_row = self.formula_page.rows.iter().enumerate().any(|(i, r)| i != row && r.0 == name);
         (taken.into_iter().any(|n| n == name) || other_row).then_some(af::MSG_NAME_TAKEN)
     }
@@ -109,7 +109,7 @@ impl App {
         let Some(d) = self.active_doc_mut() else { return };
         let mut loose = Vec::new();
         for (name, formula) in rows {
-            match d.computed.iter_mut().find(|c| c.name == name && crate::setfile::is_formula(c)) {
+            match d.computed.iter_mut().find(|c| c.def_name() == name && crate::setfile::is_formula(c)) {
                 Some(c) => c.formula = formula,
                 None => loose.push((name, formula)),
             }
@@ -163,7 +163,7 @@ impl App {
     pub fn fp_load_rows(&mut self, rows: Vec<(String, String)>) {
         let names: Vec<String> = self.formula_page.rows.iter().map(|r| r.0.clone()).collect();
         if let Some(d) = self.active_doc_mut() {
-            d.removing_channels(|d| d.computed.retain(|c| !crate::setfile::is_formula(c) || !names.contains(&c.name)));
+            d.removing_channels(|d| d.computed.retain(|c| !crate::setfile::is_formula(c) || !names.contains(&c.def_name().to_string())));
             d.set.modified = true;
             d.channels_changed();
         }
@@ -186,11 +186,22 @@ impl App {
         d.sync_flagged_names();
         let before = d.computed.clone();
         for (ri, (name, formula)) in rows.iter().enumerate() {
-            let found = d.computed.iter().position(|c| c.name == *name).or_else(|| {
+            let found = d.computed.iter().position(|c| c.def_name() == *name).or_else(|| {
                 let l = name.to_lowercase();
-                d.computed.iter().position(|c| c.name.to_lowercase() == l)
+                d.computed.iter().position(|c| c.def_name().to_lowercase() == l)
             });
-            let existing: Vec<_> = d.computed.iter().enumerate().filter(|(i, _)| Some(*i) != found).map(|(_, c)| c.as_core()).collect();
+            // An aliased formula channel is there under its definition's name too (the later rows name it so).
+            let existing: Vec<_> = d
+                .computed
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| Some(*i) != found)
+                .flat_map(|(_, c)| {
+                    let core = c.as_core();
+                    let key = c.key.clone().map(|k| fvb_core::quick::ComputedChannel { name: k, ..core.clone() });
+                    std::iter::once(core).chain(key)
+                })
+                .collect();
             let batch = [(name.clone(), formula.clone())];
             // The list's later rows follow this definition (`0x419074`, #30).
             let tail: Vec<String> = rows[ri + 1..].iter().map(|r| r.0.clone()).collect();

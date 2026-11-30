@@ -328,7 +328,8 @@ impl Doc {
         let (i, id) = match k {
             ChanKey::Analog(i) => (i, &self.osc.analog.get(i)?.id),
             ChanKey::Digital(d) => (self.osc.analog.len() + d, &self.osc.digital.get(d)?.id),
-            ChanKey::Computed(_) => return None,
+            // A formula channel shows its definition's name (`+0x64`, `0x4292e0`) after an AliasName (#256).
+            ChanKey::Computed(j) => return self.computed.get(j).and_then(|c| c.key.clone()),
         };
         // After a switch the name's bytes decoded now (the keys are lossy
         // once an 866 reading best-fitted them: «¦» comes back as «?»).
@@ -595,7 +596,7 @@ impl Doc {
             // shown in 866 is saved as «(ўбв.)»).
             let key = match (&c.name_raw, pending) {
                 (Some(r), true) => comtrade::decode_bytes(&r.bytes, Encoding::Cp1251),
-                _ => c.name.clone(),
+                _ => c.def_name().to_string(),
             };
             let (flags, known) = if pending {
                 ((self.computed_flags(j) & !flag::COMPUTED) | flag::PENDING | if c.adc_counts { flag::ADC } else { 0 }, (known_c & !flag::COMPUTED) | flag::PENDING | flag::ADC)
@@ -614,6 +615,8 @@ impl Doc {
             // formula channel's alias is the file's own.
             let alias = if pending {
                 c.name_raw.as_ref().filter(|r| r.alias).map_or_else(String::new, |_| c.name.clone())
+            } else if c.key.is_some() {
+                c.name.clone()
             } else {
                 t.section(&key).map_or_else(String::new, |s| s.get_str("AliasName", ""))
             };
@@ -721,43 +724,17 @@ fn mode_of(f: u32) -> ValueMode {
     }
 }
 
-/// A file analog channel's inputs to a recompute besides its samples:
-/// a, b, the unit multiplier, primary, secondary, P / S, its own
-/// frequencies, the sample count, the unit.
-type ChanInputs = (f64, f64, f64, f64, f64, bool, Vec<f64>, usize, String);
-
-/// What a full recompute (`Doc::recompute`) reads besides the samples —
-/// the window, rate, nominal frequency, correction choice and candidates,
-/// the fundamental's gain and each channel's coefficients — when its
-/// values would be the file's as read, as `Doc::new` computes them: no
-/// channel or discrete flag that changes a value, no computed channel, no
-/// group. `None` otherwise.
-#[allow(clippy::type_complexity)]
-fn recompute_inputs(d: &Doc) -> Option<(usize, f64, f64, i32, Vec<fvb_core::comtrade::ExtraFreq>, f64, Vec<ChanInputs>)> {
-    let flagged = d.chans.iter().any(|c| c.adc_counts || c.remove_dc || c.invert) || d.dig_flags.iter().any(|f| f.invert);
-    if flagged || !d.computed.is_empty() || !d.group_names.is_empty() {
-        return None;
-    }
-    let o = &d.osc;
-    let chans = o.analog.iter().map(|c| (c.a, c.b, c.unit_mult, c.primary, c.secondary, c.is_primary, c.own_freq.clone(), c.samples.len(), c.unit.clone())).collect();
-    Some((o.samples_per_cycle(), o.rate_r, o.line_freq, o.freq_sel, o.extra_freq.clone(), o.harmonic1_gain, chans))
-}
-
 /// What [`Doc::settings_read`] leaves for the rest of the read.
 pub(crate) struct SettingsPass {
     comment_recs: Option<Vec<CommentRec>>,
     calc: Vec<(String, String)>,
-    /// The settings changed nothing a recompute reads: the open's values stand.
-    unchanged: bool,
 }
 
 impl Doc {
     /// The first half of the read of the settings tree into the document (`0x44f5b0`): everything up to the
-    /// recompute. `fresh`: the document holds exactly what `Doc::new` computed from the record as read (an open),
-    /// so the recompute may be spared when the settings change nothing it reads. Document-only, so it can run on the loader's thread (#32).
-    pub(crate) fn settings_read(&mut self, from_command: bool, fresh: bool) -> SettingsPass {
+    /// recompute. Document-only, so it can run on the loader's thread (#32).
+    pub(crate) fn settings_read(&mut self, from_command: bool) -> SettingsPass {
         let d = self;
-        let as_read = if fresh { recompute_inputs(d) } else { None };
         // The review elements name their channels; the painters resolve
         // those names among the shown ones (aliases included) — bound here
         // once every channel is in place (VM, L9.227).
@@ -862,20 +839,14 @@ impl Doc {
         if let Some(x) = recset::read_view(d.set.tree.section("View")).xscale.filter(|f| *f > 0.0 && *f <= 1.0) {
             d.xscale = Some(x);
         }
-        // The original recomputes here (`0x44f5b0`, per channel); when the
-        // settings changed nothing a recompute reads, it would give back
-        // what the open computed: ours keeps that (2 × the time on the UI
-        // thread for a big record otherwise) and only takes the flagged
-        // copy anew, for the names.
-        let unchanged = as_read.is_some() && as_read == recompute_inputs(d) && !d.omp.shown;
-        SettingsPass { comment_recs, calc, unchanged }
+        SettingsPass { comment_recs, calc }
     }
 
     /// The second half: the formula channels (the batch, `0x415780`), then the new channels' own sections and the
     /// comments. The alerts it raises (a failing batch) are returned for the caller to show.
-    pub(crate) fn settings_formulas(&mut self, pass: SettingsPass) -> Vec<String> {
+    pub(crate) fn settings_formulas(&mut self, pass: SettingsPass, prog: Option<&fvb_core::comtrade::Progress>) -> Vec<String> {
         let d = self;
-        let SettingsPass { comment_recs, calc, .. } = pass;
+        let SettingsPass { comment_recs, calc } = pass;
         let mut alerts = Vec::new();
         if !calc.is_empty() {
             // The rows join the record's definition list in the file's order and `0x415780` runs over the whole
@@ -883,7 +854,7 @@ impl Doc {
             // before it kept as channels and the failing one left in the list (clone, #174 / #247: «good, good,
             // failing» shows both good channels, the box once, and all three rows in the list). A row whose name
             // the record already uses enters the list under the name the batch gives it (`0x41699d`, «<name>_2»).
-            let names = fvb_core::quick::batch_names(&d.osc, d.computed.iter().map(|c| c.name.as_str()).chain(d.loose_defs.iter().map(|l| l.0.as_str())), &calc);
+            let names = fvb_core::quick::batch_names(&d.osc, d.computed.iter().flat_map(|c| [c.name.as_str(), c.def_name()]).chain(d.loose_defs.iter().map(|l| l.0.as_str())), &calc);
             for (n, (_, f)) in names.into_iter().zip(&calc) {
                 d.loose_defs.push((n, f.clone()));
             }
@@ -892,8 +863,17 @@ impl Doc {
                 alerts.push(e.to_string());
             }
         }
+        // The section reader `0x427d20` ends in the per-channel recompute `0x428490` (`0x427f06`), which adds the step
+        // per sample for every analog-kind channel, formula channels included: `0x44f5b0` runs it for each one the
+        // batch made (`0x44f93b`-`0x44f9ab`), so the bar keeps moving after the batch (#32, #289).
+        let step = prog.map_or(0, |p| p.step_per_sample(&d.osc));
         for j in 0..d.computed.len() {
-            let Some(sec) = d.set.tree.section(&d.computed[j].name).cloned() else { continue };
+            if let Some(p) = prog.filter(|_| is_formula(&d.computed[j])) {
+                p.advance(step.wrapping_mul(d.computed[j].samples.len() as u32));
+                #[cfg(test)]
+                d.bar_trace.push(p.pos.load(std::sync::atomic::Ordering::Relaxed));
+            }
+            let Some(sec) = d.set.tree.section(d.computed[j].def_name()).cloned() else { continue };
             let cur = ChannelRec { show_flags: d.computed_flags(j), primary_mul: 1.0, secondary_mul: 1.0, alias: String::new(), custom_color: None };
             let r = recset::read_channel(&sec, &cur);
             let c = &mut d.computed[j];
@@ -912,6 +892,12 @@ impl Doc {
             if let Some(v) = r.custom_color {
                 (c.color, c.custom_color) = (from_colorref(v), true);
             }
+            // A non-empty AliasName becomes the shown name (`0x427d20`: `0x427e1d`–`0x427e66`, the same for a formula
+            // channel as for a file one; #256), the definition's name kept as its key (`ch+0x64`). Nothing refuses a
+            // name another channel has: the reader compares only with the empty string.
+            if is_formula(c) && !r.alias.is_empty() && r.alias != c.name {
+                c.key = Some(std::mem::replace(&mut c.name, r.alias));
+            }
             d.reflag_computed(j);
         }
         if let Some(recs) = comment_recs {
@@ -925,7 +911,7 @@ impl Doc {
     /// record's path and files, the text encodings, then the `<base>.set` read — the `.set` file, its settings and
     /// the formula channels it defines, evaluated off the UI thread — and channel 0 selected (`0x44f245`). The
     /// alerts it raises are left in [`Doc::open_alerts`].
-    pub(crate) fn finish_open(&mut self, path: &std::path::Path, cff: fvb_core::comtrade::CffSections, enc: Encoding) {
+    pub(crate) fn finish_open(&mut self, path: &std::path::Path, cff: fvb_core::comtrade::CffSections, enc: Encoding, prog: Option<&fvb_core::comtrade::Progress>) {
         self.path = Some(path.to_path_buf());
         self.rec_path = Some(path.to_path_buf());
         self.cff = cff;
@@ -935,21 +921,16 @@ impl Doc {
         self.series_gen += 1;
         self.init_set_keys();
         self.set.tree.load_path(&recset::set_path(path));
-        let pass = self.settings_read(false, true);
-        let mut alerts = Vec::new();
-        if pass.unchanged {
-            self.flagged = self.osc.clone();
-            self.series_gen += 1;
-        } else {
-            // The ОМП is not shown in a document just opened: no re-run to do.
-            #[cfg(test)]
-            {
-                self.open_recomputes += 1;
-            }
-            self.recompute_signals();
-            alerts.extend(self.batch_error.take());
+        let pass = self.settings_read(false);
+        // The one build, with the `.set`'s flags, modes, ratios and rate in place (`0x44f5b0`), counted (#32, #289).
+        // The ОМП is not shown in a document just opened: no re-run to do.
+        self.recompute_signals_counted(prog);
+        // After «Отмена» the document is thrown away: no formula batch for it.
+        if prog.is_some_and(|p| p.cancelled()) {
+            return;
         }
-        alerts.extend(self.settings_formulas(pass));
+        let mut alerts: Vec<String> = self.batch_error.take().into_iter().collect();
+        alerts.extend(self.settings_formulas(pass, prog));
         self.set.modified = false;
         if !self.osc.analog.is_empty() {
             self.selection.insert(ChanKey::Analog(0));
@@ -966,15 +947,9 @@ impl App {
     /// (An open reads them on the loader's thread, [`Doc::finish_open`].)
     pub fn apply_record_settings(&mut self, di: usize, from_command: bool) {
         let Some(d) = self.docs.get_mut(di) else { return };
-        let pass = d.settings_read(from_command, false);
-        if pass.unchanged {
-            let d = &mut self.docs[di];
-            d.flagged = d.osc.clone();
-            d.series_gen += 1;
-        } else {
-            self.recompute_doc(di);
-        }
-        for m in self.docs[di].settings_formulas(pass) {
+        let pass = d.settings_read(from_command);
+        self.recompute_doc(di);
+        for m in self.docs[di].settings_formulas(pass, None) {
             self.dlg.push_alert(m);
         }
         // The diagram windows and the view re-read their sections.
@@ -1861,7 +1836,8 @@ mod tests {
         let mut app = App::new();
         app.persist = false;
         let di = open(&mut app, &cfg);
-        assert_eq!(app.docs[di].computed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["X"]);
+        // The alias is the shown name (#256); the definition and the section keep "X".
+        assert_eq!(app.docs[di].computed.iter().map(|c| (c.name.as_str(), c.def_name())).collect::<Vec<_>>(), [("Хт", "X")]);
         let mut t = app.docs[di].set.tree.clone();
         app.docs[di].store_settings(&mut t, false);
         for k in [key.as_str(), "X"] {
@@ -1876,12 +1852,149 @@ mod tests {
         again.load_bytes(&std::fs::read(dir.join("rec.set")).unwrap());
         assert_eq!(again.section(&key).unwrap().get_dbl("PrimaryMul", 0.0), 1234.5);
         assert_eq!(again.section("X").unwrap().get_dbl("SecondaryMul", 0.0), 7.25);
-        // A section that never held any writes 1 / 1 and no alias, as the constructors give.
+        // A section that was removed writes 1 / 1 (as the constructors give) and the alias the channel now holds (`+0x6c`).
         let mut t2 = app.docs[di].set.tree.clone();
         t2.sections.remove("X");
         app.docs[di].store_settings(&mut t2, false);
         let x = t2.section("X").unwrap();
-        assert_eq!((x.get_dbl("PrimaryMul", 0.0), x.get_dbl("SecondaryMul", 0.0), x.get_str("AliasName", "-")), (1.0, 1.0, String::new()));
+        assert_eq!((x.get_dbl("PrimaryMul", 0.0), x.get_dbl("SecondaryMul", 0.0), x.get_str("AliasName", "-")), (1.0, 1.0, "Хт".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #256, `0x427d20` (`0x427e1d`–`0x427e66`; a clone run): a hand-edited formula channel's non-empty AliasName is
+    /// shown as its name, like a file channel's. The definition keeps its own name (`ch+0x64`): the list, the
+    /// section and later recomputes use it, the alias is written back, and nothing else in the file changes.
+    #[test]
+    fn a_formula_channels_alias_is_its_shown_name() {
+        let dir = temp_dir("fmalias");
+        let cfg = write_record(&dir);
+        let xml = "<settings><category name=\"CalculatedChannels\" Channel0=\"X,Ua+Ub\" Channel1=\"Y,Ua-Ub\"/><category name=\"X\" AliasName=\"Хт7\" ShowFlags=\"225\"/></settings>";
+        std::fs::write(dir.join("rec.set"), fvb_core::settree::utf16le_crlf(xml)).unwrap();
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &cfg);
+        let d = &app.docs[di];
+        assert_eq!(d.computed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Хт7", "Y"], "the alias is the shown name; no alias, the formula's");
+        assert_eq!(crate::chandlg::row_name(d, ChanKey::Computed(0)), "Хт7");
+        assert_eq!(d.definition_pairs(), vec![("X".to_string(), "Ua+Ub".to_string()), ("Y".to_string(), "Ua-Ub".to_string())]);
+        // Ours updates the aliased channel in place by its definition's name: no channel is added, none renamed.
+        // (The original's batch looks a definition up by the SHOWN name, finds none, and inserts a duplicate channel X
+        // on every later batch; ours differs on purpose, the user's decision of 2026-11-30: IMPROVEMENTS
+        // "A batch after a formula channel's alias".)
+        let n = d.computed.len();
+        app.recompute_doc(di);
+        let d = &app.docs[di];
+        assert_eq!((d.computed.len(), d.computed[0].name.as_str(), d.computed[0].def_name()), (n, "Хт7", "X"));
+        // The section stays under the definition's name with the alias in it; no section under the alias.
+        let mut t = d.set.tree.clone();
+        d.store_settings(&mut t, false);
+        assert_eq!(t.section("X").unwrap().get_str("AliasName", "-"), "Хт7");
+        assert!(t.section("Хт7").is_none());
+        assert_eq!(t.section("Y").unwrap().get_str("AliasName", "-"), "");
+        // Through a save and an open again.
+        app.docs[di].set.modified = true;
+        assert!(app.save_active());
+        drop(app);
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &cfg);
+        assert_eq!(app.docs[di].computed.iter().map(|c| (c.name.as_str(), c.def_name())).collect::<Vec<_>>(), [("Хт7", "X"), ("Y", "Y")]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A `.set` defining X = Ua+Ub (aliased "Хт7"), Z = X*2 and W = Z+1.
+    fn write_alias_set(dir: &Path) {
+        let xml = "<settings><category name=\"CalculatedChannels\" Channel0=\"X,Ua+Ub\" Channel1=\"Z,X*2\" Channel2=\"W,Z+1\"/><category name=\"X\" AliasName=\"Хт7\"/></settings>";
+        std::fs::write(dir.join("rec.set"), fvb_core::settree::utf16le_crlf(xml)).unwrap();
+    }
+
+    /// #256 review C1: a formula naming the aliased channel keeps resolving after a recompute (the definitions after
+    /// it too): Z = 2·X after an inversion, no box.
+    #[test]
+    fn a_formula_naming_an_aliased_channel_still_resolves_after_a_recompute() {
+        let dir = temp_dir("fmalias_dep");
+        let cfg = write_record(&dir);
+        write_alias_set(&dir);
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &cfg);
+        app.docs[di].chans[0].invert = true;
+        app.recompute_doc(di);
+        let d = &app.docs[di];
+        assert!(d.batch_error.is_none() && app.dlg.alert().is_none());
+        let by = |n: &str| d.computed.iter().find(|c| c.name == n).unwrap().samples.clone();
+        let (x, z, w) = (by("Хт7"), by("Z"), by("W"));
+        assert!(x.iter().any(|v| v.abs() > 1e-9));
+        assert!(x.iter().zip(&z).all(|(x, z)| (2.0 * x - z).abs() < 1e-9), "Z = 2 X");
+        assert!(z.iter().zip(&w).all(|(z, w)| (z + 1.0 - w).abs() < 1e-9), "W = Z + 1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #256 review I1: the formula editor lists the definition's name; «Рассчитать» and leaving the page add no
+    /// channel and no definition.
+    #[test]
+    fn the_formula_editor_lists_the_definition_not_the_alias() {
+        let dir = temp_dir("fmalias_page");
+        let cfg = write_record(&dir);
+        write_alias_set(&dir);
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &cfg);
+        let before = app.docs[di].definition_pairs();
+        app.formula_page_open();
+        assert_eq!(app.formula_page.rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["X", "Z", "W"]);
+        let n = app.docs[di].computed.len();
+        app.formula_page.dirty = true;
+        app.fp_apply();
+        assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
+        assert_eq!(app.docs[di].computed.len(), n, "no channel added");
+        assert_eq!(app.docs[di].definition_pairs(), before);
+        // Another row edited, then the page left.
+        app.formula_page.rows[1].1 = "X*3".into();
+        app.formula_page.dirty = true;
+        app.fp_kill_active();
+        let d = &app.docs[di];
+        assert_eq!((d.computed.len(), d.loose_defs.len()), (n, 0), "no duplicate definition");
+        assert_eq!(d.computed.iter().map(|c| c.def_name()).collect::<Vec<_>>(), ["X", "Z", "W"]);
+        assert_eq!(d.computed[0].name, "Хт7");
+        assert_eq!(d.definition_pairs()[1].1, "X*3");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #256 review I3: «Каналы» reads «<alias> (X)» for the aliased formula channel and refuses another channel's
+    /// rename to X (`0x4292e0` returns a formula channel's `+0x64`; the renames `0x435ddf`, `0x465f90` compare it).
+    #[test]
+    fn an_aliased_formula_channel_shows_its_definition_name_and_guards_it() {
+        let dir = temp_dir("fmalias_names");
+        let cfg = write_record(&dir);
+        write_alias_set(&dir);
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &cfg);
+        let d = &mut app.docs[di];
+        assert_eq!(d.original_name(ChanKey::Computed(0)).as_deref(), Some("X"));
+        assert_eq!(d.original_name(ChanKey::Computed(1)), None, "an unaliased one has none");
+        assert_eq!(crate::chandlg::rename(d, ChanKey::Analog(0), "X"), Err(crate::chandlg::MSG_NAME_TAKEN));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #289 / #32, review I4: with the `.set`'s formula channels the bar keeps advancing after the batch, a step per
+    /// sample for each (the section reader's recompute `0x428490`, `0x44f5b0`).
+    #[test]
+    fn the_bar_advances_for_each_formula_channel_after_the_batch() {
+        let dir = temp_dir("barformula");
+        let cfg = write_bar_record(&dir);
+        let xml = "<settings><category name=\"CalculatedChannels\" Channel0=\"X,Ua+Ia\" Channel1=\"Y,X*2\"/></settings>";
+        std::fs::write(dir.join("bar.set"), fvb_core::settree::utf16le_crlf(xml)).unwrap();
+        let (doc, p) = open_counted(&cfg);
+        assert_eq!(doc.computed.len(), 2);
+        let t = &doc.bar_trace;
+        let build_end = t[t.len() - 3];
+        let step = p.step_per_sample(&doc.osc);
+        assert!(step > 0);
+        assert_eq!(t[t.len() - 2] - build_end, step * 400);
+        assert_eq!(*t.last().unwrap() - build_end, step * 800, "the last step comes after the batch");
+        assert!(t[t.len() - 2] > build_end);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1968,30 +2081,48 @@ mod tests {
         format!("{:?}", (&a.phasors, a.u_abc, a.i_abc, a.calc_ib, a.n, &d.rms, &d.dc_mean, analog, digital, &d.flagged.station))
     }
 
-    /// Opened, then recomputed in full once more: the same state; and how
-    /// many full recomputes the open ran.
-    fn open_and_recompute(cfg: &Path) -> (usize, String, String) {
-        let mut app = App::new();
-        app.persist = false;
-        let di = open(&mut app, cfg);
-        let runs = app.docs[di].open_recomputes;
-        let opened = computed_state(&app.docs[di]);
-        app.recompute_doc(di);
-        (runs, opened, computed_state(&app.docs[di]))
+    /// A two-channel ASCII record of 400 samples, big enough for the bar's steps to be told apart.
+    fn write_bar_record(dir: &Path) -> PathBuf {
+        let cfg = dir.join("bar.cfg");
+        std::fs::write(&cfg, "S,1,1999\n2,2A,0D\n1,Ua,A,,V,1,0,0,-1000,1000,1,1,P\n2,Ia,A,,A,1,0,0,-1000,1000,1,1,P\n50\n1\n1250,400\n01/01/2000,00:00:00.000000\n01/01/2000,00:00:00.000000\nASCII\n1\n").unwrap();
+        let rows: String = (0..400).map(|k| format!("{},{},{},{}\n", k + 1, k * 800, ((k as f64) * std::f64::consts::PI / 10.0).sin() * 100.0, ((k as f64) * std::f64::consts::PI / 10.0).cos() * 50.0)).collect();
+        std::fs::write(dir.join("bar.dat"), rows).unwrap();
+        cfg
     }
 
-    /// An open computes the record once (`Doc::new`, on the loader's
-    /// thread): the settings apply recomputes only when they changed what
-    /// a recompute reads — the result the same as a full recompute either
-    /// way, names from the `.set` (an alias) included.
+    /// The loader's own open of `cfg` under a progress counter: the document and the counter.
+    fn open_counted(cfg: &Path) -> (Box<Doc>, fvb_core::comtrade::Progress) {
+        let p = fvb_core::comtrade::Progress::default();
+        let doc = crate::app::open_file(cfg, Encoding::Cp1251, Some(&p)).unwrap();
+        (doc, p)
+    }
+
+    /// The counter's trace is one build: starts short of the end (the parse's value), passes values strictly between,
+    /// ends at the end with the bar full, and the document was built once.
+    fn assert_one_counted_build(doc: &Doc, p: &fvb_core::comtrade::Progress) {
+        assert_eq!(doc.open_recomputes, 1, "one build");
+        let t = &doc.bar_trace;
+        assert!(t.len() >= 3, "{t:?}");
+        assert!(t.windows(2).all(|w| w[0] <= w[1]), "the counter never goes back: {t:?}");
+        let (first, last) = (t[0], *t.last().unwrap());
+        assert!(t.iter().any(|&v| v > first && v < last), "a value strictly between the parse's and the end: {t:?}");
+        assert_eq!(last, p.pos.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(p.percent(), 100);
+        let steps: u64 = p.recompute_steps(&doc.osc).iter().map(|&s| u64::from(s)).sum();
+        assert_eq!(u64::from(last - first), steps, "exactly the recompute's steps");
+    }
+
+    /// #289 / #32 / L9.332: an open builds the derived arrays once, counted, whatever the `.set` holds — none, one that
+    /// changes nothing, one that inverts a channel (the build uses the inversion) — and a `.cff` too.
     #[test]
-    fn an_open_recomputes_only_when_the_settings_change_the_values() {
-        let dir = temp_dir("once");
-        let cfg = write_record(&dir);
-        let (runs, opened, again) = open_and_recompute(&cfg);
-        assert_eq!(runs, 0, "no .set: nothing to recompute");
-        assert_eq!(opened, again);
-        // A rename in the `.set`: the names change, not the values.
+    fn an_open_builds_once_with_the_bar_advancing_through_it() {
+        let dir = temp_dir("bar");
+        let cfg = write_bar_record(&dir);
+        // No `.set`.
+        let (doc, p) = open_counted(&cfg);
+        assert_one_counted_build(&doc, &p);
+        let plain = computed_state(&doc);
+        // A `.set` that changes nothing a build reads (a rename).
         let mut app = App::new();
         app.persist = false;
         let di = open(&mut app, &cfg);
@@ -1999,11 +2130,11 @@ mod tests {
         app.track_settings();
         assert!(app.save_active());
         drop(app);
-        let (runs, opened, again) = open_and_recompute(&cfg);
-        assert_eq!(runs, 0, "an alias: no recompute");
-        assert_eq!(opened, again);
-        assert!(opened.contains("\"Ua'\""), "the flagged copy has the alias");
-        // An inverted channel: recomputed, once.
+        let (doc, p) = open_counted(&cfg);
+        assert_one_counted_build(&doc, &p);
+        assert_eq!(doc.rms, plain_doc(&cfg).rms, "values as without the .set");
+        assert!(computed_state(&doc).contains("\"Ua'\""));
+        // A `.set` that inverts a channel: one build, with the inversion in it.
         let mut app = App::new();
         app.persist = false;
         let di = open(&mut app, &cfg);
@@ -2012,9 +2143,59 @@ mod tests {
         app.track_settings();
         assert!(app.save_active());
         drop(app);
-        let (runs, opened, again) = open_and_recompute(&cfg);
-        assert_eq!(runs, 1);
-        assert_eq!(opened, again);
+        let (doc, p) = open_counted(&cfg);
+        assert_one_counted_build(&doc, &p);
+        assert!(doc.chans[1].invert);
+        let (flagged, raw) = (&doc.flagged.analog[1].samples, &doc.osc.analog[1].samples);
+        assert!(flagged.iter().zip(raw).all(|(f, r)| (*f + *r).abs() < 1e-9), "the values are inverted");
+        assert_ne!(computed_state(&doc), plain);
+        // Opened and recomputed again in full: the same state (the build had everything in place).
+        let opened = computed_state(&doc);
+        let mut doc = doc;
+        doc.recompute_signals();
+        assert_eq!(opened, computed_state(&doc));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn plain_doc(cfg: &Path) -> Doc {
+        let (osc, _) = fvb_core::comtrade::load_progress(cfg, Encoding::Cp1251, None).map(|o| (o, ())).unwrap();
+        Doc::new(osc, "r".into())
+    }
+
+    /// A `.cff` record opens with the same single counted build.
+    #[test]
+    fn a_cff_opens_with_one_counted_build() {
+        let dir = temp_dir("barcff");
+        let cfg = write_bar_record(&dir);
+        let crlf = |t: String| t.replace('\n', "\r\n");
+        let cfg_text = crlf(std::fs::read_to_string(&cfg).unwrap());
+        let dat = crlf(std::fs::read_to_string(dir.join("bar.dat")).unwrap());
+        let cff = dir.join("all.cff");
+        std::fs::write(&cff, format!("--- file type: CFG ---\r\n{cfg_text}--- file type: DAT ASCII: {} ---\r\n{dat}", dat.len())).unwrap();
+        let (doc, p) = open_counted(&cff);
+        assert_one_counted_build(&doc, &p);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A cancel before the build stops it at the first channel: no RMS, the bar short of its end, no formula batch
+    /// for the document that is thrown away.
+    #[test]
+    fn a_cancel_stops_the_open_s_build() {
+        let dir = temp_dir("barcancel");
+        let cfg = write_bar_record(&dir);
+        let xml = "<settings><category name=\"CalculatedChannels\" Channel0=\"X,Ua+Ia\"/></settings>";
+        std::fs::write(dir.join("bar.set"), fvb_core::settree::utf16le_crlf(xml)).unwrap();
+        let p = fvb_core::comtrade::Progress::default();
+        let (osc, cff) = fvb_core::comtrade::load_progress(&cfg, Encoding::Cp1251, Some(&p)).map(|o| (o, Default::default())).unwrap();
+        let mut doc = Doc::shell(osc, "bar".into());
+        p.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        let before = p.pos.load(std::sync::atomic::Ordering::Relaxed);
+        doc.finish_open(&cfg, cff, Encoding::Cp1251, Some(&p));
+        assert_eq!(doc.open_recomputes, 1);
+        assert!(doc.rms.iter().all(|r| r.is_empty()), "stopped at the first channel");
+        assert!(doc.computed.is_empty(), "no formula channel for a cancelled open");
+        assert!(doc.open_alerts.is_empty());
+        assert!(p.percent() < 100 && p.pos.load(std::sync::atomic::Ordering::Relaxed) < before.saturating_add(p.recompute_steps(&doc.osc).iter().sum::<u32>()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
