@@ -390,7 +390,10 @@ impl OscView<'_> {
                                 draw_series(series_painter(Some(m)), (first, last), &|k| mode_disp(doc, i, k), &x_of, top, h, (lo, hi), c, f, finite);
                             }
                         }
-                        Lane::Computed(j) if doc.pending_of(j).is_some() => self.pasted_analog(pp, j, top, h, (lo, hi), doc.computed[j].color),
+                        // A pasted lane's curve goes through the same painter as a file lane's (`0x429490` clips by the lane's
+            // region only for a window-zoomed channel): a sample at, or left of, the divider shows over the label
+            // column as the clone showed (#259).
+            Lane::Computed(j) if doc.pending_of(j).is_some() => self.pasted_analog(lp, j, top, h, (lo, hi), doc.computed[j].color),
                         Lane::Computed(j) => {
                             // The display cache (`0x429490` reads ch+0x2c).
                             let c = &doc.computed[j];
@@ -3985,6 +3988,48 @@ mod menu_tests {
         // The right edge: no mark is let past the client's right edge.
         for (m, clip) in &marks {
             assert!(clip.right() <= plot.right(), "the clip {clip:?} stays inside the client ({m:?})", m = m.vertices.len());
+        }
+    }
+
+    /// #259: a pasted analog lane shifted in time so that a sample lies on the divider draws that sample's mark whole,
+    /// its two columns over the label column — the lane painter of a file lane (`0x429490`) paints both kinds alike
+    /// (clone: a pasted lane dragged left until a sample lay on the divider showed that mark's left half over the label
+    /// column in the original, nothing of it in ours).
+    #[test]
+    fn a_pasted_lanes_mark_at_the_divider_is_not_clipped_at_the_plots_left_edge() {
+        let mut h = Harness::new();
+        h.app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into_iter().collect();
+        h.app.copy_channels_for_merge();
+        h.app.paste_channels_for_merge();
+        let dt = h.doc().osc.time[1] - h.doc().osc.time[0];
+        {
+            let d = h.app.active_doc_mut().unwrap();
+            d.xscale = Some(1.0);
+            d.first = 0;
+            d.set_merge_offset(-4.0 * dt);
+        }
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let (full, _) = h.app.view_rects.unwrap();
+        let left = full.left() + h.app.view_left;
+        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let pend = rows.iter().position(|r| matches!(r.key, Lane::Computed(j) if h.doc().pending_of(j).is_some())).expect("the pasted lane");
+        let (mid, half) = (h.row(pend).y, rows[pend].h / 2.0);
+        // A mark is the twelve unit squares of `sample_mark` in one mesh: the sample on the divider spans x - 2 ..= x + 1.
+        let at_divider: Vec<Rect> = h
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Mesh(m) if m.vertices.len() == 48 => {
+                    let (x0, y) = (m.vertices.iter().map(|v| v.pos.x).fold(f32::MAX, f32::min), m.vertices[0].pos.y);
+                    (x0 == left - 2.0 && (y - mid).abs() < half).then_some(c.clip_rect)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(!at_divider.is_empty(), "the pasted lane's sample on the divider is drawn (left {left})");
+        for clip in at_divider {
+            assert!(clip.left() <= left - 2.0, "its clip {clip:?} leaves the two columns left of the plot");
         }
     }
 
