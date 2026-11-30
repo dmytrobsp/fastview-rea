@@ -1055,7 +1055,7 @@ impl App {
             TopMenu::Help => 123.5,
         };
         let at = egui::pos2(button.right() + 1.5 - width, button.bottom() - 1.0);
-        self.top_menu = Some((kind, crate::popmenu::PopMenu::new(ctx.cumulative_pass_nr(), at).unpadded()));
+        self.top_menu = Some((kind, crate::popmenu::PopMenu::new(ctx.cumulative_pass_nr(), at).unpadded().anchored()));
     }
 
     /// The open tab-row menu, as the original's popups.

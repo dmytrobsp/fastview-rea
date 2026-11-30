@@ -2464,11 +2464,11 @@ impl App {
         let area = egui::Area::new(menu_id)
             .kind(egui::UiKind::Menu)
             .order(egui::Order::Foreground)
-            .fixed_pos(crate::popmenu::menu_pos(ctx, menu_id, menu.pos))
+            .fixed_pos(crate::popmenu::menu_pos(ctx, menu_id, menu.pos, false))
             .constrain_to(crate::popmenu::bounds(ctx, menu.pos))
             .show(ctx, |ui| {
                 crate::popmenu::mfc_frame(ui, |ui| {
-                    crate::popmenu::cut_to_screen(ui, menu_id, menu.pos, |ui| {
+                    crate::popmenu::cut_to_screen(ui, menu_id, menu.pos, false, |ui| {
                         let mut pick = |c: MenuCmd| chosen = Some(c);
                         match menu.kind {
                             LaneMenuKind::Channels => channel_menu(ui, doc, can_paste, &mut pick),
