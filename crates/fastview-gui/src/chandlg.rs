@@ -1006,7 +1006,15 @@ impl App {
                                         ui.painter().with_clip_rect(er).text(er.left_center() + Vec2::new(2.0, 0.0), egui::Align2::LEFT_CENTER, text.as_str(), crate::dialogs::dlg_font(), ink);
                                         continue;
                                     }
-                                    let te = ui.put(er, egui::TextEdit::singleline(text).id(egui::Id::new(("fv_ch_rename", k))).frame(false).margin(egui::Margin::symmetric(1.0, 0.0)).desired_width(er.width() - 2.0));
+                                    // The edit opens with its caret at the start of the text (clone: F2, then typing
+                                    // gives the typed text before the name).
+                                    let eid = egui::Id::new(("fv_ch_rename", k));
+                                    if egui::TextEdit::load_state(ui.ctx(), eid).is_none() {
+                                        let mut state = egui::text_edit::TextEditState::default();
+                                        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(0))));
+                                        state.store(ui.ctx(), eid);
+                                    }
+                                    let te = ui.put(er, egui::TextEdit::singleline(text).id(eid).frame(false).margin(egui::Margin::symmetric(1.0, 0.0)).desired_width(er.width() - 2.0));
                                     te.request_focus();
                                     if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                                         st.rename = None;
@@ -1022,6 +1030,8 @@ impl App {
                                     }
                                     continue;
                                 }
+                                // A finished rename leaves no caret behind: the next one starts at the text's start.
+                                ui.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(egui::Id::new(("fv_ch_rename", key))));
                                 let resp = ui.interact(r, ui.id().with(("fv_ch_name", key)), Sense::click());
                                 // Every name in black; a renamed channel's original
                                 // name follows in (150, 150, 150) (`0x4342e3`–`0x434416`).
@@ -1706,6 +1716,28 @@ mod ui_tests {
         h.frame(vec![]);
         assert_eq!(h.app.dlg.alert(), Some(MSG_NAME_TAKEN));
         assert_eq!(h.app.docs[0].osc.analog[0].id, "Ua");
+    }
+
+    /// The rename edit opens with its caret at the start of the text, each time (clone: typing "Pren" in
+    /// the edit of a row named "Ua" gives "PrenUa").
+    #[test]
+    fn the_rename_edit_opens_with_the_caret_at_the_start() {
+        let mut h = Harness::new();
+        h.app.dispatch(Command::ChannelsDialog);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        for _ in 0..2 {
+            h.click(ch_cell(h.ch_origin(), Some(0), 0));
+            h.frame(vec![]);
+            h.frame(vec![egui::Event::Text("Pren".into())]);
+            h.frame(vec![]);
+            let text = h.app.dlg.channels.as_ref().unwrap().rename.as_ref().unwrap().1.clone();
+            assert!(text.starts_with("Pren") && text.ends_with("Ua"), "{text}");
+            // The edit ends (Enter would commit the typed name).
+            h.app.dlg.channels.as_mut().unwrap().rename = None;
+            h.frame(vec![]);
+            h.frame(vec![]);
+        }
     }
 
     /// A click on another name commits the running rename, then starts
