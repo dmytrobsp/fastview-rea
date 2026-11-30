@@ -67,6 +67,7 @@ impl WinMetrics {
 /// px high, with lanes far taller than the view; none below). Not scaled: measured at 100 / 125 / 150 % as 74
 /// client rows above the horizontal bar each time (clone, #175; the view paints in device pixels at every scale,
 /// L9.406). The smallest lane's 70 px plus an edge of the view is only how the number looks, not its rule.
+#[cfg(test)]
 pub const VBAR_FLOOR: f32 = 74.0;
 
 /// [`VBAR_FLOOR`] at the system DPI: 74 at 100 / 125 / 150 / 200 %, 75 at 175 % (#285, clone, the first-run frame stepped
