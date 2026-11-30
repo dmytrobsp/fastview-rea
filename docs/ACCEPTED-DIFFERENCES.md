@@ -292,3 +292,24 @@ maintainer), **issue**.
 - **Why it isn't fixed**: ours draws every menu itself; the commands and their effect are the same.
 - **Decided**: 2026-11-30, the controller with the user.
 - **Issue**: [#281](https://github.com/dmytrobsp/fastview-rea/issues/281).
+
+## The quick-access toolbar's split button
+
+- **What differs**: while the pointer is over the arrow of the quick-access toolbar's print split button, the original
+  lights the print part too, with a pale partner face beside the arrow's gold one; ours lights the arrow only (clone,
+  milestone 0.7.2).
+- **Where it shows**: only while the pointer is over that arrow.
+- **Why it isn't fixed**: a hover look with no effect on behaviour.
+- **Decided**: 2026-11-30, the controller with the user.
+- **Issue**: [#299](https://github.com/dmytrobsp/fastview-rea/issues/299).
+
+## One turned ellipse at a plane's scale step
+
+- **What differs**: a turned ellipse's plane extent follows GDI's Bézier flattening, modelled from clone probes: 150 of
+  151 probes equal the original; one (a 67 × 30 ellipse at 126°, its left tip within a sixteenth of the lattice) gives
+  the plane scale's next step in ours. GDI's flattening threshold lies somewhere between 0.63 and 0.67 px and can't be
+  pinned down from the probes (L9.445, #272).
+- **Where it shows**: only for an ellipse whose extreme lands exactly on a scale step at such an angle.
+- **Why it isn't fixed**: matching it would need GDI's internal threshold, which isn't observable more precisely.
+- **Decided**: 2026-11-30, the controller with the user.
+- **Issue**: [#272](https://github.com/dmytrobsp/fastview-rea/issues/272).
