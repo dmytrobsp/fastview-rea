@@ -120,11 +120,17 @@ pub struct PlaneView {
     /// The differential window's one-shot initial pan to the lower left
     /// (ctor flag `+0x4c0`), done after its first paint.
     pub initial_pending: bool,
+    /// Where a scroll command left each bar's thumb, x then y (#279): the
+    /// handlers `0x437f00` / `0x437ff0` set the thumb to the command's value
+    /// itself while the view pans by whole cells, and only a repaint of the
+    /// bars from the pan (`0x437ca0`: a zoom, a wheel or button pan) puts it
+    /// back where the pan says.
+    pub thumb: [Option<i32>; 2],
 }
 
 impl Default for PlaneView {
     fn default() -> Self {
-        PlaneView { z: 1.0, ox: 0, oy: 0, initial_pending: false }
+        PlaneView { z: 1.0, ox: 0, oy: 0, initial_pending: false, thumb: [None; 2] }
     }
 }
 
@@ -211,7 +217,26 @@ impl PlaneView {
             return false;
         }
         *o += delta;
+        self.thumb = [None; 2];
         true
+    }
+
+    /// The thumb's position on one axis: where the last scroll command put it,
+    /// else the pan's ([`scroll_pos`]).
+    pub fn thumb_pos(&self, x_axis: bool, limit: i32, m: i32) -> i32 {
+        self.thumb[usize::from(!x_axis)].unwrap_or_else(|| scroll_pos(if x_axis { self.ox } else { self.oy }, limit, m))
+    }
+
+    /// A scroll command's value on one axis (`0x437f00` / `0x437ff0`): the
+    /// thumb is set to it and the pan follows by whole cells (none at `z ≤ 1`).
+    pub fn scroll_to(&mut self, x_axis: bool, pos: i32, limit: i32, m: i32) {
+        let o = if self.z <= 1.0 { 0 } else { pan_from_scroll(pos, limit, m) };
+        if x_axis {
+            self.ox = o;
+        } else {
+            self.oy = o;
+        }
+        self.thumb[usize::from(!x_axis)] = Some(pos);
     }
 
     /// Zoom ×1.5 (in) or ×0.666… (out, the double `0x4d1650`) about the
@@ -228,6 +253,7 @@ impl PlaneView {
             return false;
         }
         self.z = z;
+        self.thumb = [None; 2];
         if z <= 1.0 {
             self.ox = 0;
             self.oy = 0;

@@ -184,8 +184,8 @@ fn a_turned_ellipses_top_row_is_lost_after_the_turn() {
 }
 
 /// #242: the Bezier flattening's step count is not fixed. Four clone probes (a 50 extent in the original,
-/// each at a different size and angle) that a fixed 8 or 16 steps per curve push to 51: the fitted law
-/// (a power of two from the second differences) gives 50.
+/// each at a different size and angle) that a fixed 8 or 16 steps per curve push to 51: GDI's adaptive
+/// flattening (see `the_flattening_of_a_turned_ellipse_halves_each_piece_to_a_half_pixel`) gives 50.
 #[test]
 fn the_flattening_of_a_turned_ellipse_is_not_a_fixed_step_count() {
     let e = |cx: f64, cy: f64, w: u32, h: u32, angle: i32| {
@@ -195,6 +195,111 @@ fn the_flattening_of_a_turned_ellipse_is_not_a_fixed_step_count() {
     assert_eq!(e(0.0, 31.0, 31, 48, 45), 50.0);
     assert_eq!(e(34.0, 0.0, 33, 21, 12), 50.0);
     assert_eq!(e(0.0, 31.0, 35, 41, 325), 50.0);
+}
+
+/// #272: GDI flattens a Bezier adaptively, piece by piece (each piece halved at its midpoint until its control
+/// polygon's second differences are within two thirds of a pixel), with the vertices at a sixteenth of a pixel. 24
+/// clone probes of turned ellipses (original 5.2.1, synthetic characteristics placed at the plane scale's
+/// 50 | 51 step: whether the extent reached 51 or stayed 50) that the power-of-two step count per curve of #242
+/// got wrong; each row is (x centre, y centre, width, height, angle, reaches 51).
+#[test]
+fn the_flattening_of_a_turned_ellipse_halves_each_piece_to_a_half_pixel() {
+    let probes = [
+        (0, 25, 33, 53, 16, true),
+        (0, -13, 76, 39, 76, false),
+        (0, -30, 77, 38, 15, false),
+        (-20, 0, 74, 57, 124, true),
+        (0, 27, 51, 39, 68, true),
+        (0, -38, 61, 22, 346, false),
+        (37, 0, 61, 28, 85, false),
+        (0, -28, 57, 14, 308, false),
+        (0, -24, 54, 51, 236, true),
+        (0, 29, 43, 57, 261, false),
+        (-25, 0, 61, 49, 120, false),
+        (23, 0, 66, 43, 315, false),
+        (-39, 0, 38, 9, 53, false),
+        (31, 0, 67, 27, 62, false),
+        (-26, 0, 69, 35, 307, false),
+        (0, 38, 52, 25, 191, false),
+        (0, -37, 83, 26, 177, false),
+        (14, 0, 84, 18, 331, false),
+        (0, 14, 77, 22, 288, true),
+        (37, 0, 67, 26, 267, false),
+        (40, 0, 85, 20, 268, false),
+        (0, 13, 83, 50, 239, false),
+        (12, 0, 85, 52, 30, false),
+        (0, 15, 75, 17, 287, true),
+    ];
+    for (cx, cy, w, h, angle, reaches) in probes {
+        let ext = extent_of(&format!(r#"<ellipse mode="on" xcenter="{cx}" ycenter="{cy}" width="{w}" height="{h}" angle="{angle}"/>"#));
+        assert_eq!(ext >= 51.0, reaches, "{w} x {h} at {angle} degrees, centre ({cx}, {cy}): extent {ext}");
+    }
+}
+
+/// #283: a circle is the `Ellipse` of its box rounded outward, drawn into a path straight away
+/// (`0x40a170`, not rounded to the grid as the ellipse's `GetPath` round trip does), its right and bottom
+/// edges left out, then converted by the scan rule: the lost top row and left column are the tips of a
+/// path whose centre is half a unit off the grid (an even box), and an odd box keeps them. A region's
+/// box is whole whatever clips it. 39 clone probes (original 5.2.1; synthetic circles at the plane
+/// scale's 50 | 51 step, bare or cut to a band of rows by a wide rectangle: whether the extent reached 51 or
+/// stayed 50); each row is (x centre, y centre, radius, the band rectangle's x0, y0, x1, y1, reaches 51).
+#[test]
+fn a_circles_region_is_its_ellipse_path_scan_converted() {
+    /// (x centre, y centre, radius, the band rectangle, reaches 51)
+    type Probe = (f64, f64, f64, Option<[f64; 4]>, bool);
+    let probes: &[Probe] = &[
+        (-39.0, 0.0, 12.0, None, false),
+        (-40.0, 0.0, 12.0, None, true),
+        (0.0, 40.0, 12.0, None, true),
+        (0.0, 31.0, 20.5, None, true),
+        (0.0, 18.0, 33.3, None, true),
+        (0.0, 12.0, 40.0, None, true),
+        (0.0, 7.0, 44.7, None, true),
+        (0.0, 39.5, 12.0, None, true),
+        (0.0, 18.5, 33.0, None, true),
+        (0.0, 7.5, 44.0, None, true),
+        (-18.0, -24.0, 35.7, Some([-100.0, -12.0, 100.0, 4.0]), true),
+        (-12.5, -19.5, 39.0, Some([-100.0, -15.0, 100.0, 3.0]), true),
+        (26.0, 39.0, 27.5, Some([-100.0, 17.0, 100.0, 27.0]), false),
+        (30.0, 10.5, 36.5, Some([-100.0, -28.0, 100.0, -20.0]), false),
+        (31.5, -9.0, 28.5, Some([-100.0, 11.0, 100.0, 29.0]), true),
+        (-3.5, 22.0, 47.0, Some([-100.0, 15.0, 100.0, 27.0]), false),
+        (-20.0, -29.5, 44.7, Some([-100.0, 2.0, 100.0, 8.0]), true),
+        (-29.0, 22.0, 49.7, Some([-100.0, -35.0, 100.0, -22.0]), false),
+        (-27.0, -11.5, 26.3, Some([-100.0, -2.0, 100.0, 16.0]), true),
+        (22.5, 36.5, 28.0, Some([-100.0, 12.0, 100.0, 30.0]), false),
+        (-3.0, -1.5, 56.5, Some([-100.0, 28.0, 100.0, 34.0]), true),
+        (8.5, 17.5, 54.0, Some([-100.0, -25.0, 100.0, -17.0]), false),
+        (2.0, -8.5, 49.0, Some([-100.0, -14.0, 100.0, 4.0]), false),
+        (-15.0, -6.0, 40.5, Some([-100.0, 11.0, 100.0, 18.0]), true),
+        (-8.5, 7.5, 43.5, Some([-100.0, -14.0, 100.0, 3.0]), true),
+        (-34.5, 16.0, 52.5, Some([-100.0, -43.0, 100.0, -34.0]), false),
+        (-16.0, 28.5, 34.3, Some([-100.0, 21.0, 100.0, 37.0]), true),
+        (-9.0, 13.5, 47.7, Some([-100.0, -16.0, 100.0, -9.0]), false),
+        (-20.5, -2.5, 39.3, Some([-100.0, -39.0, 100.0, -26.0]), true),
+        (-14.5, 17.0, 56.3, Some([-100.0, -35.0, 100.0, -25.0]), true),
+        (4.5, -7.5, 57.0, Some([-100.0, 25.0, 100.0, 35.0]), true),
+        (36.0, -16.5, 27.0, Some([-100.0, 5.0, 100.0, 14.0]), false),
+        (14.5, -29.5, 35.7, Some([-100.0, -44.0, 100.0, -29.0]), false),
+        (29.5, 12.0, 47.3, Some([-100.0, -38.0, 100.0, -30.0]), false),
+        (-22.5, -17.5, 50.0, Some([-100.0, 22.0, 100.0, 37.0]), true),
+        (-13.0, -3.5, 45.5, Some([-100.0, 20.0, 100.0, 27.0]), true),
+        (-31.0, 26.0, 29.5, Some([-100.0, -12.0, 100.0, 4.0]), false),
+        (22.5, 32.0, 28.7, Some([-100.0, 18.0, 100.0, 25.0]), false),
+        (-24.0, 5.0, 42.5, Some([-100.0, -39.0, 100.0, -28.0]), false),
+    ];
+    for (cx, cy, r, clip, reaches) in probes {
+        let body = match clip {
+            Some([x0, y0, x1, y1]) => format!(
+                r#"{}<circle mode="on" type="and" xcenter="{cx}" ycenter="{cy}" radius="{r}"/>"#,
+                polypoint(&[(*x0, *y0), (*x1, *y0), (*x1, *y1), (*x0, *y1)])
+            ),
+            None => format!(r#"<circle mode="on" xcenter="{cx}" ycenter="{cy}" radius="{r}"/>"#),
+        };
+        let ext = extent_of(&body);
+        assert_eq!(ext >= 51.0, *reaches, "circle r {r} at ({cx}, {cy}), band {clip:?}: extent {ext}");
+        assert_eq!(ext.fract(), 0.0, "a region's box is whole: circle r {r} at ({cx}, {cy}), band {clip:?}");
+    }
 }
 
 /// Figures fold in document order: A, then `not` B, then `or` C gives
@@ -365,4 +470,52 @@ fn shipped_dif_characteristics_fill() {
         n += 1;
     }
     assert!(n > 10, "{n} DIF characteristics");
+}
+
+/// #296 review: a circle far beyond any characteristic keeps a whole box (the scan conversion's row guard
+/// once gave 99999 for r = 100000 and a fractional extent for 10^12).
+#[test]
+fn a_huge_circles_extent_is_whole() {
+    for r in [100000.0, 1.0e12] {
+        let ext = extent_of(&format!(r#"<circle mode="on" radius="{r}" xcenter="0" ycenter="0"/>"#));
+        assert_eq!(ext.fract(), 0.0, "r {r}: {ext}");
+        assert!(ext >= r - 1.0, "r {r}: {ext}");
+    }
+}
+
+/// #272, the one known difference of 151 clone probes: a 67 x 30 ellipse turned 126 degrees at (-28, 0) keeps an
+/// extent of 50 in the original; the model's flattening splits one piece of its left tip (second differences
+/// 0.672 px, the model's bound 2/3) that the original leaves whole, so ours reaches 51. Pinned as it is, so a
+/// change of the rule shows here (no bound in 0.657-0.671 gives 50 without breaking other probes).
+#[test]
+fn the_one_ellipse_probe_that_still_differs_from_the_original() {
+    let ext = extent_of(r#"<ellipse mode="on" xcenter="-28" ycenter="0" width="67" height="30" angle="126"/>"#);
+    assert_eq!(ext, 51.0, "the original gives 50");
+}
+
+/// #296 re-review: two big circles combined recompute in a moment (the scan of a 200 000-row circle and the fold of
+/// two such regions took 7.9 s).
+#[test]
+fn two_huge_circles_combine_quickly() {
+    let t0 = std::time::Instant::now();
+    let ext = extent_of(
+        r#"<circle mode="on" radius="99999" xcenter="0" ycenter="0"/><circle mode="on" type="and" radius="99999" xcenter="500" ycenter="300"/>"#,
+    );
+    assert_eq!(ext.fract(), 0.0);
+    assert!(t0.elapsed().as_secs_f64() < 2.0, "{:?}", t0.elapsed());
+}
+
+/// #296 re-review 2: a big circle cut by a wedge keeps its exact region (no bounding-box shortcut): r 2500 at the
+/// origin `and` a thin wedge along the diagonal (y between 0.9 x and 1.1 x) reaches 1858, not the box's 2499.
+#[test]
+fn a_big_circle_cut_by_a_wedge_is_exact() {
+    for (r, lo, hi) in [(2500.0, 1850.0, 1866.0), (6000.0, 4400.0, 4600.0)] {
+        let far = r * 1.1;
+        let body = format!(
+            r#"{}<circle mode="on" type="and" radius="{r}" xcenter="0" ycenter="0"/>"#,
+            polypoint(&[(0.0, 0.0), (far, far * 0.9), (far, far * 1.1)])
+        );
+        let ext = extent_of(&body);
+        assert!(ext >= lo && ext <= hi, "r {r}: {ext}");
+    }
 }

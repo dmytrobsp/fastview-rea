@@ -259,21 +259,89 @@ fn rnd(v: f64) -> f64 {
     (v + 0.5).floor()
 }
 
-/// The bounding box of a set of shapes.
-fn shapes_box(s: &IShapes) -> Option<(f64, f64, f64, f64)> {
-    let mut b: Option<(f64, f64, f64, f64)> = None;
-    for p in s.iter().flatten().flatten() {
-        b = Some(match b {
-            None => (p[0], p[1], p[0], p[1]),
-            Some((l, t, r, bt)) => (l.min(p[0]), t.min(p[1]), r.max(p[0]), bt.max(p[1])),
-        });
+/// The pixels of a region as bands of rows: each band is rows `y0..y1` holding the same sorted, disjoint column
+/// runs `x0..x1` (half-open). Figures are pixel regions, so the folds of a plane extent are set operations on them,
+/// exact, and as long as the bands (a circle of radius 10^5 is 200 000 of them).
+type RowSet = Vec<(i64, i64, Vec<(i64, i64)>)>;
+
+/// Adds rows `y0..y1` of `runs` after the last band (merged with it when equal and adjacent; empty runs add nothing).
+fn push_band(out: &mut RowSet, y0: i64, y1: i64, runs: Vec<(i64, i64)>) {
+    if runs.is_empty() {
+        return;
     }
-    b
+    if let Some(last) = out.last_mut() {
+        if last.1 == y0 && last.2 == runs {
+            last.1 = y1;
+            return;
+        }
+    }
+    out.push((y0, y1, runs));
 }
 
-/// A 1 × 1 rectangle region at a device point.
-fn unit_rect(x: f64, y: f64) -> IShapes {
-    vec![vec![vec![[x, y], [x + 1.0, y], [x + 1.0, y + 1.0], [x, y + 1.0]]]]
+fn rect_rows(x0: i64, y0: i64, x1: i64, y1: i64) -> RowSet {
+    if x1 > x0 && y1 > y0 {
+        vec![(y0, y1, vec![(x0, x1)])]
+    } else {
+        Vec::new()
+    }
+}
+
+/// The box of a region (left, top, right, bottom: the last two exclusive).
+fn rows_box(s: &RowSet) -> Option<(i64, i64, i64, i64)> {
+    let (first, last) = (s.first()?, s.last()?);
+    let l = s.iter().map(|b| b.2[0].0).min()?;
+    let r = s.iter().map(|b| b.2[b.2.len() - 1].1).max()?;
+    Some((l, first.0, r, last.1))
+}
+
+/// A 1 x 1 rectangle region at a device point.
+fn unit_rect(x: f64, y: f64) -> RowSet {
+    rect_rows(x as i64, y as i64, x as i64 + 1, y as i64 + 1)
+}
+
+/// Column runs of `a` and `b` combined cell by cell by `f(in a, in b)`.
+fn combine_runs(a: &[(i64, i64)], b: &[(i64, i64)], f: fn(bool, bool) -> bool) -> Vec<(i64, i64)> {
+    let mut xs: Vec<i64> = a.iter().chain(b).flat_map(|r| [r.0, r.1]).collect();
+    xs.sort_unstable();
+    xs.dedup();
+    let inside = |runs: &[(i64, i64)], x: i64| runs.iter().any(|r| r.0 <= x && x < r.1);
+    let mut out: Vec<(i64, i64)> = Vec::new();
+    for w in xs.windows(2) {
+        if f(inside(a, w[0]), inside(b, w[0])) {
+            match out.last_mut() {
+                Some(l) if l.1 == w[0] => l.1 = w[1],
+                _ => out.push((w[0], w[1])),
+            }
+        }
+    }
+    out
+}
+
+/// A region combined with a figure's by the operation, band by band (what `CombineRgn` does on pixels).
+fn combine_rows(a: RowSet, b: &RowSet, op: Combine) -> RowSet {
+    let f: fn(bool, bool) -> bool = match op {
+        Combine::And => |x, y| x && y,
+        Combine::Or | Combine::Base => |x, y| x || y,
+        Combine::Xor => |x, y| x != y,
+        Combine::Not => |x, y| x && !y,
+    };
+    let mut ys: Vec<i64> = a.iter().chain(b.iter()).flat_map(|r| [r.0, r.1]).collect();
+    ys.sort_unstable();
+    ys.dedup();
+    let (mut ia, mut ib) = (0, 0);
+    let mut out: RowSet = Vec::new();
+    for w in ys.windows(2) {
+        while ia < a.len() && a[ia].1 <= w[0] {
+            ia += 1;
+        }
+        while ib < b.len() && b[ib].1 <= w[0] {
+            ib += 1;
+        }
+        let ra: &[(i64, i64)] = a.get(ia).filter(|x| x.0 <= w[0]).map_or(&[], |x| &x.2);
+        let rb: &[(i64, i64)] = b.get(ib).filter(|x| x.0 <= w[0]).map_or(&[], |x| &x.2);
+        push_band(&mut out, w[0], w[1], combine_runs(ra, rb, f));
+    }
+    out
 }
 
 /// A characteristic's extent for the plane scale (`0x4387d0`): for each
@@ -286,9 +354,11 @@ fn unit_rect(x: f64, y: f64) -> IShapes {
 /// diamond's apex reaching 51 scales as 50; #226, clone); a circle is the
 /// `Ellipse` of its box rounded outward, drawn into a path (`0x40a170`), so
 /// — GDI's compatible mode, the DC's default — without the box's right and
-/// bottom edges and, from the path's scan conversion, its top row and left
-/// column (VM: «БМРЗ - Защита генераторов (с 2025 г.в.)» scales to 64 Ом, an
-/// 8 Ом cell, not 65 / 9); an ellipse is drawn into a path as the box
+/// bottom edges, its Béziers flattened and converted by [`scan_region`] as
+/// they are, not rounded to the grid: an even box's tips lie off the lattice,
+/// so the tip row and column have no pixel (VM: «БМРЗ - Защита генераторов
+/// (с 2025 г.в.)» scales to 64 Ом, an 8 Ом cell, not 65 / 9; 92 probes, bare
+/// and clipped by a band of rows, #283); an ellipse is drawn into a path as the box
 /// ⌊−a/2⌋…⌈a/2⌉−1 × ⌊−b/2⌋…⌈b/2⌉−1 (no right or bottom edge), the path read
 /// back, its points turned about the origin, rounded and moved to
 /// (R(cx), R(−cy)), and the turned path converted to a region (`0x40a5d0`),
@@ -302,7 +372,7 @@ fn unit_rect(x: f64, y: f64) -> IShapes {
 pub fn integer_extent(ch: &Characteristic, figs: &[Option<FigureValues>]) -> f64 {
     let mut ext = 0.0f64;
     for mode in [Mode::On, Mode::Off] {
-        let mut region: Option<IShapes> = None;
+        let mut region: Option<RowSet> = None;
         for (i, p) in ch.primitives.iter().enumerate().filter(|(_, p)| p.mode() == mode) {
             let fig = match figs.get(i) {
                 Some(Some(v)) => device_region(v),
@@ -310,11 +380,11 @@ pub fn integer_extent(ch: &Characteristic, figs: &[Option<FigureValues>]) -> f64
             };
             region = Some(match region {
                 None => fig,
-                Some(r) => combine(r, &fig, p.combine()),
+                Some(r) => combine_rows(r, &fig, p.combine()),
             });
         }
-        if let Some((l, t, r, b)) = region.as_ref().and_then(shapes_box) {
-            ext = ext.max(l.abs()).max(t.abs()).max(r.abs()).max(b.abs());
+        if let Some((l, t, r, b)) = region.as_ref().and_then(rows_box) {
+            ext = ext.max((l as f64).abs()).max((t as f64).abs()).max((r as f64).abs()).max((b as f64).abs());
         }
     }
     ext
@@ -328,68 +398,59 @@ pub fn integer_extent(ch: &Characteristic, figs: &[Option<FigureValues>]) -> f64
 /// the row of a lone top vertex, also of a top edge that slants — has no
 /// pixel, while a flat top edge, a left apex, a right apex and a bottom apex
 /// keep theirs (a clone: apexes of every slope at 51, thin ones included).
-/// Returned as one rectangle per run of equal rows.
-fn scan_region(ring: &[Pt]) -> IShapes {
-    /// A guard against a runaway figure (near-parallel lines meeting a million
-    /// units away would build a million rectangles). Above it the old float ring
-    /// is used, so the lost row is not modelled there: not exact above 4096 rows.
-    const MAX_ROWS: f64 = 4096.0;
+/// Returned as bands of equal rows ([`RowSet`]).
+fn scan_region(ring: &[Pt]) -> RowSet {
+    /// A guard against a runaway figure (a million rows of a near-parallel pair of lines): above it the figure is
+    /// its bounding box, whole.
+    const MAX_ROWS: f64 = 4_000_000.0;
     let n = ring.len();
     if n < 3 || ring.iter().any(|p| !p[0].is_finite() || !p[1].is_finite()) {
         return Vec::new();
     }
     let (ymin, ymax) = ring.iter().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p[1]), b.max(p[1])));
     if ymax - ymin > MAX_ROWS {
-        return simplify_ring(ring.to_vec());
+        let (xmin, xmax) = ring.iter().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p[0]), b.max(p[0])));
+        return rect_rows(xmin.ceil() as i64, ymin.ceil() as i64, xmax.ceil() as i64, ymax.ceil() as i64);
     }
-    let mut open: Vec<(i64, i64, i64)> = Vec::new(); // (x0, x1, first row) of runs reaching the previous row
-    let mut out: IShapes = Vec::new();
-    let mut close = |run: (i64, i64, i64), end: i64| {
-        let (x0, x1, y0) = (run.0 as f64, run.1 as f64, run.2 as f64);
-        out.push(vec![vec![[x0, y0], [x1, y0], [x1, end as f64], [x0, end as f64]]]);
-    };
-    let mut y = ymin.ceil() as i64;
+    // The runs of every row, by a sweep over the edges (only the edges crossing a row are looked at).
+    let mut edges: Vec<(Pt, Pt)> = (0..n)
+        .map(|i| (ring[i], ring[(i + 1) % n]))
+        .filter(|(p, q)| p[1] != q[1])
+        .map(|(p, q)| if p[1] <= q[1] { (p, q) } else { (q, p) })
+        .collect();
+    edges.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]));
+    let first = ymin.ceil() as i64;
     let last = ymax.ceil() as i64;
-    while y < last || !open.is_empty() {
-        let mut runs: Vec<(i64, i64)> = Vec::new();
-        if y < last {
-            let yf = y as f64;
-            let mut xs: Vec<f64> = Vec::new();
-            for i in 0..n {
-                let (p, q) = (ring[i], ring[(i + 1) % n]);
-                let (lo, hi) = if p[1] <= q[1] { (p, q) } else { (q, p) };
-                if lo[1] <= yf && yf < hi[1] {
-                    xs.push(lo[0] + (yf - lo[1]) * (hi[0] - lo[0]) / (hi[1] - lo[1]));
-                }
-            }
-            xs.sort_by(f64::total_cmp);
-            for pair in xs.as_chunks::<2>().0 {
-                let (a, b) = (pair[0].ceil() as i64, pair[1].ceil() as i64);
-                if a < b {
-                    runs.push((a, b));
-                }
+    let mut next_edge = 0;
+    let mut active: Vec<(Pt, Pt)> = Vec::new();
+    let mut out: RowSet = Vec::new();
+    let mut xs: Vec<f64> = Vec::new();
+    for y in first..last {
+        let yf = y as f64;
+        while next_edge < edges.len() && edges[next_edge].0[1] <= yf {
+            active.push(edges[next_edge]);
+            next_edge += 1;
+        }
+        active.retain(|(_, hi)| yf < hi[1]);
+        xs.clear();
+        xs.extend(active.iter().map(|(lo, hi)| lo[0] + (yf - lo[1]) * (hi[0] - lo[0]) / (hi[1] - lo[1])));
+        xs.sort_by(f64::total_cmp);
+        let mut runs = Vec::new();
+        for pair in xs.as_chunks::<2>().0 {
+            let (a, b) = (pair[0].ceil() as i64, pair[1].ceil() as i64);
+            if a < b {
+                runs.push((a, b));
             }
         }
-        let mut next: Vec<(i64, i64, i64)> = Vec::new();
-        for run in open.drain(..) {
-            if let Some(pos) = runs.iter().position(|r| *r == (run.0, run.1)) {
-                runs.remove(pos);
-                next.push(run);
-            } else {
-                close(run, y);
-            }
-        }
-        next.extend(runs.into_iter().map(|(a, b)| (a, b, y)));
-        open = next;
-        y += 1;
+        push_band(&mut out, y, y + 1, runs);
     }
     out
 }
 
-/// GDI's `Ellipse` path of the box `l..r` × `t..b` as `GetPath` gives it:
-/// four Béziers from the right end (kappa 0.5523), every point on the pixel
-/// grid (nearest, ties up).
-fn ellipse_path(l: f64, t: f64, r: f64, b: f64) -> [Pt; 13] {
+/// GDI's `Ellipse` path of the box `l..r` × `t..b` (the corners inclusive): four
+/// Béziers from the right end, kappa 0.5523, the points as exact as the path
+/// holds them.
+fn ellipse_beziers(l: f64, t: f64, r: f64, b: f64) -> [Pt; 13] {
     const K: f64 = 0.552_284_749_830_793_6;
     let (cx, cy, rx, ry) = ((l + r) / 2.0, (t + b) / 2.0, (r - l) / 2.0, (b - t) / 2.0);
     let (kx, ky) = (K * rx, K * ry);
@@ -408,39 +469,61 @@ fn ellipse_path(l: f64, t: f64, r: f64, b: f64) -> [Pt; 13] {
         [cx + rx, cy - ky],
         [cx + rx, cy],
     ]
-    .map(|p| [rnd(p[0]), rnd(p[1])])
 }
 
-/// The polygon a Bézier path (3k + 1 points) flattens to. GDI flattens each
-/// cubic into a power-of-two number of equal parameter steps that grows with
-/// the control polygon's second differences, so the polygon cuts a curve's
-/// extreme by up to a few tenths of a pixel; the rule here (steps n least
-/// with `max |P0 − 2·P1 + P2|, |P1 − 2·P2 + P3|` ≤ 0.8·n², in pixels) is
-/// fitted to clone runs of turned ellipses (#242): 94 probes at the edge of
-/// a plane-scale step, 90 of them equal.
+/// The same as `GetPath` gives it back: every point on the pixel grid
+/// (nearest, ties up).
+fn ellipse_path(l: f64, t: f64, r: f64, b: f64) -> [Pt; 13] {
+    ellipse_beziers(l, t, r, b).map(|p| [rnd(p[0]), rnd(p[1])])
+}
+
+/// The polygon a Bézier path (3k + 1 points) flattens to. Modelled (fitted to
+/// clone probes, not read from GDI's code) as GDI's adaptive flattening of each
+/// cubic: the curve is halved again and again at its parameter's
+/// midpoint (so its vertices lie at parameters k / 2ⁿ, the step per piece and
+/// not per curve) until the control polygon of the piece is flat, its second
+/// differences `P0 − 2·P1 + P2` and `P1 − 2·P2 + P3` at most [`FLAT`] in each
+/// coordinate, and the vertices are kept to GDI's 28.4 fixed point (a
+/// sixteenth of a pixel, nearest). The bound is the half-pixel tolerance of a
+/// cubic's flatness, ⅔ = ½ · 4⁄3 (from the curve's distance to its chord being
+/// at most ¾ of the larger second difference); it is fitted: clone probes of
+/// turned ellipses at the edge of a plane-scale step (#242, #272), 150 of 151
+/// equal where a power-of-two step count per curve was wrong on 24 (the
+/// threshold may lie anywhere in 0.63 – 0.67; the sixteenth rounding is what
+/// settled the four arbitrary-angle probes #242 left).
 fn flatten_bezier(pts: &[Pt]) -> Vec<Pt> {
+    /// The control polygon's largest second difference that still counts flat.
+    const FLAT: f64 = 2.0 / 3.0;
+    /// A piece is never cut beyond 2⁻¹⁰ of its curve.
+    const DEPTH: u32 = 10;
+    fn split(p: [Pt; 4], depth: u32, ring: &mut Vec<Pt>) {
+        let second = |a: Pt, b: Pt, c: Pt| (a[0] - 2.0 * b[0] + c[0]).abs().max((a[1] - 2.0 * b[1] + c[1]).abs());
+        if depth >= DEPTH || second(p[0], p[1], p[2]).max(second(p[1], p[2], p[3])) <= FLAT {
+            ring.push(p[0]);
+            return;
+        }
+        let mid = |a: Pt, b: Pt| [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        let (p01, p12, p23) = (mid(p[0], p[1]), mid(p[1], p[2]), mid(p[2], p[3]));
+        let (p012, p123) = (mid(p01, p12), mid(p12, p23));
+        let m = mid(p012, p123);
+        split([p[0], p01, p012, m], depth + 1, ring);
+        split([m, p123, p23, p[3]], depth + 1, ring);
+    }
     let mut ring = Vec::new();
     for seg in pts.windows(4).step_by(3) {
-        let second = |a: usize, b: usize, c: usize| (seg[a][0] - 2.0 * seg[b][0] + seg[c][0]).hypot(seg[a][1] - 2.0 * seg[b][1] + seg[c][1]);
-        let m = second(0, 1, 2).max(second(1, 2, 3));
-        let mut steps = 1usize;
-        while m > 0.8 * (steps * steps) as f64 && steps < 256 {
-            steps *= 2;
-        }
-        for i in 0..steps {
-            let s = i as f64 / steps as f64;
-            let u = 1.0 - s;
-            let w = [u * u * u, 3.0 * u * u * s, 3.0 * u * s * s, s * s * s];
-            ring.push([0, 1].map(|k| w[0] * seg[0][k] + w[1] * seg[1][k] + w[2] * seg[2][k] + w[3] * seg[3][k]));
-        }
+        split([seg[0], seg[1], seg[2], seg[3]], 0, &mut ring);
+    }
+    // GDI's 28.4 fixed point: nearest sixteenth, ties up.
+    for p in &mut ring {
+        *p = [(p[0] * 16.0 + 0.5).floor() / 16.0, (p[1] * 16.0 + 0.5).floor() / 16.0];
     }
     ring
 }
 
 /// One figure's integer region at scale 1 (see [`integer_extent`]).
-fn device_region(v: &FigureValues) -> IShapes {
+fn device_region(v: &FigureValues) -> RowSet {
     let dev = |p: &Pt| [rnd(p[0]), -rnd(p[1])];
-    let (region, fallback): (IShapes, Pt) = match v {
+    let (region, fallback): (RowSet, Pt) = match v {
         FigureValues::PolyPoint(pts) => {
             let ring: Contour = pts.iter().map(dev).collect();
             (scan_region(&ring), pts.first().map_or([0.0, 0.0], |p| [p[0].ceil(), -p[1].ceil()]))
@@ -452,12 +535,28 @@ fn device_region(v: &FigureValues) -> IShapes {
         }
         FigureValues::Circle { center: [cx, cy], radius } => {
             let r = radius.abs();
-            // `Ellipse` into a path in GDI's compatible mode leaves out the
-            // box's right and bottom edges (L9.285), and `PathToRegion`'s scan
-            // conversion its top row and left column, the tips (clone, #194).
-            let (l, t, rt, b) = ((cx - r).floor() + 1.0, (-(cy + r)).floor() + 1.0, (cx + r).ceil() - 1.0, (r - cy).ceil() - 1.0);
-            let ring = ellipse_points([(l + rt) / 2.0, (t + b) / 2.0], (rt - l) / 2.0, (b - t) / 2.0, 0.0);
-            (simplify_ring(ring), [cx.ceil(), cy.ceil()])
+            // The `Ellipse` of the box rounded outward, drawn into a path in
+            // GDI's compatible mode — the box's right and bottom edges left
+            // out (L9.285) — and converted by `PathToRegion` straight away
+            // (`0x40a170`; the ellipse's goes through `GetPath`, which rounds
+            // its points to the grid). The path's tips lie off the lattice
+            // when the box has an even width (its centre half a unit from the
+            // grid), and a tip's row or column has no pixel then: the lost top
+            // row and left column of clone probes (60 of them equal, #194,
+            // #283), none lost for an odd width.
+            let (l, t, rt, b) = ((cx - r).floor(), (-(cy + r)).floor(), (cx + r).ceil() - 1.0, (r - cy).ceil() - 1.0);
+            let region = if rt > l && b > t && b - t <= 3_000_000.0 {
+                scan_region(&flatten_bezier(&ellipse_beziers(l, t, rt, b)))
+            } else if rt > l && b > t {
+                // Far beyond any characteristic: the box itself, whole, less the tip column / row an even box loses
+                // (its centre half a unit off the lattice).
+                let left = l + if (t + b).rem_euclid(2.0) == 1.0 { 1.0 } else { 0.0 };
+                let top = t + if (l + rt).rem_euclid(2.0) == 1.0 { 1.0 } else { 0.0 };
+                rect_rows(left as i64, top as i64, rt as i64, b as i64)
+            } else {
+                Vec::new()
+            };
+            (region, [cx.ceil(), cy.ceil()])
         }
         FigureValues::Ellipse { center: [cx, cy], width, height, angle } => {
             let (a, b) = (width.abs(), height.abs());
@@ -477,7 +576,7 @@ fn device_region(v: &FigureValues) -> IShapes {
             (scan_region(&flatten_bezier(&turned)), [rnd(*cx), rnd(*cy)])
         }
     };
-    match shapes_box(&region) {
+    match rows_box(&region) {
         Some((l, t, r, b)) if r > l && b > t => region,
         _ => unit_rect(fallback[0], fallback[1]),
     }

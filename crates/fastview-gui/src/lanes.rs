@@ -1135,15 +1135,18 @@ fn analog_at(y: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -> Option<(usize, f64)
 /// 100 %: the glyph is centred on the bar's `⌊thickness / 2⌋`, its tip end 6
 /// (vertical bar) or 5 px (horizontal) from the start, and from the end 6 px
 /// (a horizontal bar, an even vertical one) or 5 (an odd vertical one); at
-/// other system scales it grows with the dpi, unmeasured.
-pub(crate) fn paint_hot_arrows(p: &egui::Painter, rect: Rect, horizontal: bool, enabled: bool) {
+/// other system scales it grows with the dpi, unmeasured. `hidden_end` is the
+/// room the bar has beyond its painted end, under the frame: the oscillogram's
+/// vertical bar, 16 px wide, shows 5 rows below its arrow where it has 6 at the
+/// top (clone, #280; a 17 px bar was the first guess of that).
+pub(crate) fn paint_hot_arrows(p: &egui::Painter, rect: Rect, horizontal: bool, enabled: bool, hidden_end: f32) {
     let glyph = Color32::from_gray(if enabled { 133 } else { 180 });
     let k = crate::dpi::dpi() as f32 / 96.0;
     let thick = if horizontal { rect.height() } else { rect.width() };
     let mid = (thick / 2.0).floor();
     let (start, end) = match (horizontal, thick % 2.0 == 1.0) {
         (true, _) => (5.0, 6.0),
-        (false, false) => (6.0, 6.0),
+        (false, false) => (6.0, 6.0 - hidden_end),
         (false, true) => (6.0, 5.0),
     };
     // (across the bar from its middle, along it from the glyph's tip end)
@@ -1226,6 +1229,33 @@ pub(crate) fn scroll_menu(ui: &mut egui::Ui, id: egui::Id, r: &egui::Response, r
     ScrollMenu { open: true, chosen: out.chosen.map(|k| (k, at_click)) }
 }
 
+/// The oscillogram's vertical bar (`hidden_end` > 0) lays its thumb out on whole pixels: the first row the floor of
+/// its place and the thumb two rows over the floor of the proportional length (clone, SYN_A: 127 rows shown for
+/// 298 * 240 / 559 = 127.9); the other bars keep the exact values.
+fn own_floor(v: f32, hidden_end: f32) -> f32 {
+    if hidden_end > 0.0 {
+        v.floor()
+    } else {
+        v
+    }
+}
+
+fn own_thumb(v: f32, hidden_end: f32) -> f32 {
+    if hidden_end > 0.0 {
+        v.floor() + 2.0
+    } else {
+        v
+    }
+}
+
+/// A held scroll-bar arrow or track: the first repeat comes this long after the press, as measured in the
+/// original (clones, the planes' bars, #282: 404 and 409 ms after the press that already stepped; the
+/// oscillogram's: 424 ms) ...
+pub(crate) const SCROLL_REPEAT_FIRST: f64 = 0.4;
+/// ... and the next ones this far apart: the system's 50 ms on its 15.6 ms timer comes out as four ticks,
+/// 62.5 ms (the planes' bars: 25 repeats in 1568 ms; the oscillogram's: 59 and 74 ms).
+pub(crate) const SCROLL_REPEAT_EVERY: f64 = 0.0625;
+
 /// A window scroll bar (the view's own `SB_HORZ` / `SB_VERT`, `0x45d4a0`)
 /// over `[0, max]` with a page of `page`: arrow buttons step by `line`, the
 /// track by one page, the thumb drags. Shown disabled (no thumb, inert) when
@@ -1233,7 +1263,7 @@ pub(crate) fn scroll_menu(ui: &mut egui::Ui, id: egui::Id, r: &egui::Response, r
 /// `page` sizes the thumb (nPage); `line` / `jump` are the steps of an
 /// arrow / a click on the track.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: f32, max: f32, page: f32, line: f32, jump: f32) -> Option<f32> {
+pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: f32, max: f32, page: f32, line: f32, jump: f32, hidden_end: f32) -> Option<f32> {
     let p = ui.painter_at(rect);
     // Windows 11's bar (VM): a BTNFACE track; idle, the arrows hidden (their
     // room kept) and the thumb a 2 px (133, 133, 133) line along the
@@ -1259,15 +1289,15 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
     };
     let (dec, inc) = (along(0.0, arrow), along(len - arrow, len));
     if hot {
-        paint_hot_arrows(&p, rect, horizontal, enabled);
+        paint_hot_arrows(&p, rect, horizontal, enabled, hidden_end);
     }
     if !enabled {
         return None;
     }
     let track = len - 2.0 * arrow;
-    let thumb_len = (track * page / (max + page)).max(8.0_f32.min(track)).min(track).max(0.0);
+    let thumb_len = own_thumb(track * page / (max + page), hidden_end).max(8.0_f32.min(track)).min(track).max(0.0);
     let travel = track - thumb_len;
-    let at = arrow + travel * (value / max).clamp(0.0, 1.0);
+    let at = arrow + own_floor(travel * (value / max).clamp(0.0, 1.0), hidden_end);
     let thumb = along(at, at + thumb_len).shrink2(if horizontal { Vec2::new(0.0, 2.0) } else { Vec2::new(2.0, 0.0) });
     if thumb_len > 0.0 {
         if hot {
@@ -1299,7 +1329,7 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
     let menu = scroll_menu(ui, id, &r, rect, horizontal, if horizontal { SCROLL_MENU_RU.1 } else { SCROLL_MENU_RU.0 });
     if menu.open {
         let track = len - 2.0 * arrow;
-        let thumb_len = (track * page / (max + page)).max(8.0_f32.min(track)).min(track).max(0.0);
+        let thumb_len = own_thumb(track * page / (max + page), hidden_end).max(8.0_f32.min(track)).min(track).max(0.0);
         let travel = track - thumb_len;
         return match menu.chosen {
             // SB_THUMBPOSITION for the thumb centred on the click.
@@ -1328,7 +1358,7 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
     }
     // Arrows and track act on the press and then repeat while the button
     // is held (window scroll bar behaviour; the track stops once the thumb
-    // reaches the pointer). Delays are the system's [I]: 0.4 s, then 0.05 s.
+    // reaches the pointer): [`SCROLL_REPEAT_FIRST`], then [`SCROLL_REPEAT_EVERY`].
     let rep_id = id.with("repeat");
     let now = ui.input(|i| i.time);
     let before_thumb = |q: Pos2| if horizontal { q.x < thumb.left() } else { q.y < thumb.top() };
@@ -1352,10 +1382,11 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
         _ => jump,
     };
     let press = ui.input(|i| i.pointer.primary_pressed().then(|| press_pos(i)).flatten());
-    if let Some(at) = press.filter(|p| r.rect.contains(*p)) {
+    let layer = ui.layer_id();
+    if let Some(at) = press.filter(|p| r.rect.contains(*p) && ui.ctx().layer_id_at(*p) == Some(layer)) {
         let part = part_at(at);
         if part != 0 {
-            ui.data_mut(|d| d.insert_temp(rep_id, (part, now + 0.4)));
+            ui.data_mut(|d| d.insert_temp(rep_id, (part, now + SCROLL_REPEAT_FIRST)));
             return Some((value + step_of(part)).clamp(0.0, max));
         }
     }
@@ -1366,9 +1397,9 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
     if let Some((part, next)) = ui.data(|d| d.get_temp::<(i8, f64)>(rep_id)) {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
         // The track repeats only while the pointer is still beyond the thumb.
-        let still = r.interact_pointer_pos().is_some_and(|q| part.abs() == 1 || part_at(q) == part);
+        let still = r.interact_pointer_pos().is_some_and(|q| r.rect.contains(q) && part_at(q) == part);
         if now >= next && still {
-            ui.data_mut(|d| d.insert_temp(rep_id, (part, now + 0.05)));
+            ui.data_mut(|d| d.insert_temp(rep_id, (part, now + SCROLL_REPEAT_EVERY)));
             return Some((value + step_of(part)).clamp(0.0, max));
         }
     }
@@ -1385,6 +1416,8 @@ enum Act {
     /// The horizontal bar's position as the wheel left it: the first sample, the samples shown and the record's with it.
     SetHPos(Option<(usize, usize, usize, usize, i64)>),
     SetVScroll(f32),
+    /// The vertical bar's own command: its position (the offset clamps it in the view).
+    SetVBar(f32),
     PlaceComment(crate::comments::Comment, bool),
     CommentDrag(usize, crate::comments::Part),
     MoveComment(usize, crate::comments::Part, usize, Option<(ChanKey, Option<f64>)>),
@@ -1733,17 +1766,25 @@ impl App {
         let hmax = g::max_first(n, visible);
         if hbar_on {
             let hbar = Rect::from_min_max(Pos2::new(full.left(), client.bottom()), Pos2::new(plot_right, full.bottom()));
-            if let Some(v) = scrollbar(ui, hbar, true, first as f32, hmax as f32, visible as f32, visible as f32, visible as f32) {
+            if let Some(v) = scrollbar(ui, hbar, true, first as f32, hmax as f32, visible as f32, visible as f32, visible as f32, 0.0) {
                 actions.push(Act::SetFirst(v.round().max(0.0) as usize));
             }
         }
         if vbar {
             ui.painter().rect_filled(Rect::from_min_max(Pos2::new(plot_right, client.bottom()), full.max), 0.0, Color32::from_gray(236));
-            let vrect = Rect::from_min_max(Pos2::new(plot_right, client.top()), Pos2::new(client.right(), client.bottom()));
-            let page = (client.height() - band).max(0.0);
+            // The bar's room is the system metric wide, 17 px at 100 %, but the bar the view paints in it is one
+            // less, starting a column right of the plot: the first column stays the view's white (clone, #280).
+            let vrect = Rect::from_min_max(Pos2::new(plot_right + 1.0, client.top()), Pos2::new(client.right(), client.bottom()));
+            // `SetScrollInfo` of `0x45d4a0`: the range is the content (Σ lanes) and the page the client less the band
+            // plus 2 (clone: SYN_A, bar 330 rows, range 558, page 240; at 268 rows page 178: the client is the bar
+            // less a system bar's width). The thumb's position is the offset itself (it reaches range - page + 1,
+            // past the offset's own limit `vmin`), its length track * page / (range + 1).
+            let page = (client.height() - scroll_w() + 2.0 - band).max(0.0);
+            let range = (content_h - page + 1.0).max(0.0);
             // WM_VSCROLL `0x45d870`: a page is a line, 100 px.
-            if let Some(v) = scrollbar(ui, vrect, false, -vscroll, -vmin, page, VSCROLL_LINE, VSCROLL_LINE) {
-                actions.push(Act::SetVScroll(-v));
+            let bar_value = doc.vbar_pos.filter(|(_, at)| *at == vscroll).map_or(-vscroll, |(p, _)| p);
+            if let Some(v) = scrollbar(ui, vrect, false, bar_value, range, page, VSCROLL_LINE, VSCROLL_LINE, 1.0) {
+                actions.push(Act::SetVBar(v));
             }
         }
 
@@ -2203,6 +2244,10 @@ impl App {
                 Act::SetFirst(v) => d.first = v.min(hmax_c),
                 Act::SetHPos(k) => d.hscroll_pos = k,
                 Act::SetVScroll(v) => d.vscroll = v.clamp(vmin_c, 0.0),
+                Act::SetVBar(v) => {
+                    d.vscroll = (-v).clamp(vmin_c, 0.0);
+                    d.vbar_pos = Some((v, d.vscroll));
+                }
                 Act::PlaceComment(c, drag) => {
                     // The tools are one-shot: a moment ends here, a level line or
                     // an area when the button is released.
@@ -4108,6 +4153,158 @@ mod menu_tests {
         assert!(item(&h, "К левому краю").is_none(), "closed");
     }
 
+    /// #280 (clone): the vertical bar's room is the system metric wide, 17 px at 100 %, but the bar the view
+    /// paints in it is 16, a column right of the plot; the room's first column stays white.
+    #[test]
+    fn the_vertical_scroll_bar_starts_a_column_right_of_the_plot() {
+        let mut h = Harness::new();
+        h.app.y_analog = 400.0;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let bars: Vec<Rect> = h
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::from_gray(240) && r.rect.height() > 100.0 && r.rect.width() < 40.0 => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        let plot_right = SCREEN.x - 8.0 - VSCROLL_W;
+        let bar = *bars.iter().find(|r| r.left() == plot_right + 1.0 && r.right() == SCREEN.x - 8.0).unwrap_or_else(|| panic!("{bars:?}"));
+        // Under the pointer its arrows are the bar's: the tips 6 rows in from the top and 5 from the bottom (the
+        // bar has a row more below, under the frame).
+        h.frame(vec![egui::Event::PointerMoved(bar.center())]);
+        h.frame(vec![]);
+        let glyphs: Vec<Rect> = h
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Path(p) if p.fill == Color32::from_gray(133) => Some(Rect::from_points(&p.points)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(glyphs.len(), 2, "both arrows under the pointer");
+        assert_eq!(glyphs.iter().map(|g| g.top()).fold(f32::MAX, f32::min), bar.top() + 6.0);
+        assert_eq!(glyphs.iter().map(|g| g.bottom()).fold(f32::MIN, f32::max), bar.bottom() - 5.0);
+    }
+
+    /// #296 (clone, SYN_A at 1280 x 800: range 558, page 240, the thumb 127 rows of a 298-row track): the vertical
+    /// bar's thumb is track * page / (range + 1) long, the page being the client less the band and a system bar's
+    /// width plus 2 and the range the lanes' heights; ours had page = client less the band, a thumb 8 rows long.
+    #[test]
+    fn the_vertical_scroll_bars_thumb_is_sized_as_the_original_sets_its_page() {
+        let mut h = Harness::new();
+        h.app.y_analog = 400.0;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let doc = h.doc();
+        let band = g::RULER_H + if doc.diff_band { g::DIFF_BAND_H } else { 0.0 };
+        let content: f32 = lane_layout(doc, h.app.y_analog).iter().map(|r| r.h).sum();
+        let bar = h
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::from_gray(240) && r.rect.height() > 100.0 && r.rect.width() < 40.0 => Some(r.rect),
+                _ => None,
+            })
+            .expect("the bar");
+        let page = bar.height() - scroll_w() + 2.0 - band;
+        let track = bar.height() - 2.0 * bar.width();
+        let want = (track * page / (content + 1.0)).floor().max(8.0);
+        let thumb = h
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::from_gray(133) && r.rect.width() == 2.0 => Some(r.rect.height()),
+                _ => None,
+            })
+            .expect("the thumb");
+        assert!((thumb - want).abs() < 0.01, "thumb {thumb}, wanted {want}");
+    }
+
+    /// #296 review: the vertical bar keeps the position its command set (`0x45d870` calls SetScrollPos with the
+    /// command's value, then clamps the offset): scrolled to the end the thumb meets the down arrow though the offset
+    /// stops short of the range, and a step back starts from the range's end.
+    #[test]
+    fn the_vertical_scroll_bars_thumb_reaches_the_end_and_steps_back_from_it() {
+        let mut h = Harness::new();
+        h.app.y_analog = 400.0;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let doc = h.doc();
+        let band = g::RULER_H + if doc.diff_band { g::DIFF_BAND_H } else { 0.0 };
+        let content: f32 = lane_layout(doc, h.app.y_analog).iter().map(|r| r.h).sum();
+        let bar = h
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::from_gray(240) && r.rect.height() > 100.0 && r.rect.width() < 40.0 => Some(r.rect),
+                _ => None,
+            })
+            .expect("the bar");
+        let page = bar.height() - scroll_w() + 2.0 - band;
+        let range = content - page + 1.0;
+        let down = Pos2::new(bar.center().x, bar.bottom() - 4.0);
+        let up = Pos2::new(bar.center().x, bar.top() + 4.0);
+        for _ in 0..30 {
+            h.button(down, egui::PointerButton::Primary);
+        }
+        h.frame(vec![egui::Event::PointerMoved(Pos2::new(5.0, 5.0))]);
+        h.frame(vec![]);
+        let thumb = h
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::from_gray(133) && r.rect.width() == 2.0 => Some(r.rect),
+                _ => None,
+            })
+            .expect("the thumb");
+        // The thumb's end meets the arrow's room less the line's 1 px inset.
+        assert!((thumb.bottom() - (bar.bottom() - bar.width() - 1.0)).abs() <= 1.5, "thumb ends {} of {}", thumb.bottom(), bar.bottom());
+        h.button(up, egui::PointerButton::Primary);
+        assert_eq!(h.doc().vscroll, -(range - VSCROLL_LINE), "a step back starts from the range's end");
+    }
+
+    /// #296 re-review: the lanes' bar takes a press only on its own layer (a popup over it has it), and a held arrow
+    /// repeats only while the pointer is on it.
+    #[test]
+    fn the_lanes_bar_ignores_a_press_under_a_popup_and_pauses_off_its_arrow() {
+        let rect = Rect::from_min_size(Pos2::new(400.0, 100.0), Vec2::new(16.0, 300.0));
+        let arrow = Pos2::new(408.0, 395.0);
+        let run = |popup: bool| {
+            let ctx = egui::Context::default();
+            let mut t = 0.0;
+            let mut frame = |events: Vec<egui::Event>| {
+                t += 0.016;
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+                let mut got = None;
+                let _ = ctx.run(raw, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| got = scrollbar(ui, rect, false, 10.0, 100.0, 50.0, 5.0, 50.0, 0.0));
+                    if popup {
+                        egui::Area::new(egui::Id::new("popup")).order(egui::Order::Foreground).fixed_pos(Pos2::new(360.0, 100.0)).show(ctx, |ui| {
+                            ui.allocate_exact_size(Vec2::new(120.0, 300.0), egui::Sense::click());
+                        });
+                    }
+                });
+                got
+            };
+            let ev = |pressed| egui::Event::PointerButton { pos: arrow, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            frame(vec![]);
+            frame(vec![egui::Event::PointerMoved(arrow)]);
+            frame(vec![]);
+            let down = frame(vec![ev(true)]);
+            // The pointer slides off the arrow, past the first repeat.
+            frame(vec![egui::Event::PointerMoved(Pos2::new(300.0, 395.0))]);
+            let mut repeats = 0;
+            for _ in 0..60 {
+                repeats += usize::from(frame(vec![]).is_some());
+            }
+            (down, repeats)
+        };
+        assert_eq!(run(false), (Some(15.0), 0), "a press steps, then off the arrow no repeat");
+        assert_eq!(run(true).0, None, "the popup has the press");
+    }
+
     /// Dragging the thumb follows the pointer along the bar wherever it
     /// wanders above or below it (the drag used to stop once the thumb had
     /// moved away from the press point).
@@ -5185,7 +5382,7 @@ mod menu_tests {
                 let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
                 ctx.run(raw, |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        scrollbar(ui, rect, horizontal, 10.0, 100.0, 50.0, 5.0, 50.0);
+                        scrollbar(ui, rect, horizontal, 10.0, 100.0, 50.0, 5.0, 50.0, 0.0);
                     });
                 })
                 .shapes
