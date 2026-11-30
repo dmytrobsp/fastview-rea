@@ -133,7 +133,9 @@ impl App {
             Ok(()) => {
                 self.omp_ui.bar_doc = Some(di);
                 self.omp_ui.bar = self.omp_result().map(|r| r.text);
-                // The run ends in the refresh-all (`0x4a1611`).
+                // The run ends in UpdateAllViews (`0x4a1605`) and the refresh-all (`0x4a1611`); the clearing
+                // toggle reaches neither (`0x4a17a0`) (#258).
+                self.docs[di].drop_bar_position();
                 self.refresh_blocks();
             }
             Err(id) => {

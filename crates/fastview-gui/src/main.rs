@@ -24,6 +24,8 @@ mod formula_page;
 mod icon_art;
 mod icons;
 mod instance;
+#[cfg(test)]
+mod kept_bar;
 mod keytips;
 mod sysclip;
 mod lanes;
@@ -1359,6 +1361,10 @@ impl App {
         dialogs::track_input(ctx);
         dialogs::route_combo_keys(ctx);
         self.device_pixels(ctx);
+        // The original's ribbon sits 2 px lower in a normal window than in a maximised one (clone, #224): the ribbon's
+        // rows follow (`ribbon::caption_h`), set first so nothing in the frame sees the previous frame's kind. The MDI
+        // area moves down with it; the 6 px strip under the ribbon is the same in both kinds.
+        ribbon::set_normal_window(!ctx.input(|i| i.viewport().maximized.unwrap_or(false)));
         sysdlg::set_wake(ctx);
         self.poll_sysdlg(ctx);
         self.run_deferred(ctx);
@@ -1448,11 +1454,7 @@ impl App {
         // 232), (185, 212, 247)) and 4 px of (191, 219, 255).
         use crate::oscgeom::PixelLines;
         let strip = self.skin.splitter();
-        // The original's ribbon is 2 px taller in a normal window than in a maximised one (clone,
-        // the ribbon bar 148 / 215 / 154 px against 146 / 213 visible at 100 % / 150 %: the stack
-        // above the MDI area is 223 / 290 normal, 221 / 288 maximised): ours puts them here.
-        let normal_extra = if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) { 0.0 } else { 2.0 };
-        egui::TopBottomPanel::top("fv_under_ribbon").exact_height(6.0 + normal_extra).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |ui| {
+        egui::TopBottomPanel::top("fv_under_ribbon").exact_height(6.0).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |ui| {
             let r = ui.max_rect();
             if let Some(b) = pal.bands {
                 ui.painter().px_hline(r.x_range(), r.top(), egui::Stroke::new(1.0f32, b.under_ribbon[1]));
@@ -1899,7 +1901,7 @@ mod window_tests {
         let fonts = app_fonts();
         let rgb = |c: egui::Color32| [c.r(), c.g(), c.b()];
         let (line, status, caption) = (rgb(egui::Color32::from_rgb(157, 179, 209)), rgb(egui::Color32::from_rgb(0x56, 0x7D, 0xB0)), rgb(egui::Color32::from_rgb(184, 207, 233)));
-        for (native, body, bar, cap, steps) in [(1.0, 143, 24, 20, [0, 0, 0, 0]), (1.25, 178, 30, 29, [0, 0, 0, 0]), (1.5, 210, 36, 33, [0, 1, 0, 1])] {
+        for (native, body, bar, cap, steps) in [(1.0, 145, 24, 20, [0, 0, 0, 0]), (1.25, 180, 30, 29, [0, 0, 0, 0]), (1.5, 212, 36, 33, [0, 1, 0, 1])] {
             chrome_dpi(Some(native));
             let mut app = demo(&[]);
             let mut got = [9usize; 4];
@@ -1919,6 +1921,46 @@ mod window_tests {
             let face = (top..c.h).take_while(|&y| at(1100, y) == caption).count();
             assert_eq!(face + 1, cap, "{native}: a pane caption");
             assert_eq!(got, steps, "{native}: the ribbon's reduction steps");
+        }
+        dpi::set(96);
+    }
+
+    /// The caption row's toolbar and caption glyphs as the original draws them (clone, 100 - 200 %, a normal window,
+    /// rows from the window's top): the glass's rim rows down a column near its right end, the close button's cross
+    /// (its box, its distance into the button).
+    #[test]
+    fn the_toolbar_glass_and_the_close_cross_are_the_originals_at_every_scale() {
+        let fonts = app_fonts();
+        // Maximised glass rows + the caption's extra rows (2 / 3 / 4 / 4 / 5); the glass's right end; the cross.
+        let cases = [(1.0, 7, 27, 131, 16, 10, 10), (1.25, 8, 34, 156, 20, 12, 13), (1.5, 6, 46, 182, 25, 15, 15), (1.75, 7, 60, 206, 30, 15, 19), (2.0, 7, 76, 231, 33, 20, 19)];
+        for (native, top, bottom, right, cross_x, n, cross_top) in cases {
+            chrome_dpi(Some(native));
+            let px = Vec2::new((1000.0 * native).round(), (700.0 * native).round());
+            let mut app = demo(&[]);
+            app.own_caption = true;
+            let c = raster::render_native(px, native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 5], |ctx| app.frame_ui(ctx));
+            let gray = |x: usize, y: usize| {
+                let p = c.px[y * c.w + x];
+                (p[0] as u32 + p[1] as u32 + p[2] as u32) / 3
+            };
+            // The glass: a column 14 px (100 %) inside its right end, the rows lighter than white.
+            let col = (right as f32 - 14.0 * native) as usize;
+            let rows: Vec<usize> = (2..c.h).skip_while(|&y| gray(col, y) >= 246).take_while(|&y| y < ribbon::caption_h() as usize && gray(col, y) < 246).collect();
+            assert_eq!((rows.first().copied(), rows.last().copied()), (Some(top), Some(bottom)), "{native}: the glass's rows");
+            // The cross: dark pixels in the close button.
+            let bw = [46, 58, 69, 80, 92][cases.iter().position(|c| c.0 == native).unwrap()];
+            let (x0, x1) = (c.w - bw + 2, c.w - 2);
+            let dark: Vec<(usize, usize)> = (3..ribbon::caption_h() as usize - 1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| gray(x, y) < 150).collect();
+            let (xa, xb) = (dark.iter().map(|p| p.0).min().unwrap(), dark.iter().map(|p| p.0).max().unwrap());
+            let (ya, yb) = (dark.iter().map(|p| p.1).min().unwrap(), dark.iter().map(|p| p.1).max().unwrap());
+            assert_eq!((xa - (c.w - bw), xb - xa + 1, yb - ya + 1, ya), (cross_x, n, n, cross_top), "{native}: the close cross");
+            // The customise arrow's glyph (a bar over a triangle): its box.
+            let (cx, cy, cw, ch) = [(143, 14, 5, 6), (171, 17, 6, 8), (200, 21, 8, 9), (228, 28, 9, 11), (256, 36, 10, 12)][cases.iter().position(|c| c.0 == native).unwrap()];
+            let ds: Vec<(usize, usize)> = (3..ribbon::caption_h() as usize - 1).flat_map(|y| (cx - 4..cx + cw + 4).map(move |x| (x, y))).filter(|&(x, y)| gray(x, y) < 190).collect();
+            let (xa, xb) = (ds.iter().map(|p| p.0).min().unwrap(), ds.iter().map(|p| p.0).max().unwrap());
+            let (ya, yb) = (ds.iter().map(|p| p.1).min().unwrap(), ds.iter().map(|p| p.1).max().unwrap());
+            assert_eq!((xa, xb - xa + 1, ya, yb - ya + 1), (cx, cw, cy, ch), "{native}: the customise arrow's glyph");
+            let _ = right;
         }
         dpi::set(96);
     }
@@ -2191,14 +2233,14 @@ mod window_tests {
 
     /// #12 on a monitor at another scale than the system's: the content
     /// 1:1 there (`device_window`), the chrome at the system DPI — the
-    /// ribbon's bottom line on row 210 for a 150 % system on a 100 %
-    /// monitor, 143 for a 100 % system on a 150 % one.
+    /// ribbon's bottom line on row 212 (a normal window) for a 150 % system on a 100 %
+    /// monitor, 145 for a 100 % system on a 150 % one.
     #[test]
     fn the_chrome_keeps_the_system_dpi_on_another_monitor() {
         let px = Vec2::new(1280.0, 722.0);
         let fonts = app_fonts();
         let line = [157, 179, 209];
-        for (system, monitor, body) in [(1.5, 1.0, 210), (1.0, 1.5, 143), (1.25, 1.5, 178)] {
+        for (system, monitor, body) in [(1.5, 1.0, 212), (1.0, 1.5, 145), (1.25, 1.5, 180)] {
             dpi::set(96);
             chrome_dpi(Some(system));
             let mut app = demo(&[]);
@@ -2280,7 +2322,7 @@ mod window_tests {
     /// scale and Windows resizing the window to keep its size in points —
     /// settles within a frame to device pixels again (one pixel per
     /// point), the chrome staying at the system DPI (fixed for the
-    /// process: the ribbon's bottom line on row 143 / 178 / 210), and
+    /// process: the ribbon's bottom line, a normal window's, on row 145 / 180 / 212), and
     /// stays there: a further frame paints the same picture. Headless this
     /// is the egui side only: the real WM_DPICHANGED resize and a
     /// monitor's own rendering need hardware.
@@ -2289,7 +2331,7 @@ mod window_tests {
         let px = Vec2::new(1100.0, 700.0);
         let fonts = app_fonts();
         let line = [157, 179, 209];
-        for (system, from, to, body) in [(1.0, 1.0, 1.5, 143), (1.25, 1.25, 1.75, 178), (1.5, 1.5, 1.0, 210), (1.0, 1.5, 1.25, 143)] {
+        for (system, from, to, body) in [(1.0, 1.0, 1.5, 145), (1.25, 1.25, 1.75, 180), (1.5, 1.5, 1.0, 212), (1.0, 1.5, 1.25, 145)] {
             dpi::set(96);
             chrome_dpi(Some(system));
             let after = (px * (to / from)).round();
@@ -5521,6 +5563,82 @@ mod window_tests {
         w.idle(3);
         assert!(w.app.docs.is_empty() && w.app.merge.is_some(), "no document open: the bar stays");
         assert_eq!((w.app.merge.as_ref().unwrap().last1.clone(), w.app.merge.as_ref().unwrap().last2.clone()), (l1, l2));
+    }
+
+    /// #261 follow-up (clone, two runs, each record shortened by 4 ms = its trigger offset, as after any merge):
+    /// «Объединить» pressed over a record with nothing pending runs the whole routine and hides the bar.
+    #[test]
+    fn the_merge_button_with_nothing_pending_merges_all_the_same() {
+        let mut w = Win::new();
+        let ai = w.app.active.unwrap();
+        w.app.docs[ai].selection = [app::ChanKey::Analog(0)].into_iter().collect();
+        w.app.copy_channels_for_merge();
+        w.app.paste_channels_for_merge();
+        w.idle(3);
+        // The reference: the ordinary merge of the pending lane.
+        let mut r = Win::new();
+        let ri = r.app.active.unwrap();
+        r.app.docs[ri].selection = [app::ChanKey::Analog(0)].into_iter().collect();
+        r.app.copy_channels_for_merge();
+        r.app.paste_channels_for_merge();
+        r.app.merge_records();
+        let shortened = r.app.docs[ri].osc.time.len();
+        // Another record in front, nothing pending in it.
+        w.app.dispatch(app::Command::Demo);
+        w.idle(3);
+        let front = w.app.active.unwrap();
+        assert!(w.app.docs[front].pending.is_empty() && w.app.merge.is_some());
+        let before = w.app.docs[front].osc.time.len();
+        w.app.merge_records();
+        assert!(shortened < before, "a merge shortens the record");
+        assert_eq!(w.app.docs[front].osc.time.len(), shortened, "the same shortening with nothing pending");
+        assert!(w.app.merge.is_none(), "the bar is hidden");
+        assert!(w.app.docs[front].set.modified, "the record is marked");
+    }
+
+    /// #261 (clone: a pasted lane pending in one record, a second record opened, the first closed): the merge bar stays
+    /// over another document, back on the pasted one it shows its lanes again, and it stays after the pasted-into
+    /// document is closed with its paste still pending — its combos as last drawn, never refilled from the other
+    /// record. The bar's own close button hides it; with nothing pending in the front document it undoes nothing.
+    #[test]
+    fn the_merge_bar_with_a_pending_paste_outlives_the_document_switch_and_close() {
+        let mut w = Win::new();
+        let ai = w.app.active.unwrap();
+        w.app.docs[ai].selection = [app::ChanKey::Analog(0)].into_iter().collect();
+        w.app.copy_channels_for_merge();
+        w.app.paste_channels_for_merge();
+        w.idle(3);
+        assert!(w.app.merge.is_some() && !w.app.docs[ai].pending.is_empty(), "a paste is pending");
+        let (l1, l2) = {
+            let m = w.app.merge.as_ref().unwrap();
+            (m.last1.clone(), m.last2.clone())
+        };
+        assert!(l1.is_some() && l2.is_some(), "the combos were filled from the pasted document");
+        // Another document comes to the front.
+        w.app.dispatch(app::Command::Demo);
+        w.idle(3);
+        assert!(w.app.docs.len() == 2 && w.app.active == Some(1), "the second record is in front");
+        assert!(w.app.merge.is_some(), "the bar stays over the other document");
+        assert_eq!(w.app.merge.as_ref().unwrap().last1, l1, "«Канал 1» is not refilled from it");
+        assert_eq!(w.app.merge.as_ref().unwrap().last2, l2, "«Канал 2» is not refilled from it");
+        assert!(!w.app.docs[ai].pending.is_empty(), "the paste is still pending in the first record");
+        // Back on the pasted record the bar shows its lanes.
+        w.app.dispatch(app::Command::ActivateDoc(0));
+        w.idle(3);
+        assert!(w.app.merge.is_some() && !w.app.docs[0].pending.is_empty());
+        // The pasted-into record closes with its paste pending: the bar stays.
+        w.app.dispatch(app::Command::CloseDoc(0));
+        w.idle(3);
+        assert_eq!(w.app.docs.len(), 1, "the pasted record is closed");
+        assert!(w.app.merge.is_some(), "the bar stays after the pasted-into record closed");
+        assert_eq!((w.app.merge.as_ref().unwrap().last1.clone(), w.app.merge.as_ref().unwrap().last2.clone()), (l1, l2));
+        // Its close button hides it; the front record had nothing pending, so nothing is undone.
+        let undo_before = w.app.docs[0].undo.len();
+        let at = w.app.merge.as_ref().and_then(|m| m.close).expect("the close button drawn").center();
+        w.press(egui::PointerButton::Primary, at, at);
+        w.idle(2);
+        assert!(w.app.merge.is_none(), "the bar hidden");
+        assert_eq!(w.app.docs[0].undo.len(), undo_before, "no undo ran");
     }
 
     /// #44 at the lane menu's call site: near the screen's foot the menu's bottom edge lies at the point.
