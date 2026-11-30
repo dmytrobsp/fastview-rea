@@ -2401,7 +2401,14 @@ impl App {
         // Copy (`0x45acb0`, case 57634 returns at `0x45befa` before the refresh) and the commands that only
         // open a dialog or a chooser (Open, Печать, its preview, Save without a file of its own, Save As, «Загрузка настроек...», the exports)
         // leave the bar alone until the dialog is answered (#232): a confirmed one drops the position in its
-        // own continuation ([`Doc::drop_bar_position`]), a cancelled one never does.
+        // own continuation ([`Doc::drop_bar_position`]), a cancelled one never does. The same for the other dialog
+        // commands (#258): each drops it where the original's handler reaches UpdateAllViews (`0x4c1890`), which is
+        // in the dialog's continuation or inside the dialog, not at the command — «Параметры страницы» (`0x448a90`),
+        // «Настройки» (`0x448ec0`), «Комментарии» (`0x44c2e0`) and our extras never reach it; «Быстрый анализ»
+        // (`0x4543a0`) reaches it when the sheet is accepted; the ОМП's «Параметры» (`0x454240`) and «Анализ»
+        // (`0x449890`) in the run (`0x4a00b0`); «Параметры файла» (`0x449f40`) when the rate or the correction
+        // changed; «Коэффициенты» (`0x42fdb0`) whatever the dialog returned; «Каналы» (`0x4498b0`) at each click,
+        // header click and rename inside it (`0x4349c0`, `0x435080`, `0x435c80`).
         if !matches!(
             cmd,
             Command::Copy
@@ -2415,6 +2422,16 @@ impl App {
                 | Command::Archive
                 | Command::OpenFvb
                 | Command::ExportImage
+                | Command::PageSetup
+                | Command::Settings
+                | Command::ChannelMap
+                | Command::HdrComment
+                | Command::QuickAnalysis
+                | Command::OmpParams
+                | Command::OmpAnalysis
+                | Command::FileParams
+                | Command::Coefficients
+                | Command::ChannelsDialog
         ) {
             if let Some(d) = self.active_doc_mut() {
                 d.hscroll_pos = None;

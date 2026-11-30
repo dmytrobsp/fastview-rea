@@ -573,7 +573,11 @@ impl App {
         }
         self.quick_save_pages();
         self.quick_open = false;
-        // The command (137, `0x4543a0`) ends in the refresh-all when the sheet is accepted.
+        // The command (137, `0x4543a0`) ends in UpdateAllViews and the refresh-all when the sheet is accepted: the
+        // views' refresh sets the horizontal bar from the first sample again (#258).
+        if let Some(d) = self.active_doc_mut() {
+            d.drop_bar_position();
+        }
         self.refresh_blocks();
     }
 

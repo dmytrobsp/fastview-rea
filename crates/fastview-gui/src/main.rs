@@ -24,6 +24,8 @@ mod formula_page;
 mod icon_art;
 mod icons;
 mod instance;
+#[cfg(test)]
+mod kept_bar;
 mod keytips;
 mod sysclip;
 mod lanes;
