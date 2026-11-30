@@ -245,7 +245,9 @@ fn the_flattening_of_a_turned_ellipse_halves_each_piece_to_a_half_pixel() {
 /// stayed 50); each row is (x centre, y centre, radius, the band rectangle's x0, y0, x1, y1, reaches 51).
 #[test]
 fn a_circles_region_is_its_ellipse_path_scan_converted() {
-    let probes: &[(f64, f64, f64, Option<[f64; 4]>, bool)] = &[
+    /// (x centre, y centre, radius, the band rectangle, reaches 51)
+    type Probe = (f64, f64, f64, Option<[f64; 4]>, bool);
+    let probes: &[Probe] = &[
         (-39.0, 0.0, 12.0, None, false),
         (-40.0, 0.0, 12.0, None, true),
         (0.0, 40.0, 12.0, None, true),
