@@ -588,9 +588,14 @@ impl Doc {
     }
 
     pub fn recompute_signals(&mut self) {
+        self.recompute_signals_counted(None);
+    }
+
+    /// [`Doc::recompute_signals`] counted on an open's progress (#32).
+    pub fn recompute_signals_counted(&mut self, prog: Option<&fvb_core::comtrade::Progress>) {
         let roles = (self.analysis.u_abc, self.analysis.i_abc, self.analysis.calc_ib);
         let primary = self.primary_values();
-        self.recompute(primary);
+        self.recompute_counted(primary, prog);
         (self.analysis.u_abc, self.analysis.i_abc, self.analysis.calc_ib) = roles;
     }
 }
