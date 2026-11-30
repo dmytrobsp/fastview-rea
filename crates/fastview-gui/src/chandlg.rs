@@ -957,6 +957,8 @@ impl App {
                     }
                     if c > 0 && resp.clicked() {
                         toggle_column(doc, c);
+                        // Every header click ends in UpdateAllViews (`0x435a54`), even when nothing applies (#258).
+                        doc.drop_bar_position();
                     }
                 }
                 let rows = Rect::from_min_max(Pos2::new(list.left(), hr.bottom()), list.max);
@@ -979,6 +981,11 @@ impl App {
                                         cell_mark(ui.painter(), r, pair_cell(doc, pr, c), pal.accent);
                                         if resp.clicked() {
                                             toggle_pair_cell(doc, pr, c);
+                                            // A pair's flag click refreshes the views (`0x44c090` → UpdateAllViews); a
+                                            // cell the pair has no flag in does nothing (`0x43504a`, #258).
+                                            if pair_cell(doc, pr, c).is_some() {
+                                                doc.drop_bar_position();
+                                            }
                                             // Every click ends in the refresh-all
                                             // (`0x43502b` → `0x475420`).
                                             circle_refresh_flags(doc);
@@ -1020,6 +1027,8 @@ impl App {
                                         st.rename = None;
                                     } else if te.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                                         let name = text.clone();
+                                        // A committed rename ends in UpdateAllViews (`0x435fe2`), refused or not (#258).
+                                        doc.drop_bar_position();
                                         match rename(doc, k, &name) {
                                             Ok(()) => st.rename = None,
                                             Err(m) => {
@@ -1043,6 +1052,9 @@ impl App {
                                     p.text(Pos2::new(name.right() + 5.0, at.y), egui::Align2::LEFT_CENTER, format!("({orig})"), crate::dialogs::dlg_font(), GREY);
                                 }
                                 if resp.clicked() {
+                                    // A click on a channel's row ends in UpdateAllViews (`0x43501f`), the name's one
+                                    // (the rename's start, `0x435ac0`) too (#258).
+                                    doc.drop_bar_position();
                                     match can_rename(doc, key) {
                                         Ok(()) => st.rename = Some((key, row_name(doc, key))),
                                         Err(m) => alert = Some(m),
@@ -1054,6 +1066,7 @@ impl App {
                                 if resp.clicked() {
                                     toggle_cell(doc, key, c);
                                     circle_refresh_flags(doc);
+                                    doc.drop_bar_position();
                                 }
                             }
                         }
@@ -1336,6 +1349,9 @@ impl App {
                 self.recompute_doc(ai);
             }
         }
+        // ... and ends in UpdateAllViews (`0x42ff84`) and the bar update (`0x45c9dd`), also on Cancel: the bar's
+        // position goes now, not when the dialog opened (#258).
+        self.docs[ai].drop_bar_position();
     }
 }
 

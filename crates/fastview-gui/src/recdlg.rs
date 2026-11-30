@@ -827,20 +827,28 @@ impl App {
         let esc = keys == Some(false);
         let apply = apply || keys == Some(true);
         if apply {
+            let rate_before = self.docs[ai].osc.rate_r;
             if let Err(fail) = self.apply_file_rate(ai, &st.rate_text) {
                 st.fail = fail;
                 self.dlg.file_params = Some(st);
                 return;
             }
+            // The views are refreshed (UpdateAllViews, `0x44a280` / `0x44a2e5`) only for a new rate or a new
+            // correction: «Закрыть» with neither keeps the Shift+wheel position (#258).
+            let mut refreshed = self.docs[ai].osc.rate_r != rate_before;
             // `0x44a2c9`: a new correction choice is stored, the document
             // marked modified and every channel recomputed.
             let d = &mut self.docs[ai];
             if st.correction as i32 != d.osc.freq_sel {
+                refreshed = true;
                 d.osc.freq_sel = st.correction as i32;
                 d.set.modified = true;
                 if let Some(m) = d.recompute_with_batch() {
                     self.dlg.push_alert(m);
                 }
+            }
+            if refreshed {
+                self.docs[ai].drop_bar_position();
             }
             // «Закрыть» (`0x449f40`) ends in the refresh-all (`0x44a294`, `0x44a2ed`).
             self.refresh_blocks();

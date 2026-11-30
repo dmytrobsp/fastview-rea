@@ -122,9 +122,18 @@ pub fn visible_count(width: f32, left: f32, f: f64) -> usize {
     }
 }
 
-/// Largest valid first sample: `n − visible − 1` (0 when it all fits).
+/// The largest first sample the horizontal bar reaches: `n − visible` (0 when it all fits). The bar update (`0x45d4a0`)
+/// pulls the first sample down to it, the bar's own steps and thumb stop at it (`0x45d6d0`, `0x45d990`: first =
+/// ⌊(N − V)·pos / 10000⌋, pos at most 10000), and the bar shows only while `N > V`. The last screen then shows one
+/// column past the last sample: a clone run with a 60-sample record put the first sample at 45 with 15 in view (#291).
 pub fn max_first(n: usize, visible: usize) -> usize {
-    n.saturating_sub(visible + 1)
+    n.saturating_sub(visible)
+}
+
+/// The zoom-out's own clamp (`0x45c776`–`0x45c7bf`): `n − T − 1` for `T = visible + 1` the whole columns of the new
+/// scale (the bar update that follows only lowers the first sample to [`max_first`], which this stays under).
+pub fn zoom_out_max_first(n: usize, visible: usize) -> usize {
+    n.saturating_sub(visible + 2)
 }
 
 /// x of sample `k`: `left + round((k − first)·25·f)`.
@@ -541,8 +550,10 @@ mod tests {
         assert_eq!(sample_at(150.0, first, f, left), 104);
         assert_eq!(sample_at(156.0, first, f, left), 105, "6.25 px = half a sample: ties up");
         assert_eq!(visible_count(1125.0, 125.0, 0.25), 159);
-        assert_eq!(max_first(1000, 159), 840);
+        assert_eq!(max_first(1000, 159), 841);
         assert_eq!(max_first(100, 159), 0);
+        assert_eq!(zoom_out_max_first(1000, 159), 839);
+        assert_eq!(zoom_out_max_first(100, 159), 0);
     }
 
     #[test]

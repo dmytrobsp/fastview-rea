@@ -1430,8 +1430,9 @@ impl Doc {
     }
 
     /// 32802 / 32803 (`0x45c4f0`): `f` ×2 (below 1.0) / ÷2 (not below the
-    /// fit scale), anchored on В1 if shown, else В2, else В3; `first` is then
-    /// clamped to the record.
+    /// fit scale), anchored on В1 if shown, else В2, else В3. A zoom-out clamps `first` to `n − T − 1` (`T` the columns
+    /// of the new scale); both ends in the bar update (`0x45d4a0`), which lowers it to `n − visible` (a zoom-in has no
+    /// clamp of its own: #291) and keeps it at 0 or more.
     pub fn zoom_x(&mut self, zoom_in: bool, width: f32, left: f32) {
         use crate::oscgeom as g;
         let n = self.osc.sample_count();
@@ -1441,9 +1442,11 @@ impl Doc {
             .into_iter()
             .zip(self.v_shown)
             .find_map(|(s, on)| on.then_some(s));
-        let (f, first) = if zoom_in { g::zoom_in(f, self.first, anchor) } else { g::zoom_out(f, fit, self.first, anchor) };
-        let vis = g::visible_count(width, left, f);
-        self.xscale = Some(f);
+        let (nf, first) = if zoom_in { g::zoom_in(f, self.first, anchor) } else { g::zoom_out(f, fit, self.first, anchor) };
+        let vis = g::visible_count(width, left, nf);
+        self.xscale = Some(nf);
+        // A refused zoom-out skips its clamp (`0x45c725`); the bar update still runs.
+        let first = if zoom_in || nf == f { first } else { first.min(g::zoom_out_max_first(n, vis)) };
         self.first = first.min(g::max_first(n, vis));
     }
 
@@ -2398,7 +2401,14 @@ impl App {
         // Copy (`0x45acb0`, case 57634 returns at `0x45befa` before the refresh) and the commands that only
         // open a dialog or a chooser (Open, Печать, its preview, Save without a file of its own, Save As, «Загрузка настроек...», the exports)
         // leave the bar alone until the dialog is answered (#232): a confirmed one drops the position in its
-        // own continuation ([`Doc::drop_bar_position`]), a cancelled one never does.
+        // own continuation ([`Doc::drop_bar_position`]), a cancelled one never does. The same for the other dialog
+        // commands (#258): each drops it where the original's handler reaches UpdateAllViews (`0x4c1890`), which is
+        // in the dialog's continuation or inside the dialog, not at the command — «Параметры страницы» (`0x448a90`),
+        // «Настройки» (`0x448ec0`), «Комментарии» (`0x44c2e0`) and our extras never reach it; «Быстрый анализ»
+        // (`0x4543a0`) reaches it when the sheet is accepted; the ОМП's «Параметры» (`0x454240`) and «Анализ»
+        // (`0x449890`) in the run (`0x4a00b0`); «Параметры файла» (`0x449f40`) when the rate or the correction
+        // changed; «Коэффициенты» (`0x42fdb0`) whatever the dialog returned; «Каналы» (`0x4498b0`) at each click,
+        // header click and rename inside it (`0x4349c0`, `0x435080`, `0x435c80`).
         if !matches!(
             cmd,
             Command::Copy
@@ -2412,6 +2422,16 @@ impl App {
                 | Command::Archive
                 | Command::OpenFvb
                 | Command::ExportImage
+                | Command::PageSetup
+                | Command::Settings
+                | Command::ChannelMap
+                | Command::HdrComment
+                | Command::QuickAnalysis
+                | Command::OmpParams
+                | Command::OmpAnalysis
+                | Command::FileParams
+                | Command::Coefficients
+                | Command::ChannelsDialog
         ) {
             if let Some(d) = self.active_doc_mut() {
                 d.hscroll_pos = None;
@@ -3329,7 +3349,6 @@ impl App {
         let cur = Self::snapshot_of_doc(d);
         d.redo.push(cur);
         Self::restore(d, snap);
-        self.keep_merge_bar();
     }
 
     /// 57644 (`0x4548d0`), the mirror of [`App::undo`].
@@ -3339,15 +3358,6 @@ impl App {
         let cur = Self::snapshot_of_doc(d);
         d.undo.push(cur);
         Self::restore(d, snap);
-        self.keep_merge_bar();
-    }
-
-    /// The merge bar stays up through the undo and the redo of a paste (#231): the pasted lanes may be gone
-    /// from the record for the moment, the bar is not.
-    fn keep_merge_bar(&mut self) {
-        if let Some(b) = self.merge.as_mut() {
-            b.kept = true;
-        }
     }
 
     /// Append computed channels to the active record, evaluated in order in
