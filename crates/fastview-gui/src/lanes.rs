@@ -390,7 +390,10 @@ impl OscView<'_> {
                                 draw_series(series_painter(Some(m)), (first, last), &|k| mode_disp(doc, i, k), &x_of, top, h, (lo, hi), c, f, finite);
                             }
                         }
-                        Lane::Computed(j) if doc.pending_of(j).is_some() => self.pasted_analog(pp, j, top, h, (lo, hi), doc.computed[j].color),
+                        // A pasted lane's curve goes through the same painter as a file lane's (`0x429490` clips by the lane's
+            // region only for a window-zoomed channel): a sample at, or left of, the divider shows over the label
+            // column as the clone showed (#259).
+            Lane::Computed(j) if doc.pending_of(j).is_some() => self.pasted_analog(lp, j, top, h, (lo, hi), doc.computed[j].color),
                         Lane::Computed(j) => {
                             // The display cache (`0x429490` reads ch+0x2c).
                             let c = &doc.computed[j];
@@ -3995,6 +3998,48 @@ mod menu_tests {
         }
     }
 
+    /// #259: a pasted analog lane shifted in time so that a sample lies on the divider draws that sample's mark whole,
+    /// its two columns over the label column — the lane painter of a file lane (`0x429490`) paints both kinds alike
+    /// (clone: a pasted lane dragged left until a sample lay on the divider showed that mark's left half over the label
+    /// column in the original, nothing of it in ours).
+    #[test]
+    fn a_pasted_lanes_mark_at_the_divider_is_not_clipped_at_the_plots_left_edge() {
+        let mut h = Harness::new();
+        h.app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into_iter().collect();
+        h.app.copy_channels_for_merge();
+        h.app.paste_channels_for_merge();
+        let dt = h.doc().osc.time[1] - h.doc().osc.time[0];
+        {
+            let d = h.app.active_doc_mut().unwrap();
+            d.xscale = Some(1.0);
+            d.first = 0;
+            d.set_merge_offset(-4.0 * dt);
+        }
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let (full, _) = h.app.view_rects.unwrap();
+        let left = full.left() + h.app.view_left;
+        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let pend = rows.iter().position(|r| matches!(r.key, Lane::Computed(j) if h.doc().pending_of(j).is_some())).expect("the pasted lane");
+        let (mid, half) = (h.row(pend).y, rows[pend].h / 2.0);
+        // A mark is the twelve unit squares of `sample_mark` in one mesh: the sample on the divider spans x - 2 ..= x + 1.
+        let at_divider: Vec<Rect> = h
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Mesh(m) if m.vertices.len() == 48 => {
+                    let (x0, y) = (m.vertices.iter().map(|v| v.pos.x).fold(f32::MAX, f32::min), m.vertices[0].pos.y);
+                    (x0 == left - 2.0 && (y - mid).abs() < half).then_some(c.clip_rect)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(!at_divider.is_empty(), "the pasted lane's sample on the divider is drawn (left {left})");
+        for clip in at_divider {
+            assert!(clip.left() <= left - 2.0, "its clip {clip:?} leaves the two columns left of the plot");
+        }
+    }
+
     /// With the whole record in view there is no horizontal bar (seen on
     /// the VM, L9.196): nothing is painted along the bottom.
     #[test]
@@ -4188,6 +4233,56 @@ mod menu_tests {
         h.app.dispatch(Command::ZoomX(true));
         let want = g::max_first(n, g::visible_count(plot.width(), left, fit_plot * 2.0));
         assert_eq!(h.doc().first, want, "the first sample is clamped with the client width");
+    }
+
+    /// #291: the horizontal bar's last first sample is `N − V` (`0x45d4a0`, `0x45d6d0`, `0x45d990`), one past what the
+    /// view held to before: a clone run on a 60-sample record (four zoom steps in, four Shift+wheel notches) left the
+    /// original with the first sample at 45 and 15 samples in view (N - V), the bar's position 10001.
+    #[test]
+    fn shift_wheel_after_a_zoom_reaches_the_bars_last_first_sample() {
+        let mut h = cut_harness(60);
+        let at = Pos2::new(600.0, h.row(0).y);
+        h.button(at, egui::PointerButton::Primary);
+        for _ in 0..4 {
+            h.wheel(at, 1.0, egui::Modifiers::CTRL);
+        }
+        assert_eq!(h.doc().first, 0);
+        for _ in 0..4 {
+            h.wheel(at, -1.0, egui::Modifiers::SHIFT);
+        }
+        let (first, v, n, pos, _) = h.doc().hscroll_pos.expect("set by the notches");
+        assert!(v > 0 && v < n, "a record wider than the view: {v} of {n}");
+        assert_eq!(h.doc().first, n - v, "the last notch stops at N - V, the bar's end");
+        assert_eq!(first, n - v);
+        // The bar's position is at its end (10000, or the 10001 a sum landing on it keeps, as the original's does).
+        assert!(pos >= 10000, "the thumb is at the end: {pos}");
+        // The bar's range shows (N > V) and its thumb is at the end.
+        assert!(g::max_first(n, v) > 0);
+    }
+
+    /// #291: a zoom-in has no clamp of its own; the bar update that ends every zoom step lowers the first sample to
+    /// `N − V` and no further. A zoom-out clamps to `N − T − 1` first (`T = V + 1`, the whole columns of the new scale).
+    #[test]
+    fn the_zoom_clamps_are_the_originals() {
+        use crate::oscgeom as g;
+        let n = 400;
+        let mut h = cut_harness(n);
+        let (_, plot) = h.app.view_rects.expect("the view was drawn");
+        let left = h.app.view_left;
+        let fit = g::fit_scale(plot.width(), n);
+        // Zoom in from twice the fit scale with the first sample past the end.
+        h.app.active_doc_mut().unwrap().xscale = Some(fit * 2.0);
+        h.app.active_doc_mut().unwrap().first = n;
+        h.app.dispatch(Command::ZoomX(true));
+        let v = g::visible_count(plot.width(), left, fit * 4.0);
+        assert_eq!(h.doc().first, n - v, "zoom-in: the bar update's N - V");
+        // Zoom out from four times the fit scale: the zoom's own clamp is N - T - 1, under the bar's N - V.
+        h.app.active_doc_mut().unwrap().xscale = Some(fit * 4.0);
+        h.app.active_doc_mut().unwrap().first = n;
+        h.app.dispatch(Command::ZoomX(false));
+        let v = g::visible_count(plot.width(), left, fit * 2.0);
+        assert!(n > v + 2, "the scale shows part of the record: {v} of {n}");
+        assert_eq!(h.doc().first, n - (v + 1) - 1, "zoom-out: N - T - 1");
     }
 
     /// Holding an arrow keeps scrolling after a delay; holding the track
