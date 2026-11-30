@@ -412,27 +412,43 @@ fn ellipse_path(l: f64, t: f64, r: f64, b: f64) -> [Pt; 13] {
 }
 
 /// The polygon a Bézier path (3k + 1 points) flattens to. GDI flattens each
-/// cubic into a power-of-two number of equal parameter steps that grows with
-/// the control polygon's second differences, so the polygon cuts a curve's
-/// extreme by up to a few tenths of a pixel; the rule here (steps n least
-/// with `max |P0 − 2·P1 + P2|, |P1 − 2·P2 + P3|` ≤ 0.8·n², in pixels) is
-/// fitted to clone runs of turned ellipses (#242): 94 probes at the edge of
-/// a plane-scale step, 90 of them equal.
+/// cubic adaptively: the curve is halved again and again at its parameter's
+/// midpoint (so its vertices lie at parameters k / 2ⁿ, the step per piece and
+/// not per curve) until the control polygon of the piece is flat, its second
+/// differences `P0 − 2·P1 + P2` and `P1 − 2·P2 + P3` at most [`FLAT`] in each
+/// coordinate, and the vertices are kept to GDI's 28.4 fixed point (a
+/// sixteenth of a pixel, nearest). The bound is the half-pixel tolerance of a
+/// cubic's flatness, ⅔ = ½ · 4⁄3 (from the curve's distance to its chord being
+/// at most ¾ of the larger second difference); it is fitted: clone probes of
+/// turned ellipses at the edge of a plane-scale step (#242, #272), 150 of 151
+/// equal where a power-of-two step count per curve was wrong on 24 (the
+/// threshold may lie anywhere in 0.63 – 0.67; the sixteenth rounding is what
+/// settled the four arbitrary-angle probes #242 left).
 fn flatten_bezier(pts: &[Pt]) -> Vec<Pt> {
+    /// The control polygon's largest second difference that still counts flat.
+    const FLAT: f64 = 2.0 / 3.0;
+    /// A piece is never cut beyond 2⁻¹⁰ of its curve.
+    const DEPTH: u32 = 10;
+    fn split(p: [Pt; 4], depth: u32, ring: &mut Vec<Pt>) {
+        let second = |a: Pt, b: Pt, c: Pt| (a[0] - 2.0 * b[0] + c[0]).abs().max((a[1] - 2.0 * b[1] + c[1]).abs());
+        if depth >= DEPTH || second(p[0], p[1], p[2]).max(second(p[1], p[2], p[3])) <= FLAT {
+            ring.push(p[0]);
+            return;
+        }
+        let mid = |a: Pt, b: Pt| [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        let (p01, p12, p23) = (mid(p[0], p[1]), mid(p[1], p[2]), mid(p[2], p[3]));
+        let (p012, p123) = (mid(p01, p12), mid(p12, p23));
+        let m = mid(p012, p123);
+        split([p[0], p01, p012, m], depth + 1, ring);
+        split([m, p123, p23, p[3]], depth + 1, ring);
+    }
     let mut ring = Vec::new();
     for seg in pts.windows(4).step_by(3) {
-        let second = |a: usize, b: usize, c: usize| (seg[a][0] - 2.0 * seg[b][0] + seg[c][0]).hypot(seg[a][1] - 2.0 * seg[b][1] + seg[c][1]);
-        let m = second(0, 1, 2).max(second(1, 2, 3));
-        let mut steps = 1usize;
-        while m > 0.8 * (steps * steps) as f64 && steps < 256 {
-            steps *= 2;
-        }
-        for i in 0..steps {
-            let s = i as f64 / steps as f64;
-            let u = 1.0 - s;
-            let w = [u * u * u, 3.0 * u * u * s, 3.0 * u * s * s, s * s * s];
-            ring.push([0, 1].map(|k| w[0] * seg[0][k] + w[1] * seg[1][k] + w[2] * seg[2][k] + w[3] * seg[3][k]));
-        }
+        split([seg[0], seg[1], seg[2], seg[3]], 0, &mut ring);
+    }
+    // GDI's 28.4 fixed point: nearest sixteenth, ties up.
+    for p in &mut ring {
+        *p = [(p[0] * 16.0 + 0.5).floor() / 16.0, (p[1] * 16.0 + 0.5).floor() / 16.0];
     }
     ring
 }

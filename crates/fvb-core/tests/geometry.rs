@@ -184,8 +184,8 @@ fn a_turned_ellipses_top_row_is_lost_after_the_turn() {
 }
 
 /// #242: the Bezier flattening's step count is not fixed. Four clone probes (a 50 extent in the original,
-/// each at a different size and angle) that a fixed 8 or 16 steps per curve push to 51: the fitted law
-/// (a power of two from the second differences) gives 50.
+/// each at a different size and angle) that a fixed 8 or 16 steps per curve push to 51: GDI's adaptive
+/// flattening (see `the_flattening_of_a_turned_ellipse_halves_each_piece_to_a_half_pixel`) gives 50.
 #[test]
 fn the_flattening_of_a_turned_ellipse_is_not_a_fixed_step_count() {
     let e = |cx: f64, cy: f64, w: u32, h: u32, angle: i32| {
@@ -195,6 +195,45 @@ fn the_flattening_of_a_turned_ellipse_is_not_a_fixed_step_count() {
     assert_eq!(e(0.0, 31.0, 31, 48, 45), 50.0);
     assert_eq!(e(34.0, 0.0, 33, 21, 12), 50.0);
     assert_eq!(e(0.0, 31.0, 35, 41, 325), 50.0);
+}
+
+/// #272: GDI flattens a Bezier adaptively, piece by piece (each piece halved at its midpoint until its control
+/// polygon's second differences are within two thirds of a pixel), with the vertices at a sixteenth of a pixel. 24
+/// clone probes of turned ellipses (original 5.2.1, synthetic characteristics placed at the plane scale's
+/// 50 | 51 step: whether the extent reached 51 or stayed 50) that the power-of-two step count per curve of #242
+/// got wrong; each row is (x centre, y centre, width, height, angle, reaches 51).
+#[test]
+fn the_flattening_of_a_turned_ellipse_halves_each_piece_to_a_half_pixel() {
+    let probes = [
+        (0, 25, 33, 53, 16, true),
+        (0, -13, 76, 39, 76, false),
+        (0, -30, 77, 38, 15, false),
+        (-20, 0, 74, 57, 124, true),
+        (0, 27, 51, 39, 68, true),
+        (0, -38, 61, 22, 346, false),
+        (37, 0, 61, 28, 85, false),
+        (0, -28, 57, 14, 308, false),
+        (0, -24, 54, 51, 236, true),
+        (0, 29, 43, 57, 261, false),
+        (-25, 0, 61, 49, 120, false),
+        (23, 0, 66, 43, 315, false),
+        (-39, 0, 38, 9, 53, false),
+        (31, 0, 67, 27, 62, false),
+        (-26, 0, 69, 35, 307, false),
+        (0, 38, 52, 25, 191, false),
+        (0, -37, 83, 26, 177, false),
+        (14, 0, 84, 18, 331, false),
+        (0, 14, 77, 22, 288, true),
+        (37, 0, 67, 26, 267, false),
+        (40, 0, 85, 20, 268, false),
+        (0, 13, 83, 50, 239, false),
+        (12, 0, 85, 52, 30, false),
+        (0, 15, 75, 17, 287, true),
+    ];
+    for (cx, cy, w, h, angle, reaches) in probes {
+        let ext = extent_of(&format!(r#"<ellipse mode="on" xcenter="{cx}" ycenter="{cy}" width="{w}" height="{h}" angle="{angle}"/>"#));
+        assert_eq!(ext >= 51.0, reaches, "{w} x {h} at {angle} degrees, centre ({cx}, {cy}): extent {ext}");
+    }
 }
 
 /// Figures fold in document order: A, then `not` B, then `or` C gives
