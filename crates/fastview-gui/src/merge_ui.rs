@@ -196,6 +196,7 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
                     samples: c.data.clone(),
                     // `0x45ad02` → `0x424cb0` (`0x425002`): net_frequency to ch+0x50.
                     own_freq: net_freq.clone(),
+                    own_freq_gen: fvb_core::comtrade::next_freq_gen(),
                     own_rate: 0.0,
                 })
             };
@@ -1556,10 +1557,10 @@ ASCII
 
     /// #322: after «Объединить» of records at different rates every merged channel carries a frequency vector with a
     /// value per sample. The frame's change watch (`track_settings`) renders the settings of the document each frame;
-    /// the vectors' text must not be formatted anew each time (it was: ~70 ms a frame on a four-second record, the
-    /// window lagged for as long as it was open).
+    /// it must not write those vectors out (it did: ~80 ms a frame on a four-second record, for as long as the
+    /// window was open), yet a change of a vector must still be seen.
     #[test]
-    fn a_merged_record_does_not_reformat_its_frequency_vectors_each_frame() {
+    fn the_change_watch_does_not_write_the_frequency_vectors_out() {
         let mut app = App::new();
         app.add_doc(crate::app::Doc::new(synth(1250, 1, "A"), "a".into()));
         app.add_doc(crate::app::Doc::new(synth(3333, 1, "B"), "b".into()));
@@ -1571,19 +1572,22 @@ ASCII
         app.merge_records();
         let d = app.active_doc().unwrap();
         assert_eq!(d.osc.sample_rate, 3350.0, "the pasted record's rate rounded to the network frequency");
-        let with_vector = d.osc.analog.iter().filter(|c| !c.own_freq.is_empty()).count();
-        assert_eq!(with_vector, 6, "every merged channel has one");
-        let n0 = fvb_core::recset::net_freq_formats();
+        let n = d.osc.time.len();
+        assert_eq!(d.osc.analog.iter().filter(|c| c.own_freq.len() == n).count(), 6, "every merged channel has a vector");
         app.track_settings();
-        let n1 = fvb_core::recset::net_freq_formats();
-        assert!(n1 - n0 <= with_vector, "at most once per vector: {}", n1 - n0);
-        for _ in 0..5 {
-            app.track_settings();
-        }
-        assert_eq!(fvb_core::recset::net_freq_formats(), n1, "the watch of the next frames formats nothing");
-        // The text is the same as ever: the settings still carry every value.
-        let t = app.active_doc().unwrap().settings_print();
-        assert!(t.contains("NetFreq"));
+        let print = app.active_doc().unwrap().settings_print();
+        assert!(print.len() < 20_000, "the print carries no per-sample text: {} bytes", print.len());
+        assert!(print.contains("NetFreq"));
+        // The save still writes every value.
+        let mut t = app.active_doc().unwrap().set.tree.clone();
+        app.active_doc().unwrap().store_settings(&mut t, false);
+        assert!(t.to_xml().len() > 6 * n, "the saved settings hold the vectors");
+        // A changed vector is a change for the watch.
+        let d = app.active_doc_mut().unwrap();
+        d.set.modified = false;
+        d.osc.analog[0].own_freq[3] += 1.0;
+        d.osc.analog[0].own_freq_gen = fvb_core::comtrade::next_freq_gen();
+        app.track_settings();
+        assert!(app.active_doc().unwrap().set.modified, "a new vector marks the document modified");
     }
-
 }
