@@ -6519,6 +6519,32 @@ mod window_tests {
         let last = focus(&w);
         w.key(egui::Key::ArrowDown);
         assert_eq!(focus(&w), last, "537: ↓ from the last radio stays");
+        // 537's voltage span begins at «Uc:» and holds the Uc combo box, the three 3Uo radios and the 3Io combo box:
+        // with 3Uo «Измеренный» and 3Io «Расчетный» both combo boxes are disabled, so ↓ from «Измеренный» wraps to the
+        // label and stays (the method is not switched); with 3Io «Измеренный» it reaches the 3Io combo box.
+        let q = crate::quick_ui::page_index(app::AnalysisTab::Zero).unwrap();
+        for (i3o, stays) in [(1u8, true), (2u8, false)] {
+            let mut w = sheet(app::AnalysisTab::Zero);
+            w.app.quick[q].zero_u = 3;
+            w.app.quick[q].zero_i = i3o;
+            w.idle(4);
+            // Tab to the 3Uo pair's checked radio: the one in a span of three radios.
+            for _ in 0..40 {
+                let span = crate::dialogs::focused_span(&w.ctx, "fv_quick_sheet");
+                if span.iter().filter(|k| **k == GroupKind::Radio).count() == 3 && focused_kind(&w.ctx, "fv_quick_sheet") == Some(GroupKind::Radio) {
+                    break;
+                }
+                w.key(egui::Key::Tab);
+            }
+            let measured = focus(&w);
+            w.key(egui::Key::ArrowDown);
+            if stays {
+                assert_eq!(focus(&w), measured, "537 ({i3o}): ↓ from the last 3Uo radio stays");
+            } else {
+                assert_ne!(focus(&w), measured, "537 ({i3o}): ↓ reaches the 3Io combo box");
+            }
+            assert_eq!(w.app.quick[q].zero_u, 3, "537: the method is not switched");
+        }
         // 539: the reduction radios: ↑ walks to the first and stays there, ↓ goes on to the buttons.
         let mut w = sheet(app::AnalysisTab::Differential);
         to(&mut w, GroupKind::Radio);

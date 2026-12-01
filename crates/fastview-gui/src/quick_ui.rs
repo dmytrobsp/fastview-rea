@@ -845,6 +845,11 @@ fn zero_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
         pg.label(ui, (12, ly, 18, 8), ["Ua:", "Ub:", "Uc:"][k], true, !u_off);
         let v = match k { 0 => &mut f.ua, 1 => &mut f.ub, _ => &mut f.uc };
         crate::dialogs::tab_index(ui, 4 + k as u32);
+        if k == 2 {
+            // «Uc:» (WS_GROUP) begins the span of its combo box, the three 3Uo radios and the 3Io combo box: with
+            // the combo boxes disabled, ↓ from the last radio wraps to the label and stays (clone).
+            crate::dialogs::group_static(ui, true);
+        }
         pg.combo(ui, (36, cy, 132, 54), ["q_zua", "q_zub", "q_zuc"][k], v, names, !u_off && m == 1);
     }
     pg.label(ui, (176, 177, 16, 8), "Uни:", true, !u_off);

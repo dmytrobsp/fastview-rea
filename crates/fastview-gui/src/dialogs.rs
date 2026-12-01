@@ -1071,6 +1071,17 @@ pub fn focused_kind(ctx: &egui::Context, title: &str) -> Option<GroupKind> {
     ring.prev_items.iter().find(|s| s.0 == f).map(|s| s.1)
 }
 
+/// The kinds of the span (statics left out) holding the focused control of dialog `title` (tests).
+#[cfg(test)]
+pub fn focused_span(ctx: &egui::Context, title: &str) -> Vec<GroupKind> {
+    let ring: Ring = ctx.data(|d| d.get_temp(egui::Id::new(title).with("fv_tab_ring"))).unwrap_or_default();
+    let Some(f) = ctx.memory(|m| m.focused()) else { return Vec::new() };
+    let Some(at) = ring.prev_items.iter().position(|s| s.0 == f) else { return Vec::new() };
+    let start = (0..=at).rev().find(|&k| ring.prev_items[k].2).unwrap_or(0);
+    let end = (at + 1..ring.prev_items.len()).find(|&k| ring.prev_items[k].2).unwrap_or(ring.prev_items.len());
+    ring.prev_items[start..end].iter().map(|s| s.1).filter(|k| *k != GroupKind::Static).collect()
+}
+
 /// A control drawn for the arrows' groups, before the groups are made.
 #[derive(Clone, Copy)]
 struct RawItem {
