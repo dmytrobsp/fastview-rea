@@ -3574,6 +3574,27 @@ mod window_tests {
                     assert!(got.height() >= 150.0 && got.height() < r.height(), "{dpi}: shrunk to the minimum: {got:?}");
                 }
             }
+            // A left edge / left corner dragged past the content's own
+            // minimum width: once the minimum is met (a frame or two), the
+            // right edge stays put on every frame, the mouse moving or held
+            // still.
+            for (name, grab) in [("left", Pos2::new(0.0, 20.0)), ("top-left", Pos2::new(0.0, 0.0)), ("bottom-left", Pos2::new(0.0, -1.0))] {
+                let (mut w, r) = fresh();
+                let at = Pos2::new(r.left() + 1.0, if grab.y == 20.0 { r.center().y + 20.0 } else if grab.y < 0.0 { r.bottom() - 1.0 } else { r.top() + 1.0 });
+                w.run(vec![egui::Event::PointerMoved(at)]);
+                w.run(vec![ev(at, true)]);
+                for k in 1..=30 {
+                    w.run(vec![egui::Event::PointerMoved(at + Vec2::new(30.0 * k as f32, 0.0))]);
+                    if k > 24 {
+                        assert_eq!(shown(&w).max.x, r.max.x, "{dpi}: {name}: step {k}: the right edge stays");
+                    }
+                }
+                for f in 0..6 {
+                    w.run(vec![]);
+                    assert_eq!(shown(&w).max.x, r.max.x, "{dpi}: {name}: held still, frame {f}: the right edge stays");
+                    assert_eq!(w.app.docks[Unit::Vector].float_rect.unwrap().max.x, r.max.x, "{dpi}: {name}: held still, frame {f}: float_rect");
+                }
+            }
         }
         dpi::set(96);
     }

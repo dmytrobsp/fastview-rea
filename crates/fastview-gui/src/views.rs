@@ -725,6 +725,20 @@ impl App {
             });
         let d = &mut self.docks[unit];
         let anchor_id = egui::Id::new(("fv_float_anchor", unit));
+        if let (Some(_), Some(resp)) = (&resized, &resp) {
+            // What the content will not shrink below, learned while the drag
+            // goes on: `float_edges` clamps to it, so the opposite edge stays.
+            let shown = resp.response.rect.size();
+            let min_id = egui::Id::new(("fv_float_content_min", unit));
+            let mut m = ctx.data(|d| d.get_temp::<egui::Vec2>(min_id)).unwrap_or(egui::Vec2::ZERO);
+            if shown.x > r.width() + 0.5 {
+                m.x = m.x.max(shown.x);
+            }
+            if shown.y > r.height() + 0.5 {
+                m.y = m.y.max(shown.y);
+            }
+            ctx.data_mut(|d| d.insert_temp(min_id, m));
+        }
         if let Some((mut n, [l, _, t, _])) = resized {
             if d.place == crate::docking::Place::Floating {
                 ctx.data_mut(|m| m.insert_temp(anchor_id, [l, t]));
@@ -2069,7 +2083,6 @@ impl DockView {
     }
 }
 
-/// The egui window id of a floating group's mini-frame.
 /// The content keeps its own minimum: where the window shows larger than it
 /// was asked to be (`asked`), a resize `n` is widened on the side of the
 /// dragged edge (`dragged` = left, top), so the opposite edge stays.
@@ -2095,6 +2108,7 @@ fn float_edges(ui: &mut egui::Ui, unit: crate::docking::Unit, r: egui::Rect, min
     let (side, corner) = { let i = &ctx.style().interaction; (i.resize_grab_radius_side, i.resize_grab_radius_corner) };
     let base = egui::Id::new(("fv_float_edge", unit));
     let start_id = base.with("start");
+    let min_id = egui::Id::new(("fv_float_content_min", unit));
     // (name, the zone, which of left / right / top / bottom follow the pointer).
     let zones: [(&str, egui::Rect, [bool; 4]); 8] = [
         ("l", egui::Rect::from_min_max(r.left_top(), r.left_bottom()).expand(side), [true, false, false, false]),
@@ -2118,12 +2132,16 @@ fn float_edges(ui: &mut egui::Ui, unit: crate::docking::Unit, r: egui::Rect, min
         }
         if resp.drag_started() {
             let from = ctx.input(|i| i.pointer.interact_pos()).unwrap_or(zone.center());
-            ctx.data_mut(|d| d.insert_temp(start_id, (r, from)));
+            ctx.data_mut(|d| {
+                d.insert_temp(start_id, (r, from));
+                d.remove_temp::<egui::Vec2>(min_id);
+            });
         }
         if resp.dragged() {
             let (start, from) = ctx.data(|d| d.get_temp::<(egui::Rect, egui::Pos2)>(start_id)).unwrap_or((r, zone.center()));
             let Some(now) = ctx.input(|i| i.pointer.interact_pos()) else { continue };
             let by = now - from;
+            let min = min.max(ctx.data(|d| d.get_temp::<egui::Vec2>(min_id)).unwrap_or(egui::Vec2::ZERO));
             let mut n = start;
             if l {
                 n.min.x = (start.min.x + by.x).min(start.max.x - min.x);
@@ -2143,6 +2161,7 @@ fn float_edges(ui: &mut egui::Ui, unit: crate::docking::Unit, r: egui::Rect, min
     out
 }
 
+/// The egui window id of a floating group's mini-frame.
 fn floating_pane_id(unit: crate::docking::Unit) -> egui::Id {
     egui::Id::new(("fv_floating_pane", unit))
 }
