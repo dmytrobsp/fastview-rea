@@ -23,7 +23,11 @@
 # saved into shots/), "SCROLL name.txt" (the scroll bars of the front window
 # and its descendants: range, page and position — appended to shots/), "HOLDLOG x,y,ms,H|V,name.txt[,range]" (the left
 # button held at x,y for ms milliseconds on a window scroll bar of range 0..10000, or `range`: its position logged
-# whenever it changes, as "t_ms pos", into shots/).
+# whenever it changes, as "t_ms pos", into shots/. Ours has no window scroll bars (it draws them itself): where the
+# front window has none of that range the button is held all the same and the bar is read from the screen: the
+# thumb, the longest run of at least 10 dark (gray 160 or less) rows of the 7 columns about x on a V bar, or of
+# columns of the 7 rows about y on an H bar, logged whenever it changes as "t_ms first last" (pixels along the
+# bar, in screen coordinates); the first line says "pixels"; resolution about 5 ms).
 # Logs next to itself.
 param([Parameter(Mandatory)][string]$Exe, [string]$Open = '', [string]$ArgLine = '', [string]$Keys = '', [int]$WaitSec = 6, [string]$Shot = '', [switch]$Leave, [switch]$Soft, [string]$SoftLog = '')
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -348,7 +352,56 @@ foreach ($k in ($Keys -split ';')) {
         # The left button held at x,y for ms milliseconds on a window scroll bar of range 0..10000 (or the range
         # given last), H or V: the bar's position logged whenever it changes (t in ms from the press), into shots/.
         $range = if ($Matches[6]) { [int]$Matches[6] } else { 10000 }
-        [In]::HoldLog([int]$Matches[1], [int]$Matches[2], [int]$Matches[3], $(if ($Matches[4] -eq 'H') { 0 } else { 1 }), $range) | Out-File (Join-Path (Join-Path $here 'shots') $Matches[5]) -Encoding utf8
+        $bar = $(if ($Matches[4] -eq 'H') { 0 } else { 1 })
+        $log_text = if ([In]::BarWindow([In]::GetForegroundWindow(), $bar, $range) -ne [IntPtr]::Zero) { [In]::HoldLog([int]$Matches[1], [int]$Matches[2], [int]$Matches[3], $bar, $range) } else {
+            # No window bar of that range (ours draws its own): hold the button and read the thumb off the screen.
+            if (-not ('Px' -as [type])) { Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+using System; using System.Drawing; using System.Drawing.Imaging; using System.Runtime.InteropServices;
+public static class Px {
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint f, uint dx, uint dy, int data, UIntPtr extra);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [StructLayout(LayoutKind.Sequential)] struct RECT { public int l, t, r, b; }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  // The thumb: the longest run of >= 10 along-the-bar lines with a dark pixel (gray <= 160) in the 7-wide band.
+  static string Thumb(Bitmap bmp, bool vert) {
+    var d = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+    int n = vert ? bmp.Height : bmp.Width, across = vert ? bmp.Width : bmp.Height;
+    var bytes = new byte[d.Stride * bmp.Height]; Marshal.Copy(d.Scan0, bytes, 0, bytes.Length); bmp.UnlockBits(d);
+    int best = 0, bestAt = -1, run = 0;
+    for (int i = 0; i <= n; i++) {
+      bool dark = false;
+      for (int j = 0; i < n && j < across && !dark; j++) {
+        int o = vert ? i * d.Stride + j * 4 : j * d.Stride + i * 4;
+        dark = Math.Max(bytes[o], Math.Max(bytes[o + 1], bytes[o + 2])) <= 160;
+      }
+      if (dark) run++; else { if (run >= 10 && run > best) { best = run; bestAt = i - run; } run = 0; }
+    }
+    return bestAt < 0 ? "none" : (bestAt) + " " + (bestAt + best - 1);
+  }
+  public static string HoldLog(int x, int y, int ms, int bar) {
+    bool vert = bar == 1; RECT wr; GetWindowRect(GetForegroundWindow(), out wr);
+    int a0 = vert ? wr.t : wr.l, a1 = vert ? wr.b : wr.r;
+    int w = vert ? 7 : a1 - a0, h = vert ? a1 - a0 : 7, cx = vert ? x - 3 : a0, cy = vert ? a0 : y - 3;
+    var o = new System.Text.StringBuilder("pixels\n");
+    SetCursorPos(x, y); System.Threading.Thread.Sleep(150);
+    using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppRgb)) using (var g = Graphics.FromImage(bmp)) {
+      Func<string> look = () => { g.CopyFromScreen(cx, cy, 0, 0, new Size(w, h)); string t = Thumb(bmp, vert); return t == "none" ? t : (a0 + int.Parse(t.Split(' ')[0])) + " " + (a0 + int.Parse(t.Split(' ')[1])); };
+      string last = look(); o.AppendFormat("before {0}\n", last);
+      var sw = System.Diagnostics.Stopwatch.StartNew();
+      mouse_event(0x2, 0, 0, 0, UIntPtr.Zero);
+      while (sw.ElapsedMilliseconds < ms) { string t = look(); if (t != last) { o.AppendFormat("{0} {1}\n", sw.ElapsedMilliseconds, t); last = t; } }
+      mouse_event(0x4, 0, 0, 0, UIntPtr.Zero);
+      System.Threading.Thread.Sleep(300); o.AppendFormat("after {0}\n", look());
+    }
+    return o.ToString();
+  }
+}
+'@
+            }
+            [Px]::HoldLog([int]$Matches[1], [int]$Matches[2], [int]$Matches[3], $bar)
+        }
+        $log_text | Out-File (Join-Path (Join-Path $here 'shots') $Matches[5]) -Encoding utf8
     } elseif ($k -match '^SCROLL (.+)$') {
         "--- after step $($k)`n" + [In]::Scroll() | Out-File (Join-Path (Join-Path $here 'shots') $Matches[1]) -Append -Encoding utf8
     } elseif ($k -match '^TREE (.+)$') {
