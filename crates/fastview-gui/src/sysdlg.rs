@@ -455,6 +455,17 @@ mod tests {
         assert_eq!(dialog_size(None, (640, 480)), (640, 480), "with no creation seen, the size now");
     }
 
+    /// #306 (clone, 1280 x 800, taskbar 48 px): the dialog's owner is the printing status window (278 x 170, centred
+    /// over the frame), and in the maximised frame the original's dialog ends with its top-left at 308 / 121, in the
+    /// 900 x 600 one at 118 / 45: the created size centred over the status window, wherever the frame is.
+    #[test]
+    fn the_drivers_save_dialog_is_centred_over_the_status_window_in_a_maximised_frame() {
+        let work = (0, 0, 1280, 752);
+        let size = dialog_size(Some((664, 510)), (640, 480));
+        assert_eq!(centred_over((501, 291, 779, 461), size, work), (308, 121), "maximised");
+        assert_eq!(centred_over((311, 215, 589, 385), size, work), (118, 45), "900 x 600");
+    }
+
     /// A cancelled dialog does nothing.
     #[test]
     fn a_cancelled_file_dialog_does_nothing() {
