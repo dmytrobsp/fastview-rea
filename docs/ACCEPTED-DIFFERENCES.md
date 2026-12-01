@@ -351,3 +351,14 @@ maintainer), **issue**.
   nothing in ours, from the first control in the original).
 - **Why it isn't fixed**: the user's decision: neither is wanted.
 - **Decided**: 2026-12-01, the user.
+
+## Scroll bars: unmeasured thumbs and corner, the catch-up after a stall
+
+- **What differs**: the thumbs of the scroll bars inside dialogs (the tree and list) and the grids follow the
+  oscillogram's measured look (whole pixels, paler end rows) by analogy, not measured against the original; the 1 px
+  notch in the planes' scroll-bar corner was measured in the original at 100 % only, while ours draws it at every scale;
+  when ours' own UI thread stalls for more than 0.25 s while an arrow or the track is held, ours takes up to four steps
+  at once where the original's coalesced timer takes one (L9.461).
+- **Where it shows**: a pixel in a thumb or a corner; a held bar after a freeze of ours.
+- **Why it isn't fixed**: small and rare; measuring them would take clone runs for little gain.
+- **Decided**: 2026-12-01, the user.
