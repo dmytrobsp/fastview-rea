@@ -1053,9 +1053,8 @@ impl App {
             }
         };
         let out = crate::popmenu::show(ctx, "fv_top_menu", &mut menu, &entries);
-        match out.chosen {
-            Some(Pick::Skin(s)) => cmds.push(Command::SetSkin(s)),
-            _ => {}
+        if let Some(Pick::Skin(s)) = out.chosen {
+            cmds.push(Command::SetSkin(s));
         }
         self.top_menu = (!out.close).then_some((kind, menu));
     }
