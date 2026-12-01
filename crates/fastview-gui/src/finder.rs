@@ -849,7 +849,7 @@ impl App {
                 crate::dialogs::tab_index(ui, 7);
                 // The static 1084 (the folder text, WS_GROUP) begins the span of «Выбрать» and the check box: the
                 // wrap from the check box reaches it and stays (clone).
-                crate::dialogs::group_static(ui, true);
+                crate::dialogs::group_static(ui, true, true);
                 if win_button(ui, r(12, 306, 40, 13), "Выбрать", false).clicked() {
                     if let Some(p) = f.tree.chosen().filter(|p| p.as_os_str() != f.folder.as_os_str()).map(Path::to_path_buf) {
                         f.folder = p;

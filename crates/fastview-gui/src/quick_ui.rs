@@ -684,7 +684,7 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
     if interphase {
         pg.group(ui, (7, 7, 307, 119), "Токи");
         for (k, (ly, cy)) in [(22, 18), (41, 39), (62, 60)].into_iter().enumerate() {
-            pg.label(ui, (12, ly, 24, 8), ["Ia:", "Ib:", "Ic:"][k], true, true);
+            pg.label(ui, (12, ly, 24, 8), ["Ia:", "Ib:", "Ic:"][k], true, k != 1 || !f.calc_ib);
             let v = match k { 0 => &mut f.ia, 1 => &mut f.ib, _ => &mut f.ic };
             // The template's tab order (538): Ia–Ic, the check box, the
             // checked radio, Ua–Uc, «Iтр», Uab, Ubc.
@@ -692,7 +692,7 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
             if k == 2 {
                 // «Ic:» (WS_GROUP) begins the span of the combo box and the check box: ↓ from the check box
                 // wraps to it and stays (clone).
-                crate::dialogs::group_static(ui, true);
+                crate::dialogs::group_static(ui, true, true);
             }
             pg.combo(ui, (42, cy, 150, 54), ["q_ia", "q_ib", "q_ic"][k], v, names, k != 1 || !f.calc_ib);
         }
@@ -709,7 +709,7 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
         pg.group(ui, (6, 138, 307, 109), "Напряжения");
         // The group box «Напряжения» (no WS_GROUP) is the radio's predecessor in its span: ↑ stays.
         crate::dialogs::tab_index(ui, 4);
-        crate::dialogs::group_static(ui, true);
+        crate::dialogs::group_static(ui, true, true);
         if pg.radio(ui, (54, 150, 85, 10), "Фазные напряжения", !line, true) {
             f.line_voltages = false;
         }
@@ -718,17 +718,17 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
             f.line_voltages = true;
         }
         for (k, (ly, cy)) in [(170, 168), (190, 188), (210, 208)].into_iter().enumerate() {
-            pg.label(ui, (12, ly, 18, 8), ["Ua:", "Ub:", "Uc:"][k], true, true);
+            pg.label(ui, (12, ly, 18, 8), ["Ua:", "Ub:", "Uc:"][k], true, !line);
             let v = match k { 0 => &mut f.ua, 1 => &mut f.ub, _ => &mut f.uc };
             // The voltage radios, these combo boxes and «Iтр» are one span (538 template).
             crate::dialogs::group_continue(ui);
             crate::dialogs::tab_index(ui, 5 + k as u32);
             pg.combo(ui, (36, cy, 120, 54), ["q_u0", "q_u1", "q_u2"][k], v, names, !line);
         }
-        pg.label(ui, (165, 171, 22, 8), "Uab:", true, true);
+        pg.label(ui, (165, 171, 22, 8), "Uab:", true, line);
         crate::dialogs::tab_index(ui, 9);
         pg.combo(ui, (189, 168, 120, 54), "q_uab", &mut f.uab, names, line);
-        pg.label(ui, (162, 190, 24, 8), "Ubc:", true, true);
+        pg.label(ui, (162, 190, 24, 8), "Ubc:", true, line);
         crate::dialogs::tab_index(ui, 10);
         pg.combo(ui, (189, 188, 120, 54), "q_ubc", &mut f.ubc, names, line);
         return;
@@ -739,12 +739,12 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
     crate::dialogs::tab_index(ui, 11);
     pg.check(ui, (225, 11, 86, 10), "Отключить", &mut f.currents_off, !u_off, true);
     for (k, (ly, cy)) in [(34, 30), (54, 52), (74, 73)].into_iter().enumerate() {
-        pg.label(ui, (12, ly, 24, 8), ["Ia:", "Ib:", "Ic:"][k], true, !i_off);
+        pg.label(ui, (12, ly, 24, 8), ["Ia:", "Ib:", "Ic:"][k], true, !i_off && (k != 1 || !f.calc_ib));
         let v = match k { 0 => &mut f.ia, 1 => &mut f.ib, _ => &mut f.ic };
         crate::dialogs::tab_index(ui, k as u32);
         if k == 2 {
             // «Ic:» begins the span of the combo box and the check box (clone: ↓ from the check box stays).
-            crate::dialogs::group_static(ui, true);
+            crate::dialogs::group_static(ui, true, !i_off);
         }
         pg.combo(ui, (42, cy, 150, 54), ["q_ia", "q_ib", "q_ic"][k], v, names, !i_off && (k != 1 || !f.calc_ib));
     }
@@ -760,7 +760,7 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
     pg.check(ui, (200, 131, 112, 8), "Отключить", &mut f.voltages_off, !i_off, true);
     crate::dialogs::tab_index(ui, 4);
     // The group box «Напряжения» before the first radio: ↑ stays (clone).
-    crate::dialogs::group_static(ui, true);
+    crate::dialogs::group_static(ui, true, true);
     if pg.radio(ui, (47, 150, 85, 10), "Фазные напряжения", !line, !u_off) {
         f.line_voltages = false;
     }
@@ -769,15 +769,15 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
         f.line_voltages = true;
     }
     for (k, (ly, cy)) in [(170, 169), (190, 187), (210, 209)].into_iter().enumerate() {
-        pg.label(ui, (11, ly, 18, 8), ["Ua:", "Ub:", "Uc:"][k], true, !u_off);
+        pg.label(ui, (11, ly, 18, 8), ["Ua:", "Ub:", "Uc:"][k], true, !u_off && !line);
         let v = match k { 0 => &mut f.ua, 1 => &mut f.ub, _ => &mut f.uc };
         crate::dialogs::tab_index(ui, 5 + k as u32);
         pg.combo(ui, (35, cy, 114, 54), ["q_u0", "q_u1", "q_u2"][k], v, names, !u_off && !line);
     }
-    pg.label(ui, (161, 171, 22, 8), "Uab:", true, !u_off);
+    pg.label(ui, (161, 171, 22, 8), "Uab:", true, !u_off && line);
     crate::dialogs::tab_index(ui, 8);
     pg.combo(ui, (185, 169, 120, 54), "q_uab", &mut f.uab, names, !u_off && line);
-    pg.label(ui, (158, 190, 24, 8), "Ubc:", true, !u_off);
+    pg.label(ui, (158, 190, 24, 8), "Ubc:", true, !u_off && line);
     crate::dialogs::tab_index(ui, 9);
     pg.combo(ui, (185, 187, 120, 54), "q_ubc", &mut f.ubc, names, !u_off && line);
 }
@@ -810,22 +810,26 @@ fn zero_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
     }
     let calc = f.zero_i != 2;
     for (k, (ly, cy)) in [(57, 55), (75, 76), (97, 95)].into_iter().enumerate() {
-        pg.label(ui, (12, ly, 18, 8), ["Ia:", "Ib:", "Ic:"][k], true, !i_off);
+        pg.label(ui, (12, ly, 18, 8), ["Ia:", "Ib:", "Ic:"][k], true, !i_off && calc);
         let v = match k { 0 => &mut f.ia, 1 => &mut f.ib, _ => &mut f.ic };
         crate::dialogs::tab_index(ui, k as u32);
         if k == 2 {
             // «Ic:» begins the span that ends with the radios and more: ↓ from its last control wraps to the
             // label and stays (clone).
-            crate::dialogs::group_static(ui, true);
+            crate::dialogs::group_static(ui, true, !i_off && calc);
         }
         pg.combo(ui, (36, cy, 132, 54), ["q_zia", "q_zib", "q_zic"][k], v, names, !i_off && calc);
     }
-    pg.label(ui, (179, 57, 14, 8), "3Io:", true, !i_off);
+    pg.label(ui, (179, 57, 14, 8), "3Io:", true, !i_off && !calc);
     // Last in the span of «Uc» and the voltage radios (its label follows it
     // in the template).
     crate::dialogs::group_continue(ui);
     crate::dialogs::tab_index(ui, 8);
     pg.combo(ui, (198, 55, 120, 54), "q_z3io", &mut f.i3o, names, !i_off && !calc);
+    // The group box «Напряжение 3Uo» (no WS_GROUP) ends the span of «Ic:», the 3Io radios: ↓ from «Измеренный» stays
+    // even where the label is disabled (clone).
+    crate::dialogs::tab_index(ui, 3);
+    crate::dialogs::group_static(ui, false, true);
     pg.group(ui, (6, 132, 318, 138), "Напряжение 3Uo");
     crate::dialogs::tab_index(ui, 13);
     // «Отключить» ×2 are one span (537 template).
@@ -842,23 +846,27 @@ fn zero_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
     }
     let m = f.zero_u;
     for (k, (ly, cy)) in [(176, 174), (196, 195), (219, 216)].into_iter().enumerate() {
-        pg.label(ui, (12, ly, 18, 8), ["Ua:", "Ub:", "Uc:"][k], true, !u_off);
+        pg.label(ui, (12, ly, 18, 8), ["Ua:", "Ub:", "Uc:"][k], true, !u_off && m == 1);
         let v = match k { 0 => &mut f.ua, 1 => &mut f.ub, _ => &mut f.uc };
         crate::dialogs::tab_index(ui, 4 + k as u32);
+        if k == 0 {
+            // «Ua:» (WS_GROUP) begins a span of its own, after the 3Io radios' span that the group box ends.
+            crate::dialogs::group_start(ui);
+        }
         if k == 2 {
             // «Uc:» (WS_GROUP) begins the span of its combo box, the three 3Uo radios and the 3Io combo box: with
             // the combo boxes disabled, ↓ from the last radio wraps to the label and stays (clone).
-            crate::dialogs::group_static(ui, true);
+            crate::dialogs::group_static(ui, true, !u_off && m == 1);
         }
         pg.combo(ui, (36, cy, 132, 54), ["q_zua", "q_zub", "q_zuc"][k], v, names, !u_off && m == 1);
     }
-    pg.label(ui, (176, 177, 16, 8), "Uни:", true, !u_off);
+    pg.label(ui, (176, 177, 16, 8), "Uни:", true, !u_off && m == 2);
     crate::dialogs::tab_index(ui, 9);
     pg.combo(ui, (198, 174, 120, 54), "q_zuni", &mut f.uni, names, !u_off && m == 2);
-    pg.label(ui, (176, 197, 16, 8), "Uик:", true, !u_off);
+    pg.label(ui, (176, 197, 16, 8), "Uик:", true, !u_off && m == 2);
     crate::dialogs::tab_index(ui, 10);
     pg.combo(ui, (198, 195, 120, 54), "q_zuik", &mut f.uik, names, !u_off && m == 2);
-    pg.label(ui, (168, 248, 24, 8), "3Uo:", true, !u_off);
+    pg.label(ui, (168, 248, 24, 8), "3Uo:", true, !u_off && m == 3);
     crate::dialogs::tab_index(ui, 11);
     pg.combo(ui, (198, 246, 122, 54), "q_z3uo", &mut f.u3o, names, !u_off && m == 3);
 }
@@ -878,7 +886,7 @@ fn phase_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) 
         crate::dialogs::tab_index(ui, k as u32);
         if k == 2 {
             // «Ic:» begins the span that ends with the two radios: the wrap from the last reaches it and stays.
-            crate::dialogs::group_static(ui, true);
+            crate::dialogs::group_static(ui, true, true);
         }
         pg.combo(ui, (42, cy, 126, 54), ["q_pia", "q_pib", "q_pic"][k], v, names, true);
     }
@@ -894,7 +902,7 @@ fn phase_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) 
     crate::dialogs::group_continue(ui);
     crate::dialogs::tab_index(ui, 3);
     // The group box «Ток 3Io*» before the first radio: ↑ stays (clone).
-    crate::dialogs::group_static(ui, false);
+    crate::dialogs::group_static(ui, false, true);
     if pg.radio(ui, (24, 123, 103, 10), "По удельным параметрам", f.per_unit, true) {
         f.per_unit = true;
     }
@@ -990,7 +998,7 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
         crate::dialogs::tab_index(ui, 6 + m as u32);
         if m == 0 {
             // The first radio in the template's order: the group box «Приведение плеч» before it, ↑ stays.
-            crate::dialogs::group_static(ui, false);
+            crate::dialogs::group_static(ui, false, true);
         }
         if pg.radio(ui, r, text, checked.contains(&m), true) {
             f.dif_reduction = m;
@@ -1001,7 +1009,7 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
     for (g, r, text) in [(0u8, (18, 91, 64, 10), "Не учитывать"), (1, (18, 103, 102, 10), "По последовательностям"), (2, (150, 103, 96, 10), "Цифровой треугольник")] {
         crate::dialogs::tab_index(ui, 20 + g as u32);
         if g == 0 {
-            crate::dialogs::group_static(ui, true);
+            crate::dialogs::group_static(ui, true, true);
         }
         if pg.radio(ui, r, text, f.dif_group == g, three) {
             f.dif_group = g;
@@ -1033,7 +1041,7 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
             if k == 2 {
                 // «Ic:» begins the span of the combo box, the reduction radios and «<<» / «>>»: the wrap from
                 // the last of them reaches the label and stays (clone).
-                crate::dialogs::group_static(ui, true);
+                crate::dialogs::group_static(ui, true, three);
             }
             pg.combo(ui, (45, cy, 150, 54), ["q_dia", "q_dib", "q_dic"][k], v, names, k == 0 || three);
         }
@@ -1098,7 +1106,7 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
     crate::dialogs::group_continue(ui);
     crate::dialogs::tab_index(ui, 23);
     // The group box «Расчет тока торможения» lies between the last «Учет группы» radio and this combo box.
-    crate::dialogs::group_static(ui, false);
+    crate::dialogs::group_static(ui, false, true);
     if let Some(k) = pg.choice(ui, (185, 362, 42, 30), "q_dif_kt", &kts, kcur, kt) {
         f.k_torm = kts[k].clone();
     }

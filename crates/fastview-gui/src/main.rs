@@ -6519,32 +6519,40 @@ mod window_tests {
         let last = focus(&w);
         w.key(egui::Key::ArrowDown);
         assert_eq!(focus(&w), last, "537: ↓ from the last radio stays");
-        // 537's voltage span begins at «Uc:» and holds the Uc combo box, the three 3Uo radios and the 3Io combo box:
-        // with 3Uo «Измеренный» and 3Io «Расчетный» both combo boxes are disabled, so ↓ from «Измеренный» wraps to the
-        // label and stays (the method is not switched); with 3Io «Измеренный» it reaches the 3Io combo box.
+        // 537, the labels grey with their combo boxes and the dialog manager skips a disabled one. The 3Uo span
+        // begins at «Uc:»: with 3Uo «Измеренный» and 3Io «Расчетный» («Uc:» and both combo boxes disabled) ↓ from
+        // «Измеренный» wraps past them to the first radio (clone, the original does so); with 3Io «Измеренный» it
+        // reaches the 3Io combo box. The 3Io span ends at the group box «Напряжение 3Uo»: with 3Io «Измеренный»
+        // («Ic:» disabled) ↓ from that radio stays.
         let q = crate::quick_ui::page_index(app::AnalysisTab::Zero).unwrap();
-        for (i3o, stays) in [(1u8, true), (2u8, false)] {
+        let radio_in_span_of = |w: &mut Win, n: usize| {
+            for _ in 0..40 {
+                let span = crate::dialogs::focused_span(&w.ctx, "fv_quick_sheet");
+                if span.iter().filter(|k| **k == GroupKind::Radio).count() == n && focused_kind(&w.ctx, "fv_quick_sheet") == Some(GroupKind::Radio) {
+                    return focus(w);
+                }
+                w.key(egui::Key::Tab);
+            }
+            panic!("no radio in a span of {n}");
+        };
+        for (i3o, what) in [(1u8, "wraps to the first radio"), (2u8, "reaches the 3Io combo box")] {
             let mut w = sheet(app::AnalysisTab::Zero);
             w.app.quick[q].zero_u = 3;
             w.app.quick[q].zero_i = i3o;
             w.idle(4);
-            // Tab to the 3Uo pair's checked radio: the one in a span of three radios.
-            for _ in 0..40 {
-                let span = crate::dialogs::focused_span(&w.ctx, "fv_quick_sheet");
-                if span.iter().filter(|k| **k == GroupKind::Radio).count() == 3 && focused_kind(&w.ctx, "fv_quick_sheet") == Some(GroupKind::Radio) {
-                    break;
-                }
-                w.key(egui::Key::Tab);
-            }
-            let measured = focus(&w);
+            let measured = radio_in_span_of(&mut w, 3);
             w.key(egui::Key::ArrowDown);
-            if stays {
-                assert_eq!(focus(&w), measured, "537 ({i3o}): ↓ from the last 3Uo radio stays");
-            } else {
-                assert_ne!(focus(&w), measured, "537 ({i3o}): ↓ reaches the 3Io combo box");
-            }
-            assert_eq!(w.app.quick[q].zero_u, 3, "537: the method is not switched");
+            assert_ne!(focus(&w), measured, "537 ({i3o}): ↓ from the last 3Uo radio {what}");
+            let kind = focused_kind(&w.ctx, "fv_quick_sheet");
+            assert_eq!(kind, Some(if i3o == 1 { GroupKind::Radio } else { GroupKind::Other }), "537 ({i3o}): {what}");
         }
+        let mut w = sheet(app::AnalysisTab::Zero);
+        w.app.quick[q].zero_i = 2;
+        w.idle(4);
+        let last = radio_in_span_of(&mut w, 2);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), last, "537: ↓ from the 3Io «Измеренный» stays with «Ic:» disabled");
+        assert_eq!(w.app.quick[q].zero_i, 2);
         // 539: the reduction radios: ↑ walks to the first and stays there, ↓ goes on to the buttons.
         let mut w = sheet(app::AnalysisTab::Differential);
         to(&mut w, GroupKind::Radio);

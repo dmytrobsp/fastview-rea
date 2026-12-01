@@ -1134,7 +1134,7 @@ pub fn group_continue(ui: &egui::Ui) {
 /// A label or group box lies in the template before the next control, in its span: `starts` when it is the span's
 /// first member (a label has WS_GROUP), else it sits inside one (a group box has none). An arrow that reaches it
 /// stays where it is (`GroupKind::Static`). Call it right after `tab_index`, before the control.
-pub fn group_static(ui: &egui::Ui, starts: bool) {
+pub fn group_static(ui: &egui::Ui, starts: bool, enabled: bool) {
     let ctx = ui.ctx();
     let Some(d) = cur_dlg(ctx) else { return };
     if ctx.data(|m| m.get_temp::<bool>(egui::Id::new("fv_no_span"))).unwrap_or(false) {
@@ -1145,7 +1145,7 @@ pub fn group_static(ui: &egui::Ui, starts: bool) {
         let r: &mut Ring = m.get_temp_mut_or_default(d.with("fv_tab_ring"));
         let id = d.with(("fv_static", r.items.len()));
         let place = place.unwrap_or(10_000 + r.items.len() as u32);
-        r.items.push(RawItem { id, kind: GroupKind::Static, brk: false, cont: !starts, place, enabled: true });
+        r.items.push(RawItem { id, kind: GroupKind::Static, brk: false, cont: !starts, place, enabled });
         r.brk = false;
         r.cont = false;
         r.start = false;
@@ -1155,7 +1155,7 @@ pub fn group_static(ui: &egui::Ui, starts: bool) {
 /// A group box (no WS_GROUP) closes the span before it: the span's last member is a static, and the next control
 /// starts a span of its own (the settings dialog's «...» and its first radio pair).
 pub fn group_static_end(ui: &egui::Ui) {
-    group_static(ui, false);
+    group_static(ui, false, true);
     group_start(ui);
 }
 
