@@ -4,7 +4,7 @@ The current state, in short. This page is rewritten when things change, never ap
 What happened before is in the milestones' ledgers ([milestones/](milestones/README.md)), the record of the original
 ([original/](original/README.md)), [history/](history/) and `git log`.
 
-Last rewritten: 2026-12-01 (milestone 0.7.2 merged and released as v0.7.2; no milestone in flight).
+Last rewritten: 2026-12-01 (v0.7.2 released; milestone 0.7.3 started).
 
 ## Latest release
 
@@ -27,7 +27,10 @@ Last rewritten: 2026-12-01 (milestone 0.7.2 merged and released as v0.7.2; no mi
 
 ## In flight
 
-- No milestone. No known bug is open: everything left is in `later` (improvements and features).
+- **Milestone 0.7.3** ([ledger](milestones/0.7.3.md)): the user's fixes before the next stage — vector printing through
+  the system print dialog (#263, design first), the About entry moved and the parameters bar removed (#318, #319),
+  floating diagrams' drag and resize (#320), the bad channel name box once with an encoding offer (#321), the lag after
+  a merge of different sample rates (#322). From this milestone on the original's behaviour no longer binds.
 
 ## Next topics
 
@@ -36,7 +39,7 @@ Last rewritten: 2026-12-01 (milestone 0.7.2 merged and released as v0.7.2; no mi
 - **Then, in the maintainer's order:** anti-aliased waveforms keeping every sample exact (#89) and scaling the graph
   with the OS (#155); then translations (#88) with the light / dark themes and a simpler modern look (#91 / #92), which
   replace the nine «Стиль» skins (the non-default skins are not matched: #19 / #20).
-- **Also in `later`:** vector printing (#263), the coefficients grid's Ctrl+A / Delete / copy-paste (#286), the
+- **Also in `later`:** the coefficients grid's Ctrl+A / Delete / copy-paste (#286), the
   finder's shell namespace and icons (#39).
 - The Hyper-V base's evaluation expires about 2027-02-24: rebuild it with `tools/vm/hyperv-base.ps1` before then.
 
