@@ -1233,11 +1233,11 @@ pub(crate) fn scroll_menu(ui: &mut egui::Ui, id: egui::Id, r: &egui::Response, r
 /// over the floor of the proportional length, the shown line being that floor (clone, #312: SYN_A's vertical thumb 127
 /// rows for 127.9; the horizontal one 64 columns, 22 to 85, ours' fractional end had straddled two columns). The
 /// planes' bars have their own code (diagram_ui).
-fn own_floor(v: f32, _hidden_end: f32) -> f32 {
+fn own_floor(v: f32) -> f32 {
     v.floor()
 }
 
-fn own_thumb(v: f32, _hidden_end: f32) -> f32 {
+fn own_thumb(v: f32) -> f32 {
     v.floor() + 2.0
 }
 
@@ -1298,9 +1298,9 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
         return None;
     }
     let track = len - 2.0 * arrow;
-    let thumb_len = own_thumb(track * page / (max + page), hidden_end).max(8.0_f32.min(track)).min(track).max(0.0);
+    let thumb_len = own_thumb(track * page / (max + page)).max(8.0_f32.min(track)).min(track).max(0.0);
     let travel = track - thumb_len;
-    let at = arrow + own_floor(travel * (value / max).clamp(0.0, 1.0), hidden_end);
+    let at = arrow + own_floor(travel * (value / max).clamp(0.0, 1.0));
     let thumb = along(at, at + thumb_len).shrink2(if horizontal { Vec2::new(0.0, 2.0) } else { Vec2::new(2.0, 0.0) });
     if thumb_len > 0.0 {
         if hot {
@@ -1342,7 +1342,7 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
     let menu = scroll_menu(ui, id, &r, rect, horizontal, if horizontal { SCROLL_MENU_RU.1 } else { SCROLL_MENU_RU.0 });
     if menu.open {
         let track = len - 2.0 * arrow;
-        let thumb_len = own_thumb(track * page / (max + page), hidden_end).max(8.0_f32.min(track)).min(track).max(0.0);
+        let thumb_len = own_thumb(track * page / (max + page)).max(8.0_f32.min(track)).min(track).max(0.0);
         let travel = track - thumb_len;
         return match menu.chosen {
             // SB_THUMBPOSITION for the thumb centred on the click.
@@ -1359,7 +1359,10 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
     let grab_id = id.with("grab");
     if r.drag_started() {
         let origin = ui.input(|i| i.pointer.press_origin());
-        let grab = origin.filter(|o| thumb.contains(*o)).map(|o| along_of(o) - at);
+        // From the exact place of the thumb: the whole-pixel `at` would move the value by a fraction of a pixel on a
+        // press held still (the long press becomes a drag).
+        let exact = arrow + travel * (value / max).clamp(0.0, 1.0);
+        let grab = origin.filter(|o| thumb.contains(*o)).map(|o| along_of(o) - exact);
         ui.data_mut(|d| d.insert_temp(grab_id, grab));
     }
     let grab = ui.data(|d| d.get_temp::<Option<f32>>(grab_id)).flatten();
@@ -4241,6 +4244,36 @@ mod menu_tests {
             })
             .expect("the thumb");
         assert!((thumb - want).abs() < 0.01, "thumb {thumb}, wanted {want}");
+    }
+
+    /// A press on the thumb held still for a second (egui turns it into a drag) leaves the value as it was: the
+    /// grab is taken from the thumb's exact place, not its whole-pixel one.
+    #[test]
+    fn a_still_press_on_a_window_bars_thumb_changes_nothing() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::new(100.0, 500.0), Vec2::new(300.0, 16.0));
+        let at = Pos2::new(100.0 + 16.0 + 68.0 + 20.0, 508.0);
+        let mut got = Vec::new();
+        let mut t = 0.0;
+        for k in 0..80 {
+            t += 0.016;
+            let mut events = Vec::new();
+            if k == 1 {
+                events.push(egui::Event::PointerMoved(at));
+            }
+            if k == 3 {
+                events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+            }
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+            let _ = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if let Some(v) = scrollbar(ui, rect, true, 333.3, 1000.0, 300.0, 10.0, 10.0, 0.0) {
+                        got.push(v);
+                    }
+                });
+            });
+        }
+        assert!(got.iter().all(|v| (v - 333.3).abs() < 0.01), "a still press moved the value: {got:?}");
     }
 
     /// #312 (clone): the idle thumb's first and last rows are paler (147) than its body (133): the oscillogram's
