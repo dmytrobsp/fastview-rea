@@ -4272,7 +4272,7 @@ mod menu_tests {
             let (mut t, mut k) = (0.0, 0);
             let mut t_press = None;
             let mut moves = Vec::new();
-            while t_press.map_or(true, |p| t - p < 1.5) {
+            while t_press.is_none_or(|p| t - p < 1.5) {
                 t += if stall && t_press.is_some_and(|p| t - p > 0.7 && t - p < 0.9) { 3.0 } else { dt };
                 let mut events = Vec::new();
                 if k == 1 {
