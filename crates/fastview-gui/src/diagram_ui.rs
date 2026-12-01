@@ -2279,8 +2279,16 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
         // arrow or track when the pointer slides off it (clone: a pointer moved off the arrow in 0.1 s gave no repeat).
         let still = resp.interact_pointer_pos().is_some_and(|q| track.contains(q) && part_at(q) == part);
         if now >= next && still {
-            ui.data_mut(|d| d.insert_temp(rep_id, (part, now + crate::lanes::SCROLL_REPEAT_EVERY)));
-            return Some(dg::scroll_step(pos, part > 0, m));
+            // The repeats that fell due since the last frame are all taken, the next deadline kept on the system's
+            // grid: a slow frame (the software runner's 7 a second) does not lose steps (#314).
+            let every = crate::lanes::SCROLL_REPEAT_EVERY;
+            let due = ((now - next) / every).floor() as i32 + 1;
+            ui.data_mut(|d| d.insert_temp(rep_id, (part, next + f64::from(due) * every)));
+            let mut p = pos;
+            for _ in 0..due {
+                p = dg::scroll_step(p, part > 0, m);
+            }
+            return Some(p);
         }
     }
     None
@@ -3255,11 +3263,28 @@ mod tests {
             let at: Vec<f64> = got.iter().map(|g| g.0).collect();
             assert!(at[0] > 0.395 && at[0] < 0.42, "the first repeat after 0.4 s: {at:?}");
             let gaps: Vec<f64> = at.windows(2).map(|w| w[1] - w[0]).collect();
-            assert!(gaps.iter().all(|g| (0.0615..0.0675).contains(g)), "then every 62.5 ms, not 50: {gaps:?}");
+            assert!(gaps.iter().all(|g| (0.059..0.0675).contains(g)), "then every 62.5 ms on the grid, not 50: {gaps:?}");
             assert!((16..=18).contains(&got.len()), "{} repeats in 1.5 s", got.len());
             release(&mut bar, 295.0);
             assert!(hold(&mut bar, 0.5).is_empty(), "released, it stops");
         }
+    }
+
+    /// #314 (clone, the software runner draws about 7 frames a second): a slow frame does not lose the repeats that
+    /// fell due in it; the position after 1.5 s of a held arrow is the same at 7 frames a second as at 250.
+    #[test]
+    fn a_held_plane_scroll_bars_arrow_keeps_its_cadence_on_slow_frames() {
+        let steps = |dt: f64| {
+            let mut bar = Bar::new(false, 2500);
+            bar.dt = dt;
+            press(&mut bar, 295.0);
+            bar.pos = 2600;
+            hold(&mut bar, 1.5);
+            (bar.pos - 2500) / 100
+        };
+        let fast = steps(0.004);
+        let slow = steps(0.14);
+        assert!((fast - slow).abs() <= 1, "steps in 1.5 s: {fast} at 250 frames a second, {slow} at 7");
     }
 
     /// #282 (clone): the track repeats only while the thumb is short of the pointer, and a press on it is not
