@@ -75,7 +75,6 @@ pub fn cmd_tip(cmd: &Command) -> Option<(&'static str, &'static str)> {
         C::SetPrimaryValues(false) => ("Вторичные значения", "Отображать вторичные значения величин"),
         // 137 is a bare string: the text is the description too.
         C::QuickAnalysis => ("Быстрый анализ", "Быстрый анализ"),
-        C::ToggleParamBar => ("Параметры осциллограммы", "Показать или скрыть панель параметров осциллограммы"),
         C::OmpParams => ("Параметры ОМП", "Параметры определения места повреждения"),
         C::OmpAnalysis => ("Анализ ОМП", "Произвести определение места повреждения"),
         _ => return None,

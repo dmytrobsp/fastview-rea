@@ -398,3 +398,10 @@ misbehaves and the better behaviour is obvious (the maintainer,
   at the right edge. «О программе...» is the last row of the application menu's «Дополнительно» page («Файл» →
   «Дополнительно») and opens the same box. Reason: a button for one dead-end entry is clutter; the user's decision
   of 2026-12-01.
+- **No parameters bar, no «Параметры осциллограммы» button (#319).** The original has a bar of the record's
+  parameters (station, recorder, start and trigger times, duration ...) over the oscillogram, a ribbon button of
+  that name in an unnamed last panel of «Главная» that shows or hides it, and a context-menu entry of the lanes
+  doing the same; its visibility is saved with the workspace. Ours has none of these: no bar, no button, no panel
+  (the ribbon's last panel is «Вычисления»), no saved key (an old file's key is ignored and dropped), and the
+  oscillogram takes the bar's height. «Параметры файла...» (the record's parameters dialog, with the names' code
+  page) stays. Reason: the user found the bar of no use; the decision of 2026-12-01.

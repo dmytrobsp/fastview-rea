@@ -1,19 +1,17 @@
-//! Record-level dialogs and the parameters bar: «Параметры осциллограммы»
+//! Record-level dialogs: «Параметры осциллограммы»
 //! (32861, DIALOG 392, `FileInfoDlg`), «Установка настроек программы» (129,
 //! DIALOG 510, `CProgSettingdDlg`), the record comment editor (32805, DIALOG
-//! 332 in record mode, `CCommentDlg`) and the parameters bar (142,
-//! `CParamOscBar`, id 810). Also the per-channel primary/secondary switch
+//! 332 in record mode, `CCommentDlg`) (the parameters bar of the
+//! original is gone, #319). Also the per-channel primary/secondary switch
 //! (32867 / 32868) and the full recompute those commands trigger.
 
 use crate::app::{App, Doc};
-use eframe::egui::{self, Rect};
+use eframe::egui;
 use fvb_core::comtrade::{self, Encoding};
 
 /// State of the dialogs and bars of this module and `chandlg`.
 #[derive(Debug, Clone)]
 pub struct DialogState {
-    /// The parameters bar is shown (visible at start, `0x474dbe`).
-    pub param_bar: bool,
     /// `Settings Parameters/Dst folder` (default "").
     pub dst_folder: String,
     /// `Settings Parameters/UTC for Comtrade2013` (default on).
@@ -53,7 +51,6 @@ impl DialogState {
 impl Default for DialogState {
     fn default() -> Self {
         DialogState {
-            param_bar: true,
             dst_folder: String::new(),
             utc_2013: true,
             file_params: None,
@@ -1047,71 +1044,12 @@ impl App {
         }
     }
 
-    /// The parameters bar (`CParamOscBar::OnDrawText` `0x47ed30`): labels
-    /// right-aligned, values left-aligned, in three rows of the 75 px strip;
-    /// only the labels without a document.
-    pub fn param_bar_ui(&mut self, ui: &mut egui::Ui) {
-        let pal = self.skin.palette();
-        let rect = ui.max_rect();
-        ui.allocate_rect(rect, egui::Sense::hover());
-        // The bar's font is the system's 9 pt one: at > 100 % its rows (the
-        // text height + 5) and columns (the labels' widths) grow, the bar
-        // keeps its 67 px and clips the third row (VM, 150 %).
-        let font = egui::FontId::proportional(crate::dpi::font(12.0));
-        let width = |s: &str| ui.fonts(|f| f.layout_no_wrap(s.to_string(), font.clone(), pal.text).size());
-        let lab = ["Станция: ", "Номер регистратора: ", "Начало записи: ", "Момент запуска:", "Длительность: "];
-        let sz = width(lab[1]);
-        let (w, h) = (sz.x, sz.y);
-        let w2 = width(lab[3]).x;
-        // The rows from the bar's top (VM: the first centred 10 px down).
-        // `0x47ed30` in the bar window's coordinates, whose top is 4 px
-        // above the box: row k from y 5 + k(h + 5), h + 5 high.
-        let row = |k: usize| (rect.top() + 1.0 + k as f32 * (h + 5.0), rect.top() + 6.0 + (k + 1) as f32 * h + k as f32 * 5.0);
-        let x0 = rect.left();
-        let painter = ui.painter().clone();
-        let label = |text: &str, x1: f32, k: usize| {
-            let (y0, y1) = row(k);
-            // Drawn right-aligned with their trailing spaces (`0x47ed30`), so
-            // «Номер регистратора: » ends a space before its column's edge.
-            painter.text(egui::pos2(x0 + x1, (y0 + y1) / 2.0), egui::Align2::RIGHT_CENTER, text, font.clone(), pal.text);
-        };
-        label(lab[0], w + 15.0, 0);
-        label(lab[1], w + 15.0, 1);
-        label(lab[2], w + w2 + 465.0, 0);
-        label(lab[3], w + w2 + 465.0, 1);
-        label(lab[4], w + w2 + 465.0, 2);
-        // Created in MFC's message-bar mode (`0x474dc5`: Create(…, 810, −1,
-        // TRUE)): its close button hides the bar, as 142 does (`0x47ecf0`).
-        if crate::dialogs::caption_close(ui, rect, ui.id().with("fv_param_close")) {
-            self.dlg.param_bar = false;
-            return;
-        }
-        let Some(d) = self.active_doc() else { return };
-        let (start, trig) = stamp_texts(&d.osc, self.dlg.utc_2013);
-        let value = |text: String, xa: f32, xb: f32, k: usize, ellipsis: bool| {
-            let (y0, y1) = row(k);
-            let r = Rect::from_min_max(egui::pos2(x0 + xa, y0), egui::pos2(x0 + xb, y1));
-            let mut job = egui::text::LayoutJob::simple_singleline(text, font.clone(), pal.text);
-            if ellipsis {
-                job.wrap = egui::text::TextWrapping::truncate_at_width(r.width());
-            }
-            let g = ui.fonts(|f| f.layout_job(job));
-            let pos = egui::pos2(r.left(), r.center().y - g.size().y / 2.0);
-            painter.with_clip_rect(r.intersect(rect)).galley(pos, g, pal.text);
-        };
-        value(d.osc.station.clone(), w + 30.0, w + 420.0, 0, true);
-        value(d.osc.device.clone(), w + 30.0, w + 470.0, 1, false);
-        value(start, w + w2 + 480.0, w + w2 + 870.0, 0, false);
-        value(trig, w + w2 + 480.0, w + w2 + 870.0, 1, false);
-        value(duration_text(&d.osc), w + w2 + 480.0, w + w2 + 770.0, 2, false);
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::{Command, DEMO_CFG, DEMO_DAT};
-    use eframe::egui::Vec2;
 
     fn demo_app() -> App {
         let mut app = App::new();
@@ -1180,19 +1118,10 @@ mod tests {
         assert_eq!(encoding_of(1), Encoding::Cp1251);
         assert_eq!(encoding_of(3), Encoding::Koi8r);
         assert!(ENCODINGS.iter().all(|(e, _)| *e != Encoding::Auto));
-        // The program default is Windows-1251, UTC on, the bar shown.
+        // The program default is Windows-1251, UTC on, 
         let app = App::new();
         assert_eq!(app.encoding, Encoding::Cp1251);
-        assert!(app.dlg.utc_2013 && app.dlg.param_bar);
-    }
-
-    #[test]
-    fn param_bar_toggles() {
-        let mut app = demo_app();
-        app.dispatch(Command::ToggleParamBar);
-        assert!(!app.dlg.param_bar);
-        app.dispatch(Command::ToggleParamBar);
-        assert!(app.dlg.param_bar);
+        assert!(app.dlg.utc_2013);
     }
 
     #[test]
@@ -2284,17 +2213,5 @@ mod tests {
         let t = duration_text(&osc);
         assert!(t.ends_with(" с."), "{t}");
         assert_eq!(t, format!("{} с.", fvb_core::views::fmt_g(osc.duration())));
-    }
-
-    /// The bar renders headless with and without a document.
-    #[test]
-    fn param_bar_renders() {
-        for with_doc in [false, true] {
-            let mut app = if with_doc { demo_app() } else { App::new() };
-            let ctx = egui::Context::default();
-            let _ = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1320.0, 860.0))), ..Default::default() }, |ctx| {
-                egui::TopBottomPanel::top("parambar").exact_height(75.0).show(ctx, |ui| app.param_bar_ui(ui));
-            });
-        }
     }
 }

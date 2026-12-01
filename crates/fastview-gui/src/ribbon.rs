@@ -950,16 +950,6 @@ impl App {
                 cmds.push(Command::QuickAnalysis);
             }
         });
-        // Осциллограмма
-        // The unnamed panel (title " ", «Информация» in the help).
-        ribbon_group(ui, p, " ", 1, |ui, _| {
-            // 142: toggles the parameters bar, checked while it is shown.
-            let r = big_button_sel(ui, p, Icon::Wave, "Осцилло грамма", self.dlg.param_bar);
-            tips::ribbon_tip(ui, &r, TipImage::Large(Icon::Wave), &Command::ToggleParamBar);
-            if r.clicked() {
-                cmds.push(Command::ToggleParamBar);
-            }
-        });
     }
 
     /// «Стиль» on the right of the tab row (§2.5).
@@ -1737,9 +1727,10 @@ fn ribbon_tab(ui: &mut egui::Ui, label: &str, active: bool, p: crate::theme::Pal
 /// Each panel: title, its layouts before collapsing, a single element.
 /// «Объединение» has one width, then its collapsed button: the original's reduction (the default one, "most steps left,
 /// ties rightmost": FastView sets no collapse order, `RecalcLayout` 0x10106b37 takes its default loop 0x10106d96, as
-/// L9.91 says) leaves it in its full layout until «Осциллограмма», «Вычисления» and «Видимость» have collapsed
+/// L9.91 says) leaves it in its full layout until «Вычисления» and «Видимость» have collapsed (the blank-titled
+/// panel with «Параметры осциллограммы» that once came last is gone, #319
 /// (clone, 100 - 200 %, #225); its icon-only layout (`Repos` 0x101227d5) is drawable but is not a width step.
-const HOME_GROUPS: [(&str, usize, bool); 5] = [("Объединение", 1, false), ("Диаграммы", 3, false), ("Видимость", 1, false), ("Вычисления", 3, false), (" ", 1, true)];
+const HOME_GROUPS: [(&str, usize, bool); 4] = [("Объединение", 1, false), ("Диаграммы", 3, false), ("Видимость", 1, false), ("Вычисления", 3, false)];
 const OMP_GROUPS: [(&str, usize, bool); 1] = [("ОМП", 1, false)];
 fn group_width_id(title: &str, step: usize) -> egui::Id {
     egui::Id::new(("fv_ribbon_group_w", title, step))
@@ -1752,12 +1743,6 @@ pub(crate) fn group_step_id(title: &str) -> egui::Id {
 /// While set, panels draw this layout step and record their widths.
 fn measure_id() -> egui::Id {
     egui::Id::new("fv_ribbon_measure")
-}
-
-/// Whether a collapsed panel's button draws the arrow under its name: the blank-titled last panel of «Главная»
-/// collapses to its small image alone (150 % clone, the original: no name and no arrow, #225).
-fn collapsed_shows_arrow(title: &str) -> bool {
-    !title.trim().is_empty()
 }
 
 /// A collapsed panel's button width plus the divider: the default panel
@@ -1825,9 +1810,7 @@ fn ribbon_group<R>(ui: &mut egui::Ui, p: crate::theme::Palette, title: &str, lay
         // The arrow after the last line (on line 2 when the text is one line).
         let last = lines.last().map(|l| ui.fonts(|f| f.layout_no_wrap(l.clone(), font.clone(), p.text).size().x)).unwrap_or(0.0);
         let (ax, ay) = if lines.len() > 1 { (cx + last / 2.0 + 5.0, text_top + line_h() + 2.0) } else { (cx, text_top + line_h() + 2.0) };
-        if collapsed_shows_arrow(title) {
-            painter.text(egui::pos2(ax, ay), egui::Align2::CENTER_TOP, "▾", egui::FontId::proportional(crate::dpi::font(9.0)), p.text);
-        }
+        painter.text(egui::pos2(ax, ay), egui::Align2::CENTER_TOP, "▾", egui::FontId::proportional(crate::dpi::font(9.0)), p.text);
         let popup = egui::Id::new(("fv_ribbon_group_popup", title));
         if resp.clicked() {
             ui.memory_mut(|m| m.toggle_popup(popup));
@@ -2888,13 +2871,6 @@ mod tests {
             assert_eq!(band_h(), band, "{dpi}");
         }
         crate::dpi::set(96);
-    }
-
-    /// #225 (150 % clone): the blank-titled last panel collapses to its image alone, without a name or an arrow.
-    #[test]
-    fn the_blank_panel_collapses_to_its_image_alone() {
-        assert!(!collapsed_shows_arrow(" "));
-        assert!(collapsed_shows_arrow("Вычисления"));
     }
 
     /// The caption buttons are the original's measured widths (clone, 100 - 200 %), not the scaled 46: each button's
