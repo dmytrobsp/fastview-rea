@@ -404,5 +404,7 @@ misbehaves and the better behaviour is obvious (the maintainer,
   current one chosen: OK applies the chosen one exactly as «Кодировка» does (names re-decoded, references renamed,
   #7) and runs the definition list again over the new names, Отмена leaves the record. No offer when every channel
   name is ASCII or all code pages read them alike (the encoding is not the cause). The file parameters' «Кодировка»
-  combo shows UTF-8 / KOI8-R as an extra entry when the offer put the record there. Reason: a box that repeats after
+  combo shows UTF-8 / KOI8-R as an extra entry when the offer put the record there. Limits: the `.set` keeps a code page as
+  the original's 0 / 1 only, so UTF-8 / KOI8-R chosen on a record read in 1251 / 866 is not kept across a save and reopen
+  (866 / 1251 are); after the first box a failing formula of a quick analysis adds nothing and says nothing more. Reason: a box that repeats after
   every operation blocks the work and tells the user nothing new; the user's decision of 2026-12-01.

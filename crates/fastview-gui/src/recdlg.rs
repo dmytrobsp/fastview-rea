@@ -31,7 +31,7 @@ pub struct DialogState {
     /// frame: the key that raised it is not also its answer).
     pub alert_frames: u32,
     /// The offer to change the names' encoding that follows the bad-name box (ours, #321).
-    pub names_offer: Option<NamesOffer>,
+    pub names_offers: std::collections::VecDeque<NamesOffer>,
 }
 
 /// The code pages a record's names can be read in, as the offer lists them (ours, #321): the two the
@@ -46,8 +46,8 @@ pub const MSG_BAD_CHANNEL_NAME: &str = "Имя канала задано неп�
 /// code page with how the record's first non-ASCII channel names read in it.
 #[derive(Debug, Clone)]
 pub struct NamesOffer {
-    /// The document it is about.
-    pub doc: usize,
+    /// The document it is about ([`Doc::serial`]: its index moves when another closes).
+    pub doc: u64,
     /// The chosen code page.
     pub choice: Encoding,
     pub rows: Vec<(Encoding, &'static str, String)>,
@@ -84,7 +84,7 @@ impl Default for DialogState {
             coef: None,
             alerts: Default::default(),
             alert_frames: 0,
-            names_offer: None,
+            names_offers: Default::default(),
         }
     }
 }
@@ -281,7 +281,7 @@ impl Doc {
 
     /// The offer after the bad-name box (ours, #321): `None` when no name can be an encoding's doing (all ASCII,
     /// or every code page reads them alike).
-    pub fn names_offer(&self, di: usize) -> Option<NamesOffer> {
+    pub fn names_offer(&self) -> Option<NamesOffer> {
         let bytes = self.offer_name_bytes();
         if bytes.is_empty() {
             return None;
@@ -300,7 +300,7 @@ impl Doc {
         if rows.iter().all(|r| r.2 == rows[0].2) {
             return None;
         }
-        Some(NamesOffer { doc: di, choice: self.codepage, rows })
+        Some(NamesOffer { doc: self.serial, choice: self.codepage, rows })
     }
 
     /// 32867/32868 CMDUI (`0x42ffb0`): the radio follows channel 0.
@@ -704,11 +704,10 @@ impl App {
             if std::mem::replace(&mut d.bad_name_noted, true) {
                 return;
             }
-            let offer = d.names_offer(di);
+            let offer = d.names_offer();
             self.dlg.push_alert(msg);
-            if offer.is_some() {
-                self.dlg.names_offer = offer;
-            }
+            // One offer per record, shown one after another.
+            self.dlg.names_offers.extend(offer);
             return;
         }
         self.dlg.push_alert(msg);
@@ -717,9 +716,9 @@ impl App {
     /// The offer's end (#321): OK applies the chosen code page as «Кодировка» does and runs the definition list
     /// again over the new names; Отмена leaves the record as it is. Either way the box does not come back.
     pub fn finish_names_offer(&mut self, ok: bool) {
-        let Some(offer) = self.dlg.names_offer.take() else { return };
-        let ai = offer.doc;
-        if !ok || ai >= self.docs.len() || self.docs[ai].codepage == offer.choice {
+        let Some(offer) = self.dlg.names_offers.pop_front() else { return };
+        let Some(ai) = self.docs.iter().position(|d| d.serial == offer.doc) else { return };
+        if !ok || self.docs[ai].codepage == offer.choice {
             return;
         }
         self.apply_codepage(ai, offer.choice);
@@ -735,10 +734,11 @@ impl App {
         if !self.dlg.alerts.is_empty() {
             return;
         }
-        let Some(mut st) = self.dlg.names_offer.take() else { return };
-        if st.doc >= self.docs.len() {
-            return;
+        // An offer whose record is closed is dropped.
+        while self.dlg.names_offers.front().is_some_and(|o| !self.docs.iter().any(|d| d.serial == o.doc)) {
+            self.dlg.names_offers.pop_front();
         }
+        let Some(mut st) = self.dlg.names_offers.pop_front() else { return };
         let mut open = true;
         let mut result: Option<bool> = None;
         crate::dialogs::dlg(ctx, "Кодировка названий каналов")
@@ -768,10 +768,10 @@ impl App {
         let result = result.or_else(|| self.dialog_keys(ctx));
         match result {
             Some(ok) => {
-                self.dlg.names_offer = Some(st);
+                self.dlg.names_offers.push_front(st);
                 self.finish_names_offer(ok);
             }
-            None if open => self.dlg.names_offer = Some(st),
+            None if open => self.dlg.names_offers.push_front(st),
             None => {}
         }
     }
@@ -2471,8 +2471,13 @@ mod tests {
     /// #321: a record whose channel names are read in the wrong code page, with a stored formula on the right
     /// ones. The formula's rows stay in the definition list and fail on every batch.
     fn mojibake_app() -> App {
-        let mut app = demo_app();
-        let d = app.active_doc_mut().unwrap();
+        let mut app = App::new();
+        app.add_doc(mojibake_doc());
+        app
+    }
+
+    fn mojibake_doc() -> Doc {
+        let mut d = Doc::new(comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap(), "demo".into());
         d.codepage = Encoding::Cp1251;
         for (i, n) in [(3, "IA ДОМНА 6"), (4, "IB ДОМНА 6"), (5, "IC ДОМНА 6")] {
             d.osc.analog[i].id = n.into();
@@ -2480,7 +2485,7 @@ mod tests {
         d.init_set_keys();
         d.set_codepage(Encoding::Cp866);
         d.loose_defs.push(("Q1".into(), "\"IA ДОМНА 6\"*2".into()));
-        app
+        d
     }
 
     fn operations(app: &mut App) {
@@ -2511,7 +2516,7 @@ mod tests {
     fn the_offer_lists_how_the_names_read_in_each_code_page() {
         let mut app = mojibake_app();
         app.run_definition_batch();
-        let offer = app.dlg.names_offer.clone().expect("an offer behind the box");
+        let offer = app.dlg.names_offers.front().cloned().expect("an offer behind the box");
         assert_eq!(offer.choice, Encoding::Cp866, "the current one");
         let cps: Vec<Encoding> = offer.rows.iter().map(|r| r.0).collect();
         assert_eq!(cps, [Encoding::Cp866, Encoding::Cp1251, Encoding::Utf8, Encoding::Koi8r]);
@@ -2524,7 +2529,7 @@ mod tests {
         plain.active_doc_mut().unwrap().loose_defs.push(("Q1".into(), "Нет*2".into()));
         plain.run_definition_batch();
         assert_eq!(plain.dlg.alert(), Some(MSG_BAD_CHANNEL_NAME));
-        assert!(plain.dlg.names_offer.is_none());
+        assert!(plain.dlg.names_offers.is_empty());
     }
 
     /// #321: OK applies the code page as «Кодировка» does (names re-decoded), the formulas resolve and the
@@ -2543,11 +2548,11 @@ mod tests {
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
         enter(&mut app, &ctx);
-        assert!(app.dlg.alerts.is_empty() && app.dlg.names_offer.is_some(), "the box answered, the offer next: {:?} {}", app.dlg.alerts, app.dlg.names_offer.is_some());
-        app.dlg.names_offer.as_mut().unwrap().choice = Encoding::Cp1251;
+        assert!(app.dlg.alerts.is_empty() && !app.dlg.names_offers.is_empty(), "the box answered, the offer next: {:?} {}", app.dlg.alerts, !app.dlg.names_offers.is_empty());
+        app.dlg.names_offers.front_mut().unwrap().choice = Encoding::Cp1251;
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
         enter(&mut app, &ctx);
-        assert!(app.dlg.names_offer.is_none());
+        assert!(app.dlg.names_offers.is_empty());
         let d = app.active_doc().unwrap();
         assert_eq!(d.codepage, Encoding::Cp1251);
         assert_eq!(d.osc.analog[3].id, "IA ДОМНА 6");
@@ -2563,13 +2568,13 @@ mod tests {
         app.run_definition_batch();
         app.dlg.alerts.clear();
         let before = app.active_doc().unwrap().osc.analog[3].id.clone();
-        app.dlg.names_offer.as_mut().unwrap().choice = Encoding::Cp1251;
+        app.dlg.names_offers.front_mut().unwrap().choice = Encoding::Cp1251;
         app.finish_names_offer(false);
-        assert!(app.dlg.names_offer.is_none());
+        assert!(app.dlg.names_offers.is_empty());
         assert_eq!(app.active_doc().unwrap().osc.analog[3].id, before);
         assert_eq!(app.active_doc().unwrap().codepage, Encoding::Cp866);
         operations(&mut app);
-        assert!(app.dlg.alerts.is_empty() && app.dlg.names_offer.is_none());
+        assert!(app.dlg.alerts.is_empty() && app.dlg.names_offers.is_empty());
     }
 
     /// A code page the combo has no entry for (the offer's UTF-8 on a 1251 record) shows as current.
@@ -2577,5 +2582,47 @@ mod tests {
     fn the_combo_shows_the_offers_code_page() {
         assert_eq!(codepage_items_for(Encoding::Cp1251, Encoding::Utf8).last().map(|x| x.0), Some(Encoding::Utf8));
         assert_eq!(codepage_items_for(Encoding::Cp1251, Encoding::Cp866), codepage_items(Encoding::Cp1251));
+    }
+
+    /// #321, several records: each has its own box and its own offer, shown one after another.
+    #[test]
+    fn two_records_each_get_their_offer() {
+        let mut app = mojibake_app();
+        app.add_doc(mojibake_doc());
+        for ai in 0..2 {
+            if let Err(e) = app.docs[ai].run_batch(false) {
+                app.push_batch_alert(ai, e.to_string());
+            }
+        }
+        assert_eq!(app.dlg.alerts.len(), 2, "a box each");
+        let serials: Vec<u64> = app.dlg.names_offers.iter().map(|o| o.doc).collect();
+        assert_eq!(serials, [app.docs[0].serial, app.docs[1].serial], "an offer each");
+        // The first one's OK applies to its own record only.
+        app.dlg.alerts.clear();
+        app.dlg.names_offers.front_mut().unwrap().choice = Encoding::Cp1251;
+        app.finish_names_offer(true);
+        assert_eq!(app.docs[0].codepage, Encoding::Cp1251);
+        assert_eq!(app.docs[1].codepage, Encoding::Cp866);
+        assert_eq!(app.dlg.names_offers.front().map(|o| o.doc), Some(app.docs[1].serial));
+        // An offer of a closed record is dropped.
+        app.docs.remove(1);
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
+        assert!(app.dlg.names_offers.is_empty());
+    }
+
+    /// #321: «Загрузка настроек...» is a batch too: its box counts as the record's one.
+    #[test]
+    fn loading_settings_shows_the_bad_name_box_once() {
+        let mut app = mojibake_app();
+        app.docs[0].set.tree.section_mut("CalculatedChannels").set_str("Channel0", "Q2,\"IB ДОМНА 6\"+1");
+        app.apply_record_settings(0, true);
+        assert_eq!(app.dlg.alerts.len(), 1, "the box on load");
+        assert_eq!(app.dlg.names_offers.len(), 1, "with its offer");
+        app.dlg.alerts.clear();
+        app.apply_record_settings(0, true);
+        app.after_flag_command(crate::chansel::ChanFlag::Invert);
+        assert!(app.dlg.alerts.is_empty(), "{:?}", app.dlg.alerts);
+        assert_eq!(app.dlg.names_offers.len(), 1);
     }
 }
