@@ -130,9 +130,10 @@ fn main() {
     fs::write(out.join("fastview.ico"), ico()).expect("write fastview.ico");
     // Resource 1 is the lowest id: the icon Explorer shows.
     let rc = out.join("fastview.rc");
-    // Resource 2 (RT_MANIFEST = 24) is not the process's manifest (that is id 1, which the program does not have):
-    // an activation context made from it gives a window the common controls' version 6, see `printstatus.rs`.
+    // The process's manifest (RT_MANIFEST = 24, id 1): the common controls' version 6, as the original's has, so
+    // the native controls and dialogs the program shows (the printing status window, the driver's dialogs) take the
+    // system's visual styles. Nothing else is declared: the program sets its DPI awareness itself, in code.
     fs::copy("comctl6.manifest", out.join("comctl6.manifest")).expect("copy comctl6.manifest");
-    fs::write(&rc, "1 ICON \"fastview.ico\"\n2 24 \"comctl6.manifest\"\n").expect("write fastview.rc");
+    fs::write(&rc, "1 ICON \"fastview.ico\"\n1 24 \"comctl6.manifest\"\n").expect("write fastview.rc");
     embed_resource::compile(&rc, embed_resource::NONE);
 }

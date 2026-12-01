@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<!-- Resource 2 of fastview.exe: the common controls' version 6 (the system's visual styles) for the windows that
-     ask for it by an activation context (the printing status window's button, #302). Resource 1 stays the icon's
-     neighbour: the program as a whole keeps the classic controls it always had. -->
+<!-- The program's process manifest (resource 1): the common controls' version 6 (the system's visual styles), as the
+     original's manifest asks for. Nothing else: the DPI awareness is set in code. -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <dependency>
     <dependentAssembly>

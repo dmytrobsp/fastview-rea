@@ -24,8 +24,7 @@ pub use imp::{abort_proc, Status};
 #[cfg(windows)]
 mod imp {
     use std::cell::Cell;
-    use windows_sys::Win32::Foundation::{HWND, INVALID_HANDLE_VALUE, LPARAM, RECT, WPARAM};
-    use windows_sys::Win32::System::ApplicationInstallationAndServicing::{ActivateActCtx, CreateActCtxW, DeactivateActCtx, ACTCTXW};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, GetStockObject, MonitorFromWindow, UpdateWindow, DEFAULT_GUI_FONT, HDC, MONITORINFO, MONITOR_DEFAULTTONEAREST};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
@@ -62,60 +61,6 @@ mod imp {
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(Some(0)).collect()
-    }
-
-    /// ACTCTX flags (winbase.h): the resource's name is valid, the module handle is valid.
-    #[cfg(not(test))]
-    const ACTCTX_FLAG_RESOURCE_NAME_VALID: u32 = 0x8;
-    #[cfg(not(test))]
-    const ACTCTX_FLAG_HMODULE_VALID: u32 = 0x80;
-
-    /// The activation context of the common controls' version 6 (`comctl6.manifest`, resource 2 of the program),
-    /// made once; 0 when it cannot be made (the program without that resource: a test build). The program as a whole
-    /// has no manifest of its own, so its controls are the classic ones; a window made while this context is active
-    /// gets the system's visual styles (#302: the original's printing dialog has the themed button).
-    fn themed_context() -> isize {
-        static CTX: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
-        *CTX.get_or_init(|| {
-            // SAFETY: a zeroed ACTCTXW with its size and the resource named by its number; `source` outlives the call.
-            unsafe {
-                let mut c: ACTCTXW = std::mem::zeroed();
-                c.cbSize = std::mem::size_of::<ACTCTXW>() as u32;
-                #[cfg(not(test))]
-                {
-                    c.dwFlags = ACTCTX_FLAG_HMODULE_VALID | ACTCTX_FLAG_RESOURCE_NAME_VALID;
-                    c.hModule = GetModuleHandleW(std::ptr::null());
-                    c.lpResourceName = std::ptr::without_provenance::<u16>(2); // MAKEINTRESOURCE(2)
-                }
-                // A test binary has no resources: the same manifest from its file.
-                #[cfg(test)]
-                let source = wide(concat!(env!("CARGO_MANIFEST_DIR"), "/comctl6.manifest"));
-                #[cfg(test)]
-                {
-                    c.lpSource = source.as_ptr();
-                }
-                let h = CreateActCtxW(&c);
-                if h == INVALID_HANDLE_VALUE {
-                    0
-                } else {
-                    h as isize
-                }
-            }
-        })
-    }
-
-    /// Run `f` with the themed context active on this thread (just `f` when there is none).
-    fn themed<R>(f: impl FnOnce() -> R) -> R {
-        let ctx = themed_context();
-        let mut cookie = 0usize;
-        // SAFETY: a context made above, activated and deactivated on this thread with its cookie.
-        let on = ctx != 0 && unsafe { ActivateActCtx(ctx as _, &mut cookie) } != 0;
-        let r = f();
-        if on {
-            // SAFETY: the cookie of the activation above.
-            unsafe { DeactivateActCtx(0, cookie) };
-        }
-        r
     }
 
     thread_local! {
@@ -183,10 +128,6 @@ mod imp {
         }
 
         fn open_with(owner: isize, doc: &str, printer: &str, port: &str, show: bool) -> Status {
-            themed(|| Self::open_themed(owner, doc, printer, port, show))
-        }
-
-        fn open_themed(owner: isize, doc: &str, printer: &str, port: &str, show: bool) -> Status {
             ABORTED.with(|a| a.set(false));
             let scale_x = |v: i32| crate::dpi::dlg_x(v as f32).round() as i32;
             let scale_y = |v: i32| crate::dpi::dlg_y(v as f32).round() as i32;
@@ -350,26 +291,17 @@ mod imp {
             }
         }
 
-        /// #302: the cancel button is the common controls' version 6 one, which answers BCM_GETTEXTMARGIN (the classic
-        /// button has no such message), where a plain `BUTTON` made in this program is the classic face. Red when the
-        /// window is made without the context.
+        /// #302: the program's process manifest (resource 1, `comctl6.manifest`) asks for the common controls' version 6
+        /// (the system's visual styles), as the original's does, so the status window's button and every native control
+        /// of ours are themed. The test binary has no resources, so the manifest's text and the build's wiring are
+        /// checked here; the look is checked on a clone.
         #[test]
-        fn the_cancel_button_has_the_visual_style() {
-            const BCM_GETTEXTMARGIN: u32 = 0x1605;
-            let s = Status::open_with(0, "REC.cfg", "Принтер 1", "PORTPROMPT:", false);
-            // SAFETY: messages to our own windows.
-            unsafe {
-                let ask = |b: HWND| {
-                    let mut m = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-                    SendMessageW(b, BCM_GETTEXTMARGIN, 0, &mut m as *mut RECT as LPARAM)
-                };
-                let b = GetDlgItem(s.hwnd as HWND, IDCANCEL);
-                assert!(!b.is_null());
-                assert_ne!(ask(b), 0, "the status window's button is the themed one");
-                let plain = CreateWindowExW(0, wide("BUTTON").as_ptr(), wide("x").as_ptr(), WS_CHILD, 0, 0, 50, 20, s.hwnd as HWND, 1 as _, GetModuleHandleW(std::ptr::null()), std::ptr::null());
-                assert_eq!(ask(plain), 0, "a button made outside the context stays classic");
-                DestroyWindow(plain);
-            }
+        fn the_program_manifest_asks_for_the_common_controls_v6() {
+            let manifest = include_str!("../comctl6.manifest");
+            assert!(manifest.contains("Microsoft.Windows.Common-Controls") && manifest.contains("version=\"6.0.0.0\""));
+            assert!(!manifest.contains("dpiAware") && !manifest.contains("requestedExecutionLevel"), "nothing but the dependency");
+            let build = include_str!("../build.rs");
+            assert!(build.contains("1 24 \\\"comctl6.manifest"), "resource 1 of type RT_MANIFEST is the process's manifest");
         }
 
         /// The real window (made hidden, never shown): its class, title, size (the measured client plus the frame), the
