@@ -1315,7 +1315,17 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
             } else {
                 Rect::from_min_max(Pos2::new((c.x - 1.0).round(), thumb.top() + 1.0), Pos2::new((c.x - 1.0).round() + 2.0, thumb.bottom() - 1.0))
             };
+            // The idle thumb's two end rows are paler (147; clone, #312: the oscillogram's thumb's first and last
+            // rows read 147 where the body is 133).
+            let (end_a, end_b) = if horizontal {
+                (Rect::from_min_size(line.min, Vec2::new(1.0, line.height())), Rect::from_min_size(Pos2::new(line.right() - 1.0, line.top()), Vec2::new(1.0, line.height())))
+            } else {
+                (Rect::from_min_size(line.min, Vec2::new(line.width(), 1.0)), Rect::from_min_size(Pos2::new(line.left(), line.bottom() - 1.0), Vec2::new(line.width(), 1.0)))
+            };
             p.rect_filled(line, 0.0, Color32::from_gray(133));
+            for end in [end_a, end_b] {
+                p.rect_filled(end, 0.0, Color32::from_gray(147));
+            }
         }
     }
     let id = ui.id().with(("fv_scroll", horizontal));
@@ -4228,6 +4238,35 @@ mod menu_tests {
             })
             .expect("the thumb");
         assert!((thumb - want).abs() < 0.01, "thumb {thumb}, wanted {want}");
+    }
+
+    /// #312 (clone): the idle thumb's first and last rows are paler (147) than its body (133): the oscillogram's
+    /// vertical thumb read 147, 133 ..., 147 down a column.
+    #[test]
+    fn the_idle_vertical_thumbs_end_rows_are_paler_than_its_body() {
+        let mut h = Harness::new();
+        h.app.y_analog = 400.0;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let thumb = h
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::from_gray(133) && r.rect.width() == 2.0 => Some(r.rect),
+                _ => None,
+            })
+            .expect("the thumb");
+        let ends: Vec<Rect> = h
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::from_gray(147) && r.rect.width() == 2.0 => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ends.len(), 2, "two end rows");
+        assert!(ends.iter().all(|e| e.height() == 1.0));
+        assert_eq!((ends[0].top(), ends[1].bottom()), (thumb.top(), thumb.bottom()), "at the thumb's ends");
     }
 
     /// #296 review: the vertical bar keeps the position its command set (`0x45d870` calls SetScrollPos with the
