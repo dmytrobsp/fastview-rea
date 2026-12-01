@@ -32,14 +32,14 @@ pub enum ComtradeError {
     Plain(String),
 }
 
-/// One analog channel definition and its samples (already scaled to primary
-/// engineering units via `a*raw + b`).
 /// A new generation number for a channel's frequency vector (never 0, which is the empty vector of a file's channel).
 pub fn next_freq_gen() -> u64 {
     static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// One analog channel definition and its samples (already scaled to primary
+/// engineering units via `a*raw + b`).
 #[derive(Debug, Clone)]
 pub struct AnalogChannel {
     pub index: u32,
