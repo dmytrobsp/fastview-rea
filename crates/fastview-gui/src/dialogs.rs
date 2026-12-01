@@ -1095,7 +1095,7 @@ fn group_list(mut raw: Vec<RawItem>) -> Vec<(egui::Id, GroupKind, bool, bool)> {
     for i in raw {
         // The control after a static continues its span.
         let after_static = out.last().is_some_and(|l| l.1 == GroupKind::Static);
-        let start = !i.cont && !after_static && (i.kind == GroupKind::Static || i.brk || i.kind == GroupKind::Other || out.last().is_none_or(|l| l.1 != i.kind));
+        let start = !i.cont && (i.brk || (!after_static && (i.kind == GroupKind::Static || i.kind == GroupKind::Other || out.last().is_none_or(|l| l.1 != i.kind))));
         out.push((i.id, i.kind, start, i.enabled));
     }
     out
@@ -1139,6 +1139,13 @@ pub fn group_static(ui: &egui::Ui, starts: bool) {
         r.cont = false;
         r.start = false;
     });
+}
+
+/// A group box (no WS_GROUP) closes the span before it: the span's last member is a static, and the next control
+/// starts a span of its own (the settings dialog's «...» and its first radio pair).
+pub fn group_static_end(ui: &egui::Ui) {
+    group_static(ui, false);
+    group_start(ui);
 }
 
 /// A group box drawn: the next control starts a group.

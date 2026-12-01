@@ -742,6 +742,10 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
         pg.label(ui, (12, ly, 24, 8), ["Ia:", "Ib:", "Ic:"][k], true, !i_off);
         let v = match k { 0 => &mut f.ia, 1 => &mut f.ib, _ => &mut f.ic };
         crate::dialogs::tab_index(ui, k as u32);
+        if k == 2 {
+            // «Ic:» begins the span of the combo box and the check box (clone: ↓ from the check box stays).
+            crate::dialogs::group_static(ui, true);
+        }
         pg.combo(ui, (42, cy, 150, 54), ["q_ia", "q_ib", "q_ic"][k], v, names, !i_off && (k != 1 || !f.calc_ib));
     }
     // No WS_GROUP: the check box is in the span of «Ic» (536 template).
@@ -755,6 +759,8 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
     crate::dialogs::tab_index(ui, 12);
     pg.check(ui, (200, 131, 112, 8), "Отключить", &mut f.voltages_off, !i_off, true);
     crate::dialogs::tab_index(ui, 4);
+    // The group box «Напряжения» before the first radio: ↑ stays (clone).
+    crate::dialogs::group_static(ui, true);
     if pg.radio(ui, (47, 150, 85, 10), "Фазные напряжения", !line, !u_off) {
         f.line_voltages = false;
     }
@@ -865,6 +871,10 @@ fn phase_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) 
         pg.label(ui, (12, ly, 24, 8), ["Ia:", "Ib:", "Ic:"][k], true, true);
         let v = match k { 0 => &mut f.ia, 1 => &mut f.ib, _ => &mut f.ic };
         crate::dialogs::tab_index(ui, k as u32);
+        if k == 2 {
+            // «Ic:» begins the span that ends with the two radios: the wrap from the last reaches it and stays.
+            crate::dialogs::group_static(ui, true);
+        }
         pg.combo(ui, (42, cy, 126, 54), ["q_pia", "q_pib", "q_pic"][k], v, names, true);
     }
     // The template's tab order (543): Ia–Ic, the checked radio, R0, R1,
@@ -878,6 +888,8 @@ fn phase_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) 
     // No WS_GROUP: the radios join the span of «Ic»'s combo box.
     crate::dialogs::group_continue(ui);
     crate::dialogs::tab_index(ui, 3);
+    // The group box «Ток 3Io*» before the first radio: ↑ stays (clone).
+    crate::dialogs::group_static(ui, false);
     if pg.radio(ui, (24, 123, 103, 10), "По удельным параметрам", f.per_unit, true) {
         f.per_unit = true;
     }

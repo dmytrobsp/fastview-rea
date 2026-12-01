@@ -6419,6 +6419,42 @@ mod window_tests {
         }
     }
 
+    /// The same rule in the program's settings (510: the two time radios have the group box of the encodings after
+    /// them) and the finder (480 / 558: the folder text begins the span of «Выбрать» and the check box) (#308, clone).
+    #[test]
+    fn the_arrows_stay_at_a_static_in_the_settings_and_the_finder() {
+        use crate::dialogs::{focused_kind, GroupKind};
+        let focus = |w: &Win| w.ctx.memory(|m| m.focused());
+        let to = |w: &mut Win, title: &str, kind: GroupKind| {
+            for _ in 0..40 {
+                if focused_kind(&w.ctx, title) == Some(kind) {
+                    return;
+                }
+                w.key(egui::Key::Tab);
+            }
+            panic!("{kind:?} not reached by Tab");
+        };
+        let mut w = Win::new();
+        w.app.show_settings = true;
+        w.idle(4);
+        to(&mut w, "Установка настроек программы", GroupKind::Radio);
+        let utc = focus(&w);
+        w.key(egui::Key::ArrowUp);
+        assert_eq!(focus(&w), utc, "510: ↑ from «Отображать в UTC» stays");
+        w.key(egui::Key::ArrowDown);
+        let local = focus(&w);
+        assert_ne!(local, utc, "510: ↓ reaches the second radio");
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), local, "510: ↓ from «Отображать местное время» stays");
+        let mut w = Win::new();
+        w.app.open_finder();
+        w.idle(4);
+        to(&mut w, "Поиск файлов", GroupKind::Check);
+        let check = focus(&w);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), check, "finder: ↓ from the check box stays");
+    }
+
     /// Where the dialog manager's arrows stop on pages 537 / 538 / 539 of the quick analysis (#308; clone focus
     /// traces): a static (the label that begins a span, a group box inside it) is never the target, so ↓ from a
     /// span's last button wraps to its label and stays, and ↑ from a radio whose predecessor is a group box stays.
@@ -6458,6 +6494,24 @@ mod window_tests {
         assert_eq!(focus(&w), radio, "538: ↑ from the first radio stays");
         w.key(egui::Key::ArrowDown);
         assert_ne!(focus(&w), radio, "538: ↓ reaches the second radio");
+        // 536: the same check box and voltage radios; 543: the two radios of «Ток 3Io*».
+        let mut w = sheet(app::AnalysisTab::Symmetric);
+        to(&mut w, GroupKind::Check);
+        let check = focus(&w);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), check, "536: ↓ from the check box stays");
+        for tab in [app::AnalysisTab::Symmetric, app::AnalysisTab::Phase] {
+            let mut w = sheet(tab);
+            to(&mut w, GroupKind::Radio);
+            let first = focus(&w);
+            w.key(egui::Key::ArrowUp);
+            assert_eq!(focus(&w), first, "{tab:?}: ↑ from the first radio stays");
+            w.key(egui::Key::ArrowDown);
+            let second = focus(&w);
+            assert_ne!(second, first, "{tab:?}: ↓ reaches the second radio");
+            w.key(egui::Key::ArrowDown);
+            assert_eq!(focus(&w), second, "{tab:?}: ↓ from the second radio stays");
+        }
         // 537: ↓ from the last radio of the span stays.
         let mut w = sheet(app::AnalysisTab::Zero);
         to(&mut w, GroupKind::Radio);
