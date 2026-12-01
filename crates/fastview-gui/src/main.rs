@@ -5759,12 +5759,17 @@ mod window_tests {
         w.app.dispatch(app::Command::CloseDoc(0));
         w.idle(3);
         assert!(w.app.docs.is_empty() && w.app.merge.is_some(), "no document, the bar stays");
-        // The method combo and the two buttons are the enabled controls (the channel combos are not: by start time).
+        // The method combo and the two buttons come first among the bar's controls.
         let controls = w.app.focus_other.clone();
-        assert!(controls.len() >= 3, "the method combo and both buttons take the focus: {controls:?}");
+        assert!(controls.len() >= 3, "the bar's controls are drawn: {controls:?}");
         for r in controls.into_iter().take(3).skip(1) {
+            // The press reaches an enabled button: it takes the keyboard focus (a greyed one would not).
+            w.ctx.memory_mut(|m| m.surrender_focus(m.focused().unwrap_or(egui::Id::NULL)));
+            w.idle(2);
+            assert!(w.ctx.memory(|m| m.focused()).is_none(), "nothing holds the focus before the press");
             w.press(Primary, r.center(), r.center());
             w.idle(2);
+            assert!(w.ctx.memory(|m| m.focused()).is_some(), "the press on {r:?} reached an enabled button");
             assert!(w.app.merge.is_some(), "a click on {r:?} hides nothing");
             assert!(w.app.merge.as_ref().unwrap().status.is_empty(), "and merges nothing");
         }
