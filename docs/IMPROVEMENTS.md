@@ -384,9 +384,10 @@ misbehaves and the better behaviour is obvious (the maintainer,
   topmost, non-activating popup over the whole virtual screen, so a click on a second monitor during a pick is
   shielded too (a click on the taskbar or a topmost window is taken in both). Reason: a pick's click must never reach another program; the user's decision of
   2026-11-30 (#276).
-- **No help UI (#56).** The original's ribbon «?» button opens a menu of «Помощь» (greyed when no help file is
-  found) and «О программе...», its tooltip promises the help topics, and «Параметры страницы» has a «Справка»
-  button (PSD_SHOWHELP) that opens nothing. Ours keeps the «?» button with a menu of «О программе...» alone, a
-  tooltip that says what the button gives («О программе»), and no «Справка» in Page Setup (the other controls stay
-  where they were). Reason: no help system will be used, so these entries are dead; the user's decision of
-  2026-12-01.
+- **No help UI (#56).** The original's «?» on the tab row is a split button: its face opens the help file
+  (FastView.chm), its arrow opens a menu of «Помощь» (enabled, with its image; it opens the same help file) and
+  «О программе...»; its tooltip offers the help topics; and «Параметры страницы» has a «Справка» button
+  (PSD_SHOWHELP). Ours ships no help file: the whole «?» button (face and arrow) opens a menu of «О программе...»
+  alone, the tooltip says «О программе» / «Сведения о программе», and Page Setup has no «Справка» (the other
+  controls stay where they were). Reason: no help system will be used, so these entries are dead; the user's
+  decision of 2026-12-01.
