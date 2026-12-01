@@ -2282,6 +2282,10 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
         let still = resp.interact_pointer_pos().is_some_and(|q| track.contains(q) && part_at(q) == part);
         if !still {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(15));
+            // The repeats due while the pointer is off are not made up on its return: the deadline moves on the grid.
+            if now >= next {
+                ui.data_mut(|d| d.insert_temp(rep_id, (part, crate::lanes::repeats_due(now, next).1)));
+            }
         } else if now < next {
             ui.ctx().request_repaint_after(wake(next));
         }

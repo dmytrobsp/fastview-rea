@@ -1418,6 +1418,10 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
         let still = r.interact_pointer_pos().is_some_and(|q| r.rect.contains(q) && part_at(q) == part);
         if !still {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+            // The repeats due while the pointer is off are not made up on its return: the deadline moves on the grid.
+            if now >= next {
+                ui.data_mut(|d| d.insert_temp(rep_id, (part, repeats_due(now, next).1)));
+            }
         } else if now < next {
             ui.ctx().request_repaint_after(wake(next));
         }
@@ -4354,6 +4358,55 @@ mod menu_tests {
         for gap in &repeats {
             assert!((gap - SCROLL_REPEAT_EVERY).abs() < 0.003, "uneven repeats: {repeats:?}");
         }
+    }
+
+    /// A held arrow whose pointer slides off it and back after a while takes one step on its return, as the system's
+    /// timer gives the original: the repeats that fell due while the pointer was off are not made up.
+    #[test]
+    fn a_held_arrow_takes_one_step_when_the_pointer_comes_back() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::new(100.0, 500.0), Vec2::new(300.0, 16.0));
+        let at = Pos2::new(395.0, 508.0);
+        let off = Pos2::new(395.0, 560.0);
+        let mut value = 100.0f32;
+        let (mut t, mut k) = (0.0f64, 0);
+        let mut t_press = None;
+        let mut back_steps = None;
+        while t_press.is_none_or(|p| t - p < 2.0) {
+            t += 0.016;
+            let mut events = Vec::new();
+            if k == 1 {
+                events.push(egui::Event::PointerMoved(at));
+            }
+            if k == 3 {
+                t_press = Some(t);
+                events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+            }
+            let since = t_press.map_or(0.0, |p| t - p);
+            let leaving = t_press.is_some() && (0.6..0.616).contains(&since);
+            let returning = t_press.is_some() && (1.24..1.256).contains(&since);
+            if leaving {
+                events.push(egui::Event::PointerMoved(off));
+            }
+            if returning {
+                events.push(egui::Event::PointerMoved(at));
+            }
+            k += 1;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+            let mut steps = 0;
+            let _ = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if let Some(v) = scrollbar(ui, rect, true, value, 100000.0, 300.0, 10.0, 10.0, 0.0) {
+                        steps = ((v - value) / 10.0).round() as i32;
+                        value = v;
+                    }
+                });
+            });
+            if returning {
+                back_steps = Some(steps);
+            }
+        }
+        assert!(back_steps.is_some_and(|s| s <= 1), "steps on the pointer's return: {back_steps:?}");
     }
 
     /// A press on the thumb held still for a second (egui turns it into a drag) leaves the value as it was: the
