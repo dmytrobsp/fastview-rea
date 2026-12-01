@@ -1133,7 +1133,9 @@ pub fn group_continue(ui: &egui::Ui) {
 
 /// A label or group box lies in the template before the next control, in its span: `starts` when it is the span's
 /// first member (a label has WS_GROUP), else it sits inside one (a group box has none). An arrow that reaches it
-/// stays where it is (`GroupKind::Static`). Call it right after `tab_index`, before the control.
+/// stays where it is (`GroupKind::Static`). Call it right after `tab_index`, before the control. `enabled` is the
+/// static's own state: the dialog manager skips a disabled one (a label greys with the control it heads, a group
+/// box is always enabled).
 pub fn group_static(ui: &egui::Ui, starts: bool, enabled: bool) {
     let ctx = ui.ctx();
     let Some(d) = cur_dlg(ctx) else { return };

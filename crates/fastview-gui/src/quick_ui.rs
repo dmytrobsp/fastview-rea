@@ -707,7 +707,8 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
         pg.label(ui, (204, 88, 102, 8), "- ток точной работы", false, true);
         pg.label(ui, (24, 108, 162, 8), "* - только в сетях с изолированной нейтралью", false, true);
         pg.group(ui, (6, 138, 307, 109), "Напряжения");
-        // The group box «Напряжения» (no WS_GROUP) is the radio's predecessor in its span: ↑ stays.
+        // The span starts at the label «* - только…» (WS_GROUP), with the group box «Напряжения» (no WS_GROUP) inside it
+        // before the radio: ↑ stays.
         crate::dialogs::tab_index(ui, 4);
         crate::dialogs::group_static(ui, true, true);
         if pg.radio(ui, (54, 150, 85, 10), "Фазные напряжения", !line, true) {
@@ -759,7 +760,8 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
     crate::dialogs::tab_index(ui, 12);
     pg.check(ui, (200, 131, 112, 8), "Отключить", &mut f.voltages_off, !i_off, true);
     crate::dialogs::tab_index(ui, 4);
-    // The group box «Напряжения» before the first radio: ↑ stays (clone).
+    // The span starts at the label «* - только…» (WS_GROUP), with the group box «Напряжения» (no WS_GROUP) inside it
+    // before the first radio: ↑ stays (clone).
     crate::dialogs::group_static(ui, true, true);
     if pg.radio(ui, (47, 150, 85, 10), "Фазные напряжения", !line, !u_off) {
         f.line_voltages = false;
