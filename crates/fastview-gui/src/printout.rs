@@ -351,8 +351,9 @@ impl App {
         let f = doc.xscale.unwrap_or(1.0);
         let (x0, right) = (0.0, plan.client_w);
         let left = x0 + left_w;
-        let visible = g::visible_count(right - x0, left_w, f);
-        let first = doc.first.min(g::max_first(n, visible));
+        // The first sample as the view holds it, no clamp of its own (`0x405970` reads none; the bar keeps it in range
+        // on screen). It can lie past the print width's last screenful when the print's client width differs.
+        let first = doc.first.min(n.saturating_sub(1));
         let band = g::RULER_H + if doc.diff_band { g::DIFF_BAND_H } else { 0.0 };
         let heights: Vec<f32> = rows.iter().map(|r| r.h).collect();
         let paged = paged_tops(&heights, band, plan.page_h);
@@ -1117,6 +1118,26 @@ mod hviz_tests {
     use crate::app::Command;
 
     /// A shown ГВ prints on its lane (`0x45f950` → `0x493110` in print too).
+    /// #304: the printed slice starts at the view's first sample as it is; no clamp to the last screenful the print
+    /// width allows (the original's print path has none). A first sample past that screenful prints from there.
+    #[test]
+    fn the_printed_slice_starts_at_the_views_first_sample_unclamped() {
+        let page = |from_end: usize| {
+            let mut app = App::new();
+            app.dispatch(Command::Demo);
+            app.view_width = 400.0;
+            let setup = PageSetup::default();
+            let dev = Device::sheet(&setup, 100.0);
+            let n = app.docs[0].osc.sample_count();
+            assert!(n > 40, "the demo record is long enough");
+            app.docs[0].first = n - from_end;
+            let job = app.print_job(0, dev, setup);
+            app.render_page(&egui::FontDefinitions::default(), &job, 0, false).px
+        };
+        // 400 px holds about ten samples: both firsts lie past the last screenful, and each prints from itself.
+        assert!(page(1) != page(3), "the first sample is not pulled down to the last screenful");
+    }
+
     #[test]
     fn horizontal_vizirs_are_printed() {
         let reddest_row = |app: &mut App| {
