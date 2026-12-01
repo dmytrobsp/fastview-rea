@@ -163,6 +163,20 @@ fn dialog_gate(inert: bool, ok: bool, cancel: bool, keys: Option<bool>, preview:
     (!inert && (ok || keys == Some(true)), !inert && (cancel || keys == Some(false)), !inert && preview, open || inert)
 }
 
+/// The program's address for a print job that makes its pages inside the job (#307), Windows only. What it relies on:
+/// the job runs on the UI thread from a message posted to the frame, never inside a frame (`sysdlg::pick` refuses to
+/// run a print synchronously), so no `&mut App` of eframe is live when it starts; while it runs, the job's own pumps
+/// (the page line, GDI's abort procedure) let frames run, each of which borrows the program and gives it back before
+/// the pump returns; the job dereferences the pointer only inside the page maker, which never pumps, between those
+/// pumps, so no reference it makes overlaps another. The program can change between pages (a file handed over by a
+/// second start, a finished load), so the page maker finds the document by its serial each time and ends the job when
+/// it is gone. The address stays valid: the program is neither moved nor dropped while its window exists.
+#[cfg(windows)]
+struct AppPtr(*mut App);
+// SAFETY: only used on the thread that made it (the job runs on the UI thread; a test never runs it).
+#[cfg(windows)]
+unsafe impl Send for AppPtr {}
+
 impl App {
     fn printers_refresh(&mut self) {
         let (list, default) = spool::printers();
@@ -241,12 +255,6 @@ impl App {
         // The printing status window, up before the first page is made and over the frame until the job ends (#262);
         // the PDF file entry has none.
         let status = printer.as_deref().map(|p| crate::printstatus::Status::open(crate::sysdlg::owner(), &self.docs[di].title(), p));
-        // With nothing ticked MFC still prints one empty sheet.
-        let imgs: Vec<Canvas> = if job.pages.is_empty() {
-            vec![Canvas::white(dev.w, dev.h)]
-        } else {
-            (0..job.pages.len()).map(|i| self.render_page(&fonts, &job, i, false)).collect()
-        };
         let title = self.docs[di].name.clone();
         match printer {
             // StartDoc of a driver that asks for a file (Print to PDF, XPS, OneNote) shows a dialog of its own and runs
@@ -254,7 +262,40 @@ impl App {
             // dialog (#190).
             Some(p) => {
                 let status = status.expect("opened for a printer");
-                let job = crate::sysdlg::Job::Print(Box::new(move || spool::print(&p, &title, &imgs, &dev, &setup, &status).is_ok()));
+                let count = job.pages.len().max(1);
+                // Windows: the pages are made one by one inside the job, each between its StartPage and EndPage, so the
+                // status window's page line advances as they are made (#307). The job runs outside the frame, on this
+                // thread; it reaches the program through the pointer only while it makes a page (see `AppPtr`).
+                #[cfg(windows)]
+                let job = {
+                    let app = AppPtr(self as *mut App);
+                    let serial = self.docs[di].serial;
+                    crate::sysdlg::Job::Print(Box::new(move || {
+                        let app = app;
+                        let mut job = job;
+                        let mut make = |i: usize| {
+                            // With nothing ticked MFC still prints one empty sheet.
+                            if job.pages.is_empty() {
+                                return Some(Canvas::white(dev.w, dev.h));
+                            }
+                            // SAFETY: see `AppPtr`: no reference to the program is live while a page is made.
+                            let app = unsafe { &mut *app.0 };
+                            job.di = app.docs.iter().position(|d| d.serial == serial)?;
+                            Some(app.render_page(&fonts, &job, i, false))
+                        };
+                        spool::print(&p, &title, count, &mut make, &dev, &setup, &status).is_ok()
+                    }))
+                };
+                // Elsewhere CUPS takes the whole job as one PDF, and the job may run at once inside this frame: the pages
+                // are made first, here.
+                #[cfg(not(windows))]
+                let job = {
+                    let mut pages: Vec<Option<Canvas>> = if job.pages.is_empty() { vec![Some(Canvas::white(dev.w, dev.h))] } else { (0..job.pages.len()).map(|i| Some(self.render_page(&fonts, &job, i, false))).collect() };
+                    crate::sysdlg::Job::Print(Box::new(move || {
+                        let mut make = |i: usize| pages.get_mut(i).and_then(Option::take);
+                        spool::print(&p, &title, count, &mut make, &dev, &setup, &status).is_ok()
+                    }))
+                };
                 self.pick(job, |app, _, done| {
                     // MFC's OnFilePrint: a printer DC that fails or a StartDoc
                     // of −1 shows string 61702 in an MB_OK box (`0x10232bcf`,
@@ -265,6 +306,13 @@ impl App {
                 });
             }
             None => {
+                // The pages of the PDF file are made first, the file written once the dialog answers.
+                let imgs: Vec<Canvas> = if job.pages.is_empty() {
+                    // With nothing ticked MFC still prints one empty sheet.
+                    vec![Canvas::white(dev.w, dev.h)]
+                } else {
+                    (0..job.pages.len()).map(|i| self.render_page(&fonts, &job, i, false)).collect()
+                };
                 // The PDF's file dialog runs outside the frame (#190); the file is written once it answers.
                 let dlg = crate::dialogs::file_dialog().add_filter("PDF", &["pdf"]).set_file_name(format!("{title}.pdf"));
                 self.pick(crate::sysdlg::Job::Save(dlg), move |app, _, picked| {
@@ -939,6 +987,25 @@ mod tests {
 
     /// #190: the real print's StartDoc (a driver's own save dialog) is not run inside the frame that asks for it: the
     /// command returns at once, the job runs from the posted message, and a failure is the box of the continuation.
+    /// #307: a real print makes no page before its job runs (the pages are made inside the job, one by one); the PDF
+    /// file entry, which writes the file once its dialog answers, makes them first. Red if `print_run` renders every
+    /// page up front again for a printer. (Windows: elsewhere CUPS takes the whole PDF and the pages are made first.)
+    #[cfg(windows)]
+    #[test]
+    fn a_real_print_makes_its_pages_inside_the_job_not_before() {
+        let rendered = |printer: Option<String>| {
+            let (_guard, _tx) = crate::sysdlg::testing::gate();
+            let mut app = App::new();
+            app.dispatch(Command::Demo);
+            app.docs[0].print_ticks = [true, true, true, true, true];
+            let before = crate::printout::PAGES_RENDERED.with(|c| c.get());
+            app.print_run(0, printer);
+            crate::printout::PAGES_RENDERED.with(|c| c.get()) - before
+        };
+        assert_eq!(rendered(Some("A printer".into())), 0, "the job renders its pages itself, later");
+        assert!(rendered(None) > 0, "the PDF file entry renders them first");
+    }
+
     #[test]
     fn a_real_print_runs_outside_the_frame_and_a_failure_shows_its_box() {
         for (answer, boxes) in [(Some((std::path::PathBuf::new(), None)), 0), (None, 1)] {
