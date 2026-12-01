@@ -832,7 +832,7 @@ impl App {
         let failed = d.recompute_with_batch();
         d.set.modified = true;
         if let Some(m) = failed {
-            self.dlg.push_alert(m);
+            self.push_batch_alert(ai, m);
         }
         self.run_omp_silent(ai);
         self.merge = None;
