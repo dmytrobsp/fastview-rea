@@ -8308,8 +8308,8 @@ mod window_tests {
             let across = (0..c.w).rev().take_while(|&x| c.px[y * c.w + x] == [240, 240, 240]).count();
             assert!(across >= bar, "{dpi_v}: the corner is {bar} px wide, gray {across}");
             // The notch (#312, clone): the view's white corner, left of the square and above it, lacks its last
-            // pixel, which is bar gray; its neighbours stay white.
-            if dpi_v == 96 {
+            // pixel, which is bar gray; its neighbours stay white. The original was read at 100 % only: ours keeps one pixel at 150 % too.
+            {
                 let (nx, ny) = (c.w - bar - 1, c.h - bar - 1);
                 assert_eq!(c.px[ny * c.w + nx], [240, 240, 240], "the notch");
                 assert_eq!(c.px[ny * c.w + nx - 1], [255, 255, 255], "left of the notch");
