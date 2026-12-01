@@ -1415,8 +1415,22 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
         // The track repeats only while the pointer is still beyond the thumb.
         let still = r.interact_pointer_pos().is_some_and(|q| r.rect.contains(q) && part_at(q) == part);
         if now >= next && still {
-            ui.data_mut(|d| d.insert_temp(rep_id, (part, now + SCROLL_REPEAT_EVERY)));
-            return Some((value + step_of(part)).clamp(0.0, max));
+            // The repeats that fell due in a slow frame, at most SCROLL_REPEAT_MAX, the deadline kept on the grid; on the
+            // track a step at a time until the thumb reaches the pointer.
+            let (due, next_deadline) = repeats_due(now, next);
+            ui.data_mut(|d| d.insert_temp(rep_id, (part, next_deadline)));
+            let a = r.interact_pointer_pos().map_or(0.0, along_of);
+            let mut v = value;
+            for k in 0..due {
+                if k > 0 && part.abs() == 2 {
+                    let s = arrow + own_floor(travel * (v / max).clamp(0.0, 1.0));
+                    if (part < 0 && a >= s) || (part > 0 && a < s + thumb_len) {
+                        break;
+                    }
+                }
+                v = (v + step_of(part)).clamp(0.0, max);
+            }
+            return Some(v);
         }
     }
     None
@@ -4244,6 +4258,48 @@ mod menu_tests {
             })
             .expect("the thumb");
         assert!((thumb - want).abs() < 0.01, "thumb {thumb}, wanted {want}");
+    }
+
+    /// A stall (one frame of 3 s) on a held arrow of a window bar takes at most SCROLL_REPEAT_MAX repeats, and slow
+    /// frames (0.14 s) keep the steady cadence (62.5 ms a step).
+    #[test]
+    fn a_held_window_bars_arrow_keeps_its_cadence_on_slow_frames_and_caps_a_stall() {
+        let run = |dt: f64, stall: bool| {
+            let ctx = egui::Context::default();
+            let rect = Rect::from_min_size(Pos2::new(100.0, 500.0), Vec2::new(300.0, 16.0));
+            let at = Pos2::new(395.0, 508.0);
+            let mut value = 100.0f32;
+            let (mut t, mut k) = (0.0, 0);
+            let mut t_press = None;
+            let mut moves = Vec::new();
+            while t_press.map_or(true, |p| t - p < 1.5) {
+                t += if stall && t_press.is_some_and(|p| t - p > 0.7 && t - p < 0.9) { 3.0 } else { dt };
+                let mut events = Vec::new();
+                if k == 1 {
+                    events.push(egui::Event::PointerMoved(at));
+                }
+                if k == 3 {
+                    t_press = Some(t);
+                    events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+                }
+                k += 1;
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+                let _ = ctx.run(raw, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        if let Some(v) = scrollbar(ui, rect, true, value, 100000.0, 300.0, 10.0, 10.0, 0.0) {
+                            moves.push(((v - value) / 10.0).round() as i32);
+                            value = v;
+                        }
+                    });
+                });
+            }
+            (moves.iter().sum::<i32>(), moves.into_iter().max().unwrap_or(0))
+        };
+        let (fast, _) = run(0.004, false);
+        let (slow, _) = run(0.14, false);
+        assert!((fast - slow).abs() <= 1, "steps: {fast} at 250 frames a second, {slow} at 7");
+        let (_, most) = run(0.016, true);
+        assert!(most <= SCROLL_REPEAT_MAX as i32, "a stall took {most} steps in a frame");
     }
 
     /// A press on the thumb held still for a second (egui turns it into a drag) leaves the value as it was: the
