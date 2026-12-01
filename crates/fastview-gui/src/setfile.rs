@@ -554,7 +554,11 @@ impl Doc {
                 custom_color: self.chans[i].custom_color.then(|| colorref(self.chans[i].color)),
             };
             recset::write_channel(t.section_mut(&key), &rec);
-            recset::write_net_freq(t.section_mut(&key), &a.own_freq);
+            if print {
+                recset::write_net_freq_stand_in(t.section_mut(&key), &a.own_freq, a.own_freq_gen);
+            } else {
+                recset::write_net_freq(t.section_mut(&key), &a.own_freq);
+            }
         }
         let na = self.osc.analog.len();
         for k in 0..self.osc.digital.len() {
@@ -631,7 +635,11 @@ impl Doc {
             };
             recset::write_channel(t.section_mut(&key), &rec);
             if let Some(Ok(a)) = pending.then(|| self.pending_of(j).map(|p| &p.pasted.channel)).flatten() {
-                recset::write_net_freq(t.section_mut(&key), &a.own_freq);
+                if print {
+                    recset::write_net_freq_stand_in(t.section_mut(&key), &a.own_freq, a.own_freq_gen);
+                } else {
+                    recset::write_net_freq(t.section_mut(&key), &a.own_freq);
+                }
             }
         }
         let o = t.section_mut("Oscillogram");
@@ -798,6 +806,7 @@ impl Doc {
                 d.set_analog_flags(i, r.show_flags);
                 let a = &mut d.osc.analog[i];
                 a.own_freq = recset::read_net_freq(&sec, a.samples.len(), &a.own_freq);
+                a.own_freq_gen = fvb_core::comtrade::next_freq_gen();
                 a.primary = r.primary_mul;
                 a.secondary = r.secondary_mul;
                 if !r.alias.is_empty() {

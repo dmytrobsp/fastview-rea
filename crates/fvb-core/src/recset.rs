@@ -393,6 +393,14 @@ pub fn write_net_freq(sec: &mut SetNode, v: &[f64]) {
     }
 }
 
+/// The change watch's stand-in for `NetFreq` (the settings text taken every frame to see whether anything changed,
+/// never saved): the vector's length and its generation (#322), where the text would run to a value per sample.
+pub fn write_net_freq_stand_in(sec: &mut SetNode, v: &[f64], generation: u64) {
+    if !v.is_empty() {
+        sec.set_str("NetFreq", &format!("#{}:{generation}", v.len()));
+    }
+}
+
 /// `0x427af0`: a non-empty `NetFreq` resizes the vector to the channel's
 /// `count` values (old ones kept, new ones 0) and fills it from the
 /// comma-separated `_wtof` pieces, stopping at `count` or the string's end;
