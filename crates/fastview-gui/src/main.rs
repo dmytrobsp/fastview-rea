@@ -2538,27 +2538,62 @@ mod window_tests {
         assert!(!app.keytips.shown());
     }
 
-    /// The Help button's key tip «A» opens its drop-down with the first row
-    /// highlighted (MFC posts Home; clone: «Помощь» lit, ↓ then «О программе...»,
-    /// Home back) (#26). Ours has no «Помощь» row (#56): the menu is «О программе...» alone, lit.
+    /// #318: the «?» button is gone; the key tip «A» it had no longer exists, and pressing «A» after F10 opens nothing.
     #[test]
-    fn the_help_menu_opened_by_its_key_tip_has_its_first_row_lit() {
+    fn there_is_no_help_button_or_key_tip() {
         let mut app = demo(&[]);
         let ctx = egui::Context::default();
         let size = Vec2::new(1320.0, 860.0);
         let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+        assert!(!keytips::tips(keytips::Level::Tabs).iter().any(|(k, _)| *k == "A"), "no «A» key tip");
         frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
         frames(&mut app, &ctx, size, vec![key(egui::Key::A), vec![], vec![]]);
-        let (_, menu) = app.top_menu.expect("the Help menu is open");
-        assert_eq!(menu.hot, Some(0), "the first row is lit");
-        frames(&mut app, &ctx, size, vec![key(egui::Key::ArrowDown), vec![]]);
-        assert_eq!(app.top_menu.unwrap().1.hot, Some(0), "↓ stays on the only row");
-        frames(&mut app, &ctx, size, vec![key(egui::Key::Home), vec![]]);
-        assert_eq!(app.top_menu.unwrap().1.hot, Some(0), "Home: the same");
+        assert!(app.top_menu.is_none(), "«A» opens no menu");
+        assert!(!app.show_about);
+    }
+
+    /// #318: «О программе...» is the last row of «Файл» → «Дополнительно» and opens the About box.
+    #[test]
+    fn about_is_in_the_application_menus_extras_page() {
+        use ribbon::{app_sub_id, AppSub};
+        let mut w = Win::new();
+        w.press(egui::PointerButton::Primary, Pos2::new(48.0, 12.0), Pos2::new(48.0, 12.0));
+        let menu = w.ctx.memory(|m| {
+            let ids = m.areas().visible_layer_ids();
+            ids.iter().filter(|l| l.order == egui::Order::Foreground).filter_map(|l| m.area_rect(l.id)).max_by(|a, b| a.area().total_cmp(&b.area()))
+        });
+        let menu = menu.expect("the menu is open");
+        let sub = |w: &Win| w.ctx.data(|d| d.get_temp::<(Option<AppSub>, u64)>(app_sub_id())).and_then(|s| s.0);
+        (0..(menu.height() as i32 / 4))
+            .map(|k| Pos2::new(menu.left() + 40.0, menu.top() + 4.0 * k as f32))
+            .find(|&p| {
+                w.run(vec![egui::Event::PointerMoved(p)]);
+                w.idle(1);
+                sub(&w) == Some(AppSub::Extras)
+            })
+            .expect("a «Дополнительно» item");
+        // The rows' texts, in the order drawn.
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(w.ctx.input(|i| i.time) + 0.05), ..Default::default() };
+        let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
+        let rows: Vec<(Pos2, String)> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((t.pos, t.galley.text().to_string())),
+                _ => None,
+            })
+            .collect();
+        let about = rows.iter().find(|(_, t)| t == "О программе...").expect("«О программе...» in the page").0;
+        let last_extra = rows.iter().find(|(_, t)| t.starts_with("Экспорт изображения окна")).expect("the page's rows").0;
+        assert!(about.y > last_extra.y, "last on the page");
+        let at = about + Vec2::new(20.0, 6.0);
+        w.run(vec![egui::Event::PointerMoved(Pos2::new(menu.left() + 230.0, at.y)), egui::Event::PointerMoved(at)]);
+        w.press(egui::PointerButton::Primary, at, at);
+        assert!(w.app.show_about, "the About box opened");
     }
 
     /// No help UI (#56, the user's decision): «Параметры страницы» shows no «Справка» (the original's PSD_SHOWHELP
-    /// button), and the Help menu has «О программе...» alone.
+    /// button), and the «?» button is gone (#318).
     #[test]
     fn there_is_no_help_ui() {
         let mut app = demo(&[]);
@@ -2580,16 +2615,6 @@ mod window_tests {
         assert!(app.print.setup_dlg.is_some(), "Page Setup is up");
         assert!(texts.iter().any(|t| t == "Отмена"), "its buttons are drawn: {texts:?}");
         assert!(!texts.iter().any(|t| t.contains("Справка")), "no «Справка»: {texts:?}");
-        // The Help menu: one row.
-        let mut app = demo(&[]);
-        let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
-        frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
-        frames(&mut app, &ctx, size, vec![key(egui::Key::A), vec![], vec![]]);
-        assert!(app.top_menu.is_some(), "the Help menu is open");
-        frames(&mut app, &ctx, size, vec![key(egui::Key::End), vec![]]);
-        assert_eq!(app.top_menu.unwrap().1.hot, Some(0), "End: the only row");
-        frames(&mut app, &ctx, size, vec![key(egui::Key::ArrowUp), vec![]]);
-        assert_eq!(app.top_menu.unwrap().1.hot, Some(0), "↑: the only row");
     }
 
     /// A whole window at the default size with the demo document.

@@ -1703,6 +1703,7 @@ pub enum Command {
     ToggleExplorer,
     ToggleRibbonMin,
     ChannelMap,
+    About, // «О программе...» (the application menu's «Дополнительно»)
     Settings,
     /// 137 «Быстрый анализ»: the modal sheet (`0x4167f0`), opened on the
     /// formula editor; enabled iff the record has analog channels.
@@ -2483,6 +2484,7 @@ impl App {
                 | Command::PageSetup
                 | Command::Settings
                 | Command::ChannelMap
+                | Command::About
                 | Command::HdrComment
                 | Command::QuickAnalysis
                 | Command::OmpParams
@@ -2525,6 +2527,7 @@ impl App {
             Command::OpenFvb => self.open_fvb(),
             Command::FileParams => self.show_file_params = true,
             Command::ChannelMap => self.show_channel_map = true,
+            Command::About => self.show_about = true,
             Command::Settings => self.show_settings = true,
             Command::Archive => self.archive_record(),
             Command::ToggleExplorer => self.open_finder(),

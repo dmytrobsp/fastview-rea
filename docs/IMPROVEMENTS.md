@@ -392,3 +392,9 @@ misbehaves and the better behaviour is obvious (the maintainer,
   alone, the tooltip says «О программе» / «Сведения о программе», and Page Setup has no «Справка» (the other
   controls stay where they were). Reason: no help system will be used, so these entries are dead; the user's
   decision of 2026-12-01.
+- **No «?» button; «О программе...» under «Дополнительно» (#318).** The original has the «?» split button in the
+  ribbon's top-right corner, right of «Стиль» (its menu: «Помощь», «О программе...»). With no help system (#56) it
+  held only the About box. Ours has no such button, tooltip, key tip «A» or menu; «Стиль» is the corner's only item,
+  at the right edge. «О программе...» is the last row of the application menu's «Дополнительно» page («Файл» →
+  «Дополнительно») and opens the same box. Reason: a button for one dead-end entry is clutter; the user's decision
+  of 2026-12-01.

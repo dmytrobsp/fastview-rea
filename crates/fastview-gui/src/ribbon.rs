@@ -404,6 +404,7 @@ impl App {
                                     ("Библиотека характеристик .fvb…", Command::OpenFvb),
                                     ("Роли каналов Ua…Ic…", Command::ChannelMap),
                                     ("Экспорт изображения окна (PNG)…", Command::ExportImage),
+                                    ("О программе...", Command::About),
                                 ] {
                                     if recent_row(ui, label, None).clicked() {
                                         cmds.push(cmd);
@@ -961,29 +962,14 @@ impl App {
         });
     }
 
-    /// «Стиль» and Help on the right of the tab row (§2.5).
+    /// «Стиль» on the right of the tab row (§2.5).
     fn tab_row_right(&mut self, ui: &mut egui::Ui, p: crate::theme::Palette, cmds: &mut Vec<Command>) {
-        // §2.5: «Стиль» and Help on the right of the tab row.
-        // Both flat on the tab row (VM, Office 2007 Blue), each with MFC's
-        // small menu arrow, framed only under the pointer: «Стиль» in the
-        // tab ink, the help button's round blue «?» image.
+        // §2.5: «Стиль» on the right of the tab row: flat (VM, Office 2007 Blue), with MFC's
+        // small menu arrow, framed only under the pointer, in the tab ink. The «?» button is gone (#318).
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // The two buttons touch (VM: «Стиль» from x 2480, its arrow at
-            // 2521, the «?» image's centre at 2537).
             ui.spacing_mut().item_spacing.x = 0.0;
-            // Help split button (57667): the menu has «О программе...» only (no help system, #56).
             let row = tab_row_h() - 1.0;
-            let (hr, help) = ui.allocate_exact_size(egui::vec2(s(33.0), row), egui::Sense::click());
             let open_menu = self.top_menu.as_ref().map(|(m, _)| *m);
-            tab_row_hot(ui, &help, &p, open_menu == Some(TopMenu::Help));
-            help_image(ui.painter(), egui::pos2(hr.left() + crate::dpi::half(10.5), hr.center().y));
-            menu_arrow(ui.painter(), egui::pos2(hr.left() + s(25.0), hr.center().y - 1.0));
-            // The original's tip promises the help topics (mfc120rus 57667); there is no help here (#56).
-            tips::pointer_tip(ui, &help, TipImage::Help, "О программе", "Сведения о программе", true);
-            if help.clicked() {
-                self.open_top_menu(ui.ctx(), TopMenu::Help, help.rect);
-            }
-            self.kt_rects.push((crate::keytips::Target::Help, help.rect, true));
             // «Стиль» (menu 200): the radio entry of the current look,
             // persisted as `ApplicationLook`.
             // 51 px (VM: its face from x 1196 to 1246 at 1280 wide).
@@ -1033,18 +1019,6 @@ fn menu_arrow(p: &egui::Painter, at: egui::Pos2) {
     }
 }
 
-/// The help button's image (VM): a blue sphere with a white ring inside a
-/// (80, 113, 160) edge, a white «?».
-pub(crate) fn help_image(p: &egui::Painter, c: egui::Pos2) {
-    // A 16 px image, stretched with the others at > 100 %.
-    let k = img(16.0) / 16.0;
-    p.circle_filled(c, 7.5 * k, Color32::from_rgb(80, 113, 160));
-    p.circle_filled(c, 7.5 * k - 1.0, Color32::WHITE);
-    p.circle_filled(c, 7.5 * k - 2.0, Color32::from_rgb(31, 95, 230));
-    p.circle_filled(c + egui::vec2(-1.5, -1.5) * k, 3.0 * k, Color32::from_rgb(79, 136, 250));
-    p.text(c + egui::vec2(0.0, 0.5), egui::Align2::CENTER_CENTER, "?", egui::FontId::proportional(10.0 * k), Color32::WHITE);
-}
-
 impl App {
     /// Open a tab-row menu under its button, the original's width (its
     /// font's) ending 1.5 px past the button's right, a pixel up (VM:
@@ -1052,7 +1026,6 @@ impl App {
     pub(crate) fn open_top_menu(&mut self, ctx: &egui::Context, kind: TopMenu, button: egui::Rect) {
         let width = match kind {
             TopMenu::Style => 160.0,
-            TopMenu::Help => 123.5,
         };
         let at = egui::pos2(button.right() + 1.5 - width, button.bottom() - 1.0);
         self.top_menu = Some((kind, crate::popmenu::PopMenu::new(ctx.cumulative_pass_nr(), at).unpadded().anchored(button.top())));
@@ -1070,7 +1043,6 @@ impl App {
         #[derive(Clone)]
         enum Pick {
             Skin(Skin),
-            About,
         }
         let entries: Vec<Entry<Pick>> = match kind {
             TopMenu::Style => {
@@ -1089,12 +1061,10 @@ impl App {
                 e.push(Entry::sub("Office 200&7", sub));
                 e
             }
-            TopMenu::Help => vec![Entry::item("&О программе...", true, Mark::None, Pick::About)],
         };
         let out = crate::popmenu::show(ctx, "fv_top_menu", &mut menu, &entries);
         match out.chosen {
             Some(Pick::Skin(s)) => cmds.push(Command::SetSkin(s)),
-            Some(Pick::About) => self.show_about = true,
             _ => {}
         }
         self.top_menu = (!out.close).then_some((kind, menu));
@@ -2469,7 +2439,6 @@ fn inks(ui: &egui::Ui, p: crate::theme::Palette) -> (Color32, Color32) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopMenu {
     Style,
-    Help,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2671,18 +2640,6 @@ impl App {
                             Target::PrintMenu => {
                                 let frame = ctx.cumulative_pass_nr();
                                 ctx.data_mut(|d| d.insert_temp(app_sub_id(), (Some(AppSub::Print), frame.saturating_sub(1))));
-                            }
-                            // The Help button has a menu and no separate menu
-                            // key: its keytip opens the drop-down (`OnKey`
-                            // `0x101036b6`); the menu's own keys are Cyrillic.
-                            Target::Help => {
-                                let r = self.kt_rects.iter().find(|(t, ..)| *t == Target::Help).map(|(_, r, _)| *r).unwrap_or(egui::Rect::ZERO);
-                                self.open_top_menu(ctx, TopMenu::Help, r);
-                                // The key tip posts Home to the menu: its first
-                                // row is highlighted at once (clone).
-                                if let Some((_, m)) = self.top_menu.as_mut() {
-                                    m.hot = Some(0);
-                                }
                             }
                             Target::Recent(n) => {
                                 if let Some(path) = self.mru.get(n).cloned() {
