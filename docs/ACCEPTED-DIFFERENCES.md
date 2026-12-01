@@ -341,3 +341,13 @@ maintainer), **issue**.
 - **Why it isn't fixed**: the dialog belongs to the printer driver, and why it is shown earlier under ours was not
   found (the common controls' version and the thread's DPI awareness were ruled out).
 - **Decided**: 2026-12-01, the user.
+
+## The oscillogram's corner square, the quick-analysis sheet's first focus
+
+- **What differs**: the square under the oscillogram's vertical scroll bar is gray 236 in ours, 240 in the original;
+  the quick-analysis sheet opens with no control focused in ours, while the original focuses the page's first control
+  (on page 543, «Ia») (clone, milestone 0.7.2).
+- **Where it shows**: one shade of gray in a small square; the first Tab or arrow key after the sheet opens (from
+  nothing in ours, from the first control in the original).
+- **Why it isn't fixed**: the user's decision: neither is wanted.
+- **Decided**: 2026-12-01, the user.
