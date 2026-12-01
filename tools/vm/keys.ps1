@@ -25,9 +25,12 @@
 # button held at x,y for ms milliseconds on a window scroll bar of range 0..10000, or `range`: its position logged
 # whenever it changes, as "t_ms pos", into shots/. Ours has no window scroll bars (it draws them itself): where the
 # front window has none of that range the button is held all the same and the bar is read from the screen: the
-# thumb, the longest run of at least 10 dark (gray 160 or less) rows of the 7 columns about x on a V bar, or of
-# columns of the 7 rows about y on an H bar, logged whenever it changes as "t_ms first last" (pixels along the
-# bar, in screen coordinates); the first line says "pixels"; resolution about 5 ms).
+# thumb: the rule is "no window scroll bar of that kind (H or V, any range) anywhere in the front window", then
+# the bar is read from the 7 columns about x (V) or 7 rows about y (H), limited to the gray lines (R = G = B, 96
+# to 242) around the held point, as the longest run of at least 10 dark (160 or less) lines, logged whenever it
+# changes as "t_ms first last" (pixels along the bar, in screen coordinates), sampled every ~5 ms; the first line
+# says "pixels", then "before ..." and "after ...". With a window bar of another range (the original) it reports
+# "no bar with range N" and holds nothing. The button is always released.
 # Logs next to itself.
 param([Parameter(Mandatory)][string]$Exe, [string]$Open = '', [string]$ArgLine = '', [string]$Keys = '', [int]$WaitSec = 6, [string]$Shot = '', [switch]$Leave, [switch]$Soft, [string]$SoftLog = '')
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -148,6 +151,13 @@ public static class In {
     if (GetScrollInfo(h, bar, ref si) && si.nMax == max) return h;
     for (IntPtr c = GetWindow(h, 5); c != IntPtr.Zero; c = GetWindow(c, 2)) { IntPtr r = BarWindow(c, bar, max); if (r != IntPtr.Zero) return r; }
     return IntPtr.Zero;
+  }
+  // Whether h or a window under it has a scroll bar of that kind (range > 0): the original's views do, ours draws its own.
+  public static bool HasBar(IntPtr h, int bar) {
+    var si = new SCROLLINFO(); si.cbSize = (uint)Marshal.SizeOf(typeof(SCROLLINFO)); si.fMask = 0x1F;
+    if (GetScrollInfo(h, bar, ref si) && si.nMax > si.nMin) return true;
+    for (IntPtr c = GetWindow(h, 5); c != IntPtr.Zero; c = GetWindow(c, 2)) if (HasBar(c, bar)) return true;
+    return false;
   }
   public static int BarPos(IntPtr h, int bar) {
     var si = new SCROLLINFO(); si.cbSize = (uint)Marshal.SizeOf(typeof(SCROLLINFO)); si.fMask = 0x1F;
@@ -353,8 +363,8 @@ foreach ($k in ($Keys -split ';')) {
         # given last), H or V: the bar's position logged whenever it changes (t in ms from the press), into shots/.
         $range = if ($Matches[6]) { [int]$Matches[6] } else { 10000 }
         $bar = $(if ($Matches[4] -eq 'H') { 0 } else { 1 })
-        $log_text = if ([In]::BarWindow([In]::GetForegroundWindow(), $bar, $range) -ne [IntPtr]::Zero) { [In]::HoldLog([int]$Matches[1], [int]$Matches[2], [int]$Matches[3], $bar, $range) } else {
-            # No window bar of that range (ours draws its own): hold the button and read the thumb off the screen.
+        $log_text = if ([In]::HasBar([In]::GetForegroundWindow(), $bar)) { [In]::HoldLog([int]$Matches[1], [int]$Matches[2], [int]$Matches[3], $bar, $range) } else {
+            # No window scroll bar of that kind at all (ours draws its own): hold the button and read the thumb off the screen.
             if (-not ('Px' -as [type])) { Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
 using System; using System.Drawing; using System.Drawing.Imaging; using System.Runtime.InteropServices;
 public static class Px {
@@ -364,14 +374,26 @@ public static class Px {
   [StructLayout(LayoutKind.Sequential)] struct RECT { public int l, t, r, b; }
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
   // The thumb: the longest run of >= 10 along-the-bar lines with a dark pixel (gray <= 160) in the 7-wide band.
-  static string Thumb(Bitmap bmp, bool vert) {
+  static string Thumb(Bitmap bmp, bool vert, int held) {
     var d = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
     int n = vert ? bmp.Height : bmp.Width, across = vert ? bmp.Width : bmp.Height;
     var bytes = new byte[d.Stride * bmp.Height]; Marshal.Copy(d.Scan0, bytes, 0, bytes.Length); bmp.UnlockBits(d);
+    // The bar's own extent: the lines about the held point whose 7-wide band is all gray (R = G = B within 2, 96 to 242).
+    Func<int, bool> barLine = i => {
+      for (int j = 0; j < across; j++) {
+        int o = vert ? i * d.Stride + j * 4 : j * d.Stride + i * 4;
+        int b = bytes[o], g = bytes[o + 1], r = bytes[o + 2];
+        if (Math.Abs(b - g) > 2 || Math.Abs(g - r) > 2 || r < 96 || r > 242) return false;
+      }
+      return true;
+    };
+    int lo = Math.Max(0, Math.Min(n - 1, held)), hi = lo;
+    while (lo > 0 && barLine(lo - 1)) lo--;
+    while (hi < n - 1 && barLine(hi + 1)) hi++;
     int best = 0, bestAt = -1, run = 0;
-    for (int i = 0; i <= n; i++) {
+    for (int i = lo; i <= hi + 1; i++) {
       bool dark = false;
-      for (int j = 0; i < n && j < across && !dark; j++) {
+      for (int j = 0; i <= hi && j < across && !dark; j++) {
         int o = vert ? i * d.Stride + j * 4 : j * d.Stride + i * 4;
         dark = Math.Max(bytes[o], Math.Max(bytes[o + 1], bytes[o + 2])) <= 160;
       }
@@ -386,12 +408,13 @@ public static class Px {
     var o = new System.Text.StringBuilder("pixels\n");
     SetCursorPos(x, y); System.Threading.Thread.Sleep(150);
     using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppRgb)) using (var g = Graphics.FromImage(bmp)) {
-      Func<string> look = () => { g.CopyFromScreen(cx, cy, 0, 0, new Size(w, h)); string t = Thumb(bmp, vert); return t == "none" ? t : (a0 + int.Parse(t.Split(' ')[0])) + " " + (a0 + int.Parse(t.Split(' ')[1])); };
+      Func<string> look = () => { g.CopyFromScreen(cx, cy, 0, 0, new Size(w, h)); string t = Thumb(bmp, vert, (vert ? y : x) - a0); return t == "none" ? t : (a0 + int.Parse(t.Split(' ')[0])) + " " + (a0 + int.Parse(t.Split(' ')[1])); };
       string last = look(); o.AppendFormat("before {0}\n", last);
       var sw = System.Diagnostics.Stopwatch.StartNew();
       mouse_event(0x2, 0, 0, 0, UIntPtr.Zero);
-      while (sw.ElapsedMilliseconds < ms) { string t = look(); if (t != last) { o.AppendFormat("{0} {1}\n", sw.ElapsedMilliseconds, t); last = t; } }
-      mouse_event(0x4, 0, 0, 0, UIntPtr.Zero);
+      try {
+        while (sw.ElapsedMilliseconds < ms) { string t = look(); if (t != last) { o.AppendFormat("{0} {1}\n", sw.ElapsedMilliseconds, t); last = t; } System.Threading.Thread.Sleep(5); }
+      } finally { mouse_event(0x4, 0, 0, 0, UIntPtr.Zero); }
       System.Threading.Thread.Sleep(300); o.AppendFormat("after {0}\n", look());
     }
     return o.ToString();
