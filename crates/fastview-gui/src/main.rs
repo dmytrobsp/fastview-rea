@@ -6577,6 +6577,41 @@ mod window_tests {
         assert_ne!(end, first, "539: the walk left the radios");
     }
 
+    /// Page 543's arrow walk as the original's clone trace gave it (#284): from the first stop (the «Ia» combo)
+    /// Tab goes to «Ib», «Ic», then the checked radio; ↓ reaches the second radio and stays, ↑ goes back and stays
+    /// at the first radio (the box before it is no stop); Tab on goes to the first edit, which keeps ↑ and ↓.
+    #[test]
+    fn page_543s_arrow_walk_is_the_originals() {
+        use crate::dialogs::{focused_kind, GroupKind};
+        let mut w = Win::new();
+        w.app.dispatch(app::Command::QuickAnalysis);
+        w.app.analysis_tab = app::AnalysisTab::Phase;
+        w.idle(4);
+        let at = |w: &Win| w.ctx.memory(|m| m.focused());
+        let combo = at(&w);
+        for _ in 0..3 {
+            w.key(egui::Key::Tab);
+        }
+        let radio1 = at(&w);
+        assert_eq!(focused_kind(&w.ctx, "fv_quick_sheet"), Some(GroupKind::Radio), "the third Tab: the checked radio");
+        w.key(egui::Key::ArrowDown);
+        let radio2 = at(&w);
+        assert_ne!(radio2, radio1, "↓ reaches the second radio");
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(at(&w), radio2, "↓ from the last stays");
+        w.key(egui::Key::ArrowUp);
+        assert_eq!(at(&w), radio1, "↑ goes back");
+        w.key(egui::Key::ArrowUp);
+        assert_eq!(at(&w), radio1, "↑ from the first stays");
+        w.key(egui::Key::Tab);
+        let edit = at(&w);
+        assert!(edit != radio1 && edit != radio2 && edit != combo);
+        for k in [egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowUp, egui::Key::ArrowUp] {
+            w.key(k);
+            assert_eq!(at(&w), edit, "an edit keeps the arrows' focus ({k:?})");
+        }
+    }
+
     /// The formula page (340): ↓ from the page list reaches the property sheet's tab control, which
     /// keeps the arrows (↑ / ↓ stay) and is the end of the Tab order (Tab -> the page's first control,
     /// Shift+Tab -> the last sheet button), and ← / → on it switch the page with the focus staying on it;
