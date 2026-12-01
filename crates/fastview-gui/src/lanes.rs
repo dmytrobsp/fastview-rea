@@ -2274,9 +2274,13 @@ impl App {
                 Act::SetFirst(v) => d.first = v.min(hmax_c),
                 Act::SetHPos(k) => d.hscroll_pos = k,
                 Act::SetVScroll(v) => {
-                    d.vscroll = v.clamp(vmin_c, 0.0);
-                    // Not the bar's command: the thumb follows the offset again.
-                    d.vbar_pos = None;
+                    let v = v.clamp(vmin_c, 0.0);
+                    // Not the bar's command: the thumb follows the offset again, but only once the offset moves (a
+                    // wheel or drag-scroll at the end of the range moves nothing and keeps the bar where it was).
+                    if v != d.vscroll {
+                        d.vscroll = v;
+                        d.vbar_pos = None;
+                    }
                 }
                 Act::SetVBar(v) => {
                     d.vscroll = (-v).clamp(vmin_c, 0.0);
@@ -4456,9 +4460,13 @@ mod menu_tests {
         let end = h.doc().vscroll;
         let left = h.doc().vbar_pos.expect("the command's position");
         assert!(left.0 > -end, "the thumb is past the offset's own limit: {left:?}");
-        // The wheel up by 30 px and back down: the same offset again.
         let at = Pos2::new(600.0, h.row(0).y);
         let wheel = |d: f32| egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, d), modifiers: egui::Modifiers::NONE };
+        // The wheel down at the end of the range moves nothing: the bar keeps the command's position.
+        h.frame_mod(vec![egui::Event::PointerMoved(at), wheel(-30.0)], egui::Modifiers::NONE);
+        assert_eq!(h.doc().vscroll, end, "nothing to scroll past the end");
+        assert_eq!(h.doc().vbar_pos, Some(left), "a scroll that moves nothing keeps the bar where the command put it");
+        // The wheel up by 30 px and back down: the same offset again.
         h.frame_mod(vec![egui::Event::PointerMoved(at), wheel(30.0)], egui::Modifiers::NONE);
         assert_eq!(h.doc().vscroll, end + 30.0);
         assert_eq!(h.doc().vbar_pos, None, "the wheel moved the offset: the command's position is gone");
