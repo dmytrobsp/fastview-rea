@@ -6407,7 +6407,7 @@ mod window_tests {
 
     /// Pages 538 / 539 / 543 of the quick-analysis sheet: no check, radio or push button shares a span with
     /// the page list, so the arrows never reach it (clone focus traces: 538's radios go on to the edit /
-    /// stay, 539's stay, 543's three radios go round among themselves; the combos and edits that end
+    /// stay, 539's stay, 543's two radios stay at the ends of their pair; the combos and edits that end
     /// these pages' last spans keep the arrows) (#284).
     #[test]
     fn the_page_list_is_out_of_the_arrows_reach_on_the_combo_ended_pages() {
@@ -6575,6 +6575,49 @@ mod window_tests {
         w.key(egui::Key::ArrowDown);
         assert_eq!(focus(&w), end, "539: ↓ from the span's last button stays");
         assert_ne!(end, first, "539: the walk left the radios");
+    }
+
+    /// Page 543's arrow walk as the original's clone trace gave it (#284): from the first stop (the «Ia» combo)
+    /// Tab goes to «Ib», «Ic», then the checked radio; ↓ reaches the second radio and stays, ↑ goes back and stays
+    /// at the first radio (the box before it is no stop); Tab on goes to the first edit, which keeps ↑ and ↓.
+    #[test]
+    fn page_543s_arrow_walk_is_the_originals() {
+        use crate::dialogs::{focused_kind, GroupKind};
+        let mut w = Win::new();
+        w.app.dispatch(app::Command::QuickAnalysis);
+        w.app.analysis_tab = app::AnalysisTab::Phase;
+        w.idle(4);
+        let at = |w: &Win| w.ctx.memory(|m| m.focused());
+        let combo = at(&w);
+        // Ours holds no egui focus until the first key (the original starts on the «Ia» combo); three Tabs end on
+        // the checked radio in both.
+        assert_eq!(combo, None);
+        let mut kinds = Vec::new();
+        for _ in 0..3 {
+            w.key(egui::Key::Tab);
+            kinds.push(focused_kind(&w.ctx, "fv_quick_sheet"));
+        }
+        assert_eq!(kinds, [Some(GroupKind::Other), Some(GroupKind::Other), Some(GroupKind::Radio)], "two combos, then the radio");
+        let radio1 = at(&w);
+        assert_eq!(focused_kind(&w.ctx, "fv_quick_sheet"), Some(GroupKind::Radio), "the third Tab: the checked radio");
+        w.key(egui::Key::ArrowDown);
+        let radio2 = at(&w);
+        assert_ne!(radio2, radio1, "↓ reaches the second radio");
+        assert_eq!(focused_kind(&w.ctx, "fv_quick_sheet"), Some(GroupKind::Radio), "the second stop is a radio");
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(at(&w), radio2, "↓ from the last stays");
+        w.key(egui::Key::ArrowUp);
+        assert_eq!(at(&w), radio1, "↑ goes back");
+        w.key(egui::Key::ArrowUp);
+        assert_eq!(at(&w), radio1, "↑ from the first stays");
+        w.key(egui::Key::Tab);
+        let edit = at(&w);
+        assert!(edit != radio1 && edit != radio2);
+        assert_eq!(focused_kind(&w.ctx, "fv_quick_sheet"), Some(GroupKind::Other), "the stop after the radios is an edit");
+        for k in [egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowUp, egui::Key::ArrowUp] {
+            w.key(k);
+            assert_eq!(at(&w), edit, "an edit keeps the arrows' focus ({k:?})");
+        }
     }
 
     /// The formula page (340): ↓ from the page list reaches the property sheet's tab control, which
@@ -8264,6 +8307,14 @@ mod window_tests {
             let y = c.h - bar / 2;
             let across = (0..c.w).rev().take_while(|&x| c.px[y * c.w + x] == [240, 240, 240]).count();
             assert!(across >= bar, "{dpi_v}: the corner is {bar} px wide, gray {across}");
+            // The notch (#312, clone): the view's white corner, left of the square and above it, lacks its last
+            // pixel, which is bar gray; its neighbours stay white. The original was read at 100 % only: ours keeps one pixel at 150 % too.
+            {
+                let (nx, ny) = (c.w - bar - 1, c.h - bar - 1);
+                assert_eq!(c.px[ny * c.w + nx], [240, 240, 240], "the notch");
+                assert_eq!(c.px[ny * c.w + nx - 1], [255, 255, 255], "left of the notch");
+                assert_eq!(c.px[(ny - 1) * c.w + nx], [255, 255, 255], "above the notch");
+            }
         }
         dpi::set(96);
     }

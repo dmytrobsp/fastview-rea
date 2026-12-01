@@ -1416,6 +1416,8 @@ impl App {
         if let Some((page, m)) = sb {
             // Where the bars meet the window paints its (240) gray square, 16 × 16 at 100 % (clone, #280).
             painter.rect_filled(Rect::from_min_max(client.max, full.max), 0.0, Color32::from_gray(240));
+            // ... and the last pixel of the view's white corner, up and left of it, is the same gray (clone, #312; unmeasured at other scales).
+            painter.rect_filled(Rect::from_min_size(client.max - Vec2::splat(1.0), Vec2::splat(1.0)), 0.0, Color32::from_gray(240));
             let hb = Rect::from_min_max(Pos2::new(full.left(), client.bottom()), Pos2::new(client.right(), full.bottom()));
             let vb = Rect::from_min_max(Pos2::new(client.right(), full.top()), Pos2::new(full.right(), client.bottom()));
             if let Some(pos) = scrollbar(ui, hb, true, view.thumb_pos(true, lim.0, m), page, m, (MENU_ID, "h", gi)) {
@@ -2180,8 +2182,9 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
     let free = (len - thumb_len).max(1.0);
     // The position runs to M + 1 (clone: a drag to the end reads 7038 of 10000 - 2963); the thumb sits at the end from M on.
     let pos = pos.clamp(0, m.max(0) + 1);
-    // The thumb's first row is the whole pixel below (clone: ten steps of the original's thumb, 535, 538, 540 ... 554,
-    // where rounding gave 536 ... 549).
+    // The thumb's place is the whole pixel below (clone: ten steps of the original's thumb, whose first BODY rows were
+    // 535, 538, 540 ... 554, where rounding gave 536 ... 549; the thumb's own first row, the paler end, is the one
+    // above: 534, 537 ...).
     let start = lo + (free * pos.min(m.max(0)) as f32 / m.max(1) as f32).floor();
     let hot = resp.hovered() || resp.dragged();
     if hot {
@@ -2189,12 +2192,29 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
     }
     let w = if hot { 6.0 } else { 2.0 };
     let mid = (thick - w) / 2.0;
+    // The thumb is the whole part of its exact length, from the whole pixel of its place, the first and the last of
+    // its rows the rounded ends (clone, #312: rows 534 to 594, 61 of them, where ours drew 535 to 594.9); an idle
+    // thumb's ends are the paler (147) rows.
+    let shown = thumb_len.floor();
     let thumb = if horizontal {
-        Rect::from_min_size(Pos2::new(track.left() + start + 1.0, track.top() + mid.floor()), Vec2::new(thumb_len - 2.0, w))
+        Rect::from_min_size(Pos2::new(track.left() + start, track.top() + mid.floor()), Vec2::new(shown, w))
     } else {
-        Rect::from_min_size(Pos2::new(track.left() + mid.floor(), track.top() + start + 1.0), Vec2::new(w, thumb_len - 2.0))
+        Rect::from_min_size(Pos2::new(track.left() + mid.floor(), track.top() + start), Vec2::new(w, shown))
     };
-    p.rect_filled(thumb, if hot { 3.0 } else { 0.0 }, Color32::from_gray(133));
+    if hot {
+        p.rect_filled(thumb, 3.0, Color32::from_gray(133));
+    } else {
+        let (end_a, end_b) = if horizontal {
+            (Rect::from_min_size(thumb.min, Vec2::new(1.0, w)), Rect::from_min_size(Pos2::new(thumb.right() - 1.0, thumb.top()), Vec2::new(1.0, w)))
+        } else {
+            (Rect::from_min_size(thumb.min, Vec2::new(w, 1.0)), Rect::from_min_size(Pos2::new(thumb.left(), thumb.bottom() - 1.0), Vec2::new(w, 1.0)))
+        };
+        let body = if horizontal { thumb.shrink2(Vec2::new(1.0, 0.0)) } else { thumb.shrink2(Vec2::new(0.0, 1.0)) };
+        p.rect_filled(body, 0.0, Color32::from_gray(133));
+        for end in [end_a, end_b] {
+            p.rect_filled(end, 0.0, Color32::from_gray(147));
+        }
+    }
     let (thumb_len, start) = (thumb_len, start - lo);
     let at = |q: Pos2| if horizontal { q.x - track.left() - lo } else { q.y - track.top() - lo };
     let names = if horizontal { crate::lanes::SCROLL_MENU_RU.1 } else { crate::lanes::SCROLL_MENU_RU.0 };
@@ -2259,8 +2279,23 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
         // arrow or track when the pointer slides off it (clone: a pointer moved off the arrow in 0.1 s gave no repeat).
         let still = resp.interact_pointer_pos().is_some_and(|q| track.contains(q) && part_at(q) == part);
         if now >= next && still {
-            ui.data_mut(|d| d.insert_temp(rep_id, (part, now + crate::lanes::SCROLL_REPEAT_EVERY)));
-            return Some(dg::scroll_step(pos, part > 0, m));
+            // The repeats that fell due since the last frame are all taken, the next deadline kept on the system's
+            // grid: a slow frame (the software runner's 7 a second) does not lose steps (#314).
+            // At most SCROLL_REPEAT_MAX of them, and on the track one at a time until the thumb reaches the pointer.
+            let (due, next_deadline) = crate::lanes::repeats_due(now, next);
+            ui.data_mut(|d| d.insert_temp(rep_id, (part, next_deadline)));
+            let a = resp.interact_pointer_pos().map_or(0.0, at);
+            let mut p = pos;
+            for k in 0..due {
+                if k > 0 && part.abs() == 2 {
+                    let s = (free * p.clamp(0, m.max(0)) as f32 / m.max(1) as f32).floor();
+                    if (part < 0 && a >= s) || (part > 0 && a < s + thumb_len) {
+                        break;
+                    }
+                }
+                p = dg::scroll_step(p, part > 0, m);
+            }
+            return Some(p);
         }
     }
     None
@@ -3235,10 +3270,52 @@ mod tests {
             let at: Vec<f64> = got.iter().map(|g| g.0).collect();
             assert!(at[0] > 0.395 && at[0] < 0.42, "the first repeat after 0.4 s: {at:?}");
             let gaps: Vec<f64> = at.windows(2).map(|w| w[1] - w[0]).collect();
-            assert!(gaps.iter().all(|g| (0.0615..0.0675).contains(g)), "then every 62.5 ms, not 50: {gaps:?}");
+            assert!(gaps.iter().all(|g| (0.059..0.0675).contains(g)), "then every 62.5 ms on the grid, not 50: {gaps:?}");
             assert!((16..=18).contains(&got.len()), "{} repeats in 1.5 s", got.len());
             release(&mut bar, 295.0);
             assert!(hold(&mut bar, 0.5).is_empty(), "released, it stops");
+        }
+    }
+
+    /// #314 (clone, the software runner draws about 7 frames a second): a slow frame does not lose the repeats that
+    /// fell due in it; the position after 1.5 s of a held arrow is the same at 7 frames a second as at 250.
+    #[test]
+    fn a_held_plane_scroll_bars_arrow_keeps_its_cadence_on_slow_frames() {
+        let steps = |dt: f64| {
+            let mut bar = Bar::new(false, 2500);
+            bar.dt = dt;
+            press(&mut bar, 295.0);
+            bar.pos = 2600;
+            hold(&mut bar, 1.5);
+            (bar.pos - 2500) / 100
+        };
+        let fast = steps(0.004);
+        let slow = steps(0.14);
+        assert!((fast - slow).abs() <= 1, "steps in 1.5 s: {fast} at 250 frames a second, {slow} at 7");
+    }
+
+    /// A stall (one frame of 3 s) takes at most SCROLL_REPEAT_MAX repeats on an arrow, and on the track stops with the
+    /// thumb under the pointer, as a single step does (the original's coalesced timer takes one step after a stall).
+    #[test]
+    fn a_long_frame_does_not_run_a_held_plane_scroll_bar_past_its_cap_or_the_pointer() {
+        for along in [295.0, 250.0] {
+            let mut bar = Bar::new(false, 2500);
+            bar.dt = 0.016;
+            press(&mut bar, along);
+            bar.pos = 2600;
+            hold(&mut bar, 0.6);
+            let before = bar.pos;
+            bar.dt = 3.0;
+            if let Some(p) = bar.frame(vec![]).0 {
+                bar.pos = p;
+            }
+            let moved = (bar.pos - before) / 100;
+            if along > 290.0 {
+                assert!((0..=4).contains(&moved), "the arrow took {moved} steps in one long frame");
+            } else {
+                // The thumb ends under the pointer (the paging test: 3731 to 3900), never at the range's end.
+                assert!(bar.pos < 3900 && moved <= 4, "the track went to {} ({moved} steps)", bar.pos);
+            }
         }
     }
 
@@ -3268,18 +3345,60 @@ mod tests {
     }
 
     /// #279 (clone): the thumb's first row is the pixel below the position's exact place, not the nearest (ten
-    /// steps of the original's thumb on a zoomed plane: 535, 538, 540, 542, 544, 546, 548, 550, 552, 554).
+    /// steps of the original's thumb on a zoomed plane, its first body rows (the thumb's own first row, the paler end, is one above): 535, 538, 540, 542, 544, 546, 548, 550, 552, 554).
     #[test]
     fn a_plane_scroll_bars_thumb_starts_on_the_whole_pixel_below() {
-        for (pos, row) in [(3500, 210.0), (3800, 218.0), (4700, 242.0)] {
+        for (pos, row) in [(3500, 209.0), (3800, 217.0), (4700, 241.0)] {
             // 300 less two 16 px arrows is 268, the thumb 134 of it, 134 px to travel over 5000: 93.8, 101.8, 125.96 px.
             let mut bar = Bar::new(false, pos);
             let (_, shapes) = bar.frame(vec![]);
-            let thumb = shapes.iter().find_map(|c| match &c.shape {
-                egui::Shape::Rect(r) if r.fill == Color32::from_gray(133) => Some(r.rect),
-                _ => None,
-            });
-            assert_eq!(thumb.map(|r| r.top()), Some(row), "position {pos}");
+            // The thumb's first row is its rounded end's (147), then the body (133).
+            let top = shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Rect(r) if r.fill == Color32::from_gray(133) || r.fill == Color32::from_gray(147) => Some(r.rect.top()),
+                    _ => None,
+                })
+                .reduce(f32::min);
+            assert_eq!(top, Some(row), "position {pos}");
+        }
+    }
+
+    /// #312 (clone): a plane bar's thumb, idle or under the pointer, is as many rows as the whole part of its exact
+    /// length, the first row the whole pixel below its place and the first and last of them the thumb's rounded
+    /// ends (a 241 px bar, 209 between the arrows, a page of 2963 of 7036 + 2963: 61 rows, from 534 to 594 where
+    /// ours drew 535 to 594).
+    #[test]
+    fn a_plane_scroll_bars_thumb_is_the_floor_of_its_length_from_the_floor_of_its_place() {
+        let track = Rect::from_min_size(Pos2::new(1235.0, 445.0), Vec2::new(16.0, 241.0));
+        let rows = |hover: bool| -> (f32, f32) {
+            let ctx = egui::Context::default();
+            let mut shapes = Vec::new();
+            for (k, t) in [0.0f64, 0.05, 0.1].into_iter().enumerate() {
+                let moved = if hover && k > 0 { vec![egui::Event::PointerMoved(Pos2::new(1243.0, 560.0))] } else { vec![] };
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1400.0, 800.0))), time: Some(t), events: moved, ..Default::default() };
+                shapes = ctx.run(raw, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        scrollbar(ui, track, false, 3518, 2963, 7037, "bar");
+                    });
+                })
+                .shapes;
+            }
+            let ink: Vec<Rect> = shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Rect(r) if r.rect.width() < 8.0 && r.rect.height() > 0.5 && r.rect.min.x > 1235.5 && r.rect.max.y < 686.0 => Some(r.rect),
+                    _ => None,
+                })
+                .collect();
+            let top = ink.iter().map(|r| r.top()).fold(f32::MAX, f32::min);
+            let bottom = ink.iter().map(|r| r.bottom()).fold(f32::MIN, f32::max);
+            (top, bottom)
+        };
+        // The place: 16 + floor((209 - 61.93) * 3518 / 7037 = 73.5) = 89 from the bar's top, 445 + 89 = 534.
+        for hover in [false, true] {
+            let (top, bottom) = rows(hover);
+            assert_eq!((top, bottom - top), (534.0, 61.0), "hover {hover}");
         }
     }
 
