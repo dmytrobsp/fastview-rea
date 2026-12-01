@@ -5709,6 +5709,32 @@ mod window_tests {
         assert_eq!(w.app.docs[0].undo.len(), undo_before, "no undo ran");
     }
 
+    /// The merge bar with no document open (#305; clone: after the pasted-into record closed, the original's
+    /// «Синхронизация» and «Объединить» stay enabled, as the method combo does, and a click on either does nothing:
+    /// the bar stays and nothing is merged).
+    #[test]
+    fn the_merge_bar_with_no_document_keeps_its_buttons_enabled_and_inert() {
+        use egui::PointerButton::Primary;
+        let mut w = Win::new();
+        let ai = w.app.active.unwrap();
+        w.app.docs[ai].selection = [app::ChanKey::Analog(0)].into_iter().collect();
+        w.app.copy_channels_for_merge();
+        w.app.paste_channels_for_merge();
+        w.idle(3);
+        w.app.dispatch(app::Command::CloseDoc(0));
+        w.idle(3);
+        assert!(w.app.docs.is_empty() && w.app.merge.is_some(), "no document, the bar stays");
+        // The method combo and the two buttons are the enabled controls (the channel combos are not: by start time).
+        let controls = w.app.focus_other.clone();
+        assert!(controls.len() >= 3, "the method combo and both buttons take the focus: {controls:?}");
+        for r in controls.into_iter().take(3).skip(1) {
+            w.press(Primary, r.center(), r.center());
+            w.idle(2);
+            assert!(w.app.merge.is_some(), "a click on {r:?} hides nothing");
+            assert!(w.app.merge.as_ref().unwrap().status.is_empty(), "and merges nothing");
+        }
+    }
+
     /// #44 at the lane menu's call site: near the screen's foot the menu's bottom edge lies at the point.
     #[test]
     fn the_lane_menu_near_the_foot_opens_upward_from_the_point() {
