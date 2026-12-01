@@ -971,6 +971,9 @@ impl App {
                     }
                     browse = Some(fd);
                 }
+                // The group boxes after «...» are in its span, and a static is no place for the focus (clone:
+                // ↓ from «...» stays).
+                crate::dialogs::group_static_end(ui);
                 win_group(ui, dlu(client, 7, 86, 405, 51), "Настройки отображения времени для Comtrade 2013");
                 if win_radio(ui, dlu(client, 23, 104, 80, 10), "Отображать в UTC", st.utc) {
                     st.utc = true;
@@ -978,6 +981,9 @@ impl App {
                 if win_radio(ui, dlu(client, 23, 120, 110, 10), "Отображать местное время", !st.utc) {
                     st.utc = false;
                 }
+                // The group box of the encodings ends the span of the two time radios: ↑ from «Отображать в UTC»
+                // and ↓ from «Отображать местное время» stay (clone).
+                crate::dialogs::group_static_end(ui);
                 win_group(ui, dlu(client, 7, 148, 405, 83), "Отображать согласно кодировке:");
                 for ((e, l), (y, w)) in ENCODINGS.into_iter().zip([(164, 35), (180, 63), (197, 40), (213, 39)]) {
                     if win_radio(ui, dlu(client, 23, y, w, 10), l, st.encoding == e) {

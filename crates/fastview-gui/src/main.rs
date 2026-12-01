@@ -2540,7 +2540,7 @@ mod window_tests {
 
     /// The Help button's key tip «A» opens its drop-down with the first row
     /// highlighted (MFC posts Home; clone: «Помощь» lit, ↓ then «О программе...»,
-    /// Home back) (#26).
+    /// Home back) (#26). Ours has no «Помощь» row (#56): the menu is «О программе...» alone, lit.
     #[test]
     fn the_help_menu_opened_by_its_key_tip_has_its_first_row_lit() {
         let mut app = demo(&[]);
@@ -2552,9 +2552,44 @@ mod window_tests {
         let (_, menu) = app.top_menu.expect("the Help menu is open");
         assert_eq!(menu.hot, Some(0), "the first row is lit");
         frames(&mut app, &ctx, size, vec![key(egui::Key::ArrowDown), vec![]]);
-        assert_eq!(app.top_menu.unwrap().1.hot, Some(2), "↓ goes to «О программе...»");
+        assert_eq!(app.top_menu.unwrap().1.hot, Some(0), "↓ stays on the only row");
         frames(&mut app, &ctx, size, vec![key(egui::Key::Home), vec![]]);
-        assert_eq!(app.top_menu.unwrap().1.hot, Some(0), "Home back to the first");
+        assert_eq!(app.top_menu.unwrap().1.hot, Some(0), "Home: the same");
+    }
+
+    /// No help UI (#56, the user's decision): «Параметры страницы» shows no «Справка» (the original's PSD_SHOWHELP
+    /// button), and the Help menu has «О программе...» alone.
+    #[test]
+    fn there_is_no_help_ui() {
+        let mut app = demo(&[]);
+        app.dispatch(app::Command::Print);
+        app.dispatch(app::Command::PageSetup);
+        let ctx = egui::Context::default();
+        let size = Vec2::new(1320.0, 860.0);
+        frames(&mut app, &ctx, size, vec![vec![]; 3]);
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(ctx.input(|i| i.time) + 0.05), ..Default::default() };
+        let out = ctx.run(raw, |ctx| app.frame_ui(ctx));
+        let texts: Vec<String> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        assert!(app.print.setup_dlg.is_some(), "Page Setup is up");
+        assert!(texts.iter().any(|t| t == "Отмена"), "its buttons are drawn: {texts:?}");
+        assert!(!texts.iter().any(|t| t.contains("Справка")), "no «Справка»: {texts:?}");
+        // The Help menu: one row.
+        let mut app = demo(&[]);
+        let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+        frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
+        frames(&mut app, &ctx, size, vec![key(egui::Key::A), vec![], vec![]]);
+        assert!(app.top_menu.is_some(), "the Help menu is open");
+        frames(&mut app, &ctx, size, vec![key(egui::Key::End), vec![]]);
+        assert_eq!(app.top_menu.unwrap().1.hot, Some(0), "End: the only row");
+        frames(&mut app, &ctx, size, vec![key(egui::Key::ArrowUp), vec![]]);
+        assert_eq!(app.top_menu.unwrap().1.hot, Some(0), "↑: the only row");
     }
 
     /// A whole window at the default size with the demo document.
@@ -5709,6 +5744,37 @@ mod window_tests {
         assert_eq!(w.app.docs[0].undo.len(), undo_before, "no undo ran");
     }
 
+    /// The merge bar with no document open (#305; clone: after the pasted-into record closed, the original's
+    /// «Синхронизация» and «Объединить» stay enabled, as the method combo does, and a click on either does nothing:
+    /// the bar stays and nothing is merged).
+    #[test]
+    fn the_merge_bar_with_no_document_keeps_its_buttons_enabled_and_inert() {
+        use egui::PointerButton::Primary;
+        let mut w = Win::new();
+        let ai = w.app.active.unwrap();
+        w.app.docs[ai].selection = [app::ChanKey::Analog(0)].into_iter().collect();
+        w.app.copy_channels_for_merge();
+        w.app.paste_channels_for_merge();
+        w.idle(3);
+        w.app.dispatch(app::Command::CloseDoc(0));
+        w.idle(3);
+        assert!(w.app.docs.is_empty() && w.app.merge.is_some(), "no document, the bar stays");
+        // The method combo and the two buttons come first among the bar's controls.
+        let controls = w.app.focus_other.clone();
+        assert!(controls.len() >= 3, "the bar's controls are drawn: {controls:?}");
+        for r in controls.into_iter().take(3).skip(1) {
+            // The press reaches an enabled button: it takes the keyboard focus (a greyed one would not).
+            w.ctx.memory_mut(|m| m.surrender_focus(m.focused().unwrap_or(egui::Id::NULL)));
+            w.idle(2);
+            assert!(w.ctx.memory(|m| m.focused()).is_none(), "nothing holds the focus before the press");
+            w.press(Primary, r.center(), r.center());
+            w.idle(2);
+            assert!(w.ctx.memory(|m| m.focused()).is_some(), "the press on {r:?} reached an enabled button");
+            assert!(w.app.merge.is_some(), "a click on {r:?} hides nothing");
+            assert!(w.app.merge.as_ref().unwrap().status.is_empty(), "and merges nothing");
+        }
+    }
+
     /// #44 at the lane menu's call site: near the screen's foot the menu's bottom edge lies at the point.
     #[test]
     fn the_lane_menu_near_the_foot_opens_upward_from_the_point() {
@@ -6358,6 +6424,159 @@ mod window_tests {
         }
     }
 
+    /// The same rule in the program's settings (510: the two time radios have the group box of the encodings after
+    /// them) and the finder (480 / 558: the folder text begins the span of «Выбрать» and the check box) (#308, clone).
+    #[test]
+    fn the_arrows_stay_at_a_static_in_the_settings_and_the_finder() {
+        use crate::dialogs::{focused_kind, GroupKind};
+        let focus = |w: &Win| w.ctx.memory(|m| m.focused());
+        let to = |w: &mut Win, title: &str, kind: GroupKind| {
+            for _ in 0..40 {
+                if focused_kind(&w.ctx, title) == Some(kind) {
+                    return;
+                }
+                w.key(egui::Key::Tab);
+            }
+            panic!("{kind:?} not reached by Tab");
+        };
+        let mut w = Win::new();
+        w.app.show_settings = true;
+        w.idle(4);
+        to(&mut w, "Установка настроек программы", GroupKind::Radio);
+        let utc = focus(&w);
+        w.key(egui::Key::ArrowUp);
+        assert_eq!(focus(&w), utc, "510: ↑ from «Отображать в UTC» stays");
+        w.key(egui::Key::ArrowDown);
+        let local = focus(&w);
+        assert_ne!(local, utc, "510: ↓ reaches the second radio");
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), local, "510: ↓ from «Отображать местное время» stays");
+        let mut w = Win::new();
+        w.app.open_finder();
+        w.idle(4);
+        to(&mut w, "Поиск файлов", GroupKind::Check);
+        let check = focus(&w);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), check, "finder: ↓ from the check box stays");
+    }
+
+    /// Where the dialog manager's arrows stop on pages 537 / 538 / 539 of the quick analysis (#308; clone focus
+    /// traces): a static (the label that begins a span, a group box inside it) is never the target, so ↓ from a
+    /// span's last button wraps to its label and stays, and ↑ from a radio whose predecessor is a group box stays.
+    #[test]
+    fn the_arrows_stay_where_the_next_stop_is_a_label_or_a_group_box() {
+        use crate::dialogs::{focused_kind, GroupKind};
+        let sheet = |tab: app::AnalysisTab| {
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::QuickAnalysis);
+            w.app.analysis_tab = tab;
+            w.idle(4);
+            w
+        };
+        let focus = |w: &Win| w.ctx.memory(|m| m.focused());
+        let to = |w: &mut Win, kind: GroupKind| {
+            for _ in 0..40 {
+                if focused_kind(&w.ctx, "fv_quick_sheet") == Some(kind) {
+                    return;
+                }
+                w.key(egui::Key::Tab);
+            }
+            panic!("{kind:?} not reached by Tab");
+        };
+        // 538: ↓ from «Рассчитать Ib» (the last of its span, which «Ic:» begins) stays, ↑ reaches the combo box.
+        let mut w = sheet(app::AnalysisTab::PhasePhase);
+        to(&mut w, GroupKind::Check);
+        let check = focus(&w);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), check, "538: ↓ from the check box stays");
+        w.key(egui::Key::ArrowUp);
+        assert_ne!(focus(&w), check, "538: ↑ reaches the combo box");
+        // 538: ↑ from the first voltage radio (the group box before it) stays.
+        let mut w = sheet(app::AnalysisTab::PhasePhase);
+        to(&mut w, GroupKind::Radio);
+        let radio = focus(&w);
+        w.key(egui::Key::ArrowUp);
+        assert_eq!(focus(&w), radio, "538: ↑ from the first radio stays");
+        w.key(egui::Key::ArrowDown);
+        assert_ne!(focus(&w), radio, "538: ↓ reaches the second radio");
+        // 536: the same check box and voltage radios; 543: the two radios of «Ток 3Io*».
+        let mut w = sheet(app::AnalysisTab::Symmetric);
+        to(&mut w, GroupKind::Check);
+        let check = focus(&w);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), check, "536: ↓ from the check box stays");
+        for tab in [app::AnalysisTab::Symmetric, app::AnalysisTab::Phase] {
+            let mut w = sheet(tab);
+            to(&mut w, GroupKind::Radio);
+            let first = focus(&w);
+            w.key(egui::Key::ArrowUp);
+            assert_eq!(focus(&w), first, "{tab:?}: ↑ from the first radio stays");
+            w.key(egui::Key::ArrowDown);
+            let second = focus(&w);
+            assert_ne!(second, first, "{tab:?}: ↓ reaches the second radio");
+            w.key(egui::Key::ArrowDown);
+            assert_eq!(focus(&w), second, "{tab:?}: ↓ from the second radio stays");
+        }
+        // 537: ↓ from the last radio of the span stays.
+        let mut w = sheet(app::AnalysisTab::Zero);
+        to(&mut w, GroupKind::Radio);
+        w.key(egui::Key::ArrowDown);
+        let last = focus(&w);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), last, "537: ↓ from the last radio stays");
+        // 537, the labels grey with their combo boxes and the dialog manager skips a disabled one. The 3Uo span
+        // begins at «Uc:»: with 3Uo «Измеренный» and 3Io «Расчетный» («Uc:» and both combo boxes disabled) ↓ from
+        // «Измеренный» wraps past them to the first radio (clone, the original does so); with 3Io «Измеренный» it
+        // reaches the 3Io combo box. The 3Io span ends at the group box «Напряжение 3Uo»: with 3Io «Измеренный»
+        // («Ic:» disabled) ↓ from that radio stays.
+        let q = crate::quick_ui::page_index(app::AnalysisTab::Zero).unwrap();
+        let radio_in_span_of = |w: &mut Win, n: usize| {
+            for _ in 0..40 {
+                let span = crate::dialogs::focused_span(&w.ctx, "fv_quick_sheet");
+                if span.iter().filter(|k| **k == GroupKind::Radio).count() == n && focused_kind(&w.ctx, "fv_quick_sheet") == Some(GroupKind::Radio) {
+                    return focus(w);
+                }
+                w.key(egui::Key::Tab);
+            }
+            panic!("no radio in a span of {n}");
+        };
+        for (i3o, what) in [(1u8, "wraps to the first radio"), (2u8, "reaches the 3Io combo box")] {
+            let mut w = sheet(app::AnalysisTab::Zero);
+            w.app.quick[q].zero_u = 3;
+            w.app.quick[q].zero_i = i3o;
+            w.idle(4);
+            let measured = radio_in_span_of(&mut w, 3);
+            w.key(egui::Key::ArrowDown);
+            assert_ne!(focus(&w), measured, "537 ({i3o}): ↓ from the last 3Uo radio {what}");
+            let kind = focused_kind(&w.ctx, "fv_quick_sheet");
+            assert_eq!(kind, Some(if i3o == 1 { GroupKind::Radio } else { GroupKind::Other }), "537 ({i3o}): {what}");
+        }
+        let mut w = sheet(app::AnalysisTab::Zero);
+        w.app.quick[q].zero_i = 2;
+        w.idle(4);
+        let last = radio_in_span_of(&mut w, 2);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), last, "537: ↓ from the 3Io «Измеренный» stays with «Ic:» disabled");
+        assert_eq!(w.app.quick[q].zero_i, 2);
+        // 539: the reduction radios: ↑ walks to the first and stays there, ↓ goes on to the buttons.
+        let mut w = sheet(app::AnalysisTab::Differential);
+        to(&mut w, GroupKind::Radio);
+        for _ in 0..6 {
+            w.key(egui::Key::ArrowUp);
+        }
+        let first = focus(&w);
+        assert_eq!(focused_kind(&w.ctx, "fv_quick_sheet"), Some(GroupKind::Radio), "539: still on a radio");
+        w.key(egui::Key::ArrowUp);
+        assert_eq!(focus(&w), first, "539: ↑ from the first radio stays");
+        for _ in 0..8 {
+            w.key(egui::Key::ArrowDown);
+        }
+        let end = focus(&w);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), end, "539: ↓ from the span's last button stays");
+        assert_ne!(end, first, "539: the walk left the radios");
+    }
+
     /// The formula page (340): ↓ from the page list reaches the property sheet's tab control, which
     /// keeps the arrows (↑ / ↓ stay) and is the end of the Tab order (Tab -> the page's first control,
     /// Shift+Tab -> the last sheet button), and ← / → on it switch the page with the focus staying on it;
@@ -6771,6 +6990,7 @@ mod window_tests {
                                 GroupKind::Check => 'C',
                                 GroupKind::Bar => 'B',
                                 GroupKind::Other => 'O',
+                                GroupKind::Static => 'S',
                             };
                             if *on { c } else { c.to_ascii_lowercase() }
                         })
