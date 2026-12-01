@@ -3483,6 +3483,101 @@ mod window_tests {
         dpi::set(96);
     }
 
+    /// A floating pane (#320): a left-drag that starts in its body does
+    /// nothing to the window (no jitter frame either); each of the eight
+    /// edges and corners moves only the dragged edge(s), the opposite ones
+    /// stay put, and the pane never gets smaller than its minimum.
+    #[test]
+    fn a_floating_pane_body_drag_does_nothing_and_each_edge_resizes_alone() {
+        use docking::Unit;
+        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for dpi in [96, 144] {
+            dpi::set(dpi);
+            let fresh = || {
+                let mut w = Win::new();
+                w.app.docks.0[Unit::Vector as usize].double_click(Pos2::ZERO);
+                w.idle(3);
+                // Away from the screen's edges, room to shrink and grow.
+                w.app.docks.0[Unit::Vector as usize].float_rect = Some(Rect::from_min_size(Pos2::new(70.0, 70.0), Vec2::new(820.0, 640.0)));
+                w.idle(3);
+                let r = w.app.docks[Unit::Vector].float_rect.unwrap();
+                (w, r)
+            };
+            let shown = |w: &Win| w.ctx.memory(|m| m.area_rect(views::floating_pane_layer(Unit::Vector).id)).expect("the window");
+            // The body: pressed in the middle, dragged about.
+            let (mut w, r) = fresh();
+            assert_eq!(shown(&w), r, "{dpi}: the window is where float_rect says");
+            let at = r.center() + Vec2::new(0.0, 20.0);
+            w.run(vec![egui::Event::PointerMoved(at)]);
+            w.run(vec![ev(at, true)]);
+            for k in 1..=8 {
+                w.run(vec![egui::Event::PointerMoved(at + Vec2::new(9.0 * k as f32, 5.0 * k as f32))]);
+                assert_eq!(shown(&w), r, "{dpi}: step {k}: the window does not jitter");
+                assert_eq!(w.app.docks[Unit::Vector].float_rect, Some(r), "{dpi}: step {k}: float_rect");
+            }
+            w.run(vec![ev(at + Vec2::new(72.0, 40.0), false)]);
+            w.idle(2);
+            assert_eq!((shown(&w), w.app.docks[Unit::Vector].float_rect), (r, Some(r)), "{dpi}: after the body drag");
+            // The edges and corners: (grab point, which sides follow the pointer).
+            let d = Vec2::new(-37.0, -23.0);
+            type Grab = fn(Rect) -> Pos2;
+            let cases: [(&str, Grab, [bool; 4]); 8] = [
+                ("left", |r| Pos2::new(r.left() + 1.0, r.center().y + 20.0), [true, false, false, false]),
+                ("right", |r| Pos2::new(r.right() - 1.0, r.center().y + 20.0), [false, true, false, false]),
+                ("top", |r| Pos2::new(r.center().x + 20.0, r.top() + 1.0), [false, false, true, false]),
+                ("bottom", |r| Pos2::new(r.center().x + 20.0, r.bottom() - 1.0), [false, false, false, true]),
+                ("top-left", |r| r.min + Vec2::splat(1.0), [true, false, true, false]),
+                ("top-right", |r| Pos2::new(r.right() - 1.0, r.top() + 1.0), [false, true, true, false]),
+                ("bottom-left", |r| Pos2::new(r.left() + 1.0, r.bottom() - 1.0), [true, false, false, true]),
+                ("bottom-right", |r| r.max - Vec2::splat(1.0), [false, true, false, true]),
+            ];
+            for (name, grab, [l, rt, t, b]) in cases {
+                for d in [d, -d] {
+                    let (mut w, r) = fresh();
+                    let at = grab(r);
+                    w.run(vec![egui::Event::PointerMoved(at)]);
+                    w.run(vec![ev(at, true)]);
+                    for k in 1..=4 {
+                        w.run(vec![egui::Event::PointerMoved(at + d * (k as f32 / 4.0))]);
+                    }
+                    w.run(vec![ev(at + d, false)]);
+                    w.idle(3);
+                    let mut want = r;
+                    if l { want.min.x += d.x }
+                    if rt { want.max.x += d.x }
+                    if t { want.min.y += d.y }
+                    if b { want.max.y += d.y }
+                    let got = w.app.docks[Unit::Vector].float_rect.unwrap();
+                    let close = |a: Rect, b: Rect| (a.min - b.min).abs().max_elem() <= 1.5 && (a.max - b.max).abs().max_elem() <= 1.5;
+                    assert!(close(got, want), "{dpi}: {name} by {d:?}: {r:?} -> {got:?}, wanted {want:?}");
+                    assert!(close(shown(&w), got), "{dpi}: {name}: the window follows float_rect: {:?} vs {got:?}", shown(&w));
+                }
+            }
+            // Far past the minimum: the dragged edge stops there, the
+            // opposite one stays.
+            for far in [Vec2::new(900.0, 0.0), Vec2::new(0.0, 900.0)] {
+                let (mut w, r) = fresh();
+                let at = if far.x != 0.0 { Pos2::new(r.left() + 1.0, r.center().y + 20.0) } else { Pos2::new(r.center().x + 20.0, r.top() + 1.0) };
+                w.run(vec![egui::Event::PointerMoved(at)]);
+                w.run(vec![ev(at, true)]);
+                for k in 1..=4 {
+                    w.run(vec![egui::Event::PointerMoved(at + far * (k as f32 / 4.0))]);
+                }
+                w.run(vec![ev(at + far, false)]);
+                w.idle(3);
+                let got = w.app.docks[Unit::Vector].float_rect.unwrap();
+                if far.x != 0.0 {
+                    assert_eq!((got.max.x, got.min.y, got.max.y), (r.max.x, r.min.y, r.max.y), "{dpi}: left past the minimum: the right edge stays: {got:?}");
+                    assert!(got.width() >= 200.0 && got.width() < r.width(), "{dpi}: shrunk to the minimum: {got:?}");
+                } else {
+                    assert_eq!((got.max.y, got.min.x, got.max.x), (r.max.y, r.min.x, r.max.x), "{dpi}: top past the minimum: the bottom edge stays: {got:?}");
+                    assert!(got.height() >= 150.0 && got.height() < r.height(), "{dpi}: shrunk to the minimum: {got:?}");
+                }
+            }
+        }
+        dpi::set(96);
+    }
+
     /// Only the left button drags a caption (`0x10086f3a` reads the left
     /// button): a right-drag floats nothing, shows no move cursor and
     /// moves no floating window.
