@@ -313,3 +313,13 @@ maintainer), **issue**.
 - **Why it isn't fixed**: matching it would need GDI's internal threshold, which isn't observable more precisely.
 - **Decided**: 2026-11-30, the controller with the user.
 - **Issue**: [#272](https://github.com/dmytrobsp/fastview-rea/issues/272).
+
+## The first dock pane's height at 175 %
+
+- **What differs**: at 175 % on a first run, the first dock pane under the ribbon ends one device pixel higher in ours
+  than in the original, in a maximised and in a normal window; the ribbon, the MDI area's top and the status bar are
+  equal, and 100 / 125 / 150 / 200 % are equal (clone, milestone 0.7.2).
+- **Where it shows**: one pixel row at the pane's bottom edge, at that one scale.
+- **Why it isn't fixed**: not worth the work for one pixel at one scale.
+- **Decided**: 2026-12-01, the user.
+- **Issue**: [#310](https://github.com/dmytrobsp/fastview-rea/issues/310).
