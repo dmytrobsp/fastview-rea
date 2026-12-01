@@ -441,8 +441,7 @@ impl App {
                     }
                 }
             }
-            // PSD_SHOWHELP: «Справка» (the VM shows it); it opens nothing here.
-            win_button(ui, at(12.0, 358.0, 72.0, 23.0), "Справка", false);
+            // The original shows «Справка» (PSD_SHOWHELP) here; ours has no help (#56).
             ok = win_button(ui, at(198.0, 358.0, 72.0, 23.0), "ОК", true).clicked();
             cancel = win_button(ui, at(276.0, 358.0, 72.0, 23.0), "Отмена", false).clicked();
         });

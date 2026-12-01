@@ -971,15 +971,15 @@ impl App {
             // The two buttons touch (VM: «Стиль» from x 2480, its arrow at
             // 2521, the «?» image's centre at 2537).
             ui.spacing_mut().item_spacing.x = 0.0;
-            // Help split button (57667): the arrow opens {Помощь, О программе...}.
+            // Help split button (57667): the menu has «О программе...» only (no help system, #56).
             let row = tab_row_h() - 1.0;
             let (hr, help) = ui.allocate_exact_size(egui::vec2(s(33.0), row), egui::Sense::click());
             let open_menu = self.top_menu.as_ref().map(|(m, _)| *m);
             tab_row_hot(ui, &help, &p, open_menu == Some(TopMenu::Help));
             help_image(ui.painter(), egui::pos2(hr.left() + crate::dpi::half(10.5), hr.center().y));
             menu_arrow(ui.painter(), egui::pos2(hr.left() + s(25.0), hr.center().y - 1.0));
-            // mfc120rus 57667, as the original's tip («Help Topics» on the VM).
-            tips::pointer_tip(ui, &help, TipImage::Help, "Вызов справки", "Вывод оглавления справочной системы", true);
+            // The original's tip promises the help topics (mfc120rus 57667); there is no help here (#56).
+            tips::pointer_tip(ui, &help, TipImage::Help, "О программе", "Сведения о программе", true);
             if help.clicked() {
                 self.open_top_menu(ui.ctx(), TopMenu::Help, help.rect);
             }
@@ -1071,7 +1071,6 @@ impl App {
         enum Pick {
             Skin(Skin),
             About,
-            Nothing,
         }
         let entries: Vec<Entry<Pick>> = match kind {
             TopMenu::Style => {
@@ -1090,7 +1089,7 @@ impl App {
                 e.push(Entry::sub("Office 200&7", sub));
                 e
             }
-            TopMenu::Help => vec![Entry::item("&Помощь", false, Mark::None, Pick::Nothing), Entry::Sep, Entry::item("&О программе...", true, Mark::None, Pick::About)],
+            TopMenu::Help => vec![Entry::item("&О программе...", true, Mark::None, Pick::About)],
         };
         let out = crate::popmenu::show(ctx, "fv_top_menu", &mut menu, &entries);
         match out.chosen {
