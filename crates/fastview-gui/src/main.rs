@@ -6384,6 +6384,71 @@ mod window_tests {
         }
     }
 
+    /// Where the dialog manager's arrows stop on pages 537 / 538 / 539 of the quick analysis (#308; clone focus
+    /// traces): a static (the label that begins a span, a group box inside it) is never the target, so ↓ from a
+    /// span's last button wraps to its label and stays, and ↑ from a radio whose predecessor is a group box stays.
+    #[test]
+    fn the_arrows_stay_where_the_next_stop_is_a_label_or_a_group_box() {
+        use crate::dialogs::{focused_kind, GroupKind};
+        let sheet = |tab: app::AnalysisTab| {
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::QuickAnalysis);
+            w.app.analysis_tab = tab;
+            w.idle(4);
+            w
+        };
+        let focus = |w: &Win| w.ctx.memory(|m| m.focused());
+        let to = |w: &mut Win, kind: GroupKind| {
+            for _ in 0..40 {
+                if focused_kind(&w.ctx, "fv_quick_sheet") == Some(kind) {
+                    return;
+                }
+                w.key(egui::Key::Tab);
+            }
+            panic!("{kind:?} not reached by Tab");
+        };
+        // 538: ↓ from «Рассчитать Ib» (the last of its span, which «Ic:» begins) stays, ↑ reaches the combo box.
+        let mut w = sheet(app::AnalysisTab::PhasePhase);
+        to(&mut w, GroupKind::Check);
+        let check = focus(&w);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), check, "538: ↓ from the check box stays");
+        w.key(egui::Key::ArrowUp);
+        assert_ne!(focus(&w), check, "538: ↑ reaches the combo box");
+        // 538: ↑ from the first voltage radio (the group box before it) stays.
+        let mut w = sheet(app::AnalysisTab::PhasePhase);
+        to(&mut w, GroupKind::Radio);
+        let radio = focus(&w);
+        w.key(egui::Key::ArrowUp);
+        assert_eq!(focus(&w), radio, "538: ↑ from the first radio stays");
+        w.key(egui::Key::ArrowDown);
+        assert_ne!(focus(&w), radio, "538: ↓ reaches the second radio");
+        // 537: ↓ from the last radio of the span stays.
+        let mut w = sheet(app::AnalysisTab::Zero);
+        to(&mut w, GroupKind::Radio);
+        w.key(egui::Key::ArrowDown);
+        let last = focus(&w);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), last, "537: ↓ from the last radio stays");
+        // 539: the reduction radios: ↑ walks to the first and stays there, ↓ goes on to the buttons.
+        let mut w = sheet(app::AnalysisTab::Differential);
+        to(&mut w, GroupKind::Radio);
+        for _ in 0..6 {
+            w.key(egui::Key::ArrowUp);
+        }
+        let first = focus(&w);
+        assert_eq!(focused_kind(&w.ctx, "fv_quick_sheet"), Some(GroupKind::Radio), "539: still on a radio");
+        w.key(egui::Key::ArrowUp);
+        assert_eq!(focus(&w), first, "539: ↑ from the first radio stays");
+        for _ in 0..8 {
+            w.key(egui::Key::ArrowDown);
+        }
+        let end = focus(&w);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), end, "539: ↓ from the span's last button stays");
+        assert_ne!(end, first, "539: the walk left the radios");
+    }
+
     /// The formula page (340): ↓ from the page list reaches the property sheet's tab control, which
     /// keeps the arrows (↑ / ↓ stay) and is the end of the Tab order (Tab -> the page's first control,
     /// Shift+Tab -> the last sheet button), and ← / → on it switch the page with the focus staying on it;
@@ -6797,6 +6862,7 @@ mod window_tests {
                                 GroupKind::Check => 'C',
                                 GroupKind::Bar => 'B',
                                 GroupKind::Other => 'O',
+                                GroupKind::Static => 'S',
                             };
                             if *on { c } else { c.to_ascii_lowercase() }
                         })

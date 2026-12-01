@@ -995,6 +995,11 @@ pub enum GroupKind {
     /// arrows reach it and leave it (clone: a native dialog's progress bar and push button, no WS_GROUP).
     Bar,
     Other,
+    /// A static the dialog manager passes on its way (a label, a group box): an arrow whose next stop is one stays
+    /// where it is (clone, pages 537 / 538 / 539 of the quick analysis: ↓ from the span's last control, which
+    /// wraps to the static that begins the span, and ↑ from the first radio, whose predecessor is the group
+    /// box, move nothing). Never a source of an arrow, never focused.
+    Static,
 }
 
 /// Register `id` as the next control of the dialog being drawn for the
@@ -1033,7 +1038,7 @@ pub fn arrow_spans(ctx: &egui::Context, title: &str) -> Vec<Vec<GroupKind>> {
         if start || out.is_empty() {
             out.push(Vec::new());
         }
-        if enabled {
+        if enabled && kind != GroupKind::Static {
             out.last_mut().unwrap().push(kind);
         }
     }
@@ -1050,8 +1055,11 @@ pub fn arrow_spans_all(ctx: &egui::Context, title: &str) -> Vec<Vec<(GroupKind, 
         if start || out.is_empty() {
             out.push(Vec::new());
         }
-        out.last_mut().unwrap().push((kind, enabled));
+        if kind != GroupKind::Static {
+            out.last_mut().unwrap().push((kind, enabled));
+        }
     }
+    out.retain(|s| !s.is_empty());
     out
 }
 
@@ -1085,7 +1093,9 @@ fn group_list(mut raw: Vec<RawItem>) -> Vec<(egui::Id, GroupKind, bool, bool)> {
     raw.sort_by_key(|i| i.place);
     let mut out: Vec<(egui::Id, GroupKind, bool, bool)> = Vec::new();
     for i in raw {
-        let start = !i.cont && (i.brk || i.kind == GroupKind::Other || out.last().is_none_or(|l| l.1 != i.kind));
+        // The control after a static continues its span.
+        let after_static = out.last().is_some_and(|l| l.1 == GroupKind::Static);
+        let start = !i.cont && !after_static && (i.kind == GroupKind::Static || i.brk || i.kind == GroupKind::Other || out.last().is_none_or(|l| l.1 != i.kind));
         out.push((i.id, i.kind, start, i.enabled));
     }
     out
@@ -1110,6 +1120,27 @@ pub fn group_continue(ui: &egui::Ui) {
     }
 }
 
+/// A label or group box lies in the template before the next control, in its span: `starts` when it is the span's
+/// first member (a label has WS_GROUP), else it sits inside one (a group box has none). An arrow that reaches it
+/// stays where it is (`GroupKind::Static`). Call it right after `tab_index`, before the control.
+pub fn group_static(ui: &egui::Ui, starts: bool) {
+    let ctx = ui.ctx();
+    let Some(d) = cur_dlg(ctx) else { return };
+    if ctx.data(|m| m.get_temp::<bool>(egui::Id::new("fv_no_span"))).unwrap_or(false) {
+        return;
+    }
+    ctx.data_mut(|m| {
+        let place = m.get_temp::<Option<u32>>(egui::Id::new("fv_tab_index")).flatten();
+        let r: &mut Ring = m.get_temp_mut_or_default(d.with("fv_tab_ring"));
+        let id = d.with(("fv_static", r.items.len()));
+        let place = place.unwrap_or(10_000 + r.items.len() as u32);
+        r.items.push(RawItem { id, kind: GroupKind::Static, brk: false, cont: !starts, place, enabled: true });
+        r.brk = false;
+        r.cont = false;
+        r.start = false;
+    });
+}
+
 /// A group box drawn: the next control starts a group.
 fn group_break(ui: &egui::Ui) {
     let ctx = ui.ctx();
@@ -1124,7 +1155,12 @@ fn group_step(items: &[(egui::Id, GroupKind, bool, bool)], at: usize, back: bool
     let e = (at + 1..items.len()).find(|&k| items[k].2).unwrap_or(items.len());
     let n = e - s;
     // Round the span, past the disabled controls; nothing else enabled: stay.
-    (1..n).map(|i| s + (at - s + if back { n - i } else { i }) % n).find(|&k| items[k].3).unwrap_or(at)
+    // A static met on the way (the span's own first member after a wrap, a group box inside it) is no place
+    // for the focus: the arrow moves nothing.
+    match (1..n).map(|i| s + (at - s + if back { n - i } else { i }) % n).find(|&k| items[k].3) {
+        Some(k) if items[k].1 != GroupKind::Static => k,
+        _ => at,
+    }
 }
 
 /// The stop holding the focus: the focused control when it is one of

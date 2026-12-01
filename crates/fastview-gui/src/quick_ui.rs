@@ -689,6 +689,11 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
             // The template's tab order (538): Ia–Ic, the check box, the
             // checked radio, Ua–Uc, «Iтр», Uab, Ubc.
             crate::dialogs::tab_index(ui, k as u32);
+            if k == 2 {
+                // «Ic:» (WS_GROUP) begins the span of the combo box and the check box: ↓ from the check box
+                // wraps to it and stays (clone).
+                crate::dialogs::group_static(ui, true);
+            }
             pg.combo(ui, (42, cy, 150, 54), ["q_ia", "q_ib", "q_ic"][k], v, names, k != 1 || !f.calc_ib);
         }
         // No WS_GROUP: the check box is in the span of «Ic» (538 template).
@@ -702,7 +707,9 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
         pg.label(ui, (204, 88, 102, 8), "- ток точной работы", false, true);
         pg.label(ui, (24, 108, 162, 8), "* - только в сетях с изолированной нейтралью", false, true);
         pg.group(ui, (6, 138, 307, 109), "Напряжения");
+        // The group box «Напряжения» (no WS_GROUP) is the radio's predecessor in its span: ↑ stays.
         crate::dialogs::tab_index(ui, 4);
+        crate::dialogs::group_static(ui, true);
         if pg.radio(ui, (54, 150, 85, 10), "Фазные напряжения", !line, true) {
             f.line_voltages = false;
         }
@@ -800,6 +807,11 @@ fn zero_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
         pg.label(ui, (12, ly, 18, 8), ["Ia:", "Ib:", "Ic:"][k], true, !i_off);
         let v = match k { 0 => &mut f.ia, 1 => &mut f.ib, _ => &mut f.ic };
         crate::dialogs::tab_index(ui, k as u32);
+        if k == 2 {
+            // «Ic:» begins the span that ends with the radios and more: ↓ from its last control wraps to the
+            // label and stays (clone).
+            crate::dialogs::group_static(ui, true);
+        }
         pg.combo(ui, (36, cy, 132, 54), ["q_zia", "q_zib", "q_zic"][k], v, names, !i_off && calc);
     }
     pg.label(ui, (179, 57, 14, 8), "3Io:", true, !i_off);
@@ -959,6 +971,10 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
         // the span of «Ic» (539 template).
         crate::dialogs::group_continue(ui);
         crate::dialogs::tab_index(ui, 6 + m as u32);
+        if m == 0 {
+            // The first radio in the template's order: the group box «Приведение плеч» before it, ↑ stays.
+            crate::dialogs::group_static(ui, false);
+        }
         if pg.radio(ui, r, text, checked.contains(&m), true) {
             f.dif_reduction = m;
             f.dif_also.clear();
@@ -967,6 +983,9 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
     pg.group(ui, (6, 79, 306, 42), "Учет группы соединений");
     for (g, r, text) in [(0u8, (18, 91, 64, 10), "Не учитывать"), (1, (18, 103, 102, 10), "По последовательностям"), (2, (150, 103, 96, 10), "Цифровой треугольник")] {
         crate::dialogs::tab_index(ui, 20 + g as u32);
+        if g == 0 {
+            crate::dialogs::group_static(ui, true);
+        }
         if pg.radio(ui, r, text, f.dif_group == g, three) {
             f.dif_group = g;
         }
@@ -994,6 +1013,11 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
         for (k, (ly, cy), v) in [(0, (167, 165), ia), (1, (188, 186), ib), (2, (209, 207), ic)] {
             pg.label(ui, (15, ly, 24, 8), ["Ia:", "Ib:", "Ic:"][k], true, k == 0 || three);
             crate::dialogs::tab_index(ui, 3 + k as u32);
+            if k == 2 {
+                // «Ic:» begins the span of the combo box, the reduction radios and «<<» / «>>»: the wrap from
+                // the last of them reaches the label and stays (clone).
+                crate::dialogs::group_static(ui, true);
+            }
             pg.combo(ui, (45, cy, 150, 54), ["q_dia", "q_dib", "q_dic"][k], v, names, k == 0 || three);
         }
     }
@@ -1056,6 +1080,8 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
     // The «Kторм» combo box has no WS_GROUP: it ends the span of the three radios before it (539 template).
     crate::dialogs::group_continue(ui);
     crate::dialogs::tab_index(ui, 23);
+    // The group box «Расчет тока торможения» lies between the last «Учет группы» radio and this combo box.
+    crate::dialogs::group_static(ui, false);
     if let Some(k) = pg.choice(ui, (185, 362, 42, 30), "q_dif_kt", &kts, kcur, kt) {
         f.k_torm = kts[k].clone();
     }
