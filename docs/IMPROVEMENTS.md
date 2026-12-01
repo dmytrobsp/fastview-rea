@@ -392,3 +392,20 @@ misbehaves and the better behaviour is obvious (the maintainer,
   alone, the tooltip says «О программе» / «Сведения о программе», and Page Setup has no «Справка» (the other
   controls stay where they were). Reason: no help system will be used, so these entries are dead; the user's
   decision of 2026-12-01.
+- **The bad-channel-name box once per record, with an offer of the names' encoding (#321).** The original reruns the
+  record's definition list (the `.set`'s formulas, the quick analysis's, the rows kept without a channel) after every
+  operation that recomputes (invert / DC / ADC, value modes, stats rows, «Коэффициенты», the sample rate, a merge, the
+  batch `0x415780`), and each rerun that meets a formula naming a channel the record no longer has (names read in a
+  wrong code page do not match the names the formulas were written with) raises «Имя канала задано неправильно.»
+  (error 0x162, posted at `0x475680`) again, so such a record shows the box after every operation. Ours shows it once
+  per record (the first time, also when the open raises it); the later reruns stay silent, other failures keep their
+  boxes. Right after its OK a small dialog «Кодировка названий каналов» lists the code pages (866 MS-DOS,
+  Windows-1251, UTF-8, KOI8-R), each with how the record's first four non-ASCII channel names read in it, the
+  current one chosen: OK applies the chosen one exactly as «Кодировка» does (names re-decoded, references renamed,
+  #7) and runs the definition list again over the new names, Отмена leaves the record. No offer when every channel
+  name is ASCII or all code pages read them alike (the encoding is not the cause). The file parameters' «Кодировка»
+  combo shows UTF-8 / KOI8-R as an extra entry when the offer put the record there. Limits: the `.set` keeps a code
+  page as the original's 0 / 1 only, so UTF-8 / KOI8-R chosen on a record read in 1251 / 866 is not kept across a
+  save and reopen (866 / 1251 are); after the first box a failing formula of a quick analysis adds nothing and says
+  nothing more. Reason: a box that repeats after every operation blocks the work and tells the user nothing new; the
+  user's decision of 2026-12-01.

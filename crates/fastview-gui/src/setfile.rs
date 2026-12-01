@@ -950,7 +950,7 @@ impl App {
         let pass = d.settings_read(from_command);
         self.recompute_doc(di);
         for m in self.docs[di].settings_formulas(pass, None) {
-            self.dlg.push_alert(m);
+            self.push_batch_alert(di, m);
         }
         // The diagram windows and the view re-read their sections.
         self.setfile.sync = None;
@@ -2473,9 +2473,9 @@ mod tests {
 
     /// #174 (clone): a `.set` whose `CalculatedChannels` holds a definition that cannot be evaluated shows its box
     /// on load, and the definition stays in the list: the next command that runs the batch (a flag command on a
-    /// lane) shows the box again.
+    /// lane) stays silent — the box shows once per record (#321).
     #[test]
-    fn a_failing_definition_loaded_from_a_set_file_stays_and_boxes_again() {
+    fn a_failing_definition_loaded_from_a_set_file_stays_and_boxes_once() {
         let dir = temp_dir("failload");
         let cfg = write_record(&dir);
         let mut app = App::new();
@@ -2489,7 +2489,9 @@ mod tests {
         assert_eq!(app.docs[di].loose_defs, [("Q1".to_string(), "NoSuchChannel+1".to_string())]);
         app.dlg.alerts.clear();
         app.after_flag_command(crate::chansel::ChanFlag::Invert);
-        assert_eq!(app.dlg.alerts.len(), 1, "the box again after a flag command");
+        // The bad-name box is the record's once (ours, #321): the failing definition stays and fails silently.
+        assert!(app.dlg.alerts.is_empty(), "no second box after a flag command");
+        assert_eq!(app.docs[di].loose_defs.len(), 1, "the definition stays");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
