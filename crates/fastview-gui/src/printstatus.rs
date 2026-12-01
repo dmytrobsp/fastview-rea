@@ -20,8 +20,6 @@ impl Status {
 
 #[cfg(windows)]
 pub use imp::{abort_proc, Status};
-#[cfg(all(windows, not(test)))]
-pub use imp::current;
 
 #[cfg(windows)]
 mod imp {
@@ -112,6 +110,7 @@ mod imp {
     }
 
     /// The window of the job in progress on this thread, 0 when there is none.
+    #[cfg(test)]
     pub fn current() -> isize {
         DIALOG.with(Cell::get)
     }
@@ -290,6 +289,19 @@ mod imp {
                 }
                 assert!(s.aborted(), "key {vk:#x} pressed the cancel button");
             }
+        }
+
+        /// #302: the program's process manifest (resource 1, `comctl6.manifest`) asks for the common controls' version 6
+        /// (the system's visual styles), as the original's does, so the status window's button and every native control
+        /// of ours are themed. The test binary has no resources, so the manifest's text and the build's wiring are
+        /// checked here; the look is checked on a clone.
+        #[test]
+        fn the_program_manifest_asks_for_the_common_controls_v6() {
+            let manifest = include_str!("../comctl6.manifest");
+            assert!(manifest.contains("Microsoft.Windows.Common-Controls") && manifest.contains("version=\"6.0.0.0\""));
+            assert!(!manifest.contains("dpiAware") && !manifest.contains("requestedExecutionLevel"), "nothing but the dependency");
+            let build = include_str!("../build.rs");
+            assert!(build.contains("1 24 \\\"comctl6.manifest"), "resource 1 of type RT_MANIFEST is the process's manifest");
         }
 
         /// The real window (made hidden, never shown): its class, title, size (the measured client plus the frame), the
