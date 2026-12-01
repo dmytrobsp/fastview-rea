@@ -1229,23 +1229,16 @@ pub(crate) fn scroll_menu(ui: &mut egui::Ui, id: egui::Id, r: &egui::Response, r
     ScrollMenu { open: true, chosen: out.chosen.map(|k| (k, at_click)) }
 }
 
-/// The oscillogram's vertical bar (`hidden_end` > 0) lays its thumb out on whole pixels: the first row the floor of
-/// its place and the thumb two rows over the floor of the proportional length (clone, SYN_A: 127 rows shown for
-/// 298 * 240 / 559 = 127.9); the other bars keep the exact values.
-fn own_floor(v: f32, hidden_end: f32) -> f32 {
-    if hidden_end > 0.0 {
-        v.floor()
-    } else {
-        v
-    }
+/// The window bars lay their thumb out on whole pixels: the first row (column) the floor of its place and the thumb two
+/// over the floor of the proportional length, the shown line being that floor (clone, #312: SYN_A's vertical thumb 127
+/// rows for 127.9; the horizontal one 64 columns, 22 to 85, ours' fractional end had straddled two columns). The
+/// planes' bars have their own code (diagram_ui).
+fn own_floor(v: f32, _hidden_end: f32) -> f32 {
+    v.floor()
 }
 
-fn own_thumb(v: f32, hidden_end: f32) -> f32 {
-    if hidden_end > 0.0 {
-        v.floor() + 2.0
-    } else {
-        v
-    }
+fn own_thumb(v: f32, _hidden_end: f32) -> f32 {
+    v.floor() + 2.0
 }
 
 /// A held scroll-bar arrow or track: the first repeat comes this long after the press, as measured in the
@@ -4267,6 +4260,34 @@ mod menu_tests {
         assert_eq!(ends.len(), 2, "two end rows");
         assert!(ends.iter().all(|e| e.height() == 1.0));
         assert_eq!((ends[0].top(), ends[1].bottom()), (thumb.top(), thumb.bottom()), "at the thumb's ends");
+    }
+
+    /// #312 (clone): a horizontal window bar's thumb is on whole columns, its length the whole part of the exact one
+    /// (the oscillogram's: columns 22 to 85, ours' end straddled two columns).
+    #[test]
+    fn a_horizontal_window_bars_thumb_is_on_whole_columns() {
+        let ctx = egui::Context::default();
+        let mut shapes = Vec::new();
+        for t in [0.0, 0.05] {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), ..Default::default() };
+            shapes = ctx
+                .run(raw, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        scrollbar(ui, Rect::from_min_size(Pos2::new(100.0, 500.0), Vec2::new(300.0, 16.0)), true, 333.3, 1000.0, 300.0, 10.0, 10.0, 0.0);
+                    });
+                })
+                .shapes;
+        }
+        let ink: Vec<Rect> = shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Rect(r) if (r.fill == Color32::from_gray(133) || r.fill == Color32::from_gray(147)) && r.rect.height() == 2.0 => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        let (l, r) = (ink.iter().map(|r| r.left()).fold(f32::MAX, f32::min), ink.iter().map(|r| r.right()).fold(f32::MIN, f32::max));
+        assert_eq!((l.fract(), r.fract()), (0.0, 0.0), "whole columns: {l} to {r}");
+        assert_eq!(r - l, 61.0, "268 * 300 / 1300 = 61.8: 61 columns");
     }
 
     /// #296 review: the vertical bar keeps the position its command set (`0x45d870` calls SetScrollPos with the
