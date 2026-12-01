@@ -2473,7 +2473,7 @@ mod tests {
 
     /// #174 (clone): a `.set` whose `CalculatedChannels` holds a definition that cannot be evaluated shows its box
     /// on load, and the definition stays in the list: the next command that runs the batch (a flag command on a
-    /// lane) shows the box again.
+    /// lane) stays silent — the box shows once per record (#321).
     #[test]
     fn a_failing_definition_loaded_from_a_set_file_stays_and_boxes_once() {
         let dir = temp_dir("failload");
