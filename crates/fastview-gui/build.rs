@@ -120,6 +120,7 @@ fn warn_if_no_windres() {
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/icon_art.rs");
+    println!("cargo:rerun-if-changed=comctl6.manifest");
     println!("cargo:rerun-if-env-changed=RC");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
@@ -129,6 +130,9 @@ fn main() {
     fs::write(out.join("fastview.ico"), ico()).expect("write fastview.ico");
     // Resource 1 is the lowest id: the icon Explorer shows.
     let rc = out.join("fastview.rc");
-    fs::write(&rc, "1 ICON \"fastview.ico\"\n").expect("write fastview.rc");
+    // Resource 2 (RT_MANIFEST = 24) is not the process's manifest (that is id 1, which the program does not have):
+    // an activation context made from it gives a window the common controls' version 6, see `printstatus.rs`.
+    fs::copy("comctl6.manifest", out.join("comctl6.manifest")).expect("copy comctl6.manifest");
+    fs::write(&rc, "1 ICON \"fastview.ico\"\n2 24 \"comctl6.manifest\"\n").expect("write fastview.rc");
     embed_resource::compile(&rc, embed_resource::NONE);
 }
