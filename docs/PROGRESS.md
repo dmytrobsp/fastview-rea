@@ -4,43 +4,41 @@ The current state, in short. This page is rewritten when things change, never ap
 What happened before is in the milestones' ledgers ([milestones/](milestones/README.md)), the record of the original
 ([original/](original/README.md)), [history/](history/) and `git log`.
 
-Last rewritten: 2026-11-26 (milestone 0.7.1 merged and released as v0.7.1; no milestone in flight).
+Last rewritten: 2026-12-01 (milestone 0.7.2 merged and released as v0.7.2; no milestone in flight).
 
 ## Latest release
 
-- **v0.7.1**, 2026-11-26: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.7.1). Linux x86-64,
-  Windows x86-64 and macOS (universal) archives. Milestone 0.7.1: 0.7.0's follow-ups and verification debt — the
-  `.cfg`'s numbers through atof, short BINARY records, drop cursors and first floats, the Shift wheel's back-step,
-  scaling up to 200 %, system dialogs outside the frame, menus bounded by the work area, zero-height frequency bars and
-  the real print; every fixed issue run side by side with the original in Windows VMs at the end.
-- v0.7.0, 2026-11-01: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.7.0).
+- **v0.7.2**, 2026-12-01: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.7.2). Linux x86-64,
+  Windows x86-64 and macOS (universal) archives. Milestone 0.7.2: every open bug and fidelity gap fixed before the
+  rework (72 issues) — the load's single build, the merge bar, non-finite lanes, scroll bars as the system's (look and
+  held cadence), plane extents by GDI's rules, the printing status window and per-page jobs, display scaling to 200 %,
+  the dialog manager's arrow rules; the eyedropper and the exe's icon added; `.osc` and the help entries removed. Three
+  whole-milestone reviews and four rounds of side-by-side runs on Hyper-V clones.
+- v0.7.1, 2026-11-26: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.7.1).
 
 ## Where the reconstruction stands
 
-- Every engine and the UI layer read and reconciled: the record runs L1–L9.439 ([original/](original/README.md)); 91.8 %
+- Every engine and the UI layer read and reconciled: the record runs L1–L9.462 ([original/](original/README.md)); 91.8 %
   of the program's own code is in cited functions (`tools/coverage.py`, last counted for 0.7.0).
 - Deliberate improvements: [IMPROVEMENTS.md](IMPROVEMENTS.md); differences the maintainer accepted:
   [ACCEPTED-DIFFERENCES.md](ACCEPTED-DIFFERENCES.md).
 - Windows VMs for side-by-side runs: the testbox clones (`tools/vm/clone.sh`) on a Linux host, local Hyper-V clones
-  (`tools/vm/hyperv.ps1`) on a Windows host ([agents/windows-testing.md](agents/windows-testing.md)).
+  (`tools/vm/hyperv.ps1`, with a GPU-P option) on a Windows host ([agents/windows-testing.md](agents/windows-testing.md)).
 
 ## In flight
 
-- No milestone. The next one is proposed from the `later` queue — fidelity bugs and differences from the original
-  first, then improvements, then new features — and starts once it is agreed.
+- No milestone. No known bug is open: everything left is in `later` (improvements and features).
 
 ## Next topics
 
-- **Waiting for the maintainer:** #198 / #199 (accept MSVCR120's atof rounding and towlower differences?), #180 (the
-  original's black print margins — decode first), #155 (scale the graph — design) and #156 (several diagrams, pop-out —
-  design); a lean rebuild of the testbox Windows base (clones die at the overlay cap; the cap is 4 GB meanwhile).
-- **0.7.1's leftovers** (all in `later`): the verification's residuals #224–#236 and #238–#247; #219, #209, #211.
-- **The maintainer's new direction (filed 2026-10-30, all `improvement`):** translations (#88), anti-aliased
-  waveforms keeping every sample exact (#89), and — designed
-  together, `size:l` — light / dark themes replacing the nine «Стиль» skins (#91) with a simpler modern look (#92);
-  #19 / #20 (per-skin fidelity) are on hold for them.
-- **Formats not supported** (accepted differences): `.sto` (#49) and `.osc` (#59); #72 needs no more samples (the users' records, at their own rates, were enough).
-- The rest of the queue: the `later` milestone (`gh issue list -m later -S '-label:triage'`).
+- **Next milestone, to be agreed with the maintainer (design first, `size:l`):** floating panes and diagrams as real
+  windows (#156, with #209 and #211 folded in; it also carries #290's top-appbar menu case).
+- **Then, in the maintainer's order:** anti-aliased waveforms keeping every sample exact (#89) and scaling the graph
+  with the OS (#155); then translations (#88) with the light / dark themes and a simpler modern look (#91 / #92), which
+  replace the nine «Стиль» skins (the non-default skins are not matched: #19 / #20).
+- **Also in `later`:** vector printing (#263), the coefficients grid's Ctrl+A / Delete / copy-paste (#286), the
+  finder's shell namespace and icons (#39).
+- The Hyper-V base's evaluation expires about 2027-02-24: rebuild it with `tools/vm/hyperv-base.ps1` before then.
 
 ## Where things live
 
