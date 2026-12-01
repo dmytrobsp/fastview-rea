@@ -313,6 +313,12 @@ const DECOR_FONT: FontId = FontId::proportional(10.5);
 /// The header/footer line pitch `T` (≈ the cell height of that font).
 const T: f32 = 12.0;
 
+// Pages rendered on this thread (a test counts them to see when a print job renders its pages).
+#[cfg(test)]
+thread_local! {
+    pub static PAGES_RENDERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl App {
     /// The oscillogram plan of document `di` for a device (`0x4054b0`).
     pub fn osc_plan(&self, di: usize, dev: &Device, setup: &PageSetup) -> OscPlan {
@@ -513,6 +519,8 @@ impl App {
 
     /// Render page `idx` of a job.
     pub fn render_page(&mut self, fonts: &egui::FontDefinitions, job: &Job, idx: usize, preview: bool) -> Canvas {
+        #[cfg(test)]
+        PAGES_RENDERED.with(|c| c.set(c.get() + 1));
         let (dev, plan) = (&job.dev, &job.plan);
         let k = dev.k();
         let rdev = dev.margin_rect(&job.setup);

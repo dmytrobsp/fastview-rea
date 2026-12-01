@@ -197,8 +197,9 @@ fn cups_option(line: &str, key: &str) -> Option<String> {
 }
 
 /// Print `count` pages on `printer` as a job named `title`; `make(n)` renders page `n`, called inside the job
-/// (between its StartPage and EndPage, #307) so that the status window's page line advances as each page is made.
-pub fn print(printer: &str, title: &str, count: usize, make: &mut dyn FnMut(usize) -> Canvas, dev: &Device, setup: &PageSetup, status: &crate::printstatus::Status) -> Result<(), String> {
+/// (between its StartPage and EndPage, #307) so that the status window's page line advances as each page is made;
+/// `None` (the page's document is gone) ends the job.
+pub fn print(printer: &str, title: &str, count: usize, make: &mut dyn FnMut(usize) -> Option<Canvas>, dev: &Device, setup: &PageSetup, status: &crate::printstatus::Status) -> Result<(), String> {
     imp::print(printer, title, count, make, dev, setup, status)
 }
 
@@ -216,16 +217,21 @@ pub trait PageSink {
 }
 
 /// The job's page loop, each page made where it is sent: page `n` begins (the status line moves, StartPage), is
-/// rendered by `make`, is put, and ends; then the next. The user's cancel is looked at before every page, so a
-/// cancelled job renders no page it will not send. Answers whether the job ran to its end.
+/// rendered by `make`, is put, and ends; then the next. The user's cancel is looked at before a page begins and again
+/// after it begins (the status line pumps the window's messages, a cancel can arrive there), so a cancelled job
+/// renders and sends no page after the cancel. A page that cannot be made (`None`) stops the job too. Answers whether
+/// the job ran to its end; the caller aborts the document when it did not.
 #[cfg(any(windows, test))]
-pub fn feed_pages(count: usize, make: &mut dyn FnMut(usize) -> Canvas, sink: &mut dyn PageSink) -> bool {
+pub fn feed_pages(count: usize, make: &mut dyn FnMut(usize) -> Option<Canvas>, sink: &mut dyn PageSink) -> bool {
     for n in 0..count {
         if sink.aborted() {
             return false;
         }
         sink.begin_page(n);
-        let page = make(n);
+        if sink.aborted() {
+            return false;
+        }
+        let Some(page) = make(n) else { return false };
         sink.put_page(&page);
         sink.end_page();
     }
@@ -363,9 +369,9 @@ mod imp {
         Some(Device::printable(setup.oriented(p.mm), setup.oriented_margins(p.margins), PDF_DPI))
     }
 
-    pub fn print(printer: &str, title: &str, count: usize, make: &mut dyn FnMut(usize) -> Canvas, dev: &Device, _setup: &PageSetup, _status: &crate::printstatus::Status) -> Result<(), String> {
+    pub fn print(printer: &str, title: &str, count: usize, make: &mut dyn FnMut(usize) -> Option<Canvas>, dev: &Device, _setup: &PageSetup, _status: &crate::printstatus::Status) -> Result<(), String> {
         // CUPS takes the whole job as one PDF: every page is made first.
-        let pages: Vec<Canvas> = (0..count).map(&mut *make).collect();
+        let pages: Vec<Canvas> = (0..count).map(&mut *make).collect::<Option<_>>().ok_or("страница недоступна")?;
         let path = std::env::temp_dir().join(format!("fastview-print-{}.pdf", std::process::id()));
         std::fs::write(&path, pdf_bytes(&pages, dev)).map_err(|e| e.to_string())?;
         let out = Command::new("lp").args(["-d", printer, "-t", title]).arg(&path).output().map_err(|e| format!("lp: {e}"))?;
@@ -796,7 +802,7 @@ mod imp {
         }
     }
 
-    pub fn print(printer: &str, title: &str, count: usize, make: &mut dyn FnMut(usize) -> Canvas, _dev: &Device, setup: &PageSetup, status: &crate::printstatus::Status) -> Result<(), String> {
+    pub fn print(printer: &str, title: &str, count: usize, make: &mut dyn FnMut(usize) -> Option<Canvas>, _dev: &Device, setup: &PageSetup, status: &crate::printstatus::Status) -> Result<(), String> {
         let hdc = dc(printer, setup).ok_or("Принтер недоступен.")?;
         let name = wide(title);
         let info = DOCINFOW { cbSize: std::mem::size_of::<DOCINFOW>() as i32, lpszDocName: name.as_ptr(), lpszOutput: std::ptr::null(), lpszDatatype: std::ptr::null(), fwType: 0 };
@@ -812,10 +818,11 @@ mod imp {
             }
         }
         // The pages are made one by one inside the job (#307), the cancel looked at before each.
-        feed_pages(count, make, &mut GdiSink { hdc, status });
-        // SAFETY: the DC of this job. An aborted job is `AbortDoc`, a finished one `EndDoc`.
+        let done = feed_pages(count, make, &mut GdiSink { hdc, status });
+        // SAFETY: the DC of this job. A job that stopped (cancelled, or a page that could not be made) is `AbortDoc`,
+        // a finished one `EndDoc`.
         unsafe {
-            if status.aborted() {
+            if !done || status.aborted() {
                 AbortDoc(hdc);
             } else {
                 EndDoc(hdc);
@@ -838,14 +845,20 @@ mod tests {
         struct Rec<'a> {
             log: &'a RefCell<Vec<String>>,
             cancel_after: Option<usize>,
+            cancel_at_begin: Option<usize>,
+            cancel_in_begin: std::cell::Cell<bool>,
             sent: usize,
         }
         impl PageSink for Rec<'_> {
             fn aborted(&self) -> bool {
-                self.cancel_after.is_some_and(|n| self.sent >= n)
+                self.cancel_after.is_some_and(|n| self.sent >= n) || self.cancel_in_begin.get()
             }
             fn begin_page(&mut self, n: usize) {
                 self.log.borrow_mut().push(format!("begin {n}"));
+                // A cancel that arrives while the page line pumps the window's messages.
+                if self.cancel_at_begin == Some(n) {
+                    self.cancel_in_begin.set(true);
+                }
             }
             fn put_page(&mut self, page: &Canvas) {
                 self.sent += 1;
@@ -855,23 +868,31 @@ mod tests {
                 self.log.borrow_mut().push("end".into());
             }
         }
-        let run = |count: usize, cancel_after: Option<usize>| {
+        let run = |count: usize, cancel_after: Option<usize>, cancel_at_begin: Option<usize>| {
             let log = RefCell::new(Vec::new());
             let mut make = |n: usize| {
                 log.borrow_mut().push(format!("make {n}"));
-                Canvas::white(n + 1, 1)
+                (n < 5).then(|| Canvas::white(n + 1, 1))
             };
-            let done = feed_pages(count, &mut make, &mut Rec { log: &log, cancel_after, sent: 0 });
+            let done = feed_pages(count, &mut make, &mut Rec { log: &log, cancel_after, cancel_at_begin, cancel_in_begin: std::cell::Cell::new(false), sent: 0 });
             (done, log.into_inner())
         };
-        let (done, log) = run(2, None);
+        let (done, log) = run(2, None, None);
         assert!(done);
         assert_eq!(log, ["begin 0", "make 0", "put 1x1", "end", "begin 1", "make 1", "put 2x1", "end"], "page by page, made inside the job");
         // Cancelled after the first page: the second is neither begun nor made.
-        let (done, log) = run(3, Some(1));
+        let (done, log) = run(3, Some(1), None);
         assert!(!done);
         assert_eq!(log, ["begin 0", "make 0", "put 1x1", "end"]);
-        assert!(run(0, None).1.is_empty());
+        assert!(run(0, None, None).1.is_empty());
+        // A cancel that arrives while page 1 begins: it is begun, but not made or put.
+        let (done, log) = run(3, None, Some(1));
+        assert!(!done);
+        assert_eq!(log, ["begin 0", "make 0", "put 1x1", "end", "begin 1"]);
+        // A page that cannot be made ends the job.
+        let (done, log) = run(7, None, None);
+        assert!(!done);
+        assert_eq!(log.last().map(String::as_str), Some("make 5"));
     }
 
     #[test]

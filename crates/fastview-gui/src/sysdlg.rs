@@ -294,8 +294,9 @@ pub fn run_queued() {
 /// Where the dialog runs. Windows: on the UI thread, but from a message posted to the frame, so
 /// outside winit's handler — a dialog run on a worker thread owned by our window made its keyboard
 /// input crawl (clone, SendKeys into the file name). Tests: a thread. Elsewhere: here.
-fn start(runner: Box<dyn FnOnce() -> Picked + Send>) -> Receiver<Picked> {
+fn start(runner: Box<dyn FnOnce() -> Picked + Send>, in_frame_ok: bool) -> Receiver<Picked> {
     let (tx, rx) = channel();
+    let _ = in_frame_ok;
     #[cfg(all(windows, not(test)))]
     {
         QUEUE.with(|q| {
@@ -305,8 +306,14 @@ fn start(runner: Box<dyn FnOnce() -> Picked + Send>) -> Receiver<Picked> {
             }))
         });
         if !crate::minsize::post_run() {
-            // No frame to post to: asked now, here.
-            run_queued();
+            if in_frame_ok {
+                // No frame to post to: asked now, here.
+                run_queued();
+            } else {
+                // A job that reaches the program by a pointer (the print, #307) must not run inside the frame that
+                // asked for it: dropped, its sender goes with it and the asker sees a failed start.
+                QUEUE.with(|q| q.borrow_mut().pop_back());
+            }
         }
         rx
     }
@@ -354,6 +361,8 @@ impl App {
         if self.sysdlg.is_some() {
             return;
         }
+        // The print makes its pages through a pointer to the program: never from inside a frame.
+        let in_frame_ok = !matches!(job, Job::Print(_));
         #[cfg(test)]
         let runner: Box<dyn FnOnce() -> Picked + Send> = {
             drop(job);
@@ -370,7 +379,7 @@ impl App {
         };
         #[cfg(all(not(windows), not(test)))]
         let runner: Box<dyn FnOnce() -> Picked + Send> = Box::new(move || run(job));
-        self.sysdlg = Some(Pending { rx: start(runner), then: Box::new(then) });
+        self.sysdlg = Some(Pending { rx: start(runner, in_frame_ok), then: Box::new(then) });
     }
 
     /// A system dialog is up (its worker has not answered yet).
