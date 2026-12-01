@@ -2182,8 +2182,9 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
     let free = (len - thumb_len).max(1.0);
     // The position runs to M + 1 (clone: a drag to the end reads 7038 of 10000 - 2963); the thumb sits at the end from M on.
     let pos = pos.clamp(0, m.max(0) + 1);
-    // The thumb's first row is the whole pixel below (clone: ten steps of the original's thumb, 535, 538, 540 ... 554,
-    // where rounding gave 536 ... 549).
+    // The thumb's place is the whole pixel below (clone: ten steps of the original's thumb, whose first BODY rows were
+    // 535, 538, 540 ... 554, where rounding gave 536 ... 549; the thumb's own first row, the paler end, is the one
+    // above: 534, 537 ...).
     let start = lo + (free * pos.min(m.max(0)) as f32 / m.max(1) as f32).floor();
     let hot = resp.hovered() || resp.dragged();
     if hot {
@@ -3287,7 +3288,7 @@ mod tests {
     }
 
     /// #279 (clone): the thumb's first row is the pixel below the position's exact place, not the nearest (ten
-    /// steps of the original's thumb on a zoomed plane: 535, 538, 540, 542, 544, 546, 548, 550, 552, 554).
+    /// steps of the original's thumb on a zoomed plane, its first body rows (the thumb's own first row, the paler end, is one above): 535, 538, 540, 542, 544, 546, 548, 550, 552, 554).
     #[test]
     fn a_plane_scroll_bars_thumb_starts_on_the_whole_pixel_below() {
         for (pos, row) in [(3500, 209.0), (3800, 217.0), (4700, 241.0)] {

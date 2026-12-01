@@ -6407,7 +6407,7 @@ mod window_tests {
 
     /// Pages 538 / 539 / 543 of the quick-analysis sheet: no check, radio or push button shares a span with
     /// the page list, so the arrows never reach it (clone focus traces: 538's radios go on to the edit /
-    /// stay, 539's stay, 543's three radios go round among themselves; the combos and edits that end
+    /// stay, 539's stay, 543's two radios stay at the ends of their pair; the combos and edits that end
     /// these pages' last spans keep the arrows) (#284).
     #[test]
     fn the_page_list_is_out_of_the_arrows_reach_on_the_combo_ended_pages() {
@@ -6589,14 +6589,21 @@ mod window_tests {
         w.idle(4);
         let at = |w: &Win| w.ctx.memory(|m| m.focused());
         let combo = at(&w);
+        // Ours holds no egui focus until the first key (the original starts on the «Ia» combo); three Tabs end on
+        // the checked radio in both.
+        assert_eq!(combo, None);
+        let mut kinds = Vec::new();
         for _ in 0..3 {
             w.key(egui::Key::Tab);
+            kinds.push(focused_kind(&w.ctx, "fv_quick_sheet"));
         }
+        assert_eq!(kinds, [Some(GroupKind::Other), Some(GroupKind::Other), Some(GroupKind::Radio)], "two combos, then the radio");
         let radio1 = at(&w);
         assert_eq!(focused_kind(&w.ctx, "fv_quick_sheet"), Some(GroupKind::Radio), "the third Tab: the checked radio");
         w.key(egui::Key::ArrowDown);
         let radio2 = at(&w);
         assert_ne!(radio2, radio1, "↓ reaches the second radio");
+        assert_eq!(focused_kind(&w.ctx, "fv_quick_sheet"), Some(GroupKind::Radio), "the second stop is a radio");
         w.key(egui::Key::ArrowDown);
         assert_eq!(at(&w), radio2, "↓ from the last stays");
         w.key(egui::Key::ArrowUp);
@@ -6605,7 +6612,8 @@ mod window_tests {
         assert_eq!(at(&w), radio1, "↑ from the first stays");
         w.key(egui::Key::Tab);
         let edit = at(&w);
-        assert!(edit != radio1 && edit != radio2 && edit != combo);
+        assert!(edit != radio1 && edit != radio2);
+        assert_eq!(focused_kind(&w.ctx, "fv_quick_sheet"), Some(GroupKind::Other), "the stop after the radios is an edit");
         for k in [egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowUp, egui::Key::ArrowUp] {
             w.key(k);
             assert_eq!(at(&w), edit, "an edit keeps the arrows' focus ({k:?})");

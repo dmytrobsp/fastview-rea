@@ -294,7 +294,7 @@ misbehaves and the better behaviour is obvious (the maintainer,
   to PDF, Letter and A4) the original's printed and previewed oscillogram page fills only the upper-left part of the
   margin rectangle and the rest is black — its memory bitmap's unpainted area stretched in (`0x405970`, MM_ISOTROPIC).
   Ours always fits the view to the margin rectangle. The black area starts at the same column with and without the
-  vertical scroll bar, at any window size and lane count (clone, #313). Reason: black areas on paper waste toner and
+  vertical scroll bar, at both window sizes tried (1200 × 700 and maximised) and with 6 or 24 lanes (clone, #313). Reason: black areas on paper waste toner and
   hide nothing useful; the decision of the 2026-11-27 triage (the rule behind the black area was not decoded).
 - **A визир switched on beyond the end of a short record (#251).** The original's ribbon toggle (`0x45c120`) clamps the
   placed sample only at 0. On a record shorter than three quarters of the plot, В2 / В3 land past the last sample. The
