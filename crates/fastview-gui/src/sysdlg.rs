@@ -169,11 +169,24 @@ pub fn mfc_centres(visible_before: bool, child: bool, moved_itself: bool, owner_
     !visible_before && !child && !moved_itself && !owner_minimised
 }
 
-/// What MFC's `CenterWindow` centres a popup over: its owner when it is visible and not minimised, else the work area
-/// of the main window's monitor (`owner` is the owner's rectangle when it qualifies).
+/// A rectangle as (left, top, right, bottom).
 #[cfg(any(windows, test))]
-pub fn centre_base(owner: Option<(i32, i32, i32, i32)>, main_work: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
-    owner.unwrap_or(main_work)
+pub type Rect4 = (i32, i32, i32, i32);
+
+/// Where MFC's `CenterWindow` puts a popup of `size`: centred over its owner when that is visible and not minimised
+/// (`owner`: its rectangle, `owner_work`: its monitor's work area), else over the work area of the main window's
+/// monitor (`main_work`); kept on that work area. `None` when the monitor it needs could not be read: the dialog is
+/// left where it is, not put by a guess.
+#[cfg(any(windows, test))]
+pub fn centre_place(owner: Option<(Rect4, Option<Rect4>)>, size: (i32, i32), main_work: Option<Rect4>) -> Option<(i32, i32)> {
+    let (base, work) = match owner {
+        Some((rect, work)) => (rect, work?),
+        None => {
+            let work = main_work?;
+            (work, work)
+        }
+    };
+    Some(centred_over(base, size, work))
 }
 
 /// MFC's centring of the driver's dialog (#306, #240), as a thread hook for the duration of a task that raises one:
@@ -194,16 +207,13 @@ mod centre {
     /// The class atom of `#32770`, the system's dialog class.
     const DIALOG_ATOM: u32 = 0x8002;
 
-    fn work_of(w: HWND) -> (i32, i32, i32, i32) {
+    /// The work area of the monitor `w` is on; `None` when it cannot be read.
+    fn work_of(w: HWND) -> Option<(i32, i32, i32, i32)> {
         // SAFETY: plain queries.
         unsafe {
             let mut mi: MONITORINFO = std::mem::zeroed();
             mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-            if GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut mi) != 0 {
-                (mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom)
-            } else {
-                (i32::MIN / 2, i32::MIN / 2, i32::MAX / 2, i32::MAX / 2)
-            }
+            (GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut mi) != 0).then_some((mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom))
         }
     }
 
@@ -223,14 +233,15 @@ mod centre {
                     let owner = GetWindow(h, GW_OWNER);
                     let minimised = !owner.is_null() && IsIconic(owner) != 0;
                     if super::mfc_centres(visible_before, style(h) & WS_CHILD != 0, (now.left, now.top) != (before.left, before.top), minimised) {
-                        let main = GetAncestor(owner, GA_ROOTOWNER);
                         let qualifying = !owner.is_null() && IsWindowVisible(owner) != 0;
                         let mut o: RECT = std::mem::zeroed();
-                        let base = if qualifying && GetWindowRect(owner, &mut o) != 0 { Some((o.left, o.top, o.right, o.bottom)) } else { None };
-                        let monitor_of = if qualifying { owner } else { main };
-                        let work = work_of(monitor_of);
-                        let (x, y) = super::centred_over(super::centre_base(base, work), (before.right - before.left, before.bottom - before.top), work);
-                        SetWindowPos(h, std::ptr::null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                        let owner_info = (qualifying && GetWindowRect(owner, &mut o) != 0).then(|| ((o.left, o.top, o.right, o.bottom), work_of(owner)));
+                        // The main window, for a dialog with no usable owner: our frame.
+                        let main = crate::minsize::frame().unwrap_or_else(|| GetAncestor(owner, GA_ROOTOWNER));
+                        let size = (before.right - before.left, before.bottom - before.top);
+                        if let Some((x, y)) = super::centre_place(owner_info, size, work_of(main)) {
+                            SetWindowPos(h, std::ptr::null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                        }
                     }
                     r
                 }
@@ -252,8 +263,9 @@ mod centre {
                 let h = w as HWND;
                 if cs.style as u32 & WS_CHILD == 0 && GetClassLongW(h, GCW_ATOM) == DIALOG_ATOM && GetPropW(h, PROP.as_ptr()).is_null() {
                     let old = SetWindowLongPtrW(h, GWLP_WNDPROC, dialog_proc as *const () as isize);
-                    if old != 0 {
-                        SetPropW(h, PROP.as_ptr(), old as _);
+                    // Without the property the procedure could not call the old one: put it back.
+                    if old != 0 && SetPropW(h, PROP.as_ptr(), old as _) == 0 {
+                        SetWindowLongPtrW(h, GWLP_WNDPROC, old);
                     }
                 }
             }
@@ -500,12 +512,15 @@ mod tests {
         assert!(!mfc_centres(false, true, false, false), "a child");
         assert!(!mfc_centres(false, false, true, false), "it moved itself");
         assert!(!mfc_centres(false, false, false, true), "the owner is minimised");
-        let work = (0, 0, 1280, 752);
-        assert_eq!(centre_base(Some((100, 100, 300, 200)), work), (100, 100, 300, 200));
-        assert_eq!(centre_base(None, work), work);
-        // Over the work area, a 640 x 480 dialog is in its middle; near the corner it is kept on the monitor.
-        assert_eq!(centred_over(centre_base(None, work), (640, 480), work), (320, 136));
-        assert_eq!(centred_over((1200, 700, 1280, 752), (640, 480), work), (640, 272));
+        let work = Some((0, 0, 1280, 752));
+        // Over its owner; with no owner over the main window's work area (a 640 x 480 dialog in its middle).
+        assert_eq!(centre_place(Some(((100, 100, 300, 200), work)), (80, 40), work), Some((160, 130)));
+        assert_eq!(centre_place(None, (640, 480), work), Some((320, 136)));
+        // Near a corner it is kept on the monitor.
+        assert_eq!(centre_place(Some(((1200, 700, 1280, 752), work)), (640, 480), work), Some((640, 272)));
+        // A monitor that cannot be read: no move, never a guessed place.
+        assert_eq!(centre_place(None, (640, 480), None), None);
+        assert_eq!(centre_place(Some(((0, 0, 10, 10), None)), (6, 6), work), None);
     }
 
     /// A cancelled dialog does nothing.
