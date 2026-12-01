@@ -196,9 +196,40 @@ fn cups_option(line: &str, key: &str) -> Option<String> {
     None
 }
 
-/// Print rendered pages on `printer` as a job named `title`.
-pub fn print(printer: &str, title: &str, pages: &[Canvas], dev: &Device, setup: &PageSetup, status: &crate::printstatus::Status) -> Result<(), String> {
-    imp::print(printer, title, pages, dev, setup, status)
+/// Print `count` pages on `printer` as a job named `title`; `make(n)` renders page `n`, called inside the job
+/// (between its StartPage and EndPage, #307) so that the status window's page line advances as each page is made.
+pub fn print(printer: &str, title: &str, count: usize, make: &mut dyn FnMut(usize) -> Canvas, dev: &Device, setup: &PageSetup, status: &crate::printstatus::Status) -> Result<(), String> {
+    imp::print(printer, title, count, make, dev, setup, status)
+}
+
+/// What a page-by-page job needs of its target (the printer's DC on Windows).
+#[cfg(any(windows, test))]
+pub trait PageSink {
+    /// The user cancelled (the status window's button): no further page is made.
+    fn aborted(&self) -> bool;
+    /// Page `n` begins: the status window's page line, the driver's StartPage.
+    fn begin_page(&mut self, n: usize);
+    /// The finished page's pixels go to the target.
+    fn put_page(&mut self, page: &Canvas);
+    /// The page ends (EndPage).
+    fn end_page(&mut self);
+}
+
+/// The job's page loop, each page made where it is sent: page `n` begins (the status line moves, StartPage), is
+/// rendered by `make`, is put, and ends; then the next. The user's cancel is looked at before every page, so a
+/// cancelled job renders no page it will not send. Answers whether the job ran to its end.
+#[cfg(any(windows, test))]
+pub fn feed_pages(count: usize, make: &mut dyn FnMut(usize) -> Canvas, sink: &mut dyn PageSink) -> bool {
+    for n in 0..count {
+        if sink.aborted() {
+            return false;
+        }
+        sink.begin_page(n);
+        let page = make(n);
+        sink.put_page(&page);
+        sink.end_page();
+    }
+    !sink.aborted()
 }
 
 /// The port of `printer` as the spooler names it (the status window's «Порт»).
@@ -332,9 +363,11 @@ mod imp {
         Some(Device::printable(setup.oriented(p.mm), setup.oriented_margins(p.margins), PDF_DPI))
     }
 
-    pub fn print(printer: &str, title: &str, pages: &[Canvas], dev: &Device, _setup: &PageSetup, _status: &crate::printstatus::Status) -> Result<(), String> {
+    pub fn print(printer: &str, title: &str, count: usize, make: &mut dyn FnMut(usize) -> Canvas, dev: &Device, _setup: &PageSetup, _status: &crate::printstatus::Status) -> Result<(), String> {
+        // CUPS takes the whole job as one PDF: every page is made first.
+        let pages: Vec<Canvas> = (0..count).map(&mut *make).collect();
         let path = std::env::temp_dir().join(format!("fastview-print-{}.pdf", std::process::id()));
-        std::fs::write(&path, pdf_bytes(pages, dev)).map_err(|e| e.to_string())?;
+        std::fs::write(&path, pdf_bytes(&pages, dev)).map_err(|e| e.to_string())?;
         let out = Command::new("lp").args(["-d", printer, "-t", title]).arg(&path).output().map_err(|e| format!("lp: {e}"))?;
         let _ = std::fs::remove_file(&path);
         if out.status.success() {
@@ -708,36 +741,36 @@ mod imp {
         })
     }
 
-    pub fn print(printer: &str, title: &str, pages: &[Canvas], _dev: &Device, setup: &PageSetup, status: &crate::printstatus::Status) -> Result<(), String> {
-        let hdc = dc(printer, setup).ok_or("Принтер недоступен.")?;
-        let name = wide(title);
-        let info = DOCINFOW { cbSize: std::mem::size_of::<DOCINFOW>() as i32, lpszDocName: name.as_ptr(), lpszOutput: std::ptr::null(), lpszDatatype: std::ptr::null(), fwType: 0 };
-        // SAFETY: the DIB rows are padded to 4 bytes as BITMAPINFO says;
-        // the DC is deleted at the end.
-        unsafe {
-            // GDI calls the abort procedure while it spools: it pumps the status window's messages and answers
-            // «keep going» until the user cancels.
-            SetAbortProc(hdc, Some(crate::printstatus::abort_proc));
-            if StartDocW(hdc, &info) <= 0 {
-                DeleteDC(hdc);
-                // A cancel in the status window while the driver's dialog was up is the user's, not a failure.
-                return if status.aborted() { Ok(()) } else { Err("Не удалось начать печать.".into()) };
+    /// The printer DC as a page target: the status window's line and the driver's StartPage / EndPage around the
+    /// page's DIB.
+    struct GdiSink<'a> {
+        hdc: HDC,
+        status: &'a crate::printstatus::Status,
+    }
+
+    impl PageSink for GdiSink<'_> {
+        fn aborted(&self) -> bool {
+            self.status.aborted()
+        }
+
+        fn begin_page(&mut self, n: usize) {
+            // The page line first (it pumps the window's messages, a cancel among them), then the driver's page.
+            self.status.page(n as u32 + 1);
+            // SAFETY: the DC of this job.
+            unsafe { StartPage(self.hdc) };
+        }
+
+        fn put_page(&mut self, c: &Canvas) {
+            let stride = (c.w * 3).div_ceil(4) * 4;
+            let mut bits = vec![0u8; stride * c.h];
+            for y in 0..c.h {
+                for x in 0..c.w {
+                    let [r, g, b] = c.px[y * c.w + x];
+                    bits[y * stride + x * 3..y * stride + x * 3 + 3].copy_from_slice(&[b, g, r]);
+                }
             }
-            for (n, c) in pages.iter().enumerate() {
-                if status.aborted() {
-                    AbortDoc(hdc);
-                    DeleteDC(hdc);
-                    return Ok(());
-                }
-                status.page(n as u32 + 1);
-                let stride = (c.w * 3).div_ceil(4) * 4;
-                let mut bits = vec![0u8; stride * c.h];
-                for y in 0..c.h {
-                    for x in 0..c.w {
-                        let [r, g, b] = c.px[y * c.w + x];
-                        bits[y * stride + x * 3..y * stride + x * 3 + 3].copy_from_slice(&[b, g, r]);
-                    }
-                }
+            // SAFETY: the DIB rows are padded to 4 bytes as BITMAPINFO says; the DC is this job's.
+            unsafe {
                 let mut bmi: BITMAPINFO = std::mem::zeroed();
                 bmi.bmiHeader = BITMAPINFOHEADER {
                     biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -752,12 +785,36 @@ mod imp {
                     biClrUsed: 0,
                     biClrImportant: 0,
                 };
-                StartPage(hdc);
                 let (w, h) = (c.w as i32, c.h as i32);
-                StretchDIBits(hdc, 0, 0, w, h, 0, 0, w, h, bits.as_ptr() as *const _, &bmi, DIB_RGB_COLORS, SRCCOPY);
-                EndPage(hdc);
+                StretchDIBits(self.hdc, 0, 0, w, h, 0, 0, w, h, bits.as_ptr() as *const _, &bmi, DIB_RGB_COLORS, SRCCOPY);
             }
-            // An aborted job is `AbortDoc`, a finished one `EndDoc`.
+        }
+
+        fn end_page(&mut self) {
+            // SAFETY: the DC of this job.
+            unsafe { EndPage(self.hdc) };
+        }
+    }
+
+    pub fn print(printer: &str, title: &str, count: usize, make: &mut dyn FnMut(usize) -> Canvas, _dev: &Device, setup: &PageSetup, status: &crate::printstatus::Status) -> Result<(), String> {
+        let hdc = dc(printer, setup).ok_or("Принтер недоступен.")?;
+        let name = wide(title);
+        let info = DOCINFOW { cbSize: std::mem::size_of::<DOCINFOW>() as i32, lpszDocName: name.as_ptr(), lpszOutput: std::ptr::null(), lpszDatatype: std::ptr::null(), fwType: 0 };
+        // SAFETY: the DC is deleted at the end.
+        unsafe {
+            // GDI calls the abort procedure while it spools: it pumps the status window's messages and answers
+            // «keep going» until the user cancels.
+            SetAbortProc(hdc, Some(crate::printstatus::abort_proc));
+            if StartDocW(hdc, &info) <= 0 {
+                DeleteDC(hdc);
+                // A cancel in the status window while the driver's dialog was up is the user's, not a failure.
+                return if status.aborted() { Ok(()) } else { Err("Не удалось начать печать.".into()) };
+            }
+        }
+        // The pages are made one by one inside the job (#307), the cancel looked at before each.
+        feed_pages(count, make, &mut GdiSink { hdc, status });
+        // SAFETY: the DC of this job. An aborted job is `AbortDoc`, a finished one `EndDoc`.
+        unsafe {
             if status.aborted() {
                 AbortDoc(hdc);
             } else {
@@ -772,6 +829,50 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #307: each page is made inside the job, between its begin and its end, one page after the other (the page
+    /// line moves as a page is made); a cancel stops the pages not yet made.
+    #[test]
+    fn a_job_makes_each_page_between_its_begin_and_its_end() {
+        use std::cell::RefCell;
+        struct Rec<'a> {
+            log: &'a RefCell<Vec<String>>,
+            cancel_after: Option<usize>,
+            sent: usize,
+        }
+        impl PageSink for Rec<'_> {
+            fn aborted(&self) -> bool {
+                self.cancel_after.is_some_and(|n| self.sent >= n)
+            }
+            fn begin_page(&mut self, n: usize) {
+                self.log.borrow_mut().push(format!("begin {n}"));
+            }
+            fn put_page(&mut self, page: &Canvas) {
+                self.sent += 1;
+                self.log.borrow_mut().push(format!("put {}x{}", page.w, page.h));
+            }
+            fn end_page(&mut self) {
+                self.log.borrow_mut().push("end".into());
+            }
+        }
+        let run = |count: usize, cancel_after: Option<usize>| {
+            let log = RefCell::new(Vec::new());
+            let mut make = |n: usize| {
+                log.borrow_mut().push(format!("make {n}"));
+                Canvas::white(n + 1, 1)
+            };
+            let done = feed_pages(count, &mut make, &mut Rec { log: &log, cancel_after, sent: 0 });
+            (done, log.into_inner())
+        };
+        let (done, log) = run(2, None);
+        assert!(done);
+        assert_eq!(log, ["begin 0", "make 0", "put 1x1", "end", "begin 1", "make 1", "put 2x1", "end"], "page by page, made inside the job");
+        // Cancelled after the first page: the second is neither begun nor made.
+        let (done, log) = run(3, Some(1));
+        assert!(!done);
+        assert_eq!(log, ["begin 0", "make 0", "put 1x1", "end"]);
+        assert!(run(0, None).1.is_empty());
+    }
 
     #[test]
     fn cups_paper_from_lpoptions() {
