@@ -2274,16 +2274,28 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
         return None;
     }
     if let Some((part, next)) = ui.data(|d| d.get_temp::<(i8, f64)>(rep_id)) {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(15));
+        // The next frame at the next repeat's own moment (an even rhythm, as the system's timer), and while the pointer
+        // is off the part a quick look again.
+        let wake = |at: f64| std::time::Duration::from_secs_f64((at - now).max(0.001));
         // Only while the pointer is on that arrow, or on the track beyond the thumb: a system bar pauses a held
         // arrow or track when the pointer slides off it (clone: a pointer moved off the arrow in 0.1 s gave no repeat).
         let still = resp.interact_pointer_pos().is_some_and(|q| track.contains(q) && part_at(q) == part);
+        if !still {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(15));
+            // The repeats due while the pointer is off are not made up on its return: the deadline moves on the grid.
+            if now >= next {
+                ui.data_mut(|d| d.insert_temp(rep_id, (part, crate::lanes::repeats_due(now, next).1)));
+            }
+        } else if now < next {
+            ui.ctx().request_repaint_after(wake(next));
+        }
         if now >= next && still {
             // The repeats that fell due since the last frame are all taken, the next deadline kept on the system's
             // grid: a slow frame (the software runner's 7 a second) does not lose steps (#314).
             // At most SCROLL_REPEAT_MAX of them, and on the track one at a time until the thumb reaches the pointer.
             let (due, next_deadline) = crate::lanes::repeats_due(now, next);
             ui.data_mut(|d| d.insert_temp(rep_id, (part, next_deadline)));
+            ui.ctx().request_repaint_after(wake(next_deadline));
             let a = resp.interact_pointer_pos().map_or(0.0, at);
             let mut p = pos;
             for k in 0..due {

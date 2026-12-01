@@ -1411,14 +1411,26 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
         return None;
     }
     if let Some((part, next)) = ui.data(|d| d.get_temp::<(i8, f64)>(rep_id)) {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+        // The next frame at the next repeat's own moment, so the repeats come at an even rhythm (a fixed 50 ms repaint
+        // made them 50 / 100 ms apart); while the pointer is off the part, a slow look again.
+        let wake = |at: f64| std::time::Duration::from_secs_f64((at - now).max(0.001));
         // The track repeats only while the pointer is still beyond the thumb.
         let still = r.interact_pointer_pos().is_some_and(|q| r.rect.contains(q) && part_at(q) == part);
+        if !still {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+            // The repeats due while the pointer is off are not made up on its return: the deadline moves on the grid.
+            if now >= next {
+                ui.data_mut(|d| d.insert_temp(rep_id, (part, repeats_due(now, next).1)));
+            }
+        } else if now < next {
+            ui.ctx().request_repaint_after(wake(next));
+        }
         if now >= next && still {
             // The repeats that fell due in a slow frame, at most SCROLL_REPEAT_MAX, the deadline kept on the grid; on the
             // track a step at a time until the thumb reaches the pointer.
             let (due, next_deadline) = repeats_due(now, next);
             ui.data_mut(|d| d.insert_temp(rep_id, (part, next_deadline)));
+            ui.ctx().request_repaint_after(wake(next_deadline));
             let a = r.interact_pointer_pos().map_or(0.0, along_of);
             let mut v = value;
             for k in 0..due {
@@ -2274,9 +2286,13 @@ impl App {
                 Act::SetFirst(v) => d.first = v.min(hmax_c),
                 Act::SetHPos(k) => d.hscroll_pos = k,
                 Act::SetVScroll(v) => {
-                    d.vscroll = v.clamp(vmin_c, 0.0);
-                    // Not the bar's command: the thumb follows the offset again.
-                    d.vbar_pos = None;
+                    let v = v.clamp(vmin_c, 0.0);
+                    // Not the bar's command: the thumb follows the offset again, but only once the offset moves (a
+                    // wheel or drag-scroll at the end of the range moves nothing and keeps the bar where it was).
+                    if v != d.vscroll {
+                        d.vscroll = v;
+                        d.vbar_pos = None;
+                    }
                 }
                 Act::SetVBar(v) => {
                     d.vscroll = (-v).clamp(vmin_c, 0.0);
@@ -4302,6 +4318,97 @@ mod menu_tests {
         assert!(most <= SCROLL_REPEAT_MAX as i32, "a stall took {most} steps in a frame");
     }
 
+    /// A held arrow of a window bar, with frames only when the bar asks for one (as the app runs while nothing else
+    /// moves): the repeats come at an even 62.5 ms, as the system's timer gives the original, not alternately 50 and
+    /// 100 ms as a fixed 50 ms repaint gave ours.
+    #[test]
+    fn a_held_window_bars_arrow_repeats_at_an_even_rhythm_when_only_the_bar_asks_for_frames() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::new(100.0, 500.0), Vec2::new(300.0, 16.0));
+        let at = Pos2::new(395.0, 508.0);
+        let mut value = 100.0f32;
+        let (mut t, mut k) = (0.0f64, 0);
+        let mut t_press = None;
+        let mut steps = Vec::new();
+        while t_press.is_none_or(|p| t - p < 1.5) {
+            let mut events = Vec::new();
+            if k == 1 {
+                events.push(egui::Event::PointerMoved(at));
+            }
+            if k == 3 {
+                t_press = Some(t);
+                events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+            }
+            k += 1;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+            let out = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if let Some(v) = scrollbar(ui, rect, true, value, 100000.0, 300.0, 10.0, 10.0, 0.0) {
+                        steps.push(t);
+                        value = v;
+                    }
+                });
+            });
+            // The next frame comes when something asked for one (an immediate request: a millisecond later).
+            let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(std::time::Duration::MAX, |v| v.repaint_delay);
+            t += if k < 5 { 0.016 } else { delay.as_secs_f64().clamp(0.001, 0.5) };
+        }
+        let repeats: Vec<f64> = steps.windows(2).skip(1).map(|w| w[1] - w[0]).collect();
+        assert!(repeats.len() >= 15, "repeats in 1.5 s: {}", repeats.len());
+        for gap in &repeats {
+            assert!((gap - SCROLL_REPEAT_EVERY).abs() < 0.003, "uneven repeats: {repeats:?}");
+        }
+    }
+
+    /// A held arrow whose pointer slides off it and back after a while takes one step on its return, as the system's
+    /// timer gives the original: the repeats that fell due while the pointer was off are not made up.
+    #[test]
+    fn a_held_arrow_takes_one_step_when_the_pointer_comes_back() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::new(100.0, 500.0), Vec2::new(300.0, 16.0));
+        let at = Pos2::new(395.0, 508.0);
+        let off = Pos2::new(395.0, 560.0);
+        let mut value = 100.0f32;
+        let (mut t, mut k) = (0.0f64, 0);
+        let mut t_press = None;
+        let mut back_steps = None;
+        while t_press.is_none_or(|p| t - p < 2.0) {
+            t += 0.016;
+            let mut events = Vec::new();
+            if k == 1 {
+                events.push(egui::Event::PointerMoved(at));
+            }
+            if k == 3 {
+                t_press = Some(t);
+                events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+            }
+            let since = t_press.map_or(0.0, |p| t - p);
+            let leaving = t_press.is_some() && (0.6..0.616).contains(&since);
+            let returning = t_press.is_some() && (1.24..1.256).contains(&since);
+            if leaving {
+                events.push(egui::Event::PointerMoved(off));
+            }
+            if returning {
+                events.push(egui::Event::PointerMoved(at));
+            }
+            k += 1;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+            let mut steps = 0;
+            let _ = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if let Some(v) = scrollbar(ui, rect, true, value, 100000.0, 300.0, 10.0, 10.0, 0.0) {
+                        steps = ((v - value) / 10.0).round() as i32;
+                        value = v;
+                    }
+                });
+            });
+            if returning {
+                back_steps = Some(steps);
+            }
+        }
+        assert!(back_steps.is_some_and(|s| s <= 1), "steps on the pointer's return: {back_steps:?}");
+    }
+
     /// A press on the thumb held still for a second (egui turns it into a drag) leaves the value as it was: the
     /// grab is taken from the thumb's exact place, not its whole-pixel one.
     #[test]
@@ -4456,9 +4563,13 @@ mod menu_tests {
         let end = h.doc().vscroll;
         let left = h.doc().vbar_pos.expect("the command's position");
         assert!(left.0 > -end, "the thumb is past the offset's own limit: {left:?}");
-        // The wheel up by 30 px and back down: the same offset again.
         let at = Pos2::new(600.0, h.row(0).y);
         let wheel = |d: f32| egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, d), modifiers: egui::Modifiers::NONE };
+        // The wheel down at the end of the range moves nothing: the bar keeps the command's position.
+        h.frame_mod(vec![egui::Event::PointerMoved(at), wheel(-30.0)], egui::Modifiers::NONE);
+        assert_eq!(h.doc().vscroll, end, "nothing to scroll past the end");
+        assert_eq!(h.doc().vbar_pos, Some(left), "a scroll that moves nothing keeps the bar where the command put it");
+        // The wheel up by 30 px and back down: the same offset again.
         h.frame_mod(vec![egui::Event::PointerMoved(at), wheel(30.0)], egui::Modifiers::NONE);
         assert_eq!(h.doc().vscroll, end + 30.0);
         assert_eq!(h.doc().vbar_pos, None, "the wheel moved the offset: the command's position is gone");
