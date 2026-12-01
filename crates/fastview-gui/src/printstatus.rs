@@ -20,8 +20,6 @@ impl Status {
 
 #[cfg(windows)]
 pub use imp::{abort_proc, Status};
-#[cfg(all(windows, not(test)))]
-pub use imp::current;
 
 #[cfg(windows)]
 mod imp {
@@ -167,6 +165,7 @@ mod imp {
     }
 
     /// The window of the job in progress on this thread, 0 when there is none.
+    #[cfg(test)]
     pub fn current() -> isize {
         DIALOG.with(Cell::get)
     }
