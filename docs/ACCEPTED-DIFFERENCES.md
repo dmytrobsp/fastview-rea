@@ -323,3 +323,21 @@ maintainer), **issue**.
 - **Why it isn't fixed**: not worth the work for one pixel at one scale.
 - **Decided**: 2026-12-01, the user.
 - **Issue**: [#310](https://github.com/dmytrobsp/fastview-rea/issues/310).
+
+## A zoomed diagram's dock pane edge
+
+- **What differs**: on a zoomed diagram, the dock pane's right edge is two dark pixel columns in the original and one
+  dark and one white column in ours (clone, milestone 0.7.2).
+- **Where it shows**: one pixel column of the pane's frame.
+- **Why it isn't fixed**: a frame pixel with no effect on behaviour.
+- **Decided**: 2026-12-01, the user.
+
+## The driver's save dialog moves into place visibly
+
+- **What differs**: during a print to a driver with a save dialog (Microsoft Print to PDF), the original's framework
+  centres that dialog while it is still hidden; under ours the dialog is already shown when it is centred, so it
+  appears for a moment at the printing status window's corner, then moves to the same centred place (L9.452, #306).
+- **Where it shows**: a brief jump when the dialog opens; its final place is the original's.
+- **Why it isn't fixed**: the dialog belongs to the printer driver, and why it is shown earlier under ours was not
+  found (the common controls' version and the thread's DPI awareness were ruled out).
+- **Decided**: 2026-12-01, the user.
