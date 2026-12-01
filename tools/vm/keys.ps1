@@ -12,7 +12,7 @@
 # "WINS name.txt" (the program's top-level windows: handle, owner, visible,
 # enabled, class, title — into shots/), "CURSOR name.txt" (the cursor now
 # shown, by its IDC_ name when it is a system one — appended to shots/),
-# "FOCUS name.txt" (the keyboard focus of the front window's thread: the
+# "MODULES name.txt" (the program's loaded modules, one file name per line, into shots/), "FOCUS name.txt" (the keyboard focus of the front window's thread: the
 # focus window's handle, class, visibility and its ancestors, and its
 # untitled children — appended to shots/), "CLIP name.txt" (the clipboard's
 # formats now, by number or registered name — appended to shots/), "TREE
@@ -21,7 +21,16 @@
 # floating pane's mini-frame moved so that its top-left corner is at x,y,
 # its size kept), "CLIPEMF name.emf" (the clipboard's enhanced metafile
 # saved into shots/), "SCROLL name.txt" (the scroll bars of the front window
-# and its descendants: range, page and position — appended to shots/).
+# and its descendants: range, page and position — appended to shots/), "HOLDLOG x,y,ms,H|V,name.txt[,range]" (the left
+# button held at x,y for ms milliseconds on a window scroll bar of range 0..10000, or `range`: its position logged
+# whenever it changes, as "t_ms pos", into shots/. Ours has no window scroll bars (it draws them itself): where the
+# front window has none of that range the button is held all the same and the bar is read from the screen: the
+# thumb: the rule is "no window scroll bar of that kind (H or V, any range) anywhere in the front window", then
+# the bar is read from the 7 columns about x (V) or 7 rows about y (H), limited to the gray lines (R = G = B, 96
+# to 242) around the held point, as the longest run of at least 10 dark (160 or less) lines, logged whenever it
+# changes as "t_ms first last" (pixels along the bar, in screen coordinates), sampled every ~5 ms; the first line
+# says "pixels", then "before ..." and "after ...". With a window bar of another range (the original) it reports
+# "no bar with range N" and holds nothing. The button is always released.
 # Logs next to itself.
 param([Parameter(Mandatory)][string]$Exe, [string]$Open = '', [string]$ArgLine = '', [string]$Keys = '', [int]$WaitSec = 6, [string]$Shot = '', [switch]$Leave, [switch]$Soft, [string]$SoftLog = '')
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -45,6 +54,7 @@ public static class In {
   [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr h);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
   [StructLayout(LayoutKind.Sequential)] public struct CURSORINFO { public int cbSize; public int flags; public IntPtr hCursor; public int x; public int y; }
@@ -135,6 +145,37 @@ public static class In {
   public static string Scroll() {
     var o = new System.Text.StringBuilder(); Scroll(GetForegroundWindow(), 0, o); return o.ToString();
   }
+  // The first window under h whose bar (0 = SB_HORZ, 1 = SB_VERT) has range max `max`, and a bar's position.
+  public static IntPtr BarWindow(IntPtr h, int bar, int max) {
+    var si = new SCROLLINFO(); si.cbSize = (uint)Marshal.SizeOf(typeof(SCROLLINFO)); si.fMask = 0x1F;
+    if (GetScrollInfo(h, bar, ref si) && si.nMax == max) return h;
+    for (IntPtr c = GetWindow(h, 5); c != IntPtr.Zero; c = GetWindow(c, 2)) { IntPtr r = BarWindow(c, bar, max); if (r != IntPtr.Zero) return r; }
+    return IntPtr.Zero;
+  }
+  // Whether h or a window under it has a scroll bar of that kind (range > 0): the original's views do, ours draws its own.
+  public static bool HasBar(IntPtr h, int bar) {
+    var si = new SCROLLINFO(); si.cbSize = (uint)Marshal.SizeOf(typeof(SCROLLINFO)); si.fMask = 0x1F;
+    if (GetScrollInfo(h, bar, ref si) && si.nMax > si.nMin) return true;
+    for (IntPtr c = GetWindow(h, 5); c != IntPtr.Zero; c = GetWindow(c, 2)) if (HasBar(c, bar)) return true;
+    return false;
+  }
+  public static int BarPos(IntPtr h, int bar) {
+    var si = new SCROLLINFO(); si.cbSize = (uint)Marshal.SizeOf(typeof(SCROLLINFO)); si.fMask = 0x1F;
+    return GetScrollInfo(h, bar, ref si) ? si.nPos : int.MinValue;
+  }
+  // The left button held at x,y for ms milliseconds, the bar's position logged whenever it changes: "t_ms pos" lines.
+  public static string HoldLog(int x, int y, int ms, int bar, int max) {
+    IntPtr w = BarWindow(GetForegroundWindow(), bar, max);
+    if (w == IntPtr.Zero) return "no bar with range " + max + "\n";
+    var o = new System.Text.StringBuilder(); SetCursorPos(x, y); System.Threading.Thread.Sleep(150);
+    int last = BarPos(w, bar); o.AppendFormat("before {0}\n", last);
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    mouse_event(0x2, 0, 0, 0, UIntPtr.Zero);
+    while (sw.ElapsedMilliseconds < ms) { int p = BarPos(w, bar); if (p != last) { o.AppendFormat("{0} {1}\n", sw.ElapsedMilliseconds, p); last = p; } }
+    mouse_event(0x4, 0, 0, 0, UIntPtr.Zero);
+    System.Threading.Thread.Sleep(300); o.AppendFormat("after {0}\n", BarPos(w, bar));
+    return o.ToString();
+  }
   [DllImport("user32.dll")] public static extern IntPtr GetClipboardData(uint f);
   [DllImport("gdi32.dll")] public static extern uint GetEnhMetaFileBits(IntPtr h, uint n, byte[] buf);
   public static byte[] ClipEmf() {
@@ -183,17 +224,71 @@ function Click([int]$x, [int]$y, [uint32]$down, [uint32]$up, [int]$times = 1, [i
     for ($i = 0; $i -lt $times; $i++) { [In]::mouse_event($down, 0, 0, 0, [UIntPtr]::Zero); if ($hold) { Start-Sleep -Milliseconds $hold }; [In]::mouse_event($up, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds $gap }
 }
 "start $(Get-Date -f s) $Exe $Open" | Out-File $log -Encoding utf8
-# -Soft: our build in its software runner from the start (a launcher that
-# falls back to it leaves the window to a child process).
+# -Soft: our build in its software runner from the start (without it a launcher that
+# falls back to it leaves the window to a child process, followed below).
 if ($Soft) { $env:FV_SOFTWARE = '1' }
 # -SoftLog name: the software runner's trace (FV_SOFTLOG) into shots\name.
 if ($SoftLog) { $env:FV_SOFTLOG = Join-Path (Join-Path $here 'shots') $SoftLog }
 $wsh = New-Object -ComObject WScript.Shell
 $p = if ($ArgLine) { Start-Process -FilePath $Exe -ArgumentList $ArgLine -PassThru } elseif ($Open) { Start-Process -FilePath $Exe -ArgumentList "`"$Open`"" -PassThru } else { Start-Process -FilePath $Exe -PassThru }
-Start-Sleep -Seconds $WaitSec
+# Fail fast, before any key: a program that died, or never showed a window, would send the keys to Windows (the
+# maximise keys of hyperv.ps1 open Search, whose flyout then stays over every later shot). The wait is at least
+# $WaitSec as before; a program that exits meanwhile ends the run at once (exit 3, "FAIL" in the log). A launcher that
+# hands the window to a child process of the same name (ours: when its GPU start fails the launcher stays alive, its
+# window hung, and runs the software runner as a child) is followed: from then on $p is the child, which holds the
+# real window (AppActivate on the hung launcher would block, and MODULES would read the launcher's modules); $root, the
+# process started here, is stopped with it.
+$root = $p
+$img = [IO.Path]::GetFileName($Exe)
+function Stop-Started {
+    if ($Leave) { return }
+    foreach ($id in @($root.Id, $p.Id) | Select-Object -Unique) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
+}
+function Stop-Run([string]$Why) {
+    "FAIL $Why" | Out-File $log -Append -Encoding utf8
+    Stop-Started
+    exit 3
+}
+# From then on $p is the child; true when it has just been taken (also called before every step below: a launcher
+# whose GPU start fails slowly starts the child after the wait).
+function Follow-Child {
+    if ($script:p.Id -ne $root.Id) { return $false }
+    $kid = @(Get-CimInstance Win32_Process -Filter "Name='$img' AND ParentProcessId=$($root.Id)" -ErrorAction SilentlyContinue) | Select-Object -First 1
+    if (-not $kid) { return $false }
+    $q = Get-Process -Id $kid.ProcessId -ErrorAction SilentlyContinue
+    if (-not $q) { return $false }
+    $script:p = $q
+    "following the child process $($q.Id) of the launcher $($root.Id)" | Out-File $log -Append -Encoding utf8
+    return $true
+}
+$t0 = Get-Date
+while ($true) {
+    $p.Refresh()
+    Follow-Child | Out-Null
+    if ($p.HasExited) {
+        $code = $p.ExitCode
+        $q = @(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($Exe)) -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }) | Select-Object -First 1
+        if (-not $q) { Stop-Run "the program exited (code $code) before its window appeared: no key was sent" }
+        $p = $q
+    }
+    $sec = ((Get-Date) - $t0).TotalSeconds
+    # The launcher's window may be hung (a GPU start that fails slowly): the child is not there yet, so keep looking
+    # for it after the wait while the window of the launcher is hung or still has none (IsHungAppWindow is true after
+    # 5 s without an answer); a launcher that stays hung to the end of the time is a failure, not a window to drive.
+    $hung = ($p.Id -eq $root.Id -and $p.MainWindowHandle -ne 0 -and [In]::IsHungAppWindow($p.MainWindowHandle))
+    if ($sec -ge $WaitSec -and $p.MainWindowHandle -ne 0 -and -not $hung) { break }
+    if ($hung -and $sec -ge $WaitSec + 24) { Stop-Run "the window of the program does not answer (and no child process took over) after $([int]$sec) s: no key was sent" }
+    if ($sec -ge $WaitSec + 24) { Stop-Run "no window of the program after $([int]$sec) s: no key was sent" }
+    Start-Sleep -Milliseconds 200
+}
 $ok = $wsh.AppActivate($p.Id)
 "activated $ok pid $($p.Id)" | Out-File $log -Append -Encoding utf8
 foreach ($k in ($Keys -split ';')) {
+    # The child may appear while the steps run (the launcher's slow GPU failure): drive it from now on.
+    if (Follow-Child) {
+        for ($w = 0; $w -lt 50; $w++) { $p.Refresh(); if ($p.HasExited -or $p.MainWindowHandle -ne 0) { break }; Start-Sleep -Milliseconds 200 }
+        $ok = $wsh.AppActivate($p.Id); "activated $ok pid $($p.Id)" | Out-File $log -Append -Encoding utf8
+    }
     if (-not $k) { Start-Sleep -Milliseconds 1500; continue }
     if ($k -match '^(R|D)?CLICK (\d+),(\d+)(?:,(\d+))?$') {
         $x = [int]$Matches[2]; $y = [int]$Matches[3]
@@ -263,12 +358,83 @@ foreach ($k in ($Keys -split ';')) {
         if ($b) { [IO.File]::WriteAllBytes((Join-Path (Join-Path $here 'shots') $Matches[1]), $b) } else { "no EMF" | Out-File $log -Append -Encoding utf8 }
     } elseif ($k -match '^CLIP (.+)$') {
         "--- after step $($k)`n" + [In]::Clip() | Out-File (Join-Path (Join-Path $here 'shots') $Matches[1]) -Append -Encoding utf8
+    } elseif ($k -match '^HOLDLOG (\d+),(\d+),(\d+),([HV]),([^,]+)(?:,(\d+))?$') {
+        # The left button held at x,y for ms milliseconds on a window scroll bar of range 0..10000 (or the range
+        # given last), H or V: the bar's position logged whenever it changes (t in ms from the press), into shots/.
+        $range = if ($Matches[6]) { [int]$Matches[6] } else { 10000 }
+        $bar = $(if ($Matches[4] -eq 'H') { 0 } else { 1 })
+        $log_text = if ([In]::HasBar([In]::GetForegroundWindow(), $bar)) { [In]::HoldLog([int]$Matches[1], [int]$Matches[2], [int]$Matches[3], $bar, $range) } else {
+            # No window scroll bar of that kind at all (ours draws its own): hold the button and read the thumb off the screen.
+            if (-not ('Px' -as [type])) { Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+using System; using System.Drawing; using System.Drawing.Imaging; using System.Runtime.InteropServices;
+public static class Px {
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint f, uint dx, uint dy, int data, UIntPtr extra);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [StructLayout(LayoutKind.Sequential)] struct RECT { public int l, t, r, b; }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  // The thumb: the longest run of >= 10 along-the-bar lines with a dark pixel (gray <= 160) in the 7-wide band.
+  static string Thumb(Bitmap bmp, bool vert, int held) {
+    var d = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+    int n = vert ? bmp.Height : bmp.Width, across = vert ? bmp.Width : bmp.Height;
+    var bytes = new byte[d.Stride * bmp.Height]; Marshal.Copy(d.Scan0, bytes, 0, bytes.Length); bmp.UnlockBits(d);
+    // The bar's own extent: the lines about the held point whose 7-wide band is all gray (R = G = B within 2, 96 to 242).
+    Func<int, bool> barLine = i => {
+      for (int j = 0; j < across; j++) {
+        int o = vert ? i * d.Stride + j * 4 : j * d.Stride + i * 4;
+        int b = bytes[o], g = bytes[o + 1], r = bytes[o + 2];
+        if (Math.Abs(b - g) > 2 || Math.Abs(g - r) > 2 || r < 96 || r > 242) return false;
+      }
+      return true;
+    };
+    int lo = Math.Max(0, Math.Min(n - 1, held)), hi = lo;
+    while (lo > 0 && barLine(lo - 1)) lo--;
+    while (hi < n - 1 && barLine(hi + 1)) hi++;
+    int best = 0, bestAt = -1, run = 0;
+    for (int i = lo; i <= hi + 1; i++) {
+      bool dark = false;
+      for (int j = 0; i <= hi && j < across && !dark; j++) {
+        int o = vert ? i * d.Stride + j * 4 : j * d.Stride + i * 4;
+        dark = Math.Max(bytes[o], Math.Max(bytes[o + 1], bytes[o + 2])) <= 160;
+      }
+      if (dark) run++; else { if (run >= 10 && run > best) { best = run; bestAt = i - run; } run = 0; }
+    }
+    return bestAt < 0 ? "none" : (bestAt) + " " + (bestAt + best - 1);
+  }
+  public static string HoldLog(int x, int y, int ms, int bar) {
+    bool vert = bar == 1; RECT wr; GetWindowRect(GetForegroundWindow(), out wr);
+    int a0 = vert ? wr.t : wr.l, a1 = vert ? wr.b : wr.r;
+    int w = vert ? 7 : a1 - a0, h = vert ? a1 - a0 : 7, cx = vert ? x - 3 : a0, cy = vert ? a0 : y - 3;
+    var o = new System.Text.StringBuilder("pixels\n");
+    SetCursorPos(x, y); System.Threading.Thread.Sleep(150);
+    using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppRgb)) using (var g = Graphics.FromImage(bmp)) {
+      Func<string> look = () => { g.CopyFromScreen(cx, cy, 0, 0, new Size(w, h)); string t = Thumb(bmp, vert, (vert ? y : x) - a0); return t == "none" ? t : (a0 + int.Parse(t.Split(' ')[0])) + " " + (a0 + int.Parse(t.Split(' ')[1])); };
+      string last = look(); o.AppendFormat("before {0}\n", last);
+      var sw = System.Diagnostics.Stopwatch.StartNew();
+      mouse_event(0x2, 0, 0, 0, UIntPtr.Zero);
+      try {
+        while (sw.ElapsedMilliseconds < ms) { string t = look(); if (t != last) { o.AppendFormat("{0} {1}\n", sw.ElapsedMilliseconds, t); last = t; } System.Threading.Thread.Sleep(5); }
+      } finally { mouse_event(0x4, 0, 0, 0, UIntPtr.Zero); }
+      System.Threading.Thread.Sleep(300); o.AppendFormat("after {0}\n", look());
+    }
+    return o.ToString();
+  }
+}
+'@
+            }
+            [Px]::HoldLog([int]$Matches[1], [int]$Matches[2], [int]$Matches[3], $bar)
+        }
+        $log_text | Out-File (Join-Path (Join-Path $here 'shots') $Matches[5]) -Encoding utf8
     } elseif ($k -match '^SCROLL (.+)$') {
         "--- after step $($k)`n" + [In]::Scroll() | Out-File (Join-Path (Join-Path $here 'shots') $Matches[1]) -Append -Encoding utf8
     } elseif ($k -match '^TREE (.+)$') {
         [In]::Tree() | Out-File (Join-Path (Join-Path $here 'shots') $Matches[1]) -Encoding utf8
     } elseif ($k -match '^WINS (.+)$') {
         [In]::List([uint32]$p.Id) | Out-File (Join-Path (Join-Path $here 'shots') $Matches[1]) -Encoding utf8
+    } elseif ($k -match '^MODULES (.+)$') {
+        # The program's loaded modules (one file name per line; a 32-bit program under 64-bit PowerShell: a note).
+        $m = try { @($p.Modules | ForEach-Object { $_.ModuleName }) -join "`n" } catch { "(modules not readable: $($_.Exception.Message))" }
+        $m | Out-File (Join-Path (Join-Path $here 'shots') $Matches[1]) -Encoding utf8
     } elseif ($k -match '^SHOT (.+)$') {
         & (Join-Path $here 'shot.ps1') -Out (Join-Path (Join-Path $here 'shots') $Matches[1])
     } else {
@@ -278,5 +444,5 @@ foreach ($k in ($Keys -split ';')) {
     Start-Sleep -Milliseconds 1500
 }
 if ($Shot) { & (Join-Path $here 'shot.ps1') -Out (Join-Path (Join-Path $here 'shots') $Shot) }
-if (-not $Leave) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+Stop-Started
 "done $(Get-Date -f s)" | Out-File $log -Append -Encoding utf8

@@ -67,7 +67,15 @@ impl WinMetrics {
 /// px high, with lanes far taller than the view; none below). Not scaled: measured at 100 / 125 / 150 % as 74
 /// client rows above the horizontal bar each time (clone, #175; the view paints in device pixels at every scale,
 /// L9.406). The smallest lane's 70 px plus an edge of the view is only how the number looks, not its rule.
+#[cfg(test)]
 pub const VBAR_FLOOR: f32 = 74.0;
+
+/// [`VBAR_FLOOR`] at the system DPI: 75 at exactly 175 % (168 dpi), 74 at every other scale, measured or not (#285, clone, the first-run frame stepped
+/// 1 px at a time in both programs by the same path: the original's bar appears at a frame height 1 px later than ours
+/// did at 175 % with the view the same height at that frame, 74 at 125 % once the path is the same).
+pub fn vbar_floor() -> f32 {
+    if crate::dpi::dpi() == 168 { 75.0 } else { 74.0 }
+}
 
 /// The width the view measures for its first zoom (`0x45c430`, `GetClientRect` of the view, in its
 /// `OnInitialUpdate` `0x45ab70`), from the MDI client `area_w` × `area_h`, the lanes' total height
@@ -102,7 +110,7 @@ pub fn view_width_at_creation(area_w: f32, area_h: f32, lanes_h: f32, band: f32,
     // The view: the child's frame (the borders and the caption) and its own edge (4), then the
     // horizontal bar.
     let view_h = child_h - m.caption - 2.0 * m.border() - 4.0 - m.scroll;
-    let vbar = view_h >= VBAR_FLOOR && lanes_h > view_h - band + 2.0;
+    let vbar = view_h >= vbar_floor() && lanes_h > view_h - band + 2.0;
     (area_w - step * k - 2.0 * m.border() - 4.0 - if vbar { m.scroll } else { 0.0 }).max(1.0)
 }
 
@@ -122,9 +130,18 @@ pub fn visible_count(width: f32, left: f32, f: f64) -> usize {
     }
 }
 
-/// Largest valid first sample: `n − visible − 1` (0 when it all fits).
+/// The largest first sample the horizontal bar reaches: `n − visible` (0 when it all fits). The bar update (`0x45d4a0`)
+/// pulls the first sample down to it, the bar's own steps and thumb stop at it (`0x45d6d0`, `0x45d990`: first =
+/// ⌊(N − V)·pos / 10000⌋, pos at most 10000), and the bar shows only while `N > V`. The last screen then shows one
+/// column past the last sample: a clone run with a 60-sample record put the first sample at 45 with 15 in view (#291).
 pub fn max_first(n: usize, visible: usize) -> usize {
-    n.saturating_sub(visible + 1)
+    n.saturating_sub(visible)
+}
+
+/// The zoom-out's own clamp (`0x45c776`–`0x45c7bf`): `n − T − 1` for `T = visible + 1` the whole columns of the new
+/// scale (the bar update that follows only lowers the first sample to [`max_first`], which this stays under).
+pub fn zoom_out_max_first(n: usize, visible: usize) -> usize {
+    n.saturating_sub(visible + 2)
 }
 
 /// x of sample `k`: `left + round((k − first)·25·f)`.
@@ -243,10 +260,16 @@ pub fn value_y(v: f64, top: f32, h: f32, min: f64, max: f64) -> f32 {
 
 /// Inverse of [`value_y`] (`0x495b40`).
 pub fn y_value(y: f32, top: f32, h: f32, min: f64, max: f64) -> f64 {
-    if max <= min || h <= 10.0 {
+    if max == min || h <= 10.0 {
         return min;
     }
-    min + f64::from(top + h - 5.0 - y) * (max - min) / f64::from(h - 10.0)
+    let off = f64::from(top + h - 5.0 - y);
+    if max < min {
+        // A lane without a finite sample: the window is still (DBL_MAX, -DBL_MAX), the original divides the row by
+        // (h - 10) / (max - min) (`0x495e47`–`0x495e5d`) and the span overflows to minus infinity (#244).
+        return off / (f64::from(h - 10.0) / (max - min)) + min;
+    }
+    min + off * (max - min) / f64::from(h - 10.0)
 }
 
 /// A channel's vertical window zoom (`ch+0x114` on, window `+0x128` /
@@ -458,6 +481,11 @@ mod tests {
         assert_eq!(w(54.0), w(73.0));
         assert_eq!(w(100.0), w(74.0), "the bar stays above the floor");
         assert_eq!(VBAR_FLOOR, 74.0);
+        for (d, f) in [(96, 74.0), (120, 74.0), (144, 74.0), (156, 74.0), (168, 75.0), (180, 74.0), (192, 74.0), (216, 74.0), (240, 74.0), (288, 74.0)] {
+            crate::dpi::set(d);
+            assert_eq!(vbar_floor(), f, "{d} dpi");
+        }
+        crate::dpi::set(96);
     }
 
     /// #69, a frame restored maximised on 1280 × 800 (the MDI area 566 × 359, VM, the record
@@ -535,8 +563,10 @@ mod tests {
         assert_eq!(sample_at(150.0, first, f, left), 104);
         assert_eq!(sample_at(156.0, first, f, left), 105, "6.25 px = half a sample: ties up");
         assert_eq!(visible_count(1125.0, 125.0, 0.25), 159);
-        assert_eq!(max_first(1000, 159), 840);
+        assert_eq!(max_first(1000, 159), 841);
         assert_eq!(max_first(100, 159), 0);
+        assert_eq!(zoom_out_max_first(1000, 159), 839);
+        assert_eq!(zoom_out_max_first(100, 159), 0);
     }
 
     #[test]

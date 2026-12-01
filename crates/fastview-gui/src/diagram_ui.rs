@@ -1216,6 +1216,7 @@ impl App {
         // Device px against 800·s (`0x43b72f`) — in points against 800.
         if dg::zoom_resets(char_ext, sc.ppu[0]) {
             view.z = 1.0;
+            view.thumb = [None; 2];
             sc = dg::plane_scale_s(w, h, 1.0, max, ps);
         }
         let cell = sc.cell_pt;
@@ -1413,13 +1414,17 @@ impl App {
         // Scroll bars.
         let lim = (dg::max_pan(pan.0, view.z), dg::max_pan(pan.1, view.z));
         if let Some((page, m)) = sb {
+            // Where the bars meet the window paints its (240) gray square, 16 × 16 at 100 % (clone, #280).
+            painter.rect_filled(Rect::from_min_max(client.max, full.max), 0.0, Color32::from_gray(240));
+            // ... and the last pixel of the view's white corner, up and left of it, is the same gray (clone, #312; unmeasured at other scales).
+            painter.rect_filled(Rect::from_min_size(client.max - Vec2::splat(1.0), Vec2::splat(1.0)), 0.0, Color32::from_gray(240));
             let hb = Rect::from_min_max(Pos2::new(full.left(), client.bottom()), Pos2::new(client.right(), full.bottom()));
             let vb = Rect::from_min_max(Pos2::new(client.right(), full.top()), Pos2::new(full.right(), client.bottom()));
-            if let Some(pos) = scrollbar(ui, hb, true, dg::scroll_pos(view.ox, lim.0, m), page, m, (MENU_ID, "h", gi)) {
-                view.ox = if view.z <= 1.0 { 0 } else { dg::pan_from_scroll(pos, lim.0, m) };
+            if let Some(pos) = scrollbar(ui, hb, true, view.thumb_pos(true, lim.0, m), page, m, (MENU_ID, "h", gi)) {
+                view.scroll_to(true, pos, lim.0, m);
             }
-            if let Some(pos) = scrollbar(ui, vb, false, dg::scroll_pos(view.oy, lim.1, m), page, m, (MENU_ID, "v", gi)) {
-                view.oy = if view.z <= 1.0 { 0 } else { dg::pan_from_scroll(pos, lim.1, m) };
+            if let Some(pos) = scrollbar(ui, vb, false, view.thumb_pos(false, lim.1, m), page, m, (MENU_ID, "v", gi)) {
+                view.scroll_to(false, pos, lim.1, m);
             }
         }
         // Wheel (`0x437ae0`): one step per WM_MOUSEWHEEL; wParam is
@@ -1765,10 +1770,13 @@ impl App {
                     let bar = Rect::from_min_max(pt(bl, top_dev), pt(bl + tl.bar, bottom_dev));
                     // A bar with no height: GDI's Rectangle draws nothing under a
                     // 1-pixel pen and, under a wider one, a single line of the pen's
-                    // width centred on the edge (the baseline then covers its lower half) (`0x470488`; clone, #158).
-                    if bottom_dev - top_dev <= 0 {
+                    // width centred on the edge (the baseline then covers its middle) (`0x470488`; clone, #158).
+                    // A box one row tall is the same line: the path runs to `bottom - 1`, on the top row (#238). Under
+                    // the 1-pixel pen (s = 1) it is still a box: GradientFill fills its row and the pen draws it.
+                    if dg::is_flat_bar(si, bottom_dev - top_dev) {
                         if let Some(w) = dg::flat_bar_pen(si, bottom_dev - top_dev) {
-                            let y = pt(0, bottom_dev - w / 2).y;
+                            let edge = if bottom_dev - top_dev == 1 { top_dev } else { bottom_dev };
+                            let y = pt(0, edge - w / 2).y;
                             // A stroke, so the preview's one-pixel minimum applies (the line is under a preview pixel).
                             painter.hline(bar.left()..=bar.right(), y + w as f32 / s / 2.0, stroke(w as f32 / s, color));
                         }
@@ -2152,7 +2160,12 @@ fn readout_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, text_h: f32, loci
 }
 
 /// A plane scroll bar (range 0..10000, page `round(10000/z)`): a click on
-/// the track steps ±100, the thumb drags. Returns a new position.
+/// the track steps ±100, the thumb drags, and under the pointer the bar shows
+/// its arrows (the lanes' bar, `lanes::scrollbar`) and a right-click opens the
+/// system's scroll-bar menu: «Scroll Here» (the thumb centred on the click),
+/// the ends (the handlers `0x437f00` / `0x437ff0` take SB_TOP / SB_BOTTOM's nPos,
+/// 0, both ways: both go to 0; clone), the pages and lines (±100 as a click on
+/// the track). Returns a new position.
 fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i32, m: i32, id: impl std::hash::Hash) -> Option<i32> {
     let resp = ui.interact(track, egui::Id::new(id), egui::Sense::click_and_drag());
     let p = ui.painter();
@@ -2167,29 +2180,134 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
     let (lo, len) = (arrow, (full - 2.0 * arrow).max(1.0));
     let thumb_len = (len * page as f32 / 10000.0).max(8.0).min(len);
     let free = (len - thumb_len).max(1.0);
-    let pos = pos.clamp(0, m.max(0));
-    let start = lo + free * pos as f32 / m.max(1) as f32;
+    // The position runs to M + 1 (clone: a drag to the end reads 7038 of 10000 - 2963); the thumb sits at the end from M on.
+    let pos = pos.clamp(0, m.max(0) + 1);
+    // The thumb's place is the whole pixel below (clone: ten steps of the original's thumb, whose first BODY rows were
+    // 535, 538, 540 ... 554, where rounding gave 536 ... 549; the thumb's own first row, the paler end, is the one
+    // above: 534, 537 ...).
+    let start = lo + (free * pos.min(m.max(0)) as f32 / m.max(1) as f32).floor();
     let hot = resp.hovered() || resp.dragged();
+    if hot {
+        crate::lanes::paint_hot_arrows(p, track, horizontal, true, 0.0);
+    }
     let w = if hot { 6.0 } else { 2.0 };
     let mid = (thick - w) / 2.0;
+    // The thumb is the whole part of its exact length, from the whole pixel of its place, the first and the last of
+    // its rows the rounded ends (clone, #312: rows 534 to 594, 61 of them, where ours drew 535 to 594.9); an idle
+    // thumb's ends are the paler (147) rows.
+    let shown = thumb_len.floor();
     let thumb = if horizontal {
-        Rect::from_min_size(Pos2::new(track.left() + start + 1.0, track.top() + mid.floor()), Vec2::new(thumb_len - 2.0, w))
+        Rect::from_min_size(Pos2::new(track.left() + start, track.top() + mid.floor()), Vec2::new(shown, w))
     } else {
-        Rect::from_min_size(Pos2::new(track.left() + mid.floor(), track.top() + start + 1.0), Vec2::new(w, thumb_len - 2.0))
+        Rect::from_min_size(Pos2::new(track.left() + mid.floor(), track.top() + start), Vec2::new(w, shown))
     };
-    p.rect_filled(thumb, if hot { 3.0 } else { 0.0 }, Color32::from_gray(133));
+    if hot {
+        p.rect_filled(thumb, 3.0, Color32::from_gray(133));
+    } else {
+        let (end_a, end_b) = if horizontal {
+            (Rect::from_min_size(thumb.min, Vec2::new(1.0, w)), Rect::from_min_size(Pos2::new(thumb.right() - 1.0, thumb.top()), Vec2::new(1.0, w)))
+        } else {
+            (Rect::from_min_size(thumb.min, Vec2::new(w, 1.0)), Rect::from_min_size(Pos2::new(thumb.left(), thumb.bottom() - 1.0), Vec2::new(w, 1.0)))
+        };
+        let body = if horizontal { thumb.shrink2(Vec2::new(1.0, 0.0)) } else { thumb.shrink2(Vec2::new(0.0, 1.0)) };
+        p.rect_filled(body, 0.0, Color32::from_gray(133));
+        for end in [end_a, end_b] {
+            p.rect_filled(end, 0.0, Color32::from_gray(147));
+        }
+    }
     let (thumb_len, start) = (thumb_len, start - lo);
     let at = |q: Pos2| if horizontal { q.x - track.left() - lo } else { q.y - track.top() - lo };
-    if resp.dragged() {
+    let names = if horizontal { crate::lanes::SCROLL_MENU_RU.1 } else { crate::lanes::SCROLL_MENU_RU.0 };
+    let menu = crate::lanes::scroll_menu(ui, resp.id, &resp, track, horizontal, names);
+    if menu.open {
+        return match menu.chosen {
+            Some((0, at_click)) => Some((((at_click - lo - thumb_len / 2.0) / free * m as f32).round() as i32).clamp(0, m.max(0) + 1)),
+            Some((1 | 2, _)) => Some(0),
+            Some((3 | 5, _)) => Some(dg::scroll_step(pos, false, m)),
+            Some((4 | 6, _)) => Some(dg::scroll_step(pos, true, m)),
+            _ => None,
+        };
+    }
+    // The thumb drags only when the press began on it (clone: a press on the track pages and is not a drag,
+    // however the pointer then moves).
+    let grab_id = resp.id.with("grab");
+    if resp.drag_started() {
+        let on_thumb = ui.input(|i| i.pointer.press_origin()).is_some_and(|o| track.contains(o) && at(o) >= start && at(o) < start + thumb_len);
+        ui.data_mut(|d| d.insert_temp(grab_id, on_thumb));
+    }
+    if resp.dragged() && ui.data(|d| d.get_temp::<bool>(grab_id)).unwrap_or(false) {
         let q = resp.interact_pointer_pos()?;
         let v = ((at(q) - thumb_len / 2.0) / free * m as f32).round() as i32;
-        return Some(v.clamp(0, m.max(0)));
+        return Some(v.clamp(0, m.max(0) + 1));
     }
-    if resp.clicked() {
-        let q = resp.interact_pointer_pos()?;
-        let forward = at(q) > start + thumb_len;
-        if forward || at(q) < start {
-            return Some(dg::scroll_step(pos, forward, m));
+    // The arrows and the track act on the press (the position ±100) and then repeat while the button is held
+    // (#282; clone: the first repeat 0.4 s after the press, then every 0.0625 s, the system's 0.4 s and 0.05 s
+    // on its 15.6 ms timer; the track stops once the thumb reaches the pointer).
+    let rep_id = resp.id.with("repeat");
+    let now = ui.input(|i| i.time);
+    let part_at = |q: Pos2| -> i8 {
+        let a = at(q);
+        if a < 0.0 {
+            -1
+        } else if a >= len {
+            1
+        } else if a < start {
+            -2
+        } else if a < start + thumb_len {
+            0
+        } else {
+            2
+        }
+    };
+    let press = ui.input(|i| i.pointer.primary_pressed().then(|| crate::lanes::press_pos(i)).flatten());
+    // Only a press on the bar itself: a menu or a dropdown lying over it takes the press (#296 review).
+    let layer = ui.layer_id();
+    if let Some(q) = press.filter(|q| track.contains(*q) && ui.ctx().layer_id_at(*q) == Some(layer)) {
+        let part = part_at(q);
+        if part != 0 {
+            ui.data_mut(|d| d.insert_temp(rep_id, (part, now + crate::lanes::SCROLL_REPEAT_FIRST)));
+            return Some(dg::scroll_step(pos, part > 0, m));
+        }
+    }
+    if !resp.is_pointer_button_down_on() {
+        ui.data_mut(|d| d.remove::<(i8, f64)>(rep_id));
+        return None;
+    }
+    if let Some((part, next)) = ui.data(|d| d.get_temp::<(i8, f64)>(rep_id)) {
+        // The next frame at the next repeat's own moment (an even rhythm, as the system's timer), and while the pointer
+        // is off the part a quick look again.
+        let wake = |at: f64| std::time::Duration::from_secs_f64((at - now).max(0.001));
+        // Only while the pointer is on that arrow, or on the track beyond the thumb: a system bar pauses a held
+        // arrow or track when the pointer slides off it (clone: a pointer moved off the arrow in 0.1 s gave no repeat).
+        let still = resp.interact_pointer_pos().is_some_and(|q| track.contains(q) && part_at(q) == part);
+        if !still {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(15));
+            // The repeats due while the pointer is off are not made up on its return: the deadline moves on the grid.
+            if now >= next {
+                ui.data_mut(|d| d.insert_temp(rep_id, (part, crate::lanes::repeats_due(now, next).1)));
+            }
+        } else if now < next {
+            ui.ctx().request_repaint_after(wake(next));
+        }
+        if now >= next && still {
+            // The repeats that fell due since the last frame are all taken, the next deadline kept on the system's
+            // grid: a slow frame (the software runner's 7 a second) does not lose steps (#314).
+            // At most SCROLL_REPEAT_MAX of them, and on the track one at a time until the thumb reaches the pointer.
+            let (due, next_deadline) = crate::lanes::repeats_due(now, next);
+            ui.data_mut(|d| d.insert_temp(rep_id, (part, next_deadline)));
+            ui.ctx().request_repaint_after(wake(next_deadline));
+            let a = resp.interact_pointer_pos().map_or(0.0, at);
+            let mut p = pos;
+            for k in 0..due {
+                if k > 0 && part.abs() == 2 {
+                    let s = (free * p.clamp(0, m.max(0)) as f32 / m.max(1) as f32).floor();
+                    if (part < 0 && a >= s) || (part > 0 && a < s + thumb_len) {
+                        break;
+                    }
+                }
+                p = dg::scroll_step(p, part > 0, m);
+            }
+            return Some(p);
         }
     }
     None
@@ -2989,5 +3107,373 @@ mod tests {
         let labels = |m: f64| -> Vec<String> { sp.iter().enumerate().map(|(k, &v)| fvb_core::views::freq_label(fvb_core::views::percent_bar_value(v, sp[periods], k == periods, m)).trim().to_string()).collect() };
         assert_eq!(labels(magnitude), vec!["0"; k_max + 1]);
         assert_ne!(labels(0.0), vec!["0"; k_max + 1], "without the magnitude the noise is printed");
+    }
+    /// One plane scroll bar driven frame by frame over a fixed track (range 0..5000, page 5000, as a plane
+    /// zoomed twice): what each frame returned and the shapes it painted.
+    struct Bar {
+        ctx: egui::Context,
+        t: f64,
+        horizontal: bool,
+        pos: i32,
+        /// The time one frame takes.
+        dt: f64,
+    }
+
+    impl Bar {
+        fn new(horizontal: bool, pos: i32) -> Bar {
+            Bar { ctx: egui::Context::default(), t: 0.0, horizontal, pos, dt: 0.05 }
+        }
+
+        /// The bar's track: 16 px thick, 300 px long.
+        fn track(&self) -> Rect {
+            if self.horizontal {
+                Rect::from_min_size(Pos2::new(100.0, 500.0), Vec2::new(300.0, 16.0))
+            } else {
+                Rect::from_min_size(Pos2::new(400.0, 100.0), Vec2::new(16.0, 300.0))
+            }
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) -> (Option<i32>, Vec<egui::epaint::ClippedShape>) {
+            self.t += self.dt;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(self.t), events, ..Default::default() };
+            let (track, horizontal, pos) = (self.track(), self.horizontal, self.pos);
+            let mut got = None;
+            let out = self.ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| got = scrollbar(ui, track, horizontal, pos, 5000, 5000, "bar"));
+            });
+            (got, out.shapes)
+        }
+
+        fn at(&self, along: f32) -> Pos2 {
+            let t = self.track();
+            if self.horizontal {
+                Pos2::new(t.left() + along, t.center().y)
+            } else {
+                Pos2::new(t.center().x, t.top() + along)
+            }
+        }
+
+        fn hover(&mut self, along: f32) -> Vec<egui::epaint::ClippedShape> {
+            let at = self.at(along);
+            self.frame(vec![egui::Event::PointerMoved(at)]);
+            self.frame(vec![]).1
+        }
+
+        fn right_click(&mut self, along: f32) {
+            let at = self.at(along);
+            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+            // The bar is laid out once before the pointer can hit it.
+            self.frame(vec![]);
+            self.frame(vec![egui::Event::PointerMoved(at)]);
+            self.frame(vec![ev(true)]);
+            self.frame(vec![ev(false)]);
+            self.frame(vec![]);
+        }
+
+        /// Picks the menu's `n`th selectable item by the keys (↓ n + 1 times, Enter).
+        fn pick(&mut self, n: usize) -> Option<i32> {
+            let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+            for _ in 0..=n {
+                self.frame(vec![key(egui::Key::ArrowDown)]);
+            }
+            self.frame(vec![key(egui::Key::Enter)]).0
+        }
+    }
+
+    fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+        shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect()
+    }
+
+    /// The little triangles of a bar's end buttons (the thumb's gray, 133).
+    fn arrows(shapes: &[egui::epaint::ClippedShape]) -> usize {
+        shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Path(p) if p.fill == Color32::from_gray(133))).count()
+    }
+
+    /// #227 (clone): the planes' scroll bars show their arrows while the pointer is over them, as the
+    /// oscillogram's bars and Windows 11's do, and not otherwise.
+    #[test]
+    fn a_plane_scroll_bar_shows_its_arrows_under_the_pointer() {
+        for horizontal in [false, true] {
+            let mut bar = Bar::new(horizontal, 2500);
+            let (_, idle) = bar.frame(vec![]);
+            assert_eq!(arrows(&idle), 0, "idle, horizontal {horizontal}");
+            assert_eq!(arrows(&bar.hover(150.0)), 2, "the pointer over the thumb, horizontal {horizontal}");
+            assert_eq!(arrows(&bar.hover(5.0)), 2, "over an arrow, horizontal {horizontal}");
+            let away = bar.frame(vec![egui::Event::PointerMoved(Pos2::new(5.0, 5.0))]).1;
+            let away = if arrows(&away) == 0 { away } else { bar.frame(vec![]).1 };
+            assert_eq!(arrows(&away), 0, "away again, horizontal {horizontal}");
+        }
+    }
+
+    /// #227 (clone): a right-click on a plane's scroll bar opens the system's scroll-bar menu, its items in the
+    /// system's order with its rules (Windows' own resource: Scroll Here, the two ends, the two pages, the two
+    /// lines), here in Russian until the interface language decides (#88).
+    #[test]
+    fn a_right_click_on_a_plane_scroll_bar_opens_the_systems_menu() {
+        let vertical = ["Прокрутить сюда", "Верх", "Низ", "Страница вверх", "Страница вниз", "Прокрутка вверх", "Прокрутка вниз"];
+        let horizontal = ["Прокрутить сюда", "К левому краю", "К правому краю", "Страница влево", "Страница вправо", "Прокрутка влево", "Прокрутка вправо"];
+        for (h, names) in [(false, vertical), (true, horizontal)] {
+            let mut bar = Bar::new(h, 2500);
+            bar.right_click(150.0);
+            let shown = texts(&bar.frame(vec![]).1);
+            assert_eq!(shown, names, "horizontal {h}");
+        }
+    }
+
+    /// #227: each item does what the view's handlers do (`0x437f00`, `0x437ff0`): Scroll Here puts the thumb's
+    /// middle where the click was (the drag's rule), both ends send nPos 0 so both go to 0, the pages and the
+    /// lines step ±100 as a click on the track.
+    #[test]
+    fn the_items_of_a_plane_scroll_bars_menu_scroll_as_the_handlers_do() {
+        for horizontal in [false, true] {
+            let picks: Vec<Option<i32>> = (0..7)
+                .map(|n| {
+                    let mut bar = Bar::new(horizontal, 3000);
+                    bar.right_click(166.0);
+                    bar.pick(n)
+                })
+                .collect();
+            // 300 px less two 16 px arrows is 268, the thumb 134 of it: the click 166 from the track's start is
+            // 150 past the first arrow, 83 from the thumb's start when the thumb is centred on it: 5000 · 83 / 134.
+            assert_eq!(picks, [Some(3097), Some(0), Some(0), Some(2900), Some(3100), Some(2900), Some(3100)], "horizontal {horizontal}");
+        }
+    }
+    /// The left button pressed at `along` the bar, the pointer already there.
+    fn press(bar: &mut Bar, along: f32) -> Option<i32> {
+        let at = bar.at(along);
+        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        bar.frame(vec![egui::Event::PointerMoved(at)]);
+        bar.frame(vec![]);
+        bar.frame(vec![ev(true)]).0
+    }
+
+    fn release(bar: &mut Bar, along: f32) {
+        let at = bar.at(along);
+        bar.frame(vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }]);
+    }
+
+    /// Runs `secs` of frames with the button held, feeding every position the bar returns back to it;
+    /// the seconds since the press of each one.
+    fn hold(bar: &mut Bar, secs: f64) -> Vec<(f64, i32)> {
+        let t0 = bar.t;
+        let mut got = Vec::new();
+        while bar.t - t0 < secs {
+            if let Some(p) = bar.frame(vec![]).0 {
+                bar.pos = p;
+                got.push((bar.t - t0, p));
+            }
+        }
+        got
+    }
+
+    /// #282 (clone: 3 s on a plane's bar, its position logged): an arrow or the track acts at once on the
+    /// press, not on the release, and repeats while the button stays down, the first time 0.4 s after the press
+    /// and then every 62.5 ms (the system's 50 ms on a 15.6 ms timer).
+    #[test]
+    fn holding_a_plane_scroll_bars_arrow_repeats() {
+        for horizontal in [false, true] {
+            let mut bar = Bar::new(horizontal, 2500);
+            bar.dt = 0.004;
+            // The press on the forward arrow's room (the last 16 px of the 300).
+            let first = press(&mut bar, 295.0);
+            assert_eq!(first, Some(2600), "the press steps at once, horizontal {horizontal}");
+            bar.pos = 2600;
+            let got = hold(&mut bar, 1.5);
+            let at: Vec<f64> = got.iter().map(|g| g.0).collect();
+            assert!(at[0] > 0.395 && at[0] < 0.42, "the first repeat after 0.4 s: {at:?}");
+            let gaps: Vec<f64> = at.windows(2).map(|w| w[1] - w[0]).collect();
+            assert!(gaps.iter().all(|g| (0.059..0.0675).contains(g)), "then every 62.5 ms on the grid, not 50: {gaps:?}");
+            assert!((16..=18).contains(&got.len()), "{} repeats in 1.5 s", got.len());
+            release(&mut bar, 295.0);
+            assert!(hold(&mut bar, 0.5).is_empty(), "released, it stops");
+        }
+    }
+
+    /// #314 (clone, the software runner draws about 7 frames a second): a slow frame does not lose the repeats that
+    /// fell due in it; the position after 1.5 s of a held arrow is the same at 7 frames a second as at 250.
+    #[test]
+    fn a_held_plane_scroll_bars_arrow_keeps_its_cadence_on_slow_frames() {
+        let steps = |dt: f64| {
+            let mut bar = Bar::new(false, 2500);
+            bar.dt = dt;
+            press(&mut bar, 295.0);
+            bar.pos = 2600;
+            hold(&mut bar, 1.5);
+            (bar.pos - 2500) / 100
+        };
+        let fast = steps(0.004);
+        let slow = steps(0.14);
+        assert!((fast - slow).abs() <= 1, "steps in 1.5 s: {fast} at 250 frames a second, {slow} at 7");
+    }
+
+    /// A stall (one frame of 3 s) takes at most SCROLL_REPEAT_MAX repeats on an arrow, and on the track stops with the
+    /// thumb under the pointer, as a single step does (the original's coalesced timer takes one step after a stall).
+    #[test]
+    fn a_long_frame_does_not_run_a_held_plane_scroll_bar_past_its_cap_or_the_pointer() {
+        for along in [295.0, 250.0] {
+            let mut bar = Bar::new(false, 2500);
+            bar.dt = 0.016;
+            press(&mut bar, along);
+            bar.pos = 2600;
+            hold(&mut bar, 0.6);
+            let before = bar.pos;
+            bar.dt = 3.0;
+            if let Some(p) = bar.frame(vec![]).0 {
+                bar.pos = p;
+            }
+            let moved = (bar.pos - before) / 100;
+            if along > 290.0 {
+                assert!((0..=4).contains(&moved), "the arrow took {moved} steps in one long frame");
+            } else {
+                // The thumb ends under the pointer (the paging test: 3731 to 3900), never at the range's end.
+                assert!(bar.pos < 3900 && moved <= 4, "the track went to {} ({moved} steps)", bar.pos);
+            }
+        }
+    }
+
+    /// #282 (clone): the track repeats only while the thumb is short of the pointer, and a press on it is not
+    /// a thumb drag, whatever the pointer then does.
+    #[test]
+    fn holding_a_plane_scroll_bars_track_pages_up_to_the_pointer() {
+        for horizontal in [false, true] {
+            let mut bar = Bar::new(horizontal, 2500);
+            bar.dt = 0.016;
+            // 300 px less two 16 px arrows is 268, the thumb 134 of it: along 250 is 234 into the track, under
+            // the thumb once it starts past 100: from a position of 5000 · 100 / 134 = 3731 on.
+            let first = press(&mut bar, 250.0);
+            assert_eq!(first, Some(2600), "horizontal {horizontal}");
+            bar.pos = 2600;
+            let got = hold(&mut bar, 6.0);
+            let last = got.last().expect("it repeats").1;
+            assert!((3731..3900).contains(&last), "paging stopped with the thumb under the pointer: {last}");
+            // Pointer moves far along the bar while it is still held: no drag.
+            let away = bar.at(40.0);
+            let pos = bar.pos;
+            bar.frame(vec![egui::Event::PointerMoved(away)]);
+            bar.frame(vec![egui::Event::PointerMoved(bar.at(30.0))]);
+            let moved = bar.frame(vec![egui::Event::PointerMoved(bar.at(20.0))]).0;
+            assert_eq!(moved, None, "a press on the track is not a drag (was {pos})");
+        }
+    }
+
+    /// #279 (clone): the thumb's first row is the pixel below the position's exact place, not the nearest (ten
+    /// steps of the original's thumb on a zoomed plane, its first body rows (the thumb's own first row, the paler end, is one above): 535, 538, 540, 542, 544, 546, 548, 550, 552, 554).
+    #[test]
+    fn a_plane_scroll_bars_thumb_starts_on_the_whole_pixel_below() {
+        for (pos, row) in [(3500, 209.0), (3800, 217.0), (4700, 241.0)] {
+            // 300 less two 16 px arrows is 268, the thumb 134 of it, 134 px to travel over 5000: 93.8, 101.8, 125.96 px.
+            let mut bar = Bar::new(false, pos);
+            let (_, shapes) = bar.frame(vec![]);
+            // The thumb's first row is its rounded end's (147), then the body (133).
+            let top = shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Rect(r) if r.fill == Color32::from_gray(133) || r.fill == Color32::from_gray(147) => Some(r.rect.top()),
+                    _ => None,
+                })
+                .reduce(f32::min);
+            assert_eq!(top, Some(row), "position {pos}");
+        }
+    }
+
+    /// #312 (clone): a plane bar's thumb, idle or under the pointer, is as many rows as the whole part of its exact
+    /// length, the first row the whole pixel below its place and the first and last of them the thumb's rounded
+    /// ends (a 241 px bar, 209 between the arrows, a page of 2963 of 7036 + 2963: 61 rows, from 534 to 594 where
+    /// ours drew 535 to 594).
+    #[test]
+    fn a_plane_scroll_bars_thumb_is_the_floor_of_its_length_from_the_floor_of_its_place() {
+        let track = Rect::from_min_size(Pos2::new(1235.0, 445.0), Vec2::new(16.0, 241.0));
+        let rows = |hover: bool| -> (f32, f32) {
+            let ctx = egui::Context::default();
+            let mut shapes = Vec::new();
+            for (k, t) in [0.0f64, 0.05, 0.1].into_iter().enumerate() {
+                let moved = if hover && k > 0 { vec![egui::Event::PointerMoved(Pos2::new(1243.0, 560.0))] } else { vec![] };
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1400.0, 800.0))), time: Some(t), events: moved, ..Default::default() };
+                shapes = ctx.run(raw, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        scrollbar(ui, track, false, 3518, 2963, 7037, "bar");
+                    });
+                })
+                .shapes;
+            }
+            let ink: Vec<Rect> = shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Rect(r) if r.rect.width() < 8.0 && r.rect.height() > 0.5 && r.rect.min.x > 1235.5 && r.rect.max.y < 686.0 => Some(r.rect),
+                    _ => None,
+                })
+                .collect();
+            let top = ink.iter().map(|r| r.top()).fold(f32::MAX, f32::min);
+            let bottom = ink.iter().map(|r| r.bottom()).fold(f32::MIN, f32::max);
+            (top, bottom)
+        };
+        // The place: 16 + floor((209 - 61.93) * 3518 / 7037 = 73.5) = 89 from the bar's top, 445 + 89 = 534.
+        for hover in [false, true] {
+            let (top, bottom) = rows(hover);
+            assert_eq!((top, bottom - top), (534.0, 61.0), "hover {hover}");
+        }
+    }
+
+    /// A press on a menu or dropdown lying over a plane's bar is the popup's, not the bar's.
+    #[test]
+    fn a_press_on_a_popup_over_a_plane_scroll_bar_does_not_step_it() {
+        let mut bar = Bar::new(false, 2500);
+        let at = bar.at(250.0);
+        let track = bar.track();
+        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let run = |bar: &mut Bar, events: Vec<egui::Event>| {
+            bar.t += bar.dt;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(bar.t), events, ..Default::default() };
+            let (pos, horizontal) = (bar.pos, bar.horizontal);
+            let mut got = None;
+            let _ = bar.ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| got = scrollbar(ui, track, horizontal, pos, 5000, 5000, "bar"));
+                egui::Area::new(egui::Id::new("popup")).order(egui::Order::Foreground).fixed_pos(track.min - Vec2::new(40.0, 0.0)).show(ctx, |ui| {
+                    ui.allocate_exact_size(Vec2::new(120.0, 300.0), egui::Sense::click());
+                });
+            });
+            got
+        };
+        run(&mut bar, vec![]);
+        run(&mut bar, vec![egui::Event::PointerMoved(at)]);
+        run(&mut bar, vec![]);
+        let down = run(&mut bar, vec![ev(true)]);
+        run(&mut bar, vec![ev(false)]);
+        assert_eq!(down, None, "the popup has the press");
+    }
+
+    /// #296 review (clone: the pointer slid off a held arrow before its first repeat: one step only): a held arrow
+    /// or track repeats only while the pointer is on it.
+    #[test]
+    fn a_held_plane_scroll_bar_arrow_pauses_when_the_pointer_leaves_it() {
+        let mut bar = Bar::new(false, 2500);
+        bar.dt = 0.016;
+        assert_eq!(press(&mut bar, 295.0), Some(2600));
+        bar.pos = 2600;
+        // Off the bar, to the side, then back on the arrow.
+        bar.frame(vec![egui::Event::PointerMoved(Pos2::new(300.0, 395.0))]);
+        assert!(hold(&mut bar, 1.0).is_empty(), "off the arrow: no repeat");
+        bar.frame(vec![egui::Event::PointerMoved(bar.at(295.0))]);
+        assert!(!hold(&mut bar, 0.3).is_empty(), "back on it: it goes on");
+    }
+
+    /// #296 follow-up (clone: a drag to the end leaves the original's position at 7038 = M + 1 of 10000 - 2963):
+    /// a drag past the end reaches M + 1.
+    #[test]
+    fn dragging_a_plane_scroll_bars_thumb_to_the_end_reaches_m_plus_one() {
+        let mut bar = Bar::new(false, 2500);
+        let thumb_at = bar.at(150.0);
+        let ev = |pressed| egui::Event::PointerButton { pos: thumb_at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        bar.frame(vec![egui::Event::PointerMoved(thumb_at)]);
+        bar.frame(vec![]);
+        bar.frame(vec![ev(true)]);
+        let mut last = None;
+        for along in [200.0, 260.0, 299.0] {
+            if let Some(p) = bar.frame(vec![egui::Event::PointerMoved(bar.at(along))]).0 {
+                last = Some(p);
+                bar.pos = p;
+            }
+        }
+        assert_eq!(last, Some(5001));
     }
 }

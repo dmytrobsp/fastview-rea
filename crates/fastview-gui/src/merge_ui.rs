@@ -66,6 +66,10 @@ pub struct MergeBar {
     pub status: String,
     /// The close button as last drawn.
     pub close: Option<egui::Rect>,
+    /// What «Канал 2» last showed: after an undo of the paste the combo keeps its text (clone, #231).
+    pub last2: Option<String>,
+    /// The same for «Канал 1».
+    pub last1: Option<String>,
 }
 
 /// COLORREF (0x00BBGGRR) ↔ colour.
@@ -529,7 +533,12 @@ impl App {
                 }
             }
             m => {
-                let (Some(c1), Some(c2)) = (bar.ch1, bar.ch2) else {
+                // A choice left from another document (the combos are rebuilt
+                // from the front one, a stale key only shows a blank combo)
+                // counts as none.
+                let c1 = bar.ch1.filter(|k| d.base_channels().contains(k));
+                let c2 = bar.ch2.filter(|&i| d.pending.get(i).is_some_and(|p| p.pasted.channel.is_ok()));
+                let (Some(c1), Some(c2)) = (c1, c2) else {
                     self.merge.as_mut().unwrap().status = "Выберите каналы".into();
                     return;
                 };
@@ -600,7 +609,10 @@ impl App {
     pub(crate) fn merge_records(&mut self) {
         let Some(ai) = self.active else { return };
         let d = &mut self.docs[ai];
-        if d.pending.is_empty() {
+        // «Объединить» with nothing pending runs the whole routine (0x47d990 leaves early only for a record with no
+        // channels): the time grid is rebuilt (the record shortens as after any merge), the batch and the silent ОМП
+        // run, the record is marked and the bar is hidden (clone, two runs, #261).
+        if d.osc.analog.is_empty() && d.osc.digital.is_empty() {
             return;
         }
         // Pending channels are read through the accessor too (`0x47e3fb`,
@@ -836,15 +848,18 @@ impl App {
     /// «Синхронизация», «Объединить», the status text. Hiding it while
     /// channels are pending undoes the paste.
     pub fn merge_bar_ui(&mut self, ui: &mut egui::Ui) {
-        let Some(ai) = self.active else { return };
-        self.docs[ai].prune_pending();
-        if self.docs[ai].pending.is_empty() {
-            self.merge = None;
-            return;
+        let doc_ai = self.active.filter(|&a| a < self.docs.len());
+        if let Some(ai) = doc_ai {
+            self.docs[ai].prune_pending();
         }
         let Some(mut bar) = self.merge.clone() else { return };
+        // The pasted lanes of the active document, if it has any: the combos show them live. Otherwise (the paste
+        // undone, another document in front, the pasted-into one closed, none open) the bar stays as it was drawn,
+        // its combos not refilled: the original's bar ignores which document is open and what it holds (clone, #231
+        // and #261: after the paste's undo, with a paste still pending over another document and after the pasted-into
+        // document closed). Only its close button and a merge hide it.
+        let live = doc_ai.filter(|&a| !self.docs[a].pending.is_empty());
         let (mut sync, mut join) = (false, false);
-        let d = &self.docs[ai];
         // CMergeBar's fixed layout (`0x479aa0`, `0x479db0`, `0x479e80`): the
         // method combo 1088 at (110, 10), 170 wide, the channel combos 1089 /
         // 1090 at (350, 10) / (510, 10), 90 wide; «Синхронизация» (3455)
@@ -874,17 +889,35 @@ impl App {
             bar.method = k as u8;
         }
         let on = bar.method != 0;
-        let base = d.base_channels();
-        let names1: Vec<String> = base.iter().map(|&k| crate::chandlg::row_name(d, k)).collect();
-        let cur1 = bar.ch1.and_then(|c| base.iter().position(|&k| k == c)).unwrap_or(usize::MAX);
+        let (base, names1, cur1) = match live.map(|a| &self.docs[a]) {
+            Some(d) => {
+                let base = d.base_channels();
+                let names1: Vec<String> = base.iter().map(|&k| crate::chandlg::row_name(d, k)).collect();
+                let cur1 = bar.ch1.and_then(|c| base.iter().position(|&k| k == c)).unwrap_or(usize::MAX);
+                bar.last1 = names1.get(cur1).cloned();
+                (base, names1, cur1)
+            }
+            None => (Vec::new(), bar.last1.iter().cloned().collect(), if bar.last1.is_some() { 0 } else { usize::MAX }),
+        };
         if let Some(k) = win_combo_list_in(ui, at(350.0, 10.0, 90.0, 21.0), egui::Id::new("merge_ch1"), &names1, cur1, on, font.clone()) {
-            bar.ch1 = Some(base[k]);
+            if let Some(&c) = base.get(k) {
+                bar.ch1 = Some(c);
+            }
         }
-        let analog: Vec<usize> = d.pending.iter().enumerate().filter(|(_, p)| p.pasted.channel.is_ok()).map(|(i, _)| i).collect();
-        let names2: Vec<String> = analog.iter().map(|&i| d.pending[i].name().to_string()).collect();
-        let cur2 = bar.ch2.and_then(|c| analog.iter().position(|&i| i == c)).unwrap_or(usize::MAX);
+        let (analog, names2, cur2) = match live.map(|a| &self.docs[a]) {
+            Some(d) => {
+                let analog: Vec<usize> = d.pending.iter().enumerate().filter(|(_, p)| p.pasted.channel.is_ok()).map(|(i, _)| i).collect();
+                let names2: Vec<String> = analog.iter().map(|&i| d.pending[i].name().to_string()).collect();
+                let cur2 = bar.ch2.and_then(|c| analog.iter().position(|&i| i == c)).unwrap_or(usize::MAX);
+                bar.last2 = names2.get(cur2).cloned();
+                (analog, names2, cur2)
+            }
+            None => (Vec::new(), bar.last2.iter().cloned().collect(), if bar.last2.is_some() { 0 } else { usize::MAX }),
+        };
         if let Some(k) = win_combo_list_in(ui, at(510.0, 10.0, 90.0, 21.0), egui::Id::new("merge_ch2"), &names2, cur2, on, font.clone()) {
-            bar.ch2 = Some(analog[k]);
+            if let Some(&i) = analog.get(k) {
+                bar.ch2 = Some(i);
+            }
         }
         let w = r.width() - 20.0;
         // The enabled ones take the focus when pressed (`track_copy_focus`).
@@ -1023,7 +1056,7 @@ mod tests {
         assert_eq!(g.keys[n], (ChanKey::Computed(j), n + 1));
         assert_eq!(g.cells[n], [String::new(), String::new()]);
         assert_eq!(g.cells[0], ["1".to_string(), "1".to_string()]);
-        g.double_click((0, 0), false);
+        g.double_click((0, 0));
         g.edit.as_mut().unwrap().1 = "2".into();
         let changed = g.apply(d).unwrap();
         assert_eq!(changed, [ChanKey::Analog(0), ChanKey::Computed(j)]);
@@ -1318,6 +1351,41 @@ mod tests {
         assert_eq!(app.merge.as_ref().unwrap().status, before, "the bar's text stays");
         app.dlg.push_alert("второе");
         assert_eq!(app.dlg.alerts.len(), 2, "queued, not overwritten");
+    }
+
+    /// «Синхронизация» by a component with a «Канал 1» / «Канал 2» left from
+    /// another document: the choice counts as none (#303), no panic.
+    #[test]
+    fn a_stale_channel_choice_counts_as_none() {
+        let mut app = demo_app();
+        let n = app.active_doc().unwrap().osc.analog.len();
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        let mut osc = fvb_core::comtrade::parse(crate::app::DEMO_CFG, crate::app::DEMO_DAT).unwrap();
+        osc.analog.truncate(1);
+        osc.digital.clear();
+        app.add_doc(crate::app::Doc::new(osc, "one".into()));
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        assert!(n > 1);
+        let valid1 = app.active_doc().unwrap().base_channels()[0];
+        let pending = app.active_doc().unwrap().pending.len();
+        // Stale «Канал 1» (another document's channel, a formula past the end) and a stale «Канал 2» (past the pending
+        // list), each against a good partner, for both methods.
+        let cases = [(ChanKey::Analog(n - 1), 0), (ChanKey::Computed(99), 0), (valid1, pending)];
+        for method in [1, 2] {
+            for (c1, c2) in cases {
+                let bar = app.merge.as_mut().unwrap();
+                bar.method = method;
+                bar.status.clear();
+                bar.ch1 = Some(c1);
+                bar.ch2 = Some(c2);
+                app.synchronise();
+                assert_eq!(app.merge.as_ref().unwrap().status, "Выберите каналы", "method {method}, {c1:?} / {c2}");
+            }
+        }
     }
 
     /// A file that does not load: "<file> - <message>" in an MB_OK box

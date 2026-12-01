@@ -12,19 +12,147 @@ use crate::tips::{self, TipImage};
 use crate::dpi::{img, s};
 use eframe::egui::{self, Color32, RichText};
 
-/// The ribbon's rows at the system DPI (#12; VM at 100 / 125 / 150 %): the
-/// caption row 30 / 36 / 43 px, the tab row 23 / 30 / 35, a panel's
-/// caption band 16 / 22 / 26.
+thread_local! {
+    /// Whether the window is a normal (restored) one, not a maximised one: the frame sets it each frame
+    /// (`set_normal_window`). The original's ribbon sits 2 px lower in a normal window than in a maximised one (the
+    /// frame's top border is not hidden; the stack above the MDI area is 2 px taller too) and its caption and tab rows
+    /// split that differently.
+    static NORMAL_WINDOW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+pub(crate) fn set_normal_window(normal: bool) {
+    NORMAL_WINDOW.with(|n| n.set(normal));
+}
+
+fn normal_window() -> bool {
+    NORMAL_WINDOW.with(|n| n.get())
+}
+
+/// The ribbon's rows at the system DPI, 100 / 125 / 150 / 175 / 200 % (clone, the original: its first row of the
+/// tab strip, the body's top line, its bottom line, from the window's top; #12, #224): maximised the caption
+/// row 30 / 36 / 43 / 57 / 72 px (the body's top line at 53 / 66 / 78 / 97 / 116, its bottom line at 143 / 178 / 210
+/// / 250 / 288), in a normal window 32 / 39 / 47 / 61 / 77 (the body's lines 2 px lower: 55 / 68 / 80 / 99 / 118
+/// and 145 / 180 / 212 / 252 / 290).
 pub(crate) fn caption_h() -> f32 {
-    crate::dpi::measured(30.0, 36.0, 43.0)
+    if normal_window() {
+        crate::dpi::measured5([32.0, 39.0, 47.0, 61.0, 77.0])
+    } else {
+        crate::dpi::measured5([30.0, 36.0, 43.0, 57.0, 72.0])
+    }
 }
 
+/// A maximised window's caption row, the height the caption row's content (the quick-access toolbar, the title) is laid
+/// out in: in a normal window the original's frame adds the rest on top (2 / 3 / 4 / 4 / 5 px) and the content keeps
+/// its distance from the row's end (clone, #224: the title and the toolbar's rows 2 / 3 px lower than maximised at
+/// 100 / 125 %).
+fn caption_content_h() -> f32 {
+    crate::dpi::measured5([30.0, 36.0, 43.0, 57.0, 72.0])
+}
+
+/// What a normal window's caption row has above the content's row.
+fn caption_pad() -> f32 {
+    caption_h() - caption_content_h()
+}
+
+/// The content's centre lies this many px above the row's: the original's toolbar and title at 125 % are one row
+/// higher than the row's middle gives (clone, both kinds of window).
+fn caption_nudge() -> f32 {
+    crate::dpi::measured5([0.0, 1.0, 0.0, 0.0, 0.0])
+}
+
+/// The application button's rows against the caption row's top, 100 - 200 % (clone, the original's rim, maximised):
+/// -1 / -3 / -4 / -4 / -6 px from where its 2 px margin and 45 px size put it; a normal window's extra rows add to it.
+fn orb_dy() -> f32 {
+    crate::dpi::measured5([-1.0, -3.0, -4.0, -4.0, -6.0]) + caption_pad()
+}
+
+/// The quick-access toolbar of the Office 2007 looks as the original lays it out (clone, 100 - 200 %, maximised; hot
+/// faces, the glass's rim, its right edge's profile): the glass's rows from `top` to `bottom` inclusive, the buttons'
+/// faces from the row under the glass's top to its bottom, three 22 / 26 / 30 / 34 / 38 px buttons from `x0`, the print
+/// button and its arrow after them, the customise arrow's face 2 rows higher and shorter; a normal window's frame adds
+/// its extra rows to every row.
+struct QatGeom {
+    top: f32,
+    bottom: f32,
+    /// The last rows of the buttons' faces and of the customise arrow's.
+    face_bottom: f32,
+    custom_bottom: f32,
+    x0: f32,
+    button: f32,
+    print: f32,
+    arrow: f32,
+    custom_x: f32,
+    custom: f32,
+    right: f32,
+    /// The glass's right edge: the top and bottom corners' radii, across and down.
+    arcs: [f32; 4],
+}
+
+fn qat_geom() -> QatGeom {
+    let m = crate::dpi::measured5;
+    let dy = caption_pad();
+    QatGeom {
+        top: m([5.0, 5.0, 2.0, 3.0, 2.0]) + dy,
+        bottom: m([25.0, 31.0, 42.0, 56.0, 71.0]) + dy,
+        face_bottom: m([25.0, 31.0, 41.0, 56.0, 71.0]) + dy,
+        custom_bottom: m([23.0, 29.0, 40.0, 56.0, 70.0]) + dy,
+        x0: m([49.0, 60.0, 72.0, 83.0, 94.0]),
+        button: m([22.0, 26.0, 30.0, 34.0, 38.0]),
+        print: m([19.0, 23.0, 27.0, 32.0, 35.0]),
+        arrow: m([14.0, 16.0, 19.0, 20.0, 23.0]),
+        custom_x: m([139.0, 164.0, 191.0, 216.0, 241.0]),
+        custom: m([13.0, 18.0, 25.0, 32.0, 40.0]),
+        right: m([131.0, 156.0, 182.0, 206.0, 231.0]),
+        arcs: [7.0, m([9.0, 11.0, 16.0, 22.0, 28.0]), m([7.0, 7.0, 5.0, 3.0, 3.0]), m([7.0, 8.0, 10.0, 11.0, 16.0])],
+    }
+}
+
+impl QatGeom {
+    /// The face of the `n`-th item: 0 / 1 the first two buttons, 2 the print button, 3 its arrow, 4 the customise arrow.
+    fn face(&self, n: usize, origin: egui::Pos2) -> egui::Rect {
+        let (x, w) = match n {
+            0 | 1 => (self.x0 + n as f32 * self.button, self.button),
+            2 => (self.x0 + 2.0 * self.button, self.print),
+            3 => (self.x0 + 2.0 * self.button + self.print, self.arrow),
+            _ => (self.custom_x, self.custom),
+        };
+        let (t, b) = if n == 4 { (self.top - 1.0, self.custom_bottom + 1.0) } else { (self.top + 1.0, self.face_bottom + 1.0) };
+        egui::Rect::from_min_max(origin + egui::vec2(x, t), origin + egui::vec2(x + w, b))
+    }
+
+    /// The glass's outline: the left end straight (hidden behind the application button), the right end's two corners
+    /// quarter ellipses.
+    fn outline(&self, origin: egui::Pos2, left: f32) -> Vec<egui::Pos2> {
+        let [rt, ht, rb, hb] = self.arcs;
+        let (t, b, r) = (origin.y + self.top + 0.5, origin.y + self.bottom + 0.5, origin.x + self.right + 0.5);
+        let mut v = vec![egui::pos2(left, t)];
+        for i in 0..=10 {
+            let a = std::f32::consts::FRAC_PI_2 * i as f32 / 10.0;
+            v.push(egui::pos2(r - rt + rt * a.sin(), t + ht - ht * a.cos()));
+        }
+        for i in 0..=10 {
+            let a = std::f32::consts::FRAC_PI_2 * i as f32 / 10.0;
+            v.push(egui::pos2(r - rb + rb * a.cos(), b - hb + hb * a.sin()));
+        }
+        v.push(egui::pos2(left, b));
+        v
+    }
+}
+
+/// The tab row: from the caption's end to the body's top line (23 / 30 / 35 / 40 / 44 maximised, 23 / 29 / 33 / 38 /
+/// 41 in a normal window).
 fn tab_row_h() -> f32 {
-    crate::dpi::measured(23.0, 30.0, 35.0)
+    if normal_window() {
+        crate::dpi::measured5([23.0, 29.0, 33.0, 38.0, 41.0])
+    } else {
+        crate::dpi::measured5([23.0, 30.0, 35.0, 40.0, 44.0])
+    }
 }
 
+/// A panel's caption band, 16 / 22 / 26 / 31 / 34 px: the body's bottom line lies 90 / 112 / 132 / 153 / 172 px
+/// under its top line in both kinds of window.
 fn band_h() -> f32 {
-    crate::dpi::measured(16.0, 22.0, 26.0)
+    crate::dpi::measured5([16.0, 22.0, 26.0, 31.0, 34.0])
 }
 
 /// The large buttons' text line (our stand-in font's).
@@ -101,23 +229,25 @@ impl App {
         // `0x472fef`; its image 570 is the original's — ours the logo).
         // The older looks' flat button is 41 px about the same centre (VM).
         let orb_d = s(if p.orb_flat.is_some() { 41.0 } else { 45.0 });
-        // Maximised, the caption's content sits a pixel higher (VM).
-        let max_up = if ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false)) { 1.0 } else { 0.0 };
-        let orb = p.app_orb.map(|c| (egui::Rect::from_center_size(full.min + egui::vec2(s(3.0) + s(45.0) / 2.0, s(2.0) + s(45.0) / 2.0 - max_up), egui::vec2(orb_d, orb_d)), c));
+        let dy = orb_dy();
+        let glass_look = p.app_orb.is_some() && p.orb_flat.is_none();
+        let orb = p.app_orb.map(|c| (egui::Rect::from_center_size(full.min + egui::vec2(s(3.0) + s(45.0) / 2.0, s(2.0) + s(45.0) / 2.0 + dy), egui::vec2(orb_d, orb_d)), c));
         // Office 2007's quick-access toolbar in the caption: its glass
         // frame (RIBBON_CAPTION_QA_GLASS, VM): from under the orb to x 131,
         // y 6–26, a (173, 176, 184) edge round a light face, the right
         // end rounded; a white disc 25.5 px about the orb's centre cuts its
         // left end, a grey arc along the cut.
         if orb.is_some() && p.orb_flat.is_none() {
-            let c = full.min + egui::vec2(s(22.0), s(25.0) - max_up);
+            let c = full.min + egui::vec2(s(22.0), s(25.0) + dy);
+            let geom = qat_geom();
             // (the orb's centre, `paint_orb`)
-            let glass = egui::Rect::from_min_max(egui::pos2(c.x, full.min.y + s(6.0) - max_up), egui::pos2(full.min.x + qat_glass_right(), full.min.y + s(27.0) - max_up));
+            let outline = geom.outline(full.min, c.x);
+            let glass = egui::Rect::from_min_max(egui::pos2(c.x, full.min.y + geom.top), egui::pos2(full.min.x + geom.right + 1.0, full.min.y + geom.bottom + 1.0));
             let k = crate::dpi::k();
-            let round = egui::Rounding { nw: 0.0, sw: 0.0, ne: 10.5 * k, se: 10.5 * k };
             let painter = ui.painter();
-            painter.rect_filled(glass, round, Color32::from_rgb(173, 176, 184));
-            painter.rect_filled(glass.shrink(1.0), egui::Rounding { ne: 10.5 * k - 1.0, se: 10.5 * k - 1.0, ..Default::default() }, Color32::from_rgb(232, 237, 241));
+            // The rim along the top, the right end and the bottom only: the left end lies behind the application button.
+            painter.add(egui::Shape::convex_polygon(outline.clone(), Color32::from_rgb(232, 237, 241), egui::Stroke::NONE));
+            painter.add(egui::Shape::line(outline, egui::Stroke::new(1.0f32, Color32::from_rgb(173, 176, 184))));
             let cut = painter.with_clip_rect(glass);
             cut.circle_filled(c, 25.5 * k, Color32::WHITE);
             cut.circle_stroke(c, 25.5 * k, egui::Stroke::new(1.0f32, Color32::from_rgb(205, 207, 211)));
@@ -127,8 +257,9 @@ impl App {
         let row_gap = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = 0.0;
         // ---- Row 1: quick-access toolbar + title + style/help ----
+        ui.add_space(caption_pad());
         ui.horizontal(|ui| {
-            ui.set_height(caption_h());
+            ui.set_height(caption_content_h() - 2.0 * caption_nudge());
             ui.add_space(s(4.0));
             if orb.is_none() {
                 draw_logo(ui, s(18.0), p.accent);
@@ -320,56 +451,100 @@ impl App {
             // customise arrow outside the glass (VM).
             let qat_spacing = ui.spacing().item_spacing.x;
             ui.spacing_mut().item_spacing.x = 0.0;
-            if orb.is_some() {
-                let to = full.min.x + s(49.0) - ui.cursor().min.x;
-                ui.add_space(to.max(0.0));
+            if glass_look {
+                // The original's own rows and widths at every scale (`QatGeom`): the buttons' faces from the row
+                // under the glass's top to its bottom.
+                let geom = qat_geom();
+                let origin = full.min;
+                for (n, (icon, cmd)) in [(Icon::Open, Command::Open), (Icon::Save, Command::Save), (Icon::Print, Command::Print)].into_iter().enumerate() {
+                    let enabled = match n {
+                        0 => true,
+                        1 => self.can_save(),
+                        _ => has_doc,
+                    };
+                    let face = geom.face(n, origin);
+                    let r = ui.add_enabled_ui(enabled, |ui| qat_button_at(ui, p, icon, face, ("fv_qat", n))).inner;
+                    if let Some((title, desc)) = tips::cmd_tip(&cmd) {
+                        tips::qat_tip(ui, &r, TipImage::Small(icon), title, desc);
+                    }
+                    self.kt_rects.push((crate::keytips::Target::Qat(n), r.rect, enabled));
+                    if r.clicked() {
+                        cmds.push(cmd);
+                    }
+                    if r.secondary_clicked() {
+                        open_min_menu(ui, r.rect.left_bottom());
+                    }
+                    if n == 2 {
+                        let arrow = ui.add_enabled_ui(enabled, |ui| qat_arrow_at(ui, p, geom.face(3, origin), origin, false, "fv_qat_print_arrow")).inner;
+                        if let Some((title, desc)) = tips::cmd_tip(&Command::Print) {
+                            tips::qat_tip(ui, &arrow, TipImage::Small(Icon::Print), title, desc);
+                        }
+                        if arrow.clicked() {
+                            open_qat_menu(ui, QatMenu::Print, r.rect.left_bottom());
+                        }
+                    }
+                }
+                let custom = qat_arrow_at(ui, p, geom.face(4, origin), origin, true, "fv_qat_custom");
+                tips::qat_tip(ui, &custom, TipImage::None, "", "Настройка панели быстрого доступа");
+                // The title's free space starts after it.
+                ui.add_space((custom.rect.right() - ui.cursor().min.x).max(0.0));
+                ui.spacing_mut().item_spacing.x = qat_spacing;
+                // Its menu right under the button (VM: the border under the pressed look's rows).
+                if custom.clicked() || custom.secondary_clicked() {
+                    open_min_menu(ui, custom.rect.left_bottom());
+                }
             } else {
-                ui.add_space(4.0);
-            }
-            for (n, (icon, cmd)) in [(Icon::Open, Command::Open), (Icon::Save, Command::Save), (Icon::Print, Command::Print)]
-            .into_iter()
-            .enumerate()
-            {
-                // Сохранить / Печать have no handler without a document
-                // (MFC disables them); Сохранить is greyed for a .sto record
-                // (`0x475750`).
-                let enabled = match n {
-                    0 => true,
-                    1 => self.can_save(),
-                    _ => has_doc,
-                };
-                let r = ui.add_enabled_ui(enabled, |ui| qat_button(ui, p, icon)).inner;
-                if let Some((title, desc)) = tips::cmd_tip(&cmd) {
-                    tips::qat_tip(ui, &r, TipImage::Small(icon), title, desc);
+                if orb.is_some() {
+                    let to = full.min.x + s(49.0) - ui.cursor().min.x;
+                    ui.add_space(to.max(0.0));
+                } else {
+                    ui.add_space(4.0);
                 }
-                self.kt_rects.push((crate::keytips::Target::Qat(n), r.rect, enabled));
-                if r.clicked() {
-                    cmds.push(cmd);
-                }
-                if r.secondary_clicked() {
-                    open_min_menu(ui, r.rect.left_bottom());
-                }
-                if n == 2 {
-                    let arrow = ui.add_enabled_ui(enabled, |ui| qat_arrow(ui, p, false)).inner;
-                    // The arrow's tip is the print button's (VM).
-                    if let Some((title, desc)) = tips::cmd_tip(&Command::Print) {
-                        tips::qat_tip(ui, &arrow, TipImage::Small(Icon::Print), title, desc);
+                for (n, (icon, cmd)) in [(Icon::Open, Command::Open), (Icon::Save, Command::Save), (Icon::Print, Command::Print)]
+                .into_iter()
+                .enumerate()
+                {
+                    // Сохранить / Печать have no handler without a document
+                    // (MFC disables them); Сохранить is greyed for a .sto record
+                    // (`0x475750`).
+                    let enabled = match n {
+                        0 => true,
+                        1 => self.can_save(),
+                        _ => has_doc,
+                    };
+                    let r = ui.add_enabled_ui(enabled, |ui| qat_button(ui, p, icon)).inner;
+                    if let Some((title, desc)) = tips::cmd_tip(&cmd) {
+                        tips::qat_tip(ui, &r, TipImage::Small(icon), title, desc);
                     }
-                    if arrow.clicked() {
-                        open_qat_menu(ui, QatMenu::Print, r.rect.left_bottom());
+                    self.kt_rects.push((crate::keytips::Target::Qat(n), r.rect, enabled));
+                    if r.clicked() {
+                        cmds.push(cmd);
+                    }
+                    if r.secondary_clicked() {
+                        open_min_menu(ui, r.rect.left_bottom());
+                    }
+                    if n == 2 {
+                        let arrow = ui.add_enabled_ui(enabled, |ui| qat_arrow(ui, p, false)).inner;
+                        // The arrow's tip is the print button's (VM).
+                        if let Some((title, desc)) = tips::cmd_tip(&Command::Print) {
+                            tips::qat_tip(ui, &arrow, TipImage::Small(Icon::Print), title, desc);
+                        }
+                        if arrow.clicked() {
+                            open_qat_menu(ui, QatMenu::Print, r.rect.left_bottom());
+                        }
                     }
                 }
-            }
-            ui.add_space(s(14.5));
-            // The customise arrow: one item, «Свернуть ленту».
-            let custom = qat_arrow(ui, p, true);
-            // A plain one-line tip (mfc120rus 17096).
-            tips::qat_tip(ui, &custom, TipImage::None, "", "Настройка панели быстрого доступа");
-            ui.spacing_mut().item_spacing.x = qat_spacing;
-            // Its menu right under the button's own 20 px (VM: the border at
-            // y 24, under the pressed look's 18–23).
-            if custom.clicked() || custom.secondary_clicked() {
-                open_min_menu(ui, custom.rect.left_bottom() - egui::vec2(0.0, s(2.0)));
+                ui.add_space(s(14.5));
+                // The customise arrow: one item, «Свернуть ленту».
+                let custom = qat_arrow(ui, p, true);
+                // A plain one-line tip (mfc120rus 17096).
+                tips::qat_tip(ui, &custom, TipImage::None, "", "Настройка панели быстрого доступа");
+                ui.spacing_mut().item_spacing.x = qat_spacing;
+                // Its menu right under the button's own 20 px (VM: the border at
+                // y 24, under the pressed look's 18–23).
+                if custom.clicked() || custom.secondary_clicked() {
+                    open_min_menu(ui, custom.rect.left_bottom() - egui::vec2(0.0, s(2.0)));
+                }
             }
             // The caption row (the ribbon's own, `bReplaceFrameCaption`,
             // over DWM's frame — L9.150): the title centred in the free
@@ -385,7 +560,7 @@ impl App {
                     if self.strip_inset[1] > 0.0 || self.strip_inset[2] > 0.0 {
                         // The ribbon's panel is narrower than the window by the right strip: the buttons
                         // lie that much inside it already.
-                        ui.add_space((3.0 * s(46.0) - self.strip_inset[1]).max(0.0));
+                        ui.add_space((3.0 * caption_button_w() - self.strip_inset[1]).max(0.0));
                     } else {
                         caption_buttons(ui);
                     }
@@ -404,15 +579,15 @@ impl App {
                     // The style's TextCenter: off for Aqua (left-aligned);
                     // else 25 px right of the window's centre, maximised or
                     // not (VM: 1305.5 of 2560, 1193 of a 216–2120 window),
-                    // a pixel lower when maximised (rows 11–22).
+                    // rows 11–22 maximised, 2 / 3 px lower (the frame's top border) in a normal window.
                     let mid = ui.ctx().screen_rect().center().x + s(25.0);
                     let x = if self.skin == Skin::Aqua { free.left() + s(4.0) } else { (mid - w / 2.0).min(free.right() - w).max(free.left()) };
-                    let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-                    let y = free.center().y - g.size().y / 2.0 + if max { 1.0 } else { 0.0 };
+                    let y = free.center().y - g.size().y / 2.0 + 1.0;
                     ui.painter().with_clip_rect(free).galley(egui::pos2(x, y), g, Color32::BLACK);
                 });
             }
         });
+        ui.add_space(2.0 * caption_nudge());
 
         // ---- Row 2: tab strip ----
         // Print preview: MFC's own category is the only one shown
@@ -575,7 +750,7 @@ impl App {
         let p = self.skin.palette();
         // Объединение
         // Steps (`Repos` `0x101227d5`): the small column goes icon-only.
-        ribbon_group(ui, p, "Объединение", 2, |ui, step| {
+        ribbon_group(ui, p, "Объединение", 1, |ui, step| {
             // 57637 needs the clipboard and no pending paste; 57634 a selected
             // file channel; 57643 / 57644 the undo / redo counts.
             let can_paste = self.active_doc().is_some_and(|d| self.clip.available() && !crate::omp_ui::has_pending_paste(d));
@@ -677,7 +852,7 @@ impl App {
                     (Mini::Vizir(4), "Гор. визир 2", has_doc, shown(4), Command::ToggleVizir(4)),
                 ],
                 // 155 / 157 / 156: one-shot comment tools (a radio group with
-                // toggle-off), enabled for records from .cfg / .osc files.
+                // toggle-off), enabled for records from .cfg files.
                 &[
                     (Mini::Moment, "Момент времени", comments_ok, mode(1), Command::CommentMode(1)),
                     (Mini::Area, "Область", comments_ok, mode(3), Command::CommentMode(3)),
@@ -796,15 +971,15 @@ impl App {
             // The two buttons touch (VM: «Стиль» from x 2480, its arrow at
             // 2521, the «?» image's centre at 2537).
             ui.spacing_mut().item_spacing.x = 0.0;
-            // Help split button (57667): the arrow opens {Помощь, О программе...}.
+            // Help split button (57667): the menu has «О программе...» only (no help system, #56).
             let row = tab_row_h() - 1.0;
             let (hr, help) = ui.allocate_exact_size(egui::vec2(s(33.0), row), egui::Sense::click());
             let open_menu = self.top_menu.as_ref().map(|(m, _)| *m);
             tab_row_hot(ui, &help, &p, open_menu == Some(TopMenu::Help));
             help_image(ui.painter(), egui::pos2(hr.left() + crate::dpi::half(10.5), hr.center().y));
             menu_arrow(ui.painter(), egui::pos2(hr.left() + s(25.0), hr.center().y - 1.0));
-            // mfc120rus 57667, as the original's tip («Help Topics» on the VM).
-            tips::pointer_tip(ui, &help, TipImage::Help, "Вызов справки", "Вывод оглавления справочной системы", true);
+            // The original's tip promises the help topics (mfc120rus 57667); there is no help here (#56).
+            tips::pointer_tip(ui, &help, TipImage::Help, "О программе", "Сведения о программе", true);
             if help.clicked() {
                 self.open_top_menu(ui.ctx(), TopMenu::Help, help.rect);
             }
@@ -880,7 +1055,7 @@ impl App {
             TopMenu::Help => 123.5,
         };
         let at = egui::pos2(button.right() + 1.5 - width, button.bottom() - 1.0);
-        self.top_menu = Some((kind, crate::popmenu::PopMenu::new(ctx.cumulative_pass_nr(), at).unpadded()));
+        self.top_menu = Some((kind, crate::popmenu::PopMenu::new(ctx.cumulative_pass_nr(), at).unpadded().anchored(button.top())));
     }
 
     /// The open tab-row menu, as the original's popups.
@@ -896,7 +1071,6 @@ impl App {
         enum Pick {
             Skin(Skin),
             About,
-            Nothing,
         }
         let entries: Vec<Entry<Pick>> = match kind {
             TopMenu::Style => {
@@ -915,7 +1089,7 @@ impl App {
                 e.push(Entry::sub("Office 200&7", sub));
                 e
             }
-            TopMenu::Help => vec![Entry::item("&Помощь", false, Mark::None, Pick::Nothing), Entry::Sep, Entry::item("&О программе...", true, Mark::None, Pick::About)],
+            TopMenu::Help => vec![Entry::item("&О программе...", true, Mark::None, Pick::About)],
         };
         let out = crate::popmenu::show(ctx, "fv_top_menu", &mut menu, &entries);
         match out.chosen {
@@ -1257,6 +1431,50 @@ fn qat_button(ui: &mut egui::Ui, p: crate::theme::Palette, icon: Icon) -> egui::
     resp
 }
 
+/// A quick-access button on the face the original gives it (`QatGeom`), the icon at its middle.
+fn qat_button_at(ui: &mut egui::Ui, p: crate::theme::Palette, icon: Icon, face: egui::Rect, id: (&'static str, usize)) -> egui::Response {
+    let resp = ui.interact(face, ui.id().with(id), egui::Sense::click());
+    let painter = ui.painter();
+    if resp.hovered() && ui.is_enabled() {
+        hot_small(painter, face, &p);
+    }
+    let box_ = egui::Rect::from_center_size(face.center(), egui::vec2(img(16.0), img(16.0)));
+    icons::paint(painter, box_, icon, if ui.is_enabled() { p.accent } else { disabled_ink(p) });
+    resp
+}
+
+/// The print button's arrow or the customise arrow on its face: a down-pointing triangle, the customise one under a
+/// bar, their rows and columns the original's (clone, 100 - 200 %, from the window's top left; a normal window adds
+/// the caption's extra rows): the print arrow's triangle `w` x `h` at (x, y), the customise glyph 6 / 8 / 9 / 11 / 12
+/// rows tall: its bar 1 / 1 / 1 / 2 / 2 rows, two clear rows, the triangle.
+fn qat_arrow_at(ui: &mut egui::Ui, p: crate::theme::Palette, face: egui::Rect, origin: egui::Pos2, customise: bool, id: &'static str) -> egui::Response {
+    let resp = ui.interact(face, ui.id().with(id), egui::Sense::click());
+    let painter = ui.painter();
+    if resp.hovered() && ui.is_enabled() {
+        hot_small(painter, face, &p);
+    }
+    let ink = if ui.is_enabled() { p.text } else { disabled_ink(p) };
+    let m = crate::dpi::measured5;
+    let dy = caption_pad();
+    // Pixel rows, each narrower than the one above, about the same middle.
+    let tri = |x: f32, y: f32, w: f32, h: f32| {
+        for i in 0..h as usize {
+            let wi = (w * (h - i as f32) / h).round().max(1.0);
+            let xi = x + ((w - wi) / 2.0).floor();
+            painter.rect_filled(egui::Rect::from_min_size(origin + egui::vec2(xi, y + dy + i as f32), egui::vec2(wi, 1.0)), 0.0, ink);
+        }
+    };
+    if customise {
+        let (x, y, w) = (m([143.0, 171.0, 200.0, 228.0, 256.0]), m([12.0, 14.0, 17.0, 24.0, 31.0]), m([5.0, 6.0, 8.0, 9.0, 10.0]));
+        let bar = m([1.0, 1.0, 1.0, 2.0, 2.0]);
+        painter.rect_filled(egui::Rect::from_min_size(origin + egui::vec2(x, y + dy), egui::vec2(w, bar)), 0.0, ink);
+        tri(x, y + bar + 2.0, w, m([3.0, 5.0, 6.0, 7.0, 8.0]));
+    } else {
+        tri(m([118.0, 142.0, 166.0, 190.0, 213.0]), m([14.0, 16.0, 19.0, 27.0, 34.0]), m([5.0, 6.0, 8.0, 8.0, 10.0]), m([3.0, 4.0, 5.0, 5.0, 6.0]));
+    }
+    resp
+}
+
 impl App {
     /// The round application button over the caption and tab rows: room
     /// for it in the tab row, its lower part a hit area that opens the
@@ -1547,7 +1765,11 @@ fn ribbon_tab(ui: &mut egui::Ui, label: &str, active: bool, p: crate::theme::Pal
 /// A ribbon group: content row/area + centered caption + right divider.
 /// The panels of each category, left to right.
 /// Each panel: title, its layouts before collapsing, a single element.
-const HOME_GROUPS: [(&str, usize, bool); 5] = [("Объединение", 2, false), ("Диаграммы", 3, false), ("Видимость", 1, false), ("Вычисления", 3, false), (" ", 1, true)];
+/// «Объединение» has one width, then its collapsed button: the original's reduction (the default one, "most steps left,
+/// ties rightmost": FastView sets no collapse order, `RecalcLayout` 0x10106b37 takes its default loop 0x10106d96, as
+/// L9.91 says) leaves it in its full layout until «Осциллограмма», «Вычисления» and «Видимость» have collapsed
+/// (clone, 100 - 200 %, #225); its icon-only layout (`Repos` 0x101227d5) is drawable but is not a width step.
+const HOME_GROUPS: [(&str, usize, bool); 5] = [("Объединение", 1, false), ("Диаграммы", 3, false), ("Видимость", 1, false), ("Вычисления", 3, false), (" ", 1, true)];
 const OMP_GROUPS: [(&str, usize, bool); 1] = [("ОМП", 1, false)];
 fn group_width_id(title: &str, step: usize) -> egui::Id {
     egui::Id::new(("fv_ribbon_group_w", title, step))
@@ -1560,6 +1782,12 @@ pub(crate) fn group_step_id(title: &str) -> egui::Id {
 /// While set, panels draw this layout step and record their widths.
 fn measure_id() -> egui::Id {
     egui::Id::new("fv_ribbon_measure")
+}
+
+/// Whether a collapsed panel's button draws the arrow under its name: the blank-titled last panel of «Главная»
+/// collapses to its small image alone (150 % clone, the original: no name and no arrow, #225).
+fn collapsed_shows_arrow(title: &str) -> bool {
+    !title.trim().is_empty()
 }
 
 /// A collapsed panel's button width plus the divider: the default panel
@@ -1627,7 +1855,9 @@ fn ribbon_group<R>(ui: &mut egui::Ui, p: crate::theme::Palette, title: &str, lay
         // The arrow after the last line (on line 2 when the text is one line).
         let last = lines.last().map(|l| ui.fonts(|f| f.layout_no_wrap(l.clone(), font.clone(), p.text).size().x)).unwrap_or(0.0);
         let (ax, ay) = if lines.len() > 1 { (cx + last / 2.0 + 5.0, text_top + line_h() + 2.0) } else { (cx, text_top + line_h() + 2.0) };
-        painter.text(egui::pos2(ax, ay), egui::Align2::CENTER_TOP, "▾", egui::FontId::proportional(crate::dpi::font(9.0)), p.text);
+        if collapsed_shows_arrow(title) {
+            painter.text(egui::pos2(ax, ay), egui::Align2::CENTER_TOP, "▾", egui::FontId::proportional(crate::dpi::font(9.0)), p.text);
+        }
         let popup = egui::Id::new(("fv_ribbon_group_popup", title));
         if resp.clicked() {
             ui.memory_mut(|m| m.toggle_popup(popup));
@@ -2030,10 +2260,6 @@ fn main_right_w() -> f32 {
     main_w() - main_left_w() - 18.0
 }
 
-/// The QAT glass's right end (x 132 at 100 %): after the print arrow.
-fn qat_glass_right() -> f32 {
-    s(49.0) + 3.0 * small_h() + s(9.0) + 8.0
-}
 const MAIN_RULE: Color32 = Color32::from_rgb(197, 197, 197);
 const MAIN_RULE_LIGHT: Color32 = Color32::from_rgb(245, 245, 245);
 /// The items' and recent documents' ink, the header's, and disabled text.
@@ -2545,41 +2771,68 @@ impl App {
 /// The application button's title (the menu id is derived from it).
 pub const APP_MENU_TITLE: &str = "Файл ▾";
 
-/// A caption button's glyph in its 10 px box (VM, Windows 11): close an
-/// ×; maximise a square; restore a 8 px square with the corner of a
-/// second one 2 px up and right; minimise a 10 px line.
+/// The top row of a caption button's glyph, from the window's top (clone, the original's close cross: maximised at
+/// 100 / 125 / 150 / 175 / 200 % rows 9 / 11 / 13 / 17 / 17, in a normal window 10 / 13 / 15 / 19 / 19; Windows centres
+/// it in the system's caption, not in the ribbon's taller row).
+fn caption_glyph_top() -> f32 {
+    if normal_window() {
+        crate::dpi::measured5([10.0, 13.0, 15.0, 19.0, 19.0])
+    } else {
+        crate::dpi::measured5([9.0, 11.0, 13.0, 17.0, 17.0])
+    }
+}
+
+/// A caption button's width at 100 / 125 / 150 / 175 / 200 % (clone, the original: 46 / 58 / 69 / 80 / 92 px, not the
+/// scaled 46): the buttons' rects, their hover face, the glyphs' edge, the strip's inset and the snap-layout hit rect
+/// (`views.rs`) all take it from here.
+pub(crate) fn caption_button_w() -> f32 {
+    crate::dpi::measured5([46.0, 58.0, 69.0, 80.0, 92.0])
+}
+
+/// A caption button's glyph, as the original's frame draws it (clone, 100 - 200 %): a square box `n` px each way
+/// (10 / 12 / 15 / 15 / 20), its lines 1 px thick (2 px at 200 %), its left edge 16 / 20 / 25 / 30 / 33 px into a close
+/// button, 16 / 19 / 23 / 29 / 32 into a maximise button and 17 / 19 / 23 / 28 / 33 into a minimise one, the minimise
+/// line 5 / 5 / 7 / 7 / 9 rows under the box's top; close an ×, maximise a square, restore a square with the corner of
+/// a second one 2 / 2 / 3 / 3 / 4 px up and right, minimise a line.
 fn caption_glyph(p: &egui::Painter, r: egui::Rect, k: u8, max: bool, col: Color32) {
-    // The 10 px glyph box 16 px into the button, 6 px over its middle
-    // (VM: the boxes at x + 16, y 9 maximised; the dash at x + 17, y 14);
-    // at > 100 % Windows' larger glyphs.
-    let o = egui::pos2(r.left() + s(16.0), (r.center().y - s(6.0)).round());
-    let z = |v: f32| if crate::dpi::unscaled() { v } else { (v * crate::dpi::k()).round() };
-    // A 1 px run from (x0, y0) to (x1, y1) inclusive, in the box.
-    let run = |x0: f32, y0: f32, x1: f32, y1: f32| {
-        p.rect_filled(egui::Rect::from_min_max(o + egui::vec2(x0, y0), o + egui::vec2(x1 + 1.0, y1 + 1.0)), 0.0, col);
+    let m = crate::dpi::measured5;
+    let n = m([10.0, 12.0, 15.0, 15.0, 20.0]);
+    let t = m([1.0, 1.0, 1.0, 1.0, 2.0]);
+    let x_in = match k {
+        0 => m([16.0, 20.0, 25.0, 30.0, 33.0]),
+        1 => m([16.0, 19.0, 23.0, 29.0, 32.0]),
+        _ => m([17.0, 19.0, 23.0, 28.0, 33.0]),
     };
-    let square = |x: f32, y: f32, n: f32| {
-        let (x, y, n) = (z(x), z(y), z(n));
-        run(x, y, x + n, y);
-        run(x, y + n, x + n, y + n);
-        run(x, y, x, y + n);
-        run(x + n, y, x + n, y + n);
+    // From the button's left edge (the buttons are `caption_button_w` wide).
+    let o = egui::pos2(r.left() + x_in, r.top() + caption_glyph_top());
+    // A filled run of whole pixels from (x0, y0) to (x1, y1) exclusive, in the box.
+    let run = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        p.rect_filled(egui::Rect::from_min_max(o + egui::vec2(x0, y0), o + egui::vec2(x1, y1)), 0.0, col);
+    };
+    let frame = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        run(x0, y0, x1, y0 + t);
+        run(x0, y1 - t, x1, y1);
+        run(x0, y0, x0 + t, y1);
+        run(x1 - t, y0, x1, y1);
     };
     match (k, max) {
         (0, _) => {
-            // Pixel centre to pixel centre: a 10 × 10 cross.
-            let s = egui::Stroke::new(1.0f32, col);
-            let e = z(9.0) + 0.5;
-            p.line_segment([o + egui::vec2(0.5, 0.5), o + egui::vec2(e, e)], s);
-            p.line_segment([o + egui::vec2(e, 0.5), o + egui::vec2(0.5, e)], s);
+            let s = egui::Stroke::new(t, col);
+            let i = t - 1.0;
+            p.line_segment([o + egui::vec2(i, i), o + egui::vec2(n - i, n - i)], s);
+            p.line_segment([o + egui::vec2(n - i, i), o + egui::vec2(i, n - i)], s);
         }
-        (1, false) => square(0.0, 0.0, 9.0),
+        (1, false) => frame(0.0, 0.0, n, n),
         (1, true) => {
-            square(0.0, 2.0, 7.0);
-            run(z(2.0), 0.0, z(9.0), 0.0);
-            run(z(9.0), 0.0, z(9.0), z(7.0));
+            let d = (n * 0.2).round();
+            frame(0.0, d, n - d, n);
+            run(d, 0.0, n, t);
+            run(n - t, 0.0, n, n - d);
         }
-        _ => run(z(1.0), z(5.0), z(10.0), z(5.0)),
+        _ => {
+            let y = m([5.0, 5.0, 7.0, 7.0, 9.0]);
+            run(0.0, y, n, y + t);
+        }
     }
 }
 
@@ -2594,7 +2847,9 @@ pub(crate) fn caption_buttons(ui: &mut egui::Ui) {
     ui.spacing_mut().item_spacing.x = 0.0;
     let focused = ui.ctx().input(|i| i.viewport().focused.unwrap_or(true));
     for k in 0..3 {
-        let (r, resp) = ui.allocate_exact_size(egui::vec2(s(46.0), h), egui::Sense::click());
+        let (r, resp) = ui.allocate_exact_size(egui::vec2(caption_button_w(), h), egui::Sense::click());
+        // In the ribbon's row (the content's height, under the normal window's extra rows): the whole caption row.
+        let r = if h < caption_h() { egui::Rect::from_min_size(r.min - egui::vec2(0.0, caption_pad()), egui::vec2(r.width(), caption_h())) } else { r };
         let close = k == 0;
         // The maximise button also answers `WM_NCHITTEST` (the snap-layout flyout, `winframe`): the
         // pointer over it is then non-client input, the hover known from the frame's messages.
@@ -2613,7 +2868,7 @@ pub(crate) fn caption_buttons(ui: &mut egui::Ui) {
         // Under the pointer (VM, maximised): a 45 × 28 face from a pixel
         // left of the button — (245) or the close button's (196, 43, 28).
         if hot {
-            let face = egui::Rect::from_min_size(egui::pos2(r.left() - 1.0, r.top()), egui::vec2(s(46.0) - 1.0, caption_h() - 2.0));
+            let face = egui::Rect::from_min_size(egui::pos2(r.left() - 1.0, r.top()), egui::vec2(caption_button_w() - 1.0, caption_h() - 2.0));
             ui.painter().rect_filled(face, 0.0, if close { Color32::from_rgb(196, 43, 28) } else { Color32::from_gray(245) });
         }
         let col = if close && hot { Color32::WHITE } else if focused || hot { Color32::BLACK } else { Color32::from_gray(163) };
@@ -2631,6 +2886,81 @@ pub(crate) fn caption_buttons(ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #224 (clone, the original, rows from the window's top, 100 / 125 / 150 / 175 / 200 %): the end of the
+    /// caption row, the body's top line and its bottom line, in a maximised window and in a normal one (2 px lower).
+    #[test]
+    fn the_ribbon_rows_are_the_originals_at_every_scale_and_in_both_kinds_of_window() {
+        let max = [(96, 30.0, 53.0, 143.0), (120, 36.0, 66.0, 178.0), (144, 43.0, 78.0, 210.0), (168, 57.0, 97.0, 250.0), (192, 72.0, 116.0, 288.0)];
+        let normal = [(96, 32.0, 55.0, 145.0), (120, 39.0, 68.0, 180.0), (144, 47.0, 80.0, 212.0), (168, 61.0, 99.0, 252.0), (192, 77.0, 118.0, 290.0)];
+        for (is_normal, rows) in [(false, max), (true, normal)] {
+            set_normal_window(is_normal);
+            for (dpi, caption, top, bottom) in rows {
+                crate::dpi::set(dpi);
+                let case = format!("{dpi} dpi, normal {is_normal}");
+                assert_eq!(caption_h(), caption, "{case}: caption");
+                assert_eq!(caption_h() + tab_row_h(), top, "{case}: body top line");
+                assert_eq!(ribbon_bottom(), bottom, "{case}: body bottom line");
+            }
+        }
+        set_normal_window(true);
+        crate::dpi::set(96);
+    }
+
+    /// The caption row's content (toolbar, title) keeps the maximised row's height and, in a normal window, its distance
+    /// from the row's end: the frame's extra rows lie above it, 2 / 3 / 4 / 4 / 5 px (clone, the title's and the toolbar's
+    /// rows 2 / 3 px lower than maximised at 100 / 125 %).
+    #[test]
+    fn a_normal_windows_caption_content_lies_below_the_frames_extra_rows() {
+        for (dpi, pad) in [(96, 2.0), (120, 3.0), (144, 4.0), (168, 4.0), (192, 5.0)] {
+            crate::dpi::set(dpi);
+            set_normal_window(false);
+            assert_eq!((caption_pad(), caption_content_h()), (0.0, caption_h()), "{dpi} maximised");
+            set_normal_window(true);
+            assert_eq!(caption_pad(), pad, "{dpi} normal");
+            assert_eq!(caption_pad() + caption_content_h(), caption_h(), "{dpi}");
+        }
+        crate::dpi::set(96);
+    }
+
+    /// A panel's caption band (clone, 100 - 200 %).
+    #[test]
+    fn a_panels_caption_band_is_the_originals() {
+        for (dpi, band) in [(96, 16.0), (120, 22.0), (144, 26.0), (168, 31.0), (192, 34.0)] {
+            crate::dpi::set(dpi);
+            assert_eq!(band_h(), band, "{dpi}");
+        }
+        crate::dpi::set(96);
+    }
+
+    /// #225 (150 % clone): the blank-titled last panel collapses to its image alone, without a name or an arrow.
+    #[test]
+    fn the_blank_panel_collapses_to_its_image_alone() {
+        assert!(!collapsed_shows_arrow(" "));
+        assert!(collapsed_shows_arrow("Вычисления"));
+    }
+
+    /// The caption buttons are the original's measured widths (clone, 100 - 200 %), not the scaled 46: each button's
+    /// rect, the glyphs' edge in it, and the three together.
+    #[test]
+    fn the_caption_buttons_are_the_originals_widths() {
+        for (dpi, w) in [(96, 46.0), (120, 58.0), (144, 69.0), (168, 80.0), (192, 92.0)] {
+            crate::dpi::set(dpi);
+            assert_eq!(caption_button_w(), w, "{dpi}");
+            let ctx = egui::Context::default();
+            let mut rects = Vec::new();
+            let _ = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 200.0))), ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.horizontal(caption_buttons);
+                    // The maximise button's published rect, device pixels at 1 px per point.
+                    rects.extend(crate::winframe::max_button());
+                });
+            });
+            let r = rects.first().copied().expect("the maximise button is published");
+            assert_eq!((r[2] - r[0]) as f32, w, "{dpi}: the middle button's width");
+        }
+        crate::dpi::set(96);
+    }
 
     /// The maximise button is published as live only while no modal dialog is up (the original's frame is
     /// disabled by one): a bare context, no backdrop, only the modal flag decides.

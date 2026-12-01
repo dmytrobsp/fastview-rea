@@ -213,7 +213,7 @@ impl OscView<'_> {
     /// sample (`doc+0x214`; 0 for COMTRADE) — the tick's µs is
     /// t(k) − t(trigger) for every unit (`0x4649cf`–`0x464a0d`), so
     /// «Абсолютное время» is the start's time of day plus it (a quirk with
-    /// an `.osc` trigger); samples print k − trigger + 1.
+    /// a trigger sample, which no record we open has now, #59); samples print k − trigger + 1.
     /// Past the record's end the times run on at its rate (`0x454b40`):
     /// the ruler labels the ticks out to the plot's edge (VM, L9.398).
     fn label_at(&self, k: usize) -> (f64, i64) {
@@ -360,6 +360,11 @@ impl OscView<'_> {
                 let zoomed = |m: ChanKey| matches!(m, Lane::Analog(i) if doc.chans.get(i).is_some_and(|c| c.window.is_some()));
                 let lane_clip = pp.with_clip_rect(pp.clip_rect().intersect(Rect::from_min_max(Pos2::new(left, top + 5.0), Pos2::new(plot_right, top + h))));
                 let painter_for = |m: Option<ChanKey>| if m.is_some_and(zoomed) { &lane_clip } else { pp };
+                // The curves of the file and formula lanes (`0x429490`) are cut by the lane's own region only for
+                // a window-zoomed channel; any other goes to the view's client, so the first sample's mark shows
+                // whole at the plot's left edge, over the label column (clone, #245). The right edge is the
+                // client's own, as here.
+                let series_painter = |m: Option<ChanKey>| if m.is_some_and(zoomed) { &lane_clip } else { lp };
                 // A group's curves in member-set order (`0x4311e0`); the
                 // first draws the zero line.
                 let order = doc.group_paint_order(&r.members);
@@ -381,14 +386,18 @@ impl OscView<'_> {
                             // A lane of nothing but NaN (a 0 / 0 ratio) shows nothing: clone-measured (the binary's range
                             // read at `0x42955a` does not say why).
                             if !doc.shown_samples(i).iter().all(|v| v.is_nan()) {
-                                draw_series(painter_for(Some(m)), (first, last), &|k| mode_disp(doc, i, k), &x_of, top, h, (lo, hi), c, f);
+                                let finite = doc.shown_samples(i).iter().any(|v| v.is_finite());
+                                draw_series(series_painter(Some(m)), (first, last), &|k| mode_disp(doc, i, k), &x_of, top, h, (lo, hi), c, f, finite);
                             }
                         }
-                        Lane::Computed(j) if doc.pending_of(j).is_some() => self.pasted_analog(pp, j, top, h, (lo, hi), doc.computed[j].color),
+                        // A pasted lane's curve goes through the same painter as a file lane's (`0x429490` clips by the lane's
+                        // region only for a window-zoomed channel): a sample at, or left of, the divider shows over the label
+                        // column as the clone showed (#259).
+                        Lane::Computed(j) if doc.pending_of(j).is_some() => self.pasted_analog(lp, j, top, h, (lo, hi), doc.computed[j].color),
                         Lane::Computed(j) => {
                             // The display cache (`0x429490` reads ch+0x2c).
                             let c = &doc.computed[j];
-                            draw_series(pp, (first, last.min(c.samples.len().saturating_sub(1))), &|k| c.shown(k), &x_of, top, h, (lo, hi), c.color, f);
+                            draw_series(series_painter(None), (first, last.min(c.samples.len().saturating_sub(1))), &|k| c.shown(k), &x_of, top, h, (lo, hi), c.color, f, true);
                         }
                         Lane::Digital(_) => {}
                     }
@@ -583,7 +592,7 @@ impl OscView<'_> {
     /// merged (`g::vizir_labels`), each on an opaque white text cell.
     pub fn vizirs(&self, painter: &egui::Painter, top: f32, v_bottom: f32, labels: bool) {
         // The trigger moment (`0x464219`): a dotted line when the record
-        // has one (`.osc` with pre-trigger blocks).
+        // has one (the original's `.osc` with pre-trigger blocks; none we open, #59).
         let trig = self.doc.osc.trigger_sample;
         if trig != 0 {
             let x = self.vizir_x(trig);
@@ -662,6 +671,33 @@ pub fn paint_hvizirs(painter: &egui::Painter, (x0, left, right): (f32, f32, f32)
             painter.rect_filled(cell, 0.0, Color32::WHITE);
             painter.galley(Pos2::new(cell.center().x - cx / 2.0, t), galley, col);
         }
+    }
+}
+
+/// The window a horizontal визир's value is read from (`0x42b640`, ch+0xb0 / ch+0xa8): the lane's range, except for a
+/// lane none of whose samples is finite (a zero ratio field): the min / max loop never moved off its start, DBL_MAX
+/// and -DBL_MAX, so a value read off such a lane is minus infinity (the span overflows, clone, #244).
+pub(crate) fn visor_window(doc: &crate::app::Doc, r: &Row, range: (f64, f64)) -> (f64, f64) {
+    let finite = |k: &ChanKey| match k {
+        Lane::Analog(i) => doc.shown_samples(*i).iter().any(|v| v.is_finite()),
+        Lane::Computed(j) if doc.pending_of(*j).is_none() => doc.computed[*j].shown_series().iter().any(|v| v.is_finite()),
+        _ => true,
+    };
+    if r.members.iter().any(finite) {
+        range
+    } else {
+        (f64::MAX, -f64::MAX)
+    }
+}
+
+/// A horizontal визир's row: the lane's, from its value. An infinite value (read off a lane without a finite sample)
+/// is the float-to-int conversion's indefinite integer in the original, a row far above the view: `y <= top`, so the
+/// label is at the top and the line out of sight (clone, #244).
+pub(crate) fn hviz_y(v: f64, top: f32, h: f32, lo: f64, hi: f64) -> f32 {
+    if v.is_finite() {
+        g::value_y(v, top, h, lo, hi)
+    } else {
+        top - 1.0e5
     }
 }
 
@@ -891,7 +927,10 @@ pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
         Lane::Computed(i) => match doc.pending_of(i).map(|p| &p.pasted.channel) {
             Some(Ok(_)) => doc.computed[i].own_series().iter().for_each(|&v| take(v)),
             Some(Err(_)) => return (0.0, 1.0),
-            None => doc.computed[i].shown_series().iter().for_each(|&v| take(v)),
+            // A formula lane's range counts the finite samples only: the original's min / max loop takes a value
+            // strictly between -DBL_MAX and DBL_MAX (`0x42888d`–`0x4288c3`), so an infinite or NaN sample is
+            // out of it and a lane of none has the flat range (clone, #243).
+            None => doc.computed[i].shown_series().iter().filter(|v| v.is_finite()).for_each(|&v| take(v)),
         },
         Lane::Digital(_) => return (0.0, 1.0),
     }
@@ -936,9 +975,10 @@ fn member_range(doc: &crate::app::Doc, k: ChanKey) -> (f64, f64) {
 
 pub fn chan_range(doc: &crate::app::Doc, i: usize) -> (f64, f64) {
     let [mut lo, mut hi, mn, mx] = scaled_minmax(doc, i);
-    // An infinite sample (a zero ratio field, #170) is part of the range the original draws in: the trace then sits
-    // on the baseline (`value_y`), not on the middle a range of no finite value gives.
-    if mn.is_infinite() || mx.is_infinite() {
+    // A lane of nothing but infinite or NaN samples (a zero ratio field, #170): the infinite extremes are the range,
+    // so the trace sits on the baseline (`value_y`), not on the middle a flat range gives. With any finite sample the
+    // range is theirs (the min / max loop `0x42888d` leaves the others out; clone, #243).
+    if lo > hi && (mn.is_infinite() || mx.is_infinite()) {
         (lo, hi) = (mn, mx);
     }
     if lo > hi {
@@ -992,6 +1032,18 @@ fn digital_fill(omp: bool) -> Color32 {
     }
 }
 
+/// The runs of a lane's polyline. A lane with any finite sample is one Polyline through every point, the non-finite
+/// ones on the baseline row (clone, #243: formula lanes with samples out of range, lines between the baseline marks
+/// too); a lane of nothing but non-finite samples (a zero ratio field) draws its marks and no line at all (clone,
+/// #170): the polyline breaks at each non-finite point, which leaves nothing between them.
+fn polyline_runs(samples: &[(Pos2, bool)], through_nonfinite: bool) -> Vec<Vec<Pos2>> {
+    if through_nonfinite {
+        vec![samples.iter().map(|s| s.0).collect()]
+    } else {
+        samples.split(|s| !s.1).map(|run| run.iter().map(|s| s.0).collect()).collect()
+    }
+}
+
 /// A waveform: every sample of `first..=last` as a 1 px polyline, with 4×4
 /// circles at the samples above 4 px per sample (`f > 0.16`).
 #[allow(clippy::too_many_arguments)]
@@ -1005,18 +1057,16 @@ fn draw_series(
     (lo, hi): (f64, f64),
     color: Color32,
     f: f64,
+    through_nonfinite: bool,
 ) {
     if last < first {
         return;
     }
-    // A NaN or infinite sample is a point on the baseline, drawn with its mark but no line (the original's polyline
-    // through such a point leaves nothing between them, clone, #170).
     let samples: Vec<(Pos2, bool)> = (first..=last).map(|k| (Pos2::new(x_of(k as f64), g::value_y(value(k), top, h, lo, hi)), value(k).is_finite())).collect();
     let pts: Vec<Pos2> = samples.iter().map(|s| s.0).collect();
     // Aliased, as GDI's Polyline; the marks come after the line (`0x429b52`).
     let mut mesh = egui::Mesh::default();
-    for run in samples.split(|s| !s.1) {
-        let line: Vec<Pos2> = run.iter().map(|s| s.0).collect();
+    for line in polyline_runs(&samples, through_nonfinite) {
         for r in g::aliased_runs(&line) {
             mesh.add_colored_rect(r, color);
         }
@@ -1077,6 +1127,138 @@ fn analog_at(y: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -> Option<(usize, f64)
     Some((ch, g::y_value(y, geo.tops[li], r.h, lo, hi)))
 }
 
+/// The arrows a Windows 11 scroll bar shows while the pointer is over it (no
+/// box; the thumb's gray (133); L9.438, #227): in each end of the bar `rect`,
+/// six px long and eight wide, a flat tip 1.4 px across, the sides opening to
+/// the full width in 4.4 px and straight on to the base. Rows and columns as
+/// measured on a clone, the lanes' 17 px bar and the planes' 16 px bars at
+/// 100 %: the glyph is centred on the bar's `⌊thickness / 2⌋`, its tip end 6
+/// (vertical bar) or 5 px (horizontal) from the start, and from the end 6 px
+/// (a horizontal bar, an even vertical one) or 5 (an odd vertical one); at
+/// other system scales it grows with the dpi, unmeasured. `hidden_end` is the
+/// room the bar has beyond its painted end, under the frame: the oscillogram's
+/// vertical bar, 16 px wide, shows 5 rows below its arrow where it has 6 at the
+/// top (clone, #280; a 17 px bar was the first guess of that).
+pub(crate) fn paint_hot_arrows(p: &egui::Painter, rect: Rect, horizontal: bool, enabled: bool, hidden_end: f32) {
+    let glyph = Color32::from_gray(if enabled { 133 } else { 180 });
+    let k = crate::dpi::dpi() as f32 / 96.0;
+    let thick = if horizontal { rect.height() } else { rect.width() };
+    let mid = (thick / 2.0).floor();
+    let (start, end) = match (horizontal, thick % 2.0 == 1.0) {
+        (true, _) => (5.0, 6.0),
+        (false, false) => (6.0, 6.0 - hidden_end),
+        (false, true) => (6.0, 5.0),
+    };
+    // (across the bar from its middle, along it from the glyph's tip end)
+    let shape = [(-0.7, 0.0), (0.7, 0.0), (4.0, 4.4), (4.0, 6.0), (-4.0, 6.0), (-4.0, 4.4)];
+    for at_start in [true, false] {
+        let pts: Vec<Pos2> = shape
+            .iter()
+            .map(|&(across, along)| {
+                let d = ((if at_start { start } else { end }) + along) * k;
+                let u = across * k;
+                match (horizontal, at_start) {
+                    (true, true) => Pos2::new(rect.left() + d, rect.top() + mid + u),
+                    (true, false) => Pos2::new(rect.right() - d, rect.top() + mid + u),
+                    (false, true) => Pos2::new(rect.left() + mid + u, rect.top() + d),
+                    (false, false) => Pos2::new(rect.left() + mid + u, rect.bottom() - d),
+                }
+            })
+            .collect();
+        p.add(Shape::convex_polygon(pts, glyph, Stroke::NONE));
+    }
+}
+
+/// What the system's scroll-bar menu is doing for a bar: not shown, or shown
+/// (`chosen` once an item is picked, with the click's offset along the bar).
+pub(crate) struct ScrollMenu {
+    pub open: bool,
+    /// The item picked (the order of the menu: Scroll Here, the two ends, the
+    /// two pages, the two lines) and the offset of the right-click along the bar.
+    pub chosen: Option<(usize, f32)>,
+}
+
+/// The items of the system's context menu of a window scroll bar (Windows' own
+/// resource: «Scroll Here», a rule, the two ends, a rule, the two pages, a
+/// rule, the two lines) in the system's English, as a clone shows them: the
+/// vertical bar's and the horizontal one's. Kept for #88; the program shows
+/// [`SCROLL_MENU_RU`].
+#[allow(dead_code)]
+pub(crate) const SCROLL_MENU_EN: ([&str; 7], [&str; 7]) = (
+    ["Scroll Here", "Top", "Bottom", "Page Up", "Page Down", "Scroll Up", "Scroll Down"],
+    ["Scroll Here", "Left Edge", "Right Edge", "Page Left", "Page Right", "Scroll Left", "Scroll Right"],
+);
+
+/// The same in Russian, as a Russian Windows words them (until the interface
+/// language decides the menu's, #88).
+pub(crate) const SCROLL_MENU_RU: ([&str; 7], [&str; 7]) = (
+    ["Прокрутить сюда", "Верх", "Низ", "Страница вверх", "Страница вниз", "Прокрутка вверх", "Прокрутка вниз"],
+    ["Прокрутить сюда", "К левому краю", "К правому краю", "Страница влево", "Страница вправо", "Прокрутка влево", "Прокрутка вправо"],
+);
+
+/// The system's own context menu of a window scroll bar (seen on the VM:
+/// «Scroll Here», …, in the system's language), opened by a right-click on the
+/// bar `rect` (the response `r`) at the pointer, with `names` in its order. The
+/// caller applies the item it returns to its own bar.
+pub(crate) fn scroll_menu(ui: &mut egui::Ui, id: egui::Id, r: &egui::Response, rect: Rect, horizontal: bool, names: [&str; 7]) -> ScrollMenu {
+    let menu_id = id.with("menu");
+    let along_of = |p: Pos2| if horizontal { p.x - rect.left() } else { p.y - rect.top() };
+    if r.secondary_clicked() {
+        if let Some(q) = r.interact_pointer_pos() {
+            let menu = crate::popmenu::PopMenu::new(ui.ctx().cumulative_pass_nr(), q);
+            ui.data_mut(|d| d.insert_temp(menu_id, (menu, along_of(q))));
+        }
+    }
+    let Some((mut menu, at_click)) = ui.data(|d| d.get_temp::<(crate::popmenu::PopMenu, f32)>(menu_id)) else {
+        return ScrollMenu { open: false, chosen: None };
+    };
+    use crate::popmenu::{Entry, Mark};
+    let mut entries = Vec::new();
+    for (k, name) in names.into_iter().enumerate() {
+        if matches!(k, 1 | 3 | 5) {
+            entries.push(Entry::Sep);
+        }
+        entries.push(Entry::item(name, true, Mark::None, k));
+    }
+    let out = crate::popmenu::show(ui.ctx(), "fv_scroll_menu", &mut menu, &entries);
+    if out.close {
+        ui.data_mut(|d| d.remove::<(crate::popmenu::PopMenu, f32)>(menu_id));
+    } else {
+        ui.data_mut(|d| d.insert_temp(menu_id, (menu, at_click)));
+    }
+    ScrollMenu { open: true, chosen: out.chosen.map(|k| (k, at_click)) }
+}
+
+/// The window bars lay their thumb out on whole pixels: the first row (column) the floor of its place and the thumb two
+/// over the floor of the proportional length, the shown line being that floor (clone, #312: SYN_A's vertical thumb 127
+/// rows for 127.9; the horizontal one 64 columns, 22 to 85, ours' fractional end had straddled two columns). The
+/// planes' bars have their own code (diagram_ui).
+fn own_floor(v: f32) -> f32 {
+    v.floor()
+}
+
+fn own_thumb(v: f32) -> f32 {
+    v.floor() + 2.0
+}
+
+/// A held scroll-bar arrow or track: the first repeat comes this long after the press, as measured in the
+/// original (clones, the planes' bars, #282: 404 and 409 ms after the press that already stepped; the
+/// oscillogram's: 424 ms) ...
+pub(crate) const SCROLL_REPEAT_FIRST: f64 = 0.4;
+/// ... and the next ones this far apart: the system's 50 ms on its 15.6 ms timer comes out as four ticks,
+/// 62.5 ms (the planes' bars: 25 repeats in 1568 ms; the oscillogram's: 59 and 74 ms).
+pub(crate) const SCROLL_REPEAT_EVERY: f64 = 0.0625;
+/// A slow frame takes the repeats that fell due in it, at most this many (0.25 s' worth: the software runner's 7
+/// frames a second lose none, a stall of seconds does not run the view to its end; the original's coalesced timer
+/// takes one step after a stall).
+pub(crate) const SCROLL_REPEAT_MAX: u32 = 4;
+
+/// The repeats due at `now` for a deadline `next` (kept on the 62.5 ms grid) and the deadline after them.
+pub(crate) fn repeats_due(now: f64, next: f64) -> (u32, f64) {
+    let due = ((now - next) / SCROLL_REPEAT_EVERY).floor() as u32 + 1;
+    (due.min(SCROLL_REPEAT_MAX), next + f64::from(due) * SCROLL_REPEAT_EVERY)
+}
+
 /// A window scroll bar (the view's own `SB_HORZ` / `SB_VERT`, `0x45d4a0`)
 /// over `[0, max]` with a page of `page`: arrow buttons step by `line`, the
 /// track by one page, the thumb drags. Shown disabled (no thumb, inert) when
@@ -1084,7 +1266,7 @@ fn analog_at(y: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -> Option<(usize, f64)
 /// `page` sizes the thumb (nPage); `line` / `jump` are the steps of an
 /// arrow / a click on the track.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: f32, max: f32, page: f32, line: f32, jump: f32) -> Option<f32> {
+pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: f32, max: f32, page: f32, line: f32, jump: f32, hidden_end: f32) -> Option<f32> {
     let p = ui.painter_at(rect);
     // Windows 11's bar (VM): a BTNFACE track; idle, the arrows hidden (their
     // room kept) and the thumb a 2 px (133, 133, 133) line along the
@@ -1109,24 +1291,16 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
         }
     };
     let (dec, inc) = (along(0.0, arrow), along(len - arrow, len));
-    let glyph = Color32::from_gray(if enabled { 96 } else { 180 });
-    for (r, back) in [(dec, true), (inc, false)].into_iter().filter(|_| hot) {
-        let (c, s) = (r.center(), (arrow / 4.0).min(4.0));
-        let tri = match (horizontal, back) {
-            (true, true) => [c + Vec2::new(-s, 0.0), c + Vec2::new(s, -s), c + Vec2::new(s, s)],
-            (true, false) => [c + Vec2::new(s, 0.0), c + Vec2::new(-s, -s), c + Vec2::new(-s, s)],
-            (false, true) => [c + Vec2::new(0.0, -s), c + Vec2::new(-s, s), c + Vec2::new(s, s)],
-            (false, false) => [c + Vec2::new(0.0, s), c + Vec2::new(-s, -s), c + Vec2::new(s, -s)],
-        };
-        p.add(Shape::convex_polygon(tri.to_vec(), glyph, Stroke::NONE));
+    if hot {
+        paint_hot_arrows(&p, rect, horizontal, enabled, hidden_end);
     }
     if !enabled {
         return None;
     }
     let track = len - 2.0 * arrow;
-    let thumb_len = (track * page / (max + page)).max(8.0_f32.min(track)).min(track).max(0.0);
+    let thumb_len = own_thumb(track * page / (max + page)).max(8.0_f32.min(track)).min(track).max(0.0);
     let travel = track - thumb_len;
-    let at = arrow + travel * (value / max).clamp(0.0, 1.0);
+    let at = arrow + own_floor(travel * (value / max).clamp(0.0, 1.0));
     let thumb = along(at, at + thumb_len).shrink2(if horizontal { Vec2::new(0.0, 2.0) } else { Vec2::new(2.0, 0.0) });
     if thumb_len > 0.0 {
         if hot {
@@ -1144,54 +1318,38 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
             } else {
                 Rect::from_min_max(Pos2::new((c.x - 1.0).round(), thumb.top() + 1.0), Pos2::new((c.x - 1.0).round() + 2.0, thumb.bottom() - 1.0))
             };
+            // The idle thumb's two end rows are paler (147; clone, #312: the oscillogram's thumb's first and last
+            // rows read 147 where the body is 133).
+            let (end_a, end_b) = if horizontal {
+                (Rect::from_min_size(line.min, Vec2::new(1.0, line.height())), Rect::from_min_size(Pos2::new(line.right() - 1.0, line.top()), Vec2::new(1.0, line.height())))
+            } else {
+                (Rect::from_min_size(line.min, Vec2::new(line.width(), 1.0)), Rect::from_min_size(Pos2::new(line.left(), line.bottom() - 1.0), Vec2::new(line.width(), 1.0)))
+            };
             p.rect_filled(line, 0.0, Color32::from_gray(133));
+            for end in [end_a, end_b] {
+                p.rect_filled(end, 0.0, Color32::from_gray(147));
+            }
         }
     }
     let id = ui.id().with(("fv_scroll", horizontal));
     let r = ui.interact(rect, id, Sense::click_and_drag());
     let along_of = |p: Pos2| if horizontal { p.x - rect.left() } else { p.y - rect.top() };
-    // The system's own context menu of a window scroll bar (seen on the VM:
-    // «Scroll Here», …, in the system's language). Its commands reach the
+    // The system's own context menu of a window scroll bar. Its commands reach the
     // view's handlers: WM_HSCROLL `0x45d6d0` ignores SB_LEFT / SB_RIGHT
     // (`0x45d81a`); WM_VSCROLL `0x45d870` takes nPos for SB_TOP and
     // SB_BOTTOM too (`0x45d917`) — 0, so both go to the top; the page items
     // step as the arrows (`0x45d848`, `0x45d97c`).
-    let menu_id = id.with("menu");
-    if r.secondary_clicked() {
-        if let Some(q) = r.interact_pointer_pos() {
-            let menu = crate::popmenu::PopMenu::new(ui.ctx().cumulative_pass_nr(), q);
-            ui.data_mut(|d| d.insert_temp(menu_id, (menu, along_of(q))));
-        }
-    }
-    if let Some((mut menu, at_click)) = ui.data(|d| d.get_temp::<(crate::popmenu::PopMenu, f32)>(menu_id)) {
-        use crate::popmenu::{Entry, Mark};
-        let names = if horizontal {
-            ["Scroll Here", "Left Edge", "Right Edge", "Page Left", "Page Right", "Scroll Left", "Scroll Right"]
-        } else {
-            ["Scroll Here", "Top", "Bottom", "Page Up", "Page Down", "Scroll Up", "Scroll Down"]
-        };
-        let mut entries = Vec::new();
-        for (k, name) in names.into_iter().enumerate() {
-            if matches!(k, 1 | 3 | 5) {
-                entries.push(Entry::Sep);
-            }
-            entries.push(Entry::item(name, true, Mark::None, k));
-        }
-        let out = crate::popmenu::show(ui.ctx(), "fv_scroll_menu", &mut menu, &entries);
-        if out.close {
-            ui.data_mut(|d| d.remove::<(crate::popmenu::PopMenu, f32)>(menu_id));
-        } else {
-            ui.data_mut(|d| d.insert_temp(menu_id, (menu, at_click)));
-        }
+    let menu = scroll_menu(ui, id, &r, rect, horizontal, if horizontal { SCROLL_MENU_RU.1 } else { SCROLL_MENU_RU.0 });
+    if menu.open {
         let track = len - 2.0 * arrow;
-        let thumb_len = (track * page / (max + page)).max(8.0_f32.min(track)).min(track).max(0.0);
+        let thumb_len = own_thumb(track * page / (max + page)).max(8.0_f32.min(track)).min(track).max(0.0);
         let travel = track - thumb_len;
-        return match out.chosen {
+        return match menu.chosen {
             // SB_THUMBPOSITION for the thumb centred on the click.
-            Some(0) if travel > 0.0 => Some(((at_click - arrow - thumb_len / 2.0) / travel * max).clamp(0.0, max)),
-            Some(1 | 2) if !horizontal => Some(0.0),
-            Some(3 | 5) => Some((value - if horizontal { jump } else { line }).clamp(0.0, max)),
-            Some(4 | 6) => Some((value + if horizontal { jump } else { line }).clamp(0.0, max)),
+            Some((0, at_click)) if travel > 0.0 => Some(((at_click - arrow - thumb_len / 2.0) / travel * max).clamp(0.0, max)),
+            Some((1 | 2, _)) if !horizontal => Some(0.0),
+            Some((3 | 5, _)) => Some((value - if horizontal { jump } else { line }).clamp(0.0, max)),
+            Some((4 | 6, _)) => Some((value + if horizontal { jump } else { line }).clamp(0.0, max)),
             _ => None,
         };
     }
@@ -1201,7 +1359,10 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
     let grab_id = id.with("grab");
     if r.drag_started() {
         let origin = ui.input(|i| i.pointer.press_origin());
-        let grab = origin.filter(|o| thumb.contains(*o)).map(|o| along_of(o) - at);
+        // From the exact place of the thumb: the whole-pixel `at` would move the value by a fraction of a pixel on a
+        // press held still (the long press becomes a drag).
+        let exact = arrow + travel * (value / max).clamp(0.0, 1.0);
+        let grab = origin.filter(|o| thumb.contains(*o)).map(|o| along_of(o) - exact);
         ui.data_mut(|d| d.insert_temp(grab_id, grab));
     }
     let grab = ui.data(|d| d.get_temp::<Option<f32>>(grab_id)).flatten();
@@ -1213,7 +1374,7 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
     }
     // Arrows and track act on the press and then repeat while the button
     // is held (window scroll bar behaviour; the track stops once the thumb
-    // reaches the pointer). Delays are the system's [I]: 0.4 s, then 0.05 s.
+    // reaches the pointer): [`SCROLL_REPEAT_FIRST`], then [`SCROLL_REPEAT_EVERY`].
     let rep_id = id.with("repeat");
     let now = ui.input(|i| i.time);
     let before_thumb = |q: Pos2| if horizontal { q.x < thumb.left() } else { q.y < thumb.top() };
@@ -1237,10 +1398,11 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
         _ => jump,
     };
     let press = ui.input(|i| i.pointer.primary_pressed().then(|| press_pos(i)).flatten());
-    if let Some(at) = press.filter(|p| r.rect.contains(*p)) {
+    let layer = ui.layer_id();
+    if let Some(at) = press.filter(|p| r.rect.contains(*p) && ui.ctx().layer_id_at(*p) == Some(layer)) {
         let part = part_at(at);
         if part != 0 {
-            ui.data_mut(|d| d.insert_temp(rep_id, (part, now + 0.4)));
+            ui.data_mut(|d| d.insert_temp(rep_id, (part, now + SCROLL_REPEAT_FIRST)));
             return Some((value + step_of(part)).clamp(0.0, max));
         }
     }
@@ -1249,12 +1411,38 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
         return None;
     }
     if let Some((part, next)) = ui.data(|d| d.get_temp::<(i8, f64)>(rep_id)) {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+        // The next frame at the next repeat's own moment, so the repeats come at an even rhythm (a fixed 50 ms repaint
+        // made them 50 / 100 ms apart); while the pointer is off the part, a slow look again.
+        let wake = |at: f64| std::time::Duration::from_secs_f64((at - now).max(0.001));
         // The track repeats only while the pointer is still beyond the thumb.
-        let still = r.interact_pointer_pos().is_some_and(|q| part.abs() == 1 || part_at(q) == part);
+        let still = r.interact_pointer_pos().is_some_and(|q| r.rect.contains(q) && part_at(q) == part);
+        if !still {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+            // The repeats due while the pointer is off are not made up on its return: the deadline moves on the grid.
+            if now >= next {
+                ui.data_mut(|d| d.insert_temp(rep_id, (part, repeats_due(now, next).1)));
+            }
+        } else if now < next {
+            ui.ctx().request_repaint_after(wake(next));
+        }
         if now >= next && still {
-            ui.data_mut(|d| d.insert_temp(rep_id, (part, now + 0.05)));
-            return Some((value + step_of(part)).clamp(0.0, max));
+            // The repeats that fell due in a slow frame, at most SCROLL_REPEAT_MAX, the deadline kept on the grid; on the
+            // track a step at a time until the thumb reaches the pointer.
+            let (due, next_deadline) = repeats_due(now, next);
+            ui.data_mut(|d| d.insert_temp(rep_id, (part, next_deadline)));
+            ui.ctx().request_repaint_after(wake(next_deadline));
+            let a = r.interact_pointer_pos().map_or(0.0, along_of);
+            let mut v = value;
+            for k in 0..due {
+                if k > 0 && part.abs() == 2 {
+                    let s = arrow + own_floor(travel * (v / max).clamp(0.0, 1.0));
+                    if (part < 0 && a >= s) || (part > 0 && a < s + thumb_len) {
+                        break;
+                    }
+                }
+                v = (v + step_of(part)).clamp(0.0, max);
+            }
+            return Some(v);
         }
     }
     None
@@ -1270,6 +1458,8 @@ enum Act {
     /// The horizontal bar's position as the wheel left it: the first sample, the samples shown and the record's with it.
     SetHPos(Option<(usize, usize, usize, usize, i64)>),
     SetVScroll(f32),
+    /// The vertical bar's own command: its position (the offset clamps it in the view).
+    SetVBar(f32),
     PlaceComment(crate::comments::Comment, bool),
     CommentDrag(usize, crate::comments::Part),
     MoveComment(usize, crate::comments::Part, usize, Option<(ChanKey, Option<f64>)>),
@@ -1442,12 +1632,12 @@ impl App {
         // neither is shown); each takes room from the other's test.
         // Without the H bar: if the record fits, that layout stands.
         let hbar_on = {
-            let vbar = content_h + band + 2.0 > full.height() && full.height() >= g::VBAR_FLOOR;
+            let vbar = content_h + band + 2.0 > full.height() && full.height() >= g::vbar_floor();
             let plot_w = full.width() - if vbar { scroll_w() } else { 0.0 };
             g::max_first(n, g::visible_count(plot_w, left_w, f)) > 0
         };
         let client = Rect::from_min_max(full.min, Pos2::new(full.right(), full.bottom() - if hbar_on { scroll_h() } else { 0.0 }));
-        let vbar = content_h + band + 2.0 > client.height() && client.height() >= g::VBAR_FLOOR;
+        let vbar = content_h + band + 2.0 > client.height() && client.height() >= g::vbar_floor();
         let plot_right = client.right() - if vbar { scroll_w() } else { 0.0 };
         self.view_rects = Some((full, Rect::from_min_max(client.min, Pos2::new(plot_right, client.bottom()))));
         let left = client.left() + left_w;
@@ -1466,6 +1656,9 @@ impl App {
             y += r.h;
         }
         let ranges: Vec<(f64, f64)> = rows.iter().map(|r| row_range(doc, r)).collect();
+        // The window the horizontal визиры read their value from (`0x42b640`): the lane's min / max as the loop left
+        // them, which for a lane without a finite sample is (DBL_MAX, -DBL_MAX) (#244).
+        let vranges: Vec<(f64, f64)> = rows.iter().zip(&ranges).map(|(r, &rg)| visor_window(doc, r, rg)).collect();
         let grid_bottom = client.bottom() - g::RULER_H;
         let lanes_clip = Rect::from_min_max(client.min, Pos2::new(plot_right, plot_bottom));
         let painter = ui.painter_at(client);
@@ -1541,14 +1734,14 @@ impl App {
         for (j, h) in doc.hviz.iter().enumerate() {
             let Some(ch) = h.chan else { continue };
             let Some(li) = rows.iter().position(|r| r.has(Lane::Analog(ch))) else { continue };
-            let (lo, hi) = ranges[li];
+            let (lo, hi) = vranges[li];
             if h.value.is_nan() {
                 // First show: 10 / 20 px from the top of its lane.
                 let v = g::y_value(tops[li] + 10.0 * (j as f32 + 1.0), tops[li], rows[li].h, lo, hi);
                 actions.push(Act::SetH(j, ch, v));
                 continue;
             }
-            let yy = g::value_y(h.value, tops[li], rows[li].h, lo, hi);
+            let yy = hviz_y(h.value, tops[li], rows[li].h, lo, hi);
             hrows[j] = Some((yy, li));
         }
         paint_hvizirs(&painter, (client.left(), left, plot_right), (client.top(), plot_bottom), [0, 1].map(|j| (doc.hviz[j].shown, hrows[j].map(|r| r.0))));
@@ -1615,17 +1808,25 @@ impl App {
         let hmax = g::max_first(n, visible);
         if hbar_on {
             let hbar = Rect::from_min_max(Pos2::new(full.left(), client.bottom()), Pos2::new(plot_right, full.bottom()));
-            if let Some(v) = scrollbar(ui, hbar, true, first as f32, hmax as f32, visible as f32, visible as f32, visible as f32) {
+            if let Some(v) = scrollbar(ui, hbar, true, first as f32, hmax as f32, visible as f32, visible as f32, visible as f32, 0.0) {
                 actions.push(Act::SetFirst(v.round().max(0.0) as usize));
             }
         }
         if vbar {
             ui.painter().rect_filled(Rect::from_min_max(Pos2::new(plot_right, client.bottom()), full.max), 0.0, Color32::from_gray(236));
-            let vrect = Rect::from_min_max(Pos2::new(plot_right, client.top()), Pos2::new(client.right(), client.bottom()));
-            let page = (client.height() - band).max(0.0);
+            // The bar's room is the system metric wide, 17 px at 100 %, but the bar the view paints in it is one
+            // less, starting a column right of the plot: the first column stays the view's white (clone, #280).
+            let vrect = Rect::from_min_max(Pos2::new(plot_right + 1.0, client.top()), Pos2::new(client.right(), client.bottom()));
+            // `SetScrollInfo` of `0x45d4a0`: the range is the content (Σ lanes) and the page the client less the band
+            // plus 2 (clone: SYN_A, bar 330 rows, range 558, page 240; at 268 rows page 178: the client is the bar
+            // less a system bar's width). The thumb's position is the offset itself (it reaches range - page + 1,
+            // past the offset's own limit `vmin`), its length track * page / (range + 1).
+            let page = (client.height() - scroll_w() + 2.0 - band).max(0.0);
+            let range = (content_h - page + 1.0).max(0.0);
             // WM_VSCROLL `0x45d870`: a page is a line, 100 px.
-            if let Some(v) = scrollbar(ui, vrect, false, -vscroll, -vmin, page, VSCROLL_LINE, VSCROLL_LINE) {
-                actions.push(Act::SetVScroll(-v));
+            let bar_value = doc.vbar_pos.filter(|(_, at)| *at == vscroll).map_or(-vscroll, |(p, _)| p);
+            if let Some(v) = scrollbar(ui, vrect, false, bar_value, range, page, VSCROLL_LINE, VSCROLL_LINE, 1.0) {
+                actions.push(Act::SetVBar(v));
             }
         }
 
@@ -1714,7 +1915,7 @@ impl App {
                                 }
                             }
                         } else if shift {
-                            if let Some((ch, v)) = analog_at(pos.y, &geo, &ranges) {
+                            if let Some((ch, v)) = analog_at(pos.y, &geo, &vranges) {
                                 actions.push(Act::SetH(usize::from(pressed_r), ch, v));
                             }
                         } else if pressed_l && self.rect_zoom == RectZoom::Armed {
@@ -1774,7 +1975,7 @@ impl App {
                 match drag {
                     VizDrag::V(k) => actions.push(Act::MoveV(k, sample_at(pos.x.clamp(left, plot_right.max(left))))),
                     VizDrag::H(j) => {
-                        if let Some((ch, v)) = analog_at(pos.y.clamp(client.top(), (plot_bottom - 1.0).max(client.top())), &geo, &ranges) {
+                        if let Some((ch, v)) = analog_at(pos.y.clamp(client.top(), (plot_bottom - 1.0).max(client.top())), &geo, &vranges) {
                             actions.push(Act::SetH(j, ch, v));
                         }
                     }
@@ -2017,7 +2218,7 @@ impl App {
                     actions.push(Act::MoveV(vk, c as usize));
                 }
                 if let Some(y) = y[vk].filter(|_| moved_h[vk]) {
-                    if let Some((ch, v)) = analog_at(y, &geo, &ranges) {
+                    if let Some((ch, v)) = analog_at(y, &geo, &vranges) {
                         actions.push(Act::SetH(vk, ch, v));
                     }
                 }
@@ -2084,7 +2285,19 @@ impl App {
                 Act::EndDrag => self.vizir_drag = None,
                 Act::SetFirst(v) => d.first = v.min(hmax_c),
                 Act::SetHPos(k) => d.hscroll_pos = k,
-                Act::SetVScroll(v) => d.vscroll = v.clamp(vmin_c, 0.0),
+                Act::SetVScroll(v) => {
+                    let v = v.clamp(vmin_c, 0.0);
+                    // Not the bar's command: the thumb follows the offset again, but only once the offset moves (a
+                    // wheel or drag-scroll at the end of the range moves nothing and keeps the bar where it was).
+                    if v != d.vscroll {
+                        d.vscroll = v;
+                        d.vbar_pos = None;
+                    }
+                }
+                Act::SetVBar(v) => {
+                    d.vscroll = (-v).clamp(vmin_c, 0.0);
+                    d.vbar_pos = Some((v, d.vscroll));
+                }
                 Act::PlaceComment(c, drag) => {
                     // The tools are one-shot: a moment ends here, a level line or
                     // an area when the button is released.
@@ -2159,7 +2372,11 @@ impl App {
         }
         if let Some(d) = self.docs.get_mut(ai) {
             d.first = d.first.min(hmax_c);
-            d.vscroll = d.vscroll.clamp(vmin_c, 0.0);
+            let clamped = d.vscroll.clamp(vmin_c, 0.0);
+            if clamped != d.vscroll {
+                d.vscroll = clamped;
+                d.vbar_pos = None;
+            }
         }
         // The view's OnScrollBy (`0x468f00`) ends in the refresh-all (`0x468f3d`), as does its mouse routine
         // `0x45dc10` once a click has selected a channel (`0x45e312`) and a mouse-move branch after `0x45a820`
@@ -2346,11 +2563,11 @@ impl App {
         let area = egui::Area::new(menu_id)
             .kind(egui::UiKind::Menu)
             .order(egui::Order::Foreground)
-            .fixed_pos(crate::popmenu::menu_pos(ctx, menu_id, menu.pos))
+            .fixed_pos(crate::popmenu::menu_pos(ctx, menu_id, menu.pos, None))
             .constrain_to(crate::popmenu::bounds(ctx, menu.pos))
             .show(ctx, |ui| {
                 crate::popmenu::mfc_frame(ui, |ui| {
-                    crate::popmenu::cut_to_screen(ui, menu_id, menu.pos, |ui| {
+                    crate::popmenu::cut_to_screen(ui, menu_id, menu.pos, None, |ui| {
                         let mut pick = |c: MenuCmd| chosen = Some(c);
                         match menu.kind {
                             LaneMenuKind::Channels => channel_menu(ui, doc, can_paste, &mut pick),
@@ -2539,7 +2756,8 @@ impl App {
         }
         let hval = |j: usize| -> Option<(usize, f64)> {
             let h = &d.hviz[j];
-            (h.shown && h.value.is_finite()).then_some(())?;
+            // Infinite values show ("-1.#INF"); NaN is the never-placed sentinel.
+            (h.shown && !h.value.is_nan()).then_some(())?;
             Some((h.chan?, h.value))
         };
         // «Гор. визир N: %4g %s» (3171 / 3173): the value as stored, the
@@ -2881,7 +3099,10 @@ pub(crate) fn lane_stats(
             }
             let rms = fvb_core::freqcorr::rms_at(corr, fvb_core::freqcorr::OTHER, &c.samples, k_main, n_own, 1);
             let a1 = fvb_core::freqcorr::fundamental_at(corr, fvb_core::freqcorr::OTHER, &c.samples, k_main, n_own) * gain;
-            (c.name.clone(), fvb_core::units::Shown::computed(&c.unit), c.color, mx, mn, rms, a1, series(k_main))
+            // A NaN sample reads 0 through the accessor (`0x426020`): the header shows «0 В» for an all-NaN
+            // formula lane (clone, #243).
+            let val = Some(series(k_main)).filter(|v| !v.is_nan()).unwrap_or(0.0);
+            (c.name.clone(), fvb_core::units::Shown::computed(&c.unit), c.color, mx, mn, rms, a1, val)
         }
         Lane::Digital(i) => {
             let d = &doc.osc.digital[*i];
@@ -3050,7 +3271,7 @@ mod menu_tests {
             // ends in a client 74 high one frame pixel sooner than with the metric's 17.
             assert_eq!(full.bottom() - client.bottom(), HSCROLL_H, "screen {screen_h}");
             seen.insert(client.height().round() as i32, bar);
-            assert_eq!(bar, client.height() >= g::VBAR_FLOOR, "screen {screen_h}: client {} px high, bar {bar}", client.height());
+            assert_eq!(bar, client.height() >= g::vbar_floor(), "screen {screen_h}: client {} px high, bar {bar}", client.height());
         }
         assert_eq!(seen.get(&73), Some(&false), "a 73 px view was drawn without a bar: {seen:?}");
         assert_eq!(seen.get(&74), Some(&true), "a 74 px view was drawn with a bar: {seen:?}");
@@ -3619,6 +3840,305 @@ mod menu_tests {
         assert_ne!(hscroll_page(k.0, n, v, true, None).0, hscroll_page(k.0, n, v, true, Some(k.3)).0);
     }
 
+    /// #232: the commands that only open a dialog keep the Shift+wheel position while the dialog is up and when it
+    /// is cancelled (L9.434); a confirmed one is the views' refresh and drops it. One run per command: Save As,
+    /// «Загрузка настроек...», the exports and Сохранить on a record with no file of its own.
+    #[test]
+    fn the_kept_bar_position_waits_for_the_dialog_of_save_as_load_settings_and_the_exports() {
+        let dir = std::env::temp_dir().join(format!("fv_kept_bar_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (_guard, _unused) = crate::sysdlg::testing::gate();
+        let ctx = egui::Context::default();
+        let cmds = [
+            (Command::SaveAs, "rec_a.cfg"),
+            // Save on a record with no file of its own asks for one, as Save As does.
+            (Command::Save, "rec_g.cfg"),
+            (Command::LoadSettings, "rec_b.set"),
+            (Command::ExportCsv, "rec_c.csv"),
+            (Command::Archive, "rec_d.zip"),
+            (Command::OpenFvb, "lib_e.fvb"),
+            (Command::ExportImage, "img_f.png"),
+        ];
+        // Every command is run before the failures are reported, so one broken command does not hide the others.
+        let mut failures: Vec<String> = Vec::new();
+        for (cmd, file) in cmds {
+            for confirmed in [false, true] {
+                let mut h = Harness::new();
+                let at = Pos2::new(600.0, h.row(0).y);
+                h.button(at, egui::PointerButton::Primary);
+                for _ in 0..3 {
+                    h.wheel(at, 1.0, egui::Modifiers::CTRL);
+                }
+                h.wheel(at, -1.0, egui::Modifiers::SHIFT);
+                h.wheel(at, -1.0, egui::Modifiers::SHIFT);
+                assert!(h.doc().hscroll_pos.is_some(), "kept by the wheel");
+                // The gate (held for the whole test) hands this answer to the next dialog.
+                let (tx, rx) = std::sync::mpsc::channel();
+                *crate::sysdlg::testing::ANSWER.lock().unwrap() = Some(rx);
+                h.app.dispatch(cmd.clone());
+                if !h.app.sysdlg_busy() {
+                    failures.push(format!("{cmd:?}: no dialog is up"));
+                    continue;
+                }
+                if h.doc().hscroll_pos.is_none() {
+                    failures.push(format!("{cmd:?}: dropped while the dialog is up"));
+                }
+                tx.send(confirmed.then(|| (dir.join(file), None))).unwrap();
+                for _ in 0..400 {
+                    h.app.poll_sysdlg(&ctx);
+                    if !h.app.sysdlg_busy() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                if h.app.sysdlg_busy() {
+                    failures.push(format!("{cmd:?}: the dialog did not answer"));
+                } else if h.doc().hscroll_pos.is_none() != confirmed {
+                    failures.push(format!("{cmd:?} (confirmed {confirmed}): the position after the dialog"));
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// A colour no demo lane has.
+    const FORMULA_INK: Color32 = Color32::from_rgb(7, 9, 11);
+
+    /// A harness whose demo record carries one formula lane of `samples` (cut to the record's length) and shows
+    /// the marks.
+    fn formula_lane_harness(f: impl Fn(usize) -> f64) -> (Harness, Row) {
+        let mut h = Harness::new();
+        let d = h.app.active_doc_mut().unwrap();
+        let n = d.osc.sample_count();
+        d.computed.push(crate::app::Computed::new("F".into(), "1".into(), (0..n).map(f).collect(), FORMULA_INK));
+        d.computed[0].custom_color = true;
+        // Only the formula lane, so it lies in the view.
+        d.chans.iter_mut().for_each(|c| c.visible = false);
+        d.digital_visible.iter_mut().for_each(|v| *v = false);
+        d.channels_changed();
+        d.xscale = Some(1.0);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let row = lane_layout(h.doc(), h.app.y_analog).into_iter().find(|r| r.key == Lane::Computed(0)).expect("the formula lane");
+        (h, row)
+    }
+
+    /// #243 (clone): a formula lane with finite and non-finite samples (a division by a channel's zeros) is ranged by
+    /// its finite samples (the original's min / max loop keeps a value strictly inside ±DBL_MAX, `0x42888d`), the
+    /// others sit on the baseline row, and one Polyline runs through every point, the baseline ones included.
+    #[test]
+    fn a_formula_lane_with_non_finite_samples_is_ranged_by_its_finite_ones() {
+        let value = |k: usize| match k % 6 {
+            0 => f64::INFINITY,
+            3 => f64::NAN,
+            4 => f64::NEG_INFINITY,
+            _ => (k as f64 * 0.37).sin() * 3.7 + 0.4,
+        };
+        let (h, row) = formula_lane_harness(value);
+        let n = h.doc().osc.sample_count();
+        let finite: Vec<f64> = (0..n).map(value).filter(|v| v.is_finite()).collect();
+        let want = (finite.iter().copied().fold(f64::INFINITY, f64::min), finite.iter().copied().fold(f64::NEG_INFINITY, f64::max));
+        assert_eq!(row_range(h.doc(), &row), want, "the finite samples' range");
+        let (top, hgt) = (0.0, row.h);
+        assert_eq!(g::value_y(f64::INFINITY, top, hgt, want.0, want.1), top + hgt - 5.0, "an infinite sample on the baseline");
+        assert_eq!(g::value_y(f64::NAN, top, hgt, want.0, want.1), top + hgt - 5.0, "so is a NaN");
+        let samples: Vec<(Pos2, bool)> = (0..n).map(|k| (Pos2::new(k as f32, g::value_y(value(k), top, hgt, want.0, want.1)), value(k).is_finite())).collect();
+        let runs = polyline_runs(&samples, true);
+        assert_eq!(runs.len(), 1, "one Polyline");
+        assert_eq!(runs[0].len(), n, "through every point");
+        // A lane of nothing but non-finite samples breaks at each of them.
+        assert!(polyline_runs(&samples, false).len() > 1);
+    }
+
+    /// #243 (clone): a formula lane whose samples are all NaN (0 / 0) has the flat range: its points on the lane's
+    /// middle row with the line through them.
+    #[test]
+    fn an_all_nan_formula_lane_is_flat_on_the_middle_row() {
+        let (h, row) = formula_lane_harness(|_| f64::NAN);
+        assert_eq!(row_range(h.doc(), &row), (0.0, 0.0));
+        assert_eq!(g::value_y(f64::NAN, 0.0, row.h, 0.0, 0.0), (row.h / 2.0).floor(), "on the middle row");
+        // Drawn: the marks, in the lane's own colour, are there.
+        let marks = h.shapes.iter().filter(|c| matches!(&c.shape, Shape::Mesh(m) if m.vertices.len() == 48 && m.vertices[0].color == FORMULA_INK)).count();
+        assert!(marks > 0, "the marks of the NaN samples");
+        // ... and the line through them: the one-pixel columns of a long run in the lane's colour.
+        let line = h.shapes.iter().any(|c| match &c.shape {
+            Shape::Mesh(m) if m.vertices.len() > 48 && m.vertices.first().is_some_and(|v| v.color == FORMULA_INK) => {
+                let (lo, hi) = m.vertices.iter().fold((f32::MAX, f32::MIN), |(l, r), v| (l.min(v.pos.x), r.max(v.pos.x)));
+                hi - lo > 100.0
+            }
+            _ => false,
+        });
+        assert!(line, "the Polyline through the NaN points");
+        // The header's value reads the NaN as 0 (clone: «0 В»), not as no number.
+        let (.., val) = lane_stats(h.doc(), &Lane::Computed(0), 3);
+        assert_eq!(val, 0.0);
+        assert!(fvb_core::views::stats_value_text(val, "V").is_some());
+    }
+
+    /// #243: a file lane with finite and infinite samples (a hand-set shown series; a finite ratio cannot make one) is
+    /// ranged by its finite samples; one of nothing but infinite and NaN samples keeps the infinite extremes (#170).
+    #[test]
+    fn a_file_lanes_range_is_its_finite_samples_when_it_has_any() {
+        let mut h = Harness::new();
+        let d = h.app.active_doc_mut().unwrap();
+        let n = d.osc.sample_count();
+        d.shown = vec![None; d.osc.analog.len()];
+        let series = |k: usize| match k % 5 {
+            0 => f64::INFINITY,
+            1 => f64::NEG_INFINITY,
+            2 => f64::NAN,
+            3 => 2.5,
+            _ => -7.25,
+        };
+        d.shown[0] = Some((0..n).map(series).collect());
+        d.series_gen += 1;
+        let (lo, hi) = chan_range(h.doc(), 0);
+        assert_eq!((lo, hi), (-7.25, 2.5), "the finite samples' range, not (-inf, inf)");
+        let d = h.app.active_doc_mut().unwrap();
+        d.shown[0] = Some((0..n).map(|k| if k % 2 == 0 { f64::INFINITY } else { f64::NEG_INFINITY }).collect());
+        d.series_gen += 1;
+        assert_eq!(chan_range(h.doc(), 0), (f64::NEG_INFINITY, f64::INFINITY), "none finite: the infinite extremes");
+    }
+
+    /// #243 (clone, #170): a file lane whose samples are all NaN (a 0 / 0 ratio) draws nothing, marks included; the
+    /// same lane with finite samples does.
+    #[test]
+    fn an_all_nan_file_lane_draws_nothing() {
+        let own = |nan: bool| {
+            let mut h = Harness::new();
+            let d = h.app.active_doc_mut().unwrap();
+            let n = d.osc.sample_count();
+            d.shown = vec![None; d.osc.analog.len()];
+            if nan {
+                d.shown[0] = Some(vec![f64::NAN; n]);
+            }
+            d.series_gen += 1;
+            d.xscale = Some(1.0);
+            let color = d.chans[0].color;
+            h.frame(vec![]);
+            h.frame(vec![]);
+            // Marks of the channel's colour inside the first lane (the lanes of one phase share a colour).
+            let (mid, half) = (h.row(0).y, lane_layout(h.doc(), h.app.y_analog)[0].h / 2.0);
+            h.shapes.iter().filter(|c| matches!(&c.shape, Shape::Mesh(m) if m.vertices.len() == 48 && m.vertices[0].color == color && (m.vertices[0].pos.y - mid).abs() < half)).count()
+        };
+        assert!(own(false) > 0, "the lane with finite samples draws");
+        assert_eq!(own(true), 0, "an all-NaN lane draws nothing");
+    }
+
+    /// #244 (clone): the horizontal визиры switched on over a lane none of whose samples is finite (a zero ratio
+    /// field) read minus infinity off it — the window is DBL_MAX .. -DBL_MAX and the span overflows —, both of
+    /// them; the status bar shows «-1.#INF» and the difference «1.#QNAN»; the lines are out of view above the lane,
+    /// so the labels «ГВ1» / «ГВ2» sit at its top.
+    #[test]
+    fn horizontal_visors_on_a_lane_without_a_finite_sample_read_minus_infinity() {
+        let mut h = Harness::new();
+        let d = h.app.active_doc_mut().unwrap();
+        let n = d.osc.sample_count();
+        d.shown = vec![None; d.osc.analog.len()];
+        d.shown[0] = Some((0..n).map(|k| if k % 3 == 0 { f64::NAN } else { f64::INFINITY }).collect());
+        d.series_gen += 1;
+        let unit = d.osc.analog[0].shown_unit().text;
+        h.app.dispatch(Command::ToggleVizir(3));
+        h.app.dispatch(Command::ToggleVizir(4));
+        for _ in 0..4 {
+            h.frame(vec![]);
+        }
+        let d = h.doc();
+        assert_eq!((d.hviz[0].value, d.hviz[1].value), (f64::NEG_INFINITY, f64::NEG_INFINITY), "read off the DBL_MAX window");
+        let s = h.app.cursor_status().unwrap();
+        assert_eq!(s[3], format!("Гор. визир 1: -1.#INF {unit}"));
+        assert_eq!(s[4], format!("Гор. визир 2: -1.#INF {unit}"));
+        assert_eq!(s[5], format!("Разница г. визиров: 1.#QNAN {unit}"));
+        let label = |t: &str| h.shapes.iter().find_map(|c| match &c.shape { Shape::Text(x) if x.galley.text() == t => Some(x.pos), _ => None });
+        let top = h.app.view_rects.unwrap().0.top();
+        for t in ["ГВ1", "ГВ2"] {
+            let at = label(t).unwrap_or_else(|| panic!("the label {t}"));
+            assert!((at.y - top).abs() < 3.0, "{t} at the top of the view: {at:?} (top {top})");
+        }
+        // A lane with finite samples keeps its normal value.
+        let mut h = Harness::new();
+        h.app.dispatch(Command::ToggleVizir(3));
+        for _ in 0..4 {
+            h.frame(vec![]);
+        }
+        assert!(h.doc().hviz[0].value.is_finite());
+    }
+
+    /// #245: with marks shown (above 4 px per sample) the first sample's mark is drawn whole at the plot's left
+    /// edge, its two left columns over the label column; the right edge is the client's own.
+    #[test]
+    fn the_first_samples_mark_is_not_clipped_at_the_plots_left_edge() {
+        let mut h = Harness::new();
+        h.app.active_doc_mut().unwrap().xscale = Some(1.0);
+        h.app.active_doc_mut().unwrap().first = 0;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let (full, plot) = h.app.view_rects.unwrap();
+        let left = full.left() + h.app.view_left;
+        // A mark is the twelve unit squares of `sample_mark` in one mesh: the first sample's spans x - 2 ..= x + 1.
+        let marks: Vec<(&egui::Mesh, Rect)> = h
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Mesh(m) if m.vertices.len() == 48 => Some((m, c.clip_rect)),
+                _ => None,
+            })
+            .collect();
+        assert!(!marks.is_empty(), "marks are drawn at this scale");
+        let first_marks: Vec<_> = marks.iter().filter(|(m, _)| m.vertices.iter().map(|v| v.pos.x).fold(f32::MAX, f32::min) == left - 2.0).collect();
+        assert!(!first_marks.is_empty(), "a mark at the first sample (left {left})");
+        for (_, clip) in first_marks {
+            assert!(clip.left() <= left - 2.0, "its clip {clip:?} leaves the two columns left of the plot");
+        }
+        // The right edge: no mark is let past the client's right edge.
+        for (m, clip) in &marks {
+            assert!(clip.right() <= plot.right(), "the clip {clip:?} stays inside the client ({m:?})", m = m.vertices.len());
+        }
+    }
+
+    /// #259: a pasted analog lane shifted in time so that a sample lies on the divider draws that sample's mark whole,
+    /// its two columns over the label column — the lane painter of a file lane (`0x429490`) paints both kinds alike
+    /// (clone: a pasted lane dragged left until a sample lay on the divider showed that mark's left half over the label
+    /// column in the original, nothing of it in ours).
+    #[test]
+    fn a_pasted_lanes_mark_at_the_divider_is_not_clipped_at_the_plots_left_edge() {
+        let mut h = Harness::new();
+        h.app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into_iter().collect();
+        h.app.copy_channels_for_merge();
+        h.app.paste_channels_for_merge();
+        let dt = h.doc().osc.time[1] - h.doc().osc.time[0];
+        {
+            let d = h.app.active_doc_mut().unwrap();
+            d.xscale = Some(1.0);
+            d.first = 0;
+            d.set_merge_offset(-4.0 * dt);
+        }
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let (full, _) = h.app.view_rects.unwrap();
+        let left = full.left() + h.app.view_left;
+        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let pend = rows.iter().position(|r| matches!(r.key, Lane::Computed(j) if h.doc().pending_of(j).is_some())).expect("the pasted lane");
+        let (mid, half) = (h.row(pend).y, rows[pend].h / 2.0);
+        // A mark is the twelve unit squares of `sample_mark` in one mesh: the sample on the divider spans x - 2 ..= x + 1.
+        let at_divider: Vec<Rect> = h
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Mesh(m) if m.vertices.len() == 48 => {
+                    let (x0, y) = (m.vertices.iter().map(|v| v.pos.x).fold(f32::MAX, f32::min), m.vertices[0].pos.y);
+                    (x0 == left - 2.0 && (y - mid).abs() < half).then_some(c.clip_rect)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(!at_divider.is_empty(), "the pasted lane's sample on the divider is drawn (left {left})");
+        for clip in at_divider {
+            assert!(clip.left() <= left - 2.0, "its clip {clip:?} leaves the two columns left of the plot");
+        }
+    }
+
     /// With the whole record in view there is no horizontal bar (seen on
     /// the VM, L9.196): nothing is painted along the bottom.
     #[test]
@@ -3677,14 +4197,425 @@ mod menu_tests {
             h.shapes.iter().find_map(|c| if let Shape::Text(t) = &c.shape { (t.galley.text() == label).then(|| t.pos + t.galley.rect.center().to_vec2()) } else { None })
         };
         h.button(Pos2::new(400.0, y), egui::PointerButton::Secondary);
-        let at = item(&h, "Page Right").expect("the menu is open");
+        let at = item(&h, "Страница вправо").expect("the menu is open");
         h.button(at, egui::PointerButton::Primary);
         assert_eq!(h.doc().first, 2 * visible);
         h.button(Pos2::new(400.0, y), egui::PointerButton::Secondary);
-        let at = item(&h, "Left Edge").expect("the menu is open");
+        let at = item(&h, "К левому краю").expect("the menu is open");
         h.button(at, egui::PointerButton::Primary);
         assert_eq!(h.doc().first, 2 * visible, "SB_LEFT is ignored");
-        assert!(item(&h, "Left Edge").is_none(), "closed");
+        assert!(item(&h, "К левому краю").is_none(), "closed");
+    }
+
+    /// #280 (clone): the vertical bar's room is the system metric wide, 17 px at 100 %, but the bar the view
+    /// paints in it is 16, a column right of the plot; the room's first column stays white.
+    #[test]
+    fn the_vertical_scroll_bar_starts_a_column_right_of_the_plot() {
+        let mut h = Harness::new();
+        h.app.y_analog = 400.0;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let bars: Vec<Rect> = h
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::from_gray(240) && r.rect.height() > 100.0 && r.rect.width() < 40.0 => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        let plot_right = SCREEN.x - 8.0 - VSCROLL_W;
+        let bar = *bars.iter().find(|r| r.left() == plot_right + 1.0 && r.right() == SCREEN.x - 8.0).unwrap_or_else(|| panic!("{bars:?}"));
+        // Under the pointer its arrows are the bar's: the tips 6 rows in from the top and 5 from the bottom (the
+        // bar has a row more below, under the frame).
+        h.frame(vec![egui::Event::PointerMoved(bar.center())]);
+        h.frame(vec![]);
+        let glyphs: Vec<Rect> = h
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Path(p) if p.fill == Color32::from_gray(133) => Some(Rect::from_points(&p.points)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(glyphs.len(), 2, "both arrows under the pointer");
+        assert_eq!(glyphs.iter().map(|g| g.top()).fold(f32::MAX, f32::min), bar.top() + 6.0);
+        assert_eq!(glyphs.iter().map(|g| g.bottom()).fold(f32::MIN, f32::max), bar.bottom() - 5.0);
+    }
+
+    /// #296 (clone, SYN_A at 1280 x 800: range 558, page 240, the thumb 127 rows of a 298-row track): the vertical
+    /// bar's thumb is track * page / (range + 1) long, the page being the client less the band and a system bar's
+    /// width plus 2 and the range the lanes' heights; ours had page = client less the band, a thumb 8 rows long.
+    #[test]
+    fn the_vertical_scroll_bars_thumb_is_sized_as_the_original_sets_its_page() {
+        let mut h = Harness::new();
+        h.app.y_analog = 400.0;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let doc = h.doc();
+        let band = g::RULER_H + if doc.diff_band { g::DIFF_BAND_H } else { 0.0 };
+        let content: f32 = lane_layout(doc, h.app.y_analog).iter().map(|r| r.h).sum();
+        let bar = h
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::from_gray(240) && r.rect.height() > 100.0 && r.rect.width() < 40.0 => Some(r.rect),
+                _ => None,
+            })
+            .expect("the bar");
+        let page = bar.height() - scroll_w() + 2.0 - band;
+        let track = bar.height() - 2.0 * bar.width();
+        let want = (track * page / (content + 1.0)).floor().max(8.0);
+        let thumb = h
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::from_gray(133) && r.rect.width() == 2.0 => Some(r.rect.height()),
+                _ => None,
+            })
+            .expect("the thumb");
+        assert!((thumb - want).abs() < 0.01, "thumb {thumb}, wanted {want}");
+    }
+
+    /// A stall (one frame of 3 s) on a held arrow of a window bar takes at most SCROLL_REPEAT_MAX repeats, and slow
+    /// frames (0.14 s) keep the steady cadence (62.5 ms a step).
+    #[test]
+    fn a_held_window_bars_arrow_keeps_its_cadence_on_slow_frames_and_caps_a_stall() {
+        let run = |dt: f64, stall: bool| {
+            let ctx = egui::Context::default();
+            let rect = Rect::from_min_size(Pos2::new(100.0, 500.0), Vec2::new(300.0, 16.0));
+            let at = Pos2::new(395.0, 508.0);
+            let mut value = 100.0f32;
+            let (mut t, mut k) = (0.0, 0);
+            let mut t_press = None;
+            let mut moves = Vec::new();
+            while t_press.is_none_or(|p| t - p < 1.5) {
+                t += if stall && t_press.is_some_and(|p| t - p > 0.7 && t - p < 0.9) { 3.0 } else { dt };
+                let mut events = Vec::new();
+                if k == 1 {
+                    events.push(egui::Event::PointerMoved(at));
+                }
+                if k == 3 {
+                    t_press = Some(t);
+                    events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+                }
+                k += 1;
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+                let _ = ctx.run(raw, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        if let Some(v) = scrollbar(ui, rect, true, value, 100000.0, 300.0, 10.0, 10.0, 0.0) {
+                            moves.push(((v - value) / 10.0).round() as i32);
+                            value = v;
+                        }
+                    });
+                });
+            }
+            (moves.iter().sum::<i32>(), moves.into_iter().max().unwrap_or(0))
+        };
+        let (fast, _) = run(0.004, false);
+        let (slow, _) = run(0.14, false);
+        assert!((fast - slow).abs() <= 1, "steps: {fast} at 250 frames a second, {slow} at 7");
+        let (_, most) = run(0.016, true);
+        assert!(most <= SCROLL_REPEAT_MAX as i32, "a stall took {most} steps in a frame");
+    }
+
+    /// A held arrow of a window bar, with frames only when the bar asks for one (as the app runs while nothing else
+    /// moves): the repeats come at an even 62.5 ms, as the system's timer gives the original, not alternately 50 and
+    /// 100 ms as a fixed 50 ms repaint gave ours.
+    #[test]
+    fn a_held_window_bars_arrow_repeats_at_an_even_rhythm_when_only_the_bar_asks_for_frames() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::new(100.0, 500.0), Vec2::new(300.0, 16.0));
+        let at = Pos2::new(395.0, 508.0);
+        let mut value = 100.0f32;
+        let (mut t, mut k) = (0.0f64, 0);
+        let mut t_press = None;
+        let mut steps = Vec::new();
+        while t_press.is_none_or(|p| t - p < 1.5) {
+            let mut events = Vec::new();
+            if k == 1 {
+                events.push(egui::Event::PointerMoved(at));
+            }
+            if k == 3 {
+                t_press = Some(t);
+                events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+            }
+            k += 1;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+            let out = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if let Some(v) = scrollbar(ui, rect, true, value, 100000.0, 300.0, 10.0, 10.0, 0.0) {
+                        steps.push(t);
+                        value = v;
+                    }
+                });
+            });
+            // The next frame comes when something asked for one (an immediate request: a millisecond later).
+            let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(std::time::Duration::MAX, |v| v.repaint_delay);
+            t += if k < 5 { 0.016 } else { delay.as_secs_f64().clamp(0.001, 0.5) };
+        }
+        let repeats: Vec<f64> = steps.windows(2).skip(1).map(|w| w[1] - w[0]).collect();
+        assert!(repeats.len() >= 15, "repeats in 1.5 s: {}", repeats.len());
+        for gap in &repeats {
+            assert!((gap - SCROLL_REPEAT_EVERY).abs() < 0.003, "uneven repeats: {repeats:?}");
+        }
+    }
+
+    /// A held arrow whose pointer slides off it and back after a while takes one step on its return, as the system's
+    /// timer gives the original: the repeats that fell due while the pointer was off are not made up.
+    #[test]
+    fn a_held_arrow_takes_one_step_when_the_pointer_comes_back() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::new(100.0, 500.0), Vec2::new(300.0, 16.0));
+        let at = Pos2::new(395.0, 508.0);
+        let off = Pos2::new(395.0, 560.0);
+        let mut value = 100.0f32;
+        let (mut t, mut k) = (0.0f64, 0);
+        let mut t_press = None;
+        let mut back_steps = None;
+        while t_press.is_none_or(|p| t - p < 2.0) {
+            t += 0.016;
+            let mut events = Vec::new();
+            if k == 1 {
+                events.push(egui::Event::PointerMoved(at));
+            }
+            if k == 3 {
+                t_press = Some(t);
+                events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+            }
+            let since = t_press.map_or(0.0, |p| t - p);
+            let leaving = t_press.is_some() && (0.6..0.616).contains(&since);
+            let returning = t_press.is_some() && (1.24..1.256).contains(&since);
+            if leaving {
+                events.push(egui::Event::PointerMoved(off));
+            }
+            if returning {
+                events.push(egui::Event::PointerMoved(at));
+            }
+            k += 1;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+            let mut steps = 0;
+            let _ = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if let Some(v) = scrollbar(ui, rect, true, value, 100000.0, 300.0, 10.0, 10.0, 0.0) {
+                        steps = ((v - value) / 10.0).round() as i32;
+                        value = v;
+                    }
+                });
+            });
+            if returning {
+                back_steps = Some(steps);
+            }
+        }
+        assert!(back_steps.is_some_and(|s| s <= 1), "steps on the pointer's return: {back_steps:?}");
+    }
+
+    /// A press on the thumb held still for a second (egui turns it into a drag) leaves the value as it was: the
+    /// grab is taken from the thumb's exact place, not its whole-pixel one.
+    #[test]
+    fn a_still_press_on_a_window_bars_thumb_changes_nothing() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::new(100.0, 500.0), Vec2::new(300.0, 16.0));
+        let at = Pos2::new(100.0 + 16.0 + 68.0 + 20.0, 508.0);
+        let mut got = Vec::new();
+        let mut t = 0.0;
+        for k in 0..80 {
+            t += 0.016;
+            let mut events = Vec::new();
+            if k == 1 {
+                events.push(egui::Event::PointerMoved(at));
+            }
+            if k == 3 {
+                events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+            }
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+            let _ = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if let Some(v) = scrollbar(ui, rect, true, 333.3, 1000.0, 300.0, 10.0, 10.0, 0.0) {
+                        got.push(v);
+                    }
+                });
+            });
+        }
+        assert!(got.iter().all(|v| (v - 333.3).abs() < 0.01), "a still press moved the value: {got:?}");
+    }
+
+    /// #312 (clone): the idle thumb's first and last rows are paler (147) than its body (133): the oscillogram's
+    /// vertical thumb read 147, 133 ..., 147 down a column.
+    #[test]
+    fn the_idle_vertical_thumbs_end_rows_are_paler_than_its_body() {
+        let mut h = Harness::new();
+        h.app.y_analog = 400.0;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let thumb = h
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::from_gray(133) && r.rect.width() == 2.0 => Some(r.rect),
+                _ => None,
+            })
+            .expect("the thumb");
+        let ends: Vec<Rect> = h
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::from_gray(147) && r.rect.width() == 2.0 => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ends.len(), 2, "two end rows");
+        assert!(ends.iter().all(|e| e.height() == 1.0));
+        assert_eq!((ends[0].top(), ends[1].bottom()), (thumb.top(), thumb.bottom()), "at the thumb's ends");
+    }
+
+    /// #312 (clone): a horizontal window bar's thumb is on whole columns, its length the whole part of the exact one
+    /// (the oscillogram's: columns 22 to 85, ours' end straddled two columns).
+    #[test]
+    fn a_horizontal_window_bars_thumb_is_on_whole_columns() {
+        let ctx = egui::Context::default();
+        let mut shapes = Vec::new();
+        for t in [0.0, 0.05] {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), ..Default::default() };
+            shapes = ctx
+                .run(raw, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        scrollbar(ui, Rect::from_min_size(Pos2::new(100.0, 500.0), Vec2::new(300.0, 16.0)), true, 333.3, 1000.0, 300.0, 10.0, 10.0, 0.0);
+                    });
+                })
+                .shapes;
+        }
+        let ink: Vec<Rect> = shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Rect(r) if (r.fill == Color32::from_gray(133) || r.fill == Color32::from_gray(147)) && r.rect.height() == 2.0 => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        let (l, r) = (ink.iter().map(|r| r.left()).fold(f32::MAX, f32::min), ink.iter().map(|r| r.right()).fold(f32::MIN, f32::max));
+        assert_eq!((l.fract(), r.fract()), (0.0, 0.0), "whole columns: {l} to {r}");
+        assert_eq!(r - l, 61.0, "268 * 300 / 1300 = 61.8: 61 columns");
+    }
+
+    /// #296 review: the vertical bar keeps the position its command set (`0x45d870` calls SetScrollPos with the
+    /// command's value, then clamps the offset): scrolled to the end the thumb meets the down arrow though the offset
+    /// stops short of the range, and a step back starts from the range's end.
+    #[test]
+    fn the_vertical_scroll_bars_thumb_reaches_the_end_and_steps_back_from_it() {
+        let mut h = Harness::new();
+        h.app.y_analog = 400.0;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let doc = h.doc();
+        let band = g::RULER_H + if doc.diff_band { g::DIFF_BAND_H } else { 0.0 };
+        let content: f32 = lane_layout(doc, h.app.y_analog).iter().map(|r| r.h).sum();
+        let bar = h
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::from_gray(240) && r.rect.height() > 100.0 && r.rect.width() < 40.0 => Some(r.rect),
+                _ => None,
+            })
+            .expect("the bar");
+        let page = bar.height() - scroll_w() + 2.0 - band;
+        let range = content - page + 1.0;
+        let down = Pos2::new(bar.center().x, bar.bottom() - 4.0);
+        let up = Pos2::new(bar.center().x, bar.top() + 4.0);
+        for _ in 0..30 {
+            h.button(down, egui::PointerButton::Primary);
+        }
+        h.frame(vec![egui::Event::PointerMoved(Pos2::new(5.0, 5.0))]);
+        h.frame(vec![]);
+        let thumb = h
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::from_gray(133) && r.rect.width() == 2.0 => Some(r.rect),
+                _ => None,
+            })
+            .expect("the thumb");
+        // The thumb's end meets the arrow's room less the line's 1 px inset.
+        assert!((thumb.bottom() - (bar.bottom() - bar.width() - 1.0)).abs() <= 1.5, "thumb ends {} of {}", thumb.bottom(), bar.bottom());
+        h.button(up, egui::PointerButton::Primary);
+        assert_eq!(h.doc().vscroll, -(range - VSCROLL_LINE), "a step back starts from the range's end");
+    }
+
+    /// The position a bar command left belongs to that command's offset only: when the wheel (or a clamp) moves the
+    /// offset, the thumb follows the offset, and does not come back to the stale position when the wheel returns to the
+    /// offset the command left.
+    #[test]
+    fn the_bars_command_position_is_gone_once_the_offset_moves_another_way() {
+        let mut h = Harness::new();
+        h.app.y_analog = 400.0;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let bar = h
+            .shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == Color32::from_gray(240) && r.rect.height() > 100.0 && r.rect.width() < 40.0 => Some(r.rect),
+                _ => None,
+            })
+            .expect("the bar");
+        let down = Pos2::new(bar.center().x, bar.bottom() - 4.0);
+        for _ in 0..30 {
+            h.button(down, egui::PointerButton::Primary);
+        }
+        let end = h.doc().vscroll;
+        let left = h.doc().vbar_pos.expect("the command's position");
+        assert!(left.0 > -end, "the thumb is past the offset's own limit: {left:?}");
+        let at = Pos2::new(600.0, h.row(0).y);
+        let wheel = |d: f32| egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, d), modifiers: egui::Modifiers::NONE };
+        // The wheel down at the end of the range moves nothing: the bar keeps the command's position.
+        h.frame_mod(vec![egui::Event::PointerMoved(at), wheel(-30.0)], egui::Modifiers::NONE);
+        assert_eq!(h.doc().vscroll, end, "nothing to scroll past the end");
+        assert_eq!(h.doc().vbar_pos, Some(left), "a scroll that moves nothing keeps the bar where the command put it");
+        // The wheel up by 30 px and back down: the same offset again.
+        h.frame_mod(vec![egui::Event::PointerMoved(at), wheel(30.0)], egui::Modifiers::NONE);
+        assert_eq!(h.doc().vscroll, end + 30.0);
+        assert_eq!(h.doc().vbar_pos, None, "the wheel moved the offset: the command's position is gone");
+        h.frame_mod(vec![egui::Event::PointerMoved(at), wheel(-30.0)], egui::Modifiers::NONE);
+        assert_eq!(h.doc().vscroll, end, "back at the offset the command left");
+        assert_eq!(h.doc().vbar_pos, None, "and the thumb follows the offset, not the old position");
+    }
+
+    /// #296 re-review: the lanes' bar takes a press only on its own layer (a popup over it has it), and a held arrow
+    /// repeats only while the pointer is on it.
+    #[test]
+    fn the_lanes_bar_ignores_a_press_under_a_popup_and_pauses_off_its_arrow() {
+        let rect = Rect::from_min_size(Pos2::new(400.0, 100.0), Vec2::new(16.0, 300.0));
+        let arrow = Pos2::new(408.0, 395.0);
+        let run = |popup: bool| {
+            let ctx = egui::Context::default();
+            let mut t = 0.0;
+            let mut frame = |events: Vec<egui::Event>| {
+                t += 0.016;
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+                let mut got = None;
+                let _ = ctx.run(raw, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| got = scrollbar(ui, rect, false, 10.0, 100.0, 50.0, 5.0, 50.0, 0.0));
+                    if popup {
+                        egui::Area::new(egui::Id::new("popup")).order(egui::Order::Foreground).fixed_pos(Pos2::new(360.0, 100.0)).show(ctx, |ui| {
+                            ui.allocate_exact_size(Vec2::new(120.0, 300.0), egui::Sense::click());
+                        });
+                    }
+                });
+                got
+            };
+            let ev = |pressed| egui::Event::PointerButton { pos: arrow, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            frame(vec![]);
+            frame(vec![egui::Event::PointerMoved(arrow)]);
+            frame(vec![]);
+            let down = frame(vec![ev(true)]);
+            // The pointer slides off the arrow, past the first repeat.
+            frame(vec![egui::Event::PointerMoved(Pos2::new(300.0, 395.0))]);
+            let mut repeats = 0;
+            for _ in 0..60 {
+                repeats += usize::from(frame(vec![]).is_some());
+            }
+            (down, repeats)
+        };
+        assert_eq!(run(false), (Some(15.0), 0), "a press steps, then off the arrow no repeat");
+        assert_eq!(run(true).0, None, "the popup has the press");
     }
 
     /// Dragging the thumb follows the pointer along the bar wherever it
@@ -3759,6 +4690,109 @@ mod menu_tests {
                 assert!(d.v_shown[k] && got == want, "В{} ({y_analog}): sample {got}, expected {want}", k + 1);
             }
         }
+    }
+
+    /// A harness whose demo record is cut to `n` samples (so the horizontal fit scale can straddle a power of two).
+    fn cut_harness(n: usize) -> Harness {
+        let mut h = Harness::new();
+        let d = h.app.active_doc_mut().unwrap();
+        d.osc.time.truncate(n);
+        d.osc.analog.iter_mut().for_each(|a| a.samples.truncate(n));
+        d.osc.digital.iter_mut().for_each(|a| a.samples.truncate(n));
+        d.xscale = None;
+        d.first = 0;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        h
+    }
+
+    /// #250: the horizontal zoom's fit scale (`0x45c430`) and the first-sample clamp after a zoom (`0x45c4f0`) read the
+    /// view's client width, without the vertical scroll bar; so does the enabled state of 32802 / 32803 (`0x45c8c0`).
+    /// A record cut so the fit scale of the whole width and of the client width are one power of two apart.
+    #[test]
+    fn the_horizontal_zoom_reads_the_client_width_without_the_vertical_bar() {
+        use crate::oscgeom as g;
+        let mut h = Harness::new();
+        h.app.y_analog = 400.0;
+        h.frame(vec![]);
+        let (full, plot) = h.app.view_rects.expect("the view was drawn");
+        assert!(plot.width() < full.width(), "the vertical bar is shown");
+        let n = (50..3000)
+            .find(|&n| g::fit_scale(full.width(), n) != g::fit_scale(plot.width(), n))
+            .expect("a record length where the two fit scales differ");
+        let mut h = cut_harness(n);
+        h.app.y_analog = 400.0;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let (full, plot) = h.app.view_rects.unwrap();
+        assert!(plot.width() < full.width());
+        let (fit_full, fit_plot) = (g::fit_scale(full.width(), n), g::fit_scale(plot.width(), n));
+        assert_eq!(fit_plot, fit_full / 2.0);
+        // At the whole-width fit scale zoom-out is still allowed (the client's fit scale is one step further) ...
+        h.app.active_doc_mut().unwrap().xscale = Some(fit_full);
+        assert!(h.app.zoom_enabled()[3], "zoom-out is enabled above the client's fit scale");
+        h.app.dispatch(Command::ZoomX(false));
+        assert_eq!(h.doc().xscale, Some(fit_plot), "zoom-out reaches the client's fit scale");
+        // ... and is refused (greyed) there.
+        assert!(!h.app.zoom_enabled()[3]);
+        h.app.dispatch(Command::ZoomX(false));
+        assert_eq!(h.doc().xscale, Some(fit_plot), "not below the fit scale");
+        // The first sample after a zoom-in is clamped to the client's last screen.
+        let left = h.app.view_left;
+        h.app.active_doc_mut().unwrap().first = n;
+        h.app.dispatch(Command::ZoomX(true));
+        let want = g::max_first(n, g::visible_count(plot.width(), left, fit_plot * 2.0));
+        assert_eq!(h.doc().first, want, "the first sample is clamped with the client width");
+    }
+
+    /// #291: the horizontal bar's last first sample is `N − V` (`0x45d4a0`, `0x45d6d0`, `0x45d990`), one past what the
+    /// view held to before: a clone run on a 60-sample record (four zoom steps in, four Shift+wheel notches) left the
+    /// original with the first sample at 45 and 15 samples in view (N - V), the bar's position 10001.
+    #[test]
+    fn shift_wheel_after_a_zoom_reaches_the_bars_last_first_sample() {
+        let mut h = cut_harness(60);
+        let at = Pos2::new(600.0, h.row(0).y);
+        h.button(at, egui::PointerButton::Primary);
+        for _ in 0..4 {
+            h.wheel(at, 1.0, egui::Modifiers::CTRL);
+        }
+        assert_eq!(h.doc().first, 0);
+        for _ in 0..4 {
+            h.wheel(at, -1.0, egui::Modifiers::SHIFT);
+        }
+        let (first, v, n, pos, _) = h.doc().hscroll_pos.expect("set by the notches");
+        assert!(v > 0 && v < n, "a record wider than the view: {v} of {n}");
+        assert_eq!(h.doc().first, n - v, "the last notch stops at N - V, the bar's end");
+        assert_eq!(first, n - v);
+        // The bar's position is at its end (10000, or the 10001 a sum landing on it keeps, as the original's does).
+        assert!(pos >= 10000, "the thumb is at the end: {pos}");
+        // The bar's range shows (N > V) and its thumb is at the end.
+        assert!(g::max_first(n, v) > 0);
+    }
+
+    /// #291: a zoom-in has no clamp of its own; the bar update that ends every zoom step lowers the first sample to
+    /// `N − V` and no further. A zoom-out clamps to `N − T − 1` first (`T = V + 1`, the whole columns of the new scale).
+    #[test]
+    fn the_zoom_clamps_are_the_originals() {
+        use crate::oscgeom as g;
+        let n = 400;
+        let mut h = cut_harness(n);
+        let (_, plot) = h.app.view_rects.expect("the view was drawn");
+        let left = h.app.view_left;
+        let fit = g::fit_scale(plot.width(), n);
+        // Zoom in from twice the fit scale with the first sample past the end.
+        h.app.active_doc_mut().unwrap().xscale = Some(fit * 2.0);
+        h.app.active_doc_mut().unwrap().first = n;
+        h.app.dispatch(Command::ZoomX(true));
+        let v = g::visible_count(plot.width(), left, fit * 4.0);
+        assert_eq!(h.doc().first, n - v, "zoom-in: the bar update's N - V");
+        // Zoom out from four times the fit scale: the zoom's own clamp is N - T - 1, under the bar's N - V.
+        h.app.active_doc_mut().unwrap().xscale = Some(fit * 4.0);
+        h.app.active_doc_mut().unwrap().first = n;
+        h.app.dispatch(Command::ZoomX(false));
+        let v = g::visible_count(plot.width(), left, fit * 2.0);
+        assert!(n > v + 2, "the scale shows part of the record: {v} of {n}");
+        assert_eq!(h.doc().first, n - (v + 1) - 1, "zoom-out: N - T - 1");
     }
 
     /// Holding an arrow keeps scrolling after a delay; holding the track
@@ -4646,5 +5680,35 @@ mod menu_tests {
         h.frame(vec![]);
         assert_ne!(h.doc().merge_offset, before, "the lane moved in time");
         assert!(crate::app::stale_flags::swept(&h.app));
+    }
+    /// #227: the oscillogram's scroll bars open the same menu as the planes', in the program's one language
+    /// (Russian until #88), in the system's order.
+    #[test]
+    fn the_oscillograms_scroll_bar_menu_is_in_russian_too() {
+        for horizontal in [false, true] {
+            let rect = if horizontal { Rect::from_min_size(Pos2::new(100.0, 500.0), Vec2::new(300.0, 17.0)) } else { Rect::from_min_size(Pos2::new(400.0, 100.0), Vec2::new(17.0, 300.0)) };
+            let at = rect.center();
+            let ctx = egui::Context::default();
+            let mut t = 0.0;
+            let mut frame = |events: Vec<egui::Event>| {
+                t += 0.05;
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+                ctx.run(raw, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        scrollbar(ui, rect, horizontal, 10.0, 100.0, 50.0, 5.0, 50.0, 0.0);
+                    });
+                })
+                .shapes
+            };
+            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+            frame(vec![]);
+            frame(vec![egui::Event::PointerMoved(at)]);
+            frame(vec![ev(true)]);
+            frame(vec![ev(false)]);
+            let shapes = frame(vec![]);
+            let shown: Vec<String> = shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
+            let names = if horizontal { SCROLL_MENU_RU.1 } else { SCROLL_MENU_RU.0 };
+            assert_eq!(shown, names, "horizontal {horizontal}");
+        }
     }
 }

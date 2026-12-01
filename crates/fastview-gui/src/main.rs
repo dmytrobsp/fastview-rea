@@ -16,12 +16,16 @@ mod dialogs;
 mod fontfix;
 mod docking;
 mod dragcursor;
+mod eyedrop;
 mod dpi;
 mod finder;
 mod formula_dlg;
 mod formula_page;
+mod icon_art;
 mod icons;
 mod instance;
+#[cfg(test)]
+mod kept_bar;
 mod keytips;
 mod sysclip;
 mod lanes;
@@ -36,6 +40,7 @@ mod persist;
 mod popmenu;
 mod print_ui;
 mod printout;
+mod printstatus;
 mod quick_ui;
 mod raster;
 mod recdlg;
@@ -64,13 +69,36 @@ use eframe::egui;
 #[cfg(test)]
 const MIN_VISIBLE: [f32; 2] = [852.0, 493.0];
 
-/// [`MIN_VISIBLE`] at a system dpi: the window rect 866 × 500 (physical pixels at every scale) less the invisible
-/// border a side. The border measured on clones is 7 / 9 / 11 / 12 / 13 px at 100 / 125 / 150 / 175 / 200 %:
-/// `WinMetrics::border()` at the scaled looks (a first run's client is the clamped rect less it, #176) and one less
-/// at 100 %, where the visible frame line is not part of the client.
-fn min_visible_at(dpi: u32) -> [f32; 2] {
-    let b = oscgeom::WinMetrics::at(dpi).border() - if dpi <= 96 { 1.0 } else { 0.0 };
+/// The frame's minimum client at a system dpi: the minimum tracking rect 866 × 500 (physical pixels at every scale)
+/// less the sizing border (`WinMetrics::border()`: 8 / 9 / 11 / 12 / 13 px at 100 / 125 / 150 / 175 / 200 %) on each
+/// side and below, which is what the original lays its views out in; the caption row is the ribbon's, so none
+/// above (#176).
+fn min_client_at(dpi: u32) -> [f32; 2] {
+    let b = oscgeom::WinMetrics::at(dpi).border();
     [MIN_TRACK_W - 2.0 * b, MIN_TRACK_H - b]
+}
+
+/// What ours' window is larger than the layout inside it (#241): on Windows 11 the DWM's border, 1 / 1 / 2 / 2 / 2 px
+/// at 100 / 125 / 150 / 175 / 200 %, covers the outermost ring of a frameless window, so the layout leaves it out at
+/// the left, right and bottom (`winframe::inset_screen`) and the window is that much larger than the original's
+/// client: its visible frame (the client and the border's line at each side and below). With no such ring to leave out
+/// (a Windows before 11, whose DWM was not seen to paint it; a window with the system title bar, `FV_SYSTEM_TITLEBAR`)
+/// the window is the layout, and its minimum is the original's client (850 x 492 at 100 %, not 852 x 493).
+fn frame_extra(dpi: u32) -> [f32; 2] {
+    frame_extra_on(dpi, winframe::ring_wanted())
+}
+
+/// [`frame_extra`] on a system that has (`ring`) or has not the DWM border's ring.
+fn frame_extra_on(dpi: u32, ring: bool) -> [f32; 2] {
+    let ring = if ring { dpi::mul_div(1, dpi as i32, 96).max(1) as f32 } else { 0.0 };
+    [2.0 * ring, ring]
+}
+
+/// [`min_client_at`] as the smallest window (what the frame's `WM_GETMINMAXINFO` handler of the original gives:
+/// its minimum tracking rect less the invisible border, which is what shows of it).
+fn min_visible_at(dpi: u32) -> [f32; 2] {
+    let (c, e) = (min_client_at(dpi), frame_extra(dpi));
+    [c[0] + e[0], c[1] + e[1]]
 }
 /// The frame's minimum tracking size as a window rect (see [`MIN_VISIBLE`]).
 const MIN_TRACK_W: f32 = 866.0;
@@ -86,10 +114,14 @@ const STATUS_GRIP: f32 = 20.0;
 /// between 954 and 958 px; 38 taken); the 100 % value is this constant.
 const STATUS_GRIP_ALONE: f32 = 28.0;
 
+/// The grip's reserve is 20 / 25 / 30 / 37 / 40 px at 100 - 200 % (#246, clone, a first run's frame stepped by 2 px at
+/// 175 %: the original's fifth pane appears at a client 952 px wide, ours 2 px earlier with 35; the other scales are
+/// the earlier values (`s(20)`: 200 % is 40), whose panes appear at the same 12-px step in both, a step that cannot
+/// tell 38 from 40).
 /// The status bar's right end at `right` (the extended pane's width `ext` at this scale, its grip
 /// not included): `(the extended pane's width with its grip, where the panes must end)`.
 fn status_reserve(right: f32, ext: f32, maximised: bool, ext_hidden: bool) -> (f32, f32) {
-    let (grip, alone) = if maximised { (0.0, 0.0) } else { (dpi::s(STATUS_GRIP), dpi::measured5([STATUS_GRIP_ALONE, 32.0, 38.0, 43.0, 48.0])) };
+    let (grip, alone) = if maximised { (0.0, 0.0) } else { (dpi::measured5([STATUS_GRIP, 25.0, 30.0, 37.0, 40.0]), dpi::measured5([STATUS_GRIP_ALONE, 32.0, 38.0, 43.0, 48.0])) };
     if ext_hidden {
         (ext, right - alone)
     } else {
@@ -97,41 +129,22 @@ fn status_reserve(right: f32, ext: f32, maximised: bool, ext_hidden: bool) -> (f
     }
 }
 
-/// How many pixels of the layout's right and bottom edge a normal (not maximised) window of ours does not show: the
-/// clone's windows end one pixel before the egui area at 100 / 125 % and two at 150 % (the last row and column are the
-/// desktop's; the 175 / 200 % entries repeat 150 %, not measured). The older looks' grip (lines, dots) is placed
-/// against the edge that shows, as the original's is against its client's (#167); the Office 2007 looks' dots, which
-/// an earlier clone run found at the client's edge, are left as they were.
-fn status_grip_inset(grip: theme::Grip) -> f32 {
-    if cfg!(windows) && !matches!(grip, theme::Grip::Shadowed { .. }) {
-        dpi::measured5([1.0, 1.0, 2.0, 2.0, 2.0])
-    } else {
-        0.0
-    }
-}
-
-/// Where the older looks' last pane draws its right bracket line, from the layout's right edge (clone, #167: 22 px
-/// from the last pixel the window shows at 125 %, 27 at 150 %, with the window's cut of 1 / 2 px; at 100 % 19, as it
-/// was). The 175 / 200 % entries continue the step, not measured.
+/// Where the older looks' last pane draws its right line, from the layout's right edge, which is the last pixel of the
+/// visible client (#241; clone, #167 / #285: 22 px from the last pixel the window shows at 125 %, 27 at 150 %, at 100 % 18,
+/// 31 at 175 % and 35 at 200 %: five steps, then four).
 fn status_pane_line_offset() -> f32 {
-    dpi::measured5([19.0, 24.0, 30.0, 35.0, 40.0])
-}
-
-/// The left bracket line the original draws at the scaled looks only, from the layout's right edge: 184 / 266 px from
-/// the last pixel the window shows at 125 / 150 % (clone, Office XP and Windows XP; none at 100 %). Not measured at
-/// 175 / 200 %, where none is drawn.
-fn status_pane_left_line_offset() -> Option<f32> {
-    match dpi::dpi() {
-        120 => Some(186.0),
-        144 => Some(269.0),
-        _ => None,
-    }
+    dpi::measured5([18.0, 23.0, 28.0, 32.0, 36.0])
 }
 
 /// How much further right the extended pane's text starts in the older looks than `status_text_inset` puts it (clone:
 /// the original's ink 3 px further right than ours at 125 % (after the bracket fix) and, by the first run, 3 at 150 %; 100 % none, 175 / 200 % held).
 fn status_ext_text_shift() -> f32 {
     dpi::measured5([0.0, 3.0, 3.0, 3.0, 3.0])
+}
+
+/// The older looks' pane line at `x`: one pixel wide, 4 px short of the status bar's top and bottom.
+fn status_pane_line_rect(r: egui::Rect, x: f32) -> egui::Rect {
+    egui::Rect::from_min_max(egui::pos2(x, r.bottom() - dpi::s(24.0) + 4.0), egui::pos2(x + 1.0, r.bottom() - 4.0))
 }
 
 /// The dots' pitch in px at the system DPI (measured at 150 %: 4).
@@ -468,15 +481,17 @@ fn window_scale(w: &impl winit::raw_window_handle::HasWindowHandle) -> Option<f3
 fn main() -> eframe::Result<()> {
     // Before the work area is read (`default_frame_size`).
     let scale = system_scale();
+    // The ribbon draws the caption row (L9.150): no system decorations,
+    // unless `FV_SYSTEM_TITLEBAR` asks for them (before the minimum size, which
+    // includes the border ring only when undecorated).
+    let own_caption = std::env::var_os("FV_SYSTEM_TITLEBAR").is_none();
+    winframe::set_undecorated(own_caption);
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1320.0, 860.0])
         .with_min_inner_size(min_visible_at(scale.map_or(96, |s| (s * 96.0).round() as u32)))
         .with_title(app::APP_TITLE)
         .with_icon(app_icon())
         .with_drag_and_drop(true);
-    // The ribbon draws the caption row (L9.150): no system decorations,
-    // unless `FV_SYSTEM_TITLEBAR` asks for them.
-    let own_caption = std::env::var_os("FV_SYSTEM_TITLEBAR").is_none();
     viewport = viewport.with_decorations(!own_caption);
     // `LoadState` restores the frame's saved window placement; on a first
     // run the frame is CW_USEDEFAULT's: placed by Windows, three quarters of
@@ -677,7 +692,10 @@ fn default_frame_size() -> Option<[f32; 2]> {
     let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut r as *mut RECT).cast(), 0) } != 0;
     let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
     let dpi = system_dpi_scale().map_or(96, |s| (s * 96.0).round() as u32);
-    (ok && w > 0.0 && h > 0.0).then(|| first_run_client([w, h], dpi))
+    (ok && w > 0.0 && h > 0.0).then(|| {
+        let (c, e) = (first_run_client([w, h], dpi), frame_extra(dpi));
+        [c[0] + e[0], c[1] + e[1]]
+    })
 }
 
 #[cfg(not(windows))]
@@ -690,35 +708,7 @@ fn default_frame_size() -> Option<[f32; 2]> {
 /// icon is its artwork).
 fn app_icon() -> egui::IconData {
     const N: usize = 48;
-    let seg = |p: (f32, f32), a: (f32, f32), b: (f32, f32)| {
-        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-        ((p.0 - a.0 - t * dx).powi(2) + (p.1 - a.1 - t * dy).powi(2)).sqrt()
-    };
-    // As `ribbon::paint_logo` over a 40 × 33 box at (4, 8), 5 px strokes.
-    let (l, t, w, h) = (4.0f32, 8.0f32, 40.0f32, 33.0f32);
-    let chevron = |yoff: f32| [(l, t + h - yoff - h * 0.1), (l + w / 2.0, t + yoff + h * 0.05), (l + w, t + h - yoff - h * 0.1)];
-    let marks = [(chevron(0.0), [0x2E, 0x5B, 0x9E]), (chevron(h * 0.36), [0x4C, 0xAF, 0x50])];
-    let mut rgba = vec![0u8; N * N * 4];
-    for y in 0..N {
-        for x in 0..N {
-            let p = (x as f32 + 0.5, y as f32 + 0.5);
-            for (pts, col) in &marks {
-                let d = seg(p, pts[0], pts[1]).min(seg(p, pts[1], pts[2]));
-                let cover = (2.5 + 0.5 - d).clamp(0.0, 1.0);
-                if cover > 0.0 {
-                    let i = (y * N + x) * 4;
-                    let a = (cover * 255.0) as u8;
-                    // The later (green) chevron over the first.
-                    if a >= rgba[i + 3] || col[1] == 0xAF {
-                        rgba[i..i + 3].copy_from_slice(col);
-                        rgba[i + 3] = rgba[i + 3].max(a);
-                    }
-                }
-            }
-        }
-    }
-    egui::IconData { rgba, width: N as u32, height: N as u32 }
+    egui::IconData { rgba: icon_art::render(N), width: N as u32, height: N as u32 }
 }
 
 /// `Workspace/WindowPlacement` ("l t r b maximised") as saved on exit.
@@ -952,14 +942,14 @@ impl App {
                     });
                 }
                 if let (Some(h), true) = (hot, list_keys.0 || list_keys.1) {
-                    crate::popmenu::reveal(ui.ctx(), list_id.with(serial), lit.left_bottom(), h as f32 * crate::popmenu::row_pitch(), crate::popmenu::row_pitch());
+                    crate::popmenu::reveal(ui.ctx(), list_id.with(serial), lit.left_bottom(), Some(lit.top()), h as f32 * crate::popmenu::row_pitch(), crate::popmenu::row_pitch());
                 }
                 if list_keys.2 {
                     activate = hot.and_then(|h| order.get(h).copied());
                 }
                 let area = egui::Area::new(list_id.with(serial)).kind(egui::UiKind::Menu).order(egui::Order::Foreground).fixed_pos(lit.left_bottom() - egui::vec2(0.0, 1.0)).constrain_to(crate::popmenu::bounds(ui.ctx(), lit.left_bottom())).show(ui.ctx(), |ui| {
                     crate::popmenu::mfc_frame(ui, |ui| {
-                        crate::popmenu::cut_to_screen(ui, list_id.with(serial), lit.left_bottom(), |ui| {
+                        crate::popmenu::cut_to_screen(ui, list_id.with(serial), lit.left_bottom(), Some(lit.top()), |ui| {
                             for (k, i) in order.iter().copied().enumerate() {
                                 if crate::popmenu::mark_item_icon(ui, &self.docs[i].title(), None, true, None, hot == Some(k), Some(&window)).clicked() {
                                     activate = Some(i);
@@ -1086,7 +1076,8 @@ impl App {
         // A hidden pane leaves no gap: the rest move left (VM). A pane that does not fit before the extended one is
         // not shown (VM, 150 % at 1280 px: «Гор. визир 2:» and the panes after it gone); a later pane narrow
         // enough still is (clone, 175 / 200 %, see `status_pane_places`).
-        for (i, x, w) in status_pane_places(r.left(), room, &hidden) {
+        let places = status_pane_places(r.left(), room, &hidden);
+        for &(i, x, w) in &places {
             let text = &s[i];
             let clip = egui::Rect::from_min_max(egui::pos2(x, r.top()), egui::pos2(x + w - 2.0, r.bottom()));
             painter.with_clip_rect(clip).text(egui::pos2(x + status_text_inset(), r.center().y), egui::Align2::LEFT_CENTER, text, font.clone(), p.status_text);
@@ -1116,18 +1107,20 @@ impl App {
         // The size grip, in a normal window only (the visual style's gripper).
         self.status_grip = (!maximised).then(|| egui::Rect::from_min_max(egui::pos2(r.right() - 11.0, r.bottom() - 11.0), r.right_bottom()));
         if !maximised {
-            let inset = status_grip_inset(self.skin.status_grip());
-            for (rect, c) in status_grip_shapes(self.skin.status_grip(), r.right() - inset, r.bottom() - inset) {
+            for (rect, c) in status_grip_shapes(self.skin.status_grip(), r.right(), r.bottom()) {
                 painter.rect_filled(rect, 0.0, c);
             }
-            // The older looks' last pane: a line at its right ([`status_pane_line_offset`]) and, at 125 / 150 %, one at
-            // its left ([`status_pane_left_line_offset`]), both 4 px short of the bar's top and bottom (clone, #167).
+            // The older looks' last pane: a line at its right ([`status_pane_line_offset`]), 4 px short of the bar's top
+            // and bottom (clone, #167).
             if let Some(c) = self.skin.status_pane_line() {
-                let line = |x: f32| egui::Rect::from_min_max(egui::pos2(x, r.bottom() - dpi::s(24.0) + 4.0), egui::pos2(x + 1.0, r.bottom() - 4.0));
-                painter.rect_filled(line(r.right() - status_pane_line_offset()), 0.0, c);
-                if let Some(off) = status_pane_left_line_offset().filter(|_| ext_shown) {
-                    painter.rect_filled(line(r.right() - off), 0.0, c);
-                }
+                painter.rect_filled(status_pane_line_rect(r, r.right() - status_pane_line_offset()), 0.0, c);
+            }
+        }
+        // The older looks (Office XP, Windows XP) also close every shown pane with the same line at its right edge,
+        // maximised or not (clone, #285: 100 / 125 / 175 / 200 %, every pane of the bar).
+        if let Some(c) = self.skin.status_pane_line() {
+            for &(_, x, w) in &places {
+                painter.rect_filled(status_pane_line_rect(r, x + w), 0.0, c);
             }
         }
         // CMFCRibbonStatusBar's right-click: its configuration menu.
@@ -1151,12 +1144,12 @@ impl App {
     fn status_config_menu(&mut self, ctx: &egui::Context, texts: &[String; 6]) {
         let Some((at, opened)) = self.status_menu else { return };
         let id = egui::Id::new("fv_status_menu");
-        let pos = crate::popmenu::menu_pos(ctx, id, at);
+        let pos = crate::popmenu::menu_pos(ctx, id, at, None);
         let mut toggle = None;
         let area = egui::Area::new(id).kind(egui::UiKind::Menu).order(egui::Order::Foreground).fixed_pos(pos).constrain_to(crate::popmenu::bounds(ctx, at)).show(ctx, |ui| {
             crate::popmenu::mfc_frame_with(ui, true, false, |ui| {
                 crate::popmenu::title_band(ui, "Конфигурация строки состояния");
-                crate::popmenu::cut_to_screen(ui, id, at, |ui| {
+                crate::popmenu::cut_to_screen(ui, id, at, None, |ui| {
                     for (i, t) in texts.iter().map(String::as_str).chain(Some("НТЦ Механотроника")).enumerate() {
                         if i == 6 {
                             crate::popmenu::panel_separator(ui);
@@ -1283,6 +1276,9 @@ fn startup_args(args: impl Iterator<Item = String>) -> StartupArgs {
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         device_screen(ctx, raw);
+        if self.own_caption {
+            winframe::inset_screen(raw, ctx.zoom_factor());
+        }
         winkeys::filter(ctx, raw);
         dialogs::take_dialog_tabs(ctx, raw);
     }
@@ -1364,6 +1360,10 @@ impl App {
         dialogs::track_input(ctx);
         dialogs::route_combo_keys(ctx);
         self.device_pixels(ctx);
+        // The original's ribbon sits 2 px lower in a normal window than in a maximised one (clone, #224): the ribbon's
+        // rows follow (`ribbon::caption_h`), set first so nothing in the frame sees the previous frame's kind. The MDI
+        // area moves down with it; the 6 px strip under the ribbon is the same in both kinds.
+        ribbon::set_normal_window(!ctx.input(|i| i.viewport().maximized.unwrap_or(false)));
         sysdlg::set_wake(ctx);
         self.poll_sysdlg(ctx);
         self.run_deferred(ctx);
@@ -1453,11 +1453,7 @@ impl App {
         // 232), (185, 212, 247)) and 4 px of (191, 219, 255).
         use crate::oscgeom::PixelLines;
         let strip = self.skin.splitter();
-        // The original's ribbon is 2 px taller in a normal window than in a maximised one (clone,
-        // the ribbon bar 148 / 215 / 154 px against 146 / 213 visible at 100 % / 150 %: the stack
-        // above the MDI area is 223 / 290 normal, 221 / 288 maximised): ours puts them here.
-        let normal_extra = if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) { 0.0 } else { 2.0 };
-        egui::TopBottomPanel::top("fv_under_ribbon").exact_height(6.0 + normal_extra).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |ui| {
+        egui::TopBottomPanel::top("fv_under_ribbon").exact_height(6.0).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |ui| {
             let r = ui.max_rect();
             if let Some(b) = pal.bands {
                 ui.painter().px_hline(r.x_range(), r.top(), egui::Stroke::new(1.0f32, b.under_ribbon[1]));
@@ -1904,7 +1900,7 @@ mod window_tests {
         let fonts = app_fonts();
         let rgb = |c: egui::Color32| [c.r(), c.g(), c.b()];
         let (line, status, caption) = (rgb(egui::Color32::from_rgb(157, 179, 209)), rgb(egui::Color32::from_rgb(0x56, 0x7D, 0xB0)), rgb(egui::Color32::from_rgb(184, 207, 233)));
-        for (native, body, bar, cap, steps) in [(1.0, 143, 24, 20, [0, 0, 0, 0]), (1.25, 178, 30, 29, [0, 0, 0, 0]), (1.5, 210, 36, 33, [0, 1, 0, 1])] {
+        for (native, body, bar, cap, steps) in [(1.0, 145, 24, 20, [0, 0, 0, 0]), (1.25, 180, 30, 29, [0, 0, 0, 0]), (1.5, 212, 36, 33, [0, 1, 0, 1])] {
             chrome_dpi(Some(native));
             let mut app = demo(&[]);
             let mut got = [9usize; 4];
@@ -1924,6 +1920,76 @@ mod window_tests {
             let face = (top..c.h).take_while(|&y| at(1100, y) == caption).count();
             assert_eq!(face + 1, cap, "{native}: a pane caption");
             assert_eq!(got, steps, "{native}: the ribbon's reduction steps");
+        }
+        dpi::set(96);
+    }
+
+    /// The caption row's toolbar and caption glyphs as the original draws them (clone, 100 - 200 %, a normal window,
+    /// rows from the window's top): the glass's rim rows down a column near its right end, the close button's cross
+    /// (its box, its distance into the button).
+    #[test]
+    fn the_toolbar_glass_and_the_close_cross_are_the_originals_at_every_scale() {
+        let fonts = app_fonts();
+        // Maximised glass rows + the caption's extra rows (2 / 3 / 4 / 4 / 5); the glass's right end; the cross.
+        let cases = [(1.0, 7, 27, 131, 16, 10, 10), (1.25, 8, 34, 156, 20, 12, 13), (1.5, 6, 46, 182, 25, 15, 15), (1.75, 7, 60, 206, 30, 15, 19), (2.0, 7, 76, 231, 33, 20, 19)];
+        for (native, top, bottom, right, cross_x, n, cross_top) in cases {
+            chrome_dpi(Some(native));
+            let px = Vec2::new((1000.0 * native).round(), (700.0 * native).round());
+            let mut app = demo(&[]);
+            app.own_caption = true;
+            let c = raster::render_native(px, native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 5], |ctx| app.frame_ui(ctx));
+            let gray = |x: usize, y: usize| {
+                let p = c.px[y * c.w + x];
+                (p[0] as u32 + p[1] as u32 + p[2] as u32) / 3
+            };
+            // The glass: a column 14 px (100 %) inside its right end, the rows lighter than white.
+            let col = (right as f32 - 14.0 * native) as usize;
+            let rows: Vec<usize> = (2..c.h).skip_while(|&y| gray(col, y) >= 246).take_while(|&y| y < ribbon::caption_h() as usize && gray(col, y) < 246).collect();
+            assert_eq!((rows.first().copied(), rows.last().copied()), (Some(top), Some(bottom)), "{native}: the glass's rows");
+            // The cross: dark pixels in the close button.
+            let bw = [46, 58, 69, 80, 92][cases.iter().position(|c| c.0 == native).unwrap()];
+            let (x0, x1) = (c.w - bw + 2, c.w - 2);
+            let dark: Vec<(usize, usize)> = (3..ribbon::caption_h() as usize - 1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| gray(x, y) < 150).collect();
+            let (xa, xb) = (dark.iter().map(|p| p.0).min().unwrap(), dark.iter().map(|p| p.0).max().unwrap());
+            let (ya, yb) = (dark.iter().map(|p| p.1).min().unwrap(), dark.iter().map(|p| p.1).max().unwrap());
+            assert_eq!((xa - (c.w - bw), xb - xa + 1, yb - ya + 1, ya), (cross_x, n, n, cross_top), "{native}: the close cross");
+            // The customise arrow's glyph (a bar over a triangle): its box.
+            let (cx, cy, cw, ch) = [(143, 14, 5, 6), (171, 17, 6, 8), (200, 21, 8, 9), (228, 28, 9, 11), (256, 36, 10, 12)][cases.iter().position(|c| c.0 == native).unwrap()];
+            let ds: Vec<(usize, usize)> = (3..ribbon::caption_h() as usize - 1).flat_map(|y| (cx - 4..cx + cw + 4).map(move |x| (x, y))).filter(|&(x, y)| gray(x, y) < 190).collect();
+            let (xa, xb) = (ds.iter().map(|p| p.0).min().unwrap(), ds.iter().map(|p| p.0).max().unwrap());
+            let (ya, yb) = (ds.iter().map(|p| p.1).min().unwrap(), ds.iter().map(|p| p.1).max().unwrap());
+            assert_eq!((xa, xb - xa + 1, ya, yb - ya + 1), (cx, cw, cy, ch), "{native}: the customise arrow's glyph");
+        }
+        dpi::set(96);
+    }
+
+    /// #224 (clone, 100 / 125 / 175 / 200 %): the title's first dark row, from the window's top, maximised 11 / 13 / 22 / 29
+    /// and in a normal window 13 / 16 / 26 / 34 (the frame's extra rows lie above the content); looked for (the first row with a pixel
+    /// darker than 64) in the band around the title's middle, 25 px right of the window's centre, above the caption row's end.
+    #[test]
+    fn the_titles_first_dark_row_is_the_originals_in_both_kinds_of_window() {
+        let fonts = app_fonts();
+        let cases = [(1.0, 11, 13), (1.25, 13, 16), (1.75, 22, 26), (2.0, 29, 34)];
+        for (native, maximised_row, normal_row) in cases {
+            for (maximised, want) in [(true, maximised_row), (false, normal_row)] {
+                chrome_dpi(Some(native));
+                let px = Vec2::new((1000.0 * native).round(), (700.0 * native).round());
+                let mut app = demo(&[]);
+                app.own_caption = true;
+                let hook = move |ctx: &egui::Context, raw: &mut egui::RawInput| {
+                    device_screen(ctx, raw);
+                    raw.viewports.entry(egui::ViewportId::ROOT).or_default().maximized = Some(maximised);
+                };
+                let c = raster::render_native(px, native, |ctx| device_options(ctx, Some(native)), hook, Some(&fonts), vec![vec![]; 5], |ctx| app.frame_ui(ctx));
+                let mid = (500.0 * native + 25.0 * native) as usize;
+                let band = mid - (40.0 * native) as usize..mid + (40.0 * native) as usize;
+                let gray = |x: usize, y: usize| {
+                    let p = c.px[y * c.w + x];
+                    (p[0] as u32 + p[1] as u32 + p[2] as u32) / 3
+                };
+                let first = (0..ribbon::caption_h() as usize).find(|&y| band.clone().any(|x| gray(x, y) < 64));
+                assert_eq!(first, Some(want), "{native}, maximised {maximised}: the title's first dark row");
+            }
         }
         dpi::set(96);
     }
@@ -2114,36 +2180,73 @@ mod window_tests {
         assert_eq!((Skin::OfficeXp.status_pane_line(), Skin::WinXp.status_pane_line(), Skin::Win2000.status_pane_line()), (Some(egui::Color32::from_gray(160)), Some(egui::Color32::from_gray(180)), None));
     }
 
-    /// #167 (clone, 125 / 150 %): the older looks' extended pane: its right bracket line 24 / 29 px from the layout's
-    /// edge (the original's, against the cut of the window's edge), the text 3 px further right than the blue look's
-    /// inset puts it, and a second bracket line left of the pane at the scaled looks only.
+    /// #167 / #285 (clone, 100 - 200 %): the older looks' extended pane: its right line 18 / 23 / 28 / 32 / 36 px
+    /// from the layout's edge (the visible client's, one more than the last pixel's distance), and its text 3 px
+    /// further right than the blue look's inset puts it at the scaled looks.
     #[test]
     fn the_older_looks_extended_pane_follows_the_clone() {
-        for (d, line, shift) in [(96, 19.0, 0.0), (120, 24.0, 3.0), (144, 30.0, 3.0)] {
+        for (d, line, shift) in [(96, 18.0, 0.0), (120, 23.0, 3.0), (144, 28.0, 3.0), (168, 32.0, 3.0), (192, 36.0, 3.0)] {
             dpi::set(d);
             assert_eq!((status_pane_line_offset(), status_ext_text_shift()), (line, shift), "{d}");
         }
         dpi::set(96);
-        assert_eq!(status_pane_left_line_offset(), None, "none at 100 %");
-        dpi::set(120);
-        assert_eq!(status_pane_left_line_offset(), Some(186.0));
-        dpi::set(144);
-        assert_eq!(status_pane_left_line_offset(), Some(269.0));
+    }
+
+    /// #285 (clone, Office XP and Windows XP, 100 / 125 / 175 / 200 %): the older looks close every shown status pane
+    /// with a line at its right edge, and the last pane with one near the grip; the Windows 2000 look and the Office
+    /// 2007 looks draw none. The first pane's line is `status_pane_w(0)` from the bar's left edge.
+    #[test]
+    fn the_older_looks_close_every_status_pane_with_a_line() {
+        use theme::Skin;
+        let lines = |skin: Skin, d: u32| {
+            dpi::set(d);
+            let mut app = demo(&[]);
+            app.skin = skin;
+            let ctx = egui::Context::default();
+            let size = Vec2::new(1320.0, 860.0);
+            frames(&mut app, &ctx, size, vec![vec![], vec![], vec![]]);
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(ctx.input(|i| i.time) + 0.05), ..Default::default() };
+            let out = ctx.run(raw, |ctx| app.frame_ui(ctx));
+            let mut xs: Vec<f32> = Vec::new();
+            for cs in &out.shapes {
+                if let egui::Shape::Rect(r) = &cs.shape {
+                    if (r.fill == egui::Color32::from_gray(160) || r.fill == egui::Color32::from_gray(180)) && r.rect.width() == 1.0 && r.rect.height() > 8.0 && r.rect.max.y > size.y - 40.0 {
+                        xs.push(r.rect.min.x);
+                    }
+                }
+            }
+            xs.sort_by(|a, b| a.total_cmp(b));
+            xs
+        };
+        let want_panes = |d: u32, xs: &[f32]| {
+            dpi::set(d);
+            let first = status_pane_w(0);
+            assert!(xs.contains(&first), "{d}: the first pane's line at {first}: {xs:?}");
+            let second = first + status_pane_w(1);
+            assert!(xs.contains(&second), "{d}: the second pane's line at {second}: {xs:?}");
+        };
+        for d in [96, 120, 168, 192] {
+            let xs = lines(Skin::OfficeXp, d);
+            want_panes(d, &xs);
+            // Every shown pane plus the last pane's own line near the grip.
+            assert!(xs.len() >= 3, "{d}: {xs:?}");
+            assert_eq!(lines(Skin::WinXp, d), xs, "{d}: Windows XP draws the same lines");
+            assert!(lines(Skin::Win2000, d).is_empty(), "{d}: Windows 2000 draws none");
+            assert!(lines(Skin::Blue, d).is_empty(), "{d}: the Office 2007 looks draw none");
+        }
         dpi::set(96);
     }
 
-    /// #167 (clone): the grip is laid against the edge of the window that shows, one pixel in at 100 / 125 % and two at
-    /// 150 %, so the dots keep the original's three clear columns and two clear rows.
-    #[cfg(windows)]
+    /// #246 (clone, 175 %): the status bar's grip reserve is 37 px, so the fifth pane appears at the original's client
+    /// width, 2 px later than with 35.
     #[test]
-    fn the_size_grip_keeps_to_the_edge_that_shows() {
-        for (d, want) in [(96, 1.0), (120, 1.0), (144, 2.0)] {
-            dpi::set(d);
-            for skin in [theme::Skin::Win2000, theme::Skin::OfficeXp, theme::Skin::WinXp, theme::Skin::Office2003, theme::Skin::Vs2005] {
-                assert_eq!(status_grip_inset(skin.status_grip()), want, "{d} {skin:?}");
-            }
-            assert_eq!(status_grip_inset(theme::Skin::Blue.status_grip()), 0.0, "{d}: the Office 2007 look is as it was");
-        }
+    fn the_status_grip_reserve_at_175_percent_is_37() {
+        dpi::set(168);
+        assert_eq!(status_reserve(1000.0, 213.0, false, false), (213.0 + 37.0, 1000.0 - 213.0 - 37.0));
+        dpi::set(96);
+        assert_eq!(status_reserve(1000.0, 135.0, false, false), (155.0, 1000.0 - 155.0));
+        dpi::set(192);
+        assert_eq!(status_reserve(1000.0, 238.0, false, false).0, 238.0 + 40.0);
         dpi::set(96);
     }
 
@@ -2198,14 +2301,14 @@ mod window_tests {
 
     /// #12 on a monitor at another scale than the system's: the content
     /// 1:1 there (`device_window`), the chrome at the system DPI — the
-    /// ribbon's bottom line on row 210 for a 150 % system on a 100 %
-    /// monitor, 143 for a 100 % system on a 150 % one.
+    /// ribbon's bottom line on row 212 (a normal window) for a 150 % system on a 100 %
+    /// monitor, 145 for a 100 % system on a 150 % one.
     #[test]
     fn the_chrome_keeps_the_system_dpi_on_another_monitor() {
         let px = Vec2::new(1280.0, 722.0);
         let fonts = app_fonts();
         let line = [157, 179, 209];
-        for (system, monitor, body) in [(1.5, 1.0, 210), (1.0, 1.5, 143), (1.25, 1.5, 178)] {
+        for (system, monitor, body) in [(1.5, 1.0, 212), (1.0, 1.5, 145), (1.25, 1.5, 180)] {
             dpi::set(96);
             chrome_dpi(Some(system));
             let mut app = demo(&[]);
@@ -2287,7 +2390,7 @@ mod window_tests {
     /// scale and Windows resizing the window to keep its size in points —
     /// settles within a frame to device pixels again (one pixel per
     /// point), the chrome staying at the system DPI (fixed for the
-    /// process: the ribbon's bottom line on row 143 / 178 / 210), and
+    /// process: the ribbon's bottom line, a normal window's, on row 145 / 180 / 212), and
     /// stays there: a further frame paints the same picture. Headless this
     /// is the egui side only: the real WM_DPICHANGED resize and a
     /// monitor's own rendering need hardware.
@@ -2296,7 +2399,7 @@ mod window_tests {
         let px = Vec2::new(1100.0, 700.0);
         let fonts = app_fonts();
         let line = [157, 179, 209];
-        for (system, from, to, body) in [(1.0, 1.0, 1.5, 143), (1.25, 1.25, 1.75, 178), (1.5, 1.5, 1.0, 210), (1.0, 1.5, 1.25, 143)] {
+        for (system, from, to, body) in [(1.0, 1.0, 1.5, 145), (1.25, 1.25, 1.75, 180), (1.5, 1.5, 1.0, 212), (1.0, 1.5, 1.25, 145)] {
             dpi::set(96);
             chrome_dpi(Some(system));
             let after = (px * (to / from)).round();
@@ -2437,7 +2540,7 @@ mod window_tests {
 
     /// The Help button's key tip «A» opens its drop-down with the first row
     /// highlighted (MFC posts Home; clone: «Помощь» lit, ↓ then «О программе...»,
-    /// Home back) (#26).
+    /// Home back) (#26). Ours has no «Помощь» row (#56): the menu is «О программе...» alone, lit.
     #[test]
     fn the_help_menu_opened_by_its_key_tip_has_its_first_row_lit() {
         let mut app = demo(&[]);
@@ -2449,9 +2552,44 @@ mod window_tests {
         let (_, menu) = app.top_menu.expect("the Help menu is open");
         assert_eq!(menu.hot, Some(0), "the first row is lit");
         frames(&mut app, &ctx, size, vec![key(egui::Key::ArrowDown), vec![]]);
-        assert_eq!(app.top_menu.unwrap().1.hot, Some(2), "↓ goes to «О программе...»");
+        assert_eq!(app.top_menu.unwrap().1.hot, Some(0), "↓ stays on the only row");
         frames(&mut app, &ctx, size, vec![key(egui::Key::Home), vec![]]);
-        assert_eq!(app.top_menu.unwrap().1.hot, Some(0), "Home back to the first");
+        assert_eq!(app.top_menu.unwrap().1.hot, Some(0), "Home: the same");
+    }
+
+    /// No help UI (#56, the user's decision): «Параметры страницы» shows no «Справка» (the original's PSD_SHOWHELP
+    /// button), and the Help menu has «О программе...» alone.
+    #[test]
+    fn there_is_no_help_ui() {
+        let mut app = demo(&[]);
+        app.dispatch(app::Command::Print);
+        app.dispatch(app::Command::PageSetup);
+        let ctx = egui::Context::default();
+        let size = Vec2::new(1320.0, 860.0);
+        frames(&mut app, &ctx, size, vec![vec![]; 3]);
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(ctx.input(|i| i.time) + 0.05), ..Default::default() };
+        let out = ctx.run(raw, |ctx| app.frame_ui(ctx));
+        let texts: Vec<String> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        assert!(app.print.setup_dlg.is_some(), "Page Setup is up");
+        assert!(texts.iter().any(|t| t == "Отмена"), "its buttons are drawn: {texts:?}");
+        assert!(!texts.iter().any(|t| t.contains("Справка")), "no «Справка»: {texts:?}");
+        // The Help menu: one row.
+        let mut app = demo(&[]);
+        let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+        frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
+        frames(&mut app, &ctx, size, vec![key(egui::Key::A), vec![], vec![]]);
+        assert!(app.top_menu.is_some(), "the Help menu is open");
+        frames(&mut app, &ctx, size, vec![key(egui::Key::End), vec![]]);
+        assert_eq!(app.top_menu.unwrap().1.hot, Some(0), "End: the only row");
+        frames(&mut app, &ctx, size, vec![key(egui::Key::ArrowUp), vec![]]);
+        assert_eq!(app.top_menu.unwrap().1.hot, Some(0), "↑: the only row");
     }
 
     /// A whole window at the default size with the demo document.
@@ -2591,6 +2729,36 @@ mod window_tests {
         assert_eq!(g.height().round(), 200.0, "{g:?}");
         let saved = app.store.view.get("Diff Diagram\\Properties Height");
         assert!(!matches!(saved, Some(v) if v != "200"), "kept, not clamped: {saved:?}");
+    }
+
+    /// The grid / plane splitter dragged while the grid is taller than the drag's range allows (a
+    /// saved 450 px height in the default frame, a pane of about 370 px) snaps to pane − 150 at the
+    /// first vertical move, not at the press: the original's drag `0x437900` acts only once the
+    /// cursor's y differs from the press's, then clamps to [50, client − 150] (L9.399 residual, #16).
+    #[test]
+    fn the_splitter_snaps_into_its_range_at_the_first_move() {
+        let mut w = Win::new();
+        w.app.dispatch(app::Command::ActivatePane(app::Pane::Circle));
+        w.app.store.view.insert(r"Circle Diagram\Properties Height".into(), "450".into());
+        w.idle(3);
+        let g = *w.app.pane_grid.first().expect("the circle pane's grid");
+        let canvas = *w.app.pane_canvas.iter().find(|c| c.0 == app::Pane::Circle).expect("the plane");
+        let pane_h = canvas.1.bottom() - g.top();
+        // The pane's client (grid, splitter, plane); the 365 px grid of a
+        // saved 450 overflows the limit pane - 150 either way.
+        assert!(g.height() > pane_h - 150.0 + 100.0, "the grid sits above the limit: {} in {pane_h}", g.height());
+        let from = Pos2::new(g.center().x, g.bottom() + 1.0);
+        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        w.run(vec![egui::Event::PointerMoved(from)]);
+        w.run(vec![ev(from, true)]);
+        w.idle(2);
+        let pressed = *w.app.pane_grid.first().unwrap();
+        assert!((pressed.height() - g.height()).abs() <= 6.0, "a press alone leaves the grid: {} -> {}", g.height(), pressed.height());
+        w.run(vec![egui::Event::PointerMoved(from + Vec2::new(0.0, 1.0))]);
+        w.idle(1);
+        let g1 = *w.app.pane_grid.first().unwrap();
+        assert!((g1.height() - (pane_h - 150.0)).abs() <= 6.0, "snapped to pane - 150 at the first move: {} -> {}", g.height(), g1.height());
+        w.run(vec![ev(from, false)]);
     }
 
     /// The ruler labels its ticks out to the plot's edge, past the record's
@@ -3007,8 +3175,14 @@ mod window_tests {
     /// border (852 × 493 at 100 %, 840 × 487 at 200 %).
     #[test]
     fn the_first_run_frame_keeps_the_minimum_tracking_size() {
-        assert_eq!(min_visible_at(96), MIN_VISIBLE);
-        assert_eq!(min_visible_at(192), [840.0, 487.0]);
+        // The layout's minimum is the original's client (the rect less its sizing border); ours' window is that and the
+        // DWM border's ring at the left, right and bottom (#241): the visible frame, 852 × 493 at 100 %.
+        assert_eq!(min_client_at(96), [850.0, 492.0]);
+        assert_eq!(frame_extra_on(96, true), [2.0, 1.0]);
+        assert_eq!(MIN_VISIBLE, [850.0 + 2.0, 492.0 + 1.0]);
+        assert_eq!(min_client_at(192), [840.0, 487.0]);
+        assert_eq!(frame_extra_on(192, true), [4.0, 2.0]);
+        assert_eq!(frame_extra_on(192, false), [0.0, 0.0], "no border ring before Windows 11");
         // The work area 1280 × 704 at 192 dpi: 528 − 38 = 490 would be below the minimum 500.
         assert_eq!(first_run_client([1280.0, 704.0], 192)[1], 500.0 - 13.0);
         // Where the rule gives more, the rule stands (168 dpi: 537 − 34 = 503).
@@ -3018,12 +3192,12 @@ mod window_tests {
         // … and what the first run gives is never below what the window can be sized to, at any scale: the two
         // rules were one pixel apart at 200 %, so the window grew the clone's first run to 488 high.
         for dpi in [96, 120, 144, 168, 192] {
-            let (min, first) = (min_visible_at(dpi), first_run_client([1280.0, 704.0], dpi));
+            let (min, first) = (min_client_at(dpi), first_run_client([1280.0, 704.0], dpi));
             assert!(first[0] >= min[0] && first[1] >= min[1], "dpi {dpi}: {first:?} against {min:?}");
         }
         let small = first_run_client([1000.0, 566.0], 192);
         assert_eq!(small, [866.0 - 26.0, 500.0 - 13.0]);
-        assert_eq!(small, min_visible_at(192), "the clamped first run is exactly the smallest window");
+        assert_eq!(small, min_client_at(192), "the clamped first run is exactly the smallest window");
     }
 
     /// #147: on a first run's frame ours' MDI area is the original's at every display scale (clone,
@@ -3040,6 +3214,25 @@ mod window_tests {
             frames(&mut app, &ctx, Vec2::new(w, h), vec![vec![]; 4]);
             assert_eq!((app.mdi_area.width(), app.mdi_area.height()), want, "dpi {dpi}: {:?}", app.mdi_area);
         }
+    }
+
+    /// #219 (clone, 175 / 200 %, a work area so small that the first run's frame is clamped to 866 x 500): the
+    /// original's MDI area is 205 x 54 and 204 x 32 px. A regression pin for the live state the clone checked (ours
+    /// 204 / 203 wide there), not a headless defect: the headless width was already 205 before the unit's changes; the
+    /// 0.7.1 clone's difference of about 90 px has no cause found here.
+    #[test]
+    fn a_clamped_first_runs_mdi_area_is_the_originals_at_175_and_200() {
+        for (dpi, want) in [(168u32, (205.0, 54.0)), (192, (204.0, 32.0))] {
+            dpi::set(dpi);
+            let ctx = egui::Context::default();
+            let mut app = demo(&[]);
+            app.own_caption = true;
+            let [w, h] = first_run_client([1000.0, 566.0], dpi);
+            frames(&mut app, &ctx, Vec2::new(w, h), vec![vec![]; 4]);
+            let got = (app.mdi_area.width(), app.mdi_area.height());
+            assert!((got.0 - want.0).abs() <= 1.0 && (got.1 - want.1).abs() <= 1.0, "dpi {dpi}: {got:?} against {want:?}");
+        }
+        dpi::set(96);
     }
 
     /// #147: restored maximised after the first run, ours' MDI area is the original's (clone:
@@ -3123,6 +3316,31 @@ mod window_tests {
             frames(&mut app, &ctx, Vec2::new(NARROW, 860.0), vec![vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }], vec![]]);
         }
         panic!("no collapsed «Вычисления» button opened its panel");
+    }
+
+    /// #225 (clone, 100 - 200 %): through the ribbon's real widths, «Объединение» keeps its full layout until
+    /// «Осциллограмма», «Вычисления» and «Видимость» have collapsed (the original's default reduction with one width
+    /// for «Объединение»; with an icon-only second width it was reduced first).
+    #[test]
+    fn the_home_ribbon_keeps_obedinenie_full_until_the_others_collapse() {
+        let steps = |w: f32| {
+            let ctx = egui::Context::default();
+            let mut app = demo(&[]);
+            frames(&mut app, &ctx, Vec2::new(w, 860.0), vec![vec![]; 3]);
+            ["Объединение", "Диаграммы", "Видимость", "Вычисления", " "].iter().map(|t| ctx.data(|d| d.get_temp::<usize>(egui::Id::new(("fv_ribbon_group_step", *t)))).unwrap_or(0)).collect::<Vec<usize>>()
+        };
+        let mut seen = false;
+        for w in (300..1320).step_by(4).rev() {
+            let c = steps(w as f32);
+            if c[0] > 0 {
+                // Объединение's only step is its collapse: the others are collapsed (Диаграммы at its smallest layout).
+                assert!(c[4] == 1 && c[3] == 3 && c[2] == 1 && c[1] > 0, "{w}: {c:?}");
+                seen = true;
+            }
+        }
+        assert!(seen, "a width that collapses «Объединение» too");
+        // Down to the minimum frame (866) it stays full.
+        assert_eq!(steps(852.0)[0], 0);
     }
 
     /// The diagram panes dock, float and auto-hide (L9.92): a caption
@@ -5389,6 +5607,174 @@ mod window_tests {
         assert_eq!(w.app.docs[ai].computed.len(), n, "the paste undone");
     }
 
+    /// #231: the undo of a lane paste leaves the merge bar up, and so does the redo (the original keeps the bar
+    /// through both; a close of the bar is what hides it).
+    #[test]
+    fn the_merge_bar_stays_through_the_undo_and_redo_of_a_paste() {
+        let mut w = Win::new();
+        let ai = w.app.active.unwrap();
+        w.app.docs[ai].selection = [app::ChanKey::Analog(0)].into_iter().collect();
+        w.app.copy_channels_for_merge();
+        w.app.paste_channels_for_merge();
+        w.idle(3);
+        assert!(w.app.merge.is_some() && !w.app.docs[ai].pending.is_empty());
+        let pasted = w.app.docs[ai].pending[0].name().to_string();
+        w.app.dispatch(app::Command::Undo);
+        w.idle(3);
+        assert!(w.app.docs[ai].pending.is_empty(), "the paste is undone");
+        assert!(w.app.merge.is_some(), "the merge bar stays through the undo");
+        // «Канал 2» keeps the text of the lane it showed, as the original's combo does.
+        assert_eq!(w.app.merge.as_ref().unwrap().last2.as_deref(), Some(pasted.as_str()), "«Канал 2» keeps its lane's name");
+        w.app.dispatch(app::Command::Redo);
+        w.idle(3);
+        assert!(!w.app.docs[ai].pending.is_empty(), "the paste is back");
+        assert!(w.app.merge.is_some(), "the merge bar stays through the redo");
+        w.app.dispatch(app::Command::Undo);
+        w.idle(3);
+        assert!(w.app.merge.is_some(), "and through a second undo");
+        // A merge still hides it.
+        w.app.dispatch(app::Command::Redo);
+        w.idle(3);
+        w.app.merge_records();
+        w.idle(2);
+        assert!(w.app.merge.is_none(), "«Объединить» hides the bar");
+    }
+
+    /// #231 (clone): the kept merge bar stays over another document and after the last one is closed, its combos as
+    /// they were drawn (the original does not refill them).
+    #[test]
+    fn the_kept_merge_bar_outlives_the_document_switch_and_close() {
+        let mut w = Win::new();
+        let ai = w.app.active.unwrap();
+        w.app.docs[ai].selection = [app::ChanKey::Analog(0)].into_iter().collect();
+        w.app.copy_channels_for_merge();
+        w.app.paste_channels_for_merge();
+        w.idle(3);
+        w.app.dispatch(app::Command::Undo);
+        w.idle(3);
+        let (l1, l2) = {
+            let m = w.app.merge.as_ref().expect("kept");
+            (m.last1.clone(), m.last2.clone())
+        };
+        assert!(l1.is_some() && l2.is_some());
+        w.app.dispatch(app::Command::Demo);
+        w.idle(3);
+        assert!(w.app.docs.len() == 2 && w.app.merge.is_some(), "another document in front: the bar stays");
+        assert_eq!(w.app.merge.as_ref().unwrap().last1, l1, "«Канал 1» is not refilled from the other document");
+        w.app.dispatch(app::Command::CloseDoc(1));
+        w.app.dispatch(app::Command::CloseDoc(0));
+        w.idle(3);
+        assert!(w.app.docs.is_empty() && w.app.merge.is_some(), "no document open: the bar stays");
+        assert_eq!((w.app.merge.as_ref().unwrap().last1.clone(), w.app.merge.as_ref().unwrap().last2.clone()), (l1, l2));
+    }
+
+    /// #261 follow-up (clone, two runs, each record shortened by 4 ms = its trigger offset, as after any merge):
+    /// «Объединить» pressed over a record with nothing pending runs the whole routine and hides the bar.
+    #[test]
+    fn the_merge_button_with_nothing_pending_merges_all_the_same() {
+        let mut w = Win::new();
+        let ai = w.app.active.unwrap();
+        w.app.docs[ai].selection = [app::ChanKey::Analog(0)].into_iter().collect();
+        w.app.copy_channels_for_merge();
+        w.app.paste_channels_for_merge();
+        w.idle(3);
+        // The reference: the ordinary merge of the pending lane.
+        let mut r = Win::new();
+        let ri = r.app.active.unwrap();
+        r.app.docs[ri].selection = [app::ChanKey::Analog(0)].into_iter().collect();
+        r.app.copy_channels_for_merge();
+        r.app.paste_channels_for_merge();
+        r.app.merge_records();
+        let shortened = r.app.docs[ri].osc.time.len();
+        // Another record in front, nothing pending in it.
+        w.app.dispatch(app::Command::Demo);
+        w.idle(3);
+        let front = w.app.active.unwrap();
+        assert!(w.app.docs[front].pending.is_empty() && w.app.merge.is_some());
+        let before = w.app.docs[front].osc.time.len();
+        w.app.merge_records();
+        assert!(shortened < before, "a merge shortens the record");
+        assert_eq!(w.app.docs[front].osc.time.len(), shortened, "the same shortening with nothing pending");
+        assert!(w.app.merge.is_none(), "the bar is hidden");
+        assert!(w.app.docs[front].set.modified, "the record is marked");
+    }
+
+    /// #261 (clone: a pasted lane pending in one record, a second record opened, the first closed): the merge bar stays
+    /// over another document, back on the pasted one it shows its lanes again, and it stays after the pasted-into
+    /// document is closed with its paste still pending — its combos as last drawn, never refilled from the other
+    /// record. The bar's own close button hides it; with nothing pending in the front document it undoes nothing.
+    #[test]
+    fn the_merge_bar_with_a_pending_paste_outlives_the_document_switch_and_close() {
+        let mut w = Win::new();
+        let ai = w.app.active.unwrap();
+        w.app.docs[ai].selection = [app::ChanKey::Analog(0)].into_iter().collect();
+        w.app.copy_channels_for_merge();
+        w.app.paste_channels_for_merge();
+        w.idle(3);
+        assert!(w.app.merge.is_some() && !w.app.docs[ai].pending.is_empty(), "a paste is pending");
+        let (l1, l2) = {
+            let m = w.app.merge.as_ref().unwrap();
+            (m.last1.clone(), m.last2.clone())
+        };
+        assert!(l1.is_some() && l2.is_some(), "the combos were filled from the pasted document");
+        // Another document comes to the front.
+        w.app.dispatch(app::Command::Demo);
+        w.idle(3);
+        assert!(w.app.docs.len() == 2 && w.app.active == Some(1), "the second record is in front");
+        assert!(w.app.merge.is_some(), "the bar stays over the other document");
+        assert_eq!(w.app.merge.as_ref().unwrap().last1, l1, "«Канал 1» is not refilled from it");
+        assert_eq!(w.app.merge.as_ref().unwrap().last2, l2, "«Канал 2» is not refilled from it");
+        assert!(!w.app.docs[ai].pending.is_empty(), "the paste is still pending in the first record");
+        // Back on the pasted record the bar shows its lanes.
+        w.app.dispatch(app::Command::ActivateDoc(0));
+        w.idle(3);
+        assert!(w.app.merge.is_some() && !w.app.docs[0].pending.is_empty());
+        // The pasted-into record closes with its paste pending: the bar stays.
+        w.app.dispatch(app::Command::CloseDoc(0));
+        w.idle(3);
+        assert_eq!(w.app.docs.len(), 1, "the pasted record is closed");
+        assert!(w.app.merge.is_some(), "the bar stays after the pasted-into record closed");
+        assert_eq!((w.app.merge.as_ref().unwrap().last1.clone(), w.app.merge.as_ref().unwrap().last2.clone()), (l1, l2));
+        // Its close button hides it; the front record had nothing pending, so nothing is undone.
+        let undo_before = w.app.docs[0].undo.len();
+        let at = w.app.merge.as_ref().and_then(|m| m.close).expect("the close button drawn").center();
+        w.press(egui::PointerButton::Primary, at, at);
+        w.idle(2);
+        assert!(w.app.merge.is_none(), "the bar hidden");
+        assert_eq!(w.app.docs[0].undo.len(), undo_before, "no undo ran");
+    }
+
+    /// The merge bar with no document open (#305; clone: after the pasted-into record closed, the original's
+    /// «Синхронизация» and «Объединить» stay enabled, as the method combo does, and a click on either does nothing:
+    /// the bar stays and nothing is merged).
+    #[test]
+    fn the_merge_bar_with_no_document_keeps_its_buttons_enabled_and_inert() {
+        use egui::PointerButton::Primary;
+        let mut w = Win::new();
+        let ai = w.app.active.unwrap();
+        w.app.docs[ai].selection = [app::ChanKey::Analog(0)].into_iter().collect();
+        w.app.copy_channels_for_merge();
+        w.app.paste_channels_for_merge();
+        w.idle(3);
+        w.app.dispatch(app::Command::CloseDoc(0));
+        w.idle(3);
+        assert!(w.app.docs.is_empty() && w.app.merge.is_some(), "no document, the bar stays");
+        // The method combo and the two buttons come first among the bar's controls.
+        let controls = w.app.focus_other.clone();
+        assert!(controls.len() >= 3, "the bar's controls are drawn: {controls:?}");
+        for r in controls.into_iter().take(3).skip(1) {
+            // The press reaches an enabled button: it takes the keyboard focus (a greyed one would not).
+            w.ctx.memory_mut(|m| m.surrender_focus(m.focused().unwrap_or(egui::Id::NULL)));
+            w.idle(2);
+            assert!(w.ctx.memory(|m| m.focused()).is_none(), "nothing holds the focus before the press");
+            w.press(Primary, r.center(), r.center());
+            w.idle(2);
+            assert!(w.ctx.memory(|m| m.focused()).is_some(), "the press on {r:?} reached an enabled button");
+            assert!(w.app.merge.is_some(), "a click on {r:?} hides nothing");
+            assert!(w.app.merge.as_ref().unwrap().status.is_empty(), "and merges nothing");
+        }
+    }
+
     /// #44 at the lane menu's call site: near the screen's foot the menu's bottom edge lies at the point.
     #[test]
     fn the_lane_menu_near_the_foot_opens_upward_from_the_point() {
@@ -5922,6 +6308,422 @@ mod window_tests {
         assert_eq!(focused(&w), cancel, "and back");
     }
 
+    /// A load in flight with the progress dialog up is modal as the original's (DIALOG 492): the frame takes no
+    /// input while it is shown (docs/IMPROVEMENTS.md, "The window never waits for the loader").
+    #[test]
+    fn a_big_load_in_flight_blocks_the_frames_input() {
+        let mut w = Win::new();
+        w.idle(3);
+        assert!(!w.app.modal_up);
+        let _tx = w.app.test_hold_loading();
+        w.idle(3);
+        assert!(w.app.modal_up, "the loading dialog is up: the frame is modal");
+        let at = w.view_state();
+        w.key(egui::Key::ArrowRight);
+        assert_eq!(w.view_state(), at, "the view takes no key while the load runs");
+    }
+
+    /// The quick-analysis sheet's page list is the last member of the last span of a page: on a clone
+    /// (536, 537, the formula page) ↓ from the last control of that span moves the focus to the list and
+    /// the next arrow goes round; a lone «Отключить» passes the focus to the list and back (#239). The
+    /// list has no tab stop: Tab skips it.
+    #[test]
+    fn the_quick_sheets_page_list_ends_the_last_span_for_the_arrows() {
+        use crate::dialogs::{focused_kind, GroupKind};
+        let sheet = |tab: app::AnalysisTab| {
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::QuickAnalysis);
+            w.app.analysis_tab = tab;
+            w.idle(4);
+            w
+        };
+        let kind = |w: &Win| focused_kind(&w.ctx, "fv_quick_sheet");
+        let tab_to = |w: &mut Win, want: GroupKind| {
+            for _ in 0..40 {
+                if kind(w) == Some(want) {
+                    return;
+                }
+                w.key(egui::Key::Tab);
+            }
+            panic!("no {want:?} reached by Tab");
+        };
+        // 537, both «Отключить» enabled: the check, the other check, the list, round to the first.
+        let mut w = sheet(app::AnalysisTab::Zero);
+        tab_to(&mut w, GroupKind::Check);
+        let first = w.ctx.memory(|m| m.focused());
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(kind(&w), Some(GroupKind::Check), "the second check");
+        assert_ne!(w.ctx.memory(|m| m.focused()), first);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(kind(&w), Some(GroupKind::Bar), "↓ from the last check reaches the page list");
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(w.ctx.memory(|m| m.focused()), first, "round to the first check");
+        w.key(egui::Key::ArrowUp);
+        assert_eq!(kind(&w), Some(GroupKind::Bar), "↑ from the first check goes round to the list");
+        w.key(egui::Key::ArrowUp);
+        assert_eq!(kind(&w), Some(GroupKind::Check), "↑ from the list");
+        // The list takes no Tab.
+        // Tab from the list starts at it: the first enabled sheet button; Shift+Tab: the page's last check.
+        for back in [false, true] {
+            let mut w = sheet(app::AnalysisTab::Zero);
+            tab_to(&mut w, GroupKind::Check);
+            w.key(egui::Key::ArrowDown);
+            let last_check = w.ctx.memory(|m| m.focused());
+            w.key(egui::Key::ArrowDown);
+            assert_eq!(kind(&w), Some(GroupKind::Bar));
+            w.held = if back { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE };
+            w.key(egui::Key::Tab);
+            if back {
+                assert_eq!(w.ctx.memory(|m| m.focused()), last_check, "Shift+Tab from the list reaches the page's last check");
+            } else {
+                assert_eq!(kind(&w), Some(GroupKind::Push), "Tab from the list reaches a sheet button");
+            }
+        }
+        // 537 with the voltage side off: the lone «Отключить» and the list pass the focus between them.
+        let mut w = sheet(app::AnalysisTab::Zero);
+        w.app.quick[crate::quick_ui::page_index(app::AnalysisTab::Zero).unwrap()].zero_u_off = true;
+        w.idle(4);
+        tab_to(&mut w, GroupKind::Check);
+        let at = w.ctx.memory(|m| m.focused());
+        let spans = crate::dialogs::arrow_spans(&w.ctx, "fv_quick_sheet");
+        assert!(spans.iter().any(|s| s == &[GroupKind::Check, GroupKind::Bar]), "{spans:?}");
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(kind(&w), Some(GroupKind::Bar), "↓ from the lone check");
+        w.key(egui::Key::ArrowUp);
+        assert_eq!(w.ctx.memory(|m| m.focused()), at, "↑ back to the check");
+        w.key(egui::Key::ArrowUp);
+        assert_eq!(kind(&w), Some(GroupKind::Bar), "↑ from the lone check reaches the list as well");
+        // 536 with its voltage «Отключить» disabled (the currents ones ticked): the same pair.
+        let mut w = sheet(app::AnalysisTab::Symmetric);
+        w.app.quick[crate::quick_ui::page_index(app::AnalysisTab::Symmetric).unwrap()].currents_off = true;
+        w.idle(4);
+        let spans = crate::dialogs::arrow_spans(&w.ctx, "fv_quick_sheet");
+        assert!(spans.iter().any(|s| s == &[GroupKind::Check, GroupKind::Bar]), "{spans:?}");
+        // The formula editor (340): ↓ from the last button reaches the list.
+        let w = sheet(app::AnalysisTab::Formula);
+        let spans = crate::dialogs::arrow_spans(&w.ctx, "fv_quick_sheet");
+        assert!(spans.iter().any(|s| s.contains(&GroupKind::Bar) && s.contains(&GroupKind::Push) && s.len() > 2), "{spans:?}");
+    }
+
+    /// Pages 538 / 539 / 543 of the quick-analysis sheet: no check, radio or push button shares a span with
+    /// the page list, so the arrows never reach it (clone focus traces: 538's radios go on to the edit /
+    /// stay, 539's stay, 543's two radios stay at the ends of their pair; the combos and edits that end
+    /// these pages' last spans keep the arrows) (#284).
+    #[test]
+    fn the_page_list_is_out_of_the_arrows_reach_on_the_combo_ended_pages() {
+        use crate::dialogs::GroupKind;
+        for tab in [app::AnalysisTab::PhasePhase, app::AnalysisTab::Phase, app::AnalysisTab::Differential] {
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::QuickAnalysis);
+            w.app.analysis_tab = tab;
+            w.idle(4);
+            let spans = crate::dialogs::arrow_spans(&w.ctx, "fv_quick_sheet");
+            let with_bar: Vec<_> = spans.iter().filter(|s| s.contains(&GroupKind::Bar)).collect();
+            assert_eq!(with_bar.len(), 1, "{tab:?}: {spans:?}");
+            assert!(with_bar[0].iter().all(|k| matches!(k, GroupKind::Bar | GroupKind::Other)), "{tab:?}: the list's span holds a control the arrows leave from: {spans:?}");
+        }
+    }
+
+    /// The same rule in the program's settings (510: the two time radios have the group box of the encodings after
+    /// them) and the finder (480 / 558: the folder text begins the span of «Выбрать» and the check box) (#308, clone).
+    #[test]
+    fn the_arrows_stay_at_a_static_in_the_settings_and_the_finder() {
+        use crate::dialogs::{focused_kind, GroupKind};
+        let focus = |w: &Win| w.ctx.memory(|m| m.focused());
+        let to = |w: &mut Win, title: &str, kind: GroupKind| {
+            for _ in 0..40 {
+                if focused_kind(&w.ctx, title) == Some(kind) {
+                    return;
+                }
+                w.key(egui::Key::Tab);
+            }
+            panic!("{kind:?} not reached by Tab");
+        };
+        let mut w = Win::new();
+        w.app.show_settings = true;
+        w.idle(4);
+        to(&mut w, "Установка настроек программы", GroupKind::Radio);
+        let utc = focus(&w);
+        w.key(egui::Key::ArrowUp);
+        assert_eq!(focus(&w), utc, "510: ↑ from «Отображать в UTC» stays");
+        w.key(egui::Key::ArrowDown);
+        let local = focus(&w);
+        assert_ne!(local, utc, "510: ↓ reaches the second radio");
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), local, "510: ↓ from «Отображать местное время» stays");
+        let mut w = Win::new();
+        w.app.open_finder();
+        w.idle(4);
+        to(&mut w, "Поиск файлов", GroupKind::Check);
+        let check = focus(&w);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), check, "finder: ↓ from the check box stays");
+    }
+
+    /// Where the dialog manager's arrows stop on pages 537 / 538 / 539 of the quick analysis (#308; clone focus
+    /// traces): a static (the label that begins a span, a group box inside it) is never the target, so ↓ from a
+    /// span's last button wraps to its label and stays, and ↑ from a radio whose predecessor is a group box stays.
+    #[test]
+    fn the_arrows_stay_where_the_next_stop_is_a_label_or_a_group_box() {
+        use crate::dialogs::{focused_kind, GroupKind};
+        let sheet = |tab: app::AnalysisTab| {
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::QuickAnalysis);
+            w.app.analysis_tab = tab;
+            w.idle(4);
+            w
+        };
+        let focus = |w: &Win| w.ctx.memory(|m| m.focused());
+        let to = |w: &mut Win, kind: GroupKind| {
+            for _ in 0..40 {
+                if focused_kind(&w.ctx, "fv_quick_sheet") == Some(kind) {
+                    return;
+                }
+                w.key(egui::Key::Tab);
+            }
+            panic!("{kind:?} not reached by Tab");
+        };
+        // 538: ↓ from «Рассчитать Ib» (the last of its span, which «Ic:» begins) stays, ↑ reaches the combo box.
+        let mut w = sheet(app::AnalysisTab::PhasePhase);
+        to(&mut w, GroupKind::Check);
+        let check = focus(&w);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), check, "538: ↓ from the check box stays");
+        w.key(egui::Key::ArrowUp);
+        assert_ne!(focus(&w), check, "538: ↑ reaches the combo box");
+        // 538: ↑ from the first voltage radio (the group box before it) stays.
+        let mut w = sheet(app::AnalysisTab::PhasePhase);
+        to(&mut w, GroupKind::Radio);
+        let radio = focus(&w);
+        w.key(egui::Key::ArrowUp);
+        assert_eq!(focus(&w), radio, "538: ↑ from the first radio stays");
+        w.key(egui::Key::ArrowDown);
+        assert_ne!(focus(&w), radio, "538: ↓ reaches the second radio");
+        // 536: the same check box and voltage radios; 543: the two radios of «Ток 3Io*».
+        let mut w = sheet(app::AnalysisTab::Symmetric);
+        to(&mut w, GroupKind::Check);
+        let check = focus(&w);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), check, "536: ↓ from the check box stays");
+        for tab in [app::AnalysisTab::Symmetric, app::AnalysisTab::Phase] {
+            let mut w = sheet(tab);
+            to(&mut w, GroupKind::Radio);
+            let first = focus(&w);
+            w.key(egui::Key::ArrowUp);
+            assert_eq!(focus(&w), first, "{tab:?}: ↑ from the first radio stays");
+            w.key(egui::Key::ArrowDown);
+            let second = focus(&w);
+            assert_ne!(second, first, "{tab:?}: ↓ reaches the second radio");
+            w.key(egui::Key::ArrowDown);
+            assert_eq!(focus(&w), second, "{tab:?}: ↓ from the second radio stays");
+        }
+        // 537: ↓ from the last radio of the span stays.
+        let mut w = sheet(app::AnalysisTab::Zero);
+        to(&mut w, GroupKind::Radio);
+        w.key(egui::Key::ArrowDown);
+        let last = focus(&w);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), last, "537: ↓ from the last radio stays");
+        // 537, the labels grey with their combo boxes and the dialog manager skips a disabled one. The 3Uo span
+        // begins at «Uc:»: with 3Uo «Измеренный» and 3Io «Расчетный» («Uc:» and both combo boxes disabled) ↓ from
+        // «Измеренный» wraps past them to the first radio (clone, the original does so); with 3Io «Измеренный» it
+        // reaches the 3Io combo box. The 3Io span ends at the group box «Напряжение 3Uo»: with 3Io «Измеренный»
+        // («Ic:» disabled) ↓ from that radio stays.
+        let q = crate::quick_ui::page_index(app::AnalysisTab::Zero).unwrap();
+        let radio_in_span_of = |w: &mut Win, n: usize| {
+            for _ in 0..40 {
+                let span = crate::dialogs::focused_span(&w.ctx, "fv_quick_sheet");
+                if span.iter().filter(|k| **k == GroupKind::Radio).count() == n && focused_kind(&w.ctx, "fv_quick_sheet") == Some(GroupKind::Radio) {
+                    return focus(w);
+                }
+                w.key(egui::Key::Tab);
+            }
+            panic!("no radio in a span of {n}");
+        };
+        for (i3o, what) in [(1u8, "wraps to the first radio"), (2u8, "reaches the 3Io combo box")] {
+            let mut w = sheet(app::AnalysisTab::Zero);
+            w.app.quick[q].zero_u = 3;
+            w.app.quick[q].zero_i = i3o;
+            w.idle(4);
+            let measured = radio_in_span_of(&mut w, 3);
+            w.key(egui::Key::ArrowDown);
+            assert_ne!(focus(&w), measured, "537 ({i3o}): ↓ from the last 3Uo radio {what}");
+            let kind = focused_kind(&w.ctx, "fv_quick_sheet");
+            assert_eq!(kind, Some(if i3o == 1 { GroupKind::Radio } else { GroupKind::Other }), "537 ({i3o}): {what}");
+        }
+        let mut w = sheet(app::AnalysisTab::Zero);
+        w.app.quick[q].zero_i = 2;
+        w.idle(4);
+        let last = radio_in_span_of(&mut w, 2);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), last, "537: ↓ from the 3Io «Измеренный» stays with «Ic:» disabled");
+        assert_eq!(w.app.quick[q].zero_i, 2);
+        // 539: the reduction radios: ↑ walks to the first and stays there, ↓ goes on to the buttons.
+        let mut w = sheet(app::AnalysisTab::Differential);
+        to(&mut w, GroupKind::Radio);
+        for _ in 0..6 {
+            w.key(egui::Key::ArrowUp);
+        }
+        let first = focus(&w);
+        assert_eq!(focused_kind(&w.ctx, "fv_quick_sheet"), Some(GroupKind::Radio), "539: still on a radio");
+        w.key(egui::Key::ArrowUp);
+        assert_eq!(focus(&w), first, "539: ↑ from the first radio stays");
+        for _ in 0..8 {
+            w.key(egui::Key::ArrowDown);
+        }
+        let end = focus(&w);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(focus(&w), end, "539: ↓ from the span's last button stays");
+        assert_ne!(end, first, "539: the walk left the radios");
+    }
+
+    /// Page 543's arrow walk as the original's clone trace gave it (#284): from the first stop (the «Ia» combo)
+    /// Tab goes to «Ib», «Ic», then the checked radio; ↓ reaches the second radio and stays, ↑ goes back and stays
+    /// at the first radio (the box before it is no stop); Tab on goes to the first edit, which keeps ↑ and ↓.
+    #[test]
+    fn page_543s_arrow_walk_is_the_originals() {
+        use crate::dialogs::{focused_kind, GroupKind};
+        let mut w = Win::new();
+        w.app.dispatch(app::Command::QuickAnalysis);
+        w.app.analysis_tab = app::AnalysisTab::Phase;
+        w.idle(4);
+        let at = |w: &Win| w.ctx.memory(|m| m.focused());
+        let combo = at(&w);
+        // Ours holds no egui focus until the first key (the original starts on the «Ia» combo); three Tabs end on
+        // the checked radio in both.
+        assert_eq!(combo, None);
+        let mut kinds = Vec::new();
+        for _ in 0..3 {
+            w.key(egui::Key::Tab);
+            kinds.push(focused_kind(&w.ctx, "fv_quick_sheet"));
+        }
+        assert_eq!(kinds, [Some(GroupKind::Other), Some(GroupKind::Other), Some(GroupKind::Radio)], "two combos, then the radio");
+        let radio1 = at(&w);
+        assert_eq!(focused_kind(&w.ctx, "fv_quick_sheet"), Some(GroupKind::Radio), "the third Tab: the checked radio");
+        w.key(egui::Key::ArrowDown);
+        let radio2 = at(&w);
+        assert_ne!(radio2, radio1, "↓ reaches the second radio");
+        assert_eq!(focused_kind(&w.ctx, "fv_quick_sheet"), Some(GroupKind::Radio), "the second stop is a radio");
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(at(&w), radio2, "↓ from the last stays");
+        w.key(egui::Key::ArrowUp);
+        assert_eq!(at(&w), radio1, "↑ goes back");
+        w.key(egui::Key::ArrowUp);
+        assert_eq!(at(&w), radio1, "↑ from the first stays");
+        w.key(egui::Key::Tab);
+        let edit = at(&w);
+        assert!(edit != radio1 && edit != radio2);
+        assert_eq!(focused_kind(&w.ctx, "fv_quick_sheet"), Some(GroupKind::Other), "the stop after the radios is an edit");
+        for k in [egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowUp, egui::Key::ArrowUp] {
+            w.key(k);
+            assert_eq!(at(&w), edit, "an edit keeps the arrows' focus ({k:?})");
+        }
+    }
+
+    /// The formula page (340): ↓ from the page list reaches the property sheet's tab control, which
+    /// keeps the arrows (↑ / ↓ stay) and is the end of the Tab order (Tab -> the page's first control,
+    /// Shift+Tab -> the last sheet button), and ← / → on it switch the page with the focus staying on it;
+    /// the other pages have no such control after the list (#273, clone focus traces).
+    #[test]
+    fn the_formula_pages_tab_control_follows_the_page_list_in_the_arrow_walk() {
+        use crate::dialogs::{focused_kind, GroupKind};
+        let sheet = |tab: app::AnalysisTab| {
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::QuickAnalysis);
+            w.app.analysis_tab = tab;
+            w.idle(4);
+            w
+        };
+        let kind = |w: &Win| focused_kind(&w.ctx, "fv_quick_sheet");
+        // The ring's first and last stops, by Shift+Tab (from the initial focus: the last) and Tab after it (the first).
+        let (last_stop, first_stop) = {
+            let mut w = sheet(app::AnalysisTab::Formula);
+            w.held = egui::Modifiers::SHIFT;
+            w.key(egui::Key::Tab);
+            let last = w.ctx.memory(|m| m.focused());
+            w.held = egui::Modifiers::NONE;
+            w.key(egui::Key::Tab);
+            (last, w.ctx.memory(|m| m.focused()))
+        };
+        assert_ne!(last_stop, first_stop);
+        let to_tab_control = || {
+            let mut w = sheet(app::AnalysisTab::Formula);
+            for _ in 0..40 {
+                if kind(&w) == Some(GroupKind::Push) {
+                    break;
+                }
+                w.key(egui::Key::Tab);
+            }
+            assert_eq!(kind(&w), Some(GroupKind::Push), "a button of the page reached by Tab");
+            // The page's seven buttons, then the list, then the tab control.
+            for _ in 0..6 {
+                w.key(egui::Key::ArrowDown);
+            }
+            w.key(egui::Key::ArrowDown);
+            assert_eq!(kind(&w), Some(GroupKind::Bar), "↓ from «Удалить все» reaches the page list");
+            w.key(egui::Key::ArrowDown);
+            assert_eq!(kind(&w), Some(GroupKind::Other), "↓ from the list reaches the tab control");
+            let ctl = w.ctx.memory(|m| m.focused());
+            for key in [egui::Key::ArrowDown, egui::Key::ArrowUp, egui::Key::ArrowDown] {
+                w.key(key);
+                assert_eq!(w.ctx.memory(|m| m.focused()), ctl, "the tab control keeps the arrows");
+            }
+            (w, ctl)
+        };
+        for back in [true, false] {
+            let (mut w, ctl) = to_tab_control();
+            w.held = if back { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE };
+            w.key(egui::Key::Tab);
+            let want = if back { last_stop } else { first_stop };
+            assert_eq!(w.ctx.memory(|m| m.focused()), want, "{} from the tab control reaches the ring's {} stop", if back { "Shift+Tab" } else { "Tab" }, if back { "last" } else { "first" });
+            assert_ne!(want, ctl);
+        }
+        // ← / → on it switch to the previous / next page and the focus stays on it (clone); the ends stay.
+        let (mut w, ctl) = to_tab_control();
+        for (key, want) in [
+            (egui::Key::ArrowLeft, app::AnalysisTab::Differential),
+            (egui::Key::ArrowLeft, app::AnalysisTab::Phase),
+            (egui::Key::ArrowRight, app::AnalysisTab::Differential),
+            (egui::Key::ArrowRight, app::AnalysisTab::Formula),
+            (egui::Key::ArrowRight, app::AnalysisTab::Formula),
+        ] {
+            w.key(key);
+            assert_eq!(w.app.analysis_tab, want, "{key:?}");
+            assert_eq!(w.ctx.memory(|m| m.focused()), ctl, "{key:?}: the focus stays on the tab control");
+        }
+        w.key(egui::Key::ArrowLeft);
+        assert_eq!(w.app.analysis_tab, app::AnalysisTab::Differential);
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(w.ctx.memory(|m| m.focused()), ctl, "↓ stays on another page too");
+        // Tab leaves it for the new page's first stop: the first stop of a fresh sheet on that page.
+        let first_of_page = {
+            let mut f = sheet(app::AnalysisTab::Differential);
+            f.held = egui::Modifiers::SHIFT;
+            f.key(egui::Key::Tab);
+            f.held = egui::Modifiers::NONE;
+            f.key(egui::Key::Tab);
+            f.ctx.memory(|m| m.focused())
+        };
+        w.key(egui::Key::Tab);
+        assert_eq!(w.ctx.memory(|m| m.focused()), first_of_page, "Tab leaves it for the new page's first control");
+        assert_ne!(first_of_page, ctl);
+        // ← on the first page stays there, the focus on the control.
+        let (mut w, ctl) = to_tab_control();
+        for _ in 0..5 {
+            w.key(egui::Key::ArrowLeft);
+        }
+        assert_eq!(w.app.analysis_tab, app::AnalysisTab::Symmetric);
+        w.key(egui::Key::ArrowLeft);
+        assert_eq!(w.app.analysis_tab, app::AnalysisTab::Symmetric, "← on the first page stays");
+        assert_eq!(w.ctx.memory(|m| m.focused()), ctl);
+        // ↑ from the tab control's neighbour: the list goes back to «Удалить все»; other pages end at the list.
+        for tab in [app::AnalysisTab::Symmetric, app::AnalysisTab::Zero, app::AnalysisTab::PhasePhase, app::AnalysisTab::Phase, app::AnalysisTab::Differential] {
+            let w = sheet(tab);
+            let spans = crate::dialogs::arrow_spans(&w.ctx, "fv_quick_sheet");
+            assert!(spans.iter().all(|s| s.last() != Some(&GroupKind::Other) || !s.contains(&GroupKind::Bar)), "{tab:?}: {spans:?}");
+        }
+    }
+
     /// A pane that slides out on hover (a foreground layer, no press) does not take the merge bar's
     /// keyboard focus (re-review of #186).
     #[test]
@@ -6107,7 +6909,7 @@ mod window_tests {
     /// the program settings (510) (#25).
     #[test]
     fn the_templates_mixed_spans_are_one_span_for_the_arrows() {
-        use crate::dialogs::{arrow_spans, GroupKind::{Check, Other, Push, Radio}};
+        use crate::dialogs::{arrow_spans, GroupKind::{Bar, Check, Other, Push, Radio}};
         let has = |w: &Win, title: &str, span: &[crate::dialogs::GroupKind]| {
             let spans = arrow_spans(&w.ctx, title);
             assert!(spans.iter().any(|s| s == span), "{title}: no span {span:?} in {spans:?}");
@@ -6126,7 +6928,7 @@ mod window_tests {
             w
         };
         let w = page(app::AnalysisTab::Formula);
-        has(&w, "fv_quick_sheet", &[Other, Push, Push, Push, Push, Push, Push, Push]);
+        has(&w, "fv_quick_sheet", &[Other, Push, Push, Push, Push, Push, Push, Push, Bar, Other]);
         let w = page(app::AnalysisTab::Symmetric);
         has(&w, "fv_quick_sheet", &[Other, Check]);
         let w = page(app::AnalysisTab::PhasePhase);
@@ -6135,7 +6937,7 @@ mod window_tests {
         // 537: «Ic» with the 3Io radios; the two «Отключить» one span.
         let w = page(app::AnalysisTab::Zero);
         has(&w, "fv_quick_sheet", &[Other, Radio, Radio]);
-        has(&w, "fv_quick_sheet", &[Check, Check]);
+        has(&w, "fv_quick_sheet", &[Check, Check, Bar]);
         // A disabled control takes up the span flag meant for it: with the
         // voltages off the sheet's buttons stay their own span (review).
         let mut w = page(app::AnalysisTab::Zero);
@@ -6152,7 +6954,7 @@ mod window_tests {
         w.idle(4);
         let spans = arrow_spans(&w.ctx, "fv_quick_sheet");
         let with_check: Vec<_> = spans.iter().filter(|s| s.contains(&Check)).collect();
-        assert_eq!(with_check, vec![&vec![Check]], "{spans:?}");
+        assert_eq!(with_check, vec![&vec![Check, Bar]], "{spans:?}");
         let before = w.app.quick[q].zero_i;
         // Ia, Ib, Ic, «Расчетный», then the 3Io «Отключить» (the voltage side is off).
         for _ in 0..4 {
@@ -6231,6 +7033,7 @@ mod window_tests {
                                 GroupKind::Check => 'C',
                                 GroupKind::Bar => 'B',
                                 GroupKind::Other => 'O',
+                                GroupKind::Static => 'S',
                             };
                             if *on { c } else { c.to_ascii_lowercase() }
                         })
@@ -6290,13 +7093,13 @@ mod window_tests {
             w.idle(4);
             w
         };
-        check(&page(app::AnalysisTab::Symmetric), "fv_quick_sheet", &["OC", "RR", "CC", "PP"]);
-        check(&page(app::AnalysisTab::Zero), "fv_quick_sheet", &["ORR", "ORRRo", "CC", "PP"]);
+        check(&page(app::AnalysisTab::Symmetric), "fv_quick_sheet", &["OC", "RR", "CCB", "PP"]);
+        check(&page(app::AnalysisTab::Zero), "fv_quick_sheet", &["ORR", "ORRRo", "CCB", "PP"]);
         check(&page(app::AnalysisTab::PhasePhase), "fv_quick_sheet", &["OC", "RROOOO", "PP"]);
         check(&page(app::AnalysisTab::Phase), "fv_quick_sheet", &["ORR", "PP"]);
-        check(&page(app::AnalysisTab::Differential), "fv_quick_sheet", &["ORRRRPp", "RRRO", "RRR", "c", "PP"]);
+        check(&page(app::AnalysisTab::Differential), "fv_quick_sheet", &["ORRRRPp", "RRRO", "RRR", "cB", "PP"]);
         let mut w = page(app::AnalysisTab::Formula);
-        check(&w, "fv_quick_sheet", &["OPPPPPPP", "PP"]);
+        check(&w, "fv_quick_sheet", &["OPPPPPPPBO", "PP"]);
         w.app.open_formula_dlg();
         w.idle(4);
         check(&w, "fv_add_formula", &["OOPP"]);
@@ -7033,16 +7836,20 @@ mod window_tests {
     #[test]
     fn the_maximise_button_is_published_for_the_frame() {
         let size = Vec2::new(1280.0, 800.0);
-        let mut app = demo(&[]);
-        app.own_caption = true;
-        let ctx = egui::Context::default();
-        idle_delays(&mut app, &ctx, size, 3);
-        let r = winframe::max_button().expect("the caption's maximise button is published");
-        let w = dpi::s(46.0).round() as i32;
-        assert_eq!(r[2] - r[0], w, "one caption button wide: {r:?}");
-        assert_eq!(r[2], size.x as i32 - w, "the middle one of three at the right edge: {r:?}");
-        assert!(r[1] == 0 && r[3] > 20 && r[3] < 50, "on the caption row: {r:?}");
-        assert!(winframe::on_max_button(r[0] + 3, 5) && !winframe::on_max_button(r[2] + 3, 5) && !winframe::on_max_button(r[0] - 3, 5));
+        // The measured button widths (46 / 58 / 69 / 80 / 92 px), not the scaled 46.
+        for (d, w) in [(96, 46), (120, 58), (144, 69), (168, 80), (192, 92)] {
+            dpi::set(d);
+            let mut app = demo(&[]);
+            app.own_caption = true;
+            let ctx = egui::Context::default();
+            idle_delays(&mut app, &ctx, size, 3);
+            let r = winframe::max_button().expect("the caption's maximise button is published");
+            assert_eq!(r[2] - r[0], w, "{d}: one caption button wide: {r:?}");
+            assert_eq!(r[2], size.x as i32 - w, "{d}: the middle one of three at the right edge: {r:?}");
+            assert!(r[1] == 0 && r[3] > 20 && r[3] < 100, "{d}: on the caption row: {r:?}");
+            assert!(winframe::on_max_button(r[0] + 3, 5) && !winframe::on_max_button(r[2] + 3, 5) && !winframe::on_max_button(r[0] - 3, 5));
+        }
+        dpi::set(96);
     }
 
     #[test]
@@ -7440,6 +8247,74 @@ mod window_tests {
             let y = 250;
             let run = (0..c.w).rev().take_while(|&x| c.px[y * c.w + x] == [240, 240, 240] || c.px[y * c.w + x] == [133, 133, 133]).count();
             assert_eq!(run, bar, "{dpi_v}: the scroll bar's width");
+        }
+        dpi::set(96);
+    }
+
+    /// #279 (clone): a Page Down on a zoomed plane's scroll bar leaves the thumb where the command put it
+    /// (the handlers `0x437f00` / `0x437ff0` set the scroll position to the value itself: 2 px lower in the
+    /// original) although the view, which pans by whole cells, does not move; ours put it back from the pan.
+    #[test]
+    fn a_page_on_a_planes_scroll_bar_moves_its_thumb_though_the_pan_stays() {
+        let fonts = app_fonts();
+        dpi::set(96);
+        let mut app = demo(&[]);
+        app.diag.circle.z = 2.0;
+        let size = Vec2::new(700.0, 500.0);
+        let shot = |app: &mut App, passes: Vec<Vec<egui::Event>>| {
+            raster::render_native(size, 1.0, |ctx| device_options_on(true, ctx, Some(1.0)), device_screen, Some(&fonts), passes, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui));
+            })
+        };
+        // The vertical bar's thumb: the rows of its middle column in the thumb's gray.
+        let thumb = |c: &raster::Canvas| {
+            let x = c.w - 9;
+            let rows: Vec<usize> = (0..c.h).filter(|&y| c.px[y * c.w + x] == [133, 133, 133]).collect();
+            (*rows.first().expect("a thumb"), *rows.last().unwrap())
+        };
+        let before = thumb(&shot(&mut app, vec![vec![]; 3]));
+        let pan_before = (app.diag.circle.ox, app.diag.circle.oy);
+        // A click on the track below the thumb pages forward by 100 of the 5000.
+        let at = Pos2::new(size.x - 8.0, before.1 as f32 + 20.0);
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let away = egui::Event::PointerMoved(Pos2::new(5.0, 5.0));
+        let after = thumb(&shot(&mut app, vec![vec![], vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![away.clone()], vec![away.clone()], vec![]]));
+        assert_eq!((app.diag.circle.ox, app.diag.circle.oy), pan_before, "the view pans by whole cells: not at all for 100 of 5000");
+        assert!(after.0 > before.0, "the thumb moved down with the command: {before:?} to {after:?}");
+        // Any other pan (a wheel notch, a button) puts the thumb back where the pan says.
+        app.diag.circle.pan(false, 1, 100);
+        assert_eq!(app.diag.circle.thumb, [None; 2]);
+    }
+
+    /// #280 (clone): where a zoomed plane's two scroll bars meet, the window paints a (240) gray square, as
+    /// wide and tall as the bars (16 px at 100 %); ours left it white.
+    #[test]
+    fn the_corner_where_a_planes_scroll_bars_meet_is_gray() {
+        let fonts = app_fonts();
+        for (dpi_v, native, bar) in [(96u32, 1.0f32, 16usize), (144, 1.5, 25)] {
+            dpi::set(dpi_v);
+            let mut app = demo(&[]);
+            app.diag.circle.z = 2.0;
+            let c = raster::render_native(Vec2::new(700.0, 500.0), native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 3], |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui));
+            });
+            // The vertical bar's column, from the bottom up: the corner, then the bar's own gray.
+            let x = c.w - bar / 2;
+            let gray = |y: usize| c.px[y * c.w + x] == [240, 240, 240];
+            let run = (0..c.h).rev().take_while(|&y| gray(y)).count();
+            assert!(run >= bar + 4, "{dpi_v}: the gray runs on above the corner's {bar} rows, {run} rows");
+            // Row by row the corner is as wide as the bar: gray across its whole width.
+            let y = c.h - bar / 2;
+            let across = (0..c.w).rev().take_while(|&x| c.px[y * c.w + x] == [240, 240, 240]).count();
+            assert!(across >= bar, "{dpi_v}: the corner is {bar} px wide, gray {across}");
+            // The notch (#312, clone): the view's white corner, left of the square and above it, lacks its last
+            // pixel, which is bar gray; its neighbours stay white. The original was read at 100 % only: ours keeps one pixel at 150 % too.
+            {
+                let (nx, ny) = (c.w - bar - 1, c.h - bar - 1);
+                assert_eq!(c.px[ny * c.w + nx], [240, 240, 240], "the notch");
+                assert_eq!(c.px[ny * c.w + nx - 1], [255, 255, 255], "left of the notch");
+                assert_eq!(c.px[(ny - 1) * c.w + nx], [255, 255, 255], "above the notch");
+            }
         }
         dpi::set(96);
     }

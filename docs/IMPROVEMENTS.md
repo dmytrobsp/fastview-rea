@@ -95,10 +95,16 @@ misbehaves and the better behaviour is obvious (the maintainer,
   `.dat` or a `.cff` (always binary) stores 32-bit ints: there such codes
   are lost in ours as in the original — ours saturates to the nearest
   bound (±2147483647 / −2147483648), the original writes −2147483648.
-- **One compute at open.** The original recomputes every channel when
-  applying the `.set` (`0x44f5b0`); ours spares that pass at an open when
-  the settings change nothing it reads (the result is the same, tested).
-  Reason: about 2 s less on the UI thread for a big record.
+- **A batch after a formula channel's alias (#256).** The original's batch (`0x415780`) finds a definition's channel
+  by the channel's shown name (`0x42e810` / `0x42e940` -> `0x42edf0` -> `0x401bd0`, `+0x68`). After a `.set` gives a
+  formula channel an AliasName, the definition's name (`+0x64`) matches no shown name, so every later batch (a full
+  recompute, a flag command, «Рассчитать», the quick analysis) inserts a duplicate channel under the definition's name
+  and leaves the aliased channel frozen with its old values. Ours matches the definition to its channel by the
+  definition's name and updates the aliased channel in place, adding nothing; later formulas that name the definition
+  or the alias both resolve. For the same reason an aliased channel's definition name also counts as taken for
+  generated formula names and in the formula editor's name check, where the original compares shown names only
+  (`0x48bed0`, `0x486a50`) and can end with two definitions of one name; ours gives «X_2». Reason: a duplicate
+  channel on a flag click and a frozen channel are visible failures; the user's decision of 2026-11-30.
 
 - **ASCII times past 2³¹ µs (#212).** The original's ASCII loader converts a row's rounded µs time to 32 bits
   (`0x4518b7` via `0x411bf0`): in a record longer than about 35.8 minutes every later row's time saturates at the
@@ -108,6 +114,12 @@ misbehaves and the better behaviour is obvious (the maintainer,
   disagrees with its sampling rate (a synthetic 5-row record on a clone) the original labels every tick of the time
   axis 0; ours labels the ticks by its rule (0 / 3 / 7 / 10 ms there). Normal records' axes are the same. Reason: a
   row of zeros says nothing; the decision of the 2026-11-27 triage.
+- **A start time without «:» (#43).** The absolute-time labels and the date / time bands read the record's start
+  time token by `_wtoi` of the hours and minutes and `_wtof` of the seconds (`0x464350`, `0x4222d0`); on a token
+  without a «:» the original takes the later fields from uninitialised stack, so the labels depend on whatever the
+  stack held. Ours counts a missing field as 0, so a time
+  «12» is 12:00:00. Reason: a label built from uninitialised memory is undefined; a stable, defined reading
+  beats it (the record: L9.18).
 
 ## Behaviour
 
@@ -252,9 +264,10 @@ misbehaves and the better behaviour is obvious (the maintainer,
   Such a file cannot be read back correctly — inferred for a record labelled BINARY; an ASCII-labelled one reopens
   as garbage in both programs. Ours writes the DAT part of the channels the CFG part declares. Reason: the
   original's file is internally inconsistent; the controller's ruling (2026-11-01).
-- **Quick analysis on crafted input: a header-only `.osc` with a formula, and page 539 with two stored reduction methods (#193).**
-  (1) The original's `.osc` reader (`0x4524b0`) has no zero-sample check (only the `.cfg` / `.cff` loader has one,
-  `0x450bc1`), so a header-only `.osc` loads with no samples. A formula over it runs the batch (`0x415780`) with zero
+- **Quick analysis on crafted input: a record without samples with a formula, and page 539 with two stored reduction methods (#193).**
+  (1) The original's `.osc` reader (`0x4524b0`; we no longer read `.osc`, #59) has no zero-sample check (only the `.cfg` / `.cff` loader has one,
+  `0x450bc1`), so a header-only `.osc` loads with no samples; ours has no such record from a file, but a record built in
+  memory can be one. A formula over it runs the batch (`0x415780`) with zero
   samples: the evaluator never runs, and the unit walk (`0x415bd0`) reads the token at the position an earlier
   evaluation left (only the per-sample evaluate resets it, `0x419997`; the tokenizer does not). The token getter
   (`0x419800`) is bounds-checked: a position past the formula's tokens throws string 343 «Синтаксическая ошибка в
@@ -264,7 +277,7 @@ misbehaves and the better behaviour is obvious (the maintainer,
   (2) A `.set` that stores two 539 reduction methods makes the formulas outnumber the names list (one set per arm);
   `0x4167f0` pairs them by index with no bounds check (`0x416c61`-`0x416c9d`) and reads past the names vector:
   undefined (garbage or a crash). Ours names the extra lines «_2», «_3»... Reason: both are reachable only through a
-  hand-made `.osc` / `.set`; a defined, error-free result beats a session-dependent fault or undefined behaviour.
+  hand-made `.osc` / `.set` (in ours, a hand-made `.set`); a defined, error-free result beats a session-dependent fault or undefined behaviour.
 - **The horizontal bar's first sample and position on long records (#196).** The original's Shift+wheel
   (`0x45d990`) and the bar's thumb drag (`0x45d6d0`) compute the first sample as (N − V) × position in 32-bit
   arithmetic before dividing, and the bar update (`0x45d4a0`) computes the position from first × 10000 the same way.
@@ -280,5 +293,102 @@ misbehaves and the better behaviour is obvious (the maintainer,
 - **The oscillogram's printed page has no black areas (#180).** On some setups (a Windows 11 clone with Microsoft Print
   to PDF, Letter and A4) the original's printed and previewed oscillogram page fills only the upper-left part of the
   margin rectangle and the rest is black — its memory bitmap's unpainted area stretched in (`0x405970`, MM_ISOTROPIC).
-  Ours always fits the view to the margin rectangle. Reason: black areas on paper waste toner and hide nothing useful;
-  the decision of the 2026-11-27 triage (the rule behind the black area was not decoded).
+  Ours always fits the view to the margin rectangle. The black area starts at the same column with and without the
+  vertical scroll bar, at both window sizes tried (1200 × 700 and maximised) and with 6 or 24 lanes (clone, #313). Reason: black areas on paper waste toner and
+  hide nothing useful; the decision of the 2026-11-27 triage (the rule behind the black area was not decoded).
+- **A визир switched on beyond the end of a short record (#251).** The original's ribbon toggle (`0x45c120`) clamps the
+  placed sample only at 0. On a record shorter than three quarters of the plot, В2 / В3 land past the last sample. The
+  status bar and the difference band then give times beyond the record's end, while the lines (and their labels) are
+  drawn one label-column width left of that position, over samples they do not belong to (clone, one run at the opening
+  scale on a 60-sample record; the cause of the offset was not read). Ours limits the placement to the last sample, so
+  the line, the band and the status name the same sample. Reason: the original's three readouts of one визир disagree,
+  and its line points at no sample it reports; the decision of the 2026-11-27 triage. The same limit holds for a визир
+  dragged with the mouse: the original lets a drag leave the record (the status bar reads a time beyond the end, 78 ms on
+  a 47 ms record, clone), reads 0 in every lane's value readout and shows the vector diagram's table as 0.0 / 0.0 with no
+  vectors; ours stops the drag at the last sample, where the readouts, the table and the vectors are that sample's.
+  Reason: a time with no data behind it reads as zeros, and its line is not on a sample (#260, the user's ruling of
+  2026-11-30).
+- **Infinite samples of a formula lane on paper (#260).** The original's printed page puts a formula lane's infinite
+  samples (a formula dividing by zero, e.g. by a channel with zero samples) on the lane's top edge and draws a thin
+  line from the lane's first point up to the top of the printed area, through the lanes above — unlike its own screen,
+  which puts them on the lowest row (clone, Print to PDF of a record with such a lane; the cause is probably
+  out-of-range coordinates reaching the printer's device context, not a rule of the program). Ours prints the paper
+  like the screen. Reason: the stray line crosses other lanes; the decision of the user, 2026-11-30.
+- **Keys in a popup menu cut to the work area reach every row (#216).** In the original (CMFCPopupMenu, a work area
+  smaller than the menu; the ribbon's «Стиль» menu walked on a clone, a context menu not walked by keys) ↓ keeps the highlighted row in view by
+  scrolling, but once the list is scrolled the rows above the window are out of the keys' reach: ↑ from the first
+  visible row wraps to the last row, ↓ from the last row wraps to the first row still in view without scrolling, Home
+  lights the first row in view (not the first of the menu), End goes to the real last row (↓ from the top reaches it too). The rows above can
+  then be reached only with the wheel or the arrow band. Ours walks the whole list: ↑ / ↓ / Home / End go to the
+  menu's real rows and scroll them into view. Reason: a key that cannot reach the first rows of a menu, and Home that
+  does not go to the first row, is a visible failure; the decision of the 2026-11-27 triage (keep ours if the
+  original's keys are worse).
+- **«Коэффициенты трансформации»: the cells are selected the spreadsheet way (#214).** The original selects cells
+  only by a Shift + double-click (a rectangle from the anchor, `0x47b020`); a single click selects nothing, the edit's
+  commit (`0x47b3d0`) writes the typed text into every selected cell and then clears the selection unless Ctrl is
+  held, and Enter / Esc in the edit are the dialog's OK / Cancel. Ours works as Excel does: a click selects one cell
+  (the anchor), press and drag selects the cells the pointer spans (a drag over the name column takes the whole rows'
+  value cells), Shift + click extends the rectangle from the anchor, Ctrl + click toggles a cell and Ctrl + drag adds
+  a rectangle; a double-click opens the edit (the first click of it does not reset a selection it lands in), and the
+  value typed goes into every selected cell whose own text differs from it when the edit commits — Enter, losing the
+  focus or a press on no cell commit and keep the selection, a click on another cell commits and resets the selection
+  to that cell; Esc cancels the edit and keeps the selection (neither closes the dialog). Dragging a selection past the
+  list's view scrolls it. With the list focused the arrows move the selection (Shift extends it), F2 edits the anchor cell
+  and a typed digit starts an edit replacing the text; with no edit open Enter and Esc are the dialog's OK and Cancel. The drawing of the selected cells, the `%g` formatting and OK / Cancel
+  are the original's; a commit changes only the selected cells whose text differs (the original compares the edited
+  cell's text only, so a group whose edited cell already holds the value is left as it is). Reason: the user's request
+  (2026-11-27): the familiar spreadsheet way instead of a double-click scheme nobody finds.
+- **A sampling rate whose quotient by the network frequency is 0 in «Настройки частотной диаграммы» (#43).** The
+  dialog's exchange (`0x46ee70`) bounds the periods by N div (R div trunc f), R the record's sampling rate and f the
+  network frequency; for a record whose R div trunc(f) is 0 the original divides by zero. Ours takes that quotient
+  as 1, so the periods are bounded by N; the harmonics bound, trunc(R / f · 0.5) · periods, is then 0 and ours refuses
+  every harmonics value with MFC's range message, so the dialog can only be cancelled — instead of faulting. Reason:
+  a division by zero is no behaviour to keep; the record: L9.133.
+- **The window never waits for the loader (#43).** The original opens a record on a worker thread (the per-sample
+  recompute `0x428490` and the `.set` apply `0x44f5b0` run there, L9.332) while a modal progress dialog (DIALOG 492,
+  timer `0x471870`) is up for a big record; the frame then repaints and the bar moves. The UI thread blocks in the
+  worker's infinite wait in two cases: after «Отмена» (until the worker's next cancel poll, or until it ends where
+  nothing polls — the `.cff` split, L9.268), and for the whole of a load under the size threshold, which shows no
+  dialog (`0x44f1f8`–`0x44f245`, `0x44f311`–`0x44f352`, the worker `0x44f410`; L9.31). Ours never waits: «Отмена»
+  drops the load at once and the loader stops at its next poll unseen, and a small record is read on the thread too.
+  The counters, the 500 ms bar steps and the cancel rules are the original's. Reason: a window that does not answer
+  after a cancel looks like a hang; the difference is small. Ours blocks input to the frame while the progress
+  dialog is up, as the original's modal dialog does: DIALOG 492 is drawn by `dialogs::dlg`, so `modal_up` holds and the
+  frame takes no pointer or key input (a test pins it). The record: L9.31, L9.268, L9.332, L9.441.
+- **Alt+F4 right after a pane's caption ✕ (#43).** Observed on a clone: right after the caption ✕ hid the vector
+  diagram's pane, an Alt+F4 did nothing in the original (the window stayed and nothing was saved); on its own Alt+F4
+  closes the window. The cause was not read. Ours closes the window every time. Reason: it looks like a focus slip,
+  not a designed behaviour; the record: L9.278.
+- **«Участок» in «Параметры ОМП» after it disables itself (#43).** After the toolbar's «Участок» is pressed and the
+  command disables itself, the original's button stays in its hot face, not refreshed, under the pointer until the
+  pointer moves. Ours repaints on the next frame: a disabled button is never hot. Reason: a repaint lag, not a
+  feature; the record: L9.333.
+- **The «Каналы» rename with pair rows (#43).** The original's in-place rename stores the list item index the edit
+  was opened on (`0x435c31`) and the commit (`0x435c80`) uses it as the index into the record vector
+  (`0x435eb2`, `0x435f57`; also the duplicate-name scan's self-skip, `0x435da1`). With a differential or an R/X pair
+  row in the list, which has no record of its own, a digital row after them no longer matches its record. Ours acts
+  on the record the edited row stands for, whatever pair rows precede it. Reason: renaming the channel that is
+  shown is the only sensible result; the record: L9.199.
+- **Parallel consecutive lines of a characteristic polygon (#43).** The original takes vertex i of a `<polygon>` as
+  the intersection of line i−1 and line i with no check (`0x409860`, fed to GDI by `0x409c00`); for two parallel
+  lines the division by zero gives infinity (NaN for coincident ones), which becomes 0x80000000 in device space and
+  the GDI call fails (L4; what is painted afterwards was not observed). Ours drops that vertex and fills the rest,
+  painting nothing only when fewer than three vertices remain. A scan of the shipped library (62 characteristics,
+  97 polygons) finds no such pair at the default parameters; nine characteristics reach it when parameters are set
+  to certain values (for example two angle parameters made equal, which makes a slope line and an inverse-slope
+  line parallel). Reason: a parameter value or a hand-made `.fvb` that makes two consecutive lines parallel should
+  degrade, not fail the figure; the record: L4. Ours also drops a vertex beyond 10^6 units, a guard against a
+  runaway near-parallel vertex with no counterpart in the original.
+- **The colour pick's helper window (#36, #276).** While the colour dialog picks a colour from the screen, the original
+  (mfc120u, the window creation at `0x100760dc`–`0x100760f1`) shows a `WS_POPUP | WS_VISIBLE` helper with
+  `WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT` over the desktop window's rectangle (the primary screen), not topmost. Ours is a
+  topmost, non-activating popup over the whole virtual screen, so a click on a second monitor during a pick is
+  shielded too (a click on the taskbar or a topmost window is taken in both). Reason: a pick's click must never reach another program; the user's decision of
+  2026-11-30 (#276).
+- **No help UI (#56).** The original's «?» on the tab row is a split button: its face opens the help file
+  (FastView.chm), its arrow opens a menu of «Помощь» (enabled, with its image; it opens the same help file) and
+  «О программе...»; its tooltip offers the help topics; and «Параметры страницы» has a «Справка» button
+  (PSD_SHOWHELP). Ours ships no help file: the whole «?» button (face and arrow) opens a menu of «О программе...»
+  alone, the tooltip says «О программе» / «Сведения о программе», and Page Setup has no «Справка» (the other
+  controls stay where they were). Reason: no help system will be used, so these entries are dead; the user's
+  decision of 2026-12-01.

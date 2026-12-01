@@ -588,25 +588,22 @@ impl Doc {
     }
 
     pub fn recompute_signals(&mut self) {
+        self.recompute_signals_counted(None);
+    }
+
+    /// [`Doc::recompute_signals`] counting an open's progress ([`Doc::recompute_counted`]).
+    pub fn recompute_signals_counted(&mut self, prog: Option<&fvb_core::comtrade::Progress>) {
         let roles = (self.analysis.u_abc, self.analysis.i_abc, self.analysis.calc_ib);
         let primary = self.primary_values();
-        self.recompute(primary);
+        self.recompute_counted(primary, prog);
         (self.analysis.u_abc, self.analysis.i_abc, self.analysis.calc_ib) = roles;
     }
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Full recomputes run on this thread (tests count them).
-    pub static RECOMPUTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl App {
     /// A full recompute of document `di`; ОМП is re-run silently when its
     /// result is on this document (`doc+0x690`).
     pub fn recompute_doc(&mut self, di: usize) {
-        #[cfg(test)]
-        RECOMPUTES.with(|c| c.set(c.get() + 1));
         let Some(d) = self.docs.get_mut(di) else { return };
         d.recompute_signals();
         if let Some(m) = d.batch_error.take() {
@@ -679,7 +676,7 @@ impl App {
     pub fn zoom_enabled(&self) -> [bool; 4] {
         let Some(d) = self.active_doc() else { return [false; 4] };
         let y = self.y_analog.round() as i32;
-        let [grow_x, shrink_x] = d.zoom_x_enabled(self.view_width);
+        let [grow_x, shrink_x] = d.zoom_x_enabled(self.client_width());
         [y < 500, y > 70, grow_x, shrink_x]
     }
 
@@ -835,20 +832,28 @@ impl App {
         let esc = keys == Some(false);
         let apply = apply || keys == Some(true);
         if apply {
+            let rate_before = self.docs[ai].osc.rate_r;
             if let Err(fail) = self.apply_file_rate(ai, &st.rate_text) {
                 st.fail = fail;
                 self.dlg.file_params = Some(st);
                 return;
             }
+            // The views are refreshed (UpdateAllViews, `0x44a280` / `0x44a2e5`) only for a new rate or a new
+            // correction: «Закрыть» with neither keeps the Shift+wheel position (#258).
+            let mut refreshed = self.docs[ai].osc.rate_r != rate_before;
             // `0x44a2c9`: a new correction choice is stored, the document
             // marked modified and every channel recomputed.
             let d = &mut self.docs[ai];
             if st.correction as i32 != d.osc.freq_sel {
+                refreshed = true;
                 d.osc.freq_sel = st.correction as i32;
                 d.set.modified = true;
                 if let Some(m) = d.recompute_with_batch() {
                     self.dlg.push_alert(m);
                 }
+            }
+            if refreshed {
+                self.docs[ai].drop_bar_position();
             }
             // «Закрыть» (`0x449f40`) ends in the refresh-all (`0x44a294`, `0x44a2ed`).
             self.refresh_blocks();
@@ -966,6 +971,9 @@ impl App {
                     }
                     browse = Some(fd);
                 }
+                // The group boxes after «...» are in its span, and a static is no place for the focus (clone:
+                // ↓ from «...» stays).
+                crate::dialogs::group_static_end(ui);
                 win_group(ui, dlu(client, 7, 86, 405, 51), "Настройки отображения времени для Comtrade 2013");
                 if win_radio(ui, dlu(client, 23, 104, 80, 10), "Отображать в UTC", st.utc) {
                     st.utc = true;
@@ -973,6 +981,9 @@ impl App {
                 if win_radio(ui, dlu(client, 23, 120, 110, 10), "Отображать местное время", !st.utc) {
                     st.utc = false;
                 }
+                // The group box of the encodings ends the span of the two time radios: ↑ from «Отображать в UTC»
+                // and ↓ from «Отображать местное время» stay (clone).
+                crate::dialogs::group_static_end(ui);
                 win_group(ui, dlu(client, 7, 148, 405, 83), "Отображать согласно кодировке:");
                 for ((e, l), (y, w)) in ENCODINGS.into_iter().zip([(164, 35), (180, 63), (197, 40), (213, 39)]) {
                     if win_radio(ui, dlu(client, 23, y, w, 10), l, st.encoding == e) {

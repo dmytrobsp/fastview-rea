@@ -285,7 +285,19 @@ impl<'o> Dlg<'o> {
                 }
                 let n = ring.len();
                 let cur = focused_stop(ctx, &ring).and_then(|f| ring.iter().position(|s| s.0 == f)).unwrap_or(0);
-                let next = ring[if back { (cur + n - 1) % n } else { (cur + 1) % n }].0;
+                let mut next = ring[if back { (cur + n - 1) % n } else { (cur + 1) % n }].0;
+                // From a control with no tab stop (the page list, a progress bar) the dialog manager
+                // starts at that control: the next / previous stop after it in the template's order.
+                let focus = ctx.memory(|m| m.focused());
+                let at_end = ctx.data(|d| d.get_temp::<(u64, egui::Id)>(id.with("fv_tab_end"))).filter(|(p, _)| p + 2 >= ctx.cumulative_pass_nr()).map(|e| e.1);
+                if focus.is_some() && focus == at_end {
+                    next = ring[if back { n - 1 } else { 0 }].0;
+                } else if let Some(at) = focus.filter(|f| !ring.iter().any(|s| s.0 == *f)).and_then(|f| items.iter().position(|s| s.0 == f)) {
+                    let m = items.len();
+                    if let Some(id) = (1..m).map(|i| items[if back { (at + m - i) % m } else { (at + i) % m }].0).find(|id| ring.iter().any(|s| s.0 == *id)) {
+                        next = id;
+                    }
+                }
                 ctx.memory_mut(|m| m.request_focus(next));
                 ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_tabbed_to"), (next, frame)));
                 cues = true;
@@ -983,6 +995,11 @@ pub enum GroupKind {
     /// arrows reach it and leave it (clone: a native dialog's progress bar and push button, no WS_GROUP).
     Bar,
     Other,
+    /// A static the dialog manager passes on its way (a label, a group box): an arrow whose next stop is one stays
+    /// where it is (clone, pages 537 / 538 / 539 of the quick analysis: ↓ from the span's last control, which
+    /// wraps to the static that begins the span, and ↑ from the first radio, whose predecessor is the group
+    /// box, move nothing). Never a source of an arrow, never focused.
+    Static,
 }
 
 /// Register `id` as the next control of the dialog being drawn for the
@@ -1021,7 +1038,7 @@ pub fn arrow_spans(ctx: &egui::Context, title: &str) -> Vec<Vec<GroupKind>> {
         if start || out.is_empty() {
             out.push(Vec::new());
         }
-        if enabled {
+        if enabled && kind != GroupKind::Static {
             out.last_mut().unwrap().push(kind);
         }
     }
@@ -1038,9 +1055,31 @@ pub fn arrow_spans_all(ctx: &egui::Context, title: &str) -> Vec<Vec<(GroupKind, 
         if start || out.is_empty() {
             out.push(Vec::new());
         }
-        out.last_mut().unwrap().push((kind, enabled));
+        if kind != GroupKind::Static {
+            out.last_mut().unwrap().push((kind, enabled));
+        }
     }
+    out.retain(|s| !s.is_empty());
     out
+}
+
+/// The kind of the control of dialog `title` that holds the focus, among those the arrows see (tests).
+#[cfg(test)]
+pub fn focused_kind(ctx: &egui::Context, title: &str) -> Option<GroupKind> {
+    let ring: Ring = ctx.data(|d| d.get_temp(egui::Id::new(title).with("fv_tab_ring"))).unwrap_or_default();
+    let f = ctx.memory(|m| m.focused())?;
+    ring.prev_items.iter().find(|s| s.0 == f).map(|s| s.1)
+}
+
+/// The kinds of the span (statics left out) holding the focused control of dialog `title` (tests).
+#[cfg(test)]
+pub fn focused_span(ctx: &egui::Context, title: &str) -> Vec<GroupKind> {
+    let ring: Ring = ctx.data(|d| d.get_temp(egui::Id::new(title).with("fv_tab_ring"))).unwrap_or_default();
+    let Some(f) = ctx.memory(|m| m.focused()) else { return Vec::new() };
+    let Some(at) = ring.prev_items.iter().position(|s| s.0 == f) else { return Vec::new() };
+    let start = (0..=at).rev().find(|&k| ring.prev_items[k].2).unwrap_or(0);
+    let end = (at + 1..ring.prev_items.len()).find(|&k| ring.prev_items[k].2).unwrap_or(ring.prev_items.len());
+    ring.prev_items[start..end].iter().map(|s| s.1).filter(|k| *k != GroupKind::Static).collect()
 }
 
 /// A control drawn for the arrows' groups, before the groups are made.
@@ -1065,7 +1104,9 @@ fn group_list(mut raw: Vec<RawItem>) -> Vec<(egui::Id, GroupKind, bool, bool)> {
     raw.sort_by_key(|i| i.place);
     let mut out: Vec<(egui::Id, GroupKind, bool, bool)> = Vec::new();
     for i in raw {
-        let start = !i.cont && (i.brk || i.kind == GroupKind::Other || out.last().is_none_or(|l| l.1 != i.kind));
+        // The control after a static continues its span.
+        let after_static = out.last().is_some_and(|l| l.1 == GroupKind::Static);
+        let start = !i.cont && (i.brk || (!after_static && (i.kind == GroupKind::Static || i.kind == GroupKind::Other || out.last().is_none_or(|l| l.1 != i.kind))));
         out.push((i.id, i.kind, start, i.enabled));
     }
     out
@@ -1090,6 +1131,36 @@ pub fn group_continue(ui: &egui::Ui) {
     }
 }
 
+/// A label or group box lies in the template before the next control, in its span: `starts` when it is the span's
+/// first member (a label has WS_GROUP), else it sits inside one (a group box has none). An arrow that reaches it
+/// stays where it is (`GroupKind::Static`). Call it right after `tab_index`, before the control. `enabled` is the
+/// static's own state: the dialog manager skips a disabled one (a label greys with the control it heads, a group
+/// box is always enabled).
+pub fn group_static(ui: &egui::Ui, starts: bool, enabled: bool) {
+    let ctx = ui.ctx();
+    let Some(d) = cur_dlg(ctx) else { return };
+    if ctx.data(|m| m.get_temp::<bool>(egui::Id::new("fv_no_span"))).unwrap_or(false) {
+        return;
+    }
+    ctx.data_mut(|m| {
+        let place = m.get_temp::<Option<u32>>(egui::Id::new("fv_tab_index")).flatten();
+        let r: &mut Ring = m.get_temp_mut_or_default(d.with("fv_tab_ring"));
+        let id = d.with(("fv_static", r.items.len()));
+        let place = place.unwrap_or(10_000 + r.items.len() as u32);
+        r.items.push(RawItem { id, kind: GroupKind::Static, brk: false, cont: !starts, place, enabled });
+        r.brk = false;
+        r.cont = false;
+        r.start = false;
+    });
+}
+
+/// A group box (no WS_GROUP) closes the span before it: the span's last member is a static, and the next control
+/// starts a span of its own (the settings dialog's «...» and its first radio pair).
+pub fn group_static_end(ui: &egui::Ui) {
+    group_static(ui, false, true);
+    group_start(ui);
+}
+
 /// A group box drawn: the next control starts a group.
 fn group_break(ui: &egui::Ui) {
     let ctx = ui.ctx();
@@ -1104,7 +1175,12 @@ fn group_step(items: &[(egui::Id, GroupKind, bool, bool)], at: usize, back: bool
     let e = (at + 1..items.len()).find(|&k| items[k].2).unwrap_or(items.len());
     let n = e - s;
     // Round the span, past the disabled controls; nothing else enabled: stay.
-    (1..n).map(|i| s + (at - s + if back { n - i } else { i }) % n).find(|&k| items[k].3).unwrap_or(at)
+    // A static met on the way (the span's own first member after a wrap, a group box inside it) is no place
+    // for the focus: the arrow moves nothing.
+    match (1..n).map(|i| s + (at - s + if back { n - i } else { i }) % n).find(|&k| items[k].3) {
+        Some(k) if items[k].1 != GroupKind::Static => k,
+        _ => at,
+    }
 }
 
 /// The stop holding the focus: the focused control when it is one of
@@ -1283,7 +1359,7 @@ pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, border: Color32, rows:
     let content = if max_off > 0.0 { Rect::from_min_max(inner.min, Pos2::new(inner.right() - sb, inner.bottom())) } else { inner };
     if max_off > 0.0 {
         let bar = Rect::from_min_max(Pos2::new(content.right(), inner.top()), inner.max);
-        if let Some(v) = crate::lanes::scrollbar(ui, bar, false, off, max_off, page, rh, page) {
+        if let Some(v) = crate::lanes::scrollbar(ui, bar, false, off, max_off, page, rh, page, 0.0) {
             off = v;
         }
     }
@@ -1371,19 +1447,50 @@ pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, border: Color32, rows:
     ev
 }
 
-/// A progress bar (msctls_progress32, Windows 11 theme; not measured —
-/// none stayed up long enough on the VM): a (188) frame on (230), the done
-/// part (6, 176, 37).
-pub fn win_progress(ui: &egui::Ui, r: Rect, fraction: f32) {
-    // A member of the dialog's arrow span (it has no tab stop): the focus can sit on it.
-    let id = ui.id().with(("fv_progress", r.min.x as i32, r.min.y as i32));
+/// A window with no tab stop that the dialog manager's arrows still reach and leave (a progress bar,
+/// the quick-analysis sheet's page list): it joins the arrow span being drawn and can hold the focus
+/// (a press on it gives none).
+pub fn arrow_only_stop(ui: &egui::Ui, id: egui::Id, r: Rect, enabled: bool) {
+    arrow_stop(ui, id, r, enabled, GroupKind::Bar, true);
+}
+
+/// A control with no tab stop that keeps the arrows (the property sheet's SysTabControl32, which the
+/// clone showed after the page list on the formula page): with `in_span` the arrows reach it along its span
+/// (`group_continue` before it) and never leave it; without, it is only a focus holder (the other pages).
+/// In the dialog manager's Tab order it is the end: Tab from it goes to the first stop, Shift+Tab to the
+/// last one (clone, formula page: Tab -> the page's first control, Shift+Tab -> the last button).
+/// Returns the arrow keys pressed while it holds the focus (the caller reads ← / →).
+pub fn arrow_keeper_at_end(ui: &egui::Ui, id: egui::Id, r: Rect, in_span: bool) -> Vec<egui::Key> {
+    arrow_stop(ui, id, r, true, GroupKind::Other, in_span);
+    if let Some(d) = cur_dlg(ui.ctx()) {
+        let pass = ui.ctx().cumulative_pass_nr();
+        ui.ctx().data_mut(|m| m.insert_temp(d.with("fv_tab_end"), (pass, id)));
+    }
+    if ui.ctx().memory(|m| m.has_focus(id)) {
+        take_arrows(ui.ctx())
+    } else {
+        Vec::new()
+    }
+}
+
+fn arrow_stop(ui: &egui::Ui, id: egui::Id, r: Rect, enabled: bool, kind: GroupKind, in_span: bool) {
     ui.interact(r, id, egui::Sense::focusable_noninteractive());
-    group_item(ui, id, GroupKind::Bar, true);
+    if in_span {
+        group_item(ui, id, kind, enabled);
+    }
     if ui.ctx().memory(|m| m.has_focus(id)) {
         // The dialog manager takes its arrows too (it is no edit).
         let pass = ui.ctx().cumulative_pass_nr();
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("fv_focus_kind"), (pass, StopKind::Other)));
     }
+}
+
+/// A progress bar (msctls_progress32, Windows 11 theme; not measured —
+/// none stayed up long enough on the VM): a (188) frame on (230), the done
+/// part (6, 176, 37).
+pub fn win_progress(ui: &egui::Ui, r: Rect, fraction: f32) {
+    // A member of the dialog's arrow span (it has no tab stop): the focus can sit on it.
+    arrow_only_stop(ui, ui.id().with(("fv_progress", r.min.x as i32, r.min.y as i32)), r, true);
     let p = ui.painter();
     p.rect_filled(r, 0.0, Color32::from_gray(188));
     let inner = r.shrink(1.0);

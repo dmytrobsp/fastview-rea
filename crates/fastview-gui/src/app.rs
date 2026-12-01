@@ -346,6 +346,10 @@ impl ChanView {
 #[derive(Debug, Clone)]
 pub struct Computed {
     pub name: String,
+    /// The name the channel was defined under (`ch+0x64`), kept while the shown name is the `.set`'s AliasName
+    /// (`0x427d20` copies it into the shown name, `ch+0x68`, #256): the definition list, the formula editor's rows and
+    /// the channel's section in the `.set` keep it. `None`: the shown name is the definition's.
+    pub key: Option<String>,
     pub formula: String,
     pub samples: Vec<f64>,
     pub color: egui::Color32,
@@ -411,6 +415,11 @@ pub struct Computed {
 static NEXT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl Computed {
+    /// The name of the channel's definition: the list's row, the `.set` section (`ch+0x64`).
+    pub fn def_name(&self) -> &str {
+        self.key.as_deref().unwrap_or(&self.name)
+    }
+
     /// The canonical unit the readouts and the eligibility tests read
     /// (`0x414c30`): none in ADC mode (a pasted lane takes the mode).
     pub fn canon_unit(&self) -> &str {
@@ -425,6 +434,7 @@ impl Computed {
         let samples_raw = samples.clone();
         Computed {
             name,
+            key: None,
             formula,
             samples,
             color,
@@ -519,7 +529,7 @@ pub enum RectZoom {
 
 type ParseResult = Result<(Oscillogram, fvb_core::comtrade::CffSections), fvb_core::comtrade::ComtradeError>;
 /// A parsed record with its derived arrays, built on the worker.
-type LoadResult = Result<(Box<Doc>, fvb_core::comtrade::CffSections), fvb_core::comtrade::ComtradeError>;
+type LoadResult = Result<Box<Doc>, fvb_core::comtrade::ComtradeError>;
 
 /// «Нет» (string 3306): the empty block the library loader `0x40c7e0` puts
 /// first in each diagram's «Тип блока» list.
@@ -559,7 +569,7 @@ pub struct Loading {
     pub shown: (u32, f64),
 }
 
-/// Parse a `.cfg` / `.cff` / `.osc` record.
+/// Parse a `.cfg` / `.cff` record.
 fn parse_file(path: &std::path::Path, enc: Encoding, prog: Option<&fvb_core::comtrade::Progress>) -> ParseResult {
     let lower = path.to_string_lossy().to_lowercase();
     if lower.ends_with(".sto") {
@@ -570,6 +580,11 @@ fn parse_file(path: &std::path::Path, enc: Encoding, prog: Option<&fvb_core::com
         // that path (`0x4564cd`–`0x4564fe`); ours stops there.
         let sto = path.with_extension("sto");
         return Err(fvb_core::comtrade::ComtradeError::Plain(format!("Ошибка чтения файла {}", sto.display())));
+    }
+    if lower.ends_with(".osc") {
+        // An OSC2 record (`0x4524b0`) is not supported (#59): an open that
+        // fails like the `.sto` one, never a `.cfg` beside it.
+        return Err(fvb_core::comtrade::ComtradeError::Plain(format!("Ошибка чтения файла {}", path.display())));
     }
     if lower.ends_with(".cff") {
         std::fs::read(path)
@@ -583,13 +598,19 @@ fn parse_file(path: &std::path::Path, enc: Encoding, prog: Option<&fvb_core::com
 /// Parse a record and build its document on the loader's thread: the
 /// original's phase 2 (`0x428490` through the `.set` apply `0x44f5b0`, the
 /// per-sample recompute) runs there too, under the progress dialog.
-fn open_file(path: &std::path::Path, enc: Encoding, prog: Option<&fvb_core::comtrade::Progress>) -> LoadResult {
+pub(crate) fn open_file(path: &std::path::Path, enc: Encoding, prog: Option<&fvb_core::comtrade::Progress>) -> LoadResult {
     let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    parse_file(path, enc, prog).map(|(osc, cff)| (Box::new(Doc::new(osc, name)), cff))
+    parse_file(path, enc, prog).map(|(osc, cff)| {
+        let mut doc = Box::new(Doc::shell(osc, name));
+        // The `.set` read, the one counted build and the formula channels (#32, #289): the UI thread only adds the document.
+        // After «Отмена» the document is thrown away: the build stops and no formula batch runs for it.
+        doc.finish_open(path, cff, enc, prog);
+        doc
+    })
 }
 
 /// The progress dialog shows when the `.dat` of a `.cfg` or the `.cff` is
-/// over 200 000 bytes, or the `.osc` over 20 000.
+/// over 200 000 bytes.
 pub fn loading_shown(path: &std::path::Path) -> bool {
     let size = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
     let lower = path.to_string_lossy().to_lowercase();
@@ -597,8 +618,6 @@ pub fn loading_shown(path: &std::path::Path) -> bool {
         size(&path.with_extension("dat")).max(size(&path.with_extension("DAT"))) > 200_000
     } else if lower.ends_with(".cff") {
         size(path) > 200_000
-    } else if lower.ends_with(".osc") {
-        size(path) > 20_000
     } else {
         false
     }
@@ -788,6 +807,9 @@ pub struct Doc {
     pub xscale: Option<f64>,
     /// Vertical scroll offset of the lanes (`view+0xf8`, ≤ 0).
     pub vscroll: f32,
+    /// Where the vertical bar's last command put its position and the offset that left (`0x45d870` sets the position to
+    /// the command's value itself, then clamps the offset): the thumb keeps it while the offset is as left.
+    pub vbar_pos: Option<(f32, f32)>,
     /// «Разница между визирами» band (`doc+0x870`, on for a new document).
     pub diff_band: bool,
     /// Per-channel one-cycle RMS of the flagged values.
@@ -863,9 +885,24 @@ pub struct Doc {
     /// Частотная, Векторная, Круговая, Дифференциальная; kept per document,
     /// also on Отмена, not persisted.
     pub print_ticks: [bool; 5],
+    /// Boxes the open raised on the loader's thread (a failing batch of the `.set`'s formulas), shown by the UI
+    /// thread when it adds the document.
+    pub open_alerts: Vec<String>,
+    /// Builds of the derived arrays the document has had since it was made (tests count them: an open builds once, #289).
+    #[cfg(test)]
+    pub open_recomputes: usize,
+    /// The open's counter as each build step left it (tests).
+    #[cfg(test)]
+    pub bar_trace: Vec<u32>,
 }
 
 impl Doc {
+    /// The kept horizontal-bar position of the Shift+wheel step goes (the views' refresh sets the bar from the
+    /// first sample again, `0x45ac60`): a command that opens a dialog does it when the dialog is confirmed (#232).
+    pub fn drop_bar_position(&mut self) {
+        self.hscroll_pos = None;
+    }
+
     /// The document title the tab, the caption and «Окна...» show: MFC's
     /// SetPathName → AfxGetFileTitle, the file name with its extension (seen
     /// on the VM: «WIN_1999.cfg»); a document without a file, its name.
@@ -874,14 +911,31 @@ impl Doc {
     }
 
     pub fn new(osc: Oscillogram, name: String) -> Self {
+        Self::construct(osc, name, true)
+    }
+
+    /// A document with the record's channels and flags as read but its derived arrays (the shown values, the phasors,
+    /// the sliding RMS) not built: an open builds them once, after the `.set` has set the flags, primary-value modes,
+    /// ratios and rate they depend on (#289, the original's single recompute `0x44f5b0` -> `0x428490`), counting the
+    /// progress as it goes ([`Doc::recompute_counted`]). The channel roles are taken from the record's own names now.
+    pub fn shell(osc: Oscillogram, name: String) -> Self {
+        Self::construct(osc, name, false)
+    }
+
+    fn construct(osc: Oscillogram, name: String, build: bool) -> Self {
         let corr = fvb_core::freqcorr::of(&osc);
         let np = |i: usize| osc.period_of(osc.analog[i].own_rate).max(2);
         let chans: Vec<ChanView> = (0..osc.analog.len()).map(|i| ChanView::new(&osc.analog[i], i)).collect();
-        // The channels read through the accessor: the shown factor per sample.
-        let shown: Vec<Option<Vec<f64>>> = (0..osc.analog.len()).map(|i| shown_series(&osc.analog[i], &chans[i], whole_period_mean(&osc.analog[i].samples, np(i)), shown_factor(&osc.analog[i], &chans[i]))).collect();
-        let series: Vec<&[f64]> = (0..osc.analog.len()).map(|i| shown[i].as_deref().unwrap_or(&osc.analog[i].samples)).collect();
-        let analysis = Analysis::compute_over(&osc, &series, corr);
-        let rms: Vec<Vec<f64>> = series.iter().enumerate().map(|(i, x)| fvb_core::freqcorr::sliding_rms(corr.map(|c| c.at_rate(osc.analog[i].own_rate)), i, x, np(i))).collect();
+        let (shown, analysis, rms) = if build {
+            // The channels read through the accessor: the shown factor per sample.
+            let shown: Vec<Option<Vec<f64>>> = (0..osc.analog.len()).map(|i| shown_series(&osc.analog[i], &chans[i], whole_period_mean(&osc.analog[i].samples, np(i)), shown_factor(&osc.analog[i], &chans[i]))).collect();
+            let series: Vec<&[f64]> = (0..osc.analog.len()).map(|i| shown[i].as_deref().unwrap_or(&osc.analog[i].samples)).collect();
+            let analysis = Analysis::compute_over(&osc, &series, corr);
+            let rms = series.iter().enumerate().map(|(i, x)| fvb_core::freqcorr::sliding_rms(corr.map(|c| c.at_rate(osc.analog[i].own_rate)), i, x, np(i))).collect();
+            (shown, analysis, rms)
+        } else {
+            (vec![None; osc.analog.len()], Analysis::compute_over(&osc, &[], corr), vec![Vec::new(); osc.analog.len()])
+        };
         let dc_mean = osc.analog.iter().enumerate().map(|(i, c)| (whole_period_mean(&c.samples, np(i)), whole_period_mean(&adc_codes(c), np(i)))).collect();
         let flagged = osc.clone();
         let digital_visible = vec![true; osc.digital.len()];
@@ -917,6 +971,7 @@ impl Doc {
             hscroll_pos: None,
             xscale: None,
             vscroll: 0.0,
+            vbar_pos: None,
             diff_band: true,
             rms,
             shown,
@@ -944,13 +999,40 @@ impl Doc {
             undo: Vec::new(),
             redo: Vec::new(),
             print_ticks: [true, false, false, false, false],
+            open_alerts: Vec::new(),
+            #[cfg(test)]
+            open_recomputes: 0,
+            #[cfg(test)]
+            bar_trace: Vec::new(),
         }
     }
 
     /// Rebuild everything derived from the channel values after a flag
     /// change (the original's full recompute, `FUN_00428490` per channel):
     /// the flagged record, its RMS and phasors, and the formula channels.
+    #[cfg(test)]
     pub fn recompute(&mut self, show_primary: bool) {
+        self.recompute_counted(show_primary, None);
+    }
+
+    /// [`Doc::recompute`] advancing an open's counter as the derived arrays are built (#32, L9.332): the original's
+    /// recompute phase (`0x428490`) adds its steps while each channel is rebuilt, so the bar reaches its last value
+    /// when the build is done, not when the parse is. Half of the phase's steps are added once the shown values and
+    /// the phasors are in, the rest as each channel's sliding RMS is built; a cancel stops the build at the next
+    /// channel (the document is then thrown away, [`Doc::finish_open`]).
+    pub fn recompute_counted(&mut self, show_primary: bool, prog: Option<&fvb_core::comtrade::Progress>) {
+        #[cfg(test)]
+        {
+            self.open_recomputes += 1;
+        }
+        let steps = prog.map(|p| p.recompute_steps(&self.osc)).unwrap_or_default();
+        // The 32-bit counter wraps as the original's does.
+        let total = steps.iter().fold(0u32, |a, &s| a.wrapping_add(s));
+        let first_half = total / 2;
+        #[cfg(test)]
+        if let Some(p) = prog {
+            self.bar_trace.push(p.pos.load(std::sync::atomic::Ordering::Relaxed));
+        }
         // The record may have been re-timed or re-scaled (file parameters,
         // coefficients): rebuild the copy and the whole-period DC from it.
         self.flagged = self.osc.clone();
@@ -963,13 +1045,33 @@ impl Doc {
             self.flagged.analog[i].samples = flag_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i], k);
             // Every readout sums the samples as the accessor returns them: times the shown factor.
             self.shown[i] = shown_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i].0, shown_factor(&self.osc.analog[i], &self.chans[i]));
-            self.rms[i] = fvb_core::freqcorr::sliding_rms(self.corr_of(i), i, self.shown_samples(i), self.period_of(i));
         }
         self.flag_digital(false);
         // The correction reads the frequency channel as stored (L9.65).
         let series: Vec<&[f64]> = (0..self.osc.analog.len()).map(|i| self.shown_samples(i)).collect();
         let analysis = Analysis::compute_over(&self.flagged, &series, fvb_core::freqcorr::of(&self.osc));
         self.analysis = analysis;
+        if let Some(p) = prog {
+            p.advance(first_half);
+            #[cfg(test)]
+            self.bar_trace.push(p.pos.load(std::sync::atomic::Ordering::Relaxed));
+        }
+        let mut left = total - first_half;
+        #[allow(clippy::needless_range_loop)]
+        for i in 0..self.osc.analog.len() {
+            if prog.is_some_and(|p| p.cancelled()) {
+                return;
+            }
+            self.rms[i] = fvb_core::freqcorr::sliding_rms(self.corr_of(i), i, self.shown_samples(i), self.period_of(i));
+            if let Some(p) = prog {
+                // This channel's share of the second half; the last takes what is left.
+                let by = if i + 1 == self.osc.analog.len() { left } else { (steps[i] - steps[i] / 2).min(left) };
+                p.advance(by);
+                left -= by;
+                #[cfg(test)]
+                self.bar_trace.push(p.pos.load(std::sync::atomic::Ordering::Relaxed));
+            }
+        }
         // The copy was just taken: no name to bring over.
         let create = std::mem::take(&mut self.batch_makes_rows);
         // The batch's failure is its box (`0x415780` catches and posts, #174); a recompute that is no batch stays silent.
@@ -1056,10 +1158,10 @@ impl Doc {
     /// in the present order: the channels, then the rows).
     pub fn definition_list(&self) -> Vec<Def> {
         let mut v: Vec<Def> = (0..self.computed.len()).filter(|&j| crate::setfile::is_formula(&self.computed[j])).map(Def::Chan).collect();
-        v.extend((0..self.loose_defs.len()).filter(|&i| !self.computed.iter().any(|c| c.name == self.loose_defs[i].0)).map(Def::Loose));
+        v.extend((0..self.loose_defs.len()).filter(|&i| !self.computed.iter().any(|c| c.def_name() == self.loose_defs[i].0)).map(Def::Loose));
         let pos = |d: &Def| {
             let n = match d {
-                Def::Chan(j) => &self.computed[*j].name,
+                Def::Chan(j) => self.computed[*j].def_name(),
                 Def::Loose(i) => &self.loose_defs[*i].0,
             };
             self.def_order.iter().position(|o| o == n).unwrap_or(usize::MAX)
@@ -1073,7 +1175,7 @@ impl Doc {
         self.definition_list()
             .into_iter()
             .map(|d| match d {
-                Def::Chan(j) => (self.computed[j].name.clone(), self.computed[j].formula.clone()),
+                Def::Chan(j) => (self.computed[j].def_name().to_string(), self.computed[j].formula.clone()),
                 Def::Loose(i) => self.loose_defs[i].clone(),
             })
             .collect()
@@ -1090,7 +1192,7 @@ impl Doc {
         let names: Vec<String> = seq
             .iter()
             .map(|d| match d {
-                Def::Chan(j) => self.computed[*j].name.clone(),
+                Def::Chan(j) => self.computed[*j].def_name().to_string(),
                 Def::Loose(i) => self.loose_defs[*i].0.clone(),
             })
             .collect();
@@ -1109,7 +1211,7 @@ impl Doc {
                 let tail: Vec<String> = names[si + 1..].iter().cloned().chain(new_names.iter().cloned()).collect();
                 match def {
                     Def::Chan(j) => {
-                        let batch = [(self.computed[*j].name.clone(), self.computed[*j].formula.clone())];
+                        let batch = [(self.computed[*j].def_name().to_string(), self.computed[*j].formula.clone())];
                         let mut out = self.eval_formulas_before(&done, &batch, &tail, show_primary)?;
                         if let Some(new) = out.pop() {
                             self.computed[*j].set_values(new.samples, new.phasors);
@@ -1117,6 +1219,7 @@ impl Doc {
                         // A later formula reads this one through the accessor and the phasor cache: flagged.
                         self.reflag_computed(*j);
                         done.push(self.computed[*j].as_core());
+                        self.push_key_alias(&mut done, *j);
                     }
                     Def::Loose(i) if create_loose => {
                         let (name, formula) = self.loose_defs[*i].clone();
@@ -1132,6 +1235,7 @@ impl Doc {
                         let j = self.computed.len() - 1;
                         self.reflag_computed(j);
                         done.push(self.computed[j].as_core());
+                        self.push_key_alias(&mut done, j);
                     }
                     Def::Loose(_) => {}
                 }
@@ -1157,6 +1261,17 @@ impl Doc {
         }
         self.prune_groups();
         Ok(())
+    }
+
+    /// A formula channel showing an AliasName is also there to the later definitions under its definition's name
+    /// (the original's batch inserts a channel of that name each time, so they resolve; ours updates the channel in
+    /// place, IMPROVEMENTS "A batch after a formula channel's alias").
+    fn push_key_alias(&self, done: &mut Vec<fvb_core::quick::ComputedChannel>, j: usize) {
+        if let Some(k) = self.computed[j].key.clone() {
+            let mut c = self.computed[j].as_core();
+            c.name = k;
+            done.push(c);
+        }
     }
 
     /// The formula batch `0x415780` over the record's channels as the accessor `0x426020` returns them
@@ -1288,7 +1403,7 @@ impl Doc {
 
     /// Reset the time view to the full record.
     /// CMDUI 155..157: comments can be placed only on records opened from a
-    /// `.cfg` or `.osc` file (our bundled demo record, with no file, too).
+    /// `.cfg` file (our bundled demo record, with no file, too).
     /// Pairs naming a channel the record no longer has go (`0x4554e0` R/X,
     /// `0x455210` differential — the circle / differential painters and
     /// 33027 call them): the analog and computed channels' names, compared
@@ -1324,7 +1439,7 @@ impl Doc {
             Some(p) => p
                 .extension()
                 .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("cfg") || e.eq_ignore_ascii_case("osc")),
+                .is_some_and(|e| e.eq_ignore_ascii_case("cfg")),
         }
     }
 
@@ -1373,8 +1488,9 @@ impl Doc {
     }
 
     /// 32802 / 32803 (`0x45c4f0`): `f` ×2 (below 1.0) / ÷2 (not below the
-    /// fit scale), anchored on В1 if shown, else В2, else В3; `first` is then
-    /// clamped to the record.
+    /// fit scale), anchored on В1 if shown, else В2, else В3. A zoom-out clamps `first` to `n − T − 1` (`T` the columns
+    /// of the new scale); both ends in the bar update (`0x45d4a0`), which lowers it to `n − visible` (a zoom-in has no
+    /// clamp of its own: #291) and keeps it at 0 or more.
     pub fn zoom_x(&mut self, zoom_in: bool, width: f32, left: f32) {
         use crate::oscgeom as g;
         let n = self.osc.sample_count();
@@ -1384,9 +1500,11 @@ impl Doc {
             .into_iter()
             .zip(self.v_shown)
             .find_map(|(s, on)| on.then_some(s));
-        let (f, first) = if zoom_in { g::zoom_in(f, self.first, anchor) } else { g::zoom_out(f, fit, self.first, anchor) };
-        let vis = g::visible_count(width, left, f);
-        self.xscale = Some(f);
+        let (nf, first) = if zoom_in { g::zoom_in(f, self.first, anchor) } else { g::zoom_out(f, fit, self.first, anchor) };
+        let vis = g::visible_count(width, left, nf);
+        self.xscale = Some(nf);
+        // A refused zoom-out skips its clamp (`0x45c725`); the bar update still runs.
+        let first = if zoom_in || nf == f { first } else { first.min(g::zoom_out_max_first(n, vis)) };
         self.first = first.min(g::max_first(n, vis));
     }
 
@@ -1918,6 +2036,8 @@ pub struct App {
     /// «Цвет канала» (33030) colour dialog, initialised from the first
     /// selected channel and applied to every selected channel on OK.
     pub color_dialog: Option<egui::Color32>,
+    /// The screen and the mouse capture behind that dialog's «Выбор...» (a test feeds its own).
+    pub screen: Box<dyn crate::eyedrop::ScreenSource>,
     /// A dialog window was up last frame: the original's dialogs are all
     /// modal, so the main window takes no pointer or key input.
     pub modal_up: bool,
@@ -1975,7 +2095,65 @@ pub struct CharState {
     pub color: egui::Color32,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Formula batches run on this thread (tests: none on the UI thread during an open, #32).
+    pub static FORMULA_BATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Doc {
+    /// [`App::append_computed`] on the document alone (the `.set`'s formulas run it on the loader's thread, #32):
+    /// the names given, or the text of the box to raise.
+    pub fn append_computed_core(&mut self, batch: &[(String, String)]) -> Result<Vec<String>, String> {
+        #[cfg(test)]
+        FORMULA_BATCHES.with(|c| c.set(c.get() + 1));
+        let show_primary = self.primary_values();
+        let d = self;
+        // The new definitions join the list and `0x415780` evaluates the
+        // whole list: the older formula channels take the current values
+        // and correction too (L9.103); an old one failing aborts the batch
+        // — its box, nothing added (`0x416ed6`–`0x416f69`).
+        let new_names = fvb_core::quick::batch_names(&d.osc, d.computed.iter().flat_map(|c| [c.name.as_str(), c.def_name()]).chain(d.loose_defs.iter().map(|l| l.0.as_str())), batch);
+        let before = (d.computed.len(), d.loose_defs.clone());
+        if let Err(e) = d.try_reevaluate_formulas_before(show_primary, &new_names) {
+            return Err(e.to_string());
+        }
+        let existing: Vec<_> = d.computed.iter().map(Computed::as_core).collect();
+        match d.eval_formulas(&existing, batch, show_primary) {
+            Ok(added) => {
+                let n0 = d.computed.len();
+                let names = added.iter().map(|c| c.name.clone()).collect();
+                for (k, c) in added.into_iter().enumerate() {
+                    let color = channel_color(&c.name, "", d.osc.analog.len() + n0 + k);
+                    let mut cc = Computed::new(c.name, c.formula, Vec::new(), color);
+                    cc.unit = c.unit;
+                    cc.set_values(c.samples, c.phasors);
+                    d.computed.push(cc);
+                }
+                d.channels_changed();
+                Ok(names)
+            }
+            Err(e) => {
+                // The rows made into channels by the walk go again with the batch (`0x416f1b`).
+                if d.computed.len() > before.0 {
+                    d.computed.truncate(before.0);
+                    d.loose_defs = before.1;
+                    d.channels_changed();
+                }
+                Err(e.to_string())
+            }
+        }
+    }
+}
+
 impl App {
+    /// The view window's client width, which leaves out the vertical scroll bar
+    /// (the original's `GetClientRect`): the plot's width. The horizontal zoom's
+    /// fit scale and the визир toggles read it (`0x45c430`, `0x45c4f0`, `0x45c8c0`).
+    pub fn client_width(&self) -> f32 {
+        self.view_rects.map_or(self.view_width, |(_, plot)| plot.width())
+    }
+
     pub fn new() -> Self {
         let (full_library, source_name) = load_libraries();
         let mut app = App {
@@ -2107,6 +2285,7 @@ impl App {
             lane_menu_serial: 0,
             lane_menu_eat: false,
             color_dialog: None,
+            screen: crate::eyedrop::system(),
             modal_up: false,
             frame_normal: None,
             paste_announced: false,
@@ -2278,8 +2457,40 @@ impl App {
         // Nearly every command ends in the views' refresh (`0x45ac60`), which sets the horizontal bar from
         // the first sample again (`lanes::hscroll_page`).
         // Copy (`0x45acb0`, case 57634 returns at `0x45befa` before the refresh) and the commands that only
-        // open a dialog or a chooser (Open, Печать, its preview) leave the bar alone.
-        if !matches!(cmd, Command::Copy | Command::Open | Command::Print | Command::PrintPreview) {
+        // open a dialog or a chooser (Open, Печать, its preview, Save without a file of its own, Save As, «Загрузка настроек...», the exports)
+        // leave the bar alone until the dialog is answered (#232): a confirmed one drops the position in its
+        // own continuation ([`Doc::drop_bar_position`]), a cancelled one never does. The same for the other dialog
+        // commands (#258): each drops it where the original's handler reaches UpdateAllViews (`0x4c1890`), which is
+        // in the dialog's continuation or inside the dialog, not at the command — «Параметры страницы» (`0x448a90`),
+        // «Настройки» (`0x448ec0`), «Комментарии» (`0x44c2e0`) and our extras never reach it; «Быстрый анализ»
+        // (`0x4543a0`) reaches it when the sheet is accepted; the ОМП's «Параметры» (`0x454240`) and «Анализ»
+        // (`0x449890`) in the run (`0x4a00b0`); «Параметры файла» (`0x449f40`) when the rate or the correction
+        // changed; «Коэффициенты» (`0x42fdb0`) whatever the dialog returned; «Каналы» (`0x4498b0`) at each click,
+        // header click and rename inside it (`0x4349c0`, `0x435080`, `0x435c80`).
+        if !matches!(
+            cmd,
+            Command::Copy
+                | Command::Open
+                | Command::Print
+                | Command::PrintPreview
+                | Command::Save
+                | Command::SaveAs
+                | Command::LoadSettings
+                | Command::ExportCsv
+                | Command::Archive
+                | Command::OpenFvb
+                | Command::ExportImage
+                | Command::PageSetup
+                | Command::Settings
+                | Command::ChannelMap
+                | Command::HdrComment
+                | Command::QuickAnalysis
+                | Command::OmpParams
+                | Command::OmpAnalysis
+                | Command::FileParams
+                | Command::Coefficients
+                | Command::ChannelsDialog
+        ) {
             if let Some(d) = self.active_doc_mut() {
                 d.hscroll_pos = None;
             }
@@ -2401,8 +2612,7 @@ impl App {
                 self.run_definition_batch();
             }
             Command::ToggleVizir(k) => {
-                // The view's client: without the vertical scroll bar (`view_rects.1`, the plot).
-                let w = self.view_rects.map_or(self.view_width, |(_, plot)| plot.width());
+                let w = self.client_width();
                 let left = self.view_left;
                 if let Some(d) = self.active_doc_mut() {
                     d.toggle_vizir(k, w, left);
@@ -2461,7 +2671,7 @@ impl App {
                 self.run_definition_batch();
             }
             Command::ZoomX(zin) => {
-                let (w, left) = (self.view_width, self.view_left);
+                let (w, left) = (self.client_width(), self.view_left);
                 if let Some(d) = self.active_doc_mut() {
                     d.zoom_x(zin, w, left);
                 }
@@ -2903,6 +3113,9 @@ impl App {
         let dlg = crate::dialogs::file_dialog().add_filter("FastView library", &["fvb"]);
         self.pick(crate::sysdlg::Job::Open(dlg), |app, _, picked| {
             let Some((path, _)) = picked else { return };
+            if let Some(d) = app.active_doc_mut() {
+                d.drop_bar_position();
+            }
             match std::fs::read(&path)
                 .map_err(|e| e.to_string())
                 .and_then(|b| fvb_core::load_fvb_bytes(&b).map_err(|e| e.to_string()))
@@ -2930,10 +3143,9 @@ impl App {
         // String 328 (`0x447e30` when opening); patterns in both cases for
         // the case-sensitive dialogs off Windows.
         let dlg = crate::dialogs::file_dialog()
-            .add_filter("Осциллограммы (*.cfg, *.cff, *.osc, *.sto)", &["cfg", "cff", "osc", "sto", "CFG", "CFF", "OSC", "STO"])
+            .add_filter("Осциллограммы (*.cfg, *.cff, *.sto)", &["cfg", "cff", "sto", "CFG", "CFF", "STO"])
             .add_filter("Осциллограммы COMTRADE (*.cfg)", &["cfg", "CFG"])
             .add_filter("Осциллограммы COMTRADE'13 (*.cff)", &["cff", "CFF"])
-            .add_filter("Осциллограммы OSC2 (*.osc)", &["osc", "OSC"])
             .add_filter("Осциллограммы Configurator-MT (*.sto)", &["sto", "STO"])
             .add_filter("Все файлы (*.*)", &["*"]);
         self.pick(crate::sysdlg::Job::Open(dlg), |app, _, picked| {
@@ -3012,30 +3224,14 @@ impl App {
 
     fn finish_load(&mut self, path: &std::path::Path, loaded: LoadResult) {
         match loaded {
-            Ok((doc, cff)) => {
+            Ok(mut doc) => {
+                let alerts = std::mem::take(&mut doc.open_alerts);
                 self.add_doc(*doc);
-                let enc = self.encoding;
-                if let Some(d) = self.active_doc_mut() {
-                    d.path = Some(path.to_path_buf());
-                    d.rec_path = Some(path.to_path_buf());
-                    d.cff = cff;
-                    d.init_record_text(enc);
-
-                    // Names may have been re-decoded; no flag is set yet.
-                    d.flagged = d.osc.clone();
-                    d.series_gen += 1;
+                // A failing batch of the `.set`'s formulas is its box, raised by the open.
+                for m in alerts {
+                    self.dlg.push_alert(m);
                 }
-                if let Some(di) = self.active {
-                    self.load_record_settings(di);
-                    // OnOpenDocument selects the record's channel 0 once the
-                    // loader is done (`0x44f245`, `.cff` `0x44f358`).
-                    let d = &mut self.docs[di];
-                    if !d.osc.analog.is_empty() {
-                        d.selection.insert(ChanKey::Analog(0));
-                    } else if !d.osc.digital.is_empty() {
-                        d.selection.insert(ChanKey::Digital(0));
-                    }
-                }
+                self.setfile.sync = None;
                 self.remember_recent(path);
             }
             // The reader's exception is posted to the frame (`0x475680`,
@@ -3095,7 +3291,8 @@ impl App {
         self.pick(crate::sysdlg::Job::Save(dlg), move |app, _, picked| {
             let Some((path, _)) = picked else { return };
             // The record the command was given for (the dialog ran meanwhile).
-            let Some(d) = app.doc_by_serial(serial).and_then(|i| app.docs.get(i)) else { return };
+            let Some(d) = app.doc_by_serial(serial).and_then(|i| app.docs.get_mut(i)) else { return };
+            d.drop_bar_position();
             let out = Self::csv_string(d);
             match std::fs::write(&path, out) {
                 Ok(()) => app.status = format!("Экспортировано в {}", path.display()),
@@ -3114,7 +3311,8 @@ impl App {
         let dlg = crate::dialogs::file_dialog().add_filter("ZIP", &["zip"]).set_file_name(name);
         self.pick(crate::sysdlg::Job::Save(dlg), move |app, _, picked| {
             let Some((path, _)) = picked else { return };
-            let Some(d) = app.doc_by_serial(serial).and_then(|i| app.docs.get(i)) else { return };
+            let Some(d) = app.doc_by_serial(serial).and_then(|i| app.docs.get_mut(i)) else { return };
+            d.drop_bar_position();
             let (cfg, dat) = fvb_core::comtrade::write(&d.osc, d.codepage);
             let csv = Self::csv_string(d);
             let zip = crate::util::zip_store(&[
@@ -3139,6 +3337,9 @@ impl App {
         let dlg = crate::dialogs::file_dialog().add_filter("PNG", &["png"]).set_file_name("fastview.png");
         self.pick(crate::sysdlg::Job::Save(dlg), |app, _, picked| {
             if let Some((path, _)) = picked {
+                if let Some(d) = app.active_doc_mut() {
+                    d.drop_bar_position();
+                }
                 app.want_screenshot = Some(path);
                 app.status = "Готовится изображение…".into();
             }
@@ -3221,49 +3422,16 @@ impl App {
     /// channel mode (`fvb_core::quick::evaluate_batch`); all or nothing.
     /// Returns the names given to them.
     pub fn append_computed(&mut self, batch: &[(String, String)]) -> Option<Vec<String>> {
-        let show_primary = self.active_doc().is_some_and(Doc::primary_values);
         let Some(d) = self.active_doc_mut() else {
             self.status = "Сначала загрузите осциллограмму.".into();
             return None;
         };
-        // The new definitions join the list and `0x415780` evaluates the
-        // whole list: the older formula channels take the current values
-        // and correction too (L9.103); an old one failing aborts the batch
-        // — its box, nothing added (`0x416ed6`–`0x416f69`).
-        let new_names = fvb_core::quick::batch_names(&d.osc, d.computed.iter().map(|c| c.name.as_str()).chain(d.loose_defs.iter().map(|l| l.0.as_str())), batch);
-        let before = (d.computed.len(), d.loose_defs.clone());
-        if let Err(e) = d.try_reevaluate_formulas_before(show_primary, &new_names) {
-            self.dlg.push_alert(e.to_string());
-            return None;
-        }
-        let existing: Vec<_> = d.computed.iter().map(Computed::as_core).collect();
-        match d.eval_formulas(&existing, batch, show_primary) {
-            Ok(added) => {
-                let d = self.active_doc_mut()?;
-                let n0 = d.computed.len();
-                let names = added.iter().map(|c| c.name.clone()).collect();
-                for (k, c) in added.into_iter().enumerate() {
-                    let color = channel_color(&c.name, "", d.osc.analog.len() + n0 + k);
-                    let mut cc = Computed::new(c.name, c.formula, Vec::new(), color);
-                    cc.unit = c.unit;
-                    cc.set_values(c.samples, c.phasors);
-                    d.computed.push(cc);
-                }
-                d.channels_changed();
-                Some(names)
-            }
+        match d.append_computed_core(batch) {
+            Ok(names) => Some(names),
             // A computed channel's evaluation failure is a box (`0x415780`
             // → `0x475680`).
-            Err(e) => {
-                // The rows made into channels by the walk go again with the batch (`0x416f1b`).
-                if let Some(d) = self.active_doc_mut() {
-                    if d.computed.len() > before.0 {
-                        d.computed.truncate(before.0);
-                        d.loose_defs = before.1;
-                        d.channels_changed();
-                    }
-                }
-                self.dlg.push_alert(e.to_string());
+            Err(m) => {
+                self.dlg.push_alert(m);
                 None
             }
         }
@@ -4428,6 +4596,32 @@ mod tests {
         assert!(app.docs.is_empty());
     }
 
+    /// An `.osc` (OSC2) record is not supported (#59): the open fails with
+    /// string 124 and never takes the `.cfg` beside it; no progress dialog; no
+    /// comments; no save format.
+    #[test]
+    fn an_osc_record_is_not_opened() {
+        let dir = std::env::temp_dir().join(format!("fv_osc_gone_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("r.cfg"), "S,1,1999
+").unwrap();
+        let osc = dir.join("r.osc");
+        std::fs::write(&osc, vec![0u8; 40_000]).unwrap();
+        let r = open_file(&osc, Encoding::Cp1251, None);
+        let want = format!("Ошибка чтения файла {}", osc.display());
+        assert!(matches!(&r, Err(fvb_core::comtrade::ComtradeError::Plain(m)) if *m == want), "{:?}", r.map(|_| ()));
+        assert!(!loading_shown(&osc), "the 20 000-byte rule of the .osc is gone");
+        let mut app = App::new();
+        let n = app.docs.len();
+        app.finish_load(&osc, open_file(&osc, Encoding::Cp1251, None));
+        assert_eq!(app.docs.len(), n);
+        assert_eq!(app.dlg.alert(), Some(want.as_str()));
+        let mut d = Doc::new(fvb_core::comtrade::parse(include_str!("../../../assets/demo/demo_fault.cfg"), include_bytes!("../../../assets/demo/demo_fault.dat")).unwrap(), "d".into());
+        d.path = Some(osc);
+        assert!(!d.comments_allowed());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Phase 2 of the open (`0x428490` under `0x44f5b0`) runs on the
     /// loader's thread: the worker hands over a document whose derived
     /// arrays are built.
@@ -4439,7 +4633,7 @@ mod tests {
         std::fs::write(&cfg, "S,1,1999\n1,1A,0D\n1,Ia,A,,A,1,0,0,-1000,1000\n50\n1\n1000,40\n01/01/2000,00:00:00.000000\n01/01/2000,00:00:00.000000\nASCII\n").unwrap();
         let rows: String = (0..40).map(|k| format!("{},{},{}\n", k + 1, k * 1000, ((k as f64) * std::f64::consts::PI / 10.0).sin() * 100.0)).collect();
         std::fs::write(dir.join("r.dat"), rows).unwrap();
-        let (doc, _) = open_file(&cfg, Encoding::Cp1251, None).unwrap();
+        let doc = open_file(&cfg, Encoding::Cp1251, None).unwrap();
         std::fs::remove_dir_all(&dir).ok();
         assert_eq!(doc.name, "r");
         assert_eq!(doc.rms.len(), 1);
@@ -4489,7 +4683,7 @@ mod tests {
         assert!(s.iter().all(|x| !x.is_empty()));
     }
 
-    /// `0x49484d`: with a trigger sample (`.osc`) the readouts count from
+    /// `0x49484d`: with a trigger sample (an OSC2 record's; none opens now) the readouts count from
     /// it — a визир on it reads 0 and sample 1.
     #[test]
     fn cursor_status_counts_from_the_trigger() {
@@ -4588,6 +4782,44 @@ mod tests {
         let _ = ctx.run(enter_key(), |ctx| app.record_dialogs_ui(ctx));
         assert!(!app.show_file_params, "Enter closed the dialog");
         assert!(crate::app::stale_flags::swept(&app));
+    }
+
+    /// #233 / L9.65: «Закрыть» of the file-info dialog stores a changed «Частота для коррекции расчётных значений»
+    /// (`0x44a2c9`), marks the document modified and recomputes every channel, a formula one too; an unchanged choice
+    /// does none of it.
+    #[test]
+    fn the_file_info_correction_choice_is_stored_and_recomputes() {
+        let cfg = DEMO_CFG.replacen("2,Ub,B,,V,", "2,Ub,B,,Гц,", 1);
+        let osc = fvb_core::comtrade::parse(&cfg, DEMO_DAT).unwrap();
+        let mut app = App::new();
+        app.docs.push(Doc::new(osc, "f".into()));
+        app.active = Some(0);
+        app.docs[0].osc.freq_sel = 0;
+        app.docs[0].recompute_signals();
+        app.append_computed(&[("X".into(), "rms:(Ua)".into())]).unwrap();
+        // Adding a channel turned the correction on; «Не корректировать» again, everything recomputed.
+        app.docs[0].osc.freq_sel = 0;
+        assert!(app.docs[0].recompute_with_batch().is_none());
+        app.docs[0].set.modified = false;
+        let k = 300;
+        let plain = app.docs[0].computed[0].samples[k];
+        app.show_file_params = true;
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
+        // The choice left as it is: nothing stored, nothing recomputed.
+        let _ = ctx.run(enter_key(), |ctx| app.record_dialogs_ui(ctx));
+        assert!(!app.show_file_params, "Enter closed the dialog");
+        assert_eq!((app.docs[0].osc.freq_sel, app.docs[0].set.modified), (0, false));
+        assert_eq!(app.docs[0].computed[0].samples[k], plain);
+        // The Hz channel picked (item 1 after «Не корректировать»).
+        app.show_file_params = true;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
+        app.dlg.file_params.as_mut().expect("the dialog's state").correction = 1;
+        let _ = ctx.run(enter_key(), |ctx| app.record_dialogs_ui(ctx));
+        assert!(!app.show_file_params);
+        assert_eq!(app.docs[0].osc.freq_sel, 1, "the choice stored");
+        assert!(app.docs[0].set.modified, "the document marked modified");
+        assert_ne!(app.docs[0].computed[0].samples[k], plain, "the formula channel recomputed with the correction");
     }
 
     /// #31 / L9.56: leaving the formula editor (kill-active `0x486d20`) writes the page's list into the record's

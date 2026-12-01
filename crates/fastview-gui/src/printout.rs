@@ -278,10 +278,46 @@ const S_URL: &str = "www.mtrele.ru";
 /// The printed slice's bitmap resolution (`0x405970`, VM).
 const SLICE_PPI: f32 = 136.0;
 
+/// The most pixels one band of the supersampled slice raster may have (a few times the A4 page at the slice's
+/// resolution): the rasteriser's accumulator costs 12 bytes a pixel, so this is about 200 MB. A slice taller than that
+/// is drawn and shrunk in bands of whole output rows ([`slice_band_rows`] of [`SLICE_BAND_PX`]), so its memory stays bounded however tall.
+const SLICE_BAND_PX: f32 = 16_000_000.0;
+
+/// The most pixels the supersampled raster of a whole slice more than four times taller than wide may have, over all
+/// its bands (time, not memory: about eight bands). A margin rectangle a few pixels wide plans a slice thousands of
+/// times taller than the page; past this the supersampling gives way below a pixel a point.
+const SLICE_RASTER_MAX_PX: f32 = 128_000_000.0;
+
+/// The supersampling of the slice drawn at `k` px a point (< 1: drawn at about a pixel a point and shrunk keeping
+/// ink): `⌈1 / k⌉`, but for a slice taller than four times its width never more than keeps its raster within
+/// [`SLICE_RASTER_MAX_PX`].
+fn slice_oversample(size: Vec2, k: f32) -> f32 {
+    let ss = (1.0 / k).ceil();
+    // Only the pathological aspect is capped (a slice more than four times taller than wide: a margin rectangle a few
+    // pixels wide). A sheet's slice is about R's own pixel area at any view width, so it keeps `⌈1 / k⌉`.
+    if size.y <= 4.0 * size.x {
+        return ss;
+    }
+    let area = (size.x * size.y * k * k).max(1.0);
+    ss.min((SLICE_RASTER_MAX_PX / area).sqrt().floor().max(1.0))
+}
+
+/// How many output rows one band of a slice `w_ras` px wide, supersampled by `ss`, takes: its raster stays within
+/// `band_px` (one row at least).
+fn slice_band_rows(w_ras: usize, ss: f32, band_px: f32) -> usize {
+    ((band_px / (w_ras.max(1) as f32 * ss)).floor() as usize).max(1)
+}
+
 /// The header/footer font: «Arial» 12 screen px cell height.
 const DECOR_FONT: FontId = FontId::proportional(10.5);
 /// The header/footer line pitch `T` (≈ the cell height of that font).
 const T: f32 = 12.0;
+
+// Pages rendered on this thread (a test counts them to see when a print job renders its pages).
+#[cfg(test)]
+thread_local! {
+    pub static PAGES_RENDERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 impl App {
     /// The oscillogram plan of document `di` for a device (`0x4054b0`).
@@ -289,7 +325,8 @@ impl App {
         let d = &self.docs[di];
         let rmar = dev.margin_rect(setup);
         let k = dev.k();
-        let client_w = if self.view_width > 1.0 { self.view_width } else { 1000.0 };
+        // The view's client width, the vertical bar left out (`GetClientRect`, as #47 / #250 on screen).
+        let client_w = if self.client_width() > 1.0 { self.client_width() } else { 1000.0 };
         let (w_scr, h_scr) = ((rmar.width() / k).floor().max(1.0), (rmar.height() / k).floor().max(1.0));
         let r = w_scr / client_w;
         let page_h = (h_scr / r).floor().max(1.0);
@@ -306,11 +343,12 @@ impl App {
     }
 
     /// Paint oscillogram slice `slice` of the stacked print image (`0x405970`
-    /// with `Draw` in print mode) on a `client_w` × `page_h` screen.
-    fn paint_osc_slice(&self, ctx: &egui::Context, di: usize, plan: &OscPlan, slice: usize) {
+    /// with `Draw` in print mode) on a `client_w` × `page_h` screen (or the band of it from `y_off` down).
+    fn paint_osc_slice(&self, ctx: &egui::Context, di: usize, plan: &OscPlan, slice: usize, y_off: f32) {
         let doc = &self.docs[di];
         let painter = ctx.layer_painter(egui::LayerId::background());
-        let dy = -(slice as f32) * plan.page_h;
+        // `y_off`: the band's top within the slice, when the slice is drawn in bands.
+        let dy = -(slice as f32) * plan.page_h - y_off;
         let total = plan.pages as f32 * plan.page_h;
         let rows: Vec<Row> = lanes::lane_layout(doc, self.y_analog);
         let abs_time = self.time_unit == crate::app::TimeUnit::Absolute;
@@ -319,8 +357,9 @@ impl App {
         let f = doc.xscale.unwrap_or(1.0);
         let (x0, right) = (0.0, plan.client_w);
         let left = x0 + left_w;
-        let visible = g::visible_count(right - x0, left_w, f);
-        let first = doc.first.min(g::max_first(n, visible));
+        // The first sample as the view holds it, no clamp of its own (`0x405970` reads none; the bar keeps it in range
+        // on screen). It can lie past the print width's last screenful when the print's client width differs.
+        let first = doc.first.min(n.saturating_sub(1));
         let band = g::RULER_H + if doc.diff_band { g::DIFF_BAND_H } else { 0.0 };
         let heights: Vec<f32> = rows.iter().map(|r| r.h).collect();
         let paged = paged_tops(&heights, band, plan.page_h);
@@ -363,11 +402,12 @@ impl App {
         ov.vizirs(&painter, dy, v_bottom, true);
         let tops: Vec<f32> = paged.tops.iter().map(|t| t + dy).collect();
         let ranges: Vec<(f64, f64)> = rows.iter().map(|r| lanes::row_range(doc, r)).collect();
+        let vranges: Vec<(f64, f64)> = rows.iter().zip(&ranges).map(|(r, &rg)| lanes::visor_window(doc, r, rg)).collect();
         // Horizontal визиры: the screen Draw `0x45f950` calls `0x493110` in
         // print as well (lines and the out-of-view labels).
         let ys = [0, 1].map(|j| {
             let hv = &doc.hviz[j];
-            let y = hv.chan.filter(|_| hv.value.is_finite()).and_then(|ch| rows.iter().position(|r| r.has(crate::app::ChanKey::Analog(ch)))).map(|li| g::value_y(doc.hviz[j].value, tops[li], rows[li].h, ranges[li].0, ranges[li].1));
+            let y = hv.chan.filter(|_| !hv.value.is_nan()).and_then(|ch| rows.iter().position(|r| r.has(crate::app::ChanKey::Analog(ch)))).map(|li| lanes::hviz_y(doc.hviz[j].value, tops[li], rows[li].h, vranges[li].0, vranges[li].1));
             (hv.shown, y)
         });
         lanes::paint_hvizirs(&painter, (x0, left, right), (dy, v_bottom), ys);
@@ -453,8 +493,34 @@ impl App {
         }
     }
 
+    /// Oscillogram slice `slice` of the job at `k` px a point; below a pixel a point drawn supersampled and shrunk
+    /// keeping ink, in bands of at most `band_px` raster pixels (#277: the whole slice's raster of a view much wider
+    /// than the margin rectangle would not fit in memory, so it is drawn a band of output rows at a time).
+    fn slice_image(&self, fonts: &egui::FontDefinitions, job: &Job, slice: usize, k: f32, band_px: f32) -> Canvas {
+        let plan = &job.plan;
+        let size = Vec2::new(plan.client_w, plan.page_h);
+        let (w, h) = (((size.x * k).round() as usize).max(1), ((size.y * k).round() as usize).max(1));
+        if k >= 1.0 {
+            return raster::render(size, k, Some(fonts), |ctx| self.paint_osc_slice(ctx, job.di, plan, slice, 0.0));
+        }
+        let ss = slice_oversample(size, k);
+        let w_ras = ((size.x * k * ss).round() as usize).max(1);
+        let rows = slice_band_rows(w_ras, ss, band_px);
+        // Bands of whole output rows: each source row block is exactly `ss` raster rows, a band's edge or none.
+        let mut out = Canvas::white(w, h);
+        for a in (0..h).step_by(rows) {
+            let b = (a + rows).min(h);
+            let band = Vec2::new(size.x, (b - a) as f32 / k);
+            let img = raster::render(band, k * ss, Some(fonts), |ctx| self.paint_osc_slice(ctx, job.di, plan, slice, a as f32 / k)).shrink_ink(w, b - a);
+            out.px[a * w..b * w].copy_from_slice(&img.px);
+        }
+        out
+    }
+
     /// Render page `idx` of a job.
     pub fn render_page(&mut self, fonts: &egui::FontDefinitions, job: &Job, idx: usize, preview: bool) -> Canvas {
+        #[cfg(test)]
+        PAGES_RENDERED.with(|c| c.set(c.get() + 1));
         let (dev, plan) = (&job.dev, &job.plan);
         let k = dev.k();
         let rdev = dev.margin_rect(&job.setup);
@@ -464,6 +530,8 @@ impl App {
         let mut canvas = raster::render(page_scr, k, Some(fonts), |ctx| this.paint_decor(ctx, job, r_scr, idx, preview));
         let (rw, rh) = (rdev.width().max(1.0) as usize, rdev.height().max(1.0) as usize);
         match job.pages[idx] {
+            // A margin rectangle with no width or height has no slice (the original's bitmap of R is empty).
+            PageKind::Osc(_) if rdev.width() < 1.0 || rdev.height() < 1.0 => {}
             PageKind::Osc(slice) => {
                 let ppp = rw as f32 / plan.client_w;
                 let size = Vec2::new(plan.client_w, plan.page_h);
@@ -473,15 +541,7 @@ impl App {
                 // test would drop the thin ones in a beat pattern, an
                 // average would pale them.
                 // At `k` px a point, every 1 px line kept in its colour.
-                let at = |k: f32| {
-                    let (w, h) = (((size.x * k).round() as usize).max(1), ((size.y * k).round() as usize).max(1));
-                    if k < 1.0 {
-                        let ss = (1.0 / k).ceil();
-                        raster::render(size, k * ss, Some(fonts), |ctx| this.paint_osc_slice(ctx, job.di, plan, slice)).shrink_ink(w, h)
-                    } else {
-                        raster::render(size, k, Some(fonts), |ctx| this.paint_osc_slice(ctx, job.di, plan, slice))
-                    }
-                };
+                let at = |k: f32| this.slice_image(fonts, job, slice, k, SLICE_BAND_PX);
                 // A real print (`0x405970`): the view's painter into a memory
                 // bitmap (MM_ISOTROPIC, about 136 px an inch — VM: A4 at 600
                 // dpi, 910 px across R) stretched onto R, so a line is a
@@ -720,8 +780,15 @@ fn crop(c: &Canvas, w: usize, h: usize) -> Canvas {
 /// The 1-device-px black frame around R (`0x405970`, Rectangle with the
 /// null brush).
 fn frame(c: &mut Canvas, r: Rect) {
+    // Only what lies on the canvas: an empty or inverted R, or one at its edge, draws nothing out of bounds.
+    if c.w == 0 || c.h == 0 || r.max.x <= r.min.x || r.max.y <= r.min.y {
+        return;
+    }
     let (x0, y0) = (r.min.x.max(0.0) as usize, r.min.y.max(0.0) as usize);
     let (x1, y1) = ((r.max.x as usize).min(c.w).saturating_sub(1), (r.max.y as usize).min(c.h).saturating_sub(1));
+    if x0 > x1 || y0 > y1 {
+        return;
+    }
     for x in x0..=x1 {
         c.px[y0 * c.w + x] = [0; 3];
         c.px[y1 * c.w + x] = [0; 3];
@@ -787,7 +854,16 @@ mod tests {
     /// the fundamental's 123: bars with no height, none exactly 0), rendered at `dpi`; the canvas and the
     /// channel's colour and the scale.
     fn tiny_harmonics_page(dpi: f32) -> (Canvas, [u8; 3], usize) {
+        tiny_harmonics_page_in(dpi, None)
+    }
+
+    /// The same, with the live frequency pane `pane` px (w, h) wide: a real print tiles the panels by its aspect,
+    /// which makes the plot narrower than tall (`f` < 1) and rounds a flat bar to a box one row tall.
+    fn tiny_harmonics_page_in(dpi: f32, pane: Option<(f32, f32)>) -> (Canvas, [u8; 3], usize) {
         let mut app = App::new();
+        if let Some((w, h)) = pane {
+            app.pane_canvas.push((crate::app::Pane::Frequency, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(w, h))));
+        }
         app.dispatch(Command::Demo);
         {
             let d = &mut app.docs[0];
@@ -830,9 +906,51 @@ mod tests {
         let (lo, hi) = (*tall.first().expect("the fundamental's bar"), *tall.last().unwrap());
         let thin: Vec<usize> = (0..c.w).filter(|&x| x < lo || x > hi).map(|x| runs[x]).filter(|&r| r > 0).collect();
         assert!(!thin.is_empty(), "the flat bars are drawn");
-        // The pen is `s` wide, centred on the bar's edge, and the baseline (`s / 2` wide) covers its lower half
-        // (the original on a clone at 600 dpi: three rows of colour above the baseline; with this test's page offset two).
-        assert!(thin.iter().all(|&r| r <= s / 2), "a flat bar is the pen's width centred on its edge, half under the baseline: {:?}", thin.iter().max());
+        // The pen is `s` wide, centred on the bar's edge, and the baseline (`s / 2` wide) covers its middle (the
+        // original on a clone at 600 dpi: two rows of colour above the baseline, three of baseline, one below, #238;
+        // with this test's page offset, one above and two below: never more than `s / 2` in one run).
+        assert!(thin.iter().all(|&r| r <= s / 2), "a flat bar is the pen's width centred on its edge, the baseline over its middle: {:?}", thin.iter().max());
+    }
+
+    /// #238 (clone): on a real print the frequency page tiles by the live pane's aspect, and a bar with no height
+    /// then comes out one row tall. GDI's `Rectangle` strokes the path from `top` to `bottom - 1`, so that box is
+    /// the same flat line, centred on its top row: the pen's `s` rows, the baseline over the middle (clone, 600 dpi:
+    /// two rows of colour above the baseline, three of baseline, one below; ours had drawn the outline of the box,
+    /// twelve rows). Every non-background row counts, not only the exact colour.
+    #[test]
+    fn a_frequency_bar_one_row_tall_prints_the_same_pen_wide_line() {
+        let (c, want, s) = tiny_harmonics_page_in(600.0, Some((568.0, 130.0)));
+        assert_eq!(s, 6);
+        let bg = [255u8, 255, 255];
+        // A flat bar's column: the channel's colour in it, but not a tall bar's side (many rows).
+        let mut checked = 0;
+        for x in 0..c.w {
+            let colour_rows = (0..c.h).filter(|&y| c.get(x, y) == want).count();
+            // The flat bars' columns carry the pen's colour rows next to the baseline; a column with none, or with a tall
+            // bar's side or top edge, is not one.
+            if colour_rows == 0 || colour_rows > 2 * s || (0..c.h).filter(|&y| c.get(x, y) == want).any(|y| c.get(x, y + 1) != want && c.get(x, y + 1) != [50, 50, 50] && c.get(x, y.saturating_sub(1)) != want && c.get(x, y.saturating_sub(1)) != [50, 50, 50]) {
+                continue;
+            }
+            // The stack around the baseline: first and last non-background row of the colour's neighbourhood.
+            let ys: Vec<usize> = (0..c.h).filter(|&y| c.get(x, y) == want).collect();
+            let (lo, hi) = (*ys.first().unwrap(), *ys.last().unwrap());
+            if hi - lo > 2 * s || c.get(x, lo.saturating_sub(40)) != bg && c.get(x, hi + 40) != bg {
+                continue;
+            }
+            // Every non-background row within 1.5 s of the baseline (the colour's own rows, a feathered edge, anything; the axis
+            // label's text starts 2 s under it): the pen's s.
+            let base: Vec<usize> = (lo..=hi).filter(|&y| c.get(x, y) != want).collect();
+            let (b0, b1) = (base[0], base[base.len() - 1]);
+            let ink: Vec<usize> = (b0.saturating_sub(3 * s / 2)..=(b1 + 3 * s / 2).min(c.h - 1)).filter(|&y| c.get(x, y) != bg).collect();
+            assert_eq!((ink.first().copied(), ink.last().copied()), (Some(lo), Some(hi)), "no other ink beside the pen, column {x}");
+            let rows: Vec<usize> = (lo..=hi).collect();
+            assert_eq!(ink.len(), s, "every non-background row is one of the pen's {s}, column {x}");
+            assert_eq!(rows.len(), s, "a flat bar's colour and baseline cover the pen's {s} rows, column {x}: {lo}..{hi}");
+            // The baseline (s / 2 rows) sits in the pen's middle: two rows of colour above it, one below (clone).
+            assert_eq!((base[0] - lo, hi - base[base.len() - 1]), (2, 1), "colour above and below the baseline, column {x}");
+            checked += 1;
+        }
+        assert!(checked > 10, "the flat bars were found: {checked}");
     }
 
     /// #158 on the screen (s = 1: a printer under 192 dpi, the 1-pixel pen): a bar with no height draws
@@ -841,7 +959,19 @@ mod tests {
     fn a_frequency_bar_with_no_height_draws_nothing_at_scale_one() {
         let (c, want, s) = tiny_harmonics_page(150.0);
         assert_eq!(s, 1);
-        // The channel's colour in 8-connected blobs, as bounding boxes (x0, y0, x1, y1).
+        let blobs = colour_blobs(&c, want);
+        // The fundamental's bar is the tall blob; whatever else carries the colour is the legend's swatch, one
+        // small box. A flat bar's tick would be a blob of its own beside the bar, far from the swatch.
+        let tall = *blobs.iter().max_by_key(|b| b.3 - b.1).expect("the fundamental's bar");
+        assert!(tall.3 - tall.1 > 100, "the fundamental's bar is tall: {tall:?}");
+        let rest: Vec<_> = blobs.iter().filter(|&&b| b != tall).collect();
+        let (x0, y0) = (rest.iter().map(|b| b.0).min().unwrap_or(0), rest.iter().map(|b| b.1).min().unwrap_or(0));
+        let (x1, y1) = (rest.iter().map(|b| b.2).max().unwrap_or(0), rest.iter().map(|b| b.3).max().unwrap_or(0));
+        assert!(!rest.is_empty() && x1 - x0 <= 12 && y1 - y0 <= 12, "the channel's colour outside the tall bar is the swatch alone: {blobs:?}");
+    }
+
+    /// The channel's colour in 8-connected blobs, as bounding boxes (x0, y0, x1, y1).
+    fn colour_blobs(c: &Canvas, want: [u8; 3]) -> Vec<(usize, usize, usize, usize)> {
         let mut seen = vec![false; c.w * c.h];
         let mut blobs = Vec::new();
         for y0 in 0..c.h {
@@ -863,14 +993,7 @@ mod tests {
                 blobs.push(bb);
             }
         }
-        // The fundamental's bar is the tall blob; whatever else carries the colour is the legend's swatch, one
-        // small box. A flat bar's tick would be a blob of its own beside the bar, far from the swatch.
-        let tall = *blobs.iter().max_by_key(|b| b.3 - b.1).expect("the fundamental's bar");
-        assert!(tall.3 - tall.1 > 100, "the fundamental's bar is tall: {tall:?}");
-        let rest: Vec<_> = blobs.iter().filter(|&&b| b != tall).collect();
-        let (x0, y0) = (rest.iter().map(|b| b.0).min().unwrap_or(0), rest.iter().map(|b| b.1).min().unwrap_or(0));
-        let (x1, y1) = (rest.iter().map(|b| b.2).max().unwrap_or(0), rest.iter().map(|b| b.3).max().unwrap_or(0));
-        assert!(!rest.is_empty() && x1 - x0 <= 12 && y1 - y0 <= 12, "the channel's colour outside the tall bar is the swatch alone: {blobs:?}");
+        blobs
     }
 
     /// #191 (clone): on a real print a vector legend that does not fit starts at the page's `6·s`, left of R
@@ -1003,6 +1126,26 @@ mod hviz_tests {
     use crate::app::Command;
 
     /// A shown ГВ prints on its lane (`0x45f950` → `0x493110` in print too).
+    /// #304: the printed slice starts at the view's first sample as it is; no clamp to the last screenful the print
+    /// width allows (the original's print path has none). A first sample past that screenful prints from there.
+    #[test]
+    fn the_printed_slice_starts_at_the_views_first_sample_unclamped() {
+        let page = |from_end: usize| {
+            let mut app = App::new();
+            app.dispatch(Command::Demo);
+            app.view_width = 400.0;
+            let setup = PageSetup::default();
+            let dev = Device::sheet(&setup, 100.0);
+            let n = app.docs[0].osc.sample_count();
+            assert!(n > 40, "the demo record is long enough");
+            app.docs[0].first = n - from_end;
+            let job = app.print_job(0, dev, setup);
+            app.render_page(&egui::FontDefinitions::default(), &job, 0, false).px
+        };
+        // 400 px holds about ten samples: both firsts lie past the last screenful, and each prints from itself.
+        assert!(page(1) != page(3), "the first sample is not pulled down to the last screenful");
+    }
+
     #[test]
     fn horizontal_vizirs_are_printed() {
         let reddest_row = |app: &mut App| {
@@ -1036,6 +1179,118 @@ mod dump {
         assert_eq!(header_name(Some(Path::new("/data/rec.osc2"))), "rec.", "four characters, not the extension");
         assert_eq!(header_name(Some(Path::new("/data/a.b"))), "");
         assert_eq!(header_name(None), "", "an unsaved document");
+    }
+
+    /// Critical (review 1 of #229): the page setup takes margins that leave a margin rectangle a few pixels wide or none
+    /// (comdlg32 does). The oscillogram page planned a slice thousands of times taller than the page and rasterised it
+    /// at a pixel a point (gigabytes), and `frame` indexed past the canvas at its edge.
+    #[test]
+    fn narrow_margin_rectangles_render_in_bounded_memory() {
+        // The raster of a slice 1000 x 323 666 pt drawn at k = 0.0058 (R 27 px wide at 600 dpi) stays small; before, the
+        // supersampling `ceil(1/k)` made it 1000 x 323 666 px.
+        let size = Vec2::new(1000.0, 323_666.0);
+        let k = 0.0058;
+        let ss = slice_oversample(size, k);
+        assert!(size.x * size.y * (k * ss) * (k * ss) <= SLICE_RASTER_MAX_PX * 1.01, "{ss}");
+        assert_eq!(slice_oversample(Vec2::new(1000.0, 3000.0), 0.5), 2.0, "a normal slice keeps ceil(1 / k)");
+        // A sheet's slice keeps it at any view width: a 4K monitor's 4000 pt, R 735 px wide at 110 dpi, A4's aspect.
+        let wide = Vec2::new(4000.0, 4000.0 * std::f32::consts::SQRT_2);
+        assert_eq!(slice_oversample(wide, 735.0 / 4000.0), (4000.0f32 / 735.0).ceil());
+        // `frame` clips: an empty R, one at the canvas's right or bottom edge, an inverted one.
+        let mut c = Canvas::white(100, 50);
+        for r in [Rect::from_min_max(Pos2::new(100.0, 10.0), Pos2::new(100.0, 50.0)), Rect::from_min_max(Pos2::new(100.0, 10.0), Pos2::new(130.0, 60.0)), Rect::from_min_max(Pos2::new(40.0, 50.0), Pos2::new(60.0, 50.0)), Rect::from_min_max(Pos2::new(60.0, 40.0), Pos2::new(40.0, 10.0)), Rect::from_min_max(Pos2::new(-5.0, -5.0), Pos2::new(3.0, 3.0))] {
+            frame(&mut c, r);
+        }
+        // The oscillogram pages under the margins that leave 27 px or nothing (110 dpi: the preview's sheet): the plan
+        // is huge but the raster is bounded. The empty rectangle renders at once and is the sheet; the 27 px wide one
+        // (which hits the cap, ~16 Mpx and most of 10 s to rasterise) is checked through the plan's arithmetic.
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        app.docs[0].print_ticks = [true, false, false, false, false];
+        let setup = PageSetup { margins: [21000, 2000, 0, 0], portrait: true };
+        let job = app.print_job(0, Device::sheet(&setup, 110.0), setup);
+        let c = app.render_page(&egui::FontDefinitions::default(), &job, 0, false);
+        assert_eq!((c.w, c.h), (job.dev.w, job.dev.h), "the page is the sheet");
+        let setup = PageSetup { margins: [10450, 2000, 10450, 2000], portrait: true };
+        let job = app.print_job(0, Device::sheet(&setup, 110.0), setup);
+        let rdev = job.dev.margin_rect(&job.setup);
+        assert!(rdev.width() >= 1.0 && rdev.height() >= 1.0, "a narrow, not an empty, rectangle");
+        let size = Vec2::new(job.plan.client_w, job.plan.page_h);
+        let ppp = rdev.width().max(1.0).floor() / job.plan.client_w;
+        let ss = slice_oversample(size, ppp);
+        assert!(size.y > 4.0 * size.x, "the capped aspect: {size:?}");
+        assert!(ss < (1.0 / ppp).ceil(), "the cap binds: {ss}");
+        assert!(size.x * size.y * (ppp * ss) * (ppp * ss) <= SLICE_RASTER_MAX_PX * 1.01, "{ss}");
+    }
+
+    /// #257: the oscillogram's print plan scales by the view's client width (`GetClientRect`, `0x4054b0` / `0x405970`),
+    /// which leaves out the vertical scroll bar, not by the whole view's width.
+    #[test]
+    fn the_print_plan_reads_the_client_width_without_the_vertical_bar() {
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let setup = PageSetup::default();
+        let dev = Device::sheet(&setup, 110.0);
+        app.view_width = 1234.0;
+        app.view_rects = Some((Rect::from_min_size(Pos2::ZERO, Vec2::new(1234.0, 500.0)), Rect::from_min_size(Pos2::ZERO, Vec2::new(1217.0, 500.0))));
+        let plan = app.osc_plan(0, &dev, &setup);
+        assert_eq!(plan.client_w, 1217.0, "the plot's width, the bar left out");
+        // The page's height in client px follows the same ratio R = printable width / client width.
+        let rmar = dev.margin_rect(&setup);
+        let r = (rmar.width() / dev.k()).floor() / 1217.0;
+        assert_eq!(plan.page_h, ((rmar.height() / dev.k()).floor() / r).floor());
+        // No view drawn yet: the width that was set.
+        app.view_rects = None;
+        assert_eq!(app.osc_plan(0, &dev, &setup).client_w, 1234.0);
+    }
+
+    /// #277: a margin rectangle more than four times taller than wide (80 mm left and right on A4 portrait) on a view
+    /// wider than about 1730 pt used to cap the supersampling below `⌈1 / k⌉`, so a one-pixel line fell under a pixel a
+    /// point and printed paler. The supersampling is kept (the slice drawn in bands), its memory bounded.
+    #[test]
+    fn a_tall_narrow_slice_on_a_wide_view_keeps_full_supersampling_in_bounded_bands() {
+        let setup = PageSetup { margins: [8000, 2000, 8000, 2000], portrait: true };
+        let dev = Device::sheet(&setup, 110.0);
+        let rdev = dev.margin_rect(&setup);
+        for view in [1800.0f32, 2560.0, 4000.0] {
+            let (w_scr, h_scr) = ((rdev.width() / dev.k()).floor(), (rdev.height() / dev.k()).floor());
+            let page_h = (h_scr / (w_scr / view)).floor();
+            let size = Vec2::new(view, page_h);
+            assert!(size.y > 4.0 * size.x, "the capped aspect: {size:?}");
+            let ppp = rdev.width().floor() / view;
+            let ss = slice_oversample(size, ppp);
+            assert_eq!(ss, (1.0 / ppp).ceil(), "view {view}: every line keeps at least a pixel");
+            assert!(ppp * ss >= 1.0);
+            // The raster is drawn in bands, each within the bound.
+            let w_ras = (size.x * ppp * ss).round() as usize;
+            let rows = slice_band_rows(w_ras, ss, SLICE_BAND_PX);
+            assert!(rows >= 1 && (rows * w_ras) as f32 * ss <= SLICE_BAND_PX * 1.01, "{rows} rows of {w_ras} x {ss}");
+        }
+    }
+
+    /// The bands of a slice join to the image the whole slice gives: a thin line crossing a band's edge stays whole.
+    #[test]
+    fn a_slice_drawn_in_bands_equals_the_slice_drawn_whole() {
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        app.docs[0].print_ticks = [true, false, false, false, false];
+        let setup = PageSetup::default();
+        let job = app.print_job(0, Device::sheet(&setup, 60.0), setup);
+        let fonts = egui::FontDefinitions::default();
+        let k = job.dev.margin_rect(&job.setup).width().floor() / job.plan.client_w;
+        assert!(k < 1.0, "a shrunk slice: {k}");
+        let whole = app.slice_image(&fonts, &job, 0, k, SLICE_BAND_PX);
+        // Bands of a few output rows (the band's pixels bound: a few rows of the supersampled raster).
+        let ss = slice_oversample(Vec2::new(job.plan.client_w, job.plan.page_h), k);
+        let w_ras = (job.plan.client_w * k * ss).round();
+        let banded = app.slice_image(&fonts, &job, 0, k, w_ras * ss * 7.0);
+        assert_eq!((banded.w, banded.h), (whole.w, whole.h));
+        let diff = banded.px.iter().zip(&whole.px).filter(|(a, b)| a != b).count();
+        // A thin curve at a pixel's edge may flip by float rounding of the band's offset (a few of a thousand pixels);
+        // a seam (a missing or doubled row at a band's edge) would show far more.
+        assert!(diff * 100 < whole.px.len(), "{diff} of {} pixels differ", whole.px.len());
+        let seams: usize = (7..whole.h).step_by(7).map(|y| (0..whole.w).filter(|&x| banded.get(x, y) != whole.get(x, y)).count()).sum();
+        assert!(seams * 100 < whole.w * (whole.h / 7), "{seams} differing pixels on the band edges");
     }
 
     #[test]
