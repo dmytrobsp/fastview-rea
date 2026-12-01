@@ -388,9 +388,43 @@ pub fn write_channel(sec: &mut SetNode, c: &ChannelRec) {
 /// it is not empty.
 pub fn write_net_freq(sec: &mut SetNode, v: &[f64]) {
     if !v.is_empty() {
-        let s: Vec<String> = v.iter().map(|&x| crate::views::fmt_g(x)).collect();
-        sec.set_str("NetFreq", &s.join(","));
+        sec.set_str("NetFreq", &net_freq_text(v));
     }
+}
+
+thread_local! {
+    /// The text of recently written `NetFreq` vectors by (length, hash of the bits): the settings snapshot that watches
+    /// for changes is taken every frame (#322), and a merged record's vectors run to a value per sample and channel.
+    static NET_FREQ_TEXT: std::cell::RefCell<std::collections::HashMap<(usize, u64), std::rc::Rc<str>>> = Default::default();
+    static NET_FREQ_FORMATS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times this thread has formatted a `NetFreq` vector (not served from the cache): the count a test bounds.
+pub fn net_freq_formats() -> usize {
+    NET_FREQ_FORMATS.with(std::cell::Cell::get)
+}
+
+/// The `NetFreq` text of a vector: every element `%g`, joined by ",", remembered for the next write of the same values.
+fn net_freq_text(v: &[f64]) -> std::rc::Rc<str> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    v.iter().for_each(|x| x.to_bits().hash(&mut h));
+    let key = (v.len(), h.finish());
+    if let Some(t) = NET_FREQ_TEXT.with(|c| c.borrow().get(&key).cloned()) {
+        return t;
+    }
+    NET_FREQ_FORMATS.with(|n| n.set(n.get() + 1));
+    let s: Vec<String> = v.iter().map(|&x| crate::views::fmt_g(x)).collect();
+    let t: std::rc::Rc<str> = s.join(",").into();
+    NET_FREQ_TEXT.with(|c| {
+        let mut c = c.borrow_mut();
+        // A handful of vectors are live at a time (one per channel of the active record).
+        if c.len() >= 256 {
+            c.clear();
+        }
+        c.insert(key, t.clone());
+    });
+    t
 }
 
 /// `0x427af0`: a non-empty `NetFreq` resizes the vector to the channel's

@@ -1512,4 +1512,78 @@ mod tests {
             assert!(crate::app::stale_flags::swept(&app), "sync {sync}, join {join}");
         }
     }
+
+    /// A synthetic ASCII record: `secs` seconds at `rate` Hz, four analog channels (a sine of the grid frequency
+    /// with a harmonic each) and two digital ones.
+    fn synth(rate: u32, secs: u32, tag: &str) -> fvb_core::comtrade::Oscillogram {
+        let n = rate * secs;
+        let mut cfg = format!("{tag},SYN,1999
+6,4A,2D
+");
+        for (i, (nm, ph, u)) in [("Ua", "A", "V"), ("Ub", "B", "V"), ("Ia", "A", "A"), ("Ib", "B", "A")].iter().enumerate() {
+            cfg += &format!("{},{nm}{tag},{ph},,{u},1.0,0.0,0.0,-1000000,1000000,1.0,1.0,S
+", i + 1);
+        }
+        cfg += &format!("1,Trip{tag},,,0
+2,Aux{tag},,,0
+50
+1
+{rate},{n}
+01/01/2024,00:00:00.000000
+01/01/2024,00:00:00.030000
+ASCII
+1
+");
+        let mut dat = String::new();
+        for k in 0..n {
+            let t = f64::from(k) / f64::from(rate);
+            let w = 2.0 * std::f64::consts::PI * 50.0 * t;
+            let t_us = (t * 1e6).round() as i64;
+            dat += &format!(
+                "{},{t_us},{:.4},{:.4},{:.4},{:.4},{},{}
+",
+                k + 1,
+                100.0 * w.sin() + 9.0 * (3.0 * w).sin(),
+                100.0 * (w - 2.094).sin(),
+                10.0 * w.cos(),
+                10.0 * (w - 2.094).cos() + 2.0 * (5.0 * w).sin(),
+                u8::from(t > 1.0),
+                u8::from(k % 7 < 3),
+            );
+        }
+        fvb_core::comtrade::parse(&cfg, dat.as_bytes()).unwrap()
+    }
+
+    /// #322: after «Объединить» of records at different rates every merged channel carries a frequency vector with a
+    /// value per sample. The frame's change watch (`track_settings`) renders the settings of the document each frame;
+    /// the vectors' text must not be formatted anew each time (it was: ~70 ms a frame on a four-second record, the
+    /// window lagged for as long as it was open).
+    #[test]
+    fn a_merged_record_does_not_reformat_its_frequency_vectors_each_frame() {
+        let mut app = App::new();
+        app.add_doc(crate::app::Doc::new(synth(1250, 1, "A"), "a".into()));
+        app.add_doc(crate::app::Doc::new(synth(3333, 1, "B"), "b".into()));
+        app.dispatch(Command::ActivateDoc(1));
+        app.active_doc_mut().unwrap().selection.extend([ChanKey::Analog(0), ChanKey::Analog(2), ChanKey::Digital(0)]);
+        app.copy_channels_for_merge();
+        app.dispatch(Command::ActivateDoc(0));
+        app.paste_channels_for_merge();
+        app.merge_records();
+        let d = app.active_doc().unwrap();
+        assert_eq!(d.osc.sample_rate, 3350.0, "the pasted record's rate rounded to the network frequency");
+        let with_vector = d.osc.analog.iter().filter(|c| !c.own_freq.is_empty()).count();
+        assert_eq!(with_vector, 6, "every merged channel has one");
+        let n0 = fvb_core::recset::net_freq_formats();
+        app.track_settings();
+        let n1 = fvb_core::recset::net_freq_formats();
+        assert!(n1 - n0 <= with_vector, "at most once per vector: {}", n1 - n0);
+        for _ in 0..5 {
+            app.track_settings();
+        }
+        assert_eq!(fvb_core::recset::net_freq_formats(), n1, "the watch of the next frames formats nothing");
+        // The text is the same as ever: the settings still carry every value.
+        let t = app.active_doc().unwrap().settings_print();
+        assert!(t.contains("NetFreq"));
+    }
+
 }
