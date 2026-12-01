@@ -1248,6 +1248,16 @@ pub(crate) const SCROLL_REPEAT_FIRST: f64 = 0.4;
 /// ... and the next ones this far apart: the system's 50 ms on its 15.6 ms timer comes out as four ticks,
 /// 62.5 ms (the planes' bars: 25 repeats in 1568 ms; the oscillogram's: 59 and 74 ms).
 pub(crate) const SCROLL_REPEAT_EVERY: f64 = 0.0625;
+/// A slow frame takes the repeats that fell due in it, at most this many (0.25 s' worth: the software runner's 7
+/// frames a second lose none, a stall of seconds does not run the view to its end; the original's coalesced timer
+/// takes one step after a stall).
+pub(crate) const SCROLL_REPEAT_MAX: u32 = 4;
+
+/// The repeats due at `now` for a deadline `next` (kept on the 62.5 ms grid) and the deadline after them.
+pub(crate) fn repeats_due(now: f64, next: f64) -> (u32, f64) {
+    let due = ((now - next) / SCROLL_REPEAT_EVERY).floor() as u32 + 1;
+    (due.min(SCROLL_REPEAT_MAX), next + f64::from(due) * SCROLL_REPEAT_EVERY)
+}
 
 /// A window scroll bar (the view's own `SB_HORZ` / `SB_VERT`, `0x45d4a0`)
 /// over `[0, max]` with a page of `page`: arrow buttons step by `line`, the

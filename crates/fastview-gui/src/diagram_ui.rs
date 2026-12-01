@@ -2281,11 +2281,18 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
         if now >= next && still {
             // The repeats that fell due since the last frame are all taken, the next deadline kept on the system's
             // grid: a slow frame (the software runner's 7 a second) does not lose steps (#314).
-            let every = crate::lanes::SCROLL_REPEAT_EVERY;
-            let due = ((now - next) / every).floor() as i32 + 1;
-            ui.data_mut(|d| d.insert_temp(rep_id, (part, next + f64::from(due) * every)));
+            // At most SCROLL_REPEAT_MAX of them, and on the track one at a time until the thumb reaches the pointer.
+            let (due, next_deadline) = crate::lanes::repeats_due(now, next);
+            ui.data_mut(|d| d.insert_temp(rep_id, (part, next_deadline)));
+            let a = resp.interact_pointer_pos().map_or(0.0, at);
             let mut p = pos;
-            for _ in 0..due {
+            for k in 0..due {
+                if k > 0 && part.abs() == 2 {
+                    let s = (free * p.clamp(0, m.max(0)) as f32 / m.max(1) as f32).floor();
+                    if (part < 0 && a >= s) || (part > 0 && a < s + thumb_len) {
+                        break;
+                    }
+                }
                 p = dg::scroll_step(p, part > 0, m);
             }
             return Some(p);
@@ -3285,6 +3292,31 @@ mod tests {
         let fast = steps(0.004);
         let slow = steps(0.14);
         assert!((fast - slow).abs() <= 1, "steps in 1.5 s: {fast} at 250 frames a second, {slow} at 7");
+    }
+
+    /// A stall (one frame of 3 s) takes at most SCROLL_REPEAT_MAX repeats on an arrow, and on the track stops with the
+    /// thumb under the pointer, as a single step does (the original's coalesced timer takes one step after a stall).
+    #[test]
+    fn a_long_frame_does_not_run_a_held_plane_scroll_bar_past_its_cap_or_the_pointer() {
+        for along in [295.0, 250.0] {
+            let mut bar = Bar::new(false, 2500);
+            bar.dt = 0.016;
+            press(&mut bar, along);
+            bar.pos = 2600;
+            hold(&mut bar, 0.6);
+            let before = bar.pos;
+            bar.dt = 3.0;
+            if let Some(p) = bar.frame(vec![]).0 {
+                bar.pos = p;
+            }
+            let moved = (bar.pos - before) / 100;
+            if along > 290.0 {
+                assert!((0..=4).contains(&moved), "the arrow took {moved} steps in one long frame");
+            } else {
+                // The thumb ends under the pointer (the paging test: 3731 to 3900), never at the range's end.
+                assert!(bar.pos < 3900 && moved <= 4, "the track went to {} ({moved} steps)", bar.pos);
+            }
+        }
     }
 
     /// #282 (clone): the track repeats only while the thumb is short of the pointer, and a press on it is not
