@@ -5,7 +5,7 @@
 //! in gamma space, as egui's GPU back ends do; bilinear texture sampling).
 
 use eframe::egui::{self, epaint, Color32, Pos2, Rect, Vec2};
-use crate::scene::{Layer, Scene};
+use crate::scene::{Layer, Poly, Scene};
 use std::collections::HashMap;
 
 /// An RGB pixel buffer (row-major, top to bottom).
@@ -291,8 +291,13 @@ fn rasterise(ctx: &egui::Context, shapes: Vec<epaint::ClippedShape>, ppp: f32, t
     let mut canvas = Canvas::white(w.max(1), h.max(1));
     let mut acc: Vec<[f32; 3]> = vec![[255.0; 3]; canvas.w * canvas.h];
     for p in &prims {
-        if let epaint::Primitive::Mesh(m) = &p.primitive {
-            draw_mesh(&mut acc, canvas.w, canvas.h, m, scaled(p.clip_rect, ppp), (ppp, Vec2::ZERO), textures.get(&m.texture_id));
+        match &p.primitive {
+            epaint::Primitive::Mesh(m) => draw_mesh(&mut acc, canvas.w, canvas.h, m, scaled(p.clip_rect, ppp), (ppp, Vec2::ZERO), textures.get(&m.texture_id)),
+            epaint::Primitive::Callback(cb) => {
+                if let Some(poly) = cb.callback.downcast_ref::<Poly>() {
+                    draw_poly(&mut acc, canvas.w, canvas.h, poly, scaled(p.clip_rect, ppp), (ppp, Vec2::ZERO));
+                }
+            }
         }
     }
     for (o, a) in canvas.px.iter_mut().zip(&acc) {
@@ -369,10 +374,40 @@ pub fn capture(size_pt: Vec2, scale: f32, oversample: f32, fonts: &egui::FontDef
 /// The meshes of `prims` drawn onto `acc` (`aw` × `ah`) at `ppp` with their origin at `shift`.
 fn draw_prims(prims: &[epaint::ClippedPrimitive], parts: &RasterParts, acc: &mut [[f32; 3]], (aw, ah): (usize, usize), ppp: f32, shift: Vec2) {
     for p in prims {
-        if let epaint::Primitive::Mesh(m) = &p.primitive {
-            let c = scaled(p.clip_rect, ppp);
-            let clip = Rect::from_min_max(c.min + shift, c.max + shift);
-            draw_mesh(acc, aw, ah, m, clip, (ppp, shift), parts.textures.get(&m.texture_id));
+        let c = scaled(p.clip_rect, ppp);
+        let clip = Rect::from_min_max(c.min + shift, c.max + shift);
+        match &p.primitive {
+            epaint::Primitive::Mesh(m) => draw_mesh(acc, aw, ah, m, clip, (ppp, shift), parts.textures.get(&m.texture_id)),
+            epaint::Primitive::Callback(cb) => {
+                if let Some(poly) = cb.callback.downcast_ref::<Poly>() {
+                    draw_poly(acc, aw, ah, poly, clip, (ppp, shift));
+                }
+            }
+        }
+    }
+}
+
+/// A [`Poly`] filled onto `acc`: the pixels whose centres lie inside (the scanline code of GDI regions), blended
+/// over what is there in the colour's own alpha.
+fn draw_poly(acc: &mut [[f32; 3]], w: usize, h: usize, poly: &Poly, clip: Rect, (ppp, shift): (f32, Vec2)) {
+    let (cx0, cy0) = (clip.min.x.max(0.0).floor() as i64, clip.min.y.max(0.0).floor() as i64);
+    let (cx1, cy1) = ((clip.max.x.ceil() as i64).min(w as i64), (clip.max.y.ceil() as i64).min(h as i64));
+    if cx1 <= cx0 || cy1 <= cy0 {
+        return;
+    }
+    let rings: Vec<Vec<[f32; 2]>> = poly
+        .rings
+        .iter()
+        .map(|r| r.iter().map(|q| [q.x * ppp + shift.x, q.y * ppp + shift.y]).collect())
+        .collect();
+    let spans = crate::diagram::scanline_spans(&rings, cy0 as i32, cy1 as i32);
+    let c = poly.fill.to_array().map(|v| f32::from(v) / 255.0);
+    for (y, a, b) in crate::diagram::region_runs(&spans) {
+        for x in i64::from(a).max(cx0)..i64::from(b).min(cx1) {
+            let dst = &mut acc[y as usize * w + x as usize];
+            for i in 0..3 {
+                dst[i] = c[i] * 255.0 + dst[i] * (1.0 - c[3]);
+            }
         }
     }
 }
