@@ -35,6 +35,10 @@ arboard = { version = "3.7", default-features = false, features = ["image-data",
 trash = "5"
 
 [target.'cfg(windows)'.dependencies]
+# The Direct2D print back end (`d2d.rs`, #263): the same `windows` 0.58 the accessibility layer already links, with the
+# features of the design's section 4.9; `windows-core` for `#[implement]`'s paths.
+windows-core = "0.58"
+windows = { version = "0.58", features = ["implement", "Foundation", "Foundation_Collections", "Foundation_Metadata", "Foundation_Numerics", "Graphics_Printing", "Graphics_Printing_OptionDetails", "Win32_Foundation", "Win32_System_Com", "Win32_System_WinRT", "Win32_System_WinRT_Printing", "Win32_Storage_Xps", "Win32_Storage_Xps_Printing", "Win32_Graphics_Printing", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_DirectWrite", "Win32_Graphics_Imaging"] }
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_UI_Controls_Dialogs", "Win32_UI_HiDpi", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Com", "Win32_System_Threading", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_Graphics_Printing", "Win32_Security", "Win32_Storage_Xps", "Win32_System_Diagnostics_Debug", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The system file dialogs' owner (rfd's parent).
 raw-window-handle = "0.6"

@@ -10,6 +10,7 @@ mod chandlg;
 mod colordlg;
 mod chansel;
 mod comments;
+mod d2d;
 mod diagram;
 mod diagram_ui;
 mod dialogs;
