@@ -628,7 +628,9 @@ fn circle_line(p: &egui::Painter, c: (i32, i32), r: i32, color: Color32, dots: b
         return;
     }
     if !dots {
-        p.circle_stroke(centre, rr, Stroke::new(1.0f32, color));
+        // egui strokes a circle outside its radius: the 1 px ring lies from `r - 1` to `r` about the centre, as the
+        // pixels of `circle_pixels` do.
+        p.circle_stroke(centre, rr - 0.5, Stroke::new(1.0f32, color));
         return;
     }
     let n = ((std::f32::consts::TAU * rr / 2.0).ceil() as i32).max(24);
@@ -2446,6 +2448,22 @@ mod tests {
     use super::*;
     use crate::app::{Command, Pane};
 
+    /// The solid circle of a vector page lies on the pixels GDI's Ellipse draws: from `r - 1` to `r` about the centre
+    /// (the walked ring's outer radius is the box's, its pen 1 px).
+    #[test]
+    fn a_vector_circle_lies_on_the_pixels_of_the_ellipse() {
+        let (c, r) = ((60, 50), 40);
+        let rec = crate::vector::Recorder::painted(Vec2::new(120.0, 100.0), 1.0, |ctx| circle_line(&ctx.layer_painter(egui::LayerId::background()), c, r, Color32::BLACK, false));
+        let rings = rec.rings();
+        assert_eq!(rings.len(), 1, "{:?}", rec.calls);
+        let (outer, inner, pen) = rings[0];
+        assert!((outer - r as f32).abs() < 1e-3 && (inner - (r as f32 - 1.0)).abs() < 1e-3 && pen == 1.0, "{outer} {inner} {pen}");
+        // The pixels' own extent: the box from c - r to c + r.
+        let px = circle_pixels(c, r);
+        let (lo, hi) = (px.iter().map(|p| p.0).min().unwrap(), px.iter().map(|p| p.0).max().unwrap() + 1);
+        assert_eq!((c.0 - lo, hi - c.0), (r, r));
+    }
+
     /// The zoom gate scales over the client less 8 / 16 px (`0x4379e0`),
     /// not over the painted plane.
     #[test]
@@ -3629,7 +3647,8 @@ mod tests {
         assert!((on - 30.0).abs() < 3.1, "half of 60 px is ink: {on}");
         assert!(line.len() <= 12, "one segment per dash, not one rect per pixel: {}", line.len());
         let (ring, _) = painted(true, size, |p| circle_line(p, (100, 100), 60, AXES, false));
-        assert!(matches!(&ring[..], [c] if matches!(&c.shape, egui::Shape::Circle(k) if k.radius == 59.5 && k.center == Pos2::new(100.0, 100.0))), "{ring:?}");
+        // Outside its radius: the 1 px ring from 59 to 60 (the Ellipse box's).
+        assert!(matches!(&ring[..], [c] if matches!(&c.shape, egui::Shape::Circle(k) if k.radius == 59.0 && k.center == Pos2::new(100.0, 100.0))), "{ring:?}");
         let (dots, _) = painted(true, size, |p| circle_line(p, (100, 100), 60, FRAME, true));
         assert!(dots.len() > 10 && dots.len() < 200 && dots.iter().all(|c| !matches!(c.shape, egui::Shape::Mesh(_))), "{} dashes", dots.len());
         // Screen: the pixel meshes.

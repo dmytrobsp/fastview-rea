@@ -11,9 +11,6 @@ use crate::raster::Canvas;
 use crate::spool;
 use eframe::egui::{self, Color32, Vec2};
 
-/// Our extension: a PDF file as the last «Имя» entry.
-pub const PDF_ENTRY: &str = "Файл PDF… (FastView-REA)";
-
 #[derive(Default)]
 pub struct PrintUi {
     pub setup: PageSetup,
@@ -34,7 +31,7 @@ pub struct PrintUi {
 pub struct PrintDlg {
     pub doc: usize,
     pub ticks: [bool; 5],
-    /// Index into the printers, `printers.len()` = the PDF file.
+    /// Index into the printers.
     pub printer: usize,
     /// The shown printer's spooler fields, read when it is chosen.
     pub details: Option<(usize, [String; 4])>,
@@ -186,7 +183,7 @@ impl App {
     fn printers_refresh(&mut self) {
         let (list, default) = spool::printers();
         self.print.printers = list;
-        if self.print.printer.as_ref().is_none_or(|p| p != PDF_ENTRY && !self.print.printers.contains(p)) {
+        if self.print.printer.as_ref().is_none_or(|p| !self.print.printers.contains(p)) {
             self.print.printer = default.filter(|d| self.print.printers.contains(d)).or_else(|| self.print.printers.first().cloned());
         }
     }
@@ -195,21 +192,20 @@ impl App {
     pub fn print_open(&mut self) {
         let Some(di) = self.active else { return };
         self.printers_refresh();
-        let n = self.print.printers.len();
-        let printer = self.print.printer.as_ref().and_then(|p| self.print.printers.iter().position(|x| x == p)).unwrap_or(n);
+        let printer = self.print.printer.as_ref().and_then(|p| self.print.printers.iter().position(|x| x == p)).unwrap_or(0);
         self.print.dialog = Some(PrintDlg { doc: di, ticks: self.docs[di].print_ticks, printer, details: None });
     }
 
     /// The application printer's paper (the last choice of «Печать», at
-    /// start the system default); A4 without one or for the PDF entry.
+    /// start the system default); A4 without one.
     fn app_paper(&mut self) -> spool::Paper {
         self.printers_refresh();
-        self.print.printer.as_deref().filter(|p| *p != PDF_ENTRY).and_then(spool::paper).unwrap_or(spool::Paper::whole("A4", crate::printout::A4_MM))
+        self.print.printer.as_deref().and_then(spool::paper).unwrap_or(spool::Paper::whole("A4", crate::printout::A4_MM))
     }
 
     /// The orientation «Свойства...» of the application printer chose (`Some(portrait)`), if one did.
     fn chosen_orientation(&self) -> Option<bool> {
-        self.print.printer.as_deref().filter(|p| *p != PDF_ENTRY).and_then(spool::chosen_portrait)
+        self.print.printer.as_deref().and_then(spool::chosen_portrait)
     }
 
     /// 57609 Предварительный просмотр: no dialog, the stored checkboxes;
@@ -229,7 +225,7 @@ impl App {
         let setup = self.print.setup.with_driver_orientation(chosen);
         let mut job = self.print_job(di, Device::printable(setup.oriented(paper.mm), setup.oriented_margins(paper.margins), PREVIEW_DPI), setup);
         // The diagram pages at the application printer's scale.
-        let printer = self.print.printer.as_deref().filter(|p| *p != PDF_ENTRY).map(|p| spool::device(p, &setup));
+        let printer = self.print.printer.as_deref().map(|p| spool::device(p, &setup));
         job.attrib_dpi = printer.map_or(spool::PDF_DPI, |d| d.dpi);
         job.dev.stock_t = printer.and_then(|d| d.stock_t);
         let two = job.pages.len() >= 2;
@@ -255,88 +251,86 @@ impl App {
         self.print.setup_dlg = Some(SetupDlg { mm: s.margins.map(|m| m as f32 / 100.0), portrait: s.portrait, paper, default, mm_text: s.margins.map(|m| mm_text(m as f32 / 100.0)), invalid: false, focus_top: false });
     }
 
-    /// Render and send a job for document `di` (`printer` None = PDF file).
-    fn print_run(&mut self, di: usize, printer: Option<String>) {
+    /// Render and send a job for document `di` to `printer`.
+    fn print_run(&mut self, di: usize, printer: String) {
         let setup = self.print.setup;
-        let dev = match &printer {
-            Some(p) => spool::device(p, &setup),
-            None => Device::sheet(&setup, spool::PDF_DPI),
-        };
+        let dev = spool::device(&printer, &setup);
         let job = self.print_job(di, dev, setup);
         let fonts = self.print.fonts.clone();
-        // The printing status window, up before the first page is made and over the frame until the job ends (#262);
-        // the PDF file entry has none.
-        let status = printer.as_deref().map(|p| crate::printstatus::Status::open(crate::sysdlg::owner(), &self.docs[di].title(), p));
+        // The printing status window, up before the first page is made and over the frame until the job ends (#262).
+        let status = crate::printstatus::Status::open(crate::sysdlg::owner(), &self.docs[di].title(), &printer);
         let title = self.docs[di].name.clone();
-        match printer {
-            // StartDoc of a driver that asks for a file (Print to PDF, XPS, OneNote) shows a dialog of its own and runs
-            // its modal loop where it is called: outside the egui frame, from a posted message, like every system
-            // dialog (#190).
-            Some(p) => {
-                let status = status.expect("opened for a printer");
-                let count = job.pages.len().max(1);
-                // Windows: the pages are made one by one inside the job, each between its StartPage and EndPage, so the
-                // status window's page line advances as they are made (#307). The job runs outside the frame, on this
-                // thread; it reaches the program through the pointer only while it makes a page (see `AppPtr`).
-                #[cfg(windows)]
-                let job = {
-                    let app = AppPtr(self as *mut App);
-                    let serial = self.docs[di].serial;
-                    crate::sysdlg::Job::Print(Box::new(move || {
-                        let app = app;
-                        let mut job = job;
-                        let mut make = |i: usize| {
-                            // With nothing ticked MFC still prints one empty sheet.
-                            if job.pages.is_empty() {
-                                return Some(Canvas::white(dev.w, dev.h));
-                            }
-                            // SAFETY: see `AppPtr`: no reference to the program is live while a page is made.
-                            let app = unsafe { &mut *app.0 };
-                            job.di = app.docs.iter().position(|d| d.serial == serial)?;
-                            Some(app.render_page(&fonts, &job, i, false))
-                        };
-                        spool::print(&p, &title, count, &mut make, &dev, &setup, &status).is_ok()
-                    }))
-                };
-                // Elsewhere CUPS takes the whole job as one PDF, and the job may run at once inside this frame: the pages
-                // are made first, here.
-                #[cfg(not(windows))]
-                let job = {
-                    let mut pages: Vec<Option<Canvas>> = if job.pages.is_empty() { vec![Some(Canvas::white(dev.w, dev.h))] } else { (0..job.pages.len()).map(|i| Some(self.render_page(&fonts, &job, i, false))).collect() };
-                    crate::sysdlg::Job::Print(Box::new(move || {
-                        let mut make = |i: usize| pages.get_mut(i).and_then(Option::take);
-                        spool::print(&p, &title, count, &mut make, &dev, &setup, &status).is_ok()
-                    }))
-                };
-                self.pick(job, |app, _, done| {
-                    // MFC's OnFilePrint: a printer DC that fails or a StartDoc
-                    // of −1 shows string 61702 in an MB_OK box (`0x10232bcf`,
-                    // `0x1023303b`); the cause is not shown.
-                    if done.is_none() {
-                        app.dlg.push_alert(MSG_PRINT_FAILED);
-                    }
-                });
-            }
-            None => {
-                // The pages of the PDF file are made first, the file written once the dialog answers.
-                let imgs: Vec<Canvas> = if job.pages.is_empty() {
+        // StartDoc of a driver that asks for a file (Print to PDF, XPS, OneNote) shows a dialog of its own and runs
+        // its modal loop where it is called: outside the egui frame, from a posted message, like every system
+        // dialog (#190).
+        // Windows: the pages are made one by one inside the job, each between its StartPage and EndPage, so the
+        // status window's page line advances as they are made (#307). The job runs outside the frame, on this
+        // thread; it reaches the program through the pointer only while it makes a page (see `AppPtr`).
+        #[cfg(windows)]
+        let job = {
+            let count = job.pages.len().max(1);
+            let app = AppPtr(self as *mut App);
+            let serial = self.docs[di].serial;
+            crate::sysdlg::Job::Print(Box::new(move || {
+                let app = app;
+                let mut job = job;
+                let mut make = |i: usize| {
                     // With nothing ticked MFC still prints one empty sheet.
-                    vec![Canvas::white(dev.w, dev.h)]
-                } else {
-                    (0..job.pages.len()).map(|i| self.render_page(&fonts, &job, i, false)).collect()
-                };
-                // The PDF's file dialog runs outside the frame (#190); the file is written once it answers.
-                let dlg = crate::dialogs::file_dialog().add_filter("PDF", &["pdf"]).set_file_name(format!("{title}.pdf"));
-                self.pick(crate::sysdlg::Job::Save(dlg), move |app, _, picked| {
-                    if let Some((path, _)) = picked {
-                        app.status = match std::fs::write(&path, spool::pdf_bytes(&imgs, &dev)) {
-                            Ok(()) => format!("Сохранено: {}", path.display()),
-                            Err(e) => format!("Ошибка записи: {e}"),
-                        };
+                    if job.pages.is_empty() {
+                        return Some(Canvas::white(dev.w, dev.h));
                     }
-                });
+                    // SAFETY: see `AppPtr`: no reference to the program is live while a page is made.
+                    let app = unsafe { &mut *app.0 };
+                    job.di = app.docs.iter().position(|d| d.serial == serial)?;
+                    Some(app.render_page(&fonts, &job, i, false))
+                };
+                spool::print(&printer, &title, count, &mut make, &dev, &setup, &status).is_ok()
+            }))
+        };
+        // Elsewhere CUPS takes the whole job as one vector PDF, and the job may run at once inside this frame: the
+        // document is made first, here.
+        #[cfg(not(windows))]
+        let job = {
+            let pdf = self.job_pdf(&fonts, &job);
+            crate::sysdlg::Job::Print(Box::new(move || {
+                let _status = status;
+                pdf.and_then(|pdf| spool::print_pdf(&printer, &title, &pdf)).is_ok()
+            }))
+        };
+        self.pick(job, |app, _, done| {
+            // MFC's OnFilePrint: a printer DC that fails or a StartDoc
+            // of −1 shows string 61702 in an MB_OK box (`0x10232bcf`,
+            // `0x1023303b`); the cause is not shown.
+            if done.is_none() {
+                app.dlg.push_alert(MSG_PRINT_FAILED);
             }
-        }
+        });
+    }
+
+    /// «Сохранить в PDF…»: the active document's pages (its stored «Диаграмма» ticks, the page setup's sheet) as a
+    /// vector PDF. The document is made first, here, one page at a time (each scene walked into the PDF and dropped),
+    /// and the file is written when the save dialog (outside the frame, #190) answers.
+    pub fn save_pdf_open(&mut self) {
+        let Some(di) = self.active else { return };
+        let setup = self.print.setup;
+        let job = self.print_job(di, Device::sheet(&setup, spool::PDF_DPI), setup);
+        let fonts = self.print.fonts.clone();
+        let pdf = match self.job_pdf(&fonts, &job) {
+            Ok(pdf) => pdf,
+            Err(e) => {
+                self.status = format!("Ошибка создания PDF: {e}");
+                return;
+            }
+        };
+        let dlg = crate::dialogs::file_dialog().add_filter("PDF", &["pdf"]).set_file_name(format!("{}.pdf", self.docs[di].name));
+        self.pick(crate::sysdlg::Job::Save(dlg), move |app, _, picked| {
+            if let Some((path, _)) = picked {
+                app.status = match std::fs::write(&path, pdf) {
+                    Ok(()) => format!("Сохранено: {}", path.display()),
+                    Err(e) => format!("Ошибка записи: {e}"),
+                };
+            }
+        });
     }
 
     /// The print and page-setup dialogs.
@@ -369,7 +363,7 @@ impl App {
         if dlg.doc >= self.docs.len() {
             return;
         }
-        let names: Vec<String> = self.print.printers.iter().cloned().chain(Some(PDF_ENTRY.to_string())).collect();
+        let names: Vec<String> = self.print.printers.clone();
         if dlg.details.as_ref().is_none_or(|(i, _)| *i != dlg.printer) {
             let d = self.print.printers.get(dlg.printer).map(|p| spool::details(p)).unwrap_or_default();
             dlg.details = Some((dlg.printer, d));
@@ -383,7 +377,7 @@ impl App {
             let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(341, 258), egui::Sense::hover());
             win_group(ui, dlu(client, 8, 4, 323, 97), "Принтер");
             win_label(ui, dlu(client, 16, 20, 36, 8), "Имя:", false, true);
-            if let Some(k) = win_combo_list(ui, dlu(client, 70, 18, 180, 152), egui::Id::new("print_name"), &names, dlg.printer.min(names.len() - 1), true) {
+            if let Some(k) = win_combo_list(ui, dlu(client, 70, 18, 180, 152), egui::Id::new("print_name"), &names, dlg.printer, true) {
                 dlg.printer = k;
             }
             // The driver's dialog (Windows); the chosen settings apply to
@@ -423,7 +417,7 @@ impl App {
             crate::dialogs::group_start(ui);
             preview = win_button(ui, dlu(client, 7, 238, 120, 14), "Предварительный просмотр", false).clicked();
             crate::dialogs::group_start(ui);
-            ok = win_button(ui, dlu(client, 189, 238, 67, 14), "OK", true).clicked();
+            ok = win_button_en(ui, dlu(client, 189, 238, 67, 14), "OK", true, !names.is_empty()).clicked();
             cancel = win_button(ui, dlu(client, 262, 238, 67, 14), "Отмена", false).clicked();
             win_group(ui, dlu(client, 8, 125, 322, 108), "Диаграмма");
             // The check boxes continue the span of OK and Отмена (347 template).
@@ -446,16 +440,17 @@ impl App {
         if setup {
             self.page_setup_open();
         }
-        if ok || preview {
-            self.print.printer = Some(names[dlg.printer.min(names.len() - 1)].clone());
+        // Without a printer nothing is printed (the dialog's OK is greyed; «Сохранить в PDF…» is the way to a file).
+        let ok = ok && !names.is_empty();
+        if let Some(name) = names.get(dlg.printer).filter(|_| ok || preview) {
+            self.print.printer = Some(name.clone());
         }
         let closed = !open || cancel;
         if ok || preview || closed {
             spool::end_properties(ok || preview);
         }
         if ok {
-            let printer = (dlg.printer < self.print.printers.len()).then(|| self.print.printers[dlg.printer].clone());
-            self.print_run(dlg.doc, printer);
+            self.print_run(dlg.doc, names[dlg.printer.min(names.len() - 1)].clone());
         } else if preview {
             // «Предварительный просмотр» (`0x404960`): ends the dialog and
             // opens the preview with the boxes just ticked.
@@ -1025,23 +1020,91 @@ mod tests {
 
     /// #190: the real print's StartDoc (a driver's own save dialog) is not run inside the frame that asks for it: the
     /// command returns at once, the job runs from the posted message, and a failure is the box of the continuation.
-    /// #307: a real print makes no page before its job runs (the pages are made inside the job, one by one); the PDF
-    /// file entry, which writes the file once its dialog answers, makes them first. Red if `print_run` renders every
-    /// page up front again for a printer. (Windows: elsewhere CUPS takes the whole PDF and the pages are made first.)
+    /// #307: a real print makes no page before its job runs (the pages are made inside the job, one by one);
+    /// «Сохранить в PDF…», which writes the file once its dialog answers, makes them first. Red if `print_run` renders
+    /// every page up front again for a printer. (Windows: elsewhere CUPS takes the whole PDF and the pages are made
+    /// first.)
     #[cfg(windows)]
     #[test]
     fn a_real_print_makes_its_pages_inside_the_job_not_before() {
-        let rendered = |printer: Option<String>| {
+        let rendered = |save: bool| {
             let (_guard, _tx) = crate::sysdlg::testing::gate();
             let mut app = App::new();
             app.dispatch(Command::Demo);
             app.docs[0].print_ticks = [true, true, true, true, true];
             let before = crate::printout::PAGES_RENDERED.with(|c| c.get());
-            app.print_run(0, printer);
+            if save {
+                app.dispatch(Command::SavePdf);
+            } else {
+                app.print_run(0, "A printer".into());
+            }
             crate::printout::PAGES_RENDERED.with(|c| c.get()) - before
         };
-        assert_eq!(rendered(Some("A printer".into())), 0, "the job renders its pages itself, later");
-        assert!(rendered(None) > 0, "the PDF file entry renders them first");
+        assert_eq!(rendered(false), 0, "the job renders its pages itself, later");
+        assert!(rendered(true) > 0, "«Сохранить в PDF…» renders them first");
+    }
+
+    /// With no printer installed (a CI runner, a machine without one) the print dialog's OK is greyed and Enter prints
+    /// nothing, the dialog stays; the preview still opens, on A4; «Сохранить в PDF…» is the way to a file.
+    #[test]
+    fn with_no_printer_the_print_dialog_prints_nothing_and_the_preview_is_on_a4() {
+        let enter = vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+        let (_guard, _tx) = crate::sysdlg::testing::gate();
+        let mut app = App::new();
+        app.persist = false;
+        app.dispatch(Command::Demo);
+        crate::spool::stub::with_printers(&[], || app.dispatch(Command::Print));
+        assert!(app.print.dialog.is_some() && app.print.printers.is_empty());
+        let ctx = egui::Context::default();
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, enter);
+        assert!(app.print.dialog.is_some(), "Enter with OK greyed leaves the dialog up");
+        assert!(!app.sysdlg_busy(), "and starts no job");
+        assert!(app.print.printer.is_none());
+        crate::spool::stub::with_printers(&[], || app.dispatch(Command::PrintPreview));
+        let sheet = app.print.preview.as_ref().expect("the preview opens").job.dev.sheet_mm;
+        assert!((sheet.0 - 210.0).abs() < 0.01 && (sheet.1 - 297.0).abs() < 0.01, "A4: {sheet:?}");
+    }
+
+    /// «Сохранить в PDF…» (#263): one command on every platform; the pages of the document's stored ticks are made
+    /// before the save dialog, the file is written when it answers and is a PDF of that many vector pages; a cancelled
+    /// dialog writes nothing.
+    #[test]
+    fn save_as_pdf_writes_the_documents_pages_when_the_dialog_answers() {
+        let dir = std::env::temp_dir().join(format!("fv-savepdf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (answer, pages) in [(Some((dir.join("two.pdf"), None)), 2usize), (None, 0)] {
+            let (_guard, tx) = crate::sysdlg::testing::gate();
+            let mut app = App::new();
+            app.dispatch(Command::Demo);
+            app.docs[0].print_ticks = [true, false, false, true, false];
+            let before = crate::printout::PAGES_RENDERED.with(|c| c.get());
+            app.dispatch(Command::SavePdf);
+            let made = crate::printout::PAGES_RENDERED.with(|c| c.get()) - before;
+            assert!(made >= 2, "the pages are made before the dialog answers: {made}");
+            assert!(app.sysdlg_busy(), "the save dialog is up");
+            tx.send(answer).unwrap();
+            let ctx = egui::Context::default();
+            for _ in 0..400 {
+                app.poll_sysdlg(&ctx);
+                if !app.sysdlg_busy() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(!app.sysdlg_busy());
+            if pages == 0 {
+                assert!(app.status.is_empty() || !app.status.starts_with("Сохранено"), "{}", app.status);
+                continue;
+            }
+            let bytes = std::fs::read(dir.join("two.pdf")).unwrap();
+            assert!(bytes.starts_with(b"%PDF-"));
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(text.contains(&format!("/Count {made}")), "a vector page for each page made");
+            assert!(!text.contains("/Subtype/Image"), "no page-sized bitmap");
+            assert!(app.status.starts_with("Сохранено: "), "{}", app.status);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1051,7 +1114,7 @@ mod tests {
             let mut app = App::new();
             app.dispatch(Command::Demo);
             app.dlg.alerts.clear();
-            app.print_run(0, Some("A printer".into()));
+            app.print_run(0, "A printer".into());
             assert!(app.sysdlg_busy(), "the job waits for its turn outside the frame");
             assert!(app.dlg.alerts.is_empty(), "nothing is printed or reported inside the frame");
             tx.send(answer).unwrap();

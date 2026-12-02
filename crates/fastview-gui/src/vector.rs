@@ -774,6 +774,26 @@ impl Recorder {
         r
     }
 
+    /// What `paint` draws on a `size` (points) screen at `ppp` pixels a point, painted in vector mode and walked.
+    pub fn painted(size: Vec2, ppp: f32, paint: impl FnMut(&eframe::egui::Context)) -> Recorder {
+        let layer = crate::scene::with_vector(|| crate::raster::capture(size, ppp, 1.0, &eframe::egui::FontDefinitions::default(), paint));
+        let mut scene = Scene::white((size.x * ppp).round() as usize, (size.y * ppp).round() as usize, 96.0 * ppp);
+        scene.layers.push(layer);
+        Recorder::of(&scene)
+    }
+
+    /// The outer and inner radius of the stroke rings among the ellipse calls (the stroke's centre radius ± half its
+    /// width), each with the ring's width, device px.
+    pub fn rings(&self) -> Vec<(f32, f32, f32)> {
+        self.calls
+            .iter()
+            .filter_map(|c| match c {
+                Call::Ellipse { radius, stroke: Some((w, _)), .. } => Some((radius.x + w / 2.0, radius.x - w / 2.0, *w)),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn runs(&self) -> impl Iterator<Item = &GlyphRun> {
         self.calls.iter().filter_map(|c| if let Call::Glyphs(r) = c { Some(r) } else { None })
     }

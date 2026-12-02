@@ -1716,6 +1716,8 @@ pub enum Command {
     LoadSettings,
     Print,         // 57607 Ctrl+P: the print dialog
     PrintPreview,  // 57609
+    /// Our extension (#263): the document's pages as a vector PDF file («Сохранить в PDF…»), on every platform.
+    SavePdf,
     PageSetup,     // 57605
     ExportImage,   // our extension: a PNG of the window
     Copy,          // Ctrl+C
@@ -2484,6 +2486,7 @@ impl App {
                 | Command::Open
                 | Command::Print
                 | Command::PrintPreview
+                | Command::SavePdf
                 | Command::Save
                 | Command::SaveAs
                 | Command::LoadSettings
@@ -2549,6 +2552,7 @@ impl App {
             Command::LoadSettings => self.load_settings_command(),
             Command::Print => self.print_open(),
             Command::PrintPreview => self.print_preview_open(),
+            Command::SavePdf => self.save_pdf_open(),
             Command::PageSetup => self.page_setup_open(),
             Command::ExportImage => self.request_image_export(),
             Command::Copy => self.copy_channels_for_merge(),

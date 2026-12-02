@@ -504,6 +504,17 @@ impl App {
         self.page_scene(fonts, job, idx, preview, Target::Raster).rasterise()
     }
 
+    /// The job's pages as one vector PDF (design of #263, §2.5): each page's scene on the vector target walked into the
+    /// writer and dropped, so only one page's shapes live at a time. A job with nothing ticked is one empty sheet (as MFC
+    /// prints one).
+    pub fn job_pdf(&mut self, fonts: &egui::FontDefinitions, job: &Job) -> Result<Vec<u8>, String> {
+        let mut pdf = crate::pdfout::Writer::new(&job.dev);
+        for i in 0..job.pages.len() {
+            pdf.page(&self.page_scene(fonts, job, i, false, Target::Vector));
+        }
+        pdf.finish()
+    }
+
     /// Page `idx` of a job as a [`Scene`] (design of #263, §2.1): the header and footer, the oscillogram slice or the
     /// diagram, the frame round R, each a layer with its own scale, offset and clip. `Target::Raster` layers rasterise
     /// to today's page; `Target::Vector` ones keep their shapes only and the painters emit geometry (`scene::vector`).
@@ -547,7 +558,7 @@ impl App {
                 // GDI draws every line at the scale shown in its full colour; a pixel-centre test would drop the thin
                 // ones in a beat pattern, an average would pale them.
                 let density = bitmap.unwrap_or(ppp);
-                let ss = if target == Target::Raster && density < 1.0 { slice_oversample(size_pt, density) } else { 1.0 };
+                let ss = if density < 1.0 { slice_oversample(size_pt, density) } else { 1.0 };
                 let this = &*self;
                 let mut layer = raster::capture(size_pt, density, ss, fonts, |ctx| this.paint_osc_slice(ctx, job.di, plan, slice, 0.0));
                 layer.scale = ppp;
@@ -1594,8 +1605,8 @@ mod dump {
             fonts.font_data.insert("cyr".into(), egui::FontData::from_owned(bytes));
             fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "cyr".into());
         }
-        let imgs: Vec<Canvas> = (0..job.pages.len()).map(|i| app.render_page(&fonts, &job, i, false)).collect();
-        std::fs::write(path, crate::spool::pdf_bytes(&imgs, &dev)).unwrap();
+        let pdf = app.job_pdf(&fonts, &job).unwrap();
+        std::fs::write(path, pdf).unwrap();
     }
 
     // ---- The Scene (#263, U2) ------------------------------------------------------------------------------------
@@ -1763,6 +1774,40 @@ mod dump {
             eprintln!("differences from ({}, {}) to ({}, {}); first old {:?} new {:?}", f % a.w, f / a.w, l % a.w, l / a.w, a.px[f], b.px[f]);
         }
         bad.len()
+    }
+
+    /// The oscillogram slice sits at the same place on the vector page as on the raster preview: egui lays the slice out
+    /// (label and value columns measured by glyph advances rounded to the capture's pixels), so a vector slice captured
+    /// at the page's own low density (110 dpi: half a pixel a point) was laid out on coarse metrics and its time axis sat
+    /// about 6 device px left of the preview's. Both targets capture below one pixel a point at the same supersampling now.
+    /// The vertical grid lines of both targets, in device px, are the same.
+    #[test]
+    fn the_vector_slice_sits_where_the_raster_previews_does() {
+        let fonts = crate::app_fonts();
+        let mut app = scene_app(1700.0);
+        let setup = PageSetup::default();
+        let verticals = |sc: &Scene| {
+            let l = sc.layers.iter().find(|l| l.clip.is_some() && l.size.y > 100.0).expect("the slice layer");
+            let mut xs: Vec<f32> = l
+                .shapes
+                .iter()
+                .filter_map(|cs| match &cs.shape {
+                    egui::Shape::LineSegment { points, .. } if (points[0].x - points[1].x).abs() < 1e-3 && (points[0].y - points[1].y).abs() > 50.0 => Some(l.offset.x + points[0].x * l.scale),
+                    _ => None,
+                })
+                .collect();
+            xs.sort_by(f32::total_cmp);
+            xs.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+            xs
+        };
+        for dpi in [110.0, 150.0, 300.0] {
+            let job = app.print_job(0, Device::sheet(&setup, dpi), setup);
+            let raster = verticals(&app.page_scene(&fonts, &job, 0, true, Target::Raster));
+            let vector = verticals(&app.page_scene(&fonts, &job, 0, true, Target::Vector));
+            assert!(raster.len() > 10, "{dpi} dpi: the grid's lines: {}", raster.len());
+            assert_eq!(raster.len(), vector.len(), "{dpi} dpi");
+            assert!(raster.iter().zip(&vector).all(|(a, b)| (a - b).abs() < 0.01), "{dpi} dpi: raster {:?} vector {:?}", &raster[..3], &vector[..3]);
+        }
     }
 
     /// The raster target is today's `render_page`, at a client width of 1700 pt (a wide monitor: the slice is drawn at

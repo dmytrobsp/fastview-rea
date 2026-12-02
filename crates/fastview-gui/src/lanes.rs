@@ -869,10 +869,11 @@ pub(crate) fn press_pos(i: &egui::InputState) -> Option<egui::Pos2> {
 /// the right and bottom edges left out, its middle white over the line
 /// (VM).
 fn sample_mark(p: &egui::Painter, q: Pos2, color: Color32) {
-    // A vector page (#263): the ring as a circle, white inside, a 1 pt pen (the 4 x 4 box's pen runs 1.5 from the centre).
+    // A vector page (#263): the ring as a circle, white inside, a 1 pt pen. egui strokes a circle OUTSIDE its radius, so
+    // the white disc of radius 1 has the pen from 1 to 2 from the centre: the 4 x 4 box of the ring.
     if crate::scene::vector() {
-        p.add(Shape::circle_filled(q, 1.5, Color32::WHITE));
-        p.add(Shape::circle_stroke(q, 1.5, Stroke::new(1.0f32, color)));
+        p.add(Shape::circle_filled(q, 1.0, Color32::WHITE));
+        p.add(Shape::circle_stroke(q, 1.0, Stroke::new(1.0f32, color)));
         return;
     }
     // Whole pixels, unfeathered, the point rounded as the line's
@@ -5955,9 +5956,30 @@ mod menu_tests {
         let v = series_shapes(1.0, true, |p| sample_mark(p, q, c));
         assert!(v.len() == 2 && v.iter().all(|s| matches!(s.shape, Shape::Circle(_))), "{v:?}");
         let rings: Vec<_> = v.iter().filter_map(|s| match &s.shape { Shape::Circle(c) => Some(c), _ => None }).collect();
-        assert!(rings.iter().all(|r| r.center == q && r.radius == 1.5));
+        assert!(rings.iter().all(|r| r.center == q && r.radius == 1.0), "egui strokes outside the radius");
         assert!(rings.iter().any(|r| r.fill == Color32::WHITE) && rings.iter().any(|r| r.stroke.color == c && r.stroke.width == 1.0));
         let s = series_shapes(1.0, false, |p| sample_mark(p, q, c));
         assert!(matches!(&s[0].shape, Shape::Mesh(m) if m.vertices.len() == 48));
+    }
+
+    /// The vector mark is as big as the preview raster's: the ring walked at 2 px a point spans 8 x 8 px with a pen of
+    /// 2 px, the box of the ink the raster draws (it was 11 x 11 with a 3 px ring when the pen was taken as centred).
+    #[test]
+    fn a_vector_sample_mark_is_as_big_as_the_rasters() {
+        let (size, ppp, q, c) = (Vec2::new(40.0, 30.0), 2.0, Pos2::new(15.0, 12.0), Color32::from_rgb(10, 120, 200));
+        let rec = crate::vector::Recorder::painted(size, ppp, |ctx| sample_mark(&ctx.layer_painter(egui::LayerId::background()), q, c));
+        let rings = rec.rings();
+        assert_eq!(rings.len(), 1, "{:?}", rec.calls);
+        let (outer, inner, pen) = rings[0];
+        let layer = crate::raster::capture(size, ppp, 1.0, &egui::FontDefinitions::default(), |ctx| sample_mark(&ctx.layer_painter(egui::LayerId::background()), q, c));
+        let mut scene = crate::scene::Scene::white(80, 60, 192.0);
+        scene.layers.push(layer);
+        let canvas = scene.rasterise();
+        let ink: Vec<(usize, usize)> = (0..canvas.h).flat_map(|y| (0..canvas.w).map(move |x| (x, y))).filter(|&(x, y)| canvas.get(x, y) != [255, 255, 255]).collect();
+        let span = |f: fn(&(usize, usize)) -> usize| ink.iter().map(f).max().unwrap() - ink.iter().map(f).min().unwrap() + 1;
+        let want = span(|p| p.0);
+        assert_eq!((want, span(|p| p.1)), (8, 8), "the raster's mark is 4 x 4 pt of 2 px");
+        assert!((2.0 * outer - want as f32).abs() < 0.01, "the walked ring spans {} px against the raster's {want}", 2.0 * outer);
+        assert!((outer - inner - 2.0).abs() < 0.01 && pen == 2.0, "a 2 px ring: {outer} {inner} {pen}");
     }
 }
