@@ -2545,7 +2545,9 @@ mod window_tests {
     }
 
     /// No help UI (#56, the user's decision): «Параметры страницы» shows no «Справка» (the original's PSD_SHOWHELP
-    /// button), and the «?» button is gone (#318).
+    /// button), and the «?» button is gone (#318). Our page setup is drawn here (Linux, macOS); Windows' is the
+    /// system's, without PSD_SHOWHELP.
+    #[cfg(not(windows))]
     #[test]
     fn there_is_no_help_ui() {
         let mut app = demo(&[]);
@@ -2565,13 +2567,7 @@ mod window_tests {
             })
             .collect();
         assert!(app.page_setup_is_up(), "Page Setup is up");
-        // Ours (Linux, macOS) is drawn here; Windows' own is the system's, and its «Справка» is left out by its flags.
-        #[cfg(not(windows))]
-        {
-            assert!(texts.iter().any(|t| t == "Отмена"), "its buttons are drawn: {texts:?}");
-            assert!(!texts.iter().any(|t| t.contains("Справка")), "no «Справка»: {texts:?}");
-        }
-        #[cfg(windows)]
+        assert!(texts.iter().any(|t| t == "Отмена"), "its buttons are drawn: {texts:?}");
         assert!(!texts.iter().any(|t| t.contains("Справка")), "no «Справка»: {texts:?}");
     }
 
@@ -3094,6 +3090,9 @@ mod window_tests {
         // 25 px top band and the column's header).
         let target = Pos2::new(menu.left() + 300.0, menu.top() + 25.0 + 27.0 + 15.0);
         w.run(vec![egui::Event::PointerMoved(Pos2::new(menu.left() + 230.0, print.y))]);
+        // Windows' page setup is a system dialog: held up by the test gate, so the frames cannot see it ended.
+        #[cfg(windows)]
+        let _gate = crate::sysdlg::testing::gate();
         w.press(egui::PointerButton::Primary, target, target);
         assert!(w.app.page_setup_is_up(), "page setup opened from the right column");
     }
