@@ -1,7 +1,8 @@
 # Vector printing through the system print window (#263)
 
 Status: **approved by the maintainer on 2026-12-02** (with answers 7 and 8 below). Drafted 2026-12-01; consolidated 2026-12-02 after the user's answers
-1–6; revised 2026-12-02 after the fresh builder's read and the controller's rulings (a)–(d). Milestone 0.7.3. One
+1–6; revised 2026-12-02 after the fresh builder's read and the controller's rulings (a)–(d); updated 2026-12-02 after the
+U1 spike (go), the user's answer 6′ and U2's accepted deviations. Milestone 0.7.3. One
 design: the earlier PrintDlgEx / GDI draft is superseded (see "History of decisions").
 
 ## Intent (the maintainer's words, 2026-11-30 / 2026-12-01, with the answers of 2026-12-01)
@@ -11,7 +12,9 @@ design: the earlier PrintDlgEx / GDI draft is superseded (see "History of decisi
   a free library (krilla, answer 1).
 - On Windows the system shows the print window: the modern Windows 10/11 print window with its live page preview
   (answer 2), our five «Диаграмма» ticks among its options, and nothing else (answer 5: no PrintDlgEx fallback). The
-  printer, copies, page range, paper and orientation come from Windows. Our printing status window goes (answer 6).
+  printer, copies, page range, paper and orientation come from Windows. The system window closes as soon as Print is
+  accepted and Windows then shows no progress and no cancel, so ours keeps a small non-modal status window while the
+  pages are made, with «Отмена» (answer 6′, replacing answer 6).
 - Page setup on Windows is the system's PageSetupDlg, its sample picture showing our page (answers 2, 3).
 - «Сохранить в PDF…» is a separate command (answer 4) — on all three platforms (controller's ruling (b)).
 - Linux and macOS keep our egui print dialog (without its «Файл PDF…» entry, ruling (b)), page setup and preview;
@@ -54,12 +57,12 @@ design: the earlier PrintDlgEx / GDI draft is superseded (see "History of decisi
 | `raster.rs` | `render_input` = run egui + tessellate + CPU-rasterise | split into `capture` (run egui, keep shapes) and `rasterise` (tessellate + the existing mesh rasteriser + `Poly` + the oversample-and-shrink of §2.6); `Canvas`, `shrink`, `shrink_ink`, `blit` stay | same |
 | Print command (Ctrl+P, ribbon, QAT, the preview's «Печать») | our egui «Печать» dialog (`print_ui.rs`) | the modern print window (`modernprint.rs`, §4) | our egui dialog, without the «Файл PDF…» entry |
 | The five ticks | our dialog's checkboxes | custom toggle options in the system window, written back to `doc.print_ticks` | our dialog's checkboxes |
-| Page preview before printing | our preview (ribbon) | inside the system window, live, **and** our preview (unchanged UI) | our preview, unchanged |
+| Page preview before printing | our preview (ribbon) | inside the system window, live (our frame is disabled by Windows while it is up), **and** our preview (unchanged UI) | our preview, unchanged |
 | Pages to the printer | `spool.rs` `GdiSink`: a 24-bit DIB per page, `StretchDIBits` | Direct2D back end (`d2d.rs`) → `ID2D1PrintControl` → XPS (vector, real text) | krilla PDF (`pdfout.rs`) → `lp` |
 | `pdf.rs` | hand-written PDF, one Flate RGB image per sheet | deleted; `pdfout.rs` (krilla) | same |
 | PDF file | «Файл PDF…» entry in our dialog's printer list (`PDF_ENTRY`) | command «Сохранить в PDF…» (§4.7) | the same command; the entry goes |
 | Page setup | our egui page setup | `PageSetupDlgW` with our page in its sample (§4.8); no printer → a message box | our egui page setup |
-| `printstatus.rs` | the printing status window, abort proc, cancel between pages | deleted (the system window shows progress and cancel) | its stub deleted |
+| `printstatus.rs` | the printing status window, abort proc, cancel between pages | reworked: a small non-modal window while `MakeDocument` runs — document, page line, «Отмена» calling the package target's `Cancel` (§4.6); the GDI abort proc, its own pump and the frame disabling go | its stub deleted |
 | `spool.rs` Windows | GDI DC, DEVMODE stores, «Свойства...» worker and hook, `GdiSink`, the job loop | only the printer queries stay (`printers`, `paper`, `device` for the default printer: our preview and the page setup use them); the rest goes (§5) | `pdf_bytes` → `pdfout`, `lp`, CUPS helpers |
 | `sysdlg.rs` | `Job::Print` (never run inside a frame; centring hook for the driver's StartDoc dialog) | `Job::Print` renamed `Job::Outside` (never inside a frame), the centring hook deleted; the print window and the page setup start from it | `Job::Outside` for the CUPS job |
 
@@ -81,7 +84,8 @@ A GDI back end is **not built**: nothing needs it (the page-setup miniature is t
   `rasterise` never reads a thread-local (it may run on another thread).
 - `App::page_scene(fonts, job, idx, preview, target) -> Scene` builds, in this order:
   - oscillogram page: the decor layer (scale `k`), a white filled rect R, the slice layer (scale `rw / client_w`,
-    offset R.min, clip R), the frame round R (1 device px, a stroke in a device-space layer);
+    offset R.min, clip R), the frame round R as four 1-device-px filled rects in a device-space layer (a stroked rect
+    came out one pixel off at R's left edge against today's pixels, U2);
   - diagram page: the diagram layer first, then the decor layer, then (s = 1, circle / differential) the 5 px splitter
     strip as a filled rect. Drawing the diagram first and the decor over it gives today's merge rule (decor outside R,
     diagram inside) because the decor paints nothing inside R. The diagram layer's offset and clip follow
@@ -96,8 +100,12 @@ A GDI back end is **not built**: nothing needs it (the page-setup miniature is t
 - What goes from `printout.rs`: the 136-ppi slice bitmap and its nearest-neighbour stretch, the pixel merge loop, and
   `slice_image` (its supersample / `shrink_ink` banding moves into `rasterise`, §2.6, keeping `slice_oversample`,
   `slice_band_rows`, `SLICE_BAND_PX`, `SLICE_RASTER_MAX_PX`). `App::ink_rect` stays.
-- `Device.stock_t` goes (page 1's header pitch is T = 12 everywhere): there is no printer DC on the modern path, so it
-  could not be measured for the job, and our preview would otherwise differ from the print (§8).
+- `Device.stock_t` goes **in U7**, with the printer-DC measurement that is its only producer (`spool.rs` `device()`):
+  page 1's header pitch is then T = 12 everywhere. There is no printer DC on the modern path, so it could not be
+  measured for the job, and our preview would otherwise differ from the print (§8). U2 kept it (no visible change
+  before the GDI path goes).
+- Until U5 / U7 remove the GDI and bitmap-PDF paths, a real print's slice layer carries `bitmap: Some(136.0)` (U2): it
+  is rasterised at 136 ppi and nearest-stretched, today's look; the field goes with the GDI path in U7.
 - Memory: a `Target::Vector` layer drops its egui context and textures after capture (the walker needs only the
   shapes and the font bytes); scenes are walked one at a time and dropped, never kept for a whole job.
 
@@ -202,8 +210,9 @@ Checked on this PC (scratch `try/d2d-try`, no window), `windows` 0.58 on windows
   cluster map 0–5), a run drawn without one has none; brush opacity 0.35, the aligned clip, the stroke width and a
   rotation of −π/2 converted to −90° and composed with a page transform (scale 0.16, offset 30, 40 DIP) all arrive as
   given. This logger is also how U6 tests the sink on CI (§6);
-- not tried here: `ID2D1PrintControl` (it needs a print job) — U1 does it in a clone, including whether the
-  description reaches the XPS `UnicodeString` and the PDF's text.
+- in a clone (U1, 2026-12-02): `ID2D1PrintControl` with these fonts and descriptions printed to Microsoft Print to PDF
+  gives extractable text on every run (Cyrillic, the rotated label), no image and our own glyphs as embedded subsets;
+  through the XPS writer every `Glyphs` carries its `UnicodeString` — and none without the description.
 
 ### 2.5 PDF back end (`pdfout.rs`, krilla, all platforms)
 
@@ -250,9 +259,11 @@ Units build against these; a change is agreed with the controller first.
 
 - **`scene.rs`**: `pub enum Target { Vector, Raster }`. `pub struct Scene { pub size: (usize, usize) /* device px */,
   pub dpi: f32, pub fonts: Arc<FontBytes>, pub layers: Vec<Layer> }`, `impl Scene { pub fn white(w, h, dpi) -> Scene;
-  pub fn rasterise(&self) -> Canvas }`. `pub struct Layer { pub shapes: Vec<ClippedShape>, pub scale: f32 /* device
-  px per point */, pub offset: Vec2 /* device px */, pub clip: Option<Rect> /* device px */, pub crisp: bool, pub
-  oversample: f32, pub raster: Option<RasterParts> /* egui ctx + textures; None for Target::Vector */ }`.
+  pub fn rasterise(&self) -> Canvas }`. `pub struct Layer { pub shapes: Vec<ClippedShape>, pub size: Vec2 /* points;
+  with scale and offset the layer's device rect */, pub scale: f32 /* device px per point */, pub offset: Vec2 /* device
+  px */, pub clip: Option<Rect> /* device px */, pub crisp: bool, pub oversample: f32, pub bitmap: Option<f32> /* the
+  real print's 136-ppi slice bitmap, until U7 removes it */, pub raster: Option<RasterParts> /* egui ctx + textures;
+  None for Target::Vector */ }` (`size` and `bitmap` added by U2, accepted).
   `pub struct Poly { pub rings: Vec<Vec<Pos2>> /* layer points */, pub even_odd: bool, pub fill: Color32 }`.
   `pub fn vector() -> bool`, `pub fn with_vector<R>(f: impl FnOnce() -> R) -> R`.
   `pub struct FaceKey { pub name: String /* key of FontDefinitions.font_data */, pub index: u32 }`;
@@ -262,10 +273,13 @@ Units build against these; a change is agreed with the controller first.
   FnMut(&egui::Context)) -> Layer` (crisp from `CRISP` at that moment; `Target::Vector` callers drop `raster`).
 - **`printout.rs`**: `App::page_scene(&mut self, fonts: &FontDefinitions, job: &Job, idx: usize, preview: bool,
   target: Target) -> Scene`; `App::render_page(..) -> Canvas` = `page_scene(.., Target::Raster).rasterise()`;
-  `pub fn preview_pixels(sheet: &Canvas, job: &Job, idx: usize, want: [usize; 2]) -> Canvas`; `App::capture_diagram`.
+  `pub fn preview_pixels(sheet: &Canvas, job: &Job, idx: usize, want: [usize; 2]) -> Canvas` (a wanted size at or
+  above the sheet returns the sheet, as today; capturing at a higher dpi is the caller's, U7 / U8);
+  `App::capture_diagram`.
 - **`vector.rs`**: `pub fn walk(scene: &Scene, sink: &mut dyn Sink)`; `pub struct Rgba8 { r, g, b, a }` (straight
-  sRGB); `pub struct Placement { pub offset_dip: (f32, f32), pub dip_per_px: f32 }` (used by `d2d.rs`). All coordinates in device px of the printable area (origin its top-left), all widths and dash lengths in
-  device px, strokes centred.
+  sRGB); `pub struct Placement { pub offset_dip: (f32, f32), pub dip_per_px: f32 }` (used by `d2d.rs`).
+  All coordinates in device px of the printable area (origin its top-left), all widths and dash lengths in device
+  px, strokes centred.
   `pub trait Sink { fn clip(&mut self, r: Option<Rect>) /* absolute, replaces the current one; None = page */;
   fn fill_rect(&mut self, r: Rect, c: Rgba8); fn fill_poly(&mut self, rings: &[Vec<Pos2>], even_odd: bool, c: Rgba8);
   fn stroke(&mut self, pts: &[Pos2], closed: bool, width: f32, c: Rgba8, dash: Option<(f32, f32)>);
@@ -302,7 +316,8 @@ The Windows 10/11 print window (Windows.Graphics.Printing `PrintManager`), opene
   `GetForWindow(minsize::frame())` (the frame both runners subclass) → `PrintManager`, kept in `App.print.modern`;
   `PrintTaskRequested` registered once and removed in `on_exit`. The UI thread is an STA: winit calls `OleInitialize`
   because the viewport enables drag and drop (main.rs ~l.494), and the software runner creates its window from the
-  same viewport through `egui_winit::create_window`; U1 confirms in the clone with `CoGetApartmentType`.
+  same viewport through `egui_winit::create_window` (U1: the software runner's UI thread is the main STA; the GPU
+  runner was not measured, it uses the same viewport).
 - Probed in `print_open`, before anything is shown: the manager (factory, `GetForWindow`, `IsSupported()`),
   `DWriteCreateFactory::<IDWriteFactory5>` (Windows 10 1703+, the in-memory font loader), and
   `ApiInformation::IsMethodPresent("Windows.Graphics.Printing.OptionDetails.PrintTaskOptionDetails",
@@ -313,52 +328,84 @@ The Windows 10/11 print window (Windows.Graphics.Printing `PrintManager`), opene
 
 ### 4.2 Command::Print and the task
 
-1. `print_open` (Windows): refused while `App.print.task` is set (the system window is up). It builds the shared
-   `PrintRequest` (document serial, title, ticks, page setup, last job: none) in an `Arc<Mutex<_>>`, keeps a clone in
-   `App.print.task`, and starts `sysdlg::Job::Outside` whose body calls `ShowPrintUIForWindowAsync(frame)`. The
-   returned `IAsyncOperation<bool>` gets a `Completed` handler: `false` or an error posts "task done" (so Print never
-   stays dead when no task was created).
-2. `PrintTaskRequested` (any thread; it touches only the request): `CreatePrintTask(title, handler)`; the handler
-   calls `SetSource(our source)`. The task's options: `Orientation` from the request's `PageSetup.portrait`; copies 1;
+1. `print_open` (Windows): refused while `App.print.task` is set (a task is up or its pages are being made). It builds
+   the shared `PrintRequest` (document serial, title, ticks, page setup, the job generations of §4.3, the cancel flag
+   of §4.6) in an `Arc<Mutex<_>>`, keeps a clone in `App.print.task`, and starts `sysdlg::Job::Outside` whose body
+   calls `ShowPrintUIForWindowAsync(frame)`. That async operation completes about 100 ms later as soon as a **task
+   exists** — it does not wait for the window (U1). Its `Completed` handler: `true` → nothing (the window's end is the
+   task's `Completed`, item 5); `false`, an error, or `GetResults` failing with `0x80070015` (no task was made, no
+   window) → posts "task done" so Print never stays dead.
+2. `PrintTaskRequested` (an MTA worker; it touches only the request): `CreatePrintTask(title, handler)`; the handler
+   (another worker) makes **a new source object for this task** and calls `SetSource` with it (the preview target is
+   per task, §4.3). The task's options: `Orientation` from the request's `PageSetup.portrait`; copies 1;
    `PageRangeOptions`: all pages and a custom set allowed, current page not offered. `DisplayedOptions` is cleared and
    refilled with copies, custom page ranges, orientation, media size, duplex, colour mode, then our five toggles
-   (`CreateToggleOption("fv.tick0".."fv.tick4", TICK_LABELS[k])`, values from the request's ticks).
-3. `OptionChanged` (any thread): for our ids, the new value goes into the request's ticks at once (so the next
-   `Paginate` uses it) and a "write ticks" item is posted to the print queue (the document's `print_ticks`, found by
-   serial; kept whatever the outcome, as today); then `source.InvalidatePreview()`. For a standard option, only
-   `InvalidatePreview()`.
-4. The task's `Completed` (any thread): posts "task done" with its status; the queue item clears `App.print.task` and,
-   for `Failed`, shows `MSG_PRINT_FAILED`.
-5. While the window is up our frame may stay usable (U1 records whether the system disables it): documents are found by
-   serial; Print is refused; Page setup and «Сохранить в PDF…» are allowed (they share nothing with the task).
+   (`CreateToggleOption("fv.tick0".."fv.tick4", TICK_LABELS[k])`, values from the request's ticks). Windows shows only
+   the options the printer supports (copies, duplex and colour are hidden for Print to PDF and the XPS writer); our
+   toggles appear in the main options column, in our order, as labelled On / Off switches (U1).
+3. `OptionChanged` (an MTA worker, a different one each time):
+   - our ids `fv.tickN`: the new value goes into the request's ticks at once, a "write ticks" item is posted to the
+     print queue (the document's `print_ticks`, found by serial; kept whatever the outcome, as today), then
+     `source.InvalidatePreview()` — **only here**;
+   - standard ids (`PageOrientation`, `PageMediaSize`, `com.microsoft.JobCustomPageRange`) and the id-less events
+     (one at start, one per printer change, one when Print is pressed): ignored. The system re-paginates by itself
+     for paper, orientation and printer, sometimes before our handler runs; an extra `InvalidatePreview` of ours made
+     two `Paginate` overlap (U1).
+4. While the system window is up Windows disables our frame; it is enabled again while `MakeDocument` runs (U1). The
+   driver's own dialog (Print to PDF's "Save Print Output As") runs in our process on a print thread before
+   `MakeDocument`, frame disabled; it needs no centring hook. Cancelling it returns to the print window (no
+   `MakeDocument`, no `Completed` yet).
+5. The task's `Completed` (an MTA worker after a print, the preview thread after a cancel): posts "task done" with its
+   status (`Submitted`, `Canceled`, `Failed`); the queue item clears `App.print.task`, closes our status window if it
+   is up, and for `Failed` shows `MSG_PRINT_FAILED` (Windows shows nothing and leaves a 0-byte file).
+6. While pages are being made the frame is usable: documents are found by serial; Print is refused (a design choice,
+   one job at a time with one status window — Windows itself would open a second working window); Page setup and
+   «Сохранить в PDF…» are allowed (they share nothing with the task). Windows remembers the last printer across tasks
+   and restarts.
 
 ### 4.3 Our source (`modernprint.rs`)
 
-One COM object, `#[implement(IPrintDocumentPageSource, IPrintPreviewPageCollection, IPrintDocumentSource)]` (the
-trial builds and casts all three). It is agile (windows-implement answers `IAgileObject`), so the print system calls it
-on its own threads: its state (the preview target, the request `Arc`) sits behind `Mutex`es, never `RefCell`.
+One COM object per task, `#[implement(IPrintDocumentPageSource, IPrintPreviewPageCollection, IPrintDocumentSource)]`.
+It is agile, so the print system calls it on its own threads, **not serialised**: after a printer change two
+`Paginate` overlapped and a `MakePage` ran during one (U1). Its state sits behind `Mutex`es, never `RefCell`.
 
-- `GetPreviewPageCollection(target)`: keeps the `IPrintPreviewDxgiPackageTarget`; returns itself.
-- `Paginate(page, options)`: `options` as `PrintTaskOptions`; `GetPageDescription(1)` gives `PageSize`,
-  `ImageableRect` (DIPs) and `DpiX` / `DpiY`; `ticket_device` makes the `Device` (dpi = `DpiX`, used for line widths
-  and the diagram scale; geometry is in DIPs either way, so `DpiY` ≠ `DpiX` does not matter), with the page setup's
-  margins inside it, `attrib_dpi` = the same dpi. A queue item makes the job (`App::print_job` with the request's
-  ticks); the job is stored in the request; `SetJobPageCount(FinalPageCount, max(n, 1))`.
-- `MakePage(desired, w, h)`: `desired` = `0xFFFF_FFFF` (`JOB_PAGE_APPLICATION_DEFINED`, a constant of ours: not in
-  `windows` 0.58) means page 1; page numbers are 1-based. A queue item takes the request's last job with only `dev`
-  replaced by a raster device (110 dpi, or the wanted dpi when larger — the plan and `attrib_dpi` kept, so the
-  slicing is the print's), makes the page's scene with **`preview = false`** (the system window shows what prints:
-  the company in bold, the URL underlined, vector / frequency running past R), rasterises it and passes it through
-  `preview_pixels` to the wanted pixel size (`w`, `h` DIPs × the monitor's dpi / 96, `dpi::dpi()`). No ticks: a white
-  sheet. The pixels become the initial data of a `B8G8R8A8` D3D11 texture whose `IDXGISurface` goes to
-  `DrawPage(desired, surface, dpi, dpi)`; if the target refuses such a texture, a D2D bitmap on that surface filled
-  with `CopyFromMemory` (U1 decides).
-- `MakeDocument(options, package_target)`: the `Device` is rebuilt from **its own** `options` (`GetPageDescription(1)`),
-  not taken from the last `Paginate` (the paper may have changed, or the preview may be off), and the job remade with
-  the request's ticks. `D2d::print_control(package_target)`; the pages are the queue filtered by
-  `CustomPageRanges` (when the custom set is chosen, else all) through `page_list`; for each page a queue item makes
-  its `Target::Vector` scene, `D2d::page_list(scene, placement(dev))`, `AddPage(list, sheet size in DIPs)`, the scene
-  dropped; then `Close`. Copies and collation are the ticket's.
+- **Job generations.** The request holds `next_gen: u64` and `newest: Option<(u64, Job)>` (the newest *complete* job).
+  Each `Paginate` takes `gen = next_gen++` when it starts; its job is stored only if `gen` is newer than `newest`'s
+  (a stale paginate never replaces a newer job), and only then is its page count sent. `MakePage` uses `newest`
+  (never a half-made job); a `MakePage` that arrives before any complete job waits for the first one (it is queued
+  behind it in the FIFO, §4.5).
+- `GetPreviewPageCollection(doc_target)`: the preview target is **not** a `QueryInterface` of the argument
+  (`E_NOINTERFACE`, U1): it is `doc_target.GetPackageTarget(&ID_PREVIEWPACKAGETARGET_DXGI,
+  &IPrintPreviewDxgiPackageTarget::IID)`, with `ID_PREVIEWPACKAGETARGET_DXGI` = `1a6dd0ad-1e2a-4e99-a5ba-91f17818290e`
+  as **our own constant** (not in `windows` 0.58). It is kept in this task's source only (a second task reaching the
+  first task's target failed with `0x80010108`, U1); returns itself.
+- `Paginate(current, options)`: `current` is `0xFFFF_FFFF` the first time, then the page shown. `options` as
+  `PrintTaskOptions`; `GetPageDescription(1)` gives `PageSize`, `ImageableRect` (DIPs) and `DpiX` / `DpiY`
+  (Print to PDF and the XPS writer: imageable rect = the whole sheet, 600 × 600 dpi; A4 landscape 1122.52 × 793.70
+  DIP, U1); `ticket_device` makes the `Device` (dpi = `DpiX` for line widths and the diagram scale; geometry in DIPs,
+  so `DpiY` ≠ `DpiX` does not matter), with the page setup's margins inside it, `attrib_dpi` = the same dpi. It takes
+  its generation, **posts** a "paginate" item (make the job with the request's current ticks, store it by the
+  generation rule, then `SetJobPageCount(FinalPageCount, max(n, 1))` from the queue — accepted from another thread
+  and later, U1) and **returns `S_OK` at once**. The preview's page count is the job's whole count: Windows ignores the
+  custom range there (U1).
+- `MakePage(desired, w, h)`: `desired` = `0xFFFF_FFFF` (`JOB_PAGE_APPLICATION_DEFINED`, our constant) means page 1 — the
+  first `MakePage` after each `Paginate` asks for it; then 1-based. It **posts** a "preview page" item and **returns
+  `S_OK` at once**. The item takes `newest`'s job with only `dev` replaced by a raster device (110 dpi, or the wanted
+  dpi when larger — the plan and `attrib_dpi` kept, so the slicing is the print's), makes the page's scene with
+  `preview = false` (the system window shows what prints), rasterises it and brings it to the wanted size with
+  `preview_pixels`. Wanted pixels = `w`, `h` (DIPs) × the monitor's dpi / 96 (`dpi::dpi()`). No ticks: a white sheet.
+  The pixels are the initial data of a `DXGI_FORMAT_B8G8R8A8_UNORM` D3D11 texture (`D3D11_BIND_RENDER_TARGET |
+  D3D11_BIND_SHADER_RESOURCE`) whose `IDXGISurface` goes to `DrawPage(desired, surface, dpi, dpi)` with the same dpi
+  — pixel-exact at 150 % (U1; Direct2D on the surface also worked, uploaded pixels are enough). If making the page
+  fails, the item draws a white page: an `E_FAIL` or a page never drawn leaves «Loading preview» for good with no
+  message (U1).
+- `MakeDocument(options, package_target)` **blocks** until the document is closed (an MTA worker). The `Device` is
+  rebuilt from **its own** `options` (`GetPageDescription(1)`), the job remade with the request's ticks.
+  `D2d::print_control(package_target)`. The pages are the queue filtered **by us** through `page_list` with the task's
+  `CustomPageRanges` when the custom set is chosen (Windows passes the range — "2-3" → [(2, 3)] — but prints every
+  page it is given, U1), else all. For each page: a "scene" item through the queue (waited for, §4.5), `D2d::page_list`
+  with `placement(dev)`, `AddPage(list, sheet size in DIPs)`, the scene dropped, the status window's page line moved
+  on, the cancel flag checked (§4.6); then `Close`. Copies and collation are the ticket's, done by the print system.
 
 ### 4.4 The page device and the page setup
 
@@ -371,32 +418,45 @@ on its own threads: its state (the preview target, the request `Arc`) sits behin
 ### 4.5 Threading and access to `App`
 
 The rule: **no print-system callback or event handler touches `App`.** `windows` 0.58 makes every `#[implement]`
-object and every `TypedEventHandler` agile (and `TypedEventHandler::new` requires `Send`), so they are called on
-whatever thread the print system uses — the STA's posted-message delivery does not apply to them.
+object and every `TypedEventHandler` agile, and U1 measured the result: nothing arrives on the UI thread —
+`PrintTaskRequested`, the source handler, `OptionChanged`, `MakeDocument` and the task's progress events on MTA
+workers; `GetPreviewPageCollection`, `Paginate` and `MakePage` on neutral-apartment threads; `CreatePrintTask`,
+`SetSource` and `InvalidatePreview` return at once and their follow-ups come later on other threads.
 
 - **The print queue** (`printq.rs`, Windows): a process-wide `Mutex<VecDeque<Item>>`; `post(item)` pushes and
-  `PostMessageW(minsize::frame(), WM_APP + 0x52)`; `minsize`'s subclass runs `printq::run_all()` on that message.
-  (sysdlg's `QUEUE` is a `thread_local` of the UI thread and cannot be fed from a worker.) Items: make a job (page
-  count), make a scene, write ticks, task done. One FIFO, so a page count never follows stale ticks.
+  `PostMessageW(minsize::frame(), WM_APP + 0x52)`; `minsize`'s subclass runs `printq::run_all()` on that message
+  (a round trip took 0–210 ms in U1). Items: paginate (make the job, count), preview page, scene (for MakeDocument),
+  write ticks, open / update / close the status window, task done. One FIFO.
 - `run_all` reaches `App` through `AppPtr` (moved from `print_ui.rs` to `printq.rs`, its safety comment extended): a
   static `Mutex<Option<AppPtr>>` set when the frame is subclassed and cleared in `on_exit` before `App` drops (and on
   the frame's `WM_DESTROY`); a cleared pointer fails the item. An atomic `IN_FRAME`, set around `App::update` (both
-  runners), makes `run_all` re-post itself instead of running inside a frame — cheap insurance for the invariant.
-  `run_all` never calls the print system, so nothing it runs can wait on a print thread.
-- **A callback off the UI thread** posts its item and waits on a channel with a 30 s timeout; on timeout or failure
-  `Paginate` / `MakePage` return `E_FAIL` and `MakeDocument` stops (`Close`, an error). **A callback on the UI thread**
-  (thread id kept at startup) runs the item inline through the same code, after checking `IN_FRAME` (set: `E_FAIL`
-  and a debug assert); it never waits on itself.
+  runners), makes `run_all` re-post itself instead of running inside a frame. `run_all` calls the print system only
+  to answer (`SetJobPageCount`, `DrawPage`), which return at once; it never waits on a print thread.
+- **Paginate and MakePage post and return** (their answers come from the queue item). **MakeDocument blocks**: per
+  page it posts a "scene" item and waits on a channel with a 30 s timeout; on timeout, a cleared pointer or a failed
+  page it ends the document (`Close`) with an error, so the task's `Completed` is `Failed`.
+- A callback that finds itself on the UI thread (thread id kept at startup; not seen in U1) runs its item inline after
+  checking `IN_FRAME` (set: the item fails, debug assert); it never waits on itself.
 - Scenes cross threads (`Scene: Send`); the D2D factory is multi-threaded; DirectWrite's shared factory is
   thread-safe.
-- U1 records whether `CreatePrintTask`, `SetSource` or `InvalidatePreview` call back synchronously on the calling
-  thread, and which thread each callback and event uses; the rule above holds either way.
 
-### 4.6 Cancel and failure
+### 4.6 Progress, cancel and failure (answer 6′)
 
-- The system window's progress and cancel replace our status window. `MakeDocument` checks between pages whether the
-  job was cancelled (the signal — the package target's status, or `AddPage` failing — is found by U1) and stops with
-  `Close`.
+The system window closes as soon as Print (or the driver's file name) is accepted, and Windows then shows no progress
+and no cancel (U1). Ours keeps a small status window on Windows:
+
+- `printstatus.rs`, reworked: the same native window of our own composition (caption with the program's name, centred
+  over the frame), now **non-modal** — the frame is not disabled, the window has no message pump of its own (it lives
+  in the UI thread's loop) — with two rows, «Документ:» and «Страница:» (`Стр. n из m`), and the «Отмена» button
+  (Enter / Space / Esc as today, handled by the window itself since winit's loop does not run `IsDialogMessage`).
+  The printer and port rows go (the modern path does not tell us the printer).
+- `MakeDocument` posts "open the status window" before its first page, "page n of m" after each `AddPage`, and "close"
+  after `Close`; the task's `Completed` also closes it.
+- «Отмена» sets the request's cancel flag (an atomic). `MakeDocument` checks it before each page and then calls
+  `IPrintDocumentPackageTarget::Cancel()`: the task completes `Canceled` at once, a later `AddPage` fails
+  `0x8007003F` and `Close` `0x8899002B` (both expected after a cancel, not reported), and a file printer leaves a
+  0-byte file (U1). A page already being made finishes first (cancel between pages, as today).
+- A job removed in the spooler (Windows' print queue) does not reach us (U1: `Submitted`, the PDF whole); nothing to do.
 - A page that cannot be made (document closed, `App` gone, timeout) ends `MakeDocument` with an error; the task's
   `Failed` shows `MSG_PRINT_FAILED`.
 
@@ -414,7 +474,7 @@ whatever thread the print system uses — the STA's posted-message delivery does
 
 ### 4.8 System page setup (`pagesetup_win.rs`)
 
-Designed for the recommended answer to Q7 (printer button and paper choice greyed out).
+Q7 answered with the approval (2026-12-02): printer button and paper choice greyed out, as designed here.
 
 - Command::PageSetup (Windows) starts `sysdlg::Job::Outside` running `PageSetupDlgW` (owner `sysdlg::owner()`), flags
   `PSD_INHUNDREDTHSOFMILLIMETERS | PSD_MARGINS | PSD_ENABLEPAGEPAINTHOOK | PSD_DISABLEPRINTER | PSD_DISABLEPAPER |
@@ -440,9 +500,6 @@ Designed for the recommended answer to Q7 (printer button and paper choice greye
     Cached by (document serial, paper, orientation, margins): the sample repaints on every keystroke.
 - OK: margins and orientation stored as today (the `Print Parameters` keys), with the existing `margins_invalid` rule
   (an invalid result keeps the old values).
-- The alternative answer to Q7 (paper enabled) would cost: a stored paper (a new store key), a DEVMODE paper size ↔
-  `PrintMediaSize` mapping to seed the print window, and our preview and «Сохранить в PDF…» on the stored paper —
-  about a day more in U8 and U7.
 - Linux / macOS keep the egui page setup.
 
 ### 4.9 The `windows` crate: features, size, build time (measured)
@@ -452,9 +509,10 @@ Designed for the recommended answer to Q7 (printer button and paper choice greye
   paths) and `windows = "0.58"` with: `implement`, `Foundation`, `Foundation_Collections`, `Foundation_Metadata`,
   `Foundation_Numerics`, `Graphics_Printing`, `Graphics_Printing_OptionDetails`, `Win32_Foundation`,
   `Win32_System_Com`, `Win32_System_WinRT`, `Win32_System_WinRT_Printing`, `Win32_Storage_Xps`,
-  `Win32_Storage_Xps_Printing`, `Win32_Graphics_Direct2D`, `Win32_Graphics_Direct2D_Common`,
-  `Win32_Graphics_Direct3D`, `Win32_Graphics_Direct3D11`, `Win32_Graphics_Dxgi`, `Win32_Graphics_Dxgi_Common`,
-  `Win32_Graphics_DirectWrite`, `Win32_Graphics_Imaging`. `ttf-parser = "0.25"` becomes a direct dependency (all
+  `Win32_Storage_Xps_Printing`, `Win32_Graphics_Printing` (the preview target's `GetPackageTarget`, U1),
+  `Win32_Graphics_Direct2D`, `Win32_Graphics_Direct2D_Common`, `Win32_Graphics_Direct3D`, `Win32_Graphics_Direct3D11`,
+  `Win32_Graphics_Dxgi`, `Win32_Graphics_Dxgi_Common`, `Win32_Graphics_DirectWrite`, `Win32_Graphics_Imaging`.
+  `ttf-parser = "0.25"` becomes a direct dependency (all
   platforms; today transitive through ab_glyph). When eframe moves accesskit to another `windows`, ours follows.
 - Size (measured on gnu, `try/d2d-try` and `try/base-min`, release + thin LTO): the features alone add nothing (the
   same program is byte for byte 416,049 bytes without and with them); the probe's code adds 0.33 MB unstripped /
@@ -484,14 +542,16 @@ Designed for the recommended answer to Q7 (printer button and paper choice greye
 - **Goes (Windows)**:
   - from `print_ui.rs`: the egui print dialog (`print_dialog_ui`, `PrintDlg`, `dialog_gate`, the printer list and
     «Свойства...») and the egui page setup — both `cfg(not(windows))`;
-  - `printstatus.rs` entirely (its non-Windows stub too: the CUPS `spool::print` loses its unused `status` parameter);
+  - from `printstatus.rs`: the GDI abort procedure, the per-thread job state, its own message pump, the frame
+    disabling and the printer / port rows (the window itself stays, reworked, §4.6); its non-Windows stub (the CUPS
+    `spool::print` loses its unused `status` parameter);
   - from `spool.rs`: the GDI job (`print`, `GdiSink`, `feed_pages` / `PageSink` if no non-Windows caller needs them),
     the DEVMODE stores (`JOB_DM`, `SESSION_DM`, `forget_properties`, `end_properties`, `chosen_portrait`), the
     «Свойства...» worker (`properties_start`, `properties`, `PROPS_BUSY`, `claim`, `place_next_dialog`, `place_hook`,
     `driver_dialog_pos`); `print_ui`'s `chosen_orientation` / `with_driver_orientation` become `None` on Windows;
   - `sysdlg`'s centring hook (`wants_centring`, `centre`) and its tests (its only user was the GDI job).
-- **Goes (all)**: `pdf.rs`; `PDF_ENTRY` and its `print_run` branch; `Device.stock_t`; the slice raster code of
-  `printout.rs` that moves into `rasterise` (§2.1).
+- **Goes (all)**: `pdf.rs`; `PDF_ENTRY` and its `print_run` branch; `Device.stock_t` and `Layer.bitmap` (U7); the
+  slice raster code of `printout.rs` that moved into `rasterise` (§2.1, U2).
 - **Stays**: `PageSetup` and its store keys, `Device`, `page_queue`, `osc_plan`, `paged_tops`, the header / footer
   code, `render_page`, `ink_rect`, our preview UI, `AppPtr` (moved to `printq.rs`), the Windows printer queries in
   `spool.rs`, the CUPS helpers, the Linux / macOS dialogs, `sysdlg::Job::Outside` (renamed from `Job::Print`).
@@ -499,7 +559,8 @@ Designed for the recommended answer to Q7 (printer button and paper choice greye
   `cups_margins_from_the_ppd` (the `cm /Im0 Do` assertion becomes "the page content sits on the printable area");
   `pdf::tests` → `pdfout` tests; the print_ui tests that drive the egui dialog or page setup become
   `cfg(not(windows))`, the «Файл PDF…» ones become «Сохранить в PDF…» tests; the driver-dialog and centring tests
-  and the #307 / #262 job-loop and status-window tests go with their code (the CUPS ones stay); tests reading
+  and the #307 job-loop tests go with their code, the #262 status-window tests are rewritten for the non-modal window
+  (the CUPS ones stay); tests reading
   `stock_t` change to T = 12; printout tests that inspect pixels keep working through `render_page` (the raster target
   keeps today's look). Each implementer lists the tests it changes.
 
@@ -519,15 +580,18 @@ Designed for the recommended answer to Q7 (printer button and paper choice greye
   the placement (a non-zero imageable origin), opacity and clips arrive; a WARP replay into a D2D bitmap puts text ink
   where the run's x says. Pure functions: `ticket_device` (non-zero imageable origin, DpiX ≠ DpiY), `page_list`,
   `placement`, the page-setup margins / orientation round trip, the margin-edit parser.
-- **VM (ours only, Hyper-V clone)**: the U1 spike (§9); U7's run: a synthetic 10-page job (oscillogram slices + four
-  diagrams) through the modern window to Microsoft Print to PDF with a page range, copies 2 and two toggles changed
-  (the preview's page count follows); the PDF copied out: text extracts, no page-sized image, page count right; the
+- **VM (ours only, Hyper-V clone)**: the U1 spike (done, §9); U7's run: a synthetic 10-page job (oscillogram slices +
+  four diagrams) through the modern window to Microsoft Print to PDF with a custom page range and two toggles changed
+  (the preview's page count follows the toggles); the PDF copied out: text extracts, no page-sized image, only the
+  range's pages; a second job cancelled from our status window (a 0-byte file, `Canceled`, the window gone); a printer
+  change in the window while the preview loads (no stale page count, no page left loading); the
   same job from today's build for size and time; «Сохранить в PDF…» output compared; the Microsoft XPS Document
   Writer's imageable rect looked at (Print to PDF very likely reports zero margins, so the placement offset is covered
   by the unit test). U8's miniature screenshots at 100 % and 150 %, and the no-printer message (Print to PDF removed in
   a clone).
-- **NOT**: real printers (hardware); Windows 10 (the clones are Windows 11); a machine without D3D11 hardware (WARP
-  is what the clone and the tests use anyway).
+- **NOT**: copies and collation (neither Microsoft Print to PDF nor the XPS Document Writer offers copies, U1; they
+  are the ticket's, done by the print system); real printers (hardware); Windows 10 (the clones are Windows 11); a
+  machine without D3D11 hardware (WARP is what the clone and the tests use anyway).
 
 ## 7. Units and order
 
@@ -536,23 +600,22 @@ its own IMPROVEMENTS.md entry (workflow.md); U9 checks them together.
 
 | # | Unit | Model | Files | Test first |
 |---|---|---|---|---|
-| U1 | **Spike: the modern window in a clone** (a throwaway branch of ours, never merged) | most capable | `print_ui.rs` / a scratch `modernprint.rs` on that branch: Command::Print replaced outright by the modern window, one page drawn by a minimal D2D sink | VM via `hyperv.ps1 run u` and its keys (Ctrl+P; the window's keyboard to toggle and print; the save dialog's file name and Enter; SHOT); a trace file (as `FV_SOFTLOG`) pulled back. Records §9's list. **If it fails, stop and go back to the user** (answer 5) |
+| U1 | **Spike: the modern window in a clone** (a throwaway branch of ours, never merged) — **done, go** (§9) | most capable | `print_ui.rs` / a scratch `modernprint.rs` on that branch: Command::Print replaced outright by the modern window, one page drawn by a minimal D2D sink | VM via `hyperv.ps1 run u` and its keys (Ctrl+P; the window's keyboard to toggle and print; the save dialog's file name and Enter; SHOT); a trace file (as `FV_SOFTLOG`) pulled back. Records §9's list. **If it fails, stop and go back to the user** (answer 5) |
 | U2 | Scene plumbing, raster target, `preview_pixels` (§2.1, §2.6, §3) | standard | `raster.rs`, `scene.rs`, `printout.rs`, `print_ui.rs` (preview callers), `spool.rs` (non-Windows make type) | raster target = today's `render_page` at 1700 pt client width; a page's layers / scales / clips; existing printout tests green |
 | U3 | Vector mode in painters (§2.2) | standard | `lanes.rs`, `diagram_ui.rs`, `scene.rs` (`Poly`), `raster.rs` (`Poly` callback) | one `PathShape` per run, point count ≤ 4 × device columns, #170 / #243 run rules; screen painting unchanged |
 | U4 | Walker + Recorder (§2.3) | most capable | `vector.rs`, `Cargo.toml` (ttf-parser) | header glyph runs: faces, x, em, baseline against egui's raster (DejaVu and em-sized Tahoma) |
 | U5 | krilla PDF back end, «Сохранить в PDF…» on all platforms, CUPS (§2.5, §4.7) | standard | `pdfout.rs`, `spool.rs`, `pdf.rs` deleted, `print_ui.rs`, `app.rs`, `ribbon.rs`, `Cargo.toml` | no image XObject and ToUnicode Cyrillic on a 2-page job |
 | U6 | Direct2D back end (§2.4) | standard | `d2d.rs`, `Cargo.toml` (`windows` features, `windows-core`) | the command-list logger: description text per run, composed placement; WARP replay ink |
-| U7 | Modern print window, print queue (§4.1–4.6) | most capable | `modernprint.rs`, `printq.rs`, `printout.rs` (`printmath`), `minsize.rs` (the message), `app.rs` (`IN_FRAME`, `on_exit`), `print_ui.rs`, `sysdlg.rs`, `softrun.rs` (`IN_FRAME`), deletions of §5 | `ticket_device` / `page_list` / `placement` as pure functions; the queue's timeout and cleared-pointer paths; VM run (§6) |
+| U7 | Modern print window, print queue, job generations, status window; `stock_t` and `Layer.bitmap` removed (§4.1–4.6, §2.1) | most capable | `modernprint.rs`, `printq.rs`, `printstatus.rs` (reworked), `printout.rs` (`printmath`, `stock_t`), `raster.rs` / `scene.rs` (`bitmap`), `minsize.rs` (the message), `app.rs` (`IN_FRAME`, `on_exit`), `print_ui.rs`, `sysdlg.rs`, `softrun.rs` (`IN_FRAME`), `spool.rs`, the deletions of §5; its IMPROVEMENTS.md entries (§8) | `ticket_device` / `page_list` / `placement` as pure functions; the generation rule (a stale paginate never replaces a newer job; a page is made from the newest complete job); the queue's timeout and cleared-pointer paths; the status window's cancel flag; VM run (§6) |
 | U8 | System page setup (§4.8) | standard | `pagesetup_win.rs`, `printout.rs` (`printmath`: the margin-edit parser), `print_ui.rs` | margins / orientation round trip and the margin-edit parser as pure functions; VM: the miniature, the no-printer box |
-| U9 | VM verification, measurements, IMPROVEMENTS.md check (§6, §8) | standard | docs | §6's VM checks; size / time of a 10-page job against today; msvc release size |
+| U9 | VM verification, measurements, IMPROVEMENTS.md check (§6, §8) | standard | docs | §6's VM checks (custom range applied by us, cancel from our status window, printer change during the preview; copies NOT); size / time of a 10-page job against today; msvc release size |
 
 Order:
 1. U1 ∥ U2 ∥ U8 (U2 and U8 do not depend on the spike; U8 uses `AppPtr` where it is, `render_page` at 110 dpi and the
-   `preview_pixels` that U2 extracts — U8 rebases on U2 for it; U1 and U8 each take one clone). U8 waits for Q7's
-   answer only if the user picks the alternative.
+   `preview_pixels` that U2 extracts — U8 rebases on U2 for it; U1 and U8 each take one clone).
 2. U3 ∥ U4 (on U2).
 3. U5 ∥ U6 (on U4's `Sink` and `GlyphRun`; U6 only after U1 passed; its first test drives the sink directly).
-4. U7 (on U1's records, U6).
+4. U7 (on U1's records — the spike passed 2026-12-02 — and U6).
 5. U9.
 
 ## 8. Deliberate changes (IMPROVEMENTS.md entries)
@@ -563,47 +626,58 @@ Order:
   dialog (no «Свойства...» button of ours: the driver's options are inside the window). (U7)
 - Windows: the system page setup with our page in its sample; a message box when no printer is installed. (U8)
 - «Сохранить в PDF…» as a command on all platforms (was a printer-list entry). (U5)
-- Windows: our printing status window gone (the system window shows progress and cancel). (U7)
+- Windows: the printing status window is non-modal and shows the document, the page being made and «Отмена» (the
+  system window closes at Print and shows no progress; our frame is no longer disabled while the pages are made). (U7)
 - Page 1's header pitch is T = 12 on every page and platform (was measured from the printer DC's stock font on
-  Windows). (U2)
+  Windows). (U7)
 
 ## 9. Decided / guessed / open
 
-**Decided by the maintainer**: the user's answers 1–6 below; the controller's rulings (a) no printer → a message box,
-(b) «Сохранить в PDF…» on all platforms and no «Файл PDF…» entry, (c) design for Q7's recommended answer, (d) gnu and
-msvc both built and tested.
+**Decided by the maintainer**: the user's answers 1–5 and 6′ below and the approval's answer 7 (Q7: printer button
+and paper greyed); the controller's rulings (a) no printer → a message box, (b) «Сохранить в PDF…» on all platforms and
+no «Файл PDF…» entry, (c) design for Q7's recommended answer, (d) gnu and msvc both built and tested.
 
 **Designer's decisions** (the builder follows them unless the maintainer overrides): Direct2D back end with glyph runs
 on our own font bytes and their Unicode descriptions; krilla text on our own bytes; vector scenes for print, raster
 scenes with today's oversample for the three previews, one shared display path; waveform decimation per device column;
-no callback touches `App` (print queue, `AppPtr` only on the UI thread outside frames); the window's orientation not
-written back; ticks written back on every change; page ranges filter the queue, copies by the print system; T = 12.
+no callback touches `App` (print queue, `AppPtr` only on the UI thread outside frames); job generations; Paginate /
+MakePage answer from the queue, MakeDocument blocks; the window's orientation not written back; ticks written back on
+every change; page ranges applied by us, copies by the print system; one job at a time; T = 12.
 
 **Settled on this PC (2026-12-02)**: the `windows` features' size and build cost; DirectWrite and krilla take the
 app's modified font bytes; glyph runs follow our positions; the glyph-run description is recorded in the command
 list; transforms compose as designed; command-list replay is exact; the thin-line question (§2.6, measured).
 
-**Only the U1 clone spike can settle** (it shows a window or needs a print job):
-- that the window opens for an unpackaged exe, and where the custom toggles are listed;
-- the thread of every callback and event (PrintTaskRequested, OptionChanged, Completed, GetPreviewPageCollection,
-  Paginate, MakePage, MakeDocument), and whether `CreatePrintTask` / `SetSource` / `InvalidatePreview` call back
-  synchronously; whether our frame is disabled while the window is up; the `ShowPrintUIForWindowAsync` result and the
-  `Completed` status on dismiss;
-- `DrawPage` with an uploaded texture vs a D2D-filled surface; the `desired` page values;
-- `ID2D1PrintControl` with in-memory DirectWrite fonts and glyph-run descriptions: the XPS → Microsoft Print to PDF
-  output has extractable text and our glyphs;
-- `GetPageDescription` for Microsoft Print to PDF and the XPS Document Writer (dpi, imageable rect); how a paper /
-  orientation change reaches `Paginate`;
-- the cancel signal in `MakeDocument`; the software runner's apartment (`CoGetApartmentType`).
+**Settled by the U1 clone spike (2026-12-02, go; `m073/print-u1/report.md`, Windows 11 build 26300, software runner,
+release gnu build)**:
+- the window opens for our unpackaged exe (an ApplicationFrameWindow titled "<task title> - Print"); `IsSupported`,
+  `GetForWindow`, `IsMethodPresent(CreateToggleOption)` and `IDWriteFactory5` all available; the toggles sit in the
+  main options column in our order (§4.2);
+- threads: nothing on the UI thread; `CreatePrintTask` / `SetSource` / `InvalidatePreview` return at once; callbacks
+  overlap (§4.3, §4.5); the frame is disabled while the window is up and enabled during `MakeDocument` (§4.2);
+- `ShowPrintUIForWindowAsync` completes `true` once a task exists, `0x80070015` without one; the task's `Completed`:
+  `Canceled` (Cancel / Esc / ×), `Submitted`, `Failed` (§4.2);
+- preview: the target only through `GetPackageTarget(ID_PREVIEWPACKAGETARGET_DXGI)`; uploaded pixels at DIPs × dpi / 96
+  are pixel-exact; `desired` = `0xFFFF_FFFF` first after each `Paginate`; answers after the callback returned are
+  accepted; an `E_FAIL` leaves «Loading preview» (§4.3);
+- `ID2D1PrintControl` with in-memory fonts and glyph-run descriptions → Microsoft Print to PDF: every run's text
+  extracts (Cyrillic, the rotated label), no image, our own glyphs embedded as subsets with ToUnicode; through the XPS
+  writer every `Glyphs` has `UnicodeString`; without the description, none (§2.4);
+- `GetPageDescription` values for Print to PDF and the XPS writer (whole-sheet imageable rect, 600 dpi: the placement
+  offset is tested by unit test only); paper / orientation / printer changes re-paginate by themselves (§4.3);
+- the custom range reaches us but is not applied by Windows (§4.3); copies are not offered by either driver (§6);
+- cancel: `IPrintDocumentPackageTarget::Cancel()` works as §4.6 says; Windows shows no progress or cancel after Print
+  (→ answer 6′);
+- the software runner's UI thread is the main STA.
+
+**Not measured**: the eframe GPU runner's apartment (same viewport as the software runner); real printers and their
+own UIs; Windows 10.
 
 **Guessed, settled while building**: the miniature's legibility at the sample's size (U8, clone).
 
 ### Open questions for the maintainer
 
-- **Q7 Paper in the page setup**: the system page setup with its printer button and paper choice greyed out
-  (printer and paper chosen in the print window each time; the page setup keeps margins and orientation, as today), or
-  with paper choice enabled (stored and seeded into the print window; about a day more of work)? Recommendation:
-  greyed out. The design is written for it.
+None. Q7 was answered with the approval (printer button and paper greyed: the design as written).
 
 ## The user's answers (2026-12-01, the decisions record)
 
@@ -618,7 +692,11 @@ list; transforms compose as designed; command-list replay is exact; the thin-lin
 4. **Keep «Сохранить в PDF…»** as a separate command; the user may later say how to improve it.
 5. (Q5, ~15:51) **The modern print window only** — no PrintDlgEx fallback (the GDI back end and the PrintDlgEx unit
    drop out unless the modern window's spike fails; then come back to the user).
-6. (Q6) **Our printing status window goes** on Windows (the system shows its own progress).
+6. (Q6) **Our printing status window goes** on Windows (the system shows its own progress). *Superseded by 6′.*
+
+6′. (2026-12-02, «Варіант Б», after the U1 spike showed that the system window closes as soon as Print is accepted and
+   Windows shows no progress and no cancel) **Ours keeps a small non-modal status window on Windows**: the page being
+   made and a «Отмена» that calls the package target's `Cancel`.
 
 Controller's rulings (2026-12-02): (a) no printer installed → the page setup shows a message box saying a printer is
 needed, no egui fallback; (b) «Сохранить в PDF…» is one command on all three platforms (krilla), and the Linux /
@@ -644,6 +722,12 @@ and notes the alternative's cost; (d) the design says how the new code builds an
   otherwise); one display path for the three previews; glyph-run descriptions for D2D text; no callback touches `App`
   (print queue); `Job::Outside`; the miniature's message sequence; MakePage / MakeDocument pinned; interfaces pinned
   (§3); `stock_t` dropped; rulings (a)–(d) applied.
+- 12-02, after the U1 spike (go) and U2: answer 6′ (a non-modal status window of ours with «Отмена»); job generations
+  for the unserialised callbacks; `InvalidatePreview` only for our toggles; the preview target through
+  `GetPackageTarget` with our own GUID constant, one per task; ShowPrintUI's completion means "task created"; Paginate /
+  MakePage post and return, MakeDocument blocks; MakePage uploads pixels; the custom range applied by us; copies NOT
+  testable with the PDF / XPS drivers; U2's `Layer.size` / `Layer.bitmap` and the four-rect frame accepted;
+  `stock_t` moved to U7.
 
 ## Answers for the builder
 
@@ -663,7 +747,8 @@ command list and streamed out intact; a run without one has none. Whether the pr
 windows 0.58 extensions/Foundation/Numerics/Matrix3x2.rs); composition with the page transform measured. krilla's
 rotation in degrees noted (§2.5).
 
-**A3 Off-thread callbacks; events touching `App`.** Holds. Checked: windows-implement 0.58 lib.rs ~l.241 answers
+**A3 Off-thread callbacks; events touching `App`.** Holds (and the U1 spike measured it: no callback or event ever
+arrived on the UI thread, and Paginate / MakePage overlapped — §4.5). Checked: windows-implement 0.58 lib.rs ~l.241 answers
 `IAgileObject`; the WinRT delegates do too (windows 0.58 Foundation mod.rs) and `TypedEventHandler::new` requires
 `Send` (~l.3081). Answer: §4.5 — the shared `PrintRequest`, the process-wide print queue drained on `WM_APP + 0x52` to
 `minsize::frame()`, 30 s timeouts, inline only on the UI thread, `Mutex` state, the queue runner never calls the print
@@ -704,10 +789,11 @@ serial, Print refused, Page setup and Save PDF allowed; the async operation's fa
 **U1 harness.** The spike is a throwaway branch of ours with Command::Print replaced outright (no switch), so `run u`
 and its keys drive it; the trace file is pulled back (§7). The extra records are in §9. `GetForWindow` takes
 `minsize::frame()`; the apartment: drag and drop is on in the viewport both runners use (main.rs ~l.494, softrun via
-`egui_winit::create_window`), U1 confirms with `CoGetApartmentType`.
+`egui_winit::create_window`); U1 measured the software runner's UI thread as the main STA.
 
 **U2.** Raster target and the `crisp` / vector-switch scope: §2.1, §2.6, §3. `stock_t`: dropped, T = 12 everywhere,
-listed as a deliberate change (§2.1, §8) — a designer's decision, the controller may overrule. The preview / print
+listed as a deliberate change (§2.1, §8) — moved from U2 to U7 on 2026-12-02 (U2 changes nothing visible), with its
+IMPROVEMENTS.md entry. The preview / print
 difference of diagram pages is explicit in §2.1. Memory: vector layers drop context and textures; scenes are walked
 and dropped (§2.1).
 
