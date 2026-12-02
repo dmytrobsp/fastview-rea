@@ -308,6 +308,10 @@ fn slice_band_rows(w_ras: usize, ss: f32, band_px: f32) -> usize {
     ((band_px / (w_ras.max(1) as f32 * ss)).floor() as usize).max(1)
 }
 
+/// The resolution the page-setup sample's page is laid out at before it is shrunk into the sample (the preview's).
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+const MINIATURE_DPI: f32 = 110.0;
+
 /// The header/footer font: «Arial» 12 screen px cell height.
 const DECOR_FONT: FontId = FontId::proportional(10.5);
 /// The header/footer line pitch `T` (≈ the cell height of that font).
@@ -619,6 +623,31 @@ impl App {
         matches!(job.pages.get(idx), Some(PageKind::Diagram(_))).then(|| job.dev.margin_rect(&job.setup).translate(Vec2::new(job.dev.offset.0 as f32, job.dev.offset.1 as f32)))
     }
 
+    /// The page-setup sample's picture (`pagesetup_win`, #263 / U8): page 1 of the document with `serial`, laid out
+    /// on `paper` (portrait mm and hardware margins; the sheet turned by `setup`'s orientation) with `setup`'s
+    /// margins at the preview's 110 dpi, shrunk to `want` px. `None` when the document is gone.
+    ///
+    /// The one place the miniature's pixels are made: print-u2's `preview_pixels` takes this over when it lands.
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    pub fn miniature(&mut self, serial: u64, setup: PageSetup, paper: &crate::spool::Paper, want: [usize; 2]) -> Option<Canvas> {
+        let di = self.docs.iter().position(|d| d.serial == serial)?;
+        let dev = Device::printable(setup.oriented(paper.mm), setup.oriented_margins(paper.margins), MINIATURE_DPI);
+        let job = self.print_job(di, dev, setup);
+        let fonts = self.print.fonts.clone();
+        let page = if job.pages.is_empty() { Canvas::white(dev.w, dev.h) } else { self.render_page(&fonts, &job, 0, true) };
+        let sheet = page.on_sheet(&job.dev);
+        let (w, h) = (want[0].max(1), want[1].max(1));
+        let mut out = if w < sheet.w { sheet.shrink(w, h) } else { sheet.clone() };
+        // A diagram's 1-pixel pens kept in full colour, as the preview does.
+        if let Some(r) = App::ink_rect(&job, 0).filter(|_| w < sheet.w) {
+            let k = w as f32 / sheet.w as f32;
+            let (x0, y0, x1, y1) = ((r.left() * k).round() as usize, (r.top() * k).round() as usize, (r.right() * k).round() as usize, (r.bottom() * k).round() as usize);
+            let part = sheet.region(r.left() as usize, r.top() as usize, r.width() as usize, r.height() as usize).shrink_ink(x1.saturating_sub(x0).max(1), y1.saturating_sub(y0).max(1));
+            out.blit(&part, x0 as i64, y0 as i64);
+        }
+        Some(out)
+    }
+
     /// A diagram page (`0x441fe0`): the pane's own painter into R, at the
     /// printer/screen scale.
     /// Copy's picture of the oscillogram view (`0x405160`): the screen
@@ -796,6 +825,179 @@ fn frame(c: &mut Canvas, r: Rect) {
     for y in y0..=y1 {
         c.px[y * c.w + x0] = [0; 3];
         c.px[y * c.w + x1] = [0; 3];
+    }
+}
+
+/// The pure arithmetic of the system page setup (`pagesetup_win`, #263 / U8): reading the margin edits, the margins
+/// and orientation the dialog is given and returns, the rectangles of its sample. Every platform builds it, so it is
+/// tested everywhere. Rectangles are `[left, top, right, bottom]` in the sample window's pixels, margins in hundredths
+/// of a millimetre (`PSD_INHUNDREDTHSOFMILLIMETERS`), `[left, top, right, bottom]`.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub mod printmath {
+    use super::PageSetup;
+
+    /// DMORIENT_PORTRAIT / DMORIENT_LANDSCAPE: what the `Page Orientation` key already stores (1, 2).
+    pub fn dm_orientation(portrait: bool) -> i16 {
+        if portrait {
+            1
+        } else {
+            2
+        }
+    }
+
+    /// The orientation a DEVMODE reports: only landscape (2) is landscape (the store's own rule).
+    pub fn portrait_from_dm(orientation: i16) -> bool {
+        orientation != 2
+    }
+
+    /// A margin edit's text in hundredths of a millimetre: digits with at most one decimal sign, the locale's
+    /// (comma or point: either is read), an optional «mm» / «мм» after it. A third decimal rounds the second. `None`
+    /// for an empty, negative or otherwise unreadable text.
+    pub fn parse_margin_edit(text: &str) -> Option<i32> {
+        let lower = text.trim().to_lowercase();
+        let t = lower.strip_suffix("mm").or_else(|| lower.strip_suffix("мм")).unwrap_or(&lower).trim();
+        let (int, frac) = match t.find([',', '.']) {
+            Some(i) => (&t[..i], &t[i + 1..]),
+            None => (t, ""),
+        };
+        if (int.is_empty() && frac.is_empty()) || !int.chars().chain(frac.chars()).all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let whole: i32 = if int.is_empty() { 0 } else { int.parse().ok().filter(|&v| v <= 9999)? };
+        let digit = |k: usize| frac.chars().nth(k).map_or(0, |c| c as i32 - '0' as i32);
+        let hundredths = digit(0) * 10 + digit(1) + i32::from(digit(2) >= 5);
+        Some(whole * 100 + hundredths)
+    }
+
+    /// The four margin edits (left, top, right, bottom): all four readable, or `None`.
+    pub fn margins_from_edits(texts: [&str; 4]) -> Option<[i32; 4]> {
+        let mut m = [0; 4];
+        for (v, t) in m.iter_mut().zip(texts) {
+            *v = parse_margin_edit(t)?;
+        }
+        Some(m)
+    }
+
+    /// Whether the sample is a landscape sheet (its full-page rectangle is wider than tall).
+    pub fn is_landscape(full: [i32; 4]) -> bool {
+        full[2] - full[0] > full[3] - full[1]
+    }
+
+    /// A portrait paper of `mm` turned by the orientation the sample shows.
+    pub fn sheet_mm(paper: (f32, f32), landscape: bool) -> (f32, f32) {
+        if landscape {
+            (paper.1, paper.0)
+        } else {
+            paper
+        }
+    }
+
+    /// The margins the sample's rectangles say, for when the edits cannot be read: the margin rectangle's distance
+    /// from each side of the full-page rectangle over its size, on a sheet of `sheet` mm. `None` for an empty one.
+    pub fn margins_from_rects(full: [i32; 4], margin: [i32; 4], sheet: (f32, f32)) -> Option<[i32; 4]> {
+        let (w, h) = ((full[2] - full[0]) as f32, (full[3] - full[1]) as f32);
+        if w < 1.0 || h < 1.0 {
+            return None;
+        }
+        let hund = |px: i32, len: f32, mm: f32| ((px.max(0) as f32 / len * mm * 100.0).round()) as i32;
+        Some([hund(margin[0] - full[0], w, sheet.0), hund(margin[1] - full[1], h, sheet.1), hund(full[2] - margin[2], w, sheet.0), hund(full[3] - margin[3], h, sheet.1)])
+    }
+
+    /// Where the margin rectangle sits in the full-page rectangle for `margins` on a sheet of `sheet` mm (the
+    /// inverse of [`margins_from_rects`]): the frame drawn over our picture, whose own picture is the sheet.
+    pub fn margin_rect(full: [i32; 4], sheet: (f32, f32), margins: [i32; 4]) -> [i32; 4] {
+        let (w, h) = ((full[2] - full[0]) as f32, (full[3] - full[1]) as f32);
+        let px = |hmm: i32, len: f32, mm: f32| (hmm as f32 / 100.0 / mm * len).round() as i32;
+        [full[0] + px(margins[0], w, sheet.0), full[1] + px(margins[1], h, sheet.1), full[2] - px(margins[2], w, sheet.0), full[3] - px(margins[3], h, sheet.1)]
+    }
+
+    /// The page setup after the dialog returned `margins` and a DEVMODE orientation (`None`: none reported), on a
+    /// default printer whose portrait paper is `paper` mm: the new margins and orientation, or `old` when the margins
+    /// overlap or leave the paper (comdlg32 refuses those itself; this is the same rule behind it).
+    pub fn setup_from_result(old: &PageSetup, margins: [i32; 4], orientation: Option<i16>, paper: (f32, f32)) -> PageSetup {
+        let portrait = orientation.map_or(old.portrait, portrait_from_dm);
+        let new = PageSetup { margins, portrait };
+        if crate::print_ui::margins_invalid(margins.map(|m| m as f32 / 100.0), new.oriented(paper)) {
+            *old
+        } else {
+            new
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_margin_edit_reads_with_either_decimal_sign() {
+            for (text, hund) in [("20", 2000), ("20,00", 2000), (" 12,5 ", 1250), ("12.34", 1234), ("0,07", 7), (",5", 50), ("5.", 500), ("12,345", 1235), ("12,344", 1234), ("7,5 mm", 750), ("7,5мм", 750), ("0", 0)] {
+                assert_eq!(parse_margin_edit(text), Some(hund), "{text:?}");
+            }
+            for bad in ["", "  ", "-3", "1,2,3", "1.2.3", "abc", "12 3", "1e3", "99999", ",", "mm"] {
+                assert_eq!(parse_margin_edit(bad), None, "{bad:?}");
+            }
+        }
+
+        #[test]
+        fn the_four_edits_are_all_or_nothing() {
+            assert_eq!(margins_from_edits(["12,5", "7", "3,25", "0"]), Some([1250, 700, 325, 0]));
+            assert_eq!(margins_from_edits(["12,5", "", "3,25", "0"]), None);
+        }
+
+        #[test]
+        fn margins_and_orientation_round_trip_through_the_dialog() {
+            let old = PageSetup { margins: [1234, 2345, 987, 1111], portrait: true };
+            let a4 = (210.0, 297.0);
+            for portrait in [true, false] {
+                let given = PageSetup { portrait, ..old };
+                let back = setup_from_result(&old, given.margins, Some(dm_orientation(given.portrait)), a4);
+                assert_eq!(back, given, "portrait {portrait}");
+            }
+            // The key's own value (1 / 2) is the DEVMODE's.
+            let mut v = std::collections::HashMap::new();
+            PageSetup { portrait: false, ..old }.store(&mut v);
+            assert_eq!(v["Print Parameters/Page Orientation"], dm_orientation(false).to_string());
+            // No orientation reported: the old one stays.
+            assert!(!setup_from_result(&PageSetup { portrait: false, ..old }, old.margins, None, a4).portrait);
+            // An orientation other than landscape is portrait.
+            assert!(portrait_from_dm(0) && portrait_from_dm(1) && !portrait_from_dm(2));
+        }
+
+        #[test]
+        fn margins_that_leave_the_paper_keep_the_old_ones() {
+            let old = PageSetup { margins: [1234, 2345, 987, 1111], portrait: true };
+            let a4 = (210.0, 297.0);
+            // Landscape turns the paper: 297 wide, 210 tall.
+            let ok = setup_from_result(&old, [14000, 1000, 14000, 1000], Some(2), a4);
+            assert_eq!((ok.margins, ok.portrait), ([14000, 1000, 14000, 1000], false));
+            let bad = setup_from_result(&old, [14000, 10000, 14000, 11100], Some(2), a4);
+            assert_eq!(bad, old, "top + bottom exceed the 210 mm side");
+            assert_eq!(setup_from_result(&old, [10600, 0, 10500, 0], Some(1), a4), old, "left + right exceed 210 mm");
+        }
+
+        #[test]
+        fn the_samples_rectangles_and_the_margins_agree() {
+            // A portrait A4 sample, 91 x 130 px at (134, 13).
+            let full = [134, 13, 225, 143];
+            let sheet = sheet_mm((210.0, 297.0), is_landscape(full));
+            assert_eq!(sheet, (210.0, 297.0));
+            let margins = [2000, 2000, 2000, 2000];
+            let r = margin_rect(full, sheet, margins);
+            assert_eq!(r, [134 + 9, 13 + 9, 225 - 9, 143 - 9]);
+            let back = margins_from_rects(full, r, sheet).unwrap();
+            // A pixel is 2.3 mm wide here: the rectangle can say the margins to a pixel only.
+            for (b, m) in back.iter().zip(margins) {
+                assert!((b - m).abs() <= 250, "{back:?}");
+            }
+            // Landscape: the sheet is turned and so is the sample.
+            let wide = [100, 20, 230, 111];
+            assert!(is_landscape(wide) && !is_landscape(full));
+            assert_eq!(sheet_mm((210.0, 297.0), true), (297.0, 210.0));
+            // A full rectangle with no size gives no margins.
+            assert_eq!(margins_from_rects([5, 5, 5, 50], [5, 5, 5, 50], (210.0, 297.0)), None);
+            // Zero margins sit on the rectangle.
+            assert_eq!(margin_rect(full, sheet, [0; 4]), full);
+        }
     }
 }
 
