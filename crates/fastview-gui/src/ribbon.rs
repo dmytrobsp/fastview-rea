@@ -1,10 +1,9 @@
 //! The Office-2007-style ribbon: quick-access toolbar, tab strip and command
-//! groups. Layout mirrors the original (QAT: open/save/print/undo/redo; tabs
-//! Главная / ОМП; groups Объединение · Диаграммы · Видимость · Вычисления ·
-//! Осциллограмма; ОМП tab: Параметры · Анализ — a toggle with the result bar,
-//! `omp_ui.rs`). See `docs/original/specs/ui.md`.
+//! groups. Layout mirrors the original (QAT: open/save/print/undo/redo; the
+//! one tab Главная; groups Объединение · Диаграммы · Видимость · Вычисления ·
+//! Осциллограмма). See `docs/original/specs/ui.md`.
 
-use crate::app::{App, Command, Pane, RibbonTab, ValueMode};
+use crate::app::{App, Command, Pane, ValueMode};
 use crate::icons::{self, Icon};
 use crate::oscgeom::PixelLines;
 use crate::theme::Skin;
@@ -188,25 +187,6 @@ fn small_h() -> f32 {
 }
 
 impl App {
-    /// The wheel over the ribbon steps its tabs (CMFCRibbonBar's
-    /// OnMouseWheel, VM): a notch down the next, up the previous, stopping
-    /// at either end; not with a modifier, nor in the print preview.
-    pub fn ribbon_wheel(&mut self, ui: &egui::Ui, rect: egui::Rect) {
-        if self.print.preview.is_some() || !ui.rect_contains_pointer(rect) {
-            return;
-        }
-        let (deltas, mods) = ui.input(|i| (crate::lanes::wheel_deltas(&i.events), i.modifiers));
-        if !mods.is_none() {
-            return;
-        }
-        let tabs = [RibbonTab::Home, RibbonTab::Omp];
-        for d in deltas {
-            let at = tabs.iter().position(|t| *t == self.tab).unwrap_or(0);
-            let next = if d < 0.0 { (at + 1).min(tabs.len() - 1) } else { at.saturating_sub(1) };
-            self.tab = tabs[next];
-        }
-    }
-
     pub fn ribbon_ui(&mut self, ui: &mut egui::Ui) {
         let p = self.skin.palette();
         let mut cmds: Vec<Command> = Vec::new();
@@ -641,17 +621,13 @@ impl App {
             // frames (VM, 1280 × 800).
             ui.add_space(-1.0);
             ui.spacing_mut().item_spacing.x -= 2.0;
-            for (n, (label, tab)) in [("Главная", RibbonTab::Home), ("ОМП", RibbonTab::Omp)].into_iter().enumerate() {
-                let r = ribbon_tab(ui, label, self.tab == tab, p);
-                self.kt_rects.push((crate::keytips::Target::Tab(n), r.rect, true));
-                if r.double_clicked() {
-                    cmds.push(Command::ToggleRibbonMin);
-                } else if r.clicked() {
-                    self.tab = tab;
-                }
-                if r.secondary_clicked() {
-                    open_min_menu(ui, r.rect.left_bottom());
-                }
+            let r = ribbon_tab(ui, "Главная", true, p);
+            self.kt_rects.push((crate::keytips::Target::Tab(0), r.rect, true));
+            if r.double_clicked() {
+                cmds.push(Command::ToggleRibbonMin);
+            }
+            if r.secondary_clicked() {
+                open_min_menu(ui, r.rect.left_bottom());
             }
             self.tab_row_right(ui, p, &mut cmds);
         });
@@ -679,10 +655,7 @@ impl App {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                     // MFC's reduction (L9.91): every panel's layouts measured
                     // in an invisible pass, then the category plan.
-                    let groups: &[(&str, usize)] = match self.tab {
-                        RibbonTab::Home => &HOME_GROUPS,
-                        RibbonTab::Omp => &OMP_GROUPS,
-                    };
+                    let groups: &[(&str, usize)] = &HOME_GROUPS;
                     let avail = ui.available_width();
                     let most = groups.iter().map(|g| g.1).max().unwrap_or(1);
                     // Once per tab: the layouts' widths do not change.
@@ -694,10 +667,7 @@ impl App {
                         child.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                         child.spacing_mut().item_spacing.x = 0.0;
                         let mut sink = Vec::new();
-                        match self.tab {
-                            RibbonTab::Home => self.ribbon_home(&mut child, &mut sink),
-                            RibbonTab::Omp => self.ribbon_omp(&mut child, &mut sink),
-                        }
+                        self.ribbon_home(&mut child, &mut sink);
                     }
                     ui.data_mut(|d| d.remove::<usize>(measure_id()));
                     let widths: Vec<Vec<f32>> = groups
@@ -725,10 +695,7 @@ impl App {
                     // The panels set their own gaps (`ribbon_group`).
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        match self.tab {
-                            RibbonTab::Home => self.ribbon_home(ui, &mut cmds),
-                            RibbonTab::Omp => self.ribbon_omp(ui, &mut cmds),
-                        }
+                        self.ribbon_home(ui, &mut cmds);
                     });
                 });
             if blue {
@@ -761,7 +728,7 @@ impl App {
         ribbon_group(ui, p, "Объединение", 1, |ui, step| {
             // 57637 needs the clipboard and no pending paste; 57634 a selected
             // file channel; 57643 / 57644 the undo / redo counts.
-            let can_paste = self.active_doc().is_some_and(|d| self.clip.available() && !crate::omp_ui::has_pending_paste(d));
+            let can_paste = self.active_doc().is_some_and(|d| self.clip.available() && !crate::merge_ui::has_pending_paste(d));
             let can_copy = self.active_doc().is_some_and(|d| d.can_copy());
             let (undo, redo) = self.active_doc().map_or((false, false), |d| (!d.undo.is_empty(), !d.redo.is_empty()));
             let r = ui.add_enabled_ui(can_paste, |ui| big_button(ui, p, Icon::Paste, "Вставить")).inner;
@@ -1112,34 +1079,6 @@ impl App {
             pv.cmd = Some(c);
         }
         self.kt_rects.extend(kt.into_inner());
-    }
-
-    /// Category «ОМП», panel ОМП: 32807 Параметры (always enabled with a
-    /// document) and 32806 Анализ (a toggle, checked while the result is
-    /// shown, disabled while pasted channels are pending); both greyed with
-    /// no document. Neither switches the view.
-    fn ribbon_omp(&mut self, ui: &mut egui::Ui, cmds: &mut Vec<Command>) {
-        let p = self.skin.palette();
-        let doc = self.active_doc();
-        let has_doc = doc.is_some();
-        let can_run = doc.is_some_and(|d| !crate::omp_ui::has_pending_paste(d));
-        let shown = doc.is_some_and(|d| d.omp.shown);
-        ribbon_group(ui, p, "ОМП", 1, |ui, _| {
-            ui.add_enabled_ui(has_doc, |ui| {
-                let r = big_button(ui, p, Icon::Params, "Параметры");
-                tips::ribbon_tip(ui, &r, TipImage::Large(Icon::Params), &Command::OmpParams);
-                if r.clicked() {
-                    cmds.push(Command::OmpParams);
-                }
-            });
-            ui.add_enabled_ui(can_run, |ui| {
-                let r = big_button_sel(ui, p, Icon::OmpRun, "Анализ", shown);
-                tips::ribbon_tip(ui, &r, TipImage::Large(Icon::OmpRun), &Command::OmpAnalysis);
-                if r.clicked() {
-                    cmds.push(Command::OmpAnalysis);
-                }
-            });
-        });
     }
 }
 
@@ -1631,7 +1570,7 @@ fn gradient_mesh_h(rect: egui::Rect, a: Color32, b: Color32) -> egui::Shape {
     egui::Shape::mesh(mesh)
 }
 
-/// The active tab under the pointer (VM, Office 2007 Blue, «ОМП»): a gold
+/// The active tab under the pointer (VM, Office 2007 Blue): a gold
 /// frame — (220, 186, 128) on top, the sides (186, 171, 152) → (254, 209,
 /// 94) down to the body —, inside it a (255, 255, 189) column each side and
 /// two cream rows under the top, outside it a 1 px glow on the band.
@@ -1692,7 +1631,7 @@ fn ribbon_tab(ui: &mut egui::Ui, label: &str, active: bool, p: crate::theme::Pal
         // Open at the bottom: the body's colour over the frame's lower edge.
         painter.rect_filled(egui::Rect::from_min_max(egui::pos2(rect.left() + 1.0, rect.bottom()), egui::pos2(rect.right() - 1.0, rect.bottom() + 3.0)), 0.0, bottom);
     } else if resp.hovered() && blue {
-        // Hot (VM, «ОМП» under the pointer): a (152, 187, 233) frame with
+        // Hot (VM, an inactive tab under the pointer): a (152, 187, 233) frame with
         // rounded top corners from a pixel down, open onto the body's line,
         // a light (237, 244, 254) inner line at the sides, the face (196,
         // 221, 251) → (222, 233, 246) over 10 rows, then (213, 227, 239) →
@@ -1705,7 +1644,7 @@ fn ribbon_tab(ui: &mut egui::Ui, label: &str, active: bool, p: crate::theme::Pal
         let face = egui::Rect::from_min_max(egui::pos2(l + 1.0, t + 1.0), egui::pos2(r - 1.0, y22));
         let h = face.height();
         painter.add(gradient_mesh(face, &[(0.0, c(196, 221, 251)), (10.0, c(222, 233, 246)), (10.0, c(213, 227, 239)), (h, c(225, 210, 163))]));
-        // Pixel by pixel (VM, «ОМП» under the pointer, rows 31–52): a glow
+        // Pixel by pixel (VM, an inactive tab under the pointer, rows 31–52): a glow
         // outside each side, the frame, a light column inside it.
         for x in [l - 1.0, r] {
             col(x, t + 3.0, y22, &[(0.0, c(203, 225, 254)), (6.0, c(215, 233, 255)), (h - 3.0, c(197, 222, 255))]);
@@ -1737,7 +1676,6 @@ fn ribbon_tab(ui: &mut egui::Ui, label: &str, active: bool, p: crate::theme::Pal
 /// panel with «Параметры осциллограммы» that once came last is gone, #319)
 /// (clone, 100 - 200 %, #225); its icon-only layout (`Repos` 0x101227d5) is drawable but is not a width step.
 const HOME_GROUPS: [(&str, usize); 4] = [("Объединение", 1), ("Диаграммы", 3), ("Видимость", 1), ("Вычисления", 3)];
-const OMP_GROUPS: [(&str, usize); 1] = [("ОМП", 1)];
 fn group_width_id(title: &str, step: usize) -> egui::Id {
     egui::Id::new(("fv_ribbon_group_w", title, step))
 }

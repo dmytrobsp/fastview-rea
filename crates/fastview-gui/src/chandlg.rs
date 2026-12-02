@@ -356,13 +356,12 @@ fn set_flag(doc: &mut Doc, k: ChanKey, col: usize, v: bool) {
     }
 }
 
-/// Can the name cell be edited? Computed channels (bit 13) answer 398 —
-/// the ОМП's flag channels too; a pasted lane (bit 14) can be renamed
+/// Can the name cell be edited? Computed channels answer 398;
+/// a pasted lane (bit 14) can be renamed
 /// (`0x435ac0`, `0x435b5c`–`0x435b65`).
 pub fn can_rename(doc: &Doc, key: ChanKey) -> Result<(), &'static str> {
     match key {
         ChanKey::Computed(j) if doc.pending_of(j).is_none() => Err(MSG_NO_RENAME_COMPUTED),
-        ChanKey::Digital(i) if doc.dig_computed(i) => Err(MSG_NO_RENAME_COMPUTED),
         _ => Ok(()),
     }
 }
