@@ -20,6 +20,9 @@ eframe = "0.29"
 rfd = "0.14"
 num-complex = "0.4"
 flate2 = "1"
+# The vector printing walker (`vector.rs`): glyph ids and face metrics from the same bytes egui got (the version
+# ab_glyph already uses, MIT / Apache-2.0).
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 
 [target.'cfg(not(windows))'.dependencies]
 # Copy's picture as an image on the system clipboard (Windows uses an EMF).

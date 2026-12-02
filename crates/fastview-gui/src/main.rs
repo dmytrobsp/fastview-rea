@@ -55,6 +55,7 @@ mod sysdlg;
 mod theme;
 mod tips;
 mod util;
+mod vector;
 mod views;
 mod winframe;
 mod windows_dlg;

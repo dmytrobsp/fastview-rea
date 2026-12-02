@@ -8,7 +8,7 @@
 
 use crate::raster::RasterParts;
 use eframe::egui::{self, epaint::ClippedShape, FontDefinitions, Rect, Vec2};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 /// What a page is made for.
@@ -29,27 +29,73 @@ pub struct FaceKey {
     pub index: u32,
 }
 
-/// The bytes of the faces egui was given, shared by every scene of a job.
-pub type FontBytes = HashMap<FaceKey, Arc<[u8]>>;
+/// The faces of a job's fonts as egui was given them (`FontDefinitions`), shared by every scene of a job: each face's
+/// bytes and, for the vector walker to resolve a glyph's face exactly as egui does, the families' fallback lists and
+/// each face's key and tweak. Derefs to the bytes by face (the pinned `HashMap<FaceKey, Arc<[u8]>>`, design §3).
+#[derive(Default)]
+pub struct FontBytes {
+    /// The bytes of each face.
+    pub bytes: HashMap<FaceKey, Arc<[u8]>>,
+    /// `FontDefinitions.families`: each family's face names, in fallback order.
+    #[allow(dead_code)] // read by the vector walker
+    pub families: BTreeMap<egui::FontFamily, Vec<String>>,
+    /// Each face name's key and tweak (`FontData.tweak`).
+    #[allow(dead_code)] // read by the vector walker
+    pub faces: HashMap<String, (FaceKey, egui::epaint::text::FontTweak)>,
+}
 
-/// The bytes of `defs`' faces. The last set built is kept (a job's scenes all ask with the same definitions), so a
+impl std::ops::Deref for FontBytes {
+    type Target = HashMap<FaceKey, Arc<[u8]>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.bytes
+    }
+}
+
+impl FontBytes {
+    /// The faces of `defs`.
+    pub fn new(defs: &FontDefinitions) -> FontBytes {
+        let key = |n: &String, d: &egui::FontData| FaceKey { name: n.clone(), index: d.index };
+        FontBytes {
+            bytes: defs.font_data.iter().map(|(n, d)| (key(n, d), Arc::from(&*d.font))).collect(),
+            families: defs.families.clone(),
+            faces: defs.font_data.iter().map(|(n, d)| (n.clone(), (key(n, d), d.tweak))).collect(),
+        }
+    }
+}
+
+/// The faces of `defs`. The last set built is kept (a job's scenes all ask with the same definitions), so a
 /// page does not copy the fonts again.
 pub fn font_bytes(defs: &FontDefinitions) -> Arc<FontBytes> {
-    type Key = Vec<(String, u32, usize, usize)>;
+    type Key = (Vec<(String, u32, usize, usize, [u32; 4])>, BTreeMap<egui::FontFamily, Vec<String>>);
     thread_local! {
         static LAST: std::cell::RefCell<Option<(Key, Arc<FontBytes>)>> = const { std::cell::RefCell::new(None) };
     }
-    let key: Key = defs.font_data.iter().map(|(n, d)| (n.clone(), d.index, d.font.as_ptr() as usize, d.font.len())).collect();
+    let tweak = |t: &egui::epaint::text::FontTweak| [t.scale, t.y_offset_factor, t.y_offset, t.baseline_offset_factor].map(f32::to_bits);
+    let key: Key = (defs.font_data.iter().map(|(n, d)| (n.clone(), d.index, d.font.as_ptr() as usize, d.font.len(), tweak(&d.tweak))).collect(), defs.families.clone());
     LAST.with(|l| {
         if let Some((k, b)) = &*l.borrow() {
             if *k == key {
                 return b.clone();
             }
         }
-        let bytes: Arc<FontBytes> = Arc::new(defs.font_data.iter().map(|(n, d)| (FaceKey { name: n.clone(), index: d.index }, Arc::from(&*d.font))).collect());
+        let bytes = Arc::new(FontBytes::new(defs));
         *l.borrow_mut() = Some((key, bytes.clone()));
         bytes
     })
+}
+
+/// A filled region of any shape (design §2.2): egui's `PathShape` fills only convex polygons, so a concave or
+/// even-odd region travels as a `Shape::Callback` whose `rect` is the polygon's bounds and whose payload is a `Poly`.
+/// The vector walker turns it into a polygon fill.
+#[derive(Debug, Clone, PartialEq)]
+#[allow(dead_code)] // made by the painters' vector mode
+pub struct Poly {
+    /// The rings, in the layer's points.
+    pub rings: Vec<Vec<egui::Pos2>>,
+    /// Even-odd fill (otherwise non-zero winding).
+    pub even_odd: bool,
+    pub fill: egui::Color32,
 }
 
 /// One egui capture placed on the page.
