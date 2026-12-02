@@ -1601,8 +1601,8 @@ fn active_tab_hot(painter: &egui::Painter, rect: egui::Rect) {
 /// A category tab. The active one as the VM shows it (Office 2007 blue):
 /// 23 px tall, a 1 px (141, 178, 227) frame with rounded top corners, open
 /// at the bottom into the body, filled (244, 249, 255) → (222, 232, 245);
-/// the label in the 9 pt UI font, 12 px of padding each side; an inactive
-/// tab is its label alone.
+/// the label in the 9 pt UI font, 12 px of padding each side. The ribbon has
+/// one tab since #324, always the active one.
 fn ribbon_tab(ui: &mut egui::Ui, label: &str, p: crate::theme::Palette) -> egui::Response {
     let font = egui::FontId::proportional(crate::dpi::font(12.0));
     let text = p.text;
@@ -1620,8 +1620,8 @@ fn ribbon_tab(ui: &mut egui::Ui, label: &str, p: crate::theme::Palette) -> egui:
             active_tab_hot(painter, rect);
         }
     } else {
-        let (top, bottom) = if blue { (Color32::from_rgb(244, 249, 255), Color32::from_rgb(222, 232, 245)) } else { (Color32::WHITE.lerp_to_gamma(p.tab_active, 0.5), p.tab_active) };
-        let frame = if blue { Color32::from_rgb(141, 178, 227) } else { p.group_border };
+        let (top, bottom) = (Color32::WHITE.lerp_to_gamma(p.tab_active, 0.5), p.tab_active);
+        let frame = p.group_border;
         let rounding = egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 };
         painter.rect_filled(rect, rounding, bottom);
         painter.add(gradient_mesh(rect.shrink2(egui::vec2(1.0, 0.0)).with_min_y(rect.top() + 3.0), &[(0.0, top), (rect.height() - 3.0, bottom)]));
