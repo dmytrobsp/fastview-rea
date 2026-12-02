@@ -405,8 +405,8 @@ pub struct Palette {
     /// centres of the 19 above its bottom line).
     pub mdi_tabs: Option<[Color32; 2]>,
     /// The Office 2007 frame's bands (VM): the three rows under the ribbon
-    /// (its bottom line, two shades), the parameters bar's lines and its
-    /// gradient's bottom (from white), the document area's border.
+    /// (its bottom line, two shades), the removed parameters bar's lines and its
+    /// gradient's bottom (from white, kept for the look), the document area's border.
     pub bands: Option<Bands>,
 }
 

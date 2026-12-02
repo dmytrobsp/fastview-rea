@@ -1259,7 +1259,7 @@ impl App {
     }
 
     /// The MDI area: what the docking panes and bars leave (under the
-    /// parameters bar, beside the diagrams — seen on the VM). The tab strip
+    /// ribbon, beside the diagrams — seen on the VM). The tab strip
     /// (20 px on a light band, 1 px edge) sits inside it, and the active
     /// document is framed 2 px in its tab's colour.
     fn view_oscillogram(&mut self, ctx: &egui::Context) {

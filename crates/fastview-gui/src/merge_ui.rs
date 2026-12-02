@@ -196,6 +196,7 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
                     samples: c.data.clone(),
                     // `0x45ad02` → `0x424cb0` (`0x425002`): net_frequency to ch+0x50.
                     own_freq: net_freq.clone(),
+                    own_freq_gen: fvb_core::comtrade::next_freq_gen(),
                     own_rate: 0.0,
                 })
             };
@@ -832,7 +833,7 @@ impl App {
         let failed = d.recompute_with_batch();
         d.set.modified = true;
         if let Some(m) = failed {
-            self.dlg.push_alert(m);
+            self.push_batch_alert(ai, m);
         }
         self.run_omp_silent(ai);
         self.merge = None;
@@ -1511,5 +1512,82 @@ mod tests {
             app.merge_bar_buttons(sync, join);
             assert!(crate::app::stale_flags::swept(&app), "sync {sync}, join {join}");
         }
+    }
+
+    /// A synthetic ASCII record: `secs` seconds at `rate` Hz, four analog channels (a sine of the grid frequency
+    /// with a harmonic each) and two digital ones.
+    fn synth(rate: u32, secs: u32, tag: &str) -> fvb_core::comtrade::Oscillogram {
+        let n = rate * secs;
+        let mut cfg = format!("{tag},SYN,1999
+6,4A,2D
+");
+        for (i, (nm, ph, u)) in [("Ua", "A", "V"), ("Ub", "B", "V"), ("Ia", "A", "A"), ("Ib", "B", "A")].iter().enumerate() {
+            cfg += &format!("{},{nm}{tag},{ph},,{u},1.0,0.0,0.0,-1000000,1000000,1.0,1.0,S
+", i + 1);
+        }
+        cfg += &format!("1,Trip{tag},,,0
+2,Aux{tag},,,0
+50
+1
+{rate},{n}
+01/01/2024,00:00:00.000000
+01/01/2024,00:00:00.030000
+ASCII
+1
+");
+        let mut dat = String::new();
+        for k in 0..n {
+            let t = f64::from(k) / f64::from(rate);
+            let w = 2.0 * std::f64::consts::PI * 50.0 * t;
+            let t_us = (t * 1e6).round() as i64;
+            dat += &format!(
+                "{},{t_us},{:.4},{:.4},{:.4},{:.4},{},{}
+",
+                k + 1,
+                100.0 * w.sin() + 9.0 * (3.0 * w).sin(),
+                100.0 * (w - 2.094).sin(),
+                10.0 * w.cos(),
+                10.0 * (w - 2.094).cos() + 2.0 * (5.0 * w).sin(),
+                u8::from(t > 1.0),
+                u8::from(k % 7 < 3),
+            );
+        }
+        fvb_core::comtrade::parse(&cfg, dat.as_bytes()).unwrap()
+    }
+
+    /// #322: after «Объединить» of records at different rates every merged channel carries a frequency vector with a
+    /// value per sample. The frame's change watch (`track_settings`) renders the settings of the document each frame;
+    /// it must not write those vectors out (it did: ~80 ms a frame on a four-second record, for as long as the
+    /// window was open), yet a change of a vector must still be seen.
+    #[test]
+    fn the_change_watch_does_not_write_the_frequency_vectors_out() {
+        let mut app = App::new();
+        app.add_doc(crate::app::Doc::new(synth(1250, 1, "A"), "a".into()));
+        app.add_doc(crate::app::Doc::new(synth(3333, 1, "B"), "b".into()));
+        app.dispatch(Command::ActivateDoc(1));
+        app.active_doc_mut().unwrap().selection.extend([ChanKey::Analog(0), ChanKey::Analog(2), ChanKey::Digital(0)]);
+        app.copy_channels_for_merge();
+        app.dispatch(Command::ActivateDoc(0));
+        app.paste_channels_for_merge();
+        app.merge_records();
+        let d = app.active_doc().unwrap();
+        assert_eq!(d.osc.sample_rate, 3350.0, "the pasted record's rate rounded to the network frequency");
+        let n = d.osc.time.len();
+        assert_eq!(d.osc.analog.iter().filter(|c| c.own_freq.len() == n).count(), 6, "every merged channel has a vector");
+        app.track_settings();
+        let print = app.active_doc().unwrap().settings_print();
+        assert!(print.len() < 20_000, "the print carries no per-sample text: {} bytes", print.len());
+        assert!(print.contains("NetFreq"));
+        // The save still writes every value.
+        let mut t = app.active_doc().unwrap().set.tree.clone();
+        app.active_doc().unwrap().store_settings(&mut t, false);
+        assert!(t.to_xml().len() > 6 * n, "the saved settings hold the vectors");
+        // A changed vector is a change for the watch.
+        let d = app.active_doc_mut().unwrap();
+        d.set.modified = false;
+        d.osc.analog[0].own_freq[3] += 1.0;
+        d.osc.analog[0].own_freq_gen = fvb_core::comtrade::next_freq_gen();
+        app.track_settings();
+        assert!(app.active_doc().unwrap().set.modified, "a new vector marks the document modified");
     }
 }

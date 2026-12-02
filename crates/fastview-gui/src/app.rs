@@ -888,6 +888,9 @@ pub struct Doc {
     /// Boxes the open raised on the loader's thread (a failing batch of the `.set`'s formulas), shown by the UI
     /// thread when it adds the document.
     pub open_alerts: Vec<String>,
+    /// The bad-channel-name box (`0x162`) has been shown for this record: it shows once per record, and an offer to
+    /// change the names' encoding follows it (ours, #321; [`App::push_batch_alert`]).
+    pub bad_name_noted: bool,
     /// Builds of the derived arrays the document has had since it was made (tests count them: an open builds once, #289).
     #[cfg(test)]
     pub open_recomputes: usize,
@@ -1000,6 +1003,7 @@ impl Doc {
             redo: Vec::new(),
             print_ticks: [true, false, false, false, false],
             open_alerts: Vec::new(),
+            bad_name_noted: false,
             #[cfg(test)]
             open_recomputes: 0,
             #[cfg(test)]
@@ -1718,7 +1722,6 @@ pub enum Command {
     SetPrimaryValues(bool),
     /// 32823 / 32824 / 32852: toggle-all of a flag over the selection.
     ToggleFlag(crate::chansel::ChanFlag),
-    /// 142: show or hide the parameters bar.
     /// 32862 «Каналы»: DIALOG 463.
     ChannelsDialog,
     /// 32866 «Коэффициенты»: DIALOG 477.
@@ -1948,7 +1951,7 @@ pub struct App {
     /// enabled combo boxes and buttons of the merge bar, the document
     /// tabs' ▾ button) this frame: `CopyFocus::Other`.
     pub focus_other: Vec<egui::Rect>,
-    /// The ribbon, the parameters bar and the status bar as last drawn (the status bar last): a press on
+    /// The ribbon and the status bar as last drawn (the status bar last): a press on
     /// them leaves the keyboard focus where it was.
     pub keep_focus_rects: Vec<egui::Rect>,
     /// The frame control (merge bar, ▾) holding egui's keyboard focus at the start of the frame.
@@ -2869,7 +2872,7 @@ impl App {
         let show_primary = self.docs[ai].primary_values();
         // A failing batch is a box with the exception's text (`0x415780` → `0x475680`; its callers ignore the result, #174).
         if let Err(e) = self.docs[ai].run_batch(show_primary) {
-            self.dlg.push_alert(e.to_string());
+            self.push_batch_alert(ai, e.to_string());
         }
     }
 
@@ -3226,8 +3229,9 @@ impl App {
                 let alerts = std::mem::take(&mut doc.open_alerts);
                 self.add_doc(*doc);
                 // A failing batch of the `.set`'s formulas is its box, raised by the open.
+                let di = self.docs.len() - 1;
                 for m in alerts {
-                    self.dlg.push_alert(m);
+                    self.push_batch_alert(di, m);
                 }
                 self.setfile.sync = None;
                 self.remember_recent(path);
@@ -3429,7 +3433,10 @@ impl App {
             // A computed channel's evaluation failure is a box (`0x415780`
             // → `0x475680`).
             Err(m) => {
-                self.dlg.push_alert(m);
+                match self.active {
+                    Some(ai) => self.push_batch_alert(ai, m),
+                    None => self.dlg.push_alert(m),
+                }
                 None
             }
         }

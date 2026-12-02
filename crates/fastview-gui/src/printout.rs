@@ -712,7 +712,7 @@ impl App {
         }
     }
 
-    /// A press on the ribbon, the parameters bar or the status bar takes no
+    /// A press on the ribbon or the status bar takes no
     /// focus in the original (clone, #186): a frame control that held the
     /// keyboard (the merge bar's combo or buttons, the ▾) keeps it, so its keys
     /// still reach it; egui drops the focus of a widget at any press elsewhere.

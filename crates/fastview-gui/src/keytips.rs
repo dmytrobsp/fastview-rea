@@ -1,8 +1,7 @@
 //! Ribbon keytips — MFC's `CMFCRibbonBar` keyboard navigation as the
 //! original gets it (ledger L9.90). Only elements whose text carries keys
 //! after a `\n` have a keytip (no automatic assignment): the application
-//! button «F», the QAT buttons «1» «2» «3» (RebuildKeys numbers them), the
-//! (the «?» button and its «A» are gone, #318); no tab has one, so a category's own keytips
+//! button «F», the QAT buttons «1» «2» «3» (RebuildKeys numbers them); no tab has one, so a category's own keytips
 //! (Вставить «V», Копировать «C») are never reached. In the application
 //! menu the items take the letter after their `&` (Cyrillic — INFERRED) and
 //! Печать «P» / «W»; typed keys are Latin whatever the layout (`0x100add31`),
@@ -32,6 +31,9 @@ pub enum Target {
     /// Печать's main part «P» and its menu part «W».
     PrintMain,
     PrintMenu,
+    /// «Дополнительно» «X» (ours) and, once its page shows, its «О программе...» row «B» (#318).
+    Extras,
+    About,
     /// Recent document `n` (0-based): «&1»…«&9», «1&0» (`0x1011cb1e`).
     Recent(usize),
     /// Category tab `n`: «&Главная» gives «Г» (VM); «ОМП» has no `&`.
@@ -45,8 +47,7 @@ pub enum Target {
 /// The top-left of a keytip box of `size` on its element `r`
 /// (`CMFCRibbonButton::GetKeyTipRect` `0x101033e0`; halves truncate):
 /// the application button at its left + 10, centred on its middle; a QAT
-/// button's box centred across it with its top at the button's middle; a
-/// the
+/// button's box centred across it with its top at the button's middle; the
 /// application menu's rows — large image, text always on the right — end
 /// 4 px right of the 32 px icon and 4 px above the row's bottom, the menu
 /// part's key centred on the row's right edge.
@@ -61,8 +62,9 @@ pub fn tip_origin(target: Target, r: Rect, size: Vec2) -> Pos2 {
         Target::Tab(_) => Pos2::new(cx - half(size.x), r.bottom() - half(size.y)),
         Target::AppItem(_) | Target::PrintMain => Pos2::new(r.left() + crate::dpi::img(32.0) + 4.0 - size.x, r.bottom() - size.y - 4.0),
         Target::PrintMenu => Pos2::new(r.right() - half(size.x), r.bottom() - size.y - 4.0),
+        Target::Extras => Pos2::new(r.left() + crate::dpi::img(32.0) + 4.0 - size.x, r.bottom() - size.y - 4.0),
         // A text-only menu row: at its left, centred on its middle (ours).
-        Target::Recent(_) => Pos2::new(r.left() + 4.0, cy - half(size.y)),
+        Target::Recent(_) | Target::About => Pos2::new(r.left() + 4.0, cy - half(size.y)),
         Target::PreviewTab => Pos2::new(cx - half(size.x), r.bottom() - half(size.y)),
         // The preview's large buttons: centred across, on the bottom edge;
         // the two small ones at their left + 10 on the top edge (VM).
@@ -133,6 +135,8 @@ pub fn tips(level: Level) -> Vec<(&'static str, Target)> {
             ("К", Target::AppItem(2)),
             ("P", Target::PrintMain),
             ("W", Target::PrintMenu),
+            ("X", Target::Extras),
+            ("B", Target::About),
             ("П", Target::AppItem(5)),
             ("Н", Target::AppItem(7)),
             ("А", Target::AppItem(8)),
@@ -264,7 +268,7 @@ impl Keytips {
                 self.prefix = None;
             }
             // The Печать menu part opens its submenu; the level stays.
-            Target::PrintMenu => {}
+            Target::PrintMenu | Target::Extras => {}
             _ => self.exit(),
         }
         Outcome::Activate(t)

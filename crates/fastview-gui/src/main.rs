@@ -1402,7 +1402,7 @@ impl App {
         // Every dialog is modal: while one is up, a backdrop between the
         // panels and the windows takes the pointer, and no shortcuts run.
         // A frame control holding the keyboard focus (the merge bar's combo box and buttons, the tab
-        // list's ▾): a press on the ribbon, the parameters bar or the status bar leaves it there (#186).
+        // list's ▾): a press on the ribbon or the status bar leaves it there (#186).
         self.key_owner = ctx.memory(|m| m.focused()).filter(|f| ctx.read_response(*f).is_some_and(|r| self.focus_other.iter().any(|q| q.contains(r.rect.center()))));
         self.keep_focus_rects.clear();
         self.focus_other.clear();
@@ -1480,8 +1480,8 @@ impl App {
                 ui.painter().px_rect_stroke(r, 0.0, egui::Stroke::new(1.0f32, b.bar_line));
             }
         };
-        // The merge bar (CMergeBar), shown after a paste — docked above the
-        // parameters bar, 62 px with its lines, then 8 px of the brush (VM).
+        // The merge bar (CMergeBar), shown after a paste — docked under the
+        // ribbon, 62 px with its lines, then 8 px of the brush (VM).
         if self.merge.is_some() {
             egui::TopBottomPanel::top("mergebar")
                 .exact_height(62.0)
@@ -2537,6 +2537,24 @@ mod window_tests {
         assert!(!app.show_about);
     }
 
+    /// #318: the About box stays reachable by keys: F10 → «F» (the application menu) → «X» («Дополнительно», ours)
+    /// → «B» («О программе...»).
+    #[test]
+    fn the_about_box_opens_from_the_keyboard() {
+        let mut app = demo(&[]);
+        let ctx = egui::Context::default();
+        let size = Vec2::new(1320.0, 860.0);
+        let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+        frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
+        frames(&mut app, &ctx, size, vec![key(egui::Key::F), vec![], vec![]]);
+        assert_eq!(app.keytips.level, Some(keytips::Level::AppMenu));
+        frames(&mut app, &ctx, size, vec![key(egui::Key::X), vec![], vec![]]);
+        assert!(!app.show_about);
+        assert_eq!(app.keytips.level, Some(keytips::Level::AppMenu), "«X» shows the page and stays in the menu's level");
+        frames(&mut app, &ctx, size, vec![key(egui::Key::B), vec![], vec![]]);
+        assert!(app.show_about, "the About box opened");
+    }
+
     /// #318: «О программе...» is the last row of «Файл» → «Дополнительно» and opens the About box.
     #[test]
     fn about_is_in_the_application_menus_extras_page() {
@@ -2704,10 +2722,11 @@ mod window_tests {
     fn the_differential_push_runs_on_a_small_first_paint() {
         let mut app = demo(&[]);
         let ctx = egui::Context::default();
-        frames_held(&mut app, &ctx, Vec2::new(944.0, 560.0), vec![vec![]; 3], egui::Modifiers::NONE);
+        frames_held(&mut app, &ctx, Vec2::new(944.0, 489.0), vec![vec![]; 3], egui::Modifiers::NONE);
         let v = app.diag.diff;
         assert!(!v.initial_pending, "pushed on the small first paint");
-        // (With the parameters bar gone, #319, a 560 px frame has a little room for y: not asserted.)
+        // 489 px high: the 560 px of the original's first run less the removed parameters bar (67 + 4, #319).
+        assert_eq!(v.oy, 0, "no room to push y");
         frames_held(&mut app, &ctx, Vec2::new(1280.0, 760.0), vec![vec![]; 3], egui::Modifiers::NONE);
         assert_eq!((app.diag.diff.ox, app.diag.diff.oy), (v.ox, v.oy), "kept after the frame grows");
     }
@@ -6266,7 +6285,7 @@ mod window_tests {
         assert_eq!(method(&w), 0, "the focus stayed");
     }
 
-    /// A press on the ribbon, the parameters bar or the status bar leaves the
+    /// A press on the ribbon or the status bar leaves the
     /// keyboard focus where it was (clone, #186: the merge bar's combo box
     /// keeps it through presses on a ribbon tab and on ribbon buttons, and ↓
     /// then changes the method): egui's focus stays on the bar's control.

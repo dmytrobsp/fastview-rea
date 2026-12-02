@@ -359,6 +359,8 @@ impl App {
                                 menu_rects.extend([(crate::keytips::Target::PrintMain, r.rect, enabled), (crate::keytips::Target::PrintMenu, r.rect, true)]);
                             } else if k < 10 {
                                 menu_rects.push((crate::keytips::Target::AppItem(k), r.rect, enabled));
+                            } else {
+                                menu_rects.push((crate::keytips::Target::Extras, r.rect, true));
                             }
                             if r.hovered() {
                                 sub = opens;
@@ -406,7 +408,11 @@ impl App {
                                     ("Экспорт изображения окна (PNG)…", Command::ExportImage),
                                     ("О программе...", Command::About),
                                 ] {
-                                    if recent_row(ui, label, None).clicked() {
+                                    let row = recent_row(ui, label, None);
+                                    if cmd == Command::About {
+                                        menu_rects.push((crate::keytips::Target::About, row.rect, true));
+                                    }
+                                    if row.clicked() {
                                         cmds.push(cmd);
                                         ui.close_menu();
                                     }
@@ -673,14 +679,14 @@ impl App {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                     // MFC's reduction (L9.91): every panel's layouts measured
                     // in an invisible pass, then the category plan.
-                    let groups: &[(&str, usize, bool)] = match self.tab {
+                    let groups: &[(&str, usize)] = match self.tab {
                         RibbonTab::Home => &HOME_GROUPS,
                         RibbonTab::Omp => &OMP_GROUPS,
                     };
                     let avail = ui.available_width();
                     let most = groups.iter().map(|g| g.1).max().unwrap_or(1);
                     // Once per tab: the layouts' widths do not change.
-                    let measured = groups.iter().all(|&(t, n, _)| (0..n).all(|k| ui.data(|d| d.get_temp::<f32>(group_width_id(t, k)).is_some())));
+                    let measured = groups.iter().all(|&(t, n)| (0..n).all(|k| ui.data(|d| d.get_temp::<f32>(group_width_id(t, k)).is_some())));
                     for step in (0..most).filter(|_| !measured) {
                         ui.data_mut(|d| d.insert_temp(measure_id(), step));
                         let far = egui::Rect::from_min_size(egui::pos2(-30000.0, 0.0), egui::vec2(10000.0, 200.0));
@@ -696,13 +702,14 @@ impl App {
                     ui.data_mut(|d| d.remove::<usize>(measure_id()));
                     let widths: Vec<Vec<f32>> = groups
                         .iter()
-                        .map(|&(t, n, single)| {
+                        .map(|&(t, n)| {
                             let mut v: Vec<f32> = (0..n).map(|k| ui.data(|d| d.get_temp::<f32>(group_width_id(t, k))).unwrap_or(0.0)).collect();
                             let cw = collapsed_width(ui, t);
                             // No collapse step when the panel is no wider
-                            // than its button, or a single element under
-                            // 1.5 × it (`RecalcWidths` `0x10125189`).
-                            if !(v[0] <= cw || (single && v[0] <= 1.5 * cw)) {
+                            // than its button (`RecalcWidths` `0x10125189`;
+                            // its 1.5 × rule for a single element was only
+                            // the removed blank panel's, #319).
+                            if v[0] > cw {
                                 v.push(cw);
                             }
                             v
@@ -710,7 +717,7 @@ impl App {
                         .collect();
                     let plan = reduction_plan(&widths, avail);
                     ui.data_mut(|d| {
-                        for ((t, n, _), (step, w)) in groups.iter().zip(plan.iter().zip(&widths)) {
+                        for ((t, n), (step, w)) in groups.iter().zip(plan.iter().zip(&widths)) {
                             // The collapsed layout is index n.
                             d.insert_temp(group_step_id(t), if *step >= *n && w.len() > *n { *n } else { (*step).min(n - 1) });
                         }
@@ -962,7 +969,7 @@ impl App {
             let open_menu = self.top_menu.as_ref().map(|(m, _)| *m);
             // «Стиль» (menu 200): the radio entry of the current look,
             // persisted as `ApplicationLook`.
-            // 51 px (VM: its face from x 1196 to 1246 at 1280 wide).
+            // 51 px wide (VM).
             let (sr, style) = ui.allocate_exact_size(egui::vec2(s(51.0), row), egui::Sense::click());
             tab_row_hot(ui, &style, &p, open_menu == Some(TopMenu::Style));
             ui.painter().text(egui::pos2(sr.right() - crate::dpi::half(46.5), sr.center().y), egui::Align2::LEFT_CENTER, "Стиль", egui::FontId::proportional(crate::dpi::font(12.0)), p.text);
@@ -1723,14 +1730,14 @@ fn ribbon_tab(ui: &mut egui::Ui, label: &str, active: bool, p: crate::theme::Pal
 
 /// A ribbon group: content row/area + centered caption + right divider.
 /// The panels of each category, left to right.
-/// Each panel: title, its layouts before collapsing, a single element.
+/// Each panel: title, its layouts before collapsing.
 /// «Объединение» has one width, then its collapsed button: the original's reduction (the default one, "most steps left,
 /// ties rightmost": FastView sets no collapse order, `RecalcLayout` 0x10106b37 takes its default loop 0x10106d96, as
 /// L9.91 says) leaves it in its full layout until «Вычисления» and «Видимость» have collapsed (the blank-titled
-/// panel with «Параметры осциллограммы» that once came last is gone, #319
+/// panel with «Параметры осциллограммы» that once came last is gone, #319)
 /// (clone, 100 - 200 %, #225); its icon-only layout (`Repos` 0x101227d5) is drawable but is not a width step.
-const HOME_GROUPS: [(&str, usize, bool); 4] = [("Объединение", 1, false), ("Диаграммы", 3, false), ("Видимость", 1, false), ("Вычисления", 3, false)];
-const OMP_GROUPS: [(&str, usize, bool); 1] = [("ОМП", 1, false)];
+const HOME_GROUPS: [(&str, usize); 4] = [("Объединение", 1), ("Диаграммы", 3), ("Видимость", 1), ("Вычисления", 3)];
+const OMP_GROUPS: [(&str, usize); 1] = [("ОМП", 1)];
 fn group_width_id(title: &str, step: usize) -> egui::Id {
     egui::Id::new(("fv_ribbon_group_w", title, step))
 }
@@ -2622,6 +2629,14 @@ impl App {
                             Target::PrintMenu => {
                                 let frame = ctx.cumulative_pass_nr();
                                 ctx.data_mut(|d| d.insert_temp(app_sub_id(), (Some(AppSub::Print), frame.saturating_sub(1))));
+                            }
+                            Target::Extras => {
+                                let frame = ctx.cumulative_pass_nr();
+                                ctx.data_mut(|d| d.insert_temp(app_sub_id(), (Some(AppSub::Extras), frame.saturating_sub(1))));
+                            }
+                            Target::About => {
+                                self.kt_menu(ctx, false);
+                                self.dispatch(Command::About);
                             }
                             Target::Recent(n) => {
                                 if let Some(path) = self.mru.get(n).cloned() {
