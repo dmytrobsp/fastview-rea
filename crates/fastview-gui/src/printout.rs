@@ -524,7 +524,7 @@ impl App {
         if target == Target::Vector {
             scene.fonts = scene::font_bytes(fonts);
         }
-        let flat = RasterParts::flat();
+        let flat = (target == Target::Raster).then(RasterParts::flat);
         let decor = |app: &App| raster::capture(page_scr, k, 1.0, fonts, |ctx| app.paint_decor(ctx, job, r_scr, idx, preview));
         let (rw, rh) = (rdev.width().max(1.0) as usize, rdev.height().max(1.0) as usize);
         match job.pages[idx] {
@@ -532,7 +532,7 @@ impl App {
             PageKind::Osc(_) if rdev.width() < 1.0 || rdev.height() < 1.0 => scene.layers.push(decor(self)),
             PageKind::Osc(slice) => {
                 scene.layers.push(decor(self));
-                scene.layers.push(scene::flat(&flat, size, vec![egui::Shape::rect_filled(Rect::from_min_size(rdev.min, Vec2::new(rw as f32, rh as f32)), 0.0, Color32::WHITE)]));
+                scene.layers.push(scene::flat(flat.as_ref(), size, vec![egui::Shape::rect_filled(Rect::from_min_size(rdev.min, Vec2::new(rw as f32, rh as f32)), 0.0, Color32::WHITE)]));
                 let ppp = rw as f32 / plan.client_w;
                 let size_pt = Vec2::new(plan.client_w, plan.page_h);
                 // A real print (`0x405970`): the view's painter into a memory bitmap (MM_ISOTROPIC, about 136 px an
@@ -551,7 +551,7 @@ impl App {
                 layer.offset = rdev.min.to_vec2();
                 layer.clip = Some(rdev);
                 scene.layers.push(layer);
-                scene.layers.push(scene::flat(&flat, size, frame_shapes(rdev, size)));
+                scene.layers.push(scene::flat(flat.as_ref(), size, frame_shapes(rdev, size)));
             }
             PageKind::Diagram(pane) => {
                 // `0x441fe0`: the painter at the integer scale ⌊printer dpi /
@@ -595,7 +595,7 @@ impl App {
                     let live = self.pane_canvas.iter().find(|(p, _)| *p == pane).map_or(0.0, |(_, r)| r.width());
                     let (r, g, b, _) = self.skin.splitter().to_tuple();
                     let w = ((live / to_printer) as usize).clamp(1, size.0.max(1));
-                    scene.layers.push(scene::flat(&flat, size, vec![egui::Shape::rect_filled(Rect::from_min_size(Pos2::ZERO, Vec2::new(w as f32, 5.0)), 0.0, Color32::from_rgb(r, g, b))]));
+                    scene.layers.push(scene::flat(flat.as_ref(), size, vec![egui::Shape::rect_filled(Rect::from_min_size(Pos2::ZERO, Vec2::new(w as f32, 5.0)), 0.0, Color32::from_rgb(r, g, b))]));
                 }
             }
         }
@@ -811,7 +811,9 @@ fn frame_shapes(r: Rect, size: (usize, usize)) -> Vec<egui::Shape> {
 /// How a rendered sheet shows at `want` px (w, h): the one display path of the preview (ours, the print window's and
 /// the page setup's miniature): the sheet shrunk by averaging (a texture's linear filter skips thin lines when it
 /// shrinks by more than half), a diagram's 1-pixel pens kept in full colour (`ink_rect`). A wanted size the sheet does
-/// not exceed is the sheet itself: nothing is enlarged.
+/// not exceed is the sheet itself: nothing is enlarged. So the result may be **smaller than `want`**: a caller that needs
+/// exactly `want` (the print window's page, the miniature) renders the page at the wanted dpi and calls this on it (the
+/// design's §2.6; that is U7 / U8's, on top of this function).
 pub fn preview_pixels(sheet: &Canvas, job: &Job, idx: usize, want: [usize; 2]) -> Canvas {
     if want[0] >= sheet.w {
         return sheet.clone();
@@ -1660,7 +1662,9 @@ mod dump {
     /// thin lines and its small text however the sampling falls, because the layer is drawn oversampled and shrunk
     /// keeping ink. Twelve 1-pt lines at non-round spacing and an 11-pt line of text at 0.3, 0.5 and 0.7 px a point:
     /// all twelve lines are there (drawn straight at those scales a beat pattern loses some), each in its own colour,
-    /// and the text is as tall as the same text at one pixel a point shrunk by the scale.
+    /// and the text is as tall as the same text at one pixel a point shrunk by the scale, with its strokes in full black.
+    /// Captured crisp (unfeathered) like the diagram layers; the slice layer is captured feathered, which only helps
+    /// (the measured loss of ink without the oversample is the same failure mode).
     #[test]
     fn thin_lines_and_small_text_keep_their_ink_under_a_pixel_a_point() {
         let ink = |c: &Canvas| (0..c.h).filter(|&y| (0..c.w).any(|x| c.get(x, y) != [255, 255, 255])).collect::<Vec<_>>();
@@ -1699,6 +1703,11 @@ mod dump {
             assert!(rows.len() <= 24 && rows.len() >= 12, "k = {k}: {rows:?}");
             assert!(rows.iter().all(|&y| (0..c.w).all(|x| c.get(x, y) == [10, 90, 200])), "k = {k}: each line keeps its colour");
             let t = ink(&drawn(k, ss, false)).len();
+            // Keeping ink: the glyph strokes stay full black (drawn straight at that scale they are grey or absent: 0, 0 and 4
+            // such pixels here against 35, 33 and 66).
+            let c = drawn(k, ss, false);
+            let dark = c.px.iter().filter(|p| p.iter().map(|&v| v as u32).sum::<u32>() < 150).count();
+            assert!(dark >= 20, "k = {k}: {dark} black pixels in the text");
             assert!(t as f32 >= (text_h as f32 * k).floor() && t as f32 <= (text_h as f32 * k).ceil() + 1.0, "k = {k}: {t} rows of text for {text_h} at one pixel a point");
         }
     }
@@ -1731,5 +1740,31 @@ mod dump {
         assert_eq!(black_rows(&plain), 0, "which pales a 1-px line");
         assert_eq!(preview_pixels(&sheet, &job, diagram, [w, h]).px, sheet.px);
         assert_eq!(preview_pixels(&sheet, &job, diagram, [w * 2, h * 2]).px, sheet.px, "nothing is enlarged");
+    }
+
+    /// Work bound of the raster target: a page's plain device-pixel fills (the white R, the frame, the splitter strip) are
+    /// written into the page directly, so the only accumulators copied from the page are the decor's (and a diagram's):
+    /// R at 600 dpi was ~30 Mpx through f32 twice more (a real print's page 2.5 times slower). And the flat context is
+    /// built once per thread, not per page.
+    #[test]
+    fn plain_fills_and_the_flat_context_cost_nothing_per_page() {
+        let fonts = egui::FontDefinitions::default();
+        let mut app = scene_app(1700.0);
+        let setup = PageSetup::default();
+        let job = app.print_job(0, Device::sheet(&setup, 300.0), setup);
+        let builds = raster::FLAT_BUILDS.with(std::cell::Cell::get);
+        let before = raster::BLEND_PIXELS.with(std::cell::Cell::get);
+        let scene = app.page_scene(&fonts, &job, 0, false, Target::Raster);
+        app.page_scene(&fonts, &job, 0, false, Target::Raster);
+        assert!(raster::FLAT_BUILDS.with(std::cell::Cell::get) <= builds + 1, "the flat context is cached");
+        assert_eq!(scene.layers.len(), 4);
+        let page = job.dev.w * job.dev.h;
+        let canvas = scene.rasterise();
+        let blended = raster::BLEND_PIXELS.with(std::cell::Cell::get) - before;
+        assert_eq!(blended, page, "only the decor is copied through an accumulator ({blended} px for a {page} px page)");
+        // R is white and framed all the same.
+        let r = job.dev.margin_rect(&job.setup);
+        assert_eq!(canvas.get(r.min.x as usize + 9, r.min.y as usize), [0, 0, 0]);
+        assert_eq!(canvas.get(r.max.x as usize - 1, r.max.y as usize - 1), [0, 0, 0]);
     }
 }

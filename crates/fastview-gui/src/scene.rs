@@ -128,8 +128,8 @@ pub fn with_vector<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
-/// A flat layer: shapes drawn in device pixels (scale 1) of the whole page, over `ctx`'s run at one pixel a point.
-pub fn flat(ctx: &RasterParts, size: (usize, usize), shapes: Vec<egui::Shape>) -> Layer {
+/// A flat layer (`ctx` `None` on the vector target): shapes drawn in device pixels (scale 1) of the whole page, over `ctx`'s run at one pixel a point.
+pub fn flat(ctx: Option<&RasterParts>, size: (usize, usize), shapes: Vec<egui::Shape>) -> Layer {
     let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(size.0 as f32, size.1 as f32));
     Layer {
         shapes: shapes.into_iter().map(|shape| ClippedShape { clip_rect: rect, shape }).collect(),
@@ -140,6 +140,6 @@ pub fn flat(ctx: &RasterParts, size: (usize, usize), shapes: Vec<egui::Shape>) -
         oversample: 1.0,
         size: rect.size(),
         bitmap: None,
-        raster: Some(ctx.clone()),
+        raster: ctx.cloned(),
     }
 }

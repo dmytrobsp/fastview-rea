@@ -317,6 +317,15 @@ pub struct RasterParts {
 impl RasterParts {
     /// A context for layers of plain shapes in device pixels (rectangles and lines at one pixel a point, crisp).
     pub fn flat() -> RasterParts {
+        thread_local! {
+            static FLAT: std::cell::RefCell<Option<RasterParts>> = const { std::cell::RefCell::new(None) };
+        }
+        FLAT.with(|f| f.borrow_mut().get_or_insert_with(RasterParts::build_flat).clone())
+    }
+
+    fn build_flat() -> RasterParts {
+        #[cfg(test)]
+        FLAT_BUILDS.with(|c| c.set(c.get() + 1));
         let ctx = egui::Context::default();
         ctx.set_pixels_per_point(1.0);
         ctx.tessellation_options_mut(|o| o.feathering = false);
@@ -376,7 +385,33 @@ fn px_round(v: f32) -> usize {
     (v.round() as usize).max(1)
 }
 
+// Counted by the tests: flat contexts built and accumulator pixels copied from the page, on this thread.
+#[cfg(test)]
+thread_local! {
+    pub static FLAT_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static BLEND_PIXELS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Layer {
+    /// A flat layer of opaque, pixel-aligned rectangles (the white R, the frame, the splitter strip) as `(x0, y0, x1, y1,
+    /// colour)` in page pixels: they are written into the page directly, without the accumulator round trip (about
+    /// 400 MB for R at 600 dpi). `None` for any other layer.
+    fn pixel_rects(&self) -> Option<Vec<([i64; 4], [u8; 3])>> {
+        if self.scale != 1.0 || self.offset != Vec2::ZERO || self.clip.is_some() || self.oversample != 1.0 || self.bitmap.is_some() || !self.crisp {
+            return None;
+        }
+        let whole = |v: f32| (v.fract() == 0.0).then_some(v as i64);
+        self.shapes
+            .iter()
+            .map(|s| {
+                let epaint::Shape::Rect(r) = &s.shape else { return None };
+                let ok = r.fill.a() == 255 && r.stroke.width == 0.0 && r.blur_width == 0.0 && r.fill_texture_id == egui::TextureId::default() && r.rounding == epaint::Rounding::ZERO && s.clip_rect.contains_rect(r.rect);
+                let (x0, y0, x1, y1) = (whole(r.rect.min.x)?, whole(r.rect.min.y)?, whole(r.rect.max.x)?, whole(r.rect.max.y)?);
+                ok.then_some(([x0, y0, x1, y1], [r.fill.r(), r.fill.g(), r.fill.b()]))
+            })
+            .collect()
+    }
+
     /// The layer's pixels on the page: its rect clipped to its clip and the page, `[x0, y0, x1, y1]`.
     fn region(&self, page: &Canvas) -> Option<[i64; 4]> {
         let (ox, oy) = (self.offset.x.round() as i64, self.offset.y.round() as i64);
@@ -395,9 +430,19 @@ impl Layer {
         let Some(parts) = &self.raster else { return };
         let Some(r) = self.region(page) else { return };
         let (rw, rh) = ((r[2] - r[0]) as usize, (r[3] - r[1]) as usize);
+        if let Some(rects) = self.pixel_rects() {
+            for ([x0, y0, x1, y1], c) in rects {
+                for y in y0.max(r[1])..y1.min(r[3]) {
+                    page.px[y as usize * page.w + x0.max(r[0]) as usize..y as usize * page.w + x1.min(r[2]).max(x0.max(r[0])) as usize].fill(c);
+                }
+            }
+            return;
+        }
         let ppp = self.density();
         let prims = parts.ctx.tessellate(self.shapes.clone(), ppp);
         if !self.replaces() {
+            #[cfg(test)]
+            BLEND_PIXELS.with(|c| c.set(c.get() + rw * rh));
             let mut acc: Vec<[f32; 3]> = Vec::with_capacity(rw * rh);
             for y in r[1]..r[3] {
                 acc.extend(page.px[y as usize * page.w + r[0] as usize..y as usize * page.w + r[2] as usize].iter().map(|p| p.map(f32::from)));
