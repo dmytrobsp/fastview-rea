@@ -48,8 +48,7 @@ pub const DEMO_CFG: &str = include_str!("../../../assets/demo/demo_fault.cfg");
 pub const DEMO_DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.dat");
 
 /// Which document view fills the work area: always the oscillogram — the
-/// diagrams are docking panes, ОМП a result bar plus a dialog (`omp_ui`)
-/// and «Быстрый анализ» a modal sheet (`quick_ui`).
+/// diagrams are docking panes and «Быстрый анализ» a modal sheet (`quick_ui`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     /// Осциллограмма — the stacked per-channel lanes (the main document view).
@@ -207,13 +206,6 @@ impl Panes {
     pub fn shown_tab(&self) -> Option<Pane> {
         self.front(Self::GROUP)
     }
-}
-
-/// Which ribbon tab is shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RibbonTab {
-    Home,
-    Omp,
 }
 
 /// Sub-tabs of the Быстрый анализ panel (mirrors the original's tabbed layout).
@@ -740,7 +732,7 @@ pub struct Doc {
     /// same-file test compares with it, case-sensitively, and nothing ever
     /// updates it (`0x44d772`, `0x44da96`).
     pub rec_path: Option<std::path::PathBuf>,
-    /// Vertical визир 1 (`doc+0x284`) — "cursor 1" of the diagrams and ОМП.
+    /// Vertical визир 1 (`doc+0x284`) — "cursor 1" of the diagrams.
     pub main_cursor: usize,
     /// Vertical визир 2 (`doc+0x29c`) — "cursor 2".
     pub aux_cursor: usize,
@@ -749,7 +741,7 @@ pub struct Doc {
     /// Shown flags of В1 / В2 / В3; a new document shows none (`0x449170`).
     pub v_shown: [bool; 3],
     /// В1 has been shown in this document (placed by a click, 32813, the
-    /// keys or ОМП): the vector table's value cells wait for it (VM; they
+    /// keys): the vector table's value cells wait for it (VM; they
     /// stay when it is hidden again).
     pub v1_placed: bool,
     /// Horizontal визиры ГВ1 / ГВ2, each on one analog channel's scale.
@@ -834,8 +826,6 @@ pub struct Doc {
     /// mean over the whole periods from the record start of the values and of
     /// the ADC codes (`ch+0xf8`, `0x428490`).
     pub dc_mean: Vec<(f64, f64)>,
-    /// The document's ОМП settings, last run and result flag (`doc+0x308`).
-    pub omp: crate::omp_ui::OmpDoc,
     /// Pasted channels waiting for «Объединить» (bit 14) and their offset in
     /// seconds (`doc+0x6d8`).
     pub pending: Vec<ClipChan>,
@@ -991,7 +981,6 @@ impl Doc {
             hdr_cp: Encoding::Cp1251,
             hdr_pasted: false,
             read_enc: Encoding::Cp1251,
-            omp: Default::default(),
             pending: Vec::new(),
             loose_defs: Vec::new(),
             batch_makes_rows: false,
@@ -1103,8 +1092,6 @@ impl Doc {
     /// re-decodes them in place (`0x4543e0` → `0x425960`, issue #7), a
     /// rename in «Каналы» or on the lane writes one — none of which
     /// recomputes.
-    /// The digital list is copied anew: ОМП's КЗ flags come, go and take
-    /// new values with no recompute (`omp_compute` / `omp_clear`).
     pub fn sync_flagged_names(&mut self) {
         for (f, c) in self.flagged.analog.iter_mut().zip(&self.osc.analog) {
             f.id.clone_from(&c.id);
@@ -1136,8 +1123,8 @@ impl Doc {
         v
     }
 
-    /// The batch `0x415780` over the record's formula channels (merged and
-    /// ОМП channels carry no formula to re-evaluate): in order,
+    /// The batch `0x415780` over the record's formula channels (merged
+    /// channels carry no formula to re-evaluate): in order,
     /// each updated as it goes; the first failure stops it (the ones before
     /// keep their new values) and is returned; only a full success sweeps
     /// the groups (`0x415b97` → `0x455c70`). `new_names`: the definitions that follow the record's in the list
@@ -1200,7 +1187,7 @@ impl Doc {
                 Def::Loose(i) => self.loose_defs[*i].0.clone(),
             })
             .collect();
-        // Channels that carry no formula (ОМП, merged) are always there to read.
+        // Channels that carry no formula (merged) are always there to read.
         let mut done: Vec<fvb_core::quick::ComputedChannel> = Vec::new();
         for j in 0..self.computed.len() {
             if !is_def(&self.computed[j]) {
@@ -1527,16 +1514,9 @@ impl Doc {
     pub fn can_copy(&self) -> bool {
         self.selection.iter().any(|k| match k {
             ChanKey::Computed(j) => self.computed.get(*j).is_some_and(|c| c.formula == crate::merge_ui::PENDING),
-            ChanKey::Digital(i) => !self.dig_computed(*i),
+            ChanKey::Digital(_) => true,
             ChanKey::Analog(_) => true,
         })
-    }
-
-    /// A digital channel made by a computation: the ОМП's «КЗ фазы» flags
-    /// carry bit 13 (`0x4245a0` → `0x425f90`), so the copy, its CMDUI and
-    /// the rename treat them as computed channels (L9.188).
-    pub fn dig_computed(&self, i: usize) -> bool {
-        self.dig(i).omp
     }
 
     /// 32817..32819 (`FUN_0042f4b0`): when not every analog channel has the
@@ -1632,20 +1612,12 @@ pub struct DigFlags {
     /// A colour set by 33030 (`ch+0x140` / `ch+0x144`), else the table's by
     /// place.
     pub color: Option<egui::Color32>,
-    /// A flag the ОМП made (bit 13, `0x4245a0` from `0x42ead0`): found by
-    /// this, not by its name, since «Кодировка» shows it as stored while
-    /// the record's own names are re-decoded (#66).
-    pub omp: bool,
-    /// The run took over a record channel that showed a user alias: the
-    /// original's `0x425f90` sets bit 13 and the samples only, so the alias
-    /// (`+0x6c`) stays and is written on save (#114).
-    pub omp_alias: bool,
 }
 
 /// An undo/redo entry: the record's data model (`doc+0x180 … 0x27f`,
 /// assignment `0x4546d0`) — the channels with their samples, flags,
 /// selection and pending state, the computed channels, times, rate and
-/// header. Визиры, comments, the ОМП state, the merge offset and the
+/// header. Визиры, comments, the merge offset and the
 /// modified flag live outside it and are never restored.
 #[derive(Clone)]
 pub struct DocSnapshot {
@@ -1731,10 +1703,6 @@ pub enum Command {
     SetValueMode(ValueMode),
     /// 155..157: toggle a comment placement mode (radio group with toggle-off).
     CommentMode(u8),
-    /// 32806 «Анализ» (ОМП): clear a shown result, else run.
-    OmpAnalysis,
-    /// 32807 «Параметры» (ОМП): the modal parameters dialog.
-    OmpParams,
     /// 32813 / 32814 / 139 / 32815 / 32816: show or hide В1 / В2 / В3 /
     /// ГВ1 / ГВ2 (index 0..5).
     ToggleVizir(usize),
@@ -1803,7 +1771,6 @@ pub struct App {
     pub active: Option<usize>,
 
     // ribbon / view
-    pub tab: RibbonTab,
     pub view: View,
     pub panes: Panes,
     /// The diagram panes' docking (L9.92): each pane's unit, a group
@@ -1861,7 +1828,7 @@ pub struct App {
     pub freq_percent: bool,
     pub freq_use_rms: bool,
 
-    // analysis / omp
+    // analysis
     pub analysis_tab: AnalysisTab,
     /// The «Быстрый анализ» sheet is up.
     pub quick_open: bool,
@@ -1871,8 +1838,6 @@ pub struct App {
     pub formula_page: crate::formula_page::FormulaPage,
     /// Quick-analysis forms (one per tab).
     pub quick: [crate::quick_ui::QuickForms; 5],
-    /// ОМП result bar, parameters dialog and message box.
-    pub omp_ui: crate::omp_ui::OmpUi,
     /// The settings-file prompts and sync (`setfile`).
     pub setfile: crate::setfile::SetUi,
     /// Persisted characteristic settings (only when enabled by `main`).
@@ -2175,7 +2140,6 @@ impl App {
             diag: Default::default(),
             docs: Vec::new(),
             active: None,
-            tab: RibbonTab::Home,
             view: View::Oscillogram,
             panes: Panes::default(),
             // The group on the right edge; Частотная below it in the same
@@ -2215,7 +2179,6 @@ impl App {
             quick_shown: [false; 6],
             formula_page: Default::default(),
             quick: Default::default(),
-            omp_ui: Default::default(),
             setfile: Default::default(),
             store: Default::default(),
             persist: false,
@@ -2318,9 +2281,6 @@ impl App {
         if std::env::var("FV_VIEW").as_deref() == Ok("analysis") {
             app.dispatch(Command::QuickAnalysis);
         }
-        if std::env::var("FV_VIEW").as_deref() == Ok("omp") {
-            app.tab = RibbonTab::Omp;
-        }
         match std::env::var("FV_VIEW").as_deref() {
             Ok("circle") => app.dispatch(Command::ActivatePane(Pane::Circle)),
             Ok("diff") => app.dispatch(Command::ActivatePane(Pane::Differential)),
@@ -2368,9 +2328,7 @@ impl App {
     pub fn close_doc_now(&mut self, i: usize) {
         if i < self.docs.len() {
             let g = self.docs.remove(i).mdi_group;
-            // Indices shift: re-bind the ОМП bar and the settings sync on
-            // the next frame.
-            self.omp_ui.bar_doc = None;
+            // Indices shift: re-bind the settings sync on the next frame.
             self.setfile.sync = None;
             self.active = if self.docs.is_empty() {
                 None
@@ -2466,8 +2424,7 @@ impl App {
         // commands (#258): each drops it where the original's handler reaches UpdateAllViews (`0x4c1890`), which is
         // in the dialog's continuation or inside the dialog, not at the command — «Параметры страницы» (`0x448a90`),
         // «Настройки» (`0x448ec0`), «Комментарии» (`0x44c2e0`) and our extras never reach it; «Быстрый анализ»
-        // (`0x4543a0`) reaches it when the sheet is accepted; the ОМП's «Параметры» (`0x454240`) and «Анализ»
-        // (`0x449890`) in the run (`0x4a00b0`); «Параметры файла» (`0x449f40`) when the rate or the correction
+        // (`0x4543a0`) reaches it when the sheet is accepted; «Параметры файла» (`0x449f40`) when the rate or the correction
         // changed; «Коэффициенты» (`0x42fdb0`) whatever the dialog returned; «Каналы» (`0x4498b0`) at each click,
         // header click and rename inside it (`0x4349c0`, `0x435080`, `0x435c80`).
         if !matches!(
@@ -2489,8 +2446,6 @@ impl App {
                 | Command::About
                 | Command::HdrComment
                 | Command::QuickAnalysis
-                | Command::OmpParams
-                | Command::OmpAnalysis
                 | Command::FileParams
                 | Command::Coefficients
                 | Command::ChannelsDialog
@@ -2563,8 +2518,6 @@ impl App {
                     self.quick_show_page();
                 }
             }
-            Command::OmpAnalysis => self.omp_toggle(),
-            Command::OmpParams => self.omp_open_params(),
             // `ShowPane(!visible, FALSE, FALSE)` (`0x475040`): a re-shown
             // tab comes to the front only when no other tab of its group
             // shows; hiding the front tab brings the nearest visible one on
@@ -2776,7 +2729,7 @@ impl App {
         let Some(d) = self.active_doc() else { return matches!(c, Command::Open) };
         match c {
             Command::Copy => d.can_copy(),
-            Command::Paste => self.clip.available() && !crate::omp_ui::has_pending_paste(d),
+            Command::Paste => self.clip.available() && !crate::merge_ui::has_pending_paste(d),
             Command::Undo => !d.undo.is_empty(),
             Command::Redo => !d.redo.is_empty(),
             _ => true,
@@ -2849,7 +2802,7 @@ impl App {
     }
 
     /// The full recompute after a value-changing command (`0x42f4b0` tail):
-    /// the active record's derived data and, when its result is shown, ОМП.
+    /// the active record's derived data.
     /// What a flag command (32817–32824 `0x42fad3`, 32849–32852 `0x4305e3`) does after toggling: the full
     /// recompute for invert / DC / ADC, and for all of them the batch `0x415780` over the definition list, which
     /// makes channels of the rows that have none (#31).
@@ -3161,8 +3114,8 @@ impl App {
     /// files and «Отмена» abandons the open.
     pub fn load_comtrade_path(&mut self, path: &std::path::Path) {
         // MFC opens by AfxFullPath (GetFullPathName): the record's path is
-        // the full one in backslashes (VM: the ОМП report's
-        // «Осциллограмма:» line for a record opened as C:/…).
+        // the full one in backslashes (VM: a report's «Осциллограмма:» line
+        // for a record opened as C:/…).
         let full = if cfg!(windows) { std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()) } else { path.to_path_buf() };
         let path = full.as_path();
         // MFC's OpenDocumentFile (the stock document manager — CDocManagerEx
@@ -3402,7 +3355,7 @@ impl App {
     }
 
     /// 57643 (`0x454640`): the current record goes to redo, the top of undo
-    /// is restored. No modified mark, recompute of formulas or ОМП run.
+    /// is restored. No modified mark or recompute of formulas.
     pub fn undo(&mut self) {
         let Some(d) = self.active_doc_mut() else { return };
         let Some(snap) = d.undo.pop() else { return };
@@ -3768,13 +3721,11 @@ mod tests {
     #[test]
     fn quick_analysis_opens_the_sheet_on_the_formula_editor() {
         let mut app = demo_app();
-        app.tab = RibbonTab::Omp;
         app.analysis_tab = AnalysisTab::Zero;
         app.dispatch(Command::QuickAnalysis);
         assert!(app.quick_open);
         assert_eq!(app.analysis_tab, AnalysisTab::Formula, "always the formula editor first");
         assert_eq!(app.view, View::Oscillogram, "the view stays");
-        assert_eq!(app.tab, RibbonTab::Omp);
         let mut empty = App::new();
         empty.dispatch(Command::QuickAnalysis);
         assert!(!empty.quick_open, "no record, no sheet");
@@ -4388,45 +4339,6 @@ mod tests {
         assert_eq!(d.chans[1].mode, ValueMode::FirstHarmonic);
         assert_eq!(d.chans[0].mode, ValueMode::Instant, "unselected channels keep their mode");
         assert!(d.mode_state(ValueMode::FirstHarmonic).checked);
-    }
-
-    #[test]
-    fn omp_without_data_reports_message_349() {
-        let mut app = demo_app();
-        app.run_omp();
-        assert_eq!(app.omp_ui.message.as_deref(), Some("Данные для определения места повреждения не введены."));
-        assert!(app.active_doc().unwrap().omp.run.is_none());
-    }
-
-    #[test]
-    fn omp_run_sets_window_cursors_and_channels() {
-        let mut app = demo_app();
-        let st = &mut app.active_doc_mut().unwrap().omp.params;
-        st.method = fvb_core::omp_params::GROUNDED;
-        let st = &mut st.stations[0];
-        st.inom = "100".into();
-        for (f, n) in [(&mut st.ia, "Ia"), (&mut st.ib, "Ib"), (&mut st.ic, "Ic"), (&mut st.ua, "Ua"), (&mut st.ub, "Ub"), (&mut st.uc, "Uc")] {
-            *f = n.into();
-        }
-        st.sections.push(fvb_core::omp_params::SectionParams {
-            length: "50".into(),
-            r1: "0.1".into(),
-            x1: "0.4".into(),
-            r0: "0.3".into(),
-            x0: "1.2".into(),
-            ..Default::default()
-        });
-        app.run_omp();
-        let d = app.active_doc().unwrap();
-        let p = d.osc.samples_per_cycle();
-        assert_eq!(d.aux_cursor, d.main_cursor + p - 1, "В1 at the start, В2 one period later");
-        assert!(d.v_shown[0] && d.v_shown[1]);
-        assert!(d.computed.iter().any(|c| c.name == "Lкз" && c.unit == "m"));
-        for name in ["КЗ фазы А", "КЗ фазы B", "КЗ фазы C"] {
-            assert!(d.osc.digital.iter().any(|c| c.id == name), "{name}");
-        }
-        let r = app.omp_result().unwrap();
-        assert_eq!(app.omp_ui.bar.as_deref(), Some(r.text.as_str()));
     }
 
     /// `0x42b520` / `0x42b0c0`: phase field first, then name substrings in

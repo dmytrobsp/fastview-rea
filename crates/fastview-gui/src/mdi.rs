@@ -68,7 +68,6 @@ impl App {
         self.docs.push(d);
         self.active = Some(self.docs.len() - 1);
         // Indices shift (as a close does).
-        self.omp_ui.bar_doc = None;
         self.setfile.sync = None;
         self.touch_front();
         self.prune_groups();

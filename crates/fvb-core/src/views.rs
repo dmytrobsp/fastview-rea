@@ -176,13 +176,39 @@ pub fn si_unit(unit: &str) -> bool {
     matches!(unit, "V" | "A" | "VA" | "W" | "ОM" | "Ohm" | "OHM" | "var" | "F" | "H" | "GN" | "Hz" | "m")
 }
 
+/// SI-prefixed value (`0x43d960`) with the Cyrillic prefixes of the Russian UI.
+pub fn si(v: f64) -> (f64, &'static str) {
+    let a = v.abs();
+    if v == 0.0 {
+        (v, "")
+    } else if a < 1e-6 {
+        (v * 1e9, "н")
+    } else if a < 1e-3 {
+        (v * 1e6, "мк")
+    } else if a < 1.0 {
+        (v * 1e3, "м")
+    } else if a > 1e15 {
+        (v / 1e15, "П")
+    } else if a > 1e12 {
+        (v / 1e12, "Т")
+    } else if a > 1e9 {
+        (v / 1e9, "Г")
+    } else if a > 1e6 {
+        (v / 1e6, "М")
+    } else if a > 1e3 {
+        (v / 1e3, "к")
+    } else {
+        (v, "")
+    }
+}
+
 /// `v` scaled for display and its unit with the SI prefix, when the
 /// canonical unit takes one; the text is the unit as the Russian UI shows
 /// it (`0x42bc50`: «В», «мА», «Ом», «В/с»).
 pub fn si_scaled(v: f64, unit: impl Into<crate::units::Shown>) -> (f64, String) {
     let unit = unit.into();
     if si_unit(&unit.canon) {
-        let (s, p) = crate::omp::si(v);
+        let (s, p) = si(v);
         (s, format!("{p}{}", unit.text))
     } else {
         (v, unit.text)
@@ -235,6 +261,16 @@ pub fn group_stats_line(minmax: Option<(f64, f64)>, rms: Option<f64>, a1: Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SI prefix table of 0x43d960 (strict comparisons, Cyrillic prefixes).
+    #[test]
+    fn si_prefixes() {
+        assert_eq!(si(23_000.0), (23.0, "к"));
+        assert_eq!(si(1000.0), (1000.0, ""));
+        assert_eq!(si(0.5), (500.0, "м"));
+        assert_eq!(si(0.0), (0.0, ""));
+        assert_eq!(si(-2.5e6), (-2.5, "М"));
+    }
 
     /// A kV / kA channel's unit in every readout (#86): the value column,
     /// the single-lane rows and the group line all take the SI prefix from

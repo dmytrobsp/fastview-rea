@@ -33,7 +33,7 @@ channels).
   ribbon built in the original's element order, diagram **docking panes**
   beside the always-visible oscillogram (Векторная | Круговая |
   Дифференциальная tab group, Частотная below), bars under the ribbon
-  (parameters, ОМП result, merge), six-pane status bar.
+  (merge), six-pane status bar.
 - **Oscillogram view**: sample-indexed power-of-two zoom anchored on визир 1,
   fixed 93/20 px lanes, per-channel min..max scaling, every sample drawn,
   five визиры placed on press and dragged when grabbed (no drag-to-pan), the
@@ -42,7 +42,7 @@ channels).
   menus (by click region) and per-channel commands, three comment kinds,
   rectangle vertical zoom, merging oscillograms with three synchronisations.
 - **Dialogs**: Каналы, Коэффициенты, file parameters, program settings,
-  Проводник (modal finder), Параметры ОМП, comment and colour dialogs.
+  Проводник (modal finder), comment and colour dialogs.
 
 The look is a faithful egui rendering of the Office-2007 theme, not a
 pixel-identical GDI clone (that would need native Win32/MFC and drop
@@ -115,10 +115,10 @@ area), визиры and status readouts, records loaded on a worker thread.
 
 **Analysis**: Быстрый анализ as the original's channel generator (symmetric /
 zero sequence / impedances / differential currents / formulas) on the
-complete Calculator formula language; **ОМП** single-ended (isolated /
-grounded) and double-ended with the result bar, parameters dialog, `.omp`
-and `.txt` files; merging oscillograms (sync by start time, fault component
-or pre-fault phase; resampling).
+complete Calculator formula language; merging oscillograms (sync by start
+time, fault component or pre-fault phase; resampling). The original's ОМП
+(fault location) is not part of ours (the maintainer's decision of
+2026-12-02; see `docs/IMPROVEMENTS.md`).
 
 ## Architecture
 
@@ -129,7 +129,6 @@ crates/
     model.rs parse.rs geom.rs   .fvb library, evaluation, region engine
     comtrade.rs    .cfg/.dat, .cff readers/writers, time stamps
     signal.rs channels.rs analysis.rs quick.rs   channel math, quick analysis
-    omp.rs omp_params.rs        fault location engine, settings, reports
     merge.rs       oscillogram synchronisation and resampling
     views.rs       diagram/readout helpers (scales, SI units, formats)
   fastview-gui/  egui/eframe app
@@ -137,7 +136,7 @@ crates/
     ribbon.rs      ribbon, app menu, QAT          theme.rs icons.rs
     lanes.rs oscgeom.rs chansel.rs comments.rs   oscillogram view
     views.rs diagram.rs diagram_ui.rs popmenu.rs  diagram panes
-    dialogs.rs chandlg.rs recdlg.rs finder.rs quick_ui.rs omp_ui.rs merge_ui.rs
+    dialogs.rs chandlg.rs recdlg.rs finder.rs quick_ui.rs merge_ui.rs
     persist.rs     settings (characteristics, View, MRU, look)
 tools/           msgmaps.py (message-map inventory), index.py, symbols_export.py, …
 index/           factual indexes + symbol list (addresses, ids, names)
@@ -165,7 +164,7 @@ cargo run -p fvb-core --example gen_demo -- my_fault
 ```
 
 In the app, use **Файл → Демо-осциллограмма** to load the bundled fault record,
-then the tabs show the waveforms, phasors, symmetric components, fault location,
+then the tabs show the waveforms, phasors, symmetric components,
 and (on the круговая диаграмма) the impedance trajectory over the zones.
 
 ### Windows

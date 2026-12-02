@@ -18,8 +18,6 @@ pub mod freqcorr;
 pub mod geom;
 pub mod merge;
 pub mod model;
-pub mod omp;
-pub mod omp_params;
 pub mod parse;
 pub mod quick;
 pub mod recset;

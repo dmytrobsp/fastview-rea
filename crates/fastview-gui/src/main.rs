@@ -33,7 +33,6 @@ mod mdi;
 mod merge_ui;
 #[cfg(windows)]
 mod minsize;
-mod omp_ui;
 mod oscgeom;
 mod pdf;
 mod persist;
@@ -1441,7 +1440,6 @@ impl App {
             .frame(egui::Frame::none().fill(pal.tab_active))
             .show(ctx, |ui| {
                 self.ribbon_ui(ui);
-                self.ribbon_wheel(ui, ui.min_rect());
                 // The ribbon's bottom row (VM, per Office 2007 style).
                 if let Some(b) = pal.bands {
                     let r = ui.max_rect();
@@ -1461,13 +1459,6 @@ impl App {
                 ui.painter().px_hline(r.x_range(), r.top() + 1.0, egui::Stroke::new(1.0f32, b.under_ribbon[2]));
             }
         });
-        // The ОМП result bar (221), first under the ribbon, then 8 px of the
-        // brush (VM).
-        self.omp_sync_bar();
-        if self.omp_ui.bar.is_some() {
-            egui::TopBottomPanel::top("fv_ompbar").exact_height(omp_ui::omp_bar_h()).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |ui| self.omp_banner(ui));
-            egui::TopBottomPanel::top("fv_under_ompbar").exact_height(8.0).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |_| {});
-        }
         // A caption bar's face in the Office 2007 looks (VM): a box from 4 px
         // in to 21 px short of the window's right (its border on W − 22), the brush round it, a
         // gradient from white to (213, 228, 242) inside (157, 189, 216)
@@ -1980,28 +1971,6 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// #12: the ОМП result bar is CMFCCaptionBar's own height (created with
-    /// −1, `0x474cbd`), 33 px at 100 % and its font's height more above —
-    /// 41 at 150 % — its face's lines on its first and last rows.
-    #[test]
-    fn the_omp_bar_takes_its_fonts_height() {
-        let px = Vec2::new(1280.0, 722.0);
-        let fonts = app_fonts();
-        let line = [157, 189, 216];
-        for (native, h) in [(1.0, 33), (1.25, 37), (1.5, 41)] {
-            dpi::set(96);
-            chrome_dpi(Some(native));
-            let mut app = demo(&[]);
-            (app.omp_ui.bar_doc, app.omp_ui.bar) = (app.active, Some("    КЗ".into()));
-            let c = raster::render_native(px, native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 5], |ctx| app.frame_ui(ctx));
-            // The first two face lines down column 600: the bar's.
-            let rows: Vec<usize> = (0..c.h).filter(|&y| c.px[y * c.w + 600] == line).take(2).collect();
-            assert_eq!(rows.len(), 2, "{native}");
-            assert_eq!(rows[1] - rows[0] + 1, h, "{native}: the ОМП bar");
-        }
-        dpi::set(96);
-    }
-
     /// #179 (clone, 175 / 200 %): the status bar's text is the Tahoma 19 / 22 px (the original's ink 123 / 141 px
     /// for «Верт. визир 1:»; the 125 → 150 slope gave 21 / 25), the panes 234 / 288 px apart ("_" 8 / 10 px), the
     /// extended pane with its grip 248 / 278 px from the right edge, and a pane that does not fit is left out while
@@ -2264,27 +2233,6 @@ mod window_tests {
         assert!(!resizes(true), "a dialog disables the frame");
     }
 
-    /// #12: «Параметры ОМП» places its tree and grid as OnInitDialog
-    /// (`0x4a7c50`) does, in pixels from its client: at 150 % (client 1069 ×
-    /// 653) from row 55 under the 34 px toolbar, 563 px tall — down past
-    /// its OK / Отмена row as on the VM — the grid from 356, 702 wide.
-    #[test]
-    fn the_omp_parameters_lay_out_from_their_client() {
-        for (dpi, client, tree, grid) in [
-            (96, (713.0, 447.0), (10.0, 44.0, 217.0, 357.0), (237.0, 44.0, 465.0, 357.0)),
-            (120, (831.0, 550.0), (10.0, 50.0, 257.0, 460.0), (277.0, 50.0, 544.0, 460.0)),
-            (144, (1069.0, 653.0), (10.0, 55.0, 336.0, 563.0), (356.0, 55.0, 702.0, 563.0)),
-        ] {
-            dpi::set(dpi);
-            let size = dialogs::dlu_size(475, 275);
-            assert_eq!((size.x, size.y), client, "{dpi}");
-            let (t, g) = omp_ui::params_layout(egui::Rect::from_min_size(Pos2::ZERO, size));
-            assert_eq!((t.left(), t.top(), t.width(), t.height()), tree, "{dpi}: the tree");
-            assert_eq!((g.left(), g.top(), g.width(), g.height()), grid, "{dpi}: the grid");
-        }
-        dpi::set(96);
-    }
-
     /// #12 on a monitor at another scale than the system's: the content
     /// 1:1 there (`device_window`), the chrome at the system DPI — the
     /// ribbon's bottom line on row 212 (a normal window) for a 150 % system on a 100 %
@@ -2487,11 +2435,10 @@ mod window_tests {
         sweep(&mut demo(&[C::TogglePane(Pane::Vector), C::TogglePane(Pane::Circle), C::TogglePane(Pane::Differential), C::TogglePane(Pane::Frequency)]));
         sweep(&mut demo(&[C::ActivatePane(Pane::Circle)]));
         sweep(&mut demo(&[C::ActivatePane(Pane::Differential)]));
-        sweep(&mut demo(&[C::OmpAnalysis]));
         sweep(&mut demo(&[C::PrintPreview]));
         sweep(&mut demo(&[C::ZoomX(true), C::ZoomX(true), C::ZoomY(true)]));
         sweep(&mut demo(&[C::StatsRow(0), C::StatsRow(1), C::StatsRow(2)]));
-        for dlg in [C::Settings, C::ChannelsDialog, C::Coefficients, C::Print, C::PageSetup, C::OmpParams, C::FileParams, C::ChannelMap, C::HdrComment] {
+        for dlg in [C::Settings, C::ChannelsDialog, C::Coefficients, C::Print, C::PageSetup, C::FileParams, C::ChannelMap, C::HdrComment] {
             sweep(&mut demo(&[dlg]));
         }
     }
@@ -3078,7 +3025,7 @@ mod window_tests {
     #[test]
     fn the_view_ignores_input_beside_any_dialog() {
         use app::Command as C;
-        for cmds in [vec![C::Print], vec![C::Print, C::PageSetup], vec![C::Settings], vec![C::ChannelsDialog], vec![C::Coefficients], vec![C::OmpParams], vec![C::FileParams]] {
+        for cmds in [vec![C::Print], vec![C::Print, C::PageSetup], vec![C::Settings], vec![C::ChannelsDialog], vec![C::Coefficients], vec![C::FileParams]] {
             let mut w = Win::new();
             let before = w.view_state();
             for c in &cmds {
@@ -3283,7 +3230,7 @@ mod window_tests {
         app.store.view.insert("Workspace/ParamBar/IsVisible".into(), "1".into());
         app.save_workspace(None);
         assert!(!app.store.view.contains_key("Workspace/ParamBar/IsVisible"), "an old file's key is dropped");
-        // The first thing under the ribbon's strip is the MDI area (merge bar and OMP banner are off).
+        // The first thing under the ribbon's strip is the MDI area (the merge bar is off).
         let top = PanelState::load(&ctx, egui::Id::new("fv_under_ribbon")).expect("the strip").rect.bottom();
         assert!((app.mdi_area.top() - top).abs() < 12.0, "MDI area {:?} under the strip at {top}", app.mdi_area);
     }
@@ -5683,26 +5630,6 @@ mod window_tests {
         assert_eq!(g(&w).width(), r.width() + 100.0, "the strip drags the divider");
     }
 
-    /// «Параметры ОМП»'s keys (VM): Enter is OK — refused here with the
-    /// dialog kept, the box's own Enter not taken by the dialog —, Esc
-    /// cancels.
-    #[test]
-    fn the_omp_dialog_takes_enter_and_esc() {
-        let mut w = Win::new();
-        w.app.dispatch(app::Command::OmpParams);
-        w.idle(2);
-        w.app.omp_ui.dialog.as_mut().expect("the dialog").add_section();
-        w.key(egui::Key::Enter);
-        w.idle(1);
-        assert!(w.app.omp_ui.message.is_some() && w.app.omp_ui.dialog.is_some(), "R = X = 0 refused, the dialog stays");
-        w.key(egui::Key::Enter);
-        w.idle(1);
-        assert!(w.app.omp_ui.message.is_none() && w.app.omp_ui.dialog.is_some(), "the box's Enter closes only the box");
-        w.key(egui::Key::Escape);
-        w.idle(1);
-        assert!(w.app.omp_ui.dialog.is_none());
-    }
-
     /// Tab into a dialog's edit selects its text, so typing replaces it
     /// (VM: Tab into «Число гармоник», «0» → 0, not «100»).
     #[test]
@@ -5978,19 +5905,18 @@ mod window_tests {
         assert!(!w.app.docs[ai].set.modified);
     }
 
-    /// A message box is modal: with the ОМП message up (VM, «Анализ» with
-    /// nothing entered) Ctrl+C / Ctrl+V do nothing to the document.
+    /// A message box is modal: with one up (VM) Ctrl+C / Ctrl+V do nothing to the document.
     #[test]
     fn no_shortcuts_under_a_message_box() {
         let mut w = Win::new();
         let ai = w.app.active.unwrap();
         w.app.docs[ai].selection = [app::ChanKey::Analog(0)].into_iter().collect();
-        w.app.omp_ui.message = Some("Данные для определения места повреждения не введены.".into());
+        w.app.dlg.push_alert_icon("Сообщение.", dialogs::MsgIcon::Exclamation);
         w.idle(2);
         w.run(vec![egui::Event::Copy]);
         w.idle(1);
         assert!(!w.app.clip.available(), "nothing copied");
-        assert!(w.app.omp_ui.message.is_some());
+        assert!(!w.app.dlg.alerts.is_empty(), "the box is still up");
     }
 
     /// Enter in an open drop-down picks its highlighted item and the
@@ -6016,23 +5942,6 @@ mod window_tests {
         w.key(egui::Key::Enter);
         w.idle(2);
         assert!(!w.app.show_file_params);
-    }
-
-    /// The wheel over the ribbon steps its tabs and stops at either end
-    /// (VM: two notches down from «Главная» → «ОМП», up twice → «Главная»).
-    #[test]
-    fn the_wheel_over_the_ribbon_steps_its_tabs() {
-        let mut w = Win::new();
-        let at = Pos2::new(300.0, 80.0);
-        let notch = |w: &mut Win, d: f32| {
-            w.run(vec![egui::Event::PointerMoved(at), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, d), modifiers: egui::Modifiers::NONE }]);
-            w.idle(1);
-        };
-        notch(&mut w, -2.0);
-        assert_eq!(w.app.tab, app::RibbonTab::Omp, "down: the next, stopping at the last");
-        notch(&mut w, 1.0);
-        notch(&mut w, 1.0);
-        assert_eq!(w.app.tab, app::RibbonTab::Home, "up: the previous, stopping at the first");
     }
 
     /// A right-click on a group's tab brings it to the front and opens the
@@ -6284,8 +6193,7 @@ mod window_tests {
 
     /// Every dialog is modal, and the frame it gives the activation back to
     /// hands the focus to its view (clone: a diagram's pane focused, «Каналы»
-    /// opened and closed: the view holds it; the ОМП parameters' tree held it
-    /// while up): a focus held by a pane or by another window is the view's
+    /// opened and closed: the view holds it): a focus held by a pane or by another window is the view's
     /// again once the dialog is gone (#65).
     #[test]
     fn a_dialog_that_closes_hands_the_focus_to_the_view() {
@@ -7206,12 +7114,6 @@ mod window_tests {
         w.idle(4);
         check(&w, "Настройки частотной диаграммы", &["RR", "RR", "PP"]);
         let mut w = Win::new();
-        w.app.dispatch(app::Command::Demo);
-        w.idle(2);
-        w.app.dispatch(app::Command::OmpParams);
-        w.idle(4);
-        check(&w, "omp_params_dialog", &["OPP"]);
-        let mut w = Win::new();
         w.app.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() });
         w.idle(4);
         check(&w, "Комментарии к диаграмме", &["OPP"]);
@@ -8054,15 +7956,13 @@ mod window_tests {
         let at = pos("FV_WINDOW_CLICK").unwrap_or(Pos2::new(48.0, 12.0));
         let hover = pos("FV_WINDOW_HOVER").unwrap_or(at);
         // `FV_WINDOW_STATE=<name>` dispatches commands first.
-        use app::{Command as C, Pane, RibbonTab};
+        use app::{Command as C, Pane};
         let cmds = match std::env::var("FV_WINDOW_STATE").unwrap_or_default().as_str() {
             "analysis" => vec![C::QuickAnalysis],
             "circle" => vec![C::ActivatePane(Pane::Circle)],
             "circletable" | "circlelegend" => vec![C::ActivatePane(Pane::Circle)],
             "difftable" => vec![C::ActivatePane(Pane::Differential)],
             "diff" => vec![C::ActivatePane(Pane::Differential)],
-            "omp" => vec![C::OmpAnalysis],
-            "ompparams" => vec![C::OmpParams],
             "preview" => vec![C::PrintPreview],
             "print" => vec![C::Print],
             "pagesetup" => vec![C::PageSetup],
@@ -8096,9 +7996,6 @@ mod window_tests {
             }
             Err(_) => demo(&cmds),
         };
-        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "omp" || s == "ompparams") {
-            app.tab = RibbonTab::Omp;
-        }
         // `colordlg`: «Цвет канала» on the first channel's colour.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "colordlg") {
             app.color_dialog = app.active_doc().and_then(|d| crate::chandlg::rows(d).into_iter().next().map(|k| d.color_of(k)));
@@ -8462,8 +8359,8 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// #173 (clone, 125 / 150 %): the circle diagram's property grid takes the same MFC global font as
-    /// «Параметры ОМП»'s: its rows are 17 / 23 / 27 px apart (ours had the system scale of 17: 21 / 26).
+    /// #173 (clone, 125 / 150 %): the circle diagram's property grid takes the MFC global font of the
+    /// property grids: its rows are 17 / 23 / 27 px apart (ours had the system scale of 17: 21 / 26).
     #[test]
     fn the_circle_grid_rows_are_the_property_grid_rows() {
         let fonts = app_fonts();
