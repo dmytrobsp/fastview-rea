@@ -7,7 +7,7 @@
 //! tessellated with): a `Scene` is `Send`.
 
 use crate::raster::RasterParts;
-use eframe::egui::{self, epaint::ClippedShape, FontDefinitions, Rect, Vec2};
+use eframe::egui::{self, epaint::ClippedShape, Color32, FontDefinitions, Pos2, Rect, Vec2};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -50,6 +50,28 @@ pub fn font_bytes(defs: &FontDefinitions) -> Arc<FontBytes> {
         *l.borrow_mut() = Some((key, bytes.clone()));
         bytes
     })
+}
+
+/// A filled polygon egui's tessellator cannot fill (it fills convex shapes only): rings in the layer's points, filled
+/// even-odd or non-zero in `fill`. It travels as the payload of a `Shape::Callback` whose rect is the polygon's bounds
+/// (a callback is culled by its rect against the clip); the walker downcasts it and the raster target fills it with the
+/// scanline code (which fills even-odd only: the one rule the painters use).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Poly {
+    pub rings: Vec<Vec<Pos2>>,
+    pub even_odd: bool,
+    pub fill: Color32,
+}
+
+impl Poly {
+    /// The polygon as a shape: a callback over its bounds.
+    pub fn shape(self) -> egui::Shape {
+        let mut b = Rect::NOTHING;
+        for q in self.rings.iter().flatten() {
+            b.extend_with(*q);
+        }
+        egui::Shape::Callback(egui::epaint::PaintCallback { rect: b.expand(1.0), callback: Arc::new(self) })
+    }
 }
 
 /// One egui capture placed on the page.
@@ -115,7 +137,6 @@ thread_local! {
 }
 
 /// Whether the painters are making a vector page (geometry instead of pixel-by-pixel emulation of GDI).
-#[allow(dead_code)] // read by the painters (vector mode, a later unit)
 pub fn vector() -> bool {
     VECTOR.with(std::cell::Cell::get)
 }
