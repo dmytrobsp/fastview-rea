@@ -1044,6 +1044,28 @@ mod tests {
         assert!(rendered(true) > 0, "«Сохранить в PDF…» renders them first");
     }
 
+    /// With no printer installed (a CI runner, a machine without one) the print dialog's OK is greyed and Enter prints
+    /// nothing, the dialog stays; the preview still opens, on A4; «Сохранить в PDF…» is the way to a file.
+    #[test]
+    fn with_no_printer_the_print_dialog_prints_nothing_and_the_preview_is_on_a4() {
+        let enter = vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+        let (_guard, _tx) = crate::sysdlg::testing::gate();
+        let mut app = App::new();
+        app.persist = false;
+        app.dispatch(Command::Demo);
+        crate::spool::stub::with_printers(&[], || app.dispatch(Command::Print));
+        assert!(app.print.dialog.is_some() && app.print.printers.is_empty());
+        let ctx = egui::Context::default();
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, enter);
+        assert!(app.print.dialog.is_some(), "Enter with OK greyed leaves the dialog up");
+        assert!(!app.sysdlg_busy(), "and starts no job");
+        assert!(app.print.printer.is_none());
+        crate::spool::stub::with_printers(&[], || app.dispatch(Command::PrintPreview));
+        let sheet = app.print.preview.as_ref().expect("the preview opens").job.dev.sheet_mm;
+        assert!((sheet.0 - 210.0).abs() < 0.01 && (sheet.1 - 297.0).abs() < 0.01, "A4: {sheet:?}");
+    }
+
     /// «Сохранить в PDF…» (#263): one command on every platform; the pages of the document's stored ticks are made
     /// before the save dialog, the file is written when it answers and is a PDF of that many vector pages; a cancelled
     /// dialog writes nothing.

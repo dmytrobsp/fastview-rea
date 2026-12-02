@@ -10,9 +10,46 @@ use crate::raster::Canvas;
 /// Resolution pages are rendered at for a spooler that takes a PDF.
 pub const PDF_DPI: f32 = 300.0;
 
-/// The system's printers and its default one.
+/// The system's printers and its default one. (Tests never read the host's: a runner may have none, a PC has some;
+/// [`stub::with_printers`] says which printers a test sees, one by default.)
 pub fn printers() -> (Vec<String>, Option<String>) {
-    imp::printers()
+    #[cfg(test)]
+    {
+        stub::printers()
+    }
+    #[cfg(not(test))]
+    {
+        imp::printers()
+    }
+}
+
+/// The printers the tests see.
+#[cfg(test)]
+pub mod stub {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static LIST: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    }
+
+    /// The stubbed list (default: one printer, also the default one).
+    pub fn printers() -> (Vec<String>, Option<String>) {
+        let list = LIST.with(|l| l.borrow().clone()).unwrap_or_else(|| vec!["Тестовый принтер".to_string()]);
+        let default = list.first().cloned();
+        (list, default)
+    }
+
+    /// Run `f` with exactly these printers installed (none: `&[]`), the first the default.
+    pub fn with_printers<R>(names: &[&str], f: impl FnOnce() -> R) -> R {
+        struct Restore(Option<Vec<String>>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                LIST.with(|l| *l.borrow_mut() = self.0.take());
+            }
+        }
+        let _restore = Restore(LIST.with(|l| l.borrow_mut().replace(names.iter().map(|n| n.to_string()).collect())));
+        f()
+    }
 }
 
 /// A printer's paper: its form name, its portrait size in mm and the
@@ -942,7 +979,7 @@ mod tests {
     #[test]
     #[ignore]
     fn system_printers_paper() {
-        let (list, default) = printers();
+        let (list, default) = imp::printers();
         eprintln!("default: {default:?}");
         for p in list {
             eprintln!("{p}: {:?} {:?} {:?}", paper(&p), details(&p), device(&p, &PageSetup::default()).stock_t);

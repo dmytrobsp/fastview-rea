@@ -88,7 +88,8 @@ impl Writer {
         self.pages
     }
 
-    /// The document's bytes (a document with no page gets one empty sheet).
+    /// The document's bytes (a document with no page gets one empty sheet). A deliberate change from the design's pinned
+    /// `-> Vec<u8>` (§3): krilla's serialisation can fail, and the error reaches the status line / the failed-print box.
     pub fn finish(mut self) -> Result<Vec<u8>, String> {
         if self.pages == 0 {
             let settings = PageSettings::from_wh(self.sheet.0, self.sheet.1).expect("a sheet has a size");

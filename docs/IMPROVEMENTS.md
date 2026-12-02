@@ -449,14 +449,13 @@ misbehaves and the better behaviour is obvious (the maintainer,
 - **Printing to a PDF file is vector, and «Сохранить в PDF…» is a command on every platform (#263).** The original
   prints every page as one bitmap (the oscillogram's slice a ~136 ppi picture stretched onto the page), and our build
   copied it: the PDF file made by the print dialog's «Файл PDF…» entry held one page-sized RGB image a sheet, so lines
-  were blocky, text could not be selected or searched, and a file was several megabytes. Now the pages are drawn as
+  were blocky, text could not be selected or searched, and a file was hundreds of kilobytes for a short record (about 300 KB for the demo at 150 dpi; the real 300 dpi is larger) and now about a third of that (108 KB for the same job). Now the pages are drawn as
   vector (lines, polygons, translucent regions, clips, gradients) with the text as real text: our own fonts are
   embedded as subsets with a map back to Unicode (Cyrillic, a tab, a thin space and a char no font has all extract as
   they were drawn), at the sheet's size in points, the printable area where the margins put it. The command «Сохранить
   в PDF…» sits after «Печать» in the application menu's print submenu and in the quick-access print menu (enabled with
   a document): it uses the document's stored «Диаграмма» ticks and the page setup's sheet, makes the pages first and
-  then asks for the file name; the print dialog's «Файл PDF…» entry is gone on Windows, Linux and macOS (with no
-  printer the dialog's OK is greyed and this command is the way to a file). On Linux and macOS the job handed to CUPS
+  then asks for the file name; the print dialog's «Файл PDF…» entry is gone on Windows, Linux and macOS. On Linux and macOS the job handed to CUPS
   (`lp`) is the same vector PDF. Reason: smooth lines and real text on paper and in PDFs is what the user asked for
   (2026-11-30); a save command does not belong in a printer list (the user's answer 4, 2026-12-01; all platforms by the
   controller's ruling (b)).

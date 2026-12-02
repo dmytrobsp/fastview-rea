@@ -467,15 +467,19 @@ fn alpha_even_odd_clips_and_strokes() {
 #[test]
 fn an_empty_clip_hides_what_follows() {
     let dev = a4(100.0);
+    let hidden_run = run(&blank(&dev), "Скрыто", 0.0, &[]);
     let (_, content) = one_page(&dev, |s| {
         s.clip(Some(Rect::from_min_max(px(10.0, 10.0), px(10.0, 50.0))));
         s.fill_rect(Rect::from_min_max(px(0.0, 0.0), px(90.0, 90.0)), rgba(1, 2, 3, 255));
         s.stroke(&[px(0.0, 0.0), px(9.0, 9.0)], false, 1.0, rgba(1, 2, 3, 255), None);
+        s.glyph_run(&hidden_run);
+        s.image(Rect::from_min_max(px(10.0, 20.0), px(50.0, 60.0)), 1, 1, &[1, 2, 3, 255]);
         s.clip(None);
         s.fill_rect(Rect::from_min_max(px(0.0, 0.0), px(9.0, 9.0)), rgba(1, 2, 3, 255));
     });
     assert_eq!(boxes(&content).len(), 1, "only the unclipped fill");
-    assert!(!ops(&content).iter().any(|o| o == "S"), "the stroke inside the empty clip is not drawn");
+    let o = ops(&content);
+    assert!(!o.iter().any(|o| o == "S" || o == "TJ" || o == "Tj" || o == "Do"), "no stroke, text or image inside the empty clip: {o:?}");
 }
 
 /// Text: every run's text extracts exactly — Cyrillic, glyphs that stand for different text (the space glyph for a
@@ -505,10 +509,15 @@ fn every_runs_text_extracts_exactly() {
         assert!(all.contains(&r.text), "{:?} not extracted from {got:?}", r.text);
     }
     assert!(!all.contains('\u{fffd}'), "a glyph without a mapping: {got:?}");
-    // The turned run: its matrix takes the text's x axis down the page (clockwise a quarter turn), at the page's scale.
+    // The turned run: its matrix takes the text's x axis down the page (clockwise a quarter turn), at the page's scale,
+    // and keeps the pivot (20, 40) where the page transform puts it: (20, 40) px at 150 dpi is (9.6, sheet_h - 19.2) pt.
     let cms = operands(&content, "cm");
     let k = 72.0 / 150.0;
-    assert!(cms.iter().any(|m| m[0].abs() < 1e-4 && (m[1] + k).abs() < 1e-4 && (m[2] + k).abs() < 1e-4 && m[3].abs() < 1e-4), "{cms:?}");
+    let sheet_h = 297.0 / 25.4 * 72.0;
+    let turned = |m: &&Vec<f64>| m[0].abs() < 1e-4 && (m[1] + k).abs() < 1e-4 && (m[2] + k).abs() < 1e-4 && m[3].abs() < 1e-4;
+    let m = cms.iter().find(turned).unwrap_or_else(|| panic!("{cms:?}"));
+    let pivot = (m[0] * 20.0 + m[2] * 40.0 + m[4], m[1] * 20.0 + m[3] * 40.0 + m[5]);
+    assert!((pivot.0 - 9.6).abs() < 0.01 && (pivot.1 - (sheet_h - 19.2)).abs() < 0.01, "the pivot stays put: {pivot:?} from {m:?}");
     // Advances are ours: a TJ carries the adjustments between the font's widths and ours.
     assert!(ops(&content).iter().any(|o| o == "TJ"));
 }

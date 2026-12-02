@@ -6974,11 +6974,16 @@ mod window_tests {
             let spans = arrow_spans(&w.ctx, title);
             assert!(spans.iter().any(|s| s == span), "{title}: no span {span:?} in {spans:?}");
         };
-        // 347 «Печать»: [Предв. просмотр] [OK, Отмена, five check boxes].
+        // 347 «Печать»: [Предв. просмотр] [OK, Отмена, five check boxes]; with no printer installed OK is greyed and a
+        // greyed control is no stop of the span (the host's own printers never matter: `spool::stub`).
         let mut w = Win::new();
         w.app.dispatch(app::Command::Print);
         w.idle(4);
         has(&w, "Печать", &[Push, Push, Check, Check, Check, Check, Check]);
+        let mut w = Win::new();
+        spool::stub::with_printers(&[], || w.app.dispatch(app::Command::Print));
+        w.idle(4);
+        has(&w, "Печать", &[Push, Check, Check, Check, Check, Check]);
         // The quick-analysis pages.
         let page = |tab: app::AnalysisTab| {
             let mut w = Win::new();
