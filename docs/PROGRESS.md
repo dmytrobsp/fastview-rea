@@ -30,7 +30,10 @@ Last rewritten: 2026-12-01 (v0.7.2 released; milestone 0.7.3 started).
 - **Milestone 0.7.3** ([ledger](milestones/0.7.3.md)): the user's fixes before the next stage — vector printing through
   the system print dialog (#263, design first), the About entry moved and the parameters bar removed (#318, #319),
   floating diagrams' drag and resize (#320), the bad channel name box once with an encoding offer (#321), the lag after
-  a merge of different sample rates (#322). From this milestone on the original's behaviour no longer binds.
+  a merge of different sample rates (#322), the per-frame settings watch (#323), the ОМП feature removed (#324), a `.set`
+  keeping UTF-8 / KOI8-R (#325). Vector printing's design is approved
+  ([design](design/2026-12-01-vector-printing.md)): the modern Windows print window with a live preview. From this
+  milestone on the original's behaviour no longer binds.
 
 ## Next topics
 

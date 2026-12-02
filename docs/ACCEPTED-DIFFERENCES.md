@@ -87,7 +87,7 @@ maintainer), **issue**.
   (non-finite arguments give NaN in both); the original's runtime (msvcr120) uses a large-argument reduction of its own, less accurate
   than either, so the results differ. Below 90 112 ours matches the original bit for bit (L9.412).
 - **Where it shows**: only in a formula channel taking `sin:` / `cos:` of an angle beyond about 5.16 million degrees;
-  the signal maths (DFT, phasors, ОМП) never reach such angles.
+  the signal maths (DFT, phasors) never reach such angles.
 - **Why it isn't fixed**: reproducing msvcr120's large-argument reduction would mean reading Microsoft's runtime,
   whose terms forbid reverse engineering; the port it matches below that bound is Intel's BSD-licensed code.
 - **Decided**: 2026-10-30, the maintainer (with #72: "values beyond 90 112 and non-finite ones fall back to std").
@@ -120,28 +120,16 @@ maintainer), **issue**.
 
 ## Small pixel offsets in the main window
 
-- **What differs**: a few parts of the main window sit 1–2 px off the original's: the «ОМП» category tab is 2 px
-  narrower (Segoe UI label width, L9.397); «Частотная» is 1 px taller; the plane's centre is 2 px lower (L9.236); the
-  circle grid starts 1 px lower (L9.280); after the same splitter drag ours ends 1 px lower (MFC moves by the drag
-  distance, egui to the pointer; L9.284); the merge bar's controls sit a few px lower (L9.315); the outer frame lines'
-  colour (L9.232). The first-run frame, the size grip and the scroll bands were matched in milestone 0.7.1 (L9.437,
+- **What differs**: a few parts of the main window sit 1–2 px off the original's: «Частотная» is 1 px taller; the
+  plane's centre is 2 px lower (L9.236); the circle grid starts 1 px lower (L9.280); after the same splitter drag ours
+  ends 1 px lower (MFC moves by the drag distance, egui to the pointer; L9.284); the merge bar's controls sit a few px
+  lower (L9.315); the outer frame lines' colour (L9.232). The first-run frame, the size grip and the scroll bands were matched in milestone 0.7.1 (L9.437,
   L9.439); the window's own 1–2 px cut at its right and bottom is still open (#241).
 - **Where it shows**: only when the two programs are compared pixel by pixel; layout and behaviour are the same.
 - **Why it isn't fixed**: each is a pixel with no visible effect, and several come from fonts and egui's pointer model;
   the project rule accepts small visual differences.
 - **Decided**: 2026-11-27, the controller (triage of old issues).
 - **Issue**: [#18](https://github.com/dmytrobsp/fastview-rea/issues/18).
-
-## An edited text value in «Параметры ОМП» is not bold
-
-- **What differs**: in the ОМП parameters grid the original draws a modified text value bold also inside its edit
-  field while it is being edited; ours draws it bold in the cell but in the normal font in the edit field (L9.215). The
-  toolbar's height and the bold rule itself were matched (L9.209).
-- **Where it shows**: only while a modified text value is being edited.
-- **Why it isn't fixed**: egui's text edit takes one font per field; the value's boldness is shown as soon as the edit
-  ends.
-- **Decided**: 2026-11-27, the controller (triage of old issues).
-- **Issue**: [#29](https://github.com/dmytrobsp/fastview-rea/issues/29).
 
 ## A printer driver that resets the DC at StartPage
 
