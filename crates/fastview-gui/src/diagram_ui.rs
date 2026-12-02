@@ -3647,7 +3647,8 @@ mod tests {
         assert!((on - 30.0).abs() < 3.1, "half of 60 px is ink: {on}");
         assert!(line.len() <= 12, "one segment per dash, not one rect per pixel: {}", line.len());
         let (ring, _) = painted(true, size, |p| circle_line(p, (100, 100), 60, AXES, false));
-        assert!(matches!(&ring[..], [c] if matches!(&c.shape, egui::Shape::Circle(k) if k.radius == 59.5 && k.center == Pos2::new(100.0, 100.0))), "{ring:?}");
+        // Outside its radius: the 1 px ring from 59 to 60 (the Ellipse box's).
+        assert!(matches!(&ring[..], [c] if matches!(&c.shape, egui::Shape::Circle(k) if k.radius == 59.0 && k.center == Pos2::new(100.0, 100.0))), "{ring:?}");
         let (dots, _) = painted(true, size, |p| circle_line(p, (100, 100), 60, FRAME, true));
         assert!(dots.len() > 10 && dots.len() < 200 && dots.iter().all(|c| !matches!(c.shape, egui::Shape::Mesh(_))), "{} dashes", dots.len());
         // Screen: the pixel meshes.
