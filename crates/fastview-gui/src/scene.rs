@@ -143,10 +143,15 @@ pub fn vector() -> bool {
 
 /// Run `f` with [`vector`] on.
 pub fn with_vector<R>(f: impl FnOnce() -> R) -> R {
-    let old = VECTOR.with(|c| c.replace(true));
-    let r = f();
-    VECTOR.with(|c| c.set(old));
-    r
+    // Restored by a guard: a panic caught further up must not leave the mode on for the thread.
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            VECTOR.with(|c| c.set(self.0));
+        }
+    }
+    let _restore = Restore(VECTOR.with(|c| c.replace(true)));
+    f()
 }
 
 /// A flat layer (`ctx` `None` on the vector target): shapes drawn in device pixels (scale 1) of the whole page, over `ctx`'s run at one pixel a point.
@@ -162,5 +167,24 @@ pub fn flat(ctx: Option<&RasterParts>, size: (usize, usize), shapes: Vec<egui::S
         size: rect.size(),
         bitmap: None,
         raster: ctx.cloned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A panic caught above `with_vector` leaves the mode as it was (a thread's screen painting must not turn vector).
+    #[test]
+    fn the_vector_switch_survives_a_panic() {
+        assert!(!vector());
+        let r = std::panic::catch_unwind(|| with_vector(|| -> () { assert!(vector()); panic!("a painter failed") }));
+        assert!(r.is_err());
+        assert!(!vector(), "restored by the guard");
+        with_vector(|| {
+            let _ = std::panic::catch_unwind(|| with_vector(|| panic!("inner")));
+            assert!(vector(), "an inner failure restores the outer mode, not off");
+        });
+        assert!(!vector());
     }
 }

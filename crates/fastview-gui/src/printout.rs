@@ -2060,9 +2060,9 @@ mod dump {
     /// The raster of a vector-mode page against today's, on every page of the demo job at 1700 pt (the slice at 0.4 px a
     /// point), in the preview and on a real print at 150 dpi (the s = 1 diagrams' dots and rings). The same layers, the
     /// painters' geometry differs only in being shapes instead of whole pixels, so the tolerance is geometric: every inked
-    /// pixel of one page has ink within one pixel of it on the other, all but 3 % of them (a diagonal's anti-aliased
-    /// edge, the ring's rounding, the dots' phase) and the ink totals within 15 % (a stroke 1 pt wide is 1 px wide on both,
-    /// shrunk keeping ink).
+    /// pixel of one page has ink within one pixel of it on the other, all but a per-page budget (below: the ring's
+    /// rounding, the waveform's edge) and the ink totals within 1.5 % (a stroke 1 pt wide is 1 px wide on both, shrunk
+    /// keeping ink).
     #[test]
     fn the_raster_of_a_vector_mode_page_is_todays_within_a_pixel() {
         let fonts = egui::FontDefinitions::default();
@@ -2077,8 +2077,17 @@ mod dump {
                 let (n_new, lost_new) = unmatched(&new, &old, 1);
                 eprintln!("page {i} ({:?}) at {dpi} dpi: ink {n_old} / {n_new}, unmatched {lost_old} / {lost_new}", job.pages[i]);
                 assert!(n_old > 0 && n_new > 0);
-                assert!(lost_old * 100 <= 3 * n_old && lost_new * 100 <= 3 * n_new, "page {i} at {dpi} dpi");
-                assert!(n_new * 100 <= 115 * n_old && n_old * 100 <= 115 * n_new, "page {i}: ink {n_old} vs {n_new}");
+                // Per kind of page, measured plus a margin: no vector painter draws on the frequency, circle and
+                // differential pages of this job (nothing may differ), the oscillogram's waveforms differ at 0.03 %
+                // (budget 0.1 %: a lane that went missing is 0.3 % or more of the page's ink), the vector page's dotted
+                // spokes and rings at 0.45 % (budget 0.8 %); the ink totals within 1.5 % (measured 0.54 %).
+                let budget = match job.pages[i] {
+                    PageKind::Osc(_) => 1,
+                    PageKind::Diagram(Pane::Vector) => 8,
+                    PageKind::Diagram(_) => 0,
+                };
+                assert!(lost_old * 1000 <= budget * n_old && lost_new * 1000 <= budget * n_new, "page {i} at {dpi} dpi: unmatched {lost_old} of {n_old}, {lost_new} of {n_new}");
+                assert!(n_new * 1000 <= 1015 * n_old && n_old * 1000 <= 1015 * n_new, "page {i}: ink {n_old} vs {n_new}");
             }
         }
     }

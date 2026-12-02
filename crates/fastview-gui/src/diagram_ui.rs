@@ -565,7 +565,7 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
     // A vector page (#263): the fill as one even-odd polygon, the edge as closed 1 px lines through the vertices.
     if crate::scene::vector() {
         let rings: Vec<Vec<Pos2>> = rings.iter().map(|r| r.iter().map(|q| Pos2::new(q[0], q[1])).collect()).collect();
-        if let Some(fill) = fill {
+        if let Some(fill) = fill.filter(|_| rings.iter().any(|r| r.len() >= 3)) {
             p.add(crate::scene::Poly { rings: rings.clone(), even_odd: true, fill }.shape());
         }
         for r in rings.into_iter().filter(|r| r.len() >= 3) {
@@ -613,8 +613,11 @@ fn dots_line(p: &egui::Painter, a: (i32, i32), b: (i32, i32), color: Color32) {
     if d.length() == 0.0 {
         return;
     }
-    let half = Vec2::splat(0.5) - d.normalized() * 0.5;
-    p.extend(egui::Shape::dashed_line(&[a + half, b + half], Stroke::new(1.0f32, color), 3.0, 3.0));
+    // PS_DOT counts pixels along the major axis: a dash is three of them, so `e` (the length of one step) long each.
+    let major = d.x.abs().max(d.y.abs());
+    let e = d.length() / major;
+    let half = Vec2::splat(0.5) - d / major * 0.5;
+    p.extend(egui::Shape::dashed_line(&[a + half, b + half], Stroke::new(1.0f32, color), 3.0 * e, 3.0 * e));
 }
 
 /// A vector page's circle of `circle_pixels` (about pixel `c`, radius `r` as its box): a 1 px circle through the
@@ -3632,5 +3635,45 @@ mod tests {
         // Screen: the pixel meshes.
         let (px, _) = painted(false, size, |p| gdi_dots(p, &line_pixels((100, 100), (100, 160)), ink));
         assert!(matches!(&px[..], [c] if matches!(c.shape, egui::Shape::Mesh(_))));
+    }
+
+    /// The dotted spokes of the s = 1 look on a diagonal: GDI counts three pixels on, three off along the major axis; the
+    /// vector dash has the same length and phase, so the raster of the dashes lights the pixels of `gdi_dots` (within a
+    /// pixel across, all but 5 % of the ink: a hairline's edge) and both dot counts agree.
+    #[test]
+    fn vector_dots_on_a_diagonal_have_gdis_length_and_phase() {
+        let size = Vec2::new(120.0, 80.0);
+        let ink = Color32::BLACK;
+        for (a, b) in [(10, 10), (100, 55)].into_iter().zip([(100, 55), (10, 10)]).chain([((12, 60), (95, 20)), ((10, 10), (110, 14))]) {
+            let (_, want) = painted(false, size, |p| gdi_dots(p, &line_pixels(a, b), ink));
+            let (_, got) = painted(true, size, |p| dots_line(p, a, b, ink));
+            let dark = |c: &crate::raster::Canvas, x: usize, y: usize| c.px[y * c.w + x][0] < 200;
+            let near = |c: &crate::raster::Canvas, x: usize, y: usize| (y.saturating_sub(1)..=(y + 1).min(c.h - 1)).any(|yy| (x.saturating_sub(1)..=(x + 1).min(c.w - 1)).any(|xx| dark(c, xx, yy)));
+            let (mut n, mut lost, mut m, mut lost_m) = (0, 0, 0, 0);
+            for y in 0..want.h {
+                for x in 0..want.w {
+                    if dark(&want, x, y) {
+                        n += 1;
+                        lost += usize::from(!near(&got, x, y));
+                    }
+                    if dark(&got, x, y) {
+                        m += 1;
+                        lost_m += usize::from(!near(&want, x, y));
+                    }
+                }
+            }
+            eprintln!("{a:?} -> {b:?}: gdi {n} px, vector {m}; unmatched {lost} / {lost_m}");
+            assert!(n > 20 && lost * 20 <= n && lost_m * 20 <= m, "{a:?} -> {b:?}: {lost} of {n}, {lost_m} of {m}");
+        }
+    }
+
+    /// A region whose rings are all degenerate has no fill to send: no empty polygon on the page.
+    #[test]
+    fn a_vector_region_without_a_usable_ring_has_no_polygon() {
+        let size = Vec2::new(60.0, 60.0);
+        let clip = Rect::from_min_size(Pos2::ZERO, size);
+        let rings = vec![vec![[5.0, 5.0], [20.0, 20.0]], vec![[7.0, 7.0]]];
+        let (shapes, _) = painted(true, size, |p| paint_region(p, &rings, Some(Color32::from_rgba_unmultiplied(9, 9, 9, 99)), Color32::BLACK, clip));
+        assert!(shapes.iter().all(|c| !matches!(c.shape, egui::Shape::Callback(_))));
     }
 }

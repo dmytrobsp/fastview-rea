@@ -5793,6 +5793,9 @@ mod menu_tests {
         match k {
             700..=719 => f64::NAN,
             1500 => f64::INFINITY,
+            900 | 1901 => f64::NAN,
+            k if k % 97 == 13 => 4.4,
+            k if k % 131 == 7 => -4.3,
             _ => (k as f64 * 0.0731).sin() * 3.17 + (k as f64 * 0.0049).cos() * 1.3,
         }
     }
@@ -5855,8 +5858,8 @@ mod menu_tests {
         crate::raster::crisp(|| if vector { crate::scene::with_vector(|| crate::raster::render(size, 1.0, None, draw)) } else { crate::raster::render(size, 1.0, None, draw) })
     }
 
-    /// A dense vector series covers the same pixels as the screen's aliased one: the thinning keeps the extremes, so
-    /// nearly every inked pixel of one has ink within a pixel of it in the other. (The aliased runs are whole pixels;
+    /// A sparse vector series (about three samples a column: nothing is thinned) covers the same pixels as the screen's
+    /// aliased one: nearly every inked pixel of one has ink within a pixel of it in the other. (The aliased runs are whole pixels;
     /// the vector path is a 1 pt line: the tolerance is the pixel's neighbourhood, with 2 % of the ink allowed to lie
     /// further, not equality.)
     #[test]
@@ -5881,6 +5884,40 @@ mod menu_tests {
         eprintln!("ink: screen {a}, vector {b}; unmatched {lost_a} / {lost_b}");
         assert!(a > 500, "the lane draws");
         assert!(lost_a * 50 <= a && lost_b * 50 <= b, "within a pixel of each other, all but 2 % ({lost_a} of {a}, {lost_b} of {b})");
+    }
+
+    /// The dense case the thinning exists for: 0.05 pt a sample is twenty samples in a device column (spikes, isolated NaN
+    /// samples and a stretch of them inside columns, an infinity), broken at the non-finite samples and carried through
+    /// them. The vector path has far fewer points than samples (the thinning happened) and the picture is the screen's
+    /// within a pixel: the columns' first / lowest / highest / last keep every spike and join.
+    #[test]
+    fn a_dense_vector_series_is_thinned_and_keeps_the_picture() {
+        let size = Vec2::new(200.0, 120.0);
+        for through in [false, true] {
+            let shapes = series_shapes(1.0, true, |p| series(p, 0.05, through, 0.0));
+            let (points, runs): (usize, usize) = (paths(&shapes).iter().map(|r| r.points.len()).sum(), paths(&shapes).len());
+            assert!(points * 3 < 2400, "thinned: {points} points for 2400 samples");
+            assert!(runs >= if through { 1 } else { 4 });
+            let (screen, vector) = (render_series(false, size, 0.05, through), render_series(true, size, 0.05, through));
+            let ink = |c: &crate::raster::Canvas, x: usize, y: usize| c.px[y * c.w + x] != [255, 255, 255];
+            let near = |c: &crate::raster::Canvas, x: usize, y: usize| (y.saturating_sub(1)..=(y + 1).min(c.h - 1)).any(|yy| (x.saturating_sub(1)..=(x + 1).min(c.w - 1)).any(|xx| ink(c, xx, yy)));
+            let (mut a, mut b, mut lost_a, mut lost_b) = (0, 0, 0, 0);
+            for y in 0..screen.h {
+                for x in 0..screen.w {
+                    if ink(&screen, x, y) {
+                        a += 1;
+                        lost_a += usize::from(!near(&vector, x, y));
+                    }
+                    if ink(&vector, x, y) {
+                        b += 1;
+                        lost_b += usize::from(!near(&screen, x, y));
+                    }
+                }
+            }
+            eprintln!("dense, through {through}: {points} points, ink screen {a}, vector {b}; unmatched {lost_a} / {lost_b}");
+            assert!(a > 300, "the lane draws");
+            assert!(lost_a * 100 <= a && lost_b * 100 <= b, "through {through}: within a pixel of each other, all but 1 % ({lost_a} of {a}, {lost_b} of {b})");
+        }
     }
 
     /// Screen painting is unchanged: with the mode off the series is today's one mesh of the aliased runs, and the
