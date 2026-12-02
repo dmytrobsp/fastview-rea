@@ -700,13 +700,25 @@ impl App {
         // eight edges and corners (#320).
         let min_outer = egui::vec2(200.0, 150.0);
         let mut resized: Option<(egui::Rect, [bool; 4])> = None;
+        // While a drag moves the left and / or top edge the window is placed
+        // by the opposite corner, so whatever size the content claims the
+        // edges that stay never show out.
+        let [by_right, by_bottom] = ctx.data(|m| m.get_temp::<[bool; 2]>(egui::Id::new(("fv_float_anchor", unit)))).unwrap_or([false; 2]);
+        let pivot = match (by_right, by_bottom) {
+            (false, false) => egui::Align2::LEFT_TOP,
+            (true, false) => egui::Align2::RIGHT_TOP,
+            (false, true) => egui::Align2::LEFT_BOTTOM,
+            (true, true) => egui::Align2::RIGHT_BOTTOM,
+        };
+        let at = egui::pos2(if by_right { r.max.x } else { r.min.x }, if by_bottom { r.max.y } else { r.min.y });
         let resp = egui::Window::new(pane_title(v.front))
             .id(floating_pane_id(unit))
             .title_bar(false)
             .interactable(!self.modal_up)
             .resizable(false)
             .collapsible(false)
-            .fixed_pos(r.min)
+            .pivot(pivot)
+            .fixed_pos(at)
             .fixed_size(r.size() - chrome)
             .show(ctx, |ui| {
                 ui.set_min_size(ui.available_size());
@@ -2144,13 +2156,13 @@ fn float_edges(ui: &mut egui::Ui, unit: crate::docking::Unit, r: egui::Rect, min
             let min = min.max(ctx.data(|d| d.get_temp::<egui::Vec2>(min_id)).unwrap_or(egui::Vec2::ZERO));
             let mut n = start;
             if l {
-                n.min.x = (start.min.x + by.x).min(start.max.x - min.x);
+                n.min.x = (start.min.x + by.x).min(start.max.x - min.x).floor();
             }
             if rt {
                 n.max.x = (start.max.x + by.x).max(start.min.x + min.x);
             }
             if t {
-                n.min.y = (start.min.y + by.y).min(start.max.y - min.y);
+                n.min.y = (start.min.y + by.y).min(start.max.y - min.y).floor();
             }
             if b {
                 n.max.y = (start.max.y + by.y).max(start.min.y + min.y);

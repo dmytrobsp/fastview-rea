@@ -3491,7 +3491,7 @@ mod window_tests {
     fn a_floating_pane_body_drag_does_nothing_and_each_edge_resizes_alone() {
         use docking::Unit;
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        for dpi in [96, 144] {
+        for dpi in [96, 120, 144] {
             dpi::set(dpi);
             let fresh = || {
                 let mut w = Win::new();
@@ -3584,10 +3584,8 @@ mod window_tests {
                 w.run(vec![egui::Event::PointerMoved(at)]);
                 w.run(vec![ev(at, true)]);
                 for k in 1..=30 {
-                    w.run(vec![egui::Event::PointerMoved(at + Vec2::new(30.0 * k as f32, 0.0))]);
-                    if k > 24 {
-                        assert_eq!(shown(&w).max.x, r.max.x, "{dpi}: {name}: step {k}: the right edge stays");
-                    }
+                    w.run(vec![egui::Event::PointerMoved(at + Vec2::new(30.37 * k as f32, 0.0))]);
+                    assert_eq!(shown(&w).max.x, r.max.x, "{dpi}: {name}: step {k}: the right edge stays");
                 }
                 for f in 0..6 {
                     w.run(vec![]);
