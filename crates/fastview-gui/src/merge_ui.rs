@@ -328,8 +328,6 @@ impl Doc {
         self.pending_of(j).is_some_and(|p| p.pasted.channel.is_err())
     }
 
-    /// Keep only pending channels that still have their lane (an undo of the
-    /// paste removes the lanes).
     /// Whether [`Doc::prune_pending`] would change anything (the merge bar asks every frame first, so an idle frame
     /// takes no mutable access to the document, #323).
     pub fn needs_prune(&self) -> bool {
@@ -337,6 +335,8 @@ impl Doc {
         !self.pending.iter().all(lane) || (self.pending.is_empty() && self.merge_offset != 0.0)
     }
 
+    /// Keep only pending channels that still have their lane (an undo of the
+    /// paste removes the lanes).
     pub fn prune_pending(&mut self) {
         let lanes: Vec<u64> = self.computed.iter().filter(|c| c.formula == PENDING).map(|c| c.seq).collect();
         self.pending.retain(|p| lanes.contains(&p.lane));
