@@ -2384,7 +2384,6 @@ mod tests {
         assert_eq!(t, format!("{} с.", fvb_core::views::fmt_g(osc.duration())));
     }
 
-
     /// #321: a record whose channel names are read in the wrong code page, with a stored formula on the right
     /// ones. The formula's rows stay in the definition list and fail on every batch.
     fn mojibake_app() -> App {

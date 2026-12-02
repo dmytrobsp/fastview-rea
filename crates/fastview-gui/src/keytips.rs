@@ -5,7 +5,8 @@
 //! (Вставить «V», Копировать «C») are never reached. In the application
 //! menu the items take the letter after their `&` (Cyrillic — INFERRED) and
 //! Печать «P» / «W»; typed keys are Latin whatever the layout (`0x100add31`),
-//! so only P / W can be activated there.
+//! so only P / W can be activated there — and ours adds «Дополнительно» «X» with
+//! its «О программе...» «B» (#318).
 
 use eframe::egui::{Color32, Pos2, Rect, Vec2};
 
