@@ -359,6 +359,8 @@ impl App {
                                 menu_rects.extend([(crate::keytips::Target::PrintMain, r.rect, enabled), (crate::keytips::Target::PrintMenu, r.rect, true)]);
                             } else if k < 10 {
                                 menu_rects.push((crate::keytips::Target::AppItem(k), r.rect, enabled));
+                            } else {
+                                menu_rects.push((crate::keytips::Target::Extras, r.rect, true));
                             }
                             if r.hovered() {
                                 sub = opens;
@@ -404,8 +406,13 @@ impl App {
                                     ("Библиотека характеристик .fvb…", Command::OpenFvb),
                                     ("Роли каналов Ua…Ic…", Command::ChannelMap),
                                     ("Экспорт изображения окна (PNG)…", Command::ExportImage),
+                                    ("О программе...", Command::About),
                                 ] {
-                                    if recent_row(ui, label, None).clicked() {
+                                    let row = recent_row(ui, label, None);
+                                    if cmd == Command::About {
+                                        menu_rects.push((crate::keytips::Target::About, row.rect, true));
+                                    }
+                                    if row.clicked() {
                                         cmds.push(cmd);
                                         ui.close_menu();
                                     }
@@ -672,14 +679,14 @@ impl App {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                     // MFC's reduction (L9.91): every panel's layouts measured
                     // in an invisible pass, then the category plan.
-                    let groups: &[(&str, usize, bool)] = match self.tab {
+                    let groups: &[(&str, usize)] = match self.tab {
                         RibbonTab::Home => &HOME_GROUPS,
                         RibbonTab::Omp => &OMP_GROUPS,
                     };
                     let avail = ui.available_width();
                     let most = groups.iter().map(|g| g.1).max().unwrap_or(1);
                     // Once per tab: the layouts' widths do not change.
-                    let measured = groups.iter().all(|&(t, n, _)| (0..n).all(|k| ui.data(|d| d.get_temp::<f32>(group_width_id(t, k)).is_some())));
+                    let measured = groups.iter().all(|&(t, n)| (0..n).all(|k| ui.data(|d| d.get_temp::<f32>(group_width_id(t, k)).is_some())));
                     for step in (0..most).filter(|_| !measured) {
                         ui.data_mut(|d| d.insert_temp(measure_id(), step));
                         let far = egui::Rect::from_min_size(egui::pos2(-30000.0, 0.0), egui::vec2(10000.0, 200.0));
@@ -695,13 +702,14 @@ impl App {
                     ui.data_mut(|d| d.remove::<usize>(measure_id()));
                     let widths: Vec<Vec<f32>> = groups
                         .iter()
-                        .map(|&(t, n, single)| {
+                        .map(|&(t, n)| {
                             let mut v: Vec<f32> = (0..n).map(|k| ui.data(|d| d.get_temp::<f32>(group_width_id(t, k))).unwrap_or(0.0)).collect();
                             let cw = collapsed_width(ui, t);
                             // No collapse step when the panel is no wider
-                            // than its button, or a single element under
-                            // 1.5 × it (`RecalcWidths` `0x10125189`).
-                            if !(v[0] <= cw || (single && v[0] <= 1.5 * cw)) {
+                            // than its button (`RecalcWidths` `0x10125189`;
+                            // its 1.5 × rule for a single element was only
+                            // the removed blank panel's, #319).
+                            if v[0] > cw {
                                 v.push(cw);
                             }
                             v
@@ -709,7 +717,7 @@ impl App {
                         .collect();
                     let plan = reduction_plan(&widths, avail);
                     ui.data_mut(|d| {
-                        for ((t, n, _), (step, w)) in groups.iter().zip(plan.iter().zip(&widths)) {
+                        for ((t, n), (step, w)) in groups.iter().zip(plan.iter().zip(&widths)) {
                             // The collapsed layout is index n.
                             d.insert_temp(group_step_id(t), if *step >= *n && w.len() > *n { *n } else { (*step).min(n - 1) });
                         }
@@ -949,44 +957,19 @@ impl App {
                 cmds.push(Command::QuickAnalysis);
             }
         });
-        // Осциллограмма
-        // The unnamed panel (title " ", «Информация» in the help).
-        ribbon_group(ui, p, " ", 1, |ui, _| {
-            // 142: toggles the parameters bar, checked while it is shown.
-            let r = big_button_sel(ui, p, Icon::Wave, "Осцилло грамма", self.dlg.param_bar);
-            tips::ribbon_tip(ui, &r, TipImage::Large(Icon::Wave), &Command::ToggleParamBar);
-            if r.clicked() {
-                cmds.push(Command::ToggleParamBar);
-            }
-        });
     }
 
-    /// «Стиль» and Help on the right of the tab row (§2.5).
+    /// «Стиль» on the right of the tab row (§2.5).
     fn tab_row_right(&mut self, ui: &mut egui::Ui, p: crate::theme::Palette, cmds: &mut Vec<Command>) {
-        // §2.5: «Стиль» and Help on the right of the tab row.
-        // Both flat on the tab row (VM, Office 2007 Blue), each with MFC's
-        // small menu arrow, framed only under the pointer: «Стиль» in the
-        // tab ink, the help button's round blue «?» image.
+        // §2.5: «Стиль» on the right of the tab row: flat (VM, Office 2007 Blue), with MFC's
+        // small menu arrow, framed only under the pointer, in the tab ink. The «?» button is gone (#318).
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // The two buttons touch (VM: «Стиль» from x 2480, its arrow at
-            // 2521, the «?» image's centre at 2537).
             ui.spacing_mut().item_spacing.x = 0.0;
-            // Help split button (57667): the menu has «О программе...» only (no help system, #56).
             let row = tab_row_h() - 1.0;
-            let (hr, help) = ui.allocate_exact_size(egui::vec2(s(33.0), row), egui::Sense::click());
             let open_menu = self.top_menu.as_ref().map(|(m, _)| *m);
-            tab_row_hot(ui, &help, &p, open_menu == Some(TopMenu::Help));
-            help_image(ui.painter(), egui::pos2(hr.left() + crate::dpi::half(10.5), hr.center().y));
-            menu_arrow(ui.painter(), egui::pos2(hr.left() + s(25.0), hr.center().y - 1.0));
-            // The original's tip promises the help topics (mfc120rus 57667); there is no help here (#56).
-            tips::pointer_tip(ui, &help, TipImage::Help, "О программе", "Сведения о программе", true);
-            if help.clicked() {
-                self.open_top_menu(ui.ctx(), TopMenu::Help, help.rect);
-            }
-            self.kt_rects.push((crate::keytips::Target::Help, help.rect, true));
             // «Стиль» (menu 200): the radio entry of the current look,
             // persisted as `ApplicationLook`.
-            // 51 px (VM: its face from x 1196 to 1246 at 1280 wide).
+            // 51 px wide (VM).
             let (sr, style) = ui.allocate_exact_size(egui::vec2(s(51.0), row), egui::Sense::click());
             tab_row_hot(ui, &style, &p, open_menu == Some(TopMenu::Style));
             ui.painter().text(egui::pos2(sr.right() - crate::dpi::half(46.5), sr.center().y), egui::Align2::LEFT_CENTER, "Стиль", egui::FontId::proportional(crate::dpi::font(12.0)), p.text);
@@ -1033,18 +1016,6 @@ fn menu_arrow(p: &egui::Painter, at: egui::Pos2) {
     }
 }
 
-/// The help button's image (VM): a blue sphere with a white ring inside a
-/// (80, 113, 160) edge, a white «?».
-pub(crate) fn help_image(p: &egui::Painter, c: egui::Pos2) {
-    // A 16 px image, stretched with the others at > 100 %.
-    let k = img(16.0) / 16.0;
-    p.circle_filled(c, 7.5 * k, Color32::from_rgb(80, 113, 160));
-    p.circle_filled(c, 7.5 * k - 1.0, Color32::WHITE);
-    p.circle_filled(c, 7.5 * k - 2.0, Color32::from_rgb(31, 95, 230));
-    p.circle_filled(c + egui::vec2(-1.5, -1.5) * k, 3.0 * k, Color32::from_rgb(79, 136, 250));
-    p.text(c + egui::vec2(0.0, 0.5), egui::Align2::CENTER_CENTER, "?", egui::FontId::proportional(10.0 * k), Color32::WHITE);
-}
-
 impl App {
     /// Open a tab-row menu under its button, the original's width (its
     /// font's) ending 1.5 px past the button's right, a pixel up (VM:
@@ -1052,7 +1023,6 @@ impl App {
     pub(crate) fn open_top_menu(&mut self, ctx: &egui::Context, kind: TopMenu, button: egui::Rect) {
         let width = match kind {
             TopMenu::Style => 160.0,
-            TopMenu::Help => 123.5,
         };
         let at = egui::pos2(button.right() + 1.5 - width, button.bottom() - 1.0);
         self.top_menu = Some((kind, crate::popmenu::PopMenu::new(ctx.cumulative_pass_nr(), at).unpadded().anchored(button.top())));
@@ -1070,7 +1040,6 @@ impl App {
         #[derive(Clone)]
         enum Pick {
             Skin(Skin),
-            About,
         }
         let entries: Vec<Entry<Pick>> = match kind {
             TopMenu::Style => {
@@ -1089,13 +1058,10 @@ impl App {
                 e.push(Entry::sub("Office 200&7", sub));
                 e
             }
-            TopMenu::Help => vec![Entry::item("&О программе...", true, Mark::None, Pick::About)],
         };
         let out = crate::popmenu::show(ctx, "fv_top_menu", &mut menu, &entries);
-        match out.chosen {
-            Some(Pick::Skin(s)) => cmds.push(Command::SetSkin(s)),
-            Some(Pick::About) => self.show_about = true,
-            _ => {}
+        if let Some(Pick::Skin(s)) = out.chosen {
+            cmds.push(Command::SetSkin(s));
         }
         self.top_menu = (!out.close).then_some((kind, menu));
     }
@@ -1764,13 +1730,14 @@ fn ribbon_tab(ui: &mut egui::Ui, label: &str, active: bool, p: crate::theme::Pal
 
 /// A ribbon group: content row/area + centered caption + right divider.
 /// The panels of each category, left to right.
-/// Each panel: title, its layouts before collapsing, a single element.
+/// Each panel: title, its layouts before collapsing.
 /// «Объединение» has one width, then its collapsed button: the original's reduction (the default one, "most steps left,
 /// ties rightmost": FastView sets no collapse order, `RecalcLayout` 0x10106b37 takes its default loop 0x10106d96, as
-/// L9.91 says) leaves it in its full layout until «Осциллограмма», «Вычисления» and «Видимость» have collapsed
+/// L9.91 says) leaves it in its full layout until «Вычисления» and «Видимость» have collapsed (the blank-titled
+/// panel with «Параметры осциллограммы» that once came last is gone, #319)
 /// (clone, 100 - 200 %, #225); its icon-only layout (`Repos` 0x101227d5) is drawable but is not a width step.
-const HOME_GROUPS: [(&str, usize, bool); 5] = [("Объединение", 1, false), ("Диаграммы", 3, false), ("Видимость", 1, false), ("Вычисления", 3, false), (" ", 1, true)];
-const OMP_GROUPS: [(&str, usize, bool); 1] = [("ОМП", 1, false)];
+const HOME_GROUPS: [(&str, usize); 4] = [("Объединение", 1), ("Диаграммы", 3), ("Видимость", 1), ("Вычисления", 3)];
+const OMP_GROUPS: [(&str, usize); 1] = [("ОМП", 1)];
 fn group_width_id(title: &str, step: usize) -> egui::Id {
     egui::Id::new(("fv_ribbon_group_w", title, step))
 }
@@ -1782,12 +1749,6 @@ pub(crate) fn group_step_id(title: &str) -> egui::Id {
 /// While set, panels draw this layout step and record their widths.
 fn measure_id() -> egui::Id {
     egui::Id::new("fv_ribbon_measure")
-}
-
-/// Whether a collapsed panel's button draws the arrow under its name: the blank-titled last panel of «Главная»
-/// collapses to its small image alone (150 % clone, the original: no name and no arrow, #225).
-fn collapsed_shows_arrow(title: &str) -> bool {
-    !title.trim().is_empty()
 }
 
 /// A collapsed panel's button width plus the divider: the default panel
@@ -1855,9 +1816,7 @@ fn ribbon_group<R>(ui: &mut egui::Ui, p: crate::theme::Palette, title: &str, lay
         // The arrow after the last line (on line 2 when the text is one line).
         let last = lines.last().map(|l| ui.fonts(|f| f.layout_no_wrap(l.clone(), font.clone(), p.text).size().x)).unwrap_or(0.0);
         let (ax, ay) = if lines.len() > 1 { (cx + last / 2.0 + 5.0, text_top + line_h() + 2.0) } else { (cx, text_top + line_h() + 2.0) };
-        if collapsed_shows_arrow(title) {
-            painter.text(egui::pos2(ax, ay), egui::Align2::CENTER_TOP, "▾", egui::FontId::proportional(crate::dpi::font(9.0)), p.text);
-        }
+        painter.text(egui::pos2(ax, ay), egui::Align2::CENTER_TOP, "▾", egui::FontId::proportional(crate::dpi::font(9.0)), p.text);
         let popup = egui::Id::new(("fv_ribbon_group_popup", title));
         if resp.clicked() {
             ui.memory_mut(|m| m.toggle_popup(popup));
@@ -2469,7 +2428,6 @@ fn inks(ui: &egui::Ui, p: crate::theme::Palette) -> (Color32, Color32) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopMenu {
     Style,
-    Help,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2672,17 +2630,13 @@ impl App {
                                 let frame = ctx.cumulative_pass_nr();
                                 ctx.data_mut(|d| d.insert_temp(app_sub_id(), (Some(AppSub::Print), frame.saturating_sub(1))));
                             }
-                            // The Help button has a menu and no separate menu
-                            // key: its keytip opens the drop-down (`OnKey`
-                            // `0x101036b6`); the menu's own keys are Cyrillic.
-                            Target::Help => {
-                                let r = self.kt_rects.iter().find(|(t, ..)| *t == Target::Help).map(|(_, r, _)| *r).unwrap_or(egui::Rect::ZERO);
-                                self.open_top_menu(ctx, TopMenu::Help, r);
-                                // The key tip posts Home to the menu: its first
-                                // row is highlighted at once (clone).
-                                if let Some((_, m)) = self.top_menu.as_mut() {
-                                    m.hot = Some(0);
-                                }
+                            Target::Extras => {
+                                let frame = ctx.cumulative_pass_nr();
+                                ctx.data_mut(|d| d.insert_temp(app_sub_id(), (Some(AppSub::Extras), frame.saturating_sub(1))));
+                            }
+                            Target::About => {
+                                self.kt_menu(ctx, false);
+                                self.dispatch(Command::About);
                             }
                             Target::Recent(n) => {
                                 if let Some(path) = self.mru.get(n).cloned() {
@@ -2931,13 +2885,6 @@ mod tests {
             assert_eq!(band_h(), band, "{dpi}");
         }
         crate::dpi::set(96);
-    }
-
-    /// #225 (150 % clone): the blank-titled last panel collapses to its image alone, without a name or an arrow.
-    #[test]
-    fn the_blank_panel_collapses_to_its_image_alone() {
-        assert!(!collapsed_shows_arrow(" "));
-        assert!(collapsed_shows_arrow("Вычисления"));
     }
 
     /// The caption buttons are the original's measured widths (clone, 100 - 200 %), not the scaled 46: each button's

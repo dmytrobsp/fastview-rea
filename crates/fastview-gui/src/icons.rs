@@ -21,7 +21,6 @@ pub enum Icon {
     Diff,
     Channels,
     Analysis,
-    Wave,
     Invert,
     RemoveDc,
     HideAll,
@@ -209,15 +208,6 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Analysis => {
             painter.circle_stroke(p(0.42, 0.42), s * 0.26, stroke);
             line(painter, p(0.60, 0.60), p(0.86, 0.86));
-        }
-        Icon::Wave => {
-            let pts: Vec<Pos2> = (0..=24)
-                .map(|i| {
-                    let t = i as f32 / 24.0;
-                    p(0.08 + t * 0.84, 0.5 - 0.34 * (t * std::f32::consts::TAU).sin())
-                })
-                .collect();
-            path(painter, pts);
         }
         Icon::Invert => {
             let up: Vec<Pos2> = (0..=12).map(|i| { let t = i as f32 / 12.0; p(0.08 + t * 0.84, 0.36 - 0.22 * (t * std::f32::consts::TAU).sin()) }).collect();

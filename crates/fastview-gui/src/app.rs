@@ -1707,6 +1707,7 @@ pub enum Command {
     ToggleExplorer,
     ToggleRibbonMin,
     ChannelMap,
+    About, // «О программе...» (the application menu's «Дополнительно»)
     Settings,
     /// 137 «Быстрый анализ»: the modal sheet (`0x4167f0`), opened on the
     /// formula editor; enabled iff the record has analog channels.
@@ -1721,8 +1722,6 @@ pub enum Command {
     SetPrimaryValues(bool),
     /// 32823 / 32824 / 32852: toggle-all of a flag over the selection.
     ToggleFlag(crate::chansel::ChanFlag),
-    /// 142: show or hide the parameters bar.
-    ToggleParamBar,
     /// 32862 «Каналы»: DIALOG 463.
     ChannelsDialog,
     /// 32866 «Коэффициенты»: DIALOG 477.
@@ -1952,7 +1951,7 @@ pub struct App {
     /// enabled combo boxes and buttons of the merge bar, the document
     /// tabs' ▾ button) this frame: `CopyFocus::Other`.
     pub focus_other: Vec<egui::Rect>,
-    /// The ribbon, the parameters bar and the status bar as last drawn (the status bar last): a press on
+    /// The ribbon and the status bar as last drawn (the status bar last): a press on
     /// them leaves the keyboard focus where it was.
     pub keep_focus_rects: Vec<egui::Rect>,
     /// The frame control (merge bar, ▾) holding egui's keyboard focus at the start of the frame.
@@ -2487,6 +2486,7 @@ impl App {
                 | Command::PageSetup
                 | Command::Settings
                 | Command::ChannelMap
+                | Command::About
                 | Command::HdrComment
                 | Command::QuickAnalysis
                 | Command::OmpParams
@@ -2529,6 +2529,7 @@ impl App {
             Command::OpenFvb => self.open_fvb(),
             Command::FileParams => self.show_file_params = true,
             Command::ChannelMap => self.show_channel_map = true,
+            Command::About => self.show_about = true,
             Command::Settings => self.show_settings = true,
             Command::Archive => self.archive_record(),
             Command::ToggleExplorer => self.open_finder(),
@@ -2599,7 +2600,6 @@ impl App {
                 }
             }
             Command::SetPrimaryValues(p) => self.set_primary_values(p),
-            Command::ToggleParamBar => self.dlg.param_bar = !self.dlg.param_bar,
             Command::ChannelsDialog => self.open_channels_dialog(),
             Command::Coefficients => self.open_coef_dialog(),
             Command::HdrComment => self.open_hdr_comment(),
@@ -2931,8 +2931,8 @@ impl App {
         // `rcNormalPosition`; egui reports only the maximised one).
         let names = self.tab_order.map(|p| format!("{p:?}"));
         v.insert("Workspace/TabOrder".into(), names.join(" "));
-        // The parameters bar's visibility (`BasePane-810` IsVisible).
-        v.insert("Workspace/ParamBar/IsVisible".into(), u8::from(self.dlg.param_bar).to_string());
+        // The removed parameters bar's visibility (#319): dropped from files that still carry it.
+        v.remove("Workspace/ParamBar/IsVisible");
         // The status bar's hidden elements by command id
         // (`MFCStatusBarPanes`): the six panes share 32838, the extended
         // element is 32839.
@@ -2954,9 +2954,6 @@ impl App {
     /// `LoadState` (`0x101a8eea`) for the panes.
     pub fn restore_workspace(&mut self) {
         let v = &self.store.view;
-        if let Some(x) = v.get("Workspace/ParamBar/IsVisible") {
-            self.dlg.param_bar = x != "0";
-        }
         // Loaded by id: one pane hidden at exit hides all six (VM).
         if let Some(x) = v.get("Workspace/StatusBar/Hidden") {
             let has = |id: &str| x.split_whitespace().any(|w| w == id);

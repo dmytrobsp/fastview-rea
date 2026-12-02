@@ -23,8 +23,6 @@ pub enum TipImage {
     Mini(Mini),
     Tool(crate::diagram_ui::Tool),
     OmpTool(crate::omp_ui::ToolIcon),
-    /// The help button's round «?».
-    Help,
     /// A title and description with no image (VM: «Стиль»).
     Blank,
 }
@@ -77,7 +75,6 @@ pub fn cmd_tip(cmd: &Command) -> Option<(&'static str, &'static str)> {
         C::SetPrimaryValues(false) => ("Вторичные значения", "Отображать вторичные значения величин"),
         // 137 is a bare string: the text is the description too.
         C::QuickAnalysis => ("Быстрый анализ", "Быстрый анализ"),
-        C::ToggleParamBar => ("Параметры осциллограммы", "Показать или скрыть панель параметров осциллограммы"),
         C::OmpParams => ("Параметры ОМП", "Параметры определения места повреждения"),
         C::OmpAnalysis => ("Анализ ОМП", "Произвести определение места повреждения"),
         _ => return None,
@@ -201,7 +198,7 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
     let plain = matches!(img, TipImage::None);
     let text_x = match img {
         TipImage::Large(_) => side(32.0) + 13.0,
-        TipImage::Small(_) | TipImage::Mini(_) | TipImage::OmpTool(_) | TipImage::Help => side(16.0) + 13.0,
+        TipImage::Small(_) | TipImage::Mini(_) | TipImage::OmpTool(_) => side(16.0) + 13.0,
         TipImage::Tool(_) => s(29.0),
         TipImage::None | TipImage::Blank => 6.0,
     };
@@ -238,7 +235,6 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
             // (the toolbar's 22 px cell, the glyph 4 px in)
             TipImage::Tool(t) => crate::diagram_ui::paint_tool(p, Rect::from_min_size(r.min + Vec2::new(5.0, 2.0), Vec2::splat(s(22.0))), t, accent),
             TipImage::OmpTool(t) => crate::omp_ui::paint_tool_icon(p, Rect::from_min_size(r.min + Vec2::new(9.0, 5.0), Vec2::splat(side(16.0))), t, true),
-            TipImage::Help => crate::ribbon::help_image(p, r.min + Vec2::new(9.0 + side(16.0) / 2.0, 5.0 + side(16.0) / 2.0)),
             TipImage::None | TipImage::Blank => {}
         }
         if plain {

@@ -388,10 +388,23 @@ misbehaves and the better behaviour is obvious (the maintainer,
 - **No help UI (#56).** The original's «?» on the tab row is a split button: its face opens the help file
   (FastView.chm), its arrow opens a menu of «Помощь» (enabled, with its image; it opens the same help file) and
   «О программе...»; its tooltip offers the help topics; and «Параметры страницы» has a «Справка» button
-  (PSD_SHOWHELP). Ours ships no help file: the whole «?» button (face and arrow) opens a menu of «О программе...»
-  alone, the tooltip says «О программе» / «Сведения о программе», and Page Setup has no «Справка» (the other
+  (PSD_SHOWHELP). Ours ships no help file: the «?» button's menu was cut to «О программе...» alone and the tooltip said «О программе»
+  (the button itself was then removed, #318, below), and Page Setup has no «Справка» (the other
   controls stay where they were). Reason: no help system will be used, so these entries are dead; the user's
   decision of 2026-12-01.
+- **No «?» button; «О программе...» under «Дополнительно» (#318).** The original has the «?» split button in the
+  ribbon's top-right corner, right of «Стиль» (its menu: «Помощь», «О программе...»). With no help system (#56) it
+  held only the About box. Ours has no such button, tooltip, key tip «A» or menu; «Стиль» is the corner's only item,
+  at the right edge. «О программе...» is the last row of the application menu's «Дополнительно» page («Файл» →
+  «Дополнительно») and opens the same box; by keys F10, «F», «X» («Дополнительно»), «B» (the row) — key tips of ours. Reason: a button
+  for one dead-end entry is clutter; the user's decision of 2026-12-01.
+- **No parameters bar and no ribbon button that toggles it (#319).** The original has a bar of the record's
+  parameters (station, recorder, start and trigger times, duration ...) over the oscillogram, and a ribbon button
+  (face «Осциллограмма», tooltip «Параметры осциллограммы») in an unnamed last panel of «Главная» that shows or hides
+  it; its visibility is saved with the workspace. Ours has neither: no bar, no button, no panel (the ribbon's last
+  panel is «Вычисления»), no saved key (an old file's key is ignored and dropped); the first thing under the ribbon
+  is the oscillogram. The dialog «Параметры файла...», which is itself titled «Параметры осциллограммы» (it holds the
+  names' code page), stays. Reason: the user found the bar of no use; the decision of 2026-12-01.
 - **The bad-channel-name box once per record, with an offer of the names' encoding (#321).** The original reruns the
   record's definition list (the `.set`'s formulas, the quick analysis's, the rows kept without a channel) after every
   operation that recomputes (invert / DC / ADC, value modes, stats rows, «Коэффициенты», the sample rate, a merge, the
