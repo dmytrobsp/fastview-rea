@@ -412,10 +412,13 @@ misbehaves and the better behaviour is obvious (the maintainer,
   current one chosen: OK applies the chosen one exactly as «Кодировка» does (names re-decoded, references renamed,
   #7) and runs the definition list again over the new names, Отмена leaves the record. No offer when every channel
   name is ASCII or all code pages read them alike (the encoding is not the cause). The file parameters' «Кодировка»
-  combo shows UTF-8 / KOI8-R as an extra entry when the offer put the record there. Limits: the `.set` keeps a code
-  page as the original's 0 / 1 only, so UTF-8 / KOI8-R chosen on a record read in 1251 / 866 is not kept across a
-  save and reopen (866 / 1251 are); after the first box a failing formula of a quick analysis adds nothing and says
-  nothing more. Reason: a box that repeats after every operation blocks the work and tells the user nothing new; the
+  combo shows UTF-8 / KOI8-R as an extra entry when the offer put the record there. The `.set` keeps UTF-8 / KOI8-R too (#325): next to
+  `Oscillogram/Codepage` (0 / 1, written as before, 1 for these two) a key `CodepageEnc` of ours says `utf-8` or
+  `koi8-r`, written only when the record's code page is one of them and differs from the encoding the record was
+  read in; our reader lets it win over the number, an unknown value falls back to the number, and a file without it
+  loads as before. The original reads the number by its name (0 = OEM, anything else ANSI, `0x4543e0`, `0x44f808`)
+  and does not ask for our key, so by the code we have it opens such a `.set` in 1251 as it does today. Limit: after
+  the first box a failing formula of a quick analysis adds nothing and says nothing more. Reason: a box that repeats after every operation blocks the work and tells the user nothing new; the
   user's decision of 2026-12-01.
 - **No ОМП (fault location) (#324).** The original has a ribbon tab «ОМП» with a panel of two buttons: «Параметры»
   opens the dialog «Параметры ОМП» (the line's stations, sections and channels, in a tree and a property grid, with

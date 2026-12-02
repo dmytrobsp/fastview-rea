@@ -2465,6 +2465,76 @@ mod tests {
         assert!(app.dlg.alerts.is_empty() && app.dlg.names_offers.is_empty());
     }
 
+    /// A record whose names are `enc` bytes read as 1251, with a stored formula naming them right.
+    fn enc_doc(enc: Encoding) -> Doc {
+        let mut d = Doc::new(comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap(), "demo".into());
+        d.codepage = Encoding::Cp1251;
+        for (i, n) in [(3, "IA ДОМНА 6"), (4, "IB ДОМНА 6"), (5, "IC ДОМНА 6")] {
+            d.osc.analog[i].id = comtrade::decode_bytes(&comtrade::encode_text(n, enc), Encoding::Cp1251);
+        }
+        d.init_set_keys();
+        d.loose_defs.push(("Q1".into(), "\"IA ДОМНА 6\"*2".into()));
+        d
+    }
+
+    fn saved_tree(d: &Doc) -> fvb_core::recset::SetTree {
+        let mut t = d.set.tree.clone();
+        d.store_settings(&mut t, false);
+        t
+    }
+
+    /// #325: UTF-8 / KOI8-R chosen on a record read in 1251 survive a `.set` save and reopen: no box, no offer,
+    /// the names read right; the stored number stays the original's 1.
+    #[test]
+    fn utf8_and_koi8r_round_trip_through_a_set() {
+        for enc in [Encoding::Utf8, Encoding::Koi8r] {
+            let mut app = App::new();
+            app.add_doc(enc_doc(enc));
+            app.apply_codepage(0, enc);
+            assert_eq!(app.docs[0].osc.analog[3].id, "IA ДОМНА 6", "{enc:?}");
+            let t = saved_tree(&app.docs[0]);
+            assert_eq!(t.section("Oscillogram").unwrap().get_int("Codepage", -1), 1, "{enc:?}: the original's ANSI");
+            // Reopen: the same record, settings from the saved tree.
+            let mut again = App::new();
+            let mut d = enc_doc(enc);
+            d.set.tree = t;
+            again.add_doc(d);
+            again.apply_record_settings(0, false);
+            let d = &again.docs[0];
+            assert_eq!((d.codepage, d.osc.analog[3].id.as_str()), (enc, "IA ДОМНА 6"), "{enc:?}");
+            again.run_definition_batch();
+            assert!(again.dlg.alerts.is_empty() && again.dlg.names_offers.is_empty(), "{enc:?}: {:?}", again.dlg.alerts);
+            assert!(again.docs[0].computed.iter().any(|c| c.name == "Q1"), "{enc:?}: the formula resolved");
+        }
+    }
+
+    /// #325: 0 / 1 load as before; the key is dropped when the record is back in 1251 / 866; an unknown key
+    /// value falls back to the number.
+    #[test]
+    fn the_number_still_decides_without_a_known_key() {
+        let mut app = App::new();
+        app.add_doc(enc_doc(Encoding::Utf8));
+        app.apply_codepage(0, Encoding::Utf8);
+        let mut t = saved_tree(&app.docs[0]);
+        assert_eq!(t.section("Oscillogram").unwrap().attrs.get("CodepageEnc").map(String::as_str), Some("utf-8"));
+        app.apply_codepage(0, Encoding::Cp866);
+        let back = saved_tree(&app.docs[0]);
+        assert!(!back.section("Oscillogram").unwrap().attrs.contains_key("CodepageEnc"));
+        let open = |t: &fvb_core::recset::SetTree| {
+            let mut a = App::new();
+            let mut d = enc_doc(Encoding::Utf8);
+            d.set.tree = t.clone();
+            a.add_doc(d);
+            a.apply_record_settings(0, false);
+            a.docs[0].codepage
+        };
+        assert_eq!(open(&back), Encoding::Cp866, "0");
+        t.section_mut("Oscillogram").set_str("CodepageEnc", "klingon");
+        assert_eq!(open(&t), Encoding::Cp1251, "an unknown value: the number (1)");
+        t.section_mut("Oscillogram").attrs.remove("CodepageEnc");
+        assert_eq!(open(&t), Encoding::Cp1251, "an old file with 1");
+    }
+
     /// A code page the combo has no entry for (the offer's UTF-8 on a 1251 record) shows as current.
     #[test]
     fn the_combo_shows_the_offers_code_page() {
