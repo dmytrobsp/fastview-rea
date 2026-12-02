@@ -54,6 +54,11 @@ pub struct SetUi {
     /// The document whose diagram / view sections the app fields hold, and
     /// those values as last synchronised.
     pub sync: Option<(usize, ViewSnap)>,
+    /// The document (its `serial`) and its change counter ([`crate::app::Tracked`]) as the watch last saw them: while
+    /// both are unchanged nothing was written to the document, so the watch has nothing to compare (#323).
+    pub watched: Option<(u64, u64)>,
+    /// How many times the watch cloned and printed the settings (the test's counter).
+    pub prints: u64,
 }
 
 /// The settings the diagram windows and the view keep in the tree.
@@ -1247,6 +1252,7 @@ impl App {
                 }
             }
             _ => {
+                self.setfile.watched = None;
                 let s = Self::read_view_snap(&self.docs[ai]);
                 self.apply_view_snap(&s);
                 self.setfile.sync = Some((ai, s));
@@ -1255,18 +1261,25 @@ impl App {
                 self.refresh_blocks();
             }
         }
-        let d = &mut self.docs[ai];
+        let (serial, seen) = (self.docs[ai].serial, self.docs[ai].generation());
+        if self.setfile.watched == Some((serial, seen)) {
+            return;
+        }
+        self.setfile.prints += 1;
+        let d: &mut Doc = &mut self.docs[ai];
         let print = d.settings_print();
         if print != d.set.print {
             // A document never read from a file (demo, tests) starts clean.
             d.set.modified |= !d.set.print.is_empty();
             d.set.print = print;
         }
+        // Taken after the watch's own writes above.
+        self.setfile.watched = Some((serial, self.docs[ai].generation()));
     }
 
     /// Закрыть / the tab's ✕ (`OnCloseDocument` after `SaveModified`).
     pub fn request_close(&mut self, i: usize) {
-        if self.docs.get(i).is_some_and(needs_save_prompt) {
+        if self.docs.get(i).is_some_and(|d| needs_save_prompt(d)) {
             self.setfile.prompt = Some(SavePrompt { doc: i, exit: false });
         } else {
             self.close_doc_now(i);

@@ -1111,8 +1111,10 @@ impl App {
 
     /// The circle (`Ohm`) or differential (`Dif`) plane below the grid.
     pub fn plane_ui(&mut self, ui: &mut egui::Ui) {
-        if let Some(d) = self.active_doc_mut() {
-            d.purge_pairs();
+        if self.active_doc().is_some_and(Doc::has_stale_pairs) {
+            if let Some(d) = self.active_doc_mut() {
+                d.purge_pairs();
+            }
         }
         let diff = self.current_dimension() == fvb_core::model::Dimension::Dif;
         let win = if diff { Window::Diff } else { Window::Circle };

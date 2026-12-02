@@ -249,7 +249,7 @@ impl App {
         };
         let lkz: Vec<f64> = trace.dist.iter().map(|x| x * 1000.0).collect();
         let flags = [&trace.pa, &trace.pb, &trace.pc];
-        let d = &mut self.docs[di];
+        let d: &mut Doc = &mut self.docs[di];
         let color = crate::app::channel_color(L_KZ, "", d.osc.analog.len() + d.computed.len());
         d.main_cursor = result.window.0;
         d.aux_cursor = result.window.1;
