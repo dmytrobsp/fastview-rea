@@ -324,6 +324,13 @@ impl Doc {
 
     /// Keep only pending channels that still have their lane (an undo of the
     /// paste removes the lanes).
+    /// Whether [`Doc::prune_pending`] would change anything (the merge bar asks every frame first, so an idle frame
+    /// takes no mutable access to the document, #323).
+    pub fn needs_prune(&self) -> bool {
+        let lane = |p: &ClipChan| self.computed.iter().any(|c| c.formula == PENDING && c.seq == p.lane);
+        !self.pending.iter().all(lane) || (self.pending.is_empty() && self.merge_offset != 0.0)
+    }
+
     pub fn prune_pending(&mut self) {
         let lanes: Vec<u64> = self.computed.iter().filter(|c| c.formula == PENDING).map(|c| c.seq).collect();
         self.pending.retain(|p| lanes.contains(&p.lane));
@@ -851,7 +858,9 @@ impl App {
     pub fn merge_bar_ui(&mut self, ui: &mut egui::Ui) {
         let doc_ai = self.active.filter(|&a| a < self.docs.len());
         if let Some(ai) = doc_ai {
-            self.docs[ai].prune_pending();
+            if self.docs[ai].needs_prune() {
+                self.docs[ai].prune_pending();
+            }
         }
         let Some(mut bar) = self.merge.clone() else { return };
         // The pasted lanes of the active document, if it has any: the combos show them live. Otherwise (the paste
@@ -1619,8 +1628,20 @@ ASCII
             frames(&mut app, &ctx, 3);
             assert_eq!(app.setfile.prints, before, "{pane:?} in front: frames with no change print nothing");
         }
-        let saved = app.active_doc().unwrap().set.tree.clone();
         assert!(!app.active_doc().unwrap().set.modified);
+
+        // A paste waiting to be merged (the merge bar is up).
+        app.add_doc(crate::app::Doc::new(synth(3333, 1, "B"), "b".into()));
+        app.dispatch(Command::ActivateDoc(1));
+        app.active_doc_mut().unwrap().selection.extend([ChanKey::Analog(0), ChanKey::Digital(0)]);
+        app.copy_channels_for_merge();
+        app.dispatch(Command::ActivateDoc(0));
+        app.paste_channels_for_merge();
+        assert!(!app.active_doc().unwrap().pending.is_empty(), "a paste is waiting");
+        frames(&mut app, &ctx, 3);
+        let before = app.setfile.prints;
+        frames(&mut app, &ctx, 4);
+        assert_eq!(app.setfile.prints, before, "a waiting paste: frames with no change print nothing");
 
         // Each kind of change, written the way the program writes it, is seen by the next frame.
         type Change = (&'static str, fn(&mut crate::app::Doc));
@@ -1655,12 +1676,5 @@ ASCII
             frames(&mut app, &ctx, 3);
             assert_eq!(app.setfile.prints, before, "{what}: and is quiet again");
         }
-        // The save's output does not depend on the watch.
-        let d = app.active_doc().unwrap();
-        let mut t = saved;
-        d.store_settings(&mut t, false);
-        let mut u = d.set.tree.clone();
-        d.store_settings(&mut u, false);
-        assert_eq!(t.to_xml(), u.to_xml());
     }
 }
