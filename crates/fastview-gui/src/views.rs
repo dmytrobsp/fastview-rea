@@ -693,18 +693,39 @@ impl App {
         // The rect is the mini-frame's outer one (clone: 200 x 200 and
         // 500 x 500 outside); egui sizes the content, its frame comes on top.
         let chrome = egui::Frame::window(&ctx.style()).total_margin().sum();
+        // The window is placed and sized from `float_rect` alone: egui's own
+        // move (a drag of the body) and resize (which keeps the position of
+        // the left and top edges apart from the size) are off; the caption
+        // moves it (`dock_drag`), `float_edges` below resizes it from all
+        // eight edges and corners (#320).
+        let min_outer = egui::vec2(200.0, 150.0);
+        let mut resized: Option<(egui::Rect, [bool; 4])> = None;
+        // While a drag moves the left and / or top edge the window is placed
+        // by the opposite corner, so whatever size the content claims the
+        // edges that stay never show out.
+        let [by_right, by_bottom] = ctx.data(|m| m.get_temp::<[bool; 2]>(egui::Id::new(("fv_float_anchor", unit)))).unwrap_or([false; 2]);
+        let pivot = match (by_right, by_bottom) {
+            (false, false) => egui::Align2::LEFT_TOP,
+            (true, false) => egui::Align2::RIGHT_TOP,
+            (false, true) => egui::Align2::LEFT_BOTTOM,
+            (true, true) => egui::Align2::RIGHT_BOTTOM,
+        };
+        let at = egui::pos2(if by_right { r.max.x } else { r.min.x }, if by_bottom { r.max.y } else { r.min.y });
         let resp = egui::Window::new(pane_title(v.front))
             .id(floating_pane_id(unit))
             .title_bar(false)
             .interactable(!self.modal_up)
-            .resizable(!self.modal_up)
+            .resizable(false)
             .collapsible(false)
-            .current_pos(r.min)
-            .default_size(r.size() - chrome)
-            .min_size(egui::vec2(200.0, 150.0) - chrome)
+            .pivot(pivot)
+            .fixed_pos(at)
+            .fixed_size(r.size() - chrome)
             .show(ctx, |ui| {
                 ui.set_min_size(ui.available_size());
                 self.unit_body(ui, v);
+                if !self.modal_up {
+                    resized = float_edges(ui, unit, r, min_outer);
+                }
                 // MFC's frame disables its floating windows while a modal
                 // dialog is up (clone: «Каналы» open, the mini-frame reads
                 // as disabled): a widget over the whole window, the last
@@ -714,12 +735,52 @@ impl App {
                     ui.interact(ui.max_rect(), ui.id().with("fv_float_disabled"), egui::Sense::click_and_drag());
                 }
             });
-        if let Some(resp) = resp {
-            // Its size as the user leaves it; the position the caption sets.
-            let d = &mut self.docks[unit];
+        let d = &mut self.docks[unit];
+        let anchor_id = egui::Id::new(("fv_float_anchor", unit));
+        if let (Some(_), Some(resp)) = (&resized, &resp) {
+            // What the content will not shrink below, learned while the drag
+            // goes on: `float_edges` clamps to it, so the opposite edge stays.
+            let shown = resp.response.rect.size();
+            let min_id = egui::Id::new(("fv_float_content_min", unit));
+            let mut m = ctx.data(|d| d.get_temp::<egui::Vec2>(min_id)).unwrap_or(egui::Vec2::ZERO);
+            if shown.x > r.width() + 0.5 {
+                m.x = m.x.max(shown.x);
+            }
+            if shown.y > r.height() + 0.5 {
+                m.y = m.y.max(shown.y);
+            }
+            ctx.data_mut(|d| d.insert_temp(min_id, m));
+        }
+        if let Some((mut n, [l, _, t, _])) = resized {
             if d.place == crate::docking::Place::Floating {
-                let min = d.float_rect.map_or(r.min, |f| f.min);
-                d.float_rect = Some(egui::Rect::from_min_size(min, resp.response.rect.size()));
+                ctx.data_mut(|m| m.insert_temp(anchor_id, [l, t]));
+                if let Some(resp) = &resp {
+                    n = keep_far_edges(n, r, resp.response.rect.size(), [l, t]);
+                }
+                d.float_rect = Some(n);
+                ctx.request_repaint();
+            }
+        } else if let Some(resp) = resp {
+            // Its size as the window shows it; the position the caption sets.
+            // The edges a resize was dragging by still give way to the
+            // content's minimum (the release frame).
+            if d.place == crate::docking::Place::Floating {
+                let base = d.float_rect.unwrap_or(r);
+                let shown = resp.response.rect.size();
+                let anchor = ctx.data(|m| m.get_temp::<[bool; 2]>(anchor_id)).unwrap_or([false; 2]);
+                let mut n = egui::Rect::from_min_size(base.min, shown);
+                if anchor[0] {
+                    n.max.x = base.max.x;
+                    n.min.x = base.max.x - shown.x;
+                }
+                if anchor[1] {
+                    n.max.y = base.max.y;
+                    n.min.y = base.max.y - shown.y;
+                }
+                if (shown - base.size()).abs().max_elem() < 0.5 {
+                    ctx.data_mut(|m| m.remove_temp::<[bool; 2]>(anchor_id));
+                }
+                d.float_rect = Some(n);
             }
         }
     }
@@ -2032,6 +2093,84 @@ impl DockView {
             500.0
         }
     }
+}
+
+/// The content keeps its own minimum: where the window shows larger than it
+/// was asked to be (`asked`), a resize `n` is widened on the side of the
+/// dragged edge (`dragged` = left, top), so the opposite edge stays.
+fn keep_far_edges(mut n: egui::Rect, asked: egui::Rect, shown: egui::Vec2, [l, t]: [bool; 2]) -> egui::Rect {
+    if shown.x > asked.width() + 0.5 && shown.x > n.width() {
+        if l { n.min.x = n.max.x - shown.x } else { n.max.x = n.min.x + shown.x }
+    }
+    if shown.y > asked.height() + 0.5 && shown.y > n.height() {
+        if t { n.min.y = n.max.y - shown.y } else { n.max.y = n.min.y + shown.y }
+    }
+    n
+}
+
+/// The eight resize handles of a floating pane's outer rect `r` (#320): the
+/// four sides grabbed within egui's side radius of the edge, the corners
+/// within its corner radius (on top of the sides). The dragged edge(s) follow
+/// the pointer from where it was pressed, the opposite ones stay, and the
+/// pane never gets smaller than `min`. The new rect while a drag goes on.
+fn float_edges(ui: &mut egui::Ui, unit: crate::docking::Unit, r: egui::Rect, min: egui::Vec2) -> Option<(egui::Rect, [bool; 4])> {
+    let ctx = ui.ctx().clone();
+    // The zones lie partly in the window's frame, outside the content's clip.
+    ui.set_clip_rect(ctx.screen_rect());
+    let (side, corner) = { let i = &ctx.style().interaction; (i.resize_grab_radius_side, i.resize_grab_radius_corner) };
+    let base = egui::Id::new(("fv_float_edge", unit));
+    let start_id = base.with("start");
+    let min_id = egui::Id::new(("fv_float_content_min", unit));
+    // (name, the zone, which of left / right / top / bottom follow the pointer).
+    let zones: [(&str, egui::Rect, [bool; 4]); 8] = [
+        ("l", egui::Rect::from_min_max(r.left_top(), r.left_bottom()).expand(side), [true, false, false, false]),
+        ("r", egui::Rect::from_min_max(r.right_top(), r.right_bottom()).expand(side), [false, true, false, false]),
+        ("t", egui::Rect::from_min_max(r.left_top(), r.right_top()).expand(side), [false, false, true, false]),
+        ("b", egui::Rect::from_min_max(r.left_bottom(), r.right_bottom()).expand(side), [false, false, false, true]),
+        ("lt", egui::Rect::from_center_size(r.left_top(), egui::Vec2::splat(2.0 * corner)), [true, false, true, false]),
+        ("rt", egui::Rect::from_center_size(r.right_top(), egui::Vec2::splat(2.0 * corner)), [false, true, true, false]),
+        ("lb", egui::Rect::from_center_size(r.left_bottom(), egui::Vec2::splat(2.0 * corner)), [true, false, false, true]),
+        ("rb", egui::Rect::from_center_size(r.right_bottom(), egui::Vec2::splat(2.0 * corner)), [false, true, false, true]),
+    ];
+    let mut out = None;
+    for (name, zone, [l, rt, t, b]) in zones {
+        let resp = ui.interact(zone, base.with(name), egui::Sense::drag());
+        if resp.hovered() || resp.dragged() {
+            ctx.set_cursor_icon(match (l || rt, t || b, l == t) {
+                (true, true, same) => if same { egui::CursorIcon::ResizeNwSe } else { egui::CursorIcon::ResizeNeSw },
+                (true, false, _) => egui::CursorIcon::ResizeHorizontal,
+                _ => egui::CursorIcon::ResizeVertical,
+            });
+        }
+        if resp.drag_started() {
+            let from = ctx.input(|i| i.pointer.interact_pos()).unwrap_or(zone.center());
+            ctx.data_mut(|d| {
+                d.insert_temp(start_id, (r, from));
+                d.remove_temp::<egui::Vec2>(min_id);
+            });
+        }
+        if resp.dragged() {
+            let (start, from) = ctx.data(|d| d.get_temp::<(egui::Rect, egui::Pos2)>(start_id)).unwrap_or((r, zone.center()));
+            let Some(now) = ctx.input(|i| i.pointer.interact_pos()) else { continue };
+            let by = now - from;
+            let min = min.max(ctx.data(|d| d.get_temp::<egui::Vec2>(min_id)).unwrap_or(egui::Vec2::ZERO));
+            let mut n = start;
+            if l {
+                n.min.x = (start.min.x + by.x).min(start.max.x - min.x).floor();
+            }
+            if rt {
+                n.max.x = (start.max.x + by.x).max(start.min.x + min.x);
+            }
+            if t {
+                n.min.y = (start.min.y + by.y).min(start.max.y - min.y).floor();
+            }
+            if b {
+                n.max.y = (start.max.y + by.y).max(start.min.y + min.y);
+            }
+            out = Some((n, [l, rt, t, b]));
+        }
+    }
+    out
 }
 
 /// The egui window id of a floating group's mini-frame.
