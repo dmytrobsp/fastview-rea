@@ -26,7 +26,6 @@ pub enum Icon {
     HideAll,
     Primary,
     Params,
-    OmpRun,
     /// Print preview (our drawings for MFC's preview category).
     ZoomIn,
     ZoomOut,
@@ -232,15 +231,6 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
                 line(painter, p(0.12, y), p(0.88, y));
                 painter.rect_filled(Rect::from_min_max(p(kx - 0.05, y - 0.07), p(kx + 0.05, y + 0.07)), 0.0, color);
             }
-        }
-        Icon::OmpRun => {
-            painter.circle_stroke(p(0.5, 0.5), s * 0.34, stroke);
-            // lightning bolt
-            let bolt = Stroke::new(w, Color32::from_rgb(0xE0, 0xA8, 0x1E));
-            painter.add(Shape::line(
-                vec![p(0.56, 0.20), p(0.42, 0.52), p(0.54, 0.52), p(0.44, 0.80)],
-                bolt,
-            ));
         }
     }
 }

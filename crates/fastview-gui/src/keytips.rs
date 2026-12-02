@@ -37,7 +37,7 @@ pub enum Target {
     About,
     /// Recent document `n` (0-based): «&1»…«&9», «1&0» (`0x1011cb1e`).
     Recent(usize),
-    /// Category tab `n`: «&Главная» gives «Г» (VM); «ОМП» has no `&`.
+    /// Category tab `n`: «&Главная» gives «Г» (VM).
     Tab(usize),
     /// The print-preview category's tab (MFC: «p»).
     PreviewTab,

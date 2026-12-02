@@ -22,7 +22,6 @@ pub enum TipImage {
     Small(Icon),
     Mini(Mini),
     Tool(crate::diagram_ui::Tool),
-    OmpTool(crate::omp_ui::ToolIcon),
     /// A title and description with no image (VM: «Стиль»).
     Blank,
 }
@@ -75,8 +74,6 @@ pub fn cmd_tip(cmd: &Command) -> Option<(&'static str, &'static str)> {
         C::SetPrimaryValues(false) => ("Вторичные значения", "Отображать вторичные значения величин"),
         // 137 is a bare string: the text is the description too.
         C::QuickAnalysis => ("Быстрый анализ", "Быстрый анализ"),
-        C::OmpParams => ("Параметры ОМП", "Параметры определения места повреждения"),
-        C::OmpAnalysis => ("Анализ ОМП", "Произвести определение места повреждения"),
         _ => return None,
     })
 }
@@ -104,13 +101,13 @@ pub fn qat_tip(ui: &egui::Ui, r: &egui::Response, img: TipImage, title: &str, de
 
 /// A toolbar button's tooltip: 18 px under the pointer, kept on the
 /// screen; its title bold or not (VM: the panes' vertical toolbars write
-/// it in the regular weight, «Параметры ОМП»'s toolbar in bold).
+/// it in the regular weight, a dialog's toolbar in bold).
 pub fn pointer_tip(ui: &egui::Ui, r: &egui::Response, img: TipImage, title: &str, desc: &str, bold: bool) {
     pointer_tip_inset(ui, r, img, title, desc, bold, 2.0);
 }
 
 /// [`pointer_tip`] kept `inset` px inside the screen's right edge: a
-/// tooltip the system places (the ОМП bar's button, VM) stops 8 px short,
+/// tooltip the system places (VM) stops 8 px short,
 /// where CMFCToolBar's own placement leaves 2.
 pub fn pointer_tip_inset(ui: &egui::Ui, r: &egui::Response, img: TipImage, title: &str, desc: &str, bold: bool, inset: f32) {
     let at = ui.ctx().pointer_hover_pos().unwrap_or(r.rect.left_bottom()) + Vec2::new(0.0, crate::dpi::s(18.0));
@@ -198,7 +195,7 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
     let plain = matches!(img, TipImage::None);
     let text_x = match img {
         TipImage::Large(_) => side(32.0) + 13.0,
-        TipImage::Small(_) | TipImage::Mini(_) | TipImage::OmpTool(_) => side(16.0) + 13.0,
+        TipImage::Small(_) | TipImage::Mini(_) => side(16.0) + 13.0,
         TipImage::Tool(_) => s(29.0),
         TipImage::None | TipImage::Blank => 6.0,
     };
@@ -234,7 +231,6 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
             TipImage::Mini(m) => crate::ribbon::paint_mini(p, Rect::from_min_size(r.min + Vec2::new(9.0, 5.0), Vec2::splat(side(16.0))), m, accent),
             // (the toolbar's 22 px cell, the glyph 4 px in)
             TipImage::Tool(t) => crate::diagram_ui::paint_tool(p, Rect::from_min_size(r.min + Vec2::new(5.0, 2.0), Vec2::splat(s(22.0))), t, accent),
-            TipImage::OmpTool(t) => crate::omp_ui::paint_tool_icon(p, Rect::from_min_size(r.min + Vec2::new(9.0, 5.0), Vec2::splat(side(16.0))), t, true),
             TipImage::None | TipImage::Blank => {}
         }
         if plain {

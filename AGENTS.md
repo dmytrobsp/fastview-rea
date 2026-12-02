@@ -1,7 +1,7 @@
 # FastView-REA — instructions for coding agents
 
 FastView-REA is a clean-room Rust / egui reconstruction of НТЦ «Механотроника» Fast View 5, a Windows viewer for
-fault records (COMTRADE and others) with analysis views, ОМП and protection characteristics. The goal is behaviour
+fault records (COMTRADE and others) with analysis views and protection characteristics. The goal is behaviour
 identical to the original, proven by reading its binary and by side-by-side runs, with deliberate improvements where
 the original visibly fails. One maintainer owns the project and the GitHub repository `dmytrobsp/fastview-rea`; agents
 do most of the building. This page is the front door: the rules that always apply and the workflow in short.
@@ -13,7 +13,7 @@ holds this machine's specifics — the shared test boxes and the claim tool, the
 
 | Path | What |
 |---|---|
-| `crates/fvb-core` | the engine: readers / writers (COMTRADE, `.cff`), formulas, signal maths, ОМП, `.fvb` characteristics |
+| `crates/fvb-core` | the engine: readers / writers (COMTRADE, `.cff`), formulas, signal maths, `.fvb` characteristics |
 | `crates/fastview-gui` | the egui application (`fastview`): views, ribbon, panes, dialogs, printing, the software runner |
 | [docs/PROGRESS.md](docs/PROGRESS.md) | where the project stands now: latest release, the milestone in flight, next topics |
 | [docs/original/](docs/original/README.md) | the record of what the original does, item by item (`L1`–`L9.x`), and the distilled specs |

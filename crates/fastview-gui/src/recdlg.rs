@@ -453,9 +453,6 @@ impl Doc {
             }
             kept.push(crate::app::RawName { bytes, seen, alias });
         }
-        // The ОМП's flags are computed channels (bit 13): their shown name is
-        // the stored one, never re-decoded (`0x425960`, #66).
-        let flags: Vec<(usize, String)> = (0..self.osc.digital.len()).filter(|&k| self.dig(k).omp).map(|k| (k, self.osc.digital[k].id.clone())).collect();
         let mut it = names.into_iter();
         self.osc.station = it.next().unwrap_or_default();
         self.osc.device = it.next().unwrap_or_default();
@@ -464,13 +461,6 @@ impl Doc {
         }
         for c in &mut self.osc.digital {
             c.id = it.next().unwrap_or_default();
-        }
-        for (k, name) in flags {
-            let p = 2 + na + k;
-            if let Some(r) = kept.get_mut(p) {
-                *r = crate::app::RawName { bytes: name_bytes_of(&name, read, cp), seen: name.clone(), alias: true };
-            }
-            self.osc.digital[k].id = name;
         }
         self.name_raw = kept;
         // A pasted lane (bit 14) is re-decoded too — `0x425960` spares only
@@ -535,13 +525,6 @@ impl Doc {
         }
         for p in self.dif_pairs.iter_mut().chain(self.rx_pairs.iter_mut()) {
             for n in [&mut p.a, &mut p.b] {
-                if let Some(new) = by_row(n) {
-                    *n = new;
-                }
-            }
-        }
-        for st in &mut self.omp.params.stations {
-            for n in [&mut st.ia, &mut st.ib, &mut st.ic, &mut st.uab, &mut st.ubc, &mut st.uca, &mut st.ua, &mut st.ub, &mut st.uc] {
                 if let Some(new) = by_row(n) {
                     *n = new;
                 }
@@ -772,20 +755,12 @@ impl App {
         }
     }
 
-    /// A full recompute of document `di`; ОМП is re-run silently when its
-    /// result is on this document (`doc+0x690`).
+    /// A full recompute of document `di`.
     pub fn recompute_doc(&mut self, di: usize) {
         let Some(d) = self.docs.get_mut(di) else { return };
         d.recompute_signals();
         if let Some(m) = d.batch_error.take() {
             self.push_batch_alert(di, m);
-        }
-        if self.docs[di].omp.shown {
-            let (active, status) = (self.active, self.status.clone());
-            self.active = Some(di);
-            self.run_omp();
-            self.active = active;
-            self.status = status;
         }
     }
 
@@ -1037,8 +1012,8 @@ impl App {
     /// stored and the nominal track (`0x42e540`); then each channel's
     /// recompute, which throws the format error when R div f is 0
     /// (`0x4285b9`) — after the snapshot and the store, before anything
-    /// else: no recompute, ОМП or modified mark. Otherwise the full
-    /// recompute, the silent ОМП run (always) and the modified mark.
+    /// else: no recompute or modified mark. Otherwise the full
+    /// recompute and the modified mark.
     /// `Err(refocus)`: the dialog stays (UpdateData failed); `true` puts
     /// the caret back in the field (the int parse).
     pub fn apply_file_rate(&mut self, ai: usize, text: &str) -> Result<(), bool> {
@@ -1065,7 +1040,6 @@ impl App {
         if let Some(m) = failed {
             self.push_batch_alert(ai, m);
         }
-        self.run_omp_silent(ai);
         Ok(())
     }
 
@@ -1978,7 +1952,6 @@ mod tests {
         d.osc.digital[0].id = "Пуск ДОМНА".into();
         d.init_set_keys();
         d.osc.analog[1].id = "Другой".into();
-        d.omp.params.stations[0].ia = "IA ДОМНА 6".into();
         for i in [3, 1] {
             d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(i), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
         }
@@ -2003,7 +1976,6 @@ mod tests {
         let dif = d.set.tree.section(crate::quick_ui::PAGE_KEYS[4]).unwrap();
         assert_eq!(dif.children["Leg_0"].attrs["IA"], d.osc.analog[3].id);
         assert_eq!(dif.attrs["brakeCoeff"], "IA ДОМНА 6", "not a channel pick");
-        assert_eq!(d.omp.params.stations[0].ia, d.osc.analog[3].id, "ОМП's channel too");
         let dig = d.osc.digital[0].id.clone();
         assert!(d.computed.iter().find(|c| c.name == "D").unwrap().formula.contains(&format!("\"{dig}\"")), "a digital channel's reference too");
         let ia = d.osc.analog[3].id.clone();
