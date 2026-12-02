@@ -1332,4 +1332,47 @@ mod tests {
         assert!(rgba.chunks(4).all(|p| p == &rgba[..4]), "one colour everywhere: {:?}", &rgba[..16]);
         assert_eq!(rgba[3], 128);
     }
+    /// A real vector-mode page: the circle diagram of the Demo record with the default library's characteristics shown
+    /// (a real print at 300 dpi). The painters' vector mode puts each zone's translucent even-odd fill in a `Poly`
+    /// callback; the walker turns each one into an even-odd `fill_poly` in the zone's colour (gamma-space straight, the
+    /// characteristic palette at `FILL_ALPHA`), with every ring and no mesh of scanline runs.
+    #[test]
+    fn a_vector_pages_characteristic_zones_are_polygon_fills() {
+        use crate::app::{App, Pane};
+        use crate::printout::{Device, PageKind, PageSetup};
+        use crate::scene::Target;
+        let fonts = crate::app_fonts();
+        let mut app = App::new();
+        app.dispatch(crate::app::Command::Demo);
+        // The first block of the library with characteristics, all shown.
+        app.block_idx = app.library.blocks.iter().position(|b| !b.characteristics.is_empty()).expect("a block with characteristics");
+        app.ensure_block_state();
+        app.docs[0].print_ticks = [true; 5];
+        let setup = PageSetup::default();
+        let job = app.print_job(0, Device::sheet(&setup, 300.0), setup);
+        let idx = job.pages.iter().position(|p| *p == PageKind::Diagram(Pane::Circle)).expect("a circle page");
+        let scene = app.page_scene(&fonts, &job, idx, false, Target::Vector);
+        let polys: Vec<&Poly> = scene
+            .layers
+            .iter()
+            .flat_map(|l| &l.shapes)
+            .filter_map(|c| match &c.shape {
+                Shape::Callback(cb) => cb.callback.downcast_ref::<Poly>(),
+                _ => None,
+            })
+            .collect();
+        assert!(!polys.is_empty(), "the zones are Poly callbacks");
+        let rec = Recorder::of(&scene);
+        let fills: Vec<(&Vec<Vec<Pos2>>, Rgba8)> = rec.calls.iter().filter_map(|c| if let Call::FillPoly { rings, even_odd: true, c } = c { Some((rings, *c)) } else { None }).collect();
+        assert_eq!(fills.len(), polys.len(), "one even-odd fill a zone");
+        // The palette's fill colours as the painter makes them (premultiplied in gamma space at FILL_ALPHA), straight.
+        let palette: Vec<Rgba8> = crate::diagram::CHAR_PALETTE.iter().map(|p| Rgba8::from_color(crate::theme::alpha(p[2].0, p[2].1, p[2].2, crate::diagram::FILL_ALPHA))).collect();
+        for (p, (rings, c)) in polys.iter().zip(&fills) {
+            assert_eq!(rings.len(), p.rings.iter().filter(|r| r.len() > 2).count());
+            assert_eq!(*c, Rgba8::from_color(p.fill));
+            assert_eq!(c.a, crate::diagram::FILL_ALPHA);
+            assert!(palette.contains(c), "{c:?}: a zone colour of the palette");
+        }
+        assert!(rec.calls.iter().all(|c| !matches!(c, Call::Image { .. })), "nothing drawn as pixels");
+    }
 }
