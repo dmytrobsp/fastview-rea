@@ -37,6 +37,45 @@ pub fn wtoi(s: &str) -> i32 {
     v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
+/// `_wtof`: leading white space, an optional sign, digits with at most one
+/// `.`, an optional exponent; the longest such prefix, else 0.
+pub(crate) fn wtof(s: &str) -> f64 {
+    let b = s.trim_start().as_bytes();
+    let mut i = 0;
+    if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
+        i += 1;
+    }
+    let digits = |i: &mut usize| {
+        let s = *i;
+        while *i < b.len() && b[*i].is_ascii_digit() {
+            *i += 1;
+        }
+        *i - s
+    };
+    let mut n = digits(&mut i);
+    if i < b.len() && b[i] == b'.' {
+        i += 1;
+        n += digits(&mut i);
+    }
+    if n == 0 {
+        return 0.0;
+    }
+    let mantissa_end = i;
+    if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
+        let mut j = i + 1;
+        if j < b.len() && (b[j] == b'+' || b[j] == b'-') {
+            j += 1;
+        }
+        if digits(&mut j) > 0 {
+            i = j;
+        }
+    }
+    let text = std::str::from_utf8(&b[..i]).unwrap_or("0");
+    text.parse::<f64>()
+        .or_else(|_| std::str::from_utf8(&b[..mantissa_end]).unwrap_or("0").trim_end_matches('.').parse())
+        .unwrap_or(0.0)
+}
+
 impl SetNode {
     /// `0x48da40`: the value, or `default` when the key is absent.
     pub fn get_str(&self, k: &str, default: &str) -> String {
@@ -50,7 +89,7 @@ impl SetNode {
 
     /// `0x48dbb0`: `_wtof` of the value, `default` only when absent.
     pub fn get_dbl(&self, k: &str, default: f64) -> f64 {
-        self.attrs.get(k).map_or(default, |v| crate::clipdata::wtof(v))
+        self.attrs.get(k).map_or(default, |v| wtof(v))
     }
 
     /// A boolean stored as an int (non-zero = set).
@@ -642,7 +681,7 @@ pub fn read_view(sec: Option<&SetNode>) -> ViewRec {
     let empty = SetNode::default();
     let s = sec.unwrap_or(&empty);
     ViewRec {
-        xscale: s.attrs.get("XScale").map(|v| crate::clipdata::wtof(v)),
+        xscale: s.attrs.get("XScale").map(|v| wtof(v)),
         ruler_state: s.get_int("RulerState", 1),
         y_analog: s.get_int("YAnalogSize", 93),
         sells: s.get_int("Sells", 1) != 0,
@@ -856,6 +895,23 @@ mod tests {
         let sec = back.section("WrongPlaceFinding").expect("and written back");
         assert_eq!(sec.children["Station1"].attrs["In"], "123");
         assert_eq!(sec.children["Station1"].children["Section1"].attrs["r1"], "0.25");
+    }
+
+    #[test]
+    fn wtof_takes_the_longest_number_prefix() {
+        assert_eq!(wtof("  12.5abc"), 12.5);
+        assert_eq!(wtof("-3"), -3.0);
+        assert_eq!(wtof("1e3"), 1000.0);
+        assert_eq!(wtof("1e"), 1.0);
+        assert_eq!(wtof("1."), 1.0);
+        assert_eq!(wtof(".5"), 0.5);
+        assert_eq!(wtof("abc"), 0.0);
+        assert_eq!(wtof(""), 0.0);
+        assert_eq!(wtof("0,5"), 0.0);
+        // Out of range, `_wtof` gives HUGE_VAL, not a shorter prefix.
+        assert_eq!(wtof("1e400"), f64::INFINITY);
+        assert_eq!(wtof("-1e400"), f64::NEG_INFINITY);
+        assert_eq!(wtof("1.8e308"), f64::INFINITY);
     }
 
     #[test]
