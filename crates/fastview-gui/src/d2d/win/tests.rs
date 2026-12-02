@@ -653,3 +653,45 @@ fn gradient_triangles_that_share_an_edge_leave_no_seam() {
     }
     assert_eq!(px(&img, 80, 75, 5), [255, 255, 255]);
 }
+
+/// The context's reference count after `AddRef` / `Release` of a probe: what other holders keep it at.
+fn refs(dc: &ID2D1DeviceContext) -> u32 {
+    use windows::core::Interface;
+    let u: windows::core::IUnknown = dc.cast().unwrap();
+    // SAFETY: AddRef then Release on an interface we hold.
+    unsafe {
+        let n = (u.vtable().AddRef)(u.as_raw());
+        (u.vtable().Release)(u.as_raw());
+        n
+    }
+}
+
+/// Pages leave no reference to the device context behind (a leaked guard clone would keep the device stack alive).
+#[test]
+fn pages_do_not_leak_the_device_context() {
+    let mut d = warp();
+    let one = |d: &mut D2d| {
+        record(d, (30, 30), Arc::default(), IDENTITY, |s| s.fill_rect(Rect::from_min_max(Pos2::ZERO, Pos2::new(5.0, 5.0)), rgba(1, 2, 3, 255))).unwrap();
+    };
+    one(&mut d);
+    let before = refs(&d.dc);
+    for _ in 0..10 {
+        one(&mut d);
+    }
+    assert_eq!(refs(&d.dc), before);
+}
+
+/// Overlapping triangles of one batch: the later one is on top, as the preview paints.
+#[test]
+fn a_later_gradient_triangle_covers_an_earlier_one() {
+    let mut d = warp();
+    let p = |x, y| Pos2::new(x, y);
+    let list = record(&mut d, (60, 60), Arc::default(), IDENTITY, |s| {
+        s.gradient_tri([p(2.0, 2.0), p(58.0, 2.0), p(2.0, 58.0)], [rgba(255, 0, 0, 255); 3]);
+        s.gradient_tri([p(8.0, 8.0), p(40.0, 8.0), p(8.0, 40.0)], [rgba(0, 0, 255, 255); 3]);
+    })
+    .unwrap();
+    let img = render(&d, &list, 60, 60);
+    assert!(near(px(&img, 60, 14, 14), [0, 0, 255], 1), "{:?}", px(&img, 60, 14, 14));
+    assert!(near(px(&img, 60, 40, 10), [255, 0, 0], 1), "{:?}", px(&img, 60, 40, 10));
+}

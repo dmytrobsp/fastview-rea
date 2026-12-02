@@ -120,18 +120,20 @@ pub struct D2d {
 unsafe impl Send for D2d {}
 
 /// Ends a page's draw when dropped (a panic in the middle of it): `EndDraw`, no target, the identity transform, so
-/// the context can draw the next page. Forgotten when the page ended normally.
+/// the context can draw the next page. Disarmed (its context taken out) when the page ended normally.
 struct Drawing {
-    dc: ID2D1DeviceContext,
+    dc: Option<ID2D1DeviceContext>,
 }
 
 impl Drop for Drawing {
     fn drop(&mut self) {
         // SAFETY: COM calls on the context we hold; the result of `EndDraw` is moot after a panic.
         unsafe {
-            let _ = self.dc.EndDraw(None, None);
-            self.dc.SetTarget(None::<&ID2D1Image>);
-            self.dc.SetTransform(&Matrix3x2::identity());
+            if let Some(dc) = self.dc.take() {
+                let _ = dc.EndDraw(None, None);
+                dc.SetTarget(None::<&ID2D1Image>);
+                dc.SetTransform(&Matrix3x2::identity());
+            }
         }
     }
 }
@@ -191,14 +193,15 @@ impl D2d {
             let list = self.dc.CreateCommandList()?;
             self.dc.SetTarget(&list);
             self.dc.BeginDraw();
-            let drawing = Drawing { dc: self.dc.clone() };
+            let mut drawing = Drawing { dc: Some(self.dc.clone()) };
             let dc = self.dc.clone();
             let mut sink = PageSink::new(self, scene, place);
             draw(&mut sink);
             let failed = sink.finish();
             drop(sink);
             let ended = dc.EndDraw(None, None);
-            std::mem::forget(drawing);
+            drawing.dc = None; // ended normally: disarm the guard (this releases its clone)
+            drop(drawing);
             dc.SetTarget(None::<&ID2D1Image>);
             // The next user of the context (a replay, the next page) starts from the identity, not this page's transform.
             dc.SetTransform(&Matrix3x2::identity());
@@ -468,8 +471,7 @@ impl<'a> PageSink<'a> {
     }
 
     /// Direct2D has no triangle with a colour at each corner: the collected triangles are drawn as one small
-    /// premultiplied bitmap (barycentric colours, 2 x 2 samples of coverage a pixel, a sample belongs to the first
-    /// triangle that holds it, so triangles that share an edge leave no seam), the one fallback besides `image`.
+    /// premultiplied bitmap (barycentric colours, 2 x 2 samples of coverage a pixel, a sample belongs to the topmost (last) triangle that holds it, so triangles that share an edge leave no seam), the one fallback besides `image`.
     fn flush_tris(&mut self) -> Result<()> {
         let tris = std::mem::take(&mut self.tris);
         let page = Rect::from_min_size(Pos2::ZERO, self.size);
@@ -488,7 +490,7 @@ impl<'a> PageSink<'a> {
         // Per pixel: the premultiplied colour sum (r, g, b, a) of its claimed samples and which samples are claimed.
         let mut acc = vec![[0.0f32; 4]; w * h];
         let mut claimed = vec![0u8; w * h];
-        for (p, c) in &tris {
+        for (p, c) in tris.iter().rev() {
             let det = (p[1].y - p[2].y) * (p[0].x - p[2].x) + (p[2].x - p[1].x) * (p[0].y - p[2].y);
             if det == 0.0 {
                 continue;
