@@ -1,0 +1,145 @@
+//! The resolution-free description of a printed page (design of #263, §2.1): a `Scene` is the page's printable area
+//! as a list of layers, each one egui capture (its shapes in points, the device scale they were captured at, where
+//! the layer sits on the page and how it is clipped). The raster target (`raster::Scene::rasterise`) draws it into a
+//! `Canvas`; the vector back ends (later units) walk its shapes.
+//!
+//! Everything a layer holds is plain data except `raster` (the egui context and textures a raster layer is
+//! tessellated with): a `Scene` is `Send`.
+
+use crate::raster::RasterParts;
+use eframe::egui::{self, epaint::ClippedShape, FontDefinitions, Rect, Vec2};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// What a page is made for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))] // `Vector` is asked for by the vector back ends
+pub enum Target {
+    /// Shapes only: no raster parts, the painters emit geometry (`vector()`).
+    Vector,
+    /// Layers that rasterise to today's page picture (the previews, the GDI / PDF / CUPS pages until they go vector).
+    Raster,
+}
+
+/// One face of a job's fonts: the key of `FontDefinitions.font_data` and the collection index.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[allow(dead_code)] // read by the vector back ends
+pub struct FaceKey {
+    pub name: String,
+    pub index: u32,
+}
+
+/// The bytes of the faces egui was given, shared by every scene of a job.
+pub type FontBytes = HashMap<FaceKey, Arc<[u8]>>;
+
+/// The bytes of `defs`' faces. The last set built is kept (a job's scenes all ask with the same definitions), so a
+/// page does not copy the fonts again.
+pub fn font_bytes(defs: &FontDefinitions) -> Arc<FontBytes> {
+    type Key = Vec<(String, u32, usize, usize)>;
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<(Key, Arc<FontBytes>)>> = const { std::cell::RefCell::new(None) };
+    }
+    let key: Key = defs.font_data.iter().map(|(n, d)| (n.clone(), d.index, d.font.as_ptr() as usize, d.font.len())).collect();
+    LAST.with(|l| {
+        if let Some((k, b)) = &*l.borrow() {
+            if *k == key {
+                return b.clone();
+            }
+        }
+        let bytes: Arc<FontBytes> = Arc::new(defs.font_data.iter().map(|(n, d)| (FaceKey { name: n.clone(), index: d.index }, Arc::from(&*d.font))).collect());
+        *l.borrow_mut() = Some((key, bytes.clone()));
+        bytes
+    })
+}
+
+/// One egui capture placed on the page.
+pub struct Layer {
+    /// egui's output, in points of the layer's own space.
+    pub shapes: Vec<ClippedShape>,
+    /// Device pixels per point: the layer's device rect is `size × scale` at `offset`.
+    pub scale: f32,
+    /// The layer's origin on the page, device px.
+    pub offset: Vec2,
+    /// Where the layer draws, device px; `None`: the whole page.
+    pub clip: Option<Rect>,
+    /// Captured without feathering (GDI's look: lines and edges cover the pixels whose centres they contain).
+    #[allow(dead_code)] // read by the vector back ends
+    pub crisp: bool,
+    /// The raster target draws the layer at `scale × oversample` and shrinks it keeping ink (a layer under one pixel
+    /// a point: a thin line and small text keep their ink, which no capture at that scale can promise). 1: drawn at
+    /// `scale`.
+    pub oversample: f32,
+    /// The layer's size, points (egui's screen at capture).
+    pub size: Vec2,
+    /// The oscillogram slice of a real print is a bitmap at this many pixels a point stretched onto its rect (the
+    /// GDI print's 136 ppi, `0x405970`): captured and drawn at this density, then enlarged without interpolation.
+    /// `None` everywhere else. (An addition to the pinned layer: the GDI path still needs it until the vector
+    /// printing replaces it.)
+    pub bitmap: Option<f32>,
+    /// What the raster target draws with; `None` for `Target::Vector`.
+    pub raster: Option<RasterParts>,
+}
+
+impl Layer {
+    /// The density the layer was captured at, pixels a point.
+    pub fn density(&self) -> f32 {
+        self.bitmap.unwrap_or(self.scale) * self.oversample
+    }
+
+    /// Whether the raster target replaces what lies under the layer (an oversampled or bitmap layer is opaque: the
+    /// slice paints its own white ground) instead of blending over it.
+    pub fn replaces(&self) -> bool {
+        self.oversample > 1.0 || self.bitmap.is_some()
+    }
+}
+
+/// A page: the printable area, its resolution, the fonts the shapes use and the layers, bottom first.
+pub struct Scene {
+    /// Device px.
+    pub size: (usize, usize),
+    #[allow(dead_code)] // read by the vector back ends
+    pub dpi: f32,
+    pub fonts: Arc<FontBytes>,
+    pub layers: Vec<Layer>,
+}
+
+impl Scene {
+    /// One white sheet.
+    pub fn white(w: usize, h: usize, dpi: f32) -> Scene {
+        Scene { size: (w, h), dpi, fonts: Arc::default(), layers: Vec::new() }
+    }
+}
+
+thread_local! {
+    static VECTOR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the painters are making a vector page (geometry instead of pixel-by-pixel emulation of GDI).
+#[allow(dead_code)] // read by the painters (vector mode, a later unit)
+pub fn vector() -> bool {
+    VECTOR.with(std::cell::Cell::get)
+}
+
+/// Run `f` with [`vector`] on.
+pub fn with_vector<R>(f: impl FnOnce() -> R) -> R {
+    let old = VECTOR.with(|c| c.replace(true));
+    let r = f();
+    VECTOR.with(|c| c.set(old));
+    r
+}
+
+/// A flat layer: shapes drawn in device pixels (scale 1) of the whole page, over `ctx`'s run at one pixel a point.
+pub fn flat(ctx: &RasterParts, size: (usize, usize), shapes: Vec<egui::Shape>) -> Layer {
+    let rect = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(size.0 as f32, size.1 as f32));
+    Layer {
+        shapes: shapes.into_iter().map(|shape| ClippedShape { clip_rect: rect, shape }).collect(),
+        scale: 1.0,
+        offset: Vec2::ZERO,
+        clip: None,
+        crisp: true,
+        oversample: 1.0,
+        size: rect.size(),
+        bitmap: None,
+        raster: Some(ctx.clone()),
+    }
+}
