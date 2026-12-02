@@ -392,6 +392,5 @@ impl Sink for PdfSink<'_, '_> {
     }
 }
 
-
 #[cfg(test)]
 pub(crate) mod tests;
