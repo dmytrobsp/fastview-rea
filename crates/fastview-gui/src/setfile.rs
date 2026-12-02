@@ -54,6 +54,11 @@ pub struct SetUi {
     /// The document whose diagram / view sections the app fields hold, and
     /// those values as last synchronised.
     pub sync: Option<(usize, ViewSnap)>,
+    /// The document (its `serial`) and its change counter ([`crate::app::Tracked`]) as the watch last saw them: while
+    /// both are unchanged nothing was written to the document, so the watch has nothing to compare (#323).
+    pub watched: Option<(u64, u64)>,
+    /// How many times the watch cloned and printed the settings (the test's counter).
+    pub prints: u64,
 }
 
 /// The settings the diagram windows and the view keep in the tree.
@@ -94,6 +99,24 @@ pub fn ansi_fold(b: &[u8]) -> Vec<u8> {
             _ => c,
         })
         .collect()
+}
+
+/// The value of our `Oscillogram/CodepageEnc` key (#325) for a code page 0 / 1 cannot name.
+fn enc_key(e: Encoding) -> Option<&'static str> {
+    match e {
+        Encoding::Utf8 => Some("utf-8"),
+        Encoding::Koi8r => Some("koi8-r"),
+        _ => None,
+    }
+}
+
+/// The code page our `CodepageEnc` key names; an unknown (future) value is `None`: the number decides.
+fn enc_of_key(v: &str) -> Option<Encoding> {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "utf-8" => Some(Encoding::Utf8),
+        "koi8-r" => Some(Encoding::Koi8r),
+        _ => None,
+    }
 }
 
 pub fn cp_code(e: Encoding) -> i32 {
@@ -594,6 +617,14 @@ impl Doc {
         // The stored value as loaded while «Кодировка» was not used since
         // (`+0x6e8` is written back as it is, `0x44ccf2`).
         o.set_int("Codepage", self.cp_raw.unwrap_or_else(|| cp_code(self.codepage)));
+        // Ours (#325): UTF-8 / KOI8-R, which 0 / 1 cannot say, in a key of their own beside the number (the
+        // number stays 1, ANSI, as the original would write it); dropped when the record needs none.
+        match enc_key(self.codepage).filter(|_| self.codepage != self.read_enc) {
+            Some(k) => o.set_str("CodepageEnc", k),
+            None => {
+                o.attrs.remove("CodepageEnc");
+            }
+        }
         // rec+0x228, `%i` (`0x44cbc0`).
         o.set_int("DiscretisationFrequensy", self.osc.rate_r as i32);
         let pairs = |v: &[crate::diagram::ChanPair]| -> Vec<PairRec> { v.iter().map(|p| PairRec { a: p.a.clone(), b: p.b.clone(), visible: p.on }).collect() };
@@ -729,12 +760,20 @@ impl Doc {
                 _ if cp_raw == 0 => Encoding::Cp866,
                 read => read,
             };
+            // Ours (#325): a UTF-8 / KOI8-R choice beside the number wins over it.
+            // Only beside a non-zero number, which is what we write with it: a 0 is a later 866 choice made by a
+            // version that does not know the key.
+            let named = osc.attrs.get("CodepageEnc").filter(|_| cp_raw != 0).and_then(|v| enc_of_key(v));
+            let cp = named.unwrap_or(cp);
             d.set_codepage(cp);
             // The original keeps the value itself (`+0x6e8`, `0x44f808`) and
             // writes it back; only 0 and 1 are its combo's entries.
             // Only on a record read in 1251 / 866: for one read in UTF-8 /
             // KOI8-R the combo has a third entry of ours, the current one.
             d.cp_raw = (!matches!(cp_raw, 0 | 1) && matches!(d.read_enc, Encoding::Cp1251 | Encoding::Cp866)).then_some(cp_raw);
+            if named.is_some() {
+                d.cp_raw = None;
+            }
         }
         // File channels.
         let na = d.osc.analog.len();
@@ -1191,6 +1230,7 @@ impl App {
                 }
             }
             _ => {
+                self.setfile.watched = None;
                 let s = Self::read_view_snap(&self.docs[ai]);
                 self.apply_view_snap(&s);
                 self.setfile.sync = Some((ai, s));
@@ -1199,18 +1239,25 @@ impl App {
                 self.refresh_blocks();
             }
         }
-        let d = &mut self.docs[ai];
+        let (serial, seen) = (self.docs[ai].serial, self.docs[ai].generation());
+        if self.setfile.watched == Some((serial, seen)) {
+            return;
+        }
+        self.setfile.prints += 1;
+        let d: &mut Doc = &mut self.docs[ai];
         let print = d.settings_print();
         if print != d.set.print {
             // A document never read from a file (demo, tests) starts clean.
             d.set.modified |= !d.set.print.is_empty();
             d.set.print = print;
         }
+        // Taken after the watch's own writes above.
+        self.setfile.watched = Some((serial, self.docs[ai].generation()));
     }
 
     /// Закрыть / the tab's ✕ (`OnCloseDocument` after `SaveModified`).
     pub fn request_close(&mut self, i: usize) {
-        if self.docs.get(i).is_some_and(needs_save_prompt) {
+        if self.docs.get(i).is_some_and(|d| needs_save_prompt(d)) {
             self.setfile.prompt = Some(SavePrompt { doc: i, exit: false });
         } else {
             self.close_doc_now(i);

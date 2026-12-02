@@ -8,7 +8,7 @@
 //! selected channels, 563 on a comment — ledger L9.1). Lanes have a minimum
 //! height and the view scrolls vertically when there are many channels.
 
-use crate::app::{App, ChanKey, Command, CommentEdit, RectZoom, TimeUnit, ValueMode};
+use crate::app::{App, ChanKey, Command, CommentEdit, Doc, RectZoom, TimeUnit, ValueMode};
 use crate::oscgeom::{self as g, PixelLines};
 use crate::chansel::{select_click, ChanFlag, ItemState, SelClick};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
@@ -2361,7 +2361,9 @@ impl App {
                 Act::Cmd(c) => self.dispatch(c),
             }
         }
-        if let Some(d) = self.docs.get_mut(ai) {
+        // Only a document that needs it is written to (a frame with no change takes no mutable access, #323).
+        if self.docs.get(ai).is_some_and(|d| d.first > hmax_c || d.vscroll.clamp(vmin_c, 0.0) != d.vscroll) {
+            let d: &mut Doc = &mut self.docs[ai];
             d.first = d.first.min(hmax_c);
             let clamped = d.vscroll.clamp(vmin_c, 0.0);
             if clamped != d.vscroll {

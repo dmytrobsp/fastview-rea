@@ -720,6 +720,46 @@ pub enum ChanKey {
     Digital(usize),
 }
 
+/// A document with a change counter: every mutable access (`DerefMut`, so every `&mut Doc` taken from the list,
+/// whether a field is written or not) bumps it. The per-frame settings watch (`App::track_settings`) compares
+/// the counter with the one it saw and skips its work when no one had mutable access in between (#323). Over-counting
+/// is safe (the watch just runs); under-counting cannot happen, because a `Doc` is not reachable mutably any other way.
+#[derive(Debug)]
+pub struct Tracked<T> {
+    inner: T,
+    generation: u64,
+}
+
+impl<T> Tracked<T> {
+    pub fn new(inner: T) -> Self {
+        Tracked { inner, generation: 1 }
+    }
+    /// The number of mutable accesses so far.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+}
+
+impl<T> From<T> for Tracked<T> {
+    fn from(t: T) -> Self {
+        Tracked::new(t)
+    }
+}
+
+impl<T> std::ops::Deref for Tracked<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.inner
+    }
+}
+
+impl<T> std::ops::DerefMut for Tracked<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.generation = self.generation.wrapping_add(1);
+        &mut self.inner
+    }
+}
+
 /// One open oscillogram document.
 pub struct Doc {
     pub osc: Oscillogram,
@@ -1400,10 +1440,21 @@ impl Doc {
     /// 33027 call them): the analog and computed channels' names, compared
     /// case-sensitively (Compare, mfc #2948).
     pub fn purge_pairs(&mut self) {
-        let names: std::collections::HashSet<&str> = self.osc.analog.iter().map(|c| c.id.as_str()).chain(self.computed.iter().map(|c| c.name.as_str())).collect();
+        let names = self.pair_names();
         let keep = |p: &crate::diagram::ChanPair| names.contains(p.a.as_str()) && names.contains(p.b.as_str());
         let (rx, dif): (Vec<_>, Vec<_>) = (self.rx_pairs.iter().filter(|p| keep(p)).cloned().collect(), self.dif_pairs.iter().filter(|p| keep(p)).cloned().collect());
         (self.rx_pairs, self.dif_pairs) = (rx, dif);
+    }
+
+    fn pair_names(&self) -> std::collections::HashSet<&str> {
+        self.osc.analog.iter().map(|c| c.id.as_str()).chain(self.computed.iter().map(|c| c.name.as_str())).collect()
+    }
+
+    /// Whether [`Doc::purge_pairs`] would drop a pair. The painters ask this every frame first, so a frame with
+    /// nothing to drop takes no mutable access to the document (the settings watch's change counter, #323).
+    pub fn has_stale_pairs(&self) -> bool {
+        let names = self.pair_names();
+        self.rx_pairs.iter().chain(&self.dif_pairs).any(|p| !(names.contains(p.a.as_str()) && names.contains(p.b.as_str())))
     }
 
     /// Digital channel `i`'s flags (the defaults past the stored ones).
@@ -1767,7 +1818,7 @@ pub struct App {
     pub diag: crate::diagram_ui::DiagState,
 
     // documents
-    pub docs: Vec<Doc>,
+    pub docs: Vec<Tracked<Doc>>,
     pub active: Option<usize>,
 
     // ribbon / view
@@ -2307,10 +2358,10 @@ impl App {
     }
 
     pub fn active_doc(&self) -> Option<&Doc> {
-        self.active.and_then(|i| self.docs.get(i))
+        self.active.and_then(|i| self.docs.get(i)).map(|d| &**d)
     }
     pub fn active_doc_mut(&mut self) -> Option<&mut Doc> {
-        self.active.and_then(|i| self.docs.get_mut(i))
+        self.active.and_then(|i| self.docs.get_mut(i)).map(|d| &mut **d)
     }
 
     pub fn add_doc(&mut self, mut doc: Doc) {
@@ -2319,7 +2370,7 @@ impl App {
         // Into the active tab group (MFC adds a new child to it).
         doc.mdi_group = self.active_doc().map_or(0, |d| d.mdi_group);
         // The original's open says nothing (no status line, no message).
-        self.docs.push(doc);
+        self.docs.push(doc.into());
         self.active = Some(self.docs.len() - 1);
         self.view = View::Oscillogram;
     }
@@ -3560,7 +3611,7 @@ mod tests {
         let cfg = DEMO_CFG.replacen("2,Ub,B,,V,", "2,Ub,B,,Гц,", 1);
         let osc = fvb_core::comtrade::parse(&cfg, DEMO_DAT).unwrap();
         let mut app = App::new();
-        app.docs.push(Doc::new(osc, "f".into()));
+        app.docs.push(Doc::new(osc, "f".into()).into());
         app.active = Some(0);
         assert!(app.append_computed(&[("X".into(), "Ua".into())]).is_some());
         let d = &app.docs[0];
@@ -3630,7 +3681,7 @@ mod tests {
         let cfg = DEMO_CFG.replacen("2,Ub,B,,V,", "2,Ub,B,,Гц,", 1);
         let osc = fvb_core::comtrade::parse(&cfg, DEMO_DAT).unwrap();
         let mut app = App::new();
-        app.docs.push(Doc::new(osc, "f".into()));
+        app.docs.push(Doc::new(osc, "f".into()).into());
         app.active = Some(0);
         app.docs[0].osc.freq_sel = 0;
         app.docs[0].recompute_signals();
@@ -3976,7 +4027,7 @@ mod tests {
         let mut osc = app.active_doc().unwrap().osc.clone();
         osc.sample_rate *= 2.0;
         osc.time.iter_mut().for_each(|t| *t /= 2.0);
-        app.docs.push(Doc::new(osc, "fast".into()));
+        app.docs.push(Doc::new(osc, "fast".into()).into());
         let (base, fast) = (app.active.unwrap(), app.docs.len() - 1);
         app.active = Some(fast);
         app.docs[fast].selection.extend([ChanKey::Analog(0)]);
@@ -4709,7 +4760,7 @@ mod tests {
         let cfg = DEMO_CFG.replacen("2,Ub,B,,V,", "2,Ub,B,,Гц,", 1);
         let osc = fvb_core::comtrade::parse(&cfg, DEMO_DAT).unwrap();
         let mut app = App::new();
-        app.docs.push(Doc::new(osc, "f".into()));
+        app.docs.push(Doc::new(osc, "f".into()).into());
         app.active = Some(0);
         app.docs[0].osc.freq_sel = 0;
         app.docs[0].recompute_signals();
