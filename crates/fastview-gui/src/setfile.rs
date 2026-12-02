@@ -761,7 +761,9 @@ impl Doc {
                 read => read,
             };
             // Ours (#325): a UTF-8 / KOI8-R choice beside the number wins over it.
-            let named = osc.attrs.get("CodepageEnc").and_then(|v| enc_of_key(v));
+            // Only beside a non-zero number, which is what we write with it: a 0 is a later 866 choice made by a
+            // version that does not know the key.
+            let named = osc.attrs.get("CodepageEnc").filter(|_| cp_raw != 0).and_then(|v| enc_of_key(v));
             let cp = named.unwrap_or(cp);
             d.set_codepage(cp);
             // The original keeps the value itself (`+0x6e8`, `0x44f808`) and

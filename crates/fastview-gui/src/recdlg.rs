@@ -666,6 +666,10 @@ impl App {
     pub fn apply_codepage(&mut self, ai: usize, cp: Encoding) {
         let Some(d) = self.docs.get_mut(ai) else { return };
         d.cp_raw = None;
+        // Ours (#325): the choice is part of what a save keeps, so a switch marks the record modified.
+        if d.codepage != cp {
+            d.set.modified = true;
+        }
         // The vector diagram's angle reference follows its channel too.
         for (old, new) in d.set_codepage(cp) {
             if self.vec_angle_ref.as_deref() == Some(old.as_str()) {
@@ -2533,6 +2537,39 @@ mod tests {
         assert_eq!(open(&t), Encoding::Cp1251, "an unknown value: the number (1)");
         t.section_mut("Oscillogram").attrs.remove("CodepageEnc");
         assert_eq!(open(&t), Encoding::Cp1251, "an old file with 1");
+        // A later 866 choice by a version that does not know the key leaves 0 beside the stale key: 866 wins.
+        t.section_mut("Oscillogram").set_str("CodepageEnc", "utf-8");
+        t.section_mut("Oscillogram").set_int("Codepage", 0);
+        assert_eq!(open(&t), Encoding::Cp866, "0 beats a stale key");
+    }
+
+    /// #325: the key is written only when the code page differs from the encoding the record was read in.
+    #[test]
+    fn the_key_is_written_only_when_the_code_page_differs_from_the_read_encoding() {
+        let mut d = enc_doc(Encoding::Utf8);
+        d.read_enc = Encoding::Utf8;
+        d.codepage = Encoding::Utf8;
+        let t = saved_tree(&d);
+        assert!(!t.section("Oscillogram").unwrap().attrs.contains_key("CodepageEnc"), "its own code page: no key");
+        d.codepage = Encoding::Koi8r;
+        let t = saved_tree(&d);
+        assert_eq!(t.section("Oscillogram").unwrap().attrs.get("CodepageEnc").map(String::as_str), Some("koi8-r"));
+    }
+
+    /// #325: a code page switch (the file parameters' combo, the offer) marks the record modified.
+    #[test]
+    fn a_code_page_switch_marks_the_record_modified() {
+        let mut app = App::new();
+        app.add_doc(enc_doc(Encoding::Utf8));
+        app.docs[0].set.modified = false;
+        app.apply_codepage(0, Encoding::Cp1251);
+        assert!(!app.docs[0].set.modified, "no change, no mark");
+        app.apply_codepage(0, Encoding::Utf8);
+        assert!(app.docs[0].set.modified);
+        app.docs[0].set.modified = false;
+        app.dlg.names_offers.push_back(NamesOffer { doc: app.docs[0].serial, choice: Encoding::Koi8r, rows: Vec::new() });
+        app.finish_names_offer(true);
+        assert!(app.docs[0].set.modified, "the offer's OK too");
     }
 
     /// A code page the combo has no entry for (the offer's UTF-8 on a 1251 record) shows as current.
