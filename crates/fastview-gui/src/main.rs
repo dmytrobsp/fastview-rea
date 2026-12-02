@@ -33,6 +33,8 @@ mod mdi;
 mod merge_ui;
 #[cfg(windows)]
 mod minsize;
+#[cfg(windows)]
+mod pagesetup_win;
 mod oscgeom;
 mod pdf;
 mod persist;
@@ -2562,8 +2564,14 @@ mod window_tests {
                 _ => None,
             })
             .collect();
-        assert!(app.print.setup_dlg.is_some(), "Page Setup is up");
-        assert!(texts.iter().any(|t| t == "Отмена"), "its buttons are drawn: {texts:?}");
+        assert!(app.page_setup_is_up(), "Page Setup is up");
+        // Ours (Linux, macOS) is drawn here; Windows' own is the system's, and its «Справка» is left out by its flags.
+        #[cfg(not(windows))]
+        {
+            assert!(texts.iter().any(|t| t == "Отмена"), "its buttons are drawn: {texts:?}");
+            assert!(!texts.iter().any(|t| t.contains("Справка")), "no «Справка»: {texts:?}");
+        }
+        #[cfg(windows)]
         assert!(!texts.iter().any(|t| t.contains("Справка")), "no «Справка»: {texts:?}");
     }
 
@@ -3087,7 +3095,7 @@ mod window_tests {
         let target = Pos2::new(menu.left() + 300.0, menu.top() + 25.0 + 27.0 + 15.0);
         w.run(vec![egui::Event::PointerMoved(Pos2::new(menu.left() + 230.0, print.y))]);
         w.press(egui::PointerButton::Primary, target, target);
-        assert!(w.app.print.setup_dlg.is_some(), "page setup opened from the right column");
+        assert!(w.app.page_setup_is_up(), "page setup opened from the right column");
     }
 
     /// A short tab group keeps its pane inside: the toolbar stops at the

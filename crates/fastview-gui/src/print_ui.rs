@@ -18,6 +18,8 @@ pub const PDF_ENTRY: &str = "Файл PDF… (FastView-REA)";
 pub struct PrintUi {
     pub setup: PageSetup,
     pub dialog: Option<PrintDlg>,
+    /// Our own page setup: Linux and macOS; Windows has the system's (`pagesetup_win`).
+    #[cfg(not(windows))]
     pub setup_dlg: Option<SetupDlg>,
     pub preview: Option<Preview>,
     /// The system printers and the default (read when the dialog opens).
@@ -38,6 +40,7 @@ pub struct PrintDlg {
     pub details: Option<(usize, [String; 4])>,
 }
 
+#[cfg(not(windows))]
 pub struct SetupDlg {
     /// Left, top, right, bottom in mm.
     pub mm: [f32; 4],
@@ -59,6 +62,7 @@ pub struct SetupDlg {
 /// What comdlg32 says when the margins overlap or leave the paper: its string 1108 in the system's language (the
 /// check is comdlg32's own PageSetupDlg, not the program's or MFC's; English: «The margins overlap or they are off
 /// the paper. Enter a different margin size.»), the two sentences on two lines. The box's caption is the dialog's.
+#[cfg(not(windows))]
 const MARGINS_REFUSED: &str = "Поля перекрываются или выходят за пределы страницы.\nУкажите другие размеры полей.";
 
 /// Whether margins (left, top, right, bottom mm) overlap or leave the paper of `sheet` mm: comdlg32 refuses them
@@ -74,6 +78,7 @@ pub fn margins_invalid(mm: [f32; 4], sheet: (f32, f32)) -> bool {
 
 /// A margin as the page-setup edits show it: whole millimetres plain,
 /// else up to two decimals with the decimal comma.
+#[cfg(not(windows))]
 fn mm_text(v: f32) -> String {
     if v.fract() == 0.0 {
         format!("{v:.0}")
@@ -172,7 +177,7 @@ fn dialog_gate(inert: bool, ok: bool, cancel: bool, keys: Option<bool>, preview:
 /// second start, a finished load), so the page maker finds the document by its serial each time and ends the job when
 /// it is gone. The address stays valid: the program is neither moved nor dropped while its window exists.
 #[cfg(windows)]
-struct AppPtr(*mut App);
+pub(crate) struct AppPtr(pub(crate) *mut App);
 // SAFETY: only used on the thread that made it (the job runs on the UI thread; a test never runs it).
 #[cfg(windows)]
 unsafe impl Send for AppPtr {}
@@ -236,6 +241,13 @@ impl App {
     /// A fresh CPageSetupDialog (0x260a) each time: its RETURNDEFAULT pass
     /// takes the SYSTEM DEFAULT printer — not the application's — with the
     /// stored orientation written into its DEVMODE (`0x448b15`–`0x448b20`).
+    #[cfg(windows)]
+    pub fn page_setup_open(&mut self) {
+        crate::pagesetup_win::open(self);
+    }
+
+    /// 57605 Параметры страницы (Linux, macOS: ours).
+    #[cfg(not(windows))]
     pub fn page_setup_open(&mut self) {
         let s = self.print.setup;
         let (_, default) = spool::printers();
@@ -330,7 +342,26 @@ impl App {
     /// The print and page-setup dialogs.
     pub fn print_windows(&mut self, ctx: &egui::Context) {
         self.print_dialog_ui(ctx);
+        #[cfg(not(windows))]
         self.page_setup_ui(ctx);
+    }
+
+    /// Page setup is up (the system's on Windows, ours elsewhere).
+    fn page_setup_up(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.sysdlg_busy()
+        }
+        #[cfg(not(windows))]
+        {
+            self.print.setup_dlg.is_some()
+        }
+    }
+
+    /// Test seam: whether page setup is up.
+    #[cfg(test)]
+    pub fn page_setup_is_up(&self) -> bool {
+        self.page_setup_up()
     }
 
     fn print_dialog_ui(&mut self, ctx: &egui::Context) {
@@ -404,7 +435,7 @@ impl App {
             }
         });
         // Enter is the default button OK, Esc Отмена (VM); not while Page Setup, owned by this dialog, is up.
-        let keys = self.dialog_keys(ctx).filter(|_| self.print.setup_dlg.is_none());
+        let keys = self.dialog_keys(ctx).filter(|_| !self.page_setup_up());
         // Under the driver's dialog the print dialog is inert (the original's
         // is owned by it): a late result must not land in a closed dialog's
         // stored choice.
@@ -437,6 +468,7 @@ impl App {
         }
     }
 
+    #[cfg(not(windows))]
     fn page_setup_ui(&mut self, ctx: &egui::Context) {
         let Some(mut dlg) = self.print.setup_dlg.take() else { return };
         // The refusal's box takes Enter and Esc (its OK is the default button): taken before anything sees them, so
@@ -722,6 +754,12 @@ mod tests {
     /// taken, 298 refused with a message box and the dialog stays), not a clamp of each at 100 mm as ours did.
     #[test]
     fn the_margins_may_leave_no_printable_area_but_not_overlap() {
+        margins_rule();
+        #[cfg(not(windows))]
+        our_page_setup_takes_margins_up_to_the_paper();
+    }
+
+    fn margins_rule() {
         let a4 = (210.0, 297.0);
         assert!(!margins_invalid([105.0, 20.0, 105.0, 20.0], a4));
         assert!(!margins_invalid([20.0, 148.0, 20.0, 148.0], a4));
@@ -730,6 +768,11 @@ mod tests {
         // A printer's measured A4 (4960 x 7014 px at 600 dpi: 209.97 x 296.92 mm) is the form's A4 to comdlg32.
         assert!(!margins_invalid([105.0, 20.0, 105.0, 20.0], (209.97, 296.92)));
         assert!(!margins_invalid([20.0, 148.5, 20.0, 148.5], (209.97, 296.92)), "a sum equal to the paper is taken");
+    }
+
+    /// Our page setup's refusal and the margins it takes (Linux, macOS).
+    #[cfg(not(windows))]
+    fn our_page_setup_takes_margins_up_to_the_paper() {
         // comdlg32's own string 1108, ru-RU.
         assert_eq!(MARGINS_REFUSED, "Поля перекрываются или выходят за пределы страницы.\nУкажите другие размеры полей.");
         let enter = || vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
@@ -755,6 +798,7 @@ mod tests {
 
     /// #229 (clone): the margin refusal's box, dismissed by Enter, Esc or its OK, leaves Page Setup open with the Top
     /// field selected, and the print dialog under it goes on waiting (the keys are the box's alone).
+    #[cfg(not(windows))]
     #[test]
     fn the_margin_refusal_keeps_page_setup_open() {
         // A press and its release, so the next press is not a repeat of a key still down.
@@ -798,6 +842,7 @@ mod tests {
     /// #292 (clone): the margin refusal's box is centred over the Page Setup dialog (its owner, as comdlg32's message
     /// box over its dialog), wherever that dialog is, not at the screen's centre or top. Page Setup is moved by its
     /// caption first (the place it was dragged to), so the owner's centre is not the screen's.
+    #[cfg(not(windows))]
     #[test]
     fn the_margin_refusal_is_centred_over_page_setup() {
         let enter = || vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
@@ -1097,11 +1142,14 @@ mod tests {
         frame(&ctx, &mut app, vec![]);
         let pv = app.print.preview.as_ref().unwrap();
         assert!(pv.tex[0].is_some(), "the first page is rendered");
-        // Page setup: OK stores the margins.
+        // Page setup (ours: Linux, macOS; Windows has the system's, `pagesetup_win`).
         app.dispatch(Command::PageSetup);
-        app.print.setup_dlg.as_mut().unwrap().mm[0] = 10.0;
-        app.print.setup_dlg.as_mut().unwrap().portrait = false;
-        assert!(app.print.setup_dlg.is_some());
+        #[cfg(not(windows))]
+        {
+            app.print.setup_dlg.as_mut().unwrap().mm[0] = 10.0;
+            app.print.setup_dlg.as_mut().unwrap().portrait = false;
+        }
+        assert!(app.page_setup_is_up());
     }
 
     /// MFC's preview category drives the preview through queued commands;

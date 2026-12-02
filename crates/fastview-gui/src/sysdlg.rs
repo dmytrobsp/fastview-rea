@@ -30,6 +30,10 @@ pub enum Job {
     /// The real print: a task whose StartDoc may raise the driver's own save dialog, the one job the centring hook
     /// ([`wants_centring`]) is set for.
     Print(Box<dyn FnOnce() -> bool + Send>),
+    /// A task that reaches the program through a pointer (the system page setup's paint hook, #263): like `Task`, but
+    /// never run inside a frame, and without the centring hook.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Outside(Box<dyn FnOnce() -> bool + Send>),
     /// A save dialog that reports the chosen file type: `filters` are (description, extension).
     SaveTyped { filters: Vec<(String, String)>, dir: Option<String>, name: String, owner: isize },
 }
@@ -78,7 +82,7 @@ pub fn run(job: Job) -> Picked {
         Job::Open(d) => d.pick_file().map(|p| (p, None)),
         Job::Save(d) => d.save_file().map(|p| (p, None)),
         Job::Folder(d) => d.pick_folder().map(|p| (p, None)),
-        Job::Task(f) | Job::Print(f) => f().then(|| (PathBuf::new(), None)),
+        Job::Task(f) | Job::Print(f) | Job::Outside(f) => f().then(|| (PathBuf::new(), None)),
         Job::SaveTyped { filters, dir, name, owner } => save_typed(&filters, dir, &name, owner),
     }
 }
@@ -374,7 +378,7 @@ impl App {
             return;
         }
         // The print makes its pages through a pointer to the program: never from inside a frame.
-        let in_frame_ok = !matches!(job, Job::Print(_));
+        let in_frame_ok = !matches!(job, Job::Print(_) | Job::Outside(_));
         #[cfg(test)]
         let runner: Box<dyn FnOnce() -> Picked + Send> = {
             drop(job);
