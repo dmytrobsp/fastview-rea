@@ -42,6 +42,7 @@ mod printout;
 mod printstatus;
 mod quick_ui;
 mod raster;
+mod scene;
 mod recdlg;
 mod ribbon;
 mod setfile;
