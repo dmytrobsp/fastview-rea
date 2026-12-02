@@ -29,11 +29,23 @@ pub struct Rgba8 {
 }
 
 impl Rgba8 {
-    /// egui's premultiplied colour, un-premultiplied.
+    /// egui's premultiplied colour, un-premultiplied in gamma space: the straight colour that, blended in gamma space
+    /// (as GDI, the PDF's DeviceRGB, Direct2D and our raster do), gives the raster's pixel. The pages' translucent
+    /// colours are premultiplied in gamma space too (`theme::alpha`), so they come back as given; egui's own
+    /// `to_srgba_unmultiplied` works in linear light and would darken them. Alpha 0: transparent black.
     pub fn from_color(c: Color32) -> Rgba8 {
-        let [r, g, b, a] = c.to_srgba_unmultiplied();
-        Rgba8 { r, g, b, a }
+        let [r, g, b, a] = c.to_array();
+        if a == 0 {
+            return Rgba8 { r: 0, g: 0, b: 0, a: 0 };
+        }
+        let un = |v: u8| ((u32::from(v) * 255 + u32::from(a) / 2) / u32::from(a)).min(255) as u8;
+        Rgba8 { r: un(r), g: un(g), b: un(b), a }
     }
+}
+
+/// The straight colour of `c`, `None` when it paints nothing (alpha 0: egui's additive colours and fades included).
+fn visible(c: Color32) -> Option<Rgba8> {
+    (c.a() > 0).then(|| Rgba8::from_color(c))
 }
 
 /// Where a scene's device px land on the sheet in DIPs (the Direct2D back end): a point `p` of the scene is at
@@ -91,9 +103,11 @@ pub fn walk(scene: &Scene, sink: &mut dyn Sink) {
     let page = Rect::from_min_size(Pos2::ZERO, Vec2::new(scene.size.0 as f32, scene.size.1 as f32));
     let mut w = Walker { sink, faces: Faces::new(&scene.fonts), page, clip: None };
     for layer in &scene.layers {
-        let xf = Xf { scale: layer.scale, offset: layer.offset, crisp: layer.crisp };
+        let xf = Xf { scale: layer.scale, offset: layer.offset, crisp: layer.crisp, ppp: layer.density() };
+        // A layer draws only inside its own rect (as the raster target's `Layer::region`).
+        let own = Rect::from_min_size(Pos2::ZERO + layer.offset, layer.size * layer.scale);
         for cs in &layer.shapes {
-            let mut clip = xf.rect(cs.clip_rect);
+            let mut clip = xf.rect(cs.clip_rect).intersect(own);
             if let Some(c) = layer.clip {
                 clip = clip.intersect(c);
             }
@@ -108,6 +122,8 @@ struct Xf {
     scale: f32,
     offset: Vec2,
     crisp: bool,
+    /// The capture's pixels a point.
+    ppp: f32,
 }
 
 impl Xf {
@@ -122,6 +138,24 @@ impl Xf {
     /// A stroke's width: never under one device px.
     fn width(&self, w: f32) -> f32 {
         (w * self.scale).max(1.0)
+    }
+
+    /// epaint's feathering at the capture, points (none when crisp).
+    fn feathering(&self) -> f32 {
+        if self.crisp {
+            0.0
+        } else {
+            1.0 / self.ppp
+        }
+    }
+
+    /// A stroke as the sink takes it: `None` when it paints nothing.
+    fn stroke(&self, s: &Stroke) -> Option<(f32, Rgba8)> {
+        if s.width > 0.0 {
+            visible(s.color).map(|c| (self.width(s.width), c))
+        } else {
+            None
+        }
     }
 }
 
@@ -164,24 +198,12 @@ impl Walker<'_, '_> {
             return;
         }
         self.set_clip(if clip.contains_rect(self.page) { None } else { Some(on_page) });
-        let rgba = Rgba8::from_color;
-        let paints = |c: Color32| c != Color32::TRANSPARENT;
-        let stroke_of = |s: &Stroke| (!s.is_empty()).then(|| (xf.width(s.width), rgba(s.color)));
         match s {
             Shape::Noop | Shape::Vec(_) => {}
             Shape::Rect(r) => self.rect(xf, r),
-            Shape::Circle(c) => {
-                let (fill, stroke) = (paints(c.fill).then(|| rgba(c.fill)), stroke_of(&c.stroke));
-                if fill.is_some() || stroke.is_some() {
-                    self.sink.ellipse(xf.pos(c.center), Vec2::splat(c.radius * xf.scale), fill, stroke);
-                }
-            }
-            Shape::Ellipse(e) => {
-                let (fill, stroke) = (paints(e.fill).then(|| rgba(e.fill)), stroke_of(&e.stroke));
-                if fill.is_some() || stroke.is_some() {
-                    self.sink.ellipse(xf.pos(e.center), e.radius * xf.scale, fill, stroke);
-                }
-            }
+            Shape::Circle(c) if c.radius > 0.0 => self.ellipse(xf, c.center, Vec2::splat(c.radius), c.fill, &c.stroke),
+            Shape::Ellipse(e) if e.radius.x > 0.0 && e.radius.y > 0.0 => self.ellipse(xf, e.center, e.radius, e.fill, &e.stroke),
+            Shape::Circle(_) | Shape::Ellipse(_) => {}
             Shape::LineSegment { points, stroke } => {
                 if let Some((w, c)) = path_stroke(xf, stroke, points) {
                     self.sink.stroke(&points.map(|p| xf.pos(p)), false, w, c, None);
@@ -193,8 +215,8 @@ impl Walker<'_, '_> {
                 }
                 let pts: Vec<Pos2> = p.points.iter().map(|&q| xf.pos(q)).collect();
                 // egui fills a closed path only (as a convex polygon), then strokes it.
-                if p.closed && paints(p.fill) && pts.len() > 2 {
-                    self.sink.fill_poly(std::slice::from_ref(&pts), false, rgba(p.fill));
+                if let Some(c) = visible(p.fill).filter(|_| p.closed && pts.len() > 2) {
+                    self.sink.fill_poly(std::slice::from_ref(&pts), false, c);
                 }
                 if let Some((w, c)) = path_stroke(xf, &p.stroke, &p.points) {
                     self.sink.stroke(&pts, p.closed, w, c, None);
@@ -204,14 +226,14 @@ impl Walker<'_, '_> {
                 let [a, b, c] = q.points;
                 // The same curve as a cubic: the controls two thirds of the way to the quadratic's.
                 let pts = [a, a + (b - a) * (2.0 / 3.0), c + (b - c) * (2.0 / 3.0), c].map(|p| xf.pos(p));
-                let fill = (q.closed && paints(q.fill)).then(|| rgba(q.fill));
+                let fill = visible(q.fill).filter(|_| q.closed);
                 let stroke = path_stroke(xf, &q.stroke, &q.points);
                 if fill.is_some() || stroke.is_some() {
                     self.sink.bezier(&pts, q.closed, fill, stroke);
                 }
             }
             Shape::CubicBezier(b) => {
-                let fill = (b.closed && paints(b.fill)).then(|| rgba(b.fill));
+                let fill = visible(b.fill).filter(|_| b.closed);
                 let stroke = path_stroke(xf, &b.stroke, &b.points);
                 if fill.is_some() || stroke.is_some() {
                     self.sink.bezier(&b.points.map(|p| xf.pos(p)), b.closed, fill, stroke);
@@ -222,13 +244,25 @@ impl Walker<'_, '_> {
             Shape::Callback(cb) => {
                 if let Some(p) = cb.callback.downcast_ref::<Poly>() {
                     let rings: Vec<Vec<Pos2>> = p.rings.iter().filter(|r| r.len() > 2).map(|r| r.iter().map(|&q| xf.pos(q)).collect()).collect();
-                    if !rings.is_empty() && paints(p.fill) {
-                        self.sink.fill_poly(&rings, p.even_odd, rgba(p.fill));
+                    if let Some(c) = visible(p.fill).filter(|_| !rings.is_empty()) {
+                        self.sink.fill_poly(&rings, p.even_odd, c);
                     }
                 } else {
                     debug_assert!(false, "a paint callback other than a Poly on a page");
                 }
             }
+        }
+    }
+
+    /// A circle or an ellipse: the fill at its radius, the stroke outside it (epaint 0.29 `tessellate_circle` /
+    /// `tessellate_ellipse` stroke with `PathStroke::outside`: centred on the radius grown by half the width).
+    fn ellipse(&mut self, xf: &Xf, centre: Pos2, radius: Vec2, fill: Color32, stroke: &Stroke) {
+        let (centre, radius) = (xf.pos(centre), radius * xf.scale);
+        if let Some(c) = visible(fill) {
+            self.sink.ellipse(centre, radius, Some(c), None);
+        }
+        if let Some((w, c)) = xf.stroke(stroke) {
+            self.sink.ellipse(centre, radius + Vec2::splat(w / 2.0), None, Some((w, c)));
         }
     }
 
@@ -246,9 +280,21 @@ impl Walker<'_, '_> {
             return;
         }
         let dev = xf.rect(r.rect);
-        let fill = (r.fill != Color32::TRANSPARENT).then(|| Rgba8::from_color(r.fill));
-        // epaint 0.29 strokes a rectangle outside it: the stroke is centred on the rectangle grown by half its width.
-        let stroke = (!r.stroke.is_empty()).then(|| (xf.width(r.stroke.width), Rgba8::from_color(r.stroke.color)));
+        let (fill, stroke) = (visible(r.fill), xf.stroke(&r.stroke));
+        // A rectangle thinner than epaint's feathering is drawn as a line along its middle: the fill that wide, the
+        // stroke centred on it (the thin branch of `tessellate_rect`).
+        let f = xf.feathering();
+        if r.rect.width() < f || r.rect.height() < f {
+            if let Some(c) = fill {
+                self.sink.fill_rect(dev, c);
+            }
+            if let Some((w, c)) = stroke {
+                let line = if r.rect.width() < f { [dev.center_top(), dev.center_bottom()] } else { [dev.left_center(), dev.right_center()] };
+                self.sink.stroke(&line, false, w, c, None);
+            }
+            return;
+        }
+        // Otherwise epaint 0.29 strokes a rectangle outside it: centred on the rectangle grown by half the width.
         if r.rounding == Rounding::ZERO {
             if let Some(c) = fill {
                 self.sink.fill_rect(dev, c);
@@ -285,9 +331,9 @@ impl Walker<'_, '_> {
         let at = |p: Pos2| pivot + (if t.angle == 0.0 { p.to_vec2() } else { rot * p.to_vec2() }) * xf.scale;
         let fade = |c: Color32| if t.opacity_factor < 1.0 { c.gamma_multiply(t.opacity_factor) } else { c };
         // Backgrounds and lines: a placeholder colour takes the fallback. Glyphs: the override first.
-        let deco = |c: Color32| Rgba8::from_color(fade(if c == Color32::PLACEHOLDER { t.fallback_color } else { c }));
+        let deco = |c: Color32| visible(fade(if c == Color32::PLACEHOLDER { t.fallback_color } else { c }));
         let ink = |c: Color32| match t.override_text_color {
-            Some(o) => Rgba8::from_color(fade(o)),
+            Some(o) => visible(fade(o)),
             None => deco(c),
         };
         let format = |i: u32| &g.job.sections[i as usize].format;
@@ -314,24 +360,25 @@ impl Walker<'_, '_> {
             }
             quads.extend(bg.take().map(|(c, s)| (c, Rect::from_min_max(s.min, Pos2::new(last.right(), s.bottom())))));
             for (c, r) in quads {
+                let Some(c) = deco(c) else { continue };
                 let r = r.expand(1.0);
                 let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()].map(at);
                 if t.angle == 0.0 {
-                    self.sink.fill_rect(Rect::from_min_max(corners[0], corners[2]), deco(c));
+                    self.sink.fill_rect(Rect::from_min_max(corners[0], corners[2]), c);
                 } else {
-                    self.sink.fill_poly(&[corners.to_vec()], false, deco(c));
+                    self.sink.fill_poly(&[corners.to_vec()], false, c);
                 }
             }
             // The glyphs.
             let mut run: Option<GlyphRun> = None;
             for gl in &row.glyphs {
                 let fmt = format(gl.section_index);
+                let Some(color) = ink(fmt.color) else { continue };
                 let Some((face, gid)) = self.faces.glyph(&fmt.font_id.family, gl.chr) else { continue };
                 let (em_px, y_off) = self.faces.metrics(face, fmt.font_id.size, ppp);
                 let key = self.faces.faces[face].key.clone();
                 let em = em_px / ppp * xf.scale;
                 let origin = Pos2::new(pivot.x + snap(gl.pos.x) * xf.scale, pivot.y + (gl.pos.y + y_off) * xf.scale);
-                let color = ink(fmt.color);
                 match &mut run {
                     Some(r) if r.face == key && r.em == em && r.color == color && r.origin.y == origin.y => {
                         r.glyph_ids.push(gid);
@@ -369,13 +416,13 @@ impl Walker<'_, '_> {
                 }
                 lines.extend(open.take().map(|(s, a)| (s, a, right)));
                 for (s, a, b) in lines {
-                    if !s.is_empty() {
-                        self.sink.stroke(&[at(a), at(Pos2::new(b, a.y))], false, xf.width(s.width), deco(s.color), None);
+                    if let Some(c) = deco(s.color).filter(|_| s.width > 0.0) {
+                        self.sink.stroke(&[at(a), at(Pos2::new(b, a.y))], false, xf.width(s.width), c, None);
                     }
                 }
             }
             // The shape's own underline: along the bottom of the row's ink, its colour as given (`tessellate_text`).
-            if !t.underline.is_empty() {
+            if let Some((w, c)) = xf.stroke(&t.underline) {
                 let mut rr = row.visuals.mesh_bounds;
                 if t.angle != 0.0 {
                     rr = rr.rotate_bb(rot);
@@ -383,7 +430,7 @@ impl Walker<'_, '_> {
                 let centre = |v: f32| ((v * ppp - 0.5).round() + 0.5) / ppp;
                 let (a, b) = (rr.left_bottom(), rr.right_bottom());
                 let pts = [Pos2::new(centre(a.x), centre(a.y)), Pos2::new(centre(b.x), centre(b.y))].map(|p| pivot + p.to_vec2() * xf.scale);
-                self.sink.stroke(&pts, false, xf.width(t.underline.width), Rgba8::from_color(t.underline.color), None);
+                self.sink.stroke(&pts, false, w, c, None);
             }
         }
     }
@@ -420,7 +467,9 @@ impl Walker<'_, '_> {
                     },
                     Quad::Gradient(r, c0, c1, vertical) => {
                         self.flush(&mut pending);
-                        self.sink.gradient_rect(r, Rgba8::from_color(c0), Rgba8::from_color(c1), vertical);
+                        if c0.a() > 0 || c1.a() > 0 {
+                            self.sink.gradient_rect(r, Rgba8::from_color(c0), Rgba8::from_color(c1), vertical);
+                        }
                     }
                 }
                 i += 2;
@@ -428,7 +477,7 @@ impl Walker<'_, '_> {
             }
             let t = &tris[i];
             i += 1;
-            if area(t) == 0.0 || t.iter().all(|v| v.1 == Color32::TRANSPARENT) {
+            if area(t) == 0.0 || t.iter().all(|v| v.1.a() == 0) {
                 continue;
             }
             if t[0].1 == t[1].1 && t[1].1 == t[2].1 {
@@ -455,7 +504,7 @@ impl Walker<'_, '_> {
     fn flush(&mut self, pending: &mut Pending) {
         match std::mem::replace(pending, Pending::None) {
             Pending::None => {}
-            Pending::Rect(_, c) if c == Color32::TRANSPARENT => {}
+            Pending::Rect(_, c) | Pending::Tris(c, _) if c.a() == 0 => {}
             Pending::Rect(r, c) => self.sink.fill_rect(r, Rgba8::from_color(c)),
             Pending::Tris(c, rings) => self.sink.fill_poly(&rings, false, Rgba8::from_color(c)),
         }
@@ -488,7 +537,9 @@ impl Walker<'_, '_> {
             let (by0, by1) = (tb.min.y.floor().max(0.0) as usize, (tb.max.y.ceil().max(0.0) as usize).min(ih));
             for y in by0..by1 {
                 for x in bx0..bx1 {
-                    let q = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                    // The pixel centre nudged a fraction of a pixel (as raster.rs): a centre on an edge two triangles
+                    // share falls in exactly one, so a translucent mesh's diagonal is not blended twice.
+                    let q = Vec2::new(x as f32 + 0.5 + 1.0 / 512.0, y as f32 + 0.5 + 1.0 / 256.0);
                     let e = |a: Pos2, b: Pos2| (b - a).x * (q.y - a.y) - (b - a).y * (q.x - a.x);
                     let (w0, w1, w2) = (e(p[1], p[2]) / a, e(p[2], p[0]) / a, e(p[0], p[1]) / a);
                     if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
@@ -525,7 +576,7 @@ fn path_stroke(xf: &Xf, s: &PathStroke, pts: &[Pos2]) -> Option<(f32, Rgba8)> {
             f(Rect::from_points(pts).expand(s.width / 2.0), *pts.first()?)
         }
     };
-    (s.width > 0.0 && c != Color32::TRANSPARENT).then(|| (xf.width(s.width), Rgba8::from_color(c)))
+    visible(c).filter(|_| s.width > 0.0).map(|c| (xf.width(s.width), c))
 }
 
 /// Twice the signed area of a triangle.
@@ -542,15 +593,17 @@ enum Quad {
 
 /// Two triangles that tile an axis-aligned rectangle (a colour at each corner): its fill or gradient.
 fn quad(a: &[(Pos2, Color32); 3], b: &[(Pos2, Color32); 3]) -> Option<Quad> {
-    let mut corners: Vec<(Pos2, Color32)> = Vec::with_capacity(4);
+    let mut corners: Vec<(Pos2, Color32, u8)> = Vec::with_capacity(4);
     for &(p, c) in a.iter().chain(b) {
-        match corners.iter().find(|q| q.0 == p) {
+        match corners.iter_mut().find(|q| q.0 == p) {
             Some(q) if q.1 != c => return None,
-            Some(_) => {}
-            None => corners.push((p, c)),
+            Some(q) => q.2 += 1,
+            None => corners.push((p, c, 1)),
         }
     }
-    if corners.len() != 4 {
+    // The two triangles share a diagonal: the corners each has alone are opposite (they differ in x and in y).
+    let alone: Vec<Pos2> = corners.iter().filter(|c| c.2 == 1).map(|c| c.0).collect();
+    if corners.len() != 4 || alone.len() != 2 || alone[0].x == alone[1].x || alone[0].y == alone[1].y {
         return None;
     }
     let r = Rect::from_points(&corners.iter().map(|c| c.0).collect::<Vec<_>>());
@@ -978,10 +1031,10 @@ mod tests {
     /// convex path and an even-odd region (the diagrams' translucent zones, a `Poly` callback).
     #[test]
     fn a_translucent_fill_keeps_its_alpha() {
-        let c = Color32::from_rgba_unmultiplied(200, 30, 60, 77);
+        let c = crate::theme::alpha(200, 30, 60, 77);
         let straight = Rgba8::from_color(c);
         assert_eq!(straight.a, 77);
-        assert!([(straight.r, 200), (straight.g, 30), (straight.b, 60)].iter().all(|&(v, w)| (i32::from(v) - w).abs() <= 2), "{straight:?}");
+        assert!([(straight.r, 200), (straight.g, 30), (straight.b, 60)].iter().all(|&(v, w)| (i32::from(v) - w).abs() <= 1), "{straight:?}");
         let tri = vec![Pos2::new(10.0, 10.0), Pos2::new(40.0, 12.0), Pos2::new(20.0, 35.0)];
         let star = vec![vec![Pos2::new(50.0, 5.0), Pos2::new(60.0, 40.0), Pos2::new(40.0, 15.0), Pos2::new(65.0, 15.0), Pos2::new(45.0, 40.0)], vec![Pos2::new(1.0, 1.0), Pos2::new(3.0, 1.0), Pos2::new(2.0, 3.0)]];
         let poly = Poly { rings: star.clone(), even_odd: true, fill: c };
@@ -1013,8 +1066,11 @@ mod tests {
         assert_eq!(
             rec.calls,
             vec![
+                // The layer's own rect on the page.
+                Call::Clip(Some(Rect::from_min_max(Pos2::new(31.5, 17.25), Pos2::new(400.0, 300.0)))),
                 Call::Stroke { pts: dev.clone(), closed: false, width: 1.0, c: rgb(0, 0, 200), dash: None },
                 Call::Stroke { pts: dev, closed: false, width: 1.5 * scale, c: rgb(0, 0, 200), dash: None },
+                Call::Clip(None),
             ]
         );
     }
@@ -1112,5 +1168,168 @@ mod tests {
             checked += 1;
         }
         assert!(checked >= 5, "{checked} runs");
+    }
+
+    /// The pages' translucent colours are premultiplied in gamma space (`theme::alpha`: the diagrams' zones, the
+    /// comments' selected area): they come back as given, and the straight colour blended over white in gamma space
+    /// (as the back ends blend) is the raster target's pixel. Opaque colours are unchanged.
+    #[test]
+    fn a_translucent_colour_blends_to_the_rasters_pixel() {
+        let zone = crate::theme::alpha(0, 128, 255, crate::diagram::FILL_ALPHA);
+        let red = crate::theme::alpha(255, 0, 0, 64);
+        let near = |c: Rgba8, rgb: [u8; 3], a: u8| c.a == a && [c.r, c.g, c.b].iter().zip(rgb).all(|(&v, w)| v.abs_diff(w) <= 1);
+        assert!(near(Rgba8::from_color(zone), [0, 128, 255], crate::diagram::FILL_ALPHA), "{:?}", Rgba8::from_color(zone));
+        assert!(near(Rgba8::from_color(red), [255, 0, 0], 64), "{:?}", Rgba8::from_color(red));
+        assert_eq!(Rgba8::from_color(Color32::from_rgb(17, 120, 70)), rgb(17, 120, 70));
+        let defs = FontDefinitions::default();
+        for c in [zone, red, crate::theme::alpha(90, 200, 30, 117)] {
+            let (_, canvas, rec) = capture(&defs, Vec2::new(30.0, 20.0), 1.7, |ctx| {
+                ctx.layer_painter(egui::LayerId::background()).rect_filled(Rect::from_min_max(Pos2::new(3.0, 3.0), Pos2::new(25.0, 15.0)), 0.0, c);
+            });
+            let Some(Call::FillRect(_, s)) = rec.calls.iter().find(|c| matches!(c, Call::FillRect(..))) else { panic!("{:?}", rec.calls) };
+            let blend = |v: u8| (f32::from(v) * f32::from(s.a) / 255.0 + 255.0 * (1.0 - f32::from(s.a) / 255.0)).round() as u8;
+            let want = [blend(s.r), blend(s.g), blend(s.b)];
+            let got = canvas.get(24, 15);
+            assert!(want.iter().zip(got).all(|(&w, g)| w.abs_diff(g) <= 1), "{c:?}: the straight {s:?} over white is {want:?}, the raster's pixel {got:?}");
+        }
+        // Nothing at alpha 0 (an additive colour, a fade to nothing).
+        let all = Rect::EVERYTHING;
+        let shapes = vec![(all, Shape::rect_filled(Rect::from_min_max(Pos2::new(1.0, 1.0), Pos2::new(5.0, 5.0)), 0.0, Color32::from_rgba_premultiplied(40, 40, 40, 0)))];
+        assert_eq!(Recorder::of(&layer_scene((50, 50), 1.0, Vec2::ZERO, None, shapes)).calls, vec![]);
+    }
+
+    /// The ring of `canvas` along row `y` right of `x0`: the first and the last ink column, `[in, out)`.
+    fn ring(canvas: &Canvas, y: usize, x0: usize, horizontal: bool) -> (f32, f32) {
+        let px = |i: usize| if horizontal { canvas.get(i, y) } else { canvas.get(y, i) };
+        let n = if horizontal { canvas.w } else { canvas.h };
+        let ink = |i: usize| px(i).iter().any(|&v| v < 128);
+        let first = (x0..n).find(|&i| ink(i)).unwrap();
+        let end = (first..n).find(|&i| !ink(i)).unwrap_or(n);
+        (first as f32, end as f32)
+    }
+
+    /// Circles and ellipses are stroked outside their radius, as epaint 0.29 draws them; the fill stays at the radius.
+    /// The recorded rings land on the raster's rings within a pixel.
+    #[test]
+    fn a_circles_stroke_lies_outside_it() {
+        let ppp = 3.1;
+        let (cc, ec) = (Pos2::new(20.3, 20.6), Pos2::new(60.7, 20.2));
+        let (_, canvas, rec) = capture(&FontDefinitions::default(), Vec2::new(90.0, 42.0), ppp, |ctx| {
+            let p = ctx.layer_painter(egui::LayerId::background());
+            p.circle_stroke(cc, 10.3, Stroke::new(2.2f32, Color32::BLACK));
+            p.add(egui::epaint::EllipseShape::stroke(ec, Vec2::new(14.1, 8.7), Stroke::new(1.3f32, Color32::BLACK)));
+        });
+        let ells: Vec<(Pos2, Vec2, f32)> = rec.calls.iter().filter_map(|c| if let Call::Ellipse { centre, radius, fill: None, stroke: Some((w, _)) } = c { Some((*centre, *radius, *w)) } else { None }).collect();
+        assert_eq!(ells.len(), 2, "{:?}", rec.calls);
+        assert!((ells[0].1.x - (10.3 + 1.1) * ppp).abs() < 1e-3 && (ells[0].2 - 2.2 * ppp).abs() < 1e-3, "{ells:?}");
+        assert!((ells[1].1.y - (8.7 + 0.65) * ppp).abs() < 1e-3, "{ells:?}");
+        for (k, &(c, r, w)) in ells.iter().enumerate() {
+            let mut sides = vec![(true, r.x)];
+            if k == 1 {
+                sides.push((false, r.y));
+            }
+            for (horizontal, radius) in sides {
+                let (along, across) = if horizontal { (c.x, c.y) } else { (c.y, c.x) };
+                let (a, b) = ring(&canvas, across as usize, along as usize + 1, horizontal);
+                let (want_in, want_out) = (along + radius - w / 2.0, along + radius + w / 2.0);
+                assert!((a - want_in).abs() <= TOL && (b - want_out).abs() <= TOL, "ring {k} ({horizontal}): raster {a}..{b}, recorded {want_in}..{want_out}");
+            }
+        }
+        // A filled and stroked circle: the fill at the radius, the stroke outside it.
+        let shapes = vec![(Rect::EVERYTHING, Shape::Circle(egui::epaint::CircleShape { center: Pos2::new(10.0, 10.0), radius: 4.0, fill: Color32::WHITE, stroke: Stroke::new(1.0f32, Color32::BLACK) }))];
+        let rec = Recorder::of(&layer_scene((50, 50), 2.0, Vec2::ZERO, None, shapes));
+        assert_eq!(
+            rec.calls,
+            vec![
+                Call::Ellipse { centre: Pos2::new(20.0, 20.0), radius: Vec2::splat(8.0), fill: Some(rgb(255, 255, 255)), stroke: None },
+                Call::Ellipse { centre: Pos2::new(20.0, 20.0), radius: Vec2::splat(9.0), fill: None, stroke: Some((2.0, rgb(0, 0, 0))) },
+            ]
+        );
+    }
+
+    /// Each glyph's origin is egui's to the capture pixel: egui draws a glyph's bitmap a whole number of capture pixels
+    /// from its origin, so every glyph quad of the tessellated galley lies a whole number of device px (one a capture
+    /// pixel here) from the run's x and baseline. Letter spacing puts the glyphs between pixels (egui snaps them),
+    /// the em-sized Tahoma's tweak moves them down a fraction of a pixel (egui rounds it).
+    #[test]
+    fn glyph_origins_are_on_egui_s_pixels() {
+        let ppp = 2.7;
+        let mut galley = None;
+        let (_, _, rec) = capture(&crate::app_fonts(), Vec2::new(200.0, 40.0), ppp, |ctx| {
+            let mut job = egui::text::LayoutJob::default();
+            for (text, size, spacing) in [("Фаза Б → ", 11.3, 0.37), ("7,25 кВ", 9.7, 0.61)] {
+                let format = egui::TextFormat { font_id: FontId::proportional(size), color: Color32::BLACK, extra_letter_spacing: spacing, ..Default::default() };
+                job.append(text, 0.0, format);
+            }
+            let p = ctx.layer_painter(egui::LayerId::background());
+            let g = p.layout_job(job);
+            galley = Some(g.clone());
+            p.add(egui::epaint::TextShape::new(Pos2::new(4.13, 6.71), g, Color32::BLACK));
+        });
+        let galley = galley.unwrap();
+        let pivot = Pos2::new((4.13f32 * ppp).round(), (6.71f32 * ppp).round());
+        let glyphs: Vec<(f32, f32)> = rec.runs().flat_map(|r| r.x.iter().map(move |&x| (x, r.origin.y))).collect();
+        let row = &galley.rows[0];
+        assert_eq!(glyphs.len(), row.glyphs.len());
+        let mut quad = row.visuals.glyph_vertex_range.start;
+        let mut checked = 0;
+        for (gl, &(x, y)) in row.glyphs.iter().zip(&glyphs) {
+            if gl.uv_rect.is_nothing() {
+                continue;
+            }
+            let lt = pivot + row.visuals.mesh.vertices[quad].pos.to_vec2() * ppp;
+            quad += 4;
+            let whole = |v: f32| (v - v.round()).abs() < 1e-2;
+            assert!(whole(lt.x - x) && whole(lt.y - y), "{:?}: the quad at {lt:?}, the origin at ({x}, {y})", gl.chr);
+            checked += 1;
+        }
+        assert_eq!(checked, 12, "every visible glyph");
+    }
+
+    /// A rectangle thinner than a capture pixel (feathered) is a line along its middle, its stroke centred (epaint).
+    #[test]
+    fn a_hairline_rectangles_stroke_is_centred() {
+        let r = Rect::from_min_max(Pos2::new(10.0, 4.0), Pos2::new(10.2, 30.0));
+        let shapes = vec![(Rect::EVERYTHING, Shape::rect_stroke(r, 0.0, Stroke::new(1.0f32, Color32::BLACK)))];
+        let rec = Recorder::of(&layer_scene((100, 100), 2.0, Vec2::ZERO, None, shapes));
+        assert_eq!(rec.calls, vec![Call::Stroke { pts: vec![Pos2::new(20.2, 8.0), Pos2::new(20.2, 60.0)], closed: false, width: 2.0, c: rgb(0, 0, 0), dash: None }]);
+    }
+
+    /// A layer draws only inside its own rect, as the raster target clips it.
+    #[test]
+    fn a_layer_is_clipped_to_its_own_rect() {
+        let mut s = layer_scene((200, 150), 1.5, Vec2::new(20.0, 10.0), None, vec![(Rect::EVERYTHING, Shape::rect_filled(Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(500.0, 500.0)), 0.0, Color32::BLACK))]);
+        s.layers[0].size = Vec2::new(60.0, 40.0);
+        let rec = Recorder::of(&s);
+        assert_eq!(rec.calls[0], Call::Clip(Some(Rect::from_min_max(Pos2::new(20.0, 10.0), Pos2::new(110.0, 70.0)))));
+    }
+
+    /// Two triangles on a rectangle's corners that overlap (they share an edge, not a diagonal) are not its fill.
+    #[test]
+    fn overlapping_triangles_are_not_a_rectangle() {
+        let c = Color32::from_rgb(30, 60, 90);
+        let mut m = Mesh::default();
+        for p in [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)] {
+            m.colored_vertex(Pos2::new(p.0, p.1), c);
+        }
+        m.add_triangle(0, 1, 2);
+        m.add_triangle(1, 2, 3);
+        let rec = Recorder::of(&layer_scene((50, 50), 1.0, Vec2::ZERO, None, vec![(Rect::EVERYTHING, Shape::mesh(m))]));
+        assert!(matches!(&rec.calls[..], [Call::FillPoly { rings, .. }] if rings.len() == 2), "{:?}", rec.calls);
+    }
+
+    /// A mesh drawn as pixels blends a translucent quad once everywhere, on the diagonal its triangles share too.
+    #[test]
+    fn a_mesh_drawn_as_pixels_blends_its_diagonal_once() {
+        let mut m = Mesh::with_texture(egui::TextureId::User(7));
+        for p in [(0.0, 0.0), (8.0, 0.0), (8.0, 8.0), (0.0, 8.0)] {
+            m.vertices.push(egui::epaint::Vertex { pos: Pos2::new(p.0, p.1), uv: Pos2::new(0.5, 0.5), color: crate::theme::alpha(200, 0, 0, 128) });
+        }
+        m.add_triangle(0, 1, 2);
+        m.add_triangle(0, 2, 3);
+        let rec = Recorder::of(&layer_scene((20, 20), 1.0, Vec2::ZERO, None, vec![(Rect::EVERYTHING, Shape::mesh(m))]));
+        let [Call::Image { w: 8, h: 8, rgba, .. }] = &rec.calls[..] else { panic!("{:?}", rec.calls) };
+        assert!(rgba.chunks(4).all(|p| p == &rgba[..4]), "one colour everywhere: {:?}", &rgba[..16]);
+        assert_eq!(rgba[3], 128);
     }
 }
