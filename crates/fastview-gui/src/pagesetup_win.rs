@@ -276,7 +276,7 @@ unsafe fn read_edits(hwnd: HWND) -> Option<[i32; 4]> {
     for (t, id) in texts.iter_mut().zip(MARGIN_EDITS) {
         let mut buf = [0u16; 64];
         let n = GetDlgItemTextW(hwnd, id, buf.as_mut_ptr(), buf.len() as i32);
-        *t = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+        *t = String::from_utf16_lossy(&buf[..(n as usize).min(buf.len())]);
     }
     printmath::margins_from_edits([&texts[0], &texts[1], &texts[2], &texts[3]])
 }
