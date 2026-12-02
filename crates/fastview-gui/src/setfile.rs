@@ -2106,6 +2106,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #324: a `.set` of a version that had the fault-location feature (a `WrongPlaceFinding` section with its
+    /// stations and sections) opens with no box and no change to the record; its own settings are read as before,
+    /// and the section stays as read when the file is saved again.
+    #[test]
+    fn a_set_with_an_unused_fault_location_section_loads_cleanly_and_keeps_it() {
+        let dir = temp_dir("wpf");
+        let cfg = write_record(&dir);
+        let xml = "<settings><category name=\"CalculatedChannels\" Channel0=\"X,Ua+Ub\"/>            <category name=\"WrongPlaceFinding\" type=\"2\" ver=\"2\" method=\"2\"><category name=\"Station1\" In=\"321\" Ia=\"Ia\">            <category comment=\"\" lenght=\"7\" name=\"Section1\" r1=\"0.25\"/></category></category></settings>";
+        std::fs::write(dir.join("rec.set"), fvb_core::settree::utf16le_crlf(xml)).unwrap();
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &cfg);
+        assert!(app.dlg.alert().is_none(), "no box: {:?}", app.dlg.alert());
+        assert!(!app.docs[di].set.modified, "nothing changed");
+        assert_eq!(app.docs[di].computed.len(), 1, "the settings it still uses are read");
+        app.docs[di].set.modified = true;
+        assert!(app.save_active());
+        let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
+        assert!(text.contains("name=\"WrongPlaceFinding\"") && text.contains("In=\"321\"") && text.contains("r1=\"0.25\""), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn settings_survive_save_and_reopen() {
         let dir = temp_dir("roundtrip");

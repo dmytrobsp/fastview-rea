@@ -71,7 +71,7 @@ pub struct AnalogChannel {
     pub samples: Vec<f64>,
     /// The channel's own frequency per sample (ch+0x50): empty for a
     /// file's channel; a pasted one's `net_frequency`, a merged one's
-    /// resampled (`0x47e4b5`) — what the ОМП's tracked phasor reads.
+    /// resampled (`0x47e4b5`).
     pub own_freq: Vec<f64>,
     /// Which build of [`Self::own_freq`] this is: a fresh number from [`next_freq_gen`] wherever the vector is
     /// assigned. The per-frame change watch of the settings stands it in for the vector's text (#322).
@@ -397,7 +397,7 @@ pub fn write(osc: &Oscillogram, names: Encoding) -> (Vec<u8>, Vec<u8>) {
 }
 
 /// The numbers the channel lines carry when records left out of the file
-/// (the ОМП's flags, pasted lanes) still count in them: `analog[i]` /
+/// (pasted lanes) still count in them: `analog[i]` /
 /// `digital[i]` for channel i, empty = its place among those written.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Numbers {
