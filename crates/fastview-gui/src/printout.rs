@@ -1999,4 +1999,113 @@ mod dump {
         assert_eq!(canvas.get(r.min.x as usize + 9, r.min.y as usize), [0, 0, 0]);
         assert_eq!(canvas.get(r.max.x as usize - 1, r.max.y as usize - 1), [0, 0, 0]);
     }
+
+    // ---- vector mode in the painters (#263, design U3) ----
+
+    /// The page's pixels that carry ink and how many of them have none within `reach` pixels in `other`.
+    fn unmatched(a: &Canvas, other: &Canvas, reach: usize) -> (usize, usize) {
+        let ink = |c: &Canvas, x: usize, y: usize| c.px[y * c.w + x] != [255, 255, 255];
+        let near = |x: usize, y: usize| (y.saturating_sub(reach)..=(y + reach).min(other.h - 1)).any(|yy| (x.saturating_sub(reach)..=(x + reach).min(other.w - 1)).any(|xx| ink(other, xx, yy)));
+        let (mut n, mut lost) = (0, 0);
+        for y in 0..a.h {
+            for x in 0..a.w {
+                if ink(a, x, y) {
+                    n += 1;
+                    lost += usize::from(!near(x, y));
+                }
+            }
+        }
+        (n, lost)
+    }
+
+    fn scene_paths(s: &Scene) -> Vec<(&egui::epaint::PathShape, f32)> {
+        s.layers.iter().flat_map(|l| l.shapes.iter().filter_map(move |c| match &c.shape { egui::Shape::Path(p) => Some((p, l.scale * l.oversample)), _ => None })).collect()
+    }
+
+    /// The oscillogram page as vector shapes: the waveform is one PathShape per run (never the raster target's meshes of
+    /// 1-px squares), with no more than four points in a device column; the diagram pages hold no mesh of pixels either.
+    #[test]
+    fn a_vector_page_has_paths_for_the_waveform_and_no_pixel_meshes() {
+        let fonts = egui::FontDefinitions::default();
+        let mut app = scene_app(1700.0);
+        let setup = PageSetup::default();
+        let job = app.print_job(0, Device::sheet(&setup, 300.0), setup);
+        // A mesh of one-pixel-wide runs, as the aliased series (and the marks, regions, dotted pens) are on the raster
+        // target: hundreds of rectangles, each one point wide.
+        let pixel_mesh = |l: &Layer| {
+            l.shapes.iter().any(|c| match &c.shape {
+                egui::Shape::Mesh(m) => m.vertices.len() >= 400 && m.vertices.chunks(4).take(50).all(|q| q.len() == 4 && (q.iter().map(|v| v.pos.x).fold(f32::MIN, f32::max) - q.iter().map(|v| v.pos.x).fold(f32::MAX, f32::min) - 1.0).abs() < 1e-3),
+                _ => false,
+            })
+        };
+        let raster = app.page_scene(&fonts, &job, 0, false, Target::Raster);
+        assert!(raster.layers.iter().any(pixel_mesh), "the raster target draws the waveform as pixel squares");
+        let vector = app.page_scene(&fonts, &job, 0, false, Target::Vector);
+        assert!(!vector.layers.iter().any(pixel_mesh), "the vector target has none");
+        let paths = scene_paths(&vector);
+        assert!(paths.len() >= 3, "a path per run of every lane: {}", paths.len());
+        for (p, ppp) in &paths {
+            let (lo, hi) = p.points.iter().fold((f32::MAX, f32::MIN), |(lo, hi), q| (lo.min(q.x), hi.max(q.x)));
+            let columns = ((hi - lo) * ppp).ceil() + 1.0;
+            // Paths that are not series (grid, ticks) have two points; a thinned series at most four a column.
+            assert!(p.points.len() as f32 <= 4.0 * columns, "{} points in {columns} device columns", p.points.len());
+        }
+        for pane in [Pane::Vector, Pane::Frequency, Pane::Circle, Pane::Differential] {
+            let idx = page_of(&job, pane);
+            let v = app.page_scene(&fonts, &job, idx, false, Target::Vector);
+            assert!(!v.layers.iter().any(pixel_mesh), "{pane:?}: no pixel meshes");
+        }
+    }
+
+    /// The raster of a vector-mode page against today's, on every page of the demo job at 1700 pt (the slice at 0.4 px a
+    /// point), in the preview and on a real print at 150 dpi (the s = 1 diagrams' dots and rings). The same layers, the
+    /// painters' geometry differs only in being shapes instead of whole pixels, so the tolerance is geometric: every inked
+    /// pixel of one page has ink within one pixel of it on the other, all but a per-page budget (below: the ring's
+    /// rounding, the waveform's edge) and the ink totals within 1.5 % (a stroke 1 pt wide is 1 px wide on both, shrunk
+    /// keeping ink).
+    #[test]
+    fn the_raster_of_a_vector_mode_page_is_todays_within_a_pixel() {
+        let fonts = egui::FontDefinitions::default();
+        let mut app = scene_app(1700.0);
+        let setup = PageSetup::default();
+        for (dpi, preview) in [(110.0, true), (150.0, false)] {
+            let job = app.print_job(0, Device::sheet(&setup, dpi), setup);
+            for i in 0..job.pages.len() {
+                let old = app.render_page(&fonts, &job, i, preview);
+                let new = scene::with_vector(|| app.page_scene(&fonts, &job, i, preview, Target::Raster)).rasterise();
+                let (n_old, lost_old) = unmatched(&old, &new, 1);
+                let (n_new, lost_new) = unmatched(&new, &old, 1);
+                eprintln!("page {i} ({:?}) at {dpi} dpi: ink {n_old} / {n_new}, unmatched {lost_old} / {lost_new}", job.pages[i]);
+                assert!(n_old > 0 && n_new > 0);
+                // Per kind of page, measured plus a margin: no vector painter draws on the frequency, circle and
+                // differential pages of this job (nothing may differ), the oscillogram's waveforms differ at 0.03 %
+                // (budget 0.1 %: a lane that went missing is 0.3 % or more of the page's ink), the vector page's dotted
+                // spokes and rings at 0.45 % (budget 0.8 %); the ink totals within 1.5 % (measured 0.54 %).
+                let budget = match job.pages[i] {
+                    PageKind::Osc(_) => 1,
+                    PageKind::Diagram(Pane::Vector) => 8,
+                    PageKind::Diagram(_) => 0,
+                };
+                assert!(lost_old * 1000 <= budget * n_old && lost_new * 1000 <= budget * n_new, "page {i} at {dpi} dpi: unmatched {lost_old} of {n_old}, {lost_new} of {n_new}");
+                assert!(n_new * 1000 <= 1015 * n_old && n_old * 1000 <= 1015 * n_new, "page {i}: ink {n_old} vs {n_new}");
+            }
+        }
+    }
+
+    /// Screen painting is unchanged: the raster target (the switch off) is today's page pixel for pixel, whatever a
+    /// vector page was made before it on the same thread (the switch is scoped).
+    #[test]
+    fn the_switch_is_scoped_and_the_raster_pages_are_untouched() {
+        let fonts = egui::FontDefinitions::default();
+        let mut app = scene_app(1700.0);
+        let setup = PageSetup::default();
+        let job = app.print_job(0, Device::sheet(&setup, 110.0), setup);
+        assert!(!scene::vector());
+        let _ = app.page_scene(&fonts, &job, 0, true, Target::Vector);
+        assert!(!scene::vector(), "page_scene leaves the mode as it found it");
+        for i in 0..job.pages.len() {
+            let old = app.legacy_render_page(&fonts, &job, i, true);
+            assert_eq!(differing(&old, &app.render_page(&fonts, &job, i, true)), 0, "page {i}");
+        }
+    }
 }

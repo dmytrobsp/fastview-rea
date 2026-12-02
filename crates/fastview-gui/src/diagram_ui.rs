@@ -562,6 +562,17 @@ struct CharDraw {
 /// a 1 px frame (`FrameRgn`): the region's own edge pixels, solid (VM: a
 /// shallow edge 1–2 rows of the frame colour, not a thin line).
 fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32>, frame: Color32, clip: Rect) {
+    // A vector page (#263): the fill as one even-odd polygon, the edge as closed 1 px lines through the vertices.
+    if crate::scene::vector() {
+        let rings: Vec<Vec<Pos2>> = rings.iter().map(|r| r.iter().map(|q| Pos2::new(q[0], q[1])).collect()).collect();
+        if let Some(fill) = fill.filter(|_| rings.iter().any(|r| r.len() >= 3)) {
+            p.add(crate::scene::Poly { rings: rings.clone(), even_odd: true, fill }.shape());
+        }
+        for r in rings.into_iter().filter(|r| r.len() >= 3) {
+            p.add(egui::Shape::closed_line(r, Stroke::new(1.0f32, frame)));
+        }
+        return;
+    }
     let (y0, y1) = (clip.top().floor() as i32 - 1, clip.bottom().ceil() as i32 + 1);
     let spans = dg::scanline_spans(rings, y0, y1);
     if let Some(fc) = fill {
@@ -592,6 +603,40 @@ fn dotted(p: &egui::Painter, a: Pos2, b: Pos2, color: Color32, width: f32) {
 /// figure's first pixel): pixel (x, y) is the square from (x, y).
 fn gdi_dots(p: &egui::Painter, px: &[(i32, i32)], color: Color32) {
     gdi_pixels(p, px, color, true);
+}
+
+/// A vector page's GDI_dots along the pixels from `a` towards `b` (`line_pixels`, `b` left out): a dash of three
+/// pixels, a gap of three, from the first pixel's near edge.
+fn dots_line(p: &egui::Painter, a: (i32, i32), b: (i32, i32), color: Color32) {
+    let (a, b) = (Pos2::new(a.0 as f32, a.1 as f32), Pos2::new(b.0 as f32, b.1 as f32));
+    let d = b - a;
+    if d.length() == 0.0 {
+        return;
+    }
+    // PS_DOT counts pixels along the major axis: a dash is three of them, so `e` (the length of one step) long each.
+    let major = d.x.abs().max(d.y.abs());
+    let e = d.length() / major;
+    let half = Vec2::splat(0.5) - d / major * 0.5;
+    p.extend(egui::Shape::dashed_line(&[a + half, b + half], Stroke::new(1.0f32, color), 3.0 * e, 3.0 * e));
+}
+
+/// A vector page's circle of `circle_pixels` (about pixel `c`, radius `r` as its box): a 1 px circle through the
+/// pixels' centres, solid or dotted (3 on, 3 off along it).
+fn circle_line(p: &egui::Painter, c: (i32, i32), r: i32, color: Color32, dots: bool) {
+    let (centre, rr) = (Pos2::new(c.0 as f32, c.1 as f32), r as f32 - 0.5);
+    if rr <= 0.0 {
+        return;
+    }
+    if !dots {
+        p.circle_stroke(centre, rr, Stroke::new(1.0f32, color));
+        return;
+    }
+    let n = ((std::f32::consts::TAU * rr / 2.0).ceil() as i32).max(24);
+    let pts: Vec<Pos2> = (0..=n).map(|i| {
+        let t = i as f32 / n as f32 * std::f32::consts::TAU;
+        centre + Vec2::new(rr * t.cos(), -rr * t.sin())
+    }).collect();
+    p.extend(egui::Shape::dashed_line(&pts, Stroke::new(1.0f32, color), 3.0, 3.0));
 }
 
 /// `px` lit in `color`: every one, or PS_DOT's three of each six.
@@ -1590,6 +1635,7 @@ impl App {
                 painter.line_segment([a, b], dev_pen(s / 3.0, Color32::from_rgb(100, 100, 100)));
             }
             // GDI's dotted pen (VM: one pixel column, 3 on, 3 off).
+            None if crate::scene::vector() => dots_line(&painter, (a.x as i32, a.y as i32), (b.x as i32, b.y as i32), FRAME),
             None => gdi_dots(&painter, &line_pixels((a.x as i32, a.y as i32), (b.x as i32, b.y as i32)), FRAME),
         };
         for j in (1..=nc).rev() {
@@ -1597,6 +1643,8 @@ impl App {
             if let Some(s) = ps {
                 let col = if j == nc { Color32::from_rgb(50, 50, 50) } else { Color32::from_rgb(100, 100, 100) };
                 painter.circle_stroke(c, rr, dev_pen(s / 3.0, col));
+            } else if crate::scene::vector() {
+                circle_line(&painter, (c.x as i32, c.y as i32), rr as i32, if j == nc { AXES } else { FRAME }, j != nc);
             } else if j == nc {
                 // Ellipse's box (VM: 2070…2523 about 2297).
                 gdi_pixels(&painter, &circle_pixels((c.x as i32, c.y as i32), rr as i32), AXES, false);
@@ -3477,5 +3525,155 @@ mod tests {
             }
         }
         assert_eq!(last, Some(5001));
+    }
+
+    // ---- vector mode (#263, design U3) ----
+
+    fn painted(vector: bool, size: Vec2, paint: impl Fn(&egui::Painter)) -> (Vec<egui::epaint::ClippedShape>, crate::raster::Canvas) {
+        let rect = Rect::from_min_size(Pos2::ZERO, size);
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput { screen_rect: Some(rect), ..Default::default() };
+        let run = |ctx: &egui::Context| {
+            let p = egui::Painter::new(ctx.clone(), egui::LayerId::background(), rect);
+            if vector {
+                crate::scene::with_vector(|| paint(&p));
+            } else {
+                paint(&p);
+            }
+        };
+        let shapes = ctx.run(raw, run).shapes;
+        let canvas = crate::raster::crisp(|| crate::raster::render(size, 1.0, None, run));
+        (shapes, canvas)
+    }
+
+    /// An L-shaped region with a hole, at whole pixels as the painter gets them.
+    fn region_rings() -> Vec<Vec<[f32; 2]>> {
+        vec![
+            vec![[10.0, 8.0], [93.0, 8.0], [93.0, 37.0], [51.0, 37.0], [51.0, 71.0], [10.0, 71.0]],
+            vec![[22.0, 21.0], [40.0, 19.0], [38.0, 52.0], [20.0, 49.0]],
+        ]
+    }
+
+    /// Vector mode: a region's translucent even-odd fill is one polygon (a callback carrying `Poly`, not a mesh of
+    /// scanline runs) and its edge closed 1 px lines; the raster target fills the polygon with the scanline code, so the
+    /// fill's pixels are those of the screen's runs exactly.
+    #[test]
+    fn a_vector_region_is_a_polygon_and_fills_the_same_pixels() {
+        let size = Vec2::new(120.0, 90.0);
+        let fill = crate::theme::alpha(200, 60, 40, dg::FILL_ALPHA);
+        let rings = region_rings();
+        let clip = Rect::from_min_size(Pos2::ZERO, size);
+        let (shapes, vector) = painted(true, size, |p| paint_region(p, &rings, Some(fill), Color32::TRANSPARENT, clip));
+        let polys: Vec<_> = shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Callback(cb) => cb.callback.downcast_ref::<crate::scene::Poly>().map(|p| (cb.rect, p)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(polys.len(), 1);
+        let (bounds, poly) = polys[0];
+        assert!(poly.even_odd && poly.fill == fill && poly.rings.len() == 2);
+        assert!(bounds.contains(Pos2::new(10.0, 8.0)) && bounds.contains(Pos2::new(93.0, 71.0)));
+        assert!(shapes.iter().all(|c| !matches!(c.shape, egui::Shape::Mesh(_))), "no scanline-run meshes");
+        let (_, screen) = painted(false, size, |p| paint_region(p, &rings, Some(fill), Color32::TRANSPARENT, clip));
+        assert!(screen.px.iter().filter(|&&p| p != [255, 255, 255]).count() > 2000, "the region is filled");
+        assert!(vector.px == screen.px, "the polygon fills the pixels the runs fill");
+        // The frame: one closed 1 px line per ring, in the frame colour.
+        let frame = Color32::from_rgb(20, 90, 160);
+        let (shapes, _) = painted(true, size, |p| paint_region(p, &rings, None, frame, clip));
+        let lines: Vec<_> = shapes.iter().filter_map(|c| match &c.shape { egui::Shape::Path(p) => Some(p), _ => None }).collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines.iter().all(|l| l.closed && l.stroke.width == 1.0 && l.stroke.color == eframe::epaint::ColorMode::Solid(frame)));
+        assert_eq!(lines[0].points.len(), 6);
+    }
+
+    /// A region the frame only (the reset region) draws no fill polygon, and the mode off keeps today's meshes.
+    #[test]
+    fn the_screen_region_is_unchanged_with_the_mode_off() {
+        let size = Vec2::new(120.0, 90.0);
+        let rings = region_rings();
+        let clip = Rect::from_min_size(Pos2::ZERO, size);
+        let (shapes, _) = painted(false, size, |p| paint_region(p, &rings, Some(Color32::from_rgba_unmultiplied(1, 2, 3, 128)), Color32::BLACK, clip));
+        assert!(shapes.len() == 2 && shapes.iter().all(|c| matches!(c.shape, egui::Shape::Mesh(_))), "the fill's runs and the frame's runs");
+        let spans = dg::scanline_spans(&rings, 0, 90);
+        let (_, canvas) = painted(false, size, |p| paint_region(p, &rings, None, Color32::BLACK, clip));
+        let mut want = crate::raster::Canvas::white(120, 90);
+        for (y, a, b) in dg::frame_runs(&spans) {
+            for x in a..b {
+                want.px[y as usize * 120 + x as usize] = [0, 0, 0];
+            }
+        }
+        assert!(canvas.px == want.px, "the frame is FrameRgn's pixels");
+        // Vector mode with no fill: the frame lines alone.
+        let (v, _) = painted(true, size, |p| paint_region(p, &rings, None, Color32::BLACK, clip));
+        assert!(v.iter().all(|c| matches!(c.shape, egui::Shape::Path(_))));
+    }
+
+    /// The s = 1 look's dotted pens and ring in vector mode: a dashed stroke 3 on / 3 off (device px) and a circle,
+    /// not pixels; on screen they stay the pixel meshes.
+    #[test]
+    fn vector_dots_and_rings_are_strokes() {
+        let size = Vec2::new(200.0, 200.0);
+        let ink = Color32::from_rgb(100, 100, 100);
+        let (line, _) = painted(true, size, |p| dots_line(p, (100, 100), (100, 160), ink));
+        assert!(line.iter().all(|c| matches!(c.shape, egui::Shape::LineSegment { .. } | egui::Shape::Path(_))), "{line:?}");
+        let on: f32 = line
+            .iter()
+            .map(|c| match &c.shape {
+                egui::Shape::LineSegment { points, .. } => (points[1] - points[0]).length(),
+                egui::Shape::Path(p) => p.points.windows(2).map(|w| (w[1] - w[0]).length()).sum(),
+                _ => 0.0,
+            })
+            .sum();
+        assert!((on - 30.0).abs() < 3.1, "half of 60 px is ink: {on}");
+        assert!(line.len() <= 12, "one segment per dash, not one rect per pixel: {}", line.len());
+        let (ring, _) = painted(true, size, |p| circle_line(p, (100, 100), 60, AXES, false));
+        assert!(matches!(&ring[..], [c] if matches!(&c.shape, egui::Shape::Circle(k) if k.radius == 59.5 && k.center == Pos2::new(100.0, 100.0))), "{ring:?}");
+        let (dots, _) = painted(true, size, |p| circle_line(p, (100, 100), 60, FRAME, true));
+        assert!(dots.len() > 10 && dots.len() < 200 && dots.iter().all(|c| !matches!(c.shape, egui::Shape::Mesh(_))), "{} dashes", dots.len());
+        // Screen: the pixel meshes.
+        let (px, _) = painted(false, size, |p| gdi_dots(p, &line_pixels((100, 100), (100, 160)), ink));
+        assert!(matches!(&px[..], [c] if matches!(c.shape, egui::Shape::Mesh(_))));
+    }
+
+    /// The dotted spokes of the s = 1 look on a diagonal: GDI counts three pixels on, three off along the major axis; the
+    /// vector dash has the same length and phase, so the raster of the dashes lights the pixels of `gdi_dots` (within a
+    /// pixel across, all but 5 % of the ink: a hairline's edge) and both dot counts agree.
+    #[test]
+    fn vector_dots_on_a_diagonal_have_gdis_length_and_phase() {
+        let size = Vec2::new(120.0, 80.0);
+        let ink = Color32::BLACK;
+        for (a, b) in [(10, 10), (100, 55)].into_iter().zip([(100, 55), (10, 10)]).chain([((12, 60), (95, 20)), ((10, 10), (110, 14))]) {
+            let (_, want) = painted(false, size, |p| gdi_dots(p, &line_pixels(a, b), ink));
+            let (_, got) = painted(true, size, |p| dots_line(p, a, b, ink));
+            let dark = |c: &crate::raster::Canvas, x: usize, y: usize| c.px[y * c.w + x][0] < 200;
+            let near = |c: &crate::raster::Canvas, x: usize, y: usize| (y.saturating_sub(1)..=(y + 1).min(c.h - 1)).any(|yy| (x.saturating_sub(1)..=(x + 1).min(c.w - 1)).any(|xx| dark(c, xx, yy)));
+            let (mut n, mut lost, mut m, mut lost_m) = (0, 0, 0, 0);
+            for y in 0..want.h {
+                for x in 0..want.w {
+                    if dark(&want, x, y) {
+                        n += 1;
+                        lost += usize::from(!near(&got, x, y));
+                    }
+                    if dark(&got, x, y) {
+                        m += 1;
+                        lost_m += usize::from(!near(&want, x, y));
+                    }
+                }
+            }
+            eprintln!("{a:?} -> {b:?}: gdi {n} px, vector {m}; unmatched {lost} / {lost_m}");
+            assert!(n > 20 && lost * 20 <= n && lost_m * 20 <= m, "{a:?} -> {b:?}: {lost} of {n}, {lost_m} of {m}");
+        }
+    }
+
+    /// A region whose rings are all degenerate has no fill to send: no empty polygon on the page.
+    #[test]
+    fn a_vector_region_without_a_usable_ring_has_no_polygon() {
+        let size = Vec2::new(60.0, 60.0);
+        let clip = Rect::from_min_size(Pos2::ZERO, size);
+        let rings = vec![vec![[5.0, 5.0], [20.0, 20.0]], vec![[7.0, 7.0]]];
+        let (shapes, _) = painted(true, size, |p| paint_region(p, &rings, Some(Color32::from_rgba_unmultiplied(9, 9, 9, 99)), Color32::BLACK, clip));
+        assert!(shapes.iter().all(|c| !matches!(c.shape, egui::Shape::Callback(_))));
     }
 }
