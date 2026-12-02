@@ -1776,9 +1776,6 @@ mod dump {
         bad.len()
     }
 
-    /// The raster target is today's `render_page`, at a client width of 1700 pt (a wide monitor: the slice is drawn at
-    /// 0.4 px a point and supersampled), for every kind of page, in the preview and on a real print. Pixel-identical:
-    /// the layers are tessellated and drawn by the same code at the same density and the shrink is the same.
     /// The oscillogram slice sits at the same place on the vector page as on the raster preview: egui lays the slice out
     /// (label and value columns measured by glyph advances rounded to the capture's pixels), so a vector slice captured
     /// at the page's own low density (110 dpi: half a pixel a point) was laid out on coarse metrics and its time axis sat
@@ -1813,6 +1810,9 @@ mod dump {
         }
     }
 
+    /// The raster target is today's `render_page`, at a client width of 1700 pt (a wide monitor: the slice is drawn at
+    /// 0.4 px a point and supersampled), for every kind of page, in the preview and on a real print. Pixel-identical:
+    /// the layers are tessellated and drawn by the same code at the same density and the shrink is the same.
     #[test]
     fn the_raster_target_reproduces_the_pages_of_today() {
         let fonts = egui::FontDefinitions::default();
