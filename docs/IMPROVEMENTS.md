@@ -358,10 +358,6 @@ misbehaves and the better behaviour is obvious (the maintainer,
   diagram's pane, an Alt+F4 did nothing in the original (the window stayed and nothing was saved); on its own Alt+F4
   closes the window. The cause was not read. Ours closes the window every time. Reason: it looks like a focus slip,
   not a designed behaviour; the record: L9.278.
-- **«Участок» in «Параметры ОМП» after it disables itself (#43).** After the toolbar's «Участок» is pressed and the
-  command disables itself, the original's button stays in its hot face, not refreshed, under the pointer until the
-  pointer moves. Ours repaints on the next frame: a disabled button is never hot. Reason: a repaint lag, not a
-  feature; the record: L9.333.
 - **The «Каналы» rename with pair rows (#43).** The original's in-place rename stores the list item index the edit
   was opened on (`0x435c31`) and the commit (`0x435c80`) uses it as the index into the record vector
   (`0x435eb2`, `0x435f57`; also the duplicate-name scan's self-skip, `0x435da1`). With a differential or an R/X pair
@@ -428,6 +424,6 @@ misbehaves and the better behaviour is obvious (the maintainer,
   flags «КЗ фазы А / B / C» to the record. Ours has none of it: no tab (the ribbon's one tab is «Главная»), no
   buttons, no dialog, no result bar, no result channels; the engine and the `.omp` files are gone too. A `.set` that
   carries the settings (its `WrongPlaceFinding` section) opens with no box and no change; ours does not read the
-  section and keeps it as it was read when the `.set` is saved again (a `.set` of a record never opened with such a
-  section gets none written; the original always writes one). Reason: the user does not use the feature; the
+  section and keeps it as it was read when the `.set` is saved again (the `.set` saved for an ordinary record no longer has the
+  default section the original always writes). Reason: the user does not use the feature; the
   decision of 2026-12-02.

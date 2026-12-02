@@ -585,7 +585,7 @@ impl App {
                 ui.set_height(tab_row_h() + 1.0);
                 ui.add_space(s(6.0));
                 self.orb_ui(ui, orb, p);
-                let r = ribbon_tab(ui, "Просмотр для печати", true, p);
+                let r = ribbon_tab(ui, "Просмотр для печати", p);
                 self.kt_rects.push((crate::keytips::Target::PreviewTab, r.rect, true));
                 // «Стиль» and Help stay on the right (VM).
                 self.tab_row_right(ui, p, &mut cmds);
@@ -621,7 +621,7 @@ impl App {
             // frames (VM, 1280 × 800).
             ui.add_space(-1.0);
             ui.spacing_mut().item_spacing.x -= 2.0;
-            let r = ribbon_tab(ui, "Главная", true, p);
+            let r = ribbon_tab(ui, "Главная", p);
             self.kt_rects.push((crate::keytips::Target::Tab(0), r.rect, true));
             if r.double_clicked() {
                 cmds.push(Command::ToggleRibbonMin);
@@ -1603,25 +1603,23 @@ fn active_tab_hot(painter: &egui::Painter, rect: egui::Rect) {
 /// at the bottom into the body, filled (244, 249, 255) → (222, 232, 245);
 /// the label in the 9 pt UI font, 12 px of padding each side; an inactive
 /// tab is its label alone.
-fn ribbon_tab(ui: &mut egui::Ui, label: &str, active: bool, p: crate::theme::Palette) -> egui::Response {
+fn ribbon_tab(ui: &mut egui::Ui, label: &str, p: crate::theme::Palette) -> egui::Response {
     let font = egui::FontId::proportional(crate::dpi::font(12.0));
-    let text = if active { p.text } else { p.tab_text };
+    let text = p.text;
     let tw = ui.fonts(|f| f.layout_no_wrap(label.to_owned(), font.clone(), text).size().x);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2((tw + s(24.0)).round(), tab_row_h()), egui::Sense::click());
     // Centred in the 24 px row it would sit half a pixel down: on whole
     // pixels, its frame on the band's second row (VM).
     let rect = rect.translate(egui::vec2(0.0, rect.top().ceil() - rect.top()));
-    if active {
-        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("fv_active_tab"), rect));
-    }
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("fv_active_tab"), rect));
     let painter = ui.painter();
     let blue = p.group_bg == Color32::from_rgb(223, 233, 246);
-    if active && blue {
+    if blue {
         active_tab_blue(painter, rect);
         if resp.hovered() {
             active_tab_hot(painter, rect);
         }
-    } else if active {
+    } else {
         let (top, bottom) = if blue { (Color32::from_rgb(244, 249, 255), Color32::from_rgb(222, 232, 245)) } else { (Color32::WHITE.lerp_to_gamma(p.tab_active, 0.5), p.tab_active) };
         let frame = if blue { Color32::from_rgb(141, 178, 227) } else { p.group_border };
         let rounding = egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 };
@@ -1630,38 +1628,6 @@ fn ribbon_tab(ui: &mut egui::Ui, label: &str, active: bool, p: crate::theme::Pal
         painter.px_rect_stroke(rect.with_max_y(rect.bottom() + 2.0), 3.0, egui::Stroke::new(1.0f32, frame));
         // Open at the bottom: the body's colour over the frame's lower edge.
         painter.rect_filled(egui::Rect::from_min_max(egui::pos2(rect.left() + 1.0, rect.bottom()), egui::pos2(rect.right() - 1.0, rect.bottom() + 3.0)), 0.0, bottom);
-    } else if resp.hovered() && blue {
-        // Hot (VM, an inactive tab under the pointer): a (152, 187, 233) frame with
-        // rounded top corners from a pixel down, open onto the body's line,
-        // a light (237, 244, 254) inner line at the sides, the face (196,
-        // 221, 251) → (222, 233, 246) over 10 rows, then (213, 227, 239) →
-        // (225, 210, 163) at the bottom.
-        let c = |r, g, b| Color32::from_rgb(r, g, b);
-        let (l, r, t) = (rect.left(), rect.right(), rect.top());
-        let dot = |x: f32, y: f32, k: Color32| painter.rect_filled(egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(1.0, 1.0)), 0.0, k);
-        let col = |x: f32, y0: f32, y1: f32, stops: &[(f32, Color32)]| painter.add(gradient_mesh(egui::Rect::from_min_max(egui::pos2(x, y0), egui::pos2(x + 1.0, y1)), stops));
-        let y22 = t + rect.height() - 1.0;
-        let face = egui::Rect::from_min_max(egui::pos2(l + 1.0, t + 1.0), egui::pos2(r - 1.0, y22));
-        let h = face.height();
-        painter.add(gradient_mesh(face, &[(0.0, c(196, 221, 251)), (10.0, c(222, 233, 246)), (10.0, c(213, 227, 239)), (h, c(225, 210, 163))]));
-        // Pixel by pixel (VM, an inactive tab under the pointer, rows 31–52): a glow
-        // outside each side, the frame, a light column inside it.
-        for x in [l - 1.0, r] {
-            col(x, t + 3.0, y22, &[(0.0, c(203, 225, 254)), (6.0, c(215, 233, 255)), (h - 3.0, c(197, 222, 255))]);
-        }
-        for x in [l, r - 1.0] {
-            col(x, t + 2.0, y22, &[(0.0, c(152, 187, 233))]);
-        }
-        for x in [l + 1.0, r - 2.0] {
-            col(x, t + 2.0, y22, &[(0.0, c(196, 220, 252)), (1.0, c(224, 238, 255)), (7.0, c(239, 246, 255)), (h - 2.0, c(199, 224, 255))]);
-        }
-        painter.rect_filled(egui::Rect::from_min_max(egui::pos2(l + 3.0, t), egui::pos2(r - 3.0, t + 1.0)), 0.0, c(162, 194, 238));
-        for (dx, dy, k) in [(1.0, 0.0, c(182, 211, 249)), (2.0, 0.0, c(171, 202, 243)), (0.0, 1.0, c(179, 209, 248)), (1.0, 1.0, c(170, 202, 243)), (2.0, 1.0, c(190, 216, 250))] {
-            dot(l + dx, t + dy, k);
-            dot(r - 1.0 - dx, t + dy, k);
-        }
-    } else if resp.hovered() {
-        painter.rect(rect, egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 }, p.tab_active.gamma_multiply(0.4f32), egui::Stroke::NONE);
     }
     painter.text(rect.center(), egui::Align2::CENTER_CENTER, label, font, text);
     resp

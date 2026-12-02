@@ -3355,7 +3355,7 @@ impl App {
     }
 
     /// 57643 (`0x454640`): the current record goes to redo, the top of undo
-    /// is restored. No modified mark, recompute of formulas.
+    /// is restored. No modified mark or recompute of formulas.
     pub fn undo(&mut self) {
         let Some(d) = self.active_doc_mut() else { return };
         let Some(snap) = d.undo.pop() else { return };

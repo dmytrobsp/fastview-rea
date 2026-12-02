@@ -204,14 +204,14 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
         .collect()
 }
 
-/// The record start of a document in seconds.
 /// Is a pasted channel still waiting to be merged (flag bit 14)? Our paste
 /// adds such channels as computed channels marked «объединение», so they stay
 /// pending until «Объединить»; while one is, another paste is refused.
 pub fn has_pending_paste(d: &Doc) -> bool {
-    d.computed.iter().any(|c| c.formula == "объединение")
+    d.computed.iter().any(|c| c.formula == PENDING)
 }
 
+/// The record start of a document in seconds.
 fn doc_start(d: &Doc) -> Option<f64> {
     let s = &d.osc.stamps;
     fvb_core::comtrade::stamp_seconds(&s.start_date, &s.start_time, d.osc.rev_year)
