@@ -1,9 +1,10 @@
 //! Print spooling (ledger L9.22): the printers to choose from, the device a
 //! page is rendered for, and handing the rendered pages over. Windows draws
 //! them on a GDI printer DC (the original prints through MFC's CDC); other
-//! systems send a PDF to CUPS (`lp`).
+//! systems send a vector PDF to CUPS (`lp`).
 
 use crate::printout::{Device, PageSetup};
+#[cfg(any(windows, test))]
 use crate::raster::Canvas;
 
 /// Resolution pages are rendered at for a spooler that takes a PDF.
@@ -200,6 +201,7 @@ fn cups_option(line: &str, key: &str) -> Option<String> {
 /// Print `count` pages on `printer` as a job named `title`; `make(n)` renders page `n`, called inside the job
 /// (between its StartPage and EndPage, #307) so that the status window's page line advances as each page is made;
 /// `None` (the page's document is gone) ends the job.
+#[cfg(windows)]
 pub fn print(printer: &str, title: &str, count: usize, make: &mut dyn FnMut(usize) -> Option<Canvas>, dev: &Device, setup: &PageSetup, status: &crate::printstatus::Status) -> Result<(), String> {
     imp::print(printer, title, count, make, dev, setup, status)
 }
@@ -288,14 +290,10 @@ pub fn ppd_margins(ppd: &str, page: &str, paper_mm: (f32, f32)) -> Option<[f32; 
     (urx > llx && ury > lly).then(|| [mm(llx), mm(h - ury), mm(w - urx), mm(lly)])
 }
 
-/// The pages as a PDF: sheets of the device's paper, each page on its
-/// printable area.
-pub fn pdf_bytes(pages: &[Canvas], dev: &Device) -> Vec<u8> {
-    let (w, h) = (dev.sheet_mm.0 / 25.4 * 72.0, dev.sheet_mm.1 / 25.4 * 72.0);
-    let pt = |px: usize| px as f32 / dev.dpi * 72.0;
-    let at = [pt(dev.offset.0), pt(dev.offset.1), pt(dev.w), pt(dev.h)];
-    let sheets: Vec<crate::pdf::Sheet> = pages.iter().map(|c| crate::pdf::Sheet { image: c, w_pt: w, h_pt: h, at }).collect();
-    crate::pdf::write(&sheets)
+/// Print the finished PDF `pdf` on the CUPS printer `printer` as a job named `title`.
+#[cfg(not(windows))]
+pub fn print_pdf(printer: &str, title: &str, pdf: &[u8]) -> Result<(), String> {
+    imp::print_pdf(printer, title, pdf)
 }
 
 #[cfg(not(windows))]
@@ -370,11 +368,9 @@ mod imp {
         Some(Device::printable(setup.oriented(p.mm), setup.oriented_margins(p.margins), PDF_DPI))
     }
 
-    pub fn print(printer: &str, title: &str, count: usize, make: &mut dyn FnMut(usize) -> Option<Canvas>, dev: &Device, _setup: &PageSetup, _status: &crate::printstatus::Status) -> Result<(), String> {
-        // CUPS takes the whole job as one PDF: every page is made first.
-        let pages: Vec<Canvas> = (0..count).map(&mut *make).collect::<Option<_>>().ok_or("страница недоступна")?;
+    pub fn print_pdf(printer: &str, title: &str, pdf: &[u8]) -> Result<(), String> {
         let path = std::env::temp_dir().join(format!("fastview-print-{}.pdf", std::process::id()));
-        std::fs::write(&path, pdf_bytes(&pages, dev)).map_err(|e| e.to_string())?;
+        std::fs::write(&path, pdf).map_err(|e| e.to_string())?;
         let out = Command::new("lp").args(["-d", printer, "-t", title]).arg(&path).output().map_err(|e| format!("lp: {e}"))?;
         let _ = std::fs::remove_file(&path);
         if out.status.success() {
@@ -908,7 +904,7 @@ mod tests {
     }
 
     /// The PPD's printable area as hardware margins; the PDF puts each
-    /// page on it.
+    /// page on it (`pdfout`'s placement test covers the page's position).
     #[test]
     fn cups_margins_from_the_ppd() {
         let ppd = "*PageSize A4/A4: \"<</PageSize[595 842]>>setpagedevice\"\n*ImageableArea Letter/US Letter: \"18 36 594 756\"\n*ImageableArea A4/A4: \"18 36 577 806\"\n";
@@ -921,8 +917,17 @@ mod tests {
         let setup = PageSetup::default();
         let dev = Device::printable(setup.oriented((210.0, 297.0)), setup.oriented_margins(m), 72.0);
         assert_eq!((dev.offset, dev.w, dev.h), ((18, 36), 559, 770));
-        let pdf = String::from_utf8_lossy(&pdf_bytes(&[Canvas::white(dev.w, dev.h)], &dev)).into_owned();
-        assert!(pdf.contains("q 559.00 0 0 770.00 18.00 35.89 cm /Im0 Do Q"), "the page on the printable area");
+        // The vector page sits on that area: a rectangle of the whole printable area covers 559 × 770 pt at (18, 35.89)
+        // from the sheet's top left.
+        let mut scene = crate::scene::Scene::white(dev.w, dev.h, dev.dpi);
+        let all = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::vec2(dev.w as f32, dev.h as f32));
+        scene.layers.push(crate::scene::flat(None, (dev.w, dev.h), vec![eframe::egui::Shape::rect_filled(all, 0.0, eframe::egui::Color32::BLACK)]));
+        let mut w = crate::pdfout::Writer::new(&dev);
+        w.page(&scene);
+        let sheet_h = 297.0 / 25.4 * 72.0;
+        let got = crate::pdfout::tests::first_fill_box(&w.finish().unwrap());
+        let want = [18.0, sheet_h - (35.89 + 770.0), 18.0 + 559.0, sheet_h - 35.89];
+        assert!(got.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.3), "the page on the printable area: {got:?} against {want:?}");
     }
 
     #[test]

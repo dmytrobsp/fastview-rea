@@ -370,6 +370,7 @@ impl App {
                                     ("Параметры страницы", "Изменение параметров страницы", true, Command::PageSetup, Icon::Pages),
                                     ("Предварительный просмотр", "Просмотр документа в полностраничном режиме", has_doc, Command::PrintPreview, Icon::ZoomIn),
                                     ("Печать", "Печать активного документа", has_doc, Command::Print, Icon::Print),
+                                    ("Сохранить в PDF…", "Сохранение активного документа в файл PDF", has_doc, Command::SavePdf, Icon::Save),
                                 ] {
                                     let paint = move |p: &egui::Painter, r: egui::Rect, c: Color32| icons::paint(p, r, icon, c);
                                     if crate::popmenu::large_item(ui, label, desc, enabled, &paint).clicked() && enabled {
@@ -1458,6 +1459,7 @@ impl App {
                         ("Параметры страницы", "Изменение параметров страницы", Command::PageSetup, Icon::Pages),
                         ("Предварительный просмотр", "Просмотр документа в полностраничном режиме", Command::PrintPreview, Icon::ZoomIn),
                         ("Печать", "Печать активного документа", Command::Print, Icon::Print),
+                        ("Сохранить в PDF…", "Сохранение активного документа в файл PDF", Command::SavePdf, Icon::Save),
                     ] {
                         let paint = move |p: &egui::Painter, r: egui::Rect, c: Color32| icons::paint(p, r, icon, c);
                         if crate::popmenu::large_item(ui, label, desc, true, &paint).clicked() {

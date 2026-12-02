@@ -36,7 +36,7 @@ mod minsize;
 #[cfg(windows)]
 mod pagesetup_win;
 mod oscgeom;
-mod pdf;
+mod pdfout;
 mod persist;
 mod popmenu;
 mod print_ui;

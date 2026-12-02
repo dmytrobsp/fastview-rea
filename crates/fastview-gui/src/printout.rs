@@ -504,6 +504,17 @@ impl App {
         self.page_scene(fonts, job, idx, preview, Target::Raster).rasterise()
     }
 
+    /// The job's pages as one vector PDF (design of #263, §2.5): each page's scene on the vector target walked into the
+    /// writer and dropped, so only one page's shapes live at a time. A job with nothing ticked is one empty sheet (as MFC
+    /// prints one).
+    pub fn job_pdf(&mut self, fonts: &egui::FontDefinitions, job: &Job) -> Result<Vec<u8>, String> {
+        let mut pdf = crate::pdfout::Writer::new(&job.dev);
+        for i in 0..job.pages.len() {
+            pdf.page(&self.page_scene(fonts, job, i, false, Target::Vector));
+        }
+        pdf.finish()
+    }
+
     /// Page `idx` of a job as a [`Scene`] (design of #263, §2.1): the header and footer, the oscillogram slice or the
     /// diagram, the frame round R, each a layer with its own scale, offset and clip. `Target::Raster` layers rasterise
     /// to today's page; `Target::Vector` ones keep their shapes only and the painters emit geometry (`scene::vector`).
@@ -1594,8 +1605,8 @@ mod dump {
             fonts.font_data.insert("cyr".into(), egui::FontData::from_owned(bytes));
             fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "cyr".into());
         }
-        let imgs: Vec<Canvas> = (0..job.pages.len()).map(|i| app.render_page(&fonts, &job, i, false)).collect();
-        std::fs::write(path, crate::spool::pdf_bytes(&imgs, &dev)).unwrap();
+        let pdf = app.job_pdf(&fonts, &job).unwrap();
+        std::fs::write(path, pdf).unwrap();
     }
 
     // ---- The Scene (#263, U2) ------------------------------------------------------------------------------------
