@@ -433,3 +433,16 @@ misbehaves and the better behaviour is obvious (the maintainer,
   section and keeps it as it was read when the `.set` is saved again (the `.set` saved for an ordinary record no longer has the
   default section the original always writes). Reason: the user does not use the feature; the
   decision of 2026-12-02.
+- **Windows: the system page setup, with our page in its sample (#263).** The original's «Параметры страницы» is MFC's
+  `CPageSetupDialog` (`0x448a90`): comdlg32's page setup with the printer button and the paper choice greyed (paper
+  selection disabled), margins and orientation editable, its sample showing two stock bitmaps. Our Windows build had
+  drawn a copy of that dialog with egui; on Windows it now runs the system's own `PageSetupDlgW` (from a message posted
+  to the frame, never inside a frame), flagged the same way: there is no printer button (Windows 11 leaves it out for the disabled-printer flag) and the
+  paper group is greyed (the user's answer of 2026-12-02), margins in hundredths of a millimetre and orientation are the dialog's; OK stores them
+  in the same `Print Parameters` keys (margins that overlap or leave the paper keep the old ones). The dialog's
+  sample shows the active document's first page, laid out for the margins and the orientation the dialog shows at that
+  moment (it follows every keystroke), instead of the stock bitmaps; with no document the stock sample stays. With no
+  printer installed the dialog cannot open: a message box «Для параметров страницы нужен принтер. Установите принтер в
+  Windows.» says so, and nothing else opens. Linux and macOS keep our egui page setup. Reason: the system dialog is
+  the original's dialog, not a copy; showing our page in its sample tells what the margins do to the printout; the
+  user's decisions of 2026-12-01 / 12-02.

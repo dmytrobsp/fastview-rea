@@ -509,7 +509,8 @@ pub fn dlu_size(w: i32, h: i32) -> Vec2 {
 }
 
 /// A client size given in 100 % pixels (6 × 13 base units), at the system
-/// DPI's base units.
+/// DPI's base units. (Windows' page setup is the system's: only ours elsewhere uses it.)
+#[cfg_attr(windows, allow(dead_code))]
 pub fn dp_size(w: f32, h: f32) -> Vec2 {
     Vec2::new(crate::dpi::dlg_x(w), crate::dpi::dlg_y(h))
 }

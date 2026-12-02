@@ -151,6 +151,7 @@ pub fn properties_start(_printer: &str, _dialog_at: (f32, f32)) -> bool {
 
 /// Drop what «Свойства...» chose for `printer`: the page setup's OK hands
 /// MFC a fresh DEVMODE of the default printer (`0x448a90`, #12964).
+#[cfg_attr(windows, allow(dead_code))]
 pub fn forget_properties(printer: &str) {
     imp::forget_properties(printer)
 }
@@ -513,6 +514,7 @@ mod imp {
         find(&JOB_DM, printer)
     }
 
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn forget_properties(printer: &str) {
         for store in [&JOB_DM, &SESSION_DM] {
             if let Ok(mut v) = store.lock() {

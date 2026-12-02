@@ -33,6 +33,8 @@ mod mdi;
 mod merge_ui;
 #[cfg(windows)]
 mod minsize;
+#[cfg(windows)]
+mod pagesetup_win;
 mod oscgeom;
 mod pdf;
 mod persist;
@@ -2544,7 +2546,9 @@ mod window_tests {
     }
 
     /// No help UI (#56, the user's decision): «Параметры страницы» shows no «Справка» (the original's PSD_SHOWHELP
-    /// button), and the «?» button is gone (#318).
+    /// button), and the «?» button is gone (#318). Our page setup is drawn here (Linux, macOS); Windows' is the
+    /// system's, without PSD_SHOWHELP.
+    #[cfg(not(windows))]
     #[test]
     fn there_is_no_help_ui() {
         let mut app = demo(&[]);
@@ -2563,7 +2567,7 @@ mod window_tests {
                 _ => None,
             })
             .collect();
-        assert!(app.print.setup_dlg.is_some(), "Page Setup is up");
+        assert!(app.page_setup_is_up(), "Page Setup is up");
         assert!(texts.iter().any(|t| t == "Отмена"), "its buttons are drawn: {texts:?}");
         assert!(!texts.iter().any(|t| t.contains("Справка")), "no «Справка»: {texts:?}");
     }
@@ -3087,8 +3091,11 @@ mod window_tests {
         // 25 px top band and the column's header).
         let target = Pos2::new(menu.left() + 300.0, menu.top() + 25.0 + 27.0 + 15.0);
         w.run(vec![egui::Event::PointerMoved(Pos2::new(menu.left() + 230.0, print.y))]);
+        // Windows' page setup is a system dialog: held up by the test gate, so the frames cannot see it ended.
+        #[cfg(windows)]
+        let _gate = crate::sysdlg::testing::gate();
         w.press(egui::PointerButton::Primary, target, target);
-        assert!(w.app.print.setup_dlg.is_some(), "page setup opened from the right column");
+        assert!(w.app.page_setup_is_up(), "page setup opened from the right column");
     }
 
     /// A short tab group keeps its pane inside: the toolbar stops at the

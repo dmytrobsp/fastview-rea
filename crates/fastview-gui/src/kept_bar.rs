@@ -80,16 +80,41 @@ impl H {
 }
 
 /// «Параметры страницы» (`0x448a90`) is the application's: no document is refreshed, OK or Cancel.
+#[cfg(not(windows))]
 #[test]
 fn page_setup_keeps_the_position() {
     for key in [Key::Escape, Key::Enter] {
         let mut h = H::new();
         h.open(Command::PageSetup);
-        assert!(h.app.print.setup_dlg.is_some(), "the dialog is up");
+        assert!(h.app.page_setup_is_up(), "the dialog is up");
         h.key(key);
-        assert!(h.app.print.setup_dlg.is_none(), "{key:?} closed it");
+        assert!(!h.app.page_setup_is_up(), "{key:?} closed it");
         assert!(h.kept(), "{key:?}: kept after the dialog");
     }
+}
+
+/// The same on Windows, where the page setup is the system's (`pagesetup_win`): up while it runs, nothing refreshed
+/// when it ends (a test's dialog answers as a cancel).
+#[cfg(windows)]
+#[test]
+fn page_setup_keeps_the_position() {
+    // Only a test that holds the gate may reach `pick` (an ungated one would steal another test's answer).
+    let (_gate, answer) = crate::sysdlg::testing::gate();
+    let mut h = H::new();
+    h.open(Command::PageSetup);
+    answer.send(None).unwrap();
+    assert!(h.app.page_setup_is_up(), "the dialog is up");
+    let ctx = h.ctx.clone();
+    for _ in 0..400 {
+        h.app.poll_sysdlg(&ctx);
+        if !h.app.page_setup_is_up() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!h.app.page_setup_is_up(), "it ended");
+    h.settle();
+    assert!(h.kept(), "kept after the dialog");
 }
 
 /// «Настройки» (`0x448ec0`, DIALOG 510): the application's settings, no refresh.
