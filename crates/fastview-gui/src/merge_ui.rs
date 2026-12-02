@@ -328,6 +328,13 @@ impl Doc {
         self.pending_of(j).is_some_and(|p| p.pasted.channel.is_err())
     }
 
+    /// Whether [`Doc::prune_pending`] would change anything (the merge bar asks every frame first, so an idle frame
+    /// takes no mutable access to the document, #323).
+    pub fn needs_prune(&self) -> bool {
+        let lane = |p: &ClipChan| self.computed.iter().any(|c| c.formula == PENDING && c.seq == p.lane);
+        !self.pending.iter().all(lane) || (self.pending.is_empty() && self.merge_offset != 0.0)
+    }
+
     /// Keep only pending channels that still have their lane (an undo of the
     /// paste removes the lanes).
     pub fn prune_pending(&mut self) {
@@ -450,7 +457,7 @@ impl App {
         self.snapshot_undo();
         let rev = self.docs[ai].osc.rev_year;
         let clip = clip_chans(&rec, rev);
-        let d = &mut self.docs[ai];
+        let d: &mut Doc = &mut self.docs[ai];
         // Insertion points, taken before deselecting (`0x45ad77`–`0x45ae64`):
         // the first selected analog-kind record in vector order — a formula
         // channel too — / digital channel, else the end of its block.
@@ -614,7 +621,7 @@ impl App {
     /// mark and the bar hidden.
     pub(crate) fn merge_records(&mut self) {
         let Some(ai) = self.active else { return };
-        let d = &mut self.docs[ai];
+        let d: &mut Doc = &mut self.docs[ai];
         // «Объединить» with nothing pending runs the whole routine (0x47d990 leaves early only for a record with no
         // channels): the time grid is rebuilt (the record shortens as after any merge), the batch runs,
         // the record is marked and the bar is hidden (clone, two runs, #261).
@@ -855,7 +862,9 @@ impl App {
     pub fn merge_bar_ui(&mut self, ui: &mut egui::Ui) {
         let doc_ai = self.active.filter(|&a| a < self.docs.len());
         if let Some(ai) = doc_ai {
-            self.docs[ai].prune_pending();
+            if self.docs[ai].needs_prune() {
+                self.docs[ai].prune_pending();
+            }
         }
         let Some(mut bar) = self.merge.clone() else { return };
         // The pasted lanes of the active document, if it has any: the combos show them live. Otherwise (the paste
@@ -1608,5 +1617,83 @@ ASCII
         d.osc.analog[0].own_freq_gen = fvb_core::comtrade::next_freq_gen();
         app.track_settings();
         assert!(app.active_doc().unwrap().set.modified, "a new vector marks the document modified");
+    }
+    /// #323: the per-frame settings watch cloned and printed the whole settings tree every frame. It now works only
+    /// when the document was written to since it last looked: whole-window frames with no change do none of it, and
+    /// each kind of settings change is still seen (the modified mark).
+    #[test]
+    fn the_settings_watch_does_nothing_on_frames_without_a_change() {
+        use eframe::egui;
+        fn frames(app: &mut App, ctx: &egui::Context, n: usize) {
+            for _ in 0..n {
+                let t = ctx.input(|i| i.time) + 0.05;
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1280.0, 800.0));
+                let raw = egui::RawInput { screen_rect: Some(screen), time: Some(t), ..Default::default() };
+                let _ = ctx.run(raw, |ctx| app.frame_ui(ctx));
+            }
+        }
+        let mut app = App::new();
+        app.add_doc(crate::app::Doc::new(synth(1250, 1, "A"), "a".into()));
+        let ctx = egui::Context::default();
+        frames(&mut app, &ctx, 3);
+        let before = app.setfile.prints;
+        frames(&mut app, &ctx, 5);
+        assert_eq!(app.setfile.prints, before, "frames with no change clone and print nothing");
+        // Whichever diagram pane is in front.
+        for pane in [crate::app::Pane::Circle, crate::app::Pane::Differential, crate::app::Pane::Frequency, crate::app::Pane::Vector] {
+            app.panes.active = pane;
+            frames(&mut app, &ctx, 3);
+            let before = app.setfile.prints;
+            frames(&mut app, &ctx, 3);
+            assert_eq!(app.setfile.prints, before, "{pane:?} in front: frames with no change print nothing");
+        }
+        assert!(!app.active_doc().unwrap().set.modified);
+
+        // A paste waiting to be merged (the merge bar is up).
+        app.add_doc(crate::app::Doc::new(synth(3333, 1, "B"), "b".into()));
+        app.dispatch(Command::ActivateDoc(1));
+        app.active_doc_mut().unwrap().selection.extend([ChanKey::Analog(0), ChanKey::Digital(0)]);
+        app.copy_channels_for_merge();
+        app.dispatch(Command::ActivateDoc(0));
+        app.paste_channels_for_merge();
+        assert!(!app.active_doc().unwrap().pending.is_empty(), "a paste is waiting");
+        frames(&mut app, &ctx, 3);
+        let before = app.setfile.prints;
+        frames(&mut app, &ctx, 4);
+        assert_eq!(app.setfile.prints, before, "a waiting paste: frames with no change print nothing");
+
+        // Each kind of change, written the way the program writes it, is seen by the next frame.
+        type Change = (&'static str, fn(&mut crate::app::Doc));
+        let changes: [Change; 7] = [
+            ("a channel's colour", |d| {
+                d.chans[0].custom_color = true;
+                d.chans[0].color = egui::Color32::from_rgb(12, 200, 34);
+            }),
+            ("a channel's ratio", |d| d.osc.analog[1].primary = 1234.0),
+            ("a channel's alias", |d| d.osc.analog[2].id = "Alias".into()),
+            ("a pair of the differential diagram", |d| {
+                let (a, b) = (d.osc.analog[0].id.clone(), d.osc.analog[1].id.clone());
+                d.dif_pairs.push(crate::diagram::ChanPair::new(a, b));
+            }),
+            ("a comment", |d| d.comments.push(crate::comments::Comment { kind: crate::comments::CommentKind::Moment { pos: 7 }, text: "t".into(), locked: false, hidden: false })),
+            ("a frequency vector", |d| {
+                let n = d.osc.time.len();
+                d.osc.analog[0].own_freq = vec![49.9; n];
+                d.osc.analog[0].own_freq_gen = fvb_core::comtrade::next_freq_gen();
+            }),
+            ("the rate", |d| d.osc.rate_r = 3350.0),
+        ];
+        for (what, change) in changes {
+            let d = app.active_doc_mut().unwrap();
+            d.set.modified = false;
+            change(d);
+            let before = app.setfile.prints;
+            frames(&mut app, &ctx, 2);
+            assert!(app.setfile.prints > before, "{what}: the watch looked");
+            assert!(app.active_doc().unwrap().set.modified, "{what}: marked modified");
+            let before = app.setfile.prints;
+            frames(&mut app, &ctx, 3);
+            assert_eq!(app.setfile.prints, before, "{what}: and is quiet again");
+        }
     }
 }
