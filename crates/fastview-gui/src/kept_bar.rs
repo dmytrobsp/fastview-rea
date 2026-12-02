@@ -98,8 +98,11 @@ fn page_setup_keeps_the_position() {
 #[cfg(windows)]
 #[test]
 fn page_setup_keeps_the_position() {
+    // Only a test that holds the gate may reach `pick` (an ungated one would steal another test's answer).
+    let (_gate, answer) = crate::sysdlg::testing::gate();
     let mut h = H::new();
     h.open(Command::PageSetup);
+    answer.send(None).unwrap();
     assert!(h.app.page_setup_is_up(), "the dialog is up");
     let ctx = h.ctx.clone();
     for _ in 0..400 {

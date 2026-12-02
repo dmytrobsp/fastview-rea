@@ -24,6 +24,7 @@ use windows_sys::Win32::UI::Controls::Dialogs::{
     CommDlgExtendedError, PageSetupDlgW, PAGESETUPDLGW, PDERR_NODEFAULTPRN, PSD_DISABLEPAPER, PSD_DISABLEPRINTER, PSD_ENABLEPAGEPAINTHOOK, PSD_INHUNDREDTHSOFMILLIMETERS, PSD_MARGINS, PSD_NOWARNING, WM_PSD_FULLPAGERECT,
     WM_PSD_GREEKTEXTRECT, WM_PSD_MARGINRECT,
 };
+use windows_sys::Win32::UI::Controls::IsDlgButtonChecked;
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetDlgItemTextW, MessageBoxW, MB_ICONINFORMATION, MB_OK};
 
 /// The message box of ruling (a): no printer is installed (MB_OK, information).
@@ -37,25 +38,36 @@ const PDERR_NODEVICES: u32 = 0x1007;
 /// The dialog's margin edits in the order left, top, right, bottom (Dlgs.h edt4 … edt7).
 const MARGIN_EDITS: [i32; 4] = [0x483, 0x484, 0x485, 0x486];
 
+/// The dialog's orientation radios (Dlgs.h rad1, rad2).
+const ORIENT_PORTRAIT: i32 = 0x420;
+const ORIENT_LANDSCAPE: i32 = 0x421;
+
 /// How a run of the dialog ended.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
     /// OK: the margins in hundredths of a millimetre (left, top, right, bottom) and the DEVMODE's orientation.
-    Ok { margins: [i32; 4], orientation: Option<i16> },
+    Ok { margins: [i32; 4], orientation: Option<i16>, paper: (f32, f32) },
     /// No printer is installed (the box was shown).
     NoPrinter,
-    /// Cancel, or the dialog failed for another reason.
+    /// Cancel.
     Cancel,
+    /// The dialog failed for another reason (comdlg32's error code; a message box said so).
+    Failed(u32),
 }
 
 /// What a `PageSetupDlgW` return means: 0 is a cancel when `CommDlgExtendedError` says 0, and a failure with no
-/// printer when it says so; anything else is a failure that changes nothing.
+/// printer when it says so; anything else is another failure (changes nothing, and is told).
 pub fn outcome_of_error(code: u32) -> Outcome {
-    if code == PDERR_NODEFAULTPRN || code == PDERR_NODEVICES {
-        Outcome::NoPrinter
-    } else {
-        Outcome::Cancel
+    match code {
+        0 => Outcome::Cancel,
+        PDERR_NODEFAULTPRN | PDERR_NODEVICES => Outcome::NoPrinter,
+        other => Outcome::Failed(other),
     }
+}
+
+/// The message box of another failure: the text and comdlg32's code.
+pub fn failure_text(code: u32) -> String {
+    format!("Не удалось открыть параметры страницы (ошибка 0x{code:04X}).")
 }
 
 /// «Параметры страницы»: the system dialog, outside the frame; the page setup is stored when it ends in OK.
@@ -90,29 +102,23 @@ pub fn open(app: &mut App) {
 /// What the dialog's answer does to the program: OK stores the margins and orientation as before (the `Print
 /// Parameters` keys), keeping the old ones when they overlap or leave the paper; the rest changes nothing.
 pub fn apply(app: &mut App, outcome: Outcome) {
-    let Outcome::Ok { margins, orientation } = outcome else { return };
-    let paper = default_paper();
-    app.print.setup = printmath::setup_from_result(&app.print.setup, margins, orientation, paper.mm);
+    let Outcome::Ok { margins, orientation, paper } = outcome else { return };
+    app.print.setup = printmath::setup_from_result(&app.print.setup, margins, orientation, paper);
     app.print.setup.store(&mut app.store.view);
     if app.persist {
         app.store.save();
     }
 }
 
-/// The default printer's paper (A4 without one): the dialog shows that printer's sheet.
-fn default_paper() -> spool::Paper {
-    spool::printers().1.as_deref().and_then(spool::paper).unwrap_or_else(|| spool::Paper::whole("A4", crate::printout::A4_MM))
-}
-
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
-/// The message box of ruling (a), over the frame.
-fn no_printer_box(owner: isize) {
+/// A message box over the frame.
+fn info_box(owner: isize, text: &str) {
     // SAFETY: a modal box over our own window (or none) with strings that outlive the call.
     unsafe {
-        MessageBoxW(owner as HWND, wide(NO_PRINTER).as_ptr(), wide(CAPTION).as_ptr(), MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(owner as HWND, wide(text).as_ptr(), wide(CAPTION).as_ptr(), MB_OK | MB_ICONINFORMATION);
     }
 }
 
@@ -182,10 +188,11 @@ impl Drop for Armed {
 /// Run the dialog (on the UI thread, outside a frame): the outcome.
 fn run(owner: isize, setup: PageSetup, serial: Option<u64>, app: AppPtr) -> Outcome {
     let Some(default) = spool::printers().1 else {
-        no_printer_box(owner);
+        info_box(owner, NO_PRINTER);
         return Outcome::NoPrinter;
     };
     let paper = spool::paper(&default).unwrap_or_else(|| spool::Paper::whole("A4", crate::printout::A4_MM));
+    let paper_mm = paper.mm;
     let _armed = Armed::new(Ctx { app, serial, paper, full: None, margin: None, cache: None });
     // SAFETY: the DEVMODE is copied into a movable global block the dialog owns from the call on and we free after;
     // the structure and the hook outlive the modal call.
@@ -228,11 +235,13 @@ fn run(owner: isize, setup: PageSetup, serial: Option<u64>, app: AppPtr) -> Outc
         }
         if ok {
             let m = pd.rtMargin;
-            return Outcome::Ok { margins: [m.left, m.top, m.right, m.bottom], orientation };
+            return Outcome::Ok { margins: [m.left, m.top, m.right, m.bottom], orientation, paper: paper_mm };
         }
         let o = outcome_of_error(err);
-        if o == Outcome::NoPrinter {
-            no_printer_box(owner);
+        match o {
+            Outcome::NoPrinter => info_box(owner, NO_PRINTER),
+            Outcome::Failed(code) => info_box(owner, &failure_text(code)),
+            _ => {}
         }
         o
     }
@@ -242,10 +251,14 @@ fn run(owner: isize, setup: PageSetup, serial: Option<u64>, app: AppPtr) -> Outc
 /// rectangles are recorded and answered FALSE (a TRUE would stop every later message of the sequence); the "greek
 /// text" message is where our picture goes.
 unsafe extern "system" fn paint_hook(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> usize {
-    CTX.with(|c| match c.try_borrow_mut() {
-        Ok(mut g) => g.as_mut().map_or(0, |ctx| handle(ctx, hwnd, msg, wparam, lparam)),
-        Err(_) => 0,
-    })
+    // A panic cannot unwind through the system's frames: it answers FALSE, the stock picture.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        CTX.with(|c| match c.try_borrow_mut() {
+            Ok(mut g) => g.as_mut().map_or(0, |ctx| handle(ctx, hwnd, msg, wparam, lparam)),
+            Err(_) => 0,
+        })
+    }))
+    .unwrap_or(0)
 }
 
 /// SAFETY: `lparam` is a `RECT` pointer for the rectangle messages (the dialog's contract).
@@ -289,7 +302,8 @@ unsafe fn paint(ctx: &mut Ctx, hwnd: HWND, hdc: HDC) -> bool {
     if size[0] < 8 || size[1] < 8 {
         return false;
     }
-    let landscape = printmath::is_landscape(full);
+    let radio = |id: i32| IsDlgButtonChecked(hwnd, id) == 1;
+    let landscape = printmath::is_landscape(full, (radio(ORIENT_PORTRAIT), radio(ORIENT_LANDSCAPE)));
     let sheet = printmath::sheet_mm(ctx.paper.mm, landscape);
     let Some(margins) = read_edits(hwnd).or_else(|| ctx.margin.and_then(|m| printmath::margins_from_rects(full, m, sheet))) else { return false };
     if crate::print_ui::margins_invalid(margins.map(|m| m as f32 / 100.0), sheet) {
@@ -301,10 +315,13 @@ unsafe fn paint(ctx: &mut Ctx, hwnd: HWND, hdc: HDC) -> bool {
         // started from a posted message), so no reference to the program is live: see `AppPtr`.
         let app = &mut *ctx.app.0;
         let Some(c) = app.miniature(serial, PageSetup { margins, portrait: !landscape }, &ctx.paper, [size[0] as usize, size[1] as usize]) else { return false };
+        // Checked in release too: GDI reads exactly size x size x 4 bytes.
+        if (c.w, c.h) != (size[0] as usize, size[1] as usize) {
+            return false;
+        }
         // A top-down 32-bit DIB: B, G, R, unused.
         let bits: Vec<u8> = c.px.iter().flat_map(|p| [p[2], p[1], p[0], 0]).collect();
         ctx.cache = Some((key, bits));
-        debug_assert_eq!((c.w, c.h), (size[0] as usize, size[1] as usize));
     }
     let Some((_, bits)) = &ctx.cache else { return false };
     let mut bmi: BITMAPINFO = std::mem::zeroed();
@@ -353,11 +370,11 @@ mod tests {
     #[test]
     fn ok_stores_the_margins_and_the_orientation() {
         let mut app = demo();
-        apply(&mut app, Outcome::Ok { margins: [1234, 2345, 987, 1111], orientation: Some(2) });
+        apply(&mut app, Outcome::Ok { margins: [1234, 2345, 987, 1111], orientation: Some(2), paper: (210.0, 297.0) });
         assert_eq!(app.print.setup, PageSetup { margins: [1234, 2345, 987, 1111], portrait: false });
         assert_eq!(app.store.view["Print Parameters/Left Margin"], "1234");
         assert_eq!(app.store.view["Print Parameters/Page Orientation"], "2");
-        apply(&mut app, Outcome::Ok { margins: [500, 600, 700, 800], orientation: Some(1) });
+        apply(&mut app, Outcome::Ok { margins: [500, 600, 700, 800], orientation: Some(1), paper: (210.0, 297.0) });
         assert_eq!(app.print.setup, PageSetup { margins: [500, 600, 700, 800], portrait: true });
     }
 
@@ -370,7 +387,7 @@ mod tests {
         apply(&mut app, Outcome::NoPrinter);
         assert_eq!(app.print.setup, before);
         // Left + right wider than any paper.
-        apply(&mut app, Outcome::Ok { margins: [60000, 1000, 60000, 1000], orientation: Some(1) });
+        apply(&mut app, Outcome::Ok { margins: [60000, 1000, 60000, 1000], orientation: Some(1), paper: (210.0, 297.0) });
         assert_eq!(app.print.setup.margins, before.margins, "an invalid result keeps the old margins");
     }
 
@@ -380,7 +397,8 @@ mod tests {
         assert_eq!(outcome_of_error(PDERR_NODEFAULTPRN), Outcome::NoPrinter);
         assert_eq!(outcome_of_error(PDERR_NODEVICES), Outcome::NoPrinter);
         assert_eq!(outcome_of_error(0), Outcome::Cancel, "Cancel reports no error");
-        assert_eq!(outcome_of_error(0x1001), Outcome::Cancel, "another failure changes nothing");
+        assert_eq!(outcome_of_error(0x1001), Outcome::Failed(0x1001), "another failure is told");
+        assert!(failure_text(0x1001).contains("0x1001"));
         assert_eq!(NO_PRINTER, "Для параметров страницы нужен принтер. Установите принтер в Windows.");
     }
 
@@ -389,7 +407,7 @@ mod tests {
     fn the_command_stores_what_the_dialog_returned() {
         let (_guard, answer) = crate::sysdlg::testing::gate();
         let mut app = demo();
-        *OUTCOME.lock().unwrap() = Some(Outcome::Ok { margins: [1500, 1600, 1700, 1800], orientation: Some(2) });
+        *OUTCOME.lock().unwrap() = Some(Outcome::Ok { margins: [1500, 1600, 1700, 1800], orientation: Some(2), paper: (210.0, 297.0) });
         app.dispatch(Command::PageSetup);
         assert!(app.page_setup_is_up(), "the dialog is up");
         assert_eq!(app.print.setup.margins, [2000; 4], "nothing stored before it answers");

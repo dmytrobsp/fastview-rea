@@ -309,7 +309,7 @@ fn slice_band_rows(w_ras: usize, ss: f32, band_px: f32) -> usize {
 }
 
 /// The resolution the page-setup sample's page is laid out at before it is shrunk into the sample (the preview's).
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code))]
 const MINIATURE_DPI: f32 = 110.0;
 
 /// The header/footer font: «Arial» 12 screen px cell height.
@@ -628,7 +628,7 @@ impl App {
     /// margins at the preview's 110 dpi, shrunk to `want` px. `None` when the document is gone.
     ///
     /// The one place the miniature's pixels are made: print-u2's `preview_pixels` takes this over when it lands.
-    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn miniature(&mut self, serial: u64, setup: PageSetup, paper: &crate::spool::Paper, want: [usize; 2]) -> Option<Canvas> {
         let di = self.docs.iter().position(|d| d.serial == serial)?;
         let dev = Device::printable(setup.oriented(paper.mm), setup.oriented_margins(paper.margins), MINIATURE_DPI);
@@ -637,7 +637,8 @@ impl App {
         let page = if job.pages.is_empty() { Canvas::white(dev.w, dev.h) } else { self.render_page(&fonts, &job, 0, true) };
         let sheet = page.on_sheet(&job.dev);
         let (w, h) = (want[0].max(1), want[1].max(1));
-        let mut out = if w < sheet.w { sheet.shrink(w, h) } else { sheet.clone() };
+        // Exactly the wanted size, a sheet smaller than the sample resampled up: the caller hands the pixels to GDI.
+        let mut out = sheet.shrink(w, h);
         // A diagram's 1-pixel pens kept in full colour, as the preview does.
         if let Some(r) = App::ink_rect(&job, 0).filter(|_| w < sheet.w) {
             let k = w as f32 / sheet.w as f32;
@@ -832,7 +833,7 @@ fn frame(c: &mut Canvas, r: Rect) {
 /// and orientation the dialog is given and returns, the rectangles of its sample. Every platform builds it, so it is
 /// tested everywhere. Rectangles are `[left, top, right, bottom]` in the sample window's pixels, margins in hundredths
 /// of a millimetre (`PSD_INHUNDREDTHSOFMILLIMETERS`), `[left, top, right, bottom]`.
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub mod printmath {
     use super::PageSetup;
 
@@ -878,9 +879,14 @@ pub mod printmath {
         Some(m)
     }
 
-    /// Whether the sample is a landscape sheet (its full-page rectangle is wider than tall).
-    pub fn is_landscape(full: [i32; 4]) -> bool {
-        full[2] - full[0] > full[3] - full[1]
+    /// Whether the sample is a landscape sheet: the dialog's own orientation radios (portrait, landscape) when one is
+    /// checked, else the full-page rectangle's aspect (wider than tall).
+    pub fn is_landscape(full: [i32; 4], radios: (bool, bool)) -> bool {
+        match radios {
+            (_, true) => true,
+            (true, false) => false,
+            (false, false) => full[2] - full[0] > full[3] - full[1],
+        }
     }
 
     /// A portrait paper of `mm` turned by the orientation the sample shows.
@@ -979,7 +985,7 @@ pub mod printmath {
         fn the_samples_rectangles_and_the_margins_agree() {
             // A portrait A4 sample, 91 x 130 px at (134, 13).
             let full = [134, 13, 225, 143];
-            let sheet = sheet_mm((210.0, 297.0), is_landscape(full));
+            let sheet = sheet_mm((210.0, 297.0), is_landscape(full, (true, false)));
             assert_eq!(sheet, (210.0, 297.0));
             let margins = [2000, 2000, 2000, 2000];
             let r = margin_rect(full, sheet, margins);
@@ -991,7 +997,11 @@ pub mod printmath {
             }
             // Landscape: the sheet is turned and so is the sample.
             let wide = [100, 20, 230, 111];
-            assert!(is_landscape(wide) && !is_landscape(full));
+            assert!(is_landscape(wide, (false, false)) && !is_landscape(full, (false, false)));
+            // A square sheet follows the dialog's radios, not the aspect.
+            let square = [0, 0, 100, 100];
+            assert!(is_landscape(square, (false, true)) && !is_landscape(square, (true, false)) && !is_landscape(square, (false, false)));
+            assert!(!is_landscape(wide, (true, false)), "the radio rules over the aspect");
             assert_eq!(sheet_mm((210.0, 297.0), true), (297.0, 210.0));
             // A full rectangle with no size gives no margins.
             assert_eq!(margins_from_rects([5, 5, 5, 50], [5, 5, 5, 50], (210.0, 297.0)), None);
@@ -1005,6 +1015,26 @@ pub mod printmath {
 mod tests {
     use super::*;
     use crate::app::Command;
+
+    /// The miniature is exactly the wanted size, also when the sample is larger than the 110-dpi sheet (a small paper),
+    /// and carries the page's ink.
+    #[test]
+    fn the_miniature_is_always_the_wanted_size() {
+        let mut app = App::new();
+        app.persist = false;
+        app.dispatch(Command::Demo);
+        let serial = app.docs[0].serial;
+        let setup = PageSetup { margins: [1234, 987, 1111, 1500], portrait: true };
+        let a4 = crate::spool::Paper::whole("A4", A4_MM);
+        let label = crate::spool::Paper::whole("Label", (25.0, 60.0));
+        for (paper, want) in [(&a4, [91usize, 130]), (&a4, [300, 400]), (&a4, [1, 1]), (&label, [120, 280]), (&label, [10, 24])] {
+            let c = app.miniature(serial, setup, paper, want).expect("the document is there");
+            assert_eq!((c.w, c.h, c.px.len()), (want[0], want[1], want[0] * want[1]), "{} {want:?}", paper.name);
+        }
+        let c = app.miniature(serial, setup, &a4, [182, 260]).unwrap();
+        assert!(c.px.iter().any(|p| *p != [255, 255, 255]), "ink on the sheet");
+        assert!(app.miniature(serial + 1, setup, &a4, [91, 130]).is_none(), "a document that is gone");
+    }
 
     #[test]
     fn page_count_packs_whole_lanes_and_keeps_the_band() {

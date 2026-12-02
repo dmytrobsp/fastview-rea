@@ -437,8 +437,8 @@ misbehaves and the better behaviour is obvious (the maintainer,
   `CPageSetupDialog` (`0x448a90`): comdlg32's page setup with the printer button and the paper choice greyed (paper
   selection disabled), margins and orientation editable, its sample showing two stock bitmaps. Our Windows build had
   drawn a copy of that dialog with egui; on Windows it now runs the system's own `PageSetupDlgW` (from a message posted
-  to the frame, never inside a frame), flagged the same way: the printer button and the paper choice are greyed (the
-  user's answer of 2026-12-02), margins in hundredths of a millimetre and orientation are the dialog's; OK stores them
+  to the frame, never inside a frame), flagged the same way: there is no printer button (Windows 11 leaves it out for the disabled-printer flag) and the
+  paper group is greyed (the user's answer of 2026-12-02), margins in hundredths of a millimetre and orientation are the dialog's; OK stores them
   in the same `Print Parameters` keys (margins that overlap or leave the paper keep the old ones). The dialog's
   sample shows the active document's first page, laid out for the margins and the orientation the dialog shows at that
   moment (it follows every keystroke), instead of the stock bitmaps; with no document the stock sample stays. With no

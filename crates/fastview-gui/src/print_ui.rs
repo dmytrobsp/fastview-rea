@@ -1142,7 +1142,8 @@ mod tests {
         frame(&ctx, &mut app, vec![]);
         let pv = app.print.preview.as_ref().unwrap();
         assert!(pv.tex[0].is_some(), "the first page is rendered");
-        // Page setup (ours: Linux, macOS; Windows has the system's, `pagesetup_win`).
+        // Page setup (ours: Linux, macOS; Windows has the system's, `pagesetup_win`, held up by the gate).
+        let (_gate, _answer) = crate::sysdlg::testing::gate();
         app.dispatch(Command::PageSetup);
         #[cfg(not(windows))]
         {
