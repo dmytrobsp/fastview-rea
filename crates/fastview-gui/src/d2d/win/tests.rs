@@ -13,7 +13,7 @@ use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 
 fn warp() -> D2d {
-    D2d::warp().expect("the WARP software device and DirectWrite (a precondition of the print back end)")
+    D2d::new().expect("the WARP software device and DirectWrite (a precondition of the print back end)")
 }
 
 fn rgba(r: u8, g: u8, b: u8, a: u8) -> Rgba8 {
@@ -581,4 +581,75 @@ fn a_real_page_records_on_warp() {
     let (w, h) = (scene.size.0 * 96 / 150, scene.size.1 * 96 / 150);
     let c = render(&d, &list, w, h);
     assert!(c.iter().filter(|p| **p != [255, 255, 255]).count() > 2000);
+}
+
+/// Each font's bytes are registered with the loader once per process: pages from many `D2d` values, each with a fresh
+/// copy of the job's font bytes (as another job would bring), add no file to the loader.
+#[test]
+fn each_font_is_registered_once_per_process() {
+    let defs = crate::app_fonts();
+    let page = |d: &mut D2d, fonts: Arc<FontBytes>| {
+        let runs: Vec<GlyphRun> = ["tahoma", "tahoma-bold", "dejavu"].iter().map(|n| face_run(&fonts, n, "Ia")).collect();
+        record(d, (100, 60), fonts, IDENTITY, |s| runs.iter().for_each(|r| s.glyph_run(r))).unwrap();
+    };
+    let mut first = warp();
+    page(&mut first, Arc::new(FontBytes::new(&defs)));
+    // SAFETY: a read of the process-wide loader.
+    let files = || unsafe { fonts().unwrap().loader.GetFileCount() };
+    let before = files();
+    assert!(before >= 3, "the three faces are registered: {before}");
+    for _ in 0..4 {
+        let mut d = warp();
+        for _ in 0..5 {
+            // A new `FontBytes` of new allocations with the same contents.
+            page(&mut d, Arc::new(FontBytes::new(&defs)));
+        }
+    }
+    assert_eq!(files(), before, "no font file is registered twice");
+}
+
+/// A run of `text` in the named face of the app's fonts.
+fn face_run(fonts: &FontBytes, name: &str, text: &str) -> GlyphRun {
+    let (key, _) = &fonts.faces[name];
+    let face = ttf_parser::Face::parse(&fonts.bytes[key], key.index).unwrap();
+    let glyph_ids = text.chars().map(|c| face.glyph_index(c).unwrap().0).collect();
+    let x: Vec<f32> = (0..text.chars().count()).map(|i| 5.0 + 9.0 * i as f32).collect();
+    GlyphRun { face: key.clone(), em: 14.0, color: rgba(0, 0, 0, 255), origin: Pos2::new(5.0, 30.0), angle: 0.0, pivot: Pos2::ZERO, glyph_ids, x, text: text.to_owned() }
+}
+
+/// A panic in the middle of a page (a clip pushed, nothing popped) ends the draw: the same `D2d` draws the next page.
+#[test]
+fn a_panic_mid_page_leaves_the_context_usable() {
+    let mut d = warp();
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = record(&mut d, (50, 50), Arc::default(), IDENTITY, |s| {
+            s.clip(Some(Rect::from_min_max(Pos2::new(1.0, 1.0), Pos2::new(20.0, 20.0))));
+            panic!("a painter failed");
+        });
+    }));
+    assert!(r.is_err());
+    let list = record(&mut d, (50, 50), Arc::default(), IDENTITY, |s| s.fill_rect(Rect::from_min_max(Pos2::new(5.0, 5.0), Pos2::new(15.0, 15.0)), rgba(0, 0, 0, 255))).expect("the next page records");
+    assert_eq!(px(&render(&d, &list, 50, 50), 50, 10, 10), [0, 0, 0]);
+}
+
+/// The triangles of one mesh share their edges without a seam: a quad cut along a slanting diagonal is one flat colour
+/// everywhere inside, the diagonal's pixels included.
+#[test]
+fn gradient_triangles_that_share_an_edge_leave_no_seam() {
+    let mut d = warp();
+    let p = |x, y| Pos2::new(x, y);
+    let (p0, p1, p2, p3) = (p(10.0, 10.0), p(70.3, 12.1), p(66.7, 60.4), p(8.2, 57.9));
+    let c = [rgba(200, 30, 30, 255); 3];
+    let list = record(&mut d, (80, 70), Arc::default(), IDENTITY, |s| {
+        s.gradient_tri([p0, p1, p2], c);
+        s.gradient_tri([p0, p2, p3], c);
+    })
+    .unwrap();
+    let img = render(&d, &list, 80, 70);
+    for y in 16..54 {
+        for x in 14..62 {
+            assert!(near(px(&img, 80, x, y), [200, 30, 30], 1), "({x}, {y}): {:?}", px(&img, 80, x, y));
+        }
+    }
+    assert_eq!(px(&img, 80, 75, 5), [255, 255, 255]);
 }

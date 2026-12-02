@@ -7,13 +7,13 @@ use eframe::egui::{Pos2, Rect, Vec2};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use windows::core::{implement, Interface, Result, GUID, PCWSTR};
 use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Foundation::{BOOL, E_FAIL, E_NOTIMPL, HMODULE};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
-use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
+use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
 use windows::Win32::Graphics::Direct3D11::{D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION};
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -35,60 +35,122 @@ impl IPersist_Impl for Owner_Impl {
 }
 
 /// A face made from a job's bytes, and what a run needs of it.
+#[derive(Clone)]
 struct Face {
     face: IDWriteFontFace,
+    /// The bytes it was made from (the loader keeps them for the process; this tells a changed font from the same one).
+    bytes: Arc<[u8]>,
     /// Design units to the em.
     upem: f32,
 }
 
-/// The Direct2D / DirectWrite state of the print back end: made once and kept (the faces are cached by their key
-/// and bytes). One page is drawn at a time; a caller on another thread than the one that made it serialises its
-/// calls (the factory is multi-threaded).
+/// DirectWrite's process-wide half: the shared factory, ONE in-memory loader registered on it, and the faces made
+/// through it by `FaceKey`. The loader keeps every font file it is given until the process ends, so each font's
+/// bytes are registered once per process, however many `D2d` values, pages and jobs there are; a font with the same
+/// key whose bytes change is a new file (the old one stays, as it must).
+struct Fonts {
+    dw: IDWriteFactory5,
+    loader: IDWriteInMemoryFontFileLoader,
+    faces: Mutex<HashMap<FaceKey, Face>>,
+}
+
+// SAFETY: the shared DirectWrite factory, its in-memory loader and the faces made from them are thread safe; the face
+// map is behind a mutex.
+unsafe impl Send for Fonts {}
+unsafe impl Sync for Fonts {}
+
+fn fonts() -> Result<&'static Fonts> {
+    static FONTS: OnceLock<std::result::Result<Fonts, windows::core::Error>> = OnceLock::new();
+    FONTS
+        .get_or_init(|| {
+            // SAFETY: factory and loader creation; every pointer is a local.
+            unsafe {
+                let dw: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+                let loader = dw.CreateInMemoryFontFileLoader()?;
+                dw.RegisterFontFileLoader(&loader)?;
+                Ok(Fonts { dw, loader, faces: Mutex::new(HashMap::new()) })
+            }
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+impl Fonts {
+    /// The DirectWrite face of `key` in `bytes`: the cached one when its bytes are the same (a pointer match, or equal
+    /// contents), else made from `bytes`.
+    fn face(&self, key: &FaceKey, bytes: &Arc<[u8]>) -> Result<Face> {
+        let mut faces = self.faces.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(f) = faces.get(key) {
+            if Arc::ptr_eq(&f.bytes, bytes) || *f.bytes == **bytes {
+                return Ok(f.clone());
+            }
+        }
+        // SAFETY: the file reference holds `owner` (the bytes), and the loader holds the file, for the process.
+        unsafe {
+            let owner: IPersist = Owner(bytes.clone()).into();
+            let file = self.loader.CreateInMemoryFontFileReference(&self.dw, bytes.as_ptr() as *const c_void, bytes.len() as u32, &owner)?;
+            let (mut supported, mut file_type, mut face_type, mut count) = (BOOL(0), DWRITE_FONT_FILE_TYPE_UNKNOWN, DWRITE_FONT_FACE_TYPE_UNKNOWN, 0u32);
+            file.Analyze(&mut supported, &mut file_type, Some(&mut face_type), &mut count)?;
+            if !supported.as_bool() {
+                return Err(windows::core::HRESULT(0x8898_5000_u32 as i32).into()); // DWRITE_E_FILEFORMAT
+            }
+            let face = self.dw.CreateFontFace(face_type, &[Some(file)], key.index, DWRITE_FONT_SIMULATIONS_NONE)?;
+            let mut m = DWRITE_FONT_METRICS::default();
+            face.GetMetrics(&mut m);
+            let f = Face { face, bytes: bytes.clone(), upem: f32::from(m.designUnitsPerEm) };
+            faces.insert(key.clone(), f.clone());
+            Ok(f)
+        }
+    }
+}
+
+/// The Direct2D state of the print back end, on the WARP software device: made once and kept. One page is drawn at a
+/// time; a caller on another thread than the one that made it serialises its calls (the factory is multi-threaded).
+/// Its fonts are the process-wide [`Fonts`].
 pub struct D2d {
     factory: ID2D1Factory1,
     device: ID2D1Device,
     dc: ID2D1DeviceContext,
-    dw: IDWriteFactory5,
-    loader: IDWriteInMemoryFontFileLoader,
     /// Flat caps, round joins, no dashes.
     solid: ID2D1StrokeStyle1,
-    faces: HashMap<(FaceKey, usize, usize), Face>,
 }
 
-// SAFETY: the D2D factory is `D2D1_FACTORY_TYPE_MULTI_THREADED`, the D3D11 device is free-threaded and the shared
-// DirectWrite factory is thread safe; the one device context is used by one caller at a time (every drawing call
-// takes `&mut D2d`).
+// SAFETY: the D2D factory is `D2D1_FACTORY_TYPE_MULTI_THREADED` and the D3D11 device is free-threaded; the one device
+// context is used by one caller at a time (every drawing call takes `&mut D2d`).
 unsafe impl Send for D2d {}
 
+/// Ends a page's draw when dropped (a panic in the middle of it): `EndDraw`, no target, the identity transform, so
+/// the context can draw the next page. Forgotten when the page ended normally.
+struct Drawing {
+    dc: ID2D1DeviceContext,
+}
+
+impl Drop for Drawing {
+    fn drop(&mut self) {
+        // SAFETY: COM calls on the context we hold; the result of `EndDraw` is moot after a panic.
+        unsafe {
+            let _ = self.dc.EndDraw(None, None);
+            self.dc.SetTarget(None::<&ID2D1Image>);
+            self.dc.SetTransform(&Matrix3x2::identity());
+        }
+    }
+}
+
 impl D2d {
-    /// The hardware device, the WARP software device when that fails.
+    /// The WARP software device. Printing does not use a hardware device: the same output as the tests, and no
+    /// device loss to recover from (a page only needs a GPU for the raster fallbacks).
     pub fn new() -> Result<D2d> {
-        D2d::make(false)
-    }
-
-    /// The WARP software device (the tests': no GPU, no window).
-    pub fn warp() -> Result<D2d> {
-        D2d::make(true)
-    }
-
-    fn make(warp_only: bool) -> Result<D2d> {
-        // SAFETY: factory, device and loader creation; every pointer is a local that outlives its call.
+        fonts()?;
+        // SAFETY: factory and device creation; every pointer is a local that outlives its call.
         unsafe {
             let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, None)?;
-            let make = |t: D3D_DRIVER_TYPE| -> Result<ID3D11Device> {
-                let mut dev: Option<ID3D11Device> = None;
-                D3D11CreateDevice(None, t, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut dev), None, None)?;
-                dev.ok_or_else(|| E_FAIL.into())
-            };
-            let d3d = if warp_only { make(D3D_DRIVER_TYPE_WARP)? } else { make(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| make(D3D_DRIVER_TYPE_WARP))? };
-            let dxgi: IDXGIDevice = d3d.cast()?;
+            let mut d3d: Option<ID3D11Device> = None;
+            D3D11CreateDevice(None, D3D_DRIVER_TYPE_WARP, HMODULE::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut d3d), None, None)?;
+            let dxgi: IDXGIDevice = d3d.ok_or_else(|| windows::core::Error::from(E_FAIL))?.cast()?;
             let device = factory.CreateDevice(&dxgi)?;
             let dc = device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             dc.SetDpi(96.0, 96.0);
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            let dw: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let loader = dw.CreateInMemoryFontFileLoader()?;
-            dw.RegisterFontFileLoader(&loader)?;
             let props = D2D1_STROKE_STYLE_PROPERTIES1 {
                 startCap: D2D1_CAP_STYLE_FLAT,
                 endCap: D2D1_CAP_STYLE_FLAT,
@@ -100,14 +162,13 @@ impl D2d {
                 transformType: D2D1_STROKE_TRANSFORM_TYPE_NORMAL,
             };
             let solid = factory.CreateStrokeStyle(&props, None)?;
-            Ok(D2d { factory, device, dc, dw, loader, solid, faces: HashMap::new() })
+            Ok(D2d { factory, device, dc, solid })
         }
     }
 
     /// The print control that writes the command lists as the pages of `target`'s document.
     pub fn print_control(&self, target: &IPrintDocumentPackageTarget) -> Result<ID2D1PrintControl> {
-        // SAFETY: COM calls on interfaces we own; the WIC factory needs COM initialised on this thread, which the
-        // print system's callbacks have.
+        // SAFETY: COM calls on interfaces we own; the WIC factory needs COM initialised on the calling thread (U7's).
         unsafe {
             let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
             // `rasterDPI` is only for what XPS cannot hold (nothing a page draws today).
@@ -122,19 +183,22 @@ impl D2d {
         self.record(scene, place, |sink| walk(scene, sink))
     }
 
-    /// A command list of what `draw` does to the sink (the page's fonts are `scene`'s).
+    /// A command list of what `draw` does to the sink (the page's fonts are `scene`'s). A panic in `draw` ends the draw
+    /// too (the context is usable for the next page).
     fn record(&mut self, scene: &Scene, place: Placement, draw: impl FnOnce(&mut dyn Sink)) -> Result<ID2D1CommandList> {
         // SAFETY: the context draws into a command list only for the span of this call; every pointer is a local.
         unsafe {
             let list = self.dc.CreateCommandList()?;
             self.dc.SetTarget(&list);
             self.dc.BeginDraw();
+            let drawing = Drawing { dc: self.dc.clone() };
+            let dc = self.dc.clone();
             let mut sink = PageSink::new(self, scene, place);
             draw(&mut sink);
             let failed = sink.finish();
-            let dc = sink.dc.clone();
             drop(sink);
             let ended = dc.EndDraw(None, None);
+            std::mem::forget(drawing);
             dc.SetTarget(None::<&ID2D1Image>);
             // The next user of the context (a replay, the next page) starts from the identity, not this page's transform.
             dc.SetTransform(&Matrix3x2::identity());
@@ -142,30 +206,6 @@ impl D2d {
             ended?;
             list.Close()?;
             Ok(list)
-        }
-    }
-
-    /// The DirectWrite face of `key` in `bytes`, made once.
-    fn face(&mut self, key: &FaceKey, bytes: &Arc<[u8]>) -> Result<(IDWriteFontFace, f32)> {
-        let id = (key.clone(), bytes.as_ptr() as usize, bytes.len());
-        if let Some(f) = self.faces.get(&id) {
-            return Ok((f.face.clone(), f.upem));
-        }
-        // SAFETY: the file reference keeps `owner` (hence the bytes) alive as long as it lives.
-        unsafe {
-            let owner: IPersist = Owner(bytes.clone()).into();
-            let file = self.loader.CreateInMemoryFontFileReference(&self.dw, bytes.as_ptr() as *const c_void, bytes.len() as u32, &owner)?;
-            let (mut supported, mut file_type, mut face_type, mut count) = (BOOL(0), DWRITE_FONT_FILE_TYPE_UNKNOWN, DWRITE_FONT_FACE_TYPE_UNKNOWN, 0u32);
-            file.Analyze(&mut supported, &mut file_type, Some(&mut face_type), &mut count)?;
-            if !supported.as_bool() {
-                return Err(windows::core::HRESULT(0x8898_5000_u32 as i32).into()); // DWRITE_E_FILEFORMAT
-            }
-            let face = self.dw.CreateFontFace(face_type, &[Some(file)], key.index, DWRITE_FONT_SIMULATIONS_NONE)?;
-            let mut m = DWRITE_FONT_METRICS::default();
-            face.GetMetrics(&mut m);
-            let upem = f32::from(m.designUnitsPerEm);
-            self.faces.insert(id, Face { face: face.clone(), upem });
-            Ok((face, upem))
         }
     }
 }
@@ -194,6 +234,7 @@ const TRI_PIXELS: f32 = 4_000_000.0;
 /// One page being drawn: the [`Sink`] the walker drives.
 struct PageSink<'a> {
     d: &'a mut D2d,
+    tris: Vec<([Pos2; 3], [Rgba8; 3])>,
     dc: ID2D1DeviceContext,
     factory: ID2D1Factory1,
     fonts: &'a FontBytes,
@@ -215,6 +256,7 @@ impl<'a> PageSink<'a> {
         unsafe { dc.SetTransform(&page) };
         PageSink {
             d,
+            tris: Vec::new(),
             dc,
             factory,
             fonts: &scene.fonts,
@@ -231,6 +273,7 @@ impl<'a> PageSink<'a> {
 
     /// The end of the page: the clip popped; the first error.
     fn finish(&mut self) -> Result<()> {
+        self.guard(|_| Ok(()));
         self.pop_clip();
         match self.err.take() {
             Some(e) => Err(e),
@@ -247,6 +290,15 @@ impl<'a> PageSink<'a> {
 
     /// Run `f` unless an earlier call failed; keep the first failure.
     fn guard(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) {
+        if !self.tris.is_empty() {
+            if self.err.is_none() {
+                if let Err(e) = self.flush_tris() {
+                    self.err = Some(e);
+                }
+            } else {
+                self.tris.clear();
+            }
+        }
         if self.err.is_none() {
             if let Err(e) = f(self) {
                 self.err = Some(e);
@@ -335,7 +387,7 @@ impl<'a> PageSink<'a> {
         let Some(bytes) = self.fonts.bytes.get(&run.face) else {
             return Err(E_FAIL.into());
         };
-        let (face, upem) = self.d.face(&run.face, bytes)?;
+        let Face { face, upem, .. } = fonts()?.face(&run.face, bytes)?;
         let brush = self.brush(run.color)?;
         // SAFETY: the glyph run and its description point into locals that outlive the call; the face reference in
         // the run is taken back out of its `ManuallyDrop` afterwards.
@@ -415,50 +467,69 @@ impl<'a> PageSink<'a> {
         Ok(())
     }
 
-    /// Direct2D has no triangle with a colour at each corner: it is drawn as a small premultiplied bitmap
-    /// (barycentric colours, 2 × 2 samples of coverage a pixel), the one fallback besides `image`.
-    fn gradient_tri_(&mut self, p: [Pos2; 3], c: [Rgba8; 3]) -> Result<()> {
+    /// Direct2D has no triangle with a colour at each corner: the collected triangles are drawn as one small
+    /// premultiplied bitmap (barycentric colours, 2 x 2 samples of coverage a pixel, a sample belongs to the first
+    /// triangle that holds it, so triangles that share an edge leave no seam), the one fallback besides `image`.
+    fn flush_tris(&mut self) -> Result<()> {
+        let tris = std::mem::take(&mut self.tris);
         let page = Rect::from_min_size(Pos2::ZERO, self.size);
-        let bounds = Rect::from_points(&p).intersect(self.clip.unwrap_or(page)).intersect(page);
-        if !(bounds.width() > 0.0 && bounds.height() > 0.0) {
+        let area = self.clip.unwrap_or(page).intersect(page);
+        let all = tris.iter().fold(Rect::NOTHING, |r, (p, _)| r.union(Rect::from_points(p))).intersect(area);
+        if !(all.width() > 0.0 && all.height() > 0.0) {
             return Ok(());
         }
-        let (x0, y0) = (bounds.min.x.floor(), bounds.min.y.floor());
-        let (x1, y1) = (bounds.max.x.ceil(), bounds.max.y.ceil());
+        let (x0, y0) = (all.min.x.floor(), all.min.y.floor());
+        let (x1, y1) = (all.max.x.ceil(), all.max.y.ceil());
         let (bw, bh) = (x1 - x0, y1 - y0);
         let k = (TRI_PIXELS / (bw * bh)).sqrt().min(1.0);
         let (w, h) = (((bw * k).ceil() as usize).max(1), ((bh * k).ceil() as usize).max(1));
         let (sx, sy) = (bw / w as f32, bh / h as f32);
-        let det = (p[1].y - p[2].y) * (p[0].x - p[2].x) + (p[2].x - p[1].x) * (p[0].y - p[2].y);
-        if det == 0.0 {
-            return Ok(());
-        }
-        let prem: [[f32; 4]; 3] = c.map(|c| {
-            let a = f32::from(c.a) / 255.0;
-            [f32::from(c.r) * a, f32::from(c.g) * a, f32::from(c.b) * a, a * 255.0]
-        });
-        let mut bgra = vec![0u8; w * h * 4];
-        for j in 0..h {
-            for i in 0..w {
-                let mut acc = [0.0f32; 4];
-                let mut covered = 0.0;
-                for (ox, oy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
-                    let q = Pos2::new(x0 + (i as f32 + ox) * sx, y0 + (j as f32 + oy) * sy);
-                    let l0 = ((p[1].y - p[2].y) * (q.x - p[2].x) + (p[2].x - p[1].x) * (q.y - p[2].y)) / det;
-                    let l1 = ((p[2].y - p[0].y) * (q.x - p[2].x) + (p[0].x - p[2].x) * (q.y - p[2].y)) / det;
-                    let l2 = 1.0 - l0 - l1;
-                    if l0 >= 0.0 && l1 >= 0.0 && l2 >= 0.0 {
-                        covered += 0.25;
-                        for (a, (v0, (v1, v2))) in acc.iter_mut().zip(prem[0].iter().zip(prem[1].iter().zip(prem[2].iter()))) {
-                            *a += 0.25 * (l0 * v0 + l1 * v1 + l2 * v2);
+        const SAMPLES: [(f32, f32); 4] = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)];
+        // Per pixel: the premultiplied colour sum (r, g, b, a) of its claimed samples and which samples are claimed.
+        let mut acc = vec![[0.0f32; 4]; w * h];
+        let mut claimed = vec![0u8; w * h];
+        for (p, c) in &tris {
+            let det = (p[1].y - p[2].y) * (p[0].x - p[2].x) + (p[2].x - p[1].x) * (p[0].y - p[2].y);
+            if det == 0.0 {
+                continue;
+            }
+            let prem: [[f32; 4]; 3] = c.map(|c| {
+                let a = f32::from(c.a) / 255.0;
+                [f32::from(c.r) * a, f32::from(c.g) * a, f32::from(c.b) * a, a * 255.0]
+            });
+            let bb = Rect::from_points(p).intersect(all);
+            if bb.max.x < bb.min.x || bb.max.y < bb.min.y {
+                continue;
+            }
+            let i0 = (((bb.min.x - x0) / sx).floor().max(0.0)) as usize;
+            let i1 = ((((bb.max.x - x0) / sx).ceil()) as usize).min(w);
+            let j0 = (((bb.min.y - y0) / sy).floor().max(0.0)) as usize;
+            let j1 = ((((bb.max.y - y0) / sy).ceil()) as usize).min(h);
+            for j in j0..j1 {
+                for i in i0..i1 {
+                    for (n, (ox, oy)) in SAMPLES.iter().enumerate() {
+                        if claimed[j * w + i] & (1 << n) != 0 {
+                            continue;
+                        }
+                        let q = Pos2::new(x0 + (i as f32 + ox) * sx, y0 + (j as f32 + oy) * sy);
+                        let l0 = ((p[1].y - p[2].y) * (q.x - p[2].x) + (p[2].x - p[1].x) * (q.y - p[2].y)) / det;
+                        let l1 = ((p[2].y - p[0].y) * (q.x - p[2].x) + (p[0].x - p[2].x) * (q.y - p[2].y)) / det;
+                        let l2 = 1.0 - l0 - l1;
+                        if l0 >= 0.0 && l1 >= 0.0 && l2 >= 0.0 {
+                            claimed[j * w + i] |= 1 << n;
+                            for (a, (v0, (v1, v2))) in acc[j * w + i].iter_mut().zip(prem[0].iter().zip(prem[1].iter().zip(prem[2].iter()))) {
+                                *a += 0.25 * (l0 * v0 + l1 * v1 + l2 * v2);
+                            }
                         }
                     }
                 }
-                if covered > 0.0 {
-                    let o = (j * w + i) * 4;
-                    let q = |v: f32| v.round().clamp(0.0, 255.0) as u8;
-                    bgra[o..o + 4].copy_from_slice(&[q(acc[2]), q(acc[1]), q(acc[0]), q(acc[3])]);
-                }
+            }
+        }
+        let mut bgra = vec![0u8; w * h * 4];
+        let q = |v: f32| v.round().clamp(0.0, 255.0) as u8;
+        for (o, a) in acc.iter().enumerate() {
+            if claimed[o] != 0 {
+                bgra[o * 4..o * 4 + 4].copy_from_slice(&[q(a[2]), q(a[1]), q(a[0]), q(a[3])]);
             }
         }
         let bmp = self.bitmap(w, h, &bgra)?;
@@ -560,7 +631,10 @@ impl Sink for PageSink<'_> {
     }
 
     fn gradient_tri(&mut self, p: [Pos2; 3], c: [Rgba8; 3]) {
-        self.guard(|s| s.gradient_tri_(p, c));
+        // Collected: the triangles of a mesh are drawn as one bitmap when the next call comes (no seams between them).
+        if self.err.is_none() {
+            self.tris.push((p, c));
+        }
     }
 
     fn glyph_run(&mut self, run: &GlyphRun) {
