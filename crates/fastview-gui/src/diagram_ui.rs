@@ -270,7 +270,7 @@ fn font() -> FontId {
 
 /// `%g` with an SI prefix: (text, prefix).
 fn g_si(v: f64) -> (String, &'static str) {
-    let (s, p) = fvb_core::omp::si(v);
+    let (s, p) = fvb_core::views::si(v);
     (fvb_core::views::fmt_g(s), p)
 }
 
@@ -1271,7 +1271,7 @@ impl App {
         // «0» on the other three edges, `0x439b3a`–`0x439d7d`).
         let g_signed = |v: f64| if v == 0.0 && v.is_sign_negative() { "-0".to_string() } else { fvb_core::views::fmt_g(v) };
         let fmt2 = |axis: &str, a: f64, b: f64, ub: &str| {
-            let (sb, pb) = fvb_core::omp::si(b);
+            let (sb, pb) = fvb_core::views::si(b);
             format!(" {axis}: {} {}, {} {pb}{}", g_signed(a), fvb_core::units::ru("Ohm"), g_signed(sb), fvb_core::units::ru(ub))
         };
         // The circle plane's edges in the original's order of operations:

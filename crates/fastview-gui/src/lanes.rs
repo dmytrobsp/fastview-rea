@@ -335,7 +335,7 @@ impl OscView<'_> {
                 // whatever the scroll position.
                 let end_x = (left + g::base_bar_len(s.len(), f, doc.lane_ratio(*lane))).min(plot_right);
                 pp.rect_filled(Rect::from_min_max(Pos2::new(left, mid - 2.0), Pos2::new(end_x, mid + 2.0)), 0.0, Color32::from_rgb(150, 150, 255));
-                let fill = if r.selected(doc) { Color32::from_rgb(253, 219, 102) } else { digital_fill(doc.dig(*i).omp) };
+                let fill = if r.selected(doc) { Color32::from_rgb(253, 219, 102) } else { DIGITAL_FILL };
                 let red = Color32::from_rgb(200, 0, 0);
                 // The painter's runs and transition ticks (`0x42a0f0`), x
                 // from leftW, GDI rectangles mid−6..mid+6.
@@ -1019,18 +1019,9 @@ fn paste_icon(p: &egui::Painter, at: Pos2, large: bool) {
 
 /// The fill of a digital lane's "1" runs: the channel's own colour
 /// (`ch+0x110`, the brush at `0x42a18d`) — (255, 255, 100) from every
-/// channel constructor (`0x4225d7`, `0x424070`, …), (249, 175, 172) for the
-/// ОМП flags (`0x4245a0` from `0x42ead0`); the name text keeps the table
-/// colour by place (L9.170).
+/// channel constructor (`0x4225d7`, `0x424070`, …); the name text keeps the
+/// table colour by place (L9.170).
 pub const DIGITAL_FILL: Color32 = Color32::from_rgb(255, 255, 100);
-
-fn digital_fill(omp: bool) -> Color32 {
-    if omp {
-        Color32::from_rgb(249, 175, 172)
-    } else {
-        DIGITAL_FILL
-    }
-}
 
 /// The runs of a lane's polyline. A lane with any finite sample is one Polyline through every point, the non-finite
 /// ones on the baseline row (clone, #243: formula lanes with samples out of range, lines between the baseline marks
@@ -2549,7 +2540,7 @@ impl App {
             }
         }
         // 57637 (`0x45bf88`): the clipboard format and no pending channel.
-        let can_paste = self.clip.available() && !crate::omp_ui::has_pending_paste(doc);
+        let can_paste = self.clip.available() && !crate::merge_ui::has_pending_paste(doc);
         let (time_unit, grid, band) = (self.time_unit, self.show_grid, doc.diff_band);
         let mut chosen: Option<MenuCmd> = None;
         // The keyboard state: reset for a new menu, rows counted afresh.

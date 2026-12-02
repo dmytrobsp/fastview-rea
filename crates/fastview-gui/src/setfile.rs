@@ -4,7 +4,7 @@
 //! Read (`0x44f5b0`, from the `.cfg` / `.cff` loaders): the tree replaces
 //! the document's, then comments (unless loading settings by 32860),
 //! `Oscillogram` (rate, code page — a stored one wins over the guess), every
-//! channel's section, the formula channels, ОМП, the diagram pairs; the
+//! channel's section, the formula channels, the diagram pairs; the
 //! diagram windows and the view read their own sections (`Circle Chart`,
 //! `Diff Chart`, `Vector Chart`, `Frequency Chart`, `View`) when they attach,
 //! and their toggles write straight into the tree.
@@ -125,9 +125,9 @@ fn from_colorref(v: u32) -> egui::Color32 {
 }
 
 /// Formula channels (the calculation manager `doc+0x190` holds only these;
-/// merged, pending and ОМП channels carry no formula).
+/// merged and pending channels carry no formula).
 pub(crate) fn is_formula(c: &crate::app::Computed) -> bool {
-    c.formula != "ОМП" && c.formula != crate::merge_ui::PENDING
+    c.formula != crate::merge_ui::PENDING
 }
 
 /// The commands whose handlers call `SetModifiedFlag` even when the state
@@ -218,8 +218,8 @@ impl Doc {
     }
 
     /// The file-name keys after channels were appended past `nb` analog /
-    /// `nd` digital ones and are about to move to `at_a` / `at_d` (merge,
-    /// the ОМП's flags): each key follows its channel, a new one keyed by
+    /// `nd` digital ones and are about to move to `at_a` / `at_d` (merge):
+    /// each key follows its channel, a new one keyed by
     /// its own name. Called before the channels move.
     pub fn move_appended_keys(&mut self, at_a: usize, nb: usize, at_d: usize, nd: usize) {
         // The names' bytes kept by «Кодировка» move alike (a new name's are
@@ -248,32 +248,12 @@ impl Doc {
         let old = std::mem::take(&mut self.set.keys);
         let own = |id: &str| comtrade::decode_bytes(&crate::recdlg::shown_bytes_of(id, self.read_enc, self.codepage), Encoding::Cp1251);
         let mut a: Vec<String> = self.osc.analog.iter().enumerate().map(|(i, c)| old.get(i).filter(|_| i < nb).cloned().unwrap_or_else(|| own(&c.id))).collect();
-        // The ОМП's flags are named from the program's own strings, 1251
-        // text in any record (a UTF-8 record's `.set` still has «КЗ фазы»,
-        // not the UTF-8 bytes read as 1251; a clone run, #28).
-        let omp = |k: usize| self.dig_flags.get(k).is_some_and(|f| f.omp);
-        let mut d: Vec<String> = self.osc.digital.iter().enumerate().map(|(k, c)| old.get(nb + k).filter(|_| k < nd).cloned().unwrap_or_else(|| if omp(k) { c.id.clone() } else { own(&c.id) })).collect();
+        let mut d: Vec<String> = self.osc.digital.iter().enumerate().map(|(k, c)| old.get(nb + k).filter(|_| k < nd).cloned().unwrap_or_else(|| own(&c.id))).collect();
         let (ka, kd) = (a.len() - nb, d.len() - nd);
         a[at_a..].rotate_right(ka);
         d[at_d..].rotate_right(kd);
         a.extend(d);
         self.set.keys = a;
-    }
-
-    /// Drop the keys of the digital channels not kept (the ОМП's clear).
-    pub fn retain_digital_keys(&mut self, keep: &[bool]) {
-        let na = self.osc.analog.len();
-        if self.name_raw.len() == 2 + na + keep.len() {
-            let mut it = keep.iter();
-            let digital: Vec<_> = self.name_raw.split_off(2 + na).into_iter().filter(|_| *it.next().unwrap_or(&true)).collect();
-            self.name_raw.extend(digital);
-        }
-        if self.set.keys.len() <= na {
-            return;
-        }
-        let mut it = keep.iter();
-        let digital = self.set.keys.split_off(na).into_iter().filter(|_| *it.next().unwrap_or(&true));
-        self.set.keys.extend(digital);
     }
 
     /// Remember the channels' file names (after the names were decoded).
@@ -407,16 +387,6 @@ impl Doc {
         true
     }
 
-    /// Digital channel `k` shows an alias now (`+0x6c` non-empty): kept as
-    /// typed across «Кодировка», or a name that differs from the file's.
-    pub(crate) fn digital_shows_alias(&self, k: usize) -> bool {
-        let p = 2 + self.osc.analog.len() + k;
-        match self.name_raw.get(p).filter(|_| self.name_raw.len() == 2 + self.osc.analog.len() + self.osc.digital.len()) {
-            Some(r) => r.alias,
-            None => !self.alias(self.osc.analog.len() + k, &self.osc.digital[k].id).is_empty(),
-        }
-    }
-
     /// `AliasName`: the displayed name when it differs from the file's.
     fn alias(&self, i: usize, id: &str) -> String {
         let file = self.file_name(i);
@@ -479,15 +449,13 @@ impl Doc {
     fn digital_flags(&self, k: usize) -> u32 {
         let f = self.dig(k);
         let bit = |on: bool, b: u32| if on { b } else { 0 };
-        bit(self.digital_visible.get(k).copied().unwrap_or(true), flag::VISIBLE) | mode_bits(f.mode) | bit(f.remove_dc, flag::REMOVE_DC) | bit(f.invert, flag::INVERT) | bit(self.dig_computed(k), flag::COMPUTED)
+        bit(self.digital_visible.get(k).copied().unwrap_or(true), flag::VISIBLE) | mode_bits(f.mode) | bit(f.remove_dc, flag::REMOVE_DC) | bit(f.invert, flag::INVERT)
     }
 
-    /// The record as the `.cfg` / `.cff` writers see it: the ОМП's flag
-    /// channels (bit 13) left out (VM: `7,6A,1D` after a run), the others
-    /// numbered by their place among all digital channels (VM: «4,
-    /// <name> …» after the three flags); likewise the analog channels by
-    /// their place among all analog-kind records, a pasted lane before them
-    /// counting (VM, #28).
+    /// The record as the `.cfg` / `.cff` writers see it: the digital
+    /// channels numbered by their place among all digital channels, the
+    /// analog channels by their place among all analog-kind records, a
+    /// pasted lane before them counting (VM, #28).
     fn file_record(&self) -> (std::borrow::Cow<'_, fvb_core::Oscillogram>, comtrade::Numbers) {
         let pending_before = |analog: bool| -> Vec<usize> {
             (0..self.computed.len())
@@ -502,14 +470,8 @@ impl Doc {
         let (pa, pd) = (pending_before(true), pending_before(false));
         let analog: Vec<usize> = (0..self.osc.analog.len()).map(|i| i + 1 + pa.iter().filter(|&&a| a <= i).count()).collect();
         let place = |k: usize| k + 1 + pd.iter().filter(|&&d| d <= k).count();
-        if !(0..self.osc.digital.len()).any(|k| self.dig_computed(k)) {
-            let digital = if pd.is_empty() { Vec::new() } else { (0..self.osc.digital.len()).map(place).collect() };
-            return (std::borrow::Cow::Borrowed(&self.osc), comtrade::Numbers { analog: if pa.is_empty() { Vec::new() } else { analog }, digital });
-        }
-        let keep: Vec<usize> = (0..self.osc.digital.len()).filter(|&k| !self.dig_computed(k)).collect();
-        let mut osc = self.osc.clone();
-        osc.digital = keep.iter().map(|&k| self.osc.digital[k].clone()).collect();
-        (std::borrow::Cow::Owned(osc), comtrade::Numbers { analog: if pa.is_empty() { Vec::new() } else { analog }, digital: keep.iter().map(|&k| place(k)).collect() })
+        let digital = if pd.is_empty() { Vec::new() } else { (0..self.osc.digital.len()).map(place).collect() };
+        (std::borrow::Cow::Borrowed(&self.osc), comtrade::Numbers { analog: if pa.is_empty() { Vec::new() } else { analog }, digital })
     }
 
     /// The modelled bits replace their stored values; the others (bits we
@@ -531,7 +493,7 @@ impl Doc {
 
     /// `0x44cbc0` minus the serialisation: update the tree in place from the
     /// document. `print` = the change detector's variant (visibility, which
-    /// 32845–32848 change without marking the document, and ОМП / pending
+    /// 32845–32848 change without marking the document, and pending
     /// channels left out).
     pub fn store_settings(&self, t: &mut SetTree, print: bool) {
         // Sections and subtrees the original's reads get or create
@@ -545,7 +507,6 @@ impl Doc {
         // The calculation manager's list (kill-active's rows and their order included, `0x4153a0`).
         let calc = self.definition_pairs();
         recset::write_calculated(t.section_mut("CalculatedChannels"), &calc);
-        recset::write_omp(t.section_mut("WrongPlaceFinding"), &self.omp.params);
         let mask = if print { !flag::VISIBLE } else { u32::MAX };
         let known_a = (1 << 13) - 1;
         for i in 0..self.osc.analog.len() {
@@ -567,11 +528,6 @@ impl Doc {
         }
         let na = self.osc.analog.len();
         for k in 0..self.osc.digital.len() {
-            // The ОМП run's phase lanes are not a change (it never marks
-            // the document, `0x4a00b0`).
-            if print && self.dig(k).omp {
-                continue;
-            }
             let key = self.file_key(na + k);
             let known_d = flag::VISIBLE | flag::MODE_INSTANT | flag::MODE_RMS | flag::MODE_HARMONIC | flag::REMOVE_DC | flag::INVERT | flag::COMPUTED;
             let (primary_mul, secondary_mul) = Self::kept_ratios(t, &key);
@@ -579,15 +535,7 @@ impl Doc {
                 show_flags: Self::merged_flags(t, &key, self.digital_flags(k), known_d) & mask,
                 primary_mul,
                 secondary_mul,
-                // The ОМП's flags show their stored names: no alias, in any
-                // code page (#66).
-                // A flag the run made has none (#66); one that took over a
-                // channel showing a user alias keeps it (`0x425f90`, #114).
-                alias: match self.dig(k) {
-                    f if f.omp && f.omp_alias => self.osc.digital[k].id.clone(),
-                    f if f.omp => String::new(),
-                    _ => self.alias(na + k, &self.osc.digital[k].id),
-                },
+                alias: self.alias(na + k, &self.osc.digital[k].id),
                 custom_color: self.dig(k).color.map(colorref),
             };
             recset::write_channel(t.section_mut(&key), &rec);
@@ -832,18 +780,15 @@ impl Doc {
                 };
                 let r = recset::read_channel(&sec, &cur);
                 d.digital_visible[k] = r.show_flags & flag::VISIBLE != 0;
-                *d.dig_mut(k) = crate::app::DigFlags { invert: r.show_flags & flag::INVERT != 0, remove_dc: r.show_flags & flag::REMOVE_DC != 0, mode: mode_of(r.show_flags), color: r.custom_color.map(from_colorref), omp: d.dig(k).omp, omp_alias: d.dig(k).omp_alias };
+                *d.dig_mut(k) = crate::app::DigFlags { invert: r.show_flags & flag::INVERT != 0, remove_dc: r.show_flags & flag::REMOVE_DC != 0, mode: mode_of(r.show_flags), color: r.custom_color.map(from_colorref) };
                 if !r.alias.is_empty() {
                     d.osc.digital[k].id = r.alias;
                     d.mark_alias(ChanKey::Digital(k), true);
                 }
             }
         }
-        // The formula channels, ОМП, then the new channels' own sections.
+        // The formula channels, then the new channels' own sections.
         let calc = d.set.tree.section("CalculatedChannels").map(recset::read_calculated).unwrap_or_default();
-        if let Some(p) = d.set.tree.section("WrongPlaceFinding").and_then(recset::read_omp) {
-            d.omp.params = p;
-        }
         let pairs = |c: Option<&SetNode>, keys| -> Vec<crate::diagram::ChanPair> {
             c.map(|c| recset::read_pairs(c, keys)).unwrap_or_default().into_iter().map(|p| crate::diagram::ChanPair { a: p.a, b: p.b, on: p.visible }).collect()
         };
@@ -937,7 +882,6 @@ impl Doc {
         self.set.tree.load_path(&recset::set_path(path));
         let pass = self.settings_read(false);
         // The one build, with the `.set`'s flags, modes, ratios and rate in place (`0x44f5b0`), counted (#32, #289).
-        // The ОМП is not shown in a document just opened: no re-run to do.
         self.recompute_signals_counted(prog);
         // After «Отмена» the document is thrown away: no formula batch for it.
         if prog.is_some_and(|p| p.cancelled()) {
@@ -1460,54 +1404,6 @@ mod tests {
         app.save_doc_to(di, Path::new(target)).expect("saved");
     }
 
-    /// `FV_OMP_DUMP=<record>,<file.omp>,<target> cargo test omp_dump`: an
-    /// isolated-neutral description (channels 0–2 the currents, 3–5 the line
-    /// voltages, Inom 1000, one 10 km section R 0.1 / X 0.4) written as an
-    /// `.omp`, run on the record, the record saved as `target` — for a
-    /// comparison with the original loading the same file (W4.2).
-    #[test]
-    fn omp_dump() {
-        let Ok(v) = std::env::var("FV_OMP_DUMP") else { return };
-        let parts: Vec<&str> = v.split(',').collect();
-        let mut app = App::new();
-        app.persist = false;
-        let di = open(&mut app, Path::new(parts[0]));
-        let ids: Vec<String> = app.docs[di].osc.analog.iter().map(|c| c.id.clone()).collect();
-        let mut p = fvb_core::omp_params::OmpParams::default();
-        let st = &mut p.stations[0];
-        st.inom = std::env::var("FV_OMP_INOM").unwrap_or_else(|_| "1000".into());
-        (st.ia, st.ib, st.ic) = (ids[0].clone(), ids[1].clone(), ids[2].clone());
-        (st.uab, st.ubc, st.uca) = (ids[3].clone(), ids[4].clone(), ids[5].clone());
-        st.sections.push(fvb_core::omp_params::SectionParams { length: "10".into(), supports: "30".into(), r: "0.1".into(), x: "0.4".into(), ..Default::default() });
-        std::fs::write(parts[1], fvb_core::recset::omp_file_bytes(&p)).expect("omp written");
-        app.docs[di].omp.params = p;
-        app.dispatch(crate::app::Command::OmpAnalysis);
-        eprintln!("ОМП: {:?}", app.omp_ui.bar);
-        // `FV_OMP_REPORT=<file.txt>`: the bar's «Сохранить...» bytes.
-        if let (Ok(out), Some(text)) = (std::env::var("FV_OMP_REPORT"), app.omp_report()) {
-            std::fs::write(out, fvb_core::omp_params::utf16le_crlf(&text)).expect("report written");
-        }
-        app.save_doc_to(di, Path::new(parts[2])).expect("saved");
-    }
-
-    /// `FV_OMP_FILE=<file.omp> [FV_OMP_INOM=<text>] [FV_OMP_SECTION=<length>] cargo test omp_file_dump`:
-    /// the `.omp` of «Сохранить» for the default parameters, with the
-    /// first station's rated current and one section's length typed in — for
-    /// a byte compare with the original's after the same entries by hand
-    /// (W4.2, #28).
-    #[test]
-    fn omp_file_dump() {
-        let Ok(out) = std::env::var("FV_OMP_FILE") else { return };
-        let mut p = fvb_core::omp_params::OmpParams::default();
-        if let Ok(v) = std::env::var("FV_OMP_INOM") {
-            p.stations[0].inom = v;
-        }
-        if let Ok(v) = std::env::var("FV_OMP_SECTION") {
-            p.stations[0].sections.push(fvb_core::omp_params::SectionParams { length: v, ..Default::default() });
-        }
-        std::fs::write(out, fvb_core::recset::omp_file_bytes(&p)).expect("omp written");
-    }
-
     /// `FV_CLIP_DUMP=<record>,<file> cargo test clip_dump`: open a record,
     /// select its first analog channel and write the clipboard document as
     /// Copy puts it up (UTF-16LE, a NUL at the end) — for a byte compare
@@ -1634,11 +1530,11 @@ mod tests {
         d
     }
 
-    /// A channel inserted in front of the record's digital ones (the ОМП's
-    /// flags) moves the file-name keys with it, is left out of the record
-    /// files and still counts in their numbering (VM, WIN_1999).
+    /// A channel inserted in front of the record's digital ones (a merged
+    /// one) moves the file-name keys with it, keyed by its own name, and
+    /// the record's channels keep their numbering.
     #[test]
-    fn inserted_flags_keep_the_keys_and_the_numbering() {
+    fn an_inserted_digital_channel_moves_the_keys_with_it() {
         let dir = temp_dir("flags");
         let mut app = App::new();
         app.persist = false;
@@ -1648,19 +1544,14 @@ mod tests {
         assert!(nd > 0, "the demo record has digital channels");
         let first = d.file_key(na);
         let samples = vec![false; d.osc.sample_count()];
-        d.osc.digital.push(fvb_core::DigitalChannel { index: nd as u32 + 1, id: crate::omp_ui::KZ_PHASES[0].into(), phase: String::new(), normal: 0, samples, own_rate: 0.0 });
+        d.osc.digital.push(fvb_core::DigitalChannel { index: nd as u32 + 1, id: "Inserted".into(), phase: String::new(), normal: 0, samples, own_rate: 0.0 });
         d.digital_visible.resize(nd + 1, true);
-        d.dig_mut(nd).omp = true;
         d.move_appended(na, na, 0, nd);
-        assert_eq!(d.file_key(na), crate::omp_ui::KZ_PHASES[0]);
+        assert_eq!(d.file_key(na), "Inserted");
         assert_eq!(d.file_key(na + 1), first);
         let (rec, no) = d.file_record();
-        assert_eq!(rec.digital.len(), nd);
-        assert_eq!(no.digital, (2..=nd + 1).collect::<Vec<_>>());
-        let keep: Vec<bool> = (0..=nd).map(|k| k > 0).collect();
-        d.retain_digital_keys(&keep);
-        d.osc.digital.remove(0);
-        assert_eq!(d.file_key(na), first);
+        assert_eq!(rec.digital.len(), nd + 1);
+        assert!(no.digital.is_empty(), "no pasted lane: the writers number the channels as they are");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2046,32 +1937,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A UTF-8 record keeps the ОМП flags' section names as the program's own
-    /// text in the `.set` (the original's, in a clone run); the UTF-8 bytes
-    /// of a name read as 1251 are only the file's own channels' keys (#28).
-    #[test]
-    fn omp_flags_in_a_utf8_record_keep_their_own_names_as_keys() {
-        let dir = temp_dir("flags8");
-        let cfg = dir.join("rec.cfg");
-        let text = DEMO_CFG.replacen(",1999", ",2013", 1);
-        std::fs::write(&cfg, text).unwrap();
-        std::fs::write(dir.join("rec.dat"), DEMO_DAT).unwrap();
-        let mut app = App::new();
-        app.persist = false;
-        let di = open(&mut app, &cfg);
-        let d = &mut app.docs[di];
-        assert_eq!(d.read_enc, Encoding::Utf8, "the demo is UTF-8");
-        let (na, nd) = (d.osc.analog.len(), d.osc.digital.len());
-        let samples = vec![false; d.osc.sample_count()];
-        d.osc.digital.push(fvb_core::DigitalChannel { index: nd as u32 + 1, id: crate::omp_ui::KZ_PHASES[0].into(), phase: String::new(), normal: 0, samples, own_rate: 0.0 });
-        d.digital_visible.resize(nd + 1, true);
-        d.dig_flags.resize(nd + 1, Default::default());
-        d.dig_mut(nd).omp = true;
-        d.move_appended(na, na, 0, nd);
-        assert_eq!(d.file_key(na), crate::omp_ui::KZ_PHASES[0]);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     fn write_record(dir: &Path) -> PathBuf {
         let cfg = dir.join("rec.cfg");
         std::fs::write(&cfg, DEMO_CFG).unwrap();
@@ -2254,6 +2119,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #324: a `.set` of a version that had the fault-location feature (a `WrongPlaceFinding` section with its
+    /// stations and sections) opens with no box and no change to the record; its own settings are read as before,
+    /// and the section stays as read when the file is saved again.
+    #[test]
+    fn a_set_with_an_unused_fault_location_section_loads_cleanly_and_keeps_it() {
+        let dir = temp_dir("wpf");
+        let cfg = write_record(&dir);
+        let xml = "<settings><category name=\"CalculatedChannels\" Channel0=\"X,Ua+Ub\"/>            <category name=\"WrongPlaceFinding\" type=\"2\" ver=\"2\" method=\"2\"><category name=\"Station1\" In=\"321\" Ia=\"Ia\">            <category comment=\"\" lenght=\"7\" name=\"Section1\" r1=\"0.25\"/></category></category></settings>";
+        std::fs::write(dir.join("rec.set"), fvb_core::settree::utf16le_crlf(xml)).unwrap();
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &cfg);
+        assert!(app.dlg.alert().is_none(), "no box: {:?}", app.dlg.alert());
+        assert!(!app.docs[di].set.modified, "nothing changed");
+        assert_eq!(app.docs[di].computed.len(), 1, "the settings it still uses are read");
+        app.docs[di].set.modified = true;
+        assert!(app.save_active());
+        let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
+        assert!(text.contains("name=\"WrongPlaceFinding\"") && text.contains("In=\"321\"") && text.contains("r1=\"0.25\""), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn settings_survive_save_and_reopen() {
         let dir = temp_dir("roundtrip");
@@ -2273,8 +2160,6 @@ mod tests {
             d.comments.push(lvl);
             crate::chandlg::rename(d, ChanKey::Analog(2), "Uc'").unwrap();
             d.dif_pairs.push(crate::diagram::ChanPair::new("Ia", "Ib"));
-            d.omp.params.method = fvb_core::omp_params::GROUNDED;
-            d.omp.params.stations[0].ia = "Ia".into();
         }
         app.recompute_doc(di);
         app.append_computed(&[("X".into(), "Ua+Ub".into())]).unwrap();
@@ -2316,8 +2201,6 @@ mod tests {
         assert!(d.chans[4].stats.minmax);
         assert_eq!(d.osc.analog[2].id, "Uc'");
         assert_eq!(d.dif_pairs, vec![crate::diagram::ChanPair::new("Ia", "Ib")]);
-        assert_eq!(d.omp.params.method, fvb_core::omp_params::GROUNDED);
-        assert_eq!(d.omp.params.stations[0].ia, "Ia");
         assert_eq!(d.computed.len(), 1);
         assert_eq!((d.computed[0].name.as_str(), d.computed[0].formula.as_str()), ("X", "Ua+Ub"));
         assert!(d.dig(0).invert, "a digital channel's ShowFlags carry its invert");

@@ -147,8 +147,7 @@ misbehaves and the better behaviour is obvious (the maintainer,
   levels and areas stop drawing (ledger L9.227) and the quick-analysis
   pages forget their picks. Ours rewrites what named a channel to its new
   name — the formula channels' references (digital channels' included),
-  the differential / R-X pairs, the quick-analysis pages' stored picks, the
-  ОМП stations' channels and the vector diagram's angle reference — and
+  the differential / R-X pairs, the quick-analysis pages' stored picks and the vector diagram's angle reference — and
   keeps the levels and areas on their channel. A name that stands for two
   channels on either side (866 reads «В» and «С» alike, as «T») is not
   followed: that reference fails as in the original instead of reading the
@@ -359,10 +358,6 @@ misbehaves and the better behaviour is obvious (the maintainer,
   diagram's pane, an Alt+F4 did nothing in the original (the window stayed and nothing was saved); on its own Alt+F4
   closes the window. The cause was not read. Ours closes the window every time. Reason: it looks like a focus slip,
   not a designed behaviour; the record: L9.278.
-- **«Участок» in «Параметры ОМП» after it disables itself (#43).** After the toolbar's «Участок» is pressed and the
-  command disables itself, the original's button stays in its hot face, not refreshed, under the pointer until the
-  pointer moves. Ours repaints on the next frame: a disabled button is never hot. Reason: a repaint lag, not a
-  feature; the record: L9.333.
 - **The «Каналы» rename with pair rows (#43).** The original's in-place rename stores the list item index the edit
   was opened on (`0x435c31`) and the commit (`0x435c80`) uses it as the index into the record vector
   (`0x435eb2`, `0x435f57`; also the duplicate-name scan's self-skip, `0x435da1`). With a differential or an R/X pair
@@ -422,3 +417,13 @@ misbehaves and the better behaviour is obvious (the maintainer,
   save and reopen (866 / 1251 are); after the first box a failing formula of a quick analysis adds nothing and says
   nothing more. Reason: a box that repeats after every operation blocks the work and tells the user nothing new; the
   user's decision of 2026-12-01.
+- **No ОМП (fault location) (#324).** The original has a ribbon tab «ОМП» with a panel of two buttons: «Параметры»
+  opens the dialog «Параметры ОМП» (the line's stations, sections and channels, in a tree and a property grid, with
+  the settings loaded from and saved to `.omp` files) and «Анализ» runs the single- or double-ended location, shows
+  its result in a bar under the ribbon (with «Сохранить...» for a `.txt` report) and adds the channel «Lкз» and the
+  flags «КЗ фазы А / B / C» to the record. Ours has none of it: no tab (the ribbon's one tab is «Главная»), no
+  buttons, no dialog, no result bar, no result channels; the engine and the `.omp` files are gone too. A `.set` that
+  carries the settings (its `WrongPlaceFinding` section) opens with no box and no change; ours does not read the
+  section and keeps it as it was read when the `.set` is saved again (the `.set` saved for an ordinary record no longer has the
+  default section the original always writes). Reason: the user does not use the feature; the
+  decision of 2026-12-02.
