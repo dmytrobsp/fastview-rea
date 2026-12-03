@@ -718,6 +718,19 @@ fn draw_mesh(acc: &mut [[f32; 3]], w: usize, h: usize, m: &epaint::Mesh, clip: R
 mod tests {
     use super::*;
 
+    /// A slice (an oversampled layer) is drawn at exactly one pixel a point when the smooth raster's density is below that,
+    /// and at its own density above it; a layer that is not oversampled keeps the density it is given (#334, the cost).
+    #[test]
+    fn a_slice_is_drawn_at_one_pixel_a_point_in_the_smooth_raster() {
+        let layer = |scale: f32, oversample: f32| Layer { shapes: Vec::new(), scale, offset: Vec2::ZERO, clip: None, crisp: false, oversample, size: Vec2::new(100.0, 100.0), raster: None };
+        for (scale, ss, want) in [(0.4f32, 1usize, 1.0f32), (0.4, 2, 1.0), (0.3, 2, 1.0), (0.4, 3, 1.2), (0.7, 3, 2.1)] {
+            let slice = layer(scale, (1.0 / scale).ceil()).smoothed(ss as f32);
+            assert!((slice.density() - want).abs() < 1e-4, "scale {scale} x {ss}: density {}", slice.density());
+        }
+        let plain = layer(0.4, 1.0).smoothed(2.0);
+        assert!((plain.density() - 0.8).abs() < 1e-4 && plain.oversample == 1.0, "a plain layer keeps scale x ss");
+    }
+
     /// The smooth and crisp switches come back when the closure panics: a failed page must not leave every later page's
     /// pens smooth (crisp ones lost) on the thread.
     #[test]

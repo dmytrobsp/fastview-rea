@@ -922,12 +922,12 @@ pub fn layout_dpi(job: &Job, want: [usize; 2]) -> f32 {
 }
 
 /// How much to supersample a sheet laid out at `dpi` for a preview shown `want` px wide: about 3 samples across a shown
-/// pixel in all (layout × supersampling = 3 × the shown resolution), so a layout already finer than the shown size (the
+/// pixel in all (rounded to the nearest whole factor) (layout × supersampling = 3 × the shown resolution), so a layout already finer than the shown size (the
 /// 110-dpi floor under a small preview) is not supersampled again (a cold preview costs about what the unsampled one
 /// did); 1 to 3.
 pub fn sheet_ss(job: &Job, want: [usize; 2], dpi: f32) -> usize {
     let shown = want[0] as f32 / (job.dev.sheet_mm.0 / 25.4).max(1e-3);
-    ((3.0 * shown / dpi).ceil() as usize).clamp(1, 3)
+    ((3.0 * shown / dpi).round() as usize).clamp(1, 3)
 }
 
 /// The supersampling of a sheet of `size` px: 3 × 3 per pixel, less for a big one so the raster stays within 16 Mpx (a
@@ -1381,7 +1381,7 @@ mod tests {
             assert!(dpi * ss as f32 <= (3.0 * shown).max(dpi) + dpi, "w {w}: layout {dpi} x {ss} for {shown} shown");
             assert!((1..=3).contains(&ss), "w {w}");
         }
-        assert_eq!((sheet_ss(&job, [91, 130], 110.0), sheet_ss(&job, [301, 427], 110.0), sheet_ss(&job, [499, 353], 110.0)), (1, 1, 2), "a small preview is not supersampled again");
+        assert_eq!((sheet_ss(&job, [91, 130], 110.0), sheet_ss(&job, [301, 427], 110.0), sheet_ss(&job, [360, 510], 110.0), sheet_ss(&job, [499, 353], 110.0)), (1, 1, 1, 2), "a small preview is not supersampled again");
     }
 
     /// Thin lines keep their ink in the preview's raster (#334): 1-pt lines at non-round spacing at 0.3, 0.5 and 0.7 px a
