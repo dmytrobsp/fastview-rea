@@ -126,11 +126,6 @@ pub struct Layer {
     pub oversample: f32,
     /// The layer's size, points (egui's screen at capture).
     pub size: Vec2,
-    /// The oscillogram slice of a real print is a bitmap at this many pixels a point stretched onto its rect (the
-    /// GDI print's 136 ppi, `0x405970`): captured and drawn at this density, then enlarged without interpolation.
-    /// `None` everywhere else. (An addition to the pinned layer: the GDI path still needs it until the vector
-    /// printing replaces it.)
-    pub bitmap: Option<f32>,
     /// What the raster target draws with; `None` for `Target::Vector`.
     pub raster: Option<RasterParts>,
 }
@@ -138,13 +133,13 @@ pub struct Layer {
 impl Layer {
     /// The density the layer was captured at, pixels a point.
     pub fn density(&self) -> f32 {
-        self.bitmap.unwrap_or(self.scale) * self.oversample
+        self.scale * self.oversample
     }
 
-    /// Whether the raster target replaces what lies under the layer (an oversampled or bitmap layer is opaque: the
-    /// slice paints its own white ground) instead of blending over it.
+    /// Whether the raster target replaces what lies under the layer (an oversampled layer is opaque: the slice paints
+    /// its own white ground) instead of blending over it.
     pub fn replaces(&self) -> bool {
-        self.oversample > 1.0 || self.bitmap.is_some()
+        self.oversample > 1.0
     }
 }
 
@@ -198,7 +193,6 @@ pub fn flat(ctx: Option<&RasterParts>, size: (usize, usize), shapes: Vec<egui::S
         crisp: true,
         oversample: 1.0,
         size: rect.size(),
-        bitmap: None,
         raster: ctx.cloned(),
     }
 }

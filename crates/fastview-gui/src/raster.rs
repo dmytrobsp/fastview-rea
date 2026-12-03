@@ -73,19 +73,6 @@ impl Canvas {
         out
     }
 
-    /// Enlarged to `w` × `h`, each pixel repeated (a stretch without
-    /// interpolation).
-    pub fn enlarge_nearest(&self, w: usize, h: usize) -> Canvas {
-        let mut out = Canvas::white(w, h);
-        for y in 0..h {
-            let sy = (y * self.h / h.max(1)).min(self.h - 1);
-            for x in 0..w {
-                out.px[y * w + x] = self.px[sy * self.w + (x * self.w / w.max(1)).min(self.w - 1)];
-            }
-        }
-        out
-    }
-
     /// The `w` × `h` region at (x, y), clipped.
     pub fn region(&self, x: usize, y: usize, w: usize, h: usize) -> Canvas {
         let (w, h) = (w.min(self.w.saturating_sub(x)), h.min(self.h.saturating_sub(y)));
@@ -368,7 +355,7 @@ pub fn capture(size_pt: Vec2, scale: f32, oversample: f32, fonts: &egui::FontDef
         apply(&mut textures, &full.textures_delta);
         shapes = full.shapes;
     }
-    Layer { shapes, scale, offset: Vec2::ZERO, clip: None, crisp, oversample, size: size_pt, bitmap: None, raster: Some(RasterParts { ctx, textures: std::sync::Arc::new(textures) }) }
+    Layer { shapes, scale, offset: Vec2::ZERO, clip: None, crisp, oversample, size: size_pt, raster: Some(RasterParts { ctx, textures: std::sync::Arc::new(textures) }) }
 }
 
 /// The meshes of `prims` drawn onto `acc` (`aw` × `ah`) at `ppp` with their origin at `shift`.
@@ -432,7 +419,7 @@ impl Layer {
     /// colour)` in page pixels: they are written into the page directly, without the accumulator round trip (about
     /// 400 MB for R at 600 dpi). `None` for any other layer.
     fn pixel_rects(&self) -> Option<Vec<([i64; 4], [u8; 3])>> {
-        if self.scale != 1.0 || self.offset != Vec2::ZERO || self.clip.is_some() || self.oversample != 1.0 || self.bitmap.is_some() || !self.crisp {
+        if self.scale != 1.0 || self.offset != Vec2::ZERO || self.clip.is_some() || self.oversample != 1.0 || !self.crisp {
             return None;
         }
         let whole = |v: f32| (v.fract() == 0.0).then_some(v as i64);
@@ -459,7 +446,7 @@ impl Layer {
         (r[2] > r[0] && r[3] > r[1]).then_some(r)
     }
 
-    /// Draw the layer onto `page`: blended over what is there; an oversampled or bitmap layer (opaque) replaces it,
+    /// Draw the layer onto `page`: blended over what is there; an oversampled layer (opaque) replaces it,
     /// drawn in bands of at most `band_px` raster pixels.
     fn rasterise_onto(&self, page: &mut Canvas, band_px: f32) {
         let Some(parts) = &self.raster else { return };
@@ -491,9 +478,9 @@ impl Layer {
             }
             return;
         }
-        // The layer's own picture at `k` pixels a point (the bitmap's density when it is one), supersampled and shrunk
-        // keeping ink below a pixel a point, in bands of whole output rows (#277).
-        let k = self.bitmap.unwrap_or(self.scale);
+        // The layer's own picture at `k` pixels a point, supersampled and shrunk keeping ink below a pixel a point, in
+        // bands of whole output rows (#277).
+        let k = self.scale;
         let ss = self.oversample;
         let (w, h) = (px_round(self.size.x * k), px_round(self.size.y * k));
         let mut img = Canvas::white(w, h);
@@ -512,9 +499,6 @@ impl Layer {
             let mut acc: Vec<[f32; 3]> = vec![[255.0; 3]; w * h];
             draw_prims(&prims, parts, &mut acc, (w, h), ppp, Vec2::ZERO);
             img = to_canvas(&acc, w, h);
-        }
-        if self.bitmap.is_some() {
-            img = img.enlarge_nearest(px_round(self.size.x * self.scale), px_round(self.size.y * self.scale));
         }
         let (ox, oy) = (self.offset.x.round() as i64, self.offset.y.round() as i64);
         for y in r[1]..r[3] {

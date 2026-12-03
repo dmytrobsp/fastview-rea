@@ -272,9 +272,6 @@ const S_REPORT: &str = "Отчет сформирован программой F
 const S_COMPANY: &str = "ООО «НТЦ «Механотроника»";
 const S_URL: &str = "www.mtrele.ru";
 
-/// The printed slice's bitmap resolution (`0x405970`, VM).
-const SLICE_PPI: f32 = 136.0;
-
 /// The most pixels one band of the supersampled slice raster may have (a few times the A4 page at the slice's
 /// resolution): the rasteriser's accumulator costs 12 bytes a pixel, so this is about 200 MB. A slice taller than that
 /// is drawn and shrunk in bands of whole output rows ([`slice_band_rows`] of [`SLICE_BAND_PX`]), so its memory stays bounded however tall.
@@ -543,21 +540,16 @@ impl App {
             PageKind::Osc(slice) => {
                 scene.layers.push(decor(self));
                 scene.layers.push(scene::flat(flat.as_ref(), size, vec![egui::Shape::rect_filled(Rect::from_min_size(rdev.min, Vec2::new(rw as f32, rh as f32)), 0.0, Color32::WHITE)]));
+                // The slice at `ppp` px a point. (The original's real print draws it into a memory bitmap of about 136
+                // px an inch stretched onto R, `0x405970`; ours prints it as vector, IMPROVEMENTS.md.)
                 let ppp = rw as f32 / plan.client_w;
                 let size_pt = Vec2::new(plan.client_w, plan.page_h);
-                // A real print (`0x405970`): the view's painter into a memory bitmap (MM_ISOTROPIC, about 136 px an
-                // inch — VM: A4 at 600 dpi, 910 px across R) stretched onto R, so a line is a bitmap pixel wide on
-                // paper (VM: 4.4 printer px) and the text as blocky. Everything else: at `ppp` px a point.
-                let bitmap = (target == Target::Raster && job.dev.dpi > SLICE_PPI && !preview).then(|| rw as f32 / job.dev.dpi * SLICE_PPI / plan.client_w);
                 // Shrunk below a pixel a point (the preview): drawn at about a pixel a point and shrunk keeping ink.
                 // GDI draws every line at the scale shown in its full colour; a pixel-centre test would drop the thin
                 // ones in a beat pattern, an average would pale them.
-                let density = bitmap.unwrap_or(ppp);
-                let ss = if density < 1.0 { slice_oversample(size_pt, density) } else { 1.0 };
+                let ss = if ppp < 1.0 { slice_oversample(size_pt, ppp) } else { 1.0 };
                 let this = &*self;
-                let mut layer = raster::capture(size_pt, density, ss, fonts, |ctx| this.paint_osc_slice(ctx, job.di, plan, slice, 0.0));
-                layer.scale = ppp;
-                layer.bitmap = bitmap;
+                let mut layer = raster::capture(size_pt, ppp, ss, fonts, |ctx| this.paint_osc_slice(ctx, job.di, plan, slice, 0.0));
                 layer.offset = rdev.min.to_vec2();
                 layer.clip = Some(rdev);
                 scene.layers.push(layer);
@@ -1762,25 +1754,15 @@ mod dump {
                 PageKind::Osc(_) if rdev.width() < 1.0 || rdev.height() < 1.0 => {}
                 PageKind::Osc(slice) => {
                     let ppp = rw as f32 / plan.client_w;
-                    let size = Vec2::new(plan.client_w, plan.page_h);
                     // Shrunk below a pixel a point (the preview): drawn at about
                     // a pixel a point and shrunk keeping ink. GDI draws every
                     // line at the scale shown in its full colour; a pixel-centre
                     // test would drop the thin ones in a beat pattern, an
                     // average would pale them.
                     // At `k` px a point, every 1 px line kept in its colour.
-                    let at = |k: f32| this.legacy_slice_image(fonts, job, slice, k, SLICE_BAND_PX);
-                    // A real print (`0x405970`): the view's painter into a memory
-                    // bitmap (MM_ISOTROPIC, about 136 px an inch — VM: A4 at 600
-                    // dpi, 910 px across R) stretched onto R, so a line is a
-                    // bitmap pixel wide on paper (VM: 4.4 printer px) and the
-                    // text as blocky.
-                    let img = if job.dev.dpi > SLICE_PPI && !preview {
-                        let k = rw as f32 / job.dev.dpi * SLICE_PPI / plan.client_w;
-                        at(k).enlarge_nearest(((size.x * ppp).round() as usize).max(1), ((size.y * ppp).round() as usize).max(1))
-                    } else {
-                        at(ppp)
-                    };
+                    // (Before #263 / U7 a real print above 136 dpi drew the slice as a 136-ppi bitmap stretched onto R;
+                    // the bitmap went with the GDI print, so the oracle draws every slice at `ppp`.)
+                    let img = this.legacy_slice_image(fonts, job, slice, ppp, SLICE_BAND_PX);
                     canvas.blit(&Canvas::white(rw, rh), rdev.min.x as i64, rdev.min.y as i64);
                     let img = if img.h > rh { crop(&img, rw, rh) } else { img };
                     canvas.blit(&img, rdev.min.x as i64, rdev.min.y as i64);
@@ -1966,15 +1948,16 @@ mod dump {
         assert_eq!((slice.offset, slice.clip), (r.min.to_vec2(), Some(r)));
         assert_eq!(slice.oversample, (1.0 / slice.scale).ceil(), "every line keeps at least a pixel");
         assert_eq!(slice.size, Vec2::new(job.plan.client_w, job.plan.page_h));
-        assert!(slice.bitmap.is_none() && slice.replaces());
+        assert!(slice.replaces());
         assert_eq!((frame.scale, frame.offset, frame.clip), (1.0, Vec2::ZERO, None));
-        // A real print at 300 dpi: the slice is the 136-ppi bitmap stretched.
+        // A real print at 300 dpi: the slice at R's own resolution (more than a pixel a point: not oversampled), no
+        // stretched bitmap (#263 / U7).
         let big = app.print_job(0, Device::sheet(&setup, 300.0), setup);
         let s = app.page_scene(&fonts, &big, 0, false, Target::Raster);
         let rb = big.dev.margin_rect(&big.setup);
         let slice = &s.layers[2];
-        assert!((slice.bitmap.unwrap() - rb.width().floor() / 300.0 * 136.0 / big.plan.client_w).abs() < 1e-5);
         assert!((slice.scale - rb.width().floor() / big.plan.client_w).abs() < 1e-4);
+        assert!(slice.scale > 1.0 && slice.oversample == 1.0 && (slice.density() - slice.scale).abs() < 1e-6, "{} {}", slice.scale, slice.oversample);
         // Diagram pages: the preview's layer is R, clipped to it; a real print's vector page is the sheet, unclipped,
         // a circle page clipped to R; the splitter strip only at s = 1.
         let (vector, circle) = (page_of(&job, Pane::Vector), page_of(&job, Pane::Circle));
@@ -2112,13 +2095,15 @@ mod dump {
     /// Work bound of the raster target: a page's plain device-pixel fills (the white R, the frame, the splitter strip) are
     /// written into the page directly, so the only accumulators copied from the page are the decor's (and a diagram's):
     /// R at 600 dpi was ~30 Mpx through f32 twice more (a real print's page 2.5 times slower). And the flat context is
-    /// built once per thread, not per page.
+    /// built once per thread, not per page. (The oversampled slice of a view wider than R replaces what is under it;
+    /// since the 136-ppi bitmap went, #263 / U7, a slice at a pixel a point or more blends like a diagram, so the page is
+    /// one at the previews' 110 dpi.)
     #[test]
     fn plain_fills_and_the_flat_context_cost_nothing_per_page() {
         let fonts = egui::FontDefinitions::default();
         let mut app = scene_app(1700.0);
         let setup = PageSetup::default();
-        let job = app.print_job(0, Device::sheet(&setup, 300.0), setup);
+        let job = app.print_job(0, Device::sheet(&setup, 110.0), setup);
         let builds = raster::FLAT_BUILDS.with(std::cell::Cell::get);
         let before = raster::BLEND_PIXELS.with(std::cell::Cell::get);
         let scene = app.page_scene(&fonts, &job, 0, false, Target::Raster);
