@@ -56,6 +56,8 @@ thread_local! {
     // The window (the UI thread's; 0: none) and the cancel flag of its job.
     static WINDOW: Cell<isize> = const { Cell::new(0) };
     static CANCEL: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+    // The window has held the foreground once in this job (then it is never activated again).
+    static ACTIVATED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// «Отмена»: the job's cancel flag set, the window gone (the job stops at its next page).
@@ -122,6 +124,7 @@ fn open_with(owner: isize, doc: &str, flag: Arc<AtomicBool>, show: bool) {
     }
     WINDOW.with(|w| w.set(hwnd as isize));
     CANCEL.with(|c| *c.borrow_mut() = Some(flag));
+    ACTIVATED.with(|a| a.set(false));
     // SAFETY: child windows of our own dialog; the stock GUI font needs no freeing; the subclass procedure lives as long
     // as the program.
     unsafe {
@@ -158,15 +161,43 @@ fn open_with(owner: isize, doc: &str, flag: Arc<AtomicBool>, show: bool) {
     }
 }
 
-/// After the system print window (another process) or the driver's dialog closes, SW_SHOW may leave the window
-/// inactive: it is activated when the foreground is ours (or nobody's), at its opening and again at each page line
-/// (the foreground comes back to our frame once the system window is gone). Never taken from another program.
+/// Who holds the foreground, as the status window's activation sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Foreground {
+    /// The status window itself.
+    Itself,
+    /// No window.
+    Nobody,
+    /// Another window of ours (the frame, the driver's dialog).
+    Ours,
+    /// Another program's window.
+    Other,
+}
+
+/// Whether the status window takes the foreground now: only until it has held it once in this job (`done`), and only
+/// from nobody or from a window of ours — never from another program. After the system print window (another
+/// process) or the driver's dialog closes, `SW_SHOW` may leave the window inactive; the foreground comes back to our
+/// frame once the system window is gone, so the next page line activates it. Once it has been active, a user who
+/// clicks back into the frame keeps the keyboard there for the rest of the job.
+pub fn wants_activation(done: bool, fg: Foreground) -> bool {
+    !done && matches!(fg, Foreground::Nobody | Foreground::Ours)
+}
+
+/// Activate the window by [`wants_activation`]; the job's `done` is set once the window holds the foreground.
 fn activate(hwnd: HWND) {
     // SAFETY: plain queries and an activation of our own window.
     unsafe {
-        let fg = GetForegroundWindow();
-        if fg != hwnd && (fg.is_null() || ours(fg)) {
+        let who = |fg: HWND| if fg == hwnd { Foreground::Itself } else if fg.is_null() { Foreground::Nobody } else if ours(fg) { Foreground::Ours } else { Foreground::Other };
+        let fg = who(GetForegroundWindow());
+        if fg == Foreground::Itself {
+            ACTIVATED.with(|a| a.set(true));
+            return;
+        }
+        if wants_activation(ACTIVATED.with(Cell::get), fg) {
             SetForegroundWindow(hwnd);
+            if GetForegroundWindow() == hwnd {
+                ACTIVATED.with(|a| a.set(true));
+            }
         }
     }
 }
@@ -268,6 +299,25 @@ mod tests {
         let class = wide("STATIC");
         // SAFETY: a plain hidden window of the system's static class, destroyed by the test.
         unsafe { CreateWindowExW(0, class.as_ptr(), std::ptr::null(), WS_OVERLAPPEDWINDOW, 0, 0, 640, 480, std::ptr::null_mut(), std::ptr::null_mut(), GetModuleHandleW(std::ptr::null()), std::ptr::null()) }
+    }
+
+    /// The activation rule: until the window has held the foreground once in the job, it takes it from nobody or from
+    /// a window of ours, never from another program; after that, never again (a user back in the frame keeps it).
+    #[test]
+    fn the_status_window_is_activated_once_and_never_from_another_program() {
+        use Foreground::*;
+        assert!(wants_activation(false, Nobody));
+        assert!(wants_activation(false, Ours), "the frame got the foreground back from the system window");
+        assert!(!wants_activation(false, Other), "never from another program");
+        assert!(!wants_activation(false, Itself));
+        for fg in [Nobody, Ours, Other, Itself] {
+            assert!(!wants_activation(true, fg), "{fg:?}: once active in this job, the user's frame keeps the keyboard");
+        }
+        // A new job's window starts over.
+        ACTIVATED.with(|a| a.set(true));
+        open_with(0, "REC.cfg", Arc::new(AtomicBool::new(false)), false);
+        assert!(!ACTIVATED.with(Cell::get), "a new window may be activated again");
+        close();
     }
 
     #[test]

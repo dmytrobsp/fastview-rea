@@ -130,6 +130,17 @@ impl Queue {
         }
     }
 
+    /// The program is closing: every queued item that needs the program fails now (it runs without it, so a print
+    /// thread waiting on one learns at once); the others are dropped unrun (no status window opened while closing).
+    pub fn fail(&self) {
+        loop {
+            let Some(item) = self.items.lock().ok().and_then(|mut q| q.pop_front()) else { break };
+            if let Item::App(f) = item {
+                f(None);
+            }
+        }
+    }
+
     #[cfg(test)]
     pub fn len(&self) -> usize {
         self.items.lock().map_or(0, |q| q.len())
@@ -196,10 +207,10 @@ pub fn call<R: Send + 'static>(f: impl FnOnce(&mut App) -> R + Send + 'static) -
     QUEUE.call(f, ANSWER_TIMEOUT, poke)
 }
 
-/// The program is closing (after `clear_app`): every queued item runs now without the program, so a print thread
-/// waiting on one learns at once (`Gone`) instead of after the timeout.
+/// The program is closing (after `clear_app`): every queued item that needs the program fails now, so a print thread
+/// waiting on one learns at once (`Gone`) instead of after the timeout; the others are dropped ([`Queue::fail`]).
 pub fn fail_all() {
-    QUEUE.drain(None);
+    QUEUE.fail();
 }
 
 /// The frame's turn (`WM_PRINT_QUEUE`): run the queued items, or, inside a frame, post the turn again.
@@ -252,6 +263,19 @@ mod tests {
         q.push(Item::App(Box::new(move |app| s2.lock().unwrap().push(if app.is_some() { 2 } else { 20 }))));
         q.drain(Some(&mut app as *mut App));
         assert_eq!(*seen.lock().unwrap(), [1, 2, 3]);
+        assert_eq!(q.len(), 0);
+        // Closing: the program's items fail (their waiter learns at once), the others are dropped unrun.
+        let ran = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let (r1, r2) = (ran.clone(), ran.clone());
+        q.push(Item::Plain(Box::new(move || r1.lock().unwrap().push("plain"))));
+        q.push(Item::App(Box::new(move |app| r2.lock().unwrap().push(if app.is_some() { "app" } else { "failed" }))));
+        let waiter = std::thread::spawn(move || q.call(|_: &mut App| 1, Duration::from_secs(10), || true));
+        while q.len() < 3 {
+            std::thread::yield_now();
+        }
+        q.fail();
+        assert_eq!(waiter.join().unwrap(), Err(NoAnswer::Gone));
+        assert_eq!(*ran.lock().unwrap(), ["failed"], "no status window opened while closing");
         assert_eq!(q.len(), 0);
     }
 

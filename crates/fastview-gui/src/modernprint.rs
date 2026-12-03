@@ -164,6 +164,16 @@ impl App {
     }
 }
 
+/// Empty `slot` (the document being made, with its request's cancel flag) if it still holds the document of the request
+/// whose flag is `own`: a document that ends late never clears a newer print's.
+pub fn clear_if_own<T>(slot: &Mutex<Option<(T, Arc<AtomicBool>)>>, own: &Arc<AtomicBool>) {
+    if let Ok(mut s) = slot.lock() {
+        if s.as_ref().is_some_and(|(_, f)| Arc::ptr_eq(f, own)) {
+            *s = None;
+        }
+    }
+}
+
 /// Post the task's end to the UI thread: our status window closed if it is this request's (an item of its own, which
 /// holds no program), then the program told.
 fn post_done(req: Arc<PrintRequest>, end: TaskEnd) {
@@ -326,6 +336,8 @@ mod glue {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
             crate::softrun::trace(&format!("print window: closing mid-print: the document cancelled ({r:?}), made {}", ACTIVE.lock().is_ok_and(|a| a.is_none())));
+            // A status window opened just before the close goes with it.
+            crate::printstatus::close();
         }
         if let Some(m) = MANAGER.lock().ok().and_then(|mut m| m.take()) {
             let _ = m.0.pm.RemovePrintTaskRequested(m.0.token);
@@ -612,18 +624,16 @@ mod glue {
     fn make_document(req: &Arc<PrintRequest>, options: Option<&IInspectable>, target: &IPrintDocumentPackageTarget) -> Result<()> {
         let _com = Com::mta();
         // Known to `shutdown` while the document is being made.
-        struct Active;
+        struct Active(Arc<AtomicBool>);
         impl Drop for Active {
             fn drop(&mut self) {
-                if let Ok(mut a) = ACTIVE.lock() {
-                    *a = None;
-                }
+                clear_if_own(&ACTIVE, &self.0);
             }
         }
         if let Ok(mut a) = ACTIVE.lock() {
             *a = Some((Shared(target.clone()), req.cancel.clone()));
         }
-        let _active = Active;
+        let _active = Active(req.cancel.clone());
         let (dev, sheet, ranges) = describe(options)?;
         let (serial, margins, ticks) = (req.serial, req.setup.margins, req.ticks());
         let job = printq::call(move |app: &mut App| app.window_job(serial, dev, margins, ticks)).ok().flatten().ok_or_else(fail)?;
@@ -737,6 +747,20 @@ mod tests {
         // After a cancel the print system refuses pages: the failure is the cancel's.
         let cancel = AtomicBool::new(false);
         assert_eq!(run_pages(&[0, 1], &cancel, |_, _| { cancel.store(true, Ordering::SeqCst); Err("0x8007003F".into()) }), PagesEnd::Cancelled);
+    }
+
+    /// A document that ends late (an old task's MakeDocument returning after «Отмена», while a new print's document is
+    /// being made) does not clear the new one's slot; its own end does.
+    #[test]
+    fn a_late_document_end_never_clears_a_newer_print() {
+        let slot: Mutex<Option<(&str, Arc<AtomicBool>)>> = Mutex::new(None);
+        let (old, new) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
+        *slot.lock().unwrap() = Some(("old", old.clone()));
+        *slot.lock().unwrap() = Some(("new", new.clone()));
+        clear_if_own(&slot, &old);
+        assert_eq!(slot.lock().unwrap().as_ref().map(|(t, _)| *t), Some("new"), "the old one's end leaves the new document");
+        clear_if_own(&slot, &new);
+        assert!(slot.lock().unwrap().is_none(), "its own end clears it");
     }
 
     #[test]
