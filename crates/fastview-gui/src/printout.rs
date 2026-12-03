@@ -1213,6 +1213,44 @@ mod tests {
         assert!(app.miniature(serial + 1, setup, &a4, [91, 130]).is_none(), "a document that is gone");
     }
 
+    /// The print window's job, preview page and print page (#263 §4.3): the job is the document found by serial, on
+    /// the window's page (its orientation the sheet's), with the toggles' ticks, not the document's; the preview page is
+    /// exactly the window's pixels at 100 % and 150 % (a size above the 110-dpi sheet laid out at the wanted resolution,
+    /// not enlarged), carries the page's ink, and is a white sheet for a page the job lacks or a document that is gone;
+    /// the print page is the vector scene, one white sheet with nothing ticked.
+    #[test]
+    fn the_print_windows_job_preview_and_page() {
+        let mut app = App::new();
+        app.persist = false;
+        app.dispatch(Command::Demo);
+        let serial = app.docs[0].serial;
+        app.docs[0].print_ticks = [false; 5];
+        // A4 landscape as Print to PDF describes it, 600 dpi.
+        let whole = Rect::from_min_size(Pos2::ZERO, Vec2::new(1122.52, 793.7));
+        let dev = printmath::ticket_device((1122.52, 793.7), whole, 600);
+        let margins = [1234, 987, 1111, 1500];
+        let job = app.window_job(serial, dev, margins, [true, true, false, false, false]).expect("the document is there");
+        assert_eq!((job.setup.margins, job.setup.portrait, job.attrib_dpi), (margins, false, 600.0));
+        assert_eq!(job.pages.last(), Some(&PageKind::Diagram(Pane::Frequency)), "the toggles' ticks, not the document's");
+        assert!(app.window_job(serial + 1, dev, margins, [true; 5]).is_none(), "a document that is gone");
+        // The window's preview page: 499 x 353 DIPs at 100 % and at 150 %; a page wider than the 110-dpi sheet.
+        for want in [[499usize, 353], [749, 529], [1600, 1131]] {
+            let c = app.window_preview(serial, &job, 0, want);
+            assert_eq!((c.w, c.h, c.px.len()), (want[0], want[1], want[0] * want[1]), "{want:?}");
+            assert!(c.px.iter().any(|p| *p != [255, 255, 255]), "{want:?}: the page's ink");
+        }
+        let white = |c: &Canvas| c.px.iter().all(|p| *p == [255, 255, 255]);
+        assert!(white(&app.window_preview(serial, &job, job.pages.len(), [100, 70])), "no such page: a white sheet");
+        assert!(white(&app.window_preview(serial + 1, &job, 0, [100, 70])), "the document gone: a white sheet");
+        // The print control's page: the vector scene (shapes only), one white sheet when nothing is ticked.
+        let scene = app.window_scene(serial, &job, 0).unwrap();
+        assert!(scene.layers.iter().all(|l| l.raster.is_none()) && !scene.layers.is_empty());
+        let none = app.window_job(serial, dev, margins, [false; 5]).unwrap();
+        let blank = app.window_scene(serial, &none, 0).unwrap();
+        assert!(blank.layers.is_empty() && blank.size == (dev.w, dev.h));
+        assert!(app.window_scene(serial + 1, &job, 0).is_none());
+    }
+
     #[test]
     fn page_count_packs_whole_lanes_and_keeps_the_band() {
         // P = 300, band 30: 93 + 93 + 93 = 279 ≥ 270 → the third lane opens page 2.
