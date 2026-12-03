@@ -437,15 +437,16 @@ misbehaves and the better behaviour is obvious (the maintainer,
   `CPageSetupDialog` (`0x448a90`): comdlg32's page setup with the printer button and the paper choice greyed (paper
   selection disabled), margins and orientation editable, its sample showing two stock bitmaps. Our Windows build had
   drawn a copy of that dialog with egui; on Windows it now runs the system's own `PageSetupDlgW` (from a message posted
-  to the frame, never inside a frame), flagged the same way: there is no printer button (Windows 11 leaves it out for the disabled-printer flag) and the
-  paper group is greyed (the user's answer of 2026-12-02), margins in hundredths of a millimetre and orientation are the dialog's; OK stores them
-  in the same `Print Parameters` keys (margins that overlap or leave the paper keep the old ones). The dialog's
-  sample shows the active document's first page, laid out for the margins and the orientation the dialog shows at that
-  moment (it follows every keystroke), instead of the stock bitmaps; with no document the stock sample stays. With no
-  printer installed the dialog cannot open: a message box «Для параметров страницы нужен принтер. Установите принтер в
-  Windows.» says so, and nothing else opens. Linux and macOS keep our egui page setup. Reason: the system dialog is
-  the original's dialog, not a copy; showing our page in its sample tells what the margins do to the printout; the
-  user's decisions of 2026-12-01 / 12-02.
+  to the frame, never inside a frame), flagged the same way: there is no printer button (Windows 11 leaves it out for
+  the disabled-printer flag) and the paper group is greyed (the user's answer of 2026-12-02), margins in hundredths of
+  a millimetre and orientation are the dialog's; OK stores them in the same `Print Parameters` keys (margins that
+  overlap or leave the paper keep the old ones). The dialog's sample shows the active document's first page, laid out
+  for the margins and the orientation the dialog shows at that moment (it follows every keystroke), instead of the
+  stock bitmaps; with no document the stock sample stays. With no printer installed the dialog cannot open: a message
+  box «Для параметров страницы нужен принтер. Установите принтер в Windows.» says so, and nothing else opens; any other
+  failure of the dialog (a broken printer driver) shows a box with comdlg32's error code instead of doing nothing.
+  Linux and macOS keep our egui page setup. Reason: the system dialog is the original's dialog, not a copy; showing
+  our page in its sample tells what the margins do to the printout; the user's decisions of 2026-12-01 / 12-02.
 - **Printing to a PDF file is vector, and «Сохранить в PDF…» is a command on every platform (#263).** The original
   prints every page as one bitmap (the oscillogram's slice a ~136 ppi picture stretched onto the page), and our build
   copied it: the PDF file made by the print dialog's «Файл PDF…» entry held one page-sized RGB image a sheet, so lines
@@ -460,11 +461,37 @@ misbehaves and the better behaviour is obvious (the maintainer,
   on Windows, Linux and macOS. On Linux and macOS the job handed to CUPS (`lp`) is the same vector PDF. Reason: smooth
   lines and real text on paper and in PDFs is what the user asked for (2026-11-30); a save command does not belong in
   a printer list (the user's answer 4, 2026-12-01; all platforms by the controller's ruling (b)).
-- **Page 1's header lines are as far apart as on every other page (#263).** The original spaces the header's three
-  lines by a pitch T that it measures, on the first printed page and in its preview, from the printer's stock font (the
-  height of «A», measured before it selects its own Arial and never restored, `0x405ce1`); later pages use 12 screen
-  pixels. On a printer whose stock font is larger or smaller than that, page 1's header is spaced differently from the
-  rest. Ours uses 12 on every page, in the preview and on every platform. Reason: Windows printing now goes through the
-  system print window, which gives the program no printer device context to measure, and our preview must show what
-  prints; a measurement taken before the header's own font is set is not a rule worth keeping (the design of #263,
-  2026-12-02).
+- **Windows: «Печать» is the system's print window, with a live preview and our five ticks, and it prints vector
+  (#263).** The original's «Печать» is MFC's print dialog (template 347: the printer list and its «Свойства...»,
+  «Параметры страницы», the five «Диаграмма» checkboxes, «Предварительный просмотр»), and it prints every page as one
+  bitmap through GDI (the oscillogram's slice a ~136 ppi picture stretched onto the page, `0x405970`); our Windows build
+  had copied both. Now Ctrl+P, the ribbon's and the quick-access «Печать» and the preview's «Печать» open the Windows 10
+  / 11 print window for our frame (from a message posted to the frame, never inside a frame): the printer, copies, pages
+  (all, or a custom set, which ours applies: Windows passes it but would print every page), paper, orientation, and
+  duplex and colour where the printer offers them, with the five «Диаграмма» ticks among its options as switches — a
+  change is kept on the document at once, as the old dialog kept its checkboxes, and redraws the preview. The window's
+  live preview shows exactly what prints. The pages are printed as vector through Direct2D (lines, polygons, translucent
+  regions, real text in our own fonts), so a PDF made by «Microsoft Print to PDF» has selectable and searchable text and
+  no page-sized picture. The orientation chosen in the window is that print's only (the page setup keeps its own); the
+  margins are the page setup's. There is no «Свойства...» of ours: the driver's settings are in the window («More
+  settings»). One print at a time: «Печать» does nothing while the window is up or its pages are being made. Where the
+  print window cannot be had (Windows older than 10 1703) «Печать» shows MFC's failure box «Не удалось запустить задание
+  печати.»; «Сохранить в PDF…» still works. Our preview (unchanged) lays the pages on the default printer's paper. Linux
+  and macOS keep our print dialog. Reason: smooth lines and real text on paper, and the system's window with its page
+  preview, are what the user asked for (answers 2 and 5, 2026-12-01).
+- **Windows: the printing status window is not modal, and shows the page of the pages (#263).** The original shows MFC's
+  printing dialog while GDI prints: modal over the disabled frame, with the document, «Стр. n», the printer and its
+  port, and a cancel button. The system print window closes as soon as Print (or the driver's file name) is accepted and
+  Windows then shows no progress and no way to cancel. Ours shows a small window of the same look while the pages are
+  made, with the document, «Стр. n из m» (the page being made of the pages to print) and «Отмена»; the frame stays
+  usable (no other print starts meanwhile); there are no printer and port rows (the print window does not tell the
+  program the printer). «Отмена» (a click, Enter, Space or Esc) stops between pages and cancels the print system's
+  document (a file printer such as «Microsoft Print to PDF» is left with an empty file). Reason: the user's answer 6′
+  (2026-12-02), after the print window's behaviour was measured in a clone.
+- **Page 1's header lines are as far apart as on every other page (#263).** The original spaces the header's three lines
+  by a pitch T that it measures, on the first printed page and in its preview, from the printer's stock font (the height
+  of «A», measured before it selects its own Arial and never restored, `0x405ce1`); later pages use 12 screen pixels. On
+  a printer whose stock font is larger or smaller than that, page 1's header is spaced differently from the rest. Ours
+  uses 12 on every page, in the preview and on every platform. Reason: Windows printing now goes through the system
+  print window, which gives the program no printer device context to measure, and our preview must show what prints; a
+  measurement taken before the header's own font is set is not a rule worth keeping (the design of #263, 2026-12-02).
