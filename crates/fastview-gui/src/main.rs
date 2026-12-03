@@ -11,8 +11,6 @@ mod colordlg;
 mod chansel;
 mod comments;
 mod d2d;
-#[cfg(all(test, windows))]
-mod probe335;
 mod diagram;
 mod diagram_ui;
 mod dialogs;
