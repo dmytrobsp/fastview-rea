@@ -869,13 +869,17 @@ pub fn preview_pixels(sheet: &Canvas, job: &Job, idx: usize, want: [usize; 2]) -
     shown
 }
 
-/// The pure arithmetic of the system page setup (`pagesetup_win`, #263 / U8): reading the margin edits, the margins
-/// and orientation the dialog is given and returns, the rectangles of its sample. Every platform builds it, so it is
-/// tested everywhere. Rectangles are `[left, top, right, bottom]` in the sample window's pixels, margins in hundredths
-/// of a millimetre (`PSD_INHUNDREDTHSOFMILLIMETERS`), `[left, top, right, bottom]`.
+/// The pure arithmetic of the Windows print paths (#263): the system page setup's (`pagesetup_win`, U8: reading the
+/// margin edits, the margins and orientation the dialog is given and returns, the rectangles of its sample) and the
+/// print window's (`modernprint`, U7: its page description as a device, the custom page set, the placement on the
+/// sheet). Every platform builds it, so it is tested everywhere. Rectangles are `[left, top, right, bottom]` in the
+/// sample window's pixels, margins in hundredths of a millimetre (`PSD_INHUNDREDTHSOFMILLIMETERS`), `[left, top, right,
+/// bottom]`.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod printmath {
-    use super::PageSetup;
+    use super::{Device, PageSetup};
+    use crate::vector::Placement;
+    use eframe::egui;
 
     /// DMORIENT_PORTRAIT / DMORIENT_LANDSCAPE: what the `Page Orientation` key already stores (1, 2).
     pub fn dm_orientation(portrait: bool) -> i16 {
@@ -970,9 +974,100 @@ pub mod printmath {
         }
     }
 
+    /// The device of a page the print window describes (`PrintTaskOptions::GetPageDescription`, #263 §4.3): the sheet
+    /// `sheet_dip` and its imageable rectangle `imageable_dip` in DIPs (1/96 in, the paper and orientation of the
+    /// window's ticket), at the ticket's horizontal resolution `dpi_x` (600 when it reports none). The printable area is
+    /// the imageable rectangle, placed at its origin on the sheet; the page setup's margins lie inside it (the job's
+    /// `setup`, as on a printer's DC). Line widths and the diagram scale follow `dpi_x`; the geometry is in DIPs, so a
+    /// different vertical resolution does not matter.
+    pub fn ticket_device(sheet_dip: (f32, f32), imageable_dip: egui::Rect, dpi_x: u32) -> Device {
+        let dpi = if dpi_x == 0 { 600.0 } else { dpi_x as f32 };
+        let px = |dip: f32| (dip / 96.0 * dpi).round().max(0.0) as usize;
+        let mm = |dip: f32| dip / 96.0 * 25.4;
+        // The imageable rectangle kept on the sheet (a driver's rounding can put it a hair outside).
+        let x0 = imageable_dip.min.x.clamp(0.0, sheet_dip.0);
+        let y0 = imageable_dip.min.y.clamp(0.0, sheet_dip.1);
+        let x1 = imageable_dip.max.x.clamp(x0, sheet_dip.0);
+        let y1 = imageable_dip.max.y.clamp(y0, sheet_dip.1);
+        Device { w: px(x1 - x0).max(1), h: px(y1 - y0).max(1), dpi, sheet_mm: (mm(sheet_dip.0), mm(sheet_dip.1)), offset: (px(x0), px(y0)), stock_t: None }
+    }
+
+    /// The pages a print takes from a job of `count` pages (0-based indices, in order): the 1-based inclusive `ranges`
+    /// of the print window's custom page set (Windows passes them but prints every page it is given, U1), each page
+    /// once; no ranges: all pages. Pages past the job's end are left out.
+    pub fn page_list(ranges: &[(u32, u32)], count: usize) -> Vec<usize> {
+        if ranges.is_empty() {
+            return (0..count).collect();
+        }
+        (0..count).filter(|&i| ranges.iter().any(|&(a, b)| (a.min(b) as usize..=a.max(b) as usize).contains(&(i + 1)))).collect()
+    }
+
+    /// Where a scene of `dev` goes on the print control's sheet (`d2d`): device px to DIPs, the printable area at its
+    /// offset on the sheet.
+    pub fn placement(dev: &Device) -> Placement {
+        let k = 96.0 / dev.dpi;
+        Placement { offset_dip: (dev.offset.0 as f32 * k, dev.offset.1 as f32 * k), dip_per_px: k }
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// The print window's page description as a device (#263 §4.3): an imageable rectangle with a non-zero origin
+        /// (a printer with hardware margins) is the printable area at its offset; the resolution is the horizontal one,
+        /// 600 when none is reported; the sheet's size is the description's.
+        #[test]
+        fn a_tickets_page_is_a_device_on_its_imageable_area() {
+            // A4 landscape as Print to PDF reports it: the whole sheet imageable.
+            let a4l = (1122.52, 793.7);
+            let whole = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(a4l.0, a4l.1));
+            let d = ticket_device(a4l, whole, 600);
+            assert_eq!((d.w, d.h, d.offset, d.dpi), (7016, 4961, (0, 0), 600.0));
+            assert!((d.sheet_mm.0 - 297.0).abs() < 0.01 && (d.sheet_mm.1 - 210.0).abs() < 0.01, "{:?}", d.sheet_mm);
+            // A printer with margins (12.34 x 18.9 DIP at the top left), DpiX 300 (its DpiY may differ: unused).
+            let letter = (816.0, 1056.0);
+            let im = egui::Rect::from_min_max(egui::pos2(12.34, 18.9), egui::pos2(816.0 - 13.7, 1056.0 - 21.5));
+            let d = ticket_device(letter, im, 300);
+            assert_eq!(d.offset, (39, 59), "the imageable origin in device px");
+            assert_eq!((d.w, d.h), (2469, 3174));
+            assert_eq!(d.dpi, 300.0);
+            // No resolution: 600.
+            assert_eq!(ticket_device(letter, im, 0).dpi, 600.0);
+            // An imageable rectangle a hair past the sheet is kept on it; an empty one is one pixel.
+            let past = egui::Rect::from_min_max(egui::pos2(-0.2, -0.1), egui::pos2(816.3, 1056.2));
+            let d = ticket_device(letter, past, 96);
+            assert_eq!((d.w, d.h, d.dpi, d.offset), (816, 1056, 96.0, (0, 0)));
+            assert!((d.sheet_mm.0 - 215.9).abs() < 0.01 && (d.sheet_mm.1 - 279.4).abs() < 0.01);
+            let empty = egui::Rect::from_min_max(egui::pos2(50.0, 50.0), egui::pos2(50.0, 50.0));
+            assert_eq!((ticket_device(letter, empty, 96).w, ticket_device(letter, empty, 96).h), (1, 1));
+        }
+
+        /// The custom page set applied by us (U1: Windows prints every page it is given): 1-based inclusive ranges to
+        /// 0-based pages in order, each once, none past the job; no ranges: all.
+        #[test]
+        fn the_custom_page_set_picks_the_pages() {
+            assert_eq!(page_list(&[], 4), [0, 1, 2, 3]);
+            assert_eq!(page_list(&[(2, 3)], 7), [1, 2]);
+            assert_eq!(page_list(&[(5, 6), (1, 1), (2, 2), (6, 9)], 7), [0, 1, 4, 5, 6], "overlaps and order");
+            assert_eq!(page_list(&[(9, 12)], 7), Vec::<usize>::new(), "past the end: nothing");
+            assert_eq!(page_list(&[(3, 2)], 5), [1, 2], "a reversed range");
+            assert_eq!(page_list(&[(1, 3)], 0), Vec::<usize>::new());
+        }
+
+        /// The placement on the print control's sheet: device px to DIPs, the printable area at its offset.
+        #[test]
+        fn the_placement_puts_the_printable_area_at_its_offset() {
+            let im = egui::Rect::from_min_max(egui::pos2(12.34, 18.9), egui::pos2(816.0 - 13.7, 1056.0 - 21.5));
+            let dev = ticket_device((816.0, 1056.0), im, 300);
+            let p = placement(&dev);
+            assert!((p.dip_per_px - 0.32).abs() < 1e-6);
+            assert!((p.offset_dip.0 - 12.48).abs() < 1e-4 && (p.offset_dip.1 - 18.88).abs() < 1e-4, "{:?}", p.offset_dip);
+            // The printable area's far corner lands inside the sheet in DIPs.
+            let far = (p.offset_dip.0 + dev.w as f32 * p.dip_per_px, p.offset_dip.1 + dev.h as f32 * p.dip_per_px);
+            assert!(far.0 <= 816.0 && far.1 <= 1056.0, "{far:?}");
+            let whole = placement(&Device::sheet(&PageSetup::default(), 600.0));
+            assert_eq!((whole.offset_dip, whole.dip_per_px), ((0.0, 0.0), 0.16));
+        }
 
         #[test]
         fn a_margin_edit_reads_with_either_decimal_sign() {
