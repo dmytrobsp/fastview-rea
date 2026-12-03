@@ -73,17 +73,6 @@ impl Canvas {
         out
     }
 
-    /// The `w` × `h` region at (x, y), clipped.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn region(&self, x: usize, y: usize, w: usize, h: usize) -> Canvas {
-        let (w, h) = (w.min(self.w.saturating_sub(x)), h.min(self.h.saturating_sub(y)));
-        let mut out = Canvas::white(w.max(1), h.max(1));
-        for yy in 0..h {
-            out.px[yy * out.w..yy * out.w + w].copy_from_slice(&self.px[(y + yy) * self.w + x..(y + yy) * self.w + x + w]);
-        }
-        out
-    }
-
     pub fn white(w: usize, h: usize) -> Canvas {
         Canvas { w, h, px: vec![[255; 3]; w * h] }
     }
