@@ -147,8 +147,7 @@ misbehaves and the better behaviour is obvious (the maintainer,
   levels and areas stop drawing (ledger L9.227) and the quick-analysis
   pages forget their picks. Ours rewrites what named a channel to its new
   name — the formula channels' references (digital channels' included),
-  the differential / R-X pairs, the quick-analysis pages' stored picks, the
-  ОМП stations' channels and the vector diagram's angle reference — and
+  the differential / R-X pairs, the quick-analysis pages' stored picks and the vector diagram's angle reference — and
   keeps the levels and areas on their channel. A name that stands for two
   channels on either side (866 reads «В» and «С» alike, as «T») is not
   followed: that reference fails as in the original instead of reading the
@@ -359,10 +358,6 @@ misbehaves and the better behaviour is obvious (the maintainer,
   diagram's pane, an Alt+F4 did nothing in the original (the window stayed and nothing was saved); on its own Alt+F4
   closes the window. The cause was not read. Ours closes the window every time. Reason: it looks like a focus slip,
   not a designed behaviour; the record: L9.278.
-- **«Участок» in «Параметры ОМП» after it disables itself (#43).** After the toolbar's «Участок» is pressed and the
-  command disables itself, the original's button stays in its hot face, not refreshed, under the pointer until the
-  pointer moves. Ours repaints on the next frame: a disabled button is never hot. Reason: a repaint lag, not a
-  feature; the record: L9.333.
 - **The «Каналы» rename with pair rows (#43).** The original's in-place rename stores the list item index the edit
   was opened on (`0x435c31`) and the commit (`0x435c80`) uses it as the index into the record vector
   (`0x435eb2`, `0x435f57`; also the duplicate-name scan's self-skip, `0x435da1`). With a differential or an R/X pair
@@ -388,7 +383,140 @@ misbehaves and the better behaviour is obvious (the maintainer,
 - **No help UI (#56).** The original's «?» on the tab row is a split button: its face opens the help file
   (FastView.chm), its arrow opens a menu of «Помощь» (enabled, with its image; it opens the same help file) and
   «О программе...»; its tooltip offers the help topics; and «Параметры страницы» has a «Справка» button
-  (PSD_SHOWHELP). Ours ships no help file: the whole «?» button (face and arrow) opens a menu of «О программе...»
-  alone, the tooltip says «О программе» / «Сведения о программе», and Page Setup has no «Справка» (the other
+  (PSD_SHOWHELP). Ours ships no help file: the «?» button's menu was cut to «О программе...» alone and the tooltip said «О программе»
+  (the button itself was then removed, #318, below), and Page Setup has no «Справка» (the other
   controls stay where they were). Reason: no help system will be used, so these entries are dead; the user's
   decision of 2026-12-01.
+- **No «?» button; «О программе...» under «Дополнительно» (#318).** The original has the «?» split button in the
+  ribbon's top-right corner, right of «Стиль» (its menu: «Помощь», «О программе...»). With no help system (#56) it
+  held only the About box. Ours has no such button, tooltip, key tip «A» or menu; «Стиль» is the corner's only item,
+  at the right edge. «О программе...» is the last row of the application menu's «Дополнительно» page («Файл» →
+  «Дополнительно») and opens the same box; by keys F10, «F», «X» («Дополнительно»), «B» (the row) — key tips of ours. Reason: a button
+  for one dead-end entry is clutter; the user's decision of 2026-12-01.
+- **No parameters bar and no ribbon button that toggles it (#319).** The original has a bar of the record's
+  parameters (station, recorder, start and trigger times, duration ...) over the oscillogram, and a ribbon button
+  (face «Осциллограмма», tooltip «Параметры осциллограммы») in an unnamed last panel of «Главная» that shows or hides
+  it; its visibility is saved with the workspace. Ours has neither: no bar, no button, no panel (the ribbon's last
+  panel is «Вычисления»), no saved key (an old file's key is ignored and dropped); the first thing under the ribbon
+  is the oscillogram. The dialog «Параметры файла...», which is itself titled «Параметры осциллограммы» (it holds the
+  names' code page), stays. Reason: the user found the bar of no use; the decision of 2026-12-01.
+- **The bad-channel-name box once per record, with an offer of the names' encoding (#321).** The original reruns the
+  record's definition list (the `.set`'s formulas, the quick analysis's, the rows kept without a channel) after every
+  operation that recomputes (invert / DC / ADC, value modes, stats rows, «Коэффициенты», the sample rate, a merge, the
+  batch `0x415780`), and each rerun that meets a formula naming a channel the record no longer has (names read in a
+  wrong code page do not match the names the formulas were written with) raises «Имя канала задано неправильно.»
+  (error 0x162, posted at `0x475680`) again, so such a record shows the box after every operation. Ours shows it once
+  per record (the first time, also when the open raises it); the later reruns stay silent, other failures keep their
+  boxes. Right after its OK a small dialog «Кодировка названий каналов» lists the code pages (866 MS-DOS,
+  Windows-1251, UTF-8, KOI8-R), each with how the record's first four non-ASCII channel names read in it, the
+  current one chosen: OK applies the chosen one exactly as «Кодировка» does (names re-decoded, references renamed,
+  #7) and runs the definition list again over the new names, Отмена leaves the record. No offer when every channel
+  name is ASCII or all code pages read them alike (the encoding is not the cause). The file parameters' «Кодировка»
+  combo shows UTF-8 / KOI8-R as an extra entry when the offer put the record there. The `.set` keeps UTF-8 / KOI8-R too
+  (#325): next to `Oscillogram/Codepage` (0 / 1, written as before, 1 for these two) a key `CodepageEnc` of ours says
+  `utf-8` or `koi8-r`, written only when the record's code page is one of them and differs from the encoding the record
+  was read in; our reader lets it win over the number when the number is not 0 (a 0 is a later 866 choice by a version
+  that does not know the key), an unknown value falls back to the number, and a file without it loads as before. 1251
+  chosen on a record read in UTF-8 / KOI8-R stays as before (stored 1, read back as the record's own encoding). A code
+  page switch (the file parameters' combo, the offer's OK) marks the record modified, so the choice is not lost without
+  a save. The original reads the number by its name (0 = OEM, anything else ANSI, `0x4543e0`, `0x44f808`) and does not
+  ask for our key, so by the code we have it opens such a `.set` in 1251 as it does today. Limit: after the first box a
+  failing formula of a quick analysis adds nothing and says nothing more. Reason: a box that repeats after every
+  operation blocks the work and tells the user nothing new; the user's decision of 2026-12-01.
+- **No ОМП (fault location) (#324).** The original has a ribbon tab «ОМП» with a panel of two buttons: «Параметры»
+  opens the dialog «Параметры ОМП» (the line's stations, sections and channels, in a tree and a property grid, with
+  the settings loaded from and saved to `.omp` files) and «Анализ» runs the single- or double-ended location, shows
+  its result in a bar under the ribbon (with «Сохранить...» for a `.txt` report) and adds the channel «Lкз» and the
+  flags «КЗ фазы А / B / C» to the record. Ours has none of it: no tab (the ribbon's one tab is «Главная»), no
+  buttons, no dialog, no result bar, no result channels; the engine and the `.omp` files are gone too. A `.set` that
+  carries the settings (its `WrongPlaceFinding` section) opens with no box and no change; ours does not read the
+  section and keeps it as it was read when the `.set` is saved again (the `.set` saved for an ordinary record no longer has the
+  default section the original always writes). Reason: the user does not use the feature; the
+  decision of 2026-12-02.
+- **Windows: the system page setup, with our page in its sample (#263).** The original's «Параметры страницы» is MFC's
+  `CPageSetupDialog` (`0x448a90`): comdlg32's page setup with the printer button and the paper choice greyed (paper
+  selection disabled), margins and orientation editable, its sample showing two stock bitmaps. Our Windows build had
+  drawn a copy of that dialog with egui; on Windows it now runs the system's own `PageSetupDlgW` (from a message posted
+  to the frame, never inside a frame), flagged the same way: there is no printer button (Windows 11 leaves it out for
+  the disabled-printer flag) and the paper group is greyed (the user's answer of 2026-12-02), margins in hundredths of
+  a millimetre and orientation are the dialog's; OK stores them in the same `Print Parameters` keys (margins that
+  overlap or leave the paper keep the old ones). The dialog's sample shows the active document's first page, laid out
+  for the margins and the orientation the dialog shows at that moment (it follows every keystroke), instead of the
+  stock bitmaps; with no document the stock sample stays. With no printer installed the dialog cannot open: a message
+  box «Для параметров страницы нужен принтер. Установите принтер в Windows.» says so, and nothing else opens; any other
+  failure of the dialog (a broken printer driver) shows a box with comdlg32's error code instead of doing nothing.
+  Linux and macOS keep our egui page setup. Reason: the system dialog is the original's dialog, not a copy; showing
+  our page in its sample tells what the margins do to the printout; the user's decisions of 2026-12-01 / 12-02.
+- **Printing to a PDF file is vector, and «Сохранить в PDF…» is a command on every platform (#263).** The original
+  prints every page as one bitmap (the oscillogram's slice a ~136 ppi picture stretched onto the page), and our build
+  copied it: the PDF file made by the print dialog's «Файл PDF…» entry held one page-sized RGB image a sheet, so lines
+  were blocky, text could not be selected or searched, and a file was hundreds of kilobytes for a short record (about
+  300 KB for the demo at 150 dpi; the real 300 dpi is larger) and now about a third of that (108 KB for the same job).
+  Now the pages are drawn as vector (lines, polygons, translucent regions, clips, gradients) with the text as real
+  text: our own fonts are embedded as subsets with a map back to Unicode (Cyrillic, a tab, a thin space and a char no
+  font has all extract as they were drawn), at the sheet's size in points, the printable area where the margins put
+  it. The command «Сохранить в PDF…» sits after «Печать» in the application menu's print submenu and in the
+  quick-access print menu (enabled with a document): it uses the document's stored «Диаграмма» ticks and the page
+  setup's sheet, makes the pages first and then asks for the file name; the print dialog's «Файл PDF…» entry is gone
+  on Windows, Linux and macOS. On Linux and macOS the job handed to CUPS (`lp`) is the same vector PDF. Reason: smooth
+  lines and real text on paper and in PDFs is what the user asked for (2026-11-30); a save command does not belong in
+  a printer list (the user's answer 4, 2026-12-01; all platforms by the controller's ruling (b)).
+- **Windows: «Печать» is the system's print window, with a live preview and our five ticks, and it prints vector
+  (#263).** The original's «Печать» is MFC's print dialog (template 347: the printer list and its «Свойства...»,
+  «Параметры страницы», the five «Диаграмма» checkboxes, «Предварительный просмотр»), and it prints every page as one
+  bitmap through GDI (the oscillogram's slice a ~136 ppi picture stretched onto the page, `0x405970`); our Windows build
+  had copied both. Now Ctrl+P, the ribbon's and the quick-access «Печать» and the preview's «Печать» open the Windows 10
+  / 11 print window for our frame (from a message posted to the frame, never inside a frame): the printer, copies, pages
+  (all, or a custom set, which ours applies: Windows passes it but would print every page), paper, orientation, and
+  duplex and colour where the printer offers them, with the five «Диаграмма» ticks among its options as switches — a
+  change is kept on the document at once, as the old dialog kept its checkboxes, and redraws the preview. The window's
+  live preview shows exactly what prints. The pages are printed as vector through Direct2D (lines, polygons, translucent
+  regions, real text in our own fonts), so a PDF made by «Microsoft Print to PDF» has selectable and searchable text and
+  no page-sized picture. The orientation chosen in the window is that print's only (the page setup keeps its own); the
+  margins are the page setup's. There is no «Свойства...» of ours: the driver's settings are in the window («More
+  settings»). One print at a time: «Печать» does nothing while the window is up or its pages are being made. Where the
+  print window cannot be had (Windows older than 10 1703) «Печать» shows MFC's failure box «Не удалось запустить задание
+  печати.»; «Сохранить в PDF…» still works. Our preview (unchanged) lays the pages on the default printer's paper. Linux
+  and macOS keep our print dialog. Reason: smooth lines and real text on paper, and the system's window with its page
+  preview, are what the user asked for (answers 2 and 5, 2026-12-01).
+- **Windows: the printing status window is not modal, and shows the page of the pages (#263).** The original shows MFC's
+  printing dialog while GDI prints: modal over the disabled frame, with the document, «Стр. n», the printer and its
+  port, and a cancel button. The system print window closes as soon as Print (or the driver's file name) is accepted and
+  Windows then shows no progress and no way to cancel. Ours shows a small window of the same look while the pages are
+  made, with the document, «Стр. n из m» (the page being made of the pages to print) and «Отмена»; the frame stays
+  usable (no other print starts meanwhile), and the window takes the keyboard once, when our program holds the
+  foreground (never from another program, and not again after the user goes back to the frame); there are no printer and
+  port rows (the print window does not tell the program the printer). «Отмена» (a click, Enter, Space or Esc) stops
+  between pages and cancels the print system's document (the system drops the job; a file printer such as «Microsoft
+  Print to PDF» keeps an empty file, or the part it had already written: a clone showed both). As the frame stays
+  usable, the program can be closed while the pages are made: that cancels the print the same way, with no message,
+  instead of ending the process with the job half made. Reason: the user's answer 6′ (2026-12-02), after the print
+  window's behaviour was measured in a clone.
+- **Page 1's header lines are as far apart as on every other page (#263).** The original spaces the header's three lines
+  by a pitch T that it measures, on the first printed page and in its preview, from the printer's stock font (the height
+  of «A», measured before it selects its own Arial and never restored, `0x405ce1`); later pages use 12 screen pixels. On
+  a printer whose stock font is larger or smaller than that, page 1's header is spaced differently from the rest. Ours
+  uses 12 on every page, in the preview and on every platform. Reason: Windows printing now goes through the system
+  print window, which gives the program no printer device context to measure, and our preview must show what prints; a
+  measurement taken before the header's own font is set is not a rule worth keeping (the design of #263, 2026-12-02).
+
+- **The print previews are anti-aliased (#334).** The original's previews (its preview window, the print window's pages,
+  the page-setup sample) were GDI bitmaps: 1-pixel pens without anti-aliasing, the page shrunk to the screen, so a
+  smooth curve (a sine of one period in a dozen pixels) came out ragged, its peaks of different heights. Ours: every
+  preview is one raster path (`App::preview_canvas`): the page is laid out at 110 dpi (or the shown resolution when that
+  is finer, so the header, footer and frame keep their places), its series are the smooth paths the vector print uses,
+  no pen is thinner than one pixel of that layout, and the page is drawn at about three samples a shown pixel and
+  averaged down (coverage anti-aliasing), so lines and polygon edges are smooth and the lines keep their ink. A small
+  preview shows lighter lines, not a heavy box (the page's true proportion). Our preview keeps the laid-out sheet and
+  only re-averages it when the window is resized. The print, the PDF and the screen views are unchanged. Reason: the
+  previews should look like the vector print; supersampling with an area average and a minimum one-pixel pen is the
+  usual cure for thin lines that vanish or go grey when drawn thinner than a pixel.
+- **«Сохранить в PDF…» asks for the pages and the paper first (#336).** The original has no such command (it prints
+  through MFC's print dialog, and our «Сохранить в PDF…» saved every page on an A4 sheet). Now a small dialog in
+  the program's look comes before the file dialog on every platform: «Страницы» (all, or a range typed as in the
+  Windows print window, «2-3,9-11», the document's page count shown; an empty, malformed, zero, reversed or
+  past-the-end range refuses OK and says why) and «Бумага» (A4, A3, A5, B5, Letter, Legal, Tabloid; the default
+  printer's paper when it is one of them, else A4). The pages are made for that paper, with the page setup's margins and
+  orientation and the document's ticks, and only the range's pages go into the file, each keeping its own number in the
+  header and footer. Enter is OK, Esc Отмена (nothing is made, nothing written). The choice is kept for the rest of the
+  session, not in the settings file. Reason: the user asked for what the print window offers (2026-12-03).

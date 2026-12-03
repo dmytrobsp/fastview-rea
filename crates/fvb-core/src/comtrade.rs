@@ -32,6 +32,12 @@ pub enum ComtradeError {
     Plain(String),
 }
 
+/// A new generation number for a channel's frequency vector (never 0, which is the empty vector of a file's channel).
+pub fn next_freq_gen() -> u64 {
+    static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// One analog channel definition and its samples (already scaled to primary
 /// engineering units via `a*raw + b`).
 #[derive(Debug, Clone)]
@@ -65,8 +71,11 @@ pub struct AnalogChannel {
     pub samples: Vec<f64>,
     /// The channel's own frequency per sample (ch+0x50): empty for a
     /// file's channel; a pasted one's `net_frequency`, a merged one's
-    /// resampled (`0x47e4b5`) — what the ОМП's tracked phasor reads.
+    /// resampled (`0x47e4b5`).
     pub own_freq: Vec<f64>,
+    /// Which build of [`Self::own_freq`] this is: a fresh number from [`next_freq_gen`] wherever the vector is
+    /// assigned. The per-frame change watch of the settings stands it in for the vector's text (#322).
+    pub own_freq_gen: u64,
     /// The channel's own sample rate (`ch+0x108`): 0 for a channel of the
     /// file; «Объединить» (`0x47d990`) gives every channel present the merged
     /// rate R. The rate dialog and the settings load leave it alone.
@@ -388,7 +397,7 @@ pub fn write(osc: &Oscillogram, names: Encoding) -> (Vec<u8>, Vec<u8>) {
 }
 
 /// The numbers the channel lines carry when records left out of the file
-/// (the ОМП's flags, pasted lanes) still count in them: `analog[i]` /
+/// (pasted lanes) still count in them: `analog[i]` /
 /// `digital[i]` for channel i, empty = its place among those written.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Numbers {
@@ -1449,6 +1458,7 @@ fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), ComtradeError> {
             is_primary: g(12).eq_ignore_ascii_case("p"),
             samples: Vec::new(),
             own_freq: Vec::new(),
+            own_freq_gen: 0,
             own_rate: 0.0,
         });
     }

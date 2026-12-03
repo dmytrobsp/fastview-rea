@@ -135,8 +135,7 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
                     ..common(&a.id)
                 });
             }
-            // Computed channels (bit 13) are not copied: the ОМП flags.
-            ChanKey::Digital(i) if i < d.osc.digital.len() && !d.dig_computed(i) => {
+            ChanKey::Digital(i) if i < d.osc.digital.len() => {
                 let x = &d.osc.digital[i];
                 rec.channels.push(ClipChannel {
                     discrete: true,
@@ -196,12 +195,20 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
                     samples: c.data.clone(),
                     // `0x45ad02` → `0x424cb0` (`0x425002`): net_frequency to ch+0x50.
                     own_freq: net_freq.clone(),
+                    own_freq_gen: fvb_core::comtrade::next_freq_gen(),
                     own_rate: 0.0,
                 })
             };
             ClipChan { pasted: Pasted { channel, times, rate: rec.rate, pad: 0.0 }, color: c.color.map_or(egui::Color32::TRANSPARENT, from_colorref), start, primary_mode: c.primary_mode, lane: 0 }
         })
         .collect()
+}
+
+/// Is a pasted channel still waiting to be merged (flag bit 14)? Our paste
+/// adds such channels as computed channels marked «объединение», so they stay
+/// pending until «Объединить»; while one is, another paste is refused.
+pub fn has_pending_paste(d: &Doc) -> bool {
+    d.computed.iter().any(|c| c.formula == PENDING)
 }
 
 /// The record start of a document in seconds.
@@ -321,6 +328,13 @@ impl Doc {
         self.pending_of(j).is_some_and(|p| p.pasted.channel.is_err())
     }
 
+    /// Whether [`Doc::prune_pending`] would change anything (the merge bar asks every frame first, so an idle frame
+    /// takes no mutable access to the document, #323).
+    pub fn needs_prune(&self) -> bool {
+        let lane = |p: &ClipChan| self.computed.iter().any(|c| c.formula == PENDING && c.seq == p.lane);
+        !self.pending.iter().all(lane) || (self.pending.is_empty() && self.merge_offset != 0.0)
+    }
+
     /// Keep only pending channels that still have their lane (an undo of the
     /// paste removes the lanes).
     pub fn prune_pending(&mut self) {
@@ -426,8 +440,8 @@ impl App {
         }
     }
 
-    /// 57637 (`0x45ad02`): read the clipboard document, undo snapshot, clear
-    /// the ОМП result, deselect all, add the channels as pending lanes that
+    /// 57637 (`0x45ad02`): read the clipboard document, undo snapshot,
+    /// deselect all, add the channels as pending lanes that
     /// come in selected, each named with « (вст.)» after its own name
     /// (string 3024, `0x424cb0`; VM) and, while that is taken, "(2)",
     /// "(3)"… without a space (`0x45b120`),
@@ -435,16 +449,15 @@ impl App {
     /// merge bar.
     pub fn paste_channels_for_merge(&mut self) {
         let Some(ai) = self.active else { return };
-        if crate::omp_ui::has_pending_paste(&self.docs[ai]) {
+        if has_pending_paste(&self.docs[ai]) {
             return;
         }
         let Some(text) = self.clip.get() else { return };
         let rec = ClipRecord::parse(&text).unwrap_or_default();
         self.snapshot_undo();
-        self.omp_clear(ai);
         let rev = self.docs[ai].osc.rev_year;
         let clip = clip_chans(&rec, rev);
-        let d = &mut self.docs[ai];
+        let d: &mut Doc = &mut self.docs[ai];
         // Insertion points, taken before deselecting (`0x45ad77`–`0x45ae64`):
         // the first selected analog-kind record in vector order — a formula
         // channel too — / digital channel, else the end of its block.
@@ -604,14 +617,14 @@ impl App {
     /// resampled onto one grid. The undo snapshot is taken after the
     /// resampling but before the record's rate is set (`0x47e834`), so the
     /// first Отмена only reverts the rate and a second one the paste. Визиры,
-    /// comments and the view keep their sample indices; then the silent ОМП
-    /// run, the modified mark and the bar hidden.
+    /// comments and the view keep their sample indices; then the modified
+    /// mark and the bar hidden.
     pub(crate) fn merge_records(&mut self) {
         let Some(ai) = self.active else { return };
-        let d = &mut self.docs[ai];
+        let d: &mut Doc = &mut self.docs[ai];
         // «Объединить» with nothing pending runs the whole routine (0x47d990 leaves early only for a record with no
-        // channels): the time grid is rebuilt (the record shortens as after any merge), the batch and the silent ОМП
-        // run, the record is marked and the bar is hidden (clone, two runs, #261).
+        // channels): the time grid is rebuilt (the record shortens as after any merge), the batch runs,
+        // the record is marked and the bar is hidden (clone, two runs, #261).
         if d.osc.analog.is_empty() && d.osc.digital.is_empty() {
             return;
         }
@@ -767,7 +780,7 @@ impl App {
         d.digital_visible.resize(d.osc.digital.len(), true);
         for (i, p) in (nd..d.osc.digital.len()).zip(&pend_d) {
             if let Some((invert, remove_dc, mode)) = p.flags {
-                *d.dig_mut(i) = crate::app::DigFlags { invert, remove_dc, mode, color: None, omp: false, omp_alias: false };
+                *d.dig_mut(i) = crate::app::DigFlags { invert, remove_dc, mode, color: None };
             }
         }
         d.move_appended(at_a, nb, at_d, nd);
@@ -832,9 +845,8 @@ impl App {
         let failed = d.recompute_with_batch();
         d.set.modified = true;
         if let Some(m) = failed {
-            self.dlg.push_alert(m);
+            self.push_batch_alert(ai, m);
         }
-        self.run_omp_silent(ai);
         self.merge = None;
         // MessageBeep(MB_OK) when done (`0x47e910`).
         #[cfg(windows)]
@@ -850,7 +862,9 @@ impl App {
     pub fn merge_bar_ui(&mut self, ui: &mut egui::Ui) {
         let doc_ai = self.active.filter(|&a| a < self.docs.len());
         if let Some(ai) = doc_ai {
-            self.docs[ai].prune_pending();
+            if self.docs[ai].needs_prune() {
+                self.docs[ai].prune_pending();
+            }
         }
         let Some(mut bar) = self.merge.clone() else { return };
         // The pasted lanes of the active document, if it has any: the combos show them live. Otherwise (the paste
@@ -953,7 +967,7 @@ impl App {
         self.merge = Some(bar);
         if close {
             self.merge = None;
-            if self.active_doc().is_some_and(crate::omp_ui::has_pending_paste) {
+            if self.active_doc().is_some_and(has_pending_paste) {
                 self.dispatch(crate::app::Command::Undo);
             }
             return;
@@ -1122,6 +1136,21 @@ mod tests {
         assert_eq!(app.merge.as_ref().unwrap().ch1, Some(ChanKey::Analog(0)));
     }
 
+    /// Paste (57637, `0x45ad02`) does not reach SetModifiedFlag; «Объединить» does (L9.19).
+    #[test]
+    fn paste_leaves_the_document_unmodified() {
+        let mut app = demo_app();
+        app.track_settings();
+        app.active_doc_mut().unwrap().set.modified = false;
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
+        app.dispatch(crate::app::Command::Copy);
+        app.dispatch(crate::app::Command::Paste);
+        app.track_settings();
+        let d = app.active_doc().unwrap();
+        assert!(has_pending_paste(d));
+        assert!(!d.set.modified, "paste does not mark");
+    }
+
     #[test]
     fn paste_is_pending_then_merges_onto_one_grid() {
         let mut app = demo_app();
@@ -1134,7 +1163,7 @@ mod tests {
         let id0 = d.osc.analog[0].id.clone();
         assert!(d.computed.iter().any(|c| c.formula == PENDING && c.name == format!("{id0} (вст.)")), "« (вст.)» after the name (VM)");
 
-        assert!(crate::omp_ui::has_pending_paste(d), "ОМП and another paste are blocked");
+        assert!(has_pending_paste(d), "another paste is blocked");
         assert!(app.merge.is_some(), "the merge bar shows");
         // Shift by 2 ms; out-of-range offsets are clamped.
         app.active_doc_mut().unwrap().set_merge_offset(0.002);
@@ -1145,7 +1174,7 @@ mod tests {
         app.merge_records();
         let d = app.active_doc().unwrap();
         assert_eq!(d.osc.analog.len(), n0 + 1, "the pasted channel became a file channel");
-        assert!(d.pending.is_empty() && !crate::omp_ui::has_pending_paste(d));
+        assert!(d.pending.is_empty() && !has_pending_paste(d));
         assert_eq!(d.chans.len(), d.osc.analog.len());
         assert!(d.osc.analog.iter().all(|c| c.samples.len() == d.osc.time.len()));
         assert!(app.merge.is_none(), "the bar is hidden");
@@ -1498,7 +1527,7 @@ mod tests {
         let d = app.active_doc_mut().unwrap();
         d.prune_pending();
         assert!(d.pending.is_empty());
-        assert!(!crate::omp_ui::has_pending_paste(d));
+        assert!(!has_pending_paste(d));
     }
 
     /// #23: the merge bar's buttons 1091 / 1092 (`0x449930`, `0x449960`) end in the refresh-all.
@@ -1510,6 +1539,161 @@ mod tests {
             assert!(crate::app::stale_flags::is_stale(&app));
             app.merge_bar_buttons(sync, join);
             assert!(crate::app::stale_flags::swept(&app), "sync {sync}, join {join}");
+        }
+    }
+
+    /// A synthetic ASCII record: `secs` seconds at `rate` Hz, four analog channels (a sine of the grid frequency
+    /// with a harmonic each) and two digital ones.
+    fn synth(rate: u32, secs: u32, tag: &str) -> fvb_core::comtrade::Oscillogram {
+        let n = rate * secs;
+        let mut cfg = format!("{tag},SYN,1999
+6,4A,2D
+");
+        for (i, (nm, ph, u)) in [("Ua", "A", "V"), ("Ub", "B", "V"), ("Ia", "A", "A"), ("Ib", "B", "A")].iter().enumerate() {
+            cfg += &format!("{},{nm}{tag},{ph},,{u},1.0,0.0,0.0,-1000000,1000000,1.0,1.0,S
+", i + 1);
+        }
+        cfg += &format!("1,Trip{tag},,,0
+2,Aux{tag},,,0
+50
+1
+{rate},{n}
+01/01/2024,00:00:00.000000
+01/01/2024,00:00:00.030000
+ASCII
+1
+");
+        let mut dat = String::new();
+        for k in 0..n {
+            let t = f64::from(k) / f64::from(rate);
+            let w = 2.0 * std::f64::consts::PI * 50.0 * t;
+            let t_us = (t * 1e6).round() as i64;
+            dat += &format!(
+                "{},{t_us},{:.4},{:.4},{:.4},{:.4},{},{}
+",
+                k + 1,
+                100.0 * w.sin() + 9.0 * (3.0 * w).sin(),
+                100.0 * (w - 2.094).sin(),
+                10.0 * w.cos(),
+                10.0 * (w - 2.094).cos() + 2.0 * (5.0 * w).sin(),
+                u8::from(t > 1.0),
+                u8::from(k % 7 < 3),
+            );
+        }
+        fvb_core::comtrade::parse(&cfg, dat.as_bytes()).unwrap()
+    }
+
+    /// #322: after «Объединить» of records at different rates every merged channel carries a frequency vector with a
+    /// value per sample. The frame's change watch (`track_settings`) renders the settings of the document each frame;
+    /// it must not write those vectors out (it did: ~80 ms a frame on a four-second record, for as long as the
+    /// window was open), yet a change of a vector must still be seen.
+    #[test]
+    fn the_change_watch_does_not_write_the_frequency_vectors_out() {
+        let mut app = App::new();
+        app.add_doc(crate::app::Doc::new(synth(1250, 1, "A"), "a".into()));
+        app.add_doc(crate::app::Doc::new(synth(3333, 1, "B"), "b".into()));
+        app.dispatch(Command::ActivateDoc(1));
+        app.active_doc_mut().unwrap().selection.extend([ChanKey::Analog(0), ChanKey::Analog(2), ChanKey::Digital(0)]);
+        app.copy_channels_for_merge();
+        app.dispatch(Command::ActivateDoc(0));
+        app.paste_channels_for_merge();
+        app.merge_records();
+        let d = app.active_doc().unwrap();
+        assert_eq!(d.osc.sample_rate, 3350.0, "the pasted record's rate rounded to the network frequency");
+        let n = d.osc.time.len();
+        assert_eq!(d.osc.analog.iter().filter(|c| c.own_freq.len() == n).count(), 6, "every merged channel has a vector");
+        app.track_settings();
+        let print = app.active_doc().unwrap().settings_print();
+        assert!(print.len() < 20_000, "the print carries no per-sample text: {} bytes", print.len());
+        assert!(print.contains("NetFreq"));
+        // The save still writes every value.
+        let mut t = app.active_doc().unwrap().set.tree.clone();
+        app.active_doc().unwrap().store_settings(&mut t, false);
+        assert!(t.to_xml().len() > 6 * n, "the saved settings hold the vectors");
+        // A changed vector is a change for the watch.
+        let d = app.active_doc_mut().unwrap();
+        d.set.modified = false;
+        d.osc.analog[0].own_freq[3] += 1.0;
+        d.osc.analog[0].own_freq_gen = fvb_core::comtrade::next_freq_gen();
+        app.track_settings();
+        assert!(app.active_doc().unwrap().set.modified, "a new vector marks the document modified");
+    }
+    /// #323: the per-frame settings watch cloned and printed the whole settings tree every frame. It now works only
+    /// when the document was written to since it last looked: whole-window frames with no change do none of it, and
+    /// each kind of settings change is still seen (the modified mark).
+    #[test]
+    fn the_settings_watch_does_nothing_on_frames_without_a_change() {
+        use eframe::egui;
+        fn frames(app: &mut App, ctx: &egui::Context, n: usize) {
+            for _ in 0..n {
+                let t = ctx.input(|i| i.time) + 0.05;
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1280.0, 800.0));
+                let raw = egui::RawInput { screen_rect: Some(screen), time: Some(t), ..Default::default() };
+                let _ = ctx.run(raw, |ctx| app.frame_ui(ctx));
+            }
+        }
+        let mut app = App::new();
+        app.add_doc(crate::app::Doc::new(synth(1250, 1, "A"), "a".into()));
+        let ctx = egui::Context::default();
+        frames(&mut app, &ctx, 3);
+        let before = app.setfile.prints;
+        frames(&mut app, &ctx, 5);
+        assert_eq!(app.setfile.prints, before, "frames with no change clone and print nothing");
+        // Whichever diagram pane is in front.
+        for pane in [crate::app::Pane::Circle, crate::app::Pane::Differential, crate::app::Pane::Frequency, crate::app::Pane::Vector] {
+            app.panes.active = pane;
+            frames(&mut app, &ctx, 3);
+            let before = app.setfile.prints;
+            frames(&mut app, &ctx, 3);
+            assert_eq!(app.setfile.prints, before, "{pane:?} in front: frames with no change print nothing");
+        }
+        assert!(!app.active_doc().unwrap().set.modified);
+
+        // A paste waiting to be merged (the merge bar is up).
+        app.add_doc(crate::app::Doc::new(synth(3333, 1, "B"), "b".into()));
+        app.dispatch(Command::ActivateDoc(1));
+        app.active_doc_mut().unwrap().selection.extend([ChanKey::Analog(0), ChanKey::Digital(0)]);
+        app.copy_channels_for_merge();
+        app.dispatch(Command::ActivateDoc(0));
+        app.paste_channels_for_merge();
+        assert!(!app.active_doc().unwrap().pending.is_empty(), "a paste is waiting");
+        frames(&mut app, &ctx, 3);
+        let before = app.setfile.prints;
+        frames(&mut app, &ctx, 4);
+        assert_eq!(app.setfile.prints, before, "a waiting paste: frames with no change print nothing");
+
+        // Each kind of change, written the way the program writes it, is seen by the next frame.
+        type Change = (&'static str, fn(&mut crate::app::Doc));
+        let changes: [Change; 7] = [
+            ("a channel's colour", |d| {
+                d.chans[0].custom_color = true;
+                d.chans[0].color = egui::Color32::from_rgb(12, 200, 34);
+            }),
+            ("a channel's ratio", |d| d.osc.analog[1].primary = 1234.0),
+            ("a channel's alias", |d| d.osc.analog[2].id = "Alias".into()),
+            ("a pair of the differential diagram", |d| {
+                let (a, b) = (d.osc.analog[0].id.clone(), d.osc.analog[1].id.clone());
+                d.dif_pairs.push(crate::diagram::ChanPair::new(a, b));
+            }),
+            ("a comment", |d| d.comments.push(crate::comments::Comment { kind: crate::comments::CommentKind::Moment { pos: 7 }, text: "t".into(), locked: false, hidden: false })),
+            ("a frequency vector", |d| {
+                let n = d.osc.time.len();
+                d.osc.analog[0].own_freq = vec![49.9; n];
+                d.osc.analog[0].own_freq_gen = fvb_core::comtrade::next_freq_gen();
+            }),
+            ("the rate", |d| d.osc.rate_r = 3350.0),
+        ];
+        for (what, change) in changes {
+            let d = app.active_doc_mut().unwrap();
+            d.set.modified = false;
+            change(d);
+            let before = app.setfile.prints;
+            frames(&mut app, &ctx, 2);
+            assert!(app.setfile.prints > before, "{what}: the watch looked");
+            assert!(app.active_doc().unwrap().set.modified, "{what}: marked modified");
+            let before = app.setfile.prints;
+            frames(&mut app, &ctx, 3);
+            assert_eq!(app.setfile.prints, before, "{what}: and is quiet again");
         }
     }
 }

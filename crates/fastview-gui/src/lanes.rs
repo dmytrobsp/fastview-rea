@@ -8,7 +8,7 @@
 //! selected channels, 563 on a comment — ledger L9.1). Lanes have a minimum
 //! height and the view scrolls vertically when there are many channels.
 
-use crate::app::{App, ChanKey, Command, CommentEdit, RectZoom, TimeUnit, ValueMode};
+use crate::app::{App, ChanKey, Command, CommentEdit, Doc, RectZoom, TimeUnit, ValueMode};
 use crate::oscgeom::{self as g, PixelLines};
 use crate::chansel::{select_click, ChanFlag, ItemState, SelClick};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
@@ -335,7 +335,7 @@ impl OscView<'_> {
                 // whatever the scroll position.
                 let end_x = (left + g::base_bar_len(s.len(), f, doc.lane_ratio(*lane))).min(plot_right);
                 pp.rect_filled(Rect::from_min_max(Pos2::new(left, mid - 2.0), Pos2::new(end_x, mid + 2.0)), 0.0, Color32::from_rgb(150, 150, 255));
-                let fill = if r.selected(doc) { Color32::from_rgb(253, 219, 102) } else { digital_fill(doc.dig(*i).omp) };
+                let fill = if r.selected(doc) { Color32::from_rgb(253, 219, 102) } else { DIGITAL_FILL };
                 let red = Color32::from_rgb(200, 0, 0);
                 // The painter's runs and transition ticks (`0x42a0f0`), x
                 // from leftW, GDI rectangles mid−6..mid+6.
@@ -869,6 +869,13 @@ pub(crate) fn press_pos(i: &egui::InputState) -> Option<egui::Pos2> {
 /// the right and bottom edges left out, its middle white over the line
 /// (VM).
 fn sample_mark(p: &egui::Painter, q: Pos2, color: Color32) {
+    // A vector page (#263): the ring as a circle, white inside, a 1 pt pen. egui strokes a circle OUTSIDE its radius, so
+    // the white disc of radius 1 has the pen from 1 to 2 from the centre: the 4 x 4 box of the ring.
+    if crate::scene::vector() {
+        p.add(Shape::circle_filled(q, 1.0, Color32::WHITE));
+        p.add(Shape::circle_stroke(q, 1.0, Stroke::new(1.0f32, color)));
+        return;
+    }
     // Whole pixels, unfeathered, the point rounded as the line's
     // (`oscgeom::aliased_runs`).
     let (x, y) = (q.x.round(), q.y.round());
@@ -1019,18 +1026,9 @@ fn paste_icon(p: &egui::Painter, at: Pos2, large: bool) {
 
 /// The fill of a digital lane's "1" runs: the channel's own colour
 /// (`ch+0x110`, the brush at `0x42a18d`) — (255, 255, 100) from every
-/// channel constructor (`0x4225d7`, `0x424070`, …), (249, 175, 172) for the
-/// ОМП flags (`0x4245a0` from `0x42ead0`); the name text keeps the table
-/// colour by place (L9.170).
+/// channel constructor (`0x4225d7`, `0x424070`, …); the name text keeps the
+/// table colour by place (L9.170).
 pub const DIGITAL_FILL: Color32 = Color32::from_rgb(255, 255, 100);
-
-fn digital_fill(omp: bool) -> Color32 {
-    if omp {
-        Color32::from_rgb(249, 175, 172)
-    } else {
-        DIGITAL_FILL
-    }
-}
 
 /// The runs of a lane's polyline. A lane with any finite sample is one Polyline through every point, the non-finite
 /// ones on the baseline row (clone, #243: formula lanes with samples out of range, lines between the baseline marks
@@ -1042,6 +1040,48 @@ fn polyline_runs(samples: &[(Pos2, bool)], through_nonfinite: bool) -> Vec<Vec<P
     } else {
         samples.split(|s| !s.1).map(|run| run.iter().map(|s| s.0).collect()).collect()
     }
+}
+
+/// A run thinned for a vector page: the points that fall in one device column (`column` points wide) are replaced by
+/// the column's first, lowest, highest and last (in their order), so the picture of a dense series is the same with at
+/// most four points a column. A column of four or fewer keeps its points.
+fn thin_run(run: &[Pos2], column: f32) -> Vec<Pos2> {
+    if run.len() <= 2 || column.is_nan() || column <= 0.0 {
+        return run.to_vec();
+    }
+    let col = |q: &Pos2| (q.x / column).floor();
+    let mut out = Vec::with_capacity(run.len().min(4 * 1024));
+    let mut i = 0;
+    while i < run.len() {
+        let c = col(&run[i]);
+        let mut j = i + 1;
+        while j < run.len() && col(&run[j]) == c {
+            j += 1;
+        }
+        let g = &run[i..j];
+        if g.len() <= 4 {
+            out.extend_from_slice(g);
+        } else {
+            let (mut lo, mut hi) = (0, 0);
+            for (k, q) in g.iter().enumerate() {
+                if q.y < g[lo].y {
+                    lo = k;
+                }
+                if q.y > g[hi].y {
+                    hi = k;
+                }
+            }
+            let mut keep = [0, lo, hi, g.len() - 1];
+            keep.sort_unstable();
+            for (n, &k) in keep.iter().enumerate() {
+                if n == 0 || keep[n - 1] != k {
+                    out.push(g[k]);
+                }
+            }
+        }
+        i = j;
+    }
+    out
 }
 
 /// A waveform: every sample of `first..=last` as a 1 px polyline, with 4×4
@@ -1065,13 +1105,24 @@ fn draw_series(
     let samples: Vec<(Pos2, bool)> = (first..=last).map(|k| (Pos2::new(x_of(k as f64), g::value_y(value(k), top, h, lo, hi)), value(k).is_finite())).collect();
     let pts: Vec<Pos2> = samples.iter().map(|s| s.0).collect();
     // Aliased, as GDI's Polyline; the marks come after the line (`0x429b52`).
-    let mut mesh = egui::Mesh::default();
-    for line in polyline_runs(&samples, through_nonfinite) {
-        for r in g::aliased_runs(&line) {
-            mesh.add_colored_rect(r, color);
+    if crate::scene::vector() {
+        // A vector page (#263): one path per run, thinned to what a device column can show.
+        let column = 1.0 / p.ctx().pixels_per_point();
+        for line in polyline_runs(&samples, through_nonfinite) {
+            let line = thin_run(&line, column);
+            if line.len() >= 2 {
+                p.add(Shape::line(line, Stroke::new(1.0f32, color)));
+            }
         }
+    } else {
+        let mut mesh = egui::Mesh::default();
+        for line in polyline_runs(&samples, through_nonfinite) {
+            for r in g::aliased_runs(&line) {
+                mesh.add_colored_rect(r, color);
+            }
+        }
+        p.add(Shape::mesh(mesh));
     }
-    p.add(Shape::mesh(mesh));
     if f > 0.16 {
         for q in &pts {
             sample_mark(p, *q, color);
@@ -2370,7 +2421,9 @@ impl App {
                 Act::Cmd(c) => self.dispatch(c),
             }
         }
-        if let Some(d) = self.docs.get_mut(ai) {
+        // Only a document that needs it is written to (a frame with no change takes no mutable access, #323).
+        if self.docs.get(ai).is_some_and(|d| d.first > hmax_c || d.vscroll.clamp(vmin_c, 0.0) != d.vscroll) {
+            let d: &mut Doc = &mut self.docs[ai];
             d.first = d.first.min(hmax_c);
             let clamped = d.vscroll.clamp(vmin_c, 0.0);
             if clamped != d.vscroll {
@@ -2547,7 +2600,7 @@ impl App {
             }
         }
         // 57637 (`0x45bf88`): the clipboard format and no pending channel.
-        let can_paste = self.clip.available() && !crate::omp_ui::has_pending_paste(doc);
+        let can_paste = self.clip.available() && !crate::merge_ui::has_pending_paste(doc);
         let (time_unit, grid, band) = (self.time_unit, self.show_grid, doc.diff_band);
         let mut chosen: Option<MenuCmd> = None;
         // The keyboard state: reset for a new menu, rows counted afresh.
@@ -3786,7 +3839,7 @@ mod menu_tests {
                     h.wheel(at, -1.0, egui::Modifiers::SHIFT);
                     h.wheel(at, -1.0, egui::Modifiers::SHIFT);
                 }
-                _ => h.app.dispatch(Command::ToggleParamBar),
+                _ => h.app.dispatch(Command::ToggleRibbonMin),
             }
             let (before, kept) = (h.doc().first, h.doc().hscroll_pos);
             if how != "ctrl" {
@@ -5710,5 +5763,288 @@ mod menu_tests {
             let names = if horizontal { SCROLL_MENU_RU.1 } else { SCROLL_MENU_RU.0 };
             assert_eq!(shown, names, "horizontal {horizontal}");
         }
+    }
+
+    // ---- vector mode (#263, design U3) ----
+
+    /// What `draw_series` / `sample_mark` paint, as egui's shapes, on a bare context at `ppp` pixels a point.
+    fn series_shapes(ppp: f32, vector: bool, paint: impl Fn(&egui::Painter)) -> Vec<egui::epaint::ClippedShape> {
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(ppp);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 120.0));
+        let raw = egui::RawInput { screen_rect: Some(rect), ..Default::default() };
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            shapes = ctx
+                .run(raw.clone(), |ctx| {
+                    let p = egui::Painter::new(ctx.clone(), egui::LayerId::background(), rect);
+                    if vector {
+                        crate::scene::with_vector(|| paint(&p));
+                    } else {
+                        paint(&p);
+                    }
+                })
+                .shapes;
+        }
+        shapes
+    }
+
+    /// A synthetic lane: non-round values, a stretch of NaN and one infinity.
+    fn lane_value(k: usize) -> f64 {
+        match k {
+            700..=719 => f64::NAN,
+            1500 => f64::INFINITY,
+            900 | 1901 => f64::NAN,
+            k if k % 97 == 13 => 4.4,
+            k if k % 131 == 7 => -4.3,
+            _ => (k as f64 * 0.0731).sin() * 3.17 + (k as f64 * 0.0049).cos() * 1.3,
+        }
+    }
+
+    fn series(p: &egui::Painter, step: f64, through_nonfinite: bool, f: f64) {
+        let x_of = move |k: f64| (k * step) as f32;
+        draw_series(p, (0, 2399), &lane_value, &x_of, 10.0, 100.0, (-4.5, 4.5), Color32::from_rgb(200, 30, 60), f, through_nonfinite);
+    }
+
+    fn paths(shapes: &[egui::epaint::ClippedShape]) -> Vec<&egui::epaint::PathShape> {
+        shapes.iter().filter_map(|c| match &c.shape { Shape::Path(p) => Some(p), _ => None }).collect()
+    }
+
+    /// Vector mode: one PathShape per run of the series, never a mesh of unit squares, no more than four points a
+    /// device column; the #170 / #243 rules (a non-finite sample breaks the run, or is carried through on the baseline)
+    /// as on screen.
+    #[test]
+    fn a_vector_series_is_one_path_per_run_thinned_to_four_points_a_column() {
+        // 2400 samples 0.37 pt apart at 0.5 px a point: a device column is 2 pt, about five samples.
+        let ppp = 0.5;
+        let column = 1.0 / ppp;
+        let broken = series_shapes(ppp, true, |p| series(p, 0.37, false, 0.0));
+        assert!(broken.iter().all(|c| !matches!(c.shape, Shape::Mesh(_))), "no meshes");
+        let runs = paths(&broken);
+        let samples: Vec<(Pos2, bool)> = (0..2400).map(|k| (Pos2::new(k as f32, 0.0), lane_value(k).is_finite())).collect();
+        let want = polyline_runs(&samples, false).iter().filter(|r| r.len() >= 2).count();
+        assert_eq!(runs.len(), want, "one path per run of polyline_runs");
+        assert!(want >= 2);
+        for r in &runs {
+            let cols = (r.points.last().unwrap().x / column).floor() - (r.points[0].x / column).floor() + 1.0;
+            assert!(r.points.len() as f32 <= 4.0 * cols, "{} points in {cols} columns", r.points.len());
+            assert!(r.points.len() >= 2 && r.stroke.width == 1.0 && !r.closed);
+        }
+        let total: usize = runs.iter().map(|r| r.points.len()).sum();
+        assert!(total < 2400 * 3 / 4, "thinned: {total} points of 2400 samples");
+        // Carried through the non-finite samples: one path, over every column.
+        let through = series_shapes(ppp, true, |p| series(p, 0.37, true, 0.0));
+        let one = paths(&through);
+        assert_eq!(one.len(), 1);
+        assert!(one[0].points.len() as f32 <= 4.0 * ((2399.0 * 0.37 / column).floor() + 1.0));
+    }
+
+    /// The thinning keeps each column's first, lowest, highest and last point, in order, and leaves a column of four or
+    /// fewer as it is: the picture of a dense series is the same.
+    #[test]
+    fn thinning_keeps_a_columns_extremes() {
+        let q = |x: f32, y: f32| Pos2::new(x, y);
+        let run = [q(0.1, 5.0), q(0.2, 9.0), q(0.3, 1.0), q(0.4, 6.0), q(0.5, 7.0), q(1.2, 3.0), q(1.4, 4.0), q(2.2, 8.0)];
+        let out = thin_run(&run, 1.0);
+        assert_eq!(out, vec![q(0.1, 5.0), q(0.2, 9.0), q(0.3, 1.0), q(0.5, 7.0), q(1.2, 3.0), q(1.4, 4.0), q(2.2, 8.0)]);
+        // A first that is also the lowest, a last that is also the highest: no point twice.
+        let run = [q(0.1, 1.0), q(0.2, 4.0), q(0.3, 3.0), q(0.4, 5.0), q(0.5, 9.0)];
+        assert_eq!(thin_run(&run, 1.0), vec![q(0.1, 1.0), q(0.5, 9.0)]);
+        assert_eq!(thin_run(&run[..2], 1.0), run[..2].to_vec(), "two points are never thinned");
+        assert_eq!(thin_run(&run, 0.0), run.to_vec(), "no column width, no thinning");
+    }
+
+    fn render_series(vector: bool, size: Vec2, step: f64, through: bool) -> crate::raster::Canvas {
+        let draw = |ctx: &egui::Context| series(&egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::from_min_size(Pos2::ZERO, size)), step, through, 0.0);
+        crate::raster::crisp(|| if vector { crate::scene::with_vector(|| crate::raster::render(size, 1.0, None, draw)) } else { crate::raster::render(size, 1.0, None, draw) })
+    }
+
+    /// A sparse vector series (about three samples a column: nothing is thinned) covers the same pixels as the screen's
+    /// aliased one: nearly every inked pixel of one has ink within a pixel of it in the other. (The aliased runs are whole pixels;
+    /// the vector path is a 1 pt line: the tolerance is the pixel's neighbourhood, with 2 % of the ink allowed to lie
+    /// further, not equality.)
+    #[test]
+    fn a_vector_series_draws_where_the_screen_series_does() {
+        let size = Vec2::new(900.0, 120.0);
+        let (screen, vector) = (render_series(false, size, 0.37, true), render_series(true, size, 0.37, true));
+        let ink = |c: &crate::raster::Canvas, x: usize, y: usize| c.px[y * c.w + x] != [255, 255, 255];
+        let near = |c: &crate::raster::Canvas, x: usize, y: usize| (y.saturating_sub(1)..=(y + 1).min(c.h - 1)).any(|yy| (x.saturating_sub(1)..=(x + 1).min(c.w - 1)).any(|xx| ink(c, xx, yy)));
+        let (mut a, mut b, mut lost_a, mut lost_b) = (0, 0, 0, 0);
+        for y in 0..screen.h {
+            for x in 0..screen.w {
+                if ink(&screen, x, y) {
+                    a += 1;
+                    lost_a += usize::from(!near(&vector, x, y));
+                }
+                if ink(&vector, x, y) {
+                    b += 1;
+                    lost_b += usize::from(!near(&screen, x, y));
+                }
+            }
+        }
+        eprintln!("ink: screen {a}, vector {b}; unmatched {lost_a} / {lost_b}");
+        assert!(a > 500, "the lane draws");
+        assert!(lost_a * 50 <= a && lost_b * 50 <= b, "within a pixel of each other, all but 2 % ({lost_a} of {a}, {lost_b} of {b})");
+    }
+
+    /// The dense case the thinning exists for: 0.05 pt a sample is twenty samples in a device column (spikes, isolated NaN
+    /// samples and a stretch of them inside columns, an infinity), broken at the non-finite samples and carried through
+    /// them. The vector path has far fewer points than samples (the thinning happened) and the picture is the screen's
+    /// within a pixel: the columns' first / lowest / highest / last keep every spike and join.
+    #[test]
+    fn a_dense_vector_series_is_thinned_and_keeps_the_picture() {
+        let size = Vec2::new(200.0, 120.0);
+        for through in [false, true] {
+            let shapes = series_shapes(1.0, true, |p| series(p, 0.05, through, 0.0));
+            let (points, runs): (usize, usize) = (paths(&shapes).iter().map(|r| r.points.len()).sum(), paths(&shapes).len());
+            assert!(points * 3 < 2400, "thinned: {points} points for 2400 samples");
+            assert!(runs >= if through { 1 } else { 4 });
+            let (screen, vector) = (render_series(false, size, 0.05, through), render_series(true, size, 0.05, through));
+            let ink = |c: &crate::raster::Canvas, x: usize, y: usize| c.px[y * c.w + x] != [255, 255, 255];
+            let near = |c: &crate::raster::Canvas, x: usize, y: usize| (y.saturating_sub(1)..=(y + 1).min(c.h - 1)).any(|yy| (x.saturating_sub(1)..=(x + 1).min(c.w - 1)).any(|xx| ink(c, xx, yy)));
+            let (mut a, mut b, mut lost_a, mut lost_b) = (0, 0, 0, 0);
+            for y in 0..screen.h {
+                for x in 0..screen.w {
+                    if ink(&screen, x, y) {
+                        a += 1;
+                        lost_a += usize::from(!near(&vector, x, y));
+                    }
+                    if ink(&vector, x, y) {
+                        b += 1;
+                        lost_b += usize::from(!near(&screen, x, y));
+                    }
+                }
+            }
+            eprintln!("dense, through {through}: {points} points, ink screen {a}, vector {b}; unmatched {lost_a} / {lost_b}");
+            assert!(a > 300, "the lane draws");
+            assert!(lost_a * 100 <= a && lost_b * 100 <= b, "through {through}: within a pixel of each other, all but 1 % ({lost_a} of {a}, {lost_b} of {b})");
+        }
+    }
+
+    /// Screen painting is unchanged: with the mode off the series is today's one mesh of the aliased runs, and the
+    /// pixels are exactly those of the runs painted by hand.
+    #[test]
+    fn the_screen_series_is_unchanged_with_the_mode_off() {
+        let shapes = series_shapes(1.0, false, |p| series(p, 0.37, false, 0.0));
+        assert_eq!(shapes.len(), 1);
+        assert!(matches!(shapes[0].shape, Shape::Mesh(_)));
+        let size = Vec2::new(900.0, 120.0);
+        let now = render_series(false, size, 0.37, false);
+        let by_hand = crate::raster::crisp(|| {
+            crate::raster::render(size, 1.0, None, |ctx| {
+                let p = egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::from_min_size(Pos2::ZERO, size));
+                let samples: Vec<(Pos2, bool)> = (0..2400).map(|k| (Pos2::new((k as f64 * 0.37) as f32, g::value_y(lane_value(k), 10.0, 100.0, -4.5, 4.5)), lane_value(k).is_finite())).collect();
+                let mut mesh = egui::Mesh::default();
+                for line in polyline_runs(&samples, false) {
+                    for r in g::aliased_runs(&line) {
+                        mesh.add_colored_rect(r, Color32::from_rgb(200, 30, 60));
+                    }
+                }
+                p.add(Shape::mesh(mesh));
+            })
+        });
+        assert!(now.px == by_hand.px, "the screen's pixels are the aliased runs'");
+        assert!(now.px.iter().any(|&p| p != [255, 255, 255]));
+    }
+
+    /// A dense sine (12.7 px a period, 0.37 pt a sample) on a lane at 0.3 px a point, as the preview draws it: the old
+    /// path (aliased runs, shrunk keeping ink), the anti-aliased one at `ss` times the resolution (`Some(ss)`).
+    fn sine_preview(smooth: Option<usize>) -> crate::raster::Canvas {
+        let (k, step, period_px) = (0.3f32, 0.37f64, 12.7f64);
+        let size = Vec2::new(900.0, 130.0);
+        let w = |i: usize| 4.0 * (std::f64::consts::TAU * i as f64 * step * k as f64 / period_px).sin();
+        let draw = |ctx: &egui::Context| {
+            let p = ctx.layer_painter(egui::LayerId::background());
+            draw_series(&p, (0, 2399), &w, &|x| (x * step) as f32, 15.0, 100.0, (-4.5, 4.5), Color32::BLACK, 0.0, false);
+        };
+        let fonts = egui::FontDefinitions::default();
+        let (cw, ch) = ((size.x * k).round() as usize, (size.y * k).round() as usize);
+        let mut scene = crate::scene::Scene::white(cw, ch, 96.0);
+        match smooth {
+            Some(ss) => {
+                scene.layers.push(crate::scene::with_vector(|| crate::raster::capture(size, k, 1.0, &fonts, draw)));
+                scene.rasterise_smooth(ss)
+            }
+            None => {
+                scene.layers.push(crate::raster::capture(size, k, (1.0 / k).ceil(), &fonts, draw));
+                scene.rasterise()
+            }
+        }
+    }
+
+    /// The ink-weighted centre row of each column (the curve's place in it), `None` for a blank column.
+    fn column_centres(c: &crate::raster::Canvas) -> Vec<Option<f32>> {
+        (0..c.w)
+            .map(|x| {
+                let (mut m, mut s) = (0.0f32, 0.0f32);
+                for y in 0..c.h {
+                    let ink = 255.0 - c.get(x, y)[0] as f32;
+                    m += ink * (y as f32 + 0.5);
+                    s += ink;
+                }
+                (s > 20.0).then(|| m / s)
+            })
+            .collect()
+    }
+
+    /// The preview's sine is smooth (#334): its column-to-column peak envelope (the curve's top row per column) has no jump
+    /// beyond a pixel more than the true curve's slope gives, and it stays within a stated tolerance of a high-resolution
+    /// render shrunk by area-averaging (3x3 samples against 8x8: 0.6 px of the curve's centre, ink within 12 % overall).
+    #[test]
+    fn a_preview_sine_is_smooth_and_matches_a_high_resolution_render() {
+        let (old, new, reference) = (sine_preview(None), sine_preview(Some(3)), sine_preview(Some(8)));
+        let (cn, cr, co) = (column_centres(&new), column_centres(&reference), column_centres(&old));
+        let dev = |a: &[Option<f32>]| -> (f32, f32) {
+            let d: Vec<f32> = a.iter().zip(&cr).filter_map(|(x, r)| Some((x.as_ref()? - r.as_ref()?).abs())).collect();
+            (d.iter().cloned().fold(0.0, f32::max), d.iter().sum::<f32>() / d.len().max(1) as f32)
+        };
+        // The step of a column's deviation from the true curve to the next one: a ragged curve jumps, a smooth one drifts.
+        let jump = |a: &[Option<f32>]| -> f32 {
+            let d: Vec<Option<f32>> = a.iter().zip(&cr).map(|(x, r)| Some(x.as_ref()? - r.as_ref()?)).collect();
+            d.windows(2).filter_map(|w| Some((w[0]? - w[1]?).abs())).fold(0.0, f32::max)
+        };
+        eprintln!("old: dev {:?} jump {}; new: dev {:?} jump {}", dev(&co), jump(&co), dev(&cn), jump(&cn));
+        assert!(cn.iter().flatten().count() >= 70, "the curve is in most columns");
+        assert!(jump(&cn) <= 1.0, "the smooth curve jumps {} px between columns", jump(&cn));
+        assert!(dev(&cn).0 <= 0.6, "within 0.6 px of the high-resolution render: {:?}", dev(&cn));
+        let ink = |c: &crate::raster::Canvas| c.px.iter().map(|p| 255.0 - p[0] as f32).sum::<f32>();
+        assert!((ink(&new) / ink(&reference) - 1.0).abs() <= 0.12, "ink {} against {}", ink(&new), ink(&reference));
+        assert!(jump(&co) > 1.0 || dev(&co).0 > 0.6, "the old path was ragged: {:?} {}", dev(&co), jump(&co));
+    }
+
+    /// A sample's mark is one circle in vector mode (white inside, the channel's colour round it), the 4 x 4 ring of
+    /// unit squares on screen.
+    #[test]
+    fn a_vector_sample_mark_is_a_circle() {
+        let q = Pos2::new(40.3, 22.8);
+        let c = Color32::from_rgb(10, 120, 200);
+        let v = series_shapes(1.0, true, |p| sample_mark(p, q, c));
+        assert!(v.len() == 2 && v.iter().all(|s| matches!(s.shape, Shape::Circle(_))), "{v:?}");
+        let rings: Vec<_> = v.iter().filter_map(|s| match &s.shape { Shape::Circle(c) => Some(c), _ => None }).collect();
+        assert!(rings.iter().all(|r| r.center == q && r.radius == 1.0), "egui strokes outside the radius");
+        assert!(rings.iter().any(|r| r.fill == Color32::WHITE) && rings.iter().any(|r| r.stroke.color == c && r.stroke.width == 1.0));
+        let s = series_shapes(1.0, false, |p| sample_mark(p, q, c));
+        assert!(matches!(&s[0].shape, Shape::Mesh(m) if m.vertices.len() == 48));
+    }
+
+    /// The vector mark is as big as the preview raster's: the ring walked at 2 px a point spans 8 x 8 px with a pen of
+    /// 2 px, the box of the ink the raster draws (it was 11 x 11 with a 3 px ring when the pen was taken as centred).
+    #[test]
+    fn a_vector_sample_mark_is_as_big_as_the_rasters() {
+        let (size, ppp, q, c) = (Vec2::new(40.0, 30.0), 2.0, Pos2::new(15.0, 12.0), Color32::from_rgb(10, 120, 200));
+        let rec = crate::vector::Recorder::painted(size, ppp, |ctx| sample_mark(&ctx.layer_painter(egui::LayerId::background()), q, c));
+        let rings = rec.rings();
+        assert_eq!(rings.len(), 1, "{:?}", rec.calls);
+        let (outer, inner, pen) = rings[0];
+        let layer = crate::raster::capture(size, ppp, 1.0, &egui::FontDefinitions::default(), |ctx| sample_mark(&ctx.layer_painter(egui::LayerId::background()), q, c));
+        let mut scene = crate::scene::Scene::white(80, 60, 192.0);
+        scene.layers.push(layer);
+        let canvas = scene.rasterise();
+        let ink: Vec<(usize, usize)> = (0..canvas.h).flat_map(|y| (0..canvas.w).map(move |x| (x, y))).filter(|&(x, y)| canvas.get(x, y) != [255, 255, 255]).collect();
+        let span = |f: fn(&(usize, usize)) -> usize| ink.iter().map(f).max().unwrap() - ink.iter().map(f).min().unwrap() + 1;
+        let want = span(|p| p.0);
+        assert_eq!((want, span(|p| p.1)), (8, 8), "the raster's mark is 4 x 4 pt of 2 px");
+        assert!((2.0 * outer - want as f32).abs() < 0.01, "the walked ring spans {} px against the raster's {want}", 2.0 * outer);
+        assert!((outer - inner - 2.0).abs() < 0.01 && pen == 2.0, "a 2 px ring: {outer} {inner} {pen}");
     }
 }

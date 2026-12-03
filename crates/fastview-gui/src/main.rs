@@ -10,6 +10,7 @@ mod chandlg;
 mod colordlg;
 mod chansel;
 mod comments;
+mod d2d;
 mod diagram;
 mod diagram_ui;
 mod dialogs;
@@ -33,16 +34,23 @@ mod mdi;
 mod merge_ui;
 #[cfg(windows)]
 mod minsize;
-mod omp_ui;
+#[cfg(windows)]
+mod modernprint;
+#[cfg(windows)]
+mod pagesetup_win;
 mod oscgeom;
-mod pdf;
+mod pdfout;
 mod persist;
 mod popmenu;
 mod print_ui;
 mod printout;
+#[cfg(windows)]
+mod printq;
+#[cfg(windows)]
 mod printstatus;
 mod quick_ui;
 mod raster;
+mod scene;
 mod recdlg;
 mod ribbon;
 mod setfile;
@@ -53,6 +61,7 @@ mod sysdlg;
 mod theme;
 mod tips;
 mod util;
+mod vector;
 mod views;
 mod winframe;
 mod windows_dlg;
@@ -1291,15 +1300,28 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Inside the frame: the print queue and the dialogs wait (`printq`, #263).
+        #[cfg(windows)]
+        let _in_frame = printq::frame_guard();
         #[cfg(windows)]
         {
             minsize::install_on(_frame);
             if self.own_caption {
                 winframe::install_on(_frame, ctx);
             }
+            printq::set_app(self);
         }
         self.frame_ui(ctx);
         self.splash(ctx);
+    }
+
+    /// The window is closing: nothing of the print system reaches the program from now on (#263).
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        #[cfg(windows)]
+        {
+            printq::clear_app();
+            modernprint::shutdown();
+        }
     }
 }
 
@@ -1402,7 +1424,7 @@ impl App {
         // Every dialog is modal: while one is up, a backdrop between the
         // panels and the windows takes the pointer, and no shortcuts run.
         // A frame control holding the keyboard focus (the merge bar's combo box and buttons, the tab
-        // list's ▾): a press on the ribbon, the parameters bar or the status bar leaves it there (#186).
+        // list's ▾): a press on the ribbon or the status bar leaves it there (#186).
         self.key_owner = ctx.memory(|m| m.focused()).filter(|f| ctx.read_response(*f).is_some_and(|r| self.focus_other.iter().any(|q| q.contains(r.rect.center()))));
         self.keep_focus_rects.clear();
         self.focus_other.clear();
@@ -1440,7 +1462,6 @@ impl App {
             .frame(egui::Frame::none().fill(pal.tab_active))
             .show(ctx, |ui| {
                 self.ribbon_ui(ui);
-                self.ribbon_wheel(ui, ui.min_rect());
                 // The ribbon's bottom row (VM, per Office 2007 style).
                 if let Some(b) = pal.bands {
                     let r = ui.max_rect();
@@ -1460,13 +1481,6 @@ impl App {
                 ui.painter().px_hline(r.x_range(), r.top() + 1.0, egui::Stroke::new(1.0f32, b.under_ribbon[2]));
             }
         });
-        // The ОМП result bar (221), first under the ribbon, then 8 px of the
-        // brush (VM).
-        self.omp_sync_bar();
-        if self.omp_ui.bar.is_some() {
-            egui::TopBottomPanel::top("fv_ompbar").exact_height(omp_ui::omp_bar_h()).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |ui| self.omp_banner(ui));
-            egui::TopBottomPanel::top("fv_under_ompbar").exact_height(8.0).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |_| {});
-        }
         // A caption bar's face in the Office 2007 looks (VM): a box from 4 px
         // in to 21 px short of the window's right (its border on W − 22), the brush round it, a
         // gradient from white to (213, 228, 242) inside (157, 189, 216)
@@ -1480,8 +1494,8 @@ impl App {
                 ui.painter().px_rect_stroke(r, 0.0, egui::Stroke::new(1.0f32, b.bar_line));
             }
         };
-        // The merge bar (CMergeBar), shown after a paste — docked above the
-        // parameters bar, 62 px with its lines, then 8 px of the brush (VM).
+        // The merge bar (CMergeBar), shown after a paste — docked under the
+        // ribbon, 62 px with its lines, then 8 px of the brush (VM).
         if self.merge.is_some() {
             egui::TopBottomPanel::top("mergebar")
                 .exact_height(62.0)
@@ -1493,22 +1507,6 @@ impl App {
                 });
             egui::TopBottomPanel::top("fv_under_mergebar").exact_height(8.0).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |_| {});
         }
-        // 142: the parameters bar, 67 px — in the Office 2007 looks a
-        // gradient from white to (213, 228, 242) between (157, 189, 216)
-        // lines —, then 4 px of the brush.
-        if self.dlg.param_bar {
-            let bar = egui::TopBottomPanel::top("parambar")
-                .exact_height(67.0)
-                .show_separator_line(false)
-                .frame(egui::Frame::none().fill(pal.info_bar.unwrap_or(pal.group_bg)))
-                .show(ctx, |ui| {
-                    bar_face(ui);
-                    self.param_bar_ui(ui)
-                });
-            self.keep_focus_rects.push(bar.response.rect);
-            egui::TopBottomPanel::top("fv_under_parambar").exact_height(4.0).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |_| {});
-        }
-
 
         // The bottom edge's strip is the last row, under the status row.
         self.strip_bottom(ctx);
@@ -1893,14 +1891,15 @@ mod window_tests {
     /// row 178 / 210 (143 at 100 %), the status bar 30 / 36 px (24), the
     /// pane captions 29 / 33 (20) — and at 150 % on a 1280 px window
     /// «Диаграммы» takes its small buttons and «Вычисления» its icon-only
-    /// column, nothing collapses at 125 %.
+    /// column, nothing collapses at 125 %. (Since #319 removed the ribbon's last panel, at 150 % only «Вычисления»
+    /// takes its collapsed layout.)
     #[test]
     fn the_chrome_grows_with_the_system_dpi() {
         let px = Vec2::new(1280.0, 722.0);
         let fonts = app_fonts();
         let rgb = |c: egui::Color32| [c.r(), c.g(), c.b()];
         let (line, status, caption) = (rgb(egui::Color32::from_rgb(157, 179, 209)), rgb(egui::Color32::from_rgb(0x56, 0x7D, 0xB0)), rgb(egui::Color32::from_rgb(184, 207, 233)));
-        for (native, body, bar, cap, steps) in [(1.0, 145, 24, 20, [0, 0, 0, 0]), (1.25, 180, 30, 29, [0, 0, 0, 0]), (1.5, 212, 36, 33, [0, 1, 0, 1])] {
+        for (native, body, bar, cap, steps) in [(1.0, 145, 24, 20, [0, 0, 0, 0]), (1.25, 180, 30, 29, [0, 0, 0, 0]), (1.5, 212, 36, 33, [0, 0, 0, 1])] {
             chrome_dpi(Some(native));
             let mut app = demo(&[]);
             let mut got = [9usize; 4];
@@ -1990,28 +1989,6 @@ mod window_tests {
                 let first = (0..ribbon::caption_h() as usize).find(|&y| band.clone().any(|x| gray(x, y) < 64));
                 assert_eq!(first, Some(want), "{native}, maximised {maximised}: the title's first dark row");
             }
-        }
-        dpi::set(96);
-    }
-
-    /// #12: the ОМП result bar is CMFCCaptionBar's own height (created with
-    /// −1, `0x474cbd`), 33 px at 100 % and its font's height more above —
-    /// 41 at 150 % — its face's lines on its first and last rows.
-    #[test]
-    fn the_omp_bar_takes_its_fonts_height() {
-        let px = Vec2::new(1280.0, 722.0);
-        let fonts = app_fonts();
-        let line = [157, 189, 216];
-        for (native, h) in [(1.0, 33), (1.25, 37), (1.5, 41)] {
-            dpi::set(96);
-            chrome_dpi(Some(native));
-            let mut app = demo(&[]);
-            (app.omp_ui.bar_doc, app.omp_ui.bar) = (app.active, Some("    КЗ".into()));
-            let c = raster::render_native(px, native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 5], |ctx| app.frame_ui(ctx));
-            // The first two face lines down column 600: the bar's.
-            let rows: Vec<usize> = (0..c.h).filter(|&y| c.px[y * c.w + 600] == line).take(2).collect();
-            assert_eq!(rows.len(), 2, "{native}");
-            assert_eq!(rows[1] - rows[0] + 1, h, "{native}: the ОМП bar");
         }
         dpi::set(96);
     }
@@ -2278,27 +2255,6 @@ mod window_tests {
         assert!(!resizes(true), "a dialog disables the frame");
     }
 
-    /// #12: «Параметры ОМП» places its tree and grid as OnInitDialog
-    /// (`0x4a7c50`) does, in pixels from its client: at 150 % (client 1069 ×
-    /// 653) from row 55 under the 34 px toolbar, 563 px tall — down past
-    /// its OK / Отмена row as on the VM — the grid from 356, 702 wide.
-    #[test]
-    fn the_omp_parameters_lay_out_from_their_client() {
-        for (dpi, client, tree, grid) in [
-            (96, (713.0, 447.0), (10.0, 44.0, 217.0, 357.0), (237.0, 44.0, 465.0, 357.0)),
-            (120, (831.0, 550.0), (10.0, 50.0, 257.0, 460.0), (277.0, 50.0, 544.0, 460.0)),
-            (144, (1069.0, 653.0), (10.0, 55.0, 336.0, 563.0), (356.0, 55.0, 702.0, 563.0)),
-        ] {
-            dpi::set(dpi);
-            let size = dialogs::dlu_size(475, 275);
-            assert_eq!((size.x, size.y), client, "{dpi}");
-            let (t, g) = omp_ui::params_layout(egui::Rect::from_min_size(Pos2::ZERO, size));
-            assert_eq!((t.left(), t.top(), t.width(), t.height()), tree, "{dpi}: the tree");
-            assert_eq!((g.left(), g.top(), g.width(), g.height()), grid, "{dpi}: the grid");
-        }
-        dpi::set(96);
-    }
-
     /// #12 on a monitor at another scale than the system's: the content
     /// 1:1 there (`device_window`), the chrome at the system DPI — the
     /// ribbon's bottom line on row 212 (a normal window) for a 150 % system on a 100 %
@@ -2496,16 +2452,15 @@ mod window_tests {
         sweep(&mut App::new());
         sweep(&mut demo(&[]));
         sweep(&mut demo(&[C::QuickAnalysis]));
-        sweep(&mut demo(&[C::ToggleExplorer, C::ToggleParamBar]));
+        sweep(&mut demo(&[C::ToggleExplorer]));
         sweep(&mut demo(&[C::ToggleRibbonMin]));
         sweep(&mut demo(&[C::TogglePane(Pane::Vector), C::TogglePane(Pane::Circle), C::TogglePane(Pane::Differential), C::TogglePane(Pane::Frequency)]));
         sweep(&mut demo(&[C::ActivatePane(Pane::Circle)]));
         sweep(&mut demo(&[C::ActivatePane(Pane::Differential)]));
-        sweep(&mut demo(&[C::OmpAnalysis]));
         sweep(&mut demo(&[C::PrintPreview]));
         sweep(&mut demo(&[C::ZoomX(true), C::ZoomX(true), C::ZoomY(true)]));
         sweep(&mut demo(&[C::StatsRow(0), C::StatsRow(1), C::StatsRow(2)]));
-        for dlg in [C::Settings, C::ChannelsDialog, C::Coefficients, C::Print, C::PageSetup, C::OmpParams, C::FileParams, C::ChannelMap, C::HdrComment] {
+        for dlg in [C::Settings, C::ChannelsDialog, C::Coefficients, C::Print, C::PageSetup, C::FileParams, C::ChannelMap, C::HdrComment] {
             sweep(&mut demo(&[dlg]));
         }
     }
@@ -2538,27 +2493,82 @@ mod window_tests {
         assert!(!app.keytips.shown());
     }
 
-    /// The Help button's key tip «A» opens its drop-down with the first row
-    /// highlighted (MFC posts Home; clone: «Помощь» lit, ↓ then «О программе...»,
-    /// Home back) (#26). Ours has no «Помощь» row (#56): the menu is «О программе...» alone, lit.
+    /// #318: the «?» button is gone; the key tip «A» it had no longer exists, and pressing «A» after F10 opens nothing.
     #[test]
-    fn the_help_menu_opened_by_its_key_tip_has_its_first_row_lit() {
+    fn there_is_no_help_button_or_key_tip() {
+        let mut app = demo(&[]);
+        let ctx = egui::Context::default();
+        let size = Vec2::new(1320.0, 860.0);
+        let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+        assert!(!keytips::tips(keytips::Level::Tabs).iter().any(|(k, _)| *k == "A"), "no «A» key tip");
+        frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
+        frames(&mut app, &ctx, size, vec![key(egui::Key::A), vec![], vec![]]);
+        assert!(app.top_menu.is_none(), "«A» opens no menu");
+        assert!(!app.show_about);
+    }
+
+    /// #318: the About box stays reachable by keys: F10 → «F» (the application menu) → «X» («Дополнительно», ours)
+    /// → «B» («О программе...»).
+    #[test]
+    fn the_about_box_opens_from_the_keyboard() {
         let mut app = demo(&[]);
         let ctx = egui::Context::default();
         let size = Vec2::new(1320.0, 860.0);
         let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
         frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
-        frames(&mut app, &ctx, size, vec![key(egui::Key::A), vec![], vec![]]);
-        let (_, menu) = app.top_menu.expect("the Help menu is open");
-        assert_eq!(menu.hot, Some(0), "the first row is lit");
-        frames(&mut app, &ctx, size, vec![key(egui::Key::ArrowDown), vec![]]);
-        assert_eq!(app.top_menu.unwrap().1.hot, Some(0), "↓ stays on the only row");
-        frames(&mut app, &ctx, size, vec![key(egui::Key::Home), vec![]]);
-        assert_eq!(app.top_menu.unwrap().1.hot, Some(0), "Home: the same");
+        frames(&mut app, &ctx, size, vec![key(egui::Key::F), vec![], vec![]]);
+        assert_eq!(app.keytips.level, Some(keytips::Level::AppMenu));
+        frames(&mut app, &ctx, size, vec![key(egui::Key::X), vec![], vec![]]);
+        assert!(!app.show_about);
+        assert_eq!(app.keytips.level, Some(keytips::Level::AppMenu), "«X» shows the page and stays in the menu's level");
+        frames(&mut app, &ctx, size, vec![key(egui::Key::B), vec![], vec![]]);
+        assert!(app.show_about, "the About box opened");
+    }
+
+    /// #318: «О программе...» is the last row of «Файл» → «Дополнительно» and opens the About box.
+    #[test]
+    fn about_is_in_the_application_menus_extras_page() {
+        use ribbon::{app_sub_id, AppSub};
+        let mut w = Win::new();
+        w.press(egui::PointerButton::Primary, Pos2::new(48.0, 12.0), Pos2::new(48.0, 12.0));
+        let menu = w.ctx.memory(|m| {
+            let ids = m.areas().visible_layer_ids();
+            ids.iter().filter(|l| l.order == egui::Order::Foreground).filter_map(|l| m.area_rect(l.id)).max_by(|a, b| a.area().total_cmp(&b.area()))
+        });
+        let menu = menu.expect("the menu is open");
+        let sub = |w: &Win| w.ctx.data(|d| d.get_temp::<(Option<AppSub>, u64)>(app_sub_id())).and_then(|s| s.0);
+        (0..(menu.height() as i32 / 4))
+            .map(|k| Pos2::new(menu.left() + 40.0, menu.top() + 4.0 * k as f32))
+            .find(|&p| {
+                w.run(vec![egui::Event::PointerMoved(p)]);
+                w.idle(1);
+                sub(&w) == Some(AppSub::Extras)
+            })
+            .expect("a «Дополнительно» item");
+        // The rows' texts, in the order drawn.
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(w.ctx.input(|i| i.time) + 0.05), ..Default::default() };
+        let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
+        let rows: Vec<(Pos2, String)> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((t.pos, t.galley.text().to_string())),
+                _ => None,
+            })
+            .collect();
+        let about = rows.iter().find(|(_, t)| t == "О программе...").expect("«О программе...» in the page").0;
+        let last_extra = rows.iter().find(|(_, t)| t.starts_with("Экспорт изображения окна")).expect("the page's rows").0;
+        assert!(about.y > last_extra.y, "last on the page");
+        let at = about + Vec2::new(20.0, 6.0);
+        w.run(vec![egui::Event::PointerMoved(Pos2::new(menu.left() + 230.0, at.y)), egui::Event::PointerMoved(at)]);
+        w.press(egui::PointerButton::Primary, at, at);
+        assert!(w.app.show_about, "the About box opened");
     }
 
     /// No help UI (#56, the user's decision): «Параметры страницы» shows no «Справка» (the original's PSD_SHOWHELP
-    /// button), and the Help menu has «О программе...» alone.
+    /// button), and the «?» button is gone (#318). Our page setup is drawn here (Linux, macOS); Windows' is the
+    /// system's, without PSD_SHOWHELP.
+    #[cfg(not(windows))]
     #[test]
     fn there_is_no_help_ui() {
         let mut app = demo(&[]);
@@ -2577,19 +2587,9 @@ mod window_tests {
                 _ => None,
             })
             .collect();
-        assert!(app.print.setup_dlg.is_some(), "Page Setup is up");
+        assert!(app.page_setup_is_up(), "Page Setup is up");
         assert!(texts.iter().any(|t| t == "Отмена"), "its buttons are drawn: {texts:?}");
         assert!(!texts.iter().any(|t| t.contains("Справка")), "no «Справка»: {texts:?}");
-        // The Help menu: one row.
-        let mut app = demo(&[]);
-        let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
-        frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
-        frames(&mut app, &ctx, size, vec![key(egui::Key::A), vec![], vec![]]);
-        assert!(app.top_menu.is_some(), "the Help menu is open");
-        frames(&mut app, &ctx, size, vec![key(egui::Key::End), vec![]]);
-        assert_eq!(app.top_menu.unwrap().1.hot, Some(0), "End: the only row");
-        frames(&mut app, &ctx, size, vec![key(egui::Key::ArrowUp), vec![]]);
-        assert_eq!(app.top_menu.unwrap().1.hot, Some(0), "↑: the only row");
     }
 
     /// A whole window at the default size with the demo document.
@@ -2694,9 +2694,10 @@ mod window_tests {
     fn the_differential_push_runs_on_a_small_first_paint() {
         let mut app = demo(&[]);
         let ctx = egui::Context::default();
-        frames_held(&mut app, &ctx, Vec2::new(944.0, 560.0), vec![vec![]; 3], egui::Modifiers::NONE);
+        frames_held(&mut app, &ctx, Vec2::new(944.0, 489.0), vec![vec![]; 3], egui::Modifiers::NONE);
         let v = app.diag.diff;
         assert!(!v.initial_pending, "pushed on the small first paint");
+        // 489 px high: the 560 px of the original's first run less the removed parameters bar (67 + 4, #319).
         assert_eq!(v.oy, 0, "no room to push y");
         frames_held(&mut app, &ctx, Vec2::new(1280.0, 760.0), vec![vec![]; 3], egui::Modifiers::NONE);
         assert_eq!((app.diag.diff.ox, app.diag.diff.oy), (v.ox, v.oy), "kept after the frame grows");
@@ -3017,24 +3018,6 @@ mod window_tests {
         assert_eq!(state(&w).0, max, "the wheel's end");
     }
 
-    /// The parameters bar is a message-mode caption bar (`0x474dc5`): its
-    /// close button at the top right hides it.
-    #[test]
-    fn the_parameters_bar_closes_from_its_button() {
-        use egui::PointerButton::Primary;
-        let mut w = Win::new();
-        assert!(w.app.dlg.param_bar);
-        let bar = egui::containers::panel::PanelState::load(&w.ctx, egui::Id::new("parambar")).expect("the bar").rect;
-        w.press(Primary, Pos2::new(400.0, bar.center().y), Pos2::new(400.0, bar.center().y));
-        assert!(w.app.dlg.param_bar, "a click on the bar's text does nothing");
-        let mut y = bar.top();
-        while w.app.dlg.param_bar && y < bar.bottom() {
-            w.press(Primary, Pos2::new(1320.0 - 12.0, y), Pos2::new(1320.0 - 12.0, y));
-            y += 4.0;
-        }
-        assert!(!w.app.dlg.param_bar, "closed by its ✕");
-    }
-
     /// The original's dialogs are all modal: while one is up the view
     /// (and the rest of the main window) gets no pointer or key input,
     /// whether the pointer is over the dialog or beside it.
@@ -3062,11 +3045,16 @@ mod window_tests {
     }
 
     /// The same for the other dialogs: input beside them never reaches the
-    /// view, also with a page setup nested over the print dialog.
+    /// view, also with a page setup nested over the print dialog (ours: Linux, macOS; Windows' print window and page
+    /// setup are the system's, which disable the frame themselves).
     #[test]
     fn the_view_ignores_input_beside_any_dialog() {
         use app::Command as C;
-        for cmds in [vec![C::Print], vec![C::Print, C::PageSetup], vec![C::Settings], vec![C::ChannelsDialog], vec![C::Coefficients], vec![C::OmpParams], vec![C::FileParams]] {
+        let mut all = vec![vec![C::Settings], vec![C::ChannelsDialog], vec![C::Coefficients], vec![C::FileParams]];
+        if cfg!(not(windows)) {
+            all.extend([vec![C::Print], vec![C::Print, C::PageSetup]]);
+        }
+        for cmds in all {
             let mut w = Win::new();
             let before = w.view_state();
             for c in &cmds {
@@ -3128,8 +3116,11 @@ mod window_tests {
         // 25 px top band and the column's header).
         let target = Pos2::new(menu.left() + 300.0, menu.top() + 25.0 + 27.0 + 15.0);
         w.run(vec![egui::Event::PointerMoved(Pos2::new(menu.left() + 230.0, print.y))]);
+        // Windows' page setup is a system dialog: held up by the test gate, so the frames cannot see it ended.
+        #[cfg(windows)]
+        let _gate = crate::sysdlg::testing::gate();
         w.press(egui::PointerButton::Primary, target, target);
-        assert!(w.app.print.setup_dlg.is_some(), "page setup opened from the right column");
+        assert!(w.app.page_setup_is_up(), "page setup opened from the right column");
     }
 
     /// A short tab group keeps its pane inside: the toolbar stops at the
@@ -3200,12 +3191,12 @@ mod window_tests {
         assert_eq!(small, min_client_at(192), "the clamped first run is exactly the smallest window");
     }
 
-    /// #147: on a first run's frame ours' MDI area is the original's at every display scale (clone,
-    /// the original's MDIClient from its first-run frame: 230 × 140 at 100 %, 230 × 113 at 125 %,
-    /// 229 × 86 at 150 %; its top 223 / 290 below a ribbon 2 px taller than a maximised one's).
+    /// #147: on a first run's frame ours' MDI area at every display scale. The widths are the original's (230, 230,
+    /// 229); the heights, 176 / 148 / 122, are the original's 140 / 113 / 86 plus the room of the parameters bar
+    /// removed in 0.7.3 (#319).
     #[test]
     fn a_first_runs_mdi_area_is_the_originals_at_every_scale() {
-        for (dpi, work, want) in [(96u32, [1280.0, 752.0], (230.0, 140.0)), (120, [1280.0, 740.0], (230.0, 113.0)), (144, [1280.0, 728.0], (229.0, 86.0))] {
+        for (dpi, work, want) in [(96u32, [1280.0, 752.0], (230.0, 176.0)), (120, [1280.0, 740.0], (230.0, 148.0)), (144, [1280.0, 728.0], (229.0, 122.0))] {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
@@ -3216,13 +3207,13 @@ mod window_tests {
         }
     }
 
-    /// #219 (clone, 175 / 200 %, a work area so small that the first run's frame is clamped to 866 x 500): the
-    /// original's MDI area is 205 x 54 and 204 x 32 px. A regression pin for the live state the clone checked (ours
+    /// #219 (175 / 200 %, a work area so small that the first run's frame is clamped to 866 x 500): the
+    /// MDI area is 205 x 90 and 204 x 67 px (the original's 54 and 32 plus the removed parameters bar, #319). A regression pin for the live state the clone checked (ours
     /// 204 / 203 wide there), not a headless defect: the headless width was already 205 before the unit's changes; the
     /// 0.7.1 clone's difference of about 90 px has no cause found here.
     #[test]
     fn a_clamped_first_runs_mdi_area_is_the_originals_at_175_and_200() {
-        for (dpi, want) in [(168u32, (205.0, 54.0)), (192, (204.0, 32.0))] {
+        for (dpi, want) in [(168u32, (205.0, 90.0)), (192, (204.0, 67.0))] {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
@@ -3235,12 +3226,12 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// #147: restored maximised after the first run, ours' MDI area is the original's (clone:
-    /// 566 × 359, 568 × 334, 571 × 310 at 100 / 125 / 150 %; the maximised frame's client the work
+    /// #147: restored maximised after the first run, ours' MDI area is 566 × 395, 568 × 369, 571 × 346 at 100 / 125 /
+    /// 150 % (the original's heights 359 / 334 / 310 plus the removed parameters bar, #319; the maximised frame's client the work
     /// area, Частотная keeping the half of the first-run span).
     #[test]
     fn a_maximised_frames_mdi_area_is_the_originals_at_every_scale() {
-        for (dpi, work, want) in [(96u32, [1280.0, 752.0], (566.0, 359.0)), (120, [1280.0, 740.0], (568.0, 334.0)), (144, [1280.0, 728.0], (571.0, 310.0))] {
+        for (dpi, work, want) in [(96u32, [1280.0, 752.0], (566.0, 395.0)), (120, [1280.0, 740.0], (568.0, 369.0)), (144, [1280.0, 728.0], (571.0, 346.0))] {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
@@ -3256,7 +3247,27 @@ mod window_tests {
         }
     }
 
-    /// The document tabs sit in the MDI area: under the parameters bar and
+    /// #319: no «Параметры осциллограммы» button and no parameters bar: no panel of that name, the ribbon's last
+    /// panel is «Вычисления», the lanes' area starts under the ribbon's strip, and the saved key is gone.
+    #[test]
+    fn there_is_no_parameters_bar() {
+        use egui::containers::panel::PanelState;
+        let ctx = egui::Context::default();
+        let mut app = demo(&[]);
+        frames(&mut app, &ctx, Vec2::new(1320.0, 860.0), vec![vec![]; 3]);
+        assert!(PanelState::load(&ctx, egui::Id::new("parambar")).is_none());
+        assert!(PanelState::load(&ctx, egui::Id::new("fv_under_parambar")).is_none());
+        assert!(!ctx.data(|d| d.get_temp::<usize>(egui::Id::new(("fv_ribbon_group_step", " "))).is_some()), "no blank-titled panel");
+        app.persist = true;
+        app.store.view.insert("Workspace/ParamBar/IsVisible".into(), "1".into());
+        app.save_workspace(None);
+        assert!(!app.store.view.contains_key("Workspace/ParamBar/IsVisible"), "an old file's key is dropped");
+        // The first thing under the ribbon's strip is the MDI area (the merge bar is off).
+        let top = PanelState::load(&ctx, egui::Id::new("fv_under_ribbon")).expect("the strip").rect.bottom();
+        assert!((app.mdi_area.top() - top).abs() < 12.0, "MDI area {:?} under the strip at {top}", app.mdi_area);
+    }
+
+    /// The document tabs sit in the MDI area: under the ribbon and
     /// left of the docked diagrams, as the original's frame lays them out.
     #[test]
     fn document_tabs_sit_in_the_mdi_area() {
@@ -3264,9 +3275,10 @@ mod window_tests {
         let ctx = egui::Context::default();
         let mut app = demo(&[]);
         frames(&mut app, &ctx, Vec2::new(1320.0, 860.0), vec![vec![]; 3]);
-        let bar = PanelState::load(&ctx, egui::Id::new("parambar")).expect("the parameters bar").rect;
+        assert!(egui::containers::panel::PanelState::load(&ctx, egui::Id::new("parambar")).is_none(), "no parameters bar (#319)");
         let tab = app.doc_tab_rects[0];
-        assert!(tab.top() >= bar.bottom(), "tab {tab:?} under the bar {bar:?}");
+        let ribbon = PanelState::load(&ctx, egui::Id::new("top")).map(|p| p.rect.bottom()).unwrap_or(0.0);
+        assert!(tab.top() >= ribbon, "tab {tab:?} under the ribbon ({ribbon})");
         // The panes beside it (the frequency diagram docks below it).
         let diagrams = app.pane_canvas.iter().filter(|(p, _)| *p != app::Pane::Frequency).map(|(_, r)| r.left()).fold(f32::MAX, f32::min);
         assert!(tab.right() < diagrams, "tab {tab:?} left of the diagrams at {diagrams}");
@@ -3285,25 +3297,23 @@ mod window_tests {
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
             frames(&mut app, &ctx, Vec2::new(w, 860.0), vec![vec![]; 3]);
-            let collapsed: Vec<usize> = ["Объединение", "Диаграммы", "Видимость", "Вычисления", " "]
+            let collapsed: Vec<usize> = ["Объединение", "Диаграммы", "Видимость", "Вычисления"]
                 .iter()
                 .map(|t| ctx.data(|d| d.get_temp::<usize>(egui::Id::new(("fv_ribbon_group_step", *t)))).unwrap_or(0))
                 .collect();
             (PanelState::load(&ctx, egui::Id::new("top")).unwrap().rect.height(), collapsed, ctx, app)
         };
         let (h_wide, c_wide, ..) = height(1320.0);
-        assert_eq!(c_wide, vec![0; 5], "everything fits at the default size");
+        assert_eq!(c_wide, vec![0; 4], "everything fits at the default size");
         let (h_narrow, c_narrow, ctx, mut app) = height(NARROW);
         assert!((h_narrow - h_wide).abs() < 1.0, "ribbon height {h_narrow} vs {h_wide}");
         // MFC's order (L9.91): Вычисления and Диаграммы step through their
-        // layouts first, «Вычисления» collapses (step 3); with the read
-        // collapsed-button width (~30 px for the untitled panel, L9.114)
-        // the single-button " " panel is past 1.5 × it and collapses too.
+        // layouts first, «Вычисления» collapses (step 3).
         assert!(c_narrow[3] == 3 && c_narrow[1] > 0, "steps: {c_narrow:?}");
         // The first width that needs a step: the panel with the most steps
         // left takes it (ties: the rightmost).
         let first = (0..30).map(|k| height(1300.0 - 20.0 * k as f32).1).find(|c| c.iter().any(|&s| s > 0)).expect("a step before the narrow width");
-        assert_eq!(first, vec![0, 0, 0, 1, 0], "first step: the panel with the most steps left, rightmost");
+        assert_eq!(first, vec![0, 0, 0, 1], "first step: the panel with the most steps left, rightmost");
         // «Вычисления»'s button opens the panel as a popup.
         let popup = egui::Id::new(("fv_ribbon_group_popup", "Вычисления"));
         for x in (300..NARROW as i32).step_by(10) {
@@ -3319,7 +3329,7 @@ mod window_tests {
     }
 
     /// #225 (clone, 100 - 200 %): through the ribbon's real widths, «Объединение» keeps its full layout until
-    /// «Осциллограмма», «Вычисления» and «Видимость» have collapsed (the original's default reduction with one width
+    /// «Вычисления» and «Видимость» have collapsed (the original's default reduction with one width
     /// for «Объединение»; with an icon-only second width it was reduced first).
     #[test]
     fn the_home_ribbon_keeps_obedinenie_full_until_the_others_collapse() {
@@ -3327,14 +3337,14 @@ mod window_tests {
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
             frames(&mut app, &ctx, Vec2::new(w, 860.0), vec![vec![]; 3]);
-            ["Объединение", "Диаграммы", "Видимость", "Вычисления", " "].iter().map(|t| ctx.data(|d| d.get_temp::<usize>(egui::Id::new(("fv_ribbon_group_step", *t)))).unwrap_or(0)).collect::<Vec<usize>>()
+            ["Объединение", "Диаграммы", "Видимость", "Вычисления"].iter().map(|t| ctx.data(|d| d.get_temp::<usize>(egui::Id::new(("fv_ribbon_group_step", *t)))).unwrap_or(0)).collect::<Vec<usize>>()
         };
         let mut seen = false;
         for w in (300..1320).step_by(4).rev() {
             let c = steps(w as f32);
             if c[0] > 0 {
                 // Объединение's only step is its collapse: the others are collapsed (Диаграммы at its smallest layout).
-                assert!(c[4] == 1 && c[3] == 3 && c[2] == 1 && c[1] > 0, "{w}: {c:?}");
+                assert!(c[3] == 3 && c[2] == 1 && c[1] > 0, "{w}: {c:?}");
                 seen = true;
             }
         }
@@ -3478,6 +3488,119 @@ mod window_tests {
                     w.run(vec![egui::Event::PointerMoved(btn + Vec2::new(-20.0 * k as f32, 3.0 * k as f32))]);
                 }
                 assert_eq!(w.app.docks[Unit::Vector].place, Place::Docked, "{dpi}: a drag from the button at {from_right} did not float it");
+            }
+        }
+        dpi::set(96);
+    }
+
+    /// A floating pane (#320): a left-drag that starts in its body does
+    /// nothing to the window (no jitter frame either); each of the eight
+    /// edges and corners moves only the dragged edge(s), the opposite ones
+    /// stay put, and the pane never gets smaller than its minimum.
+    #[test]
+    fn a_floating_pane_body_drag_does_nothing_and_each_edge_resizes_alone() {
+        use docking::Unit;
+        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        for dpi in [96, 120, 144] {
+            dpi::set(dpi);
+            let fresh = || {
+                let mut w = Win::new();
+                w.app.docks.0[Unit::Vector as usize].double_click(Pos2::ZERO);
+                w.idle(3);
+                // Away from the screen's edges, room to shrink and grow.
+                w.app.docks.0[Unit::Vector as usize].float_rect = Some(Rect::from_min_size(Pos2::new(70.0, 70.0), Vec2::new(820.0, 640.0)));
+                w.idle(3);
+                let r = w.app.docks[Unit::Vector].float_rect.unwrap();
+                (w, r)
+            };
+            let shown = |w: &Win| w.ctx.memory(|m| m.area_rect(views::floating_pane_layer(Unit::Vector).id)).expect("the window");
+            // The body: pressed in the middle, dragged about.
+            let (mut w, r) = fresh();
+            assert_eq!(shown(&w), r, "{dpi}: the window is where float_rect says");
+            let at = r.center() + Vec2::new(0.0, 20.0);
+            w.run(vec![egui::Event::PointerMoved(at)]);
+            w.run(vec![ev(at, true)]);
+            for k in 1..=8 {
+                w.run(vec![egui::Event::PointerMoved(at + Vec2::new(9.0 * k as f32, 5.0 * k as f32))]);
+                assert_eq!(shown(&w), r, "{dpi}: step {k}: the window does not jitter");
+                assert_eq!(w.app.docks[Unit::Vector].float_rect, Some(r), "{dpi}: step {k}: float_rect");
+            }
+            w.run(vec![ev(at + Vec2::new(72.0, 40.0), false)]);
+            w.idle(2);
+            assert_eq!((shown(&w), w.app.docks[Unit::Vector].float_rect), (r, Some(r)), "{dpi}: after the body drag");
+            // The edges and corners: (grab point, which sides follow the pointer).
+            let d = Vec2::new(-37.0, -23.0);
+            type Grab = fn(Rect) -> Pos2;
+            let cases: [(&str, Grab, [bool; 4]); 8] = [
+                ("left", |r| Pos2::new(r.left() + 1.0, r.center().y + 20.0), [true, false, false, false]),
+                ("right", |r| Pos2::new(r.right() - 1.0, r.center().y + 20.0), [false, true, false, false]),
+                ("top", |r| Pos2::new(r.center().x + 20.0, r.top() + 1.0), [false, false, true, false]),
+                ("bottom", |r| Pos2::new(r.center().x + 20.0, r.bottom() - 1.0), [false, false, false, true]),
+                ("top-left", |r| r.min + Vec2::splat(1.0), [true, false, true, false]),
+                ("top-right", |r| Pos2::new(r.right() - 1.0, r.top() + 1.0), [false, true, true, false]),
+                ("bottom-left", |r| Pos2::new(r.left() + 1.0, r.bottom() - 1.0), [true, false, false, true]),
+                ("bottom-right", |r| r.max - Vec2::splat(1.0), [false, true, false, true]),
+            ];
+            for (name, grab, [l, rt, t, b]) in cases {
+                for d in [d, -d] {
+                    let (mut w, r) = fresh();
+                    let at = grab(r);
+                    w.run(vec![egui::Event::PointerMoved(at)]);
+                    w.run(vec![ev(at, true)]);
+                    for k in 1..=4 {
+                        w.run(vec![egui::Event::PointerMoved(at + d * (k as f32 / 4.0))]);
+                    }
+                    w.run(vec![ev(at + d, false)]);
+                    w.idle(3);
+                    let mut want = r;
+                    if l { want.min.x += d.x }
+                    if rt { want.max.x += d.x }
+                    if t { want.min.y += d.y }
+                    if b { want.max.y += d.y }
+                    let got = w.app.docks[Unit::Vector].float_rect.unwrap();
+                    let close = |a: Rect, b: Rect| (a.min - b.min).abs().max_elem() <= 1.5 && (a.max - b.max).abs().max_elem() <= 1.5;
+                    assert!(close(got, want), "{dpi}: {name} by {d:?}: {r:?} -> {got:?}, wanted {want:?}");
+                    assert!(close(shown(&w), got), "{dpi}: {name}: the window follows float_rect: {:?} vs {got:?}", shown(&w));
+                }
+            }
+            // Far past the minimum: the dragged edge stops there, the
+            // opposite one stays.
+            for far in [Vec2::new(900.0, 0.0), Vec2::new(0.0, 900.0)] {
+                let (mut w, r) = fresh();
+                let at = if far.x != 0.0 { Pos2::new(r.left() + 1.0, r.center().y + 20.0) } else { Pos2::new(r.center().x + 20.0, r.top() + 1.0) };
+                w.run(vec![egui::Event::PointerMoved(at)]);
+                w.run(vec![ev(at, true)]);
+                for k in 1..=4 {
+                    w.run(vec![egui::Event::PointerMoved(at + far * (k as f32 / 4.0))]);
+                }
+                w.run(vec![ev(at + far, false)]);
+                w.idle(3);
+                let got = w.app.docks[Unit::Vector].float_rect.unwrap();
+                if far.x != 0.0 {
+                    assert_eq!((got.max.x, got.min.y, got.max.y), (r.max.x, r.min.y, r.max.y), "{dpi}: left past the minimum: the right edge stays: {got:?}");
+                    assert!(got.width() >= 200.0 && got.width() < r.width(), "{dpi}: shrunk to the minimum: {got:?}");
+                } else {
+                    assert_eq!((got.max.y, got.min.x, got.max.x), (r.max.y, r.min.x, r.max.x), "{dpi}: top past the minimum: the bottom edge stays: {got:?}");
+                    assert!(got.height() >= 150.0 && got.height() < r.height(), "{dpi}: shrunk to the minimum: {got:?}");
+                }
+            }
+            // A left edge / left corner dragged past the content's own
+            // minimum width: the right edge stays put on every frame, the
+            // crossing frame included, the mouse moving or held still.
+            for (name, grab) in [("left", Pos2::new(0.0, 20.0)), ("top-left", Pos2::new(0.0, 0.0)), ("bottom-left", Pos2::new(0.0, -1.0))] {
+                let (mut w, r) = fresh();
+                let at = Pos2::new(r.left() + 1.0, if grab.y == 20.0 { r.center().y + 20.0 } else if grab.y < 0.0 { r.bottom() - 1.0 } else { r.top() + 1.0 });
+                w.run(vec![egui::Event::PointerMoved(at)]);
+                w.run(vec![ev(at, true)]);
+                for k in 1..=30 {
+                    w.run(vec![egui::Event::PointerMoved(at + Vec2::new(30.37 * k as f32, 0.0))]);
+                    assert_eq!(shown(&w).max.x, r.max.x, "{dpi}: {name}: step {k}: the right edge stays");
+                }
+                for f in 0..6 {
+                    w.run(vec![]);
+                    assert_eq!(shown(&w).max.x, r.max.x, "{dpi}: {name}: held still, frame {f}: the right edge stays");
+                    assert_eq!(w.app.docks[Unit::Vector].float_rect.unwrap().max.x, r.max.x, "{dpi}: {name}: held still, frame {f}: float_rect");
+                }
             }
         }
         dpi::set(96);
@@ -5539,26 +5662,6 @@ mod window_tests {
         assert_eq!(g(&w).width(), r.width() + 100.0, "the strip drags the divider");
     }
 
-    /// «Параметры ОМП»'s keys (VM): Enter is OK — refused here with the
-    /// dialog kept, the box's own Enter not taken by the dialog —, Esc
-    /// cancels.
-    #[test]
-    fn the_omp_dialog_takes_enter_and_esc() {
-        let mut w = Win::new();
-        w.app.dispatch(app::Command::OmpParams);
-        w.idle(2);
-        w.app.omp_ui.dialog.as_mut().expect("the dialog").add_section();
-        w.key(egui::Key::Enter);
-        w.idle(1);
-        assert!(w.app.omp_ui.message.is_some() && w.app.omp_ui.dialog.is_some(), "R = X = 0 refused, the dialog stays");
-        w.key(egui::Key::Enter);
-        w.idle(1);
-        assert!(w.app.omp_ui.message.is_none() && w.app.omp_ui.dialog.is_some(), "the box's Enter closes only the box");
-        w.key(egui::Key::Escape);
-        w.idle(1);
-        assert!(w.app.omp_ui.dialog.is_none());
-    }
-
     /// Tab into a dialog's edit selects its text, so typing replaces it
     /// (VM: Tab into «Число гармоник», «0» → 0, not «100»).
     #[test]
@@ -5834,19 +5937,18 @@ mod window_tests {
         assert!(!w.app.docs[ai].set.modified);
     }
 
-    /// A message box is modal: with the ОМП message up (VM, «Анализ» with
-    /// nothing entered) Ctrl+C / Ctrl+V do nothing to the document.
+    /// A message box is modal: with one up (VM) Ctrl+C / Ctrl+V do nothing to the document.
     #[test]
     fn no_shortcuts_under_a_message_box() {
         let mut w = Win::new();
         let ai = w.app.active.unwrap();
         w.app.docs[ai].selection = [app::ChanKey::Analog(0)].into_iter().collect();
-        w.app.omp_ui.message = Some("Данные для определения места повреждения не введены.".into());
+        w.app.dlg.push_alert_icon("Сообщение.", dialogs::MsgIcon::Exclamation);
         w.idle(2);
         w.run(vec![egui::Event::Copy]);
         w.idle(1);
         assert!(!w.app.clip.available(), "nothing copied");
-        assert!(w.app.omp_ui.message.is_some());
+        assert!(!w.app.dlg.alerts.is_empty(), "the box is still up");
     }
 
     /// Enter in an open drop-down picks its highlighted item and the
@@ -5872,23 +5974,6 @@ mod window_tests {
         w.key(egui::Key::Enter);
         w.idle(2);
         assert!(!w.app.show_file_params);
-    }
-
-    /// The wheel over the ribbon steps its tabs and stops at either end
-    /// (VM: two notches down from «Главная» → «ОМП», up twice → «Главная»).
-    #[test]
-    fn the_wheel_over_the_ribbon_steps_its_tabs() {
-        let mut w = Win::new();
-        let at = Pos2::new(300.0, 80.0);
-        let notch = |w: &mut Win, d: f32| {
-            w.run(vec![egui::Event::PointerMoved(at), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, d), modifiers: egui::Modifiers::NONE }]);
-            w.idle(1);
-        };
-        notch(&mut w, -2.0);
-        assert_eq!(w.app.tab, app::RibbonTab::Omp, "down: the next, stopping at the last");
-        notch(&mut w, 1.0);
-        notch(&mut w, 1.0);
-        assert_eq!(w.app.tab, app::RibbonTab::Home, "up: the previous, stopping at the first");
     }
 
     /// A right-click on a group's tab brings it to the front and opens the
@@ -6140,8 +6225,7 @@ mod window_tests {
 
     /// Every dialog is modal, and the frame it gives the activation back to
     /// hands the focus to its view (clone: a diagram's pane focused, «Каналы»
-    /// opened and closed: the view holds it; the ОМП parameters' tree held it
-    /// while up): a focus held by a pane or by another window is the view's
+    /// opened and closed: the view holds it): a focus held by a pane or by another window is the view's
     /// again once the dialog is gone (#65).
     #[test]
     fn a_dialog_that_closes_hands_the_focus_to_the_view() {
@@ -6255,7 +6339,7 @@ mod window_tests {
         assert_eq!(method(&w), 0, "the focus stayed");
     }
 
-    /// A press on the ribbon, the parameters bar or the status bar leaves the
+    /// A press on the ribbon or the status bar leaves the
     /// keyboard focus where it was (clone, #186: the merge bar's combo box
     /// keeps it through presses on a ribbon tab and on ribbon buttons, and ↓
     /// then changes the method): egui's focus stays on the bar's control.
@@ -6766,7 +6850,7 @@ mod window_tests {
         };
         let method = |w: &Win| w.app.merge.as_ref().unwrap().method;
         let mut w = setup();
-        w.app.dispatch(app::Command::Print);
+        w.app.dispatch(app::Command::Settings);
         w.idle(3);
         w.key(egui::Key::ArrowDown);
         assert_eq!(method(&w), 0, "a dialog is up: ↓ does not reach the merge bar");
@@ -6914,11 +6998,20 @@ mod window_tests {
             let spans = arrow_spans(&w.ctx, title);
             assert!(spans.iter().any(|s| s == span), "{title}: no span {span:?} in {spans:?}");
         };
-        // 347 «Печать»: [Предв. просмотр] [OK, Отмена, five check boxes].
-        let mut w = Win::new();
-        w.app.dispatch(app::Command::Print);
-        w.idle(4);
-        has(&w, "Печать", &[Push, Push, Check, Check, Check, Check, Check]);
+        // 347 «Печать» (ours: Linux, macOS): [Предв. просмотр] [OK, Отмена, five check boxes]; with no printer
+        // installed OK is greyed and a greyed control is no stop of the span (the host's own printers never matter:
+        // `spool::stub`).
+        #[cfg(not(windows))]
+        {
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Print);
+            w.idle(4);
+            has(&w, "Печать", &[Push, Push, Check, Check, Check, Check, Check]);
+            let mut w = Win::new();
+            spool::stub::with_printers(&[], || w.app.dispatch(app::Command::Print));
+            w.idle(4);
+            has(&w, "Печать", &[Push, Check, Check, Check, Check, Check]);
+        }
         // The quick-analysis pages.
         let page = |tab: app::AnalysisTab| {
             let mut w = Win::new();
@@ -7043,15 +7136,16 @@ mod window_tests {
                 .collect()
         };
         let check = |w: &Win, t: &str, want: &[&str]| assert_eq!(spans(w, t), want, "{t}");
-        // 347 «Печать»: «Свойства...» with «Параметры страницы»; the preview alone;
-        // OK, Отмена and the five checks.
-        let mut w = Win::new();
-        w.app.dispatch(app::Command::Print);
-        w.idle(4);
-        // «Свойства...» is enabled where a printer exists (`cfg!(windows) && a printer`: a Windows runner
-        // has one, Linux and macOS none), so its enabled bit is not part of the check: the kinds are.
-        let kinds: Vec<String> = spans(&w, "Печать").iter().map(|s| s.to_ascii_uppercase()).collect();
-        assert_eq!(kinds, ["PP", "P", "PPCCCCC"], "Печать");
+        // 347 «Печать» (ours: Linux, macOS): «Свойства...» (greyed: no driver dialog under CUPS) with «Параметры
+        // страницы»; the preview alone; OK, Отмена and the five checks.
+        #[cfg(not(windows))]
+        {
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Print);
+            w.idle(4);
+            let kinds: Vec<String> = spans(&w, "Печать").iter().map(|s| s.to_ascii_uppercase()).collect();
+            assert_eq!(kinds, ["PP", "P", "PPCCCCC"], "Печать");
+        }
         // 477, 336, 332, 353.
         let mut w = Win::new();
         w.app.dispatch(app::Command::Coefficients);
@@ -7061,12 +7155,6 @@ mod window_tests {
         w.app.diag_cmd(diagram_ui::Window::Freq, diagram::DiagCmd::FreqSettings, Pos2::ZERO);
         w.idle(4);
         check(&w, "Настройки частотной диаграммы", &["RR", "RR", "PP"]);
-        let mut w = Win::new();
-        w.app.dispatch(app::Command::Demo);
-        w.idle(2);
-        w.app.dispatch(app::Command::OmpParams);
-        w.idle(4);
-        check(&w, "omp_params_dialog", &["OPP"]);
         let mut w = Win::new();
         w.app.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() });
         w.idle(4);
@@ -7910,15 +7998,13 @@ mod window_tests {
         let at = pos("FV_WINDOW_CLICK").unwrap_or(Pos2::new(48.0, 12.0));
         let hover = pos("FV_WINDOW_HOVER").unwrap_or(at);
         // `FV_WINDOW_STATE=<name>` dispatches commands first.
-        use app::{Command as C, Pane, RibbonTab};
+        use app::{Command as C, Pane};
         let cmds = match std::env::var("FV_WINDOW_STATE").unwrap_or_default().as_str() {
             "analysis" => vec![C::QuickAnalysis],
             "circle" => vec![C::ActivatePane(Pane::Circle)],
             "circletable" | "circlelegend" => vec![C::ActivatePane(Pane::Circle)],
             "difftable" => vec![C::ActivatePane(Pane::Differential)],
             "diff" => vec![C::ActivatePane(Pane::Differential)],
-            "omp" => vec![C::OmpAnalysis],
-            "ompparams" => vec![C::OmpParams],
             "preview" => vec![C::PrintPreview],
             "print" => vec![C::Print],
             "pagesetup" => vec![C::PageSetup],
@@ -7928,7 +8014,6 @@ mod window_tests {
             "fileparams" => vec![C::FileParams],
             "hdrcomment" => vec![C::HdrComment],
             "explorer" => vec![C::ToggleExplorer],
-            "parambar" => vec![C::ToggleParamBar],
             "vizirs" => vec![C::ToggleVizir(0), C::ToggleVizir(1), C::ToggleVizir(2)],
             // `skin<k>`: the k-th look of `Skin::ALL`.
             s if s.starts_with("skin") => s[4..].parse::<usize>().ok().and_then(|k| theme::Skin::ALL.get(k).copied()).map(C::SetSkin).into_iter().collect(),
@@ -7953,9 +8038,6 @@ mod window_tests {
             }
             Err(_) => demo(&cmds),
         };
-        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "omp" || s == "ompparams") {
-            app.tab = RibbonTab::Omp;
-        }
         // `colordlg`: «Цвет канала» on the first channel's colour.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "colordlg") {
             app.color_dialog = app.active_doc().and_then(|d| crate::chandlg::rows(d).into_iter().next().map(|k| d.color_of(k)));
@@ -8319,8 +8401,8 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// #173 (clone, 125 / 150 %): the circle diagram's property grid takes the same MFC global font as
-    /// «Параметры ОМП»'s: its rows are 17 / 23 / 27 px apart (ours had the system scale of 17: 21 / 26).
+    /// #173 (clone, 125 / 150 %): the circle diagram's property grid takes the MFC global font of the
+    /// property grids: its rows are 17 / 23 / 27 px apart (ours had the system scale of 17: 21 / 26).
     #[test]
     fn the_circle_grid_rows_are_the_property_grid_rows() {
         let fonts = app_fonts();

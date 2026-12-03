@@ -1,19 +1,16 @@
-//! Record-level dialogs and the parameters bar: «Параметры осциллограммы»
+//! Record-level dialogs: «Параметры осциллограммы»
 //! (32861, DIALOG 392, `FileInfoDlg`), «Установка настроек программы» (129,
 //! DIALOG 510, `CProgSettingdDlg`), the record comment editor (32805, DIALOG
-//! 332 in record mode, `CCommentDlg`) and the parameters bar (142,
-//! `CParamOscBar`, id 810). Also the per-channel primary/secondary switch
+//! 332 in record mode, `CCommentDlg`). Also the per-channel primary/secondary switch
 //! (32867 / 32868) and the full recompute those commands trigger.
 
 use crate::app::{App, Doc};
-use eframe::egui::{self, Rect};
+use eframe::egui;
 use fvb_core::comtrade::{self, Encoding};
 
 /// State of the dialogs and bars of this module and `chandlg`.
 #[derive(Debug, Clone)]
 pub struct DialogState {
-    /// The parameters bar is shown (visible at start, `0x474dbe`).
-    pub param_bar: bool,
     /// `Settings Parameters/Dst folder` (default "").
     pub dst_folder: String,
     /// `Settings Parameters/UTC for Comtrade2013` (default on).
@@ -30,6 +27,27 @@ pub struct DialogState {
     /// Frames the front box has been up (a box takes keys from its second
     /// frame: the key that raised it is not also its answer).
     pub alert_frames: u32,
+    /// The offer to change the names' encoding that follows the bad-name box (ours, #321).
+    pub names_offers: std::collections::VecDeque<NamesOffer>,
+}
+
+/// The code pages a record's names can be read in, as the offer lists them (ours, #321): the two the
+/// «Кодировка» combo has and the program's other two encodings.
+pub const OFFER_CODEPAGES: [(Encoding, &str); 4] =
+    [(Encoding::Cp866, "866 MS-DOS"), (Encoding::Cp1251, "Windows-1251"), (Encoding::Utf8, "UTF-8"), (Encoding::Koi8r, "KOI8-R")];
+
+/// The box of a bad channel name (error 0x162).
+pub const MSG_BAD_CHANNEL_NAME: &str = "Имя канала задано неправильно.";
+
+/// Ours (#321): after the bad-name box, which code page reads the record's channel names right. Each entry is a
+/// code page with how the record's first non-ASCII channel names read in it.
+#[derive(Debug, Clone)]
+pub struct NamesOffer {
+    /// The document it is about ([`Doc::serial`]: its index moves when another closes).
+    pub doc: u64,
+    /// The chosen code page.
+    pub choice: Encoding,
+    pub rows: Vec<(Encoding, &'static str, String)>,
 }
 
 impl DialogState {
@@ -53,7 +71,6 @@ impl DialogState {
 impl Default for DialogState {
     fn default() -> Self {
         DialogState {
-            param_bar: true,
             dst_folder: String::new(),
             utc_2013: true,
             file_params: None,
@@ -63,6 +80,7 @@ impl Default for DialogState {
             coef: None,
             alerts: Default::default(),
             alert_frames: 0,
+            names_offers: Default::default(),
         }
     }
 }
@@ -152,6 +170,18 @@ pub fn codepage_items(read: Encoding) -> Vec<(Encoding, &'static str)> {
     v
 }
 
+/// [`codepage_items`] and, ours (#321), the code page the offer after a bad-name box put the record in when
+/// the list has none for it (UTF-8 or KOI8-R on a record read in 1251 / 866), so it shows as current.
+pub fn codepage_items_for(read: Encoding, current: Encoding) -> Vec<(Encoding, &'static str)> {
+    let mut v = codepage_items(read);
+    if !v.iter().any(|(e, _)| *e == current) {
+        if let Some(e) = ENCODINGS.iter().find(|(e, _)| *e == current) {
+            v.push(*e);
+        }
+    }
+    v
+}
+
 /// A name's bytes as read (in `read`) shown in the record code page `cp`
 /// ([`Doc::set_codepage`]). Read in 1251 / 866: the bytes decoded in `cp`,
 /// the pseudo-graphics best-fitted (`0x4543e0`). Read in UTF-8 / KOI8-R
@@ -221,7 +251,54 @@ pub fn added_name(name: &str, bytes: Vec<u8>, read: Encoding, shown: Encoding) -
     crate::app::RawName { bytes, seen: name.to_string(), alias }
 }
 
+/// How many names the offer shows per code page.
+const OFFER_NAMES: usize = 4;
+
 impl Doc {
+    /// The bytes as read of the channel names a code page can change (ours, #321): the analog then the digital
+    /// ones that are not aliases and have a non-ASCII byte, the first [`OFFER_NAMES`]: the kept bytes while they
+    /// are in step with the names, else the shown names taken back to bytes ([`shown_bytes_of`]).
+    fn offer_name_bytes(&self) -> Vec<Vec<u8>> {
+        let names: Vec<&str> = self.osc.analog.iter().map(|c| c.id.as_str()).chain(self.osc.digital.iter().map(|c| c.id.as_str())).collect();
+        let aligned = self.name_raw.len() == 2 + names.len();
+        (0..names.len())
+            .filter_map(|k| {
+                if aligned {
+                    let r = &self.name_raw[2 + k];
+                    (!r.alias).then(|| r.bytes.clone())
+                } else {
+                    Some(shown_bytes_of(names[k], self.read_enc, self.codepage))
+                }
+            })
+            .filter(|b| b.iter().any(|&x| x >= 0x80))
+            .take(OFFER_NAMES)
+            .collect()
+    }
+
+    /// The offer after the bad-name box (ours, #321): `None` when no name can be an encoding's doing (all ASCII,
+    /// or every code page reads them alike).
+    pub fn names_offer(&self) -> Option<NamesOffer> {
+        let bytes = self.offer_name_bytes();
+        if bytes.is_empty() {
+            return None;
+        }
+        let rows: Vec<(Encoding, &'static str, String)> = OFFER_CODEPAGES
+            .into_iter()
+            .map(|(cp, label)| {
+                let names: Vec<String> = bytes.iter().map(|b| decode_name(b, self.read_enc, cp).trim_end().to_string()).collect();
+                let mut text = names.join(" | ");
+                if text.chars().count() > 56 {
+                    text = text.chars().take(55).collect::<String>() + "\u{2026}";
+                }
+                (cp, label, text)
+            })
+            .collect();
+        if rows.iter().all(|r| r.2 == rows[0].2) {
+            return None;
+        }
+        Some(NamesOffer { doc: self.serial, choice: self.codepage, rows })
+    }
+
     /// 32867/32868 CMDUI (`0x42ffb0`): the radio follows channel 0.
     pub fn primary_values(&self) -> bool {
         self.chans.first().is_some_and(|c| c.primary)
@@ -376,9 +453,6 @@ impl Doc {
             }
             kept.push(crate::app::RawName { bytes, seen, alias });
         }
-        // The ОМП's flags are computed channels (bit 13): their shown name is
-        // the stored one, never re-decoded (`0x425960`, #66).
-        let flags: Vec<(usize, String)> = (0..self.osc.digital.len()).filter(|&k| self.dig(k).omp).map(|k| (k, self.osc.digital[k].id.clone())).collect();
         let mut it = names.into_iter();
         self.osc.station = it.next().unwrap_or_default();
         self.osc.device = it.next().unwrap_or_default();
@@ -387,13 +461,6 @@ impl Doc {
         }
         for c in &mut self.osc.digital {
             c.id = it.next().unwrap_or_default();
-        }
-        for (k, name) in flags {
-            let p = 2 + na + k;
-            if let Some(r) = kept.get_mut(p) {
-                *r = crate::app::RawName { bytes: name_bytes_of(&name, read, cp), seen: name.clone(), alias: true };
-            }
-            self.osc.digital[k].id = name;
         }
         self.name_raw = kept;
         // A pasted lane (bit 14) is re-decoded too — `0x425960` spares only
@@ -458,13 +525,6 @@ impl Doc {
         }
         for p in self.dif_pairs.iter_mut().chain(self.rx_pairs.iter_mut()) {
             for n in [&mut p.a, &mut p.b] {
-                if let Some(new) = by_row(n) {
-                    *n = new;
-                }
-            }
-        }
-        for st in &mut self.omp.params.stations {
-            for n in [&mut st.ia, &mut st.ib, &mut st.ic, &mut st.uab, &mut st.ubc, &mut st.uca, &mut st.ua, &mut st.ub, &mut st.uc] {
                 if let Some(new) = by_row(n) {
                     *n = new;
                 }
@@ -601,20 +661,110 @@ impl Doc {
 }
 
 impl App {
-    /// A full recompute of document `di`; ОМП is re-run silently when its
-    /// result is on this document (`doc+0x690`).
+    /// «Кодировка»'s switch (`0x44a330`): the names re-decoded in `cp`, every reference to them renamed (#7).
+    /// The offer after a bad-name box applies it the same way (#321).
+    pub fn apply_codepage(&mut self, ai: usize, cp: Encoding) {
+        let Some(d) = self.docs.get_mut(ai) else { return };
+        d.cp_raw = None;
+        // Ours (#325): the choice is part of what a save keeps, so a switch marks the record modified.
+        if d.codepage != cp {
+            d.set.modified = true;
+        }
+        // The vector diagram's angle reference follows its channel too.
+        for (old, new) in d.set_codepage(cp) {
+            if self.vec_angle_ref.as_deref() == Some(old.as_str()) {
+                self.vec_angle_ref = Some(new);
+            }
+        }
+    }
+
+    /// A batch's failure as a box (`0x475680`): the bad-channel-name one shows once per record (ours, #321: the
+    /// original shows it again after every operation, which reruns the definition list over names that do not
+    /// resolve), and the offer to change the names' encoding is queued behind it.
+    pub fn push_batch_alert(&mut self, di: usize, msg: String) {
+        if msg == MSG_BAD_CHANNEL_NAME {
+            let Some(d) = self.docs.get_mut(di) else { return };
+            if std::mem::replace(&mut d.bad_name_noted, true) {
+                return;
+            }
+            let offer = d.names_offer();
+            self.dlg.push_alert(msg);
+            // One offer per record, shown one after another.
+            self.dlg.names_offers.extend(offer);
+            return;
+        }
+        self.dlg.push_alert(msg);
+    }
+
+    /// The offer's end (#321): OK applies the chosen code page as «Кодировка» does and runs the definition list
+    /// again over the new names; Отмена leaves the record as it is. Either way the box does not come back.
+    pub fn finish_names_offer(&mut self, ok: bool) {
+        let Some(offer) = self.dlg.names_offers.pop_front() else { return };
+        let Some(ai) = self.docs.iter().position(|d| d.serial == offer.doc) else { return };
+        if !ok || self.docs[ai].codepage == offer.choice {
+            return;
+        }
+        self.apply_codepage(ai, offer.choice);
+        let show_primary = self.docs[ai].primary_values();
+        if let Err(e) = self.docs[ai].run_batch(show_primary) {
+            self.push_batch_alert(ai, e.to_string());
+        }
+    }
+
+    /// The offer's dialog (#321), up when no box is: the code pages, each with how the record's channel names
+    /// read in it.
+    fn names_offer_window(&mut self, ctx: &egui::Context) {
+        if !self.dlg.alerts.is_empty() {
+            return;
+        }
+        // An offer whose record is closed is dropped.
+        while self.dlg.names_offers.front().is_some_and(|o| !self.docs.iter().any(|d| d.serial == o.doc)) {
+            self.dlg.names_offers.pop_front();
+        }
+        let Some(mut st) = self.dlg.names_offers.pop_front() else { return };
+        let mut open = true;
+        let mut result: Option<bool> = None;
+        crate::dialogs::dlg(ctx, "Кодировка названий каналов")
+            .id(egui::Id::new("fv_names_offer"))
+            .margin(0.0)
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                use crate::dialogs::{dlu, win_button, win_label, win_radio};
+                let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(380, 126), egui::Sense::hover());
+                if win_button(ui, dlu(client, 262, 106, 50, 14), "OK", true).clicked() {
+                    result = Some(true);
+                }
+                if win_button(ui, dlu(client, 322, 106, 50, 14), "Отмена", false).clicked() {
+                    result = Some(false);
+                }
+                win_label(ui, dlu(client, 8, 8, 364, 22), "Названия каналов записи, возможно, прочитаны не в той кодировке. Выберите кодировку, в которой они читаются правильно:", false, true);
+                for (k, (cp, label, text)) in st.rows.clone().into_iter().enumerate() {
+                    let y = 38 + 17 * k as i32;
+                    if win_radio(ui, dlu(client, 8, y, 66, 10), label, st.choice == cp) {
+                        st.choice = cp;
+                    }
+                    win_label(ui, dlu(client, 80, y, 292, 10), &text, false, true);
+                }
+            });
+        let result = result.or_else(|| self.dialog_keys(ctx));
+        match result {
+            Some(ok) => {
+                self.dlg.names_offers.push_front(st);
+                self.finish_names_offer(ok);
+            }
+            None if open => self.dlg.names_offers.push_front(st),
+            None => {}
+        }
+    }
+
+    /// A full recompute of document `di`.
     pub fn recompute_doc(&mut self, di: usize) {
         let Some(d) = self.docs.get_mut(di) else { return };
         d.recompute_signals();
         if let Some(m) = d.batch_error.take() {
-            self.dlg.push_alert(m);
-        }
-        if self.docs[di].omp.shown {
-            let (active, status) = (self.active, self.status.clone());
-            self.active = Some(di);
-            self.run_omp();
-            self.active = active;
-            self.status = status;
+            self.push_batch_alert(di, m);
         }
     }
 
@@ -709,6 +859,7 @@ impl App {
         self.channels_window(ctx);
         self.coef_window(ctx);
         self.alert_window(ctx);
+        self.names_offer_window(ctx);
     }
 
     fn alert_window(&mut self, ctx: &egui::Context) {
@@ -800,7 +951,7 @@ impl App {
                 let rates: Vec<String> = rate_list(o.line_freq).iter().map(|r| r.to_string()).collect();
                 crate::dialogs::no_tab_stop(ui, |ui| crate::dialogs::win_combo_edit(ui, dlu(client, 120, 102, 80, 12), egui::Id::new("fv_rate"), &mut st.rate_text, &rates, focus));
                 win_label(ui, dlu(client, 12, 234, 96, 9), "Кодировка:", true, true);
-                let items = codepage_items(d.read_enc);
+                let items = codepage_items_for(d.read_enc, d.codepage);
                 let cps: Vec<String> = items.iter().map(|(_, l)| l.to_string()).collect();
                 // A stored value the combo has no entry for shows empty
                 // (`SetCurSel` out of range, `0x44a112`).
@@ -819,13 +970,7 @@ impl App {
                 }
             });
         if let Some(cp) = cp_pick {
-            self.docs[ai].cp_raw = None;
-            // The vector diagram's angle reference follows its channel too.
-            for (old, new) in self.docs[ai].set_codepage(cp) {
-                if self.vec_angle_ref.as_deref() == Some(old.as_str()) {
-                    self.vec_angle_ref = Some(new);
-                }
-            }
+            self.apply_codepage(ai, cp);
         }
         // «Закрыть» is IDOK: Enter applies, Esc cancels.
         let keys = self.dialog_keys(ctx);
@@ -849,7 +994,7 @@ impl App {
                 d.osc.freq_sel = st.correction as i32;
                 d.set.modified = true;
                 if let Some(m) = d.recompute_with_batch() {
-                    self.dlg.push_alert(m);
+                    self.push_batch_alert(ai, m);
                 }
             }
             if refreshed {
@@ -871,8 +1016,8 @@ impl App {
     /// stored and the nominal track (`0x42e540`); then each channel's
     /// recompute, which throws the format error when R div f is 0
     /// (`0x4285b9`) — after the snapshot and the store, before anything
-    /// else: no recompute, ОМП or modified mark. Otherwise the full
-    /// recompute, the silent ОМП run (always) and the modified mark.
+    /// else: no recompute or modified mark. Otherwise the full
+    /// recompute and the modified mark.
     /// `Err(refocus)`: the dialog stays (UpdateData failed); `true` puts
     /// the caret back in the field (the int parse).
     pub fn apply_file_rate(&mut self, ai: usize, text: &str) -> Result<(), bool> {
@@ -897,9 +1042,8 @@ impl App {
         let failed = d.recompute_with_batch();
         d.set.modified = true;
         if let Some(m) = failed {
-            self.dlg.push_alert(m);
+            self.push_batch_alert(ai, m);
         }
-        self.run_omp_silent(ai);
         Ok(())
     }
 
@@ -1047,71 +1191,12 @@ impl App {
         }
     }
 
-    /// The parameters bar (`CParamOscBar::OnDrawText` `0x47ed30`): labels
-    /// right-aligned, values left-aligned, in three rows of the 75 px strip;
-    /// only the labels without a document.
-    pub fn param_bar_ui(&mut self, ui: &mut egui::Ui) {
-        let pal = self.skin.palette();
-        let rect = ui.max_rect();
-        ui.allocate_rect(rect, egui::Sense::hover());
-        // The bar's font is the system's 9 pt one: at > 100 % its rows (the
-        // text height + 5) and columns (the labels' widths) grow, the bar
-        // keeps its 67 px and clips the third row (VM, 150 %).
-        let font = egui::FontId::proportional(crate::dpi::font(12.0));
-        let width = |s: &str| ui.fonts(|f| f.layout_no_wrap(s.to_string(), font.clone(), pal.text).size());
-        let lab = ["Станция: ", "Номер регистратора: ", "Начало записи: ", "Момент запуска:", "Длительность: "];
-        let sz = width(lab[1]);
-        let (w, h) = (sz.x, sz.y);
-        let w2 = width(lab[3]).x;
-        // The rows from the bar's top (VM: the first centred 10 px down).
-        // `0x47ed30` in the bar window's coordinates, whose top is 4 px
-        // above the box: row k from y 5 + k(h + 5), h + 5 high.
-        let row = |k: usize| (rect.top() + 1.0 + k as f32 * (h + 5.0), rect.top() + 6.0 + (k + 1) as f32 * h + k as f32 * 5.0);
-        let x0 = rect.left();
-        let painter = ui.painter().clone();
-        let label = |text: &str, x1: f32, k: usize| {
-            let (y0, y1) = row(k);
-            // Drawn right-aligned with their trailing spaces (`0x47ed30`), so
-            // «Номер регистратора: » ends a space before its column's edge.
-            painter.text(egui::pos2(x0 + x1, (y0 + y1) / 2.0), egui::Align2::RIGHT_CENTER, text, font.clone(), pal.text);
-        };
-        label(lab[0], w + 15.0, 0);
-        label(lab[1], w + 15.0, 1);
-        label(lab[2], w + w2 + 465.0, 0);
-        label(lab[3], w + w2 + 465.0, 1);
-        label(lab[4], w + w2 + 465.0, 2);
-        // Created in MFC's message-bar mode (`0x474dc5`: Create(…, 810, −1,
-        // TRUE)): its close button hides the bar, as 142 does (`0x47ecf0`).
-        if crate::dialogs::caption_close(ui, rect, ui.id().with("fv_param_close")) {
-            self.dlg.param_bar = false;
-            return;
-        }
-        let Some(d) = self.active_doc() else { return };
-        let (start, trig) = stamp_texts(&d.osc, self.dlg.utc_2013);
-        let value = |text: String, xa: f32, xb: f32, k: usize, ellipsis: bool| {
-            let (y0, y1) = row(k);
-            let r = Rect::from_min_max(egui::pos2(x0 + xa, y0), egui::pos2(x0 + xb, y1));
-            let mut job = egui::text::LayoutJob::simple_singleline(text, font.clone(), pal.text);
-            if ellipsis {
-                job.wrap = egui::text::TextWrapping::truncate_at_width(r.width());
-            }
-            let g = ui.fonts(|f| f.layout_job(job));
-            let pos = egui::pos2(r.left(), r.center().y - g.size().y / 2.0);
-            painter.with_clip_rect(r.intersect(rect)).galley(pos, g, pal.text);
-        };
-        value(d.osc.station.clone(), w + 30.0, w + 420.0, 0, true);
-        value(d.osc.device.clone(), w + 30.0, w + 470.0, 1, false);
-        value(start, w + w2 + 480.0, w + w2 + 870.0, 0, false);
-        value(trig, w + w2 + 480.0, w + w2 + 870.0, 1, false);
-        value(duration_text(&d.osc), w + w2 + 480.0, w + w2 + 770.0, 2, false);
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::{Command, DEMO_CFG, DEMO_DAT};
-    use eframe::egui::Vec2;
 
     fn demo_app() -> App {
         let mut app = App::new();
@@ -1180,19 +1265,10 @@ mod tests {
         assert_eq!(encoding_of(1), Encoding::Cp1251);
         assert_eq!(encoding_of(3), Encoding::Koi8r);
         assert!(ENCODINGS.iter().all(|(e, _)| *e != Encoding::Auto));
-        // The program default is Windows-1251, UTC on, the bar shown.
+        // The program default is Windows-1251, UTC on.
         let app = App::new();
         assert_eq!(app.encoding, Encoding::Cp1251);
-        assert!(app.dlg.utc_2013 && app.dlg.param_bar);
-    }
-
-    #[test]
-    fn param_bar_toggles() {
-        let mut app = demo_app();
-        app.dispatch(Command::ToggleParamBar);
-        assert!(!app.dlg.param_bar);
-        app.dispatch(Command::ToggleParamBar);
-        assert!(app.dlg.param_bar);
+        assert!(app.dlg.utc_2013);
     }
 
     #[test]
@@ -1880,7 +1956,6 @@ mod tests {
         d.osc.digital[0].id = "Пуск ДОМНА".into();
         d.init_set_keys();
         d.osc.analog[1].id = "Другой".into();
-        d.omp.params.stations[0].ia = "IA ДОМНА 6".into();
         for i in [3, 1] {
             d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(i), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
         }
@@ -1905,7 +1980,6 @@ mod tests {
         let dif = d.set.tree.section(crate::quick_ui::PAGE_KEYS[4]).unwrap();
         assert_eq!(dif.children["Leg_0"].attrs["IA"], d.osc.analog[3].id);
         assert_eq!(dif.attrs["brakeCoeff"], "IA ДОМНА 6", "not a channel pick");
-        assert_eq!(d.omp.params.stations[0].ia, d.osc.analog[3].id, "ОМП's channel too");
         let dig = d.osc.digital[0].id.clone();
         assert!(d.computed.iter().find(|c| c.name == "D").unwrap().formula.contains(&format!("\"{dig}\"")), "a digital channel's reference too");
         let ia = d.osc.analog[3].id.clone();
@@ -2286,15 +2360,264 @@ mod tests {
         assert_eq!(t, format!("{} с.", fvb_core::views::fmt_g(osc.duration())));
     }
 
-    /// The bar renders headless with and without a document.
-    #[test]
-    fn param_bar_renders() {
-        for with_doc in [false, true] {
-            let mut app = if with_doc { demo_app() } else { App::new() };
-            let ctx = egui::Context::default();
-            let _ = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1320.0, 860.0))), ..Default::default() }, |ctx| {
-                egui::TopBottomPanel::top("parambar").exact_height(75.0).show(ctx, |ui| app.param_bar_ui(ui));
-            });
+    /// #321: a record whose channel names are read in the wrong code page, with a stored formula on the right
+    /// ones. The formula's rows stay in the definition list and fail on every batch.
+    fn mojibake_app() -> App {
+        let mut app = App::new();
+        app.add_doc(mojibake_doc());
+        app
+    }
+
+    fn mojibake_doc() -> Doc {
+        let mut d = Doc::new(comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap(), "demo".into());
+        d.codepage = Encoding::Cp1251;
+        for (i, n) in [(3, "IA ДОМНА 6"), (4, "IB ДОМНА 6"), (5, "IC ДОМНА 6")] {
+            d.osc.analog[i].id = n.into();
         }
+        d.init_set_keys();
+        d.set_codepage(Encoding::Cp866);
+        d.loose_defs.push(("Q1".into(), "\"IA ДОМНА 6\"*2".into()));
+        d
+    }
+
+    fn operations(app: &mut App) {
+        app.run_definition_batch();
+        app.after_flag_command(crate::chansel::ChanFlag::Invert);
+        app.recompute_doc(0);
+        assert_eq!(app.apply_file_rate(0, "1234"), Ok(()));
+    }
+
+    /// #321: the box of the names no formula resolves shows once per record, not after every operation.
+    #[test]
+    fn the_bad_name_box_shows_once_per_record() {
+        let mut app = mojibake_app();
+        app.run_definition_batch();
+        assert_eq!(app.dlg.alert(), Some(MSG_BAD_CHANNEL_NAME));
+        assert_eq!(app.dlg.alerts.len(), 1);
+        app.dlg.alerts.clear();
+        operations(&mut app);
+        assert!(app.dlg.alerts.is_empty(), "{:?}", app.dlg.alerts);
+        // Another record has its own box.
+        let mut other = mojibake_app();
+        other.run_definition_batch();
+        assert_eq!(other.dlg.alerts.len(), 1);
+    }
+
+    /// #321: the offer lists the code pages with how the names read in each; the current one is chosen.
+    #[test]
+    fn the_offer_lists_how_the_names_read_in_each_code_page() {
+        let mut app = mojibake_app();
+        app.run_definition_batch();
+        let offer = app.dlg.names_offers.front().cloned().expect("an offer behind the box");
+        assert_eq!(offer.choice, Encoding::Cp866, "the current one");
+        let cps: Vec<Encoding> = offer.rows.iter().map(|r| r.0).collect();
+        assert_eq!(cps, [Encoding::Cp866, Encoding::Cp1251, Encoding::Utf8, Encoding::Koi8r]);
+        let row = |cp: Encoding| offer.rows.iter().find(|r| r.0 == cp).unwrap().2.clone();
+        assert!(row(Encoding::Cp866).starts_with("IA -+¦=L 6"), "{}", row(Encoding::Cp866));
+        assert!(row(Encoding::Cp1251).starts_with("IA ДОМНА 6 | IB ДОМНА 6 | IC ДОМНА 6"), "{}", row(Encoding::Cp1251));
+        assert_ne!(row(Encoding::Koi8r), row(Encoding::Cp1251));
+        // Names of plain ASCII make no offer: the encoding is not the cause.
+        let mut plain = demo_app();
+        plain.active_doc_mut().unwrap().loose_defs.push(("Q1".into(), "Нет*2".into()));
+        plain.run_definition_batch();
+        assert_eq!(plain.dlg.alert(), Some(MSG_BAD_CHANNEL_NAME));
+        assert!(plain.dlg.names_offers.is_empty());
+    }
+
+    /// #321: OK applies the code page as «Кодировка» does (names re-decoded), the formulas resolve and the
+    /// box does not come back; the offer waits for the box's OK and Отмена leaves the record.
+    #[test]
+    fn the_offer_applies_the_code_page_with_ok() {
+        let mut app = mojibake_app();
+        app.run_definition_batch();
+        let ctx = egui::Context::default();
+        // The box first: the offer is not up behind it (Enter closes the box only).
+        let enter = |app: &mut App, ctx: &egui::Context| {
+            let mut raw = egui::RawInput::default();
+            raw.events.push(egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+            let _ = ctx.run(raw, |ctx| app.record_dialogs_ui(ctx));
+        };
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
+        enter(&mut app, &ctx);
+        assert!(app.dlg.alerts.is_empty() && !app.dlg.names_offers.is_empty(), "the box answered, the offer next: {:?} {}", app.dlg.alerts, !app.dlg.names_offers.is_empty());
+        app.dlg.names_offers.front_mut().unwrap().choice = Encoding::Cp1251;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
+        enter(&mut app, &ctx);
+        assert!(app.dlg.names_offers.is_empty());
+        let d = app.active_doc().unwrap();
+        assert_eq!(d.codepage, Encoding::Cp1251);
+        assert_eq!(d.osc.analog[3].id, "IA ДОМНА 6");
+        assert!(d.computed.iter().any(|c| c.name == "Q1"), "the stored formula resolved and became a channel");
+        assert!(app.dlg.alerts.is_empty(), "{:?}", app.dlg.alerts);
+        operations(&mut app);
+        assert!(app.dlg.alerts.is_empty(), "no box afterwards: {:?}", app.dlg.alerts);
+    }
+
+    #[test]
+    fn the_offer_cancelled_leaves_the_record_and_the_box_stays_away() {
+        let mut app = mojibake_app();
+        app.run_definition_batch();
+        app.dlg.alerts.clear();
+        let before = app.active_doc().unwrap().osc.analog[3].id.clone();
+        app.dlg.names_offers.front_mut().unwrap().choice = Encoding::Cp1251;
+        app.finish_names_offer(false);
+        assert!(app.dlg.names_offers.is_empty());
+        assert_eq!(app.active_doc().unwrap().osc.analog[3].id, before);
+        assert_eq!(app.active_doc().unwrap().codepage, Encoding::Cp866);
+        operations(&mut app);
+        assert!(app.dlg.alerts.is_empty() && app.dlg.names_offers.is_empty());
+    }
+
+    /// A record whose names are `enc` bytes read as 1251, with a stored formula naming them right.
+    fn enc_doc(enc: Encoding) -> Doc {
+        let mut d = Doc::new(comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap(), "demo".into());
+        d.codepage = Encoding::Cp1251;
+        for (i, n) in [(3, "IA ДОМНА 6"), (4, "IB ДОМНА 6"), (5, "IC ДОМНА 6")] {
+            d.osc.analog[i].id = comtrade::decode_bytes(&comtrade::encode_text(n, enc), Encoding::Cp1251);
+        }
+        d.init_set_keys();
+        d.loose_defs.push(("Q1".into(), "\"IA ДОМНА 6\"*2".into()));
+        d
+    }
+
+    fn saved_tree(d: &Doc) -> fvb_core::recset::SetTree {
+        let mut t = d.set.tree.clone();
+        d.store_settings(&mut t, false);
+        t
+    }
+
+    /// #325: UTF-8 / KOI8-R chosen on a record read in 1251 survive a `.set` save and reopen: no box, no offer,
+    /// the names read right; the stored number stays the original's 1.
+    #[test]
+    fn utf8_and_koi8r_round_trip_through_a_set() {
+        for enc in [Encoding::Utf8, Encoding::Koi8r] {
+            let mut app = App::new();
+            app.add_doc(enc_doc(enc));
+            app.apply_codepage(0, enc);
+            assert_eq!(app.docs[0].osc.analog[3].id, "IA ДОМНА 6", "{enc:?}");
+            let t = saved_tree(&app.docs[0]);
+            assert_eq!(t.section("Oscillogram").unwrap().get_int("Codepage", -1), 1, "{enc:?}: the original's ANSI");
+            // Reopen: the same record, settings from the saved tree.
+            let mut again = App::new();
+            let mut d = enc_doc(enc);
+            d.set.tree = t;
+            again.add_doc(d);
+            again.apply_record_settings(0, false);
+            let d = &again.docs[0];
+            assert_eq!((d.codepage, d.osc.analog[3].id.as_str()), (enc, "IA ДОМНА 6"), "{enc:?}");
+            again.run_definition_batch();
+            assert!(again.dlg.alerts.is_empty() && again.dlg.names_offers.is_empty(), "{enc:?}: {:?}", again.dlg.alerts);
+            assert!(again.docs[0].computed.iter().any(|c| c.name == "Q1"), "{enc:?}: the formula resolved");
+        }
+    }
+
+    /// #325: 0 / 1 load as before; the key is dropped when the record is back in 1251 / 866; an unknown key
+    /// value falls back to the number.
+    #[test]
+    fn the_number_still_decides_without_a_known_key() {
+        let mut app = App::new();
+        app.add_doc(enc_doc(Encoding::Utf8));
+        app.apply_codepage(0, Encoding::Utf8);
+        let mut t = saved_tree(&app.docs[0]);
+        assert_eq!(t.section("Oscillogram").unwrap().attrs.get("CodepageEnc").map(String::as_str), Some("utf-8"));
+        app.apply_codepage(0, Encoding::Cp866);
+        let back = saved_tree(&app.docs[0]);
+        assert!(!back.section("Oscillogram").unwrap().attrs.contains_key("CodepageEnc"));
+        let open = |t: &fvb_core::recset::SetTree| {
+            let mut a = App::new();
+            let mut d = enc_doc(Encoding::Utf8);
+            d.set.tree = t.clone();
+            a.add_doc(d);
+            a.apply_record_settings(0, false);
+            a.docs[0].codepage
+        };
+        assert_eq!(open(&back), Encoding::Cp866, "0");
+        t.section_mut("Oscillogram").set_str("CodepageEnc", "klingon");
+        assert_eq!(open(&t), Encoding::Cp1251, "an unknown value: the number (1)");
+        t.section_mut("Oscillogram").attrs.remove("CodepageEnc");
+        assert_eq!(open(&t), Encoding::Cp1251, "an old file with 1");
+        // A later 866 choice by a version that does not know the key leaves 0 beside the stale key: 866 wins.
+        t.section_mut("Oscillogram").set_str("CodepageEnc", "utf-8");
+        t.section_mut("Oscillogram").set_int("Codepage", 0);
+        assert_eq!(open(&t), Encoding::Cp866, "0 beats a stale key");
+    }
+
+    /// #325: the key is written only when the code page differs from the encoding the record was read in.
+    #[test]
+    fn the_key_is_written_only_when_the_code_page_differs_from_the_read_encoding() {
+        let mut d = enc_doc(Encoding::Utf8);
+        d.read_enc = Encoding::Utf8;
+        d.codepage = Encoding::Utf8;
+        let t = saved_tree(&d);
+        assert!(!t.section("Oscillogram").unwrap().attrs.contains_key("CodepageEnc"), "its own code page: no key");
+        d.codepage = Encoding::Koi8r;
+        let t = saved_tree(&d);
+        assert_eq!(t.section("Oscillogram").unwrap().attrs.get("CodepageEnc").map(String::as_str), Some("koi8-r"));
+    }
+
+    /// #325: a code page switch (the file parameters' combo, the offer) marks the record modified.
+    #[test]
+    fn a_code_page_switch_marks_the_record_modified() {
+        let mut app = App::new();
+        app.add_doc(enc_doc(Encoding::Utf8));
+        app.docs[0].set.modified = false;
+        app.apply_codepage(0, Encoding::Cp1251);
+        assert!(!app.docs[0].set.modified, "no change, no mark");
+        app.apply_codepage(0, Encoding::Utf8);
+        assert!(app.docs[0].set.modified);
+        app.docs[0].set.modified = false;
+        app.dlg.names_offers.push_back(NamesOffer { doc: app.docs[0].serial, choice: Encoding::Koi8r, rows: Vec::new() });
+        app.finish_names_offer(true);
+        assert!(app.docs[0].set.modified, "the offer's OK too");
+    }
+
+    /// A code page the combo has no entry for (the offer's UTF-8 on a 1251 record) shows as current.
+    #[test]
+    fn the_combo_shows_the_offers_code_page() {
+        assert_eq!(codepage_items_for(Encoding::Cp1251, Encoding::Utf8).last().map(|x| x.0), Some(Encoding::Utf8));
+        assert_eq!(codepage_items_for(Encoding::Cp1251, Encoding::Cp866), codepage_items(Encoding::Cp1251));
+    }
+
+    /// #321, several records: each has its own box and its own offer, shown one after another.
+    #[test]
+    fn two_records_each_get_their_offer() {
+        let mut app = mojibake_app();
+        app.add_doc(mojibake_doc());
+        for ai in 0..2 {
+            if let Err(e) = app.docs[ai].run_batch(false) {
+                app.push_batch_alert(ai, e.to_string());
+            }
+        }
+        assert_eq!(app.dlg.alerts.len(), 2, "a box each");
+        let serials: Vec<u64> = app.dlg.names_offers.iter().map(|o| o.doc).collect();
+        assert_eq!(serials, [app.docs[0].serial, app.docs[1].serial], "an offer each");
+        // The first one's OK applies to its own record only.
+        app.dlg.alerts.clear();
+        app.dlg.names_offers.front_mut().unwrap().choice = Encoding::Cp1251;
+        app.finish_names_offer(true);
+        assert_eq!(app.docs[0].codepage, Encoding::Cp1251);
+        assert_eq!(app.docs[1].codepage, Encoding::Cp866);
+        assert_eq!(app.dlg.names_offers.front().map(|o| o.doc), Some(app.docs[1].serial));
+        // An offer of a closed record is dropped.
+        app.docs.remove(1);
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
+        assert!(app.dlg.names_offers.is_empty());
+    }
+
+    /// #321: «Загрузка настроек...» is a batch too: its box counts as the record's one.
+    #[test]
+    fn loading_settings_shows_the_bad_name_box_once() {
+        let mut app = mojibake_app();
+        app.docs[0].set.tree.section_mut("CalculatedChannels").set_str("Channel0", "Q2,\"IB ДОМНА 6\"+1");
+        app.apply_record_settings(0, true);
+        assert_eq!(app.dlg.alerts.len(), 1, "the box on load");
+        assert_eq!(app.dlg.names_offers.len(), 1, "with its offer");
+        app.dlg.alerts.clear();
+        app.apply_record_settings(0, true);
+        app.after_flag_command(crate::chansel::ChanFlag::Invert);
+        assert!(app.dlg.alerts.is_empty(), "{:?}", app.dlg.alerts);
+        assert_eq!(app.dlg.names_offers.len(), 1);
     }
 }

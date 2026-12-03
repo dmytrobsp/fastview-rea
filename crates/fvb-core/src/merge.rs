@@ -483,6 +483,7 @@ pub fn merge_with(base: &Oscillogram, pasted: &[Pasted], offset: f64, base_pads:
     };
     for dst in out.analog.iter_mut().take(na) {
         (dst.samples, dst.own_freq) = it.next().map(analog).unwrap_or_default();
+        dst.own_freq_gen = crate::comtrade::next_freq_gen();
         dst.own_rate = r;
     }
     for dst in out.digital.iter_mut().take(nd) {
@@ -494,6 +495,7 @@ pub fn merge_with(base: &Oscillogram, pasted: &[Pasted], offset: f64, base_pads:
             Ok(a) => {
                 let mut c = a.clone();
                 (c.samples, c.own_freq) = analog(lane);
+                c.own_freq_gen = crate::comtrade::next_freq_gen();
                 c.own_rate = r;
                 out.analog.push(c);
             }

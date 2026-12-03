@@ -37,6 +37,45 @@ pub fn wtoi(s: &str) -> i32 {
     v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
+/// `_wtof`: leading white space, an optional sign, digits with at most one
+/// `.`, an optional exponent; the longest such prefix, else 0.
+pub(crate) fn wtof(s: &str) -> f64 {
+    let b = s.trim_start().as_bytes();
+    let mut i = 0;
+    if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
+        i += 1;
+    }
+    let digits = |i: &mut usize| {
+        let s = *i;
+        while *i < b.len() && b[*i].is_ascii_digit() {
+            *i += 1;
+        }
+        *i - s
+    };
+    let mut n = digits(&mut i);
+    if i < b.len() && b[i] == b'.' {
+        i += 1;
+        n += digits(&mut i);
+    }
+    if n == 0 {
+        return 0.0;
+    }
+    let mantissa_end = i;
+    if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
+        let mut j = i + 1;
+        if j < b.len() && (b[j] == b'+' || b[j] == b'-') {
+            j += 1;
+        }
+        if digits(&mut j) > 0 {
+            i = j;
+        }
+    }
+    let text = std::str::from_utf8(&b[..i]).unwrap_or("0");
+    text.parse::<f64>()
+        .or_else(|_| std::str::from_utf8(&b[..mantissa_end]).unwrap_or("0").trim_end_matches('.').parse())
+        .unwrap_or(0.0)
+}
+
 impl SetNode {
     /// `0x48da40`: the value, or `default` when the key is absent.
     pub fn get_str(&self, k: &str, default: &str) -> String {
@@ -50,7 +89,7 @@ impl SetNode {
 
     /// `0x48dbb0`: `_wtof` of the value, `default` only when absent.
     pub fn get_dbl(&self, k: &str, default: f64) -> f64 {
-        self.attrs.get(k).map_or(default, |v| crate::omp_params::wtof(v))
+        self.attrs.get(k).map_or(default, |v| wtof(v))
     }
 
     /// A boolean stored as an int (non-zero = set).
@@ -393,6 +432,14 @@ pub fn write_net_freq(sec: &mut SetNode, v: &[f64]) {
     }
 }
 
+/// The change watch's stand-in for `NetFreq` (the settings text taken every frame to see whether anything changed,
+/// never saved): the vector's length and its generation (#322), where the text would run to a value per sample.
+pub fn write_net_freq_stand_in(sec: &mut SetNode, v: &[f64], generation: u64) {
+    if !v.is_empty() {
+        sec.set_str("NetFreq", &format!("#{}:{generation}", v.len()));
+    }
+}
+
 /// `0x427af0`: a non-empty `NetFreq` resizes the vector to the channel's
 /// `count` values (old ones kept, new ones 0) and fills it from the
 /// comma-separated `_wtof` pieces, stopping at `count` or the string's end;
@@ -437,48 +484,6 @@ pub fn write_calculated(sec: &mut SetNode, chans: &[(String, String)]) {
     for (i, (n, f)) in chans.iter().enumerate() {
         sec.set_str(&format!("Channel{i}"), &format!("{n},{f}"));
     }
-}
-
-// ---------------------------------------------------------------- ОМП
-
-/// `WrongPlaceFinding`: the `.omp` element (`0x4a2620` writer, `0x4a3050`
-/// reader) stored as tree nodes, the element tags becoming the keys.
-pub fn write_omp(sec: &mut SetNode, p: &crate::omp_params::OmpParams) {
-    fn conv(n: &Node) -> SetNode {
-        SetNode { attrs: n.attrs.clone(), children: n.children.iter().map(|c| (c.tag.clone(), conv(c))).collect() }
-    }
-    *sec = conv(&p.to_node("WrongPlaceFinding"));
-}
-
-/// The `.omp` file of «Сохранить» (32877, `0x4a91c0`): a fresh settings
-/// document whose one category `omp` holds what `0x4a2620` writes (as
-/// `WrongPlaceFinding`), through the settings writer `0x48e1c0`.
-pub fn omp_file_bytes(p: &crate::omp_params::OmpParams) -> Vec<u8> {
-    let mut t = SetTree::default();
-    write_omp(t.section_mut("omp"), p);
-    t.to_file_bytes()
-}
-
-/// «Загрузить» (32878, `0x4a9010`): the file read as a settings document
-/// (`0x48e470`); with a category, `omp` (got or created) through the
-/// version-2 reader `0x4a3050`; with none, the legacy reader `0x4a45f0`
-/// (not reproduced: `None`). Nothing is ever reported.
-pub fn omp_from_file_bytes(bytes: &[u8]) -> Option<crate::omp_params::OmpParams> {
-    let mut t = SetTree::default();
-    t.load_bytes(bytes);
-    if t.sections.is_empty() {
-        return None;
-    }
-    read_omp(t.section_mut("omp"))
-}
-
-/// The ОМП settings of a `WrongPlaceFinding` section (None when it holds no
-/// version-2 settings).
-pub fn read_omp(sec: &SetNode) -> Option<crate::omp_params::OmpParams> {
-    fn conv(tag: &str, s: &SetNode) -> Node {
-        Node { tag: tag.into(), attrs: s.attrs.clone(), children: s.children.iter().map(|(k, c)| conv(k, c)).collect() }
-    }
-    crate::omp_params::OmpParams::from_node(&conv("WrongPlaceFinding", sec)).ok()
 }
 
 // ---------------------------------------------------------------- pairs
@@ -676,7 +681,7 @@ pub fn read_view(sec: Option<&SetNode>) -> ViewRec {
     let empty = SetNode::default();
     let s = sec.unwrap_or(&empty);
     ViewRec {
-        xscale: s.attrs.get("XScale").map(|v| crate::omp_params::wtof(v)),
+        xscale: s.attrs.get("XScale").map(|v| wtof(v)),
         ruler_state: s.get_int("RulerState", 1),
         y_analog: s.get_int("YAnalogSize", 93),
         sells: s.get_int("Sells", 1) != 0,
@@ -876,19 +881,37 @@ mod tests {
         assert_eq!(set_path(Path::new("/d/rec.dat")), Path::new("/d/rec.dat.set"));
     }
 
+    /// The fault-location settings of an older file (a `WrongPlaceFinding` section) are no part of the program
+    /// any more: they load without a word and are kept as read, nested elements included, when the tree is written.
     #[test]
-    fn omp_settings_embed_as_wrong_place_finding() {
-        let mut p = crate::omp_params::OmpParams { method: crate::omp_params::GROUNDED, ..Default::default() };
-        p.stations[0].sections.push(crate::omp_params::SectionParams { r1: "0.1".into(), ..Default::default() });
+    fn an_unused_wrong_place_finding_section_is_kept_as_read() {
+        let xml = "<settings><category name=\"WrongPlaceFinding\" type=\"2\" ver=\"2\" method=\"2\">                   <category name=\"Station1\" In=\"123\"><category comment=\"\" lenght=\"7\" name=\"Section1\" r1=\"0.25\"/></category>                   </category></settings>";
         let mut t = SetTree::default();
-        write_omp(t.section_mut("WrongPlaceFinding"), &p);
-        let x = t.to_xml();
-        assert!(x.contains("\t<category name=\"WrongPlaceFinding\" type=\"2\" ver=\"2\">"), "{x}");
-        assert!(x.contains("\t\t\t<category comment=\"\" lenght=\"1\" name=\"Section1\""), "{x}");
+        t.load_bytes(&settree::utf16le_crlf(xml));
+        let sec = t.section("WrongPlaceFinding").expect("the section is read");
+        assert_eq!(sec.attrs.get("method").map(String::as_str), Some("2"));
         let mut back = SetTree::default();
         back.load_bytes(&t.to_file_bytes());
-        assert_eq!(read_omp(back.section("WrongPlaceFinding").unwrap()), Some(p));
-        assert_eq!(read_omp(&SetNode::default()), None);
+        let sec = back.section("WrongPlaceFinding").expect("and written back");
+        assert_eq!(sec.children["Station1"].attrs["In"], "123");
+        assert_eq!(sec.children["Station1"].children["Section1"].attrs["r1"], "0.25");
+    }
+
+    #[test]
+    fn wtof_takes_the_longest_number_prefix() {
+        assert_eq!(wtof("  12.5abc"), 12.5);
+        assert_eq!(wtof("-3"), -3.0);
+        assert_eq!(wtof("1e3"), 1000.0);
+        assert_eq!(wtof("1e"), 1.0);
+        assert_eq!(wtof("1."), 1.0);
+        assert_eq!(wtof(".5"), 0.5);
+        assert_eq!(wtof("abc"), 0.0);
+        assert_eq!(wtof(""), 0.0);
+        assert_eq!(wtof("0,5"), 0.0);
+        // Out of range, `_wtof` gives HUGE_VAL, not a shorter prefix.
+        assert_eq!(wtof("1e400"), f64::INFINITY);
+        assert_eq!(wtof("-1e400"), f64::NEG_INFINITY);
+        assert_eq!(wtof("1.8e308"), f64::INFINITY);
     }
 
     #[test]

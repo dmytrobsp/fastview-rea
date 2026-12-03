@@ -1,7 +1,7 @@
 //! The original's in-house XML settings tree (`FUN_004aa220` node, reader
 //! `0x48e470`, serializer `0x48e1c0` / `0x4aa750`): an element has a tag,
 //! attributes kept in a map ordered by name and ordered children. The same
-//! tree is used by the `.omp` ОМП settings file and by the per-record
+//! tree is used by the per-record
 //! settings file (`.set`, see [`crate::recset`]).
 
 use quick_xml::events::{BytesStart, Event};

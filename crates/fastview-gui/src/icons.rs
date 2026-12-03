@@ -21,13 +21,11 @@ pub enum Icon {
     Diff,
     Channels,
     Analysis,
-    Wave,
     Invert,
     RemoveDc,
     HideAll,
     Primary,
     Params,
-    OmpRun,
     /// Print preview (our drawings for MFC's preview category).
     ZoomIn,
     ZoomOut,
@@ -210,15 +208,6 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.circle_stroke(p(0.42, 0.42), s * 0.26, stroke);
             line(painter, p(0.60, 0.60), p(0.86, 0.86));
         }
-        Icon::Wave => {
-            let pts: Vec<Pos2> = (0..=24)
-                .map(|i| {
-                    let t = i as f32 / 24.0;
-                    p(0.08 + t * 0.84, 0.5 - 0.34 * (t * std::f32::consts::TAU).sin())
-                })
-                .collect();
-            path(painter, pts);
-        }
         Icon::Invert => {
             let up: Vec<Pos2> = (0..=12).map(|i| { let t = i as f32 / 12.0; p(0.08 + t * 0.84, 0.36 - 0.22 * (t * std::f32::consts::TAU).sin()) }).collect();
             let dn: Vec<Pos2> = (0..=12).map(|i| { let t = i as f32 / 12.0; p(0.08 + t * 0.84, 0.64 + 0.22 * (t * std::f32::consts::TAU).sin()) }).collect();
@@ -242,15 +231,6 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
                 line(painter, p(0.12, y), p(0.88, y));
                 painter.rect_filled(Rect::from_min_max(p(kx - 0.05, y - 0.07), p(kx + 0.05, y + 0.07)), 0.0, color);
             }
-        }
-        Icon::OmpRun => {
-            painter.circle_stroke(p(0.5, 0.5), s * 0.34, stroke);
-            // lightning bolt
-            let bolt = Stroke::new(w, Color32::from_rgb(0xE0, 0xA8, 0x1E));
-            painter.add(Shape::line(
-                vec![p(0.56, 0.20), p(0.42, 0.52), p(0.54, 0.52), p(0.44, 0.80)],
-                bolt,
-            ));
         }
     }
 }

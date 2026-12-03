@@ -368,8 +368,7 @@ impl<'o> Dlg<'o> {
                 .inner;
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("fv_cur_dlg"), outer_dlg));
             // Inactive under a message box (not the box's own window) or a
-            // dialog it owns: the caption's text and ✕ grey (VM: «Параметры
-            // ОМП» under «Длина участка не может быть равна нулю»).
+            // dialog it owns: the caption's text and ✕ grey (VM).
             let holds_msg = ui.ctx().data(|d| d.get_temp::<u64>(egui::Id::new("fv_msgbox_pass"))) != msg_before;
             ui.ctx().data_mut(|d| d.insert_temp(id.with("fv_is_msg"), holds_msg));
             let inactive = owns_shown || (under_message(ui.ctx()) && !holds_msg);
@@ -510,7 +509,8 @@ pub fn dlu_size(w: i32, h: i32) -> Vec2 {
 }
 
 /// A client size given in 100 % pixels (6 × 13 base units), at the system
-/// DPI's base units.
+/// DPI's base units. (Windows' page setup is the system's: only ours elsewhere uses it.)
+#[cfg_attr(windows, allow(dead_code))]
 pub fn dp_size(w: f32, h: f32) -> Vec2 {
     Vec2::new(crate::dpi::dlg_x(w), crate::dpi::dlg_y(h))
 }
@@ -866,27 +866,6 @@ pub struct TreeRow {
     pub has_children: bool,
     pub expanded: bool,
     pub selected: bool,
-}
-
-/// A control that never takes the focus (a toolbar's button: CMFCToolBar
-/// buttons are no windows): a press inside `r` this pass leaves the focus
-/// where it was. Register it before the focus-holding controls run.
-pub fn keeps_focus(ui: &egui::Ui, r: Rect) {
-    let pass = ui.ctx().cumulative_pass_nr();
-    let id = egui::Id::new("fv_keeps_focus");
-    ui.ctx().data_mut(|d| {
-        let v: &mut (u64, Vec<Rect>) = d.get_temp_mut_or_default(id);
-        if v.0 != pass {
-            *v = (pass, Vec::new());
-        }
-        v.1.push(r);
-    });
-}
-
-/// Whether `p` is on a control registered with `keeps_focus` this pass.
-pub fn keeps_focus_at(ctx: &egui::Context, p: Pos2) -> bool {
-    let pass = ctx.cumulative_pass_nr();
-    ctx.data(|d| d.get_temp::<(u64, Vec<Rect>)>(egui::Id::new("fv_keeps_focus"))).is_some_and(|(n, v)| n == pass && v.iter().any(|r| r.contains(p)))
 }
 
 /// With a dialog up (last pass), its Tab presses are kept from egui — whose
@@ -1308,9 +1287,7 @@ pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, border: Color32, rows:
     // A press elsewhere takes the focus — not the one that opened the
     // dialog, in the frame the tree first shows.
     if let Some(p) = ui.input(|i| i.pointer.any_pressed().then(|| crate::lanes::press_pos(i)).flatten()).filter(|_| stored.is_some()) {
-        if !keeps_focus_at(ui.ctx(), p) {
-            focused = r.contains(p);
-        }
+        focused = r.contains(p);
     }
     // A tab stop of its dialog: Tab onto it gives it the focus, Tab off
     // takes it.
@@ -1322,7 +1299,7 @@ pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, border: Color32, rows:
     }
     ui.data_mut(|d| d.insert_temp(focus_id, focused));
     // Under a message box the focus is the box's: the tree draws as
-    // unfocused, its focus back after (VM: «Параметры ОМП»'s refusal).
+    // unfocused, its focus back after (VM).
     let focused = focused && !under_message(ui.ctx());
     let p = ui.painter().clone();
     p.rect_filled(r, 0.0, border);
@@ -1800,7 +1777,7 @@ pub fn message_box(ui: &mut egui::Ui, icon: MsgIcon, text: &str, buttons: &[&str
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("fv_msgbox_pass"), pass));
     // The focus rectangle only with the focus cues on: a box raised by a
     // key shows it, one raised by a click not until a key is pressed in it
-    // (VM: «Параметры ОМП»'s OK clicked — no dotted frame).
+    // (VM: an OK clicked — no dotted frame).
     let cues_id = egui::Id::new("fv_msgbox_cues");
     let cues = if shown_before { ui.ctx().data(|d| d.get_temp::<bool>(cues_id)).unwrap_or(true) } else { ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("fv_last_input_key"))).unwrap_or(true) }
         || ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. })));
@@ -2002,7 +1979,6 @@ impl App {
         self.color_window(ctx);
         self.finder_window(ctx);
         self.loading_window(ctx);
-        self.omp_windows(ctx);
         self.record_dialogs_ui(ctx);
         self.quick_sheet_window(ctx);
         self.formula_dlg_window(ctx);
@@ -2047,7 +2023,7 @@ impl App {
     /// Channel-role assignment — **our extension**, not a dialog of the
     /// original (whose «Отображение каналов» is the visibility grid, DIALOG
     /// 463, `chandlg`): pick which analog channel plays Ua/Ub/Uc and Ia/Ib/Ic
-    /// for our analyses, diagrams and ОМП. Pre-filled from the names.
+    /// for our analyses and diagrams. Pre-filled from the names.
     fn channel_map_window(&mut self, ctx: &egui::Context) {
         if !self.show_channel_map {
             return;
@@ -2094,7 +2070,7 @@ impl App {
                 ui.label(
                     egui::RichText::new(
                         "Назначение используется во всех расчётах: симметричные составляющие, \
-                         сопротивления, векторная/круговая диаграммы, ОМП.",
+                         сопротивления, векторная/круговая диаграммы.",
                     )
                     .small()
                     .weak(),
@@ -2623,40 +2599,6 @@ mod tests {
         assert_eq!(checked.get(), 1, "B checked on the release");
         assert!(held.is_some() && ctx.memory(|m| m.focused()) == held, "B focused from the press on");
         assert_ne!(held, edit);
-    }
-
-    /// A press on a toolbar button leaves a TreeView's focus (and its blue
-    /// selection) alone; a press on any other place outside takes it (VM:
-    /// «Параметры ОМП»'s «Участок»).
-    #[test]
-    fn a_toolbar_press_keeps_the_tree_focused() {
-        let tree_r = Rect::from_min_size(Pos2::new(10.0, 40.0), Vec2::new(150.0, 200.0));
-        let tool_r = Rect::from_min_size(Pos2::new(200.0, 10.0), Vec2::new(60.0, 22.0));
-        let rows = [TreeRow { depth: 0, label: "Подстанция".into(), has_children: false, expanded: true, selected: true }];
-        let id = egui::Id::new("t_tree");
-        let ctx = egui::Context::default();
-        let focused = |ctx: &egui::Context| ctx.data(|d| d.get_temp::<bool>(id.with("fv_tree_focus")));
-        let mut t = 0.0;
-        let mut pass = |events: Vec<egui::Event>| {
-            t += 0.05;
-            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))), time: Some(t), events, ..Default::default() };
-            let _ = ctx.run(raw, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    keeps_focus(ui, tool_r);
-                    win_tree(ui, tree_r, id, Color32::GRAY, &rows, false, None, true, false, &mut |_, _, _| {});
-                });
-            });
-        };
-        let press = |p: Pos2| vec![egui::Event::PointerMoved(p), egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }];
-        let release = |p: Pos2| vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }];
-        pass(vec![]);
-        pass(vec![]);
-        pass(press(tool_r.center()));
-        pass(release(tool_r.center()));
-        assert_eq!(focused(&ctx), Some(true), "the toolbar takes no focus");
-        pass(press(Pos2::new(300.0, 200.0)));
-        pass(release(Pos2::new(300.0, 200.0)));
-        assert_eq!(focused(&ctx), Some(false), "a press elsewhere does");
     }
 
     /// #78: the client's margin is 7 dialog units each way in its own unit

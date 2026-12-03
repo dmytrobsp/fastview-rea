@@ -79,28 +79,42 @@ impl H {
     }
 }
 
-fn ground(app: &mut App) {
-    let st = &mut app.active_doc_mut().unwrap().omp.params;
-    st.method = fvb_core::omp_params::GROUNDED;
-    let st = &mut st.stations[0];
-    st.inom = "100".into();
-    for (f, n) in [(&mut st.ia, "Ia"), (&mut st.ib, "Ib"), (&mut st.ic, "Ic"), (&mut st.ua, "Ua"), (&mut st.ub, "Ub"), (&mut st.uc, "Uc")] {
-        *f = n.into();
-    }
-    st.sections.push(fvb_core::omp_params::SectionParams { length: "50".into(), r1: "0.1".into(), x1: "0.4".into(), r0: "0.3".into(), x0: "1.2".into(), ..Default::default() });
-}
-
 /// «Параметры страницы» (`0x448a90`) is the application's: no document is refreshed, OK or Cancel.
+#[cfg(not(windows))]
 #[test]
 fn page_setup_keeps_the_position() {
     for key in [Key::Escape, Key::Enter] {
         let mut h = H::new();
         h.open(Command::PageSetup);
-        assert!(h.app.print.setup_dlg.is_some(), "the dialog is up");
+        assert!(h.app.page_setup_is_up(), "the dialog is up");
         h.key(key);
-        assert!(h.app.print.setup_dlg.is_none(), "{key:?} closed it");
+        assert!(!h.app.page_setup_is_up(), "{key:?} closed it");
         assert!(h.kept(), "{key:?}: kept after the dialog");
     }
+}
+
+/// The same on Windows, where the page setup is the system's (`pagesetup_win`): up while it runs, nothing refreshed
+/// when it ends (a test's dialog answers as a cancel).
+#[cfg(windows)]
+#[test]
+fn page_setup_keeps_the_position() {
+    // Only a test that holds the gate may reach `pick` (an ungated one would steal another test's answer).
+    let (_gate, answer) = crate::sysdlg::testing::gate();
+    let mut h = H::new();
+    h.open(Command::PageSetup);
+    answer.send(None).unwrap();
+    assert!(h.app.page_setup_is_up(), "the dialog is up");
+    let ctx = h.ctx.clone();
+    for _ in 0..400 {
+        h.app.poll_sysdlg(&ctx);
+        if !h.app.page_setup_is_up() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!h.app.page_setup_is_up(), "it ended");
+    h.settle();
+    assert!(h.kept(), "kept after the dialog");
 }
 
 /// «Настройки» (`0x448ec0`, DIALOG 510): the application's settings, no refresh.
@@ -160,56 +174,6 @@ fn quick_analysis_drops_the_position_only_when_accepted() {
     h.app.quick_calc();
     assert!(!h.app.quick_open);
     assert!(!h.kept(), "«Рассчитать»: dropped");
-}
-
-/// «Параметры» of the ОМП (`0x454240`): OK runs the analysis (`0x4a00b0`, UpdateAllViews at its end) unless a pasted
-/// lane is pending; Cancel does nothing; a run that fails shows its box and refreshes nothing.
-#[test]
-fn omp_parameters_drop_the_position_with_the_run() {
-    let mut h = H::new();
-    h.open(Command::OmpParams);
-    assert!(h.app.omp_ui.dialog.is_some(), "the dialog is up");
-    h.key(Key::Escape);
-    assert!(h.app.omp_ui.dialog.is_none() && h.kept(), "Cancel: kept");
-    // OK with the parameters not filled in: the run reports message 349 and refreshes nothing.
-    let mut h = H::new();
-    h.open(Command::OmpParams);
-    h.key(Key::Enter);
-    assert!(h.app.omp_ui.message.is_some(), "the run's box is up");
-    assert!(h.kept(), "a failed run: kept");
-    // OK with a good set: the run ends in the refresh.
-    let mut h = H::new();
-    ground(&mut h.app);
-    h.open(Command::OmpParams);
-    h.key(Key::Enter);
-    assert!(h.app.omp_ui.dialog.is_none() && h.doc().omp.shown, "the run is done");
-    assert!(!h.kept(), "OK with the run: dropped");
-    // OK with a good set while a pasted lane is pending: no run (a bit-14 channel exists, `0x454ad0`), so no refresh.
-    let mut h = H::new();
-    ground(&mut h.app);
-    h.doc().selection.insert(crate::app::ChanKey::Analog(0));
-    h.app.copy_channels_for_merge();
-    h.app.paste_channels_for_merge();
-    assert!(crate::omp_ui::has_pending_paste(h.doc()), "a pasted lane is pending");
-    h.mark();
-    h.open(Command::OmpParams);
-    h.key(Key::Enter);
-    assert!(h.app.omp_ui.dialog.is_none() && !h.doc().omp.shown, "OK closed the dialog and ran nothing");
-    assert!(h.kept(), "OK with a pasted lane pending: kept");
-}
-
-/// «Анализ» (`0x449890`): a run refreshes the views, the clearing toggle (`0x4a17a0`) does not.
-#[test]
-fn omp_analysis_drops_the_position_with_a_run_not_with_the_clear() {
-    let mut h = H::new();
-    ground(&mut h.app);
-    h.app.dispatch(Command::OmpAnalysis);
-    assert!(h.doc().omp.shown, "the run is done");
-    assert!(!h.kept(), "the run: dropped");
-    h.mark();
-    h.app.dispatch(Command::OmpAnalysis);
-    assert!(!h.doc().omp.shown, "the result is cleared");
-    assert!(h.kept(), "the clear: kept");
 }
 
 /// «Параметры файла» (`0x449f40`): the views are refreshed only for a new rate or a new correction.

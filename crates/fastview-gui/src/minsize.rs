@@ -8,7 +8,7 @@
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
-use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP, GetClientRect, GetWindowRect, IsIconic, IsZoomed, SWP_NOSIZE, WINDOWPOS, WM_KEYDOWN, WM_SETCURSOR, WM_SYSKEYDOWN, WM_WINDOWPOSCHANGING};
+use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP, GetClientRect, GetWindowRect, IsIconic, IsZoomed, SWP_NOSIZE, WINDOWPOS, WM_DESTROY, WM_KEYDOWN, WM_SETCURSOR, WM_SYSKEYDOWN, WM_WINDOWPOSCHANGING};
 
 /// The frame's turn for the system dialogs waiting in [`crate::sysdlg`].
 const WM_RUN_DIALOGS: u32 = WM_APP + 0x51;
@@ -66,6 +66,15 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
     if msg == WM_RUN_DIALOGS {
         crate::sysdlg::run_queued();
         return 0;
+    }
+    // The print system's work for the UI thread (#263).
+    if msg == crate::printq::WM_PRINT_QUEUE {
+        crate::printq::run_all();
+        return 0;
+    }
+    // The frame goes: the print queue no longer reaches the program.
+    if msg == WM_DESTROY {
+        crate::printq::clear_app();
     }
     // The key presses egui-winit turns into copy / paste events (`winkeys`).
     if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {

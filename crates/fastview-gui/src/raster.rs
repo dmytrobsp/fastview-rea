@@ -5,6 +5,7 @@
 //! in gamma space, as egui's GPU back ends do; bilinear texture sampling).
 
 use eframe::egui::{self, epaint, Color32, Pos2, Rect, Vec2};
+use crate::scene::{Layer, Poly, Scene};
 use std::collections::HashMap;
 
 /// An RGB pixel buffer (row-major, top to bottom).
@@ -72,29 +73,6 @@ impl Canvas {
         out
     }
 
-    /// Enlarged to `w` × `h`, each pixel repeated (a stretch without
-    /// interpolation).
-    pub fn enlarge_nearest(&self, w: usize, h: usize) -> Canvas {
-        let mut out = Canvas::white(w, h);
-        for y in 0..h {
-            let sy = (y * self.h / h.max(1)).min(self.h - 1);
-            for x in 0..w {
-                out.px[y * w + x] = self.px[sy * self.w + (x * self.w / w.max(1)).min(self.w - 1)];
-            }
-        }
-        out
-    }
-
-    /// The `w` × `h` region at (x, y), clipped.
-    pub fn region(&self, x: usize, y: usize, w: usize, h: usize) -> Canvas {
-        let (w, h) = (w.min(self.w.saturating_sub(x)), h.min(self.h.saturating_sub(y)));
-        let mut out = Canvas::white(w.max(1), h.max(1));
-        for yy in 0..h {
-            out.px[yy * out.w..yy * out.w + w].copy_from_slice(&self.px[(y + yy) * self.w + x..(y + yy) * self.w + x + w]);
-        }
-        out
-    }
-
     pub fn white(w: usize, h: usize) -> Canvas {
         Canvas { w, h, px: vec![[255; 3]; w * h] }
     }
@@ -120,6 +98,7 @@ impl Canvas {
     }
 
     /// Copy `src` with its top-left corner at (x, y), clipped.
+    #[cfg(test)]
     pub fn blit(&mut self, src: &Canvas, x: i64, y: i64) {
         for sy in 0..src.h {
             let ty = y + sy as i64;
@@ -137,7 +116,7 @@ impl Canvas {
 }
 
 /// A texture as premultiplied sRGBA.
-struct Tex {
+pub struct Tex {
     w: usize,
     h: usize,
     px: Vec<Color32>,
@@ -194,12 +173,37 @@ thread_local! {
     static CRISP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Run `f` with [`render`] drawing crisp (unfeathered) shapes.
+thread_local! {
+    /// Anti-aliased capture and raster (the previews, #334): [`crisp`] draws nothing crisp and an oversampled layer is
+    /// shrunk by averaging, not keeping ink.
+    static SMOOTH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` with the previews' anti-aliasing on ([`Scene::rasterise_smooth`]).
+pub fn smooth<R>(f: impl FnOnce() -> R) -> R {
+    flag_while(&SMOOTH, f)
+}
+
+/// Run `f` with `flag` on, put back as it was when `f` returns or panics (a flag left on by a failed page would turn
+/// every later page's pens smooth).
+fn flag_while<R>(flag: &'static std::thread::LocalKey<std::cell::Cell<bool>>, f: impl FnOnce() -> R) -> R {
+    struct Restore(&'static std::thread::LocalKey<std::cell::Cell<bool>>, bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            self.0.with(|c| c.set(self.1));
+        }
+    }
+    let _restore = Restore(flag, flag.with(|c| c.replace(true)));
+    f()
+}
+
+/// Run `f` with [`render`] drawing crisp (unfeathered) shapes (not under [`smooth`]: GDI's pens are the print's, the
+/// previews are anti-aliased).
 pub fn crisp<R>(f: impl FnOnce() -> R) -> R {
-    let old = CRISP.with(|c| c.replace(true));
-    let r = f();
-    CRISP.with(|c| c.set(old));
-    r
+    if SMOOTH.with(std::cell::Cell::get) {
+        return f();
+    }
+    flag_while(&CRISP, f)
 }
 
 /// Run `paint` headless on a `size` (points) screen at `ppp` pixels per
@@ -290,14 +294,342 @@ fn rasterise(ctx: &egui::Context, shapes: Vec<epaint::ClippedShape>, ppp: f32, t
     let mut canvas = Canvas::white(w.max(1), h.max(1));
     let mut acc: Vec<[f32; 3]> = vec![[255.0; 3]; canvas.w * canvas.h];
     for p in &prims {
-        if let epaint::Primitive::Mesh(m) = &p.primitive {
-            draw_mesh(&mut acc, canvas.w, canvas.h, m, p.clip_rect, ppp, textures.get(&m.texture_id));
+        match &p.primitive {
+            epaint::Primitive::Mesh(m) => draw_mesh(&mut acc, canvas.w, canvas.h, m, scaled(p.clip_rect, ppp), (ppp, Vec2::ZERO), textures.get(&m.texture_id)),
+            epaint::Primitive::Callback(cb) => {
+                if let Some(poly) = cb.callback.downcast_ref::<Poly>() {
+                    draw_poly(&mut acc, canvas.w, canvas.h, poly, scaled(p.clip_rect, ppp), (ppp, Vec2::ZERO));
+                }
+            }
         }
     }
     for (o, a) in canvas.px.iter_mut().zip(&acc) {
         *o = a.map(|v| v.round().clamp(0.0, 255.0) as u8);
     }
     canvas
+}
+
+/// `r` (points) at `ppp` pixels a point.
+fn scaled(r: Rect, ppp: f32) -> Rect {
+    Rect::from_min_max(Pos2::new(r.min.x * ppp, r.min.y * ppp), Pos2::new(r.max.x * ppp, r.max.y * ppp))
+}
+
+/// What the raster target needs to draw a captured layer: the egui context that ran it (its fonts and tessellation
+/// options) and the textures its passes set. Cheap to clone (a context is shared, the textures counted).
+#[derive(Clone)]
+pub struct RasterParts {
+    ctx: egui::Context,
+    textures: std::sync::Arc<HashMap<egui::TextureId, Tex>>,
+}
+
+impl RasterParts {
+    /// A context for layers of plain shapes in device pixels (rectangles and lines at one pixel a point, crisp).
+    pub fn flat() -> RasterParts {
+        thread_local! {
+            static FLAT: std::cell::RefCell<Option<RasterParts>> = const { std::cell::RefCell::new(None) };
+        }
+        FLAT.with(|f| f.borrow_mut().get_or_insert_with(RasterParts::build_flat).clone())
+    }
+
+    fn build_flat() -> RasterParts {
+        #[cfg(test)]
+        FLAT_BUILDS.with(|c| c.set(c.get() + 1));
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(1.0);
+        ctx.tessellation_options_mut(|o| o.feathering = false);
+        let mut textures = HashMap::new();
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.0))), max_texture_side: Some(16384), ..Default::default() };
+        let full = ctx.run(raw, |_| {});
+        apply(&mut textures, &full.textures_delta);
+        RasterParts { ctx, textures: std::sync::Arc::new(textures) }
+    }
+}
+
+/// Run `paint` headless on a `size_pt` screen at `scale × oversample` pixels a point (three passes, so widgets that
+/// size themselves on their first frame draw on the last, whose shapes are kept) and keep what [`Scene::rasterise`]
+/// needs to draw it. Crisp (unfeathered) when called inside [`crisp`], remembered in the layer. The layer is placed
+/// at the page's origin, unclipped; the caller sets its offset and clip.
+pub fn capture(size_pt: Vec2, scale: f32, oversample: f32, fonts: &egui::FontDefinitions, mut paint: impl FnMut(&egui::Context)) -> Layer {
+    let ppp = scale * oversample;
+    let ctx = egui::Context::default();
+    ctx.set_fonts(fonts.clone());
+    ctx.set_pixels_per_point(ppp);
+    let crisp = CRISP.with(std::cell::Cell::get);
+    if crisp {
+        ctx.tessellation_options_mut(|o| o.feathering = false);
+    }
+    let mut textures = HashMap::new();
+    let mut shapes = Vec::new();
+    for pass in 0..3 {
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size_pt)),
+            max_texture_side: Some(16384),
+            time: Some(pass as f64 * 0.1),
+            ..Default::default()
+        };
+        let full = ctx.run(raw, &mut paint);
+        apply(&mut textures, &full.textures_delta);
+        shapes = full.shapes;
+    }
+    Layer { shapes, scale, offset: Vec2::ZERO, clip: None, crisp, oversample, size: size_pt, raster: Some(RasterParts { ctx, textures: std::sync::Arc::new(textures) }) }
+}
+
+/// The meshes of `prims` drawn onto `acc` (`aw` × `ah`) at `ppp` with their origin at `shift`.
+fn draw_prims(prims: &[epaint::ClippedPrimitive], parts: &RasterParts, acc: &mut [[f32; 3]], (aw, ah): (usize, usize), ppp: f32, shift: Vec2) {
+    for p in prims {
+        let c = scaled(p.clip_rect, ppp);
+        let clip = Rect::from_min_max(c.min + shift, c.max + shift);
+        match &p.primitive {
+            epaint::Primitive::Mesh(m) => draw_mesh(acc, aw, ah, m, clip, (ppp, shift), parts.textures.get(&m.texture_id)),
+            epaint::Primitive::Callback(cb) => {
+                if let Some(poly) = cb.callback.downcast_ref::<Poly>() {
+                    draw_poly(acc, aw, ah, poly, clip, (ppp, shift));
+                }
+            }
+        }
+    }
+}
+
+/// A [`Poly`] filled onto `acc`: the pixels whose centres lie inside (the scanline code of GDI regions), blended
+/// over what is there in the colour's own alpha.
+fn draw_poly(acc: &mut [[f32; 3]], w: usize, h: usize, poly: &Poly, clip: Rect, (ppp, shift): (f32, Vec2)) {
+    let (cx0, cy0) = (clip.min.x.max(0.0).floor() as i64, clip.min.y.max(0.0).floor() as i64);
+    let (cx1, cy1) = ((clip.max.x.ceil() as i64).min(w as i64), (clip.max.y.ceil() as i64).min(h as i64));
+    if cx1 <= cx0 || cy1 <= cy0 {
+        return;
+    }
+    let rings: Vec<Vec<[f32; 2]>> = poly
+        .rings
+        .iter()
+        .map(|r| r.iter().map(|q| [q.x * ppp + shift.x, q.y * ppp + shift.y]).collect())
+        .collect();
+    let spans = crate::diagram::scanline_spans(&rings, cy0 as i32, cy1 as i32);
+    let c = poly.fill.to_array().map(|v| f32::from(v) / 255.0);
+    for (y, a, b) in crate::diagram::region_runs(&spans) {
+        for x in i64::from(a).max(cx0)..i64::from(b).min(cx1) {
+            let dst = &mut acc[y as usize * w + x as usize];
+            for i in 0..3 {
+                dst[i] = c[i] * 255.0 + dst[i] * (1.0 - c[3]);
+            }
+        }
+    }
+}
+
+fn to_canvas(acc: &[[f32; 3]], w: usize, h: usize) -> Canvas {
+    Canvas { w, h, px: acc.iter().map(|a| a.map(|v| v.round().clamp(0.0, 255.0) as u8)).collect() }
+}
+
+fn px_round(v: f32) -> usize {
+    (v.round() as usize).max(1)
+}
+
+// Counted by the tests: flat contexts built and accumulator pixels copied from the page, on this thread.
+#[cfg(test)]
+thread_local! {
+    pub static FLAT_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static BLEND_PIXELS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Layer {
+    /// A flat layer of opaque, pixel-aligned rectangles (the white R, the frame, the splitter strip) as `(x0, y0, x1, y1,
+    /// colour)` in page pixels: they are written into the page directly, without the accumulator round trip (about
+    /// 400 MB for R at 600 dpi). `None` for any other layer.
+    fn pixel_rects(&self) -> Option<Vec<([i64; 4], [u8; 3])>> {
+        if self.scale != 1.0 || self.offset != Vec2::ZERO || self.clip.is_some() || self.oversample != 1.0 || !self.crisp {
+            return None;
+        }
+        let whole = |v: f32| (v.fract() == 0.0).then_some(v as i64);
+        self.shapes
+            .iter()
+            .map(|s| {
+                let epaint::Shape::Rect(r) = &s.shape else { return None };
+                let ok = r.fill.a() == 255 && r.stroke.width == 0.0 && r.blur_width == 0.0 && r.fill_texture_id == egui::TextureId::default() && r.rounding == epaint::Rounding::ZERO && s.clip_rect.contains_rect(r.rect);
+                let (x0, y0, x1, y1) = (whole(r.rect.min.x)?, whole(r.rect.min.y)?, whole(r.rect.max.x)?, whole(r.rect.max.y)?);
+                ok.then_some(([x0, y0, x1, y1], [r.fill.r(), r.fill.g(), r.fill.b()]))
+            })
+            .collect()
+    }
+
+    /// The layer's pixels on the page: its rect clipped to its clip and the page, `[x0, y0, x1, y1]`.
+    fn region(&self, page: &Canvas) -> Option<[i64; 4]> {
+        let (ox, oy) = (self.offset.x.round() as i64, self.offset.y.round() as i64);
+        let k = self.scale;
+        let mut r = [ox, oy, ox + px_round(self.size.x * k) as i64, oy + px_round(self.size.y * k) as i64];
+        if let Some(c) = self.clip {
+            r = [r[0].max(c.min.x.round() as i64), r[1].max(c.min.y.round() as i64), r[2].min(c.max.x.round() as i64), r[3].min(c.max.y.round() as i64)];
+        }
+        r = [r[0].max(0), r[1].max(0), r[2].min(page.w as i64), r[3].min(page.h as i64)];
+        (r[2] > r[0] && r[3] > r[1]).then_some(r)
+    }
+
+    /// Draw the layer onto `page`: blended over what is there; an oversampled layer (opaque) replaces it,
+    /// drawn in bands of at most `band_px` raster pixels.
+    fn rasterise_onto(&self, page: &mut Canvas, band_px: f32) {
+        let Some(parts) = &self.raster else { return };
+        let Some(r) = self.region(page) else { return };
+        let (rw, rh) = ((r[2] - r[0]) as usize, (r[3] - r[1]) as usize);
+        if let Some(rects) = self.pixel_rects() {
+            for ([x0, y0, x1, y1], c) in rects {
+                for y in y0.max(r[1])..y1.min(r[3]) {
+                    page.px[y as usize * page.w + x0.max(r[0]) as usize..y as usize * page.w + x1.min(r[2]).max(x0.max(r[0])) as usize].fill(c);
+                }
+            }
+            return;
+        }
+        let ppp = self.density();
+        let prims = parts.ctx.tessellate(self.shapes.clone(), ppp);
+        if !self.replaces() {
+            #[cfg(test)]
+            BLEND_PIXELS.with(|c| c.set(c.get() + rw * rh));
+            let mut acc: Vec<[f32; 3]> = Vec::with_capacity(rw * rh);
+            for y in r[1]..r[3] {
+                acc.extend(page.px[y as usize * page.w + r[0] as usize..y as usize * page.w + r[2] as usize].iter().map(|p| p.map(f32::from)));
+            }
+            draw_prims(&prims, parts, &mut acc, (rw, rh), ppp, self.offset - Vec2::new(r[0] as f32, r[1] as f32));
+            for (i, y) in (r[1]..r[3]).enumerate() {
+                let row = &mut page.px[y as usize * page.w + r[0] as usize..y as usize * page.w + r[2] as usize];
+                for (o, a) in row.iter_mut().zip(&acc[i * rw..(i + 1) * rw]) {
+                    *o = a.map(|v| v.round().clamp(0.0, 255.0) as u8);
+                }
+            }
+            return;
+        }
+        // The layer's own picture at `k` pixels a point, supersampled and shrunk keeping ink below a pixel a point, in
+        // bands of whole output rows (#277).
+        let k = self.scale;
+        let ss = self.oversample;
+        let (w, h) = (px_round(self.size.x * k), px_round(self.size.y * k));
+        let mut img = Canvas::white(w, h);
+        if ss > 1.0 {
+            let w_ras = px_round(self.size.x * k * ss);
+            let rows = crate::printout::slice_band_rows(w_ras, ss, band_px);
+            for a in (0..h).step_by(rows) {
+                let b = (a + rows).min(h);
+                let bh = px_round((b - a) as f32 / k * ppp);
+                let mut acc: Vec<[f32; 3]> = vec![[255.0; 3]; w_ras * bh];
+                draw_prims(&prims, parts, &mut acc, (w_ras, bh), ppp, Vec2::new(0.0, -(a as f32 / k * ppp)));
+                let ras = to_canvas(&acc, w_ras, bh);
+                let band = if SMOOTH.with(std::cell::Cell::get) { ras.shrink(w, b - a) } else { ras.shrink_ink(w, b - a) };
+                img.px[a * w..b * w].copy_from_slice(&band.px);
+            }
+        } else {
+            let mut acc: Vec<[f32; 3]> = vec![[255.0; 3]; w * h];
+            draw_prims(&prims, parts, &mut acc, (w, h), ppp, Vec2::ZERO);
+            img = to_canvas(&acc, w, h);
+        }
+        let (ox, oy) = (self.offset.x.round() as i64, self.offset.y.round() as i64);
+        for y in r[1]..r[3] {
+            let sy = (y - oy) as usize;
+            if sy >= img.h {
+                break;
+            }
+            for x in r[0]..r[2] {
+                let sx = (x - ox) as usize;
+                if sx < img.w {
+                    page.px[y as usize * page.w + x as usize] = img.px[sy * img.w + sx];
+                }
+            }
+        }
+    }
+}
+
+/// `shape` with every stroke at least `min` points wide (a pen is never thinner than one pixel of the layout: GDI's pens, kept
+/// through the anti-aliased average).
+fn min_pen(shape: egui::Shape, min: f32) -> egui::Shape {
+    use egui::Shape;
+    let fix = |w: &mut f32| {
+        if *w > 0.0 && *w < min {
+            *w = min;
+        }
+    };
+    match shape {
+        Shape::Vec(v) => Shape::Vec(v.into_iter().map(|s| min_pen(s, min)).collect()),
+        Shape::LineSegment { points, mut stroke } => {
+            fix(&mut stroke.width);
+            Shape::LineSegment { points, stroke }
+        }
+        Shape::Path(mut p) => {
+            fix(&mut p.stroke.width);
+            Shape::Path(p)
+        }
+        Shape::Circle(mut c) => {
+            fix(&mut c.stroke.width);
+            Shape::Circle(c)
+        }
+        Shape::Rect(mut r) => {
+            fix(&mut r.stroke.width);
+            Shape::Rect(r)
+        }
+        other => other,
+    }
+}
+
+impl Layer {
+    /// The layer for the anti-aliased raster at `ss` times the page's resolution: pens at least one pixel of the layout, the
+    /// density `ss` times as fine (a slice keeps its own supersampling below a pixel a point).
+    fn smoothed(&self, ss: f32) -> Layer {
+        let min = 1.0 / self.scale.max(1e-3);
+        let shapes = self.shapes.iter().map(|c| epaint::ClippedShape { clip_rect: c.clip_rect, shape: min_pen(c.shape.clone(), min) }).collect();
+        let t = self.scale * ss;
+        let oversample = if self.oversample > 1.0 { (1.0 / t).max(1.0) } else { 1.0 };
+        Layer {
+            shapes,
+            scale: t,
+            offset: self.offset * ss,
+            clip: self.clip.map(|c| Rect::from_min_max(c.min * ss, c.max * ss)),
+            crisp: self.crisp,
+            oversample,
+            size: self.size,
+            raster: self.raster.clone(),
+        }
+    }
+}
+
+impl Scene {
+    /// The page's anti-aliased picture (the previews, #334): the layers (captured without crisp pens, the series as
+    /// smooth paths) drawn at `ss` times the page's resolution with no pen thinner than a pixel of the layout (the preview's true proportion: a shrunk preview shows lighter lines, not heavier), then brought back
+    /// by area-averaging, so lines and polygon edges keep their coverage.
+    pub fn rasterise_smooth(&self, ss: usize) -> Canvas {
+        let ss = ss.max(1);
+        smooth(|| {
+            let mut big = Canvas::white(self.size.0.max(1) * ss, self.size.1.max(1) * ss);
+            for l in &self.layers {
+                // The plain pixel-aligned fills (the white R, the frame, the splitter strip) are written straight, scaled.
+                if let Some(rects) = l.pixel_rects() {
+                    for ([x0, y0, x1, y1], c) in rects {
+                        for y in (y0.max(0) as usize * ss)..(y1.max(0) as usize * ss).min(big.h) {
+                            let (a, b) = ((x0.max(0) as usize * ss).min(big.w), (x1.max(0) as usize * ss).min(big.w));
+                            big.px[y * big.w + a..y * big.w + b.max(a)].fill(c);
+                        }
+                    }
+                    continue;
+                }
+                l.smoothed(ss as f32).rasterise_onto(&mut big, crate::printout::SLICE_BAND_PX);
+            }
+            if ss == 1 {
+                big
+            } else {
+                big.shrink(self.size.0.max(1), self.size.1.max(1))
+            }
+        })
+    }
+
+    /// The page's picture: the layers drawn bottom first onto a white canvas of the page's size.
+    #[cfg(test)]
+    pub fn rasterise(&self) -> Canvas {
+        self.rasterise_banded(crate::printout::SLICE_BAND_PX)
+    }
+
+    /// [`Scene::rasterise`] with the bound of one band of an oversampled layer's raster given (tests draw a layer in
+    /// narrow bands).
+    #[cfg(test)]
+    pub fn rasterise_banded(&self, band_px: f32) -> Canvas {
+        let mut page = Canvas::white(self.size.0.max(1), self.size.1.max(1));
+        for l in &self.layers {
+            l.rasterise_onto(&mut page, band_px);
+        }
+        page
+    }
 }
 
 /// egui's output rasterised frame after frame (the software runner,
@@ -318,7 +650,7 @@ impl Painter {
         let mut acc: Vec<[f32; 3]> = vec![[255.0; 3]; canvas.w * canvas.h];
         for p in prims {
             if let epaint::Primitive::Mesh(m) = &p.primitive {
-                draw_mesh(&mut acc, canvas.w, canvas.h, m, p.clip_rect, ppp, self.textures.get(&m.texture_id));
+                draw_mesh(&mut acc, canvas.w, canvas.h, m, scaled(p.clip_rect, ppp), (ppp, Vec2::ZERO), self.textures.get(&m.texture_id));
             }
         }
         for (o, a) in canvas.px.iter_mut().zip(&acc) {
@@ -331,14 +663,15 @@ impl Painter {
     }
 }
 
-fn draw_mesh(acc: &mut [[f32; 3]], w: usize, h: usize, m: &epaint::Mesh, clip: Rect, ppp: f32, tex: Option<&Tex>) {
-    let cx0 = (clip.min.x * ppp).max(0.0).floor() as i64;
-    let cy0 = (clip.min.y * ppp).max(0.0).floor() as i64;
-    let cx1 = ((clip.max.x * ppp).ceil() as i64).min(w as i64);
-    let cy1 = ((clip.max.y * ppp).ceil() as i64).min(h as i64);
+/// Draw `m` onto `acc` (`w` × `h`): vertices at `pos × ppp + shift` px, clipped to `clip` (px, in the same space).
+fn draw_mesh(acc: &mut [[f32; 3]], w: usize, h: usize, m: &epaint::Mesh, clip: Rect, (ppp, shift): (f32, Vec2), tex: Option<&Tex>) {
+    let cx0 = clip.min.x.max(0.0).floor() as i64;
+    let cy0 = clip.min.y.max(0.0).floor() as i64;
+    let cx1 = (clip.max.x.ceil() as i64).min(w as i64);
+    let cy1 = (clip.max.y.ceil() as i64).min(h as i64);
     for t in m.indices.as_chunks::<3>().0 {
         let v = [m.vertices[t[0] as usize], m.vertices[t[1] as usize], m.vertices[t[2] as usize]];
-        let p = v.map(|v| v.pos.to_vec2() * ppp);
+        let p = v.map(|v| v.pos.to_vec2() * ppp + shift);
         let area = (p[1] - p[0]).x * (p[2] - p[0]).y - (p[1] - p[0]).y * (p[2] - p[0]).x;
         if area.abs() < 1e-9 {
             continue;
@@ -384,6 +717,32 @@ fn draw_mesh(acc: &mut [[f32; 3]], w: usize, h: usize, m: &epaint::Mesh, clip: R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A slice (an oversampled layer) is drawn at exactly one pixel a point when the smooth raster's density is below that,
+    /// and at its own density above it; a layer that is not oversampled keeps the density it is given (#334, the cost).
+    #[test]
+    fn a_slice_is_drawn_at_one_pixel_a_point_in_the_smooth_raster() {
+        let layer = |scale: f32, oversample: f32| Layer { shapes: Vec::new(), scale, offset: Vec2::ZERO, clip: None, crisp: false, oversample, size: Vec2::new(100.0, 100.0), raster: None };
+        for (scale, ss, want) in [(0.4f32, 1usize, 1.0f32), (0.4, 2, 1.0), (0.3, 2, 1.0), (0.4, 3, 1.2), (0.7, 3, 2.1)] {
+            let slice = layer(scale, (1.0 / scale).ceil()).smoothed(ss as f32);
+            assert!((slice.density() - want).abs() < 1e-4, "scale {scale} x {ss}: density {}", slice.density());
+        }
+        let plain = layer(0.4, 1.0).smoothed(2.0);
+        assert!((plain.density() - 0.8).abs() < 1e-4 && plain.oversample == 1.0, "a plain layer keeps scale x ss");
+    }
+
+    /// The smooth and crisp switches come back when the closure panics: a failed page must not leave every later page's
+    /// pens smooth (crisp ones lost) on the thread.
+    #[test]
+    fn the_smooth_and_crisp_switches_survive_a_panic() {
+        let on = |f: &'static std::thread::LocalKey<std::cell::Cell<bool>>| f.with(std::cell::Cell::get);
+        assert!(std::panic::catch_unwind(|| smooth(|| -> () { panic!("a page failed") })).is_err());
+        assert!(!on(&SMOOTH));
+        assert!(std::panic::catch_unwind(|| crisp(|| -> () { panic!("a page failed") })).is_err());
+        assert!(!on(&CRISP));
+        smooth(|| assert!(on(&SMOOTH)));
+        assert!(!on(&SMOOTH));
+    }
 
     #[test]
     fn a_shrunk_page_keeps_its_thin_lines() {
