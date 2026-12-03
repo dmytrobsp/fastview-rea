@@ -4,17 +4,17 @@ The current state, in short. This page is rewritten when things change, never ap
 What happened before is in the milestones' ledgers ([milestones/](milestones/README.md)), the record of the original
 ([original/](original/README.md)), [history/](history/) and `git log`.
 
-Last rewritten: 2026-12-03 (milestone 0.7.3 merged and released as v0.7.3).
+Last rewritten: 2026-12-03 (v0.7.3 released; no milestone in flight).
 
 ## Latest release
 
-- **v0.7.2**, 2026-12-01: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.7.2). Linux x86-64,
-  Windows x86-64 and macOS (universal) archives. Milestone 0.7.2: every open bug and fidelity gap fixed before the
-  rework (72 issues) — the load's single build, the merge bar, non-finite lanes, scroll bars as the system's (look and
-  held cadence), plane extents by GDI's rules, the printing status window and per-page jobs, display scaling to 200 %,
-  the dialog manager's arrow rules; the eyedropper and the exe's icon added; `.osc` and the help entries removed. Three
-  whole-milestone reviews and four rounds of side-by-side runs on Hyper-V clones.
-- v0.7.1, 2026-11-26: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.7.1).
+- **v0.7.3**, 2026-12-03: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.7.3). Linux x86-64,
+  Windows x86-64 and macOS (universal) archives. Vector printing through the Windows print window (live preview, the
+  «Диаграмма» switches, our status window with «Отмена»), the system page setup, «Сохранить в PDF…» on every platform
+  with a page range and paper, anti-aliased previews, Microsoft Print to PDF kept vector; the ОМП feature removed; the
+  About entry moved, the parameters bar removed; floating diagrams' drag and resize; mis-encoded channel names; the
+  merge lag. 14 issues.
+- v0.7.2, 2026-12-01: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.7.2).
 
 ## Where the reconstruction stands
 
@@ -27,13 +27,14 @@ Last rewritten: 2026-12-03 (milestone 0.7.3 merged and released as v0.7.3).
 
 ## In flight
 
-- **Milestone 0.7.3** ([ledger](milestones/0.7.3.md)) is merged and released as v0.7.3: vector printing through the
-  Windows print window (#263), anti-aliased previews (#334), Microsoft Print to PDF kept vector (#335), «Сохранить в
-  PDF…» with a page range and paper (#336), the ОМП feature removed (#324), the About entry moved and the parameters
-  bar removed (#318, #319), floating diagrams (#320), mis-encoded names (#321, #325), merge lag and idle frames (#322,
-  #323). From 0.7.3 on the original's behaviour no longer binds.
+- No milestone. The next one is to be agreed with the maintainer.
 
 ## Next topics
+
+- **Next milestone, the maintainer's decision (2026-12-03):** every mention of the original's maker and its site removed
+  from the program (status bar, printed footer, About, clipboard data) and from the GitHub page (README, the
+  repository description, AGENTS.md and the other docs, future release notes) — nothing in their place; docs/original
+  and the old releases' notes stay. Also the small print follow-ups #341–#343.
 
 - **Next milestone, to be agreed with the maintainer (design first, `size:l`):** floating panes and diagrams as real
   windows (#156, with #209 and #211 folded in; it also carries #290's top-appbar menu case).
