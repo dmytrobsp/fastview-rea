@@ -88,6 +88,8 @@ pub struct SavePdfDlg {
     count: (usize, usize),
     /// OK was refused for the typed range: why.
     error: Option<crate::printout::printmath::RangeError>,
+    /// OK was just refused: the range edit takes the focus back, its text selected.
+    refocus: bool,
 }
 
 #[cfg(not(windows))]
@@ -369,7 +371,7 @@ impl App {
             PdfChoice { paper, all: true, text: String::new() }
         });
         let count = (choice.paper, self.pdf_page_count(di, choice.paper));
-        self.print.pdf_dlg = Some(SavePdfDlg { doc: di, choice, count, error: None });
+        self.print.pdf_dlg = Some(SavePdfDlg { doc: di, choice, count, error: None, refocus: false });
     }
 
     /// The pages document `di` has on paper `paper` of [`PDF_PAPERS`] with its ticks and the page setup (nothing ticked
@@ -419,6 +421,8 @@ impl App {
         }
         if dlg.count.0 != dlg.choice.paper {
             dlg.count = (dlg.choice.paper, self.pdf_page_count(dlg.doc, dlg.choice.paper));
+            // A refusal's reason was for the other paper's page count.
+            dlg.error = None;
         }
         let total = dlg.count.1;
         let (mut ok, mut cancel) = (false, false);
@@ -426,7 +430,7 @@ impl App {
         let names: Vec<String> = PDF_PAPERS.iter().map(|(n, mm)| format!("{n} ({} × {} мм)", mm_label(mm.0), mm_label(mm.1))).collect();
         crate::dialogs::dlg(ctx, "Сохранить в PDF").id(egui::Id::new("fv_save_pdf")).margin(0.0).collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
             use crate::dialogs::{dlu, win_button, win_combo_list, win_edit, win_group, win_label, win_radio};
-            let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(220, 126), egui::Sense::hover());
+            let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(220, 129), egui::Sense::hover());
             win_group(ui, dlu(client, 8, 4, 204, 68), "Страницы");
             if win_radio(ui, dlu(client, 16, 18, 120, 10), "Все", dlg.choice.all) {
                 dlg.choice.all = true;
@@ -435,8 +439,9 @@ impl App {
             if win_radio(ui, dlu(client, 16, 34, 56, 10), "Страницы:", !dlg.choice.all) {
                 dlg.choice.all = false;
             }
-            let edit = win_edit(ui, dlu(client, 76, 32, 128, 13), egui::Id::new("fv_save_pdf_range"), &mut dlg.choice.text, false);
-            if edit.changed() || edit.gained_focus() {
+            let edit = win_edit(ui, dlu(client, 76, 32, 128, 13), egui::Id::new("fv_save_pdf_range"), &mut dlg.choice.text, std::mem::take(&mut dlg.refocus));
+            // Typing (or a click into the edit) picks the range; reaching the edit with Tab does not.
+            if edit.changed() || edit.clicked() {
                 dlg.choice.all = false;
             }
             if edit.changed() {
@@ -464,7 +469,10 @@ impl App {
                     self.save_pdf_run(dlg.doc, &dlg.choice);
                     return;
                 }
-                Err(e) => dlg.error = Some(e),
+                Err(e) => {
+                    dlg.error = Some(e);
+                    dlg.refocus = true;
+                }
             }
         }
         if open && !cancel {
@@ -981,6 +989,169 @@ mod tests {
         assert!(!app.status.starts_with("Сохранено"), "{}", app.status);
         app.dispatch(Command::SavePdf);
         assert_eq!(app.print.pdf_dlg.as_ref().unwrap().choice, PdfChoice { paper: 1, all: false, text: "2-3".into() }, "the last choice returns");
+    }
+
+    /// One pass of the dialog's real keyboard path: the Tab and arrow presses are kept from egui as the frame keeps them
+    /// (`take_dialog_tabs`), then the frame runs.
+    fn keyed_pass(ctx: &egui::Context, app: &mut App, t: &mut f64, events: Vec<egui::Event>) {
+        *t += 0.05;
+        let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1200.0, 900.0))), time: Some(*t), events, ..Default::default() };
+        crate::dialogs::take_dialog_tabs(ctx, &mut raw);
+        let _ = ctx.run(raw, |ctx| {
+            crate::dialogs::track_input(ctx);
+            app.print_windows(ctx);
+        });
+    }
+
+    fn key_event(key: egui::Key) -> Vec<egui::Event> {
+        vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]
+    }
+
+    /// A keyboard user's pass through the dialog (#336): Tab from «Все» through the range edit to the paper and OK
+    /// leaves «Все» chosen (only typing picks the range), Enter saves every page; typing «2-3» in the edit picks the
+    /// range and Enter makes two pages; the arrows on the radios choose between «Все» and «Страницы:».
+    #[test]
+    fn a_tab_through_the_range_edit_keeps_all_pages() {
+        let run = |keys: &dyn Fn(&egui::Context, &mut App, &mut f64), remembered: Option<PdfChoice>| -> (App, usize) {
+            let mut app = App::new();
+            app.persist = false;
+            app.dispatch(Command::Demo);
+            app.docs[0].print_ticks = [true, true, true, true, true];
+            app.print.pdf_choice = remembered;
+            let ctx = egui::Context::default();
+            let mut t = 0.0;
+            app.dispatch(Command::SavePdf);
+            for _ in 0..3 {
+                keyed_pass(&ctx, &mut app, &mut t, vec![]);
+            }
+            let before = crate::printout::PAGES_RENDERED.with(|c| c.get());
+            keys(&ctx, &mut app, &mut t);
+            let made = crate::printout::PAGES_RENDERED.with(|c| c.get()) - before;
+            (app, made)
+        };
+        let tab = |ctx: &egui::Context, app: &mut App, t: &mut f64| {
+            keyed_pass(ctx, app, t, key_event(egui::Key::Tab));
+            keyed_pass(ctx, app, t, vec![]);
+        };
+        let total = {
+            let (_g, _tx) = crate::sysdlg::testing::gate();
+            let mut a = App::new();
+            a.dispatch(Command::Demo);
+            a.docs[0].print_ticks = [true, true, true, true, true];
+            a.pdf_page_count(0, 0)
+        };
+        // Tab ×3 (the edit, the paper, OK), then Enter: all pages, also with a remembered range's text.
+        for remembered in [None, Some(PdfChoice { paper: 0, all: true, text: "2-3".into() })] {
+            let (_guard, _tx) = crate::sysdlg::testing::gate();
+            let (app, made) = run(
+                &|ctx, app, t| {
+                    for _ in 0..3 {
+                        tab(ctx, app, t);
+                    }
+                    assert!(app.print.pdf_dlg.as_ref().unwrap().choice.all, "Tab through the edit leaves «Все»");
+                    keyed_pass(ctx, app, t, key_event(egui::Key::Enter));
+                },
+                remembered,
+            );
+            assert!(app.print.pdf_dlg.is_none() && app.sysdlg_busy(), "Enter goes on to the file dialog");
+            assert_eq!(made, total, "every page");
+        }
+        // Tab ×1 (the edit), type, Enter: the range's two pages.
+        {
+            let (_guard, _tx) = crate::sysdlg::testing::gate();
+            let (app, made) = run(
+                &|ctx, app, t| {
+                    tab(ctx, app, t);
+                    keyed_pass(ctx, app, t, vec![egui::Event::Text("2-3".into())]);
+                    assert!(!app.print.pdf_dlg.as_ref().unwrap().choice.all, "typing picks the range");
+                    keyed_pass(ctx, app, t, key_event(egui::Key::Enter));
+                },
+                None,
+            );
+            assert!(app.sysdlg_busy());
+            assert_eq!(made, 2, "the typed range's pages");
+        }
+        // A refused range gives the focus back to the edit (typing goes on in it); the arrows choose on the radios.
+        {
+            let (_guard, _tx) = crate::sysdlg::testing::gate();
+            let (app, _) = run(
+                &|ctx, app, t| {
+                    tab(ctx, app, t);
+                    keyed_pass(ctx, app, t, vec![egui::Event::Text("99".into())]);
+                    keyed_pass(ctx, app, t, key_event(egui::Key::Enter));
+                    keyed_pass(ctx, app, t, vec![]);
+                    assert!(app.print.pdf_dlg.as_ref().unwrap().error.is_some(), "refused");
+                    keyed_pass(ctx, app, t, vec![egui::Event::Text("2".into())]);
+                    assert_eq!(app.print.pdf_dlg.as_ref().unwrap().choice.text, "2", "the edit has the focus, its text selected");
+                },
+                None,
+            );
+            assert!(app.print.pdf_dlg.is_some());
+        }
+        {
+            let (_guard, _tx) = crate::sysdlg::testing::gate();
+            let (app, _) = run(
+                &|ctx, app, t| {
+                    tab(ctx, app, t);
+                    let back = vec![egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::SHIFT }];
+                    keyed_pass(ctx, app, t, back);
+                    keyed_pass(ctx, app, t, vec![]);
+                    keyed_pass(ctx, app, t, key_event(egui::Key::ArrowDown));
+                    keyed_pass(ctx, app, t, vec![]);
+                    assert!(!app.print.pdf_dlg.as_ref().unwrap().choice.all, "↓ on «Все» chooses «Страницы:»");
+                    keyed_pass(ctx, app, t, key_event(egui::Key::ArrowUp));
+                    keyed_pass(ctx, app, t, vec![]);
+                    assert!(app.print.pdf_dlg.as_ref().unwrap().choice.all, "↑ back to «Все»");
+                },
+                None,
+            );
+            assert!(app.print.pdf_dlg.is_some());
+        }
+    }
+
+    /// A refusal's reason is worked out again for another paper: «7» is past the end on A4, fine on a paper with more
+    /// pages; and the dialog starts on the default printer's paper.
+    #[test]
+    fn the_reason_follows_the_paper_and_the_printers_paper_is_preselected() {
+        let (_guard, _tx) = crate::sysdlg::testing::gate();
+        let mut app = App::new();
+        app.persist = false;
+        app.dispatch(Command::Demo);
+        app.docs[0].print_ticks = [true, true, true, true, true];
+        let ctx = egui::Context::default();
+        let letter = spool::Paper::whole("Letter", (215.9, 279.4));
+        spool::stub::with_paper(letter, || app.dispatch(Command::SavePdf));
+        assert_eq!(PDF_PAPERS[app.print.pdf_dlg.as_ref().unwrap().choice.paper].0, "Letter", "the default printer's paper");
+        let n_letter = app.print.pdf_dlg.as_ref().unwrap().count.1;
+        {
+            let d = app.print.pdf_dlg.as_mut().unwrap();
+            d.choice.all = false;
+            d.choice.text = (n_letter + 1).to_string();
+        }
+        press(&ctx, &mut app, egui::Key::Enter);
+        assert!(app.print.pdf_dlg.as_ref().unwrap().error.is_some(), "past the end on this paper");
+        app.print.pdf_dlg.as_mut().unwrap().choice.paper = 0;
+        frame(&ctx, &mut app, vec![]);
+        let d = app.print.pdf_dlg.as_ref().unwrap();
+        assert!(d.error.is_none(), "another paper: the old reason is dropped");
+        assert_eq!(d.count.0, 0);
+    }
+
+    /// A saved page keeps its own number: page 3 of the job is printed with «3» whatever the range before it.
+    #[test]
+    fn a_saved_page_keeps_its_number() {
+        let mut app = App::new();
+        app.persist = false;
+        app.dispatch(Command::Demo);
+        app.docs[0].print_ticks = [true, true, true, true, true];
+        let texts = |app: &mut App, text: &str| -> Vec<String> {
+            let pdf = app.pdf_bytes(0, &PdfChoice { paper: 0, all: false, text: text.into() }).unwrap();
+            crate::pdfout::tests::page_texts(&pdf).remove(0)
+        };
+        let (third, first) = (texts(&mut app, "3"), texts(&mut app, "1"));
+        let has = |t: &[String], n: &str| t.iter().any(|s| s == n);
+        assert!(has(&third, "3") && !has(&third, "1"), "{third:?}");
+        assert!(has(&first, "1") && !has(&first, "3"), "{first:?}");
     }
 
     /// #229 (clone): the common Page Setup takes margins up to the paper (A4: left + right 210 and top + bottom 296
