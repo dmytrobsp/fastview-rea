@@ -457,7 +457,8 @@ misbehaves and the better behaviour is obvious (the maintainer,
   font has all extract as they were drawn), at the sheet's size in points, the printable area where the margins put
   it. The command «Сохранить в PDF…» sits after «Печать» in the application menu's print submenu and in the
   quick-access print menu (enabled with a document): it uses the document's stored «Диаграмма» ticks and the page
-  setup's sheet, makes the pages first and then asks for the file name; the print dialog's «Файл PDF…» entry is gone
+  setup's margins and orientation on the paper and pages chosen in its dialog (#336), makes the pages first and then
+  asks for the file name; the print dialog's «Файл PDF…» entry is gone
   on Windows, Linux and macOS. On Linux and macOS the job handed to CUPS (`lp`) is the same vector PDF. Reason: smooth
   lines and real text on paper and in PDFs is what the user asked for (2026-11-30); a save command does not belong in
   a printer list (the user's answer 4, 2026-12-01; all platforms by the controller's ruling (b)).
@@ -476,7 +477,7 @@ misbehaves and the better behaviour is obvious (the maintainer,
   margins are the page setup's. There is no «Свойства...» of ours: the driver's settings are in the window («More
   settings»). One print at a time: «Печать» does nothing while the window is up or its pages are being made. Where the
   print window cannot be had (Windows older than 10 1703) «Печать» shows MFC's failure box «Не удалось запустить задание
-  печати.»; «Сохранить в PDF…» still works. Our preview (unchanged) lays the pages on the default printer's paper. Linux
+  печати.»; «Сохранить в PDF…» still works. Our preview (anti-aliased since #334) lays the pages on the default printer's paper. Linux
   and macOS keep our print dialog. Reason: smooth lines and real text on paper, and the system's window with its page
   preview, are what the user asked for (answers 2 and 5, 2026-12-01).
 - **Windows: the printing status window is not modal, and shows the page of the pages (#263).** The original shows MFC's
