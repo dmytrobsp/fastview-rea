@@ -31,6 +31,12 @@ fn number_after(dict: &str, key: &str) -> Option<f64> {
     rest[..end].parse().ok()
 }
 
+/// The text each page of a PDF shows, as a viewer extracts it (for other modules' tests).
+pub(crate) fn page_texts(bytes: &[u8]) -> Vec<Vec<String>> {
+    let pdf = Pdf::parse(bytes);
+    pdf.pages().into_iter().map(|p| pdf.shown_text(p)).collect()
+}
+
 struct Pdf {
     /// Object number → (its dictionary text, its stream as stored).
     objs: BTreeMap<u32, (String, Vec<u8>)>,

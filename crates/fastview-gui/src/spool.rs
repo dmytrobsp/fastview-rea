@@ -29,6 +29,28 @@ pub mod stub {
         static LIST: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
     }
 
+    thread_local! {
+        static PAPER: RefCell<Option<super::Paper>> = const { RefCell::new(None) };
+    }
+
+    /// The paper the tests see for any printer (default: none).
+    pub fn paper() -> Option<super::Paper> {
+        PAPER.with(|p| p.borrow().clone())
+    }
+
+    /// Run `f` with every printer's paper `paper`.
+    pub fn with_paper<R>(paper: super::Paper, f: impl FnOnce() -> R) -> R {
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                PAPER.with(|p| *p.borrow_mut() = None);
+            }
+        }
+        PAPER.with(|p| *p.borrow_mut() = Some(paper));
+        let _restore = Restore;
+        f()
+    }
+
     /// The stubbed list (default: one printer, also the default one).
     pub fn printers() -> (Vec<String>, Option<String>) {
         let list = LIST.with(|l| l.borrow().clone()).unwrap_or_else(|| vec!["Тестовый принтер".to_string()]);
@@ -94,7 +116,15 @@ impl Paper {
 /// hands the result to the application's printer; the greyed «Размер»
 /// shows its form).
 pub fn paper(printer: &str) -> Option<Paper> {
-    imp::paper(printer)
+    #[cfg(test)]
+    {
+        let _ = printer;
+        stub::paper()
+    }
+    #[cfg(not(test))]
+    {
+        imp::paper(printer)
+    }
 }
 
 /// The device to render for `printer` with the page setup's orientation.
@@ -350,6 +380,7 @@ mod imp {
     }
 
     /// The DEVMODE's form name and the DC's physical page, portrait.
+    #[cfg_attr(test, allow(dead_code))]
     pub fn paper(printer: &str) -> Option<Paper> {
         let portrait = PageSetup { portrait: true, ..PageSetup::default() };
         let dm = devmode(printer, &portrait)?;

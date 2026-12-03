@@ -587,9 +587,17 @@ impl App {
     /// The job's pages as one vector PDF (design of #263, §2.5): each page's scene on the vector target walked into the
     /// writer and dropped, so only one page's shapes live at a time. A job with nothing ticked is one empty sheet (as MFC
     /// prints one).
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn job_pdf(&mut self, fonts: &egui::FontDefinitions, job: &Job) -> Result<Vec<u8>, String> {
+        let all: Vec<usize> = (0..job.pages.len()).collect();
+        self.job_pdf_pages(fonts, job, &all)
+    }
+
+    /// [`job_pdf`] with only the pages `which` (0-based indices of the job, in order; one past the job's end is left
+    /// out): each keeps its own number in the header and footer. Nothing taken is one empty sheet.
+    pub fn job_pdf_pages(&mut self, fonts: &egui::FontDefinitions, job: &Job, which: &[usize]) -> Result<Vec<u8>, String> {
         let mut pdf = crate::pdfout::Writer::new(&job.dev);
-        for i in 0..job.pages.len() {
+        for &i in which.iter().filter(|&&i| i < job.pages.len()) {
             pdf.page(&self.page_scene(fonts, job, i, false, Target::Vector));
         }
         pdf.finish()
@@ -1063,6 +1071,67 @@ pub mod printmath {
         (0..count).filter(|&i| ranges.iter().any(|&(a, b)| (a.min(b) as usize..=a.max(b) as usize).contains(&(i + 1)))).collect()
     }
 
+    /// Why a typed page range is refused (the text the «Сохранить в PDF…» dialog shows).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum RangeError {
+        Empty,
+        Syntax,
+        Zero,
+        Reversed,
+        Past(usize),
+    }
+
+    impl RangeError {
+        pub fn message(self) -> String {
+            match self {
+                RangeError::Empty => "Укажите страницы, например 2-3,9-11.".into(),
+                RangeError::Syntax => "Номера страниц и диапазоны вводятся через запятую, например 2-3,9-11.".into(),
+                RangeError::Zero => "Нумерация страниц начинается с 1.".into(),
+                RangeError::Reversed => "В диапазоне первая страница больше последней.".into(),
+                RangeError::Past(n) => format!("В документе всего страниц: {n}."),
+            }
+        }
+    }
+
+    /// A page range typed as in the print window («2-3,9-11»): numbers and `a-b` ranges (a not above b) separated by
+    /// commas or semicolons, spaces anywhere between the tokens ignored, every page within `1..=count`. The 1-based
+    /// inclusive ranges for [`page_list`].
+    pub fn parse_page_ranges(text: &str, count: usize) -> Result<Vec<(u32, u32)>, RangeError> {
+        if text.trim().is_empty() {
+            return Err(RangeError::Empty);
+        }
+        let number = |t: &str| -> Result<u32, RangeError> {
+            let t = t.trim();
+            if t.is_empty() || !t.chars().all(|c| c.is_ascii_digit()) {
+                return Err(RangeError::Syntax);
+            }
+            // Too long to be a page number at all: past the end.
+            let n: u32 = t.parse().map_err(|_| RangeError::Past(count))?;
+            if n == 0 {
+                Err(RangeError::Zero)
+            } else if n as usize > count {
+                Err(RangeError::Past(count))
+            } else {
+                Ok(n)
+            }
+        };
+        let mut out = Vec::new();
+        for token in text.split([',', ';']) {
+            let range = match token.split_once('-') {
+                Some((a, b)) => (number(a)?, number(b)?),
+                None => {
+                    let n = number(token)?;
+                    (n, n)
+                }
+            };
+            if range.0 > range.1 {
+                return Err(RangeError::Reversed);
+            }
+            out.push(range);
+        }
+        Ok(out)
+    }
+
     /// Where a scene of `dev` goes on the print control's sheet (`d2d`): device px to DIPs, the printable area at its
     /// offset on the sheet.
     pub fn placement(dev: &Device) -> Placement {
@@ -1113,6 +1182,35 @@ pub mod printmath {
             assert_eq!(page_list(&[(9, 12)], 7), Vec::<usize>::new(), "past the end: nothing");
             assert_eq!(page_list(&[(3, 2)], 5), [1, 2], "a reversed range");
             assert_eq!(page_list(&[(1, 3)], 0), Vec::<usize>::new());
+        }
+
+        /// The typed page range (the «Сохранить в PDF…» dialog's): ranges and single pages, either separator, spaces
+        /// ignored; the empty, malformed, zero, reversed and past-the-end texts refused with their reason.
+        #[test]
+        fn a_typed_page_range_is_read_or_refused() {
+            assert_eq!(parse_page_ranges("2-3,9-11", 12), Ok(vec![(2, 3), (9, 11)]));
+            assert_eq!(parse_page_ranges(" 4 ; 1 - 2 ,7", 7), Ok(vec![(4, 4), (1, 2), (7, 7)]));
+            assert_eq!(page_list(&parse_page_ranges("5,2-3,3", 6).unwrap(), 6), [1, 2, 4]);
+            for (text, why) in [
+                ("", RangeError::Empty),
+                ("  ", RangeError::Empty),
+                ("2-", RangeError::Syntax),
+                ("-3", RangeError::Syntax),
+                ("1,,3", RangeError::Syntax),
+                ("1,", RangeError::Syntax),
+                ("a", RangeError::Syntax),
+                ("1-2-3", RangeError::Syntax),
+                ("+2", RangeError::Syntax),
+                ("0", RangeError::Zero),
+                ("0-2", RangeError::Zero),
+                ("5-3", RangeError::Reversed),
+                ("8", RangeError::Past(7)),
+                ("2-8", RangeError::Past(7)),
+                ("99999999999", RangeError::Past(7)),
+            ] {
+                assert_eq!(parse_page_ranges(text, 7), Err(why), "{text:?}");
+            }
+            assert!(RangeError::Past(7).message().contains('7'));
         }
 
         /// The placement on the print control's sheet: device px to DIPs, the printable area at its offset.

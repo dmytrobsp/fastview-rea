@@ -514,3 +514,13 @@ misbehaves and the better behaviour is obvious (the maintainer,
   screen views are unchanged.
 - **Why:** the previews should look like the vector print. Method: supersampling with an area (box) average with a
   minimum one-pixel pen, the usual cure for thin lines that vanish or go grey when drawn thinner than a pixel.
+
+- **«Сохранить в PDF…» asks for the pages and the paper first (#336).** The original has no such command (it prints
+  through MFC's print dialog, and our «Сохранить в PDF…» saved every page on an A4 sheet). Now a small dialog in
+  the program's look comes before the file dialog on every platform: «Страницы» (all, or a range typed as in the
+  Windows print window, «2-3,9-11», the document's page count shown; an empty, malformed, zero, reversed or
+  past-the-end range refuses OK and says why) and «Бумага» (A4, A3, A5, B5, Letter, Legal, Tabloid; the default
+  printer's paper when it is one of them, else A4). The pages are made for that paper, with the page setup's margins and
+  orientation and the document's ticks, and only the range's pages go into the file, each keeping its own number in the
+  header and footer. Enter is OK, Esc Отмена (nothing is made, nothing written). The choice is kept for the rest of the
+  session, not in the settings file. Reason: the user asked for what the print window offers (2026-12-03).
