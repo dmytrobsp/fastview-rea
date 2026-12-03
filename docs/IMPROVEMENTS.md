@@ -484,10 +484,13 @@ misbehaves and the better behaviour is obvious (the maintainer,
   port, and a cancel button. The system print window closes as soon as Print (or the driver's file name) is accepted and
   Windows then shows no progress and no way to cancel. Ours shows a small window of the same look while the pages are
   made, with the document, «Стр. n из m» (the page being made of the pages to print) and «Отмена»; the frame stays
-  usable (no other print starts meanwhile); there are no printer and port rows (the print window does not tell the
-  program the printer). «Отмена» (a click, Enter, Space or Esc) stops between pages and cancels the print system's
-  document (a file printer such as «Microsoft Print to PDF» is left with an empty file). Reason: the user's answer 6′
-  (2026-12-02), after the print window's behaviour was measured in a clone.
+  usable (no other print starts meanwhile), and the window is activated when our program holds the foreground; there are
+  no printer and port rows (the print window does not tell the program the printer). «Отмена» (a click, Enter, Space or
+  Esc) stops between pages and cancels the print system's document (the system drops the job; a file printer such as
+  «Microsoft Print to PDF» keeps an empty file, or the part it had already written: a clone showed both). As the frame
+  stays usable, the program can be closed while the pages are made: that cancels the print the same way, with no
+  message, instead of ending the process with the job half made. Reason: the user's answer 6′ (2026-12-02), after the
+  print window's behaviour was measured in a clone.
 - **Page 1's header lines are as far apart as on every other page (#263).** The original spaces the header's three lines
   by a pitch T that it measures, on the first printed page and in its preview, from the printer's stock font (the height
   of «A», measured before it selects its own Arial and never restored, `0x405ce1`); later pages use 12 screen pixels. On
