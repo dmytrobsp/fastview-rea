@@ -674,9 +674,8 @@ impl App {
 
     /// The page-setup sample's picture (`pagesetup_win`, #263 / U8): page 1 of the document with `serial`, laid out
     /// on `paper` (portrait mm and hardware margins; the sheet turned by `setup`'s orientation) with `setup`'s
-    /// margins at the preview's 110 dpi, shrunk to `want` px. `None` when the document is gone.
-    ///
-    /// The one place the miniature's pixels are made: print-u2's `preview_pixels` takes this over when it lands.
+    /// margins at the preview's 110 dpi, brought to exactly `want` px by the previews' one display path
+    /// ([`preview_pixels`]). `None` when the document is gone.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn miniature(&mut self, serial: u64, setup: PageSetup, paper: &crate::spool::Paper, want: [usize; 2]) -> Option<Canvas> {
         let di = self.docs.iter().position(|d| d.serial == serial)?;
@@ -686,16 +685,9 @@ impl App {
         let page = if job.pages.is_empty() { Canvas::white(dev.w, dev.h) } else { self.render_page(&fonts, &job, 0, true) };
         let sheet = page.on_sheet(&job.dev);
         let (w, h) = (want[0].max(1), want[1].max(1));
-        // Exactly the wanted size, a sheet smaller than the sample resampled up: the caller hands the pixels to GDI.
-        let mut out = sheet.shrink(w, h);
-        // A diagram's 1-pixel pens kept in full colour, as the preview does.
-        if let Some(r) = App::ink_rect(&job, 0).filter(|_| w < sheet.w) {
-            let k = w as f32 / sheet.w as f32;
-            let (x0, y0, x1, y1) = ((r.left() * k).round() as usize, (r.top() * k).round() as usize, (r.right() * k).round() as usize, (r.bottom() * k).round() as usize);
-            let part = sheet.region(r.left() as usize, r.top() as usize, r.width() as usize, r.height() as usize).shrink_ink(x1.saturating_sub(x0).max(1), y1.saturating_sub(y0).max(1));
-            out.blit(&part, x0 as i64, y0 as i64);
-        }
-        Some(out)
+        let shown = preview_pixels(&sheet, &job, 0, [w, h]);
+        // Exactly the wanted size (a sheet smaller than the sample resampled up): the caller hands the pixels to GDI.
+        Some(if (shown.w, shown.h) == (w, h) { shown } else { shown.shrink(w, h) })
     }
 
     /// A diagram page (`0x441fe0`): the pane's own painter into R, at the
