@@ -630,7 +630,8 @@ fn a_warp_render_matches_the_preview_raster() {
     let mut scene = Scene::white(w, h, 96.0 * ppp);
     scene.fonts = Arc::new(FontBytes::new(&defs));
     scene.layers.push(layer);
-    let raster: Canvas = scene.rasterise();
+    // The preview raster as production draws it (anti-aliased, #334).
+    let raster: Canvas = scene.rasterise_smooth(2);
     let mut d = warp();
     let list = d.page_list(&scene, Placement { offset_dip: (0.0, 0.0), dip_per_px: 1.0 }).unwrap();
     let got = render(&d, &list, w, h);

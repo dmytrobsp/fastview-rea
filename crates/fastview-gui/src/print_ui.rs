@@ -178,8 +178,9 @@ pub enum PreviewCmd {
 pub struct Preview {
     pub job: Job,
     pub tex: Vec<Option<egui::TextureHandle>>,
-    /// Each page as rendered (on its sheet, at the preview resolution).
-    sheets: Vec<Option<Canvas>>,
+    /// Each page laid out and anti-aliased on its sheet, with the dpi it was laid out at and its supersampling (`App::preview_sheet`): a new
+    /// size only re-averages it.
+    sheets: Vec<Option<(f32, usize, Canvas)>>,
     /// First page shown (0-based), two pages side by side, zoom 0..=2.
     pub cur: usize,
     pub two: bool,
@@ -788,25 +789,19 @@ impl App {
         let scale = fit * [1.0, 1.6, 2.6][pv.zoom as usize];
         let ppp = ctx.pixels_per_point();
         for &i in &shown {
-            if pv.sheets.get(i).is_some_and(|c| c.is_none()) {
-                let c = if pv.job.pages.is_empty() {
-                    Canvas::white(pv.job.dev.w, pv.job.dev.h)
-                } else {
-                    self.render_page(&fonts, &pv.job, i, true)
-                };
-                // The page on its printable area of the sheet.
-                pv.sheets[i] = Some(c.on_sheet(&pv.job.dev));
-                pv.tex[i] = None;
-            }
-            // MFC draws the page at the scale shown, every line kept: ours
-            // shrinks the rendered page to the pixels shown by averaging
-            // (a texture's linear filter skips thin lines when it shrinks
-            // by more than half).
+            // The page laid out at 110 dpi or the shown resolution when finer and anti-aliased, kept per page (the previews'
+            // one raster path, `App::preview_sheet`, #334); a size that changes only re-averages it, as a texture's linear
+            // filter would skip thin lines when it shrinks by more than half.
             let want = [((page.x * scale * ppp).round() as usize).max(1), ((page.y * scale * ppp).round() as usize).max(1)];
-            let stale = pv.tex.get(i).and_then(|t| t.as_ref()).is_none_or(|t| t.size() != want && want[0] < pv.sheets[i].as_ref().map_or(0, |c| c.w));
+            let stale = pv.tex.get(i).and_then(|t| t.as_ref()).is_none_or(|t| t.size() != want);
             if stale {
-                if let Some(c) = &pv.sheets[i] {
-                    let shown_px = crate::printout::preview_pixels(c, &pv.job, i, want);
+                let dpi = crate::printout::layout_dpi(&pv.job, want);
+                let ss = crate::printout::sheet_ss(&pv.job, want, dpi);
+                if pv.sheets.get(i).is_some_and(|c| c.as_ref().is_none_or(|(d, s, _)| (*d, *s) != (dpi, ss))) {
+                    pv.sheets[i] = self.preview_sheet(&fonts, &pv.job, i, true, dpi, ss).or_else(|| Some(Canvas::white(pv.job.dev.w, pv.job.dev.h))).map(|c| (dpi, ss, c));
+                }
+                if let Some((_, _, c)) = &pv.sheets[i] {
+                    let shown_px = crate::printout::preview_pixels(c, want);
                     let img = egui::ColorImage::from_rgb([shown_px.w, shown_px.h], &shown_px.px.concat());
                     pv.tex[i] = Some(ctx.load_texture(format!("print_preview_{i}"), img, egui::TextureOptions::LINEAR));
                 }
@@ -1419,7 +1414,7 @@ mod tests {
         app.dispatch(Command::PrintPreview);
         let ctx = egui::Context::default();
         frame(&ctx, &mut app, vec![]);
-        let page = |app: &App| app.print.preview.as_ref().unwrap().sheets[0].as_ref().expect("page 0 is rendered").px.clone();
+        let page = |app: &App| app.print.preview.as_ref().unwrap().sheets[0].as_ref().expect("page 0 is rendered").2.px.clone();
         let (before, lanes) = (page(&app), app.docs[0].computed.len());
         frame(&ctx, &mut app, vec![egui::Event::Paste("x".into())]);
         assert!(app.docs[0].computed.len() > lanes, "the paste reached the document");

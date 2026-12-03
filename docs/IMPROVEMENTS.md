@@ -499,6 +499,18 @@ misbehaves and the better behaviour is obvious (the maintainer,
   uses 12 on every page, in the preview and on every platform. Reason: Windows printing now goes through the system
   print window, which gives the program no printer device context to measure, and our preview must show what prints; a
   measurement taken before the header's own font is set is not a rule worth keeping (the design of #263, 2026-12-02).
+
+- **The print previews are anti-aliased (#334).** The original's previews (its preview window, the print window's pages,
+  the page-setup sample) were GDI bitmaps: 1-pixel pens without anti-aliasing, the page shrunk to the screen, so a
+  smooth curve (a sine of one period in a dozen pixels) came out ragged, its peaks of different heights. Ours: every
+  preview is one raster path (`App::preview_canvas`): the page is laid out at 110 dpi (or the shown resolution when that
+  is finer, so the header, footer and frame keep their places), its series are the smooth paths the vector print uses,
+  no pen is thinner than one pixel of that layout, and the page is drawn at about three samples a shown pixel and
+  averaged down (coverage anti-aliasing), so lines and polygon edges are smooth and the lines keep their ink. A small
+  preview shows lighter lines, not a heavy box (the page's true proportion). Our preview keeps the laid-out sheet and
+  only re-averages it when the window is resized. The print, the PDF and the screen views are unchanged. Reason: the
+  previews should look like the vector print; supersampling with an area average and a minimum one-pixel pen is the
+  usual cure for thin lines that vanish or go grey when drawn thinner than a pixel.
 - **«Сохранить в PDF…» asks for the pages and the paper first (#336).** The original has no such command (it prints
   through MFC's print dialog, and our «Сохранить в PDF…» saved every page on an A4 sheet). Now a small dialog in
   the program's look comes before the file dialog on every platform: «Страницы» (all, or a range typed as in the

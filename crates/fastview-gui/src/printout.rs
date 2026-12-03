@@ -313,6 +313,12 @@ const DECOR_FONT: FontId = FontId::proportional(10.5);
 /// The header/footer line pitch `T` (≈ the cell height of that font).
 const T: f32 = 12.0;
 
+// Preview sheets laid out on this thread (a test counts them to see that every preview takes the one path).
+#[cfg(test)]
+thread_local! {
+    pub static PREVIEW_SHEETS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 // Pages rendered on this thread (a test counts them to see when a print job renders its pages).
 #[cfg(test)]
 thread_local! {
@@ -366,19 +372,46 @@ impl App {
     pub fn window_preview(&mut self, serial: u64, job: &Job, idx: usize, want: [usize; 2]) -> Canvas {
         let want = [want[0].max(1), want[1].max(1)];
         let Some(di) = self.docs.iter().position(|d| d.serial == serial).filter(|_| idx < job.pages.len()) else { return Canvas::white(want[0], want[1]) };
-        let inches = (job.dev.sheet_mm.0 / 25.4).max(1e-3);
         let mut j = job.clone();
         j.di = di;
-        j.dev = job.dev.at_dpi(PREVIEW_DPI.max((want[0] as f32 / inches).ceil()));
         let fonts = self.print.fonts.clone();
-        let sheet = self.render_page(&fonts, &j, idx, false).on_sheet(&j.dev);
-        let shown = preview_pixels(&sheet, &j, idx, want);
-        if (shown.w, shown.h) == (want[0], want[1]) {
-            shown
-        } else {
-            // The sheet's rounding a pixel off the window's: resampled to exactly what the texture takes.
-            shown.shrink(want[0], want[1])
+        self.preview_canvas(&fonts, &j, idx, false, want)
+    }
+
+    /// Page `idx` of `job` as a preview shows it, exactly `want` px (w, h) of the whole sheet: the one raster path of
+    /// the three previews (ours, the print window's, the page setup's sample; #263 §2.6, #334): [`App::preview_sheet`]
+    /// at [`layout_dpi`] brought to exactly `want` by [`preview_pixels`]. A white sheet when the job has no such page.
+    pub fn preview_canvas(&mut self, fonts: &egui::FontDefinitions, job: &Job, idx: usize, preview: bool, want: [usize; 2]) -> Canvas {
+        let want = [want[0].max(1), want[1].max(1)];
+        let dpi = layout_dpi(job, want);
+        match self.preview_sheet(fonts, job, idx, preview, dpi, sheet_ss(job, want, dpi)) {
+            Some(sheet) => preview_pixels(&sheet, want),
+            None => Canvas::white(want[0], want[1]),
         }
+    }
+
+    /// Page `idx` of `job` laid out at `dpi` (the job with only its device changed: its slicing and diagram scale the
+    /// print's, the header, footer and frame at their device-pixel places), anti-aliased ([`Scene::rasterise_smooth`]:
+    /// no pen thinner than a pixel of this layout, supersampled `ss` times, see [`sheet_ss`], and averaged) and placed on its sheet. Independent of the
+    /// size shown, so a preview that is resized keeps it and only re-averages ([`preview_pixels`]). `None` when the job
+    /// has no such page.
+    pub fn preview_sheet(&mut self, fonts: &egui::FontDefinitions, job: &Job, idx: usize, preview: bool, dpi: f32, ss: usize) -> Option<Canvas> {
+        if idx >= job.pages.len() {
+            return None;
+        }
+        #[cfg(test)]
+        PREVIEW_SHEETS.with(|c| c.set(c.get() + 1));
+        let mut j = job.clone();
+        j.dev = job.dev.at_dpi(dpi);
+        let ss = ss.min(smooth_factor([j.dev.w, j.dev.h]));
+        Some(self.smooth_page(fonts, &j, idx, preview, ss).on_sheet(&j.dev))
+    }
+
+    /// Page `idx` of `job` anti-aliased at `ss` times its device's resolution, averaged back to it
+    /// ([`Scene::rasterise_smooth`]): the page's layers captured without crisp pens and with the series as smooth
+    /// paths (the vector print's shapes), drawn by the raster target.
+    pub fn smooth_page(&mut self, fonts: &egui::FontDefinitions, job: &Job, idx: usize, preview: bool, ss: usize) -> Canvas {
+        raster::smooth(|| scene::with_vector(|| self.page_layers(fonts, job, idx, preview, Target::Raster)).rasterise_smooth(ss))
     }
 
     /// Page `idx` of the print window's `job` for the print control (#263 §4.3): its vector scene, the document found
@@ -547,6 +580,7 @@ impl App {
 
     /// Render page `idx` of a job: its scene on the raster target (the picture the previews and, until the vector
     /// printing replaces them, the GDI / PDF / CUPS pages show).
+    #[cfg(test)]
     pub fn render_page(&mut self, fonts: &egui::FontDefinitions, job: &Job, idx: usize, preview: bool) -> Canvas {
         self.page_scene(fonts, job, idx, preview, Target::Raster).rasterise()
     }
@@ -673,13 +707,6 @@ impl App {
         scene
     }
 
-    /// Where a page's lines are 1-pixel pens to keep when the preview
-    /// shrinks it (the diagram's rect R on its sheet; an oscillogram slice
-    /// is already shrunk keeping ink).
-    pub fn ink_rect(job: &Job, idx: usize) -> Option<Rect> {
-        matches!(job.pages.get(idx), Some(PageKind::Diagram(_))).then(|| job.dev.margin_rect(&job.setup).translate(Vec2::new(job.dev.offset.0 as f32, job.dev.offset.1 as f32)))
-    }
-
     /// The page-setup sample's picture (`pagesetup_win`, #263 / U8): page 1 of the document with `serial`, laid out
     /// on `paper` (portrait mm and hardware margins; the sheet turned by `setup`'s orientation) with `setup`'s
     /// margins at the preview's 110 dpi, brought to exactly `want` px by the previews' one display path
@@ -690,12 +717,7 @@ impl App {
         let dev = Device::printable(setup.oriented(paper.mm), setup.oriented_margins(paper.margins), MINIATURE_DPI);
         let job = self.print_job(di, dev, setup);
         let fonts = self.print.fonts.clone();
-        let page = if job.pages.is_empty() { Canvas::white(dev.w, dev.h) } else { self.render_page(&fonts, &job, 0, true) };
-        let sheet = page.on_sheet(&job.dev);
-        let (w, h) = (want[0].max(1), want[1].max(1));
-        let shown = preview_pixels(&sheet, &job, 0, [w, h]);
-        // Exactly the wanted size (a sheet smaller than the sample resampled up): the caller hands the pixels to GDI.
-        Some(if (shown.w, shown.h) == (w, h) { shown } else { shown.shrink(w, h) })
+        Some(self.preview_canvas(&fonts, &job, 0, true, [want[0].max(1), want[1].max(1)]))
     }
 
     /// A diagram page (`0x441fe0`): the pane's own painter into R, at the
@@ -891,24 +913,39 @@ fn frame_shapes(r: Rect, size: (usize, usize)) -> Vec<egui::Shape> {
     vec![px(x0, y0, w, 1), px(x0, y1, w, 1), px(x0, y0 + 1, 1, h - 2), px(x1, y0 + 1, 1, h - 2)]
 }
 
-/// How a rendered sheet shows at `want` px (w, h): the one display path of the preview (ours, the print window's and
-/// the page setup's miniature): the sheet shrunk by averaging (a texture's linear filter skips thin lines when it
-/// shrinks by more than half), a diagram's 1-pixel pens kept in full colour (`ink_rect`). A wanted size the sheet does
-/// not exceed is the sheet itself: nothing is enlarged. So the result may be **smaller than `want`**: a caller that needs
-/// exactly `want` (the print window's page, the miniature) renders the page at the wanted dpi and calls this on it (the
-/// design's §2.6; that is U7 / U8's, on top of this function).
-pub fn preview_pixels(sheet: &Canvas, job: &Job, idx: usize, want: [usize; 2]) -> Canvas {
-    if want[0] >= sheet.w {
-        return sheet.clone();
+/// The resolution a preview of `job` shown `want` px wide is laid out at: the previews' 110 dpi (design §2.6: the header,
+/// footer and frame keep their device-pixel places; a smaller sample is the sheet shrunk), or the shown resolution when
+/// that is finer, rounded up to 10 dpi so a preview resized in small steps keeps its sheet.
+pub fn layout_dpi(job: &Job, want: [usize; 2]) -> f32 {
+    let shown = want[0] as f32 / (job.dev.sheet_mm.0 / 25.4).max(1e-3);
+    PREVIEW_DPI.max((shown / 10.0).ceil() * 10.0)
+}
+
+/// How much to supersample a sheet laid out at `dpi` for a preview shown `want` px wide: about 3 samples across a shown
+/// pixel in all (rounded to the nearest whole factor) (layout × supersampling = 3 × the shown resolution), so a layout already finer than the shown size (the
+/// 110-dpi floor under a small preview) is not supersampled again (a cold preview costs about what the unsampled one
+/// did); 1 to 3.
+pub fn sheet_ss(job: &Job, want: [usize; 2], dpi: f32) -> usize {
+    let shown = want[0] as f32 / (job.dev.sheet_mm.0 / 25.4).max(1e-3);
+    ((3.0 * shown / dpi).round() as usize).clamp(1, 3)
+}
+
+/// The supersampling of a sheet of `size` px: 3 × 3 per pixel, less for a big one so the raster stays within 16 Mpx (a
+/// 1 × 1 raster is still anti-aliased by the tessellator's feathering).
+pub fn smooth_factor(size: [usize; 2]) -> usize {
+    let px = (size[0] * size[1]).max(1) as f32;
+    ((16.0e6 / px).sqrt().floor() as usize).clamp(1, 3)
+}
+
+/// How a laid-out sheet shows at `want` px (w, h): the last step of the previews' one raster path ([`App::preview_canvas`]):
+/// the sheet itself when it is that size, else resampled by area-averaging (the sheet is laid out at 110 dpi or finer, so
+/// a shown size is a shrink).
+pub fn preview_pixels(sheet: &Canvas, want: [usize; 2]) -> Canvas {
+    if (sheet.w, sheet.h) == (want[0], want[1]) {
+        sheet.clone()
+    } else {
+        sheet.shrink(want[0], want[1])
     }
-    let mut shown = sheet.shrink(want[0], want[1]);
-    if let Some(r) = App::ink_rect(job, idx) {
-        let k = want[0] as f32 / sheet.w as f32;
-        let (x0, y0, x1, y1) = ((r.left() * k).round() as usize, (r.top() * k).round() as usize, (r.right() * k).round() as usize, (r.bottom() * k).round() as usize);
-        let part = sheet.region(r.left() as usize, r.top() as usize, r.width() as usize, r.height() as usize).shrink_ink(x1.saturating_sub(x0).max(1), y1.saturating_sub(y0).max(1));
-        shown.blit(&part, x0 as i64, y0 as i64);
-    }
-    shown
 }
 
 /// The pure arithmetic of the Windows print paths (#263): the system page setup's (`pagesetup_win`, U8: reading the
@@ -1301,6 +1338,90 @@ mod tests {
         let c = app.miniature(serial, setup, &a4, [182, 260]).unwrap();
         assert!(c.px.iter().any(|p| *p != [255, 255, 255]), "ink on the sheet");
         assert!(app.miniature(serial + 1, setup, &a4, [91, 130]).is_none(), "a document that is gone");
+    }
+
+    /// The three previews are one raster path (#334): each place lays its sheet out through `App::preview_sheet` (counted
+    /// per thread: a place that drew its own raster would not count), and the same page at the same size is the same
+    /// pixels (the miniature's and ours drawn as a preview, the window's as it prints: the footer's link is underlined
+    /// only there). The preview is anti-aliased: the curves' edges have in-between greys.
+    #[test]
+    fn the_three_previews_take_the_one_path() {
+        let mut app = App::new();
+        app.persist = false;
+        app.dispatch(Command::Demo);
+        app.docs[0].print_ticks = [true, false, false, false, false];
+        let serial = app.docs[0].serial;
+        let setup = PageSetup { margins: [1234, 987, 1111, 1500], portrait: true };
+        let a4 = crate::spool::Paper::whole("A4", A4_MM);
+        let want = [301usize, 427];
+        let count = || PREVIEW_SHEETS.with(std::cell::Cell::get);
+        let before = count();
+        let mini = app.miniature(serial, setup, &a4, want).unwrap();
+        assert_eq!(count(), before + 1, "the page-setup sample's sheet");
+        let dev = Device::printable(setup.oriented(a4.mm), setup.oriented_margins(a4.margins), MINIATURE_DPI);
+        let job = app.print_job(0, dev, setup);
+        let fonts = app.print.fonts.clone();
+        let ours = app.preview_canvas(&fonts, &job, 0, true, want);
+        let window = app.window_preview(serial, &job, 0, want);
+        assert_eq!(count(), before + 3, "ours and the print window's page");
+        let as_printed = app.preview_canvas(&fonts, &job, 0, false, want);
+        assert_eq!((mini.px == ours.px, window.px == as_printed.px), (true, true), "one path: the same pixels");
+        let greys = ours.px.iter().filter(|p| p[0] == p[1] && p[1] == p[2] && p[0] > 40 && p[0] < 215).count();
+        let colours = ours.px.iter().collect::<std::collections::HashSet<_>>().len();
+        assert!(colours > 200 && greys > 200, "anti-aliased: {colours} colours, {greys} greys");
+        // The layout floor of design §2.6: a small sample is the 110-dpi sheet shrunk, a big one is laid out finer.
+        assert_eq!((layout_dpi(&job, [91, 130]), layout_dpi(&job, [499, 353])), (110.0, 110.0));
+        assert!(layout_dpi(&job, [1700, 2400]) > 110.0);
+        // The work is bounded by the shown size: layout × supersampling is at most 3 shown pixels' worth of samples
+        // across (plus one layout step), and nothing at all above the layout when the layout is already 3 × finer.
+        for w in [91usize, 137, 301, 499, 720, 1170, 1755] {
+            let want = [w, w * 14 / 10];
+            let (dpi, shown) = (layout_dpi(&job, want), w as f32 / (job.dev.sheet_mm.0 / 25.4));
+            let ss = sheet_ss(&job, want, dpi);
+            assert!(dpi * ss as f32 <= (3.0 * shown).max(dpi) + dpi, "w {w}: layout {dpi} x {ss} for {shown} shown");
+            assert!((1..=3).contains(&ss), "w {w}");
+        }
+        assert_eq!((sheet_ss(&job, [91, 130], 110.0), sheet_ss(&job, [301, 427], 110.0), sheet_ss(&job, [360, 510], 110.0), sheet_ss(&job, [499, 353], 110.0)), (1, 1, 1, 2), "a small preview is not supersampled again");
+    }
+
+    /// Thin lines keep their ink in the preview's raster (#334): 1-pt lines at non-round spacing at 0.3, 0.5 and 0.7 px a
+    /// point, drawn at the layout (the scale is the layout's pixel a point) and averaged, each carry about a pixel's worth
+    /// of ink, whatever the sampling (a pen of 0.3 px would carry 0.3 without the minimum pen), and 11-pt text keeps its
+    /// ink.
+    #[test]
+    fn thin_lines_keep_their_ink_in_the_smooth_raster() {
+        let fonts = egui::FontDefinitions::default();
+        let drawn = |k: f32, lines: bool| -> Canvas {
+            let size = Vec2::new(300.0, 300.0);
+            let layer = raster::capture(size, k, 1.0, &fonts, |ctx| {
+                let p = ctx.layer_painter(egui::LayerId::background());
+                if lines {
+                    for i in 0..12 {
+                        p.hline(0.0..=300.0, 7.3 + 23.17 * i as f32, Stroke::new(1.0f32, Color32::BLACK));
+                    }
+                } else {
+                    p.text(Pos2::new(5.0, 40.3), Align2::LEFT_TOP, "ГЖЩ Hxg", FontId::proportional(11.0), Color32::BLACK);
+                }
+            });
+            let n = (300.0 * k).round() as usize;
+            let mut scene = Scene::white(n, n, 96.0);
+            scene.layers.push(layer);
+            scene.rasterise_smooth(3)
+        };
+        for k in [0.3f32, 0.5, 0.7] {
+            let c = drawn(k, true);
+            let col = c.w / 2;
+            for i in 0..12 {
+                let y = (7.3 + 23.17 * i as f32) * k;
+                let (y0, y1) = ((y as usize).saturating_sub(2), (y as usize + 3).min(c.h));
+                let ink: f32 = (y0..y1).map(|yy| (255.0 - c.get(col, yy)[0] as f32) / 255.0).sum();
+                assert!(ink >= 0.8, "k = {k}: line {i} carries {ink} of a pixel's ink");
+            }
+            // Text keeps its ink: the total, in pixel areas, is the text at a pixel a point's scaled by the area.
+            let ink = |c: &Canvas| c.px.iter().map(|p| (255.0 - p[0] as f32) / 255.0).sum::<f32>();
+            let (shown, full) = (ink(&drawn(k, false)), ink(&drawn(1.0, false)) * k * k);
+            assert!(shown >= 0.7 * full && shown <= 2.0 * full, "k = {k}: {shown} px of text ink against {full}");
+        }
     }
 
     /// The print window's job, preview page and print page (#263 §4.3): the job is the document found by serial, on
@@ -2179,6 +2300,8 @@ mod dump {
         assert!(frame_shapes(Rect::from_min_max(Pos2::new(100.0, 10.0), Pos2::new(100.0, 50.0)), (100, 50)).is_empty());
     }
 
+    /// (Guards the legacy raster, `Scene::rasterise`, which production no longer draws previews with; the preview's own
+    /// guarantee is `thin_lines_keep_their_ink_in_the_smooth_raster`.)
     /// The builder's point 1 of the design: a scene layer under a pixel a point (the slice of a wide view) keeps its
     /// thin lines and its small text however the sampling falls, because the layer is drawn oversampled and shrunk
     /// keeping ink. Twelve 1-pt lines at non-round spacing and an 11-pt line of text at 0.3, 0.5 and 0.7 px a point:
@@ -2233,34 +2356,18 @@ mod dump {
         }
     }
 
-    /// `preview_pixels` is the display path of the preview: a sheet shown smaller is averaged, but a diagram's
-    /// 1-pixel pens inside R keep their full colour; an oscillogram page (its slice already shrunk keeping ink) is
-    /// the plain average; a size the sheet does not exceed gives the sheet itself.
+    /// `preview_pixels` is the last step of the previews' raster path: a sheet already that size is itself, any other is
+    /// averaged to it.
     #[test]
-    fn preview_pixels_keeps_a_diagrams_pens_and_enlarges_nothing() {
-        let app = scene_app(1700.0);
-        let setup = PageSetup::default();
-        let job = app.print_job(0, Device::sheet(&setup, 110.0), setup);
-        let (w, h) = (job.dev.w, job.dev.h);
-        let r = job.dev.margin_rect(&job.setup);
-        // A sheet with a 1-px black line on every 7th row inside R.
-        let mut sheet = Canvas::white(w, h);
-        for y in (r.min.y as usize + 3..r.max.y as usize - 3).step_by(7) {
-            for x in r.min.x as usize + 5..r.max.x as usize - 5 {
-                sheet.px[y * w + x] = [0, 0, 0];
-            }
-        }
-        let want = [w / 3, h / 3];
-        let black_rows = |c: &Canvas| (0..c.h).filter(|&y| (0..c.w).any(|x| c.get(x, y) == [0, 0, 0])).count();
-        let diagram = page_of(&job, Pane::Frequency);
-        let shown = preview_pixels(&sheet, &job, diagram, want);
-        assert_eq!((shown.w, shown.h), (want[0], want[1]));
-        assert!(black_rows(&shown) >= 25, "the pens keep their colour: {} rows", black_rows(&shown));
-        let plain = preview_pixels(&sheet, &job, 0, want);
-        assert_eq!(plain.px, sheet.shrink(want[0], want[1]).px, "an oscillogram page is the plain average");
-        assert_eq!(black_rows(&plain), 0, "which pales a 1-px line");
-        assert_eq!(preview_pixels(&sheet, &job, diagram, [w, h]).px, sheet.px);
-        assert_eq!(preview_pixels(&sheet, &job, diagram, [w * 2, h * 2]).px, sheet.px, "nothing is enlarged");
+    fn preview_pixels_is_the_sheet_or_its_average() {
+        let mut sheet = Canvas::white(40, 30);
+        sheet.px[5 * 40 + 7] = [0, 0, 0];
+        assert_eq!(preview_pixels(&sheet, [40, 30]).px, sheet.px);
+        let half = preview_pixels(&sheet, [20, 15]);
+        assert_eq!((half.w, half.h), (20, 15));
+        assert_eq!(half.px, sheet.shrink(20, 15).px);
+        assert_eq!(smooth_factor([800, 1100]), 3);
+        assert_eq!(smooth_factor([2000, 3000]), 1);
     }
 
     /// Work bound of the raster target: a page's plain device-pixel fills (the white R, the frame, the splitter strip) are
