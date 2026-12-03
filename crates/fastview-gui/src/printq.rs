@@ -90,10 +90,13 @@ fn on_ui_thread() -> bool {
     me == UI_THREAD.load(Ordering::Relaxed)
 }
 
+/// Work on the program: `Some` when it is there, `None` when it is gone (the item fails, answering what it must).
+pub type AppWork = Box<dyn FnOnce(Option<&mut App>) + Send>;
+
 /// Work for the UI thread.
 pub enum Item {
-    /// Work on the program: `Some` when it is there, `None` when it is gone (the item fails, answering what it must).
-    App(Box<dyn FnOnce(Option<&mut App>) + Send>),
+    /// Work on the program.
+    App(AppWork),
     /// Work that needs no program (our status window, an answer to the print system).
     Plain(Box<dyn FnOnce() + Send>),
 }
@@ -127,6 +130,7 @@ impl Queue {
         }
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.items.lock().map_or(0, |q| q.len())
     }

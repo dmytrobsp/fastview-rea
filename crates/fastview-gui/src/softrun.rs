@@ -40,6 +40,7 @@ pub fn run(app: App, viewport: egui::ViewportBuilder, ctx: egui::Context) -> Res
     let r = event_loop.run_app(&mut soft).map_err(|e| e.to_string());
     // The program goes with `soft`: nothing of the print system reaches it from now on (#263).
     crate::printq::clear_app();
+    crate::modernprint::shutdown();
     r
 }
 

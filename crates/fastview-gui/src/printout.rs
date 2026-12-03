@@ -84,14 +84,6 @@ impl PageSetup {
         }
     }
 
-    /// This setup with the orientation the driver's «Свойства...» chose
-    /// (`Some(portrait)`), which the job and the preview follow instead of
-    /// the page setup's (the original's preview shows a landscape sheet after
-    /// Landscape there, whatever the page setup holds; VM, #187).
-    pub fn with_driver_orientation(self, chosen: Option<bool>) -> PageSetup {
-        PageSetup { portrait: chosen.unwrap_or(self.portrait), ..self }
-    }
-
     /// A portrait paper size turned by the orientation.
     pub fn oriented(&self, (w, h): (f32, f32)) -> (f32, f32) {
         if self.portrait {
@@ -146,6 +138,13 @@ impl Device {
     /// Printer pixels per screen pixel (`k` = LOGPIXELSX ratio).
     pub fn k(&self) -> f32 {
         self.dpi / screen_dpi()
+    }
+
+    /// The same printable area on the same sheet at another resolution.
+    pub fn at_dpi(&self, dpi: f32) -> Device {
+        let k = dpi / self.dpi;
+        let px = |v: usize| (v as f32 * k).round() as usize;
+        Device { w: px(self.w).max(1), h: px(self.h).max(1), dpi, sheet_mm: self.sheet_mm, offset: (px(self.offset.0), px(self.offset.1)) }
     }
 }
 
@@ -302,9 +301,12 @@ pub(crate) fn slice_band_rows(w_ras: usize, ss: f32, band_px: f32) -> usize {
     ((band_px / (w_ras.max(1) as f32 * ss)).floor() as usize).max(1)
 }
 
+/// The resolution of the previews (ours, the print window's and the page setup's sample): a page is laid out on its
+/// sheet at this many pixels an inch, then shrunk to the pixels shown (`preview_pixels`).
+pub const PREVIEW_DPI: f32 = 110.0;
 /// The resolution the page-setup sample's page is laid out at before it is shrunk into the sample (the preview's).
 #[cfg_attr(not(windows), allow(dead_code))]
-const MINIATURE_DPI: f32 = 110.0;
+const MINIATURE_DPI: f32 = PREVIEW_DPI;
 
 /// The header/footer font: «Arial» 12 screen px cell height.
 const DECOR_FONT: FontId = FontId::proportional(10.5);
@@ -336,8 +338,61 @@ impl App {
 
     /// The job of document `di` for its print ticks.
     pub fn print_job(&self, di: usize, dev: Device, setup: PageSetup) -> Job {
+        self.print_job_ticked(di, dev, setup, self.docs[di].print_ticks)
+    }
+
+    /// The job of document `di` for `ticks`.
+    fn print_job_ticked(&self, di: usize, dev: Device, setup: PageSetup, ticks: [bool; 5]) -> Job {
         let plan = self.osc_plan(di, &dev, &setup);
-        Job { di, dev, attrib_dpi: dev.dpi, setup, pages: page_queue(self.docs[di].print_ticks, plan.pages), plan }
+        Job { di, dev, attrib_dpi: dev.dpi, setup, pages: page_queue(ticks, plan.pages), plan }
+    }
+
+    /// The print window's job (Windows, #263 §4.3): document `serial` (`None`: gone) on the window's page `dev` (its
+    /// paper, orientation and resolution, `printmath::ticket_device`), the page setup's `margins` inside it, the
+    /// toggles' `ticks`.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn window_job(&self, serial: u64, dev: Device, margins: [i32; 4], ticks: [bool; 5]) -> Option<Job> {
+        let di = self.docs.iter().position(|d| d.serial == serial)?;
+        let setup = PageSetup { margins, portrait: dev.sheet_mm.0 <= dev.sheet_mm.1 };
+        Some(self.print_job_ticked(di, dev, setup, ticks))
+    }
+
+    /// Page `idx` of the print window's `job` as its live preview shows it, exactly `want` px (w, h) of the whole
+    /// sheet (#263 §4.3): the job with only its device changed — the same sheet at the previews' 110 dpi, or at the
+    /// wanted resolution when that is finer (nothing is enlarged), its slicing and diagram scale the print's — the
+    /// page as it prints (`preview = false`), rasterised and brought to the wanted size by the previews' one display
+    /// path ([`preview_pixels`]). A white sheet when the document is gone or the job has no such page (nothing ticked).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn window_preview(&mut self, serial: u64, job: &Job, idx: usize, want: [usize; 2]) -> Canvas {
+        let want = [want[0].max(1), want[1].max(1)];
+        let Some(di) = self.docs.iter().position(|d| d.serial == serial).filter(|_| idx < job.pages.len()) else { return Canvas::white(want[0], want[1]) };
+        let inches = (job.dev.sheet_mm.0 / 25.4).max(1e-3);
+        let mut j = job.clone();
+        j.di = di;
+        j.dev = job.dev.at_dpi(PREVIEW_DPI.max((want[0] as f32 / inches).ceil()));
+        let fonts = self.print.fonts.clone();
+        let sheet = self.render_page(&fonts, &j, idx, false).on_sheet(&j.dev);
+        let shown = preview_pixels(&sheet, &j, idx, want);
+        if (shown.w, shown.h) == (want[0], want[1]) {
+            shown
+        } else {
+            // The sheet's rounding a pixel off the window's: resampled to exactly what the texture takes.
+            shown.shrink(want[0], want[1])
+        }
+    }
+
+    /// Page `idx` of the print window's `job` for the print control (#263 §4.3): its vector scene, the document found
+    /// by `serial` (`None`: gone); a job with nothing ticked is one white sheet (as MFC prints one).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn window_scene(&mut self, serial: u64, job: &Job, idx: usize) -> Option<Scene> {
+        let di = self.docs.iter().position(|d| d.serial == serial)?;
+        if job.pages.is_empty() {
+            return Some(Scene::white(job.dev.w, job.dev.h, job.dev.dpi));
+        }
+        let mut j = job.clone();
+        j.di = di;
+        let fonts = self.print.fonts.clone();
+        Some(self.page_scene(&fonts, &j, idx.min(j.pages.len() - 1), false, Target::Vector))
     }
 
     /// Paint oscillogram slice `slice` of the stacked print image (`0x405970`
@@ -1460,18 +1515,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_drivers_orientation_rules_over_the_page_setups() {
-        let portrait = PageSetup::default();
-        let landscape = PageSetup { portrait: false, ..portrait };
-        assert_eq!(portrait.with_driver_orientation(None), portrait, "no choice: the page setup stands");
-        assert_eq!(landscape.with_driver_orientation(None), landscape);
-        assert_eq!(portrait.with_driver_orientation(Some(false)), landscape, "Landscape chosen in «Свойства...» turns the sheet");
-        assert_eq!(landscape.with_driver_orientation(Some(true)), portrait);
-        // The sheet the preview lays out, Letter-like paper, Landscape in both.
-        let s = landscape.with_driver_orientation(Some(false));
-        assert_eq!(s.oriented((216.0, 279.0)), (279.0, 216.0));
-    }
 }
 
 #[cfg(test)]

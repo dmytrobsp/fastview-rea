@@ -19,8 +19,8 @@
 //! through the brush's opacity; a gradient interpolates premultiplied in sRGB space, so a stop of alpha 0 fades out
 //! without darkening.
 
-// Used by the print window (modernprint, a later unit of #263: `new`, `print_control`); the tests drive the rest today.
-#![allow(dead_code)]
+// The placement maths is Windows' (`win`); elsewhere only its tests use it.
+#![cfg_attr(not(windows), allow(dead_code))]
 
 use crate::vector::Placement;
 use eframe::egui::Pos2;

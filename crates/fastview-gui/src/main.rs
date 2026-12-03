@@ -35,6 +35,8 @@ mod merge_ui;
 #[cfg(windows)]
 mod minsize;
 #[cfg(windows)]
+mod modernprint;
+#[cfg(windows)]
 mod pagesetup_win;
 mod oscgeom;
 mod pdfout;
@@ -44,6 +46,7 @@ mod print_ui;
 mod printout;
 #[cfg(windows)]
 mod printq;
+#[cfg(windows)]
 mod printstatus;
 mod quick_ui;
 mod raster;
@@ -1315,7 +1318,10 @@ impl eframe::App for App {
     /// The window is closing: nothing of the print system reaches the program from now on (#263).
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         #[cfg(windows)]
-        printq::clear_app();
+        {
+            printq::clear_app();
+            modernprint::shutdown();
+        }
     }
 }
 
@@ -3039,11 +3045,16 @@ mod window_tests {
     }
 
     /// The same for the other dialogs: input beside them never reaches the
-    /// view, also with a page setup nested over the print dialog.
+    /// view, also with a page setup nested over the print dialog (ours: Linux, macOS; Windows' print window and page
+    /// setup are the system's, which disable the frame themselves).
     #[test]
     fn the_view_ignores_input_beside_any_dialog() {
         use app::Command as C;
-        for cmds in [vec![C::Print], vec![C::Print, C::PageSetup], vec![C::Settings], vec![C::ChannelsDialog], vec![C::Coefficients], vec![C::FileParams]] {
+        let mut all = vec![vec![C::Settings], vec![C::ChannelsDialog], vec![C::Coefficients], vec![C::FileParams]];
+        if cfg!(not(windows)) {
+            all.extend([vec![C::Print], vec![C::Print, C::PageSetup]]);
+        }
+        for cmds in all {
             let mut w = Win::new();
             let before = w.view_state();
             for c in &cmds {
@@ -6839,7 +6850,7 @@ mod window_tests {
         };
         let method = |w: &Win| w.app.merge.as_ref().unwrap().method;
         let mut w = setup();
-        w.app.dispatch(app::Command::Print);
+        w.app.dispatch(app::Command::Settings);
         w.idle(3);
         w.key(egui::Key::ArrowDown);
         assert_eq!(method(&w), 0, "a dialog is up: ↓ does not reach the merge bar");
@@ -6987,16 +6998,20 @@ mod window_tests {
             let spans = arrow_spans(&w.ctx, title);
             assert!(spans.iter().any(|s| s == span), "{title}: no span {span:?} in {spans:?}");
         };
-        // 347 «Печать»: [Предв. просмотр] [OK, Отмена, five check boxes]; with no printer installed OK is greyed and a
-        // greyed control is no stop of the span (the host's own printers never matter: `spool::stub`).
-        let mut w = Win::new();
-        w.app.dispatch(app::Command::Print);
-        w.idle(4);
-        has(&w, "Печать", &[Push, Push, Check, Check, Check, Check, Check]);
-        let mut w = Win::new();
-        spool::stub::with_printers(&[], || w.app.dispatch(app::Command::Print));
-        w.idle(4);
-        has(&w, "Печать", &[Push, Check, Check, Check, Check, Check]);
+        // 347 «Печать» (ours: Linux, macOS): [Предв. просмотр] [OK, Отмена, five check boxes]; with no printer
+        // installed OK is greyed and a greyed control is no stop of the span (the host's own printers never matter:
+        // `spool::stub`).
+        #[cfg(not(windows))]
+        {
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Print);
+            w.idle(4);
+            has(&w, "Печать", &[Push, Push, Check, Check, Check, Check, Check]);
+            let mut w = Win::new();
+            spool::stub::with_printers(&[], || w.app.dispatch(app::Command::Print));
+            w.idle(4);
+            has(&w, "Печать", &[Push, Check, Check, Check, Check, Check]);
+        }
         // The quick-analysis pages.
         let page = |tab: app::AnalysisTab| {
             let mut w = Win::new();
@@ -7121,15 +7136,16 @@ mod window_tests {
                 .collect()
         };
         let check = |w: &Win, t: &str, want: &[&str]| assert_eq!(spans(w, t), want, "{t}");
-        // 347 «Печать»: «Свойства...» with «Параметры страницы»; the preview alone;
-        // OK, Отмена and the five checks.
-        let mut w = Win::new();
-        w.app.dispatch(app::Command::Print);
-        w.idle(4);
-        // «Свойства...» is enabled where a printer exists (`cfg!(windows) && a printer`: a Windows runner
-        // has one, Linux and macOS none), so its enabled bit is not part of the check: the kinds are.
-        let kinds: Vec<String> = spans(&w, "Печать").iter().map(|s| s.to_ascii_uppercase()).collect();
-        assert_eq!(kinds, ["PP", "P", "PPCCCCC"], "Печать");
+        // 347 «Печать» (ours: Linux, macOS): «Свойства...» (greyed: no driver dialog under CUPS) with «Параметры
+        // страницы»; the preview alone; OK, Отмена and the five checks.
+        #[cfg(not(windows))]
+        {
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Print);
+            w.idle(4);
+            let kinds: Vec<String> = spans(&w, "Печать").iter().map(|s| s.to_ascii_uppercase()).collect();
+            assert_eq!(kinds, ["PP", "P", "PPCCCCC"], "Печать");
+        }
         // 477, 336, 332, 353.
         let mut w = Win::new();
         w.app.dispatch(app::Command::Coefficients);
