@@ -37,7 +37,11 @@ pub fn run(app: App, viewport: egui::ViewportBuilder, ctx: egui::Context) -> Res
     ctx.set_embed_viewports(true);
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     let mut soft = Soft { app, ctx, viewport, window: None, state: None, info: egui::ViewportInfo::default(), painter: Painter::default(), wake: None };
-    event_loop.run_app(&mut soft).map_err(|e| e.to_string())
+    let r = event_loop.run_app(&mut soft).map_err(|e| e.to_string());
+    // The program goes with `soft`: nothing of the print system reaches it from now on (#263).
+    crate::printq::clear_app();
+    crate::modernprint::shutdown();
+    r
 }
 
 struct Soft {
@@ -159,10 +163,14 @@ impl Soft {
         for mut raw in crate::one_press_per_pass(raw) {
             crate::dialogs::take_dialog_tabs(&self.ctx, &mut raw);
             let app = &mut self.app;
+            crate::printq::set_app(app);
+            // Inside the frame: the print queue and the dialogs wait (`printq`, #263).
+            let in_frame = crate::printq::frame_guard();
             let mut out = self.ctx.run(raw, |ctx| {
                 app.frame_ui(ctx);
                 app.splash(ctx);
             });
+            drop(in_frame);
             if tracing() {
                 let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map(|v| v.repaint_delay);
                 trace(&format!("pass: repaint in {delay:?} causes {:?}", self.ctx.repaint_causes().iter().map(|c| c.to_string()).collect::<Vec<_>>()));

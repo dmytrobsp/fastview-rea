@@ -4,9 +4,12 @@
 //! `0x448a90`: orientation and margins, paper greyed) and the print preview
 //! (57609, `AFXPrintPreview`: Печать, Увеличить / Уменьшить, Две страницы,
 //! Следующая / Предыдущая страница, Закрыть).
+//!
+//! On Windows «Печать» is the system's print window (`modernprint`, #263) and page setup the system's
+//! (`pagesetup_win`); our egui print dialog and page setup are Linux's and macOS's.
 
 use crate::app::{App, Command};
-use crate::printout::{Device, Job, PageSetup};
+use crate::printout::{Device, Job, PageSetup, PREVIEW_DPI};
 use crate::raster::Canvas;
 use crate::spool;
 use eframe::egui::{self, Color32, Vec2};
@@ -14,20 +17,29 @@ use eframe::egui::{self, Color32, Vec2};
 #[derive(Default)]
 pub struct PrintUi {
     pub setup: PageSetup,
+    /// Our print dialog: Linux and macOS; Windows has the system's print window.
+    #[cfg(not(windows))]
     pub dialog: Option<PrintDlg>,
     /// Our own page setup: Linux and macOS; Windows has the system's (`pagesetup_win`).
     #[cfg(not(windows))]
     pub setup_dlg: Option<SetupDlg>,
     pub preview: Option<Preview>,
     /// The system printers and the default (read when the dialog opens).
+    #[cfg(not(windows))]
     pub printers: Vec<String>,
     /// The printer of the next job (the dialog's last choice; at start the
     /// system default).
+    #[cfg(not(windows))]
     pub printer: Option<String>,
+    /// The print window's request while its window is up or its pages are being made (Windows, #263): Print is
+    /// refused meanwhile.
+    #[cfg(windows)]
+    pub task: Option<std::sync::Arc<crate::modernprint::PrintRequest>>,
     /// The fonts the window uses, for painting pages off screen.
     pub fonts: egui::FontDefinitions,
 }
 
+#[cfg(not(windows))]
 pub struct PrintDlg {
     pub doc: usize,
     pub ticks: [bool; 5],
@@ -150,36 +162,15 @@ impl Preview {
     }
 }
 
-/// Preview resolution.
-const PREVIEW_DPI: f32 = 110.0;
-
-const TICK_LABELS: [&str; 5] = ["Осциллограмма", "Частотная диаграмма", "Векторная диаграмма", "Круговая диаграмма", "Дифференциальная диаграмма"];
+/// The five «Диаграмма» ticks (our print dialog's checkboxes, the print window's toggles), in the order of
+/// `Doc::print_ticks`.
+pub const TICK_LABELS: [&str; 5] = ["Осциллограмма", "Частотная диаграмма", "Векторная диаграмма", "Круговая диаграмма", "Дифференциальная диаграмма"];
 
 /// mfc120rus string 61702.
 pub const MSG_PRINT_FAILED: &str = "Не удалось запустить задание печати.";
 
-/// What the print dialog does with this frame's buttons and keys: under the driver's dialog it is inert (the
-/// original's is owned by it) — nothing is accepted and the dialog stays open. `keys` is Enter (`Some(true)`) or Esc
-/// (`Some(false)`). Returns `(ok, cancel, preview, open)`.
-fn dialog_gate(inert: bool, ok: bool, cancel: bool, keys: Option<bool>, preview: bool, open: bool) -> (bool, bool, bool, bool) {
-    (!inert && (ok || keys == Some(true)), !inert && (cancel || keys == Some(false)), !inert && preview, open || inert)
-}
-
-/// The program's address for a print job that makes its pages inside the job (#307), Windows only. What it relies on:
-/// the job runs on the UI thread from a message posted to the frame, never inside a frame (`sysdlg::pick` refuses to
-/// run a print synchronously), so no `&mut App` of eframe is live when it starts; while it runs, the job's own pumps
-/// (the page line, GDI's abort procedure) let frames run, each of which borrows the program and gives it back before
-/// the pump returns; the job dereferences the pointer only inside the page maker, which never pumps, between those
-/// pumps, so no reference it makes overlaps another. The program can change between pages (a file handed over by a
-/// second start, a finished load), so the page maker finds the document by its serial each time and ends the job when
-/// it is gone. The address stays valid: the program is neither moved nor dropped while its window exists.
-#[cfg(windows)]
-pub(crate) struct AppPtr(pub(crate) *mut App);
-// SAFETY: only used on the thread that made it (the job runs on the UI thread; a test never runs it).
-#[cfg(windows)]
-unsafe impl Send for AppPtr {}
-
 impl App {
+    #[cfg(not(windows))]
     fn printers_refresh(&mut self) {
         let (list, default) = spool::printers();
         self.print.printers = list;
@@ -188,7 +179,8 @@ impl App {
         }
     }
 
-    /// 57607 Печать (Ctrl+P): the dialog with the view's checkboxes.
+    /// 57607 Печать (Ctrl+P): the dialog with the view's checkboxes (Linux, macOS).
+    #[cfg(not(windows))]
     pub fn print_open(&mut self) {
         let Some(di) = self.active else { return };
         self.printers_refresh();
@@ -196,38 +188,67 @@ impl App {
         self.print.dialog = Some(PrintDlg { doc: di, ticks: self.docs[di].print_ticks, printer, details: None });
     }
 
-    /// The application printer's paper (the last choice of «Печать», at
-    /// start the system default); A4 without one.
-    fn app_paper(&mut self) -> spool::Paper {
-        self.printers_refresh();
-        self.print.printer.as_deref().and_then(spool::paper).unwrap_or(spool::Paper::whole("A4", crate::printout::A4_MM))
+    /// 57607 Печать (Ctrl+P), Windows: the system's print window for the active document (#263 §4.2), opened from a
+    /// message posted to the frame (never inside a frame). One print at a time: refused while a window is up or its
+    /// pages are being made (Windows would open a second working window), and while another system dialog holds the
+    /// frame. Tests never open it (no Windows Runtime): the request is recorded, nothing else.
+    #[cfg(windows)]
+    pub fn print_open(&mut self) {
+        let Some(di) = self.active else { return };
+        if self.print.task.is_some() || self.sysdlg_busy() {
+            return;
+        }
+        let d = &self.docs[di];
+        let req = std::sync::Arc::new(crate::modernprint::PrintRequest::new(d.serial, d.name.clone(), d.title(), self.print.setup, d.print_ticks));
+        self.print.task = Some(req.clone());
+        #[cfg(not(test))]
+        self.pick(crate::sysdlg::Job::Outside(Box::new(move || crate::modernprint::show(req))), |app, _, shown| app.print_window_opened(shown.is_some()));
+        #[cfg(test)]
+        drop(req);
     }
 
-    /// The orientation «Свойства...» of the application printer chose (`Some(portrait)`), if one did.
-    fn chosen_orientation(&self) -> Option<bool> {
-        self.print.printer.as_deref().and_then(spool::chosen_portrait)
+    /// The print window's opening answered (Windows): a window that could not be had (the print manager, DirectWrite's
+    /// in-memory fonts or the toggle option missing: Windows older than 10 1703) is MFC's failure box, and Print is
+    /// free again. A window that opened ends with its task (`print_task_done`).
+    #[cfg(windows)]
+    pub fn print_window_opened(&mut self, shown: bool) {
+        if !shown {
+            self.print.task = None;
+            self.dlg.push_alert(MSG_PRINT_FAILED);
+        }
+    }
+
+    /// The printer our preview lays its pages on: on Windows the system default (the print window picks a print's
+    /// printer itself, #263 §4.4); elsewhere the print dialog's last choice, at start the system default.
+    fn preview_printer(&mut self) -> Option<String> {
+        #[cfg(windows)]
+        {
+            spool::printers().1
+        }
+        #[cfg(not(windows))]
+        {
+            self.printers_refresh();
+            self.print.printer.clone()
+        }
     }
 
     /// 57609 Предварительный просмотр: no dialog, the stored checkboxes;
-    /// the pages on the application printer's paper (MFC's preview DC).
+    /// the pages on the preview printer's paper (MFC's preview DC), A4 without one.
     pub fn print_preview_open(&mut self) {
         let Some(di) = self.active else { return };
-        let chosen = self.chosen_orientation();
-        let paper = self.app_paper();
-        self.preview_open_with(di, chosen, paper);
+        let printer = self.preview_printer();
+        let paper = printer.as_deref().and_then(spool::paper).unwrap_or(spool::Paper::whole("A4", crate::printout::A4_MM));
+        self.preview_open_with(di, paper, printer.as_deref());
     }
 
-    /// The preview of document `di` on `paper` (portrait), the driver's `chosen` orientation (`Some(portrait)`)
-    /// ruling over the page setup's.
-    fn preview_open_with(&mut self, di: usize, chosen: Option<bool>, paper: spool::Paper) {
-        // «Свойства...»'s orientation, once chosen, rules the sheet over the
-        // page setup's (VM: Landscape there shows a landscape sheet).
-        let setup = self.print.setup.with_driver_orientation(chosen);
+    /// The preview of document `di` on `paper` (portrait) turned by the page setup's orientation, the diagram pages at
+    /// `printer`'s scale.
+    fn preview_open_with(&mut self, di: usize, paper: spool::Paper, printer: Option<&str>) {
+        let setup = self.print.setup;
         let mut job = self.print_job(di, Device::printable(setup.oriented(paper.mm), setup.oriented_margins(paper.margins), PREVIEW_DPI), setup);
-        // The diagram pages at the application printer's scale.
-        let printer = self.print.printer.as_deref().map(|p| spool::device(p, &setup));
+        // The diagram pages at the printer's scale.
+        let printer = printer.map(|p| spool::device(p, &setup));
         job.attrib_dpi = printer.map_or(spool::PDF_DPI, |d| d.dpi);
-        job.dev.stock_t = printer.and_then(|d| d.stock_t);
         let two = job.pages.len() >= 2;
         self.print.preview = Some(Preview { tex: vec![None; job.pages.len()], sheets: vec![None; job.pages.len()], job, cur: 0, two, zoom: 0, cmd: None });
     }
@@ -251,52 +272,17 @@ impl App {
         self.print.setup_dlg = Some(SetupDlg { mm: s.margins.map(|m| m as f32 / 100.0), portrait: s.portrait, paper, default, mm_text: s.margins.map(|m| mm_text(m as f32 / 100.0)), invalid: false, focus_top: false });
     }
 
-    /// Render and send a job for document `di` to `printer`.
+    /// Render and send a job for document `di` to the CUPS printer `printer` (Linux, macOS): the whole job as one
+    /// vector PDF, made first, here (the job may run at once inside this frame).
+    #[cfg(not(windows))]
     fn print_run(&mut self, di: usize, printer: String) {
         let setup = self.print.setup;
         let dev = spool::device(&printer, &setup);
         let job = self.print_job(di, dev, setup);
         let fonts = self.print.fonts.clone();
-        // The printing status window, up before the first page is made and over the frame until the job ends (#262).
-        let status = crate::printstatus::Status::open(crate::sysdlg::owner(), &self.docs[di].title(), &printer);
         let title = self.docs[di].name.clone();
-        // StartDoc of a driver that asks for a file (Print to PDF, XPS, OneNote) shows a dialog of its own and runs
-        // its modal loop where it is called: outside the egui frame, from a posted message, like every system
-        // dialog (#190).
-        // Windows: the pages are made one by one inside the job, each between its StartPage and EndPage, so the
-        // status window's page line advances as they are made (#307). The job runs outside the frame, on this
-        // thread; it reaches the program through the pointer only while it makes a page (see `AppPtr`).
-        #[cfg(windows)]
-        let job = {
-            let count = job.pages.len().max(1);
-            let app = AppPtr(self as *mut App);
-            let serial = self.docs[di].serial;
-            crate::sysdlg::Job::Print(Box::new(move || {
-                let app = app;
-                let mut job = job;
-                let mut make = |i: usize| {
-                    // With nothing ticked MFC still prints one empty sheet.
-                    if job.pages.is_empty() {
-                        return Some(Canvas::white(dev.w, dev.h));
-                    }
-                    // SAFETY: see `AppPtr`: no reference to the program is live while a page is made.
-                    let app = unsafe { &mut *app.0 };
-                    job.di = app.docs.iter().position(|d| d.serial == serial)?;
-                    Some(app.render_page(&fonts, &job, i, false))
-                };
-                spool::print(&printer, &title, count, &mut make, &dev, &setup, &status).is_ok()
-            }))
-        };
-        // Elsewhere CUPS takes the whole job as one vector PDF, and the job may run at once inside this frame: the
-        // document is made first, here.
-        #[cfg(not(windows))]
-        let job = {
-            let pdf = self.job_pdf(&fonts, &job);
-            crate::sysdlg::Job::Print(Box::new(move || {
-                let _status = status;
-                pdf.and_then(|pdf| spool::print_pdf(&printer, &title, &pdf)).is_ok()
-            }))
-        };
+        let pdf = self.job_pdf(&fonts, &job);
+        let job = crate::sysdlg::Job::Outside(Box::new(move || pdf.and_then(|pdf| spool::print_pdf(&printer, &title, &pdf)).is_ok()));
         self.pick(job, |app, _, done| {
             // MFC's OnFilePrint: a printer DC that fails or a StartDoc
             // of −1 shows string 61702 in an MB_OK box (`0x10232bcf`,
@@ -333,14 +319,31 @@ impl App {
         });
     }
 
-    /// The print and page-setup dialogs.
+    /// The print and page-setup dialogs (ours: Linux, macOS; Windows has the system's).
     pub fn print_windows(&mut self, ctx: &egui::Context) {
-        self.print_dialog_ui(ctx);
         #[cfg(not(windows))]
-        self.page_setup_ui(ctx);
+        {
+            self.print_dialog_ui(ctx);
+            self.page_setup_ui(ctx);
+        }
+        #[cfg(windows)]
+        let _ = ctx;
+    }
+
+    /// Our print dialog is up (Windows has none).
+    fn print_dialog_up(&self) -> bool {
+        #[cfg(not(windows))]
+        {
+            self.print.dialog.is_some()
+        }
+        #[cfg(windows)]
+        {
+            false
+        }
     }
 
     /// Page setup is up (the system's on Windows, ours elsewhere).
+    #[cfg(any(not(windows), test))]
     fn page_setup_up(&self) -> bool {
         #[cfg(windows)]
         {
@@ -358,6 +361,7 @@ impl App {
         self.page_setup_up()
     }
 
+    #[cfg(not(windows))]
     fn print_dialog_ui(&mut self, ctx: &egui::Context) {
         let Some(mut dlg) = self.print.dialog.take() else { return };
         if dlg.doc >= self.docs.len() {
@@ -380,24 +384,8 @@ impl App {
             if let Some(k) = win_combo_list(ui, dlu(client, 70, 18, 180, 152), egui::Id::new("print_name"), &names, dlg.printer, true) {
                 dlg.printer = k;
             }
-            // The driver's dialog (Windows); the chosen settings apply to
-            // this printer's jobs.
-            let real = self.print.printers.get(dlg.printer).cloned();
-            let busy = spool::properties_busy();
-            if busy {
-                ctx.request_repaint_after(std::time::Duration::from_millis(100));
-            }
-            if win_button_en(ui, dlu(client, 258, 17, 60, 14), "Свойства...", false, cfg!(windows) && real.is_some() && !busy).clicked() {
-                if let Some(p) = real {
-                    // Our print dialog's corner in window pixels: the driver's
-                    // dialog opens beside it, as the original's does.
-                    let corner = ctx.memory(|m| m.area_rect(egui::Id::new("Печать"))).map_or(client.min, |r| r.min);
-                    let ppp = ctx.pixels_per_point();
-                    let dialog_at = (corner.x * ppp, corner.y * ppp);
-                    spool::properties_start(&p, dialog_at);
-                    dlg.details = None;
-                }
-            }
+            // The driver's own dialog: none under CUPS (the template's button, greyed).
+            win_button_en(ui, dlu(client, 258, 17, 60, 14), "Свойства...", false, false);
             let details = dlg.details.as_ref().map(|d| d.1.clone()).unwrap_or_default();
             let rows = [((16, 36, 36), (71, 36, 224), "Состояние"), ((16, 51, 36), (72, 51, 224), "Тип:"), ((16, 66, 36), (72, 66, 224), "Место:"), ((16, 81, 50), (72, 82, 228), "Комментарий:")];
             for (k, ((lx, ly, lw), (vx, vy, vw), l)) in rows.into_iter().enumerate() {
@@ -430,11 +418,7 @@ impl App {
         });
         // Enter is the default button OK, Esc Отмена (VM); not while Page Setup, owned by this dialog, is up.
         let keys = self.dialog_keys(ctx).filter(|_| !self.page_setup_up());
-        // Under the driver's dialog the print dialog is inert (the original's
-        // is owned by it): a late result must not land in a closed dialog's
-        // stored choice.
-        let inert = spool::properties_busy();
-        let (ok, cancel, preview, open) = dialog_gate(inert, ok, cancel, keys, preview, open);
+        let (ok, cancel) = (ok || keys == Some(true), cancel || keys == Some(false));
         // The checkboxes are kept per view, also on Отмена (`0x404b30`).
         self.docs[dlg.doc].print_ticks = dlg.ticks;
         if setup {
@@ -446,9 +430,6 @@ impl App {
             self.print.printer = Some(name.clone());
         }
         let closed = !open || cancel;
-        if ok || preview || closed {
-            spool::end_properties(ok || preview);
-        }
         if ok {
             self.print_run(dlg.doc, names[dlg.printer.min(names.len() - 1)].clone());
         } else if preview {
@@ -549,10 +530,8 @@ impl App {
             self.print.setup = PageSetup { margins: dlg.mm.map(|m| (m * 100.0).round() as i32), portrait: dlg.portrait };
             self.print.setup.store(&mut self.store.view);
             // SelectPrinter (#12964, `0x448ba3`): the default printer with
-            // this orientation becomes the application printer, an earlier
-            // «Свойства...» DEVMODE dropped.
+            // this orientation becomes the application printer.
             if let Some(d) = dlg.default.clone() {
-                spool::forget_properties(&d);
                 self.print.printer = Some(d);
             }
             if self.persist {
@@ -605,13 +584,13 @@ impl App {
         // presses); the preview gate in `handle_keys`' caller is left alone.
         let edit = ctx.data_mut(|d| d.remove_temp::<(u8, u8)>(egui::Id::new(crate::winkeys::KEPT_FOR_EDIT))).unwrap_or_default();
         let accel = ctx.input(|i| self.accel_commands(&i.events, edit, !i.modifiers.shift && !i.modifiers.alt)).into_iter().next();
-        if let Some(c) = accel.filter(|_| self.print.dialog.is_none() && !self.modal_up) {
+        if let Some(c) = accel.filter(|_| !self.print_dialog_up() && !self.modal_up) {
             let changes = matches!(c, Command::Paste | Command::Undo | Command::Redo);
             self.run_for_preview_doc(pv.job.di, |app| app.dispatch(c));
             // The document changed under the pages: lay them out again.
             if changes && pv.job.di < self.docs.len() {
-                // With the setup the sheet was laid out by: a driver orientation chosen over the open preview
-                // (Ctrl+P, «Свойства...») changes the next preview, not this sheet.
+                // With the setup the sheet was laid out by: a page setup changed over the open preview changes the
+                // next preview, not this sheet.
                 let (setup, dev, attrib) = (pv.job.setup, pv.job.dev, pv.job.attrib_dpi);
                 let mut job = self.print_job(pv.job.di, dev, setup);
                 job.attrib_dpi = attrib;
@@ -874,6 +853,19 @@ mod tests {
         assert!(preview_fit(Vec2::new(200.0, 900.0), page, 1) < 0.3, "width limits a narrow area");
     }
 
+    /// Whether «Печать» was asked for: our dialog is up (Linux, macOS), the print window's request recorded (Windows:
+    /// tests never open the window).
+    fn print_asked(app: &App) -> bool {
+        #[cfg(not(windows))]
+        {
+            app.print.dialog.is_some()
+        }
+        #[cfg(windows)]
+        {
+            app.print.task.is_some()
+        }
+    }
+
     #[test]
     fn ctrl_p_over_the_preview_opens_the_print_dialog_and_keeps_the_preview() {
         let mut app = App::new();
@@ -881,10 +873,10 @@ mod tests {
         app.dispatch(Command::PrintPreview);
         let ctx = egui::Context::default();
         frame(&ctx, &mut app, vec![]);
-        assert!(app.print.dialog.is_none());
+        assert!(!print_asked(&app));
         let ctrl = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
         frame(&ctx, &mut app, vec![egui::Event::Key { key: egui::Key::P, physical_key: None, pressed: true, repeat: false, modifiers: ctrl }]);
-        assert!(app.print.dialog.is_some(), "the dialog opens");
+        assert!(print_asked(&app), "the dialog opens (Windows: the print window is asked for)");
         assert!(app.print.preview.is_some(), "the preview stays under it");
     }
 
@@ -900,24 +892,8 @@ mod tests {
         app.modal_up = true;
         let ctrl = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
         frame(&ctx, &mut app, vec![egui::Event::Key { key: egui::Key::P, physical_key: None, pressed: true, repeat: false, modifiers: ctrl }]);
-        assert!(app.print.dialog.is_none(), "no print dialog over the colour dialog");
+        assert!(!print_asked(&app), "no print dialog over the colour dialog");
         assert!(app.print.preview.is_some());
-    }
-
-    /// Under the driver's dialog the print dialog is inert: Enter, Esc and its buttons do nothing and it stays
-    /// open; otherwise they act. (A pure gate: the global busy flag is not touched by tests.)
-    #[test]
-    fn the_print_dialog_is_inert_under_the_drivers_dialog() {
-        // (inert, ok, cancel, keys, preview, open) -> (ok, cancel, preview, open)
-        for (ok, cancel, keys, preview) in [(true, false, None, false), (false, true, None, false), (false, false, Some(true), false), (false, false, Some(false), false), (false, false, None, true)] {
-            let (o, c, p, open) = dialog_gate(true, ok, cancel, keys, preview, true);
-            assert_eq!((o, c, p, open), (false, false, false, true), "inert: {ok} {cancel} {keys:?} {preview}");
-        }
-        assert_eq!(dialog_gate(false, true, false, None, false, true), (true, false, false, true));
-        assert_eq!(dialog_gate(false, false, false, Some(true), false, true), (true, false, false, true), "Enter is OK");
-        assert_eq!(dialog_gate(false, false, false, Some(false), false, true), (false, true, false, true), "Esc is Отмена");
-        assert_eq!(dialog_gate(false, false, false, None, true, true), (false, false, true, true));
-        assert!(!dialog_gate(false, false, false, None, false, false).3, "a closed window stays closed");
     }
 
     #[test]
@@ -1018,49 +994,27 @@ mod tests {
         assert!(page(&app) != before, "redo puts it back");
     }
 
-    /// #190: the real print's StartDoc (a driver's own save dialog) is not run inside the frame that asks for it: the
-    /// command returns at once, the job runs from the posted message, and a failure is the box of the continuation.
-    /// #307: a real print makes no page before its job runs (the pages are made inside the job, one by one);
-    /// «Сохранить в PDF…», which writes the file once its dialog answers, makes them first. Red if `print_run` renders
-    /// every page up front again for a printer. (Windows: elsewhere CUPS takes the whole PDF and the pages are made
-    /// first.)
-    #[cfg(windows)]
-    #[test]
-    fn a_real_print_makes_its_pages_inside_the_job_not_before() {
-        let rendered = |save: bool| {
-            let (_guard, _tx) = crate::sysdlg::testing::gate();
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
-            app.docs[0].print_ticks = [true, true, true, true, true];
-            let before = crate::printout::PAGES_RENDERED.with(|c| c.get());
-            if save {
-                app.dispatch(Command::SavePdf);
-            } else {
-                app.print_run(0, "A printer".into());
-            }
-            crate::printout::PAGES_RENDERED.with(|c| c.get()) - before
-        };
-        assert_eq!(rendered(false), 0, "the job renders its pages itself, later");
-        assert!(rendered(true) > 0, "«Сохранить в PDF…» renders them first");
-    }
-
-    /// With no printer installed (a CI runner, a machine without one) the print dialog's OK is greyed and Enter prints
-    /// nothing, the dialog stays; the preview still opens, on A4; «Сохранить в PDF…» is the way to a file.
+    /// With no printer installed (a CI runner, a machine without one) our print dialog's OK is greyed and Enter prints
+    /// nothing, the dialog stays (Linux, macOS); the preview still opens, on A4 (every platform); «Сохранить в PDF…»
+    /// is the way to a file.
     #[test]
     fn with_no_printer_the_print_dialog_prints_nothing_and_the_preview_is_on_a4() {
-        let enter = vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
         let (_guard, _tx) = crate::sysdlg::testing::gate();
         let mut app = App::new();
         app.persist = false;
         app.dispatch(Command::Demo);
-        crate::spool::stub::with_printers(&[], || app.dispatch(Command::Print));
-        assert!(app.print.dialog.is_some() && app.print.printers.is_empty());
-        let ctx = egui::Context::default();
-        frame(&ctx, &mut app, vec![]);
-        frame(&ctx, &mut app, enter);
-        assert!(app.print.dialog.is_some(), "Enter with OK greyed leaves the dialog up");
-        assert!(!app.sysdlg_busy(), "and starts no job");
-        assert!(app.print.printer.is_none());
+        #[cfg(not(windows))]
+        {
+            let enter = vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+            crate::spool::stub::with_printers(&[], || app.dispatch(Command::Print));
+            assert!(app.print.dialog.is_some() && app.print.printers.is_empty());
+            let ctx = egui::Context::default();
+            frame(&ctx, &mut app, vec![]);
+            frame(&ctx, &mut app, enter);
+            assert!(app.print.dialog.is_some(), "Enter with OK greyed leaves the dialog up");
+            assert!(!app.sysdlg_busy(), "and starts no job");
+            assert!(app.print.printer.is_none());
+        }
         crate::spool::stub::with_printers(&[], || app.dispatch(Command::PrintPreview));
         let sheet = app.print.preview.as_ref().expect("the preview opens").job.dev.sheet_mm;
         assert!((sheet.0 - 210.0).abs() < 0.01 && (sheet.1 - 297.0).abs() < 0.01, "A4: {sheet:?}");
@@ -1107,6 +1061,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The CUPS print (Linux, macOS) runs from the job's turn, not inside the frame that asks for it; a failure is
+    /// MFC's box.
+    #[cfg(not(windows))]
     #[test]
     fn a_real_print_runs_outside_the_frame_and_a_failure_shows_its_box() {
         for (answer, boxes) in [(Some((std::path::PathBuf::new(), None)), 0), (None, 1)] {
@@ -1151,45 +1108,55 @@ mod tests {
         assert_eq!(sheet(&app), (true, true), "a portrait sheet is laid out portrait");
     }
 
-    /// Page setup Landscape and «Свойства...» OKed on Landscape: the preview's sheet is landscape (VM: two
-    /// landscape sheets; it was one portrait sheet, the chosen landscape paper being turned twice).
+    /// The preview lays its sheet out by the page setup's orientation on the printer's portrait paper (no driver
+    /// orientation rules over it any more: «Свойства...» and its stored choice went with the GDI print, #263; print-u8's
+    /// M6), with the paper's hardware margins turned with it.
     #[test]
-    fn the_preview_follows_the_drivers_orientation_over_the_page_setup() {
+    fn the_preview_lays_the_page_setups_orientation_on_the_printers_paper() {
         let mut app = App::new();
         app.dispatch(Command::Demo);
-        let portrait_paper = spool::Paper::whole("Letter", (215.9, 279.4));
+        let letter = spool::Paper { name: "Letter".into(), mm: (215.9, 279.4), margins: [4.23, 5.08, 4.23, 6.35] };
         let sheet = |app: &App| {
-            let d = &app.print.preview.as_ref().unwrap().job.dev;
-            (d.sheet_mm.0 > d.sheet_mm.1, app.print.preview.as_ref().unwrap().job.setup.portrait)
+            let j = &app.print.preview.as_ref().unwrap().job;
+            (j.dev.sheet_mm.0 > j.dev.sheet_mm.1, j.setup.portrait, j.dev.offset)
         };
         app.print.setup.portrait = false;
-        // The driver measured through a landscape DEVMODE: wide paper, turned back by `spool::Paper::from_caps`.
-        let measured = spool::Paper::from_caps("Letter".into(), [6600, 5100, 600, 600, 60, 50, 6480, 5000], true).unwrap();
-        assert!(measured.mm.0 < measured.mm.1);
-        app.preview_open_with(0, Some(false), measured);
-        assert_eq!(sheet(&app), (true, false), "Landscape in both: one landscape sheet, not turned twice");
-        // Driver Portrait over a Landscape page setup; and no choice: the page setup stands.
-        app.preview_open_with(0, Some(true), portrait_paper.clone());
-        assert_eq!(sheet(&app), (false, true));
-        app.preview_open_with(0, None, portrait_paper);
-        assert_eq!(sheet(&app), (true, false));
+        app.preview_open_with(0, letter.clone(), None);
+        let (wide, portrait, offset) = sheet(&app);
+        assert!(wide && !portrait, "landscape: a wide sheet");
+        // Landscape's left is the portrait bottom (`oriented_margins`): 6.35 mm at 110 dpi.
+        assert_eq!(offset, ((6.35f32 / 25.4 * 110.0).round() as usize, (4.23f32 / 25.4 * 110.0).round() as usize));
+        app.print.setup.portrait = true;
+        app.preview_open_with(0, letter, None);
+        assert!(!sheet(&app).0, "portrait: a tall sheet");
     }
 
     #[test]
     fn dialog_keeps_the_ticks_and_preview_shows_the_job() {
         let mut app = App::new();
         app.dispatch(Command::Demo);
-        app.dispatch(Command::Print);
-        let dlg = app.print.dialog.as_mut().expect("the dialog opens");
-        assert_eq!(dlg.ticks, [true, false, false, false, false], "Осциллограмма on by default");
-        dlg.ticks[2] = true;
+        assert_eq!(app.docs[0].print_ticks, [true, false, false, false, false], "Осциллограмма on by default");
         let ctx = egui::Context::default();
-        frame(&ctx, &mut app, vec![]);
-        assert!(app.docs[0].print_ticks[2], "kept per document");
-        // Escape cancels; the ticks stay.
-        frame(&ctx, &mut app, vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
-        assert!(app.print.dialog.is_none());
-        assert!(app.docs[0].print_ticks[2]);
+        // Our dialog (Linux, macOS; Windows' ticks are the print window's toggles, `modernprint`).
+        #[cfg(not(windows))]
+        {
+            app.dispatch(Command::Print);
+            let dlg = app.print.dialog.as_mut().expect("the dialog opens");
+            assert_eq!(dlg.ticks, [true, false, false, false, false]);
+            dlg.ticks[2] = true;
+            frame(&ctx, &mut app, vec![]);
+            assert!(app.docs[0].print_ticks[2], "kept per document");
+            // Escape cancels; the ticks stay.
+            frame(&ctx, &mut app, vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+            assert!(app.print.dialog.is_none());
+            assert!(app.docs[0].print_ticks[2]);
+        }
+        #[cfg(windows)]
+        {
+            let serial = app.docs[0].serial;
+            app.write_print_ticks(serial, [true, false, true, false, false]);
+            assert!(app.docs[0].print_ticks[2], "kept per document");
+        }
         // 57609 skips the dialog: the oscillogram pages, then the vector page.
         app.dispatch(Command::PrintPreview);
         let pv = app.print.preview.as_ref().expect("the preview opens");
@@ -1249,7 +1216,8 @@ mod tests {
     /// #80: «Печать» is its template's 341 × 258 DLU client in the units of
     /// the system DPI's dialog font — 512 × 419, 597 × 516 and 767 × 613 px
     /// (VM, 100 / 125 / 150 %) — in the 1 px frame and the caption of that
-    /// scale (25 / 31 / 35 px).
+    /// scale (25 / 31 / 35 px). (Our dialog: Linux, macOS.)
+    #[cfg(not(windows))]
     #[test]
     fn the_print_dialogs_client_follows_the_system_dpi() {
         for (dpi, client, caption) in [(96, (512.0, 419.0), 25.0), (120, (597.0, 516.0), 31.0), (144, (767.0, 613.0), 35.0)] {
@@ -1264,5 +1232,63 @@ mod tests {
             assert_eq!((area.width(), area.height()), (client.0 + 2.0, client.1 + caption + 2.0), "{dpi}: the dialog");
         }
         crate::dpi::set(96);
+    }
+
+    /// Windows (#263 §4.2): Ctrl+P records one print window's request (tests never open the window); a second Print,
+    /// also the preview's, is refused while it is up or its pages are being made, and while another system dialog
+    /// holds the frame; the task's end frees Print, a failure shows MFC's box, a stale request's end changes nothing;
+    /// a window that could not be had is the box too.
+    #[cfg(windows)]
+    #[test]
+    fn the_print_window_is_one_at_a_time_and_its_end_frees_print() {
+        use crate::modernprint::TaskEnd;
+        let mut app = App::new();
+        app.persist = false;
+        app.dispatch(Command::Demo);
+        app.dlg.alerts.clear();
+        app.docs[0].print_ticks = [true, false, true, false, false];
+        app.dispatch(Command::Print);
+        let first = app.print.task.clone().expect("the request is recorded");
+        assert_eq!((first.serial, first.ticks()), (app.docs[0].serial, [true, false, true, false, false]), "the document's ticks");
+        app.dispatch(Command::Print);
+        app.dispatch(Command::PrintPreview);
+        app.print.preview.as_mut().unwrap().cmd = Some(PreviewCmd::Print);
+        let ctx = egui::Context::default();
+        frame(&ctx, &mut app, vec![]);
+        assert!(std::sync::Arc::ptr_eq(app.print.task.as_ref().unwrap(), &first), "a second Print is refused");
+        app.print_task_done(&first, TaskEnd::Submitted);
+        assert!(app.print.task.is_none() && app.dlg.alerts.is_empty(), "printed: Print is free, nothing told");
+        // Refused while another system dialog is up.
+        {
+            let (_guard, _tx) = crate::sysdlg::testing::gate();
+            app.dispatch(Command::SavePdf);
+            assert!(app.sysdlg_busy());
+            app.dispatch(Command::Print);
+            assert!(app.print.task.is_none(), "no print window over another system dialog");
+        }
+        while app.sysdlg_busy() {
+            app.poll_sysdlg(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.dispatch(Command::Print);
+        let second = app.print.task.clone().unwrap();
+        app.print_task_done(&first, TaskEnd::Failed);
+        assert!(app.print.task.is_some(), "a stale request's end leaves the new one");
+        app.dlg.alerts.clear();
+        app.print_task_done(&second, TaskEnd::Failed);
+        assert!(app.print.task.is_none());
+        assert_eq!(app.dlg.alerts.len(), 1, "a failed print is told (Windows says nothing)");
+        app.dlg.alerts.clear();
+        app.dispatch(Command::Print);
+        app.print_task_done(&app.print.task.clone().unwrap(), TaskEnd::Canceled);
+        assert!(app.print.task.is_none() && app.dlg.alerts.is_empty(), "cancelled: nothing told");
+        // A window whose options could not all be set still ends with its task (I1): Abandoned frees Print, silently.
+        app.dispatch(Command::Print);
+        app.print_task_done(&app.print.task.clone().unwrap(), TaskEnd::Abandoned);
+        assert!(app.print.task.is_none() && app.dlg.alerts.is_empty(), "abandoned: Print is free again, nothing told");
+        app.dispatch(Command::Print);
+        app.print_window_opened(false);
+        assert!(app.print.task.is_none(), "no window: Print is free again");
+        assert_eq!(app.dlg.alerts.len(), 1, "and the box says so");
     }
 }

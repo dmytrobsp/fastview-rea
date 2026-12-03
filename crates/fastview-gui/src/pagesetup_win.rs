@@ -6,12 +6,12 @@
 //! document's first page, laid out for the margins and orientation the dialog shows now, into the sample. With no
 //! printer installed there is nothing to show and a message box says so (ruling (a)).
 //!
-//! The hook runs on the UI thread inside the dialog's modal loop, so no frame is running; it reaches the program
-//! through [`AppPtr`] only to lay a page out ([`App::miniature`]), and the picture is cached by what it depends on
+//! The hook runs on the UI thread inside the dialog's modal loop, so no frame is running (`printq::in_frame` checks);
+//! it reaches the program through [`AppPtr`] only to lay a page out ([`App::miniature`]), and the picture is cached by what it depends on
 //! (the sample repaints on every keystroke and every move over it).
 
 use crate::app::App;
-use crate::print_ui::AppPtr;
+use crate::printq::AppPtr;
 use crate::printout::{printmath, PageSetup};
 use crate::spool;
 use crate::sysdlg::Job;
@@ -311,8 +311,13 @@ unsafe fn paint(ctx: &mut Ctx, hwnd: HWND, hdc: HDC) -> bool {
     }
     let key = Key { serial, margins, landscape, size };
     if ctx.cache.as_ref().is_none_or(|(k, _)| *k != key) {
-        // SAFETY: the hook runs on the UI thread inside the dialog's modal loop, outside any frame (the job was
-        // started from a posted message), so no reference to the program is live: see `AppPtr`.
+        // Never inside a frame (the dialog started from a posted message; a pump inside a frame would break that):
+        // the stock picture then.
+        if crate::printq::in_frame() {
+            return false;
+        }
+        // SAFETY: the hook runs on the UI thread inside the dialog's modal loop, outside any frame (checked above), so
+        // no reference to the program is live: see `AppPtr`.
         let app = &mut *ctx.app.0;
         let Some(c) = app.miniature(serial, PageSetup { margins, portrait: !landscape }, &ctx.paper, [size[0] as usize, size[1] as usize]) else { return false };
         // Checked in release too: GDI reads exactly size x size x 4 bytes.

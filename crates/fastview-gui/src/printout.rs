@@ -84,14 +84,6 @@ impl PageSetup {
         }
     }
 
-    /// This setup with the orientation the driver's «Свойства...» chose
-    /// (`Some(portrait)`), which the job and the preview follow instead of
-    /// the page setup's (the original's preview shows a landscape sheet after
-    /// Landscape there, whatever the page setup holds; VM, #187).
-    pub fn with_driver_orientation(self, chosen: Option<bool>) -> PageSetup {
-        PageSetup { portrait: chosen.unwrap_or(self.portrait), ..self }
-    }
-
     /// A portrait paper size turned by the orientation.
     pub fn oriented(&self, (w, h): (f32, f32)) -> (f32, f32) {
         if self.portrait {
@@ -111,10 +103,6 @@ pub struct Device {
     pub dpi: f32,
     pub sheet_mm: (f32, f32),
     pub offset: (usize, usize),
-    /// The height of «A» in the printer DC's stock font, in screen px:
-    /// the header's T on the first printed page and in the preview
-    /// (`0x405ce1` measures before selecting its own font). `None`: 12.
-    pub stock_t: Option<f32>,
 }
 
 impl Device {
@@ -126,7 +114,7 @@ impl Device {
 
     /// A whole sheet of `(w, h)` mm, already oriented, as the printable area.
     pub fn paper((w, h): (f32, f32), dpi: f32) -> Device {
-        Device { w: (w / 25.4 * dpi).round() as usize, h: (h / 25.4 * dpi).round() as usize, dpi, sheet_mm: (w, h), offset: (0, 0), stock_t: None }
+        Device { w: (w / 25.4 * dpi).round() as usize, h: (h / 25.4 * dpi).round() as usize, dpi, sheet_mm: (w, h), offset: (0, 0) }
     }
 
     /// A sheet of `sheet` mm (oriented) whose printable area is inside the
@@ -136,7 +124,7 @@ impl Device {
         let px = |mm: f32| (mm / 25.4 * dpi).round() as usize;
         let (l, t) = (px(m[0]), px(m[1]));
         let (w, h) = (px(sheet.0).saturating_sub(l + px(m[2])).max(1), px(sheet.1).saturating_sub(t + px(m[3])).max(1));
-        Device { w, h, dpi, sheet_mm: sheet, offset: (l, t), stock_t: None }
+        Device { w, h, dpi, sheet_mm: sheet, offset: (l, t) }
     }
 
     /// The margin rectangle R in device pixels (`0x405820`: margins in
@@ -150,6 +138,13 @@ impl Device {
     /// Printer pixels per screen pixel (`k` = LOGPIXELSX ratio).
     pub fn k(&self) -> f32 {
         self.dpi / screen_dpi()
+    }
+
+    /// The same printable area on the same sheet at another resolution.
+    pub fn at_dpi(&self, dpi: f32) -> Device {
+        let k = dpi / self.dpi;
+        let px = |v: usize| (v as f32 * k).round() as usize;
+        Device { w: px(self.w).max(1), h: px(self.h).max(1), dpi, sheet_mm: self.sheet_mm, offset: (px(self.offset.0), px(self.offset.1)) }
     }
 }
 
@@ -276,9 +271,6 @@ const S_REPORT: &str = "Отчет сформирован программой F
 const S_COMPANY: &str = "ООО «НТЦ «Механотроника»";
 const S_URL: &str = "www.mtrele.ru";
 
-/// The printed slice's bitmap resolution (`0x405970`, VM).
-const SLICE_PPI: f32 = 136.0;
-
 /// The most pixels one band of the supersampled slice raster may have (a few times the A4 page at the slice's
 /// resolution): the rasteriser's accumulator costs 12 bytes a pixel, so this is about 200 MB. A slice taller than that
 /// is drawn and shrunk in bands of whole output rows ([`slice_band_rows`] of [`SLICE_BAND_PX`]), so its memory stays bounded however tall.
@@ -309,9 +301,12 @@ pub(crate) fn slice_band_rows(w_ras: usize, ss: f32, band_px: f32) -> usize {
     ((band_px / (w_ras.max(1) as f32 * ss)).floor() as usize).max(1)
 }
 
+/// The resolution of the previews (ours, the print window's and the page setup's sample): a page is laid out on its
+/// sheet at this many pixels an inch, then shrunk to the pixels shown (`preview_pixels`).
+pub const PREVIEW_DPI: f32 = 110.0;
 /// The resolution the page-setup sample's page is laid out at before it is shrunk into the sample (the preview's).
 #[cfg_attr(not(windows), allow(dead_code))]
-const MINIATURE_DPI: f32 = 110.0;
+const MINIATURE_DPI: f32 = PREVIEW_DPI;
 
 /// The header/footer font: «Arial» 12 screen px cell height.
 const DECOR_FONT: FontId = FontId::proportional(10.5);
@@ -343,8 +338,61 @@ impl App {
 
     /// The job of document `di` for its print ticks.
     pub fn print_job(&self, di: usize, dev: Device, setup: PageSetup) -> Job {
+        self.print_job_ticked(di, dev, setup, self.docs[di].print_ticks)
+    }
+
+    /// The job of document `di` for `ticks`.
+    fn print_job_ticked(&self, di: usize, dev: Device, setup: PageSetup, ticks: [bool; 5]) -> Job {
         let plan = self.osc_plan(di, &dev, &setup);
-        Job { di, dev, attrib_dpi: dev.dpi, setup, pages: page_queue(self.docs[di].print_ticks, plan.pages), plan }
+        Job { di, dev, attrib_dpi: dev.dpi, setup, pages: page_queue(ticks, plan.pages), plan }
+    }
+
+    /// The print window's job (Windows, #263 §4.3): document `serial` (`None`: gone) on the window's page `dev` (its
+    /// paper, orientation and resolution, `printmath::ticket_device`), the page setup's `margins` inside it, the
+    /// toggles' `ticks`.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn window_job(&self, serial: u64, dev: Device, margins: [i32; 4], ticks: [bool; 5]) -> Option<Job> {
+        let di = self.docs.iter().position(|d| d.serial == serial)?;
+        let setup = PageSetup { margins, portrait: dev.sheet_mm.0 <= dev.sheet_mm.1 };
+        Some(self.print_job_ticked(di, dev, setup, ticks))
+    }
+
+    /// Page `idx` of the print window's `job` as its live preview shows it, exactly `want` px (w, h) of the whole
+    /// sheet (#263 §4.3): the job with only its device changed — the same sheet at the previews' 110 dpi, or at the
+    /// wanted resolution when that is finer (nothing is enlarged), its slicing and diagram scale the print's — the
+    /// page as it prints (`preview = false`), rasterised and brought to the wanted size by the previews' one display
+    /// path ([`preview_pixels`]). A white sheet when the document is gone or the job has no such page (nothing ticked).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn window_preview(&mut self, serial: u64, job: &Job, idx: usize, want: [usize; 2]) -> Canvas {
+        let want = [want[0].max(1), want[1].max(1)];
+        let Some(di) = self.docs.iter().position(|d| d.serial == serial).filter(|_| idx < job.pages.len()) else { return Canvas::white(want[0], want[1]) };
+        let inches = (job.dev.sheet_mm.0 / 25.4).max(1e-3);
+        let mut j = job.clone();
+        j.di = di;
+        j.dev = job.dev.at_dpi(PREVIEW_DPI.max((want[0] as f32 / inches).ceil()));
+        let fonts = self.print.fonts.clone();
+        let sheet = self.render_page(&fonts, &j, idx, false).on_sheet(&j.dev);
+        let shown = preview_pixels(&sheet, &j, idx, want);
+        if (shown.w, shown.h) == (want[0], want[1]) {
+            shown
+        } else {
+            // The sheet's rounding a pixel off the window's: resampled to exactly what the texture takes.
+            shown.shrink(want[0], want[1])
+        }
+    }
+
+    /// Page `idx` of the print window's `job` for the print control (#263 §4.3): its vector scene, the document found
+    /// by `serial` (`None`: gone); a job with nothing ticked is one white sheet (as MFC prints one).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn window_scene(&mut self, serial: u64, job: &Job, idx: usize) -> Option<Scene> {
+        let di = self.docs.iter().position(|d| d.serial == serial)?;
+        if job.pages.is_empty() {
+            return Some(Scene::white(job.dev.w, job.dev.h, job.dev.dpi));
+        }
+        let mut j = job.clone();
+        j.di = di;
+        let fonts = self.print.fonts.clone();
+        Some(self.page_scene(&fonts, &j, idx.min(j.pages.len() - 1), false, Target::Vector))
     }
 
     /// Paint oscillogram slice `slice` of the stacked print image (`0x405970`
@@ -455,17 +503,16 @@ impl App {
         let t = &d.osc.time;
         let dur = t.last().copied().unwrap_or(0.0) - t.first().copied().unwrap_or(0.0);
         let s = &d.osc.stamps;
-        // Three single-line DrawTexts, each clipped to its own 0.9T rect.
-        // T: on the first printed page and in the preview the «A» of the
-        // printer DC's stock font (the header measures before selecting its
-        // Arial and never restores the font); later pages 12.
-        let th = if idx == 0 || preview { job.dev.stock_t.unwrap_or(T) } else { T };
-        let line = |i: f32| p.with_clip_rect(Rect::from_min_max(Pos2::new(x, logo_top + i * 0.9 * th), Pos2::new(r.right(), logo_top + (i + 1.0) * 0.9 * th)));
+        // Three single-line DrawTexts, each clipped to its own 0.9T rect. The original measures T on the first
+        // printed page and in its preview from the printer DC's stock font (the «A» before it selects its Arial,
+        // `0x405ce1`); the print window has no printer DC to measure, so ours keeps the fixed pitch on every page
+        // (IMPROVEMENTS.md).
+        let line = |i: f32| p.with_clip_rect(Rect::from_min_max(Pos2::new(x, logo_top + i * 0.9 * T), Pos2::new(r.right(), logo_top + (i + 1.0) * 0.9 * T)));
         lanes::bold_text(&line(0.0), Pos2::new(x, logo_top), &format!("{S_NAME}\"{stem}\""), DECOR_FONT, black);
         let line2 = format!("{S_START}{}, {}   {S_DURATION}{} c.", s.start_date, s.start_time, fvb_core::views::fmt_g(dur));
-        line(1.0).text(Pos2::new(x, logo_top + 0.9 * th), Align2::LEFT_TOP, line2, DECOR_FONT, black);
+        line(1.0).text(Pos2::new(x, logo_top + 0.9 * T), Align2::LEFT_TOP, line2, DECOR_FONT, black);
         let line3 = format!("{S_STATION}\"{}\"   {S_BLOCK}\"{}\"", d.osc.station.trim_end(), d.osc.device);
-        line(2.0).text(Pos2::new(x, logo_top + 1.8 * th), Align2::LEFT_TOP, line3, DECOR_FONT, black);
+        line(2.0).text(Pos2::new(x, logo_top + 1.8 * T), Align2::LEFT_TOP, line3, DECOR_FONT, black);
         // Footer: the page number only in jobs of two or more pages (at the
         // right), then
         // the three-piece company line centred, 30 device px apart.
@@ -548,21 +595,16 @@ impl App {
             PageKind::Osc(slice) => {
                 scene.layers.push(decor(self));
                 scene.layers.push(scene::flat(flat.as_ref(), size, vec![egui::Shape::rect_filled(Rect::from_min_size(rdev.min, Vec2::new(rw as f32, rh as f32)), 0.0, Color32::WHITE)]));
+                // The slice at `ppp` px a point. (The original's real print draws it into a memory bitmap of about 136
+                // px an inch stretched onto R, `0x405970`; ours prints it as vector, IMPROVEMENTS.md.)
                 let ppp = rw as f32 / plan.client_w;
                 let size_pt = Vec2::new(plan.client_w, plan.page_h);
-                // A real print (`0x405970`): the view's painter into a memory bitmap (MM_ISOTROPIC, about 136 px an
-                // inch — VM: A4 at 600 dpi, 910 px across R) stretched onto R, so a line is a bitmap pixel wide on
-                // paper (VM: 4.4 printer px) and the text as blocky. Everything else: at `ppp` px a point.
-                let bitmap = (target == Target::Raster && job.dev.dpi > SLICE_PPI && !preview).then(|| rw as f32 / job.dev.dpi * SLICE_PPI / plan.client_w);
                 // Shrunk below a pixel a point (the preview): drawn at about a pixel a point and shrunk keeping ink.
                 // GDI draws every line at the scale shown in its full colour; a pixel-centre test would drop the thin
                 // ones in a beat pattern, an average would pale them.
-                let density = bitmap.unwrap_or(ppp);
-                let ss = if density < 1.0 { slice_oversample(size_pt, density) } else { 1.0 };
+                let ss = if ppp < 1.0 { slice_oversample(size_pt, ppp) } else { 1.0 };
                 let this = &*self;
-                let mut layer = raster::capture(size_pt, density, ss, fonts, |ctx| this.paint_osc_slice(ctx, job.di, plan, slice, 0.0));
-                layer.scale = ppp;
-                layer.bitmap = bitmap;
+                let mut layer = raster::capture(size_pt, ppp, ss, fonts, |ctx| this.paint_osc_slice(ctx, job.di, plan, slice, 0.0));
                 layer.offset = rdev.min.to_vec2();
                 layer.clip = Some(rdev);
                 scene.layers.push(layer);
@@ -632,9 +674,8 @@ impl App {
 
     /// The page-setup sample's picture (`pagesetup_win`, #263 / U8): page 1 of the document with `serial`, laid out
     /// on `paper` (portrait mm and hardware margins; the sheet turned by `setup`'s orientation) with `setup`'s
-    /// margins at the preview's 110 dpi, shrunk to `want` px. `None` when the document is gone.
-    ///
-    /// The one place the miniature's pixels are made: print-u2's `preview_pixels` takes this over when it lands.
+    /// margins at the preview's 110 dpi, brought to exactly `want` px by the previews' one display path
+    /// ([`preview_pixels`]). `None` when the document is gone.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn miniature(&mut self, serial: u64, setup: PageSetup, paper: &crate::spool::Paper, want: [usize; 2]) -> Option<Canvas> {
         let di = self.docs.iter().position(|d| d.serial == serial)?;
@@ -644,16 +685,9 @@ impl App {
         let page = if job.pages.is_empty() { Canvas::white(dev.w, dev.h) } else { self.render_page(&fonts, &job, 0, true) };
         let sheet = page.on_sheet(&job.dev);
         let (w, h) = (want[0].max(1), want[1].max(1));
-        // Exactly the wanted size, a sheet smaller than the sample resampled up: the caller hands the pixels to GDI.
-        let mut out = sheet.shrink(w, h);
-        // A diagram's 1-pixel pens kept in full colour, as the preview does.
-        if let Some(r) = App::ink_rect(&job, 0).filter(|_| w < sheet.w) {
-            let k = w as f32 / sheet.w as f32;
-            let (x0, y0, x1, y1) = ((r.left() * k).round() as usize, (r.top() * k).round() as usize, (r.right() * k).round() as usize, (r.bottom() * k).round() as usize);
-            let part = sheet.region(r.left() as usize, r.top() as usize, r.width() as usize, r.height() as usize).shrink_ink(x1.saturating_sub(x0).max(1), y1.saturating_sub(y0).max(1));
-            out.blit(&part, x0 as i64, y0 as i64);
-        }
-        Some(out)
+        let shown = preview_pixels(&sheet, &job, 0, [w, h]);
+        // Exactly the wanted size (a sheet smaller than the sample resampled up): the caller hands the pixels to GDI.
+        Some(if (shown.w, shown.h) == (w, h) { shown } else { shown.shrink(w, h) })
     }
 
     /// A diagram page (`0x441fe0`): the pane's own painter into R, at the
@@ -869,13 +903,17 @@ pub fn preview_pixels(sheet: &Canvas, job: &Job, idx: usize, want: [usize; 2]) -
     shown
 }
 
-/// The pure arithmetic of the system page setup (`pagesetup_win`, #263 / U8): reading the margin edits, the margins
-/// and orientation the dialog is given and returns, the rectangles of its sample. Every platform builds it, so it is
-/// tested everywhere. Rectangles are `[left, top, right, bottom]` in the sample window's pixels, margins in hundredths
-/// of a millimetre (`PSD_INHUNDREDTHSOFMILLIMETERS`), `[left, top, right, bottom]`.
+/// The pure arithmetic of the Windows print paths (#263): the system page setup's (`pagesetup_win`, U8: reading the
+/// margin edits, the margins and orientation the dialog is given and returns, the rectangles of its sample) and the
+/// print window's (`modernprint`, U7: its page description as a device, the custom page set, the placement on the
+/// sheet). Every platform builds it, so it is tested everywhere. Rectangles are `[left, top, right, bottom]` in the
+/// sample window's pixels, margins in hundredths of a millimetre (`PSD_INHUNDREDTHSOFMILLIMETERS`), `[left, top, right,
+/// bottom]`.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod printmath {
-    use super::PageSetup;
+    use super::{Device, PageSetup};
+    use crate::vector::Placement;
+    use eframe::egui;
 
     /// DMORIENT_PORTRAIT / DMORIENT_LANDSCAPE: what the `Page Orientation` key already stores (1, 2).
     pub fn dm_orientation(portrait: bool) -> i16 {
@@ -970,9 +1008,100 @@ pub mod printmath {
         }
     }
 
+    /// The device of a page the print window describes (`PrintTaskOptions::GetPageDescription`, #263 §4.3): the sheet
+    /// `sheet_dip` and its imageable rectangle `imageable_dip` in DIPs (1/96 in, the paper and orientation of the
+    /// window's ticket), at the ticket's horizontal resolution `dpi_x` (600 when it reports none). The printable area is
+    /// the imageable rectangle, placed at its origin on the sheet; the page setup's margins lie inside it (the job's
+    /// `setup`, as on a printer's DC). Line widths and the diagram scale follow `dpi_x`; the geometry is in DIPs, so a
+    /// different vertical resolution does not matter.
+    pub fn ticket_device(sheet_dip: (f32, f32), imageable_dip: egui::Rect, dpi_x: u32) -> Device {
+        let dpi = if dpi_x == 0 { 600.0 } else { dpi_x as f32 };
+        let px = |dip: f32| (dip / 96.0 * dpi).round().max(0.0) as usize;
+        let mm = |dip: f32| dip / 96.0 * 25.4;
+        // The imageable rectangle kept on the sheet (a driver's rounding can put it a hair outside).
+        let x0 = imageable_dip.min.x.clamp(0.0, sheet_dip.0);
+        let y0 = imageable_dip.min.y.clamp(0.0, sheet_dip.1);
+        let x1 = imageable_dip.max.x.clamp(x0, sheet_dip.0);
+        let y1 = imageable_dip.max.y.clamp(y0, sheet_dip.1);
+        Device { w: px(x1 - x0).max(1), h: px(y1 - y0).max(1), dpi, sheet_mm: (mm(sheet_dip.0), mm(sheet_dip.1)), offset: (px(x0), px(y0)) }
+    }
+
+    /// The pages a print takes from a job of `count` pages (0-based indices, in order): the 1-based inclusive `ranges`
+    /// of the print window's custom page set (Windows passes them but prints every page it is given, U1), each page
+    /// once; no ranges: all pages. Pages past the job's end are left out.
+    pub fn page_list(ranges: &[(u32, u32)], count: usize) -> Vec<usize> {
+        if ranges.is_empty() {
+            return (0..count).collect();
+        }
+        (0..count).filter(|&i| ranges.iter().any(|&(a, b)| (a.min(b) as usize..=a.max(b) as usize).contains(&(i + 1)))).collect()
+    }
+
+    /// Where a scene of `dev` goes on the print control's sheet (`d2d`): device px to DIPs, the printable area at its
+    /// offset on the sheet.
+    pub fn placement(dev: &Device) -> Placement {
+        let k = 96.0 / dev.dpi;
+        Placement { offset_dip: (dev.offset.0 as f32 * k, dev.offset.1 as f32 * k), dip_per_px: k }
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// The print window's page description as a device (#263 §4.3): an imageable rectangle with a non-zero origin
+        /// (a printer with hardware margins) is the printable area at its offset; the resolution is the horizontal one,
+        /// 600 when none is reported; the sheet's size is the description's.
+        #[test]
+        fn a_tickets_page_is_a_device_on_its_imageable_area() {
+            // A4 landscape as Print to PDF reports it: the whole sheet imageable.
+            let a4l = (1122.52, 793.7);
+            let whole = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(a4l.0, a4l.1));
+            let d = ticket_device(a4l, whole, 600);
+            assert_eq!((d.w, d.h, d.offset, d.dpi), (7016, 4961, (0, 0), 600.0));
+            assert!((d.sheet_mm.0 - 297.0).abs() < 0.01 && (d.sheet_mm.1 - 210.0).abs() < 0.01, "{:?}", d.sheet_mm);
+            // A printer with margins (12.34 x 18.9 DIP at the top left), DpiX 300 (its DpiY may differ: unused).
+            let letter = (816.0, 1056.0);
+            let im = egui::Rect::from_min_max(egui::pos2(12.34, 18.9), egui::pos2(816.0 - 13.7, 1056.0 - 21.5));
+            let d = ticket_device(letter, im, 300);
+            assert_eq!(d.offset, (39, 59), "the imageable origin in device px");
+            assert_eq!((d.w, d.h), (2469, 3174));
+            assert_eq!(d.dpi, 300.0);
+            // No resolution: 600.
+            assert_eq!(ticket_device(letter, im, 0).dpi, 600.0);
+            // An imageable rectangle a hair past the sheet is kept on it; an empty one is one pixel.
+            let past = egui::Rect::from_min_max(egui::pos2(-0.2, -0.1), egui::pos2(816.3, 1056.2));
+            let d = ticket_device(letter, past, 96);
+            assert_eq!((d.w, d.h, d.dpi, d.offset), (816, 1056, 96.0, (0, 0)));
+            assert!((d.sheet_mm.0 - 215.9).abs() < 0.01 && (d.sheet_mm.1 - 279.4).abs() < 0.01);
+            let empty = egui::Rect::from_min_max(egui::pos2(50.0, 50.0), egui::pos2(50.0, 50.0));
+            assert_eq!((ticket_device(letter, empty, 96).w, ticket_device(letter, empty, 96).h), (1, 1));
+        }
+
+        /// The custom page set applied by us (U1: Windows prints every page it is given): 1-based inclusive ranges to
+        /// 0-based pages in order, each once, none past the job; no ranges: all.
+        #[test]
+        fn the_custom_page_set_picks_the_pages() {
+            assert_eq!(page_list(&[], 4), [0, 1, 2, 3]);
+            assert_eq!(page_list(&[(2, 3)], 7), [1, 2]);
+            assert_eq!(page_list(&[(5, 6), (1, 1), (2, 2), (6, 9)], 7), [0, 1, 4, 5, 6], "overlaps and order");
+            assert_eq!(page_list(&[(9, 12)], 7), Vec::<usize>::new(), "past the end: nothing");
+            assert_eq!(page_list(&[(3, 2)], 5), [1, 2], "a reversed range");
+            assert_eq!(page_list(&[(1, 3)], 0), Vec::<usize>::new());
+        }
+
+        /// The placement on the print control's sheet: device px to DIPs, the printable area at its offset.
+        #[test]
+        fn the_placement_puts_the_printable_area_at_its_offset() {
+            let im = egui::Rect::from_min_max(egui::pos2(12.34, 18.9), egui::pos2(816.0 - 13.7, 1056.0 - 21.5));
+            let dev = ticket_device((816.0, 1056.0), im, 300);
+            let p = placement(&dev);
+            assert!((p.dip_per_px - 0.32).abs() < 1e-6);
+            assert!((p.offset_dip.0 - 12.48).abs() < 1e-4 && (p.offset_dip.1 - 18.88).abs() < 1e-4, "{:?}", p.offset_dip);
+            // The printable area's far corner lands inside the sheet in DIPs.
+            let far = (p.offset_dip.0 + dev.w as f32 * p.dip_per_px, p.offset_dip.1 + dev.h as f32 * p.dip_per_px);
+            assert!(far.0 <= 816.0 && far.1 <= 1056.0, "{far:?}");
+            let whole = placement(&Device::sheet(&PageSetup::default(), 600.0));
+            assert_eq!((whole.offset_dip, whole.dip_per_px), ((0.0, 0.0), 0.16));
+        }
 
         #[test]
         fn a_margin_edit_reads_with_either_decimal_sign() {
@@ -1074,6 +1203,44 @@ mod tests {
         let c = app.miniature(serial, setup, &a4, [182, 260]).unwrap();
         assert!(c.px.iter().any(|p| *p != [255, 255, 255]), "ink on the sheet");
         assert!(app.miniature(serial + 1, setup, &a4, [91, 130]).is_none(), "a document that is gone");
+    }
+
+    /// The print window's job, preview page and print page (#263 §4.3): the job is the document found by serial, on
+    /// the window's page (its orientation the sheet's), with the toggles' ticks, not the document's; the preview page is
+    /// exactly the window's pixels at 100 % and 150 % (a size above the 110-dpi sheet laid out at the wanted resolution,
+    /// not enlarged), carries the page's ink, and is a white sheet for a page the job lacks or a document that is gone;
+    /// the print page is the vector scene, one white sheet with nothing ticked.
+    #[test]
+    fn the_print_windows_job_preview_and_page() {
+        let mut app = App::new();
+        app.persist = false;
+        app.dispatch(Command::Demo);
+        let serial = app.docs[0].serial;
+        app.docs[0].print_ticks = [false; 5];
+        // A4 landscape as Print to PDF describes it, 600 dpi.
+        let whole = Rect::from_min_size(Pos2::ZERO, Vec2::new(1122.52, 793.7));
+        let dev = printmath::ticket_device((1122.52, 793.7), whole, 600);
+        let margins = [1234, 987, 1111, 1500];
+        let job = app.window_job(serial, dev, margins, [true, true, false, false, false]).expect("the document is there");
+        assert_eq!((job.setup.margins, job.setup.portrait, job.attrib_dpi), (margins, false, 600.0));
+        assert_eq!(job.pages.last(), Some(&PageKind::Diagram(Pane::Frequency)), "the toggles' ticks, not the document's");
+        assert!(app.window_job(serial + 1, dev, margins, [true; 5]).is_none(), "a document that is gone");
+        // The window's preview page: 499 x 353 DIPs at 100 % and at 150 %; a page wider than the 110-dpi sheet.
+        for want in [[499usize, 353], [749, 529], [1600, 1131]] {
+            let c = app.window_preview(serial, &job, 0, want);
+            assert_eq!((c.w, c.h, c.px.len()), (want[0], want[1], want[0] * want[1]), "{want:?}");
+            assert!(c.px.iter().any(|p| *p != [255, 255, 255]), "{want:?}: the page's ink");
+        }
+        let white = |c: &Canvas| c.px.iter().all(|p| *p == [255, 255, 255]);
+        assert!(white(&app.window_preview(serial, &job, job.pages.len(), [100, 70])), "no such page: a white sheet");
+        assert!(white(&app.window_preview(serial + 1, &job, 0, [100, 70])), "the document gone: a white sheet");
+        // The print control's page: the vector scene (shapes only), one white sheet when nothing is ticked.
+        let scene = app.window_scene(serial, &job, 0).unwrap();
+        assert!(scene.layers.iter().all(|l| l.raster.is_none()) && !scene.layers.is_empty());
+        let none = app.window_job(serial, dev, margins, [false; 5]).unwrap();
+        let blank = app.window_scene(serial, &none, 0).unwrap();
+        assert!(blank.layers.is_empty() && blank.size == (dev.w, dev.h));
+        assert!(app.window_scene(serial + 1, &job, 0).is_none());
     }
 
     #[test]
@@ -1378,18 +1545,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_drivers_orientation_rules_over_the_page_setups() {
-        let portrait = PageSetup::default();
-        let landscape = PageSetup { portrait: false, ..portrait };
-        assert_eq!(portrait.with_driver_orientation(None), portrait, "no choice: the page setup stands");
-        assert_eq!(landscape.with_driver_orientation(None), landscape);
-        assert_eq!(portrait.with_driver_orientation(Some(false)), landscape, "Landscape chosen in «Свойства...» turns the sheet");
-        assert_eq!(landscape.with_driver_orientation(Some(true)), portrait);
-        // The sheet the preview lays out, Letter-like paper, Landscape in both.
-        let s = landscape.with_driver_orientation(Some(false));
-        assert_eq!(s.oriented((216.0, 279.0)), (279.0, 216.0));
-    }
 }
 
 #[cfg(test)]
@@ -1672,25 +1827,15 @@ mod dump {
                 PageKind::Osc(_) if rdev.width() < 1.0 || rdev.height() < 1.0 => {}
                 PageKind::Osc(slice) => {
                     let ppp = rw as f32 / plan.client_w;
-                    let size = Vec2::new(plan.client_w, plan.page_h);
                     // Shrunk below a pixel a point (the preview): drawn at about
                     // a pixel a point and shrunk keeping ink. GDI draws every
                     // line at the scale shown in its full colour; a pixel-centre
                     // test would drop the thin ones in a beat pattern, an
                     // average would pale them.
                     // At `k` px a point, every 1 px line kept in its colour.
-                    let at = |k: f32| this.legacy_slice_image(fonts, job, slice, k, SLICE_BAND_PX);
-                    // A real print (`0x405970`): the view's painter into a memory
-                    // bitmap (MM_ISOTROPIC, about 136 px an inch — VM: A4 at 600
-                    // dpi, 910 px across R) stretched onto R, so a line is a
-                    // bitmap pixel wide on paper (VM: 4.4 printer px) and the
-                    // text as blocky.
-                    let img = if job.dev.dpi > SLICE_PPI && !preview {
-                        let k = rw as f32 / job.dev.dpi * SLICE_PPI / plan.client_w;
-                        at(k).enlarge_nearest(((size.x * ppp).round() as usize).max(1), ((size.y * ppp).round() as usize).max(1))
-                    } else {
-                        at(ppp)
-                    };
+                    // (Before #263 / U7 a real print above 136 dpi drew the slice as a 136-ppi bitmap stretched onto R;
+                    // the bitmap went with the GDI print, so the oracle draws every slice at `ppp`.)
+                    let img = this.legacy_slice_image(fonts, job, slice, ppp, SLICE_BAND_PX);
                     canvas.blit(&Canvas::white(rw, rh), rdev.min.x as i64, rdev.min.y as i64);
                     let img = if img.h > rh { crop(&img, rw, rh) } else { img };
                     canvas.blit(&img, rdev.min.x as i64, rdev.min.y as i64);
@@ -1876,15 +2021,16 @@ mod dump {
         assert_eq!((slice.offset, slice.clip), (r.min.to_vec2(), Some(r)));
         assert_eq!(slice.oversample, (1.0 / slice.scale).ceil(), "every line keeps at least a pixel");
         assert_eq!(slice.size, Vec2::new(job.plan.client_w, job.plan.page_h));
-        assert!(slice.bitmap.is_none() && slice.replaces());
+        assert!(slice.replaces());
         assert_eq!((frame.scale, frame.offset, frame.clip), (1.0, Vec2::ZERO, None));
-        // A real print at 300 dpi: the slice is the 136-ppi bitmap stretched.
+        // A real print at 300 dpi: the slice at R's own resolution (more than a pixel a point: not oversampled), no
+        // stretched bitmap (#263 / U7).
         let big = app.print_job(0, Device::sheet(&setup, 300.0), setup);
         let s = app.page_scene(&fonts, &big, 0, false, Target::Raster);
         let rb = big.dev.margin_rect(&big.setup);
         let slice = &s.layers[2];
-        assert!((slice.bitmap.unwrap() - rb.width().floor() / 300.0 * 136.0 / big.plan.client_w).abs() < 1e-5);
         assert!((slice.scale - rb.width().floor() / big.plan.client_w).abs() < 1e-4);
+        assert!(slice.scale > 1.0 && slice.oversample == 1.0 && (slice.density() - slice.scale).abs() < 1e-6, "{} {}", slice.scale, slice.oversample);
         // Diagram pages: the preview's layer is R, clipped to it; a real print's vector page is the sheet, unclipped,
         // a circle page clipped to R; the splitter strip only at s = 1.
         let (vector, circle) = (page_of(&job, Pane::Vector), page_of(&job, Pane::Circle));
@@ -2022,13 +2168,15 @@ mod dump {
     /// Work bound of the raster target: a page's plain device-pixel fills (the white R, the frame, the splitter strip) are
     /// written into the page directly, so the only accumulators copied from the page are the decor's (and a diagram's):
     /// R at 600 dpi was ~30 Mpx through f32 twice more (a real print's page 2.5 times slower). And the flat context is
-    /// built once per thread, not per page.
+    /// built once per thread, not per page. (The oversampled slice of a view wider than R replaces what is under it;
+    /// since the 136-ppi bitmap went, #263 / U7, a slice at a pixel a point or more blends like a diagram, so the page is
+    /// one at the previews' 110 dpi.)
     #[test]
     fn plain_fills_and_the_flat_context_cost_nothing_per_page() {
         let fonts = egui::FontDefinitions::default();
         let mut app = scene_app(1700.0);
         let setup = PageSetup::default();
-        let job = app.print_job(0, Device::sheet(&setup, 300.0), setup);
+        let job = app.print_job(0, Device::sheet(&setup, 110.0), setup);
         let builds = raster::FLAT_BUILDS.with(std::cell::Cell::get);
         let before = raster::BLEND_PIXELS.with(std::cell::Cell::get);
         let scene = app.page_scene(&fonts, &job, 0, false, Target::Raster);

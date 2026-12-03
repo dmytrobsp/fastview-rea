@@ -1010,7 +1010,7 @@ mod tests {
     fn layer_scene(size: (usize, usize), scale: f32, offset: Vec2, clip: Option<Rect>, shapes: Vec<(Rect, Shape)>) -> Scene {
         let mut s = Scene::white(size.0, size.1, 96.0);
         let shapes = shapes.into_iter().map(|(clip_rect, shape)| ClippedShape { clip_rect, shape }).collect();
-        s.layers.push(Layer { shapes, scale, offset, clip, crisp: false, oversample: 1.0, size: Vec2::new(size.0 as f32, size.1 as f32) / scale, bitmap: None, raster: None });
+        s.layers.push(Layer { shapes, scale, offset, clip, crisp: false, oversample: 1.0, size: Vec2::new(size.0 as f32, size.1 as f32) / scale, raster: None });
         s
     }
 
