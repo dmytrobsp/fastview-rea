@@ -4,7 +4,7 @@ The current state, in short. This page is rewritten when things change, never ap
 What happened before is in the milestones' ledgers ([milestones/](milestones/README.md)), the record of the original
 ([original/](original/README.md)), [history/](history/) and `git log`.
 
-Last rewritten: 2026-12-01 (v0.7.2 released; milestone 0.7.3 started).
+Last rewritten: 2026-12-03 (milestone 0.7.3 merged and released as v0.7.3).
 
 ## Latest release
 
@@ -27,13 +27,11 @@ Last rewritten: 2026-12-01 (v0.7.2 released; milestone 0.7.3 started).
 
 ## In flight
 
-- **Milestone 0.7.3** ([ledger](milestones/0.7.3.md)): the user's fixes before the next stage — vector printing through
-  the system print dialog (#263, design first), the About entry moved and the parameters bar removed (#318, #319),
-  floating diagrams' drag and resize (#320), the bad channel name box once with an encoding offer (#321), the lag after
-  a merge of different sample rates (#322), the per-frame settings watch (#323), the ОМП feature removed (#324), a `.set`
-  keeping UTF-8 / KOI8-R (#325). Vector printing's design is approved
-  ([design](design/2026-12-01-vector-printing.md)): the modern Windows print window with a live preview. From this
-  milestone on the original's behaviour no longer binds.
+- **Milestone 0.7.3** ([ledger](milestones/0.7.3.md)) is merged and released as v0.7.3: vector printing through the
+  Windows print window (#263), anti-aliased previews (#334), Microsoft Print to PDF kept vector (#335), «Сохранить в
+  PDF…» with a page range and paper (#336), the ОМП feature removed (#324), the About entry moved and the parameters
+  bar removed (#318, #319), floating diagrams (#320), mis-encoded names (#321, #325), merge lag and idle frames (#322,
+  #323). From 0.7.3 on the original's behaviour no longer binds.
 
 ## Next topics
 

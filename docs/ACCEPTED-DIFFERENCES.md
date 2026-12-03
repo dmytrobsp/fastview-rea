@@ -131,16 +131,6 @@ maintainer), **issue**.
 - **Decided**: 2026-11-27, the controller (triage of old issues).
 - **Issue**: [#18](https://github.com/dmytrobsp/fastview-rea/issues/18).
 
-## A printer driver that resets the DC at StartPage
-
-- **What differs**: not known. Ours sets its print DC's attributes once per job; whether the original's output changes
-  with a driver that resets DC attributes at StartPage was never observed (L9.121).
-- **Where it shows**: at most on paper, with such a driver.
-- **Why it isn't fixed**: neither Microsoft Print to PDF nor the clones' drivers reset the DC, so the case can't be
-  produced or compared.
-- **Decided**: 2026-11-27, the controller (triage of old issues): out of reach.
-- **Issue**: [#195](https://github.com/dmytrobsp/fastview-rea/issues/195).
-
 ## A `.cfg` line missing a field
 
 - **What differs**: the original reads a `.cfg` through a token stream (`0x477050` / `0x4771f0`), so a field missing
@@ -209,26 +199,6 @@ maintainer), **issue**.
 - **Why it isn't fixed**: no such system is available to test a fix on, and the releases are long unsupported.
 - **Decided**: 2026-11-27, the controller (triage of old issues).
 - **Issue**: [#85](https://github.com/dmytrobsp/fastview-rea/issues/85).
-
-## The driver properties dialog's place at higher scales
-
-- **What differs**: the printer driver's «Свойства...» dialog, opened from «Печать», sits 1–2 px off the original's
-  place at 100 % and up to 5 px at 125 % (L9.438; a clone with Microsoft Print to PDF); 150 % and other drivers not
-  measured.
-- **Where it shows**: only in the position of a driver's dialog, by a few pixels.
-- **Why it isn't fixed**: the window belongs to the printer driver, and each driver may place its own sheet; the gain
-  is a few pixels.
-- **Decided**: 2026-11-27, the controller (triage of open issues).
-- **Issue**: [#228](https://github.com/dmytrobsp/fastview-rea/issues/228).
-
-## The printer list while the print dialog is open
-
-- **What differs**: ours reads the printer list when its print dialog opens; a printer added in Windows while the
-  dialog is open appears after the dialog is opened again. The original's behaviour in that case was not compared.
-- **Where it shows**: only when a printer is installed while the print dialog is open.
-- **Why it isn't fixed**: closing and opening the dialog shows the new printer in both programs; the case is rare.
-- **Decided**: 2026-11-27, the controller (triage of open issues).
-- **Issue**: [#235](https://github.com/dmytrobsp/fastview-rea/issues/235).
 
 ## A pressed caption button
 
@@ -318,16 +288,6 @@ maintainer), **issue**.
   dark and one white column in ours (clone, milestone 0.7.2).
 - **Where it shows**: one pixel column of the pane's frame.
 - **Why it isn't fixed**: a frame pixel with no effect on behaviour.
-- **Decided**: 2026-12-01, the user.
-
-## The driver's save dialog moves into place visibly
-
-- **What differs**: during a print to a driver with a save dialog (Microsoft Print to PDF), the original's framework
-  centres that dialog while it is still hidden; under ours the dialog is already shown when it is centred, so it
-  appears for a moment at the printing status window's corner, then moves to the same centred place (L9.452, #306).
-- **Where it shows**: a brief jump when the dialog opens; its final place is the original's.
-- **Why it isn't fixed**: the dialog belongs to the printer driver, and why it is shown earlier under ours was not
-  found (the common controls' version and the thread's DPI awareness were ruled out).
 - **Decided**: 2026-12-01, the user.
 
 ## The oscillogram's corner square, the quick-analysis sheet's first focus
