@@ -18,10 +18,11 @@ use std::sync::Arc;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, GetStockObject, MonitorFromWindow, UpdateWindow, DEFAULT_GUI_FONT, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AdjustWindowRectEx, CreateDialogIndirectParamW, CreateWindowExW, DestroyWindow, GetParent, GetWindowRect, IsWindow, SendMessageW, SetDlgItemTextW, SetWindowPos, ShowWindow, BS_PUSHBUTTON, DLGTEMPLATE,
+    AdjustWindowRectEx, CreateDialogIndirectParamW, CreateWindowExW, DestroyWindow, GetForegroundWindow, GetParent, GetWindowThreadProcessId, GetWindowRect, IsWindow, SendMessageW, SetDlgItemTextW, SetForegroundWindow, SetWindowPos, ShowWindow, BS_PUSHBUTTON, DLGTEMPLATE,
     IDCANCEL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, WM_CHAR, WM_COMMAND, WM_KEYDOWN, WM_NEXTDLGCTL, WM_SETFONT, WS_CAPTION, WS_CHILD, WS_GROUP, WS_POPUP, WS_TABSTOP, WS_VISIBLE,
 };
 
@@ -92,7 +93,8 @@ unsafe extern "system" fn button_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _
 }
 
 /// Open the window over `owner` (the frame) for the job of document `doc`, `cancel` its flag; one at a time (an
-/// earlier one is closed). Shown and activated, the cancel button focused.
+/// earlier one is closed). Shown with the cancel button focused, and activated when our program holds the foreground
+/// (or nothing does) — never taken from another program: then a click on it comes first.
 pub fn open(owner: isize, doc: &str, cancel: Arc<AtomicBool>) {
     // A test makes the real window but never shows it.
     open_with(owner, doc, cancel, !cfg!(test));
@@ -152,7 +154,30 @@ fn open_with(owner: isize, doc: &str, flag: Arc<AtomicBool>, show: bool) {
             ShowWindow(hwnd, SW_SHOW);
             UpdateWindow(hwnd);
         }
+        activate(hwnd);
     }
+}
+
+/// After the system print window (another process) or the driver's dialog closes, SW_SHOW may leave the window
+/// inactive: it is activated when the foreground is ours (or nobody's), at its opening and again at each page line
+/// (the foreground comes back to our frame once the system window is gone). Never taken from another program.
+fn activate(hwnd: HWND) {
+    // SAFETY: plain queries and an activation of our own window.
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg != hwnd && (fg.is_null() || ours(fg)) {
+            SetForegroundWindow(hwnd);
+        }
+    }
+}
+
+/// Whether `w` is a window of this process.
+fn ours(w: HWND) -> bool {
+    let mut pid = 0u32;
+    // SAFETY: a query on a window handle into a local.
+    unsafe { GetWindowThreadProcessId(w, &mut pid) };
+    // SAFETY: no arguments.
+    pid == unsafe { GetCurrentProcessId() }
 }
 
 /// CenterWindow over the owner: the window's middle on the owner's, kept on the monitor's work area.
@@ -192,10 +217,21 @@ pub fn page(page: usize, total: usize) {
     if hwnd != 0 {
         // SAFETY: our own dialog.
         unsafe { UpdateWindow(hwnd as HWND) };
+        if !cfg!(test) {
+            activate(hwnd as HWND);
+        }
     }
 }
 
-/// Close the window (the job ended, was cancelled or failed); nothing when none is open.
+/// Close the window if it is the job's whose cancel flag is `cancel` (the job ended, was cancelled or failed); a later
+/// job's window stays.
+pub fn close_for(cancel: &Arc<AtomicBool>) {
+    if CANCEL.with(|c| c.borrow().as_ref().is_some_and(|f| Arc::ptr_eq(f, cancel))) {
+        close();
+    }
+}
+
+/// Close the window; nothing when none is open.
 pub fn close() {
     let hwnd = WINDOW.with(|w| w.replace(0));
     if hwnd != 0 {
@@ -276,7 +312,8 @@ mod tests {
         assert_eq!(unsafe { IsWindow(hwnd) }, 0);
         page(3, 5);
         close();
-        // A second job's window over the first's: the first is closed, the flag is the second job's.
+        // A second job's window over the first's: the first is closed, the flag is the second job's; the first job's
+        // end does not close the second's window, the second's does.
         let first = Arc::new(AtomicBool::new(false));
         let second = Arc::new(AtomicBool::new(false));
         open_with(frame as isize, "A.cfg", first.clone(), false);
@@ -284,7 +321,10 @@ mod tests {
         open_with(frame as isize, "B.cfg", second.clone(), false);
         // SAFETY: a query on a window handle.
         assert_eq!(unsafe { IsWindow(a) }, 0, "the first window is closed");
-        close();
+        close_for(&first);
+        assert!(is_open(), "an earlier job's end leaves the later job's window");
+        close_for(&second);
+        assert!(!is_open(), "its own job's end closes it");
         assert!(!first.load(Ordering::SeqCst) && !second.load(Ordering::SeqCst), "closing is no cancel");
         // SAFETY: our own window.
         unsafe { DestroyWindow(frame) };

@@ -1282,6 +1282,10 @@ mod tests {
         app.dispatch(Command::Print);
         app.print_task_done(&app.print.task.clone().unwrap(), TaskEnd::Canceled);
         assert!(app.print.task.is_none() && app.dlg.alerts.is_empty(), "cancelled: nothing told");
+        // A window whose options could not all be set still ends with its task (I1): Abandoned frees Print, silently.
+        app.dispatch(Command::Print);
+        app.print_task_done(&app.print.task.clone().unwrap(), TaskEnd::Abandoned);
+        assert!(app.print.task.is_none() && app.dlg.alerts.is_empty(), "abandoned: Print is free again, nothing told");
         app.dispatch(Command::Print);
         app.print_window_opened(false);
         assert!(app.print.task.is_none(), "no window: Print is free again");

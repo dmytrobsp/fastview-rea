@@ -196,6 +196,12 @@ pub fn call<R: Send + 'static>(f: impl FnOnce(&mut App) -> R + Send + 'static) -
     QUEUE.call(f, ANSWER_TIMEOUT, poke)
 }
 
+/// The program is closing (after `clear_app`): every queued item runs now without the program, so a print thread
+/// waiting on one learns at once (`Gone`) instead of after the timeout.
+pub fn fail_all() {
+    QUEUE.drain(None);
+}
+
 /// The frame's turn (`WM_PRINT_QUEUE`): run the queued items, or, inside a frame, post the turn again.
 pub fn run_all() {
     if in_frame() {

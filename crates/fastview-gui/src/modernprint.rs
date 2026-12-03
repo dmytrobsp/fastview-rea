@@ -151,21 +151,24 @@ impl App {
         }
     }
 
-    /// The print window's task ended: Print is free again, our status window goes, a failure is told (Windows shows
-    /// nothing and leaves a 0-byte file). A stale request's end changes nothing.
+    /// The print window's task ended: Print is free again, a failure is told (Windows shows nothing and leaves a 0-byte
+    /// file). A stale request's end frees nothing (a failure of it is still told). Our status window is closed by an
+    /// item of its own (`post_done`), not here.
     pub fn print_task_done(&mut self, req: &Arc<PrintRequest>, end: TaskEnd) {
         if self.print.task.as_ref().is_some_and(|t| Arc::ptr_eq(t, req)) {
             self.print.task = None;
         }
-        crate::printstatus::close();
         if end == TaskEnd::Failed {
             self.dlg.push_alert(crate::print_ui::MSG_PRINT_FAILED);
         }
     }
 }
 
-/// Post the task's end to the UI thread.
+/// Post the task's end to the UI thread: our status window closed if it is this request's (an item of its own, which
+/// holds no program), then the program told.
 fn post_done(req: Arc<PrintRequest>, end: TaskEnd) {
+    let cancel = req.cancel.clone();
+    printq::post(Item::Plain(Box::new(move || crate::printstatus::close_for(&cancel))));
     printq::post(Item::App(Box::new(move |app| {
         if let Some(app) = app {
             app.print_task_done(&req, end);
@@ -209,9 +212,10 @@ mod glue {
     /// target of the document target, not a cast of it (U1: `E_NOINTERFACE`).
     const ID_PREVIEWPACKAGETARGET_DXGI: windows::core::GUID = windows::core::GUID::from_u128(0x1a6dd0ad_1e2a_4e99_a5ba_91f17818290e);
 
-    /// A COM object the print system made, held across its threads. SAFETY of `Send`: the print system's package
-    /// targets are free-threaded (U1 called them from the threads they arrive on and from the UI thread: every call
-    /// was accepted); the D3D11 device is free-threaded.
+    /// A COM object held across threads. SAFETY of `Send` / `Sync`: the print system's package targets are
+    /// free-threaded (U1 called them from the threads they arrive on and from the UI thread: every call was accepted);
+    /// the D3D11 device is free-threaded; the `Manager` (the print manager and its interop) sits in a static only so the
+    /// UI thread finds it again: it is made, used and dropped on the UI thread only (`show`, `shutdown`).
     struct Shared<T>(T);
     // SAFETY: see the type's comment.
     unsafe impl<T> Send for Shared<T> {}
@@ -290,11 +294,39 @@ mod glue {
             Ok(())
         })();
         crate::softrun::trace(&format!("print window: {r:?}"));
+        if r.is_err() {
+            if let Ok(mut c) = CURRENT.lock() {
+                *c = None;
+            }
+        }
         r.is_ok()
     }
 
-    /// The program closes: the registration goes (the manager with it).
+    /// The document `MakeDocument` is making and its request's cancel flag (the print is cancelled if the program closes
+    /// meanwhile).
+    static ACTIVE: Mutex<Option<(Shared<IPrintDocumentPackageTarget>, Arc<AtomicBool>)>> = Mutex::new(None);
+
+    /// How long the closing program waits for `MakeDocument` to cancel its document.
+    const CANCEL_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+    /// The program closes: a document still being made is cancelled as «Отмена» cancels it (the frame is usable while
+    /// the pages are made, so the program can be closed mid-print): the cancel flag set, the document target cancelled,
+    /// the queue's waiting items failed so `MakeDocument` stops at once and closes, and a short wait for it — without
+    /// this the process ends with the job half made and a file printer keeps a PDF cut off where it stopped. Then the
+    /// registration goes (the manager with it).
     pub fn shutdown() {
+        let active = ACTIVE.lock().ok().and_then(|a| a.as_ref().map(|(t, c)| (Shared(t.get().clone()), c.clone())));
+        if let Some((t, cancel)) = active {
+            cancel.store(true, Ordering::SeqCst);
+            // SAFETY: the document target of the print being made (free-threaded, see `Shared`).
+            let r = unsafe { t.get().Cancel() };
+            let t0 = std::time::Instant::now();
+            while ACTIVE.lock().is_ok_and(|a| a.is_some()) && t0.elapsed() < CANCEL_WAIT {
+                printq::fail_all();
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            crate::softrun::trace(&format!("print window: closing mid-print: the document cancelled ({r:?}), made {}", ACTIVE.lock().is_ok_and(|a| a.is_none())));
+        }
         if let Some(m) = MANAGER.lock().ok().and_then(|mut m| m.take()) {
             let _ = m.0.pm.RemovePrintTaskRequested(m.0.token);
         }
@@ -312,7 +344,10 @@ mod glue {
         }
     }
 
-    /// `PrintTaskRequested` (an MTA worker): the task, its options, its toggles and events.
+    /// `PrintTaskRequested` (an MTA worker): the task, its end, its options, its toggles. The task's `Completed` is
+    /// registered right after the task is made, before anything else can fail: a task that exists always ends with
+    /// "task done", so «Печать» is never left refused for the session; the options are best effort (a failing one is
+    /// traced and the window opens without it).
     fn on_requested(args: Option<&PrintTaskRequestedEventArgs>) -> Result<()> {
         let req = CURRENT.lock().map_err(|_| fail())?.clone().ok_or_else(fail)?;
         let task = Arc::new(Task { req: req.clone(), preview: Mutex::new(None) });
@@ -326,9 +361,44 @@ mod glue {
                 a.ok_or_else(fail)?.SetSource(&src)
             }),
         )?;
+        let for_end = task.clone();
+        pt.Completed(&TypedEventHandler::<PrintTask, PrintTaskCompletedEventArgs>::new(move |_, a| {
+            let end = match a.as_ref().and_then(|a| a.Completion().ok()) {
+                Some(PrintTaskCompletion::Submitted) => TaskEnd::Submitted,
+                Some(PrintTaskCompletion::Canceled) => TaskEnd::Canceled,
+                Some(PrintTaskCompletion::Failed) => TaskEnd::Failed,
+                _ => TaskEnd::Abandoned,
+            };
+            task_ended(&for_end);
+            post_done(for_end.req.clone(), end);
+            Ok(())
+        }))?;
+        if let Err(e) = task_options(&pt, &task) {
+            crate::softrun::trace(&format!("print window: options: {e:?}"));
+        }
+        Ok(())
+    }
+
+    /// A task ended: its preview target is let go (it holds the print system's side of our source), and its request
+    /// is no longer the one a new task would be made for.
+    fn task_ended(task: &Task) {
+        if let Ok(mut p) = task.preview.lock() {
+            *p = None;
+        }
+        if let Ok(mut c) = CURRENT.lock() {
+            if c.as_ref().is_some_and(|r| Arc::ptr_eq(r, &task.req)) {
+                *c = None;
+            }
+        }
+    }
+
+    /// The task's options: the starting values (a printer that refuses one keeps its own), the options shown, our five
+    /// toggles and their `OptionChanged`. Each step on its own: one that fails leaves the rest.
+    fn task_options(pt: &PrintTask, task: &Arc<Task>) -> Result<()> {
+        let req = &task.req;
         let opts = pt.Options()?;
-        // The starting values (a printer that refuses one keeps its own): the page setup's orientation, one copy,
-        // all pages or a custom set (not "the current page": the window's preview has no current page of ours).
+        // The page setup's orientation, one copy, all pages or a custom set (not "the current page": the window's
+        // preview has no current page of ours).
         let _ = opts.SetOrientation(if req.setup.portrait { PrintOrientation::Portrait } else { PrintOrientation::Landscape });
         let _ = opts.SetNumberOfCopies(1);
         if let Ok(ranges) = opts.PageRangeOptions() {
@@ -338,35 +408,22 @@ mod glue {
         }
         let det = PrintTaskOptionDetails::GetFromPrintTaskOptions(&opts)?;
         let shown = det.DisplayedOptions()?;
-        shown.Clear()?;
-        for id in [StandardPrintTaskOptions::Copies()?, StandardPrintTaskOptions::CustomPageRanges()?, StandardPrintTaskOptions::Orientation()?, StandardPrintTaskOptions::MediaSize()?, StandardPrintTaskOptions::Duplex()?, StandardPrintTaskOptions::ColorMode()?] {
-            shown.Append(&id)?;
+        let _ = shown.Clear();
+        for id in [StandardPrintTaskOptions::Copies(), StandardPrintTaskOptions::CustomPageRanges(), StandardPrintTaskOptions::Orientation(), StandardPrintTaskOptions::MediaSize(), StandardPrintTaskOptions::Duplex(), StandardPrintTaskOptions::ColorMode()].into_iter().flatten() {
+            let _ = shown.Append(&id);
         }
         let ticks = req.ticks();
         for (k, label) in TICK_LABELS.iter().enumerate() {
             let id = HSTRING::from(tick_id(k));
-            let t = det.CreateToggleOption(&id, &HSTRING::from(*label))?;
-            t.TrySetValue(&PropertyValue::CreateBoolean(ticks[k])?)?;
-            shown.Append(&id)?;
+            let Ok(t) = det.CreateToggleOption(&id, &HSTRING::from(*label)) else { continue };
+            if let Ok(v) = PropertyValue::CreateBoolean(ticks[k]) {
+                let _ = t.TrySetValue(&v);
+            }
+            let _ = shown.Append(&id);
         }
         let for_options = task.clone();
         det.OptionChanged(&TypedEventHandler::<PrintTaskOptionDetails, PrintTaskOptionChangedEventArgs>::new(move |d, e| {
             option_changed(&for_options, d.as_ref(), e.as_ref());
-            Ok(())
-        }))?;
-        let for_end = task.clone();
-        pt.Completed(&TypedEventHandler::<PrintTask, PrintTaskCompletedEventArgs>::new(move |_, a| {
-            let end = match a.as_ref().and_then(|a| a.Completion().ok()) {
-                Some(PrintTaskCompletion::Submitted) => TaskEnd::Submitted,
-                Some(PrintTaskCompletion::Canceled) => TaskEnd::Canceled,
-                Some(PrintTaskCompletion::Failed) => TaskEnd::Failed,
-                _ => TaskEnd::Abandoned,
-            };
-            // The task's preview target is let go (it holds the print system's side of our source).
-            if let Ok(mut p) = for_end.preview.lock() {
-                *p = None;
-            }
-            post_done(for_end.req.clone(), end);
             Ok(())
         }))?;
         Ok(())
@@ -441,7 +498,12 @@ mod glue {
             printq::post(Item::App(Box::new(move |app| {
                 let Some(app) = app else { return };
                 let req = &task.req;
-                let Some(job) = app.window_job(req.serial, dev, req.setup.margins, req.ticks()) else { return };
+                let Some(job) = app.window_job(req.serial, dev, req.setup.margins, req.ticks()) else {
+                    // The document is gone: one (white) page, so the preview never stays «Loading».
+                    // SAFETY: the task's preview target.
+                    let _ = unsafe { target.get().SetJobPageCount(FinalPageCount, 1) };
+                    return;
+                };
                 let n = job.pages.len().max(1) as u32;
                 if req.gens.lock().is_ok_and(|mut g| g.offer(gen, job)) {
                     // SAFETY: the task's preview target; it takes the count from this thread, later (U1).
@@ -549,6 +611,19 @@ mod glue {
     /// stops between pages and cancels the document (the task then completes `Canceled`).
     fn make_document(req: &Arc<PrintRequest>, options: Option<&IInspectable>, target: &IPrintDocumentPackageTarget) -> Result<()> {
         let _com = Com::mta();
+        // Known to `shutdown` while the document is being made.
+        struct Active;
+        impl Drop for Active {
+            fn drop(&mut self) {
+                if let Ok(mut a) = ACTIVE.lock() {
+                    *a = None;
+                }
+            }
+        }
+        if let Ok(mut a) = ACTIVE.lock() {
+            *a = Some((Shared(target.clone()), req.cancel.clone()));
+        }
+        let _active = Active;
         let (dev, sheet, ranges) = describe(options)?;
         let (serial, margins, ticks) = (req.serial, req.setup.margins, req.ticks());
         let job = printq::call(move |app: &mut App| app.window_job(serial, dev, margins, ticks)).ok().flatten().ok_or_else(fail)?;
@@ -557,7 +632,8 @@ mod glue {
         let (doc, cancel) = (req.doc.clone(), req.cancel.clone());
         printq::post(Item::Plain(Box::new(move || crate::printstatus::open(crate::minsize::frame().map_or(0, |h| h as isize), &doc, cancel))));
         let close_status = || {
-            printq::post(Item::Plain(Box::new(crate::printstatus::close)));
+            let cancel = req.cancel.clone();
+            printq::post(Item::Plain(Box::new(move || crate::printstatus::close_for(&cancel))));
         };
         let mut d2d = D2D.lock().map_err(|_| fail())?;
         if d2d.is_none() {
