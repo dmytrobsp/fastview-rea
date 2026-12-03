@@ -302,6 +302,11 @@ thread_local! {
 /// modal loop dispatches paints as any window's would and the loop goes idle.
 #[cfg(windows)]
 pub fn run_queued() {
+    // Never inside a frame (a pump inside one, `printq`): the turn is posted again.
+    if crate::printq::in_frame() {
+        let _ = crate::minsize::post_run();
+        return;
+    }
     while let Some(job) = QUEUE.with(|q| q.borrow_mut().pop_front()) {
         job();
     }

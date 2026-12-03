@@ -165,20 +165,6 @@ fn dialog_gate(inert: bool, ok: bool, cancel: bool, keys: Option<bool>, preview:
     (!inert && (ok || keys == Some(true)), !inert && (cancel || keys == Some(false)), !inert && preview, open || inert)
 }
 
-/// The program's address for a print job that makes its pages inside the job (#307), Windows only. What it relies on:
-/// the job runs on the UI thread from a message posted to the frame, never inside a frame (`sysdlg::pick` refuses to
-/// run a print synchronously), so no `&mut App` of eframe is live when it starts; while it runs, the job's own pumps
-/// (the page line, GDI's abort procedure) let frames run, each of which borrows the program and gives it back before
-/// the pump returns; the job dereferences the pointer only inside the page maker, which never pumps, between those
-/// pumps, so no reference it makes overlaps another. The program can change between pages (a file handed over by a
-/// second start, a finished load), so the page maker finds the document by its serial each time and ends the job when
-/// it is gone. The address stays valid: the program is neither moved nor dropped while its window exists.
-#[cfg(windows)]
-pub(crate) struct AppPtr(pub(crate) *mut App);
-// SAFETY: only used on the thread that made it (the job runs on the UI thread; a test never runs it).
-#[cfg(windows)]
-unsafe impl Send for AppPtr {}
-
 impl App {
     fn printers_refresh(&mut self) {
         let (list, default) = spool::printers();
@@ -268,7 +254,7 @@ impl App {
         #[cfg(windows)]
         let job = {
             let count = job.pages.len().max(1);
-            let app = AppPtr(self as *mut App);
+            let app = crate::printq::AppPtr(self as *mut App);
             let serial = self.docs[di].serial;
             crate::sysdlg::Job::Print(Box::new(move || {
                 let app = app;

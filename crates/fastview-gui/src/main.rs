@@ -42,6 +42,8 @@ mod persist;
 mod popmenu;
 mod print_ui;
 mod printout;
+#[cfg(windows)]
+mod printq;
 mod printstatus;
 mod quick_ui;
 mod raster;
@@ -1295,15 +1297,25 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Inside the frame: the print queue and the dialogs wait (`printq`, #263).
+        #[cfg(windows)]
+        let _in_frame = printq::frame_guard();
         #[cfg(windows)]
         {
             minsize::install_on(_frame);
             if self.own_caption {
                 winframe::install_on(_frame, ctx);
             }
+            printq::set_app(self);
         }
         self.frame_ui(ctx);
         self.splash(ctx);
+    }
+
+    /// The window is closing: nothing of the print system reaches the program from now on (#263).
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        #[cfg(windows)]
+        printq::clear_app();
     }
 }
 
