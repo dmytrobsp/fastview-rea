@@ -98,7 +98,7 @@ impl Canvas {
     }
 
     /// Copy `src` with its top-left corner at (x, y), clipped.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub fn blit(&mut self, src: &Canvas, x: i64, y: i64) {
         for sy in 0..src.h {
             let ty = y + sy as i64;
@@ -181,10 +181,20 @@ thread_local! {
 
 /// Run `f` with the previews' anti-aliasing on ([`Scene::rasterise_smooth`]).
 pub fn smooth<R>(f: impl FnOnce() -> R) -> R {
-    let old = SMOOTH.with(|c| c.replace(true));
-    let r = f();
-    SMOOTH.with(|c| c.set(old));
-    r
+    flag_while(&SMOOTH, f)
+}
+
+/// Run `f` with `flag` on, put back as it was when `f` returns or panics (a flag left on by a failed page would turn
+/// every later page's pens smooth).
+fn flag_while<R>(flag: &'static std::thread::LocalKey<std::cell::Cell<bool>>, f: impl FnOnce() -> R) -> R {
+    struct Restore(&'static std::thread::LocalKey<std::cell::Cell<bool>>, bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            self.0.with(|c| c.set(self.1));
+        }
+    }
+    let _restore = Restore(flag, flag.with(|c| c.replace(true)));
+    f()
 }
 
 /// Run `f` with [`render`] drawing crisp (unfeathered) shapes (not under [`smooth`]: GDI's pens are the print's, the
@@ -193,10 +203,7 @@ pub fn crisp<R>(f: impl FnOnce() -> R) -> R {
     if SMOOTH.with(std::cell::Cell::get) {
         return f();
     }
-    let old = CRISP.with(|c| c.replace(true));
-    let r = f();
-    CRISP.with(|c| c.set(old));
-    r
+    flag_while(&CRISP, f)
 }
 
 /// Run `paint` headless on a `size` (points) screen at `ppp` pixels per
@@ -587,6 +594,16 @@ impl Scene {
         smooth(|| {
             let mut big = Canvas::white(self.size.0.max(1) * ss, self.size.1.max(1) * ss);
             for l in &self.layers {
+                // The plain pixel-aligned fills (the white R, the frame, the splitter strip) are written straight, scaled.
+                if let Some(rects) = l.pixel_rects() {
+                    for ([x0, y0, x1, y1], c) in rects {
+                        for y in (y0.max(0) as usize * ss)..(y1.max(0) as usize * ss).min(big.h) {
+                            let (a, b) = ((x0.max(0) as usize * ss).min(big.w), (x1.max(0) as usize * ss).min(big.w));
+                            big.px[y * big.w + a..y * big.w + b.max(a)].fill(c);
+                        }
+                    }
+                    continue;
+                }
                 l.smoothed(ss as f32).rasterise_onto(&mut big, crate::printout::SLICE_BAND_PX);
             }
             if ss == 1 {
@@ -598,14 +615,14 @@ impl Scene {
     }
 
     /// The page's picture: the layers drawn bottom first onto a white canvas of the page's size.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub fn rasterise(&self) -> Canvas {
         self.rasterise_banded(crate::printout::SLICE_BAND_PX)
     }
 
     /// [`Scene::rasterise`] with the bound of one band of an oversampled layer's raster given (tests draw a layer in
     /// narrow bands).
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub fn rasterise_banded(&self, band_px: f32) -> Canvas {
         let mut page = Canvas::white(self.size.0.max(1), self.size.1.max(1));
         for l in &self.layers {
@@ -700,6 +717,19 @@ fn draw_mesh(acc: &mut [[f32; 3]], w: usize, h: usize, m: &epaint::Mesh, clip: R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The smooth and crisp switches come back when the closure panics: a failed page must not leave every later page's
+    /// pens smooth (crisp ones lost) on the thread.
+    #[test]
+    fn the_smooth_and_crisp_switches_survive_a_panic() {
+        let on = |f: &'static std::thread::LocalKey<std::cell::Cell<bool>>| f.with(std::cell::Cell::get);
+        assert!(std::panic::catch_unwind(|| smooth(|| -> () { panic!("a page failed") })).is_err());
+        assert!(!on(&SMOOTH));
+        assert!(std::panic::catch_unwind(|| crisp(|| -> () { panic!("a page failed") })).is_err());
+        assert!(!on(&CRISP));
+        smooth(|| assert!(on(&SMOOTH)));
+        assert!(!on(&SMOOTH));
+    }
 
     #[test]
     fn a_shrunk_page_keeps_its_thin_lines() {
