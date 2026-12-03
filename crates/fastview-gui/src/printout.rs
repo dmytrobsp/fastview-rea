@@ -111,10 +111,6 @@ pub struct Device {
     pub dpi: f32,
     pub sheet_mm: (f32, f32),
     pub offset: (usize, usize),
-    /// The height of «A» in the printer DC's stock font, in screen px:
-    /// the header's T on the first printed page and in the preview
-    /// (`0x405ce1` measures before selecting its own font). `None`: 12.
-    pub stock_t: Option<f32>,
 }
 
 impl Device {
@@ -126,7 +122,7 @@ impl Device {
 
     /// A whole sheet of `(w, h)` mm, already oriented, as the printable area.
     pub fn paper((w, h): (f32, f32), dpi: f32) -> Device {
-        Device { w: (w / 25.4 * dpi).round() as usize, h: (h / 25.4 * dpi).round() as usize, dpi, sheet_mm: (w, h), offset: (0, 0), stock_t: None }
+        Device { w: (w / 25.4 * dpi).round() as usize, h: (h / 25.4 * dpi).round() as usize, dpi, sheet_mm: (w, h), offset: (0, 0) }
     }
 
     /// A sheet of `sheet` mm (oriented) whose printable area is inside the
@@ -136,7 +132,7 @@ impl Device {
         let px = |mm: f32| (mm / 25.4 * dpi).round() as usize;
         let (l, t) = (px(m[0]), px(m[1]));
         let (w, h) = (px(sheet.0).saturating_sub(l + px(m[2])).max(1), px(sheet.1).saturating_sub(t + px(m[3])).max(1));
-        Device { w, h, dpi, sheet_mm: sheet, offset: (l, t), stock_t: None }
+        Device { w, h, dpi, sheet_mm: sheet, offset: (l, t) }
     }
 
     /// The margin rectangle R in device pixels (`0x405820`: margins in
@@ -455,17 +451,16 @@ impl App {
         let t = &d.osc.time;
         let dur = t.last().copied().unwrap_or(0.0) - t.first().copied().unwrap_or(0.0);
         let s = &d.osc.stamps;
-        // Three single-line DrawTexts, each clipped to its own 0.9T rect.
-        // T: on the first printed page and in the preview the «A» of the
-        // printer DC's stock font (the header measures before selecting its
-        // Arial and never restores the font); later pages 12.
-        let th = if idx == 0 || preview { job.dev.stock_t.unwrap_or(T) } else { T };
-        let line = |i: f32| p.with_clip_rect(Rect::from_min_max(Pos2::new(x, logo_top + i * 0.9 * th), Pos2::new(r.right(), logo_top + (i + 1.0) * 0.9 * th)));
+        // Three single-line DrawTexts, each clipped to its own 0.9T rect. The original measures T on the first
+        // printed page and in its preview from the printer DC's stock font (the «A» before it selects its Arial,
+        // `0x405ce1`); the print window has no printer DC to measure, so ours keeps the fixed pitch on every page
+        // (IMPROVEMENTS.md).
+        let line = |i: f32| p.with_clip_rect(Rect::from_min_max(Pos2::new(x, logo_top + i * 0.9 * T), Pos2::new(r.right(), logo_top + (i + 1.0) * 0.9 * T)));
         lanes::bold_text(&line(0.0), Pos2::new(x, logo_top), &format!("{S_NAME}\"{stem}\""), DECOR_FONT, black);
         let line2 = format!("{S_START}{}, {}   {S_DURATION}{} c.", s.start_date, s.start_time, fvb_core::views::fmt_g(dur));
-        line(1.0).text(Pos2::new(x, logo_top + 0.9 * th), Align2::LEFT_TOP, line2, DECOR_FONT, black);
+        line(1.0).text(Pos2::new(x, logo_top + 0.9 * T), Align2::LEFT_TOP, line2, DECOR_FONT, black);
         let line3 = format!("{S_STATION}\"{}\"   {S_BLOCK}\"{}\"", d.osc.station.trim_end(), d.osc.device);
-        line(2.0).text(Pos2::new(x, logo_top + 1.8 * th), Align2::LEFT_TOP, line3, DECOR_FONT, black);
+        line(2.0).text(Pos2::new(x, logo_top + 1.8 * T), Align2::LEFT_TOP, line3, DECOR_FONT, black);
         // Footer: the page number only in jobs of two or more pages (at the
         // right), then
         // the three-piece company line centred, 30 device px apart.
@@ -989,7 +984,7 @@ pub mod printmath {
         let y0 = imageable_dip.min.y.clamp(0.0, sheet_dip.1);
         let x1 = imageable_dip.max.x.clamp(x0, sheet_dip.0);
         let y1 = imageable_dip.max.y.clamp(y0, sheet_dip.1);
-        Device { w: px(x1 - x0).max(1), h: px(y1 - y0).max(1), dpi, sheet_mm: (mm(sheet_dip.0), mm(sheet_dip.1)), offset: (px(x0), px(y0)), stock_t: None }
+        Device { w: px(x1 - x0).max(1), h: px(y1 - y0).max(1), dpi, sheet_mm: (mm(sheet_dip.0), mm(sheet_dip.1)), offset: (px(x0), px(y0)) }
     }
 
     /// The pages a print takes from a job of `count` pages (0-based indices, in order): the 1-based inclusive `ranges`

@@ -460,3 +460,11 @@ misbehaves and the better behaviour is obvious (the maintainer,
   on Windows, Linux and macOS. On Linux and macOS the job handed to CUPS (`lp`) is the same vector PDF. Reason: smooth
   lines and real text on paper and in PDFs is what the user asked for (2026-11-30); a save command does not belong in
   a printer list (the user's answer 4, 2026-12-01; all platforms by the controller's ruling (b)).
+- **Page 1's header lines are as far apart as on every other page (#263).** The original spaces the header's three
+  lines by a pitch T that it measures, on the first printed page and in its preview, from the printer's stock font (the
+  height of «A», measured before it selects its own Arial and never restored, `0x405ce1`); later pages use 12 screen
+  pixels. On a printer whose stock font is larger or smaller than that, page 1's header is spaced differently from the
+  rest. Ours uses 12 on every page, in the preview and on every platform. Reason: Windows printing now goes through the
+  system print window, which gives the program no printer device context to measure, and our preview must show what
+  prints; a measurement taken before the header's own font is set is not a rule worth keeping (the design of #263,
+  2026-12-02).

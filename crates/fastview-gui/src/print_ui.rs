@@ -227,7 +227,6 @@ impl App {
         // The diagram pages at the application printer's scale.
         let printer = self.print.printer.as_deref().map(|p| spool::device(p, &setup));
         job.attrib_dpi = printer.map_or(spool::PDF_DPI, |d| d.dpi);
-        job.dev.stock_t = printer.and_then(|d| d.stock_t);
         let two = job.pages.len() >= 2;
         self.print.preview = Some(Preview { tex: vec![None; job.pages.len()], sheets: vec![None; job.pages.len()], job, cur: 0, two, zoom: 0, cmd: None });
     }
