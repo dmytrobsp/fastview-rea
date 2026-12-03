@@ -342,7 +342,11 @@ fn translucent_fills_and_clips_reach_the_list() {
     assert!((fill - 89.0 / 255.0).abs() < 1e-3, "{fill}");
     let clips: Vec<&Ev> = ev.iter().filter(|e| matches!(e, Ev::Clip(_) | Ev::PopClip)).collect();
     assert_eq!(clips, [&Ev::Clip([1.0, 2.0, 70.0, 80.0]), &Ev::PopClip, &Ev::Clip([10.0, 12.0, 40.0, 41.0]), &Ev::PopClip]);
-    assert!(ev.contains(&Ev::DrawGeometry { width: 1.7 }) && ev.contains(&Ev::DrawLine { width: 2.5 }), "{ev:?}");
+    // The polyline one unit wide in units of its width (#335), the transform back to the page's after it; the line as is.
+    let (unit, _) = unit_stroke(IDENTITY, 1.7);
+    let at = ev.iter().position(|e| *e == Ev::DrawGeometry { width: 1.0 }).expect("the polyline");
+    assert_eq!((&ev[at - 1], &ev[at + 1]), (&Ev::Transform(unit), &Ev::Transform(page_matrix(IDENTITY))), "{ev:?}");
+    assert!(ev.contains(&Ev::DrawLine { width: 2.5 }), "{ev:?}");
 }
 
 /// The page left clipped at its end is still balanced (a walked scene ends with `clip(None)`, a direct caller may not).
@@ -420,6 +424,90 @@ fn a_sharp_turn_has_no_miter_spike() {
         assert!(c[y * 100..y * 100 + 100].iter().all(|&p| p == [255, 255, 255]), "ink at row {y}: a miter spike");
     }
     assert!((37..60).any(|y| px(&c, 100, 50, y)[0] < 128), "the stroke is there");
+}
+
+/// A waveform's columns at 600 dpi: per device column (7.453 px apart) a turn up, straight back down on the same x and
+/// up again, the turns sharper than any miter limit allows.
+fn dense_lane() -> Vec<Pos2> {
+    (0..230)
+        .flat_map(|i| {
+            let (x, a) = (31.7 + i as f32 * 7.453, 163.0 + 97.0 * (i as f32 * 0.91).sin());
+            [Pos2::new(x, a), Pos2::new(x, 331.0 - a * 0.37), Pos2::new(x, a + 13.0)]
+        })
+        .collect()
+}
+
+/// #335: a dense lane reaches the print control as one geometry stroked one unit wide (under the 5 units from which
+/// Microsoft Print to PDF rasterises its sharp joins), under the page transform scaled by the lane's width — the same
+/// width on the sheet — and the page's transform is back for what follows.
+#[test]
+fn a_dense_lane_is_stroked_one_unit_wide_in_units_of_its_width() {
+    let mut d = warp();
+    let place = Placement { offset_dip: (12.5, 20.25), dip_per_px: 96.0 / 600.0 };
+    let width = 7.453;
+    let list = record(&mut d, (1800, 400), Arc::default(), place, |s| {
+        s.stroke(&dense_lane(), false, width, rgba(192, 192, 0, 255), None);
+        s.fill_rect(Rect::from_min_max(Pos2::new(5.0, 5.0), Pos2::new(9.0, 9.0)), rgba(0, 0, 0, 255));
+    })
+    .unwrap();
+    let ev = log(&list);
+    let draws: Vec<usize> = ev.iter().enumerate().filter(|(_, e)| matches!(e, Ev::DrawGeometry { .. })).map(|(i, _)| i).collect();
+    assert_eq!(draws.len(), 1, "one geometry: {ev:?}");
+    let at = draws[0];
+    let Ev::DrawGeometry { width: w } = ev[at] else { unreachable!() };
+    assert!(w <= 1.0, "stroked {w} units wide");
+    let Ev::Transform(m) = ev[at - 1] else { panic!("no transform before the lane: {ev:?}") };
+    assert!((w * m[0] - width * place.dip_per_px).abs() < 1e-5 && m[0] == m[3] && m[1] == 0.0 && m[2] == 0.0, "{m:?}");
+    assert_eq!(ev[at + 1], Ev::Transform(page_matrix(place)));
+    assert_eq!(ev.iter().filter(|e| **e == Ev::FillRect).count(), 1);
+}
+
+/// #335: the lane in units of its width inks the sheet as the same lane stroked in device px does (Direct2D's own
+/// render of both), dashed or not.
+#[test]
+fn a_lane_in_units_of_its_width_inks_as_in_device_px() {
+    let mut d = warp();
+    let place = Placement { offset_dip: (3.0, 2.0), dip_per_px: 0.5 };
+    let (w, h) = (906, 210);
+    let width = 3.7;
+    let lane = dense_lane();
+    for dash in [None, Some((11.0, 7.0))] {
+        let list = record(&mut d, (1800, 400), Arc::default(), place, |s| s.stroke(&lane, false, width, rgba(20, 60, 180, 255), dash)).unwrap();
+        // The reference: the same points and style drawn in device px under the page transform.
+        // SAFETY: COM calls on interfaces we hold; the list is closed before it is drawn.
+        let reference = unsafe {
+            let style = match dash {
+                None => d.solid.clone(),
+                Some((on, off)) => {
+                    let props = D2D1_STROKE_STYLE_PROPERTIES1 { startCap: D2D1_CAP_STYLE_FLAT, endCap: D2D1_CAP_STYLE_FLAT, dashCap: D2D1_CAP_STYLE_FLAT, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 10.0, dashStyle: D2D1_DASH_STYLE_CUSTOM, dashOffset: 0.0, transformType: D2D1_STROKE_TRANSFORM_TYPE_NORMAL };
+                    d.factory.CreateStrokeStyle(&props, Some(&[on / width, off / width])).unwrap()
+                }
+            };
+            let geo = d.factory.CreatePathGeometry().unwrap();
+            let sink = geo.Open().unwrap();
+            let p: Vec<D2D_POINT_2F> = lane.iter().map(|&q| pt(q)).collect();
+            sink.BeginFigure(p[0], D2D1_FIGURE_BEGIN_HOLLOW);
+            sink.AddLines(&p[1..]);
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            sink.Close().unwrap();
+            let brush = d.dc.CreateSolidColorBrush(&colour(rgba(20, 60, 180, 255)), None).unwrap();
+            let list = d.dc.CreateCommandList().unwrap();
+            d.dc.SetTarget(&list);
+            d.dc.BeginDraw();
+            d.dc.SetTransform(&matrix(page_matrix(place)));
+            d.dc.DrawGeometry(&geo, &brush, width, &style);
+            d.dc.EndDraw(None, None).unwrap();
+            d.dc.SetTarget(None::<&ID2D1Image>);
+            d.dc.SetTransform(&Matrix3x2::identity());
+            list.Close().unwrap();
+            list
+        };
+        let (got, want) = (render(&d, &list, w, h), render(&d, &reference, w, h));
+        let ink = ink_mask(&want).iter().filter(|&&v| v).count();
+        assert!(ink > 20_000, "the reference inks {ink} px");
+        let off = got.iter().zip(&want).filter(|(a, b)| !near(**a, **b, 8)).count();
+        assert!(off * 1000 <= ink, "{dash:?}: {off} px differ by more than 8 levels (of {ink} inked)");
+    }
 }
 
 /// A dash is given in device px and Direct2D takes multiples of the width: 3 px wide, 9 on and 6 off, repeats every

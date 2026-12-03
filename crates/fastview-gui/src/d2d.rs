@@ -15,9 +15,10 @@
 //! differences of the run's `x`).
 //!
 //! Strokes are centred on their path with flat caps and round joins (the preview raster has no miter spikes); a dash
-//! is given to Direct2D in multiples of the width. Colours are straight sRGB blended in gamma space, a translucent one
-//! through the brush's opacity; a gradient interpolates premultiplied in sRGB space, so a stop of alpha 0 fades out
-//! without darkening.
+//! is given to Direct2D in multiples of the width. A polyline is drawn in units of its own width ([`unit_stroke`]):
+//! drawn in device px, Microsoft Print to PDF turned dense waveforms into images (#335). Colours are straight sRGB
+//! blended in gamma space, a translucent one through the brush's opacity; a gradient interpolates premultiplied in sRGB
+//! space, so a stop of alpha 0 fades out without darkening.
 
 // The placement maths is Windows' (`win`); elsewhere only its tests use it.
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -45,6 +46,17 @@ fn then(a: Matrix, b: Matrix) -> Matrix {
 pub fn page_matrix(place: Placement) -> Matrix {
     let k = place.dip_per_px;
     [k, 0.0, 0.0, k, place.offset_dip.0, place.offset_dip.1]
+}
+
+/// How a polyline of `width` device px is drawn (#335): its points divided by the returned `k` and stroked `width / k`
+/// (= 1) wide under the returned transform, `k` then the page — the same ink as the points stroked `width` wide under
+/// the page transform. Microsoft Print to PDF turns a stroked path into a 300-dpi image when a join of it turns back
+/// sharper than its miter limit allows (a dense waveform's zigzags; round joins included) and its width in the path's
+/// own units is about 5 or more; at width 1 in its own units it stays a vector stroke of the same width. `k` is 1 for a
+/// width that is not a positive number.
+pub fn unit_stroke(place: Placement, width: f32) -> (Matrix, f32) {
+    let k = if width.is_finite() && width > 0.0 { width } else { 1.0 };
+    (then([k, 0.0, 0.0, k, 0.0, 0.0], page_matrix(place)), k)
 }
 
 /// `D2D1MakeRotateMatrix`: a turn of `degrees` (positive: clockwise on a y-down page) about `(cx, cy)`.
@@ -114,6 +126,24 @@ mod tests {
         assert!(close(apply(page_matrix(place), (0.0, 0.0)), (30.5, 40.25)));
         // A page with no turn is the page transform itself.
         assert_eq!(run_matrix(place, 0.0, Pos2::new(5.0, 5.0)), page_matrix(place));
+    }
+
+    /// A polyline in units of its own width lands where it would in device px, and its unit width is the width in
+    /// DIPs that `width` device px are (#335); a width that is not a positive number leaves the units alone.
+    #[test]
+    fn a_polyline_in_units_of_its_width_lands_on_the_page_unchanged() {
+        let place = Placement { offset_dip: (30.5, 40.25), dip_per_px: 96.0 / 600.0 };
+        let width = 7.453;
+        let (m, k) = unit_stroke(place, width);
+        assert_eq!(k, width);
+        for p in [(1545.19, 509.263), (0.0, 0.0), (4489.0, 6545.94)] {
+            assert!(close(apply(m, (p.0 / k, p.1 / k)), apply(page_matrix(place), p)), "{p:?}");
+        }
+        // A unit of the polyline's own (one unit wide) is `width` device px on the page, uniformly.
+        assert!((m[0] - width * place.dip_per_px).abs() < 1e-5 && (m[3] - m[0]).abs() < 1e-6 && m[1] == 0.0 && m[2] == 0.0);
+        for bad in [0.0, -2.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(unit_stroke(place, bad), (page_matrix(place), 1.0), "{bad}");
+        }
     }
 
     /// A turn is in degrees (egui's radians converted), about the pivot, and composed with the page: the point a

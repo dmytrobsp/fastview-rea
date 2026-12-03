@@ -1,6 +1,6 @@
 //! The Direct2D half of `d2d` (Windows): see the parent module.
 
-use super::{advances, page_matrix, run_matrix, utf16_clusters, Matrix};
+use super::{advances, page_matrix, run_matrix, unit_stroke, utf16_clusters, Matrix};
 use crate::scene::{FaceKey, FontBytes, Scene};
 use crate::vector::{walk, GlyphRun, Placement, Rgba8, Sink};
 use eframe::egui::{Pos2, Rect, Vec2};
@@ -375,8 +375,14 @@ impl<'a> PageSink<'a> {
             if pts.len() == 2 {
                 self.dc.DrawLine(pt(pts[0]), pt(pts[1]), &brush, width, &style);
             } else {
-                let geo = self.lines(&[pts], false, closed, false)?;
-                self.dc.DrawGeometry(&geo, &brush, width, &style);
+                // In units of its own width (#335: the joins of a dense waveform drawn in device px make Microsoft
+                // Print to PDF rasterise it); the transform is the page's again before anything else is drawn.
+                let (m, k) = unit_stroke(self.place, width);
+                let local: Vec<Pos2> = pts.iter().map(|p| Pos2::new(p.x / k, p.y / k)).collect();
+                let geo = self.lines(&[local.as_slice()], false, closed, false)?;
+                self.dc.SetTransform(&matrix(m));
+                self.dc.DrawGeometry(&geo, &brush, width / k, &style);
+                self.dc.SetTransform(&self.page);
             }
         }
         Ok(())
