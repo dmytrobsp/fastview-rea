@@ -178,9 +178,9 @@ pub enum PreviewCmd {
 pub struct Preview {
     pub job: Job,
     pub tex: Vec<Option<egui::TextureHandle>>,
-    /// Each page laid out and anti-aliased on its sheet, with the dpi it was laid out at (`App::preview_sheet`): a new
+    /// Each page laid out and anti-aliased on its sheet, with the dpi it was laid out at and its supersampling (`App::preview_sheet`): a new
     /// size only re-averages it.
-    sheets: Vec<Option<(f32, Canvas)>>,
+    sheets: Vec<Option<(f32, usize, Canvas)>>,
     /// First page shown (0-based), two pages side by side, zoom 0..=2.
     pub cur: usize,
     pub two: bool,
@@ -796,10 +796,11 @@ impl App {
             let stale = pv.tex.get(i).and_then(|t| t.as_ref()).is_none_or(|t| t.size() != want);
             if stale {
                 let dpi = crate::printout::layout_dpi(&pv.job, want);
-                if pv.sheets.get(i).is_some_and(|c| c.as_ref().is_none_or(|(d, _)| *d != dpi)) {
-                    pv.sheets[i] = self.preview_sheet(&fonts, &pv.job, i, true, dpi).or_else(|| Some(Canvas::white(pv.job.dev.w, pv.job.dev.h))).map(|c| (dpi, c));
+                let ss = crate::printout::sheet_ss(&pv.job, want, dpi);
+                if pv.sheets.get(i).is_some_and(|c| c.as_ref().is_none_or(|(d, s, _)| (*d, *s) != (dpi, ss))) {
+                    pv.sheets[i] = self.preview_sheet(&fonts, &pv.job, i, true, dpi, ss).or_else(|| Some(Canvas::white(pv.job.dev.w, pv.job.dev.h))).map(|c| (dpi, ss, c));
                 }
-                if let Some((_, c)) = &pv.sheets[i] {
+                if let Some((_, _, c)) = &pv.sheets[i] {
                     let shown_px = crate::printout::preview_pixels(c, want);
                     let img = egui::ColorImage::from_rgb([shown_px.w, shown_px.h], &shown_px.px.concat());
                     pv.tex[i] = Some(ctx.load_texture(format!("print_preview_{i}"), img, egui::TextureOptions::LINEAR));
@@ -1413,7 +1414,7 @@ mod tests {
         app.dispatch(Command::PrintPreview);
         let ctx = egui::Context::default();
         frame(&ctx, &mut app, vec![]);
-        let page = |app: &App| app.print.preview.as_ref().unwrap().sheets[0].as_ref().expect("page 0 is rendered").1.px.clone();
+        let page = |app: &App| app.print.preview.as_ref().unwrap().sheets[0].as_ref().expect("page 0 is rendered").2.px.clone();
         let (before, lanes) = (page(&app), app.docs[0].computed.len());
         frame(&ctx, &mut app, vec![egui::Event::Paste("x".into())]);
         assert!(app.docs[0].computed.len() > lanes, "the paste reached the document");

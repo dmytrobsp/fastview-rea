@@ -383,7 +383,8 @@ impl App {
     /// at [`layout_dpi`] brought to exactly `want` by [`preview_pixels`]. A white sheet when the job has no such page.
     pub fn preview_canvas(&mut self, fonts: &egui::FontDefinitions, job: &Job, idx: usize, preview: bool, want: [usize; 2]) -> Canvas {
         let want = [want[0].max(1), want[1].max(1)];
-        match self.preview_sheet(fonts, job, idx, preview, layout_dpi(job, want)) {
+        let dpi = layout_dpi(job, want);
+        match self.preview_sheet(fonts, job, idx, preview, dpi, sheet_ss(job, want, dpi)) {
             Some(sheet) => preview_pixels(&sheet, want),
             None => Canvas::white(want[0], want[1]),
         }
@@ -391,10 +392,10 @@ impl App {
 
     /// Page `idx` of `job` laid out at `dpi` (the job with only its device changed: its slicing and diagram scale the
     /// print's, the header, footer and frame at their device-pixel places), anti-aliased ([`Scene::rasterise_smooth`]:
-    /// no pen thinner than a pixel of this layout, supersampled and averaged) and placed on its sheet. Independent of the
+    /// no pen thinner than a pixel of this layout, supersampled `ss` times, see [`sheet_ss`], and averaged) and placed on its sheet. Independent of the
     /// size shown, so a preview that is resized keeps it and only re-averages ([`preview_pixels`]). `None` when the job
     /// has no such page.
-    pub fn preview_sheet(&mut self, fonts: &egui::FontDefinitions, job: &Job, idx: usize, preview: bool, dpi: f32) -> Option<Canvas> {
+    pub fn preview_sheet(&mut self, fonts: &egui::FontDefinitions, job: &Job, idx: usize, preview: bool, dpi: f32, ss: usize) -> Option<Canvas> {
         if idx >= job.pages.len() {
             return None;
         }
@@ -402,7 +403,7 @@ impl App {
         PREVIEW_SHEETS.with(|c| c.set(c.get() + 1));
         let mut j = job.clone();
         j.dev = job.dev.at_dpi(dpi);
-        let ss = smooth_factor([j.dev.w, j.dev.h]);
+        let ss = ss.min(smooth_factor([j.dev.w, j.dev.h]));
         Some(self.smooth_page(fonts, &j, idx, preview, ss).on_sheet(&j.dev))
     }
 
@@ -920,6 +921,15 @@ pub fn layout_dpi(job: &Job, want: [usize; 2]) -> f32 {
     PREVIEW_DPI.max((shown / 10.0).ceil() * 10.0)
 }
 
+/// How much to supersample a sheet laid out at `dpi` for a preview shown `want` px wide: about 3 samples across a shown
+/// pixel in all (layout × supersampling = 3 × the shown resolution), so a layout already finer than the shown size (the
+/// 110-dpi floor under a small preview) is not supersampled again (a cold preview costs about what the unsampled one
+/// did); 1 to 3.
+pub fn sheet_ss(job: &Job, want: [usize; 2], dpi: f32) -> usize {
+    let shown = want[0] as f32 / (job.dev.sheet_mm.0 / 25.4).max(1e-3);
+    ((3.0 * shown / dpi).ceil() as usize).clamp(1, 3)
+}
+
 /// The supersampling of a sheet of `size` px: 3 × 3 per pixel, less for a big one so the raster stays within 16 Mpx (a
 /// 1 × 1 raster is still anti-aliased by the tessellator's feathering).
 pub fn smooth_factor(size: [usize; 2]) -> usize {
@@ -1362,6 +1372,16 @@ mod tests {
         // The layout floor of design §2.6: a small sample is the 110-dpi sheet shrunk, a big one is laid out finer.
         assert_eq!((layout_dpi(&job, [91, 130]), layout_dpi(&job, [499, 353])), (110.0, 110.0));
         assert!(layout_dpi(&job, [1700, 2400]) > 110.0);
+        // The work is bounded by the shown size: layout × supersampling is at most 3 shown pixels' worth of samples
+        // across (plus one layout step), and nothing at all above the layout when the layout is already 3 × finer.
+        for w in [91usize, 137, 301, 499, 720, 1170, 1755] {
+            let want = [w, w * 14 / 10];
+            let (dpi, shown) = (layout_dpi(&job, want), w as f32 / (job.dev.sheet_mm.0 / 25.4));
+            let ss = sheet_ss(&job, want, dpi);
+            assert!(dpi * ss as f32 <= (3.0 * shown).max(dpi) + dpi, "w {w}: layout {dpi} x {ss} for {shown} shown");
+            assert!((1..=3).contains(&ss), "w {w}");
+        }
+        assert_eq!((sheet_ss(&job, [91, 130], 110.0), sheet_ss(&job, [301, 427], 110.0), sheet_ss(&job, [499, 353], 110.0)), (1, 1, 2), "a small preview is not supersampled again");
     }
 
     /// Thin lines keep their ink in the preview's raster (#334): 1-pt lines at non-round spacing at 0.3, 0.5 and 0.7 px a

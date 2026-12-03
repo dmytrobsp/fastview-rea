@@ -533,8 +533,8 @@ impl Layer {
     }
 }
 
-/// `shape` with every stroke at least `min` points wide (a pen is never thinner than one shown pixel: GDI's pens, kept
-/// through the anti-aliased shrink).
+/// `shape` with every stroke at least `min` points wide (a pen is never thinner than one pixel of the layout: GDI's pens, kept
+/// through the anti-aliased average).
 fn min_pen(shape: egui::Shape, min: f32) -> egui::Shape {
     use egui::Shape;
     let fix = |w: &mut f32| {
@@ -565,13 +565,13 @@ fn min_pen(shape: egui::Shape, min: f32) -> egui::Shape {
 }
 
 impl Layer {
-    /// The layer for the anti-aliased raster at `ss` times the page's resolution: pens at least one shown pixel, the
+    /// The layer for the anti-aliased raster at `ss` times the page's resolution: pens at least one pixel of the layout, the
     /// density `ss` times as fine (a slice keeps its own supersampling below a pixel a point).
     fn smoothed(&self, ss: f32) -> Layer {
         let min = 1.0 / self.scale.max(1e-3);
         let shapes = self.shapes.iter().map(|c| epaint::ClippedShape { clip_rect: c.clip_rect, shape: min_pen(c.shape.clone(), min) }).collect();
         let t = self.scale * ss;
-        let oversample = if self.oversample > 1.0 { (1.0 / t).ceil().max(1.0) } else { 1.0 };
+        let oversample = if self.oversample > 1.0 { (1.0 / t).max(1.0) } else { 1.0 };
         Layer {
             shapes,
             scale: t,
@@ -587,7 +587,7 @@ impl Layer {
 
 impl Scene {
     /// The page's anti-aliased picture (the previews, #334): the layers (captured without crisp pens, the series as
-    /// smooth paths) drawn at `ss` times the page's resolution with no pen thinner than a shown pixel, then brought back
+    /// smooth paths) drawn at `ss` times the page's resolution with no pen thinner than a pixel of the layout (the preview's true proportion: a shrunk preview shows lighter lines, not heavier), then brought back
     /// by area-averaging, so lines and polygon edges keep their coverage.
     pub fn rasterise_smooth(&self, ss: usize) -> Canvas {
         let ss = ss.max(1);
