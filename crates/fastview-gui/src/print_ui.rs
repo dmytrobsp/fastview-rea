@@ -24,6 +24,11 @@ pub struct PrintUi {
     #[cfg(not(windows))]
     pub setup_dlg: Option<SetupDlg>,
     pub preview: Option<Preview>,
+    /// The «Сохранить в PDF…» dialog (every platform).
+    pub pdf_dlg: Option<SavePdfDlg>,
+    /// The last accepted choice of that dialog, kept for the session (not in the settings file): the next save starts
+    /// from it.
+    pub pdf_choice: Option<PdfChoice>,
     /// The system printers and the default (read when the dialog opens).
     #[cfg(not(windows))]
     pub printers: Vec<String>,
@@ -37,6 +42,52 @@ pub struct PrintUi {
     pub task: Option<std::sync::Arc<crate::modernprint::PrintRequest>>,
     /// The fonts the window uses, for painting pages off screen.
     pub fonts: egui::FontDefinitions,
+}
+
+/// The papers «Сохранить в PDF…» offers: name and portrait size in mm.
+pub const PDF_PAPERS: [(&str, (f32, f32)); 7] = [
+    ("A4", (210.0, 297.0)),
+    ("A3", (297.0, 420.0)),
+    ("A5", (148.0, 210.0)),
+    ("B5", (176.0, 250.0)),
+    ("Letter", (215.9, 279.4)),
+    ("Legal", (215.9, 355.6)),
+    ("Tabloid", (279.4, 431.8)),
+];
+
+/// The index of the paper in [`PDF_PAPERS`] a printer's portrait `mm` is (within 1.5 mm each way); A4 for none.
+pub fn pdf_paper_for(mm: (f32, f32)) -> usize {
+    let (w, h) = (mm.0.min(mm.1), mm.0.max(mm.1));
+    PDF_PAPERS.iter().position(|(_, p)| (p.0 - w).abs() <= 1.5 && (p.1 - h).abs() <= 1.5).unwrap_or(0)
+}
+
+/// What the «Сохранить в PDF…» dialog asks: the paper (index into [`PDF_PAPERS`]) and the pages, all or the typed range.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PdfChoice {
+    pub paper: usize,
+    pub all: bool,
+    pub text: String,
+}
+
+impl PdfChoice {
+    /// The 0-based pages of a document of `count` pages this choice saves.
+    pub fn pages(&self, count: usize) -> Result<Vec<usize>, crate::printout::printmath::RangeError> {
+        if self.all {
+            return Ok((0..count).collect());
+        }
+        let ranges = crate::printout::printmath::parse_page_ranges(&self.text, count)?;
+        Ok(crate::printout::printmath::page_list(&ranges, count))
+    }
+}
+
+/// The «Сохранить в PDF…» dialog while it is up.
+pub struct SavePdfDlg {
+    pub doc: usize,
+    pub choice: PdfChoice,
+    /// The page count on the chosen paper: (paper index, pages).
+    count: (usize, usize),
+    /// OK was refused for the typed range: why.
+    error: Option<crate::printout::printmath::RangeError>,
 }
 
 #[cfg(not(windows))]
@@ -83,6 +134,20 @@ pub fn margins_invalid(mm: [f32; 4], sheet: (f32, f32)) -> bool {
     let hundredths = |v: f32| (v * 100.0).round() as i64;
     let paper = |v: f32| hundredths(v) + 10;
     hundredths(mm[0]) + hundredths(mm[2]) > paper(sheet.0) || hundredths(mm[1]) + hundredths(mm[3]) > paper(sheet.1)
+}
+
+/// The whole sheet of paper `paper` of [`PDF_PAPERS`], turned by the page setup's orientation, as the PDF's device.
+fn pdf_device(setup: &PageSetup, paper: usize) -> Device {
+    Device::paper(setup.oriented(PDF_PAPERS[paper.min(PDF_PAPERS.len() - 1)].1), spool::PDF_DPI)
+}
+
+/// A paper side in mm: whole plain, else one decimal with the comma.
+fn mm_label(v: f32) -> String {
+    if (v - v.round()).abs() < 0.05 {
+        format!("{v:.0}")
+    } else {
+        format!("{v:.1}").replace('.', ",")
+    }
 }
 
 /// A margin as the page-setup edits show it: whole millimetres plain,
@@ -293,15 +358,41 @@ impl App {
         });
     }
 
-    /// «Сохранить в PDF…»: the active document's pages (its stored «Диаграмма» ticks, the page setup's sheet) as a
-    /// vector PDF. The document is made first, here, one page at a time (each scene walked into the PDF and dropped),
-    /// and the file is written when the save dialog (outside the frame, #190) answers.
+    /// «Сохранить в PDF…»: opens the small dialog (the pages and the paper); its OK goes on to `save_pdf_run`.
     pub fn save_pdf_open(&mut self) {
         let Some(di) = self.active else { return };
+        if self.print.pdf_dlg.is_some() {
+            return;
+        }
+        let choice = self.print.pdf_choice.clone().unwrap_or_else(|| {
+            let paper = spool::printers().1.as_deref().and_then(spool::paper).map_or(0, |p| pdf_paper_for(p.mm));
+            PdfChoice { paper, all: true, text: String::new() }
+        });
+        let count = (choice.paper, self.pdf_page_count(di, choice.paper));
+        self.print.pdf_dlg = Some(SavePdfDlg { doc: di, choice, count, error: None });
+    }
+
+    /// The pages document `di` has on paper `paper` of [`PDF_PAPERS`] with its ticks and the page setup (nothing ticked
+    /// is one empty sheet).
+    fn pdf_page_count(&self, di: usize, paper: usize) -> usize {
         let setup = self.print.setup;
-        let job = self.print_job(di, Device::sheet(&setup, spool::PDF_DPI), setup);
+        self.print_job(di, pdf_device(&setup, paper), setup).pages.len().max(1)
+    }
+
+    /// The PDF of document `di` for `choice`: the page setup's margins and orientation on the chosen paper, only the
+    /// chosen pages.
+    pub fn pdf_bytes(&mut self, di: usize, choice: &PdfChoice) -> Result<Vec<u8>, String> {
+        let setup = self.print.setup;
+        let job = self.print_job(di, pdf_device(&setup, choice.paper), setup);
+        let which = choice.pages(job.pages.len().max(1)).map_err(|e| e.message())?;
         let fonts = self.print.fonts.clone();
-        let pdf = match self.job_pdf(&fonts, &job) {
+        self.job_pdf_pages(&fonts, &job, &which)
+    }
+
+    /// The dialog's OK: the pages are made first, here, one page at a time (each scene walked into the PDF and
+    /// dropped), and the file is written when the save dialog (outside the frame, #190) answers.
+    fn save_pdf_run(&mut self, di: usize, choice: &PdfChoice) {
+        let pdf = match self.pdf_bytes(di, choice) {
             Ok(pdf) => pdf,
             Err(e) => {
                 self.status = format!("Ошибка создания PDF: {e}");
@@ -319,8 +410,71 @@ impl App {
         });
     }
 
+    /// The «Сохранить в PDF…» dialog: «Страницы» (all / a typed range, the total shown), «Бумага», OK / Отмена; Enter
+    /// is OK, Esc Отмена.
+    fn save_pdf_ui(&mut self, ctx: &egui::Context) {
+        let Some(mut dlg) = self.print.pdf_dlg.take() else { return };
+        if dlg.doc >= self.docs.len() {
+            return;
+        }
+        if dlg.count.0 != dlg.choice.paper {
+            dlg.count = (dlg.choice.paper, self.pdf_page_count(dlg.doc, dlg.choice.paper));
+        }
+        let total = dlg.count.1;
+        let (mut ok, mut cancel) = (false, false);
+        let mut open = true;
+        let names: Vec<String> = PDF_PAPERS.iter().map(|(n, mm)| format!("{n} ({} × {} мм)", mm_label(mm.0), mm_label(mm.1))).collect();
+        crate::dialogs::dlg(ctx, "Сохранить в PDF").id(egui::Id::new("fv_save_pdf")).margin(0.0).collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
+            use crate::dialogs::{dlu, win_button, win_combo_list, win_edit, win_group, win_label, win_radio};
+            let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(220, 126), egui::Sense::hover());
+            win_group(ui, dlu(client, 8, 4, 204, 68), "Страницы");
+            if win_radio(ui, dlu(client, 16, 18, 120, 10), "Все", dlg.choice.all) {
+                dlg.choice.all = true;
+                dlg.error = None;
+            }
+            if win_radio(ui, dlu(client, 16, 34, 56, 10), "Страницы:", !dlg.choice.all) {
+                dlg.choice.all = false;
+            }
+            let edit = win_edit(ui, dlu(client, 76, 32, 128, 13), egui::Id::new("fv_save_pdf_range"), &mut dlg.choice.text, false);
+            if edit.changed() || edit.gained_focus() {
+                dlg.choice.all = false;
+            }
+            if edit.changed() {
+                dlg.error = None;
+            }
+            let hint = match dlg.error {
+                Some(e) => e.message(),
+                None => format!("Всего страниц: {total}. Диапазон, например 2-3,9-11."),
+            };
+            win_label(ui, dlu(client, 16, 50, 190, 20), &hint, false, true);
+            win_group(ui, dlu(client, 8, 76, 204, 28), "Бумага");
+            if let Some(k) = win_combo_list(ui, dlu(client, 16, 87, 188, 12), egui::Id::new("fv_save_pdf_paper"), &names, dlg.choice.paper, true) {
+                dlg.choice.paper = k;
+            }
+            crate::dialogs::group_start(ui);
+            ok = win_button(ui, dlu(client, 102, 108, 50, 14), "OK", true).clicked();
+            cancel = win_button(ui, dlu(client, 162, 108, 50, 14), "Отмена", false).clicked();
+        });
+        let keys = self.dialog_keys(ctx);
+        let (ok, cancel) = (ok || keys == Some(true), cancel || keys == Some(false));
+        if ok {
+            match dlg.choice.pages(dlg.count.1) {
+                Ok(_) => {
+                    self.print.pdf_choice = Some(dlg.choice.clone());
+                    self.save_pdf_run(dlg.doc, &dlg.choice);
+                    return;
+                }
+                Err(e) => dlg.error = Some(e),
+            }
+        }
+        if open && !cancel {
+            self.print.pdf_dlg = Some(dlg);
+        }
+    }
+
     /// The print and page-setup dialogs (ours: Linux, macOS; Windows has the system's).
     pub fn print_windows(&mut self, ctx: &egui::Context) {
+        self.save_pdf_ui(ctx);
         #[cfg(not(windows))]
         {
             self.print_dialog_ui(ctx);
@@ -717,6 +871,118 @@ mod tests {
         });
     }
 
+    /// One key press in a frame.
+    fn press(ctx: &egui::Context, app: &mut App, key: egui::Key) {
+        frame(ctx, app, vec![]);
+        frame(ctx, app, vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+    }
+
+    /// The media box of a PDF's first page in points.
+    fn media_box(pdf: &[u8]) -> Vec<f64> {
+        let text = String::from_utf8_lossy(pdf);
+        let at = text.find("/MediaBox[").expect("a media box") + 10;
+        text[at..at + text[at..].find(']').unwrap()].split_whitespace().map(|v| v.parse().unwrap()).collect()
+    }
+
+    fn pdf_pages(pdf: &[u8]) -> usize {
+        let text = String::from_utf8_lossy(pdf);
+        let at = text.find("/Count ").expect("a page count") + 7;
+        text[at..].split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap()
+    }
+
+    /// The pages saved are the range's (#336): all, a range, a list; each keeps its page of the job.
+    #[test]
+    fn the_pdf_holds_only_the_chosen_pages() {
+        let mut app = App::new();
+        app.persist = false;
+        app.dispatch(Command::Demo);
+        app.docs[0].print_ticks = [true, true, true, true, true];
+        let total = app.pdf_page_count(0, 0);
+        assert!(total >= 5, "an oscillogram page and the four diagrams: {total}");
+        let choice = |all: bool, text: &str| PdfChoice { paper: 0, all, text: text.into() };
+        assert_eq!(choice(true, "").pages(total), Ok((0..total).collect::<Vec<_>>()));
+        assert_eq!(choice(false, "2-3, 5").pages(total), Ok(vec![1, 2, 4]));
+        assert!(choice(false, "1-99").pages(total).is_err());
+        for (c, n) in [(choice(true, ""), total), (choice(false, "2"), 1), (choice(false, "1-2,5"), 3), (choice(false, "2-3,3"), 2)] {
+            let pdf = app.pdf_bytes(0, &c).unwrap();
+            assert_eq!(pdf_pages(&pdf), n, "{c:?}");
+        }
+        assert!(app.pdf_bytes(0, &choice(false, "0")).is_err(), "a refused range makes nothing");
+    }
+
+    /// The page size in points for each paper, turned by the page setup's orientation (#336).
+    #[test]
+    fn the_pdf_page_is_the_chosen_paper() {
+        let mut app = App::new();
+        app.persist = false;
+        app.dispatch(Command::Demo);
+        app.docs[0].print_ticks = [true, false, false, false, false];
+        for portrait in [true, false] {
+            app.print.setup.portrait = portrait;
+            for (k, (name, mm)) in PDF_PAPERS.iter().enumerate() {
+                let pdf = app.pdf_bytes(0, &PdfChoice { paper: k, all: true, text: String::new() }).unwrap();
+                let m = media_box(&pdf);
+                let (w, h) = (mm.0 as f64 / 25.4 * 72.0, mm.1 as f64 / 25.4 * 72.0);
+                let (w, h) = if portrait { (w, h) } else { (h, w) };
+                // The device is whole pixels at 300 dpi: within a quarter of a point.
+                assert!((m[2] - w).abs() < 0.25 && (m[3] - h).abs() < 0.25, "{name} portrait {portrait}: {m:?} against {w} x {h}");
+            }
+        }
+    }
+
+    /// The paper of a printer is found among the offered, whichever way it is turned; A4 for the unknown.
+    #[test]
+    fn the_printers_paper_preselects_its_size() {
+        assert_eq!(PDF_PAPERS[pdf_paper_for((215.9, 279.4))].0, "Letter");
+        assert_eq!(PDF_PAPERS[pdf_paper_for((420.0, 297.0))].0, "A3");
+        assert_eq!(PDF_PAPERS[pdf_paper_for((215.9, 355.6))].0, "Legal");
+        assert_eq!(PDF_PAPERS[pdf_paper_for((100.0, 100.0))].0, "A4");
+        assert_eq!(PDF_PAPERS[pdf_paper_for((209.97, 296.9))].0, "A4");
+    }
+
+    /// The small dialog's keys (#336): Esc writes nothing and makes no page, Enter with a bad range keeps the dialog
+    /// with the reason, Enter with a good one goes on to the file dialog and is remembered for the next save.
+    #[test]
+    fn the_save_pdf_dialog_takes_its_keys() {
+        let (_guard, tx) = crate::sysdlg::testing::gate();
+        let mut app = App::new();
+        app.persist = false;
+        app.dispatch(Command::Demo);
+        app.docs[0].print_ticks = [true, true, true, true, true];
+        let ctx = egui::Context::default();
+        let before = crate::printout::PAGES_RENDERED.with(|c| c.get());
+        app.dispatch(Command::SavePdf);
+        assert_eq!(app.print.pdf_dlg.as_ref().unwrap().choice, PdfChoice { paper: 0, all: true, text: String::new() }, "A4 and all pages to start");
+        press(&ctx, &mut app, egui::Key::Escape);
+        assert!(app.print.pdf_dlg.is_none() && !app.sysdlg_busy(), "Отмена: no file dialog");
+        assert_eq!(crate::printout::PAGES_RENDERED.with(|c| c.get()), before, "and no page made");
+        assert!(app.print.pdf_choice.is_none(), "a cancel remembers nothing");
+        // A bad range refuses OK.
+        app.dispatch(Command::SavePdf);
+        app.print.pdf_dlg.as_mut().unwrap().choice = PdfChoice { paper: 1, all: false, text: "4-2".into() };
+        press(&ctx, &mut app, egui::Key::Enter);
+        let d = app.print.pdf_dlg.as_ref().expect("the dialog stays");
+        assert_eq!(d.error, Some(crate::printout::printmath::RangeError::Reversed));
+        assert!(!app.sysdlg_busy() && app.print.pdf_choice.is_none());
+        assert_eq!(crate::printout::PAGES_RENDERED.with(|c| c.get()), before);
+        // A good one: the file dialog opens (a cancelled answer writes nothing) and the choice is kept.
+        app.print.pdf_dlg.as_mut().unwrap().choice.text = "2-3".into();
+        press(&ctx, &mut app, egui::Key::Enter);
+        assert!(app.print.pdf_dlg.is_none() && app.sysdlg_busy());
+        assert_eq!(crate::printout::PAGES_RENDERED.with(|c| c.get()) - before, 2, "only the range's pages are made");
+        tx.send(None).unwrap();
+        for _ in 0..400 {
+            app.poll_sysdlg(&ctx);
+            if !app.sysdlg_busy() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!app.status.starts_with("Сохранено"), "{}", app.status);
+        app.dispatch(Command::SavePdf);
+        assert_eq!(app.print.pdf_dlg.as_ref().unwrap().choice, PdfChoice { paper: 1, all: false, text: "2-3".into() }, "the last choice returns");
+    }
+
     /// #229 (clone): the common Page Setup takes margins up to the paper (A4: left + right 210 and top + bottom 296
     /// taken, 298 refused with a message box and the dialog stays), not a clamp of each at 100 mm as ours did.
     #[test]
@@ -1034,11 +1300,13 @@ mod tests {
             app.docs[0].print_ticks = [true, false, false, true, false];
             let before = crate::printout::PAGES_RENDERED.with(|c| c.get());
             app.dispatch(Command::SavePdf);
+            assert!(app.print.pdf_dlg.is_some() && !app.sysdlg_busy(), "the small dialog comes first");
+            let ctx = egui::Context::default();
+            press(&ctx, &mut app, egui::Key::Enter);
             let made = crate::printout::PAGES_RENDERED.with(|c| c.get()) - before;
             assert!(made >= 2, "the pages are made before the dialog answers: {made}");
             assert!(app.sysdlg_busy(), "the save dialog is up");
             tx.send(answer).unwrap();
-            let ctx = egui::Context::default();
             for _ in 0..400 {
                 app.poll_sysdlg(&ctx);
                 if !app.sysdlg_busy() {
@@ -1262,6 +1530,7 @@ mod tests {
         {
             let (_guard, _tx) = crate::sysdlg::testing::gate();
             app.dispatch(Command::SavePdf);
+            press(&ctx, &mut app, egui::Key::Enter);
             assert!(app.sysdlg_busy());
             app.dispatch(Command::Print);
             assert!(app.print.task.is_none(), "no print window over another system dialog");
