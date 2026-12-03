@@ -5947,6 +5947,71 @@ mod menu_tests {
         assert!(now.px.iter().any(|&p| p != [255, 255, 255]));
     }
 
+    /// A dense sine (12.7 px a period, 0.37 pt a sample) on a lane at 0.3 px a point, as the preview draws it: the old
+    /// path (aliased runs, shrunk keeping ink), the anti-aliased one at `ss` times the resolution (`Some(ss)`).
+    fn sine_preview(smooth: Option<usize>) -> crate::raster::Canvas {
+        let (k, step, period_px) = (0.3f32, 0.37f64, 12.7f64);
+        let size = Vec2::new(900.0, 130.0);
+        let w = |i: usize| 4.0 * (std::f64::consts::TAU * i as f64 * step * k as f64 / period_px).sin();
+        let draw = |ctx: &egui::Context| {
+            let p = ctx.layer_painter(egui::LayerId::background());
+            draw_series(&p, (0, 2399), &w, &|x| (x * step) as f32, 15.0, 100.0, (-4.5, 4.5), Color32::BLACK, 0.0, false);
+        };
+        let fonts = egui::FontDefinitions::default();
+        let (cw, ch) = ((size.x * k).round() as usize, (size.y * k).round() as usize);
+        let mut scene = crate::scene::Scene::white(cw, ch, 96.0);
+        match smooth {
+            Some(ss) => {
+                scene.layers.push(crate::scene::with_vector(|| crate::raster::capture(size, k, 1.0, &fonts, draw)));
+                scene.rasterise_smooth(ss)
+            }
+            None => {
+                scene.layers.push(crate::raster::capture(size, k, (1.0 / k).ceil(), &fonts, draw));
+                scene.rasterise()
+            }
+        }
+    }
+
+    /// The ink-weighted centre row of each column (the curve's place in it), `None` for a blank column.
+    fn column_centres(c: &crate::raster::Canvas) -> Vec<Option<f32>> {
+        (0..c.w)
+            .map(|x| {
+                let (mut m, mut s) = (0.0f32, 0.0f32);
+                for y in 0..c.h {
+                    let ink = 255.0 - c.get(x, y)[0] as f32;
+                    m += ink * (y as f32 + 0.5);
+                    s += ink;
+                }
+                (s > 20.0).then(|| m / s)
+            })
+            .collect()
+    }
+
+    /// The preview's sine is smooth (#334): its column-to-column peak envelope (the curve's top row per column) has no jump
+    /// beyond a pixel more than the true curve's slope gives, and it stays within a stated tolerance of a high-resolution
+    /// render shrunk by area-averaging (3x3 samples against 8x8: 0.6 px of the curve's centre, ink within 12 % overall).
+    #[test]
+    fn a_preview_sine_is_smooth_and_matches_a_high_resolution_render() {
+        let (old, new, reference) = (sine_preview(None), sine_preview(Some(3)), sine_preview(Some(8)));
+        let (cn, cr, co) = (column_centres(&new), column_centres(&reference), column_centres(&old));
+        let dev = |a: &[Option<f32>]| -> (f32, f32) {
+            let d: Vec<f32> = a.iter().zip(&cr).filter_map(|(x, r)| Some((x.as_ref()? - r.as_ref()?).abs())).collect();
+            (d.iter().cloned().fold(0.0, f32::max), d.iter().sum::<f32>() / d.len().max(1) as f32)
+        };
+        // The step of a column's deviation from the true curve to the next one: a ragged curve jumps, a smooth one drifts.
+        let jump = |a: &[Option<f32>]| -> f32 {
+            let d: Vec<Option<f32>> = a.iter().zip(&cr).map(|(x, r)| Some(x.as_ref()? - r.as_ref()?)).collect();
+            d.windows(2).filter_map(|w| Some((w[0]? - w[1]?).abs())).fold(0.0, f32::max)
+        };
+        eprintln!("old: dev {:?} jump {}; new: dev {:?} jump {}", dev(&co), jump(&co), dev(&cn), jump(&cn));
+        assert!(cn.iter().flatten().count() >= 70, "the curve is in most columns");
+        assert!(jump(&cn) <= 1.0, "the smooth curve jumps {} px between columns", jump(&cn));
+        assert!(dev(&cn).0 <= 0.6, "within 0.6 px of the high-resolution render: {:?}", dev(&cn));
+        let ink = |c: &crate::raster::Canvas| c.px.iter().map(|p| 255.0 - p[0] as f32).sum::<f32>();
+        assert!((ink(&new) / ink(&reference) - 1.0).abs() <= 0.12, "ink {} against {}", ink(&new), ink(&reference));
+        assert!(jump(&co) > 1.0 || dev(&co).0 > 0.6, "the old path was ragged: {:?} {}", dev(&co), jump(&co));
+    }
+
     /// A sample's mark is one circle in vector mode (white inside, the channel's colour round it), the 4 x 4 ring of
     /// unit squares on screen.
     #[test]

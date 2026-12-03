@@ -74,6 +74,7 @@ impl Canvas {
     }
 
     /// The `w` × `h` region at (x, y), clipped.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn region(&self, x: usize, y: usize, w: usize, h: usize) -> Canvas {
         let (w, h) = (w.min(self.w.saturating_sub(x)), h.min(self.h.saturating_sub(y)));
         let mut out = Canvas::white(w.max(1), h.max(1));
@@ -108,6 +109,7 @@ impl Canvas {
     }
 
     /// Copy `src` with its top-left corner at (x, y), clipped.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn blit(&mut self, src: &Canvas, x: i64, y: i64) {
         for sy in 0..src.h {
             let ty = y + sy as i64;
@@ -182,8 +184,26 @@ thread_local! {
     static CRISP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Run `f` with [`render`] drawing crisp (unfeathered) shapes.
+thread_local! {
+    /// Anti-aliased capture and raster (the previews, #334): [`crisp`] draws nothing crisp and an oversampled layer is
+    /// shrunk by averaging, not keeping ink.
+    static SMOOTH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` with the previews' anti-aliasing on ([`Scene::rasterise_smooth`]).
+pub fn smooth<R>(f: impl FnOnce() -> R) -> R {
+    let old = SMOOTH.with(|c| c.replace(true));
+    let r = f();
+    SMOOTH.with(|c| c.set(old));
+    r
+}
+
+/// Run `f` with [`render`] drawing crisp (unfeathered) shapes (not under [`smooth`]: GDI's pens are the print's, the
+/// previews are anti-aliased).
 pub fn crisp<R>(f: impl FnOnce() -> R) -> R {
+    if SMOOTH.with(std::cell::Cell::get) {
+        return f();
+    }
     let old = CRISP.with(|c| c.replace(true));
     let r = f();
     CRISP.with(|c| c.set(old));
@@ -492,7 +512,8 @@ impl Layer {
                 let bh = px_round((b - a) as f32 / k * ppp);
                 let mut acc: Vec<[f32; 3]> = vec![[255.0; 3]; w_ras * bh];
                 draw_prims(&prims, parts, &mut acc, (w_ras, bh), ppp, Vec2::new(0.0, -(a as f32 / k * ppp)));
-                let band = to_canvas(&acc, w_ras, bh).shrink_ink(w, b - a);
+                let ras = to_canvas(&acc, w_ras, bh);
+                let band = if SMOOTH.with(std::cell::Cell::get) { ras.shrink(w, b - a) } else { ras.shrink_ink(w, b - a) };
                 img.px[a * w..b * w].copy_from_slice(&band.px);
             }
         } else {
@@ -516,14 +537,86 @@ impl Layer {
     }
 }
 
+/// `shape` with every stroke at least `min` points wide (a pen is never thinner than one shown pixel: GDI's pens, kept
+/// through the anti-aliased shrink).
+fn min_pen(shape: egui::Shape, min: f32) -> egui::Shape {
+    use egui::Shape;
+    let fix = |w: &mut f32| {
+        if *w > 0.0 && *w < min {
+            *w = min;
+        }
+    };
+    match shape {
+        Shape::Vec(v) => Shape::Vec(v.into_iter().map(|s| min_pen(s, min)).collect()),
+        Shape::LineSegment { points, mut stroke } => {
+            fix(&mut stroke.width);
+            Shape::LineSegment { points, stroke }
+        }
+        Shape::Path(mut p) => {
+            fix(&mut p.stroke.width);
+            Shape::Path(p)
+        }
+        Shape::Circle(mut c) => {
+            fix(&mut c.stroke.width);
+            Shape::Circle(c)
+        }
+        Shape::Rect(mut r) => {
+            fix(&mut r.stroke.width);
+            Shape::Rect(r)
+        }
+        other => other,
+    }
+}
+
+impl Layer {
+    /// The layer for the anti-aliased raster at `ss` times the page's resolution: pens at least one shown pixel, the
+    /// density `ss` times as fine (a slice keeps its own supersampling below a pixel a point).
+    fn smoothed(&self, ss: f32) -> Layer {
+        let min = 1.0 / self.scale.max(1e-3);
+        let shapes = self.shapes.iter().map(|c| epaint::ClippedShape { clip_rect: c.clip_rect, shape: min_pen(c.shape.clone(), min) }).collect();
+        let t = self.scale * ss;
+        let oversample = if self.oversample > 1.0 { (1.0 / t).ceil().max(1.0) } else { 1.0 };
+        Layer {
+            shapes,
+            scale: t,
+            offset: self.offset * ss,
+            clip: self.clip.map(|c| Rect::from_min_max(c.min * ss, c.max * ss)),
+            crisp: self.crisp,
+            oversample,
+            size: self.size,
+            raster: self.raster.clone(),
+        }
+    }
+}
+
 impl Scene {
+    /// The page's anti-aliased picture (the previews, #334): the layers (captured without crisp pens, the series as
+    /// smooth paths) drawn at `ss` times the page's resolution with no pen thinner than a shown pixel, then brought back
+    /// by area-averaging, so lines and polygon edges keep their coverage.
+    pub fn rasterise_smooth(&self, ss: usize) -> Canvas {
+        let ss = ss.max(1);
+        smooth(|| {
+            let mut big = Canvas::white(self.size.0.max(1) * ss, self.size.1.max(1) * ss);
+            for l in &self.layers {
+                l.smoothed(ss as f32).rasterise_onto(&mut big, crate::printout::SLICE_BAND_PX);
+            }
+            if ss == 1 {
+                big
+            } else {
+                big.shrink(self.size.0.max(1), self.size.1.max(1))
+            }
+        })
+    }
+
     /// The page's picture: the layers drawn bottom first onto a white canvas of the page's size.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn rasterise(&self) -> Canvas {
         self.rasterise_banded(crate::printout::SLICE_BAND_PX)
     }
 
     /// [`Scene::rasterise`] with the bound of one band of an oversampled layer's raster given (tests draw a layer in
     /// narrow bands).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn rasterise_banded(&self, band_px: f32) -> Canvas {
         let mut page = Canvas::white(self.size.0.max(1), self.size.1.max(1));
         for l in &self.layers {

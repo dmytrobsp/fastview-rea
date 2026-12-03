@@ -626,28 +626,16 @@ impl App {
         let scale = fit * [1.0, 1.6, 2.6][pv.zoom as usize];
         let ppp = ctx.pixels_per_point();
         for &i in &shown {
-            if pv.sheets.get(i).is_some_and(|c| c.is_none()) {
-                let c = if pv.job.pages.is_empty() {
-                    Canvas::white(pv.job.dev.w, pv.job.dev.h)
-                } else {
-                    self.render_page(&fonts, &pv.job, i, true)
-                };
-                // The page on its printable area of the sheet.
-                pv.sheets[i] = Some(c.on_sheet(&pv.job.dev));
-                pv.tex[i] = None;
-            }
-            // MFC draws the page at the scale shown, every line kept: ours
-            // shrinks the rendered page to the pixels shown by averaging
-            // (a texture's linear filter skips thin lines when it shrinks
-            // by more than half).
+            // The page laid out at the pixels shown and anti-aliased (the previews' one raster path,
+            // `App::preview_canvas`, #334): a texture's linear filter skips thin lines when it shrinks by more than half,
+            // and GDI's crisp pens made a curve ragged.
             let want = [((page.x * scale * ppp).round() as usize).max(1), ((page.y * scale * ppp).round() as usize).max(1)];
-            let stale = pv.tex.get(i).and_then(|t| t.as_ref()).is_none_or(|t| t.size() != want && want[0] < pv.sheets[i].as_ref().map_or(0, |c| c.w));
+            let stale = pv.tex.get(i).and_then(|t| t.as_ref()).is_none_or(|t| t.size() != want);
             if stale {
-                if let Some(c) = &pv.sheets[i] {
-                    let shown_px = crate::printout::preview_pixels(c, &pv.job, i, want);
-                    let img = egui::ColorImage::from_rgb([shown_px.w, shown_px.h], &shown_px.px.concat());
-                    pv.tex[i] = Some(ctx.load_texture(format!("print_preview_{i}"), img, egui::TextureOptions::LINEAR));
-                }
+                let shown_px = self.preview_canvas(&fonts, &pv.job, i, true, want);
+                let img = egui::ColorImage::from_rgb([shown_px.w, shown_px.h], &shown_px.px.concat());
+                pv.tex[i] = Some(ctx.load_texture(format!("print_preview_{i}"), img, egui::TextureOptions::LINEAR));
+                pv.sheets[i] = Some(shown_px);
             }
         }
         // In the document's window, over the MDI client's colour (VM: the

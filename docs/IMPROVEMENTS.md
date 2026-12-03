@@ -499,3 +499,15 @@ misbehaves and the better behaviour is obvious (the maintainer,
   uses 12 on every page, in the preview and on every platform. Reason: Windows printing now goes through the system
   print window, which gives the program no printer device context to measure, and our preview must show what prints; a
   measurement taken before the header's own font is set is not a rule worth keeping (the design of #263, 2026-12-02).
+
+### Print previews are anti-aliased (#334)
+
+- **Original:** the previews (the preview window, the print window's pages, the page-setup sample) were bitmaps
+  drawn by GDI: 1-pixel pens without anti-aliasing, the page shrunk to the screen, so a smooth curve (a sine of one
+  period in a dozen pixels) came out ragged, its peaks of different heights.
+- **Ours:** every preview is one raster path (`App::preview_canvas`): the page is laid out at the pixels shown,
+  its series are the smooth paths the vector print uses, no pen is thinner than one shown pixel, and the page is drawn
+  at up to 3 x 3 samples a pixel and averaged (coverage anti-aliasing), so lines and polygon edges are smooth and every
+  lane and grid line keeps its ink. The print, the PDF and the screen views are unchanged.
+- **Why:** the previews should look like the vector print. Method: supersampling with an area (box) average with a
+  minimum one-pixel pen, the usual cure for thin lines that vanish or go grey when drawn thinner than a pixel.
