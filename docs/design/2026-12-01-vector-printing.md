@@ -704,6 +704,28 @@ macOS print dialog drops its «Файл PDF…» entry; (c) Q7 stays with the us
 and notes the alternative's cost; (d) the design says how the new code builds and is tested on gnu (local) and msvc
 (CI).
 
+## Deviations recorded while building (2026-12-02 / 12-03)
+
+- **Direct2D prints on the WARP device only** (print-u6 review): the same output as the tests, no device loss to
+  recover from (§2.4 had a hardware device with a WARP fallback).
+- **epaint 0.29 strokes rects, circles and ellipses outside the shape** (print-u4 / print-u5): the walker grows them by
+  half the width and the back ends stroke centred; paths, segments and beziers are centred (§2.3 said rect strokes
+  are centred).
+- **`FontBytes` is a struct** (the face bytes plus the font families and tweaks the walker needs), not a type alias;
+  **`Layer` gained `size`**; `Layer.bitmap` existed only until U7 removed the 136-ppi slice; the frame round R is four
+  one-device-pixel fills; **`pdfout::Writer::finish` returns a `Result`** (krilla's serialisation can fail).
+- **The print window's preview, our preview and the page-setup sample are anti-aliased** (#334, the user's decision of
+  2026-12-03): laid out at max(110 dpi, the shown dpi), pens at least one layout pixel (the user chose the light,
+  true-proportion look), supersampled only as much as the shown size needs, area-averaged; our preview keeps the
+  laid-out sheet and only re-averages on a resize.
+- **Microsoft Print to PDF's XPS→PDF converter rasterizes a stroked path** whose join turns back sharper than its miter
+  limit allows (> ~168.5° at the default 10; round joins too) **when the stroke is ≥ ~5 units wide in the path's own
+  coordinates** (#335, found by bisecting XPS pages; nothing found on the web). Our lanes were drawn in 600-dpi device
+  units (~7.45 wide), so dense waveforms became 300-dpi images. A polyline of three or more points is now stroked one
+  unit wide in units of its own width (points divided by the width, drawn under the page transform scaled by it): the
+  same geometry on paper; SYNTH192's 28-page job 34.4 MB → 658 KB, no images.
+- «Сохранить в PDF…» first asks for a page range and a paper (#336, the user's decision of 2026-12-03).
+
 ## History of decisions
 
 - 2026-11-30 / 12-01, first draft: vector printing through comdlg32 **PrintDlgEx** with our five checkboxes in an
