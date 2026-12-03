@@ -187,7 +187,7 @@ impl D2d {
 
     /// A command list of what `draw` does to the sink (the page's fonts are `scene`'s). A panic in `draw` ends the draw
     /// too (the context is usable for the next page).
-    fn record(&mut self, scene: &Scene, place: Placement, draw: impl FnOnce(&mut dyn Sink)) -> Result<ID2D1CommandList> {
+    pub(crate) fn record(&mut self, scene: &Scene, place: Placement, draw: impl FnOnce(&mut dyn Sink)) -> Result<ID2D1CommandList> {
         // SAFETY: the context draws into a command list only for the span of this call; every pointer is a local.
         unsafe {
             let list = self.dc.CreateCommandList()?;
@@ -314,7 +314,8 @@ impl<'a> PageSink<'a> {
         if let Some(b) = self.brushes.get(&c) {
             return Ok(b.clone());
         }
-        let props = D2D1_BRUSH_PROPERTIES { opacity: f32::from(c.a) / 255.0, transform: Matrix3x2::identity() };
+        let op = if std::env::var("FV_PROBE").unwrap_or_default().contains("opaque") { 1.0 } else { f32::from(c.a) / 255.0 };
+        let props = D2D1_BRUSH_PROPERTIES { opacity: op, transform: Matrix3x2::identity() };
         // SAFETY: both pointers are locals.
         let b = unsafe { self.dc.CreateSolidColorBrush(&colour(c), Some(&props))? };
         self.brushes.insert(c, b.clone());
@@ -369,6 +370,11 @@ impl<'a> PageSink<'a> {
         if pts.len() < 2 {
             return Ok(());
         }
+        let pr = std::env::var("FV_PROBE").unwrap_or_default();
+        let min_n: usize = probe_num(&pr, "min=").unwrap_or(0.0) as usize;
+        if pts.len() >= min_n && !pr.is_empty() {
+            return self.probe_stroke(&pr, pts, closed, width, c, dash);
+        }
         let (brush, style) = (self.brush(c)?, self.style(width, dash)?);
         // SAFETY: COM calls with interfaces we hold.
         unsafe {
@@ -377,6 +383,76 @@ impl<'a> PageSink<'a> {
             } else {
                 let geo = self.lines(&[pts], false, closed, false)?;
                 self.dc.DrawGeometry(&geo, &brush, width, &style);
+            }
+        }
+        Ok(())
+    }
+
+    fn probe_stroke(&mut self, pr: &str, pts: &[Pos2], closed: bool, width: f32, c: Rgba8, dash: Option<(f32, f32)>) -> Result<()> {
+        let width = width * probe_num(pr, "wscale=").unwrap_or(1.0);
+        let mut pts: Vec<Pos2> = pts.to_vec();
+        if pr.contains("minmax") {
+            pts = minmax(&pts);
+        }
+        if let Some(dx) = probe_num(pr, "jit=") {
+            for (i, p) in pts.iter_mut().enumerate() {
+                p.x += if i % 2 == 1 { dx } else { 0.0 };
+            }
+        }
+        let brush = self.brush(c)?;
+        let style = if pr.contains("bevel") || pr.contains("miter") || pr.contains("rcap") {
+            let props = D2D1_STROKE_STYLE_PROPERTIES1 {
+                startCap: if pr.contains("rcap") { D2D1_CAP_STYLE_ROUND } else { D2D1_CAP_STYLE_FLAT },
+                endCap: if pr.contains("rcap") { D2D1_CAP_STYLE_ROUND } else { D2D1_CAP_STYLE_FLAT },
+                dashCap: D2D1_CAP_STYLE_FLAT,
+                lineJoin: if pr.contains("bevel") { D2D1_LINE_JOIN_BEVEL } else if pr.contains("miter") { D2D1_LINE_JOIN_MITER } else { D2D1_LINE_JOIN_ROUND },
+                miterLimit: 10.0,
+                dashStyle: D2D1_DASH_STYLE_SOLID,
+                dashOffset: 0.0,
+                transformType: D2D1_STROKE_TRANSFORM_TYPE_NORMAL,
+            };
+            unsafe { self.factory.CreateStrokeStyle(&props, None)? }
+        } else {
+            self.style(width, dash)?
+        };
+        let aliased = pr.contains("aliased");
+        unsafe {
+            if aliased {
+                self.dc.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+            }
+            let split = probe_num(pr, "split=").map(|v| v as usize).unwrap_or(usize::MAX).max(2);
+            let pieces: Vec<&[Pos2]> = if split >= pts.len() { vec![&pts[..]] } else { (0..pts.len() - 1).step_by(split - 1).map(|i| &pts[i..(i + split).min(pts.len())]).collect() };
+            if pr.contains("lines") {
+                for w in pts.windows(2) {
+                    self.dc.DrawLine(pt(w[0]), pt(w[1]), &brush, width, &style);
+                }
+            } else if pr.contains("widen") {
+                let tol = probe_num(pr, "tol=").unwrap_or(0.25);
+                for piece in &pieces {
+                    let geo = self.lines(&[piece], false, closed, false)?;
+                    let wide = self.factory.CreatePathGeometry()?;
+                    let sink = wide.Open()?;
+                    if pr.contains("outline") {
+                        // Widen then outline: no self-overlap.
+                        let tmp = self.factory.CreatePathGeometry()?;
+                        let s2 = tmp.Open()?;
+                        geo.Widen(width, &style, None, tol, &s2)?;
+                        s2.Close()?;
+                        tmp.Outline(None, tol, &sink)?;
+                    } else {
+                        geo.Widen(width, &style, None, tol, &sink)?;
+                    }
+                    sink.Close()?;
+                    self.dc.FillGeometry(&wide, &brush, None::<&ID2D1Brush>);
+                }
+            } else {
+                for piece in &pieces {
+                    let geo = self.lines(&[piece], false, closed, false)?;
+                    self.dc.DrawGeometry(&geo, &brush, width, &style);
+                }
+            }
+            if aliased {
+                self.dc.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
             }
         }
         Ok(())
@@ -542,12 +618,42 @@ impl<'a> PageSink<'a> {
     }
 }
 
+fn probe_num(pr: &str, key: &str) -> Option<f32> {
+    let i = pr.find(key)? + key.len();
+    pr[i..].split(|c: char| c == ',' || c == ' ').next()?.parse().ok()
+}
+
+/// Per device column (1 px): first, min, max, last.
+fn minmax(pts: &[Pos2]) -> Vec<Pos2> {
+    let mut out: Vec<Pos2> = Vec::new();
+    let mut i = 0;
+    while i < pts.len() {
+        let col = pts[i].x.floor();
+        let mut j = i;
+        while j + 1 < pts.len() && pts[j + 1].x.floor() == col {
+            j += 1;
+        }
+        let g = &pts[i..=j];
+        let lo = g.iter().copied().fold(g[0], |a, b| if b.y < a.y { b } else { a });
+        let hi = g.iter().copied().fold(g[0], |a, b| if b.y > a.y { b } else { a });
+        out.push(g[0]);
+        let (a, b) = if g.iter().position(|p| *p == lo) < g.iter().position(|p| *p == hi) { (lo, hi) } else { (hi, lo) };
+        for p in [a, b, g[g.len() - 1]] {
+            if out.last() != Some(&p) {
+                out.push(p);
+            }
+        }
+        i = j + 1;
+    }
+    out
+}
+
 impl Sink for PageSink<'_> {
     fn clip(&mut self, r: Option<Rect>) {
         self.guard(|s| {
             s.pop_clip();
             s.clip = r;
-            if let Some(r) = r {
+            if let Some(r) = r.filter(|_| !std::env::var("FV_PROBE").unwrap_or_default().contains("noclip")) {
                 // SAFETY: the transform is the page's (a run's turn is undone before the next call), so the clip
                 // stays axis aligned; aliased, so its edges do not blur.
                 unsafe { s.dc.PushAxisAlignedClip(&rect(r), D2D1_ANTIALIAS_MODE_ALIASED) };
