@@ -42,7 +42,17 @@ pub struct PrintUi {
     pub task: Option<std::sync::Arc<crate::modernprint::PrintRequest>>,
     /// The fonts the window uses, for painting pages off screen.
     pub fonts: egui::FontDefinitions,
+    /// Work posted for after the frame (#342), each with the frame count it was posted at (a test and the platforms
+    /// without the print queue run it at the start of a later frame; Windows hands it to the print queue instead).
+    posted: Vec<(u64, Posted)>,
+    /// Frames the print windows have run (the clock of `posted`).
+    ticks: u64,
+    /// The PDF is being made: a wait cursor and a status line show it, a second save is refused.
+    pub pdf_busy: bool,
 }
+
+/// Work on the program, run after the frame that asked for it.
+type Posted = Box<dyn FnOnce(&mut App) + Send>;
 
 /// The papers «Сохранить в PDF…» offers: name and portrait size in mm.
 pub const PDF_PAPERS: [(&str, (f32, f32)); 7] = [
@@ -90,6 +100,8 @@ pub struct SavePdfDlg {
     error: Option<crate::printout::printmath::RangeError>,
     /// OK was just refused: the range edit takes the focus back, its text selected.
     refocus: bool,
+    /// The default printer's paper is still being read (posted, #342): it picks the paper unless the user did first.
+    paper_pending: bool,
     /// The dialog has just opened: its first tab stop (the chosen radio of «Страницы») takes the focus (#341).
     focus_first: bool,
 }
@@ -366,15 +378,76 @@ impl App {
     /// «Сохранить в PDF…»: opens the small dialog (the pages and the paper); its OK goes on to `save_pdf_run`.
     pub fn save_pdf_open(&mut self) {
         let Some(di) = self.active else { return };
-        if self.print.pdf_dlg.is_some() {
+        if self.print.pdf_dlg.is_some() || self.print.pdf_busy {
             return;
         }
-        let choice = self.print.pdf_choice.clone().unwrap_or_else(|| {
-            let paper = spool::printers().1.as_deref().and_then(spool::paper).map_or(0, |p| pdf_paper_for(p.mm));
-            PdfChoice { paper, all: true, text: String::new() }
-        });
+        // The dialog opens at once on A4; the default printer's paper is read after this frame (on Windows the
+        // printer's DC is made then, not inside the frame) and taken unless the user chose first.
+        let paper_pending = self.print.pdf_choice.is_none();
+        let choice = self.print.pdf_choice.clone().unwrap_or(PdfChoice { paper: 0, all: true, text: String::new() });
         let count = (choice.paper, self.pdf_page_count(di, choice.paper));
-        self.print.pdf_dlg = Some(SavePdfDlg { doc: di, choice, count, error: None, refocus: false, focus_first: true });
+        self.print.pdf_dlg = Some(SavePdfDlg { doc: di, choice, count, error: None, refocus: false, paper_pending, focus_first: true });
+        if paper_pending {
+            self.post_work(false, |app| {
+                let paper = spool::printers().1.as_deref().and_then(spool::paper).map_or(0, |p| pdf_paper_for(p.mm));
+                if let Some(d) = app.print.pdf_dlg.as_mut().filter(|d| d.paper_pending) {
+                    d.paper_pending = false;
+                    d.choice.paper = paper;
+                }
+            });
+        }
+    }
+
+    /// Run `f` with the program after the frame that asks (#342). Windows: from the print queue, on a message of the
+    /// frame's window, outside any egui frame; `delay` lets the frame be painted first (a wait cue the work would
+    /// otherwise hide). Elsewhere and in tests: at the start of a later frame of the print windows.
+    fn post_work(&mut self, delay: bool, f: impl FnOnce(&mut App) + Send + 'static) {
+        #[cfg(all(windows, not(test)))]
+        {
+            let post = move || {
+                crate::printq::post(crate::printq::Item::App(Box::new(move |app| {
+                    if let Some(app) = app {
+                        f(app);
+                    }
+                })));
+            };
+            if delay {
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(60));
+                    post();
+                });
+            } else {
+                post();
+            }
+        }
+        #[cfg(any(not(windows), test))]
+        {
+            let _ = delay;
+            self.print.posted.push((self.print.ticks, Box::new(f)));
+        }
+    }
+
+    /// The start of a frame of the print windows: the work posted in an earlier one runs, and the wait cursor shows
+    /// while the PDF is made.
+    fn run_posted(&mut self, ctx: &egui::Context) {
+        self.print.ticks += 1;
+        let now = self.print.ticks;
+        let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.print.posted).into_iter().partition(|(at, _)| *at < now);
+        self.print.posted = later;
+        if !self.print.posted.is_empty() {
+            ctx.request_repaint();
+        }
+        for (_, f) in due {
+            f(self);
+        }
+    }
+
+    /// Every posted work, now (tests).
+    #[cfg(test)]
+    pub fn run_posted_now(&mut self) {
+        for (_, f) in std::mem::take(&mut self.print.posted) {
+            f(self);
+        }
     }
 
     /// The pages document `di` has on paper `paper` of [`PDF_PAPERS`] with its ticks and the page setup (nothing ticked
@@ -397,6 +470,20 @@ impl App {
     /// The dialog's OK: the pages are made first, here, one page at a time (each scene walked into the PDF and
     /// dropped), and the file is written when the save dialog (outside the frame, #190) answers.
     fn save_pdf_run(&mut self, di: usize, choice: &PdfChoice) {
+        // The pages are made after this frame, which shows the wait cue first (#342).
+        self.print.pdf_busy = true;
+        self.status = "Создание PDF…".into();
+        let choice = choice.clone();
+        self.post_work(true, move |app| app.save_pdf_make(di, &choice));
+    }
+
+    /// The posted half of [`save_pdf_run`]: the pages, then the save dialog.
+    fn save_pdf_make(&mut self, di: usize, choice: &PdfChoice) {
+        self.print.pdf_busy = false;
+        self.status.clear();
+        if di >= self.docs.len() {
+            return;
+        }
         let pdf = match self.pdf_bytes(di, choice) {
             Ok(pdf) => pdf,
             Err(e) => {
@@ -466,6 +553,7 @@ impl App {
             win_group(ui, dlu(client, 8, 76, 204, 28), "Бумага");
             if let Some(k) = win_combo_list(ui, dlu(client, 16, 87, 188, 12), egui::Id::new("fv_save_pdf_paper"), &names, dlg.choice.paper, true) {
                 dlg.choice.paper = k;
+                dlg.paper_pending = false;
             }
             crate::dialogs::group_start(ui);
             ok = win_button(ui, dlu(client, 102, 108, 50, 14), "OK", true).clicked();
@@ -493,7 +581,12 @@ impl App {
 
     /// The print and page-setup dialogs (ours: Linux, macOS; Windows has the system's).
     pub fn print_windows(&mut self, ctx: &egui::Context) {
+        self.run_posted(ctx);
         self.save_pdf_ui(ctx);
+        // The frame that took OK is the one that shows the cue (the pages are made after it).
+        if self.print.pdf_busy {
+            ctx.set_cursor_icon(egui::CursorIcon::Wait);
+        }
         #[cfg(not(windows))]
         {
             self.print_dialog_ui(ctx);
@@ -973,6 +1066,7 @@ mod tests {
         // A bad range refuses OK.
         app.dispatch(Command::SavePdf);
         app.print.pdf_dlg.as_mut().unwrap().choice = PdfChoice { paper: 1, all: false, text: "4-2".into() };
+        app.print.pdf_dlg.as_mut().unwrap().paper_pending = false;
         press(&ctx, &mut app, egui::Key::Enter);
         let d = app.print.pdf_dlg.as_ref().expect("the dialog stays");
         assert_eq!(d.error, Some(crate::printout::printmath::RangeError::Reversed));
@@ -981,7 +1075,10 @@ mod tests {
         // A good one: the file dialog opens (a cancelled answer writes nothing) and the choice is kept.
         app.print.pdf_dlg.as_mut().unwrap().choice.text = "2-3".into();
         press(&ctx, &mut app, egui::Key::Enter);
-        assert!(app.print.pdf_dlg.is_none() && app.sysdlg_busy());
+        assert!(app.print.pdf_dlg.is_none() && !app.sysdlg_busy() && app.print.pdf_busy, "OK: the pages wait for after the frame");
+        assert_eq!(crate::printout::PAGES_RENDERED.with(|c| c.get()), before, "none made inside the frame");
+        app.run_posted_now();
+        assert!(app.sysdlg_busy() && !app.print.pdf_busy);
         assert_eq!(crate::printout::PAGES_RENDERED.with(|c| c.get()) - before, 2, "only the range's pages are made");
         tx.send(None).unwrap();
         for _ in 0..400 {
@@ -1031,6 +1128,7 @@ mod tests {
             }
             let before = crate::printout::PAGES_RENDERED.with(|c| c.get());
             keys(&ctx, &mut app, &mut t);
+            app.run_posted_now();
             let made = crate::printout::PAGES_RENDERED.with(|c| c.get()) - before;
             (app, made)
         };
@@ -1155,6 +1253,51 @@ mod tests {
         }
     }
 
+    /// #342: OK shows the wait cue and makes the PDF in a later frame (not the one that pressed OK); the paper the user
+    /// chose before the default printer's was read is kept; a second save is refused while one is made.
+    #[test]
+    fn the_pdf_is_made_after_the_frame_that_asked_with_a_wait_cue() {
+        let (_guard, tx) = crate::sysdlg::testing::gate();
+        let mut app = App::new();
+        app.persist = false;
+        app.dispatch(Command::Demo);
+        app.docs[0].print_ticks = [true, true, true, true, true];
+        let ctx = egui::Context::default();
+        let letter = spool::Paper::whole("Letter", (215.9, 279.4));
+        spool::stub::with_paper(letter, || {
+            app.dispatch(Command::SavePdf);
+            // The user picks A3 before the printer's paper arrives.
+            let d = app.print.pdf_dlg.as_mut().unwrap();
+            d.choice.paper = 2;
+            d.paper_pending = false;
+            frame(&ctx, &mut app, vec![]);
+            frame(&ctx, &mut app, vec![]);
+        });
+        assert_eq!(app.print.pdf_dlg.as_ref().unwrap().choice.paper, 2, "the user's choice stays");
+        let before = crate::printout::PAGES_RENDERED.with(|c| c.get());
+        frame(&ctx, &mut app, vec![]);
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1200.0, 900.0))),
+            events: vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }],
+            ..Default::default()
+        };
+        let out = ctx.run(raw, |ctx| app.print_windows(ctx));
+        // The frame that took OK made nothing; it shows the cue.
+        assert!(app.print.pdf_busy && app.status.starts_with("Создание PDF"), "{}", app.status);
+        assert_eq!(out.platform_output.cursor_icon, egui::CursorIcon::Wait, "the frame shows the wait cursor");
+        assert_eq!(crate::printout::PAGES_RENDERED.with(|c| c.get()), before);
+        app.dispatch(Command::SavePdf);
+        assert!(app.print.pdf_dlg.is_none(), "no second dialog while one is made");
+        // A later frame makes the pages and opens the save dialog.
+        for _ in 0..3 {
+            frame(&ctx, &mut app, vec![]);
+        }
+        assert!(!app.print.pdf_busy && app.sysdlg_busy(), "made, the save dialog is up");
+        assert!(crate::printout::PAGES_RENDERED.with(|c| c.get()) > before);
+        assert!(app.status.is_empty(), "the cue is gone: {}", app.status);
+        tx.send(None).unwrap();
+    }
+
     /// A refusal's reason is worked out again for another paper: «7» is past the end on A4, fine on a paper with more
     /// pages; and the dialog starts on the default printer's paper.
     #[test]
@@ -1166,7 +1309,11 @@ mod tests {
         app.docs[0].print_ticks = [true, true, true, true, true];
         let ctx = egui::Context::default();
         let letter = spool::Paper::whole("Letter", (215.9, 279.4));
-        spool::stub::with_paper(letter, || app.dispatch(Command::SavePdf));
+        spool::stub::with_paper(letter, || {
+            app.dispatch(Command::SavePdf);
+            assert_eq!(app.print.pdf_dlg.as_ref().unwrap().choice.paper, 0, "the printer is not asked inside the frame");
+            app.run_posted_now();
+        });
         assert_eq!(PDF_PAPERS[app.print.pdf_dlg.as_ref().unwrap().choice.paper].0, "Letter", "the default printer's paper");
         let n_letter = app.print.pdf_dlg.as_ref().unwrap().count.1;
         {
@@ -1520,6 +1667,7 @@ mod tests {
             assert!(app.print.pdf_dlg.is_some() && !app.sysdlg_busy(), "the small dialog comes first");
             let ctx = egui::Context::default();
             press(&ctx, &mut app, egui::Key::Enter);
+            app.run_posted_now();
             let made = crate::printout::PAGES_RENDERED.with(|c| c.get()) - before;
             assert!(made >= 2, "the pages are made before the dialog answers: {made}");
             assert!(app.sysdlg_busy(), "the save dialog is up");
@@ -1748,6 +1896,7 @@ mod tests {
             let (_guard, _tx) = crate::sysdlg::testing::gate();
             app.dispatch(Command::SavePdf);
             press(&ctx, &mut app, egui::Key::Enter);
+            app.run_posted_now();
             assert!(app.sysdlg_busy());
             app.dispatch(Command::Print);
             assert!(app.print.task.is_none(), "no print window over another system dialog");
