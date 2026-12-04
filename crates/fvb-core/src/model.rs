@@ -1,4 +1,4 @@
-//! Data model for a FastView `.fvb` characteristic library and evaluation of a
+//! Data model for a `.fvb` characteristic library and evaluation of a
 //! characteristic (settings -> concrete geometry) against the expression engine.
 
 use crate::expr::{Context, Expr, FormulaError};

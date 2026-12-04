@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""How much of FastView.exe our notes cover: the program's own functions
+"""How much of the original executable our notes cover: the program's own functions
 (call targets and vtable slots below the library code), which of them the
 notes cite (any address inside a function counts), and the uncited ones —
 largest first, each labelled with its class (from `index/symbols.tsv`) or,

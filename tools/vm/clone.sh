@@ -43,7 +43,7 @@ main=$(dirname "$(git -C "$repo" rev-parse --path-format=absolute --git-common-d
 orig=${FV_ORIG:-$main/extracted/stage1}
 records=${FV_RECORDS:-$HOME/Downloads}
 shots=${FV_SHOTS:-$PWD}
-ours=$repo/target/x86_64-pc-windows-gnu/release/fastview.exe
+ours=$repo/target/x86_64-pc-windows-gnu/release/castor.exe
 G='C:\Users\tbuser\fv-test'
 
 load() {
@@ -83,14 +83,14 @@ push_ours() {
     # The skip trusts the clone's own file, not the host's mark: the hash of what is there now.
     local there=""
     if [ -z "${FV_FORCE:-}" ]; then
-        there=$(tb_exec "certutil -hashfile $G\\ours\\fastview.exe SHA256" 2>/dev/null </dev/null |
+        there=$(tb_exec "certutil -hashfile $G\\ours\\castor.exe SHA256" 2>/dev/null </dev/null |
             tr -d ' \r' | grep -iE '^[0-9a-f]{64}$' | head -1 | tr 'A-F' 'a-f' || true)
     fi
     if [ -n "$there" ] && [ "$there" = "$h" ]; then
         echo "ours: unchanged (sha256 ${h:0:12}), not pushed again" >&2
         return 0
     fi
-    tb_push "$ours" "$G\\ours\\fastview.exe"
+    tb_push "$ours" "$G\\ours\\castor.exe"
 }
 
 case ${1:-} in
@@ -137,12 +137,12 @@ run)
     [ -n "${FV_NOMAX:-}" ] || keys="% ;x;;$keys"
     tb_exec "powershell -NoProfile -ExecutionPolicy Bypass -File $H\\cleanup.ps1" >/dev/null 2>&1 || true
     stop_onedrive
-    if [ "$who" = o ]; then exe="$G\\FastView5\\FastView.exe"; extra=""; else exe="$G\\ours\\fastview.exe"; extra="-Soft"; fi
+    if [ "$who" = o ]; then exe="$G\\FastView5\\FastView.exe"; extra=""; else exe="$G\\ours\\castor.exe"; extra="-Soft"; fi
     if [ -n "${FV_FRESH:-}" ]; then
         if [ "$who" = o ]; then
             tb_exec 'powershell -NoProfile -Command "Get-ChildItem HKCU:\Software | Get-ChildItem | Where-Object PSChildName -like *FastView | Remove-Item -Recurse"'
         else
-            tb_exec 'if exist "%APPDATA%\fastview-rea" rmdir /s /q "%APPDATA%\fastview-rea"'
+            tb_exec 'if exist "%APPDATA%\fastview-rea" rmdir /s /q "%APPDATA%\fastview-rea" & if exist "%APPDATA%\castor" rmdir /s /q "%APPDATA%\castor"'
         fi
     fi
     # drive.ps1's exit code is the run's: 3 = the program died or showed no window before the first key (nothing was

@@ -1,9 +1,9 @@
-# Factual indexes of FastView.exe
+# Factual indexes of the original executable
 
 Facts about the original program's binary — addresses, ids and names —
 for anyone who wants to follow the notes in a disassembler. Nothing here is
 code or text of the original: no disassembly, no decompiled code, no
-resource strings. They describe `FastView.exe` with sha256
+resource strings. They describe the original's executable with sha256
 `6c503790d13d9d2d0b80711f27b4daba57b209462cfb626cc5a6f719c150d046`
 (image base `0x400000`); get your own copy as described in
 [`../tools/README.md`](../tools/README.md).
@@ -19,15 +19,15 @@ resource strings. They describe `FastView.exe` with sha256
 Regenerate everything but `names.tsv` from your copy:
 
 ```bash
-python3 -I tools/index.py extracted/stage1/FastView.exe index
+python3 -I tools/index.py extracted/stage1/<original>.exe index
 ```
 
 Load the names into a disassembler:
 
 ```bash
-python3 -I tools/symbols_export.py ghidra > fastview_symbols.py   # Ghidra Script Manager
-python3 -I tools/symbols_export.py idc    > fastview_symbols.idc  # IDA: File ▸ Script file
-python3 -I tools/symbols_export.py r2     > fastview_symbols.r2   # rizin / radare2: . fastview_symbols.r2
+python3 -I tools/symbols_export.py ghidra > original_symbols.py   # Ghidra Script Manager
+python3 -I tools/symbols_export.py idc    > original_symbols.idc  # IDA: File ▸ Script file
+python3 -I tools/symbols_export.py r2     > original_symbols.r2   # rizin / radare2: . original_symbols.r2
 ```
 
 The generated scripts use each tool's standard naming calls; they were

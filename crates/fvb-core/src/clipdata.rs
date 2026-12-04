@@ -1,4 +1,4 @@
-//! «Mechanotronica FastView Clipboard Data» — the system-clipboard document
+//! «CASTOR Clipboard Data» — the system-clipboard document
 //! of 57634 Копировать / 57637 Вставить (`0x430af0` + `0x427f20` write,
 //! `0x45ad02` + `0x424cb0` read; ledger L9.20).
 //!
@@ -12,6 +12,9 @@
 
 use crate::settree::Node;
 use crate::views::fmt_g;
+
+/// The name the clipboard format is registered under (Windows `RegisterClipboardFormatW`).
+pub const FORMAT_NAME: &str = "CASTOR Clipboard Data";
 
 /// The record part of the clipboard document.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -233,7 +236,7 @@ pub fn merged_header(own: &HeaderSide, clip: &HeaderSide) -> String {
         )
     };
     format!(
-        "Механотроника. FastView, Объединенная осциллограмма\r\nИсходные осциллограммы: \r\n{}\r\n\r\n{}\r\n",
+        "CASTOR, Объединенная осциллограмма\r\nИсходные осциллограммы: \r\n{}\r\n\r\n{}\r\n",
         side(own, "1) Осциллограмма 1\r\n"),
         side(clip, "2) Осциллограмма 2\r\n")
     )
@@ -303,18 +306,27 @@ mod tests {
     }
 
     #[test]
+    fn the_clipboard_names_only_the_program() {
+        let h = HeaderSide { title: "A", station: "S", block: "1", start: "d", comment: "" };
+        for text in [FORMAT_NAME.to_string(), merged_header(&h, &h)] {
+            assert!(text.contains("CASTOR"), "{text}");
+            assert!(!text.to_lowercase().contains("fastview") && !text.contains("Механотрон") && !text.to_lowercase().contains("mechanotron"), "{text}");
+        }
+    }
+
+    #[test]
     fn merged_header_text() {
         let a = HeaderSide { title: "A", station: "S1", block: "1", start: "d, t", comment: "c1" };
         let b = HeaderSide { title: "B", station: "S2", block: "2", start: "d2, t2", comment: "" };
         let h = merged_header(&a, &b);
-        assert!(h.starts_with("Механотроника. FastView, Объединенная осциллограмма\r\nИсходные осциллограммы: \r\n1) Осциллограмма 1\r\nИмя осциллограммы: A\r\nСтанция:S1\r\n"));
+        assert!(h.starts_with("CASTOR, Объединенная осциллограмма\r\nИсходные осциллограммы: \r\n1) Осциллограмма 1\r\nИмя осциллограммы: A\r\nСтанция:S1\r\n"));
         assert!(h.contains("Комментарий: \r\nc1\r\n\r\n2) Осциллограмма 2\r\n"));
         assert!(h.ends_with("Комментарий: \r\n\r\n"));
         // The layout of the VM's merge of a record with no comment into itself,
         // as saved (the header values here are synthetic).
-        let s = HeaderSide { title: "DOC_1999.cfg", station: "PS4-2", block: "1", start: "19/08/2024, 10:27:43.518000", comment: "" };
-        let side = |n: u8| format!("{n}) Осциллограмма {n}\r\nИмя осциллограммы: DOC_1999.cfg\r\nСтанция:PS4-2\r\nНомер регистратора: 1\r\nНачало записи: 19/08/2024, 10:27:43.518000\r\nКомментарий: \r\n\r\n");
-        let want = format!("Механотроника. FastView, Объединенная осциллограмма\r\nИсходные осциллограммы: \r\n{}\r\n{}", side(1), side(2));
+        let s = HeaderSide { title: "rec_a.cfg", station: "S-7", block: "1", start: "11/03/2025, 09:41:07.123456", comment: "" };
+        let side = |n: u8| format!("{n}) Осциллограмма {n}\r\nИмя осциллограммы: rec_a.cfg\r\nСтанция:S-7\r\nНомер регистратора: 1\r\nНачало записи: 11/03/2025, 09:41:07.123456\r\nКомментарий: \r\n\r\n");
+        let want = format!("CASTOR, Объединенная осциллограмма\r\nИсходные осциллограммы: \r\n{}\r\n{}", side(1), side(2));
         assert_eq!(merged_header(&s, &s), want);
     }
 }

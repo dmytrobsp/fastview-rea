@@ -1,4 +1,4 @@
-//! FastView — a cross-platform reconstruction of НТЦ «Механотроника» Fast View 5,
+//! CASTOR — COMTRADE Analysis & Synthesis Tool for Oscillogram Records, a cross-platform reconstruction of a Windows viewer for fault records,
 //! the relay-protection oscillogram/characteristic analysis tool. Office-2007
 //! ribbon shell, MDI documents and a lane-based oscillogram view. Builds and runs
 //! on Linux, Windows and macOS.
@@ -143,12 +143,6 @@ fn status_reserve(right: f32, ext: f32, maximised: bool, ext_hidden: bool) -> (f
 /// 31 at 175 % and 35 at 200 %: five steps, then four).
 fn status_pane_line_offset() -> f32 {
     dpi::measured5([18.0, 23.0, 28.0, 32.0, 36.0])
-}
-
-/// How much further right the extended pane's text starts in the older looks than `status_text_inset` puts it (clone:
-/// the original's ink 3 px further right than ours at 125 % (after the bracket fix) and, by the first run, 3 at 150 %; 100 % none, 175 / 200 % held).
-fn status_ext_text_shift() -> f32 {
-    dpi::measured5([0.0, 3.0, 3.0, 3.0, 3.0])
 }
 
 /// The older looks' pane line at `x`: one pixel wide, 4 px short of the status bar's top and bottom.
@@ -548,7 +542,7 @@ fn main() -> eframe::Result<()> {
         return soft("FV_SOFTWARE");
     }
     let r = eframe::run_native(
-        "FastView",
+        app::APP_TITLE,
         options,
         Box::new(|cc| {
             let app = make_app(&cc.egui_ctx, &args, inst_dir.as_deref(), own_caption, scale, placement);
@@ -563,7 +557,7 @@ fn main() -> eframe::Result<()> {
     // over in a new process of its own.
     #[cfg(windows)]
     if let Err(e) = &r {
-        eprintln!("fastview: {e}");
+        eprintln!("castor: {e}");
         let exe = std::env::current_exe().map_err(|e| eframe::Error::AppCreation(e.into()))?;
         let status = std::process::Command::new(exe).args(std::env::args_os().skip(1)).env("FV_SOFTWARE", "1").status();
         return status.map(|_| ()).map_err(|e| eframe::Error::AppCreation(e.into()));
@@ -1029,8 +1023,8 @@ impl App {
         // As the VM shows it: a 1 px line on top of a light band, six panes
         // with no separators — 27 / 40 × "_" templates (`0x4729b0`), each
         // `status_pane_w` wide (the "_" 5 / 6 / 7 px, + 18) with the text
-        // `status_text_inset` in, left-aligned — and the extended element,
-        // `status_ext_w` wide (135 / 157 / 189 px) on a darker band behind a light edge, its text 16 px in.
+        // `status_text_inset` in, left-aligned. The original's extended element
+        // (`status_ext_w` wide) is not shown in ours (see below).
         let r = ui.max_rect();
         let painter = ui.painter();
         let band = |c0: egui::Color32, c1: egui::Color32, rr: egui::Rect| {
@@ -1080,7 +1074,7 @@ impl App {
         // A normal (not maximised) window's last pane also holds the size grip
         // (see [`status_reserve`]).
         let maximised = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-        let (ext_w, room) = status_reserve(r.right(), status_ext_w(), maximised, self.status_hidden[6]);
+        let (_, room) = status_reserve(r.right(), status_ext_w(), maximised, true);
         let hidden = self.status_hidden;
         // A hidden pane leaves no gap: the rest move left (VM). A pane that does not fit before the extended one is
         // not shown (VM, 150 % at 1280 px: «Гор. визир 2:» and the panes after it gone); a later pane narrow
@@ -1091,28 +1085,8 @@ impl App {
             let clip = egui::Rect::from_min_max(egui::pos2(x, r.top()), egui::pos2(x + w - 2.0, r.bottom()));
             painter.with_clip_rect(clip).text(egui::pos2(x + status_text_inset(), r.center().y), egui::Align2::LEFT_CENTER, text, font.clone(), p.status_text);
         }
-        // The last pane: 135 px at the right (VM), its own rows and a light
-        // and a dark column at its left in the Office 2007 styles.
-        let ext = egui::Rect::from_min_max(egui::pos2(r.right() - ext_w, r.top() + 1.0), r.right_bottom());
-        let ext_shown = !self.status_hidden[6];
-        if !ext_shown {
-            // Hidden from the menu: the bar's own face there.
-        } else if let (None, Some(b)) = (p.status_flat, p.bands) {
-            let pane = egui::Rect::from_min_max(egui::pos2(ext.left() - 1.0, r.top()), r.right_bottom());
-            rows(painter, pane, &b.status_pane);
-            painter.vline(ext.left() - 0.5, ext.y_range(), egui::Stroke::new(1.0f32, b.pane_edge[0]));
-            painter.vline(ext.left() + 0.5, ext.y_range(), egui::Stroke::new(1.0f32, b.pane_edge[1]));
-        } else if p.status_flat.is_none() {
-            let dark = p.status_bg.lerp_to_gamma(p.accent, 0.35);
-            painter.add(band(dark.lerp_to_gamma(egui::Color32::WHITE, 0.3), dark, ext));
-            painter.vline(ext.left() + 0.5, ext.y_range(), egui::Stroke::new(1.0f32, p.status_bg.lerp_to_gamma(egui::Color32::WHITE, 0.6)));
-        }
-        if ext_shown {
-            // Its text starts 16 px in (clone: ink 17 px from the pane's edge at 100 %, further in the older looks at
-            // 125 / 150 %).
-            let shift = if p.status_flat.is_some() { status_ext_text_shift() } else { 0.0 };
-            painter.text(egui::pos2(ext.left() + 16.0 + shift, ext.center().y), egui::Align2::LEFT_CENTER, "НТЦ Механотроника", font, p.status_text);
-        }
+        // The original's last pane (135 px at the right, its own band) held its maker's name; ours has nothing to put
+        // there, so the pane is never shown: the bar's own face there, as the original's with the pane hidden.
         // The size grip, in a normal window only (the visual style's gripper).
         self.status_grip = (!maximised).then(|| egui::Rect::from_min_max(egui::pos2(r.right() - 11.0, r.bottom() - 11.0), r.right_bottom()));
         if !maximised {
@@ -1159,10 +1133,7 @@ impl App {
             crate::popmenu::mfc_frame_with(ui, true, false, |ui| {
                 crate::popmenu::title_band(ui, "Конфигурация строки состояния");
                 crate::popmenu::cut_to_screen(ui, id, at, None, |ui| {
-                    for (i, t) in texts.iter().map(String::as_str).chain(Some("НТЦ Механотроника")).enumerate() {
-                        if i == 6 {
-                            crate::popmenu::panel_separator(ui);
-                        }
+                    for (i, t) in texts.iter().map(String::as_str).enumerate() {
                         if crate::popmenu::mark_item_keys(ui, "", Some(t), true, (!self.status_hidden[i]).then_some("✓"), false).clicked() {
                             toggle = Some(i);
                         }
@@ -1347,7 +1318,7 @@ impl App {
         let work = egui::vec2(monitor.x, (monitor.y - if cfg!(windows) { 48.0 } else { 0.0 }).max(size.y));
         let at = ((work - size) / 2.0).max(egui::Vec2::ZERO).to_pos2();
         let builder = egui::ViewportBuilder::default()
-            .with_title("FastView")
+            .with_title(app::APP_TITLE)
             .with_decorations(false)
             .with_always_on_top()
             .with_resizable(false)
@@ -1360,9 +1331,9 @@ impl App {
                 let p = ui.painter();
                 lanes::gradient(p, r, egui::Color32::from_rgb(44, 92, 142), egui::Color32::from_rgb(60, 118, 172));
                 let white = egui::Color32::WHITE;
-                p.text(r.left_top() + egui::vec2(28.0, 34.0), egui::Align2::LEFT_TOP, "Fast View 5", egui::FontId::proportional(40.0), white);
-                p.text(r.left_top() + egui::vec2(30.0, 96.0), egui::Align2::LEFT_TOP, "Программа для просмотра и анализа осциллограмм\nв формате COMTRADE", egui::FontId::proportional(15.0), white);
-                p.text(r.left_top() + egui::vec2(30.0, 160.0), egui::Align2::LEFT_TOP, "FastView-REA — независимая реконструкция", egui::FontId::proportional(12.0), white);
+                p.text(r.left_top() + egui::vec2(28.0, 34.0), egui::Align2::LEFT_TOP, crate::app::APP_TITLE, egui::FontId::proportional(40.0), white);
+                p.text(r.left_top() + egui::vec2(30.0, 96.0), egui::Align2::LEFT_TOP, crate::app::SPLASH_LINES.join("\n"), egui::FontId::proportional(15.0), white);
+                p.text(r.left_top() + egui::vec2(30.0, 160.0), egui::Align2::LEFT_TOP, crate::app::APP_EXPANSION, egui::FontId::proportional(12.0), white);
             });
         });
     }
@@ -1396,10 +1367,10 @@ impl App {
         if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::PointerButton { .. } | egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Copy | egui::Event::Paste(_)))) {
             ctx.request_repaint();
         }
-        // Window title «Механотроника FastView - <document>» (0x45f7d0) and
+        // Window title «CASTOR - <document>» (the original's `0x45f7d0` pattern) and
         // files dropped on the window (DragAcceptFiles).
         let title = match self.active_doc() {
-            Some(d) => format!("Механотроника FastView - {}", d.title()),
+            Some(d) => format!("{} - {}", app::APP_TITLE, d.title()),
             None => app::APP_TITLE.to_string(),
         };
         if self.window_title != title {
@@ -2076,6 +2047,8 @@ mod window_tests {
         // (shadow, dot) pairs: the lowest row's rightmost dot, the second row's, the top one.
         assert_eq!((shapes[1].0.min, shapes[5].0.min, shapes[7].0.min, shapes[11].0.min), (egui::pos2(97.0, 47.0), egui::pos2(89.0, 47.0), egui::pos2(97.0, 43.0), egui::pos2(97.0, 39.0)));
         let dark = [69, 93, 128];
+        // A dot's edge pixel may come out one level off where the bar's face under it is not the pane's band.
+        let near = |px: [u8; 3]| px.iter().zip(dark).all(|(&a, b)| (i32::from(a) - b).abs() <= 1);
         let fonts = app_fonts();
         for (native, maximised) in [(1.25, false), (1.5, false), (1.5, true), (1.0, false)] {
             dpi::set(96);
@@ -2087,7 +2060,7 @@ mod window_tests {
             };
             let px = Vec2::new(1280.0, 722.0);
             let c = raster::render_native(px, native, |ctx| device_options(ctx, Some(native)), hook, Some(&fonts), vec![vec![]; 5], |ctx| app.frame_ui(ctx));
-            let found: Vec<(usize, usize)> = (c.h - 60..c.h).flat_map(|y| (c.w - 14..c.w).map(move |x| (x, y))).filter(|&(x, y)| c.px[y * c.w + x] == dark).collect();
+            let found: Vec<(usize, usize)> = (c.h - 60..c.h).flat_map(|y| (c.w - 14..c.w).map(move |x| (x, y))).filter(|&(x, y)| near(c.px[y * c.w + x])).collect();
             if maximised {
                 assert!(found.is_empty(), "{native}: a maximised window has no grip");
                 continue;
@@ -2157,14 +2130,13 @@ mod window_tests {
         assert_eq!((Skin::OfficeXp.status_pane_line(), Skin::WinXp.status_pane_line(), Skin::Win2000.status_pane_line()), (Some(egui::Color32::from_gray(160)), Some(egui::Color32::from_gray(180)), None));
     }
 
-    /// #167 / #285 (clone, 100 - 200 %): the older looks' extended pane: its right line 18 / 23 / 28 / 32 / 36 px
-    /// from the layout's edge (the visible client's, one more than the last pixel's distance), and its text 3 px
-    /// further right than the blue look's inset puts it at the scaled looks.
+    /// #167 / #285 (clone, 100 - 200 %): the older looks' last pane: its right line 18 / 23 / 28 / 32 / 36 px
+    /// from the layout's edge (the visible client's, one more than the last pixel's distance).
     #[test]
     fn the_older_looks_extended_pane_follows_the_clone() {
-        for (d, line, shift) in [(96, 18.0, 0.0), (120, 23.0, 3.0), (144, 28.0, 3.0), (168, 32.0, 3.0), (192, 36.0, 3.0)] {
+        for (d, line) in [(96, 18.0), (120, 23.0), (144, 28.0), (168, 32.0), (192, 36.0)] {
             dpi::set(d);
-            assert_eq!((status_pane_line_offset(), status_ext_text_shift()), (line, shift), "{d}");
+            assert_eq!(status_pane_line_offset(), line, "{d}");
         }
         dpi::set(96);
     }
@@ -2505,6 +2477,57 @@ mod window_tests {
         frames(&mut app, &ctx, size, vec![key(egui::Key::A), vec![], vec![]]);
         assert!(app.top_menu.is_none(), "«A» opens no menu");
         assert!(!app.show_about);
+    }
+
+    /// What the program shows of itself carries its name and the words it stands for, and nothing of the original's
+    /// maker or of the old name: the constants of the splash screen, and the text actually painted in a frame of the
+    /// whole window and of the «О программе» window, and the window's title.
+    #[test]
+    fn the_shown_names_are_castor_alone() {
+        let banned = ["fastview", "fast view", "механотрон", "mekhanotron", "mechanotron", "нтц", "mtrele"];
+        let clean = |what: &str, shown: &str| {
+            // The repository's address (the project's own links) is the one place the old name stays.
+            let low = shown.to_lowercase().replace("fastview-rea", "");
+            for b in banned {
+                assert!(!low.contains(b), "{what}: {b:?} in {shown:?}");
+            }
+        };
+        assert_eq!((app::APP_TITLE, app::APP_EXPANSION), ("CASTOR", "COMTRADE Analysis & Synthesis Tool for Oscillogram Records"));
+        let splash = [app::APP_TITLE, app::APP_EXPANSION, &app::SPLASH_LINES.join(" ")].join(" ");
+        clean("splash", &splash);
+        let mut app = demo(&[]);
+        let ctx = egui::Context::default();
+        let size = Vec2::new(1320.0, 860.0);
+        let painted = |app: &mut App| {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(ctx.input(|i| i.time) + 0.05), ..Default::default() };
+            let out = ctx.run(raw, |ctx| app.frame_ui(ctx));
+            out.shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.visual_bounding_rect())),
+                    _ => None,
+                })
+                .collect::<Vec<(String, Rect)>>()
+        };
+        let texts = |shown: &[(String, Rect)]| shown.iter().map(|(t, _)| t.clone()).collect::<Vec<String>>();
+        frames(&mut app, &ctx, size, vec![vec![]; 3]);
+        let window = painted(&mut app);
+        clean("window", &texts(&window).join("\n"));
+        assert_eq!(app.window_title, format!("CASTOR - {}", app.active_doc().unwrap().title()));
+        // The original's last status pane (its maker's name) is gone: no text in its place at the bar's right end,
+        // while the bar's own panes still draw theirs.
+        let bar = egui::containers::panel::PanelState::load(&ctx, egui::Id::new("status")).expect("the status bar").rect;
+        let pane = Rect::from_min_max(egui::pos2(bar.right() - status_ext_w(), bar.top()), bar.right_bottom());
+        assert!(window.iter().any(|(_, r)| r.intersects(bar)), "the panes' texts drawn");
+        let inside: Vec<&String> = window.iter().filter(|(_, r)| r.intersects(pane)).map(|(t, _)| t).collect();
+        assert!(inside.is_empty(), "no last status pane: {inside:?}");
+        app.show_about = true;
+        frames(&mut app, &ctx, size, vec![vec![]; 3]);
+        let about = texts(&painted(&mut app));
+        clean("about", &about.join("\n"));
+        for want in ["CASTOR", "Просмотр и анализ осциллограмм COMTRADE", "COMTRADE Analysis & Synthesis Tool\nfor Oscillogram Records"] {
+            assert!(about.iter().any(|t| t == want), "{want:?} drawn in {about:?}");
+        }
     }
 
     /// #318: the About box stays reachable by keys: F10 → «F» (the application menu) → «X» («Дополнительно», ours)

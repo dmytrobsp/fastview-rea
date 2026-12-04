@@ -1,4 +1,4 @@
-"""FastView-REA's milestone helper: the git part of running a milestone with several implementers at once.
+"""The milestone helper: the git part of running a milestone with several implementers at once.
 
 A milestone NAME has a branch `milestone/NAME` (from main), a gate worktree `<root>/NAME/_gate` on it, and one
 branch `m/NAME/UNIT` with its own worktree `<root>/NAME/UNIT` per unit of work. The root is $FV_WORKTREES if set,

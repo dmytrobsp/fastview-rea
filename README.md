@@ -1,18 +1,20 @@
-# FastView-REA
+# CASTOR
+
+**COMTRADE Analysis & Synthesis Tool for Oscillogram Records**
 
 [![CI](https://github.com/dmytrobsp/fastview-rea/actions/workflows/ci.yml/badge.svg)](https://github.com/dmytrobsp/fastview-rea/actions/workflows/ci.yml)
 
-A clean-room, cross-platform (Linux **and** Windows) reconstruction in Rust of
-**Механотроника Fast View 5** — the relay-protection oscillogram & characteristic
-analysis tool shipped by НТЦ «Механотроника» (www.mtrele.ru) for their БМРЗ
-microprocessor protection terminals.
+A clean-room, cross-platform (Linux **and** Windows) reconstruction in Rust of a
+Windows relay-protection oscillogram & characteristic analysis tool (the
+*original*): it views fault records (COMTRADE and others) and plots protection
+characteristics.
 
 The original is a 32-bit Windows MFC application with an Office-2007 ribbon UI.
 This project reverse-engineers both its analysis engine **and its user
 interface** and reimplements them as portable Rust that builds and runs the same
 on Linux, Windows and macOS.
 
-![FastView-REA: the demo record with three визиры, the ribbon and the diagram panes](docs/screenshot.png)
+![CASTOR: the demo record with three визиры, the ribbon and the diagram panes](docs/screenshot.png)
 
 
 ## Behaviour proven by decompilation
@@ -26,7 +28,7 @@ what is still not determined), with distilled behavioural specs in
 channels).
 
 - **UI inventory**: `tools/msgmaps.py` lists every MFC message map of
-  `FastView.exe` (34 maps, ~350 handlers); each handler's behaviour was then
+  the original's executable (34 maps, ~350 handlers); each handler's behaviour was then
   decompiled — click regions, selection rules, enable/check (CMDUI) rules,
   wheel and key handling, painting.
 - **Window**: tabbed MDI documents (OneNote-style tabs), the Office-2007
@@ -50,14 +52,14 @@ Linux/macOS); proprietary bitmaps are replaced by clean-room drawings.
 
 ## What the tool does
 
-A relay engineer picks a **device block** (e.g. *БМРЗ – Защита линий*), sees its
+A relay engineer picks a **device block** (e.g. a line-protection block), sees its
 **protection characteristics** (distance protection ДЗ, differential ДЗТ/ДТО,
 loss-of-field, out-of-step, power-direction РНМ, universal shapes…), edits the
 **settings (уставки)**, and the **operate (срабатывание)** and **reset (возврат)**
 boundaries are plotted live in the impedance (R–jX) or differential (Id–Ibrake)
 plane. The full characteristic library (17 blocks, 62 characteristics) ships with
-the app and is the real `FastView.fvb` from the original, so it is useful out of
-the box. A different/updated `FastView.fvb` can be loaded via **Открыть .fvb…**.
+the app and is the original's own characteristic data file, so it is useful out of
+the box. A different/updated `.fvb` file can be loaded via **Открыть .fvb…**.
 
 ## Download
 
@@ -67,7 +69,7 @@ universal binary for Apple Silicon and Intel) are attached to each
 `main` also leaves them as CI artifacts. Each download is one archive with
 the program, this README and the licences directly inside (no folders). CI
 artifacts are zips made by GitHub, which drop the executable bit: on Linux /
-macOS run `chmod +x fastview` after unpacking one (release archives keep it).
+macOS run `chmod +x castor` after unpacking one (release archives keep it).
 On Linux the app needs GTK 3 (file dialogs) and a Wayland or X11 session.
 
 ## How it was reverse-engineered
@@ -82,17 +84,17 @@ the factual indexes (message maps, vtables, imports) and a symbol list
 naming the functions the notes describe, with a script that loads it into
 Ghidra, IDA or rizin / radare2.
 
-1. **Installer** — the `Setup_FastView.exe` is a custom installer with an MSZip
+1. **Installer** — the original's installer is a custom one with an MSZip
    CAB embedded in its PE resources (`.rsrc/1049/BIN/137`). Extracted with `7z`
-   it yields `FastView.exe` (MFC, MSVC 2013 x86), DLLs (`OscillHelper`,
-   `ZipArchive`, …), the help `FastView.chm`, and the characteristic library
-   `FastView.fvb` (UTF-16 XML).
+   it yields the executable (MFC, MSVC 2013 x86), DLLs (`OscillHelper`,
+   `ZipArchive`, …), the help file, and the characteristic library
+   (a `.fvb` file, UTF-16 XML).
 2. **Data model** — `.fvb` is XML: `blocks → characteristic → parameters / vars /
    geometry`. Every numeric attribute is an expression in a small formula
    language (`tg sin cos sqrt mod` + `^` + arithmetic; angles in **degrees**;
    Cyrillic, case-insensitive identifiers).
 3. **Engine confirmation (Ghidra)** — the `.fvb` parser dispatch was confirmed in
-   `FastView.exe`; identifiers resolve through a name-keyed map; the renderer
+   the original's executable; identifiers resolve through a name-keyed map; the renderer
    combines primitives with GDI region booleans (`PathToRegion`/`CombineRgn`),
    i.e. `type=and|or|not` → intersect / union / difference, with operate vs reset
    kept separate (`mode=on|off`).
@@ -109,8 +111,8 @@ RMS / first harmonic), invert / remove-DC / ADC counts reaching every
 consumer, channel groups, discrete channels, comments (moment / level line /
 area), визиры and status readouts, records loaded on a worker thread.
 
-**Diagrams** (docking panes): круговая (characteristics from the real
-`FastView.fvb`, impedance loci, R/X pairs), дифференциальная, векторная,
+**Diagrams** (docking panes): круговая (characteristics from the
+bundled `.fvb` library, impedance loci, R/X pairs), дифференциальная, векторная,
 частотная — each with the original's zoom/pan model, toolbars and menus.
 
 **Analysis**: Быстрый анализ as the original's channel generator (symmetric /
@@ -224,6 +226,6 @@ for x86, BSD-3-Clause, Copyright (c) 2014, Intel Corporation
 
 This is an independent, interoperable reimplementation created from behavioural
 analysis for engineers who need to view these characteristics on Linux. It
-contains no original FastView code. `FastView.fvb` is Mekhanotronika's publicly
-distributed characteristic data file (downloadable from www.mtrele.ru), used here
-as the data the tool reads, exactly as the original does.
+contains no code of the original. `assets/library.fvb` is the original's publicly
+distributed characteristic data file, used here as the data the tool reads,
+exactly as the original does.

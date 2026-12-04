@@ -1,5 +1,5 @@
-//! Embeds our own icon in `fastview.exe` (a Windows resource: Explorer and
-//! shortcuts show it). The artwork is our logo drawing (`src/icon_art.rs`,
+//! Embeds our own icon, manifest and version strings (the product name and description) in `castor.exe` (Windows
+//! resources: Explorer and shortcuts show the icon). The artwork is our logo drawing (`src/icon_art.rs`,
 //! the same one the window icon uses), rendered here at several sizes into
 //! an .ico (plain 32-bit DIB entries up to 64 px, PNG for the larger ones,
 //! as Microsoft advises); never the original's icon. The resource compiler
@@ -113,7 +113,7 @@ fn warn_if_no_windres() {
     }
     let tool = format!("{arch}-w64-mingw32-windres");
     if std::process::Command::new(&tool).arg("--version").output().is_err() {
-        println!("cargo:warning={tool} not found: fastview.exe is built without its icon resource (install MinGW's binutils or set RC)");
+        println!("cargo:warning={tool} not found: castor.exe is built without its icon resource (install MinGW's binutils or set RC)");
     }
 }
 
@@ -127,13 +127,29 @@ fn main() {
     }
     warn_if_no_windres();
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
-    fs::write(out.join("fastview.ico"), ico()).expect("write fastview.ico");
+    fs::write(out.join("castor.ico"), ico()).expect("write castor.ico");
     // Resource 1 is the lowest id: the icon Explorer shows.
-    let rc = out.join("fastview.rc");
+    let rc = out.join("castor.rc");
     // The process's manifest (RT_MANIFEST = 24, id 1): the common controls' version 6, as the original's has, so
     // the native controls and dialogs the program shows (the printing status window, the driver's dialogs) take the
     // system's visual styles. Nothing else is declared: the program sets its DPI awareness itself, in code.
     fs::copy("comctl6.manifest", out.join("comctl6.manifest")).expect("copy comctl6.manifest");
-    fs::write(&rc, "1 ICON \"fastview.ico\"\n1 24 \"comctl6.manifest\"\n").expect("write fastview.rc");
+    // The version resource (what Explorer's Properties and the task manager show): the product's name and description.
+    let version = env!("CARGO_PKG_VERSION");
+    let mut nums = version.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse::<u16>().ok());
+    let [a, b, c, d] = std::array::from_fn(|_| nums.next().unwrap_or(0));
+    let info = format!(
+        "1 ICON \"castor.ico\"\n1 24 \"comctl6.manifest\"\n\
+         1 VERSIONINFO\nFILEVERSION {a},{b},{c},{d}\nPRODUCTVERSION {a},{b},{c},{d}\nFILEOS 0x4\nFILETYPE 0x1\n\
+         BEGIN\n BLOCK \"StringFileInfo\"\n BEGIN\n  BLOCK \"040904B0\"\n  BEGIN\n\
+           VALUE \"ProductName\", \"CASTOR\\0\"\n\
+           VALUE \"FileDescription\", \"CASTOR - COMTRADE Analysis & Synthesis Tool for Oscillogram Records\\0\"\n\
+           VALUE \"OriginalFilename\", \"castor.exe\\0\"\n\
+           VALUE \"InternalName\", \"castor\\0\"\n\
+           VALUE \"FileVersion\", \"{version}\\0\"\n\
+           VALUE \"ProductVersion\", \"{version}\\0\"\n\
+          END\n END\n BLOCK \"VarFileInfo\"\n BEGIN\n  VALUE \"Translation\", 0x409, 1200\n END\nEND\n"
+    );
+    fs::write(&rc, info).expect("write castor.rc");
     embed_resource::compile(&rc, embed_resource::NONE);
 }

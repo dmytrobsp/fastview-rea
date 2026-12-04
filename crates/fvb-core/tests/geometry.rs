@@ -455,7 +455,7 @@ fn open_polypoint_closes_at_end_line_intersection() {
 /// Every shipped DIF characteristic now paints a filled operate region.
 #[test]
 fn shipped_dif_characteristics_fill() {
-    let lib = load_fvb_bytes(include_bytes!("../../../assets/FastView.fvb")).unwrap();
+    let lib = load_fvb_bytes(include_bytes!("../../../assets/library.fvb")).unwrap();
     let mut n = 0;
     for ch in lib.blocks.iter().flat_map(|b| &b.characteristics) {
         if ch.dimension != Dimension::Dif {

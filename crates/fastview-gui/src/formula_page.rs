@@ -25,7 +25,7 @@ pub struct FormulaPage {
 }
 
 /// String 3165: the `.frm` filter.
-const FRM_FILTER: &str = "Вычисляемые каналы FastView (*.frm)";
+const FRM_FILTER: &str = "Вычисляемые каналы CASTOR (*.frm)";
 
 impl App {
     /// The page's copy of the record's formula channels (`0x485e30`).

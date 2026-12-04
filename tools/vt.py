@@ -2,7 +2,7 @@
 """List primary RTTI vtables (address, demangled class, slot count) of a
 32-bit MSVC PE, via tools/msgmaps.py.
 
-Usage: python3 -I tools/vt.py <FastView.exe>
+Usage: python3 -I tools/vt.py <original.exe>
 """
 import os
 import runpy

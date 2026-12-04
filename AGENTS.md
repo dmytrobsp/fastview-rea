@@ -1,6 +1,6 @@
-# FastView-REA — instructions for coding agents
+# CASTOR — instructions for coding agents
 
-FastView-REA is a clean-room Rust / egui reconstruction of НТЦ «Механотроника» Fast View 5, a Windows viewer for
+CASTOR (COMTRADE Analysis & Synthesis Tool for Oscillogram Records; repository `dmytrobsp/fastview-rea`) is a clean-room Rust / egui reconstruction of a Windows viewer for
 fault records (COMTRADE and others) with analysis views and protection characteristics. The goal is behaviour
 identical to the original, proven by reading its binary and by side-by-side runs, with deliberate improvements where
 the original visibly fails. One maintainer owns the project and the GitHub repository `dmytrobsp/fastview-rea`; agents
@@ -14,7 +14,7 @@ holds this machine's specifics — the shared test boxes and the claim tool, the
 | Path | What |
 |---|---|
 | `crates/fvb-core` | the engine: readers / writers (COMTRADE, `.cff`), formulas, signal maths, `.fvb` characteristics |
-| `crates/fastview-gui` | the egui application (`fastview`): views, ribbon, panes, dialogs, printing, the software runner |
+| `crates/fastview-gui` | the egui application (`castor`; the crate keeps its early name until the repository is renamed): views, ribbon, panes, dialogs, printing, the software runner |
 | [docs/PROGRESS.md](docs/PROGRESS.md) | where the project stands now: latest release, the milestone in flight, next topics |
 | [docs/original/](docs/original/README.md) | the record of what the original does, item by item (`L1`–`L9.x`), and the distilled specs |
 | [docs/IMPROVEMENTS.md](docs/IMPROVEMENTS.md) | every deliberate improvement over the original, with its reason |
@@ -31,7 +31,7 @@ The work queue is [GitHub Issues](https://github.com/dmytrobsp/fastview-rea/issu
 ## Build and test
 
 ```sh
-cargo build                                             # target/debug/fastview
+cargo build                                             # target/debug/castor
 cargo test --workspace                                  # the whole suite, before every Rust commit
 tools/gates.sh                                          # clippy (Linux + Windows target), tests, publish guard: GATES-OK
 cargo build -p fastview-gui --release --target x86_64-pc-windows-gnu   # ours for a Windows clone
@@ -46,7 +46,7 @@ bump it on purpose: change `channel` in that one file, run `tools/gates.sh`, and
 ## Hard rules
 
 - **Never publish the original or raw analysis output.** Never commit or push the original program or any part of
-  it (`extracted/` — installer, `FastView.exe`, DLLs, help, `vcredist` —, carved payloads, any
+  it (`extracted/` — installer, the executable, DLLs, help, `vcredist` —, carved payloads, any
   `.exe`/`.dll`/`.chm`/`.cab`/`.msi`), nor raw analysis output: disassembly (objdump listings), decompiler pseudocode
   (Ghidra / REA output, in any form or renaming), resource / string-table / dialog dumps (`dumps/`, `notes/ui/`,
   `notes/*.txt|json|log`). They stay local and git-ignored. What is published is our own work: the Rust code, the

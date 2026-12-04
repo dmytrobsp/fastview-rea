@@ -6,7 +6,7 @@ Current state: [PROGRESS.md](../PROGRESS.md); the record itself: [original/](../
 ## The ledger's recovery section
 
 
-**Mission.** The user wants the original Mekhanotronika **Fast View 5** reversed
+**Mission.** The user wants the original program reversed
 and mapped so there is *tangible proof* that this Rust reconstruction is
 **behaviourally identical**, not approximated from screenshots. **Proceed
 AUTONOMOUSLY until completion.** Update THIS ledger at every checkpoint so any
@@ -36,7 +36,7 @@ disassembly / resource dumps; only the repo's configured email.
   material — never commit them**.
 
 **Reverse-engineering tooling (REA + Ghidra 12.1.3).** The original binary is
-`extracted/stage1/FastView.exe`
+the original's executable in `extracted/stage1/`
 (sha256 `6c503790d13d9d2d0b80711f27b4daba57b209462cfb626cc5a6f719c150d046`,
 image base `0x400000`, 9129 procedures, PDB not loaded → names are `FUN_xxxx`,
 use RTTI strings + behaviour). To drive it, call the REA MCP tools:

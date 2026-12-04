@@ -1,6 +1,6 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <blocks>
-   <block name="БМРЗ - Защита линий">
+   <block name="Защита линий">
    <characteristic name="ДЗ 1 ступень" dimension="OHM">
       <parameter name="ДЗ1_тип" default="2"/>
       <parameter name="ДЗ1_Zcp" default="10.0"/>
@@ -293,7 +293,7 @@
  </block>
  
 
- <block name="БМРЗ - Защита генераторов">
+ <block name="Защита генераторов">
     <characteristic name="1 ступень резервной дистанционной защиты" dimension="OHM">
       <parameter name="РДЗ_Zср1" default="10.0"/>
       <parameter name="РДЗ_Zсм1" default="1.0"/>
@@ -339,7 +339,7 @@
     </characteristic>  
   </block>
   
-  <block name="БМРЗ - Защита двигателей">
+  <block name="Защита двигателей">
      <characteristic name="Защита от асинхронного режима" dimension="OHM">
       <parameter name="ЗАР_Zср" default="60.0"/>
       <parameter name="ЗАР_Zсм" default="2.0"/>
@@ -349,7 +349,7 @@
     </characteristic>
    </block>
    
-   <block name="БМРЗ - Защита контактной сети 27,5 и 2х25 кВ">
+   <block name="Защита контактной сети 27,5 и 2х25 кВ">
     <characteristic name="Четырехугольная характеристика" dimension="OHM">
       <parameter name="Zср" default="10.0"/>
       <parameter name="Ксм" default="0.00"/>
@@ -432,7 +432,7 @@
   
   </block>     
   
-  <block name="БМРЗ - Защита трансформаторов">
+  <block name="Защита трансформаторов">
    <characteristic name="ДТО" dimension="DIF">
       <parameter name="ДТО_РТ" default="5.00"/>
       <var name="DtoRt" expression="ДТО_РТ"/>
@@ -523,7 +523,7 @@
   </characteristic>
   </block>
   
-       <block name="БМРЗ - Защита шин и ошиновок">
+       <block name="Защита шин и ошиновок">
    <characteristic name="ДТО" dimension="DIF">
       <parameter name="ДТО_РТ" default="5.00"/>
       <var name="DtoRt" expression="ДТО_РТ"/>
@@ -579,7 +579,7 @@
   
   </block>
   
-       <block name="БМРЗ - Защита линии">
+       <block name="Защита линии">
    <characteristic name="ДТО" dimension="DIF">
       <parameter name="ДТО_РТ" default="10.00"/>
       <var name="DtoRt" expression="ДТО_РТ"/>
@@ -648,7 +648,7 @@
   </characteristic>
     </block>
   
-     <block name="БМРЗ - Защита генераторов">
+     <block name="Защита генераторов">
    <characteristic name="ДТО" dimension="DIF">
       <parameter name="ДТО_РТ" default="5.00"/>
       <var name="DtoRt" expression="ДТО_РТ"/>
@@ -715,7 +715,7 @@
   </characteristic>
   </block>
     
-       <block name="БМРЗ - Защита двигателей">
+       <block name="Защита двигателей">
    <characteristic name="ДТО" dimension="DIF">
       <parameter name="ДТО_РТ" default="15.00"/>
       <var name="DtoRt" expression="ДТО_РТ"/>
@@ -789,7 +789,7 @@
   </characteristic>
   </block>  
   
-  <block name="БМРЗ - Защита электродвигателей (с 2025 г.в.)">
+  <block name="Защита электродвигателей (с 2025 г.в.)">
     <characteristic name="1 ступень защиты от асинхронного режима без потери возбуждения" dimension="OHM">
       <parameter name="ЗАР1_Zср" default="50.0"/>
       <parameter name="ЗАР1_Zсм" default="2.0"/>
@@ -899,7 +899,7 @@
   </characteristic>
   </block>
   
-  <block name="БМРЗ - Защита трансформаторов (с 2025 г.в.)">
+  <block name="Защита трансформаторов (с 2025 г.в.)">
    <characteristic name="ДТО" dimension="DIF">
       <parameter name="ДТО_I" default="5.00"/>
       <var name="DtoRt" expression="ДТО_I"/>
@@ -966,7 +966,7 @@
   </characteristic>   
   </block>
   
-  <block name="БМРЗ - Защита фидеров контактной сети 10 кВ (с 2025 г.в.)">
+  <block name="Защита фидеров контактной сети 10 кВ (с 2025 г.в.)">
   <characteristic name="Характеристика Сектор ДЗМФ 1 ступень" dimension="OHM">
       <parameter name="ДЗМФ1_Zср" default="10.0"/>
       <parameter name="ДЗМФ1_Ф1" default="5"/>
@@ -1030,7 +1030,7 @@
   </characteristic>   
   </block>
   
-  <block name="БМРЗ - Защита линий 6-35 кВ (с 2025 г.в.)">
+  <block name="Защита линий 6-35 кВ (с 2025 г.в.)">
    <characteristic name="ДЗМФ1 ступень" dimension="OHM">
       <parameter name="ДЗМФ1_Nхар" default="2"/>
       <parameter name="ДЗМФ1_Zcp" default="5.0"/>
@@ -1536,7 +1536,7 @@
   </characteristic>  
  </block>
     
-  <block name="БМРЗ - Защита генераторов (с 2025 г.в.)">
+  <block name="Защита генераторов (с 2025 г.в.)">
     <characteristic name="1 ступень защиты от асинхронного режима без потери возбуждения" dimension="OHM">
       <parameter name="ЗАР1_Zср" default="50.0"/>
       <parameter name="ЗАР1_Zсм" default="2.0"/>
@@ -1644,7 +1644,7 @@
       </polypoint>
   </characteristic>
   </block>
-  <block name="БМРЗ - Защита генераторов 0.4 кВ (с 2025 г.в.)">
+  <block name="Защита генераторов 0.4 кВ (с 2025 г.в.)">
    <characteristic name="ДЗТ НП" dimension="DIF">
       <parameter name="ДЗТ_НП_нач" default="0.30"/>      
       <parameter name="ДЗТ_НП_Кторм" default="0.30"/>

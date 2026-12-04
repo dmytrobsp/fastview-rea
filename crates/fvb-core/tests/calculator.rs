@@ -1,5 +1,5 @@
 //! Behaviour of the formula language pinned to the decompiled `Calculator`
-//! in the original `FastView.exe` (ledger L2). Each test names the address
+//! in the original executable (ledger L2). Each test names the address
 //! whose code it reproduces.
 
 use fvb_core::expr::{eval_str, Context, ExprError};

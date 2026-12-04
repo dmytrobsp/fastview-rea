@@ -1,4 +1,4 @@
-//! The clipboard that carries «Mechanotronica FastView Clipboard Data»
+//! The clipboard that carries «CASTOR Clipboard Data»
 //! (ledger L9.20). On Windows it is the system clipboard under that
 //! registered format (`0x404f5e`, UTF-16 text with a trailing NUL, no other
 //! format); elsewhere a file in our settings folder stands in for it, so two
@@ -106,7 +106,7 @@ mod win {
     use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 
     fn format() -> u32 {
-        let name: Vec<u16> = "Mechanotronica FastView Clipboard Data".encode_utf16().chain(Some(0)).collect();
+        let name: Vec<u16> = fvb_core::clipdata::FORMAT_NAME.encode_utf16().chain(Some(0)).collect();
         // SAFETY: a NUL-terminated wide string.
         unsafe { RegisterClipboardFormatW(name.as_ptr()) }
     }

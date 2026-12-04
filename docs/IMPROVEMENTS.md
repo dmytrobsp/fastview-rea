@@ -1,8 +1,8 @@
 # Deliberate differences from the original
 
-FastView-REA reproduces Fast View 5's behaviour; where it behaves
+CASTOR reproduces the original's behaviour; where it behaves
 differently on purpose — an improvement — the difference is listed here.
-Each entry says what the original does (addresses in `FastView.exe` /
+Each entry says what the original does (addresses in the original's executable /
 `mfc120u.dll` as references), what ours does, and why, with the issue or
 pull request it came from. Differences we know of and don't fix are a
 separate list: [ACCEPTED-DIFFERENCES.md](ACCEPTED-DIFFERENCES.md). A difference listed in neither
@@ -14,10 +14,24 @@ misbehaves and the better behaviour is obvious (the maintainer,
 
 ## Extras
 
-- **«Дополнительно (FastView-REA)»** in the application menu: our own
+- **«Дополнительно (CASTOR)»** in the application menu: our own
   commands (demo record, CSV / PNG export, `.fvb` loading). The original has
   no such submenu. Reason: tools for the reconstruction and for users, kept
   apart from the original's menu so its items stay where they are.
+- **The program's own name, CASTOR (#344).** The original shows its maker's name and logo, its site and contacts, in
+  its window title, «О программе», the splash screen, the status bar's last pane and the printed page (a logo in the
+  header, a footer naming the maker with its site). Ours shows only its own name, CASTOR (COMTRADE Analysis &
+  Synthesis Tool for Oscillogram Records): the title «CASTOR - <document>», the splash and «О программе» with the
+  name and the words it stands for, an empty slot where the header's logo was, no last status-bar pane, the footer «Отчет сформирован
+  программой CASTOR». The executable is `castor` / `castor.exe`, with its own Windows version strings. The clipboard
+  format is registered as «CASTOR Clipboard Data», so copied channels pass between instances of ours, not between
+  ours and the original. The settings live in a `castor` folder beside the old `fastview-rea` one; while the new
+  folder has no settings file the old one is read (once; the next save writes the new file and the old one is left
+  alone). The bundled library's block names lost the device-line prefix («<line> - <block>» became «<block>»), so a
+  record's `.set` saved by ours names its block in a way the original does not know; a `.set` from the original or
+  from ours up to 0.7.3 still finds its block (the one named by the saved name's part after its first « - ») with its
+  уставки, and is rewritten with the new name at its next block save. Reason: the maintainer's decision (#344): the
+  project no longer carries the original's maker or name.
 
 ## Records (COMTRADE, #8)
 
@@ -194,7 +208,7 @@ misbehaves and the better behaviour is obvious (the maintainer,
   (`0x10086f3a`; clone at 100 %: 4 px stays docked, 5 px floats the pane
   with the pointer still on it), and keeps the arrow cursor: the four-way
   move cursor in its docking code (`0x100d66dd`, `0x100d75a8`) is set only in the
-  immediate, non-smart docking mode, which FastView does not use; the
+  immediate, non-smart docking mode, which the original does not use; the
   clone showed the arrow at 0 / 3 / 4 / 5 px and, with the button held,
   at 8 px (a reading under mouse capture, so the binary is the firmer
   evidence). Ours floats at the same distance and shows the four-way move
@@ -381,7 +395,7 @@ misbehaves and the better behaviour is obvious (the maintainer,
   shielded too (a click on the taskbar or a topmost window is taken in both). Reason: a pick's click must never reach another program; the user's decision of
   2026-11-30 (#276).
 - **No help UI (#56).** The original's «?» on the tab row is a split button: its face opens the help file
-  (FastView.chm), its arrow opens a menu of «Помощь» (enabled, with its image; it opens the same help file) and
+  (its help file), its arrow opens a menu of «Помощь» (enabled, with its image; it opens the same help file) and
   «О программе...»; its tooltip offers the help topics; and «Параметры страницы» has a «Справка» button
   (PSD_SHOWHELP). Ours ships no help file: the «?» button's menu was cut to «О программе...» alone and the tooltip said «О программе»
   (the button itself was then removed, #318, below), and Page Setup has no «Справка» (the other

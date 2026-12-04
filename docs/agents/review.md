@@ -30,7 +30,7 @@ verbatim: they are its attention lens.
 Fill the brackets; give the reviewer nothing else from the controller's own view (no hypotheses, no "don't flag").
 
 ```
-You are reviewing one unit of FastView-REA (a clean-room Rust / egui reconstruction of Fast View 5; behaviour
+You are reviewing one unit of CASTOR (a clean-room Rust / egui reconstruction of a Windows viewer; behaviour
 identical to the original, deliberate improvements documented). This is a gate before the unit merges into its
 milestone branch; a whole-milestone review happens separately.
 
@@ -49,7 +49,7 @@ look outside it only for a risk you can name, and name it.
 Tests: the implementer ran them and its report carries the evidence (commands and output) — a claim of passing
 tests without that evidence is a finding. Don't re-run the suite; run a focused test (or a mutation: remove a fix, see its
 test fail) only when the code raises a specific doubt — tests that pass without their fix are Important findings.
-The original: check claims about its behaviour against [MAIN]/extracted/stage1/FastView.exe (MFC:
+The original: check claims about its behaviour against the original's executable in [MAIN]/extracted/stage1/ (MFC:
 extracted/mfc/mfc120u.dll) with objdump where a finding depends on them.
 User data: compare the change's test data and texts against the users' records in [MAIN]/extracted/samples/ — any
 value, name, label or line taken from one is a Critical finding (report the match, never quote it).
@@ -68,7 +68,7 @@ asserts nothing or passes without its fix. **Minor** — polish, coverage that c
 ## Scoped re-review prompt
 
 ```
-You are re-reviewing one fix round of a FastView-REA unit. Same rules as the review (AGENTS.md in [MAIN];
+You are re-reviewing one fix round of a CASTOR unit. Same rules as the review (AGENTS.md in [MAIN];
 read-only; no subagents; prose only).
 The findings under verification: [FINDINGS, verbatim]
 The fix: [REPORT_FILE] (fix reports appended at the end — where the implementer disputes a finding, its evidence is

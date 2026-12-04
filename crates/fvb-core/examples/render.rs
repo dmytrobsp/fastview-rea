@@ -25,7 +25,7 @@ fn main() {
     let block_idx: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
     let out = args.get(2).cloned().unwrap_or_else(|| "/tmp/fv.png".into());
 
-    let lib = load_fvb_bytes(include_bytes!("../../../assets/FastView.fvb")).unwrap();
+    let lib = load_fvb_bytes(include_bytes!("../../../assets/library.fvb")).unwrap();
     let block = &lib.blocks[block_idx];
     eprintln!("block {block_idx}: {}", block.name);
 

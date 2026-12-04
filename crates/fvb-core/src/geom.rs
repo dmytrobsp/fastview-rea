@@ -356,7 +356,7 @@ fn combine_rows(a: RowSet, b: &RowSet, op: Combine) -> RowSet {
 /// — GDI's compatible mode, the DC's default — without the box's right and
 /// bottom edges, its Béziers flattened and converted by [`scan_region`] as
 /// they are, not rounded to the grid: an even box's tips lie off the lattice,
-/// so the tip row and column have no pixel (VM: «БМРЗ - Защита генераторов
+/// so the tip row and column have no pixel (VM: «Защита генераторов
 /// (с 2025 г.в.)» scales to 64 Ом, an 8 Ом cell, not 65 / 9; 92 probes, bare
 /// and clipped by a band of rows, #283); an ellipse is drawn into a path as the box
 /// ⌊−a/2⌋…⌈a/2⌉−1 × ⌊−b/2⌋…⌈b/2⌉−1 (no right or bottom edge), the path read

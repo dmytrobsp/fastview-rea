@@ -1,5 +1,5 @@
 //! The diagram panes as MFC docking panes (`CDockablePane`, ledger L9.92):
-//! FastView creates all four with pane style 0xF — float, close, resize and
+//! The original creates all four with pane style 0xF — float, close, resize and
 //! auto-hide allowed (`0x474e10`). Each pane is a dockable unit; a unit
 //! docks on a frame edge, beside another (splitting its slot) or as a tab
 //! of another's tabbed group (a caption acts on the whole group, a tab
@@ -93,7 +93,7 @@ fn marker_size(e: Edge) -> Vec2 {
 }
 
 /// The four edge markers (`AdjustPos` `0x101347e0`): 16 px in from the
-/// frame client's edges, centred along them; FastView allows all four
+/// frame client's edges, centred along them; the original allows all four
 /// (`EnableAutoHidePanes(0xF000)`).
 pub fn edge_markers(client: Rect) -> [(Rect, Drop); 4] {
     let (cx, cy) = ((client.left() + client.right()) / 2.0, (client.top() + client.bottom()) / 2.0);
@@ -667,7 +667,7 @@ impl Docks {
 
 /// The Feature Pack's workspace (`CWinAppEx::SaveState` `0x101a9425` when
 /// the main frame closes, `LoadState` `0x101a8eea` when it loads —
-/// `m_bSaveState` is on and FastView never clears it): each pane's place
+/// `m_bSaveState` is on and the original never clears it): each pane's place
 /// and recent floating rect under `Workspace/<unit>/…`.
 pub fn store(unit: &str, d: &Dockable, v: &mut std::collections::HashMap<String, String>) {
     let place = match d.place {

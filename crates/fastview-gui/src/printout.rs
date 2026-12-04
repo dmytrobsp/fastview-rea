@@ -267,9 +267,8 @@ const S_START: &str = "Начало записи: ";
 const S_DURATION: &str = "Длительность: ";
 const S_STATION: &str = "Станция: ";
 const S_BLOCK: &str = "Номер регистратора: ";
-const S_REPORT: &str = "Отчет сформирован программой FastView";
-const S_COMPANY: &str = "ООО «НТЦ «Механотроника»";
-const S_URL: &str = "www.mtrele.ru";
+/// The footer line: the program's own name, nothing else.
+pub(crate) const S_REPORT: &str = "Отчет сформирован программой CASTOR";
 
 /// The most pixels one band of the supersampled slice raster may have (a few times the A4 page at the slice's
 /// resolution): the rasteriser's accumulator costs 12 bytes a pixel, so this is about 200 MB. A slice taller than that
@@ -517,20 +516,15 @@ impl App {
 
     /// The header (`0x405c20`) and footer (`0x406590`) of page `idx` of the
     /// job, painted around the margin rectangle `r` (screen px).
-    fn paint_decor(&self, ctx: &egui::Context, job: &Job, r: Rect, idx: usize, preview: bool) {
+    fn paint_decor(&self, ctx: &egui::Context, job: &Job, r: Rect, idx: usize) {
         let d = &self.docs[job.di];
         let (k, cur, count) = (job.dev.k(), idx + 1, job.pages.len());
         let p = ctx.layer_painter(egui::LayerId::background());
         let black = Color32::BLACK;
-        // Logo slot 50 × 42 just above R (bitmap 341 is the original's
-        // artwork: ours draws its emblem), the light band behind the header.
+        // The mark's slot 50 × 42 just above R (left empty: the header's text keeps its place), the light band behind the header.
         let (logo_w, logo_h) = (50.0, 42.0);
         let logo_top = r.top() - logo_h - 0.5;
         p.rect_filled(Rect::from_min_max(Pos2::new(r.left(), logo_top), Pos2::new(r.right(), logo_top + logo_h - 1.0 / k)), 0.0, Color32::from_rgb(243, 246, 250));
-        // Our emblem in the logo's slot (VM: the original prints its logo
-        // there).
-        let slot = Rect::from_min_size(Pos2::new(r.left(), logo_top), egui::vec2(logo_w, logo_h));
-        crate::ribbon::paint_logo(&p, Rect::from_center_size(slot.center(), egui::vec2(logo_h * 0.84, logo_h * 0.7)), Color32::from_rgb(36, 96, 155), 3.0);
         let x = r.left() + logo_w + 100.0 / k;
         let stem = header_name(d.path.as_deref());
         let t = &d.osc.time;
@@ -548,34 +542,15 @@ impl App {
         line(2.0).text(Pos2::new(x, logo_top + 1.8 * T), Align2::LEFT_TOP, line3, DECOR_FONT, black);
         // Footer: the page number only in jobs of two or more pages (at the
         // right), then
-        // the three-piece company line centred, 30 device px apart.
+        // the report line centred.
         if count > 1 {
             // At R's right edge (VM).
             p.text(Pos2::new(r.right(), r.bottom() + T), Align2::RIGHT_TOP, cur.to_string(), DECOR_FONT, black);
         }
         let width = |s: &str| ctx.fonts(|f| f.layout_no_wrap(s.to_string(), DECOR_FONT, black).size().x);
-        // The company in bold on paper: measured in the face it is drawn in.
-        let company_w = ctx.fonts(|f| {
-            let font = if preview { None } else { lanes::bold_font(f, DECOR_FONT.size) };
-            f.layout_no_wrap(S_COMPANY.to_string(), font.unwrap_or(DECOR_FONT), black).size().x
-        });
-        let whole = width(S_REPORT) + company_w + width(S_URL) + 2.0 * width("  ");
-        let gap = 30.0 / k;
-        let mut x = r.center().x - whole / 2.0;
+        let x = r.center().x - width(S_REPORT) / 2.0;
         let y = r.bottom() + 2.0 * T;
         p.text(Pos2::new(x, y), Align2::LEFT_TOP, S_REPORT, DECOR_FONT, black);
-        x += width(S_REPORT) + gap;
-        if preview {
-            p.text(Pos2::new(x, y), Align2::LEFT_TOP, S_COMPANY, DECOR_FONT, black);
-        } else {
-            lanes::bold_text(&p, Pos2::new(x, y), S_COMPANY, DECOR_FONT, black);
-        }
-        x += company_w + gap;
-        let blue = Color32::from_rgb(0, 0, 200);
-        let rect = p.text(Pos2::new(x, y), Align2::LEFT_TOP, S_URL, DECOR_FONT, blue);
-        if !preview {
-            p.hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(1.0f32 / k.max(1.0), blue));
-        }
     }
 
     /// Render page `idx` of a job: its scene on the raster target (the picture the previews and, until the vector
@@ -629,7 +604,7 @@ impl App {
             scene.fonts = scene::font_bytes(fonts);
         }
         let flat = (target == Target::Raster).then(RasterParts::flat);
-        let decor = |app: &App| raster::capture(page_scr, k, 1.0, fonts, |ctx| app.paint_decor(ctx, job, r_scr, idx, preview));
+        let decor = |app: &App| raster::capture(page_scr, k, 1.0, fonts, |ctx| app.paint_decor(ctx, job, r_scr, idx));
         let (rw, rh) = (rdev.width().max(1.0) as usize, rdev.height().max(1.0) as usize);
         match job.pages[idx] {
             // A margin rectangle with no width or height has no slice (the original's bitmap of R is empty).
@@ -2039,7 +2014,7 @@ mod dump {
             let r_scr = Rect::from_min_max(rdev.min / k, rdev.max / k);
             let page_scr = Vec2::new(dev.w as f32 / k, dev.h as f32 / k);
             let this = &*self;
-            let mut canvas = raster::render(page_scr, k, Some(fonts), |ctx| this.paint_decor(ctx, job, r_scr, idx, preview));
+            let mut canvas = raster::render(page_scr, k, Some(fonts), |ctx| this.paint_decor(ctx, job, r_scr, idx));
             let (rw, rh) = (rdev.width().max(1.0) as usize, rdev.height().max(1.0) as usize);
             match job.pages[idx] {
                 // A margin rectangle with no width or height has no slice (the original's bitmap of R is empty).

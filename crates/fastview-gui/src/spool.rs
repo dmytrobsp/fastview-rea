@@ -285,7 +285,7 @@ mod imp {
     /// owner only (mode 0600), removed when the handle drops.
     pub fn private_pdf(pdf: &[u8]) -> std::io::Result<tempfile::NamedTempFile> {
         use std::io::Write;
-        let mut file = tempfile::Builder::new().prefix("fastview-print-").suffix(".pdf").tempfile()?;
+        let mut file = tempfile::Builder::new().prefix("castor-print-").suffix(".pdf").tempfile()?;
         file.write_all(pdf)?;
         file.flush()?;
         Ok(file)
@@ -519,7 +519,7 @@ mod tests {
         let (a, b) = (imp::private_pdf(b"%PDF-1.7 a").unwrap(), imp::private_pdf(b"%PDF-1.7 b").unwrap());
         assert_ne!(a.path(), b.path(), "never the same name twice");
         let name = a.path().file_name().unwrap().to_string_lossy().into_owned();
-        assert!(name.starts_with("fastview-print-") && name.ends_with(".pdf") && !name.contains(&std::process::id().to_string()), "{name}");
+        assert!(name.starts_with("castor-print-") && name.ends_with(".pdf") && !name.contains(&std::process::id().to_string()), "{name}");
         assert_eq!(std::fs::metadata(a.path()).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::read(a.path()).unwrap(), b"%PDF-1.7 a");
         let path = a.path().to_path_buf();

@@ -2093,7 +2093,7 @@ mod tests {
         // The demo: a 1251 station and Latin channel names stay 1251.
         d.init_record_text(Encoding::Cp1251);
         assert_eq!(d.codepage, Encoding::Cp1251);
-        assert!(d.osc.station.starts_with("НТЦ"));
+        assert!(d.osc.station.starts_with("Демо"));
     }
 
     /// A record whose `.cfg` fixed UTF-8 (issue #8): that is its code page

@@ -3,7 +3,7 @@ Wine Tahoma (tahoma.ttf, tahomabd.ttf)
 
 These two fonts are Wine's own Tahoma substitutes, copied unchanged from a
 Wine build (Proton GE 11-1, share/wine/fonts). They are not Microsoft's
-Tahoma. FastView-REA uses them because their glyph widths and vertical
+Tahoma. CASTOR uses them because their glyph widths and vertical
 metrics match the Tahoma that Windows' dialogs use, so text lays out as in
 the original program.
 
@@ -20,7 +20,7 @@ Lesser General Public License, version 2.1 or later (below). They derive
 from Bitstream Vera Sans, whose licence follows the LGPL text.
 
 These files are covered by these licences, not by the MIT / Apache-2.0
-licence of FastView-REA's own code.
+licence of CASTOR's own code.
 
 -------------------------------------------------------------------------
 Bitstream Vera Fonts Copyright
