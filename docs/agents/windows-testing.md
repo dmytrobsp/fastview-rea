@@ -11,7 +11,7 @@ them and the harness keys).
 in about two minutes: the original from your own copy (`extracted/stage1/` of the main checkout; the English resource
 DLL moved aside so its UI is Russian), its VC++ 2013 runtime, ru-RU as system locale and Format (the original narrows
 names through the thread code page) with one restart, the sample records, the harness and ours
-(`target/x86_64-pc-windows-gnu/release/fastview.exe`).
+(`target/x86_64-pc-windows-gnu/release/castor.exe`).
 
 ```sh
 FV_CLONE=$HOME/.cache/fastview-rea/clone-<unit> FV_PURPOSE="fastview-rea #<N>: <what>" tools/vm/clone.sh new
@@ -51,7 +51,7 @@ and your own copy of the original. The ISO, the original and the records are par
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\vm\hyperv-base.ps1 -Iso <Windows ISO> `
-    -Orig <main checkout>\extracted\stage1 [-Records <folder with WIN_1999.cfg / .dat ...>] [-Ours <fastview.exe>]
+    -Orig <main checkout>\extracted\stage1 [-Records <folder with WIN_1999.cfg / .dat ...>] [-Ours <castor.exe>]
 ```
 
 It installs unattended (`autounattend.template.xml`: 1280 x 800, no network adapter, en-US display language, ru-RU
@@ -75,7 +75,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File $h rm             # always, 
 ```
 
 - `new` also refreshes the harness scripts from your checkout and pushes ours
-  (`target\x86_64-pc-windows-gnu\release\fastview.exe`; not again when its SHA-256 is unchanged).
+  (`target\x86_64-pc-windows-gnu\release\castor.exe`; not again when its SHA-256 is unchanged).
 - `exec CMD` is a `cmd.exe` command (stdout and exit code come back); `desk CMD` runs in the desktop session, with no
   stdout. `shot OUT.png` is the console thumbnail through Hyper-V's WMI at 1280 x 800: no window opens on the host. It is RGB565
   (5-bit red and blue), so colours read from it are approximate; for exact colours use a `SHOT` in the keys of `run` (the

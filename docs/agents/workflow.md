@@ -1,4 +1,4 @@
-# How work is done on FastView-REA
+# How work is done on CASTOR
 
 The full workflow behind [AGENTS.md](../../AGENTS.md): where things stand, the queue, running a milestone, a unit
 from brief to merge, recording what the original does, verifying, committing. Runs of the original and of ours on
@@ -232,9 +232,9 @@ repository. Only the controller runs it. Pushes run from the main checkout, whic
 - **Small verified steps**: one focused change, verified, committed; then the next.
 - **Test first**: the failing test, shown failing, then the fix. A test that passes without the fix proves nothing.
 - **Look at ours headless**: `FV_WINDOW_DUMP=<png> FV_WINDOW_SIZE=1280,800 FV_WINDOW_RECORD=<cfg>
-  FV_WINDOW_CLICK=x,y FV_WINDOW_HOVER=x,y cargo test -p fastview-gui --bin fastview window_dump` (the `window_dump`
+  FV_WINDOW_CLICK=x,y FV_WINDOW_HOVER=x,y cargo test -p fastview-gui --bin castor window_dump` (the `window_dump`
   test lists every knob); compare pixel columns with `convert x.png -crop 1xN+X+Y txt:-` against a clone's shot.
-- **Read the original**: objdump or the REA tools on `extracted/stage1/FastView.exe` (main checkout), MFC in
+- **Read the original**: objdump or the REA tools on the original's executable in `extracted/stage1/` (main checkout), MFC in
   `extracted/mfc/mfc120u.dll`; a sub-agent's claim about the binary is spot-checked by the controller.
 - **Behaviour first**: identical behaviour; small visual differences acceptable; improvements only where the original
   visibly fails, documented.

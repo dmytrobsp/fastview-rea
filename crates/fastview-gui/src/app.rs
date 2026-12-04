@@ -1,5 +1,5 @@
 //! Shared application state, document model, commands and data loading for the
-//! FastView reconstruction (ribbon UI, MDI documents, lane-based oscillogram).
+//! CASTOR application (ribbon UI, MDI documents, lane-based oscillogram).
 
 use crate::theme::Skin;
 use eframe::egui;
@@ -11,7 +11,7 @@ use num_complex::Complex64;
 use fvb_core::Library;
 use std::collections::{BTreeSet, HashMap};
 
-pub const DEFAULT_LIBRARY: &[u8] = include_bytes!("../../../assets/FastView.fvb");
+pub const DEFAULT_LIBRARY: &[u8] = include_bytes!("../../../assets/library.fvb");
 
 /// The original loads every `*.fvb` in the executable's directory (in
 /// `FindFirstFile` order, i.e. by name on NTFS) into one list. We do the same
@@ -40,7 +40,7 @@ pub fn load_libraries() -> (Library, String) {
     if names.is_empty() {
         let lib = fvb_core::load_fvb_bytes(DEFAULT_LIBRARY)
             .unwrap_or_else(|e| panic!("bundled library failed to parse: {e}"));
-        return (lib, "FastView.fvb (встроенная)".to_string());
+        return (lib, "library.fvb (встроенная)".to_string());
     }
     (lib, names.join(", "))
 }
@@ -71,7 +71,16 @@ pub enum Pane {
 
 /// The application title (`AFX_IDS_APP_TITLE` 57344): the main window's
 /// and every message box's caption (`AfxMessageBox` uses `m_pszAppName`).
-pub const APP_TITLE: &str = "Механотроника FastView";
+pub const APP_TITLE: &str = "CASTOR";
+
+/// The program's name spelled out (shown in «О программе» and on the splash screen).
+pub const APP_EXPANSION: &str = "COMTRADE Analysis & Synthesis Tool for Oscillogram Records";
+
+/// What the splash screen says under the name.
+pub const SPLASH_LINES: [&str; 2] = ["Программа для просмотра и анализа осциллограмм", "в формате COMTRADE"];
+
+/// The «О программе» window's lines under the name: what it is, in Russian and in the name's own words.
+pub const ABOUT_LINES: [&str; 3] = ["Просмотр и анализ осциллограмм COMTRADE", "COMTRADE Analysis & Synthesis Tool", "for Oscillogram Records"];
 
 /// The tab auto colours of mfc120u's `CMFCBaseTabCtrl` (more than 256
 /// colours on screen; `0x1006a9a7`), in order.
@@ -1917,7 +1926,7 @@ pub struct App {
     pub want_screenshot: Option<std::path::PathBuf>,
 
     /// Channels copied for merging oscillograms (Объединение).
-    /// The clipboard of «Mechanotronica FastView Clipboard Data».
+    /// The clipboard of «CASTOR Clipboard Data».
     pub clip: crate::sysclip::SysClip,
 
     // undo / redo of per-document view edits
@@ -3119,7 +3128,7 @@ impl App {
 
     // ---------- data loading ----------
     pub fn open_fvb(&mut self) {
-        let dlg = crate::dialogs::file_dialog().add_filter("FastView library", &["fvb"]);
+        let dlg = crate::dialogs::file_dialog().add_filter("CASTOR library", &["fvb"]);
         self.pick(crate::sysdlg::Job::Open(dlg), |app, _, picked| {
             let Some((path, _)) = picked else { return };
             if let Some(d) = app.active_doc_mut() {
@@ -3344,7 +3353,7 @@ impl App {
             self.status = "Нет осциллограммы для печати/экспорта изображения.".into();
             return;
         }
-        let dlg = crate::dialogs::file_dialog().add_filter("PNG", &["png"]).set_file_name("fastview.png");
+        let dlg = crate::dialogs::file_dialog().add_filter("PNG", &["png"]).set_file_name("castor.png");
         self.pick(crate::sysdlg::Job::Save(dlg), |app, _, picked| {
             if let Some((path, _)) = picked {
                 if let Some(d) = app.active_doc_mut() {

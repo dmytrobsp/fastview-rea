@@ -99,7 +99,7 @@ fn polygon_from_four_lines_is_a_quad() {
     }
 }
 
-const LIB: &[u8] = include_bytes!("../../../assets/FastView.fvb");
+const LIB: &[u8] = include_bytes!("../../../assets/library.fvb");
 
 #[test]
 fn parses_the_shipped_library() {

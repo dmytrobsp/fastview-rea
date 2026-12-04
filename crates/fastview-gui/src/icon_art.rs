@@ -1,7 +1,7 @@
 //! Our logo — the orb's two chevrons, blue over green — as RGBA pixels at
 //! any square size. Our own drawing (as `ribbon::paint_logo`), used twice:
 //! the window icon at start-up (`app_icon`) and, by `build.rs`, the icon
-//! resource embedded in `fastview.exe` (Explorer, shortcuts).
+//! resource embedded in `castor.exe` (Explorer, shortcuts).
 
 /// The logo over an `n` × `n` box, straight (non-premultiplied) RGBA. The
 /// geometry is the 48 px drawing scaled by `n / 48`.

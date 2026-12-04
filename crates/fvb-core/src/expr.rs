@@ -1,6 +1,6 @@
-//! Expression evaluator for the FastView formula language (`Calculator`).
+//! Expression evaluator for the formula language (`Calculator`).
 //!
-//! Reconstructed from the decompiled original (`FastView.exe`, see
+//! Reconstructed from the decompiled original (its executable, see
 //! `docs/original/` L1/L2), not inferred from the data:
 //!
 //! * **Tokenizer** (`FUN_00418c40`): the formula is lowercased (text inside

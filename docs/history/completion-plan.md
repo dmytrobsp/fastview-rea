@@ -1,7 +1,7 @@
 # Completion plan
 
-Where FastView-REA stands against its goal — **behaviour identical to
-Fast View 5, proven by reading the original binary** — and what remains, as
+Where CASTOR stands against its goal — **behaviour identical to
+the original, proven by reading the original binary** — and what remains, as
 workstreams with numbered items and exit criteria. The ledger
 (`RECONSTRUCTION_LEDGER.md`) stays the record of *what was found*; this
 file is the record of *what is left*. Every commit that closes an item ticks

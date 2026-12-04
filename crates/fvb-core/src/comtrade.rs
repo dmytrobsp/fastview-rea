@@ -26,7 +26,7 @@ pub enum ComtradeError {
     /// extension (`0x44c710`) — for a `.cff` its unpacked copy's.
     #[error("Неправильный формат файла")]
     FormatAt(String),
-    /// A CFastViewException's own text, shown alone (`0x4186a0`): the
+    /// An original exception object's own text, shown alone (`0x4186a0`): the
     /// `.sto` open's messages carry no " - <file>" detail.
     #[error("{0}")]
     Plain(String),

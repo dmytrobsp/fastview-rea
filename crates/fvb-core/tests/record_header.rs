@@ -10,8 +10,8 @@ const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.dat");
 #[test]
 fn loader_keeps_station_device_and_stamps() {
     let rec = comtrade::parse(CFG, DAT).unwrap();
-    assert_eq!(rec.device, "BMRZ-demo");
-    assert!(rec.station.starts_with("НТЦ"));
+    assert_eq!(rec.device, "demo");
+    assert!(rec.station.starts_with("Демо"));
     assert_eq!(rec.stamps.start_date, "01/01/2024");
     assert_eq!(rec.stamps.start_time, "00:00:00.000000");
     assert_eq!(rec.stamps.trigger_time, "00:00:00.030000");

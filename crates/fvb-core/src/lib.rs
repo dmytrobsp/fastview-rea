@@ -1,4 +1,4 @@
-//! `fvb-core` — a clean-room reconstruction of the FastView `.fvb`
+//! `fvb-core` — a clean-room reconstruction of the `.fvb`
 //! relay-protection characteristic engine.
 //!
 //! Pipeline: decode bytes -> [`parse::parse_library`] -> [`model::Library`];

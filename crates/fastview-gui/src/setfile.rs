@@ -953,7 +953,7 @@ impl App {
     pub fn load_settings_command(&mut self) {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
         let serial = self.docs[ai].serial;
-        let dlg = crate::dialogs::file_dialog().add_filter("Настройки осциллограммы FastView (*.set)", &["set"]).add_filter("Все файлы (*.*)", &["*"]);
+        let dlg = crate::dialogs::file_dialog().add_filter("Настройки осциллограммы CASTOR (*.set)", &["set"]).add_filter("Все файлы (*.*)", &["*"]);
         self.pick(crate::sysdlg::Job::Open(dlg), move |app, _, picked| {
             // The document the command was given for, if it is still open.
             if let (Some((path, _)), Some(ai)) = (picked, app.doc_by_serial(serial)) {

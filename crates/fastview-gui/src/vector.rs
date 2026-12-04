@@ -1172,9 +1172,10 @@ mod tests {
         let scene = decor(Target::Vector);
         let rec = Recorder::of(&scene);
         let text: String = rec.runs().map(|r| r.text.as_str()).collect();
-        for words in ["Наименование осциллограммы", "Начало записи", "ООО «НТЦ «Механотроника»", "www.mtrele.ru"] {
+        for words in ["Наименование осциллограммы", "Начало записи", crate::printout::S_REPORT, "CASTOR"] {
             assert!(text.contains(words), "{words:?} in {text:?}");
         }
+            assert!(!text.to_lowercase().contains("fastview") && !text.contains("Механотрон") && !text.contains("mtrele"), "no maker, no old name: {text:?}");
         assert!(rec.runs().any(|r| r.face.name == "tahoma-bold" && r.text.starts_with("Наименование")));
         let mut checked = 0;
         for (clip, run) in rec.clipped_runs() {

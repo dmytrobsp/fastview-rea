@@ -1,4 +1,4 @@
-//! FastView — a cross-platform reconstruction of НТЦ «Механотроника» Fast View 5,
+//! CASTOR — COMTRADE Analysis & Synthesis Tool for Oscillogram Records, a cross-platform reconstruction of a Windows viewer for fault records,
 //! the relay-protection oscillogram/characteristic analysis tool. Office-2007
 //! ribbon shell, MDI documents and a lane-based oscillogram view. Builds and runs
 //! on Linux, Windows and macOS.
@@ -548,7 +548,7 @@ fn main() -> eframe::Result<()> {
         return soft("FV_SOFTWARE");
     }
     let r = eframe::run_native(
-        "FastView",
+        app::APP_TITLE,
         options,
         Box::new(|cc| {
             let app = make_app(&cc.egui_ctx, &args, inst_dir.as_deref(), own_caption, scale, placement);
@@ -563,7 +563,7 @@ fn main() -> eframe::Result<()> {
     // over in a new process of its own.
     #[cfg(windows)]
     if let Err(e) = &r {
-        eprintln!("fastview: {e}");
+        eprintln!("castor: {e}");
         let exe = std::env::current_exe().map_err(|e| eframe::Error::AppCreation(e.into()))?;
         let status = std::process::Command::new(exe).args(std::env::args_os().skip(1)).env("FV_SOFTWARE", "1").status();
         return status.map(|_| ()).map_err(|e| eframe::Error::AppCreation(e.into()));
@@ -1111,7 +1111,7 @@ impl App {
             // Its text starts 16 px in (clone: ink 17 px from the pane's edge at 100 %, further in the older looks at
             // 125 / 150 %).
             let shift = if p.status_flat.is_some() { status_ext_text_shift() } else { 0.0 };
-            painter.text(egui::pos2(ext.left() + 16.0 + shift, ext.center().y), egui::Align2::LEFT_CENTER, "НТЦ Механотроника", font, p.status_text);
+            painter.text(egui::pos2(ext.left() + 16.0 + shift, ext.center().y), egui::Align2::LEFT_CENTER, app::APP_TITLE, font, p.status_text);
         }
         // The size grip, in a normal window only (the visual style's gripper).
         self.status_grip = (!maximised).then(|| egui::Rect::from_min_max(egui::pos2(r.right() - 11.0, r.bottom() - 11.0), r.right_bottom()));
@@ -1159,7 +1159,7 @@ impl App {
             crate::popmenu::mfc_frame_with(ui, true, false, |ui| {
                 crate::popmenu::title_band(ui, "Конфигурация строки состояния");
                 crate::popmenu::cut_to_screen(ui, id, at, None, |ui| {
-                    for (i, t) in texts.iter().map(String::as_str).chain(Some("НТЦ Механотроника")).enumerate() {
+                    for (i, t) in texts.iter().map(String::as_str).chain(Some(app::APP_TITLE)).enumerate() {
                         if i == 6 {
                             crate::popmenu::panel_separator(ui);
                         }
@@ -1347,7 +1347,7 @@ impl App {
         let work = egui::vec2(monitor.x, (monitor.y - if cfg!(windows) { 48.0 } else { 0.0 }).max(size.y));
         let at = ((work - size) / 2.0).max(egui::Vec2::ZERO).to_pos2();
         let builder = egui::ViewportBuilder::default()
-            .with_title("FastView")
+            .with_title(app::APP_TITLE)
             .with_decorations(false)
             .with_always_on_top()
             .with_resizable(false)
@@ -1360,9 +1360,9 @@ impl App {
                 let p = ui.painter();
                 lanes::gradient(p, r, egui::Color32::from_rgb(44, 92, 142), egui::Color32::from_rgb(60, 118, 172));
                 let white = egui::Color32::WHITE;
-                p.text(r.left_top() + egui::vec2(28.0, 34.0), egui::Align2::LEFT_TOP, "Fast View 5", egui::FontId::proportional(40.0), white);
-                p.text(r.left_top() + egui::vec2(30.0, 96.0), egui::Align2::LEFT_TOP, "Программа для просмотра и анализа осциллограмм\nв формате COMTRADE", egui::FontId::proportional(15.0), white);
-                p.text(r.left_top() + egui::vec2(30.0, 160.0), egui::Align2::LEFT_TOP, "FastView-REA — независимая реконструкция", egui::FontId::proportional(12.0), white);
+                p.text(r.left_top() + egui::vec2(28.0, 34.0), egui::Align2::LEFT_TOP, crate::app::APP_TITLE, egui::FontId::proportional(40.0), white);
+                p.text(r.left_top() + egui::vec2(30.0, 96.0), egui::Align2::LEFT_TOP, crate::app::SPLASH_LINES.join("\n"), egui::FontId::proportional(15.0), white);
+                p.text(r.left_top() + egui::vec2(30.0, 160.0), egui::Align2::LEFT_TOP, crate::app::APP_EXPANSION, egui::FontId::proportional(12.0), white);
             });
         });
     }
@@ -1396,10 +1396,10 @@ impl App {
         if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::PointerButton { .. } | egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Copy | egui::Event::Paste(_)))) {
             ctx.request_repaint();
         }
-        // Window title «Механотроника FastView - <document>» (0x45f7d0) and
+        // Window title «CASTOR - <document>» (the original's `0x45f7d0` pattern) and
         // files dropped on the window (DragAcceptFiles).
         let title = match self.active_doc() {
-            Some(d) => format!("Механотроника FastView - {}", d.title()),
+            Some(d) => format!("{} - {}", app::APP_TITLE, d.title()),
             None => app::APP_TITLE.to_string(),
         };
         if self.window_title != title {
@@ -2505,6 +2505,21 @@ mod window_tests {
         frames(&mut app, &ctx, size, vec![key(egui::Key::A), vec![], vec![]]);
         assert!(app.top_menu.is_none(), "«A» opens no menu");
         assert!(!app.show_about);
+    }
+
+    /// The strings the program shows of itself (window title, «О программе», the splash screen, the status pane)
+    /// carry its name and the words it stands for, and nothing of the original's maker or of the old name.
+    #[test]
+    fn the_shown_names_are_castor_alone() {
+        let shown = [app::APP_TITLE.to_string(), app::APP_EXPANSION.to_string(), app::ABOUT_LINES.join(" "), app::SPLASH_LINES.join(" ")].join("
+");
+        assert_eq!(app::APP_TITLE, "CASTOR");
+        assert_eq!(app::APP_EXPANSION, "COMTRADE Analysis & Synthesis Tool for Oscillogram Records");
+        assert!(shown.contains("CASTOR") && app::ABOUT_LINES[1..].join(" ").contains("COMTRADE Analysis & Synthesis Tool for Oscillogram Records"), "{shown}");
+        let low = shown.to_lowercase();
+        for banned in ["fastview", "fast view", "механотрон", "mekhanotron", "mechanotron", "нтц", "mtrele"] {
+            assert!(!low.contains(banned), "{banned:?} in {shown:?}");
+        }
     }
 
     /// #318: the About box stays reachable by keys: F10 → «F» (the application menu) → «X» («Дополнительно», ours)

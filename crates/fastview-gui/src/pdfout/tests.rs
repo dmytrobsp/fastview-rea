@@ -409,9 +409,10 @@ fn a_two_page_job_is_vector_pages_whose_text_extracts() {
     }
     // The text: Cyrillic as the header spells it.
     let text: String = pdf.shown_text(pages[0]).concat();
-    for words in ["Наименование осциллограммы", "Начало записи", "www.mtrele.ru"] {
+    for words in ["Наименование осциллограммы", "Начало записи", crate::printout::S_REPORT, "CASTOR"] {
         assert!(text.contains(words), "{words:?} in {text:?}");
     }
+    assert!(!text.to_lowercase().contains("fastview") && !text.contains("Механотрон") && !text.contains("mtrele"), "no maker, no old name: {text:?}");
     // Fonts: embedded, subset (a tag before the name, a fraction of Tahoma's size).
     let faces: Vec<u32> = pdf.objs.iter().filter(|(_, (d, _))| d.contains("/FontFile2")).map(|(n, _)| *n).collect();
     assert!(!faces.is_empty());

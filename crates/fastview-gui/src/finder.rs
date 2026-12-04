@@ -360,7 +360,7 @@ impl Node {
     }
 }
 
-/// The folder pane (L9.116): MFC's shell tree as FastView leaves it — one
+/// The folder pane (L9.116): MFC's shell tree as the original leaves it — one
 /// Desktop root (`0x10132fa6`), folders only, hidden ones left out
 /// (SHCONTF_FOLDERS alone, `0x10132ec6`), children read when a node is
 /// expanded, opened down to the scanned folder at start (`SelectPath`

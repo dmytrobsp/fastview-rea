@@ -1,5 +1,5 @@
 name: Feature request / Пропозиція
-description: Something FastView-REA doesn't do yet, or could do better / Чого ще немає або що можна зробити краще
+description: Something CASTOR doesn't do yet, or could do better / Чого ще немає або що можна зробити краще
 labels: ["triage"]
 body:
   - type: textarea
@@ -13,7 +13,7 @@ body:
     id: why
     attributes:
       label: Why / Навіщо
-      description: What you do today instead, or what Fast View 5 does. / Як ви робите це зараз або як це робить Fast View 5.
+      description: What you do today instead, or what the original does. / Як ви робите це зараз або як це робить оригінал.
   - type: input
     id: system
     attributes:

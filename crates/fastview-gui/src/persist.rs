@@ -40,12 +40,16 @@ pub fn time_unit(code: u8) -> Option<crate::app::TimeUnit> {
     }
 }
 
+const FILE: &str = "characteristics.tsv";
+
 fn config_file() -> Option<PathBuf> {
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from))
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("fastview-rea").join("characteristics.tsv"))
+    Some(crate::instance::default_dir()?.join(FILE))
+}
+
+/// The settings file of the program's earlier name: the new location is read from it, once, while it has no file
+/// of its own (the next save writes the new one; the old stays untouched).
+fn legacy_file() -> Option<PathBuf> {
+    Some(crate::instance::legacy_dir()?.join(FILE))
 }
 
 /// Tabs and line breaks cannot appear in a field.
@@ -84,8 +88,16 @@ impl Store {
     }
 
     pub fn load() -> Store {
-        config_file()
-            .and_then(|p| std::fs::read_to_string(p).ok())
+        Store::load_from(config_file(), legacy_file())
+    }
+
+    /// The settings of `current`; when that file is missing, those of `legacy` (the earlier name's location).
+    fn load_from(current: Option<PathBuf>, legacy: Option<PathBuf>) -> Store {
+        let text = match current {
+            Some(c) if c.exists() => std::fs::read_to_string(c).ok(),
+            _ => legacy.and_then(|l| std::fs::read_to_string(l).ok()),
+        };
+        text
             .map(|t| Store::parse(&t))
             .unwrap_or_default()
     }
@@ -110,5 +122,29 @@ mod tests {
         st.view.insert("YAnalogSize".into(), "121".into());
         st.settings.insert("Dst folder".into(), "/data/dst".into());
         assert_eq!(Store::parse(&st.serialize()), st);
+    }
+
+    /// The settings of the earlier name are read once: while the new location has no file, and never after it has one.
+    #[test]
+    fn settings_of_the_old_location_are_carried_over_once() {
+        let root = std::env::temp_dir().join(format!("castor-carry-{}", std::process::id()));
+        let (new, old) = (root.join("castor").join(FILE), root.join("fastview-rea").join(FILE));
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "view	YAnalogSize	121
+settings	Dst folder	/data/dst
+").unwrap();
+        let carried = Store::load_from(Some(new.clone()), Some(old.clone()));
+        assert_eq!(carried.view.get("YAnalogSize").map(String::as_str), Some("121"));
+        assert_eq!(carried.settings.get("Dst folder").map(String::as_str), Some("/data/dst"));
+        // The new location written (as `save` does): it alone speaks from then on.
+        std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+        let mut now = Store::default();
+        now.view.insert("YAnalogSize".into(), "99".into());
+        std::fs::write(&new, now.serialize()).unwrap();
+        let after = Store::load_from(Some(new.clone()), Some(old.clone()));
+        assert_eq!(after.view.get("YAnalogSize").map(String::as_str), Some("99"));
+        assert!(after.settings.is_empty(), "the old file is not merged in again");
+        assert!(Store::load_from(Some(root.join("none").join(FILE)), None).view.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

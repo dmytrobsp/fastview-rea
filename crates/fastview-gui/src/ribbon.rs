@@ -360,7 +360,7 @@ impl App {
                         ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
                         let title = match sub {
                             Some(AppSub::Print) => "Предварительный просмотр и печать документа",
-                            Some(AppSub::Extras) => "Дополнительно (FastView-REA)",
+                            Some(AppSub::Extras) => "Дополнительно (CASTOR)",
                             None => "Последние документы",
                         };
                         main_header(ui, title);
@@ -1270,7 +1270,6 @@ fn paint_v_gradient(ui: &egui::Ui, rect: egui::Rect, top: Color32, bottom: Color
     ui.painter().add(gradient_mesh(rect, &[(0.0, top), (rect.height(), bottom)]));
 }
 
-/// The Механотроника chevron mark (two stacked carets).
 /// The Office 2007 application button (RIBBON_BTN_MAIN, its centre in the
 /// normal / hot / pressed states): a round button with a darker rim and a
 /// glossy upper half, our logo inside.
@@ -1639,7 +1638,7 @@ fn ribbon_tab(ui: &mut egui::Ui, label: &str, p: crate::theme::Palette) -> egui:
 /// The panels of each category, left to right.
 /// Each panel: title, its layouts before collapsing.
 /// «Объединение» has one width, then its collapsed button: the original's reduction (the default one, "most steps left,
-/// ties rightmost": FastView sets no collapse order, `RecalcLayout` 0x10106b37 takes its default loop 0x10106d96, as
+/// ties rightmost": the original sets no collapse order, `RecalcLayout` 0x10106b37 takes its default loop 0x10106d96, as
 /// L9.91 says) leaves it in its full layout until «Вычисления» and «Видимость» have collapsed (the blank-titled
 /// panel with «Параметры осциллограммы» that once came last is gone, #319)
 /// (clone, 100 - 200 %, #225); its icon-only layout (`Repos` 0x101227d5) is drawable but is not a width step.
@@ -2100,7 +2099,7 @@ pub enum AppSub {
 
 /// A main-panel sub-item: the label in bold over its description (the
 /// first part of the command's string).
-/// An application-menu item: FastView gives each its large image
+/// An application-menu item: the original gives each its large image
 /// (`0x473079`: small and large index n), so the row carries a 32 px image
 /// with the text on its right.
 /// Rows 44 px (max(text, 34) + 2 × 5, `0x1011cea4`), the image at the
@@ -2697,7 +2696,7 @@ fn caption_glyph(p: &egui::Painter, r: egui::Rect, k: u8, max: bool, col: Color3
 }
 
 /// The system's caption buttons as Windows 10 / 11 draw them on the DWM
-/// frame (FastView's caption is DWM's with composition on, L9.150):
+/// frame (the original's caption is DWM's with composition on, L9.150):
 /// minimise, maximise / restore, close (red when hot), 46 px wide each.
 pub(crate) fn caption_buttons(ui: &mut egui::Ui) {
     let h = ui.available_height().max(s(22.0));

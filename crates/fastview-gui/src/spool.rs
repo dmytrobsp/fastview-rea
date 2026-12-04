@@ -282,7 +282,7 @@ mod imp {
     }
 
     pub fn print_pdf(printer: &str, title: &str, pdf: &[u8]) -> Result<(), String> {
-        let path = std::env::temp_dir().join(format!("fastview-print-{}.pdf", std::process::id()));
+        let path = std::env::temp_dir().join(format!("castor-print-{}.pdf", std::process::id()));
         std::fs::write(&path, pdf).map_err(|e| e.to_string())?;
         let out = Command::new("lp").args(["-d", printer, "-t", title]).arg(&path).output().map_err(|e| format!("lp: {e}"))?;
         let _ = std::fs::remove_file(&path);

@@ -1,6 +1,6 @@
 # Running the original on a Windows VM
 
-Helpers for the runs of the original on Windows (formerly COMPLETION_PLAN W4 / W5): run the original Fast View (installed
+Helpers for the runs of the original on Windows (formerly COMPLETION_PLAN W4 / W5): run the original program (installed
 from your own copy) and ours side by side on a Windows machine reached by
 `ssh`, and capture what they show. Nothing here contains any part of the
 original.
@@ -43,7 +43,7 @@ read-only base that `hyperv-base.ps1` builds once from a Windows evaluation ISO 
 | `shot.ps1 -Out <png>` | captures the whole desktop (DPI-aware) |
 | `capture.ps1 -Name <png>` | `shot.ps1` through `insession.ps1`, into `shots\` next to the scripts |
 | `wakeshot.ps1 -Out <png>` | `shot.ps1` after waking the display (an idle VM turns it off and captures freeze on its last frame); run it through `insession.ps1` |
-| `cleanup.ps1` | stops every FastView (ours or the original) and stuck `keys.ps1` runs |
+| `cleanup.ps1` | stops every CASTOR (ours) and the original program and stuck `keys.ps1` runs |
 | `drive.ps1 -Exe <program> [-Open <file> \| -ArgLine "<args>"] [-Keys "<s1>;<s2>…"] [-Shot <png>] [-Leave] [-Soft]` | `keys.ps1` in the session: start the program (with a file), run the steps 1.5 s apart — SendKeys text, `CLICK x,y` / `RCLICK x,y[,ms]` / `DCLICK x,y[,ms]` (ms: the gap between the clicks, each press then held 40 ms), `DRAG x1,y1,x2,y2` (or `HOLD …` then `UP`), `WHEEL x,y,n`, `MOVE x,y`, `SIZE w,h`, `CLOSE`, `SHOT name.png`, `WINS f.txt` (top-level windows), `CURSOR f.txt` (the pointer's shape), `FOCUS f.txt` (the front window's keyboard focus: class, visibility, ancestors), `CLIP f.txt` (the clipboard's formats), `TREE f.txt` (the front window's descendants), `FLOATAT x,y` (moves the first floating pane's mini-frame), `CLIPEMF f.emf` (saves the clipboard's metafile), `SCROLL f.txt` (the scroll bars of the front window and its descendants: range, page, position), `HOLDLOG x,y,ms,H\|V,name.txt[,range]` (the left button held at x,y for ms milliseconds on a window's horizontal / vertical scroll bar, range 0..10000 or `range`; its position logged whenever it changes, as "t_ms pos", into `shots/`; where the front window has no window scroll bar of that kind at all (ours draws its own) the button is held and the thumb is read off the screen every ~5 ms: the longest dark run of at least 10 lines in a 7 px band about x (y), limited to the gray lines around the held point, logged as `t_ms first last` in screen pixels between `pixels` / `before` / `after` lines; a window bar of another range (the original) gives `no bar with range N` and no hold; the button is always released) —, capture, close; prints its log and exits with `keys.ps1`'s code (3: the program died or showed no window before the first key, nothing was sent; 124: timed out). `MODULES f.txt` writes the program's loaded modules into `shots/`. `-ArgLine` passes a raw argument line instead of `-Open`; `-Soft` starts ours in its software runner (`FV_SOFTWARE=1`) |
 
 Install of the original used here (file copy — its own setup wizard needs

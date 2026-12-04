@@ -1,5 +1,5 @@
 name: Bug report / Помилка
-description: Something in FastView-REA works wrong, or differently from Fast View 5 / Щось працює неправильно або інакше, ніж у Fast View 5
+description: Something in CASTOR works wrong, or differently from the original / Щось працює неправильно або інакше, ніж в оригіналі
 labels: ["triage"]
 body:
   - type: markdown
@@ -11,13 +11,13 @@ body:
     id: what
     attributes:
       label: What happened / Що сталося
-      description: What you did, what you expected, and what FastView-REA did instead. / Що ви робили, що очікували і що сталося.
+      description: What you did, what you expected, and what CASTOR did instead. / Що ви робили, що очікували і що сталося.
     validations:
       required: true
   - type: textarea
     id: original
     attributes:
-      label: What Fast View 5 does / Як це робить Fast View 5
+      label: What the original does / Як це робить оригінал
       description: If you know how the original behaves here. / Якщо знаєте, як поводиться оригінал.
   - type: textarea
     id: steps

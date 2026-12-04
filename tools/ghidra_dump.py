@@ -1,5 +1,5 @@
 # Ghidra headless postScript (Jython 2.7 / Python2 syntax).
-# Finds functions that reference the FastView expression-engine tokens and the
+# Finds functions that reference the original's expression-engine tokens and the
 # .fvb XML geometry tag names, decompiles them, and writes them to OUT_FILE.
 import os
 from ghidra.app.decompiler import DecompInterface
@@ -65,7 +65,7 @@ ifc.openProgram(prog)
 mon = ConsoleTaskMonitor()
 
 out = open(OUT_FILE, "w")
-out.write("# FastView.exe targeted decompilation\n")
+out.write("# the original executable targeted decompilation\n")
 out.write("# defined strings scanned: %d ; matched string locations: %d ; functions: %d\n\n"
           % (cnt, len(hits), len(func_reason)))
 

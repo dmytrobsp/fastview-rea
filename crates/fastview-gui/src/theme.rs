@@ -1,4 +1,4 @@
-//! Office-2007-style skins for the FastView reconstruction.
+//! Office-2007-style skins for the application.
 //!
 //! The original is an MFC ribbon app whose *Стиль* menu (MENU 200) offers five
 //! classic visual managers (Windows 2000 … VS.NET 2005) and Office 2007 in

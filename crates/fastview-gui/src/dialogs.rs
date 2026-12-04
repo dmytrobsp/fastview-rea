@@ -2029,7 +2029,7 @@ impl App {
             return;
         }
         let mut open = true;
-        crate::dialogs::dlg(ctx, "Роли каналов Ua…Ic (дополнение FastView-REA)")
+        crate::dialogs::dlg(ctx, "Роли каналов Ua…Ic (дополнение CASTOR)")
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
@@ -2086,7 +2086,7 @@ impl App {
     /// — the version, then the site and support lines —, the two links
     /// underlined in (0,172,134) with a hand cursor, the bottom-right corner
     /// (530,350)–(630,400) closing it; Esc / Enter close it too. The texts
-    /// are this program's, not the original's version and contacts.
+    /// are this program's own.
     fn about_window(&mut self, ctx: &egui::Context) {
         if !self.show_about {
             return;
@@ -2106,17 +2106,10 @@ impl App {
                 let p = ui.painter();
                 let o = rect.min;
                 p.rect_filled(rect, 0.0, BG);
-                // Our own picture: the mark and the title.
-                chevron(p, Rect::from_min_size(o + Vec2::new(36.0, 40.0), Vec2::splat(72.0)));
-                p.text(o + Vec2::new(128.0, 44.0), egui::Align2::LEFT_TOP, "FastView-REA", egui::FontId::proportional(34.0), egui::Color32::WHITE);
-                p.text(o + Vec2::new(130.0, 92.0), egui::Align2::LEFT_TOP, "Просмотр и анализ осциллограмм COMTRADE", egui::FontId::proportional(15.0), egui::Color32::WHITE);
-                p.text(
-                    o + Vec2::new(130.0, 116.0),
-                    egui::Align2::LEFT_TOP,
-                    "Независимая совместимая реконструкция Fast View 5 (Rust / egui).\nОригинальный код не используется.",
-                    egui::FontId::proportional(12.0),
-                    egui::Color32::from_gray(220),
-                );
+                // The name in large type, the words it stands for under it (no mark, no maker).
+                p.text(o + Vec2::new(36.0, 44.0), egui::Align2::LEFT_TOP, crate::app::APP_TITLE, egui::FontId::proportional(34.0), egui::Color32::WHITE);
+                p.text(o + Vec2::new(38.0, 92.0), egui::Align2::LEFT_TOP, crate::app::ABOUT_LINES[0], egui::FontId::proportional(15.0), egui::Color32::WHITE);
+                p.text(o + Vec2::new(38.0, 116.0), egui::Align2::LEFT_TOP, crate::app::ABOUT_LINES[1..].join("\n"), egui::FontId::proportional(14.0), egui::Color32::from_gray(220));
                 // The text block at (35,300), 14 px lines.
                 let font = egui::FontId::proportional(12.5);
                 let line = |k: f32| o + Vec2::new(35.0, 300.0 + 14.0 * k);
@@ -2167,21 +2160,6 @@ fn role_combo(ui: &mut egui::Ui, label: &str, slot: &mut Option<usize>, ids: &[(
             }
         });
     });
-}
-
-/// Draw the Механотроника chevron mark in `rect`.
-fn chevron(painter: &egui::Painter, rect: Rect) {
-    let h = rect.height();
-    let blue = Color32::from_rgb(0x2E, 0x5B, 0x9E);
-    let green = Color32::from_rgb(0x4C, 0xAF, 0x50);
-    for (yoff, col) in [(0.0_f32, blue), (h * 0.34, green)] {
-        let a = Pos2::new(rect.left(), rect.bottom() - yoff - h * 0.12);
-        let b = Pos2::new(rect.center().x, rect.top() + yoff + h * 0.06);
-        let c = Pos2::new(rect.right(), rect.bottom() - yoff - h * 0.12);
-        let w = h * 0.12;
-        painter.line_segment([a, b], Stroke::new(w, col));
-        painter.line_segment([b, c], Stroke::new(w, col));
-    }
 }
 
 /// MFC 12's DDX_Text of an int (`0x101e0e79`): up to 64 characters of the
