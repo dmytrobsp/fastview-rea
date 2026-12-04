@@ -563,6 +563,11 @@ pub fn win_group(ui: &egui::Ui, r: Rect, title: &str) {
     }
 }
 
+/// The id of the radio button `text` at `r` ([`win_radio`]), for a dialog that gives it the focus.
+pub fn radio_id(ui: &egui::Ui, r: Rect, text: &str) -> egui::Id {
+    ui.id().with(("fv_radio", text, r.min.x as i32, r.min.y as i32))
+}
+
 /// An auto radio button at its template rectangle (VM, Windows 11): a
 /// 13 px disc centred in the row — checked (0, 95, 184) with a 5 px white
 /// dot, else a (98) ring on (243) — the text from 16 px in. Returns the
@@ -574,7 +579,7 @@ pub fn win_radio(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool) -> bool 
 /// `win_radio`, disabled: paler, its text (109), deaf to clicks (the
 /// disabled look approximated).
 pub fn win_radio_en(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool, enabled: bool) -> bool {
-    let resp = ui.interact(r, ui.id().with(("fv_radio", text, r.min.x as i32, r.min.y as i32)), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    let resp = ui.interact(r, radio_id(ui, r, text), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     // A group's checked button is its tab stop (Tab enters a group there);
     // a press focuses an unchecked one too (VM, DIALOG 353), which holds
     // the focus as it gets checked.
@@ -892,7 +897,8 @@ pub fn take_dialog_tabs(ctx: &egui::Context, raw: &mut egui::RawInput) {
             }
             false
         }
-        egui::Event::Key { key, pressed, .. } if not_edit && arrow(key) => {
+        // Alt+↓ is the combo box's (opens its list), not a step.
+        egui::Event::Key { key, pressed, modifiers, .. } if not_edit && arrow(key) && !(modifiers.alt && *key == egui::Key::ArrowDown) => {
             if *pressed {
                 arrows.push(*key);
             }
@@ -1650,10 +1656,10 @@ pub fn win_combo_list_in(ui: &mut egui::Ui, r: Rect, id: egui::Id, items: &[Stri
     if open {
         return combo_popup(ui, r, id, items, (current < items.len()).then_some(current));
     }
-    // Closed with the focus: F4 drops the list (clone, the merge bar's
+    // Closed with the focus: F4 and Alt+↓ drop the list (clone, the merge bar's
     // method combo box; Space does nothing), ↑ / ↓ pick the previous / next
     // item.
-    if resp.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F4)) {
+    if resp.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F4) || i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowDown)) {
         ui.data_mut(|d| d.insert_temp(open_id, true));
         return None;
     }

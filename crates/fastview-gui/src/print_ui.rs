@@ -90,6 +90,8 @@ pub struct SavePdfDlg {
     error: Option<crate::printout::printmath::RangeError>,
     /// OK was just refused: the range edit takes the focus back, its text selected.
     refocus: bool,
+    /// The dialog has just opened: its first tab stop (the chosen radio of «Страницы») takes the focus (#341).
+    focus_first: bool,
 }
 
 #[cfg(not(windows))]
@@ -372,7 +374,7 @@ impl App {
             PdfChoice { paper, all: true, text: String::new() }
         });
         let count = (choice.paper, self.pdf_page_count(di, choice.paper));
-        self.print.pdf_dlg = Some(SavePdfDlg { doc: di, choice, count, error: None, refocus: false });
+        self.print.pdf_dlg = Some(SavePdfDlg { doc: di, choice, count, error: None, refocus: false, focus_first: true });
     }
 
     /// The pages document `di` has on paper `paper` of [`PDF_PAPERS`] with its ticks and the page setup (nothing ticked
@@ -433,6 +435,14 @@ impl App {
             use crate::dialogs::{dlu, win_button, win_combo_list, win_edit, win_group, win_label, win_radio};
             let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(220, 129), egui::Sense::hover());
             win_group(ui, dlu(client, 8, 4, 204, 68), "Страницы");
+            if dlg.focus_first {
+                // The group's checked radio is its tab stop, and the dialog's first; asked for until it holds it (the
+                // window's first frames only size it).
+                let (r, text) = if dlg.choice.all { (dlu(client, 16, 18, 120, 10), "Все") } else { (dlu(client, 16, 34, 56, 10), "Страницы:") };
+                let id = crate::dialogs::radio_id(ui, r, text);
+                dlg.focus_first = !ui.memory(|m| m.has_focus(id));
+                ui.memory_mut(|m| m.request_focus(id));
+            }
             if win_radio(ui, dlu(client, 16, 18, 120, 10), "Все", dlg.choice.all) {
                 dlg.choice.all = true;
                 dlg.error = None;
@@ -1101,6 +1111,47 @@ mod tests {
                 None,
             );
             assert!(app.print.pdf_dlg.is_some());
+        }
+    }
+
+    /// The dialog opens with its first control focused (#341), and Alt+↓ / F4 on the paper list open it.
+    #[test]
+    fn the_save_pdf_dialog_focuses_its_first_control_and_alt_down_opens_the_paper_list() {
+        let (_guard, _tx) = crate::sysdlg::testing::gate();
+        let mut app = App::new();
+        app.persist = false;
+        app.dispatch(Command::Demo);
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        app.dispatch(Command::SavePdf);
+        for _ in 0..3 {
+            keyed_pass(&ctx, &mut app, &mut t, vec![]);
+        }
+        assert!(ctx.memory(|m| m.focused()).is_some(), "the first control takes the focus on opening");
+        // Tab ×2 (the range edit, the paper list), then the keys that drop the list.
+        let opened = |ctx: &egui::Context| ctx.data(|d| d.get_temp::<bool>(egui::Id::new("fv_save_pdf_paper").with("open"))).unwrap_or(false);
+        for keys in [
+            vec![egui::Event::Key { key: egui::Key::ArrowDown, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::ALT }],
+            key_event(egui::Key::F4),
+        ] {
+            let mut app = App::new();
+            app.persist = false;
+            app.dispatch(Command::Demo);
+            let ctx = egui::Context::default();
+            let mut t = 0.0;
+            app.dispatch(Command::SavePdf);
+            for _ in 0..3 {
+                keyed_pass(&ctx, &mut app, &mut t, vec![]);
+            }
+            for _ in 0..2 {
+                keyed_pass(&ctx, &mut app, &mut t, key_event(egui::Key::Tab));
+                keyed_pass(&ctx, &mut app, &mut t, vec![]);
+            }
+            assert!(!opened(&ctx));
+            keyed_pass(&ctx, &mut app, &mut t, keys);
+            keyed_pass(&ctx, &mut app, &mut t, vec![]);
+            assert!(opened(&ctx), "the paper list drops");
+            assert_eq!(app.print.pdf_dlg.as_ref().unwrap().choice.paper, 0, "and the choice is unchanged");
         }
     }
 
