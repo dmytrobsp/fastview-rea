@@ -1170,6 +1170,7 @@ dependencies = [
  "num-complex",
  "raw-window-handle",
  "rfd",
+ "tempfile",
  "trash",
  "ttf-parser",
  "windows 0.58.0",
