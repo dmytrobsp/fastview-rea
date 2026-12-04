@@ -130,9 +130,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("castor-carry-{}", std::process::id()));
         let (new, old) = (root.join("castor").join(FILE), root.join("fastview-rea").join(FILE));
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
-        std::fs::write(&old, "view	YAnalogSize	121
-settings	Dst folder	/data/dst
-").unwrap();
+        std::fs::write(&old, "view\tYAnalogSize\t121\nsettings\tDst folder\t/data/dst\n").unwrap();
         let carried = Store::load_from(Some(new.clone()), Some(old.clone()));
         assert_eq!(carried.view.get("YAnalogSize").map(String::as_str), Some("121"));
         assert_eq!(carried.settings.get("Dst folder").map(String::as_str), Some("/data/dst"));

@@ -1175,7 +1175,7 @@ mod tests {
         for words in ["Наименование осциллограммы", "Начало записи", crate::printout::S_REPORT, "CASTOR"] {
             assert!(text.contains(words), "{words:?} in {text:?}");
         }
-            assert!(!text.to_lowercase().contains("fastview") && !text.contains("Механотрон") && !text.contains("mtrele"), "no maker, no old name: {text:?}");
+        assert!(!text.to_lowercase().contains("fastview") && !text.contains("Механотрон") && !text.contains("mtrele"), "no maker, no old name: {text:?}");
         assert!(rec.runs().any(|r| r.face.name == "tahoma-bold" && r.text.starts_with("Наименование")));
         let mut checked = 0;
         for (clip, run) in rec.clipped_runs() {
@@ -1188,7 +1188,7 @@ mod tests {
             assert!(off(got, b) <= TOL, "{:?}: the outline box {b:?}, the raster's ink {got:?}", run.text);
             checked += 1;
         }
-        assert!(checked >= 5, "{checked} runs");
+        assert!(checked >= 4, "{checked} runs");
     }
 
     /// The pages' translucent colours are premultiplied in gamma space (`theme::alpha`: the diagrams' zones, the

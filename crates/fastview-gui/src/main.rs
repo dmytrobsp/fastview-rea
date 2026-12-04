@@ -145,12 +145,6 @@ fn status_pane_line_offset() -> f32 {
     dpi::measured5([18.0, 23.0, 28.0, 32.0, 36.0])
 }
 
-/// How much further right the extended pane's text starts in the older looks than `status_text_inset` puts it (clone:
-/// the original's ink 3 px further right than ours at 125 % (after the bracket fix) and, by the first run, 3 at 150 %; 100 % none, 175 / 200 % held).
-fn status_ext_text_shift() -> f32 {
-    dpi::measured5([0.0, 3.0, 3.0, 3.0, 3.0])
-}
-
 /// The older looks' pane line at `x`: one pixel wide, 4 px short of the status bar's top and bottom.
 fn status_pane_line_rect(r: egui::Rect, x: f32) -> egui::Rect {
     egui::Rect::from_min_max(egui::pos2(x, r.bottom() - dpi::s(24.0) + 4.0), egui::pos2(x + 1.0, r.bottom() - 4.0))
@@ -1080,7 +1074,7 @@ impl App {
         // A normal (not maximised) window's last pane also holds the size grip
         // (see [`status_reserve`]).
         let maximised = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-        let (ext_w, room) = status_reserve(r.right(), status_ext_w(), maximised, self.status_hidden[6]);
+        let (ext_w, room) = status_reserve(r.right(), status_ext_w(), maximised, true);
         let hidden = self.status_hidden;
         // A hidden pane leaves no gap: the rest move left (VM). A pane that does not fit before the extended one is
         // not shown (VM, 150 % at 1280 px: «Гор. визир 2:» and the panes after it gone); a later pane narrow
@@ -1094,7 +1088,8 @@ impl App {
         // The last pane: 135 px at the right (VM), its own rows and a light
         // and a dark column at its left in the Office 2007 styles.
         let ext = egui::Rect::from_min_max(egui::pos2(r.right() - ext_w, r.top() + 1.0), r.right_bottom());
-        let ext_shown = !self.status_hidden[6];
+        // The original's last pane held its maker's name; ours has nothing to put there, so the pane is never shown.
+        let ext_shown = false;
         if !ext_shown {
             // Hidden from the menu: the bar's own face there.
         } else if let (None, Some(b)) = (p.status_flat, p.bands) {
@@ -1106,12 +1101,6 @@ impl App {
             let dark = p.status_bg.lerp_to_gamma(p.accent, 0.35);
             painter.add(band(dark.lerp_to_gamma(egui::Color32::WHITE, 0.3), dark, ext));
             painter.vline(ext.left() + 0.5, ext.y_range(), egui::Stroke::new(1.0f32, p.status_bg.lerp_to_gamma(egui::Color32::WHITE, 0.6)));
-        }
-        if ext_shown {
-            // Its text starts 16 px in (clone: ink 17 px from the pane's edge at 100 %, further in the older looks at
-            // 125 / 150 %).
-            let shift = if p.status_flat.is_some() { status_ext_text_shift() } else { 0.0 };
-            painter.text(egui::pos2(ext.left() + 16.0 + shift, ext.center().y), egui::Align2::LEFT_CENTER, app::APP_TITLE, font, p.status_text);
         }
         // The size grip, in a normal window only (the visual style's gripper).
         self.status_grip = (!maximised).then(|| egui::Rect::from_min_max(egui::pos2(r.right() - 11.0, r.bottom() - 11.0), r.right_bottom()));
@@ -1159,10 +1148,7 @@ impl App {
             crate::popmenu::mfc_frame_with(ui, true, false, |ui| {
                 crate::popmenu::title_band(ui, "Конфигурация строки состояния");
                 crate::popmenu::cut_to_screen(ui, id, at, None, |ui| {
-                    for (i, t) in texts.iter().map(String::as_str).chain(Some(app::APP_TITLE)).enumerate() {
-                        if i == 6 {
-                            crate::popmenu::panel_separator(ui);
-                        }
+                    for (i, t) in texts.iter().map(String::as_str).enumerate() {
                         if crate::popmenu::mark_item_keys(ui, "", Some(t), true, (!self.status_hidden[i]).then_some("✓"), false).clicked() {
                             toggle = Some(i);
                         }
@@ -2076,6 +2062,8 @@ mod window_tests {
         // (shadow, dot) pairs: the lowest row's rightmost dot, the second row's, the top one.
         assert_eq!((shapes[1].0.min, shapes[5].0.min, shapes[7].0.min, shapes[11].0.min), (egui::pos2(97.0, 47.0), egui::pos2(89.0, 47.0), egui::pos2(97.0, 43.0), egui::pos2(97.0, 39.0)));
         let dark = [69, 93, 128];
+        // A dot's edge pixel may come out one level off where the bar's face under it is not the pane's band.
+        let near = |px: [u8; 3]| px.iter().zip(dark).all(|(&a, b)| (i32::from(a) - b).abs() <= 1);
         let fonts = app_fonts();
         for (native, maximised) in [(1.25, false), (1.5, false), (1.5, true), (1.0, false)] {
             dpi::set(96);
@@ -2087,7 +2075,7 @@ mod window_tests {
             };
             let px = Vec2::new(1280.0, 722.0);
             let c = raster::render_native(px, native, |ctx| device_options(ctx, Some(native)), hook, Some(&fonts), vec![vec![]; 5], |ctx| app.frame_ui(ctx));
-            let found: Vec<(usize, usize)> = (c.h - 60..c.h).flat_map(|y| (c.w - 14..c.w).map(move |x| (x, y))).filter(|&(x, y)| c.px[y * c.w + x] == dark).collect();
+            let found: Vec<(usize, usize)> = (c.h - 60..c.h).flat_map(|y| (c.w - 14..c.w).map(move |x| (x, y))).filter(|&(x, y)| near(c.px[y * c.w + x])).collect();
             if maximised {
                 assert!(found.is_empty(), "{native}: a maximised window has no grip");
                 continue;
@@ -2157,14 +2145,13 @@ mod window_tests {
         assert_eq!((Skin::OfficeXp.status_pane_line(), Skin::WinXp.status_pane_line(), Skin::Win2000.status_pane_line()), (Some(egui::Color32::from_gray(160)), Some(egui::Color32::from_gray(180)), None));
     }
 
-    /// #167 / #285 (clone, 100 - 200 %): the older looks' extended pane: its right line 18 / 23 / 28 / 32 / 36 px
-    /// from the layout's edge (the visible client's, one more than the last pixel's distance), and its text 3 px
-    /// further right than the blue look's inset puts it at the scaled looks.
+    /// #167 / #285 (clone, 100 - 200 %): the older looks' last pane: its right line 18 / 23 / 28 / 32 / 36 px
+    /// from the layout's edge (the visible client's, one more than the last pixel's distance).
     #[test]
     fn the_older_looks_extended_pane_follows_the_clone() {
-        for (d, line, shift) in [(96, 18.0, 0.0), (120, 23.0, 3.0), (144, 28.0, 3.0), (168, 32.0, 3.0), (192, 36.0, 3.0)] {
+        for (d, line) in [(96, 18.0), (120, 23.0), (144, 28.0), (168, 32.0), (192, 36.0)] {
             dpi::set(d);
-            assert_eq!((status_pane_line_offset(), status_ext_text_shift()), (line, shift), "{d}");
+            assert_eq!(status_pane_line_offset(), line, "{d}");
         }
         dpi::set(96);
     }
@@ -2507,18 +2494,47 @@ mod window_tests {
         assert!(!app.show_about);
     }
 
-    /// The strings the program shows of itself (window title, «О программе», the splash screen, the status pane)
-    /// carry its name and the words it stands for, and nothing of the original's maker or of the old name.
+    /// What the program shows of itself carries its name and the words it stands for, and nothing of the original's
+    /// maker or of the old name: the constants of the splash screen, and the text actually painted in a frame of the
+    /// whole window and of the «О программе» window, and the window's title.
     #[test]
     fn the_shown_names_are_castor_alone() {
-        let shown = [app::APP_TITLE.to_string(), app::APP_EXPANSION.to_string(), app::ABOUT_LINES.join(" "), app::SPLASH_LINES.join(" ")].join("
-");
-        assert_eq!(app::APP_TITLE, "CASTOR");
-        assert_eq!(app::APP_EXPANSION, "COMTRADE Analysis & Synthesis Tool for Oscillogram Records");
-        assert!(shown.contains("CASTOR") && app::ABOUT_LINES[1..].join(" ").contains("COMTRADE Analysis & Synthesis Tool for Oscillogram Records"), "{shown}");
-        let low = shown.to_lowercase();
-        for banned in ["fastview", "fast view", "механотрон", "mekhanotron", "mechanotron", "нтц", "mtrele"] {
-            assert!(!low.contains(banned), "{banned:?} in {shown:?}");
+        let banned = ["fastview", "fast view", "механотрон", "mekhanotron", "mechanotron", "нтц", "mtrele"];
+        let clean = |what: &str, shown: &str| {
+            // The repository's address (the project's own links) is the one place the old name stays.
+            let low = shown.to_lowercase().replace("fastview-rea", "");
+            for b in banned {
+                assert!(!low.contains(b), "{what}: {b:?} in {shown:?}");
+            }
+        };
+        assert_eq!((app::APP_TITLE, app::APP_EXPANSION), ("CASTOR", "COMTRADE Analysis & Synthesis Tool for Oscillogram Records"));
+        let splash = [app::APP_TITLE, app::APP_EXPANSION, &app::SPLASH_LINES.join(" ")].join(" ");
+        clean("splash", &splash);
+        let mut app = demo(&[]);
+        let ctx = egui::Context::default();
+        let size = Vec2::new(1320.0, 860.0);
+        let painted = |app: &mut App| {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(ctx.input(|i| i.time) + 0.05), ..Default::default() };
+            let out = ctx.run(raw, |ctx| app.frame_ui(ctx));
+            out.shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<String>>()
+        };
+        frames(&mut app, &ctx, size, vec![vec![]; 3]);
+        let window = painted(&mut app);
+        clean("window", &window.join("\n"));
+        assert_eq!(app.window_title, format!("CASTOR - {}", app.active_doc().unwrap().title()));
+        assert!(!window.iter().any(|t| t == "НТЦ Механотроника"), "no last status pane");
+        app.show_about = true;
+        frames(&mut app, &ctx, size, vec![vec![]; 3]);
+        let about = painted(&mut app);
+        clean("about", &about.join("\n"));
+        for want in ["CASTOR", "Просмотр и анализ осциллограмм COMTRADE", "COMTRADE Analysis & Synthesis Tool\nfor Oscillogram Records"] {
+            assert!(about.iter().any(|t| t == want), "{want:?} drawn in {about:?}");
         }
     }
 

@@ -52,7 +52,7 @@ Linux/macOS); proprietary bitmaps are replaced by clean-room drawings.
 
 ## What the tool does
 
-A relay engineer picks a **device block** (e.g. *БМРЗ – Защита линий*), sees its
+A relay engineer picks a **device block** (e.g. a line-protection block), sees its
 **protection characteristics** (distance protection ДЗ, differential ДЗТ/ДТО,
 loss-of-field, out-of-step, power-direction РНМ, universal shapes…), edits the
 **settings (уставки)**, and the **operate (срабатывание)** and **reset (возврат)**

@@ -142,12 +142,12 @@ fn main() {
         "1 ICON \"castor.ico\"\n1 24 \"comctl6.manifest\"\n\
          1 VERSIONINFO\nFILEVERSION {a},{b},{c},{d}\nPRODUCTVERSION {a},{b},{c},{d}\nFILEOS 0x4\nFILETYPE 0x1\n\
          BEGIN\n BLOCK \"StringFileInfo\"\n BEGIN\n  BLOCK \"040904B0\"\n  BEGIN\n\
-           VALUE \"ProductName\", \"CASTOR\0\"\n\
-           VALUE \"FileDescription\", \"CASTOR - COMTRADE Analysis & Synthesis Tool for Oscillogram Records\0\"\n\
-           VALUE \"OriginalFilename\", \"castor.exe\0\"\n\
-           VALUE \"InternalName\", \"castor\0\"\n\
-           VALUE \"FileVersion\", \"{version}\0\"\n\
-           VALUE \"ProductVersion\", \"{version}\0\"\n\
+           VALUE \"ProductName\", \"CASTOR\\0\"\n\
+           VALUE \"FileDescription\", \"CASTOR - COMTRADE Analysis & Synthesis Tool for Oscillogram Records\\0\"\n\
+           VALUE \"OriginalFilename\", \"castor.exe\\0\"\n\
+           VALUE \"InternalName\", \"castor\\0\"\n\
+           VALUE \"FileVersion\", \"{version}\\0\"\n\
+           VALUE \"ProductVersion\", \"{version}\\0\"\n\
           END\n END\n BLOCK \"VarFileInfo\"\n BEGIN\n  VALUE \"Translation\", 0x409, 1200\n END\nEND\n"
     );
     fs::write(&rc, info).expect("write castor.rc");

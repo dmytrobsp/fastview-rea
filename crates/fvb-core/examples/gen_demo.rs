@@ -56,7 +56,7 @@ fn main() {
 
     // .cfg (1999, ASCII)
     let mut cfg = String::new();
-    cfg.push_str("Демо-подстанция (demo),demo,1999\r\n");
+    cfg.push_str("Демонстрационная станция,REC-1,1999\r\n");
     cfg.push_str("7,6A,1D\r\n");
     let analog = [
         ("Ua", "A", "V"),

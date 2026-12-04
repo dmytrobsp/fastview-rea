@@ -22,7 +22,7 @@ misbehaves and the better behaviour is obvious (the maintainer,
   its window title, «О программе», the splash screen, the status bar's last pane and the printed page (a logo in the
   header, a footer naming the maker with its site). Ours shows only its own name, CASTOR (COMTRADE Analysis &
   Synthesis Tool for Oscillogram Records): the title «CASTOR - <document>», the splash and «О программе» with the
-  name and the words it stands for, a bold name where the header's logo was, the footer «Отчет сформирован
+  name and the words it stands for, an empty slot where the header's logo was, no last status-bar pane, the footer «Отчет сформирован
   программой CASTOR». The executable is `castor` / `castor.exe`, with its own Windows version strings. The clipboard
   format is registered as «CASTOR Clipboard Data», so copied channels pass between instances of ours, not between
   ours and the original. The settings live in a `castor` folder beside the old `fastview-rea` one; while the new

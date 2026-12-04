@@ -521,13 +521,10 @@ impl App {
         let (k, cur, count) = (job.dev.k(), idx + 1, job.pages.len());
         let p = ctx.layer_painter(egui::LayerId::background());
         let black = Color32::BLACK;
-        // The mark's slot 50 × 42 just above R (the name in bold type, no picture), the light band behind the header.
+        // The mark's slot 50 × 42 just above R (left empty: the header's text keeps its place), the light band behind the header.
         let (logo_w, logo_h) = (50.0, 42.0);
         let logo_top = r.top() - logo_h - 0.5;
         p.rect_filled(Rect::from_min_max(Pos2::new(r.left(), logo_top), Pos2::new(r.right(), logo_top + logo_h - 1.0 / k)), 0.0, Color32::from_rgb(243, 246, 250));
-        let slot = Rect::from_min_size(Pos2::new(r.left(), logo_top), egui::vec2(logo_w, logo_h));
-        let mark = ctx.fonts(|f| f.layout_no_wrap(crate::app::APP_TITLE.to_string(), DECOR_FONT, black).size());
-        lanes::bold_text(&p, Pos2::new(slot.center().x - mark.x / 2.0, slot.center().y - mark.y / 2.0), crate::app::APP_TITLE, DECOR_FONT, black);
         let x = r.left() + logo_w + 100.0 / k;
         let stem = header_name(d.path.as_deref());
         let t = &d.osc.time;
