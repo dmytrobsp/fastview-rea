@@ -1023,8 +1023,8 @@ impl App {
         // As the VM shows it: a 1 px line on top of a light band, six panes
         // with no separators — 27 / 40 × "_" templates (`0x4729b0`), each
         // `status_pane_w` wide (the "_" 5 / 6 / 7 px, + 18) with the text
-        // `status_text_inset` in, left-aligned — and the extended element,
-        // `status_ext_w` wide (135 / 157 / 189 px) on a darker band behind a light edge, its text 16 px in.
+        // `status_text_inset` in, left-aligned. The original's extended element
+        // (`status_ext_w` wide) is not shown in ours (see below).
         let r = ui.max_rect();
         let painter = ui.painter();
         let band = |c0: egui::Color32, c1: egui::Color32, rr: egui::Rect| {
@@ -1074,7 +1074,7 @@ impl App {
         // A normal (not maximised) window's last pane also holds the size grip
         // (see [`status_reserve`]).
         let maximised = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-        let (ext_w, room) = status_reserve(r.right(), status_ext_w(), maximised, true);
+        let (_, room) = status_reserve(r.right(), status_ext_w(), maximised, true);
         let hidden = self.status_hidden;
         // A hidden pane leaves no gap: the rest move left (VM). A pane that does not fit before the extended one is
         // not shown (VM, 150 % at 1280 px: «Гор. визир 2:» and the panes after it gone); a later pane narrow
@@ -1085,23 +1085,8 @@ impl App {
             let clip = egui::Rect::from_min_max(egui::pos2(x, r.top()), egui::pos2(x + w - 2.0, r.bottom()));
             painter.with_clip_rect(clip).text(egui::pos2(x + status_text_inset(), r.center().y), egui::Align2::LEFT_CENTER, text, font.clone(), p.status_text);
         }
-        // The last pane: 135 px at the right (VM), its own rows and a light
-        // and a dark column at its left in the Office 2007 styles.
-        let ext = egui::Rect::from_min_max(egui::pos2(r.right() - ext_w, r.top() + 1.0), r.right_bottom());
-        // The original's last pane held its maker's name; ours has nothing to put there, so the pane is never shown.
-        let ext_shown = false;
-        if !ext_shown {
-            // Hidden from the menu: the bar's own face there.
-        } else if let (None, Some(b)) = (p.status_flat, p.bands) {
-            let pane = egui::Rect::from_min_max(egui::pos2(ext.left() - 1.0, r.top()), r.right_bottom());
-            rows(painter, pane, &b.status_pane);
-            painter.vline(ext.left() - 0.5, ext.y_range(), egui::Stroke::new(1.0f32, b.pane_edge[0]));
-            painter.vline(ext.left() + 0.5, ext.y_range(), egui::Stroke::new(1.0f32, b.pane_edge[1]));
-        } else if p.status_flat.is_none() {
-            let dark = p.status_bg.lerp_to_gamma(p.accent, 0.35);
-            painter.add(band(dark.lerp_to_gamma(egui::Color32::WHITE, 0.3), dark, ext));
-            painter.vline(ext.left() + 0.5, ext.y_range(), egui::Stroke::new(1.0f32, p.status_bg.lerp_to_gamma(egui::Color32::WHITE, 0.6)));
-        }
+        // The original's last pane (135 px at the right, its own band) held its maker's name; ours has nothing to put
+        // there, so the pane is never shown: the bar's own face there, as the original's with the pane hidden.
         // The size grip, in a normal window only (the visual style's gripper).
         self.status_grip = (!maximised).then(|| egui::Rect::from_min_max(egui::pos2(r.right() - 11.0, r.bottom() - 11.0), r.right_bottom()));
         if !maximised {
@@ -2519,19 +2504,26 @@ mod window_tests {
             out.shapes
                 .iter()
                 .filter_map(|s| match &s.shape {
-                    egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                    egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.visual_bounding_rect())),
                     _ => None,
                 })
-                .collect::<Vec<String>>()
+                .collect::<Vec<(String, Rect)>>()
         };
+        let texts = |shown: &[(String, Rect)]| shown.iter().map(|(t, _)| t.clone()).collect::<Vec<String>>();
         frames(&mut app, &ctx, size, vec![vec![]; 3]);
         let window = painted(&mut app);
-        clean("window", &window.join("\n"));
+        clean("window", &texts(&window).join("\n"));
         assert_eq!(app.window_title, format!("CASTOR - {}", app.active_doc().unwrap().title()));
-        assert!(!window.iter().any(|t| t == "НТЦ Механотроника"), "no last status pane");
+        // The original's last status pane (its maker's name) is gone: no text in its place at the bar's right end,
+        // while the bar's own panes still draw theirs.
+        let bar = egui::containers::panel::PanelState::load(&ctx, egui::Id::new("status")).expect("the status bar").rect;
+        let pane = Rect::from_min_max(egui::pos2(bar.right() - status_ext_w(), bar.top()), bar.right_bottom());
+        assert!(window.iter().any(|(_, r)| r.intersects(bar)), "the panes' texts drawn");
+        let inside: Vec<&String> = window.iter().filter(|(_, r)| r.intersects(pane)).map(|(t, _)| t).collect();
+        assert!(inside.is_empty(), "no last status pane: {inside:?}");
         app.show_about = true;
         frames(&mut app, &ctx, size, vec![vec![]; 3]);
-        let about = painted(&mut app);
+        let about = texts(&painted(&mut app));
         clean("about", &about.join("\n"));
         for want in ["CASTOR", "Просмотр и анализ осциллограмм COMTRADE", "COMTRADE Analysis & Synthesis Tool\nfor Oscillogram Records"] {
             assert!(about.iter().any(|t| t == want), "{want:?} drawn in {about:?}");
