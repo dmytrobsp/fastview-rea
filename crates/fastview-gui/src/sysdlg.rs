@@ -53,7 +53,7 @@ pub fn set_wake(ctx: &egui::Context) {
     }
 }
 
-fn wake() {
+pub(crate) fn wake() {
     if let Some(c) = WAKE.lock().ok().and_then(|w| w.clone()) {
         c.request_repaint();
     }

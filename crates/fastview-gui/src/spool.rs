@@ -281,11 +281,21 @@ mod imp {
         Some(Device::printable(setup.oriented(p.mm), setup.oriented_margins(p.margins), PDF_DPI))
     }
 
+    /// The job's PDF in a private temporary file (#343): created exclusively under a random name, readable by its
+    /// owner only (mode 0600), removed when the handle drops.
+    pub fn private_pdf(pdf: &[u8]) -> std::io::Result<tempfile::NamedTempFile> {
+        use std::io::Write;
+        let mut file = tempfile::Builder::new().prefix("fastview-print-").suffix(".pdf").tempfile()?;
+        file.write_all(pdf)?;
+        file.flush()?;
+        Ok(file)
+    }
+
     pub fn print_pdf(printer: &str, title: &str, pdf: &[u8]) -> Result<(), String> {
-        let path = std::env::temp_dir().join(format!("fastview-print-{}.pdf", std::process::id()));
-        std::fs::write(&path, pdf).map_err(|e| e.to_string())?;
-        let out = Command::new("lp").args(["-d", printer, "-t", title]).arg(&path).output().map_err(|e| format!("lp: {e}"))?;
-        let _ = std::fs::remove_file(&path);
+        let file = private_pdf(pdf).map_err(|e| e.to_string())?;
+        let out = Command::new("lp").args(["-d", printer, "-t", title]).arg(file.path()).output().map_err(|e| format!("lp: {e}"))?;
+        // The job is queued (lp has copied the file): the temporary file goes now, with `file`, on every path out.
+        drop(file);
         if out.status.success() {
             Ok(())
         } else {
@@ -498,5 +508,22 @@ mod tests {
         let turned = Paper { name: "Legal".into(), mm: (356.0, 216.0), margins: PageSetup { portrait: false, ..PageSetup::default() }.oriented_margins(portrait.margins) };
         assert_eq!(turned.clone().unturned(true), portrait);
         assert_eq!(portrait.clone().unturned(false), portrait, "a portrait one is left as it is");
+    }
+
+    /// #343 (Linux, macOS): the print job's temporary PDF is a private file: owner-only (0600), a random name (not the
+    /// process id's), made fresh each time, holding the PDF, and gone when the job is done.
+    #[cfg(unix)]
+    #[test]
+    fn the_print_jobs_temporary_pdf_is_private_and_removed() {
+        use std::os::unix::fs::PermissionsExt;
+        let (a, b) = (imp::private_pdf(b"%PDF-1.7 a").unwrap(), imp::private_pdf(b"%PDF-1.7 b").unwrap());
+        assert_ne!(a.path(), b.path(), "never the same name twice");
+        let name = a.path().file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("fastview-print-") && name.ends_with(".pdf") && !name.contains(&std::process::id().to_string()), "{name}");
+        assert_eq!(std::fs::metadata(a.path()).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read(a.path()).unwrap(), b"%PDF-1.7 a");
+        let path = a.path().to_path_buf();
+        drop(a);
+        assert!(!path.exists(), "removed with the handle");
     }
 }
