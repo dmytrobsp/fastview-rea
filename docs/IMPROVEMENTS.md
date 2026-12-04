@@ -27,7 +27,11 @@ misbehaves and the better behaviour is obvious (the maintainer,
   format is registered as «CASTOR Clipboard Data», so copied channels pass between instances of ours, not between
   ours and the original. The settings live in a `castor` folder beside the old `fastview-rea` one; while the new
   folder has no settings file the old one is read (once; the next save writes the new file and the old one is left
-  alone). Reason: the maintainer's decision (#344): the project no longer carries the original's maker or name.
+  alone). The bundled library's block names lost the device-line prefix («<line> - <block>» became «<block>»), so a
+  record's `.set` saved by ours names its block in a way the original does not know; a `.set` from the original or
+  from ours up to 0.7.3 still finds its block (the one named by the saved name's part after its first « - ») with its
+  уставки, and is rewritten with the new name at its next block save. Reason: the maintainer's decision (#344): the
+  project no longer carries the original's maker or name.
 
 ## Records (COMTRADE, #8)
 

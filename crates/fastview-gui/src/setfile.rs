@@ -1557,6 +1557,56 @@ mod tests {
         assert_eq!(d.comment_hot, None);
     }
 
+    /// A `.set` written by the original or by ours up to 0.7.3 names its
+    /// block with the library's old «<line> - » prefix, which the bundled
+    /// library dropped in 0.8.0: the block whose name is the saved name's
+    /// part after its first « - » is taken, with the saved уставки, and the
+    /// document stays unmodified until a block save writes the new name.
+    #[test]
+    fn a_block_saved_under_the_old_prefixed_name_still_loads() {
+        let dir = temp_dir("oldblock");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        app.persist = false;
+        let (bi, blk) = app
+            .library
+            .blocks
+            .iter()
+            .enumerate()
+            .find(|(_, b)| b.characteristics.iter().any(|c| !c.parameters.is_empty()))
+            .map(|(i, b)| (i, b.clone()))
+            .expect("a block with a parameter");
+        let ci = blk.characteristics.iter().position(|c| !c.parameters.is_empty()).unwrap();
+        let ch = &blk.characteristics[ci];
+        let p = ch.parameters[0].name.clone();
+        let value = "12.345";
+        assert_ne!(ch.default_settings().get(&p).map(String::as_str), Some(value), "a non-default уставка");
+        let old_name = format!("XYZ - {}", blk.name);
+        let mut tree = recset::SetTree::default();
+        recset::write_block(tree.section_mut("Circle Chart"), &old_name, &[(ch.name.clone(), true, vec![(p.clone(), value.to_string())])]);
+        std::fs::write(dir.join("rec.set"), tree.to_file_bytes()).unwrap();
+        let di = open(&mut app, &cfg);
+        app.refresh_blocks();
+        assert_eq!(
+            (app.library.blocks[app.block_idx].name.as_str(), app.block_text.as_deref()),
+            (blk.name.as_str(), None),
+            "the block, not «Нет» with the old name"
+        );
+        assert_eq!(app.chars[&(bi, ci)].settings[&p], value, "the saved уставка");
+        assert!(!app.docs[di].set.modified, "loading changes nothing");
+        // A block save (any edit, or the «Тип блока» click) writes the new name and keeps the уставка.
+        app.save_block();
+        let sec = app.docs[di].set.tree.section("Circle Chart").unwrap();
+        assert_eq!(sec.get_str("SelectedBlock", ""), blk.name);
+        let saved = recset::saved_char(Some(sec), &ch.name).and_then(|c| c.child(&p)).map(|n| n.get_str("value", ""));
+        assert_eq!(saved.as_deref(), Some(value));
+        // A name matching nothing, prefixed or not, stays «Нет» with its text.
+        app.docs[di].set.tree.section_mut("Circle Chart").set_str("SelectedBlock", "XYZ - Нет такого");
+        app.refresh_blocks();
+        assert_eq!((app.block_idx, app.block_text.as_deref()), (0, Some("XYZ - Нет такого")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn temp_dir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("fv_setfile_{tag}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);

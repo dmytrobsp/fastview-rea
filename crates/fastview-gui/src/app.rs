@@ -544,6 +544,18 @@ pub fn plane_library(full: &Library, dim: Dimension) -> Library {
     l
 }
 
+/// The block a document's saved `SelectedBlock` names: the block of that
+/// exact name, else the one named by the saved name's part after its first
+/// « - ». Until 0.8.0 the bundled library (and the original's) prefixed the
+/// block names with a device line and « - »; records saved then keep the
+/// prefixed name, and still find their block (and their уставки) this way.
+pub fn find_block(lib: &Library, name: &str) -> Option<usize> {
+    lib.blocks.iter().position(|b| b.name == name).or_else(|| {
+        let (_, rest) = name.split_once(" - ")?;
+        lib.blocks.iter().position(|b| b.name == rest)
+    })
+}
+
 /// AfxComparePath: the same file (both paths made absolute where they
 /// exist; case ignored where the file system ignores it).
 pub fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
@@ -3026,7 +3038,7 @@ impl App {
 
     /// The diagrams' refresh (`0x436b30` / `0x442a10`, slot 90 — on a
     /// document's activation, 32860, …): each picks its block by the active
-    /// document's `SelectedBlock` (empty or unknown: «Нет»), and loads the
+    /// document's `SelectedBlock` (`find_block`; empty or unknown: «Нет»), and loads the
     /// block's values from it only when the document is not the one it
     /// last loaded from. No document: nothing changes.
     pub fn refresh_blocks(&mut self) {
@@ -3050,9 +3062,10 @@ impl App {
         let name = sec.map(|s| s.get_str("SelectedBlock", "")).filter(|n| !n.is_empty()).unwrap_or_else(|| NO_BLOCK.to_string());
         let serial = d.serial;
         let mut changed = false;
-        self.block_text = (!self.library.blocks.is_empty() && !self.library.blocks.iter().any(|b| b.name == name)).then(|| name.clone());
-        if self.library.blocks.get(self.block_idx).map(|b| b.name.as_str()) != Some(name.as_str()) {
-            self.block_idx = self.library.blocks.iter().position(|b| b.name == name).unwrap_or(0);
+        let found = find_block(&self.library, &name);
+        self.block_text = (!self.library.blocks.is_empty() && found.is_none()).then(|| name.clone());
+        if found != Some(self.block_idx) {
+            self.block_idx = found.unwrap_or(0);
             self.selected_char = None;
             changed = true;
         }
