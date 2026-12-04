@@ -888,6 +888,7 @@ pub fn take_dialog_tabs(ctx: &egui::Context, raw: &mut egui::RawInput) {
     // (Not while a drop-down list is open: its own keys.)
     let list_open = ctx.data(|d| d.get_temp::<u64>(egui::Id::new("fv_combo_popup"))).is_some_and(|f| f + 2 >= pass);
     let not_edit = !list_open && ctx.data(|d| d.get_temp::<(u64, StopKind)>(egui::Id::new("fv_focus_kind"))).is_some_and(|(p, k)| p + 2 >= pass && k != StopKind::Edit);
+    let on_combo = ctx.data(|d| d.get_temp::<(u64, StopKind)>(egui::Id::new("fv_focus_kind"))).is_some_and(|(p, k)| p + 2 >= pass && k == StopKind::Combo);
     let arrow = |k: &egui::Key| matches!(k, egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::ArrowLeft | egui::Key::ArrowRight);
     let (mut tabs, mut arrows) = (Vec::new(), Vec::new());
     raw.events.retain(|e| match e {
@@ -897,9 +898,14 @@ pub fn take_dialog_tabs(ctx: &egui::Context, raw: &mut egui::RawInput) {
             }
             false
         }
-        // Alt+↓ is the combo box's (opens its list), not a step.
-        egui::Event::Key { key, pressed, modifiers, .. } if not_edit && arrow(key) && !(modifiers.alt && *key == egui::Key::ArrowDown) => {
-            if *pressed {
+        egui::Event::Key { key, pressed, modifiers, .. } if not_edit && arrow(key) => {
+            let alt_down = modifiers.alt && *key == egui::Key::ArrowDown;
+            // Alt+↓ is the combo box's (it opens its list): kept for it. Any other control ignores it (a Win32
+            // dialog does nothing), neither a step nor egui's own move of the focus.
+            if alt_down && on_combo {
+                return true;
+            }
+            if *pressed && !alt_down {
                 arrows.push(*key);
             }
             false
@@ -942,6 +948,8 @@ pub enum StopKind {
     Button,
     /// An edit: the arrows move its caret.
     Edit,
+    /// A drop-down list's combo box: Alt+↓ drops the list (any other control ignores that key).
+    Combo,
     Other,
 }
 
@@ -1635,7 +1643,7 @@ pub fn win_combo_list(ui: &mut egui::Ui, r: Rect, id: egui::Id, items: &[String]
 pub fn win_combo_list_in(ui: &mut egui::Ui, r: Rect, id: egui::Id, items: &[String], current: usize, enabled: bool, font: egui::FontId) -> Option<usize> {
     let r = Rect::from_min_size(r.min, Vec2::new(r.width(), combo_h()));
     let resp = ui.interact(r, id, if enabled { egui::Sense::click() } else { egui::Sense::hover() });
-    let focused = tab_stop_if(ui, resp.id, StopKind::Other, enabled);
+    let focused = tab_stop_if(ui, resp.id, StopKind::Combo, enabled);
     let open_id = id.with("open");
     let mut open = enabled && ui.data(|d| d.get_temp(open_id)).unwrap_or(false);
     // The pointer opens it; Enter goes to the default button and Space does

@@ -318,9 +318,20 @@ impl App {
     /// the pages on the preview printer's paper (MFC's preview DC), A4 without one.
     pub fn print_preview_open(&mut self) {
         let Some(di) = self.active else { return };
-        let printer = self.preview_printer();
-        let paper = printer.as_deref().and_then(spool::paper).unwrap_or(spool::Paper::whole("A4", crate::printout::A4_MM));
-        self.preview_open_with(di, paper, printer.as_deref());
+        self.print_preview_open_for(di);
+    }
+
+    /// The preview of document `di`: the printer and its paper are read after this frame (posted, #342: on Windows
+    /// that makes a printer DC), and the preview opens then.
+    fn print_preview_open_for(&mut self, di: usize) {
+        self.post_work(false, move |app| {
+            if di >= app.docs.len() {
+                return;
+            }
+            let printer = app.preview_printer();
+            let paper = printer.as_deref().and_then(spool::paper).unwrap_or(spool::Paper::whole("A4", crate::printout::A4_MM));
+            app.preview_open_with(di, paper, printer.as_deref());
+        });
     }
 
     /// The preview of document `di` on `paper` (portrait) turned by the page setup's orientation, the diagram pages at
@@ -408,6 +419,8 @@ impl App {
                 crate::printq::post(crate::printq::Item::App(Box::new(move |app| {
                     if let Some(app) = app {
                         f(app);
+                        // Nothing else repaints the window: the cue, the cursor and an error text update now.
+                        crate::sysdlg::wake();
                     }
                 })));
             };
@@ -701,10 +714,7 @@ impl App {
         } else if preview {
             // «Предварительный просмотр» (`0x404960`): ends the dialog and
             // opens the preview with the boxes just ticked.
-            let active = self.active;
-            self.active = Some(dlg.doc);
-            self.print_preview_open();
-            self.active = active;
+            self.print_preview_open_for(dlg.doc);
         } else if !closed {
             self.print.dialog = Some(dlg);
         }
@@ -1225,7 +1235,16 @@ mod tests {
         for _ in 0..3 {
             keyed_pass(&ctx, &mut app, &mut t, vec![]);
         }
-        assert!(ctx.memory(|m| m.focused()).is_some(), "the first control takes the focus on opening");
+        let first = ctx.memory(|m| m.focused()).expect("the first control takes the focus on opening");
+        // It is the «Все» radio: Alt+↓ on it does nothing (not a step, not a move of the focus), ↓ then chooses «Страницы:».
+        let alt_down = || vec![egui::Event::Key { key: egui::Key::ArrowDown, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::ALT }];
+        keyed_pass(&ctx, &mut app, &mut t, alt_down());
+        keyed_pass(&ctx, &mut app, &mut t, vec![]);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(first), "Alt+↓ on a radio leaves the focus where it is");
+        assert!(app.print.pdf_dlg.as_ref().unwrap().choice.all, "and chooses nothing");
+        keyed_pass(&ctx, &mut app, &mut t, key_event(egui::Key::ArrowDown));
+        keyed_pass(&ctx, &mut app, &mut t, vec![]);
+        assert!(!app.print.pdf_dlg.as_ref().unwrap().choice.all, "the focus was on «Все»: ↓ chooses «Страницы:»");
         // Tab ×2 (the range edit, the paper list), then the keys that drop the list.
         let opened = |ctx: &egui::Context| ctx.data(|d| d.get_temp::<bool>(egui::Id::new("fv_save_pdf_paper").with("open"))).unwrap_or(false);
         for keys in [
@@ -1266,14 +1285,30 @@ mod tests {
         let letter = spool::Paper::whole("Letter", (215.9, 279.4));
         spool::stub::with_paper(letter, || {
             app.dispatch(Command::SavePdf);
-            // The user picks A3 before the printer's paper arrives.
+            // The user picks a paper before the printer's paper arrives.
             let d = app.print.pdf_dlg.as_mut().unwrap();
-            d.choice.paper = 2;
-            d.paper_pending = false;
-            frame(&ctx, &mut app, vec![]);
-            frame(&ctx, &mut app, vec![]);
+            assert!(d.paper_pending);
+            // The printer's answer is slow: the posted work waits while the user chooses.
+            let slow = std::mem::take(&mut app.print.posted);
+            assert_eq!(slow.len(), 1);
+            // Tab ×2 (the range edit, the paper list), ↓: the next paper.
+            let mut t = 0.0;
+            for _ in 0..3 {
+                keyed_pass(&ctx, &mut app, &mut t, vec![]);
+            }
+            for _ in 0..2 {
+                keyed_pass(&ctx, &mut app, &mut t, key_event(egui::Key::Tab));
+                keyed_pass(&ctx, &mut app, &mut t, vec![]);
+            }
+            keyed_pass(&ctx, &mut app, &mut t, key_event(egui::Key::ArrowDown));
+            keyed_pass(&ctx, &mut app, &mut t, vec![]);
+            let d = app.print.pdf_dlg.as_ref().unwrap();
+            assert_eq!(d.choice.paper, 1, "the arrow chose the next paper");
+            assert!(!d.paper_pending, "a paper chosen by the user ends the wait for the printer's");
+            app.print.posted = slow;
+            app.run_posted_now();
         });
-        assert_eq!(app.print.pdf_dlg.as_ref().unwrap().choice.paper, 2, "the user's choice stays");
+        assert_eq!(app.print.pdf_dlg.as_ref().unwrap().choice.paper, 1, "the user's choice stays");
         let before = crate::printout::PAGES_RENDERED.with(|c| c.get());
         frame(&ctx, &mut app, vec![]);
         let raw = egui::RawInput {
@@ -1296,6 +1331,44 @@ mod tests {
         assert!(crate::printout::PAGES_RENDERED.with(|c| c.get()) > before);
         assert!(app.status.is_empty(), "the cue is gone: {}", app.status);
         tx.send(None).unwrap();
+    }
+
+    /// #342: the posted half fails at once and plainly: a range that no longer fits shows its error and ends the wait
+    /// cue (no dialog, nothing written).
+    #[test]
+    fn a_pdf_that_cannot_be_made_ends_the_cue_with_the_error() {
+        let (_guard, _tx) = crate::sysdlg::testing::gate();
+        let mut app = App::new();
+        app.persist = false;
+        app.dispatch(Command::Demo);
+        app.docs[0].print_ticks = [true, true, true, true, true];
+        app.save_pdf_run(0, &PdfChoice { paper: 0, all: false, text: "0".into() });
+        assert!(app.print.pdf_busy && app.status.starts_with("Создание PDF"));
+        app.run_posted_now();
+        assert!(!app.print.pdf_busy && !app.sysdlg_busy(), "the cue ends, no save dialog");
+        assert!(app.status.starts_with("Ошибка создания PDF"), "{}", app.status);
+        // A document closed meanwhile: the cue ends quietly.
+        app.save_pdf_run(5, &PdfChoice { paper: 0, all: true, text: String::new() });
+        app.run_posted_now();
+        assert!(!app.print.pdf_busy && app.status.is_empty());
+    }
+
+    /// #342: the preview's printer query is posted too: nothing is read, and no preview exists, in the frame that asked.
+    #[test]
+    fn the_preview_reads_the_printer_after_the_frame_that_asked() {
+        let mut app = App::new();
+        app.persist = false;
+        app.dispatch(Command::Demo);
+        let letter = spool::Paper::whole("Letter", (215.9, 279.4));
+        spool::stub::with_paper(letter, || {
+            app.dispatch(Command::PrintPreview);
+            assert!(app.print.preview.is_none(), "not inside the frame that asked");
+            let ctx = egui::Context::default();
+            frame(&ctx, &mut app, vec![]);
+            frame(&ctx, &mut app, vec![]);
+            let sheet = app.print.preview.as_ref().expect("opened by the posted work").job.dev.sheet_mm;
+            assert!((sheet.0 - 215.9).abs() < 0.1 && (sheet.1 - 279.4).abs() < 0.1, "on the printer's paper: {sheet:?}");
+        });
     }
 
     /// A refusal's reason is worked out again for another paper: «7» is past the end on A4, fine on a paper with more
@@ -1501,6 +1574,7 @@ mod tests {
         let mut app = App::new();
         app.dispatch(Command::Demo);
         app.dispatch(Command::PrintPreview);
+        app.run_posted_now();
         let ctx = egui::Context::default();
         frame(&ctx, &mut app, vec![]);
         assert!(!print_asked(&app));
@@ -1516,6 +1590,7 @@ mod tests {
         let mut app = App::new();
         app.dispatch(Command::Demo);
         app.dispatch(Command::PrintPreview);
+        app.run_posted_now();
         let ctx = egui::Context::default();
         frame(&ctx, &mut app, vec![]);
         app.color_dialog = Some(egui::Color32::RED);
@@ -1585,6 +1660,7 @@ mod tests {
         app.dispatch(Command::Demo);
         app.active_doc_mut().unwrap().selection.extend([crate::app::ChanKey::Analog(0)]);
         app.dispatch(Command::PrintPreview);
+        app.run_posted_now();
         let ctx = egui::Context::default();
         frame(&ctx, &mut app, vec![]);
         // A stale clipboard: one lane copied, then the selection changes to two.
@@ -1610,6 +1686,7 @@ mod tests {
         app.dispatch(Command::Copy);
         assert!(app.clip.available());
         app.dispatch(Command::PrintPreview);
+        app.run_posted_now();
         let ctx = egui::Context::default();
         frame(&ctx, &mut app, vec![]);
         let page = |app: &App| app.print.preview.as_ref().unwrap().sheets[0].as_ref().expect("page 0 is rendered").2.px.clone();
@@ -1645,7 +1722,10 @@ mod tests {
             assert!(!app.sysdlg_busy(), "and starts no job");
             assert!(app.print.printer.is_none());
         }
-        crate::spool::stub::with_printers(&[], || app.dispatch(Command::PrintPreview));
+        crate::spool::stub::with_printers(&[], || {
+            app.dispatch(Command::PrintPreview);
+            app.run_posted_now();
+        });
         let sheet = app.print.preview.as_ref().expect("the preview opens").job.dev.sheet_mm;
         assert!((sheet.0 - 210.0).abs() < 0.01 && (sheet.1 - 297.0).abs() < 0.01, "A4: {sheet:?}");
     }
@@ -1729,6 +1809,7 @@ mod tests {
         app.active_doc_mut().unwrap().selection.extend([crate::app::ChanKey::Analog(0)]);
         app.dispatch(Command::Copy);
         app.dispatch(Command::PrintPreview);
+        app.run_posted_now();
         let ctx = egui::Context::default();
         frame(&ctx, &mut app, vec![]);
         let sheet = |app: &App| {
@@ -1792,6 +1873,7 @@ mod tests {
         }
         // 57609 skips the dialog: the oscillogram pages, then the vector page.
         app.dispatch(Command::PrintPreview);
+        app.run_posted_now();
         let pv = app.print.preview.as_ref().expect("the preview opens");
         assert_eq!(pv.job.pages.last(), Some(&PageKind::Diagram(crate::app::Pane::Vector)));
         assert_eq!(pv.two, pv.job.pages.len() >= 2);
@@ -1817,6 +1899,7 @@ mod tests {
         app.dispatch(Command::Demo);
         app.docs[0].print_ticks = [true, true, true, false, false];
         app.dispatch(Command::PrintPreview);
+        app.run_posted_now();
         let ctx = egui::Context::default();
         frame(&ctx, &mut app, vec![]);
         let pv = app.print.preview.as_ref().unwrap();
@@ -1885,6 +1968,7 @@ mod tests {
         assert_eq!((first.serial, first.ticks()), (app.docs[0].serial, [true, false, true, false, false]), "the document's ticks");
         app.dispatch(Command::Print);
         app.dispatch(Command::PrintPreview);
+        app.run_posted_now();
         app.print.preview.as_mut().unwrap().cmd = Some(PreviewCmd::Print);
         let ctx = egui::Context::default();
         frame(&ctx, &mut app, vec![]);
