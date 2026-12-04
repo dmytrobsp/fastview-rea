@@ -33,6 +33,9 @@ krilla = { version = "0.8.2", default-features = false, features = ["raster-imag
 arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
 # The finder's delete: to the trash like the Windows shell's FOF_ALLOWUNDO.
 trash = "5"
+# The print job's temporary PDF: a private file (created exclusively, mode 0600, a random name), removed on drop
+# (#343). MIT / Apache-2.0; already in the lock through other crates.
+tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
 # The Direct2D print back end (`d2d.rs`, #263): the same `windows` 0.58 the accessibility layer already links, with the
