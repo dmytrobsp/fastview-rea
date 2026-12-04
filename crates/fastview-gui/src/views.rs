@@ -1715,7 +1715,7 @@ impl App {
         // «Тип блока»: its text, and on the selected row the list's button
         // (15 px at the value's right); the list drops from the cell.
         let type_key = sel_id.with("type");
-        // The names' ink where the original's is (VM, «БМРЗ - Защита
+        // The names' ink where the original's is (VM, «Защита
         // трансформаторов (с 2025 г.в.)»): «Тип блока» 6 px in, the groups'
         // and parameters' 22–23 (our «Т» starts 2.5 px into its cell).
         let (_, vr) = row(ui, type_key, "Тип блока", false, 3.0, false);
@@ -1934,7 +1934,7 @@ impl App {
             let page_rows = ui.data(|d| d.get_temp::<i32>(grid_rows_id(pane))).unwrap_or(2).saturating_sub(1).max(1) as usize;
             // «Тип блока» alone (no block's rows): ↓ / ↑ step its value in
             // an in-place edit and Enter keeps the text — the block is not
-            // loaded (VM: «Нет» → «БМРЗ - Защита линий» → «… генераторов»,
+            // loaded (VM: «Нет» → «Защита линий» → «… генераторов»,
             // after Enter no rows and no characteristics); Esc restores it.
             // With rows below, the keys move the selection.
             let sole_type = order.len() == 1 && matches!(order.get(at), Some((_, GridRow::Type)));

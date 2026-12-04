@@ -130,7 +130,7 @@ fn per_diagram_libraries() {
     let ohm = full.for_dimension(Dimension::Ohm);
     let dif = full.for_dimension(Dimension::Dif);
     assert_eq!((ohm.blocks.len(), dif.blocks.len()), (10, 9));
-    let mixed = "БМРЗ - Защита электродвигателей (с 2025 г.в.)";
+    let mixed = "Защита электродвигателей (с 2025 г.в.)";
     assert_eq!(ohm.block(mixed).unwrap().characteristics.len(), 3);
     assert_eq!(dif.block(mixed).unwrap().characteristics.len(), 4);
     for b in &ohm.blocks {
