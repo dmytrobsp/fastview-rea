@@ -2378,13 +2378,14 @@ fn vector_header_off(painter: &egui::Painter, full: Rect, scales: [f64; 2]) -> f
     (full.width() - l - w - m - 10.0 / s).max(0.0)
 }
 
-/// The vector header's text font: on paper Arial's em for the page font's
-/// cell height ⌊52·s/5⌋ (`0x442081`): cell / 1.1172 (Arial's ascent + descent
-/// over its em), in points here; ours' diagram font (0.8 of the screen's)
-/// ran a little small. On screen the diagram font.
+/// The vector header's text font: on paper the em of Inter for the page font's
+/// cell height ⌊52·s/5⌋ (`0x442081`): cell / 1.21 (Inter's ascent + descent
+/// over its em, `dpi::inter_line_em`; the original's Arial had 1.1172), in
+/// points here, so a line of text is as high as the cell the header's rows
+/// (`header_cy`) are laid out on. On screen the diagram font.
 fn header_font(print: Option<f32>) -> FontId {
     match print {
-        Some(s) => FontId::proportional(((52.0 * s / 5.0).floor() / 1.1172) / s),
+        Some(s) => FontId::proportional(((52.0 * s / 5.0).floor() / crate::dpi::inter_line_em()) / s),
         None => font(),
     }
 }
@@ -2464,19 +2465,20 @@ mod tests {
     /// The zoom gate scales over the client less 8 / 16 px (`0x4379e0`),
     /// not over the painted plane.
     #[test]
-    fn the_header_text_uses_arials_em_on_paper() {
+    fn the_header_text_is_as_high_as_the_page_font_cell_on_paper() {
         let f = header_font(Some(6.0));
-        assert!((f.size - 62.0 / 1.1172 / 6.0).abs() < 1e-3, "{}", f.size);
+        assert!((f.size - 62.0 / 1.21 / 6.0).abs() < 1e-3, "{}", f.size);
+        // The text row (the font's height, 1.21 em) is the cell: 62 px at s = 6.
+        assert!((f.size * 6.0 * crate::dpi::inter_line_em() - 62.0).abs() < 1e-3);
         assert_eq!(header_font(None).size, font().size);
-        assert!(header_font(Some(6.0)).size > FontId::proportional(8.8).size, "larger than the 0.8 screen font it had");
     }
 
-    /// The page painter hands the vector header Arial's cell ⌊52·s/5⌋ for
+    /// The page painter hands the vector header the page font's cell ⌊52·s/5⌋ for
     /// every s, also s = 1 (a printer under twice the system dpi), where the
     /// pens and layout keep the screen look (L9.66, L9.429).
     #[test]
     fn the_header_at_s_one_uses_the_page_font() {
-        assert!((header_font(Some(1.0)).size - 10.0 / 1.1172).abs() < 1e-3);
+        assert!((header_font(Some(1.0)).size - 10.0 / crate::dpi::inter_line_em()).abs() < 1e-3);
         assert_eq!(header_cy(Some(1.0), 99.0), 9.0);
         let ctx = egui::Context::default();
         let _ = ctx.run(Default::default(), |_| {});
@@ -2492,7 +2494,7 @@ mod tests {
             }
         }
         assert_eq!(sizes.len(), 4, "the four header texts");
-        assert!(sizes.iter().all(|&z| (z - 10.0 / 1.1172).abs() < 1e-3), "{sizes:?}");
+        assert!(sizes.iter().all(|&z| (z - 10.0 / crate::dpi::inter_line_em()).abs() < 1e-3), "{sizes:?}");
     }
 
     #[test]

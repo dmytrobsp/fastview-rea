@@ -154,11 +154,11 @@ fn status_grip_pitch() -> f32 {
     4.0
 }
 
-/// The status bar's text size in px. The original's is MFC's UI font (Segoe UI, the one the pane
-/// templates are measured in); ours Inter at the size nearest by width: against the original's «Верт. визир 1:»
-/// (73 / 86 / 107 px of ink on a clone at 100 / 125 / 150 %) 11 / 13 / 17 px (accepted difference #52).
+/// The status bar's text size in px, Inter (the original's was MFC's UI font, Segoe UI), the size nearest by width
+/// to the original's «Верт. визир 1:» (73 / 86 / 107 px of ink at 100 / 125 / 150 %): in Inter 11 / 13 / 16 px give
+/// 74 / 87 / 107 px (the Tahoma-based 17 px gave 114 and clipped the panes' texts); accepted difference #52.
 fn status_font_px() -> f32 {
-    dpi::measured5([11.0, 13.0, 17.0, 19.0, 22.0])
+    dpi::measured5([11.0, 13.0, 16.0, 19.0, 22.0])
 }
 
 /// The size grip's shapes, as `(rect, colour)` painted in order, at the client's right / bottom edges (clone, the
@@ -734,7 +734,7 @@ const DEJAVU: &[u8] = include_bytes!("../../../assets/fonts/DejaVuSans.ttf");
 /// em sizes (12 px text is a 12 px em), so the copy's ascent − descent is made one em (the rest moved into the line
 /// gap, so rows keep their height) and the glyphs shifted back down to their own baseline (`y_offset_factor`).
 /// Per face (units per em 2048): Inter has ascent 1984, descent −494 (1.21 em): the copy gets 1640 / −408 and a gap
-/// of 430; Roboto Mono has 2146 / −555 (1.32 em): 1671 / −377 and a gap of 625 (so a monospace row is taller than an
+/// of 430; Roboto Mono has 2146 / −555 (1.32 em): 1627 / −421 and a gap of 653 (so a monospace row is taller than an
 /// Inter one, as the face's own design has it). Print follows the same numbers through the tweak.
 fn em_sized(bytes: &[u8]) -> egui::FontData {
     let mut b = bytes.to_vec();
@@ -1079,7 +1079,7 @@ impl App {
         }
         // The panes' widths (`status_pane_w`, `status_ext_w`) and the font
         // (`status_font_px`) at the system DPI. The ribbon status bar's font is MFC's UI font, ours Inter at the nearest size (clone, 100 / 125 / 150 %: «Верт. визир 1:» 73 / 86 /
-        // 107 px wide: 11 / 13 / 17 px in ours; the ribbon's 12 / 15 / 18 is wider).
+        // 107 px wide: 11 / 13 / 16 px in ours; the ribbon's 12 / 15 / 18 is wider).
         let font = egui::FontId::proportional(status_font_px());
         // A normal (not maximised) window's last pane also holds the size grip
         // (see [`status_reserve`]).
@@ -1943,7 +1943,8 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// #224: the title's ink, looked for (rows with a pixel darker than 200) in the band around the title's middle,
+    /// #224 (what layout fault this catches: a title drawn outside the caption row, or at the same height in a
+    /// framed and in a maximised window): the title's ink, looked for (rows with a pixel darker than 200) in the band around the title's middle,
     /// 25 px right of the window's centre, lies inside the caption row at every scale, and in a normal window sits
     /// lower than in a maximised one (the frame's extra rows lie above the content). (The original's exact rows, set
     /// with its Segoe UI, went with the face change.)
@@ -2005,16 +2006,32 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// #139: the status bar's text sizes are 11 / 13 / 17 px at 100 / 125 / 150 % (sizes the original's width of
-    /// «Верт. визир 1:» chose in Tahoma; kept in Inter), and at 150 % the first pane's text fits its pane.
+    /// #139: the status bar's text sizes are 11 / 13 / 16 px at 100 / 125 / 150 % (the sizes whose Inter width of
+    /// «Верт. визир 1:» is nearest the original's 73 / 86 / 107 px), and the longest usual texts of every pane fit their panes at 100 / 125 / 150 %.
     #[test]
     fn the_status_bar_text_sizes_and_fits_its_pane() {
-        for (d, px) in [(96, 11.0), (120, 13.0), (144, 17.0)] {
+        for (d, px) in [(96, 11.0), (120, 13.0), (144, 16.0)] {
             dpi::set(d);
             assert_eq!(status_font_px(), px, "{d}");
         }
-        // Through the frame at 150 %: the first pane's ink is there and narrower than the pane.
+        // The longest texts a pane holds in the usual units (milliseconds, a wide value, a signed difference) fit in
+        // the pane, after the text inset, unclipped, at each scale. (In absolute time the first pane's text, «Верт.
+        // визир 1: 12:59:59.500», is wider than its pane, 225 px in 197 at 150 %: the pane clips it, as before.)
+        let ctx = egui::Context::default();
+        ctx.set_fonts(app_fonts());
+        let _ = ctx.run(Default::default(), |_| {});
+        let longest = ["Верт. визир 1: 999.9 мс", "Верт. визир 2: 999.9 мс", "Разница. верт. визиров: 999.9 мс", "Гор. визир 1: 2005 мВ", "Гор. визир 2: 2005 мВ", "Разница г. визиров: 2000 мВ"];
+        for d in [96, 120, 144] {
+            dpi::set(d);
+            let font = egui::FontId::proportional(status_font_px());
+            for (i, t) in longest.iter().enumerate() {
+                let w = ctx.fonts(|f| f.layout_no_wrap(t.to_string(), font.clone(), egui::Color32::BLACK).size().x);
+                let room = status_pane_w(i) - status_text_inset();
+                assert!(w <= room, "{d} dpi: «{t}» is {w} px, pane {i} has {room} after the inset");
+            }
+        }
         dpi::set(96);
+        // Through the frame at 150 %: the first pane's text is drawn.
         chrome_dpi(Some(1.5));
         let fonts = app_fonts();
         let mut app = demo(&[]);
@@ -2024,8 +2041,7 @@ mod window_tests {
             p[0] < 110 && p[2] > p[0] + 30
         };
         let xs: Vec<usize> = (0..150).filter(|&x| (c.h - 27..c.h).any(|y| ink(x, y))).collect();
-        let width = (xs.last().unwrap() - xs.first().unwrap() + 1) as f32;
-        assert!(width > 60.0 && width < status_pane_w(0), "ink {width}");
+        assert!(xs.last().unwrap() - xs.first().unwrap() + 1 > 60, "the first pane's text has ink");
         dpi::set(96);
     }
 

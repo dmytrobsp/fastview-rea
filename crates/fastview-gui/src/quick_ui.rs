@@ -1419,16 +1419,21 @@ const PAGES: [(AnalysisTab, &str, &str); 6] = [
     (AnalysisTab::Formula, "f(x)", "Редактор формул"),
 ];
 
-/// An Outlook-bar page title: the bar's own font, Segoe UI 9 pt (VM; ours
-/// Inter at its 12 px, which wraps the titles where Segoe UI does —
-/// «Дифференциальные токи» on two lines, «Фазные сопротивления» on one),
-/// centred, wrapped 4 px in from each side.
+/// An Outlook-bar page title: Inter at 12 px (the original's bar used Segoe UI 9 pt), centred, wrapped 4 px in from
+/// each side; in Inter all the titles but the short last one take two lines («Дифференциальные токи», «Фазные
+/// сопротивления»).
 fn bar_title(fonts: &egui::epaint::Fonts, title: &str, ink: egui::Color32, width: f32) -> egui::text::LayoutJob {
-    // DrawText breaks between words only: a word wider than the bar (ours
-    // at > 100 %, «последовательность») keeps its line, centred.
-    let font = egui::FontId::proportional(crate::dpi::font(12.0));
-    let words = title.split(' ').map(|w| fonts.layout_no_wrap(w.to_string(), font.clone(), ink).size().x).fold(0.0, f32::max);
-    let mut job = egui::text::LayoutJob::simple(title.to_string(), font, ink, (width - 8.0).max(words.ceil()));
+    // DrawText breaks between words only, so a word wider than the bar (in Inter at 150 %, «последовательность» and
+    // «Дифференциальные») would be cut at both sides. Ours (the original cut it too) shrinks the title's font until
+    // its longest word fits 2 px in from each side.
+    let mut font = egui::FontId::proportional(crate::dpi::font(12.0));
+    let longest = |font: &egui::FontId| title.split(' ').map(|w| fonts.layout_no_wrap(w.to_string(), font.clone(), ink).size().x).fold(0.0, f32::max);
+    let room = (width - 4.0).max(1.0);
+    while font.size > 6.0 && longest(&font) > room {
+        font.size -= 0.5;
+    }
+    let wrap = (width - 8.0).max(longest(&font).ceil());
+    let mut job = egui::text::LayoutJob::simple(title.to_string(), font, ink, wrap);
     job.halign = egui::Align::Center;
     job
 }
@@ -1440,8 +1445,25 @@ mod tests {
     /// The Outlook bar's titles break between words only, in Inter: all but
     /// the short last one take two lines (a pixel-parity check of the
     /// original's Tahoma breaks went with the face change).
+    /// No title's line is wider than the bar at 100, 125 and 150 % (in Inter at 150 % «последовательность» and
+    /// «Дифференциальные» were cut at both sides of the 148 px bar).
     #[test]
-    fn outlook_titles_wrap_as_the_original() {
+    fn outlook_titles_fit_the_bar_at_every_scale() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let _ = ctx.run(Default::default(), |_| {});
+        for (d, bar) in [(96, 146.0), (120, 147.0), (144, 148.0)] {
+            crate::dpi::set(d);
+            for (_, _, t) in PAGES {
+                let widest = ctx.fonts(|f| f.layout_job(bar_title(f, t, egui::Color32::BLACK, bar)).rows.iter().map(|r| r.rect.width()).fold(0.0, f32::max));
+                assert!(widest <= bar - 4.0 + 0.5, "{d} dpi: «{t}» is {widest} px in a bar {bar} wide");
+            }
+        }
+        crate::dpi::set(96);
+    }
+
+    #[test]
+    fn outlook_titles_wrap_between_words_in_inter() {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app_fonts());
         let _ = ctx.run(Default::default(), |_| {});

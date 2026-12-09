@@ -173,7 +173,7 @@ fn wrap(ctx: &egui::Context, text: &str, font: &egui::FontId, max: f32) -> Vec<S
 
 /// The description's wrap width at the system DPI.
 fn wrap_width() -> f32 {
-    crate::dpi::measured(195.0, 205.0, 205.0)
+    crate::dpi::measured(210.0, 221.0, 221.0)
 }
 
 fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, bold_title: bool, inset: f32) {
@@ -274,7 +274,13 @@ mod tests {
             let w = ctx.fonts(|f| f.layout_no_wrap(l.to_string(), font.clone(), egui::Color32::BLACK).size().x);
             assert!(w <= 195.0 || !l.contains(' '), "{l}: {w}");
         }
-        assert_eq!(wrap(&ctx, "Сигнал", &font, 195.0).len(), 1);
+        // The real tips: «Комментирование уровня сигнала» is 205 px of Inter at 12 px, so a one-line tip of the
+        // original (195 px of Tahoma wide) needs the wrap width of Inter's (210 px); a long one wraps.
+        let one = |c: Command| wrap(&ctx, cmd_tip(&c).unwrap().1, &font, wrap_width()).len();
+        assert_eq!(one(Command::CommentMode(2)), 1, "the level comment's tip stays on one line");
+        assert_eq!(one(Command::ResetZoom), 1);
+        assert_eq!(one(Command::CommentMode(1)), 2, "«Комментирование момента времени» (220 px) wraps");
+        assert!(one(Command::ToggleVizir(0)) >= 3, "a long tip wraps");
     }
 
     /// #80: the description wraps at the same width at every scale, the
@@ -287,7 +293,7 @@ mod tests {
         ctx.set_fonts(crate::app_fonts());
         let _ = ctx.run(Default::default(), |_| {});
         let mut prev = 0;
-        for (dpi, widths) in [(96, 195.0), (120, 205.0), (144, 205.0)] {
+        for (dpi, widths) in [(96, 210.0), (120, 221.0), (144, 221.0)] {
             crate::dpi::set(dpi);
             assert_eq!(wrap_width(), widths, "{dpi}");
             let font = egui::FontId::proportional(crate::dpi::font(12.0));

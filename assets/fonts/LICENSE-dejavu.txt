@@ -2,7 +2,7 @@ DejaVu Sans (DejaVuSans.ttf)
 ============================
 
 Copied unchanged from Debian's fonts-dejavu-core (https://dejavu-fonts.github.io/).
-CASTOR embeds it as the fallback face for the glyphs Tahoma lacks
+CASTOR embeds it as the fallback face for the glyphs Inter and Roboto Mono lack
 (arrows, check marks, symbols), so they render alike on every platform.
 
 Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera is a

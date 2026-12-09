@@ -124,6 +124,12 @@ fn face_units() -> (f32, f32) {
     })
 }
 
+/// Inter's line height in ems (ascender − descender, 1.21): the em that makes a line of Inter as high as a given
+/// cell height, `cell / inter_line_em()` (print sizes its text by the cell height of the original's page font).
+pub fn inter_line_em() -> f32 {
+    face_units().1
+}
+
 /// The dialogs' base units (GetDialogBaseUnits of their 8 pt font, here Inter): a mean letter's width and the line's
 /// height at the font's em, `MulDiv(8, dpi, 72)` px (11 / 13 / 16 at 96 / 120 / 144 dpi), rounded: (6, 13), (7, 16),
 /// (9, 19) there, as the Tahoma-based units were (the templates' dialog units map to the same pixels).

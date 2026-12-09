@@ -603,7 +603,8 @@ fn unmatched(a: &[bool], b: &[bool], w: usize, h: usize, r: i32) -> usize {
 /// The ink positions of a page drawn by Direct2D (WARP, replayed) and of the preview raster of the same scene agree
 /// within 1 px: every ink pixel of either (a pixel at least half way from white) has an ink pixel of the other within
 /// 1 px, apart from at most 0.5 % of them (antialiasing at a half-grey edge); the mean colour difference over the
-/// page is small. The page: a sine polyline clipped by a rectangle, a translucent zone, a circle outline, Cyrillic
+/// page is small (Inter has more ink at the same size than the face this was written with, so more antialiasing
+/// difference: 1.51-1.52 measured, limit 2.0). The page: a sine polyline clipped by a rectangle, a translucent zone, a circle outline, Cyrillic
 /// text in regular and bold, a sign from the fallback face, a rotated label, a thin rule.
 #[test]
 fn a_warp_render_matches_the_preview_raster() {
