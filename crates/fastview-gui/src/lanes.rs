@@ -147,7 +147,7 @@ pub fn lane_layout(doc: &crate::app::Doc, y_analog: f32) -> Vec<Row> {
     };
     let pending_at = |key: Option<ChanKey>, rows: &mut Vec<Row>, groups: &mut std::collections::HashMap<u32, usize>| {
         for j in (0..doc.computed.len()).filter(|&j| doc.computed[j].visible && doc.computed[j].before == key) {
-            push(Lane::Computed(j), g::DIGITAL_H, rows, groups);
+            push(Lane::Computed(j), crate::lanecmd::digital_row_h(), rows, groups);
         }
     };
     for k in doc.kind0_order() {
@@ -157,13 +157,13 @@ pub fn lane_layout(doc: &crate::app::Doc, y_analog: f32) -> Vec<Row> {
             Lane::Digital(_) => false,
         };
         if visible {
-            push(k, y_analog, &mut rows, &mut groups);
+            push(k, doc.lane_base_h(k, y_analog), &mut rows, &mut groups);
         }
     }
     for i in 0..=doc.osc.digital.len() {
         pending_at(Some(Lane::Digital(i)), &mut rows, &mut groups);
         if i < doc.osc.digital.len() && doc.digital_visible.get(i).copied().unwrap_or(true) {
-            rows.push(Row { key: Lane::Digital(i), members: Vec::new(), h: g::DIGITAL_H });
+            rows.push(Row { key: Lane::Digital(i), members: Vec::new(), h: crate::lanecmd::digital_row_h() });
         }
     }
     // need = name row + 10 + one row per enabled stat (Max/Min two) + 23
@@ -330,7 +330,8 @@ impl OscView<'_> {
         match lane {
             Lane::Digital(i) => {
                 let s = &doc.osc.digital[*i].samples;
-                let mid = top + 10.0;
+                let mid = crate::lanecmd::digital_mid(top);
+                let span = crate::lanecmd::digital_bar_span(top);
                 // The base bar (`0x463e9a`): N·25f from the plot left,
                 // whatever the scroll position.
                 let end_x = (left + g::base_bar_len(s.len(), f, doc.lane_ratio(*lane))).min(plot_right);
@@ -343,12 +344,12 @@ impl OscView<'_> {
                 let on = |k: usize| doc.dig_on(*i, k);
                 let shapes = g::digital_shapes(&on, s.len(), first, f, plot_right - left);
                 for (a, b) in shapes.runs {
-                    let rr = Rect::from_min_max(Pos2::new(left + a, mid - 6.0), Pos2::new(left + b.max(a + 1.0), mid + 6.0));
+                    let rr = Rect::from_min_max(Pos2::new(left + a, span.0), Pos2::new(left + b.max(a + 1.0), span.1));
                     pp.rect_filled(rr, 0.0, fill);
                     pp.px_rect_stroke(rr, 0.0, Stroke::new(1.0f32, red));
                 }
                 for t in shapes.ticks {
-                    pp.rect_filled(Rect::from_min_max(Pos2::new(left + t, mid - 6.0), Pos2::new(left + t + 1.0, mid + 6.0)), 0.0, red);
+                    pp.rect_filled(Rect::from_min_max(Pos2::new(left + t, span.0), Pos2::new(left + t + 1.0, span.1)), 0.0, red);
                 }
             }
             Lane::Computed(j) if doc.pending_digital(*j) => self.pasted_digital(pp, *j, top, r.selected(doc)),
@@ -444,7 +445,8 @@ impl OscView<'_> {
     fn pasted_digital(&self, pp: &egui::Painter, j: usize, top: f32, selected: bool) {
         let Some((t, p)) = self.pasted_times(j) else { return };
         let Err(d) = &p.pasted.channel else { return };
-        let (left, mid) = (self.left, top + 10.0);
+        let (left, mid) = (self.left, crate::lanecmd::digital_mid(top));
+        let span = crate::lanecmd::digital_bar_span(top);
         let n = d.samples.len();
         let bar = g::base_bar_len(n, self.f, t.ratio()) + t.offset_px(self.f);
         pp.rect_filled(Rect::from_min_max(Pos2::new(left, mid - 2.0), Pos2::new((left + bar).min(self.right), mid + 2.0)), 0.0, Color32::from_rgb(150, 150, 255));
@@ -456,11 +458,11 @@ impl OscView<'_> {
         let own = &self.doc.computed[j].pending_own;
         let on = |i: usize| own.get(i).map_or(d.samples.get(i).copied().unwrap_or(false), |v| *v != 0.0);
         for (a, b) in g::pasted_digital_runs(&on, n, k, &xs) {
-            let rr = Rect::from_min_max(Pos2::new(left + a, mid - 6.0), Pos2::new(left + b.max(a + 1.0), mid + 6.0));
+            let rr = Rect::from_min_max(Pos2::new(left + a, span.0), Pos2::new(left + b.max(a + 1.0), span.1));
             pp.rect_filled(rr, 0.0, fill);
             pp.px_rect_stroke(rr, 0.0, Stroke::new(1.0f32, red));
         }
-        paste_icon(pp, Pos2::new(left - 3.0, top + g::DIGITAL_H - 19.0), false);
+        paste_icon(pp, Pos2::new(left - 3.0, top + crate::lanecmd::digital_row_h() - 19.0), false);
     }
 
     /// The time ruler (`0x464350`) with its bottom at `bottom`: a white
@@ -1623,7 +1625,7 @@ pub const MSG_COMBINE_UNITS: &str = "Совмещение невозможно.\
 pub const MSG_COMBINE_RATES: &str = "Выбранные каналы имеют разную частоту";
 
 /// A command chosen in one of the context menus.
-enum MenuCmd {
+pub(crate) enum MenuCmd {
     Flag(ChanFlag),
     Hide,
     Mode(ValueMode),
@@ -1633,6 +1635,10 @@ enum MenuCmd {
     Combine,
     Split,
     Color,
+    /// «Колір назви…»: the same dialog for the name's colour.
+    NameColor,
+    /// «Прямокутне збільшення» and «Лінія рівня»: the commands of the same names.
+    Cmd(Command),
     TimeUnit(TimeUnit),
     Grid,
     DiffBand,
@@ -2673,7 +2679,7 @@ impl App {
         }
     }
 
-    fn run_menu_cmd(&mut self, ai: usize, cmd: MenuCmd) {
+    pub(crate) fn run_menu_cmd(&mut self, ai: usize, cmd: MenuCmd) {
         // The picks whose handlers end in the refresh-all `0x475420`: the flags and value modes (the same
         // commands as the ribbon's, which `dispatch` refreshes), 33037 (`0x467e94`) and 33033 (`0x4557d0`); 33035
         // too, once it has combined (below). «Цвет канала» refreshes when its dialog is accepted.
@@ -2712,7 +2718,15 @@ impl App {
             }
             // `0x4310b0`: always the dialog, from the first selected
             // channel's colour or black (OK then changes nothing).
-            MenuCmd::Color => self.color_dialog = self.docs.get(ai).map(|d| d.first_selected_color().unwrap_or(egui::Color32::BLACK)),
+            MenuCmd::Color => {
+                self.color_target = crate::app::ColorTarget::Curve;
+                self.color_dialog = self.docs.get(ai).map(|d| d.first_selected_color().unwrap_or(egui::Color32::BLACK));
+            }
+            MenuCmd::NameColor => {
+                self.color_target = crate::app::ColorTarget::Name;
+                self.color_dialog = self.docs.get(ai).map(|d| d.first_selected_name_color().unwrap_or(crate::app::NAME_COLOR));
+            }
+            MenuCmd::Cmd(c) => self.dispatch(c),
             MenuCmd::EditComment(i) => self.open_comment_editor(ai, i),
             MenuCmd::EditLevel(i) => {
                 if let Some(crate::comments::CommentKind::Level { value, .. }) = self.docs.get(ai).and_then(|d| d.comments.get(i)).map(|c| &c.kind) {
@@ -2944,6 +2958,12 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, pick:
     if menu_row_icon(ui, "Вернуть к исходному размеру", None, true, None, Some(&mini_icon(Mini::Reset))) {
         pick(MenuCmd::ResetZoom);
     }
+    if menu_item(ui, "Прямокутне збільшення", true) { // i18n
+        pick(MenuCmd::Cmd(Command::RectZoom));
+    }
+    if menu_check(ui, "Лінія рівня", ItemState { enabled: doc.comments_allowed(), checked: doc.comment_mode == 2 }) { // i18n
+        pick(MenuCmd::Cmd(Command::CommentMode(2)));
+    }
     crate::popmenu::separator(ui);
     // MENU 561 carries the accelerators' text after a tab (VM).
     if menu_row_icon(ui, "Копировать каналы для объединения осциллограмм", Some("Ctrl+C"), doc.can_copy(), None, Some(&big_icon(Icon::Copy))) {
@@ -2960,7 +2980,10 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, pick:
         pick(MenuCmd::Split);
     }
     crate::popmenu::separator(ui);
-    if menu_item(ui, "Цвет канала", true) {
+    if menu_item(ui, "Колір назви…", true) { // i18n
+        pick(MenuCmd::NameColor);
+    }
+    if menu_item(ui, "Колір графіка…", true) { // i18n
         pick(MenuCmd::Color);
     }
 }
@@ -3053,7 +3076,7 @@ fn comment_menu(ui: &mut egui::Ui, c: &crate::app::Comment, i: usize, pick: &mut
 /// an instantaneous value is the channel's shown series (the accessor `0x426020`: x·k − dc·k with
 /// «Удалить постоянную», read with the channel's own factor `ch+0xf0`), RMS and first harmonic are
 /// sums over those same shown samples.
-fn mode_raw(doc: &crate::app::Doc, i: usize, k: usize) -> f64 {
+pub(crate) fn mode_raw(doc: &crate::app::Doc, i: usize, k: usize) -> f64 {
     match doc.chans[i].mode {
         ValueMode::Instant => doc.shown_samples(i).get(k).copied().unwrap_or(0.0),
         ValueMode::Rms => doc.rms_at(i, k),
@@ -5513,6 +5536,37 @@ mod menu_tests {
         assert!(h.app.lane_menu.is_none(), "picked and closed");
         assert_ne!(h.doc().chans[0].on_freq, before, "the first row: «Отображать на частотной диаграмме»");
         assert_eq!(h.doc().main_cursor, v1);
+    }
+
+    /// The label of each new channel-menu entry runs its own command (through the real menu: a right click, a click on
+    /// the row).
+    #[test]
+    fn the_new_channel_menu_rows_run_their_commands() {
+        let mut h = Harness::new();
+        let item = |h: &Harness, label: &str| {
+            h.shapes.iter().find_map(|c| if let Shape::Text(t) = &c.shape { (t.galley.text() == label).then(|| t.pos + t.galley.rect.center().to_vec2()) } else { None })
+        };
+        let pick = |h: &mut Harness, label: &str| {
+            let top = h.row(0);
+            h.button(top, egui::PointerButton::Secondary);
+            let at = item(h, label).unwrap_or_else(|| panic!("{label} is in the menu"));
+            h.button(at, egui::PointerButton::Primary);
+            assert!(h.app.lane_menu.is_none(), "{label}: picked and closed");
+        };
+        pick(&mut h, "Колір назви…");
+        assert_eq!(h.app.color_target, crate::app::ColorTarget::Name);
+        assert!(h.app.color_dialog.is_some());
+        h.app.color_dialog = None;
+        pick(&mut h, "Колір графіка…");
+        assert_eq!(h.app.color_target, crate::app::ColorTarget::Curve);
+        assert!(h.app.color_dialog.is_some());
+        h.app.color_dialog = None;
+        assert_eq!(h.app.rect_zoom, crate::app::RectZoom::Off);
+        pick(&mut h, "Прямокутне збільшення");
+        assert_eq!(h.app.rect_zoom, crate::app::RectZoom::Armed);
+        assert_eq!(h.doc().comment_mode, 0);
+        pick(&mut h, "Лінія рівня");
+        assert_eq!(h.doc().comment_mode, 2);
     }
 
     /// User report: the menu was never about the top row, and its subject

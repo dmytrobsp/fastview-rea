@@ -827,7 +827,9 @@ impl App {
         let Some(d) = self.active_doc() else { return [false; 4] };
         let y = self.y_analog.round() as i32;
         let [grow_x, shrink_x] = d.zoom_x_enabled(self.client_width());
-        [y < 500, y > 70, grow_x, shrink_x]
+        // With lanes selected the vertical steps act on them (design §2.1).
+        let [grow_y, shrink_y] = d.zoom_selected_enabled(self.y_analog).unwrap_or([y < 500, y > 70]);
+        [grow_y, shrink_y, grow_x, shrink_x]
     }
 
     /// A dialog's default button and Cancel (IsDialogMessage): Enter = OK,

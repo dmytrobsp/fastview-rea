@@ -273,8 +273,12 @@ impl App {
         }
         match done {
             Some(true) => {
+                let target = self.color_target;
                 if let Some(d) = self.active_doc_mut() {
-                    d.set_color_selected(st.new);
+                    match target {
+                        crate::app::ColorTarget::Curve => d.set_color_selected(st.new),
+                        crate::app::ColorTarget::Name => d.set_name_color_selected(st.new),
+                    }
                 }
                 // 33030 ends in the refresh-all (`0x465879`), whatever the dialog returned.
                 self.refresh_blocks();

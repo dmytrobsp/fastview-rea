@@ -30,6 +30,7 @@ mod instance;
 mod kept_bar;
 mod keytips;
 mod sysclip;
+mod lanecmd;
 mod lanes;
 mod mdi;
 mod merge_ui;

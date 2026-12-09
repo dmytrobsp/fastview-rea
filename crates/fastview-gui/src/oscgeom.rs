@@ -8,8 +8,9 @@ use crate::app::TimeUnit;
 
 /// Pixels per sample at `f = 1.0`.
 pub const PX_PER_SAMPLE: f64 = 25.0;
-/// Height of a digital lane (`0x460290`).
-pub const DIGITAL_H: f32 = 20.0;
+/// Today's height of a discrete lane (`0x460290`), at 100 %. Read the row height through `lanecmd::digital_row_h`,
+/// never this constant (design §3.2: unit h makes it 47 and scaled).
+pub const DIGITAL_H_TODAY: f32 = 20.0;
 /// Default analog lane height `View/YAnalogSize`.
 pub const Y_ANALOG_DEFAULT: f32 = 93.0;
 /// Time ruler height at the bottom of the view.
