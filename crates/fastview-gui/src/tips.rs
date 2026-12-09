@@ -11,7 +11,7 @@ use crate::app::{Command, Pane, ValueMode};
 use crate::chansel::ChanFlag;
 use crate::lanecmd::HideKind;
 use crate::icons::Icon;
-use crate::ribbon::Mini;
+use crate::icons::Mini;
 use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
 
 /// The image a tooltip shows: an element's large (32 px) or small (16 px)
@@ -231,7 +231,7 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
         match img {
             TipImage::Large(icon) => crate::icons::paint(p, Rect::from_min_size(r.min + Vec2::new(12.0, 5.0), Vec2::splat(side(32.0))).shrink(2.0), icon, accent),
             TipImage::Small(icon) => crate::icons::paint(p, Rect::from_min_size(r.min + Vec2::new(9.0, 5.0), Vec2::splat(side(16.0))), icon, accent),
-            TipImage::Mini(m) => crate::ribbon::paint_mini(p, Rect::from_min_size(r.min + Vec2::new(9.0, 5.0), Vec2::splat(side(16.0))), m, accent),
+            TipImage::Mini(m) => crate::icons::paint_mini(p, Rect::from_min_size(r.min + Vec2::new(9.0, 5.0), Vec2::splat(side(16.0))), m, accent),
             // (the toolbar's 22 px cell, the glyph 4 px in)
             TipImage::Tool(t) => crate::diagram_ui::paint_tool(p, Rect::from_min_size(r.min + Vec2::new(5.0, 2.0), Vec2::splat(s(22.0))), t, accent),
             TipImage::None | TipImage::Blank => {}

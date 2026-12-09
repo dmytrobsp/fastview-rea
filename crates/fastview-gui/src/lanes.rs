@@ -2903,8 +2903,8 @@ fn menu_check_icon(ui: &mut egui::Ui, label: &str, st: ItemState, icon: crate::p
 }
 
 /// The column images of MENU 561's items (our glyphs for the toolbar's).
-fn mini_icon(m: crate::ribbon::Mini) -> impl Fn(&egui::Painter, Rect, Color32) {
-    move |p, r, c| crate::ribbon::paint_mini(p, r, m, c)
+fn mini_icon(m: crate::icons::Mini) -> impl Fn(&egui::Painter, Rect, Color32) {
+    move |p, r, c| crate::icons::paint_mini(p, r, m, c)
 }
 
 fn big_icon(i: crate::icons::Icon) -> impl Fn(&egui::Painter, Rect, Color32) {
@@ -2938,7 +2938,7 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, pick:
     }
     crate::popmenu::separator(ui);
     use crate::icons::Icon;
-    use crate::ribbon::Mini;
+    use crate::icons::Mini;
     for (label, m, g) in [
         ("Мгновенные значения", ValueMode::Instant, Mini::Instant),
         ("Среднеквадратичные значения", ValueMode::Rms, Mini::RmsMode),

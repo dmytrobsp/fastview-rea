@@ -5,7 +5,7 @@
 
 use crate::app::{App, Command, Pane, ValueMode};
 use crate::lanecmd::HideKind;
-use crate::icons::{self, Icon};
+use crate::icons::{self, Icon, Mini};
 use crate::oscgeom::PixelLines;
 use crate::theme::Skin;
 use crate::tips::{self, TipImage};
@@ -2328,33 +2328,10 @@ fn inks(ui: &egui::Ui, p: crate::theme::Palette) -> (Color32, Color32) {
     }
 }
 
-/// The glyphs of the ribbon's small icon-only buttons (our drawings; the
-/// original's image list is not reproduced).
 /// The tab row's own menus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopMenu {
     Style,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Mini {
-    ShowDigital,
-    HideDigital,
-    HideUnchanged,
-    ZoomH(bool),
-    ZoomV(bool),
-    RectZoom,
-    Reset,
-    Vizir(usize),
-    Moment,
-    Area,
-    Level,
-    MinMax,
-    Rms,
-    A1,
-    Instant,
-    RmsMode,
-    Harm1,
 }
 
 /// A small icon-only button (26×22), framed while `on` (its tooltip the
@@ -2372,115 +2349,8 @@ fn mini_button(ui: &mut egui::Ui, p: crate::theme::Palette, glyph: Mini, enabled
         hot_small(painter, rect, &p);
     }
     let col = if enabled { p.accent } else { disabled_ink(p) };
-    paint_mini(painter, egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 4.0), egui::vec2(img(16.0) - 2.0, img(16.0) - 2.0)), glyph, col);
+    icons::paint_mini(painter, egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 4.0), egui::vec2(img(16.0) - 2.0, img(16.0) - 2.0)), glyph, col);
     resp
-}
-
-pub(crate) fn paint_mini(painter: &egui::Painter, r: egui::Rect, glyph: Mini, col: Color32) {
-    use egui::{pos2, Stroke};
-    let s = Stroke::new(1.5f32, col);
-    let at = |x: f32, y: f32| pos2(r.left() + x * r.width(), r.top() + y * r.height());
-    let line = |a: egui::Pos2, b: egui::Pos2| {
-        painter.line_segment([a, b], s);
-    };
-    let arrow = |a: egui::Pos2, b: egui::Pos2| {
-        line(a, b);
-        let d = (b - a).normalized() * 3.5;
-        let n = egui::vec2(-d.y, d.x);
-        line(b, b - d + n);
-        line(b, b - d - n);
-    };
-    // The glyphs' text grows with the images at > 100 %.
-    let fk = img(16.0) / 16.0;
-    let text = |t: &str, size: f32| {
-        painter.text(r.center(), egui::Align2::CENTER_CENTER, t, egui::FontId::proportional(size * fk), col);
-    };
-    let wave = |amp: f32| {
-        let pts: Vec<egui::Pos2> = (0..=16).map(|i| {
-            let x = i as f32 / 16.0;
-            at(x, 0.5 - amp * (x * std::f32::consts::TAU).sin())
-        }).collect();
-        painter.add(egui::Shape::line(pts, s));
-    };
-    match glyph {
-        Mini::ShowDigital | Mini::HideDigital | Mini::HideUnchanged => {
-            // Three digital traces; hidden ones dashed.
-            for (i, y) in [0.2f32, 0.5, 0.8].into_iter().enumerate() {
-                let hidden = match glyph {
-                    Mini::ShowDigital => false,
-                    Mini::HideDigital => true,
-                    _ => i == 1,
-                };
-                if hidden {
-                    painter.add(egui::Shape::dashed_line(&[at(0.0, y), at(1.0, y)], Stroke::new(1.0f32, col), 2.0, 2.0));
-                } else {
-                    painter.add(egui::Shape::line(vec![at(0.0, y), at(0.3, y), at(0.3, y - 0.12), at(0.7, y - 0.12), at(0.7, y), at(1.0, y)], s));
-                }
-            }
-        }
-        Mini::ZoomH(grow) | Mini::ZoomV(grow) => {
-            let h = matches!(glyph, Mini::ZoomH(_));
-            let (a, b) = if h { (at(0.0, 0.7), at(1.0, 0.7)) } else { (at(0.7, 1.0), at(0.7, 0.0)) };
-            let c = a + (b - a) * 0.5;
-            if grow {
-                arrow(c, a);
-                arrow(c, b);
-            } else {
-                arrow(a, c - (b - a) * 0.08);
-                arrow(b, c + (b - a) * 0.08);
-            }
-            let sign = if grow { "+" } else { "−" };
-            let pos = if h { at(0.5, 0.18) } else { at(0.22, 0.5) };
-            painter.text(pos, egui::Align2::CENTER_CENTER, sign, egui::FontId::proportional(12.0 * fk), col);
-        }
-        Mini::RectZoom => {
-            painter.add(egui::Shape::dashed_line(&[at(0.1, 0.1), at(0.9, 0.1), at(0.9, 0.9), at(0.1, 0.9), at(0.1, 0.1)], Stroke::new(1.0f32, col), 2.0, 2.0));
-            arrow(at(0.5, 0.75), at(0.5, 0.25));
-        }
-        Mini::Reset => text("1:1", 11.0),
-        Mini::Vizir(k) => {
-            let colors = [Color32::from_rgb(255, 100, 100), Color32::from_rgb(100, 100, 255), Color32::from_rgb(0, 160, 0), Color32::from_rgb(255, 100, 100), Color32::from_rgb(100, 100, 255)];
-            let vs = Stroke::new(1.5f32, colors[k]);
-            if k < 3 {
-                painter.line_segment([at(0.35, 0.0), at(0.35, 1.0)], vs);
-            } else {
-                painter.line_segment([at(0.0, 0.35), at(1.0, 0.35)], vs);
-            }
-            painter.text(at(0.72, 0.72), egui::Align2::CENTER_CENTER, format!("{}", if k < 3 { k + 1 } else { k - 2 }), egui::FontId::proportional(10.0 * fk), col);
-        }
-        Mini::Moment => {
-            line(at(0.5, 0.3), at(0.5, 1.0));
-            painter.rect_stroke(egui::Rect::from_min_max(at(0.1, 0.0), at(0.9, 0.3)), 1.0f32, Stroke::new(1.0f32, col));
-        }
-        Mini::Area => {
-            painter.rect_filled(egui::Rect::from_min_max(at(0.2, 0.3), at(0.8, 1.0)), 0.0, col.gamma_multiply(0.35f32));
-            painter.rect_stroke(egui::Rect::from_min_max(at(0.2, 0.3), at(0.8, 1.0)), 0.0, Stroke::new(1.0f32, col));
-        }
-        Mini::Level => {
-            line(at(0.0, 0.6), at(1.0, 0.6));
-            painter.rect_stroke(egui::Rect::from_min_max(at(0.1, 0.0), at(0.7, 0.35)), 1.0f32, Stroke::new(1.0f32, col));
-        }
-        Mini::MinMax => {
-            line(at(0.0, 0.05), at(1.0, 0.05));
-            line(at(0.0, 0.95), at(1.0, 0.95));
-            wave(0.4);
-        }
-        Mini::Rms => {
-            wave(0.4);
-            line(at(0.0, 0.25), at(1.0, 0.25));
-        }
-        Mini::A1 => text("A1", 11.0),
-        Mini::Instant => wave(0.4),
-        Mini::RmsMode => {
-            line(at(0.0, 0.3), at(0.4, 0.3));
-            line(at(0.4, 0.3), at(0.6, 0.6));
-            line(at(0.6, 0.6), at(1.0, 0.6));
-        }
-        Mini::Harm1 => {
-            wave(0.25);
-            painter.text(at(0.85, 0.15), egui::Align2::CENTER_CENTER, "1", egui::FontId::proportional(9.0 * fk), col);
-        }
-    }
 }
 
 // ---------------- keytips (L9.90) ----------------
