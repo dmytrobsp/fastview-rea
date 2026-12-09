@@ -147,7 +147,7 @@ pub fn lane_layout(doc: &crate::app::Doc, y_analog: f32) -> Vec<Row> {
     };
     let pending_at = |key: Option<ChanKey>, rows: &mut Vec<Row>, groups: &mut std::collections::HashMap<u32, usize>| {
         for j in (0..doc.computed.len()).filter(|&j| doc.computed[j].visible && doc.computed[j].before == key) {
-            push(Lane::Computed(j), g::DIGITAL_H, rows, groups);
+            push(Lane::Computed(j), crate::lanecmd::digital_row_h(), rows, groups);
         }
     };
     for k in doc.kind0_order() {
@@ -157,13 +157,13 @@ pub fn lane_layout(doc: &crate::app::Doc, y_analog: f32) -> Vec<Row> {
             Lane::Digital(_) => false,
         };
         if visible {
-            push(k, y_analog, &mut rows, &mut groups);
+            push(k, doc.lane_base_h(k, y_analog), &mut rows, &mut groups);
         }
     }
     for i in 0..=doc.osc.digital.len() {
         pending_at(Some(Lane::Digital(i)), &mut rows, &mut groups);
         if i < doc.osc.digital.len() && doc.digital_visible.get(i).copied().unwrap_or(true) {
-            rows.push(Row { key: Lane::Digital(i), members: Vec::new(), h: g::DIGITAL_H });
+            rows.push(Row { key: Lane::Digital(i), members: Vec::new(), h: crate::lanecmd::digital_row_h() });
         }
     }
     // need = name row + 10 + one row per enabled stat (Max/Min two) + 23
@@ -330,7 +330,8 @@ impl OscView<'_> {
         match lane {
             Lane::Digital(i) => {
                 let s = &doc.osc.digital[*i].samples;
-                let mid = top + 10.0;
+                let mid = crate::lanecmd::digital_mid(top);
+                let bar = crate::lanecmd::digital_bar_span(top);
                 // The base bar (`0x463e9a`): N·25f from the plot left,
                 // whatever the scroll position.
                 let end_x = (left + g::base_bar_len(s.len(), f, doc.lane_ratio(*lane))).min(plot_right);
@@ -343,12 +344,12 @@ impl OscView<'_> {
                 let on = |k: usize| doc.dig_on(*i, k);
                 let shapes = g::digital_shapes(&on, s.len(), first, f, plot_right - left);
                 for (a, b) in shapes.runs {
-                    let rr = Rect::from_min_max(Pos2::new(left + a, mid - 6.0), Pos2::new(left + b.max(a + 1.0), mid + 6.0));
+                    let rr = Rect::from_min_max(Pos2::new(left + a, bar.0), Pos2::new(left + b.max(a + 1.0), bar.1));
                     pp.rect_filled(rr, 0.0, fill);
                     pp.px_rect_stroke(rr, 0.0, Stroke::new(1.0f32, red));
                 }
                 for t in shapes.ticks {
-                    pp.rect_filled(Rect::from_min_max(Pos2::new(left + t, mid - 6.0), Pos2::new(left + t + 1.0, mid + 6.0)), 0.0, red);
+                    pp.rect_filled(Rect::from_min_max(Pos2::new(left + t, bar.0), Pos2::new(left + t + 1.0, bar.1)), 0.0, red);
                 }
             }
             Lane::Computed(j) if doc.pending_digital(*j) => self.pasted_digital(pp, *j, top, r.selected(doc)),
@@ -444,7 +445,8 @@ impl OscView<'_> {
     fn pasted_digital(&self, pp: &egui::Painter, j: usize, top: f32, selected: bool) {
         let Some((t, p)) = self.pasted_times(j) else { return };
         let Err(d) = &p.pasted.channel else { return };
-        let (left, mid) = (self.left, top + 10.0);
+        let (left, mid) = (self.left, crate::lanecmd::digital_mid(top));
+        let bar = crate::lanecmd::digital_bar_span(top);
         let n = d.samples.len();
         let bar = g::base_bar_len(n, self.f, t.ratio()) + t.offset_px(self.f);
         pp.rect_filled(Rect::from_min_max(Pos2::new(left, mid - 2.0), Pos2::new((left + bar).min(self.right), mid + 2.0)), 0.0, Color32::from_rgb(150, 150, 255));
@@ -456,11 +458,11 @@ impl OscView<'_> {
         let own = &self.doc.computed[j].pending_own;
         let on = |i: usize| own.get(i).map_or(d.samples.get(i).copied().unwrap_or(false), |v| *v != 0.0);
         for (a, b) in g::pasted_digital_runs(&on, n, k, &xs) {
-            let rr = Rect::from_min_max(Pos2::new(left + a, mid - 6.0), Pos2::new(left + b.max(a + 1.0), mid + 6.0));
+            let rr = Rect::from_min_max(Pos2::new(left + a, bar.0), Pos2::new(left + b.max(a + 1.0), bar.1));
             pp.rect_filled(rr, 0.0, fill);
             pp.px_rect_stroke(rr, 0.0, Stroke::new(1.0f32, red));
         }
-        paste_icon(pp, Pos2::new(left - 3.0, top + g::DIGITAL_H - 19.0), false);
+        paste_icon(pp, Pos2::new(left - 3.0, top + crate::lanecmd::digital_row_h() - 19.0), false);
     }
 
     /// The time ruler (`0x464350`) with its bottom at `bottom`: a white
@@ -3053,7 +3055,7 @@ fn comment_menu(ui: &mut egui::Ui, c: &crate::app::Comment, i: usize, pick: &mut
 /// an instantaneous value is the channel's shown series (the accessor `0x426020`: x·k − dc·k with
 /// «Удалить постоянную», read with the channel's own factor `ch+0xf0`), RMS and first harmonic are
 /// sums over those same shown samples.
-fn mode_raw(doc: &crate::app::Doc, i: usize, k: usize) -> f64 {
+pub(crate) fn mode_raw(doc: &crate::app::Doc, i: usize, k: usize) -> f64 {
     match doc.chans[i].mode {
         ValueMode::Instant => doc.shown_samples(i).get(k).copied().unwrap_or(0.0),
         ValueMode::Rms => doc.rms_at(i, k),

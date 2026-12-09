@@ -780,7 +780,7 @@ impl App {
         d.digital_visible.resize(d.osc.digital.len(), true);
         for (i, p) in (nd..d.osc.digital.len()).zip(&pend_d) {
             if let Some((invert, remove_dc, mode)) = p.flags {
-                *d.dig_mut(i) = crate::app::DigFlags { invert, remove_dc, mode, color: None };
+                *d.dig_mut(i) = crate::app::DigFlags { invert, remove_dc, mode, color: None, name_color: None };
             }
         }
         d.move_appended(at_a, nb, at_d, nd);
@@ -1012,7 +1012,7 @@ mod tests {
         let d = app.active_doc().unwrap();
         let rows = crate::lanes::lane_layout(d, 93.0);
         let lane = |digital: bool| rows.iter().find(|r| matches!(r.key, ChanKey::Computed(j) if d.pending_of(j).is_some_and(|p| p.pasted.channel.is_err() == digital))).unwrap();
-        assert_eq!(lane(true).h, crate::oscgeom::DIGITAL_H);
+        assert_eq!(lane(true).h, crate::lanecmd::digital_row_h());
         assert!(lane(false).h >= 93.0);
         let Ok(a) = &d.pending_of(match lane(false).key { ChanKey::Computed(j) => j, _ => unreachable!() }).unwrap().pasted.channel else { unreachable!() };
         let own = a.samples.iter().copied().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(v), h.max(v)));

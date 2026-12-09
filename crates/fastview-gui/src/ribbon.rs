@@ -4,6 +4,7 @@
 //! Осциллограмма). See `docs/original/specs/ui.md`.
 
 use crate::app::{App, Command, Pane, ValueMode};
+use crate::lanecmd::HideKind;
 use crate::icons::{self, Icon};
 use crate::oscgeom::PixelLines;
 use crate::theme::Skin;
@@ -804,9 +805,9 @@ impl App {
             let [grow_y, shrink_y, grow_x, shrink_x] = self.zoom_enabled();
             let columns: [&[MiniCmd]; 6] = [
                 &[
-                    (Mini::ShowDigital, "Показать дискретные", has_doc, false, Command::Discrete(0)),
-                    (Mini::HideDigital, "Скрыть дискретные", has_doc, false, Command::Discrete(1)),
-                    (Mini::HideUnchanged, "Скрыть неизменяющиеся", has_doc, false, Command::Discrete(2)),
+                    (Mini::ShowDigital, "Показать дискретные", has_doc, false, Command::SetHidden(HideKind::Digital, false)),
+                    (Mini::HideDigital, "Скрыть дискретные", has_doc, false, Command::SetHidden(HideKind::Digital, true)),
+                    (Mini::HideUnchanged, "Скрыть неизменяющиеся", has_doc, false, Command::HideLanes(HideKind::Unchanged)),
                 ],
                 &[
                     (Mini::ZoomH(true), "Увел. по гор.", grow_x, false, Command::ZoomX(true)),
