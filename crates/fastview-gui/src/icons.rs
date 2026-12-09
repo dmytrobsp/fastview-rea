@@ -786,7 +786,7 @@ fn flatten_path(d: &str, scale: f32) -> Vec<Sub> {
                 cur = p;
             }
             b'C' | b'S' => {
-                let c1 = if cmd.to_ascii_uppercase() == b'C' {
+                let c1 = if cmd == b'C' || cmd == b'c' {
                     (ox + num(&mut i), oy + num(&mut i))
                 } else {
                     last_ctrl.map_or(cur, |c| (2.0 * cur.0 - c.0, 2.0 * cur.1 - c.1))
@@ -1095,9 +1095,7 @@ mod ribbon_set_tests {
         let w = |side: f32| {
             let r = Rect::from_min_size(Pos2::ZERO, Vec2::splat(side));
             match &shapes(r, RibbonIcon::TextMark, &IconColors::default(), 1.0)[0] {
-                Shape::Path(p) => match &p.stroke.width {
-                    w => *w,
-                },
+                Shape::Path(p) => p.stroke.width,
                 _ => unreachable!(),
             }
         };
