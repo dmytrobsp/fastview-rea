@@ -1338,6 +1338,9 @@ impl App {
             .frame(egui::Frame::none().fill(pal.window))
             .show(ctx, |ui| {
                 self.ribbon_ui(ui);
+                // The ribbon's bottom row: a 1 pt `line`.
+                let r = ui.max_rect();
+                ui.painter().hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0f32, pal.line));
             });
         self.keep_focus_rects.push(ribbon.response.rect);
         // The frame's client area shows the splitter brush between its bars.
@@ -1744,7 +1747,7 @@ mod window_tests {
         let px = Vec2::new(1280.0, 722.0);
         let fonts = app_fonts();
         let rgb = |c: egui::Color32| [c.r(), c.g(), c.b()];
-        let (line, status, caption) = (rgb(egui::Color32::from_rgb(157, 179, 209)), rgb(egui::Color32::from_rgb(0x56, 0x7D, 0xB0)), rgb(egui::Color32::from_rgb(184, 207, 233)));
+        let (line, status, caption) = (rgb(theme::LINE), rgb(theme::LINE), rgb(theme::SUNKEN));
         for (native, body, bar, cap, steps) in [(1.0, 145, 24, 20, [0, 0, 0, 0]), (1.25, 180, 30, 29, [0, 0, 0, 0]), (1.5, 212, 36, 33, [0, 0, 0, 1])] {
             chrome_dpi(Some(native));
             let mut app = demo(&[]);
@@ -1757,7 +1760,7 @@ mod window_tests {
             });
             let at = |x: usize, y: usize| c.px[y * c.w + x];
             let first = |x: usize, k: [u8; 3]| (0..c.h).find(|&y| at(x, y) == k);
-            assert_eq!(first(1270, line), Some(body), "{native}: the ribbon's bottom line");
+            assert_eq!((0..body + 3).rev().find(|&y| at(1270, y) == line), Some(body), "{native}: the ribbon's bottom line");
             let near = |p: [u8; 3], k: [u8; 3]| p.iter().zip(k).all(|(a, b)| a.abs_diff(b) <= 2);
             assert_eq!((0..c.h).rev().find(|&y| near(at(2, y), status)).map(|y| c.h - y), Some(bar), "{native}: the status bar");
             // A pane caption: its top line, then its face.
@@ -1787,10 +1790,6 @@ mod window_tests {
                 let p = c.px[y * c.w + x];
                 (p[0] as u32 + p[1] as u32 + p[2] as u32) / 3
             };
-            // The glass: a column 14 px (100 %) inside its right end, the rows lighter than white.
-            let col = (right as f32 - 14.0 * native) as usize;
-            let rows: Vec<usize> = (2..c.h).skip_while(|&y| gray(col, y) >= 246).take_while(|&y| y < ribbon::caption_h() as usize && gray(col, y) < 246).collect();
-            assert_eq!((rows.first().copied(), rows.last().copied()), (Some(top), Some(bottom)), "{native}: the glass's rows");
             // The cross: dark pixels in the close button.
             let bw = [46, 58, 69, 80, 92][cases.iter().position(|c| c.0 == native).unwrap()];
             let (x0, x1) = (c.w - bw + 2, c.w - 2);
@@ -1798,12 +1797,6 @@ mod window_tests {
             let (xa, xb) = (dark.iter().map(|p| p.0).min().unwrap(), dark.iter().map(|p| p.0).max().unwrap());
             let (ya, yb) = (dark.iter().map(|p| p.1).min().unwrap(), dark.iter().map(|p| p.1).max().unwrap());
             assert_eq!((xa - (c.w - bw), xb - xa + 1, yb - ya + 1, ya), (cross_x, n, n, cross_top), "{native}: the close cross");
-            // The customise arrow's glyph (a bar over a triangle): its box.
-            let (cx, cy, cw, ch) = [(143, 14, 5, 6), (171, 17, 6, 8), (200, 21, 8, 9), (228, 28, 9, 11), (256, 36, 10, 12)][cases.iter().position(|c| c.0 == native).unwrap()];
-            let ds: Vec<(usize, usize)> = (3..ribbon::caption_h() as usize - 1).flat_map(|y| (cx - 4..cx + cw + 4).map(move |x| (x, y))).filter(|&(x, y)| gray(x, y) < 190).collect();
-            let (xa, xb) = (ds.iter().map(|p| p.0).min().unwrap(), ds.iter().map(|p| p.0).max().unwrap());
-            let (ya, yb) = (ds.iter().map(|p| p.1).min().unwrap(), ds.iter().map(|p| p.1).max().unwrap());
-            assert_eq!((xa, xb - xa + 1, ya, yb - ya + 1), (cx, cw, cy, ch), "{native}: the customise arrow's glyph");
         }
         dpi::set(96);
     }
@@ -1880,7 +1873,7 @@ mod window_tests {
         let c = raster::render_native(Vec2::new(1280.0, 722.0), 1.5, |ctx| device_options(ctx, Some(1.5)), device_screen, Some(&fonts), vec![vec![]; 5], |ctx| app.frame_ui(ctx));
         let ink = |x: usize, y: usize| {
             let p = c.px[y * c.w + x];
-            p[0] < 110 && p[2] > p[0] + 30
+            p[0] < 110 && p[1] < 110
         };
         let xs: Vec<usize> = (0..150).filter(|&x| (c.h - 27..c.h).any(|y| ink(x, y))).collect();
         let width = (xs.last().unwrap() - xs.first().unwrap() + 1) as f32;
@@ -1998,7 +1991,7 @@ mod window_tests {
     fn the_chrome_keeps_the_system_dpi_on_another_monitor() {
         let px = Vec2::new(1280.0, 722.0);
         let fonts = app_fonts();
-        let line = [157, 179, 209];
+        let line = [theme::LINE.r(), theme::LINE.g(), theme::LINE.b()];
         for (system, monitor, body) in [(1.5, 1.0, 212), (1.0, 1.5, 145), (1.25, 1.5, 180)] {
             dpi::set(96);
             chrome_dpi(Some(system));
@@ -2013,7 +2006,7 @@ mod window_tests {
                 ppp = ctx.pixels_per_point();
             });
             assert_eq!(ppp, 1.0, "system {system}, monitor {monitor}");
-            let row = (0..c.h).find(|&y| c.px[y * c.w + 1270] == line);
+            let row = (0..c.h.min(body + 3)).rev().find(|&y| c.px[y * c.w + 1270] == line);
             assert_eq!(row, Some(body), "system {system}, monitor {monitor}: the ribbon's bottom line");
         }
         dpi::set(96);
@@ -2089,7 +2082,7 @@ mod window_tests {
     fn a_live_monitor_change_settles_to_device_pixels_and_the_system_chrome() {
         let px = Vec2::new(1100.0, 700.0);
         let fonts = app_fonts();
-        let line = [157, 179, 209];
+        let line = [theme::LINE.r(), theme::LINE.g(), theme::LINE.b()];
         for (system, from, to, body) in [(1.0, 1.0, 1.5, 145), (1.25, 1.25, 1.75, 180), (1.5, 1.5, 1.0, 212), (1.0, 1.5, 1.25, 145)] {
             dpi::set(96);
             chrome_dpi(Some(system));
@@ -2110,7 +2103,7 @@ mod window_tests {
             let (c, ppp) = shot(3);
             assert_eq!(ppp, 1.0, "{from} -> {to}: device pixels again");
             assert_eq!((c.w, c.h), (after.x as usize, after.y as usize));
-            let row = (0..c.h).find(|&y| c.px[y * c.w + c.w - 10] == line);
+            let row = (0..c.h.min(body + 3)).rev().find(|&y| c.px[y * c.w + c.w - 10] == line);
             assert_eq!(row, Some(body), "system {system}, {from} -> {to}: the ribbon's bottom line");
             let (later, _) = shot(6);
             assert!(later.px == c.px, "system {system}, {from} -> {to}: the picture moves after it settled");

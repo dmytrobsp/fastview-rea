@@ -125,8 +125,8 @@ impl App {
         crate::tips::set_ribbon_bottom(ui.ctx(), full.min.y + ribbon_bottom());
         ui.painter().rect_filled(egui::Rect::from_min_size(full.min, egui::vec2(full.width(), caption_h() + tab_row_h())), 0.0, p.window);
 
-        // The application button, flat, 41 px over both rows at the top left (unit f removes it).
-        let orb_d = s(41.0);
+        // The application button, flat, 45 px over both rows at the top left (unit f removes it).
+        let orb_d = s(45.0);
         let dy = orb_dy();
         let orb = Some((egui::Rect::from_center_size(full.min + egui::vec2(s(3.0) + s(45.0) / 2.0, s(2.0) + s(45.0) / 2.0 + dy), egui::vec2(orb_d, orb_d)), [p.window, p.sunken, p.pressed]));
         // The rows touch: the caption 30 px, the tab strip 23 px, then the
