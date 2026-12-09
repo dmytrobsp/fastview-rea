@@ -307,8 +307,9 @@ pub const PREVIEW_DPI: f32 = 110.0;
 #[cfg_attr(not(windows), allow(dead_code))]
 const MINIATURE_DPI: f32 = PREVIEW_DPI;
 
-/// The header/footer font: «Arial» 12 screen px cell height.
-const DECOR_FONT: FontId = FontId::proportional(10.5);
+/// The header/footer font: Inter, an em of 10 px so a line (1.21 em) is about the 12 px cell the original's Arial
+/// had (`T` below is the line pitch).
+const DECOR_FONT: FontId = FontId::proportional(10.0);
 /// The header/footer line pitch `T` (≈ the cell height of that font).
 const T: f32 = 12.0;
 
@@ -1949,11 +1950,8 @@ mod dump {
         let setup = PageSetup::default();
         let dev = Device::sheet(&setup, 150.0);
         let job = app.print_job(0, dev, setup);
-        let mut fonts = egui::FontDefinitions::default();
-        if let Ok(bytes) = std::fs::read("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf") {
-            fonts.font_data.insert("cyr".into(), egui::FontData::from_owned(bytes));
-            fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "cyr".into());
-        }
+        // The program's own faces, as Save to PDF prints them.
+        let fonts = crate::app_fonts();
         let pdf = app.job_pdf(&fonts, &job).unwrap();
         std::fs::write(path, pdf).unwrap();
     }

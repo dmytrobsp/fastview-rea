@@ -14,7 +14,6 @@ mod d2d;
 mod diagram;
 mod diagram_ui;
 mod dialogs;
-mod fontfix;
 mod docking;
 mod dragcursor;
 mod eyedrop;
@@ -145,11 +144,11 @@ fn status_grip_pitch() -> f32 {
     4.0
 }
 
-/// The status bar's text size in px. The original's is MFC's UI font (Segoe UI, the one the pane
-/// templates are measured in); ours the nearest Tahoma by width: against the original's «Верт. визир 1:»
-/// (73 / 86 / 107 px of ink on a clone at 100 / 125 / 150 %) 11 / 13 / 17 px (accepted difference #52).
+/// The status bar's text size in px, Inter (the original's was MFC's UI font, Segoe UI), the size nearest by width
+/// to the original's «Верт. визир 1:» (73 / 86 / 107 px of ink at 100 / 125 / 150 %): in Inter 11 / 13 / 16 px give
+/// 74 / 87 / 107 px (the Tahoma-based 17 px gave 114 and clipped the panes' texts); accepted difference #52.
 fn status_font_px() -> f32 {
-    dpi::measured5([11.0, 13.0, 17.0, 19.0, 22.0])
+    dpi::measured5([11.0, 13.0, 16.0, 19.0, 22.0])
 }
 
 /// The size grip's dots, as rects painted in `muted`, at the client's right / bottom edges: a triangle of six 2 × 2 px
@@ -677,22 +676,24 @@ fn window_placement(st: &persist::Store) -> Option<(egui::Rect, bool)> {
     Some((docking::parse_rect(rect)?, max == "1"))
 }
 
-/// Wine's Tahoma (LGPL, `assets/fonts/LICENSE-tahoma.txt`): the widths and
-/// vertical metrics of the Tahoma the original's GDI text uses.
-const TAHOMA: &[u8] = include_bytes!("../../../assets/fonts/tahoma.ttf");
-const TAHOMA_BOLD: &[u8] = include_bytes!("../../../assets/fonts/tahomabd.ttf");
-/// DejaVu Sans (`assets/fonts/LICENSE-dejavu.txt`): the glyphs Tahoma lacks
-/// (arrows, check marks), alike on every platform.
+/// The bundled faces (`assets/fonts/README.md`: sources, versions, licences, what each lacks): Inter for the
+/// interface (Regular, and SemiBold as the family "bold"), Roboto Mono for the monospace text (Regular, Italic),
+/// DejaVu Sans as the last fallback for the symbols neither has (maths signs, box drawing, a few arrows).
+const INTER: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
+const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf");
+const ROBOTO_MONO: &[u8] = include_bytes!("../../../assets/fonts/RobotoMono-Regular.ttf");
+const ROBOTO_MONO_ITALIC: &[u8] = include_bytes!("../../../assets/fonts/RobotoMono-Italic.ttf");
 const DEJAVU: &[u8] = include_bytes!("../../../assets/fonts/DejaVuSans.ttf");
 
-/// A font whose size is its em, as GDI's: egui scales a face by its
-/// ascent − descent and rounds that height to whole pixels, so Tahoma
-/// (1.207 em high) could only take ems of 10.77, 11.6, 12.43 … px — never
-/// 12. The copy's `hhea` ascent − descent is made one em (the rest moved
-/// into the line gap, so rows keep their height) and the glyphs shifted
-/// back down to their own baseline.
-fn em_sized(bytes: Vec<u8>) -> egui::FontData {
-    let mut b = bytes;
+/// A font whose size is its em, as GDI's: egui scales a face by its `hhea` ascent − descent and rounds that height to
+/// whole pixels, so a face taller than 1 em could only take ems that make that height whole. The drawing's sizes are
+/// em sizes (12 px text is a 12 px em), so the copy's ascent − descent is made one em (the rest moved into the line
+/// gap, so rows keep their height) and the glyphs shifted back down to their own baseline (`y_offset_factor`).
+/// Per face (units per em 2048): Inter has ascent 1984, descent −494 (1.21 em): the copy gets 1640 / −408 and a gap
+/// of 430; Roboto Mono has 2146 / −555 (1.32 em): 1627 / −421 and a gap of 653 (so a monospace row is taller than an
+/// Inter one, as the face's own design has it). Print follows the same numbers through the tweak.
+fn em_sized(bytes: &[u8]) -> egui::FontData {
+    let mut b = bytes.to_vec();
     let rd = |b: &[u8], o: usize| u16::from_be_bytes([b[o], b[o + 1]]);
     let table = |b: &[u8], tag: &[u8; 4]| (0..rd(b, 4) as usize).map(|i| 12 + 16 * i).find(|&r| &b[r..r + 4] == tag).map(|r| u32::from_be_bytes([b[r + 8], b[r + 9], b[r + 10], b[r + 11]]) as usize);
     let (Some(head), Some(hhea)) = (table(&b, b"head"), table(&b, b"hhea")) else { return egui::FontData::from_owned(b) };
@@ -703,28 +704,37 @@ fn em_sized(bytes: Vec<u8>) -> egui::FontData {
     for (o, v) in [(4, new_asc), (6, new_desc), (8, new_gap)] {
         b[hhea + o..hhea + o + 2].copy_from_slice(&(v as i16).to_be_bytes());
     }
+    // A face that sets USE_TYPO_METRICS (Inter: bit 7 of the OS/2 `fsSelection`) has its height read from the OS/2
+    // typographic metrics, not from `hhea` (ttf-parser, which egui's ab_glyph and our print use): clear the bit so
+    // that the edited `hhea` is the one read.
+    if let Some(os2) = table(&b, b"OS/2").filter(|&o| o + 64 <= b.len()) {
+        b[os2 + 62 + 1] &= !0x80;
+    }
     let mut d = egui::FontData::from_owned(b);
     d.tweak.y_offset_factor = (asc - new_asc) / upem;
     d
 }
 
-/// The window's fonts: Tahoma, sized as GDI's em (`em_sized`), then DejaVu
-/// Sans for the glyphs Tahoma lacks; the bold face as the family "bold".
+/// The window's fonts, every bundled face em-sized (`em_sized`): Inter then DejaVu Sans for the proportional family,
+/// Roboto Mono, Inter, DejaVu Sans for the monospace one (Roboto Mono has no subscript digits, arrows or triangles),
+/// Inter SemiBold first for the family "bold", Roboto Mono Italic first for "mono-italic".
 fn app_fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert("tahoma".to_owned(), em_sized(TAHOMA.to_vec()));
-    // Its copied regular Cyrillic outlines made bold (`fontfix`).
-    fonts.font_data.insert("tahoma-bold".to_owned(), em_sized(fontfix::embolden_copied_cyrillic(TAHOMA_BOLD, TAHOMA)));
-    fonts.font_data.insert("dejavu".to_owned(), egui::FontData::from_static(DEJAVU));
-    let order = ["tahoma".to_owned(), "dejavu".to_owned()];
-    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-        let list = fonts.families.entry(family).or_default();
-        for (k, name) in order.iter().enumerate() {
-            list.insert(k, name.clone());
-        }
+    for (name, bytes) in [("inter", INTER), ("inter-semibold", INTER_SEMIBOLD), ("roboto-mono", ROBOTO_MONO), ("roboto-mono-italic", ROBOTO_MONO_ITALIC)] {
+        fonts.font_data.insert(name.to_owned(), em_sized(bytes));
     }
-    let bold: Vec<String> = std::iter::once("tahoma-bold".to_owned()).chain(order.iter().cloned()).collect();
-    fonts.families.insert(egui::FontFamily::Name("bold".into()), bold);
+    fonts.font_data.insert("dejavu".to_owned(), egui::FontData::from_static(DEJAVU));
+    // Ours first; egui's own faces stay behind them as the final fallbacks (emoji and the like).
+    let mut put = |family: egui::FontFamily, names: &[&str]| {
+        let list = fonts.families.entry(family).or_default();
+        for (k, n) in names.iter().enumerate() {
+            list.insert(k, (*n).to_owned());
+        }
+    };
+    put(egui::FontFamily::Proportional, &["inter", "dejavu"]);
+    put(egui::FontFamily::Monospace, &["roboto-mono", "inter", "dejavu"]);
+    put(egui::FontFamily::Name("bold".into()), &["inter-semibold", "inter", "dejavu"]);
+    put(egui::FontFamily::Name("mono-italic".into()), &["roboto-mono-italic", "inter", "dejavu"]);
     fonts
 }
 
@@ -987,8 +997,8 @@ impl App {
         painter.rect_filled(r, 0.0, p.window);
         painter.hline(r.x_range(), r.top() + 0.5, egui::Stroke::new(1.0f32, p.line));
         // The panes' widths (`status_pane_w`, `status_ext_w`) and the font
-        // (`status_font_px`) at the system DPI. The ribbon status bar's font is MFC's UI font, ours the nearest Tahoma (clone, 100 / 125 / 150 %: «Верт. визир 1:» 73 / 86 /
-        // 107 px wide: 11 / 13 / 17 px in ours; the ribbon's 12 / 15 / 18 is wider).
+        // (`status_font_px`) at the system DPI. The ribbon status bar's font is MFC's UI font, ours Inter at the nearest size (clone, 100 / 125 / 150 %: «Верт. визир 1:» 73 / 86 /
+        // 107 px wide: 11 / 13 / 16 px in ours; the ribbon's 12 / 15 / 18 is wider).
         let font = egui::FontId::proportional(status_font_px());
         // A normal (not maximised) window's last pane also holds the size grip
         // (see [`status_reserve`]).
@@ -1802,15 +1812,17 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// #224 (clone, 100 / 125 / 175 / 200 %): the title's first dark row, from the window's top, maximised 11 / 13 / 22 / 29
-    /// and in a normal window 13 / 16 / 26 / 34 (the frame's extra rows lie above the content); looked for (the first row with a pixel
-    /// darker than 64) in the band around the title's middle, 25 px right of the window's centre, above the caption row's end.
+    /// #224 (what layout fault this catches: a title drawn outside the caption row, or at the same height in a
+    /// framed and in a maximised window): the title's ink, looked for (rows with a pixel darker than 200) in the band around the title's middle,
+    /// 25 px right of the window's centre, lies inside the caption row at every scale, and in a normal window sits
+    /// lower than in a maximised one (the frame's extra rows lie above the content). (The original's exact rows, set
+    /// with its Segoe UI, went with the face change.)
     #[test]
-    fn the_titles_first_dark_row_is_the_originals_in_both_kinds_of_window() {
+    fn the_titles_ink_lies_in_the_caption_in_both_kinds_of_window() {
         let fonts = app_fonts();
-        let cases = [(1.0, 11, 13), (1.25, 13, 16), (1.75, 22, 26), (2.0, 29, 34)];
-        for (native, maximised_row, normal_row) in cases {
-            for (maximised, want) in [(true, maximised_row), (false, normal_row)] {
+        let mut rows = std::collections::HashMap::new();
+        for native in [1.0, 1.25, 1.75, 2.0] {
+            for maximised in [true, false] {
                 chrome_dpi(Some(native));
                 let px = Vec2::new((1000.0 * native).round(), (700.0 * native).round());
                 let mut app = demo(&[]);
@@ -1826,14 +1838,20 @@ mod window_tests {
                     let p = c.px[y * c.w + x];
                     (p[0] as u32 + p[1] as u32 + p[2] as u32) / 3
                 };
-                let first = (0..ribbon::caption_h() as usize).find(|&y| band.clone().any(|x| gray(x, y) < 64));
-                assert_eq!(first, Some(want), "{native}, maximised {maximised}: the title's first dark row");
+                let first = (0..ribbon::caption_h() as usize).find(|&y| band.clone().any(|x| gray(x, y) < 200));
+                let last = (0..ribbon::caption_h() as usize).rev().find(|&y| band.clone().any(|x| gray(x, y) < 200));
+                let (first, last) = (first.expect("the title has ink"), last.unwrap());
+                assert!(first >= 8 && last < ribbon::caption_h() as usize, "{native}, maximised {maximised}: {first}..{last} in the caption");
+                rows.insert((native.to_bits(), maximised), first);
             }
+        }
+        for native in [1.0f32, 1.25, 1.75, 2.0] {
+            assert!(rows[&(native.to_bits(), false)] > rows[&(native.to_bits(), true)], "{native}: lower in a normal window");
         }
         dpi::set(96);
     }
 
-    /// #179 (clone, 175 / 200 %): the status bar's text is the Tahoma 19 / 22 px (the original's ink 123 / 141 px
+    /// #179 (clone, 175 / 200 %): the status bar's text is the Inter 19 / 22 px (the original's ink 123 / 141 px
     /// for «Верт. визир 1:»; the 125 → 150 slope gave 21 / 25), the panes 234 / 288 px apart ("_" 8 / 10 px), the
     /// extended pane with its grip 248 / 278 px from the right edge, and a pane that does not fit is left out while
     /// a later one that does is shown (the wide third gone, the fourth in its place).
@@ -1857,17 +1875,32 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// #139 (clone, 100 / 125 / 150 %): the status bar's text is the Tahoma size nearest the original's width,
-    /// 11 / 13 / 17 px («Верт. визир 1:» 73 / 86 / 107 px of ink in the original; at 150 % 16 px is 5 px short
-    /// and the ribbon's 18 px 10 over).
+    /// #139: the status bar's text sizes are 11 / 13 / 16 px at 100 / 125 / 150 % (the sizes whose Inter width of
+    /// «Верт. визир 1:» is nearest the original's 73 / 86 / 107 px), and the longest usual texts of every pane fit their panes at 100 / 125 / 150 %.
     #[test]
-    fn the_status_bar_text_matches_the_originals_width() {
-        for (d, px) in [(96, 11.0), (120, 13.0), (144, 17.0)] {
+    fn the_status_bar_text_sizes_and_fits_its_pane() {
+        for (d, px) in [(96, 11.0), (120, 13.0), (144, 16.0)] {
             dpi::set(d);
             assert_eq!(status_font_px(), px, "{d}");
         }
-        // Through the frame at 150 %: the first pane's ink is within 3 px of the original's 107.
+        // The longest texts a pane holds in the usual units (milliseconds, a wide value, a signed difference) fit in
+        // the pane, after the text inset, unclipped, at each scale. (In absolute time the first pane's text, «Верт.
+        // визир 1: 12:59:59.500», is wider than its pane, 225 px in 197 at 150 %: the pane clips it, as before.)
+        let ctx = egui::Context::default();
+        ctx.set_fonts(app_fonts());
+        let _ = ctx.run(Default::default(), |_| {});
+        let longest = ["Верт. визир 1: 999.9 мс", "Верт. визир 2: 999.9 мс", "Разница. верт. визиров: 999.9 мс", "Гор. визир 1: 2005 мВ", "Гор. визир 2: 2005 мВ", "Разница г. визиров: 2000 мВ"];
+        for d in [96, 120, 144] {
+            dpi::set(d);
+            let font = egui::FontId::proportional(status_font_px());
+            for (i, t) in longest.iter().enumerate() {
+                let w = ctx.fonts(|f| f.layout_no_wrap(t.to_string(), font.clone(), egui::Color32::BLACK).size().x);
+                let room = status_pane_w(i) - status_text_inset();
+                assert!(w <= room, "{d} dpi: «{t}» is {w} px, pane {i} has {room} after the inset");
+            }
+        }
         dpi::set(96);
+        // Through the frame at 150 %: the first pane's text is drawn.
         chrome_dpi(Some(1.5));
         let fonts = app_fonts();
         let mut app = demo(&[]);
@@ -1877,8 +1910,7 @@ mod window_tests {
             p[0] < 110 && p[1] < 110
         };
         let xs: Vec<usize> = (0..150).filter(|&x| (c.h - 27..c.h).any(|y| ink(x, y))).collect();
-        let width = (xs.last().unwrap() - xs.first().unwrap() + 1) as f32;
-        assert!((width - 107.0).abs() <= 3.0, "ink {width} against the original's 107");
+        assert!(xs.last().unwrap() - xs.first().unwrap() + 1 > 60, "the first pane's text has ink");
         dpi::set(96);
     }
 

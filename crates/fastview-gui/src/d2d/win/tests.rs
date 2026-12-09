@@ -210,9 +210,9 @@ fn near(a: [u8; 3], b: [u8; 3], tol: u8) -> bool {
 // ---------------------------------------------------------------------------------------------------------------
 // The tests
 
-/// The face and glyph ids of `text` in the app's em-sized Tahoma, as a run at `x`.
-fn tahoma_run(fonts: &FontBytes, text: &str, em: f32, x: &[f32], origin_y: f32) -> GlyphRun {
-    let (key, _) = &fonts.faces["tahoma"];
+/// The face and glyph ids of `text` in the app's em-sized Inter, as a run at `x`.
+fn inter_run(fonts: &FontBytes, text: &str, em: f32, x: &[f32], origin_y: f32) -> GlyphRun {
+    let (key, _) = &fonts.faces["inter"];
     let face = ttf_parser::Face::parse(&fonts.bytes[key], key.index).unwrap();
     // A char outside the face takes the glyph of '?', as the walker's replacement does.
     let glyph_ids = text.chars().map(|c| face.glyph_index(c).or_else(|| face.glyph_index('?')).unwrap().0).collect();
@@ -229,7 +229,7 @@ fn app_font_bytes() -> Arc<FontBytes> {
 #[test]
 fn the_logger_sees_each_runs_description_and_cluster_map() {
     let fonts = app_font_bytes();
-    let run = tahoma_run(&fonts, "Ф\u{1D538}б Ia", 17.5, &[10.3, 22.9, 31.1, 42.0, 45.7, 52.2], 61.4);
+    let run = inter_run(&fonts, "Ф\u{1D538}б Ia", 17.5, &[10.3, 22.9, 31.1, 42.0, 45.7, 52.2], 61.4);
     assert_eq!(run.text.encode_utf16().count(), 7, "one char is outside the BMP");
     let mut d = warp();
     let list = record(&mut d, (200, 100), fonts, IDENTITY, |s| s.glyph_run(&run)).unwrap();
@@ -246,7 +246,7 @@ fn the_logger_sees_each_runs_description_and_cluster_map() {
     assert!(advances[5] > 0.0 && advances[5] < 2.0 * 17.5, "the last glyph's design advance: {}", advances[5]);
 }
 
-/// A real captured page (Cyrillic and bold text, a rotated label, an arrow outside Tahoma) gives one description for
+/// A real captured page (Cyrillic and bold text, a rotated label, a contour-integral sign outside Inter) gives one description for
 /// each glyph run the walker produces, with its text.
 #[test]
 fn every_run_of_a_walked_page_has_its_description() {
@@ -254,7 +254,7 @@ fn every_run_of_a_walked_page_has_its_description() {
     let ppp = 2.3;
     let layer = raster::capture(Vec2::new(150.0, 90.0), ppp, 1.0, &defs, |ctx| {
         let p = ctx.layer_painter(egui::LayerId::background());
-        let g = p.layout_no_wrap("Осциллограмма Ia, кА → Б".to_owned(), FontId::proportional(11.3), Color32::from_rgb(20, 40, 160));
+        let g = p.layout_no_wrap("Осциллограмма Ia, кА ∮ Б".to_owned(), FontId::proportional(11.3), Color32::from_rgb(20, 40, 160));
         p.add(egui::epaint::TextShape::new(Pos2::new(6.0, 8.0), g, Color32::BLACK));
         let g = p.layout_no_wrap("Частота, Гц".to_owned(), FontId::new(10.2, egui::FontFamily::Name("bold".into())), Color32::from_rgb(160, 30, 30));
         p.add(egui::epaint::TextShape::new(Pos2::new(130.0, 80.0), g, Color32::BLACK).with_angle(-std::f32::consts::FRAC_PI_2));
@@ -286,7 +286,7 @@ fn every_run_of_a_walked_page_has_its_description() {
 fn a_rotated_run_is_composed_with_the_page_offset() {
     let fonts = app_font_bytes();
     let place = Placement { offset_dip: (30.0, 40.0), dip_per_px: 0.16 };
-    let mut run = tahoma_run(&fonts, "Частота, Гц", 40.0, &[300.0, 322.0, 344.0, 366.0, 388.0, 410.0, 432.0, 454.0, 476.0, 498.0, 520.0], 300.0);
+    let mut run = inter_run(&fonts, "Частота, Гц", 40.0, &[300.0, 322.0, 344.0, 366.0, 388.0, 410.0, 432.0, 454.0, 476.0, 498.0, 520.0], 300.0);
     run.angle = -std::f32::consts::FRAC_PI_2;
     run.pivot = Pos2::new(300.0, 340.0);
     let mut d = warp();
@@ -362,7 +362,7 @@ fn a_clip_left_on_is_popped_at_the_end() {
 #[test]
 fn an_unknown_face_fails_the_page() {
     let fonts = app_font_bytes();
-    let mut run = tahoma_run(&fonts, "ab", 12.0, &[1.0, 9.0], 20.0);
+    let mut run = inter_run(&fonts, "ab", 12.0, &[1.0, 9.0], 20.0);
     run.face = FaceKey { name: "nope".into(), index: 0 };
     let mut d = warp();
     assert!(record(&mut d, (100, 50), fonts, IDENTITY, |s| s.glyph_run(&run)).is_err());
@@ -603,8 +603,9 @@ fn unmatched(a: &[bool], b: &[bool], w: usize, h: usize, r: i32) -> usize {
 /// The ink positions of a page drawn by Direct2D (WARP, replayed) and of the preview raster of the same scene agree
 /// within 1 px: every ink pixel of either (a pixel at least half way from white) has an ink pixel of the other within
 /// 1 px, apart from at most 0.5 % of them (antialiasing at a half-grey edge); the mean colour difference over the
-/// page is small. The page: a sine polyline clipped by a rectangle, a translucent zone, a circle outline, Cyrillic
-/// text in regular and bold, an arrow from the fallback face, a rotated label, a thin rule.
+/// page is small (Inter has more ink at the same size than the face this was written with, so more antialiasing
+/// difference: 1.51-1.52 measured, limit 2.0). The page: a sine polyline clipped by a rectangle, a translucent zone, a circle outline, Cyrillic
+/// text in regular and bold, a sign from the fallback face, a rotated label, a thin rule.
 #[test]
 fn a_warp_render_matches_the_preview_raster() {
     let defs = crate::app_fonts();
@@ -619,7 +620,7 @@ fn a_warp_render_matches_the_preview_raster() {
         p.rect_filled(Rect::from_min_max(Pos2::new(120.0, 20.0), Pos2::new(200.0, 60.0)), 0.0, crate::theme::alpha(0, 128, 255, 90));
         p.circle_stroke(Pos2::new(180.0, 100.0), 18.0, Stroke::new(1.5_f32, Color32::from_rgb(160, 30, 30)));
         p.line_segment([Pos2::new(8.0, 118.0), Pos2::new(150.0, 118.0)], Stroke::new(0.5_f32, Color32::BLACK));
-        let reg = p.layout_no_wrap("Осциллограмма Ia, кА → Фаза Б".to_owned(), FontId::proportional(10.5), Color32::BLACK);
+        let reg = p.layout_no_wrap("Осциллограмма Ia, кА ∮ Фаза Б".to_owned(), FontId::proportional(10.5), Color32::BLACK);
         p.add(egui::epaint::TextShape::new(Pos2::new(8.0, 8.0), reg, Color32::BLACK));
         let bold = p.layout_no_wrap("Наименование".to_owned(), FontId::new(11.0, egui::FontFamily::Name("bold".into())), Color32::from_rgb(10, 90, 10));
         p.add(egui::epaint::TextShape::new(Pos2::new(8.0, 124.0), bold, Color32::BLACK));
@@ -643,7 +644,7 @@ fn a_warp_render_matches_the_preview_raster() {
     assert!(ub * 1000 <= nb * 5, "{ub} of Direct2D's {nb} ink pixels have no raster ink within 1 px");
     let total: u64 = raster.px.iter().zip(&got).map(|(p, q)| p.iter().zip(q).map(|(&x, &y)| u64::from(x.abs_diff(y))).sum::<u64>()).sum();
     let mean = total as f64 / (w * h * 3) as f64;
-    assert!(mean < 1.5, "mean channel difference {mean:.2}");
+    assert!(mean < 2.0, "mean channel difference {mean:.2}");
 }
 
 /// The placement-free walk of a page (what U7 gives the print control) records without error for every layer kind a
@@ -678,7 +679,7 @@ fn a_real_page_records_on_warp() {
 fn each_font_is_registered_once_per_process() {
     let defs = crate::app_fonts();
     let page = |d: &mut D2d, fonts: Arc<FontBytes>| {
-        let runs: Vec<GlyphRun> = ["tahoma", "tahoma-bold", "dejavu"].iter().map(|n| face_run(&fonts, n, "Ia")).collect();
+        let runs: Vec<GlyphRun> = ["inter", "inter-semibold", "dejavu"].iter().map(|n| face_run(&fonts, n, "Ia")).collect();
         record(d, (100, 60), fonts, IDENTITY, |s| runs.iter().for_each(|r| s.glyph_run(r))).unwrap();
     };
     let mut first = warp();

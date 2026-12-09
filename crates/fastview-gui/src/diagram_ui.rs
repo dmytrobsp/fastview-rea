@@ -260,10 +260,8 @@ fn rgb((r, g, b): (u8, u8, u8)) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-/// Tahoma 13 on screen; printing passes Arial `⌊52·s/5⌋` (`0x441fe0`),
-/// 0.8 of the screen size.
-/// The diagrams' font: Tahoma with a 13 px cell (`0x441b80`, the
-/// DiagramWnd base), an 11 px em.
+/// The diagrams' font, an 11 px em on screen; printing takes 0.8 of the
+/// screen size (`0x441fe0`).
 fn font() -> FontId {
     FontId::proportional(if print_s().is_some() { 11.0 * 0.8 } else { 11.0 })
 }
@@ -1231,7 +1229,7 @@ impl App {
         // 5 and the 120 in device pixels on paper too, `0x43b679` /
         // `0x43b6b2`).
         // cy: the "Ay" extent in the pane font (`0x446320` / `0x43ba80`) —
-        // Tahoma's 13 px cell on screen, Arial's ⌊52s/5⌋ device px in print.
+        // a 13 px cell on screen, ⌊52s/5⌋ device px in print.
         let text_h = match print_s() {
             Some(s) => (52.0 * s / 5.0).floor() / s,
             None => 13.0f32,
@@ -1743,7 +1741,7 @@ impl App {
         let pt = |x: i32, y: i32| Pos2::new(x as f32 / s, y as f32 / s);
         let Some(g) = dg::freq_geom((dev(full.left()), dev(full.top()), dev(full.right()), dev(full.bottom())), si, chans.len(), k_max, h) else { return };
         let width = |t: &str, fid: FontId| (painter.layout_no_wrap(t.into(), fid, ink).size().x * s).round() as i32;
-        // The rotated label's font: the same 13 px-cell Tahoma (`0x46f7b7`).
+        // The rotated label's font: the same face (`0x46f7b7`).
         let rot_font = font();
         let corr = fvb_core::freqcorr::of(&d.osc);
         // In print the panels tile the page by the screen pane's aspect.
@@ -1834,9 +1832,8 @@ impl App {
                 // The fundamental's own bar reads 100 (an improvement, #60); `use_rms` has its own norm.
                 let val = if percent { fvb_core::views::percent_bar_value(v, norm, k == periods && !use_rms, magnitude) } else { v };
                 let label = fvb_core::views::freq_label(val).trim().to_string();
-                // Measured in the diagrams' Tahoma 13 (`0x4705e6`): its
-                // digits advance 6 px, «.» 3 — numbers only reach here.
-                let w = dg::tahoma13_width(&label).map_or_else(|| width(&label, font()), |w| (w as f32 * s).round() as i32);
+                // Measured in the diagrams' own font (`0x4705e6`).
+                let w = width(&label, font());
                 if 6 * w / 5 <= tl.slot {
                     let at = pt(sl, row_top + t + 6 * si) + Vec2::new(tl.slot as f32 / s / 2.0, 0.0);
                     painter.text(at, egui::Align2::CENTER_TOP, label, font(), ink);
@@ -2367,13 +2364,14 @@ fn vector_header_off(painter: &egui::Painter, full: Rect, scales: [f64; 2]) -> f
     (full.width() - l - w - m - 10.0 / s).max(0.0)
 }
 
-/// The vector header's text font: on paper Arial's em for the page font's
-/// cell height ⌊52·s/5⌋ (`0x442081`): cell / 1.1172 (Arial's ascent + descent
-/// over its em), in points here; ours' diagram font (0.8 of the screen's)
-/// ran a little small. On screen the diagram font.
+/// The vector header's text font: on paper the em of Inter for the page font's
+/// cell height ⌊52·s/5⌋ (`0x442081`): cell / 1.21 (Inter's ascent + descent
+/// over its em, `dpi::inter_line_em`; the original's Arial had 1.1172), in
+/// points here, so a line of text is as high as the cell the header's rows
+/// (`header_cy`) are laid out on. On screen the diagram font.
 fn header_font(print: Option<f32>) -> FontId {
     match print {
-        Some(s) => FontId::proportional(((52.0 * s / 5.0).floor() / 1.1172) / s),
+        Some(s) => FontId::proportional(((52.0 * s / 5.0).floor() / crate::dpi::inter_line_em()) / s),
         None => font(),
     }
 }
@@ -2450,22 +2448,21 @@ mod tests {
         assert_eq!((c.0 - lo, hi - c.0), (r, r));
     }
 
-    /// The zoom gate scales over the client less 8 / 16 px (`0x4379e0`),
-    /// not over the painted plane.
+    /// The vector header's font is sized so that its text row (Inter's line, 1.21 em) fills the page font's cell:
+    /// 62 px at s = 6.
     #[test]
-    fn the_header_text_uses_arials_em_on_paper() {
+    fn the_header_text_is_as_high_as_the_page_font_cell_on_paper() {
         let f = header_font(Some(6.0));
-        assert!((f.size - 62.0 / 1.1172 / 6.0).abs() < 1e-3, "{}", f.size);
+        assert!((f.size - 62.0 / 1.21 / 6.0).abs() < 1e-3, "{}", f.size);
         assert_eq!(header_font(None).size, font().size);
-        assert!(header_font(Some(6.0)).size > FontId::proportional(8.8).size, "larger than the 0.8 screen font it had");
     }
 
-    /// The page painter hands the vector header Arial's cell ⌊52·s/5⌋ for
+    /// The page painter hands the vector header the page font's cell ⌊52·s/5⌋ for
     /// every s, also s = 1 (a printer under twice the system dpi), where the
     /// pens and layout keep the screen look (L9.66, L9.429).
     #[test]
     fn the_header_at_s_one_uses_the_page_font() {
-        assert!((header_font(Some(1.0)).size - 10.0 / 1.1172).abs() < 1e-3);
+        assert!((header_font(Some(1.0)).size - 10.0 / crate::dpi::inter_line_em()).abs() < 1e-3);
         assert_eq!(header_cy(Some(1.0), 99.0), 9.0);
         let ctx = egui::Context::default();
         let _ = ctx.run(Default::default(), |_| {});
@@ -2481,7 +2478,7 @@ mod tests {
             }
         }
         assert_eq!(sizes.len(), 4, "the four header texts");
-        assert!(sizes.iter().all(|&z| (z - 10.0 / 1.1172).abs() < 1e-3), "{sizes:?}");
+        assert!(sizes.iter().all(|&z| (z - 10.0 / crate::dpi::inter_line_em()).abs() < 1e-3), "{sizes:?}");
     }
 
     #[test]

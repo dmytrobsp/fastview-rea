@@ -1214,7 +1214,7 @@ fn big_button(ui: &mut egui::Ui, p: crate::theme::Palette, icon: Icon, label: &s
 }
 
 fn big_button_sel(ui: &mut egui::Ui, p: crate::theme::Palette, icon: Icon, label: &str, selected: bool) -> egui::Response {
-    // The 9 pt UI font is Segoe UI's 12 px, between Tahoma's 11 and 12 for
+    // The 9 pt UI font is Segoe UI's 12 px, between 11 and 12 px for
     // these words; 11 (10.5 rounds up) lays the groups out closest (VM:
     // «Диаграммы» 232 px against 242; 12 gives 262).
     let font = egui::FontId::proportional(crate::dpi::font(10.5));

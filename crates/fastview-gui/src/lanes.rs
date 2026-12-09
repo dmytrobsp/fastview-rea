@@ -891,7 +891,7 @@ fn sample_mark(p: &egui::Painter, q: Pos2, color: Color32) {
     p.add(Shape::mesh(mesh));
 }
 
-/// The bold face at `size`, when the fonts have it (the app's Tahoma Bold;
+/// The bold face at `size`, when the fonts have it (the app's Inter SemiBold;
 /// a bare context has none).
 pub(crate) fn bold_font(fonts: &egui::text::Fonts, size: f32) -> Option<FontId> {
     let fam = egui::FontFamily::Name("bold".into());

@@ -170,6 +170,11 @@ pub fn codepage_items(read: Encoding) -> Vec<(Encoding, &'static str)> {
     v
 }
 
+/// The width in dialog units of «Параметры осциллограммы»' code page and correction combos. The template's 80 is
+/// kept for the first; in Inter (wider than the original's face) «Не корректировать» and the long code page names
+/// need more, so both are 120 (ours; the dialog is 347 wide, the combos start at 119 and 121).
+const FILE_PARAMS_COMBO_W: i32 = 120;
+
 /// [`codepage_items`] and, ours (#321), the code page the offer after a bad-name box put the record in when
 /// the list has none for it (UTF-8 or KOI8-R on a record read in 1251 / 866), so it shows as current.
 pub fn codepage_items_for(read: Encoding, current: Encoding) -> Vec<(Encoding, &'static str)> {
@@ -958,7 +963,7 @@ impl App {
                 // A stored value the combo has no entry for shows empty
                 // (`SetCurSel` out of range, `0x44a112`).
                 let cur = if d.cp_raw.is_some() { items.len() } else { items.iter().position(|(e, _)| *e == d.codepage).unwrap_or(0) };
-                if let Some(k) = crate::dialogs::win_combo_list(ui, dlu(client, 121, 233, 80, 70), egui::Id::new("fv_codepage"), &cps, cur, true) {
+                if let Some(k) = crate::dialogs::win_combo_list(ui, dlu(client, 121, 233, FILE_PARAMS_COMBO_W, 70), egui::Id::new("fv_codepage"), &cps, cur, true) {
                     cp_pick = Some(items[k].0);
                 }
                 win_label(ui, dlu(client, 12, 123, 96, 17), "Частота для коррекции расчётных значений:", true, true);
@@ -967,7 +972,7 @@ impl App {
                 let items: Vec<String> = std::iter::once("Не корректировать".to_string())
                     .chain(fvb_core::freqcorr::candidate_names(o))
                     .collect();
-                if let Some(k) = crate::dialogs::win_combo_list(ui, dlu(client, 119, 125, 80, 70), egui::Id::new("fv_corr"), &items, st.correction, items.len() > 1) {
+                if let Some(k) = crate::dialogs::win_combo_list(ui, dlu(client, 119, 125, FILE_PARAMS_COMBO_W, 70), egui::Id::new("fv_corr"), &items, st.correction, items.len() > 1) {
                     st.correction = k;
                 }
             });
@@ -1200,6 +1205,26 @@ mod tests {
     use super::*;
     use crate::app::{Command, DEMO_CFG, DEMO_DAT};
 
+    /// The text of the code page and correction combos of «Параметры осциллограммы» fits in the combo, left of its
+    /// drop-down arrow, at 100, 125 and 150 % (in Inter «Не корректировать» was cut at the last letter).
+    #[test]
+    fn the_file_params_combos_show_their_texts_whole() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let _ = ctx.run(Default::default(), |_| {});
+        let mut items: Vec<String> = vec!["Не корректировать".into()];
+        items.extend(ENCODINGS.iter().map(|(_, l)| l.to_string()));
+        for d in [96, 120, 144] {
+            crate::dpi::set(d);
+            let room = crate::dpi::dlu_x(FILE_PARAMS_COMBO_W) - 4.0 - crate::dpi::s(17.0);
+            let font = crate::dialogs::dlg_font();
+            for t in &items {
+                let w = ctx.fonts(|f| f.layout_no_wrap(t.clone(), font.clone(), egui::Color32::BLACK).size().x);
+                assert!(w <= room, "{d} dpi: «{t}» is {w} px, the combo has {room}");
+            }
+        }
+        crate::dpi::set(96);
+    }
     fn demo_app() -> App {
         let mut app = App::new();
         let osc = comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap();

@@ -174,7 +174,7 @@ fn wrap(ctx: &egui::Context, text: &str, font: &egui::FontId, max: f32) -> Vec<S
 
 /// The description's wrap width at the system DPI.
 fn wrap_width() -> f32 {
-    crate::dpi::measured(195.0, 205.0, 205.0)
+    crate::dpi::measured(210.0, 221.0, 221.0)
 }
 
 fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, bold_title: bool, inset: f32) {
@@ -187,11 +187,11 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
     let font = egui::FontId::proportional(size);
     let bold = if bold_title { ctx.fonts(|f| crate::lanes::bold_font(f, size)).unwrap_or(font.clone()) } else { font.clone() };
     let width = |t: &str, f: &egui::FontId| ctx.fonts(|fs| fs.layout_no_wrap(t.to_owned(), f.clone(), INK).size().x);
-    // Segoe UI wraps near 190 px; Tahoma's letters are a little wider.
+    // Segoe UI wraps near 190 px; Inter's letters are a little wider.
     // The description's width limit stays near 190 px at every scale (VM:
     // «Показать или скрыть панель параметров осциллограммы» on two lines
     // at 100 % and 125 %, three at 150 %); ours a little more at > 100 %
-    // for Tahoma's wider letters at the larger size.
+    // for Inter's wider letters at the larger size.
     let lines = wrap(ctx, desc, &font, wrap_width());
     let plain = matches!(img, TipImage::None);
     let text_x = match img {
@@ -269,25 +269,39 @@ mod tests {
         let _ = ctx.run(Default::default(), |_| {});
         let font = egui::FontId::proportional(12.0);
         let lines = wrap(&ctx, "Удалить постоянную составляющую осциллограммы", &font, 195.0);
-        assert_eq!(lines, vec!["Удалить постоянную", "составляющую осциллограммы"]);
-        assert_eq!(wrap(&ctx, "Комментирование уровня сигнала", &font, 195.0).len(), 1);
+        assert_eq!(lines.join(" "), "Удалить постоянную составляющую осциллограммы");
+        assert!(lines.len() >= 2, "{lines:?}");
+        for l in &lines {
+            let w = ctx.fonts(|f| f.layout_no_wrap(l.to_string(), font.clone(), egui::Color32::BLACK).size().x);
+            assert!(w <= 195.0 || !l.contains(' '), "{l}: {w}");
+        }
+        // The real tips: «Комментирование уровня сигнала» is 205 px of Inter at 12 px, so a one-line tip of the
+        // original (195 px of Tahoma wide) needs the wrap width of Inter's (210 px); a long one wraps.
+        let one = |c: Command| wrap(&ctx, cmd_tip(&c).unwrap().1, &font, wrap_width()).len();
+        assert_eq!(one(Command::CommentMode(2)), 1, "the level comment's tip stays on one line");
+        assert_eq!(one(Command::ResetZoom), 1);
+        assert_eq!(one(Command::CommentMode(1)), 2, "«Комментирование момента времени» (220 px) wraps");
+        assert!(one(Command::ToggleVizir(0)) >= 3, "a long tip wraps");
     }
 
-    /// #80: the description wraps at the same width in lines at every
-    /// scale (VM: «Показать или скрыть панель параметров осциллограммы» on
-    /// two lines at 100 % and 125 %, three at 150 %), the font growing with
-    /// the system DPI.
+    /// #80: the description wraps at the same width at every scale, the
+    /// font growing with the system DPI: it never wraps into fewer lines at a
+    /// larger scale (the original's Tahoma gave 2 / 2 / 3 lines, numbers that went
+    /// with the face).
     #[test]
     fn descriptions_wrap_at_the_same_width_at_every_scale() {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app_fonts());
         let _ = ctx.run(Default::default(), |_| {});
-        for (dpi, widths, lines) in [(96, 195.0, 2), (120, 205.0, 2), (144, 205.0, 3)] {
+        let mut prev = 0;
+        for (dpi, widths) in [(96, 210.0), (120, 221.0), (144, 221.0)] {
             crate::dpi::set(dpi);
             assert_eq!(wrap_width(), widths, "{dpi}");
             let font = egui::FontId::proportional(crate::dpi::font(12.0));
             let got = wrap(&ctx, "Показать или скрыть панель параметров осциллограммы", &font, wrap_width());
-            assert_eq!(got.len(), lines, "{dpi}: {got:?}");
+            assert!(got.len() >= 2, "{dpi}: {got:?}");
+            assert!(got.len() >= prev);
+            prev = got.len();
         }
         crate::dpi::set(96);
     }
