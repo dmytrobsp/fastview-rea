@@ -93,12 +93,14 @@ impl PopMenu {
     }
 
     /// A menu opened from a button or ribbon element whose top is `button_top` ([`PopMenu::anchor_top`]).
+    #[cfg(test)]
     pub fn anchored(mut self, button_top: f32) -> Self {
         self.anchor_top = Some(button_top);
         self
     }
 
-    /// A ribbon button's menu: no pads.
+    /// A ribbon button's menu: no pads (a test helper until the ribbon's drop-down buttons, unit f, use it).
+    #[cfg(test)]
     pub fn unpadded(mut self) -> Self {
         self.pad = false;
         self

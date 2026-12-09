@@ -75,6 +75,12 @@ impl Store {
         st
     }
 
+    /// Keys no longer used: dropped after a load, so the next save does not write them back (the `ApplicationLook`
+    /// of the removed looks).
+    pub fn drop_retired(&mut self) {
+        self.view.remove("ApplicationLook");
+    }
+
     pub fn serialize(&self) -> String {
         let mut lines = Vec::new();
         for (k, v) in &self.view {
@@ -115,6 +121,18 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The retired `ApplicationLook` of the old looks is ignored when read and not written back.
+    #[test]
+    fn the_retired_application_look_is_dropped() {
+        let mut st = Store::parse("view	ApplicationLook	215
+view	YAnalogSize	121
+");
+        assert!(st.serialize().contains("ApplicationLook"), "parsed like any key");
+        st.drop_retired();
+        assert!(!st.serialize().contains("ApplicationLook"));
+        assert!(st.serialize().contains("YAnalogSize"));
+    }
 
     #[test]
     fn round_trip() {
