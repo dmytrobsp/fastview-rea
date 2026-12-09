@@ -1137,7 +1137,7 @@ fn ribbon_group<R>(ui: &mut egui::Ui, p: crate::theme::Palette, title: &str, lay
         let side = img(16.0) + 22.0;
         let frame = egui::Rect::from_min_size(egui::pos2(cx - (side / 2.0).floor(), rect.top() + 3.0), egui::vec2(side, side));
         painter.rect(frame, crate::theme::RADIUS, p.window, egui::Stroke::new(1.0f32, p.border));
-        painter.rect_stroke(egui::Rect::from_min_size(egui::pos2(cx - (img(16.0) / 2.0).floor(), rect.top() + 10.0), egui::vec2(img(16.0), img(16.0))).shrink(2.0), 1.0f32, egui::Stroke::new(1.0f32, p.accent));
+        painter.rect_stroke(egui::Rect::from_min_size(egui::pos2(cx - (img(16.0) / 2.0).floor(), rect.top() + 10.0), egui::vec2(img(16.0), img(16.0))).shrink(2.0), 1.0f32, egui::Stroke::new(1.0f32, p.border));
         let text_top = rect.top() + side + 2.0;
         for (i, line) in lines.iter().enumerate() {
             painter.text(egui::pos2(cx, text_top + i as f32 * line_h()), egui::Align2::CENTER_TOP, line, font.clone(), p.text);

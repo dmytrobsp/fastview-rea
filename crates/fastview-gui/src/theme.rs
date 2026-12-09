@@ -1,8 +1,8 @@
 //! The one flat light palette of the application (design `2026-12-09-castor-layout` §4).
 //!
 //! Every colour of the chrome comes from the tokens below; nothing else paints a look of its own. There is no dark
-//! theme and no other look. The tokens follow the maintainer's flat mock-ups; the egui `Visuals` are built from them
-//! in [`apply`] (reference light themes read for the widget states: egui-aesthetix and egui-elegance).
+//! theme and no other look. The tokens follow the maintainer's flat mock-ups and design §4; the egui `Visuals` are built from them
+//! in [`apply`] (widget states per design §4).
 
 use eframe::egui::{self, Color32};
 
