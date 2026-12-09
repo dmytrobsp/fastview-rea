@@ -387,6 +387,7 @@ impl Doc {
     /// 141 «Вернуть к исходному размеру» (`0x4654f0`): drop the window zoom
     /// of the selected analog channels and their groups.
     pub fn reset_zoom_selected(&mut self) {
+        self.clear_selected_heights();
         let sel: Vec<ChanKey> = self.selected_analog().into_iter().map(ChanKey::Analog).collect();
         for i in analog_only(self.with_groups(&sel)) {
             self.chans[i].window = None;

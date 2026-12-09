@@ -142,6 +142,32 @@ fn from_colorref(v: u32) -> egui::Color32 {
     egui::Color32::from_rgb(v as u8, (v >> 8) as u8, (v >> 16) as u8)
 }
 
+/// Ours, beside the original's channel keys: a lane's height factor (`LaneHeight`, a number) and the colour of its
+/// name (`NameColor`, a COLORREF as `%i`), each present only while set. A file without them reads as the defaults.
+const KEY_LANE_HEIGHT: &str = "LaneHeight";
+const KEY_NAME_COLOR: &str = "NameColor";
+
+fn write_view_extras(sec: &mut SetNode, height: Option<f32>, name: Option<egui::Color32>) {
+    match height {
+        Some(h) => sec.set_str(KEY_LANE_HEIGHT, &h.to_string()),
+        None => {
+            sec.attrs.remove(KEY_LANE_HEIGHT);
+        }
+    }
+    match name {
+        Some(c) => sec.set_int(KEY_NAME_COLOR, colorref(c) as i32),
+        None => {
+            sec.attrs.remove(KEY_NAME_COLOR);
+        }
+    }
+}
+
+fn read_view_extras(sec: &SetNode) -> (Option<f32>, Option<egui::Color32>) {
+    let height = sec.attrs.contains_key(KEY_LANE_HEIGHT).then(|| sec.get_dbl(KEY_LANE_HEIGHT, 0.0) as f32).filter(|h| h.is_finite() && *h > 0.0).map(|h| h.clamp(0.08, 12.0));
+    let name = sec.attrs.contains_key(KEY_NAME_COLOR).then(|| from_colorref(sec.get_int(KEY_NAME_COLOR, 0) as u32));
+    (height, name)
+}
+
 /// Formula channels (the calculation manager `doc+0x190` holds only these;
 /// merged and pending channels carry no formula).
 pub(crate) fn is_formula(c: &crate::app::Computed) -> bool {
@@ -538,6 +564,7 @@ impl Doc {
                 custom_color: self.chans[i].custom_color.then(|| colorref(self.chans[i].color)),
             };
             recset::write_channel(t.section_mut(&key), &rec);
+            write_view_extras(t.section_mut(&key), self.chans[i].height, self.chans[i].name_color);
             if print {
                 recset::write_net_freq_stand_in(t.section_mut(&key), &a.own_freq, a.own_freq_gen);
             } else {
@@ -557,6 +584,7 @@ impl Doc {
                 custom_color: self.dig(k).color.map(colorref),
             };
             recset::write_channel(t.section_mut(&key), &rec);
+            write_view_extras(t.section_mut(&key), None, self.dig(k).name_color);
         }
         for (j, c) in self.computed.iter().enumerate() {
             if print && !is_formula(c) {
@@ -605,6 +633,7 @@ impl Doc {
                 custom_color: c.custom_color.then(|| colorref(c.color)),
             };
             recset::write_channel(t.section_mut(&key), &rec);
+            write_view_extras(t.section_mut(&key), c.height, c.name_color);
             if let Some(Ok(a)) = pending.then(|| self.pending_of(j).map(|p| &p.pasted.channel)).flatten() {
                 if print {
                     recset::write_net_freq_stand_in(t.section_mut(&key), &a.own_freq, a.own_freq_gen);
@@ -803,6 +832,7 @@ impl Doc {
                 if let Some(c) = r.custom_color {
                     (d.chans[i].color, d.chans[i].custom_color) = (from_colorref(c), true);
                 }
+                (d.chans[i].height, d.chans[i].name_color) = read_view_extras(&sec);
             } else {
                 let k = i - na;
                 let cur = ChannelRec {
@@ -814,7 +844,7 @@ impl Doc {
                 };
                 let r = recset::read_channel(&sec, &cur);
                 d.digital_visible[k] = r.show_flags & flag::VISIBLE != 0;
-                *d.dig_mut(k) = crate::app::DigFlags { invert: r.show_flags & flag::INVERT != 0, remove_dc: r.show_flags & flag::REMOVE_DC != 0, mode: mode_of(r.show_flags), color: r.custom_color.map(from_colorref) };
+                *d.dig_mut(k) = crate::app::DigFlags { invert: r.show_flags & flag::INVERT != 0, remove_dc: r.show_flags & flag::REMOVE_DC != 0, mode: mode_of(r.show_flags), color: r.custom_color.map(from_colorref), name_color: read_view_extras(&sec).1 };
                 if !r.alias.is_empty() {
                     d.osc.digital[k].id = r.alias;
                     d.mark_alias(ChanKey::Digital(k), true);
@@ -885,6 +915,7 @@ impl Doc {
             if let Some(v) = r.custom_color {
                 (c.color, c.custom_color) = (from_colorref(v), true);
             }
+            (c.height, c.name_color) = read_view_extras(&sec);
             // A non-empty AliasName becomes the shown name (`0x427d20`: `0x427e1d`–`0x427e66`, the same for a formula
             // channel as for a file one; #256), the definition's name kept as its key (`ch+0x64`). Nothing refuses a
             // name another channel has: the reader compares only with the empty string.
@@ -2226,6 +2257,69 @@ mod tests {
     }
 
     #[test]
+    fn a_hand_edited_lane_height_is_clamped_on_reading() {
+        let dir = temp_dir("lanes_clamp");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        let di = open(&mut app, &cfg);
+        app.docs[di].chans[1].height = Some(1000.0);
+        app.docs[di].chans[2].height = Some(0.0001);
+        app.track_settings();
+        assert!(app.save_active());
+        let mut back = App::new();
+        let bi = open(&mut back, &cfg);
+        assert_eq!(back.docs[bi].chans[1].height, Some(12.0));
+        assert_eq!(back.docs[bi].chans[2].height, Some(0.08));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lane_heights_and_name_colours_survive_save_and_reopen_and_old_files_read_unchanged() {
+        let dir = temp_dir("lanes_extra");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        let di = open(&mut app, &cfg);
+        {
+            let d = &mut app.docs[di];
+            assert!(d.chans.iter().all(|c| c.height.is_none() && c.name_color.is_none()));
+            d.chans[1].height = Some(1.3010753);
+            d.chans[2].name_color = Some(egui::Color32::from_rgb(10, 20, 30));
+            d.dig_mut(0).name_color = Some(egui::Color32::from_rgb(40, 50, 60));
+        }
+        app.track_settings();
+        assert!(app.docs[di].set.modified, "a height or a name colour marks the document");
+        assert!(app.save_active());
+        let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
+        assert_eq!(text.matches("LaneHeight=").count(), 1, "only the lane that has one: {text}");
+        assert_eq!(text.matches("NameColor=").count(), 2, "{text}");
+        let mut back = App::new();
+        let bi = open(&mut back, &cfg);
+        let d = &back.docs[bi];
+        assert_eq!(d.chans[1].height, Some(1.3010753));
+        assert!(d.chans[0].height.is_none() && d.chans[2].height.is_none());
+        assert_eq!(d.chans[2].name_color, Some(egui::Color32::from_rgb(10, 20, 30)));
+        assert_eq!(d.dig(0).name_color, Some(egui::Color32::from_rgb(40, 50, 60)));
+        assert!(d.chans[1].name_color.is_none());
+        // The same factor gives the same lane height after the round trip.
+        assert_eq!(d.lane_base_h(ChanKey::Analog(1), 93.0), (93.0f32 * 1.3010753).round());
+        // Clearing them drops the keys again; a file without them (an old one) reads as the defaults.
+        {
+            let d = &mut back.docs[bi];
+            d.chans[1].height = None;
+            d.chans[2].name_color = None;
+            d.dig_mut(0).name_color = None;
+        }
+        back.track_settings();
+        assert!(back.save_active());
+        let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
+        assert!(!text.contains("LaneHeight") && !text.contains("NameColor"), "{text}");
+        let mut old = App::new();
+        let oi = open(&mut old, &cfg);
+        assert!(old.docs[oi].chans.iter().all(|c| c.height.is_none() && c.name_color.is_none()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn settings_survive_save_and_reopen() {
         let dir = temp_dir("roundtrip");
         let cfg = write_record(&dir);
@@ -2324,7 +2418,7 @@ mod tests {
         let mut app = App::new();
         let di = open(&mut app, &cfg);
         // Discrete visibility (32845–32848) does not mark the document.
-        app.dispatch(Command::Discrete(1));
+        app.dispatch(Command::SetHidden(crate::lanecmd::HideKind::Digital, true));
         app.track_settings();
         assert!(!app.docs[di].set.modified);
         // A toggle marks it even when toggled back.

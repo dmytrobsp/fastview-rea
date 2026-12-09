@@ -8,7 +8,7 @@
 //! so only P / W can be activated there — and ours adds «Дополнительно» «X» with
 //! its «О программе...» «B» (#318).
 
-use eframe::egui::{Color32, Pos2, Rect, Vec2};
+use eframe::egui::{Pos2, Rect, Vec2};
 
 /// A keytip level (`SetKeyboardNavigationLevel` `0x100fe087`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,21 +96,6 @@ pub fn into_screen(b: Rect, screen: Rect) -> Rect {
         d.y = screen.top() - b.top();
     }
     b.translate(d)
-}
-
-/// The Office 2007 visual manager's keytip box (`0x10194ae0`): the style's
-/// `RIBBON_KEYTIP_BACK` bitmap — a 1 px border with clipped corners round
-/// a vertical gradient — as (top, bottom, border); the text is the style's
-/// tooltip text colour (76, 76, 76).
-pub fn office2007_box(skin: crate::theme::Skin) -> Option<(Color32, Color32, Color32)> {
-    use crate::theme::Skin;
-    let c = Color32::from_rgb;
-    Some(match skin {
-        Skin::Blue => (c(251, 252, 253), c(208, 222, 241), c(118, 118, 118)),
-        Skin::Black | Skin::Silver => (c(253, 253, 254), c(231, 231, 242), c(118, 118, 118)),
-        Skin::Aqua => (c(254, 254, 254), c(208, 214, 226), c(134, 134, 134)),
-        _ => return None,
-    })
 }
 
 /// The keytips of a level, in the order they are scanned.

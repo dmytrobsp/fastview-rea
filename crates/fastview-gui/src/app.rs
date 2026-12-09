@@ -1,7 +1,6 @@
 //! Shared application state, document model, commands and data loading for the
 //! CASTOR application (ribbon UI, MDI documents, lane-based oscillogram).
 
-use crate::theme::Skin;
 use eframe::egui;
 use fvb_core::analysis::Analysis;
 use fvb_core::comtrade::{Encoding, Oscillogram};
@@ -290,7 +289,24 @@ pub struct ChanView {
     /// The colour was set by 33030 or a `.set` (`ch+0x140`): it no longer
     /// follows the channel's place.
     pub custom_color: bool,
+    /// The lane's own height as a factor of the global `y_analog` (`None`: follows it): set by the vertical zoom
+    /// buttons on selected lanes, cleared by «Повернути до початкового розміру» (design §2.1, 33 / 36).
+    pub height: Option<f32>,
+    /// The colour of the channel's name in its header (`None`: [`NAME_COLOR`]).
+    pub name_color: Option<egui::Color32>,
 }
+
+/// What the colour dialog's OK changes on the selected channels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColorTarget {
+    #[default]
+    Curve,
+    Name,
+}
+
+/// The default colour of a channel's name (the `text` token of the CASTOR palette, `#1B1F24`).
+#[allow(dead_code)] // unit h (the lane header) draws with it
+pub const NAME_COLOR: egui::Color32 = egui::Color32::from_rgb(0x1B, 0x1F, 0x24);
 
 /// Stats-panel rows of a channel (channel flag bits 4 Max/Min, 6 СКЗ, 5 A1):
 /// drawn only when set; 32817 / 32818 / 32819 toggle them on every analog
@@ -339,6 +355,8 @@ impl ChanView {
             primary: false,
             merged_after: None,
             custom_color: false,
+            height: None,
+            name_color: None,
         }
     }
 }
@@ -411,6 +429,10 @@ pub struct Computed {
     /// The channel's own rate (`ch+0x108`): set only by «Объединить» on the
     /// formula channels present; a later formula has none.
     pub own_rate: f64,
+    /// As [`ChanView::height`].
+    pub height: Option<f32>,
+    /// As [`ChanView::name_color`].
+    pub name_color: Option<egui::Color32>,
 }
 
 static NEXT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -461,6 +483,8 @@ impl Computed {
             seq: NEXT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             custom_color: false,
             own_rate: 0.0,
+            height: None,
+            name_color: None,
         }
     }
 
@@ -906,6 +930,8 @@ pub struct Doc {
     pub merge_offset: f64,
     /// Shown flag of each digital channel (bit 0; «Каналы» dialog column 1; 32845 / 32846 / 32847).
     pub digital_visible: Vec<bool>,
+    /// What the -A / -D / -C buttons hid, to show again (design §2.1; see `lanecmd`).
+    pub hide_memo: crate::lanecmd::HideMemo,
     /// Each digital channel's value flags (ch+0x60; see [`DigFlags`]).
     pub dig_flags: Vec<DigFlags>,
     /// The code page the record's names are currently decoded in (`doc+0x6e8`,
@@ -1034,6 +1060,7 @@ impl Doc {
             minmax_cache: Default::default(),
             dc_mean,
             digital_visible,
+            hide_memo: Default::default(),
             dig_flags: Vec::new(),
             codepage: Encoding::Cp1251,
             cp_raw: None,
@@ -1684,6 +1711,8 @@ pub struct DigFlags {
     /// A colour set by 33030 (`ch+0x140` / `ch+0x144`), else the table's by
     /// place.
     pub color: Option<egui::Color32>,
+    /// The colour of the channel's name and of its bar (`None`: [`NAME_COLOR`]).
+    pub name_color: Option<egui::Color32>,
 }
 
 /// An undo/redo entry: the record's data model (`doc+0x180 … 0x27f`,
@@ -1791,12 +1820,12 @@ pub enum Command {
     ResetZoom,
     /// 32802 / 32803: horizontal scale ×2 / ÷2 anchored on a визир.
     ZoomX(bool),
-    /// 32800 / 32801: analog lane height ×1.3 / ÷1.3.
+    /// 32800 / 32801 (33 / 36): the selected analog lanes' height ×1.3 / ÷1.3, or with none selected the global one.
     ZoomY(bool),
-    /// 32845 / 32846 / 32847: show all / hide all / hide unchanged discrete
-    /// channels (analog visibility is the Каналы dialog's).
-    Discrete(u8),
-    SetSkin(Skin),
+    /// -A / -D / -C (design §2.1): hide the lanes of the kind, or show what the button hid.
+    HideLanes(crate::lanecmd::HideKind),
+    /// The same with a fixed direction (the old «Показать / Скрыть дискретные» buttons).
+    SetHidden(crate::lanecmd::HideKind, bool),
     /// Open a recent document («Последние документы»).
     OpenPath(std::path::PathBuf),
     CloseDoc(usize),
@@ -1855,8 +1884,6 @@ pub struct App {
     /// MFC's pane menu open on a caption (`0x100ce72c`): the unit, the
     /// pane shown in it, another shown tab of its group, the popup.
     pub pane_menu: Option<(crate::docking::Unit, Pane, Option<Pane>, crate::popmenu::PopMenu)>,
-    /// The tab row's own menus («Стиль», Help), open.
-    pub top_menu: Option<(crate::ribbon::TopMenu, crate::popmenu::PopMenu)>,
     /// The frame client (the edge markers' rect) and each docked group's
     /// pane rect this frame (by the group's own unit).
     pub dock_client: egui::Rect,
@@ -1877,7 +1904,6 @@ pub struct App {
     /// Each slid-out group's divider rect, and whether it is being dragged.
     pub dock_dividers: [Option<egui::Rect>; 4],
     pub divider_drag: [bool; 4],
-    pub skin: Skin,
     pub time_unit: TimeUnit,
     pub show_grid: bool,
 
@@ -2078,6 +2104,8 @@ pub struct App {
     /// «Цвет канала» (33030) colour dialog, initialised from the first
     /// selected channel and applied to every selected channel on OK.
     pub color_dialog: Option<egui::Color32>,
+    /// What the open colour dialog colours: the curve (33030) or the name's text (design §3.1).
+    pub color_target: ColorTarget,
     /// The screen and the mouse capture behind that dialog's «Выбор...» (a test feeds its own).
     pub screen: Box<dyn crate::eyedrop::ScreenSource>,
     /// A dialog window was up last frame: the original's dialogs are all
@@ -2222,7 +2250,6 @@ impl App {
             docks: crate::docking::Docks::default(),
             dock_drag: None,
             pane_menu: None,
-            top_menu: None,
             dock_client: egui::Rect::NOTHING,
             dock_rects: [None; 4],
             tab_order: [Pane::Vector, Pane::Circle, Pane::Differential, Pane::Frequency],
@@ -2233,7 +2260,6 @@ impl App {
             strip_inset: [0.0; 4],
             dock_dividers: [None; 4],
             divider_drag: [false; 4],
-            skin: Skin::Blue,
             time_unit: TimeUnit::Milli,
             show_grid: true,
             formula_dlg: None,
@@ -2325,6 +2351,7 @@ impl App {
             lane_menu_serial: 0,
             lane_menu_eat: false,
             color_dialog: None,
+            color_target: ColorTarget::Curve,
             screen: crate::eyedrop::system(),
             modal_up: false,
             frame_normal: None,
@@ -2368,14 +2395,6 @@ impl App {
                     app.ensure_block_state();
                 }
             }
-        }
-        if let Ok(s) = std::env::var("FV_SKIN") {
-            app.skin = match s.as_str() {
-                "black" => Skin::Black,
-                "silver" => Skin::Silver,
-                "aqua" => Skin::Aqua,
-                _ => Skin::Blue,
-            };
         }
         app
     }
@@ -2672,28 +2691,14 @@ impl App {
                     }
                 }
             }
-            Command::Discrete(k) => {
+            Command::HideLanes(k) => {
                 if let Some(d) = self.active_doc_mut() {
-                    for (i, ch) in d.osc.digital.iter().enumerate() {
-                        let unchanged = ch.samples.iter().all(|&v| v == ch.samples.first().copied().unwrap_or(false));
-                        match k {
-                            0 => d.digital_visible[i] = true,
-                            1 => d.digital_visible[i] = false,
-                            _ if unchanged => d.digital_visible[i] = false,
-                            _ => {}
-                        }
-                        if !d.digital_visible[i] {
-                            d.selection.remove(&ChanKey::Digital(i));
-                        }
-                    }
+                    d.hide_toggle(k);
                 }
             }
-            Command::SetSkin(s) => {
-                self.skin = s;
-                // `ApplicationLook`: the menu-200 id, 210..218.
-                self.store.view.insert("ApplicationLook".into(), s.code().to_string());
-                if self.persist {
-                    self.store.save();
+            Command::SetHidden(k, hide) => {
+                if let Some(d) = self.active_doc_mut() {
+                    d.hide_set(k, hide);
                 }
             }
             Command::OpenPath(p) => self.load_comtrade_path(&p),
@@ -2711,8 +2716,16 @@ impl App {
                 self.persist_view();
             }
             Command::ZoomY(grow) => {
-                // `View/YAnalogSize` follows through `track_settings`.
-                self.y_analog = crate::oscgeom::lane_zoom(self.y_analog, grow);
+                // Selected lanes change their own height factor; with none selected `View/YAnalogSize` changes and follows
+                // through `track_settings`.
+                let y = self.y_analog;
+                if self.active_doc().is_some_and(|d| !d.selected_lanes().is_empty()) {
+                    if let Some(d) = self.active_doc_mut() {
+                        d.zoom_selected_lanes(grow, y);
+                    }
+                } else {
+                    self.y_analog = crate::oscgeom::lane_zoom(y, grow);
+                }
             }
             Command::CloseDoc(i) => self.request_close(i),
             Command::ActivateDoc(i) => {
@@ -2926,10 +2939,9 @@ impl App {
         self.print.setup = crate::printout::PageSetup::load(&self.store.view);
         // `View` (XScale, YAnalogSize, RulerState, Sells) is per document,
         // in its settings file (`setfile`).
+        // The persisted `ApplicationLook` of the old looks is ignored, and dropped so it is not written back.
+        self.store.drop_retired();
         let v = &self.store.view;
-        if let Some(s) = v.get("ApplicationLook").and_then(|x| x.parse().ok()).and_then(Skin::from_code) {
-            self.skin = s;
-        }
         self.mru = (0..10).filter_map(|k| v.get(&format!("MRU/{k}")).map(std::path::PathBuf::from)).collect();
         self.load_program_settings();
         self.restore_workspace();
@@ -4015,11 +4027,11 @@ mod tests {
         let mut app = demo_app();
         let n = app.active_doc().unwrap().osc.digital.len();
         assert!(n > 0, "the demo record has discrete channels");
-        app.dispatch(Command::Discrete(1));
+        app.dispatch(Command::SetHidden(crate::lanecmd::HideKind::Digital, true));
         assert!(app.active_doc().unwrap().digital_visible.iter().all(|v| !v));
-        app.dispatch(Command::Discrete(0));
+        app.dispatch(Command::SetHidden(crate::lanecmd::HideKind::Digital, false));
         assert!(app.active_doc().unwrap().digital_visible.iter().all(|&v| v));
-        app.dispatch(Command::Discrete(2));
+        app.dispatch(Command::HideLanes(crate::lanecmd::HideKind::Unchanged));
         let d = app.active_doc().unwrap();
         for (ch, vis) in d.osc.digital.iter().zip(&d.digital_visible) {
             let changes = ch.samples.iter().any(|&v| v != ch.samples[0]);
