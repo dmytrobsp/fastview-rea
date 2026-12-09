@@ -239,6 +239,7 @@ the 274 minimum panel scales with the page as the panel does today; discrete row
 | line | #B3B3B3 | separators |
 | grid | #D8D8D8 | plot grid |
 | sunken | #F1F3F6 | hover fill, inputs, slider track |
+| border | #D5DAE1 | button and slider outline at rest |
 | pressed | #E4E8EE | pressed fill |
 | window | #FFFFFF | backgrounds |
 | accent | #2563EB | focus ring, checked outline, selection |
@@ -246,7 +247,8 @@ the 274 minimum panel scales with the page as the panel does today; discrete row
 | v1 / v2 / v3 | #DC2626 / #2563EB / #16A34A | visor colours (today's red / blue / green) |
 | phases | #B7860B / #15803D / #DC2626 | A / B / C defaults |
 
-Buttons: no border at rest; hover `sunken`, radius 6; pressed `pressed`; checked `checked` fill + 1 pt `accent`
+Buttons: a pale 1 pt `border` outline at rest (the maintainer, 2026-12-09: buttons were sometimes hard to tell
+apart without it), radius 6; hover `sunken`; pressed `pressed`; checked `checked` fill + 1 pt `accent`
 inset outline, text / icon in `accent`; disabled 40 % opacity. Slider: `sunken` track radius 7, a white knob with a
 small shadow. Drop-down: `sunken` fill. Dialogs keep their layout grid (dialog units from the new font's base units)
 with the tokens; menus and tooltips flat (white, 1 pt `line` border, radius 6).
@@ -415,3 +417,4 @@ the exe icon (Constraints).
 
 The revised design and the icon sheet were approved («Затверджую, починай»), with one addition to the sheet: the
 vertical separators between the ribbon's groups, as drawn (§1).
+- 2026-12-09, after the approval: a pale outline (`border` #D5DAE1) on every button and the slider at rest (§4).
