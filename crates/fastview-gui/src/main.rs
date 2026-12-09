@@ -8225,9 +8225,9 @@ mod window_tests {
                 grid = app.pane_grid.first().copied();
             });
             let g = grid.expect("the circle pane's grid");
-            // The rows' rules (185, 208, 237) down a column in the name part.
+            // The rows' rules (`BORDER`) down a column in the name part.
             let x = (g.left() + 12.0) as usize;
-            let rules: Vec<usize> = (g.top() as usize..g.bottom() as usize).filter(|&y| c.px[y * c.w + x] == [185, 208, 237]).collect();
+            let rules: Vec<usize> = (g.top() as usize..g.bottom() as usize).filter(|&y| c.px[y * c.w + x] == crate::theme::rgb(crate::theme::BORDER)).collect();
             let gaps: Vec<usize> = rules.windows(2).map(|w| w[1] - w[0]).collect();
             assert!(gaps.len() >= 2 && gaps.iter().all(|&d| d == row), "{native}: rule gaps {gaps:?}");
         }

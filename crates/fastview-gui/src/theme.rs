@@ -37,6 +37,10 @@ pub const SELECTION: Color32 = Color32::from_rgb(0xC3, 0xD5, 0xFA);
 pub const VISOR: [Color32; 3] = [Color32::from_rgb(0xDC, 0x26, 0x26), Color32::from_rgb(0x25, 0x63, 0xEB), Color32::from_rgb(0x16, 0xA3, 0x4A)];
 /// The default phase colours A / B / C.
 #[allow(dead_code)] // read by the lanes unit (h)
+/// The warning icon's amber and the error icon's red: UI chrome, kept apart from the data colours above.
+pub const WARNING: Color32 = Color32::from_rgb(0xB7, 0x86, 0x0B);
+pub const ERROR: Color32 = Color32::from_rgb(0xDC, 0x26, 0x26);
+#[allow(dead_code)]
 pub const PHASE: [Color32; 3] = [Color32::from_rgb(0xB7, 0x86, 0x0B), Color32::from_rgb(0x15, 0x80, 0x3D), Color32::from_rgb(0xDC, 0x26, 0x26)];
 /// A scroll bar's track, its thumb (rounded end rows paler) and a disabled end arrow.
 pub const SCROLL_TRACK: Color32 = SUNKEN;

@@ -247,9 +247,9 @@ impl App {
     /// row edits the cell under the pointer, and the seven buttons (never
     /// greyed).
     /// DIALOG 340 «Редактор формул» on its 337 × 257 DLU template from the
-    /// page's origin `o` (VM: the list at 7, 7 — 316 × 203 — with a (130,
-    /// 135, 144) border, a 25 px header with (229) separators 2 px inside
-    /// each column, columns 120 and 331 px, 17 px rows ruled in (240)
+    /// page's origin `o` (VM: the list at 7, 7 — 316 × 203 — in a `border`
+    /// frame, a 25 px header with `border` separators 2 px inside
+    /// each column, columns 120 and 331 px, 17 px rows ruled in `sunken`
     /// down the whole list; the buttons at 218).
     pub(crate) fn formula_page_ui(&mut self, ui: &mut egui::Ui, o: egui::Pos2) {
         use crate::dialogs::{dlu, win_button, dlg_font};

@@ -482,6 +482,10 @@ pub fn win_button_en(ui: &mut egui::Ui, r: Rect, text: &str, default: bool, enab
     outline(p, face, radius(), edge);
     // Its text cut at the face (the merge bar's narrow «Синхронизация» under a larger font).
     p.with_clip_rect(face.intersect(ui.clip_rect())).text(face.center(), egui::Align2::CENTER_CENTER, text, dlg_font(), TEXT);
+    // The focus cue, inside the face: the default button keeps its `accent` outline while the focus is elsewhere.
+    if focused && cues(ui) {
+        focus_rect(p, face.shrink(3.0));
+    }
     resp
 }
 
@@ -1219,23 +1223,23 @@ pub struct TreeEvents {
     pub rects: Vec<Rect>,
 }
 
-/// A TreeView (VM, Windows 11): 16 px rows indented 19 px a level; with
+/// A TreeView (flat look; geometry from the VM, Windows 11): 16 px rows indented 19 px a level; with
 /// TVS_LINESATROOT a row's line at 11 + 19·depth from the inner left, its
 /// image's 16 px cell at 22 + 19·depth and its label 19 px after it (one
 /// level less without it: the roots then have no line nor box); dotted
-/// (109) lines on every other pixel — the vertical ones on even rows, a
+/// `line` lines on every other pixel — the vertical ones on even rows, a
 /// row's branch from its line to its image along its middle — continued
 /// for the ancestors with later siblings; the ± box 9 px on the line, a
-/// (145) frame with (186) corners on (250) shading to (227), the sign 5 px
-/// of (75, 99, 167); the selected label white on (0, 120, 212). `icon`
+/// flat white box in a `line` frame with the sign 5 px in `text`; the selected
+/// label `text` on the `selection` tint. `icon`
 /// draws row k's image into its cell; `top_row` scrolls row k to the top
 /// this frame. Without the focus (`start_focused` until a press inside,
-/// lost to a press outside) the selection is (240) behind black text, as
-/// TVS_SHOWSELALWAYS draws it (VM: the finder's tree on opening).
+/// lost to a press outside) the selection is `sunken` behind `text`, as
+/// TVS_SHOWSELALWAYS draws it (the finder's tree on opening).
 /// `sel_always` (TVS_SHOWSELALWAYS): the selection stays marked, grey,
 /// without the focus; else it is not marked then.
 #[allow(clippy::too_many_arguments)]
-pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, border: Color32, rows: &[TreeRow], lines_at_root: bool, top_row: Option<usize>, start_focused: bool, sel_always: bool, icon: &mut dyn FnMut(&egui::Painter, Rect, usize)) -> TreeEvents {
+pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, rows: &[TreeRow], lines_at_root: bool, top_row: Option<usize>, start_focused: bool, sel_always: bool, icon: &mut dyn FnMut(&egui::Painter, Rect, usize)) -> TreeEvents {
     let mut ev = TreeEvents::default();
     let focus_id = id.with("fv_tree_focus");
     let stored = ui.data(|d| d.get_temp::<bool>(focus_id));
@@ -1258,7 +1262,6 @@ pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, border: Color32, rows:
     // unfocused, its focus back after (VM).
     let focused = focused && !under_message(ui.ctx());
     let p = ui.painter().clone();
-    let _ = border;
     p.rect_filled(r, 0.0, WINDOW);
     outline(&p, r, 0.0, BORDER);
     let inner = r.shrink(1.0);
@@ -1484,8 +1487,8 @@ fn combo_keys(ctx: &egui::Context) -> (bool, bool) {
     ctx.input(|i| (enter || i.key_pressed(egui::Key::Enter), esc || i.key_pressed(egui::Key::Escape)))
 }
 
-/// A combo box's drop-down list under `r` (VM): its width, a 1 px
-/// (0, 120, 215) border, 13 px items, the one under the pointer (at first
+/// A combo box's drop-down list under `r` (VM geometry): its width, a 1 pt
+/// `line` border, 13 px items, the one under the pointer (at first
 /// the current one) white on (0, 120, 212), a soft shadow at the right.
 /// Returns the item picked; closes on a pick or a press elsewhere.
 pub fn combo_popup(ui: &egui::Ui, r: Rect, id: egui::Id, items: &[String], current: Option<usize>) -> Option<usize> {
@@ -1834,7 +1837,7 @@ fn message_icon(p: &egui::Painter, r: Rect, icon: MsgIcon) {
     let k = r.width() / 32.0;
     match icon {
         MsgIcon::Error => {
-            p.circle_filled(c, 15.5 * k, crate::theme::VISOR[0]);
+            p.circle_filled(c, 15.5 * k, crate::theme::ERROR);
             let st = Stroke::new(2.5f32 * k, Color32::WHITE);
             p.line_segment([c + Vec2::new(-5.5, -5.5) * k, c + Vec2::new(5.5, 5.5) * k], st);
             p.line_segment([c + Vec2::new(-5.5, 5.5) * k, c + Vec2::new(5.5, -5.5) * k], st);
@@ -1844,7 +1847,7 @@ fn message_icon(p: &egui::Painter, r: Rect, icon: MsgIcon) {
             p.text(c + Vec2::new(0.0, 0.5), egui::Align2::CENTER_CENTER, "?", p.ctx().fonts(|f| crate::lanes::bold_font(f, 22.0 * k)).unwrap_or_else(|| egui::FontId::proportional(22.0 * k)), Color32::WHITE);
         }
         MsgIcon::Exclamation => {
-            let amber = crate::theme::PHASE[0];
+            let amber = crate::theme::WARNING;
             let (top, bl, br) = (Pos2::new(c.x, r.top() + 2.0), Pos2::new(r.left() + 2.0, r.bottom() - 3.0), Pos2::new(r.right() - 2.0, r.bottom() - 3.0));
             p.add(egui::Shape::convex_polygon(vec![top, br, bl], amber, Stroke::new(3.0f32 * k, amber)));
             p.line_segment([Pos2::new(c.x, c.y - 4.0 * k), Pos2::new(c.x, c.y + 5.0 * k)], Stroke::new(2.5f32 * k, Color32::WHITE));

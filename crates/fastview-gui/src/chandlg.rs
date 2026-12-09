@@ -835,22 +835,21 @@ fn row_icon(p: &egui::Painter, r: Rect, image: u8, c: Color32) {
     }
 }
 
-/// A cell's check box as the list shows it (VM): 13 px at (+9, +2) in the
-/// cell, a (142, 143, 143) frame, a 1 px light ring and a 9 px interior
-/// shaded from its top-left; the tick (72, 93, 149). Not applicable: the
-/// same box pale (bitmap 464's image 7).
+/// A cell's check box as the list shows it: 13 px at (+9, +2) in the
+/// cell, drawn as `win_check_ex` does: checked an `accent` box with a white tick,
+/// unchecked white in a `line` frame. Not applicable: the box `sunken` in a `border` frame.
 fn cell_mark(p: &egui::Painter, r: Rect, v: Option<bool>, _accent: Color32) {
     let b = Rect::from_min_size(r.min + Vec2::new(9.0, 2.0), Vec2::splat(13.0));
-    // A flat check box: white with a `line` frame, the tick in `accent`; "not applicable" paler.
     let (fill, frame) = match v {
         None => (crate::theme::SUNKEN, crate::theme::BORDER),
-        Some(_) => (crate::theme::WINDOW, crate::theme::LINE),
+        Some(true) => (crate::theme::ACCENT, crate::theme::ACCENT),
+        Some(false) => (crate::theme::WINDOW, crate::theme::LINE),
     };
     p.rect_filled(b, 3.0, fill);
     p.rect_stroke(b.shrink(0.5), 3.0, Stroke::new(1.0f32, frame));
     if v == Some(true) {
         let o = b.min;
-        p.add(egui::Shape::line(vec![o + Vec2::new(3.0, 6.5), o + Vec2::new(5.5, 9.0), o + Vec2::new(10.0, 4.0)], Stroke::new(1.5f32, crate::theme::ACCENT)));
+        p.add(egui::Shape::line(vec![o + Vec2::new(3.0, 6.5), o + Vec2::new(5.5, 9.0), o + Vec2::new(10.0, 4.0)], Stroke::new(1.5f32, Color32::WHITE)));
     }
 }
 
@@ -902,7 +901,7 @@ impl App {
                     }
                 }
                 // The list fills the 237 × 463 DLU client (356 × 752 px):
-                // a 24 px header, 17 px rows ruled in (240) across the whole
+                // a 24 px header, 17 px rows ruled in `sunken` across the whole
                 // list down to its bottom, the name column 172 px and the
                 // five image columns 32 px (VM).
                 // At > 100 % the client in dialog units of the larger font,
@@ -927,7 +926,7 @@ impl App {
                     ui.painter().hline(list.x_range(), y, grid);
                     y += row_h;
                 }
-                // Header: white, a (229) separator 2 px inside each column's
+                // Header: white, a `border` separator 2 px inside each column's
                 // right edge.
                 let hr = Rect::from_min_size(list.min, Vec2::new(list.width(), hdr_h));
                 st.origin = Some(hr.min);
@@ -1108,8 +1107,8 @@ impl App {
                 }
                 st.edit_rect = None;
                 // The 341 × 255 DLU client (512 × 414 px): the list at 7, 7
-                // (11, 11 px; 491 × 359 px) with a (130, 135, 144) border,
-                // its 25 px header, 19 px rows ruled in (240), columns 155 /
+                // (11, 11 px; 491 × 359 px) in a `border` frame,
+                // its 25 px header, 19 px rows ruled in `sunken`, columns 155 /
                 // 153 / 153 px; ОК and «Отмена» 110 × 23 px at (272, 380)
                 // and (392, 380) (VM).
                 // At > 100 % in the larger font's base units, the rows and

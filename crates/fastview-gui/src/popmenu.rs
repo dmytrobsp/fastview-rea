@@ -147,7 +147,6 @@ pub fn area_id(base: &str, serial: u64) -> egui::Id {
 const MFC_GROUND: Color32 = crate::theme::WINDOW;
 const MFC_RULE: Color32 = crate::theme::LINE;
 const MFC_TEXT: Color32 = crate::theme::TEXT;
-const MFC_GREY: Color32 = Color32::from_rgba_premultiplied(0x0B, 0x0C, 0x0E, 0x66);
 /// The icon ink of an enabled row.
 const ROW_ICON: Color32 = crate::theme::ICON;
 /// The image column's width: the 16 px image + 8, stretched at > 100 %.
@@ -228,8 +227,8 @@ pub fn large_item(ui: &mut egui::Ui, label: &str, desc: &str, enabled: bool, ico
     if enabled && ui.rect_contains_pointer(row) {
         hot_bar(ui.painter(), row);
     }
-    icon(ui.painter(), Rect::from_min_size(Pos2::new(row.left() + 6.0, row.top() + 3.0), Vec2::splat(side)), if enabled { ROW_ICON } else { MFC_GREY });
-    let ink = if enabled { MFC_TEXT } else { MFC_GREY };
+    icon(ui.painter(), Rect::from_min_size(Pos2::new(row.left() + 6.0, row.top() + 3.0), Vec2::splat(side)), if enabled { ROW_ICON } else { crate::theme::palette().disabled() });
+    let ink = if enabled { MFC_TEXT } else { crate::theme::palette().disabled() };
     crate::lanes::bold_text(ui.painter(), Pos2::new(row.left() + side + 11.0, row.top() + 4.0), label, font, ink);
     ui.painter().galley(Pos2::new(row.left() + side + 11.0, row.top() + s(20.0)), gal, ink);
     resp
@@ -263,9 +262,10 @@ pub(crate) fn hot_bar(p: &egui::Painter, r: Rect) {
     p.rect_filled(r.shrink2(Vec2::new(crate::dpi::s(2.0), 0.0)), crate::dpi::s(4.0), crate::theme::SUNKEN);
 }
 
-/// A disabled item's bar under the keyboard: the same fill, paler.
+/// A disabled item's bar under the keyboard: the same fill with a `border` hairline (so the position shows).
 pub(crate) fn grey_bar(p: &egui::Painter, r: Rect) {
-    p.rect_filled(r.shrink2(Vec2::new(crate::dpi::s(2.0), 0.0)), crate::dpi::s(4.0), crate::theme::SUNKEN.gamma_multiply(0.6));
+    p.rect_filled(r.shrink2(Vec2::new(crate::dpi::s(2.0), 0.0)), crate::dpi::s(4.0), crate::theme::SUNKEN);
+    p.rect_stroke(r.shrink2(Vec2::new(crate::dpi::s(2.0), 0.0)), crate::dpi::s(4.0), Stroke::new(1.0f32, crate::theme::BORDER));
 }
 
 /// The look of a Win32 popup menu's rows (also the view's own menus).
@@ -325,17 +325,17 @@ pub fn mark_item_icon(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enable
     } else if !enabled && hot {
         grey_bar(ui.painter(), bar);
     }
-    let col = if enabled { MFC_TEXT } else { MFC_GREY };
+    let col = if enabled { MFC_TEXT } else { crate::theme::palette().disabled() };
     let bx = Rect::from_min_size(Pos2::new(row.left() + 2.0, rect.top() + 1.0), Vec2::splat(pitch - 2.0));
     if let Some(m) = mark {
         // A checked item: its mark (or image) in a `checked` box with an `accent` outline; the mark in `accent`.
         ui.painter().rect(bx.shrink(0.5), crate::dpi::s(4.0), crate::theme::CHECKED, Stroke::new(1.0f32, crate::theme::ACCENT));
         if icon.is_none() {
-            ui.painter().text(bx.center(), egui::Align2::CENTER_CENTER, m, font.clone(), if enabled { crate::theme::ACCENT } else { MFC_GREY });
+            ui.painter().text(bx.center(), egui::Align2::CENTER_CENTER, m, font.clone(), if enabled { crate::theme::ACCENT } else { crate::theme::palette().disabled() });
         }
     }
     if let Some(paint) = icon {
-        paint(ui.painter(), Rect::from_center_size(bx.center(), Vec2::splat(side)), if enabled { ROW_ICON } else { MFC_GREY });
+        paint(ui.painter(), Rect::from_center_size(bx.center(), Vec2::splat(side)), if enabled { ROW_ICON } else { crate::theme::palette().disabled() });
     }
     let at = Pos2::new(rect.left() + col_x, rect.center().y - galley.size().y / 2.0);
     if let Some(i) = ul {
@@ -634,9 +634,14 @@ pub fn row_top<C>(entries: &[Entry<C>], i: usize, pad: bool) -> f32 {
     y
 }
 
+/// The menu frame's margin both sides plus a little: what a cut menu leaves free of the work area.
+fn slack() -> f32 {
+    2.0 * crate::dpi::s(4.0) + 4.0
+}
+
 /// The height of a cut menu's rows between its bands, as [`scrolled`] lays it out at most.
 pub fn view_height(avail: f32) -> f32 {
-    (avail - 12.0 - 2.0 * arrow_band()).max(arrow_band())
+    (avail - slack() - 2.0 * arrow_band()).max(arrow_band())
 }
 
 /// `add` (the rows) in a menu cut to `avail` high: an arrow band above and below, the rows between,
@@ -647,7 +652,7 @@ fn scrolled<R>(ui: &mut egui::Ui, avail: f32, scroll: &mut f32, add: impl FnOnce
     // otherwise (clone). The rows' height is last frame's.
     let key = ui.id().with("fv_rows_h");
     let rows_h: f32 = ui.ctx().data(|d| d.get_temp(key)).unwrap_or(f32::INFINITY);
-    let room = (avail - 12.0).max(band);
+    let room = (avail - slack()).max(band);
     let draw = |ui: &mut egui::Ui, up: bool, scroll: &mut f32| {
         let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, band), egui::Sense::hover());
         let row = Rect::from_x_y_ranges(ui.max_rect().x_range(), r.y_range());

@@ -791,14 +791,12 @@ impl App {
             .open(&mut open)
             .show(ctx, |ui| {
                 use crate::dialogs::{dlu, win_button, win_check, win_combo_list, win_label, win_tree, TreeRow, dlg_font};
-                use egui::{Color32, Pos2, Rect, Stroke, Vec2};
+                use egui::{Pos2, Rect, Stroke, Vec2};
                 let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(739, 354), egui::Sense::hover());
                 let r = |x, y, w, h| dlu(client, x, y, w, h);
                 win_label(ui, r(12, 36, 174, 8), "Выберите папку для поиска", false, true);
                 // The shell tree (2167: lines, buttons, no lines at the
-                // root), in its frame (VM): (130, 135, 144), white, (240),
-                // then the sunken edge — (160) / (105) top and left, (255) /
-                // (227) bottom and right.
+                // root), in a flat `border` frame on white.
                 let tr = r(8, 57, 177, 243);
                 let rows_t = f.tree.rows();
                 let rows: Vec<TreeRow> = rows_t.iter().map(|(node, depth, open, more)| TreeRow { depth: *depth, label: node.label(), has_children: *more, expanded: *open, selected: f.tree.selected == *node }).collect();
@@ -808,13 +806,13 @@ impl App {
                 // «Закрыть», «Удалить файлы», С:, По:, Станция, Блок,
                 // «Выбрать», the list, the check box, the tree.
                 crate::dialogs::tab_index(ui, 10);
-                let ev = win_tree(ui, tr.shrink(4.0), egui::Id::new("finder_tree"), Color32::TRANSPARENT, &rows, false, top_row, false, true, &mut |p, cell, k| {
+                let ev = win_tree(ui, tr.shrink(4.0), egui::Id::new("finder_tree"), &rows, false, top_row, false, true, &mut |p, cell, k| {
                     let c = cell.center();
                     match rows_t[k].0 {
                         Node::Dir(_) => {
-                            let fill = crate::theme::PHASE[0].gamma_multiply(0.45);
+                            let fill = crate::theme::WARNING.gamma_multiply(0.45);
                             p.rect_filled(Rect::from_min_size(c + Vec2::new(-7.0, -4.0), Vec2::new(6.0, 3.0)), 1.0f32, fill);
-                            p.rect(Rect::from_min_size(c + Vec2::new(-7.0, -2.0), Vec2::new(14.0, 9.0)), 1.0f32, fill, Stroke::new(1.0f32, crate::theme::PHASE[0]));
+                            p.rect(Rect::from_min_size(c + Vec2::new(-7.0, -2.0), Vec2::new(14.0, 9.0)), 1.0f32, fill, Stroke::new(1.0f32, crate::theme::WARNING));
                         }
                         _ => {
                             let blue = crate::theme::ACCENT;
@@ -881,10 +879,10 @@ impl App {
                 crate::dialogs::group_continue(ui);
                 crate::dialogs::tab_index(ui, 4);
                 date_picker(ui, r(636, 34, 94, 12), "По:", &mut f.to);
-                // The list (1082, report, grid lines; VM): a (160) border, a
-                // 24 px header with (229) separators 2 px inside each column
+                // The list (1082, report, grid lines; VM): a `border` frame, a
+                // 24 px header with `border` separators 2 px inside each column
                 // and the sort image after its column's text, columns 257,
-                // 256, 85, 85, 85 px, 17 px rows ruled in (240) down the
+                // 256, 85, 85, 85 px, 17 px rows ruled in `sunken` down the
                 // whole list; the file's image at +4, its name at +18.
                 let lr = r(198, 57, 532, 243);
                 let inner = lr.shrink(1.0);
