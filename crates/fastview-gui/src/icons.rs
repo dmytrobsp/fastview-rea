@@ -373,9 +373,9 @@ pub(crate) fn paint_mini(painter: &egui::Painter, r: egui::Rect, glyph: Mini, co
 // unchanged) and painted as egui vectors, so they stay sharp at any scale.
 // egui 0.29's `PathShape` has no cap or join style, so the round ends are
 // added by hand: a half disc of radius w / 2 outside each open end (the
-// definition CoreGraphics gives a round cap) and a wedge of the same disc
-// on the outer side of each corner. Half discs and wedges lie next to the
-// line, not on it, so a faded (40 %) icon has no darker overlaps.
+// definition CoreGraphics gives a round cap; it lies next to the line, so a
+// faded icon has no darker overlap there) and a disc of the same radius at
+// each sharp corner (a faded icon is slightly darker in those dots).
 
 /// The colours the icons draw with (design §4); the caller fills them from
 /// the palette tokens, `default()` is the design's own values.
@@ -942,7 +942,10 @@ fn stroke_shapes(out: &mut Vec<Shape>, pts: &[Pos2], closed: bool, w: f32, color
         let a1 = d1.y.atan2(d1.x);
         paint(fan(p[n - 1], r, a1 - std::f32::consts::FRAC_PI_2, std::f32::consts::PI), out);
     }
-    // A wedge on the outer side of each corner.
+    // Round joins: a disc at each sharp corner. (A wedge of the disc would be
+    // exact, but egui's feathering spikes at the sliver's sharp centre
+    // vertex; below 0.9 rad the bevel's gap is under a tenth of the radius
+    // and invisible.)
     for i in 0..n {
         let (prev, next) = if closed {
             (p[(i + n - 1) % n], p[(i + 1) % n])
@@ -951,18 +954,10 @@ fn stroke_shapes(out: &mut Vec<Shape>, pts: &[Pos2], closed: bool, w: f32, color
         } else {
             (p[i - 1], p[i + 1])
         };
-        let (d1, d2) = (dir(prev, p[i]), dir(p[i], next));
-        let cross = d1.x * d2.y - d1.y * d2.x;
-        let dot = d1.dot(d2).clamp(-1.0, 1.0);
-        let turn = dot.acos();
-        if turn < 0.12 {
-            continue;
+        let turn = dir(prev, p[i]).dot(dir(p[i], next)).clamp(-1.0, 1.0).acos();
+        if turn >= 0.9 {
+            out.push(Shape::circle_filled(p[i], r, color));
         }
-        // The outer side is opposite to the turn; screen y points down.
-        let side = if cross > 0.0 { -1.0 } else { 1.0 };
-        let n1 = Vec2::new(-d1.y, d1.x) * side;
-        let a0 = n1.y.atan2(n1.x);
-        paint(fan(p[i], r, a0, -side * turn), out);
     }
 }
 
@@ -1073,7 +1068,7 @@ mod ribbon_set_tests {
                             if x >= lo && x < hi && y >= lo && y < hi {
                                 inside += 1;
                             } else {
-                                panic!("{icon:?} at {side} px x{ppp}: ink outside the square at ({x}, {y})");
+                                panic!("{icon:?} at {side} px x{ppp}: ink outside the square at ({x}, {y}) {:?} lo {lo} hi {hi} wh {}x{}", c.get(x, y), c.w, c.h);
                             }
                         }
                     }
@@ -1114,18 +1109,18 @@ mod ribbon_set_tests {
     #[test]
     fn contact_sheet() {
         let Ok(path) = std::env::var("FV_ICON_SHEET") else { return };
-        let (cell, cols) = (130.0f32, 7usize);
+        let (cw, ch, cols) = (200.0f32, 124.0f32, 6usize);
         let rows = RibbonIcon::ALL.len().div_ceil(cols);
-        let size = Vec2::new(cols as f32 * cell, rows as f32 * cell);
+        let size = Vec2::new(cols as f32 * cw, rows as f32 * ch);
         let c = raster::render(size, 1.0, None, |ctx| {
             let p = ctx.layer_painter(egui::LayerId::background());
             p.rect_filled(Rect::from_min_size(Pos2::ZERO, size), 0.0, Color32::WHITE);
             for (i, icon) in RibbonIcon::ALL.into_iter().enumerate() {
-                let o = Pos2::new((i % cols) as f32 * cell + 6.0, (i / cols) as f32 * cell + 6.0);
+                let o = Pos2::new((i % cols) as f32 * cw + 6.0, (i / cols) as f32 * ch + 6.0);
                 let col = IconColors::default();
                 paint_ribbon_icon(&p, Rect::from_min_size(o, Vec2::splat(21.0)), icon, &col, 1.0);
-                paint_ribbon_icon(&p, Rect::from_min_size(o + Vec2::new(0.0, 28.0), Vec2::splat(56.0)), icon, &col, 1.0);
-                paint_ribbon_icon(&p, Rect::from_min_size(o + Vec2::new(0.0, 28.0) + Vec2::new(0.0, 0.0), Vec2::splat(0.0)), icon, &col, 1.0);
+                paint_ribbon_icon(&p, Rect::from_min_size(o + Vec2::new(0.0, 30.0), Vec2::splat(56.0)), icon, &col, 1.0);
+                paint_ribbon_icon(&p, Rect::from_min_size(o + Vec2::new(70.0, 0.0), Vec2::splat(112.0)), icon, &col, 1.0);
             }
         });
         let mut rgba = Vec::with_capacity(c.w * c.h * 4);
