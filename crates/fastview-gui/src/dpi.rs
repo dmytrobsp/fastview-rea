@@ -225,7 +225,7 @@ pub fn measured5(v: [f32; 5]) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
+    use super::*;
 
 
     /// The base units come from Inter and are the ones the dialog templates
