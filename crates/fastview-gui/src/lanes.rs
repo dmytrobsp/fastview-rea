@@ -331,7 +331,7 @@ impl OscView<'_> {
             Lane::Digital(i) => {
                 let s = &doc.osc.digital[*i].samples;
                 let mid = crate::lanecmd::digital_mid(top);
-                let bar = crate::lanecmd::digital_bar_span(top);
+                let span = crate::lanecmd::digital_bar_span(top);
                 // The base bar (`0x463e9a`): N·25f from the plot left,
                 // whatever the scroll position.
                 let end_x = (left + g::base_bar_len(s.len(), f, doc.lane_ratio(*lane))).min(plot_right);
@@ -344,12 +344,12 @@ impl OscView<'_> {
                 let on = |k: usize| doc.dig_on(*i, k);
                 let shapes = g::digital_shapes(&on, s.len(), first, f, plot_right - left);
                 for (a, b) in shapes.runs {
-                    let rr = Rect::from_min_max(Pos2::new(left + a, bar.0), Pos2::new(left + b.max(a + 1.0), bar.1));
+                    let rr = Rect::from_min_max(Pos2::new(left + a, span.0), Pos2::new(left + b.max(a + 1.0), span.1));
                     pp.rect_filled(rr, 0.0, fill);
                     pp.px_rect_stroke(rr, 0.0, Stroke::new(1.0f32, red));
                 }
                 for t in shapes.ticks {
-                    pp.rect_filled(Rect::from_min_max(Pos2::new(left + t, bar.0), Pos2::new(left + t + 1.0, bar.1)), 0.0, red);
+                    pp.rect_filled(Rect::from_min_max(Pos2::new(left + t, span.0), Pos2::new(left + t + 1.0, span.1)), 0.0, red);
                 }
             }
             Lane::Computed(j) if doc.pending_digital(*j) => self.pasted_digital(pp, *j, top, r.selected(doc)),
@@ -446,7 +446,7 @@ impl OscView<'_> {
         let Some((t, p)) = self.pasted_times(j) else { return };
         let Err(d) = &p.pasted.channel else { return };
         let (left, mid) = (self.left, crate::lanecmd::digital_mid(top));
-        let bar = crate::lanecmd::digital_bar_span(top);
+        let span = crate::lanecmd::digital_bar_span(top);
         let n = d.samples.len();
         let bar = g::base_bar_len(n, self.f, t.ratio()) + t.offset_px(self.f);
         pp.rect_filled(Rect::from_min_max(Pos2::new(left, mid - 2.0), Pos2::new((left + bar).min(self.right), mid + 2.0)), 0.0, Color32::from_rgb(150, 150, 255));
@@ -458,7 +458,7 @@ impl OscView<'_> {
         let own = &self.doc.computed[j].pending_own;
         let on = |i: usize| own.get(i).map_or(d.samples.get(i).copied().unwrap_or(false), |v| *v != 0.0);
         for (a, b) in g::pasted_digital_runs(&on, n, k, &xs) {
-            let rr = Rect::from_min_max(Pos2::new(left + a, bar.0), Pos2::new(left + b.max(a + 1.0), bar.1));
+            let rr = Rect::from_min_max(Pos2::new(left + a, span.0), Pos2::new(left + b.max(a + 1.0), span.1));
             pp.rect_filled(rr, 0.0, fill);
             pp.px_rect_stroke(rr, 0.0, Stroke::new(1.0f32, red));
         }
@@ -1635,6 +1635,10 @@ enum MenuCmd {
     Combine,
     Split,
     Color,
+    /// «Колір назви…»: the same dialog for the name's colour.
+    NameColor,
+    /// «Прямокутне збільшення» and «Лінія рівня»: the commands of the same names.
+    Cmd(Command),
     TimeUnit(TimeUnit),
     Grid,
     DiffBand,
@@ -2714,7 +2718,15 @@ impl App {
             }
             // `0x4310b0`: always the dialog, from the first selected
             // channel's colour or black (OK then changes nothing).
-            MenuCmd::Color => self.color_dialog = self.docs.get(ai).map(|d| d.first_selected_color().unwrap_or(egui::Color32::BLACK)),
+            MenuCmd::Color => {
+                self.color_target = crate::app::ColorTarget::Curve;
+                self.color_dialog = self.docs.get(ai).map(|d| d.first_selected_color().unwrap_or(egui::Color32::BLACK));
+            }
+            MenuCmd::NameColor => {
+                self.color_target = crate::app::ColorTarget::Name;
+                self.color_dialog = self.docs.get(ai).map(|d| d.first_selected_name_color().unwrap_or(crate::app::NAME_COLOR));
+            }
+            MenuCmd::Cmd(c) => self.dispatch(c),
             MenuCmd::EditComment(i) => self.open_comment_editor(ai, i),
             MenuCmd::EditLevel(i) => {
                 if let Some(crate::comments::CommentKind::Level { value, .. }) = self.docs.get(ai).and_then(|d| d.comments.get(i)).map(|c| &c.kind) {
@@ -2946,6 +2958,12 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, pick:
     if menu_row_icon(ui, "Вернуть к исходному размеру", None, true, None, Some(&mini_icon(Mini::Reset))) {
         pick(MenuCmd::ResetZoom);
     }
+    if menu_item(ui, "Прямокутне збільшення", true) { // i18n
+        pick(MenuCmd::Cmd(Command::RectZoom));
+    }
+    if menu_check(ui, "Лінія рівня", ItemState { enabled: doc.comments_allowed(), checked: doc.comment_mode == 2 }) { // i18n
+        pick(MenuCmd::Cmd(Command::CommentMode(2)));
+    }
     crate::popmenu::separator(ui);
     // MENU 561 carries the accelerators' text after a tab (VM).
     if menu_row_icon(ui, "Копировать каналы для объединения осциллограмм", Some("Ctrl+C"), doc.can_copy(), None, Some(&big_icon(Icon::Copy))) {
@@ -2962,7 +2980,10 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, pick:
         pick(MenuCmd::Split);
     }
     crate::popmenu::separator(ui);
-    if menu_item(ui, "Цвет канала", true) {
+    if menu_item(ui, "Колір назви…", true) { // i18n
+        pick(MenuCmd::NameColor);
+    }
+    if menu_item(ui, "Колір графіка…", true) { // i18n
         pick(MenuCmd::Color);
     }
 }

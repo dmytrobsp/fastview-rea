@@ -297,7 +297,16 @@ pub struct ChanView {
     pub name_color: Option<egui::Color32>,
 }
 
+/// What the colour dialog's OK changes on the selected channels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColorTarget {
+    #[default]
+    Curve,
+    Name,
+}
+
 /// The default colour of a channel's name (the `text` token of the CASTOR palette, `#1B1F24`).
+#[allow(dead_code)] // unit h (the lane header) draws with it
 pub const NAME_COLOR: egui::Color32 = egui::Color32::from_rgb(0x1B, 0x1F, 0x24);
 
 /// Stats-panel rows of a channel (channel flag bits 4 Max/Min, 6 СКЗ, 5 A1):
@@ -2100,6 +2109,8 @@ pub struct App {
     /// «Цвет канала» (33030) colour dialog, initialised from the first
     /// selected channel and applied to every selected channel on OK.
     pub color_dialog: Option<egui::Color32>,
+    /// What the open colour dialog colours: the curve (33030) or the name's text (design §3.1).
+    pub color_target: ColorTarget,
     /// The screen and the mouse capture behind that dialog's «Выбор...» (a test feeds its own).
     pub screen: Box<dyn crate::eyedrop::ScreenSource>,
     /// A dialog window was up last frame: the original's dialogs are all
@@ -2347,6 +2358,7 @@ impl App {
             lane_menu_serial: 0,
             lane_menu_eat: false,
             color_dialog: None,
+            color_target: ColorTarget::Curve,
             screen: crate::eyedrop::system(),
             modal_up: false,
             frame_normal: None,

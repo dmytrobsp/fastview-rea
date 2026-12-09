@@ -3,7 +3,7 @@
 //! factors the vertical zoom buttons set on the selected lanes, the colour of a channel's name, and the one place the
 //! discrete row's height comes from. No drawing here.
 
-use crate::app::{App, ChanKey, Command, Doc, Pane, ValueMode, NAME_COLOR};
+use crate::app::{App, ChanKey, Command, Doc, NAME_COLOR};
 use crate::chansel::ItemState;
 use eframe::egui::Color32;
 
@@ -119,6 +119,7 @@ impl Doc {
     }
 
     /// Can the button act: -A / -D need a lane of their kind, -C any lane at all.
+    #[allow(dead_code)] // the ribbon (unit f) reads it through `App::command_state`
     pub fn hide_enabled(&self, kind: HideKind) -> bool {
         match kind {
             HideKind::Analog => !self.lanes_of(kind).is_empty(),
@@ -156,7 +157,7 @@ impl Doc {
             if hid.is_empty() {
                 return;
             }
-            for &k in &hid {
+            for k in self.lanes_of(kind) {
                 self.set_lane_visible(k, false);
             }
             let after = self.visibility_of(kind);
@@ -309,6 +310,7 @@ impl Doc {
     // ---- the colour of a name (§3.1) ----
 
     /// The colour a channel's name is drawn in: its own, else [`NAME_COLOR`].
+    #[allow(dead_code)] // unit h (the lane header) reads it
     pub fn name_color_of(&self, k: ChanKey) -> Color32 {
         let own = match k {
             ChanKey::Analog(i) => self.chans.get(i).and_then(|c| c.name_color),
@@ -366,6 +368,7 @@ pub fn digital_bar_span(top: f32) -> (f32, f32) {
 }
 
 impl App {
+    #[allow(dead_code)] // the new ribbon (unit f) calls these
     /// The state of a command's button for the ribbon: checked and enabled (design §2: a button of a real function
     /// is disabled when it cannot act — no record, -A / -C without analog lanes, -D without discrete ones, the value
     /// modes and the per-channel flags without an analog selection).
@@ -401,14 +404,359 @@ impl App {
         }
     }
 
+    #[allow(dead_code)]
     pub fn is_checked(&self, c: &Command) -> bool {
         self.command_state(c).checked
     }
 
+    #[allow(dead_code)]
     pub fn is_enabled(&self, c: &Command) -> bool {
         self.command_state(c).enabled
     }
 }
 
-#[allow(unused)]
-fn _keep(_: Pane, _: ValueMode) {}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{ChanKey, Command};
+    use eframe::egui::Color32;
+
+    fn demo() -> App {
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        app
+    }
+
+    fn doc(app: &App) -> &Doc {
+        app.active_doc().unwrap()
+    }
+
+    fn visible(app: &App, kind: HideKind) -> Vec<bool> {
+        let d = doc(app);
+        d.lanes_of(kind).into_iter().map(|k| d.lane_visible(k)).collect()
+    }
+
+    #[test]
+    fn minus_a_hides_every_analog_lane_and_shows_exactly_them_again() {
+        let mut app = demo();
+        let na = doc(&app).osc.analog.len();
+        assert!(na > 2);
+        app.active_doc_mut().unwrap().chans[1].visible = false;
+        app.active_doc_mut().unwrap().selection.extend([ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Digital(0)]);
+        let cmd = Command::HideLanes(HideKind::Analog);
+        assert!(app.is_enabled(&cmd) && !app.is_checked(&cmd));
+        app.dispatch(cmd.clone());
+        assert!(visible(&app, HideKind::Analog).iter().all(|v| !v));
+        assert!(app.is_checked(&cmd), "checked while every analog lane is hidden");
+        assert_eq!(doc(&app).selection.iter().copied().collect::<Vec<_>>(), vec![ChanKey::Digital(0)], "hidden lanes leave the selection");
+        assert!(doc(&app).digital_visible.iter().all(|&v| v), "discrete lanes are not touched");
+        app.dispatch(cmd.clone());
+        let v = visible(&app, HideKind::Analog);
+        assert!(!v[1] && v.iter().enumerate().all(|(i, &x)| i == 1 || x), "exactly the lanes it hid");
+        assert!(!app.is_checked(&cmd));
+    }
+
+    #[test]
+    fn minus_a_forgets_its_memory_when_visibility_changed_by_other_means() {
+        let mut app = demo();
+        app.active_doc_mut().unwrap().chans[1].visible = false;
+        app.dispatch(Command::HideLanes(HideKind::Analog));
+        // A formula channel made by other means (hidden, so the button stays checked) changes the lanes.
+        app.append_computed(&[("X".into(), "Ua+Ub".into())]).unwrap();
+        app.active_doc_mut().unwrap().computed[0].visible = false;
+        assert!(app.is_checked(&Command::HideLanes(HideKind::Analog)));
+        app.dispatch(Command::HideLanes(HideKind::Analog));
+        assert!(visible(&app, HideKind::Analog).iter().all(|&v| v), "then it shows all analog lanes, the one hidden before too");
+    }
+
+    #[test]
+    fn minus_a_does_not_touch_pending_pasted_lanes() {
+        let mut app = demo();
+        let d = app.active_doc_mut().unwrap();
+        let mut c = crate::app::Computed::new("p".into(), crate::merge_ui::PENDING.into(), vec![0.0; 4], Color32::RED);
+        c.visible = true;
+        d.computed.push(c);
+        let j = d.computed.len() - 1;
+        assert!(!d.lanes_of(HideKind::Analog).contains(&ChanKey::Computed(j)));
+        app.dispatch(Command::HideLanes(HideKind::Analog));
+        assert!(doc(&app).computed[j].visible);
+    }
+
+    #[test]
+    fn minus_a_takes_computed_channels_too() {
+        let mut app = demo();
+        app.append_computed(&[("X".into(), "Ua+Ub".into())]).unwrap();
+        assert!(doc(&app).computed.iter().any(|c| c.visible));
+        app.dispatch(Command::HideLanes(HideKind::Analog));
+        assert!(doc(&app).computed.iter().all(|c| !c.visible));
+        app.dispatch(Command::HideLanes(HideKind::Analog));
+        assert!(doc(&app).computed.iter().all(|c| c.visible));
+    }
+
+    #[test]
+    fn minus_d_toggles_the_discrete_lanes() {
+        let mut app = demo();
+        let cmd = Command::HideLanes(HideKind::Digital);
+        assert!(app.is_enabled(&cmd));
+        {
+            let d = app.active_doc_mut().unwrap();
+            while d.osc.digital.len() < 3 {
+                let c = d.osc.digital[0].clone();
+                d.osc.digital.push(c);
+                d.digital_visible.push(true);
+            }
+        }
+        app.active_doc_mut().unwrap().digital_visible[0] = false;
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Digital(1));
+        app.dispatch(cmd.clone());
+        assert!(visible(&app, HideKind::Digital).iter().all(|v| !v) && app.is_checked(&cmd));
+        assert!(doc(&app).selection.is_empty());
+        app.dispatch(cmd.clone());
+        let v = visible(&app, HideKind::Digital);
+        assert!(!v[0] && v[1..].iter().all(|&x| x));
+    }
+
+    #[test]
+    fn buttons_are_disabled_when_they_cannot_act() {
+        let app = App::new();
+        for k in [HideKind::Analog, HideKind::Digital, HideKind::Unchanged] {
+            assert!(!app.is_enabled(&Command::HideLanes(k)), "no record open");
+        }
+        let mut app = demo();
+        let d = app.active_doc_mut().unwrap();
+        d.osc.digital.clear();
+        d.digital_visible.clear();
+        assert!(!app.is_enabled(&Command::HideLanes(HideKind::Digital)), "no discrete lanes");
+        assert!(app.is_enabled(&Command::HideLanes(HideKind::Analog)));
+        assert!(!app.is_enabled(&Command::SetValueMode(crate::app::ValueMode::Rms)), "no analog selection");
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
+        assert!(app.is_enabled(&Command::SetValueMode(crate::app::ValueMode::Rms)));
+    }
+
+    #[test]
+    fn unchanging_series_cases() {
+        assert!(series_unchanging([2.0, 2.0, 2.0].into_iter()));
+        assert!(!series_unchanging([2.0, 2.0, 2.5].into_iter()));
+        assert!(series_unchanging([f64::NAN, 2.0, f64::NAN, 2.0].into_iter()), "NaN ignored");
+        assert!(series_unchanging([f64::NAN, f64::NAN].into_iter()), "all-NaN is unchanging");
+        assert!(series_unchanging(std::iter::empty()));
+        assert!(!series_unchanging([f64::NAN, 1.0, 1.5].into_iter()));
+        assert!(series_unchanging([f64::INFINITY, 3.0].into_iter()), "infinite samples are not finite");
+    }
+
+    fn flatten(app: &mut App, i: usize) {
+        let d = app.active_doc_mut().unwrap();
+        let n = d.osc.analog[i].samples.len();
+        d.osc.analog[i].samples = vec![1.25; n];
+        d.recompute(false);
+    }
+
+    #[test]
+    fn minus_c_hides_flat_analog_and_discrete_lanes_and_shows_them_again() {
+        let mut app = demo();
+        flatten(&mut app, 2);
+        let cmd = Command::HideLanes(HideKind::Unchanged);
+        let flat_digital: Vec<usize> = {
+            let d = doc(&app);
+            (0..d.osc.digital.len()).filter(|&i| d.osc.digital[i].samples.iter().all(|&v| v == d.osc.digital[i].samples[0])).collect()
+        };
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(2));
+        assert!(!app.is_checked(&cmd));
+        app.dispatch(cmd.clone());
+        let d = doc(&app);
+        assert!(!d.chans[2].visible && d.chans[0].visible, "only the flat analog lane goes");
+        for i in 0..d.osc.digital.len() {
+            assert_eq!(!d.digital_visible[i], flat_digital.contains(&i));
+        }
+        assert!(d.selection.is_empty());
+        assert!(app.is_checked(&cmd));
+        app.dispatch(cmd.clone());
+        let d = doc(&app);
+        assert!(d.chans[2].visible && d.digital_visible.iter().all(|&v| v));
+        assert!(!app.is_checked(&cmd));
+    }
+
+    #[test]
+    fn minus_c_is_unchecked_once_a_hidden_lane_is_shown_by_other_means() {
+        let mut app = demo();
+        flatten(&mut app, 2);
+        let cmd = Command::HideLanes(HideKind::Unchanged);
+        app.dispatch(cmd.clone());
+        assert!(app.is_checked(&cmd));
+        app.active_doc_mut().unwrap().chans[2].visible = true;
+        assert!(!app.is_checked(&cmd));
+    }
+
+    #[test]
+    fn minus_c_takes_a_group_only_when_every_member_is_flat() {
+        let mut app = demo();
+        flatten(&mut app, 2);
+        {
+            let d = app.active_doc_mut().unwrap();
+            d.chans[2].group = Some(7);
+            d.chans[3].group = Some(7);
+        }
+        assert!(!doc(&app).unchanging_lanes().contains(&ChanKey::Analog(2)), "a member changes: the group stays");
+        flatten(&mut app, 3);
+        let found = doc(&app).unchanging_lanes();
+        assert!(found.contains(&ChanKey::Analog(2)) && found.contains(&ChanKey::Analog(3)));
+    }
+
+    fn lane_h(app: &App, i: usize) -> f32 {
+        let rows = crate::lanes::lane_layout(doc(app), app.y_analog);
+        rows.iter().find(|r| r.key == ChanKey::Analog(i)).unwrap().h
+    }
+
+    #[test]
+    fn zoom_y_with_a_selection_scales_only_the_selected_lanes() {
+        let mut app = demo();
+        let y = app.y_analog;
+        let before: Vec<f32> = (0..4).map(|i| lane_h(&app, i)).collect();
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(1));
+        app.dispatch(Command::ZoomY(true));
+        assert_eq!(app.y_analog, y, "the global height stays");
+        assert_eq!(lane_h(&app, 1), crate::oscgeom::lane_zoom(y, true));
+        for i in [0, 2, 3] {
+            assert_eq!(lane_h(&app, i), before[i]);
+        }
+        app.dispatch(Command::ZoomY(false));
+        assert_eq!(lane_h(&app, 1), before[1], "back to the global height");
+        assert_eq!(doc(&app).height_factor(ChanKey::Analog(1)), None, "a factor of 1 is dropped");
+    }
+
+    #[test]
+    fn zoom_y_without_a_selection_changes_the_global_height_and_keeps_factors() {
+        let mut app = demo();
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(1));
+        app.dispatch(Command::ZoomY(true));
+        let f = doc(&app).height_factor(ChanKey::Analog(1)).unwrap();
+        app.active_doc_mut().unwrap().selection.clear();
+        let y = app.y_analog;
+        app.dispatch(Command::ZoomY(true));
+        assert_eq!(app.y_analog, crate::oscgeom::lane_zoom(y, true));
+        assert_eq!(doc(&app).height_factor(ChanKey::Analog(1)), Some(f));
+    }
+
+    #[test]
+    fn a_selected_digital_lane_alone_leaves_the_global_rule() {
+        let mut app = demo();
+        let y = app.y_analog;
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Digital(0));
+        app.dispatch(Command::ZoomY(true));
+        assert_eq!(app.y_analog, crate::oscgeom::lane_zoom(y, true));
+    }
+
+    #[test]
+    fn lane_height_steps_stop_at_todays_limits() {
+        let mut app = demo();
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(1));
+        for _ in 0..30 {
+            app.dispatch(Command::ZoomY(true));
+        }
+        assert!(lane_h(&app, 1) >= 500.0 && lane_h(&app, 1) <= 650.0, "{}", lane_h(&app, 1));
+        let top = lane_h(&app, 1);
+        app.dispatch(Command::ZoomY(true));
+        assert_eq!(lane_h(&app, 1), top, "no step above 500");
+        assert!(!app.is_enabled(&Command::ZoomY(true)));
+        for _ in 0..30 {
+            app.dispatch(Command::ZoomY(false));
+        }
+        let low = doc(&app).lane_base_h(ChanKey::Analog(1), app.y_analog);
+        assert!((55.0..=70.0).contains(&low), "{low}");
+        assert!(!app.is_enabled(&Command::ZoomY(false)));
+    }
+
+    #[test]
+    fn reset_clears_the_selected_lanes_factors_only() {
+        let mut app = demo();
+        app.active_doc_mut().unwrap().selection.extend([ChanKey::Analog(0), ChanKey::Analog(1)]);
+        app.dispatch(Command::ZoomY(true));
+        app.active_doc_mut().unwrap().selection.clear();
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(1));
+        app.dispatch(Command::ResetZoom);
+        assert_eq!(doc(&app).height_factor(ChanKey::Analog(1)), None);
+        assert!(doc(&app).height_factor(ChanKey::Analog(0)).is_some());
+    }
+
+    #[test]
+    fn a_group_lane_shares_one_factor() {
+        let mut app = demo();
+        {
+            let d = app.active_doc_mut().unwrap();
+            d.chans[1].group = Some(3);
+            d.chans[2].group = Some(3);
+            d.selection.insert(ChanKey::Analog(2));
+        }
+        app.dispatch(Command::ZoomY(true));
+        let d = doc(&app);
+        assert_eq!(d.height_factor(ChanKey::Analog(1)), d.height_factor(ChanKey::Analog(2)));
+        assert!(d.height_factor(ChanKey::Analog(1)).is_some());
+    }
+
+    #[test]
+    fn alt_wheel_follows_the_same_rule() {
+        // The Alt+wheel handler emits `Command::ZoomY(up)` (lanes_ui), so the rule above is the wheel's too.
+        let src = include_str!("lanes.rs");
+        assert!(src.contains("Act::Cmd(Command::ZoomY(up))"));
+    }
+
+    #[test]
+    fn name_colour_defaults_and_is_set_on_the_selection() {
+        let mut app = demo();
+        assert_eq!(doc(&app).name_color_of(ChanKey::Analog(0)), NAME_COLOR);
+        assert_eq!(NAME_COLOR, Color32::from_rgb(0x1B, 0x1F, 0x24));
+        let d = app.active_doc_mut().unwrap();
+        d.selection.extend([ChanKey::Analog(0), ChanKey::Digital(0)]);
+        d.set_name_color_selected(Color32::from_rgb(9, 8, 7));
+        assert_eq!(d.name_color_of(ChanKey::Analog(0)), Color32::from_rgb(9, 8, 7));
+        assert_eq!(d.name_color_of(ChanKey::Digital(0)), Color32::from_rgb(9, 8, 7));
+        assert_eq!(d.name_color_of(ChanKey::Analog(1)), NAME_COLOR);
+        assert_eq!(d.chans[0].color, crate::app::default_channel_color(&d.osc.analog[0], 0), "the curve colour is untouched");
+    }
+
+    #[test]
+    fn the_colour_dialog_colours_the_name_when_asked() {
+        let mut app = demo();
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
+        app.color_target = crate::app::ColorTarget::Name;
+        let curve = doc(&app).chans[0].color;
+        // The dialog's OK path, as `color_window` runs it.
+        let target = app.color_target;
+        let d = app.active_doc_mut().unwrap();
+        match target {
+            crate::app::ColorTarget::Curve => d.set_color_selected(Color32::BLUE),
+            crate::app::ColorTarget::Name => d.set_name_color_selected(Color32::BLUE),
+        }
+        assert_eq!(d.chans[0].color, curve);
+        assert_eq!(d.name_color_of(ChanKey::Analog(0)), Color32::BLUE);
+    }
+
+    #[test]
+    fn discrete_row_height_comes_from_one_function() {
+        assert_eq!(digital_row_h(), 20.0, "today's value until the lanes are redrawn");
+        assert_eq!(digital_mid(100.0), 110.0);
+        assert_eq!(digital_bar_span(100.0), (104.0, 116.0));
+        let mut app = demo();
+        let rows = crate::lanes::lane_layout(doc(&app), app.y_analog);
+        assert!(rows.iter().filter(|r| matches!(r.key, ChanKey::Digital(_))).all(|r| r.h == digital_row_h()));
+        let _ = &mut app;
+        // No other user reads the constants.
+        for (name, src) in [("lanes.rs", include_str!("lanes.rs")), ("printout.rs", include_str!("printout.rs")), ("main.rs", include_str!("main.rs")), ("merge_ui.rs", include_str!("merge_ui.rs")), ("app.rs", include_str!("app.rs"))] {
+            let code = src.split("#[cfg(test)]").next().unwrap();
+            assert!(!code.contains("DIGITAL_H"), "{name} reads the constant");
+            assert!(!code.contains("top + 10.0"), "{name} has a literal middle");
+        }
+    }
+
+    const CTX_SRC: &str = include_str!("lanes.rs");
+
+    #[test]
+    fn the_channel_menu_has_the_new_entries_and_they_dispatch_the_right_commands() {
+        for label in ["Колір назви…", "Колір графіка…", "Прямокутне збільшення", "Лінія рівня", "Первая гармоника"] {
+            assert!(CTX_SRC.contains(&format!("\"{label}\"")), "{label}");
+        }
+        assert!(CTX_SRC.contains("pick(MenuCmd::Cmd(Command::RectZoom))"));
+        assert!(CTX_SRC.contains("pick(MenuCmd::Cmd(Command::CommentMode(2)))"));
+        assert!(CTX_SRC.contains("pick(MenuCmd::NameColor)") && CTX_SRC.contains("pick(MenuCmd::Color)"));
+    }
+}

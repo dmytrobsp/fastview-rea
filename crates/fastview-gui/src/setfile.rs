@@ -2257,6 +2257,52 @@ mod tests {
     }
 
     #[test]
+    fn lane_heights_and_name_colours_survive_save_and_reopen_and_old_files_read_unchanged() {
+        let dir = temp_dir("lanes_extra");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        let di = open(&mut app, &cfg);
+        {
+            let d = &mut app.docs[di];
+            assert!(d.chans.iter().all(|c| c.height.is_none() && c.name_color.is_none()));
+            d.chans[1].height = Some(1.3010753);
+            d.chans[2].name_color = Some(egui::Color32::from_rgb(10, 20, 30));
+            d.dig_mut(0).name_color = Some(egui::Color32::from_rgb(40, 50, 60));
+        }
+        app.track_settings();
+        assert!(app.docs[di].set.modified, "a height or a name colour marks the document");
+        assert!(app.save_active());
+        let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
+        assert_eq!(text.matches("LaneHeight=").count(), 1, "only the lane that has one: {text}");
+        assert_eq!(text.matches("NameColor=").count(), 2, "{text}");
+        let mut back = App::new();
+        let bi = open(&mut back, &cfg);
+        let d = &back.docs[bi];
+        assert_eq!(d.chans[1].height, Some(1.3010753));
+        assert!(d.chans[0].height.is_none() && d.chans[2].height.is_none());
+        assert_eq!(d.chans[2].name_color, Some(egui::Color32::from_rgb(10, 20, 30)));
+        assert_eq!(d.dig(0).name_color, Some(egui::Color32::from_rgb(40, 50, 60)));
+        assert!(d.chans[1].name_color.is_none());
+        // The same factor gives the same lane height after the round trip.
+        assert_eq!(d.lane_base_h(ChanKey::Analog(1), 93.0), (93.0f32 * 1.3010753).round());
+        // Clearing them drops the keys again; a file without them (an old one) reads as the defaults.
+        {
+            let d = &mut back.docs[bi];
+            d.chans[1].height = None;
+            d.chans[2].name_color = None;
+            d.dig_mut(0).name_color = None;
+        }
+        back.track_settings();
+        assert!(back.save_active());
+        let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
+        assert!(!text.contains("LaneHeight") && !text.contains("NameColor"), "{text}");
+        let mut old = App::new();
+        let oi = open(&mut old, &cfg);
+        assert!(old.docs[oi].chans.iter().all(|c| c.height.is_none() && c.name_color.is_none()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn settings_survive_save_and_reopen() {
         let dir = temp_dir("roundtrip");
         let cfg = write_record(&dir);
