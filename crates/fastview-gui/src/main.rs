@@ -8025,6 +8025,11 @@ mod window_tests {
         }
         // `FV_WINDOW_STATE=paste`: the first analog and digital channels
         // copied and pasted back, 3 ms later (pending, bit 14).
+        // `FV_WINDOW_STATE=lanemenu`: the channel context menu at (120, 230).
+        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "lanemenu") {
+            app.lane_menu_serial += 1;
+            app.lane_menu = Some(lanes::LaneMenu { serial: app.lane_menu_serial, pos: Pos2::new(120.0, 230.0), kind: lanes::LaneMenuKind::Channels });
+        }
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "paste") {
             use app::ChanKey;
             if let Some(d) = app.active_doc_mut() {

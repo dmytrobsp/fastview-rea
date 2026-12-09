@@ -389,11 +389,11 @@ impl App {
 }
 
 /// ↑ 1018 / ↓ 1019 (`0x4860a0`): bitmap 475's icons 6 / 5 on a push
-/// button — a (136, 0, 20) triangle 9 px at the base and 5 rows tall,
+/// button — a flat `icon` triangle 9 px at the base and 5 rows tall,
 /// centred at +11, rows 9–13 of the 24 × 23 button (VM).
 fn tri_button(ui: &mut egui::Ui, r: egui::Rect, up: bool) -> egui::Response {
     let resp = crate::dialogs::win_button(ui, r, "", false);
-    let ink = egui::Color32::from_rgb(136, 0, 20);
+    let ink = crate::theme::ICON;
     // The bitmap's 9 × 5 triangle (unscaled), centred as on the 24 × 23
     // button at 100 %.
     let (cx, top) = ((r.left() + r.width() / 2.0 - 1.0).round(), (r.top() + r.height() / 2.0 - 2.5).round());
