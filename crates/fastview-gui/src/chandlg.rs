@@ -885,7 +885,7 @@ impl App {
     pub fn channels_window(&mut self, ctx: &egui::Context) {
         let Some(mut st) = self.dlg.channels.take() else { return };
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
-        let pal = self.skin.palette();
+        let pal = crate::theme::palette();
         // The template holds only the list: no OK button. Enter is IDOK, whose
         // handler (`0x436030`) only commits a running rename; Esc is MFC's
         // OnCancel and closes the dialog, a running rename dropped.
