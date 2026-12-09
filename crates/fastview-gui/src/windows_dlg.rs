@@ -149,7 +149,7 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
                         ui.label("Выбрать окно:");
-                        egui::Frame::none().stroke(egui::Stroke::new(1.0f32, egui::Color32::from_gray(130))).show(ui, |ui| {
+                        egui::Frame::none().stroke(egui::Stroke::new(1.0f32, crate::theme::BORDER)).show(ui, |ui| {
                             // The list's 100 % pixels at the system DPI's
                             // base units, its font with them.
                             use crate::dpi::{dx, dy};
@@ -163,9 +163,9 @@ impl App {
                                     let (rect, r) = ui.allocate_exact_size(egui::vec2(ui.available_width(), dy(18.0)), egui::Sense::click());
                                     let on = dlg.sel.contains(s);
                                     if on {
-                                        ui.painter().rect_filled(rect, 0.0, egui::Color32::from_rgb(0, 120, 215));
+                                        ui.painter().rect_filled(rect, 3.0, crate::theme::CHECKED);
                                     }
-                                    let color = if on { egui::Color32::WHITE } else { egui::Color32::BLACK };
+                                    let color = if on { crate::theme::ACCENT } else { crate::theme::TEXT };
                                     ui.painter().text(rect.left_center() + egui::vec2(dx(3.0), 0.0), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(crate::dpi::dlg_font(13.0)), color);
                                     if r.clicked() {
                                         click(&mut dlg, &order, *s, ctrl, shift);

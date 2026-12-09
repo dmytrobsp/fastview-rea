@@ -136,30 +136,29 @@ impl App {
             let (fx, fy) = base_ratios();
             let at = |x: f32, y: f32| client.min + Vec2::new(x * fx, y * fy);
             let p = ui.painter().clone();
-            // The tab control (4, 4, 182 × 172 DLU) (VM): the page (249) in
-            // a (229) frame from y 27; the selected tab (249) from y 7, open
-            // into the page, the other (243) from y 9, both framed (229).
+            // The tab control (4, 4, 182 × 172 DLU), flat: the page white in a `border` frame from y 27; the
+            // selected tab white from y 7, open into the page, the other `sunken` from y 9, both framed.
             let tabs = Rect::from_min_size(at(6.0, 6.0), Vec2::new(crate::dpi::dx(273.0), crate::dpi::dy(280.0)));
             let page = Rect::from_min_max(Pos2::new(tabs.left(), tabs.top() + crate::dpi::dy(21.0)), tabs.max);
-            let line = Color32::from_gray(229);
+            let line = crate::theme::BORDER;
             p.rect_filled(page, 0.0, line);
-            p.rect_filled(page.shrink(1.0), 0.0, Color32::from_gray(249));
+            p.rect_filled(page.shrink(1.0), 0.0, crate::theme::WINDOW);
             let mut x = tabs.left();
             for (k, title) in ["Обычные", "Спектр"].into_iter().enumerate() {
                 let sel = st.spectrum == (k == 1);
-                let w = ui.fonts(|f| f.layout_no_wrap(title.to_owned(), dlg_font(), Color32::BLACK).size().x).round() + crate::dpi::s(14.0);
+                let w = ui.fonts(|f| f.layout_no_wrap(title.to_owned(), dlg_font(), crate::theme::TEXT).size().x).round() + crate::dpi::s(14.0);
                 let top = tabs.top() + if sel { 1.0 } else { 3.0 };
                 let r = Rect::from_min_max(Pos2::new(x, top), Pos2::new(x + w + 1.0, page.top() + 1.0));
                 p.rect_filled(r, 0.0, line);
                 let fill = Rect::from_min_max(r.min + Vec2::splat(1.0), Pos2::new(r.right() - 1.0, if sel { page.top() + 1.0 } else { page.top() }));
-                p.rect_filled(fill, 0.0, Color32::from_gray(if sel { 249 } else { 243 }));
-                p.text(Pos2::new(r.center().x, r.top() + crate::dpi::dy(10.0)), egui::Align2::CENTER_CENTER, title, dlg_font(), Color32::BLACK);
+                p.rect_filled(fill, 0.0, if sel { crate::theme::WINDOW } else { crate::theme::SUNKEN });
+                p.text(Pos2::new(r.center().x, r.top() + crate::dpi::dy(10.0)), egui::Align2::CENTER_CENTER, title, dlg_font(), if sel { crate::theme::ACCENT } else { crate::theme::TEXT });
                 if ui.interact(r, ui.id().with(("fv_color_tab", k)), egui::Sense::click()).clicked() {
                     st.spectrum = k == 1;
                 }
                 x += w;
             }
-            p.text(at(13.0, 36.0), egui::Align2::LEFT_TOP, "Цвета:", dlg_font(), Color32::BLACK);
+            p.text(at(13.0, 36.0), egui::Align2::LEFT_TOP, "Цвета:", dlg_font(), crate::theme::TEXT);
             if st.spectrum {
                 spectrum_page(ui, &p, client, &mut st.new);
             } else {
@@ -237,7 +236,7 @@ impl App {
                 }
             }
             // The right column (template): ОК, Отмена, «Выбор...», «Новый»,
-            // the swatch — the new colour above the current one, in a (105)
+            // the swatch — the new colour above the current one, in a `line`
             // frame — and «Текущий».
             if win_button(ui, dlu(client, 194, 16, 53, 14), "ОК", true).clicked() {
                 done = Some(true);
@@ -252,15 +251,15 @@ impl App {
                 start_pick = true;
             }
             let new_l = dlu(client, 194, 110, 53, 9);
-            p.text(Pos2::new(new_l.center().x, new_l.top()), egui::Align2::CENTER_TOP, "Новый", dlg_font(), Color32::BLACK);
+            p.text(Pos2::new(new_l.center().x, new_l.top()), egui::Align2::CENTER_TOP, "Новый", dlg_font(), crate::theme::TEXT);
             let sw = dlu(client, 194, 122, 53, 41);
-            p.rect_filled(sw, 0.0, Color32::from_gray(105));
+            p.rect_filled(sw, 0.0, crate::theme::LINE);
             let inner = sw.shrink(1.0);
             let mid = inner.top() + (inner.height() / 2.0).floor();
             p.rect_filled(Rect::from_min_max(inner.min, Pos2::new(inner.right(), mid)), 0.0, st.new);
             p.rect_filled(Rect::from_min_max(Pos2::new(inner.left(), mid), inner.max), 0.0, current);
             let cur_l = dlu(client, 194, 166, 53, 10);
-            p.text(Pos2::new(cur_l.center().x, cur_l.top()), egui::Align2::CENTER_TOP, "Текущий", dlg_font(), Color32::BLACK);
+            p.text(Pos2::new(cur_l.center().x, cur_l.top()), egui::Align2::CENTER_TOP, "Текущий", dlg_font(), crate::theme::TEXT);
         });
         let done = done.or_else(|| self.dialog_keys(ctx));
         // The mode starts here (the button's click) with the capture taken;

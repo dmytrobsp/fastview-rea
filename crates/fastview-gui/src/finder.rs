@@ -85,28 +85,28 @@ fn date_picker(ui: &mut egui::Ui, at: egui::Rect, id: &str, st: &mut Stamp) -> b
     let r = ui.interact(at, popup.with("field"), egui::Sense::click());
     let focused = crate::dialogs::tab_stop(ui, r.id, crate::dialogs::StopKind::Other);
     {
-        use egui::{Color32, Pos2, Rect, Vec2};
+        use egui::{Pos2, Rect, Vec2};
         let p = ui.painter();
-        p.rect_filled(at, 0.0, Color32::from_gray(141));
-        p.rect_filled(at.shrink(1.0), 0.0, Color32::WHITE);
+        p.rect_filled(at, 4.0, crate::theme::WINDOW);
+        p.rect_stroke(at.shrink(0.5), 4.0, egui::Stroke::new(1.0f32, if focused { crate::theme::ACCENT } else { crate::theme::BORDER }));
         let text = st.long_date();
-        let t = p.text(Pos2::new(at.left() + 4.0, at.center().y), egui::Align2::LEFT_CENTER, &text, crate::dialogs::dlg_font(), Color32::BLACK);
+        let t = p.text(Pos2::new(at.left() + 4.0, at.center().y), egui::Align2::LEFT_CENTER, &text, crate::dialogs::dlg_font(), crate::theme::TEXT);
         // With the focus its day field is selected (VM: Tab onto «С:»).
         if focused {
             let day = text.split(' ').next().unwrap_or_default().to_owned();
-            let w = ui.fonts(|f| f.layout_no_wrap(day.clone(), crate::dialogs::dlg_font(), Color32::BLACK).size().x);
+            let w = ui.fonts(|f| f.layout_no_wrap(day.clone(), crate::dialogs::dlg_font(), crate::theme::TEXT).size().x);
             let hl = Rect::from_min_max(Pos2::new(t.left() - 1.0, t.top()), Pos2::new(t.left() + w + 1.0, t.bottom()));
-            p.rect_filled(hl, 0.0, Color32::from_rgb(0, 120, 215));
-            p.text(Pos2::new(at.left() + 4.0, at.center().y), egui::Align2::LEFT_CENTER, &day, crate::dialogs::dlg_font(), Color32::WHITE);
+            p.rect_filled(hl, 2.0, crate::theme::SELECTION);
+            p.text(Pos2::new(at.left() + 4.0, at.center().y), egui::Align2::LEFT_CENTER, &day, crate::dialogs::dlg_font(), crate::theme::TEXT);
         }
         let cal = Rect::from_min_size(Pos2::new(at.right() - crate::dpi::s(27.0), at.center().y - 6.0), Vec2::new(11.0, 12.0));
-        p.rect_filled(cal, 0.0, Color32::from_rgb(119, 107, 104));
-        p.rect_filled(cal.shrink(1.0), 0.0, Color32::from_rgb(234, 239, 247));
+        p.rect_filled(cal, 2.0, crate::theme::WINDOW);
+        p.rect_stroke(cal.shrink(0.5), 2.0, egui::Stroke::new(1.0f32, crate::theme::MUTED));
         for k in 0..3 {
-            p.hline(cal.left() + 2.0..=cal.right() - 2.0, cal.top() + 3.5 + 2.5 * k as f32, egui::Stroke::new(1.0f32, Color32::from_gray(190)));
+            p.hline(cal.left() + 2.0..=cal.right() - 2.0, cal.top() + 3.5 + 2.5 * k as f32, egui::Stroke::new(1.0f32, crate::theme::LINE));
         }
         let c = Pos2::new(at.right() - crate::dpi::s(9.0), at.center().y);
-        p.add(egui::Shape::convex_polygon(vec![c + Vec2::new(-3.0, -1.5), c + Vec2::new(3.0, -1.5), c + Vec2::new(0.0, 1.5)], Color32::from_rgb(77, 97, 133), egui::Stroke::NONE));
+        p.add(egui::Shape::convex_polygon(vec![c + Vec2::new(-3.0, -1.5), c + Vec2::new(3.0, -1.5), c + Vec2::new(0.0, 1.5)], crate::theme::MUTED, egui::Stroke::NONE));
     }
     if r.clicked() {
         ui.memory_mut(|m| m.toggle_popup(popup));
@@ -791,14 +791,12 @@ impl App {
             .open(&mut open)
             .show(ctx, |ui| {
                 use crate::dialogs::{dlu, win_button, win_check, win_combo_list, win_label, win_tree, TreeRow, dlg_font};
-                use egui::{Color32, Pos2, Rect, Stroke, Vec2};
+                use egui::{Pos2, Rect, Stroke, Vec2};
                 let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(739, 354), egui::Sense::hover());
                 let r = |x, y, w, h| dlu(client, x, y, w, h);
                 win_label(ui, r(12, 36, 174, 8), "Выберите папку для поиска", false, true);
                 // The shell tree (2167: lines, buttons, no lines at the
-                // root), in its frame (VM): (130, 135, 144), white, (240),
-                // then the sunken edge — (160) / (105) top and left, (255) /
-                // (227) bottom and right.
+                // root), in a flat `border` frame on white.
                 let tr = r(8, 57, 177, 243);
                 let rows_t = f.tree.rows();
                 let rows: Vec<TreeRow> = rows_t.iter().map(|(node, depth, open, more)| TreeRow { depth: *depth, label: node.label(), has_children: *more, expanded: *open, selected: f.tree.selected == *node }).collect();
@@ -808,35 +806,21 @@ impl App {
                 // «Закрыть», «Удалить файлы», С:, По:, Станция, Блок,
                 // «Выбрать», the list, the check box, the tree.
                 crate::dialogs::tab_index(ui, 10);
-                let ev = win_tree(ui, tr.shrink(4.0), egui::Id::new("finder_tree"), Color32::TRANSPARENT, &rows, false, top_row, false, true, &mut |p, cell, k| {
+                let ev = win_tree(ui, tr.shrink(4.0), egui::Id::new("finder_tree"), &rows, false, top_row, false, true, &mut |p, cell, k| {
                     let c = cell.center();
                     match rows_t[k].0 {
                         Node::Dir(_) => {
-                            let fill = Color32::from_rgb(240, 200, 90);
+                            let fill = crate::theme::WARNING.gamma_multiply(0.45);
                             p.rect_filled(Rect::from_min_size(c + Vec2::new(-7.0, -4.0), Vec2::new(6.0, 3.0)), 1.0f32, fill);
-                            p.rect(Rect::from_min_size(c + Vec2::new(-7.0, -2.0), Vec2::new(14.0, 9.0)), 1.0f32, fill, Stroke::new(1.0f32, Color32::from_rgb(170, 130, 40)));
+                            p.rect(Rect::from_min_size(c + Vec2::new(-7.0, -2.0), Vec2::new(14.0, 9.0)), 1.0f32, fill, Stroke::new(1.0f32, crate::theme::WARNING));
                         }
                         _ => {
-                            let blue = Color32::from_rgb(70, 110, 180);
-                            p.rect(Rect::from_min_size(c + Vec2::new(-7.0, -6.0), Vec2::new(14.0, 9.0)), 1.0f32, Color32::from_rgb(170, 200, 240), Stroke::new(1.0f32, blue));
+                            let blue = crate::theme::ACCENT;
+                            p.rect(Rect::from_min_size(c + Vec2::new(-7.0, -6.0), Vec2::new(14.0, 9.0)), 1.0f32, crate::theme::CHECKED, Stroke::new(1.0f32, blue));
                             p.hline((c.x - 4.0)..=(c.x + 4.0), c.y + 6.0, Stroke::new(1.5f32, blue));
                         }
                     }
                 });
-                {
-                    let p = ui.painter();
-                    let ring = |q: Rect, tl: Color32, br: Color32| {
-                        p.rect_filled(Rect::from_min_max(q.min, Pos2::new(q.right(), q.top() + 1.0)), 0.0, tl);
-                        p.rect_filled(Rect::from_min_max(q.min, Pos2::new(q.left() + 1.0, q.bottom())), 0.0, tl);
-                        p.rect_filled(Rect::from_min_max(Pos2::new(q.left(), q.bottom() - 1.0), q.max), 0.0, br);
-                        p.rect_filled(Rect::from_min_max(Pos2::new(q.right() - 1.0, q.top()), q.max), 0.0, br);
-                    };
-                    ring(tr, Color32::from_rgb(130, 135, 144), Color32::from_rgb(130, 135, 144));
-                    ring(tr.shrink(1.0), Color32::WHITE, Color32::WHITE);
-                    ring(tr.shrink(2.0), Color32::from_gray(240), Color32::from_gray(240));
-                    ring(tr.shrink(3.0), Color32::from_gray(160), Color32::WHITE);
-                    ring(tr.shrink(4.0), Color32::from_gray(105), Color32::from_gray(227));
-                }
                 if let Some(k) = ev.toggled.or(ev.double_clicked.filter(|&k| rows_t[k].3)) {
                     f.tree.toggle(&rows_t[k].0);
                 }
@@ -868,10 +852,9 @@ impl App {
                 let pr = r(233, 10, 330, 12);
                 {
                     let p = ui.painter();
-                    p.rect_filled(pr, 0.0, Color32::WHITE);
-                    p.rect_filled(Rect::from_min_max(pr.min, pr.max - Vec2::splat(1.0)), 0.0, Color32::from_gray(160));
-                    p.rect_filled(Rect::from_min_max(pr.min + Vec2::splat(1.0), pr.max - Vec2::splat(1.0)), 0.0, Color32::from_gray(240));
-                    p.with_clip_rect(pr.shrink(1.0)).text(Pos2::new(pr.left() + 3.0, pr.center().y), egui::Align2::LEFT_CENTER, f.folder.display().to_string(), dlg_font(), Color32::BLACK);
+                    p.rect_filled(pr, 0.0, crate::theme::SUNKEN);
+                    crate::dialogs::frame_outline(p, pr);
+                    p.with_clip_rect(pr.shrink(1.0)).text(Pos2::new(pr.left() + 3.0, pr.center().y), egui::Align2::LEFT_CENTER, f.folder.display().to_string(), dlg_font(), crate::theme::TEXT);
                 }
                 for (k, (lr, cr)) in [((194, 36, 36, 11), (233, 34, 118, 265)), ((354, 36, 23, 11), (380, 34, 116, 265))].into_iter().enumerate() {
                     let (label, value) = if k == 0 { ("Станция:", &mut f.station) } else { ("Блок:", &mut f.block) };
@@ -896,18 +879,18 @@ impl App {
                 crate::dialogs::group_continue(ui);
                 crate::dialogs::tab_index(ui, 4);
                 date_picker(ui, r(636, 34, 94, 12), "По:", &mut f.to);
-                // The list (1082, report, grid lines; VM): a (160) border, a
-                // 24 px header with (229) separators 2 px inside each column
+                // The list (1082, report, grid lines; VM): a `border` frame, a
+                // 24 px header with `border` separators 2 px inside each column
                 // and the sort image after its column's text, columns 257,
-                // 256, 85, 85, 85 px, 17 px rows ruled in (240) down the
+                // 256, 85, 85, 85 px, 17 px rows ruled in `sunken` down the
                 // whole list; the file's image at +4, its name at +18.
                 let lr = r(198, 57, 532, 243);
                 let inner = lr.shrink(1.0);
                 let rows = f.rows();
                 {
                     let p = ui.painter();
-                    p.rect_filled(lr, 0.0, Color32::from_gray(160));
-                    p.rect_filled(inner, 0.0, Color32::WHITE);
+                    p.rect_filled(lr, 0.0, crate::theme::WINDOW);
+                    crate::dialogs::frame_outline(p, lr);
                 }
                 // At > 100 % the columns at the base units, the header and
                 // rows from the font's height (24 / 17 px at 100 %).
@@ -915,26 +898,25 @@ impl App {
                 let cols = [(Column::Name, "Название файла", dx(257.0)), (Column::Station, "Станция", dx(256.0)), (Column::Block, "Блок", dx(85.0)), (Column::Date, "Дата", dx(85.0)), (Column::Time, "Время", dx(85.0))];
                 let by = crate::dpi::base_units().1 as f32;
                 let (hdr_h, row_h) = (by + 11.0, by + 4.0);
-                let grid = Stroke::new(1.0f32, Color32::from_gray(240));
+                let grid = Stroke::new(1.0f32, crate::theme::SUNKEN);
                 let mut x = inner.left();
                 let mut xs = Vec::new();
                 for (col, label, w) in cols {
                     let h = Rect::from_min_size(Pos2::new(x, inner.top()), Vec2::new(w, hdr_h));
                     xs.push((x, w));
                     let p = ui.painter();
-                    p.vline(h.right() - 1.5, h.y_range(), Stroke::new(1.0f32, Color32::from_gray(229)));
+                    p.vline(h.right() - 1.5, h.y_range(), Stroke::new(1.0f32, crate::theme::BORDER));
                     p.vline(h.right() - 0.5, h.bottom()..=inner.bottom(), grid);
-                    let t = p.with_clip_rect(h).text(Pos2::new(h.left() + 6.0, h.center().y), egui::Align2::LEFT_CENTER, label, dlg_font(), Color32::BLACK);
+                    let t = p.with_clip_rect(h).text(Pos2::new(h.left() + 6.0, h.center().y), egui::Align2::LEFT_CENTER, label, dlg_font(), crate::theme::TEXT);
                     if f.sort.0 == col {
                         // The sort image (the original's own: a pale box
                         // with a pink triangle) after the text.
                         let b = Rect::from_min_size(Pos2::new(t.right() + 13.0, h.center().y - 6.0), Vec2::splat(12.0));
-                        p.rect_filled(b, 0.0, Color32::from_gray(214));
-                        p.rect_filled(b.shrink(1.0), 0.0, Color32::WHITE);
+                        p.rect_filled(b, 3.0, crate::theme::SUNKEN);
                         let c = b.center();
                         // Ascending points down (VM: SortMode 6, Дата ascending).
                         let s = if f.sort.1 { -1.0 } else { 1.0 };
-                        p.add(egui::Shape::convex_polygon(vec![c + Vec2::new(-3.0, -1.5 * s), c + Vec2::new(3.0, -1.5 * s), c + Vec2::new(0.0, 1.5 * s)], Color32::from_rgb(239, 36, 107), Stroke::NONE));
+                        p.add(egui::Shape::convex_polygon(vec![c + Vec2::new(-3.0, -1.5 * s), c + Vec2::new(3.0, -1.5 * s), c + Vec2::new(0.0, 1.5 * s)], crate::theme::ACCENT, Stroke::NONE));
                     }
                     if ui.interact(h, ui.id().with(("finder_hdr", label)), egui::Sense::click()).clicked() {
                         f.click_sort(col);
@@ -966,13 +948,13 @@ impl App {
                             let sel = f.selected.contains(&i);
                             let p = ui.painter();
                             if sel {
-                                p.rect_filled(Rect::from_min_size(row.min, Vec2::new(xs[4].0 + xs[4].1 - inner.left() - 1.0, row_h - 1.0)), 0.0, Color32::from_rgb(0, 120, 215));
+                                p.rect_filled(Rect::from_min_size(row.min, Vec2::new(xs[4].0 + xs[4].1 - inner.left() - 1.0, row_h - 1.0)), 3.0, crate::theme::CHECKED);
                             }
-                            let ink = if sel { Color32::WHITE } else { Color32::BLACK };
+                            let ink = if sel { crate::theme::ACCENT } else { crate::theme::TEXT };
                             // The file's image (the original's own: ours a
                             // page, green for an oscillogram description).
                             let ic = Rect::from_min_size(row.min + Vec2::new(4.0, 0.5 + ((row_h - 17.0) / 2.0).floor()), Vec2::new(12.0, 15.0));
-                            p.rect(ic, 0.0, Color32::from_rgb(244, 252, 245), Stroke::new(1.0f32, Color32::from_gray(120)));
+                            p.rect(ic, 1.0, crate::theme::WINDOW, Stroke::new(1.0f32, crate::theme::MUTED));
                             let texts = [x.name.clone(), x.station.clone(), x.block.clone(), x.time.date(), x.time.time()];
                             for (k, t) in texts.into_iter().enumerate() {
                                 let (cx, cw) = xs[k];
