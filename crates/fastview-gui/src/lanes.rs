@@ -531,6 +531,11 @@ pub(crate) fn ruler_font() -> FontId {
     FontId::new(crate::dpi::font(10.0), egui::FontFamily::Monospace)
 }
 
+/// The level-comment edit box's font: proportional 11 as before the layout work (not the ruler's mono).
+pub(crate) fn comment_font() -> FontId {
+    FontId::proportional(crate::dpi::font(11.0))
+}
+
 /// The horizontal визиры (`0x49414c`–`0x494437`) over the view whose client
 /// spans `x0..right` × `top..` with the bottom band at `band_top`: a shown
 /// line lies at `ys[j]` (None without a channel) from leftW to W when above
@@ -1683,7 +1688,7 @@ impl App {
                     // `0x45ce40` after `0x440530`: left max(x(from), leftW),
                     // top y + 3, 25 × the width of "A", 1.2 × the text height.
                     let (aw, th) = ui.fonts(|fo| {
-                        let g = fo.layout_no_wrap("A".into(), ruler_font(), Color32::BLACK);
+                        let g = fo.layout_no_wrap("A".into(), comment_font(), Color32::BLACK);
                         (g.size().x, g.size().y)
                     });
                     // The view's scroll is not added (VM: in a scrolled view
@@ -2396,7 +2401,7 @@ impl App {
             p.px_vline(r.left(), r.y_range(), ink);
             p.px_vline(r.right() - 1.0, r.y_range(), ink);
             let field = Rect::from_min_max(r.min + Vec2::new(2.0, 0.0), r.max - Vec2::new(2.0, 1.0));
-            let r = egui::TextEdit::singleline(&mut text).frame(false).font(ruler_font()).text_color(Color32::BLACK).margin(egui::Margin::ZERO).desired_width(field.width()).show(&mut ui.new_child(egui::UiBuilder::new().max_rect(field))).response;
+            let r = egui::TextEdit::singleline(&mut text).frame(false).font(comment_font()).text_color(Color32::BLACK).margin(egui::Margin::ZERO).desired_width(field.width()).show(&mut ui.new_child(egui::UiBuilder::new().max_rect(field))).response;
             r.request_focus();
             // As the rename edit, at the key-up (clone, 33042: Enter held, the edit
             // stays; let go, it commits; Esc likewise).

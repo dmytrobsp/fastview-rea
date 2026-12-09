@@ -96,11 +96,6 @@ impl Toggle {
         }
     }
 
-    /// The button's face text (a key: a template may translate it).
-    pub fn label(self) -> String {
-        tr(self.key())
-    }
-
     /// The face text in its registered 24-wide slot (shrunk, then cut).
     fn face_text(self, ctx: &egui::Context) -> crate::i18n::fit::Fitted {
         crate::i18n::fit::slot_fit(ctx, self.key(), "toggle").expect("the toggle's slot is registered")
