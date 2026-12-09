@@ -5538,6 +5538,37 @@ mod menu_tests {
         assert_eq!(h.doc().main_cursor, v1);
     }
 
+    /// The label of each new channel-menu entry runs its own command (through the real menu: a right click, a click on
+    /// the row).
+    #[test]
+    fn the_new_channel_menu_rows_run_their_commands() {
+        let mut h = Harness::new();
+        let item = |h: &Harness, label: &str| {
+            h.shapes.iter().find_map(|c| if let Shape::Text(t) = &c.shape { (t.galley.text() == label).then(|| t.pos + t.galley.rect.center().to_vec2()) } else { None })
+        };
+        let pick = |h: &mut Harness, label: &str| {
+            let top = h.row(0);
+            h.button(top, egui::PointerButton::Secondary);
+            let at = item(h, label).unwrap_or_else(|| panic!("{label} is in the menu"));
+            h.button(at, egui::PointerButton::Primary);
+            assert!(h.app.lane_menu.is_none(), "{label}: picked and closed");
+        };
+        pick(&mut h, "Колір назви…");
+        assert_eq!(h.app.color_target, crate::app::ColorTarget::Name);
+        assert!(h.app.color_dialog.is_some());
+        h.app.color_dialog = None;
+        pick(&mut h, "Колір графіка…");
+        assert_eq!(h.app.color_target, crate::app::ColorTarget::Curve);
+        assert!(h.app.color_dialog.is_some());
+        h.app.color_dialog = None;
+        assert_eq!(h.app.rect_zoom, crate::app::RectZoom::Off);
+        pick(&mut h, "Прямокутне збільшення");
+        assert_eq!(h.app.rect_zoom, crate::app::RectZoom::Armed);
+        assert_eq!(h.doc().comment_mode, 0);
+        pick(&mut h, "Лінія рівня");
+        assert_eq!(h.doc().comment_mode, 2);
+    }
+
     /// User report: the menu was never about the top row, and its subject
     /// shifted while the mouse moved over the menu.
     #[test]

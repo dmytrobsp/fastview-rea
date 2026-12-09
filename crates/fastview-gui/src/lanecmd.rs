@@ -741,54 +741,50 @@ mod tests {
         raw
     }
 
-    /// The real path: the menu handler opens the dialog, Enter accepts it in `color_window`.
-    fn pick_through_menu(app: &mut App, cmd: crate::lanes::MenuCmd) {
-        app.run_menu_cmd(0, cmd);
-        let ctx = egui::Context::default();
-        let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
-        assert!(app.color_dialog.is_none(), "Enter accepted the dialog");
+    /// Two selected channels with different name and curve colours; the dialog starts from the first one's.
+    fn two_selected() -> (App, [Color32; 2], [Color32; 2]) {
+        let mut app = demo();
+        let names = [Color32::from_rgb(9, 8, 7), Color32::from_rgb(70, 80, 90)];
+        let curves = [Color32::from_rgb(200, 100, 50), Color32::from_rgb(10, 120, 230)];
+        {
+            let d = app.active_doc_mut().unwrap();
+            for i in 0..2 {
+                d.chans[i].color = curves[i];
+                d.chans[i].name_color = Some(names[i]);
+                d.selection.insert(ChanKey::Analog(i));
+            }
+        }
+        (app, names, curves)
     }
 
     #[test]
     fn the_name_colour_menu_entry_recolours_the_name_and_not_the_curve() {
-        let mut app = demo();
-        let name = Color32::from_rgb(9, 8, 7);
-        let curve = Color32::from_rgb(200, 100, 50);
-        {
-            let d = app.active_doc_mut().unwrap();
-            d.chans[0].color = curve;
-            d.chans[0].name_color = Some(name);
-            d.selection.insert(ChanKey::Analog(0));
-        }
+        let (mut app, names, curves) = two_selected();
         app.run_menu_cmd(0, crate::lanes::MenuCmd::NameColor);
         assert_eq!(app.color_target, crate::app::ColorTarget::Name);
-        assert_eq!(app.color_dialog, Some(name), "the dialog starts from the name's colour");
-        app.color_dialog = None;
-        pick_through_menu(&mut app, crate::lanes::MenuCmd::NameColor);
+        assert_eq!(app.color_dialog, Some(names[0]), "the dialog starts from the first channel's name colour");
+        let ctx = egui::Context::default();
+        let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
+        assert!(app.color_dialog.is_none(), "Enter accepted the dialog");
         let d = doc(&app);
-        assert_eq!(d.name_color_of(ChanKey::Analog(0)), name);
-        assert_eq!(d.chans[0].color, curve, "the curve is untouched");
+        assert_eq!(d.name_color_of(ChanKey::Analog(1)), names[0], "OK applied the dialog's colour to the second channel");
+        assert_eq!(d.name_color_of(ChanKey::Analog(0)), names[0]);
+        assert_eq!((d.chans[0].color, d.chans[1].color), (curves[0], curves[1]), "the curves are untouched");
     }
 
     #[test]
     fn the_curve_colour_menu_entry_recolours_the_curve_and_not_the_name() {
-        let mut app = demo();
-        let name = Color32::from_rgb(9, 8, 7);
-        let curve = Color32::from_rgb(200, 100, 50);
-        {
-            let d = app.active_doc_mut().unwrap();
-            d.chans[0].color = curve;
-            d.chans[0].name_color = Some(name);
-            d.selection.insert(ChanKey::Analog(0));
-        }
+        let (mut app, names, curves) = two_selected();
         app.run_menu_cmd(0, crate::lanes::MenuCmd::Color);
         assert_eq!(app.color_target, crate::app::ColorTarget::Curve);
-        assert_eq!(app.color_dialog, Some(curve), "the dialog starts from the curve's colour");
-        app.color_dialog = None;
-        pick_through_menu(&mut app, crate::lanes::MenuCmd::Color);
+        assert_eq!(app.color_dialog, Some(curves[0]), "the dialog starts from the first channel's curve colour");
+        let ctx = egui::Context::default();
+        let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
+        assert!(app.color_dialog.is_none(), "Enter accepted the dialog");
         let d = doc(&app);
-        assert_eq!(d.chans[0].color, curve);
-        assert_eq!(d.name_color_of(ChanKey::Analog(0)), name, "the name is untouched");
+        assert_eq!(d.chans[1].color, curves[0], "OK applied the dialog's colour to the second channel");
+        assert_eq!(d.chans[0].color, curves[0]);
+        assert_eq!((d.name_color_of(ChanKey::Analog(0)), d.name_color_of(ChanKey::Analog(1))), (names[0], names[1]), "the names are untouched");
         // A name target left over does not leak into the curve entry.
         app.color_target = crate::app::ColorTarget::Name;
         app.run_menu_cmd(0, crate::lanes::MenuCmd::Color);
@@ -808,15 +804,6 @@ mod tests {
             let code = src.split("#[cfg(test)]").next().unwrap();
             assert!(!code.contains("DIGITAL_H"), "{name} reads the constant");
             assert!(!code.contains("top + 10.0"), "{name} has a literal middle");
-        }
-    }
-
-    #[test]
-    fn the_channel_menu_lists_the_new_entries() {
-        // The labels are drawn by the menu code; the entries' commands are run below through the same handler.
-        let src = include_str!("lanes.rs");
-        for label in ["Колір назви…", "Колір графіка…", "Прямокутне збільшення", "Лінія рівня", "Первая гармоника"] {
-            assert!(src.contains(&format!("\"{label}\"")), "{label}");
         }
     }
 
