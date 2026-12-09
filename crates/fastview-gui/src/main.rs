@@ -138,18 +138,6 @@ fn status_reserve(right: f32, ext: f32, maximised: bool, ext_hidden: bool) -> (f
     }
 }
 
-/// Where the older looks' last pane draws its right line, from the layout's right edge, which is the last pixel of the
-/// visible client (#241; clone, #167 / #285: 22 px from the last pixel the window shows at 125 %, 27 at 150 %, at 100 % 18,
-/// 31 at 175 % and 35 at 200 %: five steps, then four).
-fn status_pane_line_offset() -> f32 {
-    dpi::measured5([18.0, 23.0, 28.0, 32.0, 36.0])
-}
-
-/// The older looks' pane line at `x`: one pixel wide, 4 px short of the status bar's top and bottom.
-fn status_pane_line_rect(r: egui::Rect, x: f32) -> egui::Rect {
-    egui::Rect::from_min_max(egui::pos2(x, r.bottom() - dpi::s(24.0) + 4.0), egui::pos2(x + 1.0, r.bottom() - 4.0))
-}
-
 /// The dots' pitch in px at the system DPI (measured at 150 %: 4).
 fn status_grip_pitch() -> f32 {
     4.0
@@ -162,48 +150,14 @@ fn status_font_px() -> f32 {
     dpi::measured5([11.0, 13.0, 17.0, 19.0, 22.0])
 }
 
-/// The size grip's shapes, as `(rect, colour)` painted in order, at the client's right / bottom edges (clone, the
-/// original at 100 / 125 / 150 %). The Office 2007 looks draw a triangle of 2 × 2 px dots on a 4 px pitch (the
-/// lowest row and the rightmost column longest), each with a light shadow one pixel down and right, the same at
-/// every scale. The older looks scale their grip: diagonal lines (Windows 2000, Office XP) three apart by
-/// 4 / 5 / 6 px and 1 / 1 / 2 px thick, or square dots (Windows XP, Office 2003, VS.NET 2005) 2 / 3 / 3 px
-/// on a 3 / 4 / 4 px pitch.
-fn status_grip_shapes(grip: theme::Grip, right: f32, bottom: f32) -> Vec<(egui::Rect, egui::Color32)> {
-    use theme::Grip;
-    let px = |x: f32, y: f32, w: f32, h: f32| egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h));
+/// The size grip's dots, as rects painted in `muted`, at the client's right / bottom edges: a triangle of six 2 × 2 px
+/// dots on a 4 px pitch (the lowest row and the rightmost column longest), the same at every scale.
+fn status_grip_shapes(right: f32, bottom: f32) -> Vec<egui::Rect> {
+    let pitch = status_grip_pitch();
     let mut out = Vec::new();
-    match grip {
-        Grip::Shadowed { dark, light } => {
-            let pitch = status_grip_pitch();
-            for j in 0..3 {
-                for i in 0..(3 - j) {
-                    let d = px(right - 3.0 - pitch * i as f32, bottom - 3.0 - pitch * j as f32, 2.0, 2.0);
-                    out.push((d.translate(egui::vec2(1.0, 1.0)), light));
-                    out.push((d, dark));
-                }
-            }
-        }
-        Grip::Lines(c) => {
-            let period = dpi::measured(4.0, 5.0, 6.0) as i32;
-            let thick = dpi::measured(1.0, 1.0, 2.0) as i32;
-            let base = dpi::measured(3.0, 3.0, 5.0) as i32;
-            for n in 0..3 {
-                for t in 0..thick {
-                    let s = base + n * period + t;
-                    for dy in 0..=s {
-                        out.push((px(right - 1.0 - (s - dy) as f32, bottom - 1.0 - dy as f32, 1.0, 1.0), c));
-                    }
-                }
-            }
-        }
-        Grip::Dots(c) => {
-            let (size, pitch) = (dpi::measured(2.0, 3.0, 3.0), dpi::measured(3.0, 4.0, 4.0));
-            let dx0 = dpi::measured(3.0, 3.0, 4.0);
-            for j in 0..3 {
-                for i in 0..(3 - j) {
-                    out.push((px(right - dx0 - pitch * i as f32 - size, bottom - 2.0 - pitch * j as f32 - size, size, size), c));
-                }
-            }
+    for j in 0..3 {
+        for i in 0..(3 - j) {
+            out.push(egui::Rect::from_min_size(egui::pos2(right - 3.0 - pitch * i as f32, bottom - 3.0 - pitch * j as f32), egui::vec2(2.0, 2.0)));
         }
     }
     out
@@ -1012,7 +966,7 @@ impl App {
     }
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
-        let p = self.skin.palette();
+        let p = theme::palette();
         // The panes keep their last texts with no document (L9.147). The
         // preview's page text goes to the message bar — the ribbon status
         // bar's window title, never shown (INFERRED).
@@ -1027,46 +981,9 @@ impl App {
         // (`status_ext_w` wide) is not shown in ours (see below).
         let r = ui.max_rect();
         let painter = ui.painter();
-        let band = |c0: egui::Color32, c1: egui::Color32, rr: egui::Rect| {
-            let mut mesh = egui::Mesh::default();
-            let mid = rr.top() + rr.height() * 0.45;
-            let quads = [(rr.top(), mid, c0, c1), (mid, rr.bottom(), c1, c0.lerp_to_gamma(c1, 0.5))];
-            for (y0, y1, a, b) in quads {
-                let k = mesh.vertices.len() as u32;
-                for (x, y, c) in [(rr.left(), y0, a), (rr.right(), y0, a), (rr.right(), y1, b), (rr.left(), y1, b)] {
-                    mesh.colored_vertex(egui::pos2(x, y), c);
-                }
-                mesh.add_triangle(k, k + 1, k + 2);
-                mesh.add_triangle(k, k + 2, k + 3);
-            }
-            mesh
-        };
-        // A bitmap of rows, uniform along x: row i's colour at r.top() + i
-        // (stretched over a taller bar at > 100 %, `dpi::stretch_row`).
-        let rows = |painter: &egui::Painter, r: egui::Rect, rows: &[u32; 24]| {
-            let h = r.height().round() as usize;
-            for i in 0..h {
-                let c = rows[dpi::stretch_row(i, h, rows.len())];
-                let col = egui::Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
-                painter.rect_filled(egui::Rect::from_min_size(egui::pos2(r.left(), r.top() + i as f32), egui::vec2(r.width(), 1.0)), 0.0, col);
-            }
-        };
-        match p.status_flat {
-            // The older looks: flat, a top line or none (VM).
-            Some(line) => {
-                if let Some(c) = line {
-                    painter.hline(r.x_range(), r.top() + 0.5, egui::Stroke::new(1.0f32, c));
-                }
-            }
-            None => match p.bands {
-                // The Office 2007 styles: the bar's bitmap row by row (VM).
-                Some(b) => rows(painter, r, &b.status),
-                None => {
-                    painter.add(band(p.status_bg.lerp_to_gamma(egui::Color32::WHITE, 0.45), p.status_bg, r));
-                    painter.hline(r.x_range(), r.top() + 0.5, egui::Stroke::new(1.0f32, p.accent.lerp_to_gamma(p.status_bg, 0.3)));
-                }
-            },
-        }
+        // Flat: the window colour under a 1 pt `line` on top.
+        painter.rect_filled(r, 0.0, p.window);
+        painter.hline(r.x_range(), r.top() + 0.5, egui::Stroke::new(1.0f32, p.line));
         // The panes' widths (`status_pane_w`, `status_ext_w`) and the font
         // (`status_font_px`) at the system DPI. The ribbon status bar's font is MFC's UI font, ours the nearest Tahoma (clone, 100 / 125 / 150 %: «Верт. визир 1:» 73 / 86 /
         // 107 px wide: 11 / 13 / 17 px in ours; the ribbon's 12 / 15 / 18 is wider).
@@ -1083,27 +1000,15 @@ impl App {
         for &(i, x, w) in &places {
             let text = &s[i];
             let clip = egui::Rect::from_min_max(egui::pos2(x, r.top()), egui::pos2(x + w - 2.0, r.bottom()));
-            painter.with_clip_rect(clip).text(egui::pos2(x + status_text_inset(), r.center().y), egui::Align2::LEFT_CENTER, text, font.clone(), p.status_text);
+            painter.with_clip_rect(clip).text(egui::pos2(x + status_text_inset(), r.center().y), egui::Align2::LEFT_CENTER, text, font.clone(), p.text);
         }
         // The original's last pane (135 px at the right, its own band) held its maker's name; ours has nothing to put
         // there, so the pane is never shown: the bar's own face there, as the original's with the pane hidden.
         // The size grip, in a normal window only (the visual style's gripper).
         self.status_grip = (!maximised).then(|| egui::Rect::from_min_max(egui::pos2(r.right() - 11.0, r.bottom() - 11.0), r.right_bottom()));
         if !maximised {
-            for (rect, c) in status_grip_shapes(self.skin.status_grip(), r.right(), r.bottom()) {
-                painter.rect_filled(rect, 0.0, c);
-            }
-            // The older looks' last pane: a line at its right ([`status_pane_line_offset`]), 4 px short of the bar's top
-            // and bottom (clone, #167).
-            if let Some(c) = self.skin.status_pane_line() {
-                painter.rect_filled(status_pane_line_rect(r, r.right() - status_pane_line_offset()), 0.0, c);
-            }
-        }
-        // The older looks (Office XP, Windows XP) also close every shown pane with the same line at its right edge,
-        // maximised or not (clone, #285: 100 / 125 / 175 / 200 %, every pane of the bar).
-        if let Some(c) = self.skin.status_pane_line() {
-            for &(_, x, w) in &places {
-                painter.rect_filled(status_pane_line_rect(r, x + w), 0.0, c);
+            for rect in status_grip_shapes(r.right(), r.bottom()) {
+                painter.rect_filled(rect, 0.0, p.muted);
             }
         }
         // CMFCRibbonStatusBar's right-click: its configuration menu.
@@ -1390,7 +1295,7 @@ impl App {
         for f in handed {
             self.load_comtrade_path(&f);
         }
-        theme::apply(ctx, self.skin);
+        theme::apply(ctx);
         self.ppp = ctx.pixels_per_point();
         // Every dialog is modal: while one is up, a backdrop between the
         // panels and the windows takes the pointer, and no shortcuts run.
@@ -1424,58 +1329,28 @@ impl App {
             self.handle_keys(ctx);
         }
 
-        let pal = self.skin.palette();
+        let pal = theme::palette();
         // The auto-hide strips of the left, right and top edges take the
         // frame's outermost space, before the ribbon and the bars.
         self.strips_outer(ctx);
         let ribbon = egui::TopBottomPanel::top("top")
             .show_separator_line(false)
-            .frame(egui::Frame::none().fill(pal.tab_active))
+            .frame(egui::Frame::none().fill(pal.window))
             .show(ctx, |ui| {
                 self.ribbon_ui(ui);
-                // The ribbon's bottom row (VM, per Office 2007 style).
-                if let Some(b) = pal.bands {
-                    let r = ui.max_rect();
-                    ui.painter().hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0f32, b.under_ribbon[0]));
-                }
             });
         self.keep_focus_rects.push(ribbon.response.rect);
-        // The frame's client area shows the splitter brush between its bars
-        // (VM, Office 2007 Blue): under the ribbon two shade rows ((174, 199,
-        // 232), (185, 212, 247)) and 4 px of (191, 219, 255).
-        use crate::oscgeom::PixelLines;
-        let strip = self.skin.splitter();
-        egui::TopBottomPanel::top("fv_under_ribbon").exact_height(6.0).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |ui| {
-            let r = ui.max_rect();
-            if let Some(b) = pal.bands {
-                ui.painter().px_hline(r.x_range(), r.top(), egui::Stroke::new(1.0f32, b.under_ribbon[1]));
-                ui.painter().px_hline(r.x_range(), r.top() + 1.0, egui::Stroke::new(1.0f32, b.under_ribbon[2]));
-            }
-        });
-        // A caption bar's face in the Office 2007 looks (VM): a box from 4 px
-        // in to 21 px short of the window's right (its border on W − 22), the brush round it, a
-        // gradient from white to (213, 228, 242) inside (157, 189, 216)
-        // lines.
-        let bar_face = |ui: &egui::Ui| {
-            if let (None, Some(b)) = (pal.info_bar, pal.bands) {
-                let m = ui.max_rect();
-                ui.painter().rect_filled(m, 0.0, strip);
-                let r = egui::Rect::from_min_max(m.min + egui::vec2(4.0, 0.0), egui::pos2(m.right() - 21.0, m.bottom()));
-                crate::lanes::gradient(ui.painter(), r.shrink(1.0), egui::Color32::WHITE, b.bar_bottom);
-                ui.painter().px_rect_stroke(r, 0.0, egui::Stroke::new(1.0f32, b.bar_line));
-            }
-        };
+        // The frame's client area shows the splitter brush between its bars.
+        let strip = theme::SPLITTER;
+        egui::TopBottomPanel::top("fv_under_ribbon").exact_height(6.0).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |_| {});
         // The merge bar (CMergeBar), shown after a paste — docked under the
         // ribbon, 62 px with its lines, then 8 px of the brush (VM).
         if self.merge.is_some() {
             egui::TopBottomPanel::top("mergebar")
                 .exact_height(62.0)
                 .show_separator_line(false)
-                .frame(egui::Frame::none().fill(pal.info_bar.unwrap_or(pal.group_bg)))
-                .show(ctx, |ui| {
-                    bar_face(ui);
-                    self.merge_bar_ui(ui)
-                });
+                .frame(egui::Frame::none().fill(pal.window))
+                .show(ctx, |ui| self.merge_bar_ui(ui));
             egui::TopBottomPanel::top("fv_under_mergebar").exact_height(8.0).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |_| {});
         }
 
@@ -1484,7 +1359,7 @@ impl App {
         let status = egui::TopBottomPanel::bottom("status")
             .exact_height(dpi::s(24.0))
             .show_separator_line(false)
-            .frame(egui::Frame::none().fill(pal.status_bg))
+            .frame(egui::Frame::none().fill(pal.window))
             .show(ctx, |ui| self.status_bar(ui));
         self.keep_focus_rects.push(status.response.rect);
 
@@ -2037,16 +1912,15 @@ mod window_tests {
         assert!(app.status_grip.is_none());
     }
 
-    /// #138 (clone, 150 %): a normal window's status bar draws the size grip, a triangle of six 2 px dots at
-    /// its bottom-right corner on a 4 px pitch (the lowest row longest), each with a light shadow; a
-    /// maximised window draws none. Drawn at 125 / 150 % through the whole frame.
+    /// #138: a normal window's status bar draws the size grip, a triangle of six 2 px dots at its bottom-right
+    /// corner on a 4 px pitch (the lowest row longest); a maximised window draws none. Drawn at 125 / 150 % through the whole frame.
     #[test]
     fn a_normal_window_draws_the_size_grip_and_a_maximised_one_does_not() {
-        let shapes = status_grip_shapes(theme::Skin::Blue.status_grip(), 100.0, 50.0);
-        assert_eq!(shapes.len(), 12);
-        // (shadow, dot) pairs: the lowest row's rightmost dot, the second row's, the top one.
-        assert_eq!((shapes[1].0.min, shapes[5].0.min, shapes[7].0.min, shapes[11].0.min), (egui::pos2(97.0, 47.0), egui::pos2(89.0, 47.0), egui::pos2(97.0, 43.0), egui::pos2(97.0, 39.0)));
-        let dark = [69, 93, 128];
+        let shapes = status_grip_shapes(100.0, 50.0);
+        assert_eq!(shapes.len(), 6);
+        // The lowest row's rightmost and leftmost dots, the second row's rightmost, the top one.
+        assert_eq!((shapes[0].min, shapes[2].min, shapes[3].min, shapes[5].min), (egui::pos2(97.0, 47.0), egui::pos2(89.0, 47.0), egui::pos2(97.0, 43.0), egui::pos2(97.0, 39.0)));
+        let dark = [theme::MUTED.r() as i32, theme::MUTED.g() as i32, theme::MUTED.b() as i32];
         // A dot's edge pixel may come out one level off where the bar's face under it is not the pane's band.
         let near = |px: [u8; 3]| px.iter().zip(dark).all(|(&a, b)| (i32::from(a) - b).abs() <= 1);
         let fonts = app_fonts();
@@ -2068,120 +1942,9 @@ mod window_tests {
             assert_eq!(found.len(), 24, "{native}: six 2 × 2 dots");
             let (right, bottom) = (found.iter().map(|p| p.0).max().unwrap() + 2, found.iter().map(|p| p.1).max().unwrap() + 2);
             assert_eq!(right, c.w, "{native}: the dots end at the client's right edge");
-            for (rect, _) in status_grip_shapes(theme::Skin::Blue.status_grip(), right as f32, bottom as f32).iter().skip(1).step_by(2) {
+            for rect in status_grip_shapes(right as f32, bottom as f32).iter() {
                 assert!(found.contains(&(rect.min.x as usize, rect.min.y as usize)), "{native}: a dot at {rect:?}");
             }
-        }
-        dpi::set(96);
-    }
-
-    /// #167 (clone, 100 / 125 / 150 %): the size grip of every look. The lines (Windows 2000, Office XP) and the
-    /// dots (Windows XP, Office 2003, VS.NET 2005) scale with the system; the Office 2007 looks keep their 2 px dots
-    /// and each has its own colours; the status text of the older looks is the grey (109) text colour.
-    #[test]
-    fn every_look_draws_its_own_size_grip() {
-        use theme::Skin;
-        // The offsets (from the last pixel, right / down) a grip's pixels take, by row from the bottom.
-        let rows = |skin: Skin| {
-            let (right, bottom) = (200.0, 100.0);
-            let mut m: std::collections::BTreeMap<i32, Vec<i32>> = Default::default();
-            for (r, _) in status_grip_shapes(skin.status_grip(), right, bottom).into_iter().filter(|(_, c)| c.r() == c.g() && c.g() == c.b() && c.r() != 204 && c.r() != 205) {
-                for y in 0..r.height() as i32 {
-                    for x in 0..r.width() as i32 {
-                        m.entry((bottom - 1.0 - (r.min.y + y as f32)) as i32).or_default().push((right - 1.0 - (r.min.x + x as f32)) as i32);
-                    }
-                }
-            }
-            m.values_mut().for_each(|v| v.sort());
-            m
-        };
-        let want = |dy: i32, dx: &[i32]| (dy, dx.to_vec());
-        for (d, lines0, lines_last, dots2, dots_top) in [
-            (96, want(0, &[3, 7, 11]), want(11, &[0]), want(2, &[3, 4, 6, 7, 9, 10]), want(9, &[3, 4])),
-            (120, want(0, &[3, 8, 13]), want(13, &[0]), want(2, &[3, 4, 5, 7, 8, 9, 11, 12, 13]), want(12, &[3, 4, 5])),
-            (144, want(0, &[5, 6, 11, 12, 17, 18]), want(18, &[0]), want(2, &[4, 5, 6, 8, 9, 10, 12, 13, 14]), want(12, &[4, 5, 6])),
-        ] {
-            dpi::set(d);
-            let l = rows(Skin::Win2000);
-            assert_eq!(l.get_key_value(&lines0.0).map(|(k, v)| (*k, v.clone())), Some(lines0), "{d}: the lines' bottom row");
-            assert_eq!(l.get_key_value(&lines_last.0).map(|(k, v)| (*k, v.clone())), Some(lines_last), "{d}: the lines' top");
-            assert_eq!(rows(Skin::OfficeXp), l, "{d}: Office XP draws the same lines");
-            let dots = rows(Skin::WinXp);
-            assert_eq!(dots.get_key_value(&dots2.0).map(|(k, v)| (*k, v.clone())), Some(dots2), "{d}: the dots' bottom row");
-            assert_eq!(dots.get_key_value(&dots_top.0).map(|(k, v)| (*k, v.clone())), Some(dots_top), "{d}: the dots' top row");
-            assert_eq!(rows(Skin::Office2003), dots, "{d}");
-            assert_eq!(rows(Skin::Vs2005), dots, "{d}");
-        }
-        dpi::set(96);
-        // The Office 2007 looks: the measured dark / light pairs, six dots each.
-        for (skin, dark, light) in [
-            (Skin::Blue, [69, 93, 128], [177, 201, 232]),
-            (Skin::Black, [37, 37, 37], [204, 204, 204]),
-            (Skin::Silver, [112, 118, 126], [205, 208, 217]),
-            (Skin::Aqua, [144, 153, 175], [213, 217, 226]),
-        ] {
-            let g = status_grip_shapes(skin.status_grip(), 100.0, 50.0);
-            let c = |i: usize| [g[i].1.r(), g[i].1.g(), g[i].1.b()];
-            assert_eq!((g.len(), c(0), c(1)), (12, light, dark), "{skin:?}");
-        }
-        for skin in [Skin::Win2000, Skin::OfficeXp, Skin::WinXp, Skin::Office2003, Skin::Vs2005] {
-            assert_eq!(skin.palette().status_text, egui::Color32::from_gray(109), "{skin:?}");
-        }
-        assert_eq!((Skin::OfficeXp.status_pane_line(), Skin::WinXp.status_pane_line(), Skin::Win2000.status_pane_line()), (Some(egui::Color32::from_gray(160)), Some(egui::Color32::from_gray(180)), None));
-    }
-
-    /// #167 / #285 (clone, 100 - 200 %): the older looks' last pane: its right line 18 / 23 / 28 / 32 / 36 px
-    /// from the layout's edge (the visible client's, one more than the last pixel's distance).
-    #[test]
-    fn the_older_looks_extended_pane_follows_the_clone() {
-        for (d, line) in [(96, 18.0), (120, 23.0), (144, 28.0), (168, 32.0), (192, 36.0)] {
-            dpi::set(d);
-            assert_eq!(status_pane_line_offset(), line, "{d}");
-        }
-        dpi::set(96);
-    }
-
-    /// #285 (clone, Office XP and Windows XP, 100 / 125 / 175 / 200 %): the older looks close every shown status pane
-    /// with a line at its right edge, and the last pane with one near the grip; the Windows 2000 look and the Office
-    /// 2007 looks draw none. The first pane's line is `status_pane_w(0)` from the bar's left edge.
-    #[test]
-    fn the_older_looks_close_every_status_pane_with_a_line() {
-        use theme::Skin;
-        let lines = |skin: Skin, d: u32| {
-            dpi::set(d);
-            let mut app = demo(&[]);
-            app.skin = skin;
-            let ctx = egui::Context::default();
-            let size = Vec2::new(1320.0, 860.0);
-            frames(&mut app, &ctx, size, vec![vec![], vec![], vec![]]);
-            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(ctx.input(|i| i.time) + 0.05), ..Default::default() };
-            let out = ctx.run(raw, |ctx| app.frame_ui(ctx));
-            let mut xs: Vec<f32> = Vec::new();
-            for cs in &out.shapes {
-                if let egui::Shape::Rect(r) = &cs.shape {
-                    if (r.fill == egui::Color32::from_gray(160) || r.fill == egui::Color32::from_gray(180)) && r.rect.width() == 1.0 && r.rect.height() > 8.0 && r.rect.max.y > size.y - 40.0 {
-                        xs.push(r.rect.min.x);
-                    }
-                }
-            }
-            xs.sort_by(|a, b| a.total_cmp(b));
-            xs
-        };
-        let want_panes = |d: u32, xs: &[f32]| {
-            dpi::set(d);
-            let first = status_pane_w(0);
-            assert!(xs.contains(&first), "{d}: the first pane's line at {first}: {xs:?}");
-            let second = first + status_pane_w(1);
-            assert!(xs.contains(&second), "{d}: the second pane's line at {second}: {xs:?}");
-        };
-        for d in [96, 120, 168, 192] {
-            let xs = lines(Skin::OfficeXp, d);
-            want_panes(d, &xs);
-            // Every shown pane plus the last pane's own line near the grip.
-            assert!(xs.len() >= 3, "{d}: {xs:?}");
-            assert_eq!(lines(Skin::WinXp, d), xs, "{d}: Windows XP draws the same lines");
-            assert!(lines(Skin::Win2000, d).is_empty(), "{d}: Windows 2000 draws none");
-            assert!(lines(Skin::Blue, d).is_empty(), "{d}: the Office 2007 looks draw none");
         }
         dpi::set(96);
     }
@@ -8038,8 +7801,6 @@ mod window_tests {
             "hdrcomment" => vec![C::HdrComment],
             "explorer" => vec![C::ToggleExplorer],
             "vizirs" => vec![C::ToggleVizir(0), C::ToggleVizir(1), C::ToggleVizir(2)],
-            // `skin<k>`: the k-th look of `Skin::ALL`.
-            s if s.starts_with("skin") => s[4..].parse::<usize>().ok().and_then(|k| theme::Skin::ALL.get(k).copied()).map(C::SetSkin).into_iter().collect(),
             _ => vec![],
         };
         // `FV_WINDOW_RECORD=<file.cfg>`: that record instead of the demo
@@ -8105,22 +7866,6 @@ mod window_tests {
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "ratealert") {
             app.dispatch(C::FileParams);
             app.dlg.push_alert("Введите целое число.");
-        }
-        // `FV_WINDOW_SKIN=<win2000|officexp|winxp|office2003|vs2005|black|silver|aqua>`.
-        if let Ok(name) = std::env::var("FV_WINDOW_SKIN") {
-            use theme::Skin;
-            let skin = match name.as_str() {
-                "win2000" => Skin::Win2000,
-                "officexp" => Skin::OfficeXp,
-                "winxp" => Skin::WinXp,
-                "office2003" => Skin::Office2003,
-                "vs2005" => Skin::Vs2005,
-                "black" => Skin::Black,
-                "silver" => Skin::Silver,
-                "aqua" => Skin::Aqua,
-                _ => Skin::Blue,
-            };
-            app.dispatch(app::Command::SetSkin(skin));
         }
         // `FV_WINDOW_STATE=windows`: «Окна» over two documents; `twodocs`:
         // the two documents alone (the tabs' ▾ list).

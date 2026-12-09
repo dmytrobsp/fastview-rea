@@ -874,7 +874,7 @@ impl App {
         let bar = egui::SidePanel::right(egui::Id::new(("pane_toolbar", w as u8))).resizable(false).show_separator_line(false).frame(egui::Frame::none()).exact_width(side + 2.0).show_inside(ui, |ui| {
             let r = ui.max_rect();
             let mut mesh = egui::Mesh::default();
-            let [l, rr] = self.skin.palette().bands.map_or([Color32::from_rgb(227, 239, 255), Color32::from_rgb(177, 211, 255)], |b| b.toolbar);
+            let [l, rr] = [crate::theme::WINDOW, crate::theme::WINDOW];
             for (k, (x0, x1, c0, c1)) in [(0.0, 6.0, l, l), (6.0, side, l, rr), (side, r.width(), rr, rr)].into_iter().enumerate() {
                 let (a, b) = (r.left() + x0, r.left() + x1);
                 for (x, y, c) in [(a, r.top(), c0), (b, r.top(), c1), (b, r.bottom(), c1), (a, r.bottom(), c0)] {
@@ -910,10 +910,10 @@ impl App {
                 let vis = ui.visuals();
                 // Checked: CMFCToolBar's checked face (VM).
                 if checked == &Some(true) {
-                    crate::ribbon::toolbar_checked(ui.painter(), rect, &self.skin.palette());
+                    crate::ribbon::toolbar_checked(ui.painter(), rect, &crate::theme::palette());
                 } else if resp.hovered() && enabled {
                     // The ribbon's hot face (VM, the gold gradient).
-                    crate::ribbon::hot_small(ui.painter(), rect, &self.skin.palette());
+                    crate::ribbon::hot_small(ui.painter(), rect, &crate::theme::palette());
                 }
                 let col = if enabled { vis.text_color() } else { vis.weak_text_color() };
                 paint_tool(ui.painter(), rect, *tool, col);

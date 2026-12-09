@@ -304,17 +304,14 @@ impl App {
         // The tab a double-click landed on (`0x10068d99`: the detach, mode 2).
         let mut double: Option<Pane> = None;
         let mut tabs: Vec<(Pane, egui::Rect)> = Vec::new();
-        // The tab strip (VM, Office 2007 Blue): a (157, 189, 216) line over
-        // the brush (191, 219, 255), 20 px tabs from 4 px in; the front tab
-        // framed (141, 178, 227) on a (224, 233, 246) → (247, 251, 255)
-        // gradient, its bottom edge (154, 187, 230); every label (21, 66,
-        // 139), 6 px in.
-        let brush = self.skin.splitter();
+        // The tab strip: a `line` over the splitter brush, 20 px tabs from 4 px in; the front tab on the `checked` fill
+        // in `accent`, a hot one on `sunken`, flat.
+        let brush = crate::theme::SPLITTER;
         // 24 px, 30 / 34 at 125 % / 150 % (VM), its tabs 4 px less.
         let strip_h = crate::dpi::measured(24.0, 30.0, 34.0);
         let strip = egui::TopBottomPanel::bottom(egui::Id::new(("pane_tabs", v.unit))).show_separator_line(false).exact_height(strip_h).frame(egui::Frame::none().fill(brush)).show_inside(ui, |ui| {
             let band = ui.max_rect();
-            ui.painter().hline(band.x_range(), band.top() + 0.5, egui::Stroke::new(1.0f32, egui::Color32::from_rgb(157, 189, 216)));
+            ui.painter().hline(band.x_range(), band.top() + 0.5, egui::Stroke::new(1.0f32, crate::theme::LINE));
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             ui.add_space(1.0);
             ui.horizontal(|ui| {
@@ -323,7 +320,7 @@ impl App {
                 for p in order.into_iter().filter(|&p| v.mask[p as usize]) {
                     let on = p == v.front;
                     let font = egui::FontId::proportional(crate::dpi::font(12.0));
-                    let ink = egui::Color32::from_rgb(21, 66, 139);
+                    let ink = if on { crate::theme::ACCENT } else { crate::theme::TEXT };
                     let g = ui.painter().layout_no_wrap(pane_title(p).to_string(), font, ink);
                     // An id per pane: the drag follows the tab when it moves.
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(g.size().x + crate::dpi::s(12.0), strip_h - 4.0), egui::Sense::hover());
@@ -336,30 +333,9 @@ impl App {
                     }
                     let pnt = ui.painter();
                     if on {
-                        crate::lanes::gradient(pnt, rect, egui::Color32::from_rgb(224, 233, 246), egui::Color32::from_rgb(247, 251, 255));
-                        let frame = egui::Stroke::new(1.0f32, egui::Color32::from_rgb(141, 178, 227));
-                        pnt.vline(rect.left() + 0.5, rect.y_range(), frame);
-                        pnt.vline(rect.right() - 0.5, rect.y_range(), frame);
-                        pnt.hline(rect.x_range(), rect.bottom() - 0.5, egui::Stroke::new(1.0f32, egui::Color32::from_rgb(154, 187, 230)));
+                        pnt.rect(rect.shrink2(egui::vec2(0.0, 0.5)), crate::theme::RADIUS, crate::theme::CHECKED, egui::Stroke::new(1.0f32, crate::theme::ACCENT));
                     } else if r.hovered() {
-                        // Hot (VM, «Круговая диаграмма» under the pointer):
-                        // the ribbon's hot tab upside down — warm (225, 211,
-                        // 165) at the strip's line to (208, 225, 243) at
-                        // mid-height, then (200, 224, 255) → (197, 222, 254),
-                        // a light last row; a (152, 187, 233) frame at the
-                        // sides and bottom, (239, 246, 255) inside it.
-                        use crate::oscgeom::PixelLines;
-                        let c = |r, g, b| egui::Color32::from_rgb(r, g, b);
-                        let face = rect.shrink2(egui::vec2(1.0, 0.0)).with_max_y(rect.bottom() - 1.0);
-                        let (h, mid) = (face.height(), (face.height() / 2.0).round());
-                        let (hi, frame) = (c(226, 239, 255), egui::Stroke::new(1.0f32, c(152, 187, 233)));
-                        pnt.add(crate::ribbon::gradient_mesh(face, &[(0.0, c(225, 211, 165)), (mid, c(208, 225, 243)), (mid, c(200, 224, 255)), (h - 1.0, c(197, 222, 254)), (h - 1.0, hi), (h, hi)]));
-                        let inner = egui::Stroke::new(1.0f32, c(239, 246, 255));
-                        pnt.px_vline(face.left(), face.top()..=face.bottom() - 2.0, inner);
-                        pnt.px_vline(face.right() - 1.0, face.top()..=face.bottom() - 2.0, inner);
-                        pnt.px_vline(rect.left(), rect.top()..=rect.bottom() - 2.0, frame);
-                        pnt.px_vline(rect.right() - 1.0, rect.top()..=rect.bottom() - 2.0, frame);
-                        pnt.px_hline(rect.left() + 1.0..=rect.right() - 2.0, rect.bottom() - 1.0, frame);
+                        pnt.rect_filled(rect.shrink2(egui::vec2(0.0, 0.5)), crate::theme::RADIUS, crate::theme::SUNKEN);
                     }
                     pnt.galley(egui::pos2(rect.left() + crate::dpi::s(6.0), rect.center().y - g.size().y / 2.0), g, ink);
                     tabs.push((p, r.rect));
@@ -443,7 +419,7 @@ impl App {
     fn pane_body(&mut self, ui: &mut egui::Ui, v: DockView, p: Pane, outer: egui::Rect) {
         use crate::docking::Place;
         let place = self.docks[v.unit].place;
-        let act = pane_caption(ui, &self.skin.palette(), pane_title(p), (place != Place::Floating).then_some(place == Place::AutoHide));
+        let act = pane_caption(ui, &crate::theme::palette(), pane_title(p), (place != Place::Floating).then_some(place == Place::AutoHide));
         // A press on the caption gives the pane the focus (its
         // WM_LBUTTONDOWN `0x10086d23`: SetFocus on the pane or its one
         // child window; WM_RBUTTONDOWN `0x10086f01`: on the pane).
@@ -601,7 +577,7 @@ impl App {
             self.docks[h.unit].extent = Some(ext);
         }
         let body = |app: &mut App, ui: &mut egui::Ui| app.dock_slot(ui, h, edge, &parents);
-        let strip = self.skin.splitter();
+        let strip = crate::theme::SPLITTER;
         match edge {
             Edge::Left | Edge::Right => {
                 let p = if edge == Edge::Left { egui::SidePanel::left(id) } else { egui::SidePanel::right(id) };
@@ -661,7 +637,7 @@ impl App {
                     let gap = if side == Edge::Top { egui::Margin { bottom: 4.0, ..Default::default() } } else { egui::Margin { top: 4.0, ..Default::default() } };
                     let range = 80.0..=(full.y - 120.0).max(80.0);
                     let size = grip_size(ui.ctx(), inner, d, range.clone());
-                    p.resizable(false).show_separator_line(false).frame(egui::Frame::none().fill(self.skin.splitter()).inner_margin(gap)).exact_height(size).show_inside(ui, |ui| {
+                    p.resizable(false).show_separator_line(false).frame(egui::Frame::none().fill(crate::theme::SPLITTER).inner_margin(gap)).exact_height(size).show_inside(ui, |ui| {
                         grip(ui, inner, side, size, range);
                         self.dock_slot(ui, w, edge, parents)
                     });
@@ -674,7 +650,7 @@ impl App {
                     let gap = if side == Edge::Left { egui::Margin { right: 4.0, ..Default::default() } } else { egui::Margin { left: 4.0, ..Default::default() } };
                     let range = 120.0..=(full.x - 120.0).max(120.0);
                     let size = grip_size(ui.ctx(), inner, d, range.clone());
-                    p.resizable(false).show_separator_line(false).frame(egui::Frame::none().fill(self.skin.splitter()).inner_margin(gap)).exact_width(size).show_inside(ui, |ui| {
+                    p.resizable(false).show_separator_line(false).frame(egui::Frame::none().fill(crate::theme::SPLITTER).inner_margin(gap)).exact_width(size).show_inside(ui, |ui| {
                         grip(ui, inner, side, size, range);
                         self.dock_slot(ui, w, edge, parents)
                     });
@@ -827,7 +803,7 @@ impl App {
         }
         let vertical = edge.vertical();
         let screen = ctx.screen_rect();
-        let brush = self.skin.splitter();
+        let brush = crate::theme::SPLITTER;
         // The strip: 23 px across a side edge, 21 along the top / bottom
         // one (VM); the buttons 2 px less across, on its outer side, 4 px
         // in along it.
@@ -1144,7 +1120,7 @@ impl App {
     /// The divider beside a slid-out pane: the splitter's brush, a drag
     /// along the strip's axis across it.
     fn slide_divider(&mut self, ctx: &egui::Context, id: egui::Id, rect: egui::Rect, vertical: bool) -> egui::Response {
-        let brush = self.skin.splitter();
+        let brush = crate::theme::SPLITTER;
         let modal = self.modal_up;
         egui::Area::new(id)
             .order(slid_order(modal))
@@ -1330,12 +1306,10 @@ impl App {
     /// (20 px on a light band, 1 px edge) sits inside it, and the active
     /// document is framed 2 px in its tab's colour.
     fn view_oscillogram(&mut self, ctx: &egui::Context) {
-        let pal = self.skin.palette();
-        // With no document the MDI client shows its own colour, nothing
-        // else (MAINWND/MainClientArea; (164, 195, 235) in blue, seen on
-        // the VM).
+        let pal = crate::theme::palette();
+        // With no document the MDI client shows its own colour, nothing else.
         if self.docs.is_empty() {
-            egui::CentralPanel::default().frame(egui::Frame::none().fill(pal.work_bg)).show(ctx, |ui| self.lanes_ui(ui));
+            egui::CentralPanel::default().frame(egui::Frame::none().fill(pal.sunken)).show(ctx, |ui| self.lanes_ui(ui));
             return;
         }
         if let Some((serial, at)) = self.mdi_drop.take() {
@@ -1362,10 +1336,8 @@ impl App {
             }
         }
         self.doc_tab_rects = vec![egui::Rect::NOTHING; self.docs.len()];
-        // Between the groups each one's resize edge: the document area's
-        // border line, then 4 px of the face (VM, Blue: (213, 228, 242);
-        // the other looks not measured).
-        let face = pal.bands.map_or(pal.ribbon_top, |b| b.bar_bottom);
+        // Between the groups each one's resize edge.
+        let face = pal.sunken;
         egui::CentralPanel::default().frame(egui::Frame::none().fill(face)).show(ctx, |ui| {
             self.layout_groups(ui.max_rect());
             let n = self.group_count();
@@ -1396,9 +1368,9 @@ impl App {
     /// as the active one: the tab strip, the child frame in the tab's
     /// colour, the view (or the preview, in the active group), the border.
     fn doc_group_ui(&mut self, ui: &mut egui::Ui, g: usize, bold: Option<usize>, front_is_active: bool) {
-        let pal = self.skin.palette();
-        let edge = egui::Stroke::new(1.0f32, pal.ribbon_top.gamma_multiply(0.92));
-        egui::Frame::none().fill(pal.ribbon_top).stroke(edge).inner_margin(egui::Margin::same(1.0)).show(ui, |ui| {
+        let pal = crate::theme::palette();
+        let edge = egui::Stroke::new(1.0f32, pal.line);
+        egui::Frame::none().fill(pal.window).stroke(edge).inner_margin(egui::Margin::same(1.0)).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
         // 20 px, 29 / 33 at 125 % / 150 % (VM: MFC's tab height from the
@@ -1409,18 +1381,8 @@ impl App {
             .frame(egui::Frame::none())
             .show_inside(ui, |ui| {
                 let r = ui.max_rect();
-                let band = pal.mdi_tabs.unwrap_or([pal.ribbon_top.gamma_multiply(0.95), pal.ribbon_top.lerp_to_gamma(egui::Color32::WHITE, 0.5)]);
-                let mut mesh = egui::Mesh::default();
-                for (p, c) in [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()].into_iter().zip([band[0], band[0], band[1], band[1]]) {
-                    mesh.colored_vertex(p, c);
-                }
-                mesh.add_triangle(0, 1, 2);
-                mesh.add_triangle(0, 2, 3);
-                ui.painter().add(egui::Shape::mesh(mesh));
-                // The row's bottom line (VM, Blue: (185, 208, 237)).
-                if let Some(bands) = pal.bands {
-                    ui.painter().hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0f32, bands.mdi_border));
-                }
+                ui.painter().rect_filled(r, 0.0, pal.sunken);
+                ui.painter().hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0f32, pal.line));
                 self.doc_tabs(ui, g, bold);
             });
         let (r, g, b) = crate::app::TAB_COLORS[self.active_doc().and_then(|d| d.tab_color).unwrap_or(0)];
@@ -1472,18 +1434,6 @@ impl App {
                 p.px_hline(l + 1.0..=r_ - 2.0, b_ - 2.0, line(227));
                 p.px_vline(r_ - 2.0, t + 1.0..=b_ - 2.0, line(227));
             });
-        // The document area's 1 px border, inside (VM, Office 2007
-        // Blue: (185, 208, 237); the other looks keep the band's
-        // shade, not measured).
-        if let Some(bands) = pal.bands {
-            let r = ui.max_rect().expand(1.0);
-            let b = egui::Stroke::new(1.0f32, bands.mdi_border);
-            let p = ui.painter();
-            p.px_hline(r.left()..=r.right() - 1.0, r.top(), b);
-            p.px_hline(r.left()..=r.right() - 1.0, r.bottom() - 1.0, b);
-            p.px_vline(r.left(), r.top()..=r.bottom() - 1.0, b);
-            p.px_vline(r.right() - 1.0, r.top()..=r.bottom() - 1.0, b);
-        }
         });
     }
 
@@ -1493,11 +1443,8 @@ impl App {
         let win = self.mdi_wins[g];
         let v = self.mdi_vertical;
         let strip = if v { egui::Rect::from_min_max(egui::pos2(win.right() - 5.0, win.top()), win.max) } else { egui::Rect::from_min_max(egui::pos2(win.left(), win.bottom() - 5.0), win.max) };
-        // The document area's border colour for the line (VM, Blue: (185,
-        // 208, 237)), the face after it; the other looks not measured.
-        let pal = self.skin.palette();
-        let line = pal.bands.map_or(pal.ribbon_top.gamma_multiply(0.92), |b| b.mdi_border);
-        let face = pal.bands.map_or(pal.ribbon_top, |b| b.bar_bottom);
+        let pal = crate::theme::palette();
+        let (line, face) = (pal.line, pal.sunken);
         ui.painter().rect_filled(strip, 0.0, face);
         if v {
             ui.painter().px_vline(strip.left(), strip.y_range(), egui::Stroke::new(1.0f32, line));
@@ -1629,7 +1576,7 @@ impl App {
         }
         self.pane_grid.push(grid.response.rect);
         let grid_menu = (ui.rect_contains_pointer(grid.response.rect) && ui.input(|i| i.pointer.secondary_clicked())).then(|| ui.ctx().pointer_interact_pos()).flatten();
-        let strip_col = self.skin.splitter();
+        let strip_col = crate::theme::SPLITTER;
         egui::CentralPanel::default().frame(egui::Frame::none()).show_inside(ui, |ui| {
             // The splitter (VM): a 1 px (100, 100, 100) line under the grid,
             // then 5 px of the frame's splitter brush (`0x438110`).
@@ -1741,11 +1688,8 @@ impl App {
         }
         let list_id = ui.id().with("fv_grid_type_list");
         if selected == type_key {
-            // Office 2007 Blue (VM): a 14 px button shading (226, 238, 255)
-            // → (196, 221, 255) down the row, a 5 / 3 / 1 px (86, 125, 177)
-            // arrow 6 rows down; the other looks a grey box.
-            let blue = self.skin.palette().bands.is_some_and(|b| b.panel_sep.is_some());
-            let bt = egui::Rect::from_min_max(egui::pos2(vr.right() - crate::dpi::s(if blue { 14.0 } else { 15.0 }), vr.top()), vr.max);
+            // A 15 px drop-down button: `sunken`, `pressed` under the pointer, a flat arrow.
+            let bt = egui::Rect::from_min_max(egui::pos2(vr.right() - crate::dpi::s(15.0), vr.top()), vr.max);
             let hot = combo.hovered() && ui.ctx().pointer_hover_pos().is_some_and(|q| bt.contains(q));
             // Pressed (VM): while its list is down and after the list
             // closes by a key, until the next press — a (251, 140, 61)
@@ -1756,22 +1700,9 @@ impl App {
                 ui.data_mut(|d| d.remove::<bool>(down_id));
             }
             let down = open || ui.data(|d| d.get_temp::<bool>(down_id).unwrap_or(false));
-            if blue {
-                let (top, bottom) = if hot || down { (egui::Color32::from_rgb(252, 153, 61), egui::Color32::from_rgb(254, 181, 89)) } else { (egui::Color32::from_rgb(226, 238, 255), egui::Color32::from_rgb(196, 221, 255)) };
-                ui.painter().add(crate::ribbon::gradient_mesh(bt, &[(0.5, top), (bt.height() - 0.5, bottom)]));
-                if hot || down {
-                    ui.painter().rect_filled(egui::Rect::from_min_size(bt.min, egui::vec2(1.0, bt.height())), 0.0, egui::Color32::from_rgb(251, 140, 61));
-                }
-                let ink = egui::Color32::from_rgb(86, 125, 177);
-                for (k, (dx, w)) in [(5.0, 5.0), (6.0, 3.0), (7.0, 1.0)].into_iter().enumerate() {
-                    let y = bt.top() + 6.0 + k as f32;
-                    ui.painter().rect_filled(egui::Rect::from_min_size(egui::pos2(bt.left() + dx, y), egui::vec2(w, 1.0)), 0.0, ink);
-                }
-            } else {
-                ui.painter().rect_filled(bt, 0.0, if hot { egui::Color32::from_rgb(253, 170, 78) } else { egui::Color32::from_gray(240) });
-                let c = bt.center();
-                ui.painter().add(egui::Shape::convex_polygon(vec![egui::pos2(c.x - 3.0, c.y - 1.0), egui::pos2(c.x + 3.0, c.y - 1.0), egui::pos2(c.x, c.y + 2.0)], TEXT, egui::Stroke::NONE));
-            }
+            ui.painter().rect_filled(bt, 0.0, if hot || down { crate::theme::PRESSED } else { crate::theme::SUNKEN });
+            let c = bt.center();
+            ui.painter().add(egui::Shape::convex_polygon(vec![egui::pos2(c.x - 3.0, c.y - 1.0), egui::pos2(c.x + 3.0, c.y - 1.0), egui::pos2(c.x, c.y + 2.0)], TEXT, egui::Stroke::NONE));
             if combo.clicked() && ui.ctx().pointer_interact_pos().is_some_and(|q| bt.contains(q)) {
                 let open = !ui.data(|d| d.get_temp::<bool>(list_id.with("open")).unwrap_or(false));
                 ui.data_mut(|d| d.insert_temp(list_id.with("open"), open));
@@ -2403,31 +2334,19 @@ fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pin
     if resp.secondary_clicked() {
         act.menu = resp.interact_pointer_pos();
     }
-    let band = pal.pane_caption();
     let p = ui.painter();
-    let ink = match pal.pane_cap {
-        // The older looks' captions (VM): a gradient or flat, their text.
-        Some([top, bottom, text]) => {
-            crate::lanes::gradient(p, rect, top, bottom);
-            text
-        }
-        None => {
-            p.rect_filled(rect, 0.0, band);
-            // The line over it: the bar gradient's bottom colour (VM).
-            let top = pal.bands.map_or(band.lerp_to_gamma(egui::Color32::WHITE, 0.4), |b| b.bar_bottom);
-            p.px_hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0f32, top));
-            pal.text
-        }
-    };
+    p.rect_filled(rect, 0.0, pal.sunken);
+    p.px_hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0f32, pal.line));
+    let ink = pal.text;
     let font = egui::FontId::proportional(crate::dpi::font(12.0));
     p.with_clip_rect(rect.shrink2(egui::vec2(0.0, 0.0)).with_max_x(rect.right() - s(34.0)))
         .text(egui::pos2(rect.left() + s(4.0), rect.center().y), egui::Align2::LEFT_CENTER, title, font, ink);
-    let glyph = egui::Color32::from_rgb(86, 125, 177);
+    let glyph = pal.icon;
     let button = |ui: &mut egui::Ui, centre: egui::Pos2, salt: &str| {
         let r = egui::Rect::from_center_size(centre, egui::vec2(s(15.0), s(15.0)));
         let b = ui.interact(r, ui.id().with(("fv_pane_btn", salt)), egui::Sense::click());
         if b.hovered() {
-            ui.painter().rect(r, 0.0, pal.accent_soft, egui::Stroke::new(1.0f32, pal.accent_border));
+            ui.painter().rect(r, crate::theme::RADIUS, pal.sunken, egui::Stroke::new(1.0f32, pal.border));
         }
         b
     };

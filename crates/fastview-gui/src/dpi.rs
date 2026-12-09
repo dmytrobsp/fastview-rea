@@ -189,6 +189,7 @@ pub fn dy(px: f32) -> f32 {
 /// evenly (the identity at `h == n`). The 24-row status bitmaps are the exception: their first 8 rows are single
 /// rows (each shown once on a bar taller than 24 rows), the other 16 form eight groups of rows, each group drawn as many
 /// rows tall as the bar's height leaves (#285).
+#[cfg(test)]
 pub fn stretch_row(i: usize, h: usize, n: usize) -> usize {
     // The 24-row status bitmaps (#285, clone, the original at 100 - 200 %): the first 8 rows stay single, the other 16
     // are 8 groups (2, 2, 2, 2, 2, 3, 2, 1 rows) each drawn this many rows tall, by the bar's height.

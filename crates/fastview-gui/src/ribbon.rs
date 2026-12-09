@@ -6,7 +6,6 @@
 use crate::app::{App, Command, Pane, ValueMode};
 use crate::icons::{self, Icon};
 use crate::oscgeom::PixelLines;
-use crate::theme::Skin;
 use crate::tips::{self, TipImage};
 use crate::dpi::{img, s};
 use eframe::egui::{self, Color32, RichText};
@@ -65,78 +64,6 @@ fn orb_dy() -> f32 {
     crate::dpi::measured5([-1.0, -3.0, -4.0, -4.0, -6.0]) + caption_pad()
 }
 
-/// The quick-access toolbar of the Office 2007 looks as the original lays it out (clone, 100 - 200 %, maximised; hot
-/// faces, the glass's rim, its right edge's profile): the glass's rows from `top` to `bottom` inclusive, the buttons'
-/// faces from the row under the glass's top to its bottom, three 22 / 26 / 30 / 34 / 38 px buttons from `x0`, the print
-/// button and its arrow after them, the customise arrow's face 2 rows higher and shorter; a normal window's frame adds
-/// its extra rows to every row.
-struct QatGeom {
-    top: f32,
-    bottom: f32,
-    /// The last rows of the buttons' faces and of the customise arrow's.
-    face_bottom: f32,
-    custom_bottom: f32,
-    x0: f32,
-    button: f32,
-    print: f32,
-    arrow: f32,
-    custom_x: f32,
-    custom: f32,
-    right: f32,
-    /// The glass's right edge: the top and bottom corners' radii, across and down.
-    arcs: [f32; 4],
-}
-
-fn qat_geom() -> QatGeom {
-    let m = crate::dpi::measured5;
-    let dy = caption_pad();
-    QatGeom {
-        top: m([5.0, 5.0, 2.0, 3.0, 2.0]) + dy,
-        bottom: m([25.0, 31.0, 42.0, 56.0, 71.0]) + dy,
-        face_bottom: m([25.0, 31.0, 41.0, 56.0, 71.0]) + dy,
-        custom_bottom: m([23.0, 29.0, 40.0, 56.0, 70.0]) + dy,
-        x0: m([49.0, 60.0, 72.0, 83.0, 94.0]),
-        button: m([22.0, 26.0, 30.0, 34.0, 38.0]),
-        print: m([19.0, 23.0, 27.0, 32.0, 35.0]),
-        arrow: m([14.0, 16.0, 19.0, 20.0, 23.0]),
-        custom_x: m([139.0, 164.0, 191.0, 216.0, 241.0]),
-        custom: m([13.0, 18.0, 25.0, 32.0, 40.0]),
-        right: m([131.0, 156.0, 182.0, 206.0, 231.0]),
-        arcs: [7.0, m([9.0, 11.0, 16.0, 22.0, 28.0]), m([7.0, 7.0, 5.0, 3.0, 3.0]), m([7.0, 8.0, 10.0, 11.0, 16.0])],
-    }
-}
-
-impl QatGeom {
-    /// The face of the `n`-th item: 0 / 1 the first two buttons, 2 the print button, 3 its arrow, 4 the customise arrow.
-    fn face(&self, n: usize, origin: egui::Pos2) -> egui::Rect {
-        let (x, w) = match n {
-            0 | 1 => (self.x0 + n as f32 * self.button, self.button),
-            2 => (self.x0 + 2.0 * self.button, self.print),
-            3 => (self.x0 + 2.0 * self.button + self.print, self.arrow),
-            _ => (self.custom_x, self.custom),
-        };
-        let (t, b) = if n == 4 { (self.top - 1.0, self.custom_bottom + 1.0) } else { (self.top + 1.0, self.face_bottom + 1.0) };
-        egui::Rect::from_min_max(origin + egui::vec2(x, t), origin + egui::vec2(x + w, b))
-    }
-
-    /// The glass's outline: the left end straight (hidden behind the application button), the right end's two corners
-    /// quarter ellipses.
-    fn outline(&self, origin: egui::Pos2, left: f32) -> Vec<egui::Pos2> {
-        let [rt, ht, rb, hb] = self.arcs;
-        let (t, b, r) = (origin.y + self.top + 0.5, origin.y + self.bottom + 0.5, origin.x + self.right + 0.5);
-        let mut v = vec![egui::pos2(left, t)];
-        for i in 0..=10 {
-            let a = std::f32::consts::FRAC_PI_2 * i as f32 / 10.0;
-            v.push(egui::pos2(r - rt + rt * a.sin(), t + ht - ht * a.cos()));
-        }
-        for i in 0..=10 {
-            let a = std::f32::consts::FRAC_PI_2 * i as f32 / 10.0;
-            v.push(egui::pos2(r - rb + rb * a.cos(), b - hb + hb * a.sin()));
-        }
-        v.push(egui::pos2(left, b));
-        v
-    }
-}
 
 /// The tab row: from the caption's end to the body's top line (23 / 30 / 35 / 40 / 44 maximised, 23 / 29 / 33 / 38 /
 /// 41 in a normal window).
@@ -188,50 +115,20 @@ fn small_h() -> f32 {
 
 impl App {
     pub fn ribbon_ui(&mut self, ui: &mut egui::Ui) {
-        let p = self.skin.palette();
+        let p = crate::theme::palette();
         let mut cmds: Vec<Command> = Vec::new();
         self.kt_rects.clear();
 
-        // The quick-access toolbar's row is the frame's caption, which
-        // Windows 11's DWM paints white in every look (VM: rows 0–29); the
-        // tab strip below it (30–52) is the look's band — Office 2007 Blue
-        // (191, 219, 255), Black (83, 83, 83), … — and the ribbon body
-        // below that the lighter `tab_active` fill.
+        // The quick-access toolbar's row is the caption, white; the tab strip below it and the body are `window`.
         let full = ui.max_rect();
-        // The body's bottom line (row 143, L9.225): the tooltips open under it.
+        // The body's bottom line: the tooltips open under it.
         crate::tips::set_ribbon_bottom(ui.ctx(), full.min.y + ribbon_bottom());
-        ui.painter().rect_filled(egui::Rect::from_min_size(full.min, egui::vec2(full.width(), caption_h())), 0.0, Color32::WHITE);
-        let band = egui::Rect::from_min_size(full.min + egui::vec2(0.0, caption_h()), egui::vec2(full.width(), tab_row_h()));
-        paint_v_gradient(ui, band, p.ribbon_top, p.ribbon_bottom);
+        ui.painter().rect_filled(egui::Rect::from_min_size(full.min, egui::vec2(full.width(), caption_h() + tab_row_h())), 0.0, p.window);
 
-        // The Office 2007 looks' round application button, 45 × 45 at the
-        // top left over both rows (`SetApplicationButton` with (45, 45),
-        // `0x472fef`; its image 570 is the original's — ours the logo).
-        // The older looks' flat button is 41 px about the same centre (VM).
-        let orb_d = s(if p.orb_flat.is_some() { 41.0 } else { 45.0 });
+        // The application button, flat, 41 px over both rows at the top left (unit f removes it).
+        let orb_d = s(41.0);
         let dy = orb_dy();
-        let glass_look = p.app_orb.is_some() && p.orb_flat.is_none();
-        let orb = p.app_orb.map(|c| (egui::Rect::from_center_size(full.min + egui::vec2(s(3.0) + s(45.0) / 2.0, s(2.0) + s(45.0) / 2.0 + dy), egui::vec2(orb_d, orb_d)), c));
-        // Office 2007's quick-access toolbar in the caption: its glass
-        // frame (RIBBON_CAPTION_QA_GLASS, VM): from under the orb to x 131,
-        // y 6–26, a (173, 176, 184) edge round a light face, the right
-        // end rounded; a white disc 25.5 px about the orb's centre cuts its
-        // left end, a grey arc along the cut.
-        if orb.is_some() && p.orb_flat.is_none() {
-            let c = full.min + egui::vec2(s(22.0), s(25.0) + dy);
-            let geom = qat_geom();
-            // (the orb's centre, `paint_orb`)
-            let outline = geom.outline(full.min, c.x);
-            let glass = egui::Rect::from_min_max(egui::pos2(c.x, full.min.y + geom.top), egui::pos2(full.min.x + geom.right + 1.0, full.min.y + geom.bottom + 1.0));
-            let k = crate::dpi::k();
-            let painter = ui.painter();
-            // The rim along the top, the right end and the bottom only: the left end lies behind the application button.
-            painter.add(egui::Shape::convex_polygon(outline.clone(), Color32::from_rgb(232, 237, 241), egui::Stroke::NONE));
-            painter.add(egui::Shape::line(outline, egui::Stroke::new(1.0f32, Color32::from_rgb(173, 176, 184))));
-            let cut = painter.with_clip_rect(glass);
-            cut.circle_filled(c, 25.5 * k, Color32::WHITE);
-            cut.circle_stroke(c, 25.5 * k, egui::Stroke::new(1.0f32, Color32::from_rgb(205, 207, 211)));
-        }
+        let orb = Some((egui::Rect::from_center_size(full.min + egui::vec2(s(3.0) + s(45.0) / 2.0, s(2.0) + s(45.0) / 2.0 + dy), egui::vec2(orb_d, orb_d)), [p.window, p.sunken, p.pressed]));
         // The rows touch: the caption 30 px, the tab strip 23 px, then the
         // body's frame (VM: rows 0–29, 30–52, the line at 53).
         let row_gap = ui.spacing().item_spacing.y;
@@ -439,101 +336,58 @@ impl App {
             // customise arrow outside the glass (VM).
             let qat_spacing = ui.spacing().item_spacing.x;
             ui.spacing_mut().item_spacing.x = 0.0;
-            if glass_look {
-                // The original's own rows and widths at every scale (`QatGeom`): the buttons' faces from the row
-                // under the glass's top to its bottom.
-                let geom = qat_geom();
-                let origin = full.min;
-                for (n, (icon, cmd)) in [(Icon::Open, Command::Open), (Icon::Save, Command::Save), (Icon::Print, Command::Print)].into_iter().enumerate() {
-                    let enabled = match n {
-                        0 => true,
-                        1 => self.can_save(),
-                        _ => has_doc,
-                    };
-                    let face = geom.face(n, origin);
-                    let r = ui.add_enabled_ui(enabled, |ui| qat_button_at(ui, p, icon, face, ("fv_qat", n))).inner;
-                    if let Some((title, desc)) = tips::cmd_tip(&cmd) {
-                        tips::qat_tip(ui, &r, TipImage::Small(icon), title, desc);
-                    }
-                    self.kt_rects.push((crate::keytips::Target::Qat(n), r.rect, enabled));
-                    if r.clicked() {
-                        cmds.push(cmd);
-                    }
-                    if r.secondary_clicked() {
-                        open_min_menu(ui, r.rect.left_bottom());
-                    }
-                    if n == 2 {
-                        let arrow = ui.add_enabled_ui(enabled, |ui| qat_arrow_at(ui, p, geom.face(3, origin), origin, false, "fv_qat_print_arrow")).inner;
-                        if let Some((title, desc)) = tips::cmd_tip(&Command::Print) {
-                            tips::qat_tip(ui, &arrow, TipImage::Small(Icon::Print), title, desc);
-                        }
-                        if arrow.clicked() {
-                            open_qat_menu(ui, QatMenu::Print, r.rect.left_bottom());
-                        }
-                    }
-                }
-                let custom = qat_arrow_at(ui, p, geom.face(4, origin), origin, true, "fv_qat_custom");
-                tips::qat_tip(ui, &custom, TipImage::None, "", "Настройка панели быстрого доступа");
-                // The title's free space starts after it.
-                ui.add_space((custom.rect.right() - ui.cursor().min.x).max(0.0));
-                ui.spacing_mut().item_spacing.x = qat_spacing;
-                // Its menu right under the button (VM: the border under the pressed look's rows).
-                if custom.clicked() || custom.secondary_clicked() {
-                    open_min_menu(ui, custom.rect.left_bottom());
-                }
+            if orb.is_some() {
+                let to = full.min.x + s(49.0) - ui.cursor().min.x;
+                ui.add_space(to.max(0.0));
             } else {
-                if orb.is_some() {
-                    let to = full.min.x + s(49.0) - ui.cursor().min.x;
-                    ui.add_space(to.max(0.0));
-                } else {
-                    ui.add_space(4.0);
+                ui.add_space(4.0);
+            }
+            for (n, (icon, cmd)) in [(Icon::Open, Command::Open), (Icon::Save, Command::Save), (Icon::Print, Command::Print)]
+            .into_iter()
+            .enumerate()
+            {
+                // Сохранить / Печать have no handler without a document
+                // (MFC disables them); Сохранить is greyed for a .sto record
+                // (`0x475750`).
+                let enabled = match n {
+                    0 => true,
+                    1 => self.can_save(),
+                    _ => has_doc,
+                };
+                let r = ui.add_enabled_ui(enabled, |ui| qat_button(ui, p, icon)).inner;
+                if let Some((title, desc)) = tips::cmd_tip(&cmd) {
+                    tips::qat_tip(ui, &r, TipImage::Small(icon), title, desc);
                 }
-                for (n, (icon, cmd)) in [(Icon::Open, Command::Open), (Icon::Save, Command::Save), (Icon::Print, Command::Print)]
-                .into_iter()
-                .enumerate()
-                {
-                    // Сохранить / Печать have no handler without a document
-                    // (MFC disables them); Сохранить is greyed for a .sto record
-                    // (`0x475750`).
-                    let enabled = match n {
-                        0 => true,
-                        1 => self.can_save(),
-                        _ => has_doc,
-                    };
-                    let r = ui.add_enabled_ui(enabled, |ui| qat_button(ui, p, icon)).inner;
-                    if let Some((title, desc)) = tips::cmd_tip(&cmd) {
-                        tips::qat_tip(ui, &r, TipImage::Small(icon), title, desc);
-                    }
-                    self.kt_rects.push((crate::keytips::Target::Qat(n), r.rect, enabled));
-                    if r.clicked() {
-                        cmds.push(cmd);
-                    }
-                    if r.secondary_clicked() {
-                        open_min_menu(ui, r.rect.left_bottom());
-                    }
-                    if n == 2 {
-                        let arrow = ui.add_enabled_ui(enabled, |ui| qat_arrow(ui, p, false)).inner;
-                        // The arrow's tip is the print button's (VM).
-                        if let Some((title, desc)) = tips::cmd_tip(&Command::Print) {
-                            tips::qat_tip(ui, &arrow, TipImage::Small(Icon::Print), title, desc);
-                        }
-                        if arrow.clicked() {
-                            open_qat_menu(ui, QatMenu::Print, r.rect.left_bottom());
-                        }
-                    }
+                self.kt_rects.push((crate::keytips::Target::Qat(n), r.rect, enabled));
+                if r.clicked() {
+                    cmds.push(cmd);
                 }
-                ui.add_space(s(14.5));
-                // The customise arrow: one item, «Свернуть ленту».
-                let custom = qat_arrow(ui, p, true);
-                // A plain one-line tip (mfc120rus 17096).
-                tips::qat_tip(ui, &custom, TipImage::None, "", "Настройка панели быстрого доступа");
-                ui.spacing_mut().item_spacing.x = qat_spacing;
-                // Its menu right under the button's own 20 px (VM: the border at
-                // y 24, under the pressed look's 18–23).
-                if custom.clicked() || custom.secondary_clicked() {
-                    open_min_menu(ui, custom.rect.left_bottom() - egui::vec2(0.0, s(2.0)));
+                if r.secondary_clicked() {
+                    open_min_menu(ui, r.rect.left_bottom());
+                }
+                if n == 2 {
+                    let arrow = ui.add_enabled_ui(enabled, |ui| qat_arrow(ui, p, false)).inner;
+                    // The arrow's tip is the print button's (VM).
+                    if let Some((title, desc)) = tips::cmd_tip(&Command::Print) {
+                        tips::qat_tip(ui, &arrow, TipImage::Small(Icon::Print), title, desc);
+                    }
+                    if arrow.clicked() {
+                        open_qat_menu(ui, QatMenu::Print, r.rect.left_bottom());
+                    }
                 }
             }
+            ui.add_space(s(14.5));
+            // The customise arrow: one item, «Свернуть ленту».
+            let custom = qat_arrow(ui, p, true);
+            // A plain one-line tip (mfc120rus 17096).
+            tips::qat_tip(ui, &custom, TipImage::None, "", "Настройка панели быстрого доступа");
+            ui.spacing_mut().item_spacing.x = qat_spacing;
+            // Its menu right under the button's own 20 px (VM: the border at
+            // y 24, under the pressed look's 18–23).
+            if custom.clicked() || custom.secondary_clicked() {
+                open_min_menu(ui, custom.rect.left_bottom() - egui::vec2(0.0, s(2.0)));
+            }
+        
             // The caption row (the ribbon's own, `bReplaceFrameCaption`,
             // over DWM's frame — L9.150): the title centred in the free
             // space between the quick-access toolbar and the system
@@ -569,7 +423,7 @@ impl App {
                     // not (VM: 1305.5 of 2560, 1193 of a 216–2120 window),
                     // rows 11–22 maximised, 2 / 3 px lower (the frame's top border) in a normal window.
                     let mid = ui.ctx().screen_rect().center().x + s(25.0);
-                    let x = if self.skin == Skin::Aqua { free.left() + s(4.0) } else { (mid - w / 2.0).min(free.right() - w).max(free.left()) };
+                    let x = (mid - w / 2.0).min(free.right() - w).max(free.left());
                     let y = free.center().y - g.size().y / 2.0 + 1.0;
                     ui.painter().with_clip_rect(free).galley(egui::pos2(x, y), g, Color32::BLACK);
                 });
@@ -588,13 +442,11 @@ impl App {
                 self.orb_ui(ui, orb, p);
                 let r = ribbon_tab(ui, "Просмотр для печати", p);
                 self.kt_rects.push((crate::keytips::Target::PreviewTab, r.rect, true));
-                // «Стиль» and Help stay on the right (VM).
-                self.tab_row_right(ui, p, &mut cmds);
             });
             if !self.ribbon_minimized {
                 egui::Frame::none()
-                    .fill(p.tab_active)
-                    .stroke(egui::Stroke::new(1.0f32, p.group_border))
+                    .fill(p.window)
+                    .stroke(egui::Stroke::new(1.0f32, p.line))
                     .inner_margin(egui::Margin { left: 4.0, right: 6.0, top: 2.0, bottom: 2.0 })
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = row_gap;
@@ -630,19 +482,14 @@ impl App {
             if r.secondary_clicked() {
                 open_min_menu(ui, r.rect.left_bottom());
             }
-            self.tab_row_right(ui, p, &mut cmds);
         });
 
         // ---- Row 3: ribbon body (fixed height; hidden when minimised) ----
         if !self.ribbon_minimized {
-            // The category body's gradient behind it (set below). Its
-            // content from row 56: a panel's frame there, its buttons from
-            // 58 (VM).
-            let body_bg = ui.painter().add(egui::Shape::Noop);
-            let blue = p.bands.is_some_and(|b| b.panel_sep.is_some());
+            // The category body: flat, one line round it.
             let body = egui::Frame::none()
-                .fill(if p.body.is_some() { Color32::TRANSPARENT } else { p.tab_active })
-                .stroke(egui::Stroke::new(1.0f32, if blue { Color32::TRANSPARENT } else { p.group_border }))
+                .fill(p.window)
+                .stroke(egui::Stroke::new(1.0f32, p.line))
                 .inner_margin(egui::Margin { left: 4.0, right: 6.0, top: 2.0, bottom: 2.0 })
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = row_gap;
@@ -699,15 +546,6 @@ impl App {
                         self.ribbon_home(ui, &mut cmds);
                     });
                 });
-            if blue {
-                ui.painter().set(body_bg, egui::Shape::Vec(body_2007(body.response.rect)));
-                if let Some(t) = ui.ctx().data(|d| d.get_temp::<egui::Rect>(egui::Id::new("fv_active_tab"))) {
-                    active_tab_open_row(ui.painter(), t);
-                }
-            } else if let Some([top, dip, bottom]) = p.body {
-                let r = body.response.rect;
-                ui.painter().set(body_bg, gradient_mesh(r, &[(0.0, top), (18.0, dip), (r.height(), bottom)]));
-            }
             // A right-click anywhere on the body, its buttons included.
             let at = ui.input(|i| i.pointer.secondary_clicked().then_some(i.pointer.interact_pos()).flatten());
             if let Some(q) = at.filter(|q| body.response.rect.contains(*q)) {
@@ -723,7 +561,7 @@ impl App {
     }
 
     fn ribbon_home(&mut self, ui: &mut egui::Ui, cmds: &mut Vec<Command>) {
-        let p = self.skin.palette();
+        let p = crate::theme::palette();
         // Объединение
         // Steps (`Repos` `0x101227d5`): the small column goes icon-only.
         ribbon_group(ui, p, "Объединение", 1, |ui, step| {
@@ -927,120 +765,17 @@ impl App {
         });
     }
 
-    /// «Стиль» on the right of the tab row (§2.5).
-    fn tab_row_right(&mut self, ui: &mut egui::Ui, p: crate::theme::Palette, cmds: &mut Vec<Command>) {
-        // §2.5: «Стиль» on the right of the tab row: flat (VM, Office 2007 Blue), with MFC's
-        // small menu arrow, framed only under the pointer, in the tab ink. The «?» button is gone (#318).
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let row = tab_row_h() - 1.0;
-            let open_menu = self.top_menu.as_ref().map(|(m, _)| *m);
-            // «Стиль» (menu 200): the radio entry of the current look,
-            // persisted as `ApplicationLook`.
-            // 51 px wide (VM).
-            let (sr, style) = ui.allocate_exact_size(egui::vec2(s(51.0), row), egui::Sense::click());
-            tab_row_hot(ui, &style, &p, open_menu == Some(TopMenu::Style));
-            ui.painter().text(egui::pos2(sr.right() - crate::dpi::half(46.5), sr.center().y), egui::Align2::LEFT_CENTER, "Стиль", egui::FontId::proportional(crate::dpi::font(12.0)), p.text);
-            menu_arrow(ui.painter(), egui::pos2(sr.right() - crate::dpi::half(5.5), sr.center().y - 1.0));
-            // Its own tip and description (strings 287 / 288, VM).
-            tips::pointer_tip(ui, &style, TipImage::Blank, "Изменить стиль оформления", "Выберите одну из тем Office 2007", true);
-            if style.clicked() {
-                self.open_top_menu(ui.ctx(), TopMenu::Style, style.rect);
-            }
-        });
-        self.top_menu_frame(ui.ctx(), cmds);
-    }
 
-}
-
-/// A tab-row button's frame under the pointer, or pressed while its menu
-/// is open (VM, Office 2007 Blue, «Стиль»: the small buttons' hot and
-/// checked faces).
-fn tab_row_hot(ui: &egui::Ui, r: &egui::Response, p: &crate::theme::Palette, open: bool) {
-    // On whole pixels, from the tab row's top (VM: rows 30–51).
-    let rect = egui::Rect::from_min_max(r.rect.min.floor(), r.rect.max.floor()).translate(egui::vec2(0.0, -1.0));
-    if office2007(p) {
-        if open {
-            checked_bg(ui.painter(), rect, p, false);
-        } else if r.hovered() {
-            hot_small(ui.painter(), rect, p);
-        }
-    } else if open || r.hovered() {
-        ui.painter().rect(r.rect, 2.0f32, p.accent_soft.gamma_multiply(0.5f32), egui::Stroke::new(1.0f32, p.accent_border));
-    }
-}
-
-/// MFC's small menu arrow (VM): rows of 5, 3 and 1 px in (86, 125, 177)
-/// from `at` (its top-left), a white pixel on either end of the lower two.
-fn menu_arrow(p: &egui::Painter, at: egui::Pos2) {
-    let (x, y) = (at.x.round(), at.y.round());
-    let px = |dx: f32, dy: f32, w: f32, c: Color32| p.rect_filled(egui::Rect::from_min_size(egui::pos2(x + dx, y + dy), egui::vec2(w, 1.0)), 0.0, c);
-    let ink = Color32::from_rgb(86, 125, 177);
-    px(0.0, 0.0, 5.0, ink);
-    px(1.0, 1.0, 3.0, ink);
-    px(2.0, 2.0, 1.0, ink);
-    for (dx, dy) in [(0.0, 1.0), (4.0, 1.0), (1.0, 2.0), (3.0, 2.0)] {
-        px(dx, dy, 1.0, Color32::WHITE);
-    }
 }
 
 impl App {
-    /// Open a tab-row menu under its button, the original's width (its
-    /// font's) ending 1.5 px past the button's right, a pixel up (VM:
-    /// «Стиль»'s at (2369, 52)); a ribbon button's menu, without pads.
-    pub(crate) fn open_top_menu(&mut self, ctx: &egui::Context, kind: TopMenu, button: egui::Rect) {
-        let width = match kind {
-            TopMenu::Style => 160.0,
-        };
-        let at = egui::pos2(button.right() + 1.5 - width, button.bottom() - 1.0);
-        self.top_menu = Some((kind, crate::popmenu::PopMenu::new(ctx.cumulative_pass_nr(), at).unpadded().anchored(button.top())));
-    }
-
-    /// The open tab-row menu, as the original's popups.
-    fn top_menu_frame(&mut self, ctx: &egui::Context, cmds: &mut Vec<Command>) {
-        use crate::popmenu::{Entry, Mark};
-        let Some((kind, mut menu)) = self.top_menu else { return };
-        if menu.serial == ctx.cumulative_pass_nr() {
-            // Not the frame of the click that opened it.
-            self.top_menu = Some((kind, menu));
-            return;
-        }
-        #[derive(Clone)]
-        enum Pick {
-            Skin(Skin),
-        }
-        let entries: Vec<Entry<Pick>> = match kind {
-            TopMenu::Style => {
-                let mut e: Vec<Entry<Pick>> = Skin::ALL
-                    .into_iter()
-                    // MENU 202's texts with their mnemonics (VM: underlined).
-                    .zip(["Windows &2000", "Office &XP", "&Windows XP", "Office 200&3", "Visual Studio.NET 200&5"])
-                    .map(|(s, name)| Entry::item(name, true, Mark::Radio(self.skin == s), Pick::Skin(s)))
-                    .collect();
-                let sub = Skin::ALL[5..]
-                    .iter()
-                    .copied()
-                    .zip(["&Голубой стиль", "Ч&ерный стиль", "&Серебристый стиль", "&Зеленовато-голубой стиль"])
-                    .map(|(s, name)| Entry::item(name, true, Mark::Radio(self.skin == s), Pick::Skin(s)))
-                    .collect();
-                e.push(Entry::sub("Office 200&7", sub));
-                e
-            }
-        };
-        let out = crate::popmenu::show(ctx, "fv_top_menu", &mut menu, &entries);
-        if let Some(Pick::Skin(s)) = out.chosen {
-            cmds.push(Command::SetSkin(s));
-        }
-        self.top_menu = (!out.close).then_some((kind, menu));
-    }
-
     /// MFC's print-preview category (`mfc120u` `0x100fcfc2`): «Печать»
     /// {0xE304 Печать}, «Масштаб» {0xE305 Увеличить, 0xE306 Уменьшить,
     /// 0xE301 Одна / Две страницы}, «Просмотр» {0xE302 Следующая страница,
     /// 0xE303 Предыдущая страница, ─, 0xE300 Закрыть}.
     fn ribbon_preview(&mut self, ui: &mut egui::Ui) {
         use crate::print_ui::PreviewCmd as P;
-        let p = self.skin.palette();
+        let p = crate::theme::palette();
         let Some(pv) = self.print.preview.as_ref() else { return };
         let numpage = pv.numpage_label();
         let state: Vec<(P, bool)> = [P::Print, P::ZoomIn, P::ZoomOut, P::NumPage, P::Next, P::Prev, P::Close].into_iter().map(|c| (c, pv.enabled(c))).collect();
@@ -1086,164 +821,47 @@ impl App {
 // ---------------- drawing helpers ----------------
 
 
-/// A vertical gradient through `stops` (y offsets from the top, colours) as
-/// one mesh, the last colour down to the bottom.
-/// Whether `p` is one of the Office 2007 looks (their gradients and
-/// navy ink).
-fn office2007(p: &crate::theme::Palette) -> bool {
-    p.caption_band.is_some() && p.accent_soft == Color32::from_rgb(255, 228, 150)
+/// A button's face in each state (flat, design §4): at rest only the pale `border` outline; under the pointer the
+/// `sunken` fill with the same outline; checked the `checked` fill with a 1 pt `accent` outline; pressed `pressed`.
+/// `fade` is the disabled state's 40 %.
+pub(crate) fn button_face(painter: &egui::Painter, rect: egui::Rect, p: &crate::theme::Palette, state: FaceState, fade: bool) {
+    let k = if fade { 0.4 } else { 1.0 };
+    let (fill, outline) = match state {
+        FaceState::Rest => (Color32::TRANSPARENT, p.border),
+        FaceState::Hot => (p.sunken, p.border),
+        FaceState::Pressed => (p.pressed, p.border),
+        FaceState::Checked => (p.checked, p.accent),
+    };
+    painter.rect(rect.shrink(0.5), crate::theme::RADIUS, fill.gamma_multiply(k), egui::Stroke::new(1.0f32, outline.gamma_multiply(k)));
 }
 
-/// A checked button's ground. The Office 2007 looks (VM, Blue, a large
-/// button scanned): a (142, 129, 101) frame, its bottom edge gold (255,
-/// 209, 53), round a two-part face — a light gradient over its upper 39 %
-/// ((253, 212, 167) → (251, 174, 95)), then a step to (249, 150, 48) going
-/// back to (252, 231, 157); under the pointer (`hot`) the same darker:
-/// (246, 178, 109) → (235, 152, 84), (230, 131, 51) → (247, 196, 95). The
-/// older looks their flat selection colour.
-pub(crate) fn checked_bg(painter: &egui::Painter, rect: egui::Rect, p: &crate::theme::Palette, hot: bool) {
-    if office2007(p) && !hot && rect.height() <= small_h() + 2.0 {
-        // A small button checked (VM, «Вторичные знач.»): a (167, 142,
-        // 102) top edge, two shaded rows — (202, 179, 152), (233, 208,
-        // 177) —, the face (247, 218, 182) → (250, 209, 146) down to its
-        // 11th row, then (248, 195, 94) → (251, 232, 155), a (251, 221,
-        // 160) last row; (158, 130, 85) sides with a (240, 176, 90) column
-        // inside; a (182, 178, 158) bottom edge.
-        let c = |r, g, b| Color32::from_rgb(r, g, b);
-        let (l, r, t, b) = (rect.left(), rect.right() - 1.0, rect.top(), rect.bottom() - 1.0);
-        let px = |x0: f32, y0: f32, x1: f32, y1: f32, k: Color32| painter.rect_filled(egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1)), 0.0, k);
-        let split = t + 12.0;
-        painter.add(gradient_mesh(egui::Rect::from_min_max(egui::pos2(l + 1.0, t + 3.0), egui::pos2(r, split)), &[(0.5, c(247, 218, 182)), (split - t - 3.5, c(250, 209, 146))]));
-        painter.add(gradient_mesh(egui::Rect::from_min_max(egui::pos2(l + 1.0, split), egui::pos2(r, b - 1.0)), &[(0.5, c(248, 195, 94)), (b - split - 1.5, c(251, 232, 155))]));
-        px(l + 1.0, b - 1.0, r, b, c(251, 221, 160));
-        px(l + 1.0, t + 1.0, r, t + 2.0, c(202, 179, 152));
-        px(l + 1.0, t + 2.0, r, t + 3.0, c(233, 208, 177));
-        px(l + 1.0, t + 3.0, l + 2.0, b, c(240, 176, 90));
-        px(r - 1.0, t + 3.0, r, b, c(240, 176, 90));
-        px(l + 1.0, t, r, t + 1.0, c(167, 142, 102));
-        px(l + 1.0, b, r, b + 1.0, c(182, 178, 158));
-        px(l, t + 1.0, l + 1.0, b, c(158, 130, 85));
-        px(r, t + 1.0, r + 1.0, b, c(158, 130, 85));
-        return;
-    }
-    if office2007(p) {
-        let face = rect.shrink(1.0);
-        let h = face.height();
-        let split = (0.39 * h).round();
-        let c = |r, g, b| Color32::from_rgb(r, g, b);
-        let stops = if hot {
-            [(0.0, c(246, 178, 109)), (split - 1.0, c(235, 152, 84)), (split, c(230, 131, 51)), (h, c(247, 196, 95))]
-        } else {
-            [(0.0, c(253, 212, 167)), (split - 1.0, c(251, 174, 95)), (split, c(249, 150, 48)), (h, c(252, 231, 157))]
-        };
-        painter.add(gradient_mesh(face, &stops));
-        // epaint strokes a rect outside it: the face's rect puts the frame
-        // on the button's own first and last rows and columns (VM: row 58
-        // and 123 of a 58–123 button).
-        painter.rect_stroke(face, 1.0f32, egui::Stroke::new(1.0f32, if hot { c(167, 135, 94) } else { c(142, 129, 101) }));
-        if !hot {
-            // VM («Частотная» checked): three shaded rows under the top —
-            // (181, 153, 120), (221, 184, 136), (245, 205, 155) —, a
-            // bright column inside each side ((250, 193, 102) to the gold
-            // (255, 207, 45) at the bottom), the sides lightening to (198,
-            // 192, 178) over their lower part.
-            let (l, r, t, b) = (rect.left(), rect.right() - 1.0, rect.top(), rect.bottom() - 1.0);
-            let px = |x0: f32, y0: f32, x1: f32, y1: f32, k: Color32| painter.rect_filled(egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1)), 0.0, k);
-            for (dy, k) in [(1.0, c(181, 153, 120)), (2.0, c(221, 184, 136)), (3.0, c(245, 205, 155))] {
-                px(l + 1.0, t + dy, r, t + dy + 1.0, k);
-            }
-            let glow = [(0.0, c(181, 167, 145)), (1.0, c(230, 175, 85)), (2.0, c(243, 186, 94)), (3.0, c(250, 193, 102)), (split + 1.0, c(250, 195, 92)), (split + 1.0, c(248, 189, 81)), (b - t - 1.0, c(255, 207, 45))];
-            let side = [(0.0, c(142, 129, 101)), (38.0, c(142, 129, 101)), (b - t - 2.0, c(198, 192, 178))];
-            for x in [l + 1.0, r - 1.0] {
-                painter.add(gradient_mesh(egui::Rect::from_min_max(egui::pos2(x, t + 1.0), egui::pos2(x + 1.0, b)), &glow));
-            }
-            for x in [l, r] {
-                painter.add(gradient_mesh(egui::Rect::from_min_max(egui::pos2(x, t + 1.0), egui::pos2(x + 1.0, b - 1.0)), &side));
-            }
-        }
-        painter.px_hline(rect.left() + 2.0..=rect.right() - 3.0, rect.bottom() - 1.0, egui::Stroke::new(1.0f32, c(255, 209, 53)));
-    } else {
-        painter.rect(rect, 2.0f32, p.accent_soft, egui::Stroke::new(1.0f32, p.accent_border));
-    }
+/// What [`button_face`] draws.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum FaceState {
+    Rest,
+    Hot,
+    Pressed,
+    Checked,
 }
 
-/// A checked toolbar button (CMFCToolBar, not the ribbon; VM, the
-/// differential pane's «Диапазон между визирами»): in the Office 2007
-/// looks a (85, 123, 175) frame round a light orange face, (251, 219,
-/// 181) → (253, 201, 114) at mid-height → (255, 228, 127); else the
-/// ribbon's checked ground.
+/// A checked button's ground: the `checked` fill and the `accent` outline.
+pub(crate) fn checked_bg(painter: &egui::Painter, rect: egui::Rect, p: &crate::theme::Palette, _hot: bool) {
+    button_face(painter, rect, p, FaceState::Checked, false);
+}
+
+/// A checked toolbar button (the same ground as the ribbon's).
 pub(crate) fn toolbar_checked(painter: &egui::Painter, rect: egui::Rect, p: &crate::theme::Palette) {
-    if !office2007(p) {
-        checked_bg(painter, rect, p, false);
-        return;
-    }
-    let face = rect.shrink(1.0);
-    let h = face.height();
-    painter.add(gradient_mesh(face, &[(0.0, Color32::from_rgb(251, 219, 181)), (h / 2.0, Color32::from_rgb(253, 201, 114)), (h, Color32::from_rgb(255, 228, 127))]));
-    painter.px_rect_stroke(rect, 1.0, egui::Stroke::new(1.0f32, Color32::from_rgb(85, 123, 175)));
+    button_face(painter, rect, p, FaceState::Checked, false);
 }
 
-/// A small or icon-only button (22 px) under the pointer in the Office 2007
-/// looks (VM, «Коэффициенты» and «Показать дискретные» hot): a 1 px frame
-/// — (219, 206, 153) on top, (185, 160, 116) at the sides, (126, 114, 90)
-/// below — round a face with a light first and last row, (255, 252, 228)
-/// → (255, 236, 161) over its upper half, then (255, 216, 66) → (255, 228,
-/// 123). The older looks: their soft accent box.
+/// A small or icon-only button under the pointer.
 pub(crate) fn hot_small(painter: &egui::Painter, rect: egui::Rect, p: &crate::theme::Palette) {
-    if !office2007(p) {
-        painter.rect(rect, 2.0f32, p.accent_soft.gamma_multiply(0.7f32), egui::Stroke::new(1.0f32, p.accent_border));
-        return;
-    }
-    let c = |r, g, b| Color32::from_rgb(r, g, b);
-    let face = rect.shrink(1.0);
-    let h = face.height();
-    let mid = (h / 2.0).floor();
-    let (hl, low) = (c(255, 255, 251), c(255, 250, 207));
-    painter.add(gradient_mesh(face, &[(0.0, hl), (1.0, hl), (1.0, c(255, 252, 228)), (mid, c(255, 236, 161)), (mid, c(255, 216, 66)), (h - 1.0, c(255, 228, 123)), (h - 1.0, low), (h, low)]));
-    let (l, r, t, b) = (rect.left(), rect.right() - 1.0, rect.top(), rect.bottom() - 1.0);
-    // A light column inside each side, stepping with the face (VM, the
-    // QAT's «Открыть» and «Копировать» hot): (255, 255, 250) → (255, 249,
-    // 227), then (255, 242, 201) → (255, 246, 185); the sides shading
-    // (216, 202, 150) → (179, 156, 116) → (144, 126, 97).
-    let col = |x: f32, y0: f32, y1: f32, stops: &[(f32, Color32)]| gradient_mesh(egui::Rect::from_min_max(egui::pos2(x, y0), egui::pos2(x + 1.0, y1)), stops);
-    let light = [(0.0, c(255, 255, 250)), (mid - 1.0, c(255, 249, 227)), (mid, c(255, 242, 201)), (h - 2.0, c(255, 246, 185))];
-    let side = [(0.5, c(216, 202, 150)), (8.5, c(185, 160, 116)), (h - 3.5, c(177, 157, 117)), (h - 0.5, c(144, 126, 97))];
-    painter.add(col(l + 1.0, t + 2.0, b - 1.0, &light));
-    painter.add(col(r - 1.0, t + 2.0, b - 1.0, &light));
-    painter.add(col(l, t + 1.0, b, &side));
-    painter.add(col(r, t + 1.0, b, &side));
-    painter.rect_filled(egui::Rect::from_min_max(egui::pos2(l + 1.0, t), egui::pos2(r, t + 1.0)), 0.0, c(219, 206, 153));
-    painter.rect_filled(egui::Rect::from_min_max(egui::pos2(l + 1.0, b), egui::pos2(r, b + 1.0)), 0.0, c(113, 97, 72));
-    for (x, y, k) in [(l + 1.0, t + 1.0, c(233, 223, 159)), (r - 1.0, t + 1.0, c(233, 223, 159)), (l + 1.0, b - 1.0, c(206, 191, 147)), (r - 1.0, b - 1.0, c(206, 191, 147))] {
-        painter.rect_filled(egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(1.0, 1.0)), 0.0, k);
-    }
+    button_face(painter, rect, p, FaceState::Hot, false);
 }
 
-/// A large button under the pointer in the Office 2007 looks (VM,
-/// «Каналы» hot): a 1 px border with its corners cut — (221, 207, 155) on
-/// top, (210, 208, 188) below, (210, 192, 141) at the sides — a light inner
-/// line, and the face from (255, 253, 220) to (255, 231, 148) down to row
-/// 25, (255, 215, 81) to (255, 211, 74) and back to (255, 213, 82) down to
-/// row 41, then (255, 214, 85) to (255, 231, 153). The older looks: their
-/// soft accent box.
+/// A large button under the pointer.
 fn hot_large(painter: &egui::Painter, rect: egui::Rect, p: &crate::theme::Palette) {
-    if !office2007(p) {
-        painter.rect(rect, 3.0f32, p.accent_soft.gamma_multiply(0.5f32), egui::Stroke::new(1.0f32, p.accent_border));
-        return;
-    }
-    let rgb = |c: u32| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
-    let face = egui::Rect::from_min_max(rect.min + egui::vec2(2.0, 2.0), rect.max - egui::vec2(2.0, 2.0));
-    painter.add(gradient_mesh(face, &[(0.0, rgb(0xfffddc)), (23.0, rgb(0xffe794)), (23.0, rgb(0xffd751)), (31.0, rgb(0xffd34a)), (38.0, rgb(0xffd552)), (39.0, rgb(0xffd655)), (face.height(), rgb(0xffe799))]));
-    let (l, r, t, b) = (rect.left(), rect.right() - 1.0, rect.top(), rect.bottom() - 1.0);
-    // Pixel columns / rows a..=b as end-exclusive spans.
-    painter.px_hline(l + 2.0..=r - 1.0, t + 1.0, egui::Stroke::new(1.0f32, rgb(0xfffff7)));
-    painter.px_hline(l + 2.0..=r - 1.0, b - 1.0, egui::Stroke::new(1.0f32, rgb(0xfff89a)));
-    painter.px_vline(l + 1.0, t + 1.0..=b, egui::Stroke::new(1.0f32, rgb(0xfff2bd)));
-    painter.px_vline(r - 1.0, t + 1.0..=b, egui::Stroke::new(1.0f32, rgb(0xfff2bd)));
-    painter.px_hline(l + 1.0..=r, t, egui::Stroke::new(1.0f32, rgb(0xddcf9b)));
-    painter.px_hline(l + 1.0..=r, b, egui::Stroke::new(1.0f32, rgb(0xd2d0bc)));
-    painter.px_vline(l, t + 1.0..=b, egui::Stroke::new(1.0f32, rgb(0xd2c08d)));
-    painter.px_vline(r, t + 1.0..=b, egui::Stroke::new(1.0f32, rgb(0xd2c08d)));
+    button_face(painter, rect, p, FaceState::Hot, false);
 }
 
 pub(crate) fn gradient_mesh(rect: egui::Rect, stops: &[(f32, Color32)]) -> egui::Shape {
@@ -1265,33 +883,11 @@ pub(crate) fn gradient_mesh(rect: egui::Rect, stops: &[(f32, Color32)]) -> egui:
     egui::Shape::mesh(mesh)
 }
 
-fn paint_v_gradient(ui: &egui::Ui, rect: egui::Rect, top: Color32, bottom: Color32) {
-    // One mesh: strips would leave anti-aliased seams.
-    ui.painter().add(gradient_mesh(rect, &[(0.0, top), (rect.height(), bottom)]));
-}
-
-/// The Office 2007 application button (RIBBON_BTN_MAIN, its centre in the
-/// normal / hot / pressed states): a round button with a darker rim and a
-/// glossy upper half, our logo inside.
-fn paint_orb(painter: &egui::Painter, r: egui::Rect, colors: [Color32; 3], state: usize, flat: Option<Color32>) {
+/// The application button (flat: the state's fill, a 1 pt `line` outline), our logo inside.
+fn paint_orb(painter: &egui::Painter, r: egui::Rect, colors: [Color32; 3], state: usize, line: Color32) {
     let c = colors[state.min(2)];
-    // The flat looks' button fills its 41 px; Office 2007's round image is
-    // 36 px in the 45 px button, its centre at (22, 25) (VM).
-    // (The rim's stroke inside the 18 px radius.) Stretched with the
-    // button at > 100 %.
-    let k = r.width() / 45.0;
-    let (r, rad) = if flat.is_some() { (r, r.width() / 2.0) } else { (egui::Rect::from_center_size(r.min + egui::vec2(19.0, 23.0) * k, egui::vec2(36.0, 36.0) * k), 17.25 * k) };
-    if let Some(line) = flat {
-        // The older looks: the body colour, a 1 px outline, no gloss.
-        painter.circle(r.center(), rad - 0.5, c, egui::Stroke::new(1.0f32, line));
-    } else {
-        let rim = c.lerp_to_gamma(Color32::BLACK, 0.35);
-        painter.circle(r.center(), rad, c, egui::Stroke::new(1.5f32, rim));
-        // The gloss: a lighter ellipse over the upper half.
-        let gloss = crate::theme::alpha(255, 255, 255, 90);
-        let top = egui::Rect::from_center_size(r.center() - egui::vec2(0.0, rad * 0.38), egui::vec2(rad * 1.5, rad * 0.9));
-        painter.add(egui::Shape::ellipse_filled(top.center(), top.size() / 2.0, gloss));
-    }
+    let rad = r.width() / 2.0;
+    painter.circle(r.center(), rad - 0.5, c, egui::Stroke::new(1.0f32, line));
     // The logo (two chevrons), as `draw_logo`.
     let h = rad * 0.9;
     let lr = egui::Rect::from_center_size(r.center(), egui::vec2(h * 1.2, h));
@@ -1330,53 +926,11 @@ fn qat_button(ui: &mut egui::Ui, p: crate::theme::Palette, icon: Icon) -> egui::
     // Hot: the small buttons' gold face, 20 px from 2 px down (VM: y 6–25).
     if resp.hovered() && ui.is_enabled() {
         hot_small(painter, egui::Rect::from_min_max(rect.min + egui::vec2(0.0, 2.0), rect.max), &p);
+    } else {
+        button_face(painter, egui::Rect::from_min_max(rect.min + egui::vec2(0.0, 2.0), rect.max), &p, FaceState::Rest, !ui.is_enabled());
     }
     let box_ = egui::Rect::from_center_size(rect.center(), egui::vec2(img(16.0), img(16.0)));
     icons::paint(painter, box_, icon, if ui.is_enabled() { p.accent } else { disabled_ink(p) });
-    resp
-}
-
-/// A quick-access button on the face the original gives it (`QatGeom`), the icon at its middle.
-fn qat_button_at(ui: &mut egui::Ui, p: crate::theme::Palette, icon: Icon, face: egui::Rect, id: (&'static str, usize)) -> egui::Response {
-    let resp = ui.interact(face, ui.id().with(id), egui::Sense::click());
-    let painter = ui.painter();
-    if resp.hovered() && ui.is_enabled() {
-        hot_small(painter, face, &p);
-    }
-    let box_ = egui::Rect::from_center_size(face.center(), egui::vec2(img(16.0), img(16.0)));
-    icons::paint(painter, box_, icon, if ui.is_enabled() { p.accent } else { disabled_ink(p) });
-    resp
-}
-
-/// The print button's arrow or the customise arrow on its face: a down-pointing triangle, the customise one under a
-/// bar, their rows and columns the original's (clone, 100 - 200 %, from the window's top left; a normal window adds
-/// the caption's extra rows): the print arrow's triangle `w` x `h` at (x, y), the customise glyph 6 / 8 / 9 / 11 / 12
-/// rows tall: its bar 1 / 1 / 1 / 2 / 2 rows, two clear rows, the triangle.
-fn qat_arrow_at(ui: &mut egui::Ui, p: crate::theme::Palette, face: egui::Rect, origin: egui::Pos2, customise: bool, id: &'static str) -> egui::Response {
-    let resp = ui.interact(face, ui.id().with(id), egui::Sense::click());
-    let painter = ui.painter();
-    if resp.hovered() && ui.is_enabled() {
-        hot_small(painter, face, &p);
-    }
-    let ink = if ui.is_enabled() { p.text } else { disabled_ink(p) };
-    let m = crate::dpi::measured5;
-    let dy = caption_pad();
-    // Pixel rows, each narrower than the one above, about the same middle.
-    let tri = |x: f32, y: f32, w: f32, h: f32| {
-        for i in 0..h as usize {
-            let wi = (w * (h - i as f32) / h).round().max(1.0);
-            let xi = x + ((w - wi) / 2.0).floor();
-            painter.rect_filled(egui::Rect::from_min_size(origin + egui::vec2(xi, y + dy + i as f32), egui::vec2(wi, 1.0)), 0.0, ink);
-        }
-    };
-    if customise {
-        let (x, y, w) = (m([143.0, 171.0, 200.0, 228.0, 256.0]), m([12.0, 14.0, 17.0, 24.0, 31.0]), m([5.0, 6.0, 8.0, 9.0, 10.0]));
-        let bar = m([1.0, 1.0, 1.0, 2.0, 2.0]);
-        painter.rect_filled(egui::Rect::from_min_size(origin + egui::vec2(x, y + dy), egui::vec2(w, bar)), 0.0, ink);
-        tri(x, y + bar + 2.0, w, m([3.0, 5.0, 6.0, 7.0, 8.0]));
-    } else {
-        tri(m([118.0, 142.0, 166.0, 190.0, 213.0]), m([14.0, 16.0, 19.0, 27.0, 34.0]), m([5.0, 6.0, 8.0, 8.0, 10.0]), m([3.0, 4.0, 5.0, 5.0, 6.0]));
-    }
     resp
 }
 
@@ -1404,7 +958,7 @@ impl App {
         // Over the open main panel (VM: the orb stays whole above its top
         // band).
         let order = if open { egui::Order::Tooltip } else { egui::Order::Middle };
-        paint_orb(&ui.painter().clone().with_layer_id(egui::LayerId::new(order, egui::Id::new("fv_app_orb_layer"))), r, colors, if open { 2 } else if hot { 1 } else { 0 }, p.orb_flat);
+        paint_orb(&ui.painter().clone().with_layer_id(egui::LayerId::new(order, egui::Id::new("fv_app_orb_layer"))), r, colors, if open { 2 } else if hot { 1 } else { 0 }, p.line);
     }
 }
 
@@ -1496,109 +1050,6 @@ fn qat_arrow(ui: &mut egui::Ui, p: crate::theme::Palette, customise: bool) -> eg
     resp
 }
 
-/// A category tab: the active one on its light fill in `text`
-/// (TextHighlighted), the others on the band in the inactive colour.
-/// The active tab in Office 2007 Blue, pixel by pixel as the VM shows it
-/// («Главная», rows 31–53 of the frame): a (141, 178, 227) frame with
-/// three-pixel corners, its top row (156, 188, 231) → (141, 178, 227); a
-/// light column inside each side; two soft shadow columns outside; the
-/// face (242, 247, 255) with a lighter third row, then (237, 244, 254) →
-/// (222, 232, 245) down to its last row, which opens into the body with
-/// a flare each side.
-fn active_tab_blue(painter: &egui::Painter, rect: egui::Rect) {
-    let c = |r, g, b| Color32::from_rgb(r, g, b);
-    let (l, r, t) = (rect.left(), rect.right(), rect.top());
-    let dot = |x: f32, y: f32, col: Color32| painter.rect_filled(egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(1.0, 1.0)), 0.0, col);
-    let col = |x: f32, y0: f32, y1: f32, a: Color32, b: Color32| painter.add(gradient_mesh(egui::Rect::from_min_max(egui::pos2(x, y0), egui::pos2(x + 1.0, y1)), &[(0.0, a), (y1 - y0 - 1.0, b)]));
-    // The face, from under the top edge to the open row.
-    // Rows from the bottom count from the tab's height (23 at 100 %).
-    let h = rect.height();
-    let face = egui::Rect::from_min_max(egui::pos2(l + 1.0, t + 1.0), egui::pos2(r - 1.0, t + h));
-    painter.add(gradient_mesh(face, &[(0.0, c(242, 247, 255)), (1.0, c(243, 248, 254)), (2.0, c(247, 250, 255)), (3.0, c(237, 244, 254)), (h - 2.0, c(222, 232, 245))]));
-    // Shadows outside, the frame's sides, the light columns inside.
-    col(l - 2.0, t + 3.0, t + h - 2.0, c(190, 217, 253), c(187, 215, 250));
-    col(l - 1.0, t + 3.0, t + h - 2.0, c(188, 216, 251), c(185, 212, 247));
-    col(r, t + 3.0, t + h - 2.0, c(178, 204, 238), c(173, 198, 231));
-    col(r + 1.0, t + 3.0, t + h - 2.0, c(189, 216, 252), c(183, 210, 244));
-    col(l, t + 3.0, t + h - 3.0, c(141, 178, 227), c(141, 178, 227));
-    col(r - 1.0, t + 3.0, t + h - 3.0, c(141, 178, 227), c(141, 178, 227));
-    col(l + 1.0, t + 3.0, t + h - 2.0, c(207, 251, 255), c(205, 251, 255));
-    col(r - 2.0, t + 3.0, t + h - 2.0, c(217, 245, 254), c(191, 250, 255));
-    // The top edge and its corners.
-    painter.add(gradient_mesh_h(egui::Rect::from_min_max(egui::pos2(l + 3.0, t), egui::pos2(r - 3.0, t + 1.0)), c(156, 188, 231), c(141, 178, 227)));
-    for (x, y, k) in [(l + 1.0, t, c(179, 209, 248)), (l + 2.0, t, c(159, 193, 236)), (l, t + 1.0, c(181, 210, 249)), (l + 1.0, t + 1.0, c(148, 197, 235)), (l + 2.0, t + 1.0, c(217, 234, 249)), (l, t + 2.0, c(160, 193, 236)), (l + 1.0, t + 2.0, c(198, 237, 251))] {
-        dot(x, y, k);
-    }
-    for (x, y, k) in [(r - 3.0, t, c(146, 181, 229)), (r - 2.0, t, c(163, 195, 238)), (r - 1.0, t, c(183, 213, 250)), (r - 3.0, t + 1.0, c(232, 241, 253)), (r - 2.0, t + 1.0, c(145, 181, 228)), (r - 1.0, t + 1.0, c(180, 210, 248)), (r - 2.0, t + 2.0, c(205, 225, 246)), (r - 1.0, t + 2.0, c(158, 192, 235))] {
-        dot(x, y, k);
-    }
-    // The flares into the body.
-    let (y20, y21) = (t + h - 3.0, t + h - 2.0);
-    for (x, y, k) in [(l - 2.0, y21, c(184, 212, 248)), (l - 1.0, y21, c(159, 192, 235)), (l, y20, c(146, 185, 230)), (l, y21, c(173, 219, 243)), (l + 1.0, y21, c(217, 247, 253))] {
-        dot(x, y, k);
-    }
-    for (x, y, k) in [(r - 2.0, y21, c(207, 245, 252)), (r - 1.0, y20, c(150, 189, 231)), (r - 1.0, y21, c(176, 223, 244)), (r, y21, c(150, 180, 220)), (r + 1.0, y21, c(181, 206, 241))] {
-        dot(x, y, k);
-    }
-    active_tab_open_row(painter, rect);
-}
-
-/// The active tab's last row, open into the body (VM): the face's colour
-/// with a flare each side into the body's top line. Painted again after
-/// the body, whose line runs under it.
-pub(crate) fn active_tab_open_row(painter: &egui::Painter, rect: egui::Rect) {
-    let c = |r, g, b| Color32::from_rgb(r, g, b);
-    let (l, r, t) = (rect.left(), rect.right(), rect.top());
-    let dot = |x: f32, y: f32, col: Color32| painter.rect_filled(egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(1.0, 1.0)), 0.0, col);
-    let y = t + rect.height() - 1.0;
-    painter.rect_filled(egui::Rect::from_min_max(egui::pos2(l + 2.0, y), egui::pos2(r - 2.0, y + 1.0)), 0.0, c(225, 234, 246));
-    for (x, k) in [(l - 3.0, c(141, 178, 227)), (l - 2.0, c(150, 190, 231)), (l - 1.0, c(182, 227, 246)), (l, c(220, 247, 253)), (l + 1.0, c(229, 241, 249))] {
-        dot(x, y, k);
-    }
-    for (x, k) in [(r - 2.0, c(223, 237, 248)), (r - 1.0, c(207, 245, 252)), (r, c(175, 220, 243)), (r + 1.0, c(141, 178, 220)), (r + 2.0, c(141, 178, 227))] {
-        dot(x, y, k);
-    }
-}
-
-/// A horizontal two-colour gradient over `rect`.
-fn gradient_mesh_h(rect: egui::Rect, a: Color32, b: Color32) -> egui::Shape {
-    let mut mesh = egui::Mesh::default();
-    for (p, k) in [(rect.left_top(), a), (rect.right_top(), b), (rect.right_bottom(), b), (rect.left_bottom(), a)] {
-        mesh.colored_vertex(p, k);
-    }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    egui::Shape::mesh(mesh)
-}
-
-/// The active tab under the pointer (VM, Office 2007 Blue): a gold
-/// frame — (220, 186, 128) on top, the sides (186, 171, 152) → (254, 209,
-/// 94) down to the body —, inside it a (255, 255, 189) column each side and
-/// two cream rows under the top, outside it a 1 px glow on the band.
-fn active_tab_hot(painter: &egui::Painter, rect: egui::Rect) {
-    let c = |r, g, b| Color32::from_rgb(r, g, b);
-    let (l, r, t, b) = (rect.left(), rect.right(), rect.top(), rect.bottom());
-    let px = |x: f32, y0: f32, y1: f32, col: Color32| painter.rect_filled(egui::Rect::from_min_max(egui::pos2(x, y0), egui::pos2(x + 1.0, y1)), 0.0, col);
-    let row = |y: f32, x0: f32, x1: f32, col: Color32| painter.rect_filled(egui::Rect::from_min_max(egui::pos2(x0, y), egui::pos2(x1, y + 1.0)), 0.0, col);
-    // The glow, then the frame's corners and edges.
-    row(t - 1.0, l + 3.0, r - 3.0, c(202, 216, 208));
-    px(l - 1.0, t + 3.0, b, c(199, 199, 168));
-    px(r, t + 3.0, b, c(199, 199, 168));
-    row(t, l + 3.0, r - 3.0, c(220, 186, 128));
-    // Inside: the two cream rows and the light columns.
-    row(t + 1.0, l + 3.0, r - 3.0, c(249, 235, 197));
-    row(t + 2.0, l + 2.0, r - 2.0, c(250, 237, 198));
-    px(l + 1.0, t + 4.0, b - 1.0, c(255, 255, 189));
-    px(r - 2.0, t + 4.0, b - 1.0, c(255, 255, 189));
-    for (x, y, k) in [(l, t + 1.0, c(190, 198, 197)), (l + 1.0, t + 1.0, c(185, 198, 207)), (l + 2.0, t + 1.0, c(177, 179, 179)), (l + 1.0, t + 2.0, c(174, 187, 191)), (l + 2.0, t + 2.0, c(234, 222, 185)), (l + 1.0, t + 3.0, c(225, 228, 193))] {
-        px(x, y, y + 1.0, k);
-        px(l + r - 1.0 - x, y, y + 1.0, k);
-    }
-    for x in [l, r - 1.0] {
-        painter.add(gradient_mesh(egui::Rect::from_min_max(egui::pos2(x, t + 2.0), egui::pos2(x + 1.0, b - 1.0)), &[(0.0, c(184, 177, 164)), (b - t - 4.0, c(254, 209, 94))]));
-    }
-}
-
 /// A category tab. The active one as the VM shows it (Office 2007 blue):
 /// 23 px tall, a 1 px (141, 178, 227) frame with rounded top corners, open
 /// at the bottom into the body, filled (244, 249, 255) → (222, 232, 245);
@@ -1612,24 +1063,12 @@ fn ribbon_tab(ui: &mut egui::Ui, label: &str, p: crate::theme::Palette) -> egui:
     // Centred in the 24 px row it would sit half a pixel down: on whole
     // pixels, its frame on the band's second row (VM).
     let rect = rect.translate(egui::vec2(0.0, rect.top().ceil() - rect.top()));
-    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("fv_active_tab"), rect));
     let painter = ui.painter();
-    let blue = p.group_bg == Color32::from_rgb(223, 233, 246);
-    if blue {
-        active_tab_blue(painter, rect);
-        if resp.hovered() {
-            active_tab_hot(painter, rect);
-        }
-    } else {
-        let (top, bottom) = (Color32::WHITE.lerp_to_gamma(p.tab_active, 0.5), p.tab_active);
-        let frame = p.group_border;
-        let rounding = egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 };
-        painter.rect_filled(rect, rounding, bottom);
-        painter.add(gradient_mesh(rect.shrink2(egui::vec2(1.0, 0.0)).with_min_y(rect.top() + 3.0), &[(0.0, top), (rect.height() - 3.0, bottom)]));
-        painter.px_rect_stroke(rect.with_max_y(rect.bottom() + 2.0), 3.0, egui::Stroke::new(1.0f32, frame));
-        // Open at the bottom: the body's colour over the frame's lower edge.
-        painter.rect_filled(egui::Rect::from_min_max(egui::pos2(rect.left() + 1.0, rect.bottom()), egui::pos2(rect.right() - 1.0, rect.bottom() + 3.0)), 0.0, bottom);
-    }
+    let rounding = egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 };
+    painter.rect_filled(rect, rounding, p.window);
+    painter.px_rect_stroke(rect.with_max_y(rect.bottom() + 2.0), 3.0, egui::Stroke::new(1.0f32, p.line));
+    // Open at the bottom: the body's colour over the frame's lower edge.
+    painter.rect_filled(egui::Rect::from_min_max(egui::pos2(rect.left() + 1.0, rect.bottom()), egui::pos2(rect.right() - 1.0, rect.bottom() + 3.0)), 0.0, p.window);
     painter.text(rect.center(), egui::Align2::CENTER_CENTER, label, font, text);
     resp
 }
@@ -1706,13 +1145,13 @@ fn ribbon_group<R>(ui: &mut egui::Ui, p: crate::theme::Palette, title: &str, lay
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(collapsed_width(ui, title) - 6.0, body_inner() - 2.0), egui::Sense::click());
         let painter = ui.painter();
         if resp.hovered() {
-            painter.rect(rect, 3.0f32, p.accent_soft, egui::Stroke::new(1.0f32, p.accent_border));
+            button_face(painter, rect, &p, FaceState::Hot, false);
         }
         let cx = rect.center().x.round();
         // The frame round the 16 px image (its side + 22), the text under it.
         let side = img(16.0) + 22.0;
         let frame = egui::Rect::from_min_size(egui::pos2(cx - (side / 2.0).floor(), rect.top() + 3.0), egui::vec2(side, side));
-        painter.rect(frame, 3.0f32, p.group_bg, egui::Stroke::new(1.0f32, p.group_border));
+        painter.rect(frame, crate::theme::RADIUS, p.window, egui::Stroke::new(1.0f32, p.border));
         painter.rect_stroke(egui::Rect::from_min_size(egui::pos2(cx - (img(16.0) / 2.0).floor(), rect.top() + 10.0), egui::vec2(img(16.0), img(16.0))).shrink(2.0), 1.0f32, egui::Stroke::new(1.0f32, p.accent));
         let text_top = rect.top() + side + 2.0;
         for (i, line) in lines.iter().enumerate() {
@@ -1735,7 +1174,7 @@ fn ribbon_group<R>(ui: &mut egui::Ui, p: crate::theme::Palette, title: &str, lay
         let r = ui.min_rect();
         ui.painter().line_segment(
             [egui::pos2(rect.right() + 2.0, r.top() + 4.0), egui::pos2(rect.right() + 2.0, r.bottom() - 2.0)],
-            egui::Stroke::new(1.0f32, p.group_border),
+            egui::Stroke::new(1.0f32, p.line),
         );
         ui.add_space(12.0);
         return;
@@ -1750,8 +1189,7 @@ fn ribbon_group<R>(ui: &mut egui::Ui, p: crate::theme::Palette, title: &str, lay
 
 fn ribbon_group_expanded<R>(ui: &mut egui::Ui, p: crate::theme::Palette, title: &str, content: impl FnOnce(&mut egui::Ui) -> R) {
     // The panel's caption band and frame, behind its content (set below).
-    let bg = ui.painter().add(egui::Shape::Noop);
-    let panel = ui.scope(|ui| {
+    ui.scope(|ui| {
         ui.vertical(|ui| {
             // Content then a 16 px caption, touching (VM: the large
             // buttons 66 px from the panel's top + 2, the caption band
@@ -1770,258 +1208,19 @@ fn ribbon_group_expanded<R>(ui: &mut egui::Ui, p: crate::theme::Palette, title: 
                 });
             // The caption in the 9 pt UI font (12 px), centred.
             let font = egui::FontId::proportional(crate::dpi::font(12.0));
-            let w = ui.fonts(|f| f.layout_no_wrap(title.to_owned(), font.clone(), p.caption_text).size().x);
+            let w = ui.fonts(|f| f.layout_no_wrap(title.to_owned(), font.clone(), p.muted).size().x);
             let (cap, _) = ui.allocate_exact_size(egui::vec2(ui.min_rect().width().max(w + 8.0).max(40.0), band_h()), egui::Sense::hover());
-            ui.painter().text(cap.center(), egui::Align2::CENTER_CENTER, title, font, p.caption_text);
+            ui.painter().text(cap.center(), egui::Align2::CENTER_CENTER, title, font, p.muted);
         });
     });
-    // Office 2007 (RIBBON_PANEL_BACK_T / _B): a white inner line, the
-    // caption band 15 px at the bottom.
-    if let Some([top, bottom]) = p.caption_band {
-        let r = panel.response.rect;
-        let band = egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - band_h()), r.max);
-        // Under the pointer (Office 2007, VM «Видимость» hot) the panel
-        // lights up: a white frame, its face (229, 240, 255) → (231, 241,
-        // 253) over the first 13 rows then (220, 234, 252) → (221, 233,
-        // 249), the band (200, 224, 255) → (214, 237, 255).
-        let blue = p.bands.is_some_and(|b| b.panel_sep.is_some());
-        let shapes = if blue {
-            panel_2007(r, ui.rect_contains_pointer(r))
-        } else if office2007(&p) && ui.rect_contains_pointer(r) {
-            let c = |r, g, b| Color32::from_rgb(r, g, b);
-            let face = egui::Rect::from_min_max(r.min + egui::vec2(1.0, 1.0), egui::pos2(r.right() - 1.0, band.top()));
-            let h = face.height();
-            vec![
-                gradient_mesh(face, &[(0.0, c(229, 240, 255)), (13.0, c(231, 241, 253)), (13.0, c(220, 234, 252)), (h, c(221, 233, 249))]),
-                gradient_mesh(band.shrink2(egui::vec2(1.0, 0.0)), &[(0.0, c(200, 224, 255)), (16.0, c(214, 237, 255))]),
-                egui::Shape::rect_stroke(r.shrink(1.0), 2.0f32, egui::Stroke::new(1.0f32, Color32::WHITE)),
-            ]
-        } else {
-            vec![
-                egui::Shape::rect_stroke(r.shrink(1.0), 2.0f32, egui::Stroke::new(1.0f32, crate::theme::alpha(255, 255, 255, 130))),
-                gradient_mesh(band, &[(0.0, top), (16.0, bottom)]),
-            ]
-        };
-        ui.painter().set(bg, egui::Shape::Vec(shapes));
-        if blue {
-            ui.add_space(3.0);
-            return;
-        }
-    }
     // right divider
     let r = ui.min_rect();
     ui.painter().line_segment(
         [egui::pos2(r.right() + 1.5, r.top() + 4.0), egui::pos2(r.right() + 1.5, r.bottom() - 2.0)],
-        egui::Stroke::new(1.0f32, p.group_border),
+        egui::Stroke::new(1.0f32, p.line),
     );
     // The next panel 3 px on (VM: frames at 152 / 156, 399 / 403 …).
     ui.add_space(3.0);
-}
-
-/// Office 2007 Blue's category body (VM, rows 53–142 of a maximised
-/// window): a (141, 178, 227) line along the top and down both sides 1 px
-/// in, rounded at the top, a light column inside each side, the frame's
-/// brush (191, 219, 255) → (185, 212, 247) outside them; the ground the
-/// panels' own two-part face — (222, 231, 245) → (208, 223, 240) over its
-/// first rows, then (199, 216, 237) on to (227, 244, 255) — and a light
-/// last row. `r` the body frame's rect (its stroke row above it).
-fn body_2007(r: egui::Rect) -> Vec<egui::Shape> {
-    use egui::{pos2, Rect, Shape};
-    let c = |r, g, b| Color32::from_rgb(r, g, b);
-    // Rows t … t + 88 (54–142 maximised), the line on t − 1; the rows
-    // near the bottom count from it (taller at > 100 %).
-    let (l, w, t) = (r.left().floor(), r.right().round() - 1.0, r.top().round());
-    let b = t + body_inner() + 3.0;
-    let n = b - t;
-    let px = |x0: f32, y0: f32, x1: f32, y1: f32, col: Color32| Shape::rect_filled(Rect::from_min_max(pos2(x0, y0), pos2(x1, y1)), 0.0, col);
-    let col = |x: f32, y0: f32, y1: f32, stops: &[(f32, Color32)]| gradient_mesh(Rect::from_min_max(pos2(x, y0), pos2(x + 1.0, y1)), stops);
-    let line = c(141, 178, 227);
-    let light = [(0.0, c(225, 238, 247)), (13.0, c(213, 235, 247)), (14.0, c(204, 232, 245)), (43.0, c(206, 244, 251)), (body_inner() - 3.0, c(194, 249, 255))];
-    let mut v = vec![
-        gradient_mesh(
-            Rect::from_min_max(pos2(l, t), pos2(w + 1.0, b - 1.0)),
-            &[
-                (0.0, c(231, 239, 248)),
-                (1.0, c(231, 239, 248)),
-                (1.0, c(223, 236, 247)),
-                (2.0, c(223, 236, 247)),
-                (2.0, c(224, 233, 245)),
-                (4.0, c(222, 231, 245)),
-                (17.0, c(208, 223, 240)),
-                (17.0, c(199, 216, 237)),
-                (n - 18.0, c(216, 232, 245)),
-                (n - 2.0, c(227, 244, 255)),
-                (n - 2.0, c(231, 242, 255)),
-                (n - 1.0, c(231, 242, 255)),
-            ],
-        ),
-        px(l, b - 1.0, w + 1.0, b, c(192, 249, 255)),
-        // The brush outside the lines.
-        col(l, t, b + 1.0, &[(0.0, c(191, 219, 255)), (n - 5.0, c(185, 212, 247)), (n + 1.0, c(189, 216, 252))]),
-        col(w, t, b + 1.0, &[(0.0, c(191, 219, 255)), (n - 5.0, c(185, 212, 247)), (n + 1.0, c(189, 216, 252))]),
-        // The lines and the light inside them.
-        px(l + 5.0, t - 1.0, w - 3.0, t, line),
-        col(l + 1.0, t + 3.0, b - 1.0, &[(0.0, line), (n - 7.0, line), (n - 6.0, c(146, 181, 227)), (n - 4.0, c(179, 205, 239))]),
-        col(w - 1.0, t + 3.0, b - 1.0, &[(0.0, c(148, 183, 229)), (n - 9.0, c(153, 189, 231)), (n - 7.0, c(140, 177, 225)), (n - 4.0, c(180, 206, 240))]),
-        col(l + 2.0, t + 3.0, b - 1.0, &light),
-        col(w - 2.0, t + 3.0, b - 1.0, &light),
-    ];
-    // The rounded top corners.
-    let brush = c(191, 219, 255);
-    for (x, y, k) in [
-        (l, t - 1.0, brush),
-        (l + 1.0, t - 1.0, brush),
-        (w - 1.0, t - 1.0, brush),
-        (w, t - 1.0, brush),
-        (l + 4.0, t, c(224, 233, 246)),
-        (l + 2.0, t - 1.0, c(184, 214, 251)),
-        (l + 3.0, t - 1.0, c(164, 196, 239)),
-        (l + 4.0, t - 1.0, c(147, 182, 229)),
-        (l + 1.0, t, c(182, 213, 249)),
-        (l + 2.0, t, c(160, 193, 236)),
-        (l + 3.0, t, c(198, 216, 240)),
-        (l + 1.0, t + 1.0, c(162, 194, 237)),
-        (l + 2.0, t + 1.0, c(200, 217, 240)),
-        (l + 1.0, t + 2.0, c(143, 179, 227)),
-        (l + 2.0, t + 2.0, c(223, 235, 247)),
-        (w - 3.0, t - 1.0, c(162, 196, 238)),
-        (w - 2.0, t - 1.0, c(184, 212, 251)),
-        (w - 3.0, t, c(201, 218, 241)),
-        (w - 2.0, t, c(144, 179, 227)),
-        (w - 1.0, t, c(178, 208, 247)),
-        (w, t, brush),
-        (w - 3.0, t + 1.0, c(227, 237, 248)),
-        (w - 2.0, t + 1.0, c(206, 222, 242)),
-        (w - 1.0, t + 1.0, c(157, 192, 235)),
-        (w - 2.0, t + 2.0, c(226, 237, 247)),
-        (w - 1.0, t + 2.0, c(142, 178, 227)),
-        // The rounded bottom corners (rows 140–142).
-        (l + 1.0, b - 3.0, c(146, 181, 227)),
-        (l + 1.0, b - 2.0, c(160, 190, 229)),
-        (l + 2.0, b - 2.0, c(194, 243, 252)),
-        (l + 3.0, b - 2.0, c(207, 240, 252)),
-        (l + 4.0, b - 2.0, c(226, 240, 254)),
-        (l, b - 1.0, c(187, 215, 250)),
-        (l + 1.0, b - 1.0, c(179, 205, 239)),
-        (l + 2.0, b - 1.0, c(169, 199, 229)),
-        (l + 3.0, b - 1.0, c(191, 237, 248)),
-        (l + 4.0, b - 1.0, c(193, 247, 254)),
-        (w - 2.0, b - 3.0, c(196, 249, 255)),
-        (w - 1.0, b - 3.0, c(150, 183, 227)),
-        (w - 3.0, b - 2.0, c(202, 240, 252)),
-        (w - 2.0, b - 2.0, c(190, 236, 249)),
-        (w - 1.0, b - 2.0, c(165, 194, 231)),
-        (w - 3.0, b - 1.0, c(187, 229, 243)),
-        (w - 2.0, b - 1.0, c(164, 191, 224)),
-        (w - 1.0, b - 1.0, c(180, 206, 240)),
-        (w, b - 1.0, c(188, 216, 251)),
-    ] {
-        v.push(px(x, y, x + 1.0, y + 1.0, k));
-    }
-    v
-}
-
-/// Office 2007 Blue's panel (VM, «Видимость» scanned, rows 56–140): a
-/// rounded frame shading (194, 207, 221) → (169, 191, 210) → (157, 192,
-/// 218) down its sides, (196, 209, 222) along the top and (158, 192, 218)
-/// the bottom; a light line inside it at the top and left, one outside it
-/// on the right and under it; the face (222, 231, 245) → (208, 223, 240)
-/// over 13 rows, then (199, 216, 237) → (216, 232, 245); the 15-row
-/// caption band (193, 215, 240) → (191, 216, 239). `r` the panel: its
-/// frame on its first and last columns, its top row and the row under it.
-/// Under the pointer (`hot`, VM): a bluer frame, (172, 198, 223) → (132,
-/// 176, 212) → (126, 172, 210), a white line all round inside it, the
-/// face (229, 240, 255) → (233, 241, 253), (221, 235, 252) → (221, 233,
-/// 249), the band (200, 224, 255) lighting to (214, 237, 255) over its
-/// last rows, no light outside.
-fn panel_2007(r: egui::Rect, hot: bool) -> Vec<egui::Shape> {
-    use egui::{pos2, Rect, Shape};
-    let c = |r, g, b| Color32::from_rgb(r, g, b);
-    let (l, rt, t, b) = (r.left(), r.right() - 1.0, r.top(), r.bottom());
-    let band = b - band_h() + 1.0;
-    let px = |x0: f32, y0: f32, x1: f32, y1: f32, col: Color32| Shape::rect_filled(Rect::from_min_max(pos2(x0, y0), pos2(x1, y1)), 0.0, col);
-    let col = |x: f32, y0: f32, y1: f32, stops: &[(f32, Color32)]| gradient_mesh(Rect::from_min_max(pos2(x, y0), pos2(x + 1.0, y1)), stops);
-    if hot {
-        let side = [(0.0, c(171, 198, 223)), (66.0, c(132, 176, 212)), (80.0, c(126, 172, 210))];
-        let (white, soft) = (Color32::WHITE, c(239, 246, 255));
-        let mut v = vec![
-            gradient_mesh(Rect::from_min_max(pos2(l + 2.0, t + 2.0), pos2(rt - 1.0, t + 15.0)), &[(0.0, c(229, 240, 255)), (12.0, c(233, 241, 253))]),
-            gradient_mesh(Rect::from_min_max(pos2(l + 2.0, t + 15.0), pos2(rt - 1.0, band)), &[(0.0, c(221, 235, 252)), (band - t - 16.0, c(221, 233, 249))]),
-            gradient_mesh(Rect::from_min_max(pos2(l + 2.0, band), pos2(rt - 1.0, b - 1.0)), &[(0.0, c(200, 224, 255)), (8.0, c(201, 225, 255)), (13.0, c(214, 237, 255))]),
-            // The white line inside the frame, softer at its ends.
-            px(l + 2.0, t + 1.0, rt - 1.0, t + 2.0, white),
-            px(l + 2.0, b - 1.0, rt - 1.0, b, white),
-            px(l + 1.0, t + 2.0, l + 2.0, b - 1.0, white),
-            px(rt - 1.0, t + 2.0, rt, b - 1.0, white),
-            // The frame.
-            px(l + 2.0, t, rt - 1.0, t + 1.0, c(172, 198, 223)),
-            px(l + 2.0, b, rt - 1.0, b + 1.0, c(125, 172, 210)),
-            col(l, t + 2.0, b - 1.0, &side),
-            col(rt, t + 2.0, b - 1.0, &side),
-        ];
-        for (x, y, col) in [
-            (l + 2.0, t + 1.0, soft),
-            (rt - 2.0, t + 1.0, soft),
-            (l + 1.0, t + 2.0, soft),
-            (rt - 1.0, t + 2.0, soft),
-            (l + 1.0, b - 2.0, soft),
-            (rt - 1.0, b - 2.0, soft),
-            (l + 2.0, b - 1.0, soft),
-            (rt - 2.0, b - 1.0, soft),
-            (l + 1.0, t, c(193, 212, 232)),
-            (l, t + 1.0, c(193, 212, 232)),
-            (l + 1.0, t + 1.0, c(172, 198, 223)),
-            (rt - 1.0, t, c(193, 212, 232)),
-            (rt, t + 1.0, c(192, 211, 232)),
-            (rt - 1.0, t + 1.0, c(172, 198, 223)),
-            (l, b - 1.0, c(167, 201, 228)),
-            (l + 1.0, b - 1.0, c(126, 172, 210)),
-            (l + 1.0, b, c(166, 201, 228)),
-            (rt, b - 1.0, c(167, 201, 228)),
-            (rt - 1.0, b - 1.0, c(126, 172, 210)),
-            (rt - 1.0, b, c(166, 201, 228)),
-        ] {
-            v.push(px(x, y, x + 1.0, y + 1.0, col));
-        }
-        return v;
-    }
-    let side = [(0.0, c(194, 207, 221)), (21.0, c(169, 191, 210)), (80.0, c(157, 192, 218))];
-    let light = [(0.0, c(238, 243, 250)), (12.0, c(232, 239, 248)), (13.0, c(227, 236, 246)), (66.0, c(236, 244, 250))];
-    let mut v = vec![
-        gradient_mesh(Rect::from_min_max(pos2(l + 2.0, t + 2.0), pos2(rt, t + 15.0)), &[(0.0, c(222, 231, 245)), (12.0, c(208, 223, 240))]),
-        gradient_mesh(Rect::from_min_max(pos2(l + 2.0, t + 15.0), pos2(rt, band)), &[(0.0, c(199, 216, 237)), (band - t - 16.0, c(216, 232, 245))]),
-        gradient_mesh(Rect::from_min_max(pos2(l + 2.0, band), pos2(rt, b)), &[(0.0, c(193, 215, 240)), (14.0, c(191, 216, 239))]),
-        // The inner light: the top row, the left column (lighter in the band).
-        px(l + 2.0, t + 1.0, rt, t + 2.0, c(239, 244, 250)),
-        col(l + 1.0, t + 2.0, band, &light),
-        col(l + 1.0, band, b - 1.0, &[(0.0, c(205, 223, 243)), (13.0, c(201, 220, 240))]),
-        // The frame.
-        px(l + 2.0, t, rt - 1.0, t + 1.0, c(196, 209, 222)),
-        px(l + 2.0, b, rt - 1.0, b + 1.0, c(158, 192, 218)),
-        col(l, t + 2.0, b - 1.0, &side),
-        col(rt, t + 2.0, b - 1.0, &side),
-        // The outer light: right of the frame and under it.
-        col(rt + 1.0, t + 2.0, b, &[(0.0, c(238, 243, 250)), (12.0, c(232, 239, 248)), (13.0, c(227, 236, 246)), (66.0, c(236, 244, 250)), (80.0, c(241, 250, 255))]),
-        px(l + 3.0, b + 1.0, rt - 1.0, b + 2.0, c(243, 249, 255)),
-    ];
-    // The rounded corners.
-    for (x, y, col) in [
-        (l + 1.0, t, c(207, 218, 231)),
-        (l, t + 1.0, c(206, 218, 231)),
-        (l + 1.0, t + 1.0, c(195, 209, 222)),
-        (rt - 1.0, t, c(207, 218, 231)),
-        (rt, t + 1.0, c(206, 218, 231)),
-        (rt - 1.0, t + 1.0, c(194, 208, 222)),
-        (l, b - 1.0, c(186, 214, 232)),
-        (l + 1.0, b - 1.0, c(158, 192, 218)),
-        (l + 1.0, b, c(186, 214, 233)),
-        (rt, b - 1.0, c(186, 214, 232)),
-        (rt - 1.0, b - 1.0, c(149, 184, 217)),
-        (rt - 1.0, b, c(186, 214, 233)),
-    ] {
-        v.push(px(x, y, x + 1.0, y + 1.0, col));
-    }
-    v
 }
 
 fn big_button(ui: &mut egui::Ui, p: crate::theme::Palette, icon: Icon, label: &str) -> egui::Response {
@@ -2045,6 +1244,8 @@ fn big_button_sel(ui: &mut egui::Ui, p: crate::theme::Palette, icon: Icon, label
         checked_bg(painter, rect, &p, hovered);
     } else if hovered {
         hot_large(painter, rect, &p);
+    } else {
+        button_face(painter, rect, &p, FaceState::Rest, !ui.is_enabled());
     }
     // The 32 px image centred from the top + 3, the lines from + 38
     // (`OnDraw` `0x10100cae`); our drawings fill 28 px of it.
@@ -2265,6 +1466,8 @@ fn small_button_mode(ui: &mut egui::Ui, p: crate::theme::Palette, icon: Icon, la
         checked_bg(painter, rect, &p, resp.hovered() && ui.is_enabled());
     } else if resp.hovered() && ui.is_enabled() {
         hot_small(painter, rect, &p);
+    } else {
+        button_face(painter, rect, &p, FaceState::Rest, !ui.is_enabled());
     }
     let box_ = egui::Rect::from_min_size(egui::pos2(rect.left() + 3.0, rect.top() + 3.0), egui::vec2(img(16.0), img(16.0))).shrink(1.0);
     icons::paint(painter, box_, icon, accent);
@@ -2281,7 +1484,7 @@ fn group_separator(ui: &mut egui::Ui, p: crate::theme::Palette) {
     // (VM, Blue): a light column 1 px in and a dark one beside it, from 6
     // px under the buttons' top to 6 above their bottom.
     let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, large_h()), egui::Sense::hover());
-    let [light, dark] = p.bands.and_then(|b| b.panel_sep).unwrap_or([crate::theme::alpha(255, 255, 255, 160), p.group_border]);
+    let [light, dark] = [crate::theme::alpha(255, 255, 255, 160), p.line];
     let col = |dx: f32| egui::Rect::from_min_max(egui::pos2(rect.left() + dx, rect.top() + 6.0), egui::pos2(rect.left() + dx + 1.0, rect.bottom() - 5.0));
     ui.painter().rect_filled(col(1.0), 0.0, light);
     ui.painter().rect_filled(col(2.0), 0.0, dark);
@@ -2297,25 +1500,14 @@ fn plain_painter(ui: &egui::Ui) -> egui::Painter {
     egui::Painter::new(ui.ctx().clone(), ui.layer_id(), ui.clip_rect())
 }
 
-/// Labels on the (light) checked fill.
-const CHECKED_INK: Color32 = Color32::from_rgb(0x20, 0x20, 0x20);
-
-/// A checked button's text: the look's own navy in the Office 2007 looks
-/// (VM: «Частотная», «Вторичные знач.» checked), elsewhere dark on the
-/// light selection fill.
-fn checked_ink(p: &crate::theme::Palette, ink: Color32) -> Color32 {
-    if office2007(p) && ink.r() < 128 {
-        ink
-    } else {
-        CHECKED_INK
-    }
+/// A checked button's text: the accent on the `checked` fill.
+fn checked_ink(p: &crate::theme::Palette, _ink: Color32) -> Color32 {
+    p.accent
 }
 
-/// A disabled label: the Office 2007 looks' fixed TextDisabled (141, 141,
-/// 141; Aqua 159, 141, 154 — `0x10193a84`), the older looks the text
-/// colour at half strength.
+/// A disabled label: the text at 40 %.
 fn disabled_ink(p: crate::theme::Palette) -> Color32 {
-    p.disabled.unwrap_or(p.text.gamma_multiply(0.5f32))
+    p.disabled()
 }
 
 /// The label and icon colours for the button's enabled state.
@@ -2329,12 +1521,6 @@ fn inks(ui: &egui::Ui, p: crate::theme::Palette) -> (Color32, Color32) {
 
 /// The glyphs of the ribbon's small icon-only buttons (our drawings; the
 /// original's image list is not reproduced).
-/// The tab row's own menus.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TopMenu {
-    Style,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mini {
     ShowDigital,
@@ -2369,6 +1555,8 @@ fn mini_button(ui: &mut egui::Ui, p: crate::theme::Palette, glyph: Mini, enabled
         checked_bg(painter, rect, &p, enabled && resp.hovered());
     } else if enabled && resp.hovered() {
         hot_small(painter, rect, &p);
+    } else {
+        button_face(painter, rect, &p, FaceState::Rest, !enabled);
     }
     let col = if enabled { p.accent } else { disabled_ink(p) };
     paint_mini(painter, egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 4.0), egui::vec2(img(16.0) - 2.0, img(16.0) - 2.0)), glyph, col);
@@ -2582,46 +1770,24 @@ impl App {
     /// Draw the shown level's keytips on their elements: the keys upper-
     /// cased in a box the size of the larger of them and «O» plus 10 × 2
     /// (`0x10064ea3`), placed per element (`keytips::tip_origin`) and kept on
-    /// the screen; the Office 2007 looks draw the style's gradient box, a
-    /// disabled element's at alpha 128 (`0x10182927`); the others the
-    /// tooltip colours (`0x1017b177`).
+    /// the screen; flat in the tooltip's tokens (white, a `line` border), a disabled element's at 40 %.
     pub fn keytips_paint(&self, ctx: &egui::Context) {
         let Some(level) = self.keytips.level else { return };
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("fv_keytips")));
         // The system font, larger at > 100 %.
         let font = egui::FontId::proportional(crate::dpi::font(11.0));
         let o = painter.layout_no_wrap("O".into(), font.clone(), Color32::BLACK).size();
-        let look = crate::keytips::office2007_box(self.skin);
         for (keys, target) in crate::keytips::tips(level) {
             let Some(&(_, r, enabled)) = self.kt_rects.iter().find(|(t, ..)| *t == target) else { continue };
-            // The text: the style's tooltip ink (76,76,76); a disabled
-            // element's whole window at alpha 128, so its ink too (VM: the
-            // button shows through); COLOR_INFOTEXT else.
-            let ink = match (look.is_some(), enabled) {
-                (true, true) => Color32::from_gray(76),
-                (true, false) => Color32::from_gray(76).gamma_multiply(0.5),
-                (false, true) => Color32::BLACK,
-                (false, false) => Color32::from_gray(150),
-            };
+            // The text: `text`; a disabled element's whole box at 40 %, so its ink too.
+            let ink = if enabled { crate::theme::TEXT } else { crate::theme::TEXT.gamma_multiply(0.4) };
             let g = painter.layout_no_wrap(crate::keytips::Keytips::label(keys), font.clone(), ink);
             let size = egui::vec2(g.size().x.max(o.x) + 10.0, g.size().y.max(o.y) + 2.0).round();
             let at = crate::keytips::tip_origin(target, r, size);
             let bx = crate::keytips::into_screen(egui::Rect::from_min_size(at, size), ctx.screen_rect());
-            match look {
-                Some((top, bottom, border)) => {
-                    let a = if enabled { 1.0 } else { 0.5 };
-                    crate::lanes::gradient(&painter, bx.shrink(1.0), top.gamma_multiply(a), bottom.gamma_multiply(a));
-                    // The border with its corner pixels clipped.
-                    let s = egui::Stroke::new(1.0f32, border.gamma_multiply(a));
-                    painter.hline(bx.left() + 1.0..=bx.right() - 1.0, bx.top() + 0.5, s);
-                    painter.hline(bx.left() + 1.0..=bx.right() - 1.0, bx.bottom() - 0.5, s);
-                    painter.vline(bx.left() + 0.5, bx.top() + 1.0..=bx.bottom() - 1.0, s);
-                    painter.vline(bx.right() - 0.5, bx.top() + 1.0..=bx.bottom() - 1.0, s);
-                }
-                None => {
-                    painter.rect(bx, 0.0, Color32::from_rgb(255, 255, 225), egui::Stroke::new(1.0f32, Color32::BLACK));
-                }
-            }
+            // Flat, as a tooltip: white, a 1 pt `line` border, radius 6.
+            let a = if enabled { 1.0 } else { 0.4 };
+            painter.rect(bx, crate::theme::RADIUS, crate::theme::WINDOW.gamma_multiply(a), egui::Stroke::new(1.0f32, crate::theme::LINE.gamma_multiply(a)));
             painter.galley(bx.center() - g.size() / 2.0, g, ink);
         }
     }
@@ -2835,26 +2001,23 @@ mod tests {
         assert!(crate::winframe::max_button().is_some(), "live again");
     }
 
-    /// Ribbon labels stay legible in every look: enabled, disabled and on
-    /// the checked fill (the dark look's disabled labels used to fade into
-    /// its body).
+    /// Ribbon labels stay legible: enabled, disabled and on the checked fill.
     #[test]
-    fn ribbon_labels_contrast_with_their_background_in_every_look() {
+    fn ribbon_labels_contrast_with_their_background() {
         let lum = |c: Color32| 0.299 * f32::from(c.r()) + 0.587 * f32::from(c.g()) + 0.114 * f32::from(c.b());
         let over = |fg: Color32, bg: Color32| {
             let a = f32::from(fg.a()) / 255.0;
             let mix = |f: u8, b: u8| (f32::from(f) + f32::from(b) * (1.0 - a)) as u8;
             Color32::from_rgb(mix(fg.r(), bg.r()), mix(fg.g(), bg.g()), mix(fg.b(), bg.b()))
         };
-        for skin in Skin::ALL {
-            let p = skin.palette();
-            let body = p.tab_active;
-            assert!((lum(p.text) - lum(body)).abs() > 60.0, "{skin:?}: enabled");
-            assert!((lum(over(disabled_ink(p), body)) - lum(body)).abs() > 25.0, "{skin:?}: disabled");
-            assert!((lum(CHECKED_INK) - lum(p.accent_soft)).abs() > 100.0, "{skin:?}: checked");
+        {
+            let p = crate::theme::palette();
+            let body = p.window;
+            assert!((lum(p.text) - lum(body)).abs() > 60.0, "enabled");
+            assert!((lum(over(disabled_ink(p), body)) - lum(body)).abs() > 25.0, "disabled");
+            assert!((lum(checked_ink(&p, p.text)) - lum(p.checked)).abs() > 100.0, "checked");
             // Selected text (a pane tab, a list row) on the selection fill.
-            let sel = p.accent_soft.gamma_multiply(0.9f32);
-            assert!((lum(p.text) - lum(over(sel, body))).abs() > 60.0, "{skin:?}: selected");
+            assert!((lum(p.text) - lum(over(p.checked, body))).abs() > 60.0, "selected");
         }
     }
 

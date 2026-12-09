@@ -1,7 +1,6 @@
 //! Shared application state, document model, commands and data loading for the
 //! CASTOR application (ribbon UI, MDI documents, lane-based oscillogram).
 
-use crate::theme::Skin;
 use eframe::egui;
 use fvb_core::analysis::Analysis;
 use fvb_core::comtrade::{Encoding, Oscillogram};
@@ -1796,7 +1795,6 @@ pub enum Command {
     /// 32845 / 32846 / 32847: show all / hide all / hide unchanged discrete
     /// channels (analog visibility is the Каналы dialog's).
     Discrete(u8),
-    SetSkin(Skin),
     /// Open a recent document («Последние документы»).
     OpenPath(std::path::PathBuf),
     CloseDoc(usize),
@@ -1855,8 +1853,6 @@ pub struct App {
     /// MFC's pane menu open on a caption (`0x100ce72c`): the unit, the
     /// pane shown in it, another shown tab of its group, the popup.
     pub pane_menu: Option<(crate::docking::Unit, Pane, Option<Pane>, crate::popmenu::PopMenu)>,
-    /// The tab row's own menus («Стиль», Help), open.
-    pub top_menu: Option<(crate::ribbon::TopMenu, crate::popmenu::PopMenu)>,
     /// The frame client (the edge markers' rect) and each docked group's
     /// pane rect this frame (by the group's own unit).
     pub dock_client: egui::Rect,
@@ -1877,7 +1873,6 @@ pub struct App {
     /// Each slid-out group's divider rect, and whether it is being dragged.
     pub dock_dividers: [Option<egui::Rect>; 4],
     pub divider_drag: [bool; 4],
-    pub skin: Skin,
     pub time_unit: TimeUnit,
     pub show_grid: bool,
 
@@ -2222,7 +2217,6 @@ impl App {
             docks: crate::docking::Docks::default(),
             dock_drag: None,
             pane_menu: None,
-            top_menu: None,
             dock_client: egui::Rect::NOTHING,
             dock_rects: [None; 4],
             tab_order: [Pane::Vector, Pane::Circle, Pane::Differential, Pane::Frequency],
@@ -2233,7 +2227,6 @@ impl App {
             strip_inset: [0.0; 4],
             dock_dividers: [None; 4],
             divider_drag: [false; 4],
-            skin: Skin::Blue,
             time_unit: TimeUnit::Milli,
             show_grid: true,
             formula_dlg: None,
@@ -2368,14 +2361,6 @@ impl App {
                     app.ensure_block_state();
                 }
             }
-        }
-        if let Ok(s) = std::env::var("FV_SKIN") {
-            app.skin = match s.as_str() {
-                "black" => Skin::Black,
-                "silver" => Skin::Silver,
-                "aqua" => Skin::Aqua,
-                _ => Skin::Blue,
-            };
         }
         app
     }
@@ -2688,14 +2673,6 @@ impl App {
                     }
                 }
             }
-            Command::SetSkin(s) => {
-                self.skin = s;
-                // `ApplicationLook`: the menu-200 id, 210..218.
-                self.store.view.insert("ApplicationLook".into(), s.code().to_string());
-                if self.persist {
-                    self.store.save();
-                }
-            }
             Command::OpenPath(p) => self.load_comtrade_path(&p),
             Command::StatsRow(k) => {
                 if let Some(d) = self.active_doc_mut() {
@@ -2926,10 +2903,9 @@ impl App {
         self.print.setup = crate::printout::PageSetup::load(&self.store.view);
         // `View` (XScale, YAnalogSize, RulerState, Sells) is per document,
         // in its settings file (`setfile`).
+        // The persisted `ApplicationLook` of the old looks is ignored, and dropped so it is not written back.
+        self.store.view.remove("ApplicationLook");
         let v = &self.store.view;
-        if let Some(s) = v.get("ApplicationLook").and_then(|x| x.parse().ok()).and_then(Skin::from_code) {
-            self.skin = s;
-        }
         self.mru = (0..10).filter_map(|k| v.get(&format!("MRU/{k}")).map(std::path::PathBuf::from)).collect();
         self.load_program_settings();
         self.restore_workspace();

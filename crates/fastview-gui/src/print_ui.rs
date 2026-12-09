@@ -922,7 +922,7 @@ impl App {
         }
         // In the document's window, over the MDI client's colour (VM: the
         // panes, the parameters strip and the tab row stay).
-        let bg = self.skin.palette().work_bg;
+        let bg = crate::theme::palette().sunken;
         egui::Frame::none().fill(bg).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             egui::ScrollArea::both().show(ui, |ui| {
