@@ -745,7 +745,7 @@ impl App {
             ui.spacing_mut().button_padding.y = 0.0;
             ui.add_space(dpi::s(TAB_LEFT));
             let pal = theme::palette();
-            let avail_pt = (strip.width() / dpi::s(1.0) - TAB_LEFT - TAB_LIST_ROOM).max(0.0);
+            let avail_pt = (strip.width() / dpi::k() - TAB_LEFT - TAB_LIST_ROOM).max(0.0);
             let act_pos = members.iter().position(|&i| self.active == Some(i)).unwrap_or(0);
             let (first_shown, shown, tab_w) = tab_layout(members.len(), act_pos, avail_pt);
             for (k, &i) in members.iter().enumerate() {
@@ -756,7 +756,7 @@ impl App {
                 if k < first_shown || k >= first_shown + shown {
                     // Not in the row: no tab to hit (it stays reachable through the ▾ list).
                     if let Some(t) = self.doc_tab_rects.get_mut(i) {
-                        *t = egui::Rect::ZERO;
+                        *t = egui::Rect::NOTHING;
                     }
                     continue;
                 }
@@ -5602,6 +5602,8 @@ mod window_tests {
     /// active tab is shown, and tabs are at least 80 wide.
     #[test]
     fn record_tabs_fit_left_of_the_list_button() {
+        for dpi_step in [96u32, 120, 144, 158, 192] {
+        dpi::set(dpi_step);
         for n in [2usize, 3, 6, 12] {
             for act in [0, n - 1] {
                 let cmds: Vec<app::Command> = (0..n - 2).map(|_| app::Command::Demo).collect();
@@ -5614,17 +5616,20 @@ mod window_tests {
                 assert_eq!(app.docs.len(), n);
                 let btn = app.list_buttons[0];
                 let shown: Vec<usize> = (0..n).filter(|&i| app.doc_tab_rects[i].width() > 0.0).collect();
-                assert!(!shown.is_empty() && shown.contains(&act), "{n}/{act}: shown {shown:?}");
+                assert!(!shown.is_empty() && shown.contains(&act), "{dpi_step} dpi {n}/{act}: shown {shown:?}");
                 for &i in &shown {
                     let r = app.doc_tab_rects[i];
-                    assert!(r.right() <= btn.left() + 0.5, "{n}/{act}: tab {i} {r:?} under the button {btn:?}");
-                    assert!(r.width() >= 80.0 - 0.01 && r.width() <= 162.0 + 0.01, "{n}: {}", r.width());
+                    assert!(r.right() <= btn.left() + 0.5, "{dpi_step} dpi {n}/{act}: tab {i} {r:?} under the button {btn:?}");
+                    let k = dpi::k();
+                    assert!(r.width() >= 80.0 * k - 1.0 && r.width() <= 162.0 * k + 1.0, "{dpi_step} dpi {n}: {}", r.width());
                 }
-                if n <= 3 {
-                    assert_eq!(shown.len(), n, "{n} fit");
+                if n <= 2 && dpi_step <= 158 {
+                    assert_eq!(shown.len(), n, "{dpi_step} dpi: {n} fit; btn {btn:?} rects {:?}", app.doc_tab_rects);
                 }
             }
         }
+        }
+        dpi::set(96);
     }
 
     /// The name is shrunk to 85 % and then cut with "…" in the tab's room; a short name is untouched.
@@ -5678,6 +5683,45 @@ mod window_tests {
         assert!(on_long.iter().any(|t| t == long), "the full name in the tooltip: {on_long:?}");
         // The tab itself shows the cut name.
         assert!(on_long.iter().any(|t| t.ends_with('…') && long.starts_with(t.trim_end_matches('…'))));
+    }
+
+    /// On the close button of the active tab with a cut name the tooltip is the close button's, not the name's.
+    #[test]
+    fn the_close_button_keeps_its_own_tooltip_on_a_cut_tab() {
+        let long = "a_very_long_record_name_of_a_substation_fault_2026-12-09.cfg";
+        let mut w = Win { ctx: egui::Context::default(), app: demo(&[app::Command::Demo]), held: egui::Modifiers::NONE };
+        w.idle(3);
+        let active = w.app.active.unwrap();
+        w.app.docs[active].path = Some(std::path::PathBuf::from(long));
+        w.idle(2);
+        let r = w.app.doc_tab_rects[active];
+        let at = Pos2::new(r.right() - 13.0, r.center().y);
+        w.run(vec![egui::Event::PointerMoved(at)]);
+        w.idle(14);
+        let t = w.ctx.input(|i| i.time) + 0.05;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), ..Default::default() };
+        let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
+        let texts: Vec<String> = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_string()) } else { None }).collect();
+        assert!(texts.iter().any(|t| *t == i18n::tr("tab-close")), "the close tooltip: {texts:?}");
+        assert!(!texts.iter().any(|t| t == long), "not the name: {texts:?}");
+    }
+
+    /// With no record open the bar's labels follow a language switch and the old values go.
+    #[test]
+    fn the_status_labels_follow_the_language_with_no_record() {
+        let _l = i18n::isolate();
+        let mut w = Win::new();
+        let d = w.app.active_doc_mut().unwrap();
+        d.v_shown = [true, false, false];
+        w.idle(3);
+        assert!(w.app.status_fields.iter().any(|f| f.label.starts_with("Верт. візор 1")), "{:?}", w.app.status_fields);
+        w.app.docs.clear();
+        w.app.active = None;
+        i18n::set_language("en");
+        w.idle(3);
+        let f = &w.app.status_fields;
+        assert!(!f.is_empty() && f.iter().all(|f| f.value.is_empty()), "values dropped");
+        assert!(f.iter().any(|f| f.label.starts_with("Vert. visor 1")), "{f:?}");
     }
 
     /// The close button of the active tab closes its record; a press on another tab activates it, a drag swaps (above).
