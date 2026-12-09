@@ -940,14 +940,14 @@ mod tests {
         (size * ppp * h / upem).round() * upem / h
     }
 
-    /// Text in the em-sized Tahoma (with DejaVu for what it lacks) and in DejaVu Sans: each glyph's run carries the
+    /// Text in the em-sized Inter (with DejaVu for what it lacks) and in DejaVu Sans: each glyph's run carries the
     /// face egui drew it with, the em egui rasterised it at and the baseline and x egui put it on — the outline box
     /// at those lands on egui's own ink within a pixel. 11.3 pt at 3.7 px a point (an em of about 42 px).
     #[test]
     fn glyph_runs_sit_on_egui_s_own_raster() {
         let (size, ppp) = (11.3, 3.7);
-        let text = "Ф ж 7 → q Б %";
-        for (defs, faces) in [(crate::app_fonts(), ["tahoma", "dejavu", "tahoma"].as_slice()), (dejavu_first(), ["dejavu"].as_slice())] {
+        let text = "Ф ж 7 ∈ q Б %";
+        for (defs, faces) in [(crate::app_fonts(), ["inter", "dejavu", "inter"].as_slice()), (dejavu_first(), ["dejavu"].as_slice())] {
             let (scene, canvas, rec) = capture(&defs, Vec2::new(160.0, 40.0), ppp, |ctx| {
                 ctx.layer_painter(egui::LayerId::background()).text(Pos2::new(7.3, 5.6), Align2::LEFT_TOP, text, FontId::proportional(size), Color32::BLACK);
             });
@@ -962,7 +962,7 @@ mod tests {
             assert_eq!(runs[0].pivot, Pos2::new((7.3f32 * ppp).round(), (5.6f32 * ppp).round()), "the galley on a whole pixel");
             assert_eq!(each_glyph_on_its_ink(&scene.fonts, &canvas, &rec), 7, "every visible glyph checked");
         }
-        // The em-sized Tahoma's em is the size at the capture's scale, whole pixels.
+        // The em-sized Inter's em is the size at the capture's scale, whole pixels.
         let (_, _, rec) = capture(&crate::app_fonts(), Vec2::new(60.0, 30.0), ppp, |ctx| {
             ctx.layer_painter(egui::LayerId::background()).text(Pos2::new(2.0, 2.0), Align2::LEFT_TOP, "Ж", FontId::proportional(size), Color32::BLACK);
         });
@@ -994,11 +994,11 @@ mod tests {
         let corner = Pos2::new(20.3, 110.7);
         let (scene, canvas, rec) = capture(&defs, Vec2::new(60.0, 130.0), ppp, |ctx| {
             let p = ctx.layer_painter(egui::LayerId::background());
-            let galley = p.layout_no_wrap("Ф ab → 7".to_owned(), FontId::proportional(12.4), Color32::from_rgb(20, 40, 160));
+            let galley = p.layout_no_wrap("Ф ab ∈ 7".to_owned(), FontId::proportional(12.4), Color32::from_rgb(20, 40, 160));
             p.add(egui::epaint::TextShape::new(corner, galley, Color32::BLACK).with_angle(angle));
         });
         let runs: Vec<&GlyphRun> = rec.runs().collect();
-        assert_eq!(runs.len(), 3, "tahoma, the DejaVu arrow, tahoma");
+        assert_eq!(runs.len(), 3, "inter, the DejaVu sign, inter");
         for r in &runs {
             assert_eq!((r.angle, r.pivot), (angle, Pos2::new((corner.x * ppp).round(), (corner.y * ppp).round())));
             assert_eq!(r.color, Rgba8 { r: 20, g: 40, b: 160, a: 255 });
@@ -1149,7 +1149,7 @@ mod tests {
     }
 
     /// The header of a real page on the vector target: its lines are glyph runs whose text spells them, in the
-    /// em-sized Tahoma (the name line in its bold), and each run's outline boxes land on the raster target's ink of
+    /// em-sized Inter (the name line in its bold), and each run's outline boxes land on the raster target's ink of
     /// the same page within a pixel (the page at 300 dpi, the header's 10.5 pt at about 4.2 px a point).
     #[test]
     fn the_headers_glyph_runs_match_the_raster_page() {
@@ -1176,7 +1176,7 @@ mod tests {
             assert!(text.contains(words), "{words:?} in {text:?}");
         }
         assert!(!text.to_lowercase().contains("fastview") && !text.contains("Механотрон") && !text.contains("mtrele"), "no maker, no old name: {text:?}");
-        assert!(rec.runs().any(|r| r.face.name == "tahoma-bold" && r.text.starts_with("Наименование")));
+        assert!(rec.runs().any(|r| r.face.name == "inter-semibold" && r.text.starts_with("Наименование")));
         let mut checked = 0;
         for (clip, run) in rec.clipped_runs() {
             let boxes: Vec<Rect> = (0..run.glyph_ids.len()).filter_map(|i| glyph_box(&scene.fonts, run, i)).collect();
@@ -1271,7 +1271,7 @@ mod tests {
     /// Each glyph's origin is egui's to the capture pixel: egui draws a glyph's bitmap a whole number of capture pixels
     /// from its origin, so every glyph quad of the tessellated galley lies a whole number of device px (one a capture
     /// pixel here) from the run's x and baseline. Letter spacing puts the glyphs between pixels (egui snaps them),
-    /// the em-sized Tahoma's tweak moves them down a fraction of a pixel (egui rounds it).
+    /// the em-sized Inter's tweak moves them down a fraction of a pixel (egui rounds it).
     #[test]
     fn glyph_origins_are_on_egui_s_pixels() {
         let ppp = 2.7;

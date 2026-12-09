@@ -354,14 +354,14 @@ fn one_page(dev: &Device, draw: impl FnOnce(&mut PdfSink)) -> (Pdf, Vec<u8>) {
     (pdf, content)
 }
 
-fn tahoma() -> FaceKey {
-    FaceKey { name: "tahoma".into(), index: 0 }
+fn inter() -> FaceKey {
+    FaceKey { name: "inter".into(), index: 0 }
 }
 
-/// A run in Tahoma at 12 px an em: each char's glyph from the cmap (`stand_for` overrides the glyph of chosen chars,
+/// A run in Inter at 12 px an em: each char's glyph from the cmap (`stand_for` overrides the glyph of chosen chars,
 /// as the walker does for a tab or a missing char), advances of the font's own width plus a little.
 fn run(scene: &Scene, text: &str, angle: f32, stand_for: &[(char, char)]) -> GlyphRun {
-    let key = tahoma();
+    let key = inter();
     let face = ttf_parser::Face::parse(&scene.fonts.bytes[&key], 0).unwrap();
     let em = 12.0;
     let k = em / f32::from(face.units_per_em());
@@ -413,14 +413,14 @@ fn a_two_page_job_is_vector_pages_whose_text_extracts() {
         assert!(text.contains(words), "{words:?} in {text:?}");
     }
     assert!(!text.to_lowercase().contains("fastview") && !text.contains("Механотрон") && !text.contains("mtrele"), "no maker, no old name: {text:?}");
-    // Fonts: embedded, subset (a tag before the name, a fraction of Tahoma's size).
+    // Fonts: embedded, subset (a tag before the name, a fraction of Inter's size).
     let faces: Vec<u32> = pdf.objs.iter().filter(|(_, (d, _))| d.contains("/FontFile2")).map(|(n, _)| *n).collect();
     assert!(!faces.is_empty());
     for n in faces {
         let name = pdf.dict(n);
         assert!(name.contains('+') && name.contains("/FontName/"), "a subset tag: {name}");
         let file = Pdf::reference(name, "/FontFile2").unwrap();
-        assert!(pdf.stream(file).len() < crate::TAHOMA.len() / 4, "{} bytes of {}", pdf.stream(file).len(), crate::TAHOMA.len());
+        assert!(pdf.stream(file).len() < crate::INTER.len() / 4, "{} bytes of {}", pdf.stream(file).len(), crate::INTER.len());
     }
 }
 

@@ -210,9 +210,9 @@ fn near(a: [u8; 3], b: [u8; 3], tol: u8) -> bool {
 // ---------------------------------------------------------------------------------------------------------------
 // The tests
 
-/// The face and glyph ids of `text` in the app's em-sized Tahoma, as a run at `x`.
-fn tahoma_run(fonts: &FontBytes, text: &str, em: f32, x: &[f32], origin_y: f32) -> GlyphRun {
-    let (key, _) = &fonts.faces["tahoma"];
+/// The face and glyph ids of `text` in the app's em-sized Inter, as a run at `x`.
+fn inter_run(fonts: &FontBytes, text: &str, em: f32, x: &[f32], origin_y: f32) -> GlyphRun {
+    let (key, _) = &fonts.faces["inter"];
     let face = ttf_parser::Face::parse(&fonts.bytes[key], key.index).unwrap();
     // A char outside the face takes the glyph of '?', as the walker's replacement does.
     let glyph_ids = text.chars().map(|c| face.glyph_index(c).or_else(|| face.glyph_index('?')).unwrap().0).collect();
@@ -229,7 +229,7 @@ fn app_font_bytes() -> Arc<FontBytes> {
 #[test]
 fn the_logger_sees_each_runs_description_and_cluster_map() {
     let fonts = app_font_bytes();
-    let run = tahoma_run(&fonts, "Ф\u{1D538}б Ia", 17.5, &[10.3, 22.9, 31.1, 42.0, 45.7, 52.2], 61.4);
+    let run = inter_run(&fonts, "Ф\u{1D538}б Ia", 17.5, &[10.3, 22.9, 31.1, 42.0, 45.7, 52.2], 61.4);
     assert_eq!(run.text.encode_utf16().count(), 7, "one char is outside the BMP");
     let mut d = warp();
     let list = record(&mut d, (200, 100), fonts, IDENTITY, |s| s.glyph_run(&run)).unwrap();
@@ -246,7 +246,7 @@ fn the_logger_sees_each_runs_description_and_cluster_map() {
     assert!(advances[5] > 0.0 && advances[5] < 2.0 * 17.5, "the last glyph's design advance: {}", advances[5]);
 }
 
-/// A real captured page (Cyrillic and bold text, a rotated label, an arrow outside Tahoma) gives one description for
+/// A real captured page (Cyrillic and bold text, a rotated label, an arrow outside Inter) gives one description for
 /// each glyph run the walker produces, with its text.
 #[test]
 fn every_run_of_a_walked_page_has_its_description() {
@@ -286,7 +286,7 @@ fn every_run_of_a_walked_page_has_its_description() {
 fn a_rotated_run_is_composed_with_the_page_offset() {
     let fonts = app_font_bytes();
     let place = Placement { offset_dip: (30.0, 40.0), dip_per_px: 0.16 };
-    let mut run = tahoma_run(&fonts, "Частота, Гц", 40.0, &[300.0, 322.0, 344.0, 366.0, 388.0, 410.0, 432.0, 454.0, 476.0, 498.0, 520.0], 300.0);
+    let mut run = inter_run(&fonts, "Частота, Гц", 40.0, &[300.0, 322.0, 344.0, 366.0, 388.0, 410.0, 432.0, 454.0, 476.0, 498.0, 520.0], 300.0);
     run.angle = -std::f32::consts::FRAC_PI_2;
     run.pivot = Pos2::new(300.0, 340.0);
     let mut d = warp();
@@ -362,7 +362,7 @@ fn a_clip_left_on_is_popped_at_the_end() {
 #[test]
 fn an_unknown_face_fails_the_page() {
     let fonts = app_font_bytes();
-    let mut run = tahoma_run(&fonts, "ab", 12.0, &[1.0, 9.0], 20.0);
+    let mut run = inter_run(&fonts, "ab", 12.0, &[1.0, 9.0], 20.0);
     run.face = FaceKey { name: "nope".into(), index: 0 };
     let mut d = warp();
     assert!(record(&mut d, (100, 50), fonts, IDENTITY, |s| s.glyph_run(&run)).is_err());
@@ -678,7 +678,7 @@ fn a_real_page_records_on_warp() {
 fn each_font_is_registered_once_per_process() {
     let defs = crate::app_fonts();
     let page = |d: &mut D2d, fonts: Arc<FontBytes>| {
-        let runs: Vec<GlyphRun> = ["tahoma", "tahoma-bold", "dejavu"].iter().map(|n| face_run(&fonts, n, "Ia")).collect();
+        let runs: Vec<GlyphRun> = ["inter", "inter-semibold", "dejavu"].iter().map(|n| face_run(&fonts, n, "Ia")).collect();
         record(d, (100, 60), fonts, IDENTITY, |s| runs.iter().for_each(|r| s.glyph_run(r))).unwrap();
     };
     let mut first = warp();
