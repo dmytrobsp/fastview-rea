@@ -17,3 +17,23 @@ channels-selected =
         [one] { $count } channel selected
        *[other] { $count } channels selected
     }
+
+# The channel area: a lane's header, the time ruler and the visor badges.
+# The stat rows under a channel's name (kept short: the row is 20 high).
+lane-stat-rms = RMS:
+lane-stat-h1 = H1:
+lane-stat-min = Min:
+lane-stat-max = Max:
+lane-toggle-dc-tip = Remove the DC component of this channel
+lane-toggle-invert-tip = Invert this channel
+lane-toggle-rms-tip = RMS value of this channel
+# The unit after the first label of the time ruler.
+unit-us = us
+unit-ms = ms
+unit-s = s
+# The badges of the vertical visors 1-3 and the horizontal visors 1-2.
+visor-v1 = V1
+visor-v2 = V2
+visor-v3 = V3
+visor-h1 = HV1
+visor-h2 = HV2

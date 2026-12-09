@@ -8,15 +8,19 @@ use crate::app::TimeUnit;
 
 /// Pixels per sample at `f = 1.0`.
 pub const PX_PER_SAMPLE: f64 = 25.0;
-/// Today's height of a discrete lane (`0x460290`), at 100 %. Read the row height through `lanecmd::digital_row_h`,
-/// never this constant (design §3.2: unit h makes it 47 and scaled).
-pub const DIGITAL_H_TODAY: f32 = 20.0;
+/// The height of a discrete row at 100 % (design §3.2). Read the row height through `lanecmd::digital_row_h`
+/// (scaled with the chrome), never this constant.
+pub const DIGITAL_H: f32 = 47.0;
 /// Default analog lane height `View/YAnalogSize`.
 pub const Y_ANALOG_DEFAULT: f32 = 93.0;
 /// Time ruler height at the bottom of the view.
-pub const RULER_H: f32 = 30.0;
+pub fn ruler_h() -> f32 {
+    crate::dpi::s(30.0)
+}
 /// Extra height of the difference band (`doc+0x870`, 33033) above the ruler.
-pub const DIFF_BAND_H: f32 = 45.0;
+pub fn diff_band_h() -> f32 {
+    crate::dpi::s(45.0)
+}
 /// Vertical scroll per wheel notch.
 pub const WHEEL_NOTCH_PX: f32 = 120.0;
 
@@ -325,9 +329,9 @@ pub fn ruler_ticks(left: f32, width: f32) -> Vec<Tick> {
             i,
             x: left + 25.0 * i as f32,
             len: match i % 4 {
-                0 => 10.0,
-                2 => 7.0,
-                _ => 5.0,
+                0 => crate::dpi::s(10.0),
+                2 => crate::dpi::s(7.0),
+                _ => crate::dpi::s(5.0),
             },
             labelled: i % 4 == 0,
         })
@@ -390,11 +394,11 @@ pub fn time_of_day_text(x: f64) -> String {
 /// «Абсолютное время», which has no unit.
 pub fn ruler_label(unit: TimeUnit, t: f64, k: i64, first_label: bool, start_tod: f64) -> String {
     let (text, suffix) = match unit {
-        TimeUnit::Micro => (group_thousands(micros(t)), " мкс"),
-        TimeUnit::Milli => (group_thousands(round_half_up(micros(t) as f64 / 1000.0)), " мс"),
-        TimeUnit::Sec => (if t.abs() < 0.0005 { "0.000".to_string() } else { format!("{t:.3}") }, " с"),
-        TimeUnit::Absolute => (time_of_day_text(start_tod + micros(t) as f64 / 1e6), ""),
-        TimeUnit::Samples => (format!("{}", k + 1), ""),
+        TimeUnit::Micro => (group_thousands(micros(t)), format!(" {}", crate::i18n::tr("unit-us"))),
+        TimeUnit::Milli => (group_thousands(round_half_up(micros(t) as f64 / 1000.0)), format!(" {}", crate::i18n::tr("unit-ms"))),
+        TimeUnit::Sec => (if t.abs() < 0.0005 { "0.000".to_string() } else { format!("{t:.3}") }, format!(" {}", crate::i18n::tr("unit-s"))),
+        TimeUnit::Absolute => (time_of_day_text(start_tod + micros(t) as f64 / 1e6), String::new()),
+        TimeUnit::Samples => (format!("{}", k + 1), String::new()),
     };
     if first_label {
         format!("{text}{suffix}")
@@ -746,7 +750,8 @@ pub fn vizir_labels(xs: [(bool, f32); 3], left_w: f32, w: f32, width: &dyn Fn(&s
         }
     }
     let mut cand: Vec<bool> = (0..3).map(|i| xs[i].0 && x[i] > left_w && !clamped[i]).collect();
-    let mut text: Vec<String> = (1..=3).map(|i| format!("В{i}")).collect();
+    let names: Vec<String> = ["visor-v1", "visor-v2", "visor-v3"].iter().map(|k| crate::i18n::tr(k)).collect();
+    let mut text = names.clone();
     let mut wd: Vec<f32> = text.iter().map(|t| width(t)).collect();
     let close = |a: usize, b: usize, wd: &[f32], x: &[f32]| (x[a] - x[b]).abs() < (wd[a] / 2.0).trunc() + (wd[b] / 2.0).trunc();
     let mut absorbed = false;
@@ -756,21 +761,21 @@ pub fn vizir_labels(xs: [(bool, f32); 3], left_w: f32, w: f32, width: &dyn Fn(&s
         cand[1] = false;
         absorbed = true;
         if cand[2] && close(0, 2, &wd, &x) {
-            text[0] = format!("{} В3", text[0]);
+            text[0] = format!("{} {}", text[0], names[2]);
             cand[2] = false;
         }
     } else if cand[0] && cand[2] && close(0, 2, &wd, &x) {
-        text[0] = format!("{} В3", text[0]);
+        text[0] = format!("{} {}", text[0], names[2]);
         wd[0] = width(&text[0]);
         cand[2] = false;
         absorbed = true;
         if cand[1] && close(0, 1, &wd, &x) {
-            text[0] = format!("{} В2", text[0]);
+            text[0] = format!("{} {}", text[0], names[1]);
             cand[1] = false;
         }
     }
     if !absorbed && cand[1] && cand[2] && close(1, 2, &wd, &x) {
-        text[1] = format!("{} В3", text[1]);
+        text[1] = format!("{} {}", text[1], names[2]);
         cand[2] = false;
     }
     (0..3).filter(|&i| cand[i] || clamped[i]).map(|i| VizLabel { idx: i, text: text[i].clone(), x: x[i] }).collect()
@@ -1230,12 +1235,6 @@ impl PastedTimes<'_> {
         };
         k + 11 * c / 10
     }
-
-    /// The offset in px the base bar of a pasted digital lane moves by
-    /// (`0x4653b0`): R·offset·25f rounded half up.
-    pub fn offset_px(&self, f: f64) -> f32 {
-        round_half_up(self.rec_rate * self.offset * PX_PER_SAMPLE * f) as f32
-    }
 }
 
 /// A pasted digital lane's rectangles (`0x42ac42`…`0x42ae27`), x offsets
@@ -1265,13 +1264,6 @@ pub fn pasted_digital_runs(on: &dyn Fn(usize) -> bool, n: usize, from: usize, xs
         }
     }
     out
-}
-
-/// The right end of a digital lane's base bar (`0x463e9a`), from the plot
-/// left: trunc(25·N·f·R/r) — the channel's sample count, whatever the
-/// scroll position — plus the paste offset for a bit-14 channel.
-pub fn base_bar_len(n: usize, f: f64, ratio: f64) -> f32 {
-    (PX_PER_SAMPLE * n as f64 * f * ratio).trunc() as f32
 }
 
 #[cfg(test)]
@@ -1338,8 +1330,6 @@ mod draw_tests {
         assert_eq!(p.analog_end(8, 0, 1.0, 100.0), 8);
         assert_eq!(p.digital_end(8, 0, 0, 1.0, 100.0), 8);
         assert_eq!(p.digital_end(8, 10, 0, 1.0, 100.0), 14, "N < s: no clamp");
-        assert_eq!(p.offset_px(1.0), 63.0);
-        assert_eq!(base_bar_len(8, 1.0, 0.5), 100.0);
     }
 
     #[test]

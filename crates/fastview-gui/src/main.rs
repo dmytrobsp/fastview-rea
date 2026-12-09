@@ -30,6 +30,7 @@ mod kept_bar;
 mod keytips;
 mod sysclip;
 mod lanecmd;
+mod laneheader;
 mod lanes;
 mod mdi;
 mod merge_ui;
@@ -2589,7 +2590,7 @@ mod window_tests {
             .shapes
             .iter()
             .filter_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.galley.job.sections.first().is_some_and(|f| f.format.color == egui::Color32::from_rgb(0, 0, 127)) => Some(t.galley.text().to_string()),
+                egui::Shape::Text(t) if t.galley.job.sections.first().is_some_and(|f| f.format.color == crate::theme::TEXT) => Some(t.galley.text().to_string()),
                 _ => None,
             })
             .filter(|t| t.chars().next().is_some_and(|c| c.is_ascii_digit() || c == '-'))
@@ -7806,6 +7807,8 @@ mod window_tests {
         // pixels (below).
         let native = std::env::var("FV_WINDOW_NATIVE").ok().and_then(|s| s.parse::<f32>().ok());
         chrome_dpi(native);
+        // `FV_WINDOW_LANG=<code>`: the interface language of the dump (uk, en).
+        let _lang = std::env::var("FV_WINDOW_LANG").ok().map(|c| (i18n::isolate(), i18n::set_language(&c)));
         let at = pos("FV_WINDOW_CLICK").unwrap_or(Pos2::new(48.0, 12.0));
         let hover = pos("FV_WINDOW_HOVER").unwrap_or(at);
         // `FV_WINDOW_STATE=<name>` dispatches commands first.

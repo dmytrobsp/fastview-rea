@@ -336,7 +336,7 @@ impl App {
         let (w_scr, h_scr) = ((rmar.width() / k).floor().max(1.0), (rmar.height() / k).floor().max(1.0));
         let r = w_scr / client_w;
         let page_h = (h_scr / r).floor().max(1.0);
-        let band = g::RULER_H + if d.diff_band { g::DIFF_BAND_H } else { 0.0 };
+        let band = g::ruler_h() + if d.diff_band { g::diff_band_h() } else { 0.0 };
         let rows = lanes::lane_layout(d, self.y_analog);
         let heights: Vec<f32> = rows.iter().map(|r| r.h).collect();
         OscPlan { client_w, page_h, pages: osc_page_count(&heights, band, page_h) }
@@ -437,8 +437,7 @@ impl App {
         let dy = -(slice as f32) * plan.page_h - y_off;
         let total = plan.pages as f32 * plan.page_h;
         let rows: Vec<Row> = lanes::lane_layout(doc, self.y_analog);
-        let abs_time = self.time_unit == crate::app::TimeUnit::Absolute;
-        let (label_col, left_w) = ctx.fonts(|fo| lanes::stats_columns(fo, doc, &rows, abs_time));
+        let left_w = crate::laneheader::panel_width(doc);
         let n = doc.osc.sample_count();
         let f = doc.xscale.unwrap_or(1.0);
         let (x0, right) = (0.0, plan.client_w);
@@ -446,45 +445,41 @@ impl App {
         // The first sample as the view holds it, no clamp of its own (`0x405970` reads none; the bar keeps it in range
         // on screen). It can lie past the print width's last screenful when the print's client width differs.
         let first = doc.first.min(n.saturating_sub(1));
-        let band = g::RULER_H + if doc.diff_band { g::DIFF_BAND_H } else { 0.0 };
+        let band = g::ruler_h() + if doc.diff_band { g::diff_band_h() } else { 0.0 };
         let heights: Vec<f32> = rows.iter().map(|r| r.h).collect();
         let paged = paged_tops(&heights, band, plan.page_h);
         let image = Rect::from_min_max(Pos2::new(x0, dy), Pos2::new(right, dy + total));
         let lp = painter.with_clip_rect(image);
         let pp = painter.with_clip_rect(Rect::from_min_max(Pos2::new(left, dy), Pos2::new(right, dy + total)));
         painter.rect_filled(image, 0.0, Color32::WHITE);
-        // Backgrounds by parity only — no selected highlight in print.
+        // Flat white like the screen: no alternating background, no selected highlight.
         for (li, r) in rows.iter().enumerate() {
-            if li % 2 == 1 {
-                let lane = Rect::from_min_size(Pos2::new(x0, dy + paged.bg_tops[li]), Vec2::new(right - x0, r.h));
-                lanes::gradient(&lp, lane, Color32::from_rgb(214, 255, 255), Color32::from_rgb(243, 255, 255));
-            }
-            lp.hline(x0..=right, dy + paged.tops[li] + r.h - 1.0, Stroke::new(1.0f32, Color32::from_rgb(200, 200, 200)));
+            lp.hline(x0..=right, dy + paged.tops[li] + r.h - 1.0, Stroke::new(1.0f32, crate::theme::LINE));
         }
-        let grid_bottom = dy + total - g::RULER_H;
+        let grid_bottom = dy + total - g::ruler_h();
         if self.show_grid {
             let mut x = left + 50.0;
             while x < right {
-                painter.vline(x, dy..=grid_bottom, Stroke::new(1.0f32, Color32::from_rgb(230, 230, 230)));
+                painter.vline(x, dy..=grid_bottom, Stroke::new(1.0f32, crate::theme::GRID));
                 x += 50.0;
             }
         }
-        painter.vline(left, dy..=grid_bottom, Stroke::new(1.0f32, Color32::from_rgb(100, 100, 100)));
-        let ov = OscView { doc, unit: self.time_unit, f, first, n, left, right, x0, label_col };
+        painter.vline(left, dy..=grid_bottom, Stroke::new(1.0f32, crate::theme::LINE));
+        let ov = OscView { doc, unit: self.time_unit, f, first, n, left, right, x0, print: true, hover: None };
         for (li, r) in rows.iter().enumerate() {
             if let Some(bottom) = paged.ruler_before[li] {
-                ov.ruler(&painter, dy + bottom, right, g::RULER_H);
+                ov.ruler(&painter, dy + bottom, right, g::ruler_h());
             }
             let range = lanes::row_range(doc, r);
             ov.row(&lp, &pp, r, dy + paged.tops[li], range);
         }
-        ov.ruler(&painter, dy + total, right, g::RULER_H + if doc.diff_band { g::DIFF_BAND_H } else { 0.0 });
-        let ruler_top = dy + total - g::RULER_H;
+        ov.ruler(&painter, dy + total, right, g::ruler_h() + if doc.diff_band { g::diff_band_h() } else { 0.0 });
+        let ruler_top = dy + total - g::ruler_h();
         if doc.diff_band {
             ov.band(&painter, ruler_top, right, self.show_grid);
         }
-        painter.vline(left, dy..=ruler_top, Stroke::new(1.0f32, Color32::from_rgb(100, 100, 100)));
-        let v_bottom = if doc.diff_band { ruler_top - 25.0 } else { ruler_top };
+        painter.vline(left, dy..=ruler_top, Stroke::new(1.0f32, crate::theme::LINE));
+        let v_bottom = if doc.diff_band { ruler_top - crate::dpi::s(25.0) } else { ruler_top };
         ov.vizirs(&painter, dy, v_bottom, true);
         let tops: Vec<f32> = paged.tops.iter().map(|t| t + dy).collect();
         let ranges: Vec<(f64, f64)> = rows.iter().map(|r| lanes::row_range(doc, r)).collect();
@@ -1710,6 +1705,51 @@ mod tests {
         let leftmost = (0..real.w).find(|&x| rows.clone().filter(|&y| real.get(x, y) != [255, 255, 255]).count() > 8 * s);
         let x = leftmost.expect("the table's first vertical line");
         assert!((x as i64 - (r.min.x as i64 + 6 * s as i64)).abs() <= s as i64, "the table starts at R + 6s: {x} (R at {})", r.min.x);
+    }
+
+    /// The printed header is the screen's (design §3.7): the rows with Roboto Mono, the toggles as plain labels only
+    /// while on, no selection fill, no button faces; the page renders headless to a PDF too.
+    /// `FV_LANES_PRINT_IMG=<file.ppm>` also saves the page as a picture.
+    #[test]
+    fn the_printed_header_is_the_screens_without_buttons_or_selection() {
+        crate::dpi::set(96);
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        app.docs[0].chans[0].invert = true;
+        app.docs[0].chans[0].name_color = Some(Color32::from_rgb(9, 8, 7));
+        app.docs[0].selection = [crate::app::ChanKey::Analog(0), crate::app::ChanKey::Digital(0)].into_iter().collect();
+        let setup = PageSetup::default();
+        let dev = Device::sheet(&setup, 96.0);
+        let job = app.print_job(0, dev, setup);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &job.plan, 0, 0.0));
+        let text = |s: &egui::epaint::ClippedShape| match &s.shape {
+            egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.galley.job.sections.first().map(|f| f.format.color))),
+            _ => None,
+        };
+        let texts: Vec<(String, Option<Color32>)> = out.shapes.iter().filter_map(text).collect();
+        assert!(texts.iter().any(|(t, _)| t == "RMS:") && texts.iter().any(|(t, _)| t == "H1:"), "the header's stat rows");
+        assert!(texts.iter().any(|(_, c)| *c == Some(Color32::from_rgb(9, 8, 7))), "the name in its name colour");
+        assert!(texts.iter().any(|(t, _)| t == "-1"), "an on toggle is printed as a plain label");
+        assert!(!texts.iter().any(|(t, _)| t == "-DC" || t == "RMS"), "an off toggle is not printed");
+        let fills = out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == crate::theme::CHECKED || r.fill == crate::theme::SUNKEN)).count();
+        assert_eq!(fills, 0, "no selection fill and no button face on paper");
+        let faces = out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.size() == Vec2::splat(23.0) || r.rect.size() == Vec2::splat(24.0))).count();
+        assert_eq!(faces, 0, "no toggle boxes");
+        // The page goes through the PDF writer and the raster.
+        let fonts = crate::app_fonts();
+        let pdf = app.job_pdf(&fonts, &job).expect("a PDF");
+        assert!(pdf.starts_with(b"%PDF") && pdf.len() > 2000);
+        if let Ok(path) = std::env::var("FV_LANES_PRINT_IMG") {
+            let c = app.render_page(&fonts, &job, 0, false);
+            let mut ppm = format!("P6
+{} {}
+255
+", c.w, c.h).into_bytes();
+            ppm.extend(c.px.iter().flatten());
+            std::fs::write(path, ppm).unwrap();
+        }
     }
 
     #[test]

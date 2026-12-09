@@ -679,7 +679,13 @@ fn a_real_page_records_on_warp() {
 fn each_font_is_registered_once_per_process() {
     let defs = crate::app_fonts();
     let page = |d: &mut D2d, fonts: Arc<FontBytes>| {
-        let runs: Vec<GlyphRun> = ["inter", "inter-semibold", "dejavu"].iter().map(|n| face_run(&fonts, n, "Ia")).collect();
+        // Every bundled face: a page of another test (Roboto Mono in a header) must not add a file meanwhile.
+        let runs: Vec<GlyphRun> = fonts
+            .faces
+            .iter()
+            .filter(|(_, (key, _))| ttf_parser::Face::parse(&fonts.bytes[key], key.index).is_ok_and(|f| f.glyph_index('I').is_some() && f.glyph_index('a').is_some()))
+            .map(|(n, _)| face_run(&fonts, n, "Ia"))
+            .collect();
         record(d, (100, 60), fonts, IDENTITY, |s| runs.iter().for_each(|r| s.glyph_run(r))).unwrap();
     };
     let mut first = warp();

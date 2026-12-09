@@ -366,21 +366,20 @@ impl Doc {
 }
 
 /// The height of a discrete row at the current scale, and where its bar sits: the one place the hit tests, the
-/// drawing and the print paging read them from (design §3.2). 47 at 100 % is the design's value; until the lanes are
-/// redrawn (unit h) it returns today's 20.
+/// drawing and the print paging read them from (design §3.2): 47 at 100 %, scaled with the chrome.
 pub fn digital_row_h() -> f32 {
-    crate::oscgeom::DIGITAL_H_TODAY
+    crate::dpi::s(crate::oscgeom::DIGITAL_H)
 }
 
 /// The vertical middle of a discrete row whose top is `top`.
 pub fn digital_mid(top: f32) -> f32 {
-    top + digital_row_h() / 2.0
+    top + (digital_row_h() / 2.0).floor()
 }
 
-/// The bar's vertical span `(top, bottom)` in a discrete row whose top is `top`: 12 px around the middle.
+/// The bar's vertical span `(top, bottom)` in a discrete row whose top is `top`: 22 px (at 100 %) around the middle.
 pub fn digital_bar_span(top: f32) -> (f32, f32) {
-    let mid = digital_mid(top);
-    (mid - 6.0, mid + 6.0)
+    let (mid, half) = (digital_mid(top), crate::dpi::s(11.0));
+    (mid - half, mid + half)
 }
 
 impl App {
@@ -793,9 +792,13 @@ mod tests {
 
     #[test]
     fn discrete_row_height_comes_from_one_function() {
-        assert_eq!(digital_row_h(), 20.0, "today's value until the lanes are redrawn");
-        assert_eq!(digital_mid(100.0), 110.0);
-        assert_eq!(digital_bar_span(100.0), (104.0, 116.0));
+        crate::dpi::set(96);
+        assert_eq!(digital_row_h(), 47.0, "the design's height at 100 %");
+        assert_eq!(digital_mid(100.0), 123.0);
+        assert_eq!(digital_bar_span(100.0), (112.0, 134.0));
+        crate::dpi::set(144);
+        assert_eq!(digital_row_h(), 71.0, "scaled with the chrome (150 %)");
+        crate::dpi::set(96);
         let app = demo();
         let rows = crate::lanes::lane_layout(doc(&app), app.y_analog);
         assert!(rows.iter().filter(|r| matches!(r.key, ChanKey::Digital(_))).all(|r| r.h == digital_row_h()));
