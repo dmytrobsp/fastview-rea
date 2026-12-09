@@ -278,7 +278,10 @@ the same reason), it treats every `.ftl` file name as a language, and its overri
 feature, without plurals. Fluent gives translators comments, parameters and plural forms (Ukrainian needs three:
 «1 канал, 2 канали, 5 каналів»).
 
-- The current language is **thread-local** (like `dpi`); `tr("key")` / `tr_args("key", args)` return `String`.
+- The current language is **process-wide** (set by the app, read by every thread, so worker threads that write
+  interface text see it), with a **thread-local override** for tests and scoped uses, so parallel tests do not
+  interfere (changed from thread-local only after unit a's review, 2026-12-09); `tr("key")` / `tr_args("key", args)`
+  return `String`.
   `set_use_isolating(false)` (no U+2068 / U+2069 marks, egui would draw boxes).
 - Shipped: `uk.ftl`, `en.ftl` compiled in. English is the fallback for a missing key.
 - User languages: `<code>.ftl` files in `languages/` in the settings folder (and next to the executable, for a
@@ -418,3 +421,6 @@ the exe icon (Constraints).
 The revised design and the icon sheet were approved («Затверджую, починай»), with one addition to the sheet: the
 vertical separators between the ribbon's groups, as drawn (§1).
 - 2026-12-09, after the approval: a pale outline (`border` #D5DAE1) on every button and the slider at rest (§4).
+- 2026-12-09, unit a's review: the language is process-wide with a thread-local override (§6.1); the English label of
+  «Аналіз РЗА» is "Protection" (the full name in its tooltip) so it fits the 82 pt big button; a key may have several
+  slots in the registry.
