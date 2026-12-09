@@ -137,7 +137,7 @@ mod tests {
     fn a_shipped_code_overrides_key_by_key() {
         let d = tmp("ovr");
         std::fs::write(d.join("en.ftl"), "ribbon-group-file = Menu\n").unwrap();
-        let rep = load_user_languages(&[d.clone()]);
+        let rep = load_user_languages(std::slice::from_ref(&d));
         assert_eq!(rep.loaded, vec!["en".to_owned()]);
         set_language("en");
         assert_eq!(tr("ribbon-group-file"), "Menu");
@@ -152,7 +152,7 @@ mod tests {
         std::fs::write(d.join("de.ftl"), "language-name = Deutsch\n").unwrap();
         std::fs::create_dir_all(d.join("template")).unwrap();
         std::fs::write(d.join("template").join("en.ftl"), "ribbon-group-file = SHOULD NOT LOAD\n").unwrap();
-        let rep = load_user_languages(&[d.clone()]);
+        let rep = load_user_languages(std::slice::from_ref(&d));
         assert_eq!(rep.loaded, vec!["de".to_owned()]);
         assert!(available_languages().contains(&("de".to_owned(), "Deutsch".to_owned())));
         set_language("en");
@@ -165,7 +165,7 @@ mod tests {
         let d = tmp("bad");
         std::fs::write(d.join("fr.ftl"), "language-name = Français\nthis is not fluent\nribbon-group-file = Fichier\n").unwrap();
         std::fs::write(d.join("1 2.ftl"), "x = y\n").unwrap();
-        let rep = load_user_languages(&[d.clone()]);
+        let rep = load_user_languages(std::slice::from_ref(&d));
         assert!(rep.issues.len() >= 2, "{:?}", rep.issues);
         assert!(rep.loaded.contains(&"fr".to_owned()));
         set_language("fr");
@@ -196,7 +196,7 @@ mod tests {
         assert!(t.contains("# Appears in: free text"));
         // A language made from the template (all keys kept) is loadable.
         std::fs::write(d.join("tt.ftl"), &t).unwrap();
-        let rep = load_user_languages(&[d.clone()]);
+        let rep = load_user_languages(std::slice::from_ref(&d));
         assert!(rep.issues.is_empty(), "{:?}", rep.issues);
         let _ = std::fs::remove_dir_all(&d);
     }

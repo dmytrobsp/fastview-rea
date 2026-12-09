@@ -223,7 +223,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("castor-i18n-fb-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("pl.ftl"), "language-name = Polski\nribbon-group-file = Plik\n").unwrap();
-        let rep = load_user_languages(&[dir.clone()]);
+        let rep = load_user_languages(std::slice::from_ref(&dir));
         assert!(rep.issues.is_empty());
         assert!(set_language("pl"));
         assert_eq!(tr("ribbon-group-file"), "Plik");
