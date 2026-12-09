@@ -1,19 +1,16 @@
-//! Ribbon keytips — MFC's `CMFCRibbonBar` keyboard navigation as the
-//! original gets it (ledger L9.90). Only elements whose text carries keys
-//! after a `\n` have a keytip (no automatic assignment): the application
-//! button «F», the QAT buttons «1» «2» «3» (RebuildKeys numbers them); no tab has one, so a category's own keytips
-//! (Вставить «V», Копировать «C») are never reached. In the application
-//! menu the items take the letter after their `&` (Cyrillic — INFERRED) and
-//! Печать «P» / «W»; typed keys are Latin whatever the layout (`0x100add31`),
-//! so only P / W can be activated there — and ours adds «Дополнительно» «X» with
-//! its «О программе...» «B» (#318).
+//! Keytips (F10), kept for the File menu and the print preview only (design §2; keytips for the ribbon's other
+//! buttons are a later issue, their letters Latin-only). The state machine follows MFC's `CMFCRibbonBar` keyboard
+//! navigation as the original gets it (ledger L9.90): the File button «F» opens the application menu, whose items
+//! take the letter after their `&` (Cyrillic — INFERRED) and Print «P» / «W»; typed keys are Latin whatever the
+//! layout (`0x100add31`), so only P / W can be activated there — and ours adds «More» «X» with its «About» «B»
+//! (#318). In the print preview F10 shows the preview's own keytips at once.
 
 use eframe::egui::{Pos2, Rect, Vec2};
 
 /// A keytip level (`SetKeyboardNavigationLevel` `0x100fe087`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
-    /// The application button, the QAT and the tab-row elements.
+    /// The File button (and, in the print preview, the preview's keys at once).
     Tabs,
     /// Inside the open application menu.
     AppMenu,
@@ -25,8 +22,6 @@ pub enum Level {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     AppButton,
-    /// QAT button `n` (Открыть, Сохранить, Печать).
-    Qat(usize),
     /// Application-menu item `n` (its row in the main panel).
     AppItem(usize),
     /// Печать's main part «P» and its menu part «W».
@@ -37,18 +32,13 @@ pub enum Target {
     About,
     /// Recent document `n` (0-based): «&1»…«&9», «1&0» (`0x1011cb1e`).
     Recent(usize),
-    /// Category tab `n`: «&Главная» gives «Г» (VM).
-    Tab(usize),
-    /// The print-preview category's tab (MFC: «p»).
-    PreviewTab,
     /// A print-preview button.
     Preview(crate::print_ui::PreviewCmd),
 }
 
 /// The top-left of a keytip box of `size` on its element `r`
 /// (`CMFCRibbonButton::GetKeyTipRect` `0x101033e0`; halves truncate):
-/// the application button at its left + 10, centred on its middle; a QAT
-/// button's box centred across it with its top at the button's middle; the
+/// the File button's box centred across it on its bottom edge, like the preview's large buttons; the
 /// application menu's rows — large image, text always on the right — end
 /// 4 px right of the 32 px icon and 4 px above the row's bottom, the menu
 /// part's key centred on the row's right edge.
@@ -57,16 +47,12 @@ pub fn tip_origin(target: Target, r: Rect, size: Vec2) -> Pos2 {
     let (cx, cy) = ((r.left() + r.right()) / 2.0, (r.top() + r.bottom()) / 2.0);
     let (cx, cy) = (cx.trunc(), cy.trunc());
     match target {
-        Target::AppButton => Pos2::new(r.left() + 10.0, cy - half(size.y)),
-        Target::Qat(_) => Pos2::new(cx - half(size.x), cy),
-        // A category tab: centred across it and on its bottom edge (VM).
-        Target::Tab(_) => Pos2::new(cx - half(size.x), r.bottom() - half(size.y)),
+        Target::AppButton => Pos2::new(cx - half(size.x), r.bottom() - half(size.y)),
         Target::AppItem(_) | Target::PrintMain => Pos2::new(r.left() + crate::dpi::img(32.0) + 4.0 - size.x, r.bottom() - size.y - 4.0),
         Target::PrintMenu => Pos2::new(r.right() - half(size.x), r.bottom() - size.y - 4.0),
         Target::Extras => Pos2::new(r.left() + crate::dpi::img(32.0) + 4.0 - size.x, r.bottom() - size.y - 4.0),
         // A text-only menu row: at its left, centred on its middle (ours).
         Target::Recent(_) | Target::About => Pos2::new(r.left() + 4.0, cy - half(size.y)),
-        Target::PreviewTab => Pos2::new(cx - half(size.x), r.bottom() - half(size.y)),
         // The preview's large buttons: centred across, on the bottom edge;
         // the two small ones at their left + 10 on the top edge (VM).
         Target::Preview(c) => {
@@ -101,11 +87,7 @@ pub fn into_screen(b: Rect, screen: Rect) -> Rect {
 /// The keytips of a level, in the order they are scanned.
 pub fn tips(level: Level) -> Vec<(&'static str, Target)> {
     match level {
-        // «Г» is Cyrillic: no key types it (A–Z give Latin letters), so the
-        // category level stays out of reach.
-        // In print preview the category tab carries «P» (the others are not
-        // shown: their keys drop out).
-        Level::Tabs => vec![("F", Target::AppButton), ("1", Target::Qat(0)), ("2", Target::Qat(1)), ("3", Target::Qat(2)), ("Г", Target::Tab(0)), ("P", Target::PreviewTab)],
+        Level::Tabs => vec![("F", Target::AppButton)],
         // MFC's preview category (mfc120u's literals «p», «qi», «qo», «x»,
         // «v», «c»; the one / two pages button shows «2», VM).
         Level::Preview => {
@@ -193,10 +175,10 @@ impl Keytips {
         }
     }
 
-    /// Esc: back to the parent level, out from the tab level.
+    /// Esc: back to the parent level, out from the first level and from the print preview's.
     pub fn escape(&mut self) -> Outcome {
         match self.level {
-            Some(Level::AppMenu | Level::Preview) => {
+            Some(Level::AppMenu) => {
                 self.level = Some(Level::Tabs);
                 self.prefix = None;
                 Outcome::Back
@@ -248,11 +230,6 @@ impl Keytips {
         match t {
             // The application button opens its menu and descends into it.
             Target::AppButton => self.level = Some(Level::AppMenu),
-            // The preview's tab descends into its category.
-            Target::PreviewTab => {
-                self.level = Some(Level::Preview);
-                self.prefix = None;
-            }
             // The Печать menu part opens its submenu; the level stays.
             Target::PrintMenu | Target::Extras => {}
             _ => self.exit(),
@@ -275,8 +252,7 @@ mod tests {
     fn keytip_boxes_sit_per_element_type() {
         let size = Vec2::new(18.0, 17.0);
         let r = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(60.0, 22.0));
-        assert_eq!(tip_origin(Target::AppButton, r, size), Pos2::new(10.0, 3.0));
-        assert_eq!(tip_origin(Target::Qat(0), r, size), Pos2::new(21.0, 11.0));
+        assert_eq!(tip_origin(Target::AppButton, r, size), Pos2::new(21.0, 14.0), "centred across the File button, on its bottom edge");
         let row = Rect::from_min_max(Pos2::new(100.0, 50.0), Pos2::new(300.0, 90.0));
         assert_eq!(tip_origin(Target::AppItem(0), row, size), Pos2::new(118.0, 69.0), "ends 4 px right of the 32 px icon");
         assert_eq!(tip_origin(Target::PrintMenu, row, size), Pos2::new(291.0, 69.0));
@@ -285,21 +261,19 @@ mod tests {
         assert_eq!(into_screen(b, screen).min, Pos2::new(782.0, 0.0));
     }
 
-    /// In print preview: F10, then «P» descends into the category, whose
-    /// keys run its buttons; Esc goes back to the tabs.
+    /// In print preview F10 shows the preview's keys at once (the app sets the level); its keys run its buttons,
+    /// Esc ends them.
     #[test]
     fn the_preview_category_has_its_own_level() {
         use crate::print_ui::PreviewCmd as P;
         let mut k = Keytips::default();
-        // Only the preview's elements are there.
         let preview = |t: Target| match t {
-            Target::Tab(_) => None,
             Target::Preview(P::ZoomOut) => Some(false),
-            _ => Some(true),
+            Target::Preview(_) => Some(true),
+            _ => None,
         };
         k.f10();
-        assert_eq!(k.key('p', preview), Outcome::Activate(Target::PreviewTab));
-        assert_eq!(k.level, Some(Level::Preview));
+        k.level = Some(Level::Preview);
         assert_eq!(k.key('Q', preview), Outcome::None, "the first of «QI» / «QO»");
         assert_eq!(k.key('O', preview), Outcome::None, "Zoom Out disabled: nothing, the keytips stay");
         assert_eq!(k.level, Some(Level::Preview));
@@ -307,11 +281,12 @@ mod tests {
         assert_eq!(k.key('I', preview), Outcome::Activate(Target::Preview(P::ZoomIn)));
         assert!(!k.shown());
         k.f10();
-        k.key('P', preview);
-        assert_eq!(k.escape(), Outcome::Back);
-        assert_eq!(k.level, Some(Level::Tabs));
-        k.key('P', preview);
+        k.level = Some(Level::Preview);
         assert_eq!(k.key('2', preview), Outcome::Activate(Target::Preview(P::NumPage)));
+        k.f10();
+        k.level = Some(Level::Preview);
+        assert_eq!(k.escape(), Outcome::Exit);
+        assert!(!k.shown());
     }
 
     #[test]
@@ -328,11 +303,8 @@ mod tests {
         let mut k = Keytips::default();
         let all = |_: Target| Some(true);
         k.f10();
-        assert_eq!(k.key('2', |t| Some(t != Target::Qat(1))), Outcome::None, "disabled: nothing, the keytips stay");
+        assert_eq!(k.key('f', |_| Some(false)), Outcome::None, "disabled: nothing, the keytips stay");
         assert!(k.shown());
-        assert_eq!(k.key('2', all), Outcome::Activate(Target::Qat(1)));
-        assert!(!k.shown(), "an activated button ends keytip mode");
-        k.f10();
         assert_eq!(k.key('f', all), Outcome::Activate(Target::AppButton));
         assert_eq!(k.level, Some(Level::AppMenu));
         assert_eq!(k.key('O', all), Outcome::Exit, "Latin O is not the Cyrillic «О»");

@@ -1780,7 +1780,6 @@ pub enum Command {
     FileParams,
     Archive,
     ToggleExplorer,
-    ToggleRibbonMin,
     ChannelMap,
     About, // «О программе...» (the application menu's «Дополнительно»)
     Settings,
@@ -1817,6 +1816,7 @@ pub enum Command {
     RectZoom,
     /// 141 «Вернуть к исходному размеру»: drop the selected channels' window
     /// zoom (with their groups).
+    #[cfg_attr(not(test), allow(dead_code))] // the channel menu's own entry clears the zoom; kept as a command for the tests
     ResetZoom,
     /// 32802 / 32803: horizontal scale ×2 / ÷2 anchored on a визир.
     ZoomX(bool),
@@ -1825,6 +1825,7 @@ pub enum Command {
     /// -A / -D / -C (design §2.1): hide the lanes of the kind, or show what the button hid.
     HideLanes(crate::lanecmd::HideKind),
     /// The same with a fixed direction (the old «Показать / Скрыть дискретные» buttons).
+    #[cfg_attr(not(test), allow(dead_code))]
     SetHidden(crate::lanecmd::HideKind, bool),
     /// Open a recent document («Последние документы»).
     OpenPath(std::path::PathBuf),
@@ -1958,7 +1959,6 @@ pub struct App {
     pub show_settings: bool,
     pub encoding: Encoding,
     pub explorer_dir: std::path::PathBuf,
-    pub ribbon_minimized: bool,
     pub comment_edit: Option<CommentEdit>,
     /// Pending image-export target (filled once the screenshot arrives).
     pub want_screenshot: Option<std::path::PathBuf>,
@@ -2292,7 +2292,6 @@ impl App {
             show_settings: false,
             encoding: Encoding::Cp1251,
             explorer_dir: std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
-            ribbon_minimized: false,
             comment_edit: None,
             want_screenshot: None,
             clip: Default::default(),
@@ -2582,7 +2581,6 @@ impl App {
             Command::Settings => self.show_settings = true,
             Command::Archive => self.archive_record(),
             Command::ToggleExplorer => self.open_finder(),
-            Command::ToggleRibbonMin => self.ribbon_minimized = !self.ribbon_minimized,
             Command::Save => {
                 self.save_active();
             }
