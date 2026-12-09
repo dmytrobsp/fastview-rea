@@ -7796,6 +7796,10 @@ mod window_tests {
     #[test]
     fn window_dump() {
         let Ok(path) = std::env::var("FV_WINDOW_DUMP") else { return };
+        // `FV_WINDOW_LANG=<code>`: the interface language of the dump (`uk`, `en`).
+        if let Ok(code) = std::env::var("FV_WINDOW_LANG") {
+            assert!(i18n::set_language(&code), "no language {code}");
+        }
         let pos = |var: &str| {
             let s = std::env::var(var).ok()?;
             let (x, y) = s.split_once(',')?;

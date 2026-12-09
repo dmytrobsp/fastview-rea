@@ -5499,9 +5499,9 @@ mod menu_tests {
         assert!(hv.shown && hv.chan == Some(0), "{hv:?}");
     }
 
-    /// MFC's menu rows: a checked item's amber box in the column (its
+    /// The menu rows: a checked item's `checked` box in the column (its
     /// image in it, or a tick / bullet without one), none for an unchecked
-    /// one (VM).
+    /// one.
     #[test]
     fn menu_rows_tick_only_checked_items() {
         let mut h = Harness::new();
@@ -5515,7 +5515,7 @@ mod menu_tests {
         let before = |mark: &str, label: &str| texts.windows(2).any(|w| w[0] == mark && w[1] == label);
         assert!(before("•", "Отображать на векторной диаграмме"), "SetRadio: a bullet");
         assert_eq!(texts.iter().filter(|t| *t == "✓").count(), 0, "items with an image show it, not a tick");
-        let boxes = h.shapes.iter().filter(|c| matches!(&c.shape, Shape::Rect(r) if r.fill == Color32::from_rgb(255, 227, 149))).count();
+        let boxes = h.shapes.iter().filter(|c| matches!(&c.shape, Shape::Rect(r) if r.fill == crate::theme::CHECKED)).count();
         assert_eq!(boxes, 3, "Инвертировать, Мгновенные значения and the vector flag");
     }
 

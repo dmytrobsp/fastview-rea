@@ -1431,6 +1431,21 @@ mod tests {
         crate::dpi::set(96);
     }
 
+    /// The bar's titles shrink together: at 125 and 150 % every title is set in the one size (before, each shrank
+    /// until its own longest word fitted, so the sizes differed from title to title).
+    #[test]
+    fn outlook_titles_share_one_size_at_every_scale() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let _ = ctx.run(Default::default(), |_| {});
+        for d in [96, 120, 144] {
+            crate::dpi::set(d);
+            let sizes: Vec<f32> = PAGES.iter().map(|(_, _, t)| ctx.fonts(|f| f.layout_job(bar_title(f, t, egui::Color32::BLACK, 146.0)).job.sections[0].format.font_id.size)).collect();
+            assert!(sizes.iter().all(|s| *s == sizes[0]), "{d} dpi: {sizes:?}");
+        }
+        crate::dpi::set(96);
+    }
+
     /// The Outlook bar's titles break between words only, in Inter: all but
     /// the short last one take two lines (a pixel-parity check of the
     /// original's Tahoma breaks went with the face change).

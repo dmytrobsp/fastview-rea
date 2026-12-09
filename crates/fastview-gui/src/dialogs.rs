@@ -356,7 +356,7 @@ impl<'o> Dlg<'o> {
         let r = win.title_bar(false).collapsible(false).frame(frame).show(ctx, |ui| {
             // The client's fill, under the content (set once its size is known).
             let face = ui.painter().add(egui::Shape::Noop);
-            let font = egui::FontId::new(crate::dpi::font(12.0), egui::FontFamily::Name("bold".into()));
+            let font = ui.fonts(|f| crate::lanes::bold_font(f, crate::dpi::font(12.0))).unwrap_or_else(|| egui::FontId::proportional(crate::dpi::font(12.0)));
             let tw = ui.fonts(|f| f.layout_no_wrap(title.clone(), font.clone(), Color32::BLACK).size().x);
             let spacing = ui.spacing().item_spacing;
             ui.spacing_mut().item_spacing = Vec2::ZERO;
@@ -1841,7 +1841,7 @@ fn message_icon(p: &egui::Painter, r: Rect, icon: MsgIcon) {
         }
         MsgIcon::Question => {
             p.circle_filled(c, 15.5 * k, ACCENT);
-            p.text(c + Vec2::new(0.0, 0.5), egui::Align2::CENTER_CENTER, "?", egui::FontId::new(22.0 * k, egui::FontFamily::Name("bold".into())), Color32::WHITE);
+            p.text(c + Vec2::new(0.0, 0.5), egui::Align2::CENTER_CENTER, "?", p.ctx().fonts(|f| crate::lanes::bold_font(f, 22.0 * k)).unwrap_or_else(|| egui::FontId::proportional(22.0 * k)), Color32::WHITE);
         }
         MsgIcon::Exclamation => {
             let amber = crate::theme::PHASE[0];
@@ -2477,6 +2477,75 @@ mod tests {
     /// #78: the client's margin is 7 dialog units each way in its own unit
     /// (x by the width unit, y by the height unit): 11 × 11 px at 100 %,
     /// 12 × 14 at 125 %, 16 × 17 at 150 %.
+    /// The (fill, stroke colour) of the plain rectangles among `shapes`, nested shapes flattened.
+    fn rects(shapes: &[egui::epaint::ClippedShape]) -> Vec<(Color32, Color32)> {
+        fn walk(s: &egui::Shape, out: &mut Vec<(Color32, Color32)>) {
+            match s {
+                egui::Shape::Rect(r) => out.push((r.fill, if r.stroke.width > 0.0 { r.stroke.color } else { Color32::TRANSPARENT })),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        shapes.iter().for_each(|c| walk(&c.shape, &mut out));
+        out
+    }
+
+    fn run_frame(ctx: &egui::Context, events: Vec<egui::Event>, add: impl FnMut(&egui::Context)) -> Vec<(Color32, Color32)> {
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))), events, ..Default::default() };
+        rects(&ctx.run(raw, add).shapes)
+    }
+
+    /// The flat look: a push button has the pale `border` outline at rest and an `accent` one when it is the
+    /// default; a hovered one is filled `sunken`.
+    #[test]
+    fn a_push_button_has_the_pale_outline_and_the_default_one_the_accent() {
+        let r = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(75.0, 23.0));
+        let ctx = egui::Context::default();
+        let rest = run_frame(&ctx, vec![], |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                win_button(ui, r, "OK", false);
+                win_button(ui, r.translate(Vec2::new(100.0, 0.0)), "OK2", true);
+            });
+        });
+        let strokes = |v: &[(Color32, Color32)], c: Color32| v.iter().filter(|(_, s)| *s == c).count();
+        assert_eq!(strokes(&rest, crate::theme::BORDER), 1, "{rest:?}");
+        assert_eq!(strokes(&rest, crate::theme::ACCENT), 1, "{rest:?}");
+        // The pointer on it: the `sunken` fill.
+        let ctx = egui::Context::default();
+        let mut hovered = Vec::new();
+        for _ in 0..3 {
+            hovered = run_frame(&ctx, vec![egui::Event::PointerMoved(r.center())], |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    win_button(ui, r, "OK", false);
+                });
+            });
+        }
+        assert!(hovered.iter().any(|(f, s)| *f == crate::theme::SUNKEN && *s == Color32::TRANSPARENT), "{hovered:?}");
+    }
+
+    /// An edit field is white with the `border` outline, `accent` with the focus.
+    #[test]
+    fn an_edit_field_is_outlined_and_its_focus_ring_is_the_accent() {
+        let r = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(120.0, 20.0));
+        let ctx = egui::Context::default();
+        let mut text = String::from("12");
+        let id = egui::Id::new("ed");
+        let mut frame = |focus: bool| {
+            let t = &mut text;
+            run_frame(&ctx, vec![], |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    win_edit(ui, r, id, t, focus);
+                });
+            })
+        };
+        let plain = frame(false);
+        assert!(plain.iter().any(|(_, s)| *s == crate::theme::BORDER) && !plain.iter().any(|(_, s)| *s == crate::theme::ACCENT), "{plain:?}");
+        let _ = frame(true);
+        let focused = frame(false);
+        assert!(focused.iter().any(|(_, s)| *s == crate::theme::ACCENT), "{focused:?}");
+    }
+
     #[test]
     fn the_default_margin_is_seven_units_each_way() {
         for (dpi, want) in [(96, (11.0, 11.0)), (120, (12.0, 14.0)), (144, (16.0, 17.0))] {
