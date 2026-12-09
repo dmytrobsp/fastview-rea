@@ -1442,17 +1442,15 @@ fn bar_title(fonts: &egui::epaint::Fonts, title: &str, ink: egui::Color32, width
 mod tests {
     use super::*;
 
-    /// The Outlook bar's titles break between words only, in Inter: all but
-    /// the short last one take two lines (a pixel-parity check of the
-    /// original's Tahoma breaks went with the face change).
     /// No title's line is wider than the bar at 100, 125 and 150 % (in Inter at 150 % «последовательность» and
-    /// «Дифференциальные» were cut at both sides of the 148 px bar).
+    /// «Дифференциальные» were cut at both sides of the bar). The width given is the one the dialog passes
+    /// (`inner.width()`: the 148 px bar less 1 px each side, never scaled).
     #[test]
     fn outlook_titles_fit_the_bar_at_every_scale() {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app_fonts());
         let _ = ctx.run(Default::default(), |_| {});
-        for (d, bar) in [(96, 146.0), (120, 147.0), (144, 148.0)] {
+        for (d, bar) in [(96, 146.0), (120, 146.0), (144, 146.0)] {
             crate::dpi::set(d);
             for (_, _, t) in PAGES {
                 let widest = ctx.fonts(|f| f.layout_job(bar_title(f, t, egui::Color32::BLACK, bar)).rows.iter().map(|r| r.rect.width()).fold(0.0, f32::max));
@@ -1462,6 +1460,9 @@ mod tests {
         crate::dpi::set(96);
     }
 
+    /// The Outlook bar's titles break between words only, in Inter: all but
+    /// the short last one take two lines (a pixel-parity check of the
+    /// original's Tahoma breaks went with the face change).
     #[test]
     fn outlook_titles_wrap_between_words_in_inter() {
         let ctx = egui::Context::default();

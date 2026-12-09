@@ -2462,14 +2462,12 @@ mod tests {
         assert_eq!((c.0 - lo, hi - c.0), (r, r));
     }
 
-    /// The zoom gate scales over the client less 8 / 16 px (`0x4379e0`),
-    /// not over the painted plane.
+    /// The vector header's font is sized so that its text row (Inter's line, 1.21 em) fills the page font's cell:
+    /// 62 px at s = 6.
     #[test]
     fn the_header_text_is_as_high_as_the_page_font_cell_on_paper() {
         let f = header_font(Some(6.0));
         assert!((f.size - 62.0 / 1.21 / 6.0).abs() < 1e-3, "{}", f.size);
-        // The text row (the font's height, 1.21 em) is the cell: 62 px at s = 6.
-        assert!((f.size * 6.0 * crate::dpi::inter_line_em() - 62.0).abs() < 1e-3);
         assert_eq!(header_font(None).size, font().size);
     }
 

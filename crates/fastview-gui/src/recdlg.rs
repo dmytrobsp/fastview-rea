@@ -1201,6 +1201,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::{Command, DEMO_CFG, DEMO_DAT};
 
     /// The text of the code page and correction combos of «Параметры осциллограммы» fits in the combo, left of its
     /// drop-down arrow, at 100, 125 and 150 % (in Inter «Не корректировать» was cut at the last letter).
@@ -1222,8 +1223,6 @@ mod tests {
         }
         crate::dpi::set(96);
     }
-    use crate::app::{Command, DEMO_CFG, DEMO_DAT};
-
     fn demo_app() -> App {
         let mut app = App::new();
         let osc = comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap();
