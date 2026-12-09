@@ -91,18 +91,6 @@ impl PopMenu {
     pub fn new(serial: u64, pos: Pos2) -> Self {
         PopMenu { serial, pos, sub: None, hot: None, sub_hot: None, in_sub: false, pad: true, tall: false, scroll: 0.0, anchor_top: None }
     }
-
-    /// A menu opened from a button or ribbon element whose top is `button_top` ([`PopMenu::anchor_top`]).
-    pub fn anchored(mut self, button_top: f32) -> Self {
-        self.anchor_top = Some(button_top);
-        self
-    }
-
-    /// A ribbon button's menu: no pads.
-    pub fn unpadded(mut self) -> Self {
-        self.pad = false;
-        self
-    }
 }
 
 /// An item the keyboard can land on: an enabled item or a submenu.

@@ -22,8 +22,6 @@ pub enum TipImage {
     Small(Icon),
     Mini(Mini),
     Tool(crate::diagram_ui::Tool),
-    /// A title and description with no image (VM: «Стиль»).
-    Blank,
 }
 
 /// A command's tooltip title and description (its prompt string,
@@ -197,7 +195,7 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
         TipImage::Large(_) => side(32.0) + 13.0,
         TipImage::Small(_) | TipImage::Mini(_) => side(16.0) + 13.0,
         TipImage::Tool(_) => s(29.0),
-        TipImage::None | TipImage::Blank => 6.0,
+        TipImage::None => 6.0,
     };
     let text_w = lines.iter().map(|l| width(l, &font)).chain(std::iter::once(if plain { 0.0 } else { width(title, &bold) })).fold(0.0, f32::max);
     let size = if plain { Vec2::new((text_x + text_w + 7.0).round(), s(21.0)) } else { Vec2::new((text_x + text_w + 10.0).round(), s(24.0) + pitch * lines.len() as f32 + 5.0) };
@@ -231,7 +229,7 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
             TipImage::Mini(m) => crate::ribbon::paint_mini(p, Rect::from_min_size(r.min + Vec2::new(9.0, 5.0), Vec2::splat(side(16.0))), m, accent),
             // (the toolbar's 22 px cell, the glyph 4 px in)
             TipImage::Tool(t) => crate::diagram_ui::paint_tool(p, Rect::from_min_size(r.min + Vec2::new(5.0, 2.0), Vec2::splat(s(22.0))), t, accent),
-            TipImage::None | TipImage::Blank => {}
+            TipImage::None => {}
         }
         if plain {
             p.text(r.min + Vec2::new(text_x, 4.0), egui::Align2::LEFT_TOP, desc, font.clone(), INK);

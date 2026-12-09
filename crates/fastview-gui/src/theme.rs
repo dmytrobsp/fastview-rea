@@ -17,6 +17,7 @@ pub const LINE: Color32 = Color32::from_rgb(0xB3, 0xB3, 0xB3);
 /// The pale outline of a button, a drop-down and the slider at rest.
 pub const BORDER: Color32 = Color32::from_rgb(0xD5, 0xDA, 0xE1);
 /// The plot grid.
+#[allow(dead_code)] // read by the lanes unit (h)
 pub const GRID: Color32 = Color32::from_rgb(0xD8, 0xD8, 0xD8);
 /// Hover fill, inputs, the slider's track.
 pub const SUNKEN: Color32 = Color32::from_rgb(0xF1, 0xF3, 0xF6);
@@ -29,8 +30,10 @@ pub const ACCENT: Color32 = Color32::from_rgb(0x25, 0x63, 0xEB);
 /// A checked button's fill, the selected header.
 pub const CHECKED: Color32 = Color32::from_rgb(0xE3, 0xEB, 0xFC);
 /// The visors' colours (red, blue, green).
+#[allow(dead_code)] // read by the lanes unit (h)
 pub const VISOR: [Color32; 3] = [Color32::from_rgb(0xDC, 0x26, 0x26), Color32::from_rgb(0x25, 0x63, 0xEB), Color32::from_rgb(0x16, 0xA3, 0x4A)];
 /// The default phase colours A / B / C.
+#[allow(dead_code)] // read by the lanes unit (h)
 pub const PHASE: [Color32; 3] = [Color32::from_rgb(0xB7, 0x86, 0x0B), Color32::from_rgb(0x15, 0x80, 0x3D), Color32::from_rgb(0xDC, 0x26, 0x26)];
 /// The radius of a button, a menu and a tooltip (points at 100 %).
 pub const RADIUS: f32 = 6.0;
@@ -57,8 +60,6 @@ pub const fn palette() -> Palette {
 
 /// The strip between docking panes and round the document area (also the print preview's ground).
 pub const SPLITTER: Color32 = PRESSED;
-/// The status bar's size grip: dots on a 4 px pitch, in this colour.
-pub const GRIP: Color32 = LINE;
 
 impl Palette {
     /// A disabled label or icon: the ink at 40 %.

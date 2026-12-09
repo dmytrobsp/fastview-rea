@@ -829,7 +829,6 @@ pub(crate) fn button_face(painter: &egui::Painter, rect: egui::Rect, p: &crate::
     let (fill, outline) = match state {
         FaceState::Rest => (Color32::TRANSPARENT, p.border),
         FaceState::Hot => (p.sunken, p.border),
-        FaceState::Pressed => (p.pressed, p.border),
         FaceState::Checked => (p.checked, p.accent),
     };
     painter.rect(rect.shrink(0.5), crate::theme::RADIUS, fill.gamma_multiply(k), egui::Stroke::new(1.0f32, outline.gamma_multiply(k)));
@@ -840,7 +839,6 @@ pub(crate) fn button_face(painter: &egui::Painter, rect: egui::Rect, p: &crate::
 pub(crate) enum FaceState {
     Rest,
     Hot,
-    Pressed,
     Checked,
 }
 
@@ -862,25 +860,6 @@ pub(crate) fn hot_small(painter: &egui::Painter, rect: egui::Rect, p: &crate::th
 /// A large button under the pointer.
 fn hot_large(painter: &egui::Painter, rect: egui::Rect, p: &crate::theme::Palette) {
     button_face(painter, rect, p, FaceState::Hot, false);
-}
-
-pub(crate) fn gradient_mesh(rect: egui::Rect, stops: &[(f32, Color32)]) -> egui::Shape {
-    let mut mesh = egui::Mesh::default();
-    let mut pts: Vec<(f32, Color32)> = stops.iter().map(|&(y, c)| (rect.top() + y.min(rect.height()), c)).collect();
-    if let Some(&(_, c)) = pts.last() {
-        pts.push((rect.bottom(), c));
-    }
-    for w in pts.windows(2) {
-        let ((y0, c0), (y1, c1)) = (w[0], w[1]);
-        let base = mesh.vertices.len() as u32;
-        mesh.colored_vertex(egui::pos2(rect.left(), y0), c0);
-        mesh.colored_vertex(egui::pos2(rect.right(), y0), c0);
-        mesh.colored_vertex(egui::pos2(rect.right(), y1), c1);
-        mesh.colored_vertex(egui::pos2(rect.left(), y1), c1);
-        mesh.add_triangle(base, base + 1, base + 2);
-        mesh.add_triangle(base, base + 2, base + 3);
-    }
-    egui::Shape::mesh(mesh)
 }
 
 /// The application button (flat: the state's fill, a 1 pt `line` outline), our logo inside.
