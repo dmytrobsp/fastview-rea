@@ -1191,7 +1191,7 @@ fn analog_at(y: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -> Option<(usize, f64)
 /// vertical bar, 16 px wide, shows 5 rows below its arrow where it has 6 at the
 /// top (clone, #280; a 17 px bar was the first guess of that).
 pub(crate) fn paint_hot_arrows(p: &egui::Painter, rect: Rect, horizontal: bool, enabled: bool, hidden_end: f32) {
-    let glyph = Color32::from_gray(if enabled { 133 } else { 180 });
+    let glyph = if enabled { crate::theme::SCROLL_THUMB } else { crate::theme::SCROLL_OFF };
     let k = crate::dpi::dpi() as f32 / 96.0;
     let thick = if horizontal { rect.height() } else { rect.width() };
     let mid = (thick / 2.0).floor();
@@ -1324,7 +1324,7 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
     // middle, 1 px in from its ends; under the pointer, the arrows (no box)
     // and a 6 px rounded thumb along the middle (VM: rows 1148–1153 of the
     // view's 1143–1158 bar, the pointer on its thumb, track or arrow).
-    p.rect_filled(rect, 0.0, Color32::from_gray(240));
+    p.rect_filled(rect, 0.0, crate::theme::SCROLL_TRACK);
     let hot = ui.rect_contains_pointer(rect);
     let len = if horizontal { rect.width() } else { rect.height() };
     let thick = if horizontal { rect.height() } else { rect.width() };
@@ -1361,7 +1361,7 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
             } else {
                 Rect::from_min_max(Pos2::new((c.x - 3.0).round(), thumb.top() + 1.0), Pos2::new((c.x - 3.0).round() + 6.0, thumb.bottom() - 1.0))
             };
-            p.rect_filled(fat, 3.0, Color32::from_gray(133));
+            p.rect_filled(fat, 3.0, crate::theme::SCROLL_THUMB);
         } else {
             let c = thumb.center();
             let line = if horizontal {
@@ -1376,9 +1376,9 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
             } else {
                 (Rect::from_min_size(line.min, Vec2::new(line.width(), 1.0)), Rect::from_min_size(Pos2::new(line.left(), line.bottom() - 1.0), Vec2::new(line.width(), 1.0)))
             };
-            p.rect_filled(line, 0.0, Color32::from_gray(133));
+            p.rect_filled(line, 0.0, crate::theme::SCROLL_THUMB);
             for end in [end_a, end_b] {
-                p.rect_filled(end, 0.0, Color32::from_gray(147));
+                p.rect_filled(end, 0.0, crate::theme::SCROLL_THUMB_END);
             }
         }
     }
@@ -4202,7 +4202,7 @@ mod menu_tests {
         h.frame(vec![]);
         h.frame(vec![]);
         let y = SCREEN.y - 8.0 - HSCROLL_H / 2.0;
-        let bar = |h: &Harness| h.shapes.iter().any(|c| matches!(&c.shape, Shape::Rect(r) if r.rect.contains(Pos2::new(400.0, y)) && r.fill == Color32::from_gray(240)));
+        let bar = |h: &Harness| h.shapes.iter().any(|c| matches!(&c.shape, Shape::Rect(r) if r.rect.contains(Pos2::new(400.0, y)) && r.fill == crate::theme::SCROLL_TRACK));
         assert!(!bar(&h), "no bar while the record fits");
         h.app.active_doc_mut().unwrap().xscale = Some(fit * 8.0);
         h.frame(vec![]);
@@ -4231,7 +4231,7 @@ mod menu_tests {
         let y = SCREEN.y - 8.0 - HSCROLL_H / 2.0;
         let painted = |p: Pos2| {
             h.shapes.iter().any(|c| {
-                c.clip_rect.contains(p) && matches!(&c.shape, Shape::Rect(r) if r.rect.contains(p) && r.fill == Color32::from_gray(240))
+                c.clip_rect.contains(p) && matches!(&c.shape, Shape::Rect(r) if r.rect.contains(p) && r.fill == crate::theme::SCROLL_TRACK)
             })
         };
         assert!(painted(Pos2::new(400.0, y)));
@@ -4272,7 +4272,7 @@ mod menu_tests {
             .shapes
             .iter()
             .filter_map(|c| match &c.shape {
-                Shape::Rect(r) if r.fill == Color32::from_gray(240) && r.rect.height() > 100.0 && r.rect.width() < 40.0 => Some(r.rect),
+                Shape::Rect(r) if r.fill == crate::theme::SCROLL_TRACK && r.rect.height() > 100.0 && r.rect.width() < 40.0 => Some(r.rect),
                 _ => None,
             })
             .collect();
@@ -4286,7 +4286,7 @@ mod menu_tests {
             .shapes
             .iter()
             .filter_map(|c| match &c.shape {
-                Shape::Path(p) if p.fill == Color32::from_gray(133) => Some(Rect::from_points(&p.points)),
+                Shape::Path(p) if p.fill == crate::theme::SCROLL_THUMB => Some(Rect::from_points(&p.points)),
                 _ => None,
             })
             .collect();
@@ -4311,7 +4311,7 @@ mod menu_tests {
             .shapes
             .iter()
             .find_map(|c| match &c.shape {
-                Shape::Rect(r) if r.fill == Color32::from_gray(240) && r.rect.height() > 100.0 && r.rect.width() < 40.0 => Some(r.rect),
+                Shape::Rect(r) if r.fill == crate::theme::SCROLL_TRACK && r.rect.height() > 100.0 && r.rect.width() < 40.0 => Some(r.rect),
                 _ => None,
             })
             .expect("the bar");
@@ -4322,7 +4322,7 @@ mod menu_tests {
             .shapes
             .iter()
             .find_map(|c| match &c.shape {
-                Shape::Rect(r) if r.fill == Color32::from_gray(133) && r.rect.width() == 2.0 => Some(r.rect.height()),
+                Shape::Rect(r) if r.fill == crate::theme::SCROLL_THUMB && r.rect.width() == 2.0 => Some(r.rect.height()),
                 _ => None,
             })
             .expect("the thumb");
@@ -4504,7 +4504,7 @@ mod menu_tests {
             .shapes
             .iter()
             .find_map(|c| match &c.shape {
-                Shape::Rect(r) if r.fill == Color32::from_gray(133) && r.rect.width() == 2.0 => Some(r.rect),
+                Shape::Rect(r) if r.fill == crate::theme::SCROLL_THUMB && r.rect.width() == 2.0 => Some(r.rect),
                 _ => None,
             })
             .expect("the thumb");
@@ -4512,7 +4512,7 @@ mod menu_tests {
             .shapes
             .iter()
             .filter_map(|c| match &c.shape {
-                Shape::Rect(r) if r.fill == Color32::from_gray(147) && r.rect.width() == 2.0 => Some(r.rect),
+                Shape::Rect(r) if r.fill == crate::theme::SCROLL_THUMB_END && r.rect.width() == 2.0 => Some(r.rect),
                 _ => None,
             })
             .collect();
@@ -4540,7 +4540,7 @@ mod menu_tests {
         let ink: Vec<Rect> = shapes
             .iter()
             .filter_map(|c| match &c.shape {
-                Shape::Rect(r) if (r.fill == Color32::from_gray(133) || r.fill == Color32::from_gray(147)) && r.rect.height() == 2.0 => Some(r.rect),
+                Shape::Rect(r) if (r.fill == crate::theme::SCROLL_THUMB || r.fill == crate::theme::SCROLL_THUMB_END) && r.rect.height() == 2.0 => Some(r.rect),
                 _ => None,
             })
             .collect();
@@ -4565,7 +4565,7 @@ mod menu_tests {
             .shapes
             .iter()
             .find_map(|c| match &c.shape {
-                Shape::Rect(r) if r.fill == Color32::from_gray(240) && r.rect.height() > 100.0 && r.rect.width() < 40.0 => Some(r.rect),
+                Shape::Rect(r) if r.fill == crate::theme::SCROLL_TRACK && r.rect.height() > 100.0 && r.rect.width() < 40.0 => Some(r.rect),
                 _ => None,
             })
             .expect("the bar");
@@ -4582,7 +4582,7 @@ mod menu_tests {
             .shapes
             .iter()
             .find_map(|c| match &c.shape {
-                Shape::Rect(r) if r.fill == Color32::from_gray(133) && r.rect.width() == 2.0 => Some(r.rect),
+                Shape::Rect(r) if r.fill == crate::theme::SCROLL_THUMB && r.rect.width() == 2.0 => Some(r.rect),
                 _ => None,
             })
             .expect("the thumb");
@@ -4605,7 +4605,7 @@ mod menu_tests {
             .shapes
             .iter()
             .find_map(|c| match &c.shape {
-                Shape::Rect(r) if r.fill == Color32::from_gray(240) && r.rect.height() > 100.0 && r.rect.width() < 40.0 => Some(r.rect),
+                Shape::Rect(r) if r.fill == crate::theme::SCROLL_TRACK && r.rect.height() > 100.0 && r.rect.width() < 40.0 => Some(r.rect),
                 _ => None,
             })
             .expect("the bar");

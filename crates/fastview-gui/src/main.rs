@@ -1772,15 +1772,14 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// The caption row's toolbar and caption glyphs as the original draws them (clone, 100 - 200 %, a normal window,
-    /// rows from the window's top): the glass's rim rows down a column near its right end, the close button's cross
-    /// (its box, its distance into the button).
+    /// The caption row's close button's cross as the original draws it (clone, 100 - 200 %, a normal window): its
+    /// box, its distance into the button.
     #[test]
-    fn the_toolbar_glass_and_the_close_cross_are_the_originals_at_every_scale() {
+    fn the_close_cross_is_the_originals_at_every_scale() {
         let fonts = app_fonts();
-        // Maximised glass rows + the caption's extra rows (2 / 3 / 4 / 4 / 5); the glass's right end; the cross.
-        let cases = [(1.0, 7, 27, 131, 16, 10, 10), (1.25, 8, 34, 156, 20, 12, 13), (1.5, 6, 46, 182, 25, 15, 15), (1.75, 7, 60, 206, 30, 15, 19), (2.0, 7, 76, 231, 33, 20, 19)];
-        for (native, _top, _bottom, _right, cross_x, n, cross_top) in cases {
+        // The cross: its left, its size, its top.
+        let cases = [(1.0, 16, 10, 10), (1.25, 20, 12, 13), (1.5, 25, 15, 15), (1.75, 30, 15, 19), (2.0, 33, 20, 19)];
+        for (native, cross_x, n, cross_top) in cases {
             chrome_dpi(Some(native));
             let px = Vec2::new((1000.0 * native).round(), (700.0 * native).round());
             let mut app = demo(&[]);
@@ -8087,7 +8086,7 @@ mod window_tests {
                 egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui));
             });
             let y = 250;
-            let run = (0..c.w).rev().take_while(|&x| c.px[y * c.w + x] == [240, 240, 240] || c.px[y * c.w + x] == [133, 133, 133]).count();
+            let run = (0..c.w).rev().take_while(|&x| c.px[y * c.w + x] == crate::theme::rgb(crate::theme::SCROLL_TRACK) || c.px[y * c.w + x] == crate::theme::rgb(crate::theme::SCROLL_THUMB)).count();
             assert_eq!(run, bar, "{dpi_v}: the scroll bar's width");
         }
         dpi::set(96);
@@ -8111,7 +8110,7 @@ mod window_tests {
         // The vertical bar's thumb: the rows of its middle column in the thumb's gray.
         let thumb = |c: &raster::Canvas| {
             let x = c.w - 9;
-            let rows: Vec<usize> = (0..c.h).filter(|&y| c.px[y * c.w + x] == [133, 133, 133]).collect();
+            let rows: Vec<usize> = (0..c.h).filter(|&y| c.px[y * c.w + x] == crate::theme::rgb(crate::theme::SCROLL_THUMB)).collect();
             (*rows.first().expect("a thumb"), *rows.last().unwrap())
         };
         let before = thumb(&shot(&mut app, vec![vec![]; 3]));
@@ -8142,18 +8141,18 @@ mod window_tests {
             });
             // The vertical bar's column, from the bottom up: the corner, then the bar's own gray.
             let x = c.w - bar / 2;
-            let gray = |y: usize| c.px[y * c.w + x] == [240, 240, 240];
+            let gray = |y: usize| c.px[y * c.w + x] == crate::theme::rgb(crate::theme::SCROLL_TRACK);
             let run = (0..c.h).rev().take_while(|&y| gray(y)).count();
             assert!(run >= bar + 4, "{dpi_v}: the gray runs on above the corner's {bar} rows, {run} rows");
             // Row by row the corner is as wide as the bar: gray across its whole width.
             let y = c.h - bar / 2;
-            let across = (0..c.w).rev().take_while(|&x| c.px[y * c.w + x] == [240, 240, 240]).count();
+            let across = (0..c.w).rev().take_while(|&x| c.px[y * c.w + x] == crate::theme::rgb(crate::theme::SCROLL_TRACK)).count();
             assert!(across >= bar, "{dpi_v}: the corner is {bar} px wide, gray {across}");
             // The notch (#312, clone): the view's white corner, left of the square and above it, lacks its last
             // pixel, which is bar gray; its neighbours stay white. The original was read at 100 % only: ours keeps one pixel at 150 % too.
             {
                 let (nx, ny) = (c.w - bar - 1, c.h - bar - 1);
-                assert_eq!(c.px[ny * c.w + nx], [240, 240, 240], "the notch");
+                assert_eq!(c.px[ny * c.w + nx], crate::theme::rgb(crate::theme::SCROLL_TRACK), "the notch");
                 assert_eq!(c.px[ny * c.w + nx - 1], [255, 255, 255], "left of the notch");
                 assert_eq!(c.px[(ny - 1) * c.w + nx], [255, 255, 255], "above the notch");
             }

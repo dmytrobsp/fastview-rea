@@ -2904,7 +2904,7 @@ impl App {
         // `View` (XScale, YAnalogSize, RulerState, Sells) is per document,
         // in its settings file (`setfile`).
         // The persisted `ApplicationLook` of the old looks is ignored, and dropped so it is not written back.
-        self.store.view.remove("ApplicationLook");
+        self.store.drop_retired();
         let v = &self.store.view;
         self.mru = (0..10).filter_map(|k| v.get(&format!("MRU/{k}")).map(std::path::PathBuf::from)).collect();
         self.load_program_settings();

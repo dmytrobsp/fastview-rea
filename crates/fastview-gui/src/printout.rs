@@ -664,7 +664,7 @@ impl App {
                 // At s = 1 the circle / differential painter's screen branch
                 // also paints its 5 px splitter strip after RestoreDC: a
                 // PatBlt at the DC's (0, 0), as wide as the live window
-                // (`0x438110`, a solid brush by the look: `Skin::splitter`).
+                // (`0x438110`, a solid brush: `theme::SPLITTER`).
                 if s == 1.0 && matches!(pane, Pane::Circle | Pane::Differential) {
                     let live = self.pane_canvas.iter().find(|(p, _)| *p == pane).map_or(0.0, |(_, r)| r.width());
                     let (r, g, b, _) = crate::theme::SPLITTER.to_tuple();
@@ -2077,7 +2077,7 @@ mod dump {
                     // At s = 1 the circle / differential painter's screen branch
                     // also paints its 5 px splitter strip after RestoreDC: a
                     // PatBlt at the DC's (0, 0), as wide as the live window
-                    // (`0x438110`, a solid brush by the look: `Skin::splitter`).
+                    // (`0x438110`, a solid brush: `theme::SPLITTER`).
                     if s == 1.0 && matches!(pane, Pane::Circle | Pane::Differential) {
                         let live = self.pane_canvas.iter().find(|(p, _)| *p == pane).map_or(0.0, |(_, r)| r.width());
                         let (r, g, b, _) = crate::theme::SPLITTER.to_tuple();

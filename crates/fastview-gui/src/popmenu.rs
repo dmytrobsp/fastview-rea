@@ -99,7 +99,7 @@ impl PopMenu {
         self
     }
 
-    /// A ribbon button's menu: no pads.
+    /// A ribbon button's menu: no pads (a test helper until the ribbon's drop-down buttons, unit f, use it).
     #[cfg(test)]
     pub fn unpadded(mut self) -> Self {
         self.pad = false;

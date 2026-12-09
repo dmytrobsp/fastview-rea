@@ -29,14 +29,28 @@ pub const WINDOW: Color32 = Color32::WHITE;
 pub const ACCENT: Color32 = Color32::from_rgb(0x25, 0x63, 0xEB);
 /// A checked button's fill, the selected header.
 pub const CHECKED: Color32 = Color32::from_rgb(0xE3, 0xEB, 0xFC);
+/// The fill of a text selection and of an egui-native selected button: an accent tint dark text reads on, clearly
+/// apart from `window`, `sunken` and `checked` (the ribbon's own toggles keep `checked`).
+pub const SELECTION: Color32 = Color32::from_rgb(0xC3, 0xD5, 0xFA);
 /// The visors' colours (red, blue, green).
 #[allow(dead_code)] // read by the lanes unit (h)
 pub const VISOR: [Color32; 3] = [Color32::from_rgb(0xDC, 0x26, 0x26), Color32::from_rgb(0x25, 0x63, 0xEB), Color32::from_rgb(0x16, 0xA3, 0x4A)];
 /// The default phase colours A / B / C.
 #[allow(dead_code)] // read by the lanes unit (h)
 pub const PHASE: [Color32; 3] = [Color32::from_rgb(0xB7, 0x86, 0x0B), Color32::from_rgb(0x15, 0x80, 0x3D), Color32::from_rgb(0xDC, 0x26, 0x26)];
+/// A scroll bar's track, its thumb (rounded end rows paler) and a disabled end arrow.
+pub const SCROLL_TRACK: Color32 = SUNKEN;
+pub const SCROLL_THUMB: Color32 = Color32::from_rgb(0x85, 0x8B, 0x95);
+pub const SCROLL_THUMB_END: Color32 = Color32::from_rgb(0x9B, 0xA1, 0xAA);
+pub const SCROLL_OFF: Color32 = Color32::from_rgb(0xB4, 0xB9, 0xC1);
 /// The radius of a button, a menu and a tooltip (points at 100 %).
 pub const RADIUS: f32 = 6.0;
+
+/// A colour as the three bytes a rendered canvas holds (tests).
+#[cfg(test)]
+pub fn rgb(c: Color32) -> [u8; 3] {
+    [c.r(), c.g(), c.b()]
+}
 
 /// The tokens as the chrome's painters read them (one value, no looks).
 #[derive(Debug, Clone, Copy)]
@@ -99,8 +113,8 @@ pub fn apply(ctx: &egui::Context) {
     v.code_bg_color = SUNKEN;
     v.override_text_color = None;
     v.hyperlink_color = ACCENT;
-    // `Button::selected` and the text selection both read these: the checked fill with the accent outline.
-    v.selection.bg_fill = CHECKED;
+    // `Button::selected` and the text selection both read these: a visible accent tint with the accent outline.
+    v.selection.bg_fill = SELECTION;
     v.selection.stroke = egui::Stroke::new(1.0f32, ACCENT);
     let w = &mut v.widgets;
     // Frames and separators.
@@ -167,10 +181,39 @@ mod tests {
         }
         assert_eq!(v.widgets.hovered.weak_bg_fill, SUNKEN);
         assert_eq!(v.widgets.active.weak_bg_fill, PRESSED);
-        // A checked button: the checked fill and the accent outline.
-        assert_eq!((v.selection.bg_fill, v.selection.stroke.color), (CHECKED, ACCENT));
+        // Selection: the accent tint and the accent outline.
+        assert_eq!((v.selection.bg_fill, v.selection.stroke.color), (SELECTION, ACCENT));
         // Menus and tooltips: white, a 1 pt line border.
         assert_eq!((v.window_fill, v.window_stroke), (WINDOW, egui::Stroke::new(1.0f32, LINE)));
+    }
+
+    /// WCAG relative luminance.
+    fn rel_lum(c: Color32) -> f32 {
+        let f = |v: u8| {
+            let v = v as f32 / 255.0;
+            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+    }
+
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let (x, y) = (rel_lum(a), rel_lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// A selected text is readable (text on the selection >= 7:1) and the selection shows on both grounds an
+    /// input can have (`window`, `sunken`) and apart from a checked button's fill.
+    #[test]
+    fn the_selection_is_visible_behind_dark_text() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let v = ctx.style().visuals.clone();
+        let sel = v.selection.bg_fill;
+        assert!(contrast(TEXT, sel) >= 7.0, "text on the selection: {}", contrast(TEXT, sel));
+        for ground in [WINDOW, SUNKEN, v.extreme_bg_color] {
+            assert!(contrast(sel, ground) >= 1.2, "selection over {ground:?}: {}", contrast(sel, ground));
+        }
+        assert!(contrast(sel, CHECKED) >= 1.1, "selection against checked: {}", contrast(sel, CHECKED));
     }
 
     #[test]

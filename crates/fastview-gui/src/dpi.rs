@@ -184,49 +184,6 @@ pub fn dy(px: f32) -> f32 {
     }
 }
 
-/// Which of a bitmap's `n` rows (its first a line) shows on row `i` of the
-/// `h` it is stretched over: the first on the first, the rest spread
-/// evenly (the identity at `h == n`). The 24-row status bitmaps are the exception: their first 8 rows are single
-/// rows (each shown once on a bar taller than 24 rows), the other 16 form eight groups of rows, each group drawn as many
-/// rows tall as the bar's height leaves (#285).
-#[cfg(test)]
-pub fn stretch_row(i: usize, h: usize, n: usize) -> usize {
-    // The 24-row status bitmaps (#285, clone, the original at 100 - 200 %): the first 8 rows stay single, the other 16
-    // are 8 groups (2, 2, 2, 2, 2, 3, 2, 1 rows) each drawn this many rows tall, by the bar's height.
-    if n == 24 && h > 24 && i < 8 {
-        return i;
-    }
-    if n == 24 && i >= 8 {
-        let runs: Option<[usize; 8]> = match h {
-            30 => Some([3, 3, 2, 3, 3, 3, 3, 2]),
-            36 => Some([4, 3, 4, 3, 4, 4, 3, 3]),
-            42 => Some([4, 5, 4, 4, 4, 5, 4, 4]),
-            48 => Some([5; 8]),
-            _ => None,
-        };
-        // Other bar heights (225 % and up, custom scales): the same eight groups spread evenly, as 48 px is exactly.
-        let even = [(h - 8) / 8; 8];
-        let rest = (h - 8) % 8;
-        let runs = runs.or_else(|| (h > 24).then(|| { let mut r = even; for b in r.iter_mut().take(rest) { *b += 1; } r }));
-        if let Some(runs) = runs.filter(|r| 8 + r.iter().sum::<usize>() == h) {
-            const GROUP_START: [usize; 9] = [8, 10, 12, 14, 16, 18, 21, 23, 24];
-            let mut left = i - 8;
-            for (g, r) in runs.iter().enumerate() {
-                if left < *r {
-                    return GROUP_START[g];
-                }
-                left -= r;
-            }
-            return n - 1;
-        }
-    }
-    if i == 0 || h <= 1 || n <= 1 {
-        0
-    } else {
-        (1 + (i - 1) * (n - 1) / (h - 1).max(1)).min(n - 1)
-    }
-}
-
 /// A length measured on the VM at 100 %, 125 % and 150 % (`a`, `b`, `c`):
 /// exact there, in between and beyond along the nearest two, whole pixels.
 pub fn measured(a: f32, b: f32, c: f32) -> f32 {
@@ -255,27 +212,6 @@ pub fn measured5(v: [f32; 5]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// #285: the status bitmaps' stretched rows as the original draws them (clone): single top rows, then 8 groups.
-    #[test]
-    fn the_status_bitmap_stretches_as_the_original_does() {
-        let runs = |h: usize| {
-            let mut out: Vec<usize> = Vec::new();
-            let mut prev = usize::MAX;
-            for i in 8..h {
-                let g = [8, 10, 12, 14, 16, 18, 21, 23].iter().rposition(|&s| s <= stretch_row(i, h, 24)).unwrap();
-                if g == prev { *out.last_mut().unwrap() += 1 } else { out.push(1); prev = g }
-            }
-            out
-        };
-        assert_eq!(runs(42), vec![4, 5, 4, 4, 4, 5, 4, 4]);
-        assert_eq!(runs(30), vec![3, 3, 2, 3, 3, 3, 3, 2]);
-        assert_eq!(runs(36), vec![4, 3, 4, 3, 4, 4, 3, 3]);
-        assert_eq!(runs(48), vec![5; 8]);
-        assert_eq!(runs(60), vec![7, 7, 7, 7, 6, 6, 6, 6]);
-        assert_eq!((0..8).map(|i| stretch_row(i, 42, 24)).collect::<Vec<_>>(), (0..8).collect::<Vec<_>>());
-        assert_eq!((0..24).map(|i| stretch_row(i, 24, 24)).collect::<Vec<_>>(), (0..24).collect::<Vec<_>>());
-    }
 
     #[test]
     fn identity_at_96_and_windows_metrics_above() {

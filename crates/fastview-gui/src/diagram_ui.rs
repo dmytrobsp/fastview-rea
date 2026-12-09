@@ -865,29 +865,15 @@ impl App {
         let buttons = self.toolbar_buttons(w);
         let doc = self.active_doc().is_some();
         let mut fire = None;
-        // A 24 px strip, a horizontal gradient (VM: per style, Blue's (227,
-        // 239, 255) flat for 6 px, then shading over 16 to (177, 211, 255),
-        // flat for the last 2).
+        // A 24 px strip, flat `window`.
         // At > 100 % its images stretched (`dpi::img`), the buttons and the
         // strip with them (VM, 150 %: 30 px buttons).
         let side = crate::dpi::img(16.0) + 6.0;
         let bar = egui::SidePanel::right(egui::Id::new(("pane_toolbar", w as u8))).resizable(false).show_separator_line(false).frame(egui::Frame::none()).exact_width(side + 2.0).show_inside(ui, |ui| {
             let r = ui.max_rect();
-            let mut mesh = egui::Mesh::default();
-            let [l, rr] = [crate::theme::WINDOW, crate::theme::WINDOW];
-            for (k, (x0, x1, c0, c1)) in [(0.0, 6.0, l, l), (6.0, side, l, rr), (side, r.width(), rr, rr)].into_iter().enumerate() {
-                let (a, b) = (r.left() + x0, r.left() + x1);
-                for (x, y, c) in [(a, r.top(), c0), (b, r.top(), c1), (b, r.bottom(), c1), (a, r.bottom(), c0)] {
-                    mesh.colored_vertex(egui::pos2(x, y), c);
-                }
-                let i = 4 * k as u32;
-                mesh.add_triangle(i, i + 1, i + 2);
-                mesh.add_triangle(i, i + 2, i + 3);
-            }
-            ui.painter().add(egui::Shape::mesh(mesh));
+            ui.painter().rect_filled(r, 0.0, crate::theme::WINDOW);
             // CMFCToolBar's vertical layout (VM): 22 px buttons touching,
-            // 8 px separators — a (118, 161, 218) line 3 px down with a
-            // white one under it, 14 px long from 6 px in.
+            // 8 px separators — a `line` row 3 px down with a white one under it, 14 px long from 6 px in.
             ui.add_space(1.0);
             ui.spacing_mut().item_spacing.y = 0.0;
             // Buttons that do not fit are cut off (a short toolbar), never
@@ -900,7 +886,7 @@ impl App {
                     use crate::oscgeom::PixelLines;
                     let (sep, _) = ui.allocate_exact_size(Vec2::new(side + 2.0, 8.0), egui::Sense::hover());
                     let x = sep.left() + 6.0..=sep.left() + side - 3.0;
-                    ui.painter().px_hline(x.clone(), sep.top() + 3.0, stroke(1.0, Color32::from_rgb(118, 161, 218)));
+                    ui.painter().px_hline(x.clone(), sep.top() + 3.0, stroke(1.0, crate::theme::LINE));
                     ui.painter().px_hline(x, sep.top() + 4.0, stroke(1.0, Color32::WHITE));
                     continue;
                 };
@@ -1464,9 +1450,9 @@ impl App {
         let lim = (dg::max_pan(pan.0, view.z), dg::max_pan(pan.1, view.z));
         if let Some((page, m)) = sb {
             // Where the bars meet the window paints its (240) gray square, 16 × 16 at 100 % (clone, #280).
-            painter.rect_filled(Rect::from_min_max(client.max, full.max), 0.0, Color32::from_gray(240));
+            painter.rect_filled(Rect::from_min_max(client.max, full.max), 0.0, crate::theme::SCROLL_TRACK);
             // ... and the last pixel of the view's white corner, up and left of it, is the same gray (clone, #312; unmeasured at other scales).
-            painter.rect_filled(Rect::from_min_size(client.max - Vec2::splat(1.0), Vec2::splat(1.0)), 0.0, Color32::from_gray(240));
+            painter.rect_filled(Rect::from_min_size(client.max - Vec2::splat(1.0), Vec2::splat(1.0)), 0.0, crate::theme::SCROLL_TRACK);
             let hb = Rect::from_min_max(Pos2::new(full.left(), client.bottom()), Pos2::new(client.right(), full.bottom()));
             let vb = Rect::from_min_max(Pos2::new(client.right(), full.top()), Pos2::new(full.right(), client.bottom()));
             if let Some(pos) = scrollbar(ui, hb, true, view.thumb_pos(true, lim.0, m), page, m, (MENU_ID, "h", gi)) {
@@ -2225,7 +2211,7 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
     // are hidden until the pointer is over it (their room kept at both ends),
     // the thumb a 2 px (133) line along the middle, 6 px and rounded under the
     // pointer.
-    p.rect_filled(track, 0.0, Color32::from_gray(240));
+    p.rect_filled(track, 0.0, crate::theme::SCROLL_TRACK);
     let full = if horizontal { track.width() } else { track.height() };
     let thick = if horizontal { track.height() } else { track.width() };
     let arrow = thick.min(full / 2.0);
@@ -2254,7 +2240,7 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
         Rect::from_min_size(Pos2::new(track.left() + mid.floor(), track.top() + start), Vec2::new(w, shown))
     };
     if hot {
-        p.rect_filled(thumb, 3.0, Color32::from_gray(133));
+        p.rect_filled(thumb, 3.0, crate::theme::SCROLL_THUMB);
     } else {
         let (end_a, end_b) = if horizontal {
             (Rect::from_min_size(thumb.min, Vec2::new(1.0, w)), Rect::from_min_size(Pos2::new(thumb.right() - 1.0, thumb.top()), Vec2::new(1.0, w)))
@@ -2262,9 +2248,9 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
             (Rect::from_min_size(thumb.min, Vec2::new(w, 1.0)), Rect::from_min_size(Pos2::new(thumb.left(), thumb.bottom() - 1.0), Vec2::new(w, 1.0)))
         };
         let body = if horizontal { thumb.shrink2(Vec2::new(1.0, 0.0)) } else { thumb.shrink2(Vec2::new(0.0, 1.0)) };
-        p.rect_filled(body, 0.0, Color32::from_gray(133));
+        p.rect_filled(body, 0.0, crate::theme::SCROLL_THUMB);
         for end in [end_a, end_b] {
-            p.rect_filled(end, 0.0, Color32::from_gray(147));
+            p.rect_filled(end, 0.0, crate::theme::SCROLL_THUMB_END);
         }
     }
     let (thumb_len, start) = (thumb_len, start - lo);
@@ -3254,7 +3240,7 @@ mod tests {
 
     /// The little triangles of a bar's end buttons (the thumb's gray, 133).
     fn arrows(shapes: &[egui::epaint::ClippedShape]) -> usize {
-        shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Path(p) if p.fill == Color32::from_gray(133))).count()
+        shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Path(p) if p.fill == crate::theme::SCROLL_THUMB)).count()
     }
 
     /// #227 (clone): the planes' scroll bars show their arrows while the pointer is over them, as the
@@ -3436,7 +3422,7 @@ mod tests {
             let top = shapes
                 .iter()
                 .filter_map(|c| match &c.shape {
-                    egui::Shape::Rect(r) if r.fill == Color32::from_gray(133) || r.fill == Color32::from_gray(147) => Some(r.rect.top()),
+                    egui::Shape::Rect(r) if r.fill == crate::theme::SCROLL_THUMB || r.fill == crate::theme::SCROLL_THUMB_END => Some(r.rect.top()),
                     _ => None,
                 })
                 .reduce(f32::min);

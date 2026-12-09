@@ -387,7 +387,7 @@ impl App {
             if custom.clicked() || custom.secondary_clicked() {
                 open_min_menu(ui, custom.rect.left_bottom() - egui::vec2(0.0, s(2.0)));
             }
-        
+
             // The caption row (the ribbon's own, `bReplaceFrameCaption`,
             // over DWM's frame — L9.150): the title centred in the free
             // space between the quick-access toolbar and the system
@@ -825,13 +825,19 @@ impl App {
 /// `sunken` fill with the same outline; checked the `checked` fill with a 1 pt `accent` outline; pressed `pressed`.
 /// `fade` is the disabled state's 40 %.
 pub(crate) fn button_face(painter: &egui::Painter, rect: egui::Rect, p: &crate::theme::Palette, state: FaceState, fade: bool) {
+    let (fill, outline) = face_colors(p, state, fade);
+    painter.rect(rect.shrink(0.5), crate::theme::RADIUS, fill, egui::Stroke::new(1.0f32, outline));
+}
+
+/// The fill and the outline of [`button_face`].
+pub(crate) fn face_colors(p: &crate::theme::Palette, state: FaceState, fade: bool) -> (Color32, Color32) {
     let k = if fade { 0.4 } else { 1.0 };
     let (fill, outline) = match state {
         FaceState::Rest => (Color32::TRANSPARENT, p.border),
         FaceState::Hot => (p.sunken, p.border),
         FaceState::Checked => (p.checked, p.accent),
     };
-    painter.rect(rect.shrink(0.5), crate::theme::RADIUS, fill.gamma_multiply(k), egui::Stroke::new(1.0f32, outline.gamma_multiply(k)));
+    (fill.gamma_multiply(k), outline.gamma_multiply(k))
 }
 
 /// What [`button_face`] draws.
@@ -842,9 +848,9 @@ pub(crate) enum FaceState {
     Checked,
 }
 
-/// A checked button's ground: the `checked` fill and the `accent` outline.
-pub(crate) fn checked_bg(painter: &egui::Painter, rect: egui::Rect, p: &crate::theme::Palette, _hot: bool) {
-    button_face(painter, rect, p, FaceState::Checked, false);
+/// A checked button's ground: the `checked` fill and the `accent` outline (`fade`: disabled, at 40 %).
+pub(crate) fn checked_bg(painter: &egui::Painter, rect: egui::Rect, p: &crate::theme::Palette, fade: bool) {
+    button_face(painter, rect, p, FaceState::Checked, fade);
 }
 
 /// A checked toolbar button (the same ground as the ribbon's).
@@ -909,7 +915,7 @@ fn qat_button(ui: &mut egui::Ui, p: crate::theme::Palette, icon: Icon) -> egui::
         button_face(painter, egui::Rect::from_min_max(rect.min + egui::vec2(0.0, 2.0), rect.max), &p, FaceState::Rest, !ui.is_enabled());
     }
     let box_ = egui::Rect::from_center_size(rect.center(), egui::vec2(img(16.0), img(16.0)));
-    icons::paint(painter, box_, icon, if ui.is_enabled() { p.accent } else { disabled_ink(p) });
+    icons::paint(painter, box_, icon, if ui.is_enabled() { p.icon } else { disabled_ink(p) });
     resp
 }
 
@@ -1217,10 +1223,11 @@ fn big_button_sel(ui: &mut egui::Ui, p: crate::theme::Palette, icon: Icon, label
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     let painter = &plain_painter(ui);
     let (ink, accent) = inks(ui, p);
-    let ink = if selected && ui.is_enabled() { checked_ink(&p, ink) } else { ink };
+    let lit = selected && ui.is_enabled();
+    let (ink, accent) = if lit { (checked_ink(&p), p.accent) } else { (ink, accent) };
     let hovered = resp.hovered() && ui.is_enabled();
     if selected {
-        checked_bg(painter, rect, &p, hovered);
+        checked_bg(painter, rect, &p, !ui.is_enabled());
     } else if hovered {
         hot_large(painter, rect, &p);
     } else {
@@ -1440,9 +1447,10 @@ fn small_button_mode(ui: &mut egui::Ui, p: crate::theme::Palette, icon: Icon, la
     // (Icon-only, its tooltip is still the command's: `tips`.)
     let painter = &plain_painter(ui);
     let (ink, accent) = inks(ui, p);
-    let ink = if selected && ui.is_enabled() { checked_ink(&p, ink) } else { ink };
+    let lit = selected && ui.is_enabled();
+    let (ink, accent) = if lit { (checked_ink(&p), p.accent) } else { (ink, accent) };
     if selected {
-        checked_bg(painter, rect, &p, resp.hovered() && ui.is_enabled());
+        checked_bg(painter, rect, &p, !ui.is_enabled());
     } else if resp.hovered() && ui.is_enabled() {
         hot_small(painter, rect, &p);
     } else {
@@ -1479,8 +1487,8 @@ fn plain_painter(ui: &egui::Ui) -> egui::Painter {
     egui::Painter::new(ui.ctx().clone(), ui.layer_id(), ui.clip_rect())
 }
 
-/// A checked button's text: the accent on the `checked` fill.
-fn checked_ink(p: &crate::theme::Palette, _ink: Color32) -> Color32 {
+/// A checked button's text: the accent on the `checked` fill (icons at rest take `icon`, design §4).
+fn checked_ink(p: &crate::theme::Palette) -> Color32 {
     p.accent
 }
 
@@ -1492,7 +1500,7 @@ fn disabled_ink(p: crate::theme::Palette) -> Color32 {
 /// The label and icon colours for the button's enabled state.
 fn inks(ui: &egui::Ui, p: crate::theme::Palette) -> (Color32, Color32) {
     if ui.is_enabled() {
-        (p.text, p.accent)
+        (p.text, p.icon)
     } else {
         (disabled_ink(p), disabled_ink(p))
     }
@@ -1531,13 +1539,13 @@ fn mini_button(ui: &mut egui::Ui, p: crate::theme::Palette, glyph: Mini, enabled
     let painter = &plain_painter(ui);
     let enabled = enabled && ui.is_enabled();
     if on {
-        checked_bg(painter, rect, &p, enabled && resp.hovered());
+        checked_bg(painter, rect, &p, !enabled);
     } else if enabled && resp.hovered() {
         hot_small(painter, rect, &p);
     } else {
         button_face(painter, rect, &p, FaceState::Rest, !enabled);
     }
-    let col = if enabled { p.accent } else { disabled_ink(p) };
+    let col = if !enabled { disabled_ink(p) } else if on { p.accent } else { p.icon };
     paint_mini(painter, egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 4.0), egui::vec2(img(16.0) - 2.0, img(16.0) - 2.0)), glyph, col);
     resp
 }
@@ -1891,6 +1899,36 @@ pub(crate) fn caption_buttons(ui: &mut egui::Ui) {
 mod tests {
     use super::*;
 
+    /// A button's face in each state (design §4): the pale outline at rest, `sunken` + outline under the pointer,
+    /// `checked` + `accent` when checked; a disabled face (checked too) at 40 %.
+    #[test]
+    fn a_buttons_face_follows_the_design_in_each_state() {
+        let p = crate::theme::palette();
+        assert_eq!(face_colors(&p, FaceState::Rest, false), (Color32::TRANSPARENT, p.border));
+        assert_eq!(face_colors(&p, FaceState::Hot, false), (p.sunken, p.border));
+        assert_eq!(face_colors(&p, FaceState::Checked, false), (p.checked, p.accent));
+        let (fill, line) = face_colors(&p, FaceState::Checked, true);
+        assert_eq!((fill, line), (p.checked.gamma_multiply(0.4), p.accent.gamma_multiply(0.4)));
+        assert_ne!(line, p.accent, "a checked but disabled button is faded");
+    }
+
+    /// A checked but disabled button paints its checked face faded, not at full strength.
+    #[test]
+    fn a_checked_disabled_button_is_faded() {
+        let p = crate::theme::palette();
+        let ctx = egui::Context::default();
+        let faces = |enabled: bool| {
+            let out = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 100.0))), ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    mini_button(ui, p, Mini::Instant, enabled, true);
+                });
+            });
+            out.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.fill == p.checked || r.fill == p.checked.gamma_multiply(0.4))).map(|c| if let egui::Shape::Rect(r) = &c.shape { (r.fill, r.stroke.color) } else { unreachable!() }).collect::<Vec<_>>()
+        };
+        assert_eq!(faces(true), vec![(p.checked, p.accent)]);
+        assert_eq!(faces(false), vec![(p.checked.gamma_multiply(0.4), p.accent.gamma_multiply(0.4))]);
+    }
+
     /// #224 (clone, the original, rows from the window's top, 100 / 125 / 150 / 175 / 200 %): the end of the
     /// caption row, the body's top line and its bottom line, in a maximised window and in a normal one (2 px lower).
     #[test]
@@ -1994,7 +2032,7 @@ mod tests {
             let body = p.window;
             assert!((lum(p.text) - lum(body)).abs() > 60.0, "enabled");
             assert!((lum(over(disabled_ink(p), body)) - lum(body)).abs() > 25.0, "disabled");
-            assert!((lum(checked_ink(&p, p.text)) - lum(p.checked)).abs() > 100.0, "checked");
+            assert!((lum(checked_ink(&p)) - lum(p.checked)).abs() > 100.0, "checked");
             // Selected text (a pane tab, a list row) on the selection fill.
             assert!((lum(p.text) - lum(over(p.checked, body))).abs() > 60.0, "selected");
         }
