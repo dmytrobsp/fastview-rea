@@ -424,3 +424,7 @@ vertical separators between the ribbon's groups, as drawn (§1).
 - 2026-12-09, unit a's review: the language is process-wide with a thread-local override (§6.1); the English label of
   «Аналіз РЗА» is "Protection" (the full name in its tooltip) so it fits the 82 pt big button; a key may have several
   slots in the registry.
+- 2026-12-09, the maintainer (Windows at 165 %: the channel area's text is too small): the channel area's sizes (header
+  fonts and rows, toggles, chips, panel minimum, discrete rows, ruler labels and ticks, band, badges) follow the
+  chrome's scaling (`dpi::s` / `dpi::font`) in unit h already, not device pixels; #155 keeps the rest (one scaling
+  model, the channel-area scale drop-down 35).
