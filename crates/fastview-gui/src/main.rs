@@ -22,6 +22,7 @@ mod dpi;
 mod finder;
 mod formula_dlg;
 mod formula_page;
+mod i18n;
 mod icon_art;
 mod icons;
 mod instance;
