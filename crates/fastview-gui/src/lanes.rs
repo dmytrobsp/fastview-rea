@@ -1625,7 +1625,7 @@ pub const MSG_COMBINE_UNITS: &str = "Совмещение невозможно.\
 pub const MSG_COMBINE_RATES: &str = "Выбранные каналы имеют разную частоту";
 
 /// A command chosen in one of the context menus.
-enum MenuCmd {
+pub(crate) enum MenuCmd {
     Flag(ChanFlag),
     Hide,
     Mode(ValueMode),
@@ -2679,7 +2679,7 @@ impl App {
         }
     }
 
-    fn run_menu_cmd(&mut self, ai: usize, cmd: MenuCmd) {
+    pub(crate) fn run_menu_cmd(&mut self, ai: usize, cmd: MenuCmd) {
         // The picks whose handlers end in the refresh-all `0x475420`: the flags and value modes (the same
         // commands as the ribbon's, which `dispatch` refreshes), 33037 (`0x467e94`) and 33033 (`0x4557d0`); 33035
         // too, once it has combined (below). «Цвет канала» refreshes when its dialog is accepted.

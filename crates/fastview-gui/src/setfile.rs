@@ -163,7 +163,7 @@ fn write_view_extras(sec: &mut SetNode, height: Option<f32>, name: Option<egui::
 }
 
 fn read_view_extras(sec: &SetNode) -> (Option<f32>, Option<egui::Color32>) {
-    let height = sec.attrs.contains_key(KEY_LANE_HEIGHT).then(|| sec.get_dbl(KEY_LANE_HEIGHT, 0.0) as f32).filter(|h| h.is_finite() && *h > 0.0);
+    let height = sec.attrs.contains_key(KEY_LANE_HEIGHT).then(|| sec.get_dbl(KEY_LANE_HEIGHT, 0.0) as f32).filter(|h| h.is_finite() && *h > 0.0).map(|h| h.clamp(0.08, 12.0));
     let name = sec.attrs.contains_key(KEY_NAME_COLOR).then(|| from_colorref(sec.get_int(KEY_NAME_COLOR, 0) as u32));
     (height, name)
 }
@@ -2253,6 +2253,23 @@ mod tests {
         assert!(app.save_active());
         let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
         assert!(text.contains("name=\"WrongPlaceFinding\"") && text.contains("In=\"321\"") && text.contains("r1=\"0.25\""), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_hand_edited_lane_height_is_clamped_on_reading() {
+        let dir = temp_dir("lanes_clamp");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        let di = open(&mut app, &cfg);
+        app.docs[di].chans[1].height = Some(1000.0);
+        app.docs[di].chans[2].height = Some(0.0001);
+        app.track_settings();
+        assert!(app.save_active());
+        let mut back = App::new();
+        let bi = open(&mut back, &cfg);
+        assert_eq!(back.docs[bi].chans[1].height, Some(12.0));
+        assert_eq!(back.docs[bi].chans[2].height, Some(0.08));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

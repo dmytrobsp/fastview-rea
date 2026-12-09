@@ -118,13 +118,13 @@ impl Doc {
         }
     }
 
-    /// Can the button act: -A / -D need a lane of their kind, -C any lane at all.
+    /// Can the button act: each needs a lane of its kind (-C: an analog lane, design §2).
     #[allow(dead_code)] // the ribbon (unit f) reads it through `App::command_state`
     pub fn hide_enabled(&self, kind: HideKind) -> bool {
         match kind {
             HideKind::Analog => !self.lanes_of(kind).is_empty(),
             HideKind::Digital => !self.osc.digital.is_empty(),
-            HideKind::Unchanged => !self.lanes_of(kind).is_empty(),
+            HideKind::Unchanged => !self.lanes_of(HideKind::Analog).is_empty(),
         }
     }
 
@@ -142,12 +142,32 @@ impl Doc {
 
     /// The press of a hide button: show what it hid when it is checked, else hide.
     pub fn hide_toggle(&mut self, kind: HideKind) {
-        let hide = !self.hide_checked(kind);
-        self.hide_set(kind, hide);
+        if self.hide_checked(kind) {
+            self.hide_restore(kind);
+        } else {
+            self.hide_set(kind, true);
+        }
     }
 
-    /// Hide (`true`) or show (`false`) the lanes of a button; the old «Показать / Скрыть дискретные» buttons call it
-    /// with a fixed direction.
+    /// The unpress of a checked button: what it hid comes back, a lane hidden by other means stays hidden (when the
+    /// visibility changed meanwhile the memory is stale and every lane of the kind is shown).
+    fn hide_restore(&mut self, kind: HideKind) {
+        if kind == HideKind::Unchanged {
+            return self.hide_unchanged_set(false);
+        }
+        let now = self.visibility_of(kind);
+        let back: Vec<ChanKey> = match self.memo_of(kind) {
+            Some(m) if m.after == now => m.hid.clone(),
+            _ => self.lanes_of(kind),
+        };
+        for k in back {
+            self.set_lane_visible(k, true);
+        }
+        self.set_memo(kind, None);
+    }
+
+    /// Hide (`true`) or show every lane (`false`) of a button's kind; the old «Показать / Скрыть дискретные» buttons call
+    /// it with a fixed direction (as before: «Показать» shows all, however they were hidden).
     pub fn hide_set(&mut self, kind: HideKind, hide: bool) {
         if kind == HideKind::Unchanged {
             return self.hide_unchanged_set(hide);
@@ -163,12 +183,8 @@ impl Doc {
             let after = self.visibility_of(kind);
             self.set_memo(kind, Some(Remembered { hid, after }));
         } else {
-            let now = self.visibility_of(kind);
-            let back: Vec<ChanKey> = match self.memo_of(kind) {
-                Some(m) if m.after == now => m.hid.clone(),
-                _ => self.lanes_of(kind),
-            };
-            for k in back {
+            // «Показать …»: every lane of the kind, whatever hid it.
+            for k in self.lanes_of(kind) {
                 self.set_lane_visible(k, true);
             }
             self.set_memo(kind, None);
@@ -254,7 +270,7 @@ impl Doc {
     /// own factor of it.
     pub fn lane_base_h(&self, owner: ChanKey, y_analog: f32) -> f32 {
         match self.height_factor(owner) {
-            Some(f) => (y_analog * f).round(),
+            Some(f) => (y_analog * f).round().clamp(LANE_H_MIN, LANE_H_MAX),
             None => y_analog,
         }
     }
@@ -415,11 +431,16 @@ impl App {
     }
 }
 
+/// The range the vertical zoom steps can reach from the global height (55 after ÷1.3 from 71, 650 after ×1.3 from
+/// 499): a lane's own height stays inside it whatever factor and global height meet.
+pub const LANE_H_MIN: f32 = 55.0;
+pub const LANE_H_MAX: f32 = 650.0;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::{ChanKey, Command};
-    use eframe::egui::Color32;
+    use eframe::egui::{self, Color32};
 
     fn demo() -> App {
         let mut app = App::new();
@@ -714,21 +735,64 @@ mod tests {
         assert_eq!(d.chans[0].color, crate::app::default_channel_color(&d.osc.analog[0], 0), "the curve colour is untouched");
     }
 
+    fn enter_key() -> egui::RawInput {
+        let mut raw = egui::RawInput::default();
+        raw.events.push(egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+        raw
+    }
+
+    /// The real path: the menu handler opens the dialog, Enter accepts it in `color_window`.
+    fn pick_through_menu(app: &mut App, cmd: crate::lanes::MenuCmd) {
+        app.run_menu_cmd(0, cmd);
+        let ctx = egui::Context::default();
+        let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
+        assert!(app.color_dialog.is_none(), "Enter accepted the dialog");
+    }
+
     #[test]
-    fn the_colour_dialog_colours_the_name_when_asked() {
+    fn the_name_colour_menu_entry_recolours_the_name_and_not_the_curve() {
         let mut app = demo();
-        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
-        app.color_target = crate::app::ColorTarget::Name;
-        let curve = doc(&app).chans[0].color;
-        // The dialog's OK path, as `color_window` runs it.
-        let target = app.color_target;
-        let d = app.active_doc_mut().unwrap();
-        match target {
-            crate::app::ColorTarget::Curve => d.set_color_selected(Color32::BLUE),
-            crate::app::ColorTarget::Name => d.set_name_color_selected(Color32::BLUE),
+        let name = Color32::from_rgb(9, 8, 7);
+        let curve = Color32::from_rgb(200, 100, 50);
+        {
+            let d = app.active_doc_mut().unwrap();
+            d.chans[0].color = curve;
+            d.chans[0].name_color = Some(name);
+            d.selection.insert(ChanKey::Analog(0));
         }
+        app.run_menu_cmd(0, crate::lanes::MenuCmd::NameColor);
+        assert_eq!(app.color_target, crate::app::ColorTarget::Name);
+        assert_eq!(app.color_dialog, Some(name), "the dialog starts from the name's colour");
+        app.color_dialog = None;
+        pick_through_menu(&mut app, crate::lanes::MenuCmd::NameColor);
+        let d = doc(&app);
+        assert_eq!(d.name_color_of(ChanKey::Analog(0)), name);
+        assert_eq!(d.chans[0].color, curve, "the curve is untouched");
+    }
+
+    #[test]
+    fn the_curve_colour_menu_entry_recolours_the_curve_and_not_the_name() {
+        let mut app = demo();
+        let name = Color32::from_rgb(9, 8, 7);
+        let curve = Color32::from_rgb(200, 100, 50);
+        {
+            let d = app.active_doc_mut().unwrap();
+            d.chans[0].color = curve;
+            d.chans[0].name_color = Some(name);
+            d.selection.insert(ChanKey::Analog(0));
+        }
+        app.run_menu_cmd(0, crate::lanes::MenuCmd::Color);
+        assert_eq!(app.color_target, crate::app::ColorTarget::Curve);
+        assert_eq!(app.color_dialog, Some(curve), "the dialog starts from the curve's colour");
+        app.color_dialog = None;
+        pick_through_menu(&mut app, crate::lanes::MenuCmd::Color);
+        let d = doc(&app);
         assert_eq!(d.chans[0].color, curve);
-        assert_eq!(d.name_color_of(ChanKey::Analog(0)), Color32::BLUE);
+        assert_eq!(d.name_color_of(ChanKey::Analog(0)), name, "the name is untouched");
+        // A name target left over does not leak into the curve entry.
+        app.color_target = crate::app::ColorTarget::Name;
+        app.run_menu_cmd(0, crate::lanes::MenuCmd::Color);
+        assert_eq!(app.color_target, crate::app::ColorTarget::Curve);
     }
 
     #[test]
@@ -736,10 +800,9 @@ mod tests {
         assert_eq!(digital_row_h(), 20.0, "today's value until the lanes are redrawn");
         assert_eq!(digital_mid(100.0), 110.0);
         assert_eq!(digital_bar_span(100.0), (104.0, 116.0));
-        let mut app = demo();
+        let app = demo();
         let rows = crate::lanes::lane_layout(doc(&app), app.y_analog);
         assert!(rows.iter().filter(|r| matches!(r.key, ChanKey::Digital(_))).all(|r| r.h == digital_row_h()));
-        let _ = &mut app;
         // No other user reads the constants.
         for (name, src) in [("lanes.rs", include_str!("lanes.rs")), ("printout.rs", include_str!("printout.rs")), ("main.rs", include_str!("main.rs")), ("merge_ui.rs", include_str!("merge_ui.rs")), ("app.rs", include_str!("app.rs"))] {
             let code = src.split("#[cfg(test)]").next().unwrap();
@@ -748,15 +811,69 @@ mod tests {
         }
     }
 
-    const CTX_SRC: &str = include_str!("lanes.rs");
+    #[test]
+    fn the_channel_menu_lists_the_new_entries() {
+        // The labels are drawn by the menu code; the entries' commands are run below through the same handler.
+        let src = include_str!("lanes.rs");
+        for label in ["Колір назви…", "Колір графіка…", "Прямокутне збільшення", "Лінія рівня", "Первая гармоника"] {
+            assert!(src.contains(&format!("\"{label}\"")), "{label}");
+        }
+    }
 
     #[test]
-    fn the_channel_menu_has_the_new_entries_and_they_dispatch_the_right_commands() {
-        for label in ["Колір назви…", "Колір графіка…", "Прямокутне збільшення", "Лінія рівня", "Первая гармоника"] {
-            assert!(CTX_SRC.contains(&format!("\"{label}\"")), "{label}");
+    fn the_menu_entries_run_their_commands() {
+        let mut app = demo();
+        assert_eq!(app.rect_zoom, crate::app::RectZoom::Off);
+        app.run_menu_cmd(0, crate::lanes::MenuCmd::Cmd(Command::RectZoom));
+        assert_eq!(app.rect_zoom, crate::app::RectZoom::Armed, "«Прямокутне збільшення»");
+        app.run_menu_cmd(0, crate::lanes::MenuCmd::Cmd(Command::CommentMode(2)));
+        assert_eq!(doc(&app).comment_mode, 2, "«Лінія рівня»");
+        assert_eq!(app.rect_zoom, crate::app::RectZoom::Off);
+    }
+
+    #[test]
+    fn a_lane_never_grows_past_the_zoom_steps_range() {
+        let mut app = demo();
+        let d = app.active_doc_mut().unwrap();
+        d.chans[1].height = Some(10.8);
+        assert_eq!(d.lane_base_h(ChanKey::Analog(1), 592.0), LANE_H_MAX, "factor times a large global height");
+        d.chans[1].height = Some(0.01);
+        assert_eq!(d.lane_base_h(ChanKey::Analog(1), 100.0), LANE_H_MIN);
+        assert_eq!(d.lane_base_h(ChanKey::Analog(0), 592.0), 592.0, "a lane without a factor follows the global height");
+    }
+
+    #[test]
+    fn minus_c_is_disabled_without_analog_lanes() {
+        let mut app = demo();
+        assert!(app.is_enabled(&Command::HideLanes(HideKind::Unchanged)));
+        let d = app.active_doc_mut().unwrap();
+        d.chans.clear();
+        d.computed.clear();
+        assert!(!d.hide_enabled(HideKind::Unchanged));
+        assert!(!d.hide_enabled(HideKind::Analog));
+    }
+
+    #[test]
+    fn show_discrete_shows_all_even_after_a_hide_and_a_dialog_hide() {
+        let mut app = demo();
+        let kind = HideKind::Digital;
+        {
+            let d = app.active_doc_mut().unwrap();
+            while d.osc.digital.len() < 3 {
+                let c = d.osc.digital[0].clone();
+                d.osc.digital.push(c);
+                d.digital_visible.push(true);
+            }
         }
-        assert!(CTX_SRC.contains("pick(MenuCmd::Cmd(Command::RectZoom))"));
-        assert!(CTX_SRC.contains("pick(MenuCmd::Cmd(Command::CommentMode(2)))"));
-        assert!(CTX_SRC.contains("pick(MenuCmd::NameColor)") && CTX_SRC.contains("pick(MenuCmd::Color)"));
+        app.active_doc_mut().unwrap().set_lane_visible(ChanKey::Digital(0), false);
+        app.dispatch(Command::SetHidden(kind, true));
+        app.dispatch(Command::SetHidden(kind, false));
+        assert!(visible(&app, kind).iter().all(|&v| v), "the old button shows every discrete lane");
+        // The toggle (-D) still restores exactly what it hid.
+        app.active_doc_mut().unwrap().set_lane_visible(ChanKey::Digital(0), false);
+        app.dispatch(Command::HideLanes(kind));
+        app.dispatch(Command::HideLanes(kind));
+        let v = visible(&app, kind);
+        assert!(!v[0] && v[1..].iter().all(|&x| x), "{v:?}");
     }
 }
