@@ -1,11 +1,13 @@
 //! Text in a fixed slot (design 6.2): shrink the font down to 85 %, then cut with "…" (the caller shows the full text
 //! in a tooltip when [`Fitted::cut`]). The **slot registry** [`SLOTS`] lists, for the keys that sit in a fixed slot,
-//! where they appear, the slot's width at 100 % and the face and size; it drives [`slot_fit`], the template's comments
-//! and the test that proves every shipped language fits every registered slot at every DPI step.
+//! every place a key is drawn (a key may have several: a group caption and the label of the collapsed button), the
+//! slot's width at 100 % and the face and size; it drives [`slot_fit`], the template's comments and the test that
+//! proves every shipped language fits every registered slot at every DPI step.
 //!
-//! To register a slot: add a row to [`SLOTS`] (key, a short "where", width at 100 %, [`Face`], size at 100 %, sample
-//! arguments for a key with parameters; the sample should be the widest the label part gets, e.g. `count` 888). Widths
-//! and sizes are chrome lengths at 100 %: [`slot_fit`] scales them with `dpi::s` / `dpi::font` like the drawing does.
+//! To register a slot: add a row to [`SLOTS`] (key, slot id, a short "where", width at 100 %, [`Face`], size at
+//! 100 %, sample arguments for a key with parameters; the sample should be the widest the label part gets, e.g.
+//! `count` 888); a key drawn in two places gets two rows with different ids. Widths and sizes are chrome lengths at
+//! 100 %: [`slot_fit`] scales them with `dpi::s` / `dpi::font` like the drawing does.
 
 use eframe::egui::{self, Color32, FontFamily, FontId};
 
@@ -27,10 +29,12 @@ impl Face {
     }
 }
 
-/// One registered slot.
+/// One registered slot: a place where a key's text is drawn in a fixed width. A key may have several slots.
 #[derive(Clone, Copy, Debug)]
 pub struct Slot {
     pub key: &'static str,
+    /// Names the slot among the key's slots (`caption`, `collapsed`, ...).
+    pub id: &'static str,
     /// Where it appears (English, for the template).
     pub place: &'static str,
     /// Width at 100 %.
@@ -53,20 +57,31 @@ impl Slot {
     }
 }
 
-const fn slot(key: &'static str, place: &'static str, width: f32, face: Face, size: f32) -> Slot {
-    Slot { key, place, width, face, size, args: &[] }
+const fn slot(key: &'static str, id: &'static str, place: &'static str, width: f32, face: Face, size: f32) -> Slot {
+    Slot { key, id, place, width, face, size, args: &[] }
 }
 
-/// The registry: key → slot. Widths are the ribbon's groups' / buttons' widths of design section 2 at 100 %.
+/// A big ribbon button's label (design 2: 82 wide, Inter 13): width and size.
+const BIG: (f32, f32) = (82.0, 13.0);
+const CAPTION: &str = "the ribbon, group caption under the buttons";
+const COLLAPSED: &str = "the ribbon, label of the group collapsed into one big button (narrow window)";
+
+/// The registry: (key, slot) rows, a key once per place it is drawn. Widths come from design sections 1-2 and the
+/// drawing: a group caption is as wide as its group (Diagrams about 370, Oscillogram view about 510, Editing about
+/// 135), a big button's label 82 wide at Inter 13. The groups File and Protection analysis have no caption, only the
+/// big button's label.
 pub const SLOTS: &[Slot] = &[
-    slot("ribbon-group-file", "the ribbon, label of the collapsed File button", 82.0, Face::Regular, 13.0),
-    slot("ribbon-group-diagrams", "the ribbon, group caption", 330.0, Face::Regular, 12.0),
-    slot("ribbon-group-view", "the ribbon, group caption", 400.0, Face::Regular, 12.0),
-    slot("ribbon-group-editing", "the ribbon, group caption", 300.0, Face::Regular, 12.0),
-    slot("ribbon-group-analysis", "the ribbon, label of the collapsed protection analysis button", 110.0, Face::Regular, 12.0),
-    slot("tooltip-coming-later", "the tooltip of a disabled ribbon button", 240.0, Face::Regular, 12.0),
+    slot("ribbon-group-file", "button", "the ribbon, label of the File big button", BIG.0, Face::Regular, BIG.1),
+    slot("ribbon-group-diagrams", "caption", CAPTION, 370.0, Face::Regular, 12.0),
+    slot("ribbon-group-diagrams", "collapsed", COLLAPSED, BIG.0, Face::Regular, BIG.1),
+    slot("ribbon-group-view", "caption", CAPTION, 510.0, Face::Regular, 12.0),
+    slot("ribbon-group-editing", "caption", CAPTION, 135.0, Face::Regular, 12.0),
+    slot("ribbon-group-editing", "collapsed", COLLAPSED, BIG.0, Face::Regular, BIG.1),
+    slot("ribbon-group-analysis", "button", "the ribbon, label of the protection analysis big button", BIG.0, Face::Regular, BIG.1),
+    slot("tooltip-coming-later", "tooltip", "the tooltip of a disabled ribbon button", 240.0, Face::Regular, 12.0),
     Slot {
         key: "channels-selected",
+        id: "status",
         place: "the status bar, the number of selected channels",
         width: 150.0,
         face: Face::Regular,
@@ -75,9 +90,9 @@ pub const SLOTS: &[Slot] = &[
     },
 ];
 
-/// The slot registered for `key`.
-pub fn slot_of(key: &str) -> Option<&'static Slot> {
-    SLOTS.iter().find(|s| s.key == key)
+/// Every slot registered for `key` (none: free text).
+pub fn slots_of(key: &str) -> impl Iterator<Item = &'static Slot> + '_ {
+    SLOTS.iter().filter(move |s| s.key == key)
 }
 
 /// What to draw for a text in a slot.
@@ -94,6 +109,20 @@ pub struct Fitted {
 /// The smallest share of the size a text may shrink to.
 pub const MIN_SHRINK: f32 = 0.85;
 
+/// A combining mark or a variation selector: it belongs to the character before it.
+fn is_combining(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0300}'..='\u{036F}'
+            | '\u{1AB0}'..='\u{1AFF}'
+            | '\u{1DC0}'..='\u{1DFF}'
+            | '\u{20D0}'..='\u{20FF}'
+            | '\u{FE00}'..='\u{FE0F}'
+            | '\u{FE20}'..='\u{FE2F}'
+            | '\u{200D}'
+    )
+}
+
 /// [`fit`] with the width measurement given: `measure(text, size)` is the text's width at `size`.
 pub fn fit_with(measure: impl Fn(&str, f32) -> f32, text: &str, size: f32, width: f32) -> Fitted {
     let w = measure(text, size);
@@ -106,7 +135,7 @@ pub fn fit_with(measure: impl Fn(&str, f32) -> f32, text: &str, size: f32, width
     if want >= min {
         let mut s = want;
         while s > min && measure(text, s) > width {
-            s -= 0.25;
+            s = (s - 0.25).max(min); // never below the floor, whatever `min` is on the quarter-pixel grid
         }
         if measure(text, s) <= width {
             return Fitted { text: text.to_owned(), size: s, cut: false };
@@ -114,7 +143,11 @@ pub fn fit_with(measure: impl Fn(&str, f32) -> f32, text: &str, size: f32, width
     }
     // Cut at the smallest size: the longest prefix that, trimmed, plus "…" fits.
     let chars: Vec<char> = text.chars().collect();
-    let cutting = |n: usize| -> String {
+    let cutting = |mut n: usize| -> String {
+        // Never cut between a letter and its combining mark (a decomposed «й» in a user's file).
+        while n > 0 && n < chars.len() && is_combining(chars[n]) {
+            n -= 1;
+        }
         let head: String = chars[..n].iter().collect();
         format!("{}…", head.trim_end())
     };
@@ -141,13 +174,17 @@ pub fn fit(ctx: &egui::Context, text: &str, face: Face, size: f32, width: f32) -
     )
 }
 
-/// The registered `key` in the current language fitted to its slot at the current DPI (`dpi::s` / `dpi::font`).
-/// A key that is not registered is returned unfitted.
-pub fn slot_fit(ctx: &egui::Context, key: &str) -> Fitted {
-    let Some(s) = slot_of(key) else { return Fitted { text: super::tr(key), size: crate::dpi::font(12.0), cut: false } };
+/// The text of a registered slot in the current language fitted to it at the current DPI (`dpi::s` / `dpi::font`).
+pub fn fit_slot(ctx: &egui::Context, s: &Slot) -> Fitted {
     let args: Vec<(&str, super::Arg)> = s.args.iter().map(|(k, v)| (*k, super::Arg::Num(*v))).collect();
-    let text = if args.is_empty() { super::tr(key) } else { super::tr_args(key, &args) };
+    let text = if args.is_empty() { super::tr(s.key) } else { super::tr_args(s.key, &args) };
     fit(ctx, &text, s.face, crate::dpi::font(s.size), crate::dpi::s(s.width))
+}
+
+/// The registered slot `id` of `key` fitted (see [`fit_slot`]); `None` for an unregistered key or slot, so a
+/// forgotten registration shows at the call site.
+pub fn slot_fit(ctx: &egui::Context, key: &str, id: &str) -> Option<Fitted> {
+    slots_of(key).find(|s| s.id == id).map(|s| fit_slot(ctx, s))
 }
 
 #[cfg(test)]
@@ -170,6 +207,16 @@ mod tests {
         assert!(!f.cut && f.size < 10.0 && f.size >= 8.5 && m("abcdefg", f.size) <= 62.0, "{f:?}");
     }
 
+    /// A step-shaped measure (as a real font's rounding gives): too wide above 11.1, fits below. At size 13 the floor
+    /// is 11.05, not on the quarter grid; the loop must stop at the floor, never go to 11.0 (84.6 %).
+    #[test]
+    fn the_shrink_never_goes_below_the_floor() {
+        let step = |_: &str, s: f32| if s > 11.1 { 101.0 } else { 99.0 };
+        let f = fit_with(step, "text", 13.0, 100.0);
+        assert!(!f.cut, "{f:?}");
+        assert!(f.size >= 13.0 * MIN_SHRINK, "{f:?} is below 85 %");
+    }
+
     #[test]
     fn cuts_with_an_ellipsis_when_shrinking_is_not_enough() {
         let f = fit_with(m, "abcdefghij", 10.0, 50.0);
@@ -181,6 +228,22 @@ mod tests {
         assert_eq!(fit_with(m, "abc", 10.0, 3.0).text, "…");
     }
 
+    /// A decomposed «й» (и + U+0306) is never split: the cut goes before its base letter.
+    #[test]
+    fn a_combining_mark_stays_with_its_letter() {
+        let text = "abc\u{0438}\u{0306}defghij";
+        // Room for five characters plus the ellipsis at the floor size: the naive cut would end "abc\u{0438}" + "…"
+        // (the mark dropped from its letter) or leave the mark leading; here it must not split the pair.
+        for width in (20..110).step_by(5) {
+            let f = fit_with(m, text, 10.0, width as f32);
+            if f.cut {
+                let head = f.text.trim_end_matches('…');
+                assert!(!head.ends_with('\u{0438}'), "{width}: {:?} separates the mark from its letter", f.text);
+                assert!(!head.starts_with('\u{0306}'), "{width}: {:?}", f.text);
+            }
+        }
+    }
+
     fn test_ctx() -> egui::Context {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app_fonts());
@@ -188,9 +251,10 @@ mod tests {
         ctx
     }
 
-    /// Every registered key of every shipped language fits its slot at every DPI step without a cut.
+    /// Every registered slot of every key, in every shipped language, fits without a cut at every DPI step.
     #[test]
     fn every_registered_text_fits_its_slot() {
+        let _g = crate::i18n::isolate();
         let ctx = test_ctx();
         let mut shrunk = 0;
         for slot in SLOTS {
@@ -202,11 +266,18 @@ mod tests {
             for dpi in [96, 120, 144, 192] {
                 crate::dpi::set(dpi);
                 for slot in SLOTS {
-                    let f = slot_fit(&ctx, slot.key);
-                    assert!(!f.cut, "{} in {lang} at {dpi} dpi needs a cut: {:?} ({} px slot)", slot.key, f.text, crate::dpi::s(slot.width));
+                    let f = fit_slot(&ctx, slot);
+                    assert!(
+                        !f.cut,
+                        "{} ({}) in {lang} at {dpi} dpi needs a cut: {:?} ({} px slot)",
+                        slot.key,
+                        slot.id,
+                        f.text,
+                        crate::dpi::s(slot.width)
+                    );
                     if f.size < crate::dpi::font(slot.size) {
                         shrunk += 1;
-                        eprintln!("shrinks: {} in {lang} at {dpi} dpi to {}", slot.key, f.size);
+                        eprintln!("shrinks: {} ({}) in {lang} at {dpi} dpi to {}", slot.key, slot.id, f.size);
                     }
                 }
             }
@@ -215,18 +286,41 @@ mod tests {
         eprintln!("{shrunk} text/language/dpi combinations shrink");
     }
 
-    /// Every message of en.ftl and uk.ftl has the same parameters' keys present in both (no key only in one).
+    /// A key drawn in two places has both registered, and the lookups are by slot id; an unregistered one is `None`.
+    #[test]
+    fn a_key_may_have_several_slots() {
+        let _g = crate::i18n::isolate();
+        let ctx = test_ctx();
+        for key in ["ribbon-group-diagrams", "ribbon-group-editing"] {
+            let ids: Vec<&str> = slots_of(key).map(|s| s.id).collect();
+            assert_eq!(ids, ["caption", "collapsed"], "{key}");
+            assert!(slot_fit(&ctx, key, "caption").is_some() && slot_fit(&ctx, key, "collapsed").is_some());
+        }
+        assert!(slot_fit(&ctx, "ribbon-group-editing", "nope").is_none());
+        assert!(slot_fit(&ctx, "no-such-key", "caption").is_none());
+        // The collapsed label is the narrow one: a long text needs more there than in the caption.
+        let widths: Vec<f32> = slots_of("ribbon-group-editing").map(|s| s.width).collect();
+        assert!(widths[1] < 100.0 && widths[0] > 100.0, "{widths:?}");
+    }
+
+    /// Every message of en.ftl and uk.ftl is in both (no key only in one).
     #[test]
     fn shipped_languages_have_the_same_keys() {
-        let ids = |src: &str| -> Vec<String> {
-            src.lines()
-                .filter(|l| l.starts_with(|c: char| c.is_ascii_alphabetic()) && l.contains('='))
-                .map(|l| l.split('=').next().unwrap().trim().to_owned())
-                .collect()
-        };
-        let (mut a, mut b) = (ids(crate::i18n::SHIPPED[0].1), ids(crate::i18n::SHIPPED[1].1));
+        let (mut a, mut b) = (
+            crate::i18n::user::message_ids(crate::i18n::SHIPPED[0].1),
+            crate::i18n::user::message_ids(crate::i18n::SHIPPED[1].1),
+        );
         a.sort();
         b.sort();
         assert_eq!(a, b);
+    }
+
+    /// Every slot belongs to a key of en.ftl.
+    #[test]
+    fn every_slot_names_a_shipped_key() {
+        let keys = crate::i18n::user::message_ids(crate::i18n::SHIPPED[1].1);
+        for s in SLOTS {
+            assert!(keys.iter().any(|k| k == s.key), "{} is not in en.ftl", s.key);
+        }
     }
 }
