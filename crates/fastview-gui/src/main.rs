@@ -1780,7 +1780,7 @@ mod window_tests {
         let fonts = app_fonts();
         // Maximised glass rows + the caption's extra rows (2 / 3 / 4 / 4 / 5); the glass's right end; the cross.
         let cases = [(1.0, 7, 27, 131, 16, 10, 10), (1.25, 8, 34, 156, 20, 12, 13), (1.5, 6, 46, 182, 25, 15, 15), (1.75, 7, 60, 206, 30, 15, 19), (2.0, 7, 76, 231, 33, 20, 19)];
-        for (native, top, bottom, right, cross_x, n, cross_top) in cases {
+        for (native, _top, _bottom, _right, cross_x, n, cross_top) in cases {
             chrome_dpi(Some(native));
             let px = Vec2::new((1000.0 * native).round(), (700.0 * native).round());
             let mut app = demo(&[]);
