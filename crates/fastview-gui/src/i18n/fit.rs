@@ -66,6 +66,7 @@ const BIG: (f32, f32) = (82.0, 13.0);
 const CAPTION: &str = "the ribbon, group caption under the buttons";
 const COLLAPSED: &str = "the ribbon, label of the group collapsed into one big button (narrow window)";
 
+/// Tooltips are not fixed slots (they wrap), so their keys are not registered here.
 /// The registry: (key, slot) rows, a key once per place it is drawn. Widths come from design sections 1-2 and the
 /// drawing: a group caption is as wide as its group (Diagrams about 370, Oscillogram view about 510, Editing about
 /// 135), a big button's label 82 wide at Inter 13. The groups File and Protection analysis have no caption, only the
@@ -78,7 +79,6 @@ pub const SLOTS: &[Slot] = &[
     slot("ribbon-group-editing", "caption", CAPTION, 135.0, Face::Regular, 12.0),
     slot("ribbon-group-editing", "collapsed", COLLAPSED, BIG.0, Face::Regular, BIG.1),
     slot("ribbon-group-analysis", "button", "the ribbon, label of the protection analysis big button", BIG.0, Face::Regular, BIG.1),
-    slot("tooltip-coming-later", "tooltip", "the tooltip of a disabled ribbon button", 240.0, Face::Regular, 12.0),
     Slot {
         key: "channels-selected",
         id: "status",

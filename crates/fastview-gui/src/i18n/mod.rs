@@ -113,54 +113,105 @@ impl Catalog {
     }
 }
 
-static GLOBAL: LazyLock<RwLock<Catalog>> = LazyLock::new(|| RwLock::new(Catalog::shipped()));
+/// A catalog that can be shared between threads.
+type Shared = RwLock<Catalog>;
+
+static GLOBAL: LazyLock<Arc<Shared>> = LazyLock::new(|| Arc::new(RwLock::new(Catalog::shipped())));
 
 thread_local! {
-    static OVERRIDE: RefCell<Option<Catalog>> = const { RefCell::new(None) };
+    static OVERRIDE: RefCell<Option<Arc<Shared>>> = const { RefCell::new(None) };
     static ALLOW_MISSING: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Run `f` on this thread's private catalog when [`isolate`] put one, else on the process-wide one.
+/// The catalog in effect on this thread: its override, else `global`.
+fn source_in(global: &Arc<Shared>) -> Arc<Shared> {
+    OVERRIDE.with(|o| o.borrow().clone()).unwrap_or_else(|| global.clone())
+}
+
+/// Run `f` on the catalog in effect, `global` being the process-wide one (a parameter so tests can use their own).
+fn read_in<R>(global: &Arc<Shared>, f: impl FnOnce(&Catalog) -> R) -> R {
+    let src = source_in(global);
+    let g = src.read().unwrap_or_else(|e| e.into_inner());
+    f(&g)
+}
+
+fn write_in<R>(global: &Arc<Shared>, f: impl FnOnce(&mut Catalog) -> R) -> R {
+    let src = source_in(global);
+    let mut g = src.write().unwrap_or_else(|e| e.into_inner());
+    f(&mut g)
+}
+
 fn read<R>(f: impl FnOnce(&Catalog) -> R) -> R {
-    OVERRIDE.with(|o| match o.borrow().as_ref() {
-        Some(c) => f(c),
-        None => f(&GLOBAL.read().unwrap_or_else(|e| e.into_inner())),
-    })
+    read_in(&GLOBAL, f)
 }
 
 pub(crate) fn write<R>(f: impl FnOnce(&mut Catalog) -> R) -> R {
-    OVERRIDE.with(|o| match o.borrow_mut().as_mut() {
-        Some(c) => f(c),
-        None => f(&mut GLOBAL.write().unwrap_or_else(|e| e.into_inner())),
-    })
+    write_in(&GLOBAL, f)
 }
 
 /// A private catalog for this thread (fresh: shipped languages only, `uk` current), until the guard drops; the
 /// previous private catalog (if any) comes back then. For tests and anything that needs a scoped language.
 #[must_use = "the private catalog lasts as long as the guard"]
 pub fn isolate() -> Isolated {
-    Isolated { prev: OVERRIDE.with(|o| o.borrow_mut().replace(Catalog::shipped())) }
+    Isolated::install(Arc::new(RwLock::new(Catalog::shipped())))
 }
 
-/// The guard of [`isolate`].
+/// The catalog in effect on the calling thread (its [`isolate`] override, else the process-wide one) as a handle that
+/// can move to another thread: `let h = i18n::current();` then `std::thread::spawn(move || { let _g = h.enter(); .. })`
+/// gives the worker the same language, user languages and later changes. A worker of the running app needs no handle
+/// (it reads the process-wide catalog); a worker started by code that runs under [`isolate`] does.
+pub fn current() -> Handle {
+    Handle(source_in(&GLOBAL))
+}
+
+/// A catalog handle (see [`current`]); `Send`, `Clone`.
+#[derive(Clone)]
+pub struct Handle(Arc<Shared>);
+
+impl Handle {
+    /// Make this catalog the one in effect on the calling thread until the guard drops.
+    #[must_use = "the catalog is in effect as long as the guard"]
+    pub fn enter(&self) -> Isolated {
+        Isolated::install(self.0.clone())
+    }
+}
+
+/// The guard of [`isolate`] and [`Handle::enter`]: restores the previous override on drop. Not `Send` (it belongs to
+/// the thread it was made on); guards must drop in the reverse order of their making (checked in debug builds).
 pub struct Isolated {
-    prev: Option<Catalog>,
+    prev: Option<Arc<Shared>>,
+    mine: Arc<Shared>,
+    _not_send: std::marker::PhantomData<*const ()>,
+}
+
+impl Isolated {
+    fn install(cat: Arc<Shared>) -> Isolated {
+        let prev = OVERRIDE.with(|o| o.borrow_mut().replace(cat.clone()));
+        Isolated { prev, mine: cat, _not_send: std::marker::PhantomData }
+    }
 }
 
 impl Drop for Isolated {
     fn drop(&mut self) {
         let prev = self.prev.take();
-        OVERRIDE.with(|o| *o.borrow_mut() = prev);
+        OVERRIDE.with(|o| {
+            let mut o = o.borrow_mut();
+            let ours = o.as_ref().is_some_and(|c| Arc::ptr_eq(c, &self.mine));
+            debug_assert!(ours || std::thread::panicking(), "i18n guards dropped out of order");
+            *o = prev;
+        });
     }
 }
 
-/// Make `code` the current language (process-wide, or of this thread's [`isolate`]d catalog); an unknown code is
-/// ignored (returns false).
+/// Make `code` the current language (process-wide, or of this thread's [`isolate`]d catalog); the code is canonicalised
+/// (`UK` is `uk`, `pt-br` is `pt-BR`); an unknown code is ignored (returns false).
 pub fn set_language(code: &str) -> bool {
+    let Ok(id) = code.parse::<LanguageIdentifier>() else { return false };
+    let code = id.to_string();
     write(|l| {
-        let ok = l.bundles.contains_key(code);
+        let ok = l.bundles.contains_key(&code);
         if ok {
-            l.current = code.to_owned();
+            l.current = code;
         }
         ok
     })
@@ -284,20 +335,102 @@ mod tests {
         assert_eq!(b.join().unwrap(), ("uk".to_owned(), "Вигляд осцилограми".to_owned()));
     }
 
-    /// The language is process-wide: a worker spawned after `set_language` sees it, and so does a user language.
-    /// This is the only test that touches the process-wide catalog; it restores it.
+    /// A worker that enters the handle of the test's catalog sees its language and user languages (no global change).
     #[test]
-    fn a_worker_thread_sees_the_language_the_app_set() {
+    fn a_worker_thread_sees_the_language_through_the_handle() {
+        let _g = isolate();
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("pl.ftl"), "language-name = Polski\nribbon-group-file = Plik\n").unwrap();
         assert!(load_user_languages(&[dir.path().to_owned()]).issues.is_empty());
         assert!(set_language("pl"));
-        let seen = std::thread::spawn(|| (language(), tr("ribbon-group-file"), tr("ribbon-group-view"))).join().unwrap();
-        // Back to the defaults before asserting, so a failure does not leave the process-wide catalog changed.
-        set_language("uk");
-        load_user_languages(&[]);
+        let h = current();
+        let seen = std::thread::spawn(move || {
+            let _e = h.enter();
+            (language(), tr("ribbon-group-file"), tr("ribbon-group-view"))
+        })
+        .join()
+        .unwrap();
         assert_eq!(seen, ("pl".to_owned(), "Plik".to_owned(), "Oscillogram view".to_owned()));
-        assert_eq!(available_languages().len(), 2);
+        // Without the handle the worker is on the process-wide catalog, which this test never touches.
+        let bare = std::thread::spawn(language).join().unwrap();
+        assert_ne!(bare, "pl");
+    }
+
+    /// The process-wide read / write path, on a catalog of the test's own (the real one is never touched).
+    #[test]
+    fn the_global_path_is_seen_by_every_thread() {
+        let global = Arc::new(RwLock::new(Catalog::shipped()));
+        assert!(write_in(&global, |l| {
+            l.current = "en".to_owned();
+            true
+        }));
+        let g2 = global.clone();
+        let seen = std::thread::spawn(move || read_in(&g2, |l| l.current.clone())).join().unwrap();
+        assert_eq!(seen, "en");
+        // An override on the thread wins over it, and goes away with its guard.
+        let _g = isolate();
+        assert_eq!(read_in(&global, |l| l.current.clone()), "uk");
+        drop(_g);
+        assert_eq!(read_in(&global, |l| l.current.clone()), "en");
+    }
+
+    #[test]
+    fn set_language_canonicalises_the_code() {
+        let _g = isolate();
+        assert!(set_language("EN"));
+        assert_eq!(language(), "en");
+        assert!(set_language("UK"));
+        assert_eq!(language(), "uk");
+        assert!(!set_language("not a code"));
+    }
+
+    #[test]
+    fn nested_guards_restore_in_order() {
+        let outer = isolate();
+        set_language("en");
+        let inner = isolate();
+        assert_eq!(language(), "uk");
+        drop(inner);
+        assert_eq!(language(), "en");
+        drop(outer);
+    }
+
+    #[test]
+    #[should_panic(expected = "out of order")]
+    fn guards_dropped_out_of_order_are_caught() {
+        let a = isolate();
+        let b = isolate();
+        drop(a);
+        drop(b);
+    }
+
+    /// A reader with no override, running beside tests that choose other languages, never sees theirs.
+    #[test]
+    fn a_bare_reader_never_sees_another_tests_language() {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let s2 = stop.clone();
+        let reader = std::thread::spawn(move || {
+            let mut seen = std::collections::BTreeSet::new();
+            while !s2.load(std::sync::atomic::Ordering::Relaxed) {
+                seen.insert(language());
+            }
+            seen
+        });
+        let workers: Vec<_> = (0..4)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    for _ in 0..200 {
+                        let _g = isolate();
+                        set_language("en");
+                    }
+                })
+            })
+            .collect();
+        for w in workers {
+            w.join().unwrap();
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(reader.join().unwrap().into_iter().collect::<Vec<_>>(), ["uk"]);
     }
 
     #[test]
