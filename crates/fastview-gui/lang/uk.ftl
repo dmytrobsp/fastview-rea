@@ -20,6 +20,13 @@ channels-selected =
 
 # The channel area: a lane's header, the time ruler and the visor badges.
 # The stat rows under a channel's name (kept short: the row is 20 high).
+lane-toggle-dc = -DC
+lane-toggle-invert = -1
+lane-toggle-rms = RMS
+lane-chip-zoom = ↕
+lane-chip-ratio = K
+lane-chip-h1 = H1
+lane-chip-adc = #
 lane-stat-rms = RMS:
 lane-stat-h1 = H1:
 lane-stat-min = Min:

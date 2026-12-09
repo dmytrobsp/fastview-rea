@@ -328,6 +328,11 @@ thread_local! {
 impl App {
     /// The oscillogram plan of document `di` for a device (`0x4054b0`).
     pub fn osc_plan(&self, di: usize, dev: &Device, setup: &PageSetup) -> OscPlan {
+        // A page is laid out at 100 %, whatever the screen's display scale.
+        crate::dpi::with_dpi(96, || self.osc_plan_100(di, dev, setup))
+    }
+
+    fn osc_plan_100(&self, di: usize, dev: &Device, setup: &PageSetup) -> OscPlan {
         let d = &self.docs[di];
         let rmar = dev.margin_rect(setup);
         let k = dev.k();
@@ -431,6 +436,10 @@ impl App {
     /// Paint oscillogram slice `slice` of the stacked print image (`0x405970`
     /// with `Draw` in print mode) on a `client_w` × `page_h` screen (or the band of it from `y_off` down).
     fn paint_osc_slice(&self, ctx: &egui::Context, di: usize, plan: &OscPlan, slice: usize, y_off: f32) {
+        crate::dpi::with_dpi(96, || self.paint_osc_slice_100(ctx, di, plan, slice, y_off))
+    }
+
+    fn paint_osc_slice_100(&self, ctx: &egui::Context, di: usize, plan: &OscPlan, slice: usize, y_off: f32) {
         let doc = &self.docs[di];
         let painter = ctx.layer_painter(egui::LayerId::background());
         // `y_off`: the band's top within the slice, when the slice is drawn in bands.
@@ -1882,6 +1891,34 @@ mod dump {
 
     /// #257: the oscillogram's print plan scales by the view's client width (`GetClientRect`, `0x4054b0` / `0x405970`),
     /// which leaves out the vertical scroll bar, not by the whole view's width.
+    /// A printed page does not depend on the screen's display scale: the same page at DPI 96 and 158 has the same
+    /// plan and the same shapes (fonts, rows, header).
+    #[test]
+    fn a_printed_page_does_not_depend_on_the_display_scale() {
+        let page = |dpi: u32| {
+            crate::dpi::set(dpi);
+            let mut app = App::new();
+            app.dispatch(Command::Demo);
+            let setup = PageSetup::default();
+            let dev = Device::sheet(&setup, 96.0);
+            let job = app.print_job(0, dev, setup);
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::app_fonts());
+            let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &job.plan, 0, 0.0));
+            let shapes: Vec<String> = out.shapes.iter().map(|s| match &s.shape {
+                egui::Shape::Text(t) => format!("{:?} {} {:?}", t.pos, t.galley.text(), t.galley.size()),
+                other => format!("{:?}", other.visual_bounding_rect()),
+            }).collect();
+            let plan = job.plan;
+            crate::dpi::set(96);
+            (plan, shapes)
+        };
+        let (a, sa) = page(96);
+        let (b, sb) = page(158);
+        assert_eq!(a, b, "the plan");
+        assert_eq!(sa, sb, "the painted page");
+    }
+
     #[test]
     fn the_print_plan_reads_the_client_width_without_the_vertical_bar() {
         let mut app = App::new();

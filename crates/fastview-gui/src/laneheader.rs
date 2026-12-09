@@ -21,6 +21,8 @@ use eframe::egui::{self, Align2, Color32, FontFamily, FontId, Pos2, Rect, Stroke
 
 /// The narrowest panel at 100 %.
 pub const PANEL_MIN: f32 = 274.0;
+/// The most of the document view's width the channel panel takes.
+pub const PANEL_MAX_SHARE: f32 = 0.4;
 /// The value column's width in characters, and the unit column's.
 pub const VALUE_CHARS: usize = 9;
 pub const UNIT_CHARS: usize = 4;
@@ -86,13 +88,22 @@ pub enum Toggle {
 pub const TOGGLES: [Toggle; 3] = [Toggle::Dc, Toggle::Invert, Toggle::Rms];
 
 impl Toggle {
-    /// The button's face text (a technical label, not translated).
-    pub fn label(self) -> &'static str {
+    fn key(self) -> &'static str {
         match self {
-            Toggle::Dc => "-DC",
-            Toggle::Invert => "-1",
-            Toggle::Rms => "RMS",
+            Toggle::Dc => "lane-toggle-dc",
+            Toggle::Invert => "lane-toggle-invert",
+            Toggle::Rms => "lane-toggle-rms",
         }
+    }
+
+    /// The button's face text (a key: a template may translate it).
+    pub fn label(self) -> String {
+        tr(self.key())
+    }
+
+    /// The face text in its registered 24-wide slot (shrunk, then cut).
+    fn face_text(self, ctx: &egui::Context) -> crate::i18n::fit::Fitted {
+        crate::i18n::fit::slot_fit(ctx, self.key(), "toggle").expect("the toggle's slot is registered")
     }
 
     pub fn tip(self) -> String {
@@ -114,13 +125,18 @@ pub enum Stat {
 }
 
 impl Stat {
-    fn label(self) -> String {
-        tr(match self {
+    fn key(self) -> &'static str {
+        match self {
             Stat::Rms => "lane-stat-rms",
             Stat::H1 => "lane-stat-h1",
             Stat::Min => "lane-stat-min",
             Stat::Max => "lane-stat-max",
-        })
+        }
+    }
+
+    /// The label in the name column's registered slot: (text, size, cut).
+    fn label(self, ctx: &egui::Context) -> crate::i18n::fit::Fitted {
+        crate::i18n::fit::slot_fit(ctx, self.key(), "name-column").expect("the stat label's slot is registered")
     }
 }
 
@@ -168,6 +184,14 @@ pub fn panel_width(doc: &Doc) -> f32 {
     let m = metrics();
     let chars = NAME_MIN + value_chars(doc) + UNIT_CHARS;
     crate::dpi::s(PANEL_MIN).max((2.0 * m.pad_x + m.cw * chars as f32).ceil())
+}
+
+/// The panel in a document view `view_w` wide: [`panel_width`], but never more than 40 % of the view (the names are
+/// cut further, the value and unit columns kept with 4 characters of name).
+pub fn panel_width_in(doc: &Doc, view_w: f32) -> f32 {
+    let m = metrics();
+    let least = (2.0 * m.pad_x + m.cw * (4 + value_chars(doc) + UNIT_CHARS) as f32).ceil();
+    panel_width(doc).min((view_w * PANEL_MAX_SHARE).max(least))
 }
 
 /// How many characters of a name fit before the value column in a panel `panel_w` wide.
@@ -222,9 +246,9 @@ pub fn toggle_checked(doc: &Doc, members: &[ChanKey], t: Toggle) -> bool {
 
 /// The state chips of a lane's channels, in drawing order, left to right: window zoom «↕», ratio «K», first-harmonic
 /// mode «H1», ADC counts «#». Only those on; a group shows a chip when any member has it.
-pub fn chips(doc: &Doc, members: &[ChanKey]) -> Vec<&'static str> {
+pub fn chips(doc: &Doc, members: &[ChanKey]) -> Vec<String> {
     let on: Vec<&'static str> = members.iter().flat_map(|&k| crate::lanes::key_icons(doc, k)).collect();
-    [("↕", "↕"), ("*K", "K"), ("1", "H1"), ("#", "#")].into_iter().filter(|(src, _)| on.contains(src)).map(|(_, chip)| chip).collect()
+    [("↕", "lane-chip-zoom"), ("*K", "lane-chip-ratio"), ("1", "lane-chip-h1"), ("#", "lane-chip-adc")].into_iter().filter(|(src, _)| on.contains(src)).map(|(_, key)| tr(key)).collect()
 }
 
 /// A toggle's face: flat, a pale outline at rest, `sunken` under the pointer, `checked` with an `accent` outline when on
@@ -267,11 +291,16 @@ impl Paint<'_> {
     /// One text row: `left` at the name column, `number` right-aligned in the value column, `unit` left-aligned in
     /// the unit column.
     fn row_text(&self, p: &egui::Painter, m: &Metrics, y: f32, left: Option<(&str, Color32)>, value: Option<(String, String)>) -> Rect {
+        self.row_text_sized(p, m, y, left, value, m.font.size)
+    }
+
+    /// [`Self::row_text`] with the name column's font size (a label shrunk by the fit helper).
+    fn row_text_sized(&self, p: &egui::Painter, m: &Metrics, y: f32, left: Option<(&str, Color32)>, value: Option<(String, String)>, name_size: f32) -> Rect {
         let cy = y + m.row / 2.0;
         let unit_left = self.text_right() - m.cw * UNIT_CHARS as f32;
         let mut name_rect = Rect::from_min_size(Pos2::new(self.x0 + m.pad_x, y), Vec2::new(0.0, m.row));
         if let Some((t, col)) = left {
-            name_rect = p.text(Pos2::new(self.x0 + m.pad_x, cy), Align2::LEFT_CENTER, t, m.font.clone(), col);
+            name_rect = p.text(Pos2::new(self.x0 + m.pad_x, cy), Align2::LEFT_CENTER, t, FontId::new(name_size, FontFamily::Monospace), col);
         }
         if let Some((n, u)) = value {
             p.text(Pos2::new(unit_left, cy), Align2::RIGHT_CENTER, n, m.font.clone(), theme::TEXT);
@@ -289,8 +318,13 @@ impl Paint<'_> {
         let room = name_room(self.panel_w, vchars);
         let mut y = top + m.top;
         let mut first = None;
+        // `lane_stats` scans a computed channel's series: once per member, its lines reuse the tuple.
+        let mut cached: Option<(ChanKey, _)> = None;
         for line in lines(doc, r) {
-            let (name, unit, _, maxv, minv, rms, a1, val) = lane_stats(doc, &line.member, self.k_main);
+            if cached.as_ref().map(|c| c.0) != Some(line.member) {
+                cached = Some((line.member, lane_stats(doc, &line.member, self.k_main)));
+            }
+            let (name, unit, _, maxv, minv, rms, a1, val) = cached.as_ref().map(|c| c.1.clone()).expect("just set");
             let rect = match line.stat {
                 None => {
                     let (short, _) = cut_name(&name, room);
@@ -303,7 +337,8 @@ impl Paint<'_> {
                         Stat::Min => minv,
                         Stat::Max => maxv,
                     };
-                    self.row_text(&p, &m, y, Some((&s.label(), theme::TEXT)), number_unit(v, &unit))
+                    let fitted = s.label(p.ctx());
+                    self.row_text_sized(&p, &m, y, Some((&fitted.text, theme::TEXT)), number_unit(v, &unit), fitted.size)
                 }
             };
             if line.stat.is_none() {
@@ -322,17 +357,18 @@ impl Paint<'_> {
             let on = toggle_checked(self.doc, &r.members, t);
             if self.print {
                 if on {
-                    p.text(rect.center(), Align2::CENTER_CENTER, t.label(), m.small.clone(), theme::TEXT);
+                    p.text(rect.center(), Align2::CENTER_CENTER, t.face_text(p.ctx()).text, FontId::proportional(t.face_text(p.ctx()).size), theme::TEXT);
                 }
                 continue;
             }
             let hot = self.hover.is_some_and(|q| rect.contains(q));
             face(p, rect, on, hot);
-            p.text(rect.center(), Align2::CENTER_CENTER, t.label(), m.small.clone(), if on { theme::ACCENT } else { theme::TEXT });
+            let f = t.face_text(p.ctx());
+            p.text(rect.center(), Align2::CENTER_CENTER, f.text, FontId::proportional(f.size), if on { theme::ACCENT } else { theme::TEXT });
         }
         let mut right = rects[0].left() - m.gap * 2.0;
         for chip in chips(self.doc, &r.members).into_iter().rev() {
-            let g = p.layout_no_wrap(chip.to_owned(), m.small.clone(), theme::MUTED);
+            let g = p.layout_no_wrap(chip, m.small.clone(), theme::MUTED);
             let w = g.size().x;
             p.galley(Pos2::new(right - w, rects[0].center().y - g.size().y / 2.0), g, theme::MUTED);
             right -= w + m.gap * 2.0;
@@ -398,16 +434,24 @@ mod tests {
             assert!((m.font.size / 15.7 - k).abs() < 0.06, "font {} at {k}", m.font.size);
             assert!((m.toggle / 24.0 - k).abs() < 0.03 && (m.small.size / 11.0 - k).abs() < 0.1);
             assert!((m.cw - m.font.size * 0.6).abs() < 1e-3);
-            assert!(panel_width_min() >= 274.0 * k * 0.99, "the minimum panel at {k}");
+            let mut app = crate::app::App::new();
+            app.dispatch(Command::Demo);
+            let doc = &app.docs[0];
+            assert_eq!(panel_width(doc), crate::dpi::s(PANEL_MIN).max((2.0 * m.pad_x + m.cw * (NAME_MIN + value_chars(doc) + UNIT_CHARS) as f32).ceil()));
+            assert!(panel_width(doc) >= 274.0 * k * 0.99, "the minimum panel at {k}: {}", panel_width(doc));
+            assert!((crate::lanes::ruler_font().size / 10.0 - k).abs() < 0.06, "ruler font at {k}");
+            let ticks = crate::oscgeom::ruler_ticks(0.0, 100.0);
+            assert!((ticks[0].len / 10.0 - k).abs() < 0.06 && (ticks[2].len / 7.0 - k).abs() < 0.1, "tick lengths at {k}");
+            assert!((ticks[1].x - 25.0).abs() < 1e-3, "the pitch stays 25 device px");
+            // The panel is never more than 40 % of a narrow document view; the value columns stay.
+            let narrow = panel_width_in(doc, 700.0);
+            assert!(narrow <= (700.0 * PANEL_MAX_SHARE).max(2.0 * m.pad_x + m.cw * (4 + value_chars(doc) + UNIT_CHARS) as f32).ceil() + 0.5, "capped at {k}: {narrow}");
+            assert_eq!(panel_width_in(doc, 10_000.0), panel_width(doc));
             assert!((crate::oscgeom::ruler_h() / 30.0 - k).abs() < 0.03 && (crate::oscgeom::diff_band_h() / 45.0 - k).abs() < 0.03);
             assert!((crate::lanecmd::digital_row_h() / 47.0 - k).abs() < 0.03, "discrete row at {k}");
             assert_eq!(m.need(3), crate::dpi::s(8.0) + 3.0 * m.row + m.toggle_row);
         }
         crate::dpi::set(96);
-    }
-
-    fn panel_width_min() -> f32 {
-        crate::dpi::s(PANEL_MIN)
     }
 
     #[test]

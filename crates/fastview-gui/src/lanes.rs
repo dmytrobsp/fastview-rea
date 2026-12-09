@@ -68,6 +68,8 @@ pub struct LaneMenu {
 pub enum Hit {
     /// The bottom time-axis band.
     Axis,
+    /// Below the ruler (the lanes are short, the view has room left): nothing is there.
+    Below,
     /// The stats panel, on a channel row (None below the last row).
     Stats(Option<ChanKey>),
     /// The waveform area.
@@ -76,7 +78,9 @@ pub enum Hit {
 
 /// Classify `pos` (`0x45dc10` region order: bottom band, stats panel, plot).
 pub fn hit_test(pos: Pos2, geo: &RowGeo) -> Hit {
-    if pos.y > geo.axis_top {
+    if pos.y >= geo.axis_bottom {
+        Hit::Below
+    } else if pos.y > geo.axis_top {
         Hit::Axis
     } else if pos.x >= geo.left {
         Hit::Plot
@@ -373,15 +377,13 @@ impl OscView<'_> {
                 painter.text(Pos2::new(self.x0 + 5.0, bottom - crate::dpi::s(20.0)), Align2::LEFT_TOP, date, font.clone(), text_col);
             }
         }
-        let mut first_label = true;
         for t in g::ruler_ticks(left, plot_right) {
             painter.px_vline(t.x, ruler_top..=ruler_top + t.len, Stroke::new(1.0f32, crate::theme::ICON));
             if t.labelled {
                 let k = g::tick_sample(first, t.i, f);
                 let (tk, kr) = self.label_at(k);
-                let s = g::ruler_label(self.unit, tk, kr, first_label, start_tod);
+                let s = g::ruler_label(self.unit, tk, kr, start_tod);
                 painter.text(Pos2::new(t.x, bottom - crate::dpi::s(20.0)), Align2::CENTER_TOP, s, font.clone(), text_col);
-                first_label = false;
             }
         }
     }
@@ -405,10 +407,8 @@ impl OscView<'_> {
         let band_top = ruler_top - g::diff_band_h();
         painter.px_hline(self.x0..=client_right, ruler_top, Stroke::new(1.0f32, crate::theme::LINE));
         if grid {
-            let mut x = left + 50.0;
-            while x < plot_right {
+            for x in g::grid_xs(left, plot_right) {
                 painter.px_vline(x, band_top..=ruler_top, Stroke::new(1.0f32, crate::theme::GRID));
-                x += 50.0;
             }
         }
         // Positions (`0x4669d8`): leftW + trunc((s − first)·25·f).
@@ -963,6 +963,8 @@ fn draw_series(
 pub struct RowGeo<'a> {
     pub left: f32,
     pub axis_top: f32,
+    /// The ruler's bottom: the view below it is empty.
+    pub axis_bottom: f32,
     pub tops: &'a [f32],
     pub rows: &'a [Row],
 }
@@ -1509,7 +1511,7 @@ impl App {
         // ---- layout (`0x460290`, `0x45d4a0`) ----
         let band = g::ruler_h() + if doc.diff_band { g::diff_band_h() } else { 0.0 };
         let rows = lane_layout(doc, y_analog);
-        let left_w = crate::laneheader::panel_width(doc);
+        let left_w = crate::laneheader::panel_width_in(doc, full.width());
         self.view_left = left_w;
         let content_h: f32 = rows.iter().map(|r| r.h).sum();
         // Each window scroll bar only while there is something to scroll
@@ -1563,10 +1565,8 @@ impl App {
             lp.px_hline(client.left()..=plot_right, tops[li] + r.h - 1.0, Stroke::new(1.0f32, crate::theme::LINE));
         }
         if show_grid {
-            let mut x = left + 50.0;
-            while x < plot_right {
+            for x in g::grid_xs(left, plot_right) {
                 painter.px_vline(x, client.top()..=grid_bottom, Stroke::new(1.0f32, crate::theme::GRID));
-                x += 50.0;
             }
         }
         painter.px_vline(left, client.top()..=grid_bottom, Stroke::new(1.0f32, crate::theme::LINE));
@@ -1723,7 +1723,7 @@ impl App {
         }
 
         // ---- input (`0x45dc10`, `0x45ea70`, `0x45e6b0`, `0x45efa0`) ----
-        let geo = RowGeo { left, axis_top: plot_bottom, tops: &tops, rows: &rows };
+        let geo = RowGeo { left, axis_top: plot_bottom, axis_bottom: ruler_bottom, tops: &tops, rows: &rows };
         let (shift, ctrl, alt) = ui.input(|i| (i.modifiers.shift, i.modifiers.command || i.modifiers.ctrl, i.modifiers.alt));
         // Hit tests (`0x495800`, on integer pixels): a визир at
         // trunc(leftW + (s − first)·25·f) — not the painter's column search —
@@ -1751,7 +1751,7 @@ impl App {
         if !menu_busy && (pressed_l || pressed_r) {
             if let Some(pos) = press_pos.filter(|p| in_view(*p) && resp.hovered()) {
                 match hit_test(pos, &geo) {
-                    Hit::Axis => actions.push(Act::ClearSelection),
+                    Hit::Axis | Hit::Below => actions.push(Act::ClearSelection),
                     Hit::Stats(row) => {
                         if self.rect_zoom != RectZoom::Off {
                             actions.push(Act::RectZoom(RectZoom::Off));
@@ -1904,6 +1904,7 @@ impl App {
             if let Some(pos) = resp.interact_pointer_pos() {
                 match hit_test(pos, &geo) {
                     Hit::Axis => actions.push(Act::OpenMenu(pos, LaneMenuKind::TimeAxis)),
+                    Hit::Below => {}
                     Hit::Stats(_) => actions.push(Act::OpenMenu(pos, LaneMenuKind::Channels)),
                     Hit::Plot => {
                         if let Some(idx) = hot {
@@ -3214,12 +3215,14 @@ mod menu_tests {
             Row { key: ChanKey::Analog(0), members: vec![ChanKey::Analog(0)], h: 93.0 },
             Row { key: ChanKey::Digital(0), members: vec![], h: 20.0 },
         ];
-        let geo = RowGeo { left: 158.0, axis_top: 200.0, tops: &[0.0, 93.0], rows: &rows };
+        let geo = RowGeo { left: 158.0, axis_top: 200.0, axis_bottom: 250.0, tops: &[0.0, 93.0], rows: &rows };
         assert_eq!(hit_test(Pos2::new(10.0, 0.5), &geo), Hit::Stats(Some(ChanKey::Analog(0))));
         assert_eq!(hit_test(Pos2::new(10.0, 100.0), &geo), Hit::Stats(Some(ChanKey::Digital(0))));
         assert_eq!(hit_test(Pos2::new(10.0, 150.0), &geo), Hit::Stats(None));
         assert_eq!(hit_test(Pos2::new(300.0, 30.0), &geo), Hit::Plot);
         assert_eq!(hit_test(Pos2::new(300.0, 210.0), &geo), Hit::Axis);
+        assert_eq!(hit_test(Pos2::new(300.0, 260.0), &geo), Hit::Below, "the empty area under the ruler is not the axis");
+        assert_eq!(hit_test(Pos2::new(10.0, 260.0), &geo), Hit::Below);
     }
 
     /// A lane is `max(its height, need)` with need = 8 + 20 × (name row + the shown stat rows) + the toggle row (30);
@@ -5110,6 +5113,14 @@ mod menu_tests {
         let content: f32 = lane_layout(h.doc(), h.app.y_analog).iter().map(|r| r.h).sum();
         assert!(content + 75.0 < 1400.0);
         assert_eq!(ruler_bottom(&h), Some(8.0 + content + band(&h)), "directly under the last lane");
+        // The empty view under the ruler is not the time axis: a right click there opens nothing, on the ruler it does.
+        let rb = ruler_bottom(&h).unwrap();
+        h.button(Pos2::new(600.0, rb + 20.0), egui::PointerButton::Secondary);
+        assert!(h.app.lane_menu.is_none(), "no menu below the ruler");
+        h.button(Pos2::new(600.0, rb - 10.0), egui::PointerButton::Secondary);
+        assert!(matches!(h.app.lane_menu, Some(LaneMenu { kind: LaneMenuKind::TimeAxis, .. })), "the ruler opens the time-axis menu");
+        h.frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        h.frame(vec![]);
         // Lanes taller than the view: pinned to the bottom.
         h.app.dispatch(Command::HideLanes(crate::lanecmd::HideKind::Analog));
         h.app.y_analog = 650.0;
@@ -5619,7 +5630,8 @@ mod menu_tests {
         let mut h = Harness::new();
         let bottom = SCREEN.y - 8.0 - HSCROLL_H - 10.0;
         let last = h.row(h.rows() - 1);
-        for p in [Pos2::new(600.0, bottom), last, Pos2::new(40.0, h.plot_bottom() - 2.0)] {
+        let _ = bottom;
+        for p in [Pos2::new(600.0, last.y + 40.0), last, Pos2::new(40.0, last.y + 40.0)] {
             h.button(p, egui::PointerButton::Secondary);
             assert!(h.app.lane_menu.is_some(), "no menu at {p:?} (rows {}, geometry {:?})", h.rows(), h.plot_bottom());
             h.frame(vec![egui::Event::Key {

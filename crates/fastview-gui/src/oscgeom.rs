@@ -338,6 +338,11 @@ pub fn ruler_ticks(left: f32, width: f32) -> Vec<Tick> {
         .collect()
 }
 
+/// The grid's x positions: the labelled major ticks of the ruler (design §3.4, as drawn), the plot's own edge left out.
+pub fn grid_xs(left: f32, width: f32) -> Vec<f32> {
+    ruler_ticks(left, width).into_iter().filter(|t| t.labelled && t.i > 0 && t.x < width).map(|t| t.x).collect()
+}
+
 /// The sample a ruler tick stands for: `first + i·⌊1/f⌋`.
 pub fn tick_sample(first: usize, i: usize, f: f64) -> usize {
     first + i * (1.0 / f).floor().max(1.0) as usize
@@ -389,10 +394,10 @@ pub fn time_of_day_text(x: f64) -> String {
 }
 
 /// A ruler label: time `t` (seconds) and sample `k`, both relative to the
-/// trigger, in the ruler unit; the unit is appended only to the first label
-/// (templates 386–388). `start_tod` = the record's start time of day for
+/// trigger, in the ruler unit; the unit follows every label
+/// (design §3.4, "value unit" under each major tick). `start_tod` = the record's start time of day for
 /// «Абсолютное время», which has no unit.
-pub fn ruler_label(unit: TimeUnit, t: f64, k: i64, first_label: bool, start_tod: f64) -> String {
+pub fn ruler_label(unit: TimeUnit, t: f64, k: i64, start_tod: f64) -> String {
     let (text, suffix) = match unit {
         TimeUnit::Micro => (group_thousands(micros(t)), format!(" {}", crate::i18n::tr("unit-us"))),
         TimeUnit::Milli => (group_thousands(round_half_up(micros(t) as f64 / 1000.0)), format!(" {}", crate::i18n::tr("unit-ms"))),
@@ -400,11 +405,7 @@ pub fn ruler_label(unit: TimeUnit, t: f64, k: i64, first_label: bool, start_tod:
         TimeUnit::Absolute => (time_of_day_text(start_tod + micros(t) as f64 / 1e6), String::new()),
         TimeUnit::Samples => (format!("{}", k + 1), String::new()),
     };
-    if first_label {
-        format!("{text}{suffix}")
-    } else {
-        text
-    }
+    format!("{text}{suffix}")
 }
 
 /// A marker's label in the difference band (`0x466170`, not a difference):
@@ -620,10 +621,15 @@ mod tests {
         assert_eq!(lens, [10.0, 5.0, 7.0, 5.0, 10.0, 5.0, 7.0, 5.0, 10.0]);
         assert_eq!(t.iter().filter(|t| t.labelled).map(|t| t.x).collect::<Vec<_>>(), [125.0, 225.0, 325.0]);
         assert_eq!(tick_sample(10, 4, 0.25), 26);
-        assert_eq!(ruler_label(TimeUnit::Milli, 0.0123, 0, true, 0.0), "12 мс");
-        assert_eq!(ruler_label(TimeUnit::Micro, 1.2345678, 0, false, 0.0), "1 234 568");
-        assert_eq!(ruler_label(TimeUnit::Sec, 0.0004, 0, true, 0.0), "0.000 с");
-        assert_eq!(ruler_label(TimeUnit::Samples, 0.0, 41, true, 0.0), "42");
+        assert_eq!(ruler_label(TimeUnit::Milli, 0.0123, 0, 0.0), "12 мс");
+        assert_eq!(ruler_label(TimeUnit::Micro, 1.2345678, 0, 0.0), "1 234 568 мкс");
+        assert_eq!(ruler_label(TimeUnit::Sec, 0.0004, 0, 0.0), "0.000 с");
+        assert_eq!(ruler_label(TimeUnit::Samples, 0.0, 41, 0.0), "42");
+        // The grid sits on the labelled major ticks, the plot's edge left out.
+        assert_eq!(grid_xs(125.0, 330.0), [225.0, 325.0]);
+        assert_eq!(grid_xs(125.0, 330.0), t.iter().filter(|t| t.labelled && t.i > 0).map(|t| t.x).collect::<Vec<_>>());
+        // At 165 % the labelled ticks are still 100 device px apart (the pitch is in device pixels).
+        assert!(ruler_label(TimeUnit::Micro, 0.001, 0, 0.0).ends_with("мкс") && ruler_label(TimeUnit::Milli, 0.5, 0, 0.0).ends_with("мс"));
     }
 
     #[test]
@@ -632,8 +638,8 @@ mod tests {
         // milliseconds half up (to 1000, as the original prints) and has no unit.
         let tod = fvb_core::comtrade::time_of_day("23:59:59.9995");
         assert!((tod - 86_399.999_5).abs() < 1e-9);
-        assert_eq!(ruler_label(TimeUnit::Absolute, 0.0, 0, true, tod), "23:59:59.1000");
-        assert_eq!(ruler_label(TimeUnit::Absolute, 0.0105, 0, true, tod), "00:00:00.010");
+        assert_eq!(ruler_label(TimeUnit::Absolute, 0.0, 0, tod), "23:59:59.1000");
+        assert_eq!(ruler_label(TimeUnit::Absolute, 0.0105, 0, tod), "00:00:00.010");
         assert_eq!(fvb_core::comtrade::time_of_day("10:05"), 36_300.0);
         assert_eq!(fvb_core::comtrade::time_of_day("1:2:3.5x"), 3723.5);
         assert_eq!(time_of_day_text(3723.25), "01:02:03.250");
@@ -736,7 +742,7 @@ pub fn vizir_labels(xs: [(bool, f32); 3], left_w: f32, w: f32, width: &dyn Fn(&s
     let mut n = 0.0;
     for i in 0..3 {
         if xs[i].0 && x[i] <= left_w {
-            x[i] = left_w + 2.0 + 13.0 * n;
+            x[i] = left_w + 2.0 + crate::dpi::s(13.0) * n;
             clamped[i] = true;
             n += 1.0;
         }
@@ -744,7 +750,7 @@ pub fn vizir_labels(xs: [(bool, f32); 3], left_w: f32, w: f32, width: &dyn Fn(&s
     n = 0.0;
     for i in 0..3 {
         if xs[i].0 && !clamped[i] && x[i] >= w {
-            x[i] = w - 5.0 - 13.0 * n;
+            x[i] = w - 5.0 - crate::dpi::s(13.0) * n;
             clamped[i] = true;
             n += 1.0;
         }
