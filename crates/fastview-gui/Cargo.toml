@@ -27,6 +27,10 @@ ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 # glyphs are placed by us); `raster-images` is what lets a raw RGBA image be drawn (the one feature krilla gates the
 # image calls behind; it also builds its decoders, unused). MIT / Apache-2.0.
 krilla = { version = "0.8.2", default-features = false, features = ["raster-images"] }
+# The language files (`i18n`, design 6.1): Fluent messages with parameters and plurals; the bundle only, no framework
+# (Apache-2.0 / MIT). `unic-langid` names the languages (the bundle's own identifier type).
+fluent-bundle = "=0.16.0"
+unic-langid = "0.9"
 
 [target.'cfg(not(windows))'.dependencies]
 # Copy's picture as an image on the system clipboard (Windows uses an EMF).
