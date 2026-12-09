@@ -7919,7 +7919,19 @@ mod window_tests {
         }
         // `FV_WINDOW_STATE=comments`: a moment, a level line and an area —
         // and a level on the first digital lane (as a `.set` may hold).
-        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "comments") {
+        // `hdrcomment`: the demo record has no path, which the dialog needs (`.cfg` / `.cff`).
+        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "hdrcomment") {
+            if let Some(d) = app.active_doc_mut() {
+                d.path = Some("/x/rec.cfg".into());
+            }
+            app.dispatch(app::Command::HdrComment);
+            if let Some(e) = app.dlg.hdr_edit.as_mut() {
+                e.text = "Строка первая
+строка вторая".into();
+            }
+        }
+        // `commentdlg`: the same, with the first element's text dialog open.
+        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "comments" || s == "commentdlg") {
             use comments::{Comment, CommentKind};
             use app::ChanKey;
             if let Some(d) = app.active_doc_mut() {
@@ -7929,6 +7941,10 @@ mod window_tests {
                 d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(0), value: 0.0, from: 20, to: 50 }));
                 d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(1), chan_to: ChanKey::Analog(2), from: 100, to: 160 }));
                 d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Digital(0), value: 0.3, from: 20, to: 120 }));
+            }
+            if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "commentdlg") {
+                app.comment_edit = Some(comments::CommentEdit { idx: 0, text: "Пуск
+вторая строка".into() });
             }
         }
         // `FV_WINDOW_STATE=analysis`: two formula channels in the list.
