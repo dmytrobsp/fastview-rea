@@ -2939,7 +2939,7 @@ mod window_tests {
             let [w, h] = first_run_client(work, dpi);
             frames(&mut app, &ctx, Vec2::new(w, h), vec![vec![]; 4]);
             assert_eq!(app.mdi_area.width(), want, "dpi {dpi}: {:?}", app.mdi_area);
-            assert_eq!(app.mdi_area.top(), ribbon::total_h() + dpi::s(6.0), "dpi {dpi}: {:?}", app.mdi_area);
+            assert_eq!(app.mdi_area.top(), ribbon::total_h() + 6.0, "dpi {dpi}: {:?}", app.mdi_area);
         }
         dpi::set(96);
     }
@@ -2984,7 +2984,7 @@ mod window_tests {
                 let _ = ctx.run(raw, |ctx| app.frame_ui(ctx));
             }
             assert_eq!(app.mdi_area.width(), want, "dpi {dpi}: {:?}", app.mdi_area);
-            assert_eq!(app.mdi_area.top(), ribbon::total_h() + dpi::s(6.0), "dpi {dpi}: {:?}", app.mdi_area);
+            assert_eq!(app.mdi_area.top(), ribbon::total_h() + 6.0, "dpi {dpi}: {:?}", app.mdi_area);
         }
         dpi::set(96);
     }
