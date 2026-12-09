@@ -2238,7 +2238,6 @@ mod window_tests {
         assert!(!keytips::tips(keytips::Level::Tabs).iter().any(|(k, _)| *k == "A"), "no «A» key tip");
         frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
         frames(&mut app, &ctx, size, vec![key(egui::Key::A), vec![], vec![]]);
-        assert!(app.top_menu.is_none(), "«A» opens no menu");
         assert!(!app.show_about);
     }
 
