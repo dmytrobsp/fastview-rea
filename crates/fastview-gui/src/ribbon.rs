@@ -2327,8 +2327,6 @@ fn inks(ui: &egui::Ui, p: crate::theme::Palette) -> (Color32, Color32) {
     }
 }
 
-/// The glyphs of the ribbon's small icon-only buttons (our drawings; the
-/// original's image list is not reproduced).
 /// The tab row's own menus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopMenu {

@@ -373,9 +373,12 @@ pub(crate) fn paint_mini(painter: &egui::Painter, r: egui::Rect, glyph: Mini, co
 // unchanged) and painted as egui vectors, so they stay sharp at any scale.
 // egui 0.29's `PathShape` has no cap or join style, so the round ends are
 // added by hand: a half disc of radius w / 2 outside each open end (the
-// definition CoreGraphics gives a round cap; it lies next to the line, so a
-// faded icon has no darker overlap there) and a disc of the same radius at
-// each sharp corner (a faded icon is slightly darker in those dots).
+// definition CoreGraphics gives a round cap) and a disc of the same radius at
+// each corner that turns by 0.9 rad or more. A turn of up to a right angle is
+// drawn by egui as a miter, which already covers the disc, so the outer
+// corner there stays sharp (about 0.7 px at 56 px; almost invisible). The
+// fade (a disabled icon) mixes each colour towards `IconColors::background`
+// as an opaque colour, so overlapping shapes cannot darken it.
 
 /// The colours the icons draw with (design §4); the caller fills them from
 /// the palette tokens, `default()` is the design's own values.
@@ -390,6 +393,9 @@ pub struct IconColors {
     pub phases: [Color32; 3],
     /// Visors 1, 2, 3.
     pub visors: [Color32; 3],
+    /// What the icon sits on (the button's face, opaque): a faded icon mixes
+    /// its colours towards it.
+    pub background: Color32,
 }
 
 #[allow(dead_code)] // wired into the ribbon by the layout's next unit
@@ -401,6 +407,7 @@ impl Default for IconColors {
             muted: Color32::from_rgb(0x5B, 0x64, 0x70),
             phases: [Color32::from_rgb(0xB7, 0x86, 0x0B), Color32::from_rgb(0x15, 0x80, 0x3D), Color32::from_rgb(0xDC, 0x26, 0x26)],
             visors: [Color32::from_rgb(0xDC, 0x26, 0x26), Color32::from_rgb(0x25, 0x63, 0xEB), Color32::from_rgb(0x16, 0xA3, 0x4A)],
+            background: Color32::WHITE,
         }
     }
 }
@@ -961,6 +968,15 @@ fn stroke_shapes(out: &mut Vec<Shape>, pts: &[Pos2], closed: bool, w: f32, color
     }
 }
 
+/// `c` at opacity `a` over `bg`, as an opaque colour.
+fn fade(c: Color32, bg: Color32, a: f32) -> Color32 {
+    if a >= 1.0 {
+        return c;
+    }
+    let m = |x: u8, y: u8| (y as f32 + (x as f32 - y as f32) * a.max(0.0)).round() as u8;
+    Color32::from_rgb(m(c.r(), bg.r()), m(c.g(), bg.g()), m(c.b(), bg.b()))
+}
+
 fn tok_color(c: &IconColors, t: Tok) -> Color32 {
     match t {
         Tok::Icon => c.icon,
@@ -972,7 +988,8 @@ fn tok_color(c: &IconColors, t: Tok) -> Color32 {
 }
 
 /// All the shapes of `icon` fitted (centred, square) into `rect`; `alpha`
-/// (0..=1) fades the whole icon (a disabled button: 0.4).
+/// (0..=1) fades the whole icon towards `colors.background` (a disabled
+/// button: 0.4).
 #[allow(dead_code)] // wired into the ribbon by the layout's next unit
 pub fn shapes(rect: Rect, icon: RibbonIcon, colors: &IconColors, alpha: f32) -> Vec<Shape> {
     let side = rect.width().min(rect.height());
@@ -984,13 +1001,13 @@ pub fn shapes(rect: Rect, icon: RibbonIcon, colors: &IconColors, alpha: f32) -> 
         let subs = flatten(&el.geom, k);
         let a = alpha * el.alpha;
         if let Some(t) = el.fill {
-            let c = tok_color(colors, t).gamma_multiply(a);
+            let c = fade(tok_color(colors, t), colors.background, a);
             if let Geom::Circle(cx, cy, r) = el.geom {
                 out.push(Shape::circle_filled(map((cx, cy)), r * k, c));
             }
         }
         let Some(t) = el.stroke else { continue };
-        let c = tok_color(colors, t).gamma_multiply(a);
+        let c = fade(tok_color(colors, t), colors.background, a);
         for sub in &subs {
             if sub.pts.len() < 2 {
                 continue;
@@ -1103,22 +1120,43 @@ mod ribbon_set_tests {
         assert!((w(24.0) - 2.0).abs() < 1e-4 && (w(48.0) - 4.0).abs() < 1e-4);
     }
 
+    #[test]
+    fn a_faded_icon_is_never_darker_than_one_layer_of_ink() {
+        // 40 % of the darkest token (phase B, red 0x15) over white is red 161.
+        for icon in RibbonIcon::ALL {
+            for side in [21.0f32, 56.0] {
+                let size = Vec2::splat(side);
+                let c = raster::render(size, 1.0, None, |ctx| {
+                    let p = ctx.layer_painter(egui::LayerId::background());
+                    p.rect_filled(Rect::from_min_size(Pos2::ZERO, size), 0.0, Color32::WHITE);
+                    paint_ribbon_icon(&p, Rect::from_min_size(Pos2::ZERO, size), icon, &IconColors::default(), 0.4);
+                });
+                let darkest = c.px.iter().map(|p| p[0]).min().unwrap();
+                assert!(darkest >= 158, "{icon:?} at {side} px: a pixel is {darkest} (one layer at 40 % is at least 161)");
+            }
+        }
+    }
+
     /// `FV_ICON_SHEET=<png>`: every icon at 21 px, 56 px and 112 px.
     #[test]
     fn contact_sheet() {
         let Ok(path) = std::env::var("FV_ICON_SHEET") else { return };
         let (cw, ch, cols) = (200.0f32, 124.0f32, 6usize);
-        let rows = RibbonIcon::ALL.len().div_ceil(cols);
+        let rows = RibbonIcon::ALL.len().div_ceil(cols) * 2;
         let size = Vec2::new(cols as f32 * cw, rows as f32 * ch);
         let c = raster::render(size, 1.0, None, |ctx| {
             let p = ctx.layer_painter(egui::LayerId::background());
             p.rect_filled(Rect::from_min_size(Pos2::ZERO, size), 0.0, Color32::WHITE);
-            for (i, icon) in RibbonIcon::ALL.into_iter().enumerate() {
-                let o = Pos2::new((i % cols) as f32 * cw + 6.0, (i / cols) as f32 * ch + 6.0);
-                let col = IconColors::default();
-                paint_ribbon_icon(&p, Rect::from_min_size(o, Vec2::splat(21.0)), icon, &col, 1.0);
-                paint_ribbon_icon(&p, Rect::from_min_size(o + Vec2::new(0.0, 30.0), Vec2::splat(56.0)), icon, &col, 1.0);
-                paint_ribbon_icon(&p, Rect::from_min_size(o + Vec2::new(70.0, 0.0), Vec2::splat(112.0)), icon, &col, 1.0);
+            let block = RibbonIcon::ALL.len().div_ceil(cols);
+            // The first rows at full strength, the next rows disabled (40 %).
+            for (alpha, row0) in [(1.0f32, 0usize), (0.4, block)] {
+                for (i, icon) in RibbonIcon::ALL.into_iter().enumerate() {
+                    let o = Pos2::new((i % cols) as f32 * cw + 6.0, (row0 + i / cols) as f32 * ch + 6.0);
+                    let col = IconColors::default();
+                    paint_ribbon_icon(&p, Rect::from_min_size(o, Vec2::splat(21.0)), icon, &col, alpha);
+                    paint_ribbon_icon(&p, Rect::from_min_size(o + Vec2::new(0.0, 30.0), Vec2::splat(56.0)), icon, &col, alpha);
+                    paint_ribbon_icon(&p, Rect::from_min_size(o + Vec2::new(70.0, 0.0), Vec2::splat(112.0)), icon, &col, alpha);
+                }
             }
         });
         let mut rgba = Vec::with_capacity(c.w * c.h * 4);
