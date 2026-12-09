@@ -1,0 +1,18 @@
+# Bundled fonts
+
+Static TrueType (glyf) instances only: no variable fonts, no OTF/CFF (ab_glyph, ttf-parser, krilla subsetting and
+DirectWrite want static glyf outlines).
+
+| File | Face | Source | Version | SHA-256 | Licence |
+|---|---|---|---|---|---|
+| `Inter-Regular.ttf` | Inter Regular (interface) | github.com/rsms/inter, release `v4.1`, `Inter-4.1.zip`, `extras/ttf/` | 4.001 | `40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82` | SIL OFL 1.1, `LICENSE-inter.txt` |
+| `Inter-SemiBold.ttf` | Inter SemiBold (the family "bold") | same | 4.001 | `78a843fade9d4612a5567302fb595b56976eb5fcebf4fea5a5912d638bafcde3` | same |
+| `RobotoMono-Regular.ttf` | Roboto Mono Regular (monospace) | github.com/googlefonts/robotomono, commit `7bf0b33178844cc7d0c9915b746ece1be7f46bea` (tag `v3.001`), `fonts/ttf/` | 3.001 | `af0bff7599c3df3831755c16e39b3c496df74b8c8d8a1161b14dc8461be17cb4` | SIL OFL 1.1, `LICENSE-robotomono.txt` |
+| `RobotoMono-Italic.ttf` | Roboto Mono Italic | same | 3.001 | `4549325cd2d10938d37d63eba2aaca7c2e16e48322dc767576eab45e512b6ad2` | same |
+| `DejaVuSans.ttf` | DejaVu Sans, the last fallback | see `LICENSE-dejavu.txt` | | | `LICENSE-dejavu.txt` |
+
+Coverage (checked with fontTools against the code's non-ASCII characters): both cover Ukrainian (і ї є ґ and capitals);
+Inter has U+2081 (₁), U+2082, arrows, ▲ ▼ ▶ ◀, ✓, ±, °, Ω, µ; Roboto Mono has no subscript digits, arrows, triangles or
+✓, so the monospace family falls back to Inter, then DejaVu Sans. Neither Inter nor Roboto Mono has the maths
+and box-drawing signs ∈ ∓ ∠ ∩ ∪ ∿ ≲ ⌈⌉⌊⌋ ─ └ ┴ ═ ╠ ╦ ╩ ╬ ▸ ▾ ◻ ⚡ ✕ — DejaVu Sans supplies them. ⛔, CJK and
+full-width letters (test strings) are in none of the bundled faces.

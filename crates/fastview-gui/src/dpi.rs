@@ -108,20 +108,27 @@ pub fn dlg_font(px: f32) -> f32 {
     }
 }
 
-/// The dialogs' base units (GetDialogBaseUnits of their 8 pt font): (6,
-/// 13) at 96 dpi, (7, 16) at 120, (9, 19) at 144 (VM: the 341 × 258 DLU
-/// «Печать» 512 × 419, 597 × 516 and 767 × 613 px). Elsewhere from the
-/// font: its height 1.2 em, its mean letter width 0.53 em.
+/// The face the dialogs' base units come from, as the width of the 52 Latin letters (a–z, A–Z) and the height of a
+/// line, both in ems: GetDialogBaseUnits measures exactly that of the dialog font. The interface face is Inter
+/// (`crate::INTER`), 1.21 em high with a mean letter 0.56 em wide.
+fn face_units() -> (f32, f32) {
+    static UNITS: std::sync::OnceLock<(f32, f32)> = std::sync::OnceLock::new();
+    *UNITS.get_or_init(|| {
+        let face = ttf_parser::Face::parse(crate::INTER, 0).expect("the bundled Inter parses");
+        let upem = f32::from(face.units_per_em());
+        let letters = ('a'..='z').chain('A'..='Z');
+        let sum: f32 = letters.map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(0.0, f32::from)).sum();
+        (sum / 52.0 / upem, f32::from(face.ascender() - face.descender()) / upem)
+    })
+}
+
+/// The dialogs' base units (GetDialogBaseUnits of their 8 pt font, here Inter): a mean letter's width and the line's
+/// height at the font's em, `MulDiv(8, dpi, 72)` px (11 / 13 / 16 at 96 / 120 / 144 dpi), rounded: (6, 13), (7, 16),
+/// (9, 19) there, as the Tahoma-based units were (the templates' dialog units map to the same pixels).
 pub fn base_units() -> (i32, i32) {
-    match dpi() {
-        96 => (6, 13),
-        120 => (7, 16),
-        144 => (9, 19),
-        d => {
-            let em = mul_div(8, d as i32, 72) as f32;
-            ((0.53 * em + 0.25).round() as i32, (1.2 * em).round() as i32)
-        }
-    }
+    let em = mul_div(8, dpi() as i32, 72) as f32;
+    let (w, h) = face_units();
+    ((w * em).round() as i32, (h * em).round() as i32)
 }
 
 /// A dialog x length in pixels (MapDialogRect: `dlu · bx / 4`).

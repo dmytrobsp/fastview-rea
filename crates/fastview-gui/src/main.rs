@@ -14,7 +14,6 @@ mod d2d;
 mod diagram;
 mod diagram_ui;
 mod dialogs;
-mod fontfix;
 mod docking;
 mod dragcursor;
 mod eyedrop;
@@ -721,22 +720,24 @@ fn window_placement(st: &persist::Store) -> Option<(egui::Rect, bool)> {
     Some((docking::parse_rect(rect)?, max == "1"))
 }
 
-/// Wine's Tahoma (LGPL, `assets/fonts/LICENSE-tahoma.txt`): the widths and
-/// vertical metrics of the Tahoma the original's GDI text uses.
-const TAHOMA: &[u8] = include_bytes!("../../../assets/fonts/tahoma.ttf");
-const TAHOMA_BOLD: &[u8] = include_bytes!("../../../assets/fonts/tahomabd.ttf");
-/// DejaVu Sans (`assets/fonts/LICENSE-dejavu.txt`): the glyphs Tahoma lacks
-/// (arrows, check marks), alike on every platform.
+/// The bundled faces (`assets/fonts/README.md`: sources, versions, licences, what each lacks): Inter for the
+/// interface (Regular, and SemiBold as the family "bold"), Roboto Mono for the monospace text (Regular, Italic),
+/// DejaVu Sans as the last fallback for the symbols neither has (maths signs, box drawing, a few arrows).
+const INTER: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
+const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf");
+const ROBOTO_MONO: &[u8] = include_bytes!("../../../assets/fonts/RobotoMono-Regular.ttf");
+const ROBOTO_MONO_ITALIC: &[u8] = include_bytes!("../../../assets/fonts/RobotoMono-Italic.ttf");
 const DEJAVU: &[u8] = include_bytes!("../../../assets/fonts/DejaVuSans.ttf");
 
-/// A font whose size is its em, as GDI's: egui scales a face by its
-/// ascent − descent and rounds that height to whole pixels, so Tahoma
-/// (1.207 em high) could only take ems of 10.77, 11.6, 12.43 … px — never
-/// 12. The copy's `hhea` ascent − descent is made one em (the rest moved
-/// into the line gap, so rows keep their height) and the glyphs shifted
-/// back down to their own baseline.
-fn em_sized(bytes: Vec<u8>) -> egui::FontData {
-    let mut b = bytes;
+/// A font whose size is its em, as GDI's: egui scales a face by its `hhea` ascent − descent and rounds that height to
+/// whole pixels, so a face taller than 1 em could only take ems that make that height whole. The drawing's sizes are
+/// em sizes (12 px text is a 12 px em), so the copy's ascent − descent is made one em (the rest moved into the line
+/// gap, so rows keep their height) and the glyphs shifted back down to their own baseline (`y_offset_factor`).
+/// Per face (units per em 2048): Inter has ascent 1984, descent −494 (1.21 em): the copy gets 1640 / −408 and a gap
+/// of 430; Roboto Mono has 2146 / −555 (1.32 em): 1671 / −377 and a gap of 625 (so a monospace row is taller than an
+/// Inter one, as the face's own design has it). Print follows the same numbers through the tweak.
+fn em_sized(bytes: &[u8]) -> egui::FontData {
+    let mut b = bytes.to_vec();
     let rd = |b: &[u8], o: usize| u16::from_be_bytes([b[o], b[o + 1]]);
     let table = |b: &[u8], tag: &[u8; 4]| (0..rd(b, 4) as usize).map(|i| 12 + 16 * i).find(|&r| &b[r..r + 4] == tag).map(|r| u32::from_be_bytes([b[r + 8], b[r + 9], b[r + 10], b[r + 11]]) as usize);
     let (Some(head), Some(hhea)) = (table(&b, b"head"), table(&b, b"hhea")) else { return egui::FontData::from_owned(b) };
@@ -752,23 +753,26 @@ fn em_sized(bytes: Vec<u8>) -> egui::FontData {
     d
 }
 
-/// The window's fonts: Tahoma, sized as GDI's em (`em_sized`), then DejaVu
-/// Sans for the glyphs Tahoma lacks; the bold face as the family "bold".
+/// The window's fonts, every bundled face em-sized (`em_sized`): Inter then DejaVu Sans for the proportional family,
+/// Roboto Mono, Inter, DejaVu Sans for the monospace one (Roboto Mono has no subscript digits, arrows or triangles),
+/// Inter SemiBold first for the family "bold", Roboto Mono Italic first for "mono-italic".
 fn app_fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert("tahoma".to_owned(), em_sized(TAHOMA.to_vec()));
-    // Its copied regular Cyrillic outlines made bold (`fontfix`).
-    fonts.font_data.insert("tahoma-bold".to_owned(), em_sized(fontfix::embolden_copied_cyrillic(TAHOMA_BOLD, TAHOMA)));
-    fonts.font_data.insert("dejavu".to_owned(), egui::FontData::from_static(DEJAVU));
-    let order = ["tahoma".to_owned(), "dejavu".to_owned()];
-    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-        let list = fonts.families.entry(family).or_default();
-        for (k, name) in order.iter().enumerate() {
-            list.insert(k, name.clone());
-        }
+    for (name, bytes) in [("inter", INTER), ("inter-semibold", INTER_SEMIBOLD), ("roboto-mono", ROBOTO_MONO), ("roboto-mono-italic", ROBOTO_MONO_ITALIC)] {
+        fonts.font_data.insert(name.to_owned(), em_sized(bytes));
     }
-    let bold: Vec<String> = std::iter::once("tahoma-bold".to_owned()).chain(order.iter().cloned()).collect();
-    fonts.families.insert(egui::FontFamily::Name("bold".into()), bold);
+    fonts.font_data.insert("dejavu".to_owned(), egui::FontData::from_static(DEJAVU));
+    // Ours first; egui's own faces stay behind them as the final fallbacks (emoji and the like).
+    let mut put = |family: egui::FontFamily, names: &[&str]| {
+        let list = fonts.families.entry(family).or_default();
+        for (k, n) in names.iter().enumerate() {
+            list.insert(k, (*n).to_owned());
+        }
+    };
+    put(egui::FontFamily::Proportional, &["inter", "dejavu"]);
+    put(egui::FontFamily::Monospace, &["roboto-mono", "inter", "dejavu"]);
+    put(egui::FontFamily::Name("bold".into()), &["inter-semibold", "inter", "dejavu"]);
+    put(egui::FontFamily::Name("mono-italic".into()), &["roboto-mono-italic", "inter", "dejavu"]);
     fonts
 }
 

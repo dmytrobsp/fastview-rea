@@ -212,11 +212,11 @@ rules for agents — is in [`AGENTS.md`](AGENTS.md) and
 The reconstruction's code is dual-licensed under
 [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
 
-The program embeds Wine's Tahoma fonts (`assets/fonts/tahoma.ttf`,
-`tahomabd.ttf`: Wine's own substitutes, not Microsoft's), which keep their
-own licences — the GNU LGPL 2.1 or later and the Bitstream Vera licence —
-in [assets/fonts/LICENSE-tahoma.txt](assets/fonts/LICENSE-tahoma.txt); and DejaVu Sans for the
-symbols Tahoma lacks ([assets/fonts/LICENSE-dejavu.txt](assets/fonts/LICENSE-dejavu.txt)).
+The program embeds Inter (Regular, SemiBold) and Roboto Mono (Regular, Italic), both under the SIL Open Font
+License 1.1 ([assets/fonts/LICENSE-inter.txt](assets/fonts/LICENSE-inter.txt),
+[assets/fonts/LICENSE-robotomono.txt](assets/fonts/LICENSE-robotomono.txt)), and DejaVu Sans for the symbols they lack
+([assets/fonts/LICENSE-dejavu.txt](assets/fonts/LICENSE-dejavu.txt)); sources and versions are in
+[assets/fonts/README.md](assets/fonts/README.md).
 
 The signal maths' sine, cosine and tangent (`crates/fvb-core/src/trig.rs`) are a Rust port of Intel's SSE2 libm routines
 for x86, BSD-3-Clause, Copyright (c) 2014, Intel Corporation
