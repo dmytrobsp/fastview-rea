@@ -2125,6 +2125,8 @@ pub struct App {
     /// The status bar's fields as last written: none until a document is
     /// active, then whatever the last one showed.
     pub status_fields: Vec<crate::statusbar::StatusField>,
+    /// The language `status_fields` were made in.
+    pub status_lang: String,
     /// The kinds of status field hidden from the bar's configuration menu
     /// (`statusbar::FieldKind::index`).
     pub status_hidden: [bool; 7],
@@ -2363,6 +2365,7 @@ impl App {
             deferred: Vec::new(),
             sysdlg: None,
             status_fields: Vec::new(),
+            status_lang: String::new(),
             dlg: Default::default(),
             status: String::new(),
             toast: (String::new(), f64::NEG_INFINITY),

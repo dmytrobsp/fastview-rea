@@ -219,11 +219,31 @@ const TAB_H: f32 = 19.0;
 const TAB_TOP: f32 = 3.0;
 const TAB_GAP: f32 = 4.0;
 const TAB_LEFT: f32 = 6.0;
+/// The narrowest a tab shrinks to before tabs start to drop out of the row; the room kept for the ▾ button.
+const TAB_MIN_W: f32 = 80.0;
+const TAB_LIST_ROOM: f32 = 22.0;
 /// The name starts this far into the tab (after the colour marker) and keeps this much clear at the right end;
 /// the active tab keeps room for its close button.
 const TAB_TEXT_LEFT: f32 = 13.0;
 const TAB_TEXT_RIGHT: f32 = 8.0;
 const TAB_CLOSE_ROOM: f32 = 26.0;
+
+/// Which tabs of `n` show in `avail` points and how wide each is (design 1): 162 while they fit, all shrinking
+/// evenly down to `TAB_MIN_W`, then as many as fit (at least one) in a window that holds the active tab `act`;
+/// the rest are reached through the ▾ list. Returns (first shown, count shown, width).
+fn tab_layout(n: usize, act: usize, avail: f32) -> (usize, usize, f32) {
+    if n == 0 {
+        return (0, 0, TAB_W);
+    }
+    let even = (avail + TAB_GAP) / n as f32 - TAB_GAP;
+    if even >= TAB_MIN_W {
+        return (0, n, even.min(TAB_W));
+    }
+    let cap = (((avail + TAB_GAP) / (TAB_MIN_W + TAB_GAP)).floor() as usize).clamp(1, n);
+    let w = ((avail + TAB_GAP) / cap as f32 - TAB_GAP).clamp(TAB_MIN_W.min(avail.max(1.0)), TAB_W);
+    let first = if act < cap { 0 } else { (act + 1 - cap).min(n - cap) };
+    (first, cap, w)
+}
 
 /// The record tabs' font size: Inter 12.
 fn tab_font_px() -> f32 {
@@ -725,17 +745,27 @@ impl App {
             ui.spacing_mut().button_padding.y = 0.0;
             ui.add_space(dpi::s(TAB_LEFT));
             let pal = theme::palette();
+            let avail_pt = (strip.width() / dpi::s(1.0) - TAB_LEFT - TAB_LIST_ROOM).max(0.0);
+            let act_pos = members.iter().position(|&i| self.active == Some(i)).unwrap_or(0);
+            let (first_shown, shown, tab_w) = tab_layout(members.len(), act_pos, avail_pt);
             for (k, &i) in members.iter().enumerate() {
                 if self.docs[i].tab_color.is_none() {
                     let prev = k.checked_sub(1).and_then(|j| self.docs[members[j]].tab_color);
                     self.docs[i].tab_color = Some(self.tab_auto.assign(k, prev));
                 }
+                if k < first_shown || k >= first_shown + shown {
+                    // Not in the row: no tab to hit (it stays reachable through the ▾ list).
+                    if let Some(t) = self.doc_tab_rects.get_mut(i) {
+                        *t = egui::Rect::ZERO;
+                    }
+                    continue;
+                }
                 let active = self.active == Some(i);
                 let title = self.docs[i].title();
                 let font = egui::FontId::proportional(tab_font_px());
                 // An id per document: the drag follows the tab when it moves.
-                let (row, _) = ui.allocate_exact_size(egui::vec2(dpi::s(TAB_W), row_h), egui::Sense::hover());
-                let rect = egui::Rect::from_min_size(row.min + egui::vec2(0.0, dpi::s(TAB_TOP)), egui::vec2(dpi::s(TAB_W), dpi::s(TAB_H)));
+                let (row, _) = ui.allocate_exact_size(egui::vec2(dpi::s(tab_w), row_h), egui::Sense::hover());
+                let rect = egui::Rect::from_min_size(row.min + egui::vec2(0.0, dpi::s(TAB_TOP)), egui::vec2(dpi::s(tab_w), dpi::s(TAB_H)));
                 let resp = ui.interact(rect, egui::Id::new(("fv_doc_tab", self.docs[i].serial)), egui::Sense::click_and_drag());
                 tabs.push((i, rect));
                 let round = egui::Rounding { nw: dpi::s(theme::RADIUS), ne: dpi::s(theme::RADIUS), sw: 0.0, se: 0.0 };
@@ -756,11 +786,12 @@ impl App {
                 let text_left = rect.left() + dpi::s(TAB_TEXT_LEFT);
                 let right_pad = if active { dpi::s(TAB_CLOSE_ROOM) } else { dpi::s(TAB_TEXT_RIGHT) };
                 let fitted = tab_name_fit(ui.ctx(), &title, font.size, rect.right() - right_pad - text_left);
-                let text_rect = ui.painter().text(egui::pos2(text_left, rect.center().y), egui::Align2::LEFT_CENTER, &fitted.text, egui::FontId::proportional(fitted.size), pal.text);
-                if fitted.cut {
+                ui.painter().text(egui::pos2(text_left, rect.center().y), egui::Align2::LEFT_CENTER, &fitted.text, egui::FontId::proportional(fitted.size), pal.text);
+                // The name tooltip is not asked for while the pointer is on the close button (it has its own).
+                let on_close = active && ui.ctx().pointer_hover_pos().is_some_and(|q| rect.right() - q.x < dpi::s(TAB_CLOSE_ROOM));
+                if fitted.cut && !on_close {
                     crate::tips::pointer_tip(ui, &resp, crate::tips::TipImage::None, "", &title, false);
                 }
-                let _ = text_rect;
                 if active {
                     let xr = egui::Rect::from_center_size(egui::pos2(rect.right() - dpi::s(13.0), rect.center().y), egui::vec2(dpi::s(14.0), dpi::s(14.0)));
                     let xresp = ui.interact(xr, ui.id().with(("tab_close", i)), egui::Sense::click());
@@ -927,8 +958,17 @@ impl App {
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette();
         // No document: the bar keeps the fields it last showed.
+        let lang = i18n::language();
         if let Some(s) = self.cursor_status() {
             self.status_fields = s;
+            self.status_lang = lang.clone();
+        } else if self.status_lang != lang {
+            // The language changed with no record to remake the fields from: the labels follow, the old values go.
+            for f in &mut self.status_fields {
+                f.label = f.kind.label(false);
+                f.value.clear();
+            }
+            self.status_lang = lang;
         }
         let fields = self.status_fields.clone();
         let r = ui.max_rect();
@@ -5536,6 +5576,55 @@ mod window_tests {
         }
         let (a, b) = (w.app.doc_tab_rects[0], w.app.doc_tab_rects[1]);
         assert_eq!(b.left() - a.right(), 4.0);
+    }
+
+    /// The tabs' layout (the controller's ruling): 162 while they fit, evenly shrunk down to 80, then as many as fit
+    /// with the active one among them.
+    #[test]
+    fn tab_layout_shrinks_then_drops_tabs() {
+        assert_eq!(tab_layout(2, 0, 600.0), (0, 2, TAB_W));
+        let (f, n, w) = tab_layout(3, 0, 400.0);
+        assert_eq!((f, n), (0, 3));
+        assert!((80.0..162.0).contains(&w) && 3.0 * w + 2.0 * TAB_GAP <= 400.0 + 1e-3, "{w}");
+        let (f, n, w) = tab_layout(12, 0, 380.0);
+        assert_eq!((f, n), (0, 4));
+        assert!(w >= 80.0 && 4.0 * w + 3.0 * TAB_GAP <= 380.0 + 1e-3);
+        // The active tab is always in the window.
+        for act in 0..12 {
+            let (f, n, _) = tab_layout(12, act, 380.0);
+            assert!(f <= act && act < f + n && f + n <= 12, "{act}: {f} {n}");
+        }
+        assert_eq!(tab_layout(5, 4, 10.0).1, 1, "one tab at least");
+        assert_eq!(tab_layout(0, 0, 100.0).1, 0);
+    }
+
+    /// At 1280 × 720 with 2, 3, 6 and 12 records every shown tab lies left of the ▾ button with a real rect, the
+    /// active tab is shown, and tabs are at least 80 wide.
+    #[test]
+    fn record_tabs_fit_left_of_the_list_button() {
+        for n in [2usize, 3, 6, 12] {
+            for act in [0, n - 1] {
+                let cmds: Vec<app::Command> = (0..n - 2).map(|_| app::Command::Demo).collect();
+                let mut app = demo(&cmds.iter().cloned().chain([app::Command::Demo]).collect::<Vec<_>>());
+                app.dispatch(app::Command::ActivateDoc(act));
+                let ctx = egui::Context::default();
+                for _ in 0..4 {
+                    frames_held(&mut app, &ctx, Vec2::new(1280.0, 720.0), vec![vec![]], egui::Modifiers::NONE);
+                }
+                assert_eq!(app.docs.len(), n);
+                let btn = app.list_buttons[0];
+                let shown: Vec<usize> = (0..n).filter(|&i| app.doc_tab_rects[i].width() > 0.0).collect();
+                assert!(!shown.is_empty() && shown.contains(&act), "{n}/{act}: shown {shown:?}");
+                for &i in &shown {
+                    let r = app.doc_tab_rects[i];
+                    assert!(r.right() <= btn.left() + 0.5, "{n}/{act}: tab {i} {r:?} under the button {btn:?}");
+                    assert!(r.width() >= 80.0 - 0.01 && r.width() <= 162.0 + 0.01, "{n}: {}", r.width());
+                }
+                if n <= 3 {
+                    assert_eq!(shown.len(), n, "{n} fit");
+                }
+            }
+        }
     }
 
     /// The name is shrunk to 85 % and then cut with "…" in the tab's room; a short name is untouched.
