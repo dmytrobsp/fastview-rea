@@ -108,17 +108,19 @@ pub fn dlg_font(px: f32) -> f32 {
     }
 }
 
-/// The face the dialogs' base units come from, as the width of the 52 Latin letters (a–z, A–Z) and the height of a
-/// line, both in ems: GetDialogBaseUnits measures exactly that of the dialog font. The interface face is Inter
-/// (`crate::INTER`), 1.21 em high with a mean letter 0.56 em wide.
+/// The face the dialogs' base units come from: the mean width of a lowercase Latin letter (a–z) and the height of a
+/// line (ascender − descender), both in ems. The interface face is Inter (`crate::INTER`), 1.21 em high with a mean
+/// lowercase letter 0.536 em wide. (Windows' GetDialogBaseUnits averages a–z and A–Z, which gives Inter 0.609 em and
+/// units one pixel wider, 7 / 8 / 10: every template would grow by a sixth. The lowercase mean keeps the units the
+/// templates were laid out in, 6 / 7 / 9, and the heights come out the same either way.)
 fn face_units() -> (f32, f32) {
     static UNITS: std::sync::OnceLock<(f32, f32)> = std::sync::OnceLock::new();
     *UNITS.get_or_init(|| {
         let face = ttf_parser::Face::parse(crate::INTER, 0).expect("the bundled Inter parses");
         let upem = f32::from(face.units_per_em());
-        let letters = ('a'..='z').chain('A'..='Z');
+        let letters = 'a'..='z';
         let sum: f32 = letters.map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(0.0, f32::from)).sum();
-        (sum / 52.0 / upem, f32::from(face.ascender() - face.descender()) / upem)
+        (sum / 26.0 / upem, f32::from(face.ascender() - face.descender()) / upem)
     })
 }
 
@@ -281,6 +283,17 @@ mod tests {
         assert_eq!(runs(60), vec![7, 7, 7, 7, 6, 6, 6, 6]);
         assert_eq!((0..8).map(|i| stretch_row(i, 42, 24)).collect::<Vec<_>>(), (0..8).collect::<Vec<_>>());
         assert_eq!((0..24).map(|i| stretch_row(i, 24, 24)).collect::<Vec<_>>(), (0..24).collect::<Vec<_>>());
+    }
+
+    /// The base units come from Inter and are the ones the dialog templates
+    /// were laid out in at the common scales.
+    #[test]
+    fn base_units_come_from_inter_and_keep_the_templates_units() {
+        for (d, want) in [(96, (6, 13)), (120, (7, 16)), (144, (9, 19))] {
+            set(d);
+            assert_eq!(base_units(), want, "{d} dpi");
+        }
+        set(96);
     }
 
     #[test]

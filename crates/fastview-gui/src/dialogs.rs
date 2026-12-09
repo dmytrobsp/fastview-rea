@@ -57,7 +57,7 @@ const DLG_BORDER: Color32 = Color32::from_rgba_premultiplied(45, 45, 45, 102);
 fn caption_h() -> f32 {
     crate::dpi::measured(25.0, 31.0, 35.0)
 }
-/// The controls' font: the templates' MS Shell Dlg 8 (Tahoma 8 pt, 11 px);
+/// The controls' font: the templates' MS Shell Dlg 8 (the 8 pt dialog font, 11 px, here Inter);
 /// the caption is the system's 9 pt (12 px).
 /// CenterWindow's last step (MFC): the window rect — the visible one with
 /// Windows 11's invisible 2 px frame left, right and below — moved inside
@@ -359,7 +359,7 @@ impl<'o> Dlg<'o> {
                     if margin == Vec2::ZERO {
                         ui.spacing_mut().item_spacing = Vec2::ZERO;
                     }
-                    // The templates' MS Shell Dlg 8 (Tahoma 8 pt: 11 px).
+                    // The templates' MS Shell Dlg 8 (the 8 pt font, 11 px, here Inter).
                     for st in [egui::TextStyle::Body, egui::TextStyle::Button] {
                         ui.style_mut().text_styles.insert(st, dlg_font());
                     }

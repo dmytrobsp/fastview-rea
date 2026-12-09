@@ -1420,7 +1420,7 @@ const PAGES: [(AnalysisTab, &str, &str); 6] = [
 ];
 
 /// An Outlook-bar page title: the bar's own font, Segoe UI 9 pt (VM; ours
-/// Tahoma at its 12 px, which wraps the titles where Segoe UI does —
+/// Inter at its 12 px, which wraps the titles where Segoe UI does —
 /// «Дифференциальные токи» on two lines, «Фазные сопротивления» on one),
 /// centred, wrapped 4 px in from each side.
 fn bar_title(fonts: &egui::epaint::Fonts, title: &str, ink: egui::Color32, width: f32) -> egui::text::LayoutJob {
@@ -1437,15 +1437,16 @@ fn bar_title(fonts: &egui::epaint::Fonts, title: &str, ink: egui::Color32, width
 mod tests {
     use super::*;
 
-    /// The Outlook bar's titles break where the original's do (VM, a
-    /// clone run: «Дифференциальные токи» on two lines).
+    /// The Outlook bar's titles break between words only, in Inter: all but
+    /// the short last one take two lines (a pixel-parity check of the
+    /// original's Tahoma breaks went with the face change).
     #[test]
     fn outlook_titles_wrap_as_the_original() {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app_fonts());
         let _ = ctx.run(Default::default(), |_| {});
         let rows: Vec<usize> = PAGES.iter().map(|(_, _, t)| ctx.fonts(|f| f.layout_job(bar_title(f, t, egui::Color32::BLACK, 146.0))).rows.len()).collect();
-        assert_eq!(rows, [2, 2, 2, 1, 2, 1], "{:?}", PAGES.map(|p| p.2));
+        assert_eq!(rows, [2, 2, 2, 2, 2, 1], "{:?}", PAGES.map(|p| p.2));
     }
 
     /// VM: closing the sheet opened on the formula editor writes

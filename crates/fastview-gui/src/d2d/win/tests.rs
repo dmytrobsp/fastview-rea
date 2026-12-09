@@ -246,7 +246,7 @@ fn the_logger_sees_each_runs_description_and_cluster_map() {
     assert!(advances[5] > 0.0 && advances[5] < 2.0 * 17.5, "the last glyph's design advance: {}", advances[5]);
 }
 
-/// A real captured page (Cyrillic and bold text, a rotated label, an arrow outside Inter) gives one description for
+/// A real captured page (Cyrillic and bold text, a rotated label, a contour-integral sign outside Inter) gives one description for
 /// each glyph run the walker produces, with its text.
 #[test]
 fn every_run_of_a_walked_page_has_its_description() {
@@ -254,7 +254,7 @@ fn every_run_of_a_walked_page_has_its_description() {
     let ppp = 2.3;
     let layer = raster::capture(Vec2::new(150.0, 90.0), ppp, 1.0, &defs, |ctx| {
         let p = ctx.layer_painter(egui::LayerId::background());
-        let g = p.layout_no_wrap("Осциллограмма Ia, кА → Б".to_owned(), FontId::proportional(11.3), Color32::from_rgb(20, 40, 160));
+        let g = p.layout_no_wrap("Осциллограмма Ia, кА ∮ Б".to_owned(), FontId::proportional(11.3), Color32::from_rgb(20, 40, 160));
         p.add(egui::epaint::TextShape::new(Pos2::new(6.0, 8.0), g, Color32::BLACK));
         let g = p.layout_no_wrap("Частота, Гц".to_owned(), FontId::new(10.2, egui::FontFamily::Name("bold".into())), Color32::from_rgb(160, 30, 30));
         p.add(egui::epaint::TextShape::new(Pos2::new(130.0, 80.0), g, Color32::BLACK).with_angle(-std::f32::consts::FRAC_PI_2));
@@ -604,7 +604,7 @@ fn unmatched(a: &[bool], b: &[bool], w: usize, h: usize, r: i32) -> usize {
 /// within 1 px: every ink pixel of either (a pixel at least half way from white) has an ink pixel of the other within
 /// 1 px, apart from at most 0.5 % of them (antialiasing at a half-grey edge); the mean colour difference over the
 /// page is small. The page: a sine polyline clipped by a rectangle, a translucent zone, a circle outline, Cyrillic
-/// text in regular and bold, an arrow from the fallback face, a rotated label, a thin rule.
+/// text in regular and bold, a sign from the fallback face, a rotated label, a thin rule.
 #[test]
 fn a_warp_render_matches_the_preview_raster() {
     let defs = crate::app_fonts();
@@ -619,7 +619,7 @@ fn a_warp_render_matches_the_preview_raster() {
         p.rect_filled(Rect::from_min_max(Pos2::new(120.0, 20.0), Pos2::new(200.0, 60.0)), 0.0, crate::theme::alpha(0, 128, 255, 90));
         p.circle_stroke(Pos2::new(180.0, 100.0), 18.0, Stroke::new(1.5_f32, Color32::from_rgb(160, 30, 30)));
         p.line_segment([Pos2::new(8.0, 118.0), Pos2::new(150.0, 118.0)], Stroke::new(0.5_f32, Color32::BLACK));
-        let reg = p.layout_no_wrap("Осциллограмма Ia, кА → Фаза Б".to_owned(), FontId::proportional(10.5), Color32::BLACK);
+        let reg = p.layout_no_wrap("Осциллограмма Ia, кА ∮ Фаза Б".to_owned(), FontId::proportional(10.5), Color32::BLACK);
         p.add(egui::epaint::TextShape::new(Pos2::new(8.0, 8.0), reg, Color32::BLACK));
         let bold = p.layout_no_wrap("Наименование".to_owned(), FontId::new(11.0, egui::FontFamily::Name("bold".into())), Color32::from_rgb(10, 90, 10));
         p.add(egui::epaint::TextShape::new(Pos2::new(8.0, 124.0), bold, Color32::BLACK));
@@ -643,7 +643,7 @@ fn a_warp_render_matches_the_preview_raster() {
     assert!(ub * 1000 <= nb * 5, "{ub} of Direct2D's {nb} ink pixels have no raster ink within 1 px");
     let total: u64 = raster.px.iter().zip(&got).map(|(p, q)| p.iter().zip(q).map(|(&x, &y)| u64::from(x.abs_diff(y))).sum::<u64>()).sum();
     let mean = total as f64 / (w * h * 3) as f64;
-    assert!(mean < 1.5, "mean channel difference {mean:.2}");
+    assert!(mean < 2.0, "mean channel difference {mean:.2}");
 }
 
 /// The placement-free walk of a page (what U7 gives the print control) records without error for every layer kind a

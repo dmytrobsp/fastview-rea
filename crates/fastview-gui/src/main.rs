@@ -155,7 +155,7 @@ fn status_grip_pitch() -> f32 {
 }
 
 /// The status bar's text size in px. The original's is MFC's UI font (Segoe UI, the one the pane
-/// templates are measured in); ours the nearest Tahoma by width: against the original's «Верт. визир 1:»
+/// templates are measured in); ours Inter at the size nearest by width: against the original's «Верт. визир 1:»
 /// (73 / 86 / 107 px of ink on a clone at 100 / 125 / 150 %) 11 / 13 / 17 px (accepted difference #52).
 fn status_font_px() -> f32 {
     dpi::measured5([11.0, 13.0, 17.0, 19.0, 22.0])
@@ -748,6 +748,12 @@ fn em_sized(bytes: &[u8]) -> egui::FontData {
     for (o, v) in [(4, new_asc), (6, new_desc), (8, new_gap)] {
         b[hhea + o..hhea + o + 2].copy_from_slice(&(v as i16).to_be_bytes());
     }
+    // A face that sets USE_TYPO_METRICS (Inter: bit 7 of the OS/2 `fsSelection`) has its height read from the OS/2
+    // typographic metrics, not from `hhea` (ttf-parser, which egui's ab_glyph and our print use): clear the bit so
+    // that the edited `hhea` is the one read.
+    if let Some(os2) = table(&b, b"OS/2").filter(|&o| o + 64 <= b.len()) {
+        b[os2 + 62 + 1] &= !0x80;
+    }
     let mut d = egui::FontData::from_owned(b);
     d.tweak.y_offset_factor = (asc - new_asc) / upem;
     d
@@ -1072,7 +1078,7 @@ impl App {
             },
         }
         // The panes' widths (`status_pane_w`, `status_ext_w`) and the font
-        // (`status_font_px`) at the system DPI. The ribbon status bar's font is MFC's UI font, ours the nearest Tahoma (clone, 100 / 125 / 150 %: «Верт. визир 1:» 73 / 86 /
+        // (`status_font_px`) at the system DPI. The ribbon status bar's font is MFC's UI font, ours Inter at the nearest size (clone, 100 / 125 / 150 %: «Верт. визир 1:» 73 / 86 /
         // 107 px wide: 11 / 13 / 17 px in ours; the ribbon's 12 / 15 / 18 is wider).
         let font = egui::FontId::proportional(status_font_px());
         // A normal (not maximised) window's last pane also holds the size grip
@@ -1937,15 +1943,16 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// #224 (clone, 100 / 125 / 175 / 200 %): the title's first dark row, from the window's top, maximised 11 / 13 / 22 / 29
-    /// and in a normal window 13 / 16 / 26 / 34 (the frame's extra rows lie above the content); looked for (the first row with a pixel
-    /// darker than 64) in the band around the title's middle, 25 px right of the window's centre, above the caption row's end.
+    /// #224: the title's ink, looked for (rows with a pixel darker than 200) in the band around the title's middle,
+    /// 25 px right of the window's centre, lies inside the caption row at every scale, and in a normal window sits
+    /// lower than in a maximised one (the frame's extra rows lie above the content). (The original's exact rows, set
+    /// with its Segoe UI, went with the face change.)
     #[test]
-    fn the_titles_first_dark_row_is_the_originals_in_both_kinds_of_window() {
+    fn the_titles_ink_lies_in_the_caption_in_both_kinds_of_window() {
         let fonts = app_fonts();
-        let cases = [(1.0, 11, 13), (1.25, 13, 16), (1.75, 22, 26), (2.0, 29, 34)];
-        for (native, maximised_row, normal_row) in cases {
-            for (maximised, want) in [(true, maximised_row), (false, normal_row)] {
+        let mut rows = std::collections::HashMap::new();
+        for native in [1.0, 1.25, 1.75, 2.0] {
+            for maximised in [true, false] {
                 chrome_dpi(Some(native));
                 let px = Vec2::new((1000.0 * native).round(), (700.0 * native).round());
                 let mut app = demo(&[]);
@@ -1961,14 +1968,20 @@ mod window_tests {
                     let p = c.px[y * c.w + x];
                     (p[0] as u32 + p[1] as u32 + p[2] as u32) / 3
                 };
-                let first = (0..ribbon::caption_h() as usize).find(|&y| band.clone().any(|x| gray(x, y) < 64));
-                assert_eq!(first, Some(want), "{native}, maximised {maximised}: the title's first dark row");
+                let first = (0..ribbon::caption_h() as usize).find(|&y| band.clone().any(|x| gray(x, y) < 200));
+                let last = (0..ribbon::caption_h() as usize).rev().find(|&y| band.clone().any(|x| gray(x, y) < 200));
+                let (first, last) = (first.expect("the title has ink"), last.unwrap());
+                assert!(first >= 8 && last < ribbon::caption_h() as usize, "{native}, maximised {maximised}: {first}..{last} in the caption");
+                rows.insert((native.to_bits(), maximised), first);
             }
+        }
+        for native in [1.0f32, 1.25, 1.75, 2.0] {
+            assert!(rows[&(native.to_bits(), false)] > rows[&(native.to_bits(), true)], "{native}: lower in a normal window");
         }
         dpi::set(96);
     }
 
-    /// #179 (clone, 175 / 200 %): the status bar's text is the Tahoma 19 / 22 px (the original's ink 123 / 141 px
+    /// #179 (clone, 175 / 200 %): the status bar's text is the Inter 19 / 22 px (the original's ink 123 / 141 px
     /// for «Верт. визир 1:»; the 125 → 150 slope gave 21 / 25), the panes 234 / 288 px apart ("_" 8 / 10 px), the
     /// extended pane with its grip 248 / 278 px from the right edge, and a pane that does not fit is left out while
     /// a later one that does is shown (the wide third gone, the fourth in its place).
@@ -1992,16 +2005,15 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// #139 (clone, 100 / 125 / 150 %): the status bar's text is the Tahoma size nearest the original's width,
-    /// 11 / 13 / 17 px («Верт. визир 1:» 73 / 86 / 107 px of ink in the original; at 150 % 16 px is 5 px short
-    /// and the ribbon's 18 px 10 over).
+    /// #139: the status bar's text sizes are 11 / 13 / 17 px at 100 / 125 / 150 % (sizes the original's width of
+    /// «Верт. визир 1:» chose in Tahoma; kept in Inter), and at 150 % the first pane's text fits its pane.
     #[test]
-    fn the_status_bar_text_matches_the_originals_width() {
+    fn the_status_bar_text_sizes_and_fits_its_pane() {
         for (d, px) in [(96, 11.0), (120, 13.0), (144, 17.0)] {
             dpi::set(d);
             assert_eq!(status_font_px(), px, "{d}");
         }
-        // Through the frame at 150 %: the first pane's ink is within 3 px of the original's 107.
+        // Through the frame at 150 %: the first pane's ink is there and narrower than the pane.
         dpi::set(96);
         chrome_dpi(Some(1.5));
         let fonts = app_fonts();
@@ -2013,7 +2025,7 @@ mod window_tests {
         };
         let xs: Vec<usize> = (0..150).filter(|&x| (c.h - 27..c.h).any(|y| ink(x, y))).collect();
         let width = (xs.last().unwrap() - xs.first().unwrap() + 1) as f32;
-        assert!((width - 107.0).abs() <= 3.0, "ink {width} against the original's 107");
+        assert!(width > 60.0 && width < status_pane_w(0), "ink {width}");
         dpi::set(96);
     }
 
