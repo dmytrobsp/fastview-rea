@@ -79,6 +79,7 @@ pub const SLOTS: &[Slot] = &[
     slot("ribbon-group-editing", "caption", CAPTION, 135.0, Face::Regular, 12.0),
     slot("ribbon-group-editing", "collapsed", COLLAPSED, BIG.0, Face::Regular, BIG.1),
     slot("ribbon-group-analysis", "button", "the ribbon, label of the protection analysis big button", BIG.0, Face::Regular, BIG.1),
+    slot("status-ready", "message", "the status bar, the message at its right end when nothing else is said", 90.0, Face::Regular, 12.0),
     Slot {
         key: "channels-selected",
         id: "status",

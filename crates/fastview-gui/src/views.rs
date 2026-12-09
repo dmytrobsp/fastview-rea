@@ -1346,13 +1346,12 @@ impl App {
             self.doc_list_open = false;
             // The active group last: what the frame keeps of a view this
             // pass is the active document's.
-            let bold = self.active;
             let active_g = self.active_doc().map_or(0, |d| d.mdi_group);
             for g in (0..n).filter(|&g| g != active_g).chain([active_g]) {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(self.mdi_rects[g]).id_salt(("fv_mdi_group", g)));
                 let front = self.group_front(g);
                 let real = std::mem::replace(&mut self.active, front);
-                self.doc_group_ui(&mut child, g, bold, g == active_g);
+                self.doc_group_ui(&mut child, g, g == active_g);
                 // Unless the group's own strip changed it.
                 if self.active == front {
                     self.active = real;
@@ -1367,23 +1366,22 @@ impl App {
     /// Tab group `g` in its part of the MDI area, its front document taken
     /// as the active one: the tab strip, the child frame in the tab's
     /// colour, the view (or the preview, in the active group), the border.
-    fn doc_group_ui(&mut self, ui: &mut egui::Ui, g: usize, bold: Option<usize>, front_is_active: bool) {
+    fn doc_group_ui(&mut self, ui: &mut egui::Ui, g: usize, front_is_active: bool) {
         let pal = crate::theme::palette();
         let edge = egui::Stroke::new(1.0f32, pal.line);
         egui::Frame::none().fill(pal.window).stroke(edge).inner_margin(egui::Margin::same(1.0)).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        // 20 px, 29 / 33 at 125 % / 150 % (VM: MFC's tab height from the
-        // system font).
+        // 23 pt (design 1): a 3 pt gap, the 19 pt tabs, the strip's 1 pt line.
         egui::TopBottomPanel::top(if g == 0 { egui::Id::new("fv_doc_tabs") } else { egui::Id::new(("fv_doc_tabs", g)) })
-            .exact_height(crate::dpi::measured(20.0, 29.0, 33.0))
+            .exact_height(crate::dpi::s(23.0))
             .show_separator_line(false)
             .frame(egui::Frame::none())
             .show_inside(ui, |ui| {
                 let r = ui.max_rect();
                 ui.painter().rect_filled(r, 0.0, pal.sunken);
                 ui.painter().hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0f32, pal.line));
-                self.doc_tabs(ui, g, bold);
+                self.doc_tabs(ui, g);
             });
         let (r, g, b) = crate::app::TAB_COLORS[self.active_doc().and_then(|d| d.tab_color).unwrap_or(0)];
         egui::CentralPanel::default()

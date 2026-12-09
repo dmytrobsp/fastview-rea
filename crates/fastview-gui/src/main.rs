@@ -58,6 +58,7 @@ mod setfile;
 #[cfg(windows)]
 mod softrun;
 mod spool;
+mod statusbar;
 mod sysdlg;
 mod theme;
 mod tips;
@@ -114,29 +115,15 @@ fn min_visible_at(dpi: u32) -> [f32; 2] {
 const MIN_TRACK_W: f32 = 866.0;
 const MIN_TRACK_H: f32 = 500.0;
 
-/// The size grip of a normal (not maximised) window, at 100 % in px, as the original's last status pane
-/// holds it: 20 px beyond the extended pane's own width (VM: «Гор. визир 2:» shows from 988 px of client,
-/// not 984).
-const STATUS_GRIP: f32 = 20.0;
-/// What a normal window reserves at its right edge for the grip when the extended pane is hidden: the
-/// sixth pane shows from 1078 px of client, not 1074 (VM; 1048 of panes + 26…30).
-/// At 125 % 32 px (fifth pane from 1010 px of client, not 1009: clone) and at 150 % 36…39 (the fourth from
-/// between 954 and 958 px; 38 taken); the 100 % value is this constant.
-const STATUS_GRIP_ALONE: f32 = 28.0;
+/// What a normal (not maximised) window reserves at the status bar's right end for the size grip, at 100 % in px.
+const STATUS_GRIP: f32 = 16.0;
+/// The status bar's first field starts this far in, and two fields are this far apart (design 3.5, the drawing at 100 %).
+const STATUS_INSET: f32 = 18.0;
+const STATUS_GAP: f32 = 25.0;
 
-/// The grip's reserve is 20 / 25 / 30 / 37 / 40 px at 100 - 200 % (#246, clone, a first run's frame stepped by 2 px at
-/// 175 %: the original's fifth pane appears at a client 952 px wide, ours 2 px earlier with 35; the other scales are
-/// the earlier values (`s(20)`: 200 % is 40), whose panes appear at the same 12-px step in both, a step that cannot
-/// tell 38 from 40).
-/// The status bar's right end at `right` (the extended pane's width `ext` at this scale, its grip
-/// not included): `(the extended pane's width with its grip, where the panes must end)`.
-fn status_reserve(right: f32, ext: f32, maximised: bool, ext_hidden: bool) -> (f32, f32) {
-    let (grip, alone) = if maximised { (0.0, 0.0) } else { (dpi::measured5([STATUS_GRIP, 25.0, 30.0, 37.0, 40.0]), dpi::measured5([STATUS_GRIP_ALONE, 32.0, 38.0, 43.0, 48.0])) };
-    if ext_hidden {
-        (ext, right - alone)
-    } else {
-        (ext + grip, right - ext - grip)
-    }
+/// Where the status bar's fields and message must end: the grip's room at the right end of a normal window.
+fn status_room(right: f32, maximised: bool) -> f32 {
+    right - if maximised { 0.0 } else { dpi::s(STATUS_GRIP) }
 }
 
 /// The dots' pitch in px at the system DPI (measured at 150 %: 4).
@@ -144,11 +131,9 @@ fn status_grip_pitch() -> f32 {
     4.0
 }
 
-/// The status bar's text size in px, Inter (the original's was MFC's UI font, Segoe UI), the size nearest by width
-/// to the original's «Верт. визир 1:» (73 / 86 / 107 px of ink at 100 / 125 / 150 %): in Inter 11 / 13 / 16 px give
-/// 74 / 87 / 107 px (the Tahoma-based 17 px gave 114 and clipped the panes' texts); accepted difference #52.
+/// The status bar's text size: 12 px at 100 % in both faces (the label Inter, the value Roboto Mono).
 fn status_font_px() -> f32 {
-    dpi::measured5([11.0, 13.0, 16.0, 19.0, 22.0])
+    dpi::font(12.0)
 }
 
 /// The size grip's dots, as rects painted in `muted`, at the client's right / bottom edges: a triangle of six 2 × 2 px
@@ -191,44 +176,6 @@ fn resize_dir_at(own_caption: bool, grip: Option<egui::Rect>, screen: egui::Rect
     }
 }
 
-/// A status pane's width: its template of 27 (40 for the wide ones) "_" in the UI font plus 18 px; the "_" is
-/// 5 / 6 / 7 px at 100 / 125 / 150 % (clone: panes 153 / 180 / 207 and 218 / 258 / 298 px apart), the 18 not scaled.
-fn status_pane_w(i: usize) -> f32 {
-    let n = if i == 2 || i == 5 { 40.0 } else { 27.0 };
-    n * dpi::measured5([5.0, 6.0, 7.0, 8.0, 10.0]) + 18.0
-}
-
-/// The extended pane's width: its text's width in the UI font + 27 (clone: 135 / 157 / 189 px at 100 / 125 /
-/// 150 %), on every look: the older looks' pane is no wider (clone, #167: the fifth / fourth pane appears at the
-/// same width as on the blue look at 100 / 125 / 150 %, and the text sits at the same place).
-fn status_ext_w() -> f32 {
-    dpi::measured5([135.0, 157.0, 189.0, 213.0, 238.0])
-}
-
-/// A pane's text starts this far into it (clone: ink 10 / 10 / 11 px from the pane's edge at 100 / 125 / 150 %;
-/// the 175 % entry, 11, is interpolated, 200 % is the same).
-fn status_text_inset() -> f32 {
-    dpi::measured5([9.0, 9.0, 10.0, 11.0, 11.0])
-}
-
-/// The status bar's six panes from `left` to `room` (a hidden pane leaves no gap, a pane that does not fit is left
-/// out but a later, narrower one that does is still placed): `(index, x, width)` of each shown one.
-fn status_pane_places(left: f32, room: f32, hidden: &[bool; 7]) -> Vec<(usize, f32, f32)> {
-    let mut x = left;
-    let mut out = Vec::new();
-    for i in (0..6).filter(|&i| !hidden[i]) {
-        let w = status_pane_w(i);
-        // A pane that does not fit is left out, a later narrower one that does is still placed (clone, 175 / 200 %:
-        // the wide third pane gone, the fourth in its place).
-        if x + w > room {
-            continue;
-        }
-        out.push((i, x, w));
-        x += w;
-    }
-    out
-}
-
 /// One point is one device pixel at any display scale. The original is
 /// system-DPI aware (its manifest's `dpiAware`), so Windows does not
 /// stretch it, and it paints its views in device pixels: their fonts are
@@ -266,12 +213,26 @@ fn device_zoom(native: f32) -> f32 {
     z
 }
 
-/// The document tabs' font size: MFC's tab font is the 8 pt one, whole
-/// pixels at the system DPI (11, 13, 16 px; VM at 150 %: «WIN_1999.cfg»
-/// bold 112 px wide, ours at 16 px 114, at 16.5 118), where the ribbon's
-/// 9 pt text is [`dpi::font`].
+/// The record tab (design 1, at 100 %): 162 wide, 19 high under a 3 gap, 4 between two tabs, the strip's first tab 6 in.
+const TAB_W: f32 = 162.0;
+const TAB_H: f32 = 19.0;
+const TAB_TOP: f32 = 3.0;
+const TAB_GAP: f32 = 4.0;
+const TAB_LEFT: f32 = 6.0;
+/// The name starts this far into the tab (after the colour marker) and keeps this much clear at the right end;
+/// the active tab keeps room for its close button.
+const TAB_TEXT_LEFT: f32 = 13.0;
+const TAB_TEXT_RIGHT: f32 = 8.0;
+const TAB_CLOSE_ROOM: f32 = 26.0;
+
+/// The record tabs' font size: Inter 12.
 fn tab_font_px() -> f32 {
-    dpi::dlg_font(11.0)
+    dpi::font(12.0)
+}
+
+/// A record's name in the room of its tab: shrunk to 85 %, then cut with "…" (the full name is the tooltip).
+fn tab_name_fit(ctx: &egui::Context, name: &str, size: f32, room: f32) -> i18n::Fitted {
+    i18n::fit(ctx, name, i18n::Face::Regular, size, room.max(0.0))
 }
 
 /// A dpi (None: the call is missing or failed) as a display scale (dpi / 96).
@@ -746,7 +707,7 @@ impl App {
     /// (`0x100690b4`), off the strip it goes to a group (`crate::mdi`).
     /// Group `g`'s tabs, its front document taken as `self.active`; the
     /// label bold only on `bold`, the active document (`0x1013b543`).
-    fn doc_tabs(&mut self, ui: &mut egui::Ui, g: usize, bold: Option<usize>) {
+    fn doc_tabs(&mut self, ui: &mut egui::Ui, g: usize) {
         let mut activate = None;
         let mut close = None;
         let mut dragged = None;
@@ -758,13 +719,12 @@ impl App {
         }
         let members: Vec<usize> = (0..self.docs.len()).filter(|&i| self.docs[i].mdi_group == g).collect();
         ui.horizontal(|ui| {
-            // Nothing in the row taller than the tabs (the ▾ button included).
-            // At > 100 % the strip, its font and the tabs' parts grow with
-            // the system DPI (`dpi`; VM: the strip 22 / 31 / 35 px).
-            let tab_h = strip.height() - 1.0;
-            ui.spacing_mut().interact_size.y = tab_h;
+            // A flat strip (design 1): the tabs 19 pt high under a 3 pt gap, the 1 pt `line` of the strip below.
+            let row_h = strip.height() - 1.0;
+            ui.spacing_mut().interact_size.y = row_h;
             ui.spacing_mut().button_padding.y = 0.0;
-            ui.add_space(dpi::s(6.0));
+            ui.add_space(dpi::s(TAB_LEFT));
+            let pal = theme::palette();
             for (k, &i) in members.iter().enumerate() {
                 if self.docs[i].tab_color.is_none() {
                     let prev = k.checked_sub(1).and_then(|j| self.docs[members[j]].tab_color);
@@ -772,66 +732,53 @@ impl App {
                 }
                 let active = self.active == Some(i);
                 let title = self.docs[i].title();
-                // MFC's tab font, 11 px (VM: «WIN_1999.cfg» 68 px); the
-                // active document's in the bold face (`0x1013b543`).
-                let size = tab_font_px();
-                let font = if bold == Some(i) { ui.fonts(|f| crate::lanes::bold_font(f, size)).unwrap_or(egui::FontId::proportional(size)) } else { egui::FontId::proportional(size) };
-                let text_w = ui.fonts(|f| f.layout_no_wrap(title.clone(), font.clone(), egui::Color32::BLACK).size().x);
-                let w = text_w + dpi::s(34.0) + if active { dpi::s(20.0) } else { 0.0 };
+                let font = egui::FontId::proportional(tab_font_px());
                 // An id per document: the drag follows the tab when it moves.
-                // 19 px, over the row's bottom line (VM).
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(w, tab_h), egui::Sense::hover());
+                let (row, _) = ui.allocate_exact_size(egui::vec2(dpi::s(TAB_W), row_h), egui::Sense::hover());
+                let rect = egui::Rect::from_min_size(row.min + egui::vec2(0.0, dpi::s(TAB_TOP)), egui::vec2(dpi::s(TAB_W), dpi::s(TAB_H)));
                 let resp = ui.interact(rect, egui::Id::new(("fv_doc_tab", self.docs[i].serial)), egui::Sense::click_and_drag());
                 tabs.push((i, rect));
+                let round = egui::Rounding { nw: dpi::s(theme::RADIUS), ne: dpi::s(theme::RADIUS), sw: 0.0, se: 0.0 };
+                let fill = if active {
+                    pal.checked
+                } else if resp.hovered() {
+                    pal.sunken
+                } else {
+                    pal.window
+                };
+                ui.painter().rect_filled(rect, round, fill);
+                ui.painter().rect_stroke(rect, round, egui::Stroke::new(1.0f32, pal.line));
+                // The document's colour as a thin marker at the left edge.
                 let (r, g, b) = app::TAB_COLORS[self.docs[i].tab_color.unwrap_or(0)];
-                let base = egui::Color32::from_rgb(r, g, b);
-                let top = base.lerp_to_gamma(egui::Color32::WHITE, if active { 0.45 } else { 0.25 });
-                // Slanted left edge, square right edge (OneNote style).
-                let pts = [rect.left_bottom(), rect.left_top() + egui::vec2(dpi::s(16.0), 0.0), rect.right_top(), rect.right_bottom()];
-                let mut mesh = egui::Mesh::default();
-                for (p, c) in pts.iter().zip([base, top, top, base]) {
-                    mesh.colored_vertex(*p, if active { c } else { c.gamma_multiply(0.85) });
+                let marker = egui::Rect::from_min_size(rect.left_top() + egui::vec2(dpi::s(5.0), dpi::s(5.0)), egui::vec2(dpi::s(3.0), rect.height() - dpi::s(9.0)));
+                ui.painter().rect_filled(marker, dpi::s(1.5), egui::Color32::from_rgb(r, g, b));
+                // The name in the room the close button (active tab) leaves, cut with "…" and the full name in the tooltip.
+                let text_left = rect.left() + dpi::s(TAB_TEXT_LEFT);
+                let right_pad = if active { dpi::s(TAB_CLOSE_ROOM) } else { dpi::s(TAB_TEXT_RIGHT) };
+                let fitted = tab_name_fit(ui.ctx(), &title, font.size, rect.right() - right_pad - text_left);
+                let text_rect = ui.painter().text(egui::pos2(text_left, rect.center().y), egui::Align2::LEFT_CENTER, &fitted.text, egui::FontId::proportional(fitted.size), pal.text);
+                if fitted.cut {
+                    crate::tips::pointer_tip(ui, &resp, crate::tips::TipImage::None, "", &title, false);
                 }
-                mesh.add_triangle(0, 1, 2);
-                mesh.add_triangle(0, 2, 3);
-                ui.painter().add(egui::Shape::mesh(mesh));
-                ui.painter().add(egui::Shape::line(pts.to_vec(), egui::Stroke::new(1.0f32, egui::Color32::from_gray(140))));
-                let text_pos = egui::pos2(rect.left() + dpi::s(20.0), rect.center().y);
-                ui.painter().text(text_pos, egui::Align2::LEFT_CENTER, &title, font, egui::Color32::BLACK);
+                let _ = text_rect;
                 if active {
-                    let xr = egui::Rect::from_center_size(egui::pos2(rect.right() - dpi::s(12.0), rect.center().y), egui::vec2(dpi::s(14.0), dpi::s(14.0)));
+                    let xr = egui::Rect::from_center_size(egui::pos2(rect.right() - dpi::s(13.0), rect.center().y), egui::vec2(dpi::s(14.0), dpi::s(14.0)));
                     let xresp = ui.interact(xr, ui.id().with(("tab_close", i)), egui::Sense::click());
-                    // Two 2 px diagonals in the pane buttons' blue (VM: (86,
-                    // 125, 177)). Hot: a 14 px box, a (255, 189, 105) frame
-                    // round a (255, 242, 197) → (255, 222, 129) face, the
-                    // cross as before; MFC's plain «Close» tip (mfc120rus).
-                    let col = egui::Color32::from_rgb(86, 125, 177);
                     if xresp.hovered() {
-                        let mut mesh = egui::Mesh::default();
-                        let face = xr.shrink(1.0);
-                        let (t, b) = (egui::Color32::from_rgb(255, 242, 197), egui::Color32::from_rgb(255, 222, 129));
-                        for (p, c) in [(face.left_top(), t), (face.right_top(), t), (face.right_bottom(), b), (face.left_bottom(), b)] {
-                            mesh.colored_vertex(p, c);
-                        }
-                        mesh.add_triangle(0, 1, 2);
-                        mesh.add_triangle(0, 2, 3);
-                        ui.painter().add(egui::Shape::mesh(mesh));
-                        ui.painter().rect_stroke(xr.shrink(0.5), 0.0, egui::Stroke::new(1.0f32, egui::Color32::from_rgb(255, 189, 105)));
+                        ui.painter().rect_filled(xr, dpi::s(3.0), pal.pressed);
                     }
-                    crate::tips::pointer_tip(ui, &xresp, crate::tips::TipImage::None, "", "Закрыть", false);
+                    crate::tips::pointer_tip(ui, &xresp, crate::tips::TipImage::None, "", &i18n::tr("tab-close"), false);
                     let c = xr.center();
-                    let st = egui::Stroke::new(2.0f32, col);
-                    let (dx, dy) = (3.5 * dpi::k(), 3.0 * dpi::k());
-                    ui.painter().line_segment([c + egui::vec2(-dx, -dy), c + egui::vec2(dx, dy)], st);
-                    ui.painter().line_segment([c + egui::vec2(dx, -dy), c + egui::vec2(-dx, dy)], st);
+                    let st = egui::Stroke::new(1.5f32, pal.icon);
+                    let d = 3.5 * dpi::k();
+                    ui.painter().line_segment([c + egui::vec2(-d, -d), c + egui::vec2(d, d)], st);
+                    ui.painter().line_segment([c + egui::vec2(d, -d), c + egui::vec2(-d, d)], st);
                     if xresp.clicked() {
                         close = Some(i);
                     }
                 }
                 // A press (or a drag) brings the tab to the front; so does a
-                // right-click — the frame's OnContextMenu activates the tab
-                // under the point, and OnShowMDITabContextMenu (not
-                // overridden, `0x100bc637`) shows no menu for these tabs.
+                // right-click.
                 if (resp.clicked() || resp.drag_started() || resp.secondary_clicked()) && close.is_none() {
                     activate = Some(i);
                 }
@@ -841,7 +788,7 @@ impl App {
                 if resp.drag_stopped() {
                     released = Some(i);
                 }
-                ui.add_space(-dpi::s(6.0));
+                ui.add_space(dpi::s(TAB_GAP));
             }
             // The document menu's button: a bare (86, 125, 177) triangle,
             // 9 px across its top row 8 px down the strip, 5 rows to its
@@ -979,80 +926,88 @@ impl App {
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         let p = theme::palette();
-        // The panes keep their last texts with no document (L9.147). The
-        // preview's page text goes to the message bar — the ribbon status
-        // bar's window title, never shown (INFERRED).
+        // No document: the bar keeps the fields it last showed.
         if let Some(s) = self.cursor_status() {
-            self.status_panes = s;
+            self.status_fields = s;
         }
-        let s = self.status_panes.clone();
-        // As the VM shows it: a 1 px line on top of a light band, six panes
-        // with no separators — 27 / 40 × "_" templates (`0x4729b0`), each
-        // `status_pane_w` wide (the "_" 5 / 6 / 7 px, + 18) with the text
-        // `status_text_inset` in, left-aligned. The original's extended element
-        // (`status_ext_w` wide) is not shown in ours (see below).
+        let fields = self.status_fields.clone();
         let r = ui.max_rect();
         let painter = ui.painter();
         // Flat: the window colour under a 1 pt `line` on top.
         painter.rect_filled(r, 0.0, p.window);
         painter.hline(r.x_range(), r.top() + 0.5, egui::Stroke::new(1.0f32, p.line));
-        // The panes' widths (`status_pane_w`, `status_ext_w`) and the font
-        // (`status_font_px`) at the system DPI. The ribbon status bar's font is MFC's UI font, ours Inter at the nearest size (clone, 100 / 125 / 150 %: «Верт. визир 1:» 73 / 86 /
-        // 107 px wide: 11 / 13 / 16 px in ours; the ribbon's 12 / 15 / 18 is wider).
-        let font = egui::FontId::proportional(status_font_px());
-        // A normal (not maximised) window's last pane also holds the size grip
-        // (see [`status_reserve`]).
+        let size = status_font_px();
+        let (label_font, value_font) = (egui::FontId::proportional(size), egui::FontId::monospace(size));
         let maximised = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-        let (_, room) = status_reserve(r.right(), status_ext_w(), maximised, true);
-        let hidden = self.status_hidden;
-        // A hidden pane leaves no gap: the rest move left (VM). A pane that does not fit before the extended one is
-        // not shown (VM, 150 % at 1280 px: «Гор. визир 2:» and the panes after it gone); a later pane narrow
-        // enough still is (clone, 175 / 200 %, see `status_pane_places`).
-        let places = status_pane_places(r.left(), room, &hidden);
-        for &(i, x, w) in &places {
-            let text = &s[i];
-            let clip = egui::Rect::from_min_max(egui::pos2(x, r.top()), egui::pos2(x + w - 2.0, r.bottom()));
-            painter.with_clip_rect(clip).text(egui::pos2(x + status_text_inset(), r.center().y), egui::Align2::LEFT_CENTER, text, font.clone(), p.text);
+        let room = status_room(r.right(), maximised);
+        // A field per shown visor; a kind switched off in the configuration menu leaves no gap.
+        let shown: Vec<&crate::statusbar::StatusField> = fields.iter().filter(|f| !self.status_hidden[f.kind.index()]).collect();
+        let measure = |t: &str, f: &egui::FontId| if t.is_empty() { 0.0 } else { ui.fonts(|fo| fo.layout_no_wrap(t.to_owned(), f.clone(), p.text).size().x) };
+        let space = measure(" ", &label_font);
+        let widths: Vec<f32> = shown.iter().map(|f| measure(&f.label, &label_font) + if f.value.is_empty() { 0.0 } else { space + measure(&f.value, &value_font) }).collect();
+        let places = crate::statusbar::place_fields(&widths, r.left() + dpi::s(STATUS_INSET), room, dpi::s(STATUS_GAP));
+        // The text sits in the 17 pt under the line, centred.
+        let cy = r.top() + 1.0 + (r.height() - 1.0) / 2.0;
+        let mut end = r.left() + dpi::s(STATUS_INSET);
+        for &(i, x) in &places {
+            let f = shown[i];
+            let lab = painter.text(egui::pos2(x, cy), egui::Align2::LEFT_CENTER, &f.label, label_font.clone(), p.text);
+            if !f.value.is_empty() {
+                painter.text(egui::pos2(lab.right() + space, cy), egui::Align2::LEFT_CENTER, &f.value, value_font.clone(), p.text);
+            }
+            end = x + widths[i];
         }
-        // The original's last pane (135 px at the right, its own band) held its maker's name; ours has nothing to put
-        // there, so the pane is never shown: the bar's own face there, as the original's with the pane hidden.
-        // The size grip, in a normal window only (the visual style's gripper).
+        // «Готово» or the last message at the right end, in what the fields leave of the bar; the full text in a
+        // tooltip when it is cut.
+        let message = if self.status.is_empty() { i18n::tr("status-ready") } else { self.status.clone() };
+        let free = room - dpi::s(STATUS_INSET) * 0.5 - (end + dpi::s(STATUS_GAP));
+        if free >= dpi::s(40.0) {
+            let f = i18n::fit(ui.ctx(), &message, i18n::Face::Regular, size, free);
+            let rect = painter.text(egui::pos2(room - dpi::s(STATUS_INSET) * 0.5, cy), egui::Align2::RIGHT_CENTER, &f.text, egui::FontId::proportional(f.size), p.text);
+            if f.cut {
+                let resp = ui.interact(rect, egui::Id::new("fv_status_message"), egui::Sense::hover());
+                crate::tips::pointer_tip(ui, &resp, crate::tips::TipImage::None, "", &message, false);
+            }
+        }
+        let painter = ui.painter();
+        // The size grip, in a normal window only.
         self.status_grip = (!maximised).then(|| egui::Rect::from_min_max(egui::pos2(r.right() - 11.0, r.bottom() - 11.0), r.right_bottom()));
         if !maximised {
             for rect in status_grip_shapes(r.right(), r.bottom()) {
                 painter.rect_filled(rect, 0.0, p.muted);
             }
         }
-        // CMFCRibbonStatusBar's right-click: its configuration menu.
+        // The right-click: the configuration menu.
         let bar = ui.allocate_rect(r, egui::Sense::click());
         if bar.secondary_clicked() {
             if let Some(at) = bar.interact_pointer_pos() {
                 self.status_menu = Some((at, ui.ctx().cumulative_pass_nr()));
             }
         }
-        self.status_config_menu(ui.ctx(), &s);
+        self.status_config_menu(ui.ctx(), &fields);
         self.status_toast(ui.ctx());
         self.resize_edges(ui.ctx());
     }
 
-    /// «Конфигурация строки состояния» (mfc120rus 17087; «Status Bar
-    /// Configuration» under the VM's English Windows, as MFC's other menus):
-    /// each element with its current text right-aligned, a tick while
-    /// shown; a click toggles it and the menu stays; Esc or a press
-    /// outside closes it. Opened upward from the point when it would run
+    /// The bar's right-click menu: a row per kind of field (visors 1-3, the vertical interval, the horizontal visors
+    /// and their interval), its current value right-aligned while the field exists, a tick while it is shown; a click
+    /// toggles it and the menu stays; Esc or a press outside closes it. Opened upward from the point when it would run
     /// past the bottom.
-    fn status_config_menu(&mut self, ctx: &egui::Context, texts: &[String; 6]) {
+    fn status_config_menu(&mut self, ctx: &egui::Context, fields: &[crate::statusbar::StatusField]) {
         let Some((at, opened)) = self.status_menu else { return };
         let id = egui::Id::new("fv_status_menu");
         let pos = crate::popmenu::menu_pos(ctx, id, at, None);
         let mut toggle = None;
         let area = egui::Area::new(id).kind(egui::UiKind::Menu).order(egui::Order::Foreground).fixed_pos(pos).constrain_to(crate::popmenu::bounds(ctx, at)).show(ctx, |ui| {
             crate::popmenu::mfc_frame_with(ui, true, false, |ui| {
-                crate::popmenu::title_band(ui, "Конфигурация строки состояния");
+                crate::popmenu::title_band(ui, &i18n::tr("status-config-title"));
                 crate::popmenu::cut_to_screen(ui, id, at, None, |ui| {
-                    for (i, t) in texts.iter().map(String::as_str).enumerate() {
-                        if crate::popmenu::mark_item_keys(ui, "", Some(t), true, (!self.status_hidden[i]).then_some("✓"), false).clicked() {
-                            toggle = Some(i);
+                    for kind in crate::statusbar::FieldKind::ALL {
+                        let label = kind.label(true);
+                        let value = fields.iter().find(|f| f.kind == kind).map(|f| f.value.as_str()).filter(|v| !v.is_empty());
+                        let shown = !self.status_hidden[kind.index()];
+                        if crate::popmenu::mark_item_keys(ui, &label, value, true, shown.then_some("✓"), false).clicked() {
+                            toggle = Some(kind.index());
                         }
                     }
                 });
@@ -1372,7 +1327,7 @@ impl App {
         // The bottom edge's strip is the last row, under the status row.
         self.strip_bottom(ctx);
         let status = egui::TopBottomPanel::bottom("status")
-            .exact_height(dpi::s(24.0))
+            .exact_height(dpi::s(18.0))
             .show_separator_line(false)
             .frame(egui::Frame::none().fill(pal.window))
             .show(ctx, |ui| self.status_bar(ui));
@@ -1494,73 +1449,14 @@ fn doc_menu_fill(open: bool, down: bool, hot: bool) -> Option<(egui::Color32, eg
 
 #[cfg(test)]
 mod tests {
-    /// #79 (VM, 100 %): in a narrow window the panes that fit before the last one stay, in order, and
-    /// the rest are gone; a normal window's last pane holds the size grip (20 px beyond its own 135, and 28 when
-    /// that pane is hidden), so «Гор. визир 2:» shows from 988 px of client (the original's 1004 px frame; not
-    /// from 984, its 1000 px one) and «Разница г. визиров:» from 1078 with the last pane hidden (not 1074);
-    /// a maximised window has no grip.
-    #[test]
-    fn a_narrow_status_bar_keeps_the_panes_that_fit() {
-        let none = [false; 7];
-        let count = |w: f32, maximised: bool, ext_hidden: bool| {
-            let mut h = none;
-            h[6] = ext_hidden;
-            let (_, room) = status_reserve(w, 135.0, maximised, ext_hidden);
-            status_pane_places(0.0, room, &h).len()
-        };
-        assert_eq!(count(1280.0, true, false), 6, "wide: all six");
-        assert_eq!(count(850.0, false, false), 4, "the narrowest window: four");
-        assert_eq!(count(984.0, false, false), 4, "the original's 1000 px frame (984 visible): the fifth is not there");
-        assert_eq!(count(988.0, false, false), 5, "its 1004 px frame (988 visible): it is");
-        assert_eq!(count(964.0, true, false), 4);
-        assert_eq!(count(966.0, true, false), 5, "a maximised window has no grip");
-        assert_eq!(count(1074.0, false, true), 5, "the last pane hidden: the grip is still there (1090 px frame)");
-        assert_eq!(count(1078.0, false, true), 6, "its 1094 px frame");
-        assert_eq!(count(1048.0, true, true), 6, "maximised: no grip");
-        // A hidden pane leaves no gap.
-        let mut hid = none;
-        hid[1] = true;
-        let (_, room) = status_reserve(850.0, 135.0, false, false);
-        assert_eq!(status_pane_places(0.0, room, &hid)[1].1, 153.0);
-    }
-
     use super::*;
 
-    /// #139 (clone, 125 % / 150 %): the panes are 27 / 40 "_" templates of 5 / 6 / 7 px plus 18 px (153 / 180 /
-    /// 207 and 218 / 258 / 298), the extended pane 135 / 157 / 189; at 125 % the fifth pane shows from 1160 px
-    /// of client in a normal window and not from 1159 (the grip's reserve 25 px, bracketed on the clone).
-    #[test]
-    fn the_status_panes_follow_the_uis_underscore_at_every_scale() {
-        for (d, a, b, ext) in [(96, 153.0, 218.0, 135.0), (120, 180.0, 258.0, 157.0), (144, 207.0, 298.0, 189.0)] {
-            dpi::set(d);
-            assert_eq!((status_pane_w(0), status_pane_w(2), status_ext_w()), (a, b, ext), "{d}");
-        }
-        dpi::set(120);
-        let count = |w: f32| {
-            let (_, room) = status_reserve(w, status_ext_w(), false, false);
-            status_pane_places(0.0, room, &[false; 7]).len()
-        };
-        assert_eq!((count(1159.0), count(1160.0)), (4, 5), "the fifth pane's bracket at 125 %");
-        // The extended pane hidden: the reserve alone (clone, 125 %: from 1010 px of client, not 1009; 150 %: the
-        // fourth pane from between 954 and 958).
-        let alone = |w: f32| {
-            let mut h = [false; 7];
-            h[6] = true;
-            let (_, room) = status_reserve(w, status_ext_w(), false, true);
-            status_pane_places(0.0, room, &h).len()
-        };
-        assert_eq!((alone(1009.0), alone(1010.0)), (4, 5), "the hidden-pane bracket at 125 %");
-        dpi::set(144);
-        assert_eq!((alone(953.0), alone(958.0)), (3, 4), "the hidden-pane bracket at 150 %");
-        dpi::set(96);
-    }
-
-    /// #78: the document tabs' font is whole pixels at every scale.
+    /// #78 / design 1: the record tabs' font is Inter 12 at 100 %, whole pixels at every scale; a tab is 162 pt wide.
     #[test]
     fn the_tab_font_is_whole_pixels() {
-        for (d, px) in [(96, 11.0), (120, 13.0), (144, 16.0)] {
+        for (d, px, w) in [(96, 12.0, 162.0), (120, 15.0, 203.0), (144, 18.0, 243.0)] {
             dpi::set(d);
-            assert_eq!(tab_font_px(), px, "{d}");
+            assert_eq!((tab_font_px(), dpi::s(TAB_W)), (px, w), "{d}");
         }
         dpi::set(96);
     }
@@ -1749,7 +1645,7 @@ mod window_tests {
 
     /// #12: started at 125 % / 150 % (the system DPI), MFC's chrome grows
     /// as the original's does on the VM — the ribbon body's bottom line at
-    /// row 178 / 210 (143 at 100 %), the status bar 30 / 36 px (24), the
+    /// row 178 / 210 (143 at 100 %), the status bar 23 / 27 px (18, design 3.5), the
     /// pane captions 29 / 33 (20) — and at 150 % on a 1280 px window
     /// «Диаграммы» takes its small buttons and «Вычисления» its icon-only
     /// column, nothing collapses at 125 %. (Since #319 removed the ribbon's last panel, at 150 % only «Вычисления»
@@ -1760,7 +1656,7 @@ mod window_tests {
         let fonts = app_fonts();
         let rgb = |c: egui::Color32| [c.r(), c.g(), c.b()];
         let (line, status, caption) = (rgb(theme::LINE), rgb(theme::LINE), rgb(theme::SUNKEN));
-        for (native, body, bar, cap, steps) in [(1.0, 145, 24, 20, [0, 0, 0, 0]), (1.25, 180, 30, 29, [0, 0, 0, 0]), (1.5, 212, 36, 33, [0, 0, 0, 1])] {
+        for (native, body, bar, cap, steps) in [(1.0, 145, 18, 20, [0, 0, 0, 0]), (1.25, 180, 23, 29, [0, 0, 0, 0]), (1.5, 212, 27, 33, [0, 0, 0, 1])] {
             chrome_dpi(Some(native));
             let mut app = demo(&[]);
             let mut got = [9usize; 4];
@@ -1851,69 +1747,6 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// #179 (clone, 175 / 200 %): the status bar's text is the Inter 19 / 22 px (the original's ink 123 / 141 px
-    /// for «Верт. визир 1:»; the 125 → 150 slope gave 21 / 25), the panes 234 / 288 px apart ("_" 8 / 10 px), the
-    /// extended pane with its grip 248 / 278 px from the right edge, and a pane that does not fit is left out while
-    /// a later one that does is shown (the wide third gone, the fourth in its place).
-    #[test]
-    fn the_status_bar_at_175_and_200_percent() {
-        for (d, font, apart, ext_grip) in [(168, 19.0, 234.0, 248.0), (192, 22.0, 288.0, 278.0)] {
-            dpi::set(d);
-            assert_eq!(status_font_px(), font, "{d}");
-            assert_eq!(status_pane_w(0), apart, "{d}");
-            assert_eq!(status_ext_w() + dpi::s(STATUS_GRIP), ext_grip, "{d}");
-        }
-        // 175 %, the extended pane shown: the fourth pane (it ends at 702) from about 950 px of client, the wide
-        // third (ends at 806) from about 1055 (clone: absent at 940 / 1060, present at 980 / 1100 px windows, 25 px
-        // of frame).
-        dpi::set(168);
-        let shown = |w: f32| status_pane_places(0.0, status_reserve(w, status_ext_w(), false, false).1, &[false; 7]).iter().map(|p| p.0).collect::<Vec<_>>();
-        assert_eq!(shown(940.0), vec![0, 1], "no room for the third or the fourth");
-        assert_eq!(shown(960.0), vec![0, 1, 3], "the fourth moves up into the third's place");
-        assert_eq!(shown(1050.0), vec![0, 1, 3]);
-        assert_eq!(shown(1060.0), vec![0, 1, 2], "the third fits, the fourth after it does not");
-        dpi::set(96);
-    }
-
-    /// #139: the status bar's text sizes are 11 / 13 / 16 px at 100 / 125 / 150 % (the sizes whose Inter width of
-    /// «Верт. визир 1:» is nearest the original's 73 / 86 / 107 px), and the longest usual texts of every pane fit their panes at 100 / 125 / 150 %.
-    #[test]
-    fn the_status_bar_text_sizes_and_fits_its_pane() {
-        for (d, px) in [(96, 11.0), (120, 13.0), (144, 16.0)] {
-            dpi::set(d);
-            assert_eq!(status_font_px(), px, "{d}");
-        }
-        // The longest texts a pane holds in the usual units (milliseconds, a wide value, a signed difference) fit in
-        // the pane, after the text inset, unclipped, at each scale. (In absolute time the first pane's text, «Верт.
-        // визир 1: 12:59:59.500», is wider than its pane, 225 px in 197 at 150 %: the pane clips it, as before.)
-        let ctx = egui::Context::default();
-        ctx.set_fonts(app_fonts());
-        let _ = ctx.run(Default::default(), |_| {});
-        let longest = ["Верт. визир 1: 999.9 мс", "Верт. визир 2: 999.9 мс", "Разница. верт. визиров: 999.9 мс", "Гор. визир 1: 2005 мВ", "Гор. визир 2: 2005 мВ", "Разница г. визиров: 2000 мВ"];
-        for d in [96, 120, 144] {
-            dpi::set(d);
-            let font = egui::FontId::proportional(status_font_px());
-            for (i, t) in longest.iter().enumerate() {
-                let w = ctx.fonts(|f| f.layout_no_wrap(t.to_string(), font.clone(), egui::Color32::BLACK).size().x);
-                let room = status_pane_w(i) - status_text_inset();
-                assert!(w <= room, "{d} dpi: «{t}» is {w} px, pane {i} has {room} after the inset");
-            }
-        }
-        dpi::set(96);
-        // Through the frame at 150 %: the first pane's text is drawn.
-        chrome_dpi(Some(1.5));
-        let fonts = app_fonts();
-        let mut app = demo(&[]);
-        let c = raster::render_native(Vec2::new(1280.0, 722.0), 1.5, |ctx| device_options(ctx, Some(1.5)), device_screen, Some(&fonts), vec![vec![]; 5], |ctx| app.frame_ui(ctx));
-        let ink = |x: usize, y: usize| {
-            let p = c.px[y * c.w + x];
-            p[0] < 110 && p[1] < 110
-        };
-        let xs: Vec<usize> = (0..150).filter(|&x| (c.h - 27..c.h).any(|y| ink(x, y))).collect();
-        assert!(xs.last().unwrap() - xs.first().unwrap() + 1 > 60, "the first pane's text has ink");
-        dpi::set(96);
-    }
-
     /// #138 (clone: a drag from the original's grip top dot resizes the window): a press on the grip's box
     /// resizes south-east, whatever the window's frame; a maximised window has no grip box.
     #[test]
@@ -1972,19 +1805,6 @@ mod window_tests {
                 assert!(found.contains(&(rect.min.x as usize, rect.min.y as usize)), "{native}: a dot at {rect:?}");
             }
         }
-        dpi::set(96);
-    }
-
-    /// #246 (clone, 175 %): the status bar's grip reserve is 37 px, so the fifth pane appears at the original's client
-    /// width, 2 px later than with 35.
-    #[test]
-    fn the_status_grip_reserve_at_175_percent_is_37() {
-        dpi::set(168);
-        assert_eq!(status_reserve(1000.0, 213.0, false, false), (213.0 + 37.0, 1000.0 - 213.0 - 37.0));
-        dpi::set(96);
-        assert_eq!(status_reserve(1000.0, 135.0, false, false), (155.0, 1000.0 - 155.0));
-        dpi::set(192);
-        assert_eq!(status_reserve(1000.0, 238.0, false, false).0, 238.0 + 40.0);
         dpi::set(96);
     }
 
@@ -2302,13 +2122,10 @@ mod window_tests {
         let window = painted(&mut app);
         clean("window", &texts(&window).join("\n"));
         assert_eq!(app.window_title, format!("CASTOR - {}", app.active_doc().unwrap().title()));
-        // The original's last status pane (its maker's name) is gone: no text in its place at the bar's right end,
-        // while the bar's own panes still draw theirs.
+        // The status bar draws the message («Готово») at its right end, in the bar and not in a pane of its own.
         let bar = egui::containers::panel::PanelState::load(&ctx, egui::Id::new("status")).expect("the status bar").rect;
-        let pane = Rect::from_min_max(egui::pos2(bar.right() - status_ext_w(), bar.top()), bar.right_bottom());
-        assert!(window.iter().any(|(_, r)| r.intersects(bar)), "the panes' texts drawn");
-        let inside: Vec<&String> = window.iter().filter(|(_, r)| r.intersects(pane)).map(|(t, _)| t).collect();
-        assert!(inside.is_empty(), "no last status pane: {inside:?}");
+        let ready = window.iter().find(|(t, _)| t == "Готово").expect("«Готово» drawn");
+        assert!(bar.contains_rect(ready.1) && ready.1.right() > bar.right() - 40.0, "at the right end: {:?} in {bar:?}", ready.1);
         app.show_about = true;
         frames(&mut app, &ctx, size, vec![vec![]; 3]);
         let about = texts(&painted(&mut app));
@@ -2505,10 +2322,11 @@ mod window_tests {
     fn the_differential_push_runs_on_a_small_first_paint() {
         let mut app = demo(&[]);
         let ctx = egui::Context::default();
-        frames_held(&mut app, &ctx, Vec2::new(944.0, 489.0), vec![vec![]; 3], egui::Modifiers::NONE);
+        frames_held(&mut app, &ctx, Vec2::new(944.0, 483.0), vec![vec![]; 3], egui::Modifiers::NONE);
         let v = app.diag.diff;
         assert!(!v.initial_pending, "pushed on the small first paint");
-        // 489 px high: the 560 px of the original's first run less the removed parameters bar (67 + 4, #319).
+        // 483 px high (the 560 px of the original's first run less the removed parameters bar, #319, and the 6 pt
+        // that the 18 pt status bar gives, less the 3 pt of the 23 pt tab strip).
         assert_eq!(v.oy, 0, "no room to push y");
         frames_held(&mut app, &ctx, Vec2::new(1280.0, 760.0), vec![vec![]; 3], egui::Modifiers::NONE);
         assert_eq!((app.diag.diff.ox, app.diag.diff.oy), (v.ox, v.oy), "kept after the frame grows");
@@ -3003,11 +2821,11 @@ mod window_tests {
     }
 
     /// #147: on a first run's frame ours' MDI area at every display scale. The widths are the original's (230, 230,
-    /// 229); the heights, 176 / 148 / 122, are the original's 140 / 113 / 86 plus the room of the parameters bar
-    /// removed in 0.7.3 (#319).
+    /// 229); the heights, 179 / 152 / 126, were the original's 140 / 113 / 86 plus the room of the parameters bar
+    /// removed in 0.7.3 (#319) and are now set by the 18 pt status bar and the 23 pt tab strip of the CASTOR layout.
     #[test]
     fn a_first_runs_mdi_area_is_the_originals_at_every_scale() {
-        for (dpi, work, want) in [(96u32, [1280.0, 752.0], (230.0, 176.0)), (120, [1280.0, 740.0], (230.0, 148.0)), (144, [1280.0, 728.0], (229.0, 122.0))] {
+        for (dpi, work, want) in [(96u32, [1280.0, 752.0], (230.0, 179.0)), (120, [1280.0, 740.0], (230.0, 152.0)), (144, [1280.0, 728.0], (229.0, 126.0))] {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
@@ -3024,7 +2842,7 @@ mod window_tests {
     /// 0.7.1 clone's difference of about 90 px has no cause found here.
     #[test]
     fn a_clamped_first_runs_mdi_area_is_the_originals_at_175_and_200() {
-        for (dpi, want) in [(168u32, (205.0, 90.0)), (192, (204.0, 67.0))] {
+        for (dpi, want) in [(168u32, (205.0, 95.0)), (192, (204.0, 73.0))] {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
@@ -3037,12 +2855,12 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// #147: restored maximised after the first run, ours' MDI area is 566 × 395, 568 × 369, 571 × 346 at 100 / 125 /
+    /// #147: restored maximised after the first run, ours' MDI area is 566 × 398, 568 × 373, 571 × 350 at 100 / 125 /
     /// 150 % (the original's heights 359 / 334 / 310 plus the removed parameters bar, #319; the maximised frame's client the work
     /// area, Частотная keeping the half of the first-run span).
     #[test]
     fn a_maximised_frames_mdi_area_is_the_originals_at_every_scale() {
-        for (dpi, work, want) in [(96u32, [1280.0, 752.0], (566.0, 395.0)), (120, [1280.0, 740.0], (568.0, 369.0)), (144, [1280.0, 728.0], (571.0, 346.0))] {
+        for (dpi, work, want) in [(96u32, [1280.0, 752.0], (566.0, 398.0)), (120, [1280.0, 740.0], (568.0, 373.0)), (144, [1280.0, 728.0], (571.0, 350.0))] {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
@@ -5702,33 +5520,169 @@ mod window_tests {
         assert!((menu.bottom() - at.y).abs() <= 0.5, "bottom {} at the point {}", menu.bottom(), at.y);
     }
 
-    /// The status bar's right-click menu (CMFCRibbonStatusBar): a click
-    /// on an element's row hides it and the menu stays; Esc closes it; the
-    /// workspace keeps the hidden ids, one pane's hiding all six (VM).
+    /// The record tabs (design 1): a 23 pt strip with a 3 pt gap, tabs 162 × 19 with 4 pt between, the strip's own
+    /// line below; a tab per open record.
     #[test]
-    fn the_status_bar_menu_hides_elements() {
+    fn record_tabs_are_162_by_19_in_a_23_strip() {
+        let mut w = Win { ctx: egui::Context::default(), app: demo(&[app::Command::Demo]), held: egui::Modifiers::NONE };
+        w.idle(3);
+        let strip = w.app.mdi_strips[0];
+        assert_eq!(strip.height(), 23.0);
+        assert_eq!(w.app.doc_tab_rects.len(), 2, "a tab per open record");
+        for r in &w.app.doc_tab_rects {
+            assert_eq!((r.width(), r.height()), (162.0, 19.0));
+            assert_eq!(r.top() - strip.top(), 3.0);
+            assert_eq!(strip.bottom() - r.bottom(), 1.0, "the strip's 1 pt line under the tabs");
+        }
+        let (a, b) = (w.app.doc_tab_rects[0], w.app.doc_tab_rects[1]);
+        assert_eq!(b.left() - a.right(), 4.0);
+    }
+
+    /// The name is shrunk to 85 % and then cut with "…" in the tab's room; a short name is untouched.
+    #[test]
+    fn a_record_name_fits_its_tab_or_is_cut() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(app_fonts());
+        let _ = ctx.run(Default::default(), |_| {});
+        let measure = |t: &str, size: f32| ctx.fonts(|f| f.layout_no_wrap(t.to_owned(), egui::FontId::proportional(size), egui::Color32::BLACK).size().x);
+        let room = 162.0 - TAB_TEXT_LEFT - TAB_CLOSE_ROOM;
+        let short = tab_name_fit(&ctx, "demo.cfg", 12.0, room);
+        assert_eq!((short.text.as_str(), short.size, short.cut), ("demo.cfg", 12.0, false));
+        // A little too wide: it shrinks and shows whole.
+        let mut name = String::from("a_record_");
+        while measure(&name, 12.0) <= room {
+            name.push('x');
+        }
+        let name = name.as_str();
+        let w12 = measure(name, 12.0);
+        assert!(w12 > room && w12 < room / 0.9, "the sample is a little too wide: {w12} in {room}");
+        let shrunk = tab_name_fit(&ctx, name, 12.0, room);
+        assert!(!shrunk.cut && shrunk.size < 12.0 && shrunk.size >= 12.0 * 0.85, "{shrunk:?}");
+        assert!(measure(&shrunk.text, shrunk.size) <= room);
+        // Far too wide: cut with "…" at 85 %, and it fits.
+        let long = "a_very_long_record_name_of_a_substation_fault_2026-12-09.cfg";
+        let cut = tab_name_fit(&ctx, long, 12.0, room);
+        assert!(cut.cut && cut.text.ends_with('…') && (cut.size - 12.0 * 0.85).abs() < 1e-3, "{cut:?}");
+        assert!(measure(&cut.text, cut.size) <= room && cut.text.len() < long.len());
+    }
+
+    /// The tooltip of a tab shows the record's full name when the name is cut, and nothing when it is not.
+    #[test]
+    fn a_cut_record_name_is_the_tabs_tooltip() {
+        let long = "a_very_long_record_name_of_a_substation_fault_2026-12-09.cfg";
+        let mut w = Win { ctx: egui::Context::default(), app: demo(&[app::Command::Demo]), held: egui::Modifiers::NONE };
+        w.idle(3);
+        w.app.docs[1].path = Some(std::path::PathBuf::from(long));
+        w.idle(2);
+        let texts = |w: &mut Win, at: Pos2| {
+            w.run(vec![egui::Event::PointerMoved(at)]);
+            w.idle(14);
+            let t = w.ctx.input(|i| i.time) + 0.05;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), ..Default::default() };
+            let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
+            out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>()
+        };
+        let (short_tab, long_tab) = (w.app.doc_tab_rects[0].center(), w.app.doc_tab_rects[1].center());
+        let on_short = texts(&mut w, short_tab);
+        assert!(on_short.iter().all(|t| t != long), "no tooltip over a whole name");
+        let on_long = texts(&mut w, long_tab);
+        assert!(on_long.iter().any(|t| t == long), "the full name in the tooltip: {on_long:?}");
+        // The tab itself shows the cut name.
+        assert!(on_long.iter().any(|t| t.ends_with('…') && long.starts_with(t.trim_end_matches('…'))));
+    }
+
+    /// The close button of the active tab closes its record; a press on another tab activates it, a drag swaps (above).
+    #[test]
+    fn the_active_tabs_close_button_closes_it() {
+        use egui::PointerButton::Primary;
+        let mut w = Win { ctx: egui::Context::default(), app: demo(&[app::Command::Demo]), held: egui::Modifiers::NONE };
+        w.idle(3);
+        let active = w.app.active.unwrap();
+        let other = 1 - active;
+        let (serial_other, tab) = (w.app.docs[other].serial, w.app.doc_tab_rects[active]);
+        // A press on the inactive tab activates it.
+        let at = w.app.doc_tab_rects[other].center();
+        w.press(Primary, at, at);
+        assert_eq!(w.app.active, Some(other));
+        let tab_now = w.app.doc_tab_rects[other];
+        assert_ne!(tab, tab_now);
+        // Its close button sits at the right end.
+        let x = Pos2::new(tab_now.right() - 13.0, tab_now.center().y);
+        w.press(Primary, x, x);
+        assert_eq!(w.app.docs.len(), 1, "closed");
+        assert_ne!(w.app.docs[0].serial, serial_other);
+    }
+
+    /// The status bar is 18 pt high and shows a field per shown visor (and the interval) in the drawing's order, the
+    /// label before the value, «Готово» at the right end; a kind switched off leaves no gap.
+    #[test]
+    fn the_status_bar_draws_the_fields_of_the_shown_visors() {
+        let _l = i18n::isolate();
+        let mut w = Win::new();
+        let d = w.app.active_doc_mut().unwrap();
+        d.v_shown = [true, true, false];
+        d.hviz[0] = app::HVizir { shown: true, chan: Some(0), value: 5.0 };
+        let paint = |w: &mut Win| {
+            w.idle(2);
+            let t = w.ctx.input(|i| i.time) + 0.05;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), ..Default::default() };
+            let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
+            let bar = egui::containers::panel::PanelState::load(&w.ctx, egui::Id::new("status")).expect("the status bar").rect;
+            let mut v: Vec<(String, Rect)> = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some((t.galley.text().to_string(), t.visual_bounding_rect())) } else { None }).filter(|(_, r)| bar.contains_rect(*r)).collect();
+            v.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+            (bar, v.into_iter().map(|(t, r)| (t, r.left(), r.right())).collect::<Vec<_>>())
+        };
+        let (bar, texts) = paint(&mut w);
+        assert_eq!(bar.height(), 18.0);
+        let names: Vec<&str> = texts.iter().map(|t| t.0.as_str()).collect();
+        let at = |p: &str| names.iter().position(|n| n.starts_with(p)).unwrap_or_else(|| panic!("{p} in {names:?}"));
+        assert!(at("Верт. візор 1:") < at("Верт. візор 2:") && at("Верт. візор 2:") < at("Верт. інтервал:") && at("Верт. інтервал:") < at("Г. візор 1:"), "{names:?}");
+        assert!(!names.iter().any(|n| n.starts_with("Верт. візор 3") || n.starts_with("Г. візор 2") || n.starts_with("Г. інтервал")), "{names:?}");
+        assert_eq!(*names.last().unwrap(), "Готово");
+        assert!(texts.last().unwrap().2 > bar.right() - 40.0, "at the right end");
+        let first = &texts[0];
+        assert!((first.1 - 18.0).abs() <= 1.5, "the first label 18 in (the glyph's own bearing): {}", first.1);
+        // Hiding the vertical interval closes its gap.
+        let before = texts[at("Г. візор 1:")].1;
+        w.app.status_hidden[crate::statusbar::FieldKind::VInterval.index()] = true;
+        let (_, texts) = paint(&mut w);
+        let after = texts.iter().find(|t| t.0.starts_with("Г. візор 1:")).unwrap().1;
+        assert!(after < before - 50.0, "{before} -> {after}");
+        assert!(!texts.iter().any(|t| t.0.starts_with("Верт. інтервал")));
+        // English.
+        i18n::set_language("en");
+        let (_, texts) = paint(&mut w);
+        assert!(texts.iter().any(|t| t.0.starts_with("Vert. visor 1:")) && texts.last().unwrap().0 == "Ready", "{texts:?}");
+    }
+
+    /// The right-click menu lists the seven kinds; a click toggles one and the menu stays.
+    #[test]
+    fn the_status_menu_follows_the_new_field_set() {
         use egui::PointerButton::{Primary, Secondary};
+        let _l = i18n::isolate();
         let mut w = Win::new();
         let at = Pos2::new(300.0, 860.0 - 8.0);
         w.press(Secondary, at, at);
         w.idle(2);
         assert!(w.app.status_menu.is_some());
         let menu = w.ctx.memory(|m| m.area_rect(egui::Id::new("fv_status_menu"))).expect("the menu shown");
-        assert!((menu.bottom() - at.y).abs() <= 0.5, "opened upward from the point: its bottom at it, not at the screen's foot");
-        // The fourth element's row: under the 19 px title, 22 px rows.
+        assert!((menu.bottom() - at.y).abs() <= 0.5, "opened upward from the point");
+        // The title band, then seven 22-high rows: the fourth is the vertical interval.
         let row = Pos2::new(menu.center().x, menu.top() + 3.0 + 19.0 + 3.0 * 22.0 + 11.0);
         w.press(Primary, row, row);
-        w.idle(2);
         assert_eq!(w.app.status_hidden, [false, false, false, true, false, false, false]);
         assert!(w.app.status_menu.is_some(), "the menu stays");
         w.key(egui::Key::Escape);
-        w.idle(1);
         assert!(w.app.status_menu.is_none());
-        // Saved as the ids (32838 for any pane): restored, all six hidden.
+        // Restored from the new key (its writing is `statusbar`'s test); the older key still reads.
         w.app.status_hidden = [false; 7];
+        w.app.store.view.insert("Workspace/StatusBar/HiddenFields".into(), "vi".into());
+        w.app.restore_workspace();
+        assert_eq!(w.app.status_hidden, [false, false, false, true, false, false, false]);
+        w.app.store.view.remove("Workspace/StatusBar/HiddenFields");
         w.app.store.view.insert("Workspace/StatusBar/Hidden".into(), "32838".into());
         w.app.restore_workspace();
-        assert_eq!(w.app.status_hidden, [true, true, true, true, true, true, false]);
+        assert_eq!(w.app.status_hidden, [true; 7], "an old file: the six panes hidden hides every field");
     }
 
     /// VM: opening «Быстрый анализ» and leaving it with Esc does not mark
@@ -7806,6 +7760,11 @@ mod window_tests {
         // pixels (below).
         let native = std::env::var("FV_WINDOW_NATIVE").ok().and_then(|s| s.parse::<f32>().ok());
         chrome_dpi(native);
+        // `FV_WINDOW_LANG=<code>` (`uk`, `en`): the interface language of the dump.
+        let _lang = i18n::isolate();
+        if let Ok(code) = std::env::var("FV_WINDOW_LANG") {
+            assert!(i18n::set_language(&code), "unknown language {code}");
+        }
         let at = pos("FV_WINDOW_CLICK").unwrap_or(Pos2::new(48.0, 12.0));
         let hover = pos("FV_WINDOW_HOVER").unwrap_or(at);
         // `FV_WINDOW_STATE=<name>` dispatches commands first.
@@ -7826,6 +7785,9 @@ mod window_tests {
             "hdrcomment" => vec![C::HdrComment],
             "explorer" => vec![C::ToggleExplorer],
             "vizirs" => vec![C::ToggleVizir(0), C::ToggleVizir(1), C::ToggleVizir(2)],
+            // `statusfields`: every kind of status field (three vertical and two horizontal visors) and a second record
+            // with a long name (a cut tab).
+            "statusfields" => (0..5).map(C::ToggleVizir).collect(),
             _ => vec![],
         };
         // `FV_WINDOW_RECORD=<file.cfg>`: that record instead of the demo
@@ -7894,9 +7856,13 @@ mod window_tests {
         }
         // `FV_WINDOW_STATE=windows`: «Окна» over two documents; `twodocs`:
         // the two documents alone (the tabs' ▾ list).
-        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "windows" || s == "twodocs") {
+        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "windows" || s == "twodocs" || s == "statusfields") {
             let osc = fvb_core::comtrade::parse(app::DEMO_CFG, app::DEMO_DAT).unwrap();
-            app.add_doc(app::Doc::new(osc, "Подстанция 2".into()));
+            let name = if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "statusfields") { "a_record_with_a_very_long_name_2026-12-09.cfg" } else { "Подстанция 2" };
+            app.add_doc(app::Doc::new(osc, name.into()));
+            if name.starts_with("a_record") {
+                app.active = Some(0);
+            }
             if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "windows") {
                 app.open_windows_dialog();
             }
@@ -8223,29 +8189,6 @@ mod window_tests {
             assert!(gaps.len() >= 2 && gaps.iter().all(|&d| d == row), "{native}: rule gaps {gaps:?}");
         }
         dpi::set(96);
-    }
-
-    /// #78 through the strip layout: an inactive tab is its text in the
-    /// whole 8 pt font (16 px at 150 %) plus 34 px scaled (51).
-    #[test]
-    fn a_tab_is_laid_out_in_the_whole_8_pt_font() {
-        let fonts = app_fonts();
-        dpi::set(144);
-        let mut app = demo(&[app::Command::Demo]);
-        let mut got = None;
-        raster::render_native(Vec2::new(1280.0, 722.0), 1.5, |ctx| device_options_on(true, ctx, Some(1.5)), device_screen, Some(&fonts), vec![vec![]; 3], |ctx| {
-            app.frame_ui(ctx);
-            let other = (0..app.docs.len()).find(|&i| app.active != Some(i));
-            got = other.and_then(|i| {
-                let title = app.docs[i].title();
-                let w = ctx.read_response(egui::Id::new(("fv_doc_tab", app.docs[i].serial)))?.rect.width();
-                let text = ctx.fonts(|f| f.layout_no_wrap(title, egui::FontId::proportional(16.0), egui::Color32::BLACK).size().x);
-                Some((w, text + 51.0))
-            });
-        });
-        dpi::set(96);
-        let (w, want) = got.expect("an inactive tab");
-        assert_eq!(w, want, "the tab's width");
     }
 
     /// `make_app` takes the chrome's dpi from GetDpiForSystem
