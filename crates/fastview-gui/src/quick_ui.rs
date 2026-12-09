@@ -399,28 +399,15 @@ impl App {
                 let (client, _) = ui.allocate_exact_size(egui::vec2(150.0 + page_w, page_h + dy(34.0)), egui::Sense::hover());
                 let at = |x: f32, y: f32, w: f32, h: f32| egui::Rect::from_min_size(client.min + egui::vec2(x, y), egui::vec2(w, h));
                 ui.add_enabled_ui(enabled, |ui| {
-                    // The Outlook bar (VM): (1, 1) 148 × 657 in a (185, 208,
-                    // 237) border, (227, 239, 255) down its first quarter,
-                    // then shading to (177, 211, 255) at its bottom; each
-                    // page a 26 px image (our glyphs — bitmap 549 is the
-                    // original's) 7 px below the item's top, its title
-                    // centred under it in (0, 21, 110), 13 px lines; items
-                    // 42 px + the lines; no mark on the selected one.
+                    // The Outlook bar, flat: (1, 1) 148 × 657 on `sunken` in a `border` frame; each page a 26 px
+                    // image (our glyphs) 7 px below the item's top, its title centred under it in `text`, 13 px
+                    // lines; items 42 px + the lines; no mark on the selected one.
                     let bar = at(1.0, 1.0, 148.0, page_h - 1.0);
                     let p = ui.painter().clone();
-                    p.rect_filled(bar, 0.0, egui::Color32::from_rgb(185, 208, 237));
+                    p.rect_filled(bar, 0.0, crate::theme::BORDER);
                     let inner = bar.shrink(1.0);
-                    let q = inner.top() + (inner.height() / 4.0).round();
-                    let (c0, c1) = (egui::Color32::from_rgb(227, 239, 255), egui::Color32::from_rgb(177, 211, 255));
-                    p.rect_filled(egui::Rect::from_min_max(inner.min, egui::pos2(inner.right(), q)), 0.0, c0);
-                    let mut mesh = egui::Mesh::default();
-                    for (pt, c) in [(egui::pos2(inner.left(), q), c0), (egui::pos2(inner.right(), q), c0), (inner.right_bottom(), c1), (inner.left_bottom(), c1)] {
-                        mesh.colored_vertex(pt, c);
-                    }
-                    mesh.add_triangle(0, 1, 2);
-                    mesh.add_triangle(0, 2, 3);
-                    p.add(mesh);
-                    let ink = egui::Color32::from_rgb(0, 21, 110);
+                    p.rect_filled(inner, 0.0, crate::theme::SUNKEN);
+                    let ink = crate::theme::TEXT;
                     let mut y = inner.top();
                     for (tab, glyph, title) in PAGES {
                         let g = ui.fonts(|f| f.layout_job(bar_title(f, title, ink, inner.width())));
@@ -430,29 +417,15 @@ impl App {
                         let item = egui::Rect::from_min_size(egui::pos2(inner.left(), y), egui::vec2(inner.width(), 42.0 + crate::dpi::measured(13.0, 19.0, 23.0) * lines));
                         let icon = egui::Rect::from_center_size(egui::pos2(inner.center().x, y + 7.0 + 13.0), egui::vec2(26.0, 26.0));
                         if ui.rect_contains_pointer(item) {
-                            // The Office 2007 hot face under the pointer (VM):
-                            // 5 px round the image, a (135, 171, 217) border,
-                            // (255, 251, 232) → (250, 229, 169) above,
-                            // (255, 208, 73) → (255, 225, 149) below.
+                            // The hot face under the pointer: 5 px round the image, `checked` with an `accent` outline.
                             let b = icon.expand(5.0);
-                            p.rect_filled(b, 2.0, egui::Color32::from_rgb(135, 171, 217));
-                            let f = b.shrink(1.0);
-                            let mid = f.top() + (f.height() / 2.0).floor() - 2.0;
-                            let mut mesh = egui::Mesh::default();
-                            for (y0, y1, a, c) in [(f.top(), mid, (255, 251, 232), (250, 229, 169)), (mid, f.bottom(), (255, 208, 73), (255, 225, 149))] {
-                                let k = mesh.vertices.len() as u32;
-                                let (a, c) = (egui::Color32::from_rgb(a.0, a.1, a.2), egui::Color32::from_rgb(c.0, c.1, c.2));
-                                for (pt, col) in [(egui::pos2(f.left(), y0), a), (egui::pos2(f.right(), y0), a), (egui::pos2(f.right(), y1), c), (egui::pos2(f.left(), y1), c)] {
-                                    mesh.colored_vertex(pt, col);
-                                }
-                                mesh.add_triangle(k, k + 1, k + 2);
-                                mesh.add_triangle(k, k + 2, k + 3);
-                            }
-                            p.add(mesh);
+                            p.rect_filled(b, crate::dpi::s(crate::theme::RADIUS), crate::theme::CHECKED);
+                            p.rect_stroke(b.shrink(0.5), crate::dpi::s(crate::theme::RADIUS), egui::Stroke::new(1.0f32, crate::theme::ACCENT));
                         }
-                        p.rect_filled(icon, 0.0, egui::Color32::from_rgb(149, 153, 173));
-                        p.rect_filled(icon.shrink(1.0), 0.0, egui::Color32::from_rgb(242, 239, 250));
-                        p.text(icon.center(), egui::Align2::CENTER_CENTER, glyph, egui::FontId::proportional(9.0), ink);
+                        let selected = self.analysis_tab == tab;
+                        p.rect_filled(icon, 4.0, crate::theme::WINDOW);
+                        p.rect_stroke(icon.shrink(0.5), 4.0, egui::Stroke::new(1.0f32, if selected { crate::theme::ACCENT } else { crate::theme::LINE }));
+                        p.text(icon.center(), egui::Align2::CENTER_CENTER, glyph, egui::FontId::proportional(9.0), if selected { crate::theme::ACCENT } else { ink });
                         // Cut at the bar's edges (VM, 150 %: «Дифференциальны»).
                         p.with_clip_rect(p.clip_rect().intersect(inner)).galley(egui::pos2(inner.center().x, icon.bottom() + 8.0), g, ink);
                         if ui.interact(item, ui.id().with(("fv_quick_page", title)), egui::Sense::click()).clicked() && self.analysis_tab != tab {
@@ -464,14 +437,11 @@ impl App {
                         }
                         y = item.bottom();
                     }
-                    // The page: (150, 0) to the client's right, (249) with a
-                    // (229) line at its left and bottom; the strip below in
-                    // COLOR_3DFACE with a (243) line at its top.
+                    // The page: (150, 0) to the client's right, white with a `border` line at its left and bottom.
                     let page = at(150.0, 0.0, page_w, page_h);
-                    p.rect_filled(page, 0.0, egui::Color32::from_gray(249));
-                    p.vline(page.left() + 0.5, page.y_range(), egui::Stroke::new(1.0f32, egui::Color32::from_gray(229)));
-                    p.hline(page.x_range(), page.bottom() - 0.5, egui::Stroke::new(1.0f32, egui::Color32::from_gray(229)));
-                    p.hline(client.x_range(), page.bottom() + 0.5, egui::Stroke::new(1.0f32, egui::Color32::from_gray(243)));
+                    p.rect_filled(page, 0.0, crate::theme::WINDOW);
+                    p.vline(page.left() + 0.5, page.y_range(), egui::Stroke::new(1.0f32, crate::theme::BORDER));
+                    p.hline(page.x_range(), page.bottom() - 0.5, egui::Stroke::new(1.0f32, crate::theme::BORDER));
                     // A page's template from (154, −1) in the client (VM:
                     // DIALOG 340's list at 7, 7 DLU lands at 1182, 353).
                     let origin = client.min + egui::vec2(150.0 + dx(4.0), -1.0);
@@ -1424,15 +1394,16 @@ const PAGES: [(AnalysisTab, &str, &str); 6] = [
 /// сопротивления»).
 fn bar_title(fonts: &egui::epaint::Fonts, title: &str, ink: egui::Color32, width: f32) -> egui::text::LayoutJob {
     // DrawText breaks between words only, so a word wider than the bar (in Inter at 150 %, «последовательность» and
-    // «Дифференциальные») would be cut at both sides. Ours (the original cut it too) shrinks the title's font until
-    // its longest word fits 2 px in from each side.
+    // «Дифференциальные») would be cut at both sides. The bar's titles shrink together, to the one size at which
+    // the longest word of any of them fits 2 px in from each side (the sizes no longer differ from title to title).
     let mut font = egui::FontId::proportional(crate::dpi::font(12.0));
-    let longest = |font: &egui::FontId| title.split(' ').map(|w| fonts.layout_no_wrap(w.to_string(), font.clone(), ink).size().x).fold(0.0, f32::max);
+    let longest = |font: &egui::FontId, title: &str| title.split(' ').map(|w| fonts.layout_no_wrap(w.to_string(), font.clone(), ink).size().x).fold(0.0, f32::max);
+    let longest_of_all = |font: &egui::FontId| PAGES.iter().map(|(_, _, t)| longest(font, t)).fold(longest(font, title), f32::max);
     let room = (width - 4.0).max(1.0);
-    while font.size > 6.0 && longest(&font) > room {
+    while font.size > 6.0 && longest_of_all(&font) > room {
         font.size -= 0.5;
     }
-    let wrap = (width - 8.0).max(longest(&font).ceil());
+    let wrap = (width - 8.0).max(longest(&font, title).ceil());
     let mut job = egui::text::LayoutJob::simple(title.to_string(), font, ink, wrap);
     job.halign = egui::Align::Center;
     job

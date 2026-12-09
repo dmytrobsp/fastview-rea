@@ -59,6 +59,11 @@ fn outline(p: &egui::Painter, r: Rect, rounding: f32, c: Color32) {
     p.rect_stroke(r.shrink(0.5), rounding, Stroke::new(1.0f32, c));
 }
 
+/// A list view's or a tree's frame: a 1 pt `border` outline inside `r`.
+pub fn frame_outline(p: &egui::Painter, r: Rect) {
+    outline(p, r, 0.0, BORDER);
+}
+
 /// The ink of a disabled label or glyph (`text` at 40 %).
 fn off_ink() -> Color32 {
     crate::theme::palette().disabled()

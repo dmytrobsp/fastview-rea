@@ -26,23 +26,20 @@ pub enum MenuImage {
     EyeMinus,
 }
 
-/// Paint `img` into its 16 px square: a (52, 152, 200) frame round a
-/// (140, 212, 240) face, a white eye (outline and pupil) in its upper
-/// half, the «+» / «−» at its lower left (VM, the original's images).
+/// Paint `img` into its 16 px square: an `accent` eye (outline and pupil) in its upper half, the «+» / «−» at its
+/// lower left, flat.
 fn paint_image(p: &egui::Painter, r: Rect, img: MenuImage) {
     // Stretched with the menus' images at > 100 %.
     let side = crate::dpi::img(16.0);
     let k = side / 16.0;
     let r = Rect::from_min_size(r.min.round(), Vec2::splat(side));
-    p.rect_filled(r, 0.0, Color32::from_rgb(52, 152, 200));
-    p.rect_filled(r.shrink(1.0), 0.0, Color32::from_rgb(140, 212, 240));
-    let white = Stroke::new(1.0f32, Color32::WHITE);
-    p.add(egui::Shape::ellipse_stroke(Pos2::new(r.left() + 9.0 * k, r.top() + 6.5 * k), Vec2::new(5.5, 2.5) * k, white));
-    p.rect_filled(Rect::from_min_size(Pos2::new(r.left() + 8.0 * k, r.top() + 5.0 * k), Vec2::splat(2.0 * k)), 0.0, Color32::WHITE);
+    let ink = Stroke::new(1.0f32, crate::theme::ACCENT);
+    p.add(egui::Shape::ellipse_stroke(Pos2::new(r.left() + 9.0 * k, r.top() + 6.5 * k), Vec2::new(5.5, 2.5) * k, ink));
+    p.rect_filled(Rect::from_min_size(Pos2::new(r.left() + 8.0 * k, r.top() + 5.0 * k), Vec2::splat(2.0 * k)), 0.0, crate::theme::ACCENT);
     let (y, x0, x1) = (r.bottom() - crate::dpi::half(3.5), r.left() + 1.0, r.left() + 6.0 * k);
-    p.hline(x0..=x1, y, white);
+    p.hline(x0..=x1, y, ink);
     if img == MenuImage::EyePlus {
-        p.vline(r.left() + crate::dpi::half(3.5), y - 2.5 * k..=y + 2.5 * k, white);
+        p.vline(r.left() + crate::dpi::half(3.5), y - 2.5 * k..=y + 2.5 * k, ink);
     }
 }
 
@@ -145,17 +142,14 @@ pub fn area_id(base: &str, serial: u64) -> egui::Id {
     egui::Id::new(base).with(serial)
 }
 
-// CMFCPopupMenu in the Office 2007 looks (VM, every context menu of the
-// original — the view's, the panes', the diagrams'): a (134, 134, 134)
-// border and a (245, 245, 245) line inside it round a (250, 250, 250)
-// ground, a 24 px (233, 238, 238) image column ending in a (197, 197, 197)
-// / (245, 245, 245) pair, navy text, and a 3 px shadow.
-const MFC_GROUND: Color32 = Color32::from_rgb(250, 250, 250);
-const MFC_INNER: Color32 = Color32::from_rgb(245, 245, 245);
-const MFC_COLUMN: Color32 = Color32::from_rgb(233, 238, 238);
-const MFC_RULE: Color32 = Color32::from_rgb(197, 197, 197);
-const MFC_TEXT: Color32 = Color32::from_rgb(0, 21, 110);
-const MFC_GREY: Color32 = Color32::from_rgb(141, 141, 141);
+// The pop-up menus in the flat look (design `2026-12-09-castor-layout` §4, §3.6): white, a 1 pt `line` border,
+// radius 6, the hot row on `sunken`, a checked item's mark in `accent`, separators in `line`, ink in `text`.
+const MFC_GROUND: Color32 = crate::theme::WINDOW;
+const MFC_RULE: Color32 = crate::theme::LINE;
+const MFC_TEXT: Color32 = crate::theme::TEXT;
+const MFC_GREY: Color32 = Color32::from_rgba_premultiplied(0x0B, 0x0C, 0x0E, 0x66);
+/// The icon ink of an enabled row.
+const ROW_ICON: Color32 = crate::theme::ICON;
 /// The image column's width: the 16 px image + 8, stretched at > 100 %.
 fn col_w() -> f32 {
     crate::dpi::img(16.0) + 8.0
@@ -172,69 +166,51 @@ pub fn mfc_frame<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> 
     mfc_frame_with(ui, true, true, add)
 }
 
-/// [`mfc_frame`], with or without the image column (a menu of large
+/// [`mfc_frame`] (the image column is no longer drawn: `_column` stays for the callers; a menu of large
 /// images and descriptions has none), and with a context menu's pixel
 /// clear above and below its rows (`pad`) or without, as a ribbon
 /// panel menu has it (VM: the status bar's and the QAT's).
-pub fn mfc_frame_with<R>(ui: &mut egui::Ui, column: bool, pad: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    use crate::oscgeom::PixelLines;
-    // The (134) border on the frame's own outer pixels, the inner line
-    // just inside it (VM: the border at the menu's point, then (245));
-    // egui's stroke would sit a pixel further out.
+pub fn mfc_frame_with<R>(ui: &mut egui::Ui, _column: bool, pad: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    // White, a 1 pt `line` border round the rows, radius 6 (egui's stroke on the frame's edge).
     let frame = egui::Frame::none()
         .fill(MFC_GROUND)
-        .inner_margin(egui::Margin::same(2.0))
-        .shadow(egui::epaint::Shadow { offset: Vec2::new(3.0, 3.0), blur: 3.0, spread: 0.0, color: Color32::from_black_alpha(60) });
+        .stroke(Stroke::new(1.0f32, MFC_RULE))
+        .rounding(crate::dpi::s(crate::theme::RADIUS))
+        .inner_margin(egui::Margin::same(crate::dpi::s(4.0)));
     frame
         .show(ui, |ui| {
             menu_style(ui.style_mut());
-            let under = ui.painter().add(egui::Shape::Noop);
-            // A pixel clear above the first row and below the last (VM).
-            let r = ui
-                .with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
-                    if pad {
-                        ui.allocate_exact_size(Vec2::new(1.0, 0.0), egui::Sense::hover());
-                    }
-                    let r = add(ui);
-                    if pad {
-                        ui.allocate_exact_size(Vec2::new(1.0, 1.0), egui::Sense::hover());
-                    }
-                    r
-                })
-                .inner;
-            let c = ui.min_rect();
-            let p = ui.painter();
-            p.px_rect_stroke(c.expand(1.0), 0.0, Stroke::new(1.0f32, MFC_INNER));
-            p.px_rect_stroke(c.expand(2.0), 0.0, Stroke::new(1.0f32, Color32::from_gray(134)));
-            if column {
-                let col = Rect::from_min_max(Pos2::new(c.left(), c.top() + 1.0), Pos2::new(c.left() + col_w(), c.bottom() - 1.0));
-                p.set(under, egui::Shape::rect_filled(col, 0.0, MFC_COLUMN));
-                p.px_vline(col.right(), col.y_range(), Stroke::new(1.0f32, MFC_RULE));
-                p.px_vline(col.right() + 1.0, col.y_range(), Stroke::new(1.0f32, MFC_INNER));
-            }
-            r
+            // A pixel clear above the first row and below the last.
+            ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
+                if pad {
+                    ui.allocate_exact_size(Vec2::new(1.0, 0.0), egui::Sense::hover());
+                }
+                let r = add(ui);
+                if pad {
+                    ui.allocate_exact_size(Vec2::new(1.0, 1.0), egui::Sense::hover());
+                }
+                r
+            })
+            .inner
         })
         .inner
 }
 
-/// A menu's title band (a ribbon menu's caption, VM): 17 px of (222, 232,
-/// 239), the title bold, a rule under it.
+/// A menu's title band (a ribbon menu's caption): 17 px of `sunken`, the title in the semi-bold face and `muted`,
+/// a `line` rule under it.
 pub fn title_band(ui: &mut egui::Ui, title: &str) {
     use crate::oscgeom::PixelLines;
     // The menu at least as wide as its title.
     let size = crate::dpi::font(12.0);
     let tw = ui.fonts(|f| crate::lanes::bold_font(f, size).map(|b| f.layout_no_wrap(title.to_string(), b, MFC_TEXT).size().x)).unwrap_or(0.0);
     ui.set_min_width(tw + 12.0);
-    // The band 17 px, then the rule and its light line; the rows from
-    // the band's top + 20 (VM, the status bar's menu).
     let bh = crate::dpi::s(17.0);
     let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, bh + 2.0), egui::Sense::hover());
     let w = ui.max_rect().x_range();
     let band = Rect::from_x_y_ranges(w, r.top()..=r.top() + bh);
-    ui.painter().rect_filled(band, 0.0, Color32::from_rgb(222, 232, 239));
-    crate::lanes::bold_text(ui.painter(), Pos2::new(band.left() + 5.0, band.top() + 2.0), title, egui::FontId::proportional(size), MFC_TEXT);
+    ui.painter().rect_filled(band, 0.0, crate::theme::SUNKEN);
+    crate::lanes::bold_text(ui.painter(), Pos2::new(band.left() + 5.0, band.top() + 2.0), title, egui::FontId::proportional(size), crate::theme::MUTED);
     ui.painter().px_hline(w, band.bottom(), Stroke::new(1.0f32, MFC_RULE));
-    ui.painter().px_hline(w, band.bottom() + 1.0, Stroke::new(1.0f32, MFC_INNER));
 }
 
 /// A large item: its 32 px image, a bold title and the description under
@@ -244,7 +220,7 @@ pub fn large_item(ui: &mut egui::Ui, label: &str, desc: &str, enabled: bool, ico
     let side = img(32.0);
     let font = egui::FontId::proportional(crate::dpi::font(12.0));
     let wrap = ui.max_rect().width() - side - 21.0;
-    let gal = ui.painter().layout(desc.to_string(), font.clone(), Color32::from_rgb(21, 66, 139), wrap);
+    let gal = ui.painter().layout(desc.to_string(), font.clone(), MFC_TEXT, wrap);
     let h = (s(22.0) + gal.size().y + 6.0).max(side + 16.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(1.0, h), egui::Sense::hover());
     let row = Rect::from_x_y_ranges(ui.max_rect().x_range(), rect.y_range());
@@ -252,15 +228,14 @@ pub fn large_item(ui: &mut egui::Ui, label: &str, desc: &str, enabled: bool, ico
     if enabled && ui.rect_contains_pointer(row) {
         hot_bar(ui.painter(), row);
     }
-    icon(ui.painter(), Rect::from_min_size(Pos2::new(row.left() + 6.0, row.top() + 3.0), Vec2::splat(side)), if enabled { Color32::from_rgb(40, 60, 130) } else { MFC_GREY });
+    icon(ui.painter(), Rect::from_min_size(Pos2::new(row.left() + 6.0, row.top() + 3.0), Vec2::splat(side)), if enabled { ROW_ICON } else { MFC_GREY });
     let ink = if enabled { MFC_TEXT } else { MFC_GREY };
     crate::lanes::bold_text(ui.painter(), Pos2::new(row.left() + side + 11.0, row.top() + 4.0), label, font, ink);
     ui.painter().galley(Pos2::new(row.left() + side + 11.0, row.top() + s(20.0)), gal, ink);
     resp
 }
 
-/// A menu's separator: 7 px with a (197, 197, 197) / (245, 245, 245) rule
-/// from the text's column to the edge (VM).
+/// A menu's separator: 7 px with a 1 pt `line` rule from the text's column to the edge.
 pub fn separator(ui: &mut egui::Ui) {
     use crate::oscgeom::PixelLines;
     // No width of its own (a popup sizes to its widest row): drawn across
@@ -270,8 +245,7 @@ pub fn separator(ui: &mut egui::Ui) {
     let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, 7.0), egui::Sense::hover());
     let w = ui.max_rect();
     let x = (w.left() + col_w() + 5.0)..=w.right();
-    ui.painter().px_hline(x.clone(), r.top() + 3.0, Stroke::new(1.0f32, MFC_RULE));
-    ui.painter().px_hline(x, r.top() + 4.0, Stroke::new(1.0f32, MFC_INNER));
+    ui.painter().px_hline(x, r.top() + 3.0, Stroke::new(1.0f32, MFC_RULE));
 }
 
 /// A ribbon panel menu's separator: 4 px with the item spacing — the
@@ -281,39 +255,17 @@ pub fn panel_separator(ui: &mut egui::Ui) {
     let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, 3.0), egui::Sense::hover());
     let w = ui.max_rect();
     let x = (w.left() + col_w() + 5.0)..=w.right();
-    ui.painter().px_hline(x.clone(), r.top(), Stroke::new(1.0f32, MFC_RULE));
-    ui.painter().px_hline(x, r.top() + 1.0, Stroke::new(1.0f32, MFC_INNER));
+    ui.painter().px_hline(x, r.top(), Stroke::new(1.0f32, MFC_RULE));
 }
 
-/// The hot item's bar: 22 px, a thin amber border and a two-part gradient
-/// (VM).
+/// The hot item's bar: a `sunken` fill, radius 4, inset 2 px from the menu's edges.
 pub(crate) fn hot_bar(p: &egui::Painter, r: Rect) {
-    use crate::oscgeom::PixelLines;
-    let inner = r.shrink(1.0);
-    let mid = inner.top() + crate::dpi::s(10.0);
-    crate::lanes::gradient(p, Rect::from_min_max(inner.min, Pos2::new(inner.right(), mid)), Color32::from_rgb(255, 253, 235), Color32::from_rgb(255, 235, 172));
-    crate::lanes::gradient(p, Rect::from_min_max(Pos2::new(inner.left(), mid), Pos2::new(inner.right(), inner.bottom() - 1.0)), Color32::from_rgb(255, 213, 99), Color32::from_rgb(255, 227, 145));
-    p.px_hline(inner.x_range(), inner.bottom() - 1.0, Stroke::new(1.0f32, Color32::from_rgb(255, 248, 181)));
-    p.px_hline(r.x_range(), r.top(), Stroke::new(1.0f32, Color32::from_rgb(219, 206, 153)));
-    p.px_hline(r.x_range(), r.bottom() - 1.0, Stroke::new(1.0f32, Color32::from_rgb(215, 208, 179)));
-    p.px_vline(r.left(), r.y_range(), Stroke::new(1.0f32, Color32::from_rgb(195, 170, 121)));
-    p.px_vline(r.right() - 1.0, r.y_range(), Stroke::new(1.0f32, Color32::from_rgb(195, 170, 121)));
+    p.rect_filled(r.shrink2(Vec2::new(crate::dpi::s(2.0), 0.0)), crate::dpi::s(4.0), crate::theme::SUNKEN);
 }
 
-/// A disabled item's bar under the keyboard: the hot bar
-/// in greys (VM: a (212) top, (195) sides, 250 to 231 above the middle,
-/// 210 to 224 below, a (230) inner bottom line, a (222) bottom).
+/// A disabled item's bar under the keyboard: the same fill, paler.
 pub(crate) fn grey_bar(p: &egui::Painter, r: Rect) {
-    use crate::oscgeom::PixelLines;
-    let inner = r.shrink(1.0);
-    let mid = inner.top() + crate::dpi::s(10.0);
-    crate::lanes::gradient(p, Rect::from_min_max(inner.min, Pos2::new(inner.right(), mid)), Color32::from_gray(250), Color32::from_gray(231));
-    crate::lanes::gradient(p, Rect::from_min_max(Pos2::new(inner.left(), mid), Pos2::new(inner.right(), inner.bottom() - 1.0)), Color32::from_gray(210), Color32::from_gray(224));
-    p.px_hline(inner.x_range(), inner.bottom() - 1.0, Stroke::new(1.0f32, Color32::from_gray(230)));
-    p.px_hline(r.x_range(), r.top(), Stroke::new(1.0f32, Color32::from_gray(212)));
-    p.px_hline(r.x_range(), r.bottom() - 1.0, Stroke::new(1.0f32, Color32::from_gray(222)));
-    p.px_vline(r.left(), r.y_range(), Stroke::new(1.0f32, Color32::from_gray(195)));
-    p.px_vline(r.right() - 1.0, r.y_range(), Stroke::new(1.0f32, Color32::from_gray(195)));
+    p.rect_filled(r.shrink2(Vec2::new(crate::dpi::s(2.0), 0.0)), crate::dpi::s(4.0), crate::theme::SUNKEN.gamma_multiply(0.6));
 }
 
 /// The look of a Win32 popup menu's rows (also the view's own menus).
@@ -376,14 +328,14 @@ pub fn mark_item_icon(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enable
     let col = if enabled { MFC_TEXT } else { MFC_GREY };
     let bx = Rect::from_min_size(Pos2::new(row.left() + 2.0, rect.top() + 1.0), Vec2::splat(pitch - 2.0));
     if let Some(m) = mark {
-        // A checked item: its mark (or image) in a 20 px amber box.
-        ui.painter().rect(bx.shrink(0.5), 0.0, Color32::from_rgb(255, 227, 149), Stroke::new(1.0f32, Color32::from_rgb(242, 149, 54)));
+        // A checked item: its mark (or image) in a `checked` box with an `accent` outline; the mark in `accent`.
+        ui.painter().rect(bx.shrink(0.5), crate::dpi::s(4.0), crate::theme::CHECKED, Stroke::new(1.0f32, crate::theme::ACCENT));
         if icon.is_none() {
-            ui.painter().text(bx.center(), egui::Align2::CENTER_CENTER, m, font.clone(), col);
+            ui.painter().text(bx.center(), egui::Align2::CENTER_CENTER, m, font.clone(), if enabled { crate::theme::ACCENT } else { MFC_GREY });
         }
     }
     if let Some(paint) = icon {
-        paint(ui.painter(), Rect::from_center_size(bx.center(), Vec2::splat(side)), if enabled { Color32::from_rgb(40, 60, 130) } else { MFC_GREY });
+        paint(ui.painter(), Rect::from_center_size(bx.center(), Vec2::splat(side)), if enabled { ROW_ICON } else { MFC_GREY });
     }
     let at = Pos2::new(rect.left() + col_x, rect.center().y - galley.size().y / 2.0);
     if let Some(i) = ul {
@@ -699,10 +651,10 @@ fn scrolled<R>(ui: &mut egui::Ui, avail: f32, scroll: &mut f32, add: impl FnOnce
     let draw = |ui: &mut egui::Ui, up: bool, scroll: &mut f32| {
         let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, band), egui::Sense::hover());
         let row = Rect::from_x_y_ranges(ui.max_rect().x_range(), r.y_range());
-        ui.painter().rect(row, 0.0, Color32::from_rgb(222, 232, 239), Stroke::new(1.0f32, MFC_RULE));
+        ui.painter().rect_filled(row, 0.0, crate::theme::SUNKEN);
         let c = row.center();
         let d = if up { -1.0 } else { 1.0 };
-        ui.painter().add(egui::Shape::convex_polygon(vec![c + Vec2::new(-3.0, 1.5 * -d), c + Vec2::new(3.0, 1.5 * -d), c + Vec2::new(0.0, 1.5 * d)], MFC_TEXT, Stroke::NONE));
+        ui.painter().add(egui::Shape::convex_polygon(vec![c + Vec2::new(-3.0, 1.5 * -d), c + Vec2::new(3.0, 1.5 * -d), c + Vec2::new(0.0, 1.5 * d)], crate::theme::MUTED, Stroke::NONE));
         if ui.rect_contains_pointer(row) {
             // The timer starts when the pointer comes on the arrow and fires every 80 ms of real time.
             // Per arrow; a pass in which the pointer was not on it restarts the timer (the original kills

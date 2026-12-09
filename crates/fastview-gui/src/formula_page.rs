@@ -253,19 +253,19 @@ impl App {
     /// down the whole list; the buttons at 218).
     pub(crate) fn formula_page_ui(&mut self, ui: &mut egui::Ui, o: egui::Pos2) {
         use crate::dialogs::{dlu, win_button, dlg_font};
-        use egui::{Color32, Rect, Stroke};
+        use egui::{Rect, Stroke};
         let origin = Rect::from_min_size(o, egui::Vec2::ZERO);
         let list = dlu(origin, 7, 7, 316, 203);
         let inner = list.shrink(1.0);
         let p = ui.painter().clone();
-        p.rect_filled(list, 0.0, Color32::from_rgb(130, 135, 144));
-        p.rect_filled(inner, 0.0, Color32::WHITE);
+        p.rect_filled(list, 0.0, crate::theme::WINDOW);
+        crate::dialogs::frame_outline(&p, list);
         // At > 100 % the rows the font's height + 4 (VM, 125 %: 20 px; the
         // header stays 25), the columns in dialog units (140 / 386 px).
         let (hdr_h, row_h) = (25.0, crate::dpi::base_units().1 as f32 + 4.0);
         let (c0, c1) = (crate::dpi::dx(120.0), crate::dpi::dx(331.0));
         let cols = [(0.0, c0), (c0, c1)];
-        let grid = Stroke::new(1.0f32, Color32::from_gray(240));
+        let grid = Stroke::new(1.0f32, crate::theme::SUNKEN);
         for (x, w) in cols {
             p.vline(inner.left() + x + w - 0.5, inner.top() + hdr_h..=inner.bottom(), grid);
         }
@@ -276,8 +276,8 @@ impl App {
         }
         for ((x, w), t) in cols.into_iter().zip(["Название канала", "Формула"]) {
             let r = Rect::from_min_size(inner.min + egui::vec2(x, 0.0), egui::vec2(w, hdr_h));
-            p.vline(r.right() - 1.5, r.y_range(), Stroke::new(1.0f32, Color32::from_gray(229)));
-            p.with_clip_rect(r).text(r.left_center() + egui::vec2(crate::dpi::s(6.0), 0.0), egui::Align2::LEFT_CENTER, t, dlg_font(), Color32::BLACK);
+            p.vline(r.right() - 1.5, r.y_range(), Stroke::new(1.0f32, crate::theme::BORDER));
+            p.with_clip_rect(r).text(r.left_center() + egui::vec2(crate::dpi::s(6.0), 0.0), egui::Align2::LEFT_CENTER, t, dlg_font(), crate::theme::TEXT);
         }
         let mut double = None;
         let mut pressed_outside = false;
@@ -305,7 +305,7 @@ impl App {
             let sel = fp.selected == Some(i) && list_focus;
             let row = Rect::from_min_size(egui::pos2(inner.left(), top), egui::vec2(cols[1].0 + cols[1].1 - 1.0, row_h - 1.0));
             if sel {
-                p.rect_filled(row, 0.0, Color32::from_rgb(0, 120, 215));
+                p.rect_filled(row, 3.0, crate::theme::CHECKED);
             }
             for (col, (x, w)) in cols.into_iter().enumerate() {
                 let r = Rect::from_min_size(egui::pos2(inner.left() + x, top), egui::vec2(w - 1.0, row_h - 1.0));
@@ -320,7 +320,7 @@ impl App {
                     continue;
                 }
                 let text = if col == 0 { &fp.rows[i].0 } else { &fp.rows[i].1 };
-                p.with_clip_rect(r).text(r.left_center() + egui::vec2(crate::dpi::s(6.0), 0.0), egui::Align2::LEFT_CENTER, text, dlg_font(), if sel { Color32::WHITE } else { Color32::BLACK });
+                p.with_clip_rect(r).text(r.left_center() + egui::vec2(crate::dpi::s(6.0), 0.0), egui::Align2::LEFT_CENTER, text, dlg_font(), if sel { crate::theme::ACCENT } else { crate::theme::TEXT });
                 let resp = ui.interact(r, ui.id().with(("fp_cell", i, col)), egui::Sense::click());
                 if resp.clicked() {
                     fp.selected = Some(i);

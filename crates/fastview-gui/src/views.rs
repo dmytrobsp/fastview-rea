@@ -2180,10 +2180,9 @@ pub(crate) fn pane_title(p: Pane) -> &'static str {
 /// A docking container: the panes sit 2 px inside it, against the
 /// splitters (MFC's docking bars), not egui's 8 px panel margin; a group
 /// beside another inside the container adds none.
-/// A diagram window's WS_BORDER: 1 px of COLOR_WINDOWFRAME (VM: (100, 100,
-/// 100)) on the sides asked for — top, left, right, bottom.
+/// A diagram window's border: 1 px of `line` on the sides asked for — top, left, right, bottom.
 fn window_border(ui: &egui::Ui, r: egui::Rect, [top, left, right, bottom]: [bool; 4]) {
-    let st = egui::Stroke::new(1.0f32, egui::Color32::from_gray(100));
+    let st = egui::Stroke::new(1.0f32, crate::theme::LINE);
     let p = ui.painter();
     if top {
         p.px_hline(r.left()..=r.right() - 1.0, r.top(), st);
@@ -2235,24 +2234,17 @@ fn grip(ui: &mut egui::Ui, id: egui::Id, edge: crate::docking::Edge, size: f32, 
     None
 }
 
-/// A smart-docking marker in the VS2008 look (VM): a rounded box, white
-/// at the top to light grey, a grey edge, and a small blue-grey triangle on
-/// the box's inner side pointing to its edge; the centre one a small pane.
-/// Hot: a light blue face.
+/// A smart-docking marker, flat: a white rounded box with a `border` outline (`checked` fill and `accent` outline
+/// while hot) and a small `accent` triangle on the box's inner side pointing to its edge; the centre one a small
+/// pane.
 fn dock_marker(p: &egui::Painter, r: egui::Rect, d: crate::docking::Drop, on: bool) {
     use crate::docking::{Drop, Edge};
-    use egui::{pos2, Color32};
+    use crate::theme::{ACCENT, BORDER, CHECKED, WINDOW};
+    use egui::pos2;
     let r = r.shrink(2.0);
-    let (top, bottom) = if on { (Color32::from_rgb(232, 240, 252), Color32::from_rgb(196, 214, 240)) } else { (Color32::from_rgb(252, 252, 252), Color32::from_rgb(222, 224, 228)) };
-    let mut mesh = egui::Mesh::default();
-    for (q, c) in [(r.left_top(), top), (r.right_top(), top), (r.right_bottom(), bottom), (r.left_bottom(), bottom)] {
-        mesh.colored_vertex(q, c);
-    }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    p.add(egui::Shape::mesh(mesh));
-    p.rect_stroke(r, 4.0, egui::Stroke::new(1.0f32, Color32::from_rgb(166, 170, 178)));
-    let ink = Color32::from_rgb(112, 132, 188);
+    p.rect_filled(r, crate::theme::RADIUS, if on { CHECKED } else { WINDOW });
+    p.rect_stroke(r, crate::theme::RADIUS, egui::Stroke::new(1.0f32, if on { ACCENT } else { BORDER }));
+    let ink = ACCENT;
     let (c, h) = (r.center(), 5.0);
     let edge = match d {
         Drop::Edge(e, _) | Drop::Beside(e) => Some(e),
@@ -2265,7 +2257,7 @@ fn dock_marker(p: &egui::Painter, r: egui::Rect, d: crate::docking::Drop, on: bo
         Some(Edge::Right) => [pos2(r.left() + 7.0, c.y - h), pos2(r.left() + 7.0, c.y + h), pos2(r.left() + 7.0 + h, c.y)],
         None => {
             let w = egui::Rect::from_center_size(c, egui::vec2(16.0, 14.0));
-            p.rect(w, 0.0, Color32::WHITE, egui::Stroke::new(1.0f32, ink));
+            p.rect(w, 0.0, WINDOW, egui::Stroke::new(1.0f32, ink));
             p.rect_filled(egui::Rect::from_min_size(w.min, egui::vec2(16.0, 3.0)), 0.0, ink);
             return;
         }
@@ -2381,41 +2373,24 @@ fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pin
     act
 }
 
-/// An auto-hide strip button in `rect`: the pane's title, written down a
-/// side strip or along a top / bottom one. The front pane of its group is
-/// the warm gradient (VM: (255, 243, 199) to (255, 220, 122), across a side
-/// strip left to right, down a bottom one bottom to top), the others the
-/// strip's own colour; every one framed (185, 208, 237).
+/// An auto-hide strip button in `rect`, flat: the pane's title, written down a side strip or along a top / bottom
+/// one. The front pane of its group (and a hot one) on `checked` with an `accent` outline, the others on `sunken`
+/// with a `border` one; the ink `text`.
 fn strip_button(p: &egui::Painter, rect: egui::Rect, title: &str, vertical: bool, front: bool, hot: bool) {
-    use egui::epaint::{Mesh, Vertex, WHITE_UV};
+    use crate::theme::{ACCENT, BORDER, CHECKED, SUNKEN, TEXT};
     let font = egui::FontId::proportional(crate::dpi::font(11.0));
-    let ink = egui::Color32::from_rgb(30, 30, 30);
-    let galley = p.layout_no_wrap(title.to_owned(), font, ink);
-    let frame = egui::Color32::from_rgb(185, 208, 237);
-    let (light, dark) = if front || hot { (egui::Color32::from_rgb(255, 243, 199), egui::Color32::from_rgb(255, 220, 122)) } else { (egui::Color32::from_rgb(213, 228, 242), egui::Color32::from_rgb(196, 220, 250)) };
-    let inner = rect.shrink(1.0);
-    let mut mesh = Mesh::default();
-    // The light end first: the left of a side strip, the bottom of the
-    // others.
-    let (c, pts) = if vertical {
-        ([light, dark, dark, light], [inner.left_top(), inner.right_top(), inner.right_bottom(), inner.left_bottom()])
-    } else {
-        ([dark, dark, light, light], [inner.left_top(), inner.right_top(), inner.right_bottom(), inner.left_bottom()])
-    };
-    for (pos, color) in pts.into_iter().zip(c) {
-        mesh.vertices.push(Vertex { pos, uv: WHITE_UV, color });
-    }
-    mesh.indices.extend([0, 1, 2, 0, 2, 3]);
-    p.add(mesh);
-    p.rect_stroke(rect, 0.0, egui::Stroke::new(1.0f32, frame));
+    let galley = p.layout_no_wrap(title.to_owned(), font, TEXT);
+    let on = front || hot;
+    p.rect_filled(rect, 0.0, if on { CHECKED } else { SUNKEN });
+    p.rect_stroke(rect, 0.0, egui::Stroke::new(1.0f32, if on { ACCENT } else { BORDER }));
     // A stub's title starts at its edge and is cut by it.
     let text = p.with_clip_rect(rect);
     let lead = if front { 8.0 } else { 3.0 };
     if vertical {
         let at = egui::pos2(rect.center().x + galley.size().y / 2.0, rect.top() + lead);
-        text.add(egui::epaint::TextShape::new(at, galley, ink).with_angle(std::f32::consts::FRAC_PI_2));
+        text.add(egui::epaint::TextShape::new(at, galley, TEXT).with_angle(std::f32::consts::FRAC_PI_2));
     } else {
-        text.galley(rect.left_center() + egui::vec2(lead, -galley.size().y / 2.0), galley, ink);
+        text.galley(rect.left_center() + egui::vec2(lead, -galley.size().y / 2.0), galley, TEXT);
     }
 }
 
