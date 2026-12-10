@@ -175,8 +175,8 @@ fn decode(bytes: &[u8]) -> String {
         .map(|&b| match b {
             0..=0x7f => b as char,
             0xc0..=0xff => char::from_u32(0x410 + u32::from(b - 0xc0)).unwrap_or('?'),
-            0xa8 => 'Ё',
-            0xb8 => 'ё',
+            0xa8 => 'Ё', // not translated: Windows-1251 letters of a record's header text
+            0xb8 => 'ё', // not translated: Windows-1251 letters of a record's header text
             _ => '?',
         })
         .collect()
