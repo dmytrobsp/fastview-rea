@@ -2849,13 +2849,14 @@ mod window_tests {
         assert_eq!(small, min_client_at(192), "the clamped first run is exactly the smallest window");
     }
 
-    /// #147: on a first run's frame ours' MDI area at every display scale. The widths were the original's (230, 230,
-    /// 229) until the docking chrome's dividers grew with the display (#155: 230, 228, 226); the heights, 179 / 152 / 126, were the original's 140 / 113 / 86 plus the room of the parameters bar
+    /// #147, #155: on a first run's frame ours' MDI area at every display scale. This pins OUR layout, not the
+    /// original's (the original no longer binds): the docks' create sizes (500 / 200) and the dividers grow with the
+    /// display, the area keeps 200 pt where the frame is wide enough (the blocks' floor is 100 pt); the widths 230, 253, 303, 279, 251 at 100 / 125 / 150 / 175 / 200 %. The heights, 179 / 152 / 126, were the original's 140 / 113 / 86 plus the room of the parameters bar
     /// removed in 0.7.3 (#319) and are now set by the 18 pt status bar and the 23 pt tab strip of the CASTOR layout.
     #[test]
-    fn a_first_runs_mdi_area_is_the_originals_at_every_scale() {
+    fn a_first_runs_mdi_area_follows_the_display_at_every_scale() {
         // (the heights were pinned under the old ribbon; the CASTOR ribbon's height replaces it: the area starts 6 px under it)
-        for (dpi, work, want) in [(96u32, [1280.0, 752.0], 230.0), (120, [1280.0, 740.0], 228.0), (144, [1280.0, 728.0], 226.0)] {
+        for (dpi, work, want) in [(96u32, [1280.0, 752.0], 230.0), (120, [1280.0, 740.0], 253.0), (144, [1280.0, 728.0], 303.0), (168, [1280.0, 716.0], 279.0), (192, [1280.0, 704.0], 251.0)] {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
@@ -2888,15 +2889,14 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// #147: restored maximised after the first run, ours' MDI area is 566 × 398, 568 × 373, 571 × 350 at 100 / 125 /
-    /// 150 % (the original's heights 359 / 334 / 310 plus the removed parameters bar, #319; the maximised frame's client the work
-    /// area, Частотная keeping the half of the first-run span).
-    /// With the dividers grown with the display (#155) the widths are 566, 566, 568.
+    /// #147, #155: restored maximised after the first run, ours' MDI area (our layout, not the original's: the create
+    /// sizes and dividers follow the display, the area keeps 200 pt): the widths are 566, 591, 645, 623, 597 at 100 /
+    /// 125 / 150 / 175 / 200 %, the heights the work area's less the ribbon and the status bar.
     #[test]
-    fn a_maximised_frames_mdi_area_is_the_originals_at_every_scale() {
+    fn a_maximised_frames_mdi_area_follows_the_display_at_every_scale() {
         // (the heights were pinned under the old ribbon; the CASTOR ribbon's height replaces it: the area runs from 6 px
         // under it to the status bar)
-        for (dpi, work, want) in [(96u32, [1280.0, 752.0], 566.0), (120, [1280.0, 740.0], 566.0), (144, [1280.0, 728.0], 568.0)] {
+        for (dpi, work, want) in [(96u32, [1280.0, 752.0], 566.0), (120, [1280.0, 740.0], 591.0), (144, [1280.0, 728.0], 645.0), (168, [1280.0, 716.0], 623.0), (192, [1280.0, 704.0], 597.0)] {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
@@ -2910,6 +2910,22 @@ mod window_tests {
             }
             assert_eq!(app.mdi_area.width(), want, "dpi {dpi}: {:?}", app.mdi_area);
             assert_eq!(app.mdi_area.top(), ribbon::total_h() + dpi::s(6.0), "dpi {dpi}: {:?}", app.mdi_area);
+        }
+        dpi::set(96);
+    }
+
+    /// #155: at 1280 x 720 the docks' create sizes, grown with the display, leave the documents' area its minimum
+    /// width (200 pt) at 100 / 125 / 165 / 200 %.
+    #[test]
+    fn the_mdi_area_keeps_its_room_at_1280_by_720() {
+        for dpi_step in [96u32, 120, 158, 192] {
+            dpi::set(dpi_step);
+            let ctx = egui::Context::default();
+            let mut app = demo(&[]);
+            for _ in 0..4 {
+                frames_held(&mut app, &ctx, Vec2::new(1280.0, 720.0), vec![vec![]], egui::Modifiers::NONE);
+            }
+            assert!(app.mdi_area.width() >= dpi::s(docking::MDI_MIN_PT) - 1.0, "{dpi_step} dpi: {:?}", app.mdi_area);
         }
         dpi::set(96);
     }

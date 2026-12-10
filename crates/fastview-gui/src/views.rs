@@ -565,7 +565,7 @@ impl App {
         let across = matches!(edge, Edge::Left | Edge::Right);
         let mut ext = match hd.extent {
             Some(e) => e,
-            None if !across && (inside.len() > 1 || natural > 200.0) => 300.0,
+            None if !across && (inside.len() > 1 || natural > crate::dpi::s(200.0)) => crate::dpi::s(300.0),
             None => natural,
         };
         // Docked at its create size (no saved one), a block is capped once
@@ -576,6 +576,9 @@ impl App {
         if hd.extent.is_none() {
             let avail = ctx.available_rect();
             ext = crate::docking::start_extent(ext, if across { avail.width() } else { avail.height() });
+            if across {
+                ext = crate::docking::keep_mdi_room(ext, avail.width());
+            }
             self.docks[h.unit].extent = Some(ext);
         }
         let body = |app: &mut App, ui: &mut egui::Ui| app.dock_slot(ui, h, edge, &parents);
@@ -2027,11 +2030,7 @@ pub(crate) struct DockView {
 impl DockView {
     /// Its create size across its edge: 500, Частотная alone 200.
     fn natural(&self) -> f32 {
-        if self.mask == [false, false, false, true] {
-            200.0
-        } else {
-            500.0
-        }
+        crate::dpi::s(if self.mask == [false, false, false, true] { 200.0 } else { 500.0 })
     }
 }
 

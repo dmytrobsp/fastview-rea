@@ -197,6 +197,21 @@ pub fn start_extent(size: f32, span: f32) -> f32 {
     }
 }
 
+/// The width the documents' area keeps at least when a block docks at its create size beside it: two record
+/// tabs at their narrowest and the list button (200 pt), on the display's scale. A create size grown with the
+/// display (#155) would otherwise squeeze the area at 1280 wide.
+pub const MDI_MIN_PT: f32 = 200.0;
+/// The narrowest a block is clamped to by [`keep_mdi_room`] (100 pt).
+pub const CLAMPED_MIN_PT: f32 = 100.0;
+
+/// `size`, a block's width at its create size, clamped so that `span` (the width the earlier blocks leave) keeps
+/// [`MDI_MIN_PT`] for the documents, the block staying at least [`CLAMPED_MIN_PT`] wide.
+pub fn keep_mdi_room(size: f32, span: f32) -> f32 {
+    // (the dividers between the area and the blocks take 6 pt of the span)
+    let (room, floor) = (crate::dpi::s(MDI_MIN_PT + 6.0), crate::dpi::s(CLAMPED_MIN_PT));
+    size.min((span - room).max(floor)).min(size.max(floor))
+}
+
 /// Swap two tabs of a strip's order (`0x100690b4`).
 pub fn swap_tabs<T: PartialEq + Copy>(order: &mut [T], a: T, b: T) {
     if let (Some(i), Some(j)) = (order.iter().position(|&x| x == a), order.iter().position(|&x| x == b)) {
@@ -307,7 +322,12 @@ impl Dockable {
 
     /// The recent floating rect, or the create rect at `origin`.
     pub fn float_at(&self, origin: Pos2) -> Rect {
-        self.float_rect.unwrap_or_else(|| Rect::from_min_size(origin, self.create))
+        self.float_rect.unwrap_or_else(|| Rect::from_min_size(origin, self.create_size()))
+    }
+
+    /// The create size on this display: the stored (100 %) size through the display scale.
+    pub fn create_size(&self) -> Vec2 {
+        Vec2::new(crate::dpi::s(self.create.x), crate::dpi::s(self.create.y))
     }
 
     /// A caption double-click (`0x100886dd`): floating → back to its dock,
@@ -594,7 +614,7 @@ impl Docks {
                 let docked = |c: &&Unit| self[**c].place == Place::Docked;
                 let Some(&taker) = beside.iter().filter(docked).find(|&&c| shown(c)).or_else(|| beside.iter().find(docked)) else { return };
                 let Spot::Beside(_, side) = self[taker].spot else { return };
-                let size = |d: &Dockable, vertical: bool| d.extent.unwrap_or(if vertical { d.create.x } else { d.create.y });
+                let size = |d: &Dockable, vertical: bool| d.extent.unwrap_or_else(|| { let c = d.create_size(); if vertical { c.x } else { c.y } });
                 let (container, mut share) = (size(&self[u], edge.vertical()), size(&self[taker], side.vertical()));
                 // The slot's gap to its neighbour is part of the share
                 // (`SLOT_GAP_PX`).
@@ -1037,6 +1057,33 @@ mod tests {
         assert_eq!(back, d);
     }
 
+    /// The create sizes follow the display (#155), clamped so the documents' area keeps its width.
+    #[test]
+    fn the_create_sizes_follow_the_display_and_leave_the_documents_room() {
+        for (dpi, k) in [(96u32, 1.0f32), (120, 1.25), (158, 1.65), (192, 2.0)] {
+            crate::dpi::set(dpi);
+            let d = Docks::default();
+            assert_eq!(d[Unit::Vector].create_size(), Vec2::splat((500.0 * crate::dpi::k()).round()), "{dpi}: 500 on this display");
+            assert_eq!(d[Unit::Frequency].create_size(), Vec2::splat((200.0 * crate::dpi::k()).round()), "{dpi}");
+            assert!((crate::dpi::k() - k).abs() < 0.02, "{dpi}");
+            assert_eq!(d[Unit::Vector].float_at(Pos2::new(10.0, 80.0)).size(), d[Unit::Vector].create_size(), "{dpi}: the mini-frame");
+            // At 1280 wide, two blocks on the right: the second leaves the area its minimum.
+            let first = keep_mdi_room(start_extent(d[Unit::Vector].create_size().x, 1280.0), 1280.0);
+            let second = keep_mdi_room(start_extent(d[Unit::Differential].create_size().x, 1280.0 - first), 1280.0 - first);
+            let area = 1280.0 - first - second;
+            assert!(area >= crate::dpi::s(MDI_MIN_PT + 6.0) - 1.0, "{dpi}: the area is {area}");
+            assert!(second >= crate::dpi::s(CLAMPED_MIN_PT) - 1.0, "{dpi}: the block keeps {second}");
+        }
+        crate::dpi::set(96);
+        // 100 %: nothing is clamped where the area is wide.
+        assert_eq!(keep_mdi_room(390.0, 780.0), 390.0);
+        // A pane that would squeeze the area is cut, down to its floor.
+        crate::dpi::set(158);
+        assert_eq!(keep_mdi_room(320.0, 640.0), 640.0 - crate::dpi::s(MDI_MIN_PT + 6.0));
+        assert_eq!(keep_mdi_room(320.0, 400.0), crate::dpi::s(CLAMPED_MIN_PT));
+        crate::dpi::set(96);
+    }
+
     /// The start-up docking (`0x474e10`, L9.165): Векторная right first,
     /// Круговая its tab, Дифференциальная right inside it, Частотная bottom.
     #[test]
@@ -1118,7 +1165,7 @@ mod tests {
             let now = press - Vec2::new(0.0, reach + 1.0);
             assert!(d.drag_detach(press, now, pane, Pos2::ZERO), "{dpi}");
             let r = d.float_rect.unwrap();
-            assert_eq!(r.size(), d.create, "{dpi}: the create size is the stored one");
+            assert_eq!(r.size(), d.create_size(), "{dpi}: the create size, scaled");
             assert_eq!(now.x - r.left(), r.width() - cap, "{dpi}: kept a caption's height from the frame's right edge");
             assert_eq!(now.y - r.top(), cap - 1.0, "{dpi}: the caption row stays under the pointer");
         }
