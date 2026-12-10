@@ -620,7 +620,7 @@ pub fn win_radio_en(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool, enabl
         p.circle_stroke(c, rad - 0.5, Stroke::new(1.0f32, if enabled { LINE } else { BORDER }));
     }
     let ink = if enabled { TEXT } else { off_ink() };
-    let (shown, font) = fit_dlg(ui, text, r.width() - crate::dpi::dlg_x(16.0));
+    let (shown, font) = fit_dlg(ui, text, r.width() - crate::dpi::s(16.0));
     let t = ui.painter().text(Pos2::new(r.left() + crate::dpi::s(16.0), c.y), egui::Align2::LEFT_CENTER, shown, font, ink);
     if focused && cues(ui) {
         focus_rect(p, t.expand2(Vec2::new(1.0, 1.0)));
@@ -2361,6 +2361,37 @@ mod tests {
             let whole = texts(&ctx, |ui| draw(ui, wide, long));
             assert!(whole.iter().any(|t| t == long), "{name}: {whole:?}");
         }
+    }
+
+    /// A radio button's text, however tightly it fits, ends inside its rectangle at every scaling step: the room is
+    /// taken from the same offset the text starts at (the disc and its gap, scaled like the disc).
+    #[test]
+    fn a_radio_text_never_ends_past_its_rectangle() {
+        let _g = crate::i18n::isolate();
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let text = "A radio text of middling length";
+        for dpi in [96, 120, 144, 158, 192] {
+            crate::dpi::set(dpi);
+            let mut w = crate::dpi::s(16.0) + 60.0;
+            while w < crate::dpi::s(16.0) + 400.0 {
+                w += 0.5;
+                let r = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(w, 20.0));
+                let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 400.0))), ..Default::default() }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        win_radio_en(ui, r, text, false, true);
+                    });
+                });
+                for c in &out.shapes {
+                    if let egui::epaint::Shape::Text(t) = &c.shape {
+                        let end = t.pos.x + t.galley.size().x;
+                        assert!(end <= r.right() + 0.01, "at {dpi} dpi, width {w}: the text ends at {end}, past {}", r.right());
+                    }
+                }
+            }
+        }
+        crate::dpi::set(96);
     }
 
     /// A message box as user32 runs it: ← from the first button goes round

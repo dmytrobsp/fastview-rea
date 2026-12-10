@@ -918,8 +918,6 @@ diag-axis-diff = Iдиф
 # An axis end label: name, value and unit.
 diag-axis-value = { " " }{ $axis }: { $value } { $unit }
 
-# The unit of a value in per-unit terms (relative to the nominal) on the differential diagram.
-
 pair-title-diff = Задати відповідність між диференційним і гальмівним струмами
 
 pair-title-rx = Задати відповідність між активним і реактивним опорами
