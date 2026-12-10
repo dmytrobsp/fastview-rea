@@ -236,10 +236,15 @@ impl PlaneView {
     /// larger characteristic extent stays under 400 px — an empty plane has
     /// no finite scale and refuses both; at `z′ ≤ 1` the pans reset to 0.
     pub fn zoom(&mut self, zoom_in: bool, char_max: f64, ppu_at: impl Fn(f64) -> Option<f64>) -> bool {
+        self.zoom_k(zoom_in, char_max, ppu_at, 1.0)
+    }
+
+    /// [`zoom`](Self::zoom) with the 400 px gate scaled by `k` (the display scale on screen, 1 on paper).
+    pub fn zoom_k(&mut self, zoom_in: bool, char_max: f64, ppu_at: impl Fn(f64) -> Option<f64>, k: f64) -> bool {
         let z = self.z * if zoom_in { 1.5 } else { 0.6666666666666666 };
         let Some(ppu) = ppu_at(self.z) else { return false };
         let px = ppu * z / self.z * char_max;
-        if px.is_nan() || px >= ZOOM_IN_LIMIT_PX {
+        if px.is_nan() || px >= ZOOM_IN_LIMIT_PX * k {
             return false;
         }
         self.z = z;
@@ -390,9 +395,11 @@ pub fn frame_runs(spans: &[(i32, f32, f32)]) -> Vec<(i32, i32, i32)> {
 /// Does the plane's zoom snap back to 1 (`0x43b72f`–`0x43b78e`)? The larger
 /// characteristic extent × the Ω pixels per unit over 800 — an Ω scale
 /// with no extent is +∞ (a positive extent resets, none gives NaN: no).
-pub fn zoom_resets(char_max: f64, ppu: Option<f64>) -> bool {
+///
+/// The 800 px limit is scaled by `k` (the display scale on screen, 1 on paper).
+pub fn zoom_resets(char_max: f64, ppu: Option<f64>, k: f64) -> bool {
     match ppu {
-        Some(p) => char_max * p > ZOOM_RESET_PX,
+        Some(p) => char_max * p > ZOOM_RESET_PX * k,
         None => char_max > 0.0,
     }
 }
@@ -414,13 +421,13 @@ pub struct VectorLayout {
 
 /// `rect` = (left, top, right, bottom); `m` = 6·s, `cy` the font's "Ay"
 /// height, `h` = ⌊3·cy/2⌋, `off` the header box's x offset, `count` the
-/// shown phasors.
-pub fn vector_layout((left, top, right, bottom): (f32, f32, f32, f32), m: f32, cy: f32, h: f32, off: f32, count: usize, values: bool) -> VectorLayout {
+/// shown phasors, `ten` the header's top offset (10, scaled on screen).
+pub fn vector_layout((left, top, right, bottom): (f32, f32, f32, f32), m: f32, cy: f32, h: f32, off: f32, count: usize, values: bool, ten: f32) -> VectorLayout {
     let table = values && (count as f32 + 6.0) * h < bottom - top;
     let b = if table { bottom - 2.0 * m - count as f32 * (m + cy) } else { bottom - (m + cy) };
     let w = right - left;
     let y = b - top - m;
-    let hb = m + 2.0 * h + 10.0;
+    let hb = m + 2.0 * h + ten;
     let dx = off - m - w / 2.0;
     let r1 = (dx * dx + (hb - y) * (hb - y)) / (2.0 * (y - hb));
     let r1 = if r1.is_nan() { f32::INFINITY } else { r1 };
@@ -648,6 +655,8 @@ pub struct FreqGeom {
     pub right: i32,
     pub bottom: i32,
     pub s: i32,
+    /// On the screen the lengths in `px` follow the display scale (`s` is 1 then); on paper they are `s` times.
+    pub screen: bool,
     pub h: i32,
     /// `R.bottom − 20·s`: the name band's top.
     pub b: i32,
@@ -660,15 +669,25 @@ pub struct FreqGeom {
     pub u: i32,
 }
 
-pub fn freq_geom((left, top, right, bottom): (i32, i32, i32, i32), s: i32, n: usize, k: usize, h: i32) -> Option<FreqGeom> {
+pub fn freq_geom(rect: (i32, i32, i32, i32), s: i32, n: usize, k: usize, h: i32) -> Option<FreqGeom> {
+    freq_geom_on(rect, s, false, n, k, h)
+}
+
+/// [`freq_geom`] on the screen: the 100 % lengths follow the display scale (`dpi::s`).
+pub fn freq_geom_screen(rect: (i32, i32, i32, i32), n: usize, k: usize, h: i32) -> Option<FreqGeom> {
+    freq_geom_on(rect, 1, true, n, k, h)
+}
+
+fn freq_geom_on((left, top, right, bottom): (i32, i32, i32, i32), s: i32, screen: bool, n: usize, k: usize, h: i32) -> Option<FreqGeom> {
     if n == 0 {
         return None;
     }
-    let b = bottom - 20 * s;
-    let panel_w = (right - 12 * s - left) / n as i32;
+    let px = |v: i32| if screen { crate::dpi::s(v as f32) as i32 } else { v * s };
+    let b = bottom - px(20);
+    let panel_w = (right - px(12) - left) / n as i32;
     let slot = panel_w / (k as i32 + 1);
-    let (bar, inset) = if slot > 10 * s { (10 * s, (slot - 10 * s) / 2) } else { (slot, 0) };
-    Some(FreqGeom { left, top, right, bottom, s, h, b, panel_w, slot, bar, inset, u: b - 30 * s - h - top })
+    let (bar, inset) = if slot > px(10) { (px(10), (slot - px(10)) / 2) } else { (slot, 0) };
+    Some(FreqGeom { left, top, right, bottom, s, screen, h, b, panel_w, slot, bar, inset, u: b - px(30) - h - top })
 }
 
 /// How the frequency panels are placed (`0x46f5a0`): one row on screen;
@@ -691,6 +710,15 @@ pub struct FreqTiling {
 }
 
 impl FreqGeom {
+    /// A length given at 100 % (device pixels at s = 1): scaled by the print scale, or on the screen by the display's.
+    pub fn px(&self, v: i32) -> i32 {
+        if self.screen {
+            crate::dpi::s(v as f32) as i32
+        } else {
+            v * self.s
+        }
+    }
+
     /// `H = B − R.top`.
     pub fn plot_h(&self) -> i32 {
         self.b - self.top
@@ -720,8 +748,7 @@ impl FreqGeom {
                 fac = if m == a2 { 1.0 } else { (a1 / a2).sqrt() };
             }
         }
-        let s = self.s;
-        let panel_w = (self.right - 12 * s - self.left) / cols;
+        let panel_w = (self.right - self.px(12) - self.left) / cols;
         let row_h = h / rows;
         let fit = f64::from(h) * f64::from(cw) / (f64::from(ch) * n as f64 * f64::from(rows));
         let e = if fit.is_finite() { ((f64::from(panel_w) - fit).floor() as i32 / 2).max(0) } else { 0 };
@@ -733,7 +760,7 @@ impl FreqGeom {
         } else {
             // A hidden pane (the original divides by zero): our guard.
             let sl = (panel_w - 2 * e) / (k as i32 + 1);
-            (sl, sl.min(10 * s))
+            (sl, sl.min(self.px(10)))
         };
         FreqTiling { rows, cols, panel_w, row_h, f: fac, e, slot, bar, inset: (slot - bar) / 2, slot1: panel_w / (k as i32 + 1) }
     }
@@ -747,12 +774,12 @@ impl FreqTiling {
 
     /// Bar slot `k` of column `c`, from R.left.
     pub fn slot_left(&self, g: &FreqGeom, c: i32, k: usize) -> i32 {
-        c * self.panel_w + 12 * g.s + self.e + k as i32 * (self.slot - 1)
+        c * self.panel_w + g.px(12) + self.e + k as i32 * (self.slot - 1)
     }
 
     /// X label `k` of column `c`, from R.left (no inset, the uninset slot).
     pub fn label_left(&self, g: &FreqGeom, c: i32, k: usize) -> i32 {
-        c * self.panel_w + 12 * g.s + k as i32 * (self.slot1 - 1)
+        c * self.panel_w + g.px(12) + k as i32 * (self.slot1 - 1)
     }
 
     /// Row `r`'s bottom `R.top + (r+1)·rowH` (B on screen).
@@ -763,7 +790,7 @@ impl FreqTiling {
     /// The usable bar height `H·f/rows − 30·s − h` (the skip test uses
     /// the whole `H − 30·s − h`).
     pub fn u(&self, g: &FreqGeom) -> f64 {
-        f64::from(g.plot_h()) * self.f / f64::from(self.rows) - f64::from(30 * g.s + g.h)
+        f64::from(g.plot_h()) * self.f / f64::from(self.rows) - f64::from(g.px(30) + g.h)
     }
 
     /// A bar's top offset in its cell: `round((1 − v/max)·U)` (half up)
@@ -777,7 +804,7 @@ impl FreqTiling {
 
     /// The swatch's left edge of column `c` for a name `w_name` wide.
     pub fn swatch_x(&self, g: &FreqGeom, c: i32, w_name: i32) -> i32 {
-        g.left + c * self.panel_w + 6 * g.s + (self.panel_w - w_name - 10 * g.s) / 2
+        g.left + c * self.panel_w + g.px(6) + (self.panel_w - w_name - g.px(10)) / 2
     }
 }
 
@@ -810,12 +837,12 @@ mod tests {
     fn vector_layout_clears_the_header() {
         // 400 × 300, legend band: b = 300 − (6 + 14); the header corner
         // (250 − 6, 58) bounds R to 112; centre y min(274 − 112, 140 + 20).
-        let l = vector_layout((0.0, 0.0, 400.0, 300.0), 6.0, 14.0, 21.0, 250.0, 3, false);
+        let l = vector_layout((0.0, 0.0, 400.0, 300.0), 6.0, 14.0, 21.0, 250.0, 3, false, 10.0);
         assert_eq!((l.b, l.table, l.r, l.cx, l.cy), (280.0, false, 112.0, 200.0, 160.0));
         // The values table: 2m + 3·(m + cy) high while (3 + 6)·h fits.
-        let t = vector_layout((0.0, 0.0, 400.0, 300.0), 6.0, 14.0, 21.0, 250.0, 3, true);
+        let t = vector_layout((0.0, 0.0, 400.0, 300.0), 6.0, 14.0, 21.0, 250.0, 3, true, 10.0);
         assert_eq!((t.b, t.table), (228.0, true));
-        assert!(!vector_layout((0.0, 0.0, 400.0, 150.0), 6.0, 14.0, 21.0, 250.0, 3, true).table, "no room: the legend");
+        assert!(!vector_layout((0.0, 0.0, 400.0, 150.0), 6.0, 14.0, 21.0, 250.0, 3, true, 10.0).table, "no room: the legend");
     }
 
     #[test]
