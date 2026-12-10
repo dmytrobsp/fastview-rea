@@ -481,9 +481,9 @@ lane-stat-rms = RMS:
 lane-stat-h1 = H1:
 lane-stat-min = Min:
 lane-stat-max = Max:
-lane-toggle-dc-tip = Remove the DC component of this channel
-lane-toggle-invert-tip = Invert this channel
-lane-toggle-rms-tip = RMS value of this channel
+lane-marker-dc-tip = Turn off DC removal
+lane-marker-invert-tip = Turn off inversion
+lane-marker-rms-tip = Turn off the RMS display
 # The unit after every label of the time ruler.
 unit-us = µs
 unit-ms = ms

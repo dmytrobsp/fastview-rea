@@ -1601,7 +1601,7 @@ impl App {
                     cut_hover = Some(full);
                 }
             }
-            if let Some(t) = hover.filter(|_| !menu_busy && !is_discrete(doc, r)).and_then(|p| crate::laneheader::toggle_at(p, client.left(), left_w, top, h)) {
+            if let Some(t) = hover.filter(|_| !menu_busy && !is_discrete(doc, r)).and_then(|p| crate::laneheader::toggle_at(doc, &r.members, p, client.left(), left_w, top, h)) {
                 cut_hover = Some(t.tip());
             }
             if let (Lane::Analog(i), Some((ri, _))) = (lane, &self.rename_edit) {
@@ -1753,7 +1753,7 @@ impl App {
         // A press on one of an analog lane's toggles: the lane's channels and the toggle.
         let toggle_hit = |pos: Pos2| {
             rows.iter().zip(&tops).filter(|(r, &t)| pos.y >= t && pos.y < t + r.h && !is_discrete(doc, r)).find_map(|(r, &t)| {
-                crate::laneheader::toggle_at(pos, client.left(), left_w, t, r.h).map(|tg| (r.members.clone(), tg))
+                crate::laneheader::toggle_at(doc, &r.members, pos, client.left(), left_w, t, r.h).map(|tg| (r.members.clone(), tg))
             })
         };
         let (pressed_l, pressed_r, press_pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.secondary_pressed(), press_pos(i)));
@@ -4894,10 +4894,12 @@ mod menu_tests {
         8.0 + lane_layout(h.doc(), h.app.y_analog)[..li].iter().map(|r| r.h).sum::<f32>()
     }
 
+    /// The centre of lane `li`'s marker `t`, which must be shown.
     fn toggle_pos(h: &Harness, li: usize, t: crate::laneheader::Toggle) -> Pos2 {
         let rows = lane_layout(h.doc(), h.app.y_analog);
-        let rects = crate::laneheader::toggle_rects(&crate::laneheader::metrics(), 8.0, h.app.view_left, lane_top(h, li), rows[li].h);
-        rects[crate::laneheader::TOGGLES.iter().position(|x| *x == t).unwrap()].center()
+        let on = crate::laneheader::markers_on(h.doc(), &rows[li].members);
+        let rects = crate::laneheader::marker_rects(&crate::laneheader::metrics(), 8.0, h.app.view_left, lane_top(h, li), rows[li].h, &on);
+        rects.iter().find(|(x, _)| *x == t).expect("the marker is shown").1.center()
     }
 
     /// The text shapes of the last frame: (text, colour, position).
@@ -4911,45 +4913,94 @@ mod menu_tests {
             .collect()
     }
 
-    /// The toggles act on their own lane's channel only, not on the selection or the other lanes.
+    /// A marker click switches its function off for its own lane's channel only, not for the selection or the other
+    /// lanes (the maintainer, 2026-12-10: the markers are shown only while on).
     #[test]
-    fn a_toggle_acts_on_its_channel_only() {
+    fn a_marker_click_turns_off_its_channel_only() {
         use crate::laneheader::Toggle;
         crate::dpi::set(96);
         let mut h = Harness::new();
-        h.app.active_doc_mut().unwrap().selection = [ChanKey::Analog(1), ChanKey::Analog(2)].into_iter().collect();
+        let d = h.app.active_doc_mut().unwrap();
+        d.selection = [ChanKey::Analog(1), ChanKey::Analog(2)].into_iter().collect();
+        for i in 0..3 {
+            d.chans[i].invert = true;
+            d.chans[i].remove_dc = true;
+            d.chans[i].mode = ValueMode::Rms;
+        }
+        h.frame(vec![]);
         h.button(toggle_pos(&h, 0, Toggle::Invert), egui::PointerButton::Primary);
         let d = h.doc();
-        assert!(d.chans[0].invert && !d.chans[1].invert && !d.chans[2].invert, "-1 on lane 0 only");
+        assert!(!d.chans[0].invert && d.chans[1].invert && d.chans[2].invert, "-1 off on lane 0 only");
         assert_eq!(d.selection, [ChanKey::Analog(1), ChanKey::Analog(2)].into_iter().collect(), "the selection is left alone");
         h.button(toggle_pos(&h, 0, Toggle::Dc), egui::PointerButton::Primary);
-        assert!(h.doc().chans[0].remove_dc && !h.doc().chans[1].remove_dc);
-        h.button(toggle_pos(&h, 0, Toggle::Invert), egui::PointerButton::Primary);
-        assert!(!h.doc().chans[0].invert, "a second click clears it");
-        // RMS: on, off; from the first-harmonic mode a click sets RMS.
-        h.button(toggle_pos(&h, 1, Toggle::Rms), egui::PointerButton::Primary);
-        assert_eq!(h.doc().chans[1].mode, ValueMode::Rms);
-        assert_eq!(h.doc().chans[0].mode, ValueMode::Instant);
-        assert!(crate::laneheader::toggle_checked(h.doc(), &[ChanKey::Analog(1)], Toggle::Rms));
+        assert!(!h.doc().chans[0].remove_dc && h.doc().chans[1].remove_dc);
         h.button(toggle_pos(&h, 1, Toggle::Rms), egui::PointerButton::Primary);
         assert_eq!(h.doc().chans[1].mode, ValueMode::Instant);
+        assert_eq!(h.doc().chans[0].mode, ValueMode::Rms);
+        assert_eq!(h.doc().chans[2].mode, ValueMode::Rms);
+        // First-harmonic mode shows no RMS marker; a click where it would be does not set RMS.
         h.app.active_doc_mut().unwrap().chans[1].mode = ValueMode::FirstHarmonic;
-        assert!(!crate::laneheader::toggle_checked(h.doc(), &[ChanKey::Analog(1)], Toggle::Rms), "RMS is checked only in RMS mode");
-        h.button(toggle_pos(&h, 1, Toggle::Rms), egui::PointerButton::Primary);
-        assert_eq!(h.doc().chans[1].mode, ValueMode::Rms);
+        assert!(!crate::laneheader::toggle_checked(h.doc(), &[ChanKey::Analog(1)], Toggle::Rms), "RMS is on only in RMS mode");
+        h.app.lane_toggle(&[ChanKey::Analog(1)], Toggle::Rms);
+        assert_eq!(h.doc().chans[1].mode, ValueMode::FirstHarmonic, "a marker that is not on does nothing");
     }
 
-    /// A group's toggle row acts on every member.
+    /// A marker appears with its flag and goes with it; the ones shown pack to the right edge in the order -DC, -1,
+    /// RMS, with no gap for a hidden one; the hit test follows at 100 % and at 165 %; the lane height does not change.
     #[test]
-    fn a_groups_toggle_acts_on_all_members() {
+    fn the_markers_show_only_while_on_and_pack_to_the_right() {
+        use crate::laneheader::{markers_on, toggle_at, Toggle};
+        for dpi in [96u32, 158] {
+            crate::dpi::set(dpi);
+            let mut h = Harness::new();
+            let label = |h: &Harness, s: &str| texts(h).iter().any(|(t, ..)| t == s);
+            assert!(!["-DC", "-1", "RMS"].iter().any(|s| label(&h, s)), "no marker with nothing on (dpi {dpi})");
+            let rows = lane_layout(h.doc(), h.app.y_analog);
+            let h0 = rows[0].h;
+            let d = h.app.active_doc_mut().unwrap();
+            d.chans[0].remove_dc = true;
+            d.chans[0].mode = ValueMode::Rms;
+            h.frame(vec![]);
+            assert!(label(&h, "-DC") && label(&h, "RMS") && !label(&h, "-1"), "only the markers that are on (dpi {dpi})");
+            assert_eq!(lane_layout(h.doc(), h.app.y_analog)[0].h, h0, "the lane does not jump");
+            let rows = lane_layout(h.doc(), h.app.y_analog);
+            let m = crate::laneheader::metrics();
+            assert_eq!(markers_on(h.doc(), &rows[0].members), [Toggle::Dc, Toggle::Rms]);
+            let (dc, rms) = (toggle_pos(&h, 0, Toggle::Dc), toggle_pos(&h, 0, Toggle::Rms));
+            assert!((rms.x - dc.x - (m.toggle + m.gap)).abs() < 0.01, "no gap for the hidden -1: {} {}", dc.x, rms.x);
+            let (top, w) = (lane_top(&h, 0), h.app.view_left);
+            assert_eq!(toggle_at(h.doc(), &rows[0].members, rms, 8.0, w, top, rows[0].h), Some(Toggle::Rms));
+            assert_eq!(toggle_at(h.doc(), &rows[0].members, dc, 8.0, w, top, rows[0].h), Some(Toggle::Dc));
+            let hidden = Pos2::new(dc.x - (m.toggle + m.gap), dc.y);
+            assert_eq!(toggle_at(h.doc(), &rows[0].members, hidden, 8.0, w, top, rows[0].h), None, "a hidden marker's place hits nothing");
+            // A click on the hidden place changes nothing; on a shown marker it switches the function off.
+            h.button(hidden, egui::PointerButton::Primary);
+            assert!(h.doc().chans[0].remove_dc && h.doc().chans[0].mode == ValueMode::Rms && !h.doc().chans[0].invert);
+            h.button(dc, egui::PointerButton::Primary);
+            assert!(!h.doc().chans[0].remove_dc && !label(&h, "-DC"), "-DC goes with its flag (dpi {dpi})");
+            // The RMS marker stays at the right edge and now sits where the last marker is.
+            assert!(toggle_pos(&h, 0, Toggle::Rms).x > dc.x);
+            h.button(toggle_pos(&h, 0, Toggle::Rms), egui::PointerButton::Primary);
+            assert!(!label(&h, "RMS"));
+            assert!(markers_on(h.doc(), &lane_layout(h.doc(), h.app.y_analog)[0].members).is_empty());
+        }
+        crate::dpi::set(96);
+    }
+
+    /// A group's marker shows while it is on for every member; a click turns it off for all of them.
+    #[test]
+    fn a_groups_marker_acts_on_all_members() {
         use crate::laneheader::Toggle;
         let mut h = Harness::new();
         let d = h.app.active_doc_mut().unwrap();
         d.chans[0].group = Some(7);
         d.chans[1].group = Some(7);
+        d.chans[0].invert = true;
+        d.chans[1].invert = true;
+        d.chans[2].invert = true;
         h.frame(vec![]);
         h.button(toggle_pos(&h, 0, Toggle::Invert), egui::PointerButton::Primary);
-        assert!(h.doc().chans[0].invert && h.doc().chans[1].invert && !h.doc().chans[2].invert);
+        assert!(!h.doc().chans[0].invert && !h.doc().chans[1].invert && h.doc().chans[2].invert);
     }
 
     /// Each header row appears per toggle of the stat rows: the name, then RMS / H1 / Min / Max in that order.
@@ -4984,27 +5035,39 @@ mod menu_tests {
         assert_eq!(chips(h.doc(), &k), ["↕", "H1", "#"]);
     }
 
-    /// A checked toggle changes only its fill and its outline: the label keeps its rest colour (the maintainer,
-    /// 2026-12-10); in print an on toggle is the same plain label.
+    /// A marker is an outline in `text` with no fill and no `checked` blue; the pointer over it gives `sunken`
+    /// (the maintainer, 2026-12-10).
     #[test]
-    fn a_checked_toggle_keeps_its_label_colour() {
+    fn a_marker_has_an_outline_and_no_fill() {
         crate::dpi::set(96);
         let mut h = Harness::new();
-        let label = |h: &Harness, s: &str| texts(h).into_iter().find(|(t, ..)| t == s).map(|t| t.1);
-        let (rest_dc, rest_inv, rest_rms) = (label(&h, "-DC"), label(&h, "-1"), label(&h, "RMS"));
-        assert_eq!((rest_dc, rest_inv, rest_rms), (Some(crate::theme::TEXT), Some(crate::theme::TEXT), Some(crate::theme::TEXT)));
+        let faces = |h: &Harness| -> Vec<(Color32, Color32)> {
+            h.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    Shape::Rect(r) if (r.rect.size().x - 23.0).abs() < 0.01 && (r.rect.size().y - 23.0).abs() < 0.01 => Some((r.fill, r.stroke.color)),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(faces(&h).is_empty(), "no marker, no box");
         let d = h.app.active_doc_mut().unwrap();
         d.chans[0].remove_dc = true;
         d.chans[0].invert = true;
         d.chans[0].mode = ValueMode::Rms;
         h.frame(vec![]);
-        assert!(crate::laneheader::toggle_checked(h.doc(), &[ChanKey::Analog(0)], crate::laneheader::Toggle::Invert));
-        let face = h.shapes.iter().any(|c| matches!(&c.shape, Shape::Rect(r) if r.fill == crate::theme::CHECKED && r.stroke.color == crate::theme::ACCENT && r.rect.size().x < 25.0));
-        assert!(face, "a checked toggle has the checked fill and the accent outline");
-        for s in ["-DC", "-1"] {
-            assert_eq!(label(&h, s), Some(crate::theme::TEXT), "the label of a checked {s} keeps its colour");
+        let f = faces(&h);
+        assert_eq!(f.len(), 3, "three markers");
+        assert!(f.iter().all(|&(fill, line)| fill == Color32::TRANSPARENT && line == crate::theme::TEXT), "no fill, a text outline: {f:?}");
+        assert!(!h.shapes.iter().any(|c| matches!(&c.shape, Shape::Rect(r) if r.fill == crate::theme::CHECKED)), "no checked blue on a header");
+        for s in ["-DC", "-1", "RMS"] {
+            assert!(texts(&h).iter().any(|(t, c, _)| t == s && *c == crate::theme::TEXT), "{s} in the text colour");
         }
-        assert!(!texts(&h).iter().any(|(t, c, _)| ["-DC", "-1", "RMS"].contains(&t.as_str()) && *c == crate::theme::ACCENT), "no toggle label in the accent");
+        // Hover: the sunken fill on that marker only.
+        let p = toggle_pos(&h, 0, crate::laneheader::Toggle::Invert);
+        h.frame(vec![egui::Event::PointerMoved(p)]);
+        let f = faces(&h);
+        assert_eq!(f.iter().filter(|(fill, _)| *fill == crate::theme::SUNKEN).count(), 1, "{f:?}");
     }
 
     /// The name is drawn in its name colour (default `text`), the value row in `text`.

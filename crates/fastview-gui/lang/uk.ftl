@@ -481,9 +481,9 @@ lane-stat-rms = RMS:
 lane-stat-h1 = H1:
 lane-stat-min = Min:
 lane-stat-max = Max:
-lane-toggle-dc-tip = Прибрати постійну складову цього каналу
-lane-toggle-invert-tip = Інвертувати цей канал
-lane-toggle-rms-tip = Діюче значення (RMS) цього каналу
+lane-marker-dc-tip = Вимкнути видалення постійної складової
+lane-marker-invert-tip = Вимкнути інверсію каналу
+lane-marker-rms-tip = Вимкнути показ діючого значення (RMS)
 # The unit after every label of the time ruler.
 unit-us = мкс
 unit-ms = мс
