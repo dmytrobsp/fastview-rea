@@ -243,18 +243,49 @@ fn print_look() -> Option<f32> {
     print_s().filter(|&s| s != 1.0)
 }
 
-/// `v` device pixels in points: the painters keep a few offsets in device
-/// pixels unscaled on paper (the angle labels, the legend swatch, the
-/// plane's top and its 120 px thresholds).
-fn dpx(v: f32) -> f32 {
-    v / print_s().unwrap_or(1.0)
+/// A length given at 100 % on the screen, at the display scale (#155): `dpi::s`, whole pixels. On paper it is `v`
+/// itself: the print arms never read the display scale (their sizes are the original's, in points).
+fn ds(v: f32) -> f32 {
+    if print_s().is_some() {
+        v
+    } else {
+        crate::dpi::s(v)
+    }
 }
 
-/// A print pen `dev` printer pixels wide (truncated; 0 draws one pixel), in
-/// points.
+/// The display scale on screen, 1 on paper (the 400 / 800 px zoom limits and the like).
+fn dk() -> f32 {
+    if print_s().is_some() {
+        1.0
+    } else {
+        crate::dpi::k()
+    }
+}
+
+/// `v` device pixels in points: the painters keep a few offsets in device
+/// pixels unscaled on paper (the angle labels, the legend swatch, the
+/// plane's top and its 120 px thresholds); on screen `v` at 100 % at the display scale.
+fn dpx(v: f32) -> f32 {
+    match print_s() {
+        Some(s) => v / s,
+        None => ds(v),
+    }
+}
+
+/// The plane's top rows under the pane's splitter strip (1 px hairline + `dpi::s(5)` in `views.rs`): `s(5)` on screen
+/// (`ds(5)`), the original's 5 device pixels on paper.
+fn splitter_rows() -> f32 {
+    match print_s() {
+        Some(s) => 5.0 / s,
+        None => ds(5.0),
+    }
+}
+
+/// A pen `dev` device pixels wide (truncated; 0 draws one pixel), in
+/// points: a print pen, or on screen the 100 % pen at the display scale.
 fn dev_pen(dev: f32, c: Color32) -> Stroke {
     let s = print_s().unwrap_or(1.0);
-    stroke(dev.floor().max(1.0) / s, c)
+    stroke(ds(dev.floor().max(1.0)) / s, c)
 }
 
 fn rgb((r, g, b): (u8, u8, u8)) -> Color32 {
@@ -264,7 +295,7 @@ fn rgb((r, g, b): (u8, u8, u8)) -> Color32 {
 /// The diagrams' font, an 11 px em on screen; printing takes 0.8 of the
 /// screen size (`0x441fe0`).
 fn font() -> FontId {
-    FontId::proportional(if print_s().is_some() { 11.0 * 0.8 } else { 11.0 })
+    FontId::proportional(if print_s().is_some() { 11.0 * 0.8 } else { crate::dpi::font(11.0) })
 }
 
 /// `%g` with an SI prefix: (text, prefix).
@@ -573,6 +604,8 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
         return;
     }
     let (y0, y1) = (clip.top().floor() as i32 - 1, clip.bottom().ceil() as i32 + 1);
+    // The frame's pen: a square of whole pixels at the display scale (one pixel at 100 % and on paper).
+    let pen = ds(1.0);
     let spans = dg::scanline_spans(rings, y0, y1);
     if let Some(fc) = fill {
         let mut mesh = egui::Mesh::default();
@@ -586,7 +619,7 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
     }
     let mut mesh = egui::Mesh::default();
     for (y, a, b) in dg::frame_runs(&spans) {
-        let r = Rect::from_min_max(Pos2::new(a as f32, y as f32), Pos2::new(b as f32, y as f32 + 1.0)).intersect(clip);
+        let r = Rect::from_min_max(Pos2::new(a as f32, y as f32), Pos2::new(b as f32 + pen - 1.0, y as f32 + pen)).intersect(clip);
         if r.is_positive() {
             mesh.add_colored_rect(r, frame);
         }
@@ -642,10 +675,14 @@ fn circle_line(p: &egui::Painter, c: (i32, i32), r: i32, color: Color32, dots: b
 
 /// `px` lit in `color`: every one, or PS_DOT's three of each six.
 fn gdi_pixels(p: &egui::Painter, px: &[(i32, i32)], color: Color32, dots: bool) {
+    // At the display scale the pen is `w` pixels (a square, centred as far as whole pixels allow) and the dash `w`
+    // times as long (the pattern is of the pen's width).
+    let w = ds(1.0) as usize;
+    let off = ((w - 1) / 2) as f32;
     let mut mesh = egui::Mesh::default();
     for (k, &(x, y)) in px.iter().enumerate() {
-        if !dots || k % 6 < 3 {
-            mesh.add_colored_rect(Rect::from_min_size(Pos2::new(x as f32, y as f32), Vec2::splat(1.0)), color);
+        if !dots || k % (6 * w) < 3 * w {
+            mesh.add_colored_rect(Rect::from_min_size(Pos2::new(x as f32 - off, y as f32 - off), Vec2::splat(w as f32)), color);
         }
     }
     p.add(egui::Shape::mesh(mesh));
@@ -1063,7 +1100,7 @@ impl App {
             DiagCmd::Reload => self.reload_bases(),
             DiagCmd::Zoom(zin) => {
                 if let Some(g) = self.diag.geom[gi] {
-                    self.plane_view(diff).zoom(zin, g.char_max, |z| g.ppu_at(z));
+                    self.plane_view(diff).zoom(zin, g.char_max, |z| g.ppu_at(z), f64::from(dk()));
                 }
             }
             DiagCmd::Pan(x_axis, delta) => {
@@ -1166,7 +1203,7 @@ impl App {
         let client = if sb.is_some() { Rect::from_min_max(full.min, full.max - Vec2::splat(scroll_w())) } else { full };
         let painter = ui.painter_at(full);
         // White below the splitter's 5 rows, which the window keeps.
-        painter.rect_filled(Rect::from_min_max(full.min + Vec2::new(0.0, dpx(5.0)), full.max), 0.0, Color32::WHITE);
+        painter.rect_filled(Rect::from_min_max(full.min + Vec2::new(0.0, splitter_rows()), full.max), 0.0, Color32::WHITE);
         self.window_menu_click(&resp, win);
         if client.width() < dpx(121.0) || client.height() < dpx(121.0) {
             // Too small to paint, the painter still runs its tail
@@ -1175,10 +1212,10 @@ impl App {
             // client's limits (VM, L9.403: a first run at the default frame
             // pushes x only).
             if diff && view.initial_pending && print_s().is_none() {
-                let mut rect = client.shrink(6.0);
-                rect.min.y += dpx(5.0);
+                let mut rect = client.shrink(ds(6.0));
+                rect.min.y += splitter_rows();
                 let mut v = view;
-                v.push_lower_left(dg::max_pan(rect.width() as i32, v.z), dg::max_pan((rect.height() - 20.0) as i32, v.z));
+                v.push_lower_left(dg::max_pan(rect.width() as i32, v.z), dg::max_pan((rect.height() - ds(20.0)) as i32, v.z));
                 *self.plane_view(diff) = v;
             }
             return;
@@ -1239,22 +1276,22 @@ impl App {
         // a 13 px cell on screen, ⌊52s/5⌋ device px in print.
         let text_h = match print_s() {
             Some(s) => (52.0 * s / 5.0).floor() / s,
-            None => 13.0f32,
+            None => ds(13.0),
         };
-        let mut rect = client.shrink(6.0);
-        rect.min.y += dpx(5.0);
-        let pan = (rect.width() as i32, (rect.height() - 20.0) as i32);
+        let mut rect = client.shrink(ds(6.0));
+        rect.min.y += splitter_rows();
+        let pan = (rect.width() as i32, (rect.height() - ds(20.0)) as i32);
         let rows = loci.len() as f32;
-        let table_h = (text_h + 6.0) * rows + 12.0;
+        let table_h = (text_h + ds(6.0)) * rows + ds(12.0);
         let table = readout != 0 && rect.height() - table_h >= dpx(120.0);
-        rect.max.y -= if table { table_h } else { 20.0 };
+        rect.max.y -= if table { table_h } else { ds(20.0) };
         let (w, h) = (rect.width() as i32, rect.height() as i32);
-        let gate = (client.width() as i32 - 16, client.height() as i32 - 32);
+        let gate = (client.width() as i32 - ds(16.0) as i32, client.height() as i32 - ds(32.0) as i32);
         let mut view = view;
         let ps = print_s().unwrap_or(1.0);
         let mut sc = dg::plane_scale_s(w, h, view.z, max, ps);
         // Device px against 800·s (`0x43b72f`) — in points against 800.
-        if dg::zoom_resets(char_ext, sc.ppu[0]) {
+        if dg::zoom_resets(char_ext, sc.ppu[0], f64::from(dk())) {
             view.z = 1.0;
             view.thumb = [None; 2];
             sc = dg::plane_scale_s(w, h, 1.0, max, ps);
@@ -1271,7 +1308,7 @@ impl App {
         // (50,50,50) and axes black ⌊2s/3⌋.
         let (gs, fs, axs) = match print_look() {
             Some(s) => (dev_pen(s / 2.0, AXES), dev_pen(2.0 * s / 3.0, Color32::from_rgb(50, 50, 50)), dev_pen(2.0 * s / 3.0, Color32::BLACK)),
-            None => (stroke(1.0, GRID), stroke(1.0, FRAME), stroke(1.0, AXES)),
+            None => (stroke(ds(1.0), GRID), stroke(ds(1.0), FRAME), stroke(ds(1.0), AXES)),
         };
         for k in 0..ny {
             for y in [c.y + k as f32 * cell, c.y - k as f32 * cell] {
@@ -1325,17 +1362,17 @@ impl App {
         };
         let labels: [(String, Pos2, egui::Align2); 4] = if diff {
             [
-                (fmt1("diag-axis-restraint", edge(nx, view.ox, 0, 1.0)), Pos2::new(frame.right() - 3.0, c.y - 3.0), egui::Align2::RIGHT_BOTTOM),
-                (fmt1("diag-axis-restraint", edge(nx, view.ox, 0, -1.0)), Pos2::new(frame.left() + 3.0, c.y - 3.0), egui::Align2::LEFT_BOTTOM),
-                (fmt1("diag-axis-diff", edge_y(ny, 0, 1.0)), Pos2::new(c.x + 3.0, frame.top() + 3.0), egui::Align2::LEFT_TOP),
-                (fmt1("diag-axis-diff", edge_y(ny, 0, -1.0)), Pos2::new(c.x + 3.0, frame.bottom() - 3.0), egui::Align2::LEFT_BOTTOM),
+                (fmt1("diag-axis-restraint", edge(nx, view.ox, 0, 1.0)), Pos2::new(frame.right() - ds(3.0), c.y - ds(3.0)), egui::Align2::RIGHT_BOTTOM),
+                (fmt1("diag-axis-restraint", edge(nx, view.ox, 0, -1.0)), Pos2::new(frame.left() + ds(3.0), c.y - ds(3.0)), egui::Align2::LEFT_BOTTOM),
+                (fmt1("diag-axis-diff", edge_y(ny, 0, 1.0)), Pos2::new(c.x + ds(3.0), frame.top() + ds(3.0)), egui::Align2::LEFT_TOP),
+                (fmt1("diag-axis-diff", edge_y(ny, 0, -1.0)), Pos2::new(c.x + ds(3.0), frame.bottom() - ds(3.0)), egui::Align2::LEFT_BOTTOM),
             ]
         } else {
             [
-                (fmt2("R", cedge(0, 1.0), cedge(1, 1.0), "W"), Pos2::new(frame.right() - 3.0, c.y - 3.0), egui::Align2::RIGHT_BOTTOM),
-                (fmt2("R", cedge(0, -1.0), cedge(1, -1.0), "W"), Pos2::new(frame.left() + 3.0, c.y - 3.0), egui::Align2::LEFT_BOTTOM),
-                (fmt2("X", cedge_y(0, 1.0), cedge_y(1, 1.0), "var"), Pos2::new(c.x + 3.0, frame.top() + 3.0), egui::Align2::LEFT_TOP),
-                (fmt2("X", cedge_y(0, -1.0), cedge_y(1, -1.0), "var"), Pos2::new(c.x + 3.0, frame.bottom() - 3.0), egui::Align2::LEFT_BOTTOM),
+                (fmt2("R", cedge(0, 1.0), cedge(1, 1.0), "W"), Pos2::new(frame.right() - ds(3.0), c.y - ds(3.0)), egui::Align2::RIGHT_BOTTOM),
+                (fmt2("R", cedge(0, -1.0), cedge(1, -1.0), "W"), Pos2::new(frame.left() + ds(3.0), c.y - ds(3.0)), egui::Align2::LEFT_BOTTOM),
+                (fmt2("X", cedge_y(0, 1.0), cedge_y(1, 1.0), "var"), Pos2::new(c.x + ds(3.0), frame.top() + ds(3.0)), egui::Align2::LEFT_TOP),
+                (fmt2("X", cedge_y(0, -1.0), cedge_y(1, -1.0), "var"), Pos2::new(c.x + ds(3.0), frame.bottom() - ds(3.0)), egui::Align2::LEFT_BOTTOM),
             ]
         };
         // The DC keeps its default OPAQUE mode here: each text cell is
@@ -1362,12 +1399,12 @@ impl App {
             let pb = fvb_core::views::prefix_text(pb, &crate::i18n::tr);
             format!(" {} {}, {tb} {pb}{}", fvb_core::views::fmt_g(sc.upc[0]), fvb_core::units::localise("Ohm", &crate::i18n::tr), fvb_core::units::localise("W", &crate::i18n::tr))
         };
-        opaque(Pos2::new(bx.right() + 3.0, bx.center().y), egui::Align2::LEFT_CENTER, &scale_text);
+        opaque(Pos2::new(bx.right() + ds(3.0), bx.center().y), egui::Align2::LEFT_CENTER, &scale_text);
         let to_px = |x: f64, y: f64, ppu: f64| [origin.x + (x * ppu) as f32, origin.y - (y * ppu) as f32];
         let clip = painter.with_clip_rect(client);
         // Characteristics (`0x43a4a0`), last first so the first ends on top,
         // only while their extent stays under 800 px.
-        if let Some(ppu) = sc.ppu[0].filter(|ppu| char_ext * ppu < dg::ZOOM_RESET_PX) {
+        if let Some(ppu) = sc.ppu[0].filter(|ppu| char_ext * ppu < dg::ZOOM_RESET_PX * f64::from(dk())) {
             for d in draws.iter().rev() {
                 let [op, rs, fl, _] = dg::CHAR_PALETTE[d.pal];
                 // Polygon's whole-pixel points: the scaled offsets
@@ -1400,7 +1437,7 @@ impl App {
             let mut run: Vec<Pos2> = Vec::new();
             let flush = |run: &mut Vec<Pos2>| {
                 if run.len() >= 2 {
-                    clip.add(egui::Shape::line(std::mem::take(run), stroke(1.0, l.color)));
+                    clip.add(egui::Shape::line(std::mem::take(run), stroke(ds(1.0), l.color)));
                 }
                 run.clear();
             };
@@ -1422,9 +1459,10 @@ impl App {
                     let q = Pos2::new(q[0], q[1]);
                     // Arms ±4·s; the pens are function-static (made at the
                     // first, screen, call), so a print keeps them 1 px.
-                    let w = 1.0 / print_s().unwrap_or(1.0);
-                    clip.line_segment([q - Vec2::new(4.0, 0.0), q + Vec2::new(4.0, 0.0)], stroke(w, col));
-                    clip.line_segment([q - Vec2::new(0.0, 4.0), q + Vec2::new(0.0, 4.0)], stroke(w, col));
+                    let w = dpx(1.0);
+                    let arm = ds(4.0);
+                    clip.line_segment([q - Vec2::new(arm, 0.0), q + Vec2::new(arm, 0.0)], stroke(w, col));
+                    clip.line_segment([q - Vec2::new(0.0, arm), q + Vec2::new(0.0, arm)], stroke(w, col));
                 }
             }
         }
@@ -1482,7 +1520,7 @@ impl App {
                 let g = PlaneGeom { w, h, pan, max, char_max: char_ext, gate };
                 match dg::wheel_action(delta > 0.0, (mods.ctrl || mods.command) && !buttons, mods.shift && !buttons) {
                     WheelAct::Zoom(zin) => {
-                        view.zoom(zin, char_ext, |z| g.ppu_at(z));
+                        view.zoom(zin, char_ext, |z| g.ppu_at(z), f64::from(dk()));
                     }
                     WheelAct::PanX(d) => {
                         view.pan(true, d, lim.0);
@@ -1568,13 +1606,13 @@ impl App {
         let ps = print_look();
         let ink = Color32::from_rgb(20, 20, 20);
         let measure = |t: &str| painter.layout_no_wrap(t.to_string(), font(), ink).size();
-        let m = 6.0;
+        let m = ds(6.0);
         let cy = measure("Ay").y;
         let h = (3.0 * cy * s / 2.0).floor() / s;
         let sq = (4.0 * cy * s / 5.0).floor() / s;
         let rect = (full.left(), full.top(), full.right(), full.bottom());
         let off = vector_header_off(&painter, full, [u_scale, i_scale]);
-        let lay = dg::vector_layout(rect, m, cy, h, off, shown.len(), show_values);
+        let lay = dg::vector_layout(rect, (m, ds(10.0)), cy, h, off, shown.len(), show_values);
         let black = dev_pen(s, Color32::BLACK);
         let swatch = |r: Rect, col: Color32| {
             painter.rect_filled(r, 0.0, col);
@@ -1582,7 +1620,7 @@ impl App {
         };
         let grid = match ps {
             Some(s) => dev_pen(s / 2.0, Color32::from_rgb(100, 100, 100)),
-            None => stroke(1.0, Color32::from_rgb(150, 150, 150)),
+            None => stroke(ds(1.0), Color32::from_rgb(150, 150, 150)),
         };
         // The table's columns: names, magnitudes, angles.
         let name_w = shown.iter().map(|c| measure(&c.0).x).fold(0.0, f32::max) + sq + 5.0 * m;
@@ -1597,7 +1635,7 @@ impl App {
                 let y = lay.b + row as f32 * h;
                 painter.px_hline(x0..=x1, y + h, grid);
                 let third = (cy / 3.0).floor();
-                swatch(Rect::from_min_max(Pos2::new(x0 + third, y + third), Pos2::new(x0 + third + cy - 1.0, y + h - third)), c.3);
+                swatch(Rect::from_min_max(Pos2::new(x0 + third, y + third), Pos2::new(x0 + third + cy - ds(1.0), y + h - third)), c.3);
                 painter.text(Pos2::new(x0 + cy + (cy / 2.0).floor(), y + cy / 4.0), egui::Align2::LEFT_TOP, &c.0, font(), ink);
             }
             for x in [x0, x0 + name_w, x1 - val_w, x1] {
@@ -1626,7 +1664,7 @@ impl App {
         // Circles k·R/n from the outer one in; printed pens are solid
         // (100,100,100) and (50,50,50), ⌊s/3⌋ wide; the count takes R in
         // device pixels.
-        let nc = dg::vector_circles(r * s);
+        let nc = dg::vector_circles(r * s / dk());
         let inner = |a: Pos2, b: Pos2| match ps {
             Some(s) => {
                 painter.line_segment([a, b], dev_pen(s / 3.0, Color32::from_rgb(100, 100, 100)));
@@ -1673,7 +1711,7 @@ impl App {
                 rhu((f64::from(r) * z.norm() / scale) as f32)
             };
             // The arrow in the up-pointing frame, turned by θ = −angle.
-            let hl = (18.0f32).min((len * s / 2.0).floor() / s);
+            let hl = ds(18.0f32).min((len * s / 2.0).floor() / s);
             let w = ((hl * s) as i32 / 5) as f32 / s;
             let (sin, cos) = ((-ang) as f32).sin_cos();
             let rot = |x: f32, y: f32| Pos2::new(rhu(x * cos - y * sin + c.x), rhu(x * sin + y * cos + c.y));
@@ -1684,7 +1722,7 @@ impl App {
             if unit == "V" || s > 1.0 {
                 painter.line_segment([p0, p1], pen);
             } else {
-                painter.extend(egui::Shape::dashed_line(&[p0, p1], pen, 3.0, 2.0));
+                painter.extend(egui::Shape::dashed_line(&[p0, p1], pen, ds(3.0), ds(2.0)));
             }
             painter.add(egui::Shape::convex_polygon(vec![p1, p2, p3], *color, pen));
             if lay.table && values {
@@ -1750,7 +1788,9 @@ impl App {
         let h = (painter.layout_no_wrap("A".into(), font(), ink).size().y * s).round() as i32;
         let dev = |v: f32| (v * s).round() as i32;
         let pt = |x: i32, y: i32| Pos2::new(x as f32 / s, y as f32 / s);
-        let Some(g) = dg::freq_geom((dev(full.left()), dev(full.top()), dev(full.right()), dev(full.bottom())), si, chans.len(), k_max, h) else { return };
+        let rect = (dev(full.left()), dev(full.top()), dev(full.right()), dev(full.bottom()));
+        let on_paper = print_s().is_some();
+        let Some(g) = (if on_paper { dg::freq_geom(rect, si, chans.len(), k_max, h) } else { dg::freq_geom_screen(rect, chans.len(), k_max, h) }) else { return };
         let width = |t: &str, fid: FontId| (painter.layout_no_wrap(t.into(), fid, ink).size().x * s).round() as i32;
         // The rotated label's font: the same face (`0x46f7b7`).
         let rot_font = font();
@@ -1765,10 +1805,10 @@ impl App {
             let yb = tl.row_bottom(&g, r);
             let name = format!("{}{}", ch.name, if percent { ", %" } else { "" });
             let x0 = tl.swatch_x(&g, c, width(&name, font()));
-            let sw = Rect::from_min_max(pt(x0, yb + 3), pt(x0 + 10 * si, yb + 3 + 10 * si));
+            let sw = Rect::from_min_max(pt(x0, yb + g.dev(3)), pt(x0 + g.px(10), yb + g.dev(3) + g.px(10)));
             painter.rect_filled(sw, 0.0, ch.color);
-            painter.px_rect_stroke(sw.shrink(0.5), 0.0, Stroke::new(1.0f32, Color32::BLACK));
-            painter.text(pt(x0 + 16 * si, yb), egui::Align2::LEFT_TOP, name, font(), ink);
+            painter.px_rect_stroke(sw.shrink(ds(1.0) / 2.0), 0.0, Stroke::new(ds(1.0), Color32::BLACK));
+            painter.text(pt(x0 + g.px(16), yb), egui::Align2::LEFT_TOP, name, font(), ink);
             if tl.rows > 1 {
                 continue;
             }
@@ -1776,7 +1816,7 @@ impl App {
                 let t = dg::freq_x_label(k as f64 * f / periods as f64);
                 if width(&t, font()) <= tl.slot1 {
                     let l = g.left + tl.label_left(&g, c, k);
-                    painter.text(pt(l, g.b - 18 * si) + Vec2::new(tl.slot1 as f32 / s / 2.0, 0.0), egui::Align2::CENTER_TOP, t, font(), ink);
+                    painter.text(pt(l, g.b - g.px(18)) + Vec2::new(tl.slot1 as f32 / s / 2.0, 0.0), egui::Align2::CENTER_TOP, t, font(), ink);
                 }
             }
         }
@@ -1805,7 +1845,7 @@ impl App {
             };
             let magnitude = freq_magnitude(samples, pos, n, periods);
             let color = ch.color;
-            if g.plot_h() - 30 * si - g.h <= 0 {
+            if g.plot_h() - g.px(30) - g.h <= 0 {
                 continue;
             }
             for (k, &v) in sp[..=k_max].iter().enumerate() {
@@ -1813,7 +1853,7 @@ impl App {
                 let sl = g.left + tl.slot_left(&g, c, k);
                 let bl = sl + tl.inset;
                 if v != 0.0 {
-                    let (top_dev, bottom_dev) = (row_top + 12 * si + g.h + t, yb - 18 * si);
+                    let (top_dev, bottom_dev) = (row_top + g.px(12) + g.h + t, yb - g.px(18));
                     let bar = Rect::from_min_max(pt(bl, top_dev), pt(bl + tl.bar, bottom_dev));
                     // A bar with no height: GDI's Rectangle draws nothing under a
                     // 1-pixel pen and, under a wider one, a single line of the pen's
@@ -1837,7 +1877,7 @@ impl App {
                     mesh.add_triangle(0, 1, 2);
                     mesh.add_triangle(0, 2, 3);
                     painter.add(egui::Shape::mesh(mesh));
-                    painter.px_rect_stroke(bar.shrink(0.5), 0.0, Stroke::new(1.0f32, color));
+                    painter.px_rect_stroke(bar.shrink(ds(1.0) / 2.0), 0.0, Stroke::new(ds(1.0), color));
                     }
                 }
                 // The fundamental's own bar reads 100 (an improvement, #60); `use_rms` has its own norm.
@@ -1846,11 +1886,11 @@ impl App {
                 // Measured in the diagrams' own font (`0x4705e6`).
                 let w = width(&label, font());
                 if 6 * w / 5 <= tl.slot {
-                    let at = pt(sl, row_top + t + 6 * si) + Vec2::new(tl.slot as f32 / s / 2.0, 0.0);
+                    let at = pt(sl, row_top + t + g.px(6)) + Vec2::new(tl.slot as f32 / s / 2.0, 0.0);
                     painter.text(at, egui::Align2::CENTER_TOP, label, font(), ink);
                 } else {
                     let wr = width(&label, rot_font.clone());
-                    let at = pt(bl, row_top + 6 * si + (t + g.h).max(wr)) - Vec2::new(2.0 / s, 0.0);
+                    let at = pt(bl, row_top + g.px(6) + (t + g.h).max(wr)) - Vec2::new(dpx(2.0), 0.0);
                     let gal = painter.layout_no_wrap(label, rot_font.clone(), ink);
                     painter.add(egui::epaint::TextShape::new(at, gal, ink).with_angle(-std::f32::consts::FRAC_PI_2));
                 }
@@ -1861,15 +1901,15 @@ impl App {
         // when the rows do not divide H.
         let axis = match print_look() {
             Some(s) => dev_pen(s / 2.0, Color32::from_rgb(50, 50, 50)),
-            None => stroke(1.0, AXES),
+            None => stroke(ds(1.0), AXES),
         };
         for c in 0..chans.len() as i32 {
-            let x = g.left + 9 * si + c * tl.panel_w;
-            painter.px_segment([pt(x, g.top + 12 * si + g.h), pt(x, g.bottom - 6 * si - 1)], axis);
+            let x = g.left + g.px(9) + c * tl.panel_w;
+            painter.px_segment([pt(x, g.top + g.px(12) + g.h), pt(x, g.bottom - g.px(6) - 1)], axis);
         }
         for idx in 0..tl.rows {
-            let y = g.b - 1 - 18 * si - idx * tl.row_h;
-            painter.px_segment([pt(g.left + 6 * si, y), pt(g.right - 6 * si, y)], axis);
+            let y = g.b - 1 - g.px(18) - idx * tl.row_h;
+            painter.px_segment([pt(g.left + g.px(6), y), pt(g.right - g.px(6), y)], axis);
         }
     }
 
@@ -2088,15 +2128,14 @@ impl App {
 /// text width + 22m (L9.82).
 fn legend(p: &egui::Painter, ui: &egui::Ui, rect: Rect, loci: &[Locus]) {
     let gals: Vec<_> = loci.iter().map(|l| (ui.painter().layout_no_wrap(l.name.clone(), font(), TEXT), l.color)).collect();
-    let total: f32 = gals.iter().map(|(g, _)| g.size().x + 22.0).sum();
+    let total: f32 = gals.iter().map(|(g, _)| g.size().x + ds(22.0)).sum();
     let mut x = rect.left() + ((rect.width() - total) / 2.0).trunc();
-    let px = 1.0 / print_s().unwrap_or(1.0);
     for (g, col) in gals {
-        let sq = Rect::from_min_size(Pos2::new(x, rect.bottom() + 3.0 * px), Vec2::splat(10.0));
-        p.rect(sq, 0.0, col, stroke(1.0, Color32::BLACK));
+        let sq = Rect::from_min_size(Pos2::new(x, rect.bottom() + dpx(3.0)), Vec2::splat(ds(10.0)));
+        p.rect(sq, 0.0, col, stroke(ds(1.0), Color32::BLACK));
         let wdt = g.size().x;
-        p.galley(Pos2::new(x + 16.0, rect.bottom()), g, TEXT);
-        x += wdt + 22.0;
+        p.galley(Pos2::new(x + ds(16.0), rect.bottom()), g, TEXT);
+        x += wdt + ds(22.0);
     }
 }
 
@@ -2151,26 +2190,26 @@ fn circle_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, cy: f32, loci: &[L
     }
     let width = |t: &str| ui.painter().layout_no_wrap(t.to_string(), font(), TEXT).size().x;
     let names = loci.iter().map(|l| width(&l.name)).fold(0.0, f32::max);
-    let name_col = names + 30.0 + (4.0 * cy / 5.0).floor();
-    let val_col = width("-0.0000000") + 24.0;
+    let name_col = names + ds(30.0) + (4.0 * cy / 5.0).floor();
+    let val_col = width("-0.0000000") + ds(24.0);
     let total = name_col + 2.0 * val_col;
-    let left = if total < rect.width() { rect.left() + ((rect.width() - total) / 2.0).floor() } else { rect.left() + 6.0 };
+    let left = if total < rect.width() { rect.left() + ((rect.width() - total) / 2.0).floor() } else { rect.left() + ds(6.0) };
     let top = rect.bottom();
     let row_h = (1.5 * cy).floor();
     let rule = match print_s() {
         Some(s) => stroke((s / 2.0).floor() / s, Color32::from_gray(100)),
-        None => stroke(1.0, Color32::from_gray(150)),
+        None => stroke(ds(1.0), Color32::from_gray(150)),
     };
     let third = (cy / 3.0).floor();
-    let px = 1.0 / print_s().unwrap_or(1.0);
+    let px = dpx(1.0);
     for (ri, l) in loci.iter().enumerate() {
         let y = top + row_h * ri as f32;
-        let sw = Rect::from_min_max(Pos2::new(left + third, y + third), Pos2::new(left + third + cy - 1.0, y + row_h - third));
+        let sw = Rect::from_min_max(Pos2::new(left + third, y + third), Pos2::new(left + third + cy - ds(1.0), y + row_h - third));
         p.rect(sw, 0.0, l.color, stroke(px, Color32::BLACK));
         let ty = y + (cy / 4.0).floor();
         p.text(Pos2::new(left + (cy / 2.0).floor() + cy, ty), egui::Align2::LEFT_TOP, &l.name, font(), TEXT);
         for (c, t) in circle_cells(l, mode).iter().enumerate() {
-            p.text(Pos2::new(left + name_col + 6.0 + c as f32 * val_col, ty), egui::Align2::LEFT_TOP, t, font(), TEXT);
+            p.text(Pos2::new(left + name_col + ds(6.0) + c as f32 * val_col, ty), egui::Align2::LEFT_TOP, t, font(), TEXT);
         }
     }
     let bottom = top + row_h * loci.len() as f32;
@@ -2359,13 +2398,12 @@ fn header_texts([u, i]: [f64; 2]) -> (String, String) {
 /// The header box's x offset from the window's left:
 /// `max(0, W − L − Wv − m − 10)`.
 fn vector_header_off(painter: &egui::Painter, full: Rect, scales: [f64; 2]) -> f32 {
-    let s = print_s().unwrap_or(1.0);
     let measure = |t: &str| painter.layout_no_wrap(t.to_string(), header_font(print_s()), Color32::BLACK).size().x;
     let (ut, it) = header_texts(scales);
-    let m = 6.0;
+    let m = ds(6.0);
     let l = measure(&tr("diag-header-umax")) + 2.0 * m;
     let w = measure("0.0000").max(measure(&ut)).max(measure(&it)) + 2.0 * m;
-    (full.width() - l - w - m - 10.0 / s).max(0.0)
+    (full.width() - l - w - m - dpx(10.0)).max(0.0)
 }
 
 /// The vector header's text font: on paper the em of Inter for the page font's
@@ -2407,7 +2445,7 @@ fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) {
     let ink = Color32::from_rgb(20, 20, 20);
     let measure = |t: &str| painter.layout_no_wrap(t.to_string(), hf.clone(), ink).size();
     let (ut, it) = header_texts([u, i]);
-    let (m, ten) = (6.0, 10.0 / s);
+    let (m, ten) = (ds(6.0), dpx(10.0));
     let cy = header_cy(print_s(), measure("Ay").y);
     let h = (3.0 * cy * s / 2.0).floor() / s;
     let l = measure(&tr("diag-header-umax")).x + 2.0 * m;
@@ -2417,7 +2455,7 @@ fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) {
     let top = full.top() + ten;
     let pen = match print_s() {
         Some(s) => dev_pen(s / 2.0, Color32::from_rgb(100, 100, 100)),
-        None => stroke(1.0, Color32::from_rgb(150, 150, 150)),
+        None => stroke(ds(1.0), Color32::from_rgb(150, 150, 150)),
     };
     let rect = Rect::from_min_max(Pos2::new(x0, top), Pos2::new(x0 + l + w + m, top + 2.0 * h));
     painter.rect_filled(rect, 0.0, Color32::from_rgb(254, 250, 220));
@@ -3684,6 +3722,153 @@ mod tests {
         }
     }
 
+    /// Every diagram page as printed (the integer print scale `s`, the screen's system dpi read on purpose): its
+    /// pixels' hash per (system dpi, sheet dpi, preview, page). Made on the milestone tip before the display scaling
+    /// (#155): the screen arm's `ds` never reaches a page (golden table below; `FV_GOLDEN=1` prints it).
+    ///
+    /// `rich`: three channels are flagged on every diagram, a Rx and a differential pair are drawn, the readout tables
+    /// are on, so the loci, legends, tables, phasors, bars and swatches are all printed; the sheets give the print
+    /// scale s = 1, 2, 3, 6 (96 / 192 / 300 / 600 dpi at a 96 dpi system) and s = 2 at 158 dpi (400).
+    fn page_hashes(rich: bool) -> Vec<(u32, u32, bool, usize, u64)> {
+        use crate::printout::{Device, PageKind, PageSetup};
+        let fonts = crate::app_fonts();
+        let mut out = Vec::new();
+        for dpi in if rich { vec![96u32, 158] } else { vec![96u32, 120, 158, 192] } {
+            crate::dpi::set(dpi);
+            let mut app = App::new();
+            app.dispatch(Command::Demo);
+            app.docs[0].print_ticks = [true; 5];
+            if rich {
+                let names: Vec<String> = app.docs[0].osc.analog.iter().map(|c| c.id.clone()).collect();
+                for c in &mut app.docs[0].chans[..3] {
+                    c.on_freq = true;
+                    c.on_circle = true;
+                    c.on_vector = true;
+                }
+                app.docs[0].rx_pairs.push(ChanPair::new(names[0].clone(), names[1].clone()));
+                app.docs[0].dif_pairs.push(ChanPair::new(names[0].clone(), names[2].clone()));
+                app.vec_show_values = true;
+                app.circle_readout = 1;
+                app.diag.diff_values = true;
+            }
+            app.view_width = 1700.0;
+            app.view_rects = None;
+            app.pane_canvas.push((Pane::Circle, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0))));
+            app.pane_canvas.push((Pane::Frequency, Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 360.0))));
+            let setup = PageSetup::default();
+            let sheets: &[(u32, bool)] = if rich {
+                if dpi == 96 { &[(96, false), (192, false), (300, false), (600, false)] } else { &[(400, false)] }
+            } else if dpi <= 120 { &[(110, true), (150, false), (300, false)] } else { &[(110, true), (150, false)] };
+            for &(sheet, preview) in sheets {
+                let job = app.print_job(0, Device::sheet(&setup, sheet as f32), setup);
+                for i in 0..job.pages.len() {
+                    if !matches!(job.pages[i], PageKind::Diagram(_)) {
+                        continue;
+                    }
+                    let c = app.render_page(&fonts, &job, i, preview);
+                    let mut h = 0xcbf2_9ce4_8422_2325u64;
+                    for v in std::iter::once([c.w as u8, (c.w >> 8) as u8, c.h as u8]).chain(c.px.iter().copied()) {
+                        for b in v {
+                            h = (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+                        }
+                    }
+                    out.push((dpi, sheet, preview, i, h));
+                }
+            }
+        }
+        crate::dpi::set(96);
+        out
+    }
+
+    #[test]
+    fn the_printed_diagram_pages_are_unchanged() {
+        let got = page_hashes(false);
+        if std::env::var_os("FV_GOLDEN").is_some() {
+            for g in &got {
+                eprintln!("    {g:?},");
+            }
+        }
+        assert_eq!(got, GOLDEN_PAGES);
+    }
+
+    /// The pages with every diagram filled (see `page_hashes`), made on the milestone tip d1703e4.
+    #[test]
+    fn the_printed_diagram_pages_with_content_are_unchanged() {
+        let got = page_hashes(true);
+        if std::env::var_os("FV_GOLDEN").is_some() {
+            for g in &got {
+                eprintln!("    {g:?},");
+            }
+        }
+        assert_eq!(got, GOLDEN_RICH);
+    }
+
+    const GOLDEN_RICH: &[(u32, u32, bool, usize, u64)] = &[
+    (96, 96, false, 1, 4468952163419122464),
+    (96, 96, false, 2, 3422094879517752064),
+    (96, 96, false, 3, 16263357240746724945),
+    (96, 96, false, 4, 4847068739844635174),
+    (96, 192, false, 1, 8832186698478733362),
+    (96, 192, false, 2, 14703064189859268549),
+    (96, 192, false, 3, 13698544639607580540),
+    (96, 192, false, 4, 622495746196172627),
+    (96, 300, false, 1, 9952439852995747245),
+    (96, 300, false, 2, 17926350776523037380),
+    (96, 300, false, 3, 11506266824378802708),
+    (96, 300, false, 4, 3563286580529571974),
+    (96, 600, false, 1, 4183400853925918808),
+    (96, 600, false, 2, 9141442160211798078),
+    (96, 600, false, 3, 5795707404715009759),
+    (96, 600, false, 4, 4844515064691283414),
+    (158, 400, false, 1, 4562990704254325330),
+    (158, 400, false, 2, 7217384213455932607),
+    (158, 400, false, 3, 9140357932878411883),
+    (158, 400, false, 4, 577648902908072968),
+    ];
+
+    const GOLDEN_PAGES: &[(u32, u32, bool, usize, u64)] = &[
+    (96, 110, true, 1, 6249004196838408498),
+    (96, 110, true, 2, 5836616771076598111),
+    (96, 110, true, 3, 8651213763621141187),
+    (96, 110, true, 4, 17211578997050649264),
+    (96, 150, false, 1, 2090805391101425069),
+    (96, 150, false, 2, 17611816884094009205),
+    (96, 150, false, 3, 15176202087960519957),
+    (96, 150, false, 4, 1181439644249389048),
+    (96, 300, false, 1, 6027757247220426794),
+    (96, 300, false, 2, 17079329613832518524),
+    (96, 300, false, 3, 3794853531757612340),
+    (96, 300, false, 4, 8422314257464162807),
+    (120, 110, true, 1, 6249004196838408498),
+    (120, 110, true, 2, 5836616771076598111),
+    (120, 110, true, 3, 4488659102842508771),
+    (120, 110, true, 4, 4396609721068465491),
+    (120, 150, false, 1, 2090805391101425069),
+    (120, 150, false, 2, 17611816884094009205),
+    (120, 150, false, 3, 12350175739584465911),
+    (120, 150, false, 4, 6556104952280707857),
+    (120, 300, false, 1, 6027757247220426794),
+    (120, 300, false, 2, 16480822664386492854),
+    (120, 300, false, 3, 15986242613335429866),
+    (120, 300, false, 4, 2866920133085415041),
+    (158, 110, true, 1, 6249004196838408498),
+    (158, 110, true, 2, 5836616771076598111),
+    (158, 110, true, 3, 17389733271138544078),
+    (158, 110, true, 4, 16483149312819585738),
+    (158, 150, false, 1, 2090805391101425069),
+    (158, 150, false, 2, 17611816884094009205),
+    (158, 150, false, 3, 16026478079681349114),
+    (158, 150, false, 4, 11713874556046134036),
+    (192, 110, true, 1, 6249004196838408498),
+    (192, 110, true, 2, 5836616771076598111),
+    (192, 110, true, 3, 1936962708224591041),
+    (192, 110, true, 4, 835544910969424254),
+    (192, 150, false, 1, 2090805391101425069),
+    (192, 150, false, 2, 17611816884094009205),
+    (192, 150, false, 3, 10468534494347102623),
+    (192, 150, false, 4, 16875072632034385326),
+    ];
+
     /// A region whose rings are all degenerate has no fill to send: no empty polygon on the page.
     #[test]
     fn a_vector_region_without_a_usable_ring_has_no_polygon() {
@@ -3694,3 +3879,7 @@ mod tests {
         assert!(shapes.iter().all(|c| !matches!(c.shape, egui::Shape::Callback(_))));
     }
 }
+
+#[cfg(test)]
+#[path = "diagram_scale_tests.rs"]
+mod scale_tests;
