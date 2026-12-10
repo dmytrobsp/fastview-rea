@@ -107,38 +107,59 @@ pub type Context = HashMap<String, f64>;
 
 /// Evaluation errors. The messages are the original's string-table entries
 /// (`0x157`, `0x42f`, `0x430`, `0x431`); the original shows them as
-/// `"<formula>: <message>"` (see [`FormulaError`]).
+/// `"<formula>: <message>"` (see [`FormulaError`]). `Display` is a plain English text for logs and tests; the
+/// interface text is [`ExprError::key`] through [`FormulaError::text`].
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ExprError {
-    #[error("Синтаксическая ошибка в формуле")]
+    #[error("syntax error in the formula")]
     UnexpectedEof,
-    #[error("Синтаксическая ошибка в формуле")]
+    #[error("syntax error in the formula")]
     UnexpectedChar(char, usize),
-    #[error("Синтаксическая ошибка в формуле")]
+    #[error("syntax error in the formula")]
     Expected(&'static str),
-    #[error("Синтаксическая ошибка в формуле")]
+    #[error("syntax error in the formula")]
     UnknownFunction(String),
-    #[error("Переменная не найдена")]
+    #[error("variable not found")]
     UnknownIdent(String),
-    #[error("Синтаксическая ошибка в формуле")]
+    #[error("syntax error in the formula")]
     Trailing,
-    #[error("Неправильное число переменных")]
+    #[error("wrong number of variables")]
     ArgCount(&'static str, usize, usize),
-    #[error("Синтаксическая ошибка в формуле")]
+    #[error("syntax error in the formula")]
     NonIntegerPower,
-    #[error("Аргумент функции должен быть каналом")]
+    #[error("the function argument must be a channel")]
     NeedsChannel(&'static str),
     /// 0x162: no channel of that name (channel mode).
-    #[error("Имя канала задано неправильно.")]
+    #[error("the channel name is not valid")]
     BadChannelName(String),
     /// 0x1d4: a formula names the definition being built or one after it (`0x4194fb`; the text is the
     /// definition's name, the offending identifier and string 468).
-    #[error("{owner}: '{ident}' -  не определен")]
+    #[error("{owner}: '{ident}' - is not defined")]
     NotDefined { owner: String, ident: String },
     /// 0x42e: a computed channel whose samples are neither all scalar nor all
     /// complex.
-    #[error("Результат не действителен")]
+    #[error("the result is not valid")]
     InvalidResult,
+}
+
+impl ExprError {
+    /// The key of the message in the interface languages (`formula-error-*`).
+    pub fn key(&self) -> &'static str {
+        match self {
+            ExprError::UnexpectedEof
+            | ExprError::UnexpectedChar(..)
+            | ExprError::Expected(_)
+            | ExprError::UnknownFunction(_)
+            | ExprError::Trailing
+            | ExprError::NonIntegerPower => "formula-error-syntax",
+            ExprError::UnknownIdent(_) => "formula-error-variable",
+            ExprError::ArgCount(..) => "formula-error-arg-count",
+            ExprError::NeedsChannel(_) => "formula-error-needs-channel",
+            ExprError::BadChannelName(_) => "formula-error-bad-channel-name",
+            ExprError::NotDefined { .. } => "formula-error-not-defined",
+            ExprError::InvalidResult => "formula-error-invalid-result",
+        }
+    }
 }
 
 /// An [`ExprError`] together with the formula text it came from, displayed
@@ -153,7 +174,21 @@ pub struct FormulaError {
     pub error: ExprError,
 }
 
+impl FormulaError {
+    /// The message box text in the interface language (`tr` makes the `formula-error-*` keys).
+    pub fn text(&self, tr: crate::Tr) -> String {
+        let message = tr(self.error.key());
+        match &self.error {
+            ExprError::ArgCount(..) | ExprError::NeedsChannel(_) => format!("{message}: '{}'", self.formula),
+            ExprError::BadChannelName(_) => message,
+            ExprError::NotDefined { owner, ident } => format!("{owner}: '{ident}' -  {message}"),
+            _ => format!("{}: {message}", self.formula),
+        }
+    }
+}
+
 impl std::fmt::Display for FormulaError {
+    /// English, for logs and tests; the interface uses [`FormulaError::text`].
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.error {
             ExprError::ArgCount(..) | ExprError::NeedsChannel(_) => write!(f, "{}: '{}'", self.error, self.formula),
@@ -947,7 +982,7 @@ fn unit_rule(id: u8, out: &mut Vec<String>) {
         0x1e..=0x28 | 0x3f => set(out, "V"),
         0x2a..=0x2c => set(out, "W"),
         0x2d..=0x2f => set(out, "Ohm"),
-        0x32 | 0x33 => set(out, "ном"),
+        0x32 | 0x33 => set(out, "nom"),
         0x3b => {
             if out.len() >= 2 {
                 out[0] = out[1].clone();

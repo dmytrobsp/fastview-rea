@@ -27,6 +27,11 @@ pub mod trig;
 pub mod units;
 pub mod views;
 
+/// The language service the texts of this crate go through: an interface key in, its text out. `fvb-core` does not
+/// know the interface languages (design 6.1); the GUI passes its translator where a function makes text for the screen
+/// or for a file it writes.
+pub type Tr<'a> = &'a dyn Fn(&str) -> String;
+
 pub use comtrade::{AnalogChannel, DigitalChannel, Oscillogram};
 pub use expr::{Context, Expr, ExprError, FormulaError};
 pub use geom::{evaluate, evaluate_block, CharGeometry, FigureValues, ModeGeometry, Shape};

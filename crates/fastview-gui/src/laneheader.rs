@@ -294,7 +294,7 @@ pub struct Paint<'a> {
 
 /// Number and unit of a value as the header shows them: `stats_value_text` split at its last space.
 fn number_unit(v: f64, unit: &fvb_core::units::Shown) -> Option<(String, String)> {
-    let t = fvb_core::views::stats_value_text(v, unit)?;
+    let t = fvb_core::views::stats_value_text(v, unit, &crate::i18n::tr)?;
     let (n, u) = t.rsplit_once(' ').unwrap_or((&t, ""));
     Some((n.trim().to_owned(), u.chars().take(UNIT_CHARS).collect()))
 }

@@ -17,11 +17,11 @@ fn every_template_evaluates() {
         let mut v = initial_values(dialog, &chans, osc.sample_rate, osc.line_freq);
         // The demo record has no line voltages: pick phase channels instead.
         for t in v.values_mut() {
-            if t == NO_CHANNEL {
+            if t == Sentinel::NoChannel.value() {
                 *t = "Ua".into();
             }
         }
-        let f = build(dialog, &v).unwrap();
+        let f = build(dialog, &v, &|k| k.to_string()).unwrap();
         let batch = [("X".to_string(), f.clone())];
         let out = evaluate_batch(&osc, &[], &batch, false).unwrap_or_else(|e| panic!("{label} ({dialog}) {f}: {e}"));
         assert_eq!(out[0].samples.len(), osc.time.len(), "{label}");

@@ -512,7 +512,7 @@ impl App {
         let own_hdr = d.hdr_text();
         let own = HeaderSide { title: &d.title(), station: &d.osc.station, block: &d.osc.device, start: &own_start, comment: &own_hdr };
         let other = HeaderSide { title: &rec.title, station: &rec.station_id, block: &rec.block_id, start: &rec.start_time, comment: &rec.hdr_file };
-        d.hdr = Some(merged_header(&own, &other));
+        d.hdr = Some(merged_header(&own, &other, &crate::i18n::tr));
         d.hdr_cp = crate::setfile::cp_of(1);
         d.hdr_pasted = true;
         d.merge_offset = 0.0;
@@ -598,18 +598,18 @@ impl App {
         let text = match result {
             Ok((offset, msg)) => {
                 self.docs[ai].set_merge_offset(offset);
-                msg.text()
+                crate::i18n::tr(msg.key())
             }
             // By start time the failure is a box (219, MB_ICONHAND,
             // `0x47d915`) and the bar's text stays.
             Err(SyncMsg::NoOverlap) if bar.method == 0 => {
-                self.dlg.push_alert_icon(SyncMsg::NoOverlap.text(), crate::dialogs::MsgIcon::Error);
+                self.dlg.push_alert_icon(crate::i18n::tr(SyncMsg::NoOverlap.key()), crate::dialogs::MsgIcon::Error);
                 return;
             }
-            Err(msg) => msg.text(),
+            Err(msg) => crate::i18n::tr(msg.key()),
         };
         if let Some(b) = self.merge.as_mut() {
-            b.status = text.into();
+            b.status = text;
         }
     }
 
@@ -1263,10 +1263,10 @@ mod tests {
         // The readout shows the bare code: no unit in ADC mode, for a pasted
         // lane and a file channel alike (a clone run; ours had «отсч.»).
         let (_, unit, ..) = crate::lanes::lane_stats(d, &ChanKey::Computed(j), 10);
-        assert_eq!(unit.text, "");
+        assert_eq!(unit.text(&crate::i18n::tr), "");
         d.chans[0].adc_counts = true;
         let (_, unit, ..) = crate::lanes::lane_stats(d, &ChanKey::Analog(0), 10);
-        assert_eq!(unit.text, "");
+        assert_eq!(unit.text(&crate::i18n::tr), "");
         d.chans[0].adc_counts = false;
         // The lane's status icon (`0x462c32`, bit 12 on any analog-kind record).
         assert!(crate::lanes::key_icons(d, ChanKey::Computed(j)).contains(&"#"));
@@ -1369,6 +1369,7 @@ mod tests {
     /// unchanged; a second box queues behind it.
     #[test]
     fn no_overlap_is_a_box_and_boxes_queue() {
+        let _lang = crate::i18n::isolate();
         let mut app = demo_app();
         app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
         app.copy_channels_for_merge();
@@ -1376,7 +1377,7 @@ mod tests {
         app.active_doc_mut().unwrap().pending[0].start = Some(1e12);
         let before = app.merge.as_ref().unwrap().status.clone();
         app.synchronise();
-        assert_eq!(app.dlg.alerts.front(), Some(&(SyncMsg::NoOverlap.text().to_string(), crate::dialogs::MsgIcon::Error)));
+        assert_eq!(app.dlg.alerts.front(), Some(&("Осцилограми не перетинаються за часом".to_string(), crate::dialogs::MsgIcon::Error)));
         assert_eq!(app.merge.as_ref().unwrap().status, before, "the bar's text stays");
         app.dlg.push_alert("второе");
         assert_eq!(app.dlg.alerts.len(), 2, "queued, not overwritten");
