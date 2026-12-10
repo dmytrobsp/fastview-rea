@@ -429,3 +429,8 @@ vertical separators between the ribbon's groups, as drawn (§1).
   chrome's scaling (`dpi::s` / `dpi::font`) in unit h already, not device pixels; #155 keeps the rest (one scaling
   model, the channel-area scale drop-down 35).
 - 2026-12-10, the maintainer: a checked button changes only its fill and outline; its icon and text keep their colours (§4). The record tabs keep a 6 pt inset from the left edge.
+- 2026-12-10, the maintainer: the -DC / -1 / RMS items in a channel header are state MARKERS, shown only while that
+  function is on for the channel (not always-present toggles; §3.1 changes accordingly): drawn as in the layout — a
+  thin `text` outline, radius 6, `text` label, no fill; a click on a shown marker switches its function off (with a
+  tooltip); they are switched on from the ribbon (21 / 22 / 16 on the selection) or the context menu; printed only
+  while on, as before.
