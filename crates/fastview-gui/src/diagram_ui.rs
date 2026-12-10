@@ -2347,7 +2347,10 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
 }
 
 fn header_texts([u, i]: [f64; 2]) -> (String, String) {
-    (format!("{} V", fvb_core::views::vector_header_value(u)), format!("{} A", fvb_core::views::vector_header_value(i)))
+    (
+        tr_args("diag-header-volts", &[("value", fvb_core::views::vector_header_value(u).into())]),
+        tr_args("diag-header-amps", &[("value", fvb_core::views::vector_header_value(i).into())]),
+    )
 }
 
 /// The header box's x offset from the window's left:
@@ -2357,7 +2360,7 @@ fn vector_header_off(painter: &egui::Painter, full: Rect, scales: [f64; 2]) -> f
     let measure = |t: &str| painter.layout_no_wrap(t.to_string(), header_font(print_s()), Color32::BLACK).size().x;
     let (ut, it) = header_texts(scales);
     let m = 6.0;
-    let l = measure("U max") + 2.0 * m;
+    let l = measure(&tr("diag-header-umax")) + 2.0 * m;
     let w = measure("0.0000").max(measure(&ut)).max(measure(&it)) + 2.0 * m;
     (full.width() - l - w - m - 10.0 / s).max(0.0)
 }
@@ -2404,7 +2407,7 @@ fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) {
     let (m, ten) = (6.0, 10.0 / s);
     let cy = header_cy(print_s(), measure("Ay").y);
     let h = (3.0 * cy * s / 2.0).floor() / s;
-    let l = measure("U max").x + 2.0 * m;
+    let l = measure(&tr("diag-header-umax")).x + 2.0 * m;
     let w = measure("0.0000").x.max(measure(&ut).x).max(measure(&it).x) + 2.0 * m;
     let off = vector_header_off(painter, full, [u, i]);
     let x0 = full.left() + off;
@@ -2418,7 +2421,7 @@ fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) {
     painter.px_rect_stroke(rect, 0.0, pen);
     painter.px_vline(x0 + l, top..=top + 2.0 * h, pen);
     painter.px_hline(rect.x_range(), top + h, pen);
-    for (row, (label, value)) in [("U max", ut), ("I max", it)].into_iter().enumerate() {
+    for (row, (label, value)) in [(tr("diag-header-umax"), ut), (tr("diag-header-imax"), it)].into_iter().enumerate() {
         let y = top + cy / 4.0 + row as f32 * h;
         painter.text(Pos2::new(x0 + m, y), egui::Align2::LEFT_TOP, label, hf.clone(), ink);
         painter.text(Pos2::new(x0 + l + m, y), egui::Align2::LEFT_TOP, value, hf.clone(), ink);
@@ -2429,6 +2432,17 @@ fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) {
 mod tests {
     use super::*;
     use crate::app::{Command, Pane};
+
+    /// The vector header's units follow the interface language (#348): «В» / «А» in Ukrainian, V / A in English.
+    #[test]
+    fn the_vector_header_units_follow_the_language() {
+        let _g = crate::i18n::isolate();
+        let (u, i) = header_texts([100.0, 5.0]);
+        assert!(u.ends_with(" В") && i.ends_with(" А"), "{u} {i}");
+        assert!(crate::i18n::set_language("en"));
+        let (u, i) = header_texts([100.0, 5.0]);
+        assert!(u.ends_with(" V") && i.ends_with(" A"), "{u} {i}");
+    }
 
     /// The solid circle of a vector page lies on the pixels GDI's Ellipse draws: from `r - 1` to `r` about the centre
     /// (the walked ring's outer radius is the box's, its pen 1 px).

@@ -1182,3 +1182,15 @@ pane-tip-dock = Закріпити
 
 pane-tip-autohide = Автоматично ховати
 
+# --- Vector diagram header (unit j3) ---
+
+# Label of the vector diagram header box, voltage row.
+diag-header-umax = U макс
+
+diag-header-imax = I макс
+
+# Group scale of the vector diagram header; the unit follows the language.
+diag-header-volts = { $value } В
+
+diag-header-amps = { $value } А
+

@@ -1182,3 +1182,15 @@ pane-tip-dock = Dock
 
 pane-tip-autohide = Auto hide
 
+# --- Vector diagram header (unit j3) ---
+
+# Label of the vector diagram header box, voltage row.
+diag-header-umax = U max
+
+diag-header-imax = I max
+
+# Group scale of the vector diagram header; the unit follows the language.
+diag-header-volts = { $value } V
+
+diag-header-amps = { $value } A
+
