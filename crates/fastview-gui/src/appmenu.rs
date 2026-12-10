@@ -263,6 +263,7 @@ impl App {
                                     ("menu-export-csv", Command::ExportCsv),
                                     ("menu-archive", Command::Archive),
                                     ("menu-open-fvb", Command::OpenFvb),
+                                    ("menu-language-template", Command::LangTemplate),
                                     ("menu-channel-map", Command::ChannelMap),
                                     ("menu-export-image", Command::ExportImage),
                                     ("menu-about", Command::About),

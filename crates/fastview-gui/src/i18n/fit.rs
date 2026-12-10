@@ -134,6 +134,7 @@ pub const SLOTS: &[Slot] = &[
     slot("menu-settings", "item", MENUITEM, MENU.0, Face::Regular, MENU.1),
     slot("menu-close", "item", MENUITEM, MENU.0, Face::Regular, MENU.1),
     slot("menu-extras", "item", MENUITEM, MENU.0, Face::Regular, MENU.1),
+    slot("settings-language", "label", "the settings dialog, label of the language choice (64 dialog units wide)", 96.0, Face::Regular, 11.0),
     slot("menu-recent-title", "header", MENUHEAD, MENU.2, Face::Bold, MENU.1),
     slot("menu-print-title", "header", MENUHEAD, MENU.2, Face::Bold, MENU.1),
     slot("menu-extras-title", "header", MENUHEAD, MENU.2, Face::Bold, MENU.1),

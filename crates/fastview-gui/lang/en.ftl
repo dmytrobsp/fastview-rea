@@ -518,3 +518,26 @@ status-ready = Ready
 
 # The tooltip of the close button on the active record tab.
 tab-close = Close
+
+# --- The language choice, user languages and bundled data (layout work, unit k) ---
+
+# The Settings dialog: the label of the language choice. The same two words in every language, so that the choice can
+# be found in a language one cannot read.
+settings-language = Мова / Language:
+
+# The first entry of a characteristics diagram's block list: no block chosen.
+block-none = None
+
+# The application menu, the More page: writes the translator's template and opens its folder.
+menu-language-template = Create a language template…
+
+# The status line after the template was written ({ $path } is the folder it is in).
+language-template-written = Language template written to { $path }
+language-template-failed = Could not write the language template: { $message }
+
+# The status line when a language file of the user has errors (the valid keys of the file are still used).
+language-load-issues =
+    { $count ->
+        [one] Language files: { $count } problem ({ $file }: { $message })
+       *[other] Language files: { $count } problems (first: { $file }: { $message })
+    }

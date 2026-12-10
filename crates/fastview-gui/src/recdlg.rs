@@ -100,6 +100,8 @@ pub struct SettingsDlg {
     pub dst_folder: String,
     pub utc: bool,
     pub encoding: Encoding,
+    /// The interface language chosen in the list (a code; applied on OK, #348).
+    pub language: String,
 }
 
 /// DIALOG 332 in record mode: the `.hdr` text and its code page.
@@ -1064,6 +1066,7 @@ impl App {
             dst_folder: self.dlg.dst_folder.clone(),
             utc: self.dlg.utc_2013,
             encoding: self.encoding,
+            language: crate::i18n::language(),
         });
         let mut open = true;
         let mut result: Option<bool> = None;
@@ -1142,6 +1145,18 @@ impl App {
                     }
                 }
                 win_label(ui, dlu(client, 135, 176, 211, 22), "Внимание! При смене кодировки изменения вступают в силу после переоткрытия файла осциллограммы!", false, true);
+                // The language (#348): its own name in the list, applied on OK without a restart.
+                let langs = crate::i18n::available_languages();
+                let slot = "settings-language";
+                match crate::i18n::slot_fit(ui.ctx(), slot, "label") {
+                    Some(f) => win_label(ui, dlu(client, 7, 241, 64, 8), &f.text, false, true),
+                    None => win_label(ui, dlu(client, 7, 241, 64, 8), &crate::i18n::tr(slot), false, true),
+                }
+                let names: Vec<String> = langs.iter().map(|(_, n)| n.clone()).collect();
+                let cur = langs.iter().position(|(c, _)| *c == st.language).unwrap_or(0);
+                if let Some(k) = crate::dialogs::win_combo_list(ui, dlu(client, 72, 238, 120, 14), egui::Id::new("fv_settings_language"), &names, cur, true) {
+                    st.language.clone_from(&langs[k].0);
+                }
             });
         // The folder browser runs outside the frame (#190); its choice lands in the dialog's copy.
         if let Some(fd) = browse {
@@ -1157,6 +1172,9 @@ impl App {
                 self.dlg.dst_folder = st.dst_folder;
                 self.dlg.utc_2013 = st.utc;
                 self.encoding = st.encoding;
+                if st.language != crate::i18n::language() {
+                    self.set_interface_language(&st.language);
+                }
                 self.save_program_settings();
                 self.show_settings = false;
             }
