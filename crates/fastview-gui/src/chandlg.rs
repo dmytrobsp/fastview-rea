@@ -774,8 +774,8 @@ impl CoefDlg {
 // UI
 // ---------------------------------------------------------------------------
 
-const GREY: Color32 = Color32::from_rgb(150, 150, 150);
-const SEL_BG: Color32 = Color32::from_rgb(100, 100, 255);
+const GREY: Color32 = crate::theme::MUTED;
+const SEL_BG: Color32 = crate::theme::CHECKED;
 
 /// Header glyph of an image column (bitmap 464 is not reproduced: our own
 /// marks for visible / frequency / vector / circle / digital).
@@ -835,36 +835,21 @@ fn row_icon(p: &egui::Painter, r: Rect, image: u8, c: Color32) {
     }
 }
 
-/// A cell's check box as the list shows it (VM): 13 px at (+9, +2) in the
-/// cell, a (142, 143, 143) frame, a 1 px light ring and a 9 px interior
-/// shaded from its top-left; the tick (72, 93, 149). Not applicable: the
-/// same box pale (bitmap 464's image 7).
+/// A cell's check box as the list shows it: 13 px at (+9, +2) in the
+/// cell, drawn as `win_check_ex` does: checked an `accent` box with a white tick,
+/// unchecked white in a `line` frame. Not applicable: the box `sunken` in a `border` frame.
 fn cell_mark(p: &egui::Painter, r: Rect, v: Option<bool>, _accent: Color32) {
     let b = Rect::from_min_size(r.min + Vec2::new(9.0, 2.0), Vec2::splat(13.0));
-    let (frame, ring, edge, from, to) = match v {
-        None => (205, 250, (219, 222, 224), (232, 234, 237), (251, 251, 251)),
-        Some(_) => (142, 244, (174, 179, 185), (203, 207, 213), (246, 246, 246)),
+    let (fill, frame) = match v {
+        None => (crate::theme::SUNKEN, crate::theme::BORDER),
+        Some(true) => (crate::theme::ACCENT, crate::theme::ACCENT),
+        Some(false) => (crate::theme::WINDOW, crate::theme::LINE),
     };
-    let rgb = |c: (u8, u8, u8)| Color32::from_rgb(c.0, c.1, c.2);
-    p.rect_filled(b, 0.0, Color32::from_gray(frame));
-    p.rect_filled(b.shrink(1.0), 0.0, Color32::from_gray(ring));
-    let inner = Rect::from_min_size(b.min + Vec2::splat(2.0), Vec2::splat(9.0));
-    // The interior: a diagonal ramp, darkest at the top-left.
-    let mut mesh = egui::Mesh::default();
-    for (pt, t) in [(inner.left_top(), 0.0), (inner.right_top(), 0.5), (inner.right_bottom(), 1.0), (inner.left_bottom(), 0.5)] {
-        mesh.colored_vertex(pt, rgb(from).lerp_to_gamma(rgb(to), t));
-    }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    p.add(mesh);
-    p.hline(inner.left()..=inner.right() - 1.0, inner.top() + 0.5, Stroke::new(1.0f32, rgb(edge)));
-    p.vline(inner.left() + 0.5, inner.top()..=inner.bottom() - 1.0, Stroke::new(1.0f32, rgb(edge)));
+    p.rect_filled(b, 3.0, fill);
+    p.rect_stroke(b.shrink(0.5), 3.0, Stroke::new(1.0f32, frame));
     if v == Some(true) {
         let o = b.min;
-        p.add(egui::Shape::line(
-            vec![o + Vec2::new(3.5, 7.0), o + Vec2::new(6.0, 9.5), o + Vec2::new(9.8, 2.2)],
-            Stroke::new(1.8f32, Color32::from_rgb(72, 93, 149)),
-        ));
+        p.add(egui::Shape::line(vec![o + Vec2::new(3.0, 6.5), o + Vec2::new(5.5, 9.0), o + Vec2::new(10.0, 4.0)], Stroke::new(1.5f32, Color32::WHITE)));
     }
 }
 
@@ -916,21 +901,22 @@ impl App {
                     }
                 }
                 // The list fills the 237 × 463 DLU client (356 × 752 px):
-                // a 24 px header, 17 px rows ruled in (240) across the whole
+                // a 24 px header, 17 px rows ruled in `sunken` across the whole
                 // list down to its bottom, the name column 172 px and the
                 // five image columns 32 px (VM).
                 // At > 100 % the client in dialog units of the larger font,
                 // the rows and header from its height (the base unit's + 4
                 // and + 11), the columns with the client's width.
                 let (list, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(237, 463), Sense::hover());
-                ui.painter().rect_filled(list, 0.0, Color32::WHITE);
+                ui.painter().rect_filled(list, 0.0, crate::theme::WINDOW);
+                crate::dialogs::frame_outline(ui.painter(), list);
                 let by = crate::dpi::base_units().1 as f32;
                 let (name_w, row_h, hdr_h) = (crate::dpi::dx(172.0), by + 4.0, by + 11.0);
                 let img_w = crate::dpi::dx(32.0);
                 let col_x = |c: usize| if c == 0 { 0.0 } else { name_w + img_w * (c - 1) as f32 };
                 let col_w = |c: usize| if c == 0 { name_w } else { img_w };
-                let grid = Stroke::new(1.0f32, Color32::from_gray(240));
-                let ink = Color32::BLACK;
+                let grid = Stroke::new(1.0f32, crate::theme::SUNKEN);
+                let ink = crate::theme::TEXT;
                 for c in 0..COLS {
                     let x = list.left() + col_x(c) + col_w(c) - 0.5;
                     ui.painter().vline(x, list.top() + hdr_h..=list.bottom(), grid);
@@ -940,7 +926,7 @@ impl App {
                     ui.painter().hline(list.x_range(), y, grid);
                     y += row_h;
                 }
-                // Header: white, a (229) separator 2 px inside each column's
+                // Header: white, a `border` separator 2 px inside each column's
                 // right edge.
                 let hr = Rect::from_min_size(list.min, Vec2::new(list.width(), hdr_h));
                 st.origin = Some(hr.min);
@@ -948,7 +934,7 @@ impl App {
                     let r = Rect::from_min_size(hr.min + Vec2::new(col_x(c), 0.0), Vec2::new(col_w(c), hr.height()));
                     let resp = ui.interact(r, ui.id().with(("fv_ch_hdr", c)), Sense::click());
                     let p = ui.painter();
-                    p.vline(r.right() - 1.5, r.y_range(), Stroke::new(1.0f32, Color32::from_gray(229)));
+                    p.vline(r.right() - 1.5, r.y_range(), Stroke::new(1.0f32, crate::theme::BORDER));
                     if c == 0 {
                         p.text(r.left_center() + Vec2::new(5.0, 0.0), egui::Align2::LEFT_CENTER, "Каналы", crate::dialogs::dlg_font(), ink);
                     } else {
@@ -1007,7 +993,7 @@ impl App {
                                     st.rename_rect = Some(er);
                                     // The row's image stays left of the edit (VM).
                                     row_icon(&ui.painter().with_clip_rect(r), r, if digital_row(doc, k) { 9 } else { 8 }, pal.accent);
-                                    ui.painter().rect_filled(er, 0.0, Color32::WHITE);
+                                    ui.painter().rect_filled(er, 0.0, crate::theme::WINDOW);
                                     if st.refused {
                                         ui.painter().with_clip_rect(er).text(er.left_center() + Vec2::new(2.0, 0.0), egui::Align2::LEFT_CENTER, text.as_str(), crate::dialogs::dlg_font(), ink);
                                         continue;
@@ -1121,8 +1107,8 @@ impl App {
                 }
                 st.edit_rect = None;
                 // The 341 × 255 DLU client (512 × 414 px): the list at 7, 7
-                // (11, 11 px; 491 × 359 px) with a (130, 135, 144) border,
-                // its 25 px header, 19 px rows ruled in (240), columns 155 /
+                // (11, 11 px; 491 × 359 px) in a `border` frame,
+                // its 25 px header, 19 px rows ruled in `sunken`, columns 155 /
                 // 153 / 153 px; ОК and «Отмена» 110 × 23 px at (272, 380)
                 // and (392, 380) (VM).
                 // At > 100 % in the larger font's base units, the rows and
@@ -1131,13 +1117,13 @@ impl App {
                 let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(341, 255), Sense::hover());
                 let list = crate::dialogs::dp(client, 11.0, 11.0, 491.0, 359.0);
                 let inner = list.shrink(1.0);
-                ui.painter().rect_filled(list, 0.0, Color32::from_rgb(130, 135, 144));
-                ui.painter().rect_filled(inner, 0.0, Color32::WHITE);
+                ui.painter().rect_filled(list, 0.0, crate::theme::WINDOW);
+                crate::dialogs::frame_outline(ui.painter(), list);
                 let by = crate::dpi::base_units().1 as f32;
                 let (row_h, hdr_h) = (by + 6.0, by + 12.0);
                 let cols = [(0.0, dx(155.0)), (dx(155.0), dx(308.0) - dx(155.0)), (dx(308.0), dx(461.0) - dx(308.0))];
-                let grid = Stroke::new(1.0f32, Color32::from_gray(240));
-                let ink = Color32::BLACK;
+                let grid = Stroke::new(1.0f32, crate::theme::SUNKEN);
+                let ink = crate::theme::TEXT;
                 let font = crate::dialogs::dlg_font();
                 for (x, w) in cols {
                     ui.painter().vline(inner.left() + x + w - 0.5, inner.top() + hdr_h..=inner.bottom(), grid);
@@ -1152,7 +1138,7 @@ impl App {
                 for (t, (x, w)) in ["Канал", "Первичное значение", "Вторичное значение"].into_iter().zip(cols) {
                     let r = Rect::from_min_size(hr.min + Vec2::new(x, 0.0), Vec2::new(w, hdr_h));
                     let p = ui.painter();
-                    p.vline(r.right() - 1.5, r.y_range(), Stroke::new(1.0f32, Color32::from_gray(229)));
+                    p.vline(r.right() - 1.5, r.y_range(), Stroke::new(1.0f32, crate::theme::BORDER));
                     p.with_clip_rect(r).text(r.left_center() + Vec2::new(6.0, 0.0), egui::Align2::LEFT_CENTER, t, font.clone(), ink);
                 }
                 let rows = Rect::from_min_max(Pos2::new(inner.left(), hr.bottom()), inner.max);
@@ -1218,7 +1204,7 @@ impl App {
                                 // + 1, bottom − 1, its caret at the start as
                                 // SetWindowText leaves it (VM: a typed «5» lands in front of the old text).
                                 st.edit_rect = Some(r);
-                                ui.painter().rect_filled(r, 0.0, Color32::WHITE);
+                                ui.painter().rect_filled(r, 0.0, crate::theme::WINDOW);
                                 let er = Rect::from_min_max(r.min + Vec2::new(3.0, 1.0), r.max - Vec2::new(0.0, 1.0));
                                 let id = egui::Id::new(("fv_coef_edit", row, col));
                                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(er));
@@ -1247,7 +1233,7 @@ impl App {
                                 egui::Align2::LEFT_CENTER,
                                 &st.cells[row][col],
                                 font.clone(),
-                                if selected { Color32::WHITE } else { ink },
+                                ink,
                             );
                             if st.scroll_to == Some((row, col)) {
                                 ui.scroll_to_rect(r, None);

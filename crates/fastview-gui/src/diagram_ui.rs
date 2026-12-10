@@ -73,7 +73,7 @@ pub struct PairDialog {
     pub a: Option<String>,
     pub b: Option<String>,
     pub sel: Option<usize>,
-    /// The list holds the focus: its selection (0, 120, 215), else (240)
+    /// The list holds the focus: its selection `CHECKED` with `ACCENT` text, else `SUNKEN`
     /// (LVS_SHOWSELALWAYS; VM: after «Добавить» / «Удалить»).
     pub list_focus: bool,
 }
@@ -1908,39 +1908,29 @@ impl App {
                 dlg.pairs.push(ChanPair::new(dlg.a.clone().unwrap_or_default(), dlg.b.clone().unwrap_or_default()));
                 dlg.sel = Some(dlg.pairs.len() - 1);
             }
-            // The list (VM): a (130, 135, 144) border; the header MFC draws
-            // — a white row, (247, 250, 252) shading to (212, 221, 233) over
-            // 23 rows, a (158, 182, 206) line below and at each column's
-            // right edge − 2; columns 265 and 263 px; 17 px rows ruled in
-            // (240) down the whole list; the selection (0, 120, 215).
+            // The list: a white ground in a `border` outline, a white header
+            // with `BORDER` separators, a `SUNKEN` grid, the selection
+            // `CHECKED` with `ACCENT` text (`SUNKEN` when not focused).
             let lr = r(18, 90, 354, 222);
             let inner = lr.shrink(1.0);
             let p = ui.painter().clone();
-            p.rect_filled(lr, 0.0, Color32::from_rgb(130, 135, 144));
-            p.rect_filled(inner, 0.0, Color32::WHITE);
+            p.rect_filled(lr, 0.0, crate::theme::WINDOW);
+            crate::dialogs::frame_outline(&p, lr);
             // At > 100 % the header and rows from the font's height (25 /
             // 17 px at 100 %), the columns at the base units.
             let by = crate::dpi::base_units().1 as f32;
             let (hdr_h, row_h) = (by + 12.0, by + 4.0);
             let hdr = Rect::from_min_size(inner.min, Vec2::new(inner.width(), hdr_h));
-            let mut mesh = egui::Mesh::default();
-            let g = Rect::from_min_max(Pos2::new(hdr.left(), hdr.top() + 1.0), Pos2::new(hdr.right(), hdr.bottom() - 1.0));
-            for (pt, c) in [(g.left_top(), (247, 250, 252)), (g.right_top(), (247, 250, 252)), (g.right_bottom(), (212, 221, 233)), (g.left_bottom(), (212, 221, 233))] {
-                mesh.colored_vertex(pt, Color32::from_rgb(c.0, c.1, c.2));
-            }
-            mesh.add_triangle(0, 1, 2);
-            mesh.add_triangle(0, 2, 3);
-            p.add(mesh);
-            let edge = Stroke::new(1.0f32, Color32::from_rgb(158, 182, 206));
+            let edge = Stroke::new(1.0f32, crate::theme::BORDER);
             p.hline(hdr.x_range(), hdr.bottom() - 0.5, edge);
-            let grid = Stroke::new(1.0f32, Color32::from_gray(240));
+            let grid = Stroke::new(1.0f32, crate::theme::SUNKEN);
             let (c1, c2) = (crate::dpi::dx(265.0), crate::dpi::dx(528.0));
             let cols = [(0.0, c1, ca), (c1, c2 - c1, cb)];
             for (x, w, t) in cols {
                 let c = Rect::from_min_size(Pos2::new(inner.left() + x, hdr.top()), Vec2::new(w, hdr_h));
                 p.vline(c.right() - 1.5, c.y_range(), edge);
                 p.vline(c.right() - 0.5, c.bottom()..=inner.bottom(), grid);
-                p.with_clip_rect(c).text(Pos2::new(c.left() + 7.0, c.center().y), egui::Align2::LEFT_CENTER, t, dlg_font(), Color32::BLACK);
+                p.with_clip_rect(c).text(Pos2::new(c.left() + 7.0, c.center().y), egui::Align2::LEFT_CENTER, t, dlg_font(), crate::theme::TEXT);
             }
             let mut y = hdr.bottom() + row_h - 0.5;
             while y < inner.bottom() {
@@ -1961,11 +1951,11 @@ impl App {
                 let sel = dlg.sel == Some(i);
                 let lit = sel && dlg.list_focus;
                 if sel {
-                    p.rect_filled(row, 0.0, if lit { Color32::from_rgb(0, 120, 215) } else { Color32::from_gray(240) });
+                    p.rect_filled(row, 0.0, if lit { crate::theme::CHECKED } else { crate::theme::SUNKEN });
                 }
                 for ((x, w, _), t) in cols.into_iter().zip([&pair.a, &pair.b]) {
                     let c = Rect::from_min_size(Pos2::new(inner.left() + x, top), Vec2::new(w - 1.0, row_h - 1.0));
-                    p.with_clip_rect(c).text(Pos2::new(c.left() + 6.0, c.center().y), egui::Align2::LEFT_CENTER, t, dlg_font(), if lit { Color32::WHITE } else { Color32::BLACK });
+                    p.with_clip_rect(c).text(Pos2::new(c.left() + 6.0, c.center().y), egui::Align2::LEFT_CENTER, t, dlg_font(), if lit { crate::theme::ACCENT } else { crate::theme::TEXT });
                 }
                 if ui.interact(row, ui.id().with(("pair_row", i)), egui::Sense::click()).clicked() {
                     dlg.sel = Some(i);
