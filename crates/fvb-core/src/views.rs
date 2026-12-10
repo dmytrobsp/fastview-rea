@@ -174,7 +174,7 @@ pub fn readout_text(v: f64, unit: impl Into<crate::units::Shown>, tr: crate::Tr)
 /// unit prints the raw value.
 pub fn si_unit(unit: &str) -> bool {
     // not translated: the original's spelling of a unit, compared with the unit as a record or formula has it
-    matches!(unit, "V" | "A" | "VA" | "W" | "ОM" | "Ohm" | "OHM" | "var" | "F" | "H" | "GN" | "Hz" | "m")
+    matches!(unit, "V" | "A" | "VA" | "W" | "ОM" | "Ohm" | "OHM" | "var" | "F" | "H" | "GN" | "Hz" | "m") // not translated: the original's spelling of a unit, compared with a record's
 }
 
 /// SI-prefixed value (`0x43d960`) and the **key** of the prefix's text (`prefix-*`, empty for none; [`prefix_text`]).

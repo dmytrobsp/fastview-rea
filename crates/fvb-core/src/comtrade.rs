@@ -1112,10 +1112,10 @@ const CP866_TAIL: [u16; 16] = [
 fn cp866_to_char(b: u8) -> char {
     let u = match b {
         0x00..=0x7F => return b as char,
-        0x80..=0x9F => 0x0410 + (b as u32 - 0x80), // А..Я
-        0xA0..=0xAF => 0x0430 + (b as u32 - 0xA0), // а..п
+        0x80..=0x9F => 0x0410 + (b as u32 - 0x80), // the capital letters
+        0xA0..=0xAF => 0x0430 + (b as u32 - 0xA0), // the small letters, first half
         0xB0..=0xDF => u32::from(CP866_BOX[(b - 0xB0) as usize]),
-        0xE0..=0xEF => 0x0440 + (b as u32 - 0xE0), // р..я
+        0xE0..=0xEF => 0x0440 + (b as u32 - 0xE0), // the small letters, second half
         _ => u32::from(CP866_TAIL[(b - 0xF0) as usize]),
     };
     char::from_u32(u).unwrap_or('?')
@@ -1126,8 +1126,8 @@ fn koi8r_to_char(b: u8) -> char {
 ЮАБЦДЕФГХИЙКЛМНОПЯРСТУЖВЬЫЗШЭЩЧЪ";
     match b {
         0x00..=0x7F => b as char,
-        0xA3 => 'ё',
-        0xB3 => 'Ё',
+        0xA3 => 'ё', // not translated: the KOI8-R code page table
+        0xB3 => 'Ё', // not translated: the KOI8-R code page table
         0xC0..=0xFF => UPPER.chars().nth((b - 0xC0) as usize).unwrap_or('?'),
         _ => '?',
     }

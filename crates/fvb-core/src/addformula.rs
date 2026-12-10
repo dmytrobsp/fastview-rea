@@ -67,8 +67,9 @@ impl Sentinel {
     /// for it (the text of `tr` in the language it was written in; the current one is what can be told).
     pub fn from_text(text: &str, tr: Tr) -> Option<Sentinel> {
         // not translated: the texts the original wrote into its files, which the old files still carry
+        // (the same on the next lines)
         const LEGACY: [(&str, Sentinel); 3] =
-            [("Не учитывать", Sentinel::NotCounted), ("Не использ.", Sentinel::NotUsed), ("Канал отсутствует", Sentinel::NoChannel)];
+            [("Не учитывать", Sentinel::NotCounted), ("Не использ.", Sentinel::NotUsed), ("Канал отсутствует", Sentinel::NoChannel)]; // not translated: legacy texts
         let all = [Sentinel::NotCounted, Sentinel::NotUsed, Sentinel::NoChannel];
         LEGACY.iter().find(|(t, _)| *t == text).map(|&(_, s)| s).or_else(|| all.into_iter().find(|s| tr(s.key()) == text))
     }

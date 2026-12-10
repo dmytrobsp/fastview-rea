@@ -23,11 +23,11 @@ pub struct Unit {
 }
 
 fn ends_per_second(s: &str) -> bool {
-    s.ends_with("/с") || s.ends_with("/s")
+    s.ends_with("/с") || s.ends_with("/s") // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
 }
 
 fn is_nom(s: &str) -> bool {
-    matches!(s, "ном" | "Ном" | "НОМ") || s.eq_ignore_ascii_case("NOM")
+    matches!(s, "ном" | "Ном" | "НОМ") || s.eq_ignore_ascii_case("NOM") // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
 }
 
 /// The SI prefix of `raw` (in the original's test order): its length in
@@ -38,28 +38,28 @@ fn prefix(raw: &str) -> Option<(usize, f64)> {
     let first = chars.first().copied()?;
     // 3 chars ending in /с or /s: a prefix letter that is the whole unit.
     let short_rate = |n: usize| len == n && ends_per_second(raw);
-    if raw.starts_with("мк") || raw.starts_with("mk") {
+    if raw.starts_with("мк") || raw.starts_with("mk") { // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
         return Some((2, 1e-6));
     }
     if matches!(first, 'u' | 'µ') {
         return Some((1, 1e-6));
     }
-    if matches!(first, 'м' | 'm') {
+    if matches!(first, 'м' | 'm') { // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
         return (!(len == 1 || short_rate(3))).then_some((1, 1e-3));
     }
-    if matches!(first, 'н' | 'Н' | 'n' | 'N') {
+    if matches!(first, 'н' | 'Н' | 'n' | 'N') { // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
         let nom_rate = len == 5 && ends_per_second(raw) && is_nom(&chars[..3].iter().collect::<String>());
         return (!(len == 1 || short_rate(3) || is_nom(raw) || nom_rate)).then_some((1, 1e-9));
     }
-    if matches!(first, 'к' | 'К' | 'k' | 'K') {
+    if matches!(first, 'к' | 'К' | 'k' | 'K') { // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
         return Some((1, 1e3));
     }
-    if matches!(first, 'М' | 'M') {
+    if matches!(first, 'М' | 'M') { // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
         return (!(len == 1 || short_rate(3))).then_some((1, 1e6));
     }
-    if matches!(first, 'Г' | 'G') {
+    if matches!(first, 'Г' | 'G') { // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
         let two: String = chars.iter().take(2).collect::<String>().to_uppercase();
-        let base = len == 2 && matches!(two.as_str(), "ГН" | "ГЦ" | "ГР");
+        let base = len == 2 && matches!(two.as_str(), "ГН" | "ГЦ" | "ГР"); // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
         return (!(base || short_rate(4))).then_some((1, 1e9));
     }
     None
@@ -76,7 +76,7 @@ pub fn normalize(raw: &str) -> Unit {
         None => (raw.to_string(), 1.0),
     };
     let mut per_second = false;
-    for tail in ["/с", "/s"] {
+    for tail in ["/с", "/s"] { // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
         if let Some(head) = s.strip_suffix(tail) {
             s = head.to_string();
             per_second = true;
@@ -87,23 +87,23 @@ pub fn normalize(raw: &str) -> Unit {
     let u = s.to_uppercase();
     let canon = |c: &str| Unit { unit: c.to_string(), mult, per_second, unknown: false };
     match () {
-        _ if matches!(u.as_str(), "А" | "A") => canon("A"),
-        _ if matches!(u.as_str(), "В" | "V") => canon("V"),
-        _ if matches!(u.as_str(), "ВА" | "В·А" | "V·A" | "VA") => canon("VA"),
-        _ if matches!(u.as_str(), "ВТ" | "W") => canon("W"),
-        _ if matches!(u.as_str(), "ВАР" | "VAR") => canon("var"),
-        _ if s == "Ом" || s == "Ω" || u == "OHM" => canon("Ohm"),
-        _ if matches!(u.as_str(), "Ф" | "F") => canon("F"),
-        _ if matches!(u.as_str(), "ГН" | "H") => canon("H"),
+        _ if matches!(u.as_str(), "А" | "A") => canon("A"), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
+        _ if matches!(u.as_str(), "В" | "V") => canon("V"), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
+        _ if matches!(u.as_str(), "ВА" | "В·А" | "V·A" | "VA") => canon("VA"), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
+        _ if matches!(u.as_str(), "ВТ" | "W") => canon("W"), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
+        _ if matches!(u.as_str(), "ВАР" | "VAR") => canon("var"), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
+        _ if s == "Ом" || s == "Ω" || u == "OHM" => canon("Ohm"), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
+        _ if matches!(u.as_str(), "Ф" | "F") => canon("F"), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
+        _ if matches!(u.as_str(), "ГН" | "H") => canon("H"), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
         // Degrees, nominal and per-unit drop the prefix again; string 3105
         // «°» is the fifth degree spelling (`0x42314c`).
-        _ if matches!(s.as_str(), "гр" | "ГР" | "Гр" | "гР" | "°") || u == "DEG" => plain("DEG", false),
-        _ if matches!(s.as_str(), "н" | "Н" | "ном" | "Ном" | "НОМ") || u == "NOM" => plain("nom", false),
-        _ if matches!(u.as_str(), "О. Е." | "О.Е." | "ОЕ" | "О Е" | "P. U." | "P.U." | "PU" | "P U") => plain("p. u.", false),
-        _ if matches!(u.as_str(), "ГЦ" | "HZ") => canon("Hz"),
-        _ if matches!(s.as_str(), "м" | "М" | "m" | "M") => canon("m"),
-        _ if matches!(s.as_str(), "с" | "s") => canon("s"),
-        _ if matches!(s.as_str(), "См" | "S") => canon("S"),
+        _ if matches!(s.as_str(), "гр" | "ГР" | "Гр" | "гР" | "°") || u == "DEG" => plain("DEG", false), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
+        _ if matches!(s.as_str(), "н" | "Н" | "ном" | "Ном" | "НОМ") || u == "NOM" => plain("nom", false), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
+        _ if matches!(u.as_str(), "О. Е." | "О.Е." | "ОЕ" | "О Е" | "P. U." | "P.U." | "PU" | "P U") => plain("p. u.", false), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
+        _ if matches!(u.as_str(), "ГЦ" | "HZ") => canon("Hz"), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
+        _ if matches!(s.as_str(), "м" | "М" | "m" | "M") => canon("m"), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
+        _ if matches!(s.as_str(), "с" | "s") => canon("s"), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
+        _ if matches!(s.as_str(), "См" | "S") => canon("S"), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
         _ => plain(raw, true),
     }
 }
