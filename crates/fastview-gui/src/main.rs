@@ -7988,6 +7988,10 @@ mod window_tests {
             }
             Err(_) => demo(&cmds),
         };
+        // `FV_WINDOW_ZOOM=<percent>` (75 to 200): the channel-area scale of ribbon item 35.
+        if let Some(p) = std::env::var("FV_WINDOW_ZOOM").ok().and_then(|s| s.parse::<u16>().ok()) {
+            app.dispatch(app::Command::AreaScale(p));
+        }
         // `markers`: a mix of the channel headers' markers on: -DC on the first channel, -1 on the second, all three on
         // the third, RMS on the fourth.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "markers") {

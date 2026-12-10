@@ -1894,6 +1894,8 @@ pub enum Command {
     ZoomX(bool),
     /// 32800 / 32801 (33 / 36): the selected analog lanes' height ×1.3 / ÷1.3, or with none selected the global one.
     ZoomY(bool),
+    /// Ribbon item 35: the channel-area scale in percent (75 to 200).
+    AreaScale(u16),
     /// -A / -D / -C (design §2.1): hide the lanes of the kind, or show what the button hid.
     HideLanes(crate::lanecmd::HideKind),
     /// The same with a fixed direction (the old «Показать / Скрыть дискретные» buttons).
@@ -2308,10 +2310,60 @@ impl App {
 
     /// Set the channel-area scale (a factor, 1.0 = 100 %) and mirror it into the thread's `dpi::zoom` that `dpi::zs`
     /// / `dpi::zfont` read.
-    #[allow(dead_code)] // the item-35 unit wires it to the drop-down and the stored setting
     pub fn set_area_zoom(&mut self, zoom: f32) {
         self.area_zoom = zoom;
         crate::dpi::set_zoom(zoom);
+    }
+
+    /// The scales the drop-down of item 35 offers (percent).
+    pub const AREA_SCALES: [u16; 6] = [75, 100, 125, 150, 175, 200];
+
+    /// The channel-area scale as the drop-down shows it (percent).
+    pub fn area_percent(&self) -> u16 {
+        (self.area_zoom * 100.0).round() as u16
+    }
+
+    /// Item 35's command (design §3.4): keep the top lane anchored (every record's vertical offset scales with the lanes),
+    /// clamp the first sample, drop the edit boxes and drags that hold pixel positions, store the choice.
+    pub fn change_area_scale(&mut self, percent: u16) {
+        use crate::oscgeom as g;
+        let percent = percent.clamp(25, 400);
+        let old = self.area_zoom;
+        let new = f32::from(percent) / 100.0;
+        if (new - old).abs() < f32::EPSILON {
+            return;
+        }
+        self.set_area_zoom(new);
+        let ratio = new / old;
+        let (w, left) = (self.client_width(), self.view_left);
+        for d in &mut self.docs {
+            d.vscroll = (d.vscroll * ratio).round().min(0.0);
+            d.vbar_pos = None;
+            let n = d.osc.sample_count();
+            if let Some(f) = d.xscale {
+                d.first = d.first.min(g::max_first(n, g::visible_count(w, left, f)));
+            }
+        }
+        self.rename_edit = None;
+        self.level_edit = None;
+        self.comment_drag = None;
+        self.vizir_drag = None;
+        self.stats_drag_arm = None;
+        self.drag_scroll = None;
+        self.merge_drag = None;
+        if matches!(self.rect_zoom, RectZoom::Dragging { .. }) {
+            self.rect_zoom = RectZoom::Armed;
+        }
+        self.store.view.insert("View/AreaScale".into(), percent.to_string());
+        if self.persist {
+            self.store.save();
+        }
+    }
+
+    /// Start-up: the stored `View/AreaScale` (one of the drop-down's values; else 100) becomes the scale.
+    pub fn apply_stored_area_scale(&mut self) {
+        let p = self.store.view.get("View/AreaScale").and_then(|v| v.parse::<u16>().ok()).filter(|p| Self::AREA_SCALES.contains(p));
+        self.set_area_zoom(f32::from(p.unwrap_or(100)) / 100.0);
     }
 
     pub fn new() -> Self {
@@ -2821,6 +2873,7 @@ impl App {
                     self.y_analog = crate::oscgeom::lane_zoom(y, grow);
                 }
             }
+            Command::AreaScale(p) => self.change_area_scale(p),
             Command::CloseDoc(i) => self.request_close(i),
             Command::ActivateDoc(i) => {
                 if i < self.docs.len() {
@@ -3038,6 +3091,7 @@ impl App {
         let v = &self.store.view;
         self.mru = (0..10).filter_map(|k| v.get(&format!("MRU/{k}")).map(std::path::PathBuf::from)).collect();
         self.load_program_settings();
+        self.apply_stored_area_scale();
         self.restore_workspace();
         self.chars.clear();
         self.selected_char = None;

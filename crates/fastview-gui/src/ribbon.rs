@@ -233,13 +233,13 @@ fn paint_slider(painter: &egui::Painter, ctx: &egui::Context, rect: egui::Rect, 
     }
 }
 
-/// The scale drop-down (button 35): a `sunken` field with the scale and a chevron; the function comes with #155.
-fn paint_scale(painter: &egui::Painter, rect: egui::Rect, enabled: bool) {
+/// The scale drop-down (button 35): a `sunken` field with the current scale and a chevron.
+fn paint_scale(painter: &egui::Painter, rect: egui::Rect, enabled: bool, percent: u16) {
     let p = crate::theme::palette();
     let k = if enabled { 1.0 } else { 0.4 };
     painter.rect(rect.shrink(0.5), crate::theme::RADIUS, p.sunken.gamma_multiply(k), egui::Stroke::new(1.0f32, p.border.gamma_multiply(k)));
     let font = bold_id(painter.ctx(), crate::dpi::font(13.0));
-    painter.text(egui::pos2(rect.left() + s(10.0), rect.center().y), egui::Align2::LEFT_CENTER, "100%", font, p.text.gamma_multiply(k));
+    painter.text(egui::pos2(rect.left() + s(10.0), rect.center().y), egui::Align2::LEFT_CENTER, format!("{percent}%"), font, p.text.gamma_multiply(k));
     chevron(painter, egui::pos2(rect.right() - s(14.0), rect.center().y), s(5.0), 0, egui::Stroke::new(1.5f32, p.text.gamma_multiply(k)));
 }
 
@@ -273,6 +273,7 @@ impl App {
         let off = ItemState { enabled: false, checked: false };
         match &spec.act {
             Act::Later => off,
+            Act::Scale => ItemState { enabled: true, checked: false },
             Act::File => ItemState { enabled: true, checked: false },
             Act::Values => {
                 let st = self.command_state(&Command::SetPrimaryValues(true));
@@ -304,8 +305,9 @@ impl App {
                 paint_slider(ui.painter(), &ctx, rect, primary, st.enabled, resp.hovered());
             }
             Face::Scale => {
-                resp = ui.interact(rect, id, egui::Sense::hover());
-                paint_scale(ui.painter(), rect, false);
+                resp = ui.interact(rect, id, egui::Sense::click());
+                paint_scale(ui.painter(), rect, true, self.area_percent());
+                self.scale_menu(&ctx, &resp, rect, popup, cmds);
             }
             _ => {
                 let (r, look) = if spec.act == Act::File {
@@ -326,12 +328,39 @@ impl App {
             match &spec.act {
                 Act::Cmd(c) => cmds.push(c.clone()),
                 Act::Values => cmds.push(Command::SetPrimaryValues(primary != Some(true))),
-                Act::File | Act::Later => {}
+                Act::File | Act::Later | Act::Scale => {}
             }
         }
         if spec.act == Act::File {
             self.kt_rects.push((crate::keytips::Target::AppButton, rect, true));
         }
+    }
+
+    /// The drop-down of item 35: a menu of the scales with radio marks under the field, opened by a click on it.
+    fn scale_menu(&mut self, ctx: &egui::Context, resp: &egui::Response, rect: egui::Rect, popup: bool, cmds: &mut Vec<Command>) {
+        use crate::popmenu::{self, Entry, Mark, PopMenu};
+        let key = egui::Id::new(("fv_scale_menu", popup));
+        let mut menu: Option<PopMenu> = ctx.data(|d| d.get_temp(key));
+        let was_open = menu.is_some();
+        if let Some(mut m) = menu {
+            let now = self.area_percent();
+            let entries: Vec<Entry<Command>> =
+                App::AREA_SCALES.iter().map(|&p| Entry::item(format!("{p}%"), true, Mark::Radio(p == now), Command::AreaScale(p))).collect();
+            let out = popmenu::show(ctx, "fv_scale_menu_area", &mut m, &entries);
+            menu = (!out.close).then_some(m);
+            if let Some(c) = out.chosen {
+                cmds.push(c);
+            }
+        }
+        if resp.clicked() && !was_open {
+            menu = Some(PopMenu::new(ctx.cumulative_pass_nr(), rect.left_bottom()).anchored(rect.top()).unpadded());
+        }
+        ctx.data_mut(|d| match menu {
+            Some(m) => d.insert_temp(key, m),
+            None => {
+                d.remove::<PopMenu>(key);
+            }
+        });
     }
 
     /// What a button's face carries: the icon (and the label under a big one) or the text.
@@ -871,6 +900,66 @@ mod tests {
         }
     }
 
+    /// Item 35 (design §3.5): the field shows the scale, a click opens the menu of six scales with the current one
+    /// marked, and the choice is `Command::AreaScale`.
+    #[test]
+    fn the_scale_drop_down_opens_a_menu_and_runs_its_command() {
+        let _g = i18n::isolate();
+        crate::dpi::with_zoom(1.0, || {
+            let mut rig = Rig::new(demo_app(), 1920.0);
+            let key = egui::Id::new(("fv_scale_menu", false));
+            let open = |rig: &Rig| rig.ctx.data(|d| d.get_temp::<crate::popmenu::PopMenu>(key)).is_some();
+            assert!(!open(&rig));
+            let field = rig.rect(35);
+            rig.click(field.center());
+            assert!(open(&rig), "a click opens the menu");
+            let m = rig.ctx.data(|d| d.get_temp::<crate::popmenu::PopMenu>(key)).unwrap();
+            assert_eq!(m.pos, field.left_bottom(), "under the field");
+            // Down to the third row (125 %) and Enter.
+            let k = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+            let mut fired = Vec::new();
+            for key in [egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::Enter] {
+                rig.frames(vec![k(key), vec![]]);
+                fired.extend(FIRED.with(|f| f.borrow().clone()));
+            }
+            assert_eq!(fired, [Command::AreaScale(125)]);
+            assert!(!open(&rig), "the choice closes the menu");
+            assert_eq!(App::AREA_SCALES, [75, 100, 125, 150, 175, 200]);
+        });
+    }
+
+    /// The scale change keeps the top lane anchored, clamps what it must, drops open edits and drags, is stored under
+    /// `View/AreaScale`, restored at start-up and never written into a `.set`.
+    #[test]
+    fn changing_the_scale_rescales_the_view_and_is_stored() {
+        crate::dpi::with_zoom(1.0, || {
+            let mut app = demo_app();
+            app.persist = false;
+            app.active_doc_mut().unwrap().vscroll = -200.0;
+            app.rename_edit = Some((0, "x".into()));
+            app.level_edit = Some((0, "1".into()));
+            app.rect_zoom = crate::app::RectZoom::Dragging { chan: 0, x: 1.0, y0: 1.0, y1: 2.0 };
+            let (before, set_before) = (app.active_doc().unwrap().settings_print(), app.area_percent());
+            assert_eq!(set_before, 100);
+            app.dispatch(Command::AreaScale(150));
+            assert_eq!((app.area_percent(), crate::dpi::zoom()), (150, 1.5));
+            assert_eq!(app.active_doc().unwrap().vscroll, -300.0, "the offset follows the lanes");
+            assert!(app.rename_edit.is_none() && app.level_edit.is_none(), "open edit boxes are cancelled");
+            assert_eq!(app.rect_zoom, crate::app::RectZoom::Armed, "a drag is cancelled");
+            assert_eq!(app.store.view.get("View/AreaScale").map(String::as_str), Some("150"));
+            assert_eq!(app.active_doc().unwrap().settings_print(), before, "not in a `.set`");
+            assert!(!app.active_doc().unwrap().settings_print().contains("AreaScale"));
+            // Start-up: the stored value is the scale; a value off the menu is ignored.
+            let mut fresh = App::new();
+            fresh.store.view.insert("View/AreaScale".into(), "175".into());
+            fresh.apply_stored_area_scale();
+            assert_eq!((fresh.area_percent(), crate::dpi::zoom()), (175, 1.75));
+            fresh.store.view.insert("View/AreaScale".into(), "130".into());
+            fresh.apply_stored_area_scale();
+            assert_eq!(fresh.area_percent(), 100);
+        });
+    }
+
     fn demo_app() -> App {
         let mut app = App::new();
         app.dispatch(Command::Demo);
@@ -912,6 +1001,11 @@ mod tests {
                         assert!(matches!(got.as_slice(), [Command::SetPrimaryValues(_)]), "button 13: {got:?}");
                         fired_buttons += 1;
                     }
+                    // The drop-down opens its menu and fires nothing by itself.
+                    Act::Scale => {
+                        assert!(got.is_empty(), "the drop-down only opens its menu: {got:?}");
+                        fired_buttons += 1;
+                    }
                     _ => assert!(got.is_empty(), "button {} ({}) is disabled or the menu: {got:?}", spec.n, spec.tip),
                 }
                 // A dialog a button opened is answered with Esc before the next click.
@@ -922,7 +1016,7 @@ mod tests {
         // All but File and the placeholders; Undo / Redo / Save / Paste join once the earlier clicks made something to
         // undo, copied lanes or (not here) a file.
         // Off: Undo / Redo (nothing to undo yet) and the seven placeholders; every other button but File fired.
-        assert_eq!(off, vec![2, 3, 17, 23, 29, 32, 35, 41, 42], "exactly these are disabled");
+        assert_eq!(off, vec![2, 3, 17, 23, 29, 32, 41, 42], "exactly these are disabled");
         assert_eq!(fired_buttons + off.len(), 42 - 1, "every other button fired");
     }
 
@@ -934,11 +1028,11 @@ mod tests {
         let app = App::new();
         let groups = items::groups(false);
         let spec = |n: u8| groups.iter().flat_map(|g| g.items.iter()).find(|s| s.n == n).unwrap().clone();
-        for n in [17, 23, 29, 32, 35, 41, 42] {
+        for n in [17, 23, 29, 32, 41, 42] {
             assert!(!app.spec_state(&spec(n)).enabled, "{n} is a placeholder");
         }
         let on: Vec<u8> = groups.iter().flat_map(|g| g.items.iter()).filter(|s| app.spec_state(s).enabled).map(|s| s.n).collect();
-        assert_eq!(on, [1, 5, 6, 7, 8], "with no record: File and the panes only");
+        assert_eq!(on, [1, 5, 6, 7, 8, 35], "with no record: File, the panes and the scale (a program setting)");
         // With the demo record: -A / -C and -D can act, the value modes and the flags need an analog selection.
         let mut app = demo_app();
         let on = |app: &App, n: u8| app.spec_state(&spec(n)).enabled;
