@@ -325,7 +325,7 @@ pub struct Tick {
 pub fn ruler_ticks(left: f32, width: f32) -> Vec<Tick> {
     // A label is up to about 12 cells of the ruler font: past a chrome scale of 1.35 it no longer fits the 100 px
     // between labelled ticks, so every second major tick carries one (the grid follows).
-    let stride = if crate::dpi::s(1.0) > 1.35 { 8 } else { 4 };
+    let stride = if crate::dpi::k() > 1.35 { 8 } else { 4 };
     let n = ((width - left).max(0.0) / 25.0) as usize;
     (0..=n)
         .map(|i| Tick {
@@ -631,13 +631,21 @@ mod tests {
         // The grid sits on the labelled major ticks, the plot's edge left out.
         assert_eq!(grid_xs(125.0, 330.0), [225.0, 325.0]);
         assert_eq!(grid_xs(125.0, 330.0), t.iter().filter(|t| t.labelled && t.i > 0).map(|t| t.x).collect::<Vec<_>>());
-        // The units are keys.
         // At 165 % the widest label (about 120 px) is wider than 100 px: every second major tick is labelled.
         crate::dpi::set(158);
         let wide = ruler_ticks(0.0, 500.0);
         crate::dpi::set(96);
         assert_eq!(wide.iter().filter(|t| t.labelled).map(|t| t.x).collect::<Vec<_>>(), [0.0, 200.0, 400.0]);
         assert_eq!(wide.iter().filter(|t| t.i % 4 == 0 && !t.labelled).count(), 3, "the other majors keep their tick");
+        // The switch sits at 1.35 itself, not at the rounding of one pixel (150 %).
+        let stride = |dpi: i32| {
+            crate::dpi::set(dpi);
+            let t = ruler_ticks(0.0, 500.0);
+            crate::dpi::set(96);
+            t.iter().filter(|t| t.labelled).count()
+        };
+        assert_eq!([stride(120), stride(129), stride(130), stride(144)], [6, 6, 3, 3]);
+        // The units are keys.
         assert!(ruler_label(TimeUnit::Micro, 0.001, 0, 0.0).ends_with("мкс") && ruler_label(TimeUnit::Milli, 0.5, 0, 0.0).ends_with("мс"));
     }
 

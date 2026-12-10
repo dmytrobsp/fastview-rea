@@ -2044,9 +2044,9 @@ mod dump {
     /// #35: the page scale and the printed ratio divide by the system dpi, the screen DC's
     /// LOGPIXELSX / Y (`0x441fe0`, `0x4054fa`): at 125 % (120 dpi) a 600 dpi printer gives scale 5
     /// and a plane cell of 120 printer pixels, a 192 dpi one scale 1 (the screen look); the
-    /// oscillogram's printer pixels per screen pixel are printer dpi / 120.
+    /// oscillogram page does not follow it (`Device::k` is printer dpi / 96).
     #[test]
-    fn the_print_scale_divides_by_the_system_dpi() {
+    fn the_diagram_scale_divides_by_the_system_dpi() {
         crate::dpi::set(120);
         assert_eq!([192.0, 300.0, 600.0].map(diagram_scale), [1.0, 2.0, 5.0]);
         assert_eq!(crate::diagram::plane_scale_s(400, 300, 1.0, [30.0, 0.0], diagram_scale(600.0)).cell, 120);
@@ -2552,7 +2552,7 @@ mod dump {
     /// point), in the preview and on a real print at 150 dpi (the s = 1 diagrams' dots and rings). The same layers, the
     /// painters' geometry differs only in being shapes instead of whole pixels, so the tolerance is geometric: every inked
     /// pixel of one page has ink within one pixel of it on the other, all but a per-page budget (below: the ring's
-    /// rounding, the waveform's edge) and the ink totals within 1.5 % (a stroke 1 pt wide is 1 px wide on both, shrunk
+    /// rounding, the waveform's edge) and the ink totals within 2 % (a stroke 1 pt wide is 1 px wide on both, shrunk
     /// keeping ink).
     #[test]
     fn the_raster_of_a_vector_mode_page_is_todays_within_a_pixel() {
