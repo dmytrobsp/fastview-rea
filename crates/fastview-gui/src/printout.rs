@@ -337,15 +337,18 @@ impl App {
         let k = dev.k();
         let band = g::ruler_h() + if d.diff_band { g::diff_band_h() } else { 0.0 };
         let rows = lanes::lane_layout(d, self.y_analog);
-        // The view's client width, the vertical bar left out (`GetClientRect`, as #47 / #250 on screen) — the bar the
-        // view would have at 100 % (display and channel-area scale: this runs under `with_dpi(96)`), so a bar that
-        // appears on screen because the lanes grew with the scaling does not change the printed page.
-        let client_w = match self.view_rects {
-            Some((full, plot)) if full.width() > 1.0 => {
-                let (content, client_h) = (rows.iter().map(|r| r.h).sum::<f32>(), plot.height());
-                let vbar = content + band + 2.0 > client_h && client_h >= g::vbar_floor();
-                (full.width() - if vbar { lanes::scroll_w() } else { 0.0 }).max(1.0)
-            }
+        // The view's client width, the vertical bar left out (`GetClientRect`, as #47 / #250 on screen): the bar the view
+        // would have at 100 %. The whole layout of the screen (both bars, the panel, the visible samples) is asked again
+        // here under `with_dpi(96)` from the view's full rectangle alone, so neither bar the screen shows, at its display
+        // and channel-area scale, changes the printed page.
+        let from_view = self.view_rects.filter(|(full, _)| full.width() > 1.0).map(|(full, _)| {
+            let content: f32 = rows.iter().map(|r| r.h).sum();
+            let left_w = crate::laneheader::panel_width_in(d, full.width());
+            let (_, vbar) = lanes::view_bars(full, content, band, d.osc.sample_count(), left_w, d.xscale.unwrap_or(1.0));
+            full.width() - if vbar { lanes::scroll_w() } else { 0.0 }
+        });
+        let client_w = match from_view {
+            Some(w) if w >= 1.0 => w,
             _ if self.client_width() > 1.0 => self.client_width(),
             _ => 1000.0,
         };
@@ -2613,10 +2616,17 @@ mod dump {
     /// The view `app` draws on a `screen` at the system `dpi` and channel-area `zoom` (leaves both set; the caller
     /// resets them).
     fn drawn(dpi: u32, zoom: f32, screen: Vec2) -> App {
+        drawn_at(dpi, zoom, screen, None)
+    }
+
+    fn drawn_at(dpi: u32, zoom: f32, screen: Vec2, xscale: Option<f64>) -> App {
         crate::dpi::set(dpi);
         crate::dpi::set_zoom(zoom);
         let mut app = App::new();
         app.dispatch(Command::Demo);
+        if xscale.is_some() {
+            app.docs[0].xscale = xscale;
+        }
         app.show_grid = true;
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app_fonts());
@@ -2665,6 +2675,44 @@ mod dump {
             }
             assert_eq!(got.0, base.0, "the plan at {dpi} dpi, zoom {zoom}");
             assert!(got.1 == base.1, "the page's shapes at {dpi} dpi, zoom {zoom}");
+        }
+    }
+
+    /// The plan does not depend on either window scroll bar of the screen: a view that shows both bars (the record
+    /// does not fit at scale 1; the lanes taller than the window), with the window's height inside the bar-thickness
+    /// window (the horizontal bar's 16 / 25 / 27 px decide the vertical one), at every display and channel-area scale.
+    #[test]
+    fn the_plan_does_not_depend_on_either_screen_bar() {
+        // The window's height `extra` px above the lanes + ruler + 2 (the CentralPanel's margins, 16, come on top):
+        // 4 puts a 100 % view's vertical bar in (the horizontal bar's 16 px push the lanes out), 20 leaves it out
+        // while the screen's thicker horizontal bar (25 / 27 px at 150 / 165 %) would put it in.
+        for extra in [4.0, 20.0] {
+            let screen = {
+                crate::dpi::set(96);
+                let probe = drawn_at(96, 1.0, Vec2::new(1200.0, 2000.0), Some(1.0));
+                let rows = lanes::lane_layout(&probe.docs[0], probe.y_analog);
+                let band = g::ruler_h() + g::diff_band_h();
+                Vec2::new(1200.0, rows.iter().map(|r| r.h).sum::<f32>() + band + 2.0 + extra + 16.0)
+            };
+            let plan = |dpi: u32, zoom: f32| {
+                let app = drawn_at(dpi, zoom, screen, Some(1.0));
+                let (full, plot) = app.view_rects.expect("drawn");
+                let hbar = plot.bottom() < full.bottom();
+                let setup = PageSetup::default();
+                let dev = Device::sheet(&setup, 110.0);
+                let plan = app.osc_plan(0, &dev, &setup);
+                crate::dpi::set_zoom(1.0);
+                crate::dpi::set(96);
+                (format!("{plan:?}"), hbar)
+            };
+            let base = plan(96, 1.0);
+            for dpi in [96, 144, 158] {
+                for zoom in [1.0, 2.0] {
+                    let got = plan(dpi, zoom);
+                    assert!(got.1, "the record does not fit at scale 1: the horizontal bar is on at {dpi} dpi, zoom {zoom}");
+                    assert_eq!(got.0, base.0, "extra {extra}: the plan at {dpi} dpi, zoom {zoom}");
+                }
+            }
         }
     }
 

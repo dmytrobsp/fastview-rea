@@ -266,12 +266,32 @@ pub fn digital_window(raw: &[bool]) -> (f64, f64) {
     (lo, hi)
 }
 
+/// The lane margins `value_y` keeps top and bottom (5 and 10 at 100 %), scaled once: read the thread-local scale once per
+/// lane or frame, not once per sample (`value_y_m`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ValueMargins {
+    pub m5: f32,
+    pub m10: f32,
+}
+
+impl ValueMargins {
+    pub fn now() -> Self {
+        Self { m5: crate::dpi::zs(5.0), m10: crate::dpi::zs(10.0) }
+    }
+}
+
 pub fn value_y(v: f64, top: f32, h: f32, min: f64, max: f64) -> f32 {
+    value_y_m(v, top, h, min, max, ValueMargins::now())
+}
+
+/// [`value_y`] with the margins given: the per-sample paths compute them once per lane.
+#[inline]
+pub fn value_y_m(v: f64, top: f32, h: f32, min: f64, max: f64, m: ValueMargins) -> f32 {
     // A NaN sample is placed as an infinite one: the lane painter converts the scaled offset with a truncation
     // (`0x429a43`, `0x429ade`, `0x429810`, `0x4298b0`) that gives the same indefinite integer for NaN and for
     // infinity, and no test of NaN lies between it and the Polyline / Ellipse calls (`0x429b4c`, `0x429b91`).
     // (A lane of nothing but NaN draws nothing at all: a lane-level rule, see `lanes::draw_series`'s callers.)
-    let (m5, m10) = (crate::dpi::zs(5.0), crate::dpi::zs(10.0));
+    let ValueMargins { m5, m10 } = m;
     if max <= min {
         // The lane's middle in whole pixels (VM: a flat channel of a 93 px
         // lane on its row 46, not 46.5).
@@ -346,12 +366,12 @@ pub struct Tick {
 }
 
 /// Every how many ticks a label stands: the smallest power-of-two multiple of 4 whose span (25 px a tick) holds the
-/// widest label (about 12 cells of the ruler font, `zfont(10)` in Roboto Mono) and a gap of `zs(4)`. The pitch of
+/// widest label (14 cells of the ruler font, a µs label with its thousands separators, `zfont(10)` in Roboto Mono) and a gap of `zs(4)`. The pitch of
 /// the ticks is the time scale and does not change with the display scaling or ribbon item 35 (design §3.2); only the
 /// labels thin out. 4 at 100 % (and in print, which is laid out at 100 %), 8 from about 140 %, 16 at a large zoom.
 pub fn label_stride() -> usize {
     let cell = crate::dpi::zfont(10.0) * 0.6;
-    let need = 12.0 * cell + crate::dpi::zs(4.0);
+    let need = 14.0 * cell + crate::dpi::zs(4.0);
     let mut stride = 4;
     while PX_PER_SAMPLE as f32 * (stride as f32) < need && stride < 1024 {
         stride *= 2;
@@ -674,15 +694,16 @@ mod tests {
         crate::dpi::set(96);
         assert_eq!(wide.iter().filter(|t| t.labelled).map(|t| t.x).collect::<Vec<_>>(), [0.0, 200.0, 400.0]);
         assert_eq!(wide.iter().filter(|t| t.i % 4 == 0 && !t.labelled).count(), 3, "the other majors keep their tick");
-        // The stride follows the widest label (12 cells of the scaled ruler font plus a gap) against the 25 px pitch,
-        // so it switches where the font's rounding makes the label too wide: 13 px fonts (120 to 130 dpi) still fit.
+        // The stride follows the widest label (14 cells of the scaled ruler font plus a gap) against the 25 px pitch,
+        // so it switches where the label (a µs one with its separators is 14 cells) stops fitting: 100 % keeps 4, the 13 px
+        // font of 125 % already needs 8.
         let stride = |dpi: u32| {
             crate::dpi::set(dpi);
             let t = ruler_ticks(0.0, 500.0);
             crate::dpi::set(96);
             t.iter().filter(|t| t.labelled).count()
         };
-        assert_eq!([stride(120), stride(129), stride(130), stride(144)], [6, 6, 6, 3]);
+        assert_eq!([stride(96), stride(120), stride(129), stride(130), stride(144)], [6, 3, 3, 3, 3]);
         // The units are keys.
         assert!(ruler_label(TimeUnit::Micro, 0.001, 0, 0.0).ends_with("мкс") && ruler_label(TimeUnit::Milli, 0.5, 0, 0.0).ends_with("мс"));
     }
@@ -1494,7 +1515,7 @@ mod draw_tests {
                 // The label stride: a power-of-two multiple of 4 whose span holds the widest label and a gap.
                 let stride = label_stride();
                 assert!(stride >= 4 && (stride / 4).is_power_of_two() && stride.is_multiple_of(4), "{stride}");
-                let need = 12.0 * crate::dpi::zfont(10.0) * 0.6 + crate::dpi::zs(4.0);
+                let need = 14.0 * crate::dpi::zfont(10.0) * 0.6 + crate::dpi::zs(4.0);
                 assert!(25.0 * stride as f32 >= need && (stride == 4 || 25.0 * (stride / 2) as f32 <= need), "{dpi} dpi, zoom {zoom}: {stride} for {need}");
                 assert!(ruler_ticks(0.0, 800.0).iter().filter(|t| t.labelled).all(|t| t.i % stride == 0));
             });

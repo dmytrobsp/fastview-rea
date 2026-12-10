@@ -197,19 +197,62 @@ pub fn panel_width(doc: &Doc) -> f32 {
     crate::dpi::zs(PANEL_MIN).max((2.0 * m.pad_x + m.cw * chars as f32).ceil())
 }
 
-/// The panel in a document view `view_w` wide: [`panel_width`], but never more than 40 % of the view (the names are
-/// cut further, the value and unit columns kept with 4 characters of name).
+/// The panel in a document view `view_w` wide: [`panel_width`], but never more than 40 % of the view, with no floor
+/// that could exceed that (at a large display and channel-area scale the plot must keep 60 % of the view). Inside a
+/// narrow panel the name is cut first ([`name_room`]), then the value column ([`value_room`]).
 pub fn panel_width_in(doc: &Doc, view_w: f32) -> f32 {
-    let m = metrics();
-    let least = (2.0 * m.pad_x + m.cw * (4 + value_chars(doc) + UNIT_CHARS) as f32).ceil();
-    panel_width(doc).min((view_w * PANEL_MAX_SHARE).max(least))
+    panel_width(doc).min((view_w * PANEL_MAX_SHARE).floor().max(1.0))
 }
 
-/// How many characters of a name fit before the value column in a panel `panel_w` wide.
-pub fn name_room(panel_w: f32, vchars: usize) -> usize {
+/// The characters of the panel's text area `panel_w` wide.
+fn panel_chars(panel_w: f32) -> usize {
     let m = metrics();
-    let total = ((panel_w - 2.0 * m.pad_x) / m.cw + 1e-3).floor() as usize;
-    total.saturating_sub(vchars + UNIT_CHARS).max(2)
+    ((panel_w - 2.0 * m.pad_x) / m.cw + 1e-3).floor().max(0.0) as usize
+}
+
+/// How many characters of the value's number fit in a panel `panel_w` wide: `vchars` while 2 characters of name and the
+/// unit column fit beside them, fewer (at least 1) in a narrower panel.
+pub fn value_room(panel_w: f32, vchars: usize) -> usize {
+    vchars.min(panel_chars(panel_w).saturating_sub(2 + UNIT_CHARS).max(1))
+}
+
+/// How many characters of a name fit before the value column in a panel `panel_w` wide (the value column cut first
+/// when the panel is too narrow, see [`value_room`]).
+pub fn name_room(panel_w: f32, vchars: usize) -> usize {
+    panel_chars(panel_w).saturating_sub(value_room(panel_w, vchars) + UNIT_CHARS).max(2)
+}
+
+/// A number cut to `room` characters with an ellipsis; whether it was cut.
+pub fn cut_value(num: &str, room: usize) -> (String, bool) {
+    if num.chars().count() <= room {
+        (num.to_owned(), false)
+    } else {
+        let head: String = num.chars().take(room.saturating_sub(1)).collect();
+        (format!("{head}…"), true)
+    }
+}
+
+/// The full value text ("number unit") of the header row `y_rel` below the lane's top, when the narrow panel `panel_w`
+/// cut its number: for the tooltip of the value column (pointer at `x_rel` from the panel's left edge).
+pub fn cut_value_tip(doc: &Doc, r: &Row, (x_rel, y_rel): (f32, f32), panel_w: f32, k_main: usize) -> Option<String> {
+    let m = metrics();
+    let i = ((y_rel - m.top) / m.row).floor();
+    if i < 0.0 {
+        return None;
+    }
+    let line = lines(doc, r).get(i as usize).copied()?;
+    let (_, unit, _, maxv, minv, rms, a1, val) = lane_stats(doc, &line.member, k_main);
+    let v = match line.stat {
+        None => val,
+        Some(Stat::Rms) => rms,
+        Some(Stat::H1) => a1,
+        Some(Stat::Min) => minv,
+        Some(Stat::Max) => maxv,
+    };
+    let (n, u) = number_unit(v, &unit)?;
+    let room = value_room(panel_w, value_chars(doc));
+    let column = panel_w - m.pad_x - m.cw * (UNIT_CHARS + room) as f32;
+    (x_rel >= column && cut_value(&n, room).1).then(|| format!("{n} {u}"))
 }
 
 /// A name cut to `room` characters with an ellipsis; whether it was cut.
@@ -320,6 +363,8 @@ impl Paint<'_> {
             name_rect = p.text(Pos2::new(self.x0 + m.pad_x, cy), Align2::LEFT_CENTER, t, FontId::new(name_size, FontFamily::Monospace), col);
         }
         if let Some((n, u)) = value {
+            // A narrow panel cuts the number (the full value is in the tooltip).
+            let n = cut_value(&n, value_room(self.panel_w, value_chars(self.doc))).0;
             p.text(Pos2::new(unit_left, cy), Align2::RIGHT_CENTER, n, m.font.clone(), theme::TEXT);
             p.text(Pos2::new(unit_left + m.cw * 0.5, cy), Align2::LEFT_CENTER, u, m.font.clone(), theme::TEXT);
         }
@@ -467,6 +512,41 @@ mod tests {
             assert!((crate::lanecmd::digital_row_h() / 47.0 - k).abs() < 0.03, "discrete row at {k}");
             assert_eq!(m.need(3), crate::dpi::s(8.0) + 3.0 * m.row + m.marker_row);
         }
+        crate::dpi::set(96);
+    }
+
+    /// A view narrower than the old floor (4 name characters + the value and unit columns) at a large display and
+    /// channel-area scale (165 %, item 35 at 200 %): the panel is at most 40 % of it (the plot keeps 60 %), the name
+    /// is cut first, then the value column, whose full text is the tooltip's.
+    #[test]
+    fn a_narrow_view_keeps_sixty_percent_for_the_plot() {
+        crate::dpi::set(158);
+        crate::dpi::with_zoom(2.0, || {
+            let mut app = crate::app::App::new();
+            app.dispatch(Command::Demo);
+            let doc = &app.docs[0];
+            let m = metrics();
+            let old_least = (2.0 * m.pad_x + m.cw * (4 + value_chars(doc) + UNIT_CHARS) as f32).ceil();
+            for view_w in [old_least, 500.0, 700.0, 1000.0, 1600.0] {
+                let panel = panel_width_in(doc, view_w);
+                assert!(panel <= (view_w * PANEL_MAX_SHARE).floor() && view_w - panel >= view_w * 0.6 - 1.0, "view {view_w}: panel {panel}");
+            }
+            let vchars = value_chars(doc);
+            let narrow = panel_width_in(doc, 600.0);
+            assert!(value_room(narrow, vchars) < vchars, "the value column is cut in a narrow panel: {}", value_room(narrow, vchars));
+            assert_eq!(value_room(panel_width(doc), vchars), vchars, "not in a wide one");
+            assert!(name_room(narrow, vchars) >= 2);
+            assert_eq!(cut_value("-123.4567", 5), ("-123…".to_owned(), true));
+            assert_eq!(cut_value("-1.2", 5), ("-1.2".to_owned(), false));
+            // The tooltip of the value column carries the full text; the name column has none (its own tip).
+            let rows = crate::lanes::lane_layout(doc, app.y_analog);
+            let tip_at = |x: f32, y: f32| cut_value_tip(doc, &rows[1], (x, y), narrow, 0);
+            let y = m.top + m.row * 0.5;
+            let tip = tip_at(narrow - m.pad_x - 2.0, y);
+            assert!(tip.as_ref().is_some_and(|t| !t.contains('…')), "{tip:?}");
+            assert_eq!(tip_at(1.0, y), None);
+            assert_eq!(cut_value_tip(doc, &rows[0], (narrow - 4.0, y), panel_width(doc), 0), None, "a wide panel cuts nothing");
+        });
         crate::dpi::set(96);
     }
 

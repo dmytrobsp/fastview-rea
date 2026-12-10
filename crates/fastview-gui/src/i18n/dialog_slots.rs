@@ -15,7 +15,7 @@
 use super::fit::{Face, Slot};
 
 const fn row(key: &'static str, id: &'static str, place: &'static str, width: f32) -> Slot {
-    Slot { key, id, place, width, face: Face::Regular, size: 11.0, args: &[], dialog: true }
+    Slot { key, id, place, width, face: Face::Regular, size: 11.0, args: &[], dialog: true, area: false }
 }
 
 const BUTTON: &str = "a dialog, a push button";
