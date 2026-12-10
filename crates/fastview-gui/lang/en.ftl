@@ -208,3 +208,44 @@ prefix-tera = T
 prefix-peta = P
 # The RMS item of a grouped channel's one-line statistics.
 group-stat-rms = RMS:
+
+# The result of synchronising two records (the merge bar's status; the first one is also a message box).
+sync-done = Synchronisation completed successfully
+sync-no-overlap = The records do not overlap in time
+sync-cursor-before-3-periods = The red visor must be more than 3 periods from the start of the record
+sync-cursor-before-1-5-periods = The red visor must be more than 1.5 periods from the start of the record
+sync-cursor-outside = The visor is outside the record
+sync-no-transition = Place the visor on the section where the normal state turns into the fault
+sync-unstable = A non-stationary section. Place the red visor on a section of the normal state
+
+# Formula errors (the message box of a formula that cannot be evaluated).
+formula-error-syntax = Syntax error in the formula
+formula-error-variable = Variable not found
+formula-error-arg-count = Wrong number of variables
+formula-error-needs-channel = The function argument must be a channel
+formula-error-bad-channel-name = The channel name is not valid.
+formula-error-not-defined = is not defined
+formula-error-invalid-result = The result is not valid
+
+# The record's time stamp in the parameters bar: the mark after a local time (UTC times say "(UTC)").
+record-local-time = Local time
+# File errors.
+error-bad-file-format = Invalid file format
+error-cff-revision = The .cff format can only store records of the COMTRADE 2013 standard and newer
+
+# The comment the program writes into a merged record (text written into the record, in the language at the moment of merging).
+merge-header-title = CASTOR, Merged record
+merge-header-sources = Source records
+merge-header-record = Record
+merge-header-name = Record name
+merge-header-station = Station
+merge-header-block = Recorder number
+merge-header-start = Start of the record
+merge-header-comment = Comment
+
+# The words of the channel names the program generates for the differential current (written into the record).
+quick-name-arm = arm
+quick-name-reduced = scaled
+quick-name-turned = rotated
+quick-name-diff = diff.
+quick-name-restraint = rest.

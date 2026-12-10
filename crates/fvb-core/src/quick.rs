@@ -286,11 +286,17 @@ pub struct Arm {
 /// «Ia плечо k прив. пов.»), then per phase «Ia диф.» (522
 /// `Mod:(GrsSumCur: …)`), then per phase «Ia торм.» (523 / 524 / 525) over
 /// the 24 arm slots, unused ones 0. One phase is named «Ia».
-pub fn differential(phases: usize, arms: &[Arm], group: &GroupComp, braking: &Braking, taken: &[String]) -> Generated {
+///
+/// The channel names are text the program writes (design 6.4), so they are made in the interface language: `tr`
+/// makes the words `quick-name-arm` («плечо»), `quick-name-reduced` («прив.»), `quick-name-turned` («пов.»),
+/// `quick-name-diff` («диф.») and `quick-name-restraint` («торм.»).
+pub fn differential(phases: usize, arms: &[Arm], group: &GroupComp, braking: &Braking, taken: &[String], tr: crate::Tr) -> Generated {
     let mut g = Generated::default();
     let letters: Vec<&str> = if phases == 3 { vec!["a", "b", "c"] } else { vec!["a"] };
-    let reduced = |k: usize, l: &str| format!("I{l} плечо {} прив.", k + 1);
-    let turned = |k: usize, l: &str| format!("I{l} плечо {} прив. пов.", k + 1);
+    let (arm_w, reduced_w, turned_w, diff_w, restraint_w) =
+        (tr("quick-name-arm"), tr("quick-name-reduced"), tr("quick-name-turned"), tr("quick-name-diff"), tr("quick-name-restraint"));
+    let reduced = |k: usize, l: &str| format!("I{l} {arm_w} {} {reduced_w}", k + 1);
+    let turned = |k: usize, l: &str| format!("I{l} {arm_w} {} {reduced_w} {turned_w}", k + 1);
     // Each checked method emits its lines for every arm (`0x47ff60`: four
     // independent tests).
     let methods = arms.iter().map(|a| a.reductions.len()).max().unwrap_or(0);
@@ -330,7 +336,7 @@ pub fn differential(phases: usize, arms: &[Arm], group: &GroupComp, braking: &Br
             .collect()
     };
     for l in &letters {
-        g.add(&format!("I{l} диф."), format!("Mod:({})", call("GrsSumCur", &slots(l))));
+        g.add(&format!("I{l} {diff_w}"), format!("Mod:({})", call("GrsSumCur", &slots(l))));
     }
     for l in &letters {
         let s = slots(l);
@@ -343,8 +349,8 @@ pub fn differential(phases: usize, arms: &[Arm], group: &GroupComp, braking: &Br
                 call("TormSumCur", &args)
             }
         };
-        g.add(&format!("I{l} торм."), f);
-        g.dif_pairs.push((format!("I{l} диф."), format!("I{l} торм.")));
+        g.add(&format!("I{l} {restraint_w}"), f);
+        g.dif_pairs.push((format!("I{l} {diff_w}"), format!("I{l} {restraint_w}")));
     }
     g
 }

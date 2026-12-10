@@ -316,7 +316,7 @@ impl QuickForms {
                     2 => Braking::Max,
                     _ => Braking::Sum { k: self.k_torm.clone() },
                 };
-                quick::differential(self.dif_phases, &arms, &group, &braking, taken)
+                quick::differential(self.dif_phases, &arms, &group, &braking, taken, &crate::i18n::tr)
             }
             AnalysisTab::Formula => quick::Generated::default(),
         }
