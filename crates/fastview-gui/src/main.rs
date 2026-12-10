@@ -2872,7 +2872,7 @@ mod window_tests {
     /// #219, #155 (175 / 200 %, a work area so small that the first run's frame is clamped to 866 x 500): the MDI
     /// area of OUR layout (the original no longer binds; it was 205 x 90 and 204 x 67 with the unscaled create sizes):
     /// the blocks docking at their grown create sizes leave the documents at least their 200 pt on the display's scale,
-    /// the blocks still to come keeping their floor. Widths 354 and 0.0 px, the area still has a height.
+    /// the blocks still to come keeping their floor. Widths 354 and 404 px, the area still has a height.
     #[test]
     fn a_clamped_first_runs_mdi_area_keeps_its_room_at_175_and_200() {
         for (dpi, want) in [(168u32, 354.0), (192, 404.0)] {

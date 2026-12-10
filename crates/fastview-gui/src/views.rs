@@ -1592,7 +1592,7 @@ impl App {
             // The splitter: a 1 px `LINE` line under the grid,
             // then 5 px of the frame's splitter brush (`0x438110`).
             ui.spacing_mut().item_spacing.y = 0.0;
-            let (strip, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0 + crate::dpi::s(5.0)), egui::Sense::hover());
+            let (strip, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), plane_strip_h()), egui::Sense::hover());
             ui.painter().rect_filled(strip, 0.0, strip_col);
             ui.painter().px_hline(strip.x_range(), strip.top(), egui::Stroke::new(1.0f32, crate::theme::LINE));
             // The plane window: its border at the sides and bottom (its top
@@ -1600,7 +1600,8 @@ impl App {
             // toolbar (VM); the plane drawn in its client area.
             // The plane window begins under the line: its top 5 rows are
             // the splitter's brush, which its layout counts (VM: the cells
-            // from line + 11, not + 16).
+            // from line + 11, not + 16). The diagrams reserve those rows as
+            // `s(5)` (unit B), so the strip is the line plus `s(5)`.
             let outer = ui.available_rect_before_wrap();
             let client = egui::Rect::from_min_max(egui::pos2(outer.left() + 1.0, strip.top() + 1.0), egui::pos2(outer.right() - 2.0, outer.bottom() - 1.0));
             self.pane_canvas.push((pane, client));
@@ -2485,5 +2486,30 @@ mod pane_tests {
                 app.dispatch(Command::TogglePane(p));
             }
         }
+    }
+}
+
+/// The plane pane's splitter strip: the 1 px line plus the brush's `s(5)` rows, which the plane window's layout counts
+/// as `s(5)` too (so the side frame lines start where the brush ends, at every scale).
+fn plane_strip_h() -> f32 {
+    1.0 + crate::dpi::s(5.0)
+}
+
+#[cfg(test)]
+mod plane_strip_tests {
+    use super::*;
+
+    #[test]
+    fn the_plane_strip_is_a_hairline_plus_the_scaled_brush() {
+        for dpi in [96u32, 120, 158] {
+            crate::dpi::set(dpi);
+            assert_eq!(plane_strip_h(), 1.0 + crate::dpi::s(5.0), "dpi {dpi}");
+        }
+        crate::dpi::set(96);
+        assert_eq!(plane_strip_h(), 6.0);
+        crate::dpi::set(158);
+        assert_eq!(plane_strip_h(), 1.0 + crate::dpi::s(5.0));
+        assert!(plane_strip_h() > 6.0);
+        crate::dpi::set(96);
     }
 }
