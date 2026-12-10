@@ -164,7 +164,7 @@ impl App {
         st.form_focus = false;
         // DIALOG 359 (417 × 310 DLU: 626 × 504 px), centred on its owner,
         // the «Быстрый анализ» sheet (VM).
-        crate::dialogs::dlg(ctx, &tr("formula-add-title"))
+        crate::dialogs::dlg(ctx, tr("formula-add-title"))
             .id(egui::Id::new("fv_add_formula"))
             .owner(egui::Id::new("fv_quick_sheet"))
             .margin(0.0)
@@ -251,7 +251,7 @@ impl App {
                 if st.form_focus {
                     let (name, formula) = st.accept_from_form();
                     for (msg, icon) in st.alerts.drain(..) {
-                        self.dlg.push_alert_icon(&crate::i18n::tr(msg), icon);
+                        self.dlg.push_alert_icon(crate::i18n::tr(msg), icon);
                     }
                     self.fp_add_row(name, formula);
                     return;

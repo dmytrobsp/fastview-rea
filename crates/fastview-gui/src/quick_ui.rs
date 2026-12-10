@@ -384,7 +384,7 @@ impl App {
         // two-line item); the page and the buttons are the sheet's dialog
         // units (the page 604 px wide).
         use crate::dpi::{dx, dy};
-        crate::dialogs::dlg(ctx, &tr("quick-title"))
+        crate::dialogs::dlg(ctx, tr("quick-title"))
             .id(egui::Id::new("fv_quick_sheet"))
             .margin(0.0)
             .nudge(egui::vec2(72.0, -dy(19.0)))
