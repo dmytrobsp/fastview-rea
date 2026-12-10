@@ -5,6 +5,7 @@
 //! (`0x43efa0`), painting follows `0x43f630` and the info box `0x43df90`.
 
 use crate::app::{App, ChanKey};
+use crate::i18n::{tr, tr_args};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2};
 
 /// The three kinds (type() slot 1: 1 moment, 2 level, 3 area).
@@ -130,10 +131,10 @@ impl Comment {
         match self.kind {
             CommentKind::Moment { pos } => {
                 let dt = us(pos);
-                abs(dt).map_or_else(String::new, |a| format!("{text}\n\nВремя: {a}\nОт начала ОСЦ: {}", seconds_ms(dt)))
+                abs(dt).map_or_else(String::new, |a| tr_args("comment-info-moment", &[("text", text.as_str().into()), ("time", a.into()), ("since", seconds_ms(dt).into())]))
             }
-            CommentKind::Level { value, .. } => format!("{text}\n\nУровень: {value:.2}"),
-            CommentKind::Area { from, to, .. } => format!("{text}\n\nДлительность: {}", seconds_ms((us(to) - us(from)).abs())),
+            CommentKind::Level { value, .. } => tr_args("comment-info-level", &[("text", text.as_str().into()), ("value", format!("{value:.2}").into())]),
+            CommentKind::Area { from, to, .. } => tr_args("comment-info-duration", &[("text", text.as_str().into()), ("duration", seconds_ms((us(to) - us(from)).abs()).into())]),
             CommentKind::Kept(_) => String::new(),
         }
     }
@@ -141,7 +142,7 @@ impl Comment {
 
 /// `%d.%03d с` of whole µs: seconds and milliseconds truncated.
 pub fn seconds_ms(us: i64) -> String {
-    format!("{}.{:03} с", us / 1_000_000, us % 1_000_000 / 1000)
+    format!("{}.{:03} {}", us / 1_000_000, us % 1_000_000 / 1000, tr("unit-s"))
 }
 
 /// What painting and hit-testing need from the view.
@@ -305,7 +306,7 @@ impl App {
         let Some(mut ed) = self.comment_edit.take() else { return };
         let mut open = true;
         let mut done: Option<bool> = None;
-        crate::dialogs::dlg(ctx, "Комментарии к диаграмме")
+        crate::dialogs::dlg(ctx, tr("comment-title"))
             .margin(0.0)
             .collapsible(false)
             .resizable(false)
@@ -393,13 +394,13 @@ mod tests {
         let abs = |dt: i64| Some(format!("T+{dt}"));
         let none = |_: i64| None;
         let mut m = Comment::new(CommentKind::Moment { pos: 4 });
-        assert_eq!(m.info(&us, &abs), "\n\nВремя: T+1002000\nОт начала ОСЦ: 1.002 с");
+        assert_eq!(m.info(&us, &abs), "\n\nЧас: T+1002000\nВід початку ОСЦ: 1.002 с");
         m.text = "КЗ".into();
-        assert_eq!(m.info(&us, &abs), "КЗ\n\nВремя: T+1002000\nОт начала ОСЦ: 1.002 с");
+        assert_eq!(m.info(&us, &abs), "КЗ\n\nЧас: T+1002000\nВід початку ОСЦ: 1.002 с");
         assert_eq!(m.info(&us, &none), "", "an unparsable start stamp empties the text");
         let l = Comment::new(CommentKind::Level { chan: ChanKey::Analog(0), value: 2.345, from: 0, to: 1 });
-        assert_eq!(l.info(&us, &none), "\n\nУровень: 2.35");
+        assert_eq!(l.info(&us, &none), "\n\nРівень: 2.35");
         let a = Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(0), chan_to: ChanKey::Analog(0), from: 7, to: 3 });
-        assert_eq!(a.info(&us, &none), "\n\nДлительность: 1.002 с");
+        assert_eq!(a.info(&us, &none), "\n\nТривалість: 1.002 с");
     }
 }

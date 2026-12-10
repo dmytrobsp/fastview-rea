@@ -44,6 +44,9 @@ pub struct Slot {
     pub size: f32,
     /// Sample arguments of a key with parameters.
     pub args: &'static [(&'static str, f64)],
+    /// A dialog's slot: its width and font scale by the dialog base units (`dpi::dlg_x`, `dpi::dlg_font`) as the
+    /// dialog templates do, not by `dpi::s` / `dpi::font`.
+    pub dialog: bool,
 }
 
 impl Slot {
@@ -58,7 +61,7 @@ impl Slot {
 }
 
 const fn slot(key: &'static str, id: &'static str, place: &'static str, width: f32, face: Face, size: f32) -> Slot {
-    Slot { key, id, place, width, face, size, args: &[] }
+    Slot { key, id, place, width, face, size, args: &[], dialog: false }
 }
 
 /// A big ribbon button's label (design 2: 82 wide, Inter 13): the room the text has inside the button (3 each side),
@@ -153,12 +156,18 @@ pub const SLOTS: &[Slot] = &[
         face: Face::Regular,
         size: 12.0,
         args: &[("count", 888.0)],
+        dialog: false,
     },
 ];
 
+/// Every registered slot: the application's ([`SLOTS`]) and the dialogs' ([`super::dialog_slots::DIALOG_SLOTS`]).
+pub fn all_slots() -> impl Iterator<Item = &'static Slot> {
+    SLOTS.iter().chain(super::dialog_slots::DIALOG_SLOTS)
+}
+
 /// Every slot registered for `key` (none: free text).
 pub fn slots_of(key: &str) -> impl Iterator<Item = &'static Slot> + '_ {
-    SLOTS.iter().filter(move |s| s.key == key)
+    all_slots().filter(move |s| s.key == key)
 }
 
 /// What to draw for a text in a slot.
@@ -244,6 +253,9 @@ pub fn fit(ctx: &egui::Context, text: &str, face: Face, size: f32, width: f32) -
 pub fn fit_slot(ctx: &egui::Context, s: &Slot) -> Fitted {
     let args: Vec<(&str, super::Arg)> = s.args.iter().map(|(k, v)| (*k, super::Arg::Num(*v))).collect();
     let text = if args.is_empty() { super::tr(s.key) } else { super::tr_args(s.key, &args) };
+    if s.dialog {
+        return fit(ctx, &text, s.face, crate::dpi::dlg_font(s.size), crate::dpi::dlg_x(s.width));
+    }
     fit(ctx, &text, s.face, crate::dpi::font(s.size), crate::dpi::s(s.width))
 }
 
@@ -323,7 +335,7 @@ mod tests {
         let _g = crate::i18n::isolate();
         let ctx = test_ctx();
         let mut shrunk = 0;
-        for slot in SLOTS {
+        for slot in all_slots() {
             let args: Vec<(&str, crate::i18n::Arg)> = slot.args.iter().map(|(k, v)| (*k, crate::i18n::Arg::Num(*v))).collect();
             assert!(crate::i18n::tr_try(slot.key, Some(&args)).is_some(), "registered key {} is not in en.ftl", slot.key);
         }
@@ -331,7 +343,7 @@ mod tests {
             crate::i18n::set_language(&lang);
             for dpi in [96, 120, 144, 192] {
                 crate::dpi::set(dpi);
-                for slot in SLOTS {
+                for slot in all_slots() {
                     let f = fit_slot(&ctx, slot);
                     assert!(
                         !f.cut,
@@ -339,9 +351,9 @@ mod tests {
                         slot.key,
                         slot.id,
                         f.text,
-                        crate::dpi::s(slot.width)
+                        if slot.dialog { crate::dpi::dlg_x(slot.width) } else { crate::dpi::s(slot.width) }
                     );
-                    if f.size < crate::dpi::font(slot.size) {
+                    if f.size < if slot.dialog { crate::dpi::dlg_font(slot.size) } else { crate::dpi::font(slot.size) } {
                         shrunk += 1;
                         eprintln!("shrinks: {} ({}) in {lang} at {dpi} dpi to {}", slot.key, slot.id, f.size);
                     }
@@ -385,7 +397,7 @@ mod tests {
     #[test]
     fn every_slot_names_a_shipped_key() {
         let keys = crate::i18n::user::message_ids(crate::i18n::SHIPPED[1].1);
-        for s in SLOTS {
+        for s in all_slots() {
             assert!(keys.iter().any(|k| k == s.key), "{} is not in en.ftl", s.key);
         }
     }

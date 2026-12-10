@@ -518,6 +518,679 @@ status-ready = Готово
 
 # The tooltip of the close button on the active record tab.
 tab-close = Закрити
+# --- Dialogs, the About window, app messages (language work, unit j3) ---
+
+# Common dialog button.
+btn-ok = ОК
+
+# Common dialog button.
+btn-cancel = Скасувати
+
+# Common dialog button.
+btn-close = Закрити
+
+# The Yes button of a question box; its first letter is the keyboard mnemonic.
+btn-yes = Так
+
+# The No button of a question box; its first letter is the keyboard mnemonic.
+btn-no = Ні
+
+# Title of the progress window while a record loads.
+loading-title = Завантаження осцилограми
+
+# Title of the window that assigns channels to the phase roles.
+chanmap-title = Ролі каналів Ua…Ic (доповнення CASTOR)
+
+chanmap-none-active = Немає активної осцилограми.
+
+chanmap-currents = Струми
+
+chanmap-calc-ib = Розрахувати Ib за Ia та Ic (мережі з ізольованою нейтраллю)
+
+chanmap-voltages = Напруги (фазні)
+
+chanmap-note = Призначення використовується в усіх розрахунках: симетричні складові, опори, векторна та кругова діаграми.
+
+about-version = Версія { $version }
+
+about-site = Сайт проєкту:
+
+about-feedback = Зворотний зв’язок:
+
+about-close = Закрити ×
+
+# The About window, first line under the name.
+about-line-1 = Перегляд і аналіз осцилограм COMTRADE
+
+splash-line-1 = Програма для перегляду й аналізу осцилограм
+
+splash-line-2 = у форматі COMTRADE
+
+# Entry of a channel-role list meaning "no channel".
+role-none = — немає —
+
+# The empty block at the head of the characteristic blocks list.
+block-none = Немає
+
+# Name of the built-in characteristics library.
+source-builtin = library.fvb (вбудована)
+
+status-library-loaded = Завантажено бібліотеку: { $name }
+
+status-library-error = Помилка завантаження .fvb: { $error }
+
+status-demo-error = Демо: { $error }
+
+error-read-file = Помилка читання файлу { $path }
+
+# Open-file filter; the patterns in brackets are file syntax.
+filter-records-all = Осцилограми (*.cfg, *.cff, *.sto)
+
+filter-records-cfg = Осцилограми COMTRADE (*.cfg)
+
+filter-records-cff = Осцилограми COMTRADE'13 (*.cff)
+
+filter-records-sto = Осцилограми Configurator-MT (*.sto)
+
+filter-all-files = Усі файли (*.*)
+
+status-no-record-export = Немає осцилограми для експорту.
+
+status-exported = Експортовано до { $path }
+
+status-export-error = Помилка експорту: { $error }
+
+status-no-record-archive = Немає осцилограми для архівування.
+
+status-archived = Архів збережено: { $path }
+
+status-archive-error = Помилка архівування: { $error }
+
+status-no-record-image = Немає осцилограми для друку / експорту зображення.
+
+status-image-preparing = Готується зображення…
+
+status-load-first = Спочатку завантажте осцилограму.
+
+status-image-saved = Зображення збережено: { $path }
+
+status-image-error = Помилка збереження зображення: { $error }
+
+# --- Channel dialogs, colours, comments, windows, page setup, merge ---
+
+# Message box: a rename to a name another channel has.
+chan-name-taken = Таке ім’я каналу вже використовується.
+
+chan-no-rename-computed = Перейменовувати розрахункові канали заборонено.
+
+# Title of the channel display window.
+chan-title = Відображення каналів
+
+# Header of the first column of the channel display window.
+chan-col-channels = Канали
+
+ratios-title = Коефіцієнти трансформації
+
+ratios-col-channel = Канал
+
+ratios-col-primary = Первинне значення
+
+ratios-col-secondary = Вторинне значення
+
+# Title of the colour chooser.
+color-title = Кольори
+
+color-tab-normal = Звичайні
+
+color-tab-spectrum = Спектр
+
+color-colors = Кольори:
+
+# The button that picks a colour from the screen.
+color-pick = Вибір...
+
+color-new = Новий
+
+color-current = Поточний
+
+color-hue = Відтінок:
+
+color-saturation = Насиченість:
+
+color-lightness = Яскравість:
+
+color-red = Червоний:
+
+color-green = Зелений:
+
+color-blue = Синій:
+
+comment-title = Коментарі до діаграми
+
+# Info text of a moment comment; { $since } is a duration.
+comment-info-moment =
+    { $text }
+    
+    Час: { $time }
+    Від початку ОСЦ: { $since }
+
+comment-info-level =
+    { $text }
+    
+    Рівень: { $value }
+
+comment-info-duration =
+    { $text }
+    
+    Тривалість: { $duration }
+
+windows-title = Вікна
+
+windows-choose = Вибрати вікно:
+
+windows-activate = Активувати
+
+windows-save = Зберегти
+
+windows-close = Закрити вікна
+
+windows-cascade = Каскадом
+
+windows-horizontal = Горизонтально
+
+windows-vertical = Вертикально
+
+windows-minimize = Згорнути
+
+# Caption of the page setup dialog and its message boxes.
+pagesetup-caption = Параметри сторінки
+
+pagesetup-no-printer = Для параметрів сторінки потрібен принтер. Встановіть принтер у Windows.
+
+# { $code } is the system error code in hexadecimal.
+pagesetup-failed = Не вдалося відкрити параметри сторінки (помилка { $code }).
+
+merge-clip-failed = Не вдалося записати до буфера обміну.
+
+merge-no-channels-copy = Не вибрано канали для копіювання.
+
+merge-pick-channels = Виберіть канали
+
+# Name given to a pasted channel; it is written into the record.
+merge-pasted-name = { $name } (вст.)
+
+merge-method-start = За часом початку запису
+
+merge-method-fault = За аварійною складовою
+
+merge-method-prefault = За доаварійним режимом
+
+merge-sync = Синхронізація
+
+merge-join = Об’єднати
+
+merge-channel-1 = Канал 1
+
+merge-channel-2 = Канал 2
+
+# --- Channel menus, scroll bars, the diagram menus and dialogs (language work, unit j3) ---
+
+# The scroll bar context menu (the system words it in its own language).
+scroll-here = Прокрутити сюди
+
+scroll-top = Угору
+
+scroll-bottom = Униз
+
+scroll-page-up = Сторінка вгору
+
+scroll-page-down = Сторінка вниз
+
+scroll-up = Прокрутити вгору
+
+scroll-down = Прокрутити вниз
+
+scroll-left-edge = До лівого краю
+
+scroll-right-edge = До правого краю
+
+scroll-page-left = Сторінка ліворуч
+
+scroll-page-right = Сторінка праворуч
+
+scroll-left = Прокрутити ліворуч
+
+scroll-right = Прокрутити праворуч
+
+# Message box: combining channels of different units.
+msg-combine-units =
+    Об’єднання неможливе.
+    У каналів різні одиниці вимірювання.
+
+# Message box: combining channels of different sampling rates.
+msg-combine-rates = Вибрані канали мають різну частоту
+
+# The channel context menu.
+cmenu-on-freq = Відображати на частотній діаграмі
+
+cmenu-on-vector = Відображати на векторній діаграмі
+
+cmenu-on-circle = Відображати на круговій діаграмі
+
+cmenu-adc = Відображати у відліках АЦП
+
+cmenu-hide = Приховати
+
+cmenu-instant = Миттєві значення
+
+cmenu-rms = Середньоквадратичні значення
+
+cmenu-h1 = Перша гармоніка
+
+cmenu-invert = Інвертувати
+
+cmenu-remove-dc = Видалити постійну складову
+
+cmenu-reset-zoom = Повернути до початкового розміру
+
+cmenu-rect-zoom = Прямокутне збільшення
+
+cmenu-level-line = Лінія рівня
+
+cmenu-copy-merge = Копіювати канали для об’єднання осцилограм
+
+cmenu-paste-merge = Вставити канали для об’єднання осцилограм
+
+cmenu-combine = Сумістити канали
+
+cmenu-split = Роз’єднати канали
+
+cmenu-name-color = Колір назви…
+
+cmenu-plot-color = Колір графіка…
+
+# The time ruler context menu.
+rmenu-microseconds = Мікросекунди
+
+rmenu-milliseconds = Мілісекунди
+
+rmenu-seconds = Секунди
+
+rmenu-absolute = Абсолютний час
+
+rmenu-samples = Відліки
+
+rmenu-grid = Сітка
+
+rmenu-diff-band = Різниця між візирами
+
+# The context menu of a diagram comment.
+kmenu-edit = Змінити коментар
+
+# { $kind } is visor, level or area.
+kmenu-lock =
+    { $kind ->
+        [visor] Зафіксувати візир
+        [level] Зафіксувати лінію рівня
+       *[area] Зафіксувати область
+    }
+
+kmenu-unlock =
+    { $kind ->
+        [visor] Розблокувати візир
+        [level] Розблокувати лінію рівня
+       *[area] Розблокувати область
+    }
+
+kmenu-delete =
+    { $kind ->
+        [visor] Видалити візир
+        [level] Видалити лінію рівня
+       *[area] Видалити область
+    }
+
+kmenu-show = Відображати коментар
+
+kmenu-hide = Приховати коментар
+
+kmenu-edit-level = Змінити рівень
+
+# The diagram menus.
+diag-create = Створити
+
+diag-show-all = Показати всі
+
+diag-hide-all = Приховати всі
+
+diag-channels = Канали
+
+diag-show-reset = Відображати характеристики повернення
+
+diag-between = Діапазон між візирами
+
+diag-show-values = Показувати значення
+
+diag-show-reim = Показувати дійсну та уявну частини
+
+diag-show-polar = Показувати діюче значення та кут
+
+diag-reload = Перезавантажити бази характеристик
+
+diag-abs-angle = Абсолютний кут
+
+diag-angle-ref = Відлік кутів
+
+diag-dir-only = Лише напрямок
+
+diag-settings = Налаштування
+
+# Tooltips of the diagram toolbars (the first line of a tooltip is the longer description).
+dtool-channels = Налаштування каналів
+
+dtool-dir-only = Відображати на діаграмі лише напрямок
+
+dtool-reset = Відображати характеристики повернення
+
+dtool-reset-short = Характеристики повернення
+
+dtool-zoom-in = Збільшити масштаб
+
+dtool-zoom-out = Зменшити масштаб
+
+dtool-up = Зсув угору
+
+dtool-down = Зсув униз
+
+dtool-left = Зсув ліворуч
+
+dtool-right = Зсув праворуч
+
+diag-error-int = Введіть ціле число.
+
+diag-error-int-range = Введіть ціле число від 1 до { $max }.
+
+# The axis label of the restraint current on the differential diagram.
+diag-axis-restraint = Iгальм
+
+# The axis label of the differential current on the differential diagram.
+diag-axis-diff = Iдиф
+
+# An axis end label: name, value and unit.
+diag-axis-value = { " " }{ $axis }: { $value } { $unit }
+
+pair-title-diff = Задати відповідність між диференційним і гальмівним струмами
+
+pair-title-rx = Задати відповідність між активним і реактивним опорами
+
+pair-left-diff = Диференційний струм
+
+pair-right-diff = Гальмівний струм
+
+pair-left-rx = Активний опір
+
+pair-right-rx = Реактивний опір
+
+btn-add = Додати
+
+btn-delete = Видалити
+
+freq-title = Налаштування частотної діаграми
+
+freq-group-calc = Розрахунок значень
+
+freq-periods = Кількість оброблюваних періодів:
+
+freq-harmonics = Кількість гармонік:
+
+freq-group-values = Значення величин
+
+freq-absolute = Абсолютні величини
+
+freq-percent = У відсотках (нормалізовано)
+
+freq-group-norm = Нормалізація
+
+freq-by-fundamental = За основною гармонікою
+
+freq-by-rms = За середньоквадратичним значенням
+
+# The scale-box text of the differential diagram: value and unit.
+diag-axis-value-bare = { " " }{ $value } { $unit }
+
+# --- Printing: dialogs, headers, status window (language work, unit j3) ---
+
+# Message box of the page setup.
+print-margins-refused =
+    Поля перекриваються або виходять за межі сторінки.
+    Вкажіть інші розміри полів.
+
+print-page-one = Стор. { $page }
+
+print-pages = Сторінки { $first }-{ $last }
+
+# The five "Diagram" ticks of the print dialog and the print window.
+print-tick-oscillogram = Осцилограма
+
+print-tick-frequency = Частотна діаграма
+
+print-tick-vector = Векторна діаграма
+
+print-tick-circle = Кругова діаграма
+
+print-tick-differential = Диференційна діаграма
+
+print-failed = Не вдалося запустити завдання друку.
+
+print-pdf-creating = Створення PDF…
+
+print-pdf-error = Помилка створення PDF: { $error }
+
+print-saved = Збережено: { $path }
+
+print-write-error = Помилка запису: { $error }
+
+pdf-paper = { $name } ({ $w } × { $h } мм)
+
+pdf-title = Зберегти в PDF
+
+pdf-group-pages = Сторінки
+
+pdf-all = Усі
+
+pdf-pages-colon = Сторінки:
+
+pdf-hint = Усього сторінок: { $total }. Діапазон, наприклад 2-3,9-11.
+
+pdf-group-paper = Папір
+
+print-title = Друк
+
+print-group-printer = Принтер
+
+print-name = Назва:
+
+print-properties = Властивості...
+
+print-state = Стан
+
+print-type = Тип:
+
+print-place = Розташування:
+
+print-comment = Коментар:
+
+print-page-setup = Параметри сторінки
+
+print-preview = Попередній перегляд
+
+print-group-diagram = Діаграма
+
+pagesetup-group-paper = Папір
+
+pagesetup-size = Розмір:
+
+pagesetup-source = Подача:
+
+pagesetup-group-orientation = Орієнтація
+
+pagesetup-portrait = Книжкова
+
+pagesetup-landscape = Альбомна
+
+pagesetup-group-margins = Поля (мм)
+
+pagesetup-left = Ліве:
+
+pagesetup-top = Верхнє:
+
+pagesetup-right = Праве:
+
+pagesetup-bottom = Нижнє:
+
+range-empty = Вкажіть сторінки, наприклад 2-3,9-11.
+
+range-syntax = Номери сторінок і діапазони вводяться через кому, наприклад 2-3,9-11.
+
+range-zero = Нумерація сторінок починається з 1.
+
+range-reversed = У діапазоні перша сторінка більша за останню.
+
+range-past = У документі всього сторінок: { $n }.
+
+# The header of a printed page (written on the paper in the interface language).
+print-header-name = Назва осцилограми: "{ $name }"
+
+print-header-times = Початок запису: { $date }, { $time }   Тривалість: { $duration } с
+
+print-header-station = Станція: "{ $station }"   Номер реєстратора: "{ $device }"
+
+print-footer = Звіт сформовано програмою CASTOR
+
+# The printing status window.
+pstatus-title = Друк
+
+pstatus-doc = Документ:
+
+pstatus-page = Сторінка:
+
+pstatus-page-of = Стор. { $page } з { $total }
+
+printer-state-paused = Призупинено
+
+printer-state-printing = Друк
+
+printer-state-ready = Готовий
+
+# --- Record dialogs and settings (language work, unit j3) ---
+
+names-title = Кодування назв каналів
+
+names-prompt = Назви каналів запису, можливо, прочитано в неправильному кодуванні. Виберіть кодування, у якому вони читаються правильно:
+
+fileparams-title = Параметри осцилограми
+
+fileparams-channels = Кількість каналів:
+
+fileparams-analog = Кількість аналогових каналів:
+
+fileparams-digital = Кількість дискретних каналів:
+
+fileparams-samples = Кількість вимірювань:
+
+fileparams-line-freq = Частота мережі:
+
+fileparams-station = Станція:
+
+fileparams-device = Номер реєстратора:
+
+fileparams-start = Початок запису:
+
+fileparams-trigger = Момент запуску:
+
+fileparams-duration = Тривалість:
+
+fileparams-duration-value = { $duration } с
+
+fileparams-sample-rate = Частота дискретизації:
+
+fileparams-encoding = Кодування:
+
+fileparams-correction = Частота для корекції розрахункових значень:
+
+fileparams-no-correction = Не коригувати
+
+settings-title = Налаштування програми
+
+settings-dst-folder = Каталог зберігання файлів опису осцилограм (*.dst):
+
+settings-dst-pick = Каталог зберігання файлів опису осцилограм
+
+settings-group-time = Відображення часу для Comtrade 2013
+
+settings-utc = Відображати в UTC
+
+settings-local = Відображати місцевий час
+
+settings-group-encoding = Відображати згідно з кодуванням:
+
+settings-encoding-note = Увага! Нове кодування застосовується після повторного відкриття файлу осцилограми!
+
+# --- Save, panes (language work, unit j3) ---
+
+# Save-as filters.
+filter-save-cfg = Осцилограми COMTRADE (*.cfg)
+
+filter-save-cff = Осцилограми COMTRADE'13 (*.cff)
+
+filter-set = Налаштування осцилограми CASTOR (*.set)
+
+status-no-record-save = Немає осцилограми для збереження.
+
+error-unknown-format = { $path } — невідомий формат
+
+prompt-save-changes = Зберегти зміни в { $title }?
+
+# The context menu of a docking pane caption.
+pane-menu-floating = &Плаваюче
+
+pane-menu-docked = &Закріплене
+
+pane-menu-tabbed = &У вкладці
+
+pane-menu-autohide = &Автоматично ховати
+
+pane-menu-hide = &Сховати
+
+# A row of the properties grid of a diagram.
+pane-block-type = Тип блоку
+
+# Captions of the diagram panes.
+pane-title-vector = Векторна діаграма
+
+pane-title-circle = Кругова діаграма
+
+pane-title-differential = Диференційна діаграма
+
+pane-title-frequency = Частотна діаграма
+
+pane-tip-close = Закрити
+
+pane-tip-dock = Закріпити
+
+pane-tip-autohide = Автоматично ховати
+
+# --- Vector diagram header (unit j3) ---
+
+# Label of the vector diagram header box, voltage row.
+diag-header-umax = U макс
+
+diag-header-imax = I макс
+
+# Group scale of the vector diagram header; the unit follows the language.
+diag-header-volts = { $value } В
+
+diag-header-amps = { $value } А
+
 
 # The formula dialog: the template tree (design 6, #348).
 ftree-formula = Формула
