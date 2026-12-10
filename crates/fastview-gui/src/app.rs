@@ -1,6 +1,7 @@
 //! Shared application state, document model, commands and data loading for the
 //! CASTOR application (ribbon UI, MDI documents, lane-based oscillogram).
 
+use crate::i18n::{tr, tr_args};
 use eframe::egui;
 use fvb_core::analysis::Analysis;
 use fvb_core::comtrade::{Encoding, Oscillogram};
@@ -39,7 +40,7 @@ pub fn load_libraries() -> (Library, String) {
     if names.is_empty() {
         let lib = fvb_core::load_fvb_bytes(DEFAULT_LIBRARY)
             .unwrap_or_else(|e| panic!("bundled library failed to parse: {e}"));
-        return (lib, "library.fvb (встроенная)".to_string());
+        return (lib, tr("source-builtin"));
     }
     (lib, names.join(", "))
 }
@@ -75,11 +76,16 @@ pub const APP_TITLE: &str = "CASTOR";
 /// The program's name spelled out (shown in «О программе» and on the splash screen).
 pub const APP_EXPANSION: &str = "COMTRADE Analysis & Synthesis Tool for Oscillogram Records";
 
-/// What the splash screen says under the name.
-pub const SPLASH_LINES: [&str; 2] = ["Программа для просмотра и анализа осциллограмм", "в формате COMTRADE"];
+/// What the splash screen says under the name, in the interface language.
+pub fn splash_lines() -> [String; 2] {
+    [tr("splash-line-1"), tr("splash-line-2")]
+}
 
-/// The «О программе» window's lines under the name: what it is, in Russian and in the name's own words.
-pub const ABOUT_LINES: [&str; 3] = ["Просмотр и анализ осциллограмм COMTRADE", "COMTRADE Analysis & Synthesis Tool", "for Oscillogram Records"];
+/// The «Про програму» window's lines under the name: what it is, in the interface language, then the name's own words.
+pub fn about_lines() -> [String; 3] {
+    // not translated: the name's own words (the program's expansion, English by definition).
+    [tr("about-line-1"), "COMTRADE Analysis & Synthesis Tool".into(), "for Oscillogram Records".into()]
+}
 
 /// The tab auto colours of mfc120u's `CMFCBaseTabCtrl` (more than 256
 /// colours on screen; `0x1006a9a7`), in order.
@@ -549,9 +555,21 @@ type ParseResult = Result<(Oscillogram, fvb_core::comtrade::CffSections), fvb_co
 /// A parsed record with its derived arrays, built on the worker.
 type LoadResult = Result<Box<Doc>, fvb_core::comtrade::ComtradeError>;
 
-/// «Нет» (string 3306): the empty block the library loader `0x40c7e0` puts
-/// first in each diagram's «Тип блока» list.
+/// The empty block the library loader `0x40c7e0` puts first in each diagram's block list. Its name is its identity
+/// in saved settings (`SelectedBlock`), so it stays this text in every interface language; [`block_label`] is what
+/// is shown.
+// not translated: a stored identity, compared as text in saved files (an old file names it so).
 pub const NO_BLOCK: &str = "Нет";
+
+/// A block's name as shown in the interface: the empty block in the interface language, any other as the library
+/// spells it (file data).
+pub fn block_label(name: &str) -> String {
+    if name == NO_BLOCK {
+        tr("block-none")
+    } else {
+        name.to_owned()
+    }
+}
 
 /// A diagram's blocks: «Нет», then the library's blocks with
 /// characteristics of that plane.
@@ -609,12 +627,12 @@ fn parse_file(path: &std::path::Path, enc: Encoding, prog: Option<&fvb_core::com
         // beside it. A failed open or header read throws string 124 with
         // that path (`0x4564cd`–`0x4564fe`); ours stops there.
         let sto = path.with_extension("sto");
-        return Err(fvb_core::comtrade::ComtradeError::Plain(format!("Ошибка чтения файла {}", sto.display())));
+        return Err(fvb_core::comtrade::ComtradeError::Plain(tr_args("error-read-file", &[("path", sto.display().to_string().into())])));
     }
     if lower.ends_with(".osc") {
         // An OSC2 record (`0x4524b0`) is not supported (#59): an open that
         // fails like the `.sto` one, never a `.cfg` beside it.
-        return Err(fvb_core::comtrade::ComtradeError::Plain(format!("Ошибка чтения файла {}", path.display())));
+        return Err(fvb_core::comtrade::ComtradeError::Plain(tr_args("error-read-file", &[("path", path.display().to_string().into())])));
     }
     if lower.ends_with(".cff") {
         std::fs::read(path)
@@ -1672,6 +1690,7 @@ pub fn table_color(index: usize) -> egui::Color32 {
 /// uc / ic → 3, uo / un / u0 / io / in / i0 → 4 — the letters after `u` /
 /// `i` also in their Cyrillic look-alikes (а б с о п); 0 for none.
 pub fn phase_class(name: &str, phase: &str) -> u8 {
+    // not translated: the channel-name and phase spellings a record may carry (file data, Latin and look-alike Cyrillic).
     let ph = phase.to_lowercase();
     for (c, list) in [(1, ["a", "а"]), (2, ["b", "б"]), (3, ["c", "с"]), (5, ["ab", "аб"]), (6, ["bc", "бс"]), (7, ["ca", "са"])] {
         if list.contains(&ph.as_str()) {
@@ -2566,7 +2585,7 @@ impl App {
             Command::Open => self.open_comtrade(),
             Command::Demo => match fvb_core::comtrade::parse(DEMO_CFG, DEMO_DAT) {
                 Ok(osc) => self.add_doc(Doc::new(osc, "demo_fault".into())),
-                Err(e) => self.status = format!("Демо: {e}"),
+                Err(e) => self.status = tr_args("status-demo-error", &[("error", e.to_string().into())]),
             },
             Command::ExportCsv => self.export_csv(),
             Command::OpenFvb => self.open_fvb(),
@@ -3163,9 +3182,9 @@ impl App {
                     app.chars.clear();
                     app.selected_char = None;
                     app.ensure_block_state();
-                    app.status = format!("Загружена библиотека: {}", app.source_name);
+                    app.status = tr_args("status-library-loaded", &[("name", app.source_name.clone().into())]);
                 }
-                Err(e) => app.status = format!("Ошибка загрузки .fvb: {e}"),
+                Err(e) => app.status = tr_args("status-library-error", &[("error", e.to_string().into())]),
             }
         });
     }
@@ -3174,11 +3193,11 @@ impl App {
         // String 328 (`0x447e30` when opening); patterns in both cases for
         // the case-sensitive dialogs off Windows.
         let dlg = crate::dialogs::file_dialog()
-            .add_filter("Осциллограммы (*.cfg, *.cff, *.sto)", &["cfg", "cff", "sto", "CFG", "CFF", "STO"])
-            .add_filter("Осциллограммы COMTRADE (*.cfg)", &["cfg", "CFG"])
-            .add_filter("Осциллограммы COMTRADE'13 (*.cff)", &["cff", "CFF"])
-            .add_filter("Осциллограммы Configurator-MT (*.sto)", &["sto", "STO"])
-            .add_filter("Все файлы (*.*)", &["*"]);
+            .add_filter(tr("filter-records-all"), &["cfg", "cff", "sto", "CFG", "CFF", "STO"])
+            .add_filter(tr("filter-records-cfg"), &["cfg", "CFG"])
+            .add_filter(tr("filter-records-cff"), &["cff", "CFF"])
+            .add_filter(tr("filter-records-sto"), &["sto", "STO"])
+            .add_filter(tr("filter-all-files"), &["*"]);
         self.pick(crate::sysdlg::Job::Open(dlg), |app, _, picked| {
             if let Some((path, _)) = picked {
                 app.load_comtrade_path(&path);
@@ -3315,7 +3334,7 @@ impl App {
 
     pub fn export_csv(&mut self) {
         let Some(d) = self.active_doc() else {
-            self.status = "Нет осциллограммы для экспорта.".into();
+            self.status = tr("status-no-record-export");
             return;
         };
         let (name, serial) = (format!("{}.csv", d.name), d.serial);
@@ -3327,8 +3346,8 @@ impl App {
             d.drop_bar_position();
             let out = Self::csv_string(d);
             match std::fs::write(&path, out) {
-                Ok(()) => app.status = format!("Экспортировано в {}", path.display()),
-                Err(e) => app.status = format!("Ошибка экспорта: {e}"),
+                Ok(()) => app.status = tr_args("status-exported", &[("path", path.display().to_string().into())]),
+                Err(e) => app.status = tr_args("status-export-error", &[("error", e.to_string().into())]),
             }
         });
     }
@@ -3336,7 +3355,7 @@ impl App {
     /// Archive the active record (COMTRADE + CSV) into a `.zip` for sending.
     pub fn archive_record(&mut self) {
         let Some(d) = self.active_doc() else {
-            self.status = "Нет осциллограммы для архивирования.".into();
+            self.status = tr("status-no-record-archive");
             return;
         };
         let (name, serial) = (format!("{}.zip", d.name), d.serial);
@@ -3353,8 +3372,8 @@ impl App {
                 (format!("{}.csv", d.name), csv.into_bytes()),
             ]);
             match std::fs::write(&path, zip) {
-                Ok(()) => app.status = format!("Архив сохранён: {}", path.display()),
-                Err(e) => app.status = format!("Ошибка архивирования: {e}"),
+                Ok(()) => app.status = tr_args("status-archived", &[("path", path.display().to_string().into())]),
+                Err(e) => app.status = tr_args("status-archive-error", &[("error", e.to_string().into())]),
             }
         });
     }
@@ -3363,7 +3382,7 @@ impl App {
     /// saved there (the actual capture happens in the update loop).
     pub fn request_image_export(&mut self) {
         if self.active_doc().is_none() {
-            self.status = "Нет осциллограммы для печати/экспорта изображения.".into();
+            self.status = tr("status-no-record-image");
             return;
         }
         let dlg = crate::dialogs::file_dialog().add_filter("PNG", &["png"]).set_file_name("castor.png");
@@ -3373,7 +3392,7 @@ impl App {
                     d.drop_bar_position();
                 }
                 app.want_screenshot = Some(path);
-                app.status = "Готовится изображение…".into();
+                app.status = tr("status-image-preparing");
             }
         });
     }
@@ -3455,7 +3474,7 @@ impl App {
     /// Returns the names given to them.
     pub fn append_computed(&mut self, batch: &[(String, String)]) -> Option<Vec<String>> {
         let Some(d) = self.active_doc_mut() else {
-            self.status = "Сначала загрузите осциллограмму.".into();
+            self.status = tr("status-load-first");
             return None;
         };
         match d.append_computed_core(batch) {
@@ -4179,8 +4198,8 @@ mod tests {
         let o = &app.docs[0].osc;
         let (n, r, f) = (o.sample_count(), o.rate_r, o.line_freq);
         assert_eq!(n, 475, "the merged grid");
-        assert_eq!(crate::diagram_ui::freq_exchange_field("0", "10", n, r, f), Err((0, "Введите целое число от 1 до 9.".into())));
-        assert_eq!(crate::diagram_ui::freq_exchange_field("1", "999", n, r, f), Err((1, "Введите целое число от 1 до 24.".into())));
+        assert_eq!(crate::diagram_ui::freq_exchange_field("0", "10", n, r, f), Err((0, "Введіть ціле число від 1 до 9.".into())));
+        assert_eq!(crate::diagram_ui::freq_exchange_field("1", "999", n, r, f), Err((1, "Введіть ціле число від 1 до 24.".into())));
         assert_eq!(crate::diagram_ui::freq_exchange_field("9", "10", n, r, f), Ok((9, 10)));
     }
 
@@ -4583,9 +4602,9 @@ mod tests {
         let mut app = App::new();
         let p = std::path::Path::new("/r/Запись.STO");
         let r = open_file(p, Encoding::Cp1251, None);
-        assert!(matches!(&r, Err(fvb_core::comtrade::ComtradeError::Plain(m)) if m == "Ошибка чтения файла /r/Запись.sto"));
+        assert!(matches!(&r, Err(fvb_core::comtrade::ComtradeError::Plain(m)) if m == "Помилка читання файлу /r/Запись.sto"));
         app.finish_load(p, r);
-        assert_eq!(app.dlg.alert(), Some("Ошибка чтения файла /r/Запись.sto"), "no \" - <file>\" detail");
+        assert_eq!(app.dlg.alert(), Some("Помилка читання файлу /r/Запись.sto"), "no \" - <file>\" detail");
         assert!(app.docs.is_empty());
     }
 
@@ -4601,7 +4620,7 @@ mod tests {
         let osc = dir.join("r.osc");
         std::fs::write(&osc, vec![0u8; 40_000]).unwrap();
         let r = open_file(&osc, Encoding::Cp1251, None);
-        let want = format!("Ошибка чтения файла {}", osc.display());
+        let want = format!("Помилка читання файлу {}", osc.display());
         assert!(matches!(&r, Err(fvb_core::comtrade::ComtradeError::Plain(m)) if *m == want), "{:?}", r.map(|_| ()));
         assert!(!loading_shown(&osc), "the 20 000-byte rule of the .osc is gone");
         let mut app = App::new();
@@ -5187,7 +5206,7 @@ mod tests {
         for _ in 0..6 {
             frame(&mut app, vec![]);
         }
-        let r = ctx.memory(|m| m.area_rect(egui::Id::new("Коэффициенты трансформации"))).expect("dialog drawn");
+        let r = ctx.memory(|m| m.area_rect(egui::Id::new("Коефіцієнти трансформації"))).expect("dialog drawn");
         // The close box: the caption's right end.
         let at = egui::pos2(r.right() - 20.0, r.top() + 10.0);
         let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };

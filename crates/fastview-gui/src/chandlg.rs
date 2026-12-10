@@ -3,6 +3,7 @@
 //! 477 «Коэффициенты трансформации», `CMultiplierDlg`).
 
 use crate::app::{App, ChanKey, Doc};
+use crate::i18n::tr;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use std::collections::BTreeSet;
 
@@ -13,10 +14,10 @@ use std::collections::BTreeSet;
 /// Columns of the channel grid (`0x433970`): 0 the name, 1–5 image columns.
 pub const COLS: usize = 6;
 
-/// Message 397.
-pub const MSG_NAME_TAKEN: &str = "Данное имя канала уже используется.";
-/// Message 398.
-pub const MSG_NO_RENAME_COMPUTED: &str = "Переименование расчетных каналов запрещено.";
+/// Message 397 (the key of its text; show it through `tr`).
+pub const MSG_NAME_TAKEN: &str = "chan-name-taken";
+/// Message 398 (the key of its text; show it through `tr`).
+pub const MSG_NO_RENAME_COMPUTED: &str = "chan-no-rename-computed";
 
 /// State of the open «Каналы» dialog: the in-place rename edit, if any.
 #[derive(Debug, Clone, Default)]
@@ -881,7 +882,7 @@ impl App {
         }
         let mut open = true;
         let mut alert: Option<&'static str> = None;
-        crate::dialogs::dlg(ctx, "Отображение каналов").tool().margin(0.0)
+        crate::dialogs::dlg(ctx, tr("chan-title")).tool().margin(0.0)
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
@@ -936,7 +937,7 @@ impl App {
                     let p = ui.painter();
                     p.vline(r.right() - 1.5, r.y_range(), Stroke::new(1.0f32, crate::theme::BORDER));
                     if c == 0 {
-                        p.text(r.left_center() + Vec2::new(5.0, 0.0), egui::Align2::LEFT_CENTER, "Каналы", crate::dialogs::dlg_font(), ink);
+                        p.text(r.left_center() + Vec2::new(5.0, 0.0), egui::Align2::LEFT_CENTER, tr("chan-col-channels"), crate::dialogs::dlg_font(), ink);
                     } else {
                         header_glyph(p, r, c, pal.accent);
                     }
@@ -1060,7 +1061,7 @@ impl App {
                 });
             });
         if let Some(m) = alert {
-            self.dlg.push_alert(m.to_string());
+            self.dlg.push_alert(tr(m));
         }
         if open && !esc {
             self.dlg.channels = Some(st);
@@ -1073,7 +1074,7 @@ impl App {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
         let mut open = true;
         let mut result: Option<bool> = None;
-        crate::dialogs::dlg(ctx, "Коэффициенты трансформации")
+        crate::dialogs::dlg(ctx, tr("ratios-title"))
             .margin(0.0)
             .collapsible(false)
             .resizable(false)
@@ -1135,11 +1136,11 @@ impl App {
                 }
                 let hr = Rect::from_min_size(inner.min, Vec2::new(inner.width(), hdr_h));
                 st.origin = Some(hr.min);
-                for (t, (x, w)) in ["Канал", "Первичное значение", "Вторичное значение"].into_iter().zip(cols) {
+                for (t, (x, w)) in [tr("ratios-col-channel"), tr("ratios-col-primary"), tr("ratios-col-secondary")].into_iter().zip(cols) {
                     let r = Rect::from_min_size(hr.min + Vec2::new(x, 0.0), Vec2::new(w, hdr_h));
                     let p = ui.painter();
                     p.vline(r.right() - 1.5, r.y_range(), Stroke::new(1.0f32, crate::theme::BORDER));
-                    p.with_clip_rect(r).text(r.left_center() + Vec2::new(6.0, 0.0), egui::Align2::LEFT_CENTER, t, font.clone(), ink);
+                    p.with_clip_rect(r).text(r.left_center() + Vec2::new(6.0, 0.0), egui::Align2::LEFT_CENTER, &t, font.clone(), ink);
                 }
                 let rows = Rect::from_min_max(Pos2::new(inner.left(), hr.bottom()), inner.max);
                 // The list is the first tab stop (the template's order: the
@@ -1294,10 +1295,10 @@ impl App {
                 let btn = |x: f32| crate::dialogs::dp(client, x, 380.0, 110.0, 23.0);
                 // No WS_GROUP on the buttons: with the control before them they make one span for the arrows (clone, 477: ↑ from ОК focuses the list).
                 crate::dialogs::group_continue(ui);
-                if crate::dialogs::win_button(ui, btn(272.0), "ОК", true).clicked() {
+                if crate::dialogs::win_button(ui, btn(272.0), &tr("btn-ok"), true).clicked() {
                     result = Some(true);
                 }
-                if crate::dialogs::win_button(ui, btn(392.0), "Отмена", false).clicked() {
+                if crate::dialogs::win_button(ui, btn(392.0), &tr("btn-cancel"), false).clicked() {
                     result = Some(false);
                 }
                 // OK is the default button, Esc cancels.
@@ -1715,7 +1716,7 @@ mod ui_tests {
         let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
         h.frame(vec![enter]);
         h.frame(vec![]);
-        assert_eq!(h.app.dlg.alert(), Some(MSG_NAME_TAKEN));
+        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_NAME_TAKEN).as_str()));
         assert_eq!(h.app.docs[0].osc.analog[0].id, "Ua");
     }
 

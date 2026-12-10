@@ -518,3 +518,667 @@ status-ready = Ready
 
 # The tooltip of the close button on the active record tab.
 tab-close = Close
+# --- Dialogs, the About window, app messages (language work, unit j3) ---
+
+# Common dialog button.
+btn-ok = OK
+
+# Common dialog button.
+btn-cancel = Cancel
+
+# Common dialog button.
+btn-close = Close
+
+# The Yes button of a question box; its first letter is the keyboard mnemonic.
+btn-yes = Yes
+
+# The No button of a question box; its first letter is the keyboard mnemonic.
+btn-no = No
+
+# Title of the progress window while a record loads.
+loading-title = Loading the record
+
+# Title of the window that assigns channels to the phase roles.
+chanmap-title = Channel roles Ua…Ic (CASTOR extra)
+
+chanmap-none-active = No record is open.
+
+chanmap-currents = Currents
+
+chanmap-calc-ib = Calculate Ib from Ia and Ic (isolated-neutral networks)
+
+chanmap-voltages = Voltages (phase)
+
+chanmap-note = The assignment is used in all calculations: symmetrical components, impedances, the vector and circle diagrams.
+
+about-version = Version { $version }
+
+about-site = Project site :
+
+about-feedback = Feedback :
+
+about-close = Close ×
+
+# The About window, first line under the name.
+about-line-1 = Viewing and analysis of COMTRADE records
+
+splash-line-1 = A program for viewing and analysing fault records
+
+splash-line-2 = in the COMTRADE format
+
+# Entry of a channel-role list meaning "no channel".
+role-none = — none —
+
+# The empty block at the head of the characteristic blocks list.
+block-none = None
+
+# Name of the built-in characteristics library.
+source-builtin = library.fvb (built in)
+
+status-library-loaded = Library loaded: { $name }
+
+status-library-error = Error loading .fvb: { $error }
+
+status-demo-error = Demo: { $error }
+
+error-read-file = Error reading the file { $path }
+
+# Open-file filter; the patterns in brackets are file syntax.
+filter-records-all = Records (*.cfg, *.cff, *.sto)
+
+filter-records-cfg = COMTRADE records (*.cfg)
+
+filter-records-cff = COMTRADE'13 records (*.cff)
+
+filter-records-sto = Configurator-MT records (*.sto)
+
+filter-all-files = All files (*.*)
+
+status-no-record-export = No record to export.
+
+status-exported = Exported to { $path }
+
+status-export-error = Export error: { $error }
+
+status-no-record-archive = No record to archive.
+
+status-archived = Archive saved: { $path }
+
+status-archive-error = Archive error: { $error }
+
+status-no-record-image = No record to print or export as an image.
+
+status-image-preparing = Preparing the image…
+
+status-load-first = Load a record first.
+
+status-image-saved = Image saved: { $path }
+
+status-image-error = Error saving the image: { $error }
+
+# --- Channel dialogs, colours, comments, windows, page setup, merge ---
+
+# Message box: a rename to a name another channel has.
+chan-name-taken = This channel name is already in use.
+
+chan-no-rename-computed = Renaming calculated channels is not allowed.
+
+# Title of the channel display window.
+chan-title = Channel display
+
+# Header of the first column of the channel display window.
+chan-col-channels = Channels
+
+ratios-title = Transformation ratios
+
+ratios-col-channel = Channel
+
+ratios-col-primary = Primary value
+
+ratios-col-secondary = Secondary value
+
+# Title of the colour chooser.
+color-title = Colors
+
+color-tab-normal = Standard
+
+color-tab-spectrum = Spectrum
+
+color-colors = Colors:
+
+# The button that picks a colour from the screen.
+color-pick = Pick...
+
+color-new = New
+
+color-current = Current
+
+color-hue = Hue:
+
+color-saturation = Saturation:
+
+color-lightness = Lightness:
+
+color-red = Red:
+
+color-green = Green:
+
+color-blue = Blue:
+
+comment-title = Diagram comments
+
+# Info text of a moment comment; { $since } is a duration.
+comment-info-moment =
+    { $text }
+    
+    Time: { $time }
+    From the record start: { $since }
+
+comment-info-level =
+    { $text }
+    
+    Level: { $value }
+
+comment-info-duration =
+    { $text }
+    
+    Duration: { $duration }
+
+windows-title = Windows
+
+windows-choose = Select a window:
+
+windows-activate = Activate
+
+windows-save = Save
+
+windows-close = Close windows
+
+windows-cascade = Cascade
+
+windows-horizontal = Tile horizontally
+
+windows-vertical = Tile vertically
+
+windows-minimize = Minimize
+
+# Caption of the page setup dialog and its message boxes.
+pagesetup-caption = Page setup
+
+pagesetup-no-printer = Page setup needs a printer. Install a printer in Windows.
+
+# { $code } is the system error code in hexadecimal.
+pagesetup-failed = Could not open the page setup (error { $code }).
+
+merge-clip-failed = Could not write to the clipboard.
+
+merge-no-channels-copy = No channels are selected to copy.
+
+merge-pick-channels = Select the channels
+
+# Name given to a pasted channel; it is written into the record.
+merge-pasted-name = { $name } (pasted)
+
+merge-method-start = By the record start time
+
+merge-method-fault = By the fault component
+
+merge-method-prefault = By the pre-fault state
+
+merge-sync = Synchronize
+
+merge-join = Merge
+
+merge-channel-1 = Channel 1
+
+merge-channel-2 = Channel 2
+
+# --- Channel menus, scroll bars, the diagram menus and dialogs (language work, unit j3) ---
+
+# The scroll bar context menu (the system words it in its own language).
+scroll-here = Scroll Here
+
+scroll-top = Top
+
+scroll-bottom = Bottom
+
+scroll-page-up = Page Up
+
+scroll-page-down = Page Down
+
+scroll-up = Scroll Up
+
+scroll-down = Scroll Down
+
+scroll-left-edge = Left Edge
+
+scroll-right-edge = Right Edge
+
+scroll-page-left = Page Left
+
+scroll-page-right = Page Right
+
+scroll-left = Scroll Left
+
+scroll-right = Scroll Right
+
+# Message box: combining channels of different units.
+msg-combine-units =
+    Cannot combine.
+    The channels have different units.
+
+# Message box: combining channels of different sampling rates.
+msg-combine-rates = The selected channels have different sampling rates
+
+# The channel context menu.
+cmenu-on-freq = Show on the frequency diagram
+
+cmenu-on-vector = Show on the vector diagram
+
+cmenu-on-circle = Show on the circle diagram
+
+cmenu-adc = Show in ADC counts
+
+cmenu-hide = Hide
+
+cmenu-instant = Instantaneous values
+
+cmenu-rms = RMS values
+
+cmenu-h1 = Fundamental
+
+cmenu-invert = Invert
+
+cmenu-remove-dc = Remove the DC component
+
+cmenu-reset-zoom = Restore the original size
+
+cmenu-rect-zoom = Rectangular zoom
+
+cmenu-level-line = Level line
+
+cmenu-copy-merge = Copy channels to merge records
+
+cmenu-paste-merge = Paste channels to merge records
+
+cmenu-combine = Combine channels
+
+cmenu-split = Separate channels
+
+cmenu-name-color = Name colour…
+
+cmenu-plot-color = Plot colour…
+
+# The time ruler context menu.
+rmenu-microseconds = Microseconds
+
+rmenu-milliseconds = Milliseconds
+
+rmenu-seconds = Seconds
+
+rmenu-absolute = Absolute time
+
+rmenu-samples = Samples
+
+rmenu-grid = Grid
+
+rmenu-diff-band = Difference between visors
+
+# The context menu of a diagram comment.
+kmenu-edit = Edit the comment
+
+# { $kind } is visor, level or area.
+kmenu-lock =
+    { $kind ->
+        [visor] Lock the visor
+        [level] Lock the level line
+       *[area] Lock the area
+    }
+
+kmenu-unlock =
+    { $kind ->
+        [visor] Unlock the visor
+        [level] Unlock the level line
+       *[area] Unlock the area
+    }
+
+kmenu-delete =
+    { $kind ->
+        [visor] Delete the visor
+        [level] Delete the level line
+       *[area] Delete the area
+    }
+
+kmenu-show = Show the comment
+
+kmenu-hide = Hide the comment
+
+kmenu-edit-level = Edit the level
+
+# The diagram menus.
+diag-create = Create
+
+diag-show-all = Show all
+
+diag-hide-all = Hide all
+
+diag-channels = Channels
+
+diag-show-reset = Show the reset characteristics
+
+diag-between = Range between the visors
+
+diag-show-values = Show values
+
+diag-show-reim = Show the real and imaginary parts
+
+diag-show-polar = Show the RMS value and the angle
+
+diag-reload = Reload the characteristic databases
+
+diag-abs-angle = Absolute angle
+
+diag-angle-ref = Angle reference
+
+diag-dir-only = Direction only
+
+diag-settings = Settings
+
+# Tooltips of the diagram toolbars (the first line of a tooltip is the longer description).
+dtool-channels = Channel setup
+
+dtool-dir-only = Show only the direction on the diagram
+
+dtool-reset = Show the reset characteristics
+
+dtool-reset-short = Reset characteristics
+
+dtool-zoom-in = Zoom in
+
+dtool-zoom-out = Zoom out
+
+dtool-up = Move up
+
+dtool-down = Move down
+
+dtool-left = Move left
+
+dtool-right = Move right
+
+diag-error-int = Enter a whole number.
+
+diag-error-int-range = Enter a whole number from 1 to { $max }.
+
+# The axis label of the restraint current on the differential diagram.
+diag-axis-restraint = Irestr
+
+# The axis label of the differential current on the differential diagram.
+diag-axis-diff = Idiff
+
+# An axis end label: name, value and unit.
+diag-axis-value = { " " }{ $axis }: { $value } { $unit }
+
+# The unit of a value in per-unit terms (relative to the nominal) on the differential diagram.
+diag-unit-nominal = nom
+
+pair-title-diff = Pair the differential current with the restraint current
+
+pair-title-rx = Pair the resistance with the reactance
+
+pair-left-diff = Differential current
+
+pair-right-diff = Restraint current
+
+pair-left-rx = Resistance
+
+pair-right-rx = Reactance
+
+btn-add = Add
+
+btn-delete = Delete
+
+freq-title = Frequency diagram settings
+
+freq-group-calc = Calculation
+
+freq-periods = Number of periods processed:
+
+freq-harmonics = Number of harmonics:
+
+freq-group-values = Values
+
+freq-absolute = Absolute values
+
+freq-percent = In percent (normalized)
+
+freq-group-norm = Normalization
+
+freq-by-fundamental = By the fundamental
+
+freq-by-rms = By the RMS value
+
+# The scale-box text of the differential diagram: value and unit.
+diag-axis-value-bare = { " " }{ $value } { $unit }
+
+# --- Printing: dialogs, headers, status window (language work, unit j3) ---
+
+# Message box of the page setup.
+print-margins-refused =
+    The margins overlap or are off the paper.
+    Enter different margin sizes.
+
+print-page-one = Page { $page }
+
+print-pages = Pages { $first }-{ $last }
+
+# The five "Diagram" ticks of the print dialog and the print window.
+print-tick-oscillogram = Oscillogram
+
+print-tick-frequency = Frequency diagram
+
+print-tick-vector = Vector diagram
+
+print-tick-circle = Circle diagram
+
+print-tick-differential = Differential diagram
+
+print-failed = The print job could not be started.
+
+print-pdf-creating = Creating the PDF…
+
+print-pdf-error = Error creating the PDF: { $error }
+
+print-saved = Saved: { $path }
+
+print-write-error = Write error: { $error }
+
+pdf-paper = { $name } ({ $w } × { $h } mm)
+
+pdf-title = Save as PDF
+
+pdf-group-pages = Pages
+
+pdf-all = All
+
+pdf-pages-colon = Pages:
+
+pdf-hint = Pages in total: { $total }. A range, for example 2-3,9-11.
+
+pdf-group-paper = Paper
+
+print-title = Print
+
+print-group-printer = Printer
+
+print-name = Name:
+
+print-properties = Properties...
+
+print-state = Status
+
+print-type = Type:
+
+print-place = Where:
+
+print-comment = Comment:
+
+print-page-setup = Page setup
+
+print-preview = Print preview
+
+print-group-diagram = Diagram
+
+pagesetup-group-paper = Paper
+
+pagesetup-size = Size:
+
+pagesetup-source = Source:
+
+pagesetup-group-orientation = Orientation
+
+pagesetup-portrait = Portrait
+
+pagesetup-landscape = Landscape
+
+pagesetup-group-margins = Margins (mm)
+
+pagesetup-left = Left:
+
+pagesetup-top = Top:
+
+pagesetup-right = Right:
+
+pagesetup-bottom = Bottom:
+
+range-empty = Enter the pages, for example 2-3,9-11.
+
+range-syntax = Page numbers and ranges are separated by commas, for example 2-3,9-11.
+
+range-zero = Page numbering starts at 1.
+
+range-reversed = In the range the first page is after the last.
+
+range-past = The document has only { $n } pages.
+
+# The header of a printed page (written on the paper in the interface language).
+print-header-name = Record name: "{ $name }"
+
+print-header-times = Recording start: { $date }, { $time }   Duration: { $duration } s
+
+print-header-station = Station: "{ $station }"   Recorder number: "{ $device }"
+
+print-footer = Report generated by CASTOR
+
+# The printing status window.
+pstatus-title = Printing
+
+pstatus-doc = Document:
+
+pstatus-page = Page:
+
+pstatus-page-of = Page { $page } of { $total }
+
+printer-state-paused = Paused
+
+printer-state-printing = Printing
+
+printer-state-ready = Ready
+
+# --- Record dialogs and settings (language work, unit j3) ---
+
+names-title = Channel name encoding
+
+names-prompt = The channel names of the record may have been read in the wrong encoding. Choose the encoding in which they read correctly:
+
+fileparams-title = Record parameters
+
+fileparams-channels = Number of channels:
+
+fileparams-analog = Number of analog channels:
+
+fileparams-digital = Number of digital channels:
+
+fileparams-samples = Number of samples:
+
+fileparams-line-freq = Line frequency:
+
+fileparams-station = Station:
+
+fileparams-device = Recorder number:
+
+fileparams-start = Recording start:
+
+fileparams-trigger = Trigger time:
+
+fileparams-duration = Duration:
+
+fileparams-duration-value = { $duration } s
+
+fileparams-sample-rate = Sampling rate:
+
+fileparams-encoding = Encoding:
+
+fileparams-correction = Frequency for correcting the calculated values:
+
+fileparams-no-correction = No correction
+
+settings-title = Program settings
+
+settings-dst-folder = Folder for the record description files (*.dst):
+
+settings-dst-pick = Folder for the record description files
+
+settings-group-time = Time display for Comtrade 2013
+
+settings-utc = Show in UTC
+
+settings-local = Show local time
+
+settings-group-encoding = Show according to the encoding:
+
+settings-encoding-note = Note: after the encoding is changed, the change takes effect when the record file is opened again!
+
+# --- Save, panes (language work, unit j3) ---
+
+# Save-as filters.
+filter-save-cfg = COMTRADE records (*.cfg)
+
+filter-save-cff = COMTRADE'13 records (*.cff)
+
+filter-set = CASTOR record settings (*.set)
+
+status-no-record-save = No record to save.
+
+error-unknown-format = { $path } — unknown format
+
+prompt-save-changes = Save the changes to { $title }?
+
+# The context menu of a docking pane caption.
+pane-menu-floating = &Floating
+
+pane-menu-docked = &Docked
+
+pane-menu-tabbed = &Tabbed
+
+pane-menu-autohide = &Auto hide
+
+pane-menu-hide = &Hide
+
+# A row of the properties grid of a diagram.
+pane-block-type = Block type
+
+# Captions of the diagram panes.
+pane-title-vector = Vector diagram
+
+pane-title-circle = Circle diagram
+
+pane-title-differential = Differential diagram
+
+pane-title-frequency = Frequency diagram
+
+pane-tip-close = Close
+
+pane-tip-dock = Dock
+
+pane-tip-autohide = Auto hide
+

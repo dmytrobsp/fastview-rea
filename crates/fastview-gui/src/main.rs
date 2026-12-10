@@ -1247,7 +1247,7 @@ impl App {
                 lanes::gradient(p, r, egui::Color32::from_rgb(44, 92, 142), egui::Color32::from_rgb(60, 118, 172));
                 let white = egui::Color32::WHITE;
                 p.text(r.left_top() + egui::vec2(28.0, 34.0), egui::Align2::LEFT_TOP, crate::app::APP_TITLE, egui::FontId::proportional(40.0), white);
-                p.text(r.left_top() + egui::vec2(30.0, 96.0), egui::Align2::LEFT_TOP, crate::app::SPLASH_LINES.join("\n"), egui::FontId::proportional(15.0), white);
+                p.text(r.left_top() + egui::vec2(30.0, 96.0), egui::Align2::LEFT_TOP, crate::app::splash_lines().join("\n"), egui::FontId::proportional(15.0), white);
                 p.text(r.left_top() + egui::vec2(30.0, 160.0), egui::Align2::LEFT_TOP, crate::app::APP_EXPANSION, egui::FontId::proportional(12.0), white);
             });
         });
@@ -1409,8 +1409,8 @@ impl App {
             }
             let png = util::png_rgba(w as u32, h as u32, &rgba);
             self.status = match std::fs::write(&path, png) {
-                Ok(()) => format!("Изображение сохранено: {}", path.display()),
-                Err(e) => format!("Ошибка сохранения изображения: {e}"),
+                Ok(()) => i18n::tr_args("status-image-saved", &[("path", path.display().to_string().into())]),
+                Err(e) => i18n::tr_args("status-image-error", &[("error", e.to_string().into())]),
             };
         }
     }
@@ -2064,7 +2064,7 @@ mod window_tests {
             }
         };
         assert_eq!((app::APP_TITLE, app::APP_EXPANSION), ("CASTOR", "COMTRADE Analysis & Synthesis Tool for Oscillogram Records"));
-        let splash = [app::APP_TITLE, app::APP_EXPANSION, &app::SPLASH_LINES.join(" ")].join(" ");
+        let splash = [app::APP_TITLE, app::APP_EXPANSION, &app::splash_lines().join(" ")].join(" ");
         clean("splash", &splash);
         let mut app = demo(&[]);
         let ctx = egui::Context::default();
@@ -2093,7 +2093,7 @@ mod window_tests {
         frames(&mut app, &ctx, size, vec![vec![]; 3]);
         let about = texts(&painted(&mut app));
         clean("about", &about.join("\n"));
-        for want in ["CASTOR", "Просмотр и анализ осциллограмм COMTRADE", "COMTRADE Analysis & Synthesis Tool\nfor Oscillogram Records"] {
+        for want in ["CASTOR", "Перегляд і аналіз осцилограм COMTRADE", "COMTRADE Analysis & Synthesis Tool\nfor Oscillogram Records"] {
             assert!(about.iter().any(|t| t == want), "{want:?} drawn in {about:?}");
         }
     }
@@ -2209,7 +2209,7 @@ mod window_tests {
             })
             .collect();
         assert!(app.page_setup_is_up(), "Page Setup is up");
-        assert!(texts.iter().any(|t| t == "Отмена"), "its buttons are drawn: {texts:?}");
+        assert!(texts.iter().any(|t| *t == crate::i18n::tr("btn-cancel")), "its buttons are drawn: {texts:?}");
         assert!(!texts.iter().any(|t| t.contains("Справка")), "no «Справка»: {texts:?}");
     }
 
@@ -2649,7 +2649,7 @@ mod window_tests {
         let mut w = Win::new();
         w.app.color_dialog = Some(egui::Color32::RED);
         w.idle(3);
-        let win = w.ctx.memory(|m| m.area_rect(egui::Id::new("Цвета"))).expect("the colour dialog");
+        let win = w.ctx.memory(|m| m.area_rect(egui::Id::new(crate::i18n::tr("color-title")))).expect("the colour dialog");
         assert!(!win.contains(at));
         let before = w.view_state();
         // Beside the dialog, on its colour plane, on its right margin.
@@ -6316,7 +6316,7 @@ mod window_tests {
         let mut w = Win::new();
         w.app.show_settings = true;
         w.idle(4);
-        to(&mut w, "Установка настроек программы", GroupKind::Radio);
+        to(&mut w, &crate::i18n::tr("settings-title"), GroupKind::Radio);
         let utc = focus(&w);
         w.key(egui::Key::ArrowUp);
         assert_eq!(focus(&w), utc, "510: ↑ from «Отображать в UTC» stays");
@@ -6796,11 +6796,11 @@ mod window_tests {
             let mut w = Win::new();
             w.app.dispatch(app::Command::Print);
             w.idle(4);
-            has(&w, "Печать", &[Push, Push, Check, Check, Check, Check, Check]);
+            has(&w, &crate::i18n::tr("print-title"), &[Push, Push, Check, Check, Check, Check, Check]);
             let mut w = Win::new();
             spool::stub::with_printers(&[], || w.app.dispatch(app::Command::Print));
             w.idle(4);
-            has(&w, "Печать", &[Push, Check, Check, Check, Check, Check]);
+            has(&w, &crate::i18n::tr("print-title"), &[Push, Check, Check, Check, Check, Check]);
         }
         // The quick-analysis pages.
         let page = |tab: app::AnalysisTab| {
@@ -6880,7 +6880,7 @@ mod window_tests {
         let names: Vec<String> = vec!["A".into(), "B".into()];
         w.app.diag.pair_dlg = Some(crate::diagram_ui::PairDialog { diff: true, pairs: Vec::new(), a: Some(names[0].clone()), b: Some(names[1].clone()), sel: None, list_focus: false });
         w.idle(4);
-        has(&w, "Задать соответствие между дифференциальным током и током торможения", &[Push, Push, Other, Other, Push, Other]);
+        has(&w, &crate::i18n::tr("pair-title-diff"), &[Push, Push, Other, Other, Push, Other]);
         // («Удалить» is disabled with no row selected.)
         // 510 the program's settings: the folder link and «...».
         let mut w = Win::new();
@@ -6933,22 +6933,22 @@ mod window_tests {
             let mut w = Win::new();
             w.app.dispatch(app::Command::Print);
             w.idle(4);
-            let kinds: Vec<String> = spans(&w, "Печать").iter().map(|s| s.to_ascii_uppercase()).collect();
-            assert_eq!(kinds, ["PP", "P", "PPCCCCC"], "Печать");
+            let kinds: Vec<String> = spans(&w, &crate::i18n::tr("print-title")).iter().map(|s| s.to_ascii_uppercase()).collect();
+            assert_eq!(kinds, ["PP", "P", "PPCCCCC"], "print");
         }
         // 477, 336, 332, 353.
         let mut w = Win::new();
         w.app.dispatch(app::Command::Coefficients);
         w.idle(4);
-        check(&w, "Коэффициенты трансформации", &["OPP"]);
+        check(&w, &crate::i18n::tr("ratios-title"), &["OPP"]);
         let mut w = Win::new();
         w.app.diag_cmd(diagram_ui::Window::Freq, diagram::DiagCmd::FreqSettings, Pos2::ZERO);
         w.idle(4);
-        check(&w, "Настройки частотной диаграммы", &["RR", "RR", "PP"]);
+        check(&w, &crate::i18n::tr("freq-title"), &["RR", "RR", "PP"]);
         let mut w = Win::new();
         w.app.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() });
         w.idle(4);
-        check(&w, "Комментарии к диаграмме", &["OPP"]);
+        check(&w, &crate::i18n::tr("comment-title"), &["OPP"]);
         // 558 the finder, 510 the settings (no folder: no link), 554 the pair dialog.
         let mut w = Win::new();
         w.app.open_finder();
@@ -6957,12 +6957,12 @@ mod window_tests {
         let mut w = Win::new();
         w.app.show_settings = true;
         w.idle(4);
-        check(&w, "Установка настроек программы", &["PP", "P", "RR", "RRRR"]);
+        check(&w, &crate::i18n::tr("settings-title"), &["PP", "P", "RR", "RRRR"]);
         let mut w = Win::new();
         let names: Vec<String> = vec!["A".into(), "B".into()];
         w.app.diag.pair_dlg = Some(crate::diagram_ui::PairDialog { diff: true, pairs: Vec::new(), a: Some(names[0].clone()), b: Some(names[1].clone()), sel: None, list_focus: false });
         w.idle(4);
-        check(&w, "Задать соответствие между дифференциальным током и током торможения", &["PPOOPOp"]);
+        check(&w, &crate::i18n::tr("pair-title-diff"), &["PPOOPOp"]);
         // The quick-analysis pages 536–539, 543 and the formula editor 340 (each with the sheet's own buttons) and 359.
         let page = |tab: app::AnalysisTab| {
             let mut w = Win::new();
@@ -7103,7 +7103,7 @@ mod window_tests {
         assert!(w.app.docks[Unit::Vector].out, "the pane is still out under the dialog");
         let area = w.app.dock_areas[Unit::Vector as usize].expect("slid out");
         let close = Pos2::new(area.right() - dpi::s(11.0), area.top() + dpi::s(10.0));
-        let dialog = w.ctx.memory(|m| m.area_rect(egui::Id::new("Цвета"))).expect("the colour dialog");
+        let dialog = w.ctx.memory(|m| m.area_rect(egui::Id::new(crate::i18n::tr("color-title")))).expect("the colour dialog");
         // Wherever the dialog lies, it is the window on top there.
         for at in [dialog.center(), Pos2::new(dialog.right() - 3.0, dialog.top() + 3.0)] {
             let layer = w.ctx.layer_id_at(at).expect("a layer");
@@ -7112,7 +7112,7 @@ mod window_tests {
         w.press(Primary, close, close);
         assert!(w.app.panes.visible(Pane::Vector), "a press on the pane's caption button does nothing");
         let top = w.ctx.memory(|m| m.areas().top_layer_id(egui::Order::Middle));
-        assert_eq!(top.map(|l| l.id), Some(egui::Id::new("Цвета")), "the dialog stays on top");
+        assert_eq!(top.map(|l| l.id), Some(egui::Id::new(crate::i18n::tr("color-title"))), "the dialog stays on top");
         // Its divider takes no drag either.
         // A point of it clear of the dialog (the dialog lies over its middle).
         let strip = w.app.dock_dividers[Unit::Vector as usize].expect("its divider");
@@ -7162,7 +7162,7 @@ mod window_tests {
         w.app.color_dialog = Some(egui::Color32::RED);
         w.idle(3);
         assert!(w.app.modal_up);
-        let dialog = w.ctx.memory(|m| m.area_rect(egui::Id::new("Цвета"))).expect("the colour dialog");
+        let dialog = w.ctx.memory(|m| m.area_rect(egui::Id::new(crate::i18n::tr("color-title")))).expect("the colour dialog");
         assert!(!dialog.contains(caption) && !dialog.contains(tab), "the dialog stays clear of the window's caption and tab");
         let (rect, front) = (win(&w), w.app.panes.front(w.app.docks.members(Unit::Vector)));
         w.press(Primary, caption, caption);
@@ -7178,7 +7178,7 @@ mod window_tests {
         assert_eq!(win(&w), rect, "a drag of the caption");
         // A press on it does not raise it over the dialog.
         let top = w.ctx.memory(|m| m.areas().top_layer_id(egui::Order::Middle));
-        assert_eq!(top.map(|l| l.id), Some(egui::Id::new("Цвета")), "the dialog stays above the floating window");
+        assert_eq!(top.map(|l| l.id), Some(egui::Id::new(crate::i18n::tr("color-title"))), "the dialog stays above the floating window");
         // The dialog gone, the same press is the pane's again.
         w.app.color_dialog = None;
         w.idle(3);
@@ -7903,7 +7903,7 @@ mod window_tests {
         }
         // `FV_WINDOW_STATE=alert`: message 1086 over the window.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "alert") {
-            app.dlg.push_alert(lanes::MSG_COMBINE_UNITS.to_string());
+            app.dlg.push_alert(i18n::tr(lanes::MSG_COMBINE_UNITS));
         }
         // `FV_WINDOW_STATE=comments`: a moment, a level line and an area —
         // and a level on the first digital lane (as a `.set` may hold).

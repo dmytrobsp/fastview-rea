@@ -208,8 +208,8 @@ fn save_kind(p: &std::path::Path) -> Option<&'static str> {
 /// record path's last four characters): string 569 (`.cfg`, `.cff`). The
 /// original lists string 394 (`.cfg`, `.osc`) for an `.osc` record, 399 for a
 /// `.zip`; we open neither (#59), so there is one list.
-pub fn save_filters() -> [(&'static str, &'static str); 2] {
-    [("Осциллограммы COMTRADE (*.cfg)", "cfg"), ("Осциллограммы COMTRADE'13 (*.cff)", "cff")]
+pub fn save_filters() -> [(String, &'static str); 2] {
+    [(crate::i18n::tr("filter-save-cfg"), "cfg"), (crate::i18n::tr("filter-save-cff"), "cff")]
 }
 
 /// The name after OK (`0x448208`–`0x448368`): lowered, tested against
@@ -984,7 +984,7 @@ impl App {
     pub fn load_settings_command(&mut self) {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
         let serial = self.docs[ai].serial;
-        let dlg = crate::dialogs::file_dialog().add_filter("Настройки осциллограммы CASTOR (*.set)", &["set"]).add_filter("Все файлы (*.*)", &["*"]);
+        let dlg = crate::dialogs::file_dialog().add_filter(crate::i18n::tr("filter-set"), &["set"]).add_filter(crate::i18n::tr("filter-all-files"), &["*"]);
         self.pick(crate::sysdlg::Job::Open(dlg), move |app, _, picked| {
             // The document the command was given for, if it is still open.
             if let (Some((path, _)), Some(ai)) = (picked, app.doc_by_serial(serial)) {
@@ -1008,8 +1008,8 @@ impl App {
     /// `OnSaveDocument` (`0x44c940`): write the record when the target is not
     /// the document's own file, then its `.set`; clear the modified flag.
     pub fn save_doc_to(&mut self, di: usize, target: &std::path::Path) -> Result<(), String> {
-        let d = self.docs.get(di).ok_or("Нет осциллограммы для сохранения.")?;
-        let kind = save_kind(target).ok_or_else(|| format!("{} - неизвестный формат", target.display()))?;
+        let d = self.docs.get(di).ok_or_else(|| crate::i18n::tr("status-no-record-save"))?;
+        let kind = save_kind(target).ok_or_else(|| crate::i18n::tr_args("error-unknown-format", &[("path", target.display().to_string().into())]))?;
         // `0x44d772`: the record path (never updated, case-sensitive
         // `wcscmp`) — the same file names the record's files are not
         // rewritten; the `.hdr` is written either way.
@@ -1099,7 +1099,7 @@ impl App {
     /// Сохранить как (57604): the file dialog, then `OnSaveDocument`.
     pub fn save_active_as(&mut self) {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else {
-            self.status = "Нет осциллограммы для сохранения.".into();
+            self.status = crate::i18n::tr("status-no-record-save");
             return;
         };
         self.ask_save_as(ai, |_, _, _| {});
@@ -1383,7 +1383,7 @@ impl App {
             .resizable(false)
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                match crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Question, &format!("Сохранить изменения в {title}?"), &["Да", "Нет", "Отмена"]) {
+                match crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Question, &crate::i18n::tr_args("prompt-save-changes", &[("title", title.as_str().into())]), &[&crate::i18n::tr("btn-yes"), &crate::i18n::tr("btn-no"), &crate::i18n::tr("btn-cancel")]) {
                     Some(0) => answer = Some(Some(true)),
                     Some(1) => answer = Some(Some(false)),
                     Some(_) => answer = Some(None),
@@ -1713,7 +1713,7 @@ mod tests {
         app.docs[di].selection = [ChanKey::Computed(0)].into();
         assert!(!app.active_doc().unwrap().can_copy(), "the original's «Копировать» is disabled for it");
         app.copy_channels_for_merge();
-        assert_eq!(app.status, "Не выбраны каналы для копирования.");
+        assert_eq!(app.status, "Не вибрано канали для копіювання.");
         assert_eq!(app.docs[di].file_record().1.analog, Vec::<usize>::new(), "no lane, the plain numbering");
         app.docs[di].selection = [ChanKey::Analog(1)].into();
         app.copy_channels_for_merge();

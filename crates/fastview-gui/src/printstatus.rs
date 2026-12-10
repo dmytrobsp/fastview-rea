@@ -40,12 +40,12 @@ const SS_CENTER: u32 = 1;
 const SS_RIGHT: u32 = 2;
 const ID_DOC: i32 = 201;
 const ID_PAGE: i32 = 202;
-/// (value's id, top, label)
-const ROWS: [(i32, i32, &str); 2] = [(ID_DOC, 31, "Документ:"), (ID_PAGE, 51, "Страница:")];
+/// (value's id, top, the label's key)
+const ROWS: [(i32, i32, &str); 2] = [(ID_DOC, 31, "pstatus-doc"), (ID_PAGE, 51, "pstatus-page")];
 
 /// The page line: the page being made of the pages to make.
 pub fn page_text(page: usize, total: usize) -> String {
-    format!("Стр. {page} из {total}")
+    crate::i18n::tr_args("pstatus-page-of", &[("page", page.into()), ("total", total.into())])
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -135,12 +135,12 @@ fn open_with(owner: isize, doc: &str, flag: Arc<AtomicBool>, show: bool) {
             SendMessageW(ch, WM_SETFONT, font as usize, 1);
             ch
         };
-        child("STATIC", "Печать", SS_CENTER, -1, (0, HEADING.0, CLIENT.0, HEADING.1));
+        child("STATIC", &crate::i18n::tr("pstatus-title"), SS_CENTER, -1, (0, HEADING.0, CLIENT.0, HEADING.1));
         for (id, y, label) in ROWS {
-            child("STATIC", label, SS_RIGHT | WS_GROUP, -1, (LABEL.0, y, LABEL.1, ROW_H));
+            child("STATIC", &crate::i18n::tr(label), SS_RIGHT | WS_GROUP, -1, (LABEL.0, y, LABEL.1, ROW_H));
             child("STATIC", "", WS_GROUP, id, (VALUE.0, y, VALUE.1, ROW_H));
         }
-        let button = child("BUTTON", "Отмена", BS_PUSHBUTTON as u32 | WS_TABSTOP, IDCANCEL, BUTTON);
+        let button = child("BUTTON", &crate::i18n::tr("btn-cancel"), BS_PUSHBUTTON as u32 | WS_TABSTOP, IDCANCEL, BUTTON);
         SetWindowSubclass(button, Some(button_proc), 1, 0);
         // The cancel button has the focus, as in MFC's printing dialog: Enter, Space and Esc press it.
         SendMessageW(hwnd, WM_NEXTDLGCTL, button as usize, 1);
@@ -322,7 +322,7 @@ mod tests {
 
     #[test]
     fn the_page_line_is_the_page_of_the_pages() {
-        assert_eq!(page_text(3, 7), "Стр. 3 из 7");
+        assert_eq!(page_text(3, 7), "Стор. 3 з 7");
     }
 
     /// The window (made hidden, never shown): its class, caption, size (the client plus the frame), the document,
@@ -350,7 +350,7 @@ mod tests {
         assert_eq!(field(ID_DOC), "REC.cfg");
         assert_eq!(field(ID_PAGE), "");
         page(2, 5);
-        assert_eq!(field(ID_PAGE), "Стр. 2 из 5");
+        assert_eq!(field(ID_PAGE), "Стор. 2 з 5");
         assert!(!flag.load(Ordering::SeqCst));
         // SAFETY: a query on our own dialog.
         assert!(!unsafe { GetDlgItem(hwnd, IDCANCEL) }.is_null());

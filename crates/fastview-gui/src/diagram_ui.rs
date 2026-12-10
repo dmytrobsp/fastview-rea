@@ -8,6 +8,7 @@
 //! box zoom or egui legend — only the original's (z, ox, oy) model.
 
 use crate::app::{App, ChanKey, Doc};
+use crate::i18n::{tr, tr_args};
 use crate::diagram::{self as dg, ChanPair, DiagCmd, MenuChan, PlaneView, WheelAct};
 use crate::popmenu::{self, Entry, PopMenu};
 use crate::oscgeom::PixelLines;
@@ -107,10 +108,10 @@ pub fn freq_dialog_exchange(periods: &str, harmonics: &str, n: usize, r: f64, f:
 
 /// [`freq_dialog_exchange`] with the failing field (0 periods, 1 harmonics).
 pub fn freq_exchange_field(periods: &str, harmonics: &str, n: usize, r: f64, f: f64) -> Result<(usize, usize), (u8, String)> {
-    let int = |s: &str| crate::dialogs::ddx_int(s).ok_or_else(|| "Введите целое число.".to_string());
+    let int = |s: &str| crate::dialogs::ddx_int(s).ok_or_else(|| tr("diag-error-int"));
     let range = |v: i32, max: i64| {
         if v < 1 || i64::from(v) > max {
-            Err(format!("Введите целое число от 1 до {max}."))
+            Err(tr_args("diag-error-int-range", &[("max", max.into())]))
         } else {
             Ok(v as usize)
         }
@@ -784,7 +785,12 @@ pub(crate) fn paint_tool(p: &egui::Painter, r: Rect, t: Tool, c: Color32) {
 
 /// One toolbar button: (glyph, its command's prompt «description\ntitle»
 /// — the tooltip's, `tips` —, command, checked state).
-type ToolButton = (Tool, &'static str, DiagCmd, Option<bool>);
+type ToolButton = (Tool, String, DiagCmd, Option<bool>);
+
+/// A toolbar prompt: the description, a line break, the title (the same text twice when one key serves both).
+fn tip2(desc: &str, title: &str) -> String {
+    format!("{}\n{}", tr(desc), tr(title))
+}
 
 impl App {
     fn plane_opts(&self, diff: bool) -> (bool, bool, u8) {
@@ -814,42 +820,42 @@ impl App {
                 let doc = self.active_doc().is_some();
                 vec![
                     // 33010 / 33011 / 33012 / 33013.
-                    Some((Tool::Channels, "Настройка каналов\nКаналы", DiagCmd::ChannelsMenu, None)),
+                    Some((Tool::Channels, tip2("dtool-channels", "diag-channels"), DiagCmd::ChannelsMenu, None)),
                     None,
-                    Some((Tool::Angles, "Отсчет углов\nОтсчет углов", DiagCmd::AngleMenu, None)),
+                    Some((Tool::Angles, tip2("diag-angle-ref", "diag-angle-ref"), DiagCmd::AngleMenu, None)),
                     None,
-                    Some((Tool::Values, "Показывавать действующее значение и угол\nПоказывавать действующее значение и угол", DiagCmd::ShowValues, Some(doc && self.vec_show_values))),
-                    Some((Tool::Direction, "Отображать на диаграмме только направление\nТолько направление", DiagCmd::DirectionOnly, Some(doc && self.vec_direction_only))),
+                    Some((Tool::Values, tip2("diag-show-polar", "diag-show-polar"), DiagCmd::ShowValues, Some(doc && self.vec_show_values))),
+                    Some((Tool::Direction, tip2("dtool-dir-only", "diag-dir-only"), DiagCmd::DirectionOnly, Some(doc && self.vec_direction_only))),
                 ]
             }
             Window::Circle | Window::Diff => {
                 let (between, reset, readout) = self.plane_opts(diff);
                 let mut v = vec![
                     // 33014 … 33025, 33028.
-                    Some((Tool::Channels, "Настройка каналов\nКаналы", DiagCmd::ChannelsMenu, None)),
+                    Some((Tool::Channels, tip2("dtool-channels", "diag-channels"), DiagCmd::ChannelsMenu, None)),
                     None,
-                    Some((Tool::Range, "Диапазон между визирами\nДиапазон между визирами", DiagCmd::BetweenCursors, Some(between))),
-                    Some((Tool::Reset, "Отображать характеристики возврата\nХарактеристики возврата", DiagCmd::ShowReset, Some(reset))),
+                    Some((Tool::Range, tip2("diag-between", "diag-between"), DiagCmd::BetweenCursors, Some(between))),
+                    Some((Tool::Reset, tip2("dtool-reset", "dtool-reset-short"), DiagCmd::ShowReset, Some(reset))),
                     None,
                 ];
                 if diff {
-                    v.push(Some((Tool::Values, "Показывать значения", DiagCmd::Readout(1), Some(readout != 0))));
+                    v.push(Some((Tool::Values, tr("diag-show-values"), DiagCmd::Readout(1), Some(readout != 0))));
                 } else {
-                    v.push(Some((Tool::ReIm, "Показывать вещественную и мнимую части\nПоказывать вещественную и мнимую части", DiagCmd::Readout(1), Some(readout == 1))));
-                    v.push(Some((Tool::Polar, "Показывавать действующее значение и угол\nПоказывавать действующее значение и угол", DiagCmd::Readout(2), Some(readout == 2))));
+                    v.push(Some((Tool::ReIm, tip2("diag-show-reim", "diag-show-reim"), DiagCmd::Readout(1), Some(readout == 1))));
+                    v.push(Some((Tool::Polar, tip2("diag-show-polar", "diag-show-polar"), DiagCmd::Readout(2), Some(readout == 2))));
                 }
                 v.extend([
                     None,
-                    Some((Tool::Reload, "Перезагрузить базы характеристик\nПерезагрузить базы характеристик", DiagCmd::Reload, None)),
+                    Some((Tool::Reload, tip2("diag-reload", "diag-reload"), DiagCmd::Reload, None)),
                     None,
-                    Some((Tool::Plus, "Увеличить масштаб\nУвеличить масштаб", DiagCmd::Zoom(true), None)),
-                    Some((Tool::Minus, "Уменьшить масштаб\nУменьшить масштаб", DiagCmd::Zoom(false), None)),
+                    Some((Tool::Plus, tip2("dtool-zoom-in", "dtool-zoom-in"), DiagCmd::Zoom(true), None)),
+                    Some((Tool::Minus, tip2("dtool-zoom-out", "dtool-zoom-out"), DiagCmd::Zoom(false), None)),
                     None,
-                    Some((Tool::Up, "Сдвиг вверх\nСдвиг вверх", DiagCmd::Pan(false, -2), None)),
-                    Some((Tool::Down, "Сдвиг вниз\nСдвиг вниз", DiagCmd::Pan(false, 2), None)),
+                    Some((Tool::Up, tip2("dtool-up", "dtool-up"), DiagCmd::Pan(false, -2), None)),
+                    Some((Tool::Down, tip2("dtool-down", "dtool-down"), DiagCmd::Pan(false, 2), None)),
                     None,
-                    Some((Tool::Left, "Сдвиг влево\nСдвиг влево", DiagCmd::Pan(true, -2), None)),
-                    Some((Tool::Right, "Сдвиг вправо\nСдвиг вправо", DiagCmd::Pan(true, 2), None)),
+                    Some((Tool::Left, tip2("dtool-left", "dtool-left"), DiagCmd::Pan(true, -2), None)),
+                    Some((Tool::Right, tip2("dtool-right", "dtool-right"), DiagCmd::Pan(true, 2), None)),
                 ]);
                 v
             }
@@ -902,7 +908,7 @@ impl App {
                 let col = if enabled { vis.text_color() } else { vis.weak_text_color() };
                 paint_tool(ui.painter(), rect, *tool, col);
                 // A prompt without «\n» is both title and description.
-                let (desc, title) = tip.split_once('\n').unwrap_or((tip, tip));
+                let (desc, title) = tip.split_once('\n').unwrap_or((tip.as_str(), tip.as_str()));
                 crate::tips::pointer_tip(ui, &resp, crate::tips::TipImage::Tool(*tool), title, desc, false);
                 if resp.clicked() {
                     fire = Some(cmd.clone());
@@ -1312,13 +1318,15 @@ impl App {
         // The differential plane: strings 163 « Iторм: %g %s%s» (left /
         // right) and 161 « Iдиф: %g %s%s» (top / bottom), unit string 162
         // «ном», never prefixed.
-        let fmt1 = |axis: &str, a: f64| format!(" {axis}: {} ном", fvb_core::views::fmt_g(a));
+        let fmt1 = |axis: &str, a: f64| {
+            tr_args("diag-axis-value", &[("axis", tr(axis).into()), ("value", fvb_core::views::fmt_g(a).into()), ("unit", tr("diag-unit-nominal").into())])
+        };
         let labels: [(String, Pos2, egui::Align2); 4] = if diff {
             [
-                (fmt1("Iторм", edge(nx, view.ox, 0, 1.0)), Pos2::new(frame.right() - 3.0, c.y - 3.0), egui::Align2::RIGHT_BOTTOM),
-                (fmt1("Iторм", edge(nx, view.ox, 0, -1.0)), Pos2::new(frame.left() + 3.0, c.y - 3.0), egui::Align2::LEFT_BOTTOM),
-                (fmt1("Iдиф", edge_y(ny, 0, 1.0)), Pos2::new(c.x + 3.0, frame.top() + 3.0), egui::Align2::LEFT_TOP),
-                (fmt1("Iдиф", edge_y(ny, 0, -1.0)), Pos2::new(c.x + 3.0, frame.bottom() - 3.0), egui::Align2::LEFT_BOTTOM),
+                (fmt1("diag-axis-restraint", edge(nx, view.ox, 0, 1.0)), Pos2::new(frame.right() - 3.0, c.y - 3.0), egui::Align2::RIGHT_BOTTOM),
+                (fmt1("diag-axis-restraint", edge(nx, view.ox, 0, -1.0)), Pos2::new(frame.left() + 3.0, c.y - 3.0), egui::Align2::LEFT_BOTTOM),
+                (fmt1("diag-axis-diff", edge_y(ny, 0, 1.0)), Pos2::new(c.x + 3.0, frame.top() + 3.0), egui::Align2::LEFT_TOP),
+                (fmt1("diag-axis-diff", edge_y(ny, 0, -1.0)), Pos2::new(c.x + 3.0, frame.bottom() - 3.0), egui::Align2::LEFT_BOTTOM),
             ]
         } else {
             [
@@ -1346,7 +1354,7 @@ impl App {
         // `" %g %s%s, %g %s%s"` (Ω never prefixed); the differential plane
         // `" %g %S%s"` with «ном».
         let scale_text = if diff {
-            format!(" {} ном", fvb_core::views::fmt_g(sc.upc[0]))
+            tr_args("diag-axis-value-bare", &[("value", fvb_core::views::fmt_g(sc.upc[0]).into()), ("unit", tr("diag-unit-nominal").into())])
         } else {
             let (tb, pb) = g_si(sc.upc[1]);
             format!(" {} {}, {tb} {pb}{}", fvb_core::views::fmt_g(sc.upc[0]), fvb_core::units::ru("Ohm"), fvb_core::units::ru("W"))
@@ -1870,9 +1878,9 @@ impl App {
         let Some(mut dlg) = self.diag.pair_dlg.take() else { return };
         let names: Vec<String> = self.active_doc().map(|d| doc_chans(d).into_iter().map(|c| c.name).collect()).unwrap_or_default();
         let (title, ca, cb) = if dlg.diff {
-            ("Задать соответствие между дифференциальным током и током торможения", "Дифференциальный ток", "Ток торможения")
+            (tr("pair-title-diff"), tr("pair-left-diff"), tr("pair-right-diff"))
         } else {
-            ("Задать соответствие между активным и реактивным сопротивлениями", "Активное сопротивление", "Реактивное сопротивление")
+            (tr("pair-title-rx"), tr("pair-left-rx"), tr("pair-right-rx"))
         };
         let mut done: Option<bool> = None;
         // DIALOG 554: 393 × 367 DLU (590 × 596 px), every control at its
@@ -1883,15 +1891,15 @@ impl App {
             let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(393, 367), egui::Sense::hover());
             let r = |x, y, w, h| dlu(client, x, y, w, h);
             // The two SS_CENTER labels over the two lists.
-            for (lr, t) in [(r(18, 18, 168, 8), ca), (r(204, 17, 168, 8), cb)] {
-                ui.painter().text(Pos2::new(lr.center().x, lr.top()), egui::Align2::CENTER_TOP, t, dlg_font(), Color32::BLACK);
+            for (lr, t) in [(r(18, 18, 168, 8), &ca), (r(204, 17, 168, 8), &cb)] {
+                ui.painter().text(Pos2::new(lr.center().x, lr.top()), egui::Align2::CENTER_TOP, t.as_str(), dlg_font(), Color32::BLACK);
             }
             // The template's order is the tab order: OK, Отмена, the right
             // combo, the left one, «Добавить», the list, «Удалить».
-            if win_button_en(ui, r(252, 348, 50, 14), "OK", true, true).clicked() {
+            if win_button_en(ui, r(252, 348, 50, 14), &tr("btn-ok"), true, true).clicked() {
                 done = Some(true);
             }
-            if win_button_en(ui, r(324, 348, 50, 14), "Отмена", false, true).clicked() {
+            if win_button_en(ui, r(324, 348, 50, 14), &tr("btn-cancel"), false, true).clicked() {
                 done = Some(false);
             }
             for (k, (cr, slot)) in [(1, (r(204, 36, 167, 30), &mut dlg.b)), (0, (r(18, 36, 168, 30), &mut dlg.a))] {
@@ -1904,7 +1912,7 @@ impl App {
             }
             // «Добавить» needs both channels; the new row is selected.
             crate::dialogs::group_continue(ui);
-            if win_button_en(ui, r(324, 60, 49, 14), "Добавить", false, dlg.a.is_some() && dlg.b.is_some()).clicked() {
+            if win_button_en(ui, r(324, 60, 49, 14), &tr("btn-add"), false, dlg.a.is_some() && dlg.b.is_some()).clicked() {
                 dlg.pairs.push(ChanPair::new(dlg.a.clone().unwrap_or_default(), dlg.b.clone().unwrap_or_default()));
                 dlg.sel = Some(dlg.pairs.len() - 1);
             }
@@ -1925,7 +1933,7 @@ impl App {
             p.hline(hdr.x_range(), hdr.bottom() - 0.5, edge);
             let grid = Stroke::new(1.0f32, crate::theme::SUNKEN);
             let (c1, c2) = (crate::dpi::dx(265.0), crate::dpi::dx(528.0));
-            let cols = [(0.0, c1, ca), (c1, c2 - c1, cb)];
+            let cols = [(0.0, c1, ca.as_str()), (c1, c2 - c1, cb.as_str())];
             for (x, w, t) in cols {
                 let c = Rect::from_min_size(Pos2::new(inner.left() + x, hdr.top()), Vec2::new(w, hdr_h));
                 p.vline(c.right() - 1.5, c.y_range(), edge);
@@ -1963,7 +1971,7 @@ impl App {
             }
             // «Удалить» removes the selected row and selects the next (or last).
             crate::dialogs::group_continue(ui);
-            if win_button_en(ui, r(324, 318, 50, 14), "Удалить", false, dlg.sel.is_some()).clicked() {
+            if win_button_en(ui, r(324, 318, 50, 14), &tr("btn-delete"), false, dlg.sel.is_some()).clicked() {
                 if let Some(s) = dlg.sel {
                     dlg.pairs.remove(s);
                     dlg.sel = if dlg.pairs.is_empty() { None } else { Some(s.min(dlg.pairs.len() - 1)) };
@@ -1999,41 +2007,41 @@ impl App {
             dlg.fail = None;
         }
         let mut done: Option<bool> = None;
-        crate::dialogs::dlg(ctx, "Настройки частотной диаграммы").margin(0.0).collapsible(false).resizable(false).show(ctx, |ui| {
+        crate::dialogs::dlg(ctx, tr("freq-title")).margin(0.0).collapsible(false).resizable(false).show(ctx, |ui| {
             use crate::dialogs::{dlu, win_button, win_edit, win_group, win_label, win_radio_en};
             // The 226 × 222 DLU template (339 × 361 px). The dialog opens
             // with the first edit focused, its text selected.
             let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(226, 222), egui::Sense::hover());
             let first = ui.memory(|m| m.focused().is_none());
-            win_group(ui, dlu(client, 12, 12, 204, 54), "Расчет значений");
-            win_label(ui, dlu(client, 24, 30, 121, 8), "Число обрабатываемых периодов:", true, true);
+            win_group(ui, dlu(client, 12, 12, 204, 54), &tr("freq-group-calc"));
+            win_label(ui, dlu(client, 24, 30, 121, 8), &tr("freq-periods"), true, true);
             win_edit(ui, dlu(client, 150, 30, 42, 12), egui::Id::new("fv_freq_periods"), &mut dlg.periods, focus == Some(0) || (first && focus.is_none()));
-            win_label(ui, dlu(client, 84, 50, 60, 8), "Число гармоник:", true, true);
+            win_label(ui, dlu(client, 84, 50, 60, 8), &tr("freq-harmonics"), true, true);
             win_edit(ui, dlu(client, 150, 48, 42, 12), egui::Id::new("fv_freq_harmonics"), &mut dlg.harmonics, focus == Some(1));
             let mut clicked = false;
-            win_group(ui, dlu(client, 12, 72, 204, 54), "Значения величин");
-            if win_radio_en(ui, dlu(client, 24, 88, 95, 12), "Абсолютные величины", !dlg.percent, true) {
+            win_group(ui, dlu(client, 12, 72, 204, 54), &tr("freq-group-values"));
+            if win_radio_en(ui, dlu(client, 24, 88, 95, 12), &tr("freq-absolute"), !dlg.percent, true) {
                 dlg.percent = false;
                 clicked = true;
             }
-            if win_radio_en(ui, dlu(client, 24, 106, 178, 12), "В процентах (нормализовано)", dlg.percent, true) {
+            if win_radio_en(ui, dlu(client, 24, 106, 178, 12), &tr("freq-percent"), dlg.percent, true) {
                 dlg.percent = true;
                 clicked = true;
             }
-            win_group(ui, dlu(client, 12, 132, 204, 60), "Нормализация");
-            if win_radio_en(ui, dlu(client, 24, 150, 126, 12), "По основной гармонике", !dlg.use_rms, dlg.radios_on) {
+            win_group(ui, dlu(client, 12, 132, 204, 60), &tr("freq-group-norm"));
+            if win_radio_en(ui, dlu(client, 24, 150, 126, 12), &tr("freq-by-fundamental"), !dlg.use_rms, dlg.radios_on) {
                 dlg.use_rms = false;
                 clicked = true;
             }
-            if win_radio_en(ui, dlu(client, 24, 168, 150, 12), "По среднеквадратичному значению", dlg.use_rms, dlg.radios_on) {
+            if win_radio_en(ui, dlu(client, 24, 168, 150, 12), &tr("freq-by-rms"), dlg.use_rms, dlg.radios_on) {
                 dlg.use_rms = true;
                 clicked = true;
             }
-            if win_button(ui, dlu(client, 114, 200, 50, 14), "OK", true).clicked() {
+            if win_button(ui, dlu(client, 114, 200, 50, 14), &tr("btn-ok"), true).clicked() {
                 done = Some(true);
                 clicked = true;
             }
-            if win_button(ui, dlu(client, 168, 200, 50, 14), "Отмена", false).clicked() {
+            if win_button(ui, dlu(client, 168, 200, 50, 14), &tr("btn-cancel"), false).clicked() {
                 done = Some(false);
             }
             if clicked {
@@ -2242,7 +2250,7 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
     }
     let (thumb_len, start) = (thumb_len, start - lo);
     let at = |q: Pos2| if horizontal { q.x - track.left() - lo } else { q.y - track.top() - lo };
-    let names = if horizontal { crate::lanes::SCROLL_MENU_RU.1 } else { crate::lanes::SCROLL_MENU_RU.0 };
+    let names = if horizontal { crate::lanes::scroll_menu_names(true) } else { crate::lanes::scroll_menu_names(false) };
     let menu = crate::lanes::scroll_menu(ui, resp.id, &resp, track, horizontal, names);
     if menu.open {
         return match menu.chosen {
@@ -2843,7 +2851,7 @@ mod tests {
         let m = h.app.diag.menu.expect("MENU 387 open");
         assert_eq!((m.win, m.kind), (Window::Circle, MenuKind::Full));
         let e = h.app.menu_entries(&m);
-        assert!(matches!(&e[0], Entry::Sub { label, .. } if label == "Каналы"));
+        assert!(matches!(&e[0], Entry::Sub { label, .. } if label == "Канали"));
         // Escape closes it.
         h.frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }], Default::default());
         assert!(h.app.diag.menu.is_none());
@@ -3044,7 +3052,7 @@ mod tests {
         h.app.apply_freq_dialog(FreqDialog { periods: "0".into(), ..dlg });
         let o = &h.app.active_doc().unwrap().osc;
         let max = o.sample_count() / (o.rate_r as usize / o.line_freq as usize);
-        assert_eq!(h.app.dlg.alerts.front().map(|a| a.0.as_str()), Some(format!("Введите целое число от 1 до {max}.").as_str()), "the record's whole periods");
+        assert_eq!(h.app.dlg.alerts.front().map(|a| a.0.as_str()), Some(format!("Введіть ціле число від 1 до {max}.").as_str()), "the record's whole periods");
         assert!(h.app.diag.freq_dlg.is_some() && h.app.freq_percent, "kept, nothing applied");
         let dlg = h.app.diag.freq_dlg.take().unwrap();
         h.app.apply_freq_dialog(FreqDialog { periods: "2".into(), harmonics: "20".into(), ..dlg });
@@ -3060,10 +3068,10 @@ mod tests {
     fn frequency_dialog_exchange_as_read() {
         assert_eq!(freq_dialog_exchange(" 3 ", "+30", 1000, 1000.0, 50.0), Ok((3, 30)));
         assert_eq!(freq_dialog_exchange("2.5", "1", 1000, 1000.0, 50.0), Ok((2, 1)), "scanf %d stops at the point");
-        assert_eq!(freq_dialog_exchange(".5", "1", 1000, 1000.0, 50.0), Err("Введите целое число.".into()));
-        assert_eq!(freq_dialog_exchange("51", "1", 1000, 1000.0, 50.0), Err("Введите целое число от 1 до 50.".into()));
-        assert_eq!(freq_dialog_exchange("2", "21", 1000, 1000.0, 50.0), Err("Введите целое число от 1 до 20.".into()), "trunc(10) × 2 periods");
-        assert_eq!(freq_dialog_exchange("x", "x", 1000, 1000.0, 50.0), Err("Введите целое число.".into()), "the first failure");
+        assert_eq!(freq_dialog_exchange(".5", "1", 1000, 1000.0, 50.0), Err("Введіть ціле число.".into()));
+        assert_eq!(freq_dialog_exchange("51", "1", 1000, 1000.0, 50.0), Err("Введіть ціле число від 1 до 50.".into()));
+        assert_eq!(freq_dialog_exchange("2", "21", 1000, 1000.0, 50.0), Err("Введіть ціле число від 1 до 20.".into()), "trunc(10) × 2 periods");
+        assert_eq!(freq_dialog_exchange("x", "x", 1000, 1000.0, 50.0), Err("Введіть ціле число.".into()), "the first failure");
     }
 
     /// Records whose units carry SI prefixes and Cyrillic letters («кВ»,
@@ -3251,8 +3259,8 @@ mod tests {
     /// lines), here in Russian until the interface language decides (#88).
     #[test]
     fn a_right_click_on_a_plane_scroll_bar_opens_the_systems_menu() {
-        let vertical = ["Прокрутить сюда", "Верх", "Низ", "Страница вверх", "Страница вниз", "Прокрутка вверх", "Прокрутка вниз"];
-        let horizontal = ["Прокрутить сюда", "К левому краю", "К правому краю", "Страница влево", "Страница вправо", "Прокрутка влево", "Прокрутка вправо"];
+        let vertical = ["Прокрутити сюди", "Угору", "Униз", "Сторінка вгору", "Сторінка вниз", "Прокрутити вгору", "Прокрутити вниз"];
+        let horizontal = ["Прокрутити сюди", "До лівого краю", "До правого краю", "Сторінка ліворуч", "Сторінка праворуч", "Прокрутити ліворуч", "Прокрутити праворуч"];
         for (h, names) in [(false, vertical), (true, horizontal)] {
             let mut bar = Bar::new(h, 2500);
             bar.right_click(150.0);

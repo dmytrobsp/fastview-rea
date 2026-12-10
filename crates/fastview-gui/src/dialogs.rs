@@ -1,6 +1,7 @@
 //! Modal-ish dialog windows: About, channel properties, and the comment editor.
 
 use crate::app::App;
+use crate::i18n::{tr, tr_args};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
 /// A dialog window as MFC places one: centred on the main window at its
@@ -746,11 +747,11 @@ pub fn comment_dialog_body(ui: &mut egui::Ui, id: egui::Id, text: &mut String) -
     win_edit_multiline(ui, dlu(client, 6, 6, 366, 276), id, text, focus);
     // The buttons follow the edit in its span (template, no WS_GROUP).
     group_continue(ui);
-    if win_button(ui, dlu(client, 244, 288, 62, 14), "OK", true).clicked() {
+    if win_button(ui, dlu(client, 244, 288, 62, 14), &tr("btn-ok"), true).clicked() {
         return Some(true);
     }
     // Esc is Отмена (VM); Enter stays the edit's new line (ES_WANTRETURN).
-    if win_button(ui, dlu(client, 310, 288, 62, 14), "Отмена", false).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if win_button(ui, dlu(client, 310, 288, 62, 14), &tr("btn-cancel"), false).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
         return Some(false);
     }
     None
@@ -1658,7 +1659,7 @@ pub fn caption_close(ui: &mut egui::Ui, bar: Rect, id: egui::Id) -> bool {
     if resp.hovered() {
         ui.painter().rect_filled(r, radius(), SUNKEN);
     }
-    crate::tips::pointer_tip_inset(ui, &resp, crate::tips::TipImage::None, "", "Close", false, 3.0);
+    crate::tips::pointer_tip_inset(ui, &resp, crate::tips::TipImage::None, "", &tr("btn-close"), false, 3.0);
     // The glyph: a 1.5 pt cross in `muted`.
     let g = Rect::from_center_size(r.center(), Vec2::splat(crate::dpi::s(8.0)));
     let st = Stroke::new(1.5f32, MUTED);
@@ -1749,8 +1750,8 @@ pub fn message_box(ui: &mut egui::Ui, icon: MsgIcon, text: &str, buttons: &[&str
         if resp.clicked() {
             pressed = Some(k);
         }
-        // user32's mnemonics: the first letter of «&Да» / «&Нет».
-        if matches!(*label, "Да" | "Нет") {
+        // user32's mnemonics: the first letter of «&Yes» / «&No» (in the interface language).
+        if *label == tr("btn-yes") || *label == tr("btn-no") {
             let first: String = label.chars().take(1).collect();
             if cues {
                 let face = r.shrink(1.0);
@@ -1901,12 +1902,12 @@ impl App {
             }
             // DIALOG 492: 200 × 25 DLU (300 × 41 px), no WS_SYSMENU — no
             // close button; the bar at 5, 7 and «Отмена» at 135, 6.
-            crate::dialogs::dlg(ctx, "Загрузка осциллограммы").id(egui::Id::new(("fv_loading", i))).margin(0.0).no_close().collapsible(false).resizable(false).show(ctx, |ui| {
+            crate::dialogs::dlg(ctx, tr("loading-title")).id(egui::Id::new(("fv_loading", i))).margin(0.0).no_close().collapsible(false).resizable(false).show(ctx, |ui| {
                 let (client, _) = ui.allocate_exact_size(dlu_size(200, 25), egui::Sense::hover());
                 win_progress(ui, dlu(client, 5, 7, 120, 11), l.shown.0 as f32 / 100.0);
                 // No WS_GROUP on «Отмена»: it is in the bar's span (492 template).
                 group_continue(ui);
-                if win_button(ui, dlu(client, 135, 6, 60, 12), "Отмена", false).clicked() {
+                if win_button(ui, dlu(client, 135, 6, 60, 12), &tr("btn-cancel"), false).clicked() {
                     cancel = Some(i);
                 }
             });
@@ -1927,13 +1928,13 @@ impl App {
             return;
         }
         let mut open = true;
-        crate::dialogs::dlg(ctx, "Роли каналов Ua…Ic (дополнение CASTOR)")
+        crate::dialogs::dlg(ctx, tr("chanmap-title"))
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
             .show(ctx, |ui| {
                 let Some(d) = self.active.and_then(|a| self.docs.get_mut(a)) else {
-                    ui.label("Нет активной осциллограммы.");
+                    ui.label(tr("chanmap-none-active"));
                     return;
                 };
                 let ids: Vec<(usize, String)> = d
@@ -1943,7 +1944,7 @@ impl App {
                     .enumerate()
                     .map(|(i, c)| (i, format!("{} [{}]", c.id, c.unit)))
                     .collect();
-                ui.label("Токи");
+                ui.label(tr("chanmap-currents"));
                 let calc_ib = d.analysis.calc_ib;
                 egui::Grid::new("imap").num_columns(2).spacing([crate::dpi::s(10.0), crate::dpi::s(4.0)]).show(ui, |ui| {
                     role_combo(ui, "Ia:", &mut d.analysis.i_abc[0], &ids, true);
@@ -1953,9 +1954,9 @@ impl App {
                     role_combo(ui, "Ic:", &mut d.analysis.i_abc[2], &ids, true);
                     ui.end_row();
                 });
-                ui.checkbox(&mut d.analysis.calc_ib, "Рассчитать Ib по Ia и Iс (сети с изолированной нейтралью)");
+                ui.checkbox(&mut d.analysis.calc_ib, tr("chanmap-calc-ib"));
                 ui.separator();
-                ui.label("Напряжения (фазные)");
+                ui.label(tr("chanmap-voltages"));
                 egui::Grid::new("umap").num_columns(2).spacing([crate::dpi::s(10.0), crate::dpi::s(4.0)]).show(ui, |ui| {
                     role_combo(ui, "Ua:", &mut d.analysis.u_abc[0], &ids, true);
                     ui.end_row();
@@ -1966,10 +1967,7 @@ impl App {
                 });
                 ui.separator();
                 ui.label(
-                    egui::RichText::new(
-                        "Назначение используется во всех расчётах: симметричные составляющие, \
-                         сопротивления, векторная/круговая диаграммы.",
-                    )
+                    egui::RichText::new(tr("chanmap-note"))
                     .small()
                     .weak(),
                 );
@@ -2006,12 +2004,12 @@ impl App {
                 p.rect_filled(rect, 0.0, BG);
                 // The name in large type, the words it stands for under it (no mark, no maker).
                 p.text(o + Vec2::new(36.0, 44.0), egui::Align2::LEFT_TOP, crate::app::APP_TITLE, egui::FontId::proportional(34.0), egui::Color32::WHITE);
-                p.text(o + Vec2::new(38.0, 92.0), egui::Align2::LEFT_TOP, crate::app::ABOUT_LINES[0], egui::FontId::proportional(15.0), egui::Color32::WHITE);
-                p.text(o + Vec2::new(38.0, 116.0), egui::Align2::LEFT_TOP, crate::app::ABOUT_LINES[1..].join("\n"), egui::FontId::proportional(14.0), egui::Color32::from_gray(220));
+                p.text(o + Vec2::new(38.0, 92.0), egui::Align2::LEFT_TOP, &crate::app::about_lines()[0], egui::FontId::proportional(15.0), egui::Color32::WHITE);
+                p.text(o + Vec2::new(38.0, 116.0), egui::Align2::LEFT_TOP, crate::app::about_lines()[1..].join("\n"), egui::FontId::proportional(14.0), egui::Color32::from_gray(220));
                 // The text block at (35,300), 14 px lines.
                 let font = egui::FontId::proportional(12.5);
                 let line = |k: f32| o + Vec2::new(35.0, 300.0 + 14.0 * k);
-                p.text(line(0.0), egui::Align2::LEFT_TOP, format!("Версия {}", env!("CARGO_PKG_VERSION")), font.clone(), egui::Color32::WHITE);
+                p.text(line(0.0), egui::Align2::LEFT_TOP, tr_args("about-version", &[("version", env!("CARGO_PKG_VERSION").into())]), font.clone(), egui::Color32::WHITE);
                 let link = |k: f32, label: &str, text: &str, url: &str| {
                     let g = p.text(line(k), egui::Align2::LEFT_TOP, label, font.clone(), egui::Color32::WHITE);
                     let at = egui::pos2(g.right() + 4.0, g.top());
@@ -2025,11 +2023,11 @@ impl App {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                     }
                 };
-                link(1.0, "Сайт проекта :", "github.com/dmytrobsp/fastview-rea", SITE);
-                link(2.0, "Обратная связь :", "github.com/dmytrobsp/fastview-rea/issues", ISSUES);
+                link(1.0, &tr("about-site"), "github.com/dmytrobsp/fastview-rea", SITE);
+                link(2.0, &tr("about-feedback"), "github.com/dmytrobsp/fastview-rea/issues", ISSUES);
                 // The close corner.
                 let corner = Rect::from_min_max(o + Vec2::new(530.0, 350.0), o + Vec2::new(630.0, 400.0));
-                p.text(corner.center(), egui::Align2::CENTER_CENTER, "Закрыть ×", egui::FontId::proportional(14.0), egui::Color32::WHITE);
+                p.text(corner.center(), egui::Align2::CENTER_CENTER, tr("about-close"), egui::FontId::proportional(14.0), egui::Color32::WHITE);
                 let resp = ui.interact(corner, ui.id().with("fv_about_close"), egui::Sense::click());
                 if resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -2049,10 +2047,10 @@ fn role_combo(ui: &mut egui::Ui, label: &str, slot: &mut Option<usize>, ids: &[(
     let cur = slot
         .and_then(|i| ids.iter().find(|(j, _)| *j == i))
         .map(|(_, n)| n.clone())
-        .unwrap_or_else(|| "— нет —".to_string());
+        .unwrap_or_else(|| tr("role-none"));
     ui.add_enabled_ui(enabled, |ui| {
         egui::ComboBox::from_id_salt(label).selected_text(cur).width(crate::dpi::s(170.0)).show_ui(ui, |ui| {
-            ui.selectable_value(slot, None, "— нет —");
+            ui.selectable_value(slot, None, tr("role-none"));
             for (i, n) in ids {
                 ui.selectable_value(slot, Some(*i), n);
             }
@@ -2241,7 +2239,7 @@ mod tests {
                 take_dialog_tabs(&ctx, &mut raw);
                 let _ = ctx.run(raw, |ctx| {
                     dlg(ctx, "m").show(ctx, |ui| {
-                        if let Some(k) = message_box(ui, MsgIcon::Question, "Сохранить?", &["Да", "Нет", "Отмена"]) {
+                        if let Some(k) = message_box(ui, MsgIcon::Question, "?", &[&tr("btn-yes"), &tr("btn-no"), &tr("btn-cancel")]) {
                             got = got.or(Some(k));
                         }
                     });
@@ -2250,8 +2248,8 @@ mod tests {
             got
         };
         let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }];
-        assert_eq!(run(vec![vec![egui::Event::Text("н".into())]]), Some(1), "«&Нет»");
-        assert_eq!(run(vec![key(egui::Key::ArrowLeft), vec![], key(egui::Key::Enter)]), Some(2), "round to «Отмена»");
+        assert_eq!(run(vec![vec![egui::Event::Text("н".into())]]), Some(1), "«&Ні»");
+        assert_eq!(run(vec![key(egui::Key::ArrowLeft), vec![], key(egui::Key::Enter)]), Some(2), "round to «Cancel»");
         assert_eq!(run(vec![key(egui::Key::ArrowRight), vec![], key(egui::Key::Enter)]), Some(1));
     }
 
