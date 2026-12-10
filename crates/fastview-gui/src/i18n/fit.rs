@@ -61,9 +61,20 @@ const fn slot(key: &'static str, id: &'static str, place: &'static str, width: f
     Slot { key, id, place, width, face, size, args: &[] }
 }
 
-/// A big ribbon button's label (design 2: 82 wide, Inter 13): width and size.
-const BIG: (f32, f32) = (82.0, 13.0);
+/// A big ribbon button's label (design 2: 82 wide, Inter 13): the room the text has inside the button (3 each side),
+/// and size.
+const BIG: (f32, f32) = (76.0, 13.0);
 const CAPTION: &str = "the ribbon, group caption under the buttons";
+const BIGBTN: &str = "the ribbon, label of a big button";
+const SMALLBTN: &str = "the ribbon, the text on a small button (one or two lines)";
+const PREVIEWBTN: &str = "the print preview ribbon, label of a big button";
+/// A small button's text room (28 wide, 1 each side), and size.
+const SMALL: (f32, f32) = (26.0, 12.5);
+/// The application menu: an item's text room (the item column less the icon), the size, and the right column's
+/// header room.
+const MENU: (f32, f32, f32) = (140.0, 12.0, 260.0);
+const MENUITEM: &str = "the application menu, an item of the left column";
+const MENUHEAD: &str = "the application menu, the right column's header";
 const COLLAPSED: &str = "the ribbon, label of the group collapsed into one big button (narrow window)";
 
 const LANE_NAME: &str = "the channel header, a stat row's label in the name column (15 Roboto Mono cells, left of the value)";
@@ -83,6 +94,49 @@ pub const SLOTS: &[Slot] = &[
     slot("ribbon-group-editing", "caption", CAPTION, 135.0, Face::Regular, 12.0),
     slot("ribbon-group-editing", "collapsed", COLLAPSED, BIG.0, Face::Regular, BIG.1),
     slot("ribbon-group-analysis", "button", "the ribbon, label of the protection analysis big button", BIG.0, Face::Regular, BIG.1),
+    slot("ribbon-label-vector", "button", BIGBTN, BIG.0, Face::Regular, BIG.1),
+    slot("ribbon-label-frequency", "button", BIGBTN, BIG.0, Face::Regular, BIG.1),
+    slot("ribbon-label-rx", "button", BIGBTN, BIG.0, Face::Regular, BIG.1),
+    slot("ribbon-label-differential", "button", BIGBTN, BIG.0, Face::Regular, BIG.1),
+    slot("ribbon-label-channels", "button", BIGBTN, BIG.0, Face::Regular, BIG.1),
+    slot("ribbon-label-create", "button", BIGBTN, BIG.0, Face::Regular, BIG.1),
+    slot("ribbon-hide-analog", "face", SMALLBTN, SMALL.0, Face::Regular, 12.5),
+    slot("ribbon-hide-discrete", "face", SMALLBTN, SMALL.0, Face::Regular, 12.5),
+    slot("ribbon-hide-unchanged", "face", SMALLBTN, SMALL.0, Face::Regular, 12.5),
+    slot("ribbon-primary", "slider", "the ribbon, the slider's label (button 13)", 22.0, Face::Regular, 8.0),
+    slot("ribbon-secondary", "slider", "the ribbon, the slider's label (button 13)", 22.0, Face::Regular, 8.0),
+    slot("ribbon-ratio", "face", SMALLBTN, SMALL.0, Face::Regular, 12.5),
+    slot("ribbon-instant-values", "face", SMALLBTN, SMALL.0, Face::Regular, 8.0),
+    slot("ribbon-rms-mode", "face", SMALLBTN, SMALL.0, Face::Regular, 11.5),
+    slot("ribbon-dft", "face", SMALLBTN, SMALL.0, Face::Regular, 12.5),
+    slot("ribbon-minmax", "face", SMALLBTN, SMALL.0, Face::Regular, 10.5),
+    slot("ribbon-rms-row", "face", SMALLBTN, SMALL.0, Face::Regular, 11.5),
+    slot("ribbon-h1", "face", SMALLBTN, SMALL.0, Face::Regular, 12.5),
+    slot("ribbon-remove-dc", "face", SMALLBTN, SMALL.0, Face::Regular, 12.5),
+    slot("ribbon-invert", "face", SMALLBTN, SMALL.0, Face::Regular, 12.5),
+    slot("ribbon-lim", "face", SMALLBTN, SMALL.0, Face::Regular, 12.5),
+    slot("preview-back", "button", PREVIEWBTN, BIG.0, Face::Regular, BIG.1),
+    slot("preview-print", "button", PREVIEWBTN, BIG.0, Face::Regular, BIG.1),
+    slot("preview-zoom-in", "button", PREVIEWBTN, BIG.0, Face::Regular, BIG.1),
+    slot("preview-zoom-out", "button", PREVIEWBTN, BIG.0, Face::Regular, BIG.1),
+    slot("preview-one-page", "button", PREVIEWBTN, BIG.0, Face::Regular, BIG.1),
+    slot("preview-two-pages", "button", PREVIEWBTN, BIG.0, Face::Regular, BIG.1),
+    slot("preview-prev", "button", PREVIEWBTN, BIG.0, Face::Regular, BIG.1),
+    slot("preview-next", "button", PREVIEWBTN, BIG.0, Face::Regular, BIG.1),
+    slot("menu-open", "item", MENUITEM, MENU.0, Face::Regular, MENU.1),
+    slot("menu-save", "item", MENUITEM, MENU.0, Face::Regular, MENU.1),
+    slot("menu-save-as", "item", MENUITEM, MENU.0, Face::Regular, MENU.1),
+    slot("menu-explorer", "item", MENUITEM, MENU.0, Face::Regular, MENU.1),
+    slot("menu-print", "item", MENUITEM, MENU.0, Face::Regular, MENU.1),
+    slot("menu-file-params", "item", MENUITEM, MENU.0, Face::Regular, MENU.1),
+    slot("menu-comments", "item", MENUITEM, MENU.0, Face::Regular, MENU.1),
+    slot("menu-load-settings", "item", MENUITEM, MENU.0, Face::Regular, MENU.1),
+    slot("menu-settings", "item", MENUITEM, MENU.0, Face::Regular, MENU.1),
+    slot("menu-close", "item", MENUITEM, MENU.0, Face::Regular, MENU.1),
+    slot("menu-extras", "item", MENUITEM, MENU.0, Face::Regular, MENU.1),
+    slot("menu-recent-title", "header", MENUHEAD, MENU.2, Face::Bold, MENU.1),
+    slot("menu-print-title", "header", MENUHEAD, MENU.2, Face::Bold, MENU.1),
+    slot("menu-extras-title", "header", MENUHEAD, MENU.2, Face::Bold, MENU.1),
     slot("lane-stat-rms", "name-column", LANE_NAME, LANE_NAME_W, Face::Mono, 15.7),
     slot("lane-stat-h1", "name-column", LANE_NAME, LANE_NAME_W, Face::Mono, 15.7),
     slot("lane-stat-min", "name-column", LANE_NAME, LANE_NAME_W, Face::Mono, 15.7),
