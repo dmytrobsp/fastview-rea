@@ -354,9 +354,10 @@ fn spectrum_page(ui: &mut egui::Ui, p: &egui::Painter, client: Rect, new: &mut C
     }
     let [r, g, b, _] = new.to_array();
     let vals = [(h * 255.0).round() as u8, (s * 255.0).round() as u8, (l * 255.0).round() as u8, r, g, b];
-    let fields = [((2, 103, 38), (45, 102), tr("color-hue")), ((2, 120, 44), (45, 119), tr("color-saturation")), ((2, 137, 38), (45, 136), tr("color-lightness")), ((82, 103, 32), (115, 102), tr("color-red")), ((82, 120, 33), (115, 119), tr("color-green")), ((82, 137, 28), (115, 136), tr("color-blue"))];
-    for (k, ((lx, ly, lw), (ex, ey), label)) in fields.into_iter().enumerate() {
-        crate::dialogs::win_label(ui, dlu(page, lx, ly, lw, 8), &label, false, true);
+    let fields = [((2, 103, 38), (45, 102), tr("color-hue")), ((2, 120, 44), (45, 119), tr("color-saturation")), ((2, 137, 38), (45, 136), tr("color-lightness")), ((79, 103, 32), (115, 102), tr("color-red")), ((79, 120, 33), (115, 119), tr("color-green")), ((79, 137, 28), (115, 136), tr("color-blue"))];
+    for (k, ((lx, ly, _), (ex, ey), label)) in fields.into_iter().enumerate() {
+        // The label's room runs up to its edit, less one unit.
+        crate::dialogs::win_label_fit(ui, dlu(page, lx, ly, ex - lx - 1, 8), &label, false, true);
         let id = egui::Id::new(("fv_color_field", k));
         let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| vals[k].to_string());
         let resp = win_edit(ui, dlu(page, ex, ey, 30, 13), id, &mut text, false);

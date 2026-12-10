@@ -923,7 +923,7 @@ impl App {
             .resizable(false)
             .open(&mut open)
             .show(ctx, |ui| {
-                use crate::dialogs::{dlu, win_label};
+                use crate::dialogs::{dlu, win_label, win_label_fit};
                 let d = &self.docs[ai];
                 let o = &d.osc;
                 let (start, trig) = stamp_texts(o, utc);
@@ -948,19 +948,19 @@ impl App {
                 // stop, then «Кодировка» and the correction combo (VM).
                 apply = crate::dialogs::win_button(ui, dlu(client, 258, 256, 80, 14), &tr("btn-close"), true).clicked();
                 for (x, y, label, value) in rows {
-                    win_label(ui, dlu(client, x, y, 96, 9), &label, true, true);
+                    win_label_fit(ui, dlu(client, x, y, 96, 9), &label, true, true);
                     if let Some(v) = value {
                         win_label(ui, dlu(client, if x == 12 { 120 } else { 121 }, y, 216, 9), &v, false, true);
                     }
                 }
-                win_label(ui, dlu(client, 13, 102, 96, 9), &tr("fileparams-sample-rate"), true, true);
+                win_label_fit(ui, dlu(client, 13, 102, 96, 9), &tr("fileparams-sample-rate"), true, true);
                 let focus = st.fail && self.dlg.alerts.is_empty();
                 if focus {
                     st.fail = false;
                 }
                 let rates: Vec<String> = rate_list(o.line_freq).iter().map(|r| r.to_string()).collect();
                 crate::dialogs::no_tab_stop(ui, |ui| crate::dialogs::win_combo_edit(ui, dlu(client, 120, 102, 80, 12), egui::Id::new("fv_rate"), &mut st.rate_text, &rates, focus));
-                win_label(ui, dlu(client, 12, 234, 96, 9), &tr("fileparams-encoding"), true, true);
+                win_label_fit(ui, dlu(client, 12, 234, 96, 9), &tr("fileparams-encoding"), true, true);
                 let items = codepage_items_for(d.read_enc, d.codepage);
                 let cps: Vec<String> = items.iter().map(|(_, l)| l.to_string()).collect();
                 // A stored value the combo has no entry for shows empty
@@ -1077,7 +1077,7 @@ impl App {
             .resizable(false)
             .open(&mut open)
             .show(ctx, |ui| {
-                use crate::dialogs::{dlu, win_button, win_group, win_label, win_radio};
+                use crate::dialogs::{dlu, win_button, win_group, win_label, win_label_fit, win_radio};
                 // The 419 × 259 DLU template (629 × 421 px).
                 let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(419, 259), egui::Sense::hover());
                 // The template's order is the tab order: OK, Cancel, the
@@ -1090,7 +1090,7 @@ impl App {
                 if win_button(ui, dlu(client, 362, 238, 50, 14), &tr("btn-cancel"), false).clicked() {
                     result = Some(false);
                 }
-                win_label(ui, dlu(client, 7, 16, 405, 8), &tr("settings-dst-folder"), false, true);
+                win_label_fit(ui, dlu(client, 7, 16, 405, 8), &tr("settings-dst-folder"), false, true);
                 win_group(ui, dlu(client, 7, 28, 405, 30), "");
                 // The folder as an MFC link (`0x47f840`): its text and URL,
                 // disabled — and empty — while no folder is set; a click
@@ -2386,7 +2386,7 @@ mod tests {
     fn duration_is_percent_g_seconds() {
         let osc = comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap();
         let t = duration_text(&osc);
-        assert!(t.ends_with(" с."), "{t}");
+        assert!(t.ends_with(" с"), "{t}");
         assert_eq!(t, tr_args("fileparams-duration-value", &[("duration", fvb_core::views::fmt_g(osc.duration()).into())]));
     }
 

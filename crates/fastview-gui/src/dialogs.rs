@@ -475,7 +475,7 @@ pub fn win_button_en(ui: &mut egui::Ui, r: Rect, text: &str, default: bool, enab
         let p = ui.painter();
         p.rect_filled(face, radius(), WINDOW);
         outline(p, face, radius(), BORDER.gamma_multiply(0.6));
-        let (shown, font) = fit_dlg(ui, text, face.width() - crate::dpi::s(8.0));
+        let (shown, font) = fit_dlg(ui, text, face.width() - crate::dpi::dlg_x(8.0));
         ui.painter().text(face.center(), egui::Align2::CENTER_CENTER, shown, font, off_ink());
         return resp;
     }
@@ -487,7 +487,7 @@ pub fn win_button_en(ui: &mut egui::Ui, r: Rect, text: &str, default: bool, enab
         (false, false, true) => (WINDOW, ACCENT),
         (false, false, false) => (WINDOW, BORDER),
     };
-    let (shown, font) = fit_dlg(ui, text, face.width() - crate::dpi::s(8.0));
+    let (shown, font) = fit_dlg(ui, text, face.width() - crate::dpi::dlg_x(8.0));
     let p = ui.painter();
     p.rect_filled(face, radius(), fill);
     outline(p, face, radius(), edge);
@@ -550,6 +550,19 @@ pub fn win_label(ui: &egui::Ui, r: Rect, text: &str, right: bool, enabled: bool)
     ui.painter().with_clip_rect(clip).galley(at, g, ink);
 }
 
+/// A static one-line text of a dialog template (design 6.2): [`win_label`] with the text fitted to the rectangle's
+/// width first (shrunk to 85 %, then cut with "…"), so a language's longer wording never runs into the control
+/// beside it. The rectangle is the label's whole room (up to the next control on its line); register the key in
+/// `i18n/dialog_slots.rs` with that width. Texts from a file (values, names) and wrapped ones (a taller rectangle)
+/// use [`win_label`], which never cuts.
+pub fn win_label_fit(ui: &egui::Ui, r: Rect, text: &str, right: bool, enabled: bool) {
+    let (shown, font) = fit_dlg(ui, text, r.width());
+    let ink = if enabled { TEXT } else { off_ink() };
+    let g = ui.painter().layout_no_wrap(shown, font, ink);
+    let at = if right { Pos2::new(r.right() - g.size().x, r.top()) } else { r.left_top() };
+    ui.painter().with_clip_rect(ui.clip_rect()).galley(at, g, ink);
+}
+
 /// A group box at its template rectangle (flat look): a 1 pt `line` frame at the left and right − 1, top + 6 and
 /// bottom − 2; the title from left + 9 in `muted`, the top line broken from left + 7 to 2 px past it. A disabled
 /// one looks the same.
@@ -564,7 +577,7 @@ pub fn win_group(ui: &egui::Ui, r: Rect, title: &str) {
     if title.is_empty() {
         p.hline(x0..=x1, y0, line);
     } else {
-        let (shown, font) = fit_dlg(ui, title, r.width() - crate::dpi::s(20.0));
+        let (shown, font) = fit_dlg(ui, title, r.width() - crate::dpi::dlg_x(20.0));
         let t = ui.painter().text(Pos2::new(r.left() + crate::dpi::s(9.0), r.top()), egui::Align2::LEFT_TOP, shown, font, MUTED);
         p.hline(x0..=r.left() + crate::dpi::s(7.0), y0, line);
         p.hline(t.right() + 2.0..=x1, y0, line);
@@ -607,7 +620,7 @@ pub fn win_radio_en(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool, enabl
         p.circle_stroke(c, rad - 0.5, Stroke::new(1.0f32, if enabled { LINE } else { BORDER }));
     }
     let ink = if enabled { TEXT } else { off_ink() };
-    let (shown, font) = fit_dlg(ui, text, r.width() - crate::dpi::s(16.0));
+    let (shown, font) = fit_dlg(ui, text, r.width() - crate::dpi::dlg_x(16.0));
     let t = ui.painter().text(Pos2::new(r.left() + crate::dpi::s(16.0), c.y), egui::Align2::LEFT_CENTER, shown, font, ink);
     if focused && cues(ui) {
         focus_rect(p, t.expand2(Vec2::new(1.0, 1.0)));
@@ -811,7 +824,7 @@ pub fn win_check_ex(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool, enabl
         outline(p, b, 3.0, if enabled { LINE } else { BORDER });
     }
     let ink = if enabled { TEXT } else { off_ink() };
-    let (shown, font) = fit_dlg(ui, text, r.width() - crate::dpi::s(19.0));
+    let (shown, font) = fit_dlg(ui, text, r.width() - crate::dpi::dlg_x(19.0));
     let p = ui.painter();
     let t = if left {
         // BS_LEFTTEXT: the text right-aligned 3 px before the box (VM).
@@ -2288,6 +2301,66 @@ mod tests {
                 assert!(!mid.ends_with('…') && f.size < font.size && f.size >= font.size * 0.85, "{mid:?} {}", f.size);
             });
         });
+    }
+
+    /// The English page-range message has a singular (M3 of the review): "1 page", not "1 pages".
+    #[test]
+    fn the_english_page_past_message_has_a_singular() {
+        let _g = crate::i18n::isolate();
+        assert!(crate::i18n::set_language("en"));
+        let say = |n: i64| crate::i18n::tr_args("range-past", &[("n", n.into())]);
+        assert!(say(1).ends_with("only 1 page."), "{}", say(1));
+        assert!(say(5).ends_with("only 5 pages."), "{}", say(5));
+    }
+
+    /// The controls that take a text fit it themselves (M2 of the review): in a rectangle far too narrow each one
+    /// draws its text shrunk and cut with an ellipsis, and in a wide one draws it whole. Removing the fit from any
+    /// of them fails here.
+    #[test]
+    fn each_dialog_control_fits_its_text_to_its_rectangle() {
+        fn texts(ctx: &egui::Context, draw: impl FnOnce(&mut egui::Ui)) -> Vec<String> {
+            let mut draw = Some(draw);
+            let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 400.0))), ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if let Some(d) = draw.take() {
+                        d(ui)
+                    }
+                });
+            });
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::epaint::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect()
+        }
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let long = "A text far longer than any control of a dialog can hold";
+        let narrow = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(90.0, 20.0));
+        let wide = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(600.0, 20.0));
+        type Draw = fn(&mut egui::Ui, Rect, &str);
+        let controls: [(&str, Draw); 5] = [
+            ("button", |ui, r, t| {
+                win_button(ui, r, t, false);
+            }),
+            ("group", |ui, r, t| win_group(ui, r, t)),
+            ("radio", |ui, r, t| {
+                win_radio_en(ui, r, t, false, true);
+            }),
+            ("check", |ui, r, t| {
+                win_check_ex(ui, r, t, false, true, false);
+            }),
+            ("label", |ui, r, t| win_label_fit(ui, r, t, false, true)),
+        ];
+        for (name, draw) in controls {
+            let cut = texts(&ctx, |ui| draw(ui, narrow, long));
+            assert!(cut.iter().any(|t| t.ends_with('…') && t.len() < long.len()), "{name}: {cut:?}");
+            let whole = texts(&ctx, |ui| draw(ui, wide, long));
+            assert!(whole.iter().any(|t| t == long), "{name}: {whole:?}");
+        }
     }
 
     /// A message box as user32 runs it: ← from the first button goes round

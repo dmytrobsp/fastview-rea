@@ -654,12 +654,12 @@ impl App {
         let (mut ok, mut cancel, mut preview, mut setup) = (false, false, false, false);
         let mut open = true;
         crate::dialogs::dlg(ctx, tr("print-title")).margin(0.0).collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
-            use crate::dialogs::{dlu, win_button, win_button_en, win_check, win_combo_list, win_group, win_label};
+            use crate::dialogs::{dlu, win_button, win_button_en, win_check, win_combo_list, win_group, win_label, win_label_fit};
             // The 341 × 258 DLU template (512 × 419 px); «Печать в файл»
             // (1040) is hidden, edit 1154 off the client.
             let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(341, 258), egui::Sense::hover());
             win_group(ui, dlu(client, 8, 4, 323, 97), &tr("print-group-printer"));
-            win_label(ui, dlu(client, 16, 20, 36, 8), &tr("print-name"), false, true);
+            win_label_fit(ui, dlu(client, 16, 20, 36, 8), &tr("print-name"), false, true);
             if let Some(k) = win_combo_list(ui, dlu(client, 70, 18, 180, 152), egui::Id::new("print_name"), &names, dlg.printer, true) {
                 dlg.printer = k;
             }
@@ -667,8 +667,9 @@ impl App {
             win_button_en(ui, dlu(client, 258, 17, 60, 14), &tr("print-properties"), false, false);
             let details = dlg.details.as_ref().map(|d| d.1.clone()).unwrap_or_default();
             let rows = [((16, 36, 36), (71, 36, 224), tr("print-state")), ((16, 51, 36), (72, 51, 224), tr("print-type")), ((16, 66, 36), (72, 66, 224), tr("print-place")), ((16, 81, 50), (72, 82, 228), tr("print-comment"))];
-            for (k, ((lx, ly, lw), (vx, vy, vw), l)) in rows.into_iter().enumerate() {
-                win_label(ui, dlu(client, lx, ly, lw, 10), &l, false, true);
+            for (k, ((lx, ly, _), (vx, vy, vw), l)) in rows.into_iter().enumerate() {
+                // The label's room runs up to the value column, less two units.
+                win_label_fit(ui, dlu(client, lx, ly, vx - lx - 2, 10), &l, false, true);
                 if let Some(v) = details.get(k) {
                     win_label(ui, dlu(client, vx, vy, vw, 10), v, false, true);
                 }
@@ -733,7 +734,7 @@ impl App {
         // the system's language), measured on the VM: a 360 × 390 client
         // in the dialog frame, placed as the others.
         crate::dialogs::dlg(ctx, tr("pagesetup-caption")).margin(0.0).collapsible(false).resizable(false).open(&mut open).order(egui::Order::Foreground).show(ctx, |ui| {
-            use crate::dialogs::{win_button, win_combo_list, win_edit, win_group, win_label, win_radio};
+            use crate::dialogs::{win_button, win_combo_list, win_edit, win_group, win_label_fit, win_radio};
             let (client, _) = ui.allocate_exact_size(crate::dialogs::dp_size(360.0, 390.0), egui::Sense::hover());
             let at = |x: f32, y: f32, w: f32, h: f32| crate::dialogs::dp(client, x, y, w, h);
             // The sample page: A4's 91 × 130 px at (134, 13) (VM), across
@@ -753,9 +754,9 @@ impl App {
             let m = egui::Rect::from_min_max(r.min + Vec2::new(dlg.mm[0] / sw * w, dlg.mm[1] / sh * h), r.max - Vec2::new(dlg.mm[2] / sw * w, dlg.mm[3] / sh * h));
             p.rect_stroke(m, 0.0, egui::Stroke::new(1.0f32, Color32::from_gray(160)));
             win_group(ui, at(12.0, 156.0, 336.0, 91.0), &tr("pagesetup-group-paper"));
-            win_label(ui, at(24.0, 182.0, 70.0, 14.0), &tr("pagesetup-size"), false, false);
+            win_label_fit(ui, at(24.0, 182.0, 70.0, 14.0), &tr("pagesetup-size"), false, false);
             win_combo_list(ui, at(96.0, 179.0, 240.0, 21.0), egui::Id::new("fv_ps_size"), std::slice::from_ref(&dlg.paper.name), 0, false);
-            win_label(ui, at(24.0, 214.0, 70.0, 14.0), &tr("pagesetup-source"), false, false);
+            win_label_fit(ui, at(24.0, 214.0, 70.0, 14.0), &tr("pagesetup-source"), false, false);
             win_combo_list(ui, at(96.0, 211.0, 240.0, 21.0), egui::Id::new("fv_ps_source"), &[], 0, false);
             win_group(ui, at(12.0, 254.0, 96.0, 91.0), &tr("pagesetup-group-orientation"));
             if win_radio(ui, at(24.0, 277.0, 80.0, 16.0), &tr("pagesetup-portrait"), dlg.portrait) {
@@ -766,7 +767,7 @@ impl App {
             }
             win_group(ui, at(120.0, 254.0, 228.0, 91.0), &tr("pagesetup-group-margins"));
             for (k, (lx, ly, label)) in [(131.0, 279.0, tr("pagesetup-left")), (131.0, 312.0, tr("pagesetup-top")), (245.0, 279.0, tr("pagesetup-right")), (245.0, 312.0, tr("pagesetup-bottom"))].into_iter().enumerate() {
-                win_label(ui, at(lx, ly, 44.0, 14.0), &label, false, true);
+                win_label_fit(ui, at(lx, ly, 44.0, 14.0), &label, false, true);
                 if win_edit(ui, at(lx + 46.0, ly - 3.0, 48.0, 20.0), egui::Id::new(("fv_ps_mm", k)), &mut dlg.mm_text[k], k == 1 && dlg.focus_top).changed() {
                     if let Ok(v) = dlg.mm_text[k].trim().replace(',', ".").parse::<f32>() {
                         dlg.mm[k] = v.max(0.0);

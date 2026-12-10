@@ -44,6 +44,9 @@ pub struct Slot {
     pub size: f32,
     /// Sample arguments of a key with parameters.
     pub args: &'static [(&'static str, f64)],
+    /// A dialog's slot: its width and font scale by the dialog base units (`dpi::dlg_x`, `dpi::dlg_font`) as the
+    /// dialog templates do, not by `dpi::s` / `dpi::font`.
+    pub dialog: bool,
 }
 
 impl Slot {
@@ -58,7 +61,7 @@ impl Slot {
 }
 
 const fn slot(key: &'static str, id: &'static str, place: &'static str, width: f32, face: Face, size: f32) -> Slot {
-    Slot { key, id, place, width, face, size, args: &[] }
+    Slot { key, id, place, width, face, size, args: &[], dialog: false }
 }
 
 /// A big ribbon button's label (design 2: 82 wide, Inter 13): the room the text has inside the button (3 each side),
@@ -153,6 +156,7 @@ pub const SLOTS: &[Slot] = &[
         face: Face::Regular,
         size: 12.0,
         args: &[("count", 888.0)],
+        dialog: false,
     },
 ];
 
@@ -249,6 +253,9 @@ pub fn fit(ctx: &egui::Context, text: &str, face: Face, size: f32, width: f32) -
 pub fn fit_slot(ctx: &egui::Context, s: &Slot) -> Fitted {
     let args: Vec<(&str, super::Arg)> = s.args.iter().map(|(k, v)| (*k, super::Arg::Num(*v))).collect();
     let text = if args.is_empty() { super::tr(s.key) } else { super::tr_args(s.key, &args) };
+    if s.dialog {
+        return fit(ctx, &text, s.face, crate::dpi::dlg_font(s.size), crate::dpi::dlg_x(s.width));
+    }
     fit(ctx, &text, s.face, crate::dpi::font(s.size), crate::dpi::s(s.width))
 }
 
@@ -344,7 +351,7 @@ mod tests {
                         slot.key,
                         slot.id,
                         f.text,
-                        crate::dpi::s(slot.width)
+                        if slot.dialog { crate::dpi::dlg_x(slot.width) } else { crate::dpi::s(slot.width) }
                     );
                     if f.size < crate::dpi::font(slot.size) {
                         shrunk += 1;

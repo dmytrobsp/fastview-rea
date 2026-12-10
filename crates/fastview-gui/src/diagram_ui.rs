@@ -2010,15 +2010,15 @@ impl App {
         }
         let mut done: Option<bool> = None;
         crate::dialogs::dlg(ctx, tr("freq-title")).margin(0.0).collapsible(false).resizable(false).show(ctx, |ui| {
-            use crate::dialogs::{dlu, win_button, win_edit, win_group, win_label, win_radio_en};
+            use crate::dialogs::{dlu, win_button, win_edit, win_group, win_label_fit, win_radio_en};
             // The 226 × 222 DLU template (339 × 361 px). The dialog opens
             // with the first edit focused, its text selected.
             let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(226, 222), egui::Sense::hover());
             let first = ui.memory(|m| m.focused().is_none());
             win_group(ui, dlu(client, 12, 12, 204, 54), &tr("freq-group-calc"));
-            win_label(ui, dlu(client, 24, 30, 121, 8), &tr("freq-periods"), true, true);
+            win_label_fit(ui, dlu(client, 24, 30, 121, 8), &tr("freq-periods"), true, true);
             win_edit(ui, dlu(client, 150, 30, 42, 12), egui::Id::new("fv_freq_periods"), &mut dlg.periods, focus == Some(0) || (first && focus.is_none()));
-            win_label(ui, dlu(client, 84, 50, 60, 8), &tr("freq-harmonics"), true, true);
+            win_label_fit(ui, dlu(client, 25, 50, 120, 8), &tr("freq-harmonics"), true, true);
             win_edit(ui, dlu(client, 150, 48, 42, 12), egui::Id::new("fv_freq_harmonics"), &mut dlg.harmonics, focus == Some(1));
             let mut clicked = false;
             win_group(ui, dlu(client, 12, 72, 204, 54), &tr("freq-group-values"));
@@ -3272,7 +3272,7 @@ mod tests {
 
     /// #227 (clone): a right-click on a plane's scroll bar opens the system's scroll-bar menu, its items in the
     /// system's order with its rules (Windows' own resource: Scroll Here, the two ends, the two pages, the two
-    /// lines), here in Russian until the interface language decides (#88).
+    /// lines), here in Ukrainian (the language the tests run in).
     #[test]
     fn a_right_click_on_a_plane_scroll_bar_opens_the_systems_menu() {
         let vertical = ["Прокрутити сюди", "Угору", "Униз", "Сторінка вгору", "Сторінка вниз", "Прокрутити вгору", "Прокрутити вниз"];

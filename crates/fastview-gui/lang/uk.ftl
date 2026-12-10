@@ -553,9 +553,9 @@ chanmap-note = Призначення використовується в усі
 
 about-version = Версія { $version }
 
-about-site = Сайт проєкту :
+about-site = Сайт проєкту:
 
-about-feedback = Зворотний зв’язок :
+about-feedback = Зворотний зв’язок:
 
 about-close = Закрити ×
 
@@ -920,13 +920,13 @@ diag-axis-value = { " " }{ $axis }: { $value } { $unit }
 
 # The unit of a value in per-unit terms (relative to the nominal) on the differential diagram.
 
-pair-title-diff = Задати відповідність між диференційним струмом і струмом гальмування
+pair-title-diff = Задати відповідність між диференційним і гальмівним струмами
 
 pair-title-rx = Задати відповідність між активним і реактивним опорами
 
 pair-left-diff = Диференційний струм
 
-pair-right-diff = Струм гальмування
+pair-right-diff = Гальмівний струм
 
 pair-left-rx = Активний опір
 
@@ -1062,7 +1062,7 @@ range-past = У документі всього сторінок: { $n }.
 # The header of a printed page (written on the paper in the interface language).
 print-header-name = Назва осцилограми: "{ $name }"
 
-print-header-times = Початок запису: { $date }, { $time }   Тривалість: { $duration } с.
+print-header-times = Початок запису: { $date }, { $time }   Тривалість: { $duration } с
 
 print-header-station = Станція: "{ $station }"   Номер реєстратора: "{ $device }"
 
@@ -1111,7 +1111,7 @@ fileparams-trigger = Момент запуску:
 
 fileparams-duration = Тривалість:
 
-fileparams-duration-value = { $duration } с.
+fileparams-duration-value = { $duration } с
 
 fileparams-sample-rate = Частота дискретизації:
 
@@ -1135,7 +1135,7 @@ settings-local = Відображати місцевий час
 
 settings-group-encoding = Відображати згідно з кодуванням:
 
-settings-encoding-note = Увага! Після зміни кодування зміни набувають чинності після повторного відкриття файлу осцилограми!
+settings-encoding-note = Увага! Нове кодування застосовується після повторного відкриття файлу осцилограми!
 
 # --- Save, panes (language work, unit j3) ---
 

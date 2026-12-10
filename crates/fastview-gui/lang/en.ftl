@@ -539,7 +539,7 @@ btn-no = No
 loading-title = Loading the record
 
 # Title of the window that assigns channels to the phase roles.
-chanmap-title = Channel roles Ua…Ic (CASTOR extra)
+chanmap-title = Channel roles Ua…Ic (CASTOR addition)
 
 chanmap-none-active = No record is open.
 
@@ -553,9 +553,9 @@ chanmap-note = The assignment is used in all calculations: symmetrical component
 
 about-version = Version { $version }
 
-about-site = Project site :
+about-site = Project site:
 
-about-feedback = Feedback :
+about-feedback = Feedback:
 
 about-close = Close ×
 
@@ -638,13 +638,13 @@ ratios-col-primary = Primary value
 ratios-col-secondary = Secondary value
 
 # Title of the colour chooser.
-color-title = Colors
+color-title = Colours
 
 color-tab-normal = Standard
 
 color-tab-spectrum = Spectrum
 
-color-colors = Colors:
+color-colors = Colours:
 
 # The button that picks a colour from the screen.
 color-pick = Pick...
@@ -700,7 +700,7 @@ windows-horizontal = Tile horizontally
 
 windows-vertical = Tile vertically
 
-windows-minimize = Minimize
+windows-minimize = Minimise
 
 # Caption of the page setup dialog and its message boxes.
 pagesetup-caption = Page setup
@@ -725,7 +725,7 @@ merge-method-fault = By the fault component
 
 merge-method-prefault = By the pre-fault state
 
-merge-sync = Synchronize
+merge-sync = Synchronise
 
 merge-join = Merge
 
@@ -910,7 +910,7 @@ diag-error-int = Enter a whole number.
 diag-error-int-range = Enter a whole number from 1 to { $max }.
 
 # The axis label of the restraint current on the differential diagram.
-diag-axis-restraint = Irestr
+diag-axis-restraint = Ires
 
 # The axis label of the differential current on the differential diagram.
 diag-axis-diff = Idiff
@@ -948,9 +948,9 @@ freq-group-values = Values
 
 freq-absolute = Absolute values
 
-freq-percent = In percent (normalized)
+freq-percent = In percent (normalised)
 
-freq-group-norm = Normalization
+freq-group-norm = Normalisation
 
 freq-by-fundamental = By the fundamental
 
@@ -1057,7 +1057,10 @@ range-zero = Page numbering starts at 1.
 
 range-reversed = In the range the first page is after the last.
 
-range-past = The document has only { $n } pages.
+range-past = { $n ->
+    [one] The document has only { $n } page.
+   *[other] The document has only { $n } pages.
+    }
 
 # The header of a printed page (written on the paper in the interface language).
 print-header-name = Record name: "{ $name }"

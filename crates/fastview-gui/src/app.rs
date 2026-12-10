@@ -3235,7 +3235,10 @@ impl App {
         let (p, enc) = (path.to_path_buf(), self.encoding);
         let progress = std::sync::Arc::new(fvb_core::comtrade::Progress::default());
         let prog = progress.clone();
+        // The loader formats interface text (its errors) on its own thread: it takes the language in effect here.
+        let lang = crate::i18n::current();
         std::thread::spawn(move || {
+            let _lang = lang.enter();
             let r = open_file(&p, enc, Some(&prog));
             // A cancelled open is abandoned silently (`0x44f391`) — but an
             // error the reader posted still shows (the `.cfg` loader's
@@ -4631,6 +4634,29 @@ mod tests {
         let mut d = Doc::new(fvb_core::comtrade::parse(include_str!("../../../assets/demo/demo_fault.cfg"), include_bytes!("../../../assets/demo/demo_fault.dat")).unwrap(), "d".into());
         d.path = Some(osc);
         assert!(!d.comments_allowed());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The loader's worker formats its error text in the language of the thread that started it (an isolated English
+    /// catalog gives English, not the process-wide language).
+    #[test]
+    fn the_loader_worker_speaks_the_language_of_the_thread_that_started_it() {
+        let _g = crate::i18n::isolate();
+        let dir = std::env::temp_dir().join(format!("fv_osc_lang_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let osc = dir.join("r.osc");
+        std::fs::write(&osc, vec![0u8; 100]).unwrap();
+        let mut app = App::new();
+        assert!(crate::i18n::set_language("en"));
+        app.load_comtrade_path(&osc);
+        for _ in 0..500 {
+            app.poll_loading();
+            if app.dlg.alert().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(app.dlg.alert(), Some(format!("Error reading the file {}", osc.display()).as_str()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
