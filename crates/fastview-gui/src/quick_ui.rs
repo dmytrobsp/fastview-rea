@@ -4,6 +4,7 @@
 use crate::app::{AnalysisTab, App};
 use crate::i18n::{tr, tr_args};
 use eframe::egui;
+use fvb_core::addformula::Sentinel;
 use fvb_core::recset::SetNode;
 use fvb_core::quick::{self, Arm, Braking, Currents, GroupComp, PhaseComp, Reduction, Voltages, ZeroCurrent, ZeroVoltage};
 
@@ -169,7 +170,7 @@ impl Default for QuickForms {
 
 /// A combo's channel counts as chosen (not empty, not «нет канала»).
 fn chosen(s: &str) -> bool {
-    !s.is_empty() && s != fvb_core::addformula::NO_CHANNEL
+    !s.is_empty() && s != Sentinel::NoChannel.value()
 }
 
 impl QuickForms {
@@ -231,7 +232,7 @@ impl QuickForms {
 
     /// 543's «3Ion:» is a channel, not «Не учитывать» (string 3299).
     fn parallel_used(&self) -> bool {
-        chosen(&self.i0_parallel) && self.i0_parallel != fvb_core::addformula::NOT_COUNTED
+        chosen(&self.i0_parallel) && self.i0_parallel != Sentinel::NotCounted.value()
     }
 
     fn currents(&self) -> Currents {
@@ -326,7 +327,6 @@ impl QuickForms {
 impl App {
     /// Fill empty channel fields from the channel-role map.
     pub(crate) fn quick_defaults(&mut self) {
-        use fvb_core::addformula::{NOT_COUNTED, NO_CHANNEL};
         let Some(d) = self.active_doc() else { return };
         // Every combo is preselected by its channel's name, ignoring case
         // (`0x411c70`, CB_FINDSTRINGEXACT): Ia… Uc, Uab / Ubc, 3I0 / 3U0;
@@ -334,12 +334,12 @@ impl App {
         // (3Ion «Не учитывать»); Uни / Uик take the first channel.
         let all: Vec<String> = d.quick_names();
         let found = |want: &str| all.iter().find(|n| n.to_lowercase() == want).cloned();
-        let named = |want: &str| found(want).unwrap_or_else(|| NO_CHANNEL.to_string());
+        let named = |want: &str| found(want).unwrap_or_else(|| Sentinel::NoChannel.value().to_string());
         let (ua, ub, uc) = (named("ua"), named("ub"), named("uc"));
         let (ia, ib, ic) = (named("ia"), named("ib"), named("ic"));
         let (uab, ubc) = (named("uab"), named("ubc"));
         let (i3o, u3o) = (named("3i0"), named("3u0"));
-        let i0n = found("3i0n").unwrap_or_else(|| NOT_COUNTED.to_string());
+        let i0n = found("3i0n").unwrap_or_else(|| Sentinel::NotCounted.value().to_string());
         let first = all.first().cloned().unwrap_or_default();
         let arm = [ia.clone(), ib.clone(), ic.clone()];
         for f in &mut self.quick {
@@ -502,7 +502,7 @@ impl App {
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
                     // `0x486a9d` / `0x486bd3`: MB_ICONHAND.
-                    close = crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Error, msg, &["OK"]).is_some();
+                    close = crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Error, &crate::i18n::tr(msg), &["OK"]).is_some();
                 });
             if close || ctx.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape)) {
                 self.formula_page.alert = None;
@@ -618,12 +618,13 @@ impl Pg {
     /// (`0x411c70`), then the record's channels.
     fn combo(&self, ui: &mut egui::Ui, (x, y, w, h): (i32, i32, i32, i32), id: &str, value: &mut String, names: &[String], enabled: bool) {
         let mut items = Vec::new();
-        if value == fvb_core::addformula::NO_CHANNEL || value == fvb_core::addformula::NOT_COUNTED {
+        if Sentinel::from_value(value).is_some() {
             items.push(value.clone());
         }
         items.extend(names.iter().cloned());
         let cur = items.iter().position(|n| n == value).unwrap_or(0);
-        if let Some(k) = crate::dialogs::win_combo_list(ui, self.r(x, y, w, h), egui::Id::new(id), &items, cur, enabled) {
+        let shown: Vec<String> = items.iter().map(|v| fvb_core::addformula::item_label(v, &crate::i18n::tr)).collect();
+        if let Some(k) = crate::dialogs::win_combo_list(ui, self.r(x, y, w, h), egui::Id::new(id), &shown, cur, enabled) {
             *value = items[k].clone();
         }
     }
@@ -852,7 +853,6 @@ fn zero_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
 /// Фm by the radio — only with a channel, `0x48ab80`) and «Напряжения»
 /// (Ua–Uc).
 fn phase_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
-    use fvb_core::addformula::NOT_COUNTED;
     pg.group(ui, (7, 7, 315, 89), &tr("quick-currents"));
     for (k, (ly, cy)) in [(20, 18), (39, 39), (60, 59)].into_iter().enumerate() {
         pg.label(ui, (12, ly, 24, 8), ["Ia:", "Ib:", "Ic:"][k], true, true);
@@ -899,14 +899,15 @@ fn phase_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) 
     pg.label(ui, (42, 213, 239, 8), &tr("quick-i0-note"), false, true);
     pg.group(ui, (6, 229, 316, 80), &tr("quick-parallel-group"));
     if f.i0_parallel.is_empty() {
-        f.i0_parallel = NOT_COUNTED.into();
+        f.i0_parallel = Sentinel::NotCounted.value().into();
     }
     pg.label(ui, (12, 249, 18, 8), "3Ion:", true, true);
-    let mut items = vec![NOT_COUNTED.to_string()];
+    let mut items = vec![Sentinel::NotCounted.value().to_string()];
     items.extend(names.iter().cloned());
     let cur = items.iter().position(|n| *n == f.i0_parallel).unwrap_or(0);
     crate::dialogs::tab_index(ui, 10);
-    if let Some(k) = pg.choice(ui, (36, 247, 132, 30), "q_p3ion", &items, cur, true) {
+    let shown: Vec<String> = items.iter().map(|v| fvb_core::addformula::item_label(v, &crate::i18n::tr)).collect();
+    if let Some(k) = pg.choice(ui, (36, 247, 132, 30), "q_p3ion", &shown, cur, true) {
         f.i0_parallel = items[k].clone();
     }
     let used = f.parallel_used();
@@ -1107,11 +1108,14 @@ fn load_text(stored: Option<&String>, items: &[String], slot: &mut String) {
 /// the child is created on load too).
 fn load_chan(sec: &mut SetNode, key: &str, items: &[String], slot: &mut String) {
     let c = sec.child_mut(key);
-    load_text(c.attrs.get("channelName"), items, slot);
+    // A sentinel was saved as its text (the original's Russian one in older files): back to its list value.
+    let stored = c.attrs.get("channelName").map(|t| Sentinel::from_text(t, &crate::i18n::tr).map_or_else(|| t.clone(), |s| s.value().to_string()));
+    load_text(stored.as_ref(), items, slot);
 }
 
+/// A sentinel is saved as its text in the interface language (a text the program writes, design 6.4).
 fn save_chan(sec: &mut SetNode, key: &str, slot: &str) {
-    sec.child_mut(key).set_str("channelName", slot);
+    sec.child_mut(key).set_str("channelName", &fvb_core::addformula::item_label(slot, &crate::i18n::tr));
 }
 
 /// An edit (`0x4149f0`): only a non-empty stored text is applied.
@@ -1196,7 +1200,7 @@ pub fn load_page(i: usize, f: &mut QuickForms, sec: &mut SetNode, items: &[Strin
             for (k, slot) in CHAN_KEYS[..6].iter().zip(chan_slots(f)) {
                 load_chan(sec, k, items, slot);
             }
-            let mut with_none = vec![fvb_core::addformula::NOT_COUNTED.to_string()];
+            let mut with_none = vec![Sentinel::NotCounted.value().to_string()];
             with_none.extend(items.iter().cloned());
             load_chan(sec, "3I0n", &with_none, &mut f.i0_parallel);
             f.per_unit = !(load_check(sec, "compensateState") == Some(true) && load_check(sec, "specificState") != Some(true));
@@ -1622,9 +1626,9 @@ mod tests {
     /// `0x450bc1`, so no combo is empty; ours treats it as unchosen all the same.) #193
     #[test]
     fn only_the_no_channel_text_is_unchosen() {
-        assert!(!chosen(fvb_core::addformula::NO_CHANNEL));
+        assert!(!chosen(Sentinel::NoChannel.value()));
         assert!(chosen("канал отсутствует"), "the compare is case-sensitive");
-        assert!(chosen(fvb_core::addformula::NOT_COUNTED));
+        assert!(chosen(Sentinel::NotCounted.value()));
         assert!(chosen("Ia"));
     }
 
@@ -1671,7 +1675,7 @@ mod tests {
         z.i0_parallel = "3I0n".into();
         z.km.clear();
         assert!(!z.ok_enabled(AnalysisTab::Phase), "Km needed with a parallel line");
-        z.i0_parallel = fvb_core::addformula::NOT_COUNTED.into();
+        z.i0_parallel = Sentinel::NotCounted.value().into();
         assert!(z.ok_enabled(AnalysisTab::Phase));
     }
 }

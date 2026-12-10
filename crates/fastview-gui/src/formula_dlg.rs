@@ -75,7 +75,7 @@ impl AddFormulaDlg {
             item_rects: Vec::new(),
             ok_rect: None,
         };
-        d.select(vec!["Формула"], Some(af::FREE_FORMULA));
+        d.select(vec!["ftree-formula"], Some(af::FREE_FORMULA));
         d
     }
 
@@ -119,7 +119,7 @@ impl AddFormulaDlg {
             self.alerts.push((e.message(), MsgIcon::Error));
             return false;
         }
-        let Some(f) = af::build(form, &self.values) else { return false };
+        let Some(f) = af::build(form, &self.values, &crate::i18n::tr) else { return false };
         self.formula = f;
         if !ddx_ok {
             self.alerts.push((af::MSG_BAD_NAME, MsgIcon::Exclamation));
@@ -146,7 +146,7 @@ impl App {
         // the list at `+0x9c`: the page's rows (VM: a second «X1» refused
         // while the first is only a row).
         let taken = channels.iter().cloned().chain(d.osc.digital.iter().map(|c| c.id.clone())).chain(rows.iter().map(|r| r.to_string())).collect();
-        let name = af::default_name(&rows);
+        let name = af::default_name(&rows, &crate::i18n::tr("formula-default-name"));
         self.formula_dlg = Some(AddFormulaDlg::new(name, channels, taken, d.osc.int_rate_hz(), d.osc.line_freq));
     }
 
@@ -181,7 +181,7 @@ impl App {
                     tree_rows(af::TREE, &mut Vec::new(), &st, &mut flat);
                     let rows: Vec<TreeRow> = flat
                         .iter()
-                        .map(|(path, kids, _)| TreeRow { depth: path.len() - 1, label: path[path.len() - 1].to_string(), has_children: *kids, expanded: !st.collapsed.contains(path), selected: st.selected == *path })
+                        .map(|(path, kids, _)| TreeRow { depth: path.len() - 1, label: crate::i18n::tr(path[path.len() - 1]), has_children: *kids, expanded: !st.collapsed.contains(path), selected: st.selected == *path })
                         .collect();
                     let ev = win_tree(ui, dlu(client, 12, 12, 180, 266), egui::Id::new("af_tree"), &rows, true, None, true, true, &mut |p, cell, k| branch_icon(p, cell, flat[k].0[0]));
                     for (k, r) in ev.rects.iter().enumerate() {
@@ -237,7 +237,7 @@ impl App {
                 .resizable(false)
                 .order(egui::Order::Tooltip)
                 .show(ctx, |ui| {
-                    close = crate::dialogs::message_box(ui, icon, msg, &["OK"]).is_some();
+                    close = crate::dialogs::message_box(ui, icon, &crate::i18n::tr(msg), &["OK"]).is_some();
                 });
             if close || ctx.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape)) {
                 st.alerts.remove(0);
@@ -251,7 +251,7 @@ impl App {
                 if st.form_focus {
                     let (name, formula) = st.accept_from_form();
                     for (msg, icon) in st.alerts.drain(..) {
-                        self.dlg.push_alert_icon(msg, icon);
+                        self.dlg.push_alert_icon(&crate::i18n::tr(msg), icon);
                     }
                     self.fp_add_row(name, formula);
                     return;
@@ -301,12 +301,12 @@ fn tree_rows(nodes: &[Node], path: &mut Path, st: &AddFormulaDlg, out: &mut Vec<
 /// Мощности, Сопротивления, Дифференциальная защита — the images ours).
 fn branch_icon(p: &egui::Painter, r: Rect, branch: &str) {
     let (glyph, color) = match branch {
-        "Формула" => ("ƒ", egui::Color32::from_rgb(90, 90, 160)),
-        "Анализ сигналов" => ("∿", egui::Color32::from_rgb(40, 120, 60)),
-        "Токи" => ("I", egui::Color32::from_rgb(190, 60, 40)),
-        "Напряжения" => ("U", egui::Color32::from_rgb(40, 80, 180)),
-        "Мощности" => ("P", egui::Color32::from_rgb(160, 110, 20)),
-        "Сопротивления" => ("Z", egui::Color32::from_rgb(110, 50, 140)),
+        "ftree-formula" => ("ƒ", egui::Color32::from_rgb(90, 90, 160)),
+        "ftree-signals" => ("∿", egui::Color32::from_rgb(40, 120, 60)),
+        "ftree-currents" => ("I", egui::Color32::from_rgb(190, 60, 40)),
+        "ftree-voltages" => ("U", egui::Color32::from_rgb(40, 80, 180)),
+        "ftree-power" => ("P", egui::Color32::from_rgb(160, 110, 20)),
+        "ftree-impedances" => ("Z", egui::Color32::from_rgb(110, 50, 140)),
         _ => ("Δ", egui::Color32::from_rgb(20, 120, 130)),
     };
     p.rect(r.shrink(1.0), 2.0f32, color.gamma_multiply(0.15f32), egui::Stroke::new(1.0f32, color));
@@ -483,7 +483,7 @@ fn template_form(ui: &mut egui::Ui, at: egui::Pos2, dialog: u16, st: &mut AddFor
         return true;
     }
     if form.fields.is_empty() {
-        win_label(ui, dlu(o, 20, 20, 100, 8), af::NO_PARAMS, false, true);
+        win_label(ui, dlu(o, 20, 20, 100, 8), &crate::i18n::tr(af::NO_PARAMS), false, true);
         return true;
     }
     let regular = matches!(dialog, 401..=461 | 490 | 491 | 1069);
@@ -498,13 +498,13 @@ fn template_form(ui: &mut egui::Ui, at: egui::Pos2, dialog: u16, st: &mut AddFor
             Some(&(_, lab, (x, y, w, h), left)) => {
                 if kind == Kind::Check {
                     let on = st.values.get(&id).is_some_and(|v| v == "1");
-                    if crate::dialogs::win_check_ex(ui, dlu(o, x, y, w, h), label, on, true, left) {
+                    if crate::dialogs::win_check_ex(ui, dlu(o, x, y, w, h), &label.text(&crate::i18n::tr), on, true, left) {
                         st.values.insert(id, if on { "0" } else { "1" }.into());
                     }
                     continue;
                 }
                 if let Some((lx, ly, lw, lh, right)) = lab {
-                    win_label(ui, dlu(o, lx, ly, lw, lh), label, right, true);
+                    win_label(ui, dlu(o, lx, ly, lw, lh), &label.text(&crate::i18n::tr), right, true);
                 }
                 dlu(o, x, y, w, h.min(14))
             }
@@ -512,7 +512,7 @@ fn template_form(ui: &mut egui::Ui, at: egui::Pos2, dialog: u16, st: &mut AddFor
             // The grid of the regular forms.
             None => {
                 let y = 20 * k as i32;
-                win_label(ui, dlu(o, 0, 20 + y, 40, 8), label, false, true);
+                win_label(ui, dlu(o, 0, 20 + y, 40, 8), &label.text(&crate::i18n::tr), false, true);
                 dlu(o, 45, 18 + y, 150, 12)
             }
         };
@@ -530,7 +530,8 @@ fn template_form(ui: &mut egui::Ui, at: egui::Pos2, dialog: u16, st: &mut AddFor
         };
         let cur = st.values.entry(id).or_default();
         let at = items.iter().position(|it| it == cur).unwrap_or(0);
-        if let Some(k) = win_combo_list(ui, r, egui::Id::new(("af_field", id)), &items, at, true) {
+        let shown: Vec<String> = items.iter().map(|it| af::item_label(it, &crate::i18n::tr)).collect();
+        if let Some(k) = win_combo_list(ui, r, egui::Id::new(("af_field", id)), &shown, at, true) {
             *cur = items[k].clone();
         }
     }
@@ -542,7 +543,7 @@ fn form_ui(ui: &mut egui::Ui, dialog: u16, st: &mut AddFormulaDlg) {
     let Some(form) = af::form(dialog) else { return };
     if form.fields.is_empty() {
         ui.add_space(crate::dpi::dy(20.0));
-        ui.label(af::NO_PARAMS);
+        ui.label(crate::i18n::tr(af::NO_PARAMS));
         return;
     }
     // The 24-current forms lay their lists out in two columns.
@@ -555,13 +556,13 @@ fn form_ui(ui: &mut egui::Ui, dialog: u16, st: &mut AddFormulaDlg) {
             if kind == Kind::Check {
                 let mut on = st.values.get(&id).is_some_and(|v| v == "1");
                 ui.label("");
-                let r = ui.checkbox(&mut on, label);
+                let r = ui.checkbox(&mut on, label.text(&crate::i18n::tr));
                 st.form_focus |= r.has_focus() || r.lost_focus();
                 if r.changed() {
                     st.values.insert(id, if on { "1" } else { "0" }.into());
                 }
             } else {
-                ui.label(label);
+                ui.label(label.text(&crate::i18n::tr));
                 field_ui(ui, id, kind, st, crate::dpi::dx(if pair { 90.0 } else { 200.0 }));
             }
             col += 1;
@@ -587,9 +588,9 @@ fn field_ui(ui: &mut egui::Ui, id: u16, kind: Kind, st: &mut AddFormulaDlg, widt
         Kind::Check => return,
     };
     let cur = st.values.entry(id).or_default();
-    let r = egui::ComboBox::from_id_salt(("af_field", id)).selected_text(cur.as_str()).width(width).show_ui(ui, |ui| {
+    let r = egui::ComboBox::from_id_salt(("af_field", id)).selected_text(af::item_label(cur, &crate::i18n::tr)).width(width).show_ui(ui, |ui| {
         for it in &items {
-            ui.selectable_value(cur, it.clone(), it);
+            ui.selectable_value(cur, it.clone(), af::item_label(it, &crate::i18n::tr));
         }
     });
     st.form_focus |= r.response.has_focus() || r.response.lost_focus();
@@ -675,7 +676,7 @@ mod tests {
     #[test]
     fn builds_a_template_channel() {
         let mut h = Harness::new();
-        let p = h.item(&["Токи", "Ток 3Io"]);
+        let p = h.item(&["ftree-currents", "ftree-current-3io"]);
         h.click(p);
         assert_eq!(h.dlg().form, Some(402));
         h.app.formula_dlg.as_mut().unwrap().name = "I0x3".into();
@@ -709,7 +710,7 @@ mod tests {
     #[test]
     fn group_disables_ok() {
         let mut h = Harness::new();
-        let p = h.item(&["Токи"]);
+        let p = h.item(&["ftree-currents"]);
         h.click(p);
         assert_eq!(h.dlg().form, None);
         h.ok();
@@ -771,10 +772,10 @@ mod tests {
     #[test]
     fn folding_hides_children() {
         let mut h = Harness::new();
-        assert!(h.dlg().item_rects.iter().any(|(p, _)| p == &["Токи", "Ток Ib"]));
-        let row = h.dlg().item_rects.iter().find(|(p, _)| p == &["Токи"]).unwrap().1;
+        assert!(h.dlg().item_rects.iter().any(|(p, _)| p == &["ftree-currents", "ftree-current-ib"]));
+        let row = h.dlg().item_rects.iter().find(|(p, _)| p == &["ftree-currents"]).unwrap().1;
         // The ± box is centred on the row's line, 11 px left of its image.
         h.click(row.left_center() - Vec2::new(11.0, 0.0));
-        assert!(!h.dlg().item_rects.iter().any(|(p, _)| p == &["Токи", "Ток Ib"]));
+        assert!(!h.dlg().item_rects.iter().any(|(p, _)| p == &["ftree-currents", "ftree-current-ib"]));
     }
 }

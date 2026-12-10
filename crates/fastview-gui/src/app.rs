@@ -3891,12 +3891,12 @@ mod tests {
     /// отсутствует»), Uни the first channel, K0 «0.».
     #[test]
     fn quick_analysis_pages_start_from_defaults() {
-        use fvb_core::addformula::NO_CHANNEL;
+        use fvb_core::addformula::Sentinel;
         let mut app = demo_app();
         app.dispatch(Command::QuickAnalysis);
         let f = &app.quick[0];
         assert_eq!((f.ia.as_str(), f.k0.as_str()), ("Ia", "0."));
-        assert_eq!(f.uab, NO_CHANNEL, "no «Uab» in the record");
+        assert_eq!(f.uab, Sentinel::NoChannel.value(), "no «Uab» in the record");
         let first = app.active_doc().unwrap().osc.analog[0].id.clone();
         assert_eq!(f.uni, first);
         app.quick[0].ia = "Ib".into();
