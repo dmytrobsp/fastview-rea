@@ -44,3 +44,27 @@ visor-v2 = V2
 visor-v3 = V3
 visor-h1 = HV1
 visor-h2 = HV2
+
+# The status bar (design 3.5). A field per shown visor; the label ends with a colon, the value follows in monospace.
+status-v-visor = Vert. visor { $n }:
+status-v-interval = Vert. interval:
+status-h-visor = Hor. visor { $n }:
+status-h-interval = Hor. interval:
+
+# The rows of the status bar's right-click menu (what the field is called without its colon).
+status-menu-v-visor = Vert. visor { $n }
+status-menu-v-interval = Vert. interval
+status-menu-h-visor = Hor. visor { $n }
+status-menu-h-interval = Hor. interval
+status-config-title = Status bar
+
+# The time units after a vertical visor's value.
+status-unit-us = µs
+status-unit-ms = ms
+status-unit-s = s
+
+# The message at the right end of the status bar when nothing else is said.
+status-ready = Ready
+
+# The tooltip of the close button on the active record tab.
+tab-close = Close

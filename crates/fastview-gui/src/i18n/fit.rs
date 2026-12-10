@@ -90,6 +90,7 @@ pub const SLOTS: &[Slot] = &[
     slot("lane-toggle-dc", "toggle", LANE_TOGGLE, 24.0, Face::Regular, 11.0),
     slot("lane-toggle-invert", "toggle", LANE_TOGGLE, 24.0, Face::Regular, 11.0),
     slot("lane-toggle-rms", "toggle", LANE_TOGGLE, 24.0, Face::Regular, 11.0),
+    slot("status-ready", "message", "the status bar, the message at its right end when nothing else is said", 90.0, Face::Regular, 12.0),
     Slot {
         key: "channels-selected",
         id: "status",

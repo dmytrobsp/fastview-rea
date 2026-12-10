@@ -31,12 +31,10 @@ pub fn default_margin() -> Vec2 {
     Vec2::new(crate::dpi::dlu_x(7), crate::dpi::dlu_y(7))
 }
 
-/// A dialog window drawn in the frame Windows gives the original's dialogs
-/// (VM, Windows 11): a 1 px border, a 25 px (243) caption with the title
-/// 5 px in, the client on COLOR_3DFACE (240) with black text. The close
-/// button is a thin 10 px × 11 px from the right edge — or, for a
-/// WS_EX_TOOLWINDOW template (DIALOG 463 only), a 19 px (199, 80, 80) box
-/// with a small white ×.
+/// A dialog window in the flat look (design `2026-12-09-castor-layout` §4): a 1 pt `line` border, a flat caption
+/// (white, the title in the semi-bold face, a hairline under it) and a white client with `text`-coloured ink. The
+/// close button is a flat ✕ in `muted` that takes a `sunken` ground under the pointer. The layout inside is the
+/// template's dialog-unit grid.
 pub struct Dlg<'o> {
     win: egui::Window<'static>,
     id: egui::Id,
@@ -49,10 +47,27 @@ pub struct Dlg<'o> {
     margin: Vec2,
 }
 
-/// The frame's colours (VM): the caption, the client, the border.
-const DLG_CAPTION: Color32 = Color32::from_rgb(243, 243, 243);
-const DLG_FACE: Color32 = Color32::from_rgb(240, 240, 240);
-const DLG_BORDER: Color32 = Color32::from_rgba_premultiplied(45, 45, 45, 102);
+use crate::theme::{ACCENT, BORDER, LINE, MUTED, PRESSED, SUNKEN, TEXT, WINDOW};
+
+/// The corner radius of a control (button, combo box, check box), scaled with the system's DPI.
+fn radius() -> f32 {
+    crate::dpi::s(crate::theme::RADIUS)
+}
+
+/// A 1 pt outline drawn inside `r` (a stroke is centred on the edge it follows).
+fn outline(p: &egui::Painter, r: Rect, rounding: f32, c: Color32) {
+    p.rect_stroke(r.shrink(0.5), rounding, Stroke::new(1.0f32, c));
+}
+
+/// A list view's or a tree's frame: a 1 pt `border` outline inside `r`.
+pub fn frame_outline(p: &egui::Painter, r: Rect) {
+    outline(p, r, 0.0, BORDER);
+}
+
+/// The ink of a disabled label or glyph (`text` at 40 %).
+fn off_ink() -> Color32 {
+    crate::theme::palette().disabled()
+}
 /// The caption: 25 px, 31 / 35 at 125 / 150 % (VM, «Печать»).
 fn caption_h() -> f32 {
     crate::dpi::measured(25.0, 31.0, 35.0)
@@ -341,11 +356,11 @@ impl<'o> Dlg<'o> {
         let r = win.title_bar(false).collapsible(false).frame(frame).show(ctx, |ui| {
             // The client's fill, under the content (set once its size is known).
             let face = ui.painter().add(egui::Shape::Noop);
-            let font = egui::FontId::proportional(crate::dpi::font(12.0));
+            let font = ui.fonts(|f| crate::lanes::bold_font(f, crate::dpi::font(12.0))).unwrap_or_else(|| egui::FontId::proportional(crate::dpi::font(12.0)));
             let tw = ui.fonts(|f| f.layout_no_wrap(title.clone(), font.clone(), Color32::BLACK).size().x);
             let spacing = ui.spacing().item_spacing;
             ui.spacing_mut().item_spacing = Vec2::ZERO;
-            let (cap, _) = ui.allocate_exact_size(Vec2::new(5.0 + tw + crate::dpi::s(if tool { 30.0 } else { 56.0 }), caption_h()), egui::Sense::hover());
+            let (cap, _) = ui.allocate_exact_size(Vec2::new(crate::dpi::s(8.0) + tw + crate::dpi::s(if tool { 36.0 } else { 56.0 }), caption_h()), egui::Sense::hover());
             ui.spacing_mut().item_spacing = spacing;
             let msg_before = ui.ctx().data(|d| d.get_temp::<u64>(egui::Id::new("fv_msgbox_pass")));
             let outer_dlg = ui.ctx().data(|d| d.get_temp::<Option<egui::Id>>(egui::Id::new("fv_cur_dlg"))).flatten();
@@ -353,7 +368,7 @@ impl<'o> Dlg<'o> {
             let inner = egui::Frame::none()
                 .inner_margin(egui::Margin::symmetric(margin.x, margin.y))
                 .show(ui, |ui| {
-                    ui.visuals_mut().override_text_color = Some(Color32::BLACK);
+                    ui.visuals_mut().override_text_color = Some(TEXT);
                     // A client laid out on its template places every control
                     // itself: no spacing after any of them.
                     if margin == Vec2::ZERO {
@@ -375,13 +390,14 @@ impl<'o> Dlg<'o> {
             let full = ui.min_rect();
             let cap = Rect::from_min_max(Pos2::new(full.left(), cap.top()), Pos2::new(full.right(), cap.bottom()));
             let p = ui.painter();
-            p.set(face, egui::Shape::rect_filled(Rect::from_min_max(Pos2::new(full.left(), cap.bottom()), full.max), 0.0, DLG_FACE));
-            p.rect_filled(cap, 0.0, DLG_CAPTION);
-            p.text(Pos2::new(cap.left() + crate::dpi::s(4.0), cap.center().y), egui::Align2::LEFT_CENTER, &title, font, if inactive { Color32::from_gray(145) } else { Color32::BLACK });
-            // The border: 1 px around the client and caption, as lines on
+            p.set(face, egui::Shape::rect_filled(Rect::from_min_max(Pos2::new(full.left(), cap.bottom()), full.max), 0.0, WINDOW));
+            p.rect_filled(cap, 0.0, WINDOW);
+            p.hline(cap.left()..=cap.right(), cap.bottom() - 0.5, Stroke::new(1.0f32, BORDER));
+            p.text(Pos2::new(cap.left() + crate::dpi::s(8.0), cap.center().y), egui::Align2::LEFT_CENTER, &title, font, if inactive { off_ink() } else { TEXT });
+            // The border: 1 pt `line` around the client and caption, as lines on
             // the pixel centres (a 1 px filled rect is feathered twice).
             let o = full.expand(1.0);
-            let b = Stroke::new(1.0f32, DLG_BORDER);
+            let b = Stroke::new(1.0f32, LINE);
             p.hline(o.left()..=o.right(), o.top() + 0.5, b);
             p.hline(o.left()..=o.right(), o.bottom() - 0.5, b);
             p.vline(o.left() + 0.5, o.top() + 1.0..=o.bottom() - 1.0, b);
@@ -389,13 +405,10 @@ impl<'o> Dlg<'o> {
             // The close button (the right border is at o.right() − 1).
             let rb = o.right() - 1.0;
             use crate::dpi::s;
-            let (btn, glyph) = if tool {
-                let b = Rect::from_min_size(Pos2::new(rb - s(20.0), cap.top() + 2.0), Vec2::splat(s(19.0)));
-                (b, Rect::from_min_size(b.min + Vec2::splat(s(7.0)), Vec2::splat(5.0)))
-            } else {
-                let g = Rect::from_min_size(Pos2::new(rb - s(21.0), cap.top() + ((cap.height() - s(10.0)) / 2.0).floor()), Vec2::splat(s(10.0)));
-                (Rect::from_min_max(Pos2::new(rb - s(46.0), cap.top()), Pos2::new(rb, cap.bottom())), g)
-            };
+            // Flat: a ✕ of 10 pt in a square cell, the same for a tool window.
+            let cell = cap.height().min(s(28.0));
+            let btn = Rect::from_min_size(Pos2::new(rb - cell - s(4.0), cap.center().y - cell / 2.0), Vec2::splat(cell));
+            let glyph = Rect::from_center_size(btn.center(), Vec2::splat(s(10.0)));
             let drag = ui.interact(Rect::from_min_max(cap.min, Pos2::new(btn.left(), cap.bottom())), ui.id().with("fv_dlg_caption"), egui::Sense::drag());
             if drag.dragged() {
                 let to = o.min + drag.drag_delta();
@@ -406,31 +419,18 @@ impl<'o> Dlg<'o> {
             }
             let resp = ui.interact(btn, ui.id().with("fv_dlg_close"), egui::Sense::click());
             close = resp.clicked();
-            // The hover look is Windows' (red, white glyph) — not measured.
-            let (bg, ink) = match (tool, resp.hovered()) {
-                // Inactive, the tool window's button greys (VM: «Отображение
-                // каналов» under 397).
-                (true, false) if inactive => (Some(Color32::from_gray(218)), Color32::WHITE),
-                (true, false) => (Some(Color32::from_rgb(199, 80, 80)), Color32::WHITE),
-                (true, true) => (Some(Color32::from_rgb(224, 67, 67)), Color32::WHITE),
-                (false, false) if inactive => (None, Color32::from_gray(155)),
-                (false, false) => (None, Color32::from_rgb(23, 24, 24)),
-                (false, true) => (Some(Color32::from_rgb(196, 43, 28)), Color32::WHITE),
+            let (bg, ink) = match (resp.is_pointer_button_down_on(), resp.hovered(), inactive) {
+                (_, _, true) => (None, off_ink()),
+                (true, _, _) => (Some(PRESSED), TEXT),
+                (_, true, _) => (Some(SUNKEN), TEXT),
+                _ => (None, MUTED),
             };
             if let Some(bg) = bg {
-                p.rect_filled(btn, 0.0, bg);
+                p.rect_filled(btn, radius(), bg);
             }
-            if tool {
-                // The 5 × 5 bold × of the bitmap: two pixels wide but at the
-                // centre.
-                for (dx, dy) in [(0, 0), (1, 0), (3, 0), (4, 0), (1, 1), (2, 1), (3, 1), (2, 2), (1, 3), (2, 3), (3, 3), (0, 4), (1, 4), (3, 4), (4, 4)] {
-                    p.rect_filled(Rect::from_min_size(glyph.min + Vec2::new(dx as f32, dy as f32), Vec2::splat(1.0)), 0.0, ink);
-                }
-            } else {
-                let s = Stroke::new(1.0f32, ink);
-                p.line_segment([glyph.left_top() + Vec2::splat(0.5), glyph.right_bottom() - Vec2::splat(0.5)], s);
-                p.line_segment([glyph.right_top() + Vec2::new(-0.5, 0.5), glyph.left_bottom() + Vec2::new(0.5, -0.5)], s);
-            }
+            let st = Stroke::new(1.5f32, ink);
+            p.line_segment([glyph.left_top(), glyph.right_bottom()], st);
+            p.line_segment([glyph.right_top(), glyph.left_bottom()], st);
             inner
         });
         if close {
@@ -443,11 +443,9 @@ impl<'o> Dlg<'o> {
 }
 
 
-/// A dialog's push button at its template rectangle (VM, Windows 11
-/// theme): the face inset 1 px, corners rounded 4 px, (253) with a (208)
-/// border darkening to (186) along the bottom; the default button's border
-/// (0, 120, 212) to (0, 108, 191). Hover and pressed are the theme's
-/// (approximated); the text centred, black.
+/// A dialog's push button at its template rectangle (flat look, design §4): white with the pale `border` outline
+/// at rest, `sunken` under the pointer, `pressed` while pressed; the default button (and the focused one) with an
+/// `accent` outline; the text centred in `text`.
 pub fn win_button(ui: &mut egui::Ui, r: Rect, text: &str, default: bool) -> egui::Response {
     win_button_en(ui, r, text, default, true)
 }
@@ -466,27 +464,27 @@ pub fn win_button_en(ui: &mut egui::Ui, r: Rect, text: &str, default: bool, enab
     let face = r.shrink(1.0);
     if !enabled {
         let p = ui.painter();
-        p.rect_filled(face, 4.0, Color32::from_gray(229));
-        p.rect_filled(face.shrink(1.0), 3.0, Color32::from_gray(245));
-        p.text(face.center(), egui::Align2::CENTER_CENTER, text, dlg_font(), Color32::from_gray(160));
+        p.rect_filled(face, radius(), WINDOW);
+        outline(p, face, radius(), BORDER.gamma_multiply(0.6));
+        p.text(face.center(), egui::Align2::CENTER_CENTER, text, dlg_font(), off_ink());
         return resp;
     }
-    let (fill, edge, bottom) = match (resp.is_pointer_button_down_on(), resp.hovered(), default) {
-        (true, _, _) => (Color32::from_rgb(204, 228, 247), Color32::from_rgb(0, 84, 153), Color32::from_rgb(0, 84, 153)),
-        (false, true, _) => (Color32::from_rgb(224, 238, 249), Color32::from_rgb(0, 120, 212), Color32::from_rgb(0, 108, 191)),
-        (false, false, true) => (Color32::from_gray(253), Color32::from_rgb(0, 120, 212), Color32::from_rgb(0, 108, 191)),
-        (false, false, false) => (Color32::from_gray(253), Color32::from_gray(208), Color32::from_gray(186)),
+    let (fill, edge) = match (resp.is_pointer_button_down_on(), resp.hovered(), default) {
+        (true, _, true) => (PRESSED, ACCENT),
+        (true, _, false) => (PRESSED, BORDER),
+        (false, true, true) => (SUNKEN, ACCENT),
+        (false, true, false) => (SUNKEN, BORDER),
+        (false, false, true) => (WINDOW, ACCENT),
+        (false, false, false) => (WINDOW, BORDER),
     };
     let p = ui.painter();
-    // The bottom edge's colour under the face, the border over the rest.
-    p.rect_filled(face, 4.0, bottom);
-    p.rect_filled(Rect::from_min_max(face.min, Pos2::new(face.right(), face.bottom() - 1.0)), 4.0, edge);
-    p.rect_filled(face.shrink(1.0), 3.0, fill);
-    // Its text cut at the face (VM, 150 %: the merge bar's 100 px
-    // «Синхронизация» under the larger font).
-    p.with_clip_rect(face.intersect(ui.clip_rect())).text(face.center(), egui::Align2::CENTER_CENTER, text, dlg_font(), Color32::BLACK);
+    p.rect_filled(face, radius(), fill);
+    outline(p, face, radius(), edge);
+    // Its text cut at the face (the merge bar's narrow «Синхронизация» under a larger font).
+    p.with_clip_rect(face.intersect(ui.clip_rect())).text(face.center(), egui::Align2::CENTER_CENTER, text, dlg_font(), TEXT);
+    // The focus cue, inside the face: the default button keeps its `accent` outline while the focus is elsewhere.
     if focused && cues(ui) {
-        focus_rect(p, Rect::from_min_max(r.min + Vec2::new(4.0, 3.0), r.max - Vec2::new(4.0, 3.0)));
+        focus_rect(p, face.shrink(3.0));
     }
     resp
 }
@@ -529,7 +527,7 @@ pub fn dp(client: Rect, x: f32, y: f32, w: f32, h: f32) -> Rect {
 /// wider than Tahoma, and wrapping there would drop words the original
 /// shows (W6).
 pub fn win_label(ui: &egui::Ui, r: Rect, text: &str, right: bool, enabled: bool) {
-    let ink = if enabled { Color32::BLACK } else { Color32::from_gray(109) };
+    let ink = if enabled { TEXT } else { off_ink() };
     let one_line = r.height() < crate::dpi::dy(26.0);
     let mut job = egui::text::LayoutJob::simple(text.to_owned(), dlg_font(), ink, if one_line { f32::INFINITY } else { r.width() });
     job.halign = if right { egui::Align::RIGHT } else { egui::Align::LEFT };
@@ -541,15 +539,13 @@ pub fn win_label(ui: &egui::Ui, r: Rect, text: &str, right: bool, enabled: bool)
     ui.painter().with_clip_rect(clip).galley(at, g, ink);
 }
 
-/// A group box at its template rectangle (VM, Windows 11): a square (220)
-/// frame at the left and right − 1, top + 6 and bottom − 2; the title from
-/// left + 9, the top line broken from left + 7 to 2 px past it.
-/// A disabled one looks the same (VM, Windows 11's theme: DIALOG 353's
-/// «Нормализация» 1061 after a click on «Абсолютные величины»).
+/// A group box at its template rectangle (flat look): a 1 pt `line` frame at the left and right − 1, top + 6 and
+/// bottom − 2; the title from left + 9 in `muted`, the top line broken from left + 7 to 2 px past it. A disabled
+/// one looks the same.
 pub fn win_group(ui: &egui::Ui, r: Rect, title: &str) {
     group_break(ui);
     let p = ui.painter();
-    let line = Stroke::new(1.0f32, Color32::from_gray(220));
+    let line = Stroke::new(1.0f32, LINE);
     let (x0, x1, y0, y1) = (r.left() + 0.5, r.right() - 0.5, r.top() + crate::dpi::half(6.5), r.bottom() - 1.5);
     p.vline(x0, y0..=y1, line);
     p.vline(x1, y0..=y1, line);
@@ -557,7 +553,7 @@ pub fn win_group(ui: &egui::Ui, r: Rect, title: &str) {
     if title.is_empty() {
         p.hline(x0..=x1, y0, line);
     } else {
-        let t = p.text(Pos2::new(r.left() + crate::dpi::s(9.0), r.top()), egui::Align2::LEFT_TOP, title, dlg_font(), Color32::BLACK);
+        let t = p.text(Pos2::new(r.left() + crate::dpi::s(9.0), r.top()), egui::Align2::LEFT_TOP, title, dlg_font(), MUTED);
         p.hline(x0..=r.left() + crate::dpi::s(7.0), y0, line);
         p.hline(t.right() + 2.0..=x1, y0, line);
     }
@@ -568,16 +564,14 @@ pub fn radio_id(ui: &egui::Ui, r: Rect, text: &str) -> egui::Id {
     ui.id().with(("fv_radio", text, r.min.x as i32, r.min.y as i32))
 }
 
-/// An auto radio button at its template rectangle (VM, Windows 11): a
-/// 13 px disc centred in the row — checked (0, 95, 184) with a 5 px white
-/// dot, else a (98) ring on (243) — the text from 16 px in. Returns the
-/// click.
+/// An auto radio button at its template rectangle (flat look): a 13 pt disc centred in the row — checked an `accent`
+/// ring with an `accent` dot, else a `border` ring on white (`sunken` under the pointer) — the text from 16 pt in.
+/// Returns the click.
 pub fn win_radio(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool) -> bool {
     win_radio_en(ui, r, text, checked, true)
 }
 
-/// `win_radio`, disabled: paler, its text (109), deaf to clicks (the
-/// disabled look approximated).
+/// `win_radio`, disabled: its ring and text at 40 %, deaf to clicks.
 pub fn win_radio_en(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool, enabled: bool) -> bool {
     let resp = ui.interact(r, radio_id(ui, r, text), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     // A group's checked button is its tab stop (Tab enters a group there);
@@ -591,21 +585,16 @@ pub fn win_radio_en(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool, enabl
     let (rad, dot) = (crate::dpi::half(6.5), (3.0 * crate::dpi::k()).round());
     let c = Pos2::new(r.left() + rad, r.top() + (r.height() / 2.0).floor());
     let p = ui.painter();
-    match (checked, enabled) {
-        (true, true) => {
-            p.circle_filled(c, rad, Color32::from_rgb(0, 95, 184));
-            p.circle_filled(c, dot, Color32::WHITE);
-        }
-        (true, false) => {
-            p.circle_filled(c, rad, Color32::from_gray(160));
-            p.circle_filled(c, dot, Color32::WHITE);
-        }
-        (false, _) => {
-            p.circle_filled(c, rad, Color32::from_gray(if enabled { 98 } else { 191 }));
-            p.circle_filled(c, rad - 1.0, if resp.hovered() && enabled { Color32::from_gray(233) } else { Color32::from_gray(243) });
-        }
+    let (ring, dot_c) = if enabled { (ACCENT, ACCENT) } else { (off_ink(), off_ink()) };
+    if checked {
+        p.circle_filled(c, rad, WINDOW);
+        p.circle_stroke(c, rad - 0.75, Stroke::new(1.5f32, ring));
+        p.circle_filled(c, dot, dot_c);
+    } else {
+        p.circle_filled(c, rad, if resp.hovered() && enabled { SUNKEN } else { WINDOW });
+        p.circle_stroke(c, rad - 0.5, Stroke::new(1.0f32, if enabled { LINE } else { BORDER }));
     }
-    let ink = if enabled { Color32::BLACK } else { Color32::from_gray(109) };
+    let ink = if enabled { TEXT } else { off_ink() };
     let t = p.text(Pos2::new(r.left() + crate::dpi::s(16.0), c.y), egui::Align2::LEFT_CENTER, text, dlg_font(), ink);
     if focused && cues(ui) {
         focus_rect(p, t.expand2(Vec2::new(1.0, 1.0)));
@@ -662,42 +651,22 @@ fn tabbed_in(ui: &egui::Ui, r: &egui::Response) -> bool {
     r.gained_focus() && ui.ctx().data(|d| d.get_temp::<(egui::Id, u64)>(egui::Id::new("fv_tabbed_to"))).is_some_and(|(id, p)| id == r.id && p + 1 >= pass)
 }
 
-/// An edit's selected text in the highlight's ink, white (Win32's
-/// COLOR_HIGHLIGHTTEXT; egui fills only the selection's background).
-fn selected_white(p: &egui::Painter, out: &egui::text_edit::TextEditOutput) {
-    let Some(cr) = out.cursor_range.filter(|c| !c.is_empty()) else { return };
-    let [a, b] = cr.sorted_cursors();
-    let (a, b) = (a.rcursor, b.rcursor);
-    for ri in a.row..=b.row.min(out.galley.rows.len().saturating_sub(1)) {
-        let row = &out.galley.rows[ri];
-        let l = if ri == a.row { row.x_offset(a.column) } else { row.rect.left() };
-        let r = if ri == b.row { row.x_offset(b.column) } else { row.rect.right() };
-        let rect = Rect::from_min_max(Pos2::new(l, row.min_y()), Pos2::new(r, row.max_y())).translate(out.galley_pos.to_vec2());
-        p.with_clip_rect(rect.intersect(out.text_clip_rect)).galley_with_override_text_color(out.galley_pos, out.galley.clone(), Color32::WHITE);
-    }
-}
-
-/// A single-line edit at its template rectangle (VM, Windows 11): white,
-/// a (236) line along its top and left, the bottom 2 px of (0, 103, 192)
-/// while it has the focus, else 1 px (131); the selection white on
-/// (0, 120, 212) from 6 px in. `focus` focuses it with its text selected
+/// A single-line edit at its template rectangle (flat look): white in a 1 pt `border` outline (`accent` while it
+/// has the focus), radius 4; the selection in the `selection` tint, the text `text`, from 6 px in. `focus` focuses it with its text selected
 /// (as a dialog's first edit opens, or after a refused value's message).
 pub fn win_edit(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut String, focus: bool) -> egui::Response {
     let painter = ui.painter().clone();
     let frame = painter.add(egui::Shape::Noop);
     let inner = Rect::from_min_max(r.min + Vec2::new(5.0, 2.0), r.max - Vec2::new(2.0, 2.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-    child.visuals_mut().selection.bg_fill = Color32::from_rgb(0, 120, 212);
-    child.visuals_mut().selection.stroke = Stroke::new(1.0f32, Color32::WHITE);
+    child.visuals_mut().selection.bg_fill = crate::theme::SELECTION;
+    child.visuals_mut().selection.stroke = Stroke::new(1.0f32, ACCENT);
     let inactive = under_message(ui.ctx());
     if inactive {
         hide_focus(child.visuals_mut());
     }
     let mut out = egui::TextEdit::singleline(text).id(id).frame(false).font(dlg_font()).margin(egui::Margin::symmetric(1.0, 1.0)).desired_width(inner.width() - 2.0).show(&mut child);
     tab_stop(ui, out.response.id, StopKind::Edit);
-    if !inactive {
-        selected_white(child.painter(), &out);
-    }
     // Focused by the dialog, or reached with Tab (the dialog manager's
     // EM_SETSEL for DLGC_HASSETSEL; VM: Tab into «Число гармоник» then a
     // digit replaces its text): the text selected.
@@ -708,21 +677,11 @@ pub fn win_edit(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut String, foc
         out.state.store(ui.ctx(), out.response.id);
     }
     let focused = (out.response.has_focus() || focus) && !inactive;
-    let line = |y: f32, h: f32, c: Color32| egui::Shape::rect_filled(Rect::from_min_max(Pos2::new(r.left(), y), Pos2::new(r.right(), y + h)), 0.0, c);
-    painter.set(
-        frame,
-        egui::Shape::Vec(vec![
-            egui::Shape::rect_filled(r, 0.0, Color32::WHITE),
-            line(r.top(), 1.0, Color32::from_gray(236)),
-            egui::Shape::rect_filled(Rect::from_min_max(r.min, Pos2::new(r.left() + 1.0, r.bottom())), 0.0, Color32::from_gray(236)),
-            if focused { line(r.bottom() - 2.0, 2.0, Color32::from_rgb(0, 103, 192)) } else { line(r.bottom() - 1.0, 1.0, Color32::from_gray(131)) },
-        ]),
-    );
+    painter.set(frame, edit_frame(r, focused));
     out.response
 }
 
-/// `win_edit`, or when disabled its text in (109) on (250) in a (234)
-/// frame, not editable (the disabled look approximated).
+/// `win_edit`, or when disabled its text at 40 % on `sunken` in a `border` frame, not editable.
 pub fn win_edit_en(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut String, focus: bool, enabled: bool) {
     if enabled {
         win_edit(ui, r, id, text, focus);
@@ -730,14 +689,18 @@ pub fn win_edit_en(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut String, 
     }
     tab_stop_if(ui, id, StopKind::Edit, false);
     let p = ui.painter();
-    p.rect_filled(r, 0.0, Color32::from_gray(234));
-    p.rect_filled(r.shrink(1.0), 0.0, Color32::from_gray(250));
-    p.with_clip_rect(r.shrink(1.0)).text(Pos2::new(r.left() + 6.0, r.center().y), egui::Align2::LEFT_CENTER, text.as_str(), dlg_font(), Color32::from_gray(109));
+    p.rect_filled(r, crate::dpi::s(4.0), SUNKEN);
+    outline(p, r, crate::dpi::s(4.0), BORDER);
+    p.with_clip_rect(r.shrink(1.0)).text(Pos2::new(r.left() + 6.0, r.center().y), egui::Align2::LEFT_CENTER, text.as_str(), dlg_font(), off_ink());
 }
 
-/// A multi-line edit at its template rectangle (VM, Windows 11): white in a
-/// 1 px (236) frame, the bottom line 2 px of (0, 103, 192) while it has the
-/// focus, else 1 px (134). `focus` gives it the focus.
+/// The frame of an edit field: white, a 1 pt outline (`border`, `accent` with the focus), radius 4.
+fn edit_frame(r: Rect, focused: bool) -> egui::Shape {
+    let rd = crate::dpi::s(4.0);
+    egui::Shape::Vec(vec![egui::Shape::rect_filled(r, rd, WINDOW), egui::Shape::rect_stroke(r.shrink(0.5), rd, Stroke::new(1.0f32, if focused { ACCENT } else { BORDER }))])
+}
+
+/// A multi-line edit at its template rectangle: the single-line edit's frame. `focus` gives it the focus.
 pub fn win_edit_multiline(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut String, focus: bool) -> egui::Response {
     let painter = ui.painter().clone();
     let frame = painter.add(egui::Shape::Noop);
@@ -747,17 +710,14 @@ pub fn win_edit_multiline(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut S
         .id_salt(id.with("scroll"))
         .max_height(inner.height())
         .show(&mut child, |ui| {
-            ui.visuals_mut().selection.bg_fill = Color32::from_rgb(0, 120, 212);
-            ui.visuals_mut().selection.stroke = Stroke::new(1.0f32, Color32::WHITE);
+            ui.visuals_mut().selection.bg_fill = crate::theme::SELECTION;
+            ui.visuals_mut().selection.stroke = Stroke::new(1.0f32, ACCENT);
             let inactive = under_message(ui.ctx());
             if inactive {
                 hide_focus(ui.visuals_mut());
             }
             let mut out = egui::TextEdit::multiline(text).id(id).frame(false).font(dlg_font()).margin(egui::Margin::ZERO).desired_width(inner.width() - 16.0).desired_rows(1).min_size(inner.size() - Vec2::new(16.0, 0.0)).show(ui);
             tab_stop(ui, out.response.id, StopKind::Edit);
-            if !inactive {
-                selected_white(ui.painter(), &out);
-            }
             // Focused as the dialog's first tab stop, its text selected
             // (VM: the comment reopened shows all of it selected).
             if focus || tabbed_in(ui, &out.response) {
@@ -770,18 +730,7 @@ pub fn win_edit_multiline(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut S
         });
     let resp = out.inner;
     let focused = resp.has_focus() && !under_message(ui.ctx());
-    painter.set(
-        frame,
-        egui::Shape::Vec(vec![
-            egui::Shape::rect_filled(r, 0.0, Color32::from_gray(236)),
-            egui::Shape::rect_filled(r.shrink(1.0), 0.0, Color32::WHITE),
-            if focused {
-                egui::Shape::rect_filled(Rect::from_min_max(Pos2::new(r.left(), r.bottom() - 2.0), r.max), 0.0, Color32::from_rgb(0, 103, 192))
-            } else {
-                egui::Shape::rect_filled(Rect::from_min_max(Pos2::new(r.left(), r.bottom() - 1.0), r.max), 0.0, Color32::from_gray(134))
-            },
-        ]),
-    );
+    painter.set(frame, edit_frame(r, focused));
     resp
 }
 
@@ -819,9 +768,9 @@ pub fn ellipsize(ui: &egui::Ui, text: &str, font: egui::FontId, width: f32) -> S
     format!("{}...", chars[..n].iter().collect::<String>())
 }
 
-/// An auto check box at its template rectangle (VM, Windows 11): a 13 px
-/// box rounded 2 px, centred in the row — checked (0, 95, 184) with a thin
-/// white tick, else a (98) frame on (243) — the text from 16 px in.
+/// An auto check box at its template rectangle (flat look): a 13 pt box rounded 3 pt, centred in the row — checked
+/// an `accent` fill with a white tick, else a `line` frame on white (`sunken` under the pointer) — the text from
+/// 16 pt in.
 /// Returns the click.
 pub fn win_check(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool) -> bool {
     win_check_ex(ui, r, text, checked, true, false)
@@ -839,19 +788,16 @@ pub fn win_check_ex(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool, enabl
     let bx = if left { r.right() - side } else { r.left() };
     let b = Rect::from_min_size(Pos2::new(bx, r.top() + ((r.height() - side) / 2.0).floor()), Vec2::splat(side));
     let p = ui.painter();
-    match (checked, enabled) {
-        (true, _) => {
-            p.rect_filled(b, 2.5, if enabled { Color32::from_rgb(0, 95, 184) } else { Color32::from_gray(160) });
-            let o = b.min;
-            let k = side / 13.0;
-            p.add(egui::Shape::line(vec![o + Vec2::new(3.5, 6.5) * k, o + Vec2::new(5.5, 8.5) * k, o + Vec2::new(9.5, 4.5) * k], Stroke::new(1.0f32, Color32::WHITE)));
-        }
-        (false, _) => {
-            p.rect_filled(b, 2.5, Color32::from_gray(if enabled { 98 } else { 191 }));
-            p.rect_filled(b.shrink(1.0), 1.5, if resp.hovered() && enabled { Color32::from_gray(233) } else { Color32::from_gray(243) });
-        }
+    if checked {
+        p.rect_filled(b, 3.0, if enabled { ACCENT } else { off_ink() });
+        let o = b.min;
+        let k = side / 13.0;
+        p.add(egui::Shape::line(vec![o + Vec2::new(3.0, 6.5) * k, o + Vec2::new(5.5, 9.0) * k, o + Vec2::new(10.0, 4.0) * k], Stroke::new(1.5f32, Color32::WHITE)));
+    } else {
+        p.rect_filled(b, 3.0, if resp.hovered() && enabled { SUNKEN } else { WINDOW });
+        outline(p, b, 3.0, if enabled { LINE } else { BORDER });
     }
-    let ink = if enabled { Color32::BLACK } else { Color32::from_gray(109) };
+    let ink = if enabled { TEXT } else { off_ink() };
     let t = if left {
         // BS_LEFTTEXT: the text right-aligned 3 px before the box (VM).
         p.text(Pos2::new(b.left() - 3.0, b.center().y), egui::Align2::RIGHT_CENTER, text, dlg_font(), ink)
@@ -1277,23 +1223,23 @@ pub struct TreeEvents {
     pub rects: Vec<Rect>,
 }
 
-/// A TreeView (VM, Windows 11): 16 px rows indented 19 px a level; with
+/// A TreeView (flat look; geometry from the VM, Windows 11): 16 px rows indented 19 px a level; with
 /// TVS_LINESATROOT a row's line at 11 + 19·depth from the inner left, its
 /// image's 16 px cell at 22 + 19·depth and its label 19 px after it (one
 /// level less without it: the roots then have no line nor box); dotted
-/// (109) lines on every other pixel — the vertical ones on even rows, a
+/// `line` lines on every other pixel — the vertical ones on even rows, a
 /// row's branch from its line to its image along its middle — continued
 /// for the ancestors with later siblings; the ± box 9 px on the line, a
-/// (145) frame with (186) corners on (250) shading to (227), the sign 5 px
-/// of (75, 99, 167); the selected label white on (0, 120, 212). `icon`
+/// flat white box in a `line` frame with the sign 5 px in `text`; the selected
+/// label `text` on the `selection` tint. `icon`
 /// draws row k's image into its cell; `top_row` scrolls row k to the top
 /// this frame. Without the focus (`start_focused` until a press inside,
-/// lost to a press outside) the selection is (240) behind black text, as
-/// TVS_SHOWSELALWAYS draws it (VM: the finder's tree on opening).
+/// lost to a press outside) the selection is `sunken` behind `text`, as
+/// TVS_SHOWSELALWAYS draws it (the finder's tree on opening).
 /// `sel_always` (TVS_SHOWSELALWAYS): the selection stays marked, grey,
 /// without the focus; else it is not marked then.
 #[allow(clippy::too_many_arguments)]
-pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, border: Color32, rows: &[TreeRow], lines_at_root: bool, top_row: Option<usize>, start_focused: bool, sel_always: bool, icon: &mut dyn FnMut(&egui::Painter, Rect, usize)) -> TreeEvents {
+pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, rows: &[TreeRow], lines_at_root: bool, top_row: Option<usize>, start_focused: bool, sel_always: bool, icon: &mut dyn FnMut(&egui::Painter, Rect, usize)) -> TreeEvents {
     let mut ev = TreeEvents::default();
     let focus_id = id.with("fv_tree_focus");
     let stored = ui.data(|d| d.get_temp::<bool>(focus_id));
@@ -1316,9 +1262,9 @@ pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, border: Color32, rows:
     // unfocused, its focus back after (VM).
     let focused = focused && !under_message(ui.ctx());
     let p = ui.painter().clone();
-    p.rect_filled(r, 0.0, border);
+    p.rect_filled(r, 0.0, WINDOW);
+    outline(&p, r, 0.0, BORDER);
     let inner = r.shrink(1.0);
-    p.rect_filled(inner, 0.0, Color32::WHITE);
     // Whether row i has a later sibling (a row of its depth before any
     // shallower one).
     let more: Vec<bool> = (0..rows.len())
@@ -1327,7 +1273,7 @@ pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, border: Color32, rows:
             rows[i + 1..].iter().take_while(|r| r.depth >= d).any(|r| r.depth == d)
         })
         .collect();
-    let dot = Color32::from_gray(109);
+    let dot = LINE;
     // Scrolled by whole rows: the window scroll bar (Windows 11's, as the
     // view's) whenever the rows overflow, the wheel three rows a notch.
     // The rows from the font's height at > 100 % (`tree_row_h`).
@@ -1397,17 +1343,13 @@ pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, border: Color32, rows:
                     }
                     if row.has_children {
                         let b = Rect::from_min_size(Pos2::new(x - 4.0, mid - 4.0), Vec2::splat(9.0));
-                        p.rect_filled(b, 0.0, Color32::from_gray(145));
-                        for (y0, n, c) in [(1.0, 3.0, Color32::from_rgb(250, 251, 251)), (4.0, 2.0, Color32::from_rgb(237, 237, 236)), (6.0, 2.0, Color32::from_gray(227))] {
-                            p.rect_filled(Rect::from_min_size(b.min + Vec2::new(1.0, y0), Vec2::new(7.0, n)), 0.0, c);
-                        }
-                        for c in [b.left_top(), b.right_top() - Vec2::new(1.0, 0.0), b.left_bottom() - Vec2::new(0.0, 1.0), b.right_bottom() - Vec2::splat(1.0)] {
-                            p.rect_filled(Rect::from_min_size(c, Vec2::splat(1.0)), 0.0, Color32::from_rgb(186, 187, 188));
-                        }
-                        let sign = Color32::from_rgb(75, 99, 167);
-                        p.rect_filled(Rect::from_min_size(b.min + Vec2::new(2.0, 4.0), Vec2::new(5.0, 1.0)), 0.0, sign);
+                        // A flat box with a `muted` sign.
+                        p.rect_filled(b, 2.0, WINDOW);
+                        outline(&p, b, 2.0, MUTED);
+                        let sign = Stroke::new(1.0f32, MUTED);
+                        p.hline(b.left() + 2.0..=b.right() - 2.0, b.center().y, sign);
                         if !row.expanded {
-                            p.rect_filled(Rect::from_min_size(b.min + Vec2::new(4.0, 2.0), Vec2::new(1.0, 5.0)), 0.0, sign);
+                            p.vline(b.center().x, b.top() + 2.0..=b.bottom() - 2.0, sign);
                         }
                         if ui.interact(b.expand(2.0), id.with(("box", i)), egui::Sense::click()).clicked() {
                             ev.toggled = Some(i);
@@ -1416,12 +1358,12 @@ pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, border: Color32, rows:
                 }
                 let cell = Rect::from_min_size(Pos2::new(x + 11.0, mid - 8.0), Vec2::splat(16.0));
                 icon(&p, cell, i);
-                let g = ui.fonts(|f| f.layout_no_wrap(row.label.clone(), dlg_font(), Color32::BLACK));
+                let g = ui.fonts(|f| f.layout_no_wrap(row.label.clone(), dlg_font(), TEXT));
                 let lr = Rect::from_min_size(Pos2::new(cell.left() + 19.0, top), Vec2::new(g.size().x + 5.0, rh));
                 if row.selected && (focused || sel_always) {
-                    p.rect_filled(lr, 0.0, if focused { Color32::from_rgb(0, 120, 212) } else { Color32::from_gray(240) });
+                    p.rect_filled(lr, 3.0, if focused { crate::theme::CHECKED } else { SUNKEN });
                 }
-                p.galley(Pos2::new(lr.left() + 2.0, (mid - g.size().y / 2.0).round()), g, if row.selected && focused { Color32::WHITE } else { Color32::BLACK });
+                p.galley(Pos2::new(lr.left() + 2.0, (mid - g.size().y / 2.0).round()), g, if row.selected && focused { ACCENT } else { TEXT });
                 let hit = Rect::from_min_max(Pos2::new(cell.left(), top), lr.max);
                 ev.rects.push(hit);
                 let resp = ui.interact(hit, id.with(("item", i)), egui::Sense::click());
@@ -1483,11 +1425,14 @@ pub fn win_progress(ui: &egui::Ui, r: Rect, fraction: f32) {
     // A member of the dialog's arrow span (it has no tab stop): the focus can sit on it.
     arrow_only_stop(ui, ui.id().with(("fv_progress", r.min.x as i32, r.min.y as i32)), r, true);
     let p = ui.painter();
-    p.rect_filled(r, 0.0, Color32::from_gray(188));
+    let rd = (r.height() / 2.0).min(crate::dpi::s(4.0));
+    p.rect_filled(r, rd, SUNKEN);
+    outline(p, r, rd, BORDER);
     let inner = r.shrink(1.0);
-    p.rect_filled(inner, 0.0, Color32::from_gray(230));
     let w = (inner.width() * fraction.clamp(0.0, 1.0)).round();
-    p.rect_filled(Rect::from_min_size(inner.min, Vec2::new(w, inner.height())), 0.0, Color32::from_rgb(6, 176, 37));
+    if w > 0.0 {
+        p.rect_filled(Rect::from_min_size(inner.min, Vec2::new(w, inner.height())), (rd - 1.0).max(0.0), ACCENT);
+    }
 }
 
 /// A TreeView's row: 16 px, the font's height + 3 at > 100 % (19 / 22).
@@ -1501,36 +1446,27 @@ pub fn combo_h() -> f32 {
     crate::dpi::base_units().1 as f32 + 8.0
 }
 
-/// The look of a closed combo box (VM, Windows 11): a drop-down list is a
-/// push-button face, (253) in a rounded (210) → (188) border, square (250)
-/// in (234) when disabled; an editable one (CBS_DROPDOWN) is a white field
-/// in a square (141) border. While its list is open: (204, 228, 247) in a
-/// square (0, 95, 183) border. The chevron: a 1 px (111) V from 13 to 6 px
-/// left of the right edge, rows 9–12.
+/// The look of a closed combo box (flat look): white with the `border` outline (a drop-down list under the pointer
+/// `sunken`; an editable one a white field with an `accent` outline under it), `sunken` with a pale outline when
+/// disabled; while its list is open an `accent` outline. The chevron: a 1.5 pt `muted` V at the right.
 fn combo_face(ui: &egui::Ui, r: Rect, edit: bool, enabled: bool, open: bool, hover: bool) {
     let p = ui.painter();
-    if open {
-        p.rect_filled(r, 0.0, Color32::from_rgb(0, 95, 183));
-        p.rect_filled(r.shrink(1.0), 0.0, Color32::from_rgb(204, 228, 247));
+    let rd = if edit { crate::dpi::s(4.0) } else { radius() };
+    let (fill, edge) = if open {
+        (WINDOW, ACCENT)
     } else if !enabled {
-        p.rect_filled(r, 0.0, Color32::from_gray(234));
-        p.rect_filled(r.shrink(1.0), 0.0, Color32::from_gray(250));
+        (SUNKEN, BORDER)
     } else if edit {
-        p.rect_filled(r, 0.0, if hover { Color32::from_rgb(0, 120, 215) } else { Color32::from_gray(141) });
-        p.rect_filled(r.shrink(1.0), 0.0, Color32::WHITE);
+        (WINDOW, if hover { ACCENT } else { BORDER })
     } else {
-        let (edge, bottom, fill) = if hover {
-            (Color32::from_rgb(0, 120, 212), Color32::from_rgb(0, 108, 191), Color32::from_rgb(224, 238, 249))
-        } else {
-            (Color32::from_gray(210), Color32::from_gray(188), Color32::from_gray(253))
-        };
-        p.rect_filled(r, 4.0, bottom);
-        p.rect_filled(Rect::from_min_max(r.min, Pos2::new(r.right(), r.bottom() - 1.0)), 4.0, edge);
-        p.rect_filled(r.shrink(1.0), 3.0, fill);
-    }
-    let ink = if enabled { Color32::from_gray(111) } else { Color32::from_gray(191) };
-    let (x, y) = (r.right(), r.top() + ((r.height() - 21.0) / 2.0).floor());
-    p.add(egui::Shape::line(vec![Pos2::new(x - 12.5, y + 9.0), Pos2::new(x - 9.0, y + 12.5), Pos2::new(x - 5.5, y + 9.0)], Stroke::new(1.0f32, ink)));
+        (if hover { SUNKEN } else { WINDOW }, BORDER)
+    };
+    p.rect_filled(r, rd, fill);
+    outline(p, r, rd, edge);
+    let ink = if enabled { MUTED } else { off_ink() };
+    let (x, y) = (r.right(), r.center().y);
+    let k = crate::dpi::k();
+    p.add(egui::Shape::line(vec![Pos2::new(x - 12.0 * k, y - 2.0 * k), Pos2::new(x - 8.5 * k, y + 1.5 * k), Pos2::new(x - 5.0 * k, y - 2.0 * k)], Stroke::new(1.5f32, ink)));
 }
 
 /// An open drop-down list owns Enter and Esc (a Win32 list's keys, VM:
@@ -1551,8 +1487,8 @@ fn combo_keys(ctx: &egui::Context) -> (bool, bool) {
     ctx.input(|i| (enter || i.key_pressed(egui::Key::Enter), esc || i.key_pressed(egui::Key::Escape)))
 }
 
-/// A combo box's drop-down list under `r` (VM): its width, a 1 px
-/// (0, 120, 215) border, 13 px items, the one under the pointer (at first
+/// A combo box's drop-down list under `r` (VM geometry): its width, a 1 pt
+/// `line` border, 13 px items, the one under the pointer (at first
 /// the current one) white on (0, 120, 212), a soft shadow at the right.
 /// Returns the item picked; closes on a pick or a press elsewhere.
 pub fn combo_popup(ui: &egui::Ui, r: Rect, id: egui::Id, items: &[String], current: Option<usize>) -> Option<usize> {
@@ -1570,17 +1506,10 @@ pub fn combo_popup_in(ui: &egui::Ui, r: Rect, id: egui::Id, items: &[String], cu
     let area = egui::Area::new(id.with("popup")).order(egui::Order::Foreground).fixed_pos(list.min).show(&ctx, |ui| {
         ui.allocate_exact_size(list.size(), egui::Sense::hover());
         let p = ui.painter();
-        // Windows' drop shadow (VM, over white): 5 px right of the list
-        // and under it from 5 px in, (142) → (171) → (212) → (241) →
-        // (252) outwards.
-        for (k, a) in [142u8, 171, 212, 241, 252].into_iter().enumerate() {
-            let shade = Color32::from_black_alpha(255 - a);
-            let d = k as f32;
-            p.rect_filled(Rect::from_min_max(Pos2::new(list.right() + d, list.top() + 5.0), Pos2::new(list.right() + d + 1.0, list.bottom())), 0.0, shade);
-            p.rect_filled(Rect::from_min_max(Pos2::new(list.left() + 5.0, list.bottom() + d), Pos2::new(list.right() + 5.0, list.bottom() + d + 1.0)), 0.0, shade);
-        }
-        p.rect_filled(list, 0.0, Color32::from_rgb(0, 120, 215));
-        p.rect_filled(list.shrink(1.0), 0.0, Color32::WHITE);
+        // The list: white, a 1 pt `line` border, a pale shadow under it.
+        p.rect_filled(list.translate(Vec2::new(0.0, 2.0)).expand(1.0), radius(), Color32::from_black_alpha(14));
+        p.rect_filled(list, radius(), WINDOW);
+        outline(p, list, radius(), LINE);
         let hover = ui.input(|i| i.pointer.interact_pos()).filter(|q| list.contains(*q)).and_then(|q| {
             let k = ((q.y - list.top() - 1.0) / ih).floor();
             (k >= 0.0 && (k as usize) < items.len()).then_some(k as usize)
@@ -1607,12 +1536,10 @@ pub fn combo_popup_in(ui: &egui::Ui, r: Rect, id: egui::Id, items: &[String], cu
         let text_p = p.with_clip_rect(list.shrink(1.0));
         for (k, t) in items.iter().enumerate() {
             let row = Rect::from_min_size(Pos2::new(list.left() + 1.0, list.top() + 1.0 + ih * k as f32), Vec2::new(list.width() - 2.0, ih));
-            let ink = if hot == Some(k) {
-                p.rect_filled(row, 0.0, Color32::from_rgb(0, 120, 212));
-                Color32::WHITE
-            } else {
-                Color32::BLACK
-            };
+            if hot == Some(k) {
+                p.rect_filled(row.shrink2(Vec2::new(crate::dpi::s(2.0), 0.0)), crate::dpi::s(3.0), SUNKEN);
+            }
+            let ink = TEXT;
             text_p.text(row.left_center() + Vec2::new(2.0, 0.0), egui::Align2::LEFT_CENTER, t, font.clone(), ink);
         }
         if ui.input(|i| i.pointer.primary_released()) && hover.is_some() {
@@ -1653,7 +1580,7 @@ pub fn win_combo_list_in(ui: &mut egui::Ui, r: Rect, id: egui::Id, items: &[Stri
         ui.data_mut(|d| d.insert_temp(open_id, open));
     }
     combo_face(ui, r, false, enabled, open, resp.hovered() && enabled);
-    let ink = if enabled { Color32::BLACK } else { Color32::from_gray(109) };
+    let ink = if enabled { TEXT } else { off_ink() };
     let text_r = Rect::from_min_max(r.min + Vec2::new(4.0, 0.0), Pos2::new(r.right() - crate::dpi::s(17.0), r.bottom()));
     if let Some(t) = items.get(current) {
         ui.painter().with_clip_rect(text_r).text(text_r.left_center(), egui::Align2::LEFT_CENTER, t, font, ink);
@@ -1729,21 +1656,14 @@ pub fn caption_close(ui: &mut egui::Ui, bar: Rect, id: egui::Id) -> bool {
     let r = Rect::from_min_size(Pos2::new(bar.right() - s(20.0), bar.top()), Vec2::splat(s(17.0)));
     let resp = ui.interact(r, id, egui::Sense::click());
     if resp.hovered() {
-        crate::popmenu::hot_bar(ui.painter(), r);
+        ui.painter().rect_filled(r, radius(), SUNKEN);
     }
     crate::tips::pointer_tip_inset(ui, &resp, crate::tips::TipImage::None, "", "Close", false, 3.0);
-    // The glyph (VM, Office 2007 Blue): an 8 × 7 cross of 2 px steps in
-    // (86, 125, 177), 4 px in and 5 down.
-    let o = r.min + Vec2::new(((r.width() - 9.0) / 2.0).floor(), ((r.height() - 7.0) / 2.0).floor());
-    let ink = Color32::from_rgb(86, 125, 177);
-    let run = |x0: f32, x1: f32, y: f32| ui.painter().rect_filled(Rect::from_min_max(o + Vec2::new(x0, y), o + Vec2::new(x1 + 1.0, y + 1.0)), 0.0, ink);
-    for (y, a, b) in [(0.0, 0.0, 6.0), (1.0, 1.0, 5.0), (5.0, 1.0, 5.0), (6.0, 0.0, 6.0)] {
-        run(a, a + 1.0, y);
-        run(b, b + 1.0, y);
-    }
-    run(2.0, 5.0, 2.0);
-    run(3.0, 4.0, 3.0);
-    run(2.0, 5.0, 4.0);
+    // The glyph: a 1.5 pt cross in `muted`.
+    let g = Rect::from_center_size(r.center(), Vec2::splat(crate::dpi::s(8.0)));
+    let st = Stroke::new(1.5f32, MUTED);
+    ui.painter().line_segment([g.left_top(), g.right_bottom()], st);
+    ui.painter().line_segment([g.right_top(), g.left_bottom()], st);
     resp.clicked()
 }
 
@@ -1775,10 +1695,10 @@ pub enum MsgIcon {
     Question,
 }
 
-/// A message box's client (VM, Windows 11's MessageBox): a white area —
+/// A message box's client (the layout is Windows' MessageBox, the look flat): a white area —
 /// the 32 px icon at (21, 23) (our drawing of the system icons), the text
 /// from x 61 centred on the icon's middle, 31 px clear at the right, at
-/// least 23 px above and below — over a 42 px (240) strip with the buttons
+/// least 23 px above and below — over a 42 px `sunken` strip with the buttons
 /// (75 × 23, 10 px down, 10 px apart, the last 15 px from the right edge);
 /// the first is the default one, with the focus rectangle. As the dialog
 /// manager runs it (VM): ← / → (↑ / ↓) move the focus along the buttons,
@@ -1812,11 +1732,13 @@ pub fn message_box(ui: &mut egui::Ui, icon: MsgIcon, text: &str, buttons: &[&str
     let white_h = (s(23.0) + side + s(23.0)).max(g.size().y + s(46.0)).ceil();
     let (client, _) = ui.allocate_exact_size(Vec2::new(w, white_h + s(42.0)), egui::Sense::hover());
     let white = Rect::from_min_size(client.min, Vec2::new(w, white_h));
-    ui.painter().rect_filled(white, 0.0, Color32::WHITE);
+    ui.painter().rect_filled(white, 0.0, WINDOW);
+    ui.painter().rect_filled(Rect::from_min_max(Pos2::new(client.left(), white.bottom()), client.max), 0.0, SUNKEN);
+    ui.painter().hline(client.left()..=client.right(), white.bottom() + 0.5, Stroke::new(1.0f32, BORDER));
     let cell = Rect::from_min_size(white.min + Vec2::new(s(21.0), s(23.0)), Vec2::splat(side));
     message_icon(ui.painter(), cell, icon);
     let mid = if g.size().y > side { white.center().y } else { cell.center().y };
-    ui.painter().galley(Pos2::new(white.left() + s(61.0), (mid - g.size().y / 2.0).round()), g, Color32::BLACK);
+    ui.painter().galley(Pos2::new(white.left() + s(61.0), (mid - g.size().y / 2.0).round()), g, TEXT);
     let mut pressed = None;
     let mut ids = Vec::new();
     let typed: Vec<String> = ui.input(|i| i.events.iter().filter_map(|e| if let egui::Event::Text(t) = e { Some(t.to_lowercase()) } else { None }).collect());
@@ -1836,7 +1758,7 @@ pub fn message_box(ui: &mut egui::Ui, icon: MsgIcon, text: &str, buttons: &[&str
                 let (all, one) = (w(label), w(&first));
                 let x0 = (face.center().x - all.x / 2.0).round();
                 let y = (face.center().y - all.y / 2.0).round() + all.y - 2.0;
-                ui.painter().rect_filled(Rect::from_min_max(Pos2::new(x0, y), Pos2::new(x0 + one.x.round(), y + 1.0)), 0.0, Color32::BLACK);
+                ui.painter().rect_filled(Rect::from_min_max(Pos2::new(x0, y), Pos2::new(x0 + one.x.round(), y + 1.0)), 0.0, TEXT);
             }
             if typed.iter().any(|t| *t == first.to_lowercase()) {
                 pressed = Some(k);
@@ -1902,72 +1824,34 @@ impl raw_window_handle::HasDisplayHandle for Owner {
     }
 }
 
-/// The focus rectangle: a dotted (13) frame, every other pixel (VM).
+/// The focus rectangle: a 1 pt `accent` outline, corners rounded 2 pt.
 pub fn focus_rect(p: &egui::Painter, r: Rect) {
-    let ink = Color32::from_gray(13);
-    let dot = |x: f32, y: f32| p.rect_filled(Rect::from_min_size(Pos2::new(x, y), Vec2::splat(1.0)), 0.0, ink);
-    let mut x = r.left();
-    while x < r.right() {
-        dot(x, r.top());
-        dot(x, r.bottom() - 1.0);
-        x += 2.0;
-    }
-    let mut y = r.top() + 2.0;
-    while y < r.bottom() - 1.0 {
-        dot(r.left(), y);
-        dot(r.right() - 1.0, y);
-        y += 2.0;
-    }
+    p.rect_stroke(r.shrink(0.5), 2.0, Stroke::new(1.0f32, ACCENT));
 }
 
-/// Our drawing of a system message icon in its 32 px cell, after Windows
-/// 11's (VM): the error a circle from (234, 98, 33) at its top to (218,
-/// 64, 6) with a white ✕; the question one from (26, 155, 225) to (9, 122,
-/// 205) with a white «?»; the exclamation a rounded triangle from (255,
-/// 203, 1) to (255, 190, 1), a (224, 152, 6) edge, a black «!».
+/// Our drawing of a message icon in its 32 pt cell, flat: the error a `visor`-red disc with a white ✕; the question
+/// an `accent` disc with a white «?»; the exclamation an amber rounded triangle with a dark «!».
 fn message_icon(p: &egui::Painter, r: Rect, icon: MsgIcon) {
     let c = r.center();
-    // The 32 px icon's drawing stretched with its cell at > 100 %.
+    // The 32 pt icon's drawing stretched with its cell at > 100 %.
     let k = r.width() / 32.0;
-    // A disc shaded top to bottom (a fan whose rim takes its height's colour).
-    let disc = |rad: f32, top: Color32, bottom: Color32| {
-        let mut mesh = egui::Mesh::default();
-        let at = |y: f32| top.lerp_to_gamma(bottom, ((y - (c.y - rad)) / (2.0 * rad)).clamp(0.0, 1.0));
-        mesh.colored_vertex(c, at(c.y));
-        let n = 48;
-        for k in 0..=n {
-            let a = k as f32 / n as f32 * std::f32::consts::TAU;
-            let q = c + Vec2::new(a.cos(), a.sin()) * rad;
-            mesh.colored_vertex(q, at(q.y));
-        }
-        for k in 1..=n as u32 {
-            mesh.add_triangle(0, k, k + 1);
-        }
-        p.add(mesh);
-    };
     match icon {
         MsgIcon::Error => {
-            disc(15.5 * k, Color32::from_rgb(234, 98, 33), Color32::from_rgb(218, 64, 6));
+            p.circle_filled(c, 15.5 * k, crate::theme::ERROR);
             let st = Stroke::new(2.5f32 * k, Color32::WHITE);
             p.line_segment([c + Vec2::new(-5.5, -5.5) * k, c + Vec2::new(5.5, 5.5) * k], st);
             p.line_segment([c + Vec2::new(-5.5, 5.5) * k, c + Vec2::new(5.5, -5.5) * k], st);
         }
         MsgIcon::Question => {
-            disc(15.5 * k, Color32::from_rgb(26, 155, 225), Color32::from_rgb(9, 122, 205));
-            p.text(c + Vec2::new(0.0, 0.5), egui::Align2::CENTER_CENTER, "?", egui::FontId::proportional(22.0 * k), Color32::WHITE);
+            p.circle_filled(c, 15.5 * k, ACCENT);
+            p.text(c + Vec2::new(0.0, 0.5), egui::Align2::CENTER_CENTER, "?", p.ctx().fonts(|f| crate::lanes::bold_font(f, 22.0 * k)).unwrap_or_else(|| egui::FontId::proportional(22.0 * k)), Color32::WHITE);
         }
         MsgIcon::Exclamation => {
+            let amber = crate::theme::WARNING;
             let (top, bl, br) = (Pos2::new(c.x, r.top() + 2.0), Pos2::new(r.left() + 2.0, r.bottom() - 3.0), Pos2::new(r.right() - 2.0, r.bottom() - 3.0));
-            let mut mesh = egui::Mesh::default();
-            mesh.colored_vertex(top, Color32::from_rgb(255, 203, 1));
-            mesh.colored_vertex(br, Color32::from_rgb(255, 190, 1));
-            mesh.colored_vertex(bl, Color32::from_rgb(255, 190, 1));
-            mesh.add_triangle(0, 1, 2);
-            p.add(mesh);
-            p.add(egui::Shape::closed_line(vec![top, br, bl], Stroke::new(1.5f32, Color32::from_rgb(224, 152, 6))));
-            let ink = Color32::from_rgb(30, 30, 30);
-            p.line_segment([Pos2::new(c.x, c.y - 6.0 * k), Pos2::new(c.x, c.y + 5.0 * k)], Stroke::new(2.5f32 * k, ink));
-            p.circle_filled(Pos2::new(c.x, c.y + 9.0 * k), 1.6 * k, ink);
+            p.add(egui::Shape::convex_polygon(vec![top, br, bl], amber, Stroke::new(3.0f32 * k, amber)));
+            p.line_segment([Pos2::new(c.x, c.y - 4.0 * k), Pos2::new(c.x, c.y + 5.0 * k)], Stroke::new(2.5f32 * k, Color32::WHITE));
+            p.circle_filled(Pos2::new(c.x, c.y + 9.0 * k), 1.6 * k, Color32::WHITE);
         }
     }
 }
@@ -2596,6 +2480,75 @@ mod tests {
     /// #78: the client's margin is 7 dialog units each way in its own unit
     /// (x by the width unit, y by the height unit): 11 × 11 px at 100 %,
     /// 12 × 14 at 125 %, 16 × 17 at 150 %.
+    /// The (fill, stroke colour) of the plain rectangles among `shapes`, nested shapes flattened.
+    fn rects(shapes: &[egui::epaint::ClippedShape]) -> Vec<(Color32, Color32)> {
+        fn walk(s: &egui::Shape, out: &mut Vec<(Color32, Color32)>) {
+            match s {
+                egui::Shape::Rect(r) => out.push((r.fill, if r.stroke.width > 0.0 { r.stroke.color } else { Color32::TRANSPARENT })),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        shapes.iter().for_each(|c| walk(&c.shape, &mut out));
+        out
+    }
+
+    fn run_frame(ctx: &egui::Context, events: Vec<egui::Event>, add: impl FnMut(&egui::Context)) -> Vec<(Color32, Color32)> {
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))), events, ..Default::default() };
+        rects(&ctx.run(raw, add).shapes)
+    }
+
+    /// The flat look: a push button has the pale `border` outline at rest and an `accent` one when it is the
+    /// default; a hovered one is filled `sunken`.
+    #[test]
+    fn a_push_button_has_the_pale_outline_and_the_default_one_the_accent() {
+        let r = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(75.0, 23.0));
+        let ctx = egui::Context::default();
+        let rest = run_frame(&ctx, vec![], |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                win_button(ui, r, "OK", false);
+                win_button(ui, r.translate(Vec2::new(100.0, 0.0)), "OK2", true);
+            });
+        });
+        let strokes = |v: &[(Color32, Color32)], c: Color32| v.iter().filter(|(_, s)| *s == c).count();
+        assert_eq!(strokes(&rest, crate::theme::BORDER), 1, "{rest:?}");
+        assert_eq!(strokes(&rest, crate::theme::ACCENT), 1, "{rest:?}");
+        // The pointer on it: the `sunken` fill.
+        let ctx = egui::Context::default();
+        let mut hovered = Vec::new();
+        for _ in 0..3 {
+            hovered = run_frame(&ctx, vec![egui::Event::PointerMoved(r.center())], |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    win_button(ui, r, "OK", false);
+                });
+            });
+        }
+        assert!(hovered.iter().any(|(f, s)| *f == crate::theme::SUNKEN && *s == Color32::TRANSPARENT), "{hovered:?}");
+    }
+
+    /// An edit field is white with the `border` outline, `accent` with the focus.
+    #[test]
+    fn an_edit_field_is_outlined_and_its_focus_ring_is_the_accent() {
+        let r = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(120.0, 20.0));
+        let ctx = egui::Context::default();
+        let mut text = String::from("12");
+        let id = egui::Id::new("ed");
+        let mut frame = |focus: bool| {
+            let t = &mut text;
+            run_frame(&ctx, vec![], |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    win_edit(ui, r, id, t, focus);
+                });
+            })
+        };
+        let plain = frame(false);
+        assert!(plain.iter().any(|(_, s)| *s == crate::theme::BORDER) && !plain.iter().any(|(_, s)| *s == crate::theme::ACCENT), "{plain:?}");
+        let _ = frame(true);
+        let focused = frame(false);
+        assert!(focused.iter().any(|(_, s)| *s == crate::theme::ACCENT), "{focused:?}");
+    }
+
     #[test]
     fn the_default_margin_is_seven_units_each_way() {
         for (dpi, want) in [(96, (11.0, 11.0)), (120, (12.0, 14.0)), (144, (16.0, 17.0))] {

@@ -436,16 +436,16 @@ impl App {
         if act.close {
             return;
         }
-        // A tabbed group frames its panes under the caption (VM: a (185,
-        // 208, 237) line, then 2 px of (213, 228, 242), at the top and
+        // A tabbed group frames its panes under the caption (a `BORDER`
+        // line, then 2 px of `SUNKEN`, at the top and
         // sides; 1 px of it at the bottom, the tab strip below). The
         // vector diagram's window stops a row short: white under it (VM;
         // the circle diagram's reaches the frame).
         if v.strip {
             let r = ui.available_rect_before_wrap();
             let pnt = ui.painter();
-            pnt.rect_filled(r, 0.0, egui::Color32::from_rgb(213, 228, 242));
-            let b = egui::Stroke::new(1.0f32, egui::Color32::from_rgb(185, 208, 237));
+            pnt.rect_filled(r, 0.0, crate::theme::SUNKEN);
+            let b = egui::Stroke::new(1.0f32, crate::theme::BORDER);
             pnt.px_hline(r.left()..=r.right() - 1.0, r.top(), b);
             pnt.px_vline(r.left(), r.top()..=r.bottom() - 1.0, b);
             pnt.px_vline(r.right() - 1.0, r.top()..=r.bottom() - 1.0, b);
@@ -1184,8 +1184,8 @@ impl App {
                 Edge::Top => egui::Rect::from_min_max(r.min, egui::pos2(r.right(), r.top() + x)),
                 Edge::Bottom => egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - x), r.max),
             };
-            let fill = crate::theme::alpha(60, 110, 200, 60);
-            let stroke = egui::Stroke::new(2.0f32, egui::Color32::from_rgb(60, 110, 200));
+            let fill = crate::theme::ACCENT.gamma_multiply(0.24);
+            let stroke = egui::Stroke::new(2.0f32, crate::theme::ACCENT);
             match (d, host) {
                 (Drop::Edge(e, outer), _) => {
                     let base = if outer { client } else { docs };
@@ -1346,13 +1346,12 @@ impl App {
             self.doc_list_open = false;
             // The active group last: what the frame keeps of a view this
             // pass is the active document's.
-            let bold = self.active;
             let active_g = self.active_doc().map_or(0, |d| d.mdi_group);
             for g in (0..n).filter(|&g| g != active_g).chain([active_g]) {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(self.mdi_rects[g]).id_salt(("fv_mdi_group", g)));
                 let front = self.group_front(g);
                 let real = std::mem::replace(&mut self.active, front);
-                self.doc_group_ui(&mut child, g, bold, g == active_g);
+                self.doc_group_ui(&mut child, g, g == active_g);
                 // Unless the group's own strip changed it.
                 if self.active == front {
                     self.active = real;
@@ -1367,23 +1366,22 @@ impl App {
     /// Tab group `g` in its part of the MDI area, its front document taken
     /// as the active one: the tab strip, the child frame in the tab's
     /// colour, the view (or the preview, in the active group), the border.
-    fn doc_group_ui(&mut self, ui: &mut egui::Ui, g: usize, bold: Option<usize>, front_is_active: bool) {
+    fn doc_group_ui(&mut self, ui: &mut egui::Ui, g: usize, front_is_active: bool) {
         let pal = crate::theme::palette();
         let edge = egui::Stroke::new(1.0f32, pal.line);
         egui::Frame::none().fill(pal.window).stroke(edge).inner_margin(egui::Margin::same(1.0)).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        // 20 px, 29 / 33 at 125 % / 150 % (VM: MFC's tab height from the
-        // system font).
+        // 23 pt (design 1): a 3 pt gap, the 19 pt tabs, the strip's 1 pt line.
         egui::TopBottomPanel::top(if g == 0 { egui::Id::new("fv_doc_tabs") } else { egui::Id::new(("fv_doc_tabs", g)) })
-            .exact_height(crate::dpi::measured(20.0, 29.0, 33.0))
+            .exact_height(crate::dpi::s(23.0))
             .show_separator_line(false)
             .frame(egui::Frame::none())
             .show_inside(ui, |ui| {
                 let r = ui.max_rect();
                 ui.painter().rect_filled(r, 0.0, pal.sunken);
                 ui.painter().hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0f32, pal.line));
-                self.doc_tabs(ui, g, bold);
+                self.doc_tabs(ui, g);
             });
         let (r, g, b) = crate::app::TAB_COLORS[self.active_doc().and_then(|d| d.tab_color).unwrap_or(0)];
         egui::CentralPanel::default()
@@ -1423,16 +1421,12 @@ impl App {
                     }
                 });
                 let p = ui.painter();
-                let line = |c: u8| egui::Stroke::new(1.0f32, egui::Color32::from_gray(c));
+                let line = egui::Stroke::new(1.0f32, crate::theme::LINE);
                 let (l, t, r_, b_) = (edge.left(), edge.top(), edge.right(), edge.bottom());
-                p.px_hline(l..=r_ - 1.0, t, line(160));
-                p.px_vline(l, t..=b_ - 1.0, line(160));
-                p.px_hline(l + 1.0..=r_ - 2.0, t + 1.0, line(105));
-                p.px_vline(l + 1.0, t + 1.0..=b_ - 2.0, line(105));
-                p.px_hline(l..=r_ - 1.0, b_ - 1.0, line(255));
-                p.px_vline(r_ - 1.0, t..=b_ - 1.0, line(255));
-                p.px_hline(l + 1.0..=r_ - 2.0, b_ - 2.0, line(227));
-                p.px_vline(r_ - 2.0, t + 1.0..=b_ - 2.0, line(227));
+                p.px_hline(l..=r_ - 1.0, t, line);
+                p.px_vline(l, t..=b_ - 1.0, line);
+                p.px_hline(l..=r_ - 1.0, b_ - 1.0, line);
+                p.px_vline(r_ - 1.0, t..=b_ - 1.0, line);
             });
         });
     }
@@ -1565,7 +1559,7 @@ impl App {
                 if below < content.bottom() {
                     use crate::oscgeom::PixelLines;
                     let x = content.left() + (content.width() / 2.0).floor();
-                    ui.painter().with_clip_rect(content).px_vline(x, below..=content.bottom(), egui::Stroke::new(1.0f32, egui::Color32::from_rgb(185, 208, 237)));
+                    ui.painter().with_clip_rect(content).px_vline(x, below..=content.bottom(), egui::Stroke::new(1.0f32, crate::theme::BORDER));
                 }
                 ui.data_mut(|d| d.insert_temp(sid, (off, h)));
             });
@@ -1578,12 +1572,12 @@ impl App {
         let grid_menu = (ui.rect_contains_pointer(grid.response.rect) && ui.input(|i| i.pointer.secondary_clicked())).then(|| ui.ctx().pointer_interact_pos()).flatten();
         let strip_col = crate::theme::SPLITTER;
         egui::CentralPanel::default().frame(egui::Frame::none()).show_inside(ui, |ui| {
-            // The splitter (VM): a 1 px (100, 100, 100) line under the grid,
+            // The splitter: a 1 px `LINE` line under the grid,
             // then 5 px of the frame's splitter brush (`0x438110`).
             ui.spacing_mut().item_spacing.y = 0.0;
             let (strip, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), egui::Sense::hover());
             ui.painter().rect_filled(strip, 0.0, strip_col);
-            ui.painter().px_hline(strip.x_range(), strip.top(), egui::Stroke::new(1.0f32, egui::Color32::from_gray(100)));
+            ui.painter().px_hline(strip.x_range(), strip.top(), egui::Stroke::new(1.0f32, crate::theme::LINE));
             // The plane window: its border at the sides and bottom (its top
             // is the line above the strip), a white column before the
             // toolbar (VM); the plane drawn in its client area.
@@ -1612,11 +1606,10 @@ impl App {
     /// its parameters as text rows; an edit re-evaluates the whole block.
     fn char_side_panel(&mut self, ui: &mut egui::Ui, pane: Pane) {
         const TEXT: egui::Color32 = egui::Color32::from_rgb(40, 40, 40);
-        // CMFCPropertyGridCtrl as the VM shows it (Office 2007 Blue): 17 px
-        // rows (16 + a (185, 208, 237) line), the name column half the
-        // width, names 6 px in (a group's and its parameters' 22 px, past
-        // the expand box), the selected row's name cell filled (180, 201,
-        // 233) with the focus, (213, 228, 242) without.
+        // The property grid, flat: 17 px rows (16 + a `BORDER` rule), the
+        // name column half the width, names 6 px in (a group's and its
+        // parameters' 22 px, past the expand box), the selected row's name
+        // cell filled `CHECKED` with the focus, `SUNKEN` without.
         let w = ui.available_width();
         let name_w = (w / 2.0).floor();
         // The rows follow the grid's font, the MFC global font of the
@@ -1625,13 +1618,13 @@ impl App {
         let row_h = grid_row_h();
         // Rows edge to edge (VM: a 17 px pitch).
         ui.spacing_mut().item_spacing.y = 0.0;
-        let line = egui::Stroke::new(1.0f32, egui::Color32::from_rgb(185, 208, 237));
+        let line = egui::Stroke::new(1.0f32, crate::theme::BORDER);
         let sel_id = ui.id().with("fv_grid_sel");
         let focus_id = ui.id().with("fv_grid_focus");
         // The rebuild selects «Тип блока» (`0x407750`).
         let selected: egui::Id = ui.data(|d| d.get_temp(sel_id)).unwrap_or(sel_id.with("type"));
         let focused = ui.data(|d| d.get_temp::<bool>(focus_id)).unwrap_or(false);
-        let sel_fill = if focused { egui::Color32::from_rgb(180, 201, 233) } else { egui::Color32::from_rgb(213, 228, 242) };
+        let sel_fill = if focused { crate::theme::CHECKED } else { crate::theme::SUNKEN };
         let select: std::cell::Cell<Option<egui::Id>> = std::cell::Cell::new(None);
         // One grid row: the name cell and the rect left for the value.
         let row = |ui: &mut egui::Ui, key: egui::Id, name: &str, bold: bool, indent: f32, group: bool| -> (egui::Rect, egui::Rect) {
@@ -1679,10 +1672,10 @@ impl App {
         let at_text = egui::pos2(vr.left() + 4.0, vr.center().y);
         let font12 = egui::FontId::proportional(crate::dpi::font(12.0));
         if type_edit.is_some() {
-            let gal = ui.painter().layout_no_wrap(shown.clone(), font12.clone(), egui::Color32::WHITE);
+            let gal = ui.painter().layout_no_wrap(shown.clone(), font12.clone(), crate::theme::TEXT);
             let r = egui::Align2::LEFT_CENTER.anchor_size(at_text, gal.size());
-            ui.painter().with_clip_rect(vr).rect_filled(r, 0.0, egui::Color32::from_rgb(0, 120, 215));
-            ui.painter().with_clip_rect(vr).galley(r.min, gal, egui::Color32::WHITE);
+            ui.painter().with_clip_rect(vr).rect_filled(r, 0.0, crate::theme::SELECTION);
+            ui.painter().with_clip_rect(vr).galley(r.min, gal, crate::theme::TEXT);
         } else {
             ui.painter().with_clip_rect(vr).text(at_text, egui::Align2::LEFT_CENTER, &shown, font12, TEXT);
         }
@@ -1751,14 +1744,13 @@ impl App {
             let open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(true);
             let (r, _) = row(ui, sel_id.with(("group", *ci)), name, true, crate::dpi::s(22.0), true);
             order.push((sel_id.with(("group", *ci)), GridRow::Group(open_id, open, *ci)));
-            // The expand box (9 × 9 at +4, top + 3: a (145, 145, 145)
-            // frame round a light gradient, the sign in (75, 99, 167)) and
-            // the visibility box.
+            // The expand box (9 × 9 at +4, top + 3: a flat `border` frame on
+            // white, the sign in `TEXT`) and the visibility box.
             // (centred in a taller row at > 100 %)
             let toggle = egui::Rect::from_min_size(egui::pos2(r.left() + 4.0, r.top() + 3.0 + ((r.height() - 17.0) / 2.0).floor()), egui::vec2(9.0, 9.0));
-            crate::lanes::gradient(ui.painter(), toggle, egui::Color32::from_rgb(250, 251, 251), egui::Color32::from_gray(227));
-            ui.painter().px_rect_stroke(toggle, 0.0, egui::Stroke::new(1.0f32, egui::Color32::from_gray(145)));
-            let sign = egui::Stroke::new(1.0f32, egui::Color32::from_rgb(75, 99, 167));
+            ui.painter().rect_filled(toggle, 0.0, crate::theme::WINDOW);
+            ui.painter().px_rect_stroke(toggle, 0.0, egui::Stroke::new(1.0f32, crate::theme::LINE));
+            let sign = egui::Stroke::new(1.0f32, crate::theme::TEXT);
             let c = toggle.center();
             ui.painter().px_hline(c.x - 2.0..=c.x + 2.0, c.y, sign);
             if !open {
@@ -1783,7 +1775,7 @@ impl App {
                 ui.painter().rect_filled(bx, 0.0, egui::Color32::from_rgb(ir, ig, ib));
                 ui.painter().px_rect_stroke(bx, 0.0, egui::Stroke::new(1.0f32, st.color));
                 if st.visible {
-                    let tick = egui::Stroke::new(1.5f32, egui::Color32::from_rgb(71, 92, 148));
+                    let tick = egui::Stroke::new(1.5f32, crate::theme::ACCENT);
                     ui.painter().line_segment([bx.left_center() + egui::vec2(2.5, 0.0), egui::pos2(bx.left() + 5.0, bx.bottom() - 3.0)], tick);
                     ui.painter().line_segment([egui::pos2(bx.left() + 5.0, bx.bottom() - 3.0), egui::pos2(bx.right() - 2.5, bx.top() + 2.5)], tick);
                 }
@@ -2180,10 +2172,9 @@ pub(crate) fn pane_title(p: Pane) -> &'static str {
 /// A docking container: the panes sit 2 px inside it, against the
 /// splitters (MFC's docking bars), not egui's 8 px panel margin; a group
 /// beside another inside the container adds none.
-/// A diagram window's WS_BORDER: 1 px of COLOR_WINDOWFRAME (VM: (100, 100,
-/// 100)) on the sides asked for — top, left, right, bottom.
+/// A diagram window's border: 1 px of `line` on the sides asked for — top, left, right, bottom.
 fn window_border(ui: &egui::Ui, r: egui::Rect, [top, left, right, bottom]: [bool; 4]) {
-    let st = egui::Stroke::new(1.0f32, egui::Color32::from_gray(100));
+    let st = egui::Stroke::new(1.0f32, crate::theme::LINE);
     let p = ui.painter();
     if top {
         p.px_hline(r.left()..=r.right() - 1.0, r.top(), st);
@@ -2235,24 +2226,17 @@ fn grip(ui: &mut egui::Ui, id: egui::Id, edge: crate::docking::Edge, size: f32, 
     None
 }
 
-/// A smart-docking marker in the VS2008 look (VM): a rounded box, white
-/// at the top to light grey, a grey edge, and a small blue-grey triangle on
-/// the box's inner side pointing to its edge; the centre one a small pane.
-/// Hot: a light blue face.
+/// A smart-docking marker, flat: a white rounded box with a `border` outline (`checked` fill and `accent` outline
+/// while hot) and a small `accent` triangle on the box's inner side pointing to its edge; the centre one a small
+/// pane.
 fn dock_marker(p: &egui::Painter, r: egui::Rect, d: crate::docking::Drop, on: bool) {
     use crate::docking::{Drop, Edge};
-    use egui::{pos2, Color32};
+    use crate::theme::{ACCENT, BORDER, CHECKED, WINDOW};
+    use egui::pos2;
     let r = r.shrink(2.0);
-    let (top, bottom) = if on { (Color32::from_rgb(232, 240, 252), Color32::from_rgb(196, 214, 240)) } else { (Color32::from_rgb(252, 252, 252), Color32::from_rgb(222, 224, 228)) };
-    let mut mesh = egui::Mesh::default();
-    for (q, c) in [(r.left_top(), top), (r.right_top(), top), (r.right_bottom(), bottom), (r.left_bottom(), bottom)] {
-        mesh.colored_vertex(q, c);
-    }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    p.add(egui::Shape::mesh(mesh));
-    p.rect_stroke(r, 4.0, egui::Stroke::new(1.0f32, Color32::from_rgb(166, 170, 178)));
-    let ink = Color32::from_rgb(112, 132, 188);
+    p.rect_filled(r, crate::theme::RADIUS, if on { CHECKED } else { WINDOW });
+    p.rect_stroke(r, crate::theme::RADIUS, egui::Stroke::new(1.0f32, if on { ACCENT } else { BORDER }));
+    let ink = ACCENT;
     let (c, h) = (r.center(), 5.0);
     let edge = match d {
         Drop::Edge(e, _) | Drop::Beside(e) => Some(e),
@@ -2265,7 +2249,7 @@ fn dock_marker(p: &egui::Painter, r: egui::Rect, d: crate::docking::Drop, on: bo
         Some(Edge::Right) => [pos2(r.left() + 7.0, c.y - h), pos2(r.left() + 7.0, c.y + h), pos2(r.left() + 7.0 + h, c.y)],
         None => {
             let w = egui::Rect::from_center_size(c, egui::vec2(16.0, 14.0));
-            p.rect(w, 0.0, Color32::WHITE, egui::Stroke::new(1.0f32, ink));
+            p.rect(w, 0.0, WINDOW, egui::Stroke::new(1.0f32, ink));
             p.rect_filled(egui::Rect::from_min_size(w.min, egui::vec2(16.0, 3.0)), 0.0, ink);
             return;
         }
@@ -2381,41 +2365,24 @@ fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pin
     act
 }
 
-/// An auto-hide strip button in `rect`: the pane's title, written down a
-/// side strip or along a top / bottom one. The front pane of its group is
-/// the warm gradient (VM: (255, 243, 199) to (255, 220, 122), across a side
-/// strip left to right, down a bottom one bottom to top), the others the
-/// strip's own colour; every one framed (185, 208, 237).
+/// An auto-hide strip button in `rect`, flat: the pane's title, written down a side strip or along a top / bottom
+/// one. The front pane of its group (and a hot one) on `checked` with an `accent` outline, the others on `sunken`
+/// with a `border` one; the ink `text`.
 fn strip_button(p: &egui::Painter, rect: egui::Rect, title: &str, vertical: bool, front: bool, hot: bool) {
-    use egui::epaint::{Mesh, Vertex, WHITE_UV};
+    use crate::theme::{ACCENT, BORDER, CHECKED, SUNKEN, TEXT};
     let font = egui::FontId::proportional(crate::dpi::font(11.0));
-    let ink = egui::Color32::from_rgb(30, 30, 30);
-    let galley = p.layout_no_wrap(title.to_owned(), font, ink);
-    let frame = egui::Color32::from_rgb(185, 208, 237);
-    let (light, dark) = if front || hot { (egui::Color32::from_rgb(255, 243, 199), egui::Color32::from_rgb(255, 220, 122)) } else { (egui::Color32::from_rgb(213, 228, 242), egui::Color32::from_rgb(196, 220, 250)) };
-    let inner = rect.shrink(1.0);
-    let mut mesh = Mesh::default();
-    // The light end first: the left of a side strip, the bottom of the
-    // others.
-    let (c, pts) = if vertical {
-        ([light, dark, dark, light], [inner.left_top(), inner.right_top(), inner.right_bottom(), inner.left_bottom()])
-    } else {
-        ([dark, dark, light, light], [inner.left_top(), inner.right_top(), inner.right_bottom(), inner.left_bottom()])
-    };
-    for (pos, color) in pts.into_iter().zip(c) {
-        mesh.vertices.push(Vertex { pos, uv: WHITE_UV, color });
-    }
-    mesh.indices.extend([0, 1, 2, 0, 2, 3]);
-    p.add(mesh);
-    p.rect_stroke(rect, 0.0, egui::Stroke::new(1.0f32, frame));
+    let galley = p.layout_no_wrap(title.to_owned(), font, TEXT);
+    let on = front || hot;
+    p.rect_filled(rect, 0.0, if on { CHECKED } else { SUNKEN });
+    p.rect_stroke(rect, 0.0, egui::Stroke::new(1.0f32, if on { ACCENT } else { BORDER }));
     // A stub's title starts at its edge and is cut by it.
     let text = p.with_clip_rect(rect);
     let lead = if front { 8.0 } else { 3.0 };
     if vertical {
         let at = egui::pos2(rect.center().x + galley.size().y / 2.0, rect.top() + lead);
-        text.add(egui::epaint::TextShape::new(at, galley, ink).with_angle(std::f32::consts::FRAC_PI_2));
+        text.add(egui::epaint::TextShape::new(at, galley, TEXT).with_angle(std::f32::consts::FRAC_PI_2));
     } else {
-        text.galley(rect.left_center() + egui::vec2(lead, -galley.size().y / 2.0), galley, ink);
+        text.galley(rect.left_center() + egui::vec2(lead, -galley.size().y / 2.0), galley, TEXT);
     }
 }
 
