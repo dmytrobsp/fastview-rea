@@ -31,7 +31,7 @@ fn the_two_versions_differ_in_names_only() {
         assert_eq!(u.id, e.id);
         assert!(!u.name.is_empty() && !e.name.is_empty());
         assert_ne!(u.name, u.id, "{}: the Ukrainian name is a translation of the id", u.id);
-        assert!(e.name.is_ascii(), "{}: the English name is Latin: {}", u.id, e.name);
+        assert!(e.name.chars().all(|c| c.is_ascii() || c == '×'), "{}: the English name is Latin (the multiplication sign aside): {}", u.id, e.name);
         assert_eq!(u.characteristics.len(), e.characteristics.len(), "{}", u.id);
         for (uc, ec) in u.characteristics.iter().zip(&e.characteristics) {
             assert_eq!(uc.id, ec.id);

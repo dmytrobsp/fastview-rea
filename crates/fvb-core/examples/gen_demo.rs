@@ -4,7 +4,7 @@
 //! Usage: `cargo run -p fvb-core --example gen_demo -- <out_stem> [en]`
 //! writes `<out_stem>.cfg` and `<out_stem>.dat` (ASCII). The station name is Ukrainian, or English with `en`; the
 //! `.cfg` is UTF-8 with a BOM, so every reader takes it as UTF-8 (the bundled `assets/demo/` files are these, one
-//! per language, with one shared `.dat`).
+//! pair per language, `demo_fault.<lang>.cfg` + `.dat`, with identical data).
 
 use std::f64::consts::PI;
 use std::io::Write;

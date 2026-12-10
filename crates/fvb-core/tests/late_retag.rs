@@ -63,7 +63,7 @@ fn channel_references_after_an_analysis_function_read_the_late_value() {
 }
 
 const CFG: &str = include_str!("../../../assets/demo/demo_fault.uk.cfg");
-const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.dat");
+const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.uk.dat");
 
 #[test]
 fn a_primary_stored_channel_reads_its_late_series() {

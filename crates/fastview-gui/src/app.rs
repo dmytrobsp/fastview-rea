@@ -63,7 +63,7 @@ pub fn load_libraries(lang: &str) -> (Library, String, bool) {
     }
     (lib, names.join(", "), false)
 }
-/// The demo record's `.cfg` in Ukrainian (the station name) and in English; the samples are the same file.
+/// The demo record's `.cfg` in Ukrainian (the station name) and in English; each has its own `.dat` (COMTRADE pairs the files by name) with the same samples.
 pub const DEMO_CFG: &str = without_bom(include_str!("../../../assets/demo/demo_fault.uk.cfg"));
 pub const DEMO_CFG_EN: &str = without_bom(include_str!("../../../assets/demo/demo_fault.en.cfg"));
 
@@ -81,15 +81,17 @@ const fn without_bom(text: &str) -> &str {
         text
     }
 }
-pub const DEMO_DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.dat");
+pub const DEMO_DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.uk.dat");
+/// The English demo's samples: the same data as [`DEMO_DAT`], in the file COMTRADE pairs with `demo_fault.en.cfg`.
+pub const DEMO_DAT_EN: &[u8] = include_bytes!("../../../assets/demo/demo_fault.en.dat");
 
 /// The demo record of the interface language `lang` (English for any language but Ukrainian), as the loader would
 /// make it from a UTF-8 file: the names are UTF-8 whatever the program encoding (`text_enc`), so the station reads
 /// back exactly and a save writes it in UTF-8 with a BOM that the next open recognises (a `.cfg` of revision 1999 is
 /// otherwise read in the program's encoding, which turned the Cyrillic station into mojibake).
 pub fn demo_record(lang: &str) -> Result<Oscillogram, fvb_core::comtrade::ComtradeError> {
-    let cfg = if lang == "uk" { DEMO_CFG } else { DEMO_CFG_EN };
-    let mut osc = fvb_core::comtrade::parse(cfg, DEMO_DAT)?;
+    let (cfg, dat) = if lang == "uk" { (DEMO_CFG, DEMO_DAT) } else { (DEMO_CFG_EN, DEMO_DAT_EN) };
+    let mut osc = fvb_core::comtrade::parse(cfg, dat)?;
     osc.text_enc = Some(Encoding::Utf8);
     osc.text_bom = true;
     Ok(osc)
@@ -4681,7 +4683,7 @@ mod tests {
         app.finish_load(&osc, open_file(&osc, Encoding::Cp1251, None));
         assert_eq!(app.docs.len(), n);
         assert_eq!(app.dlg.alert(), Some(want.as_str()));
-        let mut d = Doc::new(fvb_core::comtrade::parse(include_str!("../../../assets/demo/demo_fault.uk.cfg"), include_bytes!("../../../assets/demo/demo_fault.dat")).unwrap(), "d".into());
+        let mut d = Doc::new(fvb_core::comtrade::parse(include_str!("../../../assets/demo/demo_fault.uk.cfg"), include_bytes!("../../../assets/demo/demo_fault.uk.dat")).unwrap(), "d".into());
         d.path = Some(osc);
         assert!(!d.comments_allowed());
         let _ = std::fs::remove_dir_all(&dir);

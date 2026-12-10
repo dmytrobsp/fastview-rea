@@ -5,7 +5,7 @@
 use fvb_core::comtrade::{self, detect_codepage, encode_text, format_stamp, raw_stamp, recode, Encoding};
 
 const CFG: &str = include_str!("../../../assets/demo/demo_fault.uk.cfg");
-const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.dat");
+const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.uk.dat");
 
 #[test]
 fn loader_keeps_station_device_and_stamps() {

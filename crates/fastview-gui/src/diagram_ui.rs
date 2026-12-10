@@ -3080,7 +3080,7 @@ mod tests {
             .replacen(",,V,", ",,кВ,", 2)
             .replacen(",,V,", ",,B,", 1)
             .replace(",,A,", ",,кА,");
-        let osc = fvb_core::comtrade::parse(&cfg, include_bytes!("../../../assets/demo/demo_fault.dat")).unwrap();
+        let osc = fvb_core::comtrade::parse(&cfg, include_bytes!("../../../assets/demo/demo_fault.uk.dat")).unwrap();
         assert_eq!((osc.analog[0].unit.as_str(), osc.analog[0].unit_mult), ("V", 1000.0));
         assert_eq!(osc.analog[3].raw_unit, "кА");
         assert_eq!(osc.analog[2].unit, "B", "a Latin B is no volt");
@@ -3114,7 +3114,7 @@ mod tests {
         assert!(crate::chandlg::cell(d, ChanKey::Analog(3), 3).is_some());
         assert!(crate::chandlg::cell(d, ChanKey::Analog(2), 3).is_none());
         // Values are in base units: kV scaled by 1000.
-        let raw = fvb_core::comtrade::parse(include_str!("../../../assets/demo/demo_fault.uk.cfg"), include_bytes!("../../../assets/demo/demo_fault.dat")).unwrap();
+        let raw = fvb_core::comtrade::parse(include_str!("../../../assets/demo/demo_fault.uk.cfg"), include_bytes!("../../../assets/demo/demo_fault.uk.dat")).unwrap();
         assert!((d.osc.analog[1].samples[1] - 1000.0 * raw.analog[1].samples[1]).abs() < 1e-6);
     }
 

@@ -433,7 +433,7 @@
   </block>     
   
   <block id="Защита трансформаторов" name="Захист трансформаторів">
-   <characteristic id="ДТО" name="Диференційна відсічка" dimension="DIF">
+   <characteristic id="ДТО" name="Диференційна струмова відсічка" dimension="DIF">
       <parameter name="ДТО_РТ" default="5.00"/>
       <var name="DtoRt" expression="ДТО_РТ"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -524,7 +524,7 @@
   </block>
   
        <block id="Защита шин и ошиновок" name="Захист шин та ошинувань">
-   <characteristic id="ДТО" name="Диференційна відсічка" dimension="DIF">
+   <characteristic id="ДТО" name="Диференційна струмова відсічка" dimension="DIF">
       <parameter name="ДТО_РТ" default="5.00"/>
       <var name="DtoRt" expression="ДТО_РТ"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -580,7 +580,7 @@
   </block>
   
        <block id="Защита линии" name="Захист лінії (диференційний)">
-   <characteristic id="ДТО" name="Диференційна відсічка" dimension="DIF">
+   <characteristic id="ДТО" name="Диференційна струмова відсічка" dimension="DIF">
       <parameter name="ДТО_РТ" default="10.00"/>
       <var name="DtoRt" expression="ДТО_РТ"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -649,7 +649,7 @@
     </block>
   
      <block id="Защита генераторов" name="Захист генераторів">
-   <characteristic id="ДТО" name="Диференційна відсічка" dimension="DIF">
+   <characteristic id="ДТО" name="Диференційна струмова відсічка" dimension="DIF">
       <parameter name="ДТО_РТ" default="5.00"/>
       <var name="DtoRt" expression="ДТО_РТ"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -716,7 +716,7 @@
   </block>
     
        <block id="Защита двигателей" name="Захист двигунів">
-   <characteristic id="ДТО" name="Диференційна відсічка" dimension="DIF">
+   <characteristic id="ДТО" name="Диференційна струмова відсічка" dimension="DIF">
       <parameter name="ДТО_РТ" default="15.00"/>
       <var name="DtoRt" expression="ДТО_РТ"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -817,7 +817,7 @@
       <circle mode="on" radius="R" xcenter="0" ycenter="-(ЗПВ_Zсм+R)"/>
       <circle mode="off" radius="1.05*R" xcenter="0" ycenter="-(ЗПВ_Zсм+R)"/>
     </characteristic>
-	<characteristic id="ДТО" name="Диференційна відсічка" dimension="DIF">
+	<characteristic id="ДТО" name="Диференційна струмова відсічка" dimension="DIF">
       <parameter name="ДТО_I" default="5.00"/>
       <var name="DtoRt" expression="ДТО_I"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -900,7 +900,7 @@
   </block>
   
   <block id="Защита трансформаторов (с 2025 г.в.)" name="Захист трансформаторів (з 2025 р.в.)">
-   <characteristic id="ДТО" name="Диференційна відсічка" dimension="DIF">
+   <characteristic id="ДТО" name="Диференційна струмова відсічка" dimension="DIF">
       <parameter name="ДТО_I" default="5.00"/>
       <var name="DtoRt" expression="ДТО_I"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -1564,7 +1564,7 @@
       <circle mode="on" radius="R" xcenter="0" ycenter="-(ЗПВ_Zсм+R)"/>
       <circle mode="off" radius="1.05*R" xcenter="0" ycenter="-(ЗПВ_Zсм+R)"/>
     </characteristic>
-	<characteristic id="ДТО" name="Диференційна відсічка" dimension="DIF">
+	<characteristic id="ДТО" name="Диференційна струмова відсічка" dimension="DIF">
       <parameter name="ДТО_I" default="5.00"/>
       <var name="DtoRt" expression="ДТО_I"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>

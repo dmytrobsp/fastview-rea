@@ -349,7 +349,7 @@
     </characteristic>
    </block>
    
-   <block id="Защита контактной сети 27,5 и 2х25 кВ" name="Traction network protection 27.5 and 2x25 kV">
+   <block id="Защита контактной сети 27,5 и 2х25 кВ" name="Overhead contact line protection 27.5 and 2×25 kV">
     <characteristic id="Четырехугольная характеристика" name="Quadrilateral characteristic" dimension="OHM">
       <parameter name="Zср" default="10.0"/>
       <parameter name="Ксм" default="0.00"/>
@@ -433,7 +433,7 @@
   </block>     
   
   <block id="Защита трансформаторов" name="Transformer protection">
-   <characteristic id="ДТО" name="Differential instantaneous" dimension="DIF">
+   <characteristic id="ДТО" name="Instantaneous differential" dimension="DIF">
       <parameter name="ДТО_РТ" default="5.00"/>
       <var name="DtoRt" expression="ДТО_РТ"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -448,7 +448,7 @@
         <line x="1" y="DtoRtV"/>
       </polypoint>
   </characteristic>
-   <characteristic id="Грубая ДЗТ" name="Coarse differential protection" dimension="DIF">
+   <characteristic id="Грубая ДЗТ" name="Differential protection, high-set stage" dimension="DIF">
       <parameter name="ДЗТ_нач" default="0.40"/>
       <parameter name="ДЗТ_Кт2" default="0.50"/>
       <parameter name="ДЗТ_Кт3" default="0.70"/>
@@ -524,7 +524,7 @@
   </block>
   
        <block id="Защита шин и ошиновок" name="Busbar protection">
-   <characteristic id="ДТО" name="Differential instantaneous" dimension="DIF">
+   <characteristic id="ДТО" name="Instantaneous differential" dimension="DIF">
       <parameter name="ДТО_РТ" default="5.00"/>
       <var name="DtoRt" expression="ДТО_РТ"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -580,7 +580,7 @@
   </block>
   
        <block id="Защита линии" name="Line protection (differential)">
-   <characteristic id="ДТО" name="Differential instantaneous" dimension="DIF">
+   <characteristic id="ДТО" name="Instantaneous differential" dimension="DIF">
       <parameter name="ДТО_РТ" default="10.00"/>
       <var name="DtoRt" expression="ДТО_РТ"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -649,7 +649,7 @@
     </block>
   
      <block id="Защита генераторов" name="Generator protection">
-   <characteristic id="ДТО" name="Differential instantaneous" dimension="DIF">
+   <characteristic id="ДТО" name="Instantaneous differential" dimension="DIF">
       <parameter name="ДТО_РТ" default="5.00"/>
       <var name="DtoRt" expression="ДТО_РТ"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -716,7 +716,7 @@
   </block>
     
        <block id="Защита двигателей" name="Motor protection">
-   <characteristic id="ДТО" name="Differential instantaneous" dimension="DIF">
+   <characteristic id="ДТО" name="Instantaneous differential" dimension="DIF">
       <parameter name="ДТО_РТ" default="15.00"/>
       <var name="DtoRt" expression="ДТО_РТ"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -752,7 +752,7 @@
       </polypoint>
   </characteristic>
     
-     <characteristic id="Грубая ДЗТ" name="Coarse differential protection" dimension="DIF">
+     <characteristic id="Грубая ДЗТ" name="Differential protection, high-set stage" dimension="DIF">
       <parameter name="ДЗТ_нач" default="5.00"/>
       <parameter name="ДЗТ_Кт" default="0.50"/>
       <var name="DztNach" expression="ДЗТ_нач"/>
@@ -789,7 +789,7 @@
   </characteristic>
   </block>  
   
-  <block id="Защита электродвигателей (с 2025 г.в.)" name="Electric motor protection (2025 onwards)">
+  <block id="Защита электродвигателей (с 2025 г.в.)" name="Electric motor protection (from 2025)">
     <characteristic id="1 ступень защиты от асинхронного режима без потери возбуждения" name="Out-of-step protection without loss of excitation, stage 1" dimension="OHM">
       <parameter name="ЗАР1_Zср" default="50.0"/>
       <parameter name="ЗАР1_Zсм" default="2.0"/>
@@ -817,7 +817,7 @@
       <circle mode="on" radius="R" xcenter="0" ycenter="-(ЗПВ_Zсм+R)"/>
       <circle mode="off" radius="1.05*R" xcenter="0" ycenter="-(ЗПВ_Zсм+R)"/>
     </characteristic>
-	<characteristic id="ДТО" name="Differential instantaneous" dimension="DIF">
+	<characteristic id="ДТО" name="Instantaneous differential" dimension="DIF">
       <parameter name="ДТО_I" default="5.00"/>
       <var name="DtoRt" expression="ДТО_I"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -899,8 +899,8 @@
   </characteristic>
   </block>
   
-  <block id="Защита трансформаторов (с 2025 г.в.)" name="Transformer protection (2025 onwards)">
-   <characteristic id="ДТО" name="Differential instantaneous" dimension="DIF">
+  <block id="Защита трансформаторов (с 2025 г.в.)" name="Transformer protection (from 2025)">
+   <characteristic id="ДТО" name="Instantaneous differential" dimension="DIF">
       <parameter name="ДТО_I" default="5.00"/>
       <var name="DtoRt" expression="ДТО_I"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -966,7 +966,7 @@
   </characteristic>   
   </block>
   
-  <block id="Защита фидеров контактной сети 10 кВ (с 2025 г.в.)" name="Traction network feeder protection 10 kV (2025 onwards)">
+  <block id="Защита фидеров контактной сети 10 кВ (с 2025 г.в.)" name="Overhead contact line feeder protection 10 kV (from 2025)">
   <characteristic id="Характеристика Сектор ДЗМФ 1 ступень" name="Sector characteristic, multi-phase distance stage 1" dimension="OHM">
       <parameter name="ДЗМФ1_Zср" default="10.0"/>
       <parameter name="ДЗМФ1_Ф1" default="5"/>
@@ -1030,7 +1030,7 @@
   </characteristic>   
   </block>
   
-  <block id="Защита линий 6-35 кВ (с 2025 г.в.)" name="Line protection 6-35 kV (2025 onwards)">
+  <block id="Защита линий 6-35 кВ (с 2025 г.в.)" name="Line protection 6-35 kV (from 2025)">
    <characteristic id="ДЗМФ1 ступень" name="Multi-phase distance, stage 1" dimension="OHM">
       <parameter name="ДЗМФ1_Nхар" default="2"/>
       <parameter name="ДЗМФ1_Zcp" default="5.0"/>
@@ -1536,7 +1536,7 @@
   </characteristic>  
  </block>
     
-  <block id="Защита генераторов (с 2025 г.в.)" name="Generator protection (2025 onwards)">
+  <block id="Защита генераторов (с 2025 г.в.)" name="Generator protection (from 2025)">
     <characteristic id="1 ступень защиты от асинхронного режима без потери возбуждения" name="Out-of-step protection without loss of excitation, stage 1" dimension="OHM">
       <parameter name="ЗАР1_Zср" default="50.0"/>
       <parameter name="ЗАР1_Zсм" default="2.0"/>
@@ -1564,7 +1564,7 @@
       <circle mode="on" radius="R" xcenter="0" ycenter="-(ЗПВ_Zсм+R)"/>
       <circle mode="off" radius="1.05*R" xcenter="0" ycenter="-(ЗПВ_Zсм+R)"/>
     </characteristic>
-	<characteristic id="ДТО" name="Differential instantaneous" dimension="DIF">
+	<characteristic id="ДТО" name="Instantaneous differential" dimension="DIF">
       <parameter name="ДТО_I" default="5.00"/>
       <var name="DtoRt" expression="ДТО_I"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -1644,7 +1644,7 @@
       </polypoint>
   </characteristic>
   </block>
-  <block id="Защита генераторов 0.4 кВ (с 2025 г.в.)" name="Generator protection 0.4 kV (2025 onwards)">
+  <block id="Защита генераторов 0.4 кВ (с 2025 г.в.)" name="Generator protection 0.4 kV (from 2025)">
    <characteristic id="ДЗТ НП" name="Zero-sequence differential protection" dimension="DIF">
       <parameter name="ДЗТ_НП_нач" default="0.30"/>      
       <parameter name="ДЗТ_НП_Кторм" default="0.30"/>
@@ -1776,7 +1776,7 @@
   </characteristic>
   </block>
   <block id="Реле направления мощности" name="Power direction relay">
-    <characteristic id="РНМ" name="PDR" dimension="OHM">
+    <characteristic id="РНМ" name="Directional power" dimension="OHM">
       <parameter name="Фмч" default="-30"/>
       <polygon type="and" mode="on">
         <line k="tg:(Фмч+85)" b="0" type="1"/>

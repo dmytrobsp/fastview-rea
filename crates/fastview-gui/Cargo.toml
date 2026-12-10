@@ -35,7 +35,7 @@ unic-langid = "0.9"
 fluent-syntax = "=0.12.0"
 # The operating system's language, for the default of the language choice (`langs`): the usual portable crate
 # (1Password; MIT / Apache-2.0; no dependencies on Windows and Linux).
-sys-locale = "0.3"
+sys-locale = "=0.3.2"
 
 [target.'cfg(not(windows))'.dependencies]
 # Copy's picture as an image on the system clipboard (Windows uses an EMF).

@@ -19,7 +19,7 @@ fn main() {
 
     let osc = comtrade::parse(
         include_str!("../../../assets/demo/demo_fault.uk.cfg"),
-        include_bytes!("../../../assets/demo/demo_fault.dat"),
+        include_bytes!("../../../assets/demo/demo_fault.uk.dat"),
     )
     .expect("parse demo comtrade");
     let an = Analysis::compute(&osc);

@@ -8,7 +8,7 @@ use fvb_core::freqcorr::{self, FreqCorr};
 use std::f64::consts::PI;
 
 const CFG: &str = include_str!("../../../assets/demo/demo_fault.uk.cfg");
-const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.dat");
+const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.uk.dat");
 
 /// The demo record with Ub's unit changed to `unit` (its samples kept).
 fn with_unit(unit: &str) -> Oscillogram {

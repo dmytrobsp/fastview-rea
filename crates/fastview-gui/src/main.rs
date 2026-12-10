@@ -1280,7 +1280,7 @@ impl App {
         ribbon::set_title_row(self.own_caption);
         sysdlg::set_wake(ctx);
         self.poll_sysdlg(ctx);
-        self.open_requested_folder(ctx);
+        self.open_requested_folder();
         self.run_deferred(ctx);
         // A click or a key acts after the frame that drew it (a command is
         // dispatched once its button is drawn): one more frame shows the
@@ -5692,6 +5692,40 @@ mod window_tests {
         w.key(egui::Key::Escape);
         w.idle(2);
         assert_eq!(i18n::language(), "en");
+    }
+
+    /// The language list itself: opened with a click, a pick with the keys (the dialog stays), then OK applies it.
+    #[test]
+    fn the_language_list_of_the_settings_dialog_picks_a_language() {
+        use egui::PointerButton::Primary;
+        let _l = i18n::isolate();
+        let mut w = Win::new();
+        w.app.persist = false;
+        w.app.dispatch(app::Command::Settings);
+        w.idle(5);
+        let combo = w.ctx.read_response(egui::Id::new("fv_settings_language")).expect("the language list").rect.center();
+        let names: Vec<String> = i18n::available_languages().into_iter().map(|(_, n)| n).collect();
+        let (cur, other) = (i18n::language(), i18n::available_languages().into_iter().map(|(c, _)| c).find(|c| *c != i18n::language()).unwrap());
+        assert!(names.len() >= 2 && !cur.is_empty());
+        w.press(Primary, combo, combo);
+        w.held = egui::Modifiers::NONE;
+        let down = other_is_below(&cur, &other);
+        w.key(if down { egui::Key::ArrowDown } else { egui::Key::ArrowUp });
+        w.key(egui::Key::Enter);
+        w.idle(2);
+        assert!(w.app.show_settings, "the dialog stays");
+        assert_eq!(w.app.dlg.settings.as_ref().map(|s| s.language.as_str()), Some(other.as_str()), "picked in the list");
+        assert_eq!(i18n::language(), cur, "not applied before OK");
+        w.key(egui::Key::Enter);
+        w.idle(2);
+        assert!(!w.app.show_settings);
+        assert_eq!(i18n::language(), other, "OK applies it");
+    }
+
+    /// Whether `other` comes after `cur` in the list of languages.
+    fn other_is_below(cur: &str, other: &str) -> bool {
+        let codes: Vec<String> = i18n::available_languages().into_iter().map(|(c, _)| c).collect();
+        codes.iter().position(|c| c == other) > codes.iter().position(|c| c == cur)
     }
 
     /// The close button of the active tab closes its record; a press on another tab activates it, a drag swaps (above).
