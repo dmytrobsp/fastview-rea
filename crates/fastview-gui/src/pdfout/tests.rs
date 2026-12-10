@@ -409,7 +409,7 @@ fn a_two_page_job_is_vector_pages_whose_text_extracts() {
     }
     // The text: Cyrillic as the header spells it.
     let text: String = pdf.shown_text(pages[0]).concat();
-    for words in ["Наименование осциллограммы", "Начало записи", crate::printout::S_REPORT, "CASTOR"] {
+    for words in ["Назва осцилограми", "Початок запису", crate::printout::report_line().as_str(), "CASTOR"] {
         assert!(text.contains(words), "{words:?} in {text:?}");
     }
     assert!(!text.to_lowercase().contains("fastview") && !text.contains("Механотрон") && !text.contains("mtrele"), "no maker, no old name: {text:?}");

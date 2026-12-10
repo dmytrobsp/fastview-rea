@@ -9,6 +9,7 @@
 //! (`pagesetup_win`); our egui print dialog and page setup are Linux's and macOS's.
 
 use crate::app::{App, Command};
+use crate::i18n::{tr, tr_args};
 use crate::printout::{Device, Job, PageSetup, PREVIEW_DPI};
 use crate::raster::Canvas;
 use crate::spool;
@@ -55,6 +56,7 @@ pub struct PrintUi {
 type Posted = Box<dyn FnOnce(&mut App) + Send>;
 
 /// The papers «Сохранить в PDF…» offers: name and portrait size in mm.
+// not translated: paper names are international (ISO / ANSI sizes), the same in every language.
 pub const PDF_PAPERS: [(&str, (f32, f32)); 7] = [
     ("A4", (210.0, 297.0)),
     ("A3", (297.0, 420.0)),
@@ -139,10 +141,12 @@ pub struct SetupDlg {
 /// check is comdlg32's own PageSetupDlg, not the program's or MFC's; English: «The margins overlap or they are off
 /// the paper. Enter a different margin size.»), the two sentences on two lines. The box's caption is the dialog's.
 #[cfg(not(windows))]
-const MARGINS_REFUSED: &str = "Поля перекрываются или выходят за пределы страницы.\nУкажите другие размеры полей.";
+fn margins_refused() -> String {
+    tr("print-margins-refused")
+}
 
 /// Whether margins (left, top, right, bottom mm) overlap or leave the paper of `sheet` mm: comdlg32 refuses them
-/// (`MARGINS_REFUSED`). On a clone (A4): left + right 210 and top + bottom 296 are taken, 298 is refused, so a page
+/// (`margins_refused`). On a clone (A4): left + right 210 and top + bottom 296 are taken, 298 is refused, so a page
 /// may keep no printable area at all. comdlg32 works in hundredths of a millimetre on the form's own size: the sheet
 /// here is the measured one (a printer's pixels over its dpi, 209.97 mm for a 4960-px A4), so a sum within 0.1 mm of
 /// it counts as equal, and a sum equal to the paper is taken.
@@ -231,19 +235,21 @@ impl Preview {
     pub fn page_text(&self) -> String {
         let shown = if self.two && self.zoom == 0 { (self.cur + 2).min(self.pages()) - self.cur } else { 1 };
         if shown == 1 {
-            format!("Стр. {}", self.cur + 1)
+            tr_args("print-page-one", &[("page", (self.cur + 1).into())])
         } else {
-            format!("Страницы {}-{}", self.cur + 1, self.cur + shown)
+            tr_args("print-pages", &[("first", (self.cur + 1).into()), ("last", (self.cur + shown).into())])
         }
     }
 }
 
 /// The five «Диаграмма» ticks (our print dialog's checkboxes, the print window's toggles), in the order of
 /// `Doc::print_ticks`.
-pub const TICK_LABELS: [&str; 5] = ["Осциллограмма", "Частотная диаграмма", "Векторная диаграмма", "Круговая диаграмма", "Дифференциальная диаграмма"];
+pub fn tick_labels() -> [String; 5] {
+    ["print-tick-oscillogram", "print-tick-frequency", "print-tick-vector", "print-tick-circle", "print-tick-differential"].map(tr)
+}
 
-/// mfc120rus string 61702.
-pub const MSG_PRINT_FAILED: &str = "Не удалось запустить задание печати.";
+/// mfc120rus string 61702 (the key of its text; show it through `tr`).
+pub const MSG_PRINT_FAILED: &str = "print-failed";
 
 impl App {
     #[cfg(not(windows))]
@@ -290,7 +296,7 @@ impl App {
     pub fn print_window_opened(&mut self, shown: bool) {
         if !shown {
             self.print.task = None;
-            self.dlg.push_alert(MSG_PRINT_FAILED);
+            self.dlg.push_alert(tr(MSG_PRINT_FAILED));
         }
     }
 
@@ -375,7 +381,7 @@ impl App {
             // of −1 shows string 61702 in an MB_OK box (`0x10232bcf`,
             // `0x1023303b`); the cause is not shown.
             if done.is_none() {
-                app.dlg.push_alert(MSG_PRINT_FAILED);
+                app.dlg.push_alert(tr(MSG_PRINT_FAILED));
             }
         });
     }
@@ -479,7 +485,7 @@ impl App {
     fn save_pdf_run(&mut self, di: usize, choice: &PdfChoice) {
         // The pages are made after this frame, which shows the wait cue first (#342).
         self.print.pdf_busy = true;
-        self.status = "Создание PDF…".into();
+        self.status = tr("print-pdf-creating");
         let choice = choice.clone();
         self.post_work(true, move |app| app.save_pdf_make(di, &choice));
     }
@@ -494,7 +500,7 @@ impl App {
         let pdf = match self.pdf_bytes(di, choice) {
             Ok(pdf) => pdf,
             Err(e) => {
-                self.status = format!("Ошибка создания PDF: {e}");
+                self.status = tr_args("print-pdf-error", &[("error", e.into())]);
                 return;
             }
         };
@@ -502,8 +508,8 @@ impl App {
         self.pick(crate::sysdlg::Job::Save(dlg), move |app, _, picked| {
             if let Some((path, _)) = picked {
                 app.status = match std::fs::write(&path, pdf) {
-                    Ok(()) => format!("Сохранено: {}", path.display()),
-                    Err(e) => format!("Ошибка записи: {e}"),
+                    Ok(()) => tr_args("print-saved", &[("path", path.display().to_string().into())]),
+                    Err(e) => tr_args("print-write-error", &[("error", e.to_string().into())]),
                 };
             }
         });
@@ -524,24 +530,24 @@ impl App {
         let total = dlg.count.1;
         let (mut ok, mut cancel) = (false, false);
         let mut open = true;
-        let names: Vec<String> = PDF_PAPERS.iter().map(|(n, mm)| format!("{n} ({} × {} мм)", mm_label(mm.0), mm_label(mm.1))).collect();
-        crate::dialogs::dlg(ctx, "Сохранить в PDF").id(egui::Id::new("fv_save_pdf")).margin(0.0).collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
+        let names: Vec<String> = PDF_PAPERS.iter().map(|(n, mm)| tr_args("pdf-paper", &[("name", (*n).into()), ("w", mm_label(mm.0).into()), ("h", mm_label(mm.1).into())])).collect();
+        crate::dialogs::dlg(ctx, tr("pdf-title")).id(egui::Id::new("fv_save_pdf")).margin(0.0).collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
             use crate::dialogs::{dlu, win_button, win_combo_list, win_edit, win_group, win_label, win_radio};
             let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(220, 129), egui::Sense::hover());
-            win_group(ui, dlu(client, 8, 4, 204, 68), "Страницы");
+            win_group(ui, dlu(client, 8, 4, 204, 68), &tr("pdf-group-pages"));
             if dlg.focus_first {
                 // The group's checked radio is its tab stop, and the dialog's first; asked for until it holds it (the
                 // window's first frames only size it).
-                let (r, text) = if dlg.choice.all { (dlu(client, 16, 18, 120, 10), "Все") } else { (dlu(client, 16, 34, 56, 10), "Страницы:") };
-                let id = crate::dialogs::radio_id(ui, r, text);
+                let (r, text) = if dlg.choice.all { (dlu(client, 16, 18, 120, 10), tr("pdf-all")) } else { (dlu(client, 16, 34, 56, 10), tr("pdf-pages-colon")) };
+                let id = crate::dialogs::radio_id(ui, r, &text);
                 dlg.focus_first = !ui.memory(|m| m.has_focus(id));
                 ui.memory_mut(|m| m.request_focus(id));
             }
-            if win_radio(ui, dlu(client, 16, 18, 120, 10), "Все", dlg.choice.all) {
+            if win_radio(ui, dlu(client, 16, 18, 120, 10), &tr("pdf-all"), dlg.choice.all) {
                 dlg.choice.all = true;
                 dlg.error = None;
             }
-            if win_radio(ui, dlu(client, 16, 34, 56, 10), "Страницы:", !dlg.choice.all) {
+            if win_radio(ui, dlu(client, 16, 34, 56, 10), &tr("pdf-pages-colon"), !dlg.choice.all) {
                 dlg.choice.all = false;
             }
             let edit = win_edit(ui, dlu(client, 76, 32, 128, 13), egui::Id::new("fv_save_pdf_range"), &mut dlg.choice.text, std::mem::take(&mut dlg.refocus));
@@ -554,17 +560,17 @@ impl App {
             }
             let hint = match dlg.error {
                 Some(e) => e.message(),
-                None => format!("Всего страниц: {total}. Диапазон, например 2-3,9-11."),
+                None => tr_args("pdf-hint", &[("total", total.into())]),
             };
             win_label(ui, dlu(client, 16, 50, 190, 20), &hint, false, true);
-            win_group(ui, dlu(client, 8, 76, 204, 28), "Бумага");
+            win_group(ui, dlu(client, 8, 76, 204, 28), &tr("pdf-group-paper"));
             if let Some(k) = win_combo_list(ui, dlu(client, 16, 87, 188, 12), egui::Id::new("fv_save_pdf_paper"), &names, dlg.choice.paper, true) {
                 dlg.choice.paper = k;
                 dlg.paper_pending = false;
             }
             crate::dialogs::group_start(ui);
-            ok = win_button(ui, dlu(client, 102, 108, 50, 14), "OK", true).clicked();
-            cancel = win_button(ui, dlu(client, 162, 108, 50, 14), "Отмена", false).clicked();
+            ok = win_button(ui, dlu(client, 102, 108, 50, 14), &tr("btn-ok"), true).clicked();
+            cancel = win_button(ui, dlu(client, 162, 108, 50, 14), &tr("btn-cancel"), false).clicked();
         });
         let keys = self.dialog_keys(ctx);
         let (ok, cancel) = (ok || keys == Some(true), cancel || keys == Some(false));
@@ -647,22 +653,23 @@ impl App {
         }
         let (mut ok, mut cancel, mut preview, mut setup) = (false, false, false, false);
         let mut open = true;
-        crate::dialogs::dlg(ctx, "Печать").margin(0.0).collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
-            use crate::dialogs::{dlu, win_button, win_button_en, win_check, win_combo_list, win_group, win_label};
+        crate::dialogs::dlg(ctx, tr("print-title")).margin(0.0).collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
+            use crate::dialogs::{dlu, win_button, win_button_en, win_check, win_combo_list, win_group, win_label, win_label_fit};
             // The 341 × 258 DLU template (512 × 419 px); «Печать в файл»
             // (1040) is hidden, edit 1154 off the client.
             let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(341, 258), egui::Sense::hover());
-            win_group(ui, dlu(client, 8, 4, 323, 97), "Принтер");
-            win_label(ui, dlu(client, 16, 20, 36, 8), "Имя:", false, true);
+            win_group(ui, dlu(client, 8, 4, 323, 97), &tr("print-group-printer"));
+            win_label_fit(ui, dlu(client, 16, 20, 36, 8), &tr("print-name"), false, true);
             if let Some(k) = win_combo_list(ui, dlu(client, 70, 18, 180, 152), egui::Id::new("print_name"), &names, dlg.printer, true) {
                 dlg.printer = k;
             }
             // The driver's own dialog: none under CUPS (the template's button, greyed).
-            win_button_en(ui, dlu(client, 258, 17, 60, 14), "Свойства...", false, false);
+            win_button_en(ui, dlu(client, 258, 17, 60, 14), &tr("print-properties"), false, false);
             let details = dlg.details.as_ref().map(|d| d.1.clone()).unwrap_or_default();
-            let rows = [((16, 36, 36), (71, 36, 224), "Состояние"), ((16, 51, 36), (72, 51, 224), "Тип:"), ((16, 66, 36), (72, 66, 224), "Место:"), ((16, 81, 50), (72, 82, 228), "Комментарий:")];
-            for (k, ((lx, ly, lw), (vx, vy, vw), l)) in rows.into_iter().enumerate() {
-                win_label(ui, dlu(client, lx, ly, lw, 10), l, false, true);
+            let rows = [((16, 36, 36), (71, 36, 224), tr("print-state")), ((16, 51, 36), (72, 51, 224), tr("print-type")), ((16, 66, 36), (72, 66, 224), tr("print-place")), ((16, 81, 50), (72, 82, 228), tr("print-comment"))];
+            for (k, ((lx, ly, _), (vx, vy, vw), l)) in rows.into_iter().enumerate() {
+                // The label's room runs up to the value column, less two units.
+                win_label_fit(ui, dlu(client, lx, ly, vx - lx - 2, 10), &l, false, true);
                 if let Some(v) = details.get(k) {
                     win_label(ui, dlu(client, vx, vy, vw, 10), v, false, true);
                 }
@@ -670,21 +677,21 @@ impl App {
             // «Параметры страницы» has no WS_GROUP: it is in the span of «Свойства...» (347 template; the kinds
             // already join them, this only records the template).
             crate::dialogs::group_continue(ui);
-            setup = win_button(ui, dlu(client, 7, 107, 120, 14), "Параметры страницы", false).clicked();
+            setup = win_button(ui, dlu(client, 7, 107, 120, 14), &tr("print-page-setup"), false).clicked();
             // The template's order is the tab order: the buttons, then the
             // five check boxes.
             // «Предварительный просмотр» (after the «Диаграмма» box, WS_GROUP) and
             // OK begin spans of their own (347 template).
             crate::dialogs::group_start(ui);
-            preview = win_button(ui, dlu(client, 7, 238, 120, 14), "Предварительный просмотр", false).clicked();
+            preview = win_button(ui, dlu(client, 7, 238, 120, 14), &tr("print-preview"), false).clicked();
             crate::dialogs::group_start(ui);
-            ok = win_button_en(ui, dlu(client, 189, 238, 67, 14), "OK", true, !names.is_empty()).clicked();
-            cancel = win_button(ui, dlu(client, 262, 238, 67, 14), "Отмена", false).clicked();
-            win_group(ui, dlu(client, 8, 125, 322, 108), "Диаграмма");
+            ok = win_button_en(ui, dlu(client, 189, 238, 67, 14), &tr("btn-ok"), true, !names.is_empty()).clicked();
+            cancel = win_button(ui, dlu(client, 262, 238, 67, 14), &tr("btn-cancel"), false).clicked();
+            win_group(ui, dlu(client, 8, 125, 322, 108), &tr("print-group-diagram"));
             // The check boxes continue the span of OK and Отмена (347 template).
             crate::dialogs::group_continue(ui);
-            for ((t, l), (y, w)) in dlg.ticks.iter_mut().zip(TICK_LABELS).zip([(144, 68), (161, 90), (178, 90), (195, 86), (212, 122)]) {
-                if win_check(ui, dlu(client, 16, y, w, 10), l, *t) {
+            for ((t, l), (y, w)) in dlg.ticks.iter_mut().zip(tick_labels()).zip([(144, 68), (161, 90), (178, 90), (195, 86), (212, 122)]) {
+                if win_check(ui, dlu(client, 16, y, w, 10), &l, *t) {
                     *t = !*t;
                 }
             }
@@ -726,8 +733,8 @@ impl App {
         // Windows' own Page Setup (PageSetupDlg, comdlg32's template, in
         // the system's language), measured on the VM: a 360 × 390 client
         // in the dialog frame, placed as the others.
-        crate::dialogs::dlg(ctx, "Параметры страницы").margin(0.0).collapsible(false).resizable(false).open(&mut open).order(egui::Order::Foreground).show(ctx, |ui| {
-            use crate::dialogs::{win_button, win_combo_list, win_edit, win_group, win_label, win_radio};
+        crate::dialogs::dlg(ctx, tr("pagesetup-caption")).margin(0.0).collapsible(false).resizable(false).open(&mut open).order(egui::Order::Foreground).show(ctx, |ui| {
+            use crate::dialogs::{win_button, win_combo_list, win_edit, win_group, win_label_fit, win_radio};
             let (client, _) = ui.allocate_exact_size(crate::dialogs::dp_size(360.0, 390.0), egui::Sense::hover());
             let at = |x: f32, y: f32, w: f32, h: f32| crate::dialogs::dp(client, x, y, w, h);
             // The sample page: A4's 91 × 130 px at (134, 13) (VM), across
@@ -746,21 +753,21 @@ impl App {
             let (sw, sh) = if dlg.portrait { dlg.paper.mm } else { (dlg.paper.mm.1, dlg.paper.mm.0) };
             let m = egui::Rect::from_min_max(r.min + Vec2::new(dlg.mm[0] / sw * w, dlg.mm[1] / sh * h), r.max - Vec2::new(dlg.mm[2] / sw * w, dlg.mm[3] / sh * h));
             p.rect_stroke(m, 0.0, egui::Stroke::new(1.0f32, Color32::from_gray(160)));
-            win_group(ui, at(12.0, 156.0, 336.0, 91.0), "Бумага");
-            win_label(ui, at(24.0, 182.0, 70.0, 14.0), "Размер:", false, false);
+            win_group(ui, at(12.0, 156.0, 336.0, 91.0), &tr("pagesetup-group-paper"));
+            win_label_fit(ui, at(24.0, 182.0, 70.0, 14.0), &tr("pagesetup-size"), false, false);
             win_combo_list(ui, at(96.0, 179.0, 240.0, 21.0), egui::Id::new("fv_ps_size"), std::slice::from_ref(&dlg.paper.name), 0, false);
-            win_label(ui, at(24.0, 214.0, 70.0, 14.0), "Подача:", false, false);
+            win_label_fit(ui, at(24.0, 214.0, 70.0, 14.0), &tr("pagesetup-source"), false, false);
             win_combo_list(ui, at(96.0, 211.0, 240.0, 21.0), egui::Id::new("fv_ps_source"), &[], 0, false);
-            win_group(ui, at(12.0, 254.0, 96.0, 91.0), "Ориентация");
-            if win_radio(ui, at(24.0, 277.0, 80.0, 16.0), "Книжная", dlg.portrait) {
+            win_group(ui, at(12.0, 254.0, 96.0, 91.0), &tr("pagesetup-group-orientation"));
+            if win_radio(ui, at(24.0, 277.0, 80.0, 16.0), &tr("pagesetup-portrait"), dlg.portrait) {
                 dlg.portrait = true;
             }
-            if win_radio(ui, at(24.0, 310.0, 80.0, 16.0), "Альбомная", !dlg.portrait) {
+            if win_radio(ui, at(24.0, 310.0, 80.0, 16.0), &tr("pagesetup-landscape"), !dlg.portrait) {
                 dlg.portrait = false;
             }
-            win_group(ui, at(120.0, 254.0, 228.0, 91.0), "Поля (мм)");
-            for (k, (lx, ly, label)) in [(131.0, 279.0, "Левое:"), (131.0, 312.0, "Верхнее:"), (245.0, 279.0, "Правое:"), (245.0, 312.0, "Нижнее:")].into_iter().enumerate() {
-                win_label(ui, at(lx, ly, 44.0, 14.0), label, false, true);
+            win_group(ui, at(120.0, 254.0, 228.0, 91.0), &tr("pagesetup-group-margins"));
+            for (k, (lx, ly, label)) in [(131.0, 279.0, tr("pagesetup-left")), (131.0, 312.0, tr("pagesetup-top")), (245.0, 279.0, tr("pagesetup-right")), (245.0, 312.0, tr("pagesetup-bottom"))].into_iter().enumerate() {
+                win_label_fit(ui, at(lx, ly, 44.0, 14.0), &label, false, true);
                 if win_edit(ui, at(lx + 46.0, ly - 3.0, 48.0, 20.0), egui::Id::new(("fv_ps_mm", k)), &mut dlg.mm_text[k], k == 1 && dlg.focus_top).changed() {
                     if let Ok(v) = dlg.mm_text[k].trim().replace(',', ".").parse::<f32>() {
                         dlg.mm[k] = v.max(0.0);
@@ -768,8 +775,8 @@ impl App {
                 }
             }
             // The original shows «Справка» (PSD_SHOWHELP) here; ours has no help (#56).
-            ok = win_button(ui, at(198.0, 358.0, 72.0, 23.0), "ОК", true).clicked();
-            cancel = win_button(ui, at(276.0, 358.0, 72.0, 23.0), "Отмена", false).clicked();
+            ok = win_button(ui, at(198.0, 358.0, 72.0, 23.0), &tr("btn-ok"), true).clicked();
+            cancel = win_button(ui, at(276.0, 358.0, 72.0, 23.0), &tr("btn-cancel"), false).clicked();
         });
         dlg.focus_top = false;
         // Enter is OK, Esc Отмена (the common dialog's).
@@ -781,8 +788,8 @@ impl App {
             // The refusal's box takes Enter, Esc and its OK alike: it closes and the dialog stays, the Top field
             // selected (clone).
             let mut dismissed = false;
-            crate::dialogs::dlg(ctx, "Параметры страницы").id(egui::Id::new("fv_ps_refusal")).margin(0.0).collapsible(false).resizable(false).order(egui::Order::Tooltip).show(ctx, |ui| {
-                dismissed = crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Exclamation, MARGINS_REFUSED, &["OK"]).is_some();
+            crate::dialogs::dlg(ctx, tr("pagesetup-caption")).id(egui::Id::new("fv_ps_refusal")).margin(0.0).collapsible(false).resizable(false).order(egui::Order::Tooltip).show(ctx, |ui| {
+                dismissed = crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Exclamation, &margins_refused(), &[&tr("btn-ok")]).is_some();
             });
             if dismissed || refusal_key {
                 dlg.invalid = false;
@@ -1092,7 +1099,7 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert!(!app.status.starts_with("Сохранено"), "{}", app.status);
+        assert!(!app.status.starts_with("Збережено"), "{}", app.status);
         app.dispatch(Command::SavePdf);
         assert_eq!(app.print.pdf_dlg.as_ref().unwrap().choice, PdfChoice { paper: 1, all: false, text: "2-3".into() }, "the last choice returns");
     }
@@ -1312,7 +1319,7 @@ mod tests {
         };
         let out = ctx.run(raw, |ctx| app.print_windows(ctx));
         // The frame that took OK made nothing; it shows the cue.
-        assert!(app.print.pdf_busy && app.status.starts_with("Создание PDF"), "{}", app.status);
+        assert!(app.print.pdf_busy && app.status.starts_with("Створення PDF"), "{}", app.status);
         assert_eq!(out.platform_output.cursor_icon, egui::CursorIcon::Wait, "the frame shows the wait cursor");
         assert_eq!(crate::printout::PAGES_RENDERED.with(|c| c.get()), before);
         app.dispatch(Command::SavePdf);
@@ -1337,10 +1344,10 @@ mod tests {
         app.dispatch(Command::Demo);
         app.docs[0].print_ticks = [true, true, true, true, true];
         app.save_pdf_run(0, &PdfChoice { paper: 0, all: false, text: "0".into() });
-        assert!(app.print.pdf_busy && app.status.starts_with("Создание PDF"));
+        assert!(app.print.pdf_busy && app.status.starts_with("Створення PDF"));
         app.run_posted_now();
         assert!(!app.print.pdf_busy && !app.sysdlg_busy(), "the cue ends, no save dialog");
-        assert!(app.status.starts_with("Ошибка создания PDF"), "{}", app.status);
+        assert!(app.status.starts_with("Помилка створення PDF"), "{}", app.status);
         // A document closed meanwhile: the cue ends quietly.
         app.save_pdf_run(5, &PdfChoice { paper: 0, all: true, text: String::new() });
         app.run_posted_now();
@@ -1438,7 +1445,7 @@ mod tests {
     #[cfg(not(windows))]
     fn our_page_setup_takes_margins_up_to_the_paper() {
         // comdlg32's own string 1108, ru-RU.
-        assert_eq!(MARGINS_REFUSED, "Поля перекрываются или выходят за пределы страницы.\nУкажите другие размеры полей.");
+        assert_eq!(margins_refused(), tr("print-margins-refused"));
         let enter = || vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
         let mut app = App::new();
         app.persist = false;
@@ -1521,7 +1528,7 @@ mod tests {
             frame(&ctx, &mut app, vec![]);
         }
         // The caption drag's result (`Dlg::show` keeps the place a dialog reached).
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new("Параметры страницы").with("fv_dlg_moved"), egui::Pos2::new(60.0, 40.0)));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(tr("pagesetup-caption")).with("fv_dlg_moved"), egui::Pos2::new(60.0, 40.0)));
         for _ in 0..3 {
             frame(&ctx, &mut app, vec![]);
         }
@@ -1531,7 +1538,7 @@ mod tests {
         // The box's own first frames (the sizing pass) and the settled ones.
         for n in 0..6 {
             frame(&ctx, &mut app, vec![]);
-            let setup = ctx.memory(|m| m.area_rect(egui::Id::new("Параметры страницы"))).expect("Page Setup is shown");
+            let setup = ctx.memory(|m| m.area_rect(egui::Id::new(tr("pagesetup-caption")))).expect("Page Setup is shown");
             assert!((setup.center() - screen_centre).length() > 100.0, "Page Setup is not at the screen's centre: {setup:?}");
             let refusal = ctx.memory(|m| m.area_rect(egui::Id::new("fv_ps_refusal")));
             if n >= 3 {
@@ -1755,7 +1762,7 @@ mod tests {
             }
             assert!(!app.sysdlg_busy());
             if pages == 0 {
-                assert!(app.status.is_empty() || !app.status.starts_with("Сохранено"), "{}", app.status);
+                assert!(app.status.is_empty() || !app.status.starts_with("Збережено"), "{}", app.status);
                 continue;
             }
             let bytes = std::fs::read(dir.join("two.pdf")).unwrap();
@@ -1763,7 +1770,7 @@ mod tests {
             let text = String::from_utf8_lossy(&bytes);
             assert!(text.contains(&format!("/Count {made}")), "a vector page for each page made");
             assert!(!text.contains("/Subtype/Image"), "no page-sized bitmap");
-            assert!(app.status.starts_with("Сохранено: "), "{}", app.status);
+            assert!(app.status.starts_with("Збережено: "), "{}", app.status);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1900,14 +1907,14 @@ mod tests {
         let n = pv.pages();
         assert!(n >= 3, "oscillogram + two diagram pages");
         assert!(pv.two);
-        assert_eq!(pv.page_text(), "Страницы 1-2");
+        assert_eq!(pv.page_text(), tr_args("print-pages", &[("first", 1.into()), ("last", 2.into())]));
         assert!(!pv.enabled(PreviewCmd::Prev) && pv.enabled(PreviewCmd::Next) && !pv.enabled(PreviewCmd::ZoomOut));
         let run = |app: &mut App, c: PreviewCmd| {
             app.print.preview.as_mut().unwrap().cmd = Some(c);
             frame(&ctx, app, vec![]);
         };
         run(&mut app, PreviewCmd::NumPage);
-        assert_eq!(app.print.preview.as_ref().unwrap().page_text(), "Стр. 1");
+        assert_eq!(app.print.preview.as_ref().unwrap().page_text(), tr_args("print-page-one", &[("page", 1.into())]));
         run(&mut app, PreviewCmd::Next);
         assert_eq!(app.print.preview.as_ref().unwrap().cur, 1);
         // MFC's table 30997: PgUp / PgDn page.
@@ -1937,7 +1944,7 @@ mod tests {
             let ctx = egui::Context::default();
             frame(&ctx, &mut app, vec![]);
             frame(&ctx, &mut app, vec![]);
-            let area = ctx.memory(|m| m.area_rect(egui::Id::new("Печать"))).expect("the dialog is up");
+            let area = ctx.memory(|m| m.area_rect(egui::Id::new(tr("print-title")))).expect("the dialog is up");
             assert_eq!((area.width(), area.height()), (client.0 + 2.0, client.1 + caption + 2.0), "{dpi}: the dialog");
         }
         crate::dpi::set(96);
