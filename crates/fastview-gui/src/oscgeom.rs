@@ -8,15 +8,19 @@ use crate::app::TimeUnit;
 
 /// Pixels per sample at `f = 1.0`.
 pub const PX_PER_SAMPLE: f64 = 25.0;
-/// Today's height of a discrete lane (`0x460290`), at 100 %. Read the row height through `lanecmd::digital_row_h`,
-/// never this constant (design §3.2: unit h makes it 47 and scaled).
-pub const DIGITAL_H_TODAY: f32 = 20.0;
+/// The height of a discrete row at 100 % (design §3.2). Read the row height through `lanecmd::digital_row_h`
+/// (scaled with the chrome), never this constant.
+pub const DIGITAL_H: f32 = 47.0;
 /// Default analog lane height `View/YAnalogSize`.
 pub const Y_ANALOG_DEFAULT: f32 = 93.0;
 /// Time ruler height at the bottom of the view.
-pub const RULER_H: f32 = 30.0;
+pub fn ruler_h() -> f32 {
+    crate::dpi::s(30.0)
+}
 /// Extra height of the difference band (`doc+0x870`, 33033) above the ruler.
-pub const DIFF_BAND_H: f32 = 45.0;
+pub fn diff_band_h() -> f32 {
+    crate::dpi::s(45.0)
+}
 /// Vertical scroll per wheel notch.
 pub const WHEEL_NOTCH_PX: f32 = 120.0;
 
@@ -319,19 +323,27 @@ pub struct Tick {
 /// Ticks every 25 px from the stats panel edge: length 10 / 5 / 7 / 5, a
 /// label on every 4th (`0x464350`).
 pub fn ruler_ticks(left: f32, width: f32) -> Vec<Tick> {
+    // A label is up to about 12 cells of the ruler font: past a chrome scale of 1.35 it no longer fits the 100 px
+    // between labelled ticks, so every second major tick carries one (the grid follows).
+    let stride = if crate::dpi::k() > 1.35 { 8 } else { 4 };
     let n = ((width - left).max(0.0) / 25.0) as usize;
     (0..=n)
         .map(|i| Tick {
             i,
             x: left + 25.0 * i as f32,
             len: match i % 4 {
-                0 => 10.0,
-                2 => 7.0,
-                _ => 5.0,
+                0 => crate::dpi::s(10.0),
+                2 => crate::dpi::s(7.0),
+                _ => crate::dpi::s(5.0),
             },
-            labelled: i % 4 == 0,
+            labelled: i % stride == 0,
         })
         .collect()
+}
+
+/// The grid's x positions: the labelled major ticks of the ruler (design §3.4, as drawn), the plot's own edge left out.
+pub fn grid_xs(left: f32, width: f32) -> Vec<f32> {
+    ruler_ticks(left, width).into_iter().filter(|t| t.labelled && t.i > 0 && t.x < width).map(|t| t.x).collect()
 }
 
 /// The sample a ruler tick stands for: `first + i·⌊1/f⌋`.
@@ -385,22 +397,18 @@ pub fn time_of_day_text(x: f64) -> String {
 }
 
 /// A ruler label: time `t` (seconds) and sample `k`, both relative to the
-/// trigger, in the ruler unit; the unit is appended only to the first label
-/// (templates 386–388). `start_tod` = the record's start time of day for
+/// trigger, in the ruler unit; the unit follows every label
+/// (design §3.4, "value unit" under each major tick). `start_tod` = the record's start time of day for
 /// «Абсолютное время», which has no unit.
-pub fn ruler_label(unit: TimeUnit, t: f64, k: i64, first_label: bool, start_tod: f64) -> String {
+pub fn ruler_label(unit: TimeUnit, t: f64, k: i64, start_tod: f64) -> String {
     let (text, suffix) = match unit {
-        TimeUnit::Micro => (group_thousands(micros(t)), " мкс"),
-        TimeUnit::Milli => (group_thousands(round_half_up(micros(t) as f64 / 1000.0)), " мс"),
-        TimeUnit::Sec => (if t.abs() < 0.0005 { "0.000".to_string() } else { format!("{t:.3}") }, " с"),
-        TimeUnit::Absolute => (time_of_day_text(start_tod + micros(t) as f64 / 1e6), ""),
-        TimeUnit::Samples => (format!("{}", k + 1), ""),
+        TimeUnit::Micro => (group_thousands(micros(t)), format!(" {}", crate::i18n::tr("unit-us"))),
+        TimeUnit::Milli => (group_thousands(round_half_up(micros(t) as f64 / 1000.0)), format!(" {}", crate::i18n::tr("unit-ms"))),
+        TimeUnit::Sec => (if t.abs() < 0.0005 { "0.000".to_string() } else { format!("{t:.3}") }, format!(" {}", crate::i18n::tr("unit-s"))),
+        TimeUnit::Absolute => (time_of_day_text(start_tod + micros(t) as f64 / 1e6), String::new()),
+        TimeUnit::Samples => (format!("{}", k + 1), String::new()),
     };
-    if first_label {
-        format!("{text}{suffix}")
-    } else {
-        text
-    }
+    format!("{text}{suffix}")
 }
 
 /// A marker's label in the difference band (`0x466170`, not a difference):
@@ -616,10 +624,29 @@ mod tests {
         assert_eq!(lens, [10.0, 5.0, 7.0, 5.0, 10.0, 5.0, 7.0, 5.0, 10.0]);
         assert_eq!(t.iter().filter(|t| t.labelled).map(|t| t.x).collect::<Vec<_>>(), [125.0, 225.0, 325.0]);
         assert_eq!(tick_sample(10, 4, 0.25), 26);
-        assert_eq!(ruler_label(TimeUnit::Milli, 0.0123, 0, true, 0.0), "12 мс");
-        assert_eq!(ruler_label(TimeUnit::Micro, 1.2345678, 0, false, 0.0), "1 234 568");
-        assert_eq!(ruler_label(TimeUnit::Sec, 0.0004, 0, true, 0.0), "0.000 с");
-        assert_eq!(ruler_label(TimeUnit::Samples, 0.0, 41, true, 0.0), "42");
+        assert_eq!(ruler_label(TimeUnit::Milli, 0.0123, 0, 0.0), "12 мс");
+        assert_eq!(ruler_label(TimeUnit::Micro, 1.2345678, 0, 0.0), "1 234 568 мкс");
+        assert_eq!(ruler_label(TimeUnit::Sec, 0.0004, 0, 0.0), "0.000 с");
+        assert_eq!(ruler_label(TimeUnit::Samples, 0.0, 41, 0.0), "42");
+        // The grid sits on the labelled major ticks, the plot's edge left out.
+        assert_eq!(grid_xs(125.0, 330.0), [225.0, 325.0]);
+        assert_eq!(grid_xs(125.0, 330.0), t.iter().filter(|t| t.labelled && t.i > 0).map(|t| t.x).collect::<Vec<_>>());
+        // At 165 % the widest label (about 120 px) is wider than 100 px: every second major tick is labelled.
+        crate::dpi::set(158);
+        let wide = ruler_ticks(0.0, 500.0);
+        crate::dpi::set(96);
+        assert_eq!(wide.iter().filter(|t| t.labelled).map(|t| t.x).collect::<Vec<_>>(), [0.0, 200.0, 400.0]);
+        assert_eq!(wide.iter().filter(|t| t.i % 4 == 0 && !t.labelled).count(), 3, "the other majors keep their tick");
+        // The switch sits at 1.35 itself, not at the rounding of one pixel (150 %).
+        let stride = |dpi: u32| {
+            crate::dpi::set(dpi);
+            let t = ruler_ticks(0.0, 500.0);
+            crate::dpi::set(96);
+            t.iter().filter(|t| t.labelled).count()
+        };
+        assert_eq!([stride(120), stride(129), stride(130), stride(144)], [6, 6, 3, 3]);
+        // The units are keys.
+        assert!(ruler_label(TimeUnit::Micro, 0.001, 0, 0.0).ends_with("мкс") && ruler_label(TimeUnit::Milli, 0.5, 0, 0.0).ends_with("мс"));
     }
 
     #[test]
@@ -628,8 +655,8 @@ mod tests {
         // milliseconds half up (to 1000, as the original prints) and has no unit.
         let tod = fvb_core::comtrade::time_of_day("23:59:59.9995");
         assert!((tod - 86_399.999_5).abs() < 1e-9);
-        assert_eq!(ruler_label(TimeUnit::Absolute, 0.0, 0, true, tod), "23:59:59.1000");
-        assert_eq!(ruler_label(TimeUnit::Absolute, 0.0105, 0, true, tod), "00:00:00.010");
+        assert_eq!(ruler_label(TimeUnit::Absolute, 0.0, 0, tod), "23:59:59.1000");
+        assert_eq!(ruler_label(TimeUnit::Absolute, 0.0105, 0, tod), "00:00:00.010");
         assert_eq!(fvb_core::comtrade::time_of_day("10:05"), 36_300.0);
         assert_eq!(fvb_core::comtrade::time_of_day("1:2:3.5x"), 3723.5);
         assert_eq!(time_of_day_text(3723.25), "01:02:03.250");
@@ -732,7 +759,7 @@ pub fn vizir_labels(xs: [(bool, f32); 3], left_w: f32, w: f32, width: &dyn Fn(&s
     let mut n = 0.0;
     for i in 0..3 {
         if xs[i].0 && x[i] <= left_w {
-            x[i] = left_w + 2.0 + 13.0 * n;
+            x[i] = left_w + 2.0 + crate::dpi::s(13.0) * n;
             clamped[i] = true;
             n += 1.0;
         }
@@ -740,13 +767,14 @@ pub fn vizir_labels(xs: [(bool, f32); 3], left_w: f32, w: f32, width: &dyn Fn(&s
     n = 0.0;
     for i in 0..3 {
         if xs[i].0 && !clamped[i] && x[i] >= w {
-            x[i] = w - 5.0 - 13.0 * n;
+            x[i] = w - 5.0 - crate::dpi::s(13.0) * n;
             clamped[i] = true;
             n += 1.0;
         }
     }
     let mut cand: Vec<bool> = (0..3).map(|i| xs[i].0 && x[i] > left_w && !clamped[i]).collect();
-    let mut text: Vec<String> = (1..=3).map(|i| format!("В{i}")).collect();
+    let names: Vec<String> = ["visor-v1", "visor-v2", "visor-v3"].iter().map(|k| crate::i18n::tr(k)).collect();
+    let mut text = names.clone();
     let mut wd: Vec<f32> = text.iter().map(|t| width(t)).collect();
     let close = |a: usize, b: usize, wd: &[f32], x: &[f32]| (x[a] - x[b]).abs() < (wd[a] / 2.0).trunc() + (wd[b] / 2.0).trunc();
     let mut absorbed = false;
@@ -756,21 +784,21 @@ pub fn vizir_labels(xs: [(bool, f32); 3], left_w: f32, w: f32, width: &dyn Fn(&s
         cand[1] = false;
         absorbed = true;
         if cand[2] && close(0, 2, &wd, &x) {
-            text[0] = format!("{} В3", text[0]);
+            text[0] = format!("{} {}", text[0], names[2]);
             cand[2] = false;
         }
     } else if cand[0] && cand[2] && close(0, 2, &wd, &x) {
-        text[0] = format!("{} В3", text[0]);
+        text[0] = format!("{} {}", text[0], names[2]);
         wd[0] = width(&text[0]);
         cand[2] = false;
         absorbed = true;
         if cand[1] && close(0, 1, &wd, &x) {
-            text[0] = format!("{} В2", text[0]);
+            text[0] = format!("{} {}", text[0], names[1]);
             cand[1] = false;
         }
     }
     if !absorbed && cand[1] && cand[2] && close(1, 2, &wd, &x) {
-        text[1] = format!("{} В3", text[1]);
+        text[1] = format!("{} {}", text[1], names[2]);
         cand[2] = false;
     }
     (0..3).filter(|&i| cand[i] || clamped[i]).map(|i| VizLabel { idx: i, text: text[i].clone(), x: x[i] }).collect()
@@ -812,6 +840,20 @@ mod vizir_tests {
         assert_eq!(l.iter().map(|v| v.text.as_str()).collect::<Vec<_>>(), ["В1", "В2 В3"]);
         // Hidden визиры take no part.
         assert!(vizir_labels([(false, 500.0), (false, 0.0), (false, 0.0)], 150.0, 1000.0, &w).is_empty());
+    }
+
+    /// The step between clamped badges follows the chrome scale (13 px at 100 %).
+    #[test]
+    fn the_clamped_badge_step_scales_with_the_chrome() {
+        let w = |t: &str| 8.0 * t.chars().count() as f32;
+        crate::dpi::set(158);
+        let step = crate::dpi::s(13.0);
+        let left = vizir_labels([(true, 50.0), (true, 60.0), (false, 0.0)], 150.0, 1000.0, &w);
+        let right = vizir_labels([(false, 0.0), (true, 1200.0), (true, 1100.0)], 150.0, 1000.0, &w);
+        crate::dpi::set(96);
+        assert!(step > 20.0);
+        assert_eq!(left[1].x - left[0].x, step, "left clamp");
+        assert_eq!(right[0].x - right[1].x, step, "right clamp");
     }
 }
 
@@ -1230,12 +1272,6 @@ impl PastedTimes<'_> {
         };
         k + 11 * c / 10
     }
-
-    /// The offset in px the base bar of a pasted digital lane moves by
-    /// (`0x4653b0`): R·offset·25f rounded half up.
-    pub fn offset_px(&self, f: f64) -> f32 {
-        round_half_up(self.rec_rate * self.offset * PX_PER_SAMPLE * f) as f32
-    }
 }
 
 /// A pasted digital lane's rectangles (`0x42ac42`…`0x42ae27`), x offsets
@@ -1265,13 +1301,6 @@ pub fn pasted_digital_runs(on: &dyn Fn(usize) -> bool, n: usize, from: usize, xs
         }
     }
     out
-}
-
-/// The right end of a digital lane's base bar (`0x463e9a`), from the plot
-/// left: trunc(25·N·f·R/r) — the channel's sample count, whatever the
-/// scroll position — plus the paste offset for a bit-14 channel.
-pub fn base_bar_len(n: usize, f: f64, ratio: f64) -> f32 {
-    (PX_PER_SAMPLE * n as f64 * f * ratio).trunc() as f32
 }
 
 #[cfg(test)]
@@ -1338,8 +1367,6 @@ mod draw_tests {
         assert_eq!(p.analog_end(8, 0, 1.0, 100.0), 8);
         assert_eq!(p.digital_end(8, 0, 0, 1.0, 100.0), 8);
         assert_eq!(p.digital_end(8, 10, 0, 1.0, 100.0), 14, "N < s: no clamp");
-        assert_eq!(p.offset_px(1.0), 63.0);
-        assert_eq!(base_bar_len(8, 1.0, 0.5), 100.0);
     }
 
     #[test]

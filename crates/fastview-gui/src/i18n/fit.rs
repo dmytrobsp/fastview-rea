@@ -66,6 +66,10 @@ const BIG: (f32, f32) = (82.0, 13.0);
 const CAPTION: &str = "the ribbon, group caption under the buttons";
 const COLLAPSED: &str = "the ribbon, label of the group collapsed into one big button (narrow window)";
 
+const LANE_NAME: &str = "the channel header, a stat row's label in the name column (15 Roboto Mono cells, left of the value)";
+const LANE_NAME_W: f32 = 141.0;
+const LANE_TOGGLE: &str = "the channel header, the face of a 24 x 24 toggle";
+
 /// Tooltips are not fixed slots (they wrap), so their keys are not registered here.
 /// The registry: (key, slot) rows, a key once per place it is drawn. Widths come from design sections 1-2 and the
 /// drawing: a group caption is as wide as its group (Diagrams about 370, Oscillogram view about 510, Editing about
@@ -79,6 +83,13 @@ pub const SLOTS: &[Slot] = &[
     slot("ribbon-group-editing", "caption", CAPTION, 135.0, Face::Regular, 12.0),
     slot("ribbon-group-editing", "collapsed", COLLAPSED, BIG.0, Face::Regular, BIG.1),
     slot("ribbon-group-analysis", "button", "the ribbon, label of the protection analysis big button", BIG.0, Face::Regular, BIG.1),
+    slot("lane-stat-rms", "name-column", LANE_NAME, LANE_NAME_W, Face::Mono, 15.7),
+    slot("lane-stat-h1", "name-column", LANE_NAME, LANE_NAME_W, Face::Mono, 15.7),
+    slot("lane-stat-min", "name-column", LANE_NAME, LANE_NAME_W, Face::Mono, 15.7),
+    slot("lane-stat-max", "name-column", LANE_NAME, LANE_NAME_W, Face::Mono, 15.7),
+    slot("lane-toggle-dc", "toggle", LANE_TOGGLE, 24.0, Face::Regular, 11.0),
+    slot("lane-toggle-invert", "toggle", LANE_TOGGLE, 24.0, Face::Regular, 11.0),
+    slot("lane-toggle-rms", "toggle", LANE_TOGGLE, 24.0, Face::Regular, 11.0),
     slot("status-ready", "message", "the status bar, the message at its right end when nothing else is said", 90.0, Face::Regular, 12.0),
     Slot {
         key: "channels-selected",

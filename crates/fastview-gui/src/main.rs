@@ -30,6 +30,7 @@ mod kept_bar;
 mod keytips;
 mod sysclip;
 mod lanecmd;
+mod laneheader;
 mod lanes;
 mod mdi;
 mod merge_ui;
@@ -2447,7 +2448,7 @@ mod window_tests {
             .shapes
             .iter()
             .filter_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.galley.job.sections.first().is_some_and(|f| f.format.color == egui::Color32::from_rgb(0, 0, 127)) => Some(t.galley.text().to_string()),
+                egui::Shape::Text(t) if t.galley.job.sections.first().is_some_and(|f| f.format.color == crate::theme::TEXT) => Some(t.galley.text().to_string()),
                 _ => None,
             })
             .filter(|t| t.chars().next().is_some_and(|c| c.is_ascii_digit() || c == '-'))
