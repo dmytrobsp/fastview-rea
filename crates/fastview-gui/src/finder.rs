@@ -5,6 +5,7 @@
 //! filters them live and opens or deletes the selected ones.
 
 use crate::app::App;
+use crate::i18n::{tr, tr_args};
 use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,11 +34,11 @@ impl Stamp {
     /// 1 January 1970, a zero CTime's date.
     pub const EPOCH: Stamp = Stamp { y: 1970, mo: 1, d: 1, h: 0, mi: 0, s: 0 };
 
-    /// The system long date (Russian: «23 октября 2026 г.»), as the
-    /// date pickers show it (DTS_LONGDATEFORMAT, no custom format).
+    /// The long date as the date pickers show it (DTS_LONGDATEFORMAT, no custom format), in the interface language:
+    /// «23 жовтня 2026 р.» / "October 23, 2026".
     pub fn long_date(self) -> String {
-        const MONTHS: [&str; 12] = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
-        format!("{} {} {} г.", self.d, MONTHS[(self.mo.clamp(1, 12) - 1) as usize], self.y)
+        let month = tr(&format!("finder-month-gen-{}", self.mo.clamp(1, 12)));
+        tr_args("finder-long-date", &[("d", self.d.into()), ("month", month.into()), ("y", self.y.into())])
     }
 
     /// The start of the following day (the inclusive upper bound of По).
@@ -64,6 +65,22 @@ pub fn month_days(y: i32, mo: u32) -> u32 {
         4 | 6 | 9 | 11 => 30,
         _ => 31,
     }
+}
+
+/// Where the day `day` stands in a long date: the first run of digits that is exactly the day, so a language that
+/// puts the year first ("2026 ... 2") does not match inside the year.
+fn day_start(text: &str, day: &str) -> Option<usize> {
+    let mut from = 0;
+    while let Some(i) = text[from..].find(day).map(|i| i + from) {
+        let end = i + day.len();
+        let digit_before = text[..i].chars().next_back().is_some_and(|c| c.is_ascii_digit());
+        let digit_after = text[end..].chars().next().is_some_and(|c| c.is_ascii_digit());
+        if !digit_before && !digit_after {
+            return Some(i);
+        }
+        from = i + 1;
+    }
+    None
 }
 
 /// The weekday of a date, Monday 0 … Sunday 6 (Sakamoto's method).
@@ -93,11 +110,14 @@ fn date_picker(ui: &mut egui::Ui, at: egui::Rect, id: &str, st: &mut Stamp) -> b
         let t = p.text(Pos2::new(at.left() + 4.0, at.center().y), egui::Align2::LEFT_CENTER, &text, crate::dialogs::dlg_font(), crate::theme::TEXT);
         // With the focus its day field is selected (VM: Tab onto «С:»).
         if focused {
-            let day = text.split(' ').next().unwrap_or_default().to_owned();
-            let w = ui.fonts(|f| f.layout_no_wrap(day.clone(), crate::dialogs::dlg_font(), crate::theme::TEXT).size().x);
-            let hl = Rect::from_min_max(Pos2::new(t.left() - 1.0, t.top()), Pos2::new(t.left() + w + 1.0, t.bottom()));
+            // The day leads the date (uk) or follows the month (en): it is the first run of its digits.
+            let day = st.d.to_string();
+            let before = day_start(&text, &day).map_or("", |i| &text[..i]);
+            let width = |t: &str| ui.fonts(|f| f.layout_no_wrap(t.to_owned(), crate::dialogs::dlg_font(), crate::theme::TEXT).size().x);
+            let (x0, w) = (t.left() + width(before), width(&day));
+            let hl = Rect::from_min_max(Pos2::new(x0 - 1.0, t.top()), Pos2::new(x0 + w + 1.0, t.bottom()));
             p.rect_filled(hl, 2.0, crate::theme::SELECTION);
-            p.text(Pos2::new(at.left() + 4.0, at.center().y), egui::Align2::LEFT_CENTER, &day, crate::dialogs::dlg_font(), crate::theme::TEXT);
+            p.text(Pos2::new(x0, at.center().y), egui::Align2::LEFT_CENTER, &day, crate::dialogs::dlg_font(), crate::theme::TEXT);
         }
         let cal = Rect::from_min_size(Pos2::new(at.right() - crate::dpi::s(27.0), at.center().y - 6.0), Vec2::new(11.0, 12.0));
         p.rect_filled(cal, 2.0, crate::theme::WINDOW);
@@ -114,20 +134,19 @@ fn date_picker(ui: &mut egui::Ui, at: egui::Rect, id: &str, st: &mut Stamp) -> b
     }
     let mut changed = false;
     egui::popup_below_widget(ui, popup, &r, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
-        const NAMES: [&str; 12] = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
         let (mut y, mut mo) = ui.data(|d| d.get_temp::<(i32, u32)>(browse_id)).unwrap_or((st.y, st.mo.clamp(1, 12)));
         ui.horizontal(|ui| {
             if ui.small_button("◀").clicked() {
                 (y, mo) = if mo == 1 { (y - 1, 12) } else { (y, mo - 1) };
             }
-            ui.label(format!("{} {y}", NAMES[(mo - 1) as usize]));
+            ui.label(format!("{} {y}", tr(&format!("finder-month-{mo}"))));
             if ui.small_button("▶").clicked() {
                 (y, mo) = if mo == 12 { (y + 1, 1) } else { (y, mo + 1) };
             }
         });
         egui::Grid::new(("fv_finder_cal", id)).spacing([2.0, 2.0]).show(ui, |ui| {
-            for w in ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"] {
-                ui.label(egui::RichText::new(w).small());
+            for w in 1..=7 {
+                ui.label(egui::RichText::new(tr(&format!("finder-weekday-{w}"))).small());
             }
             ui.end_row();
             let lead = weekday(y, mo, 1);
@@ -172,8 +191,8 @@ fn decode(bytes: &[u8]) -> String {
         .map(|&b| match b {
             0..=0x7f => b as char,
             0xc0..=0xff => char::from_u32(0x410 + u32::from(b - 0xc0)).unwrap_or('?'),
-            0xa8 => 'Ё',
-            0xb8 => 'ё',
+            0xa8 => 'Ё', // not translated: Windows-1251 letters of a record's header text
+            0xb8 => 'ё', // not translated: Windows-1251 letters of a record's header text
             _ => '?',
         })
         .collect()
@@ -333,12 +352,47 @@ pub enum Column {
 }
 
 /// Whether `f` passes the station / block / date filters (`0x46cb20`):
-/// exact case-sensitive or «Все», `from ≤ t ≤ (to + 1 day)` at 00:00.
-pub fn passes(f: &Found, station: &str, block: &str, from: Stamp, to: Stamp) -> bool {
-    (station == ALL || f.station == station) && (block == ALL || f.block == block) && from <= f.time && f.time <= to.next_day()
+/// exact case-sensitive or all, `from ≤ t ≤ (to + 1 day)` at 00:00.
+pub fn passes(f: &Found, station: &Pick, block: &Pick, from: Stamp, to: Stamp) -> bool {
+    station.matches(&f.station) && block.matches(&f.block) && from <= f.time && f.time <= to.next_day()
 }
 
-const ALL: &str = "Все";
+/// A station or block choice of the filter: every one, or the one named. «All» is a state, never a text: its label
+/// is the interface language's and the file names no such station.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pick {
+    All,
+    Name(String),
+}
+
+impl Pick {
+    /// The saved text of the settings file: «Все» is how the settings have always written «All» (file syntax).
+    const SAVED_ALL: &'static str = "Все"; // not translated: the settings file's own value
+
+    /// A saved setting's value.
+    pub fn from_saved(text: String) -> Pick {
+        if text == Pick::SAVED_ALL {
+            Pick::All
+        } else {
+            Pick::Name(text)
+        }
+    }
+
+    /// The value the settings file keeps.
+    pub fn saved(&self) -> String {
+        match self {
+            Pick::All => Pick::SAVED_ALL.to_owned(),
+            Pick::Name(n) => n.clone(),
+        }
+    }
+
+    fn matches(&self, v: &str) -> bool {
+        match self {
+            Pick::All => true,
+            Pick::Name(n) => n == v,
+        }
+    }
+}
 
 /// A node of the folder pane (`CMFCShellTreeCtrl`, control 2167): the
 /// Desktop root, the computer, or a folder.
@@ -353,8 +407,8 @@ impl Node {
     /// The shown name: a folder's own name, a root's path whole.
     pub fn label(&self) -> String {
         match self {
-            Node::Desktop => "Рабочий стол".into(),
-            Node::Computer => "Компьютер".into(),
+            Node::Desktop => tr("finder-desktop"),
+            Node::Computer => tr("finder-computer"),
             Node::Dir(p) => p.file_name().map_or_else(|| p.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned()),
         }
     }
@@ -568,8 +622,8 @@ pub struct Finder {
     pub folder: PathBuf,
     pub tree: FolderTree,
     pub recursive: bool,
-    pub station: String,
-    pub block: String,
+    pub station: Pick,
+    pub block: Pick,
     pub from: Stamp,
     pub to: Stamp,
     pub files: Vec<Found>,
@@ -592,8 +646,8 @@ impl Finder {
             tree: FolderTree::new(&folder, fs_children),
             folder,
             recursive,
-            station,
-            block,
+            station: Pick::from_saved(station),
+            block: Pick::from_saved(block),
             // Both pickers start at the members' zero time — 1 January 1970
             // (VM: with no file found they show «1 января 1970 г.»; a scan
             // that finds files sets the files' earliest / latest, `poll`).
@@ -654,8 +708,11 @@ impl Finder {
         // case-insensitive prefix, searched from after «Все» and wrapping to
         // it last — an empty text takes the first real entry; no match «Все».
         for (cur, list) in [(&mut self.station, stations), (&mut self.block, blocks)] {
-            let want = cur.to_lowercase();
-            *cur = list.iter().find(|v| v.to_lowercase().starts_with(&want)).cloned().unwrap_or_else(|| ALL.into());
+            // «All» stays; a saved name is looked for (an empty one takes the first entry).
+            if let Pick::Name(name) = cur {
+                let want = name.to_lowercase();
+                *cur = list.iter().find(|v| v.to_lowercase().starts_with(&want)).cloned().map_or(Pick::All, Pick::Name);
+            }
         }
         self.sorted = None;
     }
@@ -717,7 +774,7 @@ impl Finder {
 }
 
 /// The filter a sorted order was made under: station, block, С:, По:.
-type Filter = (String, String, Stamp, Stamp);
+type Filter = (Pick, Pick, Stamp, Stamp);
 
 impl Drop for Finder {
     fn drop(&mut self) {
@@ -754,8 +811,8 @@ impl App {
             let v = &mut self.store.view;
             v.insert("FileFinder/Path".into(), f.folder.to_string_lossy().into_owned());
             v.insert("FileFinder/IncludeSubdirs".into(), u8::from(f.recursive).to_string());
-            v.insert("FileFinder/StationName".into(), f.station.clone());
-            v.insert("FileFinder/StationID".into(), f.block.clone());
+            v.insert("FileFinder/StationName".into(), f.station.saved());
+            v.insert("FileFinder/StationID".into(), f.block.saved());
             v.insert("FileFinder/SortMode".into(), f.sort_mode().to_string());
             self.explorer_dir = f.folder.clone();
             if self.persist {
@@ -784,29 +841,30 @@ impl App {
         let mut open = true;
         // The template's caption (DIALOG 558), not the menu item's; its
         // 739 × 354 DLU (1109 × 575 px), every control at its rectangle.
-        crate::dialogs::dlg(ctx, "Поиск файлов")
+        crate::dialogs::dlg(ctx, tr("finder-title"))
+            .id(egui::Id::new("fv_finder"))
             .margin(0.0)
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
             .show(ctx, |ui| {
-                use crate::dialogs::{dlu, win_button, win_check, win_combo_list, win_label, win_tree, TreeRow, dlg_font};
+                use crate::dialogs::{dlu, win_button, win_check, win_combo_list, win_label_fit, win_tree, TreeRow, dlg_font};
                 use egui::{Pos2, Rect, Stroke, Vec2};
                 let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(739, 354), egui::Sense::hover());
                 let r = |x, y, w, h| dlu(client, x, y, w, h);
-                win_label(ui, r(12, 36, 174, 8), "Выберите папку для поиска", false, true);
+                win_label_fit(ui, r(12, 36, 174, 8), &tr("finder-choose-folder"), false, true);
                 // The shell tree (2167: lines, buttons, no lines at the
                 // root), in a flat `border` frame on white.
-                let tr = r(8, 57, 177, 243);
+                let tree_r = r(8, 57, 177, 243);
                 let rows_t = f.tree.rows();
                 let rows: Vec<TreeRow> = rows_t.iter().map(|(node, depth, open, more)| TreeRow { depth: *depth, label: node.label(), has_children: *more, expanded: *open, selected: f.tree.selected == *node }).collect();
                 // 16 px rows inside the tree's 1 px frame.
-                let top_row = f.tree.take_reveal(((tr.shrink(4.0).height() - 2.0) / crate::dialogs::tree_row_h()).floor() as usize);
+                let top_row = f.tree.take_reveal(((tree_r.shrink(4.0).height() - 2.0) / crate::dialogs::tree_row_h()).floor() as usize);
                 // The tab order is the template's (VM): «Открыть файлы»,
                 // «Закрыть», «Удалить файлы», С:, По:, Станция, Блок,
                 // «Выбрать», the list, the check box, the tree.
                 crate::dialogs::tab_index(ui, 10);
-                let ev = win_tree(ui, tr.shrink(4.0), egui::Id::new("finder_tree"), &rows, false, top_row, false, true, &mut |p, cell, k| {
+                let ev = win_tree(ui, tree_r.shrink(4.0), egui::Id::new("finder_tree"), &rows, false, top_row, false, true, &mut |p, cell, k| {
                     let c = cell.center();
                     match rows_t[k].0 {
                         Node::Dir(_) => {
@@ -834,7 +892,7 @@ impl App {
                 // The static 1084 (the folder text, WS_GROUP) begins the span of «Выбрать» and the check box: the
                 // wrap from the check box reaches it and stays (clone).
                 crate::dialogs::group_static(ui, true, true);
-                if win_button(ui, r(12, 306, 40, 13), "Выбрать", false).clicked() {
+                if win_button(ui, r(12, 306, 40, 13), &tr("finder-select"), false).clicked() {
                     if let Some(p) = f.tree.chosen().filter(|p| p.as_os_str() != f.folder.as_os_str()).map(Path::to_path_buf) {
                         f.folder = p;
                         rescan = true;
@@ -842,13 +900,13 @@ impl App {
                 }
                 crate::dialogs::group_continue(ui);
                 crate::dialogs::tab_index(ui, 9);
-                if win_check(ui, r(72, 307, 111, 11), "Включая вложенные папки", f.recursive) {
+                if win_check(ui, r(72, 307, 111, 11), &tr("finder-recursive"), f.recursive) {
                     f.recursive = !f.recursive;
                     rescan = true;
                 }
                 // «Папка:» and static 1084 with its static edge (VM: (160)
                 // top and left, white bottom and right).
-                win_label(ui, r(195, 12, 27, 11), "Папка:", false, true);
+                win_label_fit(ui, r(195, 12, 36, 11), &tr("finder-folder"), false, true);
                 let pr = r(233, 10, 330, 12);
                 {
                     let p = ui.painter();
@@ -856,29 +914,32 @@ impl App {
                     crate::dialogs::frame_outline(p, pr);
                     p.with_clip_rect(pr.shrink(1.0)).text(Pos2::new(pr.left() + 3.0, pr.center().y), egui::Align2::LEFT_CENTER, f.folder.display().to_string(), dlg_font(), crate::theme::TEXT);
                 }
-                for (k, (lr, cr)) in [((194, 36, 36, 11), (233, 34, 118, 265)), ((354, 36, 23, 11), (380, 34, 116, 265))].into_iter().enumerate() {
-                    let (label, value) = if k == 0 { ("Станция:", &mut f.station) } else { ("Блок:", &mut f.block) };
-                    win_label(ui, r(lr.0, lr.1, lr.2, lr.3), label, false, true);
-                    let mut items = vec![ALL.to_string()];
+                for (k, (lr, cr)) in [((194, 36, 36, 11), (233, 34, 118, 265)), ((354, 36, 25, 11), (380, 34, 116, 265))].into_iter().enumerate() {
+                    let (label, value) = if k == 0 { (tr("finder-station"), &mut f.station) } else { (tr("finder-block"), &mut f.block) };
+                    win_label_fit(ui, r(lr.0, lr.1, lr.2, lr.3), &label, false, true);
+                    let mut items = vec![tr("finder-all")];
                     let list: std::collections::BTreeSet<String> = f.files.iter().map(|x| if k == 0 { x.station.clone() } else { x.block.clone() }).collect();
                     items.extend(list);
-                    let at = items.iter().position(|it| it == value).unwrap_or(0);
+                    let at = match &*value {
+                        Pick::All => 0,
+                        Pick::Name(n) => items.iter().skip(1).position(|it| it == n).map_or(0, |i| i + 1),
+                    };
                     crate::dialogs::group_continue(ui);
                     crate::dialogs::tab_index(ui, 5 + k as u32);
                     if let Some(pick) = win_combo_list(ui, r(cr.0, cr.1, cr.2, cr.3), egui::Id::new(("finder_combo", k)), &items, at, true) {
-                        *value = items[pick].clone();
+                        *value = if pick == 0 { Pick::All } else { Pick::Name(items[pick].clone()) };
                     }
                 }
                 // A date change refilters (`0x46cfd0`).
-                win_label(ui, r(503, 36, 11, 9), "С:", false, true);
+                win_label_fit(ui, r(496, 36, 20, 9), &tr("finder-from"), true, true);
                 // One span from «Открыть файлы» to the second combo box (558 template).
                 crate::dialogs::group_continue(ui);
                 crate::dialogs::tab_index(ui, 3);
-                date_picker(ui, r(517, 34, 94, 12), "С:", &mut f.from);
-                win_label(ui, r(621, 36, 13, 9), "По:", false, true);
+                date_picker(ui, r(517, 34, 94, 12), "from", &mut f.from);
+                win_label_fit(ui, r(612, 36, 22, 9), &tr("finder-to"), true, true);
                 crate::dialogs::group_continue(ui);
                 crate::dialogs::tab_index(ui, 4);
-                date_picker(ui, r(636, 34, 94, 12), "По:", &mut f.to);
+                date_picker(ui, r(636, 34, 94, 12), "to", &mut f.to);
                 // The list (1082, report, grid lines; VM): a `border` frame, a
                 // 24 px header with `border` separators 2 px inside each column
                 // and the sort image after its column's text, columns 257,
@@ -895,7 +956,13 @@ impl App {
                 // At > 100 % the columns at the base units, the header and
                 // rows from the font's height (24 / 17 px at 100 %).
                 use crate::dpi::dx;
-                let cols = [(Column::Name, "Название файла", dx(257.0)), (Column::Station, "Станция", dx(256.0)), (Column::Block, "Блок", dx(85.0)), (Column::Date, "Дата", dx(85.0)), (Column::Time, "Время", dx(85.0))];
+                let cols = [
+                    (Column::Name, tr("finder-col-name"), dx(257.0)),
+                    (Column::Station, tr("finder-col-station"), dx(256.0)),
+                    (Column::Block, tr("finder-col-block"), dx(85.0)),
+                    (Column::Date, tr("finder-col-date"), dx(85.0)),
+                    (Column::Time, tr("finder-col-time"), dx(85.0)),
+                ];
                 let by = crate::dpi::base_units().1 as f32;
                 let (hdr_h, row_h) = (by + 11.0, by + 4.0);
                 let grid = Stroke::new(1.0f32, crate::theme::SUNKEN);
@@ -907,7 +974,10 @@ impl App {
                     let p = ui.painter();
                     p.vline(h.right() - 1.5, h.y_range(), Stroke::new(1.0f32, crate::theme::BORDER));
                     p.vline(h.right() - 0.5, h.bottom()..=inner.bottom(), grid);
-                    let t = p.with_clip_rect(h).text(Pos2::new(h.left() + 6.0, h.center().y), egui::Align2::LEFT_CENTER, label, dlg_font(), crate::theme::TEXT);
+                    // The text's room: the column less its inset and the sort image (registered as slots).
+                    let (shown, font) = crate::dialogs::fit_dlg(ui, &label, w - 6.0 - 27.0);
+                    let p = ui.painter();
+                    let t = p.with_clip_rect(h).text(Pos2::new(h.left() + 6.0, h.center().y), egui::Align2::LEFT_CENTER, shown, font, crate::theme::TEXT);
                     if f.sort.0 == col {
                         // The sort image (the original's own: a pale box
                         // with a pink triangle) after the text.
@@ -918,7 +988,7 @@ impl App {
                         let s = if f.sort.1 { -1.0 } else { 1.0 };
                         p.add(egui::Shape::convex_polygon(vec![c + Vec2::new(-3.0, -1.5 * s), c + Vec2::new(3.0, -1.5 * s), c + Vec2::new(0.0, 1.5 * s)], crate::theme::ACCENT, Stroke::NONE));
                     }
-                    if ui.interact(h, ui.id().with(("finder_hdr", label)), egui::Sense::click()).clicked() {
+                    if ui.interact(h, ui.id().with(("finder_hdr", col as u32)), egui::Sense::click()).clicked() {
                         f.click_sort(col);
                     }
                     x += w;
@@ -935,7 +1005,7 @@ impl App {
                 crate::dialogs::tab_index(ui, 8);
                 crate::dialogs::tab_stop(ui, list_id, crate::dialogs::StopKind::Other);
                 if f.busy() {
-                    win_label(ui, r(431, 180, 60, 10), "Поиск файлов...", false, true);
+                    win_label_fit(ui, r(431, 180, 150, 10), &tr("finder-searching"), false, true);
                 }
                 let (ctrl, shift) = ui.input(|i| (i.modifiers.command || i.modifiers.ctrl, i.modifiers.shift));
                 let body = Rect::from_min_max(Pos2::new(inner.left(), inner.top() + hdr_h), inner.max);
@@ -991,7 +1061,7 @@ impl App {
                 // Neither button is ever greyed (the finder only enables
                 // and disables its list).
                 crate::dialogs::tab_index(ui, 2);
-                if win_button(ui, r(198, 306, 83, 14), "Удалить файлы", false).clicked() && !f.selected.is_empty() {
+                if win_button(ui, r(198, 306, 83, 14), &tr("finder-delete"), false).clicked() && !f.selected.is_empty() {
                     // `0x46d4b0`: every selected file and its companions in
                     // one shell delete — to the recycle bin unless Shift is
                     // held; the shell asks, not the program.
@@ -1006,12 +1076,12 @@ impl App {
                 // OnOK: stop the scan, open every selected file, close —
                 // with nothing selected it only closes.
                 crate::dialogs::tab_index(ui, 0);
-                if win_button(ui, r(552, 306, 83, 14), "Открыть файлы", true).clicked() {
+                if win_button(ui, r(552, 306, 83, 14), &tr("finder-open"), true).clicked() {
                     open_files = f.selected.iter().map(|&i| f.files[i].path.clone()).collect();
                     close = true;
                 }
                 crate::dialogs::tab_index(ui, 1);
-                if win_button(ui, r(648, 306, 83, 14), "Закрыть", false).clicked() {
+                if win_button(ui, r(648, 306, 83, 14), &tr("finder-close"), false).clicked() {
                     close = true;
                 }
             });
@@ -1019,9 +1089,10 @@ impl App {
         // box over the finder.
         if let Some(f) = self.finder.as_mut() {
             if let Some((paths, permanent)) = f.confirm_delete.clone() {
-                let text = if permanent { format!("Удалить безвозвратно файлы ({})?", paths.len()) } else { format!("Переместить файлы в корзину ({})?", paths.len()) };
+                let text = tr_args(if permanent { "finder-confirm-permanent" } else { "finder-confirm-trash" }, &[("count", paths.len().into())]);
+                let (yes, no) = (tr("finder-yes"), tr("finder-no"));
                 crate::dialogs::dlg(ctx, crate::app::APP_TITLE).id(egui::Id::new("finder_confirm")).margin(0.0).collapsible(false).resizable(false).order(egui::Order::Foreground).show(ctx, |ui| {
-                    match crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Question, &text, &["Да", "Нет"]) {
+                    match crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Question, &text, &[&yes, &no]) {
                         Some(0) => {
                             delete_req = Some((paths, permanent));
                             f.confirm_delete = None;
@@ -1058,11 +1129,25 @@ mod tests {
 
     #[test]
     fn long_dates_and_weekdays() {
+        let _iso = crate::i18n::isolate();
         let st = Stamp { y: 2026, mo: 10, d: 23, h: 14, mi: 5, s: 0 };
-        assert_eq!(st.long_date(), "23 октября 2026 г.");
+        assert_eq!(st.long_date(), "23 жовтня 2026 р.");
+        crate::i18n::set_language("en");
+        assert_eq!(st.long_date(), "October 23, 2026");
+        assert_eq!((tr("finder-weekday-5"), tr("finder-month-3")), ("Fri".to_owned(), "March".to_owned()));
         assert_eq!(weekday(2026, 10, 23), 4, "a Friday");
         assert_eq!(weekday(2024, 2, 29), 3, "a Thursday");
         assert_eq!((month_days(2024, 2), month_days(1900, 2), month_days(2000, 2)), (29, 28, 29));
+    }
+
+    /// The focused date field highlights the day, never digits of the year, whichever comes first.
+    #[test]
+    fn the_day_is_found_outside_the_year() {
+        assert_eq!(day_start("23 жовтня 2026 р.", "23"), Some(0));
+        assert_eq!(day_start("October 23, 2026", "23"), Some(8));
+        assert_eq!(day_start("2026 October 2", "2"), Some(13), "the year's digits are not the day");
+        assert_eq!(day_start("2020, 20 May", "20"), Some(6));
+        assert_eq!(day_start("May 2026", "7"), None);
     }
 
     /// The folder pane: opened down to the start folder, children read on
@@ -1082,7 +1167,7 @@ mod tests {
         let mut t = FolderTree::new(Path::new("/data/rec"), list);
         assert_eq!(t.selected, Node::Dir(PathBuf::from("/data/rec")));
         let rows: Vec<(String, usize)> = t.rows().into_iter().map(|(n, d, ..)| (n.label(), d)).collect();
-        assert_eq!(rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["Рабочий стол", "Компьютер", "/", "data", "rec", "home", "u"]);
+        assert_eq!(rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), [tr("finder-desktop").as_str(), tr("finder-computer").as_str(), "/", "data", "rec", "home", "u"]);
         assert_eq!(rows[4].1, 4, "rec under data under / under the computer");
         t.selected = Node::Computer;
         assert_eq!(t.chosen(), None, "GetItemPath fails on a virtual node");
@@ -1137,10 +1222,25 @@ mod tests {
         let t = Stamp { y: 2021, mo: 2, d: 1, h: 9, mi: 15, s: 30 };
         let f = Found { path: "x".into(), name: "x".into(), station: "Версия 2.6".into(), block: "-".into(), time: t };
         let day = |d| Stamp { y: 2021, mo: 2, d, ..Default::default() };
-        assert!(passes(&f, ALL, ALL, day(1), day(1)), "the whole По day is included");
-        assert!(!passes(&f, ALL, ALL, day(2), day(3)));
-        assert!(!passes(&f, "другая", ALL, day(1), day(1)));
+        assert!(passes(&f, &Pick::All, &Pick::All, day(1), day(1)), "the whole last day is included");
+        assert!(!passes(&f, &Pick::All, &Pick::All, day(2), day(3)));
+        assert!(!passes(&f, &Pick::Name("другая".into()), &Pick::All, day(1), day(1)));
         assert_eq!(day(28).next_day(), Stamp { y: 2021, mo: 3, d: 1, ..Default::default() });
+    }
+
+    /// «All» is a state: the settings file still writes and reads «Все» for it (old files load), a name is kept
+    /// as it is, and the combo's label «All» is the interface language's, never compared as text.
+    #[test]
+    fn all_is_a_state_with_the_settings_files_old_spelling() {
+        let _iso = crate::i18n::isolate();
+        assert_eq!(Pick::from_saved("Все".into()), Pick::All);
+        assert_eq!(Pick::from_saved("Станція 1".into()), Pick::Name("Станція 1".into()));
+        assert_eq!((Pick::All.saved(), Pick::Name("S".into()).saved()), ("Все".to_owned(), "S".to_owned()));
+        let f = Found { path: "x".into(), name: "x".into(), station: "Все".into(), block: "-".into(), time: Stamp::EPOCH };
+        let day = Stamp::EPOCH;
+        assert!(passes(&f, &Pick::All, &Pick::All, day, day));
+        assert!(passes(&f, &Pick::Name("Все".into()), &Pick::All, day, day), "a station really named so is a name");
+        assert_eq!((tr("finder-all"), { crate::i18n::set_language("en"); tr("finder-all") }), ("Усі".to_owned(), "All".to_owned()));
     }
 
     /// The list keeps the scan order until a header click sorts it; a
@@ -1157,13 +1257,13 @@ mod tests {
         let stamp = |d: u32| Stamp { y: 2024, mo: 1, d, ..Default::default() };
         let found = |name: &str, st: &str, d: u32| Found { path: name.into(), name: name.into(), station: st.into(), block: String::new(), time: stamp(d) };
         f.files = vec![found("b", "S1", 3), found("a", "S2", 1), found("c", "S1", 2)];
-        (f.station, f.block, f.from, f.to) = (ALL.into(), ALL.into(), stamp(1), stamp(3));
-        assert_eq!(f.rows(), [0, 1, 2], "scan order, though the arrow says Дата ▲");
+        (f.station, f.block, f.from, f.to) = (Pick::All, Pick::All, stamp(1), stamp(3));
+        assert_eq!(f.rows(), [0, 1, 2], "scan order, though the arrow says Date ▲");
         f.click_sort(Column::Name);
         assert_eq!(f.rows(), [1, 0, 2]);
         f.click_sort(Column::Name);
         assert_eq!((f.rows(), f.sort_mode()), (vec![2, 0, 1], 1));
-        f.station = "S1".into();
+        f.station = Pick::Name("S1".into());
         assert_eq!(f.rows(), [0, 2], "a refill lists in scan order");
         f.click_sort(Column::Date);
         assert_eq!((f.rows(), f.sort_mode()), (vec![2, 0], 6));
