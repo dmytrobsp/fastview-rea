@@ -197,6 +197,11 @@ pub fn needs_save_prompt(d: &Doc) -> bool {
     d.set.modified && !sto
 }
 
+/// The refusal to write a pre-2013 record as `.cff`, in the interface language.
+fn cff_refusal(_: comtrade::CffRevisionError) -> String {
+    crate::i18n::tr(comtrade::CffRevisionError::KEY)
+}
+
 /// The format `OnSaveDocument` dispatches on (last four characters
 /// lowercased); anything else is refused.
 fn save_kind(p: &std::path::Path) -> Option<&'static str> {
@@ -883,7 +888,7 @@ impl Doc {
             }
             let show_primary = d.primary_values();
             if let Err(e) = d.run_batch(show_primary) {
-                alerts.push(e.to_string());
+                alerts.push(e.text(&crate::i18n::tr));
             }
         }
         // The section reader `0x427d20` ends in the per-channel recompute `0x428490` (`0x427f06`), which adds the step
@@ -1018,7 +1023,7 @@ impl App {
             match kind {
                 ".cff" => {
                     let (rec, no) = d.file_record();
-                    let bytes = comtrade::write_cff_numbered(&rec, &d.cff_sections(), d.codepage, &no).map_err(|e| e.to_string())?;
+                    let bytes = comtrade::write_cff_numbered(&rec, &d.cff_sections(), d.codepage, &no).map_err(cff_refusal)?;
                     std::fs::write(target, bytes).map_err(|e| e.to_string())?;
                 }
                 _ => {
@@ -1126,7 +1131,7 @@ impl App {
             // The proposed name taken as it is: the original keeps the text it
             // proposed (lowercase), where a shell dialog may hand back an
             // existing file's own case — the files written anew (the `.set`)
-            // come out lowercase (VM: «win_1999.set» beside «WIN_1999.cfg»).
+            // come out lowercase (VM: «qrs_7316.set» beside «QRS_7316.cfg»).
             let path = match path.file_stem().map(|s| s.to_string_lossy().into_owned()) {
                 Some(s) if cfg!(windows) && s != stem && s.to_lowercase() == stem => {
                     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -1775,7 +1780,7 @@ mod tests {
         let sec = t.section(&d.computed[j].name).expect("the lane's section");
         assert_eq!((sec.get_str("PrimaryMul", ""), sec.get_str("SecondaryMul", "")), ("1234.000000".to_string(), "5.000000".to_string()));
         let hdr = d.hdr.clone().unwrap();
-        assert_eq!(hdr.matches("Имя осциллограммы: rec.cfg\r\n").count(), 2, "{hdr}");
+        assert_eq!(hdr.matches(format!("{}: rec.cfg\r\n", crate::i18n::tr("merge-header-name")).as_str()).count(), 2, "{hdr}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2162,6 +2167,16 @@ mod tests {
     fn plain_doc(cfg: &Path) -> Doc {
         let (osc, _) = fvb_core::comtrade::load_progress(cfg, Encoding::Cp1251, None).map(|o| (o, ())).unwrap();
         Doc::new(osc, "r".into())
+    }
+
+    /// The `.cff` revision refusal is a key with a text in both languages (it was the Display's English).
+    #[test]
+    fn the_cff_revision_error_is_a_key_in_both_languages() {
+        let _g = crate::i18n::isolate();
+        assert!(crate::i18n::set_language("uk"));
+        assert!(cff_refusal(comtrade::CffRevisionError).contains("лише осцилограми"));
+        assert!(crate::i18n::set_language("en"));
+        assert!(cff_refusal(comtrade::CffRevisionError).contains("can only store records"));
     }
 
     /// A `.cff` record opens with the same single counted build.

@@ -37,6 +37,12 @@ const DAT: &[u8] = b"0000000001,0000000000000,-2.8e+38,7.0e+37,0,1\r\n\
 
 const HDR: &str = "Коментар: синтетичний запис для тесту\r\nПримітка: «Тест»\r\n";
 
+/// The interface text of the local-time mark (the GUI's Ukrainian one), so the tests need no GUI.
+fn tr(key: &str) -> String {
+    assert_eq!(key, "record-local-time");
+    "Місцевий час".to_string()
+}
+
 /// A record's files in a fresh temporary folder, removed when dropped.
 struct Record(std::path::PathBuf);
 
@@ -133,8 +139,8 @@ fn the_2013_time_lines() {
     assert_eq!(rec.time_mult, 1.0);
     assert_eq!((rec.stamps.time_code.as_str(), rec.stamps.local_code.as_str()), ("+2h0", "+2h0"));
     let st = &rec.stamps;
-    assert_eq!(comtrade::format_stamp(&st.start_date, &st.start_time, rec.rev_year, &st.local_code, true), "14.03.2025, 09:15:30.250000 (UTC)");
-    assert_eq!(comtrade::format_stamp(&st.start_date, &st.start_time, rec.rev_year, &st.local_code, false), "14.03.2025, 11:15:30.250000 (Местное время)");
+    assert_eq!(comtrade::format_stamp(&st.start_date, &st.start_time, rec.rev_year, &st.local_code, true, &tr), "14.03.2025, 09:15:30.250000 (UTC)");
+    assert_eq!(comtrade::format_stamp(&st.start_date, &st.start_time, rec.rev_year, &st.local_code, false, &tr), "14.03.2025, 11:15:30.250000 (Місцевий час)");
     assert_eq!(rec.time, [0.0, 0.001, 0.002, 0.003]);
     assert_eq!(rec.sample_count(), 4);
 }

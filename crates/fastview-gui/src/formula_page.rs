@@ -234,7 +234,7 @@ impl App {
                 }
                 Err(e) => {
                     d.computed = before;
-                    self.dlg.push_alert(e.to_string());
+                    self.dlg.push_alert(e.text(&crate::i18n::tr));
                     return;
                 }
             }

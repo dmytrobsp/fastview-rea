@@ -14,9 +14,7 @@
 
 use std::collections::BTreeMap;
 
-/// The language service the dialog's texts go through: a key of the interface languages in, its text out (the GUI
-/// passes its translator; this crate does not know the languages).
-pub type Tr<'a> = &'a dyn Fn(&str) -> String;
+pub use crate::Tr;
 
 /// Message 396 (an empty name or one not starting with a letter), as the key of its text.
 pub const MSG_BAD_NAME: &str = "formula-msg-bad-name";
@@ -65,15 +63,34 @@ impl Sentinel {
 }
 
 impl Sentinel {
-    /// The sentinel a *saved text* stands for: what an older file (the original's Russian) or a file of ours wrote
-    /// for it (the text of `tr` in the language it was written in; the current one is what can be told).
-    pub fn from_text(text: &str, tr: Tr) -> Option<Sentinel> {
-        // not translated: the texts the original wrote into its files, which the old files still carry
-        const LEGACY: [(&str, Sentinel); 3] =
-            [("Не учитывать", Sentinel::NotCounted), ("Не использ.", Sentinel::NotUsed), ("Канал отсутствует", Sentinel::NoChannel)];
-        let all = [Sentinel::NotCounted, Sentinel::NotUsed, Sentinel::NoChannel];
-        LEGACY.iter().find(|(t, _)| *t == text).map(|&(_, s)| s).or_else(|| all.into_iter().find(|s| tr(s.key()) == text))
+    /// The text a saved file carries for it, the same whatever the interface language: the original's own text, which
+    /// the old `.set` files hold (file syntax, not interface text).
+    pub const fn file_text(self) -> &'static str {
+        // not translated: file syntax
+        match self {
+            Sentinel::NotCounted => "Не учитывать", // not translated: file syntax
+            Sentinel::NotUsed => "Не использ.",     // not translated: file syntax
+            Sentinel::NoChannel => "Канал отсутствует", // not translated: file syntax
+        }
     }
+
+    /// The sentinel a saved text stands for when it is the fixed file spelling ([`Sentinel::file_text`]).
+    pub fn from_file_text(text: &str) -> Option<Sentinel> {
+        [Sentinel::NotCounted, Sentinel::NotUsed, Sentinel::NoChannel].into_iter().find(|s| s.file_text() == text)
+    }
+
+    /// The sentinel a saved text stands for: the file spelling, or the text of `tr` (a label a file written by an
+    /// earlier build holds, in the language `tr` speaks; call it once per language to accept them all).
+    pub fn from_text(text: &str, tr: Tr) -> Option<Sentinel> {
+        let all = [Sentinel::NotCounted, Sentinel::NotUsed, Sentinel::NoChannel];
+        Sentinel::from_file_text(text).or_else(|| all.into_iter().find(|s| tr(s.key()) == text))
+    }
+}
+
+/// The text a saved file or a generated formula carries for a list item value: a sentinel's fixed file spelling, a
+/// channel name as is. The internal token never leaves the program.
+pub fn file_label(value: &str) -> String {
+    Sentinel::from_value(value).map_or_else(|| value.to_string(), |s| s.file_text().to_string())
 }
 
 /// The text to show for a list item value: a sentinel's text in the interface language, a channel name as is.
@@ -854,6 +871,9 @@ mod tests {
         assert_eq!(Sentinel::from_text("Не учитывать", &uk), Some(Sentinel::NotCounted), "an older file");
         assert_eq!(Sentinel::from_text("Канал отсутствует", &uk), Some(Sentinel::NoChannel));
         assert_eq!(Sentinel::from_text("Не враховувати", &uk), Some(Sentinel::NotCounted), "the language it was written in");
+        assert_eq!(Sentinel::from_file_text("Не использ."), Some(Sentinel::NotUsed));
+        assert_eq!(file_label(Sentinel::NoChannel.value()), "Канал отсутствует", "never the token");
+        assert_eq!(file_label("Ia"), "Ia");
         assert_eq!(Sentinel::from_text("Ia", &uk), None, "a channel");
         assert_eq!(Sentinel::from_value(Sentinel::NotUsed.value()), Some(Sentinel::NotUsed));
         assert_eq!(item_label(Sentinel::NoChannel.value(), &key), "<formula-no-channel>");

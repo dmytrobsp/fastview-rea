@@ -95,6 +95,20 @@ fn phase_impedances_use_k0() {
     evaluates(&g);
 }
 
+/// The words of the generated names (the keys' texts); these are the original's Russian ones, so the tests pin the
+/// names' structure the way the original made them.
+fn tr(key: &str) -> String {
+    match key {
+        "quick-name-arm" => "плечо",
+        "quick-name-reduced" => "прив.",
+        "quick-name-turned" => "пов.",
+        "quick-name-diff" => "диф.",
+        "quick-name-restraint" => "торм.",
+        other => panic!("unexpected key {other}"),
+    }
+    .to_string()
+}
+
 #[test]
 fn differential_currents() {
     let arm = |a: &str, b: &str, c: &str| Arm {
@@ -104,7 +118,7 @@ fn differential_currents() {
         remove_i0: false,
     };
     let arms = [arm("Ia", "Ib", "Ic"), arm("Ib", "Ic", "Ia")];
-    let g = differential(3, &arms, &GroupComp::None, &Braking::Sum { k: "0.5".into() }, &taken());
+    let g = differential(3, &arms, &GroupComp::None, &Braking::Sum { k: "0.5".into() }, &taken(), &tr);
     assert_eq!(g.dif_pairs[0], ("Ia диф.".into(), "Ia торм.".into()));
     // Every reduction, then every диф., then every торм.
     assert_eq!(
@@ -118,17 +132,17 @@ fn differential_currents() {
     assert_eq!(evaluates(&g).len(), 12);
     // The page's group method: every arm's turned currents after every
     // reduction, `Mod:(GrsPoslI?: …)`.
-    let g = differential(3, &arms, &GroupComp::Posl, &Braking::Max, &taken());
+    let g = differential(3, &arms, &GroupComp::Posl, &Braking::Max, &taken(), &tr);
     assert_eq!(g.channels.len(), 6 + 6 + 3 + 3);
     assert_eq!(g.channels[6], ("Ia плечо 1 прив. пов.".into(), r#"Mod:(GrsPoslIa: ("Ia плечо 1 прив.", "Ib плечо 1 прив.", "Ic плечо 1 прив.", 11, 1))"#.into()));
     assert!(g.channels[12].1.starts_with(r#"Mod:(GrsSumCur: ("Ia плечо 1 прив. пов.""#));
     assert_eq!(evaluates(&g).len(), 18);
-    let g = differential(3, &arms, &GroupComp::Triangle, &Braking::Sub { k: "0.5".into() }, &taken());
+    let g = differential(3, &arms, &GroupComp::Triangle, &Braking::Sub { k: "0.5".into() }, &taken(), &tr);
     assert_eq!(g.channels[7].1, r#"Mod:(GrsTriangleIb: ("Ia плечо 1 прив.", "Ib плечо 1 прив.", "Ic плечо 1 прив.", 11))"#);
     assert_eq!(g.channels[15].1, r#"TormSubCur: ("Ia плечо 1 прив. пов.", "Ia плечо 2 прив. пов.", 0.5)"#);
     assert_eq!(evaluates(&g).len(), 18);
     // One phase is named «Ia».
-    assert_eq!(names(&differential(1, &arms, &GroupComp::None, &Braking::Max, &taken()))[0], "Ia плечо 1 прив.");
+    assert_eq!(names(&differential(1, &arms, &GroupComp::None, &Braking::Max, &taken(), &tr))[0], "Ia плечо 1 прив.");
 }
 
 /// A taken name gets "_2", "_3", … (0x48bff0).

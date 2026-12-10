@@ -119,7 +119,6 @@ impl Doc {
     }
 
     /// Can the button act: each needs a lane of its kind (-C: an analog lane, design §2).
-    #[allow(dead_code)] // the ribbon (unit f) reads it through `App::command_state`
     pub fn hide_enabled(&self, kind: HideKind) -> bool {
         match kind {
             HideKind::Analog => !self.lanes_of(kind).is_empty(),
@@ -383,7 +382,6 @@ pub fn digital_bar_span(top: f32) -> (f32, f32) {
 }
 
 impl App {
-    #[allow(dead_code)] // the new ribbon (unit f) calls these
     /// The state of a command's button for the ribbon: checked and enabled (design §2: a button of a real function
     /// is disabled when it cannot act — no record, -A / -C without analog lanes, -D without discrete ones, the value
     /// modes and the per-channel flags without an analog selection).

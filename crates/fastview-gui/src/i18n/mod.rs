@@ -274,6 +274,12 @@ pub fn tr_try(key: &str, args: Option<&[(&str, Arg)]>) -> Option<String> {
     })
 }
 
+/// The text of `key` in every language the catalog holds (shipped and user ones): for reading a label a file may
+/// carry in any of them.
+pub fn tr_each(key: &str) -> Vec<String> {
+    read(|l| l.bundles.values().filter_map(|b| lookup(b, key, None)).collect())
+}
+
 /// In unit tests a missing key panics (a typo must not pass); a test of the fallback itself allows it on this thread.
 pub fn allow_missing(on: bool) {
     ALLOW_MISSING.with(|a| a.set(on));

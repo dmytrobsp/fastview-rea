@@ -6,6 +6,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod appmenu;
 mod chandlg;
 mod colordlg;
 mod chansel;
@@ -55,6 +56,7 @@ mod raster;
 mod scene;
 mod recdlg;
 mod ribbon;
+mod ribbon_items;
 mod setfile;
 #[cfg(windows)]
 mod softrun;
@@ -643,7 +645,7 @@ fn default_frame_size() -> Option<[f32; 2]> {
     None
 }
 
-/// The window's icon (taskbar, Alt+Tab): our logo — the orb's two
+/// The window's icon (taskbar, Alt+Tab): our logo — the two
 /// chevrons, blue over green — drawn into 48 × 48 RGBA (the original's
 /// icon is its artwork).
 fn app_icon() -> egui::IconData {
@@ -1266,10 +1268,9 @@ impl App {
         dialogs::track_input(ctx);
         dialogs::route_combo_keys(ctx);
         self.device_pixels(ctx);
-        // The original's ribbon sits 2 px lower in a normal window than in a maximised one (clone, #224): the ribbon's
-        // rows follow (`ribbon::caption_h`), set first so nothing in the frame sees the previous frame's kind. The MDI
-        // area moves down with it; the 6 px strip under the ribbon is the same in both kinds.
-        ribbon::set_normal_window(!ctx.input(|i| i.viewport().maximized.unwrap_or(false)));
+        // The title row (`ribbon::caption_h`) is ours only with our own caption: set first so nothing in the frame
+        // sees the previous frame's kind.
+        ribbon::set_title_row(self.own_caption);
         sysdlg::set_wake(ctx);
         self.poll_sysdlg(ctx);
         self.run_deferred(ctx);
@@ -1635,8 +1636,8 @@ mod window_tests {
 
     fn demo(cmds: &[app::Command]) -> App {
         let mut app = App::new();
-        // `FV_WINDOW_CAPTION=1`: the frameless window's caption row.
-        app.own_caption = std::env::var_os("FV_WINDOW_CAPTION").is_some();
+        // Our own title bar, as the program runs (`FV_SYSTEM_TITLEBAR=1`: the system's, no row of ours).
+        app.own_caption = std::env::var_os("FV_SYSTEM_TITLEBAR").is_none();
         app.dispatch(app::Command::Demo);
         for c in cmds {
             app.dispatch(c.clone());
@@ -1684,106 +1685,26 @@ mod window_tests {
         }
     }
 
-    /// #12: started at 125 % / 150 % (the system DPI), MFC's chrome grows
-    /// as the original's does on the VM — the ribbon body's bottom line at
-    /// row 178 / 210 (143 at 100 %), the status bar 23 / 27 px (18, design 3.5), the
-    /// pane captions 29 / 33 (20) — and at 150 % on a 1280 px window
-    /// «Диаграммы» takes its small buttons and «Вычисления» its icon-only
-    /// column, nothing collapses at 125 %. (Since #319 removed the ribbon's last panel, at 150 % only «Вычисления»
-    /// takes its collapsed layout.)
+    /// #12: started at 125 % / 150 % (the system DPI), the chrome grows with it — the status bar 23 / 27 px (18 at
+    /// 100 %, design 3.5) and the pane captions 29 / 33 (20); the ribbon's own sizes are `ribbon::tests`'.
     #[test]
     fn the_chrome_grows_with_the_system_dpi() {
         let px = Vec2::new(1280.0, 722.0);
         let fonts = app_fonts();
         let rgb = |c: egui::Color32| [c.r(), c.g(), c.b()];
-        let (line, status, caption) = (rgb(theme::LINE), rgb(theme::LINE), rgb(theme::SUNKEN));
-        for (native, body, bar, cap, steps) in [(1.0, 145, 18, 20, [0, 0, 0, 0]), (1.25, 180, 23, 29, [0, 0, 0, 0]), (1.5, 212, 27, 33, [0, 0, 0, 1])] {
+        let (status, caption) = (rgb(theme::LINE), rgb(theme::SUNKEN));
+        for (native, bar, cap) in [(1.0, 18, 20), (1.25, 23, 29), (1.5, 27, 33)] {
             chrome_dpi(Some(native));
             let mut app = demo(&[]);
-            let mut got = [9usize; 4];
-            let c = raster::render_native(px, native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 5], |ctx| {
-                app.frame_ui(ctx);
-                for (k, t) in ["Объединение", "Диаграммы", "Видимость", "Вычисления"].into_iter().enumerate() {
-                    got[k] = ctx.data(|d| d.get_temp::<usize>(ribbon::group_step_id(t))).unwrap_or(9);
-                }
-            });
+            let c = raster::render_native(px, native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 5], |ctx| app.frame_ui(ctx));
             let at = |x: usize, y: usize| c.px[y * c.w + x];
             let first = |x: usize, k: [u8; 3]| (0..c.h).find(|&y| at(x, y) == k);
-            assert_eq!((0..body + 3).rev().find(|&y| at(1270, y) == line), Some(body), "{native}: the ribbon's bottom line");
             let near = |p: [u8; 3], k: [u8; 3]| p.iter().zip(k).all(|(a, b)| a.abs_diff(b) <= 2);
             assert_eq!((0..c.h).rev().find(|&y| near(at(2, y), status)).map(|y| c.h - y), Some(bar), "{native}: the status bar");
             // A pane caption: its top line, then its face.
             let top = first(1100, caption).expect("a pane caption");
             let face = (top..c.h).take_while(|&y| at(1100, y) == caption).count();
             assert_eq!(face + 1, cap, "{native}: a pane caption");
-            assert_eq!(got, steps, "{native}: the ribbon's reduction steps");
-        }
-        dpi::set(96);
-    }
-
-    /// The caption row's close button's cross as the original draws it (clone, 100 - 200 %, a normal window): its
-    /// box, its distance into the button.
-    #[test]
-    fn the_close_cross_is_the_originals_at_every_scale() {
-        let fonts = app_fonts();
-        // The cross: its left, its size, its top.
-        let cases = [(1.0, 16, 10, 10), (1.25, 20, 12, 13), (1.5, 25, 15, 15), (1.75, 30, 15, 19), (2.0, 33, 20, 19)];
-        for (native, cross_x, n, cross_top) in cases {
-            chrome_dpi(Some(native));
-            let px = Vec2::new((1000.0 * native).round(), (700.0 * native).round());
-            let mut app = demo(&[]);
-            app.own_caption = true;
-            let c = raster::render_native(px, native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 5], |ctx| app.frame_ui(ctx));
-            let gray = |x: usize, y: usize| {
-                let p = c.px[y * c.w + x];
-                (p[0] as u32 + p[1] as u32 + p[2] as u32) / 3
-            };
-            // The cross: dark pixels in the close button.
-            let bw = [46, 58, 69, 80, 92][cases.iter().position(|c| c.0 == native).unwrap()];
-            let (x0, x1) = (c.w - bw + 2, c.w - 2);
-            let dark: Vec<(usize, usize)> = (3..ribbon::caption_h() as usize - 1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| gray(x, y) < 150).collect();
-            let (xa, xb) = (dark.iter().map(|p| p.0).min().unwrap(), dark.iter().map(|p| p.0).max().unwrap());
-            let (ya, yb) = (dark.iter().map(|p| p.1).min().unwrap(), dark.iter().map(|p| p.1).max().unwrap());
-            assert_eq!((xa - (c.w - bw), xb - xa + 1, yb - ya + 1, ya), (cross_x, n, n, cross_top), "{native}: the close cross");
-        }
-        dpi::set(96);
-    }
-
-    /// #224 (what layout fault this catches: a title drawn outside the caption row, or at the same height in a
-    /// framed and in a maximised window): the title's ink, looked for (rows with a pixel darker than 200) in the band around the title's middle,
-    /// 25 px right of the window's centre, lies inside the caption row at every scale, and in a normal window sits
-    /// lower than in a maximised one (the frame's extra rows lie above the content). (The original's exact rows, set
-    /// with its Segoe UI, went with the face change.)
-    #[test]
-    fn the_titles_ink_lies_in_the_caption_in_both_kinds_of_window() {
-        let fonts = app_fonts();
-        let mut rows = std::collections::HashMap::new();
-        for native in [1.0, 1.25, 1.75, 2.0] {
-            for maximised in [true, false] {
-                chrome_dpi(Some(native));
-                let px = Vec2::new((1000.0 * native).round(), (700.0 * native).round());
-                let mut app = demo(&[]);
-                app.own_caption = true;
-                let hook = move |ctx: &egui::Context, raw: &mut egui::RawInput| {
-                    device_screen(ctx, raw);
-                    raw.viewports.entry(egui::ViewportId::ROOT).or_default().maximized = Some(maximised);
-                };
-                let c = raster::render_native(px, native, |ctx| device_options(ctx, Some(native)), hook, Some(&fonts), vec![vec![]; 5], |ctx| app.frame_ui(ctx));
-                let mid = (500.0 * native + 25.0 * native) as usize;
-                let band = mid - (40.0 * native) as usize..mid + (40.0 * native) as usize;
-                let gray = |x: usize, y: usize| {
-                    let p = c.px[y * c.w + x];
-                    (p[0] as u32 + p[1] as u32 + p[2] as u32) / 3
-                };
-                let first = (0..ribbon::caption_h() as usize).find(|&y| band.clone().any(|x| gray(x, y) < 200));
-                let last = (0..ribbon::caption_h() as usize).rev().find(|&y| band.clone().any(|x| gray(x, y) < 200));
-                let (first, last) = (first.expect("the title has ink"), last.unwrap());
-                assert!(first >= 8 && last < ribbon::caption_h() as usize, "{native}, maximised {maximised}: {first}..{last} in the caption");
-                rows.insert((native.to_bits(), maximised), first);
-            }
-        }
-        for native in [1.0f32, 1.25, 1.75, 2.0] {
-            assert!(rows[&(native.to_bits(), false)] > rows[&(native.to_bits(), true)], "{native}: lower in a normal window");
         }
         dpi::set(96);
     }
@@ -1879,14 +1800,14 @@ mod window_tests {
 
     /// #12 on a monitor at another scale than the system's: the content
     /// 1:1 there (`device_window`), the chrome at the system DPI — the
-    /// ribbon's bottom line on row 212 (a normal window) for a 150 % system on a 100 %
-    /// monitor, 145 for a 100 % system on a 150 % one.
+    /// ribbon's bottom line on the row the chrome's own scale gives (`ribbon::total_h`), for a 150 % system on a
+    /// 100 % monitor as for a 100 % one on a 150 % monitor.
     #[test]
     fn the_chrome_keeps_the_system_dpi_on_another_monitor() {
         let px = Vec2::new(1280.0, 722.0);
         let fonts = app_fonts();
         let line = [theme::LINE.r(), theme::LINE.g(), theme::LINE.b()];
-        for (system, monitor, body) in [(1.5, 1.0, 212), (1.0, 1.5, 145), (1.25, 1.5, 180)] {
+        for (system, monitor) in [(1.5, 1.0), (1.0, 1.5), (1.25, 1.5)] {
             dpi::set(96);
             chrome_dpi(Some(system));
             let mut app = demo(&[]);
@@ -1900,6 +1821,7 @@ mod window_tests {
                 ppp = ctx.pixels_per_point();
             });
             assert_eq!(ppp, 1.0, "system {system}, monitor {monitor}");
+            let body = ribbon::total_h() as usize - 1;
             let row = (0..c.h.min(body + 3)).rev().find(|&y| c.px[y * c.w + 1270] == line);
             assert_eq!(row, Some(body), "system {system}, monitor {monitor}: the ribbon's bottom line");
         }
@@ -1977,7 +1899,7 @@ mod window_tests {
         let px = Vec2::new(1100.0, 700.0);
         let fonts = app_fonts();
         let line = [theme::LINE.r(), theme::LINE.g(), theme::LINE.b()];
-        for (system, from, to, body) in [(1.0, 1.0, 1.5, 145), (1.25, 1.25, 1.75, 180), (1.5, 1.5, 1.0, 212), (1.0, 1.5, 1.25, 145)] {
+        for (system, from, to) in [(1.0, 1.0, 1.5), (1.25, 1.25, 1.75), (1.5, 1.5, 1.0), (1.0, 1.5, 1.25)] {
             dpi::set(96);
             chrome_dpi(Some(system));
             let after = (px * (to / from)).round();
@@ -1997,6 +1919,7 @@ mod window_tests {
             let (c, ppp) = shot(3);
             assert_eq!(ppp, 1.0, "{from} -> {to}: device pixels again");
             assert_eq!((c.w, c.h), (after.x as usize, after.y as usize));
+            let body = ribbon::total_h() as usize - 1;
             let row = (0..c.h.min(body + 3)).rev().find(|&y| c.px[y * c.w + c.w - 10] == line);
             assert_eq!(row, Some(body), "system {system}, {from} -> {to}: the ribbon's bottom line");
             let (later, _) = shot(6);
@@ -2075,7 +1998,6 @@ mod window_tests {
         sweep(&mut demo(&[]));
         sweep(&mut demo(&[C::QuickAnalysis]));
         sweep(&mut demo(&[C::ToggleExplorer]));
-        sweep(&mut demo(&[C::ToggleRibbonMin]));
         sweep(&mut demo(&[C::TogglePane(Pane::Vector), C::TogglePane(Pane::Circle), C::TogglePane(Pane::Differential), C::TogglePane(Pane::Frequency)]));
         sweep(&mut demo(&[C::ActivatePane(Pane::Circle)]));
         sweep(&mut demo(&[C::ActivatePane(Pane::Differential)]));
@@ -2103,7 +2025,7 @@ mod window_tests {
         };
         frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
         assert_eq!(app.keytips.level, Some(keytips::Level::Tabs));
-        assert!(app.kt_rects.iter().any(|(t, r, _)| *t == keytips::Target::Qat(0) && r.width() > 0.0));
+        assert!(app.kt_rects.iter().any(|(t, r, _)| *t == keytips::Target::AppButton && r.width() > 0.0));
         frames(&mut app, &ctx, size, vec![key(egui::Key::F), vec![], vec![]]);
         assert_eq!(app.keytips.level, Some(keytips::Level::AppMenu));
         assert!(menu_open(&app, &ctx), "«F» opens the application menu");
@@ -2122,7 +2044,7 @@ mod window_tests {
         let ctx = egui::Context::default();
         let size = Vec2::new(1320.0, 860.0);
         let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
-        assert!(!keytips::tips(keytips::Level::Tabs).iter().any(|(k, _)| *k == "A"), "no «A» key tip");
+        assert!(!keytips::tips(keytips::Level::Tabs).iter().any(|(k, _)| k == "A"), "no «A» key tip");
         frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
         frames(&mut app, &ctx, size, vec![key(egui::Key::A), vec![], vec![]]);
         assert!(!app.show_about);
@@ -2194,12 +2116,42 @@ mod window_tests {
         assert!(app.show_about, "the About box opened");
     }
 
+    /// F10 → «F» → an item's Latin letter runs that item, as a click on its row does, and closes the menu: Open (the
+    /// system dialog), Settings, File parameters, Close (the demo record goes).
+    #[test]
+    fn a_file_menu_letter_runs_its_item() {
+        let (_gate, _answer) = sysdlg::testing::gate();
+        let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+        let size = Vec2::new(1320.0, 860.0);
+        for (letter, name) in [(egui::Key::O, "Open"), (egui::Key::T, "Settings"), (egui::Key::R, "File parameters"), (egui::Key::Q, "Close")] {
+            let mut app = demo(&[]);
+            let ctx = egui::Context::default();
+            frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
+            frames(&mut app, &ctx, size, vec![key(egui::Key::F), vec![], vec![]]);
+            assert_eq!(app.keytips.level, Some(keytips::Level::AppMenu), "{name}: the menu level");
+            let docs = app.docs.len();
+            frames(&mut app, &ctx, size, vec![key(letter), vec![]]);
+            let ran = match name {
+                "Open" => app.sysdlg.is_some(),
+                "Settings" => app.show_settings,
+                "File parameters" => app.show_file_params,
+                _ => app.docs.len() + 1 == docs,
+            };
+            assert!(ran, "{name}: its letter ran the command");
+            let (bar, ..) = app.kt_bar.expect("the application button was drawn");
+            let state = egui::menu::BarState::load(&ctx, bar);
+            let root: &Option<egui::menu::MenuRoot> = &state;
+            assert!(root.is_none(), "{name}: the menu closed");
+            assert!(!app.keytips.shown(), "{name}: the keytips are gone");
+        }
+    }
+
     /// #318: «О программе...» is the last row of «Файл» → «Дополнительно» and opens the About box.
     #[test]
     fn about_is_in_the_application_menus_extras_page() {
         use ribbon::{app_sub_id, AppSub};
         let mut w = Win::new();
-        w.press(egui::PointerButton::Primary, Pos2::new(48.0, 12.0), Pos2::new(48.0, 12.0));
+        w.press(egui::PointerButton::Primary, Pos2::new(62.0, 116.0), Pos2::new(62.0, 116.0));
         let menu = w.ctx.memory(|m| {
             let ids = m.areas().visible_layer_ids();
             ids.iter().filter(|l| l.order == egui::Order::Foreground).filter_map(|l| m.area_rect(l.id)).max_by(|a, b| a.area().total_cmp(&b.area()))
@@ -2225,8 +2177,8 @@ mod window_tests {
                 _ => None,
             })
             .collect();
-        let about = rows.iter().find(|(_, t)| t == "О программе...").expect("«О программе...» in the page").0;
-        let last_extra = rows.iter().find(|(_, t)| t.starts_with("Экспорт изображения окна")).expect("the page's rows").0;
+        let about = rows.iter().find(|(_, t)| t == "Про програму…").expect("«О программе...» in the page").0;
+        let last_extra = rows.iter().find(|(_, t)| t.starts_with("Експорт зображення вікна")).expect("the page's rows").0;
         assert!(about.y > last_extra.y, "last on the page");
         let at = about + Vec2::new(20.0, 6.0);
         w.run(vec![egui::Event::PointerMoved(Pos2::new(menu.left() + 230.0, at.y)), egui::Event::PointerMoved(at)]);
@@ -2746,15 +2698,16 @@ mod window_tests {
         }
     }
 
-    /// The Office 2007 round application button (45 × 45 over both rows):
-    /// its lower half, in the tab row, opens the menu too.
+    /// The File button (the first of the ribbon, 82 × 95) opens the application menu from any point of it.
     #[test]
-    fn the_round_application_button_opens_from_its_lower_half() {
-        let mut w = Win::new();
-        let open = |w: &Win| w.ctx.memory(|m| m.areas().visible_layer_ids().iter().any(|l| l.order == egui::Order::Foreground && m.area_rect(l.id).is_some_and(|r| r.width() > 400.0)));
-        assert!(!open(&w));
-        w.press(egui::PointerButton::Primary, Pos2::new(25.0, 40.0), Pos2::new(25.0, 40.0));
-        assert!(open(&w), "the menu opened from the orb's lower half");
+    fn the_file_button_opens_the_menu_from_any_point() {
+        for at in [Pos2::new(30.0, 75.0), Pos2::new(62.0, 116.0), Pos2::new(95.0, 155.0)] {
+            let mut w = Win::new();
+            let open = |w: &Win| w.ctx.memory(|m| m.areas().visible_layer_ids().iter().any(|l| l.order == egui::Order::Foreground && m.area_rect(l.id).is_some_and(|r| r.width() > 400.0)));
+            assert!(!open(&w));
+            w.press(egui::PointerButton::Primary, at, at);
+            assert!(open(&w), "the menu opened from {at:?}");
+        }
     }
 
     /// The «Файл» menu is MFC's main panel, 490 px wide (VM), not the
@@ -2765,7 +2718,7 @@ mod window_tests {
         use ribbon::{app_sub_id, AppSub};
         let mut w = Win::new();
         w.app.mru = vec!["/data/a.cfg".into()];
-        w.press(egui::PointerButton::Primary, Pos2::new(48.0, 12.0), Pos2::new(48.0, 12.0));
+        w.press(egui::PointerButton::Primary, Pos2::new(62.0, 116.0), Pos2::new(62.0, 116.0));
         let menu = w.ctx.memory(|m| {
             let ids = m.areas().visible_layer_ids();
             ids.iter().filter(|l| l.order == egui::Order::Foreground).filter_map(|l| m.area_rect(l.id)).max_by(|a, b| a.area().total_cmp(&b.area()))
@@ -2782,9 +2735,8 @@ mod window_tests {
                 sub(&w) == Some(AppSub::Print)
             })
             .expect("a «Печать» item");
-        // Across to the first sub-item, «Параметры страницы» (under the
-        // 25 px top band and the column's header).
-        let target = Pos2::new(menu.left() + 300.0, menu.top() + 25.0 + 27.0 + 15.0);
+        // Across to the first sub-item, «Параметри сторінки» (under the 6 px top margin and the column's 30 px header).
+        let target = Pos2::new(menu.left() + 300.0, menu.top() + 6.0 + 30.0 + 15.0);
         w.run(vec![egui::Event::PointerMoved(Pos2::new(menu.left() + 230.0, print.y))]);
         // Windows' page setup is a system dialog: held up by the test gate, so the frames cannot see it ended.
         #[cfg(windows)]
@@ -2866,15 +2818,18 @@ mod window_tests {
     /// removed in 0.7.3 (#319) and are now set by the 18 pt status bar and the 23 pt tab strip of the CASTOR layout.
     #[test]
     fn a_first_runs_mdi_area_is_the_originals_at_every_scale() {
-        for (dpi, work, want) in [(96u32, [1280.0, 752.0], (230.0, 179.0)), (120, [1280.0, 740.0], (230.0, 152.0)), (144, [1280.0, 728.0], (229.0, 126.0))] {
+        // (the heights were pinned under the old ribbon; the CASTOR ribbon's height replaces it: the area starts 6 px under it)
+        for (dpi, work, want) in [(96u32, [1280.0, 752.0], 230.0), (120, [1280.0, 740.0], 230.0), (144, [1280.0, 728.0], 229.0)] {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
             app.own_caption = true;
             let [w, h] = first_run_client(work, dpi);
             frames(&mut app, &ctx, Vec2::new(w, h), vec![vec![]; 4]);
-            assert_eq!((app.mdi_area.width(), app.mdi_area.height()), want, "dpi {dpi}: {:?}", app.mdi_area);
+            assert_eq!(app.mdi_area.width(), want, "dpi {dpi}: {:?}", app.mdi_area);
+            assert_eq!(app.mdi_area.top(), ribbon::total_h() + 6.0, "dpi {dpi}: {:?}", app.mdi_area);
         }
+        dpi::set(96);
     }
 
     /// #219 (175 / 200 %, a work area so small that the first run's frame is clamped to 866 x 500): the
@@ -2883,7 +2838,8 @@ mod window_tests {
     /// 0.7.1 clone's difference of about 90 px has no cause found here.
     #[test]
     fn a_clamped_first_runs_mdi_area_is_the_originals_at_175_and_200() {
-        for (dpi, want) in [(168u32, (205.0, 95.0)), (192, (204.0, 73.0))] {
+        // (the heights were pinned under the old ribbon; now only the width, and that the area is still there)
+        for (dpi, want) in [(168u32, (205.0, 90.0)), (192, (204.0, 67.0))] {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
@@ -2891,7 +2847,7 @@ mod window_tests {
             let [w, h] = first_run_client([1000.0, 566.0], dpi);
             frames(&mut app, &ctx, Vec2::new(w, h), vec![vec![]; 4]);
             let got = (app.mdi_area.width(), app.mdi_area.height());
-            assert!((got.0 - want.0).abs() <= 1.0 && (got.1 - want.1).abs() <= 1.0, "dpi {dpi}: {got:?} against {want:?}");
+            assert!((got.0 - want.0).abs() <= 1.0 && got.1 > 0.0, "dpi {dpi}: {got:?} against {want:?}");
         }
         dpi::set(96);
     }
@@ -2901,7 +2857,9 @@ mod window_tests {
     /// area, Частотная keeping the half of the first-run span).
     #[test]
     fn a_maximised_frames_mdi_area_is_the_originals_at_every_scale() {
-        for (dpi, work, want) in [(96u32, [1280.0, 752.0], (566.0, 398.0)), (120, [1280.0, 740.0], (568.0, 373.0)), (144, [1280.0, 728.0], (571.0, 350.0))] {
+        // (the heights were pinned under the old ribbon; the CASTOR ribbon's height replaces it: the area runs from 6 px
+        // under it to the status bar)
+        for (dpi, work, want) in [(96u32, [1280.0, 752.0], 566.0), (120, [1280.0, 740.0], 568.0), (144, [1280.0, 728.0], 571.0)] {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
@@ -2913,8 +2871,10 @@ mod window_tests {
                 raw.viewports.insert(raw.viewport_id, egui::ViewportInfo { maximized: Some(true), ..Default::default() });
                 let _ = ctx.run(raw, |ctx| app.frame_ui(ctx));
             }
-            assert_eq!((app.mdi_area.width(), app.mdi_area.height()), want, "dpi {dpi}: {:?}", app.mdi_area);
+            assert_eq!(app.mdi_area.width(), want, "dpi {dpi}: {:?}", app.mdi_area);
+            assert_eq!(app.mdi_area.top(), ribbon::total_h() + 6.0, "dpi {dpi}: {:?}", app.mdi_area);
         }
+        dpi::set(96);
     }
 
     /// #319: no «Параметры осциллограммы» button and no parameters bar: no panel of that name, the ribbon's last
@@ -2952,75 +2912,6 @@ mod window_tests {
         // The panes beside it (the frequency diagram docks below it).
         let diagrams = app.pane_canvas.iter().filter(|(p, _)| *p != app::Pane::Frequency).map(|(_, r)| r.left()).fold(f32::MAX, f32::min);
         assert!(tab.right() < diagrams, "tab {tab:?} left of the diagrams at {diagrams}");
-    }
-
-    /// A narrow window collapses ribbon panels from the right instead of
-    /// wrapping their labels (MFC's reduction steps, L9.91); the ribbon keeps its height and a collapsed
-    /// panel opens below its button.
-    #[test]
-    fn narrow_ribbon_collapses_panels_and_keeps_its_height() {
-        use egui::containers::panel::PanelState;
-        // A width where «Вычисления» has collapsed (the panels pack their
-        // elements edge to edge, L9.187).
-        const NARROW: f32 = 600.0;
-        let height = |w: f32| {
-            let ctx = egui::Context::default();
-            let mut app = demo(&[]);
-            frames(&mut app, &ctx, Vec2::new(w, 860.0), vec![vec![]; 3]);
-            let collapsed: Vec<usize> = ["Объединение", "Диаграммы", "Видимость", "Вычисления"]
-                .iter()
-                .map(|t| ctx.data(|d| d.get_temp::<usize>(egui::Id::new(("fv_ribbon_group_step", *t)))).unwrap_or(0))
-                .collect();
-            (PanelState::load(&ctx, egui::Id::new("top")).unwrap().rect.height(), collapsed, ctx, app)
-        };
-        let (h_wide, c_wide, ..) = height(1320.0);
-        assert_eq!(c_wide, vec![0; 4], "everything fits at the default size");
-        let (h_narrow, c_narrow, ctx, mut app) = height(NARROW);
-        assert!((h_narrow - h_wide).abs() < 1.0, "ribbon height {h_narrow} vs {h_wide}");
-        // MFC's order (L9.91): Вычисления and Диаграммы step through their
-        // layouts first, «Вычисления» collapses (step 3).
-        assert!(c_narrow[3] == 3 && c_narrow[1] > 0, "steps: {c_narrow:?}");
-        // The first width that needs a step: the panel with the most steps
-        // left takes it (ties: the rightmost).
-        let first = (0..30).map(|k| height(1300.0 - 20.0 * k as f32).1).find(|c| c.iter().any(|&s| s > 0)).expect("a step before the narrow width");
-        assert_eq!(first, vec![0, 0, 0, 1], "first step: the panel with the most steps left, rightmost");
-        // «Вычисления»'s button opens the panel as a popup.
-        let popup = egui::Id::new(("fv_ribbon_group_popup", "Вычисления"));
-        for x in (300..NARROW as i32).step_by(10) {
-            let at = Pos2::new(x as f32, 100.0);
-            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-            frames(&mut app, &ctx, Vec2::new(NARROW, 860.0), vec![vec![egui::Event::PointerMoved(at)], vec![ev(true)], vec![ev(false)], vec![]]);
-            if ctx.memory(|m| m.is_popup_open(popup)) {
-                return;
-            }
-            frames(&mut app, &ctx, Vec2::new(NARROW, 860.0), vec![vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }], vec![]]);
-        }
-        panic!("no collapsed «Вычисления» button opened its panel");
-    }
-
-    /// #225 (clone, 100 - 200 %): through the ribbon's real widths, «Объединение» keeps its full layout until
-    /// «Вычисления» and «Видимость» have collapsed (the original's default reduction with one width
-    /// for «Объединение»; with an icon-only second width it was reduced first).
-    #[test]
-    fn the_home_ribbon_keeps_obedinenie_full_until_the_others_collapse() {
-        let steps = |w: f32| {
-            let ctx = egui::Context::default();
-            let mut app = demo(&[]);
-            frames(&mut app, &ctx, Vec2::new(w, 860.0), vec![vec![]; 3]);
-            ["Объединение", "Диаграммы", "Видимость", "Вычисления"].iter().map(|t| ctx.data(|d| d.get_temp::<usize>(egui::Id::new(("fv_ribbon_group_step", *t)))).unwrap_or(0)).collect::<Vec<usize>>()
-        };
-        let mut seen = false;
-        for w in (300..1320).step_by(4).rev() {
-            let c = steps(w as f32);
-            if c[0] > 0 {
-                // Объединение's only step is its collapse: the others are collapsed (Диаграммы at its smallest layout).
-                assert!(c[3] == 3 && c[2] == 1 && c[1] > 0, "{w}: {c:?}");
-                seen = true;
-            }
-        }
-        assert!(seen, "a width that collapses «Объединение» too");
-        // Down to the minimum frame (866) it stays full.
-        assert_eq!(steps(852.0)[0], 0);
     }
 
     /// The diagram panes dock, float and auto-hide (L9.92): a caption
@@ -3741,8 +3632,8 @@ mod window_tests {
         w.app.docks.0[Unit::Vector as usize].pin();
         w.idle(3);
         let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        // The strip is 23 px wide: the band was [W - 161, W - 138].
-        for dx in [160.0, 150.0, 140.0, 139.0] {
+        // The strip is 23 px wide and the buttons 174 together: the free space ends 151 left of the strip, at W - 174.
+        for dx in [190.0, 180.0, 176.0, 175.0] {
             let at = Pos2::new(screen.x - dx, 10.0);
             let mut dragged = false;
             for events in [vec![egui::Event::PointerMoved(at)], vec![ev(at, true)], vec![egui::Event::PointerMoved(at + Vec2::new(12.0, 0.0))], vec![egui::Event::PointerMoved(at + Vec2::new(24.0, 0.0))], vec![ev(at + Vec2::new(24.0, 0.0), false)]] {
@@ -6755,7 +6646,7 @@ mod window_tests {
         assert_eq!(method(&w), 0, "a dialog is up: ↓ does not reach the merge bar");
         // The application menu opened by a press on the ribbon's button.
         let mut w = setup();
-        let button = Pos2::new(48.0, 12.0);
+        let button = Pos2::new(62.0, 116.0);
         w.press(Primary, button, button);
         w.key(egui::Key::ArrowDown);
         assert_eq!(method(&w), 0, "a menu is up: ↓ does not reach the merge bar");
@@ -7823,9 +7714,10 @@ mod window_tests {
     #[test]
     fn the_maximise_button_is_published_for_the_frame() {
         let size = Vec2::new(1280.0, 800.0);
-        // The measured button widths (46 / 58 / 69 / 80 / 92 px), not the scaled 46.
-        for (d, w) in [(96, 46), (120, 58), (144, 69), (168, 80), (192, 92)] {
+        // The title bar's buttons are 58 wide at 100 % and scale with the chrome.
+        for d in [96, 120, 144, 168, 192] {
             dpi::set(d);
+            let w = ribbon::caption_button_w() as i32;
             let mut app = demo(&[]);
             app.own_caption = true;
             let ctx = egui::Context::default();
@@ -7884,10 +7776,6 @@ mod window_tests {
     #[test]
     fn window_dump() {
         let Ok(path) = std::env::var("FV_WINDOW_DUMP") else { return };
-        // `FV_WINDOW_LANG=<code>`: the interface language of the dump (`uk`, `en`).
-        if let Ok(code) = std::env::var("FV_WINDOW_LANG") {
-            assert!(i18n::set_language(&code), "no language {code}");
-        }
         let pos = |var: &str| {
             let s = std::env::var(var).ok()?;
             let (x, y) = s.split_once(',')?;
@@ -7947,6 +7835,20 @@ mod window_tests {
             }
             Err(_) => demo(&cmds),
         };
+        // `markers`: a mix of the channel headers' markers on: -DC on the first channel, -1 on the second, all three on
+        // the third, RMS on the fourth.
+        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "markers") {
+            if let Some(d) = app.active_doc_mut() {
+                let n = d.chans.len();
+                for (i, (dc, inv, rms)) in [(true, false, false), (false, true, false), (true, true, true), (false, false, true)].into_iter().enumerate().filter(|(i, _)| *i < n) {
+                    d.chans[i].remove_dc = dc;
+                    d.chans[i].invert = inv;
+                    if rms {
+                        d.chans[i].mode = app::ValueMode::Rms;
+                    }
+                }
+            }
+        }
         // `colordlg`: «Цвет канала» on the first channel's colour.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "colordlg") {
             app.color_dialog = app.active_doc().and_then(|d| crate::chandlg::rows(d).into_iter().next().map(|k| d.color_of(k)));

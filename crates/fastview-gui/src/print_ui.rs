@@ -224,12 +224,6 @@ impl Preview {
         }
     }
 
-    /// The page-count button's label: the mode it switches to (61505 /
-    /// 61506).
-    pub fn numpage_label(&self) -> &'static str {
-        if self.two { "Одна страница" } else { "Две страницы" }
-    }
-
     /// The status text (`OnDisplayPageNumber`, 61507 / 61508): «Стр. %u»
     /// or «Страницы %u-%u» — sent to the message bar, which under the
     /// ribbon status bar is never shown (L9.147); kept for the tests.
@@ -1907,7 +1901,6 @@ mod tests {
         assert!(n >= 3, "oscillogram + two diagram pages");
         assert!(pv.two);
         assert_eq!(pv.page_text(), "Страницы 1-2");
-        assert_eq!(pv.numpage_label(), "Одна страница");
         assert!(!pv.enabled(PreviewCmd::Prev) && pv.enabled(PreviewCmd::Next) && !pv.enabled(PreviewCmd::ZoomOut));
         let run = |app: &mut App, c: PreviewCmd| {
             app.print.preview.as_mut().unwrap().cmd = Some(c);

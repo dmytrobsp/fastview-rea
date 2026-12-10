@@ -17,7 +17,7 @@ fn cfg_file_type_spellings() {
         let cfg = CFG.replacen("\nASCII", &format!("\n{bad}"), 1);
         assert!(matches!(comtrade::parse(&cfg, DAT), Err(ComtradeError::Format)), "{bad}");
     }
-    assert_eq!(ComtradeError::Format.to_string(), "Неправильный формат файла");
+    assert_eq!(ComtradeError::Format.text(&|k| format!("<{k}>")).as_deref(), Some("<error-bad-file-format>"));
 }
 
 /// Our `.cff` writer's sections read back through the original's reader

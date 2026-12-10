@@ -1,4 +1,4 @@
-//! Our logo — the orb's two chevrons, blue over green — as RGBA pixels at
+//! Our logo — two chevrons, blue over green — as RGBA pixels at
 //! any square size. Our own drawing (as `ribbon::paint_logo`), used twice:
 //! the window icon at start-up (`app_icon`) and, by `build.rs`, the icon
 //! resource embedded in `castor.exe` (Explorer, shortcuts).
