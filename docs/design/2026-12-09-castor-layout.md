@@ -174,20 +174,22 @@ RMS:                xxxx.xxx X      ← while 19 is on
 H1:                 xxxx.xxx X      ← while 20 is on
 Min:                xxxx.xxx X      ← while 18 is on
 Max:                xxxx.xxx X      ← while 18 is on
-[xxx.xxx, xxx.xxx]  [-DC] [-1] [RMS] ← range (while 23 is on, later) and the per-channel toggles (always)
+[xxx.xxx, xxx.xxx]  [-DC] [-1] [RMS] ← range (while 23 is on, later) and the per-channel state markers (shown only while on)
 ```
 
 - **Numbers**: today's formatting (`stats_value_text`: SI prefixes, significant digits, E-notation for extremes);
   the value column is right-aligned at 9 characters, the unit column 4 characters, so the name gets 16 characters at
   274; a longer name is cut with "…" (tooltip has it). A wider panel (from longer values) gives the name more room.
-- **Per-channel toggles** (24 × 24, text Inter 11): -DC = remove DC, -1 = invert, RMS = instantaneous ↔ RMS for this
-  channel only. RMS is checked only in RMS mode; clicking it in first-harmonic mode sets RMS.
+- **State markers** (24 × 24, text Inter 11; the maintainer, 2026-12-10): -DC (DC removed), -1 (inverted), RMS (shown as
+  RMS), each shown only while on for this channel, outlined in `text` with no fill; a click turns that function off
+  for this channel (a group: shown while any member has it, the click clears it on every member). They are switched
+  on from the ribbon (21 / 22 / 16) or the context menu.
 - **State indicators** that today are glyph boxes and have no button stay as small `muted` text chips left of the
-  toggles, shown only while on: «↕» window zoom, «K» ratio applied, «H1» first-harmonic mode, «#» ADC counts.
+  markers, shown only while on: «↕» window zoom, «K» ratio applied, «H1» first-harmonic mode, «#» ADC counts.
 - **Colour**: names are black by default. Two per-channel colours, both in the context menu: «Колір назви…» (new, saved
   in `.set`; default `text`) and «Колір графіка…» (the curve colour, today's colour dialog). The old name frame in the
   channel colour goes.
-- **Lane height**: `max(lane height, need)`, `need` = 8 + 20 × (1 + shown stat rows) + 30 (the toggle row, always).
+- **Lane height**: `max(lane height, need)`, `need` = 8 + 20 × (1 + shown stat rows) + 30 (the marker row, always reserved so lanes do not jump).
   Group lanes: each member gets its name / value line and its stat rows (no toggles per member; the group's toggle row
   acts on all members); stride = 20 × (1 + stat rows), plus one toggle row for the group.
 - **Selection**: the selected lane's header gets the `checked` fill; no alternating lane background on screen.
@@ -434,3 +436,4 @@ vertical separators between the ribbon's groups, as drawn (§1).
   thin `text` outline, radius 6, `text` label, no fill; a click on a shown marker switches its function off (with a
   tooltip); they are switched on from the ribbon (21 / 22 / 16 on the selection) or the context menu; printed only
   while on, as before.
+- 2026-12-10: a group's marker shows while any member has the function on; its click turns it off on every member.
