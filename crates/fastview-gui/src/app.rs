@@ -2326,8 +2326,10 @@ impl App {
     /// Item 35's command (design §3.4): keep the top lane anchored (every record's vertical offset scales with the lanes),
     /// clamp the first sample, drop the edit boxes and drags that hold pixel positions, store the choice.
     pub fn change_area_scale(&mut self, percent: u16) {
-        use crate::oscgeom as g;
-        let percent = percent.clamp(25, 400);
+        // Only the drop-down's values: the same set the start-up accepts, so a stored value always comes back.
+        if !Self::AREA_SCALES.contains(&percent) {
+            return;
+        }
         let old = self.area_zoom;
         let new = f32::from(percent) / 100.0;
         if (new - old).abs() < f32::EPSILON {
@@ -2335,14 +2337,10 @@ impl App {
         }
         self.set_area_zoom(new);
         let ratio = new / old;
-        let (w, left) = (self.client_width(), self.view_left);
+        // The first sample needs no clamp here: the draw clamps it against the new panel width and writes it back.
         for d in &mut self.docs {
             d.vscroll = (d.vscroll * ratio).round().min(0.0);
             d.vbar_pos = None;
-            let n = d.osc.sample_count();
-            if let Some(f) = d.xscale {
-                d.first = d.first.min(g::max_first(n, g::visible_count(w, left, f)));
-            }
         }
         self.rename_edit = None;
         self.level_edit = None;

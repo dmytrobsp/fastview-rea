@@ -243,6 +243,12 @@ fn paint_scale(painter: &egui::Painter, rect: egui::Rect, enabled: bool, percent
     chevron(painter, egui::pos2(rect.right() - s(14.0), rect.center().y), s(5.0), 0, egui::Stroke::new(1.5f32, p.text.gamma_multiply(k)));
 }
 
+/// The rows of item 35's menu: the six scales, the current one carrying the radio mark.
+fn scale_entries(now: u16) -> Vec<crate::popmenu::Entry<Command>> {
+    use crate::popmenu::{Entry, Mark};
+    App::AREA_SCALES.iter().map(|&p| Entry::item(format!("{p}%"), true, Mark::Radio(p == now), Command::AreaScale(p))).collect()
+}
+
 /// What a button's tooltip shows, and the rect it hangs under.
 fn spec_tip(ui: &egui::Ui, spec: &Spec, resp: &egui::Response) {
     let title = tr(&spec.tip_title());
@@ -324,7 +330,9 @@ impl App {
             }
         }
         spec_tip(ui, spec, &resp);
-        if resp.clicked() && st.enabled {
+        // The press that closed the scale menu is swallowed: its release must not fire this button.
+        let eaten = ctx.data(|d| d.get_temp::<bool>(egui::Id::new("fv_scale_eat"))).unwrap_or(false);
+        if resp.clicked() && st.enabled && !eaten {
             match &spec.act {
                 Act::Cmd(c) => cmds.push(c.clone()),
                 Act::Values => cmds.push(Command::SetPrimaryValues(primary != Some(true))),
@@ -338,21 +346,29 @@ impl App {
 
     /// The drop-down of item 35: a menu of the scales with radio marks under the field, opened by a click on it.
     fn scale_menu(&mut self, ctx: &egui::Context, resp: &egui::Response, rect: egui::Rect, popup: bool, cmds: &mut Vec<Command>) {
-        use crate::popmenu::{self, Entry, Mark, PopMenu};
+        use crate::popmenu::{self, PopMenu};
         let key = egui::Id::new(("fv_scale_menu", popup));
         let mut menu: Option<PopMenu> = ctx.data(|d| d.get_temp(key));
         let was_open = menu.is_some();
+        let eat_key = egui::Id::new("fv_scale_eat");
+        // A new press with no menu open starts afresh; the press that closes the menu sets the flag below.
+        if !was_open && ctx.input(|i| i.pointer.any_pressed()) {
+            ctx.data_mut(|d| d.insert_temp(eat_key, false));
+        }
         if let Some(mut m) = menu {
             let now = self.area_percent();
-            let entries: Vec<Entry<Command>> =
-                App::AREA_SCALES.iter().map(|&p| Entry::item(format!("{p}%"), true, Mark::Radio(p == now), Command::AreaScale(p))).collect();
+            let entries = scale_entries(now);
             let out = popmenu::show(ctx, "fv_scale_menu_area", &mut m, &entries);
             menu = (!out.close).then_some(m);
+            if out.eat {
+                ctx.data_mut(|d| d.insert_temp(eat_key, true));
+            }
             if let Some(c) = out.chosen {
                 cmds.push(c);
             }
         }
-        if resp.clicked() && !was_open {
+        let eaten = ctx.data(|d| d.get_temp::<bool>(eat_key)).unwrap_or(false);
+        if resp.clicked() && !was_open && !eaten {
             menu = Some(PopMenu::new(ctx.cumulative_pass_nr(), rect.left_bottom()).anchored(rect.top()).unpadded());
         }
         ctx.data_mut(|d| match menu {
@@ -928,6 +944,66 @@ mod tests {
         });
     }
 
+    /// A second click on the field closes the menu (the press that closes it is swallowed, so its release does not
+    /// reopen it), and a click on another button while the menu is open only closes it.
+    #[test]
+    fn a_second_click_on_the_field_closes_the_menu_and_another_button_only_closes_it() {
+        let _g = i18n::isolate();
+        crate::dpi::with_zoom(1.0, || {
+            let mut rig = Rig::new(demo_app(), 1920.0);
+            let key = egui::Id::new(("fv_scale_menu", false));
+            let open = |rig: &Rig| rig.ctx.data(|d| d.get_temp::<crate::popmenu::PopMenu>(key)).is_some();
+            let field = rig.rect(35).center();
+            rig.click(field);
+            assert!(open(&rig));
+            rig.click(field);
+            assert!(!open(&rig), "a second click on the field closes the menu");
+            rig.click(field);
+            assert!(open(&rig), "and a third opens it again");
+            // Item 33 (a zoom button) is pressed while the menu is open: the menu closes, the button does not fire.
+            let got = rig.click(rig.rect(33).center());
+            assert!(!open(&rig) && got.is_empty(), "the closing press is swallowed: {got:?}");
+            let got = rig.click(rig.rect(33).center());
+            assert_eq!(got.len(), 1, "the next click fires it: {got:?}");
+        });
+    }
+
+    /// The menu's rows: the six scales, the radio mark on the current one only; the field shows the current value.
+    #[test]
+    fn the_scale_menu_marks_the_current_scale_and_the_field_shows_it() {
+        use crate::popmenu::{Entry, Mark};
+        let marks = |now| -> Vec<(String, bool)> {
+            scale_entries(now)
+                .into_iter()
+                .map(|e| match e {
+                    Entry::Item { label, check: Mark::Radio(on), .. } => (label, on),
+                    _ => panic!("a radio item"),
+                })
+                .collect()
+        };
+        let m = marks(150);
+        assert_eq!(m.iter().map(|(l, _)| l.as_str()).collect::<Vec<_>>(), ["75%", "100%", "125%", "150%", "175%", "200%"]);
+        assert_eq!(m.iter().filter(|(_, on)| *on).map(|(l, _)| l.as_str()).collect::<Vec<_>>(), ["150%"]);
+        let _g = i18n::isolate();
+        crate::dpi::with_zoom(1.0, || {
+            let mut app = demo_app();
+            app.dispatch(Command::AreaScale(175));
+            let mut rig = Rig::new(app, 1920.0);
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, rig.size)), time: Some(1.0), ..Default::default() };
+            let app = &mut rig.app;
+            let out = rig.ctx.run(raw, |ctx| app.frame_ui(ctx));
+            let texts: Vec<String> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::epaint::Shape::Text(t) => Some(t.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect();
+            assert!(texts.iter().any(|t| t == "175%"), "the field paints the live value: {texts:?}");
+        });
+    }
+
     /// The scale change keeps the top lane anchored, clamps what it must, drops open edits and drags, is stored under
     /// `View/AreaScale`, restored at start-up and never written into a `.set`.
     #[test]
@@ -939,6 +1015,12 @@ mod tests {
             app.rename_edit = Some((0, "x".into()));
             app.level_edit = Some((0, "1".into()));
             app.rect_zoom = crate::app::RectZoom::Dragging { chan: 0, x: 1.0, y0: 1.0, y1: 2.0 };
+            app.comment_drag = Some((0, 1));
+            app.vizir_drag = Some(crate::lanes::VizDrag::V(0));
+            app.stats_drag_arm = Some((egui::Pos2::ZERO, 0.0, Vec::new()));
+            app.drag_scroll = Some((1, 0.0));
+            app.merge_drag = Some((0.0, 0.0));
+            app.active_doc_mut().unwrap().vbar_pos = Some((1.0, 2.0));
             let (before, set_before) = (app.active_doc().unwrap().settings_print(), app.area_percent());
             assert_eq!(set_before, 100);
             app.dispatch(Command::AreaScale(150));
@@ -946,6 +1028,9 @@ mod tests {
             assert_eq!(app.active_doc().unwrap().vscroll, -300.0, "the offset follows the lanes");
             assert!(app.rename_edit.is_none() && app.level_edit.is_none(), "open edit boxes are cancelled");
             assert_eq!(app.rect_zoom, crate::app::RectZoom::Armed, "a drag is cancelled");
+            assert!(app.comment_drag.is_none() && app.vizir_drag.is_none() && app.stats_drag_arm.is_none(), "drags are cancelled");
+            assert!(app.drag_scroll.is_none() && app.merge_drag.is_none(), "drags are cancelled");
+            assert!(app.active_doc().unwrap().vbar_pos.is_none(), "the scroll bar position is dropped");
             assert_eq!(app.store.view.get("View/AreaScale").map(String::as_str), Some("150"));
             assert_eq!(app.active_doc().unwrap().settings_print(), before, "not in a `.set`");
             assert!(!app.active_doc().unwrap().settings_print().contains("AreaScale"));
@@ -957,6 +1042,9 @@ mod tests {
             fresh.store.view.insert("View/AreaScale".into(), "130".into());
             fresh.apply_stored_area_scale();
             assert_eq!(fresh.area_percent(), 100);
+            // The command takes only the menu's values.
+            fresh.dispatch(Command::AreaScale(130));
+            assert_eq!(fresh.area_percent(), 100, "130 is not on the menu");
         });
     }
 
@@ -1005,6 +1093,9 @@ mod tests {
                     Act::Scale => {
                         assert!(got.is_empty(), "the drop-down only opens its menu: {got:?}");
                         fired_buttons += 1;
+                        // Close it (Escape): the next button's press would only close it.
+                        let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+                        rig.frames(vec![vec![esc], vec![]]);
                     }
                     _ => assert!(got.is_empty(), "button {} ({}) is disabled or the menu: {got:?}", spec.n, spec.tip),
                 }
