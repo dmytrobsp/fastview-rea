@@ -133,6 +133,7 @@ pub const SLOTS: &[Slot] = &[
     slot("menu-recent-title", "header", MENUHEAD, MENU.2, Face::Bold, MENU.1),
     slot("menu-print-title", "header", MENUHEAD, MENU.2, Face::Bold, MENU.1),
     slot("menu-extras-title", "header", MENUHEAD, MENU.2, Face::Bold, MENU.1),
+    slot("status-ready", "message", "the status bar, the message at its right end when nothing else is said", 90.0, Face::Regular, 12.0),
     Slot {
         key: "channels-selected",
         id: "status",
