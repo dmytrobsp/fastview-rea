@@ -330,9 +330,7 @@ impl App {
             }
         }
         spec_tip(ui, spec, &resp);
-        // The press that closed the scale menu is swallowed: its release must not fire this button.
-        let eaten = ctx.data(|d| d.get_temp::<bool>(egui::Id::new("fv_scale_eat"))).unwrap_or(false);
-        if resp.clicked() && st.enabled && !eaten {
+        if resp.clicked() && st.enabled {
             match &spec.act {
                 Act::Cmd(c) => cmds.push(c.clone()),
                 Act::Values => cmds.push(Command::SetPrimaryValues(primary != Some(true))),
@@ -351,8 +349,9 @@ impl App {
         let mut menu: Option<PopMenu> = ctx.data(|d| d.get_temp(key));
         let was_open = menu.is_some();
         let eat_key = egui::Id::new("fv_scale_eat");
-        // A new press with no menu open starts afresh; the press that closes the menu sets the flag below.
-        if !was_open && ctx.input(|i| i.pointer.any_pressed()) {
+        // Only the field reads the flag (no other button is touched). It lives from the press that closes the menu to
+        // the release; a new press, or a frame with the pointer idle, with no menu open starts afresh.
+        if !was_open && ctx.input(|i| i.pointer.any_pressed() || !(i.pointer.any_down() || i.pointer.any_released())) {
             ctx.data_mut(|d| d.insert_temp(eat_key, false));
         }
         if let Some(mut m) = menu {
@@ -911,6 +910,14 @@ mod tests {
             FIRED.with(|f| f.borrow().clone())
         }
 
+        /// A touchpad tap: press and release in one frame.
+        fn tap(&mut self, at: egui::Pos2) -> Vec<Command> {
+            FIRED.with(|f| f.borrow_mut().clear());
+            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            self.frames(vec![vec![egui::Event::PointerMoved(at)], vec![ev(true), ev(false)], vec![egui::Event::PointerMoved(egui::pos2(-50.0, -50.0))], vec![]]);
+            FIRED.with(|f| f.borrow().clone())
+        }
+
         fn rect(&self, n: u8) -> egui::Rect {
             recorded(&self.ctx, n).unwrap_or_else(|| panic!("button {n} was not drawn"))
         }
@@ -947,7 +954,7 @@ mod tests {
     /// A second click on the field closes the menu (the press that closes it is swallowed, so its release does not
     /// reopen it), and a click on another button while the menu is open only closes it.
     #[test]
-    fn a_second_click_on_the_field_closes_the_menu_and_another_button_only_closes_it() {
+    fn a_second_click_or_tap_on_the_field_closes_the_menu_and_taps_elsewhere_still_fire() {
         let _g = i18n::isolate();
         crate::dpi::with_zoom(1.0, || {
             let mut rig = Rig::new(demo_app(), 1920.0);
@@ -960,11 +967,30 @@ mod tests {
             assert!(!open(&rig), "a second click on the field closes the menu");
             rig.click(field);
             assert!(open(&rig), "and a third opens it again");
-            // Item 33 (a zoom button) is pressed while the menu is open: the menu closes, the button does not fire.
-            let got = rig.click(rig.rect(33).center());
-            assert!(!open(&rig) && got.is_empty(), "the closing press is swallowed: {got:?}");
-            let got = rig.click(rig.rect(33).center());
-            assert_eq!(got.len(), 1, "the next click fires it: {got:?}");
+            // A tap (press and release in one frame) on the field closes the menu and does not reopen it.
+            let field_tap = |rig: &mut Rig| rig.tap(field);
+            field_tap(&mut rig);
+            assert!(!open(&rig), "a tap closes the open menu");
+            field_tap(&mut rig);
+            assert!(open(&rig), "a tap opens it");
+            field_tap(&mut rig);
+            assert!(!open(&rig), "a second tap closes it");
+            // A tap on a button left of the field runs its command, with the menu open or closed beforehand.
+            let b33 = rig.rect(33).center();
+            let got = rig.tap(b33);
+            assert_eq!(got.len(), 1, "a tap on button 33 fires it: {got:?}");
+            rig.click(field);
+            assert!(open(&rig));
+            let got = rig.tap(b33);
+            assert!(!open(&rig) && got.len() == 1, "with the menu open the tap closes it and fires: {got:?}");
+            let got = rig.tap(b33);
+            assert_eq!(got.len(), 1, "the next tap fires it: {got:?}");
+            // Closed by a click elsewhere, the next tap on the button still fires.
+            rig.click(field);
+            rig.click(egui::pos2(300.0, 400.0));
+            assert!(!open(&rig));
+            let got = rig.tap(b33);
+            assert_eq!(got.len(), 1, "a tap after an outside close fires it: {got:?}");
         });
     }
 

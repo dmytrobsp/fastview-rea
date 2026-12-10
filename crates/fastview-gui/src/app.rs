@@ -2324,7 +2324,7 @@ impl App {
     }
 
     /// Item 35's command (design §3.4): keep the top lane anchored (every record's vertical offset scales with the lanes),
-    /// clamp the first sample, drop the edit boxes and drags that hold pixel positions, store the choice.
+    /// drop the edit boxes and drags that hold pixel positions, store the choice.
     pub fn change_area_scale(&mut self, percent: u16) {
         // Only the drop-down's values: the same set the start-up accepts, so a stored value always comes back.
         if !Self::AREA_SCALES.contains(&percent) {
