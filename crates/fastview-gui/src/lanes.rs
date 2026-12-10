@@ -3647,7 +3647,7 @@ mod menu_tests {
                     h.wheel(at, -1.0, egui::Modifiers::SHIFT);
                     h.wheel(at, -1.0, egui::Modifiers::SHIFT);
                 }
-                _ => h.app.dispatch(Command::ToggleRibbonMin),
+                _ => h.app.dispatch(Command::ToggleExplorer),
             }
             let (before, kept) = (h.doc().first, h.doc().hscroll_pos);
             if how != "ctrl" {
