@@ -1126,7 +1126,7 @@ impl App {
             // The proposed name taken as it is: the original keeps the text it
             // proposed (lowercase), where a shell dialog may hand back an
             // existing file's own case — the files written anew (the `.set`)
-            // come out lowercase (VM: «win_1999.set» beside «WIN_1999.cfg»).
+            // come out lowercase (VM: «qrs_7316.set» beside «QRS_7316.cfg»).
             let path = match path.file_stem().map(|s| s.to_string_lossy().into_owned()) {
                 Some(s) if cfg!(windows) && s != stem && s.to_lowercase() == stem => {
                     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();

@@ -163,6 +163,20 @@ fn paint_lines(painter: &egui::Painter, at: egui::Pos2, lines: &[String], font: 
     }
 }
 
+/// The centres (y) of a big button's label lines under its icon: the last line sits where a single line does
+/// (`LABEL_Y`, 83 pt), earlier lines above it, so a two-line label stays inside the 95 pt button.
+fn label_centres(top: f32, n: usize, font_size: f32) -> Vec<f32> {
+    let pitch = font_size * 1.05;
+    (0..n).map(|k| top + s(83.0) - (n - 1 - k) as f32 * pitch).collect()
+}
+
+/// A big button's label lines, centred across `rect`, the last line at 83 pt (see [`label_centres`]).
+fn paint_big_label(painter: &egui::Painter, rect: egui::Rect, lines: &[String], font: &egui::FontId, color: Color32) {
+    for (l, y) in lines.iter().zip(label_centres(rect.top(), lines.len(), font.size)) {
+        painter.text(egui::pos2(rect.center().x, y), egui::Align2::CENTER_CENTER, l, font.clone(), color);
+    }
+}
+
 /// «Kст»: the first letter, the rest as small text offset down.
 fn paint_ratio(painter: &egui::Painter, ctx: &egui::Context, key: &str, centre: egui::Pos2, color: Color32) {
     let Some((lines, font, _)) = slot_lines(ctx, key, "face") else { return };
@@ -331,7 +345,7 @@ impl App {
                     let c = egui::pos2(rect.center().x, rect.top() + s(9.0 + 33.0));
                     icons::paint_ribbon_icon(painter, egui::Rect::from_center_size(c, egui::Vec2::splat(s(56.0))), icon, &colors, look.alpha);
                     if let Some((lines, font, _)) = spec.label.and_then(|k| slot_lines(ctx, k, "button")) {
-                        paint_lines(painter, egui::pos2(rect.center().x, rect.top() + s(83.0)), &lines, &font, look.ink);
+                        paint_big_label(painter, rect, &lines, &font, look.ink);
                     }
                 } else {
                     icons::paint_ribbon_icon(painter, egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(s(21.0))), icon, &colors, look.alpha);
@@ -584,7 +598,7 @@ impl App {
             let box_ = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + s(9.0 + 33.0)), egui::Vec2::splat(s(56.0)));
             icons::paint(painter, box_.shrink(s(6.0)), icon, if enabled { p.icon } else { p.disabled() });
             if let Some((lines, font, _)) = slot_lines(&ctx, key, "button") {
-                paint_lines(painter, egui::pos2(rect.center().x, rect.top() + s(83.0)), &lines, &font, look.ink);
+                paint_big_label(painter, rect, &lines, &font, look.ink);
             }
             tips::button_tip(ui, &resp, &tr(&format!("tip-preview-{tip}-title")), &tr(&format!("tip-preview-{tip}-desc")));
             self.kt_rects.push((crate::keytips::Target::Preview(c), rect, enabled));
@@ -781,7 +795,7 @@ impl App {
         for (keys, target) in crate::keytips::tips(level) {
             let Some(&(_, r, enabled)) = self.kt_rects.iter().find(|(t, ..)| *t == target) else { continue };
             let ink = if enabled { crate::theme::TEXT } else { crate::theme::TEXT.gamma_multiply(0.4) };
-            let g = painter.layout_no_wrap(crate::keytips::Keytips::label(keys), font.clone(), ink);
+            let g = painter.layout_no_wrap(crate::keytips::Keytips::label(&keys), font.clone(), ink);
             let size = egui::vec2(g.size().x.max(o.x) + 10.0, g.size().y.max(o.y) + 2.0).round();
             let at = crate::keytips::tip_origin(target, r, size);
             let bx = crate::keytips::into_screen(egui::Rect::from_min_size(at, size), ctx.screen_rect());
@@ -867,6 +881,7 @@ mod tests {
         app.active_doc_mut().unwrap().selection.extend([crate::app::ChanKey::Analog(0), crate::app::ChanKey::Digital(0)]);
         let mut rig = Rig::new(app, 1920.0);
         let mut fired_buttons = 0;
+        let mut off = Vec::new();
         for g in items::groups(false) {
             for spec in &g.items {
                 // The File button opens the menu: tested apart.
@@ -879,6 +894,9 @@ mod tests {
                 d.selection.extend([crate::app::ChanKey::Analog(0), crate::app::ChanKey::Digital(0)]);
                 rig.frames(vec![vec![]]);
                 let st = rig.app.spec_state(spec);
+                if !st.enabled {
+                    off.push(spec.n);
+                }
                 let got = rig.click(rig.rect(spec.n).center());
                 match &spec.act {
                     Act::Cmd(c) if st.enabled => {
@@ -898,7 +916,9 @@ mod tests {
         }
         // All but File and the placeholders; Undo / Redo / Save / Paste join once the earlier clicks made something to
         // undo, copied lanes or (not here) a file.
-        assert!(fired_buttons >= 42 - 1 - 7 - 4, "{fired_buttons} buttons fired");
+        // Off: Undo / Redo (nothing to undo yet) and the seven placeholders; every other button but File fired.
+        assert_eq!(off, vec![2, 3, 17, 23, 29, 32, 35, 41, 42], "exactly these are disabled");
+        assert_eq!(fired_buttons + off.len(), 42 - 1, "every other button fired");
     }
 
     /// The not-yet-built buttons never act and say so in their tooltip key; the ones that cannot act with no record
@@ -1103,5 +1123,35 @@ mod tests {
         assert!((lum(p.text) - lum(body)).abs() > 60.0, "enabled");
         assert!((lum(over(p.disabled(), body)) - lum(body)).abs() > 25.0, "disabled");
                 assert!((lum(p.text) - lum(over(p.checked, body))).abs() > 60.0, "selected");
+    }
+
+    /// The two-line labels of the print-preview ribbon's big buttons lie inside their buttons, glyph boxes and all, in
+    /// both languages at every DPI step (the slot test only checks the width).
+    #[test]
+    fn preview_labels_stay_inside_their_buttons() {
+        let _g = i18n::isolate();
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let keys = ["preview-back", "preview-print", "preview-zoom-in", "preview-zoom-out", "preview-one-page", "preview-two-pages", "preview-prev", "preview-next"];
+        let mut two_lines = 0;
+        for lang in ["uk", "en"] {
+            assert!(i18n::set_language(lang));
+            for dpi in [96, 120, 144, 158, 192] {
+                crate::dpi::set(dpi);
+                let (w, h) = (s(items::BIG.0), s(items::BIG.1));
+                for key in keys {
+                    let (lines, font, _) = slot_lines(&ctx, key, "button").unwrap();
+                    two_lines += usize::from(lines.len() > 1);
+                    for (l, y) in lines.iter().zip(label_centres(0.0, lines.len(), font.size)) {
+                        let g = ctx.fonts(|f| f.layout_no_wrap(l.clone(), font.clone(), Color32::BLACK).size());
+                        assert!(y - g.y / 2.0 >= 0.0 && y + g.y / 2.0 <= h - 1.0, "{lang} {dpi} dpi {key}: line {l:?} spans {}..{} of {h}", y - g.y / 2.0, y + g.y / 2.0);
+                        assert!(g.x <= w, "{lang} {dpi} dpi {key}: {l:?} is {} wide in {w}", g.x);
+                    }
+                }
+            }
+        }
+        crate::dpi::set(96);
+        assert!(two_lines > 0, "the keys do have two-line labels");
     }
 }

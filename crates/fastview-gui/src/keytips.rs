@@ -84,44 +84,47 @@ pub fn into_screen(b: Rect, screen: Rect) -> Rect {
     b.translate(d)
 }
 
+/// The keys of the File menu's items, as keys of the language files (design 2: Latin letters only, chosen per
+/// language to match its labels; the language file is the one place they are written).
+const APP_KEYS: [(&str, Target); 13] = [
+    ("keytip-menu-open", Target::AppItem(0)),
+    ("keytip-menu-save", Target::AppItem(1)),
+    ("keytip-menu-save-as", Target::AppItem(2)),
+    ("keytip-menu-explorer", Target::AppItem(3)),
+    ("keytip-menu-print", Target::PrintMain),
+    ("keytip-menu-print-menu", Target::PrintMenu),
+    ("keytip-menu-extras", Target::Extras),
+    ("keytip-menu-about", Target::About),
+    ("keytip-menu-file-params", Target::AppItem(5)),
+    ("keytip-menu-comments", Target::AppItem(6)),
+    ("keytip-menu-load-settings", Target::AppItem(7)),
+    ("keytip-menu-settings", Target::AppItem(8)),
+    ("keytip-menu-close", Target::AppItem(9)),
+];
+
+/// The language-file keys of the File menu's keytips (for the tests).
+#[cfg(test)]
+pub fn app_menu_keys() -> impl Iterator<Item = &'static str> {
+    APP_KEYS.iter().map(|(k, _)| *k)
+}
+
 /// The keytips of a level, in the order they are scanned.
-pub fn tips(level: Level) -> Vec<(&'static str, Target)> {
+pub fn tips(level: Level) -> Vec<(String, Target)> {
+    let own = |v: Vec<(&str, Target)>| v.into_iter().map(|(k, t)| (k.to_string(), t)).collect();
     match level {
-        Level::Tabs => vec![("F", Target::AppButton)],
+        Level::Tabs => own(vec![("F", Target::AppButton)]),
         // MFC's preview category (mfc120u's literals «p», «qi», «qo», «x»,
         // «v», «c»; the one / two pages button shows «2», VM).
         Level::Preview => {
             use crate::print_ui::PreviewCmd as P;
-            vec![("P", Target::Preview(P::Print)), ("QI", Target::Preview(P::ZoomIn)), ("QO", Target::Preview(P::ZoomOut)), ("2", Target::Preview(P::NumPage)), ("X", Target::Preview(P::Next)), ("V", Target::Preview(P::Prev)), ("C", Target::Preview(P::Close))]
+            own(vec![("P", Target::Preview(P::Print)), ("QI", Target::Preview(P::ZoomIn)), ("QO", Target::Preview(P::ZoomOut)), ("2", Target::Preview(P::NumPage)), ("X", Target::Preview(P::Next)), ("V", Target::Preview(P::Prev)), ("C", Target::Preview(P::Close))])
         }
-        // Rows: Открыть, Сохранить, Сохранить как, Проводник, Печать,
-        // Параметры файла, Комментарии, Загрузка настроек, Настройки,
-        // Закрыть (Проводник and Комментарии have no `&`).
-        Level::AppMenu => vec![
-            ("О", Target::AppItem(0)),
-            ("С", Target::AppItem(1)),
-            ("К", Target::AppItem(2)),
-            ("P", Target::PrintMain),
-            ("W", Target::PrintMenu),
-            ("X", Target::Extras),
-            ("B", Target::About),
-            ("П", Target::AppItem(5)),
-            ("Н", Target::AppItem(7)),
-            ("А", Target::AppItem(8)),
-            ("З", Target::AppItem(9)),
-            // The recent documents take the letter after their «&»
-            // (`GetKeyTipSize` `0x10064ea3`).
-            ("1", Target::Recent(0)),
-            ("2", Target::Recent(1)),
-            ("3", Target::Recent(2)),
-            ("4", Target::Recent(3)),
-            ("5", Target::Recent(4)),
-            ("6", Target::Recent(5)),
-            ("7", Target::Recent(6)),
-            ("8", Target::Recent(7)),
-            ("9", Target::Recent(8)),
-            ("0", Target::Recent(9)),
-        ],
+        Level::AppMenu => {
+            let mut v: Vec<(String, Target)> = APP_KEYS.iter().map(|&(k, t)| (crate::i18n::tr(k), t)).collect();
+            // The recent documents take the digit after their «&» (`GetKeyTipSize` `0x10064ea3`).
+            v.extend(["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].iter().enumerate().map(|(i, k)| (k.to_string(), Target::Recent(i))));
+            v
+        }
     }
 }
 
@@ -199,7 +202,7 @@ impl Keytips {
     pub fn key(&mut self, c: char, avail: impl Fn(Target) -> Option<bool>) -> Outcome {
         let Some(level) = self.level else { return Outcome::None };
         let c = c.to_uppercase().next().unwrap_or(c);
-        let list: Vec<(&str, Target)> = tips(level).into_iter().filter(|&(_, t)| avail(t).is_some()).collect();
+        let list: Vec<(String, Target)> = tips(level).into_iter().filter(|&(_, t)| avail(t).is_some()).collect();
         let activate = |k: &mut Keytips, t: Target| if avail(t) == Some(true) { k.activate(t) } else { Outcome::None };
         if let Some(p) = self.prefix.take() {
             let hit = list.iter().find(|(k, _)| {
@@ -307,7 +310,7 @@ mod tests {
         assert!(k.shown());
         assert_eq!(k.key('f', all), Outcome::Activate(Target::AppButton));
         assert_eq!(k.level, Some(Level::AppMenu));
-        assert_eq!(k.key('O', all), Outcome::Exit, "Latin O is not the Cyrillic «О»");
+        assert_eq!(k.key('O', all), Outcome::Activate(Target::AppItem(0)), "the Latin letter of «Open»");
         k.f10();
         k.key('F', all);
         assert_eq!(k.key('w', all), Outcome::Activate(Target::PrintMenu));
@@ -329,5 +332,37 @@ mod tests {
         k.f10();
         k.key('F', all);
         assert_eq!(k.key('5', two), Outcome::Exit);
+    }
+
+    /// The File menu's keytips come from the language files: Latin letters (A-Z), one each, no two alike (nor a digit
+    /// of the recent list), in every shipped language; and the letters follow the labels.
+    #[test]
+    fn the_file_menu_keytips_are_latin_letters_from_the_language_files() {
+        for lang in ["uk", "en"] {
+            let _g = crate::i18n::isolate();
+            assert!(crate::i18n::set_language(lang));
+            let list = tips(Level::AppMenu);
+            let keys: Vec<&str> = list.iter().map(|(k, _)| k.as_str()).collect();
+            for k in &keys {
+                assert!(k.len() <= 2 && k.chars().all(|c| c.is_ascii_alphanumeric()), "{lang}: {k:?} is Latin / digits only");
+            }
+            let mut seen = keys.clone();
+            seen.sort_unstable();
+            seen.dedup();
+            assert_eq!(seen.len(), keys.len(), "{lang}: no two alike: {keys:?}");
+            assert_eq!(list.len(), app_menu_keys().count() + 10);
+            let letter = |t: Target| list.iter().find(|(_, x)| *x == t).unwrap().0.clone();
+            // Each label's letter is in it (Latin label) or is the first letter of its English word.
+            let en = |t| letter(t);
+            assert_eq!(en(Target::AppItem(0)), "O");
+            assert_eq!(en(Target::AppItem(1)), "S");
+            assert_eq!(en(Target::AppItem(2)), "A");
+            assert_eq!(en(Target::AppItem(9)), "Q");
+            // Typing a letter runs its item.
+            let mut k = Keytips::default();
+            k.f10();
+            k.key('F', |_| Some(true));
+            assert_eq!(k.key('s', |_| Some(true)), Outcome::Activate(Target::AppItem(1)));
+        }
     }
 }

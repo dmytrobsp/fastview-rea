@@ -365,7 +365,7 @@ mod tests {
     /// MFC's `AbbreviateName` at 30 characters (the recent list shows «C:\Users\...\name.cfg» for a deep path).
     #[test]
     fn recent_names_abbreviate_as_mfc() {
-        assert_eq!(abbreviate_name("C:\\Users\\devuser\\fv-test\\records\\WIN_1999.cfg", 30), "C:\\Users\\...\\WIN_1999.cfg");
+        assert_eq!(abbreviate_name("C:\\Users\\devuser\\fv-test\\records\\QRS_7316.cfg", 30), "C:\\Users\\...\\QRS_7316.cfg");
         assert_eq!(abbreviate_name("C:\\data\\a.cfg", 30), "C:\\data\\a.cfg");
         assert_eq!(abbreviate_name("C:\\Users\\devuser\\records\\x.cfg", 30), "C:\\Users\\devuser\\records\\x.cfg", "30: fits whole");
         assert_eq!(abbreviate_name("C:\\Users\\devuser1\\records\\x.cfg", 30), "C:\\Users\\...\\records\\x.cfg");

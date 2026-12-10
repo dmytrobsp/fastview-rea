@@ -417,6 +417,21 @@ preview-next =
     Наступна
     сторінка
 
+# Keytips of the File menu (F10, F): one Latin letter each, unique among the menu's keys.
+keytip-menu-open = O
+keytip-menu-save = S
+keytip-menu-save-as = A
+keytip-menu-explorer = E
+keytip-menu-print = P
+keytip-menu-print-menu = W
+keytip-menu-extras = X
+keytip-menu-about = B
+keytip-menu-file-params = R
+keytip-menu-comments = C
+keytip-menu-load-settings = L
+keytip-menu-settings = T
+keytip-menu-close = Q
+
 # The application menu: an item (190 wide column).
 menu-open = Відкрити…
 menu-save = Зберегти

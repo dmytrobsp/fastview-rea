@@ -644,7 +644,7 @@ fn default_frame_size() -> Option<[f32; 2]> {
     None
 }
 
-/// The window's icon (taskbar, Alt+Tab): our logo — the orb's two
+/// The window's icon (taskbar, Alt+Tab): our logo — the two
 /// chevrons, blue over green — drawn into 48 × 48 RGBA (the original's
 /// icon is its artwork).
 fn app_icon() -> egui::IconData {
@@ -1267,9 +1267,8 @@ impl App {
         dialogs::track_input(ctx);
         dialogs::route_combo_keys(ctx);
         self.device_pixels(ctx);
-        // The original's ribbon sits 2 px lower in a normal window than in a maximised one (clone, #224): the ribbon's
-        // rows follow (`ribbon::caption_h`), set first so nothing in the frame sees the previous frame's kind. The MDI
-        // area moves down with it; the 6 px strip under the ribbon is the same in both kinds.
+        // The title row (`ribbon::caption_h`) is ours only with our own caption: set first so nothing in the frame
+        // sees the previous frame's kind.
         ribbon::set_title_row(self.own_caption);
         sysdlg::set_wake(ctx);
         self.poll_sysdlg(ctx);
@@ -2044,7 +2043,7 @@ mod window_tests {
         let ctx = egui::Context::default();
         let size = Vec2::new(1320.0, 860.0);
         let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
-        assert!(!keytips::tips(keytips::Level::Tabs).iter().any(|(k, _)| *k == "A"), "no «A» key tip");
+        assert!(!keytips::tips(keytips::Level::Tabs).iter().any(|(k, _)| k == "A"), "no «A» key tip");
         frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
         frames(&mut app, &ctx, size, vec![key(egui::Key::A), vec![], vec![]]);
         assert!(!app.show_about);

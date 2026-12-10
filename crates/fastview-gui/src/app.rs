@@ -985,7 +985,7 @@ impl Doc {
 
     /// The document title the tab, the caption and «Окна...» show: MFC's
     /// SetPathName → AfxGetFileTitle, the file name with its extension (seen
-    /// on the VM: «WIN_1999.cfg»); a document without a file, its name.
+    /// on the VM: «QRS_7316.cfg»); a document without a file, its name.
     pub fn title(&self) -> String {
         self.path.as_ref().and_then(|p| p.file_name()).map_or_else(|| self.name.clone(), |n| n.to_string_lossy().into_owned())
     }
@@ -1754,11 +1754,11 @@ pub struct RawName {
     pub alias: bool,
 }
 
-/// Commands dispatched from the ribbon, QAT, keybinds and context menus. The
+/// Commands dispatched from the ribbon, keybinds and context menus. The
 /// numeric ids mirror the original's command ids where they are meaningful.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
-    Open,          // Ctrl+O / QAT
+    Open,          // Ctrl+O
     Save,          // 57603: onto the document's file, else Save As
     /// 57604 «Сохранить как...».
     SaveAs,        // Ctrl+S (57604)

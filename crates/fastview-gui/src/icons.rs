@@ -6,7 +6,6 @@
 
 use crate::dpi::img;
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke, Vec2};
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Open,
@@ -223,7 +222,6 @@ pub(crate) fn paint_mini(painter: &egui::Painter, r: egui::Rect, glyph: Mini, co
 
 /// The colours the icons draw with (design §4); the caller fills them from
 /// the palette tokens, `default()` is the design's own values.
-#[allow(dead_code)] // wired into the ribbon by the layout's next unit
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IconColors {
     /// `currentColor`: the icon stroke (the accent while switched on).
@@ -238,8 +236,6 @@ pub struct IconColors {
     /// its colours towards it.
     pub background: Color32,
 }
-
-#[allow(dead_code)] // wired into the ribbon by the layout's next unit
 impl Default for IconColors {
     fn default() -> Self {
         IconColors {
@@ -254,7 +250,6 @@ impl Default for IconColors {
 }
 
 /// The ribbon's icons. Visors are numbered from 1.
-#[allow(dead_code)] // wired into the ribbon by the layout's next unit
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RibbonIcon {
     File,
@@ -283,12 +278,13 @@ pub enum RibbonIcon {
     Paste,
     Sync,
     ProtectionAnalysis,
+    #[allow(dead_code)] // the drop-down's chevron; no ribbon button uses it yet (drop-down 35 is a placeholder)
     ChevronDown,
 }
 
-#[allow(dead_code)] // wired into the ribbon by the layout's next unit
 impl RibbonIcon {
     /// Every icon (the visors in all their numbers).
+    #[cfg(test)]
     pub const ALL: [RibbonIcon; 28] = [
         RibbonIcon::File,
         RibbonIcon::Undo,
@@ -831,7 +827,6 @@ fn tok_color(c: &IconColors, t: Tok) -> Color32 {
 /// All the shapes of `icon` fitted (centred, square) into `rect`; `alpha`
 /// (0..=1) fades the whole icon towards `colors.background` (a disabled
 /// button: 0.4).
-#[allow(dead_code)] // wired into the ribbon by the layout's next unit
 pub fn shapes(rect: Rect, icon: RibbonIcon, colors: &IconColors, alpha: f32) -> Vec<Shape> {
     let side = rect.width().min(rect.height());
     let k = side / 24.0;
@@ -872,7 +867,6 @@ pub fn shapes(rect: Rect, icon: RibbonIcon, colors: &IconColors, alpha: f32) -> 
 
 /// Paint `icon` into `rect` (the 24 grid scaled to the smaller side; the
 /// stroke 1.5 / 24 of it).
-#[allow(dead_code)] // wired into the ribbon by the layout's next unit
 pub fn paint_ribbon_icon(painter: &egui::Painter, rect: Rect, icon: RibbonIcon, colors: &IconColors, alpha: f32) {
     painter.extend(shapes(rect, icon, colors, alpha));
 }
