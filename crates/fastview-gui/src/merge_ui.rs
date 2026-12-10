@@ -603,7 +603,7 @@ impl App {
             // By start time the failure is a box (219, MB_ICONHAND,
             // `0x47d915`) and the bar's text stays.
             Err(SyncMsg::NoOverlap) if bar.method == 0 => {
-                self.dlg.push_alert_icon(&crate::i18n::tr(SyncMsg::NoOverlap.key()), crate::dialogs::MsgIcon::Error);
+                self.dlg.push_alert_icon(crate::i18n::tr(SyncMsg::NoOverlap.key()), crate::dialogs::MsgIcon::Error);
                 return;
             }
             Err(msg) => crate::i18n::tr(msg.key()),

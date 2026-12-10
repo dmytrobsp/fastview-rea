@@ -250,7 +250,7 @@ impl App {
                 if st.form_focus {
                     let (name, formula) = st.accept_from_form();
                     for (msg, icon) in st.alerts.drain(..) {
-                        self.dlg.push_alert_icon(&crate::i18n::tr(msg), icon);
+                        self.dlg.push_alert_icon(crate::i18n::tr(msg), icon);
                     }
                     self.fp_add_row(name, formula);
                     return;
