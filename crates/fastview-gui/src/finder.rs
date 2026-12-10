@@ -67,6 +67,22 @@ pub fn month_days(y: i32, mo: u32) -> u32 {
     }
 }
 
+/// Where the day `day` stands in a long date: the first run of digits that is exactly the day, so a language that
+/// puts the year first ("2026 ... 2") does not match inside the year.
+fn day_start(text: &str, day: &str) -> Option<usize> {
+    let mut from = 0;
+    while let Some(i) = text[from..].find(day).map(|i| i + from) {
+        let end = i + day.len();
+        let digit_before = text[..i].chars().next_back().is_some_and(|c| c.is_ascii_digit());
+        let digit_after = text[end..].chars().next().is_some_and(|c| c.is_ascii_digit());
+        if !digit_before && !digit_after {
+            return Some(i);
+        }
+        from = i + 1;
+    }
+    None
+}
+
 /// The weekday of a date, Monday 0 … Sunday 6 (Sakamoto's method).
 pub fn weekday(y: i32, mo: u32, d: u32) -> u32 {
     const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
@@ -96,7 +112,7 @@ fn date_picker(ui: &mut egui::Ui, at: egui::Rect, id: &str, st: &mut Stamp) -> b
         if focused {
             // The day leads the date (uk) or follows the month (en): it is the first run of its digits.
             let day = st.d.to_string();
-            let before = text.find(&day).map_or("", |i| &text[..i]);
+            let before = day_start(&text, &day).map_or("", |i| &text[..i]);
             let width = |t: &str| ui.fonts(|f| f.layout_no_wrap(t.to_owned(), crate::dialogs::dlg_font(), crate::theme::TEXT).size().x);
             let (x0, w) = (t.left() + width(before), width(&day));
             let hl = Rect::from_min_max(Pos2::new(x0 - 1.0, t.top()), Pos2::new(x0 + w + 1.0, t.bottom()));
@@ -832,11 +848,11 @@ impl App {
             .resizable(false)
             .open(&mut open)
             .show(ctx, |ui| {
-                use crate::dialogs::{dlu, win_button, win_check, win_combo_list, win_label, win_tree, TreeRow, dlg_font};
+                use crate::dialogs::{dlu, win_button, win_check, win_combo_list, win_label_fit, win_tree, TreeRow, dlg_font};
                 use egui::{Pos2, Rect, Stroke, Vec2};
                 let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(739, 354), egui::Sense::hover());
                 let r = |x, y, w, h| dlu(client, x, y, w, h);
-                win_label(ui, r(12, 36, 174, 8), &tr("finder-choose-folder"), false, true);
+                win_label_fit(ui, r(12, 36, 174, 8), &tr("finder-choose-folder"), false, true);
                 // The shell tree (2167: lines, buttons, no lines at the
                 // root), in a flat `border` frame on white.
                 let tree_r = r(8, 57, 177, 243);
@@ -890,7 +906,7 @@ impl App {
                 }
                 // «Папка:» and static 1084 with its static edge (VM: (160)
                 // top and left, white bottom and right).
-                win_label(ui, r(195, 12, 27, 11), &tr("finder-folder"), false, true);
+                win_label_fit(ui, r(195, 12, 36, 11), &tr("finder-folder"), false, true);
                 let pr = r(233, 10, 330, 12);
                 {
                     let p = ui.painter();
@@ -898,9 +914,9 @@ impl App {
                     crate::dialogs::frame_outline(p, pr);
                     p.with_clip_rect(pr.shrink(1.0)).text(Pos2::new(pr.left() + 3.0, pr.center().y), egui::Align2::LEFT_CENTER, f.folder.display().to_string(), dlg_font(), crate::theme::TEXT);
                 }
-                for (k, (lr, cr)) in [((194, 36, 36, 11), (233, 34, 118, 265)), ((354, 36, 23, 11), (380, 34, 116, 265))].into_iter().enumerate() {
+                for (k, (lr, cr)) in [((194, 36, 36, 11), (233, 34, 118, 265)), ((354, 36, 25, 11), (380, 34, 116, 265))].into_iter().enumerate() {
                     let (label, value) = if k == 0 { (tr("finder-station"), &mut f.station) } else { (tr("finder-block"), &mut f.block) };
-                    win_label(ui, r(lr.0, lr.1, lr.2, lr.3), &label, false, true);
+                    win_label_fit(ui, r(lr.0, lr.1, lr.2, lr.3), &label, false, true);
                     let mut items = vec![tr("finder-all")];
                     let list: std::collections::BTreeSet<String> = f.files.iter().map(|x| if k == 0 { x.station.clone() } else { x.block.clone() }).collect();
                     items.extend(list);
@@ -915,12 +931,12 @@ impl App {
                     }
                 }
                 // A date change refilters (`0x46cfd0`).
-                win_label(ui, r(503, 36, 11, 9), &tr("finder-from"), true, true);
+                win_label_fit(ui, r(496, 36, 20, 9), &tr("finder-from"), true, true);
                 // One span from «Открыть файлы» to the second combo box (558 template).
                 crate::dialogs::group_continue(ui);
                 crate::dialogs::tab_index(ui, 3);
                 date_picker(ui, r(517, 34, 94, 12), "from", &mut f.from);
-                win_label(ui, r(621, 36, 13, 9), &tr("finder-to"), true, true);
+                win_label_fit(ui, r(612, 36, 22, 9), &tr("finder-to"), true, true);
                 crate::dialogs::group_continue(ui);
                 crate::dialogs::tab_index(ui, 4);
                 date_picker(ui, r(636, 34, 94, 12), "to", &mut f.to);
@@ -958,7 +974,10 @@ impl App {
                     let p = ui.painter();
                     p.vline(h.right() - 1.5, h.y_range(), Stroke::new(1.0f32, crate::theme::BORDER));
                     p.vline(h.right() - 0.5, h.bottom()..=inner.bottom(), grid);
-                    let t = p.with_clip_rect(h).text(Pos2::new(h.left() + 6.0, h.center().y), egui::Align2::LEFT_CENTER, &label, dlg_font(), crate::theme::TEXT);
+                    // The text's room: the column less its inset and the sort image (registered as slots).
+                    let (shown, font) = crate::dialogs::fit_dlg(ui, &label, w - 6.0 - 27.0);
+                    let p = ui.painter();
+                    let t = p.with_clip_rect(h).text(Pos2::new(h.left() + 6.0, h.center().y), egui::Align2::LEFT_CENTER, shown, font, crate::theme::TEXT);
                     if f.sort.0 == col {
                         // The sort image (the original's own: a pale box
                         // with a pink triangle) after the text.
@@ -986,7 +1005,7 @@ impl App {
                 crate::dialogs::tab_index(ui, 8);
                 crate::dialogs::tab_stop(ui, list_id, crate::dialogs::StopKind::Other);
                 if f.busy() {
-                    win_label(ui, r(431, 180, 60, 10), &tr("finder-searching"), false, true);
+                    win_label_fit(ui, r(431, 180, 150, 10), &tr("finder-searching"), false, true);
                 }
                 let (ctrl, shift) = ui.input(|i| (i.modifiers.command || i.modifiers.ctrl, i.modifiers.shift));
                 let body = Rect::from_min_max(Pos2::new(inner.left(), inner.top() + hdr_h), inner.max);
@@ -1119,6 +1138,16 @@ mod tests {
         assert_eq!(weekday(2026, 10, 23), 4, "a Friday");
         assert_eq!(weekday(2024, 2, 29), 3, "a Thursday");
         assert_eq!((month_days(2024, 2), month_days(1900, 2), month_days(2000, 2)), (29, 28, 29));
+    }
+
+    /// The focused date field highlights the day, never digits of the year, whichever comes first.
+    #[test]
+    fn the_day_is_found_outside_the_year() {
+        assert_eq!(day_start("23 жовтня 2026 р.", "23"), Some(0));
+        assert_eq!(day_start("October 23, 2026", "23"), Some(8));
+        assert_eq!(day_start("2026 October 2", "2"), Some(13), "the year's digits are not the day");
+        assert_eq!(day_start("2020, 20 May", "20"), Some(6));
+        assert_eq!(day_start("May 2026", "7"), None);
     }
 
     /// The folder pane: opened down to the start folder, children read on

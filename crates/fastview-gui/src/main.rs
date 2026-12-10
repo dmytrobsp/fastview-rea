@@ -7982,6 +7982,19 @@ mod window_tests {
             app.append_computed(&[("Uab".into(), "Ua-Ub".into()), ("P".into(), "Ua*Ia [W]".into())]);
             app.dispatch(app::Command::QuickAnalysis);
             app.formula_page.selected = Some(1);
+            // `FV_ANALYSIS_TAB=sym|zero|phph|phase|diff`: that page of the sheet instead of the formula editor.
+            let tab = match std::env::var("FV_ANALYSIS_TAB").unwrap_or_default().as_str() {
+                "sym" => Some(app::AnalysisTab::Symmetric),
+                "zero" => Some(app::AnalysisTab::Zero),
+                "phph" => Some(app::AnalysisTab::PhasePhase),
+                "phase" => Some(app::AnalysisTab::Phase),
+                "diff" => Some(app::AnalysisTab::Differential),
+                _ => None,
+            };
+            if let Some(tab) = tab {
+                app.analysis_tab = tab;
+                app.quick_show_page();
+            }
         }
         // `FV_WINDOW_STATE=vecvalues`: the vector diagram's values table.
         // `FV_WINDOW_STATE=floating`: the diagram tab group in its own

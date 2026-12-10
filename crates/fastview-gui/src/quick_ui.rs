@@ -609,7 +609,7 @@ impl Pg {
         crate::dialogs::dlu(self.o, x, y, w, h)
     }
     fn label(&self, ui: &egui::Ui, (x, y, w, h): (i32, i32, i32, i32), text: &str, right: bool, enabled: bool) {
-        crate::dialogs::win_label(ui, self.r(x, y, w, h), text, right, enabled);
+        crate::dialogs::win_label_fit(ui, self.r(x, y, w, h), text, right, enabled);
     }
     fn group(&self, ui: &egui::Ui, (x, y, w, h): (i32, i32, i32, i32), title: &str) {
         crate::dialogs::win_group(ui, self.r(x, y, w, h), title);
@@ -776,11 +776,11 @@ fn zero_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
     // span for the arrows (clone: ↑ from «Расчетный» reaches that combo).
     crate::dialogs::group_continue(ui);
     crate::dialogs::tab_index(ui, 3);
-    if pg.radio(ui, (72, 36, 53, 10), &tr("quick-calculated"), f.zero_i != 2, !i_off) {
+    if pg.radio(ui, (72, 36, 80, 10), &tr("quick-calculated"), f.zero_i != 2, !i_off) {
         f.zero_i = 1;
     }
     crate::dialogs::tab_index(ui, 3);
-    if pg.radio(ui, (228, 36, 57, 10), &tr("quick-measured"), f.zero_i == 2, !i_off) {
+    if pg.radio(ui, (228, 36, 90, 10), &tr("quick-measured"), f.zero_i == 2, !i_off) {
         f.zero_i = 2;
     }
     let calc = f.zero_i != 2;
@@ -810,7 +810,7 @@ fn zero_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
     // «Отключить» ×2 are one span (537 template).
     crate::dialogs::group_continue(ui);
     pg.check(ui, (244, 137, 78, 8), &tr("quick-off"), &mut f.zero_u_off, !i_off, true);
-    for (m, (r, text)) in [((54, 156, 107, 10), &tr("quick-u0-from-phase")), ((198, 156, 102, 10), &tr("quick-u0-from-delta")), ((198, 228, 72, 10), &tr("quick-measured"))].into_iter().enumerate() {
+    for (m, (r, text)) in [((54, 156, 107, 10), &tr("quick-u0-from-phase")), ((198, 156, 102, 10), &tr("quick-u0-from-delta")), ((198, 228, 72, 10), &tr("quick-measured-voltage"))].into_iter().enumerate() {
         if m == 0 {
             crate::dialogs::group_continue(ui);
         }
@@ -871,13 +871,13 @@ fn phase_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) 
     pg.edit(ui, (42, 78, 126, 14), "q_pitr", &mut f.itr, true);
     pg.label(ui, (174, 80, 102, 8), &tr("quick-itr-note"), false, true);
     pg.group(ui, (7, 99, 315, 127), &tr("quick-phase-i0-group"));
-    pg.label(ui, (42, 111, 152, 8), &tr("quick-comp-title"), false, true);
+    pg.label(ui, (42, 111, 270, 8), &tr("quick-comp-title"), false, true);
     // No WS_GROUP: the radios join the span of «Ic»'s combo box.
     crate::dialogs::group_continue(ui);
     crate::dialogs::tab_index(ui, 3);
     // The group box «Ток 3Io*» before the first radio: ↑ stays (clone).
     crate::dialogs::group_static(ui, false, true);
-    if pg.radio(ui, (24, 123, 103, 10), &tr("quick-per-unit"), f.per_unit, true) {
+    if pg.radio(ui, (24, 123, 165, 10), &tr("quick-per-unit"), f.per_unit, true) {
         f.per_unit = true;
     }
     crate::dialogs::tab_index(ui, 3);
@@ -1021,18 +1021,18 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
             pg.combo(ui, (45, cy, 150, 54), ["q_dia", "q_dib", "q_dic"][k], v, names, k == 0 || three);
         }
     }
-    pg.label(ui, (155, 229, 107, 8), &tr("quick-by-reduction-ratio-colon"), false, r == 0);
+    pg.label(ui, (155, 229, 150, 8), &tr("quick-by-reduction-ratio-colon"), false, r == 0);
     pg.label(ui, (173, 242, 30, 8), &tr("quick-k-reduction"), false, r == 0);
     crate::dialogs::tab_index(ui, 12);
     pg.edit(ui, (203, 241, 102, 12), "q_kpriv", &mut arm.kpriv, r == 0);
-    pg.label(ui, (155, 258, 129, 8), &tr("quick-by-ct-ratio-colon"), false, r == 1);
-    pg.label(ui, (173, 271, 16, 8), &tr("quick-k-ct"), false, r == 1);
+    pg.label(ui, (155, 258, 150, 8), &tr("quick-by-ct-ratio-colon"), false, r == 1);
+    pg.label(ui, (173, 271, 27, 8), &tr("quick-k-ct"), false, r == 1);
     crate::dialogs::tab_index(ui, 13);
     pg.edit(ui, (203, 271, 102, 12), "q_tt_ktt", &mut arm.tt_ktt, r == 1);
-    pg.label(ui, (173, 289, 27, 8), &tr("quick-k-ct-base"), false, r == 1);
+    pg.label(ui, (173, 289, 29, 8), &tr("quick-k-ct-base"), false, r == 1);
     crate::dialogs::tab_index(ui, 14);
     pg.edit(ui, (203, 289, 102, 12), "q_tt_base", &mut arm.tt_base, r == 1);
-    pg.label(ui, (19, 229, 48, 8), &tr("quick-by-power-colon"), false, r == 2);
+    pg.label(ui, (19, 229, 130, 8), &tr("quick-by-power-colon"), false, r == 2);
     pg.label(ui, (25, 241, 24, 8), &tr("quick-k-ct"), true, r == 2);
     crate::dialogs::tab_index(ui, 15);
     pg.edit(ui, (49, 241, 90, 12), "q_pw_ktt", &mut arm.pw_ktt, r == 2);
@@ -1042,7 +1042,7 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
     pg.label(ui, (7, 277, 42, 8), &tr("quick-u-rated"), true, r == 2);
     crate::dialogs::tab_index(ui, 17);
     pg.edit(ui, (49, 277, 90, 12), "q_unom", &mut arm.unom, r == 2);
-    pg.label(ui, (19, 295, 80, 8), &tr("quick-by-rated-current-colon"), false, r == 3);
+    pg.label(ui, (19, 295, 130, 8), &tr("quick-by-rated-current-colon"), false, r == 3);
     pg.label(ui, (25, 306, 24, 8), &tr("quick-k-ct"), true, r == 3);
     crate::dialogs::tab_index(ui, 18);
     pg.edit(ui, (49, 306, 90, 12), "q_amp_ktt", &mut arm.amp_ktt, r == 3);
@@ -1065,7 +1065,7 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
         *value = gl[k].clone();
     }
     crate::dialogs::tab_index(ui, 28);
-    pg.check(ui, (237, 328, 50, 10), &tr("quick-remove-i0"), &mut arm.remove_i0, three && grp == 1, false);
+    pg.check(ui, (237, 328, 70, 10), &tr("quick-remove-i0"), &mut arm.remove_i0, three && grp == 1, false);
     pg.group(ui, (6, 346, 305, 53), &tr("quick-restraint-group"));
     for (b, r, text, en) in [(0u8, (17, 357, 105, 10), &tr("quick-restraint-sum"), true), (1, (17, 370, 85, 10), &tr("quick-restraint-diff"), n == 2), (2, (17, 383, 97, 10), &tr("quick-restraint-max"), true)] {
         crate::dialogs::tab_index(ui, 24 + b as u32);
@@ -1074,7 +1074,7 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
         }
     }
     let kt = f.braking == 0 || (f.braking == 1 && n == 2);
-    pg.label(ui, (149, 363, 24, 8), &tr("quick-k-restraint"), true, kt);
+    pg.label(ui, (125, 363, 48, 8), &tr("quick-k-restraint"), true, kt);
     let kts = ["1".to_string(), "0.5".to_string()];
     let kcur = kts.iter().position(|k| *k == f.k_torm).unwrap_or(0);
     // The «Kторм» combo box has no WS_GROUP: it ends the span of the three radios before it (539 template).
@@ -1445,6 +1445,20 @@ fn bar_title(fonts: &egui::epaint::Fonts, title: &str, ink: egui::Color32, width
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The zero-sequence voltage's third radio has its own word (feminine in Ukrainian, as «Розрахована»), and the
+    /// English relay terms are the usual ones: the accuracy current is not "Iop", the open-delta voltages are not
+    /// transliterated terminal marks, the restraint factor is "Kres".
+    #[test]
+    fn the_quick_pages_use_the_right_words() {
+        let _iso = crate::i18n::isolate();
+        assert_eq!((tr("quick-measured"), tr("quick-measured-voltage")), ("Виміряний".to_owned(), "Виміряна".to_owned()));
+        assert_eq!(tr("quick-u0-from-delta"), "Розрахована з Uни, Uик");
+        crate::i18n::set_language("en");
+        assert_eq!((tr("quick-itr"), tr("quick-k-restraint"), tr("quick-uni")), ("Iacc, A:".to_owned(), "Kres:".to_owned(), "UΔ1:".to_owned()));
+        assert_eq!((tr("quick-conn-group"), tr("quick-conn-none"), tr("quick-reduction-group")), ("Vector group compensation".to_owned(), "None".to_owned(), "Arm matching".to_owned()));
+        assert_eq!((tr("quick-s-rated"), tr("quick-x1")), ("Sn, kVA:".to_owned(), "X1, Ω/km:".to_owned()));
+    }
 
     fn ctx() -> egui::Context {
         let ctx = egui::Context::default();

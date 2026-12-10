@@ -162,7 +162,7 @@ pub const SLOTS: &[Slot] = &[
 
 /// Every registered slot: the application's ([`SLOTS`]) and the dialogs' ([`super::dialog_slots::DIALOG_SLOTS`]).
 pub fn all_slots() -> impl Iterator<Item = &'static Slot> {
-    SLOTS.iter().chain(super::dialog_slots::DIALOG_SLOTS)
+    SLOTS.iter().chain(super::dialog_slots::DIALOG_SLOTS).chain(super::quick_slots::QUICK_SLOTS)
 }
 
 /// Every slot registered for `key` (none: free text).
@@ -335,6 +335,7 @@ mod tests {
         let _g = crate::i18n::isolate();
         let ctx = test_ctx();
         let mut shrunk = 0;
+        let mut cut: Vec<String> = Vec::new();
         for slot in all_slots() {
             let args: Vec<(&str, crate::i18n::Arg)> = slot.args.iter().map(|(k, v)| (*k, crate::i18n::Arg::Num(*v))).collect();
             assert!(crate::i18n::tr_try(slot.key, Some(&args)).is_some(), "registered key {} is not in en.ftl", slot.key);
@@ -345,14 +346,15 @@ mod tests {
                 crate::dpi::set(dpi);
                 for slot in all_slots() {
                     let f = fit_slot(&ctx, slot);
-                    assert!(
-                        !f.cut,
-                        "{} ({}) in {lang} at {dpi} dpi needs a cut: {:?} ({} px slot)",
-                        slot.key,
-                        slot.id,
-                        f.text,
-                        if slot.dialog { crate::dpi::dlg_x(slot.width) } else { crate::dpi::s(slot.width) }
-                    );
+                    if f.cut {
+                        cut.push(format!(
+                            "{} ({}) in {lang} at {dpi} dpi needs a cut: {:?} ({} px slot)",
+                            slot.key,
+                            slot.id,
+                            f.text,
+                            if slot.dialog { crate::dpi::dlg_x(slot.width) } else { crate::dpi::s(slot.width) }
+                        ));
+                    }
                     if f.size < crate::dpi::font(slot.size) {
                         shrunk += 1;
                         eprintln!("shrinks: {} ({}) in {lang} at {dpi} dpi to {}", slot.key, slot.id, f.size);
@@ -362,6 +364,9 @@ mod tests {
         }
         crate::dpi::set(96);
         eprintln!("{shrunk} text/language/dpi combinations shrink");
+        assert!(cut.is_empty(), "{} texts need a cut:
+{}", cut.len(), cut.join("
+"));
     }
 
     /// A key drawn in two places has both registered, and the lookups are by slot id; an unregistered one is `None`.

@@ -281,7 +281,9 @@ impl App {
         for ((x, w), t) in cols.into_iter().zip([tr("formula-col-name"), tr("formula-col-formula")]) {
             let r = Rect::from_min_size(inner.min + egui::vec2(x, 0.0), egui::vec2(w, hdr_h));
             p.vline(r.right() - 1.5, r.y_range(), Stroke::new(1.0f32, crate::theme::BORDER));
-            p.with_clip_rect(r).text(r.left_center() + egui::vec2(crate::dpi::s(6.0), 0.0), egui::Align2::LEFT_CENTER, &t, dlg_font(), crate::theme::TEXT);
+            // The header's room: the column less the text's 6 px inset and the separator (registered as a slot).
+            let (shown, font) = crate::dialogs::fit_dlg(ui, &t, r.width() - crate::dpi::s(6.0) - crate::dpi::s(2.0));
+            p.with_clip_rect(r).text(r.left_center() + egui::vec2(crate::dpi::s(6.0), 0.0), egui::Align2::LEFT_CENTER, shown, font, crate::theme::TEXT);
         }
         let mut double = None;
         let mut pressed_outside = false;

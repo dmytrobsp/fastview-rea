@@ -33,6 +33,7 @@
 
 pub mod dialog_slots;
 pub mod fit;
+pub mod quick_slots;
 pub mod user;
 
 use fluent_bundle::concurrent::FluentBundle;
