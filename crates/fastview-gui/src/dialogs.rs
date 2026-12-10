@@ -1,6 +1,7 @@
 //! Modal-ish dialog windows: About, channel properties, and the comment editor.
 
 use crate::app::App;
+use crate::i18n::{tr, tr_args};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
 /// A dialog window as MFC places one: centred on the main window at its
@@ -443,6 +444,14 @@ impl<'o> Dlg<'o> {
 }
 
 
+/// A text of a dialog control in a slot `width` wide (design 6.2): the dialog font, shrunk to 85 % and then cut with
+/// "…" when a language's wording is longer than the template's room. The text itself is kept for ids and tests.
+pub fn fit_dlg(ui: &egui::Ui, text: &str, width: f32) -> (String, egui::FontId) {
+    let font = dlg_font();
+    let f = crate::i18n::fit::fit(ui.ctx(), text, crate::i18n::fit::Face::Regular, font.size, width.max(0.0));
+    (f.text, egui::FontId::proportional(f.size))
+}
+
 /// A dialog's push button at its template rectangle (flat look, design §4): white with the pale `border` outline
 /// at rest, `sunken` under the pointer, `pressed` while pressed; the default button (and the focused one) with an
 /// `accent` outline; the text centred in `text`.
@@ -466,7 +475,8 @@ pub fn win_button_en(ui: &mut egui::Ui, r: Rect, text: &str, default: bool, enab
         let p = ui.painter();
         p.rect_filled(face, radius(), WINDOW);
         outline(p, face, radius(), BORDER.gamma_multiply(0.6));
-        p.text(face.center(), egui::Align2::CENTER_CENTER, text, dlg_font(), off_ink());
+        let (shown, font) = fit_dlg(ui, text, face.width() - crate::dpi::dlg_x(8.0));
+        ui.painter().text(face.center(), egui::Align2::CENTER_CENTER, shown, font, off_ink());
         return resp;
     }
     let (fill, edge) = match (resp.is_pointer_button_down_on(), resp.hovered(), default) {
@@ -477,11 +487,12 @@ pub fn win_button_en(ui: &mut egui::Ui, r: Rect, text: &str, default: bool, enab
         (false, false, true) => (WINDOW, ACCENT),
         (false, false, false) => (WINDOW, BORDER),
     };
+    let (shown, font) = fit_dlg(ui, text, face.width() - crate::dpi::dlg_x(8.0));
     let p = ui.painter();
     p.rect_filled(face, radius(), fill);
     outline(p, face, radius(), edge);
-    // Its text cut at the face (the merge bar's narrow «Синхронизация» under a larger font).
-    p.with_clip_rect(face.intersect(ui.clip_rect())).text(face.center(), egui::Align2::CENTER_CENTER, text, dlg_font(), TEXT);
+    // Its text shrunk, then cut with an ellipsis, at the face (and clipped there as a last resort).
+    p.with_clip_rect(face.intersect(ui.clip_rect())).text(face.center(), egui::Align2::CENTER_CENTER, shown, font, TEXT);
     // The focus cue, inside the face: the default button keeps its `accent` outline while the focus is elsewhere.
     if focused && cues(ui) {
         focus_rect(p, face.shrink(3.0));
@@ -539,6 +550,19 @@ pub fn win_label(ui: &egui::Ui, r: Rect, text: &str, right: bool, enabled: bool)
     ui.painter().with_clip_rect(clip).galley(at, g, ink);
 }
 
+/// A static one-line text of a dialog template (design 6.2): [`win_label`] with the text fitted to the rectangle's
+/// width first (shrunk to 85 %, then cut with "…"), so a language's longer wording never runs into the control
+/// beside it. The rectangle is the label's whole room (up to the next control on its line); register the key in
+/// `i18n/dialog_slots.rs` with that width. Texts from a file (values, names) and wrapped ones (a taller rectangle)
+/// use [`win_label`], which never cuts.
+pub fn win_label_fit(ui: &egui::Ui, r: Rect, text: &str, right: bool, enabled: bool) {
+    let (shown, font) = fit_dlg(ui, text, r.width());
+    let ink = if enabled { TEXT } else { off_ink() };
+    let g = ui.painter().layout_no_wrap(shown, font, ink);
+    let at = if right { Pos2::new(r.right() - g.size().x, r.top()) } else { r.left_top() };
+    ui.painter().with_clip_rect(ui.clip_rect()).galley(at, g, ink);
+}
+
 /// A group box at its template rectangle (flat look): a 1 pt `line` frame at the left and right − 1, top + 6 and
 /// bottom − 2; the title from left + 9 in `muted`, the top line broken from left + 7 to 2 px past it. A disabled
 /// one looks the same.
@@ -553,7 +577,8 @@ pub fn win_group(ui: &egui::Ui, r: Rect, title: &str) {
     if title.is_empty() {
         p.hline(x0..=x1, y0, line);
     } else {
-        let t = p.text(Pos2::new(r.left() + crate::dpi::s(9.0), r.top()), egui::Align2::LEFT_TOP, title, dlg_font(), MUTED);
+        let (shown, font) = fit_dlg(ui, title, r.width() - crate::dpi::dlg_x(20.0));
+        let t = ui.painter().text(Pos2::new(r.left() + crate::dpi::s(9.0), r.top()), egui::Align2::LEFT_TOP, shown, font, MUTED);
         p.hline(x0..=r.left() + crate::dpi::s(7.0), y0, line);
         p.hline(t.right() + 2.0..=x1, y0, line);
     }
@@ -595,7 +620,8 @@ pub fn win_radio_en(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool, enabl
         p.circle_stroke(c, rad - 0.5, Stroke::new(1.0f32, if enabled { LINE } else { BORDER }));
     }
     let ink = if enabled { TEXT } else { off_ink() };
-    let t = p.text(Pos2::new(r.left() + crate::dpi::s(16.0), c.y), egui::Align2::LEFT_CENTER, text, dlg_font(), ink);
+    let (shown, font) = fit_dlg(ui, text, r.width() - crate::dpi::s(16.0));
+    let t = ui.painter().text(Pos2::new(r.left() + crate::dpi::s(16.0), c.y), egui::Align2::LEFT_CENTER, shown, font, ink);
     if focused && cues(ui) {
         focus_rect(p, t.expand2(Vec2::new(1.0, 1.0)));
     }
@@ -746,11 +772,11 @@ pub fn comment_dialog_body(ui: &mut egui::Ui, id: egui::Id, text: &mut String) -
     win_edit_multiline(ui, dlu(client, 6, 6, 366, 276), id, text, focus);
     // The buttons follow the edit in its span (template, no WS_GROUP).
     group_continue(ui);
-    if win_button(ui, dlu(client, 244, 288, 62, 14), "OK", true).clicked() {
+    if win_button(ui, dlu(client, 244, 288, 62, 14), &tr("btn-ok"), true).clicked() {
         return Some(true);
     }
     // Esc is Отмена (VM); Enter stays the edit's new line (ES_WANTRETURN).
-    if win_button(ui, dlu(client, 310, 288, 62, 14), "Отмена", false).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if win_button(ui, dlu(client, 310, 288, 62, 14), &tr("btn-cancel"), false).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
         return Some(false);
     }
     None
@@ -798,11 +824,13 @@ pub fn win_check_ex(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool, enabl
         outline(p, b, 3.0, if enabled { LINE } else { BORDER });
     }
     let ink = if enabled { TEXT } else { off_ink() };
+    let (shown, font) = fit_dlg(ui, text, r.width() - crate::dpi::dlg_x(19.0));
+    let p = ui.painter();
     let t = if left {
         // BS_LEFTTEXT: the text right-aligned 3 px before the box (VM).
-        p.text(Pos2::new(b.left() - 3.0, b.center().y), egui::Align2::RIGHT_CENTER, text, dlg_font(), ink)
+        p.text(Pos2::new(b.left() - 3.0, b.center().y), egui::Align2::RIGHT_CENTER, shown, font, ink)
     } else {
-        p.text(Pos2::new(r.left() + crate::dpi::s(16.0), b.center().y), egui::Align2::LEFT_CENTER, text, dlg_font(), ink)
+        p.text(Pos2::new(r.left() + crate::dpi::s(16.0), b.center().y), egui::Align2::LEFT_CENTER, shown, font, ink)
     };
     if focused && cues(ui) {
         focus_rect(p, t.expand2(Vec2::new(1.0, 1.0)));
@@ -1658,7 +1686,7 @@ pub fn caption_close(ui: &mut egui::Ui, bar: Rect, id: egui::Id) -> bool {
     if resp.hovered() {
         ui.painter().rect_filled(r, radius(), SUNKEN);
     }
-    crate::tips::pointer_tip_inset(ui, &resp, crate::tips::TipImage::None, "", "Close", false, 3.0);
+    crate::tips::pointer_tip_inset(ui, &resp, crate::tips::TipImage::None, "", &tr("btn-close"), false, 3.0);
     // The glyph: a 1.5 pt cross in `muted`.
     let g = Rect::from_center_size(r.center(), Vec2::splat(crate::dpi::s(8.0)));
     let st = Stroke::new(1.5f32, MUTED);
@@ -1749,8 +1777,8 @@ pub fn message_box(ui: &mut egui::Ui, icon: MsgIcon, text: &str, buttons: &[&str
         if resp.clicked() {
             pressed = Some(k);
         }
-        // user32's mnemonics: the first letter of «&Да» / «&Нет».
-        if matches!(*label, "Да" | "Нет") {
+        // user32's mnemonics: the first letter of «&Yes» / «&No» (in the interface language).
+        if *label == tr("btn-yes") || *label == tr("btn-no") {
             let first: String = label.chars().take(1).collect();
             if cues {
                 let face = r.shrink(1.0);
@@ -1901,12 +1929,12 @@ impl App {
             }
             // DIALOG 492: 200 × 25 DLU (300 × 41 px), no WS_SYSMENU — no
             // close button; the bar at 5, 7 and «Отмена» at 135, 6.
-            crate::dialogs::dlg(ctx, "Загрузка осциллограммы").id(egui::Id::new(("fv_loading", i))).margin(0.0).no_close().collapsible(false).resizable(false).show(ctx, |ui| {
+            crate::dialogs::dlg(ctx, tr("loading-title")).id(egui::Id::new(("fv_loading", i))).margin(0.0).no_close().collapsible(false).resizable(false).show(ctx, |ui| {
                 let (client, _) = ui.allocate_exact_size(dlu_size(200, 25), egui::Sense::hover());
                 win_progress(ui, dlu(client, 5, 7, 120, 11), l.shown.0 as f32 / 100.0);
                 // No WS_GROUP on «Отмена»: it is in the bar's span (492 template).
                 group_continue(ui);
-                if win_button(ui, dlu(client, 135, 6, 60, 12), "Отмена", false).clicked() {
+                if win_button(ui, dlu(client, 135, 6, 60, 12), &tr("btn-cancel"), false).clicked() {
                     cancel = Some(i);
                 }
             });
@@ -1927,13 +1955,13 @@ impl App {
             return;
         }
         let mut open = true;
-        crate::dialogs::dlg(ctx, "Роли каналов Ua…Ic (дополнение CASTOR)")
+        crate::dialogs::dlg(ctx, tr("chanmap-title"))
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
             .show(ctx, |ui| {
                 let Some(d) = self.active.and_then(|a| self.docs.get_mut(a)) else {
-                    ui.label("Нет активной осциллограммы.");
+                    ui.label(tr("chanmap-none-active"));
                     return;
                 };
                 let ids: Vec<(usize, String)> = d
@@ -1943,7 +1971,7 @@ impl App {
                     .enumerate()
                     .map(|(i, c)| (i, format!("{} [{}]", c.id, c.unit)))
                     .collect();
-                ui.label("Токи");
+                ui.label(tr("chanmap-currents"));
                 let calc_ib = d.analysis.calc_ib;
                 egui::Grid::new("imap").num_columns(2).spacing([crate::dpi::s(10.0), crate::dpi::s(4.0)]).show(ui, |ui| {
                     role_combo(ui, "Ia:", &mut d.analysis.i_abc[0], &ids, true);
@@ -1953,9 +1981,9 @@ impl App {
                     role_combo(ui, "Ic:", &mut d.analysis.i_abc[2], &ids, true);
                     ui.end_row();
                 });
-                ui.checkbox(&mut d.analysis.calc_ib, "Рассчитать Ib по Ia и Iс (сети с изолированной нейтралью)");
+                ui.checkbox(&mut d.analysis.calc_ib, tr("chanmap-calc-ib"));
                 ui.separator();
-                ui.label("Напряжения (фазные)");
+                ui.label(tr("chanmap-voltages"));
                 egui::Grid::new("umap").num_columns(2).spacing([crate::dpi::s(10.0), crate::dpi::s(4.0)]).show(ui, |ui| {
                     role_combo(ui, "Ua:", &mut d.analysis.u_abc[0], &ids, true);
                     ui.end_row();
@@ -1966,10 +1994,7 @@ impl App {
                 });
                 ui.separator();
                 ui.label(
-                    egui::RichText::new(
-                        "Назначение используется во всех расчётах: симметричные составляющие, \
-                         сопротивления, векторная/круговая диаграммы.",
-                    )
+                    egui::RichText::new(tr("chanmap-note"))
                     .small()
                     .weak(),
                 );
@@ -2006,12 +2031,12 @@ impl App {
                 p.rect_filled(rect, 0.0, BG);
                 // The name in large type, the words it stands for under it (no mark, no maker).
                 p.text(o + Vec2::new(36.0, 44.0), egui::Align2::LEFT_TOP, crate::app::APP_TITLE, egui::FontId::proportional(34.0), egui::Color32::WHITE);
-                p.text(o + Vec2::new(38.0, 92.0), egui::Align2::LEFT_TOP, crate::app::ABOUT_LINES[0], egui::FontId::proportional(15.0), egui::Color32::WHITE);
-                p.text(o + Vec2::new(38.0, 116.0), egui::Align2::LEFT_TOP, crate::app::ABOUT_LINES[1..].join("\n"), egui::FontId::proportional(14.0), egui::Color32::from_gray(220));
+                p.text(o + Vec2::new(38.0, 92.0), egui::Align2::LEFT_TOP, &crate::app::about_lines()[0], egui::FontId::proportional(15.0), egui::Color32::WHITE);
+                p.text(o + Vec2::new(38.0, 116.0), egui::Align2::LEFT_TOP, crate::app::about_lines()[1..].join("\n"), egui::FontId::proportional(14.0), egui::Color32::from_gray(220));
                 // The text block at (35,300), 14 px lines.
                 let font = egui::FontId::proportional(12.5);
                 let line = |k: f32| o + Vec2::new(35.0, 300.0 + 14.0 * k);
-                p.text(line(0.0), egui::Align2::LEFT_TOP, format!("Версия {}", env!("CARGO_PKG_VERSION")), font.clone(), egui::Color32::WHITE);
+                p.text(line(0.0), egui::Align2::LEFT_TOP, tr_args("about-version", &[("version", env!("CARGO_PKG_VERSION").into())]), font.clone(), egui::Color32::WHITE);
                 let link = |k: f32, label: &str, text: &str, url: &str| {
                     let g = p.text(line(k), egui::Align2::LEFT_TOP, label, font.clone(), egui::Color32::WHITE);
                     let at = egui::pos2(g.right() + 4.0, g.top());
@@ -2025,11 +2050,11 @@ impl App {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                     }
                 };
-                link(1.0, "Сайт проекта :", "github.com/dmytrobsp/fastview-rea", SITE);
-                link(2.0, "Обратная связь :", "github.com/dmytrobsp/fastview-rea/issues", ISSUES);
+                link(1.0, &tr("about-site"), "github.com/dmytrobsp/fastview-rea", SITE);
+                link(2.0, &tr("about-feedback"), "github.com/dmytrobsp/fastview-rea/issues", ISSUES);
                 // The close corner.
                 let corner = Rect::from_min_max(o + Vec2::new(530.0, 350.0), o + Vec2::new(630.0, 400.0));
-                p.text(corner.center(), egui::Align2::CENTER_CENTER, "Закрыть ×", egui::FontId::proportional(14.0), egui::Color32::WHITE);
+                p.text(corner.center(), egui::Align2::CENTER_CENTER, tr("about-close"), egui::FontId::proportional(14.0), egui::Color32::WHITE);
                 let resp = ui.interact(corner, ui.id().with("fv_about_close"), egui::Sense::click());
                 if resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -2049,10 +2074,10 @@ fn role_combo(ui: &mut egui::Ui, label: &str, slot: &mut Option<usize>, ids: &[(
     let cur = slot
         .and_then(|i| ids.iter().find(|(j, _)| *j == i))
         .map(|(_, n)| n.clone())
-        .unwrap_or_else(|| "— нет —".to_string());
+        .unwrap_or_else(|| tr("role-none"));
     ui.add_enabled_ui(enabled, |ui| {
         egui::ComboBox::from_id_salt(label).selected_text(cur).width(crate::dpi::s(170.0)).show_ui(ui, |ui| {
-            ui.selectable_value(slot, None, "— нет —");
+            ui.selectable_value(slot, None, tr("role-none"));
             for (i, n) in ids {
                 ui.selectable_value(slot, Some(*i), n);
             }
@@ -2226,6 +2251,149 @@ mod tests {
         assert!(!dialog_saw_enter, "the Enter went to B");
     }
 
+    /// The Yes / No mnemonics are the first letters of the interface language's words (#348): in English «y» and «n»
+    /// press them, not the Ukrainian «т» and «н».
+    #[test]
+    fn the_message_box_mnemonics_follow_the_language() {
+        let _g = crate::i18n::isolate();
+        assert!(crate::i18n::set_language("en"));
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let mut t = 0.0;
+        let mut run = |events: Vec<Vec<egui::Event>>| {
+            let mut got = None;
+            for events in std::iter::repeat_n(vec![], 3).chain(events).chain(std::iter::repeat_n(vec![], 2)) {
+                t += 0.05;
+                let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+                take_dialog_tabs(&ctx, &mut raw);
+                let _ = ctx.run(raw, |ctx| {
+                    dlg(ctx, "m").show(ctx, |ui| {
+                        if let Some(k) = message_box(ui, MsgIcon::Question, "?", &[&tr("btn-yes"), &tr("btn-no"), &tr("btn-cancel")]) {
+                            got = got.or(Some(k));
+                        }
+                    });
+                });
+            }
+            got
+        };
+        assert_eq!(run(vec![vec![egui::Event::Text("n".into())]]), Some(1), "«&No»");
+        assert_eq!(run(vec![vec![egui::Event::Text("y".into())]]), Some(0), "«&Yes»");
+    }
+
+    /// A dialog control's text longer than its slot shrinks to 85 % and then is cut with an ellipsis (design 6.2); one
+    /// that fits is drawn as it is.
+    #[test]
+    fn a_dialog_text_longer_than_its_slot_shrinks_then_is_cut() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let font = dlg_font();
+                let (same, f) = fit_dlg(ui, "OK", 100.0);
+                assert_eq!((same.as_str(), f.size), ("OK", font.size));
+                let long = "A text far longer than any dialog button can hold";
+                let (cut, f) = fit_dlg(ui, long, 60.0);
+                assert!(cut.ends_with('…') && cut.len() < long.len(), "{cut:?}");
+                assert!((f.size - font.size * 0.85).abs() < 0.01, "{}", f.size);
+                let natural = ui.fonts(|f| f.layout_no_wrap("Run the analysis".to_owned(), font.clone(), Color32::BLACK).size().x);
+                let (mid, f) = fit_dlg(ui, "Run the analysis", natural * 0.92);
+                assert!(!mid.ends_with('…') && f.size < font.size && f.size >= font.size * 0.85, "{mid:?} {}", f.size);
+            });
+        });
+    }
+
+    /// The English page-range message has a singular (M3 of the review): "1 page", not "1 pages".
+    #[test]
+    fn the_english_page_past_message_has_a_singular() {
+        let _g = crate::i18n::isolate();
+        assert!(crate::i18n::set_language("en"));
+        let say = |n: i64| crate::i18n::tr_args("range-past", &[("n", n.into())]);
+        assert!(say(1).ends_with("only 1 page."), "{}", say(1));
+        assert!(say(5).ends_with("only 5 pages."), "{}", say(5));
+    }
+
+    /// The controls that take a text fit it themselves (M2 of the review): in a rectangle far too narrow each one
+    /// draws its text shrunk and cut with an ellipsis, and in a wide one draws it whole. Removing the fit from any
+    /// of them fails here.
+    #[test]
+    fn each_dialog_control_fits_its_text_to_its_rectangle() {
+        fn texts(ctx: &egui::Context, draw: impl FnOnce(&mut egui::Ui)) -> Vec<String> {
+            let mut draw = Some(draw);
+            let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 400.0))), ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if let Some(d) = draw.take() {
+                        d(ui)
+                    }
+                });
+            });
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::epaint::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect()
+        }
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let long = "A text far longer than any control of a dialog can hold";
+        let narrow = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(90.0, 20.0));
+        let wide = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(600.0, 20.0));
+        type Draw = fn(&mut egui::Ui, Rect, &str);
+        let controls: [(&str, Draw); 5] = [
+            ("button", |ui, r, t| {
+                win_button(ui, r, t, false);
+            }),
+            ("group", |ui, r, t| win_group(ui, r, t)),
+            ("radio", |ui, r, t| {
+                win_radio_en(ui, r, t, false, true);
+            }),
+            ("check", |ui, r, t| {
+                win_check_ex(ui, r, t, false, true, false);
+            }),
+            ("label", |ui, r, t| win_label_fit(ui, r, t, false, true)),
+        ];
+        for (name, draw) in controls {
+            let cut = texts(&ctx, |ui| draw(ui, narrow, long));
+            assert!(cut.iter().any(|t| t.ends_with('…') && t.len() < long.len()), "{name}: {cut:?}");
+            let whole = texts(&ctx, |ui| draw(ui, wide, long));
+            assert!(whole.iter().any(|t| t == long), "{name}: {whole:?}");
+        }
+    }
+
+    /// A radio button's text, however tightly it fits, ends inside its rectangle at every scaling step: the room is
+    /// taken from the same offset the text starts at (the disc and its gap, scaled like the disc).
+    #[test]
+    fn a_radio_text_never_ends_past_its_rectangle() {
+        let _g = crate::i18n::isolate();
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let text = "A radio text of middling length";
+        for dpi in [96, 120, 144, 158, 192] {
+            crate::dpi::set(dpi);
+            let mut w = crate::dpi::s(16.0) + 60.0;
+            while w < crate::dpi::s(16.0) + 400.0 {
+                w += 0.5;
+                let r = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(w, 20.0));
+                let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 400.0))), ..Default::default() }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        win_radio_en(ui, r, text, false, true);
+                    });
+                });
+                for c in &out.shapes {
+                    if let egui::epaint::Shape::Text(t) = &c.shape {
+                        let end = t.pos.x + t.galley.size().x;
+                        assert!(end <= r.right() + 0.01, "at {dpi} dpi, width {w}: the text ends at {end}, past {}", r.right());
+                    }
+                }
+            }
+        }
+        crate::dpi::set(96);
+    }
+
     /// A message box as user32 runs it: ← from the first button goes round
     /// to the last, Enter presses the focused one, and «Нет»'s letter
     /// presses «Нет» (VM: Yes / No / Cancel; «n» answers No).
@@ -2241,7 +2409,7 @@ mod tests {
                 take_dialog_tabs(&ctx, &mut raw);
                 let _ = ctx.run(raw, |ctx| {
                     dlg(ctx, "m").show(ctx, |ui| {
-                        if let Some(k) = message_box(ui, MsgIcon::Question, "Сохранить?", &["Да", "Нет", "Отмена"]) {
+                        if let Some(k) = message_box(ui, MsgIcon::Question, "?", &[&tr("btn-yes"), &tr("btn-no"), &tr("btn-cancel")]) {
                             got = got.or(Some(k));
                         }
                     });
@@ -2250,8 +2418,8 @@ mod tests {
             got
         };
         let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }];
-        assert_eq!(run(vec![vec![egui::Event::Text("н".into())]]), Some(1), "«&Нет»");
-        assert_eq!(run(vec![key(egui::Key::ArrowLeft), vec![], key(egui::Key::Enter)]), Some(2), "round to «Отмена»");
+        assert_eq!(run(vec![vec![egui::Event::Text("н".into())]]), Some(1), "«&Ні»");
+        assert_eq!(run(vec![key(egui::Key::ArrowLeft), vec![], key(egui::Key::Enter)]), Some(2), "round to «Cancel»");
         assert_eq!(run(vec![key(egui::Key::ArrowRight), vec![], key(egui::Key::Enter)]), Some(1));
     }
 

@@ -1254,7 +1254,7 @@ impl App {
                 lanes::gradient(p, r, egui::Color32::from_rgb(44, 92, 142), egui::Color32::from_rgb(60, 118, 172));
                 let white = egui::Color32::WHITE;
                 p.text(r.left_top() + egui::vec2(28.0, 34.0), egui::Align2::LEFT_TOP, crate::app::APP_TITLE, egui::FontId::proportional(40.0), white);
-                p.text(r.left_top() + egui::vec2(30.0, 96.0), egui::Align2::LEFT_TOP, crate::app::SPLASH_LINES.join("\n"), egui::FontId::proportional(15.0), white);
+                p.text(r.left_top() + egui::vec2(30.0, 96.0), egui::Align2::LEFT_TOP, crate::app::splash_lines().join("\n"), egui::FontId::proportional(15.0), white);
                 p.text(r.left_top() + egui::vec2(30.0, 160.0), egui::Align2::LEFT_TOP, crate::app::APP_EXPANSION, egui::FontId::proportional(12.0), white);
             });
         });
@@ -1417,8 +1417,8 @@ impl App {
             }
             let png = util::png_rgba(w as u32, h as u32, &rgba);
             self.status = match std::fs::write(&path, png) {
-                Ok(()) => format!("Изображение сохранено: {}", path.display()),
-                Err(e) => format!("Ошибка сохранения изображения: {e}"),
+                Ok(()) => i18n::tr_args("status-image-saved", &[("path", path.display().to_string().into())]),
+                Err(e) => i18n::tr_args("status-image-error", &[("error", e.to_string().into())]),
             };
         }
     }
@@ -2058,6 +2058,34 @@ mod window_tests {
         assert!(!app.show_about);
     }
 
+    /// The dialogs draw in the language chosen (#348): the channel display, the ratios, the record parameters and the
+    /// program settings show their titles in English and in Ukrainian, and nothing of them is
+    /// left in the old Russian wording (the letters only Russian has: «ы э ъ ё»).
+    #[test]
+    fn the_dialogs_draw_in_the_chosen_language() {
+        use app::Command as C;
+        for code in ["en", "uk"] {
+            let _g = i18n::isolate();
+            assert!(i18n::set_language(code));
+            for (cmd, key) in [(C::ChannelsDialog, "chan-title"), (C::Coefficients, "ratios-title"), (C::FileParams, "fileparams-title"), (C::Settings, "settings-title")] {
+                let mut w = Win::new();
+                w.app.dispatch(cmd.clone());
+                w.idle(3);
+                let t = w.ctx.input(|i| i.time) + 0.05;
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), ..Default::default() };
+                let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
+                let texts: Vec<String> = out
+                    .shapes
+                    .iter()
+                    .filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_string()) } else { None })
+                    .collect();
+                assert!(texts.iter().any(|t| *t == i18n::tr(key)), "{code}: {key} drawn in {texts:?}");
+                let russian = |t: &String| t.chars().any(|c| "ыэъёЫЭЪЁ".contains(c));
+                assert!(!texts.iter().any(russian), "{code} {key}: Russian wording left in {:?}", texts.iter().filter(|t| russian(t)).collect::<Vec<_>>());
+            }
+        }
+    }
+
     /// What the program shows of itself carries its name and the words it stands for, and nothing of the original's
     /// maker or of the old name: the constants of the splash screen, and the text actually painted in a frame of the
     /// whole window and of the «О программе» window, and the window's title.
@@ -2072,7 +2100,7 @@ mod window_tests {
             }
         };
         assert_eq!((app::APP_TITLE, app::APP_EXPANSION), ("CASTOR", "COMTRADE Analysis & Synthesis Tool for Oscillogram Records"));
-        let splash = [app::APP_TITLE, app::APP_EXPANSION, &app::SPLASH_LINES.join(" ")].join(" ");
+        let splash = [app::APP_TITLE, app::APP_EXPANSION, &app::splash_lines().join(" ")].join(" ");
         clean("splash", &splash);
         let mut app = demo(&[]);
         let ctx = egui::Context::default();
@@ -2101,7 +2129,7 @@ mod window_tests {
         frames(&mut app, &ctx, size, vec![vec![]; 3]);
         let about = texts(&painted(&mut app));
         clean("about", &about.join("\n"));
-        for want in ["CASTOR", "Просмотр и анализ осциллограмм COMTRADE", "COMTRADE Analysis & Synthesis Tool\nfor Oscillogram Records"] {
+        for want in ["CASTOR", "Перегляд і аналіз осцилограм COMTRADE", "COMTRADE Analysis & Synthesis Tool\nfor Oscillogram Records"] {
             assert!(about.iter().any(|t| t == want), "{want:?} drawn in {about:?}");
         }
     }
@@ -2217,7 +2245,7 @@ mod window_tests {
             })
             .collect();
         assert!(app.page_setup_is_up(), "Page Setup is up");
-        assert!(texts.iter().any(|t| t == "Отмена"), "its buttons are drawn: {texts:?}");
+        assert!(texts.iter().any(|t| *t == crate::i18n::tr("btn-cancel")), "its buttons are drawn: {texts:?}");
         assert!(!texts.iter().any(|t| t.contains("Справка")), "no «Справка»: {texts:?}");
     }
 
@@ -2657,7 +2685,7 @@ mod window_tests {
         let mut w = Win::new();
         w.app.color_dialog = Some(egui::Color32::RED);
         w.idle(3);
-        let win = w.ctx.memory(|m| m.area_rect(egui::Id::new("Цвета"))).expect("the colour dialog");
+        let win = w.ctx.memory(|m| m.area_rect(egui::Id::new(crate::i18n::tr("color-title")))).expect("the colour dialog");
         assert!(!win.contains(at));
         let before = w.view_state();
         // Beside the dialog, on its colour plane, on its right margin.
@@ -5664,6 +5692,19 @@ mod window_tests {
         }
         // The texts of the other language are gone: no Ukrainian ribbon label under English.
         assert!(!painted_texts(&mut w).iter().any(|t| *t == "Файл"));
+        // A dialog's title follows the switch too: the Settings dialog, open across uk -> en -> uk.
+        w.app.status_menu = None;
+        w.app.dispatch(app::Command::Settings);
+        w.idle(3);
+        for lang in ["uk", "en", "uk"] {
+            assert!(w.app.set_interface_language(lang));
+            w.idle(3);
+            assert!(w.app.dlg.settings.is_some(), "{lang}: the dialog stays open");
+            let title = i18n::tr("settings-title");
+            let texts = painted_texts(&mut w);
+            assert!(texts.contains(&title), "{lang}: the dialog title {title:?} in {texts:?}");
+        }
+        assert_ne!(i18n::tr("settings-title"), "Settings");
     }
 
     /// The Settings dialog lists the languages by their own names with the bilingual label; OK applies the chosen one
@@ -6428,7 +6469,7 @@ mod window_tests {
         let mut w = Win::new();
         w.app.show_settings = true;
         w.idle(4);
-        to(&mut w, "Установка настроек программы", GroupKind::Radio);
+        to(&mut w, &crate::i18n::tr("settings-title"), GroupKind::Radio);
         let utc = focus(&w);
         w.key(egui::Key::ArrowUp);
         assert_eq!(focus(&w), utc, "510: ↑ from «Отображать в UTC» stays");
@@ -6908,11 +6949,11 @@ mod window_tests {
             let mut w = Win::new();
             w.app.dispatch(app::Command::Print);
             w.idle(4);
-            has(&w, "Печать", &[Push, Push, Check, Check, Check, Check, Check]);
+            has(&w, &crate::i18n::tr("print-title"), &[Push, Push, Check, Check, Check, Check, Check]);
             let mut w = Win::new();
             spool::stub::with_printers(&[], || w.app.dispatch(app::Command::Print));
             w.idle(4);
-            has(&w, "Печать", &[Push, Check, Check, Check, Check, Check]);
+            has(&w, &crate::i18n::tr("print-title"), &[Push, Check, Check, Check, Check, Check]);
         }
         // The quick-analysis pages.
         let page = |tab: app::AnalysisTab| {
@@ -6992,15 +7033,15 @@ mod window_tests {
         let names: Vec<String> = vec!["A".into(), "B".into()];
         w.app.diag.pair_dlg = Some(crate::diagram_ui::PairDialog { diff: true, pairs: Vec::new(), a: Some(names[0].clone()), b: Some(names[1].clone()), sel: None, list_focus: false });
         w.idle(4);
-        has(&w, "Задать соответствие между дифференциальным током и током торможения", &[Push, Push, Other, Other, Push, Other]);
+        has(&w, &crate::i18n::tr("pair-title-diff"), &[Push, Push, Other, Other, Push, Other]);
         // («Удалить» is disabled with no row selected.)
         // 510 the program's settings: the folder link and «...».
         let mut w = Win::new();
         w.app.show_settings = true;
         w.idle(4);
         // (No folder set: no link, «...» alone; with a folder the link joins it.)
-        has(&w, "Установка настроек программы", &[Push, Push]);
-        has(&w, "Установка настроек программы", &[Push]);
+        has(&w, &crate::i18n::tr("settings-title"), &[Push, Push]);
+        has(&w, &crate::i18n::tr("settings-title"), &[Push]);
     }
 
     /// Every dialog's arrow spans are its template's WS_GROUP spans (#183): a
@@ -7045,22 +7086,22 @@ mod window_tests {
             let mut w = Win::new();
             w.app.dispatch(app::Command::Print);
             w.idle(4);
-            let kinds: Vec<String> = spans(&w, "Печать").iter().map(|s| s.to_ascii_uppercase()).collect();
-            assert_eq!(kinds, ["PP", "P", "PPCCCCC"], "Печать");
+            let kinds: Vec<String> = spans(&w, &crate::i18n::tr("print-title")).iter().map(|s| s.to_ascii_uppercase()).collect();
+            assert_eq!(kinds, ["PP", "P", "PPCCCCC"], "print");
         }
         // 477, 336, 332, 353.
         let mut w = Win::new();
         w.app.dispatch(app::Command::Coefficients);
         w.idle(4);
-        check(&w, "Коэффициенты трансформации", &["OPP"]);
+        check(&w, &crate::i18n::tr("ratios-title"), &["OPP"]);
         let mut w = Win::new();
         w.app.diag_cmd(diagram_ui::Window::Freq, diagram::DiagCmd::FreqSettings, Pos2::ZERO);
         w.idle(4);
-        check(&w, "Настройки частотной диаграммы", &["RR", "RR", "PP"]);
+        check(&w, &crate::i18n::tr("freq-title"), &["RR", "RR", "PP"]);
         let mut w = Win::new();
         w.app.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() });
         w.idle(4);
-        check(&w, "Комментарии к диаграмме", &["OPP"]);
+        check(&w, &crate::i18n::tr("comment-title"), &["OPP"]);
         // 558 the finder, 510 the settings (no folder: no link), 554 the pair dialog.
         let mut w = Win::new();
         w.app.open_finder();
@@ -7069,12 +7110,12 @@ mod window_tests {
         let mut w = Win::new();
         w.app.show_settings = true;
         w.idle(4);
-        check(&w, "Установка настроек программы", &["PP", "P", "RR", "RRRR"]);
+        check(&w, &crate::i18n::tr("settings-title"), &["PP", "P", "RR", "RRRR"]);
         let mut w = Win::new();
         let names: Vec<String> = vec!["A".into(), "B".into()];
         w.app.diag.pair_dlg = Some(crate::diagram_ui::PairDialog { diff: true, pairs: Vec::new(), a: Some(names[0].clone()), b: Some(names[1].clone()), sel: None, list_focus: false });
         w.idle(4);
-        check(&w, "Задать соответствие между дифференциальным током и током торможения", &["PPOOPOp"]);
+        check(&w, &crate::i18n::tr("pair-title-diff"), &["PPOOPOp"]);
         // The quick-analysis pages 536–539, 543 and the formula editor 340 (each with the sheet's own buttons) and 359.
         let page = |tab: app::AnalysisTab| {
             let mut w = Win::new();
@@ -7215,7 +7256,7 @@ mod window_tests {
         assert!(w.app.docks[Unit::Vector].out, "the pane is still out under the dialog");
         let area = w.app.dock_areas[Unit::Vector as usize].expect("slid out");
         let close = Pos2::new(area.right() - dpi::s(11.0), area.top() + dpi::s(10.0));
-        let dialog = w.ctx.memory(|m| m.area_rect(egui::Id::new("Цвета"))).expect("the colour dialog");
+        let dialog = w.ctx.memory(|m| m.area_rect(egui::Id::new(crate::i18n::tr("color-title")))).expect("the colour dialog");
         // Wherever the dialog lies, it is the window on top there.
         for at in [dialog.center(), Pos2::new(dialog.right() - 3.0, dialog.top() + 3.0)] {
             let layer = w.ctx.layer_id_at(at).expect("a layer");
@@ -7224,7 +7265,7 @@ mod window_tests {
         w.press(Primary, close, close);
         assert!(w.app.panes.visible(Pane::Vector), "a press on the pane's caption button does nothing");
         let top = w.ctx.memory(|m| m.areas().top_layer_id(egui::Order::Middle));
-        assert_eq!(top.map(|l| l.id), Some(egui::Id::new("Цвета")), "the dialog stays on top");
+        assert_eq!(top.map(|l| l.id), Some(egui::Id::new(crate::i18n::tr("color-title"))), "the dialog stays on top");
         // Its divider takes no drag either.
         // A point of it clear of the dialog (the dialog lies over its middle).
         let strip = w.app.dock_dividers[Unit::Vector as usize].expect("its divider");
@@ -7274,7 +7315,7 @@ mod window_tests {
         w.app.color_dialog = Some(egui::Color32::RED);
         w.idle(3);
         assert!(w.app.modal_up);
-        let dialog = w.ctx.memory(|m| m.area_rect(egui::Id::new("Цвета"))).expect("the colour dialog");
+        let dialog = w.ctx.memory(|m| m.area_rect(egui::Id::new(crate::i18n::tr("color-title")))).expect("the colour dialog");
         assert!(!dialog.contains(caption) && !dialog.contains(tab), "the dialog stays clear of the window's caption and tab");
         let (rect, front) = (win(&w), w.app.panes.front(w.app.docks.members(Unit::Vector)));
         w.press(Primary, caption, caption);
@@ -7290,7 +7331,7 @@ mod window_tests {
         assert_eq!(win(&w), rect, "a drag of the caption");
         // A press on it does not raise it over the dialog.
         let top = w.ctx.memory(|m| m.areas().top_layer_id(egui::Order::Middle));
-        assert_eq!(top.map(|l| l.id), Some(egui::Id::new("Цвета")), "the dialog stays above the floating window");
+        assert_eq!(top.map(|l| l.id), Some(egui::Id::new(crate::i18n::tr("color-title"))), "the dialog stays above the floating window");
         // The dialog gone, the same press is the pane's again.
         w.app.color_dialog = None;
         w.idle(3);
@@ -7947,6 +7988,20 @@ mod window_tests {
             }
             Err(_) => demo(&cmds),
         };
+        // `markers`: a mix of the channel headers' markers on: -DC on the first channel, -1 on the second, all three on
+        // the third, RMS on the fourth.
+        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "markers") {
+            if let Some(d) = app.active_doc_mut() {
+                let n = d.chans.len();
+                for (i, (dc, inv, rms)) in [(true, false, false), (false, true, false), (true, true, true), (false, false, true)].into_iter().enumerate().filter(|(i, _)| *i < n) {
+                    d.chans[i].remove_dc = dc;
+                    d.chans[i].invert = inv;
+                    if rms {
+                        d.chans[i].mode = app::ValueMode::Rms;
+                    }
+                }
+            }
+        }
         // `colordlg`: «Цвет канала» on the first channel's colour.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "colordlg") {
             app.color_dialog = app.active_doc().and_then(|d| crate::chandlg::rows(d).into_iter().next().map(|k| d.color_of(k)));
@@ -8015,7 +8070,7 @@ mod window_tests {
         }
         // `FV_WINDOW_STATE=alert`: message 1086 over the window.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "alert") {
-            app.dlg.push_alert(lanes::MSG_COMBINE_UNITS.to_string());
+            app.dlg.push_alert(i18n::tr(lanes::MSG_COMBINE_UNITS));
         }
         // `FV_WINDOW_STATE=comments`: a moment, a level line and an area —
         // and a level on the first digital lane (as a `.set` may hold).

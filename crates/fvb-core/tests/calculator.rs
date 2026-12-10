@@ -164,8 +164,11 @@ fn a_missing_close_paren_is_a_syntax_error() {
 #[test]
 fn argument_errors_quote_the_formula_after_the_message() {
     use fvb_core::expr::FormulaError;
-    let e = |error| FormulaError { formula: "rms:(1)".into(), error }.to_string();
-    assert_eq!(e(ExprError::NeedsChannel("rms")), "Аргумент функции должен быть каналом: 'rms:(1)'");
-    assert_eq!(e(ExprError::ArgCount("rms", 1, 2)), "Неправильное число переменных: 'rms:(1)'");
-    assert_eq!(e(ExprError::UnexpectedEof), "rms:(1): Синтаксическая ошибка в формуле");
+    // The message is the key's text (here the key itself in angle brackets), the layout is the original's.
+    let e = |error| FormulaError { formula: "rms:(1)".into(), error }.text(&|k| format!("<{k}>"));
+    assert_eq!(e(ExprError::NeedsChannel("rms")), "<formula-error-needs-channel>: 'rms:(1)'");
+    assert_eq!(e(ExprError::ArgCount("rms", 1, 2)), "<formula-error-arg-count>: 'rms:(1)'");
+    assert_eq!(e(ExprError::UnexpectedEof), "rms:(1): <formula-error-syntax>");
+    let nd = ExprError::NotDefined { owner: "X".into(), ident: "y".into() };
+    assert_eq!(FormulaError { formula: "x".into(), error: nd }.text(&|k| format!("<{k}>")), "X: 'y' -  <formula-error-not-defined>");
 }

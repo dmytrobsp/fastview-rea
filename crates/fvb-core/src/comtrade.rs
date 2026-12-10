@@ -19,17 +19,28 @@ pub enum ComtradeError {
     Dat(String),
     /// String 330 — the original's "invalid file format" (unknown data file
     /// type, a `.cff` without CFG or DAT section).
-    #[error("Неправильный формат файла")]
+    #[error("invalid file format")]
     Format,
     /// String 330 with its detail: the `.cfg` loader's check that the data
     /// gave samples (`0x450bc1`), the detail the record's path less its
     /// extension (`0x44c710`) — for a `.cff` its unpacked copy's.
-    #[error("Неправильный формат файла")]
+    #[error("invalid file format")]
     FormatAt(String),
     /// An original exception object's own text, shown alone (`0x4186a0`): the
     /// `.sto` open's messages carry no " - <file>" detail.
     #[error("{0}")]
     Plain(String),
+}
+
+impl ComtradeError {
+    /// The text for the screen in the interface language, where the error has one of its own (`error-bad-file-format`
+    /// for string 330); `None` for the technical ones (`Io`, `Cfg`, `Dat`, `Plain`, whose text is shown as it is).
+    pub fn text(&self, tr: crate::Tr) -> Option<String> {
+        match self {
+            ComtradeError::Format | ComtradeError::FormatAt(_) => Some(tr("error-bad-file-format")),
+            _ => None,
+        }
+    }
 }
 
 /// A new generation number for a channel's frequency vector (never 0, which is the empty vector of a file's channel).
@@ -692,8 +703,13 @@ fn to_cp1251(text: &str) -> Vec<u8> {
 
 /// Error 187 of the `.cff` writer.
 #[derive(Debug, thiserror::Error)]
-#[error("В формате .cff можно сохранять только осциллограммы стандарта comtrade'13 и новее")]
+#[error("the .cff format can only store records of the COMTRADE 2013 standard and newer")]
 pub struct CffRevisionError;
+
+impl CffRevisionError {
+    /// The key of the message's text in the interface languages.
+    pub const KEY: &'static str = "error-cff-revision";
+}
 
 /// Write a single-file COMTRADE (`0x44d0f0`): only records of revision ≥ 2013;
 /// `--- file type: CFG ---` + the cfg (CRLF lines), then the HDR, INF, SET
@@ -1096,10 +1112,10 @@ const CP866_TAIL: [u16; 16] = [
 fn cp866_to_char(b: u8) -> char {
     let u = match b {
         0x00..=0x7F => return b as char,
-        0x80..=0x9F => 0x0410 + (b as u32 - 0x80), // А..Я
-        0xA0..=0xAF => 0x0430 + (b as u32 - 0xA0), // а..п
+        0x80..=0x9F => 0x0410 + (b as u32 - 0x80), // the capital letters
+        0xA0..=0xAF => 0x0430 + (b as u32 - 0xA0), // the small letters, first half
         0xB0..=0xDF => u32::from(CP866_BOX[(b - 0xB0) as usize]),
-        0xE0..=0xEF => 0x0440 + (b as u32 - 0xE0), // р..я
+        0xE0..=0xEF => 0x0440 + (b as u32 - 0xE0), // the small letters, second half
         _ => u32::from(CP866_TAIL[(b - 0xF0) as usize]),
     };
     char::from_u32(u).unwrap_or('?')
@@ -1110,8 +1126,8 @@ fn koi8r_to_char(b: u8) -> char {
 ЮАБЦДЕФГХИЙКЛМНОПЯРСТУЖВЬЫЗШЭЩЧЪ";
     match b {
         0x00..=0x7F => b as char,
-        0xA3 => 'ё',
-        0xB3 => 'Ё',
+        0xA3 => 'ё', // not translated: the KOI8-R code page table
+        0xB3 => 'Ё', // not translated: the KOI8-R code page table
         0xC0..=0xFF => UPPER.chars().nth((b - 0xC0) as usize).unwrap_or('?'),
         _ => '?',
     }
@@ -1324,10 +1340,11 @@ fn wtof(s: &str) -> f64 {
 /// is shown. Otherwise `d/m/y` and `h:m:s.frac` are parsed (failure → raw
 /// form) and printed `dd.mm.YYYY, HH:MM:SS.` + the fraction as an integer
 /// (`_itow`: its leading zeros are lost, as in the original) + « (UTC)» or
-/// « (Местное время)». Local time adds the `local_code` offset — `+h`,
+/// the local-time mark in the interface language (`tr("record-local-time")`, «Местное время» in the original).
+/// Local time adds the `local_code` offset — `+h`,
 /// `-h`, `+hhmm` written `±<h>h<m>` — to the stamp, unless the code is "0"
 /// or has no single sign.
-pub fn format_stamp(date: &str, time: &str, rev_year: i32, local_code: &str, utc: bool) -> String {
+pub fn format_stamp(date: &str, time: &str, rev_year: i32, local_code: &str, utc: bool, tr: crate::Tr) -> String {
     let code = local_code.trim();
     if code.is_empty() {
         return raw_stamp(date, time, rev_year);
@@ -1354,7 +1371,7 @@ pub fn format_stamp(date: &str, time: &str, rev_year: i32, local_code: &str, utc
     }
     let (yy, mm, dd) = civil_from_days(secs.div_euclid(86400));
     let s = secs.rem_euclid(86400);
-    let suffix = if utc { " (UTC)" } else { " (Местное время)" };
+    let suffix = if utc { " (UTC)".to_string() } else { format!(" ({})", tr("record-local-time")) };
     format!("{dd:02}.{mm:02}.{yy:04}, {:02}:{:02}:{:02}.{}{suffix}", s / 3600, s / 60 % 60, s % 60, t[3])
 }
 

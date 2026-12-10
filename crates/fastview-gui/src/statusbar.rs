@@ -171,7 +171,7 @@ impl App {
         };
         // The stored value as it is, the plain unit; none in ADC mode.
         let adc = |ch: usize| d.chans.get(ch).is_some_and(|c| c.adc_counts);
-        let plain = |ch: usize| if adc(ch) { String::new() } else { d.osc.analog[ch].shown_unit().text };
+        let plain = |ch: usize| if adc(ch) { String::new() } else { d.osc.analog[ch].shown_unit().text(&crate::i18n::tr) };
         for j in 0..2 {
             if let Some((ch, v)) = hval(j) {
                 out.push(StatusField { kind: FieldKind::H(j), label: FieldKind::H(j).label(false), value: format!("{:>4} {}", fvb_core::views::fmt_g(v), plain(ch)) });
@@ -184,7 +184,7 @@ impl App {
                 let value = if adc(c1) {
                     format!("{} ", fvb_core::views::fmt_g((dv + 0.5).floor()))
                 } else {
-                    let (v, u) = fvb_core::views::si_scaled(dv, d.osc.analog[c1].shown_unit());
+                    let (v, u) = fvb_core::views::si_scaled(dv, d.osc.analog[c1].shown_unit(), &crate::i18n::tr);
                     format!("{} {u}", fvb_core::views::fmt_g(v))
                 };
                 out.push(StatusField { kind: FieldKind::HInterval, label: FieldKind::HInterval.label(false), value });
@@ -286,11 +286,11 @@ mod tests {
         crate::i18n::set_language("en");
         let mut a = app();
         show(&mut a, [false; 3], [true, true]);
-        let unit = a.active_doc().unwrap().osc.analog[0].shown_unit().text;
+        let unit = a.active_doc().unwrap().osc.analog[0].shown_unit().text(&crate::i18n::tr);
         let s = a.cursor_status().unwrap();
         assert_eq!((s[0].label.as_str(), s[0].value.as_str()), ("Hor. visor 1:", format!("   5 {unit}").as_str()));
         assert_eq!(s[1].value, format!("2005 {unit}"));
-        assert_eq!((s[2].label.as_str(), s[2].value.as_str()), ("Hor. interval:", format!("2 к{unit}").as_str()));
+        assert_eq!((s[2].label.as_str(), s[2].value.as_str()), ("Hor. interval:", format!("2 k{unit}").as_str()));
         a.active_doc_mut().unwrap().chans[0].adc_counts = true;
         let s = a.cursor_status().unwrap();
         assert_eq!((s[0].value.as_str(), s[2].value.as_str()), ("   5 ", "2000 "));

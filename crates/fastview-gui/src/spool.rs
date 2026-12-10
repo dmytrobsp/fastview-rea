@@ -53,7 +53,7 @@ pub mod stub {
 
     /// The stubbed list (default: one printer, also the default one).
     pub fn printers() -> (Vec<String>, Option<String>) {
-        let list = LIST.with(|l| l.borrow().clone()).unwrap_or_else(|| vec!["Тестовый принтер".to_string()]);
+        let list = LIST.with(|l| l.borrow().clone()).unwrap_or_else(|| vec!["Test printer".to_string()]);
         let default = list.first().cloned();
         (list, default)
     }
@@ -144,16 +144,16 @@ pub fn details(printer: &str) -> [String; 4] {
 #[cfg(any(not(windows), test))]
 pub fn cups_details(lpstat: &str, lpoptions: &str) -> [String; 4] {
     let state = if lpstat.contains("disabled") {
-        "Приостановлен"
+        crate::i18n::tr("printer-state-paused")
     } else if lpstat.contains("now printing") {
-        "Печать"
+        crate::i18n::tr("printer-state-printing")
     } else if lpstat.contains("idle") {
-        "Готов"
+        crate::i18n::tr("printer-state-ready")
     } else {
-        ""
+        String::new()
     };
     let opt = |key: &str| cups_option(lpoptions, key).unwrap_or_default();
-    [state.into(), opt("printer-make-and-model"), opt("printer-location"), opt("printer-info")]
+    [state, opt("printer-make-and-model"), opt("printer-location"), opt("printer-info")]
 }
 
 /// One `key=value` of an `lpoptions` line (values may be quoted with ' or ").
@@ -473,8 +473,8 @@ mod tests {
     fn cups_printer_details() {
         let st = "printer Office_HP is idle.  enabled since Thu 23 Oct 2026\n";
         let op = "copies=1 device-uri=ipp://10.0.0.5/ipp printer-info='HP LaserJet 4' printer-location=\"Room 12\" printer-make-and-model='HP LaserJet 4 Postscript' printer-state=3";
-        assert_eq!(cups_details(st, op), ["Готов".to_string(), "HP LaserJet 4 Postscript".into(), "Room 12".into(), "HP LaserJet 4".into()]);
-        assert_eq!(cups_details("printer x disabled since …", "")[0], "Приостановлен");
+        assert_eq!(cups_details(st, op), [crate::i18n::tr("printer-state-ready"), "HP LaserJet 4 Postscript".into(), "Room 12".into(), "HP LaserJet 4".into()]);
+        assert_eq!(cups_details("printer x disabled since …", "")[0], crate::i18n::tr("printer-state-paused"));
     }
 
     /// The system printers' papers (run by hand: `--ignored`).

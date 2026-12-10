@@ -5,6 +5,7 @@
 //! (32867 / 32868) and the full recompute those commands trigger.
 
 use crate::app::{App, Doc};
+use crate::i18n::{tr, tr_args};
 use eframe::egui;
 use fvb_core::comtrade::{self, Encoding};
 
@@ -36,8 +37,10 @@ pub struct DialogState {
 pub const OFFER_CODEPAGES: [(Encoding, &str); 4] =
     [(Encoding::Cp866, "866 MS-DOS"), (Encoding::Cp1251, "Windows-1251"), (Encoding::Utf8, "UTF-8"), (Encoding::Koi8r, "KOI8-R")];
 
-/// The box of a bad channel name (error 0x162).
-pub const MSG_BAD_CHANNEL_NAME: &str = "Имя канала задано неправильно.";
+/// The box of a bad channel name (error 0x162): its text in the interface language.
+pub fn msg_bad_channel_name() -> String {
+    crate::i18n::tr(fvb_core::ExprError::BadChannelName(String::new()).key())
+}
 
 /// Ours (#321): after the bad-name box, which code page reads the record's channel names right. Each entry is a
 /// code page with how the record's first non-ASCII channel names read in it.
@@ -144,15 +147,15 @@ pub fn rate_list(line_freq: f64) -> &'static [u32] {
 
 /// «Длительность»: `"%g с."` of the record duration (`0x44c0b0`).
 pub fn duration_text(osc: &comtrade::Oscillogram) -> String {
-    format!("{} с.", fvb_core::views::fmt_g(osc.duration()))
+    tr_args("fileparams-duration-value", &[("duration", fvb_core::views::fmt_g(osc.duration()).into())])
 }
 
 /// The bar's / dialog's start and trigger texts (`0x456e90` with 0 / 1).
 pub fn stamp_texts(osc: &comtrade::Oscillogram, utc: bool) -> (String, String) {
     let s = &osc.stamps;
     (
-        comtrade::format_stamp(&s.start_date, &s.start_time, osc.rev_year, &s.local_code, utc),
-        comtrade::format_stamp(&s.trigger_date, &s.trigger_time, osc.rev_year, &s.local_code, utc),
+        comtrade::format_stamp(&s.start_date, &s.start_time, osc.rev_year, &s.local_code, utc, &crate::i18n::tr),
+        comtrade::format_stamp(&s.trigger_date, &s.trigger_time, osc.rev_year, &s.local_code, utc, &crate::i18n::tr),
     )
 }
 
@@ -689,7 +692,7 @@ impl App {
     /// original shows it again after every operation, which reruns the definition list over names that do not
     /// resolve), and the offer to change the names' encoding is queued behind it.
     pub fn push_batch_alert(&mut self, di: usize, msg: String) {
-        if msg == MSG_BAD_CHANNEL_NAME {
+        if msg == msg_bad_channel_name() {
             let Some(d) = self.docs.get_mut(di) else { return };
             if std::mem::replace(&mut d.bad_name_noted, true) {
                 return;
@@ -714,7 +717,7 @@ impl App {
         self.apply_codepage(ai, offer.choice);
         let show_primary = self.docs[ai].primary_values();
         if let Err(e) = self.docs[ai].run_batch(show_primary) {
-            self.push_batch_alert(ai, e.to_string());
+            self.push_batch_alert(ai, e.text(&crate::i18n::tr));
         }
     }
 
@@ -731,7 +734,7 @@ impl App {
         let Some(mut st) = self.dlg.names_offers.pop_front() else { return };
         let mut open = true;
         let mut result: Option<bool> = None;
-        crate::dialogs::dlg(ctx, "Кодировка названий каналов")
+        crate::dialogs::dlg(ctx, tr("names-title"))
             .id(egui::Id::new("fv_names_offer"))
             .margin(0.0)
             .collapsible(false)
@@ -740,13 +743,13 @@ impl App {
             .show(ctx, |ui| {
                 use crate::dialogs::{dlu, win_button, win_label, win_radio};
                 let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(380, 126), egui::Sense::hover());
-                if win_button(ui, dlu(client, 262, 106, 50, 14), "OK", true).clicked() {
+                if win_button(ui, dlu(client, 262, 106, 50, 14), &tr("btn-ok"), true).clicked() {
                     result = Some(true);
                 }
-                if win_button(ui, dlu(client, 322, 106, 50, 14), "Отмена", false).clicked() {
+                if win_button(ui, dlu(client, 322, 106, 50, 14), &tr("btn-cancel"), false).clicked() {
                     result = Some(false);
                 }
-                win_label(ui, dlu(client, 8, 8, 364, 22), "Названия каналов записи, возможно, прочитаны не в той кодировке. Выберите кодировку, в которой они читаются правильно:", false, true);
+                win_label(ui, dlu(client, 8, 8, 364, 22), &tr("names-prompt"), false, true);
                 for (k, (cp, label, text)) in st.rows.clone().into_iter().enumerate() {
                     let y = 38 + 17 * k as i32;
                     if win_radio(ui, dlu(client, 8, y, 66, 10), label, st.choice == cp) {
@@ -882,7 +885,7 @@ impl App {
             .resizable(false)
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                ok = crate::dialogs::message_box(ui, icon, &msg, &["OK"]).is_some();
+                ok = crate::dialogs::message_box(ui, icon, &msg, &[&tr("btn-ok")]).is_some();
             });
         // The box takes Enter / Esc: consumed, so the dialog under it does
         // not see them too.
@@ -916,50 +919,50 @@ impl App {
         let mut open = true;
         let mut apply = false;
         let mut cp_pick: Option<Encoding> = None;
-        crate::dialogs::dlg(ctx, "Параметры осциллограммы")
+        crate::dialogs::dlg(ctx, tr("fileparams-title"))
             .margin(0.0)
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
             .show(ctx, |ui| {
-                use crate::dialogs::{dlu, win_label};
+                use crate::dialogs::{dlu, win_label, win_label_fit};
                 let d = &self.docs[ai];
                 let o = &d.osc;
                 let (start, trig) = stamp_texts(o, utc);
                 // The 347 × 277 DLU template (521 × 450 px): right-aligned
                 // labels at x 12–13, the values as static text at 120–121.
                 let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(347, 277), egui::Sense::hover());
-                let rows: [(i32, i32, &str, Option<String>); 10] = [
-                    (12, 12, "Число каналов:", Some((o.analog.len() + o.digital.len()).to_string())),
-                    (12, 30, "Число аналоговых каналов:", Some(o.analog.len().to_string())),
-                    (12, 48, "Число дискретных каналов:", Some(o.digital.len().to_string())),
-                    (12, 66, "Число измерений:", Some(o.sample_count().to_string())),
+                let rows: [(i32, i32, String, Option<String>); 10] = [
+                    (12, 12, tr("fileparams-channels"), Some((o.analog.len() + o.digital.len()).to_string())),
+                    (12, 30, tr("fileparams-analog"), Some(o.analog.len().to_string())),
+                    (12, 48, tr("fileparams-digital"), Some(o.digital.len().to_string())),
+                    (12, 66, tr("fileparams-samples"), Some(o.sample_count().to_string())),
                     // DDX_Text of a double shows `%.*g` at 15 digits.
-                    (12, 84, "Частота сети:", Some(fvb_core::views::fmt_gp(o.line_freq, 15))),
-                    (13, 145, "Станция:", Some(o.station.clone())),
-                    (13, 162, "Номер регистратора:", Some(o.device.clone())),
-                    (13, 181, "Начало записи:", Some(start)),
-                    (13, 199, "Момент запуска:", Some(trig)),
-                    (13, 217, "Длительность:", Some(duration_text(o))),
+                    (12, 84, tr("fileparams-line-freq"), Some(fvb_core::views::fmt_gp(o.line_freq, 15))),
+                    (13, 145, tr("fileparams-station"), Some(o.station.clone())),
+                    (13, 162, tr("fileparams-device"), Some(o.device.clone())),
+                    (13, 181, tr("fileparams-start"), Some(start)),
+                    (13, 199, tr("fileparams-trigger"), Some(trig)),
+                    (13, 217, tr("fileparams-duration"), Some(duration_text(o))),
                 ];
                 // The controls in the template's order, the tab order:
                 // «Закрыть» first (the initial focus), the rate combo no tab
                 // stop, then «Кодировка» and the correction combo (VM).
-                apply = crate::dialogs::win_button(ui, dlu(client, 258, 256, 80, 14), "Закрыть", true).clicked();
+                apply = crate::dialogs::win_button(ui, dlu(client, 258, 256, 80, 14), &tr("btn-close"), true).clicked();
                 for (x, y, label, value) in rows {
-                    win_label(ui, dlu(client, x, y, 96, 9), label, true, true);
+                    win_label_fit(ui, dlu(client, x, y, 96, 9), &label, true, true);
                     if let Some(v) = value {
                         win_label(ui, dlu(client, if x == 12 { 120 } else { 121 }, y, 216, 9), &v, false, true);
                     }
                 }
-                win_label(ui, dlu(client, 13, 102, 96, 9), "Частота дискретизации:", true, true);
+                win_label_fit(ui, dlu(client, 13, 102, 96, 9), &tr("fileparams-sample-rate"), true, true);
                 let focus = st.fail && self.dlg.alerts.is_empty();
                 if focus {
                     st.fail = false;
                 }
                 let rates: Vec<String> = rate_list(o.line_freq).iter().map(|r| r.to_string()).collect();
                 crate::dialogs::no_tab_stop(ui, |ui| crate::dialogs::win_combo_edit(ui, dlu(client, 120, 102, 80, 12), egui::Id::new("fv_rate"), &mut st.rate_text, &rates, focus));
-                win_label(ui, dlu(client, 12, 234, 96, 9), "Кодировка:", true, true);
+                win_label_fit(ui, dlu(client, 12, 234, 96, 9), &tr("fileparams-encoding"), true, true);
                 let items = codepage_items_for(d.read_enc, d.codepage);
                 let cps: Vec<String> = items.iter().map(|(_, l)| l.to_string()).collect();
                 // A stored value the combo has no entry for shows empty
@@ -968,10 +971,10 @@ impl App {
                 if let Some(k) = crate::dialogs::win_combo_list(ui, dlu(client, 121, 233, FILE_PARAMS_COMBO_W, 70), egui::Id::new("fv_codepage"), &cps, cur, true) {
                     cp_pick = Some(items[k].0);
                 }
-                win_label(ui, dlu(client, 12, 123, 96, 17), "Частота для коррекции расчётных значений:", true, true);
+                win_label(ui, dlu(client, 12, 123, 96, 17), &tr("fileparams-correction"), true, true);
                 // «Не корректировать», then each frequency candidate by
                 // name (`0x4499e0`); disabled when there is none.
-                let items: Vec<String> = std::iter::once("Не корректировать".to_string())
+                let items: Vec<String> = std::iter::once(tr("fileparams-no-correction"))
                     .chain(fvb_core::freqcorr::candidate_names(o))
                     .collect();
                 if let Some(k) = crate::dialogs::win_combo_list(ui, dlu(client, 119, 125, FILE_PARAMS_COMBO_W, 70), egui::Id::new("fv_corr"), &items, st.correction, items.len() > 1) {
@@ -1032,7 +1035,7 @@ impl App {
     pub fn apply_file_rate(&mut self, ai: usize, text: &str) -> Result<(), bool> {
         let Some(rate) = crate::dialogs::ddx_int(text) else {
             // AFX_IDP_PARSE_INT.
-            self.dlg.push_alert("Введите целое число.");
+            self.dlg.push_alert(tr("diag-error-int"));
             return Err(true);
         };
         let rate = f64::from(rate);
@@ -1045,7 +1048,7 @@ impl App {
         d.osc.set_rate_r(rate);
         if fvb_core::signal::samples_per_period(rate, d.osc.line_freq) == Some(0) {
             // The exception's text with an empty detail: no file name.
-            self.dlg.push_alert(fvb_core::comtrade::ComtradeError::Format.to_string());
+            self.dlg.push_alert(fvb_core::comtrade::ComtradeError::Format.text(&crate::i18n::tr).unwrap_or_default());
             return Err(false);
         }
         let failed = d.recompute_with_batch();
@@ -1071,26 +1074,26 @@ impl App {
         let mut open = true;
         let mut result: Option<bool> = None;
         let mut browse: Option<rfd::FileDialog> = None;
-        crate::dialogs::dlg(ctx, "Установка настроек программы")
+        crate::dialogs::dlg(ctx, tr("settings-title"))
             .margin(0.0)
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
             .show(ctx, |ui| {
-                use crate::dialogs::{dlu, win_button, win_group, win_label, win_radio};
+                use crate::dialogs::{dlu, win_button, win_group, win_label, win_label_fit, win_radio};
                 // The 419 × 259 DLU template (629 × 421 px).
                 let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(419, 259), egui::Sense::hover());
                 // The template's order is the tab order: OK, Cancel, the
                 // link, «...», then each group's checked radio (an auto radio
                 // button takes WS_TABSTOP while checked; VM: Tab after «...»
                 // lands on «Отображать в UTC»).
-                if win_button(ui, dlu(client, 301, 238, 50, 14), "OK", true).clicked() {
+                if win_button(ui, dlu(client, 301, 238, 50, 14), &tr("btn-ok"), true).clicked() {
                     result = Some(true);
                 }
-                if win_button(ui, dlu(client, 362, 238, 50, 14), "Cancel", false).clicked() {
+                if win_button(ui, dlu(client, 362, 238, 50, 14), &tr("btn-cancel"), false).clicked() {
                     result = Some(false);
                 }
-                win_label(ui, dlu(client, 7, 16, 405, 8), "Директория хранения файлов описания осциллограмм (*.dst):", false, true);
+                win_label_fit(ui, dlu(client, 7, 16, 405, 8), &tr("settings-dst-folder"), false, true);
                 win_group(ui, dlu(client, 7, 28, 405, 30), "");
                 // The folder as an MFC link (`0x47f840`): its text and URL,
                 // disabled — and empty — while no folder is set; a click
@@ -1119,7 +1122,7 @@ impl App {
                     crate::dialogs::group_continue(ui);
                 }
                 if win_button(ui, dlu(client, 6, 60, 50, 14), "...", false).clicked() {
-                    let mut fd = crate::dialogs::file_dialog().set_title("Директория хранения файлов описания осциллограмм");
+                    let mut fd = crate::dialogs::file_dialog().set_title(tr("settings-dst-pick"));
                     if !st.dst_folder.is_empty() {
                         fd = fd.set_directory(&st.dst_folder);
                     }
@@ -1128,23 +1131,23 @@ impl App {
                 // The group boxes after «...» are in its span, and a static is no place for the focus (clone:
                 // ↓ from «...» stays).
                 crate::dialogs::group_static_end(ui);
-                win_group(ui, dlu(client, 7, 86, 405, 51), "Настройки отображения времени для Comtrade 2013");
-                if win_radio(ui, dlu(client, 23, 104, 80, 10), "Отображать в UTC", st.utc) {
+                win_group(ui, dlu(client, 7, 86, 405, 51), &tr("settings-group-time"));
+                if win_radio(ui, dlu(client, 23, 104, 80, 10), &tr("settings-utc"), st.utc) {
                     st.utc = true;
                 }
-                if win_radio(ui, dlu(client, 23, 120, 110, 10), "Отображать местное время", !st.utc) {
+                if win_radio(ui, dlu(client, 23, 120, 110, 10), &tr("settings-local"), !st.utc) {
                     st.utc = false;
                 }
                 // The group box of the encodings ends the span of the two time radios: ↑ from «Отображать в UTC»
                 // and ↓ from «Отображать местное время» stay (clone).
                 crate::dialogs::group_static_end(ui);
-                win_group(ui, dlu(client, 7, 148, 405, 83), "Отображать согласно кодировке:");
+                win_group(ui, dlu(client, 7, 148, 405, 83), &tr("settings-group-encoding"));
                 for ((e, l), (y, w)) in ENCODINGS.into_iter().zip([(164, 35), (180, 63), (197, 40), (213, 39)]) {
                     if win_radio(ui, dlu(client, 23, y, w, 10), l, st.encoding == e) {
                         st.encoding = e;
                     }
                 }
-                win_label(ui, dlu(client, 135, 176, 211, 22), "Внимание! При смене кодировки изменения вступают в силу после переоткрытия файла осциллограммы!", false, true);
+                win_label(ui, dlu(client, 135, 176, 211, 22), &tr("settings-encoding-note"), false, true);
                 // The language (#348): its own name in the list, applied on OK without a restart.
                 let langs = crate::i18n::available_languages();
                 let slot = "settings-language";
@@ -1191,7 +1194,7 @@ impl App {
         let Some(mut st) = self.dlg.hdr_edit.take() else { return };
         let mut open = true;
         let mut result: Option<bool> = None;
-        crate::dialogs::dlg(ctx, "Комментарии к диаграмме")
+        crate::dialogs::dlg(ctx, tr("comment-title"))
             .id(egui::Id::new("fv_hdr_comment"))
             .margin(0.0)
             .collapsible(false)
@@ -1273,7 +1276,7 @@ mod tests {
     fn a_rate_under_the_line_frequency_is_a_format_error_after_the_store() {
         let mut app = demo_app();
         assert_eq!(app.apply_file_rate(0, "0"), Err(false));
-        assert_eq!(app.dlg.alert(), Some("Неправильный формат файла"));
+        assert_eq!(app.dlg.alert(), Some(crate::i18n::tr("error-bad-file-format").as_str()));
         let d = &app.docs[0];
         assert_eq!((d.osc.rate_r, d.undo.len(), d.set.modified), (0.0, 1, false), "stored and undoable, not modified");
         assert!(d.osc.freq_track.iter().all(|f| f.is_infinite()));
@@ -2120,7 +2123,7 @@ mod tests {
         // The formula editor alike; the old name is the record's no more.
         assert!(app.append_computed(&[("X".into(), "\"IB ДОМНА 6\"*2".into())]).is_some());
         assert!(app.append_computed(&[("Y".into(), format!("\"{old}\"*2"))]).is_none());
-        assert_eq!(app.dlg.alert(), Some("Имя канала задано неправильно."), "the bare 0x162 (VM)");
+        assert_eq!(app.dlg.alert(), Some(msg_bad_channel_name().as_str()), "the bare 0x162 (VM)");
     }
 
     #[test]
@@ -2401,8 +2404,8 @@ mod tests {
     fn duration_is_percent_g_seconds() {
         let osc = comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap();
         let t = duration_text(&osc);
-        assert!(t.ends_with(" с."), "{t}");
-        assert_eq!(t, format!("{} с.", fvb_core::views::fmt_g(osc.duration())));
+        assert!(t.ends_with(" с"), "{t}");
+        assert_eq!(t, tr_args("fileparams-duration-value", &[("duration", fvb_core::views::fmt_g(osc.duration()).into())]));
     }
 
     /// #321: a record whose channel names are read in the wrong code page, with a stored formula on the right
@@ -2437,7 +2440,7 @@ mod tests {
     fn the_bad_name_box_shows_once_per_record() {
         let mut app = mojibake_app();
         app.run_definition_batch();
-        assert_eq!(app.dlg.alert(), Some(MSG_BAD_CHANNEL_NAME));
+        assert_eq!(app.dlg.alert(), Some(msg_bad_channel_name().as_str()));
         assert_eq!(app.dlg.alerts.len(), 1);
         app.dlg.alerts.clear();
         operations(&mut app);
@@ -2465,7 +2468,7 @@ mod tests {
         let mut plain = demo_app();
         plain.active_doc_mut().unwrap().loose_defs.push(("Q1".into(), "Нет*2".into()));
         plain.run_definition_batch();
-        assert_eq!(plain.dlg.alert(), Some(MSG_BAD_CHANNEL_NAME));
+        assert_eq!(plain.dlg.alert(), Some(msg_bad_channel_name().as_str()));
         assert!(plain.dlg.names_offers.is_empty());
     }
 
@@ -2631,7 +2634,7 @@ mod tests {
         app.add_doc(mojibake_doc());
         for ai in 0..2 {
             if let Err(e) = app.docs[ai].run_batch(false) {
-                app.push_batch_alert(ai, e.to_string());
+                app.push_batch_alert(ai, e.text(&crate::i18n::tr));
             }
         }
         assert_eq!(app.dlg.alerts.len(), 2, "a box each");

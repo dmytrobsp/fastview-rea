@@ -9,6 +9,7 @@
 //! height and the view scrolls vertically when there are many channels.
 
 use crate::app::{App, ChanKey, Command, CommentEdit, Doc, RectZoom, TimeUnit, ValueMode};
+use crate::i18n::{tr, tr_args};
 use crate::oscgeom::{self as g, PixelLines};
 use crate::chansel::{select_click, ChanFlag, ItemState, SelClick};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
@@ -1065,29 +1066,23 @@ pub(crate) struct ScrollMenu {
     pub chosen: Option<(usize, f32)>,
 }
 
-/// The items of the system's context menu of a window scroll bar (Windows' own
-/// resource: «Scroll Here», a rule, the two ends, a rule, the two pages, a
-/// rule, the two lines) in the system's English, as a clone shows them: the
-/// vertical bar's and the horizontal one's. Kept for #88; the program shows
-/// [`SCROLL_MENU_RU`].
-#[allow(dead_code)]
-pub(crate) const SCROLL_MENU_EN: ([&str; 7], [&str; 7]) = (
-    ["Scroll Here", "Top", "Bottom", "Page Up", "Page Down", "Scroll Up", "Scroll Down"],
-    ["Scroll Here", "Left Edge", "Right Edge", "Page Left", "Page Right", "Scroll Left", "Scroll Right"],
-);
-
-/// The same in Russian, as a Russian Windows words them (until the interface
-/// language decides the menu's, #88).
-pub(crate) const SCROLL_MENU_RU: ([&str; 7], [&str; 7]) = (
-    ["Прокрутить сюда", "Верх", "Низ", "Страница вверх", "Страница вниз", "Прокрутка вверх", "Прокрутка вниз"],
-    ["Прокрутить сюда", "К левому краю", "К правому краю", "Страница влево", "Страница вправо", "Прокрутка влево", "Прокрутка вправо"],
-);
+/// The items of the context menu of a window scroll bar (the system's own resource has «Scroll Here», a rule, the two
+/// ends, a rule, the two pages, a rule, the two lines) in the interface language (the bar's menu is ours, so it follows
+/// the language, #88): the vertical bar's items or the horizontal one's, in that order (the `scroll-*` keys).
+pub(crate) fn scroll_menu_names(horizontal: bool) -> [String; 7] {
+    let keys = if horizontal {
+        ["scroll-here", "scroll-left-edge", "scroll-right-edge", "scroll-page-left", "scroll-page-right", "scroll-left", "scroll-right"]
+    } else {
+        ["scroll-here", "scroll-top", "scroll-bottom", "scroll-page-up", "scroll-page-down", "scroll-up", "scroll-down"]
+    };
+    keys.map(tr)
+}
 
 /// The system's own context menu of a window scroll bar (seen on the VM:
 /// «Scroll Here», …, in the system's language), opened by a right-click on the
 /// bar `rect` (the response `r`) at the pointer, with `names` in its order. The
 /// caller applies the item it returns to its own bar.
-pub(crate) fn scroll_menu(ui: &mut egui::Ui, id: egui::Id, r: &egui::Response, rect: Rect, horizontal: bool, names: [&str; 7]) -> ScrollMenu {
+pub(crate) fn scroll_menu(ui: &mut egui::Ui, id: egui::Id, r: &egui::Response, rect: Rect, horizontal: bool, names: [String; 7]) -> ScrollMenu {
     let menu_id = id.with("menu");
     let along_of = |p: Pos2| if horizontal { p.x - rect.left() } else { p.y - rect.top() };
     if r.secondary_clicked() {
@@ -1226,7 +1221,7 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
     // (`0x45d81a`); WM_VSCROLL `0x45d870` takes nPos for SB_TOP and
     // SB_BOTTOM too (`0x45d917`) — 0, so both go to the top; the page items
     // step as the arrows (`0x45d848`, `0x45d97c`).
-    let menu = scroll_menu(ui, id, &r, rect, horizontal, if horizontal { SCROLL_MENU_RU.1 } else { SCROLL_MENU_RU.0 });
+    let menu = scroll_menu(ui, id, &r, rect, horizontal, scroll_menu_names(horizontal));
     if menu.open {
         let track = len - 2.0 * arrow;
         let thumb_len = own_thumb(track * page / (max + page)).max(8.0_f32.min(track)).min(track).max(0.0);
@@ -1360,7 +1355,7 @@ enum Act {
     Rename(usize),
     Select(ChanKey, SelClick),
     /// A click on a lane's -DC / -1 / RMS toggle: the lane's channels.
-    LaneToggle(Vec<ChanKey>, crate::laneheader::Toggle),
+    LaneMarker(Vec<ChanKey>, crate::laneheader::Marker),
     ClearSelection,
     OpenMenu(Pos2, LaneMenuKind),
     DropCombine(Vec<ChanKey>, ChanKey),
@@ -1454,11 +1449,11 @@ const DRAG_DELAY: f64 = 0.2;
 const DRAG_INSET: f32 = 11.0;
 const DRAG_SCROLL_S: f64 = 0.05;
 
-/// Message 1086.
-pub const MSG_COMBINE_UNITS: &str = "Совмещение невозможно.\nУ каналов разные единицы измерения.";
+/// Message 1086 (the key of its text; show it through `tr`).
+pub const MSG_COMBINE_UNITS: &str = "msg-combine-units";
 
-/// Message 239 (error icon), «Совместить каналы» with channels of different rates.
-pub const MSG_COMBINE_RATES: &str = "Выбранные каналы имеют разную частоту";
+/// Message 239 (error icon), «Combine channels» with channels of different rates (the key of its text).
+pub const MSG_COMBINE_RATES: &str = "msg-combine-rates";
 
 /// A command chosen in one of the context menus.
 pub(crate) enum MenuCmd {
@@ -1601,7 +1596,7 @@ impl App {
                     cut_hover = Some(full);
                 }
             }
-            if let Some(t) = hover.filter(|_| !menu_busy && !is_discrete(doc, r)).and_then(|p| crate::laneheader::toggle_at(p, client.left(), left_w, top, h)) {
+            if let Some(t) = hover.filter(|_| !menu_busy && !is_discrete(doc, r)).and_then(|p| crate::laneheader::marker_at(doc, &r.members, p, client.left(), left_w, top, h)) {
                 cut_hover = Some(t.tip());
             }
             if let (Lane::Analog(i), Some((ri, _))) = (lane, &self.rename_edit) {
@@ -1751,9 +1746,9 @@ impl App {
             })
         };
         // A press on one of an analog lane's toggles: the lane's channels and the toggle.
-        let toggle_hit = |pos: Pos2| {
+        let marker_hit = |pos: Pos2| {
             rows.iter().zip(&tops).filter(|(r, &t)| pos.y >= t && pos.y < t + r.h && !is_discrete(doc, r)).find_map(|(r, &t)| {
-                crate::laneheader::toggle_at(pos, client.left(), left_w, t, r.h).map(|tg| (r.members.clone(), tg))
+                crate::laneheader::marker_at(doc, &r.members, pos, client.left(), left_w, t, r.h).map(|tg| (r.members.clone(), tg))
             })
         };
         let (pressed_l, pressed_r, press_pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.secondary_pressed(), press_pos(i)));
@@ -1777,9 +1772,9 @@ impl App {
                         } else {
                             SelClick::Plain
                         };
-                        let toggle = (pressed_l && !pressed_r).then(|| toggle_hit(pos)).flatten();
+                        let toggle = (pressed_l && !pressed_r).then(|| marker_hit(pos)).flatten();
                         match (row, toggle) {
-                            (Some(_), Some((members, t))) => actions.push(Act::LaneToggle(members, t)),
+                            (Some(_), Some((members, t))) => actions.push(Act::LaneMarker(members, t)),
                             (Some(k), None) => actions.push(Act::Select(k, how)),
                             (None, _) if !(ctrl || pressed_r) => actions.push(Act::ClearSelection),
                             (None, _) => {}
@@ -1968,7 +1963,7 @@ impl App {
                     .map(ChanKey::Analog)
                     .chain(doc.selected_computed().into_iter().filter(|&j| !doc.pending_digital(j)).map(ChanKey::Computed))
                     .collect();
-                if mode0 && in_view(o) && p.x < left && !sel.is_empty() && toggle_hit(o).is_none() {
+                if mode0 && in_view(o) && p.x < left && !sel.is_empty() && marker_hit(o).is_none() {
                     self.stats_drag_arm = Some((p, t, sel));
                 }
             }
@@ -2256,7 +2251,7 @@ impl App {
                     d.selection = sel;
                     d.sel_anchor = anchor;
                 }
-                Act::LaneToggle(members, t) => self.lane_toggle(&members, t),
+                Act::LaneMarker(members, t) => self.lane_marker(&members, t),
                 Act::ClearSelection => d.selection.clear(),
                 Act::Hot(h) => d.comment_hot = h,
                 Act::DropCombine(chans, target) => {
@@ -2269,10 +2264,10 @@ impl App {
                             self.refresh_blocks();
                         } else {
                             // VM: after the box (and a repaint) the target stays selected beside the dragged lane.
-                            self.dlg.push_alert_icon(MSG_COMBINE_RATES, crate::dialogs::MsgIcon::Error);
+                            self.dlg.push_alert_icon(tr(MSG_COMBINE_RATES), crate::dialogs::MsgIcon::Error);
                         }
                     } else {
-                        self.dlg.push_alert(MSG_COMBINE_UNITS.to_string());
+                        self.dlg.push_alert(tr(MSG_COMBINE_UNITS));
                     }
                 }
                 Act::OpenMenu(pos, kind) => {
@@ -2361,7 +2356,7 @@ impl App {
                 let d = &mut self.docs[ai];
                 let key = crate::app::ChanKey::Analog(i);
                 if crate::chandlg::name_taken(d, key, &text) {
-                    self.dlg.push_alert(crate::chandlg::MSG_NAME_TAKEN.to_string());
+                    self.dlg.push_alert(tr(crate::chandlg::MSG_NAME_TAKEN));
                 } else {
                     // The levels and areas keep the names they were made on,
                     // as after a rename in «Каналы» (L9.227).
@@ -2610,7 +2605,7 @@ impl App {
                                 self.refresh_blocks();
                             }
                         } else {
-                            self.dlg.push_alert_icon(MSG_COMBINE_RATES, crate::dialogs::MsgIcon::Error);
+                            self.dlg.push_alert_icon(tr(MSG_COMBINE_RATES), crate::dialogs::MsgIcon::Error);
                         }
                     }
                     MenuCmd::Split => d.split_selected(),
@@ -2695,70 +2690,70 @@ fn menu_radio(ui: &mut egui::Ui, label: &str, st: ItemState) -> bool {
 /// check-styled (SetCheck), as the original's CMDUI handlers do.
 fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, pick: &mut dyn FnMut(MenuCmd)) {
     for (label, f) in [
-        ("Отображать на частотной диаграмме", ChanFlag::OnFreq),
-        ("Отображать на векторной диаграмме", ChanFlag::OnVector),
-        ("Отображать на круговой диаграмме", ChanFlag::OnCircle),
+        (tr("cmenu-on-freq"), ChanFlag::OnFreq),
+        (tr("cmenu-on-vector"), ChanFlag::OnVector),
+        (tr("cmenu-on-circle"), ChanFlag::OnCircle),
     ] {
-        if menu_radio(ui, label, doc.flag_state(f)) {
+        if menu_radio(ui, &label, doc.flag_state(f)) {
             pick(MenuCmd::Flag(f));
         }
     }
     crate::popmenu::separator(ui);
-    if menu_check(ui, "Отображать в отсчетах АЦП", doc.flag_state(ChanFlag::Adc)) {
+    if menu_check(ui, &tr("cmenu-adc"), doc.flag_state(ChanFlag::Adc)) {
         pick(MenuCmd::Flag(ChanFlag::Adc));
     }
     crate::popmenu::separator(ui);
-    if menu_item(ui, "Скрыть", true) {
+    if menu_item(ui, &tr("cmenu-hide"), true) {
         pick(MenuCmd::Hide);
     }
     crate::popmenu::separator(ui);
     use crate::icons::Icon;
     use crate::icons::Mini;
     for (label, m, g) in [
-        ("Мгновенные значения", ValueMode::Instant, Mini::Instant),
-        ("Среднеквадратичные значения", ValueMode::Rms, Mini::RmsMode),
-        ("Первая гармоника", ValueMode::FirstHarmonic, Mini::Harm1),
+        (tr("cmenu-instant"), ValueMode::Instant, Mini::Instant),
+        (tr("cmenu-rms"), ValueMode::Rms, Mini::RmsMode),
+        (tr("cmenu-h1"), ValueMode::FirstHarmonic, Mini::Harm1),
     ] {
-        if menu_check_icon(ui, label, doc.mode_state(m), &mini_icon(g)) {
+        if menu_check_icon(ui, &label, doc.mode_state(m), &mini_icon(g)) {
             pick(MenuCmd::Mode(m));
         }
     }
     crate::popmenu::separator(ui);
-    if menu_check_icon(ui, "Инвертировать", doc.flag_state(ChanFlag::Invert), &big_icon(Icon::Invert)) {
+    if menu_check_icon(ui, &tr("cmenu-invert"), doc.flag_state(ChanFlag::Invert), &big_icon(Icon::Invert)) {
         pick(MenuCmd::Flag(ChanFlag::Invert));
     }
-    if menu_check_icon(ui, "Удалить постоянную составляющую", doc.flag_state(ChanFlag::RemoveDc), &big_icon(Icon::RemoveDc)) {
+    if menu_check_icon(ui, &tr("cmenu-remove-dc"), doc.flag_state(ChanFlag::RemoveDc), &big_icon(Icon::RemoveDc)) {
         pick(MenuCmd::Flag(ChanFlag::RemoveDc));
     }
-    if menu_row_icon(ui, "Вернуть к исходному размеру", None, true, None, Some(&mini_icon(Mini::Reset))) {
+    if menu_row_icon(ui, &tr("cmenu-reset-zoom"), None, true, None, Some(&mini_icon(Mini::Reset))) {
         pick(MenuCmd::ResetZoom);
     }
-    if menu_item(ui, "Прямокутне збільшення", true) { // i18n
+    if menu_item(ui, &tr("cmenu-rect-zoom"), true) {
         pick(MenuCmd::Cmd(Command::RectZoom));
     }
-    if menu_check(ui, "Лінія рівня", ItemState { enabled: doc.comments_allowed(), checked: doc.comment_mode == 2 }) { // i18n
+    if menu_check(ui, &tr("cmenu-level-line"), ItemState { enabled: doc.comments_allowed(), checked: doc.comment_mode == 2 }) {
         pick(MenuCmd::Cmd(Command::CommentMode(2)));
     }
     crate::popmenu::separator(ui);
     // MENU 561 carries the accelerators' text after a tab (VM).
-    if menu_row_icon(ui, "Копировать каналы для объединения осциллограмм", Some("Ctrl+C"), doc.can_copy(), None, Some(&big_icon(Icon::Copy))) {
+    if menu_row_icon(ui, &tr("cmenu-copy-merge"), Some("Ctrl+C"), doc.can_copy(), None, Some(&big_icon(Icon::Copy))) {
         pick(MenuCmd::CopyMerge);
     }
-    if menu_row_icon(ui, "Вставить каналы для объединения осциллограмм", Some("Ctrl+V"), can_paste, None, Some(&big_icon(Icon::Paste))) {
+    if menu_row_icon(ui, &tr("cmenu-paste-merge"), Some("Ctrl+V"), can_paste, None, Some(&big_icon(Icon::Paste))) {
         pick(MenuCmd::PasteMerge);
     }
     crate::popmenu::separator(ui);
-    if menu_item(ui, "Совместить каналы", doc.can_combine()) {
+    if menu_item(ui, &tr("cmenu-combine"), doc.can_combine()) {
         pick(MenuCmd::Combine);
     }
-    if menu_item(ui, "Разъединить каналы", doc.can_split()) {
+    if menu_item(ui, &tr("cmenu-split"), doc.can_split()) {
         pick(MenuCmd::Split);
     }
     crate::popmenu::separator(ui);
-    if menu_item(ui, "Колір назви…", true) { // i18n
+    if menu_item(ui, &tr("cmenu-name-color"), true) {
         pick(MenuCmd::NameColor);
     }
-    if menu_item(ui, "Колір графіка…", true) { // i18n
+    if menu_item(ui, &tr("cmenu-plot-color"), true) {
         pick(MenuCmd::Color);
     }
 }
@@ -2769,22 +2764,22 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, pick:
 fn time_axis_menu(ui: &mut egui::Ui, unit: TimeUnit, grid: bool, band: bool, pick: &mut dyn FnMut(MenuCmd)) {
     let on = |u: TimeUnit| ItemState { enabled: true, checked: unit == u };
     for (label, u) in [
-        ("Микросекунды", TimeUnit::Micro),
-        ("Миллисекунды", TimeUnit::Milli),
-        ("Секунды", TimeUnit::Sec),
-        ("Абсолютное время", TimeUnit::Absolute),
-        ("Отсчеты", TimeUnit::Samples),
+        (tr("rmenu-microseconds"), TimeUnit::Micro),
+        (tr("rmenu-milliseconds"), TimeUnit::Milli),
+        (tr("rmenu-seconds"), TimeUnit::Sec),
+        (tr("rmenu-absolute"), TimeUnit::Absolute),
+        (tr("rmenu-samples"), TimeUnit::Samples),
     ] {
-        if menu_radio(ui, label, on(u)) {
+        if menu_radio(ui, &label, on(u)) {
             pick(MenuCmd::TimeUnit(u));
         }
     }
     crate::popmenu::separator(ui);
-    if menu_check(ui, "Сетка", ItemState { enabled: true, checked: grid }) {
+    if menu_check(ui, &tr("rmenu-grid"), ItemState { enabled: true, checked: grid }) {
         pick(MenuCmd::Grid);
     }
     crate::popmenu::separator(ui);
-    if menu_check(ui, "Разница между визирами", ItemState { enabled: true, checked: band }) {
+    if menu_check(ui, &tr("rmenu-diff-band"), ItemState { enabled: true, checked: band }) {
         pick(MenuCmd::DiffBand);
     }
 }
@@ -2821,28 +2816,28 @@ pub fn wheel_deltas(events: &[egui::Event]) -> Vec<f32> {
 }
 
 fn comment_menu(ui: &mut egui::Ui, c: &crate::app::Comment, i: usize, pick: &mut dyn FnMut(MenuCmd)) {
-    let what = match c.kind_no() {
-        1 => "визир",
-        2 => "линию уровня",
-        _ => "область",
+    let kind: &str = match c.kind_no() {
+        1 => "visor",
+        2 => "level",
+        _ => "area",
     };
-    if menu_item(ui, "Изменить комментарий", true) {
+    if menu_item(ui, &tr("kmenu-edit"), true) {
         pick(MenuCmd::EditComment(i));
     }
-    let lock = format!("{} {what}", if c.locked { "Разблокировать" } else { "Зафиксировать" });
+    let lock = tr_args(if c.locked { "kmenu-unlock" } else { "kmenu-lock" }, &[("kind", kind.into())]);
     if menu_check(ui, &lock, ItemState { enabled: true, checked: c.locked }) {
         pick(MenuCmd::LockComment(i));
     }
-    if menu_item(ui, &format!("Удалить {what}"), true) {
+    if menu_item(ui, &tr_args("kmenu-delete", &[("kind", kind.into())]), true) {
         pick(MenuCmd::DeleteComment(i));
     }
     // 33041 (`0x45d160`): checked while the comment is shown, «Скрыть…»
     // (str 203) then, «Отображать…» (204) when hidden.
-    let hide = if c.hidden { "Отображать комментарий" } else { "Скрыть комментарий" };
-    if menu_check(ui, hide, ItemState { enabled: true, checked: !c.hidden }) {
+    let hide = tr(if c.hidden { "kmenu-show" } else { "kmenu-hide" });
+    if menu_check(ui, &hide, ItemState { enabled: true, checked: !c.hidden }) {
         pick(MenuCmd::HideComment(i));
     }
-    if c.kind_no() == 2 && menu_item(ui, "Изменить уровень", true) {
+    if c.kind_no() == 2 && menu_item(ui, &tr("kmenu-edit-level"), true) {
         pick(MenuCmd::EditLevel(i));
     }
 }
@@ -3185,7 +3180,7 @@ mod menu_tests {
         crate::dpi::set(144);
         let h = Harness::new();
         let m = crate::laneheader::metrics();
-        assert_eq!((m.row, m.toggle_row), (30.0, 45.0));
+        assert_eq!((m.row, m.marker_row), (30.0, 45.0));
         assert_eq!(m.need(3), 12.0 + 90.0 + 45.0);
         assert!(lane_layout(h.doc(), h.app.y_analog)[0].h >= m.need(3));
         crate::dpi::set(96);
@@ -3271,7 +3266,7 @@ mod menu_tests {
         }
         h.frame(vec![ev(b, false)]);
         h.frame(vec![]);
-        assert_eq!(h.app.dlg.alert(), Some(MSG_COMBINE_UNITS));
+        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_UNITS).as_str()));
     }
 
     #[test]
@@ -3291,7 +3286,7 @@ mod menu_tests {
             _ => unreachable!(),
         };
         drag_rows(&mut h, 0, other);
-        assert_eq!(h.app.dlg.alert(), Some(MSG_COMBINE_UNITS), "different units: message 1086");
+        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_UNITS).as_str()), "different units: message 1086");
         assert!(h.doc().chans[c0].group.is_none() && h.doc().chans[co].group.is_none());
         h.app.dlg.alerts.clear();
         h.app.active_doc_mut().unwrap().selection.clear();
@@ -3299,7 +3294,7 @@ mod menu_tests {
         // icon), nothing changed (#57).
         h.app.active_doc_mut().unwrap().osc.analog[c0].own_rate = 1234.0;
         drag_rows(&mut h, 0, same);
-        assert_eq!(h.app.dlg.alert(), Some(MSG_COMBINE_RATES), "different rates: message 239");
+        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_RATES).as_str()), "different rates: message 239");
         assert!(h.doc().chans[c0].group.is_none() && h.doc().chans[cs].group.is_none());
         h.app.dlg.alerts.clear();
         h.app.active_doc_mut().unwrap().osc.analog[c0].own_rate = 0.0;
@@ -3359,7 +3354,7 @@ mod menu_tests {
         let rate = h.doc().osc.int_rate_hz();
         h.app.active_doc_mut().unwrap().osc.analog[1].own_rate = rate * 2.0;
         drag_rows(&mut h, from, to);
-        assert_eq!(h.app.dlg.alert(), Some(MSG_COMBINE_RATES), "message 239");
+        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_RATES).as_str()), "message 239");
         assert!(h.doc().computed[0].group.is_none() && h.doc().chans[1].group.is_none());
         assert!(h.doc().selection.contains(&Lane::Analog(1)) && h.doc().selection.contains(&Lane::Computed(0)), "both stay selected after a refused drop (VM)");
         h.app.dlg.alerts.clear();
@@ -3418,13 +3413,13 @@ mod menu_tests {
         // The pasted lane dragged onto a file lane.
         h.app.active_doc_mut().unwrap().selection = [pk].into_iter().collect();
         drag_rows(&mut h, pend, file);
-        assert_eq!(h.app.dlg.alert(), Some(MSG_COMBINE_UNITS), "message 1086");
+        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_UNITS).as_str()), "message 1086");
         assert!(h.doc().selection.contains(&pk) && h.doc().selection.contains(&fk), "the drop selected both");
         h.app.dlg.alerts.clear();
         // A file lane dragged onto the pasted one.
         h.app.active_doc_mut().unwrap().selection = [fk].into_iter().collect();
         drag_rows(&mut h, file, pend);
-        assert_eq!(h.app.dlg.alert(), Some(MSG_COMBINE_UNITS), "a drop on a pasted lane: message 1086");
+        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_UNITS).as_str()), "a drop on a pasted lane: message 1086");
         h.app.dlg.alerts.clear();
         // A digital lane dragged: no drag starts, nothing happens.
         let dig = rows.iter().position(|r| matches!(r.key, Lane::Digital(_))).expect("a digital lane");
@@ -3451,7 +3446,7 @@ mod menu_tests {
         }
         h.frame(vec![ev(pb, false)]);
         h.frame(vec![]);
-        assert_eq!(h.app.dlg.alert(), Some(MSG_COMBINE_UNITS), "message 1086 through the enable check");
+        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_UNITS).as_str()), "message 1086 through the enable check");
         h.app.dlg.alerts.clear();
         // A pasted digital lane: the same, and it never reaches a pane.
         let mut h = Harness::new();
@@ -3834,7 +3829,7 @@ mod menu_tests {
         // The header's value reads the NaN as 0 (clone: «0 В»), not as no number.
         let (.., val) = lane_stats(h.doc(), &Lane::Computed(0), 3);
         assert_eq!(val, 0.0);
-        assert!(fvb_core::views::stats_value_text(val, "V").is_some());
+        assert!(fvb_core::views::stats_value_text(val, "V", &crate::i18n::tr).is_some());
     }
 
     /// #243: a file lane with finite and infinite samples (a hand-set shown series; a finite ratio cannot make one) is
@@ -3899,7 +3894,7 @@ mod menu_tests {
         d.shown = vec![None; d.osc.analog.len()];
         d.shown[0] = Some((0..n).map(|k| if k % 3 == 0 { f64::NAN } else { f64::INFINITY }).collect());
         d.series_gen += 1;
-        let unit = d.osc.analog[0].shown_unit().text;
+        let unit = d.osc.analog[0].shown_unit().text(&crate::i18n::tr);
         h.app.dispatch(Command::ToggleVizir(3));
         h.app.dispatch(Command::ToggleVizir(4));
         for _ in 0..4 {
@@ -4058,14 +4053,14 @@ mod menu_tests {
             h.shapes.iter().find_map(|c| if let Shape::Text(t) = &c.shape { (t.galley.text() == label).then(|| t.pos + t.galley.rect.center().to_vec2()) } else { None })
         };
         h.button(Pos2::new(400.0, y), egui::PointerButton::Secondary);
-        let at = item(&h, "Страница вправо").expect("the menu is open");
+        let at = item(&h, &tr("scroll-page-right")).expect("the menu is open");
         h.button(at, egui::PointerButton::Primary);
         assert_eq!(h.doc().first, 2 * visible);
         h.button(Pos2::new(400.0, y), egui::PointerButton::Secondary);
-        let at = item(&h, "К левому краю").expect("the menu is open");
+        let at = item(&h, &tr("scroll-left-edge")).expect("the menu is open");
         h.button(at, egui::PointerButton::Primary);
         assert_eq!(h.doc().first, 2 * visible, "SB_LEFT is ignored");
-        assert!(item(&h, "К левому краю").is_none(), "closed");
+        assert!(item(&h, &tr("scroll-left-edge")).is_none(), "closed");
     }
 
     /// #280 (clone): the vertical bar's room is the system metric wide, 17 px at 100 %, but the bar the view
@@ -4894,10 +4889,12 @@ mod menu_tests {
         8.0 + lane_layout(h.doc(), h.app.y_analog)[..li].iter().map(|r| r.h).sum::<f32>()
     }
 
-    fn toggle_pos(h: &Harness, li: usize, t: crate::laneheader::Toggle) -> Pos2 {
+    /// The centre of lane `li`'s marker `t`, which must be shown.
+    fn marker_pos(h: &Harness, li: usize, t: crate::laneheader::Marker) -> Pos2 {
         let rows = lane_layout(h.doc(), h.app.y_analog);
-        let rects = crate::laneheader::toggle_rects(&crate::laneheader::metrics(), 8.0, h.app.view_left, lane_top(h, li), rows[li].h);
-        rects[crate::laneheader::TOGGLES.iter().position(|x| *x == t).unwrap()].center()
+        let on = crate::laneheader::markers_on(h.doc(), &rows[li].members);
+        let rects = crate::laneheader::marker_rects(&crate::laneheader::metrics(), 8.0, h.app.view_left, lane_top(h, li), rows[li].h, &on);
+        rects.iter().find(|(x, _)| *x == t).expect("the marker is shown").1.center()
     }
 
     /// The text shapes of the last frame: (text, colour, position).
@@ -4911,45 +4908,120 @@ mod menu_tests {
             .collect()
     }
 
-    /// The toggles act on their own lane's channel only, not on the selection or the other lanes.
+    /// A marker click switches its function off for its own lane's channel only, not for the selection or the other
+    /// lanes (the maintainer, 2026-12-10: the markers are shown only while on).
     #[test]
-    fn a_toggle_acts_on_its_channel_only() {
-        use crate::laneheader::Toggle;
+    fn a_marker_click_turns_off_its_channel_only() {
+        use crate::laneheader::Marker;
         crate::dpi::set(96);
         let mut h = Harness::new();
-        h.app.active_doc_mut().unwrap().selection = [ChanKey::Analog(1), ChanKey::Analog(2)].into_iter().collect();
-        h.button(toggle_pos(&h, 0, Toggle::Invert), egui::PointerButton::Primary);
+        let d = h.app.active_doc_mut().unwrap();
+        d.selection = [ChanKey::Analog(1), ChanKey::Analog(2)].into_iter().collect();
+        for i in 0..3 {
+            d.chans[i].invert = true;
+            d.chans[i].remove_dc = true;
+            d.chans[i].mode = ValueMode::Rms;
+        }
+        h.frame(vec![]);
+        h.button(marker_pos(&h, 0, Marker::Invert), egui::PointerButton::Primary);
         let d = h.doc();
-        assert!(d.chans[0].invert && !d.chans[1].invert && !d.chans[2].invert, "-1 on lane 0 only");
+        assert!(!d.chans[0].invert && d.chans[1].invert && d.chans[2].invert, "-1 off on lane 0 only");
         assert_eq!(d.selection, [ChanKey::Analog(1), ChanKey::Analog(2)].into_iter().collect(), "the selection is left alone");
-        h.button(toggle_pos(&h, 0, Toggle::Dc), egui::PointerButton::Primary);
-        assert!(h.doc().chans[0].remove_dc && !h.doc().chans[1].remove_dc);
-        h.button(toggle_pos(&h, 0, Toggle::Invert), egui::PointerButton::Primary);
-        assert!(!h.doc().chans[0].invert, "a second click clears it");
-        // RMS: on, off; from the first-harmonic mode a click sets RMS.
-        h.button(toggle_pos(&h, 1, Toggle::Rms), egui::PointerButton::Primary);
-        assert_eq!(h.doc().chans[1].mode, ValueMode::Rms);
-        assert_eq!(h.doc().chans[0].mode, ValueMode::Instant);
-        assert!(crate::laneheader::toggle_checked(h.doc(), &[ChanKey::Analog(1)], Toggle::Rms));
-        h.button(toggle_pos(&h, 1, Toggle::Rms), egui::PointerButton::Primary);
+        h.button(marker_pos(&h, 0, Marker::Dc), egui::PointerButton::Primary);
+        assert!(!h.doc().chans[0].remove_dc && h.doc().chans[1].remove_dc);
+        h.button(marker_pos(&h, 1, Marker::Rms), egui::PointerButton::Primary);
         assert_eq!(h.doc().chans[1].mode, ValueMode::Instant);
+        assert_eq!(h.doc().chans[0].mode, ValueMode::Rms);
+        assert_eq!(h.doc().chans[2].mode, ValueMode::Rms);
+        // First-harmonic mode shows no RMS marker; a click where it would be does not set RMS.
         h.app.active_doc_mut().unwrap().chans[1].mode = ValueMode::FirstHarmonic;
-        assert!(!crate::laneheader::toggle_checked(h.doc(), &[ChanKey::Analog(1)], Toggle::Rms), "RMS is checked only in RMS mode");
-        h.button(toggle_pos(&h, 1, Toggle::Rms), egui::PointerButton::Primary);
-        assert_eq!(h.doc().chans[1].mode, ValueMode::Rms);
+        assert!(!crate::laneheader::marker_on(h.doc(), &[ChanKey::Analog(1)], Marker::Rms), "RMS is on only in RMS mode");
+        h.app.lane_marker(&[ChanKey::Analog(1)], Marker::Rms);
+        assert_eq!(h.doc().chans[1].mode, ValueMode::FirstHarmonic, "a marker that is not on does nothing");
     }
 
-    /// A group's toggle row acts on every member.
+    /// A marker appears with its flag and goes with it; the ones shown pack to the right edge in the order -DC, -1,
+    /// RMS, with no gap for a hidden one; the hit test follows at 100 % and at 165 %; the lane height does not change.
     #[test]
-    fn a_groups_toggle_acts_on_all_members() {
-        use crate::laneheader::Toggle;
+    fn the_markers_show_only_while_on_and_pack_to_the_right() {
+        use crate::laneheader::{markers_on, marker_at, Marker};
+        for dpi in [96u32, 158] {
+            crate::dpi::set(dpi);
+            let mut h = Harness::new();
+            let label = |h: &Harness, s: &str| texts(h).iter().any(|(t, ..)| t == s);
+            assert!(!["-DC", "-1", "RMS"].iter().any(|s| label(&h, s)), "no marker with nothing on (dpi {dpi})");
+            let rows = lane_layout(h.doc(), h.app.y_analog);
+            let h0 = rows[0].h;
+            let d = h.app.active_doc_mut().unwrap();
+            d.chans[0].remove_dc = true;
+            d.chans[0].mode = ValueMode::Rms;
+            h.frame(vec![]);
+            assert!(label(&h, "-DC") && label(&h, "RMS") && !label(&h, "-1"), "only the markers that are on (dpi {dpi})");
+            assert_eq!(lane_layout(h.doc(), h.app.y_analog)[0].h, h0, "the lane does not jump");
+            let rows = lane_layout(h.doc(), h.app.y_analog);
+            let m = crate::laneheader::metrics();
+            assert_eq!(markers_on(h.doc(), &rows[0].members), [Marker::Dc, Marker::Rms]);
+            let (dc, rms) = (marker_pos(&h, 0, Marker::Dc), marker_pos(&h, 0, Marker::Rms));
+            assert!((rms.x - dc.x - (m.marker + m.gap)).abs() < 0.01, "no gap for the hidden -1: {} {}", dc.x, rms.x);
+            let (top, w) = (lane_top(&h, 0), h.app.view_left);
+            assert_eq!(marker_at(h.doc(), &rows[0].members, rms, 8.0, w, top, rows[0].h), Some(Marker::Rms));
+            assert_eq!(marker_at(h.doc(), &rows[0].members, dc, 8.0, w, top, rows[0].h), Some(Marker::Dc));
+            let hidden = Pos2::new(dc.x - (m.marker + m.gap), dc.y);
+            assert_eq!(marker_at(h.doc(), &rows[0].members, hidden, 8.0, w, top, rows[0].h), None, "a hidden marker's place hits nothing");
+            // A click on the hidden place changes nothing; on a shown marker it switches the function off.
+            h.button(hidden, egui::PointerButton::Primary);
+            assert!(h.doc().chans[0].remove_dc && h.doc().chans[0].mode == ValueMode::Rms && !h.doc().chans[0].invert);
+            h.button(dc, egui::PointerButton::Primary);
+            assert!(!h.doc().chans[0].remove_dc && !label(&h, "-DC"), "-DC goes with its flag (dpi {dpi})");
+            // The RMS marker stays at the right edge and now sits where the last marker is.
+            assert!(marker_pos(&h, 0, Marker::Rms).x > dc.x);
+            h.button(marker_pos(&h, 0, Marker::Rms), egui::PointerButton::Primary);
+            assert!(!label(&h, "RMS"));
+            assert!(markers_on(h.doc(), &lane_layout(h.doc(), h.app.y_analog)[0].members).is_empty());
+        }
+        crate::dpi::set(96);
+    }
+
+    /// A uniform group: the marker shows while the function is on for its members; a click turns it off for all of them
+    /// and leaves the channels outside the group alone.
+    #[test]
+    fn a_groups_marker_acts_on_all_members() {
+        use crate::laneheader::Marker;
         let mut h = Harness::new();
         let d = h.app.active_doc_mut().unwrap();
         d.chans[0].group = Some(7);
         d.chans[1].group = Some(7);
+        d.chans[0].invert = true;
+        d.chans[1].invert = true;
+        d.chans[2].invert = true;
         h.frame(vec![]);
-        h.button(toggle_pos(&h, 0, Toggle::Invert), egui::PointerButton::Primary);
-        assert!(h.doc().chans[0].invert && h.doc().chans[1].invert && !h.doc().chans[2].invert);
+        h.button(marker_pos(&h, 0, Marker::Invert), egui::PointerButton::Primary);
+        assert!(!h.doc().chans[0].invert && !h.doc().chans[1].invert && h.doc().chans[2].invert);
+    }
+
+    /// A mixed group (the function on for some members only) shows the marker, like the state chips do; a click turns
+    /// the function off on every member that has it and does not switch it on for the others.
+    #[test]
+    fn a_mixed_groups_marker_shows_and_a_click_clears_every_member() {
+        use crate::laneheader::{markers_on, Marker};
+        let mut h = Harness::new();
+        let d = h.app.active_doc_mut().unwrap();
+        for i in 0..3 {
+            d.chans[i].group = Some(7);
+        }
+        d.chans[0].invert = true;
+        d.chans[2].invert = true;
+        d.chans[1].mode = ValueMode::Rms;
+        h.frame(vec![]);
+        let rows = lane_layout(h.doc(), h.app.y_analog);
+        assert_eq!(markers_on(h.doc(), &rows[0].members), [Marker::Invert, Marker::Rms], "any member shows the marker");
+        h.button(marker_pos(&h, 0, Marker::Invert), egui::PointerButton::Primary);
+        assert!(h.doc().chans.iter().take(3).all(|c| !c.invert), "every member that had it is cleared, none switched on");
+        assert_eq!(h.doc().chans[1].mode, ValueMode::Rms, "the other marker is untouched");
+        h.button(marker_pos(&h, 0, Marker::Rms), egui::PointerButton::Primary);
+        assert!(h.doc().chans.iter().take(3).all(|c| c.mode != ValueMode::Rms));
+        let rows = lane_layout(h.doc(), h.app.y_analog);
+        assert!(markers_on(h.doc(), &rows[0].members).is_empty());
     }
 
     /// Each header row appears per toggle of the stat rows: the name, then RMS / H1 / Min / Max in that order.
@@ -4984,27 +5056,39 @@ mod menu_tests {
         assert_eq!(chips(h.doc(), &k), ["↕", "H1", "#"]);
     }
 
-    /// A checked toggle changes only its fill and its outline: the label keeps its rest colour (the maintainer,
-    /// 2026-12-10); in print an on toggle is the same plain label.
+    /// A marker is an outline in `text` with no fill and no `checked` blue; the pointer over it gives `sunken`
+    /// (the maintainer, 2026-12-10).
     #[test]
-    fn a_checked_toggle_keeps_its_label_colour() {
+    fn a_marker_has_an_outline_and_no_fill() {
         crate::dpi::set(96);
         let mut h = Harness::new();
-        let label = |h: &Harness, s: &str| texts(h).into_iter().find(|(t, ..)| t == s).map(|t| t.1);
-        let (rest_dc, rest_inv, rest_rms) = (label(&h, "-DC"), label(&h, "-1"), label(&h, "RMS"));
-        assert_eq!((rest_dc, rest_inv, rest_rms), (Some(crate::theme::TEXT), Some(crate::theme::TEXT), Some(crate::theme::TEXT)));
+        let faces = |h: &Harness| -> Vec<(Color32, Color32)> {
+            h.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    Shape::Rect(r) if (r.rect.size().x - 23.0).abs() < 0.01 && (r.rect.size().y - 23.0).abs() < 0.01 => Some((r.fill, r.stroke.color)),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(faces(&h).is_empty(), "no marker, no box");
         let d = h.app.active_doc_mut().unwrap();
         d.chans[0].remove_dc = true;
         d.chans[0].invert = true;
         d.chans[0].mode = ValueMode::Rms;
         h.frame(vec![]);
-        assert!(crate::laneheader::toggle_checked(h.doc(), &[ChanKey::Analog(0)], crate::laneheader::Toggle::Invert));
-        let face = h.shapes.iter().any(|c| matches!(&c.shape, Shape::Rect(r) if r.fill == crate::theme::CHECKED && r.stroke.color == crate::theme::ACCENT && r.rect.size().x < 25.0));
-        assert!(face, "a checked toggle has the checked fill and the accent outline");
-        for s in ["-DC", "-1"] {
-            assert_eq!(label(&h, s), Some(crate::theme::TEXT), "the label of a checked {s} keeps its colour");
+        let f = faces(&h);
+        assert_eq!(f.len(), 3, "three markers");
+        assert!(f.iter().all(|&(fill, line)| fill == Color32::TRANSPARENT && line == crate::theme::TEXT), "no fill, a text outline: {f:?}");
+        assert!(!h.shapes.iter().any(|c| matches!(&c.shape, Shape::Rect(r) if r.fill == crate::theme::CHECKED)), "no checked blue on a header");
+        for s in ["-DC", "-1", "RMS"] {
+            assert!(texts(&h).iter().any(|(t, c, _)| t == s && *c == crate::theme::TEXT), "{s} in the text colour");
         }
-        assert!(!texts(&h).iter().any(|(t, c, _)| ["-DC", "-1", "RMS"].contains(&t.as_str()) && *c == crate::theme::ACCENT), "no toggle label in the accent");
+        // Hover: the sunken fill on that marker only.
+        let p = marker_pos(&h, 0, crate::laneheader::Marker::Invert);
+        h.frame(vec![egui::Event::PointerMoved(p)]);
+        let f = faces(&h);
+        assert_eq!(f.iter().filter(|(fill, _)| *fill == crate::theme::SUNKEN).count(), 1, "{f:?}");
     }
 
     /// The name is drawn in its name colour (default `text`), the value row in `text`.
@@ -5306,7 +5390,7 @@ mod menu_tests {
         let own = h.doc().osc.analog[0].id.clone();
         h.app.active_doc_mut().unwrap().set.modified = false;
         commit(&mut h, &other);
-        assert_eq!(h.app.dlg.alert(), Some(crate::chandlg::MSG_NAME_TAKEN));
+        assert_eq!(h.app.dlg.alert(), Some(tr(crate::chandlg::MSG_NAME_TAKEN).as_str()));
         assert_eq!(h.doc().osc.analog[0].id, own, "refused");
         assert!(h.doc().set.modified, "modified even when refused");
         h.app.dlg.alerts.clear();
@@ -5336,7 +5420,7 @@ mod menu_tests {
         h.frame(vec![enter()]);
         h.frame(vec![enter_up()]);
         h.frame(vec![]);
-        assert_eq!(h.app.dlg.alert(), Some(crate::chandlg::MSG_NAME_TAKEN));
+        assert_eq!(h.app.dlg.alert(), Some(tr(crate::chandlg::MSG_NAME_TAKEN).as_str()));
         assert_eq!(h.doc().osc.analog[1].id, other);
     }
 
@@ -5490,13 +5574,13 @@ mod menu_tests {
         h.button(top, egui::PointerButton::Secondary);
         assert!(h.app.lane_menu.is_some());
         let texts: Vec<String> = h.shapes.iter().filter_map(|c| if let Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
-        assert!(texts.iter().any(|t| t == "Инвертировать"));
+        assert!(texts.iter().any(|t| *t == tr("cmenu-invert")));
         let before = |mark: &str, label: &str| texts.windows(2).any(|w| w[0] == mark && w[1] == label);
-        assert!(before("•", "Отображать на векторной диаграмме"), "SetRadio: a bullet");
+        assert!(before("•", &tr("cmenu-on-vector")), "SetRadio: a bullet");
         assert_eq!(texts.iter().filter(|t| *t == "✓").count(), 0, "items with an image show it, not a tick");
         // The menu's own boxes (the header's selected fill and checked toggle face lie inside the lane panel's clip).
         let boxes = h.shapes.iter().filter(|c| c.clip_rect.min == Pos2::ZERO && matches!(&c.shape, Shape::Rect(r) if r.fill == crate::theme::CHECKED)).count();
-        assert_eq!(boxes, 3, "Инвертировать, Мгновенные значения and the vector flag");
+        assert_eq!(boxes, 3, "Invert, Instantaneous values and the vector flag");
     }
 
     /// The view's menus follow the keyboard as a Win32 popup: ↓ lands on
@@ -5793,7 +5877,7 @@ mod menu_tests {
             frame(vec![ev(false)]);
             let shapes = frame(vec![]);
             let shown: Vec<String> = shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
-            let names = if horizontal { SCROLL_MENU_RU.1 } else { SCROLL_MENU_RU.0 };
+            let names = scroll_menu_names(horizontal);
             assert_eq!(shown, names, "horizontal {horizontal}");
         }
     }

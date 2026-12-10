@@ -4,6 +4,7 @@
 
 use crate::app::{App, ChanKey, Command, Pane, View};
 use crate::diagram_ui::Window;
+use crate::i18n::tr;
 use crate::oscgeom::PixelLines;
 use eframe::egui;
 
@@ -147,11 +148,11 @@ impl App {
         let ah = place == Place::AutoHide;
         let entries = vec![
             // mfc120rus's texts, each with its mnemonic.
-            Entry::item("&Плавающее", !ah, Mark::Check(place == Place::Floating), Cmd::Float),
-            Entry::item("&Закрепленное", !ah, Mark::Check(place == Place::Docked), Cmd::Dock),
-            Entry::item("&В закладке", false, Mark::None, Cmd::Tab),
-            Entry::item("&Автоматически скрывать", place != Place::Floating, Mark::Check(ah), Cmd::AutoHide),
-            Entry::item("&Скрыть", !ah, Mark::None, Cmd::Hide),
+            Entry::item(tr("pane-menu-floating"), !ah, Mark::Check(place == Place::Floating), Cmd::Float),
+            Entry::item(tr("pane-menu-docked"), !ah, Mark::Check(place == Place::Docked), Cmd::Dock),
+            Entry::item(tr("pane-menu-tabbed"), false, Mark::None, Cmd::Tab),
+            Entry::item(tr("pane-menu-autohide"), place != Place::Floating, Mark::Check(ah), Cmd::AutoHide),
+            Entry::item(tr("pane-menu-hide"), !ah, Mark::None, Cmd::Hide),
         ];
         let out = crate::popmenu::show(ctx, "fv_pane_menu", &mut pm, &entries);
         self.pane_menu = (!out.close).then_some((unit, pane, next, pm));
@@ -419,7 +420,7 @@ impl App {
     fn pane_body(&mut self, ui: &mut egui::Ui, v: DockView, p: Pane, outer: egui::Rect) {
         use crate::docking::Place;
         let place = self.docks[v.unit].place;
-        let act = pane_caption(ui, &crate::theme::palette(), pane_title(p), (place != Place::Floating).then_some(place == Place::AutoHide));
+        let act = pane_caption(ui, &crate::theme::palette(), &pane_title(p), (place != Place::Floating).then_some(place == Place::AutoHide));
         // A press on the caption gives the pane the focus (its
         // WM_LBUTTONDOWN `0x10086d23`: SetFocus on the pane or its one
         // child window; WM_RBUTTONDOWN `0x10086f01`: on the pane).
@@ -856,7 +857,7 @@ impl App {
                     }
                     let r = ui.interact(vis, id.with((v.unit as u8, t as u8)), egui::Sense::click());
                     if seen {
-                        strip_button(&paint, rect, title, vertical, is_front, r.hovered());
+                        strip_button(&paint, rect, &title, vertical, is_front, r.hovered());
                     }
                     // The strip acts on the press (WM_LBUTTONDOWN).
                     let pressed = r.hovered() && ui.input(|i| i.pointer.primary_pressed());
@@ -1658,11 +1659,11 @@ impl App {
         // The names' ink where the original's is (VM, «Защита
         // трансформаторов (с 2025 г.в.)»): «Тип блока» 6 px in, the groups'
         // and parameters' 22–23 (our «Т» starts 2.5 px into its cell).
-        let (_, vr) = row(ui, type_key, "Тип блока", false, 3.0, false);
+        let (_, vr) = row(ui, type_key, &tr("pane-block-type"), false, 3.0, false);
         // The rows in order, for the keys.
         let mut order: Vec<(egui::Id, GridRow)> = vec![(type_key, GridRow::Type)];
         let prev = self.block_idx;
-        let names: Vec<String> = self.library.blocks.iter().map(|b| b.name.clone()).collect();
+        let names: Vec<String> = self.library.blocks.iter().map(|b| crate::app::block_label(&b.name)).collect();
         let shown = self.block_text.clone().or_else(|| names.get(self.block_idx).cloned()).unwrap_or_default();
         let combo = ui.interact(vr, ui.id().with("fv_grid_type_value"), egui::Sense::click());
         // «Тип блока» stepped by ↓ / ↑ (below): its in-place edit, the text
@@ -2159,13 +2160,13 @@ fn pane_dim(p: Pane) -> fvb_core::model::Dimension {
     }
 }
 
-pub(crate) fn pane_title(p: Pane) -> &'static str {
-    match p {
-        Pane::Vector => "Векторная диаграмма",
-        Pane::Circle => "Круговая диаграмма",
-        Pane::Differential => "Дифференциальная диаграмма",
-        Pane::Frequency => "Частотная диаграмма",
-    }
+pub(crate) fn pane_title(p: Pane) -> String {
+    tr(match p {
+        Pane::Vector => "pane-title-vector",
+        Pane::Circle => "pane-title-circle",
+        Pane::Differential => "pane-title-differential",
+        Pane::Frequency => "pane-title-frequency",
+    })
 }
 
 /// What a caption did this frame.
@@ -2342,7 +2343,7 @@ fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pin
     ui.painter().line_segment([c + egui::vec2(-d, -d), c + egui::vec2(d, d)], st);
     ui.painter().line_segment([c + egui::vec2(-d, d), c + egui::vec2(d, -d)], st);
     // MFC's plain tips under the pointer (mfc120rus; VM «Close» / «Auto Hide»).
-    crate::tips::pointer_tip(ui, &close, crate::tips::TipImage::None, "", "Закрыть", false);
+    crate::tips::pointer_tip(ui, &close, crate::tips::TipImage::None, "", &tr("pane-tip-close"), false);
     act.close = close.clicked();
     if let Some(auto_hide) = pinned {
         // The pin: upright while docked, on its side while auto-hidden.
@@ -2358,8 +2359,8 @@ fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pin
             pt.px_hline((c.x - s(3.0))..=(c.x + s(3.0)), c.y + s(1.0), st);
             pt.px_vline(c.x, (c.y + s(1.0))..=(c.y + s(4.0)), st);
         }
-        let tip = if auto_hide { "Закрепить" } else { "Автоматически скрывать" };
-        crate::tips::pointer_tip(ui, &pin, crate::tips::TipImage::None, "", tip, false);
+        let tip = tr(if auto_hide { "pane-tip-dock" } else { "pane-tip-autohide" });
+        crate::tips::pointer_tip(ui, &pin, crate::tips::TipImage::None, "", &tip, false);
         act.pin = pin.clicked();
     }
     act

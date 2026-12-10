@@ -6,6 +6,7 @@
 //! (MENU 387 / 388 / 355 / 351) and the vector / frequency layout rules.
 //! Painting lives in `diagram_ui.rs`.
 
+use crate::i18n::tr;
 use crate::popmenu::{Entry, Mark, MenuImage};
 
 /// Grid cell of the circle / differential plane on the screen: `LOGPIXELSX · scale / 5`
@@ -72,9 +73,10 @@ impl ChanPair {
 // ---- eligibility by unit -------------------------------------------------
 
 /// Vector diagram (CMDUI 32850 in `0x430650`, pane list `0x492a00`): units
-/// "A", "V", «ном» (string 162) or none.
+/// "A", "V", «ном» (string 162; a formula's unit is now spelled "nom", the old spelling still counts) or none.
 pub fn vector_unit_ok(unit: &str) -> bool {
-    ["A", "V"].iter().any(|u| unit.eq_ignore_ascii_case(u)) || unit.to_lowercase() == "ном" || unit.is_empty()
+    // not translated: the unit spellings a record or formula carries
+    ["A", "V"].iter().any(|u| unit.eq_ignore_ascii_case(u)) || matches!(unit.to_lowercase().as_str(), "ном" | "nom") || unit.is_empty()
 }
 
 /// Circle-diagram flag of the oscillogram's channel menu (CMDUI 32851 in
@@ -543,9 +545,9 @@ fn check(label: impl Into<String>, on: bool, cmd: DiagCmd) -> Entry<DiagCmd> {
 /// append, as the original's `InsertMenu` calls do.
 pub fn circle_channels_menu(doc_open: bool, chans: &[MenuChan], n_ch: usize, pairs: &[ChanPair]) -> Vec<Entry<DiagCmd>> {
     let mut m = vec![
-        Entry::item("Создать", doc_open, Mark::None, DiagCmd::CreatePairs),
-        Entry::item("Показать все", true, Mark::Image(MenuImage::EyePlus), DiagCmd::ShowAll(true)),
-        Entry::item("Скрыть все", true, Mark::Image(MenuImage::EyeMinus), DiagCmd::ShowAll(false)),
+        Entry::item(tr("diag-create"), doc_open, Mark::None, DiagCmd::CreatePairs),
+        Entry::item(tr("diag-show-all"), true, Mark::Image(MenuImage::EyePlus), DiagCmd::ShowAll(true)),
+        Entry::item(tr("diag-hide-all"), true, Mark::Image(MenuImage::EyeMinus), DiagCmd::ShowAll(false)),
         Entry::Sep,
     ];
     for c in chans.iter().filter(|c| circle_pane_unit_ok(&c.unit)) {
@@ -561,9 +563,9 @@ pub fn circle_channels_menu(doc_open: bool, chans: &[MenuChan], n_ch: usize, pai
 /// inserted at position 4 + j, after the separator (`0x446d70`).
 pub fn diff_channels_menu(doc_open: bool, pairs: &[ChanPair]) -> Vec<Entry<DiagCmd>> {
     let mut m = vec![
-        Entry::item("Создать", doc_open, Mark::None, DiagCmd::CreatePairs),
-        Entry::item("Показать все", true, Mark::Image(MenuImage::EyePlus), DiagCmd::ShowAll(true)),
-        Entry::item("Скрыть все", true, Mark::Image(MenuImage::EyeMinus), DiagCmd::ShowAll(false)),
+        Entry::item(tr("diag-create"), doc_open, Mark::None, DiagCmd::CreatePairs),
+        Entry::item(tr("diag-show-all"), true, Mark::Image(MenuImage::EyePlus), DiagCmd::ShowAll(true)),
+        Entry::item(tr("diag-hide-all"), true, Mark::Image(MenuImage::EyeMinus), DiagCmd::ShowAll(false)),
         Entry::Sep,
     ];
     for (j, p) in pairs.iter().enumerate() {
@@ -575,20 +577,19 @@ pub fn diff_channels_menu(doc_open: bool, pairs: &[ChanPair]) -> Vec<Entry<DiagC
 /// MENU 387 (circle) or 388 (differential) in resource order.
 pub fn plane_menu(diff: bool, channels: Vec<Entry<DiagCmd>>, show_reset: bool, between: bool, readout: u8) -> Vec<Entry<DiagCmd>> {
     let mut m = vec![
-        Entry::sub("Каналы", channels),
+        Entry::sub(tr("diag-channels"), channels),
         Entry::Sep,
-        check("Отображать характеристики возврата", show_reset, DiagCmd::ShowReset),
-        check("Диапазон между визирами", between, DiagCmd::BetweenCursors),
+        check(tr("diag-show-reset"), show_reset, DiagCmd::ShowReset),
+        check(tr("diag-between"), between, DiagCmd::BetweenCursors),
     ];
     if diff {
-        m.push(check("Показывать значения", readout != 0, DiagCmd::Readout(1)));
+        m.push(check(tr("diag-show-values"), readout != 0, DiagCmd::Readout(1)));
     } else {
-        m.push(check("Показывать вещественную и мнимую части", readout == 1, DiagCmd::Readout(1)));
-        // The resource's own spelling.
-        m.push(check("Показывавать действующее значение и угол", readout == 2, DiagCmd::Readout(2)));
+        m.push(check(tr("diag-show-reim"), readout == 1, DiagCmd::Readout(1)));
+        m.push(check(tr("diag-show-polar"), readout == 2, DiagCmd::Readout(2)));
     }
     m.push(Entry::Sep);
-    m.push(Entry::item("Перезагрузить базы характеристик", true, Mark::None, DiagCmd::Reload));
+    m.push(Entry::item(tr("diag-reload"), true, Mark::None, DiagCmd::Reload));
     m
 }
 
@@ -597,8 +598,8 @@ pub fn plane_menu(diff: bool, channels: Vec<Entry<DiagCmd>>, show_reset: bool, b
 /// (`0x492a00`, `0x46f2e0`; a skipped channel leaves no hole).
 pub fn simple_channels_menu(chans: &[MenuChan]) -> Vec<Entry<DiagCmd>> {
     let mut m = vec![
-        Entry::item("Показать все", true, Mark::Image(MenuImage::EyePlus), DiagCmd::ShowAll(true)),
-        Entry::item("Скрыть все", true, Mark::Image(MenuImage::EyeMinus), DiagCmd::ShowAll(false)),
+        Entry::item(tr("diag-show-all"), true, Mark::Image(MenuImage::EyePlus), DiagCmd::ShowAll(true)),
+        Entry::item(tr("diag-hide-all"), true, Mark::Image(MenuImage::EyeMinus), DiagCmd::ShowAll(false)),
         Entry::Sep,
     ];
     for c in chans {
@@ -611,7 +612,7 @@ pub fn simple_channels_menu(chans: &[MenuChan]) -> Vec<Entry<DiagCmd>> {
 /// vector-flagged channels (36001 + i) as a radio group.
 pub fn angle_menu(flagged: &[String], current: Option<&str>) -> Vec<Entry<DiagCmd>> {
     let mut m = vec![
-        Entry::item("Абсолютный угол", true, Mark::Radio(current.is_none()), DiagCmd::AngleRef(None)),
+        Entry::item(tr("diag-abs-angle"), true, Mark::Radio(current.is_none()), DiagCmd::AngleRef(None)),
         Entry::Sep,
     ];
     for n in flagged {
@@ -623,18 +624,18 @@ pub fn angle_menu(flagged: &[String], current: Option<&str>) -> Vec<Entry<DiagCm
 /// MENU 355 with «Углы в радианах» (32841) removed at run time (`0x48fc80`).
 pub fn vector_menu(channels: Vec<Entry<DiagCmd>>, angles: Vec<Entry<DiagCmd>>, show_values: bool, dir_only: bool) -> Vec<Entry<DiagCmd>> {
     vec![
-        Entry::sub("Каналы", channels),
+        Entry::sub(tr("diag-channels"), channels),
         Entry::Sep,
-        Entry::sub("Отсчет углов", angles),
+        Entry::sub(tr("diag-angle-ref"), angles),
         Entry::Sep,
-        check("Показывать значения", show_values, DiagCmd::ShowValues),
-        check("Только направление", dir_only, DiagCmd::DirectionOnly),
+        check(tr("diag-show-values"), show_values, DiagCmd::ShowValues),
+        check(tr("diag-dir-only"), dir_only, DiagCmd::DirectionOnly),
     ]
 }
 
 /// MENU 351 (frequency).
 pub fn freq_menu(channels: Vec<Entry<DiagCmd>>) -> Vec<Entry<DiagCmd>> {
-    vec![Entry::sub("Каналы", channels), Entry::Sep, Entry::item("Настройки", true, Mark::None, DiagCmd::FreqSettings)]
+    vec![Entry::sub(tr("diag-channels"), channels), Entry::Sep, Entry::item(tr("diag-settings"), true, Mark::None, DiagCmd::FreqSettings)]
 }
 
 /// The frequency diagram's geometry (`0x46f5a0`) in device pixels for the
@@ -952,7 +953,7 @@ mod tests {
 
     #[test]
     fn units_select_the_diagrams() {
-        assert!(vector_unit_ok("A") && vector_unit_ok("") && vector_unit_ok("ном") && !vector_unit_ok("Ohm"));
+        assert!(vector_unit_ok("A") && vector_unit_ok("") && vector_unit_ok("ном") && vector_unit_ok("nom") && !vector_unit_ok("Ohm"));
         assert!(circle_flag_unit_ok("var") && circle_flag_unit_ok("W") && !circle_flag_unit_ok("A"));
         assert!(circle_pane_unit_ok("VA") && !circle_pane_unit_ok("W"));
     }
@@ -962,10 +963,10 @@ mod tests {
         let ch = |idx: usize, name: &str, unit: &str| MenuChan { idx, name: name.into(), unit: unit.into(), on: false };
         // Channels 0 and 1 eligible: inserted at 3 and 4, before the separator.
         let m = circle_channels_menu(true, &[ch(0, "Z1", "Ohm"), ch(1, "S", "VA")], 2, &[ChanPair::new("R", "X")]);
-        assert_eq!(labels(&m), ["Создать", "Показать все", "Скрыть все", "Z1", "S", "─", "R | X"]);
+        assert_eq!(labels(&m), ["Створити", "Показати всі", "Приховати всі", "Z1", "S", "─", "R | X"]);
         // Only channel 5 eligible: position 8 is past the end → appended.
         let m = circle_channels_menu(true, &[ch(0, "Ia", "A"), ch(5, "Z", "Ohm")], 6, &[]);
-        assert_eq!(labels(&m), ["Создать", "Показать все", "Скрыть все", "─", "Z"]);
+        assert_eq!(labels(&m), ["Створити", "Показати всі", "Приховати всі", "─", "Z"]);
     }
 
     #[test]
@@ -974,20 +975,20 @@ mod tests {
         assert_eq!(
             labels(&m),
             [
-                "Каналы ▸",
+                "Канали ▸",
                 "─",
-                "Отображать характеристики возврата",
-                "Диапазон между визирами",
-                "Показывать вещественную и мнимую части",
-                "Показывавать действующее значение и угол",
+                "Відображати характеристики повернення",
+                "Діапазон між візирами",
+                "Показувати дійсну та уявну частини",
+                "Показувати діюче значення та кут",
                 "─",
-                "Перезагрузить базы характеристик"
+                "Перезавантажити бази характеристик"
             ]
         );
         let m = plane_menu(true, vec![], true, false, 1);
-        assert_eq!(labels(&m)[4], "Показывать значения");
+        assert_eq!(labels(&m)[4], "Показувати значення");
         let v = vector_menu(vec![], angle_menu(&["Ua".into()], Some("Ua")), true, false);
-        assert_eq!(labels(&v), ["Каналы ▸", "─", "Отсчет углов ▸", "─", "Показывать значения", "Только направление"]);
+        assert_eq!(labels(&v), ["Канали ▸", "─", "Відлік кутів ▸", "─", "Показувати значення", "Лише напрямок"]);
         assert!(!labels(&v).iter().any(|l| l.contains("радиан")), "32841 removed");
     }
 

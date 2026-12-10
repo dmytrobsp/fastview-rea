@@ -193,7 +193,7 @@ pub use glue::shutdown;
 /// What the print system calls (Windows Runtime and COM; built in tests, never called there).
 mod glue {
     use super::*;
-    use crate::print_ui::TICK_LABELS;
+    use crate::print_ui::tick_labels;
     use crate::printout::{printmath, Device};
     use windows::core::{h, implement, IInspectable, Interface, Result, HSTRING};
     use windows::Foundation::{AsyncOperationCompletedHandler, AsyncStatus, EventRegistrationToken, IAsyncOperation, IReference, PropertyValue, TypedEventHandler};
@@ -425,9 +425,9 @@ mod glue {
             let _ = shown.Append(&id);
         }
         let ticks = req.ticks();
-        for (k, label) in TICK_LABELS.iter().enumerate() {
+        for (k, label) in tick_labels().iter().enumerate() {
             let id = HSTRING::from(tick_id(k));
-            let Ok(t) = det.CreateToggleOption(&id, &HSTRING::from(*label)) else { continue };
+            let Ok(t) = det.CreateToggleOption(&id, &HSTRING::from(label.as_str())) else { continue };
             if let Ok(v) = PropertyValue::CreateBoolean(ticks[k]) {
                 let _ = t.TrySetValue(&v);
             }

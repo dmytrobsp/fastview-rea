@@ -395,7 +395,8 @@ impl Doc {
 }
 
 /// The formula marker of a pending (pasted, not yet merged) lane.
-pub const PENDING: &str = "объединение";
+// not translated: an internal marker, never shown or saved (a file keeps the lane's flag, not this text).
+pub const PENDING: &str = "\u{1}merge-pending";
 
 impl App {
     /// 57634 (`0x45be28` → `0x430af0`): the selected file channels, analog
@@ -424,19 +425,19 @@ impl App {
             let picture = self.diagram_picture(pane);
             // The original says nothing on success (no status line).
             if !self.clip.put(None, picture.as_ref()) {
-                self.status = "Не удалось записать в буфер обмена.".into();
+                self.status = crate::i18n::tr("merge-clip-failed");
             }
             return;
         }
         let Some(d) = self.active_doc() else { return };
         let rec = clip_record(d);
         if rec.channels.is_empty() {
-            self.status = "Не выбраны каналы для копирования.".into();
+            self.status = crate::i18n::tr("merge-no-channels-copy");
             return;
         }
         let picture = if matches!(focus, CopyFocus::View | CopyFocus::Other) { self.view_picture() } else { None };
         if !self.clip.put(Some(&rec.to_text()), picture.as_ref()) {
-            self.status = "Не удалось записать в буфер обмена.".into();
+            self.status = crate::i18n::tr("merge-clip-failed");
         }
     }
 
@@ -468,7 +469,7 @@ impl App {
             let taken = |n: &str, d: &Doc| {
                 d.osc.analog.iter().any(|a| a.id == n) || d.osc.digital.iter().any(|x| x.id == n) || d.computed.iter().any(|x| x.name == n)
             };
-            let base = format!("{} (вст.)", c.name());
+            let base = crate::i18n::tr_args("merge-pasted-name", &[("name", c.name().into())]);
             let mut name = base.clone();
             let mut k = 2;
             while taken(&name, d) {
@@ -512,7 +513,7 @@ impl App {
         let own_hdr = d.hdr_text();
         let own = HeaderSide { title: &d.title(), station: &d.osc.station, block: &d.osc.device, start: &own_start, comment: &own_hdr };
         let other = HeaderSide { title: &rec.title, station: &rec.station_id, block: &rec.block_id, start: &rec.start_time, comment: &rec.hdr_file };
-        d.hdr = Some(merged_header(&own, &other));
+        d.hdr = Some(merged_header(&own, &other, &crate::i18n::tr));
         d.hdr_cp = crate::setfile::cp_of(1);
         d.hdr_pasted = true;
         d.merge_offset = 0.0;
@@ -552,7 +553,7 @@ impl App {
                 let c1 = bar.ch1.filter(|k| d.base_channels().contains(k));
                 let c2 = bar.ch2.filter(|&i| d.pending.get(i).is_some_and(|p| p.pasted.channel.is_ok()));
                 let (Some(c1), Some(c2)) = (c1, c2) else {
-                    self.merge.as_mut().unwrap().status = "Выберите каналы".into();
+                    self.merge.as_mut().unwrap().status = crate::i18n::tr("merge-pick-channels");
                     return;
                 };
                 let Some(p) = d.pending.get(c2) else { return };
@@ -598,18 +599,18 @@ impl App {
         let text = match result {
             Ok((offset, msg)) => {
                 self.docs[ai].set_merge_offset(offset);
-                msg.text()
+                crate::i18n::tr(msg.key())
             }
             // By start time the failure is a box (219, MB_ICONHAND,
             // `0x47d915`) and the bar's text stays.
             Err(SyncMsg::NoOverlap) if bar.method == 0 => {
-                self.dlg.push_alert_icon(SyncMsg::NoOverlap.text(), crate::dialogs::MsgIcon::Error);
+                self.dlg.push_alert_icon(crate::i18n::tr(SyncMsg::NoOverlap.key()), crate::dialogs::MsgIcon::Error);
                 return;
             }
-            Err(msg) => msg.text(),
+            Err(msg) => crate::i18n::tr(msg.key()),
         };
         if let Some(b) = self.merge.as_mut() {
-            b.status = text.into();
+            b.status = text;
         }
     }
 
@@ -897,8 +898,7 @@ impl App {
         // Win32 drop-down lists (VM: the text clipped at the button, no
         // ellipsis) and push buttons.
         use crate::dialogs::{win_button, win_combo_list_in};
-        const METHODS: [&str; 3] = ["По времени начала записи", "По авар. составляющей", "По доаварийному режиму"];
-        let methods: Vec<String> = METHODS.iter().map(|m| m.to_string()).collect();
+        let methods: Vec<String> = ["merge-method-start", "merge-method-fault", "merge-method-prefault"].iter().map(|k| crate::i18n::tr(k)).collect();
         if let Some(k) = win_combo_list_in(ui, at(110.0, 10.0, 170.0, 21.0), egui::Id::new("merge_method"), &methods, bar.method as usize, true, font.clone()) {
             bar.method = k as u8;
         }
@@ -946,10 +946,10 @@ impl App {
                 ui.memory_mut(|m| m.set_focus_lock_filter(b.id, egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true }));
             }
         };
-        let b = win_button(ui, at(w - 220.0, 9.0, 100.0, 23.0), "Синхронизация", false);
+        let b = win_button(ui, at(w - 220.0, 9.0, 100.0, 23.0), &crate::i18n::tr("merge-sync"), false);
         lock(ui, &b);
         sync = b.clicked() || sync;
-        let b = win_button(ui, at(w - 110.0, 9.0, 100.0, 23.0), "Объединить", false);
+        let b = win_button(ui, at(w - 110.0, 9.0, 100.0, 23.0), &crate::i18n::tr("merge-join"), false);
         lock(ui, &b);
         // Space and Enter on it do nothing (clone, #182): only a click merges. (A later move of the
         // pointer off the button after a key press merges in the original, unexplained: not modelled.)
@@ -957,9 +957,9 @@ impl App {
         let text = r.shrink2(egui::vec2(15.0, 14.0));
         // Each static cut at the control after it (VM, 150 %: «Синхрониза»
         // under the larger font).
-        for (x, end, t) in [(15.0, 110.0, "Синхронизация"), (290.0, 350.0, "Канал 1"), (450.0, 510.0, "Канал 2")] {
+        for (x, end, t) in [(15.0, 110.0, crate::i18n::tr("merge-sync")), (290.0, 350.0, crate::i18n::tr("merge-channel-1")), (450.0, 510.0, crate::i18n::tr("merge-channel-2"))] {
             let clip = egui::Rect::from_min_max(egui::pos2(r.left() + x, r.top()), egui::pos2(r.left() + end, r.bottom())).intersect(ui.clip_rect());
-            ui.painter().with_clip_rect(clip).text(egui::pos2(r.left() + x, text.top()), egui::Align2::LEFT_TOP, t, font.clone(), ink);
+            ui.painter().with_clip_rect(clip).text(egui::pos2(r.left() + x, text.top()), egui::Align2::LEFT_TOP, &t, font.clone(), ink);
         }
         ui.painter().text(egui::pos2(text.left(), text.bottom()), egui::Align2::LEFT_BOTTOM, &bar.status, font, ink);
         let close = crate::dialogs::caption_close(ui, ui.max_rect(), ui.id().with("fv_merge_close"));
@@ -1263,10 +1263,10 @@ mod tests {
         // The readout shows the bare code: no unit in ADC mode, for a pasted
         // lane and a file channel alike (a clone run; ours had «отсч.»).
         let (_, unit, ..) = crate::lanes::lane_stats(d, &ChanKey::Computed(j), 10);
-        assert_eq!(unit.text, "");
+        assert_eq!(unit.text(&crate::i18n::tr), "");
         d.chans[0].adc_counts = true;
         let (_, unit, ..) = crate::lanes::lane_stats(d, &ChanKey::Analog(0), 10);
-        assert_eq!(unit.text, "");
+        assert_eq!(unit.text(&crate::i18n::tr), "");
         d.chans[0].adc_counts = false;
         // The lane's status icon (`0x462c32`, bit 12 on any analog-kind record).
         assert!(crate::lanes::key_icons(d, ChanKey::Computed(j)).contains(&"#"));
@@ -1369,6 +1369,7 @@ mod tests {
     /// unchanged; a second box queues behind it.
     #[test]
     fn no_overlap_is_a_box_and_boxes_queue() {
+        let _lang = crate::i18n::isolate();
         let mut app = demo_app();
         app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
         app.copy_channels_for_merge();
@@ -1376,7 +1377,7 @@ mod tests {
         app.active_doc_mut().unwrap().pending[0].start = Some(1e12);
         let before = app.merge.as_ref().unwrap().status.clone();
         app.synchronise();
-        assert_eq!(app.dlg.alerts.front(), Some(&(SyncMsg::NoOverlap.text().to_string(), crate::dialogs::MsgIcon::Error)));
+        assert_eq!(app.dlg.alerts.front(), Some(&("Осцилограми не перетинаються за часом".to_string(), crate::dialogs::MsgIcon::Error)));
         assert_eq!(app.merge.as_ref().unwrap().status, before, "the bar's text stays");
         app.dlg.push_alert("второе");
         assert_eq!(app.dlg.alerts.len(), 2, "queued, not overwritten");
@@ -1412,7 +1413,7 @@ mod tests {
                 bar.ch1 = Some(c1);
                 bar.ch2 = Some(c2);
                 app.synchronise();
-                assert_eq!(app.merge.as_ref().unwrap().status, "Выберите каналы", "method {method}, {c1:?} / {c2}");
+                assert_eq!(app.merge.as_ref().unwrap().status, crate::i18n::tr("merge-pick-channels"), "method {method}, {c1:?} / {c2}");
             }
         }
     }

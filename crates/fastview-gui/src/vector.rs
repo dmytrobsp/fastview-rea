@@ -1172,11 +1172,11 @@ mod tests {
         let scene = decor(Target::Vector);
         let rec = Recorder::of(&scene);
         let text: String = rec.runs().map(|r| r.text.as_str()).collect();
-        for words in ["Наименование осциллограммы", "Начало записи", crate::printout::S_REPORT, "CASTOR"] {
+        for words in ["Назва осцилограми", "Початок запису", crate::printout::report_line().as_str(), "CASTOR"] {
             assert!(text.contains(words), "{words:?} in {text:?}");
         }
         assert!(!text.to_lowercase().contains("fastview") && !text.contains("Механотрон") && !text.contains("mtrele"), "no maker, no old name: {text:?}");
-        assert!(rec.runs().any(|r| r.face.name == "inter-semibold" && r.text.starts_with("Наименование")));
+        assert!(rec.runs().any(|r| r.face.name == "inter-semibold" && r.text.starts_with("Назва осцилограми")));
         let mut checked = 0;
         for (clip, run) in rec.clipped_runs() {
             let boxes: Vec<Rect> = (0..run.glyph_ids.len()).filter_map(|i| glyph_box(&scene.fonts, run, i)).collect();

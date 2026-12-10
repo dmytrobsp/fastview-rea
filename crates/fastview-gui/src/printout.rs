@@ -14,6 +14,7 @@
 //! rasterised (`raster`).
 
 use crate::app::{App, CopyFocus, Pane};
+use crate::i18n::{tr, tr_args};
 use crate::lanes::{self, OscView, Row};
 use crate::oscgeom as g;
 use crate::raster::{self, Canvas, RasterParts};
@@ -262,14 +263,11 @@ pub fn header_name(path: Option<&std::path::Path>) -> String {
     chars[..chars.len().saturating_sub(4)].iter().collect()
 }
 
-/// Header and footer strings (148–152, 145–147).
-const S_NAME: &str = "Наименование осциллограммы: ";
-const S_START: &str = "Начало записи: ";
-const S_DURATION: &str = "Длительность: ";
-const S_STATION: &str = "Станция: ";
-const S_BLOCK: &str = "Номер регистратора: ";
-/// The footer line: the program's own name, nothing else.
-pub(crate) const S_REPORT: &str = "Отчет сформирован программой CASTOR";
+/// The footer line (the strings 145–147 of the header and footer are the `print-header-*` keys): the program's own
+/// name, nothing else, in the interface language.
+pub(crate) fn report_line() -> String {
+    tr("print-footer")
+}
 
 /// The most pixels one band of the supersampled slice raster may have (a few times the A4 page at the slice's
 /// resolution): the rasteriser's accumulator costs 12 bytes a pixel, so this is about 200 MB. A slice taller than that
@@ -540,10 +538,10 @@ impl App {
         // `0x405ce1`); the print window has no printer DC to measure, so ours keeps the fixed pitch on every page
         // (IMPROVEMENTS.md).
         let line = |i: f32| p.with_clip_rect(Rect::from_min_max(Pos2::new(x, logo_top + i * 0.9 * T), Pos2::new(r.right(), logo_top + (i + 1.0) * 0.9 * T)));
-        lanes::bold_text(&line(0.0), Pos2::new(x, logo_top), &format!("{S_NAME}\"{stem}\""), DECOR_FONT, black);
-        let line2 = format!("{S_START}{}, {}   {S_DURATION}{} c.", s.start_date, s.start_time, fvb_core::views::fmt_g(dur));
+        lanes::bold_text(&line(0.0), Pos2::new(x, logo_top), &tr_args("print-header-name", &[("name", stem.as_str().into())]), DECOR_FONT, black);
+        let line2 = tr_args("print-header-times", &[("date", s.start_date.as_str().into()), ("time", s.start_time.as_str().into()), ("duration", fvb_core::views::fmt_g(dur).into())]);
         line(1.0).text(Pos2::new(x, logo_top + 0.9 * T), Align2::LEFT_TOP, line2, DECOR_FONT, black);
-        let line3 = format!("{S_STATION}\"{}\"   {S_BLOCK}\"{}\"", d.osc.station.trim_end(), d.osc.device);
+        let line3 = tr_args("print-header-station", &[("station", d.osc.station.trim_end().into()), ("device", d.osc.device.as_str().into())]);
         line(2.0).text(Pos2::new(x, logo_top + 1.8 * T), Align2::LEFT_TOP, line3, DECOR_FONT, black);
         // Footer: the page number only in jobs of two or more pages (at the
         // right), then
@@ -553,9 +551,10 @@ impl App {
             p.text(Pos2::new(r.right(), r.bottom() + T), Align2::RIGHT_TOP, cur.to_string(), DECOR_FONT, black);
         }
         let width = |s: &str| ctx.fonts(|f| f.layout_no_wrap(s.to_string(), DECOR_FONT, black).size().x);
-        let x = r.center().x - width(S_REPORT) / 2.0;
+        let report = report_line();
+        let x = r.center().x - width(&report) / 2.0;
         let y = r.bottom() + 2.0 * T;
-        p.text(Pos2::new(x, y), Align2::LEFT_TOP, S_REPORT, DECOR_FONT, black);
+        p.text(Pos2::new(x, y), Align2::LEFT_TOP, report, DECOR_FONT, black);
     }
 
     /// Render page `idx` of a job: its scene on the raster target (the picture the previews and, until the vector
@@ -959,7 +958,7 @@ pub mod printmath {
     /// for an empty, negative or otherwise unreadable text.
     pub fn parse_margin_edit(text: &str) -> Option<i32> {
         let lower = text.trim().to_lowercase();
-        let t = lower.strip_suffix("mm").or_else(|| lower.strip_suffix("мм")).unwrap_or(&lower).trim();
+        let t = lower.strip_suffix("mm").or_else(|| lower.strip_suffix("мм" /* not translated: the unit as a user may type it (Russian and Ukrainian spell it alike) */)).unwrap_or(&lower).trim();
         let (int, frac) = match t.find([',', '.']) {
             Some(i) => (&t[..i], &t[i + 1..]),
             None => (t, ""),
@@ -1074,11 +1073,11 @@ pub mod printmath {
     impl RangeError {
         pub fn message(self) -> String {
             match self {
-                RangeError::Empty => "Укажите страницы, например 2-3,9-11.".into(),
-                RangeError::Syntax => "Номера страниц и диапазоны вводятся через запятую, например 2-3,9-11.".into(),
-                RangeError::Zero => "Нумерация страниц начинается с 1.".into(),
-                RangeError::Reversed => "В диапазоне первая страница больше последней.".into(),
-                RangeError::Past(n) => format!("В документе всего страниц: {n}."),
+                RangeError::Empty => crate::i18n::tr("range-empty"),
+                RangeError::Syntax => crate::i18n::tr("range-syntax"),
+                RangeError::Zero => crate::i18n::tr("range-zero"),
+                RangeError::Reversed => crate::i18n::tr("range-reversed"),
+                RangeError::Past(n) => crate::i18n::tr_args("range-past", &[("n", n.into())]),
             }
         }
     }

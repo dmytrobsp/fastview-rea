@@ -197,6 +197,11 @@ pub fn needs_save_prompt(d: &Doc) -> bool {
     d.set.modified && !sto
 }
 
+/// The refusal to write a pre-2013 record as `.cff`, in the interface language.
+fn cff_refusal(_: comtrade::CffRevisionError) -> String {
+    crate::i18n::tr(comtrade::CffRevisionError::KEY)
+}
+
 /// The format `OnSaveDocument` dispatches on (last four characters
 /// lowercased); anything else is refused.
 fn save_kind(p: &std::path::Path) -> Option<&'static str> {
@@ -208,8 +213,8 @@ fn save_kind(p: &std::path::Path) -> Option<&'static str> {
 /// record path's last four characters): string 569 (`.cfg`, `.cff`). The
 /// original lists string 394 (`.cfg`, `.osc`) for an `.osc` record, 399 for a
 /// `.zip`; we open neither (#59), so there is one list.
-pub fn save_filters() -> [(&'static str, &'static str); 2] {
-    [("Осциллограммы COMTRADE (*.cfg)", "cfg"), ("Осциллограммы COMTRADE'13 (*.cff)", "cff")]
+pub fn save_filters() -> [(String, &'static str); 2] {
+    [(crate::i18n::tr("filter-save-cfg"), "cfg"), (crate::i18n::tr("filter-save-cff"), "cff")]
 }
 
 /// The name after OK (`0x448208`–`0x448368`): lowered, tested against
@@ -883,7 +888,7 @@ impl Doc {
             }
             let show_primary = d.primary_values();
             if let Err(e) = d.run_batch(show_primary) {
-                alerts.push(e.to_string());
+                alerts.push(e.text(&crate::i18n::tr));
             }
         }
         // The section reader `0x427d20` ends in the per-channel recompute `0x428490` (`0x427f06`), which adds the step
@@ -984,7 +989,7 @@ impl App {
     pub fn load_settings_command(&mut self) {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
         let serial = self.docs[ai].serial;
-        let dlg = crate::dialogs::file_dialog().add_filter("Настройки осциллограммы CASTOR (*.set)", &["set"]).add_filter("Все файлы (*.*)", &["*"]);
+        let dlg = crate::dialogs::file_dialog().add_filter(crate::i18n::tr("filter-set"), &["set"]).add_filter(crate::i18n::tr("filter-all-files"), &["*"]);
         self.pick(crate::sysdlg::Job::Open(dlg), move |app, _, picked| {
             // The document the command was given for, if it is still open.
             if let (Some((path, _)), Some(ai)) = (picked, app.doc_by_serial(serial)) {
@@ -1008,8 +1013,8 @@ impl App {
     /// `OnSaveDocument` (`0x44c940`): write the record when the target is not
     /// the document's own file, then its `.set`; clear the modified flag.
     pub fn save_doc_to(&mut self, di: usize, target: &std::path::Path) -> Result<(), String> {
-        let d = self.docs.get(di).ok_or("Нет осциллограммы для сохранения.")?;
-        let kind = save_kind(target).ok_or_else(|| format!("{} - неизвестный формат", target.display()))?;
+        let d = self.docs.get(di).ok_or_else(|| crate::i18n::tr("status-no-record-save"))?;
+        let kind = save_kind(target).ok_or_else(|| crate::i18n::tr_args("error-unknown-format", &[("path", target.display().to_string().into())]))?;
         // `0x44d772`: the record path (never updated, case-sensitive
         // `wcscmp`) — the same file names the record's files are not
         // rewritten; the `.hdr` is written either way.
@@ -1018,7 +1023,7 @@ impl App {
             match kind {
                 ".cff" => {
                     let (rec, no) = d.file_record();
-                    let bytes = comtrade::write_cff_numbered(&rec, &d.cff_sections(), d.codepage, &no).map_err(|e| e.to_string())?;
+                    let bytes = comtrade::write_cff_numbered(&rec, &d.cff_sections(), d.codepage, &no).map_err(cff_refusal)?;
                     std::fs::write(target, bytes).map_err(|e| e.to_string())?;
                 }
                 _ => {
@@ -1099,7 +1104,7 @@ impl App {
     /// Сохранить как (57604): the file dialog, then `OnSaveDocument`.
     pub fn save_active_as(&mut self) {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else {
-            self.status = "Нет осциллограммы для сохранения.".into();
+            self.status = crate::i18n::tr("status-no-record-save");
             return;
         };
         self.ask_save_as(ai, |_, _, _| {});
@@ -1383,7 +1388,7 @@ impl App {
             .resizable(false)
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                match crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Question, &format!("Сохранить изменения в {title}?"), &["Да", "Нет", "Отмена"]) {
+                match crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Question, &crate::i18n::tr_args("prompt-save-changes", &[("title", title.as_str().into())]), &[&crate::i18n::tr("btn-yes"), &crate::i18n::tr("btn-no"), &crate::i18n::tr("btn-cancel")]) {
                     Some(0) => answer = Some(Some(true)),
                     Some(1) => answer = Some(Some(false)),
                     Some(_) => answer = Some(None),
@@ -1713,7 +1718,7 @@ mod tests {
         app.docs[di].selection = [ChanKey::Computed(0)].into();
         assert!(!app.active_doc().unwrap().can_copy(), "the original's «Копировать» is disabled for it");
         app.copy_channels_for_merge();
-        assert_eq!(app.status, "Не выбраны каналы для копирования.");
+        assert_eq!(app.status, "Не вибрано канали для копіювання.");
         assert_eq!(app.docs[di].file_record().1.analog, Vec::<usize>::new(), "no lane, the plain numbering");
         app.docs[di].selection = [ChanKey::Analog(1)].into();
         app.copy_channels_for_merge();
@@ -1775,7 +1780,7 @@ mod tests {
         let sec = t.section(&d.computed[j].name).expect("the lane's section");
         assert_eq!((sec.get_str("PrimaryMul", ""), sec.get_str("SecondaryMul", "")), ("1234.000000".to_string(), "5.000000".to_string()));
         let hdr = d.hdr.clone().unwrap();
-        assert_eq!(hdr.matches("Имя осциллограммы: rec.cfg\r\n").count(), 2, "{hdr}");
+        assert_eq!(hdr.matches(format!("{}: rec.cfg\r\n", crate::i18n::tr("merge-header-name")).as_str()).count(), 2, "{hdr}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2162,6 +2167,16 @@ mod tests {
     fn plain_doc(cfg: &Path) -> Doc {
         let (osc, _) = fvb_core::comtrade::load_progress(cfg, Encoding::Cp1251, None).map(|o| (o, ())).unwrap();
         Doc::new(osc, "r".into())
+    }
+
+    /// The `.cff` revision refusal is a key with a text in both languages (it was the Display's English).
+    #[test]
+    fn the_cff_revision_error_is_a_key_in_both_languages() {
+        let _g = crate::i18n::isolate();
+        assert!(crate::i18n::set_language("uk"));
+        assert!(cff_refusal(comtrade::CffRevisionError).contains("лише осцилограми"));
+        assert!(crate::i18n::set_language("en"));
+        assert!(cff_refusal(comtrade::CffRevisionError).contains("can only store records"));
     }
 
     /// A `.cff` record opens with the same single counted build.
