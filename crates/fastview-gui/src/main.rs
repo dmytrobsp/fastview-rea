@@ -1362,16 +1362,16 @@ impl App {
         self.keep_focus_rects.push(ribbon.response.rect);
         // The frame's client area shows the splitter brush between its bars.
         let strip = theme::SPLITTER;
-        egui::TopBottomPanel::top("fv_under_ribbon").exact_height(6.0).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |_| {});
+        egui::TopBottomPanel::top("fv_under_ribbon").exact_height(dpi::s(6.0)).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |_| {});
         // The merge bar (CMergeBar), shown after a paste — docked under the
         // ribbon, 62 px with its lines, then 8 px of the brush (VM).
         if self.merge.is_some() {
             egui::TopBottomPanel::top("mergebar")
-                .exact_height(62.0)
+                .exact_height(dpi::s(62.0))
                 .show_separator_line(false)
                 .frame(egui::Frame::none().fill(pal.window))
                 .show(ctx, |ui| self.merge_bar_ui(ui));
-            egui::TopBottomPanel::top("fv_under_mergebar").exact_height(8.0).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |_| {});
+            egui::TopBottomPanel::top("fv_under_mergebar").exact_height(dpi::s(8.0)).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |_| {});
         }
 
         // The bottom edge's strip is the last row, under the status row.
@@ -2849,13 +2849,13 @@ mod window_tests {
         assert_eq!(small, min_client_at(192), "the clamped first run is exactly the smallest window");
     }
 
-    /// #147: on a first run's frame ours' MDI area at every display scale. The widths are the original's (230, 230,
-    /// 229); the heights, 179 / 152 / 126, were the original's 140 / 113 / 86 plus the room of the parameters bar
+    /// #147: on a first run's frame ours' MDI area at every display scale. The widths were the original's (230, 230,
+    /// 229) until the docking chrome's dividers grew with the display (#155: 230, 228, 226); the heights, 179 / 152 / 126, were the original's 140 / 113 / 86 plus the room of the parameters bar
     /// removed in 0.7.3 (#319) and are now set by the 18 pt status bar and the 23 pt tab strip of the CASTOR layout.
     #[test]
     fn a_first_runs_mdi_area_is_the_originals_at_every_scale() {
         // (the heights were pinned under the old ribbon; the CASTOR ribbon's height replaces it: the area starts 6 px under it)
-        for (dpi, work, want) in [(96u32, [1280.0, 752.0], 230.0), (120, [1280.0, 740.0], 230.0), (144, [1280.0, 728.0], 229.0)] {
+        for (dpi, work, want) in [(96u32, [1280.0, 752.0], 230.0), (120, [1280.0, 740.0], 228.0), (144, [1280.0, 728.0], 226.0)] {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
@@ -2863,7 +2863,7 @@ mod window_tests {
             let [w, h] = first_run_client(work, dpi);
             frames(&mut app, &ctx, Vec2::new(w, h), vec![vec![]; 4]);
             assert_eq!(app.mdi_area.width(), want, "dpi {dpi}: {:?}", app.mdi_area);
-            assert_eq!(app.mdi_area.top(), ribbon::total_h() + 6.0, "dpi {dpi}: {:?}", app.mdi_area);
+            assert_eq!(app.mdi_area.top(), ribbon::total_h() + dpi::s(6.0), "dpi {dpi}: {:?}", app.mdi_area);
         }
         dpi::set(96);
     }
@@ -2891,11 +2891,12 @@ mod window_tests {
     /// #147: restored maximised after the first run, ours' MDI area is 566 × 398, 568 × 373, 571 × 350 at 100 / 125 /
     /// 150 % (the original's heights 359 / 334 / 310 plus the removed parameters bar, #319; the maximised frame's client the work
     /// area, Частотная keeping the half of the first-run span).
+    /// With the dividers grown with the display (#155) the widths are 566, 566, 568.
     #[test]
     fn a_maximised_frames_mdi_area_is_the_originals_at_every_scale() {
         // (the heights were pinned under the old ribbon; the CASTOR ribbon's height replaces it: the area runs from 6 px
         // under it to the status bar)
-        for (dpi, work, want) in [(96u32, [1280.0, 752.0], 566.0), (120, [1280.0, 740.0], 568.0), (144, [1280.0, 728.0], 571.0)] {
+        for (dpi, work, want) in [(96u32, [1280.0, 752.0], 566.0), (120, [1280.0, 740.0], 566.0), (144, [1280.0, 728.0], 568.0)] {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
@@ -2908,7 +2909,7 @@ mod window_tests {
                 let _ = ctx.run(raw, |ctx| app.frame_ui(ctx));
             }
             assert_eq!(app.mdi_area.width(), want, "dpi {dpi}: {:?}", app.mdi_area);
-            assert_eq!(app.mdi_area.top(), ribbon::total_h() + 6.0, "dpi {dpi}: {:?}", app.mdi_area);
+            assert_eq!(app.mdi_area.top(), ribbon::total_h() + dpi::s(6.0), "dpi {dpi}: {:?}", app.mdi_area);
         }
         dpi::set(96);
     }
@@ -5305,6 +5306,69 @@ mod window_tests {
         w.idle(2);
         assert!(w.app.merge.is_none(), "the bar hidden");
         assert_eq!(w.app.docs[ai].computed.len(), n, "the paste undone");
+    }
+
+    /// #155: the merge bar's stored close rectangle is the one `caption_close` draws, at every display scale — a
+    /// click at either corner just inside it closes the bar (the stored one was 20 px from the right and 17 square
+    /// at any scale, so above 100 % its far corner lay outside the drawn button).
+    #[test]
+    fn the_merge_bars_close_rect_is_where_it_is_drawn_at_every_scale() {
+        use egui::PointerButton::Primary;
+        for dpi in [96, 120, 144, 158] {
+            for corner in [0, 1] {
+                dpi::set(dpi);
+                let mut w = Win::new();
+                let ai = w.app.active.unwrap();
+                w.app.docs[ai].selection = [app::ChanKey::Analog(0)].into_iter().collect();
+                w.app.copy_channels_for_merge();
+                w.app.paste_channels_for_merge();
+                w.idle(3);
+                let r = w.app.merge.as_ref().and_then(|m| m.close).expect("the close button drawn");
+                assert_eq!(r.size(), Vec2::splat(dpi::s(17.0)), "{dpi}: 17 px square at 100 %");
+                let at = if corner == 0 { r.min + Vec2::splat(1.0) } else { r.max - Vec2::splat(1.0) };
+                w.press(Primary, at, at);
+                assert!(w.app.merge.is_none(), "{dpi}: a click inside the stored rect (corner {corner}) closes the bar");
+            }
+        }
+        dpi::set(96);
+    }
+
+    /// #155: the docked block's divider grip (the 4 px strip beside the view) and the MDI groups' resize edge are as
+    /// wide as they are drawn at 165 % (158 dpi): the pointer on them shows the resize cursor, a pixel outside does
+    /// not.
+    #[test]
+    fn the_dividers_hit_where_they_are_drawn_at_165_percent() {
+        use docking::Unit;
+        use egui::CursorIcon::{ResizeHorizontal, ResizeVertical};
+        for dpi in [96, 158] {
+            dpi::set(dpi);
+            let mut w = Win::new();
+            let pane = w.app.dock_rects[Unit::Vector as usize].expect("the docked group");
+            let div = dpi::s(docking::DIVIDER_PX);
+            let y = pane.center().y;
+            // The grip lies on the pane's left side (a right-docked block), `div` wide.
+            assert_eq!(w.run(vec![egui::Event::PointerMoved(Pos2::new(pane.left() - div + 1.0, y))]), ResizeHorizontal, "{dpi}: the grip's far edge");
+            assert_eq!(w.run(vec![egui::Event::PointerMoved(Pos2::new(pane.left() - 1.0, y))]), ResizeHorizontal, "{dpi}: against the pane");
+            assert_ne!(w.run(vec![egui::Event::PointerMoved(Pos2::new(pane.left() - div - 2.0, y))]), ResizeHorizontal, "{dpi}: past the grip");
+            // Two groups: the edge after the first.
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Demo);
+            w.app.dispatch(app::Command::Demo);
+            w.app.mdi_vertical = true;
+            w.idle(2);
+            let last = w.app.docs.len() - 1;
+            w.app.drop_doc_tab(last, Pos2::new(w.app.mdi_wins[0].right() - 100.0, w.app.mdi_wins[0].center().y));
+            w.idle(3);
+            assert!(w.app.group_count() >= 2, "{dpi}: two groups");
+            let win = w.app.mdi_wins[0];
+            let edge = mdi::edge_w();
+            let y = win.center().y;
+            assert_eq!(w.run(vec![egui::Event::PointerMoved(Pos2::new(win.right() - edge + 1.0, y))]), ResizeHorizontal, "{dpi}: the edge's far side");
+            assert_eq!(w.run(vec![egui::Event::PointerMoved(Pos2::new(win.right() - 1.0, y))]), ResizeHorizontal, "{dpi}: its near side");
+            assert_ne!(w.run(vec![egui::Event::PointerMoved(Pos2::new(win.right() - edge - 2.0, y))]), ResizeHorizontal, "{dpi}: before the edge");
+            let _ = ResizeVertical;
+        }
+        dpi::set(96);
     }
 
     /// #231: the undo of a lane paste leaves the merge bar up, and so does the redo (the original keeps the bar

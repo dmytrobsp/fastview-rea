@@ -13,13 +13,29 @@ use crate::app::App;
 use eframe::egui::{Pos2, Rect};
 
 /// The resize edge every group but the last carries inside its window
-/// (`0x1013d5dd`): a 1 px line, then this much of the face; its child area
-/// stops short of it.
-pub const SPLIT: f32 = 4.0;
+/// (`0x1013d5dd`): a 1 px line, then this much of the face (4 px at 100 %,
+/// scaled with the display); its child area stops short of it.
+pub fn split() -> f32 {
+    crate::dpi::s(4.0)
+}
+
+/// The whole resize edge: its 1 px line (a hairline at every scale) and the
+/// face.
+pub fn edge_w() -> f32 {
+    1.0 + split()
+}
+
+/// How far a group's own part stops short of its window, under the edge
+/// (2 px at 100 %).
+pub fn short() -> f32 {
+    crate::dpi::s(2.0)
+}
 
 /// The hot zone along a group's right (bottom) edge, and the least a group
-/// keeps by its edge (`+0x29b8`, `+0x29b4`: 40).
-const ZONE: f32 = 40.0;
+/// keeps by its edge (`+0x29b8`, `+0x29b4`: 40 px at 100 %).
+pub fn zone() -> f32 {
+    crate::dpi::s(40.0)
+}
 
 /// Where a dragged tab would go.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,8 +100,8 @@ impl App {
         }
         self.mdi_vertical = vertical;
         let w = self.mdi_widths[g];
-        let edge = if g + 1 < self.mdi_widths.len() { SPLIT } else { 0.0 };
-        let half = ((w - edge - 4.0) / 2.0).floor();
+        let edge = if g + 1 < self.mdi_widths.len() { split() } else { 0.0 };
+        let half = ((w - edge - crate::dpi::s(4.0)) / 2.0).floor();
         self.mdi_widths[g] = w - half;
         self.mdi_widths.insert(g + 1, half);
         for d in self.docs.iter_mut().filter(|d| d.mdi_group > g) {
@@ -147,7 +163,7 @@ impl App {
         let mut at = 0.0;
         for g in 0..n {
             let w = if g + 1 == n { len - at } else { (len * (100.0 * self.mdi_widths[g] / total.max(1.0)).ceil() / 100.0).floor() };
-            self.mdi_widths[g] = w.max(ZONE);
+            self.mdi_widths[g] = w.max(zone());
             at += self.mdi_widths[g];
         }
     }
@@ -185,7 +201,7 @@ impl App {
         // lies over its far border and its child's frame (VM: the view's
         // sunken edge ends 6 px in, then the edge's line).
         let v = self.mdi_vertical;
-        self.mdi_rects = self.mdi_wins.iter().enumerate().map(|(g, &w)| if g + 1 == n { w } else if v { w.with_max_x(w.right() - 2.0) } else { w.with_max_y(w.bottom() - 2.0) }).collect();
+        self.mdi_rects = self.mdi_wins.iter().enumerate().map(|(g, &w)| if g + 1 == n { w } else if v { w.with_max_x(w.right() - short()) } else { w.with_max_y(w.bottom() - short()) }).collect();
     }
 
     /// The edge after group `g` let go `d` px along the axis: only the two
@@ -193,7 +209,7 @@ impl App {
     pub fn drag_split(&mut self, g: usize, d: f32) {
         if g + 1 < self.mdi_widths.len() {
             let total = self.mdi_widths[g] + self.mdi_widths[g + 1];
-            let a = (self.mdi_widths[g] + d).round().clamp(ZONE, (total - ZONE).max(ZONE));
+            let a = (self.mdi_widths[g] + d).round().clamp(zone(), (total - zone()).max(zone()));
             self.mdi_widths[g] = a;
             self.mdi_widths[g + 1] = total - a;
         }
@@ -212,7 +228,8 @@ impl App {
         let h = self.mdi_wins.iter().position(|r| r.contains(at))?;
         let win = self.mdi_wins[h];
         let vertical = if self.group_count() > 1 { self.mdi_vertical } else { win.right() - at.x < win.bottom() - at.y };
-        let hot = if vertical { at.x >= win.right() - ZONE } else { at.y >= win.bottom() - ZONE };
+        let zone = zone();
+        let hot = if vertical { at.x >= win.right() - zone } else { at.y >= win.bottom() - zone };
         if hot && !(h == src && self.group_len(src) == 1) {
             let half = if vertical {
                 Rect::from_min_max(Pos2::new(win.right() - (win.width() / 2.0).floor(), win.top()), win.max)
@@ -353,5 +370,31 @@ mod tests {
         assert_eq!(app.group_front(0), Some(1));
         app.close_doc_now(lone);
         assert_eq!((app.group_count(), app.docs.len()), (1, 2));
+    }
+
+    /// #155: the hot zone, the least a group keeps and the resize edge's face grow with the display (40 / 4 px at
+    /// 100 %; 165 % = 158 dpi), the edge's line stays a pixel; the layout and the drop preview use them.
+    #[test]
+    fn the_zone_and_the_edge_follow_the_display_scale() {
+        use super::Drop;
+        for dpi in [96, 158] {
+            crate::dpi::set(dpi);
+            let (zone, split, short) = (super::zone(), super::split(), super::short());
+            assert_eq!((zone, split, short, super::edge_w()), (crate::dpi::s(40.0), crate::dpi::s(4.0), crate::dpi::s(2.0), 1.0 + crate::dpi::s(4.0)), "{dpi}");
+            let mut app = three();
+            // Just inside the zone offers the far half; just outside offers nothing.
+            let (r, _) = app.drop_preview(2, pos2(1552.0 - zone + 1.0, 300.0)).expect("inside the zone");
+            assert_eq!(r, Drop::Split { g: 0, vertical: true }, "{dpi}");
+            assert_eq!(app.drop_preview(2, pos2(1552.0 - zone - 1.0, 300.0)), None, "{dpi}: outside the zone");
+            // An edge drag keeps `zone` each side.
+            app.drop_doc_tab(2, pos2(700.0, 700.0));
+            app.layout_groups(Rect::from_min_size(pos2(0.0, 0.0), vec2(1552.0, 1000.0)));
+            app.drag_split(0, -5000.0);
+            assert_eq!(app.mdi_widths, [zone, 1552.0 - zone], "{dpi}");
+            // The window's own part stops `short` short of it.
+            app.layout_groups(Rect::from_min_size(pos2(0.0, 0.0), vec2(1552.0, 1000.0)));
+            assert_eq!(app.mdi_wins[0].right() - app.mdi_rects[0].right(), short, "{dpi}");
+        }
+        crate::dpi::set(96);
     }
 }
