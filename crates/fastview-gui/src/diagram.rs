@@ -235,12 +235,9 @@ impl PlaneView {
     /// at the current zoom (`ppu_at(z)`), scaled by z′ / z, times the
     /// larger characteristic extent stays under 400 px — an empty plane has
     /// no finite scale and refuses both; at `z′ ≤ 1` the pans reset to 0.
-    pub fn zoom(&mut self, zoom_in: bool, char_max: f64, ppu_at: impl Fn(f64) -> Option<f64>) -> bool {
-        self.zoom_k(zoom_in, char_max, ppu_at, 1.0)
-    }
-
-    /// [`zoom`](Self::zoom) with the 400 px gate scaled by `k` (the display scale on screen, 1 on paper).
-    pub fn zoom_k(&mut self, zoom_in: bool, char_max: f64, ppu_at: impl Fn(f64) -> Option<f64>, k: f64) -> bool {
+    ///
+    /// The 400 px gate is scaled by `k` (the display scale on screen, 1 on paper).
+    pub fn zoom(&mut self, zoom_in: bool, char_max: f64, ppu_at: impl Fn(f64) -> Option<f64>, k: f64) -> bool {
         let z = self.z * if zoom_in { 1.5 } else { 0.6666666666666666 };
         let Some(ppu) = ppu_at(self.z) else { return false };
         let px = ppu * z / self.z * char_max;
@@ -421,8 +418,8 @@ pub struct VectorLayout {
 
 /// `rect` = (left, top, right, bottom); `m` = 6·s, `cy` the font's "Ay"
 /// height, `h` = ⌊3·cy/2⌋, `off` the header box's x offset, `count` the
-/// shown phasors, `ten` the header's top offset (10, scaled on screen).
-pub fn vector_layout((left, top, right, bottom): (f32, f32, f32, f32), m: f32, cy: f32, h: f32, off: f32, count: usize, values: bool, ten: f32) -> VectorLayout {
+/// shown phasors; `(m, ten)`: the margin and the header's top offset (10, scaled on screen).
+pub fn vector_layout((left, top, right, bottom): (f32, f32, f32, f32), (m, ten): (f32, f32), cy: f32, h: f32, off: f32, count: usize, values: bool) -> VectorLayout {
     let table = values && (count as f32 + 6.0) * h < bottom - top;
     let b = if table { bottom - 2.0 * m - count as f32 * (m + cy) } else { bottom - (m + cy) };
     let w = right - left;
@@ -837,12 +834,12 @@ mod tests {
     fn vector_layout_clears_the_header() {
         // 400 × 300, legend band: b = 300 − (6 + 14); the header corner
         // (250 − 6, 58) bounds R to 112; centre y min(274 − 112, 140 + 20).
-        let l = vector_layout((0.0, 0.0, 400.0, 300.0), 6.0, 14.0, 21.0, 250.0, 3, false, 10.0);
+        let l = vector_layout((0.0, 0.0, 400.0, 300.0), (6.0, 10.0), 14.0, 21.0, 250.0, 3, false);
         assert_eq!((l.b, l.table, l.r, l.cx, l.cy), (280.0, false, 112.0, 200.0, 160.0));
         // The values table: 2m + 3·(m + cy) high while (3 + 6)·h fits.
-        let t = vector_layout((0.0, 0.0, 400.0, 300.0), 6.0, 14.0, 21.0, 250.0, 3, true, 10.0);
+        let t = vector_layout((0.0, 0.0, 400.0, 300.0), (6.0, 10.0), 14.0, 21.0, 250.0, 3, true);
         assert_eq!((t.b, t.table), (228.0, true));
-        assert!(!vector_layout((0.0, 0.0, 400.0, 150.0), 6.0, 14.0, 21.0, 250.0, 3, true, 10.0).table, "no room: the legend");
+        assert!(!vector_layout((0.0, 0.0, 400.0, 150.0), (6.0, 10.0), 14.0, 21.0, 250.0, 3, true).table, "no room: the legend");
     }
 
     #[test]
@@ -916,14 +913,14 @@ mod tests {
         let mut v = PlaneView { ox: 4, oy: -2, ..Default::default() };
         let ppu = |z: f64| Some(20.0 * z);
         // 10 Ω at 20 px/Ω × 1.5 = 300 px < 400: accepted.
-        assert!(v.zoom(true, 10.0, ppu));
+        assert!(v.zoom(true, 10.0, ppu, 1.0));
         assert_eq!(v.z, 1.5);
         // 30 px/Ω × 1.5 × 10 Ω = 450 px: refused.
-        assert!(!v.zoom(true, 10.0, ppu));
+        assert!(!v.zoom(true, 10.0, ppu, 1.0));
         // The gate holds both ways: no finite scale refuses a zoom-out too.
-        assert!(!v.zoom(false, 0.0, |_| None), "no finite scale: refused");
-        assert!(!v.zoom(false, 30.0, ppu), "30 px/Ω × ⅔ × 30 Ω = 600 px: refused");
-        assert!(v.zoom(false, 10.0, ppu));
+        assert!(!v.zoom(false, 0.0, |_| None, 1.0), "no finite scale: refused");
+        assert!(!v.zoom(false, 30.0, ppu, 1.0), "30 px/Ω × ⅔ × 30 Ω = 600 px: refused");
+        assert!(v.zoom(false, 10.0, ppu, 1.0));
         assert_eq!(v.z, 1.0, "1.5 × 0.666… rounds to 1");
         assert_eq!((v.ox, v.oy), (0, 0), "z ≤ 1 resets the pans");
     }

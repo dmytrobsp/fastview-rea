@@ -158,8 +158,8 @@ fn the_zoom_limits_scale_on_screen_only() {
     // 400 px zoom-in gate: ×1.5 of 300 px is 450.
     let ppu = |_: f64| Some(10.0);
     let mut v = PlaneView::default();
-    assert!(!v.zoom_k(true, 30.0, ppu, 1.0), "450 px against 400");
-    assert!(v.zoom_k(true, 30.0, ppu, 1.65), "450 px against 660");
+    assert!(!v.zoom(true, 30.0, ppu, 1.0), "450 px against 400");
+    assert!(v.zoom(true, 30.0, ppu, 1.65), "450 px against 660");
     // On paper the printed page keeps 800 · s in device pixels, i.e. 800 in points.
     crate::dpi::set(DPI_165);
     assert_eq!(with_print_scale(Some(3.0), None, dk), 1.0);
@@ -213,8 +213,8 @@ fn the_vectors_dotted_rings_and_radials_are_pens_of_the_display() {
 
 #[test]
 fn the_vector_layout_leaves_the_header_its_scaled_offset() {
-    let a = dg::vector_layout((0.0, 0.0, 400.0, 300.0), 6.0, 14.0, 21.0, 250.0, 3, false, 10.0);
-    let b = dg::vector_layout((0.0, 0.0, 400.0, 300.0), 6.0, 14.0, 21.0, 250.0, 3, false, 16.0);
+    let a = dg::vector_layout((0.0, 0.0, 400.0, 300.0), (6.0, 10.0), 14.0, 21.0, 250.0, 3, false);
+    let b = dg::vector_layout((0.0, 0.0, 400.0, 300.0), (6.0, 16.0), 14.0, 21.0, 250.0, 3, false);
     assert!(b.r <= a.r, "{} {}", a.r, b.r);
 }
 

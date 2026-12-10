@@ -1091,7 +1091,7 @@ impl App {
             DiagCmd::Reload => self.reload_bases(),
             DiagCmd::Zoom(zin) => {
                 if let Some(g) = self.diag.geom[gi] {
-                    self.plane_view(diff).zoom_k(zin, g.char_max, |z| g.ppu_at(z), f64::from(dk()));
+                    self.plane_view(diff).zoom(zin, g.char_max, |z| g.ppu_at(z), f64::from(dk()));
                 }
             }
             DiagCmd::Pan(x_axis, delta) => {
@@ -1511,7 +1511,7 @@ impl App {
                 let g = PlaneGeom { w, h, pan, max, char_max: char_ext, gate };
                 match dg::wheel_action(delta > 0.0, (mods.ctrl || mods.command) && !buttons, mods.shift && !buttons) {
                     WheelAct::Zoom(zin) => {
-                        view.zoom_k(zin, char_ext, |z| g.ppu_at(z), f64::from(dk()));
+                        view.zoom(zin, char_ext, |z| g.ppu_at(z), f64::from(dk()));
                     }
                     WheelAct::PanX(d) => {
                         view.pan(true, d, lim.0);
@@ -1603,7 +1603,7 @@ impl App {
         let sq = (4.0 * cy * s / 5.0).floor() / s;
         let rect = (full.left(), full.top(), full.right(), full.bottom());
         let off = vector_header_off(&painter, full, [u_scale, i_scale]);
-        let lay = dg::vector_layout(rect, m, cy, h, off, shown.len(), show_values, ds(10.0));
+        let lay = dg::vector_layout(rect, (m, ds(10.0)), cy, h, off, shown.len(), show_values);
         let black = dev_pen(s, Color32::BLACK);
         let swatch = |r: Rect, col: Color32| {
             painter.rect_filled(r, 0.0, col);
