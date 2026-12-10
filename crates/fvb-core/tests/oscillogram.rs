@@ -134,8 +134,8 @@ fn line_voltages_from_phase() {
 fn analysis_detects_phases_and_computes_symmetric() {
     use fvb_core::analysis::Analysis;
     let rec = comtrade::parse(
-        include_str!("../../../assets/demo/demo_fault.cfg"),
-        include_bytes!("../../../assets/demo/demo_fault.dat"),
+        include_str!("../../../assets/demo/demo_fault.uk.cfg"),
+        include_bytes!("../../../assets/demo/demo_fault.uk.dat"),
     )
     .expect("demo");
     let an = Analysis::compute(&rec);
@@ -159,8 +159,8 @@ fn analysis_detects_phases_and_computes_symmetric() {
 fn analysis_phase_phase_and_differential() {
     use fvb_core::analysis::Analysis;
     let rec = comtrade::parse(
-        include_str!("../../../assets/demo/demo_fault.cfg"),
-        include_bytes!("../../../assets/demo/demo_fault.dat"),
+        include_str!("../../../assets/demo/demo_fault.uk.cfg"),
+        include_bytes!("../../../assets/demo/demo_fault.uk.dat"),
     )
     .expect("demo");
     let an = Analysis::compute(&rec);
@@ -176,8 +176,8 @@ fn analysis_phase_phase_and_differential() {
 #[test]
 fn comtrade_write_round_trips() {
     let rec = comtrade::parse(
-        include_str!("../../../assets/demo/demo_fault.cfg"),
-        include_bytes!("../../../assets/demo/demo_fault.dat"),
+        include_str!("../../../assets/demo/demo_fault.uk.cfg"),
+        include_bytes!("../../../assets/demo/demo_fault.uk.dat"),
     )
     .expect("demo");
     let (cfg, dat) = comtrade::write(&rec, comtrade::Encoding::Cp1251);
@@ -199,8 +199,8 @@ fn comtrade_write_round_trips() {
 fn calc_ib_from_ia_ic_when_isolated() {
     use fvb_core::analysis::Analysis;
     let rec = comtrade::parse(
-        include_str!("../../../assets/demo/demo_fault.cfg"),
-        include_bytes!("../../../assets/demo/demo_fault.dat"),
+        include_str!("../../../assets/demo/demo_fault.uk.cfg"),
+        include_bytes!("../../../assets/demo/demo_fault.uk.dat"),
     )
     .expect("demo");
     let mut an = Analysis::compute(&rec);

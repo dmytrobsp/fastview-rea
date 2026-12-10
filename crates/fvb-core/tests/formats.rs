@@ -3,8 +3,8 @@
 
 use fvb_core::comtrade::{self, parse_cff, write_cff, CffSections, ComtradeError, Encoding};
 
-const CFG: &str = include_str!("../../../assets/demo/demo_fault.cfg");
-const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.dat");
+const CFG: &str = include_str!("../../../assets/demo/demo_fault.uk.cfg");
+const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.uk.dat");
 
 fn demo() -> comtrade::Oscillogram {
     comtrade::parse(CFG, DAT).unwrap()

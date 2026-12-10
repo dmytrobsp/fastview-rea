@@ -1617,9 +1617,9 @@ mod tests {
         let p = ch.parameters[0].name.clone();
         let value = "12.345";
         assert_ne!(ch.default_settings().get(&p).map(String::as_str), Some(value), "a non-default уставка");
-        let old_name = format!("XYZ - {}", blk.name);
+        let old_name = format!("XYZ - {}", blk.id);
         let mut tree = recset::SetTree::default();
-        recset::write_block(tree.section_mut("Circle Chart"), &old_name, &[(ch.name.clone(), true, vec![(p.clone(), value.to_string())])]);
+        recset::write_block(tree.section_mut("Circle Chart"), &old_name, &[(ch.id.clone(), true, vec![(p.clone(), value.to_string())])]);
         std::fs::write(dir.join("rec.set"), tree.to_file_bytes()).unwrap();
         let di = open(&mut app, &cfg);
         app.refresh_blocks();
@@ -1633,8 +1633,8 @@ mod tests {
         // A block save (any edit, or the «Тип блока» click) writes the new name and keeps the уставка.
         app.save_block();
         let sec = app.docs[di].set.tree.section("Circle Chart").unwrap();
-        assert_eq!(sec.get_str("SelectedBlock", ""), blk.name);
-        let saved = recset::saved_char(Some(sec), &ch.name).and_then(|c| c.child(&p)).map(|n| n.get_str("value", ""));
+        assert_eq!(sec.get_str("SelectedBlock", ""), blk.id);
+        let saved = recset::saved_char(Some(sec), &ch.id).and_then(|c| c.child(&p)).map(|n| n.get_str("value", ""));
         assert_eq!(saved.as_deref(), Some(value));
         // A name matching nothing, prefixed or not, stays «Нет» with its text.
         app.docs[di].set.tree.section_mut("Circle Chart").set_str("SelectedBlock", "XYZ - Нет такого");

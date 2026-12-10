@@ -1,7 +1,7 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <blocks>
-   <block name="Защита линий">
-   <characteristic name="ДЗ 1 ступень" dimension="OHM">
+   <block id="Защита линий" name="Line protection">
+   <characteristic id="ДЗ 1 ступень" name="Distance protection, stage 1" dimension="OHM">
       <parameter name="ДЗ1_тип" default="2"/>
       <parameter name="ДЗ1_Zcp" default="10.0"/>
       <parameter name="ДЗ1_Фл" default="50"/>
@@ -88,7 +88,7 @@
         <line k="-knv*Load" b="0" type="1"/>
 </polygon>
   </characteristic> 
-   <characteristic name="ДЗ 2 ступень" dimension="OHM">
+   <characteristic id="ДЗ 2 ступень" name="Distance protection, stage 2" dimension="OHM">
       <parameter name="ДЗ2_тип" default="1"/>
       <parameter name="ДЗ2_Zcp" default="10.0"/>
       <parameter name="ДЗ2_Фл" default="50"/>
@@ -174,7 +174,7 @@
         <line k="-knv*Load" b="0" type="1"/>
 </polygon>
   </characteristic> 
-   <characteristic name="ДЗ 3 ступень" dimension="OHM">
+   <characteristic id="ДЗ 3 ступень" name="Distance protection, stage 3" dimension="OHM">
       <parameter name="ДЗ3_тип" default="3"/>
       <parameter name="ДЗ3_Zcp" default="10.0"/>
       <parameter name="ДЗ3_Фл" default="50"/>
@@ -271,7 +271,7 @@
 </polygon>
   </characteristic>
  
-   <characteristic name="Резервная защита трансформаторов отпаечных ПС" dimension="OHM">
+   <characteristic id="Резервная защита трансформаторов отпаечных ПС" name="Backup protection of tap-substation transformers" dimension="OHM">
       <parameter name="РЗТ_R" default="10"/>
       <parameter name="РЗТ_Ф" default="60"/>
       <parameter name="Верхняя_граница" default="20"/>
@@ -293,8 +293,8 @@
  </block>
  
 
- <block name="Защита генераторов">
-    <characteristic name="1 ступень резервной дистанционной защиты" dimension="OHM">
+ <block id="Защита генераторов" name="Generator protection">
+    <characteristic id="1 ступень резервной дистанционной защиты" name="Backup distance protection, stage 1" dimension="OHM">
       <parameter name="РДЗ_Zср1" default="10.0"/>
       <parameter name="РДЗ_Zсм1" default="1.0"/>
       <parameter name="РДЗ_Ф1" default="45.0"/>
@@ -302,7 +302,7 @@
       <circle mode="on" radius="(РДЗ_Zср1+РДЗ_Zсм1)/2" xcenter="D/2*cos:(РДЗ_Ф1)" ycenter="D/2*sin:(РДЗ_Ф1)"/>
       <circle mode="off" radius="1.05*(РДЗ_Zср1+РДЗ_Zсм1)/2" xcenter="0.525*D*cos:(РДЗ_Ф1)" ycenter="0.525*D*sin:(РДЗ_Ф1)"/>
     </characteristic>
-    <characteristic name="2 ступень резервной дистанционной защиты" dimension="OHM">
+    <characteristic id="2 ступень резервной дистанционной защиты" name="Backup distance protection, stage 2" dimension="OHM">
       <parameter name="РДЗ_Zср2" default="10.0"/>
       <parameter name="РДЗ_Zсм2" default="1.0"/>
       <parameter name="РДЗ_Ф2" default="45.0"/>
@@ -310,14 +310,14 @@
       <circle mode="on" radius="(РДЗ_Zср2+РДЗ_Zсм2)/2" xcenter="D/2*cos:(РДЗ_Ф2)" ycenter="D/2*sin:(РДЗ_Ф2)"/>
       <circle mode="off" radius="1.05*(РДЗ_Zср2+РДЗ_Zсм2)/2" xcenter="0.525*D*cos:(РДЗ_Ф2)" ycenter="0.525*D*sin:(РДЗ_Ф2)"/>
     </characteristic>
-    <characteristic name="Защита от потери возбуждения" dimension="OHM">
+    <characteristic id="Защита от потери возбуждения" name="Loss-of-excitation protection" dimension="OHM">
       <parameter name="ЗПВ_Zср" default="50.0"/>
       <parameter name="ЗПВ_Zсм" default="2.0"/>
       <var name="R" expression="(ЗПВ_Zср-ЗПВ_Zсм)/2"/> 
       <circle mode="on" radius="R" xcenter="0" ycenter="-(ЗПВ_Zсм+R)"/>
       <circle mode="off" radius="1.05*R" xcenter="0" ycenter="-(ЗПВ_Zсм+R)"/>
     </characteristic>
-    <characteristic name="1 ступень защиты от асинхронного режима без потери возбуждения" dimension="OHM">
+    <characteristic id="1 ступень защиты от асинхронного режима без потери возбуждения" name="Out-of-step protection without loss of excitation, stage 1" dimension="OHM">
       <parameter name="ЗАР1_Zср" default="50.0"/>
       <parameter name="ЗАР1_Zсм" default="2.0"/>
       <parameter name="ЗАР1_Ф" default="45.0"/>
@@ -327,7 +327,7 @@
       <circle mode="on" radius="sqrt:(xc^2+p^2)" xcenter="xc" ycenter="yc"/>
       <circle mode="off" radius="1.05*sqrt:(xc^2+p^2)" xcenter="1.05*xc" ycenter="1.05*yc"/>
     </characteristic>
-    <characteristic name="2 ступень защиты от асинхронного режима без потери возбуждения" dimension="OHM">
+    <characteristic id="2 ступень защиты от асинхронного режима без потери возбуждения" name="Out-of-step protection without loss of excitation, stage 2" dimension="OHM">
       <parameter name="ЗАР2_Zср" default="50.0"/>
       <parameter name="ЗАР2_Zсм" default="2.0"/>
       <parameter name="ЗАР2_Ф" default="270"/>
@@ -339,8 +339,8 @@
     </characteristic>  
   </block>
   
-  <block name="Защита двигателей">
-     <characteristic name="Защита от асинхронного режима" dimension="OHM">
+  <block id="Защита двигателей" name="Motor protection">
+     <characteristic id="Защита от асинхронного режима" name="Out-of-step protection" dimension="OHM">
       <parameter name="ЗАР_Zср" default="60.0"/>
       <parameter name="ЗАР_Zсм" default="2.0"/>
       <var name="R" expression="(ЗАР_Zср-ЗАР_Zсм)/2"/> 
@@ -349,8 +349,8 @@
     </characteristic>
    </block>
    
-   <block name="Защита контактной сети 27,5 и 2х25 кВ">
-    <characteristic name="Четырехугольная характеристика" dimension="OHM">
+   <block id="Защита контактной сети 27,5 и 2х25 кВ" name="Overhead contact line protection 27.5 and 2×25 kV">
+    <characteristic id="Четырехугольная характеристика" name="Quadrilateral characteristic" dimension="OHM">
       <parameter name="Zср" default="10.0"/>
       <parameter name="Ксм" default="0.00"/>
       <parameter name="Ф" default="45"/>
@@ -374,7 +374,7 @@
         <line k="-tg:(15)" b="-0.125 * Ry*1.05" type="2"/>
       </polygon>
   </characteristic>
-    <characteristic name="Полигональная характеристика" dimension="OHM">
+    <characteristic id="Полигональная характеристика" name="Polygonal characteristic" dimension="OHM">
       <parameter name="R" default="20.0"/>
       <parameter name="Xн1" default="1.0"/>
       <parameter name="Xк1" default="2.0"/>
@@ -393,13 +393,13 @@
       </polygon>
   </characteristic>
 
-    <characteristic name="Характеристика Окружность" dimension="OHM">
+    <characteristic id="Характеристика Окружность" name="Circle characteristic" dimension="OHM">
       <parameter name="Zср" default="10.0"/>
       <circle mode="on" radius="Zср" xcenter="0" ycenter="0"/>
       <circle mode="off" radius="1.05*Zср" xcenter="0" ycenter="0"/>
     </characteristic>
 		
-    <characteristic name="Характеристика Сектор" dimension="OHM">
+    <characteristic id="Характеристика Сектор" name="Sector characteristic" dimension="OHM">
       <parameter name="Zср" default="10.0"/>
       <parameter name="Ф1" default="45"/>
       <parameter name="Ф2" default="110"/>
@@ -432,8 +432,8 @@
   
   </block>     
   
-  <block name="Защита трансформаторов">
-   <characteristic name="ДТО" dimension="DIF">
+  <block id="Защита трансформаторов" name="Transformer protection">
+   <characteristic id="ДТО" name="Instantaneous differential" dimension="DIF">
       <parameter name="ДТО_РТ" default="5.00"/>
       <var name="DtoRt" expression="ДТО_РТ"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -448,7 +448,7 @@
         <line x="1" y="DtoRtV"/>
       </polypoint>
   </characteristic>
-   <characteristic name="Грубая ДЗТ" dimension="DIF">
+   <characteristic id="Грубая ДЗТ" name="Differential protection, high-set stage" dimension="DIF">
       <parameter name="ДЗТ_нач" default="0.40"/>
       <parameter name="ДЗТ_Кт2" default="0.50"/>
       <parameter name="ДЗТ_Кт3" default="0.70"/>
@@ -474,7 +474,7 @@
       </polypoint>
   </characteristic>
   
-     <characteristic name="Чувствительная ДЗТ" dimension="DIF">
+     <characteristic id="Чувствительная ДЗТ" name="Sensitive differential protection" dimension="DIF">
       <parameter name="ДЗТ_нач" default="0.30"/>
       <parameter name="ДЗТ_Кт2" default="0.40"/>
       <parameter name="ДЗТ_Кт3" default="0.60"/>
@@ -500,7 +500,7 @@
       </polypoint>
   </characteristic>
   
-     <characteristic name="Сигнализация небаланса" dimension="DIF">
+     <characteristic id="Сигнализация небаланса" name="Unbalance alarm" dimension="DIF">
       <parameter name="НБ_нач" default="0.20"/>
       <parameter name="НБ_Кт2" default="0.40"/>
       <var name="DztNach" expression="НБ_нач"/>
@@ -523,8 +523,8 @@
   </characteristic>
   </block>
   
-       <block name="Защита шин и ошиновок">
-   <characteristic name="ДТО" dimension="DIF">
+       <block id="Защита шин и ошиновок" name="Busbar protection">
+   <characteristic id="ДТО" name="Instantaneous differential" dimension="DIF">
       <parameter name="ДТО_РТ" default="5.00"/>
       <var name="DtoRt" expression="ДТО_РТ"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -539,7 +539,7 @@
         <line x="1" y="DtoRtV"/>
       </polypoint>
   </characteristic>
-   <characteristic name="ДЗТ" dimension="DIF">
+   <characteristic id="ДЗТ" name="Differential protection" dimension="DIF">
       <parameter name="ДЗТ_нач" default="1.00"/>
       <parameter name="ДЗТ_Iнт" default="2.00"/>
       <parameter name="ДЗТ_Кт" default="1.00"/>
@@ -561,7 +561,7 @@
       </polypoint>
   </characteristic>
   
-     <characteristic name="Сигнализация небаланса" dimension="DIF">
+     <characteristic id="Сигнализация небаланса" name="Unbalance alarm" dimension="DIF">
       <parameter name="НБ_РТ" default="0.30"/>
       <var name="DtoRt" expression="НБ_РТ"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -579,8 +579,8 @@
   
   </block>
   
-       <block name="Защита линии">
-   <characteristic name="ДТО" dimension="DIF">
+       <block id="Защита линии" name="Line protection (differential)">
+   <characteristic id="ДТО" name="Instantaneous differential" dimension="DIF">
       <parameter name="ДТО_РТ" default="10.00"/>
       <var name="DtoRt" expression="ДТО_РТ"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -595,7 +595,7 @@
         <line x="1" y="DtoRtV"/>
       </polypoint>
   </characteristic>
-   <characteristic name="ДЗТ1" dimension="DIF">
+   <characteristic id="ДЗТ1" name="Differential protection, stage 1" dimension="DIF">
       <parameter name="ДЗТ_нач" default="0.30"/>
       <parameter name="ДЗТ_Кт2" default="0.20"/>
       <parameter name="ДЗТ_Кт3" default="0.30"/>
@@ -621,7 +621,7 @@
       </polypoint>
   </characteristic>
   
-     <characteristic name="ДЗТ2" dimension="DIF">
+     <characteristic id="ДЗТ2" name="Differential protection, stage 2" dimension="DIF">
       <parameter name="ДЗТ_нач" default="0.30"/>
       <parameter name="ДЗТ_Кт2" default="0.20"/>
       <parameter name="ДЗТ_Кт3" default="0.30"/>
@@ -648,8 +648,8 @@
   </characteristic>
     </block>
   
-     <block name="Защита генераторов">
-   <characteristic name="ДТО" dimension="DIF">
+     <block id="Защита генераторов" name="Generator protection">
+   <characteristic id="ДТО" name="Instantaneous differential" dimension="DIF">
       <parameter name="ДТО_РТ" default="5.00"/>
       <var name="DtoRt" expression="ДТО_РТ"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -664,7 +664,7 @@
         <line x="1" y="DtoRtV"/>
       </polypoint>
   </characteristic>
-   <characteristic name="ДЗТ" dimension="DIF">
+   <characteristic id="ДЗТ" name="Differential protection" dimension="DIF">
       <parameter name="ДЗТ_нач" default="0.30"/>
       <parameter name="ДЗТ_Iнт2" default="0.50"/>
       <parameter name="ДЗТ_Кт2" default="0.30"/>
@@ -692,7 +692,7 @@
       </polypoint>
   </characteristic>
    
-     <characteristic name="Сигнализация небаланса" dimension="DIF">
+     <characteristic id="Сигнализация небаланса" name="Unbalance alarm" dimension="DIF">
       <parameter name="НБ_нач" default="0.20"/>
       <parameter name="НБ_Кт2" default="0.30"/>
       <var name="DztNach" expression="НБ_нач"/>
@@ -715,8 +715,8 @@
   </characteristic>
   </block>
     
-       <block name="Защита двигателей">
-   <characteristic name="ДТО" dimension="DIF">
+       <block id="Защита двигателей" name="Motor protection">
+   <characteristic id="ДТО" name="Instantaneous differential" dimension="DIF">
       <parameter name="ДТО_РТ" default="15.00"/>
       <var name="DtoRt" expression="ДТО_РТ"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -732,7 +732,7 @@
       </polypoint>
   </characteristic>
   
-     <characteristic name="Чувствительная ДЗТ" dimension="DIF">
+     <characteristic id="Чувствительная ДЗТ" name="Sensitive differential protection" dimension="DIF">
       <parameter name="ДЗТ_нач" default="1.00"/>
       <parameter name="ДЗТ_Кт" default="0.50"/>
       <var name="DztNach" expression="ДЗТ_нач"/>
@@ -752,7 +752,7 @@
       </polypoint>
   </characteristic>
     
-     <characteristic name="Грубая ДЗТ" dimension="DIF">
+     <characteristic id="Грубая ДЗТ" name="Differential protection, high-set stage" dimension="DIF">
       <parameter name="ДЗТ_нач" default="5.00"/>
       <parameter name="ДЗТ_Кт" default="0.50"/>
       <var name="DztNach" expression="ДЗТ_нач"/>
@@ -772,7 +772,7 @@
       </polypoint>
   </characteristic>
    
-     <characteristic name="Сигнализация небаланса" dimension="DIF">
+     <characteristic id="Сигнализация небаланса" name="Unbalance alarm" dimension="DIF">
       <parameter name="НБ_нач" default="0.50"/>
       <var name="DztNach" expression="НБ_нач"/>
       <var name="DztNachV" expression="DztNach*0.95"/>
@@ -789,8 +789,8 @@
   </characteristic>
   </block>  
   
-  <block name="Защита электродвигателей (с 2025 г.в.)">
-    <characteristic name="1 ступень защиты от асинхронного режима без потери возбуждения" dimension="OHM">
+  <block id="Защита электродвигателей (с 2025 г.в.)" name="Electric motor protection (from 2025)">
+    <characteristic id="1 ступень защиты от асинхронного режима без потери возбуждения" name="Out-of-step protection without loss of excitation, stage 1" dimension="OHM">
       <parameter name="ЗАР1_Zср" default="50.0"/>
       <parameter name="ЗАР1_Zсм" default="2.0"/>
       <parameter name="ЗАР1_Ф" default="45.0"/>
@@ -800,7 +800,7 @@
       <circle mode="on" radius="sqrt:(xc^2+p^2)" xcenter="xc" ycenter="yc"/>
       <circle mode="off" radius="1.05*sqrt:(xc^2+p^2)" xcenter="1.05*xc" ycenter="1.05*yc"/>
     </characteristic>
-    <characteristic name="2 ступень защиты от асинхронного режима без потери возбуждения" dimension="OHM">
+    <characteristic id="2 ступень защиты от асинхронного режима без потери возбуждения" name="Out-of-step protection without loss of excitation, stage 2" dimension="OHM">
       <parameter name="ЗАР2_Zср" default="50.0"/>
       <parameter name="ЗАР2_Zсм" default="2.0"/>
       <parameter name="ЗАР2_Ф" default="270"/>
@@ -810,14 +810,14 @@
       <circle mode="on" radius="sqrt:(xc^2+p^2)" xcenter="xc" ycenter="yc"/>
       <circle mode="off" radius="1.05*sqrt:(xc^2+p^2)" xcenter="1.05*xc" ycenter="1.05*yc"/>
     </characteristic>
-    <characteristic name="Защита от потери возбуждения" dimension="OHM">
+    <characteristic id="Защита от потери возбуждения" name="Loss-of-excitation protection" dimension="OHM">
       <parameter name="ЗПВ_Zср" default="60.0"/>
       <parameter name="ЗПВ_Zсм" default="2.0"/>
       <var name="R" expression="(ЗПВ_Zср-ЗПВ_Zсм)/2"/> 
       <circle mode="on" radius="R" xcenter="0" ycenter="-(ЗПВ_Zсм+R)"/>
       <circle mode="off" radius="1.05*R" xcenter="0" ycenter="-(ЗПВ_Zсм+R)"/>
     </characteristic>
-	<characteristic name="ДТО" dimension="DIF">
+	<characteristic id="ДТО" name="Instantaneous differential" dimension="DIF">
       <parameter name="ДТО_I" default="5.00"/>
       <var name="DtoRt" expression="ДТО_I"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -832,7 +832,7 @@
         <line x="1" y="DtoRtV"/>
       </polypoint>
    </characteristic>
-   <characteristic name="ДЗТ" dimension="DIF">
+   <characteristic id="ДЗТ" name="Differential protection" dimension="DIF">
       <parameter name="ДЗТ_I" default="0.30"/>
       <parameter name="ДЗТ_Iт2" default="0.50"/>
       <parameter name="ДЗТ_Кт2" default="0.50"/>
@@ -859,7 +859,7 @@
         <line x="DztNt3+1" y="DztNachV+DztKt2*(DztNt3-DztNt2)+DztKt3"/>
       </polypoint>
   </characteristic>
-  <characteristic name="ДЗТ грубый" dimension="DIF">
+  <characteristic id="ДЗТ грубый" name="Differential protection (coarse)" dimension="DIF">
       <parameter name="ДЗТ_Iгр" default="1.00"/>
       <var name="DtoRt" expression="ДЗТ_Iгр"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -875,7 +875,7 @@
       </polypoint>
    </characteristic>   
    
-  <characteristic name="Сигнализация небаланса" dimension="DIF">
+  <characteristic id="Сигнализация небаланса" name="Unbalance alarm" dimension="DIF">
       <parameter name="ДЗТ_Iнб" default="0.20"/>
 	  <parameter name="ДЗТ_Iт2" default="0.50"/>
       <parameter name="ДЗТ_Кт2" default="0.50"/>
@@ -899,8 +899,8 @@
   </characteristic>
   </block>
   
-  <block name="Защита трансформаторов (с 2025 г.в.)">
-   <characteristic name="ДТО" dimension="DIF">
+  <block id="Защита трансформаторов (с 2025 г.в.)" name="Transformer protection (from 2025)">
+   <characteristic id="ДТО" name="Instantaneous differential" dimension="DIF">
       <parameter name="ДТО_I" default="5.00"/>
       <var name="DtoRt" expression="ДТО_I"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -915,7 +915,7 @@
         <line x="1" y="DtoRtV"/>
       </polypoint>
   </characteristic>
-   <characteristic name="ДЗТ" dimension="DIF">
+   <characteristic id="ДЗТ" name="Differential protection" dimension="DIF">
       <parameter name="ДЗТ_I" default="0.40"/>
 	  <parameter name="ДЗТ_Iт2" default="0.50"/>
       <parameter name="ДЗТ_Кт2" default="0.50"/>
@@ -942,7 +942,7 @@
         <line x="DztNt3+1" y="DztNachV+DztKt2*(DztNt3-DztNt2)+DztKt3"/>
       </polypoint>
   </characteristic>
-  <characteristic name="Сигнализация небаланса" dimension="DIF">
+  <characteristic id="Сигнализация небаланса" name="Unbalance alarm" dimension="DIF">
       <parameter name="НБ_I" default="0.20"/>
 	  <parameter name="ДЗТ_Iт2" default="0.50"/>
       <parameter name="ДЗТ_Кт2" default="0.50"/>
@@ -966,8 +966,8 @@
   </characteristic>   
   </block>
   
-  <block name="Защита фидеров контактной сети 10 кВ (с 2025 г.в.)">
-  <characteristic name="Характеристика Сектор ДЗМФ 1 ступень" dimension="OHM">
+  <block id="Защита фидеров контактной сети 10 кВ (с 2025 г.в.)" name="Overhead contact line feeder protection 10 kV (from 2025)">
+  <characteristic id="Характеристика Сектор ДЗМФ 1 ступень" name="Sector characteristic, multi-phase distance stage 1" dimension="OHM">
       <parameter name="ДЗМФ1_Zср" default="10.0"/>
       <parameter name="ДЗМФ1_Ф1" default="5"/>
       <parameter name="ДЗМФ1_Ф2" default="100"/>    
@@ -986,7 +986,7 @@
 		</polygon>		
       <circle type="and" mode="off" radius="1.05*ДЗМФ1_Zср" xcenter="0" ycenter="0"/>
     </characteristic>
-	<characteristic name="Характеристика Сектор ДЗМФ 2 ступень" dimension="OHM">
+	<characteristic id="Характеристика Сектор ДЗМФ 2 ступень" name="Sector characteristic, multi-phase distance stage 2" dimension="OHM">
       <parameter name="ДЗМФ2_Zср" default="20.0"/>
       <parameter name="ДЗМФ2_Ф1" default="45"/>
       <parameter name="ДЗМФ2_Ф2" default="110"/>     
@@ -1005,12 +1005,12 @@
 		</polygon>		
       <circle type="and" mode="off" radius="1.05*ДЗМФ2_Zср" xcenter="0" ycenter="0"/>
     </characteristic>
-	<characteristic name="Характеристика Окружность ННДЗМФ" dimension="OHM">
+	<characteristic id="Характеристика Окружность ННДЗМФ" name="Circle characteristic, non-directional multi-phase distance" dimension="OHM">
       <parameter name="ННДЗМФ_Zср" default="3.0"/>
       <circle mode="on" radius="ННДЗМФ_Zср" xcenter="0" ycenter="0"/>
       <circle mode="off" radius="1.05*ННДЗМФ_Zср" xcenter="0" ycenter="0"/>
     </characteristic>
-    <characteristic name="Полигональная характеристика" dimension="OHM">
+    <characteristic id="Полигональная характеристика" name="Polygonal characteristic" dimension="OHM">
       <parameter name="ДЗМФ3_Rср" default="20.0"/>
       <parameter name="ДЗМФ3_X1" default="1.0"/>
       <parameter name="ДЗМФ3_X2" default="2.0"/>
@@ -1030,8 +1030,8 @@
   </characteristic>   
   </block>
   
-  <block name="Защита линий 6-35 кВ (с 2025 г.в.)">
-   <characteristic name="ДЗМФ1 ступень" dimension="OHM">
+  <block id="Защита линий 6-35 кВ (с 2025 г.в.)" name="Line protection 6-35 kV (from 2025)">
+   <characteristic id="ДЗМФ1 ступень" name="Multi-phase distance, stage 1" dimension="OHM">
       <parameter name="ДЗМФ1_Nхар" default="2"/>
       <parameter name="ДЗМФ1_Zcp" default="5.0"/>
       <parameter name="ДЗМФ1_Ф" default="50"/>
@@ -1119,7 +1119,7 @@
 </polygon>
   </characteristic> 
   
-  <characteristic name="ДЗМФ1 ступень (дополнительная)" dimension="OHM">
+  <characteristic id="ДЗМФ1 ступень (дополнительная)" name="Multi-phase distance, stage 1 (additional)" dimension="OHM">
       <parameter name="ДЗМФд1_Nхар" default="2"/>
       <parameter name="ДЗМФд1_Zcp" default="5.0"/>
       <parameter name="ДЗМФд1_Ф" default="50"/>
@@ -1193,7 +1193,7 @@
         <line k="-knv*Load" b="0" type="1"/>
 </polygon>
   </characteristic> 
-  <characteristic name="ДЗМФ 2 ступень" dimension="OHM">
+  <characteristic id="ДЗМФ 2 ступень" name="Multi-phase distance, stage 2" dimension="OHM">
       <parameter name="ДЗМФ2_Nхар" default="1"/>
       <parameter name="ДЗМФ2_Zcp" default="10.0"/>
       <parameter name="ДЗМФ2_Ф" default="50"/>
@@ -1280,7 +1280,7 @@
 </polygon>
   </characteristic> 
 
- <characteristic name="ДЗМФд 2 ступень (дополнительная)" dimension="OHM">
+ <characteristic id="ДЗМФд 2 ступень (дополнительная)" name="Multi-phase distance, stage 2 (additional)" dimension="OHM">
       <parameter name="ДЗМФд2_Nхар" default="2"/>
       <parameter name="ДЗМФд2_Zcp" default="10.0"/>
       <parameter name="ДЗМФд2_Ф" default="50"/>
@@ -1354,7 +1354,7 @@
 </polygon>
   </characteristic>
 
-   <characteristic name="ДЗМФ 3 ступень" dimension="OHM">
+   <characteristic id="ДЗМФ 3 ступень" name="Multi-phase distance, stage 3" dimension="OHM">
       <parameter name="ДЗМФ3_Nхар" default="3"/>
       <parameter name="ДЗМФ3_Zcp" default="20.0"/>
       <parameter name="ДЗМФ3_Ф" default="50"/>
@@ -1451,7 +1451,7 @@
 </polygon>
   </characteristic>  
 
-<characteristic name="ДЗМФд 3 ступень (дополнительная)" dimension="OHM">
+<characteristic id="ДЗМФд 3 ступень (дополнительная)" name="Multi-phase distance, stage 3 (additional)" dimension="OHM">
       <parameter name="ДЗМФд3_Nхар" default="2"/>
       <parameter name="ДЗМФд3_Zcp" default="20.0"/>
       <parameter name="ДЗМФд3_Ф" default="50"/>
@@ -1536,8 +1536,8 @@
   </characteristic>  
  </block>
     
-  <block name="Защита генераторов (с 2025 г.в.)">
-    <characteristic name="1 ступень защиты от асинхронного режима без потери возбуждения" dimension="OHM">
+  <block id="Защита генераторов (с 2025 г.в.)" name="Generator protection (from 2025)">
+    <characteristic id="1 ступень защиты от асинхронного режима без потери возбуждения" name="Out-of-step protection without loss of excitation, stage 1" dimension="OHM">
       <parameter name="ЗАР1_Zср" default="50.0"/>
       <parameter name="ЗАР1_Zсм" default="2.0"/>
       <parameter name="ЗАР1_Ф" default="45.0"/>
@@ -1547,7 +1547,7 @@
       <circle mode="on" radius="sqrt:(xc^2+p^2)" xcenter="xc" ycenter="yc"/>
       <circle mode="off" radius="1.05*sqrt:(xc^2+p^2)" xcenter="1.05*xc" ycenter="1.05*yc"/>
     </characteristic>
-    <characteristic name="2 ступень защиты от асинхронного режима без потери возбуждения" dimension="OHM">
+    <characteristic id="2 ступень защиты от асинхронного режима без потери возбуждения" name="Out-of-step protection without loss of excitation, stage 2" dimension="OHM">
       <parameter name="ЗАР2_Zср" default="50.0"/>
       <parameter name="ЗАР2_Zсм" default="2.0"/>
       <parameter name="ЗАР2_Ф" default="270"/>
@@ -1557,14 +1557,14 @@
       <circle mode="on" radius="sqrt:(xc^2+p^2)" xcenter="xc" ycenter="yc"/>
       <circle mode="off" radius="1.05*sqrt:(xc^2+p^2)" xcenter="1.05*xc" ycenter="1.05*yc"/>
     </characteristic>
-    <characteristic name="Защита от потери возбуждения" dimension="OHM">
+    <characteristic id="Защита от потери возбуждения" name="Loss-of-excitation protection" dimension="OHM">
       <parameter name="ЗПВ_Zср" default="60.0"/>
       <parameter name="ЗПВ_Zсм" default="2.0"/>
       <var name="R" expression="(ЗПВ_Zср-ЗПВ_Zсм)/2"/> 
       <circle mode="on" radius="R" xcenter="0" ycenter="-(ЗПВ_Zсм+R)"/>
       <circle mode="off" radius="1.05*R" xcenter="0" ycenter="-(ЗПВ_Zсм+R)"/>
     </characteristic>
-	<characteristic name="ДТО" dimension="DIF">
+	<characteristic id="ДТО" name="Instantaneous differential" dimension="DIF">
       <parameter name="ДТО_I" default="5.00"/>
       <var name="DtoRt" expression="ДТО_I"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -1579,7 +1579,7 @@
         <line x="1" y="DtoRtV"/>
       </polypoint>
    </characteristic>
-   <characteristic name="ДЗТ" dimension="DIF">
+   <characteristic id="ДЗТ" name="Differential protection" dimension="DIF">
       <parameter name="ДЗТ_I" default="0.30"/>
       <parameter name="ДЗТ_Iт2" default="0.50"/>
       <parameter name="ДЗТ_Кт2" default="0.50"/>
@@ -1606,7 +1606,7 @@
         <line x="DztNt3+1" y="DztNachV+DztKt2*(DztNt3-DztNt2)+DztKt3"/>
       </polypoint>
   </characteristic>
-  <characteristic name="ДЗТ гр." dimension="DIF">
+  <characteristic id="ДЗТ гр." name="Differential protection (coarse)" dimension="DIF">
       <parameter name="ДЗТ_Iгр" default="1.00"/>
       <var name="DtoRt" expression="ДЗТ_Iгр"/>
       <var name="DtoRtV" expression="DtoRt*0.95"/>
@@ -1621,7 +1621,7 @@
         <line x="1" y="DtoRtV"/>
       </polypoint>
    </characteristic>
-   <characteristic name="Сигнализация небаланса" dimension="DIF">
+   <characteristic id="Сигнализация небаланса" name="Unbalance alarm" dimension="DIF">
       <parameter name="ДЗТ_Iнб" default="0.20"/>
 	  <parameter name="ДЗТ_Iт2" default="0.50"/>
       <parameter name="ДЗТ_Кт2" default="0.50"/>
@@ -1644,8 +1644,8 @@
       </polypoint>
   </characteristic>
   </block>
-  <block name="Защита генераторов 0.4 кВ (с 2025 г.в.)">
-   <characteristic name="ДЗТ НП" dimension="DIF">
+  <block id="Защита генераторов 0.4 кВ (с 2025 г.в.)" name="Generator protection 0.4 kV (from 2025)">
+   <characteristic id="ДЗТ НП" name="Zero-sequence differential protection" dimension="DIF">
       <parameter name="ДЗТ_НП_нач" default="0.30"/>      
       <parameter name="ДЗТ_НП_Кторм" default="0.30"/>
       <var name="DztNach" expression="ДЗТ_НП_нач"/>
@@ -1667,8 +1667,8 @@
   </characteristic> 
   </block>
   
-  <block name="Универсальные характеристики">
-   <characteristic name="Четырехугольная характеристика" dimension="OHM">
+  <block id="Универсальные характеристики" name="Universal characteristics">
+   <characteristic id="Четырехугольная характеристика" name="Quadrilateral characteristic" dimension="OHM">
       <parameter name="Zcp" default="10.0"/>
       <parameter name="Фл" default="70"/>
       <parameter name="Ф1" default="-5"/>
@@ -1726,7 +1726,7 @@
         <line k="-knv*Load" b="0" type="1"/>
 </polygon>
   </characteristic>
-   <characteristic name="Эллиптическая характеристика" dimension="OHM">
+   <characteristic id="Эллиптическая характеристика" name="Elliptical characteristic" dimension="OHM">
       <parameter name="Zcp" default="10.0"/>
       <parameter name="Фл" default="70"/>
       <parameter name="Ксм" default="0.20"/>
@@ -1775,8 +1775,8 @@
 </polygon>
   </characteristic>
   </block>
-  <block name="Реле направления мощности">
-    <characteristic name="РНМ" dimension="OHM">
+  <block id="Реле направления мощности" name="Power direction relay">
+    <characteristic id="РНМ" name="Directional power" dimension="OHM">
       <parameter name="Фмч" default="-30"/>
       <polygon type="and" mode="on">
         <line k="tg:(Фмч+85)" b="0" type="1"/>

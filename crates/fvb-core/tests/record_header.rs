@@ -4,8 +4,8 @@
 
 use fvb_core::comtrade::{self, detect_codepage, encode_text, format_stamp, raw_stamp, recode, Encoding};
 
-const CFG: &str = include_str!("../../../assets/demo/demo_fault.cfg");
-const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.dat");
+const CFG: &str = include_str!("../../../assets/demo/demo_fault.uk.cfg");
+const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.uk.dat");
 
 /// The interface text of the local-time mark (the GUI's Ukrainian one), so the tests need no GUI.
 fn tr(key: &str) -> String {

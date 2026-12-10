@@ -33,6 +33,9 @@ fluent-bundle = "=0.16.0"
 unic-langid = "0.9"
 # The translator template is written from the parsed English file (the serializer of the same parser the bundle uses).
 fluent-syntax = "=0.12.0"
+# The operating system's language, for the default of the language choice (`langs`): the usual portable crate
+# (1Password; MIT / Apache-2.0; no dependencies on Windows and Linux).
+sys-locale = "=0.3.2"
 
 [target.'cfg(not(windows))'.dependencies]
 # Copy's picture as an image on the system clipboard (Windows uses an EMF).

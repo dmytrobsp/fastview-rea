@@ -3,8 +3,8 @@
 use fvb_core::comtrade;
 use fvb_core::quick::*;
 
-const CFG: &str = include_str!("../../../assets/demo/demo_fault.cfg");
-const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.dat");
+const CFG: &str = include_str!("../../../assets/demo/demo_fault.uk.cfg");
+const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.uk.dat");
 
 fn cur(calc_ib: bool) -> Currents {
     Currents { ia: "Ia".into(), ib: "Ib".into(), ic: "Ic".into(), calc_ib }

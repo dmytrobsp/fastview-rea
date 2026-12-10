@@ -55,6 +55,7 @@ mod quick_ui;
 mod raster;
 mod scene;
 mod recdlg;
+mod langs;
 mod ribbon;
 mod ribbon_items;
 mod setfile;
@@ -561,7 +562,13 @@ fn make_app(ctx: &egui::Context, args: &StartupArgs, inst_dir: Option<&std::path
         o.input_options.max_double_click_delay = 0.5;
         o.input_options.max_click_duration = f64::INFINITY;
     });
+    // The language before the app is made: its library and demo are the language's (user files, the saved choice,
+    // the system's language).
+    let lang_report = langs::init_for_run(&persist::Store::load());
     let mut app = App::new().with_persistence();
+    if let Some(m) = lang_report {
+        app.status = m;
+    }
     app.own_caption = own_caption;
     app.placement_px = placement_to_resend(placement, DEVICE_PIXELS);
     app.splash_until = Some(2.0);
@@ -1273,6 +1280,7 @@ impl App {
         ribbon::set_title_row(self.own_caption);
         sysdlg::set_wake(ctx);
         self.poll_sysdlg(ctx);
+        self.open_requested_folder();
         self.run_deferred(ctx);
         // A click or a key acts after the frame that drew it (a command is
         // dispatched once its button is drawn): one more frame shows the
@@ -5644,6 +5652,123 @@ mod window_tests {
         assert!(f.iter().any(|f| f.label.starts_with("Vert. visor 1")), "{f:?}");
     }
 
+    /// The texts painted in one more frame of `w`.
+    fn painted_texts(w: &mut Win) -> Vec<String> {
+        let t = w.ctx.input(|i| i.time) + 0.05;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), ..Default::default() };
+        let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
+        out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_string()) } else { None }).collect()
+    }
+
+    /// A language switch (uk, en, uk) rebuilds every text the program keeps as text: a ribbon label, a status label
+    /// (with a record and with none), an open menu's title, the block list's names and the dialog of the choice itself.
+    #[test]
+    fn a_language_switch_rebuilds_the_texts_kept_as_text() {
+        let _l = i18n::isolate();
+        let mut w = Win::new();
+        w.app.persist = false;
+        w.app.active_doc_mut().unwrap().v_shown = [true, false, false];
+        // An open right-click menu of the status bar (its title band).
+        let at = Pos2::new(300.0, 860.0 - 8.0);
+        w.press(egui::PointerButton::Secondary, at, at);
+        w.idle(2);
+        assert!(w.app.status_menu.is_some());
+        let none_of = |w: &Win| w.app.library.blocks[0].name.clone();
+        for lang in ["uk", "en", "uk", "en"] {
+            assert!(w.app.set_interface_language(lang));
+            w.idle(2);
+            let texts = painted_texts(&mut w);
+            for (what, text) in [
+                ("a ribbon label", i18n::tr("ribbon-group-file")),
+                ("the status menu's title", i18n::tr("status-config-title")),
+                ("the status message", i18n::tr("status-ready")),
+            ] {
+                assert!(texts.contains(&text), "{lang}: {what} {text:?} in {texts:?}");
+            }
+            let label = i18n::tr_args("status-v-visor", &[("n", 1.into())]);
+            assert!(w.app.status_fields.iter().any(|f| f.label == label), "{lang}: the status label {label:?} in {:?}", w.app.status_fields);
+            assert_eq!(none_of(&w), i18n::tr("block-none"), "{lang}: the block list's first entry");
+            assert_eq!(w.app.library.blocks[1].name, crate::app::bundled_library(lang).for_dimension(fvb_core::Dimension::Ohm).blocks[0].name, "{lang}: the first block");
+        }
+        // The texts of the other language are gone: no Ukrainian ribbon label under English.
+        assert!(!painted_texts(&mut w).iter().any(|t| *t == "Файл"));
+        // A dialog's title follows the switch too: the Settings dialog, open across uk -> en -> uk.
+        w.app.status_menu = None;
+        w.app.dispatch(app::Command::Settings);
+        w.idle(3);
+        for lang in ["uk", "en", "uk"] {
+            assert!(w.app.set_interface_language(lang));
+            w.idle(3);
+            assert!(w.app.dlg.settings.is_some(), "{lang}: the dialog stays open");
+            let title = i18n::tr("settings-title");
+            let texts = painted_texts(&mut w);
+            assert!(texts.contains(&title), "{lang}: the dialog title {title:?} in {texts:?}");
+        }
+        assert_ne!(i18n::tr("settings-title"), "Settings");
+    }
+
+    /// The Settings dialog lists the languages by their own names with the bilingual label; OK applies the chosen one
+    /// at once (no restart) and Cancel does not.
+    #[test]
+    fn the_settings_dialog_chooses_the_language() {
+        let _l = i18n::isolate();
+        let mut w = Win::new();
+        w.app.persist = false;
+        w.app.dispatch(app::Command::Settings);
+        w.idle(3);
+        let texts = painted_texts(&mut w);
+        assert!(texts.iter().any(|t| t == "Мова / Language:"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "Українська"), "the current language by its own name: {texts:?}");
+        // Choose English and press OK (Enter).
+        w.app.dlg.settings = Some(recdlg::SettingsDlg { dst_folder: String::new(), utc: true, encoding: w.app.encoding, language: "en".into() });
+        w.key(egui::Key::Enter);
+        w.idle(2);
+        assert!(!w.app.show_settings);
+        assert_eq!(i18n::language(), "en", "applied at once");
+        assert!(painted_texts(&mut w).iter().any(|t| t == "File"), "the ribbon in English");
+        // Cancel keeps the language.
+        w.app.dispatch(app::Command::Settings);
+        w.idle(3);
+        w.app.dlg.settings = Some(recdlg::SettingsDlg { dst_folder: String::new(), utc: true, encoding: w.app.encoding, language: "uk".into() });
+        w.key(egui::Key::Escape);
+        w.idle(2);
+        assert_eq!(i18n::language(), "en");
+    }
+
+    /// The language list itself: opened with a click, a pick with the keys (the dialog stays), then OK applies it.
+    #[test]
+    fn the_language_list_of_the_settings_dialog_picks_a_language() {
+        use egui::PointerButton::Primary;
+        let _l = i18n::isolate();
+        let mut w = Win::new();
+        w.app.persist = false;
+        w.app.dispatch(app::Command::Settings);
+        w.idle(5);
+        let combo = w.ctx.read_response(egui::Id::new("fv_settings_language")).expect("the language list").rect.center();
+        let names: Vec<String> = i18n::available_languages().into_iter().map(|(_, n)| n).collect();
+        let (cur, other) = (i18n::language(), i18n::available_languages().into_iter().map(|(c, _)| c).find(|c| *c != i18n::language()).unwrap());
+        assert!(names.len() >= 2 && !cur.is_empty());
+        w.press(Primary, combo, combo);
+        w.held = egui::Modifiers::NONE;
+        let down = other_is_below(&cur, &other);
+        w.key(if down { egui::Key::ArrowDown } else { egui::Key::ArrowUp });
+        w.key(egui::Key::Enter);
+        w.idle(2);
+        assert!(w.app.show_settings, "the dialog stays");
+        assert_eq!(w.app.dlg.settings.as_ref().map(|s| s.language.as_str()), Some(other.as_str()), "picked in the list");
+        assert_eq!(i18n::language(), cur, "not applied before OK");
+        w.key(egui::Key::Enter);
+        w.idle(2);
+        assert!(!w.app.show_settings);
+        assert_eq!(i18n::language(), other, "OK applies it");
+    }
+
+    /// Whether `other` comes after `cur` in the list of languages.
+    fn other_is_below(cur: &str, other: &str) -> bool {
+        let codes: Vec<String> = i18n::available_languages().into_iter().map(|(c, _)| c).collect();
+        codes.iter().position(|c| c == other) > codes.iter().position(|c| c == cur)
+    }
+
     /// The close button of the active tab closes its record; a press on another tab activates it, a drag swaps (above).
     #[test]
     fn the_active_tabs_close_button_closes_it() {
@@ -8145,7 +8270,7 @@ mod window_tests {
                 app.new_group_after(1, 0, true);
             }
             if pass == 2 {
-                if let Some(b) = block.as_ref().and_then(|v| v.parse().ok().or_else(|| app.library.blocks.iter().position(|b| &b.name == v))) {
+                if let Some(b) = block.as_ref().and_then(|v| v.parse().ok().or_else(|| app.library.blocks.iter().position(|b| &b.name == v || &b.id == v))) {
                     app.block_idx = b;
                     app.ensure_block_state();
                 }

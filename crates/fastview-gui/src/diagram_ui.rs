@@ -1098,9 +1098,10 @@ impl App {
     /// 32864 «Перезагрузить базы характеристик» (`0x436080` → `0x40c7e0`):
     /// load the `*.fvb` bases again; the loader ends on «Нет».
     pub fn reload_bases(&mut self) {
-        let (lib, name) = crate::app::load_libraries();
+        let (lib, name, bundled) = crate::app::load_libraries(&crate::i18n::language());
         self.full_library = lib;
         self.source_name = name;
+        self.library_bundled = bundled;
         self.diagrams = [None, None];
         self.library = crate::app::plane_library(&self.full_library, self.diagram_dim);
         self.block_idx = 0;
@@ -2782,7 +2783,7 @@ mod tests {
         // reads X ±64, an 8 Ом cell: its largest circle's `Ellipse` box
         // reaches 65 on the right, which GDI leaves out of the path.
         let mut h = H::new(Pane::Circle);
-        let b = h.app.library.blocks.iter().position(|b| b.name == "Защита генераторов (с 2025 г.в.)").expect("the block");
+        let b = h.app.library.blocks.iter().position(|b| b.id == "Защита генераторов (с 2025 г.в.)").expect("the block");
         h.app.block_idx = b;
         h.app.ensure_block_state();
         h.frame(vec![], Default::default());
@@ -2796,7 +2797,7 @@ mod tests {
         // edges read ±66 Ом and 0 Вт, the circles drawn (`0x4387d0`
         // upper-cases «Ohm» before its exact compare with «OHM»).
         let mut h = H::new(Pane::Circle);
-        let b = h.app.library.blocks.iter().position(|b| b.name == "Защита генераторов").expect("the block");
+        let b = h.app.library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the block");
         h.app.block_idx = b;
         h.app.ensure_block_state();
         h.frame(vec![], Default::default());
@@ -3099,11 +3100,11 @@ mod tests {
     fn prefixed_cyrillic_units_reach_the_vector_diagram() {
         use crate::app::{ChanKey, Doc};
         use crate::chansel::ChanFlag;
-        let cfg = include_str!("../../../assets/demo/demo_fault.cfg")
+        let cfg = include_str!("../../../assets/demo/demo_fault.uk.cfg")
             .replacen(",,V,", ",,кВ,", 2)
             .replacen(",,V,", ",,B,", 1)
             .replace(",,A,", ",,кА,");
-        let osc = fvb_core::comtrade::parse(&cfg, include_bytes!("../../../assets/demo/demo_fault.dat")).unwrap();
+        let osc = fvb_core::comtrade::parse(&cfg, include_bytes!("../../../assets/demo/demo_fault.uk.dat")).unwrap();
         assert_eq!((osc.analog[0].unit.as_str(), osc.analog[0].unit_mult), ("V", 1000.0));
         assert_eq!(osc.analog[3].raw_unit, "кА");
         assert_eq!(osc.analog[2].unit, "B", "a Latin B is no volt");
@@ -3137,7 +3138,7 @@ mod tests {
         assert!(crate::chandlg::cell(d, ChanKey::Analog(3), 3).is_some());
         assert!(crate::chandlg::cell(d, ChanKey::Analog(2), 3).is_none());
         // Values are in base units: kV scaled by 1000.
-        let raw = fvb_core::comtrade::parse(include_str!("../../../assets/demo/demo_fault.cfg"), include_bytes!("../../../assets/demo/demo_fault.dat")).unwrap();
+        let raw = fvb_core::comtrade::parse(include_str!("../../../assets/demo/demo_fault.uk.cfg"), include_bytes!("../../../assets/demo/demo_fault.uk.dat")).unwrap();
         assert!((d.osc.analog[1].samples[1] - 1000.0 * raw.analog[1].samples[1]).abs() < 1e-6);
     }
 

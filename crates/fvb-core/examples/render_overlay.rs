@@ -14,12 +14,12 @@ const H: u32 = 900;
 
 fn main() {
     let out = std::env::args().nth(1).unwrap_or_else(|| "/tmp/overlay.png".into());
-    let lib = load_fvb_bytes(include_bytes!("../../../assets/library.fvb")).unwrap();
+    let lib = load_fvb_bytes(include_bytes!("../../../assets/library.uk.fvb")).unwrap();
     let block = &lib.blocks[0];
 
     let osc = comtrade::parse(
-        include_str!("../../../assets/demo/demo_fault.cfg"),
-        include_bytes!("../../../assets/demo/demo_fault.dat"),
+        include_str!("../../../assets/demo/demo_fault.uk.cfg"),
+        include_bytes!("../../../assets/demo/demo_fault.uk.dat"),
     )
     .expect("parse demo comtrade");
     let an = Analysis::compute(&osc);

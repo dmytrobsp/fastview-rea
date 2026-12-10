@@ -103,6 +103,7 @@ fn read_tree(xml: &str) -> Result<Node, ParseError> {
 fn characteristic(node: &Node) -> Characteristic {
     let mut ch = Characteristic {
         name: node.attr("name").to_string(),
+        id: node.opt_attr("id").unwrap_or_else(|| node.attr("name")).to_string(),
         dimension: Dimension::parse(node.attr("dimension")),
         dimension_text: node.attr("dimension").to_string(),
         parameters: Vec::new(),
@@ -171,6 +172,7 @@ pub fn parse_library(xml: &str) -> Result<Library, ParseError> {
         .iter()
         .map(|b| Block {
             name: b.attr("name").to_string(),
+            id: b.opt_attr("id").unwrap_or_else(|| b.attr("name")).to_string(),
             characteristics: b.children.iter().map(characteristic).collect(),
         })
         .collect();

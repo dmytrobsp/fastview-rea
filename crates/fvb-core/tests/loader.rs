@@ -126,7 +126,7 @@ fn unevaluated_figures_are_degenerate() {
 /// The shipped library has two mixed blocks that appear in both.
 #[test]
 fn per_diagram_libraries() {
-    let full = load_fvb_bytes(include_bytes!("../../../assets/library.fvb")).unwrap();
+    let full = load_fvb_bytes(include_bytes!("../../../assets/library.uk.fvb")).unwrap();
     let ohm = full.for_dimension(Dimension::Ohm);
     let dif = full.for_dimension(Dimension::Dif);
     assert_eq!((ohm.blocks.len(), dif.blocks.len()), (10, 9));

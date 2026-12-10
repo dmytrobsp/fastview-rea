@@ -11,12 +11,32 @@ use num_complex::Complex64;
 use fvb_core::Library;
 use std::collections::{BTreeSet, HashMap};
 
-pub const DEFAULT_LIBRARY: &[u8] = include_bytes!("../../../assets/library.fvb");
+/// The bundled library in each shipped language (design 6.4): the same blocks and characteristics, the names
+/// translated; every block and characteristic keeps its stable `id` (the original Russian name), which the settings
+/// files carry, so a record saved under one language's library opens under the other's.
+pub const LIBRARY_UK: &[u8] = include_bytes!("../../../assets/library.uk.fvb");
+pub const LIBRARY_EN: &[u8] = include_bytes!("../../../assets/library.en.fvb");
+
+/// The bundled library of the interface language `lang`: Ukrainian for `uk`, English for every other language (a
+/// user language has no version of its own).
+pub fn bundled_library_bytes(lang: &str) -> &'static [u8] {
+    if lang == "uk" {
+        LIBRARY_UK
+    } else {
+        LIBRARY_EN
+    }
+}
+
+/// The parsed bundled library of `lang`.
+pub fn bundled_library(lang: &str) -> Library {
+    fvb_core::load_fvb_bytes(bundled_library_bytes(lang)).unwrap_or_else(|e| panic!("bundled library failed to parse: {e}"))
+}
 
 /// The original loads every `*.fvb` in the executable's directory (in
 /// `FindFirstFile` order, i.e. by name on NTFS) into one list. We do the same
-/// and fall back to the bundled copy of the shipped library when none is there.
-pub fn load_libraries() -> (Library, String) {
+/// and fall back to the bundled copy of the shipped library (the version of the interface language `lang`) when none
+/// is there; the flag tells that it was the bundled one.
+pub fn load_libraries(lang: &str) -> (Library, String, bool) {
     let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
     let mut files: Vec<std::path::PathBuf> = dir
         .and_then(|d| std::fs::read_dir(d).ok())
@@ -38,14 +58,50 @@ pub fn load_libraries() -> (Library, String) {
         }
     }
     if names.is_empty() {
-        let lib = fvb_core::load_fvb_bytes(DEFAULT_LIBRARY)
-            .unwrap_or_else(|e| panic!("bundled library failed to parse: {e}"));
-        return (lib, tr("source-builtin"));
+        return (bundled_library(lang), tr("source-builtin"), true);
     }
-    (lib, names.join(", "))
+    (lib, names.join(", "), false)
 }
-pub const DEMO_CFG: &str = include_str!("../../../assets/demo/demo_fault.cfg");
-pub const DEMO_DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.dat");
+/// The demo record's `.cfg` in Ukrainian (the station name) and in English; each has its own `.dat` (COMTRADE pairs the files by name) with the same samples.
+pub const DEMO_CFG: &str = without_bom(include_str!("../../../assets/demo/demo_fault.uk.cfg"));
+pub const DEMO_CFG_EN: &str = without_bom(include_str!("../../../assets/demo/demo_fault.en.cfg"));
+
+/// `text` without a leading UTF-8 byte order mark (the bundled `.cfg` files carry one, so that a loader that reads a
+/// file takes them as UTF-8; the text the program parses has none).
+const fn without_bom(text: &str) -> &str {
+    let b = text.as_bytes();
+    if b.len() >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF {
+        let (_, rest) = b.split_at(3);
+        match std::str::from_utf8(rest) {
+            Ok(s) => s,
+            Err(_) => text,
+        }
+    } else {
+        text
+    }
+}
+pub const DEMO_DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.uk.dat");
+/// The English demo's samples: the same data as [`DEMO_DAT`], in the file COMTRADE pairs with `demo_fault.en.cfg`.
+pub const DEMO_DAT_EN: &[u8] = include_bytes!("../../../assets/demo/demo_fault.en.dat");
+
+/// The demo record of the interface language `lang` (English for any language but Ukrainian), as the loader would
+/// make it from a UTF-8 file: the names are UTF-8 whatever the program encoding (`text_enc`), so the station reads
+/// back exactly and a save writes it in UTF-8 with a BOM that the next open recognises (a `.cfg` of revision 1999 is
+/// otherwise read in the program's encoding, which turned the Cyrillic station into mojibake).
+pub fn demo_record(lang: &str) -> Result<Oscillogram, fvb_core::comtrade::ComtradeError> {
+    let (cfg, dat) = if lang == "uk" { (DEMO_CFG, DEMO_DAT) } else { (DEMO_CFG_EN, DEMO_DAT_EN) };
+    let mut osc = fvb_core::comtrade::parse(cfg, dat)?;
+    osc.text_enc = Some(Encoding::Utf8);
+    osc.text_bom = true;
+    Ok(osc)
+}
+
+/// The demo document of the interface language `lang` ([`demo_record`]).
+pub fn demo_doc(lang: &str) -> Result<Doc, fvb_core::comtrade::ComtradeError> {
+    let mut d = Doc::new(demo_record(lang)?, "demo_fault".into());
+    d.init_record_text(Encoding::Cp1251);
+    Ok(d)
+}
 
 /// Which document view fills the work area: always the oscillogram — the
 /// diagrams are docking panes and «Быстрый анализ» a modal sheet (`quick_ui`).
@@ -575,19 +631,21 @@ pub fn block_label(name: &str) -> String {
 /// characteristics of that plane.
 pub fn plane_library(full: &Library, dim: Dimension) -> Library {
     let mut l = full.for_dimension(dim);
-    l.blocks.insert(0, fvb_core::model::Block { name: NO_BLOCK.into(), characteristics: Vec::new() });
+    l.blocks.insert(0, fvb_core::model::Block { name: crate::i18n::tr("block-none"), id: NO_BLOCK.into(), characteristics: Vec::new() });
     l
 }
 
-/// The block a document's saved `SelectedBlock` names: the block of that
-/// exact name, else the one named by the saved name's part after its first
-/// « - ». Until 0.8.0 the bundled library (and the original's) prefixed the
-/// block names with a device line and « - »; records saved then keep the
-/// prefixed name, and still find their block (and their уставки) this way.
+/// The block a document's saved `SelectedBlock` names: the block whose stable id is that name (what a save writes
+/// and what the original's files carry: the library's Russian names), else the block of that exact name (a library
+/// without ids; a name typed by hand), else the one named by the saved name's part after its first « - ». Until
+/// 0.8.0 the bundled library (and the original's) prefixed the block names with a device line and « - »; records
+/// saved then keep the prefixed name, and still find their block (and their уставки) this way. Ids make the choice
+/// independent of the interface language: a record saved under the Ukrainian library opens under the English one.
 pub fn find_block(lib: &Library, name: &str) -> Option<usize> {
-    lib.blocks.iter().position(|b| b.name == name).or_else(|| {
+    let by = |n: &str| lib.blocks.iter().position(|b| b.id == n).or_else(|| lib.blocks.iter().position(|b| b.name == n));
+    by(name).or_else(|| {
         let (_, rest) = name.split_once(" - ")?;
-        lib.blocks.iter().position(|b| b.name == rest)
+        by(rest)
     })
 }
 
@@ -1770,6 +1828,8 @@ pub struct RawName {
 /// numeric ids mirror the original's command ids where they are meaningful.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
+    /// Ours (#348): write the translator's language template and open its folder.
+    LangTemplate,
     Open,          // Ctrl+O
     Save,          // 57603: onto the document's file, else Save As
     /// 57604 «Сохранить как...».
@@ -1867,6 +1927,11 @@ pub struct App {
     // active diagram state
     pub library: Library,
     pub source_name: String,
+    /// The library in use is the bundled one (so a language switch swaps its names); false once a `.fvb` was opened
+    /// or one was found beside the executable.
+    pub library_bundled: bool,
+    /// A folder a command asked to open (the language template's); opened by the next frame.
+    pub open_folder: Option<std::path::PathBuf>,
     pub block_idx: usize,
     /// «Тип блока»'s text when the document names a block the library
     /// lacks: the refresh writes the saved name into the cell (`0x436d3b`)
@@ -2238,7 +2303,7 @@ impl App {
     }
 
     pub fn new() -> Self {
-        let (full_library, source_name) = load_libraries();
+        let (full_library, source_name, library_bundled) = load_libraries(&crate::i18n::language());
         let mut app = App {
             library: plane_library(&full_library, Dimension::Ohm),
             full_library,
@@ -2246,6 +2311,8 @@ impl App {
             diagrams: [None, None],
             diag_bound: [None, None],
             source_name,
+            library_bundled,
+            open_folder: None,
             block_idx: 0,
             block_text: None,
             chars: HashMap::new(),
@@ -2387,8 +2454,8 @@ impl App {
 
         // Test/demo hooks (used for headless screenshots).
         if std::env::var("FV_DEMO").is_ok() {
-            if let Ok(osc) = fvb_core::comtrade::parse(DEMO_CFG, DEMO_DAT) {
-                app.add_doc(Doc::new(osc, "demo_fault".into()));
+            if let Ok(doc) = demo_doc(&crate::i18n::language()) {
+                app.add_doc(doc);
             }
         }
         app.view = View::Oscillogram;
@@ -2549,6 +2616,7 @@ impl App {
                 | Command::ExportImage
                 | Command::PageSetup
                 | Command::Settings
+                | Command::LangTemplate
                 | Command::ChannelMap
                 | Command::About
                 | Command::HdrComment
@@ -2583,8 +2651,8 @@ impl App {
     fn dispatch_inner(&mut self, cmd: Command) {
         match cmd {
             Command::Open => self.open_comtrade(),
-            Command::Demo => match fvb_core::comtrade::parse(DEMO_CFG, DEMO_DAT) {
-                Ok(osc) => self.add_doc(Doc::new(osc, "demo_fault".into())),
+            Command::Demo => match demo_doc(&crate::i18n::language()) {
+                Ok(doc) => self.add_doc(doc),
                 Err(e) => self.status = tr_args("status-demo-error", &[("error", e.to_string().into())]),
             },
             Command::ExportCsv => self.export_csv(),
@@ -2593,6 +2661,7 @@ impl App {
             Command::ChannelMap => self.show_channel_map = true,
             Command::About => self.show_about = true,
             Command::Settings => self.show_settings = true,
+            Command::LangTemplate => self.write_language_template(),
             Command::Archive => self.archive_record(),
             Command::ToggleExplorer => self.open_finder(),
             Command::Save => {
@@ -3046,10 +3115,11 @@ impl App {
             .filter_map(|(ci, ch)| {
                 let st = self.chars.get(&(self.block_idx, ci))?;
                 let params = ch.parameters.iter().map(|p| (p.name.clone(), st.settings.get(&p.name).cloned().unwrap_or_default())).collect();
-                Some((ch.name.clone(), st.visible, params))
+                // The settings file carries the stable ids, not the names of the language in use.
+                Some((ch.id.clone(), st.visible, params))
             })
             .collect();
-        let (key, name) = (Self::diagram_key(self.diagram_dim), block.name.clone());
+        let (key, name) = (Self::diagram_key(self.diagram_dim), block.id.clone());
         let Some(d) = self.active_doc_mut() else { return };
         fvb_core::recset::write_block(d.set.tree.section_mut(key), &name, &chars);
         d.set.modified = true;
@@ -3092,7 +3162,7 @@ impl App {
             self.diag_bound[gi] = Some(serial);
             if let Some(block) = self.library.blocks.get(self.block_idx) {
                 for (ci, ch) in block.characteristics.iter().enumerate() {
-                    let saved = fvb_core::recset::saved_char(sec, &ch.name);
+                    let saved = fvb_core::recset::saved_char(sec, &ch.id).or_else(|| fvb_core::recset::saved_char(sec, &ch.name));
                     let mut settings = ch.default_settings();
                     for p in &ch.parameters {
                         if let Some(v) = saved.and_then(|c| c.child(&p.name)).and_then(|n| n.attrs.get("value")) {
@@ -3173,6 +3243,7 @@ impl App {
                 Ok(lib) => {
                     app.library = plane_library(&lib, app.diagram_dim);
                     app.full_library = lib;
+                    app.library_bundled = false;
                     app.diagrams = [None, None];
                     app.source_name = path
                         .file_name()
@@ -4461,7 +4532,7 @@ mod tests {
     #[test]
     fn block_state_is_the_documents() {
         let mut app = demo_app();
-        assert_eq!(app.library.blocks[app.block_idx].name, NO_BLOCK, "no section: «Нет»");
+        assert_eq!(app.library.blocks[app.block_idx].id, NO_BLOCK, "no section: «Нет»");
         app.block_idx = 1;
         app.ensure_block_state();
         let blk = app.library.blocks[1].clone();
@@ -4475,7 +4546,7 @@ mod tests {
         let d = app.active_doc().unwrap();
         assert!(d.set.modified);
         let sec = d.set.tree.section("Circle Chart").unwrap();
-        assert_eq!(sec.get_str("SelectedBlock", ""), blk.name);
+        assert_eq!(sec.get_str("SelectedBlock", ""), blk.id);
         assert!(!sec.attrs.contains_key("SightsOnly"), "the section emptied first");
         // A second document with no section: «Нет»; back: the block and its values.
         let osc = fvb_core::comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap();
@@ -4631,7 +4702,7 @@ mod tests {
         app.finish_load(&osc, open_file(&osc, Encoding::Cp1251, None));
         assert_eq!(app.docs.len(), n);
         assert_eq!(app.dlg.alert(), Some(want.as_str()));
-        let mut d = Doc::new(fvb_core::comtrade::parse(include_str!("../../../assets/demo/demo_fault.cfg"), include_bytes!("../../../assets/demo/demo_fault.dat")).unwrap(), "d".into());
+        let mut d = Doc::new(fvb_core::comtrade::parse(include_str!("../../../assets/demo/demo_fault.uk.cfg"), include_bytes!("../../../assets/demo/demo_fault.uk.dat")).unwrap(), "d".into());
         d.path = Some(osc);
         assert!(!d.comments_allowed());
         let _ = std::fs::remove_dir_all(&dir);
