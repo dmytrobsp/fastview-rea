@@ -1169,7 +1169,7 @@ impl Doc {
         // The batch's failure is its box (`0x415780` catches and posts, #174); a recompute that is no batch stays silent.
         if let Err(e) = self.evaluate_formula_list_before(show_primary, &[], create, false) {
             if create {
-                self.batch_error = Some(e.to_string());
+                self.batch_error = Some(e.text(&crate::i18n::tr));
             }
         }
     }
@@ -2199,7 +2199,7 @@ impl Doc {
         let new_names = fvb_core::quick::batch_names(&d.osc, d.computed.iter().flat_map(|c| [c.name.as_str(), c.def_name()]).chain(d.loose_defs.iter().map(|l| l.0.as_str())), batch);
         let before = (d.computed.len(), d.loose_defs.clone());
         if let Err(e) = d.try_reevaluate_formulas_before(show_primary, &new_names) {
-            return Err(e.to_string());
+            return Err(e.text(&crate::i18n::tr));
         }
         let existing: Vec<_> = d.computed.iter().map(Computed::as_core).collect();
         match d.eval_formulas(&existing, batch, show_primary) {
@@ -2223,7 +2223,7 @@ impl Doc {
                     d.loose_defs = before.1;
                     d.channels_changed();
                 }
-                Err(e.to_string())
+                Err(e.text(&crate::i18n::tr))
             }
         }
     }
@@ -2890,7 +2890,7 @@ impl App {
         // The block evaluation's exception is posted and reported in an
         // MB_OK box (`0x409260` → `0x475680`).
         if let Err(e) = result {
-            self.dlg.push_alert(e.to_string());
+            self.dlg.push_alert(e.text(&crate::i18n::tr));
         }
     }
 
@@ -2926,7 +2926,7 @@ impl App {
         let show_primary = self.docs[ai].primary_values();
         // A failing batch is a box with the exception's text (`0x415780` → `0x475680`; its callers ignore the result, #174).
         if let Err(e) = self.docs[ai].run_batch(show_primary) {
-            self.push_batch_alert(ai, e.to_string());
+            self.push_batch_alert(ai, e.text(&crate::i18n::tr));
         }
     }
 
@@ -3289,8 +3289,8 @@ impl App {
             // message 0x40a) and reported in an MB_OK box (`0x4756e0`): its
             // text "<message> - <file>" (`0x42dfe0`, the file as detail).
             Err(fvb_core::comtrade::ComtradeError::Plain(m)) => self.dlg.push_alert(m),
-            Err(ref e @ fvb_core::comtrade::ComtradeError::FormatAt(ref d)) => self.dlg.push_alert(format!("{e} - {d}")),
-            Err(e) => self.dlg.push_alert(format!("{e} - {}", path.display())),
+            Err(ref e @ fvb_core::comtrade::ComtradeError::FormatAt(ref d)) => self.dlg.push_alert(format!("{} - {d}", e.text(&crate::i18n::tr).unwrap_or_default())),
+            Err(e) => self.dlg.push_alert(format!("{} - {}", e.text(&crate::i18n::tr).unwrap_or_else(|| e.to_string()), path.display())),
         }
     }
 
@@ -3603,7 +3603,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
             assert!(app.docs.is_empty());
-            assert_eq!(app.dlg.alert(), Some(format!("Неправильный формат файла - {}", dir.join("rec").display()).as_str()), "cancelled: {cancel}");
+            assert_eq!(app.dlg.alert(), Some(format!("{} - {}", crate::i18n::tr("error-bad-file-format"), dir.join("rec").display()).as_str()), "cancelled: {cancel}");
         }
     }
 
@@ -3643,7 +3643,7 @@ mod tests {
         assert_eq!(crate::oscgeom::value_y(f64::NAN, 0.0, 93.0, 0.0, 0.0), 46.0);
         // A lane of one infinity alone is flat, as the original's is: its middle.
         assert_eq!(crate::oscgeom::value_y(f64::INFINITY, 0.0, 93.0, f64::INFINITY, f64::INFINITY), 46.0);
-        assert_eq!(fvb_core::views::readout_text(val, ""), " 1.#INF   ");
+        assert_eq!(fvb_core::views::readout_text(val, "", &crate::i18n::tr), " 1.#INF   ");
     }
 
     /// A formula channel is an analog record like the file's: its frequency
@@ -3908,12 +3908,12 @@ mod tests {
     /// отсутствует»), Uни the first channel, K0 «0.».
     #[test]
     fn quick_analysis_pages_start_from_defaults() {
-        use fvb_core::addformula::NO_CHANNEL;
+        use fvb_core::addformula::Sentinel;
         let mut app = demo_app();
         app.dispatch(Command::QuickAnalysis);
         let f = &app.quick[0];
         assert_eq!((f.ia.as_str(), f.k0.as_str()), ("Ia", "0."));
-        assert_eq!(f.uab, NO_CHANNEL, "no «Uab» in the record");
+        assert_eq!(f.uab, Sentinel::NoChannel.value(), "no «Uab» in the record");
         let first = app.active_doc().unwrap().osc.analog[0].id.clone();
         assert_eq!(f.uni, first);
         app.quick[0].ia = "Ib".into();
@@ -4657,11 +4657,12 @@ mod tests {
     /// that fails aborts it with its box and nothing is added.
     #[test]
     fn a_failing_old_formula_aborts_quick_analysis() {
+        let _lang = crate::i18n::isolate();
         let mut app = demo_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         app.active_doc_mut().unwrap().computed[0].formula = "Нет*2".into();
         assert!(app.append_computed(&[("Y".into(), "Ub*2".into())]).is_none());
-        assert_eq!(app.dlg.alert(), Some("Имя канала задано неправильно."), "its box (0x162, no formula: VM)");
+        assert_eq!(app.dlg.alert(), Some("Ім'я каналу задано неправильно."), "its box (0x162, no formula: VM)");
         assert!(app.active_doc().unwrap().computed.iter().all(|c| c.name != "Y"), "nothing added");
     }
 
@@ -4676,7 +4677,7 @@ mod tests {
         let name = app.library.blocks[app.block_idx].characteristics[0].parameters[0].name.clone();
         app.chars.get_mut(&key).unwrap().settings.insert(name, "1+".into());
         app.recompute_block();
-        assert_eq!(app.dlg.alert(), Some("1+: Синтаксическая ошибка в формуле"), "an MB_OK box (`0x409260` posts it)");
+        assert_eq!(app.dlg.alert(), Some(format!("1+: {}", crate::i18n::tr("formula-error-syntax")).as_str()), "an MB_OK box (`0x409260` posts it)");
         assert_eq!(app.chars[&key].figs, before);
     }
 
@@ -4883,13 +4884,13 @@ mod tests {
         app.formula_page.rows[0].1 = "y + 1".into();
         app.formula_page.dirty = true;
         app.fp_apply();
-        assert_eq!(app.dlg.alert(), Some("X: 'y' -  не определен"), "a later row, though a channel Y exists");
+        assert_eq!(app.dlg.alert(), Some(format!("X: 'y' -  {}", crate::i18n::tr("formula-error-not-defined")).as_str()), "a later row, though a channel Y exists");
         assert_eq!(app.active_doc().unwrap().computed[0].formula, "Ua*2");
         app.dlg.alerts.clear();
         app.formula_page.rows[0].1 = "Ua*3".into();
         app.formula_page.rows[1].1 = "x + y".into();
         app.fp_apply();
-        assert_eq!(app.dlg.alert(), Some("Y: 'y' -  не определен"), "its own name");
+        assert_eq!(app.dlg.alert(), Some(format!("Y: 'y' -  {}", crate::i18n::tr("formula-error-not-defined")).as_str()), "its own name");
         app.dlg.alerts.clear();
         app.formula_page.rows[1].1 = "x + 1".into();
         app.fp_apply();
@@ -4966,7 +4967,7 @@ mod tests {
         app.fp_kill_active();
         app.quick_open = false;
         app.apply_quick(&g);
-        assert_eq!(app.dlg.alert(), Some("X: 'y' -  не определен"));
+        assert_eq!(app.dlg.alert(), Some(format!("X: 'y' -  {}", crate::i18n::tr("formula-error-not-defined")).as_str()));
         // A row without a channel above a channel naming it works too.
         app.dlg.alerts.clear();
         let mut app = demo_app();

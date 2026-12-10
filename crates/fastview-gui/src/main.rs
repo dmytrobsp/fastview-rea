@@ -7863,6 +7863,20 @@ mod window_tests {
             }
             Err(_) => demo(&cmds),
         };
+        // `markers`: a mix of the channel headers' markers on: -DC on the first channel, -1 on the second, all three on
+        // the third, RMS on the fourth.
+        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "markers") {
+            if let Some(d) = app.active_doc_mut() {
+                let n = d.chans.len();
+                for (i, (dc, inv, rms)) in [(true, false, false), (false, true, false), (true, true, true), (false, false, true)].into_iter().enumerate().filter(|(i, _)| *i < n) {
+                    d.chans[i].remove_dc = dc;
+                    d.chans[i].invert = inv;
+                    if rms {
+                        d.chans[i].mode = app::ValueMode::Rms;
+                    }
+                }
+            }
+        }
         // `colordlg`: «Цвет канала» on the first channel's colour.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "colordlg") {
             app.color_dialog = app.active_doc().and_then(|d| crate::chandlg::rows(d).into_iter().next().map(|k| d.color_of(k)));

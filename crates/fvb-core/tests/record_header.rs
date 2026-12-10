@@ -7,6 +7,12 @@ use fvb_core::comtrade::{self, detect_codepage, encode_text, format_stamp, raw_s
 const CFG: &str = include_str!("../../../assets/demo/demo_fault.cfg");
 const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.dat");
 
+/// The interface text of the local-time mark (the GUI's Ukrainian one), so the tests need no GUI.
+fn tr(key: &str) -> String {
+    assert_eq!(key, "record-local-time");
+    "Місцевий час".to_string()
+}
+
 #[test]
 fn loader_keeps_station_device_and_stamps() {
     let rec = comtrade::parse(CFG, DAT).unwrap();
@@ -56,7 +62,7 @@ fn rev_2013_reads_time_code_line_and_writer_keeps_stamps() {
 #[test]
 fn raw_form_without_local_code() {
     // Pre-2013: first field = month; 1999 "01/02/2024" is 2 January.
-    assert_eq!(format_stamp("01/02/2024", "10:20:30.5", 1999, "", true), "02/01/2024, 10:20:30.5");
+    assert_eq!(format_stamp("01/02/2024", "10:20:30.5", 1999, "", true, &tr), "02/01/2024, 10:20:30.5");
     // A "month" over 12 swaps; a two-digit year gets +2000.
     assert_eq!(raw_stamp("25/12/24", "t", 1999), "25/12/2024, t");
     // Unparsable date → empty date part.
@@ -66,18 +72,18 @@ fn raw_form_without_local_code() {
 #[test]
 fn formatted_2013_stamp_utc_and_local() {
     // 2013: first field = day.
-    let s = format_stamp("31/12/2023", "23:30:00.012500", 2013, "+3h30", true);
+    let s = format_stamp("31/12/2023", "23:30:00.012500", 2013, "+3h30", true, &tr);
     // _itow of the fraction drops its leading zero, as the original does.
     assert_eq!(s, "31.12.2023, 23:30:00.12500 (UTC)");
-    let l = format_stamp("31/12/2023", "23:30:00.012500", 2013, "+3h30", false);
-    assert_eq!(l, "01.01.2024, 03:00:00.12500 (Местное время)");
-    let m = format_stamp("01/01/2024", "01:00:00.0", 2013, "-5", false);
-    assert_eq!(m, "31.12.2023, 20:00:00.0 (Местное время)");
+    let l = format_stamp("31/12/2023", "23:30:00.012500", 2013, "+3h30", false, &tr);
+    assert_eq!(l, "01.01.2024, 03:00:00.12500 (Місцевий час)");
+    let m = format_stamp("01/01/2024", "01:00:00.0", 2013, "-5", false, &tr);
+    assert_eq!(m, "31.12.2023, 20:00:00.0 (Місцевий час)");
     // "0" or an unsigned code: no offset, still the local suffix.
-    assert_eq!(format_stamp("01/01/2024", "01:00:00.0", 2013, "0", false), "01.01.2024, 01:00:00.0 (Местное время)");
-    assert_eq!(format_stamp("01/01/2024", "01:00:00.0", 2013, "3", false), "01.01.2024, 01:00:00.0 (Местное время)");
+    assert_eq!(format_stamp("01/01/2024", "01:00:00.0", 2013, "0", false, &tr), "01.01.2024, 01:00:00.0 (Місцевий час)");
+    assert_eq!(format_stamp("01/01/2024", "01:00:00.0", 2013, "3", false, &tr), "01.01.2024, 01:00:00.0 (Місцевий час)");
     // Time without a fraction → raw form.
-    assert_eq!(format_stamp("01/01/2024", "01:00:00", 2013, "+3", true), "01/01/2024, 01:00:00");
+    assert_eq!(format_stamp("01/01/2024", "01:00:00", 2013, "+3", true, &tr), "01/01/2024, 01:00:00");
 }
 
 #[test]

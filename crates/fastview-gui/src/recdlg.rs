@@ -37,8 +37,10 @@ pub struct DialogState {
 pub const OFFER_CODEPAGES: [(Encoding, &str); 4] =
     [(Encoding::Cp866, "866 MS-DOS"), (Encoding::Cp1251, "Windows-1251"), (Encoding::Utf8, "UTF-8"), (Encoding::Koi8r, "KOI8-R")];
 
-/// The box of a bad channel name (error 0x162).
-pub const MSG_BAD_CHANNEL_NAME: &str = "Имя канала задано неправильно.";
+/// The box of a bad channel name (error 0x162): its text in the interface language.
+pub fn msg_bad_channel_name() -> String {
+    crate::i18n::tr(fvb_core::ExprError::BadChannelName(String::new()).key())
+}
 
 /// Ours (#321): after the bad-name box, which code page reads the record's channel names right. Each entry is a
 /// code page with how the record's first non-ASCII channel names read in it.
@@ -150,8 +152,8 @@ pub fn duration_text(osc: &comtrade::Oscillogram) -> String {
 pub fn stamp_texts(osc: &comtrade::Oscillogram, utc: bool) -> (String, String) {
     let s = &osc.stamps;
     (
-        comtrade::format_stamp(&s.start_date, &s.start_time, osc.rev_year, &s.local_code, utc),
-        comtrade::format_stamp(&s.trigger_date, &s.trigger_time, osc.rev_year, &s.local_code, utc),
+        comtrade::format_stamp(&s.start_date, &s.start_time, osc.rev_year, &s.local_code, utc, &crate::i18n::tr),
+        comtrade::format_stamp(&s.trigger_date, &s.trigger_time, osc.rev_year, &s.local_code, utc, &crate::i18n::tr),
     )
 }
 
@@ -688,7 +690,7 @@ impl App {
     /// original shows it again after every operation, which reruns the definition list over names that do not
     /// resolve), and the offer to change the names' encoding is queued behind it.
     pub fn push_batch_alert(&mut self, di: usize, msg: String) {
-        if msg == MSG_BAD_CHANNEL_NAME {
+        if msg == msg_bad_channel_name() {
             let Some(d) = self.docs.get_mut(di) else { return };
             if std::mem::replace(&mut d.bad_name_noted, true) {
                 return;
@@ -713,7 +715,7 @@ impl App {
         self.apply_codepage(ai, offer.choice);
         let show_primary = self.docs[ai].primary_values();
         if let Err(e) = self.docs[ai].run_batch(show_primary) {
-            self.push_batch_alert(ai, e.to_string());
+            self.push_batch_alert(ai, e.text(&crate::i18n::tr));
         }
     }
 
@@ -1044,7 +1046,7 @@ impl App {
         d.osc.set_rate_r(rate);
         if fvb_core::signal::samples_per_period(rate, d.osc.line_freq) == Some(0) {
             // The exception's text with an empty detail: no file name.
-            self.dlg.push_alert(fvb_core::comtrade::ComtradeError::Format.to_string());
+            self.dlg.push_alert(fvb_core::comtrade::ComtradeError::Format.text(&crate::i18n::tr).unwrap_or_default());
             return Err(false);
         }
         let failed = d.recompute_with_batch();
@@ -1256,7 +1258,7 @@ mod tests {
     fn a_rate_under_the_line_frequency_is_a_format_error_after_the_store() {
         let mut app = demo_app();
         assert_eq!(app.apply_file_rate(0, "0"), Err(false));
-        assert_eq!(app.dlg.alert(), Some("Неправильный формат файла"));
+        assert_eq!(app.dlg.alert(), Some(crate::i18n::tr("error-bad-file-format").as_str()));
         let d = &app.docs[0];
         assert_eq!((d.osc.rate_r, d.undo.len(), d.set.modified), (0.0, 1, false), "stored and undoable, not modified");
         assert!(d.osc.freq_track.iter().all(|f| f.is_infinite()));
@@ -2103,7 +2105,7 @@ mod tests {
         // The formula editor alike; the old name is the record's no more.
         assert!(app.append_computed(&[("X".into(), "\"IB ДОМНА 6\"*2".into())]).is_some());
         assert!(app.append_computed(&[("Y".into(), format!("\"{old}\"*2"))]).is_none());
-        assert_eq!(app.dlg.alert(), Some("Имя канала задано неправильно."), "the bare 0x162 (VM)");
+        assert_eq!(app.dlg.alert(), Some(msg_bad_channel_name().as_str()), "the bare 0x162 (VM)");
     }
 
     #[test]
@@ -2420,7 +2422,7 @@ mod tests {
     fn the_bad_name_box_shows_once_per_record() {
         let mut app = mojibake_app();
         app.run_definition_batch();
-        assert_eq!(app.dlg.alert(), Some(MSG_BAD_CHANNEL_NAME));
+        assert_eq!(app.dlg.alert(), Some(msg_bad_channel_name().as_str()));
         assert_eq!(app.dlg.alerts.len(), 1);
         app.dlg.alerts.clear();
         operations(&mut app);
@@ -2448,7 +2450,7 @@ mod tests {
         let mut plain = demo_app();
         plain.active_doc_mut().unwrap().loose_defs.push(("Q1".into(), "Нет*2".into()));
         plain.run_definition_batch();
-        assert_eq!(plain.dlg.alert(), Some(MSG_BAD_CHANNEL_NAME));
+        assert_eq!(plain.dlg.alert(), Some(msg_bad_channel_name().as_str()));
         assert!(plain.dlg.names_offers.is_empty());
     }
 
@@ -2614,7 +2616,7 @@ mod tests {
         app.add_doc(mojibake_doc());
         for ai in 0..2 {
             if let Err(e) = app.docs[ai].run_batch(false) {
-                app.push_batch_alert(ai, e.to_string());
+                app.push_batch_alert(ai, e.text(&crate::i18n::tr));
             }
         }
         assert_eq!(app.dlg.alerts.len(), 2, "a box each");

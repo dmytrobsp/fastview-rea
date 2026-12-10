@@ -3,6 +3,7 @@
 
 use crate::app::{AnalysisTab, App};
 use eframe::egui;
+use fvb_core::addformula::Sentinel;
 use fvb_core::recset::SetNode;
 use fvb_core::quick::{self, Arm, Braking, Currents, GroupComp, PhaseComp, Reduction, Voltages, ZeroCurrent, ZeroVoltage};
 
@@ -168,7 +169,7 @@ impl Default for QuickForms {
 
 /// A combo's channel counts as chosen (not empty, not «нет канала»).
 fn chosen(s: &str) -> bool {
-    !s.is_empty() && s != fvb_core::addformula::NO_CHANNEL
+    !s.is_empty() && s != Sentinel::NoChannel.value()
 }
 
 impl QuickForms {
@@ -230,7 +231,7 @@ impl QuickForms {
 
     /// 543's «3Ion:» is a channel, not «Не учитывать» (string 3299).
     fn parallel_used(&self) -> bool {
-        chosen(&self.i0_parallel) && self.i0_parallel != fvb_core::addformula::NOT_COUNTED
+        chosen(&self.i0_parallel) && self.i0_parallel != Sentinel::NotCounted.value()
     }
 
     fn currents(&self) -> Currents {
@@ -290,7 +291,7 @@ impl QuickForms {
                 let arms: Vec<Arm> = self.arms[..self.dif_arms]
                     .iter()
                     .map(|a| Arm {
-                        currents: a.currents[..self.dif_phases].to_vec(),
+                        currents: a.currents[..self.dif_phases].iter().map(|c| fvb_core::addformula::file_label(c)).collect(),
                         reductions: methods
                             .iter()
                             .map(|m| match m {
@@ -315,7 +316,7 @@ impl QuickForms {
                     2 => Braking::Max,
                     _ => Braking::Sum { k: self.k_torm.clone() },
                 };
-                quick::differential(self.dif_phases, &arms, &group, &braking, taken)
+                quick::differential(self.dif_phases, &arms, &group, &braking, taken, &crate::i18n::tr)
             }
             AnalysisTab::Formula => quick::Generated::default(),
         }
@@ -325,7 +326,6 @@ impl QuickForms {
 impl App {
     /// Fill empty channel fields from the channel-role map.
     pub(crate) fn quick_defaults(&mut self) {
-        use fvb_core::addformula::{NOT_COUNTED, NO_CHANNEL};
         let Some(d) = self.active_doc() else { return };
         // Every combo is preselected by its channel's name, ignoring case
         // (`0x411c70`, CB_FINDSTRINGEXACT): Ia… Uc, Uab / Ubc, 3I0 / 3U0;
@@ -333,12 +333,12 @@ impl App {
         // (3Ion «Не учитывать»); Uни / Uик take the first channel.
         let all: Vec<String> = d.quick_names();
         let found = |want: &str| all.iter().find(|n| n.to_lowercase() == want).cloned();
-        let named = |want: &str| found(want).unwrap_or_else(|| NO_CHANNEL.to_string());
+        let named = |want: &str| found(want).unwrap_or_else(|| Sentinel::NoChannel.value().to_string());
         let (ua, ub, uc) = (named("ua"), named("ub"), named("uc"));
         let (ia, ib, ic) = (named("ia"), named("ib"), named("ic"));
         let (uab, ubc) = (named("uab"), named("ubc"));
         let (i3o, u3o) = (named("3i0"), named("3u0"));
-        let i0n = found("3i0n").unwrap_or_else(|| NOT_COUNTED.to_string());
+        let i0n = found("3i0n").unwrap_or_else(|| Sentinel::NotCounted.value().to_string());
         let first = all.first().cloned().unwrap_or_default();
         let arm = [ia.clone(), ib.clone(), ic.clone()];
         for f in &mut self.quick {
@@ -500,7 +500,7 @@ impl App {
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
                     // `0x486a9d` / `0x486bd3`: MB_ICONHAND.
-                    close = crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Error, msg, &["OK"]).is_some();
+                    close = crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Error, &crate::i18n::tr(msg), &["OK"]).is_some();
                 });
             if close || ctx.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape)) {
                 self.formula_page.alert = None;
@@ -616,12 +616,13 @@ impl Pg {
     /// (`0x411c70`), then the record's channels.
     fn combo(&self, ui: &mut egui::Ui, (x, y, w, h): (i32, i32, i32, i32), id: &str, value: &mut String, names: &[String], enabled: bool) {
         let mut items = Vec::new();
-        if value == fvb_core::addformula::NO_CHANNEL || value == fvb_core::addformula::NOT_COUNTED {
+        if Sentinel::from_value(value).is_some() {
             items.push(value.clone());
         }
         items.extend(names.iter().cloned());
         let cur = items.iter().position(|n| n == value).unwrap_or(0);
-        if let Some(k) = crate::dialogs::win_combo_list(ui, self.r(x, y, w, h), egui::Id::new(id), &items, cur, enabled) {
+        let shown: Vec<String> = items.iter().map(|v| fvb_core::addformula::item_label(v, &crate::i18n::tr)).collect();
+        if let Some(k) = crate::dialogs::win_combo_list(ui, self.r(x, y, w, h), egui::Id::new(id), &shown, cur, enabled) {
             *value = items[k].clone();
         }
     }
@@ -850,7 +851,6 @@ fn zero_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
 /// Фm by the radio — only with a channel, `0x48ab80`) and «Напряжения»
 /// (Ua–Uc).
 fn phase_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
-    use fvb_core::addformula::NOT_COUNTED;
     pg.group(ui, (7, 7, 315, 89), "Токи");
     for (k, (ly, cy)) in [(20, 18), (39, 39), (60, 59)].into_iter().enumerate() {
         pg.label(ui, (12, ly, 24, 8), ["Ia:", "Ib:", "Ic:"][k], true, true);
@@ -897,14 +897,15 @@ fn phase_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) 
     pg.label(ui, (42, 213, 239, 8), "* Ток нулевой последовательности рассчитывается из фазных токов", false, true);
     pg.group(ui, (6, 229, 316, 80), "Ток 3Io параллельной линии");
     if f.i0_parallel.is_empty() {
-        f.i0_parallel = NOT_COUNTED.into();
+        f.i0_parallel = Sentinel::NotCounted.value().into();
     }
     pg.label(ui, (12, 249, 18, 8), "3Ion:", true, true);
-    let mut items = vec![NOT_COUNTED.to_string()];
+    let mut items = vec![Sentinel::NotCounted.value().to_string()];
     items.extend(names.iter().cloned());
     let cur = items.iter().position(|n| *n == f.i0_parallel).unwrap_or(0);
     crate::dialogs::tab_index(ui, 10);
-    if let Some(k) = pg.choice(ui, (36, 247, 132, 30), "q_p3ion", &items, cur, true) {
+    let shown: Vec<String> = items.iter().map(|v| fvb_core::addformula::item_label(v, &crate::i18n::tr)).collect();
+    if let Some(k) = pg.choice(ui, (36, 247, 132, 30), "q_p3ion", &shown, cur, true) {
         f.i0_parallel = items[k].clone();
     }
     let used = f.parallel_used();
@@ -1105,11 +1106,23 @@ fn load_text(stored: Option<&String>, items: &[String], slot: &mut String) {
 /// the child is created on load too).
 fn load_chan(sec: &mut SetNode, key: &str, items: &[String], slot: &mut String) {
     let c = sec.child_mut(key);
-    load_text(c.attrs.get("channelName"), items, slot);
+    let stored = c.attrs.get("channelName").map(|t| stored_value(t));
+    load_text(stored.as_ref(), items, slot);
 }
 
+/// A sentinel is saved as one fixed spelling, the original's text, whatever the interface language (a saved file never
+/// depends on it).
 fn save_chan(sec: &mut SetNode, key: &str, slot: &str) {
-    sec.child_mut(key).set_str("channelName", slot);
+    sec.child_mut(key).set_str("channelName", &fvb_core::addformula::file_label(slot));
+}
+
+/// A saved text back to a list value: a sentinel written in the file spelling (the original's, older files) or as a
+/// label of any language an earlier build wrote becomes its token; a channel name stays.
+fn stored_value(t: &str) -> String {
+    let all = [Sentinel::NotCounted, Sentinel::NotUsed, Sentinel::NoChannel];
+    Sentinel::from_file_text(t)
+        .or_else(|| all.into_iter().find(|s| crate::i18n::tr_each(s.key()).iter().any(|x| x == t)))
+        .map_or_else(|| t.to_string(), |s| s.value().to_string())
 }
 
 /// An edit (`0x4149f0`): only a non-empty stored text is applied.
@@ -1194,7 +1207,7 @@ pub fn load_page(i: usize, f: &mut QuickForms, sec: &mut SetNode, items: &[Strin
             for (k, slot) in CHAN_KEYS[..6].iter().zip(chan_slots(f)) {
                 load_chan(sec, k, items, slot);
             }
-            let mut with_none = vec![fvb_core::addformula::NOT_COUNTED.to_string()];
+            let mut with_none = vec![Sentinel::NotCounted.value().to_string()];
             with_none.extend(items.iter().cloned());
             load_chan(sec, "3I0n", &with_none, &mut f.i0_parallel);
             f.per_unit = !(load_check(sec, "compensateState") == Some(true) && load_check(sec, "specificState") != Some(true));
@@ -1317,7 +1330,8 @@ fn load_diff(f: &mut QuickForms, sec: &mut SetNode, items: &[String]) {
         let arm = &mut f.arms[i];
         let [ia, ib, ic] = &mut arm.currents;
         for (k, slot) in [("IA", ia), ("IB", ib), ("IC", ic)] {
-            load_text(leg.attrs.get(k), items, slot);
+            let stored = leg.attrs.get(k).map(|t| stored_value(t));
+            load_text(stored.as_ref(), items, slot);
         }
         for (k, slot) in leg_edits(arm) {
             load_edit(leg, k, slot);
@@ -1354,7 +1368,7 @@ fn save_diff(f: &QuickForms, sec: &mut SetNode) {
         let leg = sec.child_mut(&format!("Leg_{i}"));
         let [ia, ib, ic] = &a.currents;
         for (k, v) in [("IA", ia), ("IB", ib), ("IC", ic)] {
-            leg.set_str(k, v);
+            leg.set_str(k, &fvb_core::addformula::file_label(v));
         }
         leg.set_str("seqGroup", &a.seq_group);
         leg.set_str("triangleGroup", &a.tri_group);
@@ -1530,6 +1544,72 @@ mod tests {
         assert_eq!((g.braking, g.dif_group, g.dif_reduction), (2, 2, 2), "no reduction key: «По мощности»");
     }
 
+    /// A saved file never depends on the interface language: a sentinel is written in one fixed spelling (the
+    /// original's), and a set saved in one language loads the same in the other.
+    #[test]
+    fn a_saved_sentinel_is_the_same_in_every_language() {
+        let _g = crate::i18n::isolate();
+        let items: Vec<String> = ["Ia", "Ib", "Ic", "3I0n"].iter().map(|s| s.to_string()).collect();
+        let f = QuickForms { i0_parallel: Sentinel::NotCounted.value().into(), ia: "Ia".into(), ib: "Ib".into(), ic: "Ic".into(), ..Default::default() };
+        let (mut uk_set, mut en_set) = (SetNode::default(), SetNode::default());
+        assert!(crate::i18n::set_language("uk"));
+        save_page(3, &f, &mut uk_set);
+        assert!(crate::i18n::set_language("en"));
+        save_page(3, &f, &mut en_set);
+        assert_eq!(uk_set.child("3I0n").unwrap().attrs["channelName"], "Не учитывать", "the original's spelling");
+        assert_eq!(uk_set.child("3I0n").unwrap().attrs, en_set.child("3I0n").unwrap().attrs, "the same file in both languages");
+        for lang in ["en", "uk"] {
+            assert!(crate::i18n::set_language(lang));
+            let mut g = QuickForms::default();
+            load_page(3, &mut g, &mut uk_set.clone(), &items);
+            assert_eq!(g.i0_parallel, Sentinel::NotCounted.value(), "loaded in {lang}");
+        }
+        // An old file (the Russian text), and a file an earlier build wrote in either language.
+        for text in ["Не учитывать", "Не враховувати", "Not counted"] {
+            for lang in ["en", "uk"] {
+                assert!(crate::i18n::set_language(lang));
+                let mut sec = SetNode::default();
+                sec.child_mut("3I0n").set_str("channelName", text);
+                let mut g = QuickForms::default();
+                load_page(3, &mut g, &mut sec, &items);
+                assert_eq!(g.i0_parallel, Sentinel::NotCounted.value(), "{text} in {lang}");
+            }
+        }
+    }
+
+    /// The Differential page with no «Ia» in the record: neither the saved set nor a generated formula holds the
+    /// internal token.
+    #[test]
+    fn the_internal_token_never_reaches_a_file_or_a_formula() {
+        let _g = crate::i18n::isolate();
+        let mut f = QuickForms::default();
+        for a in &mut f.arms {
+            a.currents = std::array::from_fn(|_| Sentinel::NoChannel.value().to_string());
+        }
+        let mut sec = SetNode::default();
+        save_page(4, &f, &mut sec);
+        fn walk(n: &SetNode, bad: &mut Vec<String>) {
+            bad.extend(n.attrs.values().filter(|v| v.contains('\u{1}')).cloned());
+            for c in n.children.values() {
+                walk(c, bad);
+            }
+        }
+        let mut bad = vec![];
+        walk(&sec, &mut bad);
+        assert!(bad.is_empty(), "token in the set: {bad:?}");
+        assert_eq!(sec.child("Leg_0").unwrap().attrs["IA"], "Канал отсутствует");
+        // ...and it loads back as the sentinel, in either language.
+        for lang in ["uk", "en"] {
+            assert!(crate::i18n::set_language(lang));
+            let mut g = QuickForms::default();
+            load_page(4, &mut g, &mut sec.clone(), &["Ia".to_string(), Sentinel::NoChannel.value().to_string()]);
+            assert_eq!(g.arms[0].currents[0], Sentinel::NoChannel.value());
+        }
+        let g = f.generate(AnalysisTab::Differential, &[]);
+        assert!(!g.channels.is_empty());
+        assert!(g.channels.iter().all(|(n, t)| !n.contains('\u{1}') && !t.contains('\u{1}')), "{:?}", g.channels);
+    }
+
     /// A `.set` with two method keys (`0x4844a0`): both radios checked,
     /// the last enabler's block (power, nominal, cast, TT order) editable,
     /// both reductions emitted in the generation's order (`0x47ff60`).
@@ -1581,9 +1661,9 @@ mod tests {
     /// `0x450bc1`, so no combo is empty; ours treats it as unchosen all the same.) #193
     #[test]
     fn only_the_no_channel_text_is_unchosen() {
-        assert!(!chosen(fvb_core::addformula::NO_CHANNEL));
+        assert!(!chosen(Sentinel::NoChannel.value()));
         assert!(chosen("канал отсутствует"), "the compare is case-sensitive");
-        assert!(chosen(fvb_core::addformula::NOT_COUNTED));
+        assert!(chosen(Sentinel::NotCounted.value()));
         assert!(chosen("Ia"));
     }
 
@@ -1630,7 +1710,7 @@ mod tests {
         z.i0_parallel = "3I0n".into();
         z.km.clear();
         assert!(!z.ok_enabled(AnalysisTab::Phase), "Km needed with a parallel line");
-        z.i0_parallel = fvb_core::addformula::NOT_COUNTED.into();
+        z.i0_parallel = Sentinel::NotCounted.value().into();
         assert!(z.ok_enabled(AnalysisTab::Phase));
     }
 }

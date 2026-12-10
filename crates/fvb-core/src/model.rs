@@ -23,18 +23,6 @@ impl Dimension {
             Dimension::Ohm
         }
     }
-    pub fn x_label(self) -> &'static str {
-        match self {
-            Dimension::Ohm => "R, Ω",
-            Dimension::Dif => "I_торм",
-        }
-    }
-    pub fn y_label(self) -> &'static str {
-        match self {
-            Dimension::Ohm => "jX, Ω",
-            Dimension::Dif => "I_диф",
-        }
-    }
 }
 
 /// How a primitive combines into the characteristic region: the CombineRgn

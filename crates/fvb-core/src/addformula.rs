@@ -14,18 +14,111 @@
 
 use std::collections::BTreeMap;
 
-/// Message 396 — an empty name or one not starting with a letter.
-pub const MSG_BAD_NAME: &str = "Неправильное имя канала.";
-/// Message 473 — the name of a record channel or of another formula.
-pub const MSG_NAME_TAKEN: &str = "Данное имя канала уже существует.";
-/// First item of the 3Io / 3Ion lists (string 3299, `0x411c70`).
-pub const NOT_COUNTED: &str = "Не учитывать";
-/// First item of the 24 current lists of the differential forms (string 136).
-pub const NOT_USED: &str = "Не использ.";
-/// Inserted and selected when a list's default channel is missing (string 191).
-pub const NO_CHANNEL: &str = "Канал отсутствует";
-/// The text of DIALOG 488 («Частоты»), the form without fields.
-pub const NO_PARAMS: &str = "Параметры отсутствуют";
+pub use crate::Tr;
+
+/// Message 396 (an empty name or one not starting with a letter), as the key of its text.
+pub const MSG_BAD_NAME: &str = "formula-msg-bad-name";
+/// Message 473 (the name of a record channel or of another formula), as the key of its text.
+pub const MSG_NAME_TAKEN: &str = "formula-msg-name-taken";
+/// The text of DIALOG 488 («Частоты»), the form without fields, as the key of its text.
+pub const NO_PARAMS: &str = "formula-no-params";
+
+/// The entries of a channel list that are not channels (they were texts compared as strings; now a type). A list item
+/// is carried as a `String` *value* (see [`Sentinel::value`]): a record channel's name, or the token of a sentinel;
+/// [`item_label`] makes the text to show, [`Sentinel::from_value`] recognises the token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sentinel {
+    /// First item of the 3Io / 3Ion lists (string 3299, `0x411c70`): the current is not counted (written as 0).
+    NotCounted,
+    /// First item of the 24 current lists of the differential forms (string 136): the current is not used (0).
+    NotUsed,
+    /// Inserted and selected when a list's default channel is missing (string 191).
+    NoChannel,
+}
+
+impl Sentinel {
+    /// The key of the text shown for it.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Sentinel::NotCounted => "formula-not-counted",
+            Sentinel::NotUsed => "formula-not-used",
+            Sentinel::NoChannel => "formula-no-channel",
+        }
+    }
+
+    /// The value of a list item that is this sentinel: a token that no channel name can be (it starts with a control
+    /// character), the same in every language.
+    pub const fn value(self) -> &'static str {
+        match self {
+            Sentinel::NotCounted => "\u{1}not-counted",
+            Sentinel::NotUsed => "\u{1}not-used",
+            Sentinel::NoChannel => "\u{1}no-channel",
+        }
+    }
+
+    /// The sentinel a list item value stands for, `None` for a channel name.
+    pub fn from_value(value: &str) -> Option<Sentinel> {
+        [Sentinel::NotCounted, Sentinel::NotUsed, Sentinel::NoChannel].into_iter().find(|s| s.value() == value)
+    }
+}
+
+impl Sentinel {
+    /// The text a saved file carries for it, the same whatever the interface language: the original's own text, which
+    /// the old `.set` files hold (file syntax, not interface text).
+    pub const fn file_text(self) -> &'static str {
+        // not translated: file syntax
+        match self {
+            Sentinel::NotCounted => "Не учитывать", // not translated: file syntax
+            Sentinel::NotUsed => "Не использ.",     // not translated: file syntax
+            Sentinel::NoChannel => "Канал отсутствует", // not translated: file syntax
+        }
+    }
+
+    /// The sentinel a saved text stands for when it is the fixed file spelling ([`Sentinel::file_text`]).
+    pub fn from_file_text(text: &str) -> Option<Sentinel> {
+        [Sentinel::NotCounted, Sentinel::NotUsed, Sentinel::NoChannel].into_iter().find(|s| s.file_text() == text)
+    }
+
+    /// The sentinel a saved text stands for: the file spelling, or the text of `tr` (a label a file written by an
+    /// earlier build holds, in the language `tr` speaks; call it once per language to accept them all).
+    pub fn from_text(text: &str, tr: Tr) -> Option<Sentinel> {
+        let all = [Sentinel::NotCounted, Sentinel::NotUsed, Sentinel::NoChannel];
+        Sentinel::from_file_text(text).or_else(|| all.into_iter().find(|s| tr(s.key()) == text))
+    }
+}
+
+/// The text a saved file or a generated formula carries for a list item value: a sentinel's fixed file spelling, a
+/// channel name as is. The internal token never leaves the program.
+pub fn file_label(value: &str) -> String {
+    Sentinel::from_value(value).map_or_else(|| value.to_string(), |s| s.file_text().to_string())
+}
+
+/// The text to show for a list item value: a sentinel's text in the interface language, a channel name as is.
+pub fn item_label(value: &str, tr: Tr) -> String {
+    Sentinel::from_value(value).map_or_else(|| value.to_string(), |s| tr(s.key()))
+}
+
+/// A label of a form's field: text of the interface languages (a key), or a symbol the languages share
+/// (`Ia:`, `X0:`), shown as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Label {
+    /// A key of the interface languages.
+    Key(&'static str),
+    /// Shown as written.
+    Plain(&'static str),
+}
+
+impl Label {
+    pub fn text(self, tr: Tr) -> String {
+        match self {
+            Label::Key(k) => tr(k),
+            Label::Plain(t) => t.to_string(),
+        }
+    }
+}
+
+use Label::{Key as K, Plain as P};
+
 /// Dialog id of the free-formula form, selected when the dialog opens
 /// (`0x401c10` → `0x403280(400)`).
 pub const FREE_FORMULA: u16 = 400;
@@ -93,95 +186,95 @@ pub enum Node {
 
 use Node::{Group, Leaf};
 
-const P_Q_S_PHASE: &[Node] = &[Leaf("Активная P", 413), Leaf("Реактивная Q", 415), Leaf("Полная S", 414)];
+const P_Q_S_PHASE: &[Node] = &[Leaf("ftree-active-p", 413), Leaf("ftree-reactive-q", 415), Leaf("ftree-apparent-s", 414)];
 
 /// The tree exactly as `0x401c70` inserts it (labels from the string table;
 /// every group is inserted expanded, TVIS_EXPANDED).
 pub const TREE: &[Node] = &[
-    Leaf("Формула", FREE_FORMULA),
+    Leaf("ftree-formula", FREE_FORMULA),
     Group(
-        "Анализ сигналов",
+        "ftree-signals",
         &[
-            Leaf("Угол", 443),
-            Leaf("Cos угла между Uф и Iф", 444),
-            Leaf("Угол между сигналами", 490),
-            Leaf("Среднеквадратичное значение", 445),
-            Leaf("Действующее значение гармоники", 446),
-            Leaf("Постоянная составляющая", 447),
-            Leaf("Аварийная составляющая", 448),
-            Leaf("Частоты", 488),
+            Leaf("ftree-angle", 443),
+            Leaf("ftree-cos-angle", 444),
+            Leaf("ftree-angle-between", 490),
+            Leaf("ftree-rms", 445),
+            Leaf("ftree-harmonic-rms", 446),
+            Leaf("ftree-dc", 447),
+            Leaf("ftree-fault-component", 448),
+            Leaf("ftree-frequencies", 488),
         ],
     ),
-    Group("Токи", &[Leaf("Ток Ib", 401), Leaf("Ток 3Io", 402), Leaf("Ток I1", 403), Leaf("Ток I2", 404)]),
+    Group("ftree-currents", &[Leaf("ftree-current-ib", 401), Leaf("ftree-current-3io", 402), Leaf("ftree-current-i1", 403), Leaf("ftree-current-i2", 404)]),
     Group(
-        "Напряжения",
+        "ftree-voltages",
         &[
-            Group("Линейные напряжения", &[Leaf("По фазным напряжениям", 449), Leaf("По линейным напряжениям", 450)]),
-            Group("Фазные напряжения", &[Leaf("Ua", 532), Leaf("Ub", 533), Leaf("Uc", 534)]),
+            Group("ftree-line-voltages", &[Leaf("ftree-from-phase", 449), Leaf("ftree-from-line", 450)]),
+            Group("ftree-phase-voltages", &[Leaf("ftree-ua", 532), Leaf("ftree-ub", 533), Leaf("ftree-uc", 534)]),
             Group(
-                "Симметричные составляющие",
+                "ftree-sequence",
                 &[
-                    Leaf("Напряжение 3Uo", 407),
-                    Group("Напряжение U1", &[Leaf("По фазным напряжениям", 410), Leaf("По линейным напряжениям", 408)]),
-                    Group("Напряжение U2", &[Leaf("По фазным напряжениям", 411), Leaf("По линейным напряжениям", 409)]),
+                    Leaf("ftree-voltage-3uo", 407),
+                    Group("ftree-voltage-u1", &[Leaf("ftree-from-phase", 410), Leaf("ftree-from-line", 408)]),
+                    Group("ftree-voltage-u2", &[Leaf("ftree-from-phase", 411), Leaf("ftree-from-line", 409)]),
                 ],
             ),
-            Leaf("U неисправности цепей напряжения", 1069),
+            Leaf("ftree-voltage-circuit-fault", 1069),
         ],
     ),
     Group(
-        "Мощности",
+        "ftree-power",
         &[
-            Leaf("Коэффициент мощности", 491),
-            Group("Фазная", P_Q_S_PHASE),
+            Leaf("ftree-power-factor", 491),
+            Group("ftree-per-phase", P_Q_S_PHASE),
             Group(
-                "Трехфазной цепи",
+                "ftree-three-phase",
                 &[
-                    Group("Метод 3-х ваттметров", &[Leaf("Активная P", 452), Leaf("Реактивная Q", 453), Leaf("Полная S", 454)]),
-                    Group("Метод 2-х ваттметров", &[Leaf("Активная P", 456), Leaf("Реактивная Q", 457), Leaf("Полная S", 458)]),
+                    Group("ftree-three-wattmeter", &[Leaf("ftree-active-p", 452), Leaf("ftree-reactive-q", 453), Leaf("ftree-apparent-s", 454)]),
+                    Group("ftree-two-wattmeter", &[Leaf("ftree-active-p", 456), Leaf("ftree-reactive-q", 457), Leaf("ftree-apparent-s", 458)]),
                 ],
             ),
         ],
     ),
     Group(
-        "Сопротивления",
+        "ftree-impedances",
         &[
-            Group("Фаза-фаза", &[Leaf("Активное R", 527), Leaf("Реактивное X", 528), Leaf("Полное Z", 526)]),
+            Group("ftree-phase-phase", &[Leaf("ftree-resistance-r", 527), Leaf("ftree-reactance-x", 528), Leaf("ftree-impedance-z", 526)]),
             Group(
-                "Фаза-земля",
+                "ftree-phase-ground",
                 &[
-                    Group("По удельным параметрам", &[Leaf("Активное R", 530), Leaf("Реактивное X", 531), Leaf("Полное Z", 529)]),
+                    Group("ftree-by-unit-parameters", &[Leaf("ftree-resistance-r", 530), Leaf("ftree-reactance-x", 531), Leaf("ftree-impedance-z", 529)]),
                     Group(
-                        "По коэффициентам компенсации",
-                        &[Leaf("Активное R", 541), Leaf("Реактивное X", 542), Leaf("Полное Z", 540)],
+                        "ftree-by-compensation",
+                        &[Leaf("ftree-resistance-r", 541), Leaf("ftree-reactance-x", 542), Leaf("ftree-impedance-z", 540)],
                     ),
                 ],
             ),
         ],
     ),
     Group(
-        "Дифференциальная защита",
+        "ftree-differential",
         &[
             Group(
-                "Приведение плеч",
+                "ftree-arm-scaling",
                 &[
-                    Leaf("По коэффициенту приведения", 501),
-                    Leaf("По коэффициенту трансформации TT", 502),
-                    Leaf("По мощности", 503),
-                    Leaf("По номинальному току", 504),
+                    Leaf("ftree-by-scaling-factor", 501),
+                    Leaf("ftree-by-ct-ratio", 502),
+                    Leaf("ftree-by-power", 503),
+                    Leaf("ftree-by-rated-current", 504),
                 ],
             ),
             Group(
-                "Учет группы соединений",
+                "ftree-vector-group",
                 &[
-                    Group("По последовательностям", &[Leaf("Канал Ia", 505), Leaf("Канал Ib", 506), Leaf("Канал Ic", 507)]),
-                    Group("Цифровой треугольник", &[Leaf("Канал Ia", 508), Leaf("Канал Ib", 520), Leaf("Канал Ic", 521)]),
+                    Group("ftree-by-sequences", &[Leaf("ftree-channel-ia", 505), Leaf("ftree-channel-ib", 506), Leaf("ftree-channel-ic", 507)]),
+                    Group("ftree-digital-delta", &[Leaf("ftree-channel-ia", 508), Leaf("ftree-channel-ib", 520), Leaf("ftree-channel-ic", 521)]),
                 ],
             ),
-            Group("Дифференциальный ток", &[Leaf("Сумма токов", 522)]),
+            Group("ftree-differential-current", &[Leaf("ftree-sum-of-currents", 522)]),
             Group(
-                "Ток торможения",
-                &[Leaf("Сумма модулей токов", 525), Leaf("Разность токов", 523), Leaf("Максимальный из токов", 524)],
+                "ftree-restraint-current",
+                &[Leaf("ftree-sum-of-magnitudes", 525), Leaf("ftree-difference", 523), Leaf("ftree-maximum", 524)],
             ),
         ],
     ),
@@ -206,9 +299,9 @@ pub fn leaves() -> Vec<(&'static str, u16)> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
     /// A channel drop-down list (`0x411c70`): an optional leading item
-    /// ([`NOT_COUNTED`] / [`NOT_USED`]), the record's analog channels, then
+    /// ([`Sentinel::NotCounted`] / [`Sentinel::NotUsed`]), the record's analog channels, then
     /// the computed channels; the default is selected when present.
-    Channel { none: Option<&'static str>, default: Option<&'static str> },
+    Channel { none: Option<Sentinel>, default: Option<&'static str> },
     /// An edit box with its initial text.
     Edit(&'static str),
     /// A drop-down list of fixed values and the initially selected index.
@@ -233,8 +326,8 @@ pub fn kind(id: u16) -> Kind {
         id::UB => ch(Some("Ub")),
         id::UC => ch(Some("Uc")),
         id::U0 => ch(Some("3U0")),
-        id::I0 => Kind::Channel { none: Some(NOT_COUNTED), default: Some("3I0") },
-        id::I0N => Kind::Channel { none: Some(NOT_COUNTED), default: Some("3I0n") },
+        id::I0 => Kind::Channel { none: Some(Sentinel::NotCounted), default: Some("3I0") },
+        id::I0N => Kind::Channel { none: Some(Sentinel::NotCounted), default: Some("3I0n") },
         id::X0 | id::X1 | id::R0 | id::R1 => Kind::Edit("1."),
         id::RM | id::XM | id::K0 | id::F0 => Kind::Edit("0."),
         id::ITR => Kind::Edit("0.25"),
@@ -243,9 +336,9 @@ pub fn kind(id: u16) -> Kind {
         id::GROUP_TRI => Kind::List(&["0", "1", "11"], 0),
         id::KTORM => Kind::List(&["1", "0.5"], 1),
         id::DROP_I0 => Kind::Check,
-        0x7e0 => Kind::Channel { none: Some(NOT_USED), default: Some("Ia") },
-        0x7df => Kind::Channel { none: Some(NOT_USED), default: Some("Ib") },
-        x if CURRENTS24.contains(&x) => Kind::Channel { none: Some(NOT_USED), default: None },
+        0x7e0 => Kind::Channel { none: Some(Sentinel::NotUsed), default: Some("Ia") },
+        0x7df => Kind::Channel { none: Some(Sentinel::NotUsed), default: Some("Ib") },
+        x if CURRENTS24.contains(&x) => Kind::Channel { none: Some(Sentinel::NotUsed), default: None },
         // 0x421 0x422 0x423 0x428–0x42c 0x441 0x442: no default (first item).
         _ => ch(None),
     }
@@ -255,65 +348,65 @@ pub fn kind(id: u16) -> Kind {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Form {
     pub dialog: u16,
-    pub fields: &'static [(&'static str, u16)],
+    pub fields: &'static [(Label, u16)],
 }
 
-const F_IABC: &[(&str, u16)] = &[("Ia:", id::IA), ("Ib:", id::IB), ("Ic:", id::IC)];
-const F_UABC: &[(&str, u16)] = &[("Ua:", id::UA), ("Ub:", id::UB), ("Uc:", id::UC)];
-const F_ULIN: &[(&str, u16)] = &[("Uab:", id::UAB), ("Ubc:", id::UBC)];
-const F_CHAN: &[(&str, u16)] = &[("Канал:", id::CHAN)];
-const F_PF: &[(&str, u16)] = &[("Iф1:", id::IA), ("Uф2-ф3:", id::UA)];
-const F_3WM: &[(&str, u16)] =
-    &[("Ia:", id::IA), ("Ib:", id::IB), ("Ic:", id::IC), ("Ua:", id::UA), ("Ub:", id::UB), ("Uc:", id::UC)];
-const F_2WM: &[(&str, u16)] = &[("Ia:", id::IA), ("Ic:", id::IB), ("Uab:", id::UAB), ("Ubc:", id::UBC)];
-const F_ZL: &[(&str, u16)] = &[("Iф1:", id::IA), ("Iф2:", id::IB), ("Uф1-ф2:", id::UA), ("Iтр:", id::ITR)];
-const F_ZF: &[(&str, u16)] = &[
-    ("Uф:", id::UA),
-    ("Iф:", id::IA),
-    ("3Io:", id::I0),
-    ("3Ion:", id::I0N),
-    ("R0:", id::R0),
-    ("R1:", id::R1),
-    ("Rm:", id::RM),
-    ("X0:", id::X0),
-    ("X1:", id::X1),
-    ("Xm:", id::XM),
-    ("Iтр:", id::ITR),
+const F_IABC: &[(Label, u16)] = &[(P("Ia:"), id::IA), (P("Ib:"), id::IB), (P("Ic:"), id::IC)];
+const F_UABC: &[(Label, u16)] = &[(P("Ua:"), id::UA), (P("Ub:"), id::UB), (P("Uc:"), id::UC)];
+const F_ULIN: &[(Label, u16)] = &[(P("Uab:"), id::UAB), (P("Ubc:"), id::UBC)];
+const F_CHAN: &[(Label, u16)] = &[(K("ffield-channel"), id::CHAN)];
+const F_PF: &[(Label, u16)] = &[(K("ffield-if1"), id::IA), (K("ffield-uf23"), id::UA)];
+const F_3WM: &[(Label, u16)] =
+    &[(P("Ia:"), id::IA), (P("Ib:"), id::IB), (P("Ic:"), id::IC), (P("Ua:"), id::UA), (P("Ub:"), id::UB), (P("Uc:"), id::UC)];
+const F_2WM: &[(Label, u16)] = &[(P("Ia:"), id::IA), (P("Ic:"), id::IB), (P("Uab:"), id::UAB), (P("Ubc:"), id::UBC)];
+const F_ZL: &[(Label, u16)] = &[(K("ffield-if1"), id::IA), (K("ffield-if2"), id::IB), (K("ffield-uf12"), id::UA), (K("ffield-itr"), id::ITR)];
+const F_ZF: &[(Label, u16)] = &[
+    (K("ffield-uf"), id::UA),
+    (K("ffield-if"), id::IA),
+    (P("3Io:"), id::I0),
+    (P("3Ion:"), id::I0N),
+    (P("R0:"), id::R0),
+    (P("R1:"), id::R1),
+    (P("Rm:"), id::RM),
+    (P("X0:"), id::X0),
+    (P("X1:"), id::X1),
+    (P("Xm:"), id::XM),
+    (K("ffield-itr"), id::ITR),
 ];
-const F_ZK: &[(&str, u16)] = &[
-    ("Uф:", id::UA),
-    ("Iф:", id::IA),
-    ("3Io:", id::I0),
-    ("3Ion:", id::I0N),
-    ("K0:", id::K0),
-    ("Km:", id::RM),
-    ("Ф0:", id::F0),
-    ("Фm:", id::XM),
-    ("Iтр:", id::ITR),
+const F_ZK: &[(Label, u16)] = &[
+    (K("ffield-uf"), id::UA),
+    (K("ffield-if"), id::IA),
+    (P("3Io:"), id::I0),
+    (P("3Ion:"), id::I0N),
+    (P("K0:"), id::K0),
+    (P("Km:"), id::RM),
+    (K("ffield-phi0"), id::F0),
+    (K("ffield-phim"), id::XM),
+    (K("ffield-itr"), id::ITR),
 ];
-const F_UPH: &[(&str, u16)] =
-    &[("Uab:", id::UAB), ("Ubc:", id::UBC), ("3Uo:", id::U0), ("KтрUл:", id::R0), ("Kтр3Uo:", id::R1)];
-const F_SEQ: &[(&str, u16)] =
-    &[("Ia:", id::IA), ("Ib:", id::IB), ("Ic:", id::IC), ("Группа:", id::GROUP_SEQ), ("Удалять нулевую последовательность", id::DROP_I0)];
-const F_TRI: &[(&str, u16)] = &[("Ia:", id::IA), ("Ib:", id::IB), ("Ic:", id::IC), ("Группа:", id::GROUP_TRI)];
+const F_UPH: &[(Label, u16)] =
+    &[(P("Uab:"), id::UAB), (P("Ubc:"), id::UBC), (P("3Uo:"), id::U0), (K("ffield-ktr-ul"), id::R0), (K("ffield-ktr-3uo"), id::R1)];
+const F_SEQ: &[(Label, u16)] =
+    &[(P("Ia:"), id::IA), (P("Ib:"), id::IB), (P("Ic:"), id::IC), (K("ffield-group"), id::GROUP_SEQ), (K("ffield-drop-zero-sequence"), id::DROP_I0)];
+const F_TRI: &[(Label, u16)] = &[(P("Ia:"), id::IA), (P("Ib:"), id::IB), (P("Ic:"), id::IC), (K("ffield-group"), id::GROUP_TRI)];
 const I24_LABELS: [&str; 24] = [
     "I1:", "I2:", "I3:", "I4:", "I5:", "I6:", "I7:", "I8:", "I9:", "I10:", "I11:", "I12:", "I13:", "I14:", "I15:", "I16:",
     "I17:", "I18:", "I19:", "I20:", "I21:", "I22:", "I23:", "I24:",
 ];
-const F_I24: &[(&str, u16)] = &{
-    let mut a = [("", 0u16); 24];
+const F_I24: &[(Label, u16)] = &{
+    let mut a = [(P(""), 0u16); 24];
     let mut i = 0;
     while i < 24 {
-        a[i] = (I24_LABELS[i], CURRENTS24[i]);
+        a[i] = (P(I24_LABELS[i]), CURRENTS24[i]);
         i += 1;
     }
     a
 };
-const F_I24K: &[(&str, u16)] = &{
-    let mut a = [("Kторм:", id::KTORM); 25];
+const F_I24K: &[(Label, u16)] = &{
+    let mut a = [(K("ffield-krestraint"), id::KTORM); 25];
     let mut i = 0;
     while i < 24 {
-        a[i + 1] = (I24_LABELS[i], CURRENTS24[i]);
+        a[i + 1] = (P(I24_LABELS[i]), CURRENTS24[i]);
         i += 1;
     }
     a
@@ -321,37 +414,37 @@ const F_I24K: &[(&str, u16)] = &{
 
 /// The form of dialog `dialog` (labels and ids from its template).
 pub fn form(dialog: u16) -> Option<Form> {
-    let fields: &'static [(&'static str, u16)] = match dialog {
-        400 => &[("Формула:", id::FORMULA)],
-        401 => &[("Ia:", id::IA), ("Ic:", id::IC), ("3Io:", id::I0)],
+    let fields: &'static [(Label, u16)] = match dialog {
+        400 => &[(K("ffield-formula"), id::FORMULA)],
+        401 => &[(P("Ia:"), id::IA), (P("Ic:"), id::IC), (P("3Io:"), id::I0)],
         402..=404 => F_IABC,
         407 | 410 | 411 => F_UABC,
         408 | 409 => F_ULIN,
         413..=415 => F_PF,
         443 | 445 | 447 | 448 => F_CHAN,
-        444 => &[("Uф:", id::UF), ("Iф:", id::IF)],
-        446 => &[("Канал:", id::CHAN), ("Гармоника:", id::HARMONIC)],
-        449 => &[("U фазн.1:", id::UA), ("U фазн.2:", id::UB)],
-        450 => &[("U лин.1:", id::UAB), ("U лин.2:", id::UBC)],
+        444 => &[(K("ffield-uf"), id::UF), (K("ffield-if"), id::IF)],
+        446 => &[(K("ffield-channel"), id::CHAN), (K("ffield-harmonic"), id::HARMONIC)],
+        449 => &[(K("ffield-uphase1"), id::UA), (K("ffield-uphase2"), id::UB)],
+        450 => &[(K("ffield-uline1"), id::UAB), (K("ffield-uline2"), id::UBC)],
         452..=454 => F_3WM,
         456..=458 => F_2WM,
         488 => &[],
-        490 => &[("Канал 1:", id::CHAN1), ("Канал 2:", id::CHAN2)],
-        491 => &[("Канал мощности:", id::CHAN1)],
-        501 => &[("Канал:", id::CHAN), ("Kприв:", id::R0)],
-        502 => &[("Канал:", id::CHAN), ("Kтт:", id::R0), ("Kттбаз:", id::R1)],
-        503 => &[("Канал:", id::CHAN), ("Kтт:", id::R0), ("Sном:", id::R1), ("Uном:", id::X0)],
-        504 => &[("Канал:", id::CHAN), ("Kтт:", id::R0), ("Iном:", id::R1)],
+        490 => &[(K("ffield-channel1"), id::CHAN1), (K("ffield-channel2"), id::CHAN2)],
+        491 => &[(K("ffield-power-channel"), id::CHAN1)],
+        501 => &[(K("ffield-channel"), id::CHAN), (K("ffield-kscale"), id::R0)],
+        502 => &[(K("ffield-channel"), id::CHAN), (K("ffield-kct"), id::R0), (K("ffield-kct-base"), id::R1)],
+        503 => &[(K("ffield-channel"), id::CHAN), (K("ffield-kct"), id::R0), (K("ffield-srated"), id::R1), (K("ffield-urated"), id::X0)],
+        504 => &[(K("ffield-channel"), id::CHAN), (K("ffield-kct"), id::R0), (K("ffield-irated"), id::R1)],
         505..=507 => F_SEQ,
         508 | 520 | 521 => F_TRI,
         522 | 524 => F_I24,
-        523 => &[("I1:", id::IA), ("I2:", id::IB), ("Kторм:", id::KTORM)],
+        523 => &[(P("I1:"), id::IA), (P("I2:"), id::IB), (K("ffield-krestraint"), id::KTORM)],
         525 => F_I24K,
         526..=528 => F_ZL,
         529..=531 => F_ZF,
         532..=534 => F_UPH,
         540..=542 => F_ZK,
-        1069 => &[("Uос.фаза:", id::UOS), ("Uф1:", id::UF1), ("Uф2:", id::UF2), ("Uни:", id::UNI), ("Uнк:", id::UNK)],
+        1069 => &[(K("ffield-uref-phase"), id::UOS), (K("ffield-uf1"), id::UF1), (K("ffield-uf2"), id::UF2), (K("ffield-uni"), id::UNI), (K("ffield-unk"), id::UNK)],
         _ => return None,
     };
     Some(Form { dialog, fields })
@@ -401,17 +494,22 @@ pub fn arg(id: u16, text: &str) -> String {
 pub type Values = BTreeMap<u16, String>;
 
 /// `0x4129e0`: the formula built from form `dialog` with `values`; `None`
-/// for a dialog id that is no form (a group).
-pub fn build(dialog: u16, values: &Values) -> Option<String> {
+/// for a dialog id that is no form (a group). A sentinel left in a channel field that cannot take it is written in
+/// the interface language (`tr`) as the channel name, a formula text the program makes at this moment (design 6.4).
+pub fn build(dialog: u16, values: &Values, tr: Tr) -> Option<String> {
     let raw = |i: u16| values.get(&i).map_or("", String::as_str);
     let a = |i: u16| {
-        let s = arg(i, raw(i));
-        // 3Io / 3Uo / 3Ion set to «Не учитывать» → 0.
-        if matches!(i, id::I0 | id::U0 | id::I0N) && s == format!("\"{NOT_COUNTED}\"") {
-            return "0".to_string();
+        match Sentinel::from_value(raw(i)) {
+            // 3Io / 3Uo / 3Ion set to "not counted" → 0.
+            Some(Sentinel::NotCounted) if matches!(i, id::I0 | id::U0 | id::I0N) => return "0".to_string(),
+            // An unused differential current → 0.
+            Some(Sentinel::NotUsed) if CURRENTS24.contains(&i) => return "0".to_string(),
+            Some(sentinel) => return format!("\"{}\"", tr(sentinel.key())),
+            None => {}
         }
-        // An unused or empty differential current → 0.
-        if CURRENTS24.contains(&i) && (s == format!("\"{NOT_USED}\"") || s == "\"\"") {
+        let s = arg(i, raw(i));
+        // An empty differential current → 0.
+        if CURRENTS24.contains(&i) && s == "\"\"" {
             return "0".to_string();
         }
         s
@@ -503,6 +601,7 @@ pub enum NameError {
 }
 
 impl NameError {
+    /// The key of the message's text.
     pub fn message(self) -> &'static str {
         match self {
             NameError::Bad => MSG_BAD_NAME,
@@ -530,9 +629,9 @@ pub fn check_name(name: &str, taken: &[&str]) -> Result<(), NameError> {
     Ok(())
 }
 
-/// The name «Добавить» proposes (`0x486df0`): "Канал%i" with one more than
+/// The name «Добавить» proposes (`0x486df0`): `base` (the interface language's «Канал») and a number one more than
 /// the largest trailing number of the existing formula names (at least 1).
-pub fn default_name(existing: &[&str]) -> String {
+pub fn default_name(existing: &[&str], base: &str) -> String {
     let next = existing
         .iter()
         .map(|n| {
@@ -540,25 +639,25 @@ pub fn default_name(existing: &[&str]) -> String {
             digits.chars().rev().collect::<String>().parse::<i64>().unwrap_or(0) + 1
         })
         .fold(1, i64::max);
-    format!("Канал{next}")
+    format!("{base}{next}")
 }
 
 /// The items of a channel list and the one initially selected
 /// (`0x411c70`): the leading item, then `channels`; the default is looked up
 /// case-insensitively (CB_FINDSTRINGEXACT); a missing default of a list
-/// without a leading item inserts [`NO_CHANNEL`] at the top and selects it.
+/// without a leading item inserts [`Sentinel::NoChannel`] at the top and selects it.
 pub fn channel_items(kind: Kind, channels: &[String]) -> (Vec<String>, usize) {
     let Kind::Channel { none, default } = kind else {
         return (Vec::new(), 0);
     };
-    let mut items: Vec<String> = none.map(str::to_string).into_iter().chain(channels.iter().cloned()).collect();
+    let mut items: Vec<String> = none.map(|s| s.value().to_string()).into_iter().chain(channels.iter().cloned()).collect();
     let Some(def) = default else { return (items, 0) };
     let lower = def.to_lowercase();
     if let Some(i) = items.iter().position(|s| s.to_lowercase() == lower) {
         return (items, i);
     }
     if none.is_none() {
-        items.insert(0, NO_CHANNEL.to_string());
+        items.insert(0, Sentinel::NoChannel.value().to_string());
     }
     (items, 0)
 }
@@ -597,6 +696,11 @@ pub fn initial_values(dialog: u16, channels: &[String], sample_rate: f64, line_f
 mod tests {
     use super::*;
 
+    /// A translator that shows the key: the tests do not depend on a language.
+    fn key(k: &str) -> String {
+        format!("<{k}>")
+    }
+
     fn chans() -> Vec<String> {
         ["Ua", "Ub", "Uc", "Ia", "Ib", "Ic"].map(String::from).to_vec()
     }
@@ -606,17 +710,17 @@ mod tests {
     }
 
     fn built(dialog: u16) -> String {
-        build(dialog, &init(dialog)).unwrap()
+        build(dialog, &init(dialog), &key).unwrap()
     }
 
     #[test]
     fn tree_has_every_form_once_per_leaf() {
         let l = leaves();
         assert_eq!(l.len(), 57);
-        assert_eq!(l[0], ("Формула", 400));
+        assert_eq!(l[0], ("ftree-formula", 400));
         for (label, d) in &l {
             assert!(form(*d).is_some(), "{label} {d}");
-            assert!(build(*d, &init(*d)).is_some(), "{label} {d}");
+            assert!(build(*d, &init(*d), &key).is_some(), "{label} {d}");
         }
         let mut ids: Vec<u16> = l.iter().map(|x| x.1).collect();
         ids.sort();
@@ -644,11 +748,11 @@ mod tests {
         let v = init(529);
         assert_eq!((v[&id::UA].as_str(), v[&id::IA].as_str()), ("Ua", "Ia"));
         // No 3I0 / 3I0n channel: the list stays on «Не учитывать».
-        assert_eq!((v[&id::I0].as_str(), v[&id::I0N].as_str()), (NOT_COUNTED, NOT_COUNTED));
+        assert_eq!((v[&id::I0].as_str(), v[&id::I0N].as_str()), (Sentinel::NotCounted.value(), Sentinel::NotCounted.value()));
         assert_eq!((v[&id::R0].as_str(), v[&id::RM].as_str(), v[&id::ITR].as_str()), ("1.", "0.", "0.25"));
         // A missing default channel inserts «Канал отсутствует».
         let (items, sel) = channel_items(kind(id::UAB), &chans());
-        assert_eq!((items[0].as_str(), sel, items.len()), (NO_CHANNEL, 0, 7));
+        assert_eq!((items[0].as_str(), sel, items.len()), (Sentinel::NoChannel.value(), 0, 7));
         // Case-insensitive lookup; no default → first channel.
         let (items, sel) = channel_items(kind(id::IA), &["IA".to_string()]);
         assert_eq!((items[sel].as_str(), sel), ("IA", 0));
@@ -678,22 +782,22 @@ mod tests {
     #[test]
     fn voltage_formulas() {
         assert_eq!(built(449), "Ulf: (Ua, Ub)");
-        assert_eq!(built(450), "Ull: (\"Канал отсутствует\", \"Канал отсутствует\")");
+        assert_eq!(built(450), "Ull: (\"<formula-no-channel>\", \"<formula-no-channel>\")");
         let mut v = init(450);
         v.insert(id::UAB, "Ua".into());
         v.insert(id::UBC, "Ub".into());
-        assert_eq!(build(450, &v).unwrap(), "Ull: (Ua, Ub)");
-        assert_eq!(build(408, &v).unwrap(), "U1l: (Ua, Ub)");
-        assert_eq!(build(409, &v).unwrap(), "U2l: (Ua, Ub)");
+        assert_eq!(build(450, &v, &key).unwrap(), "Ull: (Ua, Ub)");
+        assert_eq!(build(408, &v, &key).unwrap(), "U1l: (Ua, Ub)");
+        assert_eq!(build(409, &v, &key).unwrap(), "U2l: (Ua, Ub)");
         assert_eq!(built(407), "3U0: (Ua, Ub, Uc)");
         assert_eq!(built(410), "U1f: (Ua, Ub, Uc)");
         assert_eq!(built(411), "U2f: (Ua, Ub, Uc)");
         v.insert(id::U0, "Uc".into());
         v.insert(id::R0, "100".into());
         v.insert(id::R1, "57,7".into());
-        assert_eq!(build(532, &v).unwrap(), "Ua: (Ua, Ub, Uc, 100, 57.7)");
-        assert_eq!(build(533, &v).unwrap(), "Ub: (Ua, Ub, Uc, 100, 57.7)");
-        assert_eq!(build(534, &v).unwrap(), "Uc: (Ua, Ub, Uc, 100, 57.7)");
+        assert_eq!(build(532, &v, &key).unwrap(), "Ua: (Ua, Ub, Uc, 100, 57.7)");
+        assert_eq!(build(533, &v, &key).unwrap(), "Ub: (Ua, Ub, Uc, 100, 57.7)");
+        assert_eq!(build(534, &v, &key).unwrap(), "Uc: (Ua, Ub, Uc, 100, 57.7)");
         assert_eq!(built(1069), "Uncn: (Ua, Ua, Ua, Ua, Ua)");
     }
 
@@ -710,9 +814,9 @@ mod tests {
         v.insert(id::UAB, "Ua".into());
         v.insert(id::UBC, "Uc".into());
         v.insert(id::IB, "Ic".into());
-        assert_eq!(build(456, &v).unwrap(), "Re: (Pf2WM: (Ua, Ia, Uc, Ic))[W]");
-        assert_eq!(build(457, &v).unwrap(), "Im: (Pf2WM: (Ua, Ia, Uc, Ic))[var]");
-        assert_eq!(build(458, &v).unwrap(), "Mod:(Pf2WM: (Ua, Ia, Uc, Ic))[VA]");
+        assert_eq!(build(456, &v, &key).unwrap(), "Re: (Pf2WM: (Ua, Ia, Uc, Ic))[W]");
+        assert_eq!(build(457, &v, &key).unwrap(), "Im: (Pf2WM: (Ua, Ia, Uc, Ic))[var]");
+        assert_eq!(build(458, &v, &key).unwrap(), "Mod:(Pf2WM: (Ua, Ia, Uc, Ic))[VA]");
     }
 
     #[test]
@@ -727,9 +831,9 @@ mod tests {
         for (i, t) in [(id::I0, "Ib"), (id::I0N, "Ic"), (id::K0, "0,6"), (id::RM, "0.2"), (id::F0, "10"), (id::XM, "20")] {
             v.insert(i, t.into());
         }
-        assert_eq!(build(540, &v).unwrap(), "Mod:(Zk: (Ua, Ia, Ib, Ic, 0.6, 0.2, 10, 20, 0.25))");
-        assert_eq!(build(541, &v).unwrap(), "Re:(Zk: (Ua, Ia, Ib, Ic, 0.6, 0.2, 10, 20, 0.25))");
-        assert_eq!(build(542, &v).unwrap(), "Im:(Zk: (Ua, Ia, Ib, Ic, 0.6, 0.2, 10, 0.2, 0.25))");
+        assert_eq!(build(540, &v, &key).unwrap(), "Mod:(Zk: (Ua, Ia, Ib, Ic, 0.6, 0.2, 10, 20, 0.25))");
+        assert_eq!(build(541, &v, &key).unwrap(), "Re:(Zk: (Ua, Ia, Ib, Ic, 0.6, 0.2, 10, 20, 0.25))");
+        assert_eq!(build(542, &v, &key).unwrap(), "Im:(Zk: (Ua, Ia, Ib, Ic, 0.6, 0.2, 10, 0.2, 0.25))");
     }
 
     #[test]
@@ -742,7 +846,7 @@ mod tests {
         let mut v = init(506);
         v.insert(id::DROP_I0, "0".into());
         v.insert(id::GROUP_SEQ, "11".into());
-        assert_eq!(build(506, &v).unwrap(), "Mod:(GrsPoslIb: (Ia, Ib, Ic, 11, 1))");
+        assert_eq!(build(506, &v, &key).unwrap(), "Mod:(GrsPoslIb: (Ia, Ib, Ic, 11, 1))");
         assert_eq!(built(507), "Mod:(GrsPoslIc: (Ia, Ib, Ic, 0, 0))");
         assert_eq!(built(508), "Mod:(GrsTriangleIa: (Ia, Ib, Ic, 0))");
         assert_eq!(built(520), "Mod:(GrsTriangleIb: (Ia, Ib, Ic, 0))");
@@ -755,7 +859,25 @@ mod tests {
         let mut v = init(522);
         v.insert(CURRENTS24[2], "Ic".into());
         v.insert(CURRENTS24[3], String::new());
-        assert_eq!(build(522, &v).unwrap(), format!("Mod:(GrsSumCur: (Ia, Ib, Ic{}))", ", 0".repeat(21)));
+        assert_eq!(build(522, &v, &key).unwrap(), format!("Mod:(GrsSumCur: (Ia, Ib, Ic{}))", ", 0".repeat(21)));
+    }
+
+    #[test]
+    fn a_saved_sentinel_text_is_recognised_old_russian_and_current() {
+        let uk = |k: &str| match k {
+            "formula-not-counted" => "Не враховувати".to_string(),
+            other => key(other),
+        };
+        assert_eq!(Sentinel::from_text("Не учитывать", &uk), Some(Sentinel::NotCounted), "an older file");
+        assert_eq!(Sentinel::from_text("Канал отсутствует", &uk), Some(Sentinel::NoChannel));
+        assert_eq!(Sentinel::from_text("Не враховувати", &uk), Some(Sentinel::NotCounted), "the language it was written in");
+        assert_eq!(Sentinel::from_file_text("Не использ."), Some(Sentinel::NotUsed));
+        assert_eq!(file_label(Sentinel::NoChannel.value()), "Канал отсутствует", "never the token");
+        assert_eq!(file_label("Ia"), "Ia");
+        assert_eq!(Sentinel::from_text("Ia", &uk), None, "a channel");
+        assert_eq!(Sentinel::from_value(Sentinel::NotUsed.value()), Some(Sentinel::NotUsed));
+        assert_eq!(item_label(Sentinel::NoChannel.value(), &key), "<formula-no-channel>");
+        assert_eq!(item_label("Ia", &key), "Ia");
     }
 
     #[test]
@@ -768,8 +890,8 @@ mod tests {
         assert_eq!(check_name("Ia", &taken), Err(NameError::Taken));
         assert_eq!(check_name("ia", &taken), Ok(()));
         assert_eq!(check_name("Мощность P", &taken), Ok(()));
-        assert_eq!(NameError::Bad.message(), "Неправильное имя канала.");
-        assert_eq!(default_name(&[]), "Канал1");
-        assert_eq!(default_name(&["Канал1", "X7", "Y"]), "Канал8");
+        assert_eq!(NameError::Bad.message(), MSG_BAD_NAME);
+        assert_eq!(default_name(&[], "Канал"), "Канал1");
+        assert_eq!(default_name(&["Канал1", "X7", "Y"], "Канал"), "Канал8");
     }
 }

@@ -73,9 +73,10 @@ impl ChanPair {
 // ---- eligibility by unit -------------------------------------------------
 
 /// Vector diagram (CMDUI 32850 in `0x430650`, pane list `0x492a00`): units
-/// "A", "V", «ном» (string 162) or none.
+/// "A", "V", «ном» (string 162; a formula's unit is now spelled "nom", the old spelling still counts) or none.
 pub fn vector_unit_ok(unit: &str) -> bool {
-    ["A", "V"].iter().any(|u| unit.eq_ignore_ascii_case(u)) || unit.to_lowercase() == "ном" /* not translated: a unit spelling as a record writes it */ || unit.is_empty()
+    // not translated: the unit spellings a record or formula carries
+    ["A", "V"].iter().any(|u| unit.eq_ignore_ascii_case(u)) || matches!(unit.to_lowercase().as_str(), "ном" | "nom") || unit.is_empty()
 }
 
 /// Circle-diagram flag of the oscillogram's channel menu (CMDUI 32851 in
@@ -952,7 +953,7 @@ mod tests {
 
     #[test]
     fn units_select_the_diagrams() {
-        assert!(vector_unit_ok("A") && vector_unit_ok("") && vector_unit_ok("ном") && !vector_unit_ok("Ohm"));
+        assert!(vector_unit_ok("A") && vector_unit_ok("") && vector_unit_ok("ном") && vector_unit_ok("nom") && !vector_unit_ok("Ohm"));
         assert!(circle_flag_unit_ok("var") && circle_flag_unit_ok("W") && !circle_flag_unit_ok("A"));
         assert!(circle_pane_unit_ok("VA") && !circle_pane_unit_ok("W"));
     }

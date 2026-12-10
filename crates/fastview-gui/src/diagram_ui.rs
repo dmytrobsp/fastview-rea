@@ -1309,7 +1309,8 @@ impl App {
         let g_signed = |v: f64| if v == 0.0 && v.is_sign_negative() { "-0".to_string() } else { fvb_core::views::fmt_g(v) };
         let fmt2 = |axis: &str, a: f64, b: f64, ub: &str| {
             let (sb, pb) = fvb_core::views::si(b);
-            format!(" {axis}: {} {}, {} {pb}{}", g_signed(a), fvb_core::units::ru("Ohm"), g_signed(sb), fvb_core::units::ru(ub))
+            let pb = fvb_core::views::prefix_text(pb, &crate::i18n::tr);
+            format!(" {axis}: {} {}, {} {pb}{}", g_signed(a), fvb_core::units::localise("Ohm", &crate::i18n::tr), g_signed(sb), fvb_core::units::localise(ub, &crate::i18n::tr))
         };
         // The circle plane's edges in the original's order of operations:
         // ±(n·u) − ox·u across, oy·u ± n·u up and down.
@@ -1319,7 +1320,7 @@ impl App {
         // right) and 161 « Iдиф: %g %s%s» (top / bottom), unit string 162
         // «ном», never prefixed.
         let fmt1 = |axis: &str, a: f64| {
-            tr_args("diag-axis-value", &[("axis", tr(axis).into()), ("value", fvb_core::views::fmt_g(a).into()), ("unit", tr("diag-unit-nominal").into())])
+            tr_args("diag-axis-value", &[("axis", tr(axis).into()), ("value", fvb_core::views::fmt_g(a).into()), ("unit", fvb_core::units::localise("nom", &crate::i18n::tr).into())])
         };
         let labels: [(String, Pos2, egui::Align2); 4] = if diff {
             [
@@ -1354,10 +1355,11 @@ impl App {
         // `" %g %s%s, %g %s%s"` (Ω never prefixed); the differential plane
         // `" %g %S%s"` with «ном».
         let scale_text = if diff {
-            tr_args("diag-axis-value-bare", &[("value", fvb_core::views::fmt_g(sc.upc[0]).into()), ("unit", tr("diag-unit-nominal").into())])
+            tr_args("diag-axis-value-bare", &[("value", fvb_core::views::fmt_g(sc.upc[0]).into()), ("unit", fvb_core::units::localise("nom", &crate::i18n::tr).into())])
         } else {
             let (tb, pb) = g_si(sc.upc[1]);
-            format!(" {} {}, {tb} {pb}{}", fvb_core::views::fmt_g(sc.upc[0]), fvb_core::units::ru("Ohm"), fvb_core::units::ru("W"))
+            let pb = fvb_core::views::prefix_text(pb, &crate::i18n::tr);
+            format!(" {} {}, {tb} {pb}{}", fvb_core::views::fmt_g(sc.upc[0]), fvb_core::units::localise("Ohm", &crate::i18n::tr), fvb_core::units::localise("W", &crate::i18n::tr))
         };
         opaque(Pos2::new(bx.right() + 3.0, bx.center().y), egui::Align2::LEFT_CENTER, &scale_text);
         let to_px = |x: f64, y: f64, ppu: f64| [origin.x + (x * ppu) as f32, origin.y - (y * ppu) as f32];
@@ -1686,7 +1688,7 @@ impl App {
             painter.add(egui::Shape::convex_polygon(vec![p1, p2, p3], *color, pen));
             if lay.table && values {
                 let y = lay.b + row as f32 * h + cy / 4.0;
-                painter.text(Pos2::new(full.left() + xoff + name_w + m, y), egui::Align2::LEFT_TOP, fvb_core::views::vector_value_text(z.norm(), unit_text), font(), ink);
+                painter.text(Pos2::new(full.left() + xoff + name_w + m, y), egui::Align2::LEFT_TOP, fvb_core::views::vector_value_text(z.norm(), unit_text, &crate::i18n::tr), font(), ink);
                 painter.text(Pos2::new(full.right() - xoff - val_w + m, y), egui::Align2::LEFT_TOP, fvb_core::views::angle_text(ang, radians), font(), ink);
             }
         }
@@ -2110,7 +2112,7 @@ fn circle_cells(l: &Locus, mode: u8) -> [String; 2] {
     // in its own channel's prefix and unit, an exact 0 as «0.0».
     if let Some([ud, ut]) = &l.pair_units {
         let cell = |v: f64, u: &fvb_core::units::Shown| {
-            let (s, unit) = fvb_core::views::si_scaled(v, u);
+            let (s, unit) = fvb_core::views::si_scaled(v, u, &crate::i18n::tr);
             if v == 0.0 {
                 // VM: «0.0» alone, no unit.
                 "0.0".to_string()
@@ -2121,7 +2123,7 @@ fn circle_cells(l: &Locus, mode: u8) -> [String; 2] {
         return [cell(im, ud), cell(re, ut)];
     }
     let z = Complex64::new(re, im);
-    let (scaled, unit) = fvb_core::views::si_scaled(z.norm(), &l.unit);
+    let (scaled, unit) = fvb_core::views::si_scaled(z.norm(), &l.unit, &crate::i18n::tr);
     let k = if z.norm() == 0.0 { 1.0 } else { scaled / z.norm() };
     if mode == 1 {
         let sign = if im < 0.0 { "-" } else { "+" };

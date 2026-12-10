@@ -79,7 +79,7 @@ const COLLAPSED: &str = "the ribbon, label of the group collapsed into one big b
 
 const LANE_NAME: &str = "the channel header, a stat row's label in the name column (15 Roboto Mono cells, left of the value)";
 const LANE_NAME_W: f32 = 141.0;
-const LANE_TOGGLE: &str = "the channel header, the face of a 24 x 24 toggle";
+const LANE_MARKER: &str = "the channel header, the face of a 24 x 24 marker";
 
 /// Tooltips are not fixed slots (they wrap), so their keys are not registered here.
 /// The registry: (key, slot) rows, a key once per place it is drawn. Widths come from design sections 1-2 and the
@@ -141,9 +141,9 @@ pub const SLOTS: &[Slot] = &[
     slot("lane-stat-h1", "name-column", LANE_NAME, LANE_NAME_W, Face::Mono, 15.7),
     slot("lane-stat-min", "name-column", LANE_NAME, LANE_NAME_W, Face::Mono, 15.7),
     slot("lane-stat-max", "name-column", LANE_NAME, LANE_NAME_W, Face::Mono, 15.7),
-    slot("lane-toggle-dc", "toggle", LANE_TOGGLE, 24.0, Face::Regular, 11.0),
-    slot("lane-toggle-invert", "toggle", LANE_TOGGLE, 24.0, Face::Regular, 11.0),
-    slot("lane-toggle-rms", "toggle", LANE_TOGGLE, 24.0, Face::Regular, 11.0),
+    slot("lane-toggle-dc", "marker", LANE_MARKER, 24.0, Face::Regular, 11.0),
+    slot("lane-toggle-invert", "marker", LANE_MARKER, 24.0, Face::Regular, 11.0),
+    slot("lane-toggle-rms", "marker", LANE_MARKER, 24.0, Face::Regular, 11.0),
     slot("status-ready", "message", "the status bar, the message at its right end when nothing else is said", 90.0, Face::Regular, 12.0),
     Slot {
         key: "channels-selected",
