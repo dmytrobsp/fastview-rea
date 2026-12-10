@@ -1369,6 +1369,7 @@ mod tests {
     /// unchanged; a second box queues behind it.
     #[test]
     fn no_overlap_is_a_box_and_boxes_queue() {
+        let _lang = crate::i18n::isolate();
         let mut app = demo_app();
         app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
         app.copy_channels_for_merge();
@@ -1376,7 +1377,7 @@ mod tests {
         app.active_doc_mut().unwrap().pending[0].start = Some(1e12);
         let before = app.merge.as_ref().unwrap().status.clone();
         app.synchronise();
-        assert_eq!(app.dlg.alerts.front(), Some(&(crate::i18n::tr(SyncMsg::NoOverlap.key()), crate::dialogs::MsgIcon::Error)));
+        assert_eq!(app.dlg.alerts.front(), Some(&("Осцилограми не перетинаються за часом".to_string(), crate::dialogs::MsgIcon::Error)));
         assert_eq!(app.merge.as_ref().unwrap().status, before, "the bar's text stays");
         app.dlg.push_alert("второе");
         assert_eq!(app.dlg.alerts.len(), 2, "queued, not overwritten");

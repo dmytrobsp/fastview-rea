@@ -582,7 +582,7 @@ ftree-sum-of-currents = Сума струмів
 ftree-restraint-current = Гальмівний струм
 ftree-sum-of-magnitudes = Сума модулів струмів
 ftree-difference = Різниця струмів
-ftree-maximum = Максимальний із струмів
+ftree-maximum = Максимальний зі струмів
 
 # The formula dialog: the labels of the fields.
 ffield-channel = Канал:
@@ -662,8 +662,8 @@ group-stat-rms = СКЗ:
 # The result of synchronising two records (the merge bar's status; the first one is also a message box).
 sync-done = Синхронізацію виконано успішно
 sync-no-overlap = Осцилограми не перетинаються за часом
-sync-cursor-before-3-periods = Червоний візор має відстояти від початку осцилограми більш ніж на 3 періоди
-sync-cursor-before-1-5-periods = Червоний візор має відстояти від початку осцилограми більш ніж на 1.5 періоду
+sync-cursor-before-3-periods = Червоний візор має бути не ближче ніж за 3 періоди від початку осцилограми
+sync-cursor-before-1-5-periods = Червоний візор має бути не ближче ніж за 1.5 періоду від початку осцилограми
 sync-cursor-outside = Візор вийшов за межі осцилограми
 sync-no-transition = Встановіть візор на ділянку переходу від нормального режиму до аварійного
 sync-unstable = Нестаціонарна ділянка. Встановіть червоний візор на ділянку нормального режиму

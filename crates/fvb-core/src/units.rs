@@ -139,13 +139,29 @@ pub fn localise(unit: &str, tr: crate::Tr) -> String {
         ("p. u.", "unit-pu"),
         ("µ", "prefix-micro"),
     ];
-    let mut u = unit.replace("DEG", &tr("unit-deg"));
-    for (from, key) in PAIRS {
-        if u.contains(from) {
-            u = u.replace(from, &tr(key));
+    // One left-to-right pass: at each position the first pattern of the list that matches is replaced and the
+    // translation is emitted as it is, never scanned again (a language's text may hold a later pattern's letters).
+    let deg = tr("unit-deg");
+    let mut out = String::new();
+    let mut rest = unit;
+    'next: while !rest.is_empty() {
+        if let Some(r) = rest.strip_prefix("DEG") {
+            out.push_str(&deg);
+            rest = r;
+            continue;
         }
+        for (from, key) in PAIRS {
+            if let Some(r) = rest.strip_prefix(from) {
+                out.push_str(&tr(key));
+                rest = r;
+                continue 'next;
+            }
+        }
+        let c = rest.chars().next().expect("not empty");
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
     }
-    u
+    out
 }
 
 /// Is `unit` one of the normaliser's canonical outputs (a recognised unit,
@@ -289,6 +305,20 @@ mod tests {
         assert_eq!(e("p. u."), "p.u.");
         assert_eq!(e("kV"), "kV");
         assert_eq!(Shown::file("V", true).text(&en), "V/s");
+    }
+
+    /// A translation is emitted as it is: a language's text that holds a later pattern's letters is not scanned again.
+    #[test]
+    fn a_translated_unit_is_not_translated_again() {
+        let odd = |k: &str| match k {
+            "unit-hz" => "Hn".to_string(),
+            "prefix-nano" => "nn".to_string(),
+            "prefix-kilo" => "kk".to_string(),
+            other => en(other),
+        };
+        assert_eq!(localise("Hz", &odd), "Hn");
+        assert_eq!(localise("kHz", &odd), "kkHn");
+        assert_eq!(localise("n", &odd), "nn");
     }
 
     #[test]

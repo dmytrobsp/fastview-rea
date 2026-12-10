@@ -4638,11 +4638,12 @@ mod tests {
     /// that fails aborts it with its box and nothing is added.
     #[test]
     fn a_failing_old_formula_aborts_quick_analysis() {
+        let _lang = crate::i18n::isolate();
         let mut app = demo_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         app.active_doc_mut().unwrap().computed[0].formula = "Нет*2".into();
         assert!(app.append_computed(&[("Y".into(), "Ub*2".into())]).is_none());
-        assert_eq!(app.dlg.alert(), Some(crate::i18n::tr("formula-error-bad-channel-name").as_str()), "its box (0x162, no formula: VM)");
+        assert_eq!(app.dlg.alert(), Some("Ім'я каналу задано неправильно."), "its box (0x162, no formula: VM)");
         assert!(app.active_doc().unwrap().computed.iter().all(|c| c.name != "Y"), "nothing added");
     }
 

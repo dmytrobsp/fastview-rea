@@ -177,7 +177,8 @@ pub fn si_unit(unit: &str) -> bool {
     matches!(unit, "V" | "A" | "VA" | "W" | "ОM" | "Ohm" | "OHM" | "var" | "F" | "H" | "GN" | "Hz" | "m") // not translated: the original's spelling of a unit, compared with a record's
 }
 
-/// SI-prefixed value (`0x43d960`) and the **key** of the prefix's text (`prefix-*`, empty for none; [`prefix_text`]).
+/// SI-prefixed value (`0x43d960`) and the **key** of the prefix's text (`prefix-*`, empty for none), not the text: a
+/// caller must pass it through [`prefix_text`] (every current caller does).
 pub fn si(v: f64) -> (f64, &'static str) {
     let a = v.abs();
     if v == 0.0 {

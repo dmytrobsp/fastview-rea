@@ -291,7 +291,7 @@ impl QuickForms {
                 let arms: Vec<Arm> = self.arms[..self.dif_arms]
                     .iter()
                     .map(|a| Arm {
-                        currents: a.currents[..self.dif_phases].to_vec(),
+                        currents: a.currents[..self.dif_phases].iter().map(|c| fvb_core::addformula::file_label(c)).collect(),
                         reductions: methods
                             .iter()
                             .map(|m| match m {
@@ -1106,14 +1106,23 @@ fn load_text(stored: Option<&String>, items: &[String], slot: &mut String) {
 /// the child is created on load too).
 fn load_chan(sec: &mut SetNode, key: &str, items: &[String], slot: &mut String) {
     let c = sec.child_mut(key);
-    // A sentinel was saved as its text (the original's Russian one in older files): back to its list value.
-    let stored = c.attrs.get("channelName").map(|t| Sentinel::from_text(t, &crate::i18n::tr).map_or_else(|| t.clone(), |s| s.value().to_string()));
+    let stored = c.attrs.get("channelName").map(|t| stored_value(t));
     load_text(stored.as_ref(), items, slot);
 }
 
-/// A sentinel is saved as its text in the interface language (a text the program writes, design 6.4).
+/// A sentinel is saved as one fixed spelling, the original's text, whatever the interface language (a saved file never
+/// depends on it).
 fn save_chan(sec: &mut SetNode, key: &str, slot: &str) {
-    sec.child_mut(key).set_str("channelName", &fvb_core::addformula::item_label(slot, &crate::i18n::tr));
+    sec.child_mut(key).set_str("channelName", &fvb_core::addformula::file_label(slot));
+}
+
+/// A saved text back to a list value: a sentinel written in the file spelling (the original's, older files) or as a
+/// label of any language an earlier build wrote becomes its token; a channel name stays.
+fn stored_value(t: &str) -> String {
+    let all = [Sentinel::NotCounted, Sentinel::NotUsed, Sentinel::NoChannel];
+    Sentinel::from_file_text(t)
+        .or_else(|| all.into_iter().find(|s| crate::i18n::tr_each(s.key()).iter().any(|x| x == t)))
+        .map_or_else(|| t.to_string(), |s| s.value().to_string())
 }
 
 /// An edit (`0x4149f0`): only a non-empty stored text is applied.
@@ -1321,7 +1330,8 @@ fn load_diff(f: &mut QuickForms, sec: &mut SetNode, items: &[String]) {
         let arm = &mut f.arms[i];
         let [ia, ib, ic] = &mut arm.currents;
         for (k, slot) in [("IA", ia), ("IB", ib), ("IC", ic)] {
-            load_text(leg.attrs.get(k), items, slot);
+            let stored = leg.attrs.get(k).map(|t| stored_value(t));
+            load_text(stored.as_ref(), items, slot);
         }
         for (k, slot) in leg_edits(arm) {
             load_edit(leg, k, slot);
@@ -1358,7 +1368,7 @@ fn save_diff(f: &QuickForms, sec: &mut SetNode) {
         let leg = sec.child_mut(&format!("Leg_{i}"));
         let [ia, ib, ic] = &a.currents;
         for (k, v) in [("IA", ia), ("IB", ib), ("IC", ic)] {
-            leg.set_str(k, v);
+            leg.set_str(k, &fvb_core::addformula::file_label(v));
         }
         leg.set_str("seqGroup", &a.seq_group);
         leg.set_str("triangleGroup", &a.tri_group);
@@ -1532,6 +1542,72 @@ mod tests {
         assert_eq!(g.arms[2].kpriv, "1.");
         assert_eq!((g.arms[0].kpriv.as_str(), g.arms[0].seq_group.as_str(), g.arms[0].tri_group.as_str()), ("2.5", "5", "11"));
         assert_eq!((g.braking, g.dif_group, g.dif_reduction), (2, 2, 2), "no reduction key: «По мощности»");
+    }
+
+    /// A saved file never depends on the interface language: a sentinel is written in one fixed spelling (the
+    /// original's), and a set saved in one language loads the same in the other.
+    #[test]
+    fn a_saved_sentinel_is_the_same_in_every_language() {
+        let _g = crate::i18n::isolate();
+        let items: Vec<String> = ["Ia", "Ib", "Ic", "3I0n"].iter().map(|s| s.to_string()).collect();
+        let f = QuickForms { i0_parallel: Sentinel::NotCounted.value().into(), ia: "Ia".into(), ib: "Ib".into(), ic: "Ic".into(), ..Default::default() };
+        let (mut uk_set, mut en_set) = (SetNode::default(), SetNode::default());
+        assert!(crate::i18n::set_language("uk"));
+        save_page(3, &f, &mut uk_set);
+        assert!(crate::i18n::set_language("en"));
+        save_page(3, &f, &mut en_set);
+        assert_eq!(uk_set.child("3I0n").unwrap().attrs["channelName"], "Не учитывать", "the original's spelling");
+        assert_eq!(uk_set.child("3I0n").unwrap().attrs, en_set.child("3I0n").unwrap().attrs, "the same file in both languages");
+        for lang in ["en", "uk"] {
+            assert!(crate::i18n::set_language(lang));
+            let mut g = QuickForms::default();
+            load_page(3, &mut g, &mut uk_set.clone(), &items);
+            assert_eq!(g.i0_parallel, Sentinel::NotCounted.value(), "loaded in {lang}");
+        }
+        // An old file (the Russian text), and a file an earlier build wrote in either language.
+        for text in ["Не учитывать", "Не враховувати", "Not counted"] {
+            for lang in ["en", "uk"] {
+                assert!(crate::i18n::set_language(lang));
+                let mut sec = SetNode::default();
+                sec.child_mut("3I0n").set_str("channelName", text);
+                let mut g = QuickForms::default();
+                load_page(3, &mut g, &mut sec, &items);
+                assert_eq!(g.i0_parallel, Sentinel::NotCounted.value(), "{text} in {lang}");
+            }
+        }
+    }
+
+    /// The Differential page with no «Ia» in the record: neither the saved set nor a generated formula holds the
+    /// internal token.
+    #[test]
+    fn the_internal_token_never_reaches_a_file_or_a_formula() {
+        let _g = crate::i18n::isolate();
+        let mut f = QuickForms::default();
+        for a in &mut f.arms {
+            a.currents = std::array::from_fn(|_| Sentinel::NoChannel.value().to_string());
+        }
+        let mut sec = SetNode::default();
+        save_page(4, &f, &mut sec);
+        fn walk(n: &SetNode, bad: &mut Vec<String>) {
+            bad.extend(n.attrs.values().filter(|v| v.contains('\u{1}')).cloned());
+            for c in n.children.values() {
+                walk(c, bad);
+            }
+        }
+        let mut bad = vec![];
+        walk(&sec, &mut bad);
+        assert!(bad.is_empty(), "token in the set: {bad:?}");
+        assert_eq!(sec.child("Leg_0").unwrap().attrs["IA"], "Канал отсутствует");
+        // ...and it loads back as the sentinel, in either language.
+        for lang in ["uk", "en"] {
+            assert!(crate::i18n::set_language(lang));
+            let mut g = QuickForms::default();
+            load_page(4, &mut g, &mut sec.clone(), &["Ia".to_string(), Sentinel::NoChannel.value().to_string()]);
+            assert_eq!(g.arms[0].currents[0], Sentinel::NoChannel.value());
+        }
+        let g = f.generate(AnalysisTab::Differential, &[]);
+        assert!(!g.channels.is_empty());
+        assert!(g.channels.iter().all(|(n, t)| !n.contains('\u{1}') && !t.contains('\u{1}')), "{:?}", g.channels);
     }
 
     /// A `.set` with two method keys (`0x4844a0`): both radios checked,
