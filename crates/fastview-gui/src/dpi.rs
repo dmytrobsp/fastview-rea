@@ -20,6 +20,8 @@ use std::cell::Cell;
 
 thread_local! {
     static DPI: Cell<u32> = const { Cell::new(96) };
+    /// The channel area's own scale (ribbon item 35), a factor on top of the display scale: 1.0 = 100 %.
+    static ZOOM: Cell<f32> = const { Cell::new(1.0) };
 }
 
 /// Lay the chrome out for `dpi` (96 = 100 %).
@@ -36,9 +38,81 @@ pub fn with_dpi<R>(dpi: u32, f: impl FnOnce() -> R) -> R {
             set(self.0);
         }
     }
+    struct RestoreZoom(f32);
+    impl Drop for RestoreZoom {
+        fn drop(&mut self) {
+            set_zoom(self.0);
+        }
+    }
     let _restore = Restore(self::dpi());
+    let _restore_zoom = RestoreZoom(zoom());
     set(dpi);
+    // A printed page is laid out at 100 % whatever the item-35 scale of the screen.
+    set_zoom(1.0);
     f()
+}
+
+/// The channel-area scale (ribbon item 35) as a factor, 1.0 = 100 %.
+pub fn zoom() -> f32 {
+    ZOOM.with(|z| z.get())
+}
+
+/// Mirror the app's channel-area scale (its source of truth is an `App` field) into this thread: called at start-up
+/// and whenever the scale changes. Clamped to a sane range.
+pub fn set_zoom(z: f32) {
+    ZOOM.with(|c| c.set(if z.is_finite() { z.clamp(0.25, 4.0) } else { 1.0 }));
+}
+
+/// Run `f` with the channel-area scale `z` on this thread, then restore the previous one (tests).
+pub fn with_zoom<R>(z: f32, f: impl FnOnce() -> R) -> R {
+    struct Restore(f32);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            set_zoom(self.0);
+        }
+    }
+    let _restore = Restore(zoom());
+    set_zoom(z);
+    f()
+}
+
+/// The combined factor of the channel area: display scale times item 35.
+pub fn kz() -> f32 {
+    k() * zoom()
+}
+
+/// A channel-area length laid out at 100 %, at the display scale and the item-35 scale together: the value itself
+/// when both are 100 %, else one rounding to whole pixels (`round(v · k · zoom)`; a chain of two roundings would
+/// drift).
+pub fn zs(v: f32) -> f32 {
+    let f = kz();
+    if f == 1.0 {
+        v
+    } else {
+        (v * f).round()
+    }
+}
+
+/// A channel-area half-pixel length (`n + 0.5`, a 1 px stroke's centre offset): the whole part scaled, the half kept.
+pub fn zhalf(v: f32) -> f32 {
+    let f = kz();
+    if f == 1.0 {
+        v
+    } else {
+        ((v - 0.5) * f).round() + 0.5
+    }
+}
+
+/// A channel-area font size given at 100 %: [`font`]'s system-font ratio times the item-35 scale, one rounding
+/// (at zoom 100 % exactly [`font`]).
+pub fn zfont(px: f32) -> f32 {
+    let z = zoom();
+    if unscaled() && z == 1.0 {
+        px
+    } else {
+        let ratio = if unscaled() { 1.0 } else { mul_div(9, dpi() as i32, 72) as f32 / 12.0 };
+        (px * ratio * z).round()
+    }
 }
 
 /// The system DPI the chrome is laid out for.
@@ -237,6 +311,28 @@ mod tests {
             assert_eq!(base_units(), want, "{d} dpi");
         }
         set(96);
+    }
+
+    /// The work-area scale: identity at 100 % / 100 %, one rounding otherwise, `with_dpi` resets the zoom.
+    #[test]
+    fn work_area_scale_rounds_once_and_with_dpi_resets_the_zoom() {
+        set(96);
+        assert_eq!((zs(22.5), zfont(11.0), zhalf(3.5), zoom()), (22.5, 11.0, 3.5, 1.0));
+        with_zoom(2.0, || {
+            assert_eq!((zs(22.5), zfont(11.0), zhalf(3.5)), (45.0, 22.0, 6.5));
+            with_dpi(96, || assert_eq!((zoom(), zs(10.0)), (1.0, 10.0)));
+            assert_eq!(zoom(), 2.0, "restored");
+        });
+        assert_eq!(zoom(), 1.0);
+        set(158);
+        // 165 % x 1.5 = 2.475 once: 3 · 2.475 = 7.4 -> 7 (two roundings 5 · 1.5 = 7.5 -> 8).
+        with_zoom(1.5, || assert_eq!(zs(3.0), (3.0 * (158.0 / 96.0) * 1.5_f32).round()));
+        assert_eq!(zs(1.0), 2.0);
+        assert_eq!(zfont(12.0), font(12.0));
+        with_dpi(96, || assert_eq!((zs(1.0), zfont(12.0)), (1.0, 12.0)));
+        set(96);
+        with_zoom(1000.0, || assert_eq!(zoom(), 4.0));
+        with_zoom(f32::NAN, || assert_eq!(zoom(), 1.0));
     }
 
     #[test]
