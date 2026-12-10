@@ -249,7 +249,7 @@ the 274 minimum panel scales with the page as the panel does today; discrete row
 
 Buttons: a pale 1 pt `border` outline at rest (the maintainer, 2026-12-09: buttons were sometimes hard to tell
 apart without it), radius 6; hover `sunken`; pressed `pressed`; checked `checked` fill + 1 pt `accent`
-inset outline, text / icon in `accent`; disabled 40 % opacity. Slider: `sunken` track radius 7, a white knob with a
+inset outline, text and icon keep their rest colours (the maintainer, 2026-12-10); disabled 40 % opacity. Slider: `sunken` track radius 7, a white knob with a
 small shadow. Drop-down: `sunken` fill. Dialogs keep their layout grid (dialog units from the new font's base units)
 with the tokens; menus and tooltips flat (white, 1 pt `line` border, radius 6).
 
@@ -428,3 +428,4 @@ vertical separators between the ribbon's groups, as drawn (§1).
   fonts and rows, toggles, chips, panel minimum, discrete rows, ruler labels and ticks, band, badges) follow the
   chrome's scaling (`dpi::s` / `dpi::font`) in unit h already, not device pixels; #155 keeps the rest (one scaling
   model, the channel-area scale drop-down 35).
+- 2026-12-10, the maintainer: a checked button changes only its fill and outline; its icon and text keep their colours (§4). The record tabs keep a 6 pt inset from the left edge.
