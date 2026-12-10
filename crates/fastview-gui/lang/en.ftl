@@ -1224,9 +1224,11 @@ quick-calculated = Calculated
 quick-measured = Measured
 quick-measured-voltage = Measured
 quick-u0-from-phase = Calculated from Ua, Ub, Uc
-quick-u0-from-delta = Calculated from open delta
-quick-uni = UΔ1:
-quick-uik = UΔ2:
+# The designations Uни, Uик, Uнк are kept in Ukrainian letters on purpose (the maintainer, 2026-12-10): they are
+# markings, not words, and are not translated.
+quick-u0-from-delta = Calculated from Uни, Uик
+quick-uni = Uни:
+quick-uik = Uик:
 quick-phase-i0-group = Current 3Io*
 quick-comp-title = Calculation of the 3Io compensation factor
 quick-per-unit = By per-unit-length parameters
@@ -1448,8 +1450,9 @@ ffield-irated = In:
 ffield-uref-phase = Uref ph:
 ffield-uf1 = Uph1:
 ffield-uf2 = Uph2:
-ffield-uni = Uni:
-ffield-unk = Unk:
+# Uни, Uнк: designations kept on purpose, see quick-u0-from-delta.
+ffield-uni = Uни:
+ffield-unk = Uнк:
 
 # The formula dialog: messages and the entries of a channel list that are not channels.
 formula-msg-bad-name = Invalid channel name.

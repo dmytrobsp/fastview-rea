@@ -1447,15 +1447,17 @@ mod tests {
     use super::*;
 
     /// The zero-sequence voltage's third radio has its own word (feminine in Ukrainian, as «Розрахована»), and the
-    /// English relay terms are the usual ones: the accuracy current is not "Iop", the open-delta voltages are not
-    /// transliterated terminal marks, the restraint factor is "Kres".
+    /// English relay terms are the usual ones: the accuracy current is not "Iop", the designations Uни / Uик are kept
+    /// untranslated on purpose, the restraint factor is "Kres".
     #[test]
     fn the_quick_pages_use_the_right_words() {
         let _iso = crate::i18n::isolate();
         assert_eq!((tr("quick-measured"), tr("quick-measured-voltage")), ("Виміряний".to_owned(), "Виміряна".to_owned()));
         assert_eq!(tr("quick-u0-from-delta"), "Розрахована з Uни, Uик");
+        assert_eq!((tr("ffield-uni"), tr("ffield-unk")), ("Uни:".to_owned(), "Uнк:".to_owned()));
         crate::i18n::set_language("en");
-        assert_eq!((tr("quick-itr"), tr("quick-k-restraint"), tr("quick-uni")), ("Iacc, A:".to_owned(), "Kres:".to_owned(), "UΔ1:".to_owned()));
+        assert_eq!((tr("quick-itr"), tr("quick-k-restraint"), tr("quick-uni")), ("Iacc, A:".to_owned(), "Kres:".to_owned(), "Uни:".to_owned()));
+        assert_eq!((tr("quick-uik"), tr("quick-u0-from-delta"), tr("ffield-uni"), tr("ffield-unk")), ("Uик:".to_owned(), "Calculated from Uни, Uик".to_owned(), "Uни:".to_owned(), "Uнк:".to_owned()));
         assert_eq!((tr("quick-conn-group"), tr("quick-conn-none"), tr("quick-reduction-group")), ("Vector group compensation".to_owned(), "None".to_owned(), "Arm matching".to_owned()));
         assert_eq!((tr("quick-s-rated"), tr("quick-x1")), ("Sn, kVA:".to_owned(), "X1, Ω/km:".to_owned()));
     }
