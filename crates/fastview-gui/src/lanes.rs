@@ -37,8 +37,11 @@ pub(crate) fn scroll_w() -> f32 {
 fn scroll_h() -> f32 {
     scroll_w() - 1.0
 }
-/// The V scroll bar's line step (`0x45d6d0`: SB_LINEUP/DOWN = 100 px).
-const VSCROLL_LINE: f32 = 100.0;
+/// The V scroll bar's line step (`0x45d6d0`: SB_LINEUP/DOWN = 100 px at 100 %), in the channel area's scale: the lanes
+/// are as much taller, so a step moves the same share of a lane.
+fn vscroll_line() -> f32 {
+    crate::dpi::zs(100.0)
+}
 const COMMENT_COLOR: Color32 = Color32::from_rgb(0x00, 0x80, 0x80);
 
 type Lane = ChanKey;
@@ -150,7 +153,8 @@ pub fn lane_layout(doc: &crate::app::Doc, y_analog: f32) -> Vec<Row> {
             Lane::Digital(_) => false,
         };
         if visible {
-            push(k, doc.lane_base_h(k, y_analog), &mut rows, &mut groups);
+            // Stored heights are in 100 % units (`.set`, settings, the factors); the layout scales once.
+            push(k, crate::dpi::zs(doc.lane_base_h(k, y_analog)), &mut rows, &mut groups);
         }
     }
     for i in 0..=doc.osc.digital.len() {
@@ -159,7 +163,7 @@ pub fn lane_layout(doc: &crate::app::Doc, y_analog: f32) -> Vec<Row> {
             rows.push(Row { key: Lane::Digital(i), members: Vec::new(), h: crate::lanecmd::digital_row_h() });
         }
     }
-    // need = 8 + 20 × the text rows + the toggle row (design §3.1): a group lane stacks its members' lines.
+    // need = 8 + 20 × the text rows + the toggle row (design §3.1, scaled): a group lane stacks its members' lines.
     for r in rows.iter_mut().filter(|r| !matches!(r.key, Lane::Digital(_)) && !matches!(r.key, Lane::Computed(j) if doc.pending_digital(j))) {
         r.h = r.h.max(crate::laneheader::lane_need(doc, r));
     }
@@ -254,7 +258,7 @@ impl OscView<'_> {
                 // `0x429cb6`): values outside the window are cut, never
                 // clamped. Unzoomed channels need none.
                 let zoomed = |m: ChanKey| matches!(m, Lane::Analog(i) if doc.chans.get(i).is_some_and(|c| c.window.is_some()));
-                let lane_clip = pp.with_clip_rect(pp.clip_rect().intersect(Rect::from_min_max(Pos2::new(left, top + 5.0), Pos2::new(plot_right, top + h))));
+                let lane_clip = pp.with_clip_rect(pp.clip_rect().intersect(Rect::from_min_max(Pos2::new(left, top + crate::dpi::zs(5.0)), Pos2::new(plot_right, top + h))));
                 let painter_for = |m: Option<ChanKey>| if m.is_some_and(zoomed) { &lane_clip } else { pp };
                 // The curves of the file and formula lanes (`0x429490`) are cut by the lane's own region only for
                 // a window-zoomed channel; any other goes to the view's client, so the first sample's mark shows
@@ -268,7 +272,8 @@ impl OscView<'_> {
                 let only_nan = order.iter().all(|m| matches!(m, Lane::Analog(i) if doc.shown_samples(*i).iter().all(|v| v.is_nan())));
                 if lo <= 0.0 && 0.0 <= hi && !only_nan && lo.is_finite() && hi.is_finite() {
                     let zy = g::value_y(0.0, top, h, lo, hi);
-                    painter_for(order.first().copied()).px_hline(left..=plot_right, zy, Stroke::new(1.0f32, Color32::from_rgb(200, 200, 200)));
+                    let w = g::line_w();
+                    painter_for(order.first().copied()).px_hline(left..=plot_right, g::px_at(zy, w), Stroke::new(w, Color32::from_rgb(200, 200, 200)));
                 }
                 // Offsets 0..min(⌈W/(k·R/r)⌉, len − first) (`0x4295fc`,
                 // `0x429d24`), R the record's integer rate and r the lane's
@@ -314,7 +319,7 @@ impl OscView<'_> {
     fn pasted_analog(&self, pp: &egui::Painter, j: usize, top: f32, h: f32, range: (f64, f64), color: Color32) {
         let Some((t, p)) = self.pasted_times(j) else { return };
         let Ok(a) = &p.pasted.channel else { return };
-        paste_icon(pp, Pos2::new(self.left + 2.0, top + h - 21.0), true);
+        paste_icon(pp, Pos2::new(self.left + crate::dpi::zs(2.0), top + h - crate::dpi::zs(21.0)), true);
         let n = a.samples.len();
         let k = t.first(self.first);
         let end = t.analog_end(n, k, self.f, self.right - self.left);
@@ -351,7 +356,7 @@ impl OscView<'_> {
         for (a, b) in g::pasted_digital_runs(&on, n, k, &xs) {
             pp.rect_filled(Rect::from_min_max(Pos2::new(left + a, span.0), Pos2::new(left + b.max(a + 1.0), span.1)), 0.0, fill);
         }
-        paste_icon(pp, Pos2::new(left - 3.0, top + crate::lanecmd::digital_row_h() - 19.0), false);
+        paste_icon(pp, Pos2::new(left - crate::dpi::zs(3.0), top + crate::lanecmd::digital_row_h() - crate::dpi::zs(19.0)), false);
     }
 
     /// A discrete bar's colour: the row's name colour, the accent on a selected row (never in a print).
@@ -369,22 +374,23 @@ impl OscView<'_> {
         let ruler_top = bottom - g::ruler_h();
         let rect_top = bottom - height;
         painter.rect_filled(Rect::from_min_max(Pos2::new(self.x0, rect_top), Pos2::new(client_right, bottom)), 0.0, crate::theme::WINDOW);
-        painter.px_hline(self.x0..=client_right, rect_top, Stroke::new(1.0f32, crate::theme::LINE));
+        let w = g::line_w();
+        painter.px_hline(self.x0..=client_right, g::px_at(rect_top, w), Stroke::new(w, crate::theme::LINE));
         let (text_col, font) = (crate::theme::TEXT, ruler_font());
         let start_tod = fvb_core::comtrade::time_of_day(&doc.osc.stamps.start_time);
         if self.unit == TimeUnit::Absolute {
             // The start date at (5, H − 20) under the stats panel.
             if let Some(date) = fvb_core::comtrade::stamp_date_text(&doc.osc.stamps.start_date, doc.osc.rev_year) {
-                painter.text(Pos2::new(self.x0 + 5.0, bottom - crate::dpi::s(20.0)), Align2::LEFT_TOP, date, font.clone(), text_col);
+                painter.text(Pos2::new(self.x0 + crate::dpi::zs(5.0), bottom - crate::dpi::zs(20.0)), Align2::LEFT_TOP, date, font.clone(), text_col);
             }
         }
         for t in g::ruler_ticks(left, plot_right) {
-            painter.px_vline(t.x, ruler_top..=ruler_top + t.len, Stroke::new(1.0f32, crate::theme::ICON));
+            painter.px_vline(g::px_at(t.x, w), ruler_top..=ruler_top + t.len, Stroke::new(w, crate::theme::ICON));
             if t.labelled {
                 let k = g::tick_sample(first, t.i, f);
                 let (tk, kr) = self.label_at(k);
                 let s = g::ruler_label(self.unit, tk, kr, start_tod);
-                painter.text(Pos2::new(t.x, bottom - crate::dpi::s(20.0)), Align2::CENTER_TOP, s, font.clone(), text_col);
+                painter.text(Pos2::new(t.x, bottom - crate::dpi::zs(20.0)), Align2::CENTER_TOP, s, font.clone(), text_col);
             }
         }
     }
@@ -406,10 +412,11 @@ impl OscView<'_> {
         let (text_col, font) = (crate::theme::TEXT, ruler_font());
         let start_tod = fvb_core::comtrade::time_of_day(&doc.osc.stamps.start_time);
         let band_top = ruler_top - g::diff_band_h();
-        painter.px_hline(self.x0..=client_right, ruler_top, Stroke::new(1.0f32, crate::theme::LINE));
+        let lw = g::line_w();
+        painter.px_hline(self.x0..=client_right, g::px_at(ruler_top, lw), Stroke::new(lw, crate::theme::LINE));
         if grid {
             for x in g::grid_xs(left, plot_right) {
-                painter.px_vline(x, band_top..=ruler_top, Stroke::new(1.0f32, crate::theme::GRID));
+                painter.px_vline(g::px_at(x, lw), band_top..=ruler_top, Stroke::new(lw, crate::theme::GRID));
             }
         }
         // Positions (`0x4669d8`): leftW + trunc((s − first)·25·f).
@@ -430,13 +437,14 @@ impl OscView<'_> {
             let s = g::mark_label(self.unit, t, kr, start_tod);
             let galley = painter.layout_no_wrap(s, font.clone(), text_col);
             let (l, r) = (x - (galley.size().x / 2.0).trunc(), x + (galley.size().x / 2.0).trunc() + 1.0);
-            if taken.iter().any(|&(a, b)| l - 3.0 <= b && a <= r + 3.0) {
+            let pad = crate::dpi::zs(3.0);
+            if taken.iter().any(|&(a, b)| l - pad <= b && a <= r + pad) {
                 continue;
             }
             taken.push((l, r));
-            painter.galley(Pos2::new(l, ruler_top - crate::dpi::s(18.0) - galley.size().y / 2.0), galley, text_col);
+            painter.galley(Pos2::new(l, ruler_top - crate::dpi::zs(18.0) - galley.size().y / 2.0), galley, text_col);
             if let Some(t) = text.filter(|t| !t.is_empty()) {
-                painter.text(Pos2::new(x, ruler_top - crate::dpi::s(10.0)), Align2::CENTER_TOP, t.lines().next().unwrap_or(""), font.clone(), COMMENT_COLOR);
+                painter.text(Pos2::new(x, ruler_top - crate::dpi::zs(10.0)), Align2::CENTER_TOP, t.lines().next().unwrap_or(""), font.clone(), COMMENT_COLOR);
             }
         }
         // Dimension lines between consecutive marks of a map keyed by sample
@@ -444,19 +452,20 @@ impl OscView<'_> {
         // x_b − x_a > 16; no right-edge test.
         let keys: std::collections::BTreeSet<usize> = self.viz().iter().filter(|v| v.1).map(|v| v.0).chain(moments.keys().copied()).collect();
         let marks: Vec<(f32, usize)> = keys.into_iter().map(|k| (bx(k), k)).collect();
-        let dim_y = ruler_top - crate::dpi::s(35.0);
+        let dim_y = ruler_top - crate::dpi::zs(35.0);
         for w in marks.windows(2) {
             let (xa, xb) = (w[0].0, w[1].0);
-            if xa <= left || xb - xa <= 16.0 {
+            if xa <= left || xb - xa <= crate::dpi::zs(16.0) {
                 continue;
             }
-            let st = Stroke::new(1.0f32, text_col);
-            painter.px_hline(xa..=xb, dim_y, st);
-            painter.px_vline(xa, dim_y - crate::dpi::s(4.0)..=dim_y + crate::dpi::s(4.0), st);
-            painter.px_vline(xb, dim_y - crate::dpi::s(4.0)..=dim_y + crate::dpi::s(4.0), st);
+            let st = Stroke::new(lw, text_col);
+            let end = crate::dpi::zs(4.0);
+            painter.px_hline(xa..=xb, g::px_at(dim_y, lw), st);
+            painter.px_vline(g::px_at(xa, lw), dim_y - end..=dim_y + end, st);
+            painter.px_vline(g::px_at(xb, lw), dim_y - end..=dim_y + end, st);
             for (tip, dir) in [(xa, 1.0f32), (xb, -1.0)] {
                 painter.add(Shape::convex_polygon(
-                    vec![Pos2::new(tip, dim_y), Pos2::new(tip + 8.0 * dir, dim_y - 2.0), Pos2::new(tip + 8.0 * dir, dim_y + 2.0)],
+                    vec![Pos2::new(tip, dim_y), Pos2::new(tip + crate::dpi::zs(8.0) * dir, dim_y - crate::dpi::zs(2.0)), Pos2::new(tip + crate::dpi::zs(8.0) * dir, dim_y + crate::dpi::zs(2.0))],
                     text_col,
                     Stroke::NONE,
                 ));
@@ -464,8 +473,8 @@ impl OscView<'_> {
             let dt = (self.time_at(w[1].1) - self.time_at(w[0].1)).abs();
             let s = g::diff_label(self.unit, dt, (w[1].1 as i64 - w[0].1 as i64).abs());
             let galley = painter.layout_no_wrap(s, font.clone(), text_col);
-            if galley.size().x + 4.0 < xb - xa && xb - xa > 20.0 {
-                let pos = Pos2::new((xa + xb) / 2.0 - galley.size().x / 2.0, dim_y - galley.size().y - 1.0);
+            if galley.size().x + crate::dpi::zs(4.0) < xb - xa && xb - xa > crate::dpi::zs(20.0) {
+                let pos = Pos2::new((xa + xb) / 2.0 - galley.size().x / 2.0, dim_y - galley.size().y - crate::dpi::zs(1.0));
                 painter.galley(pos, galley, text_col);
             }
         }
@@ -489,8 +498,9 @@ impl OscView<'_> {
         if trig != 0 {
             let x = self.vizir_x(trig);
             if x > self.left {
-                let pts = [Pos2::new(x, top), Pos2::new(x, v_bottom)];
-                painter.extend(egui::Shape::dashed_line(&pts, Stroke::new(1.0f32, Color32::from_rgb(35, 194, 87)), 1.0, 1.0));
+                let w = g::line_w();
+                let pts = [Pos2::new(g::px_at(x, w), top), Pos2::new(g::px_at(x, w), v_bottom)];
+                painter.extend(egui::Shape::dashed_line(&pts, Stroke::new(w, Color32::from_rgb(35, 194, 87)), w, w));
             }
         }
         let viz = self.viz();
@@ -500,7 +510,8 @@ impl OscView<'_> {
                 continue;
             }
             let col = if i == 1 && xs[1] == xs[0] { viz[2].2 } else { *col };
-            painter.px_vline(xs[i], top..=v_bottom, Stroke::new(1.0f32, col));
+            let w = g::line_w();
+            painter.px_vline(g::px_at(xs[i], w), top..=v_bottom, Stroke::new(w, col));
         }
         if !labels {
             return;
@@ -529,12 +540,12 @@ fn is_discrete(doc: &crate::app::Doc, r: &Row) -> bool {
 
 /// The ruler's, the difference band's and the visor badges' font: Roboto Mono 10.
 pub(crate) fn ruler_font() -> FontId {
-    FontId::new(crate::dpi::font(10.0), egui::FontFamily::Monospace)
+    FontId::new(crate::dpi::zfont(10.0), egui::FontFamily::Monospace)
 }
 
 /// The level-comment edit box's font: proportional 11 as before the layout work (not the ruler's mono).
 pub(crate) fn comment_font() -> FontId {
-    FontId::proportional(crate::dpi::font(11.0))
+    FontId::proportional(crate::dpi::zfont(11.0))
 }
 
 /// The horizontal визиры (`0x49414c`–`0x494437`) over the view whose client
@@ -565,13 +576,15 @@ pub fn paint_hvizirs(painter: &egui::Painter, (x0, left, right): (f32, f32, f32)
         }
         if y < band_top {
             let col = if j == 1 && y1_seen == Some(y) { green } else if j == 0 { red } else { blue };
-            painter.px_hline(left..=right, y, Stroke::new(1.0f32, col));
+            let w = g::line_w();
+            painter.px_hline(left..=right, g::px_at(y, w), Stroke::new(w, col));
         }
         if let Some(ly) = label_y {
             let col = if j == 0 { red } else { blue };
             let galley = painter.layout_no_wrap(crate::i18n::tr(if j == 0 { "visor-h1" } else { "visor-h2" }), ruler_font(), col);
             let (cx, cy) = (galley.size().x, galley.size().y);
-            let (l, r) = if j == 0 { (mid - cx - 1.0, mid) } else { (mid, mid + cx + 1.0) };
+            let one = crate::dpi::zs(1.0);
+            let (l, r) = if j == 0 { (mid - cx - one, mid) } else { (mid, mid + cx + one) };
             let (t, b) = if ly == top { (top, top + cy) } else { ((ly - cy).max(top), ly) };
             let cell = Rect::from_min_max(Pos2::new(l, t), Pos2::new(r, b));
             painter.rect_filled(cell, 0.0, crate::theme::WINDOW);
@@ -852,16 +865,19 @@ pub(crate) fn gradient(p: &egui::Painter, rect: Rect, top: Color32, bottom: Colo
 /// large ◀|•|▶, icon 1 a small ◀|▶, magenta) — our own drawing of it.
 fn paste_icon(p: &egui::Painter, at: Pos2, large: bool) {
     let c = Color32::from_rgb(230, 20, 140);
-    let pt = |x: f32, y: f32| at + Vec2::new(x, y);
+    // The 30 x 18 picture at 100 %, every coordinate in the channel area's scale.
+    let z = crate::dpi::zs;
+    let pt = |x: f32, y: f32| at + Vec2::new(z(x), z(y));
     let (l, r, top, bot) = if large { (2.0, 28.0, 2.0, 16.0) } else { (6.0, 24.0, 5.0, 13.0) };
     let mid = 9.0;
     let (bl, br) = if large { (12.0, 18.0) } else { (13.0, 17.0) };
     p.add(Shape::convex_polygon(vec![pt(l, mid), pt(bl, top), pt(bl, bot)], c, Stroke::NONE));
     p.add(Shape::convex_polygon(vec![pt(r, mid), pt(br, bot), pt(br, top)], c, Stroke::NONE));
-    p.px_vline(at.x + bl + 1.5, (at.y + top)..=(at.y + bot), Stroke::new(1.0f32, c));
-    p.px_vline(at.x + br - 1.5, (at.y + top)..=(at.y + bot), Stroke::new(1.0f32, c));
+    let w = g::line_w();
+    p.px_vline(g::px_at(at.x + z(bl + 1.0) + 0.5 * f32::from(w == 1.0), w), (at.y + z(top))..=(at.y + z(bot)), Stroke::new(w, c));
+    p.px_vline(g::px_at(at.x + z(br - 2.0) + 0.5 * f32::from(w == 1.0), w), (at.y + z(top))..=(at.y + z(bot)), Stroke::new(w, c));
     if large {
-        p.rect_filled(Rect::from_min_size(pt(14.0, mid - 1.0), Vec2::splat(2.0)), 0.0, c);
+        p.rect_filled(Rect::from_min_size(pt(14.0, mid - 1.0), Vec2::splat(z(2.0))), 0.0, c);
     }
 }
 
@@ -1447,6 +1463,10 @@ const DRAG_DELAY: f64 = 0.2;
 /// MFC's drag-scroll inset (DD_DEFSCROLLINSET) and its delay / interval
 /// (DD_DEFSCROLLDELAY / DD_DEFSCROLLINTERVAL, 50 ms).
 const DRAG_INSET: f32 = 11.0;
+/// [`DRAG_INSET`] in the channel area's scale (the band along the view's edges grows with it).
+fn drag_inset() -> f32 {
+    crate::dpi::zs(DRAG_INSET)
+}
 const DRAG_SCROLL_S: f64 = 0.05;
 
 /// Message 1086 (the key of its text; show it through `tr`).
@@ -1557,19 +1577,20 @@ impl App {
 
         // ---- backgrounds, separators, grid, divider (`0x462ff0`) ----
         painter.rect_filled(client, 0.0, crate::theme::WINDOW);
+        let lw = g::line_w();
         for (li, r) in rows.iter().enumerate() {
             // A selected lane's header takes the `checked` fill; the plot has no alternating background.
             if r.selected(doc) {
                 lp.rect_filled(Rect::from_min_size(Pos2::new(client.left(), tops[li]), Vec2::new(left_w, r.h)), 0.0, crate::theme::CHECKED);
             }
-            lp.px_hline(client.left()..=plot_right, tops[li] + r.h - 1.0, Stroke::new(1.0f32, crate::theme::LINE));
+            lp.px_hline(client.left()..=plot_right, g::px_at(tops[li] + r.h - lw, lw), Stroke::new(lw, crate::theme::LINE));
         }
         if show_grid {
             for x in g::grid_xs(left, plot_right) {
-                painter.px_vline(x, client.top()..=grid_bottom, Stroke::new(1.0f32, crate::theme::GRID));
+                painter.px_vline(g::px_at(x, lw), client.top()..=grid_bottom, Stroke::new(lw, crate::theme::GRID));
             }
         }
-        painter.px_vline(left, client.top()..=grid_bottom, Stroke::new(1.0f32, crate::theme::LINE));
+        painter.px_vline(g::px_at(left, lw), client.top()..=grid_bottom, Stroke::new(lw, crate::theme::LINE));
 
         // ---- stats panel and waveforms ----
         let mut rename_rect = None;
@@ -1601,7 +1622,7 @@ impl App {
             }
             if let (Lane::Analog(i), Some((ri, _))) = (lane, &self.rename_edit) {
                 if i == ri {
-                    rename_rect = Some(name_rect.expand2(Vec2::new(2.0, 1.0)));
+                    rename_rect = Some(name_rect.expand2(Vec2::new(crate::dpi::zs(2.0), crate::dpi::zs(1.0))));
                 }
             }
         }
@@ -1621,10 +1642,10 @@ impl App {
         }
         // The ruler's last step (`0x465302`): the stats / plot separator
         // again, down through the band to the ruler.
-        painter.px_vline(left, client.top()..=ruler_top, Stroke::new(1.0f32, crate::theme::LINE));
+        painter.px_vline(g::px_at(left, lw), client.top()..=ruler_top, Stroke::new(lw, crate::theme::LINE));
 
         // ---- визиры (`0x493110`): no shading between В1 and В2 ----
-        let v_bottom = if doc.diff_band { ruler_top - crate::dpi::s(25.0) } else { ruler_top };
+        let v_bottom = if doc.diff_band { ruler_top - crate::dpi::zs(25.0) } else { ruler_top };
         let mut level_rect: Option<Rect> = None;
         ov.vizirs(&painter, client.top(), v_bottom, true);
         let mut hrows: [Option<(f32, usize)>; 2] = [None, None];
@@ -1634,7 +1655,7 @@ impl App {
             let (lo, hi) = vranges[li];
             if h.value.is_nan() {
                 // First show: 10 / 20 px from the top of its lane.
-                let v = g::y_value(tops[li] + 10.0 * (j as f32 + 1.0), tops[li], rows[li].h, lo, hi);
+                let v = g::y_value(tops[li] + crate::dpi::zs(10.0) * (j as f32 + 1.0), tops[li], rows[li].h, lo, hi);
                 actions.push(Act::SetH(j, ch, v));
                 continue;
             }
@@ -1686,14 +1707,14 @@ impl App {
             if let Some(crate::comments::CommentKind::Level { chan, value, from, .. }) = doc.comments.get(*i).map(|c| &c.kind) {
                 if let Some(y) = level_y(*chan, *value).map(|l| l.draw) {
                     // `0x45ce40` after `0x440530`: left max(x(from), leftW),
-                    // top y + 3, 25 × the width of "A", 1.2 × the text height.
+                    // top y + 3 (scaled), 25 × the width of "A", 1.2 × the text height.
                     let (aw, th) = ui.fonts(|fo| {
                         let g = fo.layout_no_wrap("A".into(), comment_font(), Color32::BLACK);
                         (g.size().x, g.size().y)
                     });
                     // The view's scroll is not added (VM: in a scrolled view
                     // the edit sits that far below the line).
-                    level_rect = Some(Rect::from_min_size(Pos2::new(x_of(*from as f64).max(left), y - vscroll + 3.0), Vec2::new(25.0 * aw, (1.2 * th).trunc())));
+                    level_rect = Some(Rect::from_min_size(Pos2::new(x_of(*from as f64).max(left), y - vscroll + crate::dpi::zs(3.0)), Vec2::new(25.0 * aw, (1.2 * th).trunc())));
                 }
             }
         }
@@ -1722,7 +1743,7 @@ impl App {
             let range = (content_h - page + 1.0).max(0.0);
             // WM_VSCROLL `0x45d870`: a page is a line, 100 px.
             let bar_value = doc.vbar_pos.filter(|(_, at)| *at == vscroll).map_or(-vscroll, |(p, _)| p);
-            if let Some(v) = scrollbar(ui, vrect, false, bar_value, range, page, VSCROLL_LINE, VSCROLL_LINE, 1.0) {
+            if let Some(v) = scrollbar(ui, vrect, false, bar_value, range, page, vscroll_line(), vscroll_line(), 1.0) {
                 actions.push(Act::SetVBar(v));
             }
         }
@@ -1734,11 +1755,13 @@ impl App {
         // trunc(leftW + (s − first)·25·f) — not the painter's column search —
         // within |Δ| < 3; a ГВ at its drawn y, likewise.
         let x_rel_left = left - client.left();
+        // The grab reach of a визир: 3 px at 100 %, in the channel area's scale.
+        let reach = crate::dpi::zs(3.0);
         let v_hit = |x: f32| {
             let px = (x - client.left()).floor();
-            (0..3).find(|&k| viz[k].1 && (px - (x_rel_left as f64 + (viz[k].0 as f64 - first as f64) * g::PX_PER_SAMPLE * f).trunc() as f32).abs() < 3.0)
+            (0..3).find(|&k| viz[k].1 && (px - (x_rel_left as f64 + (viz[k].0 as f64 - first as f64) * g::PX_PER_SAMPLE * f).trunc() as f32).abs() < reach)
         };
-        let h_hit = |y: f32| (0..2).find(|&j| doc.hviz[j].shown && hrows[j].is_some_and(|(hy, _)| (hy.floor() - y.floor()).abs() < 3.0));
+        let h_hit = |y: f32| (0..2).find(|&j| doc.hviz[j].shown && hrows[j].is_some_and(|(hy, _)| (hy.floor() - y.floor()).abs() < reach));
         // Whether `y` is over a pending (pasted, not yet merged) lane.
         let pending_at = |y: f32| {
             rows.iter().zip(&tops).any(|(r, &t)| {
@@ -1841,14 +1864,15 @@ impl App {
             if let Some(li) = rows.iter().position(|r| r.has(Lane::Analog(chan))) {
                 let (top, h) = (tops[li], rows[li].h);
                 // The end stays on the lane (`0x45ec4e`: top..top + h − 1).
-                let y1 = pos.y.clamp(top, top + h - 1.0);
+                let y1 = pos.y.clamp(top, top + h - crate::dpi::zs(1.0));
                 if ui.input(|i| i.pointer.primary_down()) {
                     actions.push(Act::RectZoom(RectZoom::Dragging { chan, x, y0, y1 }));
                     // The rubber line with ±5 px end ticks.
-                    let st = Stroke::new(1.0f32, Color32::BLACK);
-                    painter.px_vline(x, y0.min(y1)..=y0.max(y1), st);
-                    painter.px_hline(x - 5.0..=x + 5.0, y0, st);
-                    painter.px_hline(x - 5.0..=x + 5.0, y1, st);
+                    let st = Stroke::new(lw, Color32::BLACK);
+                    let tick = crate::dpi::zs(5.0);
+                    painter.px_vline(g::px_at(x, lw), y0.min(y1)..=y0.max(y1), st);
+                    painter.px_hline(x - tick..=x + tick, g::px_at(y0, lw), st);
+                    painter.px_hline(x - tick..=x + tick, g::px_at(y1, lw), st);
                 } else {
                     let (a, b) = (((y0.min(y1) - top) / h) as f64, ((y0.max(y1) - top) / h) as f64);
                     actions.push(Act::WindowZoom(chan, a, b));
@@ -1945,7 +1969,8 @@ impl App {
         } else if let Some((a, t0, chans)) = self.stats_drag_arm.take() {
             let p = now.unwrap_or(a);
             let (dx, dy) = ((p.x - a.x).floor(), (p.y - a.y).floor());
-            if !(-2.0..2.0).contains(&dx) || !(-2.0..2.0).contains(&dy) || t - t0 > DRAG_DELAY {
+            let slack = crate::dpi::zs(2.0);
+            if !(-slack..slack).contains(&dx) || !(-slack..slack).contains(&dy) || t - t0 > DRAG_DELAY {
                 egui::DragAndDrop::set_payload(&ctx, ChanDrag::of(chans, serial));
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(DRAG_DELAY - (t - t0) + 0.001));
@@ -1978,8 +2003,9 @@ impl App {
         // for a vertical line-up — everything else down (`0x468f00`,
         // WM_VSCROLL, 100 px): the side bands scroll down.
         let code = now.filter(|p| client.contains(*p) && egui::DragAndDrop::has_payload_of_type::<ChanDrag>(&ctx)).and_then(|p| {
-            let h = if p.x < client.left() + DRAG_INSET { 0u8 } else if p.x >= client.right() - DRAG_INSET { 1 } else { 0xff };
-            let v = if p.y < client.top() + DRAG_INSET { 0u8 } else if p.y >= client.bottom() - DRAG_INSET { 1 } else { 0xff };
+            let inset = drag_inset();
+            let h = if p.x < client.left() + inset { 0u8 } else if p.x >= client.right() - inset { 1 } else { 0xff };
+            let v = if p.y < client.top() + inset { 0u8 } else if p.y >= client.bottom() - inset { 1 } else { 0xff };
             (h != 0xff || v != 0xff).then_some(u16::from(v) << 8 | u16::from(h))
         });
         match code {
@@ -1991,7 +2017,7 @@ impl App {
                     if t - *last > DRAG_SCROLL_S + 1e-9 {
                         *last = t;
                         let up = code >> 8 == 0;
-                        actions.push(Act::SetVScroll(vscroll + if up { VSCROLL_LINE } else { -VSCROLL_LINE }));
+                        actions.push(Act::SetVScroll(vscroll + if up { vscroll_line() } else { -vscroll_line() }));
                     }
                 }
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(DRAG_SCROLL_S));
@@ -2070,7 +2096,7 @@ impl App {
                     actions.push(Act::SetFirst(first_w as usize));
                     actions.push(Act::SetHPos(Some((first_w as usize, visible, n, pos, vh))));
                 } else {
-                    vscroll_w += delta;
+                    vscroll_w += g::wheel_px(delta);
                     actions.push(Act::SetVScroll(vscroll_w));
                 }
             }
@@ -2320,7 +2346,7 @@ impl App {
         let opened = egui::Id::new(("fv_rename_opened", i));
         let mut edit_rect = at;
         egui::Area::new(egui::Id::new("fv_rename").with(i)).order(egui::Order::Foreground).fixed_pos(at.min).show(ui.ctx(), |ui| {
-            let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(at.width().max(120.0)));
+            let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(at.width().max(crate::dpi::zs(120.0))));
             edit_rect = r.rect;
             // The edit takes the focus when it opens, not again.
             if ui.data(|d| d.get_temp::<bool>(opened).is_none()) {
@@ -2396,11 +2422,12 @@ impl App {
             let (r, _) = ui.allocate_exact_size(at.size(), egui::Sense::hover());
             let p = ui.painter();
             p.rect_filled(r, 0.0, Color32::WHITE);
-            let ink = egui::Stroke::new(1.0f32, Color32::from_gray(100));
-            p.px_hline(r.x_range(), r.bottom() - 1.0, ink);
-            p.px_vline(r.left(), r.y_range(), ink);
-            p.px_vline(r.right() - 1.0, r.y_range(), ink);
-            let field = Rect::from_min_max(r.min + Vec2::new(2.0, 0.0), r.max - Vec2::new(2.0, 1.0));
+            let w = g::line_w();
+            let ink = egui::Stroke::new(w, Color32::from_gray(100));
+            p.px_hline(r.x_range(), g::px_at(r.bottom() - w, w), ink);
+            p.px_vline(g::px_at(r.left(), w), r.y_range(), ink);
+            p.px_vline(g::px_at(r.right() - w, w), r.y_range(), ink);
+            let field = Rect::from_min_max(r.min + Vec2::new(crate::dpi::zs(2.0), 0.0), r.max - Vec2::new(crate::dpi::zs(2.0), w));
             let r = egui::TextEdit::singleline(&mut text).frame(false).font(comment_font()).text_color(Color32::BLACK).margin(egui::Margin::ZERO).desired_width(field.width()).show(&mut ui.new_child(egui::UiBuilder::new().max_rect(field))).response;
             r.request_focus();
             // As the rename edit, at the key-up (clone, 33042: Enter held, the edit
@@ -4392,7 +4419,7 @@ mod menu_tests {
         // The thumb's end meets the arrow's room less the line's 1 px inset.
         assert!((thumb.bottom() - (bar.bottom() - bar.width() - 1.0)).abs() <= 1.5, "thumb ends {} of {}", thumb.bottom(), bar.bottom());
         h.button(up, egui::PointerButton::Primary);
-        assert_eq!(h.doc().vscroll, -(range - VSCROLL_LINE), "a step back starts from the range's end");
+        assert_eq!(h.doc().vscroll, -(range - vscroll_line()), "a step back starts from the range's end");
     }
 
     /// The position a bar command left belongs to that command's offset only: when the wheel (or a clamp) moves the
@@ -6163,5 +6190,90 @@ mod menu_tests {
         assert_eq!((want, span(|p| p.1)), (8, 8), "the raster's mark is 4 x 4 pt of 2 px");
         assert!((2.0 * outer - want as f32).abs() < 0.01, "the walked ring spans {} px against the raster's {want}", 2.0 * outer);
         assert!((outer - inner - 2.0).abs() < 0.01 && pen == 2.0, "a 2 px ring: {outer} {inner} {pen}");
+    }
+
+    /// Display scaling and the channel-area scale (ribbon item 35): a lane is scaled once from its height in 100 %
+    /// units, a discrete row is `zs(47)`, the need is the header's (scaled by the same factor); the stored heights
+    /// (`y_analog`, the per-lane base) stay in 100 % units.
+    #[test]
+    fn lane_heights_scale_once_and_the_stored_heights_stay_in_100_units() {
+        for (dpi, zoom) in [(96, 1.0), (120, 1.0), (158, 1.0), (192, 1.0), (96, 2.0), (158, 1.5)] {
+            crate::dpi::set(dpi);
+            crate::dpi::with_zoom(zoom, || {
+                let mut h = Harness::new();
+                h.app.y_analog = 300.0;
+                let rows = lane_layout(h.doc(), h.app.y_analog);
+                for r in &rows {
+                    let want = if matches!(r.key, ChanKey::Digital(_)) { crate::dpi::zs(47.0) } else { crate::dpi::zs(300.0) };
+                    assert_eq!(r.h, want, "{:?} at {dpi} dpi, zoom {zoom}", r.key);
+                }
+                if (dpi, zoom) == (96, 2.0) {
+                    assert_eq!(rows.iter().map(|r| r.h).collect::<Vec<_>>().first().copied(), Some(600.0), "a 300 lane is 600 high at zoom 2");
+                    assert_eq!(rows.last().map(|r| r.h), Some(94.0), "a discrete row is 47 x 2");
+                }
+                assert_eq!(h.doc().lane_base_h(ChanKey::Analog(0), h.app.y_analog), 300.0, "stored heights stay in 100 % units");
+                // The default (93) is lifted to the header's need, itself scaled.
+                h.app.y_analog = crate::oscgeom::Y_ANALOG_DEFAULT;
+                let r = &lane_layout(h.doc(), h.app.y_analog)[0];
+                assert_eq!(r.h, crate::dpi::zs(93.0).max(crate::laneheader::lane_need(h.doc(), r)), "{dpi} dpi, zoom {zoom}");
+            });
+        }
+        crate::dpi::set(96);
+    }
+
+    /// A визир is grabbed within 3 px at 100 %, in the channel area's scale: 4 px off it is a miss at 100 % and a
+    /// grab at zoom 2.
+    #[test]
+    fn the_visor_grab_reach_follows_the_channel_area_scale() {
+        for (zoom, grabs) in [(1.0, false), (2.0, true)] {
+            crate::dpi::with_zoom(zoom, || {
+                let mut h = Harness::new();
+                let d = h.app.active_doc_mut().unwrap();
+                d.v_shown[0] = true;
+                d.main_cursor = 10;
+                let (f, first, left) = (h.doc().xscale.unwrap_or(1.0), h.doc().first, h.app.view_left);
+                let x = 8.0 + left + ((10.0 - first as f64) * g::PX_PER_SAMPLE * f).trunc() as f32;
+                let pos = Pos2::new(x + 4.0, 8.0 + 20.0);
+                h.frame(vec![egui::Event::PointerMoved(pos)]);
+                h.frame(vec![]);
+                assert_eq!(h.cursor == egui::CursorIcon::ResizeHorizontal, grabs, "zoom {zoom}");
+            });
+        }
+    }
+
+    /// The wheel notch (120 at 100 %) scrolls the lanes as many pixels as the lanes grew.
+    #[test]
+    fn the_wheel_notch_scales_with_the_channel_area() {
+        crate::dpi::set(96);
+        assert_eq!(g::wheel_px(120.0), 120.0);
+        crate::dpi::with_zoom(2.0, || assert_eq!((g::wheel_px(120.0), g::wheel_px(-60.0), vscroll_line()), (240.0, -120.0, 200.0)));
+        crate::dpi::set(158);
+        assert_eq!((g::wheel_px(120.0), vscroll_line()), (crate::dpi::zs(120.0), crate::dpi::zs(100.0)));
+        crate::dpi::set(96);
+    }
+
+    /// The frame's line widths are whole device pixels at every scale (`zs(1)`): the lane separators, the zero line
+    /// and the ruler's ticks are drawn that wide.
+    #[test]
+    fn the_thin_lines_are_whole_pixels_wide_at_every_scale() {
+        for (dpi, zoom, w) in [(96, 1.0, 1.0), (120, 1.0, 1.0), (144, 1.0, 2.0), (158, 1.0, 2.0), (168, 1.0, 2.0), (192, 1.0, 2.0), (96, 2.5, 3.0), (96, 1.5, 2.0)] {
+            crate::dpi::set(dpi);
+            crate::dpi::with_zoom(zoom, || {
+                assert_eq!(g::line_w(), w, "{dpi} dpi, zoom {zoom}");
+                let mut h = Harness::new();
+                h.frame(vec![]);
+                let line = crate::theme::LINE;
+                let widths: Vec<f32> = h
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(line) && points[0].y == points[1].y => Some(stroke.width),
+                        _ => None,
+                    })
+                    .collect();
+                assert!(!widths.is_empty() && widths.iter().all(|&x| x == w), "{dpi} dpi, zoom {zoom}: {widths:?}");
+            });
+        }
+        crate::dpi::set(96);
     }
 }

@@ -13,16 +13,38 @@ pub const PX_PER_SAMPLE: f64 = 25.0;
 pub const DIGITAL_H: f32 = 47.0;
 /// Default analog lane height `View/YAnalogSize`.
 pub const Y_ANALOG_DEFAULT: f32 = 93.0;
-/// Time ruler height at the bottom of the view.
+/// Time ruler height at the bottom of the view (30 at 100 %, then the channel area's scale).
 pub fn ruler_h() -> f32 {
-    crate::dpi::s(30.0)
+    crate::dpi::zs(30.0)
 }
 /// Extra height of the difference band (`doc+0x870`, 33033) above the ruler.
 pub fn diff_band_h() -> f32 {
-    crate::dpi::s(45.0)
+    crate::dpi::zs(45.0)
 }
-/// Vertical scroll per wheel notch.
+/// Vertical scroll per wheel notch at 100 %.
 pub const WHEEL_NOTCH_PX: f32 = 120.0;
+
+/// A wheel delta (pixels at 100 %) in the channel area's scale: a notch moves the same share of a lane at every scale.
+pub fn wheel_px(delta: f32) -> f32 {
+    delta * crate::dpi::zs(WHEEL_NOTCH_PX) / WHEEL_NOTCH_PX
+}
+
+/// The width of a thin line of the channel area (a zero line, a grid line, a separator, a visor, a comment's
+/// hairline, a marker's outline): whole device pixels, 1 / 2 / 2 / 2 / 2 at 100 / 150 / 165 / 175 / 200 % and 3 from
+/// 250 % (design §1: `zs(1)`).
+pub fn line_w() -> f32 {
+    crate::dpi::zs(1.0)
+}
+
+/// The y (or x) to hand `px_hline` / `px_vline` so that a line `w` wide covers the pixel rows `y.floor() ..` (for
+/// `w == 1` the coordinate itself, as before the scaling): the line is centred on its coordinate.
+pub fn px_at(y: f32, w: f32) -> f32 {
+    if w == 1.0 {
+        y
+    } else {
+        y.floor() + w / 2.0
+    }
+}
 
 /// The fit scale (`0x45c430`): start at 1.0 and halve while
 /// `width / (n·25) < f` — the largest power of two that shows the whole record.
@@ -220,7 +242,8 @@ pub fn level_y(v: f64, top: f32, h: f32, lo: f64, hi: f64, digital: bool) -> Opt
         return None;
     }
     let t = (v - lo) / (hi - lo);
-    let y = |f: f64| (!f.is_nan()).then(|| top + (f64::from(h) - 5.0 - f64::from(h - 10.0) * f).trunc() as f32);
+    let (m5, m10) = (crate::dpi::zs(5.0), crate::dpi::zs(10.0));
+    let y = |f: f64| (!f.is_nan()).then(|| top + (f64::from(h) - f64::from(m5) - f64::from(h - m10) * f).trunc() as f32);
     let hit = y(t);
     let draw = if digital { y(if t > 0.5 { 1.0 } else { 0.0 }) } else { hit };
     Some(LevelY { draw: draw?, hit })
@@ -248,33 +271,35 @@ pub fn value_y(v: f64, top: f32, h: f32, min: f64, max: f64) -> f32 {
     // (`0x429a43`, `0x429ade`, `0x429810`, `0x4298b0`) that gives the same indefinite integer for NaN and for
     // infinity, and no test of NaN lies between it and the Polyline / Ellipse calls (`0x429b4c`, `0x429b91`).
     // (A lane of nothing but NaN draws nothing at all: a lane-level rule, see `lanes::draw_series`'s callers.)
+    let (m5, m10) = (crate::dpi::zs(5.0), crate::dpi::zs(10.0));
     if max <= min {
         // The lane's middle in whole pixels (VM: a flat channel of a 93 px
         // lane on its row 46, not 46.5).
         return top + (h / 2.0).floor();
     }
-    let off = (v - min) * f64::from(h - 10.0) / (max - min);
+    let off = (v - min) * f64::from(h - m10) / (max - min);
     if !off.is_finite() {
         // An infinite value, or one on an infinite range (a zero ratio, #170): the original's float-to-int
         // conversion gives its "indefinite" 0x80000000, the row it makes wraps back to the baseline in GDI's
         // 16-bit coordinates, so the points sit on the lane's lowest row (clone).
-        return top + h - 5.0;
+        return top + h - m5;
     }
-    top + h - 5.0 - round_half_up(off) as f32
+    top + h - m5 - round_half_up(off) as f32
 }
 
 /// Inverse of [`value_y`] (`0x495b40`).
 pub fn y_value(y: f32, top: f32, h: f32, min: f64, max: f64) -> f64 {
-    if max == min || h <= 10.0 {
+    let (m5, m10) = (crate::dpi::zs(5.0), crate::dpi::zs(10.0));
+    if max == min || h <= m10 {
         return min;
     }
-    let off = f64::from(top + h - 5.0 - y);
+    let off = f64::from(top + h - m5 - y);
     if max < min {
         // A lane without a finite sample: the window is still (DBL_MAX, -DBL_MAX), the original divides the row by
         // (h - 10) / (max - min) (`0x495e47`–`0x495e5d`) and the span overflows to minus infinity (#244).
-        return off / (f64::from(h - 10.0) / (max - min)) + min;
+        return off / (f64::from(h - m10) / (max - min)) + min;
     }
-    min + off * (max - min) / f64::from(h - 10.0)
+    min + off * (max - min) / f64::from(h - m10)
 }
 
 /// A channel's vertical window zoom (`ch+0x114` on, window `+0x128` /
@@ -320,21 +345,33 @@ pub struct Tick {
     pub labelled: bool,
 }
 
+/// Every how many ticks a label stands: the smallest power-of-two multiple of 4 whose span (25 px a tick) holds the
+/// widest label (about 12 cells of the ruler font, `zfont(10)` in Roboto Mono) and a gap of `zs(4)`. The pitch of
+/// the ticks is the time scale and does not change with the display scaling or ribbon item 35 (design §3.2); only the
+/// labels thin out. 4 at 100 % (and in print, which is laid out at 100 %), 8 from about 140 %, 16 at a large zoom.
+pub fn label_stride() -> usize {
+    let cell = crate::dpi::zfont(10.0) * 0.6;
+    let need = 12.0 * cell + crate::dpi::zs(4.0);
+    let mut stride = 4;
+    while PX_PER_SAMPLE as f32 * (stride as f32) < need && stride < 1024 {
+        stride *= 2;
+    }
+    stride
+}
+
 /// Ticks every 25 px from the stats panel edge: length 10 / 5 / 7 / 5, a
 /// label on every 4th (`0x464350`).
 pub fn ruler_ticks(left: f32, width: f32) -> Vec<Tick> {
-    // A label is up to about 12 cells of the ruler font: past a chrome scale of 1.35 it no longer fits the 100 px
-    // between labelled ticks, so every second major tick carries one (the grid follows).
-    let stride = if crate::dpi::k() > 1.35 { 8 } else { 4 };
+    let stride = label_stride();
     let n = ((width - left).max(0.0) / 25.0) as usize;
     (0..=n)
         .map(|i| Tick {
             i,
             x: left + 25.0 * i as f32,
             len: match i % 4 {
-                0 => crate::dpi::s(10.0),
-                2 => crate::dpi::s(7.0),
-                _ => crate::dpi::s(5.0),
+                0 => crate::dpi::zs(10.0),
+                2 => crate::dpi::zs(7.0),
+                _ => crate::dpi::zs(5.0),
             },
             labelled: i % stride == 0,
         })
@@ -637,14 +674,15 @@ mod tests {
         crate::dpi::set(96);
         assert_eq!(wide.iter().filter(|t| t.labelled).map(|t| t.x).collect::<Vec<_>>(), [0.0, 200.0, 400.0]);
         assert_eq!(wide.iter().filter(|t| t.i % 4 == 0 && !t.labelled).count(), 3, "the other majors keep their tick");
-        // The switch sits at 1.35 itself, not at the rounding of one pixel (150 %).
+        // The stride follows the widest label (12 cells of the scaled ruler font plus a gap) against the 25 px pitch,
+        // so it switches where the font's rounding makes the label too wide: 13 px fonts (120 to 130 dpi) still fit.
         let stride = |dpi: u32| {
             crate::dpi::set(dpi);
             let t = ruler_ticks(0.0, 500.0);
             crate::dpi::set(96);
             t.iter().filter(|t| t.labelled).count()
         };
-        assert_eq!([stride(120), stride(129), stride(130), stride(144)], [6, 6, 3, 3]);
+        assert_eq!([stride(120), stride(129), stride(130), stride(144)], [6, 6, 6, 3]);
         // The units are keys.
         assert!(ruler_label(TimeUnit::Micro, 0.001, 0, 0.0).ends_with("мкс") && ruler_label(TimeUnit::Milli, 0.5, 0, 0.0).ends_with("мс"));
     }
@@ -1429,5 +1467,52 @@ mod draw_tests {
         let d = digital_shapes(&on3, 401, 0, 0.01, 2000.0);
         assert_eq!(d.runs, vec![(2.0, 6.0)]);
         assert_eq!(d.ticks, vec![2.0, 5.0]);
+    }
+
+    /// The channel area's own scale (display scale times item 35): the margins of `value_y` / `y_value` / `level_y`
+    /// (5 and 10 at 100 %) scale with it and stay each other's inverse; the ruler's heights and tick lengths grow, the
+    /// 25 px pitch does not, and the labels thin out by powers of two.
+    #[test]
+    fn the_channel_area_scale_moves_margins_ticks_and_the_label_stride() {
+        crate::dpi::set(96);
+        assert_eq!((label_stride(), ruler_h(), diff_band_h()), (4, 30.0, 45.0));
+        for (dpi, zoom) in [(96, 1.0), (120, 1.0), (158, 1.0), (96, 2.0), (158, 1.5), (192, 2.0)] {
+            crate::dpi::set(dpi);
+            crate::dpi::with_zoom(zoom, || {
+                let (m5, m10) = (crate::dpi::zs(5.0), crate::dpi::zs(10.0));
+                let h = crate::dpi::zs(93.0);
+                // The extremes sit on the margins, the inverse maps back.
+                assert_eq!(value_y(0.0, 100.0, h, 0.0, 4.0), 100.0 + h - m5, "{dpi} dpi, zoom {zoom}");
+                assert_eq!(value_y(4.0, 100.0, h, 0.0, 4.0), 100.0 + h - m5 - (h - m10), "{dpi} dpi, zoom {zoom}");
+                assert!((y_value(100.0 + h - m5, 100.0, h, 0.0, 4.0)).abs() < 1e-9);
+                let ly = level_y(2.0, 0.0, h, 0.0, 4.0, false).unwrap();
+                assert!((ly.draw - (h - m5 - (h - m10) / 2.0).trunc()).abs() < 1.0, "{dpi} dpi, zoom {zoom}");
+                let ticks = ruler_ticks(0.0, 100.0);
+                assert_eq!((ticks[0].len, ticks[2].len, ticks[1].len), (crate::dpi::zs(10.0), crate::dpi::zs(7.0), crate::dpi::zs(5.0)));
+                assert_eq!(ticks[1].x, 25.0, "the pitch is the time scale");
+                assert_eq!((ruler_h(), diff_band_h()), (crate::dpi::zs(30.0), crate::dpi::zs(45.0)));
+                // The label stride: a power-of-two multiple of 4 whose span holds the widest label and a gap.
+                let stride = label_stride();
+                assert!(stride >= 4 && (stride / 4).is_power_of_two() && stride.is_multiple_of(4), "{stride}");
+                let need = 12.0 * crate::dpi::zfont(10.0) * 0.6 + crate::dpi::zs(4.0);
+                assert!(25.0 * stride as f32 >= need && (stride == 4 || 25.0 * (stride / 2) as f32 <= need), "{dpi} dpi, zoom {zoom}: {stride} for {need}");
+                assert!(ruler_ticks(0.0, 800.0).iter().filter(|t| t.labelled).all(|t| t.i % stride == 0));
+            });
+        }
+        crate::dpi::set(96);
+        crate::dpi::with_zoom(2.0, || assert_eq!(label_stride(), 8));
+        crate::dpi::with_zoom(3.0, || assert_eq!(label_stride(), 16));
+    }
+
+    /// Thin lines are whole device pixels: 1 / 2 / 2 / 2 / 2 at 100 / 150 / 165 / 175 / 200 % and 3 from 250 %.
+    #[test]
+    fn line_widths_are_whole_pixels() {
+        for (dpi, zoom, w) in [(96, 1.0, 1.0), (120, 1.0, 1.0), (144, 1.0, 2.0), (158, 1.0, 2.0), (168, 1.0, 2.0), (192, 1.0, 2.0), (96, 2.5, 3.0), (192, 1.25, 3.0), (96, 0.75, 1.0)] {
+            crate::dpi::set(dpi);
+            crate::dpi::with_zoom(zoom, || assert_eq!(line_w(), w, "{dpi} dpi, zoom {zoom}"));
+        }
+        crate::dpi::set(96);
+        // A 1 px line keeps its coordinate; wider ones start on the pixel row of it.
+        assert_eq!((px_at(10.5, 1.0), px_at(10.5, 2.0), px_at(10.0, 3.0)), (10.5, 11.0, 11.5));
     }
 }

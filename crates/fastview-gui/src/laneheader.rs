@@ -12,7 +12,7 @@
 //!
 //! The geometry (the metrics, the line list, the marker rectangles) is plain functions of the document so that the
 //! painting, the hit tests and the lane heights read the same numbers. The sizes are the design's at 100 %, taken
-//! through `dpi::s` / `dpi::font` like the rest of the chrome. The screen and the printout paint through the same
+//! through `dpi::zs` / `dpi::zfont` (the display scale times the channel-area scale of ribbon item 35). The screen and the printout paint through the same
 //! functions; on paper the markers are plain labels, printed only while on, and nothing is hovered.
 
 use crate::app::{ChanKey, Command, Doc, ValueMode};
@@ -59,24 +59,24 @@ pub struct Metrics {
 }
 
 pub fn metrics() -> Metrics {
-    let size = crate::dpi::font(15.7);
+    let size = crate::dpi::zfont(15.7);
     Metrics {
-        row: crate::dpi::s(20.0),
-        top: crate::dpi::s(6.0),
-        pad_x: crate::dpi::s(4.0),
-        marker: crate::dpi::s(24.0),
-        marker_row: crate::dpi::s(30.0),
-        gap: crate::dpi::s(4.0),
+        row: crate::dpi::zs(20.0),
+        top: crate::dpi::zs(6.0),
+        pad_x: crate::dpi::zs(4.0),
+        marker: crate::dpi::zs(24.0),
+        marker_row: crate::dpi::zs(30.0),
+        gap: crate::dpi::zs(4.0),
         font: FontId::new(size, FontFamily::Monospace),
         cw: size * ADVANCE,
-        small: FontId::proportional(crate::dpi::font(11.0)),
+        small: FontId::proportional(crate::dpi::zfont(11.0)),
     }
 }
 
 impl Metrics {
     /// A lane of `lines` text rows needs this much height: 8 + 20 × lines + the marker row (30, reserved always).
     pub fn need(&self, lines: usize) -> f32 {
-        crate::dpi::s(8.0) + self.row * lines as f32 + self.marker_row
+        crate::dpi::zs(8.0) + self.row * lines as f32 + self.marker_row
     }
 }
 
@@ -194,7 +194,7 @@ pub fn value_chars(doc: &Doc) -> usize {
 pub fn panel_width(doc: &Doc) -> f32 {
     let m = metrics();
     let chars = NAME_MIN + value_chars(doc) + UNIT_CHARS;
-    crate::dpi::s(PANEL_MIN).max((2.0 * m.pad_x + m.cw * chars as f32).ceil())
+    crate::dpi::zs(PANEL_MIN).max((2.0 * m.pad_x + m.cw * chars as f32).ceil())
 }
 
 /// The panel in a document view `view_w` wide: [`panel_width`], but never more than 40 % of the view (the names are
@@ -226,7 +226,7 @@ pub fn cut_name(name: &str, room: usize) -> (String, bool) {
 /// height `h`, the panel being `x0 .. x0 + panel_w`: laid out from the right edge in the bottom row, without gaps for
 /// the hidden ones.
 pub fn marker_rects(m: &Metrics, x0: f32, panel_w: f32, top: f32, h: f32, on: &[Marker]) -> Vec<(Marker, Rect)> {
-    let right = x0 + panel_w - crate::dpi::s(6.0);
+    let right = x0 + panel_w - crate::dpi::zs(6.0);
     let y = top + h - m.marker_row + ((m.marker_row - m.marker) / 2.0).floor();
     let n = on.len();
     on.iter()
@@ -277,7 +277,8 @@ pub fn chips(doc: &Doc, members: &[ChanKey]) -> Vec<String> {
 /// A marker's face: no fill, a thin `text` outline (radius 6), `sunken` under the pointer.
 fn face(p: &egui::Painter, rect: Rect, hot: bool) {
     let fill = if hot { theme::SUNKEN } else { Color32::TRANSPARENT };
-    p.rect(rect.shrink(0.5), theme::RADIUS, fill, Stroke::new(1.0f32, theme::TEXT));
+    let w = crate::oscgeom::line_w();
+    p.rect(rect.shrink(w / 2.0), crate::dpi::zs(theme::RADIUS), fill, Stroke::new(w, theme::TEXT));
 }
 
 /// What the header paints with: the panel `x0 .. x0 + panel_w`, the sample at visor 1, whether it is a print, the
@@ -377,7 +378,7 @@ impl Paint<'_> {
             p.text(rect.center(), Align2::CENTER_CENTER, f.text, FontId::proportional(f.size), theme::TEXT);
         }
         let cy = top + h - m.marker_row / 2.0;
-        let mut right = rects.first().map_or(self.text_right() - crate::dpi::s(2.0), |(_, q)| q.left() - m.gap * 2.0);
+        let mut right = rects.first().map_or(self.text_right() - crate::dpi::zs(2.0), |(_, q)| q.left() - m.gap * 2.0);
         for chip in chips(self.doc, &r.members).into_iter().rev() {
             let g = p.layout_no_wrap(chip, m.small.clone(), theme::MUTED);
             let w = g.size().x;
@@ -489,5 +490,36 @@ mod tests {
         let one = marker_rects(&m, 8.0, 274.0, 100.0, 138.0, &[Marker::Dc]);
         assert_eq!(one[0].1, r[2]);
         assert!(marker_rects(&m, 8.0, 274.0, 100.0, 138.0, &[]).is_empty());
+    }
+
+    /// The header follows the channel-area scale as well (zoom on top of the display scale), through one rounding.
+    #[test]
+    fn the_header_follows_the_channel_area_scale() {
+        for (dpi, zoom) in [(96, 2.0), (158, 1.5), (96, 0.75)] {
+            crate::dpi::set(dpi);
+            crate::dpi::with_zoom(zoom, || {
+                let m = metrics();
+                assert_eq!((m.row, m.marker, m.marker_row, m.top, m.pad_x, m.gap), (crate::dpi::zs(20.0), crate::dpi::zs(24.0), crate::dpi::zs(30.0), crate::dpi::zs(6.0), crate::dpi::zs(4.0), crate::dpi::zs(4.0)));
+                assert_eq!((m.font.size, m.small.size), (crate::dpi::zfont(15.7), crate::dpi::zfont(11.0)));
+                assert_eq!(m.need(3), crate::dpi::zs(8.0) + 3.0 * m.row + m.marker_row);
+                if (dpi, zoom) == (96, 2.0) {
+                    assert_eq!((m.row, m.marker, m.marker_row, m.top, m.font.size, m.small.size, m.need(3)), (40.0, 48.0, 60.0, 12.0, 31.0, 22.0, 196.0));
+                }
+                let mut app = crate::app::App::new();
+                app.dispatch(Command::Demo);
+                assert!(panel_width(&app.docs[0]) >= crate::dpi::zs(PANEL_MIN));
+                // The marker's rectangle is the scaled square and a click inside it is a hit.
+                let rects = marker_rects(&m, 0.0, panel_width(&app.docs[0]), 0.0, 300.0, &MARKERS);
+                assert!(rects.iter().all(|(_, r)| r.size() == Vec2::splat(m.marker)));
+                // The slot of a marker's face grows with it.
+                let ctx = egui::Context::default();
+                ctx.set_fonts(crate::app_fonts());
+                let _ = ctx.run(egui::RawInput::default(), |_| {});
+                assert!(Marker::Dc.face_text(&ctx).size <= crate::dpi::zfont(11.0));
+                let label = Stat::Min.label(&ctx);
+                assert!(label.size <= crate::dpi::zfont(15.7) && !label.cut, "the stat label fits its scaled slot at {dpi} dpi, zoom {zoom}");
+            });
+        }
+        crate::dpi::set(96);
     }
 }

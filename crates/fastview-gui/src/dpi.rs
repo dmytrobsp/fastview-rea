@@ -64,6 +64,7 @@ pub fn set_zoom(z: f32) {
 }
 
 /// Run `f` with the channel-area scale `z` on this thread, then restore the previous one (tests).
+#[cfg(test)]
 pub fn with_zoom<R>(z: f32, f: impl FnOnce() -> R) -> R {
     struct Restore(f32);
     impl Drop for Restore {
@@ -90,16 +91,6 @@ pub fn zs(v: f32) -> f32 {
         v
     } else {
         (v * f).round()
-    }
-}
-
-/// A channel-area half-pixel length (`n + 0.5`, a 1 px stroke's centre offset): the whole part scaled, the half kept.
-pub fn zhalf(v: f32) -> f32 {
-    let f = kz();
-    if f == 1.0 {
-        v
-    } else {
-        ((v - 0.5) * f).round() + 0.5
     }
 }
 
@@ -317,9 +308,9 @@ mod tests {
     #[test]
     fn work_area_scale_rounds_once_and_with_dpi_resets_the_zoom() {
         set(96);
-        assert_eq!((zs(22.5), zfont(11.0), zhalf(3.5), zoom()), (22.5, 11.0, 3.5, 1.0));
+        assert_eq!((zs(22.5), zfont(11.0), zoom()), (22.5, 11.0, 1.0));
         with_zoom(2.0, || {
-            assert_eq!((zs(22.5), zfont(11.0), zhalf(3.5)), (45.0, 22.0, 6.5));
+            assert_eq!((zs(22.5), zfont(11.0)), (45.0, 22.0));
             with_dpi(96, || assert_eq!((zoom(), zs(10.0)), (1.0, 10.0)));
             assert_eq!(zoom(), 2.0, "restored");
         });

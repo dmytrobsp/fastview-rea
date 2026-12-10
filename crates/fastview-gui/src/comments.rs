@@ -6,6 +6,7 @@
 
 use crate::app::{App, ChanKey};
 use crate::i18n::{tr, tr_args};
+use crate::dpi::zs;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2};
 
 /// The three kinds (type() slot 1: 1 moment, 2 level, 3 area).
@@ -40,8 +41,13 @@ pub struct Comment {
 /// 0 = hit but nothing to drag (an area's top or bottom edge).
 pub type Part = u8;
 
-/// Hit-test reach around an element, in pixels.
+/// Hit-test reach around an element, in pixels at 100 % ([`reach`] is the scaled one).
 const REACH: f32 = 10.0;
+
+/// The reach in the channel area's scale.
+fn reach() -> f32 {
+    zs(REACH)
+}
 const NORMAL: Color32 = Color32::from_rgb(255, 100, 100);
 const SELECTED: Color32 = Color32::from_rgb(192, 0, 0);
 const TEXT: Color32 = Color32::from_rgb(128, 0, 0);
@@ -172,18 +178,19 @@ fn area_rect(from: usize, to: usize, a: ChanKey, b: ChanKey, geo: &Geo) -> Optio
 /// The grabbed part of `c` at `pos`, if it is hit (±10 px; an area only on
 /// its border band).
 pub fn hit(c: &Comment, pos: Pos2, geo: &Geo) -> Option<Part> {
+    let reach = reach();
     match c.kind {
         CommentKind::Kept(_) => None,
-        CommentKind::Moment { pos: k } => (((geo.x_of)(k as f64) - pos.x).abs() <= REACH).then_some(2),
+        CommentKind::Moment { pos: k } => (((geo.x_of)(k as f64) - pos.x).abs() <= reach).then_some(2),
         CommentKind::Level { chan, value, from, to } => {
             let y = (geo.value_y)(chan, value)?.hit?;
             let (x1, x2) = ((geo.x_of)(from.min(to) as f64), (geo.x_of)(from.max(to) as f64));
-            if pos.x < x1 - REACH || pos.x > x2 + REACH || (pos.y - y).abs() > REACH {
+            if pos.x < x1 - reach || pos.x > x2 + reach || (pos.y - y).abs() > reach {
                 return None;
             }
-            Some(if (pos.x - x1).abs() < REACH {
+            Some(if (pos.x - x1).abs() < reach {
                 2
-            } else if (pos.x - x2).abs() < REACH {
+            } else if (pos.x - x2).abs() < reach {
                 3
             } else {
                 4
@@ -191,12 +198,12 @@ pub fn hit(c: &Comment, pos: Pos2, geo: &Geo) -> Option<Part> {
         }
         CommentKind::Area { chan_from, chan_to, from, to } => {
             let r = area_rect(from, to, chan_from, chan_to, geo)?;
-            if !r.expand(REACH).contains(pos) || r.shrink(REACH).contains(pos) {
+            if !r.expand(reach).contains(pos) || r.shrink(reach).contains(pos) {
                 return None;
             }
-            Some(if (pos.x - r.left()).abs() <= REACH {
+            Some(if (pos.x - r.left()).abs() <= reach {
                 2
-            } else if (pos.x - r.right()).abs() <= REACH {
+            } else if (pos.x - r.right()).abs() <= reach {
                 3
             } else {
                 0
@@ -210,18 +217,19 @@ fn bubble(p: &egui::Painter, at: Pos2, _color: Color32) {
     // The original's is an image (ImageList_Draw, `0x471263`): a pale
     // yellow speech bubble, grey rim, three text lines, the tail at the
     // lower left (VM) — ours drawn after it.
-    let body = Rect::from_min_size(at, Vec2::new(18.0, 13.0));
+    let body = Rect::from_min_size(at, Vec2::new(zs(18.0), zs(13.0)));
     let rim = Color32::from_gray(120);
     p.add(Shape::convex_polygon(
-        vec![Pos2::new(at.x + 4.0, at.y + 12.0), Pos2::new(at.x + 9.0, at.y + 12.0), Pos2::new(at.x + 4.0, at.y + 17.0)],
+        vec![Pos2::new(at.x + zs(4.0), at.y + zs(12.0)), Pos2::new(at.x + zs(9.0), at.y + zs(12.0)), Pos2::new(at.x + zs(4.0), at.y + zs(17.0))],
         rim,
         Stroke::NONE,
     ));
-    p.rect_filled(body, 5.0, Color32::from_rgb(252, 252, 178));
-    p.rect_stroke(body, 5.0, Stroke::new(1.0f32, rim));
-    for (k, w) in [(0.0, 10.0), (1.0, 10.0), (2.0, 6.0)] {
-        let y = at.y + 4.0 + k * 2.5;
-        p.hline(at.x + 4.0..=at.x + 4.0 + w, y, Stroke::new(1.0f32, Color32::from_rgb(140, 140, 90)));
+    let w = crate::oscgeom::line_w();
+    p.rect_filled(body, zs(5.0), Color32::from_rgb(252, 252, 178));
+    p.rect_stroke(body, zs(5.0), Stroke::new(w, rim));
+    for (k, len) in [(0.0, 10.0), (1.0, 10.0), (2.0, 6.0)] {
+        let y = at.y + zs(4.0) + zs(k * 2.5);
+        p.hline(at.x + zs(4.0)..=at.x + zs(4.0) + zs(len), y, Stroke::new(w, Color32::from_rgb(140, 140, 90)));
     }
 }
 
@@ -229,17 +237,17 @@ fn bubble(p: &egui::Painter, at: Pos2, _color: Color32) {
 /// the pointer) once more on top with its info box — as `0x43f630` does, so
 /// a selected area's translucent fill is laid twice.
 pub fn paint(p: &egui::Painter, comments: &[Comment], hover: Option<usize>, geo: &Geo) {
-    let font = FontId::proportional(11.0);
+    let font = FontId::proportional(crate::dpi::zfont(11.0));
     for (i, c) in comments.iter().enumerate() {
         draw(p, c, hover == Some(i), geo, &font);
     }
     let Some(c) = hover.and_then(|i| comments.get(i)) else { return };
     let Some(at) = draw(p, c, true, geo, &font) else { return };
     let galley = p.layout_no_wrap(c.info(geo.us, geo.abs), font, Color32::from_rgb(0, 0, 192));
-    let r = Rect::from_min_size(at, galley.size() + Vec2::splat(10.0));
-    p.rect_filled(r, 10.0, Color32::from_rgb(255, 230, 230));
-    p.rect_stroke(r, 10.0, Stroke::new(1.0f32, Color32::from_rgb(192, 175, 175)));
-    p.galley(r.min + Vec2::splat(5.0), galley, Color32::from_rgb(0, 0, 192));
+    let r = Rect::from_min_size(at, galley.size() + Vec2::splat(zs(10.0)));
+    p.rect_filled(r, zs(10.0), Color32::from_rgb(255, 230, 230));
+    p.rect_stroke(r, zs(10.0), Stroke::new(crate::oscgeom::line_w(), Color32::from_rgb(192, 175, 175)));
+    p.galley(r.min + Vec2::splat(zs(5.0)), galley, Color32::from_rgb(0, 0, 192));
 }
 
 /// One element (its slot +0x18); the info box's top-left, or `None` when it
@@ -250,27 +258,27 @@ fn draw(p: &egui::Painter, c: &Comment, sel: bool, geo: &Geo, font: &FontId) -> 
         CommentKind::Kept(_) => return None,
         CommentKind::Moment { pos } => {
             let x = (geo.x_of)(pos as f64);
-            bubble(p, Pos2::new(x - 3.0, geo.top + 16.0), col);
-            p.vline(x, geo.top + 30.0..=geo.v_bottom, Stroke::new(if sel { 3.0f32 } else { 1.0 }, col));
-            Pos2::new(x + 3.0, geo.top + 30.0)
+            bubble(p, Pos2::new(x - zs(3.0), geo.top + zs(16.0)), col);
+            p.vline(x, geo.top + zs(30.0)..=geo.v_bottom, Stroke::new(if sel { zs(3.0) } else { crate::oscgeom::line_w() }, col));
+            Pos2::new(x + zs(3.0), geo.top + zs(30.0))
         }
         CommentKind::Level { chan, value, from, to } => {
             let ly = (geo.value_y)(chan, value)?;
             let y = ly.draw;
             let (x1, x2) = ((geo.x_of)(from.min(to) as f64), (geo.x_of)(from.max(to) as f64));
-            p.hline(x1..=x2, y, Stroke::new(3.0f32, col));
+            p.hline(x1..=x2, y, Stroke::new(zs(3.0), col));
             // The ends: dots about 10 px across (VM).
             for x in [x1, x2] {
-                p.circle(Pos2::new(x, y), 4.0, Color32::from_rgb(255, 0, 0), Stroke::new(1.0f32, col));
+                p.circle(Pos2::new(x, y), zs(4.0), Color32::from_rgb(255, 0, 0), Stroke::new(crate::oscgeom::line_w(), col));
             }
-            bubble(p, Pos2::new(x2 + 10.0, y - 9.0), col);
+            bubble(p, Pos2::new(x2 + zs(10.0), y - zs(9.0)), col);
             if !c.hidden {
                 // `0x471020`: slot 9's text with its CR / LF turned into
                 // spaces — one line — on an opaque white background,
                 // clipped to (x1 + 5, y + 5)–(x2 − 5, y + 20) (VM: «уровень
                 // Уровень: 0.30» under the line's left end).
                 let label = c.info(geo.us, geo.abs).replace(['\n', '\r'], " ");
-                let clip = Rect::from_min_max(Pos2::new(x1 + 5.0, y + 5.0), Pos2::new(x2 - 5.0, y + 20.0));
+                let clip = Rect::from_min_max(Pos2::new(x1 + zs(5.0), y + zs(5.0)), Pos2::new(x2 - zs(5.0), y + zs(20.0)));
                 let g = p.layout_no_wrap(label, font.clone(), TEXT);
                 let at = clip.min;
                 let pc = p.with_clip_rect(clip.intersect(p.clip_rect()));
@@ -278,16 +286,16 @@ fn draw(p: &egui::Painter, c: &Comment, sel: bool, geo: &Geo, font: &FontId) -> 
                 pc.galley(at, g, TEXT);
             }
             // The info box hangs at the unsnapped y (`0x471430`).
-            Pos2::new(x2 + 3.0, ly.hit?)
+            Pos2::new(x2 + zs(3.0), ly.hit?)
         }
         CommentKind::Area { chan_from, chan_to, from, to } => {
             let r = area_rect(from, to, chan_from, chan_to, geo)?;
             p.rect_filled(r, 0.0, crate::theme::alpha(255, 0, 0, 64));
-            p.rect_stroke(r, 0.0, Stroke::new(3.0f32, col));
+            p.rect_stroke(r, 0.0, Stroke::new(zs(3.0), col));
             if !c.hidden {
-                p.text(Pos2::new(r.left() + 5.0, r.bottom() - 5.0), Align2::LEFT_BOTTOM, c.info(geo.us, geo.abs), font.clone(), TEXT);
+                p.text(Pos2::new(r.left() + zs(5.0), r.bottom() - zs(5.0)), Align2::LEFT_BOTTOM, c.info(geo.us, geo.abs), font.clone(), TEXT);
             }
-            r.right_top() + Vec2::new(3.0, 0.0)
+            r.right_top() + Vec2::new(zs(3.0), 0.0)
         }
     };
     Some(right_top)
@@ -402,5 +410,35 @@ mod tests {
         assert_eq!(l.info(&us, &none), "\n\nРівень: 2.35");
         let a = Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(0), chan_to: ChanKey::Analog(0), from: 7, to: 3 });
         assert_eq!(a.info(&us, &none), "\n\nТривалість: 1.002 с");
+    }
+
+    /// The reach (10 px at 100 %) and the drawn sizes follow the channel-area scale: 14 px off a moment is a miss at
+    /// 100 % and a hit at zoom 1.5 (reach 15).
+    #[test]
+    fn the_reach_follows_the_channel_area_scale() {
+        let x_of = |k: f64| (k * 10.0) as f32;
+        let lane = |_: ChanKey| Some((0.0, 100.0));
+        let vy = |_: ChanKey, _: f64| None;
+        let g = geo_test(&x_of, &lane, &vy);
+        let m = Comment::new(CommentKind::Moment { pos: 20 });
+        assert_eq!(hit(&m, Pos2::new(214.0, 50.0), &g), None);
+        crate::dpi::with_zoom(1.5, || {
+            assert_eq!(reach(), 15.0);
+            assert_eq!(hit(&m, Pos2::new(214.0, 50.0), &g), Some(2));
+            assert_eq!(hit(&m, Pos2::new(216.0, 50.0), &g), None);
+        });
+        // The painted line is `zs(3)` wide at zoom 2 when selected.
+        let ctx = egui::Context::default();
+        let widths = |zoom: f32, sel: bool| {
+            crate::dpi::with_zoom(zoom, || {
+                let out = ctx.run(egui::RawInput::default(), |ctx| paint(&ctx.layer_painter(egui::LayerId::background()), std::slice::from_ref(&m), sel.then_some(0), &g));
+                out.shapes.iter().filter_map(|s| match &s.shape {
+                    Shape::LineSegment { stroke, .. } => Some(stroke.width),
+                    _ => None,
+                }).collect::<Vec<f32>>()
+            })
+        };
+        assert!(widths(1.0, true).contains(&3.0));
+        assert!(widths(2.0, true).contains(&6.0) && widths(2.0, false).contains(&2.0));
     }
 }

@@ -257,6 +257,10 @@ pub fn fit_slot(ctx: &egui::Context, s: &Slot) -> Fitted {
     if s.dialog {
         return fit(ctx, &text, s.face, crate::dpi::dlg_font(s.size), crate::dpi::dlg_x(s.width));
     }
+    // The channel header's slots follow the channel area's scale (display scale x ribbon item 35).
+    if s.id == "name-column" || s.id == "marker" {
+        return fit(ctx, &text, s.face, crate::dpi::zfont(s.size), crate::dpi::zs(s.width));
+    }
     fit(ctx, &text, s.face, crate::dpi::font(s.size), crate::dpi::s(s.width))
 }
 
