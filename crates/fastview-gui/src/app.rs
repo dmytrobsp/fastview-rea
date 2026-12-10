@@ -2057,6 +2057,10 @@ pub struct App {
     pub vizir_drag: Option<crate::lanes::VizDrag>,
     /// Analog lane height `View/YAnalogSize` (global, persisted).
     pub y_analog: f32,
+    /// The channel-area scale (ribbon item 35) as a factor, 1.0 = 100 %: the source of truth, mirrored into
+    /// `dpi::zoom` by [`App::set_area_zoom`] at start-up and on every change (tests use `dpi::with_zoom` and never
+    /// read this).
+    pub area_zoom: f32,
     /// Last horizontal scale set by a zoom, `View/XScale` (persisted).
     pub xscale_pref: Option<f64>,
     /// Inline rename of an analog channel (double-click on its name badge).
@@ -2302,6 +2306,14 @@ impl App {
         self.view_rects.map_or(self.view_width, |(_, plot)| plot.width())
     }
 
+    /// Set the channel-area scale (a factor, 1.0 = 100 %) and mirror it into the thread's `dpi::zoom` that `dpi::zs`
+    /// / `dpi::zfont` read.
+    #[allow(dead_code)] // the item-35 unit wires it to the drop-down and the stored setting
+    pub fn set_area_zoom(&mut self, zoom: f32) {
+        self.area_zoom = zoom;
+        crate::dpi::set_zoom(zoom);
+    }
+
     pub fn new() -> Self {
         let (full_library, source_name, library_bundled) = load_libraries(&crate::i18n::language());
         let mut app = App {
@@ -2380,6 +2392,7 @@ impl App {
             level_edit: None,
             vizir_drag: None,
             y_analog: crate::oscgeom::Y_ANALOG_DEFAULT,
+            area_zoom: 1.0,
             xscale_pref: None,
             rename_edit: None,
             stats_drag_arm: None,
