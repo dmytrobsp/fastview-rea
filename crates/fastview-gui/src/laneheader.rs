@@ -135,6 +135,18 @@ impl Stat {
     }
 }
 
+/// The full text of a stat label that the slot cut (a user template's long translation), for the tooltip of the row
+/// at `y_rel` below the lane's top. The shipped languages never cut (the registry test), so this is `None` there.
+pub fn cut_stat_tip(doc: &Doc, r: &Row, ctx: &egui::Context, y_rel: f32) -> Option<String> {
+    let m = metrics();
+    let i = ((y_rel - m.top) / m.row).floor();
+    if i < 0.0 {
+        return None;
+    }
+    let stat = lines(doc, r).get(i as usize)?.stat?;
+    stat.label(ctx).cut.then(|| tr(stat.key()))
+}
+
 /// One text row of a header: a member's name / value line (`stat` None) or one of its stat rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Line {
@@ -352,14 +364,15 @@ impl Paint<'_> {
             let on = toggle_checked(self.doc, &r.members, t);
             if self.print {
                 if on {
-                    p.text(rect.center(), Align2::CENTER_CENTER, t.face_text(p.ctx()).text, FontId::proportional(t.face_text(p.ctx()).size), theme::TEXT);
+                    let f = t.face_text(p.ctx());
+                    p.text(rect.center(), Align2::CENTER_CENTER, f.text, FontId::proportional(f.size), theme::TEXT);
                 }
                 continue;
             }
             let hot = self.hover.is_some_and(|q| rect.contains(q));
             face(p, rect, on, hot);
             let f = t.face_text(p.ctx());
-            p.text(rect.center(), Align2::CENTER_CENTER, f.text, FontId::proportional(f.size), if on { theme::ACCENT } else { theme::TEXT });
+            p.text(rect.center(), Align2::CENTER_CENTER, f.text, FontId::proportional(f.size), theme::TEXT);
         }
         let mut right = rects[0].left() - m.gap * 2.0;
         for chip in chips(self.doc, &r.members).into_iter().rev() {

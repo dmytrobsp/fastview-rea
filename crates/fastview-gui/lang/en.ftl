@@ -34,7 +34,7 @@ lane-stat-max = Max:
 lane-toggle-dc-tip = Remove the DC component of this channel
 lane-toggle-invert-tip = Invert this channel
 lane-toggle-rms-tip = RMS value of this channel
-# The unit after the first label of the time ruler.
+# The unit after every label of the time ruler.
 unit-us = µs
 unit-ms = ms
 unit-s = s

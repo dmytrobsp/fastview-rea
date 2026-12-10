@@ -323,6 +323,9 @@ pub struct Tick {
 /// Ticks every 25 px from the stats panel edge: length 10 / 5 / 7 / 5, a
 /// label on every 4th (`0x464350`).
 pub fn ruler_ticks(left: f32, width: f32) -> Vec<Tick> {
+    // A label is up to about 12 cells of the ruler font: past a chrome scale of 1.35 it no longer fits the 100 px
+    // between labelled ticks, so every second major tick carries one (the grid follows).
+    let stride = if crate::dpi::s(1.0) > 1.35 { 8 } else { 4 };
     let n = ((width - left).max(0.0) / 25.0) as usize;
     (0..=n)
         .map(|i| Tick {
@@ -333,7 +336,7 @@ pub fn ruler_ticks(left: f32, width: f32) -> Vec<Tick> {
                 2 => crate::dpi::s(7.0),
                 _ => crate::dpi::s(5.0),
             },
-            labelled: i % 4 == 0,
+            labelled: i % stride == 0,
         })
         .collect()
 }
@@ -628,7 +631,13 @@ mod tests {
         // The grid sits on the labelled major ticks, the plot's edge left out.
         assert_eq!(grid_xs(125.0, 330.0), [225.0, 325.0]);
         assert_eq!(grid_xs(125.0, 330.0), t.iter().filter(|t| t.labelled && t.i > 0).map(|t| t.x).collect::<Vec<_>>());
-        // At 165 % the labelled ticks are still 100 device px apart (the pitch is in device pixels).
+        // The units are keys.
+        // At 165 % the widest label (about 120 px) is wider than 100 px: every second major tick is labelled.
+        crate::dpi::set(158);
+        let wide = ruler_ticks(0.0, 500.0);
+        crate::dpi::set(96);
+        assert_eq!(wide.iter().filter(|t| t.labelled).map(|t| t.x).collect::<Vec<_>>(), [0.0, 200.0, 400.0]);
+        assert_eq!(wide.iter().filter(|t| t.i % 4 == 0 && !t.labelled).count(), 3, "the other majors keep their tick");
         assert!(ruler_label(TimeUnit::Micro, 0.001, 0, 0.0).ends_with("мкс") && ruler_label(TimeUnit::Milli, 0.5, 0, 0.0).ends_with("мс"));
     }
 
@@ -823,6 +832,20 @@ mod vizir_tests {
         assert_eq!(l.iter().map(|v| v.text.as_str()).collect::<Vec<_>>(), ["В1", "В2 В3"]);
         // Hidden визиры take no part.
         assert!(vizir_labels([(false, 500.0), (false, 0.0), (false, 0.0)], 150.0, 1000.0, &w).is_empty());
+    }
+
+    /// The step between clamped badges follows the chrome scale (13 px at 100 %).
+    #[test]
+    fn the_clamped_badge_step_scales_with_the_chrome() {
+        let w = |t: &str| 8.0 * t.chars().count() as f32;
+        crate::dpi::set(158);
+        let step = crate::dpi::s(13.0);
+        let left = vizir_labels([(true, 50.0), (true, 60.0), (false, 0.0)], 150.0, 1000.0, &w);
+        let right = vizir_labels([(false, 0.0), (true, 1200.0), (true, 1100.0)], 150.0, 1000.0, &w);
+        crate::dpi::set(96);
+        assert!(step > 20.0);
+        assert_eq!(left[1].x - left[0].x, step, "left clamp");
+        assert_eq!(right[0].x - right[1].x, step, "right clamp");
     }
 }
 

@@ -34,7 +34,7 @@ lane-stat-max = Max:
 lane-toggle-dc-tip = Прибрати постійну складову цього каналу
 lane-toggle-invert-tip = Інвертувати цей канал
 lane-toggle-rms-tip = Діюче значення (RMS) цього каналу
-# The unit after the first label of the time ruler.
+# The unit after every label of the time ruler.
 unit-us = мкс
 unit-ms = мс
 unit-s = с

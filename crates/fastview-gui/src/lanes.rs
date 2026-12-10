@@ -1596,6 +1596,11 @@ impl App {
                     cut_hover = Some(name);
                 }
             }
+            if let Some(p) = hover.filter(|p| !menu_busy && !is_discrete(doc, r) && p.x >= client.left() && p.x < left && p.y >= top && p.y < top + h) {
+                if let Some(full) = crate::laneheader::cut_stat_tip(doc, r, ui.ctx(), p.y - top) {
+                    cut_hover = Some(full);
+                }
+            }
             if let Some(t) = hover.filter(|_| !menu_busy && !is_discrete(doc, r)).and_then(|p| crate::laneheader::toggle_at(p, client.left(), left_w, top, h)) {
                 cut_hover = Some(t.tip());
             }
@@ -4979,6 +4984,29 @@ mod menu_tests {
         assert_eq!(chips(h.doc(), &k), ["↕", "H1", "#"]);
     }
 
+    /// A checked toggle changes only its fill and its outline: the label keeps its rest colour (the maintainer,
+    /// 2026-12-10); in print an on toggle is the same plain label.
+    #[test]
+    fn a_checked_toggle_keeps_its_label_colour() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let label = |h: &Harness, s: &str| texts(h).into_iter().find(|(t, ..)| t == s).map(|t| t.1);
+        let (rest_dc, rest_inv, rest_rms) = (label(&h, "-DC"), label(&h, "-1"), label(&h, "RMS"));
+        assert_eq!((rest_dc, rest_inv, rest_rms), (Some(crate::theme::TEXT), Some(crate::theme::TEXT), Some(crate::theme::TEXT)));
+        let d = h.app.active_doc_mut().unwrap();
+        d.chans[0].remove_dc = true;
+        d.chans[0].invert = true;
+        d.chans[0].mode = ValueMode::Rms;
+        h.frame(vec![]);
+        assert!(crate::laneheader::toggle_checked(h.doc(), &[ChanKey::Analog(0)], crate::laneheader::Toggle::Invert));
+        let face = h.shapes.iter().any(|c| matches!(&c.shape, Shape::Rect(r) if r.fill == crate::theme::CHECKED && r.stroke.color == crate::theme::ACCENT && r.rect.size().x < 25.0));
+        assert!(face, "a checked toggle has the checked fill and the accent outline");
+        for s in ["-DC", "-1"] {
+            assert_eq!(label(&h, s), Some(crate::theme::TEXT), "the label of a checked {s} keeps its colour");
+        }
+        assert!(!texts(&h).iter().any(|(t, c, _)| ["-DC", "-1", "RMS"].contains(&t.as_str()) && *c == crate::theme::ACCENT), "no toggle label in the accent");
+    }
+
     /// The name is drawn in its name colour (default `text`), the value row in `text`.
     #[test]
     fn the_name_takes_its_name_colour() {
@@ -5466,7 +5494,8 @@ mod menu_tests {
         let before = |mark: &str, label: &str| texts.windows(2).any(|w| w[0] == mark && w[1] == label);
         assert!(before("•", "Отображать на векторной диаграмме"), "SetRadio: a bullet");
         assert_eq!(texts.iter().filter(|t| *t == "✓").count(), 0, "items with an image show it, not a tick");
-        let boxes = h.shapes.iter().filter(|c| matches!(&c.shape, Shape::Rect(r) if r.fill == crate::theme::CHECKED)).count();
+        // The menu's own boxes (the header's selected fill and checked toggle face lie inside the lane panel's clip).
+        let boxes = h.shapes.iter().filter(|c| c.clip_rect.min == Pos2::ZERO && matches!(&c.shape, Shape::Rect(r) if r.fill == crate::theme::CHECKED)).count();
         assert_eq!(boxes, 3, "Инвертировать, Мгновенные значения and the vector flag");
     }
 
@@ -5550,12 +5579,10 @@ mod menu_tests {
         let reference = fresh.menu_rect();
         assert!(reference.width() > 250.0, "items are not wrapped: {reference:?}");
 
-        // Open small menus low in the view first (the axis band, the last
-        // row, a right-click below the rows), dismissing each.
+        // Open small menus low in the view first (the time ruler under the last lane, the last row, the left of the
+        // ruler), dismissing each. (Below the ruler nothing opens.)
         let mut h = Harness::new();
-        let bottom = SCREEN.y - 8.0 - HSCROLL_H - 10.0;
         let last = h.row(h.rows() - 1);
-        let _ = bottom;
         for p in [Pos2::new(600.0, last.y + 40.0), last, Pos2::new(40.0, last.y + 40.0)] {
             h.button(p, egui::PointerButton::Secondary);
             assert!(h.app.lane_menu.is_some(), "no menu at {p:?} (rows {}, geometry {:?})", h.rows(), h.plot_bottom());

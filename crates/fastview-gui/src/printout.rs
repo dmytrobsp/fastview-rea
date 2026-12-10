@@ -135,9 +135,10 @@ impl Device {
         Rect::from_min_max(Pos2::new(l.round(), t.round()), Pos2::new((self.w as f32 - r).round(), (self.h as f32 - b).round()))
     }
 
-    /// Printer pixels per screen pixel (`k` = LOGPIXELSX ratio).
+    /// Printer pixels per layout pixel: a page is laid out at 100 % (96 dpi), whatever the screen's display scale,
+    /// so the same page prints the same at 100 % and 165 %.
     pub fn k(&self) -> f32 {
-        self.dpi / screen_dpi()
+        self.dpi / 96.0
     }
 
     /// The same printable area on the same sheet at another resolution.
@@ -446,7 +447,7 @@ impl App {
         let dy = -(slice as f32) * plan.page_h - y_off;
         let total = plan.pages as f32 * plan.page_h;
         let rows: Vec<Row> = lanes::lane_layout(doc, self.y_analog);
-        let left_w = crate::laneheader::panel_width(doc);
+        let left_w = crate::laneheader::panel_width_in(doc, plan.client_w);
         let n = doc.osc.sample_count();
         let f = doc.xscale.unwrap_or(1.0);
         let (x0, right) = (0.0, plan.client_w);
@@ -467,10 +468,9 @@ impl App {
         }
         let grid_bottom = dy + total - g::ruler_h();
         if self.show_grid {
-            let mut x = left + 50.0;
-            while x < right {
+            // On the labelled major ticks, as on the screen.
+            for x in g::grid_xs(left, right) {
                 painter.vline(x, dy..=grid_bottom, Stroke::new(1.0f32, crate::theme::GRID));
-                x += 50.0;
             }
         }
         painter.vline(left, dy..=grid_bottom, Stroke::new(1.0f32, crate::theme::LINE));
@@ -1889,8 +1889,6 @@ mod dump {
         assert!(size.x * size.y * (ppp * ss) * (ppp * ss) <= SLICE_RASTER_MAX_PX * 1.01, "{ss}");
     }
 
-    /// #257: the oscillogram's print plan scales by the view's client width (`GetClientRect`, `0x4054b0` / `0x405970`),
-    /// which leaves out the vertical scroll bar, not by the whole view's width.
     /// A printed page does not depend on the screen's display scale: the same page at DPI 96 and 158 has the same
     /// plan and the same shapes (fonts, rows, header).
     #[test]
@@ -1909,16 +1907,60 @@ mod dump {
                 egui::Shape::Text(t) => format!("{:?} {} {:?}", t.pos, t.galley.text(), t.galley.size()),
                 other => format!("{:?}", other.visual_bounding_rect()),
             }).collect();
+            // The whole sheet, header band and footer included, with its page number.
+            app.docs[0].print_ticks = [true, true, false, false, false];
+            let job2 = app.print_job(0, Device::sheet(&PageSetup::default(), 96.0), PageSetup::default());
+            let sheet = app.render_page(&crate::app_fonts(), &job2, 0, false);
             let plan = job.plan;
             crate::dpi::set(96);
-            (plan, shapes)
+            (plan, shapes, sheet)
         };
-        let (a, sa) = page(96);
-        let (b, sb) = page(158);
+        let (a, sa, pa) = page(96);
+        let (b, sb, pb) = page(158);
         assert_eq!(a, b, "the plan");
         assert_eq!(sa, sb, "the painted page");
+        assert_eq!((pa.w, pa.h), (pb.w, pb.h));
+        let diff = pa.px.iter().zip(&pb.px).filter(|(x, y)| x != y).count();
+        assert_eq!(diff, 0, "the whole sheet (header and footer too) is the same at DPI 96 and 158: {diff} pixels differ");
     }
 
+    /// The printed plot's grid stands on the ruler's labelled major ticks, as on the screen (no GRID-coloured vertical
+    /// line anywhere else).
+    #[test]
+    fn the_printed_grid_follows_the_labelled_ticks() {
+        crate::dpi::set(96);
+        // A wide view, and a narrow one whose panel the 40 % cap narrows on paper as on the screen.
+        for width in [None, Some(500.0f32)] {
+            let mut app = App::new();
+            app.dispatch(Command::Demo);
+            app.show_grid = true;
+            if let Some(w) = width {
+                app.view_width = w;
+                app.view_rects = Some((Rect::from_min_size(Pos2::ZERO, Vec2::new(w, 500.0)), Rect::from_min_size(Pos2::ZERO, Vec2::new(w, 500.0))));
+            }
+            let setup = PageSetup::default();
+            let job = app.print_job(0, Device::sheet(&setup, 96.0), setup);
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::app_fonts());
+            let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &job.plan, 0, 0.0));
+            let left = crate::laneheader::panel_width_in(&app.docs[0], job.plan.client_w);
+            if width.is_some() {
+                assert!(left < crate::laneheader::panel_width(&app.docs[0]), "the cap binds on a narrow view: {left}");
+            }
+            let want = g::grid_xs(left, job.plan.client_w);
+            assert!(want.len() >= 2 && want[1] - want[0] > 99.0, "the labelled pitch: {want:?}");
+            let mut got: Vec<f32> = out.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::GRID) && points[0].x == points[1].x => Some(points[0].x.floor()),
+                _ => None,
+            }).collect();
+            got.sort_by(f32::total_cmp);
+            got.dedup();
+            assert_eq!(got, want, "the grid lines sit on the labelled ticks (view {width:?})");
+        }
+    }
+
+    /// #257: the oscillogram's print plan scales by the view's client width (`GetClientRect`, `0x4054b0` / `0x405970`),
+    /// which leaves out the vertical scroll bar, not by the whole view's width.
     #[test]
     fn the_print_plan_reads_the_client_width_without_the_vertical_bar() {
         let mut app = App::new();
@@ -2008,7 +2050,8 @@ mod dump {
         crate::dpi::set(120);
         assert_eq!([192.0, 300.0, 600.0].map(diagram_scale), [1.0, 2.0, 5.0]);
         assert_eq!(crate::diagram::plane_scale_s(400, 300, 1.0, [30.0, 0.0], diagram_scale(600.0)).cell, 120);
-        assert_eq!(Device::paper((210.0, 297.0), 600.0).k(), 5.0);
+        // The page layout (header, footer, oscillogram) does not follow the system dpi; the diagram scale does.
+        assert_eq!(Device::paper((210.0, 297.0), 600.0).k(), 6.25);
         crate::dpi::set(96);
         assert_eq!(diagram_scale(600.0), 6.0);
         assert_eq!(Device::paper((210.0, 297.0), 600.0).k(), 6.25);
@@ -2528,14 +2571,14 @@ mod dump {
                 // Per kind of page, measured plus a margin: no vector painter draws on the frequency, circle and
                 // differential pages of this job (nothing may differ), the oscillogram's waveforms differ at 0.03 %
                 // (budget 0.1 %: a lane that went missing is 0.3 % or more of the page's ink), the vector page's dotted
-                // spokes and rings at 0.45 % (budget 0.8 %); the ink totals within 1.5 % (measured 0.54 %).
+                // spokes and rings at 0.45 % (budget 0.8 %); the ink totals within 2 % (measured 1.7 % since the channel header's text in Roboto Mono and the sparser grid).
                 let budget = match job.pages[i] {
                     PageKind::Osc(_) => 1,
                     PageKind::Diagram(Pane::Vector) => 8,
                     PageKind::Diagram(_) => 0,
                 };
                 assert!(lost_old * 1000 <= budget * n_old && lost_new * 1000 <= budget * n_new, "page {i} at {dpi} dpi: unmatched {lost_old} of {n_old}, {lost_new} of {n_new}");
-                assert!(n_new * 1000 <= 1015 * n_old && n_old * 1000 <= 1015 * n_new, "page {i}: ink {n_old} vs {n_new}");
+                assert!(n_new * 1000 <= 1020 * n_old && n_old * 1000 <= 1020 * n_new, "page {i}: ink {n_old} vs {n_new}");
             }
         }
     }
