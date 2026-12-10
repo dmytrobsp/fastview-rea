@@ -2,6 +2,7 @@
 //! OK button generates computed channels (`fvb_core::quick`).
 
 use crate::app::{AnalysisTab, App};
+use crate::i18n::{tr, tr_args};
 use eframe::egui;
 use fvb_core::recset::SetNode;
 use fvb_core::quick::{self, Arm, Braking, Currents, GroupComp, PhaseComp, Reduction, Voltages, ZeroCurrent, ZeroVoltage};
@@ -383,7 +384,7 @@ impl App {
         // two-line item); the page and the buttons are the sheet's dialog
         // units (the page 604 px wide).
         use crate::dpi::{dx, dy};
-        crate::dialogs::dlg(ctx, "Быстрый анализ")
+        crate::dialogs::dlg(ctx, &tr("quick-title"))
             .id(egui::Id::new("fv_quick_sheet"))
             .margin(0.0)
             .nudge(egui::vec2(72.0, -dy(19.0)))
@@ -409,8 +410,9 @@ impl App {
                     p.rect_filled(inner, 0.0, crate::theme::SUNKEN);
                     let ink = crate::theme::TEXT;
                     let mut y = inner.top();
-                    for (tab, glyph, title) in PAGES {
-                        let g = ui.fonts(|f| f.layout_job(bar_title(f, title, ink, inner.width())));
+                    for (tab, key) in PAGES {
+                        let (title, glyph) = (tr(key), page_glyph(tab));
+                        let g = ui.fonts(|f| f.layout_job(bar_title(f, &title, ink, inner.width())));
                         let lines = g.rows.len().max(1) as f32;
                         // (the line pitch 13 px, 19 / 23 at 125 / 150 %: VM,
                         // the items 88 px apart at 150 %)
@@ -425,10 +427,10 @@ impl App {
                         let selected = self.analysis_tab == tab;
                         p.rect_filled(icon, 4.0, crate::theme::WINDOW);
                         p.rect_stroke(icon.shrink(0.5), 4.0, egui::Stroke::new(1.0f32, if selected { crate::theme::ACCENT } else { crate::theme::LINE }));
-                        p.text(icon.center(), egui::Align2::CENTER_CENTER, glyph, egui::FontId::proportional(9.0), if selected { crate::theme::ACCENT } else { ink });
+                        p.text(icon.center(), egui::Align2::CENTER_CENTER, &glyph, egui::FontId::proportional(9.0), if selected { crate::theme::ACCENT } else { ink });
                         // Cut at the bar's edges (VM, 150 %: «Дифференциальны»).
                         p.with_clip_rect(p.clip_rect().intersect(inner)).galley(egui::pos2(inner.center().x, icon.bottom() + 8.0), g, ink);
-                        if ui.interact(item, ui.id().with(("fv_quick_page", title)), egui::Sense::click()).clicked() && self.analysis_tab != tab {
+                        if ui.interact(item, ui.id().with(("fv_quick_page", key)), egui::Sense::click()).clicked() && self.analysis_tab != tab {
                             if self.analysis_tab == AnalysisTab::Formula {
                                 self.fp_kill_active();
                             }
@@ -486,8 +488,8 @@ impl App {
                     let (bw, bh, by) = (dx(75.0), dy(23.0), page_h + dy(6.0));
                     // The sheet's own buttons are another dialog's span than the page's.
                     crate::dialogs::group_start(ui);
-                    calc = crate::dialogs::win_button_en(ui, at(client.width() - dx(161.0), by, bw, bh), "Рассчитать", true, ok).clicked();
-                    cancel = crate::dialogs::win_button(ui, at(client.width() - dx(80.0), by, bw, bh), "Отмена", false).clicked();
+                    calc = crate::dialogs::win_button_en(ui, at(client.width() - dx(161.0), by, bw, bh), &tr("quick-calc"), true, ok).clicked();
+                    cancel = crate::dialogs::win_button(ui, at(client.width() - dx(80.0), by, bw, bh), &tr("quick-cancel"), false).clicked();
                 });
             });
         if let Some(msg) = self.formula_page.alert {
@@ -652,7 +654,7 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
     let (i_off, u_off) = if interphase { (false, false) } else { (f.currents_off, f.voltages_off) };
     let line = f.line_voltages;
     if interphase {
-        pg.group(ui, (7, 7, 307, 119), "Токи");
+        pg.group(ui, (7, 7, 307, 119), &tr("quick-currents"));
         for (k, (ly, cy)) in [(22, 18), (41, 39), (62, 60)].into_iter().enumerate() {
             pg.label(ui, (12, ly, 24, 8), ["Ia:", "Ib:", "Ic:"][k], true, k != 1 || !f.calc_ib);
             let v = match k { 0 => &mut f.ia, 1 => &mut f.ib, _ => &mut f.ic };
@@ -669,23 +671,23 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
         // No WS_GROUP: the check box is in the span of «Ic» (538 template).
         crate::dialogs::group_continue(ui);
         crate::dialogs::tab_index(ui, 3);
-        pg.check(ui, (204, 42, 102, 10), "Рассчитать Ib по Ia и Iс *", &mut f.calc_ib, true, false);
-        pg.label(ui, (12, 86, 24, 8), "Iтр, А:", true, true);
+        pg.check(ui, (204, 42, 102, 10), &tr("quick-calc-ib"), &mut f.calc_ib, true, false);
+        pg.label(ui, (12, 86, 24, 8), &tr("quick-itr"), true, true);
         crate::dialogs::group_continue(ui);
         crate::dialogs::tab_index(ui, 8);
         pg.edit(ui, (42, 84, 150, 14), "q_itr", &mut f.itr, true);
-        pg.label(ui, (204, 88, 102, 8), "- ток точной работы", false, true);
-        pg.label(ui, (24, 108, 162, 8), "* - только в сетях с изолированной нейтралью", false, true);
-        pg.group(ui, (6, 138, 307, 109), "Напряжения");
+        pg.label(ui, (204, 88, 102, 8), &tr("quick-itr-note"), false, true);
+        pg.label(ui, (24, 108, 162, 8), &tr("quick-isolated-note"), false, true);
+        pg.group(ui, (6, 138, 307, 109), &tr("quick-voltages"));
         // The span starts at the label «* - только…» (WS_GROUP), with the group box «Напряжения» (no WS_GROUP) inside it
         // before the radio: ↑ stays.
         crate::dialogs::tab_index(ui, 4);
         crate::dialogs::group_static(ui, true, true);
-        if pg.radio(ui, (54, 150, 85, 10), "Фазные напряжения", !line, true) {
+        if pg.radio(ui, (54, 150, 85, 10), &tr("quick-phase-voltages"), !line, true) {
             f.line_voltages = false;
         }
         crate::dialogs::tab_index(ui, 4);
-        if pg.radio(ui, (198, 150, 93, 10), "Линейные напряжения", line, true) {
+        if pg.radio(ui, (198, 150, 93, 10), &tr("quick-line-voltages"), line, true) {
             f.line_voltages = true;
         }
         for (k, (ly, cy)) in [(170, 168), (190, 188), (210, 208)].into_iter().enumerate() {
@@ -706,9 +708,9 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
     }
     // The template's tab order (536; VM): Ia–Ic, the check box, the
     // checked radio, Ua–Uc, Uab, Ubc, then the two «Отключить».
-    pg.group(ui, (6, 7, 306, 113), "Токи");
+    pg.group(ui, (6, 7, 306, 113), &tr("quick-currents"));
     crate::dialogs::tab_index(ui, 11);
-    pg.check(ui, (225, 11, 86, 10), "Отключить", &mut f.currents_off, !u_off, true);
+    pg.check(ui, (225, 11, 86, 10), &tr("quick-off"), &mut f.currents_off, !u_off, true);
     for (k, (ly, cy)) in [(34, 30), (54, 52), (74, 73)].into_iter().enumerate() {
         pg.label(ui, (12, ly, 24, 8), ["Ia:", "Ib:", "Ic:"][k], true, !i_off && (k != 1 || !f.calc_ib));
         let v = match k { 0 => &mut f.ia, 1 => &mut f.ib, _ => &mut f.ic };
@@ -722,22 +724,22 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
     // No WS_GROUP: the check box is in the span of «Ic» (536 template).
     crate::dialogs::group_continue(ui);
     crate::dialogs::tab_index(ui, 3);
-    pg.check(ui, (204, 54, 102, 10), "Рассчитать Ib по Ia и Iс *", &mut f.calc_ib, !i_off, false);
-    pg.label(ui, (27, 102, 162, 8), "* - только в сетях с изолированной нейтралью", false, !i_off);
-    pg.group(ui, (6, 126, 307, 108), "Напряжения");
+    pg.check(ui, (204, 54, 102, 10), &tr("quick-calc-ib"), &mut f.calc_ib, !i_off, false);
+    pg.label(ui, (27, 102, 162, 8), &tr("quick-isolated-note"), false, !i_off);
+    pg.group(ui, (6, 126, 307, 108), &tr("quick-voltages"));
     // The second «Отключить» has no WS_GROUP either: the two are one span (536 template, as 537's).
     crate::dialogs::group_continue(ui);
     crate::dialogs::tab_index(ui, 12);
-    pg.check(ui, (200, 131, 112, 8), "Отключить", &mut f.voltages_off, !i_off, true);
+    pg.check(ui, (200, 131, 112, 8), &tr("quick-off"), &mut f.voltages_off, !i_off, true);
     crate::dialogs::tab_index(ui, 4);
     // The span starts at the label «* - только…» (WS_GROUP), with the group box «Напряжения» (no WS_GROUP) inside it
     // before the first radio: ↑ stays (clone).
     crate::dialogs::group_static(ui, true, true);
-    if pg.radio(ui, (47, 150, 85, 10), "Фазные напряжения", !line, !u_off) {
+    if pg.radio(ui, (47, 150, 85, 10), &tr("quick-phase-voltages"), !line, !u_off) {
         f.line_voltages = false;
     }
     crate::dialogs::tab_index(ui, 4);
-    if pg.radio(ui, (191, 150, 93, 10), "Линейные напряжения", line, !u_off) {
+    if pg.radio(ui, (191, 150, 93, 10), &tr("quick-line-voltages"), line, !u_off) {
         f.line_voltages = true;
     }
     for (k, (ly, cy)) in [(170, 169), (190, 187), (210, 209)].into_iter().enumerate() {
@@ -763,21 +765,21 @@ fn zero_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
     let (i_off, u_off) = (f.zero_i_off, f.zero_u_off);
     // The template's tab order (537): Ia–Ic, the checked 3Io radio, Ua–Uc,
     // the checked 3Uo radio, 3Io, Uни, Uик, 3Uo, the two «Отключить».
-    pg.group(ui, (6, 12, 319, 113), "Ток 3Io");
+    pg.group(ui, (6, 12, 319, 113), &tr("quick-zero-i-group"));
     // The two «Отключить» are a span of their own (a hidden WS_GROUP static
     // before them in the 537 template); a disabled one stays in it.
     crate::dialogs::group_start(ui);
     crate::dialogs::tab_index(ui, 12);
-    pg.check(ui, (238, 17, 86, 10), "Отключить", &mut f.zero_i_off, !u_off, true);
+    pg.check(ui, (238, 17, 86, 10), &tr("quick-off"), &mut f.zero_i_off, !u_off, true);
     // The radios have no WS_GROUP: with the combo box of «Ic» they make one
     // span for the arrows (clone: ↑ from «Расчетный» reaches that combo).
     crate::dialogs::group_continue(ui);
     crate::dialogs::tab_index(ui, 3);
-    if pg.radio(ui, (72, 36, 53, 10), "Расчетный", f.zero_i != 2, !i_off) {
+    if pg.radio(ui, (72, 36, 53, 10), &tr("quick-calculated"), f.zero_i != 2, !i_off) {
         f.zero_i = 1;
     }
     crate::dialogs::tab_index(ui, 3);
-    if pg.radio(ui, (228, 36, 57, 10), "Измеренный", f.zero_i == 2, !i_off) {
+    if pg.radio(ui, (228, 36, 57, 10), &tr("quick-measured"), f.zero_i == 2, !i_off) {
         f.zero_i = 2;
     }
     let calc = f.zero_i != 2;
@@ -802,12 +804,12 @@ fn zero_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
     // even where the label is disabled (clone).
     crate::dialogs::tab_index(ui, 3);
     crate::dialogs::group_static(ui, false, true);
-    pg.group(ui, (6, 132, 318, 138), "Напряжение 3Uo");
+    pg.group(ui, (6, 132, 318, 138), &tr("quick-zero-u-group"));
     crate::dialogs::tab_index(ui, 13);
     // «Отключить» ×2 are one span (537 template).
     crate::dialogs::group_continue(ui);
-    pg.check(ui, (244, 137, 78, 8), "Отключить", &mut f.zero_u_off, !i_off, true);
-    for (m, (r, text)) in [((54, 156, 107, 10), "Расчитанный из Ua, Ub, Uc"), ((198, 156, 102, 10), "Расчитанный из Uни, Uик"), ((198, 228, 72, 10), "Измеренный")].into_iter().enumerate() {
+    pg.check(ui, (244, 137, 78, 8), &tr("quick-off"), &mut f.zero_u_off, !i_off, true);
+    for (m, (r, text)) in [((54, 156, 107, 10), &tr("quick-u0-from-phase")), ((198, 156, 102, 10), &tr("quick-u0-from-delta")), ((198, 228, 72, 10), &tr("quick-measured"))].into_iter().enumerate() {
         if m == 0 {
             crate::dialogs::group_continue(ui);
         }
@@ -832,10 +834,10 @@ fn zero_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
         }
         pg.combo(ui, (36, cy, 132, 54), ["q_zua", "q_zub", "q_zuc"][k], v, names, !u_off && m == 1);
     }
-    pg.label(ui, (176, 177, 16, 8), "Uни:", true, !u_off && m == 2);
+    pg.label(ui, (176, 177, 16, 8), &tr("quick-uni"), true, !u_off && m == 2);
     crate::dialogs::tab_index(ui, 9);
     pg.combo(ui, (198, 174, 120, 54), "q_zuni", &mut f.uni, names, !u_off && m == 2);
-    pg.label(ui, (176, 197, 16, 8), "Uик:", true, !u_off && m == 2);
+    pg.label(ui, (176, 197, 16, 8), &tr("quick-uik"), true, !u_off && m == 2);
     crate::dialogs::tab_index(ui, 10);
     pg.combo(ui, (198, 195, 120, 54), "q_zuik", &mut f.uik, names, !u_off && m == 2);
     pg.label(ui, (168, 248, 24, 8), "3Uo:", true, !u_off && m == 3);
@@ -851,7 +853,7 @@ fn zero_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
 /// (Ua–Uc).
 fn phase_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
     use fvb_core::addformula::NOT_COUNTED;
-    pg.group(ui, (7, 7, 315, 89), "Токи");
+    pg.group(ui, (7, 7, 315, 89), &tr("quick-currents"));
     for (k, (ly, cy)) in [(20, 18), (39, 39), (60, 59)].into_iter().enumerate() {
         pg.label(ui, (12, ly, 24, 8), ["Ia:", "Ib:", "Ic:"][k], true, true);
         let v = match k { 0 => &mut f.ia, 1 => &mut f.ib, _ => &mut f.ic };
@@ -864,26 +866,26 @@ fn phase_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) 
     }
     // The template's tab order (543): Ia–Ic, the checked radio, R0, R1,
     // X0, X1, K0, Ф0, 3Ion, Rm, Xm, Km, Фm, Ua–Uc, then «Iтр».
-    pg.label(ui, (12, 80, 24, 8), "Iтр, А:", true, true);
+    pg.label(ui, (12, 80, 24, 8), &tr("quick-itr"), true, true);
     crate::dialogs::tab_index(ui, 18);
     pg.edit(ui, (42, 78, 126, 14), "q_pitr", &mut f.itr, true);
-    pg.label(ui, (174, 80, 102, 8), "- ток точной работы", false, true);
-    pg.group(ui, (7, 99, 315, 127), "Ток 3Io*");
-    pg.label(ui, (42, 111, 152, 8), "Расчет коэффициента компенсации тока 3Io", false, true);
+    pg.label(ui, (174, 80, 102, 8), &tr("quick-itr-note"), false, true);
+    pg.group(ui, (7, 99, 315, 127), &tr("quick-phase-i0-group"));
+    pg.label(ui, (42, 111, 152, 8), &tr("quick-comp-title"), false, true);
     // No WS_GROUP: the radios join the span of «Ic»'s combo box.
     crate::dialogs::group_continue(ui);
     crate::dialogs::tab_index(ui, 3);
     // The group box «Ток 3Io*» before the first radio: ↑ stays (clone).
     crate::dialogs::group_static(ui, false, true);
-    if pg.radio(ui, (24, 123, 103, 10), "По удельным параметрам", f.per_unit, true) {
+    if pg.radio(ui, (24, 123, 103, 10), &tr("quick-per-unit"), f.per_unit, true) {
         f.per_unit = true;
     }
     crate::dialogs::tab_index(ui, 3);
-    if pg.radio(ui, (192, 123, 126, 10), "По коэффициентам компенсации", !f.per_unit, true) {
+    if pg.radio(ui, (192, 123, 126, 10), &tr("quick-per-coeff"), !f.per_unit, true) {
         f.per_unit = false;
     }
     let pu = f.per_unit;
-    for (((ly, ey, label), (id, v)), place) in [(143, 141, "X1, Ом/км:"), (159, 159, "R1, Ом/км:"), (177, 177, "X0, Ом/км:"), (195, 195, "R0, Ом/км:")].into_iter().zip([("q_x1", &mut f.x1), ("q_r1", &mut f.r1), ("q_x0", &mut f.x0), ("q_r0", &mut f.r0)]).zip([7, 5, 6, 4]) {
+    for (((ly, ey, label), (id, v)), place) in [(143, 141, &tr("quick-x1")), (159, 159, &tr("quick-r1")), (177, 177, &tr("quick-x0")), (195, 195, &tr("quick-r0"))].into_iter().zip([("q_x1", &mut f.x1), ("q_r1", &mut f.r1), ("q_x0", &mut f.x0), ("q_r0", &mut f.r0)]).zip([7, 5, 6, 4]) {
         pg.label(ui, (12, ly, 42, 8), label, true, pu);
         crate::dialogs::tab_index(ui, place);
         pg.edit(ui, (60, ey, 96, 12), id, v, pu);
@@ -891,11 +893,11 @@ fn phase_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) 
     pg.label(ui, (168, 143, 33, 8), "K0:", true, !pu);
     crate::dialogs::tab_index(ui, 8);
     pg.edit(ui, (204, 141, 108, 12), "q_k0", &mut f.k0, !pu);
-    pg.label(ui, (168, 161, 33, 8), "Ф0, град:", true, !pu);
+    pg.label(ui, (168, 161, 33, 8), &tr("quick-f0"), true, !pu);
     crate::dialogs::tab_index(ui, 9);
     pg.edit(ui, (204, 159, 108, 12), "q_f0", &mut f.f0, !pu);
-    pg.label(ui, (42, 213, 239, 8), "* Ток нулевой последовательности рассчитывается из фазных токов", false, true);
-    pg.group(ui, (6, 229, 316, 80), "Ток 3Io параллельной линии");
+    pg.label(ui, (42, 213, 239, 8), &tr("quick-i0-note"), false, true);
+    pg.group(ui, (6, 229, 316, 80), &tr("quick-parallel-group"));
     if f.i0_parallel.is_empty() {
         f.i0_parallel = NOT_COUNTED.into();
     }
@@ -908,19 +910,19 @@ fn phase_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) 
         f.i0_parallel = items[k].clone();
     }
     let used = f.parallel_used();
-    pg.label(ui, (12, 274, 42, 8), "Xm, Ом/км:", true, used && pu);
+    pg.label(ui, (12, 274, 42, 8), &tr("quick-xm"), true, used && pu);
     crate::dialogs::tab_index(ui, 12);
     pg.edit(ui, (60, 271, 96, 14), "q_xm", &mut f.xm, used && pu);
-    pg.label(ui, (13, 292, 41, 8), "Rm, Ом/км:", true, used && pu);
+    pg.label(ui, (13, 292, 41, 8), &tr("quick-rm"), true, used && pu);
     crate::dialogs::tab_index(ui, 11);
     pg.edit(ui, (60, 289, 96, 14), "q_rm", &mut f.rm, used && pu);
     pg.label(ui, (168, 274, 31, 8), "Km:", true, used && !pu);
     crate::dialogs::tab_index(ui, 13);
     pg.edit(ui, (204, 271, 108, 14), "q_km", &mut f.km, used && !pu);
-    pg.label(ui, (164, 291, 35, 8), "Фm, град:", true, used && !pu);
+    pg.label(ui, (164, 291, 35, 8), &tr("quick-fm"), true, used && !pu);
     crate::dialogs::tab_index(ui, 14);
     pg.edit(ui, (204, 289, 108, 14), "q_fm", &mut f.fm, used && !pu);
-    pg.group(ui, (6, 312, 316, 76), "Напряжения");
+    pg.group(ui, (6, 312, 316, 76), &tr("quick-voltages"));
     for (k, (ly, cy)) in [(330, 328), (350, 348), (370, 368)].into_iter().enumerate() {
         pg.label(ui, (12, ly, 18, 8), ["Ua:", "Ub:", "Uc:"][k], true, true);
         let v = match k { 0 => &mut f.ua, 1 => &mut f.ub, _ => &mut f.uc };
@@ -941,14 +943,14 @@ fn phase_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) 
 /// «Полусумма», `0x482b60`), «Kторм:» {1, 0.5} for Полусумма or Полуразность
 /// with 2 arms (`0x483da0`).
 fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
-    pg.label(ui, (12, 12, 90, 8), "Количество плеч:", true, true);
+    pg.label(ui, (12, 12, 90, 8), &tr("quick-arms-count"), true, true);
     // A changed count keeps every slot (`0x482b60` → `0x482a40`).
     let arms: Vec<String> = (2..=ARM_SLOTS).map(|k| k.to_string()).collect();
     crate::dialogs::tab_index(ui, 0);
     if let Some(k) = pg.choice(ui, (108, 10, 42, 30), "q_dif_n", &arms, f.dif_arms.saturating_sub(2), true) {
         f.dif_arms = k + 2;
     }
-    pg.label(ui, (192, 13, 72, 8), "Количество фаз:", true, true);
+    pg.label(ui, (192, 13, 72, 8), &tr("quick-phases-count"), true, true);
     let phases = ["1".to_string(), "3".to_string()];
     crate::dialogs::tab_index(ui, 1);
     if let Some(k) = pg.choice(ui, (270, 10, 44, 30), "q_dif_ph", &phases, usize::from(f.dif_phases == 3), true) {
@@ -961,9 +963,9 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
     f.cur_arm = f.cur_arm.min(n - 1);
     let three = f.dif_phases == 3;
     let cur = f.cur_arm;
-    pg.group(ui, (6, 31, 305, 40), "Приведение плеч");
+    pg.group(ui, (6, 31, 305, 40), &tr("quick-reduction-group"));
     let checked = f.dif_methods();
-    for (m, r, text) in [(2u8, (18, 45, 60, 10), "По мощности"), (3, (18, 58, 93, 10), "По номинальному току"), (0, (150, 45, 119, 10), "По коэффициенту приведения"), (1, (150, 58, 141, 10), "По коэффициенту трансформации ТТ")] {
+    for (m, r, text) in [(2u8, (18, 45, 60, 10), &tr("quick-by-power")), (3, (18, 58, 93, 10), &tr("quick-by-rated-current")), (0, (150, 45, 119, 10), &tr("quick-by-reduction-ratio")), (1, (150, 58, 141, 10), &tr("quick-by-ct-ratio"))] {
         // The radios have no WS_GROUP, nor has the box drawn before them: they join
         // the span of «Ic» (539 template).
         crate::dialogs::group_continue(ui);
@@ -977,8 +979,8 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
             f.dif_also.clear();
         }
     }
-    pg.group(ui, (6, 79, 306, 42), "Учет группы соединений");
-    for (g, r, text) in [(0u8, (18, 91, 64, 10), "Не учитывать"), (1, (18, 103, 102, 10), "По последовательностям"), (2, (150, 103, 96, 10), "Цифровой треугольник")] {
+    pg.group(ui, (6, 79, 306, 42), &tr("quick-conn-group"));
+    for (g, r, text) in [(0u8, (18, 91, 64, 10), &tr("quick-conn-none")), (1, (18, 103, 102, 10), &tr("quick-conn-sequences")), (2, (150, 103, 96, 10), &tr("quick-conn-delta"))] {
         crate::dialogs::tab_index(ui, 20 + g as u32);
         if g == 0 {
             crate::dialogs::group_static(ui, true, true);
@@ -988,7 +990,7 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
         }
     }
     let (r, grp) = (f.dif_edit_method(), f.dif_group);
-    pg.label(ui, (48, 133, 66, 8), "Текущее плечо:", true, true);
+    pg.label(ui, (48, 133, 66, 8), &tr("quick-current-arm"), true, true);
     crate::dialogs::group_continue(ui);
     crate::dialogs::tab_index(ui, 10);
     if crate::dialogs::win_button_en(ui, pg.r(120, 133, 24, 14), "<<", false, cur > 0).clicked() {
@@ -1004,7 +1006,7 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
         f.cur_arm += 1;
     }
     let arm = &mut f.arms[cur];
-    pg.group(ui, (6, 151, 306, 192), &format!("Плечо {}", cur + 1));
+    pg.group(ui, (6, 151, 306, 192), &tr_args("quick-arm", &[("n", (cur + 1).into())]));
     {
         let [ia, ib, ic] = &mut arm.currents;
         for (k, (ly, cy), v) in [(0, (167, 165), ia), (1, (188, 186), ib), (2, (209, 207), ic)] {
@@ -1018,32 +1020,32 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
             pg.combo(ui, (45, cy, 150, 54), ["q_dia", "q_dib", "q_dic"][k], v, names, k == 0 || three);
         }
     }
-    pg.label(ui, (155, 229, 107, 8), "По коэффициенту приведения:", false, r == 0);
-    pg.label(ui, (173, 242, 30, 8), "Kприв:", false, r == 0);
+    pg.label(ui, (155, 229, 107, 8), &tr("quick-by-reduction-ratio-colon"), false, r == 0);
+    pg.label(ui, (173, 242, 30, 8), &tr("quick-k-reduction"), false, r == 0);
     crate::dialogs::tab_index(ui, 12);
     pg.edit(ui, (203, 241, 102, 12), "q_kpriv", &mut arm.kpriv, r == 0);
-    pg.label(ui, (155, 258, 129, 8), "По коэффициенту трансформации ТТ:", false, r == 1);
-    pg.label(ui, (173, 271, 16, 8), "Kтт:", false, r == 1);
+    pg.label(ui, (155, 258, 129, 8), &tr("quick-by-ct-ratio-colon"), false, r == 1);
+    pg.label(ui, (173, 271, 16, 8), &tr("quick-k-ct"), false, r == 1);
     crate::dialogs::tab_index(ui, 13);
     pg.edit(ui, (203, 271, 102, 12), "q_tt_ktt", &mut arm.tt_ktt, r == 1);
-    pg.label(ui, (173, 289, 27, 8), "Kттбаз:", false, r == 1);
+    pg.label(ui, (173, 289, 27, 8), &tr("quick-k-ct-base"), false, r == 1);
     crate::dialogs::tab_index(ui, 14);
     pg.edit(ui, (203, 289, 102, 12), "q_tt_base", &mut arm.tt_base, r == 1);
-    pg.label(ui, (19, 229, 48, 8), "По мощности:", false, r == 2);
-    pg.label(ui, (25, 241, 24, 8), "Kтт:", true, r == 2);
+    pg.label(ui, (19, 229, 48, 8), &tr("quick-by-power-colon"), false, r == 2);
+    pg.label(ui, (25, 241, 24, 8), &tr("quick-k-ct"), true, r == 2);
     crate::dialogs::tab_index(ui, 15);
     pg.edit(ui, (49, 241, 90, 12), "q_pw_ktt", &mut arm.pw_ktt, r == 2);
-    pg.label(ui, (7, 259, 42, 8), "Sном, кВА:", true, r == 2);
+    pg.label(ui, (7, 259, 42, 8), &tr("quick-s-rated"), true, r == 2);
     crate::dialogs::tab_index(ui, 16);
     pg.edit(ui, (49, 259, 90, 12), "q_snom", &mut arm.snom, r == 2);
-    pg.label(ui, (7, 277, 42, 8), "Uном, кВ:", true, r == 2);
+    pg.label(ui, (7, 277, 42, 8), &tr("quick-u-rated"), true, r == 2);
     crate::dialogs::tab_index(ui, 17);
     pg.edit(ui, (49, 277, 90, 12), "q_unom", &mut arm.unom, r == 2);
-    pg.label(ui, (19, 295, 80, 8), "По номинальному току:", false, r == 3);
-    pg.label(ui, (25, 306, 24, 8), "Kтт:", true, r == 3);
+    pg.label(ui, (19, 295, 80, 8), &tr("quick-by-rated-current-colon"), false, r == 3);
+    pg.label(ui, (25, 306, 24, 8), &tr("quick-k-ct"), true, r == 3);
     crate::dialogs::tab_index(ui, 18);
     pg.edit(ui, (49, 306, 90, 12), "q_amp_ktt", &mut arm.amp_ktt, r == 3);
-    pg.label(ui, (13, 327, 36, 8), "Iном, А:", true, r == 3);
+    pg.label(ui, (13, 327, 36, 8), &tr("quick-i-rated"), true, r == 3);
     crate::dialogs::tab_index(ui, 19);
     pg.edit(ui, (49, 325, 90, 12), "q_inom", &mut arm.inom, r == 3);
     // Two «Группа:» combos at one place (2127 / 2129), one per method; with
@@ -1055,23 +1057,23 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
     };
     let gl: Vec<String> = groups.iter().map(|g| g.to_string()).collect();
     let genabled = three && grp != 0;
-    pg.label(ui, (173, 328, 28, 8), "Группа:", false, genabled);
+    pg.label(ui, (173, 328, 28, 8), &tr("quick-group-colon"), false, genabled);
     let gcur = gl.iter().position(|g| g == value).unwrap_or(0);
     crate::dialogs::tab_index(ui, 27);
     if let Some(k) = pg.choice(ui, (203, 325, 29, 30), &format!("q_dif_grp{grp}"), &gl, gcur, genabled) {
         *value = gl[k].clone();
     }
     crate::dialogs::tab_index(ui, 28);
-    pg.check(ui, (237, 328, 50, 10), "Удалить I0", &mut arm.remove_i0, three && grp == 1, false);
-    pg.group(ui, (6, 346, 305, 53), "Расчет тока торможения");
-    for (b, r, text, en) in [(0u8, (17, 357, 105, 10), "Полусумма модулей токов", true), (1, (17, 370, 85, 10), "Полуразность токов", n == 2), (2, (17, 383, 97, 10), "Максимальный из токов", true)] {
+    pg.check(ui, (237, 328, 50, 10), &tr("quick-remove-i0"), &mut arm.remove_i0, three && grp == 1, false);
+    pg.group(ui, (6, 346, 305, 53), &tr("quick-restraint-group"));
+    for (b, r, text, en) in [(0u8, (17, 357, 105, 10), &tr("quick-restraint-sum"), true), (1, (17, 370, 85, 10), &tr("quick-restraint-diff"), n == 2), (2, (17, 383, 97, 10), &tr("quick-restraint-max"), true)] {
         crate::dialogs::tab_index(ui, 24 + b as u32);
         if pg.radio(ui, r, text, f.braking == b, en) {
             f.braking = b;
         }
     }
     let kt = f.braking == 0 || (f.braking == 1 && n == 2);
-    pg.label(ui, (149, 363, 24, 8), "Kторм:", true, kt);
+    pg.label(ui, (149, 363, 24, 8), &tr("quick-k-restraint"), true, kt);
     let kts = ["1".to_string(), "0.5".to_string()];
     let kcur = kts.iter().position(|k| *k == f.k_torm).unwrap_or(0);
     // The «Kторм» combo box has no WS_GROUP: it ends the span of the three radios before it (539 template).
@@ -1378,16 +1380,32 @@ pub fn page_index(tab: AnalysisTab) -> Option<usize> {
     }
 }
 
-/// The sheet's pages in the original's order (AddPage ×6, `0x48b970`):
-/// tab, our glyph, the page dialog's caption.
-const PAGES: [(AnalysisTab, &str, &str); 6] = [
-    (AnalysisTab::Symmetric, "I₁ I₂", "Симметричные составляющие"),
-    (AnalysisTab::Zero, "3I₀", "Нулевая последовательность"),
-    (AnalysisTab::PhasePhase, "Zab", "Междуфазные сопротивления"),
-    (AnalysisTab::Phase, "Za", "Фазные сопротивления"),
-    (AnalysisTab::Differential, "Iдиф", "Дифференциальные токи"),
-    (AnalysisTab::Formula, "f(x)", "Редактор формул"),
+/// The sheet's pages in the original's order (AddPage ×6, `0x48b970`): the tab and the key of the page's title.
+const PAGES: [(AnalysisTab, &str); 6] = [
+    (AnalysisTab::Symmetric, "quick-page-symmetric"),
+    (AnalysisTab::Zero, "quick-page-zero"),
+    (AnalysisTab::PhasePhase, "quick-page-phase-phase"),
+    (AnalysisTab::Phase, "quick-page-phase"),
+    (AnalysisTab::Differential, "quick-page-differential"),
+    (AnalysisTab::Formula, "quick-page-formula"),
 ];
+
+/// A page's glyph on its Outlook-bar icon (ours: the original's bitmap 549 is not used).
+fn page_glyph(tab: AnalysisTab) -> String {
+    match tab {
+        AnalysisTab::Symmetric => "I₁ I₂".into(),
+        AnalysisTab::Zero => "3I₀".into(),
+        AnalysisTab::PhasePhase => "Zab".into(),
+        AnalysisTab::Phase => "Za".into(),
+        AnalysisTab::Differential => tr("quick-glyph-differential"),
+        AnalysisTab::Formula => "f(x)".into(),
+    }
+}
+
+/// The titles of all the pages in the current language.
+fn page_titles() -> Vec<String> {
+    PAGES.iter().map(|(_, key)| tr(key)).collect()
+}
 
 /// An Outlook-bar page title: Inter at 12 px (the original's bar used Segoe UI 9 pt), centred, wrapped 4 px in from
 /// each side; in Inter all the titles but the short last one take two lines («Дифференциальные токи», «Фазные
@@ -1398,7 +1416,8 @@ fn bar_title(fonts: &egui::epaint::Fonts, title: &str, ink: egui::Color32, width
     // the longest word of any of them fits 2 px in from each side (the sizes no longer differ from title to title).
     let mut font = egui::FontId::proportional(crate::dpi::font(12.0));
     let longest = |font: &egui::FontId, title: &str| title.split(' ').map(|w| fonts.layout_no_wrap(w.to_string(), font.clone(), ink).size().x).fold(0.0, f32::max);
-    let longest_of_all = |font: &egui::FontId| PAGES.iter().map(|(_, _, t)| longest(font, t)).fold(longest(font, title), f32::max);
+    let titles = page_titles();
+    let longest_of_all = |font: &egui::FontId| titles.iter().map(|t| longest(font, t)).fold(longest(font, title), f32::max);
     let room = (width - 4.0).max(1.0);
     while font.size > 6.0 && longest_of_all(&font) > room {
         font.size -= 0.5;
@@ -1413,49 +1432,71 @@ fn bar_title(fonts: &egui::epaint::Fonts, title: &str, ink: egui::Color32, width
 mod tests {
     use super::*;
 
-    /// No title's line is wider than the bar at 100, 125 and 150 % (in Inter at 150 % «последовательность» and
-    /// «Дифференциальные» were cut at both sides of the bar). The width given is the one the dialog passes
-    /// (`inner.width()`: the 148 px bar less 1 px each side, never scaled).
-    #[test]
-    fn outlook_titles_fit_the_bar_at_every_scale() {
+    fn ctx() -> egui::Context {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app_fonts());
         let _ = ctx.run(Default::default(), |_| {});
-        for (d, bar) in [(96, 146.0), (120, 146.0), (144, 146.0)] {
-            crate::dpi::set(d);
-            for (_, _, t) in PAGES {
-                let widest = ctx.fonts(|f| f.layout_job(bar_title(f, t, egui::Color32::BLACK, bar)).rows.iter().map(|r| r.rect.width()).fold(0.0, f32::max));
-                assert!(widest <= bar - 4.0 + 0.5, "{d} dpi: «{t}» is {widest} px in a bar {bar} wide");
+        ctx
+    }
+
+    /// No title's line is wider than the bar at 100, 125 and 150 %, in either language (in Inter at 150 % a long word
+    /// was cut at both sides of the bar). The width given is the one the dialog passes (`inner.width()`: the 148 px
+    /// bar less 1 px each side, never scaled).
+    #[test]
+    fn outlook_titles_fit_the_bar_at_every_scale() {
+        let _iso = crate::i18n::isolate();
+        let ctx = ctx();
+        for lang in ["uk", "en"] {
+            crate::i18n::set_language(lang);
+            for (d, bar) in [(96, 146.0), (120, 146.0), (144, 146.0)] {
+                crate::dpi::set(d);
+                for t in page_titles() {
+                    let widest = ctx.fonts(|f| f.layout_job(bar_title(f, &t, egui::Color32::BLACK, bar)).rows.iter().map(|r| r.rect.width()).fold(0.0, f32::max));
+                    assert!(widest <= bar - 4.0 + 0.5, "{lang} {d} dpi: «{t}» is {widest} px in a bar {bar} wide");
+                }
             }
         }
         crate::dpi::set(96);
     }
 
-    /// The bar's titles shrink together: at 125 and 150 % every title is set in the one size (before, each shrank
-    /// until its own longest word fitted, so the sizes differed from title to title).
+    /// The bar's titles are set in one size, the same for every title, at every scale and in either language (the size
+    /// shrinks only so far as the longest word of all the titles needs).
     #[test]
     fn outlook_titles_share_one_size_at_every_scale() {
-        let ctx = egui::Context::default();
-        ctx.set_fonts(crate::app_fonts());
-        let _ = ctx.run(Default::default(), |_| {});
-        for d in [96, 120, 144] {
-            crate::dpi::set(d);
-            let sizes: Vec<f32> = PAGES.iter().map(|(_, _, t)| ctx.fonts(|f| f.layout_job(bar_title(f, t, egui::Color32::BLACK, 146.0)).job.sections[0].format.font_id.size)).collect();
-            assert!(sizes.iter().all(|s| *s == sizes[0]), "{d} dpi: {sizes:?}");
+        let _iso = crate::i18n::isolate();
+        let ctx = ctx();
+        for lang in ["uk", "en"] {
+            crate::i18n::set_language(lang);
+            for d in [96, 120, 144] {
+                crate::dpi::set(d);
+                let sizes: Vec<f32> = page_titles().iter().map(|t| ctx.fonts(|f| f.layout_job(bar_title(f, t, egui::Color32::BLACK, 146.0)).job.sections[0].format.font_id.size)).collect();
+                assert!(sizes.iter().all(|s| *s == sizes[0]), "{lang} {d} dpi: {sizes:?}");
+            }
         }
         crate::dpi::set(96);
     }
 
-    /// The Outlook bar's titles break between words only, in Inter: all but
-    /// the short last one take two lines (a pixel-parity check of the
-    /// original's Tahoma breaks went with the face change).
+    /// The Outlook bar's titles break between words only, in Inter (a pixel-parity check of the original's Tahoma
+    /// breaks went with the face change): never more than three lines.
     #[test]
     fn outlook_titles_wrap_between_words_in_inter() {
-        let ctx = egui::Context::default();
-        ctx.set_fonts(crate::app_fonts());
-        let _ = ctx.run(Default::default(), |_| {});
-        let rows: Vec<usize> = PAGES.iter().map(|(_, _, t)| ctx.fonts(|f| f.layout_job(bar_title(f, t, egui::Color32::BLACK, 146.0))).rows.len()).collect();
-        assert_eq!(rows, [2, 2, 2, 2, 2, 1], "{:?}", PAGES.map(|p| p.2));
+        let _iso = crate::i18n::isolate();
+        let ctx = ctx();
+        for lang in ["uk", "en"] {
+            crate::i18n::set_language(lang);
+            for d in [96, 144] {
+                crate::dpi::set(d);
+                for t in page_titles() {
+                    let lines: Vec<String> = ctx.fonts(|f| f.layout_job(bar_title(f, &t, egui::Color32::BLACK, 146.0)).rows.iter().map(|r| r.glyphs.iter().map(|g| g.chr).collect::<String>().trim_end().to_owned()).collect());
+                    assert!(lines.len() <= 3, "{lang} {d} dpi: «{t}» takes {} lines", lines.len());
+                    // Breaks fall at a space or after a hyphen, never inside a word: no letter is lost or doubled, and
+                    // every line but the last ends at a space-break or a hyphen.
+                    assert_eq!(lines.concat().replace(' ', ""), t.replace(' ', ""), "{lang} {d} dpi: {lines:?}");
+                    assert!(lines[..lines.len() - 1].iter().all(|l| t.contains(&format!("{l} ")) || l.ends_with('-')), "{lang} {d} dpi: a break inside a word: {lines:?}");
+                }
+            }
+        }
+        crate::dpi::set(96);
     }
 
     /// VM: closing the sheet opened on the formula editor writes

@@ -8,6 +8,7 @@
 
 use crate::dialogs::MsgIcon;
 use crate::app::App;
+use crate::i18n::tr;
 use eframe::egui::{self, Rect, Vec2};
 use fvb_core::addformula::{self as af, Kind, Node, Values};
 use std::collections::BTreeSet;
@@ -133,7 +134,7 @@ impl App {
     /// record with the proposed name "Канал%i".
     pub fn open_formula_dlg(&mut self) {
         let Some(d) = self.active_doc() else {
-            self.status = "Сначала загрузите осциллограмму.".into();
+            self.status = tr("formula-load-first");
             return;
         };
         let computed: Vec<&str> = d.computed.iter().map(|c| c.name.as_str()).collect();
@@ -163,7 +164,7 @@ impl App {
         st.form_focus = false;
         // DIALOG 359 (417 × 310 DLU: 626 × 504 px), centred on its owner,
         // the «Быстрый анализ» sheet (VM).
-        crate::dialogs::dlg(ctx, "Добавить новую формулу")
+        crate::dialogs::dlg(ctx, &tr("formula-add-title"))
             .id(egui::Id::new("fv_add_formula"))
             .owner(egui::Id::new("fv_quick_sheet"))
             .margin(0.0)
@@ -195,7 +196,7 @@ impl App {
                     if let Some(k) = ev.clicked {
                         st.select(flat[k].0.clone(), flat[k].2);
                     }
-                    win_label(ui, dlu(client, 204, 14, 62, 8), "Название канала:", true, true);
+                    win_label(ui, dlu(client, 204, 14, 62, 8), &tr("formula-name-label"), true, true);
                     // The tree, the name edit, OK and Отмена are one span (359 template).
                     crate::dialogs::group_continue(ui);
                     win_edit(ui, dlu(client, 272, 12, 131, 12), egui::Id::new("af_name"), &mut st.name, false);
@@ -221,7 +222,7 @@ impl App {
                     if win_button_en(ui, ok_r, "OK", true, st.form.is_some()).clicked() {
                         done = Some(true);
                     }
-                    if win_button_en(ui, dlu(client, 351, 290, 50, 14), "Отмена", false, true).clicked() {
+                    if win_button_en(ui, dlu(client, 351, 290, 50, 14), &tr("quick-cancel"), false, true).clicked() {
                         done = Some(false);
                     }
                 });
@@ -475,7 +476,7 @@ fn template_form(ui: &mut egui::Ui, at: egui::Pos2, dialog: u16, st: &mut AddFor
     let Some(form) = af::form(dialog) else { return true };
     let o = Rect::from_min_size(at, Vec2::ZERO);
     if dialog == 400 {
-        win_label(ui, dlu(o, 0, 0, 32, 8), "Формула:", false, true);
+        win_label(ui, dlu(o, 0, 0, 32, 8), &tr("formula-formula-label"), false, true);
         let text = st.values.entry(af::id::FORMULA).or_default();
         let r = win_edit(ui, dlu(o, 0, 12, 191, 12), egui::Id::new(("af_field", af::id::FORMULA)), text, false);
         st.form_focus |= r.has_focus() || r.lost_focus();

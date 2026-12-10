@@ -6437,7 +6437,7 @@ mod window_tests {
         let mut w = Win::new();
         w.app.open_finder();
         w.idle(4);
-        to(&mut w, "Поиск файлов", GroupKind::Check);
+        to(&mut w, "fv_finder", GroupKind::Check);
         let check = focus(&w);
         w.key(egui::Key::ArrowDown);
         assert_eq!(focus(&w), check, "finder: ↓ from the check box stays");
@@ -6982,8 +6982,8 @@ mod window_tests {
         let mut w = Win::new();
         w.app.open_finder();
         w.idle(4);
-        has(&w, "Поиск файлов", &[Push, Push, Push, Other, Other, Other, Other]);
-        has(&w, "Поиск файлов", &[Push, Other, Check]);
+        has(&w, "fv_finder", &[Push, Push, Push, Other, Other, Other, Other]);
+        has(&w, "fv_finder", &[Push, Other, Check]);
         // 554 the pair dialog.
         let mut w = Win::new();
         let names: Vec<String> = vec!["A".into(), "B".into()];
@@ -7062,7 +7062,7 @@ mod window_tests {
         let mut w = Win::new();
         w.app.open_finder();
         w.idle(4);
-        check(&w, "Поиск файлов", &["PPPOOOO", "POC"]);
+        check(&w, "fv_finder", &["PPPOOOO", "POC"]);
         let mut w = Win::new();
         w.app.show_settings = true;
         w.idle(4);

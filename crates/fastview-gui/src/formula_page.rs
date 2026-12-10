@@ -7,6 +7,7 @@
 //! a new name becomes a new channel after the analog ones.
 
 use crate::app::App;
+use crate::i18n::tr;
 use eframe::egui;
 use fvb_core::addformula as af;
 
@@ -25,7 +26,10 @@ pub struct FormulaPage {
 }
 
 /// String 3165: the `.frm` filter.
-const FRM_FILTER: &str = "Вычисляемые каналы CASTOR (*.frm)";
+/// The file dialog's name for `.frm` files (the pattern is file syntax).
+fn frm_filter() -> String {
+    tr("formula-filter-frm")
+}
 
 impl App {
     /// The page's copy of the record's formula channels (`0x485e30`).
@@ -274,10 +278,10 @@ impl App {
             p.hline(inner.x_range(), y, grid);
             y += row_h;
         }
-        for ((x, w), t) in cols.into_iter().zip(["Название канала", "Формула"]) {
+        for ((x, w), t) in cols.into_iter().zip([tr("formula-col-name"), tr("formula-col-formula")]) {
             let r = Rect::from_min_size(inner.min + egui::vec2(x, 0.0), egui::vec2(w, hdr_h));
             p.vline(r.right() - 1.5, r.y_range(), Stroke::new(1.0f32, crate::theme::BORDER));
-            p.with_clip_rect(r).text(r.left_center() + egui::vec2(crate::dpi::s(6.0), 0.0), egui::Align2::LEFT_CENTER, t, dlg_font(), crate::theme::TEXT);
+            p.with_clip_rect(r).text(r.left_center() + egui::vec2(crate::dpi::s(6.0), 0.0), egui::Align2::LEFT_CENTER, &t, dlg_font(), crate::theme::TEXT);
         }
         let mut double = None;
         let mut pressed_outside = false;
@@ -343,8 +347,8 @@ impl App {
         // The buttons follow the list in its span (340 template, no WS_GROUP).
         crate::dialogs::group_continue(ui);
         crate::dialogs::tab_index(ui, 1);
-        if win_button(ui, dlu(origin, 7, 218, 52, 14), "Загрузить", false).clicked() {
-            let dlg = crate::dialogs::file_dialog().add_filter(FRM_FILTER, &["frm"]).add_filter("Все файлы (*.*)", &["*"]);
+        if win_button(ui, dlu(origin, 7, 218, 52, 14), &tr("formula-load"), false).clicked() {
+            let dlg = crate::dialogs::file_dialog().add_filter(frm_filter(), &["frm"]).add_filter(tr("formula-filter-all"), &["*"]);
             self.pick(crate::sysdlg::Job::Open(dlg), |app, _, picked| {
                 if let Some((path, _)) = picked {
                     if let Ok(bytes) = std::fs::read(&path) {
@@ -355,9 +359,9 @@ impl App {
             });
         }
         crate::dialogs::tab_index(ui, 2);
-        if win_button(ui, dlu(origin, 63, 218, 52, 14), "Сохранить", false).clicked() {
+        if win_button(ui, dlu(origin, 63, 218, 52, 14), &tr("formula-save"), false).clicked() {
             self.fp_update();
-            let dlg = crate::dialogs::file_dialog().add_filter(FRM_FILTER, &["frm"]).add_filter("Все файлы (*.*)", &["*"]).set_file_name("*.frm");
+            let dlg = crate::dialogs::file_dialog().add_filter(frm_filter(), &["frm"]).add_filter(tr("formula-filter-all"), &["*"]).set_file_name("*.frm");
             self.pick(crate::sysdlg::Job::Save(dlg), |app, _, picked| {
                 if let Some((path, _)) = picked {
                     let text = fvb_core::quick::write_frm(&app.formula_page.rows);
@@ -374,15 +378,15 @@ impl App {
             self.fp_move(false);
         }
         crate::dialogs::tab_index(ui, 3);
-        if win_button(ui, dlu(origin, 159, 218, 52, 14), "Добавить", false).clicked() {
+        if win_button(ui, dlu(origin, 159, 218, 52, 14), &tr("formula-add"), false).clicked() {
             self.open_formula_dlg();
         }
         crate::dialogs::tab_index(ui, 4);
-        if win_button(ui, dlu(origin, 215, 218, 52, 14), "Удалить", false).clicked() {
+        if win_button(ui, dlu(origin, 215, 218, 52, 14), &tr("formula-delete"), false).clicked() {
             self.fp_delete();
         }
         crate::dialogs::tab_index(ui, 7);
-        if win_button(ui, dlu(origin, 271, 218, 52, 14), "Удалить все", false).clicked() {
+        if win_button(ui, dlu(origin, 271, 218, 52, 14), &tr("formula-delete-all"), false).clicked() {
             self.fp_delete_all();
         }
     }
