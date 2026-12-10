@@ -353,7 +353,7 @@ mod tests {
                         f.text,
                         if slot.dialog { crate::dpi::dlg_x(slot.width) } else { crate::dpi::s(slot.width) }
                     );
-                    if f.size < crate::dpi::font(slot.size) {
+                    if f.size < if slot.dialog { crate::dpi::dlg_font(slot.size) } else { crate::dpi::font(slot.size) } {
                         shrunk += 1;
                         eprintln!("shrinks: {} ({}) in {lang} at {dpi} dpi to {}", slot.key, slot.id, f.size);
                     }

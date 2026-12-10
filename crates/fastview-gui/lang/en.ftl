@@ -918,8 +918,6 @@ diag-axis-diff = Idiff
 # An axis end label: name, value and unit.
 diag-axis-value = { " " }{ $axis }: { $value } { $unit }
 
-# The unit of a value in per-unit terms (relative to the nominal) on the differential diagram.
-
 pair-title-diff = Pair the differential current with the restraint current
 
 pair-title-rx = Pair the resistance with the reactance
