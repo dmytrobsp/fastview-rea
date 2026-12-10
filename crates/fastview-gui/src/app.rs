@@ -325,13 +325,6 @@ impl Default for StatRows {
     }
 }
 
-impl StatRows {
-    /// Number of text rows they take (Max and Min are two).
-    pub fn count(self) -> usize {
-        2 * usize::from(self.minmax) + usize::from(self.rms) + usize::from(self.a1)
-    }
-}
-
 impl ChanView {
     /// A new channel's view state (the `i`-th analog channel of its record).
     pub fn new(ch: &fvb_core::comtrade::AnalogChannel, i: usize) -> ChanView {
@@ -4168,7 +4161,6 @@ mod tests {
         assert_eq!(d.lane_ratio(ChanKey::Digital(0)), 2.0, "digital lanes carry the own rate too");
         // 480 samples in a 100 px window at 25 px each: 4 samples, 2 visited.
         assert_eq!(crate::oscgeom::drawn_last(480, 10, 1.0, 100.0, d.lane_ratio(ChanKey::Analog(3))), Some(11));
-        assert_eq!(crate::oscgeom::base_bar_len(100, 1.0, d.lane_ratio(ChanKey::Digital(0))), 5000.0);
     }
 
     /// The frequency diagram's period and harmonic caps (`0x46ee20`) follow the

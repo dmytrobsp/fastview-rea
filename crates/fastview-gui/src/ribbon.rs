@@ -761,8 +761,13 @@ impl App {
                                     pv.cmd = Some(c);
                                 }
                             }
-                            // The Cyrillic menu keys cannot be typed.
-                            Target::AppItem(_) => {}
+                            // A menu row's letter does what a click on the row does: close the menu, run its command.
+                            Target::AppItem(k) => {
+                                if let Some((_, true, Some(cmd), _)) = self.main_items().get(k).cloned() {
+                                    self.kt_menu(ctx, false);
+                                    self.dispatch(cmd);
+                                }
+                            }
                         }
                         break;
                     }
@@ -1122,7 +1127,7 @@ mod tests {
         let body = p.window;
         assert!((lum(p.text) - lum(body)).abs() > 60.0, "enabled");
         assert!((lum(over(p.disabled(), body)) - lum(body)).abs() > 25.0, "disabled");
-                assert!((lum(p.text) - lum(over(p.checked, body))).abs() > 60.0, "selected");
+        assert!((lum(p.text) - lum(over(p.checked, body))).abs() > 60.0, "selected");
     }
 
     /// The two-line labels of the print-preview ribbon's big buttons lie inside their buttons, glyph boxes and all, in

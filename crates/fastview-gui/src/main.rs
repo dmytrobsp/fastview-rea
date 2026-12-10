@@ -31,6 +31,7 @@ mod kept_bar;
 mod keytips;
 mod sysclip;
 mod lanecmd;
+mod laneheader;
 mod lanes;
 mod mdi;
 mod merge_ui;
@@ -2115,6 +2116,36 @@ mod window_tests {
         assert!(app.show_about, "the About box opened");
     }
 
+    /// F10 → «F» → an item's Latin letter runs that item, as a click on its row does, and closes the menu: Open (the
+    /// system dialog), Settings, File parameters, Close (the demo record goes).
+    #[test]
+    fn a_file_menu_letter_runs_its_item() {
+        let (_gate, _answer) = sysdlg::testing::gate();
+        let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+        let size = Vec2::new(1320.0, 860.0);
+        for (letter, name) in [(egui::Key::O, "Open"), (egui::Key::T, "Settings"), (egui::Key::R, "File parameters"), (egui::Key::Q, "Close")] {
+            let mut app = demo(&[]);
+            let ctx = egui::Context::default();
+            frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
+            frames(&mut app, &ctx, size, vec![key(egui::Key::F), vec![], vec![]]);
+            assert_eq!(app.keytips.level, Some(keytips::Level::AppMenu), "{name}: the menu level");
+            let docs = app.docs.len();
+            frames(&mut app, &ctx, size, vec![key(letter), vec![]]);
+            let ran = match name {
+                "Open" => app.sysdlg.is_some(),
+                "Settings" => app.show_settings,
+                "File parameters" => app.show_file_params,
+                _ => app.docs.len() + 1 == docs,
+            };
+            assert!(ran, "{name}: its letter ran the command");
+            let (bar, ..) = app.kt_bar.expect("the application button was drawn");
+            let state = egui::menu::BarState::load(&ctx, bar);
+            let root: &Option<egui::menu::MenuRoot> = &state;
+            assert!(root.is_none(), "{name}: the menu closed");
+            assert!(!app.keytips.shown(), "{name}: the keytips are gone");
+        }
+    }
+
     /// #318: «О программе...» is the last row of «Файл» → «Дополнительно» and opens the About box.
     #[test]
     fn about_is_in_the_application_menus_extras_page() {
@@ -2369,7 +2400,7 @@ mod window_tests {
             .shapes
             .iter()
             .filter_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.galley.job.sections.first().is_some_and(|f| f.format.color == egui::Color32::from_rgb(0, 0, 127)) => Some(t.galley.text().to_string()),
+                egui::Shape::Text(t) if t.galley.job.sections.first().is_some_and(|f| f.format.color == crate::theme::TEXT) => Some(t.galley.text().to_string()),
                 _ => None,
             })
             .filter(|t| t.chars().next().is_some_and(|c| c.is_ascii_digit() || c == '-'))

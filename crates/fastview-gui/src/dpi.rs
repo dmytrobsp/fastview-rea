@@ -27,6 +27,20 @@ pub fn set(dpi: u32) {
     DPI.with(|d| d.set(dpi.max(48)));
 }
 
+/// Run `f` with the chrome laid out for `dpi` on this thread, then restore the previous scale (a printed
+/// page is laid out at 100 % whatever the screen's scale).
+pub fn with_dpi<R>(dpi: u32, f: impl FnOnce() -> R) -> R {
+    struct Restore(u32);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            set(self.0);
+        }
+    }
+    let _restore = Restore(self::dpi());
+    set(dpi);
+    f()
+}
+
 /// The system DPI the chrome is laid out for.
 pub fn dpi() -> u32 {
     DPI.with(|d| d.get())

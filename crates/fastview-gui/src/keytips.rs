@@ -1,9 +1,9 @@
 //! Keytips (F10), kept for the File menu and the print preview only (design §2; keytips for the ribbon's other
 //! buttons are a later issue, their letters Latin-only). The state machine follows MFC's `CMFCRibbonBar` keyboard
 //! navigation as the original gets it (ledger L9.90): the File button «F» opens the application menu, whose items
-//! take the letter after their `&` (Cyrillic — INFERRED) and Print «P» / «W»; typed keys are Latin whatever the
-//! layout (`0x100add31`), so only P / W can be activated there — and ours adds «More» «X» with its «About» «B»
-//! (#318). In the print preview F10 shows the preview's own keytips at once.
+//! take Latin letters read from the language files (`keytip-menu-*`; typed keys are Latin whatever the layout,
+//! `0x100add31`) and Print «P» / «W»; a letter runs its row's command as a click does — and ours adds «More» «X» with
+//! its «About» «B» (#318). In the print preview F10 shows the preview's own keytips at once.
 
 use eframe::egui::{Pos2, Rect, Vec2};
 

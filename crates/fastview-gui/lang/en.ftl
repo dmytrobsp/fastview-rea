@@ -468,6 +468,33 @@ menu-open-fvb = Characteristics library .fvb…
 menu-channel-map = Channel roles Ua…Ic…
 menu-export-image = Export the window image (PNG)…
 menu-about = About…
+# The channel area: a lane's header, the time ruler and the visor badges.
+# The stat rows under a channel's name (kept short: the row is 20 high).
+lane-toggle-dc = -DC
+lane-toggle-invert = -1
+lane-toggle-rms = RMS
+lane-chip-zoom = ↕
+lane-chip-ratio = K
+lane-chip-h1 = H1
+lane-chip-adc = #
+lane-stat-rms = RMS:
+lane-stat-h1 = H1:
+lane-stat-min = Min:
+lane-stat-max = Max:
+lane-toggle-dc-tip = Remove the DC component of this channel
+lane-toggle-invert-tip = Invert this channel
+lane-toggle-rms-tip = RMS value of this channel
+# The unit after every label of the time ruler.
+unit-us = µs
+unit-ms = ms
+unit-s = s
+# The badges of the vertical visors 1-3 and the horizontal visors 1-2.
+visor-v1 = V1
+visor-v2 = V2
+visor-v3 = V3
+visor-h1 = HV1
+visor-h2 = HV2
+
 # The status bar (design 3.5). A field per shown visor; the label ends with a colon, the value follows in monospace.
 status-v-visor = Vert. visor { $n }:
 status-v-interval = Vert. interval:

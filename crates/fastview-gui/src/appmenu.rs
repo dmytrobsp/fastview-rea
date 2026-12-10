@@ -131,6 +131,26 @@ fn key_row(ui: &mut egui::Ui, key: &str) -> egui::Response {
 }
 
 impl App {
+    /// The left column's ten items: (label key, enabled, command, sub-items). The one table a click and a keytip share.
+    pub(crate) fn main_items(&self) -> [MainItem; 10] {
+        let has_doc = self.active_doc().is_some();
+        let close_cmd = self.active.map(Command::CloseDoc);
+        [
+            ("menu-open", true, Some(Command::Open), None),
+            ("menu-save", self.can_save(), Some(Command::Save), None),
+            ("menu-save-as", has_doc, Some(Command::SaveAs), None),
+            ("menu-explorer", true, Some(Command::ToggleExplorer), None),
+            ("menu-print", has_doc, Some(Command::Print), Some(AppSub::Print)),
+            ("menu-file-params", has_doc, Some(Command::FileParams), None),
+            ("menu-comments", self.hdr_comment_enabled(), Some(Command::HdrComment), None),
+            ("menu-load-settings", has_doc, Some(Command::LoadSettings), None),
+            ("menu-settings", true, Some(Command::Settings), None),
+            ("menu-close", close_cmd.is_some(), close_cmd, None),
+        ]
+    }
+}
+
+impl App {
     /// The application menu's anchor over the File button's `rect` and, while open, its panel under it. Returns the
     /// anchor's response, whether the menu is open, and the keytip rects of its rows. A command chosen goes to `cmds`.
     pub(crate) fn app_menu(&mut self, ui: &mut egui::Ui, rect: egui::Rect, cmds: &mut Vec<Command>) -> (egui::Response, bool, Vec<(crate::keytips::Target, egui::Rect, bool)>) {
@@ -183,20 +203,7 @@ impl App {
                     ui.vertical(|ui| {
                         ui.set_width(main_left_w());
                         ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-                        let close_cmd = self.active.map(Command::CloseDoc);
-                        // (label key, enabled, command, sub-items)
-                        let items: [MainItem; 10] = [
-                            ("menu-open", true, Some(Command::Open), None),
-                            ("menu-save", self.can_save(), Some(Command::Save), None),
-                            ("menu-save-as", has_doc, Some(Command::SaveAs), None),
-                            ("menu-explorer", true, Some(Command::ToggleExplorer), None),
-                            ("menu-print", has_doc, Some(Command::Print), Some(AppSub::Print)),
-                            ("menu-file-params", has_doc, Some(Command::FileParams), None),
-                            ("menu-comments", self.hdr_comment_enabled(), Some(Command::HdrComment), None),
-                            ("menu-load-settings", has_doc, Some(Command::LoadSettings), None),
-                            ("menu-settings", true, Some(Command::Settings), None),
-                            ("menu-close", close_cmd.is_some(), close_cmd, None),
-                        ];
+                        let items = self.main_items();
                         for (k, (label, enabled, cmd, opens)) in items.into_iter().chain([("menu-extras", true, None, Some(AppSub::Extras))]).enumerate() {
                             // A separator after «Save as» and after every later item.
                             if k >= 3 {
