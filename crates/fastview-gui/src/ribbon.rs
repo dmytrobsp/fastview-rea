@@ -101,8 +101,6 @@ struct Look {
     bg: Color32,
     /// 0.4 for a disabled button, else 1.
     alpha: f32,
-    enabled: bool,
-    checked: bool,
 }
 
 /// A button: its hit area, its face in its state, and the `Look` for its content. A disabled button only hovers.
@@ -133,20 +131,15 @@ fn paint_state(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response, enabled: 
         FaceState::Hot => p.sunken,
         FaceState::Rest => p.window,
     };
-    let ink = if !enabled {
-        p.disabled()
-    } else if checked {
-        p.accent
-    } else {
-        p.text
-    };
-    Look { ink, bg, alpha: if enabled { 1.0 } else { 0.4 }, enabled, checked }
+    // A checked button changes only its fill and outline: the label keeps `text`.
+    let ink = if enabled { p.text } else { p.disabled() };
+    Look { ink, bg, alpha: if enabled { 1.0 } else { 0.4 } }
 }
 
 /// The icon colours for a button's look.
 fn icon_colors(look: &Look) -> IconColors {
     let p = crate::theme::palette();
-    IconColors { icon: if look.checked && look.enabled { p.accent } else { p.icon }, accent: p.accent, muted: p.muted, phases: crate::theme::PHASE, visors: crate::theme::VISOR, background: look.bg }
+    IconColors { icon: p.icon, accent: p.accent, muted: p.muted, phases: crate::theme::PHASE, visors: crate::theme::VISOR, background: look.bg }
 }
 
 /// The semibold face at `size`; the regular one where the fonts have none (a bare context).
@@ -970,6 +963,29 @@ mod tests {
         assert_eq!(rig.app.spec_state(&spec(5)).checked, rig.app.pane_checked(crate::app::Pane::Vector));
     }
 
+    /// A checked button changes only its fill and outline (maintainer, 2026-12-10): its label and icon keep the
+    /// colours they have at rest.
+    #[test]
+    fn a_checked_button_keeps_its_label_and_icon_colours() {
+        let p = crate::theme::palette();
+        let ctx = egui::Context::default();
+        let mut looks = Vec::new();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let rect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(40.0, 40.0));
+                for (n, checked) in [(1, false), (2, true)] {
+                    let (_, look) = button_base(ui, egui::Id::new(n), rect, true, checked);
+                    looks.push(look);
+                }
+            });
+        });
+        assert_eq!(looks[0].ink, looks[1].ink);
+        assert_eq!(looks[1].ink, p.text);
+        assert_eq!(icon_colors(&looks[0]).icon, icon_colors(&looks[1]).icon);
+        assert_ne!(icon_colors(&looks[1]).icon, p.accent);
+        assert_ne!(looks[0].bg, looks[1].bg, "only the fill differs");
+    }
+
     /// The wide layout's button `n` as a rect in a 1920-wide window (own title bar): from the drawing's numbers.
     fn button_rect(n: u8) -> egui::Rect {
         let groups = items::groups(false);
@@ -1086,7 +1102,6 @@ mod tests {
         let body = p.window;
         assert!((lum(p.text) - lum(body)).abs() > 60.0, "enabled");
         assert!((lum(over(p.disabled(), body)) - lum(body)).abs() > 25.0, "disabled");
-        assert!((lum(p.accent) - lum(p.checked)).abs() > 100.0, "checked");
-        assert!((lum(p.text) - lum(over(p.checked, body))).abs() > 60.0, "selected");
+                assert!((lum(p.text) - lum(over(p.checked, body))).abs() > 60.0, "selected");
     }
 }
