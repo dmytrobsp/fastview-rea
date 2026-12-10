@@ -952,7 +952,8 @@ mod tests {
     }
 
     /// A second click on the field closes the menu (the press that closes it is swallowed, so its release does not
-    /// reopen it), and a click on another button while the menu is open only closes it.
+    /// reopen it); a tap or click on another button closes the menu and also runs that button, as with the File menu
+    /// and the collapsed groups' popups (the press is not swallowed), whichever side of the field the button is on.
     #[test]
     fn a_second_click_or_tap_on_the_field_closes_the_menu_and_taps_elsewhere_still_fire() {
         let _g = i18n::isolate();
@@ -985,6 +986,19 @@ mod tests {
             assert!(!open(&rig) && got.len() == 1, "with the menu open the tap closes it and fires: {got:?}");
             let got = rig.tap(b33);
             assert_eq!(got.len(), 1, "the next tap fires it: {got:?}");
+            // An ordinary click on it with the menu open, and a tap on item 36 (drawn after the field, so a stale
+            // closing-press flag read by the other buttons would swallow it): each closes the menu and fires.
+            let b36 = rig.rect(36).center();
+            rig.click(field);
+            assert!(open(&rig));
+            let got = rig.click(b33);
+            assert!(!open(&rig) && got == [Command::ZoomY(true)], "a click on 33 with the menu open closes it and fires: {got:?}");
+            rig.click(field);
+            assert!(open(&rig));
+            let got = rig.tap(b36);
+            assert!(!open(&rig) && got == [Command::ZoomY(false)], "a tap on 36 with the menu open closes it and fires: {got:?}");
+            let got = rig.tap(b36);
+            assert_eq!(got, [Command::ZoomY(false)], "the next tap on 36 fires it: {got:?}");
             // Closed by a click elsewhere, the next tap on the button still fires.
             rig.click(field);
             rig.click(egui::pos2(300.0, 400.0));
