@@ -2851,12 +2851,12 @@ mod window_tests {
 
     /// #147, #155: on a first run's frame ours' MDI area at every display scale. This pins OUR layout, not the
     /// original's (the original no longer binds): the docks' create sizes (500 / 200) and the dividers grow with the
-    /// display, the area keeps 200 pt where the frame is wide enough (the blocks' floor is 100 pt); the widths 230, 253, 303, 279, 251 at 100 / 125 / 150 / 175 / 200 %. The heights, 179 / 152 / 126, were the original's 140 / 113 / 86 plus the room of the parameters bar
+    /// display, the area keeps 200 pt where the frame is wide enough (the blocks' floor is 100 pt); the widths 230, 253, 303, 354, 404 at 100 / 125 / 150 / 175 / 200 %. The heights, 179 / 152 / 126, were the original's 140 / 113 / 86 plus the room of the parameters bar
     /// removed in 0.7.3 (#319) and are now set by the 18 pt status bar and the 23 pt tab strip of the CASTOR layout.
     #[test]
     fn a_first_runs_mdi_area_follows_the_display_at_every_scale() {
         // (the heights were pinned under the old ribbon; the CASTOR ribbon's height replaces it: the area starts 6 px under it)
-        for (dpi, work, want) in [(96u32, [1280.0, 752.0], 230.0), (120, [1280.0, 740.0], 253.0), (144, [1280.0, 728.0], 303.0), (168, [1280.0, 716.0], 279.0), (192, [1280.0, 704.0], 251.0)] {
+        for (dpi, work, want) in [(96u32, [1280.0, 752.0], 230.0), (120, [1280.0, 740.0], 253.0), (144, [1280.0, 728.0], 303.0), (168, [1280.0, 716.0], 354.0), (192, [1280.0, 704.0], 404.0)] {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
@@ -2869,14 +2869,13 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// #219 (175 / 200 %, a work area so small that the first run's frame is clamped to 866 x 500): the
-    /// MDI area is 205 x 90 and 204 x 67 px (the original's 54 and 32 plus the removed parameters bar, #319). A regression pin for the live state the clone checked (ours
-    /// 204 / 203 wide there), not a headless defect: the headless width was already 205 before the unit's changes; the
-    /// 0.7.1 clone's difference of about 90 px has no cause found here.
+    /// #219, #155 (175 / 200 %, a work area so small that the first run's frame is clamped to 866 x 500): the MDI
+    /// area of OUR layout (the original no longer binds; it was 205 x 90 and 204 x 67 with the unscaled create sizes):
+    /// the blocks docking at their grown create sizes leave the documents at least their 200 pt on the display's scale,
+    /// the blocks still to come keeping their floor. Widths 354 and 0.0 px, the area still has a height.
     #[test]
-    fn a_clamped_first_runs_mdi_area_is_the_originals_at_175_and_200() {
-        // (the heights were pinned under the old ribbon; now only the width, and that the area is still there)
-        for (dpi, want) in [(168u32, (205.0, 90.0)), (192, (204.0, 67.0))] {
+    fn a_clamped_first_runs_mdi_area_keeps_its_room_at_175_and_200() {
+        for (dpi, want) in [(168u32, 354.0), (192, 404.0)] {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
@@ -2884,19 +2883,20 @@ mod window_tests {
             let [w, h] = first_run_client([1000.0, 566.0], dpi);
             frames(&mut app, &ctx, Vec2::new(w, h), vec![vec![]; 4]);
             let got = (app.mdi_area.width(), app.mdi_area.height());
-            assert!((got.0 - want.0).abs() <= 1.0 && got.1 > 0.0, "dpi {dpi}: {got:?} against {want:?}");
+            assert!(got.0 >= dpi::s(docking::MDI_MIN_PT) - 1.0, "dpi {dpi}: {got:?} is under the documents' minimum");
+            assert!((got.0 - want).abs() <= 1.0 && got.1 > 0.0, "dpi {dpi}: {got:?} against {want}");
         }
         dpi::set(96);
     }
 
     /// #147, #155: restored maximised after the first run, ours' MDI area (our layout, not the original's: the create
-    /// sizes and dividers follow the display, the area keeps 200 pt): the widths are 566, 591, 645, 623, 597 at 100 /
+    /// sizes and dividers follow the display, the area keeps 200 pt): the widths are 566, 591, 645, 698, 750 at 100 /
     /// 125 / 150 / 175 / 200 %, the heights the work area's less the ribbon and the status bar.
     #[test]
     fn a_maximised_frames_mdi_area_follows_the_display_at_every_scale() {
         // (the heights were pinned under the old ribbon; the CASTOR ribbon's height replaces it: the area runs from 6 px
         // under it to the status bar)
-        for (dpi, work, want) in [(96u32, [1280.0, 752.0], 566.0), (120, [1280.0, 740.0], 591.0), (144, [1280.0, 728.0], 645.0), (168, [1280.0, 716.0], 623.0), (192, [1280.0, 704.0], 597.0)] {
+        for (dpi, work, want) in [(96u32, [1280.0, 752.0], 566.0), (120, [1280.0, 740.0], 591.0), (144, [1280.0, 728.0], 645.0), (168, [1280.0, 716.0], 698.0), (192, [1280.0, 704.0], 750.0)] {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
@@ -4649,22 +4649,31 @@ mod window_tests {
     #[test]
     fn a_pane_tab_pulled_out_floats_that_pane_at_the_pointer() {
         use docking::{Place, Unit};
-        let mut w = Win::new();
-        w.idle(2);
-        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        let from = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::Pane::Circle).map(|(_, r)| r.center()).expect("the Круговая tab");
-        let to = Pos2::new(500.0, 400.0);
-        w.run(vec![egui::Event::PointerMoved(from)]);
-        w.run(vec![ev(from, true)]);
-        for k in 1..=10 {
-            w.run(vec![egui::Event::PointerMoved(from + (to - from) * (k as f32 / 10.0))]);
+        // 100 %: (4, 27); at 165 % the caption is 39 px, so the pointer lands 12 + 27 = 46 px below the frame's corner.
+        for dpi_step in [96u32, 158] {
+            dpi::set(dpi_step);
+            let mut w = Win::new();
+            w.idle(2);
+            let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let from = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::Pane::Circle).map(|(_, r)| r.center()).expect("the Круговая tab");
+            let to = Pos2::new(500.0, 400.0);
+            w.run(vec![egui::Event::PointerMoved(from)]);
+            w.run(vec![ev(from, true)]);
+            for k in 1..=10 {
+                w.run(vec![egui::Event::PointerMoved(from + (to - from) * (k as f32 / 10.0))]);
+            }
+            w.run(vec![ev(to, false)]);
+            w.idle(3);
+            assert_eq!(w.app.docks[Unit::Circle].place, Place::Floating);
+            assert_eq!(w.app.docks[Unit::Vector].place, Place::Docked);
+            let at = w.app.docks[Unit::Circle].float_rect.expect("floating").min;
+            let grab = docking::tab_float_grab();
+            assert!((at - (to - grab)).length() < 1.0, "{dpi_step} dpi: {at:?} for the grab {grab:?}");
+            if dpi_step == 96 {
+                assert!((at - Pos2::new(496.0, 373.0)).length() < 1.0, "100 %: the clone's (4, 27): {at:?}");
+            }
         }
-        w.run(vec![ev(to, false)]);
-        w.idle(3);
-        assert_eq!(w.app.docks[Unit::Circle].place, Place::Floating);
-        assert_eq!(w.app.docks[Unit::Vector].place, Place::Docked);
-        let at = w.app.docks[Unit::Circle].float_rect.expect("floating").min;
-        assert!((at - Pos2::new(496.0, 373.0)).length() < 1.0, "{at:?}");
+        dpi::set(96);
     }
 
     /// #126 (clone, the original): a slid-out pane is as large across its
@@ -4727,7 +4736,8 @@ mod window_tests {
     #[test]
     fn a_pane_sharing_its_slot_docks_back_at_its_size() {
         use docking::{Edge, Place, Spot, Unit};
-        for (neighbour_share, resize) in [(500.0, None), (500.0, Some(280.0)), (250.0, None)] {
+        for (dpi_step, neighbour_share, resize) in [96u32, 158].into_iter().flat_map(|d| [(d, 500.0, None), (d, 500.0, Some(280.0)), (d, 250.0, None)]) {
+            dpi::set(dpi_step);
             let mut w = Win::new();
             w.app.docks = docking::Docks::default();
             w.app.docks.0[Unit::Differential as usize].spot = Spot::Beside(Unit::Frequency, Edge::Right);
@@ -4739,7 +4749,7 @@ mod window_tests {
             }
             let before = w.app.dock_rects[Unit::Frequency as usize].expect("docked").width();
             let r = w.app.pane_canvas.iter().find(|(p, _)| *p == app::Pane::Frequency).map(|(_, r)| *r).expect("the pane");
-            let at = Pos2::new(w.app.dock_rects[Unit::Frequency as usize].unwrap().right() - 26.0, r.top() - 10.0);
+            let at = Pos2::new(w.app.dock_rects[Unit::Frequency as usize].unwrap().right() - dpi::s(26.0), r.top() - dpi::s(10.0));
             let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
             w.run(vec![egui::Event::PointerMoved(at)]);
             w.run(vec![ev(true), ev(false)]);
@@ -4748,8 +4758,9 @@ mod window_tests {
             w.app.docks.0[Unit::Frequency as usize].pin();
             w.idle(4);
             let after = w.app.dock_rects[Unit::Frequency as usize].expect("docked again").width();
-            assert!((after - before).abs() < 1.0, "share {neighbour_share} {resize:?}: it docks back at {after}, was {before}");
+            assert!((after - before).abs() < 1.0, "{dpi_step} dpi, share {neighbour_share} {resize:?}: it docks back at {after}, was {before}");
         }
+        dpi::set(96);
     }
 
     /// #127, across the block: a block whose divider was dragged keeps that

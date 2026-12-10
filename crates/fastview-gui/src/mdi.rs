@@ -28,7 +28,7 @@ pub fn edge_w() -> f32 {
 /// How far a group's own part stops short of its window, under the edge
 /// (2 px at 100 %).
 pub fn short() -> f32 {
-    crate::dpi::s(2.0)
+    split() - crate::dpi::s(2.0)
 }
 
 /// The hot zone along a group's right (bottom) edge, and the least a group
@@ -380,7 +380,7 @@ mod tests {
         for dpi in [96, 158] {
             crate::dpi::set(dpi);
             let (zone, split, short) = (super::zone(), super::split(), super::short());
-            assert_eq!((zone, split, short, super::edge_w()), (crate::dpi::s(40.0), crate::dpi::s(4.0), crate::dpi::s(2.0), 1.0 + crate::dpi::s(4.0)), "{dpi}");
+            assert_eq!((zone, split, short, super::edge_w()), (crate::dpi::s(40.0), crate::dpi::s(4.0), crate::dpi::s(4.0) - crate::dpi::s(2.0), 1.0 + crate::dpi::s(4.0)), "{dpi}");
             let mut app = three();
             // Just inside the zone offers the far half; just outside offers nothing.
             let (r, _) = app.drop_preview(2, pos2(1552.0 - zone + 1.0, 300.0)).expect("inside the zone");

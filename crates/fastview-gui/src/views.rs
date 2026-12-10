@@ -51,8 +51,11 @@ impl App {
         // In the docking manager's list order: each block spans the space
         // the earlier ones left (`AdjustDockingLayout` `0x1008cd55`).
         roots.sort_by_key(|v| self.docks[v.unit].order);
-        for r in roots {
-            self.dock_container(ctx, r, &views);
+        let across = |e: crate::docking::Edge| matches!(e, crate::docking::Edge::Left | crate::docking::Edge::Right);
+        for (k, r) in roots.iter().enumerate() {
+            // The blocks after this one on a side edge keep their floor of the documents' room (#155).
+            let later = roots[k + 1..].iter().filter(|v| across(self.docks.edge(v.unit))).count();
+            self.dock_container(ctx, *r, &views, later);
         }
         let floating: Vec<DockView> = views.iter().copied().filter(|v| self.docks[v.unit].place == Place::Floating).collect();
         for v in floating {
@@ -206,7 +209,7 @@ impl App {
             } else {
                 2.0 * crate::dpi::measured(24.0, 30.0, 34.0)
             };
-            self.docks[u].slide_extent = Some((across - lost).max(crate::docking::SLIDE_MIN_PX));
+            self.docks[u].slide_extent = Some((across - lost).max(crate::dpi::s(crate::docking::SLIDE_MIN_PX)));
         }
         self.dock_leave(u);
     }
@@ -544,7 +547,7 @@ impl App {
 
     /// A docked container on its frame edge holding the group `h` and the
     /// groups beside it.
-    fn dock_container(&mut self, ctx: &egui::Context, h: DockView, views: &[DockView]) {
+    fn dock_container(&mut self, ctx: &egui::Context, h: DockView, views: &[DockView], later: usize) {
         use crate::docking::Edge;
         let edge = self.docks.edge(h.unit);
         let hd = self.docks[h.unit];
@@ -577,7 +580,7 @@ impl App {
             let avail = ctx.available_rect();
             ext = crate::docking::start_extent(ext, if across { avail.width() } else { avail.height() });
             if across {
-                ext = crate::docking::keep_mdi_room(ext, avail.width());
+                ext = crate::docking::keep_mdi_room(ext, avail.width(), later);
             }
             self.docks[h.unit].extent = Some(ext);
         }
@@ -1074,7 +1077,7 @@ impl App {
                     Edge::Top => screen.height(),
                 } - divider - 2.0 * crate::dpi::s(23.0);
                 let now = d.slide_extent.unwrap_or_else(|| v.natural());
-                self.docks[v.unit].slide_extent = Some((now + grow).clamp(crate::docking::SLIDE_MIN_PX, room.max(crate::docking::SLIDE_MIN_PX)));
+                self.docks[v.unit].slide_extent = Some((now + grow).clamp(crate::dpi::s(crate::docking::SLIDE_MIN_PX), room.max(crate::dpi::s(crate::docking::SLIDE_MIN_PX))));
                 ctx.request_repaint();
             }
         }
@@ -1188,7 +1191,7 @@ impl App {
         // frame edge (outer) or the document area (inner) as thick as the
         // floating window, beside a pane min(that, half the pane), into a
         // pane the pane less a tab strip.
-        let fsize = self.docks[unit].float_rect.map_or(egui::vec2(200.0, 200.0), |r| r.size());
+        let fsize = self.docks[unit].float_rect.map_or(self.docks[unit].create_size(), |r| r.size());
         if let Some(d) = hot {
             let along = |r: egui::Rect, e: Edge, x: f32| match e {
                 Edge::Left => egui::Rect::from_min_max(r.min, egui::pos2(r.left() + x, r.bottom())),
@@ -1589,7 +1592,7 @@ impl App {
             // The splitter: a 1 px `LINE` line under the grid,
             // then 5 px of the frame's splitter brush (`0x438110`).
             ui.spacing_mut().item_spacing.y = 0.0;
-            let (strip, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), egui::Sense::hover());
+            let (strip, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0 + crate::dpi::s(5.0)), egui::Sense::hover());
             ui.painter().rect_filled(strip, 0.0, strip_col);
             ui.painter().px_hline(strip.x_range(), strip.top(), egui::Stroke::new(1.0f32, crate::theme::LINE));
             // The plane window: its border at the sides and bottom (its top

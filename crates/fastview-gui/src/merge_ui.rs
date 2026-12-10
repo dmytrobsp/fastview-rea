@@ -884,7 +884,7 @@ impl App {
         // button (message-bar mode): hiding the bar undoes the paste while
         // a pasted channel is pending (`0x479960`, 57643). The layout is in
         // the bar window's coordinates, 4 px above and below the box.
-        let r = ui.max_rect().expand2(egui::vec2(0.0, 4.0));
+        let r = ui.max_rect().expand2(egui::vec2(0.0, crate::dpi::s(4.0)));
         // The bar's controls in the 9 pt UI font (12 px). At > 100 % the
         // places stay the app's pixels; the font and the combos' height
         // (Windows' from the font) follow the system DPI.

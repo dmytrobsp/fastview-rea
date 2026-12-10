@@ -205,10 +205,12 @@ pub const MDI_MIN_PT: f32 = 200.0;
 pub const CLAMPED_MIN_PT: f32 = 100.0;
 
 /// `size`, a block's width at its create size, clamped so that `span` (the width the earlier blocks leave) keeps
-/// [`MDI_MIN_PT`] for the documents, the block staying at least [`CLAMPED_MIN_PT`] wide.
-pub fn keep_mdi_room(size: f32, span: f32) -> f32 {
+/// [`MDI_MIN_PT`] for the documents and the floor of each of the `later` blocks still to dock beside it (its
+/// [`CLAMPED_MIN_PT`] and a divider), the block itself staying at least [`CLAMPED_MIN_PT`] wide.
+pub fn keep_mdi_room(size: f32, span: f32, later: usize) -> f32 {
     // (the dividers between the area and the blocks take 6 pt of the span)
-    let (room, floor) = (crate::dpi::s(MDI_MIN_PT + 6.0), crate::dpi::s(CLAMPED_MIN_PT));
+    let floor = crate::dpi::s(CLAMPED_MIN_PT);
+    let room = crate::dpi::s(MDI_MIN_PT + 6.0) + later as f32 * (floor + crate::dpi::s(DIVIDER_PX));
     size.min((span - room).max(floor)).min(size.max(floor))
 }
 
@@ -236,9 +238,10 @@ pub fn pane_caption_h() -> f32 {
 
 /// Where the pointer is inside a mini-frame that a pane tab pulled out of its group opens as: the frame's outer
 /// corner is 4 px left of and 27 px above the pane's own (VM, 100 %), the caption's height above the pane's corner
-/// with the frame's border and title row — so the caption grows the part above it, the border the part beside it.
+/// with the frame's border and title row — so the caption grows the part above it. The mini-frame's own frame is
+/// egui's window frame, which stays at its 7 px (not scaled), so the 4 and the 7 stay raw.
 pub fn tab_float_grab() -> Vec2 {
-    Vec2::new(crate::dpi::s(4.0), pane_caption_h() + crate::dpi::s(7.0))
+    Vec2::new(4.0, pane_caption_h() + 7.0)
 }
 
 /// A caption drag detaches once the pointer is more than the system drag
@@ -619,7 +622,7 @@ impl Docks {
                 // The slot's gap to its neighbour is part of the share
                 // (`SLOT_GAP_PX`).
                 if let Some(o) = own {
-                    share = (if side.vertical() { o.x } else { o.y }) + SLOT_GAP_PX;
+                    share = (if side.vertical() { o.x } else { o.y }) + crate::dpi::s(SLOT_GAP_PX);
                 }
                 for c in beside.iter().copied().filter(|&c| c != taker) {
                     if let Spot::Beside(_, s) = self[c].spot {
@@ -1068,19 +1071,19 @@ mod tests {
             assert!((crate::dpi::k() - k).abs() < 0.02, "{dpi}");
             assert_eq!(d[Unit::Vector].float_at(Pos2::new(10.0, 80.0)).size(), d[Unit::Vector].create_size(), "{dpi}: the mini-frame");
             // At 1280 wide, two blocks on the right: the second leaves the area its minimum.
-            let first = keep_mdi_room(start_extent(d[Unit::Vector].create_size().x, 1280.0), 1280.0);
-            let second = keep_mdi_room(start_extent(d[Unit::Differential].create_size().x, 1280.0 - first), 1280.0 - first);
+            let first = keep_mdi_room(start_extent(d[Unit::Vector].create_size().x, 1280.0), 1280.0, 1);
+            let second = keep_mdi_room(start_extent(d[Unit::Differential].create_size().x, 1280.0 - first), 1280.0 - first, 0);
             let area = 1280.0 - first - second;
             assert!(area >= crate::dpi::s(MDI_MIN_PT + 6.0) - 1.0, "{dpi}: the area is {area}");
             assert!(second >= crate::dpi::s(CLAMPED_MIN_PT) - 1.0, "{dpi}: the block keeps {second}");
         }
         crate::dpi::set(96);
         // 100 %: nothing is clamped where the area is wide.
-        assert_eq!(keep_mdi_room(390.0, 780.0), 390.0);
+        assert_eq!(keep_mdi_room(390.0, 780.0, 0), 390.0);
         // A pane that would squeeze the area is cut, down to its floor.
         crate::dpi::set(158);
-        assert_eq!(keep_mdi_room(320.0, 640.0), 640.0 - crate::dpi::s(MDI_MIN_PT + 6.0));
-        assert_eq!(keep_mdi_room(320.0, 400.0), crate::dpi::s(CLAMPED_MIN_PT));
+        assert_eq!(keep_mdi_room(320.0, 640.0, 0), 640.0 - crate::dpi::s(MDI_MIN_PT + 6.0));
+        assert_eq!(keep_mdi_room(320.0, 400.0, 0), crate::dpi::s(CLAMPED_MIN_PT));
         crate::dpi::set(96);
     }
 
@@ -1154,7 +1157,7 @@ mod tests {
         for dpi in [96, 120, 144, 158] {
             crate::dpi::set(dpi);
             let cap = pane_caption_h();
-            assert_eq!(tab_float_grab(), Vec2::new(crate::dpi::s(4.0), cap + crate::dpi::s(7.0)), "{dpi}");
+            assert_eq!(tab_float_grab(), Vec2::new(4.0, cap + 7.0), "{dpi}");
             assert!(tab_float_grab().y > cap, "{dpi}: the pointer lies below the mini-frame's own title row");
             // A press at the pane's far right and lowest caption row: the grab keeps the pointer under the caption of
             // the floated pane — inside it, whatever the caption's height.
@@ -1180,7 +1183,7 @@ mod tests {
             let want = |v: f32| if dpi == 96 { v } else { (v * k).round() };
             assert_eq!(crate::mdi::split(), want(4.0), "{dpi}: the MDI edge's face");
             assert_eq!(crate::mdi::edge_w(), 1.0 + want(4.0), "{dpi}: its line stays 1 px");
-            assert_eq!((crate::mdi::zone(), crate::mdi::short()), (want(40.0), want(2.0)), "{dpi}");
+            assert_eq!((crate::mdi::zone(), crate::mdi::short()), (want(40.0), want(4.0) - want(2.0)), "{dpi}");
         }
         crate::dpi::set(96);
     }
