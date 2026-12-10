@@ -178,3 +178,9 @@ the unit split).
 ## The maintainer's approval (2026-12-10)
 
 The revised design was approved («Затверджую, починай»).
+
+## Deviations recorded while building
+
+- 2026-12-10, unit A1: the print plan's width is the view's width less the scroll bars the view would have **at 100 %**
+  (one shared function decides the bars for screen and plan), so a page printed today at 100 % is unchanged and no
+  screen bar at another scale or zoom changes it (§3.4 said "without the vertical bar").
