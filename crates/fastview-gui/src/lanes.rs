@@ -1622,10 +1622,10 @@ impl App {
                 }
             }
             if let Some(p) = hover.filter(|p| !menu_busy && !is_discrete(doc, r) && p.x >= client.left() && p.x < left && p.y >= top && p.y < top + h) {
-                if let Some(full) = crate::laneheader::cut_stat_tip(doc, r, ui.ctx(), p.y - top) {
+                if let Some(full) = crate::laneheader::cut_stat_tip(doc, r, ui.ctx(), p.y - top, left_w) {
                     cut_hover = Some(full);
                 }
-                if let Some(full) = crate::laneheader::cut_value_tip(doc, r, (p.x - client.left(), p.y - top), left_w, doc.main_cursor) {
+                if let Some(full) = crate::laneheader::cut_value_tip(doc, r, ui.ctx(), (p.x - client.left(), p.y - top), left_w, doc.main_cursor) {
                     cut_hover = Some(full);
                 }
             }

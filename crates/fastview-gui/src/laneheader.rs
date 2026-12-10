@@ -141,14 +141,55 @@ impl Stat {
 
 /// The full text of a stat label that the slot cut (a user template's long translation), for the tooltip of the row
 /// at `y_rel` below the lane's top. The shipped languages never cut (the registry test), so this is `None` there.
-pub fn cut_stat_tip(doc: &Doc, r: &Row, ctx: &egui::Context, y_rel: f32) -> Option<String> {
+pub fn cut_stat_tip(doc: &Doc, r: &Row, ctx: &egui::Context, y_rel: f32, panel_w: f32) -> Option<String> {
     let m = metrics();
     let i = ((y_rel - m.top) / m.row).floor();
     if i < 0.0 {
         return None;
     }
     let stat = lines(doc, r).get(i as usize)?.stat?;
-    stat.label(ctx).cut.then(|| tr(stat.key()))
+    stat_fit(ctx, stat, panel_w, value_chars(doc)).label_cut.then(|| tr(stat.key()))
+}
+
+/// How a stat row fits a panel: the label and the number never overlap.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatFit {
+    /// The label to draw (cut with "…" when the panel is too narrow for it and a minimal value).
+    pub label: String,
+    /// The label's font size (the fit helper's).
+    pub size: f32,
+    /// Whether the label was cut (by its slot or by the panel).
+    pub label_cut: bool,
+    /// The characters the number may take (it is cut with "…" to them).
+    pub room: usize,
+}
+
+/// The least characters a value keeps beside a stat label before the label itself is cut.
+const MIN_VALUE_ROOM: usize = 2;
+
+/// Fits a stat row's label and value in a panel `panel_w` wide: the value column takes `vchars` characters when the
+/// measured label (at its fitted size) and a gap fit beside it, else fewer (at least [`MIN_VALUE_ROOM`]); a panel too
+/// narrow even for that cuts the label.
+pub fn stat_fit(ctx: &egui::Context, stat: Stat, panel_w: f32, vchars: usize) -> StatFit {
+    let m = metrics();
+    let f = stat.label(ctx);
+    let lc = f.size * ADVANCE;
+    let avail = panel_w - 2.0 * m.pad_x - m.cw * UNIT_CHARS as f32;
+    let label_w = lc * f.text.chars().count() as f32;
+    let fits = |room: usize| label_w + m.gap + m.cw * room as f32 <= avail + 1e-3;
+    let widest = (MIN_VALUE_ROOM..=vchars).rev().find(|&r| fits(r));
+    if let Some(room) = widest {
+        return StatFit { label: f.text, size: f.size, label_cut: f.cut, room };
+    }
+    // Too narrow: the label is cut to what is left beside a minimal value (one character of value at the very narrowest).
+    let (room, cap) = if avail - m.gap - m.cw * MIN_VALUE_ROOM as f32 >= lc {
+        (MIN_VALUE_ROOM, avail - m.gap - m.cw * MIN_VALUE_ROOM as f32)
+    } else {
+        (1, avail - m.gap - m.cw)
+    };
+    let n = ((cap / lc + 1e-3).floor().max(1.0)) as usize;
+    let (label, _) = cut_name(&f.text, n);
+    StatFit { label, size: f.size, label_cut: true, room }
 }
 
 /// One text row of a header: a member's name / value line (`stat` None) or one of its stat rows.
@@ -234,7 +275,7 @@ pub fn cut_value(num: &str, room: usize) -> (String, bool) {
 
 /// The full value text ("number unit") of the header row `y_rel` below the lane's top, when the narrow panel `panel_w`
 /// cut its number: for the tooltip of the value column (pointer at `x_rel` from the panel's left edge).
-pub fn cut_value_tip(doc: &Doc, r: &Row, (x_rel, y_rel): (f32, f32), panel_w: f32, k_main: usize) -> Option<String> {
+pub fn cut_value_tip(doc: &Doc, r: &Row, ctx: &egui::Context, (x_rel, y_rel): (f32, f32), panel_w: f32, k_main: usize) -> Option<String> {
     let m = metrics();
     let i = ((y_rel - m.top) / m.row).floor();
     if i < 0.0 {
@@ -250,7 +291,10 @@ pub fn cut_value_tip(doc: &Doc, r: &Row, (x_rel, y_rel): (f32, f32), panel_w: f3
         Some(Stat::Max) => maxv,
     };
     let (n, u) = number_unit(v, &unit)?;
-    let room = value_room(panel_w, value_chars(doc));
+    let room = match line.stat {
+        None => value_room(panel_w, value_chars(doc)),
+        Some(s) => stat_fit(ctx, s, panel_w, value_chars(doc)).room,
+    };
     let column = panel_w - m.pad_x - m.cw * (UNIT_CHARS + room) as f32;
     (x_rel >= column && cut_value(&n, room).1).then(|| format!("{n} {u}"))
 }
@@ -351,11 +395,11 @@ impl Paint<'_> {
     /// One text row: `left` at the name column, `number` right-aligned in the value column, `unit` left-aligned in
     /// the unit column.
     fn row_text(&self, p: &egui::Painter, m: &Metrics, y: f32, left: Option<(&str, Color32)>, value: Option<(String, String)>) -> Rect {
-        self.row_text_sized(p, m, y, left, value, m.font.size)
+        self.row_text_sized(p, m, y, left, value, (m.font.size, value_room(self.panel_w, value_chars(self.doc))))
     }
 
-    /// [`Self::row_text`] with the name column's font size (a label shrunk by the fit helper).
-    fn row_text_sized(&self, p: &egui::Painter, m: &Metrics, y: f32, left: Option<(&str, Color32)>, value: Option<(String, String)>, name_size: f32) -> Rect {
+    /// [`Self::row_text`] with the name column's font size (a label shrunk by the fit helper) and the characters the number may take.
+    fn row_text_sized(&self, p: &egui::Painter, m: &Metrics, y: f32, left: Option<(&str, Color32)>, value: Option<(String, String)>, (name_size, room): (f32, usize)) -> Rect {
         let cy = y + m.row / 2.0;
         let unit_left = self.text_right() - m.cw * UNIT_CHARS as f32;
         let mut name_rect = Rect::from_min_size(Pos2::new(self.x0 + m.pad_x, y), Vec2::new(0.0, m.row));
@@ -364,7 +408,7 @@ impl Paint<'_> {
         }
         if let Some((n, u)) = value {
             // A narrow panel cuts the number (the full value is in the tooltip).
-            let n = cut_value(&n, value_room(self.panel_w, value_chars(self.doc))).0;
+            let n = cut_value(&n, room).0;
             p.text(Pos2::new(unit_left, cy), Align2::RIGHT_CENTER, n, m.font.clone(), theme::TEXT);
             p.text(Pos2::new(unit_left + m.cw * 0.5, cy), Align2::LEFT_CENTER, u, m.font.clone(), theme::TEXT);
         }
@@ -399,8 +443,8 @@ impl Paint<'_> {
                         Stat::Min => minv,
                         Stat::Max => maxv,
                     };
-                    let fitted = s.label(p.ctx());
-                    self.row_text_sized(&p, &m, y, Some((&fitted.text, theme::TEXT)), number_unit(v, &unit), fitted.size)
+                    let fitted = stat_fit(p.ctx(), s, self.panel_w, vchars);
+                    self.row_text_sized(&p, &m, y, Some((&fitted.label, theme::TEXT)), number_unit(v, &unit), (fitted.size, fitted.room))
                 }
             };
             if line.stat.is_none() {
@@ -504,7 +548,7 @@ mod tests {
             let ticks = crate::oscgeom::ruler_ticks(0.0, 100.0);
             assert!((ticks[0].len / 10.0 - k).abs() < 0.06 && (ticks[2].len / 7.0 - k).abs() < 0.1, "tick lengths at {k}");
             assert!((ticks[1].x - 25.0).abs() < 1e-3, "the pitch stays 25 device px");
-            // The panel is never more than 40 % of a narrow document view; the value columns stay.
+            // The panel is never more than 40 % of a narrow document view; the value column is cut inside it, never the plot's 60 %.
             let narrow = panel_width_in(doc, 700.0);
             assert!(narrow <= (700.0 * PANEL_MAX_SHARE).max(2.0 * m.pad_x + m.cw * (4 + value_chars(doc) + UNIT_CHARS) as f32).ceil() + 0.5, "capped at {k}: {narrow}");
             assert_eq!(panel_width_in(doc, 10_000.0), panel_width(doc));
@@ -540,12 +584,62 @@ mod tests {
             assert_eq!(cut_value("-1.2", 5), ("-1.2".to_owned(), false));
             // The tooltip of the value column carries the full text; the name column has none (its own tip).
             let rows = crate::lanes::lane_layout(doc, app.y_analog);
-            let tip_at = |x: f32, y: f32| cut_value_tip(doc, &rows[1], (x, y), narrow, 0);
+            let tip_at = |x: f32, y: f32| cut_value_tip(doc, &rows[1], &egui::Context::default(), (x, y), narrow, 0);
             let y = m.top + m.row * 0.5;
             let tip = tip_at(narrow - m.pad_x - 2.0, y);
             assert!(tip.as_ref().is_some_and(|t| !t.contains('…')), "{tip:?}");
             assert_eq!(tip_at(1.0, y), None);
-            assert_eq!(cut_value_tip(doc, &rows[0], (narrow - 4.0, y), panel_width(doc), 0), None, "a wide panel cuts nothing");
+            assert_eq!(cut_value_tip(doc, &rows[0], &egui::Context::default(), (narrow - 4.0, y), panel_width(doc), 0), None, "a wide panel cuts nothing");
+        });
+        crate::dpi::set(96);
+    }
+
+    /// In a narrow panel (no floor any more) a stat row's label never overlaps its value: the number is cut first, then
+    /// the label (both with a tooltip). Measured glyph boxes at 158 dpi, zoom 2.
+    #[test]
+    fn a_stat_label_never_overlaps_its_value() {
+        crate::dpi::set(158);
+        crate::dpi::with_zoom(2.0, || {
+            let mut app = crate::app::App::new();
+            app.dispatch(Command::Demo);
+            for c in &mut app.docs[0].chans {
+                c.stats = crate::app::StatRows { rms: true, a1: true, minmax: true };
+            }
+            let doc = &app.docs[0];
+            let vchars = value_chars(doc);
+            let m = metrics();
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::app_fonts());
+            let _ = ctx.run(egui::RawInput::default(), |_| {});
+            let width = |t: &str, size: f32| ctx.fonts(|f| f.layout_no_wrap(t.to_owned(), FontId::new(size, FontFamily::Monospace), Color32::WHITE).size().x);
+            let mut label_cut_seen = false;
+            for view_w in [800.0, 1000.0, 1200.0, 1400.0, 3000.0, 300.0, 120.0, 60.0] {
+                let panel = panel_width_in(doc, view_w);
+                for s in [Stat::Rms, Stat::H1, Stat::Min, Stat::Max] {
+                    let fit = stat_fit(&ctx, s, panel, vchars);
+                    let (num, num_cut) = cut_value("-1234.5678901", fit.room);
+                    let unit_left = panel - m.pad_x - m.cw * UNIT_CHARS as f32;
+                    let num_left = unit_left - width(&num, m.font.size);
+                    let label_right = m.pad_x + width(&fit.label, fit.size);
+                    assert!(label_right <= num_left + 0.01 || panel < 4.0 * m.cw, "view {view_w}, {s:?}: label ends {label_right}, number starts {num_left} (panel {panel})");
+                    assert!(fit.room >= 1 && (fit.room >= vchars || num_cut || fit.room >= 2), "view {view_w}: room {}", fit.room);
+                    label_cut_seen |= fit.label_cut && fit.label != tr(s.key());
+                    // The wide panel cuts nothing.
+                    if view_w >= 3000.0 {
+                        assert!(!fit.label_cut && fit.room == vchars, "view {view_w}: {fit:?}");
+                    }
+                }
+            }
+            assert!(label_cut_seen, "the very narrowest cuts the label itself");
+            // The tooltips: a stat row's cut number gives the full value, a cut label the full label.
+            let rows = crate::lanes::lane_layout(doc, app.y_analog);
+            let stat_row = lines(doc, &rows[0]).iter().position(|l| l.stat.is_some()).expect("the demo's first lane has stat rows on");
+            let y = m.top + m.row * (stat_row as f32 + 0.5);
+            let narrow = panel_width_in(doc, 300.0);
+            let any = lines(doc, &rows[0]).iter().enumerate().filter(|(_, l)| l.stat.is_some()).filter_map(|(i, _)| cut_value_tip(doc, &rows[0], &ctx, (narrow - m.pad_x - 2.0, m.top + m.row * (i as f32 + 0.5)), narrow, 0)).collect::<Vec<_>>();
+            assert!(!any.is_empty() && any.iter().all(|t| !t.contains('…')), "{any:?}");
+            assert!(cut_stat_tip(doc, &rows[0], &ctx, y, panel_width_in(doc, 120.0)).is_some());
+            assert_eq!(cut_stat_tip(doc, &rows[0], &ctx, y, panel_width(doc)), None);
         });
         crate::dpi::set(96);
     }
