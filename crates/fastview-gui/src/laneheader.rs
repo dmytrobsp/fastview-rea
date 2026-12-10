@@ -6,10 +6,11 @@
 //! per-channel markers -DC, -1 and RMS (24 × 24, outlined, unfilled). A marker is shown only while its function is on
 //! for the channel and a click on it switches the function off; the row stays reserved when none is shown, so the
 //! lanes do not change height when a marker appears. A group lane stacks its members' name / value lines and stat rows
-//! and has one marker row that acts on all members (a marker shows while it is on for every member). A discrete row is the name, the value (0 / 1) at visor 1 and
-//! a solid bar in the plot.
+//! and has one marker row that acts on all members (a marker shows while it is on for any member, and a click turns
+//! it off for each member that has it). A discrete row is the name, the value (0 / 1) at visor 1 and a solid bar in
+//! the plot.
 //!
-//! The geometry (the metrics, the line list, the toggle rectangles) is plain functions of the document so that the
+//! The geometry (the metrics, the line list, the marker rectangles) is plain functions of the document so that the
 //! painting, the hit tests and the lane heights read the same numbers. The sizes are the design's at 100 %, taken
 //! through `dpi::s` / `dpi::font` like the rest of the chrome. The screen and the printout paint through the same
 //! functions; on paper the markers are plain labels, printed only while on, and nothing is hovered.
@@ -44,16 +45,16 @@ pub struct Metrics {
     pub top: f32,
     /// The padding left and right of the text.
     pub pad_x: f32,
-    /// A toggle button's side (24) and the height of the toggle row (30).
-    pub toggle: f32,
-    pub toggle_row: f32,
-    /// Between toggles, and between a chip and its neighbour.
+    /// A marker's side (24) and the height of the marker row (30).
+    pub marker: f32,
+    pub marker_row: f32,
+    /// Between markers, and between a chip and its neighbour.
     pub gap: f32,
     /// The value font: Roboto Mono 15.7.
     pub font: FontId,
     /// A character cell of it.
     pub cw: f32,
-    /// The toggles' and chips' font: Inter 11.
+    /// The markers' and chips' font: Inter 11.
     pub small: FontId,
 }
 
@@ -63,8 +64,8 @@ pub fn metrics() -> Metrics {
         row: crate::dpi::s(20.0),
         top: crate::dpi::s(6.0),
         pad_x: crate::dpi::s(4.0),
-        toggle: crate::dpi::s(24.0),
-        toggle_row: crate::dpi::s(30.0),
+        marker: crate::dpi::s(24.0),
+        marker_row: crate::dpi::s(30.0),
         gap: crate::dpi::s(4.0),
         font: FontId::new(size, FontFamily::Monospace),
         cw: size * ADVANCE,
@@ -75,39 +76,40 @@ pub fn metrics() -> Metrics {
 impl Metrics {
     /// A lane of `lines` text rows needs this much height: 8 + 20 × lines + the marker row (30, reserved always).
     pub fn need(&self, lines: usize) -> f32 {
-        crate::dpi::s(8.0) + self.row * lines as f32 + self.toggle_row
+        crate::dpi::s(8.0) + self.row * lines as f32 + self.marker_row
     }
 }
 
-/// The per-channel markers, left to right.
+/// The per-channel markers, left to right. The face keys keep their old `lane-toggle-*` ids (renaming them would
+/// churn both language files and the fit registry); a `Marker` is a state marker, not a toggle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Toggle {
+pub enum Marker {
     Dc,
     Invert,
     Rms,
 }
 
-pub const TOGGLES: [Toggle; 3] = [Toggle::Dc, Toggle::Invert, Toggle::Rms];
+pub const MARKERS: [Marker; 3] = [Marker::Dc, Marker::Invert, Marker::Rms];
 
-impl Toggle {
+impl Marker {
     fn key(self) -> &'static str {
         match self {
-            Toggle::Dc => "lane-toggle-dc",
-            Toggle::Invert => "lane-toggle-invert",
-            Toggle::Rms => "lane-toggle-rms",
+            Marker::Dc => "lane-toggle-dc",
+            Marker::Invert => "lane-toggle-invert",
+            Marker::Rms => "lane-toggle-rms",
         }
     }
 
     /// The face text in its registered 24-wide slot (shrunk, then cut).
     fn face_text(self, ctx: &egui::Context) -> crate::i18n::fit::Fitted {
-        crate::i18n::fit::slot_fit(ctx, self.key(), "toggle").expect("the toggle's slot is registered")
+        crate::i18n::fit::slot_fit(ctx, self.key(), "marker").expect("the marker's slot is registered")
     }
 
     pub fn tip(self) -> String {
         tr(match self {
-            Toggle::Dc => "lane-marker-dc-tip",
-            Toggle::Invert => "lane-marker-invert-tip",
-            Toggle::Rms => "lane-marker-rms-tip",
+            Marker::Dc => "lane-marker-dc-tip",
+            Marker::Invert => "lane-marker-invert-tip",
+            Marker::Rms => "lane-marker-rms-tip",
         })
     }
 }
@@ -223,41 +225,46 @@ pub fn cut_name(name: &str, room: usize) -> (String, bool) {
 /// The rectangles of the markers that are on (`on`, in the order -DC, -1, RMS) in a lane whose top is `top` and
 /// height `h`, the panel being `x0 .. x0 + panel_w`: laid out from the right edge in the bottom row, without gaps for
 /// the hidden ones.
-pub fn marker_rects(m: &Metrics, x0: f32, panel_w: f32, top: f32, h: f32, on: &[Toggle]) -> Vec<(Toggle, Rect)> {
+pub fn marker_rects(m: &Metrics, x0: f32, panel_w: f32, top: f32, h: f32, on: &[Marker]) -> Vec<(Marker, Rect)> {
     let right = x0 + panel_w - crate::dpi::s(6.0);
-    let y = top + h - m.toggle_row + ((m.toggle_row - m.toggle) / 2.0).floor();
+    let y = top + h - m.marker_row + ((m.marker_row - m.marker) / 2.0).floor();
     let n = on.len();
     on.iter()
         .enumerate()
         .map(|(i, &t)| {
-            let r = right - (n - 1 - i) as f32 * (m.toggle + m.gap);
-            (t, Rect::from_min_size(Pos2::new(r - m.toggle, y), Vec2::splat(m.toggle)))
+            let r = right - (n - 1 - i) as f32 * (m.marker + m.gap);
+            (t, Rect::from_min_size(Pos2::new(r - m.marker, y), Vec2::splat(m.marker)))
         })
         .collect()
 }
 
-/// The markers shown for a lane's channels: the toggles that are on, in the order -DC, -1, RMS.
-pub fn markers_on(doc: &Doc, members: &[ChanKey]) -> Vec<Toggle> {
-    TOGGLES.into_iter().filter(|&t| toggle_checked(doc, members, t)).collect()
+/// The markers shown for a lane's channels: the markers that are on, in the order -DC, -1, RMS.
+pub fn markers_on(doc: &Doc, members: &[ChanKey]) -> Vec<Marker> {
+    MARKERS.into_iter().filter(|&t| marker_on(doc, members, t)).collect()
 }
 
 /// The marker under `pos` in a header, if any (only a shown marker can be hit).
-pub fn toggle_at(doc: &Doc, members: &[ChanKey], pos: Pos2, x0: f32, panel_w: f32, top: f32, h: f32) -> Option<Toggle> {
+pub fn marker_at(doc: &Doc, members: &[ChanKey], pos: Pos2, x0: f32, panel_w: f32, top: f32, h: f32) -> Option<Marker> {
     marker_rects(&metrics(), x0, panel_w, top, h, &markers_on(doc, members)).into_iter().find(|(_, r)| r.contains(pos)).map(|(t, _)| t)
 }
 
-/// Whether the toggle is on for every member of the lane (RMS: every member is in RMS mode).
-pub fn toggle_checked(doc: &Doc, members: &[ChanKey], t: Toggle) -> bool {
-    !members.is_empty()
-        && members.iter().all(|&k| match (k, t) {
-            (ChanKey::Analog(i), Toggle::Dc) => doc.chans[i].remove_dc,
-            (ChanKey::Analog(i), Toggle::Invert) => doc.chans[i].invert,
-            (ChanKey::Analog(i), Toggle::Rms) => doc.chans[i].mode == ValueMode::Rms,
-            (ChanKey::Computed(j), Toggle::Dc) => doc.computed[j].remove_dc,
-            (ChanKey::Computed(j), Toggle::Invert) => doc.computed[j].invert,
-            (ChanKey::Computed(j), Toggle::Rms) => doc.computed[j].mode == ValueMode::Rms,
-            (ChanKey::Digital(_), _) => false,
-        })
+/// Whether the function is on for one channel (RMS: the channel is in RMS mode).
+fn member_on(doc: &Doc, k: ChanKey, t: Marker) -> bool {
+    match (k, t) {
+        (ChanKey::Analog(i), Marker::Dc) => doc.chans[i].remove_dc,
+        (ChanKey::Analog(i), Marker::Invert) => doc.chans[i].invert,
+        (ChanKey::Analog(i), Marker::Rms) => doc.chans[i].mode == ValueMode::Rms,
+        (ChanKey::Computed(j), Marker::Dc) => doc.computed[j].remove_dc,
+        (ChanKey::Computed(j), Marker::Invert) => doc.computed[j].invert,
+        (ChanKey::Computed(j), Marker::Rms) => doc.computed[j].mode == ValueMode::Rms,
+        (ChanKey::Digital(_), _) => false,
+    }
+}
+
+/// Whether the function is on for ANY member of the lane (a group shows the marker while one member has it, like the
+/// state chips).
+pub fn marker_on(doc: &Doc, members: &[ChanKey], t: Marker) -> bool {
+    members.iter().any(|&k| member_on(doc, k, t))
 }
 
 /// The state chips of a lane's channels, in drawing order, left to right: window zoom «↕», ratio «K», first-harmonic
@@ -355,12 +362,12 @@ impl Paint<'_> {
             }
             y += m.row;
         }
-        self.toggle_row(&p, &m, r, top, h);
+        self.marker_row(&p, &m, r, top, h);
         first.unwrap_or(Rect::from_min_size(Pos2::new(self.x0 + m.pad_x, top), Vec2::ZERO))
     }
 
     /// The bottom row: the chips and the markers that are on (the range slot at the left stays empty).
-    fn toggle_row(&self, p: &egui::Painter, m: &Metrics, r: &Row, top: f32, h: f32) {
+    fn marker_row(&self, p: &egui::Painter, m: &Metrics, r: &Row, top: f32, h: f32) {
         let rects = marker_rects(m, self.x0, self.panel_w, top, h, &markers_on(self.doc, &r.members));
         for &(t, rect) in &rects {
             let f = t.face_text(p.ctx());
@@ -369,7 +376,7 @@ impl Paint<'_> {
             }
             p.text(rect.center(), Align2::CENTER_CENTER, f.text, FontId::proportional(f.size), theme::TEXT);
         }
-        let cy = top + h - m.toggle_row / 2.0;
+        let cy = top + h - m.marker_row / 2.0;
         let mut right = rects.first().map_or(self.text_right() - crate::dpi::s(2.0), |(_, q)| q.left() - m.gap * 2.0);
         for chip in chips(self.doc, &r.members).into_iter().rev() {
             let g = p.layout_no_wrap(chip, m.small.clone(), theme::MUTED);
@@ -403,19 +410,21 @@ impl Paint<'_> {
 
 impl crate::app::App {
     /// A click on one of a lane's markers: switches that function off for this lane's channels only (every member of
-    /// a group), by the existing commands run over a selection of just them; the selection is restored after. RMS
-    /// returns the lane to instantaneous values. A marker that is not on is not shown, so nothing happens then.
-    pub fn lane_toggle(&mut self, members: &[ChanKey], t: Toggle) {
+    /// a group that has it on, a mixed group included), by the existing commands run over a selection of just those
+    /// members, so the toggle-all command can only switch off; the selection is restored after. RMS returns them to
+    /// instantaneous values. A marker that is not on is not shown, so nothing happens then.
+    pub fn lane_marker(&mut self, members: &[ChanKey], t: Marker) {
         let Some(d) = self.active_doc() else { return };
-        if !toggle_checked(d, members, t) {
+        let on: Vec<ChanKey> = members.iter().copied().filter(|&k| member_on(d, k, t)).collect();
+        if on.is_empty() {
             return;
         }
         let cmd = match t {
-            Toggle::Dc => Command::ToggleFlag(ChanFlag::RemoveDc),
-            Toggle::Invert => Command::ToggleFlag(ChanFlag::Invert),
-            Toggle::Rms => Command::SetValueMode(ValueMode::Instant),
+            Marker::Dc => Command::ToggleFlag(ChanFlag::RemoveDc),
+            Marker::Invert => Command::ToggleFlag(ChanFlag::Invert),
+            Marker::Rms => Command::SetValueMode(ValueMode::Instant),
         };
-        let saved = self.active_doc_mut().map(|d| std::mem::replace(&mut d.selection, members.iter().copied().collect()));
+        let saved = self.active_doc_mut().map(|d| std::mem::replace(&mut d.selection, on.into_iter().collect()));
         self.dispatch(cmd);
         if let (Some(saved), Some(d)) = (saved, self.active_doc_mut()) {
             d.selection = saved;
@@ -428,7 +437,7 @@ impl crate::app::App {
 mod tests {
     use super::*;
 
-    /// The header's row, toggles and fonts follow the chrome's scale (scope change from the controller, 2026-12-09):
+    /// The header's row, markers and fonts follow the chrome's scale (scope change from the controller, 2026-12-09):
     /// at 1.0 / 1.5 / 1.65 / 2.0 the row height is `dpi::s(20)` and the font follows `dpi::font`.
     #[test]
     fn the_header_scales_with_the_chrome() {
@@ -438,7 +447,7 @@ mod tests {
             assert_eq!(m.row, crate::dpi::s(20.0), "row at {k}");
             assert!((m.row / 20.0 - k).abs() < 0.03, "row {} at {k}", m.row);
             assert!((m.font.size / 15.7 - k).abs() < 0.06, "font {} at {k}", m.font.size);
-            assert!((m.toggle / 24.0 - k).abs() < 0.03 && (m.small.size / 11.0 - k).abs() < 0.1);
+            assert!((m.marker / 24.0 - k).abs() < 0.03 && (m.small.size / 11.0 - k).abs() < 0.1);
             assert!((m.cw - m.font.size * 0.6).abs() < 1e-3);
             let mut app = crate::app::App::new();
             app.dispatch(Command::Demo);
@@ -455,7 +464,7 @@ mod tests {
             assert_eq!(panel_width_in(doc, 10_000.0), panel_width(doc));
             assert!((crate::oscgeom::ruler_h() / 30.0 - k).abs() < 0.03 && (crate::oscgeom::diff_band_h() / 45.0 - k).abs() < 0.03);
             assert!((crate::lanecmd::digital_row_h() / 47.0 - k).abs() < 0.03, "discrete row at {k}");
-            assert_eq!(m.need(3), crate::dpi::s(8.0) + 3.0 * m.row + m.toggle_row);
+            assert_eq!(m.need(3), crate::dpi::s(8.0) + 3.0 * m.row + m.marker_row);
         }
         crate::dpi::set(96);
     }
@@ -471,13 +480,13 @@ mod tests {
     fn the_markers_sit_right_aligned_in_the_bottom_row() {
         crate::dpi::set(96);
         let m = metrics();
-        let all = marker_rects(&m, 8.0, 274.0, 100.0, 138.0, &TOGGLES);
+        let all = marker_rects(&m, 8.0, 274.0, 100.0, 138.0, &MARKERS);
         assert!(all.iter().all(|(_, q)| q.size() == Vec2::splat(24.0)));
         let r: Vec<Rect> = all.iter().map(|x| x.1).collect();
         assert!(r[0].right() < r[1].left() && r[1].right() < r[2].left());
         assert!(r[2].right() <= 8.0 + 274.0 && r[2].bottom() <= 100.0 + 138.0 && r[0].top() >= 100.0 + 138.0 - 30.0);
         // One marker alone takes the right-most place; none takes none.
-        let one = marker_rects(&m, 8.0, 274.0, 100.0, 138.0, &[Toggle::Dc]);
+        let one = marker_rects(&m, 8.0, 274.0, 100.0, 138.0, &[Marker::Dc]);
         assert_eq!(one[0].1, r[2]);
         assert!(marker_rects(&m, 8.0, 274.0, 100.0, 138.0, &[]).is_empty());
     }
