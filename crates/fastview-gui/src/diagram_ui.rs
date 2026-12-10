@@ -3816,3 +3816,7 @@ mod tests {
         assert!(shapes.iter().all(|c| !matches!(c.shape, egui::Shape::Callback(_))));
     }
 }
+
+#[cfg(test)]
+#[path = "diagram_scale_tests.rs"]
+mod scale_tests;
