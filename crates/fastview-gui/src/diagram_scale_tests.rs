@@ -309,3 +309,68 @@ fn the_planes_splitter_rows_are_the_scaled_five_on_screen() {
     }
     crate::dpi::set(96);
 }
+
+/// The shipped «Ohm» block on the circle plane at `dpi`, zoomed to `z`, painted for three frames in a 1000 × 700 area (`events` on
+/// the last frame): the app and the last frame's shapes.
+fn zoomed_circle(dpi: u32, z: f64, events: Vec<egui::Event>) -> (App, Vec<ClippedShape>) {
+    crate::dpi::set(dpi);
+    let mut app = App::new();
+    app.dispatch(Command::Demo);
+    app.dispatch(Command::ActivatePane(Pane::Circle));
+    app.block_idx = app.library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block");
+    app.ensure_block_state();
+    app.diag.circle.z = z;
+    let ctx = egui::Context::default();
+    let mut out = Vec::new();
+    for t in 0..3 {
+        let events = match t {
+            1 if !events.is_empty() => vec![egui::Event::PointerMoved(Pos2::new(500.0, 350.0))],
+            2 => events.clone(),
+            _ => Vec::new(),
+        };
+        let modifiers = events.iter().find_map(|e| if let egui::Event::MouseWheel { modifiers, .. } = e { Some(*modifiers) } else { None }).unwrap_or_default();
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))), time: Some(f64::from(t) * 0.05), events, modifiers, ..Default::default() };
+        out = ctx
+            .run(raw, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| app.plane_ui(ui));
+            })
+            .shapes;
+    }
+    crate::dpi::set(96);
+    (app, out)
+}
+
+/// How many shapes are the first characteristic's operate fill.
+fn char_fills(shapes: &[ClippedShape]) -> usize {
+    let (r, g, b) = crate::diagram::CHAR_PALETTE[0][2];
+    let fill = crate::theme::alpha(r, g, b, crate::diagram::FILL_ALPHA);
+    shapes
+        .iter()
+        .filter(|s| match &s.shape {
+            egui::Shape::Mesh(m) => m.vertices.iter().any(|v| v.color == fill),
+            egui::Shape::Path(p) => p.fill == fill,
+            _ => false,
+        })
+        .count()
+}
+
+#[test]
+fn the_zoom_reset_and_the_characteristics_gates_read_the_display_scale() {
+    // The shipped Ω block at z = 5 reaches between 800 px and 800·1.65 px: at 100 % the painted view resets to z = 1 (and then draws the
+    // characteristics at that zoom); at 165 % the zoom stays and the characteristics are still drawn (their limit is 800·k too).
+    let (a, a_shapes) = zoomed_circle(96, 5.0, vec![]);
+    let (b, b_shapes) = zoomed_circle(DPI_165, 5.0, vec![]);
+    assert_eq!(a.diag.circle.z, 1.0, "100 %: reset");
+    assert_eq!(b.diag.circle.z, 5.0, "165 %: kept");
+    assert!(char_fills(&a_shapes) > 0 && char_fills(&b_shapes) > 0, "{} / {} characteristic fills", char_fills(&a_shapes), char_fills(&b_shapes));
+}
+
+#[test]
+fn the_mouse_wheel_zoom_reads_the_display_scale() {
+    // Ctrl + wheel up from z = 1.5 lands at 2.25: its extent is over 400 px but under 400·1.65 px: refused at 100 %, taken at 165 %.
+    let wheel = |dpi| {
+        let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1.0), modifiers: egui::Modifiers::CTRL };
+        zoomed_circle(dpi, 1.5, vec![ev]).0.diag.circle.z
+    };
+    assert_eq!((wheel(96), wheel(DPI_165)), (1.5, 2.25));
+}
