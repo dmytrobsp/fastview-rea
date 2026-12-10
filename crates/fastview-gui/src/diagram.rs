@@ -707,6 +707,15 @@ pub struct FreqTiling {
 }
 
 impl FreqGeom {
+    /// A length the original keeps in raw device pixels on paper (not times `s`): `v` on paper, the display scale on screen.
+    pub fn dev(&self, v: i32) -> i32 {
+        if self.screen {
+            crate::dpi::s(v as f32) as i32
+        } else {
+            v
+        }
+    }
+
     /// A length given at 100 % (device pixels at s = 1): scaled by the print scale, or on the screen by the display's.
     pub fn px(&self, v: i32) -> i32 {
         if self.screen {

@@ -260,3 +260,52 @@ fn the_copied_picture_of_a_diagram_follows_the_screen() {
         assert!(dark(&b) > dark(&a), "{pane:?}: {} dark pixels at 100 %, {} at 165 %", dark(&a), dark(&b));
     }
 }
+
+#[test]
+fn the_zoom_command_reads_the_display_scale() {
+    // A plane whose zoom-in lands at 600 px: refused at 100 % (limit 400), taken at 165 % (limit 660).
+    for (dpi, taken) in [(96, false), (DPI_165, true)] {
+        crate::dpi::set(dpi);
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let mut g = PlaneGeom { w: 600, h: 400, pan: (600, 400), max: [10.0, 10.0], char_max: 1.0, gate: (584, 368) };
+        let ppu = g.ppu_at(1.0).expect("a finite scale");
+        g.char_max = 600.0 / (ppu * 1.5);
+        app.diag.geom[0] = Some(g);
+        app.diag_cmd(Window::Circle, DiagCmd::Zoom(true), Pos2::ZERO);
+        assert_eq!(app.diag.circle.z > 1.0, taken, "dpi {dpi}");
+        crate::dpi::set(96);
+    }
+}
+
+#[test]
+fn every_diagrams_text_and_pens_follow_the_display_at_each_step() {
+    // 100 / 125 / 165 / 200 %: the font is `dpi::font(11)`, the plane's grid pen `dpi::s(1)`, the frequency swatch `dpi::s(10)`.
+    for dpi in [96, 120, DPI_165, 192] {
+        crate::dpi::set(dpi);
+        let (font, pen, swatch) = (crate::dpi::font(11.0), crate::dpi::s(1.0), crate::dpi::s(10.0));
+        crate::dpi::set(96);
+        for pane in [Pane::Circle, Pane::Vector, Pane::Frequency] {
+            let t = font_sizes(&shapes_at(pane, dpi, flag_all));
+            assert!(all_equal(&t, font), "{pane:?} at {dpi}: {t:?}");
+        }
+        let grid = line_widths(&shapes_at(Pane::Circle, dpi, flag_all), GRID);
+        assert!(all_equal(&grid, pen), "grid at {dpi}: {grid:?}");
+        let sq: Vec<f32> = shapes_at(Pane::Frequency, dpi, flag_all)
+            .iter()
+            .filter_map(|c| if let egui::Shape::Rect(r) = &c.shape { Some(r.rect.width()).filter(|w| *w > 5.0 && *w < 40.0 && r.rect.width() == r.rect.height()) } else { None })
+            .collect();
+        assert!(all_equal(&sq, swatch), "swatches at {dpi}: {sq:?}");
+    }
+}
+
+#[test]
+fn the_planes_splitter_rows_are_the_scaled_five_on_screen() {
+    // `views.rs` paints the strip 1 + s(5); the plane reserves exactly s(5) under it, whatever the display.
+    for dpi in [96, 120, DPI_165] {
+        crate::dpi::set(dpi);
+        assert_eq!(splitter_rows(), crate::dpi::s(5.0), "dpi {dpi}");
+        assert_eq!(with_print_scale(Some(3.0), None, splitter_rows), 5.0 / 3.0, "print keeps the 5 device pixels");
+    }
+    crate::dpi::set(96);
+}

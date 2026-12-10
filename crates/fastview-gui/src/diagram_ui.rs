@@ -272,6 +272,15 @@ fn dpx(v: f32) -> f32 {
     }
 }
 
+/// The plane's top rows under the pane's splitter strip (1 px hairline + `dpi::s(5)` in `views.rs`): `s(5)` on screen
+/// (`ds(5)`), the original's 5 device pixels on paper.
+fn splitter_rows() -> f32 {
+    match print_s() {
+        Some(s) => 5.0 / s,
+        None => ds(5.0),
+    }
+}
+
 /// A pen `dev` device pixels wide (truncated; 0 draws one pixel), in
 /// points: a print pen, or on screen the 100 % pen at the display scale.
 fn dev_pen(dev: f32, c: Color32) -> Stroke {
@@ -1194,7 +1203,7 @@ impl App {
         let client = if sb.is_some() { Rect::from_min_max(full.min, full.max - Vec2::splat(scroll_w())) } else { full };
         let painter = ui.painter_at(full);
         // White below the splitter's 5 rows, which the window keeps.
-        painter.rect_filled(Rect::from_min_max(full.min + Vec2::new(0.0, dpx(5.0)), full.max), 0.0, Color32::WHITE);
+        painter.rect_filled(Rect::from_min_max(full.min + Vec2::new(0.0, splitter_rows()), full.max), 0.0, Color32::WHITE);
         self.window_menu_click(&resp, win);
         if client.width() < dpx(121.0) || client.height() < dpx(121.0) {
             // Too small to paint, the painter still runs its tail
@@ -1204,7 +1213,7 @@ impl App {
             // pushes x only).
             if diff && view.initial_pending && print_s().is_none() {
                 let mut rect = client.shrink(ds(6.0));
-                rect.min.y += dpx(5.0);
+                rect.min.y += splitter_rows();
                 let mut v = view;
                 v.push_lower_left(dg::max_pan(rect.width() as i32, v.z), dg::max_pan((rect.height() - ds(20.0)) as i32, v.z));
                 *self.plane_view(diff) = v;
@@ -1270,7 +1279,7 @@ impl App {
             None => ds(13.0),
         };
         let mut rect = client.shrink(ds(6.0));
-        rect.min.y += dpx(5.0);
+        rect.min.y += splitter_rows();
         let pan = (rect.width() as i32, (rect.height() - ds(20.0)) as i32);
         let rows = loci.len() as f32;
         let table_h = (text_h + ds(6.0)) * rows + ds(12.0);
@@ -1626,7 +1635,7 @@ impl App {
                 let y = lay.b + row as f32 * h;
                 painter.px_hline(x0..=x1, y + h, grid);
                 let third = (cy / 3.0).floor();
-                swatch(Rect::from_min_max(Pos2::new(x0 + third, y + third), Pos2::new(x0 + third + cy - dpx(1.0), y + h - third)), c.3);
+                swatch(Rect::from_min_max(Pos2::new(x0 + third, y + third), Pos2::new(x0 + third + cy - ds(1.0), y + h - third)), c.3);
                 painter.text(Pos2::new(x0 + cy + (cy / 2.0).floor(), y + cy / 4.0), egui::Align2::LEFT_TOP, &c.0, font(), ink);
             }
             for x in [x0, x0 + name_w, x1 - val_w, x1] {
@@ -1796,7 +1805,7 @@ impl App {
             let yb = tl.row_bottom(&g, r);
             let name = format!("{}{}", ch.name, if percent { ", %" } else { "" });
             let x0 = tl.swatch_x(&g, c, width(&name, font()));
-            let sw = Rect::from_min_max(pt(x0, yb + g.px(3)), pt(x0 + g.px(10), yb + g.px(3) + g.px(10)));
+            let sw = Rect::from_min_max(pt(x0, yb + g.dev(3)), pt(x0 + g.px(10), yb + g.dev(3) + g.px(10)));
             painter.rect_filled(sw, 0.0, ch.color);
             painter.px_rect_stroke(sw.shrink(ds(1.0) / 2.0), 0.0, Stroke::new(ds(1.0), Color32::BLACK));
             painter.text(pt(x0 + g.px(16), yb), egui::Align2::LEFT_TOP, name, font(), ink);
@@ -2195,7 +2204,7 @@ fn circle_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, cy: f32, loci: &[L
     let px = dpx(1.0);
     for (ri, l) in loci.iter().enumerate() {
         let y = top + row_h * ri as f32;
-        let sw = Rect::from_min_max(Pos2::new(left + third, y + third), Pos2::new(left + third + cy - px, y + row_h - third));
+        let sw = Rect::from_min_max(Pos2::new(left + third, y + third), Pos2::new(left + third + cy - ds(1.0), y + row_h - third));
         p.rect(sw, 0.0, l.color, stroke(px, Color32::BLACK));
         let ty = y + (cy / 4.0).floor();
         p.text(Pos2::new(left + (cy / 2.0).floor() + cy, ty), egui::Align2::LEFT_TOP, &l.name, font(), TEXT);
@@ -3716,21 +3725,40 @@ mod tests {
     /// Every diagram page as printed (the integer print scale `s`, the screen's system dpi read on purpose): its
     /// pixels' hash per (system dpi, sheet dpi, preview, page). Made on the milestone tip before the display scaling
     /// (#155): the screen arm's `ds` never reaches a page (golden table below; `FV_GOLDEN=1` prints it).
-    fn page_hashes() -> Vec<(u32, u32, bool, usize, u64)> {
+    ///
+    /// `rich`: three channels are flagged on every diagram, a Rx and a differential pair are drawn, the readout tables
+    /// are on, so the loci, legends, tables, phasors, bars and swatches are all printed; the sheets give the print
+    /// scale s = 1, 2, 3, 6 (96 / 192 / 300 / 600 dpi at a 96 dpi system) and s = 2 at 158 dpi (400).
+    fn page_hashes(rich: bool) -> Vec<(u32, u32, bool, usize, u64)> {
         use crate::printout::{Device, PageKind, PageSetup};
         let fonts = crate::app_fonts();
         let mut out = Vec::new();
-        for dpi in [96u32, 120, 158, 192] {
+        for dpi in if rich { vec![96u32, 158] } else { vec![96u32, 120, 158, 192] } {
             crate::dpi::set(dpi);
             let mut app = App::new();
             app.dispatch(Command::Demo);
             app.docs[0].print_ticks = [true; 5];
+            if rich {
+                let names: Vec<String> = app.docs[0].osc.analog.iter().map(|c| c.id.clone()).collect();
+                for c in &mut app.docs[0].chans[..3] {
+                    c.on_freq = true;
+                    c.on_circle = true;
+                    c.on_vector = true;
+                }
+                app.docs[0].rx_pairs.push(ChanPair::new(names[0].clone(), names[1].clone()));
+                app.docs[0].dif_pairs.push(ChanPair::new(names[0].clone(), names[2].clone()));
+                app.vec_show_values = true;
+                app.circle_readout = 1;
+                app.diag.diff_values = true;
+            }
             app.view_width = 1700.0;
             app.view_rects = None;
             app.pane_canvas.push((Pane::Circle, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0))));
             app.pane_canvas.push((Pane::Frequency, Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 360.0))));
             let setup = PageSetup::default();
-            let sheets: &[(u32, bool)] = if dpi <= 120 { &[(110, true), (150, false), (300, false)] } else { &[(110, true), (150, false)] };
+            let sheets: &[(u32, bool)] = if rich {
+                if dpi == 96 { &[(96, false), (192, false), (300, false), (600, false)] } else { &[(400, false)] }
+            } else if dpi <= 120 { &[(110, true), (150, false), (300, false)] } else { &[(110, true), (150, false)] };
             for &(sheet, preview) in sheets {
                 let job = app.print_job(0, Device::sheet(&setup, sheet as f32), setup);
                 for i in 0..job.pages.len() {
@@ -3754,7 +3782,7 @@ mod tests {
 
     #[test]
     fn the_printed_diagram_pages_are_unchanged() {
-        let got = page_hashes();
+        let got = page_hashes(false);
         if std::env::var_os("FV_GOLDEN").is_some() {
             for g in &got {
                 eprintln!("    {g:?},");
@@ -3762,6 +3790,41 @@ mod tests {
         }
         assert_eq!(got, GOLDEN_PAGES);
     }
+
+    /// The pages with every diagram filled (see `page_hashes`), made on the milestone tip d1703e4.
+    #[test]
+    fn the_printed_diagram_pages_with_content_are_unchanged() {
+        let got = page_hashes(true);
+        if std::env::var_os("FV_GOLDEN").is_some() {
+            for g in &got {
+                eprintln!("    {g:?},");
+            }
+        }
+        assert_eq!(got, GOLDEN_RICH);
+    }
+
+    const GOLDEN_RICH: &[(u32, u32, bool, usize, u64)] = &[
+    (96, 96, false, 1, 4468952163419122464),
+    (96, 96, false, 2, 3422094879517752064),
+    (96, 96, false, 3, 16263357240746724945),
+    (96, 96, false, 4, 4847068739844635174),
+    (96, 192, false, 1, 8832186698478733362),
+    (96, 192, false, 2, 14703064189859268549),
+    (96, 192, false, 3, 13698544639607580540),
+    (96, 192, false, 4, 622495746196172627),
+    (96, 300, false, 1, 9952439852995747245),
+    (96, 300, false, 2, 17926350776523037380),
+    (96, 300, false, 3, 11506266824378802708),
+    (96, 300, false, 4, 3563286580529571974),
+    (96, 600, false, 1, 4183400853925918808),
+    (96, 600, false, 2, 9141442160211798078),
+    (96, 600, false, 3, 5795707404715009759),
+    (96, 600, false, 4, 4844515064691283414),
+    (158, 400, false, 1, 4562990704254325330),
+    (158, 400, false, 2, 7217384213455932607),
+    (158, 400, false, 3, 9140357932878411883),
+    (158, 400, false, 4, 577648902908072968),
+    ];
 
     const GOLDEN_PAGES: &[(u32, u32, bool, usize, u64)] = &[
     (96, 110, true, 1, 6249004196838408498),
