@@ -62,7 +62,7 @@ fn channel_references_after_an_analysis_function_read_the_late_value() {
     assert_eq!(at("grsposlia:(ia, ib, ia, 0, 2) * 0 + ib", 3), 103.5);
 }
 
-const CFG: &str = include_str!("../../../assets/demo/demo_fault.cfg");
+const CFG: &str = include_str!("../../../assets/demo/demo_fault.uk.cfg");
 const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.dat");
 
 #[test]

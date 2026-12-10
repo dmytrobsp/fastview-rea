@@ -204,6 +204,10 @@ pub struct Var {
 #[derive(Debug, Clone)]
 pub struct Characteristic {
     pub name: String,
+    /// The stable name a record's settings file keys the characteristic by: the `id` attribute, else the name. A
+    /// library shipped in several languages gives every version the same id and its own name; saved settings carry
+    /// the id, so a record saved under one language's library opens under another's.
+    pub id: String,
     pub dimension: Dimension,
     /// The `dimension` attribute as written (`char+0x28`): the circle
     /// diagram's scale test compares it with «Ohm» exactly (`0x4387d0`).
@@ -216,6 +220,9 @@ pub struct Characteristic {
 #[derive(Debug, Clone)]
 pub struct Block {
     pub name: String,
+    /// The stable name a record's settings file keys the block by (see [`Characteristic::id`]): the `id` attribute,
+    /// else the name.
+    pub id: String,
     pub characteristics: Vec<Characteristic>,
 }
 
@@ -278,6 +285,7 @@ impl Library {
                         .collect();
                     (!characteristics.is_empty()).then(|| Block {
                         name: b.name.clone(),
+                        id: b.id.clone(),
                         characteristics,
                     })
                 })
@@ -291,7 +299,34 @@ impl Library {
         self.blocks.extend(other.blocks);
     }
 
+    /// The block named `name` or whose stable id is `name`.
     pub fn block(&self, name: &str) -> Option<&Block> {
-        self.blocks.iter().find(|b| b.name == name)
+        self.blocks.iter().find(|b| b.name == name).or_else(|| self.blocks.iter().find(|b| b.id == name))
+    }
+
+    /// Give this library's blocks and characteristics the names of `names`, matched by id (a block or characteristic
+    /// `names` does not have keeps its name). The structure is untouched, so the same bundled library in another
+    /// language takes the place of this one without moving an index; a filtered copy (one diagram's plane) is
+    /// localized the same way.
+    pub fn localize(&mut self, names: &Library) {
+        for b in &mut self.blocks {
+            // Blocks may share an id (a circle block and a differential one of the same name): the one that has
+            // the most of this block's characteristics is the one meant, the first on a tie.
+            let score = |n: &Block| b.characteristics.iter().filter(|c| n.characteristics.iter().any(|nc| nc.id == c.id)).count();
+            let mut best: Option<(&Block, usize)> = None;
+            for n in names.blocks.iter().filter(|n| n.id == b.id) {
+                let sc = score(n);
+                if best.is_none_or(|(_, bs)| sc > bs) {
+                    best = Some((n, sc));
+                }
+            }
+            let Some((src, _)) = best else { continue };
+            b.name.clone_from(&src.name);
+            for c in &mut b.characteristics {
+                if let Some(sc) = src.characteristics.iter().find(|n| n.id == c.id) {
+                    c.name.clone_from(&sc.name);
+                }
+            }
+        }
     }
 }

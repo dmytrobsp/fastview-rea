@@ -4,7 +4,7 @@
 
 use fvb_core::comtrade::{self, detect_codepage, encode_text, format_stamp, raw_stamp, recode, Encoding};
 
-const CFG: &str = include_str!("../../../assets/demo/demo_fault.cfg");
+const CFG: &str = include_str!("../../../assets/demo/demo_fault.uk.cfg");
 const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.dat");
 
 #[test]

@@ -7,7 +7,7 @@ use fvb_core::comtrade::{self, Oscillogram};
 use fvb_core::freqcorr::{self, FreqCorr};
 use std::f64::consts::PI;
 
-const CFG: &str = include_str!("../../../assets/demo/demo_fault.cfg");
+const CFG: &str = include_str!("../../../assets/demo/demo_fault.uk.cfg");
 const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.dat");
 
 /// The demo record with Ub's unit changed to `unit` (its samples kept).

@@ -1387,6 +1387,8 @@ struct RateSection {
 }
 
 fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), ComtradeError> {
+    // A byte order mark that survived decoding (a caller that read the file as UTF-8 text) is no part of the station.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let lines: Vec<&str> = text.lines().map(|l| l.trim_end_matches(['\r'])).collect();
     let mut li = 0;
     let next = |li: &mut usize| -> Result<&str, ComtradeError> {

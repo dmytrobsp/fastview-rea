@@ -1,8 +1,10 @@
 //! Generate a synthetic COMTRADE A-phase-to-ground fault record for demoing and
 //! validating the oscillogram/analysis/overlay features.
 //!
-//! Usage: `cargo run -p fvb-core --example gen_demo -- <out_stem>`
-//! writes `<out_stem>.cfg` and `<out_stem>.dat` (ASCII).
+//! Usage: `cargo run -p fvb-core --example gen_demo -- <out_stem> [en]`
+//! writes `<out_stem>.cfg` and `<out_stem>.dat` (ASCII). The station name is Ukrainian, or English with `en`; the
+//! `.cfg` is UTF-8 with a BOM, so every reader takes it as UTF-8 (the bundled `assets/demo/` files are these, one
+//! per language, with one shared `.dat`).
 
 use std::f64::consts::PI;
 use std::io::Write;
@@ -56,7 +58,8 @@ fn main() {
 
     // .cfg (1999, ASCII)
     let mut cfg = String::new();
-    cfg.push_str("Демонстрационная станция,REC-1,1999\r\n");
+    let station = if std::env::args().nth(2).as_deref() == Some("en") { "Demo station" } else { "Демонстраційна станція" };
+    cfg.push_str(&format!("\u{feff}{station},REC-1,1999\r\n"));
     cfg.push_str("7,6A,1D\r\n");
     let analog = [
         ("Ua", "A", "V"),
