@@ -638,7 +638,7 @@ mod tests {
         assert_eq!(wide.iter().filter(|t| t.labelled).map(|t| t.x).collect::<Vec<_>>(), [0.0, 200.0, 400.0]);
         assert_eq!(wide.iter().filter(|t| t.i % 4 == 0 && !t.labelled).count(), 3, "the other majors keep their tick");
         // The switch sits at 1.35 itself, not at the rounding of one pixel (150 %).
-        let stride = |dpi: i32| {
+        let stride = |dpi: u32| {
             crate::dpi::set(dpi);
             let t = ruler_ticks(0.0, 500.0);
             crate::dpi::set(96);
