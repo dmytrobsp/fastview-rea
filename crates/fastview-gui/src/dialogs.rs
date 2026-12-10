@@ -444,6 +444,14 @@ impl<'o> Dlg<'o> {
 }
 
 
+/// A text of a dialog control in a slot `width` wide (design 6.2): the dialog font, shrunk to 85 % and then cut with
+/// "…" when a language's wording is longer than the template's room. The text itself is kept for ids and tests.
+pub fn fit_dlg(ui: &egui::Ui, text: &str, width: f32) -> (String, egui::FontId) {
+    let font = dlg_font();
+    let f = crate::i18n::fit::fit(ui.ctx(), text, crate::i18n::fit::Face::Regular, font.size, width.max(0.0));
+    (f.text, egui::FontId::proportional(f.size))
+}
+
 /// A dialog's push button at its template rectangle (flat look, design §4): white with the pale `border` outline
 /// at rest, `sunken` under the pointer, `pressed` while pressed; the default button (and the focused one) with an
 /// `accent` outline; the text centred in `text`.
@@ -467,7 +475,8 @@ pub fn win_button_en(ui: &mut egui::Ui, r: Rect, text: &str, default: bool, enab
         let p = ui.painter();
         p.rect_filled(face, radius(), WINDOW);
         outline(p, face, radius(), BORDER.gamma_multiply(0.6));
-        p.text(face.center(), egui::Align2::CENTER_CENTER, text, dlg_font(), off_ink());
+        let (shown, font) = fit_dlg(ui, text, face.width() - crate::dpi::s(8.0));
+        ui.painter().text(face.center(), egui::Align2::CENTER_CENTER, shown, font, off_ink());
         return resp;
     }
     let (fill, edge) = match (resp.is_pointer_button_down_on(), resp.hovered(), default) {
@@ -478,11 +487,12 @@ pub fn win_button_en(ui: &mut egui::Ui, r: Rect, text: &str, default: bool, enab
         (false, false, true) => (WINDOW, ACCENT),
         (false, false, false) => (WINDOW, BORDER),
     };
+    let (shown, font) = fit_dlg(ui, text, face.width() - crate::dpi::s(8.0));
     let p = ui.painter();
     p.rect_filled(face, radius(), fill);
     outline(p, face, radius(), edge);
-    // Its text cut at the face (the merge bar's narrow «Синхронизация» under a larger font).
-    p.with_clip_rect(face.intersect(ui.clip_rect())).text(face.center(), egui::Align2::CENTER_CENTER, text, dlg_font(), TEXT);
+    // Its text shrunk, then cut with an ellipsis, at the face (and clipped there as a last resort).
+    p.with_clip_rect(face.intersect(ui.clip_rect())).text(face.center(), egui::Align2::CENTER_CENTER, shown, font, TEXT);
     // The focus cue, inside the face: the default button keeps its `accent` outline while the focus is elsewhere.
     if focused && cues(ui) {
         focus_rect(p, face.shrink(3.0));
@@ -554,7 +564,8 @@ pub fn win_group(ui: &egui::Ui, r: Rect, title: &str) {
     if title.is_empty() {
         p.hline(x0..=x1, y0, line);
     } else {
-        let t = p.text(Pos2::new(r.left() + crate::dpi::s(9.0), r.top()), egui::Align2::LEFT_TOP, title, dlg_font(), MUTED);
+        let (shown, font) = fit_dlg(ui, title, r.width() - crate::dpi::s(20.0));
+        let t = ui.painter().text(Pos2::new(r.left() + crate::dpi::s(9.0), r.top()), egui::Align2::LEFT_TOP, shown, font, MUTED);
         p.hline(x0..=r.left() + crate::dpi::s(7.0), y0, line);
         p.hline(t.right() + 2.0..=x1, y0, line);
     }
@@ -596,7 +607,8 @@ pub fn win_radio_en(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool, enabl
         p.circle_stroke(c, rad - 0.5, Stroke::new(1.0f32, if enabled { LINE } else { BORDER }));
     }
     let ink = if enabled { TEXT } else { off_ink() };
-    let t = p.text(Pos2::new(r.left() + crate::dpi::s(16.0), c.y), egui::Align2::LEFT_CENTER, text, dlg_font(), ink);
+    let (shown, font) = fit_dlg(ui, text, r.width() - crate::dpi::s(16.0));
+    let t = ui.painter().text(Pos2::new(r.left() + crate::dpi::s(16.0), c.y), egui::Align2::LEFT_CENTER, shown, font, ink);
     if focused && cues(ui) {
         focus_rect(p, t.expand2(Vec2::new(1.0, 1.0)));
     }
@@ -799,11 +811,13 @@ pub fn win_check_ex(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool, enabl
         outline(p, b, 3.0, if enabled { LINE } else { BORDER });
     }
     let ink = if enabled { TEXT } else { off_ink() };
+    let (shown, font) = fit_dlg(ui, text, r.width() - crate::dpi::s(19.0));
+    let p = ui.painter();
     let t = if left {
         // BS_LEFTTEXT: the text right-aligned 3 px before the box (VM).
-        p.text(Pos2::new(b.left() - 3.0, b.center().y), egui::Align2::RIGHT_CENTER, text, dlg_font(), ink)
+        p.text(Pos2::new(b.left() - 3.0, b.center().y), egui::Align2::RIGHT_CENTER, shown, font, ink)
     } else {
-        p.text(Pos2::new(r.left() + crate::dpi::s(16.0), b.center().y), egui::Align2::LEFT_CENTER, text, dlg_font(), ink)
+        p.text(Pos2::new(r.left() + crate::dpi::s(16.0), b.center().y), egui::Align2::LEFT_CENTER, shown, font, ink)
     };
     if focused && cues(ui) {
         focus_rect(p, t.expand2(Vec2::new(1.0, 1.0)));
@@ -2222,6 +2236,58 @@ mod tests {
         let dialog_saw_enter = pass(key(egui::Key::Enter, false));
         assert_eq!(*pressed.borrow(), vec!["B"]);
         assert!(!dialog_saw_enter, "the Enter went to B");
+    }
+
+    /// The Yes / No mnemonics are the first letters of the interface language's words (#348): in English «y» and «n»
+    /// press them, not the Ukrainian «т» and «н».
+    #[test]
+    fn the_message_box_mnemonics_follow_the_language() {
+        let _g = crate::i18n::isolate();
+        assert!(crate::i18n::set_language("en"));
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let mut t = 0.0;
+        let mut run = |events: Vec<Vec<egui::Event>>| {
+            let mut got = None;
+            for events in std::iter::repeat_n(vec![], 3).chain(events).chain(std::iter::repeat_n(vec![], 2)) {
+                t += 0.05;
+                let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+                take_dialog_tabs(&ctx, &mut raw);
+                let _ = ctx.run(raw, |ctx| {
+                    dlg(ctx, "m").show(ctx, |ui| {
+                        if let Some(k) = message_box(ui, MsgIcon::Question, "?", &[&tr("btn-yes"), &tr("btn-no"), &tr("btn-cancel")]) {
+                            got = got.or(Some(k));
+                        }
+                    });
+                });
+            }
+            got
+        };
+        assert_eq!(run(vec![vec![egui::Event::Text("n".into())]]), Some(1), "«&No»");
+        assert_eq!(run(vec![vec![egui::Event::Text("y".into())]]), Some(0), "«&Yes»");
+    }
+
+    /// A dialog control's text longer than its slot shrinks to 85 % and then is cut with an ellipsis (design 6.2); one
+    /// that fits is drawn as it is.
+    #[test]
+    fn a_dialog_text_longer_than_its_slot_shrinks_then_is_cut() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let font = dlg_font();
+                let (same, f) = fit_dlg(ui, "OK", 100.0);
+                assert_eq!((same.as_str(), f.size), ("OK", font.size));
+                let long = "A text far longer than any dialog button can hold";
+                let (cut, f) = fit_dlg(ui, long, 60.0);
+                assert!(cut.ends_with('…') && cut.len() < long.len(), "{cut:?}");
+                assert!((f.size - font.size * 0.85).abs() < 0.01, "{}", f.size);
+                let natural = ui.fonts(|f| f.layout_no_wrap("Run the analysis".to_owned(), font.clone(), Color32::BLACK).size().x);
+                let (mid, f) = fit_dlg(ui, "Run the analysis", natural * 0.92);
+                assert!(!mid.ends_with('…') && f.size < font.size && f.size >= font.size * 0.85, "{mid:?} {}", f.size);
+            });
+        });
     }
 
     /// A message box as user32 runs it: ← from the first button goes round

@@ -2050,6 +2050,34 @@ mod window_tests {
         assert!(!app.show_about);
     }
 
+    /// The dialogs draw in the language chosen (#348): the channel display, the ratios, the record parameters and the
+    /// program settings show their titles in English and in Ukrainian, and nothing of them is
+    /// left in the old Russian wording (the letters only Russian has: «ы э ъ ё»).
+    #[test]
+    fn the_dialogs_draw_in_the_chosen_language() {
+        use app::Command as C;
+        for code in ["en", "uk"] {
+            let _g = i18n::isolate();
+            assert!(i18n::set_language(code));
+            for (cmd, key) in [(C::ChannelsDialog, "chan-title"), (C::Coefficients, "ratios-title"), (C::FileParams, "fileparams-title"), (C::Settings, "settings-title")] {
+                let mut w = Win::new();
+                w.app.dispatch(cmd.clone());
+                w.idle(3);
+                let t = w.ctx.input(|i| i.time) + 0.05;
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), ..Default::default() };
+                let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
+                let texts: Vec<String> = out
+                    .shapes
+                    .iter()
+                    .filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_string()) } else { None })
+                    .collect();
+                assert!(texts.iter().any(|t| *t == i18n::tr(key)), "{code}: {key} drawn in {texts:?}");
+                let russian = |t: &String| t.chars().any(|c| "ыэъёЫЭЪЁ".contains(c));
+                assert!(!texts.iter().any(russian), "{code} {key}: Russian wording left in {:?}", texts.iter().filter(|t| russian(t)).collect::<Vec<_>>());
+            }
+        }
+    }
+
     /// What the program shows of itself carries its name and the words it stands for, and nothing of the original's
     /// maker or of the old name: the constants of the splash screen, and the text actually painted in a frame of the
     /// whole window and of the «О программе» window, and the window's title.
@@ -6887,8 +6915,8 @@ mod window_tests {
         w.app.show_settings = true;
         w.idle(4);
         // (No folder set: no link, «...» alone; with a folder the link joins it.)
-        has(&w, "Установка настроек программы", &[Push, Push]);
-        has(&w, "Установка настроек программы", &[Push]);
+        has(&w, &crate::i18n::tr("settings-title"), &[Push, Push]);
+        has(&w, &crate::i18n::tr("settings-title"), &[Push]);
     }
 
     /// Every dialog's arrow spans are its template's WS_GROUP spans (#183): a

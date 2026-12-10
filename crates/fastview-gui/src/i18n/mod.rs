@@ -22,7 +22,7 @@
 //! comment line directly above a message is kept in the template as a note to translators). Parameters are `{ $name }`,
 //! plurals a selector (`{ $count -> [one] .. [few] .. *[other] .. }`; Ukrainian uses one / few / other). Never put
 //! file data (channel names, units spelled by a record) into a key. If the text sits in a fixed slot, register every
-//! slot it sits in (a key may have several: a caption and a collapsed button's label) in `fit::SLOTS` (key, slot id,
+//! slot it sits in (a key may have several: a caption and a collapsed button's label) in `fit::SLOTS` (or `dialog_slots::DIALOG_SLOTS` for a dialog control; key, slot id,
 //! where it appears, width at 100 %, face, size): the registry test then proves that every shipped language fits each
 //! of them at each DPI step, and the template tells translators the slots.
 //!
@@ -31,6 +31,7 @@
 // The units that sweep the interface (j) and add the settings choice (k) wire this module in.
 #![allow(dead_code)]
 
+pub mod dialog_slots;
 pub mod fit;
 pub mod user;
 

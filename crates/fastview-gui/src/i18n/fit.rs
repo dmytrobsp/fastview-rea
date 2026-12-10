@@ -156,9 +156,14 @@ pub const SLOTS: &[Slot] = &[
     },
 ];
 
+/// Every registered slot: the application's ([`SLOTS`]) and the dialogs' ([`super::dialog_slots::DIALOG_SLOTS`]).
+pub fn all_slots() -> impl Iterator<Item = &'static Slot> {
+    SLOTS.iter().chain(super::dialog_slots::DIALOG_SLOTS)
+}
+
 /// Every slot registered for `key` (none: free text).
 pub fn slots_of(key: &str) -> impl Iterator<Item = &'static Slot> + '_ {
-    SLOTS.iter().filter(move |s| s.key == key)
+    all_slots().filter(move |s| s.key == key)
 }
 
 /// What to draw for a text in a slot.
@@ -323,7 +328,7 @@ mod tests {
         let _g = crate::i18n::isolate();
         let ctx = test_ctx();
         let mut shrunk = 0;
-        for slot in SLOTS {
+        for slot in all_slots() {
             let args: Vec<(&str, crate::i18n::Arg)> = slot.args.iter().map(|(k, v)| (*k, crate::i18n::Arg::Num(*v))).collect();
             assert!(crate::i18n::tr_try(slot.key, Some(&args)).is_some(), "registered key {} is not in en.ftl", slot.key);
         }
@@ -331,7 +336,7 @@ mod tests {
             crate::i18n::set_language(&lang);
             for dpi in [96, 120, 144, 192] {
                 crate::dpi::set(dpi);
-                for slot in SLOTS {
+                for slot in all_slots() {
                     let f = fit_slot(&ctx, slot);
                     assert!(
                         !f.cut,
@@ -385,7 +390,7 @@ mod tests {
     #[test]
     fn every_slot_names_a_shipped_key() {
         let keys = crate::i18n::user::message_ids(crate::i18n::SHIPPED[1].1);
-        for s in SLOTS {
+        for s in all_slots() {
             assert!(keys.iter().any(|k| k == s.key), "{} is not in en.ftl", s.key);
         }
     }

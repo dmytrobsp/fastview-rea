@@ -559,7 +559,7 @@ type LoadResult = Result<Box<Doc>, fvb_core::comtrade::ComtradeError>;
 /// in saved settings (`SelectedBlock`), so it stays this text in every interface language; [`block_label`] is what
 /// is shown.
 // not translated: a stored identity, compared as text in saved files (an old file names it so).
-pub const NO_BLOCK: &str = "Нет";
+pub const NO_BLOCK: &str = "Нет"; // not translated: a stored identity (saved settings name the block)
 
 /// A block's name as shown in the interface: the empty block in the interface language, any other as the library
 /// spells it (file data).
@@ -1692,20 +1692,20 @@ pub fn table_color(index: usize) -> egui::Color32 {
 pub fn phase_class(name: &str, phase: &str) -> u8 {
     // not translated: the channel-name and phase spellings a record may carry (file data, Latin and look-alike Cyrillic).
     let ph = phase.to_lowercase();
-    for (c, list) in [(1, ["a", "а"]), (2, ["b", "б"]), (3, ["c", "с"]), (5, ["ab", "аб"]), (6, ["bc", "бс"]), (7, ["ca", "са"])] {
+    for (c, list) in [(1, ["a", "а"]), (2, ["b", "б"]), (3, ["c", "с"]), (5, ["ab", "аб"]), (6, ["bc", "бс"]), (7, ["ca", "са"])] { // not translated: file data (channel-name and phase spellings)
         if list.contains(&ph.as_str()) {
             return c;
         }
     }
     let n = name.to_lowercase();
     let rules: [(u8, &[&str]); 7] = [
-        (5, &["uab", "uаб"]),
-        (6, &["ubc", "uбс"]),
-        (7, &["uca", "uса"]),
-        (1, &["ua", "uа", "ia", "iа"]),
-        (2, &["ub", "uб", "ib", "iб"]),
-        (3, &["uc", "uс", "ic", "iс"]),
-        (4, &["uo", "uо", "un", "uп", "u0", "io", "iо", "in", "iп", "i0"]),
+        (5, &["uab", "uаб"]), // not translated: file data (channel-name and phase spellings)
+        (6, &["ubc", "uбс"]), // not translated: file data (channel-name and phase spellings)
+        (7, &["uca", "uса"]), // not translated: file data (channel-name and phase spellings)
+        (1, &["ua", "uа", "ia", "iа"]), // not translated: file data (channel-name and phase spellings)
+        (2, &["ub", "uб", "ib", "iб"]), // not translated: file data (channel-name and phase spellings)
+        (3, &["uc", "uс", "ic", "iс"]), // not translated: file data (channel-name and phase spellings)
+        (4, &["uo", "uо", "un", "uп", "u0", "io", "iо", "in", "iп", "i0"]), // not translated: file data (channel-name and phase spellings)
     ];
     rules.iter().find(|(_, subs)| subs.iter().any(|s| n.contains(s))).map_or(0, |(c, _)| *c)
 }
