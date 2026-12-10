@@ -3834,7 +3834,7 @@ mod menu_tests {
         // The header's value reads the NaN as 0 (clone: «0 В»), not as no number.
         let (.., val) = lane_stats(h.doc(), &Lane::Computed(0), 3);
         assert_eq!(val, 0.0);
-        assert!(fvb_core::views::stats_value_text(val, "V").is_some());
+        assert!(fvb_core::views::stats_value_text(val, "V", &crate::i18n::tr).is_some());
     }
 
     /// #243: a file lane with finite and infinite samples (a hand-set shown series; a finite ratio cannot make one) is
@@ -3899,7 +3899,7 @@ mod menu_tests {
         d.shown = vec![None; d.osc.analog.len()];
         d.shown[0] = Some((0..n).map(|k| if k % 3 == 0 { f64::NAN } else { f64::INFINITY }).collect());
         d.series_gen += 1;
-        let unit = d.osc.analog[0].shown_unit().text;
+        let unit = d.osc.analog[0].shown_unit().text(&crate::i18n::tr);
         h.app.dispatch(Command::ToggleVizir(3));
         h.app.dispatch(Command::ToggleVizir(4));
         for _ in 0..4 {

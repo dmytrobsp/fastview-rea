@@ -3626,7 +3626,7 @@ mod tests {
         assert_eq!(crate::oscgeom::value_y(f64::NAN, 0.0, 93.0, 0.0, 0.0), 46.0);
         // A lane of one infinity alone is flat, as the original's is: its middle.
         assert_eq!(crate::oscgeom::value_y(f64::INFINITY, 0.0, 93.0, f64::INFINITY, f64::INFINITY), 46.0);
-        assert_eq!(fvb_core::views::readout_text(val, ""), " 1.#INF   ");
+        assert_eq!(fvb_core::views::readout_text(val, "", &crate::i18n::tr), " 1.#INF   ");
     }
 
     /// A formula channel is an analog record like the file's: its frequency

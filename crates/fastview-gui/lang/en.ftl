@@ -180,3 +180,31 @@ formula-not-used = Not used
 formula-no-channel = No channel
 # The base of the name proposed for a new formula channel (a number follows).
 formula-default-name = Channel
+
+# Units as the interface shows them (design 6.3). The record's canonical unit stays Latin; these are the texts after the SI prefix.
+unit-a = A
+unit-v = V
+unit-va = VA
+unit-w = W
+unit-var = var
+unit-var-cap = VAr
+unit-ohm = Ω
+unit-f = F
+unit-h = H
+unit-hz = Hz
+unit-siemens = S
+unit-deg = °
+unit-nom = nom
+unit-pu = p.u.
+unit-per-second = /s
+# The SI prefixes of a displayed value.
+prefix-nano = n
+prefix-micro = µ
+prefix-milli = m
+prefix-kilo = k
+prefix-mega = M
+prefix-giga = G
+prefix-tera = T
+prefix-peta = P
+# The RMS item of a grouped channel's one-line statistics.
+group-stat-rms = RMS:

@@ -14,9 +14,7 @@
 
 use std::collections::BTreeMap;
 
-/// The language service the dialog's texts go through: a key of the interface languages in, its text out (the GUI
-/// passes its translator; this crate does not know the languages).
-pub type Tr<'a> = &'a dyn Fn(&str) -> String;
+pub use crate::Tr;
 
 /// Message 396 (an empty name or one not starting with a letter), as the key of its text.
 pub const MSG_BAD_NAME: &str = "formula-msg-bad-name";

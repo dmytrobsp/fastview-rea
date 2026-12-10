@@ -180,3 +180,31 @@ formula-not-used = Не викор.
 formula-no-channel = Канал відсутній
 # The base of the name proposed for a new formula channel (a number follows).
 formula-default-name = Канал
+
+# Units as the interface shows them (design 6.3). The record's canonical unit stays Latin; these are the texts after the SI prefix.
+unit-a = А
+unit-v = В
+unit-va = ВА
+unit-w = Вт
+unit-var = вар
+unit-var-cap = ВАр
+unit-ohm = Ом
+unit-f = Ф
+unit-h = Гн
+unit-hz = Гц
+unit-siemens = См
+unit-deg = °
+unit-nom = ном
+unit-pu = в.о.
+unit-per-second = /с
+# The SI prefixes of a displayed value.
+prefix-nano = н
+prefix-micro = мк
+prefix-milli = м
+prefix-kilo = к
+prefix-mega = М
+prefix-giga = Г
+prefix-tera = Т
+prefix-peta = П
+# The RMS item of a grouped channel's one-line statistics.
+group-stat-rms = СКЗ:

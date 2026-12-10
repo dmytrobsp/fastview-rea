@@ -1263,10 +1263,10 @@ mod tests {
         // The readout shows the bare code: no unit in ADC mode, for a pasted
         // lane and a file channel alike (a clone run; ours had «отсч.»).
         let (_, unit, ..) = crate::lanes::lane_stats(d, &ChanKey::Computed(j), 10);
-        assert_eq!(unit.text, "");
+        assert_eq!(unit.text(&crate::i18n::tr), "");
         d.chans[0].adc_counts = true;
         let (_, unit, ..) = crate::lanes::lane_stats(d, &ChanKey::Analog(0), 10);
-        assert_eq!(unit.text, "");
+        assert_eq!(unit.text(&crate::i18n::tr), "");
         d.chans[0].adc_counts = false;
         // The lane's status icon (`0x462c32`, bit 12 on any analog-kind record).
         assert!(crate::lanes::key_icons(d, ChanKey::Computed(j)).contains(&"#"));

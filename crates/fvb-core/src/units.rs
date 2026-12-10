@@ -108,42 +108,44 @@ pub fn normalize(raw: &str) -> Unit {
     }
 }
 
-/// The unit as the Russian UI shows it (`0x42b740`; the language global
-/// `0x4ed17c` is never written, so always Russian): "DEG" → «°» (string
-/// 3105), then each Latin spelling replaced in this order wherever it
-/// occurs (`CString::Replace`), then "Ohm" → «Ω» (string 3546, a no-op by
-/// then). Applied to recognised units only (`0x42bc50` skips `ch+0x155`).
-pub fn ru(unit: &str) -> String {
+/// The unit as the interface shows it (`0x42b740`; the original's language global `0x4ed17c` is never written, so it
+/// is always Russian; ours follows the interface language): "DEG" → «°» (string 3105), then each Latin spelling
+/// replaced in this order wherever it occurs (`CString::Replace`), then "Ohm" → «Ω» (string 3546, a no-op by then).
+/// Applied to recognised units only (`0x42bc50` skips `ch+0x155`). `tr` makes the texts (keys `unit-*`, `prefix-*`);
+/// the canonical unit itself stays Latin.
+pub fn localise(unit: &str, tr: crate::Tr) -> String {
     const PAIRS: [(&str, &str); 23] = [
-        ("OHM", "Ом"),
-        ("var", "вар"),
-        ("VAr", "ВАр"),
-        ("Ohm", "Ом"),
-        ("nom", "ном"),
-        ("VA", "ВА"),
-        ("Hz", "Гц"),
-        ("mk", "мк"),
-        ("A", "А"),
-        ("V", "В"),
-        ("W", "Вт"),
-        ("F", "Ф"),
-        ("H", "Гн"),
-        ("m", "м"),
-        ("n", "н"),
-        ("K", "К"),
-        ("k", "к"),
-        ("M", "М"),
-        ("G", "Г"),
-        ("s", "с"),
-        ("S", "См"),
-        ("p. u.", "o. e."),
-        ("µ", "мк"),
+        ("OHM", "unit-ohm"),
+        ("var", "unit-var"),
+        ("VAr", "unit-var-cap"),
+        ("Ohm", "unit-ohm"),
+        ("nom", "unit-nom"),
+        ("VA", "unit-va"),
+        ("Hz", "unit-hz"),
+        ("mk", "prefix-micro"),
+        ("A", "unit-a"),
+        ("V", "unit-v"),
+        ("W", "unit-w"),
+        ("F", "unit-f"),
+        ("H", "unit-h"),
+        ("m", "prefix-milli"),
+        ("n", "prefix-nano"),
+        ("K", "prefix-kilo"),
+        ("k", "prefix-kilo"),
+        ("M", "prefix-mega"),
+        ("G", "prefix-giga"),
+        ("s", "unit-s"),
+        ("S", "unit-siemens"),
+        ("p. u.", "unit-pu"),
+        ("µ", "prefix-micro"),
     ];
-    let mut u = unit.replace("DEG", "°");
-    for (from, to) in PAIRS {
-        u = u.replace(from, to);
+    let mut u = unit.replace("DEG", &tr("unit-deg"));
+    for (from, key) in PAIRS {
+        if u.contains(from) {
+            u = u.replace(from, &tr(key));
+        }
     }
-    u.replace("Ohm", "Ω")
+    u
 }
 
 /// Is `unit` one of the normaliser's canonical outputs (a recognised unit,
@@ -152,33 +154,43 @@ pub fn is_canonical(unit: &str) -> bool {
     matches!(unit, "A" | "V" | "VA" | "W" | "var" | "Ohm" | "F" | "H" | "DEG" | "nom" | "p. u." | "Hz" | "m" | "s" | "S")
 }
 
-/// A channel's unit as the readouts show it (`0x42bc50`): the canonical
-/// unit (`0x414c30`), which picks the SI prefix (`0x43d960`), and the text
-/// printed after the prefix.
+/// A channel's unit as the readouts show it (`0x42bc50`): the canonical unit (`0x414c30`), which picks the SI prefix
+/// (`0x43d960`), and what is needed to print the text after the prefix in the interface language ([`Shown::text`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shown {
+    /// The canonical unit (Latin), or the raw unit when unrecognised.
     pub canon: String,
-    pub text: String,
+    /// A «/с» (`ch+0x154`) follows the unit.
+    per_second: bool,
+    /// The unit is shown as the record has it (unrecognised, `ch+0x155`).
+    as_recorded: bool,
 }
 
 impl Shown {
-    /// A file channel's: an unrecognised unit (`ch+0x155`) as is, else the
-    /// unit with «/с» (string `0x4c5eac`) when per-second (`ch+0x154`),
-    /// through [`ru`].
+    /// A file channel's: an unrecognised unit (`ch+0x155`) as is, else the unit with «/с» (string `0x4c5eac`) when
+    /// per-second (`ch+0x154`), through [`localise`].
     pub fn file(unit: &str, per_second: bool) -> Shown {
-        let text = if is_canonical(unit) || unit.is_empty() {
-            ru(&format!("{unit}{}", if per_second { "/с" } else { "" }))
-        } else {
-            unit.to_string()
-        };
-        Shown { canon: unit.to_string(), text }
+        let as_recorded = !(is_canonical(unit) || unit.is_empty());
+        Shown { canon: unit.to_string(), per_second: per_second && !as_recorded, as_recorded }
     }
 
-    /// A computed channel's: its unit is stored as the formula gave it with
-    /// both flags clear (`0x424504`, `0x425db0`), so any text is translated
-    /// (`[kV]` → «кВ»).
+    /// A computed channel's: its unit is stored as the formula gave it with both flags clear (`0x424504`,
+    /// `0x425db0`), so any text is translated (`[kV]` → «кВ»).
     pub fn computed(unit: &str) -> Shown {
-        Shown { canon: unit.to_string(), text: ru(unit) }
+        Shown { canon: unit.to_string(), per_second: false, as_recorded: false }
+    }
+
+    /// The text after the SI prefix, in the interface language (`tr` makes the keys `unit-*`, `prefix-*`,
+    /// `unit-per-second`): an unrecognised unit exactly as the record has it.
+    pub fn text(&self, tr: crate::Tr) -> String {
+        if self.as_recorded {
+            return self.canon.clone();
+        }
+        let mut t = localise(&self.canon, tr);
+        if self.per_second {
+            t.push_str(&tr("unit-per-second"));
+        }
+        t
     }
 }
 
@@ -200,12 +212,61 @@ impl From<&Shown> for Shown {
     }
 }
 
+/// The Ukrainian and the English unit texts the tests print with: the same words as `lang/uk.ftl` / `lang/en.ftl` (the
+/// GUI's tests pin the files themselves), so this crate's tests need no GUI.
+#[cfg(test)]
+pub(crate) mod test_tr {
+    const UNITS: [(&str, &str, &str); 24] = [
+        ("unit-a", "А", "A"),
+        ("unit-v", "В", "V"),
+        ("unit-va", "ВА", "VA"),
+        ("unit-w", "Вт", "W"),
+        ("unit-var", "вар", "var"),
+        ("unit-var-cap", "ВАр", "VAr"),
+        ("unit-ohm", "Ом", "Ω"),
+        ("unit-f", "Ф", "F"),
+        ("unit-h", "Гн", "H"),
+        ("unit-hz", "Гц", "Hz"),
+        ("unit-s", "с", "s"),
+        ("unit-siemens", "См", "S"),
+        ("unit-deg", "°", "°"),
+        ("unit-nom", "ном", "nom"),
+        ("unit-pu", "в.о.", "p.u."),
+        ("unit-per-second", "/с", "/s"),
+        ("prefix-nano", "н", "n"),
+        ("prefix-micro", "мк", "µ"),
+        ("prefix-milli", "м", "m"),
+        ("prefix-kilo", "к", "k"),
+        ("prefix-mega", "М", "M"),
+        ("prefix-giga", "Г", "G"),
+        ("prefix-tera", "Т", "T"),
+        ("prefix-peta", "П", "P"),
+    ];
+
+    fn table(key: &str, uk: bool) -> String {
+        if key == "group-stat-rms" {
+            return if uk { "СКЗ:" } else { "RMS:" }.to_string();
+        }
+        UNITS.iter().find(|u| u.0 == key).map_or_else(|| panic!("no test text for {key}"), |u| if uk { u.1 } else { u.2 }.to_string())
+    }
+
+    pub fn uk(key: &str) -> String {
+        table(key, true)
+    }
+
+    pub fn en(key: &str) -> String {
+        table(key, false)
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::test_tr::{en, uk};
     use super::*;
 
     #[test]
-    fn russian_display_units() {
+    fn ukrainian_display_units() {
+        let ru = |u: &str| localise(u, &uk);
         assert_eq!(ru("V"), "В");
         assert_eq!(ru("A"), "А");
         assert_eq!(ru("VA"), "ВА");
@@ -217,21 +278,32 @@ mod tests {
         assert_eq!(ru("DEG"), "°");
         assert_eq!(normalize("°").unit, "DEG", "string 3105");
         assert_eq!(ru("S"), "См");
-        // Plain substring replacement in table order.
-        assert_eq!(ru("p. u."), "o. e.");
+        assert_eq!(ru("p. u."), "в.о.");
+    }
+
+    #[test]
+    fn english_display_units() {
+        let e = |u: &str| localise(u, &en);
+        assert_eq!((e("V"), e("A"), e("VA"), e("var"), e("W")), ("V".into(), "A".into(), "VA".into(), "var".into(), "W".into()));
+        assert_eq!((e("Ohm"), e("Hz"), e("nom"), e("DEG"), e("S")), ("Ω".into(), "Hz".into(), "nom".into(), "°".into(), "S".into()));
+        assert_eq!(e("p. u."), "p.u.");
+        assert_eq!(e("kV"), "kV");
+        assert_eq!(Shown::file("V", true).text(&en), "V/s");
     }
 
     #[test]
     fn shown_unit_texts() {
         // A file channel: «кВ/с» is V per second, shown «В/с».
         let n = normalize("кВ/с");
-        assert_eq!(Shown::file(&n.unit, n.per_second), Shown { canon: "V".into(), text: "В/с".into() });
-        // An unrecognised file unit is shown as written.
-        assert_eq!(Shown::file("kVs", false).text, "kVs");
+        let s = Shown::file(&n.unit, n.per_second);
+        assert_eq!((s.canon.as_str(), s.text(&uk).as_str(), s.text(&en).as_str()), ("V", "В/с", "V/s"));
+        // An unrecognised file unit is shown as written, in every language.
+        assert_eq!((Shown::file("kVs", false).text(&uk), Shown::file("kVs", false).text(&en)), ("kVs".into(), "kVs".into()));
         // A computed channel's unit is always translated, but only the
         // canonical one picks a prefix.
-        assert_eq!(Shown::computed("kV"), Shown { canon: "kV".into(), text: "кВ".into() });
-        assert_eq!(Shown::computed("В").text, "В");
+        let c = Shown::computed("kV");
+        assert_eq!((c.canon.as_str(), c.text(&uk).as_str(), c.text(&en).as_str()), ("kV", "кВ", "kV"));
+        assert_eq!(Shown::computed("В").text(&uk), "В");
     }
 
     #[test]
