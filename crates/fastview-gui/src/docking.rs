@@ -84,12 +84,29 @@ pub const MARKER_TB: Vec2 = Vec2::new(35.0, 36.0);
 pub const MARKER_CENTRE: Vec2 = Vec2::new(31.0, 30.0);
 pub const GROUP_SIDE: f32 = 110.0;
 
+/// A length of the markers' geometry at the display scale.
+fn sv(v: Vec2) -> Vec2 {
+    Vec2::new(crate::dpi::s(v.x), crate::dpi::s(v.y))
+}
+
+/// An edge marker's size at the display scale (the constants are the 100 % sizes).
 fn marker_size(e: Edge) -> Vec2 {
-    if e.vertical() {
-        MARKER_LR
-    } else {
-        MARKER_TB
-    }
+    sv(if e.vertical() { MARKER_LR } else { MARKER_TB })
+}
+
+/// The five-way group's centre marker at the display scale.
+pub fn marker_centre() -> Vec2 {
+    sv(MARKER_CENTRE)
+}
+
+/// The five-way group's side at the display scale.
+pub fn group_side() -> f32 {
+    crate::dpi::s(GROUP_SIDE)
+}
+
+/// How far in from the frame's edges the edge markers lie (16 px at 100 %).
+fn marker_inset() -> f32 {
+    crate::dpi::s(16.0)
 }
 
 /// The four edge markers (`AdjustPos` `0x101347e0`): 16 px in from the
@@ -100,11 +117,12 @@ pub fn edge_markers(client: Rect) -> [(Rect, Drop); 4] {
     Edge::ALL.map(|e| {
         let s = marker_size(e);
         let (hw, hh) = ((s.x / 2.0).trunc(), (s.y / 2.0).trunc());
+        let m = marker_inset();
         let min = match e {
-            Edge::Left => Pos2::new(client.left() + 16.0, cy - hh),
-            Edge::Right => Pos2::new(client.right() - s.x - 16.0, cy - hh),
-            Edge::Top => Pos2::new(cx - hw, client.top() + 16.0),
-            Edge::Bottom => Pos2::new(cx - hw, client.bottom() - s.y - 16.0),
+            Edge::Left => Pos2::new(client.left() + m, cy - hh),
+            Edge::Right => Pos2::new(client.right() - s.x - m, cy - hh),
+            Edge::Top => Pos2::new(cx - hw, client.top() + m),
+            Edge::Bottom => Pos2::new(cx - hw, client.bottom() - s.y - m),
         };
         (Rect::from_min_size(min, s), Drop::Edge(e, true))
     })
@@ -116,7 +134,7 @@ pub fn edge_markers(client: Rect) -> [(Rect, Drop); 4] {
 /// it; over the document area the sides dock on that
 /// frame edge innermost and there is no centre (`over_pane` false).
 pub fn five_way(host: Rect, over_pane: bool) -> Vec<(Rect, Drop)> {
-    let t = GROUP_SIDE;
+    let t = group_side();
     let o = Pos2::new(((host.left() + host.right() - t) / 2.0).trunc(), ((host.top() + host.bottom() - t) / 2.0).trunc());
     let mut v: Vec<(Rect, Drop)> = Edge::ALL
         .iter()
@@ -132,7 +150,7 @@ pub fn five_way(host: Rect, over_pane: bool) -> Vec<(Rect, Drop)> {
         })
         .collect();
     if over_pane {
-        let c = MARKER_CENTRE;
+        let c = marker_centre();
         v.push((Rect::from_min_size(o + Vec2::new(((t - c.x) / 2.0).trunc(), ((t - c.y) / 2.0).trunc()), c), Drop::Tab));
     }
     v
@@ -179,6 +197,23 @@ pub fn start_extent(size: f32, span: f32) -> f32 {
     }
 }
 
+/// The width the documents' area keeps at least when a block docks at its create size beside it: two record
+/// tabs at their narrowest and the list button (200 pt), on the display's scale. A create size grown with the
+/// display (#155) would otherwise squeeze the area at 1280 wide.
+pub const MDI_MIN_PT: f32 = 200.0;
+/// The narrowest a block is clamped to by [`keep_mdi_room`] (100 pt).
+pub const CLAMPED_MIN_PT: f32 = 100.0;
+
+/// `size`, a block's width at its create size, clamped so that `span` (the width the earlier blocks leave) keeps
+/// [`MDI_MIN_PT`] for the documents and the floor of each of the `later` blocks still to dock beside it (its
+/// [`CLAMPED_MIN_PT`] and a divider), the block itself staying at least [`CLAMPED_MIN_PT`] wide.
+pub fn keep_mdi_room(size: f32, span: f32, later: usize) -> f32 {
+    // (the dividers between the area and the blocks take 6 pt of the span)
+    let floor = crate::dpi::s(CLAMPED_MIN_PT);
+    let room = crate::dpi::s(MDI_MIN_PT + 6.0) + later as f32 * (floor + crate::dpi::s(DIVIDER_PX));
+    size.min((span - room).max(floor)).min(size.max(floor))
+}
+
 /// Swap two tabs of a strip's order (`0x100690b4`).
 pub fn swap_tabs<T: PartialEq + Copy>(order: &mut [T], a: T, b: T) {
     if let (Some(i), Some(j)) = (order.iter().position(|&x| x == a), order.iter().position(|&x| x == b)) {
@@ -193,6 +228,20 @@ pub enum Place {
     Floating,
     /// Pinned off: a button on its edge's auto-hide strip.
     AutoHide,
+}
+
+/// A docking pane's caption height: 20 px at 100 %, 29 / 33 on the VM at 125 / 150 % (MFC's caption from the system
+/// font), between and beyond along the nearest two.
+pub fn pane_caption_h() -> f32 {
+    crate::dpi::measured(20.0, 29.0, 33.0)
+}
+
+/// Where the pointer is inside a mini-frame that a pane tab pulled out of its group opens as: the frame's outer
+/// corner is 4 px left of and 27 px above the pane's own (VM, 100 %), the caption's height above the pane's corner
+/// with the frame's border and title row — so the caption grows the part above it. The mini-frame's own frame is
+/// egui's window frame, which stays at its 7 px (not scaled), so the 4 and the 7 stay raw.
+pub fn tab_float_grab() -> Vec2 {
+    Vec2::new(4.0, pane_caption_h() + 7.0)
 }
 
 /// A caption drag detaches once the pointer is more than the system drag
@@ -276,7 +325,12 @@ impl Dockable {
 
     /// The recent floating rect, or the create rect at `origin`.
     pub fn float_at(&self, origin: Pos2) -> Rect {
-        self.float_rect.unwrap_or_else(|| Rect::from_min_size(origin, self.create))
+        self.float_rect.unwrap_or_else(|| Rect::from_min_size(origin, self.create_size()))
+    }
+
+    /// The create size on this display: the stored (100 %) size through the display scale.
+    pub fn create_size(&self) -> Vec2 {
+        Vec2::new(crate::dpi::s(self.create.x), crate::dpi::s(self.create.y))
     }
 
     /// A caption double-click (`0x100886dd`): floating → back to its dock,
@@ -314,8 +368,8 @@ impl Dockable {
             return false;
         }
         let size = self.float_at(origin).size();
-        let cap = crate::dpi::measured(20.0, 29.0, 33.0);
-        let grab = Vec2::new((press.x - pane.left()).min(size.x - 20.0).max(0.0), (press.y - pane.top()).clamp(0.0, cap));
+        let cap = pane_caption_h();
+        let grab = Vec2::new((press.x - pane.left()).min(size.x - cap).max(0.0), (press.y - pane.top()).clamp(0.0, cap));
         self.float_rect = Some(Rect::from_min_size(now - grab, size));
         self.place = Place::Floating;
         true
@@ -563,12 +617,12 @@ impl Docks {
                 let docked = |c: &&Unit| self[**c].place == Place::Docked;
                 let Some(&taker) = beside.iter().filter(docked).find(|&&c| shown(c)).or_else(|| beside.iter().find(docked)) else { return };
                 let Spot::Beside(_, side) = self[taker].spot else { return };
-                let size = |d: &Dockable, vertical: bool| d.extent.unwrap_or(if vertical { d.create.x } else { d.create.y });
+                let size = |d: &Dockable, vertical: bool| d.extent.unwrap_or_else(|| { let c = d.create_size(); if vertical { c.x } else { c.y } });
                 let (container, mut share) = (size(&self[u], edge.vertical()), size(&self[taker], side.vertical()));
                 // The slot's gap to its neighbour is part of the share
                 // (`SLOT_GAP_PX`).
                 if let Some(o) = own {
-                    share = (if side.vertical() { o.x } else { o.y }) + SLOT_GAP_PX;
+                    share = (if side.vertical() { o.x } else { o.y }) + crate::dpi::s(SLOT_GAP_PX);
                 }
                 for c in beside.iter().copied().filter(|&c| c != taker) {
                     if let Spot::Beside(_, s) = self[c].spot {
@@ -1006,6 +1060,33 @@ mod tests {
         assert_eq!(back, d);
     }
 
+    /// The create sizes follow the display (#155), clamped so the documents' area keeps its width.
+    #[test]
+    fn the_create_sizes_follow_the_display_and_leave_the_documents_room() {
+        for (dpi, k) in [(96u32, 1.0f32), (120, 1.25), (158, 1.65), (192, 2.0)] {
+            crate::dpi::set(dpi);
+            let d = Docks::default();
+            assert_eq!(d[Unit::Vector].create_size(), Vec2::splat((500.0 * crate::dpi::k()).round()), "{dpi}: 500 on this display");
+            assert_eq!(d[Unit::Frequency].create_size(), Vec2::splat((200.0 * crate::dpi::k()).round()), "{dpi}");
+            assert!((crate::dpi::k() - k).abs() < 0.02, "{dpi}");
+            assert_eq!(d[Unit::Vector].float_at(Pos2::new(10.0, 80.0)).size(), d[Unit::Vector].create_size(), "{dpi}: the mini-frame");
+            // At 1280 wide, two blocks on the right: the second leaves the area its minimum.
+            let first = keep_mdi_room(start_extent(d[Unit::Vector].create_size().x, 1280.0), 1280.0, 1);
+            let second = keep_mdi_room(start_extent(d[Unit::Differential].create_size().x, 1280.0 - first), 1280.0 - first, 0);
+            let area = 1280.0 - first - second;
+            assert!(area >= crate::dpi::s(MDI_MIN_PT + 6.0) - 1.0, "{dpi}: the area is {area}");
+            assert!(second >= crate::dpi::s(CLAMPED_MIN_PT) - 1.0, "{dpi}: the block keeps {second}");
+        }
+        crate::dpi::set(96);
+        // 100 %: nothing is clamped where the area is wide.
+        assert_eq!(keep_mdi_room(390.0, 780.0, 0), 390.0);
+        // A pane that would squeeze the area is cut, down to its floor.
+        crate::dpi::set(158);
+        assert_eq!(keep_mdi_room(320.0, 640.0, 0), 640.0 - crate::dpi::s(MDI_MIN_PT + 6.0));
+        assert_eq!(keep_mdi_room(320.0, 400.0, 0), crate::dpi::s(CLAMPED_MIN_PT));
+        crate::dpi::set(96);
+    }
+
     /// The start-up docking (`0x474e10`, L9.165): Векторная right first,
     /// Круговая its tab, Дифференциальная right inside it, Частотная bottom.
     #[test]
@@ -1036,5 +1117,74 @@ mod tests {
         let mut back = Docks::one_group();
         back.restore_all(&v);
         assert!(UNITS.iter().all(|&u| back[u].order == d[u].order));
+    }
+
+    /// #155: the smart-docking markers and the five-way group grow with the display (their 100 % sizes are the
+    /// constants); a point past the 100 % size but inside the grown marker hits it, at 165 % too (158 dpi).
+    #[test]
+    fn the_markers_follow_the_display_scale() {
+        let client = Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(1000.0, 700.0));
+        let host = Rect::from_min_max(Pos2::new(600.0, 100.0), Pos2::new(1000.0, 500.0));
+        for dpi in [96, 120, 158, 192] {
+            crate::dpi::set(dpi);
+            let s = crate::dpi::s;
+            let e = edge_markers(client);
+            assert_eq!(e[0].0.size(), Vec2::new(s(36.0), s(35.0)), "{dpi}: left");
+            assert_eq!(e[2].0.size(), Vec2::new(s(35.0), s(36.0)), "{dpi}: top");
+            assert_eq!((e[0].0.left(), e[2].0.top() - client.top()), (s(16.0), s(16.0)), "{dpi}: 16 px in");
+            assert_eq!((client.right() - e[1].0.right(), client.bottom() - e[3].0.bottom()), (s(16.0), s(16.0)), "{dpi}: 16 px in, far side");
+            // A point 1 px inside the grown marker's far corner hits it; at 100 % that is past the marker.
+            let inside = e[0].0.max - Vec2::splat(1.0);
+            assert_eq!(hit_marker(&e, inside), Some(Drop::Edge(Edge::Left, true)), "{dpi}: the grown marker is hit");
+            assert_eq!(hit_marker(&e, e[0].0.max + Vec2::splat(1.0)), None, "{dpi}: not past it");
+            let g = five_way(host, true);
+            let all = g.iter().fold(Rect::NOTHING, |u, (r, _)| u.union(*r));
+            assert_eq!(all.size(), Vec2::splat(s(110.0)), "{dpi}: the group's square");
+            assert_eq!(g[4].0.size(), Vec2::new(s(31.0), s(30.0)), "{dpi}: the centre");
+            assert_eq!(hit_marker(&g, g[4].0.center()), Some(Drop::Tab), "{dpi}: the centre is hit");
+            assert_eq!(hit_marker(&g, g[0].0.center()), Some(Drop::Beside(Edge::Left)), "{dpi}: a side is hit");
+        }
+        crate::dpi::set(96);
+    }
+
+    /// The floating pane's grab offsets follow the caption's height at every scale: a pane tab pulled out opens its
+    /// mini-frame with the outer corner 4 px left of and 27 px above the pane's corner at 100 % (the caption's 20 px
+    /// and 7 px of the frame's own), and a caption drag keeps the pointer inside the caption whatever its height.
+    #[test]
+    fn the_floating_grab_follows_the_caption_height() {
+        crate::dpi::set(96);
+        assert_eq!(tab_float_grab(), Vec2::new(4.0, 27.0), "100 %: the clone's offset");
+        for dpi in [96, 120, 144, 158] {
+            crate::dpi::set(dpi);
+            let cap = pane_caption_h();
+            assert_eq!(tab_float_grab(), Vec2::new(4.0, cap + 7.0), "{dpi}");
+            assert!(tab_float_grab().y > cap, "{dpi}: the pointer lies below the mini-frame's own title row");
+            // A press at the pane's far right and lowest caption row: the grab keeps the pointer under the caption of
+            // the floated pane — inside it, whatever the caption's height.
+            let mut d = Dockable::new(Vec2::splat(500.0), Spot::Edge { edge: Edge::Right, outer: true });
+            let pane = Rect::from_min_size(Pos2::new(800.0, 100.0), Vec2::new(1200.0, 600.0));
+            let press = Pos2::new(pane.right() - 3.0, pane.top() + cap - 1.0);
+            let reach = crate::dpi::s(DRAG_PX);
+            let now = press - Vec2::new(0.0, reach + 1.0);
+            assert!(d.drag_detach(press, now, pane, Pos2::ZERO), "{dpi}");
+            let r = d.float_rect.unwrap();
+            assert_eq!(r.size(), d.create_size(), "{dpi}: the create size, scaled");
+            assert_eq!(now.x - r.left(), r.width() - cap, "{dpi}: kept a caption's height from the frame's right edge");
+            assert_eq!(now.y - r.top(), cap - 1.0, "{dpi}: the caption row stays under the pointer");
+        }
+        crate::dpi::set(96);
+    }
+
+    /// The MDI chrome's own lengths grow with the display, 100 % unchanged.
+    #[test]
+    fn the_chrome_lengths_follow_the_display_scale() {
+        for (dpi, k) in [(96, 1.0f32), (158, 158.0 / 96.0)] {
+            crate::dpi::set(dpi);
+            let want = |v: f32| if dpi == 96 { v } else { (v * k).round() };
+            assert_eq!(crate::mdi::split(), want(4.0), "{dpi}: the MDI edge's face");
+            assert_eq!(crate::mdi::edge_w(), 1.0 + want(4.0), "{dpi}: its line stays 1 px");
+            assert_eq!((crate::mdi::zone(), crate::mdi::short()), (want(40.0), want(4.0) - want(2.0)), "{dpi}");
+        }
+        crate::dpi::set(96);
     }
 }
