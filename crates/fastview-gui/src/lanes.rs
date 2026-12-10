@@ -1616,8 +1616,7 @@ impl App {
             if !menu_busy && hover.is_some_and(|p| name_rect.contains(p) && p.y >= top && p.y < top + h) {
                 // A cut name: the full text in a tooltip (the name's own rectangle is the shown, cut text).
                 let name = lane_stats(doc, lane, doc.main_cursor).0;
-                let room = crate::laneheader::name_room(left_w, crate::laneheader::value_chars(doc));
-                if name.chars().count() > room {
+                if crate::laneheader::shown_name(ui.ctx(), doc, *lane, is_discrete(doc, r), &name, left_w).1 {
                     cut_hover = Some(name);
                 }
             }
@@ -5135,7 +5134,7 @@ mod menu_tests {
     fn the_name_takes_its_name_colour() {
         let mut h = Harness::new();
         let id = h.doc().osc.analog[0].id.clone();
-        let cut = crate::laneheader::cut_name(&id, crate::laneheader::name_room(h.app.view_left, crate::laneheader::value_chars(h.doc()))).0;
+        let cut = crate::laneheader::shown_name(&h.ctx, h.doc(), ChanKey::Analog(0), false, &id, h.app.view_left).0;
         let named = |h: &Harness| texts(h).into_iter().find(|(s, ..)| *s == cut).map(|t| t.1);
         assert_eq!(named(&h), Some(crate::theme::TEXT));
         h.app.active_doc_mut().unwrap().chans[0].name_color = Some(Color32::from_rgb(9, 8, 7));
