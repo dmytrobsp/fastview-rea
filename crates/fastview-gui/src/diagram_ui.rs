@@ -3684,6 +3684,99 @@ mod tests {
         }
     }
 
+    /// Every diagram page as printed (the integer print scale `s`, the screen's system dpi read on purpose): its
+    /// pixels' hash per (system dpi, sheet dpi, preview, page). Made on the milestone tip before the display scaling
+    /// (#155): the screen arm's `ds` never reaches a page (golden table below; `FV_GOLDEN=1` prints it).
+    fn page_hashes() -> Vec<(u32, u32, bool, usize, u64)> {
+        use crate::printout::{Device, PageKind, PageSetup};
+        let fonts = crate::app_fonts();
+        let mut out = Vec::new();
+        for dpi in [96u32, 120, 158, 192] {
+            crate::dpi::set(dpi);
+            let mut app = App::new();
+            app.dispatch(Command::Demo);
+            app.docs[0].print_ticks = [true; 5];
+            app.view_width = 1700.0;
+            app.view_rects = None;
+            app.pane_canvas.push((Pane::Circle, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0))));
+            app.pane_canvas.push((Pane::Frequency, Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 360.0))));
+            let setup = PageSetup::default();
+            let sheets: &[(u32, bool)] = if dpi <= 120 { &[(110, true), (150, false), (300, false)] } else { &[(110, true), (150, false)] };
+            for &(sheet, preview) in sheets {
+                let job = app.print_job(0, Device::sheet(&setup, sheet as f32), setup);
+                for i in 0..job.pages.len() {
+                    if !matches!(job.pages[i], PageKind::Diagram(_)) {
+                        continue;
+                    }
+                    let c = app.render_page(&fonts, &job, i, preview);
+                    let mut h = 0xcbf2_9ce4_8422_2325u64;
+                    for v in std::iter::once([c.w as u8, (c.w >> 8) as u8, c.h as u8]).chain(c.px.iter().copied()) {
+                        for b in v {
+                            h = (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+                        }
+                    }
+                    out.push((dpi, sheet, preview, i, h));
+                }
+            }
+        }
+        crate::dpi::set(96);
+        out
+    }
+
+    #[test]
+    fn the_printed_diagram_pages_are_unchanged() {
+        let got = page_hashes();
+        if std::env::var_os("FV_GOLDEN").is_some() {
+            for g in &got {
+                eprintln!("    {g:?},");
+            }
+        }
+        assert_eq!(got, GOLDEN_PAGES);
+    }
+
+    const GOLDEN_PAGES: &[(u32, u32, bool, usize, u64)] = &[
+    (96, 110, true, 1, 6249004196838408498),
+    (96, 110, true, 2, 5836616771076598111),
+    (96, 110, true, 3, 8651213763621141187),
+    (96, 110, true, 4, 17211578997050649264),
+    (96, 150, false, 1, 2090805391101425069),
+    (96, 150, false, 2, 17611816884094009205),
+    (96, 150, false, 3, 15176202087960519957),
+    (96, 150, false, 4, 1181439644249389048),
+    (96, 300, false, 1, 6027757247220426794),
+    (96, 300, false, 2, 17079329613832518524),
+    (96, 300, false, 3, 3794853531757612340),
+    (96, 300, false, 4, 8422314257464162807),
+    (120, 110, true, 1, 6249004196838408498),
+    (120, 110, true, 2, 5836616771076598111),
+    (120, 110, true, 3, 4488659102842508771),
+    (120, 110, true, 4, 4396609721068465491),
+    (120, 150, false, 1, 2090805391101425069),
+    (120, 150, false, 2, 17611816884094009205),
+    (120, 150, false, 3, 12350175739584465911),
+    (120, 150, false, 4, 6556104952280707857),
+    (120, 300, false, 1, 6027757247220426794),
+    (120, 300, false, 2, 16480822664386492854),
+    (120, 300, false, 3, 15986242613335429866),
+    (120, 300, false, 4, 2866920133085415041),
+    (158, 110, true, 1, 6249004196838408498),
+    (158, 110, true, 2, 5836616771076598111),
+    (158, 110, true, 3, 17389733271138544078),
+    (158, 110, true, 4, 16483149312819585738),
+    (158, 150, false, 1, 2090805391101425069),
+    (158, 150, false, 2, 17611816884094009205),
+    (158, 150, false, 3, 16026478079681349114),
+    (158, 150, false, 4, 11713874556046134036),
+    (192, 110, true, 1, 6249004196838408498),
+    (192, 110, true, 2, 5836616771076598111),
+    (192, 110, true, 3, 1936962708224591041),
+    (192, 110, true, 4, 835544910969424254),
+    (192, 150, false, 1, 2090805391101425069),
+    (192, 150, false, 2, 17611816884094009205),
+    (192, 150, false, 3, 10468534494347102623),
+    (192, 150, false, 4, 16875072632034385326),
+    ];
+
     /// A region whose rings are all degenerate has no fill to send: no empty polygon on the page.
     #[test]
     fn a_vector_region_without_a_usable_ring_has_no_polygon() {
