@@ -763,9 +763,11 @@ fn sample_mark(p: &egui::Painter, q: Pos2, color: Color32) {
         p.add(Shape::circle_stroke(q, inner, Stroke::new(pen, color)));
         return;
     }
-    // Whole pixels, unfeathered, the point rounded as the line's
-    // (`oscgeom::aliased_runs`). The box starts ⌊m / 2⌋ left of and above the point.
-    let (x, y) = (q.x.round() - (m / 2.0).floor(), q.y.round() - (m / 2.0).floor());
+    // Whole pixels, unfeathered, the point rounded as the line's (`oscgeom::aliased_runs`). The line's pen of `pen`
+    // pixels starts ⌊(pen − 1) / 2⌋ before the rounded point, so its middle is at `round(q) − ⌊(pen − 1) / 2⌋ + pen / 2`:
+    // the box is centred there (at 100 %: `round(q) − 2`, the original's).
+    let lead = ((pen - 1.0) / 2.0).floor();
+    let (x, y) = ((q.x.round() - lead + pen / 2.0 - m / 2.0).floor(), (q.y.round() - lead + pen / 2.0 - m / 2.0).floor());
     let n = m as i32;
     let c = m / 2.0;
     let (r_out, r_in) = (c * c, (c - pen).max(0.0).powi(2));
@@ -6436,6 +6438,41 @@ mod menu_tests {
                     assert_eq!(ring, 8, "100 %: the eight ring pixels (and four white) of GDI's ellipse");
                 }
             });
+        }
+        crate::dpi::set(96);
+    }
+
+    /// The ring is centred on the widened pen: the rows of a flat line lie at the middle of the ring's box (and the
+    /// columns likewise, by the same formula), at the scales where m and the pen share a parity (150 % and 200 %).
+    #[test]
+    fn a_sample_mark_is_centred_on_the_widened_pen() {
+        let colour = Color32::from_rgb(10, 120, 200);
+        let size = Vec2::new(120.0, 80.0);
+        for dpi in [144, 192] {
+            crate::dpi::set(dpi);
+            let (m, w) = (crate::dpi::zs(4.0) as usize, crate::dpi::zs(1.0) as usize);
+            let c = crisp_canvas(size, |ctx| {
+                let p = egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::from_min_size(Pos2::ZERO, size));
+                draw_series(&p, (0, 3), &|_| 1.0, &|k| (10.0 + k * 25.0) as f32, 10.0, 60.0, (-4.5, 4.5), colour, 1.0, true);
+            });
+            let ink = |x: usize, y: usize| c.px[y * c.w + x] != [255, 255, 255];
+            let rows = |x: usize| -> (usize, usize) {
+                let ys: Vec<usize> = (0..c.h).filter(|&y| ink(x, y)).collect();
+                (ys[0], *ys.last().unwrap())
+            };
+            // Between the marks: the line alone, `w` rows. At the second mark's column: the ring's top and bottom rows.
+            let (l0, l1) = rows(48);
+            assert_eq!(l1 + 1 - l0, w, "{dpi} dpi: the line is {w} rows");
+            let mx = 35;
+            let (b0, b1) = rows(mx);
+            assert_eq!(b1 + 1 - b0, m, "{dpi} dpi: the ring's box is {m} rows");
+            assert_eq!(l0 + l1 + 1, b0 + b1 + 1, "{dpi} dpi: the line's rows lie at the middle of the ring's box");
+            // Columns: the ring's top row is symmetric about the box's middle, which is the pen's middle (the line's run
+            // `[x, x + w)` starts ⌊(w − 1) / 2⌋ before the rounded column).
+            let cols: Vec<usize> = (25..46).filter(|&x| ink(x, b0)).collect();
+            let (r0, r1) = (*cols.first().unwrap(), *cols.last().unwrap());
+            let mid_x = f64::from(((10.0 + 25.0_f32).round() - ((w as f32 - 1.0) / 2.0).floor() + w as f32 / 2.0) as f32);
+            assert_eq!((r0 + r1 + 1) as f64, 2.0 * mid_x, "{dpi} dpi: the ring is centred on the pen's column");
         }
         crate::dpi::set(96);
     }
