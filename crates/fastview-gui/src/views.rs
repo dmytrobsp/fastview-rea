@@ -51,8 +51,11 @@ impl App {
         // In the docking manager's list order: each block spans the space
         // the earlier ones left (`AdjustDockingLayout` `0x1008cd55`).
         roots.sort_by_key(|v| self.docks[v.unit].order);
-        for r in roots {
-            self.dock_container(ctx, r, &views);
+        let across = |e: crate::docking::Edge| matches!(e, crate::docking::Edge::Left | crate::docking::Edge::Right);
+        for (k, r) in roots.iter().enumerate() {
+            // The blocks after this one on a side edge keep their floor of the documents' room (#155).
+            let later = roots[k + 1..].iter().filter(|v| across(self.docks.edge(v.unit))).count();
+            self.dock_container(ctx, *r, &views, later);
         }
         let floating: Vec<DockView> = views.iter().copied().filter(|v| self.docks[v.unit].place == Place::Floating).collect();
         for v in floating {
@@ -206,7 +209,7 @@ impl App {
             } else {
                 2.0 * crate::dpi::measured(24.0, 30.0, 34.0)
             };
-            self.docks[u].slide_extent = Some((across - lost).max(crate::docking::SLIDE_MIN_PX));
+            self.docks[u].slide_extent = Some((across - lost).max(crate::dpi::s(crate::docking::SLIDE_MIN_PX)));
         }
         self.dock_leave(u);
     }
@@ -324,7 +327,7 @@ impl App {
                     let ink = if on { crate::theme::ACCENT } else { crate::theme::TEXT };
                     let g = ui.painter().layout_no_wrap(pane_title(p).to_string(), font, ink);
                     // An id per pane: the drag follows the tab when it moves.
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(g.size().x + crate::dpi::s(12.0), strip_h - 4.0), egui::Sense::hover());
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(g.size().x + crate::dpi::s(12.0), strip_h - crate::dpi::s(4.0)), egui::Sense::hover());
                     let r = ui.interact(rect, ui.id().with(("fv_pane_tab", p as u8)), egui::Sense::click_and_drag());
                     // A press on a tab (either button, the front one too)
                     // gives the group's pane the focus (clone: the tab
@@ -451,7 +454,8 @@ impl App {
             pnt.px_vline(r.left(), r.top()..=r.bottom() - 1.0, b);
             pnt.px_vline(r.right() - 1.0, r.top()..=r.bottom() - 1.0, b);
             let short = if p == Pane::Vector { 1.0 } else { 0.0 };
-            let inner = egui::Rect::from_min_max(r.min + egui::vec2(3.0, 3.0), r.max - egui::vec2(3.0, 1.0 + short));
+            let frame = crate::dpi::s(crate::docking::GROUP_FRAME_PX);
+            let inner = egui::Rect::from_min_max(r.min + egui::vec2(frame, frame), r.max - egui::vec2(frame, 1.0 + short));
             pnt.rect_filled(egui::Rect::from_min_max(inner.left_bottom(), egui::pos2(inner.right(), inner.bottom() + short)), 0.0, egui::Color32::WHITE);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(*ui.layout()));
             let menu = self.pane_window(&mut child, p);
@@ -535,7 +539,7 @@ impl App {
         }
         let next = self.tab_order.into_iter().find(|&q| q != pulled && v.mask[q as usize]).unwrap_or(v.unit);
         let origin = Self::float_origin(ctx);
-        let grab = egui::vec2(4.0, 27.0);
+        let grab = crate::docking::tab_float_grab();
         let size = self.docks[pulled].float_at(origin).size();
         self.docks.float_tab(pulled, v.unit, next, egui::Rect::from_min_size(now - grab, size));
         self.dock_drag = Some((pulled, grab));
@@ -543,7 +547,7 @@ impl App {
 
     /// A docked container on its frame edge holding the group `h` and the
     /// groups beside it.
-    fn dock_container(&mut self, ctx: &egui::Context, h: DockView, views: &[DockView]) {
+    fn dock_container(&mut self, ctx: &egui::Context, h: DockView, views: &[DockView], later: usize) {
         use crate::docking::Edge;
         let edge = self.docks.edge(h.unit);
         let hd = self.docks[h.unit];
@@ -564,7 +568,7 @@ impl App {
         let across = matches!(edge, Edge::Left | Edge::Right);
         let mut ext = match hd.extent {
             Some(e) => e,
-            None if !across && (inside.len() > 1 || natural > 200.0) => 300.0,
+            None if !across && (inside.len() > 1 || natural > crate::dpi::s(200.0)) => crate::dpi::s(300.0),
             None => natural,
         };
         // Docked at its create size (no saved one), a block is capped once
@@ -575,10 +579,16 @@ impl App {
         if hd.extent.is_none() {
             let avail = ctx.available_rect();
             ext = crate::docking::start_extent(ext, if across { avail.width() } else { avail.height() });
+            if across {
+                ext = crate::docking::keep_mdi_room(ext, avail.width(), later);
+            }
             self.docks[h.unit].extent = Some(ext);
         }
         let body = |app: &mut App, ui: &mut egui::Ui| app.dock_slot(ui, h, edge, &parents);
         let strip = crate::theme::SPLITTER;
+        // The divider strip (4 px at 100 %) and the least a block keeps beside the frame's edge.
+        let div = crate::dpi::s(crate::docking::DIVIDER_PX);
+        let least = crate::dpi::s(6.0);
         match edge {
             Edge::Left | Edge::Right => {
                 let p = if edge == Edge::Left { egui::SidePanel::left(id) } else { egui::SidePanel::right(id) };
@@ -586,8 +596,8 @@ impl App {
                 // divider goes as far as the pointer takes it (VM): the
                 // block down to its strip and 2 px, the document area down
                 // to 4 px.
-                let range = 6.0..=(ctx.available_rect().width() - 4.0).max(6.0);
-                let size = grip_size(ctx, id, ext + 4.0, range.clone());
+                let range = least..=(ctx.available_rect().width() - div).max(least);
+                let size = grip_size(ctx, id, ext + div, range.clone());
                 let mut dragged = None;
                 p.resizable(false).show_separator_line(false).frame(dock_frame(strip, edge)).exact_width(size).show(ctx, |ui| {
                     dragged = grip(ui, id, edge, size, range);
@@ -598,13 +608,13 @@ impl App {
                 // which changes when the neighbour takes the block over:
                 // #127) — never a clamp to the room the frame leaves.
                 if let Some(n) = dragged {
-                    self.docks[h.unit].extent = Some(n - 4.0);
+                    self.docks[h.unit].extent = Some(n - div);
                 }
             }
             Edge::Top | Edge::Bottom => {
                 let p = if edge == Edge::Top { egui::TopBottomPanel::top(id) } else { egui::TopBottomPanel::bottom(id) };
-                let range = 6.0..=(ctx.available_rect().height() - 4.0).max(6.0);
-                let size = grip_size(ctx, id, ext + 4.0, range.clone());
+                let range = least..=(ctx.available_rect().height() - div).max(least);
+                let size = grip_size(ctx, id, ext + div, range.clone());
                 let mut dragged = None;
                 p.resizable(false).show_separator_line(false).frame(dock_frame(strip, edge)).exact_height(size).show(ctx, |ui| {
                     dragged = grip(ui, id, edge, size, range);
@@ -615,7 +625,7 @@ impl App {
                 // which changes when the neighbour takes the block over:
                 // #127) — never a clamp to the room the frame leaves.
                 if let Some(n) = dragged {
-                    self.docks[h.unit].extent = Some(n - 4.0);
+                    self.docks[h.unit].extent = Some(n - div);
                 }
             }
         }
@@ -635,8 +645,10 @@ impl App {
                 Edge::Top | Edge::Bottom => {
                     let p = if side == Edge::Top { egui::TopBottomPanel::top(inner) } else { egui::TopBottomPanel::bottom(inner) };
                     let d = wd.extent.unwrap_or_else(|| w.natural().min(full.y / 2.0));
-                    let gap = if side == Edge::Top { egui::Margin { bottom: 4.0, ..Default::default() } } else { egui::Margin { top: 4.0, ..Default::default() } };
-                    let range = 80.0..=(full.y - 120.0).max(80.0);
+                    let slot_gap = crate::dpi::s(crate::docking::SLOT_GAP_PX);
+                    let gap = if side == Edge::Top { egui::Margin { bottom: slot_gap, ..Default::default() } } else { egui::Margin { top: slot_gap, ..Default::default() } };
+                    let (lo, far) = (crate::dpi::s(80.0), crate::dpi::s(120.0));
+                    let range = lo..=(full.y - far).max(lo);
                     let size = grip_size(ui.ctx(), inner, d, range.clone());
                     p.resizable(false).show_separator_line(false).frame(egui::Frame::none().fill(crate::theme::SPLITTER).inner_margin(gap)).exact_height(size).show_inside(ui, |ui| {
                         grip(ui, inner, side, size, range);
@@ -648,8 +660,10 @@ impl App {
                     let d = wd.extent.unwrap_or(full.x / 2.0);
                     // The panes beside each other: 4 px of the splitter brush
                     // between them (VM).
-                    let gap = if side == Edge::Left { egui::Margin { right: 4.0, ..Default::default() } } else { egui::Margin { left: 4.0, ..Default::default() } };
-                    let range = 120.0..=(full.x - 120.0).max(120.0);
+                    let slot_gap = crate::dpi::s(crate::docking::SLOT_GAP_PX);
+                    let gap = if side == Edge::Left { egui::Margin { right: slot_gap, ..Default::default() } } else { egui::Margin { left: slot_gap, ..Default::default() } };
+                    let far = crate::dpi::s(120.0);
+                    let range = far..=(full.x - far).max(far);
                     let size = grip_size(ui.ctx(), inner, d, range.clone());
                     p.resizable(false).show_separator_line(false).frame(egui::Frame::none().fill(crate::theme::SPLITTER).inner_margin(gap)).exact_width(size).show_inside(ui, |ui| {
                         grip(ui, inner, side, size, range);
@@ -681,7 +695,7 @@ impl App {
         // the left and top edges apart from the size) are off; the caption
         // moves it (`dock_drag`), `float_edges` below resizes it from all
         // eight edges and corners (#320).
-        let min_outer = egui::vec2(200.0, 150.0);
+        let min_outer = egui::vec2(crate::dpi::s(200.0), crate::dpi::s(150.0));
         let mut resized: Option<(egui::Rect, [bool; 4])> = None;
         // While a drag moves the left and / or top edge the window is placed
         // by the opposite corner, so whatever size the content claims the
@@ -1063,7 +1077,7 @@ impl App {
                     Edge::Top => screen.height(),
                 } - divider - 2.0 * crate::dpi::s(23.0);
                 let now = d.slide_extent.unwrap_or_else(|| v.natural());
-                self.docks[v.unit].slide_extent = Some((now + grow).clamp(crate::docking::SLIDE_MIN_PX, room.max(crate::docking::SLIDE_MIN_PX)));
+                self.docks[v.unit].slide_extent = Some((now + grow).clamp(crate::dpi::s(crate::docking::SLIDE_MIN_PX), room.max(crate::dpi::s(crate::docking::SLIDE_MIN_PX))));
                 ctx.request_repaint();
             }
         }
@@ -1177,7 +1191,7 @@ impl App {
         // frame edge (outer) or the document area (inner) as thick as the
         // floating window, beside a pane min(that, half the pane), into a
         // pane the pane less a tab strip.
-        let fsize = self.docks[unit].float_rect.map_or(egui::vec2(200.0, 200.0), |r| r.size());
+        let fsize = self.docks[unit].float_rect.map_or(self.docks[unit].create_size(), |r| r.size());
         if let Some(d) = hot {
             let along = |r: egui::Rect, e: Edge, x: f32| match e {
                 Edge::Left => egui::Rect::from_min_max(r.min, egui::pos2(r.left() + x, r.bottom())),
@@ -1186,7 +1200,7 @@ impl App {
                 Edge::Bottom => egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - x), r.max),
             };
             let fill = crate::theme::ACCENT.gamma_multiply(0.24);
-            let stroke = egui::Stroke::new(2.0f32, crate::theme::ACCENT);
+            let stroke = egui::Stroke::new(crate::dpi::s(2.0), crate::theme::ACCENT);
             match (d, host) {
                 (Drop::Edge(e, outer), _) => {
                     let base = if outer { client } else { docs };
@@ -1198,9 +1212,9 @@ impl App {
                 (Drop::Tab, Some(h)) => {
                     // The target less a bottom tab strip with a 40 px tab
                     // 10 px in (`0x100962d3`).
-                    let strip = 20.0;
+                    let strip = crate::dpi::measured(20.0, 26.0, 30.0);
                     painter.rect(egui::Rect::from_min_max(h.min, egui::pos2(h.right(), h.bottom() - strip)), 0.0, fill, stroke);
-                    let tab = egui::Rect::from_min_size(egui::pos2(h.left() + 10.0, h.bottom() - strip), egui::vec2(40.0f32.min(h.width() - 14.0), strip));
+                    let tab = egui::Rect::from_min_size(egui::pos2(h.left() + crate::dpi::s(10.0), h.bottom() - strip), egui::vec2(crate::dpi::s(40.0).min(h.width() - crate::dpi::s(14.0)), strip));
                     painter.rect(tab, 0.0, fill, stroke);
                 }
                 _ => {}
@@ -1390,14 +1404,14 @@ impl App {
             // top — round the view's sunken client edge (VM: (160,
             // 160, 160) / (105, 105, 105) at the top and left, white /
             // (227, 227, 227) at the right and bottom).
-            .frame(egui::Frame::none().inner_margin(egui::Margin { left: 2.0, right: 2.0, top: 1.0, bottom: 2.0 }))
+            .frame(egui::Frame::none().inner_margin(egui::Margin { left: crate::dpi::s(2.0), right: crate::dpi::s(2.0), top: 1.0, bottom: crate::dpi::s(2.0) }))
             .show_inside(ui, |ui| {
                 // The frame's colour runs along the diagonal from
                 // the tab's colour at the top left to 35 lighter per
                 // channel at the bottom right (VM: (255, 220, 120) →
                 // (255, 254, 155)).
                 let m = ui.max_rect();
-                let fr = egui::Rect::from_min_max(m.min - egui::vec2(2.0, 1.0), m.max + egui::vec2(2.0, 2.0));
+                let fr = egui::Rect::from_min_max(m.min - egui::vec2(crate::dpi::s(2.0), 1.0), m.max + egui::vec2(crate::dpi::s(2.0), crate::dpi::s(2.0)));
                 let base = egui::Color32::from_rgb(r, g, b);
                 let shade = |t: f32| {
                     let up = |c: u8| (c as f32 + 35.0 * t).round().min(255.0) as u8;
@@ -1413,7 +1427,7 @@ impl App {
                 mesh.add_triangle(0, 2, 3);
                 ui.painter().add(egui::Shape::mesh(mesh));
                 let edge = ui.available_rect_before_wrap();
-                egui::Frame::none().fill(ui.visuals().panel_fill).inner_margin(egui::Margin::same(2.0)).show(ui, |ui| {
+                egui::Frame::none().fill(ui.visuals().panel_fill).inner_margin(egui::Margin::same(crate::dpi::s(2.0))).show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
                     if self.print.preview.is_some() && front_is_active {
                         self.preview_ui(ui);
@@ -1437,7 +1451,8 @@ impl App {
     fn group_edge(&mut self, ui: &mut egui::Ui, g: usize) {
         let win = self.mdi_wins[g];
         let v = self.mdi_vertical;
-        let strip = if v { egui::Rect::from_min_max(egui::pos2(win.right() - 5.0, win.top()), win.max) } else { egui::Rect::from_min_max(egui::pos2(win.left(), win.bottom() - 5.0), win.max) };
+        let w = crate::mdi::edge_w();
+        let strip = if v { egui::Rect::from_min_max(egui::pos2(win.right() - w, win.top()), win.max) } else { egui::Rect::from_min_max(egui::pos2(win.left(), win.bottom() - w), win.max) };
         let pal = crate::theme::palette();
         let (line, face) = (pal.line, pal.sunken);
         ui.painter().rect_filled(strip, 0.0, face);
@@ -1456,11 +1471,12 @@ impl App {
                 // The halftone bar (`0x1013f622`), kept within 40 px of the
                 // neighbours' far ends.
                 let span = win.union(self.mdi_wins[g + 1]);
+                let zone = crate::mdi::zone();
                 let bar = if v {
-                    let x = (strip.left() + d).clamp(span.left() + 40.0, span.right() - 40.0 - 5.0);
+                    let x = (strip.left() + d).clamp(span.left() + zone, span.right() - zone - w);
                     egui::Rect::from_min_size(egui::pos2(x, strip.top()), strip.size())
                 } else {
-                    let y = (strip.top() + d).clamp(span.top() + 40.0, span.bottom() - 40.0 - 5.0);
+                    let y = (strip.top() + d).clamp(span.top() + zone, span.bottom() - zone - w);
                     egui::Rect::from_min_size(egui::pos2(strip.left(), y), strip.size())
                 };
                 halftone(ui.ctx(), bar, None);
@@ -1576,7 +1592,7 @@ impl App {
             // The splitter: a 1 px `LINE` line under the grid,
             // then 5 px of the frame's splitter brush (`0x438110`).
             ui.spacing_mut().item_spacing.y = 0.0;
-            let (strip, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), egui::Sense::hover());
+            let (strip, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), plane_strip_h()), egui::Sense::hover());
             ui.painter().rect_filled(strip, 0.0, strip_col);
             ui.painter().px_hline(strip.x_range(), strip.top(), egui::Stroke::new(1.0f32, crate::theme::LINE));
             // The plane window: its border at the sides and bottom (its top
@@ -1584,7 +1600,8 @@ impl App {
             // toolbar (VM); the plane drawn in its client area.
             // The plane window begins under the line: its top 5 rows are
             // the splitter's brush, which its layout counts (VM: the cells
-            // from line + 11, not + 16).
+            // from line + 11, not + 16). The diagrams reserve those rows as
+            // `s(5)` (unit B), so the strip is the line plus `s(5)`.
             let outer = ui.available_rect_before_wrap();
             let client = egui::Rect::from_min_max(egui::pos2(outer.left() + 1.0, strip.top() + 1.0), egui::pos2(outer.right() - 2.0, outer.bottom() - 1.0));
             self.pane_canvas.push((pane, client));
@@ -2017,11 +2034,7 @@ pub(crate) struct DockView {
 impl DockView {
     /// Its create size across its edge: 500, Частотная alone 200.
     fn natural(&self) -> f32 {
-        if self.mask == [false, false, false, true] {
-            200.0
-        } else {
-            500.0
-        }
+        crate::dpi::s(if self.mask == [false, false, false, true] { 200.0 } else { 500.0 })
     }
 }
 
@@ -2047,7 +2060,7 @@ fn float_edges(ui: &mut egui::Ui, unit: crate::docking::Unit, r: egui::Rect, min
     let ctx = ui.ctx().clone();
     // The zones lie partly in the window's frame, outside the content's clip.
     ui.set_clip_rect(ctx.screen_rect());
-    let (side, corner) = { let i = &ctx.style().interaction; (i.resize_grab_radius_side, i.resize_grab_radius_corner) };
+    let (side, corner) = { let i = &ctx.style().interaction; (crate::dpi::s(i.resize_grab_radius_side), crate::dpi::s(i.resize_grab_radius_corner)) };
     let base = egui::Id::new(("fv_float_edge", unit));
     let start_id = base.with("start");
     let min_id = egui::Id::new(("fv_float_content_min", unit));
@@ -2208,11 +2221,12 @@ fn grip_size(ctx: &egui::Context, id: egui::Id, default: f32, range: std::ops::R
 fn grip(ui: &mut egui::Ui, id: egui::Id, edge: crate::docking::Edge, size: f32, range: std::ops::RangeInclusive<f32>) -> Option<f32> {
     use crate::docking::Edge;
     let c = ui.max_rect();
+    let div = crate::dpi::s(crate::docking::DIVIDER_PX);
     let (strip, sign) = match edge {
-        Edge::Right => (egui::Rect::from_min_max(egui::pos2(c.left() - 4.0, c.top()), egui::pos2(c.left(), c.bottom())), egui::vec2(-1.0, 0.0)),
-        Edge::Left => (egui::Rect::from_min_max(egui::pos2(c.right(), c.top()), egui::pos2(c.right() + 4.0, c.bottom())), egui::vec2(1.0, 0.0)),
-        Edge::Bottom => (egui::Rect::from_min_max(egui::pos2(c.left(), c.top() - 4.0), egui::pos2(c.right(), c.top())), egui::vec2(0.0, -1.0)),
-        Edge::Top => (egui::Rect::from_min_max(egui::pos2(c.left(), c.bottom()), egui::pos2(c.right(), c.bottom() + 4.0)), egui::vec2(0.0, 1.0)),
+        Edge::Right => (egui::Rect::from_min_max(egui::pos2(c.left() - div, c.top()), egui::pos2(c.left(), c.bottom())), egui::vec2(-1.0, 0.0)),
+        Edge::Left => (egui::Rect::from_min_max(egui::pos2(c.right(), c.top()), egui::pos2(c.right() + div, c.bottom())), egui::vec2(1.0, 0.0)),
+        Edge::Bottom => (egui::Rect::from_min_max(egui::pos2(c.left(), c.top() - div), egui::pos2(c.right(), c.top())), egui::vec2(0.0, -1.0)),
+        Edge::Top => (egui::Rect::from_min_max(egui::pos2(c.left(), c.bottom()), egui::pos2(c.right(), c.bottom() + div)), egui::vec2(0.0, 1.0)),
     };
     let resp = ui.interact(strip, id.with("grip"), egui::Sense::drag());
     if resp.hovered() || resp.dragged() {
@@ -2234,24 +2248,25 @@ fn dock_marker(p: &egui::Painter, r: egui::Rect, d: crate::docking::Drop, on: bo
     use crate::docking::{Drop, Edge};
     use crate::theme::{ACCENT, BORDER, CHECKED, WINDOW};
     use egui::pos2;
-    let r = r.shrink(2.0);
+    let s = crate::dpi::s;
+    let r = r.shrink(s(2.0));
     p.rect_filled(r, crate::theme::RADIUS, if on { CHECKED } else { WINDOW });
     p.rect_stroke(r, crate::theme::RADIUS, egui::Stroke::new(1.0f32, if on { ACCENT } else { BORDER }));
     let ink = ACCENT;
-    let (c, h) = (r.center(), 5.0);
+    let (c, h, gap) = (r.center(), s(5.0), s(7.0));
     let edge = match d {
         Drop::Edge(e, _) | Drop::Beside(e) => Some(e),
         Drop::Tab => None,
     };
     let tri = match edge {
-        Some(Edge::Top) => [pos2(c.x - h, r.bottom() - 7.0), pos2(c.x + h, r.bottom() - 7.0), pos2(c.x, r.bottom() - 7.0 - h)],
-        Some(Edge::Bottom) => [pos2(c.x - h, r.top() + 7.0), pos2(c.x + h, r.top() + 7.0), pos2(c.x, r.top() + 7.0 + h)],
-        Some(Edge::Left) => [pos2(r.right() - 7.0, c.y - h), pos2(r.right() - 7.0, c.y + h), pos2(r.right() - 7.0 - h, c.y)],
-        Some(Edge::Right) => [pos2(r.left() + 7.0, c.y - h), pos2(r.left() + 7.0, c.y + h), pos2(r.left() + 7.0 + h, c.y)],
+        Some(Edge::Top) => [pos2(c.x - h, r.bottom() - gap), pos2(c.x + h, r.bottom() - gap), pos2(c.x, r.bottom() - gap - h)],
+        Some(Edge::Bottom) => [pos2(c.x - h, r.top() + gap), pos2(c.x + h, r.top() + gap), pos2(c.x, r.top() + gap + h)],
+        Some(Edge::Left) => [pos2(r.right() - gap, c.y - h), pos2(r.right() - gap, c.y + h), pos2(r.right() - gap - h, c.y)],
+        Some(Edge::Right) => [pos2(r.left() + gap, c.y - h), pos2(r.left() + gap, c.y + h), pos2(r.left() + gap + h, c.y)],
         None => {
-            let w = egui::Rect::from_center_size(c, egui::vec2(16.0, 14.0));
+            let w = egui::Rect::from_center_size(c, egui::vec2(s(16.0), s(14.0)));
             p.rect(w, 0.0, WINDOW, egui::Stroke::new(1.0f32, ink));
-            p.rect_filled(egui::Rect::from_min_size(w.min, egui::vec2(16.0, 3.0)), 0.0, ink);
+            p.rect_filled(egui::Rect::from_min_size(w.min, egui::vec2(s(16.0), s(3.0))), 0.0, ink);
             return;
         }
     };
@@ -2260,7 +2275,7 @@ fn dock_marker(p: &egui::Painter, r: egui::Rect, d: crate::docking::Drop, on: bo
 
 fn dock_frame(strip: egui::Color32, edge: crate::docking::Edge) -> egui::Frame {
     use crate::docking::Edge;
-    let m = |e: Edge| if e == edge { 4.0 } else { 0.0 };
+    let m = |e: Edge| if e == edge { crate::dpi::s(crate::docking::DIVIDER_PX) } else { 0.0 };
     // The strip is on the inner side: a right-docked container's left.
     let margin = egui::Margin { left: m(Edge::Right), right: m(Edge::Left), top: m(Edge::Bottom), bottom: m(Edge::Top) };
     egui::Frame::none().fill(strip).inner_margin(margin)
@@ -2291,7 +2306,7 @@ fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pin
     use crate::dpi::s;
     // 29 / 33 px at 125 % / 150 % (VM: MFC's caption from the system
     // font), its font, inset and buttons grown with it.
-    let h = crate::dpi::measured(20.0, 29.0, 33.0);
+    let h = crate::docking::pane_caption_h();
     let mut act = CaptionAct::default();
     // The caption takes double-clicks and drags; registered first, so its
     // buttons, drawn over it, keep their clicks.
@@ -2378,7 +2393,7 @@ fn strip_button(p: &egui::Painter, rect: egui::Rect, title: &str, vertical: bool
     p.rect_stroke(rect, 0.0, egui::Stroke::new(1.0f32, if on { ACCENT } else { BORDER }));
     // A stub's title starts at its edge and is cut by it.
     let text = p.with_clip_rect(rect);
-    let lead = if front { 8.0 } else { 3.0 };
+    let lead = crate::dpi::s(if front { 8.0 } else { 3.0 });
     if vertical {
         let at = egui::pos2(rect.center().x + galley.size().y / 2.0, rect.top() + lead);
         text.add(egui::epaint::TextShape::new(at, galley, TEXT).with_angle(std::f32::consts::FRAC_PI_2));
@@ -2471,5 +2486,30 @@ mod pane_tests {
                 app.dispatch(Command::TogglePane(p));
             }
         }
+    }
+}
+
+/// The plane pane's splitter strip: the 1 px line plus the brush's `s(5)` rows, which the plane window's layout counts
+/// as `s(5)` too (so the side frame lines start where the brush ends, at every scale).
+fn plane_strip_h() -> f32 {
+    1.0 + crate::dpi::s(5.0)
+}
+
+#[cfg(test)]
+mod plane_strip_tests {
+    use super::*;
+
+    #[test]
+    fn the_plane_strip_is_a_hairline_plus_the_scaled_brush() {
+        for dpi in [96u32, 120, 158] {
+            crate::dpi::set(dpi);
+            assert_eq!(plane_strip_h(), 1.0 + crate::dpi::s(5.0), "dpi {dpi}");
+        }
+        crate::dpi::set(96);
+        assert_eq!(plane_strip_h(), 6.0);
+        crate::dpi::set(158);
+        assert_eq!(plane_strip_h(), 1.0 + crate::dpi::s(5.0));
+        assert!(plane_strip_h() > 6.0);
+        crate::dpi::set(96);
     }
 }

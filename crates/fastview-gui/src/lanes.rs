@@ -121,6 +121,18 @@ impl Row {
     }
 }
 
+/// Which window scroll bars the view `full` shows (horizontal, vertical), at the thread's display and channel-area
+/// scale: each bar only while there is something to scroll, each taking room from the other's test (seen on the VM).
+/// Without the horizontal bar: if the record fits, that layout stands. The one rule of the screen and of the print
+/// plan, which asks it at 100 % (`printout::osc_plan_100`).
+pub(crate) fn view_bars(full: Rect, content_h: f32, band: f32, n: usize, left_w: f32, f: f64) -> (bool, bool) {
+    let vbar_alone = content_h + band + 2.0 > full.height() && full.height() >= g::vbar_floor();
+    let plot_w = full.width() - if vbar_alone { scroll_w() } else { 0.0 };
+    let hbar_on = g::max_first(n, g::visible_count(plot_w, left_w, f)) > 0;
+    let client_h = full.height() - if hbar_on { scroll_h() } else { 0.0 };
+    (hbar_on, content_h + band + 2.0 > client_h && client_h >= g::vbar_floor())
+}
+
 /// Lane order and heights (`0x467ed0`, `0x460290`): visible analog channels
 /// (a group's members pulled together at its first member), computed
 /// channels, then digital channels; pending pasted lanes sit at their
@@ -329,7 +341,8 @@ impl OscView<'_> {
         let xs = t.xs(k, end, self.first, self.f);
         // The display cache (flags and mode over its own samples).
         let c = &self.doc.computed[j];
-        let pts: Vec<Pos2> = xs.iter().zip(k..end).map(|(&x, i)| Pos2::new(self.left + x, g::value_y(c.own_shown(i), top, h, range.0, range.1))).collect();
+        let vm = g::ValueMargins::now();
+        let pts: Vec<Pos2> = xs.iter().zip(k..end).map(|(&x, i)| Pos2::new(self.left + x, g::value_y_m(c.own_shown(i), top, h, range.0, range.1, vm))).collect();
         pp.add(Shape::line(pts.clone(), Stroke::new(1.0f32, color)));
         if self.f > 0.16 {
             for q in &pts {
@@ -953,7 +966,8 @@ fn draw_series(
     if last < first {
         return;
     }
-    let samples: Vec<(Pos2, bool)> = (first..=last).map(|k| (Pos2::new(x_of(k as f64), g::value_y(value(k), top, h, lo, hi)), value(k).is_finite())).collect();
+    let vm = g::ValueMargins::now();
+    let samples: Vec<(Pos2, bool)> = (first..=last).map(|k| (Pos2::new(x_of(k as f64), g::value_y_m(value(k), top, h, lo, hi, vm)), value(k).is_finite())).collect();
     let pts: Vec<Pos2> = samples.iter().map(|s| s.0).collect();
     // Aliased, as GDI's Polyline; the marks come after the line (`0x429b52`).
     if crate::scene::vector() {
@@ -1538,13 +1552,8 @@ impl App {
         // (seen on the VM: with the whole record and every lane in view
         // neither is shown); each takes room from the other's test.
         // Without the H bar: if the record fits, that layout stands.
-        let hbar_on = {
-            let vbar = content_h + band + 2.0 > full.height() && full.height() >= g::vbar_floor();
-            let plot_w = full.width() - if vbar { scroll_w() } else { 0.0 };
-            g::max_first(n, g::visible_count(plot_w, left_w, f)) > 0
-        };
+        let (hbar_on, vbar) = view_bars(full, content_h, band, n, left_w, f);
         let client = Rect::from_min_max(full.min, Pos2::new(full.right(), full.bottom() - if hbar_on { scroll_h() } else { 0.0 }));
-        let vbar = content_h + band + 2.0 > client.height() && client.height() >= g::vbar_floor();
         let plot_right = client.right() - if vbar { scroll_w() } else { 0.0 };
         self.view_rects = Some((full, Rect::from_min_max(client.min, Pos2::new(plot_right, client.bottom()))));
         let left = client.left() + left_w;
@@ -1607,13 +1616,15 @@ impl App {
             if !menu_busy && hover.is_some_and(|p| name_rect.contains(p) && p.y >= top && p.y < top + h) {
                 // A cut name: the full text in a tooltip (the name's own rectangle is the shown, cut text).
                 let name = lane_stats(doc, lane, doc.main_cursor).0;
-                let room = crate::laneheader::name_room(left_w, crate::laneheader::value_chars(doc));
-                if name.chars().count() > room {
+                if crate::laneheader::shown_name(ui.ctx(), doc, *lane, is_discrete(doc, r), &name, left_w).1 {
                     cut_hover = Some(name);
                 }
             }
             if let Some(p) = hover.filter(|p| !menu_busy && !is_discrete(doc, r) && p.x >= client.left() && p.x < left && p.y >= top && p.y < top + h) {
-                if let Some(full) = crate::laneheader::cut_stat_tip(doc, r, ui.ctx(), p.y - top) {
+                if let Some(full) = crate::laneheader::cut_stat_tip(doc, r, ui.ctx(), p.y - top, left_w) {
+                    cut_hover = Some(full);
+                }
+                if let Some(full) = crate::laneheader::cut_value_tip(doc, r, ui.ctx(), (p.x - client.left(), p.y - top), left_w, doc.main_cursor) {
                     cut_hover = Some(full);
                 }
             }
@@ -1864,7 +1875,7 @@ impl App {
             if let Some(li) = rows.iter().position(|r| r.has(Lane::Analog(chan))) {
                 let (top, h) = (tops[li], rows[li].h);
                 // The end stays on the lane (`0x45ec4e`: top..top + h − 1).
-                let y1 = pos.y.clamp(top, top + h - crate::dpi::zs(1.0));
+                let y1 = pos.y.clamp(top, top + h - 1.0);
                 if ui.input(|i| i.pointer.primary_down()) {
                     actions.push(Act::RectZoom(RectZoom::Dragging { chan, x, y0, y1 }));
                     // The rubber line with ±5 px end ticks.
@@ -2346,7 +2357,7 @@ impl App {
         let opened = egui::Id::new(("fv_rename_opened", i));
         let mut edit_rect = at;
         egui::Area::new(egui::Id::new("fv_rename").with(i)).order(egui::Order::Foreground).fixed_pos(at.min).show(ui.ctx(), |ui| {
-            let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(at.width().max(crate::dpi::zs(120.0))));
+            let r = ui.add(egui::TextEdit::singleline(&mut text).font(crate::laneheader::metrics().font).desired_width(at.width().max(crate::dpi::zs(120.0))));
             edit_rect = r.rect;
             // The edit takes the focus when it opens, not again.
             if ui.data(|d| d.get_temp::<bool>(opened).is_none()) {
@@ -5123,7 +5134,7 @@ mod menu_tests {
     fn the_name_takes_its_name_colour() {
         let mut h = Harness::new();
         let id = h.doc().osc.analog[0].id.clone();
-        let cut = crate::laneheader::cut_name(&id, crate::laneheader::name_room(h.app.view_left, crate::laneheader::value_chars(h.doc()))).0;
+        let cut = crate::laneheader::shown_name(&h.ctx, h.doc(), ChanKey::Analog(0), false, &id, h.app.view_left).0;
         let named = |h: &Harness| texts(h).into_iter().find(|(s, ..)| *s == cut).map(|t| t.1);
         assert_eq!(named(&h), Some(crate::theme::TEXT));
         h.app.active_doc_mut().unwrap().chans[0].name_color = Some(Color32::from_rgb(9, 8, 7));
@@ -6250,6 +6261,24 @@ mod menu_tests {
         crate::dpi::set(158);
         assert_eq!((g::wheel_px(120.0), vscroll_line()), (crate::dpi::zs(120.0), crate::dpi::zs(100.0)));
         crate::dpi::set(96);
+    }
+
+    /// A real wheel notch over the lanes moves the vertical scroll by the scaled notch: 120 px at 100 %, 240 at zoom 2
+    /// (the call site, not only `g::wheel_px`).
+    #[test]
+    fn a_wheel_notch_over_the_lanes_scrolls_by_the_scaled_notch() {
+        for (zoom, px) in [(1.0, 120.0), (2.0, 240.0)] {
+            crate::dpi::set(96);
+            crate::dpi::with_zoom(zoom, || {
+                let mut h = Harness::new();
+                h.app.y_analog = 400.0;
+                h.frame(vec![]);
+                h.frame(vec![]);
+                let at = h.row(0);
+                h.wheel(at, -1.0, egui::Modifiers::NONE);
+                assert_eq!(h.doc().vscroll, -px, "zoom {zoom}");
+            });
+        }
     }
 
     /// The frame's line widths are whole device pixels at every scale (`zs(1)`): the lane separators, the zero line

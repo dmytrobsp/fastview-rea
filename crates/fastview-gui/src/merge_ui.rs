@@ -884,7 +884,7 @@ impl App {
         // button (message-bar mode): hiding the bar undoes the paste while
         // a pasted channel is pending (`0x479960`, 57643). The layout is in
         // the bar window's coordinates, 4 px above and below the box.
-        let r = ui.max_rect().expand2(egui::vec2(0.0, 4.0));
+        let r = ui.max_rect().expand2(egui::vec2(0.0, crate::dpi::s(4.0)));
         // The bar's controls in the 9 pt UI font (12 px). At > 100 % the
         // places stay the app's pixels; the font and the combos' height
         // (Windows' from the font) follow the system DPI.
@@ -892,7 +892,9 @@ impl App {
         for st in [egui::TextStyle::Body, egui::TextStyle::Button] {
             ui.style_mut().text_styles.insert(st, egui::FontId::proportional(size));
         }
-        let at = |x: f32, y: f32, w: f32, h: f32| egui::Rect::from_min_size(r.min + egui::vec2(x, y), egui::vec2(w, if h == 21.0 { crate::dpi::s(21.0) } else { h }));
+        // Every length of the layout is at 100 % and grows with the display.
+        let s = crate::dpi::s;
+        let at = |x: f32, y: f32, w: f32, h: f32| egui::Rect::from_min_size(r.min + egui::vec2(s(x), s(y)), egui::vec2(s(w), s(h)));
         let font = egui::FontId::proportional(size);
         let ink = ui.visuals().text_color();
         // Win32 drop-down lists (VM: the text clipped at the button, no
@@ -933,9 +935,11 @@ impl App {
                 bar.ch2 = Some(i);
             }
         }
-        let w = r.width() - 20.0;
+        // The two buttons are placed from W, the width less 20 (both scaled): `back` px (at 100 %) left of it.
+        let w = r.width() - s(20.0);
+        let at_w = |back: f32, y: f32, bw: f32, h: f32| egui::Rect::from_min_size(r.min + egui::vec2(w - s(back), s(y)), egui::vec2(s(bw), s(h)));
         // The enabled ones take the focus when pressed (`track_copy_focus`).
-        self.focus_other.extend([at(110.0, 10.0, 170.0, 21.0), at(w - 220.0, 9.0, 100.0, 23.0), at(w - 110.0, 9.0, 100.0, 23.0)]);
+        self.focus_other.extend([at(110.0, 10.0, 170.0, 21.0), at_w(220.0, 9.0, 100.0, 23.0), at_w(110.0, 9.0, 100.0, 23.0)]);
         if on {
             self.focus_other.extend([at(350.0, 10.0, 90.0, 21.0), at(510.0, 10.0, 90.0, 21.0)]);
         }
@@ -946,24 +950,26 @@ impl App {
                 ui.memory_mut(|m| m.set_focus_lock_filter(b.id, egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true }));
             }
         };
-        let b = win_button(ui, at(w - 220.0, 9.0, 100.0, 23.0), &crate::i18n::tr("merge-sync"), false);
+        let b = win_button(ui, at_w(220.0, 9.0, 100.0, 23.0), &crate::i18n::tr("merge-sync"), false);
         lock(ui, &b);
         sync = b.clicked() || sync;
-        let b = win_button(ui, at(w - 110.0, 9.0, 100.0, 23.0), &crate::i18n::tr("merge-join"), false);
+        let b = win_button(ui, at_w(110.0, 9.0, 100.0, 23.0), &crate::i18n::tr("merge-join"), false);
         lock(ui, &b);
         // Space and Enter on it do nothing (clone, #182): only a click merges. (A later move of the
         // pointer off the button after a key press merges in the original, unexplained: not modelled.)
         join = (b.clicked() && ui.input(|i| i.pointer.any_click())) || join;
-        let text = r.shrink2(egui::vec2(15.0, 14.0));
+        let text = r.shrink2(egui::vec2(s(15.0), s(14.0)));
         // Each static cut at the control after it (VM, 150 %: «Синхрониза»
         // under the larger font).
         for (x, end, t) in [(15.0, 110.0, crate::i18n::tr("merge-sync")), (290.0, 350.0, crate::i18n::tr("merge-channel-1")), (450.0, 510.0, crate::i18n::tr("merge-channel-2"))] {
+            let (x, end) = (s(x), s(end));
             let clip = egui::Rect::from_min_max(egui::pos2(r.left() + x, r.top()), egui::pos2(r.left() + end, r.bottom())).intersect(ui.clip_rect());
             ui.painter().with_clip_rect(clip).text(egui::pos2(r.left() + x, text.top()), egui::Align2::LEFT_TOP, &t, font.clone(), ink);
         }
         ui.painter().text(egui::pos2(text.left(), text.bottom()), egui::Align2::LEFT_BOTTOM, &bar.status, font, ink);
         let close = crate::dialogs::caption_close(ui, ui.max_rect(), ui.id().with("fv_merge_close"));
-        bar.close = Some(egui::Rect::from_min_size(egui::pos2(ui.max_rect().right() - 20.0, ui.max_rect().top()), egui::vec2(17.0, 17.0)));
+        // Where `caption_close` draws it (20 px in from the bar's right, 17 square, at 100 %).
+        bar.close = Some(egui::Rect::from_min_size(egui::pos2(ui.max_rect().right() - s(20.0), ui.max_rect().top()), egui::Vec2::splat(s(17.0))));
         self.merge = Some(bar);
         if close {
             self.merge = None;

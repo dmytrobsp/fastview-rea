@@ -47,9 +47,18 @@ pub struct Slot {
     /// A dialog's slot: its width and font scale by the dialog base units (`dpi::dlg_x`, `dpi::dlg_font`) as the
     /// dialog templates do, not by `dpi::s` / `dpi::font`.
     pub dialog: bool,
+    /// A slot of the channel area (the lane header): its width and font follow the channel area's scale (display
+    /// scale times ribbon item 35, `dpi::zs` / `dpi::zfont`), not the chrome's.
+    pub area: bool,
 }
 
 impl Slot {
+    /// This slot belongs to the channel area (see [`Slot::area`]).
+    pub const fn area(mut self) -> Self {
+        self.area = true;
+        self
+    }
+
     pub fn face_note(&self) -> String {
         let f = match self.face {
             Face::Regular => "regular",
@@ -61,7 +70,7 @@ impl Slot {
 }
 
 const fn slot(key: &'static str, id: &'static str, place: &'static str, width: f32, face: Face, size: f32) -> Slot {
-    Slot { key, id, place, width, face, size, args: &[], dialog: false }
+    Slot { key, id, place, width, face, size, args: &[], dialog: false, area: false }
 }
 
 /// A big ribbon button's label (design 2: 82 wide, Inter 13): the room the text has inside the button (3 each side),
@@ -141,13 +150,13 @@ pub const SLOTS: &[Slot] = &[
     slot("menu-recent-title", "header", MENUHEAD, MENU.2, Face::Bold, MENU.1),
     slot("menu-print-title", "header", MENUHEAD, MENU.2, Face::Bold, MENU.1),
     slot("menu-extras-title", "header", MENUHEAD, MENU.2, Face::Bold, MENU.1),
-    slot("lane-stat-rms", "name-column", LANE_NAME, LANE_NAME_W, Face::Mono, 15.7),
-    slot("lane-stat-h1", "name-column", LANE_NAME, LANE_NAME_W, Face::Mono, 15.7),
-    slot("lane-stat-min", "name-column", LANE_NAME, LANE_NAME_W, Face::Mono, 15.7),
-    slot("lane-stat-max", "name-column", LANE_NAME, LANE_NAME_W, Face::Mono, 15.7),
-    slot("lane-toggle-dc", "marker", LANE_MARKER, 24.0, Face::Regular, 11.0),
-    slot("lane-toggle-invert", "marker", LANE_MARKER, 24.0, Face::Regular, 11.0),
-    slot("lane-toggle-rms", "marker", LANE_MARKER, 24.0, Face::Regular, 11.0),
+    slot("lane-stat-rms", "name-column", LANE_NAME, LANE_NAME_W, Face::Mono, 15.7).area(),
+    slot("lane-stat-h1", "name-column", LANE_NAME, LANE_NAME_W, Face::Mono, 15.7).area(),
+    slot("lane-stat-min", "name-column", LANE_NAME, LANE_NAME_W, Face::Mono, 15.7).area(),
+    slot("lane-stat-max", "name-column", LANE_NAME, LANE_NAME_W, Face::Mono, 15.7).area(),
+    slot("lane-toggle-dc", "marker", LANE_MARKER, 24.0, Face::Regular, 11.0).area(),
+    slot("lane-toggle-invert", "marker", LANE_MARKER, 24.0, Face::Regular, 11.0).area(),
+    slot("lane-toggle-rms", "marker", LANE_MARKER, 24.0, Face::Regular, 11.0).area(),
     slot("status-ready", "message", "the status bar, the message at its right end when nothing else is said", 90.0, Face::Regular, 12.0),
     Slot {
         key: "channels-selected",
@@ -158,6 +167,7 @@ pub const SLOTS: &[Slot] = &[
         size: 12.0,
         args: &[("count", 888.0)],
         dialog: false,
+        area: false,
     },
 ];
 
@@ -258,7 +268,7 @@ pub fn fit_slot(ctx: &egui::Context, s: &Slot) -> Fitted {
         return fit(ctx, &text, s.face, crate::dpi::dlg_font(s.size), crate::dpi::dlg_x(s.width));
     }
     // The channel header's slots follow the channel area's scale (display scale x ribbon item 35).
-    if s.id == "name-column" || s.id == "marker" {
+    if s.area {
         return fit(ctx, &text, s.face, crate::dpi::zfont(s.size), crate::dpi::zs(s.width));
     }
     fit(ctx, &text, s.face, crate::dpi::font(s.size), crate::dpi::s(s.width))
