@@ -448,3 +448,7 @@ vertical separators between the ribbon's groups, as drawn (§1).
   factor), or the heights of all selected lanes together when several are selected; (4) dragging the channel panel's
   right edge changes the panel width for all lanes at once (persisted as a view setting, in 100 % units; the 40 % cap and
   the plot's 60 % stay); header text size follows only the display scale and item 35, not the lane height.
+- 2026-12-11, the maintainer: lanes can be reordered by dragging. Dropping a dragged lane ON another lane's middle merges
+  them as today; dropping it BETWEEN lanes (near a border, with an insertion line shown) moves it there, including above
+  the first and below the last lane; several selected lanes move together keeping their order; the order is saved with
+  the other view state (`.set`).
