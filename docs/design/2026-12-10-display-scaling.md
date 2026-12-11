@@ -184,3 +184,6 @@ The revised design was approved («Затверджую, починай»).
 - 2026-12-10, unit A1: the print plan's width is the view's width less the scroll bars the view would have **at 100 %**
   (one shared function decides the bars for screen and plan), so a page printed today at 100 % is unchanged and no
   screen bar at another scale or zoom changes it (§3.4 said "without the vertical bar").
+- 2026-12-11, unit D: sample marks show while `25·f > zs(4)` (strictly greater: at 100 % exactly today's `f > 0.16`).
+- 2026-12-11, unit D: the device-pixel thresholds of §2 use `zs` only; off Windows (egui's `pixels_per_point` ≠ 1, e.g.
+  1.25 / 1.5 on Linux) a `zs(1)` pen is not a whole number of device pixels — as before this work; a follow-up issue.
