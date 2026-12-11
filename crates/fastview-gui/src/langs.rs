@@ -16,7 +16,7 @@
 //!   and opens the folder.
 
 use crate::app::App;
-use crate::i18n::{self, tr_args, Arg, LangIssue};
+use crate::i18n::{self, tr, tr_args, Arg, LangIssue};
 use std::path::PathBuf;
 
 /// The folders `<code>.ftl` files are read from: `languages/` in the settings folder, then next to the executable (the
@@ -163,7 +163,7 @@ impl App {
     /// [`Self::write_language_template`] into the `languages` folder `dir` (none: no settings folder).
     pub fn write_language_template_in(&mut self, dir: Option<PathBuf>) {
         let Some(dir) = dir else {
-            self.status = tr_args("language-template-failed", &[("message", "no settings folder".into())]);
+            self.status = tr_args("language-template-failed", &[("message", tr("language-template-no-folder").into())]);
             return;
         };
         self.status = match i18n::write_template(&dir.join("template").join("en.ftl")) {
@@ -296,7 +296,7 @@ mod tests {
         assert!(app.open_folder.is_none());
         assert_ne!(app.status, tr_args("language-template-written", &[("path", dir.join("blocked").display().to_string().into())]));
         app.write_language_template_in(None);
-        assert!(app.status.contains("no settings folder"), "{}", app.status);
+        assert!(app.status.contains(&tr("language-template-no-folder")), "{}", app.status);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

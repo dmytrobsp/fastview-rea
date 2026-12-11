@@ -25,7 +25,7 @@ pub enum HideKind {
 pub struct HideMemo {
     analog: Option<Remembered>,
     digital: Option<Remembered>,
-    unchanged: Vec<ChanKey>,
+    pub(crate) unchanged: Vec<ChanKey>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -325,7 +325,6 @@ impl Doc {
     // ---- the colour of a name (§3.1) ----
 
     /// The colour a channel's name is drawn in: its own, else [`NAME_COLOR`].
-    #[allow(dead_code)] // unit h (the lane header) reads it
     pub fn name_color_of(&self, k: ChanKey) -> Color32 {
         let own = match k {
             ChanKey::Analog(i) => self.chans.get(i).and_then(|c| c.name_color),
@@ -602,6 +601,29 @@ mod tests {
         app.dispatch(cmd.clone());
         assert!(app.is_checked(&cmd));
         app.active_doc_mut().unwrap().chans[2].visible = true;
+        assert!(!app.is_checked(&cmd));
+    }
+
+    /// Removing a formula channel moves the computed indices behind it: the lanes -C remembers are forgotten
+    /// instead of pointing at other lanes (final review, minor 6).
+    #[test]
+    fn minus_c_memory_is_dropped_when_channels_are_removed() {
+        let mut app = demo();
+        let cmd = Command::HideLanes(HideKind::Unchanged);
+        {
+            let d = app.active_doc_mut().unwrap();
+            let n = d.osc.time.len();
+            let wave: Vec<f64> = (0..n).map(|i| (i % 7) as f64).collect();
+            d.computed.push(crate::app::Computed::new("P".into(), "1".into(), wave, Color32::RED));
+            d.computed.push(crate::app::Computed::new("Q".into(), "1".into(), vec![0.0; n], Color32::BLUE));
+            d.channels_changed();
+        }
+        app.dispatch(cmd.clone());
+        assert!(doc(&app).hide_memo.unchanged.contains(&ChanKey::Computed(1)), "the constant formula lane is remembered");
+        assert!(app.active_doc_mut().unwrap().removing_channels(|d| {
+            d.computed.remove(0);
+        }));
+        assert!(doc(&app).hide_memo.unchanged.is_empty(), "the remembered indices moved: forgotten");
         assert!(!app.is_checked(&cmd));
     }
 
