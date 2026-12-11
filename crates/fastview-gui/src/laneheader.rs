@@ -352,13 +352,34 @@ pub fn value_chars(doc: &Doc) -> usize {
 /// interface language, with the longest SI prefix when the unit takes one), at least 1 and at most [`UNIT_CHARS`] (the
 /// readout cuts a unit there).
 pub fn unit_chars(doc: &Doc) -> usize {
+    use std::hash::{Hash, Hasher};
+    // Asked per painted lane and per frame: the answer is kept while the record's units, the language and the
+    // ADC-counts flags are as they were (the key is hashed from them, with no text lookup).
+    thread_local! {
+        static LAST: std::cell::Cell<Option<(u64, usize)>> = const { std::cell::Cell::new(None) };
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (doc.serial, crate::i18n::language()).hash(&mut h);
+    (0..doc.osc.analog.len()).for_each(|i| crate::lanes::analog_unit(doc, i).canon.hash(&mut h));
+    doc.computed.iter().for_each(|c| c.unit.hash(&mut h));
+    let key = h.finish();
+    if let Some((_, v)) = LAST.get().filter(|(k, _)| *k == key) {
+        return v;
+    }
+    let v = unit_chars_uncached(doc);
+    LAST.set(Some((key, v)));
+    v
+}
+
+/// [`unit_chars`] worked out from the texts. The longest prefix is looked up once, not per channel.
+fn unit_chars_uncached(doc: &Doc) -> usize {
     const PREFIXES: [&str; 8] = ["prefix-nano", "prefix-micro", "prefix-milli", "prefix-kilo", "prefix-mega", "prefix-giga", "prefix-tera", "prefix-peta"];
+    let prefix = PREFIXES.iter().map(|k| fvb_core::views::prefix_text(k, &crate::i18n::tr).chars().count()).max().unwrap_or(0);
     let widest = |u: fvb_core::units::Shown| {
         if u.canon.to_lowercase() == "none" {
             return 0;
         }
-        let base = u.text(&crate::i18n::tr).chars().count();
-        base + if fvb_core::views::si_unit(&u.canon) { PREFIXES.iter().map(|k| fvb_core::views::prefix_text(k, &crate::i18n::tr).chars().count()).max().unwrap_or(0) } else { 0 }
+        u.text(&crate::i18n::tr).chars().count() + if fvb_core::views::si_unit(&u.canon) { prefix } else { 0 }
     };
     let analog = (0..doc.osc.analog.len()).map(|i| widest(crate::lanes::analog_unit(doc, i)));
     let computed = doc.computed.iter().map(|c| widest(fvb_core::units::Shown::computed(&c.unit)));
@@ -1038,5 +1059,17 @@ mod tests {
             assert_eq!(fam_of(&name[..4]), Some(FontFamily::Name("mono-bold".into())), "analog name (print {print})");
             assert_eq!(fam_of("d"), Some(FontFamily::Name("mono-bold".into())), "discrete name (print {print})");
         }
+    }
+
+    /// The unit width is kept between calls but follows the record's units (the ADC-counts view has none).
+    #[test]
+    fn the_unit_width_is_cached_and_follows_the_units() {
+        let (mut doc, _) = sweep_docs().remove(0);
+        let wide = unit_chars(&doc);
+        assert_eq!(unit_chars(&doc), wide, "the second call is the cached one");
+        assert!(wide >= 2, "the demo's units take a prefix: {wide}");
+        doc.chans.iter_mut().for_each(|c| c.adc_counts = true);
+        doc.computed.clear();
+        assert_eq!(unit_chars(&doc), 1, "no unit text in the ADC-counts view: the cache did not outlive the change");
     }
 }

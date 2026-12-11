@@ -41,6 +41,13 @@ pub struct LaneResize {
     pub start_h: f32,
     /// The least height the dragged lane may take (100 % units): its header's need.
     pub min_h: f32,
+    /// The pointer has moved past the slack since the press: only then the height changes (a click changes nothing).
+    pub engaged: bool,
+    /// The modifiers of the press: a release without a move gives the press back as it was before the grip existed
+    /// (a header press selects the lane, a plot press places visor 1).
+    pub shift: bool,
+    pub ctrl: bool,
+    pub press: Pos2,
 }
 
 /// A panel-width drag under way: the pointer's x and the panel's width (px) at the press.
@@ -48,7 +55,14 @@ pub struct LaneResize {
 pub struct PanelResize {
     pub start_x: f32,
     pub start_w: f32,
+    pub engaged: bool,
+    pub shift: bool,
+    pub ctrl: bool,
+    pub press: Pos2,
 }
+
+/// How far the pointer must move from the press before a grip acts (100 % units), as the channel drag's slack.
+pub const GRIP_SLACK: f32 = 2.0;
 
 /// Can this lane's height be set (an analog or formula lane, not a pending pasted one or a discrete row)?
 pub fn resizable(doc: &Doc, r: &Row) -> bool {
@@ -115,6 +129,12 @@ pub fn insertion_y(rows: &[Row], tops: &[f32], slot: usize) -> f32 {
     if slot < rows.len() { tops[slot] } else { tops.last().copied().unwrap_or(0.0) + rows.last().map_or(0.0, |r| r.h) }
 }
 
+/// The per-lane view state an undo leaves alone (see [`Doc::lane_view_state`]).
+pub(crate) struct LaneViewState {
+    chans: Vec<(Option<f32>, Option<i32>)>,
+    computed: Vec<(String, Option<f32>, Option<i32>)>,
+}
+
 impl Doc {
     /// The lanes a height drag (or reset) on the lane with `members` acts on: every selected lane when it is one of
     /// them, else only it.
@@ -159,13 +179,54 @@ impl Doc {
         if !list.iter().any(|&k| !self.pending_lane(k) && self.lane_order_of(k).is_some()) {
             return list;
         }
+        let pending_before = |k: ChanKey| match k {
+            ChanKey::Computed(j) => self.computed.get(j).and_then(|c| c.before),
+            _ => None,
+        };
         let slots: Vec<usize> = (0..list.len()).filter(|&t| !self.pending_lane(list[t])).collect();
         let mut vals: Vec<ChanKey> = slots.iter().map(|&t| list[t]).collect();
         vals.sort_by_key(|&k| self.lane_order_of(k).unwrap_or(i32::MAX));
         for (&s, v) in slots.iter().zip(vals) {
             list[s] = v;
         }
+        // A pasted lane is drawn right before the channel it will be merged before, wherever that went.
+        let pend: Vec<ChanKey> = list.iter().copied().filter(|&k| self.pending_lane(k)).collect();
+        for p in pend {
+            if let Some(anchor) = pending_before(p).filter(|a| list.contains(a) && !self.pending_lane(*a)) {
+                list.retain(|&k| k != p);
+                let at = list.iter().position(|&k| k == anchor).unwrap_or(list.len());
+                list.insert(at, p);
+            }
+        }
         list
+    }
+
+    /// After a merge: the channels `merged` (which came in without a place) take the place their lane was drawn at,
+    /// right before `anchor`, when the lanes have places at all; every channel is ranked again from the order that gives.
+    pub fn rank_merged(&mut self, merged: &[ChanKey], anchor: Option<ChanKey>) {
+        let mut list = self.apply_lane_order(self.kind0_order());
+        if !list.iter().any(|&k| self.lane_order_of(k).is_some()) {
+            return;
+        }
+        if let Some(at) = anchor.and_then(|a| list.iter().position(|&k| k == a)) {
+            list.retain(|k| !merged.contains(k));
+            let at = list.iter().position(|&k| Some(k) == anchor).unwrap_or(at);
+            for (n, &m) in merged.iter().enumerate() {
+                list.insert(at + n, m);
+            }
+        }
+        self.set_ranks(&list);
+    }
+
+    fn set_ranks(&mut self, list: &[ChanKey]) {
+        let ranked: Vec<(usize, ChanKey)> = list.iter().copied().enumerate().filter(|(_, k)| !self.pending_lane(*k)).collect();
+        for (t, k) in ranked {
+            match k {
+                ChanKey::Analog(i) => self.chans[i].order = Some(t as i32),
+                ChanKey::Computed(j) => self.computed[j].order = Some(t as i32),
+                ChanKey::Digital(_) => {}
+            }
+        }
     }
 
     /// Moves the lanes of the channels `keys` (each lane with its group) before row `slot` of the lane layout
@@ -193,16 +254,32 @@ impl Doc {
         for (&s, &k) in spots.iter().zip(&flat) {
             next[s] = k;
         }
-        let changed = next != full || !full.iter().all(|&k| self.pending_lane(k) || self.lane_order_of(k).is_some());
-        let ranked: Vec<(usize, ChanKey)> = next.iter().copied().enumerate().filter(|(_, k)| !self.pending_lane(*k)).collect();
-        for (t, k) in ranked {
-            match k {
-                ChanKey::Analog(i) => self.chans[i].order = Some(t as i32),
-                ChanKey::Computed(j) => self.computed[j].order = Some(t as i32),
-                ChanKey::Digital(_) => {}
+        // Nothing moved: no place is written and the document is not touched.
+        if next == full {
+            return false;
+        }
+        self.set_ranks(&next);
+        true
+    }
+
+    /// What an undo restore must not take back: the lanes' heights and places are view state outside the undo history,
+    /// so they are read before the snapshot is put in and given again after it (computed channels by name).
+    pub(crate) fn lane_view_state(&self) -> LaneViewState {
+        LaneViewState {
+            chans: self.chans.iter().map(|c| (c.height, c.order)).collect(),
+            computed: self.computed.iter().map(|c| (c.name.clone(), c.height, c.order)).collect(),
+        }
+    }
+
+    pub(crate) fn put_lane_view_state(&mut self, s: &LaneViewState) {
+        for (c, &(h, o)) in self.chans.iter_mut().zip(&s.chans) {
+            (c.height, c.order) = (h, o);
+        }
+        for c in &mut self.computed {
+            if let Some((_, h, o)) = s.computed.iter().find(|(n, ..)| *n == c.name) {
+                (c.height, c.order) = (*h, *o);
             }
         }
-        changed
     }
 }
 
@@ -388,8 +465,36 @@ mod tests {
         let before = keys(&app);
         let first = before[0];
         let d = app.active_doc_mut().unwrap();
-        d.move_lanes(&[first], 0);
-        d.move_lanes(&[first], 1);
+        assert!(!d.move_lanes(&[first], 0) && !d.move_lanes(&[first], 1));
         assert_eq!(keys(&app), before);
+        assert!(app.active_doc().unwrap().chans.iter().all(|c| c.order.is_none()), "no place was written");
+    }
+
+    #[test]
+    fn an_undo_does_not_take_back_view_only_drags() {
+        crate::dpi::set(96);
+        let mut app = app3();
+        let analog: Vec<ChanKey> = keys(&app).into_iter().filter(|k| !matches!(k, ChanKey::Digital(_))).collect();
+        app.snapshot_undo();
+        {
+            let d = app.active_doc_mut().unwrap();
+            d.selection = [analog[0], analog[1]].into_iter().collect();
+            assert!(d.combine_selected());
+            d.selection.clear();
+        }
+        let y = app.y_analog;
+        let moved_key = *analog.last().unwrap();
+        {
+            let d = app.active_doc_mut().unwrap();
+            assert!(d.move_lanes(&[moved_key], 0));
+            d.set_lane_heights(&[vec![analog[2]]], 150.0, y);
+        }
+        let (ranks, heights) = (app.active_doc().unwrap().chans.iter().map(|c| c.order).collect::<Vec<_>>(), (app.active_doc().unwrap().height_factor(analog[2]), app.active_doc().unwrap().height_factor(moved_key)));
+        app.dispatch(Command::Undo);
+        let d = app.active_doc().unwrap();
+        assert!(d.chans[0].group.is_none() && d.chans[1].group.is_none(), "the combine was undone");
+        assert_eq!(d.chans.iter().map(|c| c.order).collect::<Vec<_>>(), ranks, "the places stay");
+        assert_eq!(keys(&app)[0], moved_key, "the moved lane is still first (the ungrouped lane shows again)");
+        assert_eq!((d.height_factor(analog[2]), d.height_factor(moved_key)), heights, "the heights stay");
     }
 }

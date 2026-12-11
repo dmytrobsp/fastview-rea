@@ -3570,6 +3570,8 @@ impl App {
     /// repaints (`0x45bf0f`); our derived caches (flagged values, RMS,
     /// phasors, pending lanes) are rebuilt from the restored record.
     fn restore(d: &mut Doc, s: DocSnapshot) {
+        // The lanes' heights and places are view state outside the undo history: an undo does not take them back.
+        let view = d.lane_view_state();
         d.osc = s.osc;
         d.chans = s.chans;
         d.computed = s.computed;
@@ -3580,6 +3582,7 @@ impl App {
         d.name_raw = s.name_raw;
         d.loose_defs = s.loose_defs;
         d.def_order = s.def_order;
+        d.put_lane_view_state(&view);
         d.sel_anchor = None;
         let last = d.osc.time.len().saturating_sub(1);
         for k in [&mut d.main_cursor, &mut d.aux_cursor, &mut d.v3_cursor, &mut d.first] {

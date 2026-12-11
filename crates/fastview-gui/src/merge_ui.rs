@@ -833,6 +833,9 @@ impl App {
         }
         d.computed.retain(|c| c.formula != PENDING);
         d.pending.clear();
+        // Lanes that have places (dragged by the mouse): the merged channels take the place their lane was drawn at.
+        let merged_keys: Vec<ChanKey> = (at_a..at_a + ka).filter(|&i| d.chans[i].merged_after.is_none()).map(ChanKey::Analog).collect();
+        d.rank_merged(&merged_keys, Some(ChanKey::Analog(at_a + ka)).filter(|_| at_a + ka < d.osc.analog.len()));
         d.recolor();
         d.channels_changed();
         d.merge_offset = 0.0;
@@ -1486,6 +1489,26 @@ mod tests {
         let d = app.active_doc().unwrap();
         assert_eq!(d.osc.analog.len(), n0 + 1);
         assert!(d.redo.is_empty() && d.undo.len() == 2);
+    }
+
+    /// A lane the mouse moved makes the pasted lane follow its anchor, and the merged channel keeps that place.
+    #[test]
+    fn a_pasted_lane_follows_its_anchor_after_a_reorder_and_the_merged_channel_keeps_the_place() {
+        let mut app = demo_app();
+        app.active_doc_mut().unwrap().selection = [ChanKey::Analog(1)].into();
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        let keys = |app: &App| crate::lanes::lane_layout(app.active_doc().unwrap(), 93.0).into_iter().map(|r| r.key).collect::<Vec<_>>();
+        let j = app.active_doc().unwrap().computed.iter().position(|c| c.formula == PENDING).unwrap();
+        assert!(app.active_doc_mut().unwrap().move_lanes(&[ChanKey::Analog(1)], 0));
+        let k = keys(&app);
+        let at = |k: &[ChanKey], x: ChanKey| k.iter().position(|&y| y == x).unwrap();
+        assert_eq!(at(&k, ChanKey::Computed(j)) + 1, at(&k, ChanKey::Analog(1)), "the pasted lane is right before its anchor: {k:?}");
+        app.active_doc_mut().unwrap().main_cursor = 5;
+        app.merge_records();
+        // The merged channel took index 1; its anchor is now channel 2.
+        let k = keys(&app);
+        assert_eq!(at(&k, ChanKey::Analog(1)) + 1, at(&k, ChanKey::Analog(2)), "the merged channel stays before the anchor: {k:?}");
     }
 
     #[test]
