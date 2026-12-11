@@ -437,3 +437,8 @@ vertical separators between the ribbon's groups, as drawn (§1).
   tooltip); they are switched on from the ribbon (21 / 22 / 16 on the selection) or the context menu; printed only
   while on, as before.
 - 2026-12-10: a group's marker shows while any member has the function on; its click turns it off on every member.
+- 2026-12-11, the maintainer (after the 165 % screenshots): (1) narrow windows collapse groups before shrinking buttons —
+  first «Діаграми» becomes one big drop-down button labelled «Діаграми» (its four diagrams in the list); «Канали» and
+  «Створити» stay big while they fit; buttons shrink only when collapsing is not enough (§1's narrow-window steps change
+  accordingly); (2) the title bar has the standard Windows caption height (the system caption metrics at the current
+  DPI, like other Windows programs), not the drawing's 49 pt scaled with the display.
