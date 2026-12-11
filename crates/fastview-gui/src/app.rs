@@ -952,9 +952,9 @@ pub struct Doc {
     /// The horizontal scroll bar's position (first sample, samples shown, record's, position) as the
     /// Shift+wheel left it (`0x45d990` sets the bar and leaves it); valid while those still hold.
     pub hscroll_pos: Option<(usize, usize, usize, usize, i64)>,
-    /// Horizontal scale `f` (`view+0xf0`, a power of two ≤ 1, 25·f px per
+    /// Horizontal scale `f` (`view+0xf0`, a power of two ≤ 1, `px_per_sample()·f` px per
     /// sample); `None` until the view first lays out (initial = stored
-    /// `View/XScale`, else twice the fit scale).
+    /// `View/XScale`, else twice the fit scale at 25 px a sample).
     pub xscale: Option<f64>,
     /// Vertical scroll offset of the lanes (`view+0xf8`, ≤ 0).
     pub vscroll: f32,
