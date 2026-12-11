@@ -38,13 +38,19 @@ pub struct PageSetup {
     /// Left, top, right, bottom.
     pub margins: [i32; 4],
     pub portrait: bool,
+    /// «Print at 100 %» (#395): the channel pages are laid out at item 35 = 100 %, the automatic panel width and no
+    /// lane height factors, as before they followed the screen. Off: they follow what the user chose on screen.
+    pub at_100: bool,
 }
 
 impl Default for PageSetup {
     fn default() -> Self {
-        PageSetup { margins: [2000; 4], portrait: true }
+        PageSetup { margins: [2000; 4], portrait: true, at_100: false }
     }
 }
+
+/// The key of [`PageSetup::at_100`] in the settings (beside the margins and the orientation).
+const AT_100_KEY: &str = "Print Parameters/Print At 100";
 
 const KEYS: [&str; 4] = ["Left Margin", "Top Margin", "Right Margin", "Bottom Margin"];
 
@@ -59,6 +65,7 @@ impl PageSetup {
         if let Some(o) = v.get("Print Parameters/Page Orientation").and_then(|x| x.parse::<i32>().ok()) {
             s.portrait = o != 2;
         }
+        s.at_100 = v.get(AT_100_KEY).is_some_and(|x| x.trim() == "1");
         s
     }
 
@@ -67,6 +74,7 @@ impl PageSetup {
             v.insert(format!("Print Parameters/{k}"), m.to_string());
         }
         v.insert("Print Parameters/Page Orientation".into(), if self.portrait { "1" } else { "2" }.into());
+        v.insert(AT_100_KEY.into(), if self.at_100 { "1" } else { "0" }.into());
     }
 
     /// The A4 sheet in mm, oriented.
@@ -238,6 +246,13 @@ pub struct OscPlan {
     pub client_w: f32,
     pub page_h: f32,
     pub pages: usize,
+    /// The channel-area scale (item 35) the page is laid out at: the screen's, or 1.0 under «Print at 100 %». The
+    /// display scale never enters (#395).
+    pub zoom: f32,
+    /// The panel width the user dragged, at 100 %; `None`: the automatic width (always under «Print at 100 %»).
+    pub panel_w: Option<f32>,
+    /// Whether the lanes' own height factors count (not under «Print at 100 %»).
+    pub lane_factors: bool,
 }
 
 /// A print job: the document, the device, the page setup, the page queue
@@ -327,23 +342,25 @@ thread_local! {
 impl App {
     /// The oscillogram plan of document `di` for a device (`0x4054b0`).
     pub fn osc_plan(&self, di: usize, dev: &Device, setup: &PageSetup) -> OscPlan {
-        // A page is laid out at 100 %, whatever the screen's display scale.
-        crate::dpi::with_dpi(96, || self.osc_plan_100(di, dev, setup))
+        // A page is laid out at the display scale 100 %, whatever the screen's, and at the screen's channel-area scale,
+        // panel width and lane heights unless «Print at 100 %» is on (#395).
+        let (zoom, panel_w, lane_factors) = if setup.at_100 { (1.0, None, false) } else { (crate::dpi::zoom(), self.panel_w, true) };
+        crate::dpi::with_dpi_zoom(96, zoom, || self.osc_plan_100(di, dev, setup, OscPlan { client_w: 0.0, page_h: 0.0, pages: 0, zoom, panel_w, lane_factors }))
     }
 
-    fn osc_plan_100(&self, di: usize, dev: &Device, setup: &PageSetup) -> OscPlan {
+    fn osc_plan_100(&self, di: usize, dev: &Device, setup: &PageSetup, scale: OscPlan) -> OscPlan {
         let d = &self.docs[di];
         let rmar = dev.margin_rect(setup);
         let k = dev.k();
         let band = g::ruler_h() + if d.diff_band { g::diff_band_h() } else { 0.0 };
-        let rows = lanes::lane_layout(d, self.y_analog);
+        let rows = lanes::lane_layout_with(d, self.y_analog, scale.lane_factors);
         // The view's client width, the vertical bar left out (`GetClientRect`, as #47 / #250 on screen): the bar the view
         // would have at 100 %. The whole layout of the screen (both bars, the panel, the visible samples) is asked again
         // here under `with_dpi(96)` from the view's full rectangle alone, so neither bar the screen shows, at its display
         // and channel-area scale, changes the printed page.
         let from_view = self.view_rects.filter(|(full, _)| full.width() > 1.0).map(|(full, _)| {
             let content: f32 = rows.iter().map(|r| r.h).sum();
-            let left_w = crate::laneheader::panel_width_in(d, full.width());
+            let left_w = crate::laneheader::panel_width_set(d, full.width(), scale.panel_w);
             let (_, vbar) = lanes::view_bars(full, content, band, d.osc.sample_count(), left_w, d.xscale.unwrap_or(1.0));
             full.width() - if vbar { lanes::scroll_w() } else { 0.0 }
         });
@@ -356,7 +373,7 @@ impl App {
         let r = w_scr / client_w;
         let page_h = (h_scr / r).floor().max(1.0);
         let heights: Vec<f32> = rows.iter().map(|r| r.h).collect();
-        OscPlan { client_w, page_h, pages: osc_page_count(&heights, band, page_h) }
+        OscPlan { client_w, page_h, pages: osc_page_count(&heights, band, page_h), ..scale }
     }
 
     /// The job of document `di` for its print ticks.
@@ -372,11 +389,11 @@ impl App {
 
     /// The print window's job (Windows, #263 §4.3): document `serial` (`None`: gone) on the window's page `dev` (its
     /// paper, orientation and resolution, `printmath::ticket_device`), the page setup's `margins` inside it, the
-    /// toggles' `ticks`.
+    /// toggles' `ticks` and «Print at 100 %» (`at_100`).
     #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn window_job(&self, serial: u64, dev: Device, margins: [i32; 4], ticks: [bool; 5]) -> Option<Job> {
+    pub fn window_job(&self, serial: u64, dev: Device, margins: [i32; 4], at_100: bool, ticks: [bool; 5]) -> Option<Job> {
         let di = self.docs.iter().position(|d| d.serial == serial)?;
-        let setup = PageSetup { margins, portrait: dev.sheet_mm.0 <= dev.sheet_mm.1 };
+        let setup = PageSetup { margins, portrait: dev.sheet_mm.0 <= dev.sheet_mm.1, at_100 };
         Some(self.print_job_ticked(di, dev, setup, ticks))
     }
 
@@ -448,7 +465,7 @@ impl App {
     /// Paint oscillogram slice `slice` of the stacked print image (`0x405970`
     /// with `Draw` in print mode) on a `client_w` × `page_h` screen (or the band of it from `y_off` down).
     fn paint_osc_slice(&self, ctx: &egui::Context, di: usize, plan: &OscPlan, slice: usize, y_off: f32) {
-        crate::dpi::with_dpi(96, || self.paint_osc_slice_100(ctx, di, plan, slice, y_off))
+        crate::dpi::with_dpi_zoom(96, plan.zoom, || self.paint_osc_slice_100(ctx, di, plan, slice, y_off))
     }
 
     fn paint_osc_slice_100(&self, ctx: &egui::Context, di: usize, plan: &OscPlan, slice: usize, y_off: f32) {
@@ -457,8 +474,8 @@ impl App {
         // `y_off`: the band's top within the slice, when the slice is drawn in bands.
         let dy = -(slice as f32) * plan.page_h - y_off;
         let total = plan.pages as f32 * plan.page_h;
-        let rows: Vec<Row> = lanes::lane_layout(doc, self.y_analog);
-        let left_w = crate::laneheader::panel_width_in(doc, plan.client_w);
+        let rows: Vec<Row> = lanes::lane_layout_with(doc, self.y_analog, plan.lane_factors);
+        let left_w = crate::laneheader::panel_width_set(doc, plan.client_w, plan.panel_w);
         let n = doc.osc.sample_count();
         let f = doc.xscale.unwrap_or(1.0);
         let (x0, right) = (0.0, plan.client_w);
@@ -1037,7 +1054,7 @@ pub mod printmath {
     /// overlap or leave the paper (comdlg32 refuses those itself; this is the same rule behind it).
     pub fn setup_from_result(old: &PageSetup, margins: [i32; 4], orientation: Option<i16>, paper: (f32, f32)) -> PageSetup {
         let portrait = orientation.map_or(old.portrait, portrait_from_dm);
-        let new = PageSetup { margins, portrait };
+        let new = PageSetup { margins, portrait, ..*old };
         if crate::print_ui::margins_invalid(margins.map(|m| m as f32 / 100.0), new.oriented(paper)) {
             *old
         } else {
@@ -1248,7 +1265,7 @@ pub mod printmath {
 
         #[test]
         fn margins_and_orientation_round_trip_through_the_dialog() {
-            let old = PageSetup { margins: [1234, 2345, 987, 1111], portrait: true };
+            let old = PageSetup { margins: [1234, 2345, 987, 1111], portrait: true, at_100: false };
             let a4 = (210.0, 297.0);
             for portrait in [true, false] {
                 let given = PageSetup { portrait, ..old };
@@ -1267,7 +1284,7 @@ pub mod printmath {
 
         #[test]
         fn margins_that_leave_the_paper_keep_the_old_ones() {
-            let old = PageSetup { margins: [1234, 2345, 987, 1111], portrait: true };
+            let old = PageSetup { margins: [1234, 2345, 987, 1111], portrait: true, at_100: false };
             let a4 = (210.0, 297.0);
             // Landscape turns the paper: 297 wide, 210 tall.
             let ok = setup_from_result(&old, [14000, 1000, 14000, 1000], Some(2), a4);
@@ -1320,7 +1337,7 @@ mod tests {
         app.persist = false;
         app.dispatch(Command::Demo);
         let serial = app.docs[0].serial;
-        let setup = PageSetup { margins: [1234, 987, 1111, 1500], portrait: true };
+        let setup = PageSetup { margins: [1234, 987, 1111, 1500], portrait: true, at_100: false };
         let a4 = crate::spool::Paper::whole("A4", A4_MM);
         let label = crate::spool::Paper::whole("Label", (25.0, 60.0));
         for (paper, want) in [(&a4, [91usize, 130]), (&a4, [300, 400]), (&a4, [1, 1]), (&label, [120, 280]), (&label, [10, 24])] {
@@ -1343,7 +1360,7 @@ mod tests {
         app.dispatch(Command::Demo);
         app.docs[0].print_ticks = [true, false, false, false, false];
         let serial = app.docs[0].serial;
-        let setup = PageSetup { margins: [1234, 987, 1111, 1500], portrait: true };
+        let setup = PageSetup { margins: [1234, 987, 1111, 1500], portrait: true, at_100: false };
         let a4 = crate::spool::Paper::whole("A4", A4_MM);
         let want = [301usize, 427];
         let count = || PREVIEW_SHEETS.with(std::cell::Cell::get);
@@ -1432,10 +1449,10 @@ mod tests {
         let whole = Rect::from_min_size(Pos2::ZERO, Vec2::new(1122.52, 793.7));
         let dev = printmath::ticket_device((1122.52, 793.7), whole, 600);
         let margins = [1234, 987, 1111, 1500];
-        let job = app.window_job(serial, dev, margins, [true, true, false, false, false]).expect("the document is there");
+        let job = app.window_job(serial, dev, margins, false, [true, true, false, false, false]).expect("the document is there");
         assert_eq!((job.setup.margins, job.setup.portrait, job.attrib_dpi), (margins, false, 600.0));
         assert_eq!(job.pages.last(), Some(&PageKind::Diagram(Pane::Frequency)), "the toggles' ticks, not the document's");
-        assert!(app.window_job(serial + 1, dev, margins, [true; 5]).is_none(), "a document that is gone");
+        assert!(app.window_job(serial + 1, dev, margins, false, [true; 5]).is_none(), "a document that is gone");
         // The window's preview page: 499 x 353 DIPs at 100 % and at 150 %; a page wider than the 110-dpi sheet.
         for want in [[499usize, 353], [749, 529], [1600, 1131]] {
             let c = app.window_preview(serial, &job, 0, want);
@@ -1448,7 +1465,7 @@ mod tests {
         // The print control's page: the vector scene (shapes only), one white sheet when nothing is ticked.
         let scene = app.window_scene(serial, &job, 0).unwrap();
         assert!(scene.layers.iter().all(|l| l.raster.is_none()) && !scene.layers.is_empty());
-        let none = app.window_job(serial, dev, margins, [false; 5]).unwrap();
+        let none = app.window_job(serial, dev, margins, false, [false; 5]).unwrap();
         let blank = app.window_scene(serial, &none, 0).unwrap();
         assert!(blank.layers.is_empty() && blank.size == (dev.w, dev.h));
         assert!(app.window_scene(serial + 1, &job, 0).is_none());
@@ -1471,7 +1488,7 @@ mod tests {
         assert_eq!(page_queue([true, true, false, true, true], 2), [PageKind::Osc(0), PageKind::Osc(1), PageKind::Diagram(Pane::Frequency), PageKind::Diagram(Pane::Circle), PageKind::Diagram(Pane::Differential)]);
         assert!(page_queue([false; 5], 3).is_empty());
         let mut v = std::collections::HashMap::new();
-        let s = PageSetup { margins: [1000, 1500, 2000, 2500], portrait: false };
+        let s = PageSetup { margins: [1000, 1500, 2000, 2500], portrait: false, at_100: false };
         s.store(&mut v);
         assert_eq!(v["Print Parameters/Page Orientation"], "2");
         assert_eq!(PageSetup::load(&v), s);
@@ -1885,11 +1902,11 @@ mod dump {
         let mut app = App::new();
         app.dispatch(Command::Demo);
         app.docs[0].print_ticks = [true, false, false, false, false];
-        let setup = PageSetup { margins: [21000, 2000, 0, 0], portrait: true };
+        let setup = PageSetup { margins: [21000, 2000, 0, 0], portrait: true, at_100: false };
         let job = app.print_job(0, Device::sheet(&setup, 110.0), setup);
         let c = app.render_page(&egui::FontDefinitions::default(), &job, 0, false);
         assert_eq!((c.w, c.h), (job.dev.w, job.dev.h), "the page is the sheet");
-        let setup = PageSetup { margins: [10450, 2000, 10450, 2000], portrait: true };
+        let setup = PageSetup { margins: [10450, 2000, 10450, 2000], portrait: true, at_100: false };
         let job = app.print_job(0, Device::sheet(&setup, 110.0), setup);
         let rdev = job.dev.margin_rect(&job.setup);
         assert!(rdev.width() >= 1.0 && rdev.height() >= 1.0, "a narrow, not an empty, rectangle");
@@ -1975,7 +1992,7 @@ mod dump {
     /// The panel width and the lane-height drag under way are screen state: a printed page lays the header out by its
     /// own width (design §3.7), so the same page comes out with and without them.
     #[test]
-    fn the_panel_width_and_a_drag_in_progress_do_not_change_a_printed_page() {
+    fn the_panel_width_and_a_drag_in_progress_do_not_change_a_page_printed_at_100() {
         crate::dpi::set(96);
         let page = |drag: bool| {
             let mut app = App::new();
@@ -1985,7 +2002,7 @@ mod dump {
                 app.panel_resize = Some(crate::lanesize::PanelResize { start_x: 10.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO });
                 app.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![vec![crate::app::ChanKey::Analog(0)]], start_y: 5.0, start_h: 90.0, min_h: 58.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO });
             }
-            let setup = PageSetup::default();
+            let setup = PageSetup { at_100: true, ..PageSetup::default() };
             let job = app.print_job(0, Device::sheet(&setup, 96.0), setup);
             let ctx = egui::Context::default();
             ctx.set_fonts(crate::app_fonts());
@@ -2023,7 +2040,7 @@ mod dump {
     /// point and printed paler. The supersampling is kept (the slice drawn in bands), its memory bounded.
     #[test]
     fn a_tall_narrow_slice_on_a_wide_view_keeps_full_supersampling_in_bounded_bands() {
-        let setup = PageSetup { margins: [8000, 2000, 8000, 2000], portrait: true };
+        let setup = PageSetup { margins: [8000, 2000, 8000, 2000], portrait: true, at_100: false };
         let dev = Device::sheet(&setup, 110.0);
         let rdev = dev.margin_rect(&setup);
         for view in [1800.0f32, 2560.0, 4000.0] {
@@ -2105,11 +2122,19 @@ mod dump {
         app.docs[0].main_cursor = 300;
         // A bottom-docked frequency pane as on screen (its aspect tiles the page).
         app.pane_canvas.push((crate::app::Pane::Frequency, Rect::from_min_size(Pos2::ZERO, Vec2::new(1300.0, 200.0))));
-        let setup = PageSetup::default();
+        // `FV_PRINT_ZOOM=1.5` (item 35), `FV_PRINT_AT_100=1` («Print at 100 %») and `FV_PRINT_PNG=<file.png>` (the first
+        // page as a picture, 120 dpi sheet) for looking at a page (#395).
+        crate::dpi::set_zoom(std::env::var("FV_PRINT_ZOOM").ok().and_then(|z| z.parse().ok()).unwrap_or(1.0));
+        let setup = PageSetup { at_100: std::env::var("FV_PRINT_AT_100").is_ok_and(|v| v == "1"), ..PageSetup::default() };
         let dev = Device::sheet(&setup, 150.0);
         let job = app.print_job(0, dev, setup);
         // The program's own faces, as Save to PDF prints them.
         let fonts = crate::app_fonts();
+        if let Ok(png) = std::env::var("FV_PRINT_PNG") {
+            let c = app.preview_canvas(&fonts, &job, 0, true, [840, 1188]);
+            let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+            std::fs::write(png, crate::util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+        }
         let pdf = app.job_pdf(&fonts, &job).unwrap();
         std::fs::write(path, pdf).unwrap();
     }
@@ -2416,7 +2441,7 @@ mod dump {
         let fonts = egui::FontDefinitions::default();
         let mut app = scene_app(1700.0);
         app.docs[0].print_ticks = [true, false, false, false, false];
-        let setup = PageSetup { margins: [21000, 2000, 0, 0], portrait: true };
+        let setup = PageSetup { margins: [21000, 2000, 0, 0], portrait: true, at_100: false };
         let job = app.print_job(0, Device::sheet(&setup, 110.0), setup);
         assert_eq!(app.page_scene(&fonts, &job, 0, false, Target::Raster).layers.len(), 1);
     }
@@ -2681,7 +2706,7 @@ mod dump {
         for pin in [None, Some(0.5)] {
         let page = |dpi: u32, zoom: f32| {
             let app = drawn_at(dpi, zoom, screen, pin);
-            let setup = PageSetup::default();
+            let setup = PageSetup { at_100: true, ..PageSetup::default() };
             let dev = Device::sheet(&setup, 110.0);
             let bar = app.view_rects.is_some_and(|(full, plot)| plot.right() < full.right());
             let plan = app.osc_plan(0, &dev, &setup);
@@ -2719,7 +2744,7 @@ mod dump {
                 let d = &app.docs[0];
                 let at = (0..d.osc.digital.len()).find_map(|i| (1..d.osc.sample_count()).find(|&k| d.dig_on(i, k) != d.dig_on(i, k - 1))).unwrap_or(2);
                 app.docs[0].first = at.saturating_sub(2);
-                let setup = PageSetup::default();
+                let setup = PageSetup { at_100: true, ..PageSetup::default() };
                 let dev = Device::sheet(&setup, 110.0);
                 let plan = app.osc_plan(0, &dev, &setup);
                 let ctx = egui::Context::default();
@@ -2770,7 +2795,7 @@ mod dump {
                 let app = drawn_at(dpi, zoom, screen, Some(1.0));
                 let (full, plot) = app.view_rects.expect("drawn");
                 let hbar = plot.bottom() < full.bottom();
-                let setup = PageSetup::default();
+                let setup = PageSetup { at_100: true, ..PageSetup::default() };
                 let dev = Device::sheet(&setup, 110.0);
                 let plan = app.osc_plan(0, &dev, &setup);
                 crate::dpi::set_zoom(1.0);
@@ -2808,5 +2833,111 @@ mod dump {
         assert_eq!(a[0] as f32, h_a - 1.0, "the first separator ends the first lane");
         assert_eq!(h_b, 2.0 * h_a, "the lanes are twice as tall");
         assert_eq!(b[0] as f32, h_b - 2.0, "the picture shows the doubled lane with a 2 px separator");
+    }
+
+    /// The first page of the drawn view `app` as a printed channel page at `setup` (the plan and the shapes), and the
+    /// thread's scales restored.
+    fn osc_page(app: &App, setup: PageSetup) -> (OscPlan, String) {
+        let dev = Device::sheet(&setup, 110.0);
+        let plan = app.osc_plan(0, &dev, &setup);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, 0, 0.0));
+        (plan, format!("{:?}", out.shapes))
+    }
+
+    /// «Print at 100 %» off (#395): the page follows the channel-area scale of the screen (text and lanes 1.5 times
+    /// larger at 150 %, 1 / 1.5 of the span on a page) and never the display scale (the same page at 96 and 158 dpi).
+    #[test]
+    fn a_page_follows_the_channel_area_scale_unless_printed_at_100() {
+        let screen = Vec2::new(1200.0, 1500.0);
+        let off = PageSetup::default();
+        let on = PageSetup { at_100: true, ..PageSetup::default() };
+        let at = |dpi: u32, zoom: f32, setup: PageSetup| {
+            let app = drawn_at(dpi, zoom, screen, Some(1.0));
+            let page = osc_page(&app, setup);
+            crate::dpi::set_zoom(1.0);
+            crate::dpi::set(96);
+            page
+        };
+        let (plan100, base) = at(96, 1.0, off);
+        assert_eq!((plan100.zoom, plan100.panel_w, plan100.lane_factors), (1.0, None, true));
+        let (plan150, p150) = at(96, 1.5, off);
+        assert_eq!(plan150.zoom, 1.5, "the plan holds the screen's channel-area scale");
+        assert!(p150 != base, "a page at item 35 = 150 % differs from 100 %");
+        // Text, lanes and the time scale are 1.5 times larger; the same width holds fewer samples.
+        crate::dpi::with_dpi_zoom(96, plan150.zoom, || {
+            assert_eq!((crate::oscgeom::px_per_sample(), crate::oscgeom::ruler_h(), crate::dpi::zfont(10.0)), (37.5, 45.0, 15.0));
+        });
+        assert_eq!(plan150.client_w, plan100.client_w, "the page is as wide as the view, so it spans 1 / 1.5 of the samples");
+        // The display scale does not count.
+        for dpi in [144, 158, 192] {
+            let (plan, got) = at(dpi, 1.5, off);
+            assert_eq!(format!("{plan:?}"), format!("{plan150:?}"), "the plan at {dpi} dpi");
+            assert!(got == p150, "the page at {dpi} dpi, item 35 = 150 %");
+        }
+        // Printed at 100 %: the same page whatever item 35 is.
+        let (plan_on, p_on) = at(96, 1.5, on);
+        assert_eq!(plan_on.zoom, 1.0);
+        let (_, p_on_100) = at(96, 1.0, on);
+        assert!(p_on == p_on_100, "«Print at 100 %»: item 35 = 150 % prints the 100 % page");
+        assert!(p_on != p150);
+    }
+
+    /// The panel width and a lane height the user dragged reach the page unless it is printed at 100 %.
+    #[test]
+    fn a_dragged_panel_width_and_lane_height_reach_the_page_unless_printed_at_100() {
+        let screen = Vec2::new(1200.0, 1500.0);
+        let off = PageSetup::default();
+        let on = PageSetup { at_100: true, ..PageSetup::default() };
+        let at = |panel: Option<f32>, factor: Option<f32>, setup: PageSetup| {
+            let mut app = drawn_at(96, 1.0, screen, Some(1.0));
+            app.panel_w = panel;
+            app.docs[0].set_height_factor(crate::app::ChanKey::Analog(0), factor);
+            osc_page(&app, setup)
+        };
+        let auto = {
+            let probe = drawn_at(96, 1.0, screen, Some(1.0));
+            crate::laneheader::panel_width(&probe.docs[0])
+        };
+        let (plain_plan, plain) = at(None, None, off);
+        let (wide_plan, wide) = at(Some(auto + 60.0), None, off);
+        let (tall_plan, tall) = at(None, Some(1.5), off);
+        assert_eq!(wide_plan.panel_w, Some(auto + 60.0));
+        assert!(wide != plain, "the dragged panel width is on the page");
+        assert!(tall != plain && tall_plan.pages >= plain_plan.pages, "the dragged lane height is on the page");
+        let (_, wide_on) = at(Some(auto + 60.0), None, on);
+        let (_, tall_on) = at(None, Some(1.5), on);
+        let (plan_on, plain_on) = at(None, None, on);
+        assert_eq!((plan_on.panel_w, plan_on.lane_factors), (None, false));
+        assert!(wide_on == plain_on, "printed at 100 %: the automatic panel width");
+        assert!(tall_on == plain_on, "printed at 100 %: the lanes' default heights");
+    }
+
+    /// «Print at 100 %» is kept with the other print settings: stored beside the margins, off for a settings file
+    /// without it.
+    #[test]
+    fn print_at_100_is_kept_with_the_print_settings() {
+        let mut v = std::collections::HashMap::new();
+        assert!(!PageSetup::load(&v).at_100, "an old settings file loads with it off");
+        v.insert("Print Parameters/Left Margin".to_string(), "1500".to_string());
+        assert!(!PageSetup::load(&v).at_100);
+        let mut s = PageSetup::load(&v);
+        s.at_100 = true;
+        s.store(&mut v);
+        assert_eq!(v.get("Print Parameters/Print At 100").map(String::as_str), Some("1"));
+        let back = PageSetup::load(&v);
+        assert!(back.at_100 && back.margins[0] == 1500, "it survives a save and a reload");
+        s.at_100 = false;
+        s.store(&mut v);
+        assert!(!PageSetup::load(&v).at_100);
+        // Through the program: the setter keeps it in the store the next start loads.
+        let mut app = App::new();
+        app.persist = false;
+        app.set_print_at_100(true);
+        assert!(app.print.setup.at_100 && PageSetup::load(&app.store.view).at_100);
+        // The margins the page setup returns keep it.
+        let old = PageSetup { at_100: true, ..PageSetup::default() };
+        assert!(printmath::setup_from_result(&old, [1000; 4], None, (210.0, 297.0)).at_100);
     }
 }

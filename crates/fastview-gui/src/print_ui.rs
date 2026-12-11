@@ -112,6 +112,8 @@ pub struct SavePdfDlg {
 pub struct PrintDlg {
     pub doc: usize,
     pub ticks: [bool; 5],
+    /// «Print at 100 %» as the box holds it.
+    pub at_100: bool,
     /// Index into the printers.
     pub printer: usize,
     /// The shown printer's spooler fields, read when it is chosen.
@@ -252,6 +254,15 @@ pub fn tick_labels() -> [String; 5] {
 pub const MSG_PRINT_FAILED: &str = "print-failed";
 
 impl App {
+    /// «Print at 100 %» changed in a print window or dialog: kept with the other print settings.
+    pub fn set_print_at_100(&mut self, on: bool) {
+        self.print.setup.at_100 = on;
+        self.print.setup.store(&mut self.store.view);
+        if self.persist {
+            self.store.save();
+        }
+    }
+
     #[cfg(not(windows))]
     fn printers_refresh(&mut self) {
         let (list, default) = spool::printers();
@@ -267,7 +278,7 @@ impl App {
         let Some(di) = self.active else { return };
         self.printers_refresh();
         let printer = self.print.printer.as_ref().and_then(|p| self.print.printers.iter().position(|x| x == p)).unwrap_or(0);
-        self.print.dialog = Some(PrintDlg { doc: di, ticks: self.docs[di].print_ticks, printer, details: None });
+        self.print.dialog = Some(PrintDlg { doc: di, ticks: self.docs[di].print_ticks, at_100: self.print.setup.at_100, printer, details: None });
     }
 
     /// 57607 Печать (Ctrl+P), Windows: the system's print window for the active document (#263 §4.2), opened from a
@@ -678,6 +689,10 @@ impl App {
             // already join them, this only records the template).
             crate::dialogs::group_continue(ui);
             setup = win_button(ui, dlu(client, 7, 107, 120, 14), &tr("print-page-setup"), false).clicked();
+            // «Print at 100 %» (#395) beside it: the page setup's own setting, kept with the margins.
+            if win_check(ui, dlu(client, 135, 110, 190, 10), &tr("print-at-100"), dlg.at_100) {
+                dlg.at_100 = !dlg.at_100;
+            }
             // The template's order is the tab order: the buttons, then the
             // five check boxes.
             // «Предварительный просмотр» (after the «Диаграмма» box, WS_GROUP) and
@@ -701,6 +716,9 @@ impl App {
         let (ok, cancel) = (ok || keys == Some(true), cancel || keys == Some(false));
         // The checkboxes are kept per view, also on Отмена (`0x404b30`).
         self.docs[dlg.doc].print_ticks = dlg.ticks;
+        if dlg.at_100 != self.print.setup.at_100 {
+            self.set_print_at_100(dlg.at_100);
+        }
         if setup {
             self.page_setup_open();
         }
@@ -804,7 +822,7 @@ impl App {
             return;
         }
         if ok {
-            self.print.setup = PageSetup { margins: dlg.mm.map(|m| (m * 100.0).round() as i32), portrait: dlg.portrait };
+            self.print.setup = PageSetup { margins: dlg.mm.map(|m| (m * 100.0).round() as i32), portrait: dlg.portrait, ..self.print.setup };
             self.print.setup.store(&mut self.store.view);
             // SelectPrinter (#12964, `0x448ba3`): the default printer with
             // this orientation becomes the application printer.
@@ -2009,5 +2027,32 @@ mod tests {
         app.print_window_opened(false);
         assert!(app.print.task.is_none(), "no window: Print is free again");
         assert_eq!(app.dlg.alerts.len(), 1, "and the box says so");
+    }
+
+    /// The preview follows «Print at 100 %» (#395): at item 35 = 150 % its job is laid out at 150 % with the box off and at
+    /// 100 % with it on, and the pictures differ (the same picture as the 100 % view's).
+    #[test]
+    fn the_preview_follows_print_at_100() {
+        let mut app = App::new();
+        app.persist = false;
+        app.dispatch(Command::Demo);
+        let letter = spool::Paper { name: "Letter".into(), mm: (215.9, 279.4), margins: [4.23, 5.08, 4.23, 6.35] };
+        let shown = |app: &mut App, zoom: f32| {
+            crate::dpi::set_zoom(zoom);
+            app.preview_open_with(0, letter.clone(), None);
+            let job = app.print.preview.as_ref().unwrap().job.clone();
+            let fonts = app.print.fonts.clone();
+            let canvas = app.preview_canvas(&fonts, &job, 0, true, [300, 400]);
+            crate::dpi::set_zoom(1.0);
+            (job.plan.zoom, canvas.px)
+        };
+        assert!(!app.print.setup.at_100, "off by default");
+        let (z_off, off) = shown(&mut app, 1.5);
+        let (z_100, base) = shown(&mut app, 1.0);
+        app.set_print_at_100(true);
+        let (z_on, on) = shown(&mut app, 1.5);
+        assert_eq!((z_off, z_100, z_on), (1.5, 1.0, 1.0));
+        assert!(off != base, "the box off: the preview shows the 150 % page");
+        assert!(on == base, "the box on: the preview shows the 100 % page");
     }
 }

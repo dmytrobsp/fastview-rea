@@ -29,6 +29,9 @@ pub fn tick_id(k: usize) -> String {
     format!("fv.tick{k}")
 }
 
+/// The toggle option's id of «Print at 100 %» (#395).
+pub const AT_100_ID: &str = "fv.at100";
+
 /// The tick a toggle option's id names (`None`: not one of ours).
 pub fn tick_of(id: &str) -> Option<usize> {
     id.strip_prefix("fv.tick").and_then(|k| k.parse::<usize>().ok()).filter(|&k| k < 5)
@@ -91,6 +94,8 @@ pub struct PrintRequest {
     pub setup: PageSetup,
     /// The ticks the toggles hold now.
     pub ticks: Mutex<[bool; 5]>,
+    /// «Print at 100 %» as its toggle holds it now.
+    pub at_100: AtomicBool,
     pub gens: Mutex<Generations<Job>>,
     /// «Отмена» of our status window: the pages stop and the document is cancelled.
     pub cancel: Arc<AtomicBool>,
@@ -98,11 +103,16 @@ pub struct PrintRequest {
 
 impl PrintRequest {
     pub fn new(serial: u64, title: String, doc: String, setup: PageSetup, ticks: [bool; 5]) -> PrintRequest {
-        PrintRequest { serial, title, doc, setup, ticks: Mutex::new(ticks), gens: Mutex::new(Generations::default()), cancel: Arc::new(AtomicBool::new(false)) }
+        PrintRequest { serial, title, doc, setup, ticks: Mutex::new(ticks), at_100: AtomicBool::new(setup.at_100), gens: Mutex::new(Generations::default()), cancel: Arc::new(AtomicBool::new(false)) }
     }
 
     pub fn ticks(&self) -> [bool; 5] {
         self.ticks.lock().map(|t| *t).unwrap_or_default()
+    }
+
+    /// «Print at 100 %» as its toggle holds it now.
+    pub fn at_100(&self) -> bool {
+        self.at_100.load(Ordering::SeqCst)
     }
 
     /// Toggle `k` changed: the request's ticks follow at once.
@@ -433,6 +443,14 @@ mod glue {
             }
             let _ = shown.Append(&id);
         }
+        // «Print at 100 %»: the page setup's checkbox, a toggle of its own after the ticks.
+        let id = HSTRING::from(AT_100_ID);
+        if let Ok(t) = det.CreateToggleOption(&id, &HSTRING::from(crate::i18n::tr("print-at-100").as_str())) {
+            if let Ok(v) = PropertyValue::CreateBoolean(req.at_100()) {
+                let _ = t.TrySetValue(&v);
+            }
+            let _ = shown.Append(&id);
+        }
         let for_options = task.clone();
         det.OptionChanged(&TypedEventHandler::<PrintTaskOptionDetails, PrintTaskOptionChangedEventArgs>::new(move |d, e| {
             option_changed(&for_options, d.as_ref(), e.as_ref());
@@ -447,8 +465,27 @@ mod glue {
     /// `Paginate` overlap (U1). The id-less events (at start, a printer change, Print pressed) are left alone.
     fn option_changed(task: &Task, d: Option<&PrintTaskOptionDetails>, e: Option<&PrintTaskOptionChangedEventArgs>) {
         let Some(id) = e.and_then(|e| e.OptionId().ok()).and_then(|i| i.cast::<IReference<HSTRING>>().ok()).and_then(|r| r.Value().ok()) else { return };
-        let Some(k) = tick_of(&id.to_string()) else { return };
+        let id_text = id.to_string();
+        let k = tick_of(&id_text);
+        if k.is_none() && id_text != AT_100_ID {
+            return;
+        }
         let Some(on) = d.and_then(|d| d.Options().ok()).and_then(|o| o.Lookup(&id).ok()).and_then(|o| o.Value().ok()).and_then(|v| v.cast::<IReference<bool>>().ok()).and_then(|r| r.Value().ok()) else { return };
+        let Some(k) = k else {
+            // «Print at 100 %»: the request follows at once, the program's page setup through the queue (kept with the
+            // other print settings), and the preview is made again.
+            task.req.at_100.store(on, Ordering::SeqCst);
+            printq::post(Item::App(Box::new(move |app| {
+                if let Some(app) = app {
+                    app.set_print_at_100(on);
+                }
+            })));
+            if let Some(t) = task.preview() {
+                // SAFETY: the task's preview target.
+                let _ = unsafe { t.0.InvalidatePreview() };
+            }
+            return;
+        };
         let ticks = task.req.set_tick(k, on);
         let serial = task.req.serial;
         printq::post(Item::App(Box::new(move |app| {
@@ -510,7 +547,7 @@ mod glue {
             printq::post(Item::App(Box::new(move |app| {
                 let Some(app) = app else { return };
                 let req = &task.req;
-                let Some(job) = app.window_job(req.serial, dev, req.setup.margins, req.ticks()) else {
+                let Some(job) = app.window_job(req.serial, dev, req.setup.margins, req.at_100(), req.ticks()) else {
                     // The document is gone: one (white) page, so the preview never stays «Loading».
                     // SAFETY: the task's preview target.
                     let _ = unsafe { target.get().SetJobPageCount(FinalPageCount, 1) };
@@ -635,8 +672,8 @@ mod glue {
         }
         let _active = Active(req.cancel.clone());
         let (dev, sheet, ranges) = describe(options)?;
-        let (serial, margins, ticks) = (req.serial, req.setup.margins, req.ticks());
-        let job = printq::call(move |app: &mut App| app.window_job(serial, dev, margins, ticks)).ok().flatten().ok_or_else(fail)?;
+        let (serial, margins, at_100, ticks) = (req.serial, req.setup.margins, req.at_100(), req.ticks());
+        let job = printq::call(move |app: &mut App| app.window_job(serial, dev, margins, at_100, ticks)).ok().flatten().ok_or_else(fail)?;
         let pages = printmath::page_list(&ranges, job.pages.len().max(1));
         let total = pages.len();
         let (doc, cancel) = (req.doc.clone(), req.cancel.clone());

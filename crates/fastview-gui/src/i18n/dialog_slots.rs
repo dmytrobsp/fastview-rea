@@ -57,6 +57,7 @@ pub const DIALOG_SLOTS: &[Slot] = &[
     row("pagesetup-group-margins", "group", GROUP, 208.0),
     row("pagesetup-portrait", "radio", RADIO, 64.0),
     row("pagesetup-landscape", "radio", RADIO, 64.0),
+    row("print-at-100", "check", CHECK, 190.0),
     row("print-tick-oscillogram", "check", CHECK, 83.0),
     row("print-tick-frequency", "check", CHECK, 116.0),
     row("print-tick-vector", "check", CHECK, 116.0),

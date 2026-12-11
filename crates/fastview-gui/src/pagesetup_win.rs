@@ -319,7 +319,7 @@ unsafe fn paint(ctx: &mut Ctx, hwnd: HWND, hdc: HDC) -> bool {
         // SAFETY: the hook runs on the UI thread inside the dialog's modal loop, outside any frame (checked above), so
         // no reference to the program is live: see `AppPtr`.
         let app = &mut *ctx.app.0;
-        let Some(c) = app.miniature(serial, PageSetup { margins, portrait: !landscape }, &ctx.paper, [size[0] as usize, size[1] as usize]) else { return false };
+        let Some(c) = app.miniature(serial, PageSetup { margins, portrait: !landscape, at_100: app.print.setup.at_100 }, &ctx.paper, [size[0] as usize, size[1] as usize]) else { return false };
         // Checked in release too: GDI reads exactly size x size x 4 bytes.
         if (c.w, c.h) != (size[0] as usize, size[1] as usize) {
             return false;
@@ -376,11 +376,11 @@ mod tests {
     fn ok_stores_the_margins_and_the_orientation() {
         let mut app = demo();
         apply(&mut app, Outcome::Ok { margins: [1234, 2345, 987, 1111], orientation: Some(2), paper: (210.0, 297.0) });
-        assert_eq!(app.print.setup, PageSetup { margins: [1234, 2345, 987, 1111], portrait: false });
+        assert_eq!(app.print.setup, PageSetup { margins: [1234, 2345, 987, 1111], portrait: false, at_100: false });
         assert_eq!(app.store.view["Print Parameters/Left Margin"], "1234");
         assert_eq!(app.store.view["Print Parameters/Page Orientation"], "2");
         apply(&mut app, Outcome::Ok { margins: [500, 600, 700, 800], orientation: Some(1), paper: (210.0, 297.0) });
-        assert_eq!(app.print.setup, PageSetup { margins: [500, 600, 700, 800], portrait: true });
+        assert_eq!(app.print.setup, PageSetup { margins: [500, 600, 700, 800], portrait: true, at_100: false });
     }
 
     /// Cancel and the no-printer outcome leave the page setup as it was; margins off the paper keep the old ones.
@@ -418,7 +418,7 @@ mod tests {
         assert_eq!(app.print.setup.margins, [2000; 4], "nothing stored before it answers");
         answer.send(Some((std::path::PathBuf::new(), None))).unwrap();
         poll_until_idle(&mut app);
-        assert_eq!(app.print.setup, PageSetup { margins: [1500, 1600, 1700, 1800], portrait: false });
+        assert_eq!(app.print.setup, PageSetup { margins: [1500, 1600, 1700, 1800], portrait: false, at_100: false });
     }
 
     /// A rectangle message's payload.

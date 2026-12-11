@@ -31,7 +31,14 @@ pub fn set(dpi: u32) {
 
 /// Run `f` with the chrome laid out for `dpi` on this thread, then restore the previous scale (a printed
 /// page is laid out at 100 % whatever the screen's scale).
+#[cfg(test)]
 pub fn with_dpi<R>(dpi: u32, f: impl FnOnce() -> R) -> R {
+    with_dpi_zoom(dpi, 1.0, f)
+}
+
+/// [`with_dpi`] with the channel-area scale `area_zoom` kept for `f` instead of reset to 100 %: a printed channel page
+/// follows the item-35 scale the user chose on screen but never the Windows display scale (#395).
+pub fn with_dpi_zoom<R>(dpi: u32, area_zoom: f32, f: impl FnOnce() -> R) -> R {
     struct Restore(u32);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -47,8 +54,7 @@ pub fn with_dpi<R>(dpi: u32, f: impl FnOnce() -> R) -> R {
     let _restore = Restore(self::dpi());
     let _restore_zoom = RestoreZoom(zoom());
     set(dpi);
-    // A printed page is laid out at 100 % whatever the item-35 scale of the screen.
-    set_zoom(1.0);
+    set_zoom(area_zoom);
     f()
 }
 
