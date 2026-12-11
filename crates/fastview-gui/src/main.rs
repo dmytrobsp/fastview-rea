@@ -1719,11 +1719,11 @@ mod window_tests {
             let mut app = demo(&[]);
             let c = raster::render_native(px, native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 5], |ctx| app.frame_ui(ctx));
             let at = |x: usize, y: usize| c.px[y * c.w + x];
-            let first = |x: usize, k: [u8; 3]| (0..c.h).find(|&y| at(x, y) == k);
             let near = |p: [u8; 3], k: [u8; 3]| p.iter().zip(k).all(|(a, b)| a.abs_diff(b) <= 2);
             assert_eq!((0..c.h).rev().find(|&y| near(at(2, y), status)).map(|y| c.h - y), Some(bar), "{native}: the status bar");
             // A pane caption: its top line, then its face.
-            let top = first(1100, caption).expect("a pane caption");
+            // (Below the ribbon: its big buttons at a narrow window have sunken faces too.)
+            let top = ((165.0 * native) as usize..c.h).find(|&y| at(1100, y) == caption).expect("a pane caption");
             let face = (top..c.h).take_while(|&y| at(1100, y) == caption).count();
             assert_eq!(face + 1, cap, "{native}: a pane caption");
         }
