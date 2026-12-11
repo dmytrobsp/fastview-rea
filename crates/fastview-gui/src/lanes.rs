@@ -232,7 +232,8 @@ impl OscView<'_> {
         let (first, n, f) = (self.first, self.n, self.f);
         let h = r.h;
         let k_main = doc.main_cursor;
-        let x_of = |k: f64| self.x_of(k);
+        let ppf = g::px_per_sample() * f;
+        let x_of = |k: f64| g::x_at(k, first, ppf, left);
         let lane = &r.key;
         // The header (design §3.1 / §3.2): the name and value rows, the toggles and chips; a discrete row's name,
         // «−» and its 0 / 1 at visor 1.
@@ -1602,7 +1603,8 @@ impl App {
         let plot_bottom = ruler_bottom - band;
         let visible = g::visible_count(plot_right - client.left(), left_w, f);
         let first = doc.first.min(g::max_first(n, visible));
-        let x_of = |k: f64| g::x_of(k, first, f, left);
+        let ppf = g::px_per_sample() * f;
+        let x_of = |k: f64| g::x_at(k, first, ppf, left);
         let sample_at = |x: f32| g::sample_at(x, first, f, left).clamp(0, n.max(1) as i64 - 1) as usize;
         let mut tops = Vec::with_capacity(rows.len());
         let mut y = client.top() + vscroll;

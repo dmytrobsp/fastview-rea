@@ -174,6 +174,11 @@ pub fn zoom_out_max_first(n: usize, visible: usize) -> usize {
     n.saturating_sub(visible + 2)
 }
 
+/// [`x_of`] with the pixels per sample at this `f` (`px_per_sample() * f`) hoisted out of a per-sample loop.
+pub fn x_at(k: f64, first: usize, ppf: f64, left: f32) -> f32 {
+    left + ((k - first as f64) * ppf).round() as f32
+}
+
 /// x of sample `k`: `left + round((k − first)·25·f)`.
 pub fn x_of(k: f64, first: usize, f: f64, left: f32) -> f32 {
     left + ((k - first as f64) * px_per_sample() * f).round() as f32
@@ -1338,6 +1343,7 @@ impl PastedTimes<'_> {
     pub fn xs(&self, from: usize, to: usize, s: usize, f: f64) -> Vec<f32> {
         let t = |j: usize| time_us(self.rec, self.rec_rate, j);
         let (mut j, mut tj, mut tj1) = (0usize, t(0), t(1));
+        let pps = px_per_sample();
         (from..to)
             .map(|i| {
                 let x = self.ct(i) + self.offset * 1e6;
@@ -1347,7 +1353,7 @@ impl PastedTimes<'_> {
                         (tj, tj1) = (tj1, t(j + 1));
                     }
                 }
-                let px = ((x - tj) / (tj1 - tj) + j as f64 - s as f64) * px_per_sample() * f;
+                let px = ((x - tj) / (tj1 - tj) + j as f64 - s as f64) * pps * f;
                 round_half_up(px) as f32
             })
             .collect()
