@@ -83,11 +83,11 @@ quick-access toolbar and its customise menu; the «Стиль» menu, `SetSkin`,
 `theme.rs` (one palette remains). The print-preview ribbon (`ribbon_preview`) keeps its role in the same one-row style,
 with a «Назад» (back) button at its left where the File button is.
 
-**Narrow windows** (the ribbon is 1335 wide; the window minimum is 866): (1) big buttons 5–9 and 38 become small
-28 × 28 icon-only buttons with their label in the tooltip; (2) then Аналіз РЗА, Редагування and Діаграми collapse,
-right to left, into one big drop-down button each (group icon = its first button's icon, label = the group caption);
-(3) Вигляд осцилограми never collapses as a whole — below its width the ribbon scrolls horizontally with arrow
-buttons. Groups 1–4 and 42 have no caption; their collapsed labels are «Файл» and «Аналіз РЗА».
+**Narrow windows** (the ribbon is 1335 wide; the window minimum is 866; the maintainer's decision of 2026-12-11): the big
+buttons never shrink. (1) Діаграми collapses into one drop-down (group icon = its first button's icon, label = the group
+caption); (2) Редагування collapses too; (3) the ribbon scrolls horizontally, by the arrow buttons at both ends and by
+the mouse wheel over it (a vertical wheel or a horizontal swipe; nothing else scrolls with it), Діаграми still a
+drop-down and Редагування shown again. Groups 1–4 and 42 have no caption.
 
 ## 2. The ribbon, item by item
 

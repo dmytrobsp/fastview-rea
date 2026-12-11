@@ -1,6 +1,6 @@
 //! The ribbon's content as data (design `docs/design/2026-12-09-castor-layout.md` §1, §2 and `layout.png`): the five
 //! groups, every button with its kind, face, command and place (at 100 %, measured from the drawing), the width each
-//! narrow-window step needs and the plan for a given width. No drawing and no egui state here: `ribbon.rs` paints and
+//! narrow-window steps need and the plan for a given width. No drawing and no egui state here: `ribbon.rs` paints and
 //! wires what this file lists.
 //!
 //! Places are in design points at 100 %: a group's items are placed from the group's left edge, the buttons' band
@@ -31,9 +31,6 @@ pub const CAPTION_Y: f32 = 128.0;
 /// Where the first group starts and the room after the last.
 pub const LEFT_PAD: f32 = 21.0;
 pub const RIGHT_PAD: f32 = 15.0;
-/// The gap between two icon-only buttons of a narrow step.
-pub const NARROW_GAP: f32 = 10.0;
-
 /// What kind a button is (design §2).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -148,19 +145,8 @@ fn cmd(c: Command) -> Act {
     Act::Cmd(c)
 }
 
-/// The big buttons that become small icon-only ones in a narrow window (5–9 and 38), as the spec of their small
-/// form at `x`.
-fn shrunk(mut s: Spec, x: f32) -> Spec {
-    s.kind = Kind::Small;
-    s.x = x;
-    s.y = (BIG.1 - SMALL) / 2.0;
-    s.w = SMALL;
-    s.h = SMALL;
-    s
-}
-
-/// The groups at a window width step: `narrow` makes buttons 5–9 and 38 small icon-only buttons (design §1, step 1).
-pub fn groups(narrow: bool) -> Vec<Group> {
+/// The groups (the big buttons never shrink: design §1, the maintainer's decision of 2026-12-11).
+pub fn groups() -> Vec<Group> {
     use RibbonIcon as I;
     // 1–4
     let file = Group {
@@ -177,19 +163,13 @@ pub fn groups(narrow: bool) -> Vec<Group> {
         gap: Some((19.0, 8.5)),
     };
     // 5–8
-    let mut diagrams = vec![
+    let diagrams = vec![
         big(5, I::VectorDiagram, "ribbon-label-vector", cmd(Command::TogglePane(Pane::Vector)), "vector", 0.0),
         big(6, I::FrequencyDiagram, "ribbon-label-frequency", cmd(Command::TogglePane(Pane::Frequency)), "frequency", 94.0),
         big(7, I::RxDiagram, "ribbon-label-rx", cmd(Command::TogglePane(Pane::Circle)), "rx", 188.0),
         big(8, I::DifferentialDiagram, "ribbon-label-differential", cmd(Command::TogglePane(Pane::Differential)), "differential", 281.0),
     ];
-    let mut diagrams_w = 363.0;
-    if narrow {
-        for (k, s) in diagrams.iter_mut().enumerate() {
-            *s = shrunk(s.clone(), k as f32 * (SMALL + NARROW_GAP));
-        }
-        diagrams_w = 4.0 * SMALL + 3.0 * NARROW_GAP;
-    }
+    let diagrams_w = 363.0;
     let diagrams = Group {
         items: diagrams,
         width: diagrams_w,
@@ -198,55 +178,53 @@ pub fn groups(narrow: bool) -> Vec<Group> {
         collapsed: ("ribbon-group-diagrams", "collapsed", I::VectorDiagram),
         gap: Some((24.0, 12.0)),
     };
-    // 9–37: the shrunken channels button pulls every column 54 to the left.
-    let dx = if narrow { -54.0 } else { 0.0 };
+    // 9–37
     let channels = big(9, I::Channels, "ribbon-label-channels", cmd(Command::ChannelsDialog), "channels", 0.0);
-    let channels = if narrow { shrunk(channels, 0.0) } else { channels };
-    let mut slider = at(13, Kind::Slider, Face::Slider, Act::Values, "values", 127.0 + dx, ROWS[0]);
+    let mut slider = at(13, Kind::Slider, Face::Slider, Act::Values, "values", 127.0, ROWS[0]);
     slider.h = SLIDER.1;
     let view_items = vec![
         channels,
-        text(10, "ribbon-hide-analog", cmd(Command::HideLanes(HideKind::Analog)), "hide-analog", 92.0 + dx, 0),
-        text(11, "ribbon-hide-discrete", cmd(Command::HideLanes(HideKind::Digital)), "hide-discrete", 92.0 + dx, 1),
-        text(12, "ribbon-hide-unchanged", cmd(Command::HideLanes(HideKind::Unchanged)), "hide-unchanged", 92.0 + dx, 2),
+        text(10, "ribbon-hide-analog", cmd(Command::HideLanes(HideKind::Analog)), "hide-analog", 92.0, 0),
+        text(11, "ribbon-hide-discrete", cmd(Command::HideLanes(HideKind::Digital)), "hide-discrete", 92.0, 1),
+        text(12, "ribbon-hide-unchanged", cmd(Command::HideLanes(HideKind::Unchanged)), "hide-unchanged", 92.0, 2),
         slider,
-        at(14, Kind::Small, Face::Ratio("ribbon-ratio"), cmd(Command::Coefficients), "ratio", 127.0 + dx, ROWS[2]),
-        text(15, "ribbon-instant-values", cmd(Command::SetValueMode(ValueMode::Instant)), "instant", 177.0 + dx, 0),
-        text(16, "ribbon-rms-mode", cmd(Command::SetValueMode(ValueMode::Rms)), "rms-mode", 177.0 + dx, 1),
-        text(17, "ribbon-dft", Act::Later, "dft", 177.0 + dx, 2),
-        text(18, "ribbon-minmax", cmd(Command::StatsRow(0)), "minmax", 213.0 + dx, 0),
-        text(19, "ribbon-rms-row", cmd(Command::StatsRow(1)), "rms-row", 213.0 + dx, 1),
-        text(20, "ribbon-h1", cmd(Command::StatsRow(2)), "h1", 213.0 + dx, 2),
-        text(21, "ribbon-remove-dc", cmd(Command::ToggleFlag(ChanFlag::RemoveDc)), "remove-dc", 250.0 + dx, 0),
-        text(22, "ribbon-invert", cmd(Command::ToggleFlag(ChanFlag::Invert)), "invert", 250.0 + dx, 1),
-        text(23, "ribbon-lim", Act::Later, "lim", 250.0 + dx, 2),
-        icon(24, I::VerticalVisor(1), cmd(Command::ToggleVizir(0)), "visor-v1", 303.0 + dx, 0),
-        icon(25, I::VerticalVisor(2), cmd(Command::ToggleVizir(1)), "visor-v2", 303.0 + dx, 1),
-        icon(26, I::VerticalVisor(3), cmd(Command::ToggleVizir(2)), "visor-v3", 303.0 + dx, 2),
-        icon(27, I::HorizontalVisor(1), cmd(Command::ToggleVizir(3)), "visor-h1", 339.0 + dx, 0),
-        icon(28, I::HorizontalVisor(2), cmd(Command::ToggleVizir(4)), "visor-h2", 339.0 + dx, 1),
-        icon(29, I::BindVisors, Act::Later, "bind", 339.0 + dx, 2),
-        icon(30, I::IntervalMark, cmd(Command::CommentMode(3)), "interval", 379.0 + dx, 0),
-        icon(31, I::TimeMark, cmd(Command::CommentMode(1)), "time-mark", 379.0 + dx, 1),
-        icon(32, I::TextMark, Act::Later, "text-mark", 379.0 + dx, 2),
-        icon(33, I::VerticalZoomIn, cmd(Command::ZoomY(true)), "zoom-v-in", 429.0 + dx, 0),
-        icon(34, I::HorizontalZoomIn, cmd(Command::ZoomX(true)), "zoom-h-in", 429.0 + dx, 1),
-        at(35, Kind::Drop, Face::Scale, Act::Scale, "scale", 429.0 + dx, ROWS[2]),
-        icon(36, I::VerticalZoomOut, cmd(Command::ZoomY(false)), "zoom-v-out", 465.0 + dx, 0),
-        icon(37, I::HorizontalZoomOut, cmd(Command::ZoomX(false)), "zoom-h-out", 465.0 + dx, 1),
+        at(14, Kind::Small, Face::Ratio("ribbon-ratio"), cmd(Command::Coefficients), "ratio", 127.0, ROWS[2]),
+        text(15, "ribbon-instant-values", cmd(Command::SetValueMode(ValueMode::Instant)), "instant", 177.0, 0),
+        text(16, "ribbon-rms-mode", cmd(Command::SetValueMode(ValueMode::Rms)), "rms-mode", 177.0, 1),
+        text(17, "ribbon-dft", Act::Later, "dft", 177.0, 2),
+        text(18, "ribbon-minmax", cmd(Command::StatsRow(0)), "minmax", 213.0, 0),
+        text(19, "ribbon-rms-row", cmd(Command::StatsRow(1)), "rms-row", 213.0, 1),
+        text(20, "ribbon-h1", cmd(Command::StatsRow(2)), "h1", 213.0, 2),
+        text(21, "ribbon-remove-dc", cmd(Command::ToggleFlag(ChanFlag::RemoveDc)), "remove-dc", 250.0, 0),
+        text(22, "ribbon-invert", cmd(Command::ToggleFlag(ChanFlag::Invert)), "invert", 250.0, 1),
+        text(23, "ribbon-lim", Act::Later, "lim", 250.0, 2),
+        icon(24, I::VerticalVisor(1), cmd(Command::ToggleVizir(0)), "visor-v1", 303.0, 0),
+        icon(25, I::VerticalVisor(2), cmd(Command::ToggleVizir(1)), "visor-v2", 303.0, 1),
+        icon(26, I::VerticalVisor(3), cmd(Command::ToggleVizir(2)), "visor-v3", 303.0, 2),
+        icon(27, I::HorizontalVisor(1), cmd(Command::ToggleVizir(3)), "visor-h1", 339.0, 0),
+        icon(28, I::HorizontalVisor(2), cmd(Command::ToggleVizir(4)), "visor-h2", 339.0, 1),
+        icon(29, I::BindVisors, Act::Later, "bind", 339.0, 2),
+        icon(30, I::IntervalMark, cmd(Command::CommentMode(3)), "interval", 379.0, 0),
+        icon(31, I::TimeMark, cmd(Command::CommentMode(1)), "time-mark", 379.0, 1),
+        icon(32, I::TextMark, Act::Later, "text-mark", 379.0, 2),
+        icon(33, I::VerticalZoomIn, cmd(Command::ZoomY(true)), "zoom-v-in", 429.0, 0),
+        icon(34, I::HorizontalZoomIn, cmd(Command::ZoomX(true)), "zoom-h-in", 429.0, 1),
+        at(35, Kind::Drop, Face::Scale, Act::Scale, "scale", 429.0, ROWS[2]),
+        icon(36, I::VerticalZoomOut, cmd(Command::ZoomY(false)), "zoom-v-out", 465.0, 0),
+        icon(37, I::HorizontalZoomOut, cmd(Command::ZoomX(false)), "zoom-h-out", 465.0, 1),
     ];
-    let view_w = 493.0 + dx;
+    let view_w = 493.0;
     let view = Group {
         items: view_items,
         width: view_w,
         caption: Some("ribbon-group-view"),
-        caption_span: (92.0 + dx, view_w + 17.5),
+        caption_span: (92.0, view_w + 17.5),
         collapsed: ("ribbon-group-view", "caption", I::Channels),
         gap: Some((35.0, 17.5)),
     };
     // 38–41
     let create = big(38, I::Create, "ribbon-label-create", cmd(Command::QuickAnalysis), "create", 0.0);
-    let (create, col, editing_w) = if narrow { (shrunk(create, 0.0), SMALL + 17.0, SMALL + 17.0 + SMALL) } else { (create, 99.0, 127.0) };
+    let (col, editing_w) = (99.0, 127.0);
     let editing = Group {
         items: vec![
             create,
@@ -275,11 +253,9 @@ pub fn groups(narrow: bool) -> Vec<Group> {
 /// How the ribbon is laid out at a width (design §1 "Narrow windows").
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
-    /// Buttons 5–9 and 38 are small icon-only buttons (the third step).
-    pub narrow: bool,
     /// The groups collapsed into one drop-down each, indexed like [`groups`].
     pub collapsed: [bool; 5],
-    /// Step 4: the groups still do not fit, the ribbon scrolls with arrow buttons.
+    /// Step 3: the groups still do not fit, the ribbon scrolls (arrow buttons, the mouse wheel).
     pub scrolls: bool,
     /// The content's width in this plan.
     pub total: f32,
@@ -301,26 +277,20 @@ pub fn total_width(groups: &[Group], collapsed: &[bool; 5]) -> f32 {
 
 /// The plan for `avail` (the ribbon's width at 100 %): the first layout that fits, trying the steps in order, and
 /// none is taken while the full ribbon fits (the maintainer, 2026-12-11): (1) Diagrams collapses into one drop-down;
-/// (2) Editing collapses too (Analysis is one big button already: collapsing it would not narrow it); (3) buttons 5–9
-/// and 38 become small, with Diagrams still a drop-down (Editing, small, is narrower than its drop-down and shows
-/// again); (4) the ribbon scrolls.
+/// (2) Editing collapses too (Analysis is one big button already: collapsing it would not narrow it); (3) the ribbon
+/// scrolls, Diagrams a drop-down and every big button still big (Editing shows again, with its big «Створити»).
 pub fn plan(avail: f32) -> Plan {
-    let wide = groups(false);
-    let narrow = groups(true);
-    let steps: [(bool, [bool; 5]); 4] = [
-        (false, [false; 5]),
-        (false, [false, true, false, false, false]),
-        (false, [false, true, false, true, false]),
-        (true, [false, true, false, false, false]),
-    ];
-    for (small, collapsed) in steps {
-        let t = total_width(if small { &narrow } else { &wide }, &collapsed);
+    let g = groups();
+    let steps: [[bool; 5]; 2] = [[false; 5], [false, true, false, false, false]];
+    let both = [false, true, false, true, false];
+    for collapsed in steps.into_iter().chain([both]) {
+        let t = total_width(&g, &collapsed);
         if t <= avail {
-            return Plan { narrow: small, collapsed, scrolls: false, total: t };
+            return Plan { collapsed, scrolls: false, total: t };
         }
     }
-    let collapsed = steps[3].1;
-    Plan { narrow: true, collapsed, scrolls: true, total: total_width(&narrow, &collapsed) }
+    let collapsed = steps[1];
+    Plan { collapsed, scrolls: true, total: total_width(&g, &collapsed) }
 }
 
 /// Where each group starts (its left edge from the ribbon's left edge) in a plan.
@@ -349,7 +319,7 @@ mod tests {
 
     #[test]
     fn the_wide_layout_is_the_drawings() {
-        let g = groups(false);
+        let g = groups();
         let none = [false; 5];
         // The drawing is 1335 wide; the groups start where it puts them.
         assert_eq!(total_width(&g, &none), 1335.0);
@@ -365,52 +335,46 @@ mod tests {
 
     #[test]
     fn the_not_yet_built_buttons_are_placeholders() {
-        let later: Vec<u8> = groups(false).iter().flat_map(|g| g.items.iter().filter(|s| s.is_later()).map(|s| s.n)).collect();
+        let later: Vec<u8> = groups().iter().flat_map(|g| g.items.iter().filter(|s| s.is_later()).map(|s| s.n)).collect();
         assert_eq!(later, [17, 23, 29, 32, 41, 42]);
     }
 
     #[test]
     fn the_narrow_steps_come_in_the_maintainers_order() {
-        let (w, n) = (groups(false), groups(true));
+        let w = groups();
         let none = [false; 5];
         let diag = [false, true, false, false, false];
         let diag_edit = [false, true, false, true, false];
+        let big_of = |g: &[Group]| g.iter().flat_map(|g| g.items.iter().filter(|s| s.kind == Kind::Big).map(|s| s.n)).collect::<Vec<u8>>();
         // Nothing happens while the full ribbon fits.
         let full = total_width(&w, &none);
         let p = plan(full);
-        assert_eq!((p.narrow, p.collapsed, p.scrolls), (false, none, false));
-        // Step 1: only Diagrams becomes a drop-down; the buttons stay big (Channels, Create).
+        assert_eq!((p.collapsed, p.scrolls), (none, false));
+        // Step 1: only Diagrams becomes a drop-down.
         let p = plan(full - 1.0);
-        assert_eq!((p.narrow, p.collapsed, p.scrolls), (false, diag, false), "{p:?}");
+        assert_eq!((p.collapsed, p.scrolls), (diag, false), "{p:?}");
         let w1 = total_width(&w, &diag);
         assert_eq!(plan(w1).collapsed, diag);
         // Step 2: Editing collapses too.
         let p = plan(w1 - 1.0);
-        assert_eq!((p.narrow, p.collapsed, p.scrolls), (false, diag_edit, false), "{p:?}");
+        assert_eq!((p.collapsed, p.scrolls), (diag_edit, false), "{p:?}");
         let w2 = total_width(&w, &diag_edit);
         assert_eq!(plan(w2).collapsed, diag_edit);
-        // Step 3: the buttons 5-9 and 38 shrink (Editing shows again, narrower than its drop-down).
+        // Step 3: the ribbon scrolls; Diagrams stays a drop-down, Editing shows again, nothing shrinks.
         let p = plan(w2 - 1.0);
-        assert_eq!((p.narrow, p.collapsed, p.scrolls), (true, diag, false), "{p:?}");
-        let small: Vec<u8> = n.iter().flat_map(|g| g.items.iter().filter(|s| s.kind == Kind::Small && [5, 6, 7, 8, 9, 38].contains(&s.n)).map(|s| s.n)).collect();
-        assert_eq!(small, [5, 6, 7, 8, 9, 38]);
-        // Step 4: the ribbon scrolls; the window's minimum is 866.
-        let w3 = total_width(&n, &diag);
-        assert!(!plan(w3).scrolls);
-        let p = plan(w3 - 1.0);
-        assert!(p.scrolls && p.narrow && p.collapsed == diag, "{p:?}");
+        assert!(p.scrolls && p.collapsed == diag && p.total == w1, "{p:?}");
         assert!(plan(866.0).scrolls);
-        // Every step is narrower than the one before.
-        assert!(full > w1 && w1 > w2 && w2 > w3, "{full} {w1} {w2} {w3}");
+        assert_eq!(big_of(&w), [1, 5, 6, 7, 8, 9, 38, 42], "the big buttons are never shrunk");
+        assert!(full > w1 && w1 > w2, "{full} {w1} {w2}");
     }
 
     #[test]
     fn items_stay_inside_their_group_and_the_band() {
-        for narrow in [false, true] {
-            for (i, g) in groups(narrow).iter().enumerate() {
+        {
+            for (i, g) in groups().iter().enumerate() {
                 for s in &g.items {
-                    assert!(s.x >= 0.0 && s.x + s.w <= g.width + 0.01, "{} {} in group {}", s.n, narrow, i);
-                    assert!(s.y >= 0.0 && s.y + s.h <= BIG.1 + 0.01, "{} {}", s.n, narrow);
+                    assert!(s.x >= 0.0 && s.x + s.w <= g.width + 0.01, "{} in group {}", s.n, i);
+                    assert!(s.y >= 0.0 && s.y + s.h <= BIG.1 + 0.01, "{}", s.n);
                 }
             }
         }
@@ -424,8 +388,8 @@ mod tests {
         let _g = crate::i18n::isolate();
         let registered = |key: &str, slot: &str| crate::i18n::fit::slots_of(key).any(|s| s.id == slot);
         let mut keys: Vec<(String, &str)> = Vec::new();
-        for narrow in [false, true] {
-            for g in groups(narrow) {
+        {
+            for g in groups() {
                 if let Some(c) = g.caption {
                     keys.push((c.to_owned(), "caption"));
                 }
@@ -453,7 +417,7 @@ mod tests {
             for (key, _) in &keys {
                 assert!(crate::i18n::tr_try(key, None).is_some_and(|t| !t.is_empty()), "{key} in {lang}");
             }
-            for g in groups(false) {
+            for g in groups() {
                 for s in &g.items {
                     assert!(crate::i18n::tr_try(&s.tip_title(), None).is_some(), "{} in {lang}", s.tip_title());
                     assert!(s.is_later() || crate::i18n::tr_try(&s.tip_desc(), None).is_some(), "{} in {lang}", s.tip_desc());
@@ -465,7 +429,7 @@ mod tests {
 
     #[test]
     fn the_tooltip_keys_follow_the_id() {
-        let g = groups(false);
+        let g = groups();
         let s = &g[0].items[1];
         assert_eq!((s.tip_title().as_str(), s.tip_desc().as_str()), ("tip-undo-title", "tip-undo-desc"));
     }
