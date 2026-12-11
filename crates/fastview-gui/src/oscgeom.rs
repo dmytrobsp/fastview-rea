@@ -356,7 +356,7 @@ pub fn effective_range(min: f64, max: f64, window: Option<Window>, instantaneous
     }
 }
 
-/// One ruler tick: x, length, and whether it carries a label (every 4th).
+/// One ruler tick: x, length, and whether it carries a label (every `label_stride()`-th).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tick {
     pub i: usize,
@@ -380,7 +380,7 @@ pub fn label_stride() -> usize {
 }
 
 /// Ticks every 25 px from the stats panel edge: length 10 / 5 / 7 / 5, a
-/// label on every 4th (`0x464350`).
+/// label on every `label_stride()`-th (`0x464350`).
 pub fn ruler_ticks(left: f32, width: f32) -> Vec<Tick> {
     let stride = label_stride();
     let n = ((width - left).max(0.0) / 25.0) as usize;

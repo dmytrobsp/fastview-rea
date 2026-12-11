@@ -369,7 +369,6 @@ pub enum ColorTarget {
 }
 
 /// The default colour of a channel's name (the `text` token of the CASTOR palette, `#1B1F24`).
-#[allow(dead_code)] // unit h (the lane header) draws with it
 pub const NAME_COLOR: egui::Color32 = egui::Color32::from_rgb(0x1B, 0x1F, 0x24);
 
 /// Stats-panel rows of a channel (channel flag bits 4 Max/Min, 6 СКЗ, 5 A1):

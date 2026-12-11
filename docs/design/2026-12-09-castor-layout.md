@@ -178,8 +178,8 @@ Max:                xxxx.xxx X      ← while 18 is on
 ```
 
 - **Numbers**: today's formatting (`stats_value_text`: SI prefixes, significant digits, E-notation for extremes);
-  the value column is right-aligned at 9 characters, the unit column 4 characters, so the name gets 16 characters at
-  274; a longer name is cut with "…" (tooltip has it). A wider panel (from longer values) gives the name more room.
+  the value column is right-aligned at 9 characters, the unit column 4 characters, so the name gets what the measured columns leave
+  (fewer than 16 at 274: see the 2026-12-11 deviation note at the end); a longer name is cut with "…" (tooltip has it). A wider panel (from longer values) gives the name more room.
 - **State markers** (24 × 24, text Inter 11; the maintainer, 2026-12-10): -DC (DC removed), -1 (inverted), RMS (shown as
   RMS), each shown only while on for this channel, outlined in `text` with no fill; a click turns that function off
   for this channel (a group: shown while any member has it, the click clears it on every member). They are switched
@@ -437,3 +437,4 @@ vertical separators between the ribbon's groups, as drawn (§1).
   tooltip); they are switched on from the ribbon (21 / 22 / 16 on the selection) or the context menu; printed only
   while on, as before.
 - 2026-12-10: a group's marker shows while any member has the function on; its click turns it off on every member.
+- 2026-12-11 (final review): §3.1's "16 characters at 274" no longer holds with the measured columns; the name gets the width the value and unit columns leave, cut with "…" and a tooltip as before.

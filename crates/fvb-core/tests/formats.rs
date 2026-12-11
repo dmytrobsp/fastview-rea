@@ -190,7 +190,7 @@ fn loading_progress_follows_the_original_counters() {
     let p = Progress::default();
     p.cancel.store(true, Relaxed);
     match comtrade::parse_cff_progress(&bytes, Encoding::Cp1251, Some(&p)) {
-        Err(comtrade::ComtradeError::FormatAt(d)) => assert!(d.contains("Fast_View_") && d.ends_with("tmp_cfg"), "{d}"),
+        Err(comtrade::ComtradeError::FormatAt(d)) => assert!(d.contains("castor_") && d.ends_with("tmp_cfg"), "{d}"),
         r => panic!("{:?}", r.map(|r| r.0.analog.len())),
     }
     // The display wraps like the original's 32-bit multiply.

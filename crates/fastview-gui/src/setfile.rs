@@ -425,7 +425,8 @@ impl Doc {
         if !force && (self.computed.len(), self.osc.digital.len()) == before {
             return false;
         }
-        // The places behind the removed ones moved (`0x42b5f0`).
+        // The places behind the removed ones moved (`0x42b5f0`); so did the indices -C remembers.
+        self.hide_memo.unchanged.clear();
         self.recolor();
         let comments = std::mem::take(&mut self.comments);
         self.comments = comments

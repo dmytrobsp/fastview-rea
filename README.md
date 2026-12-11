@@ -63,7 +63,7 @@ loss-of-field, out-of-step, power-direction РНМ, universal shapes…), edits 
 boundaries are plotted live in the impedance (R–jX) or differential (Id–Ibrake)
 plane. The full characteristic library (17 blocks, 62 characteristics) ships with
 the app and is the original's own characteristic data file, so it is useful out of
-the box. A different/updated `.fvb` file can be loaded via **Открыть .fvb…**.
+the box. A different/updated `.fvb` file can be loaded via **File → Characteristics library .fvb…**.
 
 ## Download
 
@@ -115,9 +115,9 @@ RMS / first harmonic), invert / remove-DC / ADC counts reaching every
 consumer, channel groups, discrete channels, comments (moment / level line /
 area), визиры and status readouts, records loaded on a worker thread.
 
-**Diagrams** (docking panes): круговая (characteristics from the
-bundled `.fvb` library, impedance loci, R/X pairs), дифференциальная, векторная,
-частотная — each with the original's zoom/pan model, toolbars and menus.
+**Diagrams** (docking panes): circle (characteristics from the
+bundled `.fvb` library, impedance loci, R/X pairs), differential, vector,
+frequency — each with the original's zoom/pan model, toolbars and menus.
 
 **Analysis**: Быстрый анализ as the original's channel generator (symmetric /
 zero sequence / impedances / differential currents / formulas) on the
@@ -170,9 +170,9 @@ cargo run -p fvb-core --example render_overlay -- overlay.png
 cargo run -p fvb-core --example gen_demo -- my_fault
 ```
 
-In the app, use **Файл → Демо-осциллограмма** to load the bundled fault record,
+In the app, use **File → Demo oscillogram** to load the bundled fault record,
 then the tabs show the waveforms, phasors, symmetric components,
-and (on the круговая диаграмма) the impedance trajectory over the zones.
+and (on the circle diagram) the impedance trajectory over the zones.
 
 ### Windows
 
@@ -230,6 +230,4 @@ for x86, BSD-3-Clause, Copyright (c) 2014, Intel Corporation
 
 This is an independent, interoperable reimplementation created from behavioural
 analysis for engineers who need to view these characteristics on Linux. It
-contains no code of the original. `assets/library.fvb` is the original's publicly
-distributed characteristic data file, used here as the data the tool reads,
-exactly as the original does.
+contains no code of the original. `assets/library.uk.fvb` and `assets/library.en.fvb` are UTF-8 characteristic libraries in the original's `.fvb` format (block and characteristic names translated, each with a stable id), used here as the data the tool reads.

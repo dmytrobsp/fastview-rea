@@ -531,6 +531,8 @@ menu-language-template = Створити шаблон мови…
 # The status line after the template was written ({ $path } is the folder it is in).
 language-template-written = Шаблон мови записано в { $path }
 language-template-failed = Не вдалося записати шаблон мови: { $message }
+# The reason when the program has no settings folder.
+language-template-no-folder = немає теки налаштувань
 
 # The status line when a language file of the user has errors (the valid keys of the file are still used).
 language-load-issues =
@@ -1503,9 +1505,6 @@ prefix-mega = М
 prefix-giga = Г
 prefix-tera = Т
 prefix-peta = П
-# The RMS item of a grouped channel's one-line statistics.
-group-stat-rms = СКЗ:
-
 # The result of synchronising two records (the merge bar's status; the first one is also a message box).
 sync-done = Синхронізацію виконано успішно
 sync-no-overlap = Осцилограми не перетинаються за часом
