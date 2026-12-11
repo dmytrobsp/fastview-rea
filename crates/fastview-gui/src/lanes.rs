@@ -6475,4 +6475,45 @@ mod menu_tests {
         }
         crate::dpi::set(96);
     }
+
+    /// A pasted analog curve (`Shape::line`) is `zs(1)` wide and carries `zs(4)` marks (design §2).
+    #[test]
+    fn a_pasted_curve_is_zs1_wide_with_zs4_marks() {
+        for (dpi, zoom) in [(96, 1.0), (144, 1.0), (158, 1.0), (192, 1.0), (96, 2.0)] {
+            crate::dpi::set(dpi);
+            crate::dpi::with_zoom(zoom, || {
+                let mut h = Harness::new();
+                h.app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into_iter().collect();
+                h.app.copy_channels_for_merge();
+                h.app.paste_channels_for_merge();
+                {
+                    let d = h.app.active_doc_mut().unwrap();
+                    d.xscale = Some(1.0);
+                    d.first = 0;
+                }
+                h.frame(vec![]);
+                h.frame(vec![]);
+                let rows = lane_layout(h.doc(), h.app.y_analog);
+                let pend = rows.iter().position(|r| matches!(r.key, Lane::Computed(j) if h.doc().pending_of(j).is_some())).expect("the pasted lane");
+                let (mid, half) = (h.row(pend).y, rows[pend].h / 2.0);
+                let widths: Vec<f32> = h.shapes.iter().filter_map(|c| match &c.shape { Shape::Path(p) if p.points.iter().all(|q| (q.y - mid).abs() < half) && p.points.len() > 10 => Some(p.stroke.width), _ => None }).collect();
+                let w = crate::dpi::zs(1.0);
+                assert!(!widths.is_empty() && widths.iter().all(|&x| x == w), "{dpi} dpi, zoom {zoom}: {widths:?}");
+                let m = crate::dpi::zs(4.0);
+                let marks: Vec<f32> = h
+                    .shapes
+                    .iter()
+                    .filter_map(|c| match &c.shape {
+                        Shape::Mesh(me) if !me.vertices.is_empty() && me.vertices.iter().any(|v| v.color == Color32::WHITE) && (me.vertices[0].pos.y - mid).abs() < half => {
+                            let (x0, x1) = (me.vertices.iter().map(|v| v.pos.x).fold(f32::MAX, f32::min), me.vertices.iter().map(|v| v.pos.x).fold(f32::MIN, f32::max));
+                            Some(x1 - x0)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert!(!marks.is_empty() && marks.iter().all(|&x| x == m), "{dpi} dpi, zoom {zoom}: marks {marks:?} against {m}");
+            });
+        }
+        crate::dpi::set(96);
+    }
 }
