@@ -1410,6 +1410,30 @@ mod tests {
     use crate::app::{DEMO_CFG, DEMO_DAT};
     use std::path::{Path, PathBuf};
 
+    /// The settings carry the lane heights in 100 % units: with the display scale and the channel-area scale at
+    /// 100 / 165 % and zoom 1 / 2 the same record with the same vertical zoom writes the same view settings (and
+    /// the same per-lane heights).
+    #[test]
+    fn the_saved_view_does_not_depend_on_the_scale() {
+        let state = |dpi: u32, zoom: f32| {
+            crate::dpi::set(dpi);
+            crate::dpi::set_zoom(zoom);
+            let mut app = App::new();
+            app.dispatch(crate::app::Command::Demo);
+            app.y_analog = 150.0;
+            let lanes: Vec<f32> = (0..3).map(|i| app.docs[0].lane_base_h(ChanKey::Analog(i), app.y_analog)).collect();
+            let out = (format!("{:?}", app.view_snap()), lanes);
+            crate::dpi::set_zoom(1.0);
+            crate::dpi::set(96);
+            out
+        };
+        let base = state(96, 1.0);
+        assert!(base.0.contains("y_analog: 150"), "{}", base.0);
+        for (dpi, zoom) in [(158, 1.0), (96, 2.0), (158, 2.0)] {
+            assert_eq!(state(dpi, zoom), base, "{dpi} dpi, zoom {zoom}");
+        }
+    }
+
     /// `FV_SAVE_AS=<record>,<target> cargo test save_as_dump`: open a record
     /// and save it to `target` as Save As does (for comparing the writers
     /// with the original's output, COMPLETION_PLAN W4.2).

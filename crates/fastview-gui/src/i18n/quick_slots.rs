@@ -10,7 +10,7 @@
 use super::fit::{Face, Slot};
 
 const fn row(key: &'static str, id: &'static str, place: &'static str, width: f32) -> Slot {
-    Slot { key, id, place, width, face: Face::Regular, size: 11.0, args: &[], dialog: true }
+    Slot { key, id, place, width, face: Face::Regular, size: 11.0, args: &[], dialog: true, area: false }
 }
 
 const BUTTON: &str = "a Quick-analysis, formula or finder dialog, a push button";
@@ -117,5 +117,5 @@ pub const QUICK_SLOTS: &[Slot] = &[
     row("formula-col-name", "column", COLUMN, 112.0),
     row("formula-col-formula", "column", COLUMN, 323.0),
     // "Arm 24": the widest number of the 24 arm slots.
-    Slot { key: "quick-arm", id: "page", place: GROUP, width: 306.0 * 1.5 - 20.0, face: Face::Regular, size: 11.0, args: &[("n", 24.0)], dialog: true },
+    Slot { key: "quick-arm", id: "page", place: GROUP, width: 306.0 * 1.5 - 20.0, face: Face::Regular, size: 11.0, args: &[("n", 24.0)], dialog: true, area: false },
 ];

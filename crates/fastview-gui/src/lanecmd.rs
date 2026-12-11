@@ -365,9 +365,9 @@ impl Doc {
 }
 
 /// The height of a discrete row at the current scale, and where its bar sits: the one place the hit tests, the
-/// drawing and the print paging read them from (design §3.2): 47 at 100 %, scaled with the chrome.
+/// drawing and the print paging read them from (design §3.2): 47 at 100 %, scaled with the display and the channel-area scale.
 pub fn digital_row_h() -> f32 {
-    crate::dpi::s(crate::oscgeom::DIGITAL_H)
+    crate::dpi::zs(crate::oscgeom::DIGITAL_H)
 }
 
 /// The vertical middle of a discrete row whose top is `top`.
@@ -377,7 +377,7 @@ pub fn digital_mid(top: f32) -> f32 {
 
 /// The bar's vertical span `(top, bottom)` in a discrete row whose top is `top`: 22 px (at 100 %) around the middle.
 pub fn digital_bar_span(top: f32) -> (f32, f32) {
-    let (mid, half) = (digital_mid(top), crate::dpi::s(11.0));
+    let (mid, half) = (digital_mid(top), crate::dpi::zs(11.0));
     (mid - half, mid + half)
 }
 

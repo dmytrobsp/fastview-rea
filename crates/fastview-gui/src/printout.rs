@@ -335,13 +335,26 @@ impl App {
         let d = &self.docs[di];
         let rmar = dev.margin_rect(setup);
         let k = dev.k();
-        // The view's client width, the vertical bar left out (`GetClientRect`, as #47 / #250 on screen).
-        let client_w = if self.client_width() > 1.0 { self.client_width() } else { 1000.0 };
+        let band = g::ruler_h() + if d.diff_band { g::diff_band_h() } else { 0.0 };
+        let rows = lanes::lane_layout(d, self.y_analog);
+        // The view's client width, the vertical bar left out (`GetClientRect`, as #47 / #250 on screen): the bar the view
+        // would have at 100 %. The whole layout of the screen (both bars, the panel, the visible samples) is asked again
+        // here under `with_dpi(96)` from the view's full rectangle alone, so neither bar the screen shows, at its display
+        // and channel-area scale, changes the printed page.
+        let from_view = self.view_rects.filter(|(full, _)| full.width() > 1.0).map(|(full, _)| {
+            let content: f32 = rows.iter().map(|r| r.h).sum();
+            let left_w = crate::laneheader::panel_width_in(d, full.width());
+            let (_, vbar) = lanes::view_bars(full, content, band, d.osc.sample_count(), left_w, d.xscale.unwrap_or(1.0));
+            full.width() - if vbar { lanes::scroll_w() } else { 0.0 }
+        });
+        let client_w = match from_view {
+            Some(w) if w >= 1.0 => w,
+            _ if self.client_width() > 1.0 => self.client_width(),
+            _ => 1000.0,
+        };
         let (w_scr, h_scr) = ((rmar.width() / k).floor().max(1.0), (rmar.height() / k).floor().max(1.0));
         let r = w_scr / client_w;
         let page_h = (h_scr / r).floor().max(1.0);
-        let band = g::ruler_h() + if d.diff_band { g::diff_band_h() } else { 0.0 };
-        let rows = lanes::lane_layout(d, self.y_analog);
         let heights: Vec<f32> = rows.iter().map(|r| r.h).collect();
         OscPlan { client_w, page_h, pages: osc_page_count(&heights, band, page_h) }
     }
@@ -486,7 +499,7 @@ impl App {
             ov.band(&painter, ruler_top, right, self.show_grid);
         }
         painter.vline(left, dy..=ruler_top, Stroke::new(1.0f32, crate::theme::LINE));
-        let v_bottom = if doc.diff_band { ruler_top - crate::dpi::s(25.0) } else { ruler_top };
+        let v_bottom = if doc.diff_band { ruler_top - crate::dpi::zs(25.0) } else { ruler_top };
         ov.vizirs(&painter, dy, v_bottom, true);
         let tops: Vec<f32> = paged.tops.iter().map(|t| t + dy).collect();
         let ranges: Vec<(f64, f64)> = rows.iter().map(|r| lanes::row_range(doc, r)).collect();
@@ -1935,7 +1948,8 @@ mod dump {
             app.show_grid = true;
             if let Some(w) = width {
                 app.view_width = w;
-                app.view_rects = Some((Rect::from_min_size(Pos2::ZERO, Vec2::new(w, 500.0)), Rect::from_min_size(Pos2::ZERO, Vec2::new(w, 500.0))));
+                // The demo's lanes are taller than the view: the view shows its vertical bar.
+                app.view_rects = Some((Rect::from_min_size(Pos2::ZERO, Vec2::new(w + 17.0, 500.0)), Rect::from_min_size(Pos2::ZERO, Vec2::new(w, 500.0))));
             }
             let setup = PageSetup::default();
             let job = app.print_job(0, Device::sheet(&setup, 96.0), setup);
@@ -2597,5 +2611,130 @@ mod dump {
             let old = app.legacy_render_page(&fonts, &job, i, true);
             assert_eq!(differing(&old, &app.render_page(&fonts, &job, i, true)), 0, "page {i}");
         }
+    }
+
+    /// The view `app` draws on a `screen` at the system `dpi` and channel-area `zoom` (leaves both set; the caller
+    /// resets them).
+    fn drawn(dpi: u32, zoom: f32, screen: Vec2) -> App {
+        drawn_at(dpi, zoom, screen, None)
+    }
+
+    fn drawn_at(dpi: u32, zoom: f32, screen: Vec2, xscale: Option<f64>) -> App {
+        crate::dpi::set(dpi);
+        crate::dpi::set_zoom(zoom);
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        if xscale.is_some() {
+            app.docs[0].xscale = xscale;
+        }
+        app.show_grid = true;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        for k in 0..3 {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)), time: Some(0.05 * (k + 1) as f64), ..Default::default() };
+            let _ = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.lanes_ui(ui));
+            });
+        }
+        app
+    }
+
+    /// A printed page does not depend on the display scaling or the channel-area scale: with the view drawn at
+    /// 100 % / 165 % and zoom 1 / 2 (the lanes growing until the vertical bar appears on screen) the plan and
+    /// every painted shape of the page are the same (design Constraints, §3.4).
+    #[test]
+    fn a_channel_page_is_identical_at_every_display_and_channel_area_scale() {
+        // A view that has no vertical bar at 100 % and needs one at zoom 2.
+        let screen = {
+            crate::dpi::set(96);
+            let probe = drawn(96, 1.0, Vec2::new(1200.0, 2000.0));
+            let rows = lanes::lane_layout(&probe.docs[0], probe.y_analog);
+            let band = g::ruler_h() + g::diff_band_h();
+            Vec2::new(1200.0, rows.iter().map(|r| r.h).sum::<f32>() + band + 2.0 + 16.0 + 16.0 + 30.0)
+        };
+        let page = |dpi: u32, zoom: f32| {
+            let app = drawn(dpi, zoom, screen);
+            let setup = PageSetup::default();
+            let dev = Device::sheet(&setup, 110.0);
+            let bar = app.view_rects.is_some_and(|(full, plot)| plot.right() < full.right());
+            let plan = app.osc_plan(0, &dev, &setup);
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::app_fonts());
+            let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, 0, 0.0));
+            let shapes = format!("{:?}", out.shapes);
+            crate::dpi::set_zoom(1.0);
+            crate::dpi::set(96);
+            (format!("{plan:?}"), shapes, bar)
+        };
+        let base = page(96, 1.0);
+        assert!(!base.2, "no bar at 100 %");
+        for (dpi, zoom) in [(158, 1.0), (96, 2.0), (158, 2.0), (192, 1.5)] {
+            let got = page(dpi, zoom);
+            if zoom >= 2.0 {
+                assert!(got.2, "the lanes grew: the view shows its bar at {dpi} dpi, zoom {zoom}");
+            }
+            assert_eq!(got.0, base.0, "the plan at {dpi} dpi, zoom {zoom}");
+            assert!(got.1 == base.1, "the page's shapes at {dpi} dpi, zoom {zoom}");
+        }
+    }
+
+    /// The plan does not depend on either window scroll bar of the screen: a view that shows both bars (the record
+    /// does not fit at scale 1; the lanes taller than the window), with the window's height inside the bar-thickness
+    /// window (the horizontal bar's 16 / 25 / 27 px decide the vertical one), at every display and channel-area scale.
+    #[test]
+    fn the_plan_does_not_depend_on_either_screen_bar() {
+        // The window's height `extra` px above the lanes + ruler + 2 (the CentralPanel's margins, 16, come on top):
+        // 4 puts a 100 % view's vertical bar in (the horizontal bar's 16 px push the lanes out), 20 leaves it out
+        // while the screen's thicker horizontal bar (25 / 27 px at 150 / 165 %) would put it in.
+        for extra in [4.0, 20.0] {
+            let screen = {
+                crate::dpi::set(96);
+                let probe = drawn_at(96, 1.0, Vec2::new(1200.0, 2000.0), Some(1.0));
+                let rows = lanes::lane_layout(&probe.docs[0], probe.y_analog);
+                let band = g::ruler_h() + g::diff_band_h();
+                Vec2::new(1200.0, rows.iter().map(|r| r.h).sum::<f32>() + band + 2.0 + extra + 16.0)
+            };
+            let plan = |dpi: u32, zoom: f32| {
+                let app = drawn_at(dpi, zoom, screen, Some(1.0));
+                let (full, plot) = app.view_rects.expect("drawn");
+                let hbar = plot.bottom() < full.bottom();
+                let setup = PageSetup::default();
+                let dev = Device::sheet(&setup, 110.0);
+                let plan = app.osc_plan(0, &dev, &setup);
+                crate::dpi::set_zoom(1.0);
+                crate::dpi::set(96);
+                (format!("{plan:?}"), hbar)
+            };
+            let base = plan(96, 1.0);
+            for dpi in [96, 144, 158] {
+                for zoom in [1.0, 2.0] {
+                    let got = plan(dpi, zoom);
+                    assert!(got.1, "the record does not fit at scale 1: the horizontal bar is on at {dpi} dpi, zoom {zoom}");
+                    assert_eq!(got.0, base.0, "extra {extra}: the plan at {dpi} dpi, zoom {zoom}");
+                }
+            }
+        }
+    }
+
+    /// Copy's picture of the view is what the screen shows (display scale and item 35 included): at zoom 2 the first
+    /// lane's separator lies twice as far down.
+    #[test]
+    fn the_copy_picture_follows_the_screen() {
+        let sep_rows = |zoom: f32| {
+            let mut app = drawn(96, zoom, Vec2::new(1200.0, 900.0));
+            let pic = app.view_picture().expect("the view was drawn");
+            let h0 = lanes::lane_layout(&app.docs[0], app.y_analog)[0].h;
+            crate::dpi::set_zoom(1.0);
+            // Plot column well right of the panel: the LINE-coloured rows are the lane separators.
+            let x = pic.w - 40;
+            let line = crate::theme::LINE;
+            let rows: Vec<usize> = (0..pic.h).filter(|&y| pic.px[y * pic.w + x] == [line.r(), line.g(), line.b()]).collect();
+            (rows, h0)
+        };
+        let (a, h_a) = sep_rows(1.0);
+        let (b, h_b) = sep_rows(2.0);
+        assert_eq!(a[0] as f32, h_a - 1.0, "the first separator ends the first lane");
+        assert_eq!(h_b, 2.0 * h_a, "the lanes are twice as tall");
+        assert_eq!(b[0] as f32, h_b - 2.0, "the picture shows the doubled lane with a 2 px separator");
     }
 }

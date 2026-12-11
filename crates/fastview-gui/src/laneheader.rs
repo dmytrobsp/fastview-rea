@@ -12,7 +12,7 @@
 //!
 //! The geometry (the metrics, the line list, the marker rectangles) is plain functions of the document so that the
 //! painting, the hit tests and the lane heights read the same numbers. The sizes are the design's at 100 %, taken
-//! through `dpi::s` / `dpi::font` like the rest of the chrome. The screen and the printout paint through the same
+//! through `dpi::zs` / `dpi::zfont` (the display scale times the channel-area scale of ribbon item 35). The screen and the printout paint through the same
 //! functions; on paper the markers are plain labels, printed only while on, and nothing is hovered.
 
 use crate::app::{ChanKey, Command, Doc, ValueMode};
@@ -52,31 +52,33 @@ pub struct Metrics {
     pub gap: f32,
     /// The value font: Roboto Mono 15.7.
     pub font: FontId,
-    /// A character cell of it.
+    /// A character cell of it as the design counts it (0.6 em): it sizes the panel ([`panel_width`]) only. The
+    /// columns inside the panel are laid out from the painter's measured widths ([`Cols`]), which egui rounds to whole
+    /// pixels per glyph (10 px at 15.7, not 9.42).
     pub cw: f32,
     /// The markers' and chips' font: Inter 11.
     pub small: FontId,
 }
 
 pub fn metrics() -> Metrics {
-    let size = crate::dpi::font(15.7);
+    let size = crate::dpi::zfont(15.7);
     Metrics {
-        row: crate::dpi::s(20.0),
-        top: crate::dpi::s(6.0),
-        pad_x: crate::dpi::s(4.0),
-        marker: crate::dpi::s(24.0),
-        marker_row: crate::dpi::s(30.0),
-        gap: crate::dpi::s(4.0),
+        row: crate::dpi::zs(20.0),
+        top: crate::dpi::zs(6.0),
+        pad_x: crate::dpi::zs(4.0),
+        marker: crate::dpi::zs(24.0),
+        marker_row: crate::dpi::zs(30.0),
+        gap: crate::dpi::zs(4.0),
         font: FontId::new(size, FontFamily::Monospace),
         cw: size * ADVANCE,
-        small: FontId::proportional(crate::dpi::font(11.0)),
+        small: FontId::proportional(crate::dpi::zfont(11.0)),
     }
 }
 
 impl Metrics {
     /// A lane of `lines` text rows needs this much height: 8 + 20 × lines + the marker row (30, reserved always).
     pub fn need(&self, lines: usize) -> f32 {
-        crate::dpi::s(8.0) + self.row * lines as f32 + self.marker_row
+        crate::dpi::zs(8.0) + self.row * lines as f32 + self.marker_row
     }
 }
 
@@ -139,16 +141,151 @@ impl Stat {
     }
 }
 
-/// The full text of a stat label that the slot cut (a user template's long translation), for the tooltip of the row
-/// at `y_rel` below the lane's top. The shipped languages never cut (the registry test), so this is `None` there.
-pub fn cut_stat_tip(doc: &Doc, r: &Row, ctx: &egui::Context, y_rel: f32) -> Option<String> {
+/// The full text of a stat label that was cut, by its slot (a user template's long translation) or by a narrow panel
+/// `panel_w` wide, for the tooltip of the row at `y_rel` below the lane's top; `None` when it is shown whole.
+pub fn cut_stat_tip(doc: &Doc, r: &Row, ctx: &egui::Context, y_rel: f32, panel_w: f32) -> Option<String> {
     let m = metrics();
     let i = ((y_rel - m.top) / m.row).floor();
     if i < 0.0 {
         return None;
     }
     let stat = lines(doc, r).get(i as usize)?.stat?;
-    stat.label(ctx).cut.then(|| tr(stat.key()))
+    stat_fit(ctx, &Cols::new(ctx, panel_w, value_chars(doc)), stat).label_cut.then(|| tr(stat.key()))
+}
+
+/// How a stat row fits a panel: the label and the number never overlap.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatFit {
+    /// The label to draw (cut with "…" when the panel is too narrow for it and a minimal value; empty when not even
+    /// "…" fits).
+    pub label: String,
+    /// The label's font size (the fit helper's).
+    pub size: f32,
+    /// Whether the label was cut (by its slot or by the panel).
+    pub label_cut: bool,
+    /// The characters the number may take (it is cut with "…" to their measured width).
+    pub room: usize,
+}
+
+/// The least characters a value keeps beside a stat label before the label itself is cut.
+const MIN_VALUE_ROOM: usize = 2;
+/// The least characters a name keeps beside the value column before the value column is cut.
+const NAME_LEAST: usize = 2;
+/// A measuring tolerance (layout widths are sums of floats).
+const EPS: f32 = 1e-3;
+
+/// The width of `t` in the header's monospace family at `size`, as the painter lays it out (the same galley: egui
+/// rounds each glyph's advance to whole pixels, so a character of Roboto Mono 15.7 is 10 px wide, not 15.7 × 0.6).
+fn mono_w(ctx: &egui::Context, t: &str, size: f32) -> f32 {
+    ctx.fonts(|f| f.layout_no_wrap(t.to_owned(), FontId::new(size, FontFamily::Monospace), Color32::WHITE).size().x)
+}
+
+/// `text` cut with "…" to the measured `width` at `size` (the longest head that, trimmed, fits with it); empty when not
+/// even "…" fits. Whether it was cut.
+pub fn cut_to(ctx: &egui::Context, text: &str, size: f32, width: f32) -> (String, bool) {
+    if mono_w(ctx, text, size) <= width + EPS {
+        return (text.to_owned(), false);
+    }
+    if mono_w(ctx, "…", size) > width + EPS {
+        return (String::new(), true);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let cutting = |n: usize| format!("{}…", chars[..n].iter().collect::<String>().trim_end());
+    // `lo` always fits (0: "…" alone).
+    let (mut lo, mut hi) = (0usize, chars.len().saturating_sub(1));
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if mono_w(ctx, &cutting(mid), size) <= width + EPS {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    (cutting(lo), true)
+}
+
+/// The header's columns in a panel, laid out from the value font's measured widths (the painter's galleys), never from
+/// `size × 0.6`: the unit column at the right, the number right-aligned against it, the name or label at the left
+/// with the header's gap before the number.
+#[derive(Clone, Debug)]
+pub struct Cols {
+    /// `cells[n]`: the measured width of n characters of the value font.
+    cells: Vec<f32>,
+    /// The unit column's left edge from the panel's left; the number is right-aligned at it.
+    pub unit_left: f32,
+    /// The characters a name row's value column takes: `vchars` while [`NAME_LEAST`] characters of name and the gap fit
+    /// beside it, fewer (at least 1) in a narrower panel.
+    pub value_room: usize,
+    vchars: usize,
+}
+
+impl Cols {
+    /// The columns of a panel `panel_w` wide whose value column is `vchars` characters ([`value_chars`]).
+    pub fn new(ctx: &egui::Context, panel_w: f32, vchars: usize) -> Cols {
+        let m = metrics();
+        let n = vchars.max(UNIT_CHARS).max(NAME_LEAST).max(MIN_VALUE_ROOM);
+        let cells: Vec<f32> = (0..=n).map(|k| if k == 0 { 0.0 } else { mono_w(ctx, &"0".repeat(k), m.font.size) }).collect();
+        let unit_left = panel_w - m.pad_x - cells[UNIT_CHARS];
+        let value_room = (1..=vchars).rev().find(|&r| m.pad_x + cells[NAME_LEAST] + m.gap + cells[r] <= unit_left + EPS).unwrap_or(1);
+        Cols { cells, unit_left, value_room, vchars }
+    }
+
+    /// The measured width of `n` characters of the value font.
+    pub fn cells(&self, n: usize) -> f32 {
+        self.cells[n.min(self.cells.len() - 1)]
+    }
+
+    /// The left edge of a value column `room` characters wide (from the panel's left).
+    pub fn number_left(&self, room: usize) -> f32 {
+        self.unit_left - self.cells(room)
+    }
+
+    /// The width a name row's name may take: from the left pad to the gap before the value column.
+    pub fn name_w(&self, m: &Metrics) -> f32 {
+        self.number_left(self.value_room) - m.gap - m.pad_x
+    }
+
+    /// A number cut with "…" to the measured width of `room` characters; whether it was cut.
+    pub fn cut_number(&self, ctx: &egui::Context, num: &str, room: usize) -> (String, bool) {
+        cut_to(ctx, num, metrics().font.size, self.cells(room))
+    }
+}
+
+/// Fits a stat row's label and value in the columns `cols`: the value column takes its full width when the measured
+/// label (the painter's galley at its fitted size) and the gap fit beside it, else fewer characters (at least
+/// [`MIN_VALUE_ROOM`]); a panel too narrow even for that cuts the label to its measured room beside a minimal value
+/// (beside one character at the very narrowest, and no label at all when not even "…" fits there).
+pub fn stat_fit(ctx: &egui::Context, cols: &Cols, stat: Stat) -> StatFit {
+    let m = metrics();
+    let f = stat.label(ctx);
+    let label_w = mono_w(ctx, &f.text, f.size);
+    let fits = |room: usize, w: f32| m.pad_x + w + m.gap <= cols.number_left(room) + EPS;
+    if let Some(room) = (MIN_VALUE_ROOM..=cols.vchars.max(MIN_VALUE_ROOM)).rev().find(|&r| fits(r, label_w)) {
+        return StatFit { label: f.text, size: f.size, label_cut: f.cut, room };
+    }
+    let room = if fits(MIN_VALUE_ROOM, mono_w(ctx, "…", f.size)) { MIN_VALUE_ROOM } else { 1 };
+    let (label, _) = cut_to(ctx, &f.text, f.size, cols.number_left(room) - m.gap - m.pad_x);
+    StatFit { label, size: f.size, label_cut: true, room }
+}
+
+/// A lane's name as its header shows it in a panel `panel_w` wide, cut with "…" to its measured room (empty when not
+/// even "…" fits); whether it was cut (the tooltip then shows the full name). A discrete row (`discrete`) has a
+/// one-character value and «−» after the name while inverted.
+pub fn shown_name(ctx: &egui::Context, doc: &Doc, key: ChanKey, discrete: bool, name: &str, panel_w: f32) -> (String, bool) {
+    let m = metrics();
+    let w = if discrete {
+        discrete_name_w(ctx, &m, &Cols::new(ctx, panel_w, 1), matches!(key, ChanKey::Digital(i) if doc.dig(i).invert))
+    } else {
+        Cols::new(ctx, panel_w, value_chars(doc)).name_w(&m)
+    };
+    cut_to(ctx, name, m.font.size, w)
+}
+
+/// The width a discrete row's name may take: the name rows' structure (the value column one character wide, the unit
+/// column kept free), less «−» and its half-character space while inverted.
+fn discrete_name_w(ctx: &egui::Context, m: &Metrics, cols: &Cols, inverted: bool) -> f32 {
+    let minus = if inverted { cols.cells(1) * 0.5 + mono_w(ctx, "−", m.font.size) } else { 0.0 };
+    cols.name_w(m) - minus
 }
 
 /// One text row of a header: a member's name / value line (`stat` None) or one of its stat rows.
@@ -194,39 +331,48 @@ pub fn value_chars(doc: &Doc) -> usize {
 pub fn panel_width(doc: &Doc) -> f32 {
     let m = metrics();
     let chars = NAME_MIN + value_chars(doc) + UNIT_CHARS;
-    crate::dpi::s(PANEL_MIN).max((2.0 * m.pad_x + m.cw * chars as f32).ceil())
+    crate::dpi::zs(PANEL_MIN).max((2.0 * m.pad_x + m.cw * chars as f32).ceil())
 }
 
-/// The panel in a document view `view_w` wide: [`panel_width`], but never more than 40 % of the view (the names are
-/// cut further, the value and unit columns kept with 4 characters of name).
+/// The panel in a document view `view_w` wide: [`panel_width`], but never more than 40 % of the view, with no floor
+/// that could exceed that (at a large display and channel-area scale the plot must keep 60 % of the view). Inside a
+/// narrow panel the name is cut first, then the value column ([`Cols`]).
 pub fn panel_width_in(doc: &Doc, view_w: f32) -> f32 {
-    let m = metrics();
-    let least = (2.0 * m.pad_x + m.cw * (4 + value_chars(doc) + UNIT_CHARS) as f32).ceil();
-    panel_width(doc).min((view_w * PANEL_MAX_SHARE).max(least))
+    panel_width(doc).min((view_w * PANEL_MAX_SHARE).floor().max(1.0))
 }
 
-/// How many characters of a name fit before the value column in a panel `panel_w` wide.
-pub fn name_room(panel_w: f32, vchars: usize) -> usize {
+/// The full value text ("number unit") of the header row `y_rel` below the lane's top, when the narrow panel `panel_w`
+/// cut its number: for the tooltip of the value column (pointer at `x_rel` from the panel's left edge), whose left
+/// edge is the row's own (a stat row's room is its [`stat_fit`]'s, a name row's [`Cols::value_room`]).
+pub fn cut_value_tip(doc: &Doc, r: &Row, ctx: &egui::Context, (x_rel, y_rel): (f32, f32), panel_w: f32, k_main: usize) -> Option<String> {
     let m = metrics();
-    let total = ((panel_w - 2.0 * m.pad_x) / m.cw + 1e-3).floor() as usize;
-    total.saturating_sub(vchars + UNIT_CHARS).max(2)
-}
-
-/// A name cut to `room` characters with an ellipsis; whether it was cut.
-pub fn cut_name(name: &str, room: usize) -> (String, bool) {
-    if name.chars().count() <= room {
-        (name.to_owned(), false)
-    } else {
-        let head: String = name.chars().take(room.saturating_sub(1)).collect();
-        (format!("{}…", head.trim_end()), true)
+    let i = ((y_rel - m.top) / m.row).floor();
+    if i < 0.0 {
+        return None;
     }
+    let line = lines(doc, r).get(i as usize).copied()?;
+    let (_, unit, _, maxv, minv, rms, a1, val) = lane_stats(doc, &line.member, k_main);
+    let v = match line.stat {
+        None => val,
+        Some(Stat::Rms) => rms,
+        Some(Stat::H1) => a1,
+        Some(Stat::Min) => minv,
+        Some(Stat::Max) => maxv,
+    };
+    let (n, u) = number_unit(v, &unit)?;
+    let cols = Cols::new(ctx, panel_w, value_chars(doc));
+    let room = match line.stat {
+        None => cols.value_room,
+        Some(s) => stat_fit(ctx, &cols, s).room,
+    };
+    (x_rel >= cols.number_left(room) && cols.cut_number(ctx, &n, room).1).then(|| format!("{n} {u}"))
 }
 
 /// The rectangles of the markers that are on (`on`, in the order -DC, -1, RMS) in a lane whose top is `top` and
 /// height `h`, the panel being `x0 .. x0 + panel_w`: laid out from the right edge in the bottom row, without gaps for
 /// the hidden ones.
 pub fn marker_rects(m: &Metrics, x0: f32, panel_w: f32, top: f32, h: f32, on: &[Marker]) -> Vec<(Marker, Rect)> {
-    let right = x0 + panel_w - crate::dpi::s(6.0);
+    let right = x0 + panel_w - crate::dpi::zs(6.0);
     let y = top + h - m.marker_row + ((m.marker_row - m.marker) / 2.0).floor();
     let n = on.len();
     on.iter()
@@ -277,7 +423,8 @@ pub fn chips(doc: &Doc, members: &[ChanKey]) -> Vec<String> {
 /// A marker's face: no fill, a thin `text` outline (radius 6), `sunken` under the pointer.
 fn face(p: &egui::Painter, rect: Rect, hot: bool) {
     let fill = if hot { theme::SUNKEN } else { Color32::TRANSPARENT };
-    p.rect(rect.shrink(0.5), theme::RADIUS, fill, Stroke::new(1.0f32, theme::TEXT));
+    let w = crate::oscgeom::line_w();
+    p.rect(rect.shrink(w / 2.0), crate::dpi::zs(theme::RADIUS), fill, Stroke::new(w, theme::TEXT));
 }
 
 /// What the header paints with: the panel `x0 .. x0 + panel_w`, the sample at visor 1, whether it is a print, the
@@ -304,23 +451,24 @@ impl Paint<'_> {
         self.x0 + self.panel_w - metrics().pad_x
     }
 
-    /// One text row: `left` at the name column, `number` right-aligned in the value column, `unit` left-aligned in
-    /// the unit column.
-    fn row_text(&self, p: &egui::Painter, m: &Metrics, y: f32, left: Option<(&str, Color32)>, value: Option<(String, String)>) -> Rect {
-        self.row_text_sized(p, m, y, left, value, m.font.size)
-    }
-
-    /// [`Self::row_text`] with the name column's font size (a label shrunk by the fit helper).
-    fn row_text_sized(&self, p: &egui::Painter, m: &Metrics, y: f32, left: Option<(&str, Color32)>, value: Option<(String, String)>, name_size: f32) -> Rect {
+    /// One text row in the columns `cols`: `left` (the text, its font size, its colour) at the name column, `number`
+    /// right-aligned in a value column `room` characters wide (cut with "…" to its measured width), `unit`
+    /// left-aligned in the unit column. Returns the left text's rectangle (empty text: none drawn, a zero-width one).
+    #[allow(clippy::too_many_arguments)]
+    fn row_text(&self, p: &egui::Painter, m: &Metrics, cols: &Cols, y: f32, left: (&str, f32, Color32), value: Option<(String, String)>, room: usize) -> Rect {
         let cy = y + m.row / 2.0;
-        let unit_left = self.text_right() - m.cw * UNIT_CHARS as f32;
-        let mut name_rect = Rect::from_min_size(Pos2::new(self.x0 + m.pad_x, y), Vec2::new(0.0, m.row));
-        if let Some((t, col)) = left {
-            name_rect = p.text(Pos2::new(self.x0 + m.pad_x, cy), Align2::LEFT_CENTER, t, FontId::new(name_size, FontFamily::Monospace), col);
-        }
+        let unit_left = self.x0 + cols.unit_left;
+        let (t, size, col) = left;
+        let name_rect = if t.is_empty() {
+            Rect::from_min_size(Pos2::new(self.x0 + m.pad_x, y), Vec2::new(0.0, m.row))
+        } else {
+            p.text(Pos2::new(self.x0 + m.pad_x, cy), Align2::LEFT_CENTER, t, FontId::new(size, FontFamily::Monospace), col)
+        };
         if let Some((n, u)) = value {
+            // A narrow panel cuts the number (the full value is in the tooltip).
+            let n = cols.cut_number(p.ctx(), &n, room).0;
             p.text(Pos2::new(unit_left, cy), Align2::RIGHT_CENTER, n, m.font.clone(), theme::TEXT);
-            p.text(Pos2::new(unit_left + m.cw * 0.5, cy), Align2::LEFT_CENTER, u, m.font.clone(), theme::TEXT);
+            p.text(Pos2::new(unit_left + cols.cells(1) * 0.5, cy), Align2::LEFT_CENTER, u, m.font.clone(), theme::TEXT);
         }
         name_rect
     }
@@ -330,8 +478,8 @@ impl Paint<'_> {
         let (doc, m) = (self.doc, metrics());
         let panel = Rect::from_min_size(Pos2::new(self.x0, top), Vec2::new(self.panel_w, h));
         let p = lp.with_clip_rect(panel.intersect(lp.clip_rect()));
-        let vchars = value_chars(doc);
-        let room = name_room(self.panel_w, vchars);
+        // The columns from the measured widths, once per lane.
+        let cols = Cols::new(p.ctx(), self.panel_w, value_chars(doc));
         let mut y = top + m.top;
         let mut first = None;
         // `lane_stats` scans a computed channel's series: once per member, its lines reuse the tuple.
@@ -343,8 +491,8 @@ impl Paint<'_> {
             let (name, unit, _, maxv, minv, rms, a1, val) = cached.as_ref().map(|c| c.1.clone()).expect("just set");
             let rect = match line.stat {
                 None => {
-                    let (short, _) = cut_name(&name, room);
-                    self.row_text(&p, &m, y, Some((&short, doc.name_color_of(line.member))), number_unit(val, &unit))
+                    let (short, _) = cut_to(p.ctx(), &name, m.font.size, cols.name_w(&m));
+                    self.row_text(&p, &m, &cols, y, (&short, m.font.size, doc.name_color_of(line.member)), number_unit(val, &unit), cols.value_room)
                 }
                 Some(s) => {
                     let v = match s {
@@ -353,8 +501,8 @@ impl Paint<'_> {
                         Stat::Min => minv,
                         Stat::Max => maxv,
                     };
-                    let fitted = s.label(p.ctx());
-                    self.row_text_sized(&p, &m, y, Some((&fitted.text, theme::TEXT)), number_unit(v, &unit), fitted.size)
+                    let fitted = stat_fit(p.ctx(), &cols, s);
+                    self.row_text(&p, &m, &cols, y, (&fitted.label, fitted.size, theme::TEXT), number_unit(v, &unit), fitted.room)
                 }
             };
             if line.stat.is_none() {
@@ -377,7 +525,7 @@ impl Paint<'_> {
             p.text(rect.center(), Align2::CENTER_CENTER, f.text, FontId::proportional(f.size), theme::TEXT);
         }
         let cy = top + h - m.marker_row / 2.0;
-        let mut right = rects.first().map_or(self.text_right() - crate::dpi::s(2.0), |(_, q)| q.left() - m.gap * 2.0);
+        let mut right = rects.first().map_or(self.text_right() - crate::dpi::zs(2.0), |(_, q)| q.left() - m.gap * 2.0);
         for chip in chips(self.doc, &r.members).into_iter().rev() {
             let g = p.layout_no_wrap(chip, m.small.clone(), theme::MUTED);
             let w = g.size().x;
@@ -393,12 +541,17 @@ impl Paint<'_> {
         let panel = Rect::from_min_size(Pos2::new(self.x0, top), Vec2::new(self.panel_w, h));
         let p = lp.with_clip_rect(panel.intersect(lp.clip_rect()));
         let inverted = matches!(key, ChanKey::Digital(i) if doc.dig(i).invert);
-        let room = name_room(self.panel_w, 1).saturating_sub(usize::from(inverted) * 2).max(2);
-        let (short, _) = cut_name(name, room);
+        // The name's room from the measured widths: the value column one character wide, «−» after the name.
+        let cols = Cols::new(p.ctx(), self.panel_w, 1);
+        let (short, _) = cut_to(p.ctx(), name, m.font.size, discrete_name_w(p.ctx(), &m, &cols, inverted));
         let cy = top + h / 2.0;
-        let rect = p.text(Pos2::new(self.x0 + m.pad_x, cy), Align2::LEFT_CENTER, &short, m.font.clone(), doc.name_color_of(key));
-        if inverted {
-            p.text(Pos2::new(rect.right() + m.cw * 0.5, cy), Align2::LEFT_CENTER, "−", m.font.clone(), theme::MUTED);
+        let rect = if short.is_empty() {
+            Rect::from_min_size(Pos2::new(self.x0 + m.pad_x, cy - m.row / 2.0), Vec2::new(0.0, m.row))
+        } else {
+            p.text(Pos2::new(self.x0 + m.pad_x, cy), Align2::LEFT_CENTER, &short, m.font.clone(), doc.name_color_of(key))
+        };
+        if inverted && !short.is_empty() {
+            p.text(Pos2::new(rect.right() + cols.cells(1) * 0.5, cy), Align2::LEFT_CENTER, "−", m.font.clone(), theme::MUTED);
         }
         if has_value {
             let on = matches!(key, ChanKey::Digital(i) if doc.dig_on(i, self.k_main));
@@ -458,7 +611,7 @@ mod tests {
             let ticks = crate::oscgeom::ruler_ticks(0.0, 100.0);
             assert!((ticks[0].len / 10.0 - k).abs() < 0.06 && (ticks[2].len / 7.0 - k).abs() < 0.1, "tick lengths at {k}");
             assert!((ticks[1].x - 25.0).abs() < 1e-3, "the pitch stays 25 device px");
-            // The panel is never more than 40 % of a narrow document view; the value columns stay.
+            // The panel is never more than 40 % of a narrow document view; the value column is cut inside it, never the plot's 60 %.
             let narrow = panel_width_in(doc, 700.0);
             assert!(narrow <= (700.0 * PANEL_MAX_SHARE).max(2.0 * m.pad_x + m.cw * (4 + value_chars(doc) + UNIT_CHARS) as f32).ceil() + 0.5, "capped at {k}: {narrow}");
             assert_eq!(panel_width_in(doc, 10_000.0), panel_width(doc));
@@ -469,11 +622,259 @@ mod tests {
         crate::dpi::set(96);
     }
 
+    /// A context with the application's fonts, after one frame (its fonts exist from then on).
+    fn fonts_ctx() -> egui::Context {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        ctx
+    }
+
+    /// A view narrower than the old floor (4 name characters + the value and unit columns) at a large display and
+    /// channel-area scale (165 %, item 35 at 200 %): the panel is at most 40 % of it (the plot keeps 60 %), the name
+    /// is cut first, then the value column, whose full text is the tooltip's.
+    #[test]
+    fn a_narrow_view_keeps_sixty_percent_for_the_plot() {
+        crate::dpi::set(158);
+        crate::dpi::with_zoom(2.0, || {
+            let mut app = crate::app::App::new();
+            app.dispatch(Command::Demo);
+            let doc = &app.docs[0];
+            let m = metrics();
+            let ctx = fonts_ctx();
+            let old_least = (2.0 * m.pad_x + m.cw * (4 + value_chars(doc) + UNIT_CHARS) as f32).ceil();
+            for view_w in [old_least, 500.0, 700.0, 1000.0, 1600.0] {
+                let panel = panel_width_in(doc, view_w);
+                assert!(panel <= (view_w * PANEL_MAX_SHARE).floor() && view_w - panel >= view_w * 0.6 - 1.0, "view {view_w}: panel {panel}");
+            }
+            let vchars = value_chars(doc);
+            let narrow = panel_width_in(doc, 600.0);
+            let cols = Cols::new(&ctx, narrow, vchars);
+            assert!(cols.value_room < vchars, "the value column is cut in a narrow panel: {}", cols.value_room);
+            assert_eq!(Cols::new(&ctx, panel_width(doc), vchars).value_room, vchars, "not in a wide one");
+            // The value column is cut before the name has less than two characters (down to one character of value).
+            for panel in [narrow, panel_width_in(doc, 900.0), panel_width_in(doc, 1200.0)] {
+                let c = Cols::new(&ctx, panel, vchars);
+                assert!(c.value_room == 1 || c.name_w(&m) >= c.cells(NAME_LEAST) - 0.01, "panel {panel}: {c:?}");
+            }
+            let five = Cols::new(&ctx, panel_width(doc), vchars);
+            assert_eq!(five.cut_number(&ctx, "-123.4567", 5), ("-123…".to_owned(), true));
+            assert_eq!(five.cut_number(&ctx, "-1.2", 5), ("-1.2".to_owned(), false));
+            // The tooltip of the value column carries the full text; the name column has none (its own tip).
+            let rows = crate::lanes::lane_layout(doc, app.y_analog);
+            let tip_at = |x: f32, y: f32| cut_value_tip(doc, &rows[1], &ctx, (x, y), narrow, 0);
+            let y = m.top + m.row * 0.5;
+            let tip = tip_at(narrow - m.pad_x - 2.0, y);
+            assert!(tip.as_ref().is_some_and(|t| !t.contains('…')), "{tip:?}");
+            assert_eq!(tip_at(1.0, y), None);
+            assert_eq!(cut_value_tip(doc, &rows[0], &ctx, (narrow - 4.0, y), panel_width(doc), 0), None, "a wide panel cuts nothing");
+        });
+        crate::dpi::set(96);
+    }
+
+    /// A stat row's tooltips in a narrow panel (no floor any more): the number's starts at the stat row's own value
+    /// column (narrower than the name row's: the label takes more than two characters), so a pointer between the two
+    /// columns' edges gets none; a label the panel cut gives its full text, a wide panel none. 158 dpi, zoom 2, the
+    /// E-notation document (12-character numbers).
+    #[test]
+    fn a_stat_rows_tooltips_follow_its_own_columns() {
+        crate::dpi::set(158);
+        crate::dpi::with_zoom(2.0, || {
+            let ctx = fonts_ctx();
+            let m = metrics();
+            let (doc, k) = sweep_docs().pop().expect("the E-notation document");
+            let vchars = value_chars(&doc);
+            assert_eq!(vchars, VALUE_CHARS_E);
+            let layout = crate::lanes::lane_layout(&doc, 150.0);
+            let r = layout.iter().find(|r| r.has(ChanKey::Analog(0))).expect("channel 0's lane");
+            let mut checked = 0;
+            let mut label_cut_seen = false;
+            for view_w in (60..=3000).step_by(10) {
+                let panel = panel_width_in(&doc, view_w as f32);
+                let cols = Cols::new(&ctx, panel, vchars);
+                for (i, line) in lines(&doc, r).iter().enumerate() {
+                    let Some(s) = line.stat else { continue };
+                    let fit = stat_fit(&ctx, &cols, s);
+                    let y = m.top + m.row * (i as f32 + 0.5);
+                    label_cut_seen |= fit.label_cut && cut_stat_tip(&doc, r, &ctx, y, panel) == Some(tr(s.key()));
+                    let (.., maxv, minv, rms, a1, _) = lane_stats(&doc, &line.member, k);
+                    let v = match s {
+                        Stat::Rms => rms,
+                        Stat::H1 => a1,
+                        Stat::Min => minv,
+                        Stat::Max => maxv,
+                    };
+                    let Some((n, _)) = number_unit(v, &lane_stats(&doc, &line.member, k).1) else { continue };
+                    if fit.room >= cols.value_room || !cols.cut_number(&ctx, &n, fit.room).1 {
+                        continue;
+                    }
+                    // The stat column starts right of the name rows' one; the tip begins at the stat column's edge.
+                    let edge = cols.number_left(fit.room);
+                    assert!(edge > cols.number_left(cols.value_room) + 1.0);
+                    let tip = cut_value_tip(&doc, r, &ctx, (edge + 0.5, y), panel, k);
+                    assert!(tip.as_ref().is_some_and(|t| t.starts_with(&n)), "view {view_w}, {s:?}: {tip:?}");
+                    assert_eq!(cut_value_tip(&doc, r, &ctx, (edge - 1.0, y), panel, k), None, "view {view_w}, {s:?}: left of the stat column");
+                    checked += 1;
+                }
+            }
+            assert!(checked > 0, "a stat number cut in a column narrower than the name rows' was found");
+            assert!(label_cut_seen, "the narrowest panels cut the label, whose tip is the full label");
+            let first_stat = lines(&doc, r).iter().position(|l| l.stat.is_some()).expect("stat rows on");
+            assert_eq!(cut_stat_tip(&doc, r, &ctx, m.top + m.row * (first_stat as f32 + 0.5), panel_width(&doc)), None, "a wide panel cuts no label");
+        });
+        crate::dpi::set(96);
+    }
+
+    /// The documents the overlap sweep paints: the demo with every stat row on, a long channel name and an inverted
+    /// discrete channel with a long name; and a synthetic copy whose first channel has a unit without an SI prefix and
+    /// huge values (a 13-character value column, 12-character E-notation numbers).
+    fn sweep_docs() -> Vec<(Doc, usize)> {
+        let make = |e_notation: bool| {
+            let mut osc = crate::app::demo_record("en").expect("the demo record");
+            osc.analog[0].id = "a-synthetic-channel-name-longer-than-its-column".into();
+            osc.digital[0].id = "a-synthetic-discrete-name-longer-than-its-column".into();
+            if e_notation {
+                osc.analog[0].unit = "pu".into();
+                osc.analog[0].raw_unit = "pu".into();
+                osc.analog[0].samples.iter_mut().for_each(|v| *v *= 1.234_567_8e15);
+            }
+            let mut doc = Doc::new(osc, "synthetic".into());
+            for c in &mut doc.chans {
+                c.stats = crate::app::StatRows { rms: true, a1: true, minmax: true };
+            }
+            doc.dig_flags = vec![crate::app::DigFlags { invert: true, ..Default::default() }];
+            // A visor where the values are not zero (8-character numbers, or 12 in E-notation).
+            let k = doc.osc.sample_count() / 3 + 7;
+            (doc, k)
+        };
+        vec![make(false), make(true)]
+    }
+
+    /// One painted text: its string and its painted rectangle (the galley at the shape's position).
+    type Painted = (String, Rect);
+
+    /// Paints the headers of `lanes` at every panel width of `panels` through the real painter ([`Paint`]) into frames
+    /// of `ctx`, and returns per (panel, lane) the painted texts of each text row (the marker row left out). Each case
+    /// has its own place (x0 = 2048 · column, top = 2048 · lane), found again from its shapes' clip rectangle (the
+    /// panel's).
+    fn paint_sweep(ctx: &egui::Context, doc: &Doc, k_main: usize, lanes: &[(crate::lanes::Row, bool)], panels: &[f32]) -> Vec<(f32, usize, Vec<Vec<Painted>>)> {
+        const STEP: f32 = 2048.0;
+        const COLS: usize = 16;
+        let m = metrics();
+        let mut out = Vec::new();
+        for chunk in panels.chunks(COLS) {
+            let full = ctx.run(egui::RawInput::default(), |ctx| {
+                let lp = egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::EVERYTHING);
+                for (i, &panel_w) in chunk.iter().enumerate() {
+                    let hp = Paint { doc, x0: i as f32 * STEP, panel_w, k_main, print: false, hover: None };
+                    for (j, (r, discrete)) in lanes.iter().enumerate() {
+                        let top = j as f32 * STEP;
+                        if *discrete {
+                            let name = crate::lanes::lane_stats(doc, &r.key, k_main).0;
+                            hp.discrete(&lp, r.key, top, r.h, &name, matches!(r.key, ChanKey::Digital(_)));
+                        } else {
+                            hp.analog(&lp, r, top, r.h);
+                        }
+                    }
+                }
+            });
+            let mut cases: Vec<Vec<Vec<Painted>>> = vec![vec![Vec::new(); lanes.len()]; chunk.len()];
+            for c in &full.shapes {
+                let egui::Shape::Text(t) = &c.shape else { continue };
+                if t.galley.text().is_empty() {
+                    continue;
+                }
+                let (i, j) = ((c.clip_rect.min.x / STEP).round() as usize, (c.clip_rect.min.y / STEP).round() as usize);
+                let rect = t.galley.rect.translate(t.pos.to_vec2() - Vec2::new(i as f32 * STEP, j as f32 * STEP));
+                cases[i][j].push((t.galley.text().to_owned(), rect));
+            }
+            for (i, per_lane) in cases.into_iter().enumerate() {
+                for (j, texts) in per_lane.into_iter().enumerate() {
+                    let (r, discrete) = &lanes[j];
+                    let n_rows = if *discrete { 1 } else { lines(doc, r).len() };
+                    let mut rows: Vec<Vec<Painted>> = vec![Vec::new(); n_rows];
+                    for (s, rect) in texts {
+                        let row = if *discrete { 0 } else { ((rect.center().y - m.top) / m.row).floor().max(0.0) as usize };
+                        if row < n_rows {
+                            rows[row].push((s, rect));
+                        }
+                    }
+                    for row in &mut rows {
+                        row.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+                    }
+                    out.push((chunk[i], j, rows));
+                }
+            }
+        }
+        out
+    }
+
+    /// No text of a header row ever overlaps another (the name or the stat label, the number, the unit; a discrete
+    /// row's name, «−» and 0 / 1), and the name or label keeps the header's gap before its number, at every display
+    /// scale (96 / 120 / 144 / 158 / 192 dpi), every channel-area scale (75 … 200 %) and every view width 60 … 3000 px:
+    /// the painted galleys of the real painter with the application's fonts (egui rounds each glyph's advance to whole
+    /// pixels, so a cell is not `size × 0.6`).
+    #[test]
+    fn no_header_text_overlaps_another_at_any_scale_or_width() {
+        let docs = sweep_docs();
+        // Every failure is collected (the first per scale, lane and kind is shown) so the message tells where it fails.
+        let mut fails: Vec<(String, String)> = Vec::new();
+        let mut cases = 0usize;
+        for dpi in [96u32, 120, 144, 158, 192] {
+            crate::dpi::set(dpi);
+            for zoom in [0.75f32, 1.0, 1.25, 1.5, 2.0] {
+                crate::dpi::with_zoom(zoom, || {
+                    let ctx = egui::Context::default();
+                    ctx.set_fonts(crate::app_fonts());
+                    let _ = ctx.run(egui::RawInput::default(), |_| {});
+                    let m = metrics();
+                    for (doc, k) in &docs {
+                        let layout = crate::lanes::lane_layout(doc, 150.0);
+                        let analog = layout.iter().find(|r| r.has(ChanKey::Analog(0))).expect("channel 0's lane").clone();
+                        let discrete = layout.iter().find(|r| r.key == ChanKey::Digital(0)).expect("the first discrete lane").clone();
+                        let lanes = [(analog, false), (discrete, true)];
+                        let mut panels: Vec<f32> = (60..=3000).map(|v| panel_width_in(doc, v as f32)).collect();
+                        panels.dedup();
+                        for (panel, lane, rows) in paint_sweep(&ctx, doc, *k, &lanes, &panels) {
+                            cases += 1;
+                            for (ri, row) in rows.iter().enumerate() {
+                                let what = || format!("{dpi} dpi, zoom {zoom}, panel {panel}, lane {lane}, row {ri}: {row:?}");
+                                let group = |kind: &str| format!("{kind} {dpi}/{zoom}/{lane}/{}", ri.min(1));
+                                if row.windows(2).any(|w| w[0].1.right() > w[1].1.left() + 0.01) {
+                                    fails.push((group("overlap"), what()));
+                                }
+                                // A name / label row: [left text, number, unit]; the left text keeps the gap.
+                                if !lanes[lane].1 && row.len() == 3 && row[1].1.left() - row[0].1.right() < m.gap - 0.01 {
+                                    fails.push((group("no gap"), what()));
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        }
+        crate::dpi::set(96);
+        let mut seen = std::collections::BTreeSet::new();
+        let firsts: Vec<&String> = fails.iter().filter(|(g, _)| seen.insert(g.clone())).map(|(_, w)| w).collect();
+        assert!(fails.is_empty(), "{} of {cases} painted headers have overlapping texts; the first of each kind:
+{}", fails.len(), firsts.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("
+"));
+    }
+
+    /// A name is cut with "…" to its measured width (never past it), not at all when it fits, and is empty when not
+    /// even "…" fits.
     #[test]
     fn a_name_is_cut_with_an_ellipsis() {
-        assert_eq!(cut_name("short", 15), ("short".to_owned(), false));
-        let (t, cut) = cut_name("a-very-long-channel-name", 15);
-        assert!(cut && t.chars().count() == 15 && t.ends_with('…'), "{t}");
+        crate::dpi::set(96);
+        let ctx = fonts_ctx();
+        let m = metrics();
+        let w = |t: &str| mono_w(&ctx, t, m.font.size);
+        let room = w("000000000000000");
+        assert_eq!(cut_to(&ctx, "short", m.font.size, room), ("short".to_owned(), false));
+        let (t, cut) = cut_to(&ctx, "a-very-long-channel-name", m.font.size, room);
+        assert!(cut && t.ends_with('…') && w(&t) <= room && t.chars().count() == 15, "{t}");
+        assert_eq!(cut_to(&ctx, "a-very-long-channel-name", m.font.size, w("…") - 1.0), (String::new(), true));
+        assert_eq!(cut_to(&ctx, "a-very-long-channel-name", m.font.size, w("…")), ("…".to_owned(), true));
     }
 
     #[test]
@@ -489,5 +890,36 @@ mod tests {
         let one = marker_rects(&m, 8.0, 274.0, 100.0, 138.0, &[Marker::Dc]);
         assert_eq!(one[0].1, r[2]);
         assert!(marker_rects(&m, 8.0, 274.0, 100.0, 138.0, &[]).is_empty());
+    }
+
+    /// The header follows the channel-area scale as well (zoom on top of the display scale), through one rounding.
+    #[test]
+    fn the_header_follows_the_channel_area_scale() {
+        for (dpi, zoom) in [(96, 2.0), (158, 1.5), (96, 0.75)] {
+            crate::dpi::set(dpi);
+            crate::dpi::with_zoom(zoom, || {
+                let m = metrics();
+                assert_eq!((m.row, m.marker, m.marker_row, m.top, m.pad_x, m.gap), (crate::dpi::zs(20.0), crate::dpi::zs(24.0), crate::dpi::zs(30.0), crate::dpi::zs(6.0), crate::dpi::zs(4.0), crate::dpi::zs(4.0)));
+                assert_eq!((m.font.size, m.small.size), (crate::dpi::zfont(15.7), crate::dpi::zfont(11.0)));
+                assert_eq!(m.need(3), crate::dpi::zs(8.0) + 3.0 * m.row + m.marker_row);
+                if (dpi, zoom) == (96, 2.0) {
+                    assert_eq!((m.row, m.marker, m.marker_row, m.top, m.font.size, m.small.size, m.need(3)), (40.0, 48.0, 60.0, 12.0, 31.0, 22.0, 196.0));
+                }
+                let mut app = crate::app::App::new();
+                app.dispatch(Command::Demo);
+                assert!(panel_width(&app.docs[0]) >= crate::dpi::zs(PANEL_MIN));
+                // The marker's rectangle is the scaled square and a click inside it is a hit.
+                let rects = marker_rects(&m, 0.0, panel_width(&app.docs[0]), 0.0, 300.0, &MARKERS);
+                assert!(rects.iter().all(|(_, r)| r.size() == Vec2::splat(m.marker)));
+                // The slot of a marker's face grows with it.
+                let ctx = egui::Context::default();
+                ctx.set_fonts(crate::app_fonts());
+                let _ = ctx.run(egui::RawInput::default(), |_| {});
+                assert!(Marker::Dc.face_text(&ctx).size <= crate::dpi::zfont(11.0));
+                let label = Stat::Min.label(&ctx);
+                assert!(label.size <= crate::dpi::zfont(15.7) && !label.cut, "the stat label fits its scaled slot at {dpi} dpi, zoom {zoom}");
+            });
+        }
+        crate::dpi::set(96);
     }
 }
