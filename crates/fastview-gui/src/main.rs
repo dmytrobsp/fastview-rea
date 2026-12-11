@@ -323,7 +323,7 @@ mod dyn_dpi {
     /// GetSystemMetricsForDpi(index, dpi) (Windows 10 1607 and later; `None` where it is missing).
     pub fn system_metric_for_dpi(index: i32, dpi: u32) -> Option<i32> {
         type F = unsafe extern "system" fn(i32, u32) -> i32;
-        let f = lookup(b"user32.dll ", b"GetSystemMetricsForDpi ")?;
+        let f = lookup(b"user32.dll\0", b"GetSystemMetricsForDpi\0")?;
         // SAFETY: the documented signature; plain integers.
         Some(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, F>(f)(index, dpi) })
     }
@@ -8022,7 +8022,7 @@ mod window_tests {
     #[test]
     fn the_maximise_button_is_published_for_the_frame() {
         let size = Vec2::new(1280.0, 800.0);
-        // The title bar's buttons are 1.5 caption heights wide (46 at 100 %) and scale with the chrome.
+        // The title bar's buttons are 1.5 caption heights wide (47 at 100 %) and scale with the chrome.
         for d in [96, 120, 144, 168, 192] {
             dpi::set(d);
             let w = ribbon::caption_button_w() as i32;

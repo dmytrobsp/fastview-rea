@@ -30,9 +30,9 @@ fn title_row() -> bool {
 
 /// The title bar's height in pixels at `dpi`: the standard Windows caption, as the system gives it to other programs
 /// (the maintainer, 2026-12-11): the caption (`SM_CYCAPTION`) plus the sizing frame (`SM_CYSIZEFRAME`) plus the
-/// border padding (`SM_CXPADDEDBORDER`), each at that DPI. Chromium's custom frame uses the same sum
-/// (`BrowserFrameViewWin::TitlebarHeight` in chrome/browser/ui/views/frame/browser_frame_view_win.cc: the caption
-/// metric plus `FrameTopBorderThickness`) and Windows Terminal's non-client island takes the resize band from
+/// border padding (`SM_CXPADDEDBORDER`), each at that DPI. Chromium's custom frame builds its title bar
+/// from the same metrics (`BrowserFrameViewWin::TitlebarHeight` in chrome/browser/ui/views/frame/browser_frame_view_win.cc:
+/// the caption metric plus `FrameTopBorderThickness`, which is 0 in some of its states) and Windows Terminal's non-client island takes the resize band from
 /// `SM_CXPADDEDBORDER` + `SM_CYSIZEFRAME` (`_GetResizeHandleHeight` in NonClientIslandWindow.cpp). 31 at 96 dpi.
 /// `GetSystemMetricsForDpi` is resolved at run time (a static import would stop the exe on Windows before 10 1607,
 /// as `main.rs`'s `dyn_dpi` explains); where it is missing, `GetSystemMetrics` (the system DPI's metrics, which the
@@ -73,7 +73,7 @@ pub(crate) fn caption_h() -> f32 {
     }
 }
 
-/// A title-bar button's width: 1.5 times the caption's height, like the standard buttons (46 × 31 at 100 %).
+/// A title-bar button's width: 1.5 times the caption's height, like the standard buttons (47 × 31 at 100 %).
 pub(crate) fn caption_button_w() -> f32 {
     (system_caption_px(crate::dpi::dpi()) * 1.5).round()
 }
