@@ -442,3 +442,9 @@ vertical separators between the ribbon's groups, as drawn (§1).
   «Створити» stay big while they fit; buttons shrink only when collapsing is not enough (§1's narrow-window steps change
   accordingly); (2) the title bar has the standard Windows caption height (the system caption metrics at the current
   DPI, like other Windows programs), not the drawing's 49 pt scaled with the display.
+- 2026-12-11, the maintainer: (1) channel names in a bold face (Roboto Mono Bold, OFL, added to the bundled fonts);
+  (2) a smaller gap between the values and the panel's right edge (no wide empty band at large scales); (3) lanes are
+  resized with the mouse like windows: dragging a lane's bottom border changes that lane's height (the per-lane height
+  factor), or the heights of all selected lanes together when several are selected; (4) dragging the channel panel's
+  right edge changes the panel width for all lanes at once (persisted as a view setting, in 100 % units; the 40 % cap and
+  the plot's 60 % stay); header text size follows only the display scale and item 35, not the lane height.
