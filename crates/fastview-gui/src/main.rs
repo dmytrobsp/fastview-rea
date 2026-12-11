@@ -7878,10 +7878,14 @@ mod window_tests {
     }
 
     /// `FV_FRAME_BENCH=<file.cfg> cargo test --release frame_bench -- --nocapture`
-    /// prints the mean whole-window frame time on that record.
+    /// prints the mean whole-window frame time on that record (`FV_BENCH_DPI=158` for 165 %).
     #[test]
     fn frame_bench() {
         let Ok(rec) = std::env::var("FV_FRAME_BENCH") else { return };
+        // `FV_BENCH_DPI=158` measures at 165 % (the display scale of the work area); unset, 100 %.
+        if let Some(dpi) = std::env::var("FV_BENCH_DPI").ok().and_then(|d| d.parse().ok()) {
+            dpi::set(dpi);
+        }
         let mut app = App::new();
         app.load_comtrade_path(std::path::Path::new(&rec));
         let mut ui_thread = std::time::Duration::ZERO;
