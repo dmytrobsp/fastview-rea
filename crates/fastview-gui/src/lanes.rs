@@ -1657,7 +1657,8 @@ impl App {
         painter.px_vline(g::px_at(left, lw), client.top()..=grid_bottom, Stroke::new(lw, crate::theme::LINE));
 
         // ---- stats panel and waveforms ----
-        let mut rename_rect = None;
+        // Every analog lane's name rectangle: a rename opened by this frame's input (a double click) needs its lane's.
+        let mut name_rects: Vec<(usize, Rect)> = Vec::new();
         let mut cut_hover: Option<String> = None;
         let hover = resp.hover_pos();
         let ov = OscView { doc, unit: time_unit, f, first, n, left, right: plot_right, x0: client.left(), print: false, hover: hover.filter(|_| !menu_busy) };
@@ -1686,10 +1687,8 @@ impl App {
             if let Some(t) = hover.filter(|_| !menu_busy && !is_discrete(doc, r)).and_then(|p| crate::laneheader::marker_at(doc, &r.members, p, client.left(), left_w, top, h)) {
                 cut_hover = Some(t.tip());
             }
-            if let (Lane::Analog(i), Some((ri, _))) = (lane, &self.rename_edit) {
-                if i == ri {
-                    rename_rect = Some(name_rect.expand2(Vec2::new(crate::dpi::zs(2.0), crate::dpi::zs(1.0))));
-                }
+            if let Lane::Analog(i) = lane {
+                name_rects.push((*i, name_rect.expand2(Vec2::new(crate::dpi::zs(2.0), crate::dpi::zs(1.0)))));
             }
         }
 
@@ -2529,6 +2528,7 @@ impl App {
         if let Some(full) = cut_hover {
             egui::show_tooltip_at_pointer(ui.ctx(), ui.layer_id(), egui::Id::new("fv_cut_name"), |ui| ui.label(full));
         }
+        let rename_rect = self.rename_edit.as_ref().and_then(|(ri, _)| name_rects.iter().find(|(i, _)| i == ri).map(|(_, r)| *r));
         self.rename_ui(ui, ai, rename_rect);
         self.level_edit_ui(ui, ai, level_rect);
         self.lane_menu_ui(ui.ctx(), ai);
@@ -5656,6 +5656,60 @@ mod menu_tests {
         assert_eq!(h.doc().osc.analog[1].id, other);
     }
 
+    /// Issue #393: a double click on an analog name opens the inline rename, which stays open on the next frames,
+    /// takes the typed text on Enter and is dropped by Escape; a double click on a lane's border resets the height
+    /// instead and opens nothing.
+    #[test]
+    fn a_double_click_on_a_name_opens_the_rename_and_keeps_it_open() {
+        crate::dpi::set(96);
+        let key = |key, pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+        let name_at = |h: &Harness, li: usize| {
+            let top: f32 = 8.0 + lane_layout(h.doc(), h.app.y_analog)[..li].iter().map(|r| r.h).sum::<f32>();
+            Pos2::new(30.0, top + crate::laneheader::metrics().top + crate::laneheader::metrics().row / 2.0)
+        };
+        let open = |h: &mut Harness, li: usize| {
+            let at = name_at(h, li);
+            h.button(at, egui::PointerButton::Primary);
+            h.button(at, egui::PointerButton::Primary);
+        };
+        // Opens and stays open; Enter commits the typed text.
+        let mut h = Harness::new();
+        let own = h.doc().osc.analog[1].id.clone();
+        open(&mut h, 1);
+        assert_eq!(h.app.rename_edit.as_ref().map(|e| e.0), Some(1), "the field is open after the double click");
+        for _ in 0..3 {
+            h.frame(vec![]);
+        }
+        assert!(h.app.rename_edit.is_some(), "and still open on the next frames");
+        h.frame(vec![egui::Event::Text("Qz7".into())]);
+        h.frame(vec![key(egui::Key::Enter, true)]);
+        h.frame(vec![key(egui::Key::Enter, false)]);
+        h.frame(vec![]);
+        assert!(h.app.rename_edit.is_none());
+        assert_eq!(h.doc().osc.analog[1].id, format!("{own}Qz7"), "the typed text went into the field and was committed");
+        // Escape cancels.
+        let mut h = Harness::new();
+        let own = h.doc().osc.analog[0].id.clone();
+        open(&mut h, 0);
+        h.frame(vec![]);
+        assert!(h.app.rename_edit.is_some());
+        h.frame(vec![egui::Event::Text("Zz".into())]);
+        h.frame(vec![key(egui::Key::Escape, true)]);
+        h.frame(vec![key(egui::Key::Escape, false)]);
+        h.frame(vec![]);
+        assert!(h.app.rename_edit.is_none());
+        assert_eq!(h.doc().osc.analog[0].id, own, "cancelled");
+        // A double click on a border resets the height and opens no rename.
+        let mut h = Harness::new();
+        two_selected(&mut h);
+        h.frame(vec![]);
+        let at = Pos2::new(60.0, border_y(&h, 0) - 1.0);
+        h.button(at, egui::PointerButton::Primary);
+        h.button(at, egui::PointerButton::Primary);
+        assert!(h.app.rename_edit.is_none(), "a border is not a name");
+        assert!(h.doc().height_factor(Lane::Analog(0)).is_none());
+    }
+
     /// The inline rename as «Каналы»'s: a level keeps its channel's old name
     /// (unbound, L9.227), and a formula takes the new one (issue #7).
     #[test]
@@ -6952,8 +7006,10 @@ mod menu_tests {
         assert!(h.app.panel_resize.is_none(), "a visor on the edge is not an edge grip");
         release(&mut h, edge);
         // Without Shift or a visor the same press is the grip.
+        // (The two presses before were a double click on a name, which opens the rename; grips are off while one is on.)
+        h.app.rename_edit = None;
         h.app.active_doc_mut().unwrap().v_shown[0] = false;
-        h.frame(vec![]);
+        idle(&mut h, 0.5);
         h.frame(vec![egui::Event::PointerMoved(edge), ev_button(edge, true)]);
         assert!(h.app.panel_resize.is_some());
     }
