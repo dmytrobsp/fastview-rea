@@ -1,4 +1,4 @@
-# FastView-REA — where things stand
+# CASTOR — where things stand
 
 The current state, in short. This page is rewritten when things change, never appended to; keep it near 100 lines.
 What happened before is in the milestones' ledgers ([milestones/](milestones/README.md)), the record of the original
@@ -32,7 +32,7 @@ Last rewritten: 2026-12-11 (CASTOR, milestone 0.8.0 in its final stage; latest r
 ## In flight
 
 - **Milestone 0.8.0** ([plan and ledger](milestones/0.8.0.md); branch `milestone/0.8.0`), final stage. It holds:
-  - the original's maker, logo, site and the name «FastView» removed everywhere, the program named CASTOR (#344);
+  - the original's maker, logo, site and the original's name removed everywhere, the program named CASTOR (#344);
   - the new layout the maintainer drew (#92): an own title bar, a one-row ribbon with its own icon set, record tabs, a
     new channel header (state markers for -DC / -1 / RMS, discrete bars, per-lane heights, -A / -D / -C, name and curve
     colours), a status bar with a field per shown visor, one flat light style (the nine «Стиль» looks, the orb and the
@@ -42,7 +42,8 @@ Last rewritten: 2026-12-11 (CASTOR, milestone 0.8.0 in its final stage; latest r
   - the graph and the diagrams scaled with the display, and the channel-area scale drop-down, ribbon item 35 (#155,
     #354);
   - the print follow-ups #341–#343 and `.gitattributes` (#345).
-- Left before the merge: unit D of the scaling (the curves; PR #382), the milestone's final review, the maintainer's
+- Left before the merge: unit D of the scaling (the curves; PR #382, pending until it merges; the docs describing
+  its whole-pixel pen, sample marks and discrete bars are to be re-checked then), the milestone's final review, the maintainer's
   look at the 165 % window dumps, the maintainer's word to merge into `main`; then a release (the maintainer's word).
 - The repository rename to `castor` is the owner's action (our account has no admin right).
 

@@ -110,7 +110,8 @@ maintainer), **issue**.
 - **What differs**: a few parts of the diagram panes sit 1–2 px off the original's: «Частотная» is 1 px taller; the
   plane's centre is 2 px lower (L9.236); the circle grid starts 1 px lower (L9.280); after the same splitter drag ours
   ends 1 px lower (MFC moves by the drag distance, egui to the pointer; L9.284). (The main window's other entries of
-  this list — the merge bar, the frame lines, the first-run frame — went with the old window in 0.8.0.)
+  this list — the merge bar, the frame lines, the first-run frame — are no longer compared: the original does not
+  bind since 0.7.3 and the window was redrawn in 0.8.0; the merge bar still exists, restyled.)
 - **Where it shows**: only when the two programs are compared pixel by pixel; layout and behaviour are the same.
 - **Why it isn't fixed**: each is a pixel with no visible effect, and several come from fonts and egui's pointer model;
   the project rule accepts small visual differences.
