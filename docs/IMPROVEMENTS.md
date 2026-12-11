@@ -18,6 +18,8 @@ misbehaves and the better behaviour is obvious (the maintainer,
   commands (demo record, CSV / PNG export, `.fvb` loading). The original has
   no such submenu. Reason: tools for the reconstruction and for users, kept
   apart from the original's menu so its items stay where they are.
+  Since 0.8.0 the submenu is named «Додатково» / "More" (from the language files) and also holds the language
+  template command (#348).
 - **The program's own name, CASTOR (#344).** The original shows its maker's name and logo, its site and contacts, in
   its window title, «О программе», the splash screen, the status bar's last pane and the printed page (a logo in the
   header, a footer naming the maker with its site). Ours shows only its own name, CASTOR (COMTRADE Analysis &
@@ -32,6 +34,100 @@ misbehaves and the better behaviour is obvious (the maintainer,
   from ours up to 0.7.3 still finds its block (the one named by the saved name's part after its first « - ») with its
   уставки, and is rewritten with the new name at its next block save. Reason: the maintainer's decision (#344): the
   project no longer carries the original's maker or name.
+
+## The CASTOR layout and look (milestone 0.8.0, #92, #348, #155, #354)
+
+The maintainer drew the main window anew and chose one flat light style, Inter and Roboto Mono, Ukrainian and English
+from language files, and a graph that follows the display scaling (2026-12-04 / 12-10). The design:
+[2026-12-09-castor-layout.md](design/2026-12-09-castor-layout.md), [2026-12-10-display-scaling.md](design/2026-12-10-display-scaling.md).
+The original's pixel-parity tests of what these replace were rewritten or deleted; the behaviour tests stay.
+
+- **The main window as the maintainer drew it (#92).** The original's window is MFC's: the system title bar, an
+  Office-2007 ribbon of tabs («Главная», the rest) with the orb, a quick-access toolbar beside it, a tab row with the «?»
+  button, the oscillogram's tabs, a six-pane status bar. Ours has, top to bottom: its own title bar (the program icon,
+  «CASTOR», flat minimise / maximise / close; the free area drags the window; `FV_SYSTEM_TITLEBAR` keeps the system's),
+  a ribbon of one row with no tabs and five groups (the file button, «Діаграми», «Вигляд осцилограми», «Редагування»,
+  «Аналіз РЗА»), the record tabs, the channel area and the status bar. The orb became the «Файл» button (the same
+  application menu), the quick-access toolbar is gone (undo, redo and save are small buttons of the first group), the
+  ribbon's minimising and its menu are gone with the tab row. The ribbon's buttons are the layout's numbered items:
+  the diagram panes, «Канали», one toggle each for hiding the analog (-A), discrete (-D) and unchanging (-C) channels,
+  a primary / secondary slider, «Kст», the value modes, the statistics rows, -DC and -1, the visors, the marks, the
+  vertical and horizontal zoom, the scale (item 35), «Створити» (the quick analysis), copy and paste. In a narrow window
+  the big buttons become icon-only, then the groups collapse into drop-downs, right to left, and the last group's strip
+  scrolls. Tooltips are flat (a title and a sentence). Keytips remain for the file menu and the print preview only
+  (F10). Functions that do not exist yet have a button drawn at 40 % that ignores clicks, its tooltip «З'явиться в
+  наступних версіях» (the DFT window #349, the visible range #350, binding the horizontal visors #351, the text mark
+  #352, the interval and time marks as the maintainer will describe them #353, synchronisation #355, the
+  relay-protection analysis #356). Reason: the maintainer's drawing; the original's Office look and its extra chrome
+  are not wanted.
+- **One flat light style; the nine «Стиль» looks, the orb, the quick-access toolbar and the tab row are removed
+  (#92, #91).** The original lets the user choose among nine looks («Стиль»: Windows 2000, XP, Office XP, 2003, VS 2005
+  and four Office 2007 colours) and draws every control in the chosen one. Ours has one look and no choice: white
+  backgrounds, a pale 1 pt outline on every button and the slider at rest, rounded corners (6), hover and pressed fills,
+  a checked button with a pale blue fill and a 1 pt blue outline (its icon and text keep their colours), blue focus
+  and selection, menus, dialogs, panes, scroll bars and tooltips in the same tokens; no dark theme (#91 was closed on
+  the maintainer's decision). The «Стиль» menu, the skin setting and the persisted look are gone (an old settings
+  file's key is ignored). Reason: the maintainer wants one simple modern look.
+- **Inter and Roboto Mono instead of Tahoma (#92).** The original draws text in Tahoma and Segoe UI (the system's
+  fonts). Ours bundles Inter (Regular, SemiBold) for the interface and Roboto Mono (Regular, Italic) for the channel
+  values, the ruler and the status bar's values, with DejaVu Sans as the fallback for symbols; the same faces are used
+  on screen and in the print (PDF and Direct2D). Reason: the fonts of the maintainer's drawing; they are free to ship
+  (OFL 1.1) where the original's are not, and they are the same on every platform.
+- **The interface in Ukrainian and English, from language files, with user languages (#348).** The original is in
+  Russian only. Ours has every interface text in a Fluent file (`uk.ftl`, `en.ftl`, English the fallback for a missing
+  key); the language is chosen in the settings («Мова / Language», the OS language by default: Ukrainian gives `uk`,
+  anything else `en`) and applies at once. A user adds a language, or overrides single keys of a shipped one, with a
+  `<code>.ftl` file in `languages/` of the settings folder (or beside the executable); a template with every key, its
+  English text and a comment naming the place and the room it has is written on first run and by a command of the
+  application menu's «Додатково» / "More" page («Створити шаблон мови…» / "Create a language template…"). A text that does not fit its slot is shrunk to 85 %, then cut with «…» and shown in full in the
+  tooltip, so the layout does not break; a test lays out every shipped text at every display step. Units are shown in
+  the language (кВ, А, Гц, мс / kV, A, Hz, ms). What a record or a file says (channel, station and device names, the
+  `.set` and `.fvb` contents, the unit parser's spellings) is never translated, and a saved file never depends on the
+  interface language; text we generate and write (a generated channel name, the merged record's header, a CSV's heading,
+  the printed header and footer) is written in the language at the moment of writing. The bundled demo record and
+  characteristic library come in two versions, and the program opens the one of the language. Russian interface text
+  is gone (an old `.set` or `.fvb` keeps working). Reason: the maintainer's decision (2026-12-04, 12-09): Ukrainian
+  and English, editable files, languages added from a template.
+- **The channel header, the discrete rows, the ruler and the status bar of the layout (#92, #373).** Analog channel
+  header: the name in black (the original frames it in the channel's colour), then the value at the first vertical
+  visor with its unit in Roboto Mono, and a line for each statistics row shown; -DC, -1 and RMS are **markers** at the
+  header's right edge, shown only while that function is on for the channel (outlined, no fill; a click turns that
+  function off for the channel, a group's marker shows while any member has it and clears every member), where the
+  original shows always-present glyph boxes; small grey chips mark the states that have no button (window zoom, ratios
+  applied, first-harmonic mode, ADC counts). The panel is as wide as its content needs and never under 274 (100 %),
+  and a longer name is cut with «…» (the tooltip has it). A discrete row is a solid bar in the name's colour where the
+  signal is 1 (a selected row's bar in the accent colour), its height 47 at 100 %, scaled with the display. The time
+  ruler sits right under the last lane (pinned to the bottom when the lanes fill the view). The status bar has a field
+  for each visor that is shown («Верт. візор N», «Г. візор N» with their values) and one interval field per kind while
+  two are shown, instead of the original's six fixed panes. The record tabs are a tab per open record (the name cut with
+  «…», the tooltip with the full name); tabs shrink to a minimum, then the rest sit behind a list. Printing uses the
+  same header and rows, the markers printed as plain labels while on. Reason: the maintainer's drawing and his answers
+  of 2026-12-09 / 12-10.
+- **-A / -D / -C, a height per lane, a colour for the name and the curve (#92).** The original has «Скрыть /
+  Показать дискретные» and «Дискретные без изменений» (discrete channels only), one global lane height, and a curve
+  colour that also colours the name. Ours: **-A** and **-D** hide and show the analog and the discrete channels
+  (computed channels and groups count as analog; pressed again they show exactly what they hid), **-C** hides every
+  channel whose displayed samples never change over the record, analog ones too (all-NaN counts as unchanging; a group
+  only if all its members are); vertical zoom (buttons 33 / 36 and Alt+wheel) acts on the **selected lanes** only, each
+  getting a height factor kept in the `.set` and used by the print, and on the global height when none is selected;
+  the channel's context menu gains «Колір назви…» and «Колір графіка…» (the name's colour, default black, kept in the
+  `.set`; the curve's colour as before), «Прямокутне збільшення» and «Лінія рівня», and keeps «Перша гармоніка» and the
+  reset to the original size (which also clears the selected lanes' factors). Reason: the maintainer's layout and
+  answers (2026-12-09).
+- **The graph and the diagrams follow the display scaling, and the channel area has its own scale (#155, #354).** The
+  original draws the oscillogram and the diagrams in device pixels at any scaling, so at 150–200 % the channel text and
+  lines are too small to read (the ribbon and the rest scale). Ours scales on screen, in whole pixels, with the display
+  (one point per device pixel stays): the channel area's text, markers, rows, tables, legends, hit tolerances and lane
+  heights; the curves, the grid and the visor lines (a pen of 1 / 2 / 2 / 2 / 2 px at 100 / 150 / 165 / 175 / 200 %,
+  widening the crisp runs the 1 px line was made of); the diagram panes' text, strokes and tables; the docking chrome and
+  the merge bar's lengths (hairlines stay 1 px). Ribbon item 35 is a drop-down of the **channel-area scale** (75 / 100 /
+  125 / 150 / 175 / 200 %, on top of the display scaling, kept in the settings, not in the `.set`); it grows only the
+  furniture, not the time scale (pixels per sample stay; the ruler keeps its tick pitch and thins its labels), and
+  changing it keeps the top lane in place. Lanes are therefore taller at scales above 100 % (their heights are kept in
+  100 % units, so a lane height raised earlier to compensate can be lowered again). Printing is unchanged by the scale
+  (the channel pages are made at 100 % whatever the screen shows; the diagram pages still follow the system dpi, #370),
+  and a copied picture is what the screen shows. Reason: at 150–200 % the original's channel text and lines are too
+  small to read (the maintainer, #155, #354).
 
 ## Records (COMTRADE, #8)
 
@@ -185,7 +281,8 @@ misbehaves and the better behaviour is obvious (the maintainer,
   tooltips, dialogs — is laid out for the system dpi in both (#12): there
   ours shows it unstretched like the rest, at its system-dpi size (the
   ribbon of a 100 % sign-in stays 100 %-sized on a 150 % monitor, where
-  the original's is stretched to 1.5 ×; `crates/fastview-gui/src/dpi.rs`).
+  the original's is stretched to 1.5 ×; `crates/fastview-gui/src/dpi.rs`). Since 0.8.0 the channel area and the diagram
+  panes follow the display scale too (see «The graph and the diagrams follow the display scaling», below).
   Reason: the stretched picture is the blur #5 / #6 report.
 - **The lanes' names after «Кодировка» (#7).** The original's lanes keep
   the old names until their next layout (a missing repaint, ledger
@@ -403,15 +500,14 @@ misbehaves and the better behaviour is obvious (the maintainer,
   decision of 2026-12-01.
 - **No «?» button; «О программе...» under «Дополнительно» (#318).** The original has the «?» split button in the
   ribbon's top-right corner, right of «Стиль» (its menu: «Помощь», «О программе...»). With no help system (#56) it
-  held only the About box. Ours has no such button, tooltip, key tip «A» or menu; «Стиль» is the corner's only item,
-  at the right edge. «О программе...» is the last row of the application menu's «Дополнительно» page («Файл» →
+  held only the About box. Ours has no such button, tooltip, key tip «A» or menu (the «Стиль» menu went too, in 0.8.0:
+  see the CASTOR layout below). «О программе...» is the last row of the application menu's «Дополнительно» page («Файл» →
   «Дополнительно») and opens the same box; by keys F10, «F», «X» («Дополнительно»), «B» (the row) — key tips of ours. Reason: a button
   for one dead-end entry is clutter; the user's decision of 2026-12-01.
 - **No parameters bar and no ribbon button that toggles it (#319).** The original has a bar of the record's
   parameters (station, recorder, start and trigger times, duration ...) over the oscillogram, and a ribbon button
   (face «Осциллограмма», tooltip «Параметры осциллограммы») in an unnamed last panel of «Главная» that shows or hides
-  it; its visibility is saved with the workspace. Ours has neither: no bar, no button, no panel (the ribbon's last
-  panel is «Вычисления»), no saved key (an old file's key is ignored and dropped); the first thing under the ribbon
+  it; its visibility is saved with the workspace. Ours has neither: no bar, no button, no panel, no saved key (an old file's key is ignored and dropped); the first thing under the ribbon
   is the oscillogram. The dialog «Параметры файла...», which is itself titled «Параметры осциллограммы» (it holds the
   names' code page), stays. Reason: the user found the bar of no use; the decision of 2026-12-01.
 - **The bad-channel-name box once per record, with an offer of the names' encoding (#321).** The original reruns the
@@ -441,7 +537,7 @@ misbehaves and the better behaviour is obvious (the maintainer,
   opens the dialog «Параметры ОМП» (the line's stations, sections and channels, in a tree and a property grid, with
   the settings loaded from and saved to `.omp` files) and «Анализ» runs the single- or double-ended location, shows
   its result in a bar under the ribbon (with «Сохранить...» for a `.txt` report) and adds the channel «Lкз» and the
-  flags «КЗ фазы А / B / C» to the record. Ours has none of it: no tab (the ribbon's one tab is «Главная»), no
+  flags «КЗ фазы А / B / C» to the record. Ours has none of it: no tab (the ribbon has no tabs), no
   buttons, no dialog, no result bar, no result channels; the engine and the `.omp` files are gone too. A `.set` that
   carries the settings (its `WrongPlaceFinding` section) opens with no box and no change; ours does not read the
   section and keeps it as it was read when the `.set` is saved again (the `.set` saved for an ordinary record no longer has the
@@ -469,8 +565,8 @@ misbehaves and the better behaviour is obvious (the maintainer,
   Now the pages are drawn as vector (lines, polygons, translucent regions, clips, gradients) with the text as real
   text: our own fonts are embedded as subsets with a map back to Unicode (Cyrillic, a tab, a thin space and a char no
   font has all extract as they were drawn), at the sheet's size in points, the printable area where the margins put
-  it. The command «Сохранить в PDF…» sits after «Печать» in the application menu's print submenu and in the
-  quick-access print menu (enabled with a document): it uses the document's stored «Диаграмма» ticks and the page
+  it. The command «Сохранить в PDF…» sits after «Печать» in the application menu's print submenu (enabled with a
+  document; the quick-access print menu it once shared went in 0.8.0): it uses the document's stored «Диаграмма» ticks and the page
   setup's margins and orientation on the paper and pages chosen in its dialog (#336), makes the pages first and then
   asks for the file name; the print dialog's «Файл PDF…» entry is gone
   on Windows, Linux and macOS. On Linux and macOS the job handed to CUPS (`lp`) is the same vector PDF. Reason: smooth
@@ -480,7 +576,7 @@ misbehaves and the better behaviour is obvious (the maintainer,
   (#263).** The original's «Печать» is MFC's print dialog (template 347: the printer list and its «Свойства...»,
   «Параметры страницы», the five «Диаграмма» checkboxes, «Предварительный просмотр»), and it prints every page as one
   bitmap through GDI (the oscillogram's slice a ~136 ppi picture stretched onto the page, `0x405970`); our Windows build
-  had copied both. Now Ctrl+P, the ribbon's and the quick-access «Печать» and the preview's «Печать» open the Windows 10
+  had copied both. Now Ctrl+P, the application menu's «Печать» and the preview's «Печать» open the Windows 10
   / 11 print window for our frame (from a message posted to the frame, never inside a frame): the printer, copies, pages
   (all, or a custom set, which ours applies: Windows passes it but would print every page), paper, orientation, and
   duplex and colour where the printer offers them, with the five «Диаграмма» ticks among its options as switches — a

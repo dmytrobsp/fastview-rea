@@ -1,7 +1,7 @@
 # CASTOR — instructions for coding agents
 
-CASTOR (COMTRADE Analysis & Synthesis Tool for Oscillogram Records; repository `dmytrobsp/fastview-rea`) is a clean-room Rust / egui reconstruction of a Windows viewer for
-fault records (COMTRADE and others) with analysis views and protection characteristics. The goal is behaviour
+CASTOR (COMTRADE Analysis & Synthesis Tool for Oscillogram Records; repository `dmytrobsp/fastview-rea`) is a clean-room Rust / egui reconstruction of an earlier Windows fault-record viewer ("the original")
+for COMTRADE and other records, with analysis views and protection characteristics. The goal is behaviour
 identical to the original, proven by reading its binary and by side-by-side runs, with deliberate improvements where
 the original visibly fails. One maintainer owns the project and the GitHub repository `dmytrobsp/fastview-rea`; agents
 do most of the building. This page is the front door: the rules that always apply and the workflow in short.
