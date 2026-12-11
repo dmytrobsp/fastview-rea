@@ -255,12 +255,15 @@ impl OscView<'_> {
                 let fill = self.bar_color(doc.name_color_of(*lane), r.selected(doc));
                 // The display cache: inverted with the flag (`0x428490`).
                 let on = |k: usize| doc.dig_on(*i, k);
-                let shapes = g::digital_shapes(&on, s.len(), first, f, plot_right - left);
+                // The run ends and the ticks are whole pixels of the channel area's scale (design §2).
+                let px = g::DigitalPx::now();
+                let shapes = g::digital_shapes(&on, s.len(), first, f, plot_right - left, px);
                 for (a, b) in shapes.runs {
-                    pp.rect_filled(Rect::from_min_max(Pos2::new(left + a, span.0), Pos2::new(left + b.max(a + 1.0), span.1)), 0.0, fill);
+                    pp.rect_filled(Rect::from_min_max(Pos2::new(left + a, span.0), Pos2::new(left + b.max(a + px.w), span.1)), 0.0, fill);
                 }
                 for t in shapes.ticks {
-                    pp.rect_filled(Rect::from_min_max(Pos2::new(left + t, span.0), Pos2::new(left + t + 1.0, span.1)), 0.0, fill);
+                    let x = left + px.tick_left(t);
+                    pp.rect_filled(Rect::from_min_max(Pos2::new(x, span.0), Pos2::new(x + px.w, span.1)), 0.0, fill);
                 }
             }
             Lane::Computed(j) if doc.pending_digital(*j) => self.pasted_digital(pp, *j, top, r.selected(doc)),
@@ -343,8 +346,8 @@ impl OscView<'_> {
         let c = &self.doc.computed[j];
         let vm = g::ValueMargins::now();
         let pts: Vec<Pos2> = xs.iter().zip(k..end).map(|(&x, i)| Pos2::new(self.left + x, g::value_y_m(c.own_shown(i), top, h, range.0, range.1, vm))).collect();
-        pp.add(Shape::line(pts.clone(), Stroke::new(1.0f32, color)));
-        if self.f > 0.16 {
+        pp.add(Shape::line(pts.clone(), Stroke::new(g::line_w(), color)));
+        if sample_marks_shown(self.f) {
             for q in &pts {
                 sample_mark(pp, *q, color);
             }
@@ -366,8 +369,9 @@ impl OscView<'_> {
         let xs = t.xs(k, end, self.first, self.f);
         let own = &self.doc.computed[j].pending_own;
         let on = |i: usize| own.get(i).map_or(d.samples.get(i).copied().unwrap_or(false), |v| *v != 0.0);
-        for (a, b) in g::pasted_digital_runs(&on, n, k, &xs) {
-            pp.rect_filled(Rect::from_min_max(Pos2::new(left + a, span.0), Pos2::new(left + b.max(a + 1.0), span.1)), 0.0, fill);
+        let px = g::DigitalPx::now();
+        for (a, b) in g::pasted_digital_runs(&on, n, k, &xs, px.tail) {
+            pp.rect_filled(Rect::from_min_max(Pos2::new(left + a, span.0), Pos2::new(left + b.max(a + px.w), span.1)), 0.0, fill);
         }
         paste_icon(pp, Pos2::new(left - crate::dpi::zs(3.0), top + crate::lanecmd::digital_row_h() - crate::dpi::zs(19.0)), false);
     }
@@ -731,27 +735,56 @@ pub(crate) fn press_pos(i: &egui::InputState) -> Option<egui::Pos2> {
     }))
 }
 
+/// The side of a sample's mark, whole pixels of the channel area's scale: 4 at 100 % (design §2).
+pub(crate) fn mark_size() -> f32 {
+    crate::dpi::zs(4.0)
+}
+
+/// Whether the samples carry marks: from `zs(4)` pixels per sample up (`25·f > 4`, i.e. `f > 0.16`, at 100 %), so
+/// that at a large scale the marks never run together into a blob.
+pub(crate) fn sample_marks_shown(f: f64) -> bool {
+    g::PX_PER_SAMPLE * f > f64::from(mark_size())
+}
+
 /// A sample's mark (`0x429b52`): GDI's Ellipse(x − 2, y − 2, x + 2, y + 2)
 /// with the channel's 1 px pen and the DC's white brush — a 4 × 4 ring,
 /// the right and bottom edges left out, its middle white over the line
-/// (VM).
+/// (VM). At a larger scale the same ring on `m = zs(4)` pixels with a pen of
+/// `zs(1)`: the pixels whose centre lies within `m / 2` of the middle are the
+/// ring, those within `m / 2 − pen` of it its white inside (at 100 % exactly
+/// the twelve pixels of the original).
 fn sample_mark(p: &egui::Painter, q: Pos2, color: Color32) {
-    // A vector page (#263): the ring as a circle, white inside, a 1 pt pen. egui strokes a circle OUTSIDE its radius, so
-    // the white disc of radius 1 has the pen from 1 to 2 from the centre: the 4 x 4 box of the ring.
+    let (m, pen) = (mark_size(), g::line_w());
+    // A vector page (#263): the ring as a circle, white inside, a pen-wide stroke. egui strokes a circle OUTSIDE its
+    // radius, so the white disc of radius m / 2 - pen has the pen from there to m / 2 from the centre: the m x m box.
     if crate::scene::vector() {
-        p.add(Shape::circle_filled(q, 1.0, Color32::WHITE));
-        p.add(Shape::circle_stroke(q, 1.0, Stroke::new(1.0f32, color)));
+        let inner = (m / 2.0 - pen).max(0.0);
+        p.add(Shape::circle_filled(q, inner, Color32::WHITE));
+        p.add(Shape::circle_stroke(q, inner, Stroke::new(pen, color)));
         return;
     }
     // Whole pixels, unfeathered, the point rounded as the line's
-    // (`oscgeom::aliased_runs`).
-    let (x, y) = (q.x.round(), q.y.round());
+    // (`oscgeom::aliased_runs`). The box starts ⌊m / 2⌋ left of and above the point.
+    let (x, y) = (q.x.round() - (m / 2.0).floor(), q.y.round() - (m / 2.0).floor());
+    let n = m as i32;
+    let c = m / 2.0;
+    let (r_out, r_in) = (c * c, (c - pen).max(0.0).powi(2));
+    let d2 = |i: i32, j: i32| (i as f32 + 0.5 - c).powi(2) + (j as f32 + 0.5 - c).powi(2);
     let mut mesh = egui::Mesh::default();
-    for (dx, dy) in [(-1.0, -2.0), (0.0, -2.0), (-2.0, -1.0), (1.0, -1.0), (-2.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (0.0, 1.0)] {
-        mesh.add_colored_rect(Rect::from_min_size(Pos2::new(x + dx, y + dy), Vec2::splat(1.0)), color);
+    for j in 0..n {
+        for i in 0..n {
+            let d = d2(i, j);
+            if d < r_out && d >= r_in {
+                mesh.add_colored_rect(Rect::from_min_size(Pos2::new(x + i as f32, y + j as f32), Vec2::splat(1.0)), color);
+            }
+        }
     }
-    for (dx, dy) in [(-1.0, -1.0), (0.0, -1.0), (-1.0, 0.0), (0.0, 0.0)] {
-        mesh.add_colored_rect(Rect::from_min_size(Pos2::new(x + dx, y + dy), Vec2::splat(1.0)), Color32::WHITE);
+    for j in 0..n {
+        for i in 0..n {
+            if d2(i, j) < r_in {
+                mesh.add_colored_rect(Rect::from_min_size(Pos2::new(x + i as f32, y + j as f32), Vec2::splat(1.0)), Color32::WHITE);
+            }
+        }
     }
     p.add(Shape::mesh(mesh));
 }
@@ -948,8 +981,8 @@ fn thin_run(run: &[Pos2], column: f32) -> Vec<Pos2> {
     out
 }
 
-/// A waveform: every sample of `first..=last` as a 1 px polyline, with 4×4
-/// circles at the samples above 4 px per sample (`f > 0.16`).
+/// A waveform: every sample of `first..=last` as a polyline (a pen of `zs(1)` whole pixels), with 4×4
+/// circles at the samples above `zs(4)` px per sample (`f > 0.16` at 100 %); the line is `zs(1)` pixels wide.
 #[allow(clippy::too_many_arguments)]
 fn draw_series(
     p: &egui::Painter,
@@ -976,19 +1009,20 @@ fn draw_series(
         for line in polyline_runs(&samples, through_nonfinite) {
             let line = thin_run(&line, column);
             if line.len() >= 2 {
-                p.add(Shape::line(line, Stroke::new(1.0f32, color)));
+                p.add(Shape::line(line, Stroke::new(g::line_w(), color)));
             }
         }
     } else {
         let mut mesh = egui::Mesh::default();
+        let pen = g::line_w();
         for line in polyline_runs(&samples, through_nonfinite) {
-            for r in g::aliased_runs(&line) {
+            for r in g::aliased_runs(&line, pen) {
                 mesh.add_colored_rect(r, color);
             }
         }
         p.add(Shape::mesh(mesh));
     }
-    if f > 0.16 {
+    if sample_marks_shown(f) {
         for q in &pts {
             sample_mark(p, *q, color);
         }
@@ -6091,7 +6125,7 @@ mod menu_tests {
                 let samples: Vec<(Pos2, bool)> = (0..2400).map(|k| (Pos2::new((k as f64 * 0.37) as f32, g::value_y(lane_value(k), 10.0, 100.0, -4.5, 4.5)), lane_value(k).is_finite())).collect();
                 let mut mesh = egui::Mesh::default();
                 for line in polyline_runs(&samples, false) {
-                    for r in g::aliased_runs(&line) {
+                    for r in g::aliased_runs(&line, g::line_w()) {
                         mesh.add_colored_rect(r, Color32::from_rgb(200, 30, 60));
                     }
                 }
@@ -6301,6 +6335,142 @@ mod menu_tests {
                     })
                     .collect();
                 assert!(!widths.is_empty() && widths.iter().all(|&x| x == w), "{dpi} dpi, zoom {zoom}: {widths:?}");
+            });
+        }
+        crate::dpi::set(96);
+    }
+
+    // ---- the curves, the marks and the discrete bars at the display and channel-area scale (design §2, unit D) ----
+
+    /// The scales the drawing tests run at: display 100 / 125 / 150 / 165 / 175 / 200 % and the item-35 scale.
+    const SCALES: [(u32, f32); 9] = [(96, 1.0), (120, 1.0), (144, 1.0), (158, 1.0), (168, 1.0), (192, 1.0), (96, 2.0), (96, 2.5), (158, 1.5)];
+
+    /// The pixels of `paint` on a white canvas, crisp (no feathering), at one point a pixel.
+    fn crisp_canvas(size: Vec2, paint: impl FnMut(&egui::Context)) -> crate::raster::Canvas {
+        crate::raster::crisp(|| crate::raster::render(size, 1.0, None, paint))
+    }
+
+    /// A curve is a pen of `zs(1)` whole pixels: 1 / 2 / 2 / 2 / 2 at 100 / 150 / 165 / 175 / 200 %, 3 from 250 %. A
+    /// flat stretch is `w` rows tall at every column; a steep one has no gap between its columns; and every inked
+    /// pixel is exactly the curve's colour (crisp: no anti-aliased fringe).
+    #[test]
+    fn a_curve_is_a_whole_pixel_pen_without_gaps_or_fringe() {
+        let colour = Color32::from_rgb(200, 30, 60);
+        let size = Vec2::new(300.0, 160.0);
+        for (dpi, zoom) in SCALES {
+            crate::dpi::set(dpi);
+            crate::dpi::with_zoom(zoom, || {
+                let w = crate::dpi::zs(1.0) as usize;
+                let paint = |value: &dyn Fn(usize) -> f64, step: f64| {
+                    crisp_canvas(size, |ctx| {
+                        let p = egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::from_min_size(Pos2::ZERO, size));
+                        draw_series(&p, (0, 249), value, &move |k| (10.0 + k * step) as f32, 10.0, 100.0, (-4.5, 4.5), colour, 0.0, true);
+                    })
+                };
+                let ink = |c: &crate::raster::Canvas, x: usize, y: usize| c.px[y * c.w + x] != [255, 255, 255];
+                // Flat: w rows in every column between the ends.
+                let flat = paint(&|_| 1.0, 1.0);
+                for x in 12..250 {
+                    let rows = (0..flat.h).filter(|&y| ink(&flat, x, y)).count();
+                    assert_eq!(rows, w, "flat curve, column {x} at {dpi} dpi, zoom {zoom}");
+                }
+                // A sine that is steep: every column between its ends has ink and touches its neighbour's.
+                let steep = paint(&|k| (k as f64 * 0.9).sin() * 4.0, 1.0);
+                let span = |x: usize| -> Option<(usize, usize)> {
+                    let ys: Vec<usize> = (0..steep.h).filter(|&y| ink(&steep, x, y)).collect();
+                    Some((*ys.first()?, *ys.last()?))
+                };
+                for x in 12..258 {
+                    let (a, b) = span(x).unwrap_or_else(|| panic!("a gap at column {x}, {dpi} dpi, zoom {zoom}"));
+                    let (c, d) = span(x + 1).unwrap_or_else(|| panic!("a gap at column {}, {dpi} dpi, zoom {zoom}", x + 1));
+                    assert!(c <= b + 1 && a <= d + 1, "columns {x} and {} do not touch: {a}..{b} and {c}..{d} ({dpi} dpi, zoom {zoom})", x + 1);
+                }
+                // Crisp: only the white and the curve's own colour.
+                for c in [&flat, &steep] {
+                    assert!(c.px.iter().all(|&p| p == [255, 255, 255] || p == [colour.r(), colour.g(), colour.b()]), "a fringe at {dpi} dpi, zoom {zoom}");
+                }
+            });
+        }
+        crate::dpi::set(96);
+    }
+
+    /// The marks' size is `zs(4)` pixels, they show from `25·f > zs(4)` (f > 0.16 at 100 %): the gate follows the
+    /// scale, and the 4 x 4 ring of 100 % is exactly its twelve pixels around four white ones.
+    #[test]
+    fn sample_marks_are_zs4_pixels_and_show_above_that_many_pixels_per_sample() {
+        for (dpi, zoom) in SCALES {
+            crate::dpi::set(dpi);
+            crate::dpi::with_zoom(zoom, || {
+                let m = crate::dpi::zs(4.0);
+                let at = f64::from(m) / g::PX_PER_SAMPLE;
+                assert_eq!(mark_size(), m);
+                assert!(!sample_marks_shown(at * 0.999), "{dpi} dpi, zoom {zoom}: not below {m} px a sample");
+                assert_eq!(sample_marks_shown(0.16), m < 4.0, "the original's threshold: f > 0.16 at 100 %");
+                assert!(sample_marks_shown(at * 1.001), "{dpi} dpi, zoom {zoom}: above {m} px a sample");
+                // The ring: an m x m box whose ink is symmetric left-right and top-bottom, white inside, never touching
+                // the box's corners.
+                let size = Vec2::new(40.0, 40.0);
+                let colour = Color32::from_rgb(10, 120, 200);
+                let c = crisp_canvas(size, |ctx| sample_mark(&egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::from_min_size(Pos2::ZERO, size)), Pos2::new(20.0, 20.0), colour));
+                let col = [colour.r(), colour.g(), colour.b()];
+                let (x0, y0) = (20 - (m as usize) / 2, 20 - (m as usize) / 2);
+                let n = m as usize;
+                for y in 0..c.h {
+                    for x in 0..c.w {
+                        let inside = (x0..x0 + n).contains(&x) && (y0..y0 + n).contains(&y);
+                        if !inside {
+                            assert_eq!(c.px[y * c.w + x], [255, 255, 255], "ink outside the {m} px box at {x},{y} ({dpi} dpi, zoom {zoom})");
+                        }
+                    }
+                }
+                let pix = |i: usize, j: usize| c.px[(y0 + j) * c.w + x0 + i];
+                let ring = (0..n).flat_map(|j| (0..n).map(move |i| (i, j))).filter(|&(i, j)| pix(i, j) == col).count();
+                assert!(ring > 0 && (0..n).all(|j| (0..n).all(|i| pix(i, j) == pix(n - 1 - i, j) && pix(i, j) == pix(i, n - 1 - j))), "{dpi} dpi, zoom {zoom}: the ring is symmetric");
+                assert_eq!(pix(0, 0), [255, 255, 255], "a round ring: the corner is empty");
+                assert_eq!(pix(n / 2, n / 2), [255, 255, 255], "the middle is white");
+                // The pen across the middle row's left edge is `w` pixels (the ring's thickness).
+                let w = crate::dpi::zs(1.0) as usize;
+                let run = (0..n).take_while(|&i| pix(i, n / 2) == col).count();
+                assert_eq!(run, w, "the ring is {w} px thick at {dpi} dpi, zoom {zoom}");
+                if n == 4 {
+                    assert_eq!(ring, 8, "100 %: the eight ring pixels (and four white) of GDI's ellipse");
+                }
+            });
+        }
+        crate::dpi::set(96);
+    }
+
+    /// The discrete bars at the scale: a run's end reaches `zs(1)` past the transition sample, the data end's stub is
+    /// `zs(4)`, and a transition tick is `zs(1)` wide (zoomed out): through the real lane painter.
+    #[test]
+    fn discrete_bars_use_the_scaled_pixel_widths() {
+        for (dpi, zoom) in [(96, 1.0), (158, 1.0), (192, 1.0), (96, 2.0)] {
+            crate::dpi::set(dpi);
+            crate::dpi::with_zoom(zoom, || {
+                let (w, tail) = (crate::dpi::zs(1.0), crate::dpi::zs(4.0));
+                let bar_h = 2.0 * crate::dpi::zs(11.0);
+                let bars = |xscale: f64| -> Vec<Rect> {
+                    let mut h = Harness::new();
+                    // The view starts just before the first transition of a discrete channel.
+                    let at = (0..h.app.docs[0].osc.digital.len()).find_map(|i| (1..h.app.docs[0].osc.sample_count()).find(|&k| h.app.docs[0].dig_on(i, k) != h.app.docs[0].dig_on(i, k - 1))).unwrap_or(2);
+                    h.app.docs[0].first = at.saturating_sub(2);
+                    h.app.docs[0].xscale = Some(xscale);
+                    h.frame(vec![]);
+                    h.frame(vec![]);
+                    h.shapes.iter().filter_map(|s| match &s.shape { Shape::Rect(r) if (r.rect.height() - bar_h).abs() < 0.01 => Some(r.rect), _ => None }).collect()
+                };
+                // One column per sample (k = 25 f = 25 px): a run's right end is a multiple of 25 plus `w`, or the data end's `tail`.
+                let runs = bars(1.0);
+                assert!(!runs.is_empty(), "discrete bars at {dpi} dpi, zoom {zoom}: {bar_h}");
+                for r in &runs {
+                    let wd = r.width();
+                    assert!(wd >= w && wd.fract() == 0.0, "whole pixels: {wd}");
+                    let (a, b) = ((wd - w) % 25.0 == 0.0, (wd - tail) % 25.0 == 0.0);
+                    assert!(a || b, "a run {wd} px wide at {dpi} dpi, zoom {zoom}: neither a run end (+{w}) nor the data end (+{tail})");
+                }
+                // Zoomed out: the transition ticks are `w` wide.
+                let zoomed_out = bars(0.01);
+                assert!(zoomed_out.iter().any(|r| r.width() == w), "a tick {w} px wide at {dpi} dpi, zoom {zoom}: {:?}", zoomed_out.iter().map(|r| r.width()).collect::<Vec<_>>());
             });
         }
         crate::dpi::set(96);

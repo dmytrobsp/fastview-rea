@@ -2678,6 +2678,50 @@ mod dump {
         }
     }
 
+    /// The curves, the sample marks and the discrete bars of a printed page do not depend on the display scale or the
+    /// channel-area scale (unit D): a record at 25 px a sample (marks, bars with their run ends and the data-end stub)
+    /// and one zoomed out (columns of samples, transition ticks) give the same page at every scale.
+    #[test]
+    fn the_curves_marks_and_bars_of_a_page_are_identical_at_every_scale() {
+        let screen = Vec2::new(1200.0, 1500.0);
+        for xscale in [1.0, 0.01] {
+            let page = |dpi: u32, zoom: f32| {
+                let mut app = drawn_at(dpi, zoom, screen, Some(xscale));
+                // The page starts just before the first transition of a discrete channel.
+                let d = &app.docs[0];
+                let at = (0..d.osc.digital.len()).find_map(|i| (1..d.osc.sample_count()).find(|&k| d.dig_on(i, k) != d.dig_on(i, k - 1))).unwrap_or(2);
+                app.docs[0].first = at.saturating_sub(2);
+                let setup = PageSetup::default();
+                let dev = Device::sheet(&setup, 110.0);
+                let plan = app.osc_plan(0, &dev, &setup);
+                let ctx = egui::Context::default();
+                ctx.set_fonts(crate::app_fonts());
+                let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, 0, 0.0));
+                crate::dpi::set_zoom(1.0);
+                crate::dpi::set(96);
+                out.shapes
+            };
+            let base = page(96, 1.0);
+            // The page really has what the test is about.
+            let meshes: Vec<&egui::epaint::Mesh> = base.iter().filter_map(|c| match &c.shape { egui::Shape::Mesh(m) => Some(m), _ => None }).collect();
+            assert!(meshes.len() >= 3, "xscale {xscale}: the curves are on the page");
+            let with_marks = meshes.iter().filter(|m| m.vertices.iter().any(|v| v.color == Color32::WHITE)).count();
+            assert_eq!(with_marks > 0, xscale == 1.0, "xscale {xscale}: sample marks (a white inside) only while zoomed in");
+            let bar_h = 2.0 * 11.0;
+            let bars: Vec<f32> = base.iter().filter_map(|c| match &c.shape { egui::Shape::Rect(r) if (r.rect.height() - bar_h).abs() < 0.01 => Some(r.rect.width()), _ => None }).collect();
+            assert!(!bars.is_empty(), "xscale {xscale}: discrete bars on the page");
+            if xscale == 1.0 {
+                assert!(bars.iter().any(|w| (w - 1.0) % 25.0 == 0.0), "a run end of one pixel: {bars:?}");
+            } else {
+                assert!(bars.contains(&1.0), "a transition tick 1 px wide: {bars:?}");
+            }
+            let base = format!("{base:?}");
+            for (dpi, zoom) in [(144, 1.0), (158, 1.0), (96, 2.0), (158, 2.0), (192, 1.5)] {
+                assert!(format!("{:?}", page(dpi, zoom)) == base, "xscale {xscale}: the page's shapes at {dpi} dpi, zoom {zoom}");
+            }
+        }
+    }
+
     /// The plan does not depend on either window scroll bar of the screen: a view that shows both bars (the record
     /// does not fit at scale 1; the lanes taller than the window), with the window's height inside the bar-thickness
     /// window (the horizontal bar's 16 / 25 / 27 px decide the vertical one), at every display and channel-area scale.
