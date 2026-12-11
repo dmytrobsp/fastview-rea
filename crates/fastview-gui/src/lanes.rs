@@ -63,6 +63,9 @@ pub enum LaneMenuKind {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LaneMenu {
     pub serial: u64,
+    /// The serial of the document whose view opened the menu: only that view shows it and runs its command
+    /// (every tab group's view is drawn each frame).
+    pub doc: u64,
     pub pos: Pos2,
     pub kind: LaneMenuKind,
 }
@@ -2542,7 +2545,8 @@ impl App {
                 }
                 Act::OpenMenu(pos, kind) => {
                     self.lane_menu_serial += 1;
-                    self.lane_menu = Some(LaneMenu { serial: self.lane_menu_serial, pos, kind });
+                    let doc = d.serial;
+                    self.lane_menu = Some(LaneMenu { serial: self.lane_menu_serial, doc, pos, kind });
                 }
                 Act::Cmd(c) => self.dispatch(c),
             }
@@ -2720,6 +2724,10 @@ impl App {
             self.lane_menu = None;
             return;
         };
+        // Another group's view leaves the menu to the view of its document.
+        if menu.doc != doc.serial {
+            return;
+        }
         if let LaneMenuKind::Comment(i) = menu.kind {
             if i >= doc.comments.len() {
                 self.lane_menu = None;
