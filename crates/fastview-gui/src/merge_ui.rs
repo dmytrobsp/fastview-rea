@@ -1542,7 +1542,8 @@ mod tests {
         };
         let merged = state(&app);
         assert_eq!(merged.0.len(), n0 + 1);
-        let without_new = |(per, lanes): &(Vec<(String, Option<f32>, Option<i32>)>, Vec<String>), keep: &std::collections::HashSet<String>| {
+        type Seen = (Vec<(String, Option<f32>, Option<i32>)>, Vec<String>);
+        let without_new = |(per, lanes): &Seen, keep: &std::collections::HashSet<String>| {
             (per.iter().filter(|p| keep.contains(&p.0)).map(|p| (p.0.clone(), p.1)).collect::<Vec<_>>(), lanes.iter().filter(|l| keep.contains(*l)).cloned().collect::<Vec<_>>())
         };
         let old_ids: std::collections::HashSet<String> = app.active_doc().unwrap().osc.analog.iter().map(|a| a.id.clone()).filter(|id| !id.contains("(вст.)")).collect();
