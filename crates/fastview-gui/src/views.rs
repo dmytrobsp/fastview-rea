@@ -1375,6 +1375,13 @@ impl App {
             for g in 0..n.saturating_sub(1) {
                 self.group_edge(ui, g);
             }
+            // A lane menu belongs to the document whose view opened it: it closes once that document is closed or
+            // is no group's front document any more (its view is not drawn).
+            if let Some(m) = self.lane_menu {
+                if !(0..n).any(|g| self.group_front(g).is_some_and(|f| self.docs[f].serial == m.doc)) {
+                    self.lane_menu = None;
+                }
+            }
         });
     }
 
