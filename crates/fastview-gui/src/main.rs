@@ -320,6 +320,14 @@ mod dyn_dpi {
         Some(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, F>(f)() })
     }
 
+    /// GetSystemMetricsForDpi(index, dpi) (Windows 10 1607 and later; `None` where it is missing).
+    pub fn system_metric_for_dpi(index: i32, dpi: u32) -> Option<i32> {
+        type F = unsafe extern "system" fn(i32, u32) -> i32;
+        let f = lookup(b"user32.dll\0", b"GetSystemMetricsForDpi\0")?;
+        // SAFETY: the documented signature; plain integers.
+        Some(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, F>(f)(index, dpi) })
+    }
+
     pub fn window_dpi(hwnd: HWND) -> Option<u32> {
         type F = unsafe extern "system" fn(HWND) -> u32;
         let f = lookup(b"user32.dll\0", b"GetDpiForWindow\0")?;
@@ -2737,7 +2745,8 @@ mod window_tests {
     /// The File button (the first of the ribbon, 82 × 95) opens the application menu from any point of it.
     #[test]
     fn the_file_button_opens_the_menu_from_any_point() {
-        for at in [Pos2::new(30.0, 75.0), Pos2::new(62.0, 116.0), Pos2::new(95.0, 155.0)] {
+        let top = ribbon::caption_h() + 1.0;
+        for at in [Pos2::new(30.0, top + 25.0), Pos2::new(62.0, top + 66.0), Pos2::new(95.0, top + 105.0)] {
             let mut w = Win::new();
             let open = |w: &Win| w.ctx.memory(|m| m.areas().visible_layer_ids().iter().any(|l| l.order == egui::Order::Foreground && m.area_rect(l.id).is_some_and(|r| r.width() > 400.0)));
             assert!(!open(&w));
@@ -3685,9 +3694,13 @@ mod window_tests {
         w.app.docks.0[Unit::Vector as usize].pin();
         w.idle(3);
         let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        // The strip is 23 px wide and the buttons 174 together: the free space ends 151 left of the strip, at W - 174.
-        for dx in [190.0, 180.0, 176.0, 175.0] {
-            let at = Pos2::new(screen.x - dx, 10.0);
+        // The strip is 23 px wide and the three buttons 3 bw together: the free space ends at W - 3 bw (the buttons
+        // sit at the window's edge, the strip's width is not reserved twice). Probe points 1-40 px left of that edge
+        // drag; the lost inset (`add_space(3 bw)`) would end the free space 23 px earlier, at W - 3 bw - 23.
+        let edge = screen.x - 3.0 * ribbon::caption_button_w();
+        let mid = ribbon::caption_h() / 2.0;
+        for dx in [1.0, 2.0, 10.0, 22.0, 24.0, 40.0] {
+            let at = Pos2::new(edge - dx, mid);
             let mut dragged = false;
             for events in [vec![egui::Event::PointerMoved(at)], vec![ev(at, true)], vec![egui::Event::PointerMoved(at + Vec2::new(12.0, 0.0))], vec![egui::Event::PointerMoved(at + Vec2::new(24.0, 0.0))], vec![ev(at + Vec2::new(24.0, 0.0), false)]] {
                 let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)), time: Some(w.ctx.input(|i| i.time) + 0.05), events, ..Default::default() };
@@ -3697,6 +3710,53 @@ mod window_tests {
             assert!(dragged, "a press at {dx} px from the right edge drags the window");
             w.idle(2);
         }
+    }
+
+    /// The caption row at the system caption height (96 and 158 dpi): a press in the top 5 px resizes (north), one on
+    /// the free area from just under that to the row's last pixel drags the window, a double click there maximises,
+    /// and a press one pixel under the row (the ribbon) does neither.
+    #[test]
+    fn the_caption_row_drags_resizes_and_maximises_at_its_height() {
+        use egui::viewport::ResizeDirection as D;
+        let screen = Vec2::new(1320.0, 860.0);
+        for d in [96u32, 158] {
+            dpi::set(d);
+            let mut w = Win::new();
+            w.app.own_caption = true;
+            w.idle(3);
+            let cap = ribbon::caption_h();
+            let cmds = |w: &mut Win, frames: Vec<Vec<egui::Event>>| {
+                let mut got = Vec::new();
+                for events in frames {
+                    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)), time: Some(w.ctx.input(|i| i.time) + 0.05), events, ..Default::default() };
+                    let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
+                    got.extend(out.viewport_output.get(&egui::ViewportId::ROOT).map(|v| v.commands.clone()).unwrap_or_default());
+                }
+                got
+            };
+            let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let press_drag = |w: &mut Win, at: Pos2| cmds(w, vec![vec![egui::Event::PointerMoved(at)], vec![ev(at, true)], vec![egui::Event::PointerMoved(at + Vec2::new(12.0, 0.0))], vec![egui::Event::PointerMoved(at + Vec2::new(24.0, 0.0))], vec![ev(at + Vec2::new(24.0, 0.0), false)]]);
+            let x = 600.0;
+            // The top band resizes (the drag area also reaches it, as before: BeginResize is sent first and wins).
+            let got = press_drag(&mut w, Pos2::new(x, 2.0));
+            assert!(got.iter().any(|c| matches!(c, egui::ViewportCommand::BeginResize(D::North))), "{d}: y 2 resizes north: {got:?}");
+            w.idle(2);
+            // Below the band, to the row's last pixel: a drag.
+            for y in [6.0, cap / 2.0, cap - 1.0] {
+                let got = press_drag(&mut w, Pos2::new(x, y));
+                assert!(got.iter().any(|c| matches!(c, egui::ViewportCommand::StartDrag)), "{d}: a press at y {y} of a {cap} row drags: {got:?}");
+                w.idle(2);
+            }
+            // A double click maximises.
+            let at = Pos2::new(x, cap / 2.0);
+            let got = cmds(&mut w, vec![vec![egui::Event::PointerMoved(at)], vec![ev(at, true)], vec![ev(at, false)], vec![ev(at, true)], vec![ev(at, false)]]);
+            assert!(got.iter().any(|c| matches!(c, egui::ViewportCommand::Maximized(true))), "{d}: a double click maximises: {got:?}");
+            w.idle(2);
+            // One pixel under the row (the separator, then the ribbon) is not the caption.
+            let got = press_drag(&mut w, Pos2::new(x, cap + 3.0));
+            assert!(!got.iter().any(|c| matches!(c, egui::ViewportCommand::StartDrag | egui::ViewportCommand::BeginResize(_))), "{d}: the ribbon below the row does not drag: {got:?}");
+        }
+        dpi::set(96);
     }
 
     /// An auto-hidden tabbed group has a strip button per visible tab (#62;
@@ -3843,7 +3903,7 @@ mod window_tests {
         w.run(vec![egui::Event::PointerMoved(button)]);
         w.idle(20);
         assert!(w.app.docks[Unit::Vector].out, "hovered out");
-        let ribbon = Pos2::new(240.0, 90.0);
+        let ribbon = Pos2::new(240.0, ribbon::caption_h() + 1.0 + 130.0); // the captions row: on the ribbon, on no button
         w.press(egui::PointerButton::Primary, ribbon, ribbon);
         w.idle(30);
         assert!(!w.app.docks[Unit::Vector].out && w.app.panes.visible(app::Pane::Vector), "taken back with the pointer on the ribbon");
@@ -3879,7 +3939,7 @@ mod window_tests {
         let button = w.app.strip_hits[Unit::Vector as usize].buttons[0].center();
         run(&mut w, vec![egui::Event::PointerMoved(button)], 1.0);
         assert!(w.app.docks[Unit::Vector].out);
-        let at = Pos2::new(240.0, 90.0);
+        let at = Pos2::new(240.0, ribbon::caption_h() + 1.0 + 130.0); // the captions row, on no button
         let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         let log = run(&mut w, vec![egui::Event::PointerMoved(at), ev(true), ev(false)], 2.0);
         assert!(log[0].1, "still out right after the press (the toggle shows it, never hides it): {log:?}");
@@ -7962,7 +8022,7 @@ mod window_tests {
     #[test]
     fn the_maximise_button_is_published_for_the_frame() {
         let size = Vec2::new(1280.0, 800.0);
-        // The title bar's buttons are 58 wide at 100 % and scale with the chrome.
+        // The title bar's buttons are 1.5 caption heights wide (47 at 100 %) and scale with the chrome.
         for d in [96, 120, 144, 168, 192] {
             dpi::set(d);
             let w = ribbon::caption_button_w() as i32;
