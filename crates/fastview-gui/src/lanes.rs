@@ -6415,7 +6415,10 @@ mod menu_tests {
                 let colour = Color32::from_rgb(10, 120, 200);
                 let c = crisp_canvas(size, |ctx| sample_mark(&egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::from_min_size(Pos2::ZERO, size)), Pos2::new(20.0, 20.0), colour));
                 let col = [colour.r(), colour.g(), colour.b()];
-                let (x0, y0) = (20 - (m as usize) / 2, 20 - (m as usize) / 2);
+                // The box is centred on the widened pen (`sample_mark`): it starts at floor(20 - ⌊(w - 1) / 2⌋ + w / 2 - m / 2).
+                let pen = crate::dpi::zs(1.0);
+                let x0 = (20.0 - ((pen - 1.0) / 2.0).floor() + pen / 2.0 - m / 2.0).floor() as usize;
+                let y0 = x0;
                 let n = m as usize;
                 for y in 0..c.h {
                     for x in 0..c.w {
