@@ -1563,6 +1563,34 @@ mod tests {
         assert_eq!(redone.1, merged.1, "the lanes are in the order they were merged in");
     }
 
+    /// An undo that crosses a rename (not an undo step of its own) keeps every lane's height and place: the file
+    /// channel list has the same length, so the state goes back by index, not by the id the rename changed.
+    #[test]
+    fn an_undo_across_a_rename_keeps_the_renamed_channels_height_and_place() {
+        let mut app = demo_app();
+        let y = app.y_analog;
+        app.active_doc_mut().unwrap().selection = [ChanKey::Analog(2)].into();
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        {
+            let d = app.active_doc_mut().unwrap();
+            d.osc.analog[4].id = "Renamed X7".into();
+            d.set_lane_heights(&[vec![ChanKey::Analog(4)]], 137.0, y);
+            d.set_lane_heights(&[vec![ChanKey::Analog(3)]], 121.0, y);
+            assert!(d.move_lanes(&[ChanKey::Analog(4)], 0));
+        }
+        let live = |app: &App| {
+            let d = app.active_doc().unwrap();
+            (0..d.osc.analog.len()).map(|i| (d.chans[i].height, d.chans[i].order)).collect::<Vec<_>>()
+        };
+        let before = live(&app);
+        assert!(before[4].0.is_some() && before[4].1.is_some() && before[3].0.is_some());
+        app.undo();
+        let d = app.active_doc().unwrap();
+        assert!(d.computed.iter().all(|c| c.formula != PENDING), "the paste is undone");
+        assert_eq!(live(&app), before, "every channel, the renamed one too, keeps its height and place");
+    }
+
     #[test]
     fn pasted_channels_go_before_the_first_selected_channel() {
         let mut app = demo_app();

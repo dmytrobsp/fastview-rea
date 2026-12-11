@@ -62,12 +62,26 @@ pub struct PanelResize {
 }
 
 /// The last grip click (a press and release in place): where it was and what it would have resized, kept for the
-/// double click that follows it, whose first click has by then changed the selection.
+/// double click that follows it, whose first click has by then changed the selection. It counts only for a double
+/// click within egui's double-click delay of its release, in the same document (`Doc::serial`), near its place.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LastGrip {
     pub pos: Pos2,
     /// The lanes (each as its members) a double click resets; `None`: the panel's width.
     pub lanes: Option<Vec<Vec<ChanKey>>>,
+    /// The input time of the click's release (s).
+    pub time: f64,
+    /// The document it was made in.
+    pub doc: u64,
+}
+
+impl LastGrip {
+    /// May a double click at `pos`, at input time `now`, in document `doc`, be this grip click's pair? Only within
+    /// `delay` (egui's `max_double_click_delay`) of the release, in the same document and within the grip slack.
+    pub fn pairs(&self, pos: Pos2, now: f64, doc: u64, delay: f64) -> bool {
+        let near = crate::dpi::zs(GRIP_SLACK);
+        self.doc == doc && now - self.time <= delay && (pos.x - self.pos.x).abs() <= near && (pos.y - self.pos.y).abs() <= near
+    }
 }
 
 /// How far the pointer must move from the press before a grip acts (100 % units), as the channel drag's slack.
@@ -282,24 +296,25 @@ impl Doc {
         }
     }
 
-    /// The state goes back by channel identity: a file channel is known by its id, so while the ids are unique in both
-    /// lists each channel takes its own state wherever it now stands (an undo or redo of a merge changes the list);
-    /// a channel the saved state does not know keeps the snapshot's own. Ids that repeat cannot tell channels apart:
-    /// then the state is carried over only when the two lists are the same length, else the snapshot's own stands.
+    /// The state goes back channel by channel. While the file channel list keeps its length (every undo step but a
+    /// merge's) a channel is the one at the same index: its id may have changed since the snapshot (a rename is no
+    /// undo step), its index has not. A merge changes the length: then a channel is known by its id, while the ids are
+    /// unique in both lists, and takes its own state wherever it now stands; a channel the saved state does not know
+    /// keeps the snapshot's own, as do all of them when ids repeat.
     pub(crate) fn put_lane_view_state(&mut self, s: &LaneViewState) {
         let ids: Vec<&str> = self.osc.analog.iter().map(|a| a.id.as_str()).collect();
         let unique = |v: &[&str]| v.iter().collect::<std::collections::HashSet<_>>().len() == v.len();
         let saved: Vec<&str> = s.ids.iter().map(String::as_str).collect();
-        if unique(&ids) && unique(&saved) {
+        if ids.len() == saved.len() {
+            for (c, &(h, o)) in self.chans.iter_mut().zip(&s.chans) {
+                (c.height, c.order) = (h, o);
+            }
+        } else if unique(&ids) && unique(&saved) {
             let at: std::collections::HashMap<&str, usize> = saved.iter().enumerate().map(|(k, &id)| (id, k)).collect();
             for (c, id) in self.chans.iter_mut().zip(&ids) {
                 if let Some(&k) = at.get(id) {
                     (c.height, c.order) = s.chans[k];
                 }
-            }
-        } else if ids.len() == saved.len() {
-            for (c, &(h, o)) in self.chans.iter_mut().zip(&s.chans) {
-                (c.height, c.order) = (h, o);
             }
         }
         for c in &mut self.computed {
