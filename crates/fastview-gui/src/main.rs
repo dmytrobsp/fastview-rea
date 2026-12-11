@@ -7159,6 +7159,71 @@ mod window_tests {
         }
     }
 
+    /// An inline edit whose record's view is no longer drawn (its tab was switched away, or the record closed) does
+    /// not stay open invisibly: it is committed (record gone: dropped), and the other record's keys work.
+    #[test]
+    fn an_inline_edit_is_settled_when_its_record_is_switched_away_or_closed() {
+        use egui::PointerButton::Primary;
+        for (what, close) in [("switch", false), ("close", true)] {
+            for level in [false, true] {
+                let case = format!("{what}, level {level}");
+                let mut w = Win::new();
+                w.app.dispatch(app::Command::Demo);
+                w.idle(3);
+                assert_eq!(w.app.docs.len(), 2, "{case}");
+                let a = w.app.active.unwrap();
+                let o = 1 - a;
+                for d in w.app.docs.iter_mut() {
+                    d.set.modified = false;
+                }
+                let own = w.app.docs[a].osc.analog[0].id.clone();
+                if level {
+                    w.app.docs[a].comments.push(comments::Comment { kind: comments::CommentKind::Level { chan: app::ChanKey::Analog(0), value: 0.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
+                    w.app.docs[a].comment_hot = Some(0);
+                    w.app.level_doc = Some(w.app.docs[a].serial);
+                    w.app.level_seen = u64::MAX;
+                    w.app.level_edit = Some((0, "0.00".into()));
+                    w.idle(3);
+                    assert!(w.app.level_edit.is_some(), "{case}: open");
+                } else {
+                    let (_, client) = w.app.view_rects.expect("the view");
+                    let at = Pos2::new(client.left() + 22.0, client.top() + laneheader::metrics().top + laneheader::metrics().row / 2.0);
+                    let ev = |pressed| egui::Event::PointerButton { pos: at, button: Primary, pressed, modifiers: Default::default() };
+                    w.run(vec![egui::Event::PointerMoved(at)]);
+                    for _ in 0..2 {
+                        w.run(vec![ev(true)]);
+                        w.run(vec![ev(false)]);
+                    }
+                    w.idle(2);
+                    w.run(vec![egui::Event::Text("Qz".into())]);
+                    w.idle(2);
+                    assert!(w.app.rename_edit.is_some(), "{case}: open");
+                }
+                if close {
+                    w.app.close_doc_now(a);
+                    w.idle(4);
+                } else {
+                    w.app.active = Some(o);
+                    w.app.touch_front();
+                    w.idle(4);
+                }
+                assert!(w.app.rename_edit.is_none() && w.app.level_edit.is_none(), "{case}: settled");
+                let cur = w.app.active.unwrap();
+                if !close {
+                    if level {
+                        assert!(w.app.docs[a].set.modified, "{case}: the level edit was committed");
+                    } else {
+                        assert_eq!(w.app.docs[a].osc.analog[0].id, "Qz", "{case}: the rename was committed with the typed text (was {own})");
+                    }
+                }
+                // The other record's keys work again.
+                let before = w.view_state();
+                w.key(egui::Key::ArrowRight);
+                assert_ne!(w.view_state(), before, "{case}: the arrow key moves the visor of the record in front ({cur})");
+            }
+        }
+    }
+
     /// The same for the level edit: only the document that opened it shows and commits it.
     #[test]
     fn a_level_edit_acts_only_in_its_own_groups_document() {

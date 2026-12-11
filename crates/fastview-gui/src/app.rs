@@ -2089,6 +2089,9 @@ pub struct App {
     pub rename_doc: Option<u64>,
     /// The same for `level_edit`.
     pub level_doc: Option<u64>,
+    /// The egui frame in which the owner's view last ran the rename / level edit (see `settle_orphan_edits`).
+    pub rename_seen: u64,
+    pub level_seen: u64,
     /// A stats-panel drag waiting to start (MFC's OnBeginDrag loop): where
     /// the pointer was, when, and the channels.
     pub stats_drag_arm: Option<(egui::Pos2, f64, Vec<ChanKey>)>,
@@ -2474,6 +2477,8 @@ impl App {
             rename_edit: None,
             rename_doc: None,
             level_doc: None,
+            rename_seen: 0,
+            level_seen: 0,
             stats_drag_arm: None,
             drag_scroll: None,
             view_width: 1000.0,

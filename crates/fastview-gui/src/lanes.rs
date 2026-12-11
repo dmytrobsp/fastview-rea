@@ -1592,6 +1592,8 @@ impl App {
         }
         let mut actions: Vec<Act> = Vec::new();
         let menu_busy = self.lane_menu.is_some() || self.lane_menu_eat;
+        let serial = self.docs[ai].serial;
+        self.settle_orphan_edits(ui.ctx(), serial);
         let doc = &self.docs[ai];
         let n = doc.osc.sample_count();
         let f = doc.xscale.unwrap_or(1.0);
@@ -1660,7 +1662,6 @@ impl App {
         // Every analog lane's name rectangle: a rename opened by this frame's input (a double click) needs its lane's.
         let mut name_rects: Vec<(usize, Rect)> = Vec::new();
         // An inline edit belongs to the view of the document that opened it (other tab groups draw the same frame).
-        let rename_own = self.rename_edit.is_some() && self.rename_doc.map_or(self.active == Some(ai), |s| s == doc.serial);
         let level_own = self.level_edit.is_some() && self.level_doc.map_or(self.active == Some(ai), |s| s == doc.serial);
         let mut cut_hover: Option<String> = None;
         let hover = resp.hover_pos();
@@ -1867,9 +1868,8 @@ impl App {
         let border_of = |p: Pos2| if grips && !yields(p) { crate::lanesize::border_at(doc, &rows, &tops, p, client.left(), plot_right) } else { None };
         let edge_of = |p: Pos2| grips && !yields(p) && crate::lanesize::edge_at(p, left, client.top(), plot_bottom) && border_of(p).is_none();
         // A press on a grip while a rename is open commits the rename (below, as every press outside the field) and starts
-        // the grip; a press in the field itself is the field's.
-        let rename_field = self.rename_edit.as_ref().filter(|_| rename_own).and_then(|(ri, _)| ui.ctx().memory(|m| m.area_rect(egui::Id::new("fv_rename").with(*ri))));
-        let grip_press = if pressed_l && !pressed_r { press_pos.filter(|p| in_view(*p) && resp.hovered() && !rename_field.is_some_and(|f| f.contains(*p))) } else { None };
+        // the grip; a press in the field itself is the field's (the view is not hovered under the field's area).
+        let grip_press = if pressed_l && !pressed_r { press_pos.filter(|p| in_view(*p) && resp.hovered()) } else { None };
         let border_press = grip_press.and_then(|p| border_of(p).map(|li| (p, li)));
         let edge_press = grip_press.filter(|p| border_press.is_none() && edge_of(*p));
         if let Some((p, li)) = border_press {
@@ -2471,6 +2471,7 @@ impl App {
                     ui.data_mut(|dd| dd.remove::<bool>(opened));
                     edit_keys_disarm(ui, opened);
                     self.rename_doc = Some(d.serial);
+                    self.rename_seen = ui.ctx().cumulative_pass_nr();
                     self.rename_edit = Some((i, d.osc.analog[i].id.clone()));
                 }
                 Act::Select(k, how) => {
@@ -2571,6 +2572,8 @@ impl App {
         if let Some(full) = cut_hover {
             egui::show_tooltip_at_pointer(ui.ctx(), ui.layer_id(), egui::Id::new("fv_cut_name"), |ui| ui.label(full));
         }
+        // (Worked out again: an edit opened by this frame's input runs from this frame on.)
+        let rename_own = self.rename_edit.is_some() && self.rename_doc.map_or(self.active == Some(ai), |s| s == self.docs[ai].serial);
         if rename_own {
             let rename_rect = self.rename_edit.as_ref().and_then(|(ri, _)| name_rects.iter().find(|(i, _)| i == ri).map(|(_, r)| *r));
             self.rename_ui(ui, ai, rename_rect);
@@ -2592,6 +2595,7 @@ impl App {
     /// name in use is refused with message 397.
     fn rename_ui(&mut self, ui: &mut egui::Ui, ai: usize, at: Option<Rect>) {
         let Some((i, mut text)) = self.rename_edit.take() else { return };
+        self.rename_seen = ui.ctx().cumulative_pass_nr();
         let mut done: Option<bool> = None;
         let view = ui.max_rect();
         let opened = egui::Id::new(("fv_rename_opened", i));
@@ -2605,15 +2609,17 @@ impl App {
         };
         let mut edit_rect = at;
         egui::Area::new(egui::Id::new("fv_rename").with(i)).order(egui::Order::Foreground).fixed_pos(at.min).show(ui.ctx(), |ui| {
-            let mut out = egui::TextEdit::singleline(&mut text).font(crate::laneheader::metrics().font).desired_width(at.width().max(crate::dpi::zs(120.0))).show(ui);
+            let out = egui::TextEdit::singleline(&mut text).font(crate::laneheader::metrics().font).desired_width(at.width().max(crate::dpi::zs(120.0))).show(ui);
             let r = out.response.clone();
             edit_rect = r.rect;
             // The edit takes the focus when it opens, not again, with the whole name selected (as Explorer's F2):
             // typing replaces it.
             if ui.data(|d| d.get_temp::<bool>(opened).is_none()) {
                 r.request_focus();
-                out.state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(text.chars().count()))));
-                out.state.store(ui.ctx(), r.id);
+                // A fresh state (no undo history of an earlier rename of this channel number, in any record).
+                let mut state = egui::text_edit::TextEditState::default();
+                state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(text.chars().count()))));
+                state.store(ui.ctx(), r.id);
                 ui.data_mut(|d| d.insert_temp(opened, true));
             }
             let keys = r.has_focus() || r.lost_focus();
@@ -2636,6 +2642,37 @@ impl App {
             Some(commit) => {
                 self.rename_doc = None;
                 self.finish_rename(ai, i, &text, commit);
+            }
+        }
+    }
+
+    /// An inline edit whose document's view is no longer drawn (its tab was switched away, or the record closed) would
+    /// stay open invisibly and block the other views' arrow keys and channel drags. Every other view settles it: the
+    /// edit is committed, as by a press elsewhere (its record gone: dropped). The owner's view runs the edit every
+    /// frame, so an edit not run for a whole frame has lost its view.
+    fn settle_orphan_edits(&mut self, ctx: &egui::Context, serial: u64) {
+        let now = ctx.cumulative_pass_nr();
+        if self.level_seen == u64::MAX {
+            // Just opened from a menu: the first frame counts as seen.
+            self.level_seen = now;
+        }
+        if let (Some(owner), true) = (self.rename_doc, self.rename_edit.is_some()) {
+            if owner != serial && now > self.rename_seen + 1 {
+                let (i, text) = self.rename_edit.take().unwrap_or_default();
+                self.rename_doc = None;
+                ctx.data_mut(|d| d.remove::<bool>(egui::Id::new(("fv_rename_opened", i))));
+                if let Some(ai) = self.docs.iter().position(|d| d.serial == owner) {
+                    self.finish_rename(ai, i, &text, true);
+                }
+            }
+        }
+        if let (Some(owner), true) = (self.level_doc, self.level_edit.is_some()) {
+            if owner != serial && now > self.level_seen + 1 {
+                let (_, text) = self.level_edit.take().unwrap_or_default();
+                self.level_doc = None;
+                if let Some(ai) = self.docs.iter().position(|d| d.serial == owner) {
+                    self.finish_level(ai, &text);
+                }
             }
         }
     }
@@ -2685,7 +2722,14 @@ impl App {
     /// the document is marked modified either way. Esc just closes.
     fn level_edit_ui(&mut self, ui: &mut egui::Ui, ai: usize, at: Option<Rect>) {
         let Some((i, mut text)) = self.level_edit.take() else { return };
-        let Some(at) = at else { return };
+        self.level_seen = ui.ctx().cumulative_pass_nr();
+        // The level line has no place in the view (scrolled or zoomed out of it): committed, never dropped silently.
+        let Some(at) = at else {
+            edit_keys_disarm(ui, egui::Id::new(("fv_level_edit_keys", i)));
+            self.level_doc = None;
+            self.finish_level(ai, &text);
+            return;
+        };
         let mut done: Option<bool> = None;
         let area = egui::Area::new(egui::Id::new("fv_level_edit").with(i)).order(egui::Order::Foreground).fixed_pos(at.min).show(ui.ctx(), |ui| {
             // A plain white field with a (100) line at its left, right and
@@ -2721,23 +2765,29 @@ impl App {
             None => self.level_edit = Some((i, text)),
             Some(false) => {}
             Some(true) => {
-                let v = crate::chandlg::wtof(&text);
-                let d = &mut self.docs[ai];
-                let target = d.comment_hot;
-                let range = target.and_then(|t| d.comments.get(t)).and_then(|c| match c.kind {
-                    crate::comments::CommentKind::Level { chan, .. } => level_range(d, chan),
-                    _ => None,
-                });
-                if let (Some(t), Some((lo, hi))) = (target, range) {
-                    if (lo..=hi).contains(&v) {
-                        if let crate::comments::CommentKind::Level { value, .. } = &mut d.comments[t].kind {
-                            *value = v;
-                        }
-                    }
-                }
-                d.set.modified = true;
+                self.level_doc = None;
+                self.finish_level(ai, &text);
             }
         }
+    }
+
+    /// The level edit's commit.
+    fn finish_level(&mut self, ai: usize, text: &str) {
+        let v = crate::chandlg::wtof(text);
+        let d = &mut self.docs[ai];
+        let target = d.comment_hot;
+        let range = target.and_then(|t| d.comments.get(t)).and_then(|c| match c.kind {
+            crate::comments::CommentKind::Level { chan, .. } => level_range(d, chan),
+            _ => None,
+        });
+        if let (Some(t), Some((lo, hi))) = (target, range) {
+            if (lo..=hi).contains(&v) {
+                if let crate::comments::CommentKind::Level { value, .. } = &mut d.comments[t].kind {
+                    *value = v;
+                }
+            }
+        }
+        d.set.modified = true;
     }
 
     /// Show the open context menu in its own popup area (sized to its items,
@@ -2882,6 +2932,7 @@ impl App {
                     // An open edit is destroyed without its commit.
                     self.rename_edit = None;
                     self.level_doc = self.docs.get(ai).map(|d| d.serial);
+                    self.level_seen = u64::MAX;
                     self.level_edit = Some((i, format!("{value:.2}")));
                 }
             }
@@ -5813,6 +5864,81 @@ mod menu_tests {
         h.frame(vec![rk(egui::Key::End, true), rk(egui::Key::End, false)]);
         type_and_enter(&mut h, "Qz");
         assert_eq!(h.doc().osc.analog[0].id, format!("{own}Qz"));
+    }
+
+    /// A fresh rename field has no undo history of an earlier one (the field's id is the channel number's).
+    #[test]
+    fn ctrl_z_in_a_fresh_rename_field_keeps_the_opening_name() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        open_rename(&mut h, 0);
+        h.frame(vec![]);
+        type_and_enter(&mut h, "Qz");
+        assert_eq!(h.doc().osc.analog[0].id, "Qz");
+        idle(&mut h, 0.6);
+        open_rename(&mut h, 0);
+        h.frame(vec![]);
+        let ctrl = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
+        h.frame_mod(vec![egui::Event::Key { key: egui::Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: ctrl }], ctrl);
+        h.frame(vec![]);
+        h.frame(vec![rk(egui::Key::Enter, true)]);
+        h.frame(vec![rk(egui::Key::Enter, false)]);
+        h.frame(vec![]);
+        assert_eq!(h.doc().osc.analog[0].id, "Qz", "the undo did not bring back the earlier session's text");
+    }
+
+    /// The field is wider than a narrow panel: a press in it, over the panel's edge, starts no panel drag and leaves
+    /// the rename open.
+    #[test]
+    fn a_press_in_the_rename_field_over_the_panel_edge_starts_no_panel_drag() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        h.app.panel_w = Some(crate::lanesize::PANEL_DRAG_MIN);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        h.app.rename_edit = Some((0, h.doc().osc.analog[0].id.clone()));
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let field = h.ctx.memory(|m| m.area_rect(egui::Id::new("fv_rename").with(0usize))).expect("the field");
+        let edge = Pos2::new(8.0 + h.app.view_left - 1.0, field.center().y);
+        assert!(field.contains(edge), "the field covers the edge: {field:?} {edge:?}");
+        h.frame(vec![egui::Event::PointerMoved(edge), ev_button(edge, true)]);
+        h.frame(vec![egui::Event::PointerMoved(edge + Vec2::new(-15.0, 0.0))]);
+        assert!(h.app.panel_resize.is_none(), "no panel drag under the caret");
+        assert!(h.app.rename_edit.is_some(), "the rename stays open");
+    }
+
+    /// A level edit whose line has no place in the view (its value is off the lane's scale) is committed (the record
+    /// marked modified), not dropped.
+    #[test]
+    fn a_level_edit_without_a_place_is_committed_not_dropped() {
+        use crate::comments::{Comment, CommentKind};
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let value = |h: &Harness| match &h.doc().comments[0].kind {
+            CommentKind::Level { value, .. } => *value,
+            _ => unreachable!(),
+        };
+        {
+            let d = h.app.active_doc_mut().unwrap();
+            d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 0.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
+            d.comment_hot = Some(0);
+            d.set.modified = false;
+        }
+        h.frame(vec![]);
+        h.app.level_edit = Some((0, "0.00".into()));
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert!(h.app.level_edit.is_some(), "open while its line is in view");
+        // The same edit on a line that has no place now (the value moved off the scale).
+        if let CommentKind::Level { value, .. } = &mut h.app.active_doc_mut().unwrap().comments[0].kind {
+            *value = 1.0e12;
+        }
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let _ = value(&h);
+        assert!(h.app.level_edit.is_none(), "closed");
+        assert!(h.doc().set.modified, "by a commit: the record is marked modified");
     }
 
     /// An edit closed from outside (the ribbon, a menu) leaves nothing behind: the next rename of the same channel
