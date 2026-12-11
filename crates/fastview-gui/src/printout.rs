@@ -1972,6 +1972,31 @@ mod dump {
         }
     }
 
+    /// The panel width and the lane-height drag under way are screen state: a printed page lays the header out by its
+    /// own width (design §3.7), so the same page comes out with and without them.
+    #[test]
+    fn the_panel_width_and_a_drag_in_progress_do_not_change_a_printed_page() {
+        crate::dpi::set(96);
+        let page = |drag: bool| {
+            let mut app = App::new();
+            app.dispatch(Command::Demo);
+            if drag {
+                app.panel_w = Some(crate::lanesize::PANEL_DRAG_MIN);
+                app.panel_resize = Some(crate::lanesize::PanelResize { start_x: 10.0, start_w: 100.0 });
+                app.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![vec![crate::app::ChanKey::Analog(0)]], start_y: 5.0, start_h: 90.0, min_h: 58.0 });
+            }
+            let setup = PageSetup::default();
+            let job = app.print_job(0, Device::sheet(&setup, 96.0), setup);
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::app_fonts());
+            let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &job.plan, 0, 0.0));
+            format!("{:?}", out.shapes)
+        };
+        let plain = page(false);
+        assert!(plain.len() > 1000);
+        assert!(plain == page(true), "the page is the same with the panel width set and a drag under way");
+    }
+
     /// #257: the oscillogram's print plan scales by the view's client width (`GetClientRect`, `0x4054b0` / `0x405970`),
     /// which leaves out the vertical scroll bar, not by the whole view's width.
     #[test]

@@ -354,6 +354,8 @@ pub struct ChanView {
     /// The lane's own height as a factor of the global `y_analog` (`None`: follows it): set by the vertical zoom
     /// buttons on selected lanes, cleared by «Повернути до початкового розміру» (design §2.1, 33 / 36).
     pub height: Option<f32>,
+    /// The lane's place in the order the mouse gave the lanes (`None`: the record's own order; see `lanesize`).
+    pub order: Option<i32>,
     /// The colour of the channel's name in its header (`None`: [`NAME_COLOR`]).
     pub name_color: Option<egui::Color32>,
 }
@@ -411,6 +413,7 @@ impl ChanView {
             merged_after: None,
             custom_color: false,
             height: None,
+            order: None,
             name_color: None,
         }
     }
@@ -486,6 +489,8 @@ pub struct Computed {
     pub own_rate: f64,
     /// As [`ChanView::height`].
     pub height: Option<f32>,
+    /// As [`ChanView::order`].
+    pub order: Option<i32>,
     /// As [`ChanView::name_color`].
     pub name_color: Option<egui::Color32>,
 }
@@ -539,6 +544,7 @@ impl Computed {
             custom_color: false,
             own_rate: 0.0,
             height: None,
+            order: None,
             name_color: None,
         }
     }
@@ -2059,6 +2065,12 @@ pub struct App {
     pub vizir_drag: Option<crate::lanes::VizDrag>,
     /// Analog lane height `View/YAnalogSize` (global, persisted).
     pub y_analog: f32,
+    /// The channel panel's width as the mouse set it, at 100 % (`View/PanelWidth`, per document like the other `View`
+    /// keys); `None`: the content's width.
+    pub panel_w: Option<f32>,
+    /// A lane-height drag and a panel-width drag under way (`lanesize`).
+    pub lane_resize: Option<crate::lanesize::LaneResize>,
+    pub panel_resize: Option<crate::lanesize::PanelResize>,
     /// The channel-area scale (ribbon item 35) as a factor, 1.0 = 100 %: the source of truth, mirrored into
     /// `dpi::zoom` by [`App::set_area_zoom`] at start-up and on every change (tests use `dpi::with_zoom` and never
     /// read this).
@@ -2442,6 +2454,9 @@ impl App {
             level_edit: None,
             vizir_drag: None,
             y_analog: crate::oscgeom::Y_ANALOG_DEFAULT,
+            panel_w: None,
+            lane_resize: None,
+            panel_resize: None,
             area_zoom: 1.0,
             xscale_pref: None,
             rename_edit: None,

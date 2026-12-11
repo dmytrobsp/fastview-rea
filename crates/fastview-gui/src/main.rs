@@ -31,6 +31,7 @@ mod kept_bar;
 mod keytips;
 mod sysclip;
 mod lanecmd;
+mod lanesize;
 mod laneheader;
 mod lanes;
 mod mdi;
@@ -668,12 +669,14 @@ fn window_placement(st: &persist::Store) -> Option<(egui::Rect, bool)> {
 }
 
 /// The bundled faces (`assets/fonts/README.md`: sources, versions, licences, what each lacks): Inter for the
-/// interface (Regular, and SemiBold as the family "bold"), Roboto Mono for the monospace text (Regular, Italic),
+/// interface (Regular, and SemiBold as the family "bold"), Roboto Mono for the monospace text (Regular, Italic, and
+/// Bold as the family "mono-bold": the channel names),
 /// DejaVu Sans as the last fallback for the symbols neither has (maths signs, box drawing, a few arrows).
 const INTER: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
 const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf");
 const ROBOTO_MONO: &[u8] = include_bytes!("../../../assets/fonts/RobotoMono-Regular.ttf");
 const ROBOTO_MONO_ITALIC: &[u8] = include_bytes!("../../../assets/fonts/RobotoMono-Italic.ttf");
+const ROBOTO_MONO_BOLD: &[u8] = include_bytes!("../../../assets/fonts/RobotoMono-Bold.ttf");
 const DEJAVU: &[u8] = include_bytes!("../../../assets/fonts/DejaVuSans.ttf");
 
 /// A font whose size is its em, as GDI's: egui scales a face by its `hhea` ascent − descent and rounds that height to
@@ -708,10 +711,11 @@ fn em_sized(bytes: &[u8]) -> egui::FontData {
 
 /// The window's fonts, every bundled face em-sized (`em_sized`): Inter then DejaVu Sans for the proportional family,
 /// Roboto Mono, Inter, DejaVu Sans for the monospace one (Roboto Mono has no subscript digits, arrows or triangles),
-/// Inter SemiBold first for the family "bold", Roboto Mono Italic first for "mono-italic".
+/// Inter SemiBold first for the family "bold", Roboto Mono Italic first for "mono-italic", Roboto Mono Bold first for
+/// "mono-bold" (the channel names in the headers).
 fn app_fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
-    for (name, bytes) in [("inter", INTER), ("inter-semibold", INTER_SEMIBOLD), ("roboto-mono", ROBOTO_MONO), ("roboto-mono-italic", ROBOTO_MONO_ITALIC)] {
+    for (name, bytes) in [("inter", INTER), ("inter-semibold", INTER_SEMIBOLD), ("roboto-mono", ROBOTO_MONO), ("roboto-mono-italic", ROBOTO_MONO_ITALIC), ("roboto-mono-bold", ROBOTO_MONO_BOLD)] {
         fonts.font_data.insert(name.to_owned(), em_sized(bytes));
     }
     fonts.font_data.insert("dejavu".to_owned(), egui::FontData::from_static(DEJAVU));
@@ -726,6 +730,7 @@ fn app_fonts() -> egui::FontDefinitions {
     put(egui::FontFamily::Monospace, &["roboto-mono", "inter", "dejavu"]);
     put(egui::FontFamily::Name("bold".into()), &["inter-semibold", "inter", "dejavu"]);
     put(egui::FontFamily::Name("mono-italic".into()), &["roboto-mono-italic", "inter", "dejavu"]);
+    put(egui::FontFamily::Name("mono-bold".into()), &["roboto-mono-bold", "inter", "dejavu"]);
     fonts
 }
 
@@ -8389,6 +8394,54 @@ mod window_tests {
             }
             pass += 1;
             app.frame_ui(ctx)
+        };
+        let c = match native {
+            Some(native) => raster::render_native(size, native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), passes, paint),
+            None => raster::render_input(size, 1.0, Some(&fonts), passes, paint),
+        };
+        let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        std::fs::write(path, util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+    }
+
+    /// `FV_LANES_DUMP=<file.png>`: the channel area alone (demo record, own fonts) at `FV_WINDOW_NATIVE` and
+    /// `FV_WINDOW_ZOOM`, `FV_WINDOW_SIZE` device pixels, in the state `FV_LANES_STATE`: `plain` (default), `resize` (a lane's
+    /// bottom border dragged down, the button held), `panel` (the panel's right edge dragged right, held) or `drop` (a
+    /// channel dragged near the border between two lanes: the insertion line).
+    #[test]
+    fn lanes_dump() {
+        let Ok(path) = std::env::var("FV_LANES_DUMP") else { return };
+        let native = std::env::var("FV_WINDOW_NATIVE").ok().and_then(|s| s.parse::<f32>().ok());
+        chrome_dpi(native);
+        let _lang = i18n::isolate();
+        let mut app = demo(&[]);
+        if let Some(p) = std::env::var("FV_WINDOW_ZOOM").ok().and_then(|s| s.parse::<u16>().ok()) {
+            app.dispatch(app::Command::AreaScale(p));
+        }
+        let size = std::env::var("FV_WINDOW_SIZE").ok().and_then(|s| s.split_once(',').map(|(x, y)| Vec2::new(x.trim().parse().unwrap_or(1280.0), y.trim().parse().unwrap_or(720.0)))).unwrap_or(Vec2::new(1280.0, 720.0));
+        let state = std::env::var("FV_LANES_STATE").unwrap_or_default();
+        let rows = lanes::lane_layout(app.active_doc().unwrap(), app.y_analog);
+        let left = laneheader::panel_width_in(app.active_doc().unwrap(), size.x);
+        let top = |li: usize| rows[..li].iter().map(|r| r.h).sum::<f32>();
+        let grip = |li: usize| Pos2::new(left / 2.0, top(li + 1) - dpi::zs(1.0));
+        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let mut passes: Vec<Vec<egui::Event>> = vec![vec![], vec![]];
+        let mut drag = |from: Pos2, to: Pos2| {
+            passes.push(vec![egui::Event::PointerMoved(from), ev(from, true)]);
+            for k in 1..=24 {
+                passes.push(vec![egui::Event::PointerMoved(from + (to - from) * (k as f32 / 24.0))]);
+            }
+            passes.extend([vec![], vec![]]);
+        };
+        match state.as_str() {
+            "resize" => drag(grip(1), grip(1) + Vec2::new(0.0, dpi::zs(50.0))),
+            "panel" => drag(Pos2::new(left - dpi::zs(1.0), dpi::zs(120.0)), Pos2::new(left + dpi::zs(80.0), dpi::zs(120.0))),
+            "drop" => drag(Pos2::new(left / 2.0, top(0) + rows[0].h / 2.0), Pos2::new(left / 2.0, top(2) + dpi::zs(4.0))),
+            _ => passes.push(vec![]),
+        }
+        let fonts = app_fonts();
+        let paint = |ctx: &egui::Context| {
+            egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.lanes_ui(ui));
+            app.finish_drag_cursor(ctx);
         };
         let c = match native {
             Some(native) => raster::render_native(size, native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), passes, paint),

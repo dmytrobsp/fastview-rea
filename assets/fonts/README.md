@@ -9,6 +9,7 @@ DirectWrite want static glyf outlines).
 | `Inter-SemiBold.ttf` | Inter SemiBold (the family "bold") | same | 4.001 | `78a843fade9d4612a5567302fb595b56976eb5fcebf4fea5a5912d638bafcde3` | same |
 | `RobotoMono-Regular.ttf` | Roboto Mono Regular (monospace) | github.com/googlefonts/robotomono, tag `v3.001` (commit `111eb14e367888c9374da4da0b018e72cf8ac46d`; the files are the same blobs as in main at `7bf0b33`), `fonts/ttf/` | 3.001 | `af0bff7599c3df3831755c16e39b3c496df74b8c8d8a1161b14dc8461be17cb4` | SIL OFL 1.1, `LICENSE-robotomono.txt` |
 | `RobotoMono-Italic.ttf` | Roboto Mono Italic | same | 3.001 | `4549325cd2d10938d37d63eba2aaca7c2e16e48322dc767576eab45e512b6ad2` | same |
+| `RobotoMono-Bold.ttf` | Roboto Mono Bold (the family "mono-bold": channel names) | same | 3.001 | `3ecf35e5e87accc7578b605d1f5f0bc30d88b195d6807bec8a0c57f6aa95c4db` | same |
 | `DejaVuSans.ttf` | DejaVu Sans, the last fallback | see `LICENSE-dejavu.txt` | | | `LICENSE-dejavu.txt` |
 
 Coverage (checked with fontTools against the code's non-ASCII characters): both cover Ukrainian (і ї є ґ and capitals);

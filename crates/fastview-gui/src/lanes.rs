@@ -158,7 +158,7 @@ pub fn lane_layout(doc: &crate::app::Doc, y_analog: f32) -> Vec<Row> {
             push(Lane::Computed(j), crate::lanecmd::digital_row_h(), rows, groups);
         }
     };
-    for k in doc.kind0_order() {
+    for k in doc.apply_lane_order(doc.kind0_order()) {
         let visible = match k {
             Lane::Analog(i) => doc.chans[i].visible,
             Lane::Computed(j) => doc.computed[j].visible,
@@ -551,7 +551,7 @@ impl OscView<'_> {
 }
 
 /// Whether a lane is a discrete row (a channel of the record or a pasted one): it has no toggles.
-fn is_discrete(doc: &crate::app::Doc, r: &Row) -> bool {
+pub(crate) fn is_discrete(doc: &crate::app::Doc, r: &Row) -> bool {
     matches!(r.key, Lane::Digital(_)) || matches!(r.key, Lane::Computed(j) if doc.pending_digital(j))
 }
 
@@ -1425,6 +1425,18 @@ enum Act {
     ClearSelection,
     OpenMenu(Pos2, LaneMenuKind),
     DropCombine(Vec<ChanKey>, ChanKey),
+    /// The channels' lanes dropped between lanes: before this row of the layout (`lanesize`).
+    MoveLanes(Vec<ChanKey>, usize),
+    LaneResizeStart(crate::lanesize::LaneResize),
+    /// The dragged lanes' new height (100 % units).
+    LaneHeight(Vec<Vec<ChanKey>>, f32),
+    LaneResizeEnd,
+    LaneReset(Vec<Vec<ChanKey>>),
+    PanelStart(crate::lanesize::PanelResize),
+    /// The panel's new width (100 % units).
+    PanelWidth(f32),
+    PanelEnd,
+    PanelReset,
     Cmd(Command),
 }
 
@@ -1581,7 +1593,7 @@ impl App {
         // ---- layout (`0x460290`, `0x45d4a0`) ----
         let band = g::ruler_h() + if doc.diff_band { g::diff_band_h() } else { 0.0 };
         let rows = lane_layout(doc, y_analog);
-        let left_w = crate::laneheader::panel_width_in(doc, full.width());
+        let left_w = crate::laneheader::panel_width_set(doc, full.width(), self.panel_w);
         self.view_left = left_w;
         let content_h: f32 = rows.iter().map(|r| r.h).sum();
         // Each window scroll bar only while there is something to scroll
@@ -1766,6 +1778,14 @@ impl App {
             }
         }
 
+        // The insertion line of a channel drag over the border between lanes (`lanesize::drop_zone`).
+        if let (Some(p), Some(drag)) = (ui.input(|i| i.pointer.latest_pos()).filter(|p| client.contains(*p) && p.x < plot_right), egui::DragAndDrop::payload::<ChanDrag>(ui.ctx())) {
+            if let (true, Some(crate::lanesize::DropZone::Between(slot))) = (drag.doc == doc.serial, crate::lanesize::drop_zone(doc, &rows, &tops, p.y)) {
+                let y = crate::lanesize::insertion_y(&rows, &tops, slot);
+                painter.px_hline(client.left()..=plot_right, g::px_at(y - lw, 2.0 * lw), Stroke::new(2.0 * lw, crate::theme::ACCENT));
+            }
+        }
+
         // ---- scrollbars (line and page step: one screen / 100 px) ----
         // Window scroll bars: H along the whole bottom, V down the whole
         // right side, the corner between them blank — each only while there
@@ -1823,7 +1843,34 @@ impl App {
         };
         let (pressed_l, pressed_r, press_pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.secondary_pressed(), press_pos(i)));
         let in_view = |p: Pos2| client.contains(p) && p.x < plot_right;
-        if !menu_busy && (pressed_l || pressed_r) {
+        // The grips (`lanesize`): a lane's bottom border and the panel's right edge, while no tool or drag is under way.
+        let grips = !menu_busy && self.rect_zoom == RectZoom::Off && doc.comment_mode == 0 && self.vizir_drag.is_none() && self.comment_drag.is_none() && self.merge_drag.is_none() && self.rename_edit.is_none() && !self.modal_up;
+        let border_of = |p: Pos2| if grips { crate::lanesize::border_at(doc, &rows, &tops, p, client.left(), plot_right) } else { None };
+        let edge_of = |p: Pos2| grips && crate::lanesize::edge_at(p, left, client.top(), plot_bottom) && v_hit(p.x).is_none() && border_of(p).is_none();
+        let grip_press = if pressed_l && !pressed_r { press_pos.filter(|p| in_view(*p) && resp.hovered()) } else { None };
+        let border_press = grip_press.and_then(|p| border_of(p).map(|li| (p, li)));
+        let edge_press = grip_press.filter(|p| border_press.is_none() && edge_of(*p));
+        if let Some((p, li)) = border_press {
+            let r = &rows[li];
+            let min_h = (crate::laneheader::lane_need(doc, r) / crate::dpi::kz()).ceil();
+            actions.push(Act::LaneResizeStart(crate::lanesize::LaneResize { lanes: doc.resize_targets(&r.members), start_y: p.y, start_h: r.h, min_h }));
+        } else if let Some(p) = edge_press {
+            actions.push(Act::PanelStart(crate::lanesize::PanelResize { start_x: p.x, start_w: left_w }));
+        }
+        let primary_down = ui.input(|i| i.pointer.primary_down());
+        if let Some(lr) = &self.lane_resize {
+            match ui.input(|i| i.pointer.interact_pos()).filter(|_| primary_down) {
+                Some(pos) => actions.push(Act::LaneHeight(lr.lanes.clone(), ((lr.start_h + pos.y - lr.start_y) / crate::dpi::kz()).max(lr.min_h))),
+                None => actions.push(Act::LaneResizeEnd),
+            }
+        }
+        if let Some(pr) = &self.panel_resize {
+            match ui.input(|i| i.pointer.interact_pos()).filter(|_| primary_down) {
+                Some(pos) => actions.push(Act::PanelWidth(crate::lanesize::dragged_panel_width(pr.start_w, pos.x - pr.start_x, full.width()))),
+                None => actions.push(Act::PanelEnd),
+            }
+        }
+        if !menu_busy && (pressed_l || pressed_r) && border_press.is_none() && edge_press.is_none() {
             if let Some(pos) = press_pos.filter(|p| in_view(*p) && resp.hovered()) {
                 match hit_test(pos, &geo) {
                     Hit::Axis | Hit::Below => actions.push(Act::ClearSelection),
@@ -1962,11 +2009,21 @@ impl App {
         }
         if !menu_busy && resp.double_clicked() {
             if let Some(pos) = resp.interact_pointer_pos() {
+                // A double click on a lane's border / the panel's edge gives the default height / width back.
+                let on_grip = if let Some(li) = border_of(pos) {
+                    actions.push(Act::LaneReset(doc.resize_targets(&rows[li].members)));
+                    true
+                } else if edge_of(pos) {
+                    actions.push(Act::PanelReset);
+                    true
+                } else {
+                    false
+                };
                 match hit_test(pos, &geo) {
                     // `0x465890`: the selected element, right of the stats.
-                    Hit::Plot | Hit::Axis if pos.x >= left && hot.is_some() => actions.push(Act::EditComment(hot.unwrap_or_default())),
+                    Hit::Plot | Hit::Axis if pos.x >= left && hot.is_some() && !on_grip => actions.push(Act::EditComment(hot.unwrap_or_default())),
                     // Double-click on an analog name badge: inline rename.
-                    Hit::Stats(Some(Lane::Analog(i))) => {
+                    Hit::Stats(Some(Lane::Analog(i))) if !on_grip => {
                         let li = rows.iter().position(|r| r.key == Lane::Analog(i)).unwrap_or(0);
                         if pos.y < tops[li] + crate::laneheader::metrics().top + crate::laneheader::metrics().row {
                             actions.push(Act::Rename(i));
@@ -2023,7 +2080,7 @@ impl App {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(DRAG_DELAY - (t - t0) + 0.001));
                 self.stats_drag_arm = Some((a, t0, chans));
             }
-        } else if moved && !ctrl && !menu_busy && self.rename_edit.is_none() && resp.is_pointer_button_down_on() {
+        } else if moved && !ctrl && !menu_busy && self.rename_edit.is_none() && resp.is_pointer_button_down_on() && self.lane_resize.is_none() && self.panel_resize.is_none() && border_press.is_none() && edge_press.is_none() {
             let mode0 = self.vizir_drag.is_none() && self.comment_drag.is_none() && self.merge_drag.is_none() && !matches!(self.rect_zoom, RectZoom::Dragging { .. });
             if let (Some(o), Some(p)) = (origin, now) {
                 // Every selected analog-kind record goes (`0x45edc4`, bound
@@ -2082,10 +2139,18 @@ impl App {
         // pane's) leaves the lane out (clone).
         let over_float = |p: Pos2| ctx.layer_id_at(p).is_some_and(crate::views::is_pane_window_layer);
         if released && !self.modal_up {
-            if let Some(p) = now.filter(|p| in_view(*p) && p.y < plot_bottom && !over_float(*p)) {
-                let lane = rows.iter().zip(&tops).find(|(r, &t)| p.y >= t && p.y < t + r.h).map(|(r, _)| r.key);
+            if let Some(p) = now.filter(|p| in_view(*p) && p.y < ruler_bottom && !over_float(*p)) {
+                // On an analog lane's middle: combine; near a border of the analog lanes: move there (`lanesize`).
+                let zone = crate::lanesize::drop_zone(doc, &rows, &tops, p.y);
+                let lane = match zone {
+                    Some(crate::lanesize::DropZone::Lane(li)) if p.y < plot_bottom => Some(rows[li].key),
+                    _ => None,
+                };
                 if egui::DragAndDrop::has_payload_of_type::<ChanDrag>(&ctx) {
                     if let Some(drag) = egui::DragAndDrop::take_payload::<ChanDrag>(&ctx) {
+                        if let (Some(crate::lanesize::DropZone::Between(slot)), true) = (zone, drag.doc == serial) {
+                            actions.push(Act::MoveLanes(drag.keys(), slot));
+                        }
                         // Another record's view: nothing (#74); the payload
                         // holds channel numbers of the record it began in.
                         let target = lane.filter(|_| drag.doc == serial).filter(|k| match k {
@@ -2206,7 +2271,11 @@ impl App {
         // Cursor shapes (WM_SETCURSOR `0x45f660`, anywhere on the view): the
         // hand for a merge drag or a pending lane wins; then the визир /
         // comment resize cursors; then the rectangle-zoom arrow.
-        if let Some(pos) = hover.filter(|p| client.contains(*p)) {
+        if self.lane_resize.is_some() || hover.is_some_and(|p| client.contains(p) && border_of(p).is_some()) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        } else if self.panel_resize.is_some() || hover.is_some_and(|p| client.contains(p) && edge_of(p)) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        } else if let Some(pos) = hover.filter(|p| client.contains(*p)) {
             let icon = if self.merge_drag.is_some() || pending_at(pos.y) {
                 Some(egui::CursorIcon::Grab)
             } else if matches!(self.vizir_drag, Some(VizDrag::V(_))) || v_hit(pos.x).is_some() || part_at(pos).is_some_and(|p| p != 4) {
@@ -2325,6 +2394,17 @@ impl App {
                     d.sel_anchor = anchor;
                 }
                 Act::LaneMarker(members, t) => self.lane_marker(&members, t),
+                Act::MoveLanes(keys, slot) => {
+                    d.move_lanes(&keys, slot);
+                }
+                Act::LaneResizeStart(r) => self.lane_resize = Some(r),
+                Act::LaneHeight(lanes, h) => d.set_lane_heights(&lanes, h, y_analog),
+                Act::LaneResizeEnd => self.lane_resize = None,
+                Act::LaneReset(lanes) => d.reset_lane_heights(&lanes),
+                Act::PanelStart(p) => self.panel_resize = Some(p),
+                Act::PanelWidth(w) => self.panel_w = Some(w),
+                Act::PanelEnd => self.panel_resize = None,
+                Act::PanelReset => self.panel_w = None,
                 Act::ClearSelection => d.selection.clear(),
                 Act::Hot(h) => d.comment_hot = h,
                 Act::DropCombine(chans, target) => {
@@ -2953,7 +3033,7 @@ fn mode_disp(doc: &crate::app::Doc, i: usize, k: usize) -> f64 {
     mode_raw(doc, i, k)
 }
 
-fn analog_unit(doc: &crate::app::Doc, i: usize) -> fvb_core::units::Shown {
+pub(crate) fn analog_unit(doc: &crate::app::Doc, i: usize) -> fvb_core::units::Shown {
     if doc.chans[i].adc_counts {
         // No unit in ADC mode (`0x414c30`; the stats readout shows the bare
         // number — a clone run, #42: ours had «отсч.»).
@@ -6555,5 +6635,317 @@ mod menu_tests {
             });
         }
         crate::dpi::set(96);
+    }
+
+    // ---- the grips (`lanesize`): lane height, panel width, lane order ----
+
+    fn ev_button(pos: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }
+    }
+
+    /// The y of lane `li`'s bottom border in the harness's view (margin 8).
+    fn border_y(h: &Harness, li: usize) -> f32 {
+        8.0 + lane_layout(h.doc(), h.app.y_analog)[..=li].iter().map(|r| r.h).sum::<f32>()
+    }
+
+    fn heights(h: &Harness) -> Vec<f32> {
+        lane_layout(h.doc(), h.app.y_analog).iter().map(|r| r.h).collect()
+    }
+
+    /// Presses at `from` and moves (a few frames) to `to`, the button still down.
+    fn hold(h: &mut Harness, from: Pos2, to: Pos2) {
+        h.frame(vec![egui::Event::PointerMoved(from), ev_button(from, true)]);
+        for t in [0.5f32, 1.0] {
+            h.frame(vec![egui::Event::PointerMoved(from + (to - from) * t)]);
+        }
+        h.frame(vec![]);
+    }
+
+    fn release(h: &mut Harness, at: Pos2) {
+        h.frame(vec![ev_button(at, false)]);
+        h.frame(vec![]);
+    }
+
+    #[test]
+    fn the_cursor_over_a_lanes_bottom_border_is_vertical_resize_in_the_header_and_the_plot() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let b = border_y(&h, 0);
+        for x in [60.0, h.app.view_left + 200.0] {
+            h.frame(vec![egui::Event::PointerMoved(Pos2::new(x, b - 1.0))]);
+            assert_eq!(h.cursor, egui::CursorIcon::ResizeVertical, "x {x}");
+            h.frame(vec![egui::Event::PointerMoved(Pos2::new(x, b - 8.0))]);
+            assert_ne!(h.cursor, egui::CursorIcon::ResizeVertical, "x {x}: off the band");
+        }
+    }
+
+    #[test]
+    fn dragging_a_lanes_bottom_border_sets_its_height_live() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let before = heights(&h);
+        let b = border_y(&h, 0);
+        let from = Pos2::new(60.0, b - 1.0);
+        hold(&mut h, from, from + Vec2::new(0.0, 30.0));
+        let live = heights(&h);
+        assert_eq!(live[0], before[0] + 30.0, "the height follows the pointer while the button is down");
+        assert_eq!(&live[1..], &before[1..], "the other lanes keep theirs");
+        release(&mut h, from + Vec2::new(0.0, 30.0));
+        assert_eq!(heights(&h)[0], before[0] + 30.0, "and stays");
+        assert!(h.doc().height_factor(Lane::Analog(0)).is_some() && h.app.lane_resize.is_none());
+        assert!(h.doc().selection.is_empty(), "a grip press selects nothing");
+    }
+
+    #[test]
+    fn a_lane_height_drag_from_the_plot_side_of_the_border_works_too() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let before = heights(&h);
+        let from = Pos2::new(h.app.view_left + 300.0, border_y(&h, 1) - 1.0);
+        hold(&mut h, from, from + Vec2::new(0.0, 20.0));
+        release(&mut h, from + Vec2::new(0.0, 20.0));
+        assert_eq!(heights(&h)[1], before[1] + 20.0);
+        assert!(!h.doc().v_shown[0], "no визир was placed by the press");
+    }
+
+    #[test]
+    fn the_selected_lanes_take_the_same_height_when_the_dragged_one_is_among_them() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let before = heights(&h);
+        h.app.active_doc_mut().unwrap().selection = [Lane::Analog(0), Lane::Analog(1)].into_iter().collect();
+        let from = Pos2::new(60.0, border_y(&h, 1) - 1.0);
+        hold(&mut h, from, from + Vec2::new(0.0, 25.0));
+        release(&mut h, from + Vec2::new(0.0, 25.0));
+        let after = heights(&h);
+        assert_eq!((after[0], after[1]), (before[1] + 25.0, before[1] + 25.0), "both selected lanes");
+        assert_eq!(&after[2..], &before[2..], "the others keep theirs");
+        // The dragged lane outside the selection: it alone.
+        let mut h = Harness::new();
+        h.app.active_doc_mut().unwrap().selection = [Lane::Analog(1)].into_iter().collect();
+        let from = Pos2::new(60.0, border_y(&h, 0) - 1.0);
+        hold(&mut h, from, from + Vec2::new(0.0, 25.0));
+        release(&mut h, from + Vec2::new(0.0, 25.0));
+        let after = heights(&h);
+        assert_eq!((after[0], after[1]), (before[0] + 25.0, before[1]), "only the dragged lane");
+    }
+
+    #[test]
+    fn a_groups_height_is_one_lanes() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        h.app.active_doc_mut().unwrap().selection = [Lane::Analog(0), Lane::Analog(1)].into_iter().collect();
+        assert!(h.app.active_doc_mut().unwrap().combine_selected());
+        h.app.active_doc_mut().unwrap().selection.clear();
+        h.frame(vec![]);
+        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let g = rows.iter().position(|r| r.members.len() == 2).expect("the group lane");
+        let from = Pos2::new(60.0, border_y(&h, g) - 1.0);
+        let h0 = rows[g].h;
+        hold(&mut h, from, from + Vec2::new(0.0, 30.0));
+        release(&mut h, from + Vec2::new(0.0, 30.0));
+        let d = h.doc();
+        assert_eq!(heights(&h)[g], h0 + 30.0);
+        assert!(rows[g].members.iter().all(|&m| d.height_factor(m) == d.height_factor(rows[g].members[0])), "every member has the factor");
+    }
+
+    #[test]
+    fn a_lane_height_drag_stops_at_the_zoom_limits_and_the_headers_need() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let from = Pos2::new(60.0, border_y(&h, 0) - 1.0);
+        hold(&mut h, from, from + Vec2::new(0.0, 3000.0));
+        release(&mut h, from + Vec2::new(0.0, 3000.0));
+        assert_eq!(heights(&h)[0], crate::lanecmd::LANE_H_MAX);
+        let from = Pos2::new(60.0, border_y(&h, 0) - 1.0);
+        hold(&mut h, from, from + Vec2::new(0.0, -3000.0));
+        release(&mut h, from + Vec2::new(0.0, -3000.0));
+        let rows = lane_layout(h.doc(), h.app.y_analog);
+        assert_eq!(rows[0].h, crate::laneheader::lane_need(h.doc(), &rows[0]).max(crate::lanecmd::LANE_H_MIN), "no lower than the header's need");
+    }
+
+    #[test]
+    fn a_double_click_on_the_border_gives_the_default_height_back() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let before = heights(&h);
+        h.app.active_doc_mut().unwrap().selection = [Lane::Analog(0), Lane::Analog(1)].into_iter().collect();
+        let from = Pos2::new(60.0, border_y(&h, 0) - 1.0);
+        hold(&mut h, from, from + Vec2::new(0.0, 40.0));
+        release(&mut h, from + Vec2::new(0.0, 40.0));
+        assert_ne!(heights(&h)[0], before[0]);
+        let at = Pos2::new(60.0, border_y(&h, 0) - 1.0);
+        h.button(at, egui::PointerButton::Primary);
+        h.button(at, egui::PointerButton::Primary);
+        assert_eq!(heights(&h), before, "the selection is back at the default height");
+        assert!(h.doc().height_factor(Lane::Analog(0)).is_none() && h.doc().height_factor(Lane::Analog(1)).is_none());
+    }
+
+    #[test]
+    fn the_height_drag_is_scaled_with_the_channel_area() {
+        crate::dpi::set(158);
+        crate::dpi::with_zoom(1.5, || {
+            let mut h = Harness::new();
+            let k = crate::dpi::kz();
+            let before = heights(&h);
+            let from = Pos2::new(60.0, border_y(&h, 0) - 1.0);
+            hold(&mut h, from, from + Vec2::new(0.0, 60.0));
+            release(&mut h, from + Vec2::new(0.0, 60.0));
+            assert!((heights(&h)[0] - (before[0] + 60.0)).abs() <= 1.0 + k * 0.5, "{} against {}", heights(&h)[0], before[0] + 60.0);
+            // The stored height is in 100 % units: back at 96 dpi and zoom 1 the lane is that many pixels.
+            let f = h.doc().height_factor(Lane::Analog(0)).expect("a factor");
+            assert!((f * h.app.y_analog - (before[0] + 60.0) / k).abs() <= 1.0, "{f}");
+        });
+        crate::dpi::set(96);
+    }
+
+    #[test]
+    fn the_panels_right_edge_is_dragged_for_all_lanes_and_reset_by_a_double_click() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let auto = h.app.view_left;
+        let edge = |h: &Harness| 8.0 + h.app.view_left;
+        h.frame(vec![egui::Event::PointerMoved(Pos2::new(edge(&h) - 1.0, 120.0))]);
+        assert_eq!(h.cursor, egui::CursorIcon::ResizeHorizontal);
+        let from = Pos2::new(edge(&h) - 1.0, 120.0);
+        hold(&mut h, from, from + Vec2::new(60.0, 0.0));
+        assert_eq!(h.app.view_left, auto + 60.0, "live");
+        release(&mut h, from + Vec2::new(60.0, 0.0));
+        assert_eq!(h.app.panel_w, Some(auto + 60.0));
+        // The cap: 40 % of the view.
+        let from = Pos2::new(edge(&h) - 1.0, 120.0);
+        hold(&mut h, from, from + Vec2::new(4000.0, 0.0));
+        release(&mut h, from + Vec2::new(4000.0, 0.0));
+        let cap = (h.ctx.screen_rect().width() - 16.0) * crate::laneheader::PANEL_MAX_SHARE;
+        assert!(h.app.view_left <= cap.floor() && h.app.view_left > cap - 3.0, "{} against the cap {cap}", h.app.view_left);
+        // The narrowest.
+        let from = Pos2::new(edge(&h) - 1.0, 120.0);
+        hold(&mut h, from, from + Vec2::new(-4000.0, 0.0));
+        release(&mut h, from + Vec2::new(-4000.0, 0.0));
+        assert_eq!(h.app.panel_w, Some(crate::lanesize::PANEL_DRAG_MIN));
+        // A double click on the edge: automatic again.
+        let at = Pos2::new(edge(&h) - 1.0, 120.0);
+        h.button(at, egui::PointerButton::Primary);
+        h.button(at, egui::PointerButton::Primary);
+        assert_eq!(h.app.panel_w, None);
+        assert_eq!(h.app.view_left, auto);
+    }
+
+    #[test]
+    fn a_visor_on_the_first_sample_keeps_the_edge_to_itself() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        {
+            let d = h.app.active_doc_mut().unwrap();
+            d.v_shown[0] = true;
+            d.main_cursor = d.first;
+        }
+        h.frame(vec![]);
+        let left = 8.0 + h.app.view_left;
+        h.frame(vec![egui::Event::PointerMoved(Pos2::new(left, 120.0))]);
+        assert_ne!(h.cursor, egui::CursorIcon::ResizeVertical);
+        let from = Pos2::new(left, 120.0);
+        hold(&mut h, from, from + Vec2::new(40.0, 0.0));
+        release(&mut h, from + Vec2::new(40.0, 0.0));
+        assert_eq!(h.app.panel_w, None, "the visor was grabbed, not the edge");
+    }
+
+    /// Press on stats row `from` (selecting its lane), move to `to` and release there.
+    fn drag_row_to(h: &mut Harness, from: usize, to: Pos2) {
+        let a = h.row(from);
+        h.frame(vec![egui::Event::PointerMoved(a), ev_button(a, true)]);
+        let steps = ((to - a).length() / 5.0).ceil().max(1.0) as usize;
+        for k in 1..=steps {
+            h.frame(vec![egui::Event::PointerMoved(a + (to - a) * (k as f32 / steps as f32))]);
+        }
+        h.frame(vec![]);
+    }
+
+    fn analog_keys(h: &Harness) -> Vec<ChanKey> {
+        lane_layout(h.doc(), h.app.y_analog).iter().map(|r| r.key).filter(|k| !matches!(k, Lane::Digital(_))).collect()
+    }
+
+    #[test]
+    fn a_lane_dragged_between_lanes_moves_there_and_shows_an_insertion_line() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let before = analog_keys(&h);
+        let tops: Vec<f32> = (0..before.len()).map(|li| border_y(&h, li) - lane_layout(h.doc(), h.app.y_analog)[li].h).collect();
+        // The border above lane 2: a few pixels below it, inside lane 2.
+        let target = Pos2::new(60.0, tops[2] + 4.0);
+        drag_row_to(&mut h, 0, target);
+        assert!(egui::DragAndDrop::has_any_payload(&h.ctx), "the channel drag is on");
+        let accent = h.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::ACCENT))).count();
+        assert!(accent >= 1, "the insertion line is drawn while the pointer is near the border");
+        h.frame(vec![ev_button(target, false)]);
+        h.frame(vec![]);
+        let mut want = before.clone();
+        let first = want.remove(0);
+        want.insert(1, first);
+        assert_eq!(analog_keys(&h), want, "lane 0 went between lanes 1 and 2");
+        assert!(h.doc().chans[0].group.is_none() && h.doc().chans[2].group.is_none(), "nothing was combined");
+        assert!(!h.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::ACCENT))), "the line is gone");
+    }
+
+    #[test]
+    fn a_lane_dragged_above_the_first_and_below_the_last_analog_lane() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let before = analog_keys(&h);
+        let n = before.len();
+        // Above the first lane: just inside its top.
+        drag_row_to(&mut h, n - 1, Pos2::new(60.0, 8.0 + 3.0));
+        h.frame(vec![ev_button(Pos2::new(60.0, 11.0), false)]);
+        h.frame(vec![]);
+        assert_eq!(analog_keys(&h)[0], before[n - 1], "the last lane is first now");
+        let after_top = analog_keys(&h);
+        // Below the last analog lane: just above its bottom border.
+        h.app.active_doc_mut().unwrap().selection.clear();
+        let bottom = border_y(&h, n - 1);
+        drag_row_to(&mut h, 0, Pos2::new(60.0, bottom - 3.0));
+        h.frame(vec![ev_button(Pos2::new(60.0, bottom - 3.0), false)]);
+        h.frame(vec![]);
+        let mut want = after_top.clone();
+        let first = want.remove(0);
+        want.push(first);
+        assert_eq!(analog_keys(&h), want);
+        let all: Vec<ChanKey> = lane_layout(h.doc(), h.app.y_analog).iter().map(|r| r.key).collect();
+        assert!(all[n..].iter().all(|k| matches!(k, Lane::Digital(_))), "the discrete rows stay below the analog lanes");
+    }
+
+    #[test]
+    fn several_selected_lanes_dragged_between_lanes_keep_their_order() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let before = analog_keys(&h);
+        assert!(before.len() >= 4);
+        let target_y = border_y(&h, before.len() - 1) - 3.0;
+        // The press on lane 0 starts the drag; the selection (lanes 2 and 0, set out of order) is what the first
+        // move takes as the payload.
+        let a = h.row(0);
+        h.frame(vec![egui::Event::PointerMoved(a), ev_button(a, true)]);
+        h.app.active_doc_mut().unwrap().selection = [before[2], before[0]].into_iter().collect();
+        let to = Pos2::new(60.0, target_y);
+        for k in 1..=40 {
+            h.frame(vec![egui::Event::PointerMoved(a + (to - a) * (k as f32 / 40.0))]);
+        }
+        h.frame(vec![ev_button(to, false)]);
+        h.frame(vec![]);
+        let got = analog_keys(&h);
+        let mut want: Vec<ChanKey> = before.iter().copied().filter(|k| *k != before[0] && *k != before[2]).collect();
+        want.extend([before[0], before[2]]);
+        assert_eq!(got, want, "the selected lanes moved together, in their own order");
+    }
+
+    #[test]
+    fn a_drop_on_a_lanes_middle_still_combines() {
+        // The existing combine test drops on the middles; here the zone function says so for every analog lane.
+        crate::dpi::set(96);
+        let h = Harness::new();
+        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let tops: Vec<f32> = (0..rows.len()).map(|li| border_y(&h, li) - rows[li].h).collect();
+        for li in 0..rows.iter().take_while(|r| !is_discrete(h.doc(), r)).count() {
+            assert_eq!(crate::lanesize::drop_zone(h.doc(), &rows, &tops, tops[li] + rows[li].h / 2.0), Some(crate::lanesize::DropZone::Lane(li)));
+        }
     }
 }

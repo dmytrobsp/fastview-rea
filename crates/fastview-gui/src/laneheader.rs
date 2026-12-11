@@ -52,6 +52,9 @@ pub struct Metrics {
     pub gap: f32,
     /// The value font: Roboto Mono 15.7.
     pub font: FontId,
+    /// The channel names' font: the same size in Roboto Mono Bold (the family `mono-bold`; the advance is the
+    /// regular face's, so every width computed for [`Metrics::font`] holds for it).
+    pub name_font: FontId,
     /// A character cell of it as the design counts it (0.6 em): it sizes the panel ([`panel_width`]) only. The
     /// columns inside the panel are laid out from the painter's measured widths ([`Cols`]), which egui rounds to whole
     /// pixels per glyph (10 px at 15.7, not 9.42).
@@ -70,12 +73,19 @@ pub fn metrics() -> Metrics {
         marker_row: crate::dpi::zs(30.0),
         gap: crate::dpi::zs(4.0),
         font: FontId::new(size, FontFamily::Monospace),
+        name_font: FontId::new(size, FontFamily::Name("mono-bold".into())),
         cw: size * ADVANCE,
         small: FontId::proportional(crate::dpi::zfont(11.0)),
     }
 }
 
 impl Metrics {
+    /// The names' font in this context: the bold face when the fonts have it (the application's), else the value font
+    /// (a bare context has only the defaults).
+    pub fn name_font_in(&self, ctx: &egui::Context) -> FontId {
+        if ctx.fonts(|f| f.families().contains(&self.name_font.family)) { self.name_font.clone() } else { self.font.clone() }
+    }
+
     /// A lane of `lines` text rows needs this much height: 8 + 20 × lines + the marker row (30, reserved always).
     pub fn need(&self, lines: usize) -> f32 {
         crate::dpi::zs(8.0) + self.row * lines as f32 + self.marker_row
@@ -150,7 +160,7 @@ pub fn cut_stat_tip(doc: &Doc, r: &Row, ctx: &egui::Context, y_rel: f32, panel_w
         return None;
     }
     let stat = lines(doc, r).get(i as usize)?.stat?;
-    stat_fit(ctx, &Cols::new(ctx, panel_w, value_chars(doc)), stat).label_cut.then(|| tr(stat.key()))
+    stat_fit(ctx, &Cols::for_doc(ctx, panel_w, doc), stat).label_cut.then(|| tr(stat.key()))
 }
 
 /// How a stat row fits a panel: the label and the number never overlap.
@@ -222,10 +232,21 @@ pub struct Cols {
 impl Cols {
     /// The columns of a panel `panel_w` wide whose value column is `vchars` characters ([`value_chars`]).
     pub fn new(ctx: &egui::Context, panel_w: f32, vchars: usize) -> Cols {
+        Self::with_units(ctx, panel_w, vchars, UNIT_CHARS, false)
+    }
+
+    /// The columns of an analog lane's header in a panel `panel_w` wide: the unit column is as wide as the widest unit
+    /// the record's channels can show ([`unit_chars`]) and the half character between the number and the unit, so the
+    /// right gap of the panel is its padding and not a reserve of unused characters.
+    pub fn for_doc(ctx: &egui::Context, panel_w: f32, doc: &Doc) -> Cols {
+        Self::with_units(ctx, panel_w, value_chars(doc), unit_chars(doc), true)
+    }
+
+    fn with_units(ctx: &egui::Context, panel_w: f32, vchars: usize, uchars: usize, half: bool) -> Cols {
         let m = metrics();
-        let n = vchars.max(UNIT_CHARS).max(NAME_LEAST).max(MIN_VALUE_ROOM);
+        let n = vchars.max(uchars).max(NAME_LEAST).max(MIN_VALUE_ROOM).max(1);
         let cells: Vec<f32> = (0..=n).map(|k| if k == 0 { 0.0 } else { mono_w(ctx, &"0".repeat(k), m.font.size) }).collect();
-        let unit_left = panel_w - m.pad_x - cells[UNIT_CHARS];
+        let unit_left = panel_w - m.pad_x - cells[uchars] - if half { cells[1] * 0.5 } else { 0.0 };
         let value_room = (1..=vchars).rev().find(|&r| m.pad_x + cells[NAME_LEAST] + m.gap + cells[r] <= unit_left + EPS).unwrap_or(1);
         Cols { cells, unit_left, value_room, vchars }
     }
@@ -276,7 +297,7 @@ pub fn shown_name(ctx: &egui::Context, doc: &Doc, key: ChanKey, discrete: bool, 
     let w = if discrete {
         discrete_name_w(ctx, &m, &Cols::new(ctx, panel_w, 1), matches!(key, ChanKey::Digital(i) if doc.dig(i).invert))
     } else {
-        Cols::new(ctx, panel_w, value_chars(doc)).name_w(&m)
+        Cols::for_doc(ctx, panel_w, doc).name_w(&m)
     };
     cut_to(ctx, name, m.font.size, w)
 }
@@ -327,10 +348,27 @@ pub fn value_chars(doc: &Doc) -> usize {
     if e { VALUE_CHARS_E } else { VALUE_CHARS }
 }
 
+/// The unit column's width in characters for a record: the longest unit text any channel can show (its text in the
+/// interface language, with the longest SI prefix when the unit takes one), at least 1 and at most [`UNIT_CHARS`] (the
+/// readout cuts a unit there).
+pub fn unit_chars(doc: &Doc) -> usize {
+    const PREFIXES: [&str; 8] = ["prefix-nano", "prefix-micro", "prefix-milli", "prefix-kilo", "prefix-mega", "prefix-giga", "prefix-tera", "prefix-peta"];
+    let widest = |u: fvb_core::units::Shown| {
+        if u.canon.to_lowercase() == "none" {
+            return 0;
+        }
+        let base = u.text(&crate::i18n::tr).chars().count();
+        base + if fvb_core::views::si_unit(&u.canon) { PREFIXES.iter().map(|k| fvb_core::views::prefix_text(k, &crate::i18n::tr).chars().count()).max().unwrap_or(0) } else { 0 }
+    };
+    let analog = (0..doc.osc.analog.len()).map(|i| widest(crate::lanes::analog_unit(doc, i)));
+    let computed = doc.computed.iter().map(|c| widest(fvb_core::units::Shown::computed(&c.unit)));
+    analog.chain(computed).max().unwrap_or(1).clamp(1, UNIT_CHARS)
+}
+
 /// The panel's width: the 274 minimum, wider when the value column needs more room (the names never widen it).
 pub fn panel_width(doc: &Doc) -> f32 {
     let m = metrics();
-    let chars = NAME_MIN + value_chars(doc) + UNIT_CHARS;
+    let chars = NAME_MIN + value_chars(doc) + unit_chars(doc);
     crate::dpi::zs(PANEL_MIN).max((2.0 * m.pad_x + m.cw * chars as f32).ceil())
 }
 
@@ -338,7 +376,21 @@ pub fn panel_width(doc: &Doc) -> f32 {
 /// that could exceed that (at a large display and channel-area scale the plot must keep 60 % of the view). Inside a
 /// narrow panel the name is cut first, then the value column ([`Cols`]).
 pub fn panel_width_in(doc: &Doc, view_w: f32) -> f32 {
-    panel_width(doc).min((view_w * PANEL_MAX_SHARE).floor().max(1.0))
+    panel_width(doc).min(panel_cap(view_w))
+}
+
+/// The most a panel may take of a view `view_w` wide.
+pub fn panel_cap(view_w: f32) -> f32 {
+    (view_w * PANEL_MAX_SHARE).floor().max(1.0)
+}
+
+/// The panel on the screen: the width the mouse gave (`set`, 100 % units, `View/PanelWidth`) at the channel area's
+/// scale within the cap, else [`panel_width_in`]. The printout never has one: a page lays the header out by itself.
+pub fn panel_width_set(doc: &Doc, view_w: f32, set: Option<f32>) -> f32 {
+    match set {
+        Some(w) => crate::dpi::zs(w.max(crate::lanesize::PANEL_DRAG_MIN)).min(panel_cap(view_w)),
+        None => panel_width_in(doc, view_w),
+    }
 }
 
 /// The full value text ("number unit") of the header row `y_rel` below the lane's top, when the narrow panel `panel_w`
@@ -360,7 +412,7 @@ pub fn cut_value_tip(doc: &Doc, r: &Row, ctx: &egui::Context, (x_rel, y_rel): (f
         Some(Stat::Max) => maxv,
     };
     let (n, u) = number_unit(v, &unit)?;
-    let cols = Cols::new(ctx, panel_w, value_chars(doc));
+    let cols = Cols::for_doc(ctx, panel_w, doc);
     let room = match line.stat {
         None => cols.value_room,
         Some(s) => stat_fit(ctx, &cols, s).room,
@@ -455,14 +507,14 @@ impl Paint<'_> {
     /// right-aligned in a value column `room` characters wide (cut with "…" to its measured width), `unit`
     /// left-aligned in the unit column. Returns the left text's rectangle (empty text: none drawn, a zero-width one).
     #[allow(clippy::too_many_arguments)]
-    fn row_text(&self, p: &egui::Painter, m: &Metrics, cols: &Cols, y: f32, left: (&str, f32, Color32), value: Option<(String, String)>, room: usize) -> Rect {
+    fn row_text(&self, p: &egui::Painter, m: &Metrics, cols: &Cols, y: f32, left: (&str, FontId, Color32), value: Option<(String, String)>, room: usize) -> Rect {
         let cy = y + m.row / 2.0;
         let unit_left = self.x0 + cols.unit_left;
-        let (t, size, col) = left;
+        let (t, font, col) = left;
         let name_rect = if t.is_empty() {
             Rect::from_min_size(Pos2::new(self.x0 + m.pad_x, y), Vec2::new(0.0, m.row))
         } else {
-            p.text(Pos2::new(self.x0 + m.pad_x, cy), Align2::LEFT_CENTER, t, FontId::new(size, FontFamily::Monospace), col)
+            p.text(Pos2::new(self.x0 + m.pad_x, cy), Align2::LEFT_CENTER, t, font, col)
         };
         if let Some((n, u)) = value {
             // A narrow panel cuts the number (the full value is in the tooltip).
@@ -479,7 +531,7 @@ impl Paint<'_> {
         let panel = Rect::from_min_size(Pos2::new(self.x0, top), Vec2::new(self.panel_w, h));
         let p = lp.with_clip_rect(panel.intersect(lp.clip_rect()));
         // The columns from the measured widths, once per lane.
-        let cols = Cols::new(p.ctx(), self.panel_w, value_chars(doc));
+        let cols = Cols::for_doc(p.ctx(), self.panel_w, doc);
         let mut y = top + m.top;
         let mut first = None;
         // `lane_stats` scans a computed channel's series: once per member, its lines reuse the tuple.
@@ -492,7 +544,7 @@ impl Paint<'_> {
             let rect = match line.stat {
                 None => {
                     let (short, _) = cut_to(p.ctx(), &name, m.font.size, cols.name_w(&m));
-                    self.row_text(&p, &m, &cols, y, (&short, m.font.size, doc.name_color_of(line.member)), number_unit(val, &unit), cols.value_room)
+                    self.row_text(&p, &m, &cols, y, (&short, m.name_font_in(p.ctx()), doc.name_color_of(line.member)), number_unit(val, &unit), cols.value_room)
                 }
                 Some(s) => {
                     let v = match s {
@@ -502,7 +554,7 @@ impl Paint<'_> {
                         Stat::Max => maxv,
                     };
                     let fitted = stat_fit(p.ctx(), &cols, s);
-                    self.row_text(&p, &m, &cols, y, (&fitted.label, fitted.size, theme::TEXT), number_unit(v, &unit), fitted.room)
+                    self.row_text(&p, &m, &cols, y, (&fitted.label, FontId::new(fitted.size, FontFamily::Monospace), theme::TEXT), number_unit(v, &unit), fitted.room)
                 }
             };
             if line.stat.is_none() {
@@ -548,7 +600,7 @@ impl Paint<'_> {
         let rect = if short.is_empty() {
             Rect::from_min_size(Pos2::new(self.x0 + m.pad_x, cy - m.row / 2.0), Vec2::new(0.0, m.row))
         } else {
-            p.text(Pos2::new(self.x0 + m.pad_x, cy), Align2::LEFT_CENTER, &short, m.font.clone(), doc.name_color_of(key))
+            p.text(Pos2::new(self.x0 + m.pad_x, cy), Align2::LEFT_CENTER, &short, m.name_font_in(p.ctx()), doc.name_color_of(key))
         };
         if inverted && !short.is_empty() {
             p.text(Pos2::new(rect.right() + cols.cells(1) * 0.5, cy), Align2::LEFT_CENTER, "−", m.font.clone(), theme::MUTED);
@@ -605,7 +657,7 @@ mod tests {
             let mut app = crate::app::App::new();
             app.dispatch(Command::Demo);
             let doc = &app.docs[0];
-            assert_eq!(panel_width(doc), crate::dpi::s(PANEL_MIN).max((2.0 * m.pad_x + m.cw * (NAME_MIN + value_chars(doc) + UNIT_CHARS) as f32).ceil()));
+            assert_eq!(panel_width(doc), crate::dpi::s(PANEL_MIN).max((2.0 * m.pad_x + m.cw * (NAME_MIN + value_chars(doc) + unit_chars(doc)) as f32).ceil()));
             assert!(panel_width(doc) >= 274.0 * k * 0.99, "the minimum panel at {k}: {}", panel_width(doc));
             assert!((crate::lanes::ruler_font().size / 10.0 - k).abs() < 0.06, "ruler font at {k}");
             let ticks = crate::oscgeom::ruler_ticks(0.0, 100.0);
@@ -613,7 +665,7 @@ mod tests {
             assert!((ticks[1].x - 25.0).abs() < 1e-3, "the pitch stays 25 device px");
             // The panel is never more than 40 % of a narrow document view; the value column is cut inside it, never the plot's 60 %.
             let narrow = panel_width_in(doc, 700.0);
-            assert!(narrow <= (700.0 * PANEL_MAX_SHARE).max(2.0 * m.pad_x + m.cw * (4 + value_chars(doc) + UNIT_CHARS) as f32).ceil() + 0.5, "capped at {k}: {narrow}");
+            assert!(narrow <= (700.0 * PANEL_MAX_SHARE).max(2.0 * m.pad_x + m.cw * (4 + value_chars(doc) + unit_chars(doc)) as f32).ceil() + 0.5, "capped at {k}: {narrow}");
             assert_eq!(panel_width_in(doc, 10_000.0), panel_width(doc));
             assert!((crate::oscgeom::ruler_h() / 30.0 - k).abs() < 0.03 && (crate::oscgeom::diff_band_h() / 45.0 - k).abs() < 0.03);
             assert!((crate::lanecmd::digital_row_h() / 47.0 - k).abs() < 0.03, "discrete row at {k}");
@@ -642,22 +694,22 @@ mod tests {
             let doc = &app.docs[0];
             let m = metrics();
             let ctx = fonts_ctx();
-            let old_least = (2.0 * m.pad_x + m.cw * (4 + value_chars(doc) + UNIT_CHARS) as f32).ceil();
+            let old_least = (2.0 * m.pad_x + m.cw * (4 + value_chars(doc) + unit_chars(doc)) as f32).ceil();
             for view_w in [old_least, 500.0, 700.0, 1000.0, 1600.0] {
                 let panel = panel_width_in(doc, view_w);
                 assert!(panel <= (view_w * PANEL_MAX_SHARE).floor() && view_w - panel >= view_w * 0.6 - 1.0, "view {view_w}: panel {panel}");
             }
             let vchars = value_chars(doc);
             let narrow = panel_width_in(doc, 600.0);
-            let cols = Cols::new(&ctx, narrow, vchars);
+            let cols = Cols::for_doc(&ctx, narrow, doc);
             assert!(cols.value_room < vchars, "the value column is cut in a narrow panel: {}", cols.value_room);
-            assert_eq!(Cols::new(&ctx, panel_width(doc), vchars).value_room, vchars, "not in a wide one");
+            assert_eq!(Cols::for_doc(&ctx, panel_width(doc), doc).value_room, vchars, "not in a wide one");
             // The value column is cut before the name has less than two characters (down to one character of value).
             for panel in [narrow, panel_width_in(doc, 900.0), panel_width_in(doc, 1200.0)] {
-                let c = Cols::new(&ctx, panel, vchars);
+                let c = Cols::for_doc(&ctx, panel, doc);
                 assert!(c.value_room == 1 || c.name_w(&m) >= c.cells(NAME_LEAST) - 0.01, "panel {panel}: {c:?}");
             }
-            let five = Cols::new(&ctx, panel_width(doc), vchars);
+            let five = Cols::for_doc(&ctx, panel_width(doc), doc);
             assert_eq!(five.cut_number(&ctx, "-123.4567", 5), ("-123…".to_owned(), true));
             assert_eq!(five.cut_number(&ctx, "-1.2", 5), ("-1.2".to_owned(), false));
             // The tooltip of the value column carries the full text; the name column has none (its own tip).
@@ -691,7 +743,7 @@ mod tests {
             let mut label_cut_seen = false;
             for view_w in (60..=3000).step_by(10) {
                 let panel = panel_width_in(&doc, view_w as f32);
-                let cols = Cols::new(&ctx, panel, vchars);
+                let cols = Cols::for_doc(&ctx, panel, &doc);
                 for (i, line) in lines(&doc, r).iter().enumerate() {
                     let Some(s) = line.stat else { continue };
                     let fit = stat_fit(&ctx, &cols, s);
@@ -921,5 +973,70 @@ mod tests {
             });
         }
         crate::dpi::set(96);
+    }
+
+    /// The unit column is as wide as the record's widest unit can be, so the gap between the last text and the panel's
+    /// right edge is the padding and at most one character (the demo's units are one letter and a prefix), not the
+    /// four-character reserve it was (a wide empty band at a large display and channel-area scale).
+    #[test]
+    fn the_right_gap_of_the_values_is_small_at_every_scale() {
+        for (dpi, zoom) in [(96u32, 1.0f32), (158, 1.5), (158, 2.0)] {
+            crate::dpi::set(dpi);
+            crate::dpi::with_zoom(zoom, || {
+                let ctx = fonts_ctx();
+                let m = metrics();
+                let cell = mono_w(&ctx, "0", m.font.size);
+                for (doc, k) in &sweep_docs() {
+                    let layout = crate::lanes::lane_layout(doc, 150.0);
+                    let analog = layout.iter().find(|r| r.has(ChanKey::Analog(0))).expect("channel 0's lane").clone();
+                    let panel = panel_width(doc);
+                    let rows = paint_sweep(&ctx, doc, *k, &[(analog, false)], &[panel]).remove(0).2;
+                    let u = unit_chars(doc);
+                    for (ri, row) in rows.iter().enumerate().filter(|(_, r)| r.len() == 3) {
+                        let gap = panel - row[2].1.right();
+                        let unit_len = row[2].0.chars().count();
+                        // The padding, and the characters of the unit column this unit leaves unused: never the old reserve of four.
+                        assert!(gap <= m.pad_x + cell * (u - unit_len.min(u)) as f32 + 0.6, "{dpi} dpi, zoom {zoom}, row {ri}: gap {gap}, unit column {u}, unit {:?}", row[2].0);
+                        if unit_len == u {
+                            assert!(gap < m.pad_x + cell * 0.6, "a full unit column leaves only the padding: {gap}");
+                        }
+                    }
+                }
+                let demo = &sweep_docs()[0].0;
+                assert!(unit_chars(demo) < UNIT_CHARS, "the demo's units are shorter than the old four-character reserve");
+            });
+        }
+        crate::dpi::set(96);
+    }
+
+    /// Channel names are painted in Roboto Mono Bold (the family `mono-bold`) on screen and in print (one painter);
+    /// the face has the regular one's advance, so every width computed for the value font holds for it.
+    #[test]
+    fn channel_names_are_bold_with_the_regular_advance() {
+        crate::dpi::set(96);
+        let ctx = fonts_ctx();
+        let m = metrics();
+        assert_eq!(m.name_font_in(&ctx).family, FontFamily::Name("mono-bold".into()));
+        let w = |fam: FontFamily| ctx.fonts(|f| f.layout_no_wrap("Назва каналу Ua 0123".to_owned(), FontId::new(m.font.size, fam), Color32::WHITE).size().x);
+        assert_eq!(w(FontFamily::Name("mono-bold".into())), w(FontFamily::Monospace), "the same advance");
+        let bare = egui::Context::default();
+        let _ = bare.run(egui::RawInput::default(), |_| {});
+        assert_eq!(m.name_font_in(&bare).family, FontFamily::Monospace, "a bare context has no bold face");
+        let (doc, k) = &sweep_docs()[0];
+        let layout = crate::lanes::lane_layout(doc, 150.0);
+        let analog = layout.iter().find(|r| r.has(ChanKey::Analog(0))).expect("lane").clone();
+        let discrete = layout.iter().find(|r| r.key == ChanKey::Digital(0)).expect("discrete").clone();
+        for print in [false, true] {
+            let out = ctx.run(egui::RawInput::default(), |ctx| {
+                let lp = egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::EVERYTHING);
+                let hp = Paint { doc, x0: 0.0, panel_w: panel_width(doc), k_main: *k, print, hover: None };
+                hp.analog(&lp, &analog, 0.0, analog.h);
+                hp.discrete(&lp, discrete.key, 1000.0, discrete.h, "d", true);
+            });
+            let fam_of = |t: &str| out.shapes.iter().find_map(|c| match &c.shape { egui::Shape::Text(s) if s.galley.text().starts_with(t) => Some(s.galley.job.sections[0].format.font_id.family.clone()), _ => None });
+            let name = crate::lanes::lane_stats(doc, &ChanKey::Analog(0), *k).0;
+            assert_eq!(fam_of(&name[..4]), Some(FontFamily::Name("mono-bold".into())), "analog name (print {print})");
+            assert_eq!(fam_of("d"), Some(FontFamily::Name("mono-bold".into())), "discrete name (print {print})");
+        }
     }
 }
