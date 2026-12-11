@@ -2070,6 +2070,8 @@ pub struct App {
     /// A lane-height drag and a panel-width drag under way (`lanesize`).
     pub lane_resize: Option<crate::lanesize::LaneResize>,
     pub panel_resize: Option<crate::lanesize::PanelResize>,
+    /// The last grip click, for the double click after it.
+    pub last_grip: Option<crate::lanesize::LastGrip>,
     /// The channel-area scale (ribbon item 35) as a factor, 1.0 = 100 %: the source of truth, mirrored into
     /// `dpi::zoom` by [`App::set_area_zoom`] at start-up and on every change (tests use `dpi::with_zoom` and never
     /// read this).
@@ -2456,6 +2458,7 @@ impl App {
             panel_w: None,
             lane_resize: None,
             panel_resize: None,
+            last_grip: None,
             area_zoom: 1.0,
             xscale_pref: None,
             rename_edit: None,

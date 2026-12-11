@@ -1433,7 +1433,7 @@ enum Act {
     LaneResizeEnd,
     /// A grip released without a move: the press as it was before the grips (a header press selects the lane, a plot
     /// press places visor 1).
-    GripClick(Pos2, bool, bool),
+    GripClick(Pos2, bool, bool, Option<Vec<Vec<ChanKey>>>),
     LaneReset(Vec<Vec<ChanKey>>),
     PanelStart(crate::lanesize::PanelResize),
     /// The panel's new width (100 % units).
@@ -1847,15 +1847,15 @@ impl App {
         let (pressed_l, pressed_r, press_pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.secondary_pressed(), press_pos(i)));
         let in_view = |p: Pos2| client.contains(p) && p.x < plot_right;
         // The grips (`lanesize`): a lane's bottom border and the panel's right edge, while no tool or drag is under way.
-        let grips = !menu_busy && self.rect_zoom == RectZoom::Off && doc.comment_mode == 0 && self.vizir_drag.is_none() && self.comment_drag.is_none() && self.merge_drag.is_none() && self.rename_edit.is_none() && !self.modal_up;
-        // The border grip yields to what a press would otherwise take there, as the edge grip yields to a visor: a
-        // visor, a comment's part, a toggle, and Shift+press (which places a horizontal visor).
-        let border_of = |p: Pos2| {
-            let yields = p.x >= left && (v_hit(p.x).is_some() || h_hit(p.y).is_some() || part_at(p).is_some());
-            let on_toggle = p.x < left && marker_hit(p).is_some();
-            if grips && !shift && !yields && !on_toggle { crate::lanesize::border_at(doc, &rows, &tops, p, client.left(), plot_right) } else { None }
+        let grips = !menu_busy && !shift && self.rect_zoom == RectZoom::Off && doc.comment_mode == 0 && self.vizir_drag.is_none() && self.comment_drag.is_none() && self.merge_drag.is_none() && self.rename_edit.is_none() && !self.modal_up;
+        // Both grips yield to what a press would otherwise take there: a visor, a comment's part, a pasted lane (its time
+        // drag), a toggle, and Shift+press (a horizontal visor / a range selection).
+        let yields = |p: Pos2| {
+            let plot_side = p.x >= left && (v_hit(p.x).is_some() || h_hit(p.y).is_some() || part_at(p).is_some());
+            plot_side || v_hit(p.x).is_some() || pending_at(p.y) || (p.x < left && marker_hit(p).is_some())
         };
-        let edge_of = |p: Pos2| grips && crate::lanesize::edge_at(p, left, client.top(), plot_bottom) && v_hit(p.x).is_none() && border_of(p).is_none();
+        let border_of = |p: Pos2| if grips && !yields(p) { crate::lanesize::border_at(doc, &rows, &tops, p, client.left(), plot_right) } else { None };
+        let edge_of = |p: Pos2| grips && !yields(p) && crate::lanesize::edge_at(p, left, client.top(), plot_bottom) && border_of(p).is_none();
         let grip_press = if pressed_l && !pressed_r { press_pos.filter(|p| in_view(*p) && resp.hovered()) } else { None };
         let border_press = grip_press.and_then(|p| border_of(p).map(|li| (p, li)));
         let edge_press = grip_press.filter(|p| border_press.is_none() && edge_of(*p));
@@ -1875,7 +1875,7 @@ impl App {
                 Some(_) => {}
                 None => {
                     if !lr.engaged {
-                        actions.push(Act::GripClick(lr.press, lr.shift, lr.ctrl));
+                        actions.push(Act::GripClick(lr.press, lr.shift, lr.ctrl, Some(lr.lanes.clone())));
                     }
                     actions.push(Act::LaneResizeEnd);
                 }
@@ -1887,7 +1887,7 @@ impl App {
                 Some(_) => {}
                 None => {
                     if !pr.engaged {
-                        actions.push(Act::GripClick(pr.press, pr.shift, pr.ctrl));
+                        actions.push(Act::GripClick(pr.press, pr.shift, pr.ctrl, None));
                     }
                     actions.push(Act::PanelEnd);
                 }
@@ -2033,7 +2033,16 @@ impl App {
         if !menu_busy && resp.double_clicked() {
             if let Some(pos) = resp.interact_pointer_pos() {
                 // A double click on a lane's border / the panel's edge gives the default height / width back.
-                let on_grip = if let Some(li) = border_of(pos) {
+                // The first click of the pair has already changed the selection: the grip click kept what it resizes.
+                let near = crate::dpi::zs(2.0 * crate::lanesize::GRIP_SLACK);
+                let kept = self.last_grip.as_ref().filter(|g| (pos.x - g.pos.x).abs() <= near && (pos.y - g.pos.y).abs() <= near);
+                let on_grip = if let Some(g) = kept {
+                    actions.push(match &g.lanes {
+                        Some(lanes) => Act::LaneReset(lanes.clone()),
+                        None => Act::PanelReset,
+                    });
+                    true
+                } else if let Some(li) = border_of(pos) {
                     actions.push(Act::LaneReset(doc.resize_targets(&rows[li].members)));
                     true
                 } else if edge_of(pos) {
@@ -2423,25 +2432,28 @@ impl App {
                 Act::LaneResizeStart(r) => self.lane_resize = Some(r),
                 Act::LaneHeight(lanes, h) => {
                     d.set_lane_heights(&lanes, h, y_analog);
+                    self.last_grip = None;
                     if let Some(r) = &mut self.lane_resize {
                         r.engaged = true;
                     }
                 }
-                Act::GripClick(p, shift, ctrl) => {
-                    // The header press selects the lane under it; a plot press places visor 1 (as before the grips).
+                Act::GripClick(p, shift, ctrl, lanes) => {
+                    // A still click keeps what it would have resized for a double click after it. In the header it
+                    // is the press it replaces: it selects the lane under it (clears the selection below the last
+                    // lane); in the plot the resize cursor was showing, so it does nothing.
+                    self.last_grip = Some(crate::lanesize::LastGrip { pos: p, lanes });
                     if p.x < left {
-                        if let Some(k) = rows.iter().zip(&tops).find(|(r, &t)| p.y >= t && p.y < t + r.h).map(|(r, _)| r.key) {
-                            let how = if shift && ctrl { SelClick::CtrlShift } else if shift { SelClick::Shift } else if ctrl { SelClick::Ctrl } else { SelClick::Plain };
-                            let (mut sel, mut anchor) = (std::mem::take(&mut d.selection), d.sel_anchor);
-                            select_click(&mut sel, &mut anchor, &row_keys, k, how);
-                            d.selection = sel;
-                            d.sel_anchor = anchor;
+                        match rows.iter().zip(&tops).find(|(r, &t)| p.y >= t && p.y < t + r.h).map(|(r, _)| r.key) {
+                            Some(k) => {
+                                let how = if shift && ctrl { SelClick::CtrlShift } else if shift { SelClick::Shift } else if ctrl { SelClick::Ctrl } else { SelClick::Plain };
+                                let (mut sel, mut anchor) = (std::mem::take(&mut d.selection), d.sel_anchor);
+                                select_click(&mut sel, &mut anchor, &row_keys, k, how);
+                                d.selection = sel;
+                                d.sel_anchor = anchor;
+                            }
+                            None if !ctrl => d.selection.clear(),
+                            None => {}
                         }
-                    } else if d.comment_hot.is_none() {
-                        let s = sample_at(p.x);
-                        d.main_cursor = s;
-                        d.v_shown[0] = true;
-                        d.v1_placed = true;
                     }
                 }
                 Act::LaneResizeEnd => self.lane_resize = None,
@@ -2449,6 +2461,7 @@ impl App {
                 Act::PanelStart(p) => self.panel_resize = Some(p),
                 Act::PanelWidth(w) => {
                     self.panel_w = Some(w);
+                    self.last_grip = None;
                     if let Some(r) = &mut self.panel_resize {
                         r.engaged = true;
                     }
@@ -6825,13 +6838,126 @@ mod menu_tests {
         release(&mut h, from + Vec2::new(0.0, 40.0));
         assert_ne!(heights(&h)[0], before[0]);
         assert_ne!(heights(&h)[1], before[1]);
-        // A click selects the lane it is on (as before), so the double click resets that lane.
+        // The first click of the pair selects the lane it is on, but the double click resets what the grip would have
+        // resized when it was pressed: the whole selection.
         let at = Pos2::new(60.0, border_y(&h, 0) - 1.0);
         h.button(at, egui::PointerButton::Primary);
         h.button(at, egui::PointerButton::Primary);
-        assert_eq!(heights(&h)[0], before[0], "the lane is back at the default height");
-        assert!(h.doc().height_factor(Lane::Analog(0)).is_none());
-        assert_ne!(heights(&h)[1], before[1], "the other lane, no longer selected, keeps its own");
+        assert_eq!(heights(&h)[..2], before[..2], "both lanes are back at the default height");
+        assert!(h.doc().height_factor(Lane::Analog(0)).is_none() && h.doc().height_factor(Lane::Analog(1)).is_none());
+    }
+
+    /// Two selected lanes with different factors: a double click on one's border resets both, in the header and in the
+    /// plot (where the first click places no visor and the second is a grip again).
+    #[test]
+    fn a_double_click_on_a_border_resets_the_selection_in_the_header_and_in_the_plot() {
+        crate::dpi::set(96);
+        for x in [60.0f32, 600.0] {
+            let mut h = Harness::new();
+            let before = heights(&h);
+            {
+                let d = h.app.active_doc_mut().unwrap();
+                d.chans[0].height = Some(1.3);
+                d.chans[1].height = Some(0.9);
+                d.selection = [Lane::Analog(0), Lane::Analog(1)].into_iter().collect();
+            }
+            h.frame(vec![]);
+            let at = Pos2::new(x, border_y(&h, 0) - 1.0);
+            h.button(at, egui::PointerButton::Primary);
+            h.button(at, egui::PointerButton::Primary);
+            assert!(h.doc().height_factor(Lane::Analog(0)).is_none() && h.doc().height_factor(Lane::Analog(1)).is_none(), "x {x}");
+            assert_eq!(heights(&h)[..2], before[..2], "x {x}");
+            assert!(!h.doc().v_shown[0], "x {x}: no visor was placed by the clicks");
+        }
+    }
+
+    #[test]
+    fn a_double_click_on_the_panel_edge_resets_the_width_in_the_header_and_the_plot() {
+        crate::dpi::set(96);
+        for dx in [-1.0f32, 0.0] {
+            let mut h = Harness::new();
+            let auto = h.app.view_left;
+            h.app.panel_w = Some(auto + 40.0);
+            h.frame(vec![]);
+            let at = Pos2::new(8.0 + h.app.view_left + dx, 120.0);
+            h.button(at, egui::PointerButton::Primary);
+            h.button(at, egui::PointerButton::Primary);
+            assert_eq!(h.app.panel_w, None, "dx {dx}");
+            assert!(!h.doc().v_shown[0], "dx {dx}");
+        }
+    }
+
+    /// The border band reaches `zs(2)` below a lane: into a pasted lane (its time drag), the press belongs to the
+    /// pasted lane, and the cursor is its hand, not the resize one.
+    #[test]
+    fn the_border_grip_yields_to_a_pasted_lane_below_it() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        h.app.active_doc_mut().unwrap().selection = [Lane::Analog(1)].into_iter().collect();
+        h.app.copy_channels_for_merge();
+        h.app.paste_channels_for_merge();
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let p = rows.iter().position(|r| matches!(r.key, Lane::Computed(j) if h.doc().pending_digital(j) || h.doc().computed[j].formula == crate::merge_ui::PENDING)).expect("the pasted lane");
+        assert!(p >= 1 && crate::lanesize::resizable(h.doc(), &rows[p - 1]));
+        let b = border_y(&h, p - 1);
+        let x = h.app.view_left + 300.0;
+        h.frame(vec![egui::Event::PointerMoved(Pos2::new(x, b - 1.0))]);
+        assert_eq!(h.cursor, egui::CursorIcon::ResizeVertical, "just above the border: the lane's grip");
+        h.frame(vec![egui::Event::PointerMoved(Pos2::new(x, b + 1.0))]);
+        assert_ne!(h.cursor, egui::CursorIcon::ResizeVertical, "just below it, inside the pasted lane: not the grip");
+        h.frame(vec![egui::Event::PointerMoved(Pos2::new(x, b + 1.0)), ev_button(Pos2::new(x, b + 1.0), true)]);
+        assert!(h.app.lane_resize.is_none(), "the press is the pasted lane's");
+    }
+
+    /// The edge yields as the border does: to a visor and to Shift.
+    #[test]
+    fn the_panel_edge_grip_yields_to_shift_and_to_a_visor() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let edge = Pos2::new(8.0 + h.app.view_left - 1.0, 120.0);
+        let shift = egui::Modifiers { shift: true, ..Default::default() };
+        h.frame_mod(vec![egui::Event::PointerMoved(edge), egui::Event::PointerButton { pos: edge, button: egui::PointerButton::Primary, pressed: true, modifiers: shift }], shift);
+        h.frame_mod(vec![], shift);
+        assert!(h.app.panel_resize.is_none(), "Shift+press is not an edge grip");
+        release(&mut h, edge);
+        // A visor on the first sample sits on the edge and keeps it.
+        {
+            let d = h.app.active_doc_mut().unwrap();
+            d.v_shown[0] = true;
+            d.main_cursor = d.first;
+        }
+        h.frame(vec![]);
+        h.frame(vec![egui::Event::PointerMoved(edge), ev_button(edge, true)]);
+        assert!(h.app.panel_resize.is_none(), "a visor on the edge is not an edge grip");
+        release(&mut h, edge);
+        // Without Shift or a visor the same press is the grip.
+        h.app.active_doc_mut().unwrap().v_shown[0] = false;
+        h.frame(vec![]);
+        h.frame(vec![egui::Event::PointerMoved(edge), ev_button(edge, true)]);
+        assert!(h.app.panel_resize.is_some());
+    }
+
+    /// A still click in the header just below the last lane (inside the last border's band) clears the selection, as
+    /// the press there did.
+    #[test]
+    fn a_grip_click_below_the_last_lane_clears_the_selection() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        {
+            let d = h.app.active_doc_mut().unwrap();
+            d.digital_visible.iter_mut().for_each(|v| *v = false);
+            d.selection = [Lane::Analog(0)].into_iter().collect();
+        }
+        h.frame(vec![]);
+        let li = lane_layout(h.doc(), h.app.y_analog).len() - 1;
+        let at = Pos2::new(60.0, border_y(&h, li) + 1.0);
+        h.frame(vec![egui::Event::PointerMoved(at), ev_button(at, true)]);
+        h.frame(vec![]);
+        assert!(h.app.lane_resize.is_some(), "the press is on the last lane's border band");
+        release(&mut h, at);
+        assert!(h.doc().selection.is_empty(), "cleared, as the press below the lanes did");
     }
 
     #[test]
@@ -7022,6 +7148,10 @@ mod menu_tests {
             h.frame(vec![]);
             release(h, at);
             h.app.track_settings();
+            // Longer than egui's double-click delay (0.3 s): the next click is a click of its own.
+            for _ in 0..8 {
+                h.frame(vec![]);
+            }
         };
         // The border of lane 0 in the header: only the selection changes, to that lane.
         let at = Pos2::new(60.0, border_y(&h, 0) - 1.0);
@@ -7035,10 +7165,10 @@ mod menu_tests {
         assert_eq!(h.app.panel_w, None);
         assert_eq!(h.doc().selection, [Lane::Analog(1)].into_iter().collect());
         assert!(!h.doc().set.modified && heights(&h) == before);
-        // A plot click on the border places visor 1, as it did.
+        // A still click on the border in the plot does nothing: the resize cursor was showing, so no visor is placed.
         let at = Pos2::new(h.app.view_left + 300.0, border_y(&h, 0) - 1.0);
         click(&mut h, at);
-        assert!(h.doc().v_shown[0] && h.app.lane_resize.is_none());
+        assert!(!h.doc().v_shown[0] && h.app.lane_resize.is_none());
         assert_eq!(heights(&h), before);
     }
 

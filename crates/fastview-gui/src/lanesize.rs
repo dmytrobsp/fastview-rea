@@ -61,6 +61,15 @@ pub struct PanelResize {
     pub press: Pos2,
 }
 
+/// The last grip click (a press and release in place): where it was and what it would have resized, kept for the
+/// double click that follows it, whose first click has by then changed the selection.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LastGrip {
+    pub pos: Pos2,
+    /// The lanes (each as its members) a double click resets; `None`: the panel's width.
+    pub lanes: Option<Vec<Vec<ChanKey>>>,
+}
+
 /// How far the pointer must move from the press before a grip acts (100 % units), as the channel drag's slack.
 pub const GRIP_SLACK: f32 = 2.0;
 
@@ -131,6 +140,7 @@ pub fn insertion_y(rows: &[Row], tops: &[f32], slot: usize) -> f32 {
 
 /// The per-lane view state an undo leaves alone (see [`Doc::lane_view_state`]).
 pub(crate) struct LaneViewState {
+    ids: Vec<String>,
     chans: Vec<(Option<f32>, Option<i32>)>,
     computed: Vec<(String, Option<f32>, Option<i32>)>,
 }
@@ -266,14 +276,31 @@ impl Doc {
     /// so they are read before the snapshot is put in and given again after it (computed channels by name).
     pub(crate) fn lane_view_state(&self) -> LaneViewState {
         LaneViewState {
+            ids: self.osc.analog.iter().map(|a| a.id.clone()).collect(),
             chans: self.chans.iter().map(|c| (c.height, c.order)).collect(),
             computed: self.computed.iter().map(|c| (c.name.clone(), c.height, c.order)).collect(),
         }
     }
 
+    /// The state goes back by channel identity: a file channel is known by its id, so while the ids are unique in both
+    /// lists each channel takes its own state wherever it now stands (an undo or redo of a merge changes the list);
+    /// a channel the saved state does not know keeps the snapshot's own. Ids that repeat cannot tell channels apart:
+    /// then the state is carried over only when the two lists are the same length, else the snapshot's own stands.
     pub(crate) fn put_lane_view_state(&mut self, s: &LaneViewState) {
-        for (c, &(h, o)) in self.chans.iter_mut().zip(&s.chans) {
-            (c.height, c.order) = (h, o);
+        let ids: Vec<&str> = self.osc.analog.iter().map(|a| a.id.as_str()).collect();
+        let unique = |v: &[&str]| v.iter().collect::<std::collections::HashSet<_>>().len() == v.len();
+        let saved: Vec<&str> = s.ids.iter().map(String::as_str).collect();
+        if unique(&ids) && unique(&saved) {
+            let at: std::collections::HashMap<&str, usize> = saved.iter().enumerate().map(|(k, &id)| (id, k)).collect();
+            for (c, id) in self.chans.iter_mut().zip(&ids) {
+                if let Some(&k) = at.get(id) {
+                    (c.height, c.order) = s.chans[k];
+                }
+            }
+        } else if ids.len() == saved.len() {
+            for (c, &(h, o)) in self.chans.iter_mut().zip(&s.chans) {
+                (c.height, c.order) = (h, o);
+            }
         }
         for c in &mut self.computed {
             if let Some((_, h, o)) = s.computed.iter().find(|(n, ..)| *n == c.name) {

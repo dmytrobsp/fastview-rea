@@ -1511,6 +1511,57 @@ mod tests {
         assert_eq!(at(&k, ChanKey::Analog(1)) + 1, at(&k, ChanKey::Analog(2)), "the merged channel stays before the anchor: {k:?}");
     }
 
+    /// An undo or redo of a merge changes the channel list: the lanes' heights and places go back by the channels'
+    /// ids, not by index (which would give every channel after the paste point its neighbour's).
+    #[test]
+    fn undo_and_redo_of_a_merge_keep_each_channels_height_and_place_by_identity() {
+        let mut app = demo_app();
+        let y = app.y_analog;
+        let n0 = app.active_doc().unwrap().osc.analog.len();
+        let last = ChanKey::Analog(n0 - 1);
+        {
+            let d = app.active_doc_mut().unwrap();
+            d.set_lane_heights(&[vec![last], vec![ChanKey::Analog(3)]], 150.0, y);
+            d.set_lane_heights(&[vec![ChanKey::Analog(4)]], 120.0, y);
+            assert!(d.move_lanes(&[last], 0));
+            d.selection = [ChanKey::Analog(2)].into();
+        }
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        // A change made after the paste, so the snapshot taken at the paste does not have it.
+        app.active_doc_mut().unwrap().set_lane_heights(&[vec![ChanKey::Analog(4)]], 135.0, y);
+        app.active_doc_mut().unwrap().main_cursor = 5;
+        app.merge_records();
+        // Each analog channel's (id, height factor, place) and the lanes' ids in order.
+        let state = |app: &App| {
+            let d = app.active_doc().unwrap();
+            let mut per: Vec<(String, Option<f32>, Option<i32>)> = (0..d.osc.analog.len()).map(|i| (d.osc.analog[i].id.clone(), d.chans[i].height, d.chans[i].order)).collect();
+            per.sort_by(|a, b| a.0.cmp(&b.0));
+            let lanes: Vec<String> = crate::lanes::lane_layout(d, 93.0).into_iter().filter_map(|r| match r.key { ChanKey::Analog(i) => Some(d.osc.analog[i].id.clone()), _ => None }).collect();
+            (per, lanes)
+        };
+        let merged = state(&app);
+        assert_eq!(merged.0.len(), n0 + 1);
+        let without_new = |(per, lanes): &(Vec<(String, Option<f32>, Option<i32>)>, Vec<String>), keep: &std::collections::HashSet<String>| {
+            (per.iter().filter(|p| keep.contains(&p.0)).map(|p| (p.0.clone(), p.1)).collect::<Vec<_>>(), lanes.iter().filter(|l| keep.contains(*l)).cloned().collect::<Vec<_>>())
+        };
+        let old_ids: std::collections::HashSet<String> = app.active_doc().unwrap().osc.analog.iter().map(|a| a.id.clone()).filter(|id| !id.contains("(вст.)")).collect();
+        assert_eq!(old_ids.len(), n0);
+        app.undo();
+        app.undo();
+        assert_eq!(app.active_doc().unwrap().osc.analog.len(), n0, "back before the paste");
+        let undone = state(&app);
+        assert_eq!(without_new(&undone, &old_ids), without_new(&merged, &old_ids), "every channel keeps its height and place across the undo");
+        let first = app.active_doc().unwrap().osc.analog[n0 - 1].id.clone();
+        assert_eq!(undone.1[0], first, "the moved lane is still first");
+        app.redo();
+        app.redo();
+        assert_eq!(app.active_doc().unwrap().osc.analog.len(), n0 + 1);
+        let redone = state(&app);
+        assert_eq!(without_new(&redone, &old_ids), without_new(&merged, &old_ids), "and across the redo");
+        assert_eq!(redone.1, merged.1, "the lanes are in the order they were merged in");
+    }
+
     #[test]
     fn pasted_channels_go_before_the_first_selected_channel() {
         let mut app = demo_app();
