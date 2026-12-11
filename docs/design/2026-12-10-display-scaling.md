@@ -192,3 +192,8 @@ The revised design was approved («Затверджую, починай»).
   item 35), so the ruler, its labels and the grid look the same at every scale (the same label stride as at 100 %), and a
   shorter span of the record fits the view; buttons 34 / 37 change the time scale as before. Print is unchanged (under
   `with_dpi(96)` the factor is 1).
+- 2026-12-11, unit time-scale (review): a new view's default time scale stays the fit at 25 px per sample, as at 100 %
+  (zoom-out still reaches the whole record at the current scale), so a fresh view prints the same page at every scale.
+  Because print paints at 25 px per sample over the view's width, at a work-area scale `k·zoom` ≠ 1 the printed page
+  covers `k·zoom` times the span the screen shows (the rest from past the view's right edge); the stored `View/XScale`
+  does not depend on the scale. To be shown to the maintainer.
