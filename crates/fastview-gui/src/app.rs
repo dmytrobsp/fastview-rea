@@ -2072,6 +2072,10 @@ pub struct App {
     pub panel_resize: Option<crate::lanesize::PanelResize>,
     /// The last grip click, for the double click after it.
     pub last_grip: Option<crate::lanesize::LastGrip>,
+    /// The document (`Doc::serial`) whose view started the pointer drag under way (a visor, a comment, a pasted
+    /// lane in time, the zoom rectangle, the channel drag's arming): with several tab groups every group's view is
+    /// drawn each frame, and only that document's view follows the drag. `None`: any view (as set by tests).
+    pub drag_doc: Option<u64>,
     /// The channel-area scale (ribbon item 35) as a factor, 1.0 = 100 %: the source of truth, mirrored into
     /// `dpi::zoom` by [`App::set_area_zoom`] at start-up and on every change (tests use `dpi::with_zoom` and never
     /// read this).
@@ -2459,6 +2463,7 @@ impl App {
             lane_resize: None,
             panel_resize: None,
             last_grip: None,
+            drag_doc: None,
             area_zoom: 1.0,
             xscale_pref: None,
             rename_edit: None,

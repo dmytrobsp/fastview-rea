@@ -7055,6 +7055,162 @@ mod window_tests {
         assert!(w.app.doc_list_open, "its list is open");
     }
 
+    /// Two tab groups side by side, the demo record in each: every group's view is drawn each frame, so a lane-grip
+    /// drag, still click or double click in the active group must act on the active group's document only (not on the
+    /// document of the group drawn before it), with the active group on the left and on the right.
+    #[test]
+    fn a_lane_grip_acts_only_on_its_own_groups_document() {
+        use app::ChanKey;
+        use egui::PointerButton::Primary;
+        for active_left in [false, true] {
+            for mode in ["drag", "still", "double"] {
+                let case = format!("active left {active_left}, {mode}");
+                let mut w = Win::new();
+                w.app.dispatch(app::Command::Demo);
+                w.idle(2);
+                w.app.new_group_after(1, 0, true);
+                w.idle(3);
+                assert_eq!(w.app.group_count(), 2, "{case}");
+                let a = if active_left { w.app.docs.iter().position(|d| d.mdi_group == 0) } else { w.app.docs.iter().position(|d| d.mdi_group == 1) }.unwrap();
+                let o = 1 - a;
+                w.app.active = Some(a);
+                w.app.touch_front();
+                for (i, d) in w.app.docs.iter_mut().enumerate() {
+                    d.selection.clear();
+                    if i == a {
+                        d.chans[0].height = Some(1.3);
+                        d.chans[1].height = Some(0.9);
+                        d.selection = [ChanKey::Analog(0), ChanKey::Analog(1)].into_iter().collect();
+                    }
+                }
+                w.idle(3);
+                assert_eq!(w.app.active, Some(a), "{case}");
+                let (_, client) = w.app.view_rects.expect("the active group's view");
+                let rows = lanes::lane_layout(&w.app.docs[a], w.app.y_analog);
+                let at = Pos2::new(client.left() + 50.0, client.top() + rows[0].h - 1.0);
+                if mode == "double" {
+                    let ev = |pressed| egui::Event::PointerButton { pos: at, button: Primary, pressed, modifiers: Default::default() };
+                    w.run(vec![egui::Event::PointerMoved(at)]);
+                    w.run(vec![ev(true)]);
+                    w.run(vec![ev(false)]);
+                    w.run(vec![ev(true)]);
+                    w.run(vec![ev(false)]);
+                    w.idle(2);
+                } else {
+                    w.press(Primary, at, if mode == "still" { at } else { at + Vec2::new(0.0, 30.0) });
+                }
+                let (da, dother) = (&w.app.docs[a], &w.app.docs[o]);
+                assert!(dother.chans[0].height.is_none() && dother.chans[1].height.is_none(), "{case}: the other group's document keeps its heights");
+                assert!(dother.selection.is_empty(), "{case}: and its selection");
+                if mode == "double" {
+                    assert_eq!((da.chans[0].height, da.chans[1].height), (None, None), "{case}: the double click reset both selected lanes");
+                } else if mode == "still" {
+                    assert_eq!((da.chans[0].height, da.chans[1].height), (Some(1.3), Some(0.9)), "{case}: a click changes no height");
+                    assert_eq!(da.selection, [ChanKey::Analog(0)].into_iter().collect(), "{case}: the click selected the lane under it");
+                    assert_eq!(w.app.last_grip.as_ref().map(|g| g.doc), Some(da.serial), "{case}: the kept grip is the active document's");
+                } else {
+                    assert!(da.chans[0].height.is_some_and(|f| f > 1.3) && da.chans[1].height == da.chans[0].height, "{case}: the active document's selected lanes took the dragged height");
+                }
+            }
+        }
+    }
+
+    /// The other pointer drags with two tab groups (the demo record in each): a visor drag, a comment drag, the zoom
+    /// rectangle, a pasted lane dragged in time and a channel drag that reorders the lanes, each in the active group
+    /// (on the left and on the right), act on the active group's document only; the other document is untouched.
+    /// (Before, the group drawn first followed the drag too: its visor and comment moved, it took the rectangle's
+    /// zoom and the active one did not, and the channel drag carried the other record's number, so its drop was
+    /// refused.)
+    #[test]
+    fn pointer_drags_act_only_on_their_own_groups_document() {
+        use app::ChanKey;
+        use egui::PointerButton::Primary;
+        for active_left in [false, true] {
+            for mode in ["visor", "comment", "rect", "paste", "reorder"] {
+                let case = format!("active left {active_left}, {mode}");
+                let mut w = Win::new();
+                w.app.dispatch(app::Command::Demo);
+                w.idle(2);
+                w.app.new_group_after(1, 0, true);
+                w.idle(3);
+                let a = w.app.docs.iter().position(|d| d.mdi_group == usize::from(!active_left)).unwrap();
+                let o = 1 - a;
+                for i in [o, a] {
+                    w.app.active = Some(i);
+                    w.app.touch_front();
+                    let d = w.app.active_doc_mut().unwrap();
+                    d.selection.clear();
+                    d.v_shown[0] = true;
+                    d.main_cursor = d.first + 20;
+                    if mode == "comment" {
+                        let k = d.first + 40;
+                        d.comments.push(comments::Comment::new(comments::CommentKind::Moment { pos: k }));
+                    }
+                    if mode == "paste" {
+                        d.selection = [ChanKey::Analog(1)].into_iter().collect();
+                        w.app.copy_channels_for_merge();
+                        w.app.paste_channels_for_merge();
+                    }
+                }
+                w.idle(3);
+                assert_eq!(w.app.active, Some(a), "{case}");
+                let (_, client) = w.app.view_rects.expect("the active group's view");
+                let d = &w.app.docs[a];
+                let rows = lanes::lane_layout(d, w.app.y_analog);
+                let top = |li: usize| client.top() + rows[..li].iter().map(|r| r.h).sum::<f32>();
+                let pps = oscgeom::px_per_sample() * d.xscale.unwrap();
+                let xk = |k: usize| client.left() + w.app.view_left + ((k - d.first) as f64 * pps).trunc() as f32;
+                let mid0 = top(0) + rows[0].h / 2.0;
+                let first = d.first;
+                // What a drag can change in a document.
+                let state = |w: &Win, i: usize| {
+                    let d = &w.app.docs[i];
+                    format!("{} {:?} {:?} {:?} {}", d.main_cursor, d.chans.iter().map(|c| c.window.is_some()).collect::<Vec<_>>(), d.comments.iter().map(|c| format!("{:?}", c.kind)).collect::<Vec<_>>(), d.chans.iter().map(|c| c.order).collect::<Vec<_>>(), d.merge_offset)
+                };
+                let (before_a, before_o) = (state(&w, a), state(&w, o));
+                match mode {
+                    "visor" => w.press(Primary, Pos2::new(xk(first + 20), mid0), Pos2::new(xk(first + 20) + 80.0, mid0)),
+                    "comment" => w.press(Primary, Pos2::new(xk(first + 40), mid0), Pos2::new(xk(first + 40) + 80.0, mid0)),
+                    "rect" => {
+                        w.app.rect_zoom = app::RectZoom::Armed;
+                        let x = xk(first + 60) + 3.0;
+                        w.press(Primary, Pos2::new(x, mid0 - 20.0), Pos2::new(x, mid0 + 20.0));
+                    }
+                    "paste" => {
+                        let p = rows.iter().position(|r| matches!(r.key, ChanKey::Computed(j) if w.app.docs[a].computed[j].formula == merge_ui::PENDING)).expect("the pasted lane");
+                        let y = top(p) + rows[p].h / 2.0;
+                        w.press(Primary, Pos2::new(xk(first + 70) + 3.0, y), Pos2::new(xk(first + 70) + 83.0, y));
+                    }
+                    _ => {
+                        // Lane 2 dragged by its header onto the border between lanes 0 and 1.
+                        w.app.docs[a].selection = [ChanKey::Analog(2)].into_iter().collect();
+                        w.idle(2);
+                        let from = Pos2::new(client.left() + 50.0, top(2) + rows[2].h / 2.0);
+                        let to = Pos2::new(client.left() + 50.0, top(1) + 1.0);
+                        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: Primary, pressed, modifiers: Default::default() };
+                        w.run(vec![egui::Event::PointerMoved(from)]);
+                        w.run(vec![ev(from, true)]);
+                        w.run(vec![egui::Event::PointerMoved(from + Vec2::new(0.0, 8.0))]);
+                        w.run(vec![egui::Event::PointerMoved(to)]);
+                        w.run(vec![egui::Event::PointerMoved(to)]);
+                        w.run(vec![ev(to, false)]);
+                        w.idle(3);
+                    }
+                }
+                assert_ne!(state(&w, a), before_a, "{case}: the active document followed the drag");
+                assert_eq!(state(&w, o), before_o, "{case}: the other group's document is untouched");
+                if mode == "rect" {
+                    assert!(w.app.docs[a].chans[0].window.is_some(), "{case}: the active document took the zoom");
+                }
+                if mode == "reorder" {
+                    let d = &w.app.docs[a];
+                    let lanes: Vec<ChanKey> = lanes::lane_layout(d, w.app.y_analog).iter().map(|r| r.key).take(3).collect();
+                    assert_eq!(lanes, [ChanKey::Analog(0), ChanKey::Analog(2), ChanKey::Analog(1)], "{case}: lane 2 moved between lanes 0 and 1");
+                }
+            }
+        }
+    }
+
     /// «Коэффициенты» (DIALOG 477): the buttons have no WS_GROUP, so with the
     /// list before them they make one span: ↑ from ОК focuses the list (clone),
     /// not Отмена (#25).

@@ -1999,8 +1999,8 @@ mod dump {
             app.dispatch(Command::Demo);
             if drag {
                 app.panel_w = Some(crate::lanesize::PANEL_DRAG_MIN);
-                app.panel_resize = Some(crate::lanesize::PanelResize { start_x: 10.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO });
-                app.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![vec![crate::app::ChanKey::Analog(0)]], start_y: 5.0, start_h: 90.0, min_h: 58.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO });
+                app.panel_resize = Some(crate::lanesize::PanelResize { start_x: 10.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: 1 });
+                app.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![vec![crate::app::ChanKey::Analog(0)]], start_y: 5.0, start_h: 90.0, min_h: 58.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: 1 });
             }
             let setup = PageSetup { at_100: true, ..PageSetup::default() };
             let job = app.print_job(0, Device::sheet(&setup, 96.0), setup);

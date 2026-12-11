@@ -48,6 +48,9 @@ pub struct LaneResize {
     pub shift: bool,
     pub ctrl: bool,
     pub press: Pos2,
+    /// The document pressed in (`Doc::serial`): with several tab groups every group's view is drawn each frame, and
+    /// only the view of this document follows the drag.
+    pub doc: u64,
 }
 
 /// A panel-width drag under way: the pointer's x and the panel's width (px) at the press.
@@ -59,6 +62,8 @@ pub struct PanelResize {
     pub shift: bool,
     pub ctrl: bool,
     pub press: Pos2,
+    /// The document pressed in, as [`LaneResize::doc`].
+    pub doc: u64,
 }
 
 /// The last grip click (a press and release in place): where it was and what it would have resized, kept for the

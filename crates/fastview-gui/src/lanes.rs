@@ -1438,8 +1438,8 @@ enum Act {
     /// The dragged lanes' new height (100 % units).
     LaneHeight(Vec<Vec<ChanKey>>, f32),
     LaneResizeEnd,
-    /// A grip released without a move: the press as it was before the grips (a header press selects the lane, a plot
-    /// press places visor 1).
+    /// A grip released without a move: kept for a double click; in the header it is the press it replaced (it selects
+    /// the lane under it), in the plot it does nothing.
     GripClick(Pos2, bool, bool, Option<Vec<Vec<ChanKey>>>),
     /// The kept grip click is past its double-click delay (or of another document): a press forgets it.
     ForgetGrip,
@@ -1875,19 +1875,32 @@ impl App {
         if let Some((p, li)) = border_press {
             let r = &rows[li];
             let min_h = (crate::laneheader::lane_need(doc, r) / crate::dpi::kz()).ceil();
-            actions.push(Act::LaneResizeStart(crate::lanesize::LaneResize { lanes: doc.resize_targets(&r.members), start_y: p.y, start_h: r.h, min_h, engaged: false, shift, ctrl, press: p }));
+            actions.push(Act::LaneResizeStart(crate::lanesize::LaneResize { lanes: doc.resize_targets(&r.members), start_y: p.y, start_h: r.h, min_h, engaged: false, shift, ctrl, press: p, doc: doc.serial }));
         } else if let Some(p) = edge_press {
-            actions.push(Act::PanelStart(crate::lanesize::PanelResize { start_x: p.x, start_w: left_w, engaged: false, shift, ctrl, press: p }));
+            actions.push(Act::PanelStart(crate::lanesize::PanelResize { start_x: p.x, start_w: left_w, engaged: false, shift, ctrl, press: p, doc: doc.serial }));
         }
         // The kept grip click pairs only with a double click within egui's double-click delay of its release, in this
-        // document; any press after that forgets it.
+        // document; a press in this view after that (or in another document's view) forgets it. Only this view's own
+        // presses: the other tab groups' views are drawn in the same frame and must not forget it for this one.
         let (now_t, dbl_delay) = (ui.input(|i| i.time), ui.ctx().options(|o| o.input_options.max_double_click_delay));
-        if (pressed_l || pressed_r) && self.last_grip.as_ref().is_some_and(|g| g.doc != doc.serial || now_t - g.time > dbl_delay) {
+        let view_press = (pressed_l || pressed_r) && press_pos.is_some_and(|p| in_view(p) && resp.hovered());
+        if view_press && self.last_grip.as_ref().is_some_and(|g| g.doc != doc.serial || now_t - g.time > dbl_delay) {
             actions.push(Act::ForgetGrip);
         }
         let primary_down = ui.input(|i| i.pointer.primary_down());
         let slack = crate::dpi::zs(crate::lanesize::GRIP_SLACK);
-        if let Some(lr) = &self.lane_resize {
+        // A grip drag is followed only by its own document's view (other tab groups are drawn in the same frame); one
+        // whose document has been closed ends at the release.
+        let gone = |serial: u64| !self.docs.iter().any(|d| d.serial == serial);
+        if self.lane_resize.as_ref().is_some_and(|lr| lr.doc != doc.serial && gone(lr.doc) && !primary_down) {
+            actions.push(Act::LaneResizeEnd);
+        }
+        if self.panel_resize.as_ref().is_some_and(|pr| pr.doc != doc.serial && gone(pr.doc) && !primary_down) {
+            actions.push(Act::PanelEnd);
+        }
+        // The same for the other pointer drags: only the view of the document that started one follows it.
+        let own = self.drag_doc.is_none_or(|s| s == doc.serial || gone(s));
+        if let Some(lr) = self.lane_resize.as_ref().filter(|lr| lr.doc == doc.serial) {
             match ui.input(|i| i.pointer.interact_pos()).filter(|_| primary_down) {
                 // Nothing changes until the pointer has moved past the slack (a click is no drag).
                 Some(pos) if lr.engaged || (pos.y - lr.start_y).abs() >= slack => actions.push(Act::LaneHeight(lr.lanes.clone(), ((lr.start_h + pos.y - lr.start_y) / crate::dpi::kz()).max(lr.min_h))),
@@ -1900,7 +1913,7 @@ impl App {
                 }
             }
         }
-        if let Some(pr) = &self.panel_resize {
+        if let Some(pr) = self.panel_resize.as_ref().filter(|pr| pr.doc == doc.serial) {
             match ui.input(|i| i.pointer.interact_pos()).filter(|_| primary_down) {
                 Some(pos) if pr.engaged || (pos.x - pr.start_x).abs() >= slack => actions.push(Act::PanelWidth(crate::lanesize::dragged_panel_width(pr.start_w, pos.x - pr.start_x, full.width()))),
                 Some(_) => {}
@@ -1996,7 +2009,7 @@ impl App {
                 }
             }
         }
-        if let (RectZoom::Dragging { chan, x, y0, .. }, Some(pos)) = (self.rect_zoom, ui.input(|i| i.pointer.interact_pos())) {
+        if let (RectZoom::Dragging { chan, x, y0, .. }, Some(pos), true) = (self.rect_zoom, ui.input(|i| i.pointer.interact_pos()), own) {
             if let Some(li) = rows.iter().position(|r| r.has(Lane::Analog(chan))) {
                 let (top, h) = (tops[li], rows[li].h);
                 // The end stays on the lane (`0x45ec4e`: top..top + h − 1).
@@ -2015,7 +2028,7 @@ impl App {
                 }
             }
         }
-        if let (Some((x0, off0)), Some(pos)) = (self.merge_drag, ui.input(|i| i.pointer.interact_pos())) {
+        if let (Some((x0, off0)), Some(pos), true) = (self.merge_drag, ui.input(|i| i.pointer.interact_pos()), own) {
             if ui.input(|i| i.pointer.primary_down()) {
                 let px_per_s = g::px_per_sample() * f * doc.osc.sample_rate.max(1.0);
                 actions.push(Act::MergeOffset(off0 + f64::from(pos.x - x0) / px_per_s));
@@ -2023,7 +2036,7 @@ impl App {
                 actions.push(Act::MergeDrag(None));
             }
         }
-        if let (Some((ci, part)), Some(pos)) = (self.comment_drag, ui.input(|i| i.pointer.interact_pos())) {
+        if let (Some((ci, part)), Some(pos), true) = (self.comment_drag, ui.input(|i| i.pointer.interact_pos()), own) {
             if ui.input(|i| i.pointer.primary_down()) {
                 let k = sample_at(pos.x.clamp(left, plot_right.max(left)));
                 let under = rows.iter().zip(&tops).position(|(r, &t)| pos.y >= t && pos.y < t + r.h).map(|li| {
@@ -2035,7 +2048,7 @@ impl App {
                 actions.push(Act::EndCommentDrag);
             }
         }
-        if let (Some(drag), Some(pos)) = (self.vizir_drag, ui.input(|i| i.pointer.interact_pos())) {
+        if let (Some(drag), Some(pos), true) = (self.vizir_drag, ui.input(|i| i.pointer.interact_pos()), own) {
             if ui.input(|i| i.pointer.primary_down()) {
                 match drag {
                     VizDrag::V(k) => actions.push(Act::MoveV(k, sample_at(pos.x.clamp(left, plot_right.max(left))))),
@@ -2110,7 +2123,9 @@ impl App {
             let p = &i.pointer;
             (p.primary_down(), p.secondary_down(), p.press_origin(), p.latest_pos(), p.primary_released(), i.time, p.delta() != Vec2::ZERO, i.key_pressed(egui::Key::Escape))
         });
-        if !l_down || r_down || esc || egui::DragAndDrop::has_any_payload(&ctx) {
+        if self.stats_drag_arm.is_some() && !own {
+            // Armed in another tab group's view: that view's.
+        } else if !l_down || r_down || esc || egui::DragAndDrop::has_any_payload(&ctx) {
             // A release that comes after the 200 ms with the button held
             // (a slow frame: the move that armed and the release in
             // consecutive frames) finds the loop's drag already started:
@@ -2144,6 +2159,7 @@ impl App {
                     .collect();
                 if mode0 && in_view(o) && p.x < left && !sel.is_empty() && marker_hit(o).is_none() {
                     self.stats_drag_arm = Some((p, t, sel));
+                    self.drag_doc = Some(serial);
                 }
             }
         }
@@ -2379,7 +2395,10 @@ impl App {
                 Act::SetH(j, ch, v) => {
                     d.hviz[j] = crate::app::HVizir { shown: true, chan: Some(ch), value: v };
                 }
-                Act::Drag(k) => self.vizir_drag = Some(k),
+                Act::Drag(k) => {
+                    self.vizir_drag = Some(k);
+                    self.drag_doc = Some(d.serial);
+                }
                 Act::EndDrag => self.vizir_drag = None,
                 Act::SetFirst(v) => d.first = v.min(hmax_c),
                 Act::SetHPos(k) => d.hscroll_pos = k,
@@ -2402,13 +2421,27 @@ impl App {
                     d.comments.push(c);
                     if drag {
                         self.comment_drag = Some((d.comments.len() - 1, 1));
+                        self.drag_doc = Some(d.serial);
                     } else {
                         d.comment_mode = 0;
                     }
                 }
-                Act::CommentDrag(i, part) => self.comment_drag = Some((i, part)),
-                Act::RectZoom(z) => self.rect_zoom = z,
-                Act::MergeDrag(s) => self.merge_drag = s,
+                Act::CommentDrag(i, part) => {
+                    self.comment_drag = Some((i, part));
+                    self.drag_doc = Some(d.serial);
+                }
+                Act::RectZoom(z) => {
+                    if matches!(z, RectZoom::Dragging { .. }) {
+                        self.drag_doc = Some(d.serial);
+                    }
+                    self.rect_zoom = z;
+                }
+                Act::MergeDrag(s) => {
+                    if s.is_some() {
+                        self.drag_doc = Some(d.serial);
+                    }
+                    self.merge_drag = s;
+                }
                 Act::MergeOffset(o) => d.set_merge_offset(o),
                 Act::WindowZoom(chan, a, b) => {
                     let dd: &crate::app::Doc = d;
