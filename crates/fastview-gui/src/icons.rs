@@ -278,14 +278,12 @@ pub enum RibbonIcon {
     Paste,
     Sync,
     ProtectionAnalysis,
-    #[allow(dead_code)] // the drop-down's chevron; no ribbon button uses it yet (drop-down 35 is a placeholder)
-    ChevronDown,
 }
 
 impl RibbonIcon {
     /// Every icon (the visors in all their numbers).
     #[cfg(test)]
-    pub const ALL: [RibbonIcon; 28] = [
+    pub const ALL: [RibbonIcon; 27] = [
         RibbonIcon::File,
         RibbonIcon::Undo,
         RibbonIcon::Redo,
@@ -313,7 +311,6 @@ impl RibbonIcon {
         RibbonIcon::Paste,
         RibbonIcon::Sync,
         RibbonIcon::ProtectionAnalysis,
-        RibbonIcon::ChevronDown,
     ];
 }
 
@@ -468,7 +465,6 @@ fn elements(icon: RibbonIcon) -> Vec<El> {
         VerticalZoomOut => vec![path("M12 2.5v7.5M9 7l3 3 3-3M12 21.5V14M9 17l3-3 3 3M8 12h8")],
         HorizontalZoomIn => vec![path("M3.5 12h17M6.5 9l-3 3 3 3M17.5 9l3 3-3 3")],
         HorizontalZoomOut => vec![path("M2.5 12H10M7 9l3 3-3 3M21.5 12H14M17 9l-3 3 3 3M12 8v8")],
-        ChevronDown => vec![path("m6 9 6 6 6-6")],
     }
 }
 

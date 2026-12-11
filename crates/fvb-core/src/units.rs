@@ -260,9 +260,6 @@ pub(crate) mod test_tr {
     ];
 
     fn table(key: &str, uk: bool) -> String {
-        if key == "group-stat-rms" {
-            return if uk { "СКЗ:" } else { "RMS:" }.to_string();
-        }
         UNITS.iter().find(|u| u.0 == key).map_or_else(|| panic!("no test text for {key}"), |u| if uk { u.1 } else { u.2 }.to_string())
     }
 

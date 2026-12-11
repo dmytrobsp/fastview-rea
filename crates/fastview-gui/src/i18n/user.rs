@@ -92,6 +92,7 @@ fn parse_full(src: &str) -> Resource<&str> {
     fluent_syntax::parser::parse(src).unwrap_or_else(|(r, _)| r)
 }
 
+#[cfg(test)]
 /// The ids of the messages of a Fluent source (terms are not keys), in order.
 pub(crate) fn message_ids(src: &str) -> Vec<String> {
     parse_full(src)

@@ -242,33 +242,6 @@ pub fn stats_value_text(v: f64, unit: impl Into<crate::units::Shown>, tr: crate:
     Some(format!("{}{:<6} {u}", if v < 0.0 { "-" } else { " " }, fmt_g(s)))
 }
 
-/// A grouped channel's one-line stats (`0x4683c0`): the enabled items
-/// `Max:` / `Min:` (both with min/max), the RMS label (string 3449; key `group-stat-rms`), `A1:`, each
-/// the SI-scaled value as `%-8g` trimmed — cut to two decimals and its
-/// trailing zeros stripped when it has a `.` and no exponent (a bare `.` can
-/// stay) — and the prefixed unit cut to 5 characters, joined by `|`.
-pub fn group_stats_line(minmax: Option<(f64, f64)>, rms: Option<f64>, a1: Option<f64>, unit: impl Into<crate::units::Shown>, tr: crate::Tr) -> String {
-    let unit = unit.into();
-    let item = |label: &str, v: f64| {
-        let (s, u) = si_scaled(v, &unit, tr);
-        let mut t = fmt_g(s);
-        if let (Some(dot), false) = (t.find('.'), t.contains('e')) {
-            t.truncate((dot + 3).min(t.len()));
-            while t.len() > 1 && t.ends_with('0') {
-                t.pop();
-            }
-        }
-        format!("{label}{t}{}", u.chars().take(5).collect::<String>())
-    };
-    let mut items = Vec::new();
-    if let Some((max, min)) = minmax {
-        items.extend([item("Max:", max), item("Min:", min)]);
-    }
-    items.extend(rms.map(|v| item(&tr("group-stat-rms"), v)));
-    items.extend(a1.map(|v| item("A1:", v)));
-    items.join("|")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -285,7 +258,7 @@ mod tests {
     }
 
     /// A kV / kA channel's unit in every readout (#86): the value column,
-    /// the single-lane rows and the group line all take the SI prefix from
+    /// the single-lane rows all take the SI prefix from
     /// the magnitude (`0x43d960`) and the unit text through `0x42bc50`, so
     /// 354 V of a kV channel reads «В» and 70 kV «кВ» in all of them.
     #[test]
@@ -296,16 +269,15 @@ mod tests {
         };
         // The channel's values are in volts / amperes (the unit multiplier is applied).
         let (kv, ka) = (shown("kV"), shown("кА"));
-        // (value, row, value column, group line)
-        let kv_big = (100_000.0, " 100      кВ", " 100    кВ", "СКЗ:100кВ|A1:100кВ");
-        let kv_small = (353.5, " 353.5    В", " 353.5  В", "СКЗ:353.5В|A1:353.5В");
-        let ka_big = (35_000.0, " 35       кА", " 35     кА", "СКЗ:35кА|A1:35кА");
-        let ka_small = (0.25, " 250      мА", " 250    мА", "СКЗ:250мА|A1:250мА");
+        // (value, row, value column)
+        let kv_big = (100_000.0, " 100      кВ", " 100    кВ");
+        let kv_small = (353.5, " 353.5    В", " 353.5  В");
+        let ka_big = (35_000.0, " 35       кА", " 35     кА");
+        let ka_small = (0.25, " 250      мА", " 250    мА");
         for (unit, cases) in [(&kv, [kv_big, kv_small]), (&ka, [ka_big, ka_small])] {
-            for (v, row, col, group) in cases {
+            for (v, row, col) in cases {
                 assert_eq!(readout_text(v, unit, &uk), row, "row {v}");
                 assert_eq!(stats_value_text(v, unit, &uk).unwrap(), col, "value column {v}");
-                assert_eq!(group_stats_line(None, Some(v), Some(v), unit, &uk), group, "group line {v}");
             }
         }
         assert_eq!(readout_text(70_710.2, crate::units::Shown::file("V", false), &uk), " 70.7102  кВ");
@@ -315,16 +287,8 @@ mod tests {
     fn english_readouts() {
         assert_eq!(readout_text(57_100.0, "V", &en), " 57.1     kV");
         assert_eq!(readout_text(0.012, "A", &en), " 12       mA");
-        assert_eq!(group_stats_line(None, Some(3.0), None, "V", &en), "RMS:3V");
         assert_eq!(readout_text(1500.0, crate::units::Shown::file("V", true), &en), " 1.5      kV/s");
         assert_eq!(vector_value_text(0.317, "A", &en), "317.00 mA");
-    }
-
-    #[test]
-    fn group_line() {
-        assert_eq!(group_stats_line(Some((1500.0, -0.125)), None, Some(10.004), "A", &uk), "Max:1.5кА|Min:-125мА|A1:10.А", "a bare dot can stay");
-        assert_eq!(group_stats_line(None, Some(0.10), None, "x", &uk), "СКЗ:0.1x");
-        assert_eq!(group_stats_line(None, None, None, "A", &uk), "");
     }
 
     #[test]

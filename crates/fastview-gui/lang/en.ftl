@@ -531,6 +531,8 @@ menu-language-template = Create a language template…
 # The status line after the template was written ({ $path } is the folder it is in).
 language-template-written = Language template written to { $path }
 language-template-failed = Could not write the language template: { $message }
+# The reason when the program has no settings folder.
+language-template-no-folder = no settings folder
 
 # The status line when a language file of the user has errors (the valid keys of the file are still used).
 language-load-issues =
@@ -1508,9 +1510,6 @@ prefix-mega = M
 prefix-giga = G
 prefix-tera = T
 prefix-peta = P
-# The RMS item of a grouped channel's one-line statistics.
-group-stat-rms = RMS:
-
 # The result of synchronising two records (the merge bar's status; the first one is also a message box).
 sync-done = Synchronisation completed successfully
 sync-no-overlap = The records do not overlap in time
