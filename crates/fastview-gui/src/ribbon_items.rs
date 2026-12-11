@@ -67,6 +67,8 @@ pub enum Act {
     File,
     /// Primary / secondary values (button 13): a click flips them.
     Values,
+    /// The scale drop-down (button 35): a click opens the menu of scales.
+    Scale,
     /// A function that is not built yet: a disabled placeholder.
     Later,
 }
@@ -229,7 +231,7 @@ pub fn groups(narrow: bool) -> Vec<Group> {
         icon(32, I::TextMark, Act::Later, "text-mark", 379.0 + dx, 2),
         icon(33, I::VerticalZoomIn, cmd(Command::ZoomY(true)), "zoom-v-in", 429.0 + dx, 0),
         icon(34, I::HorizontalZoomIn, cmd(Command::ZoomX(true)), "zoom-h-in", 429.0 + dx, 1),
-        at(35, Kind::Drop, Face::Scale, Act::Later, "scale", 429.0 + dx, ROWS[2]),
+        at(35, Kind::Drop, Face::Scale, Act::Scale, "scale", 429.0 + dx, ROWS[2]),
         icon(36, I::VerticalZoomOut, cmd(Command::ZoomY(false)), "zoom-v-out", 465.0 + dx, 0),
         icon(37, I::HorizontalZoomOut, cmd(Command::ZoomX(false)), "zoom-h-out", 465.0 + dx, 1),
     ];
@@ -371,7 +373,7 @@ mod tests {
     #[test]
     fn the_not_yet_built_buttons_are_placeholders() {
         let later: Vec<u8> = groups(false).iter().flat_map(|g| g.items.iter().filter(|s| s.is_later()).map(|s| s.n)).collect();
-        assert_eq!(later, [17, 23, 29, 32, 35, 41, 42]);
+        assert_eq!(later, [17, 23, 29, 32, 41, 42]);
     }
 
     #[test]
