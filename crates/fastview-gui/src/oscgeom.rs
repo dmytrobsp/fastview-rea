@@ -1013,8 +1013,22 @@ impl PixelLines for eframe::egui::Painter {
 /// overlap), so the cost does not grow with it; `w = 1` is today's line.
 pub fn aliased_runs(pts: &[eframe::egui::Pos2], w: f32) -> Vec<eframe::egui::Rect> {
     use eframe::egui::{pos2, Rect};
+    let mut runs = unit_runs(pts);
     let w = w.max(1.0).round();
-    let off = ((w - 1.0) / 2.0).floor();
+    if w != 1.0 {
+        // The pen: each run grown to `w` x `w` and moved to centre it (one pass over the runs, not the segments: the
+        // per-segment loop is the hot path and stays as it was).
+        let off = ((w - 1.0) / 2.0).floor();
+        for r in &mut runs {
+            *r = Rect::from_min_max(pos2(r.min.x - off, r.min.y - off), pos2(r.max.x - off + (w - 1.0), r.max.y - off + (w - 1.0)));
+        }
+    }
+    runs
+}
+
+/// The runs of the 1 px line: `[x, x + 1) × [y0, y1 + 1)`.
+fn unit_runs(pts: &[eframe::egui::Pos2]) -> Vec<eframe::egui::Rect> {
+    use eframe::egui::{pos2, Rect};
     // Round half up: ⌊(2a + b) / 2b⌋, b > 0.
     let rhu = |a: i64, b: i64| (2 * a + b).div_euclid(2 * b);
     let mut runs = Vec::new();
@@ -1028,7 +1042,7 @@ pub fn aliased_runs(pts: &[eframe::egui::Pos2], w: f32) -> Vec<eframe::egui::Rec
             }
             c => {
                 if let Some((cx, lo, hi)) = c.take() {
-                    runs.push(Rect::from_min_max(pos2(cx as f32 - off, lo as f32 - off), pos2(cx as f32 - off + w, hi as f32 - off + w)));
+                    runs.push(Rect::from_min_max(pos2(cx as f32, lo as f32), pos2(cx as f32 + 1.0, hi as f32 + 1.0)));
                 }
                 *c = Some((x, a, b));
             }
