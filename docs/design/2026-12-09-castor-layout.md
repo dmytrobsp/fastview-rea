@@ -455,3 +455,7 @@ vertical separators between the ribbon's groups, as drawn (§1).
 - 2026-12-11, the maintainer: printing follows the user's on-screen choices (item 35, the time scale, the dragged lane
   heights and panel width; not the Windows display scale), with a «Print at 100 %» checkbox in the print settings; the
   details are in the display-scaling design's last deviation line.
+- 2026-12-11, the maintainer (after the narrow-window screenshot), **replacing the shrink step**: the big buttons
+  («Файл», «Канали», «Створити», «Аналіз РЗА») never shrink. In a narrow window «Діаграми» collapses into one drop-down,
+  then «Редагування» collapses; if the ribbon still does not fit, it scrolls: the arrows at both ends, and the mouse wheel
+  over the ribbon.
