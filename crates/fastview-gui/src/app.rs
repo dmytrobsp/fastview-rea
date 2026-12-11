@@ -2084,6 +2084,11 @@ pub struct App {
     pub xscale_pref: Option<f64>,
     /// Inline rename of an analog channel (double-click on its name badge).
     pub rename_edit: Option<(usize, String)>,
+    /// The serial of the document whose view opened `rename_edit` (only that view shows and commits it); `None` for an
+    /// edit not opened by a view, which belongs to the active document's.
+    pub rename_doc: Option<u64>,
+    /// The same for `level_edit`.
+    pub level_doc: Option<u64>,
     /// A stats-panel drag waiting to start (MFC's OnBeginDrag loop): where
     /// the pointer was, when, and the channels.
     pub stats_drag_arm: Option<(egui::Pos2, f64, Vec<ChanKey>)>,
@@ -2467,6 +2472,8 @@ impl App {
             area_zoom: 1.0,
             xscale_pref: None,
             rename_edit: None,
+            rename_doc: None,
+            level_doc: None,
             stats_drag_arm: None,
             drag_scroll: None,
             view_width: 1000.0,

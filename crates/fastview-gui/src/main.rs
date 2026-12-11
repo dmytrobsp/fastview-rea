@@ -7115,6 +7115,82 @@ mod window_tests {
         }
     }
 
+    /// An inline rename belongs to the view of the document it was opened in: with two tab groups (the demo record in
+    /// each, the active group on the left and on the right) the text is typed once and only the active record's channel
+    /// is renamed; the other record is untouched and not marked modified.
+    #[test]
+    fn an_inline_rename_acts_only_in_its_own_groups_document() {
+        use egui::PointerButton::Primary;
+        for active_left in [false, true] {
+            let case = format!("active left {active_left}");
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Demo);
+            w.idle(2);
+            w.app.new_group_after(1, 0, true);
+            w.idle(3);
+            let a = w.app.docs.iter().position(|d| d.mdi_group == usize::from(!active_left)).unwrap();
+            let o = 1 - a;
+            w.app.active = Some(a);
+            w.app.touch_front();
+            w.idle(3);
+            for d in w.app.docs.iter_mut() {
+                d.set.modified = false;
+            }
+            let own = w.app.docs[a].osc.analog[0].id.clone();
+            let other = w.app.docs[o].osc.analog[0].id.clone();
+            let (_, client) = w.app.view_rects.expect("the active group's view");
+            let at = Pos2::new(client.left() + 22.0, client.top() + laneheader::metrics().top + laneheader::metrics().row / 2.0);
+            let ev = |pressed| egui::Event::PointerButton { pos: at, button: Primary, pressed, modifiers: Default::default() };
+            w.run(vec![egui::Event::PointerMoved(at)]);
+            for _ in 0..2 {
+                w.run(vec![ev(true)]);
+                w.run(vec![ev(false)]);
+            }
+            w.idle(2);
+            assert!(w.app.rename_edit.is_some(), "{case}: the rename is open");
+            w.run(vec![egui::Event::Text("Qz".into())]);
+            w.idle(1);
+            w.run(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+            w.run(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
+            w.idle(2);
+            assert_eq!(w.app.docs[a].osc.analog[0].id, "Qz", "{case}: the active record's channel took the text once (was {own})");
+            assert_eq!(w.app.docs[o].osc.analog[0].id, other, "{case}: the other record's channel is untouched");
+            assert!(!w.app.docs[o].set.modified, "{case}: and the other record is not modified");
+        }
+    }
+
+    /// The same for the level edit: only the document that opened it shows and commits it.
+    #[test]
+    fn a_level_edit_acts_only_in_its_own_groups_document() {
+        for active_left in [false, true] {
+            let case = format!("active left {active_left}");
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Demo);
+            w.idle(2);
+            w.app.new_group_after(1, 0, true);
+            w.idle(3);
+            let a = w.app.docs.iter().position(|d| d.mdi_group == usize::from(!active_left)).unwrap();
+            let o = 1 - a;
+            w.app.active = Some(a);
+            w.app.touch_front();
+            for d in w.app.docs.iter_mut() {
+                d.comments.push(comments::Comment { kind: comments::CommentKind::Level { chan: app::ChanKey::Analog(0), value: 0.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
+                d.comment_hot = Some(0);
+                d.set.modified = false;
+            }
+            w.idle(2);
+            w.app.level_doc = Some(w.app.docs[a].serial);
+            w.app.level_edit = Some((0, "0.00".into()));
+            w.idle(3);
+            w.run(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+            w.run(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
+            w.idle(2);
+            assert!(w.app.level_edit.is_none(), "{case}: committed");
+            assert!(w.app.docs[a].set.modified, "{case}: the owner's record took the commit");
+            assert!(!w.app.docs[o].set.modified, "{case}: the other record did not");
+        }
+    }
+
     /// The other pointer drags with two tab groups (the demo record in each): a visor drag, a comment drag, the zoom
     /// rectangle, a pasted lane dragged in time and a channel drag that reorders the lanes, each in the active group
     /// (on the left and on the right), act on the active group's document only; the other document is untouched.
