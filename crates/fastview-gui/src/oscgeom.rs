@@ -1095,6 +1095,7 @@ pub struct DigitalPx {
 }
 
 impl DigitalPx {
+    #[cfg(test)]
     pub const UNIT: DigitalPx = DigitalPx { w: 1.0, tail: 4.0 };
 
     /// The sizes at the current display and channel-area scale.
