@@ -681,11 +681,11 @@ fn check_samples(rec: &Oscillogram, detail: impl FnOnce() -> String) -> Result<(
 }
 
 /// Where the original unpacks a `.cff` (`0x44fe30`): `tmp_cfg` in a
-/// `Fast_View_<hex>` folder under the temporary folder, named from the
+/// `castor_<hex>` folder under the temporary folder (the original's own folder name is not reproduced), named from the
 /// clock (the hex's form INFERRED).
 fn cff_temp_base() -> String {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() / 100 + 116_444_736_000_000_000);
-    std::env::temp_dir().join(format!("Fast_View_{t:X}")).join("tmp_cfg").to_string_lossy().into_owned()
+    std::env::temp_dir().join(format!("castor_{t:X}")).join("tmp_cfg").to_string_lossy().into_owned()
 }
 
 /// Encode text as CP1251 (the original writes every text section in it).

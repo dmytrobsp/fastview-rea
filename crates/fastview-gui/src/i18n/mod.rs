@@ -28,8 +28,6 @@
 //!
 //! Isolation marks (U+2068 / U+2069) are switched off: egui would draw them as boxes.
 
-// The units that sweep the interface (j) and add the settings choice (k) wire this module in.
-#![allow(dead_code)]
 
 pub mod dialog_slots;
 pub mod fit;
@@ -82,8 +80,6 @@ pub(crate) fn new_bundle(code: &str) -> Option<Bundle> {
 /// The current language and the bundles: the shipped ones plus the user's files laid over them.
 pub(crate) struct Catalog {
     current: String,
-    /// The user files in load order (canonical code, parsed); later ones override earlier ones.
-    user: Vec<(String, Arc<FluentResource>)>,
     bundles: BTreeMap<String, Bundle>,
 }
 
@@ -101,7 +97,7 @@ impl Catalog {
             }
         }
         let current = if bundles.contains_key(&current) { current } else { DEFAULT.to_owned() };
-        Catalog { current, user, bundles }
+        Catalog { current, bundles }
     }
 
     pub(crate) fn shipped() -> Catalog {
@@ -151,6 +147,7 @@ pub(crate) fn write<R>(f: impl FnOnce(&mut Catalog) -> R) -> R {
     write_in(&GLOBAL, f)
 }
 
+#[cfg(test)]
 /// A private catalog for this thread (fresh: shipped languages only, `uk` current), until the guard drops; the
 /// previous private catalog (if any) comes back then. For tests and anything that needs a scoped language.
 #[must_use = "the private catalog lasts as long as the guard"]
@@ -282,6 +279,7 @@ pub fn tr_each(key: &str) -> Vec<String> {
     read(|l| l.bundles.values().filter_map(|b| lookup(b, key, None)).collect())
 }
 
+#[cfg(test)]
 /// In unit tests a missing key panics (a typo must not pass); a test of the fallback itself allows it on this thread.
 pub fn allow_missing(on: bool) {
     ALLOW_MISSING.with(|a| a.set(on));
