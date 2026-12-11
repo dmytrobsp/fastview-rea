@@ -187,3 +187,8 @@ The revised design was approved («Затверджую, починай»).
 - 2026-12-11, unit D: sample marks show while `25·f > zs(4)` (strictly greater: at 100 % exactly today's `f > 0.16`).
 - 2026-12-11, unit D: the device-pixel thresholds of §2 use `zs` only; off Windows (egui's `pixels_per_point` ≠ 1, e.g.
   1.25 / 1.5 on Linux) a `zs(1)` pen is not a whole number of device pixels — as before this work; a follow-up issue.
+- 2026-12-11, the maintainer (after the 165 % ruler screenshots), **replacing Q1**: the time axis scales too. The
+  horizontal scale (pixels per sample) and the ruler's tick pitch follow the work-area scale `k·zoom` (display scale ×
+  item 35), so the ruler, its labels and the grid look the same at every scale (the same label stride as at 100 %), and a
+  shorter span of the record fits the view; buttons 34 / 37 change the time scale as before. Print is unchanged (under
+  `with_dpi(96)` the factor is 1).
