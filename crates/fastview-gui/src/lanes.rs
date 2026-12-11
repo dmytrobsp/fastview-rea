@@ -437,7 +437,7 @@ impl OscView<'_> {
             }
         }
         // Positions (`0x4669d8`): leftW + trunc((s − first)·25·f).
-        let bx = |k: usize| left + ((k as f64 - self.first as f64) * g::PX_PER_SAMPLE * self.f).trunc() as f32;
+        let bx = |k: usize| left + ((k as f64 - self.first as f64) * g::px_per_sample() * self.f).trunc() as f32;
         // Labels: В1 В2 В3 first, then the comment moments by sample; one is
         // dropped when its cell ±3 px overlaps a placed one; only x > leftW.
         // A map by sample (`0x4406e0`): a later moment on the same sample
@@ -743,7 +743,7 @@ pub(crate) fn mark_size() -> f32 {
 /// Whether the samples carry marks: from `zs(4)` pixels per sample up (`25·f > 4`, i.e. `f > 0.16`, at 100 %), so
 /// that at a large scale the marks never run together into a blob.
 pub(crate) fn sample_marks_shown(f: f64) -> bool {
-    g::PX_PER_SAMPLE * f > f64::from(mark_size())
+    g::px_per_sample() * f > f64::from(mark_size())
 }
 
 /// A sample's mark (`0x429b52`): GDI's Ellipse(x − 2, y − 2, x + 2, y + 2)
@@ -1806,7 +1806,7 @@ impl App {
         let reach = crate::dpi::zs(3.0);
         let v_hit = |x: f32| {
             let px = (x - client.left()).floor();
-            (0..3).find(|&k| viz[k].1 && (px - (x_rel_left as f64 + (viz[k].0 as f64 - first as f64) * g::PX_PER_SAMPLE * f).trunc() as f32).abs() < reach)
+            (0..3).find(|&k| viz[k].1 && (px - (x_rel_left as f64 + (viz[k].0 as f64 - first as f64) * g::px_per_sample() * f).trunc() as f32).abs() < reach)
         };
         let h_hit = |y: f32| (0..2).find(|&j| doc.hviz[j].shown && hrows[j].is_some_and(|(hy, _)| (hy.floor() - y.floor()).abs() < reach));
         // Whether `y` is over a pending (pasted, not yet merged) lane.
@@ -1928,7 +1928,7 @@ impl App {
         }
         if let (Some((x0, off0)), Some(pos)) = (self.merge_drag, ui.input(|i| i.pointer.interact_pos())) {
             if ui.input(|i| i.pointer.primary_down()) {
-                let px_per_s = g::PX_PER_SAMPLE * f * doc.osc.sample_rate.max(1.0);
+                let px_per_s = g::px_per_sample() * f * doc.osc.sample_rate.max(1.0);
                 actions.push(Act::MergeOffset(off0 + f64::from(pos.x - x0) / px_per_s));
             } else {
                 actions.push(Act::MergeDrag(None));
@@ -6279,7 +6279,7 @@ mod menu_tests {
                 d.v_shown[0] = true;
                 d.main_cursor = 10;
                 let (f, first, left) = (h.doc().xscale.unwrap_or(1.0), h.doc().first, h.app.view_left);
-                let x = 8.0 + left + ((10.0 - first as f64) * g::PX_PER_SAMPLE * f).trunc() as f32;
+                let x = 8.0 + left + ((10.0 - first as f64) * g::px_per_sample() * f).trunc() as f32;
                 let pos = Pos2::new(x + 4.0, 8.0 + 20.0);
                 h.frame(vec![egui::Event::PointerMoved(pos)]);
                 h.frame(vec![]);
@@ -6404,7 +6404,7 @@ mod menu_tests {
             crate::dpi::set(dpi);
             crate::dpi::with_zoom(zoom, || {
                 let m = crate::dpi::zs(4.0);
-                let at = f64::from(m) / g::PX_PER_SAMPLE;
+                let at = f64::from(m) / g::px_per_sample();
                 assert_eq!(mark_size(), m);
                 assert!(!sample_marks_shown(at * 0.999), "{dpi} dpi, zoom {zoom}: not below {m} px a sample");
                 assert_eq!(sample_marks_shown(0.16), m < 4.0, "the original's threshold: f > 0.16 at 100 %");
@@ -6499,17 +6499,21 @@ mod menu_tests {
                     h.frame(vec![]);
                     h.shapes.iter().filter_map(|s| match &s.shape { Shape::Rect(r) if (r.rect.height() - bar_h).abs() < 0.01 => Some(r.rect), _ => None }).collect()
                 };
-                // One column per sample (k = 25 f = 25 px): a run's right end is a multiple of 25 plus `w`, or the data end's `tail`.
+                // One column per sample (k = 25 f kz px): a run's right end is a multiple of 25 plus `w`, or the data end's `tail`.
                 let runs = bars(1.0);
                 assert!(!runs.is_empty(), "discrete bars at {dpi} dpi, zoom {zoom}: {bar_h}");
                 for r in &runs {
                     let wd = r.width();
                     assert!(wd >= w && wd.fract() == 0.0, "whole pixels: {wd}");
-                    let (a, b) = ((wd - w) % 25.0 == 0.0, (wd - tail) % 25.0 == 0.0);
+                    // One column is `25·kz` px (fractional at 165 %): a run's end sits on a whole number of them, give or take the
+                    // truncation of both ends.
+                    let px = 25.0 * crate::dpi::kz();
+                    let near = |v: f32| (v - (v / px).round() * px).abs() <= 1.0;
+                    let (a, b) = (near(wd - w), near(wd - tail));
                     assert!(a || b, "a run {wd} px wide at {dpi} dpi, zoom {zoom}: neither a run end (+{w}) nor the data end (+{tail})");
                 }
                 // Zoomed out: the transition ticks are `w` wide.
-                let zoomed_out = bars(0.01);
+                let zoomed_out = bars(0.01 / f64::from(crate::dpi::kz()));
                 assert!(zoomed_out.iter().any(|r| r.width() == w), "a tick {w} px wide at {dpi} dpi, zoom {zoom}: {:?}", zoomed_out.iter().map(|r| r.width()).collect::<Vec<_>>());
             });
         }
@@ -6553,6 +6557,69 @@ mod menu_tests {
                     .collect();
                 assert!(!marks.is_empty() && marks.iter().all(|&x| x == m), "{dpi} dpi, zoom {zoom}: marks {marks:?} against {m}");
             });
+        }
+        crate::dpi::set(96);
+    }
+
+    /// The time axis follows the work-area scale: a sample is `25·kz·f` pixels from the next, a визир dragged to a pixel
+    /// lands on the sample there, and the ruler keeps its label stride.
+    #[test]
+    fn the_time_axis_scales_with_the_work_area() {
+        for (dpi, zoom) in [(96, 1.0f32), (158, 1.0), (96, 1.5), (96, 2.0), (158, 1.5)] {
+            crate::dpi::set(dpi);
+            crate::dpi::with_zoom(zoom, || {
+                let kz = f64::from(crate::dpi::kz());
+                assert_eq!(g::px_per_sample(), 25.0 * kz, "{dpi} dpi, zoom {zoom}");
+                let mut h = Harness::new();
+                let d = h.app.active_doc_mut().unwrap();
+                d.xscale = Some(1.0);
+                d.first = 20;
+                d.main_cursor = 24;
+                d.v_shown[0] = true;
+                h.frame(vec![]);
+                h.frame(vec![]);
+                let (left, first, f) = (8.0 + h.app.view_left, h.doc().first, h.doc().xscale.unwrap());
+                let px = 25.0 * kz * f;
+                // The pixel of sample 24, a drag of 6 samples and a bit to the right.
+                let x0 = left + ((24.0 - first as f64) * px).trunc() as f32;
+                let to = x0 + (6.3 * px) as f32;
+                let y = h.row(0).y;
+                drag(&mut h, Pos2::new(x0, y), Pos2::new(to, y));
+                let want = first + ((f64::from(to - left) / px) + 0.5).floor() as usize;
+                assert_eq!(h.doc().main_cursor, want, "{dpi} dpi, zoom {zoom}: dragged to x {to}");
+                assert_eq!(g::x_of(30.0, first, f, 100.0), 100.0 + ((30.0 - first as f64) * px).round() as f32);
+                // The ruler: every 4th tick is labelled, the grid stands on them, 4 pitches apart.
+                let pitch = g::tick_pitch();
+                assert_eq!(pitch, (25.0 * kz) as f32);
+                let grid = g::grid_xs(100.0, 100.0 + 12.0 * pitch);
+                assert_eq!(grid, [100.0 + (4.0 * pitch).round(), 100.0 + (8.0 * pitch).round()], "{dpi} dpi, zoom {zoom}");
+            });
+        }
+        crate::dpi::set(96);
+    }
+
+    /// Changing item 35 with a record open keeps the first visible sample (the moment under the view's left edge), and
+    /// the visor keeps its sample: both stand where the new scale puts them.
+    #[test]
+    fn a_scale_change_keeps_the_moment_under_the_left_edge() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let d = h.app.active_doc_mut().unwrap();
+        d.xscale = Some(0.5);
+        d.first = 30;
+        d.main_cursor = 40;
+        d.v_shown[0] = true;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        for percent in [150u16, 200, 100] {
+            h.app.change_area_scale(percent);
+            h.frame(vec![]);
+            h.frame(vec![]);
+            let d = h.doc();
+            assert_eq!((d.first, d.main_cursor), (30, 40), "{percent} %");
+            let (left, f) = (h.app.view_left, d.xscale.unwrap());
+            assert_eq!(g::sample_at(left, d.first, f, left), 30, "the left edge");
+            assert_eq!(g::x_of(40.0, 30, f, left), left + (10.0 * 25.0 * f64::from(percent) / 100.0 * f).round() as f32, "{percent} %");
         }
         crate::dpi::set(96);
     }

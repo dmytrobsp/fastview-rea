@@ -610,7 +610,7 @@ mod tests {
             assert!((crate::lanes::ruler_font().size / 10.0 - k).abs() < 0.06, "ruler font at {k}");
             let ticks = crate::oscgeom::ruler_ticks(0.0, 100.0);
             assert!((ticks[0].len / 10.0 - k).abs() < 0.06 && (ticks[2].len / 7.0 - k).abs() < 0.1, "tick lengths at {k}");
-            assert!((ticks[1].x - 25.0).abs() < 1e-3, "the pitch stays 25 device px");
+            assert!((ticks[1].x - 25.0 * k).abs() < 0.6, "the pitch follows the work-area scale");
             // The panel is never more than 40 % of a narrow document view; the value column is cut inside it, never the plot's 60 %.
             let narrow = panel_width_in(doc, 700.0);
             assert!(narrow <= (700.0 * PANEL_MAX_SHARE).max(2.0 * m.pad_x + m.cw * (4 + value_chars(doc) + UNIT_CHARS) as f32).ceil() + 0.5, "capped at {k}: {narrow}");

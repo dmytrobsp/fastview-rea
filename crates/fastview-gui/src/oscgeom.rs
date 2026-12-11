@@ -6,8 +6,11 @@
 
 use crate::app::TimeUnit;
 
-/// Pixels per sample at `f = 1.0`.
-pub const PX_PER_SAMPLE: f64 = 25.0;
+/// Pixels per sample at `f = 1.0` on this thread: 25 at 100 %, times the work-area scale `k·zoom` (display scale times
+/// ribbon item 35); print runs under `with_dpi(96)`, where it is exactly 25. Every x <-> sample mapping goes through it.
+pub fn px_per_sample() -> f64 {
+    25.0 * f64::from(crate::dpi::kz())
+}
 /// The height of a discrete row at 100 % (design §3.2). Read the row height through `lanecmd::digital_row_h`
 /// (scaled with the chrome), never this constant.
 pub const DIGITAL_H: f32 = 47.0;
@@ -49,7 +52,7 @@ pub fn px_at(y: f32, w: f32) -> f32 {
 /// The fit scale (`0x45c430`): start at 1.0 and halve while
 /// `width / (n·25) < f` — the largest power of two that shows the whole record.
 pub fn fit_scale(width: f32, n: usize) -> f64 {
-    let ratio = f64::from(width) / (n.max(1) as f64 * PX_PER_SAMPLE);
+    let ratio = f64::from(width) / (n.max(1) as f64 * px_per_sample());
     let mut f = 1.0f64;
     while ratio < f && f > 1e-12 {
         f *= 0.5;
@@ -149,7 +152,7 @@ pub fn initial_scale(stored: Option<f64>, width: f32, n: usize) -> f64 {
 
 /// Samples in view: `(width − left)/25/f − 1`.
 pub fn visible_count(width: f32, left: f32, f: f64) -> usize {
-    let v = (f64::from(width - left) / PX_PER_SAMPLE / f).floor() - 1.0;
+    let v = (f64::from(width - left) / px_per_sample() / f).floor() - 1.0;
     if v > 0.0 {
         v as usize
     } else {
@@ -173,12 +176,12 @@ pub fn zoom_out_max_first(n: usize, visible: usize) -> usize {
 
 /// x of sample `k`: `left + round((k − first)·25·f)`.
 pub fn x_of(k: f64, first: usize, f: f64, left: f32) -> f32 {
-    left + ((k - first as f64) * PX_PER_SAMPLE * f).round() as f32
+    left + ((k - first as f64) * px_per_sample() * f).round() as f32
 }
 
 /// Sample under `x`, rounded to the nearest (ties up) (`0x495980`).
 pub fn sample_at(x: f32, first: usize, f: f64, left: f32) -> i64 {
-    (f64::from(x - left) / (PX_PER_SAMPLE * f) + first as f64 + 0.5).floor() as i64
+    (f64::from(x - left) / (px_per_sample() * f) + first as f64 + 0.5).floor() as i64
 }
 
 /// Ctrl+wheel up (32802): `f ×2` while below 1.0, anchored on a визир:
@@ -365,29 +368,28 @@ pub struct Tick {
     pub labelled: bool,
 }
 
-/// Every how many ticks a label stands: the smallest power-of-two multiple of 4 whose span (25 px a tick) holds the
-/// widest label (14 cells of the ruler font, a µs label with its thousands separators, `zfont(10)` in Roboto Mono) and a gap of `zs(4)`. The pitch of
-/// the ticks is the time scale and does not change with the display scaling or ribbon item 35 (design §3.2); only the
-/// labels thin out. 4 at 100 % (and in print, which is laid out at 100 %), 8 from about 140 %, 16 at a large zoom.
+/// Every how many ticks a label stands: every 4th, at every scale (the pitch of the ticks and the labels grow together
+/// with the work-area scale, so the ruler looks the same at 100 % and at 165 % x 150 %).
 pub fn label_stride() -> usize {
-    let cell = crate::dpi::zfont(10.0) * 0.6;
-    let need = 14.0 * cell + crate::dpi::zs(4.0);
-    let mut stride = 4;
-    while PX_PER_SAMPLE as f32 * (stride as f32) < need && stride < 1024 {
-        stride *= 2;
-    }
-    stride
+    4
 }
 
-/// Ticks every 25 px from the stats panel edge: length 10 / 5 / 7 / 5, a
+/// The pitch of the ruler's ticks in pixels: 25 at f = 1 and 100 %, times the work-area scale (exact, not rounded: the
+/// sample mapping keeps its fractions).
+pub fn tick_pitch() -> f32 {
+    25.0 * crate::dpi::kz()
+}
+
+/// Ticks every [`tick_pitch`] pixels from the stats panel edge: length 10 / 5 / 7 / 5, a
 /// label on every 4th (`0x464350`).
 pub fn ruler_ticks(left: f32, width: f32) -> Vec<Tick> {
     let stride = label_stride();
-    let n = ((width - left).max(0.0) / 25.0) as usize;
+    let pitch = tick_pitch();
+    let n = ((width - left).max(0.0) / pitch) as usize;
     (0..=n)
         .map(|i| Tick {
             i,
-            x: left + 25.0 * i as f32,
+            x: left + (pitch * i as f32).round(),
             len: match i % 4 {
                 0 => crate::dpi::zs(10.0),
                 2 => crate::dpi::zs(7.0),
@@ -688,22 +690,16 @@ mod tests {
         // The grid sits on the labelled major ticks, the plot's edge left out.
         assert_eq!(grid_xs(125.0, 330.0), [225.0, 325.0]);
         assert_eq!(grid_xs(125.0, 330.0), t.iter().filter(|t| t.labelled && t.i > 0).map(|t| t.x).collect::<Vec<_>>());
-        // At 165 % the widest label (about 120 px) is wider than 100 px: every second major tick is labelled.
-        crate::dpi::set(158);
-        let wide = ruler_ticks(0.0, 500.0);
-        crate::dpi::set(96);
-        assert_eq!(wide.iter().filter(|t| t.labelled).map(|t| t.x).collect::<Vec<_>>(), [0.0, 200.0, 400.0]);
-        assert_eq!(wide.iter().filter(|t| t.i % 4 == 0 && !t.labelled).count(), 3, "the other majors keep their tick");
-        // The stride follows the widest label (14 cells of the scaled ruler font plus a gap) against the 25 px pitch,
-        // so it switches where the label (a µs one with its separators is 14 cells) stops fitting: 100 % keeps 4, the 13 px
-        // font of 125 % already needs 8.
-        let stride = |dpi: u32| {
+        // The pitch follows the work-area scale and the stride stays 4 at every scale: the same ruler, larger.
+        for (dpi, k) in [(96u32, 1.0f32), (120, 1.25), (158, 1.65), (192, 2.0)] {
             crate::dpi::set(dpi);
-            let t = ruler_ticks(0.0, 500.0);
+            let t = ruler_ticks(0.0, 1000.0);
             crate::dpi::set(96);
-            t.iter().filter(|t| t.labelled).count()
-        };
-        assert_eq!([stride(96), stride(120), stride(129), stride(130), stride(144)], [6, 3, 3, 3, 3]);
+            let labelled: Vec<&Tick> = t.iter().filter(|t| t.labelled).collect();
+            assert!(labelled.iter().all(|t| t.i % 4 == 0) && labelled.len() == t.iter().filter(|t| t.i % 4 == 0).count(), "{dpi} dpi");
+            assert!((labelled[1].x - 100.0 * k).abs() < 1.0, "{dpi} dpi: {}", labelled[1].x);
+            assert_eq!(t.len(), (1000.0 / (25.0 * k)) as usize + 1, "{dpi} dpi: the ticks that fit");
+        }
         // The units are keys.
         assert!(ruler_label(TimeUnit::Micro, 0.001, 0, 0.0).ends_with("мкс") && ruler_label(TimeUnit::Milli, 0.5, 0, 0.0).ends_with("мс"));
     }
@@ -772,7 +768,7 @@ mod level_tests {
 /// on `first` lands at 0, one just past the right edge is drawn inside the
 /// plot).
 pub fn vizir_x(s: usize, first: usize, n: usize, f: f64, left_w: f32, w: f32) -> f32 {
-    let k = PX_PER_SAMPLE * f;
+    let k = px_per_sample() * f;
     let rem = n as i64 - first as i64 - 1;
     let cnt = (f64::from(w - left_w) / k).ceil() as i64 + 1;
     let m = rem.min(cnt);
@@ -920,7 +916,7 @@ mod vizir_tests {
 /// offsets 0..min(⌈W/(k·ratio)⌉, len − first) from `first`, W the plot
 /// width, k = 25·f, `ratio` the lane's [`lane_ratio`].
 pub fn drawn_last(len: usize, first: usize, f: f64, plot_w: f32, ratio: f64) -> Option<usize> {
-    let k = PX_PER_SAMPLE * f * ratio;
+    let k = px_per_sample() * f * ratio;
     let count = ((f64::from(plot_w.max(0.0)) / k).ceil() as usize).min(len.saturating_sub(first));
     (count > 0).then(|| first + count - 1)
 }
@@ -1120,7 +1116,7 @@ pub fn digital_shapes(on: &dyn Fn(usize) -> bool, len: usize, first: usize, f: f
     if len == 0 || first >= len {
         return out;
     }
-    let k = PX_PER_SAMPLE * f;
+    let k = px_per_sample() * f;
     let m = len as i64 - first as i64 - 1;
     let n0 = (f64::from(plot_w) / k).ceil() as i64 + 1;
     let count = n0.min(m).max(0);
@@ -1351,7 +1347,7 @@ impl PastedTimes<'_> {
                         (tj, tj1) = (tj1, t(j + 1));
                     }
                 }
-                let px = ((x - tj) / (tj1 - tj) + j as f64 - s as f64) * PX_PER_SAMPLE * f;
+                let px = ((x - tj) / (tj1 - tj) + j as f64 - s as f64) * px_per_sample() * f;
                 round_half_up(px) as f32
             })
             .collect()
@@ -1360,7 +1356,7 @@ impl PastedTimes<'_> {
     /// Samples visited by the analog painter: k..min(N, ⌈W/(25f·R/r)⌉ + k)
     /// (`0x42960f`).
     pub fn analog_end(&self, n: usize, k: usize, f: f64, plot_w: f32) -> usize {
-        let c = (f64::from(plot_w) / (PX_PER_SAMPLE * f * self.ratio())).ceil() as usize + k;
+        let c = (f64::from(plot_w) / (px_per_sample() * f * self.ratio())).ceil() as usize + k;
         c.min(n)
     }
 
@@ -1369,7 +1365,7 @@ impl PastedTimes<'_> {
     /// unsigned compare (N < s: no clamp) — then k..k + ⌊11·count/10⌋
     /// (`0x42ab69`).
     pub fn digital_end(&self, n: usize, s: usize, k: usize, f: f64, plot_w: f32) -> usize {
-        let c = (f64::from(plot_w) / (PX_PER_SAMPLE * f * self.ratio())).ceil() as usize + 5;
+        let c = (f64::from(plot_w) / (px_per_sample() * f * self.ratio())).ceil() as usize + 5;
         let c = match n.checked_sub(s) {
             Some(m) => c.min(m),
             None => c,
@@ -1599,7 +1595,7 @@ mod draw_tests {
 
     /// The channel area's own scale (display scale times item 35): the margins of `value_y` / `y_value` / `level_y`
     /// (5 and 10 at 100 %) scale with it and stay each other's inverse; the ruler's heights and tick lengths grow, the
-    /// 25 px pitch does not, and the labels thin out by powers of two.
+    /// time axis follows it too (pitch `25·kz`), and the label stride stays 4 at every scale.
     #[test]
     fn the_channel_area_scale_moves_margins_ticks_and_the_label_stride() {
         crate::dpi::set(96);
@@ -1615,21 +1611,19 @@ mod draw_tests {
                 assert!((y_value(100.0 + h - m5, 100.0, h, 0.0, 4.0)).abs() < 1e-9);
                 let ly = level_y(2.0, 0.0, h, 0.0, 4.0, false).unwrap();
                 assert!((ly.draw - (h - m5 - (h - m10) / 2.0).trunc()).abs() < 1.0, "{dpi} dpi, zoom {zoom}");
-                let ticks = ruler_ticks(0.0, 100.0);
+                let ticks = ruler_ticks(0.0, 400.0);
                 assert_eq!((ticks[0].len, ticks[2].len, ticks[1].len), (crate::dpi::zs(10.0), crate::dpi::zs(7.0), crate::dpi::zs(5.0)));
-                assert_eq!(ticks[1].x, 25.0, "the pitch is the time scale");
+                assert_eq!(ticks[1].x, (25.0 * crate::dpi::kz()).round(), "the pitch follows the work-area scale");
                 assert_eq!((ruler_h(), diff_band_h()), (crate::dpi::zs(30.0), crate::dpi::zs(45.0)));
-                // The label stride: a power-of-two multiple of 4 whose span holds the widest label and a gap.
-                let stride = label_stride();
-                assert!(stride >= 4 && (stride / 4).is_power_of_two() && stride.is_multiple_of(4), "{stride}");
-                let need = 14.0 * crate::dpi::zfont(10.0) * 0.6 + crate::dpi::zs(4.0);
-                assert!(25.0 * stride as f32 >= need && (stride == 4 || 25.0 * (stride / 2) as f32 <= need), "{dpi} dpi, zoom {zoom}: {stride} for {need}");
-                assert!(ruler_ticks(0.0, 800.0).iter().filter(|t| t.labelled).all(|t| t.i % stride == 0));
+                // The label stride is the 100 % rule at every scale.
+                assert_eq!(label_stride(), 4, "{dpi} dpi, zoom {zoom}");
+                assert!(ruler_ticks(0.0, 800.0).iter().filter(|t| t.labelled).all(|t| t.i % 4 == 0));
+                let px = 25.0 * f64::from(crate::dpi::kz());
+                assert_eq!(px_per_sample(), px);
+                assert_eq!(x_of(3.0, 1, 1.0, 10.0), 10.0 + (2.0 * px).round() as f32, "{dpi} dpi, zoom {zoom}");
             });
         }
         crate::dpi::set(96);
-        crate::dpi::with_zoom(2.0, || assert_eq!(label_stride(), 8));
-        crate::dpi::with_zoom(3.0, || assert_eq!(label_stride(), 16));
     }
 
     /// Thin lines are whole device pixels: 1 / 2 / 2 / 2 / 2 at 100 / 150 / 165 / 175 / 200 % and 3 from 250 %.
