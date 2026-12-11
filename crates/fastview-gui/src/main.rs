@@ -7392,14 +7392,14 @@ mod window_tests {
         };
         let check = |w: &Win, t: &str, want: &[&str]| assert_eq!(spans(w, t), want, "{t}");
         // 347 «Печать» (ours: Linux, macOS): «Свойства...» (greyed: no driver dialog under CUPS) with «Параметры
-        // страницы»; the preview alone; OK, Отмена and the five checks.
+        // страницы»; the «Print at 100 %» check (#395, its own span); the preview alone; OK, Отмена and the five checks.
         #[cfg(not(windows))]
         {
             let mut w = Win::new();
             w.app.dispatch(app::Command::Print);
             w.idle(4);
             let kinds: Vec<String> = spans(&w, &crate::i18n::tr("print-title")).iter().map(|s| s.to_ascii_uppercase()).collect();
-            assert_eq!(kinds, ["PP", "P", "PPCCCCC"], "print");
+            assert_eq!(kinds, ["PP", "C", "P", "PPCCCCC"], "print");
         }
         // 477, 336, 332, 353.
         let mut w = Win::new();
