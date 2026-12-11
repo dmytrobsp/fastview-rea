@@ -6471,7 +6471,7 @@ mod menu_tests {
             // `[x, x + w)` starts ⌊(w − 1) / 2⌋ before the rounded column).
             let cols: Vec<usize> = (25..46).filter(|&x| ink(x, b0)).collect();
             let (r0, r1) = (*cols.first().unwrap(), *cols.last().unwrap());
-            let mid_x = f64::from(((10.0 + 25.0_f32).round() - ((w as f32 - 1.0) / 2.0).floor() + w as f32 / 2.0) as f32);
+            let mid_x = f64::from((10.0 + 25.0_f32).round() - ((w as f32 - 1.0) / 2.0).floor() + w as f32 / 2.0);
             assert_eq!((r0 + r1 + 1) as f64, 2.0 * mid_x, "{dpi} dpi: the ring is centred on the pen's column");
         }
         crate::dpi::set(96);
