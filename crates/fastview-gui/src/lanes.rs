@@ -139,6 +139,12 @@ pub(crate) fn view_bars(full: Rect, content_h: f32, band: f32, n: usize, left_w:
 /// insertion point (`Computed::before`). Analog lanes `YAnalogSize` high (a
 /// group at least its members' header rows), discrete rows `lanecmd::digital_row_h`. No stretch.
 pub fn lane_layout(doc: &crate::app::Doc, y_analog: f32) -> Vec<Row> {
+    lane_layout_with(doc, y_analog, true)
+}
+
+/// [`lane_layout`], the lanes' own height factors (the ones dragged with the mouse) honoured or not: a page printed at
+/// 100 % (#395) lays every analog lane out at the global height.
+pub fn lane_layout_with(doc: &crate::app::Doc, y_analog: f32, factors: bool) -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
     let mut groups: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
     // A visible analog-kind channel: its own lane, or a member of its
@@ -166,7 +172,7 @@ pub fn lane_layout(doc: &crate::app::Doc, y_analog: f32) -> Vec<Row> {
         };
         if visible {
             // Stored heights are in 100 % units (`.set`, settings, the factors); the layout scales once.
-            push(k, crate::dpi::zs(doc.lane_base_h(k, y_analog)), &mut rows, &mut groups);
+            push(k, crate::dpi::zs(if factors { doc.lane_base_h(k, y_analog) } else { y_analog }), &mut rows, &mut groups);
         }
     }
     for i in 0..=doc.osc.digital.len() {

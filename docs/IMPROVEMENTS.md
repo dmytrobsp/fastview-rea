@@ -124,9 +124,13 @@ The original's pixel-parity tests of what these replace were rewritten or delete
   time axis too: pixels per sample and the ruler's tick pitch follow the display scale times item 35, so the ruler, its labels
   and the grid look the same at every scale (the same label stride as at 100 %) and a shorter span of the record fits the view;
   changing it keeps the top lane and the first visible sample in place. Lanes are therefore taller at scales above 100 % (their heights are kept in
-  100 % units, so a lane height raised earlier to compensate can be lowered again). Printing is unchanged by the scale
-  (the channel pages are made at 100 % whatever the screen shows; the diagram pages still follow the system dpi, #370),
-  and a copied picture is what the screen shows. Reason: at 150–200 % the original's channel text and lines are too
+  100 % units, so a lane height raised earlier to compensate can be lowered again). The printed channel pages (and the print
+  preview) follow what the user chose on screen: the channel-area scale (item 35), the time scale, the lane heights and the
+  panel width dragged with the mouse, but never the Windows display scale, so a record prints the same on any PC. The print
+  settings carry a checkbox «Друкувати в масштабі 100 %» («Print at 100 %», off by default, kept with the margins in the
+  `Print Parameters` settings; in the print window on Windows and in the print dialog elsewhere): on, the pages are laid out
+  at item 35 = 100 %, the automatic panel width and the global lane height without the lanes' own factors; a lane never prints taller than a page (#395). The diagram pages
+  are not affected (they still follow the system dpi, #370). Save to PDF uses the remembered setting. A copied picture is what the screen shows. Reason: at 150–200 % the original's channel text and lines are too
   small to read (the maintainer, #155, #354).
 
 ## Records (COMTRADE, #8)

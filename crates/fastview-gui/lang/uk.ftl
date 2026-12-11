@@ -992,6 +992,9 @@ print-page-one = Стор. { $page }
 
 print-pages = Сторінки { $first }-{ $last }
 
+# The "Print at 100 %" checkbox of the print dialog and the print window.
+print-at-100 = Друкувати в масштабі 100 %
+
 # The five "Diagram" ticks of the print dialog and the print window.
 print-tick-oscillogram = Осцилограма
 
