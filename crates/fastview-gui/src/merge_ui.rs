@@ -835,7 +835,7 @@ impl App {
         d.pending.clear();
         // Lanes that have places (dragged by the mouse): the merged channels take the place their lane was drawn at.
         let merged_keys: Vec<ChanKey> = (at_a..at_a + ka).filter(|&i| d.chans[i].merged_after.is_none()).map(ChanKey::Analog).collect();
-        d.rank_merged(&merged_keys, Some(ChanKey::Analog(at_a + ka)).filter(|_| at_a + ka < d.osc.analog.len()));
+        d.rank_merged(&merged_keys, (at_a + ka < d.osc.analog.len()).then_some(ChanKey::Analog(at_a + ka)));
         d.recolor();
         d.channels_changed();
         d.merge_offset = 0.0;
