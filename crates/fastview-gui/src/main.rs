@@ -8336,7 +8336,7 @@ mod window_tests {
                 }
             }
         }
-        // `FV_WINDOW_XSCALE=f`: the horizontal scale (25·f px per sample).
+        // `FV_WINDOW_XSCALE=f`: the horizontal scale (`px_per_sample()·f` px per sample: 25·f at 100 %).
         if let Some(f) = std::env::var("FV_WINDOW_XSCALE").ok().and_then(|s| s.parse().ok()) {
             if let Some(d) = app.active_doc_mut() {
                 d.xscale = Some(f);

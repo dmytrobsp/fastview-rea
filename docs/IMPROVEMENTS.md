@@ -120,9 +120,10 @@ The original's pixel-parity tests of what these replace were rewritten or delete
   heights; the curves, the grid and the visor lines (a pen of 1 / 2 / 2 / 2 / 2 px at 100 / 150 / 165 / 175 / 200 %,
   widening the crisp runs the 1 px line was made of); the diagram panes' text, strokes and tables; the docking chrome and
   the merge bar's lengths (hairlines stay 1 px). Ribbon item 35 is a drop-down of the **channel-area scale** (75 / 100 /
-  125 / 150 / 175 / 200 %, on top of the display scaling, kept in the settings, not in the `.set`); it grows only the
-  furniture, not the time scale (pixels per sample stay; the ruler keeps its tick pitch and thins its labels), and
-  changing it keeps the top lane in place. Lanes are therefore taller at scales above 100 % (their heights are kept in
+  125 / 150 / 175 / 200 %, on top of the display scaling, kept in the settings, not in the `.set`); it grows the
+  time axis too: pixels per sample and the ruler's tick pitch follow the display scale times item 35, so the ruler, its labels
+  and the grid look the same at every scale (the same label stride as at 100 %) and a shorter span of the record fits the view;
+  changing it keeps the top lane and the first visible sample in place. Lanes are therefore taller at scales above 100 % (their heights are kept in
   100 % units, so a lane height raised earlier to compensate can be lowered again). Printing is unchanged by the scale
   (the channel pages are made at 100 % whatever the screen shows; the diagram pages still follow the system dpi, #370),
   and a copied picture is what the screen shows. Reason: at 150–200 % the original's channel text and lines are too

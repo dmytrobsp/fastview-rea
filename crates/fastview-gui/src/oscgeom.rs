@@ -1,6 +1,6 @@
 //! Geometry of the oscillogram view, as the original computes it (ledger
 //! L9.4, `docs/original/specs/ui-behaviour.md` §3): a sample-indexed horizontal scale
-//! (first visible sample, power-of-two `f`, 25 px per sample at `f = 1`),
+//! (first visible sample, power-of-two `f`, `px_per_sample()` = 25·k·zoom px per sample at `f = 1`),
 //! fixed lane heights, the per-channel min..max amplitude mapping, the time
 //! ruler and the wheel zoom steps.
 
@@ -49,10 +49,15 @@ pub fn px_at(y: f32, w: f32) -> f32 {
     }
 }
 
-/// The fit scale (`0x45c430`): start at 1.0 and halve while
-/// `width / (n·25) < f` — the largest power of two that shows the whole record.
+/// The fit scale (`0x45c430`) at the current work-area scale: start at 1.0 and halve while
+/// `width / (n·px_per_sample()) < f` — the largest power of two that shows the whole record (the zoom-out's limit).
 pub fn fit_scale(width: f32, n: usize) -> f64 {
-    let ratio = f64::from(width) / (n.max(1) as f64 * px_per_sample());
+    fit_scale_at(width, n, px_per_sample())
+}
+
+/// [`fit_scale`] at `pps` pixels per sample at `f = 1` (25 at 100 %).
+pub fn fit_scale_at(width: f32, n: usize, pps: f64) -> f64 {
+    let ratio = f64::from(width) / (n.max(1) as f64 * pps);
     let mut f = 1.0f64;
     while ratio < f && f > 1e-12 {
         f *= 0.5;
@@ -144,10 +149,10 @@ pub fn view_width_at_creation(area_w: f32, area_h: f32, lanes_h: f32, band: f32,
     (area_w - step * k - 2.0 * m.border() - 4.0 - if vbar { m.scroll } else { 0.0 }).max(1.0)
 }
 
-/// Initial scale of a new view (`0x45ab70`): the stored `View/XScale`, by
-/// default twice the fit scale.
+/// Initial scale of a new view (`0x45ab70`): the stored `View/XScale`, by default twice the fit scale at 25 px a sample
+/// (the 100 % fit, whatever the work-area scale: a fresh view and its printed page do not depend on it).
 pub fn initial_scale(stored: Option<f64>, width: f32, n: usize) -> f64 {
-    stored.unwrap_or_else(|| 2.0 * fit_scale(width, n))
+    stored.unwrap_or_else(|| 2.0 * fit_scale_at(width, n, 25.0))
 }
 
 /// Samples in view: `(width − left)/25/f − 1`.
@@ -179,7 +184,7 @@ pub fn x_at(k: f64, first: usize, ppf: f64, left: f32) -> f32 {
     left + ((k - first as f64) * ppf).round() as f32
 }
 
-/// x of sample `k`: `left + round((k − first)·25·f)`.
+/// x of sample `k`: `left + round((k − first)·px_per_sample()·f)`.
 pub fn x_of(k: f64, first: usize, f: f64, left: f32) -> f32 {
     left + ((k - first as f64) * px_per_sample() * f).round() as f32
 }

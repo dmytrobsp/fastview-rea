@@ -2652,9 +2652,10 @@ mod dump {
             let band = g::ruler_h() + g::diff_band_h();
             Vec2::new(1200.0, rows.iter().map(|r| r.h).sum::<f32>() + band + 2.0 + 16.0 + 16.0 + 30.0)
         };
+        // A fresh view (its default time scale: the 100 % fit at every scale) and one with a pinned scale.
+        for pin in [None, Some(0.5)] {
         let page = |dpi: u32, zoom: f32| {
-            // The view's own time scale is fixed (a new view's default follows the work-area scale, see `initial_scale`).
-            let app = drawn_at(dpi, zoom, screen, Some(0.5));
+            let app = drawn_at(dpi, zoom, screen, pin);
             let setup = PageSetup::default();
             let dev = Device::sheet(&setup, 110.0);
             let bar = app.view_rects.is_some_and(|(full, plot)| plot.right() < full.right());
@@ -2675,7 +2676,8 @@ mod dump {
                 assert!(got.2, "the lanes grew: the view shows its bar at {dpi} dpi, zoom {zoom}");
             }
             assert_eq!(got.0, base.0, "the plan at {dpi} dpi, zoom {zoom}");
-            assert!(got.1 == base.1, "the page's shapes at {dpi} dpi, zoom {zoom}");
+            assert!(got.1 == base.1, "the page's shapes at {dpi} dpi, zoom {zoom}, time scale {pin:?}");
+        }
         }
     }
 

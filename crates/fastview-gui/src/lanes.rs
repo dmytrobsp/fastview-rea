@@ -384,8 +384,8 @@ impl OscView<'_> {
 
     /// The time ruler (`0x464350`, flat: design §3.4) with its bottom at `bottom`: a white
     /// rectangle `height` high (30, or 75 over the difference band — VM)
-    /// with a `line` top line across, ticks every 25 px from 30 px up,
-    /// labels every 100 px in Roboto Mono 10; in absolute mode the start date under the stats
+    /// with a `line` top line across, ticks every `tick_pitch()` (25 px at 100 %, times the work-area scale) from 30 px up,
+    /// labels every 4th tick (100 px at 100 %) in Roboto Mono 10; in absolute mode the start date under the stats
     /// panel.
     pub fn ruler(&self, painter: &egui::Painter, bottom: f32, client_right: f32, height: f32) {
         let (doc, left, plot_right, first, f) = (self.doc, self.left, self.right, self.first, self.f);
@@ -6622,6 +6622,52 @@ mod menu_tests {
             let (left, f) = (h.app.view_left, d.xscale.unwrap());
             assert_eq!(g::sample_at(left, d.first, f, left), 30, "the left edge");
             assert_eq!(g::x_of(40.0, 30, f, left), left + (10.0 * 25.0 * f64::from(percent) / 100.0 * f).round() as f32, "{percent} %");
+        }
+        crate::dpi::set(96);
+    }
+
+    /// Lowering item 35 with the view at the record's end: the first sample is clamped to what the new, narrower scale
+    /// reaches (`max_first`), and raising it again does not bring the old first sample back (the draw writes the clamp
+    /// back); the left edge stays a sample the record has.
+    #[test]
+    fn lowering_the_scale_at_the_end_of_the_record_clamps_the_first_sample() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        h.app.change_area_scale(200);
+        let n = h.doc().osc.sample_count();
+        let d = h.app.active_doc_mut().unwrap();
+        d.xscale = Some(0.25);
+        d.first = n;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let at200 = h.doc().first;
+        assert!(at200 > 0 && at200 < n, "the end of the record at 200 %: {at200} of {n}");
+        h.app.change_area_scale(100);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let at100 = h.doc().first;
+        let visible = g::visible_count(h.app.client_width(), h.app.view_left, 0.25);
+        assert_eq!(at100, g::max_first(n, visible).min(at200), "the wider span at 100 % shows more samples: first only goes down");
+        assert!(at100 <= at200);
+        h.app.change_area_scale(200);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert_eq!(h.doc().first, at100, "not brought back");
+        crate::dpi::set(96);
+    }
+
+    /// A fresh view's default time scale is twice the fit at 25 px a sample at every scale (the page of a fresh view
+    /// does not change with the scale), while the zoom-out keeps the fit at the current scale.
+    #[test]
+    fn a_fresh_views_default_scale_does_not_follow_the_work_area() {
+        crate::dpi::set(96);
+        let base = g::initial_scale(None, 1000.0, 400);
+        for (dpi, zoom) in [(158, 1.0f32), (96, 2.0), (158, 1.5)] {
+            crate::dpi::set(dpi);
+            crate::dpi::with_zoom(zoom, || {
+                assert_eq!(g::initial_scale(None, 1000.0, 400), base, "{dpi} dpi, zoom {zoom}");
+                assert!(g::fit_scale(1000.0, 400) < base / 2.0, "the fit follows the scale: {}", g::fit_scale(1000.0, 400));
+            });
         }
         crate::dpi::set(96);
     }
