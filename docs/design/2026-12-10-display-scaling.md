@@ -197,3 +197,10 @@ The revised design was approved («Затверджую, починай»).
   Because print paints at 25 px per sample over the view's width, at a work-area scale `k·zoom` ≠ 1 the printed page
   covers `k·zoom` times the span the screen shows (the rest from past the view's right edge); the stored `View/XScale`
   does not depend on the scale. To be shown to the maintainer.
+- 2026-12-11, the maintainer, **replacing "print never changes"** (Goal 3, §3.4 and the lines above about print): the
+  printed channel pages follow what the user chose on screen — the channel-area scale (item 35), the time scale, the
+  per-lane heights and the panel width the user dragged — but not the Windows display scale, so a record prints the same
+  on any PC. The print settings get a checkbox «Print at 100 %» (off by default; remembered with the other print
+  settings): when on, the page is printed as before this decision (item 35 = 100 %, the automatic panel width, the
+  lanes' default heights, 25 px per sample at the view's scale). The diagram pages are not affected (item 35 does not
+  scale them).

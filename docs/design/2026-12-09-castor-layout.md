@@ -452,3 +452,6 @@ vertical separators between the ribbon's groups, as drawn (§1).
   them as today; dropping it BETWEEN lanes (near a border, with an insertion line shown) moves it there, including above
   the first and below the last lane; several selected lanes move together keeping their order; the order is saved with
   the other view state (`.set`).
+- 2026-12-11, the maintainer: printing follows the user's on-screen choices (item 35, the time scale, the dragged lane
+  heights and panel width; not the Windows display scale), with a «Print at 100 %» checkbox in the print settings; the
+  details are in the display-scaling design's last deviation line.
