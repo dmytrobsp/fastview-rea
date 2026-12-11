@@ -28,22 +28,41 @@ fn title_row() -> bool {
     TITLE_ROW.with(|n| n.get())
 }
 
-/// The title bar's height (design §1: 49 at 100 %), or 0 without our own row. The docked strips and the caption
-/// buttons' row read it.
+/// The title bar's height in pixels at `dpi`: the standard Windows caption, as the system gives it to other programs
+/// (the maintainer, 2026-12-11) — the caption (`SM_CYCAPTION`) plus the sizing frame (`SM_CYSIZEFRAME`) plus the
+/// border padding (`SM_CXPADDEDBORDER`), each at that DPI (`GetSystemMetricsForDpi`). This is the sum custom-frame
+/// programs use for the top frame extension (Microsoft's `GetSystemMetrics` reference and the custom-title-bar
+/// discussions on Microsoft Q&A, "The title bar still appears even though I handled WM_NCCALCSIZE"); at 96 dpi it is
+/// 31. Off Windows: 32 pt scaled by the display.
+pub(crate) fn system_caption_px(dpi: u32) -> f32 {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::HiDpi::GetSystemMetricsForDpi;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SM_CXPADDEDBORDER, SM_CYCAPTION, SM_CYSIZEFRAME};
+        // SAFETY: a pure query of system metrics.
+        let v = unsafe { [SM_CYCAPTION, SM_CYSIZEFRAME, SM_CXPADDEDBORDER].map(|m| GetSystemMetricsForDpi(m, dpi)) };
+        if v.iter().all(|&x| x > 0) {
+            return v.iter().sum::<i32>() as f32;
+        }
+    }
+    (32.0 * dpi as f32 / 96.0).round()
+}
+
+/// The title bar's height (the system caption at the current DPI), or 0 without our own row. The docked strips and
+/// the caption buttons' row read it.
 pub(crate) fn caption_h() -> f32 {
     if title_row() {
-        s(TITLE_H)
+        system_caption_px(crate::dpi::dpi())
     } else {
         0.0
     }
 }
 
-/// A title-bar button's width (the window's three buttons together are 174).
+/// A title-bar button's width: 1.5 times the caption's height, like the standard buttons (46 × 31 at 100 %).
 pub(crate) fn caption_button_w() -> f32 {
-    s(58.0)
+    (system_caption_px(crate::dpi::dpi()) * 1.5).round()
 }
 
-const TITLE_H: f32 = 49.0;
 const RIBBON_H: f32 = 137.0;
 
 /// The ribbon's pixel height with the lines above (title) and below.
@@ -485,7 +504,7 @@ impl App {
     /// three buttons; the free area drags the window, a double click maximises or restores.
     fn title_bar(&mut self, ui: &mut egui::Ui, width: f32) {
         let p = crate::theme::palette();
-        let h = s(TITLE_H);
+        let h = system_caption_px(crate::dpi::dpi());
         ui.allocate_ui_with_layout(egui::vec2(width, h), egui::Layout::right_to_left(egui::Align::Center), |ui| {
             // The row is its full size even when the buttons are drawn elsewhere.
             ui.set_min_size(egui::vec2(width, h));
@@ -505,11 +524,11 @@ impl App {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
             // The program icon (our logo until the maintainer's arrives) and the name.
-            let side = s(29.0);
-            let logo = egui::Rect::from_min_size(egui::pos2(row.left() + s(17.0), row.center().y - side / 2.0), egui::Vec2::splat(side));
+            let side = (h * 0.6).round();
+            let logo = egui::Rect::from_min_size(egui::pos2(row.left() + (h * 0.35).round(), row.center().y - side / 2.0), egui::Vec2::splat(side));
             paint_logo(ui.painter(), logo.shrink2(egui::vec2(side * 0.1, side * 0.2)), p.accent, 2.4);
-            let font = bold_id(ui.ctx(), crate::dpi::font(16.7));
-            spaced_text(ui.painter().with_clip_rect(free.union(logo)), egui::pos2(row.left() + s(63.0), row.center().y), crate::app::APP_TITLE, &font, p.text, 0.08);
+            let font = bold_id(ui.ctx(), (h * 0.4).round());
+            spaced_text(ui.painter().with_clip_rect(free.union(logo)), egui::pos2(row.left() + (h * 1.29).round(), row.center().y), crate::app::APP_TITLE, &font, p.text, 0.08);
         });
     }
 
@@ -1242,7 +1261,7 @@ mod tests {
         let starts = items::starts(&groups, &[false; 5]);
         for (g, x) in groups.iter().zip(starts) {
             if let Some(s) = g.items.iter().find(|s| s.n == n) {
-                return egui::Rect::from_min_size(egui::pos2(x + s.x, 50.0 + items::BAND_TOP + s.y), egui::vec2(s.w, s.h));
+                return egui::Rect::from_min_size(egui::pos2(x + s.x, caption_h() + 1.0 + items::BAND_TOP + s.y), egui::vec2(s.w, s.h));
             }
         }
         panic!("no button {n}");
@@ -1265,46 +1284,73 @@ mod tests {
         assert!(now.is_some());
     }
 
-    /// The narrow steps at given windows (design §1): buttons 5–9 and 38 small, then Diagrams as a drop-down (Editing
-    /// and Analysis would not get narrower), then the arrows; each button is drawn at its plan's size.
+    /// The narrow steps at given windows (design §1 as the maintainer ordered them on 2026-12-11): nothing while the
+    /// full ribbon fits; then Diagrams alone becomes a drop-down (Channels and Create stay big); then Editing; then
+    /// buttons 5-9 and 38 shrink; then the arrows. At 100 % and at 165 % (window widths are device pixels).
     #[test]
     fn the_narrow_window_steps_draw_as_planned() {
         let _g = i18n::isolate();
-        let wide = Rig::new(demo_app(), 1920.0);
-        assert_eq!((wide.rect(5).width(), wide.rect(5).height(), wide.rect(38).width()), (82.0, 95.0, 82.0));
-        // Step 1: the same buttons, 28 × 28.
-        let step1 = Rig::new(demo_app(), 1200.0);
-        for n in [5, 6, 7, 8, 9, 38] {
-            assert_eq!((step1.rect(n).width(), step1.rect(n).height()), (28.0, 28.0), "button {n} small");
+        let (w, n) = (items::groups(false), items::groups(true));
+        let diag = [false, true, false, false, false];
+        let diag_edit = [false, true, false, true, false];
+        for dpi in [96u32, 158] {
+            crate::dpi::set(dpi);
+            let k = crate::dpi::k();
+            let px = |pt: f32| pt * k;
+            let top = caption_h() + s(1.0);
+            let big = |r: &Rig, n: u8| (r.rect(n).width(), r.rect(n).height()) == (s(82.0), s(95.0));
+            let full = Rig::new(demo_app(), px(items::total_width(&w, &[false; 5])).ceil());
+            assert!(big(&full, 5) && big(&full, 9) && big(&full, 38), "{dpi}: the full ribbon fits: nothing changes");
+            // Step 1: Diagrams one drop-down, Channels and Create still big.
+            let s1 = Rig::new(demo_app(), px(items::total_width(&w, &[false; 5]) - 1.0).floor());
+            assert!(recorded(&s1.ctx, 5).is_none() && recorded(&s1.ctx, 8).is_none(), "{dpi}: Diagrams collapsed");
+            assert!(big(&s1, 9) && big(&s1, 38) && big(&s1, 1), "{dpi}: Channels / Create stay big");
+            // Step 2: Editing too (its Create is in the drop-down); Channels stays big.
+            let s2 = Rig::new(demo_app(), px(items::total_width(&w, &diag) - 1.0).floor());
+            assert!(recorded(&s2.ctx, 38).is_none() && recorded(&s2.ctx, 5).is_none() && big(&s2, 9), "{dpi}: Editing collapsed");
+            // Step 3: the buttons shrink; Editing shows again, small.
+            let s3 = Rig::new(demo_app(), px(items::total_width(&w, &diag_edit) - 1.0).floor());
+            for n in [9, 38] {
+                assert_eq!((s3.rect(n).width(), s3.rect(n).height()), (s(28.0), s(28.0)), "{dpi}: button {n} small");
+            }
+            assert!(recorded(&s3.ctx, 5).is_none(), "{dpi}: Diagrams still a drop-down");
+            // Step 4: the arrows.
+            let mut s4 = Rig::new(demo_app(), px(items::total_width(&n, &diag) - 1.0).floor().max(px(866.0) / 1.0 - 1.0));
+            assert!(items::plan(items::total_width(&n, &diag) - 1.0).scrolls);
+            let before = s4.rect(24).left();
+            let wpx = s4.size.x;
+            s4.click(egui::pos2(wpx - s(12.0), top + s(70.0)));
+            assert!(s4.rect(24).left() < before, "{dpi}: scrolled: {before} -> {}", s4.rect(24).left());
         }
-        assert_eq!(step1.rect(1).width(), 82.0, "File stays big");
-        // Step 2: Diagrams is one drop-down (its buttons are not drawn), Editing still shows.
-        let w = items::total_width(&items::groups(true), &[false; 5]) - 1.0;
-        let step2 = Rig::new(demo_app(), w);
-        assert!(recorded(&step2.ctx, 5).is_none() && recorded(&step2.ctx, 8).is_none(), "Diagrams collapsed");
-        assert!(recorded(&step2.ctx, 38).is_some() && recorded(&step2.ctx, 9).is_some(), "the rest still shows");
-        // Below that the view group stays and the ribbon scrolls: its content is wider than the row.
-        let mut step3 = Rig::new(demo_app(), 866.0);
-        assert!(recorded(&step3.ctx, 24).is_some());
-        assert!(items::total_width(&items::groups(true), &[false, true, false, false, false]) > 866.0);
-        // The right arrow scrolls the row to the left.
-        let before = step3.rect(24).left();
-        step3.click(egui::pos2(866.0 - 12.0, 50.0 + 70.0));
-        assert!(step3.rect(24).left() < before, "scrolled: {before} -> {}", step3.rect(24).left());
+        crate::dpi::set(96);
+    }
+
+    /// A 2178 px window at 165 %: the full ribbon (1335 pt = 2203 px) does not fit, so Diagrams is one drop-down and
+    /// Channels and Create are big.
+    #[test]
+    fn a_2178_window_at_165_percent_keeps_the_big_buttons() {
+        let _g = i18n::isolate();
+        crate::dpi::set(158);
+        let rig = Rig::new(demo_app(), 2178.0);
+        assert!(recorded(&rig.ctx, 5).is_none(), "Diagrams is a drop-down");
+        for n in [9, 38] {
+            assert_eq!((rig.rect(n).width(), rig.rect(n).height()), (s(82.0), s(95.0)), "button {n} big");
+        }
+        crate::dpi::set(96);
     }
 
     /// A collapsed group opens its buttons in a popup under the drop-down.
     #[test]
     fn a_collapsed_group_opens_its_buttons() {
         let _g = i18n::isolate();
-        let w = items::total_width(&items::groups(true), &[false; 5]) - 1.0;
+        let w = items::total_width(&items::groups(false), &[false; 5]) - 1.0;
         let mut rig = Rig::new(demo_app(), w);
         assert!(recorded(&rig.ctx, 5).is_none());
         // The Diagrams drop-down: its place from the plan.
-        let groups = items::groups(true);
+        let groups = items::groups(false);
         let collapsed = [false, true, false, false, false];
         let starts = items::starts(&groups, &collapsed);
-        rig.click(egui::pos2(starts[1] + 41.0, 50.0 + items::BAND_TOP + 47.0));
+        rig.click(egui::pos2(starts[1] + 41.0, caption_h() + 1.0 + items::BAND_TOP + 47.0));
         assert!(recorded(&rig.ctx, 5).is_some() && recorded(&rig.ctx, 8).is_some(), "the popup shows the group's buttons");
         // The popup's button works: it toggles its pane.
         let got = rig.click(rig.rect(5).center());
@@ -1319,13 +1365,42 @@ mod tests {
             let mut app = demo_app();
             app.own_caption = own;
             let c = crate::raster::render_input(egui::vec2(1000.0, 300.0), 1.0, Some(&crate::app_fonts()), vec![vec![]; 3], |ctx| app.frame_ui(ctx));
-            // The separator under the title: a row of `line` pixels at y 49 (our caption), none there without it.
+            // The separator under the title: a row of `line` pixels under the caption, none there without it.
             let line = [crate::theme::LINE.r(), crate::theme::LINE.g(), crate::theme::LINE.b()];
             let row_is_line = |y: usize| (700..900).all(|x| c.px[y * c.w + x] == line);
-            assert_eq!(row_is_line(49), own, "own caption {own}");
-            assert_eq!(caption_h(), if own { 49.0 } else { 0.0 });
+            let cap = system_caption_px(96) as usize;
+            assert_eq!(row_is_line(cap), own, "own caption {own}");
+            assert_eq!(caption_h(), if own { cap as f32 } else { 0.0 });
         }
         set_title_row(true);
+    }
+
+    /// The title bar is the system's caption height at the DPI (design decision of 2026-12-11), its buttons 1.5 times
+    /// that wide, and the caption's areas (drag, buttons) lie inside it.
+    #[test]
+    fn the_title_bar_has_the_system_caption_height() {
+        let _g = i18n::isolate();
+        set_title_row(true);
+        for d in [96u32, 120, 158] {
+            crate::dpi::set(d);
+            #[cfg(windows)]
+            {
+                use windows_sys::Win32::UI::HiDpi::GetSystemMetricsForDpi;
+                use windows_sys::Win32::UI::WindowsAndMessaging::{SM_CXPADDEDBORDER, SM_CYCAPTION, SM_CYSIZEFRAME};
+                let want = unsafe { GetSystemMetricsForDpi(SM_CYCAPTION, d) + GetSystemMetricsForDpi(SM_CYSIZEFRAME, d) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, d) };
+                assert_eq!(caption_h(), want as f32, "{d} dpi");
+            }
+            assert!(caption_h() > 0.0 && (caption_h() - 32.0 * d as f32 / 96.0).abs() <= 0.1 * 32.0 * d as f32 / 96.0 + 2.0, "{d} dpi: {}", caption_h());
+            assert_eq!(caption_button_w(), (caption_h() * 1.5).round());
+            // The window's three buttons and the drag area share the row.
+            let mut app = demo_app();
+            app.own_caption = true;
+            let c = crate::raster::render_input(egui::vec2(1000.0, 300.0), 1.0, Some(&crate::app_fonts()), vec![vec![]; 3], |ctx| app.frame_ui(ctx));
+            assert!(c.w > 0);
+            let r = crate::winframe::max_button().expect("published");
+            assert_eq!((r[1], r[3]), (0, caption_h() as i32), "{d} dpi: the maximise button spans the caption");
+        }
+        crate::dpi::set(96);
     }
 
     /// The sizes scale with the chrome DPI: at 150 % the ribbon is 1.5 times taller and the big button 123 wide.

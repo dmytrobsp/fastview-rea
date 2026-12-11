@@ -275,9 +275,9 @@ pub fn groups(narrow: bool) -> Vec<Group> {
 /// How the ribbon is laid out at a width (design §1 "Narrow windows").
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
-    /// Step 1: buttons 5–9 and 38 are small icon-only buttons.
+    /// Buttons 5–9 and 38 are small icon-only buttons (the third step).
     pub narrow: bool,
-    /// Step 2: the groups collapsed into one drop-down each, indexed like [`groups`].
+    /// The groups collapsed into one drop-down each, indexed like [`groups`].
     pub collapsed: [bool; 5],
     /// Step 3: the groups still do not fit, the ribbon scrolls with arrow buttons.
     pub scrolls: bool,
@@ -299,34 +299,27 @@ pub fn total_width(groups: &[Group], collapsed: &[bool; 5]) -> f32 {
     LEFT_PAD + groups.iter().zip(collapsed).map(|(g, &c)| width_of(g, c) + g.gap.map_or(0.0, |x| x.0)).sum::<f32>() + RIGHT_PAD
 }
 
-/// The plan for `avail` (the ribbon's width at 100 %): the widest layout that fits, trying the steps in order; the
-/// last step scrolls.
+/// The plan for `avail` (the ribbon's width at 100 %): the first layout that fits, trying the steps in order, and
+/// none is taken while the full ribbon fits (the maintainer, 2026-12-11): (1) Diagrams collapses into one drop-down;
+/// (2) Editing collapses too (Analysis is one big button already: collapsing it would not narrow it); (3) buttons 5–9
+/// and 38 become small, with Diagrams still a drop-down (Editing, small, is narrower than its drop-down and shows
+/// again); (4) the ribbon scrolls.
 pub fn plan(avail: f32) -> Plan {
     let wide = groups(false);
     let narrow = groups(true);
-    let none = [false; 5];
-    let t = total_width(&wide, &none);
-    if t <= avail {
-        return Plan { narrow: false, collapsed: none, scrolls: false, total: t };
-    }
-    // Step 1, then the collapses right to left: Analysis, Editing, Diagrams. A group collapses only where that makes it
-    // narrower: Analysis is one big button already and Editing, with its big button small, is 73 wide against the
-    // drop-down's 82, so in practice only Diagrams (142 → 82) collapses.
-    let mut collapsed = none;
-    let t = total_width(&narrow, &collapsed);
-    if t <= avail {
-        return Plan { narrow: true, collapsed, scrolls: false, total: t };
-    }
-    for g in [4, 3, 1] {
-        if BIG.0 >= narrow[g].width {
-            continue;
-        }
-        collapsed[g] = true;
-        let t = total_width(&narrow, &collapsed);
+    let steps: [(bool, [bool; 5]); 4] = [
+        (false, [false; 5]),
+        (false, [false, true, false, false, false]),
+        (false, [false, true, false, true, false]),
+        (true, [false, true, false, false, false]),
+    ];
+    for (small, collapsed) in steps {
+        let t = total_width(if small { &narrow } else { &wide }, &collapsed);
         if t <= avail {
-            return Plan { narrow: true, collapsed, scrolls: false, total: t };
+            return Plan { narrow: small, collapsed, scrolls: false, total: t };
         }
     }
+    let collapsed = steps[3].1;
     Plan { narrow: true, collapsed, scrolls: true, total: total_width(&narrow, &collapsed) }
 }
 
@@ -377,27 +370,38 @@ mod tests {
     }
 
     #[test]
-    fn the_narrow_steps_come_in_the_designs_order() {
-        let wide = plan(1335.0);
-        assert_eq!((wide.narrow, wide.collapsed, wide.scrolls), (false, [false; 5], false));
-        // Step 1 first: the same groups, 5-9 and 38 small.
-        let p = plan(1334.0);
-        assert!(p.narrow && p.collapsed == [false; 5] && !p.scrolls, "{p:?}");
-        let n = groups(true);
+    fn the_narrow_steps_come_in_the_maintainers_order() {
+        let (w, n) = (groups(false), groups(true));
+        let none = [false; 5];
+        let diag = [false, true, false, false, false];
+        let diag_edit = [false, true, false, true, false];
+        // Nothing happens while the full ribbon fits.
+        let full = total_width(&w, &none);
+        let p = plan(full);
+        assert_eq!((p.narrow, p.collapsed, p.scrolls), (false, none, false));
+        // Step 1: only Diagrams becomes a drop-down; the buttons stay big (Channels, Create).
+        let p = plan(full - 1.0);
+        assert_eq!((p.narrow, p.collapsed, p.scrolls), (false, diag, false), "{p:?}");
+        let w1 = total_width(&w, &diag);
+        assert_eq!(plan(w1).collapsed, diag);
+        // Step 2: Editing collapses too.
+        let p = plan(w1 - 1.0);
+        assert_eq!((p.narrow, p.collapsed, p.scrolls), (false, diag_edit, false), "{p:?}");
+        let w2 = total_width(&w, &diag_edit);
+        assert_eq!(plan(w2).collapsed, diag_edit);
+        // Step 3: the buttons 5-9 and 38 shrink (Editing shows again, narrower than its drop-down).
+        let p = plan(w2 - 1.0);
+        assert_eq!((p.narrow, p.collapsed, p.scrolls), (true, diag, false), "{p:?}");
         let small: Vec<u8> = n.iter().flat_map(|g| g.items.iter().filter(|s| s.kind == Kind::Small && [5, 6, 7, 8, 9, 38].contains(&s.n)).map(|s| s.n)).collect();
         assert_eq!(small, [5, 6, 7, 8, 9, 38]);
-        // Then the groups collapse right to left where that makes them narrower: only Diagrams does.
-        let w1 = total_width(&n, &[false; 5]);
-        let p = plan(w1 - 1.0);
-        assert_eq!(p.collapsed, [false, true, false, false, false], "{p:?}");
-        assert!(!p.scrolls);
-        // The view group never collapses: below the last step the ribbon scrolls.
-        let w2 = total_width(&n, &[false, true, false, false, false]);
-        let p = plan(w2 - 1.0);
-        assert!(p.scrolls && !p.collapsed[2] && p.collapsed[1], "{p:?}");
-        assert!(!plan(w2).scrolls);
-        // The window's minimum is 866: it scrolls there.
+        // Step 4: the ribbon scrolls; the window's minimum is 866.
+        let w3 = total_width(&n, &diag);
+        assert!(!plan(w3).scrolls);
+        let p = plan(w3 - 1.0);
+        assert!(p.scrolls && p.narrow && p.collapsed == diag, "{p:?}");
         assert!(plan(866.0).scrolls);
+        // Every step is narrower than the one before.
+        assert!(full > w1 && w1 > w2 && w2 > w3, "{full} {w1} {w2} {w3}");
     }
 
     #[test]

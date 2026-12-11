@@ -2737,7 +2737,8 @@ mod window_tests {
     /// The File button (the first of the ribbon, 82 × 95) opens the application menu from any point of it.
     #[test]
     fn the_file_button_opens_the_menu_from_any_point() {
-        for at in [Pos2::new(30.0, 75.0), Pos2::new(62.0, 116.0), Pos2::new(95.0, 155.0)] {
+        let top = ribbon::caption_h() + 1.0;
+        for at in [Pos2::new(30.0, top + 25.0), Pos2::new(62.0, top + 66.0), Pos2::new(95.0, top + 105.0)] {
             let mut w = Win::new();
             let open = |w: &Win| w.ctx.memory(|m| m.areas().visible_layer_ids().iter().any(|l| l.order == egui::Order::Foreground && m.area_rect(l.id).is_some_and(|r| r.width() > 400.0)));
             assert!(!open(&w));
@@ -3843,7 +3844,7 @@ mod window_tests {
         w.run(vec![egui::Event::PointerMoved(button)]);
         w.idle(20);
         assert!(w.app.docks[Unit::Vector].out, "hovered out");
-        let ribbon = Pos2::new(240.0, 90.0);
+        let ribbon = Pos2::new(240.0, ribbon::caption_h() + 1.0 + 130.0); // the captions row: on the ribbon, on no button
         w.press(egui::PointerButton::Primary, ribbon, ribbon);
         w.idle(30);
         assert!(!w.app.docks[Unit::Vector].out && w.app.panes.visible(app::Pane::Vector), "taken back with the pointer on the ribbon");
@@ -3879,7 +3880,7 @@ mod window_tests {
         let button = w.app.strip_hits[Unit::Vector as usize].buttons[0].center();
         run(&mut w, vec![egui::Event::PointerMoved(button)], 1.0);
         assert!(w.app.docks[Unit::Vector].out);
-        let at = Pos2::new(240.0, 90.0);
+        let at = Pos2::new(240.0, ribbon::caption_h() + 1.0 + 130.0); // the captions row, on no button
         let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         let log = run(&mut w, vec![egui::Event::PointerMoved(at), ev(true), ev(false)], 2.0);
         assert!(log[0].1, "still out right after the press (the toggle shows it, never hides it): {log:?}");
