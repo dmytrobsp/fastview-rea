@@ -1000,13 +1000,34 @@ impl PixelLines for eframe::egui::Painter {
     }
 }
 
-/// An aliased 1 px polyline as GDI draws it (the analog painters' Polyline,
+/// An aliased polyline as GDI draws it (the analog painters' Polyline,
 /// L9.45): the vertices on whole pixels, each segment's pixels by rounding
 /// along its major axis with the end pixel left out (the next segment
 /// starts there), merged into vertical runs — one rectangle per run,
 /// `[x, x + 1) × [y0, y1 + 1)`. Steps are taken per column, so a long record
 /// costs one or two runs per vertex.
-pub fn aliased_runs(pts: &[eframe::egui::Pos2]) -> Vec<eframe::egui::Rect> {
+///
+/// `w` is the pen: a square of `w` whole pixels (`dpi::zs(1)`, display scaling of the channel area, design §2) that
+/// widens every run to `[x, x + w) × [y0, y1 + w)`, moved by `−⌊(w − 1) / 2⌋` on both axes so the pen is centred on
+/// the pixel the 1 px line covered. The same mesh of rectangles at every width (the runs of neighbouring columns
+/// overlap), so the cost does not grow with it; `w = 1` is today's line.
+pub fn aliased_runs(pts: &[eframe::egui::Pos2], w: f32) -> Vec<eframe::egui::Rect> {
+    use eframe::egui::{pos2, Rect};
+    let mut runs = unit_runs(pts);
+    let w = w.max(1.0).round();
+    if w != 1.0 {
+        // The pen: each run grown to `w` x `w` and moved to centre it (one pass over the runs, not the segments: the
+        // per-segment loop is the hot path and stays as it was).
+        let off = ((w - 1.0) / 2.0).floor();
+        for r in &mut runs {
+            *r = Rect::from_min_max(pos2(r.min.x - off, r.min.y - off), pos2(r.max.x - off + (w - 1.0), r.max.y - off + (w - 1.0)));
+        }
+    }
+    runs
+}
+
+/// The runs of the 1 px line: `[x, x + 1) × [y0, y1 + 1)`.
+fn unit_runs(pts: &[eframe::egui::Pos2]) -> Vec<eframe::egui::Rect> {
     use eframe::egui::{pos2, Rect};
     // Round half up: ⌊(2a + b) / 2b⌋, b > 0.
     let rhu = |a: i64, b: i64| (2 * a + b).div_euclid(2 * b);
@@ -1064,13 +1085,37 @@ pub struct DigitalShapes {
     pub ticks: Vec<f32>,
 }
 
+/// The pixel sizes the digital painters add to their runs, whole device pixels at the channel area's scale: `w` the
+/// pen (the one pixel a run reaches past the transition sample, a tick's width: `dpi::zs(1)`), `tail` the stub of a
+/// run that reaches the data end (`dpi::zs(4)`). `UNIT` is the original's 1 and 4.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DigitalPx {
+    pub w: f32,
+    pub tail: f32,
+}
+
+impl DigitalPx {
+    #[cfg(test)]
+    pub const UNIT: DigitalPx = DigitalPx { w: 1.0, tail: 4.0 };
+
+    /// The sizes at the current display and channel-area scale.
+    pub fn now() -> Self {
+        DigitalPx { w: crate::dpi::zs(1.0), tail: crate::dpi::zs(4.0) }
+    }
+
+    /// A tick of width `w` centred on its column `x` (the pen's offset of `aliased_runs`).
+    pub fn tick_left(&self, x: f32) -> f32 {
+        x - ((self.w - 1.0) / 2.0).floor()
+    }
+}
+
 /// `on(i)` is sample i's state (false past the end). k = 25·f ≥ 0.5: one
 /// rectangle per run at truncated x, a run ending at an off sample reaching
-/// trunc(i·k) + 1, one at the data end + 4; k < 0.5: 1-px columns
-/// j = 1..P−1 (P = min(rhu(M·k), W − 4), r = count / P) OR-ed into runs, a
-/// red tick where a column mixes on and off. A run that only starts at the
-/// last visible offset is not drawn (as in the original).
-pub fn digital_shapes(on: &dyn Fn(usize) -> bool, len: usize, first: usize, f: f64, plot_w: f32) -> DigitalShapes {
+/// trunc(i·k) + `px.w` (1), one at the data end + `px.tail` (4); k < 0.5:
+/// columns j = 1..P−1 (P = min(rhu(M·k), W − 4), r = count / P) OR-ed into
+/// runs, a red tick where a column mixes on and off. A run that only starts
+/// at the last visible offset is not drawn (as in the original).
+pub fn digital_shapes(on: &dyn Fn(usize) -> bool, len: usize, first: usize, f: f64, plot_w: f32, px: DigitalPx) -> DigitalShapes {
     let mut out = DigitalShapes::default();
     if len == 0 || first >= len {
         return out;
@@ -1089,10 +1134,10 @@ pub fn digital_shapes(on: &dyn Fn(usize) -> bool, len: usize, first: usize, f: f
             if !state && v {
                 start = i;
                 if at_end {
-                    out.runs.push((tx(i), tx(i) + 4.0));
+                    out.runs.push((tx(i), tx(i) + px.tail));
                 }
             } else if state && (!v || i == count) {
-                out.runs.push((tx(start), tx(i) + if at_end { 4.0 } else { 1.0 }));
+                out.runs.push((tx(start), tx(i) + if at_end { px.tail } else { px.w }));
             }
             state = v;
         }
@@ -1126,10 +1171,10 @@ pub fn digital_shapes(on: &dyn Fn(usize) -> bool, len: usize, first: usize, f: f
         if !state && any {
             start = j;
             if flag {
-                out.runs.push((j as f32, j as f32 + 4.0));
+                out.runs.push((j as f32, j as f32 + px.tail));
             }
         } else if state && (!any || j == p - 1) {
-            out.runs.push((start as f32, j as f32 + if flag { 4.0 } else { 0.0 }));
+            out.runs.push((start as f32, j as f32 + if flag { px.tail } else { 0.0 }));
         }
         state = any;
     }
@@ -1335,10 +1380,10 @@ impl PastedTimes<'_> {
 
 /// A pasted digital lane's rectangles (`0x42ac42`…`0x42ae27`), x offsets
 /// from the plot left: a run opens at an on sample (a lone last sample
-/// gives x..x+4); it closes at the next off sample, or at the last
+/// gives x..x+`tail`, 4); it closes at the next off sample, or at the last
 /// visited one, reaching that sample's x (+4 at the channel's last
-/// sample). Past the values a sample is off; NaN is on.
-pub fn pasted_digital_runs(on: &dyn Fn(usize) -> bool, n: usize, from: usize, xs: &[f32]) -> Vec<(f32, f32)> {
+/// sample, +`tail`). Past the values a sample is off; NaN is on.
+pub fn pasted_digital_runs(on: &dyn Fn(usize) -> bool, n: usize, from: usize, xs: &[f32], tail: f32) -> Vec<(f32, f32)> {
     let mut out = Vec::new();
     let (mut open, mut start) = (false, 0.0f32);
     let end = from + xs.len();
@@ -1351,11 +1396,11 @@ pub fn pasted_digital_runs(on: &dyn Fn(usize) -> bool, n: usize, from: usize, xs
                 open = true;
                 start = x;
                 if last {
-                    out.push((x, x + 4.0));
+                    out.push((x, x + tail));
                 }
             }
         } else if !v || i + 1 == end {
-            out.push((start, x + if last { 4.0 } else { 0.0 }));
+            out.push((start, x + if last { tail } else { 0.0 }));
             open = v;
         }
     }
@@ -1434,9 +1479,9 @@ mod draw_tests {
         let on = |i: usize| v.get(i).copied().unwrap_or(false);
         let xs = [0.0, 10.0, 20.0, 30.0, 40.0, 50.0];
         // A run closes at the off sample's x; the last sample of the channel adds 4.
-        assert_eq!(pasted_digital_runs(&on, 6, 0, &xs), [(10.0, 30.0), (40.0, 54.0)]);
+        assert_eq!(pasted_digital_runs(&on, 6, 0, &xs, 4.0), [(10.0, 30.0), (40.0, 54.0)]);
         // The last visited sample closes an open run.
-        assert_eq!(pasted_digital_runs(&on, 6, 0, &xs[..3]), [(10.0, 20.0)]);
+        assert_eq!(pasted_digital_runs(&on, 6, 0, &xs[..3], 4.0), [(10.0, 20.0)]);
     }
 
     #[test]
@@ -1456,14 +1501,76 @@ mod draw_tests {
         let p = |v: &[(f32, f32)]| v.iter().map(|&(x, y)| Pos2::new(x, y)).collect::<Vec<_>>();
         let r = |runs: Vec<Rect>| runs.iter().map(|r| (r.left() as i32, r.top() as i32, r.bottom() as i32)).collect::<Vec<_>>();
         // A horizontal segment: one pixel per column, the end left out.
-        assert_eq!(r(aliased_runs(&p(&[(0.0, 5.0), (3.0, 5.0)]))), [(0, 5, 6), (1, 5, 6), (2, 5, 6)]);
+        assert_eq!(r(aliased_runs(&p(&[(0.0, 5.0), (3.0, 5.0)]), 1.0)), [(0, 5, 6), (1, 5, 6), (2, 5, 6)]);
         // Vertical: one run, the end left out; the next segment goes on.
-        assert_eq!(r(aliased_runs(&p(&[(2.0, 1.0), (2.0, 5.0), (2.0, 9.0)]))), [(2, 1, 9)]);
+        assert_eq!(r(aliased_runs(&p(&[(2.0, 1.0), (2.0, 5.0), (2.0, 9.0)]), 1.0)), [(2, 1, 9)]);
         // A steep step to the next column: half in each.
-        assert_eq!(r(aliased_runs(&p(&[(0.0, 0.0), (1.0, 4.0)]))), [(0, 0, 2), (1, 2, 4)]);
+        assert_eq!(r(aliased_runs(&p(&[(0.0, 0.0), (1.0, 4.0)]), 1.0)), [(0, 0, 2), (1, 2, 4)]);
         // Many samples in one column: the column's envelope as one run.
         let dense: Vec<Pos2> = (0..100).map(|i| Pos2::new(10.0 + i as f32 * 0.004, if i % 2 == 0 { 0.0 } else { 20.0 })).collect();
-        assert_eq!(r(aliased_runs(&dense)), [(10, 0, 21)]);
+        assert_eq!(r(aliased_runs(&dense, 1.0)), [(10, 0, 21)]);
+    }
+
+    /// The pen of `aliased_runs`: a `w` x `w` square on each pixel of the 1 px line, offset by `⌊(w − 1) / 2⌋` on both
+    /// axes, so the rectangles are the same ones (one per run, whole pixels) and the thick line covers exactly the
+    /// 1 px line grown by that square.
+    #[test]
+    fn the_pen_of_the_aliased_runs_is_a_whole_pixel_square_on_the_one_pixel_line() {
+        let pts: Vec<Pos2> = (0..60).map(|i| Pos2::new(3.0 + i as f32 * 1.7, 30.0 + 25.0 * (i as f32 * 0.9).sin())).collect();
+        let cells = |runs: &[Rect]| -> std::collections::BTreeSet<(i32, i32)> {
+            let mut set = std::collections::BTreeSet::new();
+            for r in runs {
+                for x in r.left() as i32..r.right() as i32 {
+                    for y in r.top() as i32..r.bottom() as i32 {
+                        set.insert((x, y));
+                    }
+                }
+            }
+            set
+        };
+        let one = aliased_runs(&pts, 1.0);
+        for w in [1.0f32, 2.0, 3.0, 4.0] {
+            let thick = aliased_runs(&pts, w);
+            assert_eq!(thick.len(), one.len(), "the same mesh of rectangles at w = {w}");
+            assert!(thick.iter().all(|r| [r.left(), r.top(), r.right(), r.bottom()].iter().all(|v| v.fract() == 0.0)), "whole pixels");
+            let off = ((w - 1.0) / 2.0).floor() as i32;
+            let mut want = std::collections::BTreeSet::new();
+            for (x, y) in cells(&one) {
+                for dx in 0..w as i32 {
+                    for dy in 0..w as i32 {
+                        want.insert((x - off + dx, y - off + dy));
+                    }
+                }
+            }
+            assert_eq!(cells(&thick), want, "w = {w}: the 1 px line grown by the pen, centred");
+        }
+        // A horizontal stretch: w rows, centred on the line's pixel row.
+        let flat = aliased_runs(&[Pos2::new(0.0, 10.0), Pos2::new(4.0, 10.0)], 3.0);
+        assert!(flat.iter().all(|r| r.top() == 9.0 && r.bottom() == 12.0), "{flat:?}");
+    }
+
+    /// The digital painters' pixel sizes: `UNIT` is the original's (run end 1, data-end stub 4, tick 1 wide); at a scale
+    /// the run end and the ticks are `w` and the stub `tail`, a tick centred on its column.
+    #[test]
+    fn the_digital_runs_take_their_pixel_sizes() {
+        let s = [false, true, true, false, false, true, true, true];
+        let on = |i: usize| s.get(i).copied().unwrap_or(false);
+        let px = DigitalPx { w: 2.0, tail: 8.0 };
+        assert_eq!(digital_shapes(&on, s.len(), 0, 1.0, 1000.0, px).runs, vec![(25.0, 77.0), (125.0, 183.0)]);
+        let big: Vec<bool> = (0..4000).map(|i| (i / 3) % 2 == 0).collect();
+        let on2 = |i: usize| big.get(i).copied().unwrap_or(false);
+        let a = digital_shapes(&on2, big.len(), 0, 0.01, 2000.0, DigitalPx::UNIT);
+        let b = digital_shapes(&on2, big.len(), 0, 0.01, 2000.0, px);
+        assert_eq!(a.ticks, b.ticks, "the columns are the time scale: they do not move");
+        assert_eq!(a.runs.len(), b.runs.len());
+        let xs = [1.0f32, 25.0];
+        assert_eq!(pasted_digital_runs(&|i| i == 1, 2, 0, &xs, 8.0), [(25.0, 33.0)]);
+        assert_eq!([1.0, 2.0, 3.0, 4.0].map(|w| DigitalPx { w, tail: 4.0 }.tick_left(10.0)), [10.0, 10.0, 9.0, 9.0]);
+        for (dpi, w, tail) in [(96, 1.0, 4.0), (144, 2.0, 6.0), (158, 2.0, 7.0), (192, 2.0, 8.0)] {
+            crate::dpi::set(dpi);
+            assert_eq!(DigitalPx::now(), DigitalPx { w, tail }, "{dpi} dpi");
+        }
+        crate::dpi::set(96);
     }
 
     #[test]
@@ -1472,20 +1579,20 @@ mod draw_tests {
         let on = |i: usize| s.get(i).copied().unwrap_or(false);
         // k = 25: run 1..2 ends at the off sample 3 → trunc(3·25) + 1;
         // run 5..7 reaches the data end → +4.
-        let d = digital_shapes(&on, s.len(), 0, 1.0, 1000.0);
+        let d = digital_shapes(&on, s.len(), 0, 1.0, 1000.0, DigitalPx::UNIT);
         assert_eq!(d.runs, vec![(25.0, 76.0), (125.0, 179.0)]);
         assert!(d.ticks.is_empty());
         // Zoomed out (k = 0.25): 1-px columns, mixed columns get a tick.
         let big: Vec<bool> = (0..4000).map(|i| (i / 3) % 2 == 0).collect();
         let on2 = |i: usize| big.get(i).copied().unwrap_or(false);
-        let d = digital_shapes(&on2, big.len(), 0, 0.01, 2000.0);
+        let d = digital_shapes(&on2, big.len(), 0, 0.01, 2000.0, DigitalPx::UNIT);
         assert!(!d.ticks.is_empty());
         assert!(d.runs.iter().all(|r| r.1 >= r.0));
         // k = 0.25, 401 samples: P = 100 columns of r = 4 samples; on at
         // 10..=21 → columns 2..5 OR to one run ending at column 6, columns
         // 2 (8..11) and 5 (20..23) mix on and off.
         let on3 = |i: usize| (10..=21).contains(&i) && i < 401;
-        let d = digital_shapes(&on3, 401, 0, 0.01, 2000.0);
+        let d = digital_shapes(&on3, 401, 0, 0.01, 2000.0, DigitalPx::UNIT);
         assert_eq!(d.runs, vec![(2.0, 6.0)]);
         assert_eq!(d.ticks, vec![2.0, 5.0]);
     }
