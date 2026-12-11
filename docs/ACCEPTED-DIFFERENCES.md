@@ -1,6 +1,6 @@
 # Accepted differences from the original
 
-Differences from Fast View 5 that we know about and don't fix, because fixing them is hard or impossible for little
+Differences from the original that we know about and don't fix, because fixing them is hard or impossible for little
 or no benefit and they are almost invisible to a user. Only the maintainer accepts a difference; each entry records
 that decision. Deliberate improvements over the original are a different list: [IMPROVEMENTS.md](IMPROVEMENTS.md).
 
@@ -13,38 +13,25 @@ maintainer), **issue**.
 
 ## The original's artwork
 
-- **What differs**: the original's own bitmaps — its logo, splash screen, About picture, the ribbon and menu images,
-  the comment bubble (L9.6), MFC's docking markers (L9.101) — are replaced by our own drawings of the same size in the
-  same places.
-- **Where it shows**: the images themselves; layout, sizes and behaviour are the original's.
-- **Why it isn't fixed**: they are the vendor's and Microsoft's copyrighted assets, and FastView-REA never ships any
+- **What differs**: the original's own bitmaps — its logo, splash screen, About picture, the comment bubble (L9.6) and
+  MFC's docking markers (L9.101) — are replaced by our own drawings; the logo and the maker's marks are not reproduced
+  at all (#344). The ribbon's and the menus' images are our own icon set (a deliberate change: IMPROVEMENTS.md, the
+  CASTOR layout).
+- **Where it shows**: the images themselves; behaviour is the original's.
+- **Why it isn't fixed**: they are the original's and Microsoft's copyrighted assets, and this project never ships any
   part of the original program.
 - **Decided**: 2026-10-30, the maintainer.
 - **Issue**: [#50](https://github.com/dmytrobsp/fastview-rea/issues/50).
 
-## The stats column is 1 px narrower
+## Text rendering
 
-- **What differs**: the oscillogram's stats column is 1 px narrower than the original's, so the plot starts 1 px
-  further left and a given screen pixel falls a few samples later. The drawing and every value agree (L9.288).
-- **Where it shows**: only when the two programs are compared pixel by pixel, cursor at the same screen pixel.
-- **Why it isn't fixed**: the original's width comes from Tahoma Bold's per-size pixel widths (its `hdmx` table);
-  Wine's Tahoma Bold, the font ours ships, has none. Matching it would mean hand-made per-size widths for one font
-  for a 1 px gain.
-- **Decided**: 2026-10-24, the maintainer: a non-issue, not to be fixed.
-- **Issue**: [#51](https://github.com/dmytrobsp/fastview-rea/issues/51).
-
-## Glyph widths and text rendering
-
-- **What differs**: ours draws all text in Wine's Tahoma (L9.270) where the original uses Segoe UI in the ribbon,
-  menus and some captions, so those labels are a few per cent narrower (ribbon groups 10–20 px narrower, menus a few
-  px: L9.274, L9.334, L9.355); and egui rasterises glyphs, not GDI with ClearType, so text looks a little heavier
-  (L9.280).
-- **Where it shows**: side by side, in label widths and stroke weight; layout, wording and behaviour are the same.
-  Narrower ribbon groups also make each step of «Главная»'s reduction come 12–16 px of frame width earlier or later
-  than the original's; the order and the states are the original's (L9.444, #225).
-- **Why it isn't fixed**: Segoe UI can't be shipped, every layout is tuned to Tahoma (the maintainer's choice of font,
-  2026-10-24), and GDI's rasterisation isn't available outside Windows.
-- **Decided**: 2026-10-30, the maintainer.
+- **What differs**: egui rasterises glyphs itself, not GDI with ClearType, so text looks a little heavier than the
+  original's (L9.280). The fonts are not the original's either (Inter and Roboto Mono instead of Tahoma and Segoe UI:
+  a deliberate change, IMPROVEMENTS.md).
+- **Where it shows**: side by side, in stroke weight; layout, wording and behaviour are our own design since 0.8.0.
+- **Why it isn't fixed**: GDI's rasterisation isn't available outside Windows, and the fonts are the maintainer's
+  choice (2026-12-09).
+- **Decided**: 2026-10-30, the maintainer (rasterisation).
 - **Issue**: [#52](https://github.com/dmytrobsp/fastview-rea/issues/52).
 
 ## Splitter, tab-drag and colour-pick pointers
@@ -73,7 +60,7 @@ maintainer), **issue**.
 
 ## `.sto` records can't be opened
 
-- **What differs**: the original opens `.sto` (Configurator-MT) records by running the vendor's native converter on
+- **What differs**: the original opens `.sto` records of the vendor's configurator by running the vendor's native converter on
   them and reading its output (L3, L9.207); ours stops at the converter step, so a `.sto` record doesn't open.
 - **Where it shows**: only for users with `.sto` records, a vendor-specific proprietary format.
 - **Why it isn't fixed**: the converter is a separate proprietary program of the original's vendor, and no sample
@@ -109,7 +96,7 @@ maintainer), **issue**.
 ## A channel drag out of the window
 
 - **What differs**: the original's channel drag is an OLE drag carrying channel numbers only: dropped on another
-  running Fast View, that instance applies *its own* channels with the same numbers (clone: its own channel 0 on its
+  running copy of the original, that instance applies *its own* channels with the same numbers (clone: its own channel 0 on its
   vector diagram, its own channels combined on its view); dropped in another program it offers an embedded object whose
   picture can't be drawn (`0x42bd50`, OnDraw `0x45a7c0` returns FALSE). Ours ends a channel drag at the window's edge.
 - **Where it shows**: only when a channel is dragged out of the window.
@@ -118,13 +105,12 @@ maintainer), **issue**.
 - **Decided**: 2026-10-31, the maintainer.
 - **Issue**: [#75](https://github.com/dmytrobsp/fastview-rea/issues/75).
 
-## Small pixel offsets in the main window
+## Small pixel offsets in the diagram panes
 
-- **What differs**: a few parts of the main window sit 1–2 px off the original's: «Частотная» is 1 px taller; the
+- **What differs**: a few parts of the diagram panes sit 1–2 px off the original's: «Частотная» is 1 px taller; the
   plane's centre is 2 px lower (L9.236); the circle grid starts 1 px lower (L9.280); after the same splitter drag ours
-  ends 1 px lower (MFC moves by the drag distance, egui to the pointer; L9.284); the merge bar's controls sit a few px
-  lower (L9.315); the outer frame lines' colour (L9.232). The first-run frame, the size grip and the scroll bands were matched in milestone 0.7.1 (L9.437,
-  L9.439); the window's own 1–2 px cut at its right and bottom is still open (#241).
+  ends 1 px lower (MFC moves by the drag distance, egui to the pointer; L9.284). (The main window's other entries of
+  this list — the merge bar, the frame lines, the first-run frame — went with the old window in 0.8.0.)
 - **Where it shows**: only when the two programs are compared pixel by pixel; layout and behaviour are the same.
 - **Why it isn't fixed**: each is a pixel with no visible effect, and several come from fonts and egui's pointer model;
   the project rule accepts small visual differences.
@@ -151,20 +137,6 @@ maintainer), **issue**.
   than a behaviour a user relies on.
 - **Decided**: 2026-11-27, the controller (triage of old issues).
 - **Issue**: [#206](https://github.com/dmytrobsp/fastview-rea/issues/206).
-
-## The «Стиль» looks other than the default
-
-- **What differs**: of the original's nine «Стиль» looks, the default (Office 2007 Blue) is matched pixel by pixel.
-  The other three Office 2007 looks (Black, Silver, Aqua) use derived or Blue colours in a few parts — pane captions,
-  the frame's splitter bands and border, the MDI tab group edge, the document strip's ▾ band, the application menu's
-  panel (L9.186, L9.232, L9.234, L9.263, L9.265, L9.341). The five older looks (Windows 2000, XP, Office XP, Office 2003,
-  VS 2005) have their base colours matched, but their hot and pressed faces, active pane caption, menus, dialogs and
-  panel details are drawn flat or in Office 2007 colours (L9.223).
-- **Where it shows**: only after switching «Стиль» away from the default, in those states and parts.
-- **Why it isn't fixed**: a large amount of per-look pixel capture for looks that the planned light / dark themes and
-  modern look (#91, #92) are meant to replace.
-- **Decided**: 2026-11-27, the controller (triage of old issues).
-- **Issues**: [#19](https://github.com/dmytrobsp/fastview-rea/issues/19), [#20](https://github.com/dmytrobsp/fastview-rea/issues/20).
 
 ## MSVCR120's number parsing in the last bit
 
@@ -199,15 +171,6 @@ maintainer), **issue**.
 - **Why it isn't fixed**: no such system is available to test a fix on, and the releases are long unsupported.
 - **Decided**: 2026-11-27, the controller (triage of old issues).
 - **Issue**: [#85](https://github.com/dmytrobsp/fastview-rea/issues/85).
-
-## A pressed caption button
-
-- **What differs**: the original's caption buttons are Windows 11's own, which may show a pressed face while the mouse
-  button is held on them; ours draws the hover face for a held press too (checked on a real desktop, 2026-11-27).
-- **Where it shows**: only while the mouse button is held on a caption button.
-- **Why it isn't fixed**: a transient look with no effect on behaviour; not worth a clone measurement.
-- **Decided**: 2026-11-27, the controller (triage of open issues).
-- **Issue**: [#253](https://github.com/dmytrobsp/fastview-rea/issues/253).
 
 ## `.osc` records can't be opened or saved
 
@@ -251,16 +214,6 @@ maintainer), **issue**.
 - **Decided**: 2026-11-30, the controller with the user.
 - **Issue**: [#281](https://github.com/dmytrobsp/fastview-rea/issues/281).
 
-## The quick-access toolbar's split button
-
-- **What differs**: while the pointer is over the arrow of the quick-access toolbar's print split button, the original
-  lights the print part too, with a pale partner face beside the arrow's gold one; ours lights the arrow only (clone,
-  milestone 0.7.2).
-- **Where it shows**: only while the pointer is over that arrow.
-- **Why it isn't fixed**: a hover look with no effect on behaviour.
-- **Decided**: 2026-11-30, the controller with the user.
-- **Issue**: [#299](https://github.com/dmytrobsp/fastview-rea/issues/299).
-
 ## One turned ellipse at a plane's scale step
 
 - **What differs**: a turned ellipse's plane extent follows GDI's Bézier flattening, modelled from clone probes: 150 of
@@ -272,32 +225,13 @@ maintainer), **issue**.
 - **Decided**: 2026-11-30, the controller with the user.
 - **Issue**: [#272](https://github.com/dmytrobsp/fastview-rea/issues/272).
 
-## The first dock pane's height at 175 %
+## The quick-analysis sheet's first focus
 
-- **What differs**: at 175 % on a first run, the first dock pane under the ribbon ends one device pixel higher in ours
-  than in the original, in a maximised and in a normal window; the ribbon, the MDI area's top and the status bar are
-  equal, and 100 / 125 / 150 / 200 % are equal (clone, milestone 0.7.2).
-- **Where it shows**: one pixel row at the pane's bottom edge, at that one scale.
-- **Why it isn't fixed**: not worth the work for one pixel at one scale.
-- **Decided**: 2026-12-01, the user.
-- **Issue**: [#310](https://github.com/dmytrobsp/fastview-rea/issues/310).
-
-## A zoomed diagram's dock pane edge
-
-- **What differs**: on a zoomed diagram, the dock pane's right edge is two dark pixel columns in the original and one
-  dark and one white column in ours (clone, milestone 0.7.2).
-- **Where it shows**: one pixel column of the pane's frame.
-- **Why it isn't fixed**: a frame pixel with no effect on behaviour.
-- **Decided**: 2026-12-01, the user.
-
-## The oscillogram's corner square, the quick-analysis sheet's first focus
-
-- **What differs**: the square under the oscillogram's vertical scroll bar is gray 236 in ours, 240 in the original;
-  the quick-analysis sheet opens with no control focused in ours, while the original focuses the page's first control
-  (on page 543, «Ia») (clone, milestone 0.7.2).
-- **Where it shows**: one shade of gray in a small square; the first Tab or arrow key after the sheet opens (from
-  nothing in ours, from the first control in the original).
-- **Why it isn't fixed**: the user's decision: neither is wanted.
+- **What differs**: the quick-analysis sheet opens with no control focused in ours, while the original focuses the
+  page's first control (on page 543, «Ia») (clone, milestone 0.7.2).
+- **Where it shows**: the first Tab or arrow key after the sheet opens (from nothing in ours, from the first control
+  in the original).
+- **Why it isn't fixed**: the user's decision: not wanted.
 - **Decided**: 2026-12-01, the user.
 
 ## Scroll bars: unmeasured thumbs and corner, the catch-up after a stall

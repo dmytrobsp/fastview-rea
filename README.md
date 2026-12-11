@@ -31,13 +31,13 @@ channels).
   the original's executable (34 maps, ~350 handlers); each handler's behaviour was then
   decompiled — click regions, selection rules, enable/check (CMDUI) rules,
   wheel and key handling, painting.
-- **Window**: tabbed MDI documents (OneNote-style tabs), the Office-2007
-  ribbon built in the original's element order, diagram **docking panes**
-  beside the always-visible oscillogram (Векторная | Круговая |
-  Дифференциальная tab group, Частотная below), bars under the ribbon
-  (merge), six-pane status bar.
+- **Window**: record tabs, diagram **docking panes** beside the
+  always-visible oscillogram (vector | R/X | differential tab group,
+  frequency below), the merge bar, a status bar with a field per shown
+  visor. Its looks are CASTOR's own since 0.8.0 (see below); the behaviour
+  is the original's.
 - **Oscillogram view**: sample-indexed power-of-two zoom anchored on визир 1,
-  fixed 93/20 px lanes, per-channel min..max scaling, every sample drawn,
+  per-channel min..max scaling, every sample drawn,
   five визиры placed on press and dragged when grabbed (no drag-to-pan), the
   original's wheel modifiers / keys / cursor shapes, time ruler and Δt band,
   stats panel fitted to the names, channel selection driving the context
@@ -46,9 +46,13 @@ channels).
 - **Dialogs**: Каналы, Коэффициенты, file parameters, program settings,
   Проводник (modal finder), comment and colour dialogs.
 
-The look is a faithful egui rendering of the Office-2007 theme, not a
-pixel-identical GDI clone (that would need native Win32/MFC and drop
-Linux/macOS); proprietary bitmaps are replaced by clean-room drawings.
+**The look is CASTOR's own** (milestone 0.8.0): the maintainer's layout, with
+its own title bar and a one-row ribbon, one flat light style, Inter and Roboto
+Mono, our own icon set, and the graph and the diagrams scaled with the display.
+The interface is in Ukrainian and English from editable language files
+(`languages/` in the settings folder; a template is written on first run), and
+more languages can be added from it. Every deliberate difference from the
+original is listed in [`docs/IMPROVEMENTS.md`](docs/IMPROVEMENTS.md).
 
 ## What the tool does
 
@@ -135,11 +139,12 @@ crates/
     views.rs       diagram/readout helpers (scales, SI units, formats)
   fastview-gui/  egui/eframe app
     app.rs         documents, commands, state     main.rs   frame, bars
-    ribbon.rs      ribbon, app menu, QAT          theme.rs icons.rs
+    ribbon.rs      title bar, ribbon, app menu     theme.rs icons.rs
+    i18n/ langs.rs   language files (lang/*.ftl), user languages
     lanes.rs oscgeom.rs chansel.rs comments.rs   oscillogram view
     views.rs diagram.rs diagram_ui.rs popmenu.rs  diagram panes
     dialogs.rs chandlg.rs recdlg.rs finder.rs quick_ui.rs merge_ui.rs
-    persist.rs     settings (characteristics, View, MRU, look)
+    persist.rs     settings (characteristics, View, MRU, language)
 tools/           msgmaps.py (message-map inventory), index.py, symbols_export.py, …
 index/           factual indexes + symbol list (addresses, ids, names)
 ```
@@ -189,8 +194,7 @@ where ours differs on purpose, [`docs/IMPROVEMENTS.md`](docs/IMPROVEMENTS.md)
 says why. What is left — known differences, residuals, new work — is in
 [GitHub Issues](https://github.com/dmytrobsp/fastview-rea/issues); the
 current state is [`docs/PROGRESS.md`](docs/PROGRESS.md). Known gaps include:
-native `.sto` reading (no sample file ships), the original's bitmaps (logo,
-icons — replaced by our own drawings) and GDI's exact glyphs. Every change
+native `.sto` reading (no sample file ships) and GDI's exact glyph rendering. Every change
 keeps `cargo clippy` warning-free on Linux and the Windows target and
 `cargo test --workspace` green (`tools/gates.sh`), including headless tests
 of the whole window; CI builds Linux, Windows and macOS.
