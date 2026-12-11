@@ -2038,12 +2038,12 @@ mod tests {
         app.dispatch(Command::Demo);
         let letter = spool::Paper { name: "Letter".into(), mm: (215.9, 279.4), margins: [4.23, 5.08, 4.23, 6.35] };
         let shown = |app: &mut App, zoom: f32| {
-            crate::dpi::set_zoom(zoom);
+            app.set_area_zoom(zoom);
             app.preview_open_with(0, letter.clone(), None);
             let job = app.print.preview.as_ref().unwrap().job.clone();
             let fonts = app.print.fonts.clone();
             let canvas = app.preview_canvas(&fonts, &job, 0, true, [300, 400]);
-            crate::dpi::set_zoom(1.0);
+            app.set_area_zoom(1.0);
             (job.plan.zoom, canvas.px)
         };
         assert!(!app.print.setup.at_100, "off by default");

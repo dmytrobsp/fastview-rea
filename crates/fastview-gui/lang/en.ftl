@@ -992,7 +992,7 @@ print-page-one = Page { $page }
 print-pages = Pages { $first }-{ $last }
 
 # The "Print at 100 %" checkbox of the print dialog and the print window: the channel pages are then printed as at the
-# 100 % channel-area scale (no on-screen scale, panel width or lane heights).
+# 100 % channel-area scale (no on-screen scale, panel width or per-lane heights).
 print-at-100 = Print at 100 %
 
 # The five "Diagram" ticks of the print dialog and the print window.

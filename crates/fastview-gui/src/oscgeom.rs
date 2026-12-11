@@ -7,7 +7,7 @@
 use crate::app::TimeUnit;
 
 /// Pixels per sample at `f = 1.0` on this thread: 25 at 100 %, times the work-area scale `k·zoom` (display scale times
-/// ribbon item 35); print runs under `with_dpi(96)`, where it is exactly 25. Every x <-> sample mapping goes through it.
+/// ribbon item 35); a printed page runs at display scale 100 % with the screen's item 35 (25 times item 35), or at exactly 25 under «Print at 100 %». Every x <-> sample mapping goes through it.
 pub fn px_per_sample() -> f64 {
     25.0 * f64::from(crate::dpi::kz())
 }
@@ -150,7 +150,7 @@ pub fn view_width_at_creation(area_w: f32, area_h: f32, lanes_h: f32, band: f32,
 }
 
 /// Initial scale of a new view (`0x45ab70`): the stored `View/XScale`, by default twice the fit scale at 25 px a sample
-/// (the 100 % fit, whatever the work-area scale: a fresh view and its printed page do not depend on it).
+/// (the 100 % fit, whatever the work-area scale: a fresh view's scale does not depend on it; the printed page follows the scale the view has).
 pub fn initial_scale(stored: Option<f64>, width: f32, n: usize) -> f64 {
     stored.unwrap_or_else(|| 2.0 * fit_scale_at(width, n, 25.0))
 }

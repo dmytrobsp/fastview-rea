@@ -406,7 +406,7 @@ pub fn panel_cap(view_w: f32) -> f32 {
 }
 
 /// The panel on the screen: the width the mouse gave (`set`, 100 % units, `View/PanelWidth`) at the channel area's
-/// scale within the cap, else [`panel_width_in`]. The printout never has one: a page lays the header out by itself.
+/// scale within the cap, else [`panel_width_in`]. A printed page takes the same width unless «Print at 100 %» is on (then the automatic one).
 pub fn panel_width_set(doc: &Doc, view_w: f32, set: Option<f32>) -> f32 {
     match set {
         Some(w) => crate::dpi::zs(w.max(crate::lanesize::PANEL_DRAG_MIN)).min(panel_cap(view_w)),

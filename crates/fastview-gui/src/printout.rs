@@ -213,6 +213,16 @@ pub struct Paged {
     pub ruler_before: Vec<Option<f32>>,
 }
 
+/// A printed lane never grows past what one page holds beside its ruler (`page_h - band - 1`): a lane dragged taller
+/// than a page, or made so by a large item-35 scale, would otherwise move to the next page and still overrun it, with
+/// the next lane drawn over its rest (#395). The curves scale to the lane height.
+pub fn cap_lanes(rows: &mut [Row], band: f32, page_h: f32) {
+    let cap = (page_h - band - 1.0).max(1.0);
+    for r in rows {
+        r.h = r.h.min(cap);
+    }
+}
+
 pub fn paged_tops(heights: &[f32], band: f32, p: f32) -> Paged {
     let mut out = Paged { tops: Vec::new(), bg_tops: Vec::new(), ruler_before: Vec::new() };
     let (mut y, mut limit) = (0.0f32, p);
@@ -344,7 +354,7 @@ impl App {
     pub fn osc_plan(&self, di: usize, dev: &Device, setup: &PageSetup) -> OscPlan {
         // A page is laid out at the display scale 100 %, whatever the screen's, and at the screen's channel-area scale,
         // panel width and lane heights unless «Print at 100 %» is on (#395).
-        let (zoom, panel_w, lane_factors) = if setup.at_100 { (1.0, None, false) } else { (crate::dpi::zoom(), self.panel_w, true) };
+        let (zoom, panel_w, lane_factors) = if setup.at_100 { (1.0, None, false) } else { (self.area_zoom, self.panel_w, true) };
         crate::dpi::with_dpi_zoom(96, zoom, || self.osc_plan_100(di, dev, setup, OscPlan { client_w: 0.0, page_h: 0.0, pages: 0, zoom, panel_w, lane_factors }))
     }
 
@@ -353,10 +363,10 @@ impl App {
         let rmar = dev.margin_rect(setup);
         let k = dev.k();
         let band = g::ruler_h() + if d.diff_band { g::diff_band_h() } else { 0.0 };
-        let rows = lanes::lane_layout_with(d, self.y_analog, scale.lane_factors);
+        let mut rows = lanes::lane_layout_with(d, self.y_analog, scale.lane_factors);
         // The view's client width, the vertical bar left out (`GetClientRect`, as #47 / #250 on screen): the bar the view
         // would have at 100 %. The whole layout of the screen (both bars, the panel, the visible samples) is asked again
-        // here under `with_dpi(96)` from the view's full rectangle alone, so neither bar the screen shows, at its display
+        // here at display scale 100 % (`with_dpi_zoom`) from the view's full rectangle alone, so neither bar the screen shows, at its display
         // and channel-area scale, changes the printed page.
         let from_view = self.view_rects.filter(|(full, _)| full.width() > 1.0).map(|(full, _)| {
             let content: f32 = rows.iter().map(|r| r.h).sum();
@@ -372,6 +382,7 @@ impl App {
         let (w_scr, h_scr) = ((rmar.width() / k).floor().max(1.0), (rmar.height() / k).floor().max(1.0));
         let r = w_scr / client_w;
         let page_h = (h_scr / r).floor().max(1.0);
+        cap_lanes(&mut rows, band, page_h);
         let heights: Vec<f32> = rows.iter().map(|r| r.h).collect();
         OscPlan { client_w, page_h, pages: osc_page_count(&heights, band, page_h), ..scale }
     }
@@ -474,7 +485,7 @@ impl App {
         // `y_off`: the band's top within the slice, when the slice is drawn in bands.
         let dy = -(slice as f32) * plan.page_h - y_off;
         let total = plan.pages as f32 * plan.page_h;
-        let rows: Vec<Row> = lanes::lane_layout_with(doc, self.y_analog, plan.lane_factors);
+        let mut rows: Vec<Row> = lanes::lane_layout_with(doc, self.y_analog, plan.lane_factors);
         let left_w = crate::laneheader::panel_width_set(doc, plan.client_w, plan.panel_w);
         let n = doc.osc.sample_count();
         let f = doc.xscale.unwrap_or(1.0);
@@ -484,6 +495,7 @@ impl App {
         // on screen). It can lie past the print width's last screenful when the print's client width differs.
         let first = doc.first.min(n.saturating_sub(1));
         let band = g::ruler_h() + if doc.diff_band { g::diff_band_h() } else { 0.0 };
+        cap_lanes(&mut rows, band, plan.page_h);
         let heights: Vec<f32> = rows.iter().map(|r| r.h).collect();
         let paged = paged_tops(&heights, band, plan.page_h);
         let image = Rect::from_min_max(Pos2::new(x0, dy), Pos2::new(right, dy + total));
@@ -1989,8 +2001,8 @@ mod dump {
         }
     }
 
-    /// The panel width and the lane-height drag under way are screen state: a printed page lays the header out by its
-    /// own width (design §3.7), so the same page comes out with and without them.
+    /// Under «Print at 100 %» the panel width and the lane-height drag under way are screen state: the page lays the
+    /// header out by its own width (design §3.7), so the same page comes out with and without them.
     #[test]
     fn the_panel_width_and_a_drag_in_progress_do_not_change_a_page_printed_at_100() {
         crate::dpi::set(96);
@@ -2124,7 +2136,7 @@ mod dump {
         app.pane_canvas.push((crate::app::Pane::Frequency, Rect::from_min_size(Pos2::ZERO, Vec2::new(1300.0, 200.0))));
         // `FV_PRINT_ZOOM=1.5` (item 35), `FV_PRINT_AT_100=1` («Print at 100 %») and `FV_PRINT_PNG=<file.png>` (the first
         // page as a picture, 120 dpi sheet) for looking at a page (#395).
-        crate::dpi::set_zoom(std::env::var("FV_PRINT_ZOOM").ok().and_then(|z| z.parse().ok()).unwrap_or(1.0));
+        app.set_area_zoom(std::env::var("FV_PRINT_ZOOM").ok().and_then(|z| z.parse().ok()).unwrap_or(1.0));
         let setup = PageSetup { at_100: std::env::var("FV_PRINT_AT_100").is_ok_and(|v| v == "1"), ..PageSetup::default() };
         let dev = Device::sheet(&setup, 150.0);
         let job = app.print_job(0, dev, setup);
@@ -2671,8 +2683,8 @@ mod dump {
 
     fn drawn_at(dpi: u32, zoom: f32, screen: Vec2, xscale: Option<f64>) -> App {
         crate::dpi::set(dpi);
-        crate::dpi::set_zoom(zoom);
         let mut app = App::new();
+        app.set_area_zoom(zoom);
         app.dispatch(Command::Demo);
         if xscale.is_some() {
             app.docs[0].xscale = xscale;
@@ -2888,7 +2900,7 @@ mod dump {
     #[test]
     fn a_dragged_panel_width_and_lane_height_reach_the_page_unless_printed_at_100() {
         let screen = Vec2::new(1200.0, 1500.0);
-        let off = PageSetup::default();
+        let off = PageSetup { portrait: false, ..PageSetup::default() };
         let on = PageSetup { at_100: true, ..PageSetup::default() };
         let at = |panel: Option<f32>, factor: Option<f32>, setup: PageSetup| {
             let mut app = drawn_at(96, 1.0, screen, Some(1.0));
@@ -2902,12 +2914,12 @@ mod dump {
         };
         let (plain_plan, plain) = at(None, None, off);
         let (wide_plan, wide) = at(Some(auto + 60.0), None, off);
-        let (tall_plan, tall) = at(None, Some(1.5), off);
+        let (tall_plan, tall) = at(None, Some(4.0), off);
         assert_eq!(wide_plan.panel_w, Some(auto + 60.0));
         assert!(wide != plain, "the dragged panel width is on the page");
-        assert!(tall != plain && tall_plan.pages >= plain_plan.pages, "the dragged lane height is on the page");
+        assert!(tall != plain && tall_plan.pages > plain_plan.pages, "the dragged lane height is on the page and takes more pages: {} / {}", tall_plan.pages, plain_plan.pages);
         let (_, wide_on) = at(Some(auto + 60.0), None, on);
-        let (_, tall_on) = at(None, Some(1.5), on);
+        let (_, tall_on) = at(None, Some(4.0), on);
         let (plan_on, plain_on) = at(None, None, on);
         assert_eq!((plan_on.panel_w, plan_on.lane_factors), (None, false));
         assert!(wide_on == plain_on, "printed at 100 %: the automatic panel width");
@@ -2939,5 +2951,96 @@ mod dump {
         // The margins the page setup returns keep it.
         let old = PageSetup { at_100: true, ..PageSetup::default() };
         assert!(printmath::setup_from_result(&old, [1000; 4], None, (210.0, 297.0)).at_100);
+    }
+
+    /// A lane taller than a page (item 35 = 200 %, landscape, a lane dragged to five times the height) is cut to what
+    /// one page holds beside its ruler: it starts on page 1, the next lane starts below its end and on a page, and no
+    /// lane overruns the one after it.
+    #[test]
+    fn a_lane_taller_than_a_page_is_cut_to_one_page() {
+        let off = PageSetup { portrait: false, ..PageSetup::default() };
+        let mut app = drawn_at(96, 2.0, Vec2::new(1200.0, 900.0), Some(1.0));
+        app.docs[0].set_height_factor(crate::app::ChanKey::Analog(0), Some(5.0));
+        let dev = Device::sheet(&off, 110.0);
+        let plan = app.osc_plan(0, &dev, &off);
+        let band = crate::dpi::with_dpi_zoom(96, plan.zoom, || g::ruler_h() + if app.docs[0].diff_band { g::diff_band_h() } else { 0.0 });
+        let tall = crate::dpi::with_dpi_zoom(96, plan.zoom, || lanes::lane_layout_with(&app.docs[0], app.y_analog, true)[0].h);
+        let cap = plan.page_h - band - 1.0;
+        assert!(tall > cap, "the lane is taller than a page: {tall} against {cap}");
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, 0, 0.0));
+        // The lane separators (full-width LINE hairlines) of the whole stacked image, top to bottom.
+        let mut seps: Vec<f32> = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::LINE) && points[0].y == points[1].y && points[0].x == 0.0 && points[1].x == plan.client_w => Some(points[0].y),
+            _ => None,
+        }).collect();
+        seps.dedup();
+        let total = plan.pages as f32 * plan.page_h;
+        let (paged, hs) = {
+            let mut rows = crate::dpi::with_dpi_zoom(96, plan.zoom, || lanes::lane_layout_with(&app.docs[0], app.y_analog, true));
+            cap_lanes(&mut rows, band, plan.page_h);
+            let hs: Vec<f32> = rows.iter().map(|r| r.h).collect();
+            (paged_tops(&hs, band, plan.page_h), hs)
+        };
+        assert_eq!((paged.tops[0], hs[0]), (0.0, cap), "page 1 holds the first lane, cut to the page");
+        assert_eq!(plan.pages, osc_page_count(&hs, band, plan.page_h), "the plan counts the cut lanes");
+        for i in 0..hs.len() {
+            // The lane lies on a page and the painted image has its separator where the capped layout puts it.
+            assert!(paged.tops[i] + hs[i] <= total, "lane {i} lies on a page");
+            assert!(seps.contains(&(paged.tops[i] + hs[i] - 1.0)), "the painted separator of lane {i}: {seps:?}");
+            if i > 0 {
+                assert!(paged.tops[i] >= paged.tops[i - 1] + hs[i - 1] - 1.0, "lane {i} starts at or below the end of lane {}", i - 1);
+            }
+        }
+        // Printed at 100 % the same view needs no cut.
+        let on = PageSetup { at_100: true, ..off };
+        assert!(app.osc_plan(0, &Device::sheet(&on, 110.0), &on).pages <= plan.pages);
+    }
+
+    /// The diagram pages are the same with «Print at 100 %» on and off at item 35 = 150 %.
+    #[test]
+    fn the_diagram_pages_do_not_follow_the_channel_area_scale() {
+        let mut app = drawn_at(96, 1.5, Vec2::new(1200.0, 900.0), Some(1.0));
+        app.docs[0].print_ticks = [false, true, true, true, true];
+        let fonts = crate::app_fonts();
+        let page = |app: &mut App, at_100: bool| {
+            let setup = PageSetup { at_100, ..PageSetup::default() };
+            let job = app.print_job(0, Device::sheet(&setup, 110.0), setup);
+            assert_eq!(job.pages.len(), 4, "the four diagrams");
+            (0..4).map(|i| app.render_page(&fonts, &job, i, true)).collect::<Vec<_>>()
+        };
+        let off = page(&mut app, false);
+        let on = page(&mut app, true);
+        for (i, (a, b)) in off.iter().zip(&on).enumerate() {
+            assert_eq!(differing(a, b), 0, "diagram page {i}");
+        }
+    }
+
+    /// The box off: the plan still does not depend on either screen bar or on the display scale at item 35 = 200 %.
+    #[test]
+    fn the_plan_follows_neither_screen_bar_nor_display_scale_with_the_box_off() {
+        let screen = {
+            crate::dpi::set(96);
+            let probe = drawn_at(96, 2.0, Vec2::new(1200.0, 2000.0), Some(1.0));
+            let rows = lanes::lane_layout(&probe.docs[0], probe.y_analog);
+            let band = g::ruler_h() + g::diff_band_h();
+            Vec2::new(1200.0, rows.iter().map(|r| r.h).sum::<f32>() + band + 2.0 + 20.0 + 16.0)
+        };
+        let plan = |dpi: u32| {
+            let app = drawn_at(dpi, 2.0, screen, Some(1.0));
+            let (full, plot) = app.view_rects.expect("drawn");
+            let hbar = plot.bottom() < full.bottom();
+            let setup = PageSetup::default();
+            let plan = app.osc_plan(0, &Device::sheet(&setup, 110.0), &setup);
+            crate::dpi::set_zoom(1.0);
+            crate::dpi::set(96);
+            (format!("{plan:?}"), hbar)
+        };
+        let base = plan(96);
+        assert!(base.1, "the record does not fit at scale 1: the horizontal bar is on");
+        for dpi in [120, 144, 158] {
+            assert_eq!(plan(dpi).0, base.0, "the plan at {dpi} dpi");
+        }
     }
 }

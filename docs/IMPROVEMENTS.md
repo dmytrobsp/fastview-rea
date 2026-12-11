@@ -129,8 +129,8 @@ The original's pixel-parity tests of what these replace were rewritten or delete
   panel width dragged with the mouse, but never the Windows display scale, so a record prints the same on any PC. The print
   settings carry a checkbox «Друкувати в масштабі 100 %» («Print at 100 %», off by default, kept with the margins in the
   `Print Parameters` settings; in the print window on Windows and in the print dialog elsewhere): on, the pages are laid out
-  at item 35 = 100 %, the automatic panel width and the global lane height without the lanes' own factors. The diagram pages
-  are not affected (they still follow the system dpi, #370). A copied picture is what the screen shows (#395). Reason: at 150–200 % the original's channel text and lines are too
+  at item 35 = 100 %, the automatic panel width and the global lane height without the lanes' own factors; a lane never prints taller than a page (#395). The diagram pages
+  are not affected (they still follow the system dpi, #370). Save to PDF uses the remembered setting. A copied picture is what the screen shows. Reason: at 150–200 % the original's channel text and lines are too
   small to read (the maintainer, #155, #354).
 
 ## Records (COMTRADE, #8)
