@@ -202,5 +202,5 @@ The revised design was approved («Затверджую, починай»).
   per-lane heights and the panel width the user dragged — but not the Windows display scale, so a record prints the same
   on any PC. The print settings get a checkbox «Print at 100 %» (off by default; remembered with the other print
   settings): when on, the page is printed as before this decision (item 35 = 100 %, the automatic panel width, the
-  lanes' default heights, 25 px per sample at the view's scale). The diagram pages are not affected (item 35 does not
+  lanes' heights without their per-lane factors — the view's vertical and time scales stay — and 25 px per sample). The diagram pages are not affected (item 35 does not
   scale them).
