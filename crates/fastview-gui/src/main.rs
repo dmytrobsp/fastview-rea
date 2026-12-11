@@ -31,6 +31,7 @@ mod kept_bar;
 mod keytips;
 mod sysclip;
 mod lanecmd;
+mod lanesize;
 mod laneheader;
 mod lanes;
 mod mdi;
@@ -676,12 +677,14 @@ fn window_placement(st: &persist::Store) -> Option<(egui::Rect, bool)> {
 }
 
 /// The bundled faces (`assets/fonts/README.md`: sources, versions, licences, what each lacks): Inter for the
-/// interface (Regular, and SemiBold as the family "bold"), Roboto Mono for the monospace text (Regular, Italic),
+/// interface (Regular, and SemiBold as the family "bold"), Roboto Mono for the monospace text (Regular, Italic, and
+/// Bold as the family "mono-bold": the channel names),
 /// DejaVu Sans as the last fallback for the symbols neither has (maths signs, box drawing, a few arrows).
 const INTER: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
 const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf");
 const ROBOTO_MONO: &[u8] = include_bytes!("../../../assets/fonts/RobotoMono-Regular.ttf");
 const ROBOTO_MONO_ITALIC: &[u8] = include_bytes!("../../../assets/fonts/RobotoMono-Italic.ttf");
+const ROBOTO_MONO_BOLD: &[u8] = include_bytes!("../../../assets/fonts/RobotoMono-Bold.ttf");
 const DEJAVU: &[u8] = include_bytes!("../../../assets/fonts/DejaVuSans.ttf");
 
 /// A font whose size is its em, as GDI's: egui scales a face by its `hhea` ascent − descent and rounds that height to
@@ -716,10 +719,11 @@ fn em_sized(bytes: &[u8]) -> egui::FontData {
 
 /// The window's fonts, every bundled face em-sized (`em_sized`): Inter then DejaVu Sans for the proportional family,
 /// Roboto Mono, Inter, DejaVu Sans for the monospace one (Roboto Mono has no subscript digits, arrows or triangles),
-/// Inter SemiBold first for the family "bold", Roboto Mono Italic first for "mono-italic".
+/// Inter SemiBold first for the family "bold", Roboto Mono Italic first for "mono-italic", Roboto Mono Bold first for
+/// "mono-bold" (the channel names in the headers).
 fn app_fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
-    for (name, bytes) in [("inter", INTER), ("inter-semibold", INTER_SEMIBOLD), ("roboto-mono", ROBOTO_MONO), ("roboto-mono-italic", ROBOTO_MONO_ITALIC)] {
+    for (name, bytes) in [("inter", INTER), ("inter-semibold", INTER_SEMIBOLD), ("roboto-mono", ROBOTO_MONO), ("roboto-mono-italic", ROBOTO_MONO_ITALIC), ("roboto-mono-bold", ROBOTO_MONO_BOLD)] {
         fonts.font_data.insert(name.to_owned(), em_sized(bytes));
     }
     fonts.font_data.insert("dejavu".to_owned(), egui::FontData::from_static(DEJAVU));
@@ -734,6 +738,7 @@ fn app_fonts() -> egui::FontDefinitions {
     put(egui::FontFamily::Monospace, &["roboto-mono", "inter", "dejavu"]);
     put(egui::FontFamily::Name("bold".into()), &["inter-semibold", "inter", "dejavu"]);
     put(egui::FontFamily::Name("mono-italic".into()), &["roboto-mono-italic", "inter", "dejavu"]);
+    put(egui::FontFamily::Name("mono-bold".into()), &["roboto-mono-bold", "inter", "dejavu"]);
     fonts
 }
 
@@ -7050,6 +7055,162 @@ mod window_tests {
         assert!(w.app.doc_list_open, "its list is open");
     }
 
+    /// Two tab groups side by side, the demo record in each: every group's view is drawn each frame, so a lane-grip
+    /// drag, still click or double click in the active group must act on the active group's document only (not on the
+    /// document of the group drawn before it), with the active group on the left and on the right.
+    #[test]
+    fn a_lane_grip_acts_only_on_its_own_groups_document() {
+        use app::ChanKey;
+        use egui::PointerButton::Primary;
+        for active_left in [false, true] {
+            for mode in ["drag", "still", "double"] {
+                let case = format!("active left {active_left}, {mode}");
+                let mut w = Win::new();
+                w.app.dispatch(app::Command::Demo);
+                w.idle(2);
+                w.app.new_group_after(1, 0, true);
+                w.idle(3);
+                assert_eq!(w.app.group_count(), 2, "{case}");
+                let a = if active_left { w.app.docs.iter().position(|d| d.mdi_group == 0) } else { w.app.docs.iter().position(|d| d.mdi_group == 1) }.unwrap();
+                let o = 1 - a;
+                w.app.active = Some(a);
+                w.app.touch_front();
+                for (i, d) in w.app.docs.iter_mut().enumerate() {
+                    d.selection.clear();
+                    if i == a {
+                        d.chans[0].height = Some(1.3);
+                        d.chans[1].height = Some(0.9);
+                        d.selection = [ChanKey::Analog(0), ChanKey::Analog(1)].into_iter().collect();
+                    }
+                }
+                w.idle(3);
+                assert_eq!(w.app.active, Some(a), "{case}");
+                let (_, client) = w.app.view_rects.expect("the active group's view");
+                let rows = lanes::lane_layout(&w.app.docs[a], w.app.y_analog);
+                let at = Pos2::new(client.left() + 50.0, client.top() + rows[0].h - 1.0);
+                if mode == "double" {
+                    let ev = |pressed| egui::Event::PointerButton { pos: at, button: Primary, pressed, modifiers: Default::default() };
+                    w.run(vec![egui::Event::PointerMoved(at)]);
+                    w.run(vec![ev(true)]);
+                    w.run(vec![ev(false)]);
+                    w.run(vec![ev(true)]);
+                    w.run(vec![ev(false)]);
+                    w.idle(2);
+                } else {
+                    w.press(Primary, at, if mode == "still" { at } else { at + Vec2::new(0.0, 30.0) });
+                }
+                let (da, dother) = (&w.app.docs[a], &w.app.docs[o]);
+                assert!(dother.chans[0].height.is_none() && dother.chans[1].height.is_none(), "{case}: the other group's document keeps its heights");
+                assert!(dother.selection.is_empty(), "{case}: and its selection");
+                if mode == "double" {
+                    assert_eq!((da.chans[0].height, da.chans[1].height), (None, None), "{case}: the double click reset both selected lanes");
+                } else if mode == "still" {
+                    assert_eq!((da.chans[0].height, da.chans[1].height), (Some(1.3), Some(0.9)), "{case}: a click changes no height");
+                    assert_eq!(da.selection, [ChanKey::Analog(0)].into_iter().collect(), "{case}: the click selected the lane under it");
+                    assert_eq!(w.app.last_grip.as_ref().map(|g| g.doc), Some(da.serial), "{case}: the kept grip is the active document's");
+                } else {
+                    assert!(da.chans[0].height.is_some_and(|f| f > 1.3) && da.chans[1].height == da.chans[0].height, "{case}: the active document's selected lanes took the dragged height");
+                }
+            }
+        }
+    }
+
+    /// The other pointer drags with two tab groups (the demo record in each): a visor drag, a comment drag, the zoom
+    /// rectangle, a pasted lane dragged in time and a channel drag that reorders the lanes, each in the active group
+    /// (on the left and on the right), act on the active group's document only; the other document is untouched.
+    /// (Before, the group drawn first followed the drag too: its visor and comment moved, it took the rectangle's
+    /// zoom and the active one did not, and the channel drag carried the other record's number, so its drop was
+    /// refused.)
+    #[test]
+    fn pointer_drags_act_only_on_their_own_groups_document() {
+        use app::ChanKey;
+        use egui::PointerButton::Primary;
+        for active_left in [false, true] {
+            for mode in ["visor", "comment", "rect", "paste", "reorder"] {
+                let case = format!("active left {active_left}, {mode}");
+                let mut w = Win::new();
+                w.app.dispatch(app::Command::Demo);
+                w.idle(2);
+                w.app.new_group_after(1, 0, true);
+                w.idle(3);
+                let a = w.app.docs.iter().position(|d| d.mdi_group == usize::from(!active_left)).unwrap();
+                let o = 1 - a;
+                for i in [o, a] {
+                    w.app.active = Some(i);
+                    w.app.touch_front();
+                    let d = w.app.active_doc_mut().unwrap();
+                    d.selection.clear();
+                    d.v_shown[0] = true;
+                    d.main_cursor = d.first + 20;
+                    if mode == "comment" {
+                        let k = d.first + 40;
+                        d.comments.push(comments::Comment::new(comments::CommentKind::Moment { pos: k }));
+                    }
+                    if mode == "paste" {
+                        d.selection = [ChanKey::Analog(1)].into_iter().collect();
+                        w.app.copy_channels_for_merge();
+                        w.app.paste_channels_for_merge();
+                    }
+                }
+                w.idle(3);
+                assert_eq!(w.app.active, Some(a), "{case}");
+                let (_, client) = w.app.view_rects.expect("the active group's view");
+                let d = &w.app.docs[a];
+                let rows = lanes::lane_layout(d, w.app.y_analog);
+                let top = |li: usize| client.top() + rows[..li].iter().map(|r| r.h).sum::<f32>();
+                let pps = oscgeom::px_per_sample() * d.xscale.unwrap();
+                let xk = |k: usize| client.left() + w.app.view_left + ((k - d.first) as f64 * pps).trunc() as f32;
+                let mid0 = top(0) + rows[0].h / 2.0;
+                let first = d.first;
+                // What a drag can change in a document.
+                let state = |w: &Win, i: usize| {
+                    let d = &w.app.docs[i];
+                    format!("{} {:?} {:?} {:?} {}", d.main_cursor, d.chans.iter().map(|c| c.window.is_some()).collect::<Vec<_>>(), d.comments.iter().map(|c| format!("{:?}", c.kind)).collect::<Vec<_>>(), d.chans.iter().map(|c| c.order).collect::<Vec<_>>(), d.merge_offset)
+                };
+                let (before_a, before_o) = (state(&w, a), state(&w, o));
+                match mode {
+                    "visor" => w.press(Primary, Pos2::new(xk(first + 20), mid0), Pos2::new(xk(first + 20) + 80.0, mid0)),
+                    "comment" => w.press(Primary, Pos2::new(xk(first + 40), mid0), Pos2::new(xk(first + 40) + 80.0, mid0)),
+                    "rect" => {
+                        w.app.rect_zoom = app::RectZoom::Armed;
+                        let x = xk(first + 60) + 3.0;
+                        w.press(Primary, Pos2::new(x, mid0 - 20.0), Pos2::new(x, mid0 + 20.0));
+                    }
+                    "paste" => {
+                        let p = rows.iter().position(|r| matches!(r.key, ChanKey::Computed(j) if w.app.docs[a].computed[j].formula == merge_ui::PENDING)).expect("the pasted lane");
+                        let y = top(p) + rows[p].h / 2.0;
+                        w.press(Primary, Pos2::new(xk(first + 70) + 3.0, y), Pos2::new(xk(first + 70) + 83.0, y));
+                    }
+                    _ => {
+                        // Lane 2 dragged by its header onto the border between lanes 0 and 1.
+                        w.app.docs[a].selection = [ChanKey::Analog(2)].into_iter().collect();
+                        w.idle(2);
+                        let from = Pos2::new(client.left() + 50.0, top(2) + rows[2].h / 2.0);
+                        let to = Pos2::new(client.left() + 50.0, top(1) + 1.0);
+                        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: Primary, pressed, modifiers: Default::default() };
+                        w.run(vec![egui::Event::PointerMoved(from)]);
+                        w.run(vec![ev(from, true)]);
+                        w.run(vec![egui::Event::PointerMoved(from + Vec2::new(0.0, 8.0))]);
+                        w.run(vec![egui::Event::PointerMoved(to)]);
+                        w.run(vec![egui::Event::PointerMoved(to)]);
+                        w.run(vec![ev(to, false)]);
+                        w.idle(3);
+                    }
+                }
+                assert_ne!(state(&w, a), before_a, "{case}: the active document followed the drag");
+                assert_eq!(state(&w, o), before_o, "{case}: the other group's document is untouched");
+                if mode == "rect" {
+                    assert!(w.app.docs[a].chans[0].window.is_some(), "{case}: the active document took the zoom");
+                }
+                if mode == "reorder" {
+                    let d = &w.app.docs[a];
+                    let lanes: Vec<ChanKey> = lanes::lane_layout(d, w.app.y_analog).iter().map(|r| r.key).take(3).collect();
+                    assert_eq!(lanes, [ChanKey::Analog(0), ChanKey::Analog(2), ChanKey::Analog(1)], "{case}: lane 2 moved between lanes 0 and 1");
+                }
+            }
+        }
+    }
+
     /// «Коэффициенты» (DIALOG 477): the buttons have no WS_GROUP, so with the
     /// list before them they make one span: ↑ from ОК focuses the list (clone),
     /// not Отмена (#25).
@@ -8449,6 +8610,54 @@ mod window_tests {
             }
             pass += 1;
             app.frame_ui(ctx)
+        };
+        let c = match native {
+            Some(native) => raster::render_native(size, native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), passes, paint),
+            None => raster::render_input(size, 1.0, Some(&fonts), passes, paint),
+        };
+        let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        std::fs::write(path, util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+    }
+
+    /// `FV_LANES_DUMP=<file.png>`: the channel area alone (demo record, own fonts) at `FV_WINDOW_NATIVE` and
+    /// `FV_WINDOW_ZOOM`, `FV_WINDOW_SIZE` device pixels, in the state `FV_LANES_STATE`: `plain` (default), `resize` (a lane's
+    /// bottom border dragged down, the button held), `panel` (the panel's right edge dragged right, held) or `drop` (a
+    /// channel dragged near the border between two lanes: the insertion line).
+    #[test]
+    fn lanes_dump() {
+        let Ok(path) = std::env::var("FV_LANES_DUMP") else { return };
+        let native = std::env::var("FV_WINDOW_NATIVE").ok().and_then(|s| s.parse::<f32>().ok());
+        chrome_dpi(native);
+        let _lang = i18n::isolate();
+        let mut app = demo(&[]);
+        if let Some(p) = std::env::var("FV_WINDOW_ZOOM").ok().and_then(|s| s.parse::<u16>().ok()) {
+            app.dispatch(app::Command::AreaScale(p));
+        }
+        let size = std::env::var("FV_WINDOW_SIZE").ok().and_then(|s| s.split_once(',').map(|(x, y)| Vec2::new(x.trim().parse().unwrap_or(1280.0), y.trim().parse().unwrap_or(720.0)))).unwrap_or(Vec2::new(1280.0, 720.0));
+        let state = std::env::var("FV_LANES_STATE").unwrap_or_default();
+        let rows = lanes::lane_layout(app.active_doc().unwrap(), app.y_analog);
+        let left = laneheader::panel_width_in(app.active_doc().unwrap(), size.x);
+        let top = |li: usize| rows[..li].iter().map(|r| r.h).sum::<f32>();
+        let grip = |li: usize| Pos2::new(left / 2.0, top(li + 1) - dpi::zs(1.0));
+        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let mut passes: Vec<Vec<egui::Event>> = vec![vec![], vec![]];
+        let mut drag = |from: Pos2, to: Pos2| {
+            passes.push(vec![egui::Event::PointerMoved(from), ev(from, true)]);
+            for k in 1..=24 {
+                passes.push(vec![egui::Event::PointerMoved(from + (to - from) * (k as f32 / 24.0))]);
+            }
+            passes.extend([vec![], vec![]]);
+        };
+        match state.as_str() {
+            "resize" => drag(grip(1), grip(1) + Vec2::new(0.0, dpi::zs(50.0))),
+            "panel" => drag(Pos2::new(left - dpi::zs(1.0), dpi::zs(120.0)), Pos2::new(left + dpi::zs(80.0), dpi::zs(120.0))),
+            "drop" => drag(Pos2::new(left / 2.0, top(0) + rows[0].h / 2.0), Pos2::new(left / 2.0, top(2) + dpi::zs(4.0))),
+            _ => passes.push(vec![]),
+        }
+        let fonts = app_fonts();
+        let paint = |ctx: &egui::Context| {
+            egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.lanes_ui(ui));
+            app.finish_drag_cursor(ctx);
         };
         let c = match native {
             Some(native) => raster::render_native(size, native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), passes, paint),

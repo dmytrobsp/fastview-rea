@@ -71,6 +71,8 @@ pub struct ViewSnap {
     pub y_analog: i32,
     pub ruler: i32,
     pub grid: bool,
+    /// `View/PanelWidth` (ours): the channel panel's width at 100 %, set by dragging its edge; absent = automatic.
+    pub panel_w: Option<i32>,
 }
 
 /// `Codepage`: the loader stores the guess `0x459e60` (`0x450d56`) — 1
@@ -146,8 +148,17 @@ fn from_colorref(v: u32) -> egui::Color32 {
 /// name (`NameColor`, a COLORREF as `%i`), each present only while set. A file without them reads as the defaults.
 const KEY_LANE_HEIGHT: &str = "LaneHeight";
 const KEY_NAME_COLOR: &str = "NameColor";
+/// A lane's place in the order the mouse gave the analog-kind lanes (`LaneOrder`, a whole number; the lanes sort by it,
+/// the ones without it after the ones that have it).
+const KEY_LANE_ORDER: &str = "LaneOrder";
 
-fn write_view_extras(sec: &mut SetNode, height: Option<f32>, name: Option<egui::Color32>) {
+fn write_view_extras(sec: &mut SetNode, height: Option<f32>, name: Option<egui::Color32>, order: Option<i32>) {
+    match order {
+        Some(o) => sec.set_int(KEY_LANE_ORDER, o),
+        None => {
+            sec.attrs.remove(KEY_LANE_ORDER);
+        }
+    }
     match height {
         Some(h) => sec.set_str(KEY_LANE_HEIGHT, &h.to_string()),
         None => {
@@ -162,10 +173,11 @@ fn write_view_extras(sec: &mut SetNode, height: Option<f32>, name: Option<egui::
     }
 }
 
-fn read_view_extras(sec: &SetNode) -> (Option<f32>, Option<egui::Color32>) {
+fn read_view_extras(sec: &SetNode) -> (Option<f32>, Option<egui::Color32>, Option<i32>) {
     let height = sec.attrs.contains_key(KEY_LANE_HEIGHT).then(|| sec.get_dbl(KEY_LANE_HEIGHT, 0.0) as f32).filter(|h| h.is_finite() && *h > 0.0).map(|h| h.clamp(0.08, 12.0));
     let name = sec.attrs.contains_key(KEY_NAME_COLOR).then(|| from_colorref(sec.get_int(KEY_NAME_COLOR, 0) as u32));
-    (height, name)
+    let order = sec.attrs.contains_key(KEY_LANE_ORDER).then(|| sec.get_int(KEY_LANE_ORDER, 0)).filter(|o| *o >= 0);
+    (height, name, order)
 }
 
 /// Formula channels (the calculation manager `doc+0x190` holds only these;
@@ -570,7 +582,7 @@ impl Doc {
                 custom_color: self.chans[i].custom_color.then(|| colorref(self.chans[i].color)),
             };
             recset::write_channel(t.section_mut(&key), &rec);
-            write_view_extras(t.section_mut(&key), self.chans[i].height, self.chans[i].name_color);
+            write_view_extras(t.section_mut(&key), self.chans[i].height, self.chans[i].name_color, self.chans[i].order);
             if print {
                 recset::write_net_freq_stand_in(t.section_mut(&key), &a.own_freq, a.own_freq_gen);
             } else {
@@ -590,7 +602,7 @@ impl Doc {
                 custom_color: self.dig(k).color.map(colorref),
             };
             recset::write_channel(t.section_mut(&key), &rec);
-            write_view_extras(t.section_mut(&key), None, self.dig(k).name_color);
+            write_view_extras(t.section_mut(&key), None, self.dig(k).name_color, None);
         }
         for (j, c) in self.computed.iter().enumerate() {
             if print && !is_formula(c) {
@@ -639,7 +651,7 @@ impl Doc {
                 custom_color: c.custom_color.then(|| colorref(c.color)),
             };
             recset::write_channel(t.section_mut(&key), &rec);
-            write_view_extras(t.section_mut(&key), c.height, c.name_color);
+            write_view_extras(t.section_mut(&key), c.height, c.name_color, c.order);
             if let Some(Ok(a)) = pending.then(|| self.pending_of(j).map(|p| &p.pasted.channel)).flatten() {
                 if print {
                     recset::write_net_freq_stand_in(t.section_mut(&key), &a.own_freq, a.own_freq_gen);
@@ -838,7 +850,7 @@ impl Doc {
                 if let Some(c) = r.custom_color {
                     (d.chans[i].color, d.chans[i].custom_color) = (from_colorref(c), true);
                 }
-                (d.chans[i].height, d.chans[i].name_color) = read_view_extras(&sec);
+                (d.chans[i].height, d.chans[i].name_color, d.chans[i].order) = read_view_extras(&sec);
             } else {
                 let k = i - na;
                 let cur = ChannelRec {
@@ -921,7 +933,7 @@ impl Doc {
             if let Some(v) = r.custom_color {
                 (c.color, c.custom_color) = (from_colorref(v), true);
             }
-            (c.height, c.name_color) = read_view_extras(&sec);
+            (c.height, c.name_color, c.order) = read_view_extras(&sec);
             // A non-empty AliasName becomes the shown name (`0x427d20`: `0x427e1d`–`0x427e66`, the same for a formula
             // channel as for a file one; #256), the definition's name kept as its key (`ch+0x64`). Nothing refuses a
             // name another channel has: the reader compares only with the empty string.
@@ -1189,6 +1201,7 @@ impl App {
             y_analog: self.y_analog.round() as i32,
             ruler: i32::from(crate::persist::ruler_state(self.time_unit)),
             grid: self.show_grid,
+            panel_w: self.panel_w.map(|w| w.round() as i32),
         }
     }
 
@@ -1210,6 +1223,7 @@ impl App {
         self.y_analog = s.y_analog as f32;
         self.time_unit = crate::persist::time_unit(s.ruler.clamp(0, 255) as u8).unwrap_or(TimeUnit::Milli);
         self.show_grid = s.grid;
+        self.panel_w = s.panel_w.map(|w| w as f32);
     }
 
     fn read_view_snap(d: &Doc) -> ViewSnap {
@@ -1223,6 +1237,7 @@ impl App {
             y_analog: v.y_analog,
             ruler: v.ruler_state,
             grid: v.sells,
+            panel_w: t.section("View").and_then(|s| s.attrs.get("PanelWidth")).map(|w| recset::wtoi(w)).filter(|w| *w > 0),
         }
     }
 
@@ -1261,6 +1276,14 @@ impl App {
                     }
                     if now.grid != old.grid {
                         v.set_bool("Sells", now.grid);
+                    }
+                    if now.panel_w != old.panel_w {
+                        match now.panel_w {
+                            Some(w) => v.set_int("PanelWidth", w),
+                            None => {
+                                v.attrs.remove("PanelWidth");
+                            }
+                        }
                     }
                     self.docs[ai].set.modified = true;
                     self.setfile.sync = Some((ai, now));
@@ -2356,6 +2379,62 @@ mod tests {
         let mut old = App::new();
         let oi = open(&mut old, &cfg);
         assert!(old.docs[oi].chans.iter().all(|c| c.height.is_none() && c.name_color.is_none()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_lane_order_survives_save_and_reopen_and_an_old_file_reads_in_the_records_order() {
+        let dir = temp_dir("lane_order");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        let di = open(&mut app, &cfg);
+        let order = |a: &App, i: usize| crate::lanes::lane_layout(&a.docs[i], 93.0).iter().map(|r| r.key).collect::<Vec<_>>();
+        let own = order(&app, di);
+        assert!(own.len() >= 4 && app.docs[di].chans.iter().all(|c| c.order.is_none()));
+        assert!(app.docs[di].move_lanes(&[own[2]], 0), "the third lane goes to the top");
+        let moved = order(&app, di);
+        assert_ne!(moved, own);
+        app.track_settings();
+        assert!(app.docs[di].set.modified, "the order marks the document");
+        assert!(app.save_active());
+        let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
+        assert!(text.matches("LaneOrder=").count() >= 4, "{text}");
+        let mut back = App::new();
+        let bi = open(&mut back, &cfg);
+        assert_eq!(order(&back, bi), moved, "the reopened record has the order");
+        // An old file (no LaneOrder): the record's own order.
+        let stripped: String = text.split("LaneOrder=").enumerate().map(|(n, part)| if n == 0 { part.to_owned() } else { part.split_once(' ').map_or(String::new(), |(_, rest)| format!(" {rest}")) }).collect();
+        assert!(!stripped.contains("LaneOrder"));
+        std::fs::write(dir.join("rec.set"), stripped).unwrap();
+        let mut old = App::new();
+        let oi = open(&mut old, &cfg);
+        assert_eq!(order(&old, oi), own, "a file without the key loads in the record's order");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_panel_width_survives_save_and_reopen_and_is_dropped_when_automatic_again() {
+        let dir = temp_dir("panel_width");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        let di = open(&mut app, &cfg);
+        app.track_settings();
+        assert_eq!(app.panel_w, None, "a record without the key has the automatic width");
+        app.panel_w = Some(333.0);
+        app.track_settings();
+        assert!(app.docs[di].set.modified, "the width marks the document");
+        assert!(app.save_active());
+        let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
+        assert!(text.contains("PanelWidth=\"333\""), "{text}");
+        let mut back = App::new();
+        let _ = open(&mut back, &cfg);
+        back.track_settings();
+        assert_eq!(back.panel_w, Some(333.0));
+        back.panel_w = None;
+        back.track_settings();
+        assert!(back.save_active());
+        let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
+        assert!(!text.contains("PanelWidth"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

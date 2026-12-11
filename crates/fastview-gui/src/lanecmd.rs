@@ -249,7 +249,7 @@ impl Doc {
         }
     }
 
-    fn set_height_factor(&mut self, k: ChanKey, f: Option<f32>) {
+    pub(crate) fn set_height_factor(&mut self, k: ChanKey, f: Option<f32>) {
         match k {
             ChanKey::Analog(i) => {
                 if let Some(c) = self.chans.get_mut(i) {

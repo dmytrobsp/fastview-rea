@@ -354,6 +354,8 @@ pub struct ChanView {
     /// The lane's own height as a factor of the global `y_analog` (`None`: follows it): set by the vertical zoom
     /// buttons on selected lanes, cleared by «Повернути до початкового розміру» (design §2.1, 33 / 36).
     pub height: Option<f32>,
+    /// The lane's place in the order the mouse gave the lanes (`None`: the record's own order; see `lanesize`).
+    pub order: Option<i32>,
     /// The colour of the channel's name in its header (`None`: [`NAME_COLOR`]).
     pub name_color: Option<egui::Color32>,
 }
@@ -410,6 +412,7 @@ impl ChanView {
             merged_after: None,
             custom_color: false,
             height: None,
+            order: None,
             name_color: None,
         }
     }
@@ -485,6 +488,8 @@ pub struct Computed {
     pub own_rate: f64,
     /// As [`ChanView::height`].
     pub height: Option<f32>,
+    /// As [`ChanView::order`].
+    pub order: Option<i32>,
     /// As [`ChanView::name_color`].
     pub name_color: Option<egui::Color32>,
 }
@@ -538,6 +543,7 @@ impl Computed {
             custom_color: false,
             own_rate: 0.0,
             height: None,
+            order: None,
             name_color: None,
         }
     }
@@ -2058,6 +2064,18 @@ pub struct App {
     pub vizir_drag: Option<crate::lanes::VizDrag>,
     /// Analog lane height `View/YAnalogSize` (global, persisted).
     pub y_analog: f32,
+    /// The channel panel's width as the mouse set it, at 100 % (`View/PanelWidth`, per document like the other `View`
+    /// keys); `None`: the content's width.
+    pub panel_w: Option<f32>,
+    /// A lane-height drag and a panel-width drag under way (`lanesize`).
+    pub lane_resize: Option<crate::lanesize::LaneResize>,
+    pub panel_resize: Option<crate::lanesize::PanelResize>,
+    /// The last grip click, for the double click after it.
+    pub last_grip: Option<crate::lanesize::LastGrip>,
+    /// The document (`Doc::serial`) whose view started the pointer drag under way (a visor, a comment, a pasted
+    /// lane in time, the zoom rectangle, the channel drag's arming): with several tab groups every group's view is
+    /// drawn each frame, and only that document's view follows the drag. `None`: any view (as set by tests).
+    pub drag_doc: Option<u64>,
     /// The channel-area scale (ribbon item 35) as a factor, 1.0 = 100 %: the source of truth, mirrored into
     /// `dpi::zoom` by [`App::set_area_zoom`] at start-up and on every change (tests use `dpi::with_zoom` and never
     /// read this).
@@ -2441,6 +2459,11 @@ impl App {
             level_edit: None,
             vizir_drag: None,
             y_analog: crate::oscgeom::Y_ANALOG_DEFAULT,
+            panel_w: None,
+            lane_resize: None,
+            panel_resize: None,
+            last_grip: None,
+            drag_doc: None,
             area_zoom: 1.0,
             xscale_pref: None,
             rename_edit: None,
@@ -3555,6 +3578,8 @@ impl App {
     /// repaints (`0x45bf0f`); our derived caches (flagged values, RMS,
     /// phasors, pending lanes) are rebuilt from the restored record.
     fn restore(d: &mut Doc, s: DocSnapshot) {
+        // The lanes' heights and places are view state outside the undo history: an undo does not take them back.
+        let view = d.lane_view_state();
         d.osc = s.osc;
         d.chans = s.chans;
         d.computed = s.computed;
@@ -3565,6 +3590,7 @@ impl App {
         d.name_raw = s.name_raw;
         d.loose_defs = s.loose_defs;
         d.def_order = s.def_order;
+        d.put_lane_view_state(&view);
         d.sel_anchor = None;
         let last = d.osc.time.len().saturating_sub(1);
         for k in [&mut d.main_cursor, &mut d.aux_cursor, &mut d.v3_cursor, &mut d.first] {
