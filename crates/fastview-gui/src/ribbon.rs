@@ -29,18 +29,33 @@ fn title_row() -> bool {
 }
 
 /// The title bar's height in pixels at `dpi`: the standard Windows caption, as the system gives it to other programs
-/// (the maintainer, 2026-12-11) — the caption (`SM_CYCAPTION`) plus the sizing frame (`SM_CYSIZEFRAME`) plus the
-/// border padding (`SM_CXPADDEDBORDER`), each at that DPI (`GetSystemMetricsForDpi`). This is the sum custom-frame
-/// programs use for the top frame extension (Microsoft's `GetSystemMetrics` reference and the custom-title-bar
-/// discussions on Microsoft Q&A, "The title bar still appears even though I handled WM_NCCALCSIZE"); at 96 dpi it is
-/// 31. Off Windows: 32 pt scaled by the display.
+/// (the maintainer, 2026-12-11): the caption (`SM_CYCAPTION`) plus the sizing frame (`SM_CYSIZEFRAME`) plus the
+/// border padding (`SM_CXPADDEDBORDER`), each at that DPI. Chromium's custom frame uses the same sum
+/// (`BrowserFrameViewWin::TitlebarHeight` in chrome/browser/ui/views/frame/browser_frame_view_win.cc: the caption
+/// metric plus `FrameTopBorderThickness`) and Windows Terminal's non-client island takes the resize band from
+/// `SM_CXPADDEDBORDER` + `SM_CYSIZEFRAME` (`_GetResizeHandleHeight` in NonClientIslandWindow.cpp). 31 at 96 dpi.
+/// `GetSystemMetricsForDpi` is resolved at run time (a static import would stop the exe on Windows before 10 1607,
+/// as `main.rs`'s `dyn_dpi` explains); where it is missing, `GetSystemMetrics` (the system DPI's metrics, which the
+/// chrome's DPI is there), and failing that 32 pt scaled by the display, as off Windows. The value is cached per DPI.
 pub(crate) fn system_caption_px(dpi: u32) -> f32 {
+    thread_local! {
+        static CACHE: std::cell::Cell<(u32, f32)> = const { std::cell::Cell::new((0, 0.0)) };
+    }
+    let (d, v) = CACHE.with(|c| c.get());
+    if d == dpi {
+        return v;
+    }
+    let v = compute_caption_px(dpi);
+    CACHE.with(|c| c.set((dpi, v)));
+    v
+}
+
+fn compute_caption_px(dpi: u32) -> f32 {
     #[cfg(windows)]
     {
-        use windows_sys::Win32::UI::HiDpi::GetSystemMetricsForDpi;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{SM_CXPADDEDBORDER, SM_CYCAPTION, SM_CYSIZEFRAME};
-        // SAFETY: a pure query of system metrics.
-        let v = unsafe { [SM_CYCAPTION, SM_CYSIZEFRAME, SM_CXPADDEDBORDER].map(|m| GetSystemMetricsForDpi(m, dpi)) };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXPADDEDBORDER, SM_CYCAPTION, SM_CYSIZEFRAME};
+        let metrics = [SM_CYCAPTION, SM_CYSIZEFRAME, SM_CXPADDEDBORDER];
+        let v = metrics.map(|m| crate::dyn_dpi::system_metric_for_dpi(m, dpi).unwrap_or_else(|| unsafe { GetSystemMetrics(m) }));
         if v.iter().all(|&x| x > 0) {
             return v.iter().sum::<i32>() as f32;
         }
@@ -682,30 +697,34 @@ impl App {
 // ---------------- the window's buttons ----------------
 
 /// A caption button's glyph, drawn as the picture has it: minimise a line, maximise a square (restore two), close a
-/// cross; 1.5 pt strokes in `ink`.
+/// cross; 1.5 pt strokes in `ink`. The glyphs follow the button's height `r.height()` like the system's (10 px in a
+/// 31 px caption): the cross and the square have the half-size h/6, the restore pair h/7.5, the line is
+/// h/3 wide.
 fn caption_glyph(p: &egui::Painter, r: egui::Rect, k: u8, max: bool, ink: Color32) {
     let st = egui::Stroke::new(1.5f32, ink);
     let c = r.center();
+    let h = r.height();
     match (k, max) {
         (0, _) => {
-            let d = s(8.5);
+            let d = (h / 6.0).round();
             p.line_segment([c + egui::vec2(-d, -d), c + egui::vec2(d, d)], st);
             p.line_segment([c + egui::vec2(d, -d), c + egui::vec2(-d, d)], st);
         }
         (1, false) => {
-            let d = s(7.5);
+            let d = (h / 6.0).round();
             p.rect_stroke(egui::Rect::from_center_size(c, egui::Vec2::splat(2.0 * d)), 0.0, st);
         }
         (1, true) => {
-            let d = s(6.0);
-            let back = egui::Rect::from_center_size(c + egui::vec2(s(1.5), -s(1.5)), egui::Vec2::splat(2.0 * d));
-            let front = egui::Rect::from_center_size(c + egui::vec2(-s(1.5), s(1.5)), egui::Vec2::splat(2.0 * d));
-            p.line_segment([back.left_top() + egui::vec2(s(3.0), 0.0), back.right_top()], st);
-            p.line_segment([back.right_top(), back.right_bottom() - egui::vec2(0.0, s(3.0))], st);
+            let d = (h / 7.5).round();
+            let o = (h / 30.0).round().max(1.0);
+            let back = egui::Rect::from_center_size(c + egui::vec2(o, -o), egui::Vec2::splat(2.0 * d));
+            let front = egui::Rect::from_center_size(c + egui::vec2(-o, o), egui::Vec2::splat(2.0 * d));
+            p.line_segment([back.left_top() + egui::vec2(o * 2.0, 0.0), back.right_top()], st);
+            p.line_segment([back.right_top(), back.right_bottom() - egui::vec2(0.0, o * 2.0)], st);
             p.rect_stroke(front, 0.0, st);
         }
         _ => {
-            let w = s(13.0);
+            let w = (h / 6.0).round();
             p.line_segment([c + egui::vec2(-w, 0.0), c + egui::vec2(w, 0.0)], st);
         }
     }
@@ -1315,7 +1334,8 @@ mod tests {
             }
             assert!(recorded(&s3.ctx, 5).is_none(), "{dpi}: Diagrams still a drop-down");
             // Step 4: the arrows.
-            let mut s4 = Rig::new(demo_app(), px(items::total_width(&n, &diag) - 1.0).floor().max(px(866.0) / 1.0 - 1.0));
+            assert!(items::total_width(&n, &diag) > 866.0, "the window's minimum is below the last step");
+            let mut s4 = Rig::new(demo_app(), px(items::total_width(&n, &diag) - 1.0).floor());
             assert!(items::plan(items::total_width(&n, &diag) - 1.0).scrolls);
             let before = s4.rect(24).left();
             let wpx = s4.size.x;
@@ -1325,7 +1345,7 @@ mod tests {
         crate::dpi::set(96);
     }
 
-    /// A 2178 px window at 165 %: the full ribbon (1335 pt = 2203 px) does not fit, so Diagrams is one drop-down and
+    /// A 2178 px window at 165 %: the full ribbon (1335 pt = 2197 px at 158 dpi) does not fit, so Diagrams is one drop-down and
     /// Channels and Create are big.
     #[test]
     fn a_2178_window_at_165_percent_keeps_the_big_buttons() {
@@ -1399,6 +1419,29 @@ mod tests {
             assert!(c.w > 0);
             let r = crate::winframe::max_button().expect("published");
             assert_eq!((r[1], r[3]), (0, caption_h() as i32), "{d} dpi: the maximise button spans the caption");
+        }
+        crate::dpi::set(96);
+    }
+
+    /// The window's buttons' glyphs follow the caption height: their ink stays within 0.4 h of the button's height and
+    /// is not tiny (at least 0.2 h), for the cross, the square, the restore pair and the line, at 96 / 120 / 158 dpi.
+    #[test]
+    fn the_caption_glyphs_scale_with_the_row() {
+        let _g = i18n::isolate();
+        for d in [96u32, 120, 158] {
+            crate::dpi::set(d);
+            let (h, w) = (system_caption_px(d), caption_button_w());
+            for (k, max) in [(0u8, false), (1, false), (1, true), (2, false)] {
+                let rect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(w, h));
+                let c = crate::raster::render_input(egui::vec2(120.0, 120.0), 1.0, Some(&crate::app_fonts()), vec![vec![]; 3], |ctx| {
+                    egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| caption_glyph(ui.painter(), rect, k, max, Color32::BLACK));
+                });
+                let ink: Vec<(usize, usize)> = (0..c.h).flat_map(|y| (0..c.w).map(move |x| (x, y))).filter(|&(x, y)| c.px[y * c.w + x] != [255, 255, 255]).collect();
+                let (x0, x1) = (ink.iter().map(|p| p.0).min().unwrap(), ink.iter().map(|p| p.0).max().unwrap() + 1);
+                let (y0, y1) = (ink.iter().map(|p| p.1).min().unwrap(), ink.iter().map(|p| p.1).max().unwrap() + 1);
+                let (iw, ih) = ((x1 - x0) as f32, (y1 - y0) as f32);
+                assert!(iw.max(ih) <= 0.4 * h + 2.0 && iw.max(ih) >= 0.2 * h, "{d} dpi glyph {k}/{max}: ink {iw} x {ih} in a {w} x {h} button");
+            }
         }
         crate::dpi::set(96);
     }

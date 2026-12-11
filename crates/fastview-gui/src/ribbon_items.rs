@@ -279,7 +279,7 @@ pub struct Plan {
     pub narrow: bool,
     /// The groups collapsed into one drop-down each, indexed like [`groups`].
     pub collapsed: [bool; 5],
-    /// Step 3: the groups still do not fit, the ribbon scrolls with arrow buttons.
+    /// Step 4: the groups still do not fit, the ribbon scrolls with arrow buttons.
     pub scrolls: bool,
     /// The content's width in this plan.
     pub total: f32,
