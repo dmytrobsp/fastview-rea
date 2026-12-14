@@ -4,16 +4,18 @@ The current state, in short. This page is rewritten when things change, never ap
 What happened before is in the milestones' ledgers ([milestones/](milestones/README.md)), the record of the original
 ([original/](original/README.md)), [history/](history/) and `git log`.
 
-Last rewritten: 2026-12-11 (CASTOR, milestone 0.8.0 in its final stage; latest release v0.7.3).
+Last rewritten: 2026-12-14 (CASTOR 0.8.0 released; no milestone open).
 
 ## Latest release
 
-- **v0.7.3**, 2026-12-03: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.7.3). Linux x86-64,
-  Windows x86-64 and macOS (universal) archives. Vector printing through the Windows print window (live preview, the
-  print-status window with a cancel button), the system page setup, «Сохранить в PDF…» on every platform with a page
-  range and paper, anti-aliased previews, Microsoft Print to PDF kept vector; the ОМП feature removed; the About entry
-  moved, the parameters bar removed; floating diagrams' drag and resize; mis-encoded channel names; the merge lag.
-  14 issues.
+- **v0.8.0**, 2026-12-14: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.8.0). Linux x86-64,
+  Windows x86-64 and macOS (universal) archives. The program renamed CASTOR (#344); the maintainer's layout and one flat
+  light look (#92): an own title bar, a one-row ribbon that scrolls when narrow, record tabs, bold channel names, state
+  markers, lanes and the panel resized and lanes reordered with the mouse; Ukrainian and English from language files
+  with user languages (#348); the graph, the time axis and the diagrams scaled with the display, and a channel-area
+  scale (#155, #354); printing that follows the on-screen choices with a «Print at 100 %» checkbox (#395); the inline
+  rename (#393); context menus, renames and drags tied to their record with two tab groups (#399). 13 issues.
+- v0.7.3, 2026-12-03: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.7.3).
 - v0.7.2, 2026-12-01: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.7.2).
 
 ## Where the reconstruction stands
@@ -31,19 +33,10 @@ Last rewritten: 2026-12-11 (CASTOR, milestone 0.8.0 in its final stage; latest r
 
 ## In flight
 
-- **Milestone 0.8.0** ([plan and ledger](milestones/0.8.0.md); branch `milestone/0.8.0`), final stage. It holds:
-  - the original's maker, logo, site and the original's name removed everywhere, the program named CASTOR (#344);
-  - the new layout the maintainer drew (#92): an own title bar, a one-row ribbon with its own icon set, record tabs, a
-    new channel header (state markers for -DC / -1 / RMS, discrete bars, per-lane heights, -A / -D / -C, name and curve
-    colours), a status bar with a field per shown visor, one flat light style (the nine «Стиль» looks, the orb and the
-    quick-access toolbar are gone; no dark theme, #91 closed), Inter and Roboto Mono;
-  - the interface in Ukrainian and English from language files, user languages from a template, the bundled demo record
-    and library in both languages (#348); Russian interface text removed;
-  - the graph and the diagrams scaled with the display, and the channel-area scale drop-down, ribbon item 35 (#155,
-    #354);
-  - the print follow-ups #341–#343 and `.gitattributes` (#345).
-- Left before the merge: the maintainer's word to merge into `main`; then a release (the maintainer's word).
-- The repository rename to `castor` is the owner's action (our account has no admin right).
+- No milestone is open. The next one is proposed to the maintainer from the topics below; nothing is created on GitHub
+  until they agree.
+- The repository rename to `castor` is the owner's action (our account has no admin right); the old-name links that
+  remain after it are #388.
 
 ## Next topics
 
