@@ -1,28 +1,63 @@
 //! Geometry of the oscillogram view, as the original computes it (ledger
 //! L9.4, `docs/original/specs/ui-behaviour.md` §3): a sample-indexed horizontal scale
-//! (first visible sample, power-of-two `f`, 25 px per sample at `f = 1`),
+//! (first visible sample, power-of-two `f`, `px_per_sample()` = 25·k·zoom px per sample at `f = 1`),
 //! fixed lane heights, the per-channel min..max amplitude mapping, the time
 //! ruler and the wheel zoom steps.
 
 use crate::app::TimeUnit;
 
-/// Pixels per sample at `f = 1.0`.
-pub const PX_PER_SAMPLE: f64 = 25.0;
-/// Height of a digital lane (`0x460290`).
-pub const DIGITAL_H: f32 = 20.0;
+/// Pixels per sample at `f = 1.0` on this thread: 25 at 100 %, times the work-area scale `k·zoom` (display scale times
+/// ribbon item 35); a printed page runs at display scale 100 % with the screen's item 35 (25 times item 35), or at exactly 25 under «Print at 100 %». Every x <-> sample mapping goes through it.
+pub fn px_per_sample() -> f64 {
+    25.0 * f64::from(crate::dpi::kz())
+}
+/// The height of a discrete row at 100 % (design §3.2). Read the row height through `lanecmd::digital_row_h`
+/// (scaled with the chrome), never this constant.
+pub const DIGITAL_H: f32 = 47.0;
 /// Default analog lane height `View/YAnalogSize`.
 pub const Y_ANALOG_DEFAULT: f32 = 93.0;
-/// Time ruler height at the bottom of the view.
-pub const RULER_H: f32 = 30.0;
+/// Time ruler height at the bottom of the view (30 at 100 %, then the channel area's scale).
+pub fn ruler_h() -> f32 {
+    crate::dpi::zs(30.0)
+}
 /// Extra height of the difference band (`doc+0x870`, 33033) above the ruler.
-pub const DIFF_BAND_H: f32 = 45.0;
-/// Vertical scroll per wheel notch.
+pub fn diff_band_h() -> f32 {
+    crate::dpi::zs(45.0)
+}
+/// Vertical scroll per wheel notch at 100 %.
 pub const WHEEL_NOTCH_PX: f32 = 120.0;
 
-/// The fit scale (`0x45c430`): start at 1.0 and halve while
-/// `width / (n·25) < f` — the largest power of two that shows the whole record.
+/// A wheel delta (pixels at 100 %) in the channel area's scale: a notch moves the same share of a lane at every scale.
+pub fn wheel_px(delta: f32) -> f32 {
+    delta * crate::dpi::zs(WHEEL_NOTCH_PX) / WHEEL_NOTCH_PX
+}
+
+/// The width of a thin line of the channel area (a zero line, a grid line, a separator, a visor, a comment's
+/// hairline, a marker's outline): whole device pixels, 1 / 2 / 2 / 2 / 2 at 100 / 150 / 165 / 175 / 200 % and 3 from
+/// 250 % (design §1: `zs(1)`).
+pub fn line_w() -> f32 {
+    crate::dpi::zs(1.0)
+}
+
+/// The y (or x) to hand `px_hline` / `px_vline` so that a line `w` wide covers the pixel rows `y.floor() ..` (for
+/// `w == 1` the coordinate itself, as before the scaling): the line is centred on its coordinate.
+pub fn px_at(y: f32, w: f32) -> f32 {
+    if w == 1.0 {
+        y
+    } else {
+        y.floor() + w / 2.0
+    }
+}
+
+/// The fit scale (`0x45c430`) at the current work-area scale: start at 1.0 and halve while
+/// `width / (n·px_per_sample()) < f` — the largest power of two that shows the whole record (the zoom-out's limit).
 pub fn fit_scale(width: f32, n: usize) -> f64 {
-    let ratio = f64::from(width) / (n.max(1) as f64 * PX_PER_SAMPLE);
+    fit_scale_at(width, n, px_per_sample())
+}
+
+/// [`fit_scale`] at `pps` pixels per sample at `f = 1` (25 at 100 %).
+pub fn fit_scale_at(width: f32, n: usize, pps: f64) -> f64 {
+    let ratio = f64::from(width) / (n.max(1) as f64 * pps);
     let mut f = 1.0f64;
     while ratio < f && f > 1e-12 {
         f *= 0.5;
@@ -114,15 +149,15 @@ pub fn view_width_at_creation(area_w: f32, area_h: f32, lanes_h: f32, band: f32,
     (area_w - step * k - 2.0 * m.border() - 4.0 - if vbar { m.scroll } else { 0.0 }).max(1.0)
 }
 
-/// Initial scale of a new view (`0x45ab70`): the stored `View/XScale`, by
-/// default twice the fit scale.
+/// Initial scale of a new view (`0x45ab70`): the stored `View/XScale`, by default twice the fit scale at 25 px a sample
+/// (the 100 % fit, whatever the work-area scale: a fresh view's scale does not depend on it; the printed page follows the scale the view has).
 pub fn initial_scale(stored: Option<f64>, width: f32, n: usize) -> f64 {
-    stored.unwrap_or_else(|| 2.0 * fit_scale(width, n))
+    stored.unwrap_or_else(|| 2.0 * fit_scale_at(width, n, 25.0))
 }
 
 /// Samples in view: `(width − left)/25/f − 1`.
 pub fn visible_count(width: f32, left: f32, f: f64) -> usize {
-    let v = (f64::from(width - left) / PX_PER_SAMPLE / f).floor() - 1.0;
+    let v = (f64::from(width - left) / px_per_sample() / f).floor() - 1.0;
     if v > 0.0 {
         v as usize
     } else {
@@ -144,14 +179,19 @@ pub fn zoom_out_max_first(n: usize, visible: usize) -> usize {
     n.saturating_sub(visible + 2)
 }
 
-/// x of sample `k`: `left + round((k − first)·25·f)`.
+/// [`x_of`] with the pixels per sample at this `f` (`px_per_sample() * f`) hoisted out of a per-sample loop.
+pub fn x_at(k: f64, first: usize, ppf: f64, left: f32) -> f32 {
+    left + ((k - first as f64) * ppf).round() as f32
+}
+
+/// x of sample `k`: `left + round((k − first)·px_per_sample()·f)`.
 pub fn x_of(k: f64, first: usize, f: f64, left: f32) -> f32 {
-    left + ((k - first as f64) * PX_PER_SAMPLE * f).round() as f32
+    left + ((k - first as f64) * px_per_sample() * f).round() as f32
 }
 
 /// Sample under `x`, rounded to the nearest (ties up) (`0x495980`).
 pub fn sample_at(x: f32, first: usize, f: f64, left: f32) -> i64 {
-    (f64::from(x - left) / (PX_PER_SAMPLE * f) + first as f64 + 0.5).floor() as i64
+    (f64::from(x - left) / (px_per_sample() * f) + first as f64 + 0.5).floor() as i64
 }
 
 /// Ctrl+wheel up (32802): `f ×2` while below 1.0, anchored on a визир:
@@ -215,7 +255,8 @@ pub fn level_y(v: f64, top: f32, h: f32, lo: f64, hi: f64, digital: bool) -> Opt
         return None;
     }
     let t = (v - lo) / (hi - lo);
-    let y = |f: f64| (!f.is_nan()).then(|| top + (f64::from(h) - 5.0 - f64::from(h - 10.0) * f).trunc() as f32);
+    let (m5, m10) = (crate::dpi::zs(5.0), crate::dpi::zs(10.0));
+    let y = |f: f64| (!f.is_nan()).then(|| top + (f64::from(h) - f64::from(m5) - f64::from(h - m10) * f).trunc() as f32);
     let hit = y(t);
     let draw = if digital { y(if t > 0.5 { 1.0 } else { 0.0 }) } else { hit };
     Some(LevelY { draw: draw?, hit })
@@ -238,38 +279,60 @@ pub fn digital_window(raw: &[bool]) -> (f64, f64) {
     (lo, hi)
 }
 
+/// The lane margins `value_y` keeps top and bottom (5 and 10 at 100 %), scaled once: read the thread-local scale once per
+/// lane or frame, not once per sample (`value_y_m`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ValueMargins {
+    pub m5: f32,
+    pub m10: f32,
+}
+
+impl ValueMargins {
+    pub fn now() -> Self {
+        Self { m5: crate::dpi::zs(5.0), m10: crate::dpi::zs(10.0) }
+    }
+}
+
 pub fn value_y(v: f64, top: f32, h: f32, min: f64, max: f64) -> f32 {
+    value_y_m(v, top, h, min, max, ValueMargins::now())
+}
+
+/// [`value_y`] with the margins given: the per-sample paths compute them once per lane.
+#[inline]
+pub fn value_y_m(v: f64, top: f32, h: f32, min: f64, max: f64, m: ValueMargins) -> f32 {
     // A NaN sample is placed as an infinite one: the lane painter converts the scaled offset with a truncation
     // (`0x429a43`, `0x429ade`, `0x429810`, `0x4298b0`) that gives the same indefinite integer for NaN and for
     // infinity, and no test of NaN lies between it and the Polyline / Ellipse calls (`0x429b4c`, `0x429b91`).
     // (A lane of nothing but NaN draws nothing at all: a lane-level rule, see `lanes::draw_series`'s callers.)
+    let ValueMargins { m5, m10 } = m;
     if max <= min {
         // The lane's middle in whole pixels (VM: a flat channel of a 93 px
         // lane on its row 46, not 46.5).
         return top + (h / 2.0).floor();
     }
-    let off = (v - min) * f64::from(h - 10.0) / (max - min);
+    let off = (v - min) * f64::from(h - m10) / (max - min);
     if !off.is_finite() {
         // An infinite value, or one on an infinite range (a zero ratio, #170): the original's float-to-int
         // conversion gives its "indefinite" 0x80000000, the row it makes wraps back to the baseline in GDI's
         // 16-bit coordinates, so the points sit on the lane's lowest row (clone).
-        return top + h - 5.0;
+        return top + h - m5;
     }
-    top + h - 5.0 - round_half_up(off) as f32
+    top + h - m5 - round_half_up(off) as f32
 }
 
 /// Inverse of [`value_y`] (`0x495b40`).
 pub fn y_value(y: f32, top: f32, h: f32, min: f64, max: f64) -> f64 {
-    if max == min || h <= 10.0 {
+    let (m5, m10) = (crate::dpi::zs(5.0), crate::dpi::zs(10.0));
+    if max == min || h <= m10 {
         return min;
     }
-    let off = f64::from(top + h - 5.0 - y);
+    let off = f64::from(top + h - m5 - y);
     if max < min {
         // A lane without a finite sample: the window is still (DBL_MAX, -DBL_MAX), the original divides the row by
         // (h - 10) / (max - min) (`0x495e47`–`0x495e5d`) and the span overflows to minus infinity (#244).
-        return off / (f64::from(h - 10.0) / (max - min)) + min;
+        return off / (f64::from(h - m10) / (max - min)) + min;
     }
-    min + off * (max - min) / f64::from(h - 10.0)
+    min + off * (max - min) / f64::from(h - m10)
 }
 
 /// A channel's vertical window zoom (`ch+0x114` on, window `+0x128` /
@@ -306,7 +369,7 @@ pub fn effective_range(min: f64, max: f64, window: Option<Window>, instantaneous
     }
 }
 
-/// One ruler tick: x, length, and whether it carries a label (every 4th).
+/// One ruler tick: x, length, and whether it carries a label (every `label_stride()`-th).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tick {
     pub i: usize,
@@ -315,22 +378,41 @@ pub struct Tick {
     pub labelled: bool,
 }
 
-/// Ticks every 25 px from the stats panel edge: length 10 / 5 / 7 / 5, a
-/// label on every 4th (`0x464350`).
+/// Every how many ticks a label stands: every 4th, at every scale (the pitch of the ticks and the labels grow together
+/// with the work-area scale, so the ruler looks the same at 100 % and at 165 % x 150 %).
+pub fn label_stride() -> usize {
+    4
+}
+
+/// The pitch of the ruler's ticks in pixels: 25 at f = 1 and 100 %, times the work-area scale (exact, not rounded: the
+/// sample mapping keeps its fractions).
+pub fn tick_pitch() -> f32 {
+    25.0 * crate::dpi::kz()
+}
+
+/// Ticks every [`tick_pitch`] pixels from the stats panel edge: length 10 / 5 / 7 / 5, a
+/// label on every `label_stride()`-th (`0x464350`).
 pub fn ruler_ticks(left: f32, width: f32) -> Vec<Tick> {
-    let n = ((width - left).max(0.0) / 25.0) as usize;
+    let stride = label_stride();
+    let pitch = tick_pitch();
+    let n = ((width - left).max(0.0) / pitch) as usize;
     (0..=n)
         .map(|i| Tick {
             i,
-            x: left + 25.0 * i as f32,
+            x: left + (pitch * i as f32).round(),
             len: match i % 4 {
-                0 => 10.0,
-                2 => 7.0,
-                _ => 5.0,
+                0 => crate::dpi::zs(10.0),
+                2 => crate::dpi::zs(7.0),
+                _ => crate::dpi::zs(5.0),
             },
-            labelled: i % 4 == 0,
+            labelled: i % stride == 0,
         })
         .collect()
+}
+
+/// The grid's x positions: the labelled major ticks of the ruler (design §3.4, as drawn), the plot's own edge left out.
+pub fn grid_xs(left: f32, width: f32) -> Vec<f32> {
+    ruler_ticks(left, width).into_iter().filter(|t| t.labelled && t.i > 0 && t.x < width).map(|t| t.x).collect()
 }
 
 /// The sample a ruler tick stands for: `first + i·⌊1/f⌋`.
@@ -384,22 +466,18 @@ pub fn time_of_day_text(x: f64) -> String {
 }
 
 /// A ruler label: time `t` (seconds) and sample `k`, both relative to the
-/// trigger, in the ruler unit; the unit is appended only to the first label
-/// (templates 386–388). `start_tod` = the record's start time of day for
+/// trigger, in the ruler unit; the unit follows every label
+/// (design §3.4, "value unit" under each major tick). `start_tod` = the record's start time of day for
 /// «Абсолютное время», which has no unit.
-pub fn ruler_label(unit: TimeUnit, t: f64, k: i64, first_label: bool, start_tod: f64) -> String {
+pub fn ruler_label(unit: TimeUnit, t: f64, k: i64, start_tod: f64) -> String {
     let (text, suffix) = match unit {
-        TimeUnit::Micro => (group_thousands(micros(t)), " мкс"),
-        TimeUnit::Milli => (group_thousands(round_half_up(micros(t) as f64 / 1000.0)), " мс"),
-        TimeUnit::Sec => (if t.abs() < 0.0005 { "0.000".to_string() } else { format!("{t:.3}") }, " с"),
-        TimeUnit::Absolute => (time_of_day_text(start_tod + micros(t) as f64 / 1e6), ""),
-        TimeUnit::Samples => (format!("{}", k + 1), ""),
+        TimeUnit::Micro => (group_thousands(micros(t)), format!(" {}", crate::i18n::tr("unit-us"))),
+        TimeUnit::Milli => (group_thousands(round_half_up(micros(t) as f64 / 1000.0)), format!(" {}", crate::i18n::tr("unit-ms"))),
+        TimeUnit::Sec => (if t.abs() < 0.0005 { "0.000".to_string() } else { format!("{t:.3}") }, format!(" {}", crate::i18n::tr("unit-s"))),
+        TimeUnit::Absolute => (time_of_day_text(start_tod + micros(t) as f64 / 1e6), String::new()),
+        TimeUnit::Samples => (format!("{}", k + 1), String::new()),
     };
-    if first_label {
-        format!("{text}{suffix}")
-    } else {
-        text
-    }
+    format!("{text}{suffix}")
 }
 
 /// A marker's label in the difference band (`0x466170`, not a difference):
@@ -615,10 +693,25 @@ mod tests {
         assert_eq!(lens, [10.0, 5.0, 7.0, 5.0, 10.0, 5.0, 7.0, 5.0, 10.0]);
         assert_eq!(t.iter().filter(|t| t.labelled).map(|t| t.x).collect::<Vec<_>>(), [125.0, 225.0, 325.0]);
         assert_eq!(tick_sample(10, 4, 0.25), 26);
-        assert_eq!(ruler_label(TimeUnit::Milli, 0.0123, 0, true, 0.0), "12 мс");
-        assert_eq!(ruler_label(TimeUnit::Micro, 1.2345678, 0, false, 0.0), "1 234 568");
-        assert_eq!(ruler_label(TimeUnit::Sec, 0.0004, 0, true, 0.0), "0.000 с");
-        assert_eq!(ruler_label(TimeUnit::Samples, 0.0, 41, true, 0.0), "42");
+        assert_eq!(ruler_label(TimeUnit::Milli, 0.0123, 0, 0.0), "12 мс");
+        assert_eq!(ruler_label(TimeUnit::Micro, 1.2345678, 0, 0.0), "1 234 568 мкс");
+        assert_eq!(ruler_label(TimeUnit::Sec, 0.0004, 0, 0.0), "0.000 с");
+        assert_eq!(ruler_label(TimeUnit::Samples, 0.0, 41, 0.0), "42");
+        // The grid sits on the labelled major ticks, the plot's edge left out.
+        assert_eq!(grid_xs(125.0, 330.0), [225.0, 325.0]);
+        assert_eq!(grid_xs(125.0, 330.0), t.iter().filter(|t| t.labelled && t.i > 0).map(|t| t.x).collect::<Vec<_>>());
+        // The pitch follows the work-area scale and the stride stays 4 at every scale: the same ruler, larger.
+        for (dpi, k) in [(96u32, 1.0f32), (120, 1.25), (158, 1.65), (192, 2.0)] {
+            crate::dpi::set(dpi);
+            let t = ruler_ticks(0.0, 1000.0);
+            crate::dpi::set(96);
+            let labelled: Vec<&Tick> = t.iter().filter(|t| t.labelled).collect();
+            assert!(labelled.iter().all(|t| t.i % 4 == 0) && labelled.len() == t.iter().filter(|t| t.i % 4 == 0).count(), "{dpi} dpi");
+            assert!((labelled[1].x - 100.0 * k).abs() < 1.0, "{dpi} dpi: {}", labelled[1].x);
+            assert_eq!(t.len(), (1000.0 / (25.0 * k)) as usize + 1, "{dpi} dpi: the ticks that fit");
+        }
+        // The units are keys.
+        assert!(ruler_label(TimeUnit::Micro, 0.001, 0, 0.0).ends_with("мкс") && ruler_label(TimeUnit::Milli, 0.5, 0, 0.0).ends_with("мс"));
     }
 
     #[test]
@@ -627,8 +720,8 @@ mod tests {
         // milliseconds half up (to 1000, as the original prints) and has no unit.
         let tod = fvb_core::comtrade::time_of_day("23:59:59.9995");
         assert!((tod - 86_399.999_5).abs() < 1e-9);
-        assert_eq!(ruler_label(TimeUnit::Absolute, 0.0, 0, true, tod), "23:59:59.1000");
-        assert_eq!(ruler_label(TimeUnit::Absolute, 0.0105, 0, true, tod), "00:00:00.010");
+        assert_eq!(ruler_label(TimeUnit::Absolute, 0.0, 0, tod), "23:59:59.1000");
+        assert_eq!(ruler_label(TimeUnit::Absolute, 0.0105, 0, tod), "00:00:00.010");
         assert_eq!(fvb_core::comtrade::time_of_day("10:05"), 36_300.0);
         assert_eq!(fvb_core::comtrade::time_of_day("1:2:3.5x"), 3723.5);
         assert_eq!(time_of_day_text(3723.25), "01:02:03.250");
@@ -685,7 +778,7 @@ mod level_tests {
 /// on `first` lands at 0, one just past the right edge is drawn inside the
 /// plot).
 pub fn vizir_x(s: usize, first: usize, n: usize, f: f64, left_w: f32, w: f32) -> f32 {
-    let k = PX_PER_SAMPLE * f;
+    let k = px_per_sample() * f;
     let rem = n as i64 - first as i64 - 1;
     let cnt = (f64::from(w - left_w) / k).ceil() as i64 + 1;
     let m = rem.min(cnt);
@@ -731,7 +824,7 @@ pub fn vizir_labels(xs: [(bool, f32); 3], left_w: f32, w: f32, width: &dyn Fn(&s
     let mut n = 0.0;
     for i in 0..3 {
         if xs[i].0 && x[i] <= left_w {
-            x[i] = left_w + 2.0 + 13.0 * n;
+            x[i] = left_w + 2.0 + crate::dpi::s(13.0) * n;
             clamped[i] = true;
             n += 1.0;
         }
@@ -739,13 +832,14 @@ pub fn vizir_labels(xs: [(bool, f32); 3], left_w: f32, w: f32, width: &dyn Fn(&s
     n = 0.0;
     for i in 0..3 {
         if xs[i].0 && !clamped[i] && x[i] >= w {
-            x[i] = w - 5.0 - 13.0 * n;
+            x[i] = w - 5.0 - crate::dpi::s(13.0) * n;
             clamped[i] = true;
             n += 1.0;
         }
     }
     let mut cand: Vec<bool> = (0..3).map(|i| xs[i].0 && x[i] > left_w && !clamped[i]).collect();
-    let mut text: Vec<String> = (1..=3).map(|i| format!("В{i}")).collect();
+    let names: Vec<String> = ["visor-v1", "visor-v2", "visor-v3"].iter().map(|k| crate::i18n::tr(k)).collect();
+    let mut text = names.clone();
     let mut wd: Vec<f32> = text.iter().map(|t| width(t)).collect();
     let close = |a: usize, b: usize, wd: &[f32], x: &[f32]| (x[a] - x[b]).abs() < (wd[a] / 2.0).trunc() + (wd[b] / 2.0).trunc();
     let mut absorbed = false;
@@ -755,21 +849,21 @@ pub fn vizir_labels(xs: [(bool, f32); 3], left_w: f32, w: f32, width: &dyn Fn(&s
         cand[1] = false;
         absorbed = true;
         if cand[2] && close(0, 2, &wd, &x) {
-            text[0] = format!("{} В3", text[0]);
+            text[0] = format!("{} {}", text[0], names[2]);
             cand[2] = false;
         }
     } else if cand[0] && cand[2] && close(0, 2, &wd, &x) {
-        text[0] = format!("{} В3", text[0]);
+        text[0] = format!("{} {}", text[0], names[2]);
         wd[0] = width(&text[0]);
         cand[2] = false;
         absorbed = true;
         if cand[1] && close(0, 1, &wd, &x) {
-            text[0] = format!("{} В2", text[0]);
+            text[0] = format!("{} {}", text[0], names[1]);
             cand[1] = false;
         }
     }
     if !absorbed && cand[1] && cand[2] && close(1, 2, &wd, &x) {
-        text[1] = format!("{} В3", text[1]);
+        text[1] = format!("{} {}", text[1], names[2]);
         cand[2] = false;
     }
     (0..3).filter(|&i| cand[i] || clamped[i]).map(|i| VizLabel { idx: i, text: text[i].clone(), x: x[i] }).collect()
@@ -812,13 +906,27 @@ mod vizir_tests {
         // Hidden визиры take no part.
         assert!(vizir_labels([(false, 500.0), (false, 0.0), (false, 0.0)], 150.0, 1000.0, &w).is_empty());
     }
+
+    /// The step between clamped badges follows the chrome scale (13 px at 100 %).
+    #[test]
+    fn the_clamped_badge_step_scales_with_the_chrome() {
+        let w = |t: &str| 8.0 * t.chars().count() as f32;
+        crate::dpi::set(158);
+        let step = crate::dpi::s(13.0);
+        let left = vizir_labels([(true, 50.0), (true, 60.0), (false, 0.0)], 150.0, 1000.0, &w);
+        let right = vizir_labels([(false, 0.0), (true, 1200.0), (true, 1100.0)], 150.0, 1000.0, &w);
+        crate::dpi::set(96);
+        assert!(step > 20.0);
+        assert_eq!(left[1].x - left[0].x, step, "left clamp");
+        assert_eq!(right[0].x - right[1].x, step, "right clamp");
+    }
 }
 
 /// The last sample the analog painter draws (`0x4295fc`, `0x429d24`):
 /// offsets 0..min(⌈W/(k·ratio)⌉, len − first) from `first`, W the plot
 /// width, k = 25·f, `ratio` the lane's [`lane_ratio`].
 pub fn drawn_last(len: usize, first: usize, f: f64, plot_w: f32, ratio: f64) -> Option<usize> {
-    let k = PX_PER_SAMPLE * f * ratio;
+    let k = px_per_sample() * f * ratio;
     let count = ((f64::from(plot_w.max(0.0)) / k).ceil() as usize).min(len.saturating_sub(first));
     (count > 0).then(|| first + count - 1)
 }
@@ -898,13 +1006,34 @@ impl PixelLines for eframe::egui::Painter {
     }
 }
 
-/// An aliased 1 px polyline as GDI draws it (the analog painters' Polyline,
+/// An aliased polyline as GDI draws it (the analog painters' Polyline,
 /// L9.45): the vertices on whole pixels, each segment's pixels by rounding
 /// along its major axis with the end pixel left out (the next segment
 /// starts there), merged into vertical runs — one rectangle per run,
 /// `[x, x + 1) × [y0, y1 + 1)`. Steps are taken per column, so a long record
 /// costs one or two runs per vertex.
-pub fn aliased_runs(pts: &[eframe::egui::Pos2]) -> Vec<eframe::egui::Rect> {
+///
+/// `w` is the pen: a square of `w` whole pixels (`dpi::zs(1)`, display scaling of the channel area, design §2) that
+/// widens every run to `[x, x + w) × [y0, y1 + w)`, moved by `−⌊(w − 1) / 2⌋` on both axes so the pen is centred on
+/// the pixel the 1 px line covered. The same mesh of rectangles at every width (the runs of neighbouring columns
+/// overlap), so the cost does not grow with it; `w = 1` is today's line.
+pub fn aliased_runs(pts: &[eframe::egui::Pos2], w: f32) -> Vec<eframe::egui::Rect> {
+    use eframe::egui::{pos2, Rect};
+    let mut runs = unit_runs(pts);
+    let w = w.max(1.0).round();
+    if w != 1.0 {
+        // The pen: each run grown to `w` x `w` and moved to centre it (one pass over the runs, not the segments: the
+        // per-segment loop is the hot path and stays as it was).
+        let off = ((w - 1.0) / 2.0).floor();
+        for r in &mut runs {
+            *r = Rect::from_min_max(pos2(r.min.x - off, r.min.y - off), pos2(r.max.x - off + (w - 1.0), r.max.y - off + (w - 1.0)));
+        }
+    }
+    runs
+}
+
+/// The runs of the 1 px line: `[x, x + 1) × [y0, y1 + 1)`.
+fn unit_runs(pts: &[eframe::egui::Pos2]) -> Vec<eframe::egui::Rect> {
     use eframe::egui::{pos2, Rect};
     // Round half up: ⌊(2a + b) / 2b⌋, b > 0.
     let rhu = |a: i64, b: i64| (2 * a + b).div_euclid(2 * b);
@@ -962,18 +1091,42 @@ pub struct DigitalShapes {
     pub ticks: Vec<f32>,
 }
 
+/// The pixel sizes the digital painters add to their runs, whole device pixels at the channel area's scale: `w` the
+/// pen (the one pixel a run reaches past the transition sample, a tick's width: `dpi::zs(1)`), `tail` the stub of a
+/// run that reaches the data end (`dpi::zs(4)`). `UNIT` is the original's 1 and 4.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DigitalPx {
+    pub w: f32,
+    pub tail: f32,
+}
+
+impl DigitalPx {
+    #[cfg(test)]
+    pub const UNIT: DigitalPx = DigitalPx { w: 1.0, tail: 4.0 };
+
+    /// The sizes at the current display and channel-area scale.
+    pub fn now() -> Self {
+        DigitalPx { w: crate::dpi::zs(1.0), tail: crate::dpi::zs(4.0) }
+    }
+
+    /// A tick of width `w` centred on its column `x` (the pen's offset of `aliased_runs`).
+    pub fn tick_left(&self, x: f32) -> f32 {
+        x - ((self.w - 1.0) / 2.0).floor()
+    }
+}
+
 /// `on(i)` is sample i's state (false past the end). k = 25·f ≥ 0.5: one
 /// rectangle per run at truncated x, a run ending at an off sample reaching
-/// trunc(i·k) + 1, one at the data end + 4; k < 0.5: 1-px columns
-/// j = 1..P−1 (P = min(rhu(M·k), W − 4), r = count / P) OR-ed into runs, a
-/// red tick where a column mixes on and off. A run that only starts at the
-/// last visible offset is not drawn (as in the original).
-pub fn digital_shapes(on: &dyn Fn(usize) -> bool, len: usize, first: usize, f: f64, plot_w: f32) -> DigitalShapes {
+/// trunc(i·k) + `px.w` (1), one at the data end + `px.tail` (4); k < 0.5:
+/// columns j = 1..P−1 (P = min(rhu(M·k), W − 4), r = count / P) OR-ed into
+/// runs, a red tick where a column mixes on and off. A run that only starts
+/// at the last visible offset is not drawn (as in the original).
+pub fn digital_shapes(on: &dyn Fn(usize) -> bool, len: usize, first: usize, f: f64, plot_w: f32, px: DigitalPx) -> DigitalShapes {
     let mut out = DigitalShapes::default();
     if len == 0 || first >= len {
         return out;
     }
-    let k = PX_PER_SAMPLE * f;
+    let k = px_per_sample() * f;
     let m = len as i64 - first as i64 - 1;
     let n0 = (f64::from(plot_w) / k).ceil() as i64 + 1;
     let count = n0.min(m).max(0);
@@ -987,10 +1140,10 @@ pub fn digital_shapes(on: &dyn Fn(usize) -> bool, len: usize, first: usize, f: f
             if !state && v {
                 start = i;
                 if at_end {
-                    out.runs.push((tx(i), tx(i) + 4.0));
+                    out.runs.push((tx(i), tx(i) + px.tail));
                 }
             } else if state && (!v || i == count) {
-                out.runs.push((tx(start), tx(i) + if at_end { 4.0 } else { 1.0 }));
+                out.runs.push((tx(start), tx(i) + if at_end { px.tail } else { px.w }));
             }
             state = v;
         }
@@ -1024,10 +1177,10 @@ pub fn digital_shapes(on: &dyn Fn(usize) -> bool, len: usize, first: usize, f: f
         if !state && any {
             start = j;
             if flag {
-                out.runs.push((j as f32, j as f32 + 4.0));
+                out.runs.push((j as f32, j as f32 + px.tail));
             }
         } else if state && (!any || j == p - 1) {
-            out.runs.push((start as f32, j as f32 + if flag { 4.0 } else { 0.0 }));
+            out.runs.push((start as f32, j as f32 + if flag { px.tail } else { 0.0 }));
         }
         state = any;
     }
@@ -1195,6 +1348,7 @@ impl PastedTimes<'_> {
     pub fn xs(&self, from: usize, to: usize, s: usize, f: f64) -> Vec<f32> {
         let t = |j: usize| time_us(self.rec, self.rec_rate, j);
         let (mut j, mut tj, mut tj1) = (0usize, t(0), t(1));
+        let pps = px_per_sample();
         (from..to)
             .map(|i| {
                 let x = self.ct(i) + self.offset * 1e6;
@@ -1204,7 +1358,7 @@ impl PastedTimes<'_> {
                         (tj, tj1) = (tj1, t(j + 1));
                     }
                 }
-                let px = ((x - tj) / (tj1 - tj) + j as f64 - s as f64) * PX_PER_SAMPLE * f;
+                let px = ((x - tj) / (tj1 - tj) + j as f64 - s as f64) * pps * f;
                 round_half_up(px) as f32
             })
             .collect()
@@ -1213,7 +1367,7 @@ impl PastedTimes<'_> {
     /// Samples visited by the analog painter: k..min(N, ⌈W/(25f·R/r)⌉ + k)
     /// (`0x42960f`).
     pub fn analog_end(&self, n: usize, k: usize, f: f64, plot_w: f32) -> usize {
-        let c = (f64::from(plot_w) / (PX_PER_SAMPLE * f * self.ratio())).ceil() as usize + k;
+        let c = (f64::from(plot_w) / (px_per_sample() * f * self.ratio())).ceil() as usize + k;
         c.min(n)
     }
 
@@ -1222,27 +1376,21 @@ impl PastedTimes<'_> {
     /// unsigned compare (N < s: no clamp) — then k..k + ⌊11·count/10⌋
     /// (`0x42ab69`).
     pub fn digital_end(&self, n: usize, s: usize, k: usize, f: f64, plot_w: f32) -> usize {
-        let c = (f64::from(plot_w) / (PX_PER_SAMPLE * f * self.ratio())).ceil() as usize + 5;
+        let c = (f64::from(plot_w) / (px_per_sample() * f * self.ratio())).ceil() as usize + 5;
         let c = match n.checked_sub(s) {
             Some(m) => c.min(m),
             None => c,
         };
         k + 11 * c / 10
     }
-
-    /// The offset in px the base bar of a pasted digital lane moves by
-    /// (`0x4653b0`): R·offset·25f rounded half up.
-    pub fn offset_px(&self, f: f64) -> f32 {
-        round_half_up(self.rec_rate * self.offset * PX_PER_SAMPLE * f) as f32
-    }
 }
 
 /// A pasted digital lane's rectangles (`0x42ac42`…`0x42ae27`), x offsets
 /// from the plot left: a run opens at an on sample (a lone last sample
-/// gives x..x+4); it closes at the next off sample, or at the last
+/// gives x..x+`tail`, 4); it closes at the next off sample, or at the last
 /// visited one, reaching that sample's x (+4 at the channel's last
-/// sample). Past the values a sample is off; NaN is on.
-pub fn pasted_digital_runs(on: &dyn Fn(usize) -> bool, n: usize, from: usize, xs: &[f32]) -> Vec<(f32, f32)> {
+/// sample, +`tail`). Past the values a sample is off; NaN is on.
+pub fn pasted_digital_runs(on: &dyn Fn(usize) -> bool, n: usize, from: usize, xs: &[f32], tail: f32) -> Vec<(f32, f32)> {
     let mut out = Vec::new();
     let (mut open, mut start) = (false, 0.0f32);
     let end = from + xs.len();
@@ -1255,22 +1403,15 @@ pub fn pasted_digital_runs(on: &dyn Fn(usize) -> bool, n: usize, from: usize, xs
                 open = true;
                 start = x;
                 if last {
-                    out.push((x, x + 4.0));
+                    out.push((x, x + tail));
                 }
             }
         } else if !v || i + 1 == end {
-            out.push((start, x + if last { 4.0 } else { 0.0 }));
+            out.push((start, x + if last { tail } else { 0.0 }));
             open = v;
         }
     }
     out
-}
-
-/// The right end of a digital lane's base bar (`0x463e9a`), from the plot
-/// left: trunc(25·N·f·R/r) — the channel's sample count, whatever the
-/// scroll position — plus the paste offset for a bit-14 channel.
-pub fn base_bar_len(n: usize, f: f64, ratio: f64) -> f32 {
-    (PX_PER_SAMPLE * n as f64 * f * ratio).trunc() as f32
 }
 
 #[cfg(test)]
@@ -1337,8 +1478,6 @@ mod draw_tests {
         assert_eq!(p.analog_end(8, 0, 1.0, 100.0), 8);
         assert_eq!(p.digital_end(8, 0, 0, 1.0, 100.0), 8);
         assert_eq!(p.digital_end(8, 10, 0, 1.0, 100.0), 14, "N < s: no clamp");
-        assert_eq!(p.offset_px(1.0), 63.0);
-        assert_eq!(base_bar_len(8, 1.0, 0.5), 100.0);
     }
 
     #[test]
@@ -1347,9 +1486,9 @@ mod draw_tests {
         let on = |i: usize| v.get(i).copied().unwrap_or(false);
         let xs = [0.0, 10.0, 20.0, 30.0, 40.0, 50.0];
         // A run closes at the off sample's x; the last sample of the channel adds 4.
-        assert_eq!(pasted_digital_runs(&on, 6, 0, &xs), [(10.0, 30.0), (40.0, 54.0)]);
+        assert_eq!(pasted_digital_runs(&on, 6, 0, &xs, 4.0), [(10.0, 30.0), (40.0, 54.0)]);
         // The last visited sample closes an open run.
-        assert_eq!(pasted_digital_runs(&on, 6, 0, &xs[..3]), [(10.0, 20.0)]);
+        assert_eq!(pasted_digital_runs(&on, 6, 0, &xs[..3], 4.0), [(10.0, 20.0)]);
     }
 
     #[test]
@@ -1369,14 +1508,76 @@ mod draw_tests {
         let p = |v: &[(f32, f32)]| v.iter().map(|&(x, y)| Pos2::new(x, y)).collect::<Vec<_>>();
         let r = |runs: Vec<Rect>| runs.iter().map(|r| (r.left() as i32, r.top() as i32, r.bottom() as i32)).collect::<Vec<_>>();
         // A horizontal segment: one pixel per column, the end left out.
-        assert_eq!(r(aliased_runs(&p(&[(0.0, 5.0), (3.0, 5.0)]))), [(0, 5, 6), (1, 5, 6), (2, 5, 6)]);
+        assert_eq!(r(aliased_runs(&p(&[(0.0, 5.0), (3.0, 5.0)]), 1.0)), [(0, 5, 6), (1, 5, 6), (2, 5, 6)]);
         // Vertical: one run, the end left out; the next segment goes on.
-        assert_eq!(r(aliased_runs(&p(&[(2.0, 1.0), (2.0, 5.0), (2.0, 9.0)]))), [(2, 1, 9)]);
+        assert_eq!(r(aliased_runs(&p(&[(2.0, 1.0), (2.0, 5.0), (2.0, 9.0)]), 1.0)), [(2, 1, 9)]);
         // A steep step to the next column: half in each.
-        assert_eq!(r(aliased_runs(&p(&[(0.0, 0.0), (1.0, 4.0)]))), [(0, 0, 2), (1, 2, 4)]);
+        assert_eq!(r(aliased_runs(&p(&[(0.0, 0.0), (1.0, 4.0)]), 1.0)), [(0, 0, 2), (1, 2, 4)]);
         // Many samples in one column: the column's envelope as one run.
         let dense: Vec<Pos2> = (0..100).map(|i| Pos2::new(10.0 + i as f32 * 0.004, if i % 2 == 0 { 0.0 } else { 20.0 })).collect();
-        assert_eq!(r(aliased_runs(&dense)), [(10, 0, 21)]);
+        assert_eq!(r(aliased_runs(&dense, 1.0)), [(10, 0, 21)]);
+    }
+
+    /// The pen of `aliased_runs`: a `w` x `w` square on each pixel of the 1 px line, offset by `⌊(w − 1) / 2⌋` on both
+    /// axes, so the rectangles are the same ones (one per run, whole pixels) and the thick line covers exactly the
+    /// 1 px line grown by that square.
+    #[test]
+    fn the_pen_of_the_aliased_runs_is_a_whole_pixel_square_on_the_one_pixel_line() {
+        let pts: Vec<Pos2> = (0..60).map(|i| Pos2::new(3.0 + i as f32 * 1.7, 30.0 + 25.0 * (i as f32 * 0.9).sin())).collect();
+        let cells = |runs: &[Rect]| -> std::collections::BTreeSet<(i32, i32)> {
+            let mut set = std::collections::BTreeSet::new();
+            for r in runs {
+                for x in r.left() as i32..r.right() as i32 {
+                    for y in r.top() as i32..r.bottom() as i32 {
+                        set.insert((x, y));
+                    }
+                }
+            }
+            set
+        };
+        let one = aliased_runs(&pts, 1.0);
+        for w in [1.0f32, 2.0, 3.0, 4.0] {
+            let thick = aliased_runs(&pts, w);
+            assert_eq!(thick.len(), one.len(), "the same mesh of rectangles at w = {w}");
+            assert!(thick.iter().all(|r| [r.left(), r.top(), r.right(), r.bottom()].iter().all(|v| v.fract() == 0.0)), "whole pixels");
+            let off = ((w - 1.0) / 2.0).floor() as i32;
+            let mut want = std::collections::BTreeSet::new();
+            for (x, y) in cells(&one) {
+                for dx in 0..w as i32 {
+                    for dy in 0..w as i32 {
+                        want.insert((x - off + dx, y - off + dy));
+                    }
+                }
+            }
+            assert_eq!(cells(&thick), want, "w = {w}: the 1 px line grown by the pen, centred");
+        }
+        // A horizontal stretch: w rows, centred on the line's pixel row.
+        let flat = aliased_runs(&[Pos2::new(0.0, 10.0), Pos2::new(4.0, 10.0)], 3.0);
+        assert!(flat.iter().all(|r| r.top() == 9.0 && r.bottom() == 12.0), "{flat:?}");
+    }
+
+    /// The digital painters' pixel sizes: `UNIT` is the original's (run end 1, data-end stub 4, tick 1 wide); at a scale
+    /// the run end and the ticks are `w` and the stub `tail`, a tick centred on its column.
+    #[test]
+    fn the_digital_runs_take_their_pixel_sizes() {
+        let s = [false, true, true, false, false, true, true, true];
+        let on = |i: usize| s.get(i).copied().unwrap_or(false);
+        let px = DigitalPx { w: 2.0, tail: 8.0 };
+        assert_eq!(digital_shapes(&on, s.len(), 0, 1.0, 1000.0, px).runs, vec![(25.0, 77.0), (125.0, 183.0)]);
+        let big: Vec<bool> = (0..4000).map(|i| (i / 3) % 2 == 0).collect();
+        let on2 = |i: usize| big.get(i).copied().unwrap_or(false);
+        let a = digital_shapes(&on2, big.len(), 0, 0.01, 2000.0, DigitalPx::UNIT);
+        let b = digital_shapes(&on2, big.len(), 0, 0.01, 2000.0, px);
+        assert_eq!(a.ticks, b.ticks, "the columns are the time scale: they do not move");
+        assert_eq!(a.runs.len(), b.runs.len());
+        let xs = [1.0f32, 25.0];
+        assert_eq!(pasted_digital_runs(&|i| i == 1, 2, 0, &xs, 8.0), [(25.0, 33.0)]);
+        assert_eq!([1.0, 2.0, 3.0, 4.0].map(|w| DigitalPx { w, tail: 4.0 }.tick_left(10.0)), [10.0, 10.0, 9.0, 9.0]);
+        for (dpi, w, tail) in [(96, 1.0, 4.0), (144, 2.0, 6.0), (158, 2.0, 7.0), (192, 2.0, 8.0)] {
+            crate::dpi::set(dpi);
+            assert_eq!(DigitalPx::now(), DigitalPx { w, tail }, "{dpi} dpi");
+        }
+        crate::dpi::set(96);
     }
 
     #[test]
@@ -1385,21 +1586,66 @@ mod draw_tests {
         let on = |i: usize| s.get(i).copied().unwrap_or(false);
         // k = 25: run 1..2 ends at the off sample 3 → trunc(3·25) + 1;
         // run 5..7 reaches the data end → +4.
-        let d = digital_shapes(&on, s.len(), 0, 1.0, 1000.0);
+        let d = digital_shapes(&on, s.len(), 0, 1.0, 1000.0, DigitalPx::UNIT);
         assert_eq!(d.runs, vec![(25.0, 76.0), (125.0, 179.0)]);
         assert!(d.ticks.is_empty());
         // Zoomed out (k = 0.25): 1-px columns, mixed columns get a tick.
         let big: Vec<bool> = (0..4000).map(|i| (i / 3) % 2 == 0).collect();
         let on2 = |i: usize| big.get(i).copied().unwrap_or(false);
-        let d = digital_shapes(&on2, big.len(), 0, 0.01, 2000.0);
+        let d = digital_shapes(&on2, big.len(), 0, 0.01, 2000.0, DigitalPx::UNIT);
         assert!(!d.ticks.is_empty());
         assert!(d.runs.iter().all(|r| r.1 >= r.0));
         // k = 0.25, 401 samples: P = 100 columns of r = 4 samples; on at
         // 10..=21 → columns 2..5 OR to one run ending at column 6, columns
         // 2 (8..11) and 5 (20..23) mix on and off.
         let on3 = |i: usize| (10..=21).contains(&i) && i < 401;
-        let d = digital_shapes(&on3, 401, 0, 0.01, 2000.0);
+        let d = digital_shapes(&on3, 401, 0, 0.01, 2000.0, DigitalPx::UNIT);
         assert_eq!(d.runs, vec![(2.0, 6.0)]);
         assert_eq!(d.ticks, vec![2.0, 5.0]);
+    }
+
+    /// The channel area's own scale (display scale times item 35): the margins of `value_y` / `y_value` / `level_y`
+    /// (5 and 10 at 100 %) scale with it and stay each other's inverse; the ruler's heights and tick lengths grow, the
+    /// time axis follows it too (pitch `25·kz`), and the label stride stays 4 at every scale.
+    #[test]
+    fn the_channel_area_scale_moves_margins_ticks_and_the_label_stride() {
+        crate::dpi::set(96);
+        assert_eq!((label_stride(), ruler_h(), diff_band_h()), (4, 30.0, 45.0));
+        for (dpi, zoom) in [(96, 1.0), (120, 1.0), (158, 1.0), (96, 2.0), (158, 1.5), (192, 2.0)] {
+            crate::dpi::set(dpi);
+            crate::dpi::with_zoom(zoom, || {
+                let (m5, m10) = (crate::dpi::zs(5.0), crate::dpi::zs(10.0));
+                let h = crate::dpi::zs(93.0);
+                // The extremes sit on the margins, the inverse maps back.
+                assert_eq!(value_y(0.0, 100.0, h, 0.0, 4.0), 100.0 + h - m5, "{dpi} dpi, zoom {zoom}");
+                assert_eq!(value_y(4.0, 100.0, h, 0.0, 4.0), 100.0 + h - m5 - (h - m10), "{dpi} dpi, zoom {zoom}");
+                assert!((y_value(100.0 + h - m5, 100.0, h, 0.0, 4.0)).abs() < 1e-9);
+                let ly = level_y(2.0, 0.0, h, 0.0, 4.0, false).unwrap();
+                assert!((ly.draw - (h - m5 - (h - m10) / 2.0).trunc()).abs() < 1.0, "{dpi} dpi, zoom {zoom}");
+                let ticks = ruler_ticks(0.0, 400.0);
+                assert_eq!((ticks[0].len, ticks[2].len, ticks[1].len), (crate::dpi::zs(10.0), crate::dpi::zs(7.0), crate::dpi::zs(5.0)));
+                assert_eq!(ticks[1].x, (25.0 * crate::dpi::kz()).round(), "the pitch follows the work-area scale");
+                assert_eq!((ruler_h(), diff_band_h()), (crate::dpi::zs(30.0), crate::dpi::zs(45.0)));
+                // The label stride is the 100 % rule at every scale.
+                assert_eq!(label_stride(), 4, "{dpi} dpi, zoom {zoom}");
+                assert!(ruler_ticks(0.0, 800.0).iter().filter(|t| t.labelled).all(|t| t.i % 4 == 0));
+                let px = 25.0 * f64::from(crate::dpi::kz());
+                assert_eq!(px_per_sample(), px);
+                assert_eq!(x_of(3.0, 1, 1.0, 10.0), 10.0 + (2.0 * px).round() as f32, "{dpi} dpi, zoom {zoom}");
+            });
+        }
+        crate::dpi::set(96);
+    }
+
+    /// Thin lines are whole device pixels: 1 / 2 / 2 / 2 / 2 at 100 / 150 / 165 / 175 / 200 % and 3 from 250 %.
+    #[test]
+    fn line_widths_are_whole_pixels() {
+        for (dpi, zoom, w) in [(96, 1.0, 1.0), (120, 1.0, 1.0), (144, 1.0, 2.0), (158, 1.0, 2.0), (168, 1.0, 2.0), (192, 1.0, 2.0), (96, 2.5, 3.0), (192, 1.25, 3.0), (96, 0.75, 1.0)] {
+            crate::dpi::set(dpi);
+            crate::dpi::with_zoom(zoom, || assert_eq!(line_w(), w, "{dpi} dpi, zoom {zoom}"));
+        }
+        crate::dpi::set(96);
+        // A 1 px line keeps its coordinate; wider ones start on the pixel row of it.
+        assert_eq!((px_at(10.5, 1.0), px_at(10.5, 2.0), px_at(10.0, 3.0)), (10.5, 11.0, 11.5));
     }
 }

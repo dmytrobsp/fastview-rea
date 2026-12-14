@@ -1,7 +1,7 @@
 //! Shared application state, document model, commands and data loading for the
-//! FastView reconstruction (ribbon UI, MDI documents, lane-based oscillogram).
+//! CASTOR application (ribbon UI, MDI documents, lane-based oscillogram).
 
-use crate::theme::Skin;
+use crate::i18n::{tr, tr_args};
 use eframe::egui;
 use fvb_core::analysis::Analysis;
 use fvb_core::comtrade::{Encoding, Oscillogram};
@@ -11,12 +11,32 @@ use num_complex::Complex64;
 use fvb_core::Library;
 use std::collections::{BTreeSet, HashMap};
 
-pub const DEFAULT_LIBRARY: &[u8] = include_bytes!("../../../assets/FastView.fvb");
+/// The bundled library in each shipped language (design 6.4): the same blocks and characteristics, the names
+/// translated; every block and characteristic keeps its stable `id` (the original Russian name), which the settings
+/// files carry, so a record saved under one language's library opens under the other's.
+pub const LIBRARY_UK: &[u8] = include_bytes!("../../../assets/library.uk.fvb");
+pub const LIBRARY_EN: &[u8] = include_bytes!("../../../assets/library.en.fvb");
+
+/// The bundled library of the interface language `lang`: Ukrainian for `uk`, English for every other language (a
+/// user language has no version of its own).
+pub fn bundled_library_bytes(lang: &str) -> &'static [u8] {
+    if lang == "uk" {
+        LIBRARY_UK
+    } else {
+        LIBRARY_EN
+    }
+}
+
+/// The parsed bundled library of `lang`.
+pub fn bundled_library(lang: &str) -> Library {
+    fvb_core::load_fvb_bytes(bundled_library_bytes(lang)).unwrap_or_else(|e| panic!("bundled library failed to parse: {e}"))
+}
 
 /// The original loads every `*.fvb` in the executable's directory (in
 /// `FindFirstFile` order, i.e. by name on NTFS) into one list. We do the same
-/// and fall back to the bundled copy of the shipped library when none is there.
-pub fn load_libraries() -> (Library, String) {
+/// and fall back to the bundled copy of the shipped library (the version of the interface language `lang`) when none
+/// is there; the flag tells that it was the bundled one.
+pub fn load_libraries(lang: &str) -> (Library, String, bool) {
     let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
     let mut files: Vec<std::path::PathBuf> = dir
         .and_then(|d| std::fs::read_dir(d).ok())
@@ -38,14 +58,50 @@ pub fn load_libraries() -> (Library, String) {
         }
     }
     if names.is_empty() {
-        let lib = fvb_core::load_fvb_bytes(DEFAULT_LIBRARY)
-            .unwrap_or_else(|e| panic!("bundled library failed to parse: {e}"));
-        return (lib, "FastView.fvb (встроенная)".to_string());
+        return (bundled_library(lang), tr("source-builtin"), true);
     }
-    (lib, names.join(", "))
+    (lib, names.join(", "), false)
 }
-pub const DEMO_CFG: &str = include_str!("../../../assets/demo/demo_fault.cfg");
-pub const DEMO_DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.dat");
+/// The demo record's `.cfg` in Ukrainian (the station name) and in English; each has its own `.dat` (COMTRADE pairs the files by name) with the same samples.
+pub const DEMO_CFG: &str = without_bom(include_str!("../../../assets/demo/demo_fault.uk.cfg"));
+pub const DEMO_CFG_EN: &str = without_bom(include_str!("../../../assets/demo/demo_fault.en.cfg"));
+
+/// `text` without a leading UTF-8 byte order mark (the bundled `.cfg` files carry one, so that a loader that reads a
+/// file takes them as UTF-8; the text the program parses has none).
+const fn without_bom(text: &str) -> &str {
+    let b = text.as_bytes();
+    if b.len() >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF {
+        let (_, rest) = b.split_at(3);
+        match std::str::from_utf8(rest) {
+            Ok(s) => s,
+            Err(_) => text,
+        }
+    } else {
+        text
+    }
+}
+pub const DEMO_DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.uk.dat");
+/// The English demo's samples: the same data as [`DEMO_DAT`], in the file COMTRADE pairs with `demo_fault.en.cfg`.
+pub const DEMO_DAT_EN: &[u8] = include_bytes!("../../../assets/demo/demo_fault.en.dat");
+
+/// The demo record of the interface language `lang` (English for any language but Ukrainian), as the loader would
+/// make it from a UTF-8 file: the names are UTF-8 whatever the program encoding (`text_enc`), so the station reads
+/// back exactly and a save writes it in UTF-8 with a BOM that the next open recognises (a `.cfg` of revision 1999 is
+/// otherwise read in the program's encoding, which turned the Cyrillic station into mojibake).
+pub fn demo_record(lang: &str) -> Result<Oscillogram, fvb_core::comtrade::ComtradeError> {
+    let (cfg, dat) = if lang == "uk" { (DEMO_CFG, DEMO_DAT) } else { (DEMO_CFG_EN, DEMO_DAT_EN) };
+    let mut osc = fvb_core::comtrade::parse(cfg, dat)?;
+    osc.text_enc = Some(Encoding::Utf8);
+    osc.text_bom = true;
+    Ok(osc)
+}
+
+/// The demo document of the interface language `lang` ([`demo_record`]).
+pub fn demo_doc(lang: &str) -> Result<Doc, fvb_core::comtrade::ComtradeError> {
+    let mut d = Doc::new(demo_record(lang)?, "demo_fault".into());
+    d.init_record_text(Encoding::Cp1251);
+    Ok(d)
+}
 
 /// Which document view fills the work area: always the oscillogram — the
 /// diagrams are docking panes and «Быстрый анализ» a modal sheet (`quick_ui`).
@@ -71,7 +127,21 @@ pub enum Pane {
 
 /// The application title (`AFX_IDS_APP_TITLE` 57344): the main window's
 /// and every message box's caption (`AfxMessageBox` uses `m_pszAppName`).
-pub const APP_TITLE: &str = "Механотроника FastView";
+pub const APP_TITLE: &str = "CASTOR";
+
+/// The program's name spelled out (shown in «О программе» and on the splash screen).
+pub const APP_EXPANSION: &str = "COMTRADE Analysis & Synthesis Tool for Oscillogram Records";
+
+/// What the splash screen says under the name, in the interface language.
+pub fn splash_lines() -> [String; 2] {
+    [tr("splash-line-1"), tr("splash-line-2")]
+}
+
+/// The «Про програму» window's lines under the name: what it is, in the interface language, then the name's own words.
+pub fn about_lines() -> [String; 3] {
+    // not translated: the name's own words (the program's expansion, English by definition).
+    [tr("about-line-1"), "COMTRADE Analysis & Synthesis Tool".into(), "for Oscillogram Records".into()]
+}
 
 /// The tab auto colours of mfc120u's `CMFCBaseTabCtrl` (more than 256
 /// colours on screen; `0x1006a9a7`), in order.
@@ -281,7 +351,25 @@ pub struct ChanView {
     /// The colour was set by 33030 or a `.set` (`ch+0x140`): it no longer
     /// follows the channel's place.
     pub custom_color: bool,
+    /// The lane's own height as a factor of the global `y_analog` (`None`: follows it): set by the vertical zoom
+    /// buttons on selected lanes, cleared by «Повернути до початкового розміру» (design §2.1, 33 / 36).
+    pub height: Option<f32>,
+    /// The lane's place in the order the mouse gave the lanes (`None`: the record's own order; see `lanesize`).
+    pub order: Option<i32>,
+    /// The colour of the channel's name in its header (`None`: [`NAME_COLOR`]).
+    pub name_color: Option<egui::Color32>,
 }
+
+/// What the colour dialog's OK changes on the selected channels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColorTarget {
+    #[default]
+    Curve,
+    Name,
+}
+
+/// The default colour of a channel's name (the `text` token of the CASTOR palette, `#1B1F24`).
+pub const NAME_COLOR: egui::Color32 = egui::Color32::from_rgb(0x1B, 0x1F, 0x24);
 
 /// Stats-panel rows of a channel (channel flag bits 4 Max/Min, 6 СКЗ, 5 A1):
 /// drawn only when set; 32817 / 32818 / 32819 toggle them on every analog
@@ -297,13 +385,6 @@ pub struct StatRows {
 impl Default for StatRows {
     fn default() -> Self {
         StatRows { minmax: false, rms: true, a1: true }
-    }
-}
-
-impl StatRows {
-    /// Number of text rows they take (Max and Min are two).
-    pub fn count(self) -> usize {
-        2 * usize::from(self.minmax) + usize::from(self.rms) + usize::from(self.a1)
     }
 }
 
@@ -330,6 +411,9 @@ impl ChanView {
             primary: false,
             merged_after: None,
             custom_color: false,
+            height: None,
+            order: None,
+            name_color: None,
         }
     }
 }
@@ -402,6 +486,12 @@ pub struct Computed {
     /// The channel's own rate (`ch+0x108`): set only by «Объединить» on the
     /// formula channels present; a later formula has none.
     pub own_rate: f64,
+    /// As [`ChanView::height`].
+    pub height: Option<f32>,
+    /// As [`ChanView::order`].
+    pub order: Option<i32>,
+    /// As [`ChanView::name_color`].
+    pub name_color: Option<egui::Color32>,
 }
 
 static NEXT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -452,6 +542,9 @@ impl Computed {
             seq: NEXT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             custom_color: false,
             own_rate: 0.0,
+            height: None,
+            order: None,
+            name_color: None,
         }
     }
 
@@ -523,16 +616,42 @@ type ParseResult = Result<(Oscillogram, fvb_core::comtrade::CffSections), fvb_co
 /// A parsed record with its derived arrays, built on the worker.
 type LoadResult = Result<Box<Doc>, fvb_core::comtrade::ComtradeError>;
 
-/// «Нет» (string 3306): the empty block the library loader `0x40c7e0` puts
-/// first in each diagram's «Тип блока» list.
-pub const NO_BLOCK: &str = "Нет";
+/// The empty block the library loader `0x40c7e0` puts first in each diagram's block list. Its name is its identity
+/// in saved settings (`SelectedBlock`), so it stays this text in every interface language; [`block_label`] is what
+/// is shown.
+// not translated: a stored identity, compared as text in saved files (an old file names it so).
+pub const NO_BLOCK: &str = "Нет"; // not translated: a stored identity (saved settings name the block)
+
+/// A block's name as shown in the interface: the empty block in the interface language, any other as the library
+/// spells it (file data).
+pub fn block_label(name: &str) -> String {
+    if name == NO_BLOCK {
+        tr("block-none")
+    } else {
+        name.to_owned()
+    }
+}
 
 /// A diagram's blocks: «Нет», then the library's blocks with
 /// characteristics of that plane.
 pub fn plane_library(full: &Library, dim: Dimension) -> Library {
     let mut l = full.for_dimension(dim);
-    l.blocks.insert(0, fvb_core::model::Block { name: NO_BLOCK.into(), characteristics: Vec::new() });
+    l.blocks.insert(0, fvb_core::model::Block { name: crate::i18n::tr("block-none"), id: NO_BLOCK.into(), characteristics: Vec::new() });
     l
+}
+
+/// The block a document's saved `SelectedBlock` names: the block whose stable id is that name (what a save writes
+/// and what the original's files carry: the library's Russian names), else the block of that exact name (a library
+/// without ids; a name typed by hand), else the one named by the saved name's part after its first « - ». Until
+/// 0.8.0 the bundled library (and the original's) prefixed the block names with a device line and « - »; records
+/// saved then keep the prefixed name, and still find their block (and their уставки) this way. Ids make the choice
+/// independent of the interface language: a record saved under the Ukrainian library opens under the English one.
+pub fn find_block(lib: &Library, name: &str) -> Option<usize> {
+    let by = |n: &str| lib.blocks.iter().position(|b| b.id == n).or_else(|| lib.blocks.iter().position(|b| b.name == n));
+    by(name).or_else(|| {
+        let (_, rest) = name.split_once(" - ")?;
+        by(rest)
+    })
 }
 
 /// AfxComparePath: the same file (both paths made absolute where they
@@ -571,12 +690,12 @@ fn parse_file(path: &std::path::Path, enc: Encoding, prog: Option<&fvb_core::com
         // beside it. A failed open or header read throws string 124 with
         // that path (`0x4564cd`–`0x4564fe`); ours stops there.
         let sto = path.with_extension("sto");
-        return Err(fvb_core::comtrade::ComtradeError::Plain(format!("Ошибка чтения файла {}", sto.display())));
+        return Err(fvb_core::comtrade::ComtradeError::Plain(tr_args("error-read-file", &[("path", sto.display().to_string().into())])));
     }
     if lower.ends_with(".osc") {
         // An OSC2 record (`0x4524b0`) is not supported (#59): an open that
         // fails like the `.sto` one, never a `.cfg` beside it.
-        return Err(fvb_core::comtrade::ComtradeError::Plain(format!("Ошибка чтения файла {}", path.display())));
+        return Err(fvb_core::comtrade::ComtradeError::Plain(tr_args("error-read-file", &[("path", path.display().to_string().into())])));
     }
     if lower.ends_with(".cff") {
         std::fs::read(path)
@@ -833,9 +952,9 @@ pub struct Doc {
     /// The horizontal scroll bar's position (first sample, samples shown, record's, position) as the
     /// Shift+wheel left it (`0x45d990` sets the bar and leaves it); valid while those still hold.
     pub hscroll_pos: Option<(usize, usize, usize, usize, i64)>,
-    /// Horizontal scale `f` (`view+0xf0`, a power of two ≤ 1, 25·f px per
+    /// Horizontal scale `f` (`view+0xf0`, a power of two ≤ 1, `px_per_sample()·f` px per
     /// sample); `None` until the view first lays out (initial = stored
-    /// `View/XScale`, else twice the fit scale).
+    /// `View/XScale`, else twice the fit scale at 25 px a sample).
     pub xscale: Option<f64>,
     /// Vertical scroll offset of the lanes (`view+0xf8`, ≤ 0).
     pub vscroll: f32,
@@ -885,6 +1004,8 @@ pub struct Doc {
     pub merge_offset: f64,
     /// Shown flag of each digital channel (bit 0; «Каналы» dialog column 1; 32845 / 32846 / 32847).
     pub digital_visible: Vec<bool>,
+    /// What the -A / -D / -C buttons hid, to show again (design §2.1; see `lanecmd`).
+    pub hide_memo: crate::lanecmd::HideMemo,
     /// Each digital channel's value flags (ch+0x60; see [`DigFlags`]).
     pub dig_flags: Vec<DigFlags>,
     /// The code page the record's names are currently decoded in (`doc+0x6e8`,
@@ -938,7 +1059,7 @@ impl Doc {
 
     /// The document title the tab, the caption and «Окна...» show: MFC's
     /// SetPathName → AfxGetFileTitle, the file name with its extension (seen
-    /// on the VM: «WIN_1999.cfg»); a document without a file, its name.
+    /// on the VM: «QRS_7316.cfg»); a document without a file, its name.
     pub fn title(&self) -> String {
         self.path.as_ref().and_then(|p| p.file_name()).map_or_else(|| self.name.clone(), |n| n.to_string_lossy().into_owned())
     }
@@ -1013,6 +1134,7 @@ impl Doc {
             minmax_cache: Default::default(),
             dc_mean,
             digital_visible,
+            hide_memo: Default::default(),
             dig_flags: Vec::new(),
             codepage: Encoding::Cp1251,
             cp_raw: None,
@@ -1110,7 +1232,7 @@ impl Doc {
         // The batch's failure is its box (`0x415780` catches and posts, #174); a recompute that is no batch stays silent.
         if let Err(e) = self.evaluate_formula_list_before(show_primary, &[], create, false) {
             if create {
-                self.batch_error = Some(e.to_string());
+                self.batch_error = Some(e.text(&crate::i18n::tr));
             }
         }
     }
@@ -1631,21 +1753,22 @@ pub fn table_color(index: usize) -> egui::Color32 {
 /// uc / ic → 3, uo / un / u0 / io / in / i0 → 4 — the letters after `u` /
 /// `i` also in their Cyrillic look-alikes (а б с о п); 0 for none.
 pub fn phase_class(name: &str, phase: &str) -> u8 {
+    // not translated: the channel-name and phase spellings a record may carry (file data, Latin and look-alike Cyrillic).
     let ph = phase.to_lowercase();
-    for (c, list) in [(1, ["a", "а"]), (2, ["b", "б"]), (3, ["c", "с"]), (5, ["ab", "аб"]), (6, ["bc", "бс"]), (7, ["ca", "са"])] {
+    for (c, list) in [(1, ["a", "а"]), (2, ["b", "б"]), (3, ["c", "с"]), (5, ["ab", "аб"]), (6, ["bc", "бс"]), (7, ["ca", "са"])] { // not translated: file data (channel-name and phase spellings)
         if list.contains(&ph.as_str()) {
             return c;
         }
     }
     let n = name.to_lowercase();
     let rules: [(u8, &[&str]); 7] = [
-        (5, &["uab", "uаб"]),
-        (6, &["ubc", "uбс"]),
-        (7, &["uca", "uса"]),
-        (1, &["ua", "uа", "ia", "iа"]),
-        (2, &["ub", "uб", "ib", "iб"]),
-        (3, &["uc", "uс", "ic", "iс"]),
-        (4, &["uo", "uо", "un", "uп", "u0", "io", "iо", "in", "iп", "i0"]),
+        (5, &["uab", "uаб"]), // not translated: file data (channel-name and phase spellings)
+        (6, &["ubc", "uбс"]), // not translated: file data (channel-name and phase spellings)
+        (7, &["uca", "uса"]), // not translated: file data (channel-name and phase spellings)
+        (1, &["ua", "uа", "ia", "iа"]), // not translated: file data (channel-name and phase spellings)
+        (2, &["ub", "uб", "ib", "iб"]), // not translated: file data (channel-name and phase spellings)
+        (3, &["uc", "uс", "ic", "iс"]), // not translated: file data (channel-name and phase spellings)
+        (4, &["uo", "uо", "un", "uп", "u0", "io", "iо", "in", "iп", "i0"]), // not translated: file data (channel-name and phase spellings)
     ];
     rules.iter().find(|(_, subs)| subs.iter().any(|s| n.contains(s))).map_or(0, |(c, _)| *c)
 }
@@ -1663,6 +1786,8 @@ pub struct DigFlags {
     /// A colour set by 33030 (`ch+0x140` / `ch+0x144`), else the table's by
     /// place.
     pub color: Option<egui::Color32>,
+    /// The colour of the channel's name and of its bar (`None`: [`NAME_COLOR`]).
+    pub name_color: Option<egui::Color32>,
 }
 
 /// An undo/redo entry: the record's data model (`doc+0x180 … 0x27f`,
@@ -1704,11 +1829,13 @@ pub struct RawName {
     pub alias: bool,
 }
 
-/// Commands dispatched from the ribbon, QAT, keybinds and context menus. The
+/// Commands dispatched from the ribbon, keybinds and context menus. The
 /// numeric ids mirror the original's command ids where they are meaningful.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
-    Open,          // Ctrl+O / QAT
+    /// Ours (#348): write the translator's language template and open its folder.
+    LangTemplate,
+    Open,          // Ctrl+O
     Save,          // 57603: onto the document's file, else Save As
     /// 57604 «Сохранить как...».
     SaveAs,        // Ctrl+S (57604)
@@ -1730,7 +1857,6 @@ pub enum Command {
     FileParams,
     Archive,
     ToggleExplorer,
-    ToggleRibbonMin,
     ChannelMap,
     About, // «О программе...» (the application menu's «Дополнительно»)
     Settings,
@@ -1767,15 +1893,19 @@ pub enum Command {
     RectZoom,
     /// 141 «Вернуть к исходному размеру»: drop the selected channels' window
     /// zoom (with their groups).
+    #[cfg_attr(not(test), allow(dead_code))] // the channel menu's own entry clears the zoom; kept as a command for the tests
     ResetZoom,
     /// 32802 / 32803: horizontal scale ×2 / ÷2 anchored on a визир.
     ZoomX(bool),
-    /// 32800 / 32801: analog lane height ×1.3 / ÷1.3.
+    /// 32800 / 32801 (33 / 36): the selected analog lanes' height ×1.3 / ÷1.3, or with none selected the global one.
     ZoomY(bool),
-    /// 32845 / 32846 / 32847: show all / hide all / hide unchanged discrete
-    /// channels (analog visibility is the Каналы dialog's).
-    Discrete(u8),
-    SetSkin(Skin),
+    /// Ribbon item 35: the channel-area scale in percent (75 to 200).
+    AreaScale(u16),
+    /// -A / -D / -C (design §2.1): hide the lanes of the kind, or show what the button hid.
+    HideLanes(crate::lanecmd::HideKind),
+    /// The same with a fixed direction (the old «Показать / Скрыть дискретные» buttons).
+    #[cfg_attr(not(test), allow(dead_code))]
+    SetHidden(crate::lanecmd::HideKind, bool),
     /// Open a recent document («Последние документы»).
     OpenPath(std::path::PathBuf),
     CloseDoc(usize),
@@ -1804,6 +1934,11 @@ pub struct App {
     // active diagram state
     pub library: Library,
     pub source_name: String,
+    /// The library in use is the bundled one (so a language switch swaps its names); false once a `.fvb` was opened
+    /// or one was found beside the executable.
+    pub library_bundled: bool,
+    /// A folder a command asked to open (the language template's); opened by the next frame.
+    pub open_folder: Option<std::path::PathBuf>,
     pub block_idx: usize,
     /// «Тип блока»'s text when the document names a block the library
     /// lacks: the refresh writes the saved name into the cell (`0x436d3b`)
@@ -1834,8 +1969,6 @@ pub struct App {
     /// MFC's pane menu open on a caption (`0x100ce72c`): the unit, the
     /// pane shown in it, another shown tab of its group, the popup.
     pub pane_menu: Option<(crate::docking::Unit, Pane, Option<Pane>, crate::popmenu::PopMenu)>,
-    /// The tab row's own menus («Стиль», Help), open.
-    pub top_menu: Option<(crate::ribbon::TopMenu, crate::popmenu::PopMenu)>,
     /// The frame client (the edge markers' rect) and each docked group's
     /// pane rect this frame (by the group's own unit).
     pub dock_client: egui::Rect,
@@ -1856,7 +1989,6 @@ pub struct App {
     /// Each slid-out group's divider rect, and whether it is being dragged.
     pub dock_dividers: [Option<egui::Rect>; 4],
     pub divider_drag: [bool; 4],
-    pub skin: Skin,
     pub time_unit: TimeUnit,
     pub show_grid: bool,
 
@@ -1911,13 +2043,12 @@ pub struct App {
     pub show_settings: bool,
     pub encoding: Encoding,
     pub explorer_dir: std::path::PathBuf,
-    pub ribbon_minimized: bool,
     pub comment_edit: Option<CommentEdit>,
     /// Pending image-export target (filled once the screenshot arrives).
     pub want_screenshot: Option<std::path::PathBuf>,
 
     /// Channels copied for merging oscillograms (Объединение).
-    /// The clipboard of «Mechanotronica FastView Clipboard Data».
+    /// The clipboard of «CASTOR Clipboard Data».
     pub clip: crate::sysclip::SysClip,
 
     // undo / redo of per-document view edits
@@ -1933,10 +2064,34 @@ pub struct App {
     pub vizir_drag: Option<crate::lanes::VizDrag>,
     /// Analog lane height `View/YAnalogSize` (global, persisted).
     pub y_analog: f32,
+    /// The channel panel's width as the mouse set it, at 100 % (`View/PanelWidth`, per document like the other `View`
+    /// keys); `None`: the content's width.
+    pub panel_w: Option<f32>,
+    /// A lane-height drag and a panel-width drag under way (`lanesize`).
+    pub lane_resize: Option<crate::lanesize::LaneResize>,
+    pub panel_resize: Option<crate::lanesize::PanelResize>,
+    /// The last grip click, for the double click after it.
+    pub last_grip: Option<crate::lanesize::LastGrip>,
+    /// The document (`Doc::serial`) whose view started the pointer drag under way (a visor, a comment, a pasted
+    /// lane in time, the zoom rectangle, the channel drag's arming): with several tab groups every group's view is
+    /// drawn each frame, and only that document's view follows the drag. `None`: any view (as set by tests).
+    pub drag_doc: Option<u64>,
+    /// The channel-area scale (ribbon item 35) as a factor, 1.0 = 100 %: the source of truth, mirrored into
+    /// `dpi::zoom` by [`App::set_area_zoom`] at start-up and on every change (tests use `dpi::with_zoom` and never
+    /// read this).
+    pub area_zoom: f32,
     /// Last horizontal scale set by a zoom, `View/XScale` (persisted).
     pub xscale_pref: Option<f64>,
     /// Inline rename of an analog channel (double-click on its name badge).
     pub rename_edit: Option<(usize, String)>,
+    /// The serial of the document whose view opened `rename_edit` (only that view shows and commits it); `None` for an
+    /// edit not opened by a view, which belongs to the active document's.
+    pub rename_doc: Option<u64>,
+    /// The same for `level_edit`.
+    pub level_doc: Option<u64>,
+    /// The egui frame in which the owner's view last ran the rename / level edit (see `settle_orphan_edits`).
+    pub rename_seen: u64,
+    pub level_seen: u64,
     /// A stats-panel drag waiting to start (MFC's OnBeginDrag loop): where
     /// the pointer was, when, and the channels.
     pub stats_drag_arm: Option<(egui::Pos2, f64, Vec<ChanKey>)>,
@@ -2057,6 +2212,8 @@ pub struct App {
     /// «Цвет канала» (33030) colour dialog, initialised from the first
     /// selected channel and applied to every selected channel on OK.
     pub color_dialog: Option<egui::Color32>,
+    /// What the open colour dialog colours: the curve (33030) or the name's text (design §3.1).
+    pub color_target: ColorTarget,
     /// The screen and the mouse capture behind that dialog's «Выбор...» (a test feeds its own).
     pub screen: Box<dyn crate::eyedrop::ScreenSource>,
     /// A dialog window was up last frame: the original's dialogs are all
@@ -2073,12 +2230,13 @@ pub struct App {
     pub own_caption: bool,
     /// The start-up splash (`0x4478a0`): shown until this time (s).
     pub splash_until: Option<f64>,
-    /// The status bar's six panes as last written (`0x472e10`'s cache):
-    /// the creation texts (3130, 3134, 3426, 3170, 3172, 3428) until a
-    /// document is active, then whatever the last one showed.
-    pub status_panes: [String; 6],
-    /// The status bar's elements hidden from its «Status Bar
-    /// Configuration» menu: the six panes, then the extended one.
+    /// The status bar's fields as last written: none until a document is
+    /// active, then whatever the last one showed.
+    pub status_fields: Vec<crate::statusbar::StatusField>,
+    /// The language `status_fields` were made in.
+    pub status_lang: String,
+    /// The kinds of status field hidden from the bar's configuration menu
+    /// (`statusbar::FieldKind::index`).
     pub status_hidden: [bool; 7],
     /// That menu, open at a point since a pass.
     pub status_menu: Option<(egui::Pos2, u64)>,
@@ -2137,7 +2295,7 @@ impl Doc {
         let new_names = fvb_core::quick::batch_names(&d.osc, d.computed.iter().flat_map(|c| [c.name.as_str(), c.def_name()]).chain(d.loose_defs.iter().map(|l| l.0.as_str())), batch);
         let before = (d.computed.len(), d.loose_defs.clone());
         if let Err(e) = d.try_reevaluate_formulas_before(show_primary, &new_names) {
-            return Err(e.to_string());
+            return Err(e.text(&crate::i18n::tr));
         }
         let existing: Vec<_> = d.computed.iter().map(Computed::as_core).collect();
         match d.eval_formulas(&existing, batch, show_primary) {
@@ -2161,7 +2319,7 @@ impl Doc {
                     d.loose_defs = before.1;
                     d.channels_changed();
                 }
-                Err(e.to_string())
+                Err(e.text(&crate::i18n::tr))
             }
         }
     }
@@ -2175,8 +2333,64 @@ impl App {
         self.view_rects.map_or(self.view_width, |(_, plot)| plot.width())
     }
 
+    /// Set the channel-area scale (a factor, 1.0 = 100 %) and mirror it into the thread's `dpi::zoom` that `dpi::zs`
+    /// / `dpi::zfont` read.
+    pub fn set_area_zoom(&mut self, zoom: f32) {
+        self.area_zoom = zoom;
+        crate::dpi::set_zoom(zoom);
+    }
+
+    /// The scales the drop-down of item 35 offers (percent).
+    pub const AREA_SCALES: [u16; 6] = [75, 100, 125, 150, 175, 200];
+
+    /// The channel-area scale as the drop-down shows it (percent).
+    pub fn area_percent(&self) -> u16 {
+        (self.area_zoom * 100.0).round() as u16
+    }
+
+    /// Item 35's command (design §3.4): keep the top lane anchored (every record's vertical offset scales with the lanes),
+    /// drop the edit boxes and drags that hold pixel positions, store the choice.
+    pub fn change_area_scale(&mut self, percent: u16) {
+        // Only the drop-down's values: the same set the start-up accepts, so a stored value always comes back.
+        if !Self::AREA_SCALES.contains(&percent) {
+            return;
+        }
+        let old = self.area_zoom;
+        let new = f32::from(percent) / 100.0;
+        if (new - old).abs() < f32::EPSILON {
+            return;
+        }
+        self.set_area_zoom(new);
+        let ratio = new / old;
+        // The first sample needs no clamp here: the draw clamps it against the new panel width and writes it back.
+        for d in &mut self.docs {
+            d.vscroll = (d.vscroll * ratio).round().min(0.0);
+            d.vbar_pos = None;
+        }
+        self.rename_edit = None;
+        self.level_edit = None;
+        self.comment_drag = None;
+        self.vizir_drag = None;
+        self.stats_drag_arm = None;
+        self.drag_scroll = None;
+        self.merge_drag = None;
+        if matches!(self.rect_zoom, RectZoom::Dragging { .. }) {
+            self.rect_zoom = RectZoom::Armed;
+        }
+        self.store.view.insert("View/AreaScale".into(), percent.to_string());
+        if self.persist {
+            self.store.save();
+        }
+    }
+
+    /// Start-up: the stored `View/AreaScale` (one of the drop-down's values; else 100) becomes the scale.
+    pub fn apply_stored_area_scale(&mut self) {
+        let p = self.store.view.get("View/AreaScale").and_then(|v| v.parse::<u16>().ok()).filter(|p| Self::AREA_SCALES.contains(p));
+        self.set_area_zoom(f32::from(p.unwrap_or(100)) / 100.0);
+    }
+
     pub fn new() -> Self {
-        let (full_library, source_name) = load_libraries();
+        let (full_library, source_name, library_bundled) = load_libraries(&crate::i18n::language());
         let mut app = App {
             library: plane_library(&full_library, Dimension::Ohm),
             full_library,
@@ -2184,6 +2398,8 @@ impl App {
             diagrams: [None, None],
             diag_bound: [None, None],
             source_name,
+            library_bundled,
+            open_folder: None,
             block_idx: 0,
             block_text: None,
             chars: HashMap::new(),
@@ -2201,7 +2417,6 @@ impl App {
             docks: crate::docking::Docks::default(),
             dock_drag: None,
             pane_menu: None,
-            top_menu: None,
             dock_client: egui::Rect::NOTHING,
             dock_rects: [None; 4],
             tab_order: [Pane::Vector, Pane::Circle, Pane::Differential, Pane::Frequency],
@@ -2212,7 +2427,6 @@ impl App {
             strip_inset: [0.0; 4],
             dock_dividers: [None; 4],
             divider_drag: [false; 4],
-            skin: Skin::Blue,
             time_unit: TimeUnit::Milli,
             show_grid: true,
             formula_dlg: None,
@@ -2245,7 +2459,6 @@ impl App {
             show_settings: false,
             encoding: Encoding::Cp1251,
             explorer_dir: std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
-            ribbon_minimized: false,
             comment_edit: None,
             want_screenshot: None,
             clip: Default::default(),
@@ -2254,8 +2467,18 @@ impl App {
             level_edit: None,
             vizir_drag: None,
             y_analog: crate::oscgeom::Y_ANALOG_DEFAULT,
+            panel_w: None,
+            lane_resize: None,
+            panel_resize: None,
+            last_grip: None,
+            drag_doc: None,
+            area_zoom: 1.0,
             xscale_pref: None,
             rename_edit: None,
+            rename_doc: None,
+            level_doc: None,
+            rename_seen: 0,
+            level_seen: 0,
             stats_drag_arm: None,
             drag_scroll: None,
             view_width: 1000.0,
@@ -2304,6 +2527,7 @@ impl App {
             lane_menu_serial: 0,
             lane_menu_eat: false,
             color_dialog: None,
+            color_target: ColorTarget::Curve,
             screen: crate::eyedrop::system(),
             modal_up: false,
             frame_normal: None,
@@ -2315,10 +2539,11 @@ impl App {
             status_grip: None,
             deferred: Vec::new(),
             sysdlg: None,
-            status_panes: ["Верт. визир 1:", "Верт. визир 2:", "Разница в. визиров:", "Гор. визир 1:", "Гор. визир 2:", "Разница г. визиров:"].map(String::from),
+            status_fields: Vec::new(),
+            status_lang: String::new(),
             dlg: Default::default(),
-            status: "Готово".to_string(),
-            toast: ("Готово".to_string(), f64::NEG_INFINITY),
+            status: String::new(),
+            toast: (String::new(), f64::NEG_INFINITY),
             instance: None,
             print: Default::default(),
         };
@@ -2326,8 +2551,8 @@ impl App {
 
         // Test/demo hooks (used for headless screenshots).
         if std::env::var("FV_DEMO").is_ok() {
-            if let Ok(osc) = fvb_core::comtrade::parse(DEMO_CFG, DEMO_DAT) {
-                app.add_doc(Doc::new(osc, "demo_fault".into()));
+            if let Ok(doc) = demo_doc(&crate::i18n::language()) {
+                app.add_doc(doc);
             }
         }
         app.view = View::Oscillogram;
@@ -2347,14 +2572,6 @@ impl App {
                     app.ensure_block_state();
                 }
             }
-        }
-        if let Ok(s) = std::env::var("FV_SKIN") {
-            app.skin = match s.as_str() {
-                "black" => Skin::Black,
-                "silver" => Skin::Silver,
-                "aqua" => Skin::Aqua,
-                _ => Skin::Blue,
-            };
         }
         app
     }
@@ -2496,6 +2713,7 @@ impl App {
                 | Command::ExportImage
                 | Command::PageSetup
                 | Command::Settings
+                | Command::LangTemplate
                 | Command::ChannelMap
                 | Command::About
                 | Command::HdrComment
@@ -2530,9 +2748,9 @@ impl App {
     fn dispatch_inner(&mut self, cmd: Command) {
         match cmd {
             Command::Open => self.open_comtrade(),
-            Command::Demo => match fvb_core::comtrade::parse(DEMO_CFG, DEMO_DAT) {
-                Ok(osc) => self.add_doc(Doc::new(osc, "demo_fault".into())),
-                Err(e) => self.status = format!("Демо: {e}"),
+            Command::Demo => match demo_doc(&crate::i18n::language()) {
+                Ok(doc) => self.add_doc(doc),
+                Err(e) => self.status = tr_args("status-demo-error", &[("error", e.to_string().into())]),
             },
             Command::ExportCsv => self.export_csv(),
             Command::OpenFvb => self.open_fvb(),
@@ -2540,9 +2758,9 @@ impl App {
             Command::ChannelMap => self.show_channel_map = true,
             Command::About => self.show_about = true,
             Command::Settings => self.show_settings = true,
+            Command::LangTemplate => self.write_language_template(),
             Command::Archive => self.archive_record(),
             Command::ToggleExplorer => self.open_finder(),
-            Command::ToggleRibbonMin => self.ribbon_minimized = !self.ribbon_minimized,
             Command::Save => {
                 self.save_active();
             }
@@ -2651,28 +2869,14 @@ impl App {
                     }
                 }
             }
-            Command::Discrete(k) => {
+            Command::HideLanes(k) => {
                 if let Some(d) = self.active_doc_mut() {
-                    for (i, ch) in d.osc.digital.iter().enumerate() {
-                        let unchanged = ch.samples.iter().all(|&v| v == ch.samples.first().copied().unwrap_or(false));
-                        match k {
-                            0 => d.digital_visible[i] = true,
-                            1 => d.digital_visible[i] = false,
-                            _ if unchanged => d.digital_visible[i] = false,
-                            _ => {}
-                        }
-                        if !d.digital_visible[i] {
-                            d.selection.remove(&ChanKey::Digital(i));
-                        }
-                    }
+                    d.hide_toggle(k);
                 }
             }
-            Command::SetSkin(s) => {
-                self.skin = s;
-                // `ApplicationLook`: the menu-200 id, 210..218.
-                self.store.view.insert("ApplicationLook".into(), s.code().to_string());
-                if self.persist {
-                    self.store.save();
+            Command::SetHidden(k, hide) => {
+                if let Some(d) = self.active_doc_mut() {
+                    d.hide_set(k, hide);
                 }
             }
             Command::OpenPath(p) => self.load_comtrade_path(&p),
@@ -2690,9 +2894,18 @@ impl App {
                 self.persist_view();
             }
             Command::ZoomY(grow) => {
-                // `View/YAnalogSize` follows through `track_settings`.
-                self.y_analog = crate::oscgeom::lane_zoom(self.y_analog, grow);
+                // Selected lanes change their own height factor; with none selected `View/YAnalogSize` changes and follows
+                // through `track_settings`.
+                let y = self.y_analog;
+                if self.active_doc().is_some_and(|d| !d.selected_lanes().is_empty()) {
+                    if let Some(d) = self.active_doc_mut() {
+                        d.zoom_selected_lanes(grow, y);
+                    }
+                } else {
+                    self.y_analog = crate::oscgeom::lane_zoom(y, grow);
+                }
             }
+            Command::AreaScale(p) => self.change_area_scale(p),
             Command::CloseDoc(i) => self.request_close(i),
             Command::ActivateDoc(i) => {
                 if i < self.docs.len() {
@@ -2844,7 +3057,7 @@ impl App {
         // The block evaluation's exception is posted and reported in an
         // MB_OK box (`0x409260` → `0x475680`).
         if let Err(e) = result {
-            self.dlg.push_alert(e.to_string());
+            self.dlg.push_alert(e.text(&crate::i18n::tr));
         }
     }
 
@@ -2880,7 +3093,7 @@ impl App {
         let show_primary = self.docs[ai].primary_values();
         // A failing batch is a box with the exception's text (`0x415780` → `0x475680`; its callers ignore the result, #174).
         if let Err(e) = self.docs[ai].run_batch(show_primary) {
-            self.push_batch_alert(ai, e.to_string());
+            self.push_batch_alert(ai, e.text(&crate::i18n::tr));
         }
     }
 
@@ -2905,12 +3118,12 @@ impl App {
         self.print.setup = crate::printout::PageSetup::load(&self.store.view);
         // `View` (XScale, YAnalogSize, RulerState, Sells) is per document,
         // in its settings file (`setfile`).
+        // The persisted `ApplicationLook` of the old looks is ignored, and dropped so it is not written back.
+        self.store.drop_retired();
         let v = &self.store.view;
-        if let Some(s) = v.get("ApplicationLook").and_then(|x| x.parse().ok()).and_then(Skin::from_code) {
-            self.skin = s;
-        }
         self.mru = (0..10).filter_map(|k| v.get(&format!("MRU/{k}")).map(std::path::PathBuf::from)).collect();
         self.load_program_settings();
+        self.apply_stored_area_scale();
         self.restore_workspace();
         self.chars.clear();
         self.selected_char = None;
@@ -2941,11 +3154,8 @@ impl App {
         v.insert("Workspace/TabOrder".into(), names.join(" "));
         // The removed parameters bar's visibility (#319): dropped from files that still carry it.
         v.remove("Workspace/ParamBar/IsVisible");
-        // The status bar's hidden elements by command id
-        // (`MFCStatusBarPanes`): the six panes share 32838, the extended
-        // element is 32839.
-        let ids: Vec<&str> = [(self.status_hidden[..6].iter().any(|&h| h), "32838"), (self.status_hidden[6], "32839")].into_iter().filter(|x| x.0).map(|x| x.1).collect();
-        v.insert("Workspace/StatusBar/Hidden".into(), ids.join(" "));
+        // The status bar's hidden kinds of field (the older key of the command ids is dropped).
+        crate::statusbar::write_hidden(v, &self.status_hidden);
         if let Some((r, max)) = placement {
             let fmt = |r: egui::Rect| format!("{} {} {} {}", r.left(), r.top(), r.right(), r.bottom());
             let saved = v.get("Workspace/WindowPlacement").and_then(|s| s.rsplit_once(' ')).map(|(r, _)| r.to_string());
@@ -2962,11 +3172,9 @@ impl App {
     /// `LoadState` (`0x101a8eea`) for the panes.
     pub fn restore_workspace(&mut self) {
         let v = &self.store.view;
-        // Loaded by id: one pane hidden at exit hides all six (VM).
-        if let Some(x) = v.get("Workspace/StatusBar/Hidden") {
-            let has = |id: &str| x.split_whitespace().any(|w| w == id);
-            self.status_hidden = [has("32838"); 7];
-            self.status_hidden[6] = has("32839");
+        // The new key, else the older one of the command ids.
+        if let Some(h) = crate::statusbar::read_hidden(v) {
+            self.status_hidden = h;
         }
         if let Some(o) = v.get("Workspace/TabOrder") {
             let all = [Pane::Vector, Pane::Circle, Pane::Differential, Pane::Frequency];
@@ -3006,10 +3214,11 @@ impl App {
             .filter_map(|(ci, ch)| {
                 let st = self.chars.get(&(self.block_idx, ci))?;
                 let params = ch.parameters.iter().map(|p| (p.name.clone(), st.settings.get(&p.name).cloned().unwrap_or_default())).collect();
-                Some((ch.name.clone(), st.visible, params))
+                // The settings file carries the stable ids, not the names of the language in use.
+                Some((ch.id.clone(), st.visible, params))
             })
             .collect();
-        let (key, name) = (Self::diagram_key(self.diagram_dim), block.name.clone());
+        let (key, name) = (Self::diagram_key(self.diagram_dim), block.id.clone());
         let Some(d) = self.active_doc_mut() else { return };
         fvb_core::recset::write_block(d.set.tree.section_mut(key), &name, &chars);
         d.set.modified = true;
@@ -3017,7 +3226,7 @@ impl App {
 
     /// The diagrams' refresh (`0x436b30` / `0x442a10`, slot 90 — on a
     /// document's activation, 32860, …): each picks its block by the active
-    /// document's `SelectedBlock` (empty or unknown: «Нет»), and loads the
+    /// document's `SelectedBlock` (`find_block`; empty or unknown: «Нет»), and loads the
     /// block's values from it only when the document is not the one it
     /// last loaded from. No document: nothing changes.
     pub fn refresh_blocks(&mut self) {
@@ -3041,9 +3250,10 @@ impl App {
         let name = sec.map(|s| s.get_str("SelectedBlock", "")).filter(|n| !n.is_empty()).unwrap_or_else(|| NO_BLOCK.to_string());
         let serial = d.serial;
         let mut changed = false;
-        self.block_text = (!self.library.blocks.is_empty() && !self.library.blocks.iter().any(|b| b.name == name)).then(|| name.clone());
-        if self.library.blocks.get(self.block_idx).map(|b| b.name.as_str()) != Some(name.as_str()) {
-            self.block_idx = self.library.blocks.iter().position(|b| b.name == name).unwrap_or(0);
+        let found = find_block(&self.library, &name);
+        self.block_text = (!self.library.blocks.is_empty() && found.is_none()).then(|| name.clone());
+        if found != Some(self.block_idx) {
+            self.block_idx = found.unwrap_or(0);
             self.selected_char = None;
             changed = true;
         }
@@ -3051,7 +3261,7 @@ impl App {
             self.diag_bound[gi] = Some(serial);
             if let Some(block) = self.library.blocks.get(self.block_idx) {
                 for (ci, ch) in block.characteristics.iter().enumerate() {
-                    let saved = fvb_core::recset::saved_char(sec, &ch.name);
+                    let saved = fvb_core::recset::saved_char(sec, &ch.id).or_else(|| fvb_core::recset::saved_char(sec, &ch.name));
                     let mut settings = ch.default_settings();
                     for p in &ch.parameters {
                         if let Some(v) = saved.and_then(|c| c.child(&p.name)).and_then(|n| n.attrs.get("value")) {
@@ -3119,7 +3329,7 @@ impl App {
 
     // ---------- data loading ----------
     pub fn open_fvb(&mut self) {
-        let dlg = crate::dialogs::file_dialog().add_filter("FastView library", &["fvb"]);
+        let dlg = crate::dialogs::file_dialog().add_filter("CASTOR library", &["fvb"]);
         self.pick(crate::sysdlg::Job::Open(dlg), |app, _, picked| {
             let Some((path, _)) = picked else { return };
             if let Some(d) = app.active_doc_mut() {
@@ -3132,6 +3342,7 @@ impl App {
                 Ok(lib) => {
                     app.library = plane_library(&lib, app.diagram_dim);
                     app.full_library = lib;
+                    app.library_bundled = false;
                     app.diagrams = [None, None];
                     app.source_name = path
                         .file_name()
@@ -3141,9 +3352,9 @@ impl App {
                     app.chars.clear();
                     app.selected_char = None;
                     app.ensure_block_state();
-                    app.status = format!("Загружена библиотека: {}", app.source_name);
+                    app.status = tr_args("status-library-loaded", &[("name", app.source_name.clone().into())]);
                 }
-                Err(e) => app.status = format!("Ошибка загрузки .fvb: {e}"),
+                Err(e) => app.status = tr_args("status-library-error", &[("error", e.to_string().into())]),
             }
         });
     }
@@ -3152,11 +3363,11 @@ impl App {
         // String 328 (`0x447e30` when opening); patterns in both cases for
         // the case-sensitive dialogs off Windows.
         let dlg = crate::dialogs::file_dialog()
-            .add_filter("Осциллограммы (*.cfg, *.cff, *.sto)", &["cfg", "cff", "sto", "CFG", "CFF", "STO"])
-            .add_filter("Осциллограммы COMTRADE (*.cfg)", &["cfg", "CFG"])
-            .add_filter("Осциллограммы COMTRADE'13 (*.cff)", &["cff", "CFF"])
-            .add_filter("Осциллограммы Configurator-MT (*.sto)", &["sto", "STO"])
-            .add_filter("Все файлы (*.*)", &["*"]);
+            .add_filter(tr("filter-records-all"), &["cfg", "cff", "sto", "CFG", "CFF", "STO"])
+            .add_filter(tr("filter-records-cfg"), &["cfg", "CFG"])
+            .add_filter(tr("filter-records-cff"), &["cff", "CFF"])
+            .add_filter(tr("filter-records-sto"), &["sto", "STO"])
+            .add_filter(tr("filter-all-files"), &["*"]);
         self.pick(crate::sysdlg::Job::Open(dlg), |app, _, picked| {
             if let Some((path, _)) = picked {
                 app.load_comtrade_path(&path);
@@ -3194,7 +3405,10 @@ impl App {
         let (p, enc) = (path.to_path_buf(), self.encoding);
         let progress = std::sync::Arc::new(fvb_core::comtrade::Progress::default());
         let prog = progress.clone();
+        // The loader formats interface text (its errors) on its own thread: it takes the language in effect here.
+        let lang = crate::i18n::current();
         std::thread::spawn(move || {
+            let _lang = lang.enter();
             let r = open_file(&p, enc, Some(&prog));
             // A cancelled open is abandoned silently (`0x44f391`) — but an
             // error the reader posted still shows (the `.cfg` loader's
@@ -3248,8 +3462,8 @@ impl App {
             // message 0x40a) and reported in an MB_OK box (`0x4756e0`): its
             // text "<message> - <file>" (`0x42dfe0`, the file as detail).
             Err(fvb_core::comtrade::ComtradeError::Plain(m)) => self.dlg.push_alert(m),
-            Err(ref e @ fvb_core::comtrade::ComtradeError::FormatAt(ref d)) => self.dlg.push_alert(format!("{e} - {d}")),
-            Err(e) => self.dlg.push_alert(format!("{e} - {}", path.display())),
+            Err(ref e @ fvb_core::comtrade::ComtradeError::FormatAt(ref d)) => self.dlg.push_alert(format!("{} - {d}", e.text(&crate::i18n::tr).unwrap_or_default())),
+            Err(e) => self.dlg.push_alert(format!("{} - {}", e.text(&crate::i18n::tr).unwrap_or_else(|| e.to_string()), path.display())),
         }
     }
 
@@ -3293,7 +3507,7 @@ impl App {
 
     pub fn export_csv(&mut self) {
         let Some(d) = self.active_doc() else {
-            self.status = "Нет осциллограммы для экспорта.".into();
+            self.status = tr("status-no-record-export");
             return;
         };
         let (name, serial) = (format!("{}.csv", d.name), d.serial);
@@ -3305,8 +3519,8 @@ impl App {
             d.drop_bar_position();
             let out = Self::csv_string(d);
             match std::fs::write(&path, out) {
-                Ok(()) => app.status = format!("Экспортировано в {}", path.display()),
-                Err(e) => app.status = format!("Ошибка экспорта: {e}"),
+                Ok(()) => app.status = tr_args("status-exported", &[("path", path.display().to_string().into())]),
+                Err(e) => app.status = tr_args("status-export-error", &[("error", e.to_string().into())]),
             }
         });
     }
@@ -3314,7 +3528,7 @@ impl App {
     /// Archive the active record (COMTRADE + CSV) into a `.zip` for sending.
     pub fn archive_record(&mut self) {
         let Some(d) = self.active_doc() else {
-            self.status = "Нет осциллограммы для архивирования.".into();
+            self.status = tr("status-no-record-archive");
             return;
         };
         let (name, serial) = (format!("{}.zip", d.name), d.serial);
@@ -3331,8 +3545,8 @@ impl App {
                 (format!("{}.csv", d.name), csv.into_bytes()),
             ]);
             match std::fs::write(&path, zip) {
-                Ok(()) => app.status = format!("Архив сохранён: {}", path.display()),
-                Err(e) => app.status = format!("Ошибка архивирования: {e}"),
+                Ok(()) => app.status = tr_args("status-archived", &[("path", path.display().to_string().into())]),
+                Err(e) => app.status = tr_args("status-archive-error", &[("error", e.to_string().into())]),
             }
         });
     }
@@ -3341,17 +3555,17 @@ impl App {
     /// saved there (the actual capture happens in the update loop).
     pub fn request_image_export(&mut self) {
         if self.active_doc().is_none() {
-            self.status = "Нет осциллограммы для печати/экспорта изображения.".into();
+            self.status = tr("status-no-record-image");
             return;
         }
-        let dlg = crate::dialogs::file_dialog().add_filter("PNG", &["png"]).set_file_name("fastview.png");
+        let dlg = crate::dialogs::file_dialog().add_filter("PNG", &["png"]).set_file_name("castor.png");
         self.pick(crate::sysdlg::Job::Save(dlg), |app, _, picked| {
             if let Some((path, _)) = picked {
                 if let Some(d) = app.active_doc_mut() {
                     d.drop_bar_position();
                 }
                 app.want_screenshot = Some(path);
-                app.status = "Готовится изображение…".into();
+                app.status = tr("status-image-preparing");
             }
         });
     }
@@ -3376,6 +3590,8 @@ impl App {
     /// repaints (`0x45bf0f`); our derived caches (flagged values, RMS,
     /// phasors, pending lanes) are rebuilt from the restored record.
     fn restore(d: &mut Doc, s: DocSnapshot) {
+        // The lanes' heights and places are view state outside the undo history: an undo does not take them back.
+        let view = d.lane_view_state();
         d.osc = s.osc;
         d.chans = s.chans;
         d.computed = s.computed;
@@ -3386,6 +3602,7 @@ impl App {
         d.name_raw = s.name_raw;
         d.loose_defs = s.loose_defs;
         d.def_order = s.def_order;
+        d.put_lane_view_state(&view);
         d.sel_anchor = None;
         let last = d.osc.time.len().saturating_sub(1);
         for k in [&mut d.main_cursor, &mut d.aux_cursor, &mut d.v3_cursor, &mut d.first] {
@@ -3433,7 +3650,7 @@ impl App {
     /// Returns the names given to them.
     pub fn append_computed(&mut self, batch: &[(String, String)]) -> Option<Vec<String>> {
         let Some(d) = self.active_doc_mut() else {
-            self.status = "Сначала загрузите осциллограмму.".into();
+            self.status = tr("status-load-first");
             return None;
         };
         match d.append_computed_core(batch) {
@@ -3562,7 +3779,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
             assert!(app.docs.is_empty());
-            assert_eq!(app.dlg.alert(), Some(format!("Неправильный формат файла - {}", dir.join("rec").display()).as_str()), "cancelled: {cancel}");
+            assert_eq!(app.dlg.alert(), Some(format!("{} - {}", crate::i18n::tr("error-bad-file-format"), dir.join("rec").display()).as_str()), "cancelled: {cancel}");
         }
     }
 
@@ -3602,7 +3819,7 @@ mod tests {
         assert_eq!(crate::oscgeom::value_y(f64::NAN, 0.0, 93.0, 0.0, 0.0), 46.0);
         // A lane of one infinity alone is flat, as the original's is: its middle.
         assert_eq!(crate::oscgeom::value_y(f64::INFINITY, 0.0, 93.0, f64::INFINITY, f64::INFINITY), 46.0);
-        assert_eq!(fvb_core::views::readout_text(val, ""), " 1.#INF   ");
+        assert_eq!(fvb_core::views::readout_text(val, "", &crate::i18n::tr), " 1.#INF   ");
     }
 
     /// A formula channel is an analog record like the file's: its frequency
@@ -3867,12 +4084,12 @@ mod tests {
     /// отсутствует»), Uни the first channel, K0 «0.».
     #[test]
     fn quick_analysis_pages_start_from_defaults() {
-        use fvb_core::addformula::NO_CHANNEL;
+        use fvb_core::addformula::Sentinel;
         let mut app = demo_app();
         app.dispatch(Command::QuickAnalysis);
         let f = &app.quick[0];
         assert_eq!((f.ia.as_str(), f.k0.as_str()), ("Ia", "0."));
-        assert_eq!(f.uab, NO_CHANNEL, "no «Uab» in the record");
+        assert_eq!(f.uab, Sentinel::NoChannel.value(), "no «Uab» in the record");
         let first = app.active_doc().unwrap().osc.analog[0].id.clone();
         assert_eq!(f.uni, first);
         app.quick[0].ia = "Ib".into();
@@ -3993,11 +4210,11 @@ mod tests {
         let mut app = demo_app();
         let n = app.active_doc().unwrap().osc.digital.len();
         assert!(n > 0, "the demo record has discrete channels");
-        app.dispatch(Command::Discrete(1));
+        app.dispatch(Command::SetHidden(crate::lanecmd::HideKind::Digital, true));
         assert!(app.active_doc().unwrap().digital_visible.iter().all(|v| !v));
-        app.dispatch(Command::Discrete(0));
+        app.dispatch(Command::SetHidden(crate::lanecmd::HideKind::Digital, false));
         assert!(app.active_doc().unwrap().digital_visible.iter().all(|&v| v));
-        app.dispatch(Command::Discrete(2));
+        app.dispatch(Command::HideLanes(crate::lanecmd::HideKind::Unchanged));
         let d = app.active_doc().unwrap();
         for (ch, vis) in d.osc.digital.iter().zip(&d.digital_visible) {
             let changes = ch.samples.iter().any(|&v| v != ch.samples[0]);
@@ -4139,7 +4356,6 @@ mod tests {
         assert_eq!(d.lane_ratio(ChanKey::Digital(0)), 2.0, "digital lanes carry the own rate too");
         // 480 samples in a 100 px window at 25 px each: 4 samples, 2 visited.
         assert_eq!(crate::oscgeom::drawn_last(480, 10, 1.0, 100.0, d.lane_ratio(ChanKey::Analog(3))), Some(11));
-        assert_eq!(crate::oscgeom::base_bar_len(100, 1.0, d.lane_ratio(ChanKey::Digital(0))), 5000.0);
     }
 
     /// The frequency diagram's period and harmonic caps (`0x46ee20`) follow the
@@ -4158,8 +4374,8 @@ mod tests {
         let o = &app.docs[0].osc;
         let (n, r, f) = (o.sample_count(), o.rate_r, o.line_freq);
         assert_eq!(n, 475, "the merged grid");
-        assert_eq!(crate::diagram_ui::freq_exchange_field("0", "10", n, r, f), Err((0, "Введите целое число от 1 до 9.".into())));
-        assert_eq!(crate::diagram_ui::freq_exchange_field("1", "999", n, r, f), Err((1, "Введите целое число от 1 до 24.".into())));
+        assert_eq!(crate::diagram_ui::freq_exchange_field("0", "10", n, r, f), Err((0, "Введіть ціле число від 1 до 9.".into())));
+        assert_eq!(crate::diagram_ui::freq_exchange_field("1", "999", n, r, f), Err((1, "Введіть ціле число від 1 до 24.".into())));
         assert_eq!(crate::diagram_ui::freq_exchange_field("9", "10", n, r, f), Ok((9, 10)));
     }
 
@@ -4418,7 +4634,7 @@ mod tests {
     #[test]
     fn block_state_is_the_documents() {
         let mut app = demo_app();
-        assert_eq!(app.library.blocks[app.block_idx].name, NO_BLOCK, "no section: «Нет»");
+        assert_eq!(app.library.blocks[app.block_idx].id, NO_BLOCK, "no section: «Нет»");
         app.block_idx = 1;
         app.ensure_block_state();
         let blk = app.library.blocks[1].clone();
@@ -4432,7 +4648,7 @@ mod tests {
         let d = app.active_doc().unwrap();
         assert!(d.set.modified);
         let sec = d.set.tree.section("Circle Chart").unwrap();
-        assert_eq!(sec.get_str("SelectedBlock", ""), blk.name);
+        assert_eq!(sec.get_str("SelectedBlock", ""), blk.id);
         assert!(!sec.attrs.contains_key("SightsOnly"), "the section emptied first");
         // A second document with no section: «Нет»; back: the block and its values.
         let osc = fvb_core::comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap();
@@ -4562,9 +4778,9 @@ mod tests {
         let mut app = App::new();
         let p = std::path::Path::new("/r/Запись.STO");
         let r = open_file(p, Encoding::Cp1251, None);
-        assert!(matches!(&r, Err(fvb_core::comtrade::ComtradeError::Plain(m)) if m == "Ошибка чтения файла /r/Запись.sto"));
+        assert!(matches!(&r, Err(fvb_core::comtrade::ComtradeError::Plain(m)) if m == "Помилка читання файлу /r/Запись.sto"));
         app.finish_load(p, r);
-        assert_eq!(app.dlg.alert(), Some("Ошибка чтения файла /r/Запись.sto"), "no \" - <file>\" detail");
+        assert_eq!(app.dlg.alert(), Some("Помилка читання файлу /r/Запись.sto"), "no \" - <file>\" detail");
         assert!(app.docs.is_empty());
     }
 
@@ -4580,7 +4796,7 @@ mod tests {
         let osc = dir.join("r.osc");
         std::fs::write(&osc, vec![0u8; 40_000]).unwrap();
         let r = open_file(&osc, Encoding::Cp1251, None);
-        let want = format!("Ошибка чтения файла {}", osc.display());
+        let want = format!("Помилка читання файлу {}", osc.display());
         assert!(matches!(&r, Err(fvb_core::comtrade::ComtradeError::Plain(m)) if *m == want), "{:?}", r.map(|_| ()));
         assert!(!loading_shown(&osc), "the 20 000-byte rule of the .osc is gone");
         let mut app = App::new();
@@ -4588,9 +4804,32 @@ mod tests {
         app.finish_load(&osc, open_file(&osc, Encoding::Cp1251, None));
         assert_eq!(app.docs.len(), n);
         assert_eq!(app.dlg.alert(), Some(want.as_str()));
-        let mut d = Doc::new(fvb_core::comtrade::parse(include_str!("../../../assets/demo/demo_fault.cfg"), include_bytes!("../../../assets/demo/demo_fault.dat")).unwrap(), "d".into());
+        let mut d = Doc::new(fvb_core::comtrade::parse(include_str!("../../../assets/demo/demo_fault.uk.cfg"), include_bytes!("../../../assets/demo/demo_fault.uk.dat")).unwrap(), "d".into());
         d.path = Some(osc);
         assert!(!d.comments_allowed());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The loader's worker formats its error text in the language of the thread that started it (an isolated English
+    /// catalog gives English, not the process-wide language).
+    #[test]
+    fn the_loader_worker_speaks_the_language_of_the_thread_that_started_it() {
+        let _g = crate::i18n::isolate();
+        let dir = std::env::temp_dir().join(format!("fv_osc_lang_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let osc = dir.join("r.osc");
+        std::fs::write(&osc, vec![0u8; 100]).unwrap();
+        let mut app = App::new();
+        assert!(crate::i18n::set_language("en"));
+        app.load_comtrade_path(&osc);
+        for _ in 0..500 {
+            app.poll_loading();
+            if app.dlg.alert().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(app.dlg.alert(), Some(format!("Error reading the file {}", osc.display()).as_str()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4617,11 +4856,12 @@ mod tests {
     /// that fails aborts it with its box and nothing is added.
     #[test]
     fn a_failing_old_formula_aborts_quick_analysis() {
+        let _lang = crate::i18n::isolate();
         let mut app = demo_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         app.active_doc_mut().unwrap().computed[0].formula = "Нет*2".into();
         assert!(app.append_computed(&[("Y".into(), "Ub*2".into())]).is_none());
-        assert_eq!(app.dlg.alert(), Some("Имя канала задано неправильно."), "its box (0x162, no formula: VM)");
+        assert_eq!(app.dlg.alert(), Some("Ім'я каналу задано неправильно."), "its box (0x162, no formula: VM)");
         assert!(app.active_doc().unwrap().computed.iter().all(|c| c.name != "Y"), "nothing added");
     }
 
@@ -4636,7 +4876,7 @@ mod tests {
         let name = app.library.blocks[app.block_idx].characteristics[0].parameters[0].name.clone();
         app.chars.get_mut(&key).unwrap().settings.insert(name, "1+".into());
         app.recompute_block();
-        assert_eq!(app.dlg.alert(), Some("1+: Синтаксическая ошибка в формуле"), "an MB_OK box (`0x409260` posts it)");
+        assert_eq!(app.dlg.alert(), Some(format!("1+: {}", crate::i18n::tr("formula-error-syntax")).as_str()), "an MB_OK box (`0x409260` posts it)");
         assert_eq!(app.chars[&key].figs, before);
     }
 
@@ -4645,71 +4885,6 @@ mod tests {
         let mut app = demo_app();
         app.dispatch(Command::ActivatePane(Pane::Circle));
         assert_eq!(app.current_dimension(), Dimension::Ohm);
-    }
-
-    #[test]
-    fn cursor_status_has_six_fields() {
-        let app = demo_app();
-        let s = app.cursor_status().unwrap();
-        assert_eq!(s.len(), 6);
-        assert!(s.iter().all(|x| !x.is_empty()));
-    }
-
-    /// `0x49484d`: with a trigger sample (an OSC2 record's; none opens now) the readouts count from
-    /// it — a визир on it reads 0 and sample 1.
-    #[test]
-    fn cursor_status_counts_from_the_trigger() {
-        let mut app = demo_app();
-        let d = app.active_doc_mut().unwrap();
-        d.osc.trigger_sample = 20;
-        (d.main_cursor, d.aux_cursor, d.v_shown) = (20, 30, [true, true, false]);
-        app.time_unit = TimeUnit::Milli;
-        assert_eq!(app.cursor_status().unwrap()[0], "Верт. визир 1: 0 мс");
-        app.time_unit = TimeUnit::Samples;
-        let s = app.cursor_status().unwrap();
-        assert_eq!((s[0].as_str(), s[1].as_str()), ("Верт. визир 1: 1", "Верт. визир 2: 11"));
-    }
-
-    #[test]
-    fn cursor_status_absolute_time() {
-        let mut app = demo_app();
-        app.time_unit = TimeUnit::Absolute;
-        let d = app.active_doc_mut().unwrap();
-        d.osc.stamps.start_time = "12:59:59.500000".into();
-        let (t0, k) = (d.osc.time[0], 10);
-        let dt = d.osc.time[k] - t0;
-        d.main_cursor = k;
-        d.aux_cursor = 0;
-        d.v_shown = [true, true, false];
-        let s = app.cursor_status().unwrap();
-        assert_eq!(s[0], format!("Верт. визир 1: {}", crate::oscgeom::time_of_day_text(46_799.5 + dt)));
-        assert_eq!(s[1], "Верт. визир 2: 12:59:59.500");
-        assert_eq!(s[2], format!("Разница. верт. визиров: {}", crate::oscgeom::status_abs_diff(dt)));
-        // A start time without ':' (`0x494c31`): the shown V panes stay empty.
-        app.active_doc_mut().unwrap().osc.stamps.start_time = "125959".into();
-        let s = app.cursor_status().unwrap();
-        assert!(s[0].is_empty() && s[1].is_empty() && s[2].is_empty());
-    }
-
-    /// The H panes (3171 / 3173 «… %4g %s», 3429 «… %g %s%s», `0x4960f0`):
-    /// the stored value unscaled, padded to 4, the plain unit; the
-    /// difference SI-prefixed; nothing of the unit in ADC mode.
-    #[test]
-    fn cursor_status_horizontal_panes() {
-        let mut app = demo_app();
-        let d = app.active_doc_mut().unwrap();
-        let unit = d.osc.analog[0].shown_unit().text;
-        d.hviz[0] = HVizir { shown: true, chan: Some(0), value: 5.0 };
-        d.hviz[1] = HVizir { shown: true, chan: Some(0), value: 2005.0 };
-        let s = app.cursor_status().unwrap();
-        assert_eq!(s[3], format!("Гор. визир 1:    5 {unit}"));
-        assert_eq!(s[4], format!("Гор. визир 2: 2005 {unit}"));
-        assert_eq!(s[5], format!("Разница г. визиров: 2 к{unit}"));
-        app.active_doc_mut().unwrap().chans[0].adc_counts = true;
-        let s = app.cursor_status().unwrap();
-        assert_eq!((s[3].as_str(), s[5].as_str()), ("Гор. визир 1:    5 ", "Разница г. визиров: 2000 "));
-        // No document: the panes keep what they showed.
-        assert!(App::new().cursor_status().is_none());
     }
 
     fn enter_key() -> egui::RawInput {
@@ -4908,13 +5083,13 @@ mod tests {
         app.formula_page.rows[0].1 = "y + 1".into();
         app.formula_page.dirty = true;
         app.fp_apply();
-        assert_eq!(app.dlg.alert(), Some("X: 'y' -  не определен"), "a later row, though a channel Y exists");
+        assert_eq!(app.dlg.alert(), Some(format!("X: 'y' -  {}", crate::i18n::tr("formula-error-not-defined")).as_str()), "a later row, though a channel Y exists");
         assert_eq!(app.active_doc().unwrap().computed[0].formula, "Ua*2");
         app.dlg.alerts.clear();
         app.formula_page.rows[0].1 = "Ua*3".into();
         app.formula_page.rows[1].1 = "x + y".into();
         app.fp_apply();
-        assert_eq!(app.dlg.alert(), Some("Y: 'y' -  не определен"), "its own name");
+        assert_eq!(app.dlg.alert(), Some(format!("Y: 'y' -  {}", crate::i18n::tr("formula-error-not-defined")).as_str()), "its own name");
         app.dlg.alerts.clear();
         app.formula_page.rows[1].1 = "x + 1".into();
         app.fp_apply();
@@ -4991,7 +5166,7 @@ mod tests {
         app.fp_kill_active();
         app.quick_open = false;
         app.apply_quick(&g);
-        assert_eq!(app.dlg.alert(), Some("X: 'y' -  не определен"));
+        assert_eq!(app.dlg.alert(), Some(format!("X: 'y' -  {}", crate::i18n::tr("formula-error-not-defined")).as_str()));
         // A row without a channel above a channel naming it works too.
         app.dlg.alerts.clear();
         let mut app = demo_app();
@@ -5231,7 +5406,7 @@ mod tests {
         for _ in 0..6 {
             frame(&mut app, vec![]);
         }
-        let r = ctx.memory(|m| m.area_rect(egui::Id::new("Коэффициенты трансформации"))).expect("dialog drawn");
+        let r = ctx.memory(|m| m.area_rect(egui::Id::new("Коефіцієнти трансформації"))).expect("dialog drawn");
         // The close box: the caption's right end.
         let at = egui::pos2(r.right() - 20.0, r.top() + 10.0);
         let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };

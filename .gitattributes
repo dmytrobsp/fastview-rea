@@ -1,0 +1,20 @@
+# Text files are LF in the repository and in every checkout.
+* text=auto eol=lf
+
+# Binary files, never touched.
+*.png -text
+*.ico -text
+*.pdf -text
+*.ttf -text
+*.fvb -text
+
+# Record fixtures: byte-exact (many are CRLF on purpose, as COMTRADE files are).
+*.cfg -text
+*.CFG -text
+*.dat -text
+*.DAT -text
+*.hdr -text
+*.HDR -text
+*.cff -text
+*.CFF -text
+*.inf -text

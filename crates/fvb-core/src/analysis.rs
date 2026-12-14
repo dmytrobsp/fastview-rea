@@ -20,11 +20,11 @@ fn classify_phase(label: &str, id: &str) -> Phase {
     let s = format!("{label}{id}").to_lowercase();
     // Latin A/B/C and Cyrillic А/В/С (and common а/в/с/n).
     let has = |cs: &[&str]| cs.iter().any(|c| s.contains(c));
-    if has(&["a", "а", "l1"]) && !has(&["ab"]) {
+    if has(&["a", "а", "l1"]) && !has(&["ab"]) { // not translated: phase and unit spellings a record carries, compared as text
         Phase::A
-    } else if has(&["b", "в", "l2"]) {
+    } else if has(&["b", "в", "l2"]) { // not translated: phase and unit spellings a record carries, compared as text
         Phase::B
-    } else if has(&["c", "с", "l3"]) {
+    } else if has(&["c", "с", "l3"]) { // not translated: phase and unit spellings a record carries, compared as text
         Phase::C
     } else {
         Phase::Other
@@ -33,7 +33,7 @@ fn classify_phase(label: &str, id: &str) -> Phase {
 
 fn is_voltage(unit: &str) -> bool {
     let u = unit.to_lowercase();
-    u.starts_with('v') || u.contains("кв") || u.contains("kv") || u == "в"
+    u.starts_with('v') || u.contains("кв") || u.contains("kv") || u == "в" // not translated: phase and unit spellings a record carries, compared as text
 }
 
 /// Derived per-channel phasor series plus three-phase groups.

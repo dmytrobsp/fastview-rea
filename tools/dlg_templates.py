@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Print the geometry of a PE file's dialog templates (RT_DIALOG).
 
-    tools/dlg_templates.py <path/to/FastView.exe> [dialog ids...]
+    tools/dlg_templates.py <path/to/original.exe> [dialog ids...]
 
 For each template: its style, extended style, position and size in dialog
 units, font and caption, then every control's class, id, rectangle (DLU) and

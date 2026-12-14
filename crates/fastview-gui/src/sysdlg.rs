@@ -53,7 +53,7 @@ pub fn set_wake(ctx: &egui::Context) {
     }
 }
 
-fn wake() {
+pub(crate) fn wake() {
     if let Some(c) = WAKE.lock().ok().and_then(|w| w.clone()) {
         c.request_repaint();
     }
@@ -196,7 +196,10 @@ fn start(runner: Box<dyn FnOnce() -> Picked + Send>, in_frame_ok: bool) -> Recei
     }
     #[cfg(test)]
     {
+        // The runner is on its own thread here (on the UI thread in the app): it takes the language in effect.
+        let lang = crate::i18n::current();
         std::thread::spawn(move || {
+            let _lang = lang.enter();
             let _ = tx.send(runner());
             wake();
         });

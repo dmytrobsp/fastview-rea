@@ -4,6 +4,7 @@
 //! the drawing is ours.
 
 use crate::app::App;
+use crate::i18n::tr;
 use crate::dialogs::{dlu, win_button, win_button_en, win_edit, dlg_font};
 use crate::eyedrop::{self, Eyedrop, Step};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
@@ -129,37 +130,36 @@ impl App {
         let mut done: Option<bool> = None;
         let mut start_pick = false;
         // The «Цвета» template: 252 × 180 DLU (378 × 293 px).
-        crate::dialogs::dlg(ctx, "Цвета").margin(0.0).collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
+        crate::dialogs::dlg(ctx, tr("color-title")).margin(0.0).collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
             let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(252, 180), egui::Sense::hover());
             // The tab control and the picker's cells grow with the template
             // at > 100 % (its 100 % pixels times the base units' ratios).
             let (fx, fy) = base_ratios();
             let at = |x: f32, y: f32| client.min + Vec2::new(x * fx, y * fy);
             let p = ui.painter().clone();
-            // The tab control (4, 4, 182 × 172 DLU) (VM): the page (249) in
-            // a (229) frame from y 27; the selected tab (249) from y 7, open
-            // into the page, the other (243) from y 9, both framed (229).
+            // The tab control (4, 4, 182 × 172 DLU), flat: the page white in a `border` frame from y 27; the
+            // selected tab white from y 7, open into the page, the other `sunken` from y 9, both framed.
             let tabs = Rect::from_min_size(at(6.0, 6.0), Vec2::new(crate::dpi::dx(273.0), crate::dpi::dy(280.0)));
             let page = Rect::from_min_max(Pos2::new(tabs.left(), tabs.top() + crate::dpi::dy(21.0)), tabs.max);
-            let line = Color32::from_gray(229);
+            let line = crate::theme::BORDER;
             p.rect_filled(page, 0.0, line);
-            p.rect_filled(page.shrink(1.0), 0.0, Color32::from_gray(249));
+            p.rect_filled(page.shrink(1.0), 0.0, crate::theme::WINDOW);
             let mut x = tabs.left();
-            for (k, title) in ["Обычные", "Спектр"].into_iter().enumerate() {
+            for (k, title) in [tr("color-tab-normal"), tr("color-tab-spectrum")].into_iter().enumerate() {
                 let sel = st.spectrum == (k == 1);
-                let w = ui.fonts(|f| f.layout_no_wrap(title.to_owned(), dlg_font(), Color32::BLACK).size().x).round() + crate::dpi::s(14.0);
+                let w = ui.fonts(|f| f.layout_no_wrap(title.clone(), dlg_font(), crate::theme::TEXT).size().x).round() + crate::dpi::s(14.0);
                 let top = tabs.top() + if sel { 1.0 } else { 3.0 };
                 let r = Rect::from_min_max(Pos2::new(x, top), Pos2::new(x + w + 1.0, page.top() + 1.0));
                 p.rect_filled(r, 0.0, line);
                 let fill = Rect::from_min_max(r.min + Vec2::splat(1.0), Pos2::new(r.right() - 1.0, if sel { page.top() + 1.0 } else { page.top() }));
-                p.rect_filled(fill, 0.0, Color32::from_gray(if sel { 249 } else { 243 }));
-                p.text(Pos2::new(r.center().x, r.top() + crate::dpi::dy(10.0)), egui::Align2::CENTER_CENTER, title, dlg_font(), Color32::BLACK);
+                p.rect_filled(fill, 0.0, if sel { crate::theme::WINDOW } else { crate::theme::SUNKEN });
+                p.text(Pos2::new(r.center().x, r.top() + crate::dpi::dy(10.0)), egui::Align2::CENTER_CENTER, title, dlg_font(), if sel { crate::theme::ACCENT } else { crate::theme::TEXT });
                 if ui.interact(r, ui.id().with(("fv_color_tab", k)), egui::Sense::click()).clicked() {
                     st.spectrum = k == 1;
                 }
                 x += w;
             }
-            p.text(at(13.0, 36.0), egui::Align2::LEFT_TOP, "Цвета:", dlg_font(), Color32::BLACK);
+            p.text(at(13.0, 36.0), egui::Align2::LEFT_TOP, tr("color-colors"), dlg_font(), crate::theme::TEXT);
             if st.spectrum {
                 spectrum_page(ui, &p, client, &mut st.new);
             } else {
@@ -237,30 +237,30 @@ impl App {
                 }
             }
             // The right column (template): ОК, Отмена, «Выбор...», «Новый»,
-            // the swatch — the new colour above the current one, in a (105)
+            // the swatch — the new colour above the current one, in a `line`
             // frame — and «Текущий».
-            if win_button(ui, dlu(client, 194, 16, 53, 14), "ОК", true).clicked() {
+            if win_button(ui, dlu(client, 194, 16, 53, 14), &tr("btn-ok"), true).clicked() {
                 done = Some(true);
             }
-            if win_button(ui, dlu(client, 194, 34, 53, 14), "Отмена", false).clicked() {
+            if win_button(ui, dlu(client, 194, 34, 53, 14), &tr("btn-cancel"), false).clicked() {
                 done = Some(false);
             }
             // «Выбор...» picks a colour off the screen (eyedrop.rs); greyed
             // where the platform has no screen read.
-            if win_button_en(ui, dlu(client, 194, 65, 53, 14), "Выбор...", false, can_pick).clicked() {
+            if win_button_en(ui, dlu(client, 194, 65, 53, 14), &tr("color-pick"), false, can_pick).clicked() {
                 st.pick = Some(Eyedrop::new(st.new));
                 start_pick = true;
             }
             let new_l = dlu(client, 194, 110, 53, 9);
-            p.text(Pos2::new(new_l.center().x, new_l.top()), egui::Align2::CENTER_TOP, "Новый", dlg_font(), Color32::BLACK);
+            p.text(Pos2::new(new_l.center().x, new_l.top()), egui::Align2::CENTER_TOP, tr("color-new"), dlg_font(), crate::theme::TEXT);
             let sw = dlu(client, 194, 122, 53, 41);
-            p.rect_filled(sw, 0.0, Color32::from_gray(105));
+            p.rect_filled(sw, 0.0, crate::theme::LINE);
             let inner = sw.shrink(1.0);
             let mid = inner.top() + (inner.height() / 2.0).floor();
             p.rect_filled(Rect::from_min_max(inner.min, Pos2::new(inner.right(), mid)), 0.0, st.new);
             p.rect_filled(Rect::from_min_max(Pos2::new(inner.left(), mid), inner.max), 0.0, current);
             let cur_l = dlu(client, 194, 166, 53, 10);
-            p.text(Pos2::new(cur_l.center().x, cur_l.top()), egui::Align2::CENTER_TOP, "Текущий", dlg_font(), Color32::BLACK);
+            p.text(Pos2::new(cur_l.center().x, cur_l.top()), egui::Align2::CENTER_TOP, tr("color-current"), dlg_font(), crate::theme::TEXT);
         });
         let done = done.or_else(|| self.dialog_keys(ctx));
         // The mode starts here (the button's click) with the capture taken;
@@ -273,8 +273,12 @@ impl App {
         }
         match done {
             Some(true) => {
+                let target = self.color_target;
                 if let Some(d) = self.active_doc_mut() {
-                    d.set_color_selected(st.new);
+                    match target {
+                        crate::app::ColorTarget::Curve => d.set_color_selected(st.new),
+                        crate::app::ColorTarget::Name => d.set_name_color_selected(st.new),
+                    }
                 }
                 // 33030 ends in the refresh-all (`0x465879`), whatever the dialog returned.
                 self.refresh_blocks();
@@ -350,9 +354,10 @@ fn spectrum_page(ui: &mut egui::Ui, p: &egui::Painter, client: Rect, new: &mut C
     }
     let [r, g, b, _] = new.to_array();
     let vals = [(h * 255.0).round() as u8, (s * 255.0).round() as u8, (l * 255.0).round() as u8, r, g, b];
-    let fields = [((2, 103, 38), (45, 102), "Оттенок:"), ((2, 120, 44), (45, 119), "Насыщение:"), ((2, 137, 38), (45, 136), "Яркость:"), ((82, 103, 32), (115, 102), "Красный:"), ((82, 120, 33), (115, 119), "Зеленый:"), ((82, 137, 28), (115, 136), "Синий:")];
-    for (k, ((lx, ly, lw), (ex, ey), label)) in fields.into_iter().enumerate() {
-        crate::dialogs::win_label(ui, dlu(page, lx, ly, lw, 8), label, false, true);
+    let fields = [((2, 103, 38), (45, 102), tr("color-hue")), ((2, 120, 44), (45, 119), tr("color-saturation")), ((2, 137, 38), (45, 136), tr("color-lightness")), ((79, 103, 32), (115, 102), tr("color-red")), ((79, 120, 33), (115, 119), tr("color-green")), ((79, 137, 28), (115, 136), tr("color-blue"))];
+    for (k, ((lx, ly, _), (ex, ey), label)) in fields.into_iter().enumerate() {
+        // The label's room runs up to its edit, less one unit.
+        crate::dialogs::win_label_fit(ui, dlu(page, lx, ly, ex - lx - 1, 8), &label, false, true);
         let id = egui::Id::new(("fv_color_field", k));
         let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| vals[k].to_string());
         let resp = win_edit(ui, dlu(page, ex, ey, 30, 13), id, &mut text, false);

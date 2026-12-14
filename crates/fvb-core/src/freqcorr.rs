@@ -32,7 +32,7 @@ pub struct FreqCorr<'a> {
 }
 
 /// The frequency units of the candidate test (exact compares).
-const UNITS: [&str; 8] = ["Гц", "ГЦ", "Герц", "ГЕРЦ", "Hz", "HZ", "Herz", "HERZ"];
+const UNITS: [&str; 8] = ["Гц", "ГЦ", "Герц", "ГЕРЦ", "Hz", "HZ", "Herz", "HERZ"]; // not translated: the frequency unit spellings a record carries
 
 /// The candidates (`0x42ebd0` with `0x42aee0`) among the file's analog
 /// channels: ph or ccbm exactly «system», or one of the frequency units.

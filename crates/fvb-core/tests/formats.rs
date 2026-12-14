@@ -3,8 +3,8 @@
 
 use fvb_core::comtrade::{self, parse_cff, write_cff, CffSections, ComtradeError, Encoding};
 
-const CFG: &str = include_str!("../../../assets/demo/demo_fault.cfg");
-const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.dat");
+const CFG: &str = include_str!("../../../assets/demo/demo_fault.uk.cfg");
+const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.uk.dat");
 
 fn demo() -> comtrade::Oscillogram {
     comtrade::parse(CFG, DAT).unwrap()
@@ -17,7 +17,7 @@ fn cfg_file_type_spellings() {
         let cfg = CFG.replacen("\nASCII", &format!("\n{bad}"), 1);
         assert!(matches!(comtrade::parse(&cfg, DAT), Err(ComtradeError::Format)), "{bad}");
     }
-    assert_eq!(ComtradeError::Format.to_string(), "Неправильный формат файла");
+    assert_eq!(ComtradeError::Format.text(&|k| format!("<{k}>")).as_deref(), Some("<error-bad-file-format>"));
 }
 
 /// Our `.cff` writer's sections read back through the original's reader
@@ -190,7 +190,7 @@ fn loading_progress_follows_the_original_counters() {
     let p = Progress::default();
     p.cancel.store(true, Relaxed);
     match comtrade::parse_cff_progress(&bytes, Encoding::Cp1251, Some(&p)) {
-        Err(comtrade::ComtradeError::FormatAt(d)) => assert!(d.contains("Fast_View_") && d.ends_with("tmp_cfg"), "{d}"),
+        Err(comtrade::ComtradeError::FormatAt(d)) => assert!(d.contains("castor_") && d.ends_with("tmp_cfg"), "{d}"),
         r => panic!("{:?}", r.map(|r| r.0.analog.len())),
     }
     // The display wraps like the original's 32-bit multiply.

@@ -71,6 +71,8 @@ pub struct ViewSnap {
     pub y_analog: i32,
     pub ruler: i32,
     pub grid: bool,
+    /// `View/PanelWidth` (ours): the channel panel's width at 100 %, set by dragging its edge; absent = automatic.
+    pub panel_w: Option<i32>,
 }
 
 /// `Codepage`: the loader stores the guess `0x459e60` (`0x450d56`) — 1
@@ -142,6 +144,42 @@ fn from_colorref(v: u32) -> egui::Color32 {
     egui::Color32::from_rgb(v as u8, (v >> 8) as u8, (v >> 16) as u8)
 }
 
+/// Ours, beside the original's channel keys: a lane's height factor (`LaneHeight`, a number) and the colour of its
+/// name (`NameColor`, a COLORREF as `%i`), each present only while set. A file without them reads as the defaults.
+const KEY_LANE_HEIGHT: &str = "LaneHeight";
+const KEY_NAME_COLOR: &str = "NameColor";
+/// A lane's place in the order the mouse gave the analog-kind lanes (`LaneOrder`, a whole number; the lanes sort by it,
+/// the ones without it after the ones that have it).
+const KEY_LANE_ORDER: &str = "LaneOrder";
+
+fn write_view_extras(sec: &mut SetNode, height: Option<f32>, name: Option<egui::Color32>, order: Option<i32>) {
+    match order {
+        Some(o) => sec.set_int(KEY_LANE_ORDER, o),
+        None => {
+            sec.attrs.remove(KEY_LANE_ORDER);
+        }
+    }
+    match height {
+        Some(h) => sec.set_str(KEY_LANE_HEIGHT, &h.to_string()),
+        None => {
+            sec.attrs.remove(KEY_LANE_HEIGHT);
+        }
+    }
+    match name {
+        Some(c) => sec.set_int(KEY_NAME_COLOR, colorref(c) as i32),
+        None => {
+            sec.attrs.remove(KEY_NAME_COLOR);
+        }
+    }
+}
+
+fn read_view_extras(sec: &SetNode) -> (Option<f32>, Option<egui::Color32>, Option<i32>) {
+    let height = sec.attrs.contains_key(KEY_LANE_HEIGHT).then(|| sec.get_dbl(KEY_LANE_HEIGHT, 0.0) as f32).filter(|h| h.is_finite() && *h > 0.0).map(|h| h.clamp(0.08, 12.0));
+    let name = sec.attrs.contains_key(KEY_NAME_COLOR).then(|| from_colorref(sec.get_int(KEY_NAME_COLOR, 0) as u32));
+    let order = sec.attrs.contains_key(KEY_LANE_ORDER).then(|| sec.get_int(KEY_LANE_ORDER, 0)).filter(|o| *o >= 0);
+    (height, name, order)
+}
+
 /// Formula channels (the calculation manager `doc+0x190` holds only these;
 /// merged and pending channels carry no formula).
 pub(crate) fn is_formula(c: &crate::app::Computed) -> bool {
@@ -171,6 +209,11 @@ pub fn needs_save_prompt(d: &Doc) -> bool {
     d.set.modified && !sto
 }
 
+/// The refusal to write a pre-2013 record as `.cff`, in the interface language.
+fn cff_refusal(_: comtrade::CffRevisionError) -> String {
+    crate::i18n::tr(comtrade::CffRevisionError::KEY)
+}
+
 /// The format `OnSaveDocument` dispatches on (last four characters
 /// lowercased); anything else is refused.
 fn save_kind(p: &std::path::Path) -> Option<&'static str> {
@@ -182,8 +225,8 @@ fn save_kind(p: &std::path::Path) -> Option<&'static str> {
 /// record path's last four characters): string 569 (`.cfg`, `.cff`). The
 /// original lists string 394 (`.cfg`, `.osc`) for an `.osc` record, 399 for a
 /// `.zip`; we open neither (#59), so there is one list.
-pub fn save_filters() -> [(&'static str, &'static str); 2] {
-    [("Осциллограммы COMTRADE (*.cfg)", "cfg"), ("Осциллограммы COMTRADE'13 (*.cff)", "cff")]
+pub fn save_filters() -> [(String, &'static str); 2] {
+    [(crate::i18n::tr("filter-save-cfg"), "cfg"), (crate::i18n::tr("filter-save-cff"), "cff")]
 }
 
 /// The name after OK (`0x448208`–`0x448368`): lowered, tested against
@@ -382,7 +425,8 @@ impl Doc {
         if !force && (self.computed.len(), self.osc.digital.len()) == before {
             return false;
         }
-        // The places behind the removed ones moved (`0x42b5f0`).
+        // The places behind the removed ones moved (`0x42b5f0`); so did the indices -C remembers.
+        self.hide_memo.unchanged.clear();
         self.recolor();
         let comments = std::mem::take(&mut self.comments);
         self.comments = comments
@@ -538,6 +582,7 @@ impl Doc {
                 custom_color: self.chans[i].custom_color.then(|| colorref(self.chans[i].color)),
             };
             recset::write_channel(t.section_mut(&key), &rec);
+            write_view_extras(t.section_mut(&key), self.chans[i].height, self.chans[i].name_color, self.chans[i].order);
             if print {
                 recset::write_net_freq_stand_in(t.section_mut(&key), &a.own_freq, a.own_freq_gen);
             } else {
@@ -557,6 +602,7 @@ impl Doc {
                 custom_color: self.dig(k).color.map(colorref),
             };
             recset::write_channel(t.section_mut(&key), &rec);
+            write_view_extras(t.section_mut(&key), None, self.dig(k).name_color, None);
         }
         for (j, c) in self.computed.iter().enumerate() {
             if print && !is_formula(c) {
@@ -605,6 +651,7 @@ impl Doc {
                 custom_color: c.custom_color.then(|| colorref(c.color)),
             };
             recset::write_channel(t.section_mut(&key), &rec);
+            write_view_extras(t.section_mut(&key), c.height, c.name_color, c.order);
             if let Some(Ok(a)) = pending.then(|| self.pending_of(j).map(|p| &p.pasted.channel)).flatten() {
                 if print {
                     recset::write_net_freq_stand_in(t.section_mut(&key), &a.own_freq, a.own_freq_gen);
@@ -803,6 +850,7 @@ impl Doc {
                 if let Some(c) = r.custom_color {
                     (d.chans[i].color, d.chans[i].custom_color) = (from_colorref(c), true);
                 }
+                (d.chans[i].height, d.chans[i].name_color, d.chans[i].order) = read_view_extras(&sec);
             } else {
                 let k = i - na;
                 let cur = ChannelRec {
@@ -814,7 +862,7 @@ impl Doc {
                 };
                 let r = recset::read_channel(&sec, &cur);
                 d.digital_visible[k] = r.show_flags & flag::VISIBLE != 0;
-                *d.dig_mut(k) = crate::app::DigFlags { invert: r.show_flags & flag::INVERT != 0, remove_dc: r.show_flags & flag::REMOVE_DC != 0, mode: mode_of(r.show_flags), color: r.custom_color.map(from_colorref) };
+                *d.dig_mut(k) = crate::app::DigFlags { invert: r.show_flags & flag::INVERT != 0, remove_dc: r.show_flags & flag::REMOVE_DC != 0, mode: mode_of(r.show_flags), color: r.custom_color.map(from_colorref), name_color: read_view_extras(&sec).1 };
                 if !r.alias.is_empty() {
                     d.osc.digital[k].id = r.alias;
                     d.mark_alias(ChanKey::Digital(k), true);
@@ -853,7 +901,7 @@ impl Doc {
             }
             let show_primary = d.primary_values();
             if let Err(e) = d.run_batch(show_primary) {
-                alerts.push(e.to_string());
+                alerts.push(e.text(&crate::i18n::tr));
             }
         }
         // The section reader `0x427d20` ends in the per-channel recompute `0x428490` (`0x427f06`), which adds the step
@@ -885,6 +933,7 @@ impl Doc {
             if let Some(v) = r.custom_color {
                 (c.color, c.custom_color) = (from_colorref(v), true);
             }
+            (c.height, c.name_color, c.order) = read_view_extras(&sec);
             // A non-empty AliasName becomes the shown name (`0x427d20`: `0x427e1d`–`0x427e66`, the same for a formula
             // channel as for a file one; #256), the definition's name kept as its key (`ch+0x64`). Nothing refuses a
             // name another channel has: the reader compares only with the empty string.
@@ -953,7 +1002,7 @@ impl App {
     pub fn load_settings_command(&mut self) {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
         let serial = self.docs[ai].serial;
-        let dlg = crate::dialogs::file_dialog().add_filter("Настройки осциллограммы FastView (*.set)", &["set"]).add_filter("Все файлы (*.*)", &["*"]);
+        let dlg = crate::dialogs::file_dialog().add_filter(crate::i18n::tr("filter-set"), &["set"]).add_filter(crate::i18n::tr("filter-all-files"), &["*"]);
         self.pick(crate::sysdlg::Job::Open(dlg), move |app, _, picked| {
             // The document the command was given for, if it is still open.
             if let (Some((path, _)), Some(ai)) = (picked, app.doc_by_serial(serial)) {
@@ -977,8 +1026,8 @@ impl App {
     /// `OnSaveDocument` (`0x44c940`): write the record when the target is not
     /// the document's own file, then its `.set`; clear the modified flag.
     pub fn save_doc_to(&mut self, di: usize, target: &std::path::Path) -> Result<(), String> {
-        let d = self.docs.get(di).ok_or("Нет осциллограммы для сохранения.")?;
-        let kind = save_kind(target).ok_or_else(|| format!("{} - неизвестный формат", target.display()))?;
+        let d = self.docs.get(di).ok_or_else(|| crate::i18n::tr("status-no-record-save"))?;
+        let kind = save_kind(target).ok_or_else(|| crate::i18n::tr_args("error-unknown-format", &[("path", target.display().to_string().into())]))?;
         // `0x44d772`: the record path (never updated, case-sensitive
         // `wcscmp`) — the same file names the record's files are not
         // rewritten; the `.hdr` is written either way.
@@ -987,7 +1036,7 @@ impl App {
             match kind {
                 ".cff" => {
                     let (rec, no) = d.file_record();
-                    let bytes = comtrade::write_cff_numbered(&rec, &d.cff_sections(), d.codepage, &no).map_err(|e| e.to_string())?;
+                    let bytes = comtrade::write_cff_numbered(&rec, &d.cff_sections(), d.codepage, &no).map_err(cff_refusal)?;
                     std::fs::write(target, bytes).map_err(|e| e.to_string())?;
                 }
                 _ => {
@@ -1068,7 +1117,7 @@ impl App {
     /// Сохранить как (57604): the file dialog, then `OnSaveDocument`.
     pub fn save_active_as(&mut self) {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else {
-            self.status = "Нет осциллограммы для сохранения.".into();
+            self.status = crate::i18n::tr("status-no-record-save");
             return;
         };
         self.ask_save_as(ai, |_, _, _| {});
@@ -1095,7 +1144,7 @@ impl App {
             // The proposed name taken as it is: the original keeps the text it
             // proposed (lowercase), where a shell dialog may hand back an
             // existing file's own case — the files written anew (the `.set`)
-            // come out lowercase (VM: «win_1999.set» beside «WIN_1999.cfg»).
+            // come out lowercase (VM: «qrs_7316.set» beside «QRS_7316.cfg»).
             let path = match path.file_stem().map(|s| s.to_string_lossy().into_owned()) {
                 Some(s) if cfg!(windows) && s != stem && s.to_lowercase() == stem => {
                     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -1152,6 +1201,7 @@ impl App {
             y_analog: self.y_analog.round() as i32,
             ruler: i32::from(crate::persist::ruler_state(self.time_unit)),
             grid: self.show_grid,
+            panel_w: self.panel_w.map(|w| w.round() as i32),
         }
     }
 
@@ -1173,6 +1223,7 @@ impl App {
         self.y_analog = s.y_analog as f32;
         self.time_unit = crate::persist::time_unit(s.ruler.clamp(0, 255) as u8).unwrap_or(TimeUnit::Milli);
         self.show_grid = s.grid;
+        self.panel_w = s.panel_w.map(|w| w as f32);
     }
 
     fn read_view_snap(d: &Doc) -> ViewSnap {
@@ -1186,6 +1237,7 @@ impl App {
             y_analog: v.y_analog,
             ruler: v.ruler_state,
             grid: v.sells,
+            panel_w: t.section("View").and_then(|s| s.attrs.get("PanelWidth")).map(|w| recset::wtoi(w)).filter(|w| *w > 0),
         }
     }
 
@@ -1224,6 +1276,14 @@ impl App {
                     }
                     if now.grid != old.grid {
                         v.set_bool("Sells", now.grid);
+                    }
+                    if now.panel_w != old.panel_w {
+                        match now.panel_w {
+                            Some(w) => v.set_int("PanelWidth", w),
+                            None => {
+                                v.attrs.remove("PanelWidth");
+                            }
+                        }
                     }
                     self.docs[ai].set.modified = true;
                     self.setfile.sync = Some((ai, now));
@@ -1352,7 +1412,7 @@ impl App {
             .resizable(false)
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                match crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Question, &format!("Сохранить изменения в {title}?"), &["Да", "Нет", "Отмена"]) {
+                match crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Question, &crate::i18n::tr_args("prompt-save-changes", &[("title", title.as_str().into())]), &[&crate::i18n::tr("btn-yes"), &crate::i18n::tr("btn-no"), &crate::i18n::tr("btn-cancel")]) {
                     Some(0) => answer = Some(Some(true)),
                     Some(1) => answer = Some(Some(false)),
                     Some(_) => answer = Some(None),
@@ -1373,6 +1433,30 @@ mod tests {
     use super::*;
     use crate::app::{DEMO_CFG, DEMO_DAT};
     use std::path::{Path, PathBuf};
+
+    /// The settings carry the lane heights in 100 % units: with the display scale and the channel-area scale at
+    /// 100 / 165 % and zoom 1 / 2 the same record with the same vertical zoom writes the same view settings (and
+    /// the same per-lane heights).
+    #[test]
+    fn the_saved_view_does_not_depend_on_the_scale() {
+        let state = |dpi: u32, zoom: f32| {
+            crate::dpi::set(dpi);
+            crate::dpi::set_zoom(zoom);
+            let mut app = App::new();
+            app.dispatch(crate::app::Command::Demo);
+            app.y_analog = 150.0;
+            let lanes: Vec<f32> = (0..3).map(|i| app.docs[0].lane_base_h(ChanKey::Analog(i), app.y_analog)).collect();
+            let out = (format!("{:?}", app.view_snap()), lanes);
+            crate::dpi::set_zoom(1.0);
+            crate::dpi::set(96);
+            out
+        };
+        let base = state(96, 1.0);
+        assert!(base.0.contains("y_analog: 150"), "{}", base.0);
+        for (dpi, zoom) in [(158, 1.0), (96, 2.0), (158, 2.0)] {
+            assert_eq!(state(dpi, zoom), base, "{dpi} dpi, zoom {zoom}");
+        }
+    }
 
     /// `FV_SAVE_AS=<record>,<target> cargo test save_as_dump`: open a record
     /// and save it to `target` as Save As does (for comparing the writers
@@ -1557,6 +1641,56 @@ mod tests {
         assert_eq!(d.comment_hot, None);
     }
 
+    /// A `.set` written by the original or by ours up to 0.7.3 names its
+    /// block with the library's old «<line> - » prefix, which the bundled
+    /// library dropped in 0.8.0: the block whose name is the saved name's
+    /// part after its first « - » is taken, with the saved уставки, and the
+    /// document stays unmodified until a block save writes the new name.
+    #[test]
+    fn a_block_saved_under_the_old_prefixed_name_still_loads() {
+        let dir = temp_dir("oldblock");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        app.persist = false;
+        let (bi, blk) = app
+            .library
+            .blocks
+            .iter()
+            .enumerate()
+            .find(|(_, b)| b.characteristics.iter().any(|c| !c.parameters.is_empty()))
+            .map(|(i, b)| (i, b.clone()))
+            .expect("a block with a parameter");
+        let ci = blk.characteristics.iter().position(|c| !c.parameters.is_empty()).unwrap();
+        let ch = &blk.characteristics[ci];
+        let p = ch.parameters[0].name.clone();
+        let value = "12.345";
+        assert_ne!(ch.default_settings().get(&p).map(String::as_str), Some(value), "a non-default уставка");
+        let old_name = format!("XYZ - {}", blk.id);
+        let mut tree = recset::SetTree::default();
+        recset::write_block(tree.section_mut("Circle Chart"), &old_name, &[(ch.id.clone(), true, vec![(p.clone(), value.to_string())])]);
+        std::fs::write(dir.join("rec.set"), tree.to_file_bytes()).unwrap();
+        let di = open(&mut app, &cfg);
+        app.refresh_blocks();
+        assert_eq!(
+            (app.library.blocks[app.block_idx].name.as_str(), app.block_text.as_deref()),
+            (blk.name.as_str(), None),
+            "the block, not «Нет» with the old name"
+        );
+        assert_eq!(app.chars[&(bi, ci)].settings[&p], value, "the saved уставка");
+        assert!(!app.docs[di].set.modified, "loading changes nothing");
+        // A block save (any edit, or the «Тип блока» click) writes the new name and keeps the уставка.
+        app.save_block();
+        let sec = app.docs[di].set.tree.section("Circle Chart").unwrap();
+        assert_eq!(sec.get_str("SelectedBlock", ""), blk.id);
+        let saved = recset::saved_char(Some(sec), &ch.id).and_then(|c| c.child(&p)).map(|n| n.get_str("value", ""));
+        assert_eq!(saved.as_deref(), Some(value));
+        // A name matching nothing, prefixed or not, stays «Нет» with its text.
+        app.docs[di].set.tree.section_mut("Circle Chart").set_str("SelectedBlock", "XYZ - Нет такого");
+        app.refresh_blocks();
+        assert_eq!((app.block_idx, app.block_text.as_deref()), (0, Some("XYZ - Нет такого")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn temp_dir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("fv_setfile_{tag}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -1632,7 +1766,7 @@ mod tests {
         app.docs[di].selection = [ChanKey::Computed(0)].into();
         assert!(!app.active_doc().unwrap().can_copy(), "the original's «Копировать» is disabled for it");
         app.copy_channels_for_merge();
-        assert_eq!(app.status, "Не выбраны каналы для копирования.");
+        assert_eq!(app.status, "Не вибрано канали для копіювання.");
         assert_eq!(app.docs[di].file_record().1.analog, Vec::<usize>::new(), "no lane, the plain numbering");
         app.docs[di].selection = [ChanKey::Analog(1)].into();
         app.copy_channels_for_merge();
@@ -1694,7 +1828,7 @@ mod tests {
         let sec = t.section(&d.computed[j].name).expect("the lane's section");
         assert_eq!((sec.get_str("PrimaryMul", ""), sec.get_str("SecondaryMul", "")), ("1234.000000".to_string(), "5.000000".to_string()));
         let hdr = d.hdr.clone().unwrap();
-        assert_eq!(hdr.matches("Имя осциллограммы: rec.cfg\r\n").count(), 2, "{hdr}");
+        assert_eq!(hdr.matches(format!("{}: rec.cfg\r\n", crate::i18n::tr("merge-header-name")).as_str()).count(), 2, "{hdr}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2083,6 +2217,16 @@ mod tests {
         Doc::new(osc, "r".into())
     }
 
+    /// The `.cff` revision refusal is a key with a text in both languages (it was the Display's English).
+    #[test]
+    fn the_cff_revision_error_is_a_key_in_both_languages() {
+        let _g = crate::i18n::isolate();
+        assert!(crate::i18n::set_language("uk"));
+        assert!(cff_refusal(comtrade::CffRevisionError).contains("лише осцилограми"));
+        assert!(crate::i18n::set_language("en"));
+        assert!(cff_refusal(comtrade::CffRevisionError).contains("can only store records"));
+    }
+
     /// A `.cff` record opens with the same single counted build.
     #[test]
     fn a_cff_opens_with_one_counted_build() {
@@ -2172,6 +2316,125 @@ mod tests {
         assert!(app.save_active());
         let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
         assert!(text.contains("name=\"WrongPlaceFinding\"") && text.contains("In=\"321\"") && text.contains("r1=\"0.25\""), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_hand_edited_lane_height_is_clamped_on_reading() {
+        let dir = temp_dir("lanes_clamp");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        let di = open(&mut app, &cfg);
+        app.docs[di].chans[1].height = Some(1000.0);
+        app.docs[di].chans[2].height = Some(0.0001);
+        app.track_settings();
+        assert!(app.save_active());
+        let mut back = App::new();
+        let bi = open(&mut back, &cfg);
+        assert_eq!(back.docs[bi].chans[1].height, Some(12.0));
+        assert_eq!(back.docs[bi].chans[2].height, Some(0.08));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lane_heights_and_name_colours_survive_save_and_reopen_and_old_files_read_unchanged() {
+        let dir = temp_dir("lanes_extra");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        let di = open(&mut app, &cfg);
+        {
+            let d = &mut app.docs[di];
+            assert!(d.chans.iter().all(|c| c.height.is_none() && c.name_color.is_none()));
+            d.chans[1].height = Some(1.3010753);
+            d.chans[2].name_color = Some(egui::Color32::from_rgb(10, 20, 30));
+            d.dig_mut(0).name_color = Some(egui::Color32::from_rgb(40, 50, 60));
+        }
+        app.track_settings();
+        assert!(app.docs[di].set.modified, "a height or a name colour marks the document");
+        assert!(app.save_active());
+        let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
+        assert_eq!(text.matches("LaneHeight=").count(), 1, "only the lane that has one: {text}");
+        assert_eq!(text.matches("NameColor=").count(), 2, "{text}");
+        let mut back = App::new();
+        let bi = open(&mut back, &cfg);
+        let d = &back.docs[bi];
+        assert_eq!(d.chans[1].height, Some(1.3010753));
+        assert!(d.chans[0].height.is_none() && d.chans[2].height.is_none());
+        assert_eq!(d.chans[2].name_color, Some(egui::Color32::from_rgb(10, 20, 30)));
+        assert_eq!(d.dig(0).name_color, Some(egui::Color32::from_rgb(40, 50, 60)));
+        assert!(d.chans[1].name_color.is_none());
+        // The same factor gives the same lane height after the round trip.
+        assert_eq!(d.lane_base_h(ChanKey::Analog(1), 93.0), (93.0f32 * 1.3010753).round());
+        // Clearing them drops the keys again; a file without them (an old one) reads as the defaults.
+        {
+            let d = &mut back.docs[bi];
+            d.chans[1].height = None;
+            d.chans[2].name_color = None;
+            d.dig_mut(0).name_color = None;
+        }
+        back.track_settings();
+        assert!(back.save_active());
+        let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
+        assert!(!text.contains("LaneHeight") && !text.contains("NameColor"), "{text}");
+        let mut old = App::new();
+        let oi = open(&mut old, &cfg);
+        assert!(old.docs[oi].chans.iter().all(|c| c.height.is_none() && c.name_color.is_none()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_lane_order_survives_save_and_reopen_and_an_old_file_reads_in_the_records_order() {
+        let dir = temp_dir("lane_order");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        let di = open(&mut app, &cfg);
+        let order = |a: &App, i: usize| crate::lanes::lane_layout(&a.docs[i], 93.0).iter().map(|r| r.key).collect::<Vec<_>>();
+        let own = order(&app, di);
+        assert!(own.len() >= 4 && app.docs[di].chans.iter().all(|c| c.order.is_none()));
+        assert!(app.docs[di].move_lanes(&[own[2]], 0), "the third lane goes to the top");
+        let moved = order(&app, di);
+        assert_ne!(moved, own);
+        app.track_settings();
+        assert!(app.docs[di].set.modified, "the order marks the document");
+        assert!(app.save_active());
+        let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
+        assert!(text.matches("LaneOrder=").count() >= 4, "{text}");
+        let mut back = App::new();
+        let bi = open(&mut back, &cfg);
+        assert_eq!(order(&back, bi), moved, "the reopened record has the order");
+        // An old file (no LaneOrder): the record's own order.
+        let stripped: String = text.split("LaneOrder=").enumerate().map(|(n, part)| if n == 0 { part.to_owned() } else { part.split_once(' ').map_or(String::new(), |(_, rest)| format!(" {rest}")) }).collect();
+        assert!(!stripped.contains("LaneOrder"));
+        std::fs::write(dir.join("rec.set"), stripped).unwrap();
+        let mut old = App::new();
+        let oi = open(&mut old, &cfg);
+        assert_eq!(order(&old, oi), own, "a file without the key loads in the record's order");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_panel_width_survives_save_and_reopen_and_is_dropped_when_automatic_again() {
+        let dir = temp_dir("panel_width");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        let di = open(&mut app, &cfg);
+        app.track_settings();
+        assert_eq!(app.panel_w, None, "a record without the key has the automatic width");
+        app.panel_w = Some(333.0);
+        app.track_settings();
+        assert!(app.docs[di].set.modified, "the width marks the document");
+        assert!(app.save_active());
+        let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
+        assert!(text.contains("PanelWidth=\"333\""), "{text}");
+        let mut back = App::new();
+        let _ = open(&mut back, &cfg);
+        back.track_settings();
+        assert_eq!(back.panel_w, Some(333.0));
+        back.panel_w = None;
+        back.track_settings();
+        assert!(back.save_active());
+        let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
+        assert!(!text.contains("PanelWidth"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2274,7 +2537,7 @@ mod tests {
         let mut app = App::new();
         let di = open(&mut app, &cfg);
         // Discrete visibility (32845–32848) does not mark the document.
-        app.dispatch(Command::Discrete(1));
+        app.dispatch(Command::SetHidden(crate::lanecmd::HideKind::Digital, true));
         app.track_settings();
         assert!(!app.docs[di].set.modified);
         // A toggle marks it even when toggled back.

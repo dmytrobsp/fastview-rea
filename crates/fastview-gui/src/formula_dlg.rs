@@ -8,7 +8,8 @@
 
 use crate::dialogs::MsgIcon;
 use crate::app::App;
-use eframe::egui::{self, Color32, Rect, Vec2};
+use crate::i18n::tr;
+use eframe::egui::{self, Rect, Vec2};
 use fvb_core::addformula::{self as af, Kind, Node, Values};
 use std::collections::BTreeSet;
 
@@ -74,7 +75,7 @@ impl AddFormulaDlg {
             item_rects: Vec::new(),
             ok_rect: None,
         };
-        d.select(vec!["Формула"], Some(af::FREE_FORMULA));
+        d.select(vec!["ftree-formula"], Some(af::FREE_FORMULA));
         d
     }
 
@@ -118,7 +119,7 @@ impl AddFormulaDlg {
             self.alerts.push((e.message(), MsgIcon::Error));
             return false;
         }
-        let Some(f) = af::build(form, &self.values) else { return false };
+        let Some(f) = af::build(form, &self.values, &crate::i18n::tr) else { return false };
         self.formula = f;
         if !ddx_ok {
             self.alerts.push((af::MSG_BAD_NAME, MsgIcon::Exclamation));
@@ -133,7 +134,7 @@ impl App {
     /// record with the proposed name "Канал%i".
     pub fn open_formula_dlg(&mut self) {
         let Some(d) = self.active_doc() else {
-            self.status = "Сначала загрузите осциллограмму.".into();
+            self.status = tr("formula-load-first");
             return;
         };
         let computed: Vec<&str> = d.computed.iter().map(|c| c.name.as_str()).collect();
@@ -145,7 +146,7 @@ impl App {
         // the list at `+0x9c`: the page's rows (VM: a second «X1» refused
         // while the first is only a row).
         let taken = channels.iter().cloned().chain(d.osc.digital.iter().map(|c| c.id.clone())).chain(rows.iter().map(|r| r.to_string())).collect();
-        let name = af::default_name(&rows);
+        let name = af::default_name(&rows, &crate::i18n::tr("formula-default-name"));
         self.formula_dlg = Some(AddFormulaDlg::new(name, channels, taken, d.osc.int_rate_hz(), d.osc.line_freq));
     }
 
@@ -163,7 +164,7 @@ impl App {
         st.form_focus = false;
         // DIALOG 359 (417 × 310 DLU: 626 × 504 px), centred on its owner,
         // the «Быстрый анализ» sheet (VM).
-        crate::dialogs::dlg(ctx, "Добавить новую формулу")
+        crate::dialogs::dlg(ctx, tr("formula-add-title"))
             .id(egui::Id::new("fv_add_formula"))
             .owner(egui::Id::new("fv_quick_sheet"))
             .margin(0.0)
@@ -171,7 +172,7 @@ impl App {
             .resizable(false)
             .open(&mut open)
             .show(ctx, |ui| {
-                use crate::dialogs::{dlu, win_button_en, win_edit, win_label, win_tree, TreeRow};
+                use crate::dialogs::{dlu, win_button_en, win_edit, win_label_fit, win_tree, TreeRow};
                 let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(417, 310), egui::Sense::hover());
                 ui.scope(|ui| {
                     // The template tree (1039): lines, buttons and lines at
@@ -180,9 +181,9 @@ impl App {
                     tree_rows(af::TREE, &mut Vec::new(), &st, &mut flat);
                     let rows: Vec<TreeRow> = flat
                         .iter()
-                        .map(|(path, kids, _)| TreeRow { depth: path.len() - 1, label: path[path.len() - 1].to_string(), has_children: *kids, expanded: !st.collapsed.contains(path), selected: st.selected == *path })
+                        .map(|(path, kids, _)| TreeRow { depth: path.len() - 1, label: crate::i18n::tr(path[path.len() - 1]), has_children: *kids, expanded: !st.collapsed.contains(path), selected: st.selected == *path })
                         .collect();
-                    let ev = win_tree(ui, dlu(client, 12, 12, 180, 266), egui::Id::new("af_tree"), Color32::from_gray(160), &rows, true, None, true, true, &mut |p, cell, k| branch_icon(p, cell, flat[k].0[0]));
+                    let ev = win_tree(ui, dlu(client, 12, 12, 180, 266), egui::Id::new("af_tree"), &rows, true, None, true, true, &mut |p, cell, k| branch_icon(p, cell, flat[k].0[0]));
                     for (k, r) in ev.rects.iter().enumerate() {
                         st.item_rects.push((flat[k].0.clone(), *r));
                     }
@@ -195,7 +196,7 @@ impl App {
                     if let Some(k) = ev.clicked {
                         st.select(flat[k].0.clone(), flat[k].2);
                     }
-                    win_label(ui, dlu(client, 204, 14, 62, 8), "Название канала:", true, true);
+                    win_label_fit(ui, dlu(client, 204, 14, 62, 8), &tr("formula-name-label"), true, true);
                     // The tree, the name edit, OK and Отмена are one span (359 template).
                     crate::dialogs::group_continue(ui);
                     win_edit(ui, dlu(client, 272, 12, 131, 12), egui::Id::new("af_name"), &mut st.name, false);
@@ -221,7 +222,7 @@ impl App {
                     if win_button_en(ui, ok_r, "OK", true, st.form.is_some()).clicked() {
                         done = Some(true);
                     }
-                    if win_button_en(ui, dlu(client, 351, 290, 50, 14), "Отмена", false, true).clicked() {
+                    if win_button_en(ui, dlu(client, 351, 290, 50, 14), &tr("quick-cancel"), false, true).clicked() {
                         done = Some(false);
                     }
                 });
@@ -236,7 +237,7 @@ impl App {
                 .resizable(false)
                 .order(egui::Order::Tooltip)
                 .show(ctx, |ui| {
-                    close = crate::dialogs::message_box(ui, icon, msg, &["OK"]).is_some();
+                    close = crate::dialogs::message_box(ui, icon, &crate::i18n::tr(msg), &["OK"]).is_some();
                 });
             if close || ctx.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape)) {
                 st.alerts.remove(0);
@@ -250,7 +251,7 @@ impl App {
                 if st.form_focus {
                     let (name, formula) = st.accept_from_form();
                     for (msg, icon) in st.alerts.drain(..) {
-                        self.dlg.push_alert_icon(msg, icon);
+                        self.dlg.push_alert_icon(crate::i18n::tr(msg), icon);
                     }
                     self.fp_add_row(name, formula);
                     return;
@@ -300,12 +301,12 @@ fn tree_rows(nodes: &[Node], path: &mut Path, st: &AddFormulaDlg, out: &mut Vec<
 /// Мощности, Сопротивления, Дифференциальная защита — the images ours).
 fn branch_icon(p: &egui::Painter, r: Rect, branch: &str) {
     let (glyph, color) = match branch {
-        "Формула" => ("ƒ", egui::Color32::from_rgb(90, 90, 160)),
-        "Анализ сигналов" => ("∿", egui::Color32::from_rgb(40, 120, 60)),
-        "Токи" => ("I", egui::Color32::from_rgb(190, 60, 40)),
-        "Напряжения" => ("U", egui::Color32::from_rgb(40, 80, 180)),
-        "Мощности" => ("P", egui::Color32::from_rgb(160, 110, 20)),
-        "Сопротивления" => ("Z", egui::Color32::from_rgb(110, 50, 140)),
+        "ftree-formula" => ("ƒ", egui::Color32::from_rgb(90, 90, 160)),
+        "ftree-signals" => ("∿", egui::Color32::from_rgb(40, 120, 60)),
+        "ftree-currents" => ("I", egui::Color32::from_rgb(190, 60, 40)),
+        "ftree-voltages" => ("U", egui::Color32::from_rgb(40, 80, 180)),
+        "ftree-power" => ("P", egui::Color32::from_rgb(160, 110, 20)),
+        "ftree-impedances" => ("Z", egui::Color32::from_rgb(110, 50, 140)),
         _ => ("Δ", egui::Color32::from_rgb(20, 120, 130)),
     };
     p.rect(r.shrink(1.0), 2.0f32, color.gamma_multiply(0.15f32), egui::Stroke::new(1.0f32, color));
@@ -320,22 +321,22 @@ type Place = (u16, Option<(i32, i32, i32, i32, bool)>, (i32, i32, i32, i32), boo
 fn form_places(dialog: u16) -> Option<&'static [Place]> {
     Some(match dialog {
         501 => &[
-            (1057, Some((30, 23, 26, 8, false)), (60, 20, 135, 30), false),
+            (1057, Some((30, 23, 29, 8, false)), (60, 20, 135, 30), false),
             (1052, Some((30, 48, 30, 8, false)), (60, 47, 135, 12), false),
         ],
         502 => &[
-            (1057, Some((30, 24, 26, 8, false)), (60, 22, 126, 30), false),
+            (1057, Some((30, 24, 29, 8, false)), (60, 22, 126, 30), false),
             (1052, Some((37, 49, 16, 8, false)), (60, 48, 126, 12), false),
-            (1053, Some((25, 72, 27, 8, false)), (59, 72, 126, 12), false),
+            (1053, Some((25, 72, 33, 8, false)), (59, 72, 126, 12), false),
         ],
         503 => &[
-            (1057, Some((30, 24, 26, 8, false)), (60, 22, 126, 30), false),
+            (1057, Some((30, 24, 29, 8, false)), (60, 22, 126, 30), false),
             (1052, Some((37, 49, 16, 8, false)), (60, 48, 126, 12), false),
             (1053, Some((33, 72, 20, 8, false)), (59, 72, 126, 12), false),
             (1050, Some((33, 96, 20, 8, false)), (59, 96, 126, 12), false),
         ],
         504 => &[
-            (1057, Some((30, 24, 26, 8, false)), (60, 22, 126, 30), false),
+            (1057, Some((30, 24, 29, 8, false)), (60, 22, 126, 30), false),
             (1052, Some((37, 49, 16, 8, false)), (60, 48, 126, 12), false),
             (1053, Some((34, 73, 18, 8, false)), (59, 72, 126, 12), false),
         ],
@@ -388,10 +389,10 @@ fn form_places(dialog: u16) -> Option<&'static [Place]> {
         523 => &[
             (1007, Some((36, 25, 10, 8, true)), (48, 24, 138, 30), false),
             (1008, Some((36, 49, 10, 8, true)), (48, 48, 138, 30), false),
-            (2041, Some((22, 74, 24, 8, true)), (48, 72, 138, 30), false),
+            (2041, Some((14, 74, 32, 8, true)), (48, 72, 138, 30), false),
         ],
         525 => &[
-            (2041, Some((6, 8, 24, 8, true)), (32, 6, 138, 30), false),
+            (2041, Some((0, 8, 30, 8, true)), (32, 6, 138, 30), false),
             (2016, Some((16, 27, 10, 8, true)), (27, 24, 60, 30), false),
             (2015, Some((97, 27, 19, 8, true)), (117, 24, 60, 30), false),
             (2017, Some((16, 45, 10, 8, true)), (27, 42, 60, 30), false),
@@ -471,18 +472,18 @@ fn form_places(dialog: u16) -> Option<&'static [Place]> {
 /// 40 × 8, its control at (45, 18 + 20k) 150 DLU wide. Returns false for
 /// the forms laid out otherwise (their own places; ours in `form_ui`).
 fn template_form(ui: &mut egui::Ui, at: egui::Pos2, dialog: u16, st: &mut AddFormulaDlg) -> bool {
-    use crate::dialogs::{dlu, win_combo_list, win_edit, win_label};
+    use crate::dialogs::{dlu, win_combo_list, win_edit, win_label_fit};
     let Some(form) = af::form(dialog) else { return true };
     let o = Rect::from_min_size(at, Vec2::ZERO);
     if dialog == 400 {
-        win_label(ui, dlu(o, 0, 0, 32, 8), "Формула:", false, true);
+        win_label_fit(ui, dlu(o, 0, 0, 100, 8), &tr("formula-formula-label"), false, true);
         let text = st.values.entry(af::id::FORMULA).or_default();
         let r = win_edit(ui, dlu(o, 0, 12, 191, 12), egui::Id::new(("af_field", af::id::FORMULA)), text, false);
         st.form_focus |= r.has_focus() || r.lost_focus();
         return true;
     }
     if form.fields.is_empty() {
-        win_label(ui, dlu(o, 20, 20, 100, 8), af::NO_PARAMS, false, true);
+        win_label_fit(ui, dlu(o, 20, 20, 100, 8), &crate::i18n::tr(af::NO_PARAMS), false, true);
         return true;
     }
     let regular = matches!(dialog, 401..=461 | 490 | 491 | 1069);
@@ -497,13 +498,13 @@ fn template_form(ui: &mut egui::Ui, at: egui::Pos2, dialog: u16, st: &mut AddFor
             Some(&(_, lab, (x, y, w, h), left)) => {
                 if kind == Kind::Check {
                     let on = st.values.get(&id).is_some_and(|v| v == "1");
-                    if crate::dialogs::win_check_ex(ui, dlu(o, x, y, w, h), label, on, true, left) {
+                    if crate::dialogs::win_check_ex(ui, dlu(o, x, y, w, h), &label.text(&crate::i18n::tr), on, true, left) {
                         st.values.insert(id, if on { "0" } else { "1" }.into());
                     }
                     continue;
                 }
                 if let Some((lx, ly, lw, lh, right)) = lab {
-                    win_label(ui, dlu(o, lx, ly, lw, lh), label, right, true);
+                    win_label_fit(ui, dlu(o, lx, ly, lw, lh), &label.text(&crate::i18n::tr), right, true);
                 }
                 dlu(o, x, y, w, h.min(14))
             }
@@ -511,7 +512,7 @@ fn template_form(ui: &mut egui::Ui, at: egui::Pos2, dialog: u16, st: &mut AddFor
             // The grid of the regular forms.
             None => {
                 let y = 20 * k as i32;
-                win_label(ui, dlu(o, 0, 20 + y, 40, 8), label, false, true);
+                win_label_fit(ui, dlu(o, 0, 20 + y, 40, 8), &label.text(&crate::i18n::tr), false, true);
                 dlu(o, 45, 18 + y, 150, 12)
             }
         };
@@ -529,7 +530,8 @@ fn template_form(ui: &mut egui::Ui, at: egui::Pos2, dialog: u16, st: &mut AddFor
         };
         let cur = st.values.entry(id).or_default();
         let at = items.iter().position(|it| it == cur).unwrap_or(0);
-        if let Some(k) = win_combo_list(ui, r, egui::Id::new(("af_field", id)), &items, at, true) {
+        let shown: Vec<String> = items.iter().map(|it| af::item_label(it, &crate::i18n::tr)).collect();
+        if let Some(k) = win_combo_list(ui, r, egui::Id::new(("af_field", id)), &shown, at, true) {
             *cur = items[k].clone();
         }
     }
@@ -541,7 +543,7 @@ fn form_ui(ui: &mut egui::Ui, dialog: u16, st: &mut AddFormulaDlg) {
     let Some(form) = af::form(dialog) else { return };
     if form.fields.is_empty() {
         ui.add_space(crate::dpi::dy(20.0));
-        ui.label(af::NO_PARAMS);
+        ui.label(crate::i18n::tr(af::NO_PARAMS));
         return;
     }
     // The 24-current forms lay their lists out in two columns.
@@ -554,13 +556,13 @@ fn form_ui(ui: &mut egui::Ui, dialog: u16, st: &mut AddFormulaDlg) {
             if kind == Kind::Check {
                 let mut on = st.values.get(&id).is_some_and(|v| v == "1");
                 ui.label("");
-                let r = ui.checkbox(&mut on, label);
+                let r = ui.checkbox(&mut on, label.text(&crate::i18n::tr));
                 st.form_focus |= r.has_focus() || r.lost_focus();
                 if r.changed() {
                     st.values.insert(id, if on { "1" } else { "0" }.into());
                 }
             } else {
-                ui.label(label);
+                ui.label(label.text(&crate::i18n::tr));
                 field_ui(ui, id, kind, st, crate::dpi::dx(if pair { 90.0 } else { 200.0 }));
             }
             col += 1;
@@ -586,9 +588,9 @@ fn field_ui(ui: &mut egui::Ui, id: u16, kind: Kind, st: &mut AddFormulaDlg, widt
         Kind::Check => return,
     };
     let cur = st.values.entry(id).or_default();
-    let r = egui::ComboBox::from_id_salt(("af_field", id)).selected_text(cur.as_str()).width(width).show_ui(ui, |ui| {
+    let r = egui::ComboBox::from_id_salt(("af_field", id)).selected_text(af::item_label(cur, &crate::i18n::tr)).width(width).show_ui(ui, |ui| {
         for it in &items {
-            ui.selectable_value(cur, it.clone(), it);
+            ui.selectable_value(cur, it.clone(), af::item_label(it, &crate::i18n::tr));
         }
     });
     st.form_focus |= r.response.has_focus() || r.response.lost_focus();
@@ -599,6 +601,53 @@ mod tests {
     use super::*;
     use crate::app::Command;
     use eframe::egui::{Pos2, Vec2};
+
+    /// Every label of every hosted form fits its template rectangle in each language at every DPI step, with no
+    /// cut (the labels are drawn through `win_label_fit`; their texts come from fvb-core's label ids, so the
+    /// registry cannot list them: this walks the forms).
+    #[test]
+    fn every_form_label_fits_its_room_in_every_language() {
+        let _g = crate::i18n::isolate();
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let mut cut = Vec::new();
+        let mut seen = 0;
+        for (lang, _) in crate::i18n::available_languages() {
+            crate::i18n::set_language(&lang);
+            for dpi in [96, 120, 144, 192] {
+                crate::dpi::set(dpi);
+                for dialog in 400u16..=2200 {
+                    let Some(form) = af::form(dialog) else { continue };
+                    let regular = matches!(dialog, 401..=461 | 490 | 491 | 1069);
+                    let places = if regular { None } else { form_places(dialog) };
+                    for (label, id) in form.fields.iter() {
+                        // The room in dialog units: the label's rectangle (checks: the control's, less its mark).
+                        let (room, mark) = match places.and_then(|ps| ps.iter().find(|p| p.0 == *id)) {
+                            Some(&(_, Some((_, _, w, _, _)), _, _)) => (w, 0.0),
+                            Some(&(_, None, (_, _, w, _), true)) => (w, 19.0),
+                            Some(_) => continue,
+                            None if regular => (40, 0.0),
+                            None => continue,
+                        };
+                        seen += 1;
+                        let text = label.text(&crate::i18n::tr);
+                        let f = crate::i18n::fit::fit(&ctx, &text, crate::i18n::fit::Face::Regular, crate::dpi::dlg_font(11.0), crate::dpi::dlg_x(room as f32 * 1.5 - mark));
+                        if f.cut {
+                            cut.push(format!("form {dialog}: {text:?} in {lang} at {dpi} dpi needs a cut in {room} DLU"));
+                        }
+                    }
+                }
+            }
+        }
+        crate::dpi::set(96);
+        assert!(seen > 100, "the walk found only {seen} labels");
+        cut.sort();
+        cut.dedup();
+        assert!(cut.is_empty(), "{} labels need a cut:
+{}", cut.len(), cut.join("
+"));
+    }
 
     struct Harness {
         ctx: egui::Context,
@@ -674,7 +723,7 @@ mod tests {
     #[test]
     fn builds_a_template_channel() {
         let mut h = Harness::new();
-        let p = h.item(&["Токи", "Ток 3Io"]);
+        let p = h.item(&["ftree-currents", "ftree-current-3io"]);
         h.click(p);
         assert_eq!(h.dlg().form, Some(402));
         h.app.formula_dlg.as_mut().unwrap().name = "I0x3".into();
@@ -708,7 +757,7 @@ mod tests {
     #[test]
     fn group_disables_ok() {
         let mut h = Harness::new();
-        let p = h.item(&["Токи"]);
+        let p = h.item(&["ftree-currents"]);
         h.click(p);
         assert_eq!(h.dlg().form, None);
         h.ok();
@@ -770,10 +819,10 @@ mod tests {
     #[test]
     fn folding_hides_children() {
         let mut h = Harness::new();
-        assert!(h.dlg().item_rects.iter().any(|(p, _)| p == &["Токи", "Ток Ib"]));
-        let row = h.dlg().item_rects.iter().find(|(p, _)| p == &["Токи"]).unwrap().1;
+        assert!(h.dlg().item_rects.iter().any(|(p, _)| p == &["ftree-currents", "ftree-current-ib"]));
+        let row = h.dlg().item_rects.iter().find(|(p, _)| p == &["ftree-currents"]).unwrap().1;
         // The ± box is centred on the row's line, 11 px left of its image.
         h.click(row.left_center() - Vec2::new(11.0, 0.0));
-        assert!(!h.dlg().item_rects.iter().any(|(p, _)| p == &["Токи", "Ток Ib"]));
+        assert!(!h.dlg().item_rects.iter().any(|(p, _)| p == &["ftree-currents", "ftree-current-ib"]));
     }
 }

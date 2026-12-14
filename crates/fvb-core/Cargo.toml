@@ -3,7 +3,7 @@ name = "fvb-core"
 version.workspace = true
 edition.workspace = true
 license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
-description = "Parser, expression evaluator and geometry engine for FastView .fvb relay-protection characteristic libraries"
+description = "Parser, expression evaluator and geometry engine for relay-protection .fvb characteristic libraries"
 
 [dependencies]
 quick-xml = "0.36"

@@ -58,7 +58,7 @@ $Root = EnvOr 'FV_VMROOT' (Join-Path $env:USERPROFILE 'fastview-vm')
 $Base = EnvOr 'FV_BASE' 'fv-base'
 $State = EnvOr 'FV_CLONE' (Join-Path $env:LOCALAPPDATA 'fastview-rea\clone-hyperv')
 $Shots = EnvOr 'FV_SHOTS' (Get-Location).Path
-$Ours = Join-Path $repo 'target\x86_64-pc-windows-gnu\release\fastview.exe'
+$Ours = Join-Path $repo 'target\x86_64-pc-windows-gnu\release\castor.exe'
 $G = 'C:\Users\tbuser\fv-test'
 
 function Fail([string]$Message, [int]$Code = 2) { [Console]::Error.WriteLine($Message); exit $Code }
@@ -188,12 +188,12 @@ function Push-Ours($Session) {
     if (-not (Test-Path -LiteralPath $Ours)) { Fail "no $Ours (cargo build -p fastview-gui --release --target x86_64-pc-windows-gnu)" }
     $h = (Get-FileHash -LiteralPath $Ours -Algorithm SHA256).Hash.ToLower()
     if (-not $env:FV_FORCE) {
-        $there = Invoke-Command -Session $Session -ArgumentList "$G\ours\fastview.exe" -ScriptBlock {
+        $there = Invoke-Command -Session $Session -ArgumentList "$G\ours\castor.exe" -ScriptBlock {
             param($p) if (Test-Path -LiteralPath $p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLower() } else { '' }
         }
         if ($there -eq $h) { [Console]::Error.WriteLine("ours: unchanged (sha256 $($h.Substring(0, 12))), not pushed again"); return }
     }
-    Copy-ToGuest $Session $Ours "$G\ours\fastview.exe"
+    Copy-ToGuest $Session $Ours "$G\ours\castor.exe"
 }
 
 # The console thumbnail through Hyper-V's WMI (RGB565), without a console window on the host.
@@ -396,7 +396,7 @@ try {
             $glFile = '_glmods.txt'
             # The module list is taken before a trailing CLOSE (the process is gone after it).
             if ($gpu) { $keys = if ($keys -match ';\s*CLOSE\s*$') { ($keys -replace ';\s*CLOSE\s*$', ";MODULES $glFile;CLOSE") } else { "$keys;MODULES $glFile" } }
-            $exe = if ($who -eq 'o') { "$G\FastView5\FastView.exe" } else { "$G\ours\fastview.exe" }
+            $exe = if ($who -eq 'o') { "$G\FastView5\FastView.exe" } else { "$G\ours\castor.exe" }
             $open = if ($rec -notin '-', '--', 'none') { "$G\records\$rec" } else { '' }
             $out = Invoke-Command -VMName $name -Credential $cred -ArgumentList $G, $exe, $open, (($who -eq 'u') -and -not $gpu), $keys, $who, [bool]$env:FV_FRESH -ScriptBlock {
                 param($G, $exe, $open, $soft, $Keys, $Who, $Fresh)
@@ -407,7 +407,7 @@ try {
                 & powershell -NoProfile -ExecutionPolicy Bypass -File "$H\cleanup.ps1" *> $null
                 if ($Fresh) {
                     if ($Who -eq 'o') { Get-ChildItem HKCU:\Software | Get-ChildItem | Where-Object PSChildName -like '*FastView' | Remove-Item -Recurse }
-                    else { Remove-Item -Recurse -Force "$env:APPDATA\fastview-rea" -ErrorAction SilentlyContinue }
+                    else { Remove-Item -Recurse -Force "$env:APPDATA\fastview-rea", "$env:APPDATA\castor" -ErrorAction SilentlyContinue }
                 }
                 # drive.ps1 is called directly with an ARRAY of arguments: it forwards $args as text, so a hashtable
                 # (-Soft:True, which keys.ps1 rejects) or a nested `powershell -Command "..."` (which loses the

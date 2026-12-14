@@ -1,4 +1,4 @@
-//! «Mechanotronica FastView Clipboard Data» — the system-clipboard document
+//! «CASTOR Clipboard Data» — the system-clipboard document
 //! of 57634 Копировать / 57637 Вставить (`0x430af0` + `0x427f20` write,
 //! `0x45ad02` + `0x424cb0` read; ledger L9.20).
 //!
@@ -12,6 +12,9 @@
 
 use crate::settree::Node;
 use crate::views::fmt_g;
+
+/// The name the clipboard format is registered under (Windows `RegisterClipboardFormatW`).
+pub const FORMAT_NAME: &str = "CASTOR Clipboard Data";
 
 /// The record part of the clipboard document.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -216,7 +219,9 @@ impl ClipRecord {
 /// 3218, 3479, 3308, 3297, 3249, 3050): the document's own record as
 /// «Осциллограмма 1», the clipboard's as «Осциллограмма 2»; each side
 /// ends with a CR LF after its comment, an empty line between them (VM:
-/// a merged record saved, its `.hdr` byte for byte).
+/// a merged record saved, its `.hdr` byte for byte). The words are text the program writes into the record, so they
+/// are the interface language's at this moment (design 6.4): `tr` makes `merge-header-title`, `-sources`, `-record`,
+/// `-name`, `-station`, `-block`, `-start` and `-comment` (the label words, without their colons).
 pub struct HeaderSide<'a> {
     pub title: &'a str,
     pub station: &'a str,
@@ -225,18 +230,21 @@ pub struct HeaderSide<'a> {
     pub comment: &'a str,
 }
 
-pub fn merged_header(own: &HeaderSide, clip: &HeaderSide) -> String {
-    let side = |s: &HeaderSide, head: &str| {
+pub fn merged_header(own: &HeaderSide, clip: &HeaderSide, tr: crate::Tr) -> String {
+    let (name, station, block, start, comment) =
+        (tr("merge-header-name"), tr("merge-header-station"), tr("merge-header-block"), tr("merge-header-start"), tr("merge-header-comment"));
+    let side = |s: &HeaderSide, n: u8| {
         format!(
-            "{head}Имя осциллограммы: {}\r\nСтанция:{}\r\nНомер регистратора: {}\r\nНачало записи: {}\r\nКомментарий: \r\n{}",
-            s.title, s.station, s.block, s.start, s.comment
+            "{n}) {} {n}\r\n{name}: {}\r\n{station}:{}\r\n{block}: {}\r\n{start}: {}\r\n{comment}: \r\n{}",
+            tr("merge-header-record"),
+            s.title,
+            s.station,
+            s.block,
+            s.start,
+            s.comment
         )
     };
-    format!(
-        "Механотроника. FastView, Объединенная осциллограмма\r\nИсходные осциллограммы: \r\n{}\r\n\r\n{}\r\n",
-        side(own, "1) Осциллограмма 1\r\n"),
-        side(clip, "2) Осциллограмма 2\r\n")
-    )
+    format!("{}\r\n{}: \r\n{}\r\n\r\n{}\r\n", tr("merge-header-title"), tr("merge-header-sources"), side(own, 1), side(clip, 2))
 }
 
 #[cfg(test)]
@@ -302,19 +310,44 @@ mod tests {
         assert!(!other.valid && other.channels.is_empty());
     }
 
+    /// The merged header's words in Ukrainian (the same as `lang/uk.ftl`).
+    fn uk(key: &str) -> String {
+        match key {
+            "merge-header-title" => "CASTOR, Об'єднана осцилограма",
+            "merge-header-sources" => "Вихідні осцилограми",
+            "merge-header-record" => "Осцилограма",
+            "merge-header-name" => "Ім'я осцилограми",
+            "merge-header-station" => "Станція",
+            "merge-header-block" => "Номер реєстратора",
+            "merge-header-start" => "Початок запису",
+            "merge-header-comment" => "Коментар",
+            other => panic!("unexpected key {other}"),
+        }
+        .to_string()
+    }
+
+    #[test]
+    fn the_clipboard_names_only_the_program() {
+        let h = HeaderSide { title: "A", station: "S", block: "1", start: "d", comment: "" };
+        for text in [FORMAT_NAME.to_string(), merged_header(&h, &h, &uk)] {
+            assert!(text.contains("CASTOR"), "{text}");
+            assert!(!text.to_lowercase().contains("fastview") && !text.contains("Механотрон") && !text.to_lowercase().contains("mechanotron"), "{text}");
+        }
+    }
+
     #[test]
     fn merged_header_text() {
         let a = HeaderSide { title: "A", station: "S1", block: "1", start: "d, t", comment: "c1" };
         let b = HeaderSide { title: "B", station: "S2", block: "2", start: "d2, t2", comment: "" };
-        let h = merged_header(&a, &b);
-        assert!(h.starts_with("Механотроника. FastView, Объединенная осциллограмма\r\nИсходные осциллограммы: \r\n1) Осциллограмма 1\r\nИмя осциллограммы: A\r\nСтанция:S1\r\n"));
-        assert!(h.contains("Комментарий: \r\nc1\r\n\r\n2) Осциллограмма 2\r\n"));
-        assert!(h.ends_with("Комментарий: \r\n\r\n"));
+        let h = merged_header(&a, &b, &uk);
+        assert!(h.starts_with("CASTOR, Об'єднана осцилограма\r\nВихідні осцилограми: \r\n1) Осцилограма 1\r\nІм'я осцилограми: A\r\nСтанція:S1\r\n"));
+        assert!(h.contains("Коментар: \r\nc1\r\n\r\n2) Осцилограма 2\r\n"));
+        assert!(h.ends_with("Коментар: \r\n\r\n"));
         // The layout of the VM's merge of a record with no comment into itself,
         // as saved (the header values here are synthetic).
-        let s = HeaderSide { title: "DOC_1999.cfg", station: "PS4-2", block: "1", start: "19/08/2024, 10:27:43.518000", comment: "" };
-        let side = |n: u8| format!("{n}) Осциллограмма {n}\r\nИмя осциллограммы: DOC_1999.cfg\r\nСтанция:PS4-2\r\nНомер регистратора: 1\r\nНачало записи: 19/08/2024, 10:27:43.518000\r\nКомментарий: \r\n\r\n");
-        let want = format!("Механотроника. FastView, Объединенная осциллограмма\r\nИсходные осциллограммы: \r\n{}\r\n{}", side(1), side(2));
-        assert_eq!(merged_header(&s, &s), want);
+        let s = HeaderSide { title: "rec_a.cfg", station: "S-7", block: "1", start: "11/03/2025, 09:41:07.123456", comment: "" };
+        let side = |n: u8| format!("{n}) Осцилограма {n}\r\nІм'я осцилограми: rec_a.cfg\r\nСтанція:S-7\r\nНомер реєстратора: 1\r\nПочаток запису: 11/03/2025, 09:41:07.123456\r\nКоментар: \r\n\r\n");
+        let want = format!("CASTOR, Об'єднана осцилограма\r\nВихідні осцилограми: \r\n{}\r\n{}", side(1), side(2));
+        assert_eq!(merged_header(&s, &s, &uk), want);
     }
 }

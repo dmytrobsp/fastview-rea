@@ -11,7 +11,7 @@ hyperv-base.ps1 - builds the base VM that hyperv.ps1 clones, on Hyper-V (a Windo
   4. shuts it down and makes its disk read-only: the parent of the clones' differencing disks.
 
   hyperv-base.ps1 -Iso <Windows ISO> -Orig <folder with FastView.exe and vcredist_vs13_x86.exe>
-                  [-Records <folder>] [-Ours <fastview.exe>] [-Root <folder>] [-Name fv-base]
+                  [-Records <folder>] [-Ours <castor.exe>] [-Root <folder>] [-Name fv-base]
 
 Nothing of the ISO, the original or the records goes into the repository. The guest's password is random, written to
 the answers ISO (deleted at the end) and kept only as <Root>\<Name>.cred.xml, encrypted with this Windows user's DPAPI
@@ -169,7 +169,7 @@ try {
             if (Test-Path -LiteralPath $p) { Copy-Item -ToSession $s -LiteralPath $p -Destination "$G\records\"; $recs += "$r.$e" }
         }
     }
-    if ($Ours) { Copy-Item -ToSession $s -LiteralPath $Ours -Destination "$G\ours\fastview.exe" }
+    if ($Ours) { Copy-Item -ToSession $s -LiteralPath $Ours -Destination "$G\ours\castor.exe" }
     $r = Invoke-Command -Session $s -ArgumentList $G -ScriptBlock {
         param($G)
         $p = Start-Process -FilePath "$G\FastView5\vcredist_vs13_x86.exe" -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru

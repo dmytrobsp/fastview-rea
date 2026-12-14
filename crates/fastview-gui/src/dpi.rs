@@ -20,11 +20,96 @@ use std::cell::Cell;
 
 thread_local! {
     static DPI: Cell<u32> = const { Cell::new(96) };
+    /// The channel area's own scale (ribbon item 35), a factor on top of the display scale: 1.0 = 100 %.
+    static ZOOM: Cell<f32> = const { Cell::new(1.0) };
 }
 
 /// Lay the chrome out for `dpi` (96 = 100 %).
 pub fn set(dpi: u32) {
     DPI.with(|d| d.set(dpi.max(48)));
+}
+
+/// Run `f` with the chrome laid out for `dpi` on this thread, then restore the previous scale (a printed
+/// page is laid out at 100 % whatever the screen's scale).
+#[cfg(test)]
+pub fn with_dpi<R>(dpi: u32, f: impl FnOnce() -> R) -> R {
+    with_dpi_zoom(dpi, 1.0, f)
+}
+
+/// [`with_dpi`] with the channel-area scale `area_zoom` kept for `f` instead of reset to 100 %: a printed channel page
+/// follows the item-35 scale the user chose on screen but never the Windows display scale (#395).
+pub fn with_dpi_zoom<R>(dpi: u32, area_zoom: f32, f: impl FnOnce() -> R) -> R {
+    struct Restore(u32);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            set(self.0);
+        }
+    }
+    struct RestoreZoom(f32);
+    impl Drop for RestoreZoom {
+        fn drop(&mut self) {
+            set_zoom(self.0);
+        }
+    }
+    let _restore = Restore(self::dpi());
+    let _restore_zoom = RestoreZoom(zoom());
+    set(dpi);
+    set_zoom(area_zoom);
+    f()
+}
+
+/// The channel-area scale (ribbon item 35) as a factor, 1.0 = 100 %.
+pub fn zoom() -> f32 {
+    ZOOM.with(|z| z.get())
+}
+
+/// Mirror the app's channel-area scale (its source of truth is an `App` field) into this thread: called at start-up
+/// and whenever the scale changes. Clamped to a sane range.
+pub fn set_zoom(z: f32) {
+    ZOOM.with(|c| c.set(if z.is_finite() { z.clamp(0.25, 4.0) } else { 1.0 }));
+}
+
+/// Run `f` with the channel-area scale `z` on this thread, then restore the previous one (tests).
+#[cfg(test)]
+pub fn with_zoom<R>(z: f32, f: impl FnOnce() -> R) -> R {
+    struct Restore(f32);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            set_zoom(self.0);
+        }
+    }
+    let _restore = Restore(zoom());
+    set_zoom(z);
+    f()
+}
+
+/// The combined factor of the channel area: display scale times item 35.
+pub fn kz() -> f32 {
+    k() * zoom()
+}
+
+/// A channel-area length laid out at 100 %, at the display scale and the item-35 scale together: the value itself
+/// when both are 100 %, else one rounding to whole pixels (`round(v · k · zoom)`; a chain of two roundings would
+/// drift).
+pub fn zs(v: f32) -> f32 {
+    let f = kz();
+    if f == 1.0 {
+        v
+    } else {
+        (v * f).round()
+    }
+}
+
+/// A channel-area font size given at 100 %: [`font`]'s system-font ratio times the item-35 scale, one rounding
+/// (at zoom 100 % exactly [`font`]).
+pub fn zfont(px: f32) -> f32 {
+    let z = zoom();
+    if unscaled() && z == 1.0 {
+        px
+    } else {
+        let ratio = if unscaled() { 1.0 } else { mul_div(9, dpi() as i32, 72) as f32 / 12.0 };
+        (px * ratio * z).round()
+    }
 }
 
 /// The system DPI the chrome is laid out for.
@@ -108,20 +193,35 @@ pub fn dlg_font(px: f32) -> f32 {
     }
 }
 
-/// The dialogs' base units (GetDialogBaseUnits of their 8 pt font): (6,
-/// 13) at 96 dpi, (7, 16) at 120, (9, 19) at 144 (VM: the 341 × 258 DLU
-/// «Печать» 512 × 419, 597 × 516 and 767 × 613 px). Elsewhere from the
-/// font: its height 1.2 em, its mean letter width 0.53 em.
+/// The face the dialogs' base units come from: the mean width of a lowercase Latin letter (a–z) and the height of a
+/// line (ascender − descender), both in ems. The interface face is Inter (`crate::INTER`), 1.21 em high with a mean
+/// lowercase letter 0.536 em wide. (Windows' GetDialogBaseUnits averages a–z and A–Z, which gives Inter 0.609 em and
+/// units one pixel wider, 7 / 8 / 10: every template would grow by a sixth. The lowercase mean keeps the units the
+/// templates were laid out in, 6 / 7 / 9, and the heights come out the same either way.)
+fn face_units() -> (f32, f32) {
+    static UNITS: std::sync::OnceLock<(f32, f32)> = std::sync::OnceLock::new();
+    *UNITS.get_or_init(|| {
+        let face = ttf_parser::Face::parse(crate::INTER, 0).expect("the bundled Inter parses");
+        let upem = f32::from(face.units_per_em());
+        let letters = 'a'..='z';
+        let sum: f32 = letters.map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).map_or(0.0, f32::from)).sum();
+        (sum / 26.0 / upem, f32::from(face.ascender() - face.descender()) / upem)
+    })
+}
+
+/// Inter's line height in ems (ascender − descender, 1.21): the em that makes a line of Inter as high as a given
+/// cell height, `cell / inter_line_em()` (print sizes its text by the cell height of the original's page font).
+pub fn inter_line_em() -> f32 {
+    face_units().1
+}
+
+/// The dialogs' base units (GetDialogBaseUnits of their 8 pt font, here Inter): a mean letter's width and the line's
+/// height at the font's em, `MulDiv(8, dpi, 72)` px (11 / 13 / 16 at 96 / 120 / 144 dpi), rounded: (6, 13), (7, 16),
+/// (9, 19) there, as the Tahoma-based units were (the templates' dialog units map to the same pixels).
 pub fn base_units() -> (i32, i32) {
-    match dpi() {
-        96 => (6, 13),
-        120 => (7, 16),
-        144 => (9, 19),
-        d => {
-            let em = mul_div(8, d as i32, 72) as f32;
-            ((0.53 * em + 0.25).round() as i32, (1.2 * em).round() as i32)
-        }
-    }
+    let em = mul_div(8, dpi() as i32, 72) as f32;
+    let (w, h) = face_units();
+    ((w * em).round() as i32, (h * em).round() as i32)
 }
 
 /// A dialog x length in pixels (MapDialogRect: `dlu · bx / 4`).
@@ -184,48 +284,6 @@ pub fn dy(px: f32) -> f32 {
     }
 }
 
-/// Which of a bitmap's `n` rows (its first a line) shows on row `i` of the
-/// `h` it is stretched over: the first on the first, the rest spread
-/// evenly (the identity at `h == n`). The 24-row status bitmaps are the exception: their first 8 rows are single
-/// rows (each shown once on a bar taller than 24 rows), the other 16 form eight groups of rows, each group drawn as many
-/// rows tall as the bar's height leaves (#285).
-pub fn stretch_row(i: usize, h: usize, n: usize) -> usize {
-    // The 24-row status bitmaps (#285, clone, the original at 100 - 200 %): the first 8 rows stay single, the other 16
-    // are 8 groups (2, 2, 2, 2, 2, 3, 2, 1 rows) each drawn this many rows tall, by the bar's height.
-    if n == 24 && h > 24 && i < 8 {
-        return i;
-    }
-    if n == 24 && i >= 8 {
-        let runs: Option<[usize; 8]> = match h {
-            30 => Some([3, 3, 2, 3, 3, 3, 3, 2]),
-            36 => Some([4, 3, 4, 3, 4, 4, 3, 3]),
-            42 => Some([4, 5, 4, 4, 4, 5, 4, 4]),
-            48 => Some([5; 8]),
-            _ => None,
-        };
-        // Other bar heights (225 % and up, custom scales): the same eight groups spread evenly, as 48 px is exactly.
-        let even = [(h - 8) / 8; 8];
-        let rest = (h - 8) % 8;
-        let runs = runs.or_else(|| (h > 24).then(|| { let mut r = even; for b in r.iter_mut().take(rest) { *b += 1; } r }));
-        if let Some(runs) = runs.filter(|r| 8 + r.iter().sum::<usize>() == h) {
-            const GROUP_START: [usize; 9] = [8, 10, 12, 14, 16, 18, 21, 23, 24];
-            let mut left = i - 8;
-            for (g, r) in runs.iter().enumerate() {
-                if left < *r {
-                    return GROUP_START[g];
-                }
-                left -= r;
-            }
-            return n - 1;
-        }
-    }
-    if i == 0 || h <= 1 || n <= 1 {
-        0
-    } else {
-        (1 + (i - 1) * (n - 1) / (h - 1).max(1)).min(n - 1)
-    }
-}
-
 /// A length measured on the VM at 100 %, 125 % and 150 % (`a`, `b`, `c`):
 /// exact there, in between and beyond along the nearest two, whole pixels.
 pub fn measured(a: f32, b: f32, c: f32) -> f32 {
@@ -237,43 +295,41 @@ pub fn measured(a: f32, b: f32, c: f32) -> f32 {
     v.round()
 }
 
-/// A length laid out from a table of five points, 100, 125, 150, 175 and 200 % (96, 120, 144, 168, 192 dpi): exact
-/// at them, linear between, and past 200 % along the last two. Whole pixels. No formula fits these (Segoe UI's
-/// hinting), so they stay tables. Not every point was measured on a clone: where the caller's table says one is
-/// interpolated or extrapolated (the status bar's 175 % reserve and inset), it is.
-pub fn measured5(v: [f32; 5]) -> f32 {
-    let d = dpi() as f32;
-    if unscaled() {
-        return v[0];
-    }
-    let at = [96.0, 120.0, 144.0, 168.0, 192.0];
-    let i = (0..4).find(|&i| d <= at[i + 1]).unwrap_or(3);
-    (v[i] + (v[i + 1] - v[i]) * (d - at[i]) / (at[i + 1] - at[i])).round()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// #285: the status bitmaps' stretched rows as the original draws them (clone): single top rows, then 8 groups.
+    /// The base units come from Inter and are the ones the dialog templates
+    /// were laid out in at the common scales.
     #[test]
-    fn the_status_bitmap_stretches_as_the_original_does() {
-        let runs = |h: usize| {
-            let mut out: Vec<usize> = Vec::new();
-            let mut prev = usize::MAX;
-            for i in 8..h {
-                let g = [8, 10, 12, 14, 16, 18, 21, 23].iter().rposition(|&s| s <= stretch_row(i, h, 24)).unwrap();
-                if g == prev { *out.last_mut().unwrap() += 1 } else { out.push(1); prev = g }
-            }
-            out
-        };
-        assert_eq!(runs(42), vec![4, 5, 4, 4, 4, 5, 4, 4]);
-        assert_eq!(runs(30), vec![3, 3, 2, 3, 3, 3, 3, 2]);
-        assert_eq!(runs(36), vec![4, 3, 4, 3, 4, 4, 3, 3]);
-        assert_eq!(runs(48), vec![5; 8]);
-        assert_eq!(runs(60), vec![7, 7, 7, 7, 6, 6, 6, 6]);
-        assert_eq!((0..8).map(|i| stretch_row(i, 42, 24)).collect::<Vec<_>>(), (0..8).collect::<Vec<_>>());
-        assert_eq!((0..24).map(|i| stretch_row(i, 24, 24)).collect::<Vec<_>>(), (0..24).collect::<Vec<_>>());
+    fn base_units_come_from_inter_and_keep_the_templates_units() {
+        for (d, want) in [(96, (6, 13)), (120, (7, 16)), (144, (9, 19))] {
+            set(d);
+            assert_eq!(base_units(), want, "{d} dpi");
+        }
+        set(96);
+    }
+
+    /// The work-area scale: identity at 100 % / 100 %, one rounding otherwise, `with_dpi` resets the zoom.
+    #[test]
+    fn work_area_scale_rounds_once_and_with_dpi_resets_the_zoom() {
+        set(96);
+        assert_eq!((zs(22.5), zfont(11.0), zoom()), (22.5, 11.0, 1.0));
+        with_zoom(2.0, || {
+            assert_eq!((zs(22.5), zfont(11.0)), (45.0, 22.0));
+            with_dpi(96, || assert_eq!((zoom(), zs(10.0)), (1.0, 10.0)));
+            assert_eq!(zoom(), 2.0, "restored");
+        });
+        assert_eq!(zoom(), 1.0);
+        set(158);
+        // 165 % x 1.5 = 2.475 once: 3 · 2.475 = 7.4 -> 7 (two roundings 5 · 1.5 = 7.5 -> 8).
+        with_zoom(1.5, || assert_eq!(zs(3.0), (3.0 * (158.0 / 96.0) * 1.5_f32).round()));
+        assert_eq!(zs(1.0), 2.0);
+        assert_eq!(zfont(12.0), font(12.0));
+        with_dpi(96, || assert_eq!((zs(1.0), zfont(12.0)), (1.0, 12.0)));
+        set(96);
+        with_zoom(1000.0, || assert_eq!(zoom(), 4.0));
+        with_zoom(f32::NAN, || assert_eq!(zoom(), 1.0));
     }
 
     #[test]

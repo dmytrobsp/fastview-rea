@@ -7,6 +7,7 @@
 //! button states `0x101aa897` and the handlers of its message map.
 
 use crate::app::App;
+use crate::i18n::tr;
 use eframe::egui;
 use std::collections::BTreeSet;
 
@@ -137,7 +138,7 @@ impl App {
         let mut save = false;
         let mut close = false;
         crate::dialogs::modal_backdrop(ctx, "fv_windows_block", egui::Order::Middle);
-        crate::dialogs::dlg(ctx, "Окна")
+        crate::dialogs::dlg(ctx, tr("windows-title"))
             .id(egui::Id::new("fv_windows"))
             .collapsible(false)
             .resizable(false)
@@ -148,8 +149,8 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
-                        ui.label("Выбрать окно:");
-                        egui::Frame::none().stroke(egui::Stroke::new(1.0f32, egui::Color32::from_gray(130))).show(ui, |ui| {
+                        ui.label(tr("windows-choose"));
+                        egui::Frame::none().stroke(egui::Stroke::new(1.0f32, crate::theme::BORDER)).show(ui, |ui| {
                             // The list's 100 % pixels at the system DPI's
                             // base units, its font with them.
                             use crate::dpi::{dx, dy};
@@ -163,9 +164,9 @@ impl App {
                                     let (rect, r) = ui.allocate_exact_size(egui::vec2(ui.available_width(), dy(18.0)), egui::Sense::click());
                                     let on = dlg.sel.contains(s);
                                     if on {
-                                        ui.painter().rect_filled(rect, 0.0, egui::Color32::from_rgb(0, 120, 215));
+                                        ui.painter().rect_filled(rect, 3.0, crate::theme::CHECKED);
                                     }
-                                    let color = if on { egui::Color32::WHITE } else { egui::Color32::BLACK };
+                                    let color = if on { crate::theme::ACCENT } else { crate::theme::TEXT };
                                     ui.painter().text(rect.left_center() + egui::vec2(dx(3.0), 0.0), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(crate::dpi::dlg_font(13.0)), color);
                                     if r.clicked() {
                                         click(&mut dlg, &order, *s, ctrl, shift);
@@ -182,16 +183,16 @@ impl App {
                     ui.vertical(|ui| {
                         let size = egui::vec2(crate::dpi::dx(120.0), crate::dpi::dy(22.0));
                         let button = |ui: &mut egui::Ui, on: bool, text: &str| ui.add_enabled(on, egui::Button::new(text).wrap_mode(egui::TextWrapMode::Extend).min_size(size)).clicked();
-                        activate |= button(ui, b.activate, "Активировать");
-                        done |= button(ui, true, "ОК");
-                        save |= button(ui, b.save, "Сохранить");
-                        close |= button(ui, b.close, "Закрыть окна");
+                        activate |= button(ui, b.activate, &tr("windows-activate"));
+                        done |= button(ui, true, &tr("btn-ok"));
+                        save |= button(ui, b.save, &tr("windows-save"));
+                        close |= button(ui, b.close, &tr("windows-close"));
                         // The MDI arrangements: kept enabled as read, but our
                         // tabbed view has nothing to arrange.
-                        button(ui, b.arrange, "Каскадом");
-                        button(ui, b.arrange, "Горизонтально");
-                        button(ui, b.arrange, "Вертикально");
-                        button(ui, b.minimize, "Свернуть");
+                        button(ui, b.arrange, &tr("windows-cascade"));
+                        button(ui, b.arrange, &tr("windows-horizontal"));
+                        button(ui, b.arrange, &tr("windows-vertical"));
+                        button(ui, b.minimize, &tr("windows-minimize"));
                     });
                 });
             });

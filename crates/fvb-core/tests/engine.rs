@@ -99,7 +99,7 @@ fn polygon_from_four_lines_is_a_quad() {
     }
 }
 
-const LIB: &[u8] = include_bytes!("../../../assets/FastView.fvb");
+const LIB: &[u8] = include_bytes!("../../../assets/library.uk.fvb");
 
 #[test]
 fn parses_the_shipped_library() {
@@ -133,11 +133,11 @@ fn every_characteristic_evaluates_with_defaults() {
 #[test]
 fn distance_stage1_operate_region_is_bounded_and_nonempty() {
     let lib = load_fvb_bytes(LIB).expect("parse");
-    let block = lib.block("БМРЗ - Защита линий").expect("line protection block");
+    let block = lib.block("Защита линий").expect("line protection block");
     let ch = block
         .characteristics
         .iter()
-        .find(|c| c.name == "ДЗ 1 ступень")
+        .find(|c| c.id == "ДЗ 1 ступень")
         .expect("distance stage 1");
     let settings = ch.default_settings();
     let cx = ch.context(&settings).unwrap();

@@ -1,4 +1,4 @@
-# Turns on automatic sign-in of devuser (for FastView-REA's runs of the original).
+# Turns on automatic sign-in of devuser (for the project's runs of the original).
 # Asks for the password at a hidden prompt, checks it, then writes the Winlogon keys.
 # Undo: Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' AutoAdminLogon '0'
 #       Remove-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' DefaultPassword

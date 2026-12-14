@@ -137,15 +137,15 @@ jobs:
           - name: linux-x86_64
             os: ubuntu-latest
             targets: x86_64-unknown-linux-gnu
-            exe: fastview
+            exe: castor
           - name: windows-x86_64
             os: windows-latest
             targets: x86_64-pc-windows-msvc
-            exe: fastview.exe
+            exe: castor.exe
           - name: macos-universal
             os: macos-latest
             targets: aarch64-apple-darwin,x86_64-apple-darwin
-            exe: fastview
+            exe: castor
     steps:
       - uses: actions/checkout@v4
       - name: Linux GUI libraries
@@ -191,12 +191,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p stage
-          cp "dist/${{ matrix.exe }}" README.md LICENSE-MIT LICENSE-APACHE assets/fonts/LICENSE-tahoma.txt assets/fonts/LICENSE-dejavu.txt LICENSE-intel-libm.txt stage/
+          cp "dist/${{ matrix.exe }}" README.md LICENSE-MIT LICENSE-APACHE assets/fonts/LICENSE-inter.txt assets/fonts/LICENSE-robotomono.txt assets/fonts/LICENSE-dejavu.txt LICENSE-intel-libm.txt stage/
           test -z "$(find stage -mindepth 1 -type d)"
           ls -la stage
       - uses: actions/upload-artifact@v4
         with:
-          name: fastview-${{ matrix.name }}
+          name: castor-${{ matrix.name }}
           path: stage/
           if-no-files-found: error
 
@@ -217,14 +217,14 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
-          for dir in artifacts/fastview-*; do
+          for dir in artifacts/castor-*; do
             name="$(basename "$dir")"
             files=$(cd "$dir" && ls)
-            if [ -f "$dir/fastview.exe" ]; then
+            if [ -f "$dir/castor.exe" ]; then
               (cd "$dir" && zip -9 -q "../../out/$name.zip" $files)
               entries=$(unzip -Z1 "out/$name.zip")
             else
-              chmod +x "$dir/fastview"
+              chmod +x "$dir/castor"
               tar czf "out/$name.tar.gz" -C "$dir" $files
               entries=$(tar tzf "out/$name.tar.gz")
             fi

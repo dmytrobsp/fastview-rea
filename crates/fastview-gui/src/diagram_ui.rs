@@ -8,6 +8,7 @@
 //! box zoom or egui legend — only the original's (z, ox, oy) model.
 
 use crate::app::{App, ChanKey, Doc};
+use crate::i18n::{tr, tr_args};
 use crate::diagram::{self as dg, ChanPair, DiagCmd, MenuChan, PlaneView, WheelAct};
 use crate::popmenu::{self, Entry, PopMenu};
 use crate::oscgeom::PixelLines;
@@ -73,7 +74,7 @@ pub struct PairDialog {
     pub a: Option<String>,
     pub b: Option<String>,
     pub sel: Option<usize>,
-    /// The list holds the focus: its selection (0, 120, 215), else (240)
+    /// The list holds the focus: its selection `CHECKED` with `ACCENT` text, else `SUNKEN`
     /// (LVS_SHOWSELALWAYS; VM: after «Добавить» / «Удалить»).
     pub list_focus: bool,
 }
@@ -107,10 +108,10 @@ pub fn freq_dialog_exchange(periods: &str, harmonics: &str, n: usize, r: f64, f:
 
 /// [`freq_dialog_exchange`] with the failing field (0 periods, 1 harmonics).
 pub fn freq_exchange_field(periods: &str, harmonics: &str, n: usize, r: f64, f: f64) -> Result<(usize, usize), (u8, String)> {
-    let int = |s: &str| crate::dialogs::ddx_int(s).ok_or_else(|| "Введите целое число.".to_string());
+    let int = |s: &str| crate::dialogs::ddx_int(s).ok_or_else(|| tr("diag-error-int"));
     let range = |v: i32, max: i64| {
         if v < 1 || i64::from(v) > max {
-            Err(format!("Введите целое число от 1 до {max}."))
+            Err(tr_args("diag-error-int-range", &[("max", max.into())]))
         } else {
             Ok(v as usize)
         }
@@ -242,30 +243,59 @@ fn print_look() -> Option<f32> {
     print_s().filter(|&s| s != 1.0)
 }
 
-/// `v` device pixels in points: the painters keep a few offsets in device
-/// pixels unscaled on paper (the angle labels, the legend swatch, the
-/// plane's top and its 120 px thresholds).
-fn dpx(v: f32) -> f32 {
-    v / print_s().unwrap_or(1.0)
+/// A length given at 100 % on the screen, at the display scale (#155): `dpi::s`, whole pixels. On paper it is `v`
+/// itself: the print arms never read the display scale (their sizes are the original's, in points).
+fn ds(v: f32) -> f32 {
+    if print_s().is_some() {
+        v
+    } else {
+        crate::dpi::s(v)
+    }
 }
 
-/// A print pen `dev` printer pixels wide (truncated; 0 draws one pixel), in
-/// points.
+/// The display scale on screen, 1 on paper (the 400 / 800 px zoom limits and the like).
+fn dk() -> f32 {
+    if print_s().is_some() {
+        1.0
+    } else {
+        crate::dpi::k()
+    }
+}
+
+/// `v` device pixels in points: the painters keep a few offsets in device
+/// pixels unscaled on paper (the angle labels, the legend swatch, the
+/// plane's top and its 120 px thresholds); on screen `v` at 100 % at the display scale.
+fn dpx(v: f32) -> f32 {
+    match print_s() {
+        Some(s) => v / s,
+        None => ds(v),
+    }
+}
+
+/// The plane's top rows under the pane's splitter strip (1 px hairline + `dpi::s(5)` in `views.rs`): `s(5)` on screen
+/// (`ds(5)`), the original's 5 device pixels on paper.
+fn splitter_rows() -> f32 {
+    match print_s() {
+        Some(s) => 5.0 / s,
+        None => ds(5.0),
+    }
+}
+
+/// A pen `dev` device pixels wide (truncated; 0 draws one pixel), in
+/// points: a print pen, or on screen the 100 % pen at the display scale.
 fn dev_pen(dev: f32, c: Color32) -> Stroke {
     let s = print_s().unwrap_or(1.0);
-    stroke(dev.floor().max(1.0) / s, c)
+    stroke(ds(dev.floor().max(1.0)) / s, c)
 }
 
 fn rgb((r, g, b): (u8, u8, u8)) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-/// Tahoma 13 on screen; printing passes Arial `⌊52·s/5⌋` (`0x441fe0`),
-/// 0.8 of the screen size.
-/// The diagrams' font: Tahoma with a 13 px cell (`0x441b80`, the
-/// DiagramWnd base), an 11 px em.
+/// The diagrams' font, an 11 px em on screen; printing takes 0.8 of the
+/// screen size (`0x441fe0`).
 fn font() -> FontId {
-    FontId::proportional(if print_s().is_some() { 11.0 * 0.8 } else { 11.0 })
+    FontId::proportional(if print_s().is_some() { 11.0 * 0.8 } else { crate::dpi::font(11.0) })
 }
 
 /// `%g` with an SI prefix: (text, prefix).
@@ -574,6 +604,8 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
         return;
     }
     let (y0, y1) = (clip.top().floor() as i32 - 1, clip.bottom().ceil() as i32 + 1);
+    // The frame's pen: a square of whole pixels at the display scale (one pixel at 100 % and on paper).
+    let pen = ds(1.0);
     let spans = dg::scanline_spans(rings, y0, y1);
     if let Some(fc) = fill {
         let mut mesh = egui::Mesh::default();
@@ -587,7 +619,7 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
     }
     let mut mesh = egui::Mesh::default();
     for (y, a, b) in dg::frame_runs(&spans) {
-        let r = Rect::from_min_max(Pos2::new(a as f32, y as f32), Pos2::new(b as f32, y as f32 + 1.0)).intersect(clip);
+        let r = Rect::from_min_max(Pos2::new(a as f32, y as f32), Pos2::new(b as f32 + pen - 1.0, y as f32 + pen)).intersect(clip);
         if r.is_positive() {
             mesh.add_colored_rect(r, frame);
         }
@@ -643,10 +675,14 @@ fn circle_line(p: &egui::Painter, c: (i32, i32), r: i32, color: Color32, dots: b
 
 /// `px` lit in `color`: every one, or PS_DOT's three of each six.
 fn gdi_pixels(p: &egui::Painter, px: &[(i32, i32)], color: Color32, dots: bool) {
+    // At the display scale the pen is `w` pixels (a square, centred as far as whole pixels allow) and the dash `w`
+    // times as long (the pattern is of the pen's width).
+    let w = ds(1.0) as usize;
+    let off = ((w - 1) / 2) as f32;
     let mut mesh = egui::Mesh::default();
     for (k, &(x, y)) in px.iter().enumerate() {
-        if !dots || k % 6 < 3 {
-            mesh.add_colored_rect(Rect::from_min_size(Pos2::new(x as f32, y as f32), Vec2::splat(1.0)), color);
+        if !dots || k % (6 * w) < 3 * w {
+            mesh.add_colored_rect(Rect::from_min_size(Pos2::new(x as f32 - off, y as f32 - off), Vec2::splat(w as f32)), color);
         }
     }
     p.add(egui::Shape::mesh(mesh));
@@ -786,7 +822,12 @@ pub(crate) fn paint_tool(p: &egui::Painter, r: Rect, t: Tool, c: Color32) {
 
 /// One toolbar button: (glyph, its command's prompt «description\ntitle»
 /// — the tooltip's, `tips` —, command, checked state).
-type ToolButton = (Tool, &'static str, DiagCmd, Option<bool>);
+type ToolButton = (Tool, String, DiagCmd, Option<bool>);
+
+/// A toolbar prompt: the description, a line break, the title (the same text twice when one key serves both).
+fn tip2(desc: &str, title: &str) -> String {
+    format!("{}\n{}", tr(desc), tr(title))
+}
 
 impl App {
     fn plane_opts(&self, diff: bool) -> (bool, bool, u8) {
@@ -816,42 +857,42 @@ impl App {
                 let doc = self.active_doc().is_some();
                 vec![
                     // 33010 / 33011 / 33012 / 33013.
-                    Some((Tool::Channels, "Настройка каналов\nКаналы", DiagCmd::ChannelsMenu, None)),
+                    Some((Tool::Channels, tip2("dtool-channels", "diag-channels"), DiagCmd::ChannelsMenu, None)),
                     None,
-                    Some((Tool::Angles, "Отсчет углов\nОтсчет углов", DiagCmd::AngleMenu, None)),
+                    Some((Tool::Angles, tip2("diag-angle-ref", "diag-angle-ref"), DiagCmd::AngleMenu, None)),
                     None,
-                    Some((Tool::Values, "Показывавать действующее значение и угол\nПоказывавать действующее значение и угол", DiagCmd::ShowValues, Some(doc && self.vec_show_values))),
-                    Some((Tool::Direction, "Отображать на диаграмме только направление\nТолько направление", DiagCmd::DirectionOnly, Some(doc && self.vec_direction_only))),
+                    Some((Tool::Values, tip2("diag-show-polar", "diag-show-polar"), DiagCmd::ShowValues, Some(doc && self.vec_show_values))),
+                    Some((Tool::Direction, tip2("dtool-dir-only", "diag-dir-only"), DiagCmd::DirectionOnly, Some(doc && self.vec_direction_only))),
                 ]
             }
             Window::Circle | Window::Diff => {
                 let (between, reset, readout) = self.plane_opts(diff);
                 let mut v = vec![
                     // 33014 … 33025, 33028.
-                    Some((Tool::Channels, "Настройка каналов\nКаналы", DiagCmd::ChannelsMenu, None)),
+                    Some((Tool::Channels, tip2("dtool-channels", "diag-channels"), DiagCmd::ChannelsMenu, None)),
                     None,
-                    Some((Tool::Range, "Диапазон между визирами\nДиапазон между визирами", DiagCmd::BetweenCursors, Some(between))),
-                    Some((Tool::Reset, "Отображать характеристики возврата\nХарактеристики возврата", DiagCmd::ShowReset, Some(reset))),
+                    Some((Tool::Range, tip2("diag-between", "diag-between"), DiagCmd::BetweenCursors, Some(between))),
+                    Some((Tool::Reset, tip2("dtool-reset", "dtool-reset-short"), DiagCmd::ShowReset, Some(reset))),
                     None,
                 ];
                 if diff {
-                    v.push(Some((Tool::Values, "Показывать значения", DiagCmd::Readout(1), Some(readout != 0))));
+                    v.push(Some((Tool::Values, tr("diag-show-values"), DiagCmd::Readout(1), Some(readout != 0))));
                 } else {
-                    v.push(Some((Tool::ReIm, "Показывать вещественную и мнимую части\nПоказывать вещественную и мнимую части", DiagCmd::Readout(1), Some(readout == 1))));
-                    v.push(Some((Tool::Polar, "Показывавать действующее значение и угол\nПоказывавать действующее значение и угол", DiagCmd::Readout(2), Some(readout == 2))));
+                    v.push(Some((Tool::ReIm, tip2("diag-show-reim", "diag-show-reim"), DiagCmd::Readout(1), Some(readout == 1))));
+                    v.push(Some((Tool::Polar, tip2("diag-show-polar", "diag-show-polar"), DiagCmd::Readout(2), Some(readout == 2))));
                 }
                 v.extend([
                     None,
-                    Some((Tool::Reload, "Перезагрузить базы характеристик\nПерезагрузить базы характеристик", DiagCmd::Reload, None)),
+                    Some((Tool::Reload, tip2("diag-reload", "diag-reload"), DiagCmd::Reload, None)),
                     None,
-                    Some((Tool::Plus, "Увеличить масштаб\nУвеличить масштаб", DiagCmd::Zoom(true), None)),
-                    Some((Tool::Minus, "Уменьшить масштаб\nУменьшить масштаб", DiagCmd::Zoom(false), None)),
+                    Some((Tool::Plus, tip2("dtool-zoom-in", "dtool-zoom-in"), DiagCmd::Zoom(true), None)),
+                    Some((Tool::Minus, tip2("dtool-zoom-out", "dtool-zoom-out"), DiagCmd::Zoom(false), None)),
                     None,
-                    Some((Tool::Up, "Сдвиг вверх\nСдвиг вверх", DiagCmd::Pan(false, -2), None)),
-                    Some((Tool::Down, "Сдвиг вниз\nСдвиг вниз", DiagCmd::Pan(false, 2), None)),
+                    Some((Tool::Up, tip2("dtool-up", "dtool-up"), DiagCmd::Pan(false, -2), None)),
+                    Some((Tool::Down, tip2("dtool-down", "dtool-down"), DiagCmd::Pan(false, 2), None)),
                     None,
-                    Some((Tool::Left, "Сдвиг влево\nСдвиг влево", DiagCmd::Pan(true, -2), None)),
-                    Some((Tool::Right, "Сдвиг вправо\nСдвиг вправо", DiagCmd::Pan(true, 2), None)),
+                    Some((Tool::Left, tip2("dtool-left", "dtool-left"), DiagCmd::Pan(true, -2), None)),
+                    Some((Tool::Right, tip2("dtool-right", "dtool-right"), DiagCmd::Pan(true, 2), None)),
                 ]);
                 v
             }
@@ -865,29 +906,15 @@ impl App {
         let buttons = self.toolbar_buttons(w);
         let doc = self.active_doc().is_some();
         let mut fire = None;
-        // A 24 px strip, a horizontal gradient (VM: per style, Blue's (227,
-        // 239, 255) flat for 6 px, then shading over 16 to (177, 211, 255),
-        // flat for the last 2).
+        // A 24 px strip, flat `window`.
         // At > 100 % its images stretched (`dpi::img`), the buttons and the
         // strip with them (VM, 150 %: 30 px buttons).
         let side = crate::dpi::img(16.0) + 6.0;
         let bar = egui::SidePanel::right(egui::Id::new(("pane_toolbar", w as u8))).resizable(false).show_separator_line(false).frame(egui::Frame::none()).exact_width(side + 2.0).show_inside(ui, |ui| {
             let r = ui.max_rect();
-            let mut mesh = egui::Mesh::default();
-            let [l, rr] = self.skin.palette().bands.map_or([Color32::from_rgb(227, 239, 255), Color32::from_rgb(177, 211, 255)], |b| b.toolbar);
-            for (k, (x0, x1, c0, c1)) in [(0.0, 6.0, l, l), (6.0, side, l, rr), (side, r.width(), rr, rr)].into_iter().enumerate() {
-                let (a, b) = (r.left() + x0, r.left() + x1);
-                for (x, y, c) in [(a, r.top(), c0), (b, r.top(), c1), (b, r.bottom(), c1), (a, r.bottom(), c0)] {
-                    mesh.colored_vertex(egui::pos2(x, y), c);
-                }
-                let i = 4 * k as u32;
-                mesh.add_triangle(i, i + 1, i + 2);
-                mesh.add_triangle(i, i + 2, i + 3);
-            }
-            ui.painter().add(egui::Shape::mesh(mesh));
+            ui.painter().rect_filled(r, 0.0, crate::theme::WINDOW);
             // CMFCToolBar's vertical layout (VM): 22 px buttons touching,
-            // 8 px separators — a (118, 161, 218) line 3 px down with a
-            // white one under it, 14 px long from 6 px in.
+            // 8 px separators — a `line` row 3 px down with a white one under it, 14 px long from 6 px in.
             ui.add_space(1.0);
             ui.spacing_mut().item_spacing.y = 0.0;
             // Buttons that do not fit are cut off (a short toolbar), never
@@ -900,7 +927,7 @@ impl App {
                     use crate::oscgeom::PixelLines;
                     let (sep, _) = ui.allocate_exact_size(Vec2::new(side + 2.0, 8.0), egui::Sense::hover());
                     let x = sep.left() + 6.0..=sep.left() + side - 3.0;
-                    ui.painter().px_hline(x.clone(), sep.top() + 3.0, stroke(1.0, Color32::from_rgb(118, 161, 218)));
+                    ui.painter().px_hline(x.clone(), sep.top() + 3.0, stroke(1.0, crate::theme::LINE));
                     ui.painter().px_hline(x, sep.top() + 4.0, stroke(1.0, Color32::WHITE));
                     continue;
                 };
@@ -910,15 +937,15 @@ impl App {
                 let vis = ui.visuals();
                 // Checked: CMFCToolBar's checked face (VM).
                 if checked == &Some(true) {
-                    crate::ribbon::toolbar_checked(ui.painter(), rect, &self.skin.palette());
+                    crate::ribbon::toolbar_checked(ui.painter(), rect, &crate::theme::palette());
                 } else if resp.hovered() && enabled {
                     // The ribbon's hot face (VM, the gold gradient).
-                    crate::ribbon::hot_small(ui.painter(), rect, &self.skin.palette());
+                    crate::ribbon::hot_small(ui.painter(), rect, &crate::theme::palette());
                 }
                 let col = if enabled { vis.text_color() } else { vis.weak_text_color() };
                 paint_tool(ui.painter(), rect, *tool, col);
                 // A prompt without «\n» is both title and description.
-                let (desc, title) = tip.split_once('\n').unwrap_or((tip, tip));
+                let (desc, title) = tip.split_once('\n').unwrap_or((tip.as_str(), tip.as_str()));
                 crate::tips::pointer_tip(ui, &resp, crate::tips::TipImage::Tool(*tool), title, desc, false);
                 if resp.clicked() {
                     fire = Some(cmd.clone());
@@ -1073,7 +1100,7 @@ impl App {
             DiagCmd::Reload => self.reload_bases(),
             DiagCmd::Zoom(zin) => {
                 if let Some(g) = self.diag.geom[gi] {
-                    self.plane_view(diff).zoom(zin, g.char_max, |z| g.ppu_at(z));
+                    self.plane_view(diff).zoom(zin, g.char_max, |z| g.ppu_at(z), f64::from(dk()));
                 }
             }
             DiagCmd::Pan(x_axis, delta) => {
@@ -1108,9 +1135,10 @@ impl App {
     /// 32864 «Перезагрузить базы характеристик» (`0x436080` → `0x40c7e0`):
     /// load the `*.fvb` bases again; the loader ends on «Нет».
     pub fn reload_bases(&mut self) {
-        let (lib, name) = crate::app::load_libraries();
+        let (lib, name, bundled) = crate::app::load_libraries(&crate::i18n::language());
         self.full_library = lib;
         self.source_name = name;
+        self.library_bundled = bundled;
         self.diagrams = [None, None];
         self.library = crate::app::plane_library(&self.full_library, self.diagram_dim);
         self.block_idx = 0;
@@ -1175,7 +1203,7 @@ impl App {
         let client = if sb.is_some() { Rect::from_min_max(full.min, full.max - Vec2::splat(scroll_w())) } else { full };
         let painter = ui.painter_at(full);
         // White below the splitter's 5 rows, which the window keeps.
-        painter.rect_filled(Rect::from_min_max(full.min + Vec2::new(0.0, dpx(5.0)), full.max), 0.0, Color32::WHITE);
+        painter.rect_filled(Rect::from_min_max(full.min + Vec2::new(0.0, splitter_rows()), full.max), 0.0, Color32::WHITE);
         self.window_menu_click(&resp, win);
         if client.width() < dpx(121.0) || client.height() < dpx(121.0) {
             // Too small to paint, the painter still runs its tail
@@ -1184,10 +1212,10 @@ impl App {
             // client's limits (VM, L9.403: a first run at the default frame
             // pushes x only).
             if diff && view.initial_pending && print_s().is_none() {
-                let mut rect = client.shrink(6.0);
-                rect.min.y += dpx(5.0);
+                let mut rect = client.shrink(ds(6.0));
+                rect.min.y += splitter_rows();
                 let mut v = view;
-                v.push_lower_left(dg::max_pan(rect.width() as i32, v.z), dg::max_pan((rect.height() - 20.0) as i32, v.z));
+                v.push_lower_left(dg::max_pan(rect.width() as i32, v.z), dg::max_pan((rect.height() - ds(20.0)) as i32, v.z));
                 *self.plane_view(diff) = v;
             }
             return;
@@ -1245,25 +1273,25 @@ impl App {
         // 5 and the 120 in device pixels on paper too, `0x43b679` /
         // `0x43b6b2`).
         // cy: the "Ay" extent in the pane font (`0x446320` / `0x43ba80`) —
-        // Tahoma's 13 px cell on screen, Arial's ⌊52s/5⌋ device px in print.
+        // a 13 px cell on screen, ⌊52s/5⌋ device px in print.
         let text_h = match print_s() {
             Some(s) => (52.0 * s / 5.0).floor() / s,
-            None => 13.0f32,
+            None => ds(13.0),
         };
-        let mut rect = client.shrink(6.0);
-        rect.min.y += dpx(5.0);
-        let pan = (rect.width() as i32, (rect.height() - 20.0) as i32);
+        let mut rect = client.shrink(ds(6.0));
+        rect.min.y += splitter_rows();
+        let pan = (rect.width() as i32, (rect.height() - ds(20.0)) as i32);
         let rows = loci.len() as f32;
-        let table_h = (text_h + 6.0) * rows + 12.0;
+        let table_h = (text_h + ds(6.0)) * rows + ds(12.0);
         let table = readout != 0 && rect.height() - table_h >= dpx(120.0);
-        rect.max.y -= if table { table_h } else { 20.0 };
+        rect.max.y -= if table { table_h } else { ds(20.0) };
         let (w, h) = (rect.width() as i32, rect.height() as i32);
-        let gate = (client.width() as i32 - 16, client.height() as i32 - 32);
+        let gate = (client.width() as i32 - ds(16.0) as i32, client.height() as i32 - ds(32.0) as i32);
         let mut view = view;
         let ps = print_s().unwrap_or(1.0);
         let mut sc = dg::plane_scale_s(w, h, view.z, max, ps);
         // Device px against 800·s (`0x43b72f`) — in points against 800.
-        if dg::zoom_resets(char_ext, sc.ppu[0]) {
+        if dg::zoom_resets(char_ext, sc.ppu[0], f64::from(dk())) {
             view.z = 1.0;
             view.thumb = [None; 2];
             sc = dg::plane_scale_s(w, h, 1.0, max, ps);
@@ -1280,7 +1308,7 @@ impl App {
         // (50,50,50) and axes black ⌊2s/3⌋.
         let (gs, fs, axs) = match print_look() {
             Some(s) => (dev_pen(s / 2.0, AXES), dev_pen(2.0 * s / 3.0, Color32::from_rgb(50, 50, 50)), dev_pen(2.0 * s / 3.0, Color32::BLACK)),
-            None => (stroke(1.0, GRID), stroke(1.0, FRAME), stroke(1.0, AXES)),
+            None => (stroke(ds(1.0), GRID), stroke(ds(1.0), FRAME), stroke(ds(1.0), AXES)),
         };
         for k in 0..ny {
             for y in [c.y + k as f32 * cell, c.y - k as f32 * cell] {
@@ -1319,7 +1347,8 @@ impl App {
         let g_signed = |v: f64| if v == 0.0 && v.is_sign_negative() { "-0".to_string() } else { fvb_core::views::fmt_g(v) };
         let fmt2 = |axis: &str, a: f64, b: f64, ub: &str| {
             let (sb, pb) = fvb_core::views::si(b);
-            format!(" {axis}: {} {}, {} {pb}{}", g_signed(a), fvb_core::units::ru("Ohm"), g_signed(sb), fvb_core::units::ru(ub))
+            let pb = fvb_core::views::prefix_text(pb, &crate::i18n::tr);
+            format!(" {axis}: {} {}, {} {pb}{}", g_signed(a), fvb_core::units::localise("Ohm", &crate::i18n::tr), g_signed(sb), fvb_core::units::localise(ub, &crate::i18n::tr))
         };
         // The circle plane's edges in the original's order of operations:
         // ±(n·u) − ox·u across, oy·u ± n·u up and down.
@@ -1328,20 +1357,22 @@ impl App {
         // The differential plane: strings 163 « Iторм: %g %s%s» (left /
         // right) and 161 « Iдиф: %g %s%s» (top / bottom), unit string 162
         // «ном», never prefixed.
-        let fmt1 = |axis: &str, a: f64| format!(" {axis}: {} ном", fvb_core::views::fmt_g(a));
+        let fmt1 = |axis: &str, a: f64| {
+            tr_args("diag-axis-value", &[("axis", tr(axis).into()), ("value", fvb_core::views::fmt_g(a).into()), ("unit", fvb_core::units::localise("nom", &crate::i18n::tr).into())])
+        };
         let labels: [(String, Pos2, egui::Align2); 4] = if diff {
             [
-                (fmt1("Iторм", edge(nx, view.ox, 0, 1.0)), Pos2::new(frame.right() - 3.0, c.y - 3.0), egui::Align2::RIGHT_BOTTOM),
-                (fmt1("Iторм", edge(nx, view.ox, 0, -1.0)), Pos2::new(frame.left() + 3.0, c.y - 3.0), egui::Align2::LEFT_BOTTOM),
-                (fmt1("Iдиф", edge_y(ny, 0, 1.0)), Pos2::new(c.x + 3.0, frame.top() + 3.0), egui::Align2::LEFT_TOP),
-                (fmt1("Iдиф", edge_y(ny, 0, -1.0)), Pos2::new(c.x + 3.0, frame.bottom() - 3.0), egui::Align2::LEFT_BOTTOM),
+                (fmt1("diag-axis-restraint", edge(nx, view.ox, 0, 1.0)), Pos2::new(frame.right() - ds(3.0), c.y - ds(3.0)), egui::Align2::RIGHT_BOTTOM),
+                (fmt1("diag-axis-restraint", edge(nx, view.ox, 0, -1.0)), Pos2::new(frame.left() + ds(3.0), c.y - ds(3.0)), egui::Align2::LEFT_BOTTOM),
+                (fmt1("diag-axis-diff", edge_y(ny, 0, 1.0)), Pos2::new(c.x + ds(3.0), frame.top() + ds(3.0)), egui::Align2::LEFT_TOP),
+                (fmt1("diag-axis-diff", edge_y(ny, 0, -1.0)), Pos2::new(c.x + ds(3.0), frame.bottom() - ds(3.0)), egui::Align2::LEFT_BOTTOM),
             ]
         } else {
             [
-                (fmt2("R", cedge(0, 1.0), cedge(1, 1.0), "W"), Pos2::new(frame.right() - 3.0, c.y - 3.0), egui::Align2::RIGHT_BOTTOM),
-                (fmt2("R", cedge(0, -1.0), cedge(1, -1.0), "W"), Pos2::new(frame.left() + 3.0, c.y - 3.0), egui::Align2::LEFT_BOTTOM),
-                (fmt2("X", cedge_y(0, 1.0), cedge_y(1, 1.0), "var"), Pos2::new(c.x + 3.0, frame.top() + 3.0), egui::Align2::LEFT_TOP),
-                (fmt2("X", cedge_y(0, -1.0), cedge_y(1, -1.0), "var"), Pos2::new(c.x + 3.0, frame.bottom() - 3.0), egui::Align2::LEFT_BOTTOM),
+                (fmt2("R", cedge(0, 1.0), cedge(1, 1.0), "W"), Pos2::new(frame.right() - ds(3.0), c.y - ds(3.0)), egui::Align2::RIGHT_BOTTOM),
+                (fmt2("R", cedge(0, -1.0), cedge(1, -1.0), "W"), Pos2::new(frame.left() + ds(3.0), c.y - ds(3.0)), egui::Align2::LEFT_BOTTOM),
+                (fmt2("X", cedge_y(0, 1.0), cedge_y(1, 1.0), "var"), Pos2::new(c.x + ds(3.0), frame.top() + ds(3.0)), egui::Align2::LEFT_TOP),
+                (fmt2("X", cedge_y(0, -1.0), cedge_y(1, -1.0), "var"), Pos2::new(c.x + ds(3.0), frame.bottom() - ds(3.0)), egui::Align2::LEFT_BOTTOM),
             ]
         };
         // The DC keeps its default OPAQUE mode here: each text cell is
@@ -1362,17 +1393,18 @@ impl App {
         // `" %g %s%s, %g %s%s"` (Ω never prefixed); the differential plane
         // `" %g %S%s"` with «ном».
         let scale_text = if diff {
-            format!(" {} ном", fvb_core::views::fmt_g(sc.upc[0]))
+            tr_args("diag-axis-value-bare", &[("value", fvb_core::views::fmt_g(sc.upc[0]).into()), ("unit", fvb_core::units::localise("nom", &crate::i18n::tr).into())])
         } else {
             let (tb, pb) = g_si(sc.upc[1]);
-            format!(" {} {}, {tb} {pb}{}", fvb_core::views::fmt_g(sc.upc[0]), fvb_core::units::ru("Ohm"), fvb_core::units::ru("W"))
+            let pb = fvb_core::views::prefix_text(pb, &crate::i18n::tr);
+            format!(" {} {}, {tb} {pb}{}", fvb_core::views::fmt_g(sc.upc[0]), fvb_core::units::localise("Ohm", &crate::i18n::tr), fvb_core::units::localise("W", &crate::i18n::tr))
         };
-        opaque(Pos2::new(bx.right() + 3.0, bx.center().y), egui::Align2::LEFT_CENTER, &scale_text);
+        opaque(Pos2::new(bx.right() + ds(3.0), bx.center().y), egui::Align2::LEFT_CENTER, &scale_text);
         let to_px = |x: f64, y: f64, ppu: f64| [origin.x + (x * ppu) as f32, origin.y - (y * ppu) as f32];
         let clip = painter.with_clip_rect(client);
         // Characteristics (`0x43a4a0`), last first so the first ends on top,
         // only while their extent stays under 800 px.
-        if let Some(ppu) = sc.ppu[0].filter(|ppu| char_ext * ppu < dg::ZOOM_RESET_PX) {
+        if let Some(ppu) = sc.ppu[0].filter(|ppu| char_ext * ppu < dg::ZOOM_RESET_PX * f64::from(dk())) {
             for d in draws.iter().rev() {
                 let [op, rs, fl, _] = dg::CHAR_PALETTE[d.pal];
                 // Polygon's whole-pixel points: the scaled offsets
@@ -1405,7 +1437,7 @@ impl App {
             let mut run: Vec<Pos2> = Vec::new();
             let flush = |run: &mut Vec<Pos2>| {
                 if run.len() >= 2 {
-                    clip.add(egui::Shape::line(std::mem::take(run), stroke(1.0, l.color)));
+                    clip.add(egui::Shape::line(std::mem::take(run), stroke(ds(1.0), l.color)));
                 }
                 run.clear();
             };
@@ -1427,9 +1459,10 @@ impl App {
                     let q = Pos2::new(q[0], q[1]);
                     // Arms ±4·s; the pens are function-static (made at the
                     // first, screen, call), so a print keeps them 1 px.
-                    let w = 1.0 / print_s().unwrap_or(1.0);
-                    clip.line_segment([q - Vec2::new(4.0, 0.0), q + Vec2::new(4.0, 0.0)], stroke(w, col));
-                    clip.line_segment([q - Vec2::new(0.0, 4.0), q + Vec2::new(0.0, 4.0)], stroke(w, col));
+                    let w = dpx(1.0);
+                    let arm = ds(4.0);
+                    clip.line_segment([q - Vec2::new(arm, 0.0), q + Vec2::new(arm, 0.0)], stroke(w, col));
+                    clip.line_segment([q - Vec2::new(0.0, arm), q + Vec2::new(0.0, arm)], stroke(w, col));
                 }
             }
         }
@@ -1464,9 +1497,9 @@ impl App {
         let lim = (dg::max_pan(pan.0, view.z), dg::max_pan(pan.1, view.z));
         if let Some((page, m)) = sb {
             // Where the bars meet the window paints its (240) gray square, 16 × 16 at 100 % (clone, #280).
-            painter.rect_filled(Rect::from_min_max(client.max, full.max), 0.0, Color32::from_gray(240));
+            painter.rect_filled(Rect::from_min_max(client.max, full.max), 0.0, crate::theme::SCROLL_TRACK);
             // ... and the last pixel of the view's white corner, up and left of it, is the same gray (clone, #312; unmeasured at other scales).
-            painter.rect_filled(Rect::from_min_size(client.max - Vec2::splat(1.0), Vec2::splat(1.0)), 0.0, Color32::from_gray(240));
+            painter.rect_filled(Rect::from_min_size(client.max - Vec2::splat(1.0), Vec2::splat(1.0)), 0.0, crate::theme::SCROLL_TRACK);
             let hb = Rect::from_min_max(Pos2::new(full.left(), client.bottom()), Pos2::new(client.right(), full.bottom()));
             let vb = Rect::from_min_max(Pos2::new(client.right(), full.top()), Pos2::new(full.right(), client.bottom()));
             if let Some(pos) = scrollbar(ui, hb, true, view.thumb_pos(true, lim.0, m), page, m, (MENU_ID, "h", gi)) {
@@ -1487,7 +1520,7 @@ impl App {
                 let g = PlaneGeom { w, h, pan, max, char_max: char_ext, gate };
                 match dg::wheel_action(delta > 0.0, (mods.ctrl || mods.command) && !buttons, mods.shift && !buttons) {
                     WheelAct::Zoom(zin) => {
-                        view.zoom(zin, char_ext, |z| g.ppu_at(z));
+                        view.zoom(zin, char_ext, |z| g.ppu_at(z), f64::from(dk()));
                     }
                     WheelAct::PanX(d) => {
                         view.pan(true, d, lim.0);
@@ -1573,13 +1606,13 @@ impl App {
         let ps = print_look();
         let ink = Color32::from_rgb(20, 20, 20);
         let measure = |t: &str| painter.layout_no_wrap(t.to_string(), font(), ink).size();
-        let m = 6.0;
+        let m = ds(6.0);
         let cy = measure("Ay").y;
         let h = (3.0 * cy * s / 2.0).floor() / s;
         let sq = (4.0 * cy * s / 5.0).floor() / s;
         let rect = (full.left(), full.top(), full.right(), full.bottom());
         let off = vector_header_off(&painter, full, [u_scale, i_scale]);
-        let lay = dg::vector_layout(rect, m, cy, h, off, shown.len(), show_values);
+        let lay = dg::vector_layout(rect, (m, ds(10.0)), cy, h, off, shown.len(), show_values);
         let black = dev_pen(s, Color32::BLACK);
         let swatch = |r: Rect, col: Color32| {
             painter.rect_filled(r, 0.0, col);
@@ -1587,7 +1620,7 @@ impl App {
         };
         let grid = match ps {
             Some(s) => dev_pen(s / 2.0, Color32::from_rgb(100, 100, 100)),
-            None => stroke(1.0, Color32::from_rgb(150, 150, 150)),
+            None => stroke(ds(1.0), Color32::from_rgb(150, 150, 150)),
         };
         // The table's columns: names, magnitudes, angles.
         let name_w = shown.iter().map(|c| measure(&c.0).x).fold(0.0, f32::max) + sq + 5.0 * m;
@@ -1602,7 +1635,7 @@ impl App {
                 let y = lay.b + row as f32 * h;
                 painter.px_hline(x0..=x1, y + h, grid);
                 let third = (cy / 3.0).floor();
-                swatch(Rect::from_min_max(Pos2::new(x0 + third, y + third), Pos2::new(x0 + third + cy - 1.0, y + h - third)), c.3);
+                swatch(Rect::from_min_max(Pos2::new(x0 + third, y + third), Pos2::new(x0 + third + cy - ds(1.0), y + h - third)), c.3);
                 painter.text(Pos2::new(x0 + cy + (cy / 2.0).floor(), y + cy / 4.0), egui::Align2::LEFT_TOP, &c.0, font(), ink);
             }
             for x in [x0, x0 + name_w, x1 - val_w, x1] {
@@ -1631,7 +1664,7 @@ impl App {
         // Circles k·R/n from the outer one in; printed pens are solid
         // (100,100,100) and (50,50,50), ⌊s/3⌋ wide; the count takes R in
         // device pixels.
-        let nc = dg::vector_circles(r * s);
+        let nc = dg::vector_circles(r * s / dk());
         let inner = |a: Pos2, b: Pos2| match ps {
             Some(s) => {
                 painter.line_segment([a, b], dev_pen(s / 3.0, Color32::from_rgb(100, 100, 100)));
@@ -1678,7 +1711,7 @@ impl App {
                 rhu((f64::from(r) * z.norm() / scale) as f32)
             };
             // The arrow in the up-pointing frame, turned by θ = −angle.
-            let hl = (18.0f32).min((len * s / 2.0).floor() / s);
+            let hl = ds(18.0f32).min((len * s / 2.0).floor() / s);
             let w = ((hl * s) as i32 / 5) as f32 / s;
             let (sin, cos) = ((-ang) as f32).sin_cos();
             let rot = |x: f32, y: f32| Pos2::new(rhu(x * cos - y * sin + c.x), rhu(x * sin + y * cos + c.y));
@@ -1689,12 +1722,12 @@ impl App {
             if unit == "V" || s > 1.0 {
                 painter.line_segment([p0, p1], pen);
             } else {
-                painter.extend(egui::Shape::dashed_line(&[p0, p1], pen, 3.0, 2.0));
+                painter.extend(egui::Shape::dashed_line(&[p0, p1], pen, ds(3.0), ds(2.0)));
             }
             painter.add(egui::Shape::convex_polygon(vec![p1, p2, p3], *color, pen));
             if lay.table && values {
                 let y = lay.b + row as f32 * h + cy / 4.0;
-                painter.text(Pos2::new(full.left() + xoff + name_w + m, y), egui::Align2::LEFT_TOP, fvb_core::views::vector_value_text(z.norm(), unit_text), font(), ink);
+                painter.text(Pos2::new(full.left() + xoff + name_w + m, y), egui::Align2::LEFT_TOP, fvb_core::views::vector_value_text(z.norm(), unit_text, &crate::i18n::tr), font(), ink);
                 painter.text(Pos2::new(full.right() - xoff - val_w + m, y), egui::Align2::LEFT_TOP, fvb_core::views::angle_text(ang, radians), font(), ink);
             }
         }
@@ -1755,9 +1788,11 @@ impl App {
         let h = (painter.layout_no_wrap("A".into(), font(), ink).size().y * s).round() as i32;
         let dev = |v: f32| (v * s).round() as i32;
         let pt = |x: i32, y: i32| Pos2::new(x as f32 / s, y as f32 / s);
-        let Some(g) = dg::freq_geom((dev(full.left()), dev(full.top()), dev(full.right()), dev(full.bottom())), si, chans.len(), k_max, h) else { return };
+        let rect = (dev(full.left()), dev(full.top()), dev(full.right()), dev(full.bottom()));
+        let on_paper = print_s().is_some();
+        let Some(g) = (if on_paper { dg::freq_geom(rect, si, chans.len(), k_max, h) } else { dg::freq_geom_screen(rect, chans.len(), k_max, h) }) else { return };
         let width = |t: &str, fid: FontId| (painter.layout_no_wrap(t.into(), fid, ink).size().x * s).round() as i32;
-        // The rotated label's font: the same 13 px-cell Tahoma (`0x46f7b7`).
+        // The rotated label's font: the same face (`0x46f7b7`).
         let rot_font = font();
         let corr = fvb_core::freqcorr::of(&d.osc);
         // In print the panels tile the page by the screen pane's aspect.
@@ -1770,10 +1805,10 @@ impl App {
             let yb = tl.row_bottom(&g, r);
             let name = format!("{}{}", ch.name, if percent { ", %" } else { "" });
             let x0 = tl.swatch_x(&g, c, width(&name, font()));
-            let sw = Rect::from_min_max(pt(x0, yb + 3), pt(x0 + 10 * si, yb + 3 + 10 * si));
+            let sw = Rect::from_min_max(pt(x0, yb + g.dev(3)), pt(x0 + g.px(10), yb + g.dev(3) + g.px(10)));
             painter.rect_filled(sw, 0.0, ch.color);
-            painter.px_rect_stroke(sw.shrink(0.5), 0.0, Stroke::new(1.0f32, Color32::BLACK));
-            painter.text(pt(x0 + 16 * si, yb), egui::Align2::LEFT_TOP, name, font(), ink);
+            painter.px_rect_stroke(sw.shrink(ds(1.0) / 2.0), 0.0, Stroke::new(ds(1.0), Color32::BLACK));
+            painter.text(pt(x0 + g.px(16), yb), egui::Align2::LEFT_TOP, name, font(), ink);
             if tl.rows > 1 {
                 continue;
             }
@@ -1781,7 +1816,7 @@ impl App {
                 let t = dg::freq_x_label(k as f64 * f / periods as f64);
                 if width(&t, font()) <= tl.slot1 {
                     let l = g.left + tl.label_left(&g, c, k);
-                    painter.text(pt(l, g.b - 18 * si) + Vec2::new(tl.slot1 as f32 / s / 2.0, 0.0), egui::Align2::CENTER_TOP, t, font(), ink);
+                    painter.text(pt(l, g.b - g.px(18)) + Vec2::new(tl.slot1 as f32 / s / 2.0, 0.0), egui::Align2::CENTER_TOP, t, font(), ink);
                 }
             }
         }
@@ -1810,7 +1845,7 @@ impl App {
             };
             let magnitude = freq_magnitude(samples, pos, n, periods);
             let color = ch.color;
-            if g.plot_h() - 30 * si - g.h <= 0 {
+            if g.plot_h() - g.px(30) - g.h <= 0 {
                 continue;
             }
             for (k, &v) in sp[..=k_max].iter().enumerate() {
@@ -1818,7 +1853,7 @@ impl App {
                 let sl = g.left + tl.slot_left(&g, c, k);
                 let bl = sl + tl.inset;
                 if v != 0.0 {
-                    let (top_dev, bottom_dev) = (row_top + 12 * si + g.h + t, yb - 18 * si);
+                    let (top_dev, bottom_dev) = (row_top + g.px(12) + g.h + t, yb - g.px(18));
                     let bar = Rect::from_min_max(pt(bl, top_dev), pt(bl + tl.bar, bottom_dev));
                     // A bar with no height: GDI's Rectangle draws nothing under a
                     // 1-pixel pen and, under a wider one, a single line of the pen's
@@ -1842,21 +1877,20 @@ impl App {
                     mesh.add_triangle(0, 1, 2);
                     mesh.add_triangle(0, 2, 3);
                     painter.add(egui::Shape::mesh(mesh));
-                    painter.px_rect_stroke(bar.shrink(0.5), 0.0, Stroke::new(1.0f32, color));
+                    painter.px_rect_stroke(bar.shrink(ds(1.0) / 2.0), 0.0, Stroke::new(ds(1.0), color));
                     }
                 }
                 // The fundamental's own bar reads 100 (an improvement, #60); `use_rms` has its own norm.
                 let val = if percent { fvb_core::views::percent_bar_value(v, norm, k == periods && !use_rms, magnitude) } else { v };
                 let label = fvb_core::views::freq_label(val).trim().to_string();
-                // Measured in the diagrams' Tahoma 13 (`0x4705e6`): its
-                // digits advance 6 px, «.» 3 — numbers only reach here.
-                let w = dg::tahoma13_width(&label).map_or_else(|| width(&label, font()), |w| (w as f32 * s).round() as i32);
+                // Measured in the diagrams' own font (`0x4705e6`).
+                let w = width(&label, font());
                 if 6 * w / 5 <= tl.slot {
-                    let at = pt(sl, row_top + t + 6 * si) + Vec2::new(tl.slot as f32 / s / 2.0, 0.0);
+                    let at = pt(sl, row_top + t + g.px(6)) + Vec2::new(tl.slot as f32 / s / 2.0, 0.0);
                     painter.text(at, egui::Align2::CENTER_TOP, label, font(), ink);
                 } else {
                     let wr = width(&label, rot_font.clone());
-                    let at = pt(bl, row_top + 6 * si + (t + g.h).max(wr)) - Vec2::new(2.0 / s, 0.0);
+                    let at = pt(bl, row_top + g.px(6) + (t + g.h).max(wr)) - Vec2::new(dpx(2.0), 0.0);
                     let gal = painter.layout_no_wrap(label, rot_font.clone(), ink);
                     painter.add(egui::epaint::TextShape::new(at, gal, ink).with_angle(-std::f32::consts::FRAC_PI_2));
                 }
@@ -1867,15 +1901,15 @@ impl App {
         // when the rows do not divide H.
         let axis = match print_look() {
             Some(s) => dev_pen(s / 2.0, Color32::from_rgb(50, 50, 50)),
-            None => stroke(1.0, AXES),
+            None => stroke(ds(1.0), AXES),
         };
         for c in 0..chans.len() as i32 {
-            let x = g.left + 9 * si + c * tl.panel_w;
-            painter.px_segment([pt(x, g.top + 12 * si + g.h), pt(x, g.bottom - 6 * si - 1)], axis);
+            let x = g.left + g.px(9) + c * tl.panel_w;
+            painter.px_segment([pt(x, g.top + g.px(12) + g.h), pt(x, g.bottom - g.px(6) - 1)], axis);
         }
         for idx in 0..tl.rows {
-            let y = g.b - 1 - 18 * si - idx * tl.row_h;
-            painter.px_segment([pt(g.left + 6 * si, y), pt(g.right - 6 * si, y)], axis);
+            let y = g.b - 1 - g.px(18) - idx * tl.row_h;
+            painter.px_segment([pt(g.left + g.px(6), y), pt(g.right - g.px(6), y)], axis);
         }
     }
 
@@ -1887,9 +1921,9 @@ impl App {
         let Some(mut dlg) = self.diag.pair_dlg.take() else { return };
         let names: Vec<String> = self.active_doc().map(|d| doc_chans(d).into_iter().map(|c| c.name).collect()).unwrap_or_default();
         let (title, ca, cb) = if dlg.diff {
-            ("Задать соответствие между дифференциальным током и током торможения", "Дифференциальный ток", "Ток торможения")
+            (tr("pair-title-diff"), tr("pair-left-diff"), tr("pair-right-diff"))
         } else {
-            ("Задать соответствие между активным и реактивным сопротивлениями", "Активное сопротивление", "Реактивное сопротивление")
+            (tr("pair-title-rx"), tr("pair-left-rx"), tr("pair-right-rx"))
         };
         let mut done: Option<bool> = None;
         // DIALOG 554: 393 × 367 DLU (590 × 596 px), every control at its
@@ -1900,15 +1934,15 @@ impl App {
             let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(393, 367), egui::Sense::hover());
             let r = |x, y, w, h| dlu(client, x, y, w, h);
             // The two SS_CENTER labels over the two lists.
-            for (lr, t) in [(r(18, 18, 168, 8), ca), (r(204, 17, 168, 8), cb)] {
-                ui.painter().text(Pos2::new(lr.center().x, lr.top()), egui::Align2::CENTER_TOP, t, dlg_font(), Color32::BLACK);
+            for (lr, t) in [(r(18, 18, 168, 8), &ca), (r(204, 17, 168, 8), &cb)] {
+                ui.painter().text(Pos2::new(lr.center().x, lr.top()), egui::Align2::CENTER_TOP, t.as_str(), dlg_font(), Color32::BLACK);
             }
             // The template's order is the tab order: OK, Отмена, the right
             // combo, the left one, «Добавить», the list, «Удалить».
-            if win_button_en(ui, r(252, 348, 50, 14), "OK", true, true).clicked() {
+            if win_button_en(ui, r(252, 348, 50, 14), &tr("btn-ok"), true, true).clicked() {
                 done = Some(true);
             }
-            if win_button_en(ui, r(324, 348, 50, 14), "Отмена", false, true).clicked() {
+            if win_button_en(ui, r(324, 348, 50, 14), &tr("btn-cancel"), false, true).clicked() {
                 done = Some(false);
             }
             for (k, (cr, slot)) in [(1, (r(204, 36, 167, 30), &mut dlg.b)), (0, (r(18, 36, 168, 30), &mut dlg.a))] {
@@ -1921,43 +1955,33 @@ impl App {
             }
             // «Добавить» needs both channels; the new row is selected.
             crate::dialogs::group_continue(ui);
-            if win_button_en(ui, r(324, 60, 49, 14), "Добавить", false, dlg.a.is_some() && dlg.b.is_some()).clicked() {
+            if win_button_en(ui, r(324, 60, 49, 14), &tr("btn-add"), false, dlg.a.is_some() && dlg.b.is_some()).clicked() {
                 dlg.pairs.push(ChanPair::new(dlg.a.clone().unwrap_or_default(), dlg.b.clone().unwrap_or_default()));
                 dlg.sel = Some(dlg.pairs.len() - 1);
             }
-            // The list (VM): a (130, 135, 144) border; the header MFC draws
-            // — a white row, (247, 250, 252) shading to (212, 221, 233) over
-            // 23 rows, a (158, 182, 206) line below and at each column's
-            // right edge − 2; columns 265 and 263 px; 17 px rows ruled in
-            // (240) down the whole list; the selection (0, 120, 215).
+            // The list: a white ground in a `border` outline, a white header
+            // with `BORDER` separators, a `SUNKEN` grid, the selection
+            // `CHECKED` with `ACCENT` text (`SUNKEN` when not focused).
             let lr = r(18, 90, 354, 222);
             let inner = lr.shrink(1.0);
             let p = ui.painter().clone();
-            p.rect_filled(lr, 0.0, Color32::from_rgb(130, 135, 144));
-            p.rect_filled(inner, 0.0, Color32::WHITE);
+            p.rect_filled(lr, 0.0, crate::theme::WINDOW);
+            crate::dialogs::frame_outline(&p, lr);
             // At > 100 % the header and rows from the font's height (25 /
             // 17 px at 100 %), the columns at the base units.
             let by = crate::dpi::base_units().1 as f32;
             let (hdr_h, row_h) = (by + 12.0, by + 4.0);
             let hdr = Rect::from_min_size(inner.min, Vec2::new(inner.width(), hdr_h));
-            let mut mesh = egui::Mesh::default();
-            let g = Rect::from_min_max(Pos2::new(hdr.left(), hdr.top() + 1.0), Pos2::new(hdr.right(), hdr.bottom() - 1.0));
-            for (pt, c) in [(g.left_top(), (247, 250, 252)), (g.right_top(), (247, 250, 252)), (g.right_bottom(), (212, 221, 233)), (g.left_bottom(), (212, 221, 233))] {
-                mesh.colored_vertex(pt, Color32::from_rgb(c.0, c.1, c.2));
-            }
-            mesh.add_triangle(0, 1, 2);
-            mesh.add_triangle(0, 2, 3);
-            p.add(mesh);
-            let edge = Stroke::new(1.0f32, Color32::from_rgb(158, 182, 206));
+            let edge = Stroke::new(1.0f32, crate::theme::BORDER);
             p.hline(hdr.x_range(), hdr.bottom() - 0.5, edge);
-            let grid = Stroke::new(1.0f32, Color32::from_gray(240));
+            let grid = Stroke::new(1.0f32, crate::theme::SUNKEN);
             let (c1, c2) = (crate::dpi::dx(265.0), crate::dpi::dx(528.0));
-            let cols = [(0.0, c1, ca), (c1, c2 - c1, cb)];
+            let cols = [(0.0, c1, ca.as_str()), (c1, c2 - c1, cb.as_str())];
             for (x, w, t) in cols {
                 let c = Rect::from_min_size(Pos2::new(inner.left() + x, hdr.top()), Vec2::new(w, hdr_h));
                 p.vline(c.right() - 1.5, c.y_range(), edge);
                 p.vline(c.right() - 0.5, c.bottom()..=inner.bottom(), grid);
-                p.with_clip_rect(c).text(Pos2::new(c.left() + 7.0, c.center().y), egui::Align2::LEFT_CENTER, t, dlg_font(), Color32::BLACK);
+                p.with_clip_rect(c).text(Pos2::new(c.left() + 7.0, c.center().y), egui::Align2::LEFT_CENTER, t, dlg_font(), crate::theme::TEXT);
             }
             let mut y = hdr.bottom() + row_h - 0.5;
             while y < inner.bottom() {
@@ -1978,11 +2002,11 @@ impl App {
                 let sel = dlg.sel == Some(i);
                 let lit = sel && dlg.list_focus;
                 if sel {
-                    p.rect_filled(row, 0.0, if lit { Color32::from_rgb(0, 120, 215) } else { Color32::from_gray(240) });
+                    p.rect_filled(row, 0.0, if lit { crate::theme::CHECKED } else { crate::theme::SUNKEN });
                 }
                 for ((x, w, _), t) in cols.into_iter().zip([&pair.a, &pair.b]) {
                     let c = Rect::from_min_size(Pos2::new(inner.left() + x, top), Vec2::new(w - 1.0, row_h - 1.0));
-                    p.with_clip_rect(c).text(Pos2::new(c.left() + 6.0, c.center().y), egui::Align2::LEFT_CENTER, t, dlg_font(), if lit { Color32::WHITE } else { Color32::BLACK });
+                    p.with_clip_rect(c).text(Pos2::new(c.left() + 6.0, c.center().y), egui::Align2::LEFT_CENTER, t, dlg_font(), if lit { crate::theme::ACCENT } else { crate::theme::TEXT });
                 }
                 if ui.interact(row, ui.id().with(("pair_row", i)), egui::Sense::click()).clicked() {
                     dlg.sel = Some(i);
@@ -1990,7 +2014,7 @@ impl App {
             }
             // «Удалить» removes the selected row and selects the next (or last).
             crate::dialogs::group_continue(ui);
-            if win_button_en(ui, r(324, 318, 50, 14), "Удалить", false, dlg.sel.is_some()).clicked() {
+            if win_button_en(ui, r(324, 318, 50, 14), &tr("btn-delete"), false, dlg.sel.is_some()).clicked() {
                 if let Some(s) = dlg.sel {
                     dlg.pairs.remove(s);
                     dlg.sel = if dlg.pairs.is_empty() { None } else { Some(s.min(dlg.pairs.len() - 1)) };
@@ -2026,41 +2050,41 @@ impl App {
             dlg.fail = None;
         }
         let mut done: Option<bool> = None;
-        crate::dialogs::dlg(ctx, "Настройки частотной диаграммы").margin(0.0).collapsible(false).resizable(false).show(ctx, |ui| {
-            use crate::dialogs::{dlu, win_button, win_edit, win_group, win_label, win_radio_en};
+        crate::dialogs::dlg(ctx, tr("freq-title")).margin(0.0).collapsible(false).resizable(false).show(ctx, |ui| {
+            use crate::dialogs::{dlu, win_button, win_edit, win_group, win_label_fit, win_radio_en};
             // The 226 × 222 DLU template (339 × 361 px). The dialog opens
             // with the first edit focused, its text selected.
             let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(226, 222), egui::Sense::hover());
             let first = ui.memory(|m| m.focused().is_none());
-            win_group(ui, dlu(client, 12, 12, 204, 54), "Расчет значений");
-            win_label(ui, dlu(client, 24, 30, 121, 8), "Число обрабатываемых периодов:", true, true);
+            win_group(ui, dlu(client, 12, 12, 204, 54), &tr("freq-group-calc"));
+            win_label_fit(ui, dlu(client, 24, 30, 121, 8), &tr("freq-periods"), true, true);
             win_edit(ui, dlu(client, 150, 30, 42, 12), egui::Id::new("fv_freq_periods"), &mut dlg.periods, focus == Some(0) || (first && focus.is_none()));
-            win_label(ui, dlu(client, 84, 50, 60, 8), "Число гармоник:", true, true);
+            win_label_fit(ui, dlu(client, 25, 50, 120, 8), &tr("freq-harmonics"), true, true);
             win_edit(ui, dlu(client, 150, 48, 42, 12), egui::Id::new("fv_freq_harmonics"), &mut dlg.harmonics, focus == Some(1));
             let mut clicked = false;
-            win_group(ui, dlu(client, 12, 72, 204, 54), "Значения величин");
-            if win_radio_en(ui, dlu(client, 24, 88, 95, 12), "Абсолютные величины", !dlg.percent, true) {
+            win_group(ui, dlu(client, 12, 72, 204, 54), &tr("freq-group-values"));
+            if win_radio_en(ui, dlu(client, 24, 88, 95, 12), &tr("freq-absolute"), !dlg.percent, true) {
                 dlg.percent = false;
                 clicked = true;
             }
-            if win_radio_en(ui, dlu(client, 24, 106, 178, 12), "В процентах (нормализовано)", dlg.percent, true) {
+            if win_radio_en(ui, dlu(client, 24, 106, 178, 12), &tr("freq-percent"), dlg.percent, true) {
                 dlg.percent = true;
                 clicked = true;
             }
-            win_group(ui, dlu(client, 12, 132, 204, 60), "Нормализация");
-            if win_radio_en(ui, dlu(client, 24, 150, 126, 12), "По основной гармонике", !dlg.use_rms, dlg.radios_on) {
+            win_group(ui, dlu(client, 12, 132, 204, 60), &tr("freq-group-norm"));
+            if win_radio_en(ui, dlu(client, 24, 150, 126, 12), &tr("freq-by-fundamental"), !dlg.use_rms, dlg.radios_on) {
                 dlg.use_rms = false;
                 clicked = true;
             }
-            if win_radio_en(ui, dlu(client, 24, 168, 150, 12), "По среднеквадратичному значению", dlg.use_rms, dlg.radios_on) {
+            if win_radio_en(ui, dlu(client, 24, 168, 150, 12), &tr("freq-by-rms"), dlg.use_rms, dlg.radios_on) {
                 dlg.use_rms = true;
                 clicked = true;
             }
-            if win_button(ui, dlu(client, 114, 200, 50, 14), "OK", true).clicked() {
+            if win_button(ui, dlu(client, 114, 200, 50, 14), &tr("btn-ok"), true).clicked() {
                 done = Some(true);
                 clicked = true;
             }
-            if win_button(ui, dlu(client, 168, 200, 50, 14), "Отмена", false).clicked() {
+            if win_button(ui, dlu(client, 168, 200, 50, 14), &tr("btn-cancel"), false).clicked() {
                 done = Some(false);
             }
             if clicked {
@@ -2104,15 +2128,14 @@ impl App {
 /// text width + 22m (L9.82).
 fn legend(p: &egui::Painter, ui: &egui::Ui, rect: Rect, loci: &[Locus]) {
     let gals: Vec<_> = loci.iter().map(|l| (ui.painter().layout_no_wrap(l.name.clone(), font(), TEXT), l.color)).collect();
-    let total: f32 = gals.iter().map(|(g, _)| g.size().x + 22.0).sum();
+    let total: f32 = gals.iter().map(|(g, _)| g.size().x + ds(22.0)).sum();
     let mut x = rect.left() + ((rect.width() - total) / 2.0).trunc();
-    let px = 1.0 / print_s().unwrap_or(1.0);
     for (g, col) in gals {
-        let sq = Rect::from_min_size(Pos2::new(x, rect.bottom() + 3.0 * px), Vec2::splat(10.0));
-        p.rect(sq, 0.0, col, stroke(1.0, Color32::BLACK));
+        let sq = Rect::from_min_size(Pos2::new(x, rect.bottom() + dpx(3.0)), Vec2::splat(ds(10.0)));
+        p.rect(sq, 0.0, col, stroke(ds(1.0), Color32::BLACK));
         let wdt = g.size().x;
-        p.galley(Pos2::new(x + 16.0, rect.bottom()), g, TEXT);
-        x += wdt + 22.0;
+        p.galley(Pos2::new(x + ds(16.0), rect.bottom()), g, TEXT);
+        x += wdt + ds(22.0);
     }
 }
 
@@ -2129,7 +2152,7 @@ fn circle_cells(l: &Locus, mode: u8) -> [String; 2] {
     // in its own channel's prefix and unit, an exact 0 as «0.0».
     if let Some([ud, ut]) = &l.pair_units {
         let cell = |v: f64, u: &fvb_core::units::Shown| {
-            let (s, unit) = fvb_core::views::si_scaled(v, u);
+            let (s, unit) = fvb_core::views::si_scaled(v, u, &crate::i18n::tr);
             if v == 0.0 {
                 // VM: «0.0» alone, no unit.
                 "0.0".to_string()
@@ -2140,7 +2163,7 @@ fn circle_cells(l: &Locus, mode: u8) -> [String; 2] {
         return [cell(im, ud), cell(re, ut)];
     }
     let z = Complex64::new(re, im);
-    let (scaled, unit) = fvb_core::views::si_scaled(z.norm(), &l.unit);
+    let (scaled, unit) = fvb_core::views::si_scaled(z.norm(), &l.unit, &crate::i18n::tr);
     let k = if z.norm() == 0.0 { 1.0 } else { scaled / z.norm() };
     if mode == 1 {
         let sign = if im < 0.0 { "-" } else { "+" };
@@ -2167,26 +2190,26 @@ fn circle_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, cy: f32, loci: &[L
     }
     let width = |t: &str| ui.painter().layout_no_wrap(t.to_string(), font(), TEXT).size().x;
     let names = loci.iter().map(|l| width(&l.name)).fold(0.0, f32::max);
-    let name_col = names + 30.0 + (4.0 * cy / 5.0).floor();
-    let val_col = width("-0.0000000") + 24.0;
+    let name_col = names + ds(30.0) + (4.0 * cy / 5.0).floor();
+    let val_col = width("-0.0000000") + ds(24.0);
     let total = name_col + 2.0 * val_col;
-    let left = if total < rect.width() { rect.left() + ((rect.width() - total) / 2.0).floor() } else { rect.left() + 6.0 };
+    let left = if total < rect.width() { rect.left() + ((rect.width() - total) / 2.0).floor() } else { rect.left() + ds(6.0) };
     let top = rect.bottom();
     let row_h = (1.5 * cy).floor();
     let rule = match print_s() {
         Some(s) => stroke((s / 2.0).floor() / s, Color32::from_gray(100)),
-        None => stroke(1.0, Color32::from_gray(150)),
+        None => stroke(ds(1.0), Color32::from_gray(150)),
     };
     let third = (cy / 3.0).floor();
-    let px = 1.0 / print_s().unwrap_or(1.0);
+    let px = dpx(1.0);
     for (ri, l) in loci.iter().enumerate() {
         let y = top + row_h * ri as f32;
-        let sw = Rect::from_min_max(Pos2::new(left + third, y + third), Pos2::new(left + third + cy - 1.0, y + row_h - third));
+        let sw = Rect::from_min_max(Pos2::new(left + third, y + third), Pos2::new(left + third + cy - ds(1.0), y + row_h - third));
         p.rect(sw, 0.0, l.color, stroke(px, Color32::BLACK));
         let ty = y + (cy / 4.0).floor();
         p.text(Pos2::new(left + (cy / 2.0).floor() + cy, ty), egui::Align2::LEFT_TOP, &l.name, font(), TEXT);
         for (c, t) in circle_cells(l, mode).iter().enumerate() {
-            p.text(Pos2::new(left + name_col + 6.0 + c as f32 * val_col, ty), egui::Align2::LEFT_TOP, t, font(), TEXT);
+            p.text(Pos2::new(left + name_col + ds(6.0) + c as f32 * val_col, ty), egui::Align2::LEFT_TOP, t, font(), TEXT);
         }
     }
     let bottom = top + row_h * loci.len() as f32;
@@ -2225,7 +2248,7 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
     // are hidden until the pointer is over it (their room kept at both ends),
     // the thumb a 2 px (133) line along the middle, 6 px and rounded under the
     // pointer.
-    p.rect_filled(track, 0.0, Color32::from_gray(240));
+    p.rect_filled(track, 0.0, crate::theme::SCROLL_TRACK);
     let full = if horizontal { track.width() } else { track.height() };
     let thick = if horizontal { track.height() } else { track.width() };
     let arrow = thick.min(full / 2.0);
@@ -2254,7 +2277,7 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
         Rect::from_min_size(Pos2::new(track.left() + mid.floor(), track.top() + start), Vec2::new(w, shown))
     };
     if hot {
-        p.rect_filled(thumb, 3.0, Color32::from_gray(133));
+        p.rect_filled(thumb, 3.0, crate::theme::SCROLL_THUMB);
     } else {
         let (end_a, end_b) = if horizontal {
             (Rect::from_min_size(thumb.min, Vec2::new(1.0, w)), Rect::from_min_size(Pos2::new(thumb.right() - 1.0, thumb.top()), Vec2::new(1.0, w)))
@@ -2262,14 +2285,14 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
             (Rect::from_min_size(thumb.min, Vec2::new(w, 1.0)), Rect::from_min_size(Pos2::new(thumb.left(), thumb.bottom() - 1.0), Vec2::new(w, 1.0)))
         };
         let body = if horizontal { thumb.shrink2(Vec2::new(1.0, 0.0)) } else { thumb.shrink2(Vec2::new(0.0, 1.0)) };
-        p.rect_filled(body, 0.0, Color32::from_gray(133));
+        p.rect_filled(body, 0.0, crate::theme::SCROLL_THUMB);
         for end in [end_a, end_b] {
-            p.rect_filled(end, 0.0, Color32::from_gray(147));
+            p.rect_filled(end, 0.0, crate::theme::SCROLL_THUMB_END);
         }
     }
     let (thumb_len, start) = (thumb_len, start - lo);
     let at = |q: Pos2| if horizontal { q.x - track.left() - lo } else { q.y - track.top() - lo };
-    let names = if horizontal { crate::lanes::SCROLL_MENU_RU.1 } else { crate::lanes::SCROLL_MENU_RU.0 };
+    let names = if horizontal { crate::lanes::scroll_menu_names(true) } else { crate::lanes::scroll_menu_names(false) };
     let menu = crate::lanes::scroll_menu(ui, resp.id, &resp, track, horizontal, names);
     if menu.open {
         return match menu.chosen {
@@ -2366,28 +2389,31 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
 }
 
 fn header_texts([u, i]: [f64; 2]) -> (String, String) {
-    (format!("{} V", fvb_core::views::vector_header_value(u)), format!("{} A", fvb_core::views::vector_header_value(i)))
+    (
+        tr_args("diag-header-volts", &[("value", fvb_core::views::vector_header_value(u).into())]),
+        tr_args("diag-header-amps", &[("value", fvb_core::views::vector_header_value(i).into())]),
+    )
 }
 
 /// The header box's x offset from the window's left:
 /// `max(0, W − L − Wv − m − 10)`.
 fn vector_header_off(painter: &egui::Painter, full: Rect, scales: [f64; 2]) -> f32 {
-    let s = print_s().unwrap_or(1.0);
     let measure = |t: &str| painter.layout_no_wrap(t.to_string(), header_font(print_s()), Color32::BLACK).size().x;
     let (ut, it) = header_texts(scales);
-    let m = 6.0;
-    let l = measure("U max") + 2.0 * m;
+    let m = ds(6.0);
+    let l = measure(&tr("diag-header-umax")) + 2.0 * m;
     let w = measure("0.0000").max(measure(&ut)).max(measure(&it)) + 2.0 * m;
-    (full.width() - l - w - m - 10.0 / s).max(0.0)
+    (full.width() - l - w - m - dpx(10.0)).max(0.0)
 }
 
-/// The vector header's text font: on paper Arial's em for the page font's
-/// cell height ⌊52·s/5⌋ (`0x442081`): cell / 1.1172 (Arial's ascent + descent
-/// over its em), in points here; ours' diagram font (0.8 of the screen's)
-/// ran a little small. On screen the diagram font.
+/// The vector header's text font: on paper the em of Inter for the page font's
+/// cell height ⌊52·s/5⌋ (`0x442081`): cell / 1.21 (Inter's ascent + descent
+/// over its em, `dpi::inter_line_em`; the original's Arial had 1.1172), in
+/// points here, so a line of text is as high as the cell the header's rows
+/// (`header_cy`) are laid out on. On screen the diagram font.
 fn header_font(print: Option<f32>) -> FontId {
     match print {
-        Some(s) => FontId::proportional(((52.0 * s / 5.0).floor() / 1.1172) / s),
+        Some(s) => FontId::proportional(((52.0 * s / 5.0).floor() / crate::dpi::inter_line_em()) / s),
         None => font(),
     }
 }
@@ -2419,24 +2445,24 @@ fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) {
     let ink = Color32::from_rgb(20, 20, 20);
     let measure = |t: &str| painter.layout_no_wrap(t.to_string(), hf.clone(), ink).size();
     let (ut, it) = header_texts([u, i]);
-    let (m, ten) = (6.0, 10.0 / s);
+    let (m, ten) = (ds(6.0), dpx(10.0));
     let cy = header_cy(print_s(), measure("Ay").y);
     let h = (3.0 * cy * s / 2.0).floor() / s;
-    let l = measure("U max").x + 2.0 * m;
+    let l = measure(&tr("diag-header-umax")).x + 2.0 * m;
     let w = measure("0.0000").x.max(measure(&ut).x).max(measure(&it).x) + 2.0 * m;
     let off = vector_header_off(painter, full, [u, i]);
     let x0 = full.left() + off;
     let top = full.top() + ten;
     let pen = match print_s() {
         Some(s) => dev_pen(s / 2.0, Color32::from_rgb(100, 100, 100)),
-        None => stroke(1.0, Color32::from_rgb(150, 150, 150)),
+        None => stroke(ds(1.0), Color32::from_rgb(150, 150, 150)),
     };
     let rect = Rect::from_min_max(Pos2::new(x0, top), Pos2::new(x0 + l + w + m, top + 2.0 * h));
     painter.rect_filled(rect, 0.0, Color32::from_rgb(254, 250, 220));
     painter.px_rect_stroke(rect, 0.0, pen);
     painter.px_vline(x0 + l, top..=top + 2.0 * h, pen);
     painter.px_hline(rect.x_range(), top + h, pen);
-    for (row, (label, value)) in [("U max", ut), ("I max", it)].into_iter().enumerate() {
+    for (row, (label, value)) in [(tr("diag-header-umax"), ut), (tr("diag-header-imax"), it)].into_iter().enumerate() {
         let y = top + cy / 4.0 + row as f32 * h;
         painter.text(Pos2::new(x0 + m, y), egui::Align2::LEFT_TOP, label, hf.clone(), ink);
         painter.text(Pos2::new(x0 + l + m, y), egui::Align2::LEFT_TOP, value, hf.clone(), ink);
@@ -2447,6 +2473,17 @@ fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) {
 mod tests {
     use super::*;
     use crate::app::{Command, Pane};
+
+    /// The vector header's units follow the interface language (#348): «В» / «А» in Ukrainian, V / A in English.
+    #[test]
+    fn the_vector_header_units_follow_the_language() {
+        let _g = crate::i18n::isolate();
+        let (u, i) = header_texts([100.0, 5.0]);
+        assert!(u.ends_with(" В") && i.ends_with(" А"), "{u} {i}");
+        assert!(crate::i18n::set_language("en"));
+        let (u, i) = header_texts([100.0, 5.0]);
+        assert!(u.ends_with(" V") && i.ends_with(" A"), "{u} {i}");
+    }
 
     /// The solid circle of a vector page lies on the pixels GDI's Ellipse draws: from `r - 1` to `r` about the centre
     /// (the walked ring's outer radius is the box's, its pen 1 px).
@@ -2464,22 +2501,21 @@ mod tests {
         assert_eq!((c.0 - lo, hi - c.0), (r, r));
     }
 
-    /// The zoom gate scales over the client less 8 / 16 px (`0x4379e0`),
-    /// not over the painted plane.
+    /// The vector header's font is sized so that its text row (Inter's line, 1.21 em) fills the page font's cell:
+    /// 62 px at s = 6.
     #[test]
-    fn the_header_text_uses_arials_em_on_paper() {
+    fn the_header_text_is_as_high_as_the_page_font_cell_on_paper() {
         let f = header_font(Some(6.0));
-        assert!((f.size - 62.0 / 1.1172 / 6.0).abs() < 1e-3, "{}", f.size);
+        assert!((f.size - 62.0 / 1.21 / 6.0).abs() < 1e-3, "{}", f.size);
         assert_eq!(header_font(None).size, font().size);
-        assert!(header_font(Some(6.0)).size > FontId::proportional(8.8).size, "larger than the 0.8 screen font it had");
     }
 
-    /// The page painter hands the vector header Arial's cell ⌊52·s/5⌋ for
+    /// The page painter hands the vector header the page font's cell ⌊52·s/5⌋ for
     /// every s, also s = 1 (a printer under twice the system dpi), where the
     /// pens and layout keep the screen look (L9.66, L9.429).
     #[test]
     fn the_header_at_s_one_uses_the_page_font() {
-        assert!((header_font(Some(1.0)).size - 10.0 / 1.1172).abs() < 1e-3);
+        assert!((header_font(Some(1.0)).size - 10.0 / crate::dpi::inter_line_em()).abs() < 1e-3);
         assert_eq!(header_cy(Some(1.0), 99.0), 9.0);
         let ctx = egui::Context::default();
         let _ = ctx.run(Default::default(), |_| {});
@@ -2495,7 +2531,7 @@ mod tests {
             }
         }
         assert_eq!(sizes.len(), 4, "the four header texts");
-        assert!(sizes.iter().all(|&z| (z - 10.0 / 1.1172).abs() < 1e-3), "{sizes:?}");
+        assert!(sizes.iter().all(|&z| (z - 10.0 / crate::dpi::inter_line_em()).abs() < 1e-3), "{sizes:?}");
     }
 
     #[test]
@@ -2781,11 +2817,11 @@ mod tests {
 
     #[test]
     fn a_circles_box_leaves_out_its_right_and_bottom_edges() {
-        // VM: «БМРЗ - Защита генераторов (с 2025 г.в.)» on an 8-cell plane
+        // VM: «Защита генераторов (с 2025 г.в.)» on an 8-cell plane
         // reads X ±64, an 8 Ом cell: its largest circle's `Ellipse` box
         // reaches 65 on the right, which GDI leaves out of the path.
         let mut h = H::new(Pane::Circle);
-        let b = h.app.library.blocks.iter().position(|b| b.name == "БМРЗ - Защита генераторов (с 2025 г.в.)").expect("the block");
+        let b = h.app.library.blocks.iter().position(|b| b.id == "Защита генераторов (с 2025 г.в.)").expect("the block");
         h.app.block_idx = b;
         h.app.ensure_block_state();
         h.frame(vec![], Default::default());
@@ -2795,11 +2831,11 @@ mod tests {
 
     #[test]
     fn the_shipped_ohm_characteristics_take_the_impedance_scale() {
-        // VM: «БМРЗ - Защита генераторов» on the circle plane, no loci: the
+        // VM: «Защита генераторов» on the circle plane, no loci: the
         // edges read ±66 Ом and 0 Вт, the circles drawn (`0x4387d0`
         // upper-cases «Ohm» before its exact compare with «OHM»).
         let mut h = H::new(Pane::Circle);
-        let b = h.app.library.blocks.iter().position(|b| b.name == "БМРЗ - Защита генераторов").expect("the block");
+        let b = h.app.library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the block");
         h.app.block_idx = b;
         h.app.ensure_block_state();
         h.frame(vec![], Default::default());
@@ -2870,7 +2906,7 @@ mod tests {
         let m = h.app.diag.menu.expect("MENU 387 open");
         assert_eq!((m.win, m.kind), (Window::Circle, MenuKind::Full));
         let e = h.app.menu_entries(&m);
-        assert!(matches!(&e[0], Entry::Sub { label, .. } if label == "Каналы"));
+        assert!(matches!(&e[0], Entry::Sub { label, .. } if label == "Канали"));
         // Escape closes it.
         h.frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }], Default::default());
         assert!(h.app.diag.menu.is_none());
@@ -3071,7 +3107,7 @@ mod tests {
         h.app.apply_freq_dialog(FreqDialog { periods: "0".into(), ..dlg });
         let o = &h.app.active_doc().unwrap().osc;
         let max = o.sample_count() / (o.rate_r as usize / o.line_freq as usize);
-        assert_eq!(h.app.dlg.alerts.front().map(|a| a.0.as_str()), Some(format!("Введите целое число от 1 до {max}.").as_str()), "the record's whole periods");
+        assert_eq!(h.app.dlg.alerts.front().map(|a| a.0.as_str()), Some(format!("Введіть ціле число від 1 до {max}.").as_str()), "the record's whole periods");
         assert!(h.app.diag.freq_dlg.is_some() && h.app.freq_percent, "kept, nothing applied");
         let dlg = h.app.diag.freq_dlg.take().unwrap();
         h.app.apply_freq_dialog(FreqDialog { periods: "2".into(), harmonics: "20".into(), ..dlg });
@@ -3087,10 +3123,10 @@ mod tests {
     fn frequency_dialog_exchange_as_read() {
         assert_eq!(freq_dialog_exchange(" 3 ", "+30", 1000, 1000.0, 50.0), Ok((3, 30)));
         assert_eq!(freq_dialog_exchange("2.5", "1", 1000, 1000.0, 50.0), Ok((2, 1)), "scanf %d stops at the point");
-        assert_eq!(freq_dialog_exchange(".5", "1", 1000, 1000.0, 50.0), Err("Введите целое число.".into()));
-        assert_eq!(freq_dialog_exchange("51", "1", 1000, 1000.0, 50.0), Err("Введите целое число от 1 до 50.".into()));
-        assert_eq!(freq_dialog_exchange("2", "21", 1000, 1000.0, 50.0), Err("Введите целое число от 1 до 20.".into()), "trunc(10) × 2 periods");
-        assert_eq!(freq_dialog_exchange("x", "x", 1000, 1000.0, 50.0), Err("Введите целое число.".into()), "the first failure");
+        assert_eq!(freq_dialog_exchange(".5", "1", 1000, 1000.0, 50.0), Err("Введіть ціле число.".into()));
+        assert_eq!(freq_dialog_exchange("51", "1", 1000, 1000.0, 50.0), Err("Введіть ціле число від 1 до 50.".into()));
+        assert_eq!(freq_dialog_exchange("2", "21", 1000, 1000.0, 50.0), Err("Введіть ціле число від 1 до 20.".into()), "trunc(10) × 2 periods");
+        assert_eq!(freq_dialog_exchange("x", "x", 1000, 1000.0, 50.0), Err("Введіть ціле число.".into()), "the first failure");
     }
 
     /// Records whose units carry SI prefixes and Cyrillic letters («кВ»,
@@ -3102,11 +3138,11 @@ mod tests {
     fn prefixed_cyrillic_units_reach_the_vector_diagram() {
         use crate::app::{ChanKey, Doc};
         use crate::chansel::ChanFlag;
-        let cfg = include_str!("../../../assets/demo/demo_fault.cfg")
+        let cfg = include_str!("../../../assets/demo/demo_fault.uk.cfg")
             .replacen(",,V,", ",,кВ,", 2)
             .replacen(",,V,", ",,B,", 1)
             .replace(",,A,", ",,кА,");
-        let osc = fvb_core::comtrade::parse(&cfg, include_bytes!("../../../assets/demo/demo_fault.dat")).unwrap();
+        let osc = fvb_core::comtrade::parse(&cfg, include_bytes!("../../../assets/demo/demo_fault.uk.dat")).unwrap();
         assert_eq!((osc.analog[0].unit.as_str(), osc.analog[0].unit_mult), ("V", 1000.0));
         assert_eq!(osc.analog[3].raw_unit, "кА");
         assert_eq!(osc.analog[2].unit, "B", "a Latin B is no volt");
@@ -3140,7 +3176,7 @@ mod tests {
         assert!(crate::chandlg::cell(d, ChanKey::Analog(3), 3).is_some());
         assert!(crate::chandlg::cell(d, ChanKey::Analog(2), 3).is_none());
         // Values are in base units: kV scaled by 1000.
-        let raw = fvb_core::comtrade::parse(include_str!("../../../assets/demo/demo_fault.cfg"), include_bytes!("../../../assets/demo/demo_fault.dat")).unwrap();
+        let raw = fvb_core::comtrade::parse(include_str!("../../../assets/demo/demo_fault.uk.cfg"), include_bytes!("../../../assets/demo/demo_fault.uk.dat")).unwrap();
         assert!((d.osc.analog[1].samples[1] - 1000.0 * raw.analog[1].samples[1]).abs() < 1e-6);
     }
 
@@ -3254,7 +3290,7 @@ mod tests {
 
     /// The little triangles of a bar's end buttons (the thumb's gray, 133).
     fn arrows(shapes: &[egui::epaint::ClippedShape]) -> usize {
-        shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Path(p) if p.fill == Color32::from_gray(133))).count()
+        shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Path(p) if p.fill == crate::theme::SCROLL_THUMB)).count()
     }
 
     /// #227 (clone): the planes' scroll bars show their arrows while the pointer is over them, as the
@@ -3275,11 +3311,11 @@ mod tests {
 
     /// #227 (clone): a right-click on a plane's scroll bar opens the system's scroll-bar menu, its items in the
     /// system's order with its rules (Windows' own resource: Scroll Here, the two ends, the two pages, the two
-    /// lines), here in Russian until the interface language decides (#88).
+    /// lines), here in Ukrainian (the language the tests run in).
     #[test]
     fn a_right_click_on_a_plane_scroll_bar_opens_the_systems_menu() {
-        let vertical = ["Прокрутить сюда", "Верх", "Низ", "Страница вверх", "Страница вниз", "Прокрутка вверх", "Прокрутка вниз"];
-        let horizontal = ["Прокрутить сюда", "К левому краю", "К правому краю", "Страница влево", "Страница вправо", "Прокрутка влево", "Прокрутка вправо"];
+        let vertical = ["Прокрутити сюди", "Угору", "Униз", "Сторінка вгору", "Сторінка вниз", "Прокрутити вгору", "Прокрутити вниз"];
+        let horizontal = ["Прокрутити сюди", "До лівого краю", "До правого краю", "Сторінка ліворуч", "Сторінка праворуч", "Прокрутити ліворуч", "Прокрутити праворуч"];
         for (h, names) in [(false, vertical), (true, horizontal)] {
             let mut bar = Bar::new(h, 2500);
             bar.right_click(150.0);
@@ -3436,7 +3472,7 @@ mod tests {
             let top = shapes
                 .iter()
                 .filter_map(|c| match &c.shape {
-                    egui::Shape::Rect(r) if r.fill == Color32::from_gray(133) || r.fill == Color32::from_gray(147) => Some(r.rect.top()),
+                    egui::Shape::Rect(r) if r.fill == crate::theme::SCROLL_THUMB || r.fill == crate::theme::SCROLL_THUMB_END => Some(r.rect.top()),
                     _ => None,
                 })
                 .reduce(f32::min);
@@ -3686,6 +3722,153 @@ mod tests {
         }
     }
 
+    /// Every diagram page as printed (the integer print scale `s`, the screen's system dpi read on purpose): its
+    /// pixels' hash per (system dpi, sheet dpi, preview, page). Made on the milestone tip before the display scaling
+    /// (#155): the screen arm's `ds` never reaches a page (golden table below; `FV_GOLDEN=1` prints it).
+    ///
+    /// `rich`: three channels are flagged on every diagram, a Rx and a differential pair are drawn, the readout tables
+    /// are on, so the loci, legends, tables, phasors, bars and swatches are all printed; the sheets give the print
+    /// scale s = 1, 2, 3, 6 (96 / 192 / 300 / 600 dpi at a 96 dpi system) and s = 2 at 158 dpi (400).
+    fn page_hashes(rich: bool) -> Vec<(u32, u32, bool, usize, u64)> {
+        use crate::printout::{Device, PageKind, PageSetup};
+        let fonts = crate::app_fonts();
+        let mut out = Vec::new();
+        for dpi in if rich { vec![96u32, 158] } else { vec![96u32, 120, 158, 192] } {
+            crate::dpi::set(dpi);
+            let mut app = App::new();
+            app.dispatch(Command::Demo);
+            app.docs[0].print_ticks = [true; 5];
+            if rich {
+                let names: Vec<String> = app.docs[0].osc.analog.iter().map(|c| c.id.clone()).collect();
+                for c in &mut app.docs[0].chans[..3] {
+                    c.on_freq = true;
+                    c.on_circle = true;
+                    c.on_vector = true;
+                }
+                app.docs[0].rx_pairs.push(ChanPair::new(names[0].clone(), names[1].clone()));
+                app.docs[0].dif_pairs.push(ChanPair::new(names[0].clone(), names[2].clone()));
+                app.vec_show_values = true;
+                app.circle_readout = 1;
+                app.diag.diff_values = true;
+            }
+            app.view_width = 1700.0;
+            app.view_rects = None;
+            app.pane_canvas.push((Pane::Circle, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0))));
+            app.pane_canvas.push((Pane::Frequency, Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 360.0))));
+            let setup = PageSetup::default();
+            let sheets: &[(u32, bool)] = if rich {
+                if dpi == 96 { &[(96, false), (192, false), (300, false), (600, false)] } else { &[(400, false)] }
+            } else if dpi <= 120 { &[(110, true), (150, false), (300, false)] } else { &[(110, true), (150, false)] };
+            for &(sheet, preview) in sheets {
+                let job = app.print_job(0, Device::sheet(&setup, sheet as f32), setup);
+                for i in 0..job.pages.len() {
+                    if !matches!(job.pages[i], PageKind::Diagram(_)) {
+                        continue;
+                    }
+                    let c = app.render_page(&fonts, &job, i, preview);
+                    let mut h = 0xcbf2_9ce4_8422_2325u64;
+                    for v in std::iter::once([c.w as u8, (c.w >> 8) as u8, c.h as u8]).chain(c.px.iter().copied()) {
+                        for b in v {
+                            h = (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+                        }
+                    }
+                    out.push((dpi, sheet, preview, i, h));
+                }
+            }
+        }
+        crate::dpi::set(96);
+        out
+    }
+
+    #[test]
+    fn the_printed_diagram_pages_are_unchanged() {
+        let got = page_hashes(false);
+        if std::env::var_os("FV_GOLDEN").is_some() {
+            for g in &got {
+                eprintln!("    {g:?},");
+            }
+        }
+        assert_eq!(got, GOLDEN_PAGES);
+    }
+
+    /// The pages with every diagram filled (see `page_hashes`), made on the milestone tip d1703e4.
+    #[test]
+    fn the_printed_diagram_pages_with_content_are_unchanged() {
+        let got = page_hashes(true);
+        if std::env::var_os("FV_GOLDEN").is_some() {
+            for g in &got {
+                eprintln!("    {g:?},");
+            }
+        }
+        assert_eq!(got, GOLDEN_RICH);
+    }
+
+    const GOLDEN_RICH: &[(u32, u32, bool, usize, u64)] = &[
+    (96, 96, false, 1, 4468952163419122464),
+    (96, 96, false, 2, 3422094879517752064),
+    (96, 96, false, 3, 16263357240746724945),
+    (96, 96, false, 4, 4847068739844635174),
+    (96, 192, false, 1, 8832186698478733362),
+    (96, 192, false, 2, 14703064189859268549),
+    (96, 192, false, 3, 13698544639607580540),
+    (96, 192, false, 4, 622495746196172627),
+    (96, 300, false, 1, 9952439852995747245),
+    (96, 300, false, 2, 17926350776523037380),
+    (96, 300, false, 3, 11506266824378802708),
+    (96, 300, false, 4, 3563286580529571974),
+    (96, 600, false, 1, 4183400853925918808),
+    (96, 600, false, 2, 9141442160211798078),
+    (96, 600, false, 3, 5795707404715009759),
+    (96, 600, false, 4, 4844515064691283414),
+    (158, 400, false, 1, 4562990704254325330),
+    (158, 400, false, 2, 7217384213455932607),
+    (158, 400, false, 3, 9140357932878411883),
+    (158, 400, false, 4, 577648902908072968),
+    ];
+
+    const GOLDEN_PAGES: &[(u32, u32, bool, usize, u64)] = &[
+    (96, 110, true, 1, 6249004196838408498),
+    (96, 110, true, 2, 5836616771076598111),
+    (96, 110, true, 3, 8651213763621141187),
+    (96, 110, true, 4, 17211578997050649264),
+    (96, 150, false, 1, 2090805391101425069),
+    (96, 150, false, 2, 17611816884094009205),
+    (96, 150, false, 3, 15176202087960519957),
+    (96, 150, false, 4, 1181439644249389048),
+    (96, 300, false, 1, 6027757247220426794),
+    (96, 300, false, 2, 17079329613832518524),
+    (96, 300, false, 3, 3794853531757612340),
+    (96, 300, false, 4, 8422314257464162807),
+    (120, 110, true, 1, 6249004196838408498),
+    (120, 110, true, 2, 5836616771076598111),
+    (120, 110, true, 3, 4488659102842508771),
+    (120, 110, true, 4, 4396609721068465491),
+    (120, 150, false, 1, 2090805391101425069),
+    (120, 150, false, 2, 17611816884094009205),
+    (120, 150, false, 3, 12350175739584465911),
+    (120, 150, false, 4, 6556104952280707857),
+    (120, 300, false, 1, 6027757247220426794),
+    (120, 300, false, 2, 16480822664386492854),
+    (120, 300, false, 3, 15986242613335429866),
+    (120, 300, false, 4, 2866920133085415041),
+    (158, 110, true, 1, 6249004196838408498),
+    (158, 110, true, 2, 5836616771076598111),
+    (158, 110, true, 3, 17389733271138544078),
+    (158, 110, true, 4, 16483149312819585738),
+    (158, 150, false, 1, 2090805391101425069),
+    (158, 150, false, 2, 17611816884094009205),
+    (158, 150, false, 3, 16026478079681349114),
+    (158, 150, false, 4, 11713874556046134036),
+    (192, 110, true, 1, 6249004196838408498),
+    (192, 110, true, 2, 5836616771076598111),
+    (192, 110, true, 3, 1936962708224591041),
+    (192, 110, true, 4, 835544910969424254),
+    (192, 150, false, 1, 2090805391101425069),
+    (192, 150, false, 2, 17611816884094009205),
+    (192, 150, false, 3, 10468534494347102623),
+    (192, 150, false, 4, 16875072632034385326),
+    ];
+
     /// A region whose rings are all degenerate has no fill to send: no empty polygon on the page.
     #[test]
     fn a_vector_region_without_a_usable_ring_has_no_polygon() {
@@ -3696,3 +3879,7 @@ mod tests {
         assert!(shapes.iter().all(|c| !matches!(c.shape, egui::Shape::Callback(_))));
     }
 }
+
+#[cfg(test)]
+#[path = "diagram_scale_tests.rs"]
+mod scale_tests;

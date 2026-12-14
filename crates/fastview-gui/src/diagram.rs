@@ -6,6 +6,7 @@
 //! (MENU 387 / 388 / 355 / 351) and the vector / frequency layout rules.
 //! Painting lives in `diagram_ui.rs`.
 
+use crate::i18n::tr;
 use crate::popmenu::{Entry, Mark, MenuImage};
 
 /// Grid cell of the circle / differential plane on the screen: `LOGPIXELSX · scale / 5`
@@ -35,18 +36,6 @@ pub const CHAR_PALETTE: [[(u8, u8, u8); 4]; 9] = [
     [(163, 73, 164), (255, 201, 14), (163, 73, 164), (255, 201, 14)],
     [(136, 0, 21), (185, 122, 87), (136, 0, 21), (232, 205, 209)],
 ];
-
-/// A number's advance in the diagrams' Tahoma (13 px cell, 11 px em) as
-/// GetTextExtentPoint32 gives it on screen (VM: digits 6 px, «.» and «,»
-/// 3 px, «-» 4 px); `None` for any other character.
-pub fn tahoma13_width(t: &str) -> Option<i32> {
-    t.chars().map(|c| match c {
-        '0'..='9' => Some(6),
-        '.' | ',' => Some(3),
-        '-' => Some(4),
-        _ => None,
-    }).sum()
-}
 
 /// Alpha of the operate-region fill: one GDI+ rectangle fill at 50/255
 /// per visible characteristic, clipped to its operate region
@@ -84,9 +73,10 @@ impl ChanPair {
 // ---- eligibility by unit -------------------------------------------------
 
 /// Vector diagram (CMDUI 32850 in `0x430650`, pane list `0x492a00`): units
-/// "A", "V", «ном» (string 162) or none.
+/// "A", "V", «ном» (string 162; a formula's unit is now spelled "nom", the old spelling still counts) or none.
 pub fn vector_unit_ok(unit: &str) -> bool {
-    ["A", "V"].iter().any(|u| unit.eq_ignore_ascii_case(u)) || unit.to_lowercase() == "ном" || unit.is_empty()
+    // not translated: the unit spellings a record or formula carries
+    ["A", "V"].iter().any(|u| unit.eq_ignore_ascii_case(u)) || matches!(unit.to_lowercase().as_str(), "ном" | "nom") || unit.is_empty()
 }
 
 /// Circle-diagram flag of the oscillogram's channel menu (CMDUI 32851 in
@@ -245,11 +235,13 @@ impl PlaneView {
     /// at the current zoom (`ppu_at(z)`), scaled by z′ / z, times the
     /// larger characteristic extent stays under 400 px — an empty plane has
     /// no finite scale and refuses both; at `z′ ≤ 1` the pans reset to 0.
-    pub fn zoom(&mut self, zoom_in: bool, char_max: f64, ppu_at: impl Fn(f64) -> Option<f64>) -> bool {
+    ///
+    /// The 400 px gate is scaled by `k` (the display scale on screen, 1 on paper).
+    pub fn zoom(&mut self, zoom_in: bool, char_max: f64, ppu_at: impl Fn(f64) -> Option<f64>, k: f64) -> bool {
         let z = self.z * if zoom_in { 1.5 } else { 0.6666666666666666 };
         let Some(ppu) = ppu_at(self.z) else { return false };
         let px = ppu * z / self.z * char_max;
-        if px.is_nan() || px >= ZOOM_IN_LIMIT_PX {
+        if px.is_nan() || px >= ZOOM_IN_LIMIT_PX * k {
             return false;
         }
         self.z = z;
@@ -400,9 +392,11 @@ pub fn frame_runs(spans: &[(i32, f32, f32)]) -> Vec<(i32, i32, i32)> {
 /// Does the plane's zoom snap back to 1 (`0x43b72f`–`0x43b78e`)? The larger
 /// characteristic extent × the Ω pixels per unit over 800 — an Ω scale
 /// with no extent is +∞ (a positive extent resets, none gives NaN: no).
-pub fn zoom_resets(char_max: f64, ppu: Option<f64>) -> bool {
+///
+/// The 800 px limit is scaled by `k` (the display scale on screen, 1 on paper).
+pub fn zoom_resets(char_max: f64, ppu: Option<f64>, k: f64) -> bool {
     match ppu {
-        Some(p) => char_max * p > ZOOM_RESET_PX,
+        Some(p) => char_max * p > ZOOM_RESET_PX * k,
         None => char_max > 0.0,
     }
 }
@@ -424,13 +418,13 @@ pub struct VectorLayout {
 
 /// `rect` = (left, top, right, bottom); `m` = 6·s, `cy` the font's "Ay"
 /// height, `h` = ⌊3·cy/2⌋, `off` the header box's x offset, `count` the
-/// shown phasors.
-pub fn vector_layout((left, top, right, bottom): (f32, f32, f32, f32), m: f32, cy: f32, h: f32, off: f32, count: usize, values: bool) -> VectorLayout {
+/// shown phasors; `(m, ten)`: the margin and the header's top offset (10, scaled on screen).
+pub fn vector_layout((left, top, right, bottom): (f32, f32, f32, f32), (m, ten): (f32, f32), cy: f32, h: f32, off: f32, count: usize, values: bool) -> VectorLayout {
     let table = values && (count as f32 + 6.0) * h < bottom - top;
     let b = if table { bottom - 2.0 * m - count as f32 * (m + cy) } else { bottom - (m + cy) };
     let w = right - left;
     let y = b - top - m;
-    let hb = m + 2.0 * h + 10.0;
+    let hb = m + 2.0 * h + ten;
     let dx = off - m - w / 2.0;
     let r1 = (dx * dx + (hb - y) * (hb - y)) / (2.0 * (y - hb));
     let r1 = if r1.is_nan() { f32::INFINITY } else { r1 };
@@ -555,9 +549,9 @@ fn check(label: impl Into<String>, on: bool, cmd: DiagCmd) -> Entry<DiagCmd> {
 /// append, as the original's `InsertMenu` calls do.
 pub fn circle_channels_menu(doc_open: bool, chans: &[MenuChan], n_ch: usize, pairs: &[ChanPair]) -> Vec<Entry<DiagCmd>> {
     let mut m = vec![
-        Entry::item("Создать", doc_open, Mark::None, DiagCmd::CreatePairs),
-        Entry::item("Показать все", true, Mark::Image(MenuImage::EyePlus), DiagCmd::ShowAll(true)),
-        Entry::item("Скрыть все", true, Mark::Image(MenuImage::EyeMinus), DiagCmd::ShowAll(false)),
+        Entry::item(tr("diag-create"), doc_open, Mark::None, DiagCmd::CreatePairs),
+        Entry::item(tr("diag-show-all"), true, Mark::Image(MenuImage::EyePlus), DiagCmd::ShowAll(true)),
+        Entry::item(tr("diag-hide-all"), true, Mark::Image(MenuImage::EyeMinus), DiagCmd::ShowAll(false)),
         Entry::Sep,
     ];
     for c in chans.iter().filter(|c| circle_pane_unit_ok(&c.unit)) {
@@ -573,9 +567,9 @@ pub fn circle_channels_menu(doc_open: bool, chans: &[MenuChan], n_ch: usize, pai
 /// inserted at position 4 + j, after the separator (`0x446d70`).
 pub fn diff_channels_menu(doc_open: bool, pairs: &[ChanPair]) -> Vec<Entry<DiagCmd>> {
     let mut m = vec![
-        Entry::item("Создать", doc_open, Mark::None, DiagCmd::CreatePairs),
-        Entry::item("Показать все", true, Mark::Image(MenuImage::EyePlus), DiagCmd::ShowAll(true)),
-        Entry::item("Скрыть все", true, Mark::Image(MenuImage::EyeMinus), DiagCmd::ShowAll(false)),
+        Entry::item(tr("diag-create"), doc_open, Mark::None, DiagCmd::CreatePairs),
+        Entry::item(tr("diag-show-all"), true, Mark::Image(MenuImage::EyePlus), DiagCmd::ShowAll(true)),
+        Entry::item(tr("diag-hide-all"), true, Mark::Image(MenuImage::EyeMinus), DiagCmd::ShowAll(false)),
         Entry::Sep,
     ];
     for (j, p) in pairs.iter().enumerate() {
@@ -587,20 +581,19 @@ pub fn diff_channels_menu(doc_open: bool, pairs: &[ChanPair]) -> Vec<Entry<DiagC
 /// MENU 387 (circle) or 388 (differential) in resource order.
 pub fn plane_menu(diff: bool, channels: Vec<Entry<DiagCmd>>, show_reset: bool, between: bool, readout: u8) -> Vec<Entry<DiagCmd>> {
     let mut m = vec![
-        Entry::sub("Каналы", channels),
+        Entry::sub(tr("diag-channels"), channels),
         Entry::Sep,
-        check("Отображать характеристики возврата", show_reset, DiagCmd::ShowReset),
-        check("Диапазон между визирами", between, DiagCmd::BetweenCursors),
+        check(tr("diag-show-reset"), show_reset, DiagCmd::ShowReset),
+        check(tr("diag-between"), between, DiagCmd::BetweenCursors),
     ];
     if diff {
-        m.push(check("Показывать значения", readout != 0, DiagCmd::Readout(1)));
+        m.push(check(tr("diag-show-values"), readout != 0, DiagCmd::Readout(1)));
     } else {
-        m.push(check("Показывать вещественную и мнимую части", readout == 1, DiagCmd::Readout(1)));
-        // The resource's own spelling.
-        m.push(check("Показывавать действующее значение и угол", readout == 2, DiagCmd::Readout(2)));
+        m.push(check(tr("diag-show-reim"), readout == 1, DiagCmd::Readout(1)));
+        m.push(check(tr("diag-show-polar"), readout == 2, DiagCmd::Readout(2)));
     }
     m.push(Entry::Sep);
-    m.push(Entry::item("Перезагрузить базы характеристик", true, Mark::None, DiagCmd::Reload));
+    m.push(Entry::item(tr("diag-reload"), true, Mark::None, DiagCmd::Reload));
     m
 }
 
@@ -609,8 +602,8 @@ pub fn plane_menu(diff: bool, channels: Vec<Entry<DiagCmd>>, show_reset: bool, b
 /// (`0x492a00`, `0x46f2e0`; a skipped channel leaves no hole).
 pub fn simple_channels_menu(chans: &[MenuChan]) -> Vec<Entry<DiagCmd>> {
     let mut m = vec![
-        Entry::item("Показать все", true, Mark::Image(MenuImage::EyePlus), DiagCmd::ShowAll(true)),
-        Entry::item("Скрыть все", true, Mark::Image(MenuImage::EyeMinus), DiagCmd::ShowAll(false)),
+        Entry::item(tr("diag-show-all"), true, Mark::Image(MenuImage::EyePlus), DiagCmd::ShowAll(true)),
+        Entry::item(tr("diag-hide-all"), true, Mark::Image(MenuImage::EyeMinus), DiagCmd::ShowAll(false)),
         Entry::Sep,
     ];
     for c in chans {
@@ -623,7 +616,7 @@ pub fn simple_channels_menu(chans: &[MenuChan]) -> Vec<Entry<DiagCmd>> {
 /// vector-flagged channels (36001 + i) as a radio group.
 pub fn angle_menu(flagged: &[String], current: Option<&str>) -> Vec<Entry<DiagCmd>> {
     let mut m = vec![
-        Entry::item("Абсолютный угол", true, Mark::Radio(current.is_none()), DiagCmd::AngleRef(None)),
+        Entry::item(tr("diag-abs-angle"), true, Mark::Radio(current.is_none()), DiagCmd::AngleRef(None)),
         Entry::Sep,
     ];
     for n in flagged {
@@ -635,18 +628,18 @@ pub fn angle_menu(flagged: &[String], current: Option<&str>) -> Vec<Entry<DiagCm
 /// MENU 355 with «Углы в радианах» (32841) removed at run time (`0x48fc80`).
 pub fn vector_menu(channels: Vec<Entry<DiagCmd>>, angles: Vec<Entry<DiagCmd>>, show_values: bool, dir_only: bool) -> Vec<Entry<DiagCmd>> {
     vec![
-        Entry::sub("Каналы", channels),
+        Entry::sub(tr("diag-channels"), channels),
         Entry::Sep,
-        Entry::sub("Отсчет углов", angles),
+        Entry::sub(tr("diag-angle-ref"), angles),
         Entry::Sep,
-        check("Показывать значения", show_values, DiagCmd::ShowValues),
-        check("Только направление", dir_only, DiagCmd::DirectionOnly),
+        check(tr("diag-show-values"), show_values, DiagCmd::ShowValues),
+        check(tr("diag-dir-only"), dir_only, DiagCmd::DirectionOnly),
     ]
 }
 
 /// MENU 351 (frequency).
 pub fn freq_menu(channels: Vec<Entry<DiagCmd>>) -> Vec<Entry<DiagCmd>> {
-    vec![Entry::sub("Каналы", channels), Entry::Sep, Entry::item("Настройки", true, Mark::None, DiagCmd::FreqSettings)]
+    vec![Entry::sub(tr("diag-channels"), channels), Entry::Sep, Entry::item(tr("diag-settings"), true, Mark::None, DiagCmd::FreqSettings)]
 }
 
 /// The frequency diagram's geometry (`0x46f5a0`) in device pixels for the
@@ -659,6 +652,8 @@ pub struct FreqGeom {
     pub right: i32,
     pub bottom: i32,
     pub s: i32,
+    /// On the screen the lengths in `px` follow the display scale (`s` is 1 then); on paper they are `s` times.
+    pub screen: bool,
     pub h: i32,
     /// `R.bottom − 20·s`: the name band's top.
     pub b: i32,
@@ -671,15 +666,25 @@ pub struct FreqGeom {
     pub u: i32,
 }
 
-pub fn freq_geom((left, top, right, bottom): (i32, i32, i32, i32), s: i32, n: usize, k: usize, h: i32) -> Option<FreqGeom> {
+pub fn freq_geom(rect: (i32, i32, i32, i32), s: i32, n: usize, k: usize, h: i32) -> Option<FreqGeom> {
+    freq_geom_on(rect, s, false, n, k, h)
+}
+
+/// [`freq_geom`] on the screen: the 100 % lengths follow the display scale (`dpi::s`).
+pub fn freq_geom_screen(rect: (i32, i32, i32, i32), n: usize, k: usize, h: i32) -> Option<FreqGeom> {
+    freq_geom_on(rect, 1, true, n, k, h)
+}
+
+fn freq_geom_on((left, top, right, bottom): (i32, i32, i32, i32), s: i32, screen: bool, n: usize, k: usize, h: i32) -> Option<FreqGeom> {
     if n == 0 {
         return None;
     }
-    let b = bottom - 20 * s;
-    let panel_w = (right - 12 * s - left) / n as i32;
+    let px = |v: i32| if screen { crate::dpi::s(v as f32) as i32 } else { v * s };
+    let b = bottom - px(20);
+    let panel_w = (right - px(12) - left) / n as i32;
     let slot = panel_w / (k as i32 + 1);
-    let (bar, inset) = if slot > 10 * s { (10 * s, (slot - 10 * s) / 2) } else { (slot, 0) };
-    Some(FreqGeom { left, top, right, bottom, s, h, b, panel_w, slot, bar, inset, u: b - 30 * s - h - top })
+    let (bar, inset) = if slot > px(10) { (px(10), (slot - px(10)) / 2) } else { (slot, 0) };
+    Some(FreqGeom { left, top, right, bottom, s, screen, h, b, panel_w, slot, bar, inset, u: b - px(30) - h - top })
 }
 
 /// How the frequency panels are placed (`0x46f5a0`): one row on screen;
@@ -702,6 +707,24 @@ pub struct FreqTiling {
 }
 
 impl FreqGeom {
+    /// A length the original keeps in raw device pixels on paper (not times `s`): `v` on paper, the display scale on screen.
+    pub fn dev(&self, v: i32) -> i32 {
+        if self.screen {
+            crate::dpi::s(v as f32) as i32
+        } else {
+            v
+        }
+    }
+
+    /// A length given at 100 % (device pixels at s = 1): scaled by the print scale, or on the screen by the display's.
+    pub fn px(&self, v: i32) -> i32 {
+        if self.screen {
+            crate::dpi::s(v as f32) as i32
+        } else {
+            v * self.s
+        }
+    }
+
     /// `H = B − R.top`.
     pub fn plot_h(&self) -> i32 {
         self.b - self.top
@@ -731,8 +754,7 @@ impl FreqGeom {
                 fac = if m == a2 { 1.0 } else { (a1 / a2).sqrt() };
             }
         }
-        let s = self.s;
-        let panel_w = (self.right - 12 * s - self.left) / cols;
+        let panel_w = (self.right - self.px(12) - self.left) / cols;
         let row_h = h / rows;
         let fit = f64::from(h) * f64::from(cw) / (f64::from(ch) * n as f64 * f64::from(rows));
         let e = if fit.is_finite() { ((f64::from(panel_w) - fit).floor() as i32 / 2).max(0) } else { 0 };
@@ -744,7 +766,7 @@ impl FreqGeom {
         } else {
             // A hidden pane (the original divides by zero): our guard.
             let sl = (panel_w - 2 * e) / (k as i32 + 1);
-            (sl, sl.min(10 * s))
+            (sl, sl.min(self.px(10)))
         };
         FreqTiling { rows, cols, panel_w, row_h, f: fac, e, slot, bar, inset: (slot - bar) / 2, slot1: panel_w / (k as i32 + 1) }
     }
@@ -758,12 +780,12 @@ impl FreqTiling {
 
     /// Bar slot `k` of column `c`, from R.left.
     pub fn slot_left(&self, g: &FreqGeom, c: i32, k: usize) -> i32 {
-        c * self.panel_w + 12 * g.s + self.e + k as i32 * (self.slot - 1)
+        c * self.panel_w + g.px(12) + self.e + k as i32 * (self.slot - 1)
     }
 
     /// X label `k` of column `c`, from R.left (no inset, the uninset slot).
     pub fn label_left(&self, g: &FreqGeom, c: i32, k: usize) -> i32 {
-        c * self.panel_w + 12 * g.s + k as i32 * (self.slot1 - 1)
+        c * self.panel_w + g.px(12) + k as i32 * (self.slot1 - 1)
     }
 
     /// Row `r`'s bottom `R.top + (r+1)·rowH` (B on screen).
@@ -774,7 +796,7 @@ impl FreqTiling {
     /// The usable bar height `H·f/rows − 30·s − h` (the skip test uses
     /// the whole `H − 30·s − h`).
     pub fn u(&self, g: &FreqGeom) -> f64 {
-        f64::from(g.plot_h()) * self.f / f64::from(self.rows) - f64::from(30 * g.s + g.h)
+        f64::from(g.plot_h()) * self.f / f64::from(self.rows) - f64::from(g.px(30) + g.h)
     }
 
     /// A bar's top offset in its cell: `round((1 − v/max)·U)` (half up)
@@ -788,7 +810,7 @@ impl FreqTiling {
 
     /// The swatch's left edge of column `c` for a name `w_name` wide.
     pub fn swatch_x(&self, g: &FreqGeom, c: i32, w_name: i32) -> i32 {
-        g.left + c * self.panel_w + 6 * g.s + (self.panel_w - w_name - 10 * g.s) / 2
+        g.left + c * self.panel_w + g.px(6) + (self.panel_w - w_name - g.px(10)) / 2
     }
 }
 
@@ -821,12 +843,12 @@ mod tests {
     fn vector_layout_clears_the_header() {
         // 400 × 300, legend band: b = 300 − (6 + 14); the header corner
         // (250 − 6, 58) bounds R to 112; centre y min(274 − 112, 140 + 20).
-        let l = vector_layout((0.0, 0.0, 400.0, 300.0), 6.0, 14.0, 21.0, 250.0, 3, false);
+        let l = vector_layout((0.0, 0.0, 400.0, 300.0), (6.0, 10.0), 14.0, 21.0, 250.0, 3, false);
         assert_eq!((l.b, l.table, l.r, l.cx, l.cy), (280.0, false, 112.0, 200.0, 160.0));
         // The values table: 2m + 3·(m + cy) high while (3 + 6)·h fits.
-        let t = vector_layout((0.0, 0.0, 400.0, 300.0), 6.0, 14.0, 21.0, 250.0, 3, true);
+        let t = vector_layout((0.0, 0.0, 400.0, 300.0), (6.0, 10.0), 14.0, 21.0, 250.0, 3, true);
         assert_eq!((t.b, t.table), (228.0, true));
-        assert!(!vector_layout((0.0, 0.0, 400.0, 150.0), 6.0, 14.0, 21.0, 250.0, 3, true).table, "no room: the legend");
+        assert!(!vector_layout((0.0, 0.0, 400.0, 150.0), (6.0, 10.0), 14.0, 21.0, 250.0, 3, true).table, "no room: the legend");
     }
 
     #[test]
@@ -900,14 +922,14 @@ mod tests {
         let mut v = PlaneView { ox: 4, oy: -2, ..Default::default() };
         let ppu = |z: f64| Some(20.0 * z);
         // 10 Ω at 20 px/Ω × 1.5 = 300 px < 400: accepted.
-        assert!(v.zoom(true, 10.0, ppu));
+        assert!(v.zoom(true, 10.0, ppu, 1.0));
         assert_eq!(v.z, 1.5);
         // 30 px/Ω × 1.5 × 10 Ω = 450 px: refused.
-        assert!(!v.zoom(true, 10.0, ppu));
+        assert!(!v.zoom(true, 10.0, ppu, 1.0));
         // The gate holds both ways: no finite scale refuses a zoom-out too.
-        assert!(!v.zoom(false, 0.0, |_| None), "no finite scale: refused");
-        assert!(!v.zoom(false, 30.0, ppu), "30 px/Ω × ⅔ × 30 Ω = 600 px: refused");
-        assert!(v.zoom(false, 10.0, ppu));
+        assert!(!v.zoom(false, 0.0, |_| None, 1.0), "no finite scale: refused");
+        assert!(!v.zoom(false, 30.0, ppu, 1.0), "30 px/Ω × ⅔ × 30 Ω = 600 px: refused");
+        assert!(v.zoom(false, 10.0, ppu, 1.0));
         assert_eq!(v.z, 1.0, "1.5 × 0.666… rounds to 1");
         assert_eq!((v.ox, v.oy), (0, 0), "z ≤ 1 resets the pans");
     }
@@ -964,7 +986,7 @@ mod tests {
 
     #[test]
     fn units_select_the_diagrams() {
-        assert!(vector_unit_ok("A") && vector_unit_ok("") && vector_unit_ok("ном") && !vector_unit_ok("Ohm"));
+        assert!(vector_unit_ok("A") && vector_unit_ok("") && vector_unit_ok("ном") && vector_unit_ok("nom") && !vector_unit_ok("Ohm"));
         assert!(circle_flag_unit_ok("var") && circle_flag_unit_ok("W") && !circle_flag_unit_ok("A"));
         assert!(circle_pane_unit_ok("VA") && !circle_pane_unit_ok("W"));
     }
@@ -974,10 +996,10 @@ mod tests {
         let ch = |idx: usize, name: &str, unit: &str| MenuChan { idx, name: name.into(), unit: unit.into(), on: false };
         // Channels 0 and 1 eligible: inserted at 3 and 4, before the separator.
         let m = circle_channels_menu(true, &[ch(0, "Z1", "Ohm"), ch(1, "S", "VA")], 2, &[ChanPair::new("R", "X")]);
-        assert_eq!(labels(&m), ["Создать", "Показать все", "Скрыть все", "Z1", "S", "─", "R | X"]);
+        assert_eq!(labels(&m), ["Створити", "Показати всі", "Приховати всі", "Z1", "S", "─", "R | X"]);
         // Only channel 5 eligible: position 8 is past the end → appended.
         let m = circle_channels_menu(true, &[ch(0, "Ia", "A"), ch(5, "Z", "Ohm")], 6, &[]);
-        assert_eq!(labels(&m), ["Создать", "Показать все", "Скрыть все", "─", "Z"]);
+        assert_eq!(labels(&m), ["Створити", "Показати всі", "Приховати всі", "─", "Z"]);
     }
 
     #[test]
@@ -986,20 +1008,20 @@ mod tests {
         assert_eq!(
             labels(&m),
             [
-                "Каналы ▸",
+                "Канали ▸",
                 "─",
-                "Отображать характеристики возврата",
-                "Диапазон между визирами",
-                "Показывать вещественную и мнимую части",
-                "Показывавать действующее значение и угол",
+                "Відображати характеристики повернення",
+                "Діапазон між візирами",
+                "Показувати дійсну та уявну частини",
+                "Показувати діюче значення та кут",
                 "─",
-                "Перезагрузить базы характеристик"
+                "Перезавантажити бази характеристик"
             ]
         );
         let m = plane_menu(true, vec![], true, false, 1);
-        assert_eq!(labels(&m)[4], "Показывать значения");
+        assert_eq!(labels(&m)[4], "Показувати значення");
         let v = vector_menu(vec![], angle_menu(&["Ua".into()], Some("Ua")), true, false);
-        assert_eq!(labels(&v), ["Каналы ▸", "─", "Отсчет углов ▸", "─", "Показывать значения", "Только направление"]);
+        assert_eq!(labels(&v), ["Канали ▸", "─", "Відлік кутів ▸", "─", "Показувати значення", "Лише напрямок"]);
         assert!(!labels(&v).iter().any(|l| l.contains("радиан")), "32841 removed");
     }
 

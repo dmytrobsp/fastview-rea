@@ -7,6 +7,7 @@
 //! a new name becomes a new channel after the analog ones.
 
 use crate::app::App;
+use crate::i18n::tr;
 use eframe::egui;
 use fvb_core::addformula as af;
 
@@ -25,7 +26,10 @@ pub struct FormulaPage {
 }
 
 /// String 3165: the `.frm` filter.
-const FRM_FILTER: &str = "Вычисляемые каналы FastView (*.frm)";
+/// The file dialog's name for `.frm` files (the pattern is file syntax).
+fn frm_filter() -> String {
+    tr("formula-filter-frm")
+}
 
 impl App {
     /// The page's copy of the record's formula channels (`0x485e30`).
@@ -230,7 +234,7 @@ impl App {
                 }
                 Err(e) => {
                     d.computed = before;
-                    self.dlg.push_alert(e.to_string());
+                    self.dlg.push_alert(e.text(&crate::i18n::tr));
                     return;
                 }
             }
@@ -247,25 +251,25 @@ impl App {
     /// row edits the cell under the pointer, and the seven buttons (never
     /// greyed).
     /// DIALOG 340 «Редактор формул» on its 337 × 257 DLU template from the
-    /// page's origin `o` (VM: the list at 7, 7 — 316 × 203 — with a (130,
-    /// 135, 144) border, a 25 px header with (229) separators 2 px inside
-    /// each column, columns 120 and 331 px, 17 px rows ruled in (240)
+    /// page's origin `o` (VM: the list at 7, 7 — 316 × 203 — in a `border`
+    /// frame, a 25 px header with `border` separators 2 px inside
+    /// each column, columns 120 and 331 px, 17 px rows ruled in `sunken`
     /// down the whole list; the buttons at 218).
     pub(crate) fn formula_page_ui(&mut self, ui: &mut egui::Ui, o: egui::Pos2) {
         use crate::dialogs::{dlu, win_button, dlg_font};
-        use egui::{Color32, Rect, Stroke};
+        use egui::{Rect, Stroke};
         let origin = Rect::from_min_size(o, egui::Vec2::ZERO);
         let list = dlu(origin, 7, 7, 316, 203);
         let inner = list.shrink(1.0);
         let p = ui.painter().clone();
-        p.rect_filled(list, 0.0, Color32::from_rgb(130, 135, 144));
-        p.rect_filled(inner, 0.0, Color32::WHITE);
+        p.rect_filled(list, 0.0, crate::theme::WINDOW);
+        crate::dialogs::frame_outline(&p, list);
         // At > 100 % the rows the font's height + 4 (VM, 125 %: 20 px; the
         // header stays 25), the columns in dialog units (140 / 386 px).
         let (hdr_h, row_h) = (25.0, crate::dpi::base_units().1 as f32 + 4.0);
         let (c0, c1) = (crate::dpi::dx(120.0), crate::dpi::dx(331.0));
         let cols = [(0.0, c0), (c0, c1)];
-        let grid = Stroke::new(1.0f32, Color32::from_gray(240));
+        let grid = Stroke::new(1.0f32, crate::theme::SUNKEN);
         for (x, w) in cols {
             p.vline(inner.left() + x + w - 0.5, inner.top() + hdr_h..=inner.bottom(), grid);
         }
@@ -274,10 +278,12 @@ impl App {
             p.hline(inner.x_range(), y, grid);
             y += row_h;
         }
-        for ((x, w), t) in cols.into_iter().zip(["Название канала", "Формула"]) {
+        for ((x, w), t) in cols.into_iter().zip([tr("formula-col-name"), tr("formula-col-formula")]) {
             let r = Rect::from_min_size(inner.min + egui::vec2(x, 0.0), egui::vec2(w, hdr_h));
-            p.vline(r.right() - 1.5, r.y_range(), Stroke::new(1.0f32, Color32::from_gray(229)));
-            p.with_clip_rect(r).text(r.left_center() + egui::vec2(crate::dpi::s(6.0), 0.0), egui::Align2::LEFT_CENTER, t, dlg_font(), Color32::BLACK);
+            p.vline(r.right() - 1.5, r.y_range(), Stroke::new(1.0f32, crate::theme::BORDER));
+            // The header's room: the column less the text's 6 px inset and the separator (registered as a slot).
+            let (shown, font) = crate::dialogs::fit_dlg(ui, &t, r.width() - crate::dpi::s(6.0) - crate::dpi::s(2.0));
+            p.with_clip_rect(r).text(r.left_center() + egui::vec2(crate::dpi::s(6.0), 0.0), egui::Align2::LEFT_CENTER, shown, font, crate::theme::TEXT);
         }
         let mut double = None;
         let mut pressed_outside = false;
@@ -305,7 +311,7 @@ impl App {
             let sel = fp.selected == Some(i) && list_focus;
             let row = Rect::from_min_size(egui::pos2(inner.left(), top), egui::vec2(cols[1].0 + cols[1].1 - 1.0, row_h - 1.0));
             if sel {
-                p.rect_filled(row, 0.0, Color32::from_rgb(0, 120, 215));
+                p.rect_filled(row, 3.0, crate::theme::CHECKED);
             }
             for (col, (x, w)) in cols.into_iter().enumerate() {
                 let r = Rect::from_min_size(egui::pos2(inner.left() + x, top), egui::vec2(w - 1.0, row_h - 1.0));
@@ -320,7 +326,7 @@ impl App {
                     continue;
                 }
                 let text = if col == 0 { &fp.rows[i].0 } else { &fp.rows[i].1 };
-                p.with_clip_rect(r).text(r.left_center() + egui::vec2(crate::dpi::s(6.0), 0.0), egui::Align2::LEFT_CENTER, text, dlg_font(), if sel { Color32::WHITE } else { Color32::BLACK });
+                p.with_clip_rect(r).text(r.left_center() + egui::vec2(crate::dpi::s(6.0), 0.0), egui::Align2::LEFT_CENTER, text, dlg_font(), if sel { crate::theme::ACCENT } else { crate::theme::TEXT });
                 let resp = ui.interact(r, ui.id().with(("fp_cell", i, col)), egui::Sense::click());
                 if resp.clicked() {
                     fp.selected = Some(i);
@@ -343,8 +349,8 @@ impl App {
         // The buttons follow the list in its span (340 template, no WS_GROUP).
         crate::dialogs::group_continue(ui);
         crate::dialogs::tab_index(ui, 1);
-        if win_button(ui, dlu(origin, 7, 218, 52, 14), "Загрузить", false).clicked() {
-            let dlg = crate::dialogs::file_dialog().add_filter(FRM_FILTER, &["frm"]).add_filter("Все файлы (*.*)", &["*"]);
+        if win_button(ui, dlu(origin, 7, 218, 52, 14), &tr("formula-load"), false).clicked() {
+            let dlg = crate::dialogs::file_dialog().add_filter(frm_filter(), &["frm"]).add_filter(tr("formula-filter-all"), &["*"]);
             self.pick(crate::sysdlg::Job::Open(dlg), |app, _, picked| {
                 if let Some((path, _)) = picked {
                     if let Ok(bytes) = std::fs::read(&path) {
@@ -355,9 +361,9 @@ impl App {
             });
         }
         crate::dialogs::tab_index(ui, 2);
-        if win_button(ui, dlu(origin, 63, 218, 52, 14), "Сохранить", false).clicked() {
+        if win_button(ui, dlu(origin, 63, 218, 52, 14), &tr("formula-save"), false).clicked() {
             self.fp_update();
-            let dlg = crate::dialogs::file_dialog().add_filter(FRM_FILTER, &["frm"]).add_filter("Все файлы (*.*)", &["*"]).set_file_name("*.frm");
+            let dlg = crate::dialogs::file_dialog().add_filter(frm_filter(), &["frm"]).add_filter(tr("formula-filter-all"), &["*"]).set_file_name("*.frm");
             self.pick(crate::sysdlg::Job::Save(dlg), |app, _, picked| {
                 if let Some((path, _)) = picked {
                     let text = fvb_core::quick::write_frm(&app.formula_page.rows);
@@ -374,26 +380,26 @@ impl App {
             self.fp_move(false);
         }
         crate::dialogs::tab_index(ui, 3);
-        if win_button(ui, dlu(origin, 159, 218, 52, 14), "Добавить", false).clicked() {
+        if win_button(ui, dlu(origin, 159, 218, 52, 14), &tr("formula-add"), false).clicked() {
             self.open_formula_dlg();
         }
         crate::dialogs::tab_index(ui, 4);
-        if win_button(ui, dlu(origin, 215, 218, 52, 14), "Удалить", false).clicked() {
+        if win_button(ui, dlu(origin, 215, 218, 52, 14), &tr("formula-delete"), false).clicked() {
             self.fp_delete();
         }
         crate::dialogs::tab_index(ui, 7);
-        if win_button(ui, dlu(origin, 271, 218, 52, 14), "Удалить все", false).clicked() {
+        if win_button(ui, dlu(origin, 271, 218, 52, 14), &tr("formula-delete-all"), false).clicked() {
             self.fp_delete_all();
         }
     }
 }
 
 /// ↑ 1018 / ↓ 1019 (`0x4860a0`): bitmap 475's icons 6 / 5 on a push
-/// button — a (136, 0, 20) triangle 9 px at the base and 5 rows tall,
+/// button — a flat `icon` triangle 9 px at the base and 5 rows tall,
 /// centred at +11, rows 9–13 of the 24 × 23 button (VM).
 fn tri_button(ui: &mut egui::Ui, r: egui::Rect, up: bool) -> egui::Response {
     let resp = crate::dialogs::win_button(ui, r, "", false);
-    let ink = egui::Color32::from_rgb(136, 0, 20);
+    let ink = crate::theme::ICON;
     // The bitmap's 9 × 5 triangle (unscaled), centred as on the 24 × 23
     // button at 100 %.
     let (cx, top) = ((r.left() + r.width() / 2.0 - 1.0).round(), (r.top() + r.height() / 2.0 - 2.5).round());

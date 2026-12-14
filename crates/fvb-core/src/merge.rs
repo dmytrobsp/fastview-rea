@@ -28,15 +28,16 @@ pub enum SyncMsg {
 }
 
 impl SyncMsg {
-    pub fn text(self) -> &'static str {
+    /// The key of the message's text in the interface languages (`sync-*`).
+    pub fn key(self) -> &'static str {
         match self {
-            SyncMsg::Done => "Синхронизация произведена успешно",
-            SyncMsg::NoOverlap => "Осциллограммы не пересекаются по времени",
-            SyncMsg::CursorBefore3Periods => "Красный визир должен отстоять от начала осциллограммы на расстояние более 3 периодов",
-            SyncMsg::CursorBefore15Periods => "Красный визир должен отстоять от начала осциллограммы на расстояние более 1.5 периода",
-            SyncMsg::CursorOutside => "Выход визира за пределы осциллограммы",
-            SyncMsg::NoTransition => "Установите визир на участок перехода от нормального режима в аварийный",
-            SyncMsg::Unstable => "Нестационарный участок. Установите красный визир на участок нормального режима",
+            SyncMsg::Done => "sync-done",
+            SyncMsg::NoOverlap => "sync-no-overlap",
+            SyncMsg::CursorBefore3Periods => "sync-cursor-before-3-periods",
+            SyncMsg::CursorBefore15Periods => "sync-cursor-before-1-5-periods",
+            SyncMsg::CursorOutside => "sync-cursor-outside",
+            SyncMsg::NoTransition => "sync-no-transition",
+            SyncMsg::Unstable => "sync-unstable",
         }
     }
 }

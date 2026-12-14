@@ -1,4 +1,4 @@
-//! `fvb-core` — a clean-room reconstruction of the FastView `.fvb`
+//! `fvb-core` — a clean-room reconstruction of the `.fvb`
 //! relay-protection characteristic engine.
 //!
 //! Pipeline: decode bytes -> [`parse::parse_library`] -> [`model::Library`];
@@ -26,6 +26,11 @@ pub mod signal;
 pub mod trig;
 pub mod units;
 pub mod views;
+
+/// The language service the texts of this crate go through: an interface key in, its text out. `fvb-core` does not
+/// know the interface languages (design 6.1); the GUI passes its translator where a function makes text for the screen
+/// or for a file it writes.
+pub type Tr<'a> = &'a dyn Fn(&str) -> String;
 
 pub use comtrade::{AnalogChannel, DigitalChannel, Oscillogram};
 pub use expr::{Context, Expr, ExprError, FormulaError};

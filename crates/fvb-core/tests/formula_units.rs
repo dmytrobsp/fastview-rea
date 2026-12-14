@@ -4,8 +4,8 @@
 use fvb_core::comtrade;
 use fvb_core::quick::{evaluate_batch, ComputedChannel};
 
-const CFG: &str = include_str!("../../../assets/demo/demo_fault.cfg");
-const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.dat");
+const CFG: &str = include_str!("../../../assets/demo/demo_fault.uk.cfg");
+const DAT: &[u8] = include_bytes!("../../../assets/demo/demo_fault.uk.dat");
 
 fn unit_after(existing: &[ComputedChannel], formula: &str) -> String {
     let osc = comtrade::parse(CFG, DAT).unwrap();

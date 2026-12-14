@@ -205,7 +205,7 @@ mod win {
     /// cursor (MFC's helper window of the pick mode, 0x7602a: its class holds
     /// the picker cursor).
     fn register() -> Vec<u16> {
-        let name = wide("FastViewEyedropShield");
+        let name = wide("CastorEyedropShield");
         // SAFETY: a class of ours with the default window procedure; a second
         // registration just fails, which is fine.
         unsafe {

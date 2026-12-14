@@ -27,10 +27,10 @@ use windows_sys::Win32::UI::Controls::Dialogs::{
 use windows_sys::Win32::UI::Controls::IsDlgButtonChecked;
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetDlgItemTextW, MessageBoxW, MB_ICONINFORMATION, MB_OK};
 
-/// The message box of ruling (a): no printer is installed (MB_OK, information).
-pub const NO_PRINTER: &str = "Для параметров страницы нужен принтер. Установите принтер в Windows.";
-/// Its caption and the dialog's.
-const CAPTION: &str = "Параметры страницы";
+/// The message box of ruling (a): no printer is installed (MB_OK, information); the key of its text.
+pub const NO_PRINTER: &str = "pagesetup-no-printer";
+/// The key of its caption and the dialog's.
+const CAPTION: &str = "pagesetup-caption";
 
 /// PDERR_NODEVICES (comdlg32's: no printer driver is installed at all; windows-sys carries it under another group).
 const PDERR_NODEVICES: u32 = 0x1007;
@@ -67,7 +67,7 @@ pub fn outcome_of_error(code: u32) -> Outcome {
 
 /// The message box of another failure: the text and comdlg32's code.
 pub fn failure_text(code: u32) -> String {
-    format!("Не удалось открыть параметры страницы (ошибка 0x{code:04X}).")
+    crate::i18n::tr_args("pagesetup-failed", &[("code", format!("0x{code:04X}").into())])
 }
 
 /// «Параметры страницы»: the system dialog, outside the frame; the page setup is stored when it ends in OK.
@@ -118,7 +118,7 @@ fn wide(s: &str) -> Vec<u16> {
 fn info_box(owner: isize, text: &str) {
     // SAFETY: a modal box over our own window (or none) with strings that outlive the call.
     unsafe {
-        MessageBoxW(owner as HWND, wide(text).as_ptr(), wide(CAPTION).as_ptr(), MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(owner as HWND, wide(text).as_ptr(), wide(&crate::i18n::tr(CAPTION)).as_ptr(), MB_OK | MB_ICONINFORMATION);
     }
 }
 
@@ -188,7 +188,7 @@ impl Drop for Armed {
 /// Run the dialog (on the UI thread, outside a frame): the outcome.
 fn run(owner: isize, setup: PageSetup, serial: Option<u64>, app: AppPtr) -> Outcome {
     let Some(default) = spool::printers().1 else {
-        info_box(owner, NO_PRINTER);
+        info_box(owner, &crate::i18n::tr(NO_PRINTER));
         return Outcome::NoPrinter;
     };
     let paper = spool::paper(&default).unwrap_or_else(|| spool::Paper::whole("A4", crate::printout::A4_MM));
@@ -239,7 +239,7 @@ fn run(owner: isize, setup: PageSetup, serial: Option<u64>, app: AppPtr) -> Outc
         }
         let o = outcome_of_error(err);
         match o {
-            Outcome::NoPrinter => info_box(owner, NO_PRINTER),
+            Outcome::NoPrinter => info_box(owner, &crate::i18n::tr(NO_PRINTER)),
             Outcome::Failed(code) => info_box(owner, &failure_text(code)),
             _ => {}
         }
@@ -319,7 +319,7 @@ unsafe fn paint(ctx: &mut Ctx, hwnd: HWND, hdc: HDC) -> bool {
         // SAFETY: the hook runs on the UI thread inside the dialog's modal loop, outside any frame (checked above), so
         // no reference to the program is live: see `AppPtr`.
         let app = &mut *ctx.app.0;
-        let Some(c) = app.miniature(serial, PageSetup { margins, portrait: !landscape }, &ctx.paper, [size[0] as usize, size[1] as usize]) else { return false };
+        let Some(c) = app.miniature(serial, PageSetup { margins, portrait: !landscape, at_100: app.print.setup.at_100 }, &ctx.paper, [size[0] as usize, size[1] as usize]) else { return false };
         // Checked in release too: GDI reads exactly size x size x 4 bytes.
         if (c.w, c.h) != (size[0] as usize, size[1] as usize) {
             return false;
@@ -376,11 +376,11 @@ mod tests {
     fn ok_stores_the_margins_and_the_orientation() {
         let mut app = demo();
         apply(&mut app, Outcome::Ok { margins: [1234, 2345, 987, 1111], orientation: Some(2), paper: (210.0, 297.0) });
-        assert_eq!(app.print.setup, PageSetup { margins: [1234, 2345, 987, 1111], portrait: false });
+        assert_eq!(app.print.setup, PageSetup { margins: [1234, 2345, 987, 1111], portrait: false, at_100: false });
         assert_eq!(app.store.view["Print Parameters/Left Margin"], "1234");
         assert_eq!(app.store.view["Print Parameters/Page Orientation"], "2");
         apply(&mut app, Outcome::Ok { margins: [500, 600, 700, 800], orientation: Some(1), paper: (210.0, 297.0) });
-        assert_eq!(app.print.setup, PageSetup { margins: [500, 600, 700, 800], portrait: true });
+        assert_eq!(app.print.setup, PageSetup { margins: [500, 600, 700, 800], portrait: true, at_100: false });
     }
 
     /// Cancel and the no-printer outcome leave the page setup as it was; margins off the paper keep the old ones.
@@ -404,7 +404,7 @@ mod tests {
         assert_eq!(outcome_of_error(0), Outcome::Cancel, "Cancel reports no error");
         assert_eq!(outcome_of_error(0x1001), Outcome::Failed(0x1001), "another failure is told");
         assert!(failure_text(0x1001).contains("0x1001"));
-        assert_eq!(NO_PRINTER, "Для параметров страницы нужен принтер. Установите принтер в Windows.");
+        assert_eq!(crate::i18n::tr(NO_PRINTER), "Для параметрів сторінки потрібен принтер. Встановіть принтер у Windows.");
     }
 
     /// The command runs the system dialog outside the frame (one at a time) and stores its OK when it ends.
@@ -418,7 +418,7 @@ mod tests {
         assert_eq!(app.print.setup.margins, [2000; 4], "nothing stored before it answers");
         answer.send(Some((std::path::PathBuf::new(), None))).unwrap();
         poll_until_idle(&mut app);
-        assert_eq!(app.print.setup, PageSetup { margins: [1500, 1600, 1700, 1800], portrait: false });
+        assert_eq!(app.print.setup, PageSetup { margins: [1500, 1600, 1700, 1800], portrait: false, at_100: false });
     }
 
     /// A rectangle message's payload.

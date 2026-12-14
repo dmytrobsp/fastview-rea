@@ -53,7 +53,7 @@ pub mod stub {
 
     /// The stubbed list (default: one printer, also the default one).
     pub fn printers() -> (Vec<String>, Option<String>) {
-        let list = LIST.with(|l| l.borrow().clone()).unwrap_or_else(|| vec!["Тестовый принтер".to_string()]);
+        let list = LIST.with(|l| l.borrow().clone()).unwrap_or_else(|| vec!["Test printer".to_string()]);
         let default = list.first().cloned();
         (list, default)
     }
@@ -144,16 +144,16 @@ pub fn details(printer: &str) -> [String; 4] {
 #[cfg(any(not(windows), test))]
 pub fn cups_details(lpstat: &str, lpoptions: &str) -> [String; 4] {
     let state = if lpstat.contains("disabled") {
-        "Приостановлен"
+        crate::i18n::tr("printer-state-paused")
     } else if lpstat.contains("now printing") {
-        "Печать"
+        crate::i18n::tr("printer-state-printing")
     } else if lpstat.contains("idle") {
-        "Готов"
+        crate::i18n::tr("printer-state-ready")
     } else {
-        ""
+        String::new()
     };
     let opt = |key: &str| cups_option(lpoptions, key).unwrap_or_default();
-    [state.into(), opt("printer-make-and-model"), opt("printer-location"), opt("printer-info")]
+    [state, opt("printer-make-and-model"), opt("printer-location"), opt("printer-info")]
 }
 
 /// One `key=value` of an `lpoptions` line (values may be quoted with ' or ").
@@ -281,11 +281,21 @@ mod imp {
         Some(Device::printable(setup.oriented(p.mm), setup.oriented_margins(p.margins), PDF_DPI))
     }
 
+    /// The job's PDF in a private temporary file (#343): created exclusively under a random name, readable by its
+    /// owner only (mode 0600), removed when the handle drops.
+    pub fn private_pdf(pdf: &[u8]) -> std::io::Result<tempfile::NamedTempFile> {
+        use std::io::Write;
+        let mut file = tempfile::Builder::new().prefix("castor-print-").suffix(".pdf").tempfile()?;
+        file.write_all(pdf)?;
+        file.flush()?;
+        Ok(file)
+    }
+
     pub fn print_pdf(printer: &str, title: &str, pdf: &[u8]) -> Result<(), String> {
-        let path = std::env::temp_dir().join(format!("fastview-print-{}.pdf", std::process::id()));
-        std::fs::write(&path, pdf).map_err(|e| e.to_string())?;
-        let out = Command::new("lp").args(["-d", printer, "-t", title]).arg(&path).output().map_err(|e| format!("lp: {e}"))?;
-        let _ = std::fs::remove_file(&path);
+        let file = private_pdf(pdf).map_err(|e| e.to_string())?;
+        let out = Command::new("lp").args(["-d", printer, "-t", title]).arg(file.path()).output().map_err(|e| format!("lp: {e}"))?;
+        // The job is queued (lp has copied the file): the temporary file goes now, with `file`, on every path out.
+        drop(file);
         if out.status.success() {
             Ok(())
         } else {
@@ -463,8 +473,8 @@ mod tests {
     fn cups_printer_details() {
         let st = "printer Office_HP is idle.  enabled since Thu 23 Oct 2026\n";
         let op = "copies=1 device-uri=ipp://10.0.0.5/ipp printer-info='HP LaserJet 4' printer-location=\"Room 12\" printer-make-and-model='HP LaserJet 4 Postscript' printer-state=3";
-        assert_eq!(cups_details(st, op), ["Готов".to_string(), "HP LaserJet 4 Postscript".into(), "Room 12".into(), "HP LaserJet 4".into()]);
-        assert_eq!(cups_details("printer x disabled since …", "")[0], "Приостановлен");
+        assert_eq!(cups_details(st, op), [crate::i18n::tr("printer-state-ready"), "HP LaserJet 4 Postscript".into(), "Room 12".into(), "HP LaserJet 4".into()]);
+        assert_eq!(cups_details("printer x disabled since …", "")[0], crate::i18n::tr("printer-state-paused"));
     }
 
     /// The system printers' papers (run by hand: `--ignored`).
@@ -498,5 +508,22 @@ mod tests {
         let turned = Paper { name: "Legal".into(), mm: (356.0, 216.0), margins: PageSetup { portrait: false, ..PageSetup::default() }.oriented_margins(portrait.margins) };
         assert_eq!(turned.clone().unturned(true), portrait);
         assert_eq!(portrait.clone().unturned(false), portrait, "a portrait one is left as it is");
+    }
+
+    /// #343 (Linux, macOS): the print job's temporary PDF is a private file: owner-only (0600), a random name (not the
+    /// process id's), made fresh each time, holding the PDF, and gone when the job is done.
+    #[cfg(unix)]
+    #[test]
+    fn the_print_jobs_temporary_pdf_is_private_and_removed() {
+        use std::os::unix::fs::PermissionsExt;
+        let (a, b) = (imp::private_pdf(b"%PDF-1.7 a").unwrap(), imp::private_pdf(b"%PDF-1.7 b").unwrap());
+        assert_ne!(a.path(), b.path(), "never the same name twice");
+        let name = a.path().file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("castor-print-") && name.ends_with(".pdf") && !name.contains(&std::process::id().to_string()), "{name}");
+        assert_eq!(std::fs::metadata(a.path()).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read(a.path()).unwrap(), b"%PDF-1.7 a");
+        let path = a.path().to_path_buf();
+        drop(a);
+        assert!(!path.exists(), "removed with the handle");
     }
 }

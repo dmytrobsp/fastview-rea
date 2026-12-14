@@ -24,7 +24,7 @@ fn missing_expression_fails_at_evaluation_not_load() {
     let cx = ch.context(&HashMap::new()).unwrap();
     let err = evaluate(ch, &cx).unwrap_err();
     assert_eq!(err.formula, "");
-    assert_eq!(err.to_string(), ": Синтаксическая ошибка в формуле");
+    assert_eq!(err.text(&|k| format!("<{k}>")), ": <formula-error-syntax>");
 }
 
 /// Value compares are exact and case-sensitive (`CString::Compare`).
@@ -81,7 +81,7 @@ fn settings_are_formulas_and_scoping_is_single_pass() {
     // A default cannot see a later parameter.
     let l = lib(r#"<characteristic name="c"><parameter name="A" default="b"/><parameter name="B" default="1"/></characteristic>"#);
     let err = l.blocks[0].characteristics[0].context(&HashMap::new()).unwrap_err();
-    assert_eq!(err.to_string(), "b: Переменная не найдена");
+    assert_eq!(err.text(&|k| format!("<{k}>")), "b: <formula-error-variable>");
 }
 
 /// One failing formula abandons the rest of the block: earlier
@@ -103,7 +103,7 @@ fn block_evaluation_stops_at_the_first_error() {
     let mut figs: Vec<Vec<Option<FigureValues>>> = vec![vec![stale.clone()], vec![stale.clone(), stale.clone()], vec![stale.clone()]];
     let set: Vec<Settings> = chars.iter().map(|_| settings(&[("r", "2")])).collect();
     let err = evaluate_block(chars.iter().zip(set.iter()).zip(figs.iter_mut()).map(|((c, s), f)| (c, s, f))).unwrap_err();
-    assert_eq!(err.to_string(), "r/q: Переменная не найдена");
+    assert_eq!(err.text(&|k| format!("<{k}>")), "r/q: <formula-error-variable>");
     let fresh = Some(FigureValues::Circle { center: [0.0, 0.0], radius: 2.0 });
     assert_eq!(figs[0], vec![fresh.clone()]);
     assert_eq!(figs[1], vec![fresh, stale.clone()]);
@@ -126,11 +126,11 @@ fn unevaluated_figures_are_degenerate() {
 /// The shipped library has two mixed blocks that appear in both.
 #[test]
 fn per_diagram_libraries() {
-    let full = load_fvb_bytes(include_bytes!("../../../assets/FastView.fvb")).unwrap();
+    let full = load_fvb_bytes(include_bytes!("../../../assets/library.uk.fvb")).unwrap();
     let ohm = full.for_dimension(Dimension::Ohm);
     let dif = full.for_dimension(Dimension::Dif);
     assert_eq!((ohm.blocks.len(), dif.blocks.len()), (10, 9));
-    let mixed = "БМРЗ - Защита электродвигателей (с 2025 г.в.)";
+    let mixed = "Защита электродвигателей (с 2025 г.в.)";
     assert_eq!(ohm.block(mixed).unwrap().characteristics.len(), 3);
     assert_eq!(dif.block(mixed).unwrap().characteristics.len(), 4);
     for b in &ohm.blocks {

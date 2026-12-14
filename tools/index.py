@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build the factual indexes of FastView.exe in index/ from a copy YOU supply.
+"""Build the factual indexes of the original executable in index/ from a copy YOU supply.
 
-  python3 -I tools/index.py <path/to/FastView.exe> [index_dir=index]
+  python3 -I tools/index.py <path/to/original.exe> [index_dir=index]
 
 Writes (facts about the binary — addresses, ids, names; no code, no
 resource text):
@@ -29,7 +29,7 @@ out = sys.argv[2] if len(sys.argv) > 2 else "index"
 here = os.path.dirname(os.path.abspath(__file__))
 digest = hashlib.sha256(open(exe, "rb").read()).hexdigest()
 if digest != SHA256:
-    sys.exit(f"{exe}: sha256 {digest} is not the FastView.exe the notes describe ({SHA256})")
+    sys.exit(f"{exe}: sha256 {digest} is not the original executable the notes describe ({SHA256})")
 os.makedirs(out, exist_ok=True)
 
 # Message maps (and, through msgmaps.py's globals, the RTTI vtables).

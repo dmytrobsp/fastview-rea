@@ -97,13 +97,13 @@ class PullCleanup(unittest.TestCase):
         self.assertIn(r'"C:\Users\tbuser\fv-test\out\z.txt"', cu.pull_cleanup(G + "/out/z.txt"))
 
     def test_installation_and_areas_themselves_are_kept(self):
-        for src in (G + r"\FastView5\FastView.exe", G + r"\ours\fastview.exe", G + r"\records\x.cfg",
+        for src in (G + r"\FastView5\FastView.exe", G + r"\ours\castor.exe", G + r"\records\x.cfg",
                     G + r"\harness\drive.ps1", G + r"\harness\shots", G + "\\out", G + "\\out\\",
                     G, r"C:\Windows\System32\x", r"C:\Users\tbuser\Documents\a.pdf", "", G + r"\outside\a"):
             self.assertIsNone(cu.pull_cleanup(src), src)
 
     def test_traversal_and_metacharacters_refused(self):
-        for src in (G + r"\out\..\ours\fastview.exe", G + r"\out\a & del x", G + r"\out\a|b",
+        for src in (G + r"\out\..\ours\castor.exe", G + r"\out\a & del x", G + r"\out\a|b",
                     G + r'\out\a"b', G + r"\out\%TEMP%", G + "\\out\\a\nb",
                     G + "\\out\\.", G + "\\out\\ ", G + "\\out\\...", G + "\\out\\.. ", G + "\\out\\a.",
                     G + "\\out\\a \\b.txt", G + "\\out\\a\\.\\b", G + "\\out\\*", G + "\\out\\a?.png",

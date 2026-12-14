@@ -26,11 +26,19 @@ pub struct Server {
 
 /// The folder of the instance file (next to our settings).
 pub fn default_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("APPDATA")
+    Some(config_base()?.join("castor"))
+}
+
+/// The folder our settings lived in before the program was renamed (CASTOR): read once when the new one has none.
+pub fn legacy_dir() -> Option<PathBuf> {
+    Some(config_base()?.join("fastview-rea"))
+}
+
+fn config_base() -> Option<PathBuf> {
+    std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from))
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("fastview-rea"))
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
 }
 
 /// Hand `files` to the running instance; true when it accepted them.

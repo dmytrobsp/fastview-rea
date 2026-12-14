@@ -1,0 +1,376 @@
+//! The diagram panes at the display scale (#155): every screen size goes through `ds`, the print arms never read it.
+//! (The printed pages are pinned by `the_printed_diagram_pages_are_unchanged` in `diagram_ui`.)
+
+use super::*;
+use crate::app::{Command, Pane};
+use egui::epaint::ClippedShape;
+
+const AREA: Vec2 = egui::vec2(640.0, 480.0);
+/// 165 %.
+const DPI_165: u32 = 158;
+
+/// A diagram's shapes on the screen at `dpi`: the second frame of the pane painted alone in a 640 × 480 area.
+fn shapes_at(pane: Pane, dpi: u32, setup: impl FnOnce(&mut App)) -> Vec<ClippedShape> {
+    crate::dpi::set(dpi);
+    let mut app = App::new();
+    app.dispatch(Command::Demo);
+    app.dispatch(Command::ActivatePane(pane));
+    setup(&mut app);
+    let ctx = egui::Context::default();
+    let mut out = Vec::new();
+    for t in 0..3 {
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, AREA)), time: Some(f64::from(t) * 0.05), ..Default::default() };
+        out = ctx
+            .run(raw, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| match pane {
+                    Pane::Vector => app.vector_ui(ui),
+                    Pane::Frequency => app.frequency_ui(ui),
+                    _ => app.plane_ui(ui),
+                });
+            })
+            .shapes;
+    }
+    crate::dpi::set(96);
+    out
+}
+
+/// Channels shown on every diagram.
+fn flag_all(a: &mut App) {
+    for c in &mut a.docs[0].chans[..3] {
+        c.on_freq = true;
+        c.on_circle = true;
+        c.on_vector = true;
+    }
+}
+
+fn font_sizes(shapes: &[ClippedShape]) -> Vec<f32> {
+    shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { t.galley.job.sections.first().map(|s| s.format.font_id.size) } else { None }).collect()
+}
+
+/// The widths of the straight lines drawn in `color`.
+fn line_widths(shapes: &[ClippedShape], color: Color32) -> Vec<f32> {
+    let mut out = Vec::new();
+    for c in shapes {
+        match &c.shape {
+            egui::Shape::LineSegment { stroke, .. } if stroke.color == egui::epaint::ColorMode::Solid(color) => out.push(stroke.width),
+            egui::Shape::Path(p) if p.stroke.color == egui::epaint::ColorMode::Solid(color) => out.push(p.stroke.width),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The side of the little squares a mesh of `color` is made of (a GDI pixel at the display scale).
+fn square_sides(shapes: &[ClippedShape], color: Color32) -> Vec<f32> {
+    let mut out = Vec::new();
+    for c in shapes {
+        if let egui::Shape::Mesh(m) = &c.shape {
+            if m.vertices.first().is_some_and(|v| v.color == color) {
+                for q in m.vertices.chunks(4) {
+                    if q.len() == 4 {
+                        let (xs, ys): (Vec<f32>, Vec<f32>) = (q.iter().map(|v| v.pos.x).collect(), q.iter().map(|v| v.pos.y).collect());
+                        let side = |v: &[f32]| v.iter().copied().fold(f32::MIN, f32::max) - v.iter().copied().fold(f32::MAX, f32::min);
+                        if side(&xs) == side(&ys) {
+                            out.push(side(&xs));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn all_equal(v: &[f32], to: f32) -> bool {
+    !v.is_empty() && v.iter().all(|&w| w == to)
+}
+
+#[test]
+fn ds_is_the_display_scale_on_screen_and_the_value_on_paper() {
+    crate::dpi::set(DPI_165);
+    assert_eq!(ds(10.0), crate::dpi::s(10.0));
+    assert_eq!(ds(1.0), 2.0);
+    assert_eq!(with_print_scale(Some(1.0), None, || ds(10.0)), 10.0, "a printer under 192 dpi (s = 1) keeps the 100 % look");
+    assert_eq!(with_print_scale(Some(3.0), None, || (ds(10.0), dpx(6.0), dk())), (10.0, 2.0, 1.0));
+    assert_eq!((dpx(5.0), dk()), (crate::dpi::s(5.0), crate::dpi::k()));
+    assert_eq!(font().size, crate::dpi::font(11.0));
+    assert_eq!(with_print_scale(Some(1.0), None, || font().size), 8.8);
+    crate::dpi::set(96);
+    assert_eq!((ds(10.0), dk(), font().size), (10.0, 1.0, 11.0));
+}
+
+#[test]
+fn every_diagrams_text_follows_the_display_font() {
+    for pane in [Pane::Circle, Pane::Differential, Pane::Vector, Pane::Frequency] {
+        let (a, b) = (font_sizes(&shapes_at(pane, 96, flag_all)), font_sizes(&shapes_at(pane, DPI_165, flag_all)));
+        assert!(a.len() > 3 && b.len() > 3, "{pane:?}: {} texts at 100 %, {} at 165 %", a.len(), b.len());
+        // The vector diagram's header and the frequency's rotated labels use the same font.
+        assert!(all_equal(&a, 11.0), "{pane:?}: {a:?}");
+        assert!(all_equal(&b, 18.0), "{pane:?}: {b:?}");
+    }
+}
+
+#[test]
+fn the_plane_draws_its_grid_and_loci_in_whole_pixel_pens() {
+    for pane in [Pane::Circle, Pane::Differential] {
+        for (dpi, w) in [(96, 1.0), (120, 1.0), (DPI_165, 2.0), (192, 2.0)] {
+            let sh = shapes_at(pane, dpi, |_| {});
+            for color in [GRID, AXES] {
+                let widths = line_widths(&sh, color);
+                assert!(all_equal(&widths, w), "{pane:?} at {dpi}: {color:?} {widths:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_plane_layout_follows_the_display() {
+    // The legend band: its swatch squares are 10 px at 100 %, with a 1 px black pen.
+    let swatches = |dpi| {
+        let sh = shapes_at(Pane::Circle, dpi, flag_all);
+        let sizes: Vec<(f32, f32)> = sh
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Rect(r) if r.stroke.color == Color32::BLACK && r.stroke.width >= 1.0 && r.rect.width() == r.rect.height() && r.rect.width() > 5.0 && r.rect.width() < 40.0 => Some((r.rect.width(), r.stroke.width)),
+                _ => None,
+            })
+            .collect();
+        sizes
+    };
+    let (a, b) = (swatches(96), swatches(DPI_165));
+    // The demo has loci only with a record in the plane; assert what it shows, and that it grows.
+    for (s, w) in &a {
+        assert_eq!((*s, *w), (10.0, 1.0));
+    }
+    for (s, w) in &b {
+        assert_eq!((*s, *w), (16.0, 2.0));
+    }
+    assert!(!a.is_empty() && a.len() == b.len(), "{} legend swatches", a.len());
+}
+
+#[test]
+fn the_zoom_limits_scale_on_screen_only() {
+    // 800 px limit: a 700 px extent resets at 100 % never, a 1000 px one always; at 165 % 1000 px is still inside.
+    assert!(!dg::zoom_resets(100.0, Some(7.0), 1.0));
+    assert!(dg::zoom_resets(100.0, Some(10.5), 1.0));
+    assert!(!dg::zoom_resets(100.0, Some(10.5), 1.65));
+    assert!(dg::zoom_resets(100.0, Some(14.0), 1.65));
+    // 400 px zoom-in gate: ×1.5 of 300 px is 450.
+    let ppu = |_: f64| Some(10.0);
+    let mut v = PlaneView::default();
+    assert!(!v.zoom(true, 30.0, ppu, 1.0), "450 px against 400");
+    assert!(v.zoom(true, 30.0, ppu, 1.65), "450 px against 660");
+    // On paper the printed page keeps 800 · s in device pixels, i.e. 800 in points.
+    crate::dpi::set(DPI_165);
+    assert_eq!(with_print_scale(Some(3.0), None, dk), 1.0);
+    crate::dpi::set(96);
+}
+
+#[test]
+fn the_frequency_geometry_scales_on_screen_and_multiplies_on_paper() {
+    crate::dpi::set(DPI_165);
+    let r = (0, 0, 1000, 600);
+    let g = dg::freq_geom_screen(r, 2, 5, 20).unwrap();
+    let px = |v: f32| crate::dpi::s(v) as i32;
+    assert_eq!((g.b, g.panel_w, g.u), (600 - px(20.0), (1000 - px(12.0)) / 2, 600 - px(20.0) - px(30.0) - 20));
+    assert_eq!((g.px(6), g.px(10)), (px(6.0), px(10.0)));
+    assert_eq!(g.bar, px(10.0), "a slot wider than the bar centres it");
+    // Paper: s times, whatever the display.
+    let p = dg::freq_geom(r, 3, 2, 5, 20).unwrap();
+    assert_eq!((p.b, p.px(10)), (600 - 60, 30));
+    crate::dpi::set(96);
+    assert_eq!(dg::freq_geom_screen(r, 2, 5, 20), Some(dg::freq_geom(r, 1, 2, 5, 20).map(|mut g| {
+        g.screen = true;
+        g
+    }).unwrap()));
+}
+
+#[test]
+fn the_frequency_diagrams_pens_and_rows_follow_the_display() {
+    let sh = |dpi| shapes_at(Pane::Frequency, dpi, |a| {
+        for c in &mut a.docs[0].chans[..3] {
+            c.on_freq = true;
+        }
+    });
+    let (a, b) = (sh(96), sh(DPI_165));
+    assert!(all_equal(&line_widths(&a, AXES), 1.0), "{:?}", line_widths(&a, AXES));
+    assert!(all_equal(&line_widths(&b, AXES), 2.0), "{:?}", line_widths(&b, AXES));
+    // The names' swatches: 10 px squares at 100 %.
+    let sq = |s: &[ClippedShape]| -> Vec<f32> { s.iter().filter_map(|c| if let egui::Shape::Rect(r) = &c.shape { Some(r.rect.width()).filter(|w| *w > 5.0 && *w < 40.0 && r.rect.width() == r.rect.height()) } else { None }).collect() };
+    assert!(all_equal(&sq(&a), 10.0), "{:?}", sq(&a));
+    assert!(all_equal(&sq(&b), 16.0), "{:?}", sq(&b));
+}
+
+#[test]
+fn the_vectors_dotted_rings_and_radials_are_pens_of_the_display() {
+    let a = square_sides(&shapes_at(Pane::Vector, 96, |_| {}), FRAME);
+    let b = square_sides(&shapes_at(Pane::Vector, DPI_165, |_| {}), FRAME);
+    assert!(all_equal(&a, 1.0), "{:?}", &a[..a.len().min(5)]);
+    assert!(all_equal(&b, 2.0), "{:?}", &b[..b.len().min(5)]);
+    // The dash is three pen widths on, three off: at 2 px pens the lit squares come in runs of three along the ring.
+    assert!(b.len() < a.len(), "{} squares at 100 %, {} at 165 %", a.len(), b.len());
+}
+
+#[test]
+fn the_vector_layout_leaves_the_header_its_scaled_offset() {
+    let a = dg::vector_layout((0.0, 0.0, 400.0, 300.0), (6.0, 10.0), 14.0, 21.0, 250.0, 3, false);
+    let b = dg::vector_layout((0.0, 0.0, 400.0, 300.0), (6.0, 16.0), 14.0, 21.0, 250.0, 3, false);
+    assert!(b.r <= a.r, "{} {}", a.r, b.r);
+}
+
+#[test]
+fn the_plane_frame_pen_grows_square() {
+    let rings = vec![vec![[10.0, 10.0], [40.0, 10.0], [40.0, 40.0], [10.0, 40.0]]];
+    let clip = Rect::from_min_size(Pos2::ZERO, Vec2::splat(60.0));
+    let thick = |dpi| {
+        crate::dpi::set(dpi);
+        let ctx = egui::Context::default();
+        let out = ctx.run(Default::default(), |ctx| paint_region(&ctx.layer_painter(egui::LayerId::background()), &rings, None, Color32::BLACK, clip));
+        crate::dpi::set(96);
+        // The thinnest quad of the frame's mesh.
+        out.shapes
+            .iter()
+            .filter_map(|c| if let egui::Shape::Mesh(m) = &c.shape { Some(m) } else { None })
+            .flat_map(|m| m.vertices.chunks(4).map(|q| q.iter().map(|v| v.pos.y).fold(f32::MIN, f32::max) - q.iter().map(|v| v.pos.y).fold(f32::MAX, f32::min)))
+            .fold(f32::MAX, f32::min)
+    };
+    assert_eq!(thick(96), 1.0, "one pixel at 100 %");
+    assert_eq!(thick(DPI_165), 2.0, "a square pen of two pixels at 165 %");
+}
+
+#[test]
+fn the_copied_picture_of_a_diagram_follows_the_screen() {
+    let picture = |pane: Pane, dpi: u32| {
+        crate::dpi::set(dpi);
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        app.dispatch(Command::ActivatePane(pane));
+        for c in &mut app.docs[0].chans[..3] {
+            c.on_freq = true;
+        }
+        app.pane_canvas.push((pane, Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 400.0))));
+        let c = app.diagram_picture(pane).expect("a picture");
+        crate::dpi::set(96);
+        c
+    };
+    for pane in [Pane::Circle, Pane::Differential, Pane::Vector, Pane::Frequency] {
+        let (a, b) = (picture(pane, 96), picture(pane, DPI_165));
+        assert_eq!((a.w, a.h), (b.w, b.h));
+        let dark = |c: &crate::raster::Canvas| c.px.iter().filter(|p| p[0] < 128).count();
+        assert!(dark(&b) > dark(&a), "{pane:?}: {} dark pixels at 100 %, {} at 165 %", dark(&a), dark(&b));
+    }
+}
+
+#[test]
+fn the_zoom_command_reads_the_display_scale() {
+    // A plane whose zoom-in lands at 600 px: refused at 100 % (limit 400), taken at 165 % (limit 660).
+    for (dpi, taken) in [(96, false), (DPI_165, true)] {
+        crate::dpi::set(dpi);
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let mut g = PlaneGeom { w: 600, h: 400, pan: (600, 400), max: [10.0, 10.0], char_max: 1.0, gate: (584, 368) };
+        let ppu = g.ppu_at(1.0).expect("a finite scale");
+        g.char_max = 600.0 / (ppu * 1.5);
+        app.diag.geom[0] = Some(g);
+        app.diag_cmd(Window::Circle, DiagCmd::Zoom(true), Pos2::ZERO);
+        assert_eq!(app.diag.circle.z > 1.0, taken, "dpi {dpi}");
+        crate::dpi::set(96);
+    }
+}
+
+#[test]
+fn every_diagrams_text_and_pens_follow_the_display_at_each_step() {
+    // 100 / 125 / 165 / 200 %: the font is `dpi::font(11)`, the plane's grid pen `dpi::s(1)`, the frequency swatch `dpi::s(10)`.
+    for dpi in [96, 120, DPI_165, 192] {
+        crate::dpi::set(dpi);
+        let (font, pen, swatch) = (crate::dpi::font(11.0), crate::dpi::s(1.0), crate::dpi::s(10.0));
+        crate::dpi::set(96);
+        for pane in [Pane::Circle, Pane::Vector, Pane::Frequency] {
+            let t = font_sizes(&shapes_at(pane, dpi, flag_all));
+            assert!(all_equal(&t, font), "{pane:?} at {dpi}: {t:?}");
+        }
+        let grid = line_widths(&shapes_at(Pane::Circle, dpi, flag_all), GRID);
+        assert!(all_equal(&grid, pen), "grid at {dpi}: {grid:?}");
+        let sq: Vec<f32> = shapes_at(Pane::Frequency, dpi, flag_all)
+            .iter()
+            .filter_map(|c| if let egui::Shape::Rect(r) = &c.shape { Some(r.rect.width()).filter(|w| *w > 5.0 && *w < 40.0 && r.rect.width() == r.rect.height()) } else { None })
+            .collect();
+        assert!(all_equal(&sq, swatch), "swatches at {dpi}: {sq:?}");
+    }
+}
+
+#[test]
+fn the_planes_splitter_rows_are_the_scaled_five_on_screen() {
+    // `views.rs` paints the strip 1 + s(5); the plane reserves exactly s(5) under it, whatever the display.
+    for dpi in [96, 120, DPI_165] {
+        crate::dpi::set(dpi);
+        assert_eq!(splitter_rows(), crate::dpi::s(5.0), "dpi {dpi}");
+        assert_eq!(with_print_scale(Some(3.0), None, splitter_rows), 5.0 / 3.0, "print keeps the 5 device pixels");
+    }
+    crate::dpi::set(96);
+}
+
+/// The shipped «Ohm» block on the circle plane at `dpi`, zoomed to `z`, painted for three frames in a 1000 × 700 area (`events` on
+/// the last frame): the app and the last frame's shapes.
+fn zoomed_circle(dpi: u32, z: f64, events: Vec<egui::Event>) -> (App, Vec<ClippedShape>) {
+    crate::dpi::set(dpi);
+    let mut app = App::new();
+    app.dispatch(Command::Demo);
+    app.dispatch(Command::ActivatePane(Pane::Circle));
+    app.block_idx = app.library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block");
+    app.ensure_block_state();
+    app.diag.circle.z = z;
+    let ctx = egui::Context::default();
+    let mut out = Vec::new();
+    for t in 0..3 {
+        let events = match t {
+            1 if !events.is_empty() => vec![egui::Event::PointerMoved(Pos2::new(500.0, 350.0))],
+            2 => events.clone(),
+            _ => Vec::new(),
+        };
+        let modifiers = events.iter().find_map(|e| if let egui::Event::MouseWheel { modifiers, .. } = e { Some(*modifiers) } else { None }).unwrap_or_default();
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))), time: Some(f64::from(t) * 0.05), events, modifiers, ..Default::default() };
+        out = ctx
+            .run(raw, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| app.plane_ui(ui));
+            })
+            .shapes;
+    }
+    crate::dpi::set(96);
+    (app, out)
+}
+
+/// How many shapes are the first characteristic's operate fill.
+fn char_fills(shapes: &[ClippedShape]) -> usize {
+    let (r, g, b) = crate::diagram::CHAR_PALETTE[0][2];
+    let fill = crate::theme::alpha(r, g, b, crate::diagram::FILL_ALPHA);
+    shapes
+        .iter()
+        .filter(|s| match &s.shape {
+            egui::Shape::Mesh(m) => m.vertices.iter().any(|v| v.color == fill),
+            egui::Shape::Path(p) => p.fill == fill,
+            _ => false,
+        })
+        .count()
+}
+
+#[test]
+fn the_zoom_reset_and_the_characteristics_gates_read_the_display_scale() {
+    // The shipped Ω block at z = 5 reaches between 800 px and 800·1.65 px: at 100 % the painted view resets to z = 1 (and then draws the
+    // characteristics at that zoom); at 165 % the zoom stays and the characteristics are still drawn (their limit is 800·k too).
+    let (a, a_shapes) = zoomed_circle(96, 5.0, vec![]);
+    let (b, b_shapes) = zoomed_circle(DPI_165, 5.0, vec![]);
+    assert_eq!(a.diag.circle.z, 1.0, "100 %: reset");
+    assert_eq!(b.diag.circle.z, 5.0, "165 %: kept");
+    assert!(char_fills(&a_shapes) > 0 && char_fills(&b_shapes) > 0, "{} / {} characteristic fills", char_fills(&a_shapes), char_fills(&b_shapes));
+}
+
+#[test]
+fn the_mouse_wheel_zoom_reads_the_display_scale() {
+    // Ctrl + wheel up from z = 1.5 lands at 2.25: its extent is over 400 px but under 400·1.65 px: refused at 100 %, taken at 165 %.
+    let wheel = |dpi| {
+        let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1.0), modifiers: egui::Modifiers::CTRL };
+        zoomed_circle(dpi, 1.5, vec![ev]).0.diag.circle.z
+    };
+    assert_eq!((wheel(96), wheel(DPI_165)), (1.5, 2.25));
+}

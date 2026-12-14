@@ -3,10 +3,10 @@ name = "fastview-gui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "FastView — relay-protection characteristic viewer (cross-platform reconstruction)"
+description = "CASTOR — COMTRADE Analysis & Synthesis Tool for Oscillogram Records"
 
 [[bin]]
-name = "fastview"
+name = "castor"
 path = "src/main.rs"
 
 [build-dependencies]
@@ -27,12 +27,24 @@ ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 # glyphs are placed by us); `raster-images` is what lets a raw RGBA image be drawn (the one feature krilla gates the
 # image calls behind; it also builds its decoders, unused). MIT / Apache-2.0.
 krilla = { version = "0.8.2", default-features = false, features = ["raster-images"] }
+# The language files (`i18n`, design 6.1): Fluent messages with parameters and plurals; the bundle only, no framework
+# (Apache-2.0 / MIT). `unic-langid` names the languages (the bundle's own identifier type).
+fluent-bundle = "=0.16.0"
+unic-langid = "0.9"
+# The translator template is written from the parsed English file (the serializer of the same parser the bundle uses).
+fluent-syntax = "=0.12.0"
+# The operating system's language, for the default of the language choice (`langs`): the usual portable crate
+# (1Password; MIT / Apache-2.0; no dependencies on Windows and Linux).
+sys-locale = "=0.3.2"
 
 [target.'cfg(not(windows))'.dependencies]
 # Copy's picture as an image on the system clipboard (Windows uses an EMF).
 arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
 # The finder's delete: to the trash like the Windows shell's FOF_ALLOWUNDO.
 trash = "5"
+# The print job's temporary PDF: a private file (created exclusively, mode 0600, a random name), removed on drop
+# (#343). MIT / Apache-2.0; already in the lock through other crates.
+tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
 # The Direct2D print back end (`d2d.rs`, #263): the same `windows` 0.58 the accessibility layer already links, with the
@@ -46,3 +58,7 @@ raw-window-handle = "0.6"
 # rasteriser blitted with GDI — for Windows without OpenGL 2 / D3D 12.
 winit = "0.30"
 egui-winit = { version = "0.29", default-features = false, features = ["clipboard", "links"] }
+
+[dev-dependencies]
+# Temporary folders of the i18n tests (removed even when a test panics).
+tempfile = "3"
