@@ -1581,6 +1581,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #405: a level line on a formula channel is saved in the `.set` by the channel's name and found on it again
+    /// when the record is reopened (the formula channels are rebuilt first).
+    #[test]
+    fn a_level_on_a_formula_channel_survives_save_and_reopen() {
+        use crate::comments::{Comment, CommentKind};
+        let dir = temp_dir("lvlcomp");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &cfg);
+        assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
+        app.docs[di].comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(0), value: 1.5, from: 3, to: 9 }));
+        app.docs[di].comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(0), value: 0.5, from: 3, to: 9 }));
+        app.save_doc_to(di, &cfg).unwrap();
+        let mut app2 = App::new();
+        app2.persist = false;
+        let d2 = open(&mut app2, &cfg);
+        let kinds: Vec<CommentKind> = app2.docs[d2].comments.iter().map(|c| c.kind.clone()).collect();
+        assert!(kinds.contains(&CommentKind::Level { chan: ChanKey::Computed(0), value: 1.5, from: 3, to: 9 }), "{kinds:?}");
+        assert!(kinds.contains(&CommentKind::Level { chan: ChanKey::Analog(0), value: 0.5, from: 3, to: 9 }), "{kinds:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn save_as_filters_and_extension() {
         assert_eq!(save_filters().map(|x| x.1), ["cfg", "cff"]);

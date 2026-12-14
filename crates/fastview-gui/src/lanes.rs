@@ -862,15 +862,16 @@ pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
 
 /// An analog channel's drawing range: min..max of its displayed series over
 /// the whole record, or its window zoom (`0x42b640`).
-/// A level's channel range for 33042's commit (ch+0xb0 / ch+0xa8, the
-/// whole record): `None` when the channel does not resolve.
-fn level_range(doc: &crate::app::Doc, chan: crate::app::ChanKey) -> Option<(f64, f64)> {
+/// A level's range for 33042's commit: the scale its lane is drawn on (a group lane's union, a formula channel's
+/// displayed series), the whole record; `None` when the channel does not resolve (#405).
+fn level_range(doc: &crate::app::Doc, y_analog: f32, chan: crate::app::ChanKey) -> Option<(f64, f64)> {
     use crate::app::ChanKey;
     match chan {
-        ChanKey::Analog(i) if i < doc.osc.analog.len() => Some(chan_range(doc, i)),
-        ChanKey::Computed(j) => doc.computed.get(j).map(|c| c.samples.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| (lo.min(v), hi.max(v)))),
+        ChanKey::Analog(i) if i >= doc.osc.analog.len() => None,
+        ChanKey::Computed(j) if j >= doc.computed.len() => None,
         ChanKey::Digital(k) if k < doc.osc.digital.len() => Some((0.0, 1.0)),
-        _ => None,
+        ChanKey::Digital(_) => None,
+        _ => lane_layout(doc, y_analog).iter().find(|r| r.has(chan)).map(|r| row_range(doc, r)),
     }
 }
 
@@ -1052,13 +1053,16 @@ pub struct RowGeo<'a> {
 }
 
 /// The analog lane under `y` and the value there on its scale.
-/// A level line's place (`0x471020`): the lane of channel `k` and its
-/// current range — a digital channel its raw 0 / 1 window, drawn snapped.
+/// A level line's place (`0x471020`): the lane of channel `k` and the lane's
+/// current range — a digital channel its raw 0 / 1 window, drawn snapped. A
+/// group lane's members are all drawn on the lane's one scale (the union of
+/// their ranges), and a line is put and grabbed by the pointer on that scale
+/// too: a member's own narrower range would leave the line out of range, drawn
+/// nowhere and never hit (#405).
 pub fn level_place(doc: &crate::app::Doc, (rows, tops, ranges): (&[Row], &[f32], &[(f64, f64)]), k: Lane, v: f64) -> Option<g::LevelY> {
     let li = rows.iter().position(|r| r.has(k))?;
     let ((lo, hi), digital) = match k {
         Lane::Digital(j) => (g::digital_window(&doc.osc.digital.get(j)?.samples), true),
-        _ if rows[li].members.len() > 1 => (member_range(doc, k), false),
         _ => (ranges[li], false),
     };
     g::level_y(v, tops[li], rows[li].h, lo, hi, digital)
@@ -2787,10 +2791,11 @@ impl App {
     /// The level edit's commit.
     fn finish_level(&mut self, ai: usize, text: &str) {
         let v = crate::chandlg::wtof(text);
+        let y_analog = self.y_analog;
         let d = &mut self.docs[ai];
         let target = d.comment_hot;
         let range = target.and_then(|t| d.comments.get(t)).and_then(|c| match c.kind {
-            crate::comments::CommentKind::Level { chan, .. } => level_range(d, chan),
+            crate::comments::CommentKind::Level { chan, .. } => level_range(d, y_analog, chan),
             _ => None,
         });
         if let (Some(t), Some((lo, hi))) = (target, range) {
@@ -6079,6 +6084,75 @@ mod menu_tests {
         h.app.dispatch(Command::CommentMode(2));
         drag(&mut h, Pos2::new(600.0, y), Pos2::new(700.0, y));
         assert!(matches!(h.doc().comments.last().map(|c| &c.kind), Some(CommentKind::Level { chan: ChanKey::Computed(0), .. })), "{:?}", h.doc().comments);
+    }
+
+    /// A record channel and a formula channel of twice its range in one group lane (#405). The lane's curves are drawn
+    /// on one scale, the union of the members' ranges.
+    fn group_with_formula() -> Harness {
+        let mut h = Harness::new();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let d = h.app.active_doc_mut().unwrap();
+        d.chans[0].group = Some(7);
+        d.computed[0].group = Some(7);
+        for c in d.chans.iter_mut().skip(1) {
+            c.visible = false;
+        }
+        h.frame(vec![]);
+        h
+    }
+
+    /// #405: a level line placed on a group lane that holds a formula channel stays where it was put: it is drawn,
+    /// grabbed there and dragged along the lane, wherever in the lane the press falls (the formula's range is twice the
+    /// record channel's, so the upper and the lower part of the lane lie outside the first member's own range).
+    #[test]
+    fn a_level_line_on_a_group_lane_with_a_formula_channel_is_placed_and_dragged() {
+        use crate::comments::CommentKind;
+        for dy in [-35.0f32, -20.0, 0.0, 20.0, 35.0] {
+            let mut h = group_with_formula();
+            let y = h.row(0).y + dy;
+            h.app.dispatch(Command::CommentMode(2));
+            drag(&mut h, Pos2::new(600.0, y), Pos2::new(700.0, y));
+            let Some(CommentKind::Level { value, .. }) = h.doc().comments.last().map(|c| c.kind.clone()) else { panic!("dy {dy}: no level") };
+            h.frame(vec![egui::Event::PointerMoved(Pos2::new(300.0, 5.0))]);
+            h.frame(vec![]);
+            drag(&mut h, Pos2::new(650.0, y), Pos2::new(650.0, y + 10.0));
+            let Some(CommentKind::Level { value: moved, .. }) = h.doc().comments.last().map(|c| c.kind.clone()) else { panic!() };
+            assert!(moved < value, "dy {dy}: the line was grabbed and dragged down ({value} -> {moved})");
+        }
+    }
+
+    /// #405: «Змінити рівень» accepts a value anywhere on the scale of a group lane with a formula channel (the
+    /// formula's own range reaches beyond the record channel's).
+    #[test]
+    fn the_level_edit_on_a_group_lane_takes_the_lane_scale() {
+        use crate::comments::{Comment, CommentKind};
+        let mut h = group_with_formula();
+        let hi = row_range(h.doc(), &lane_layout(h.doc(), h.app.y_analog)[0]).1;
+        let own = chan_range(h.doc(), 0).1;
+        assert!(hi > own * 1.5, "the formula reaches further ({hi} vs {own})");
+        h.app.active_doc_mut().unwrap().comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(0), value: 0.0, from: 10, to: 20 }));
+        h.app.active_doc_mut().unwrap().comment_hot = Some(0);
+        h.app.finish_level(h.app.active.unwrap(), &format!("{:.2}", hi * 0.9));
+        assert!(matches!(h.doc().comments[0].kind, CommentKind::Level { value, .. } if value > own), "{:?}", h.doc().comments[0].kind);
+    }
+
+    /// #405: the print plan places a level line on a group lane with a formula channel as the screen does.
+    #[test]
+    fn a_level_line_on_a_group_lane_is_placed_on_the_lane_scale() {
+        let mut h = group_with_formula();
+        let d = h.doc();
+        let rows = lane_layout(d, h.app.y_analog);
+        let tops = [0.0f32];
+        let ranges = [row_range(d, &rows[0])];
+        let (lo, hi) = ranges[0];
+        for k in [Lane::Analog(0), Lane::Computed(0)] {
+            let at = |v: f64| level_place(d, (&rows, &tops, &ranges), k, v).map(|l| l.hit);
+            assert!(at(hi).is_some() && at(lo).is_some(), "{k:?}: the whole lane scale is in range");
+            assert_eq!(at(hi), at(hi), "{k:?}");
+        }
+        let y = |k, v| level_place(d, (&rows, &tops, &ranges), k, v).and_then(|l| l.hit).unwrap();
+        assert_eq!(y(Lane::Analog(0), hi / 2.0), y(Lane::Computed(0), hi / 2.0), "one scale for the lane's members");
+        h.frame(vec![]);
     }
 
     #[test]
