@@ -460,3 +460,6 @@ vertical separators between the ribbon's groups, as drawn (§1).
   if the ribbon still does not fit, it scrolls: the arrows at both ends, and the mouse wheel over the ribbon.
   «Редагування» does not collapse, so «Створити» stays a big button (the controller's reading of the maintainer's
   "«Канали» and «Створити» stay big", 2026-12-14).
+- 2026-12-14, the maintainer (after the final screenshots): the gap to the right of the values is made smaller. A lane's
+  unit column is as wide as the unit text that lane shows now (with its current prefix), so the units always fit; the
+  values of different lanes need not line up, and a column may change width when the prefix changes.
