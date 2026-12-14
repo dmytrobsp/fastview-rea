@@ -227,6 +227,8 @@ const TAB_LEFT: f32 = 6.0;
 /// The narrowest a tab shrinks to before tabs start to drop out of the row; the room kept for the ▾ button.
 const TAB_MIN_W: f32 = 80.0;
 const TAB_LIST_ROOM: f32 = 22.0;
+/// The list button's width (4 pt in from the strip's right end; its height is the tabs').
+const TAB_LIST_W: f32 = 16.0;
 /// The name starts this far into the tab (after the colour marker) and keeps this much clear at the right end;
 /// the active tab keeps room for its close button.
 const TAB_TEXT_LEFT: f32 = 13.0;
@@ -844,17 +846,9 @@ impl App {
                 }
                 ui.add_space(dpi::s(TAB_GAP));
             }
-            // The document menu's button: a bare (86, 125, 177) triangle,
-            // 9 px across its top row 8 px down the strip, 5 rows to its
-            // point, its right end 7 px in from the strip's (VM).
-            let x0 = strip.right() - dpi::s(15.0);
-            let y0 = strip.top() + 8.0 + ((strip.height() - 20.0) / 2.0).floor();
-            let hit = egui::Rect::from_min_max(egui::pos2(x0 - 3.0, strip.top()), egui::pos2(x0 - 3.0 + dpi::s(15.0), strip.bottom()));
-            let tri = egui::Color32::from_rgb(86, 125, 177);
-            for k in 0..5 {
-                let row = egui::Rect::from_min_max(egui::pos2(x0 + k as f32, y0 + k as f32), egui::pos2(x0 + 9.0 - k as f32, y0 + k as f32 + 1.0));
-                ui.painter().rect_filled(row, 0.0, tri);
-            }
+            // The document list's button (#406): CASTOR's flat button at the strip's right end, as tall as a tab, a
+            // pale outline at rest, `sunken` on hover, `pressed` while pressed or open, the ribbon's chevron.
+            let hit = egui::Rect::from_min_size(egui::pos2(strip.right() - dpi::s(TAB_LIST_W + 4.0), strip.top() + dpi::s(TAB_TOP)), egui::vec2(dpi::s(TAB_LIST_W), dpi::s(TAB_H)));
             // The documents sorted by title, each with a small window
             // image, none marked; no «Окна...» (VM: MFC adds it to a
             // «Window» menu only, which this ribbon has not). An MFC popup
@@ -885,15 +879,10 @@ impl App {
             if btn.clicked() && !list_keys.2 {
                 open = if open.is_some() { None } else { Some(ui.ctx().cumulative_pass_nr()) };
             }
-            let lit = egui::Rect::from_min_size(egui::pos2(x0 - 3.0, (y0 + 2.0 - (dpi::s(15.0) / 2.0).ceil()).round()), egui::vec2(dpi::s(15.0), dpi::s(15.0)));
-            // Lit (15 px) when hot, pressed or open (L9.265's residual, VM).
-            if let Some((top, bottom)) = doc_menu_fill(open.is_some(), btn.is_pointer_button_down_on(), btn.hovered()) {
-                crate::lanes::gradient(ui.painter(), lit, top, bottom);
-                for k in 0..5 {
-                    let row = egui::Rect::from_min_max(egui::pos2(x0 + k as f32, y0 + k as f32), egui::pos2(x0 + 9.0 - k as f32, y0 + k as f32 + 1.0));
-                    ui.painter().rect_filled(row, 0.0, tri);
-                }
-            }
+            let lit = hit;
+            let fill = doc_menu_fill(&pal, open.is_some(), btn.is_pointer_button_down_on(), btn.hovered());
+            ui.painter().rect(hit.shrink(0.5), theme::RADIUS, fill, egui::Stroke::new(1.0f32, pal.border));
+            crate::ribbon::chevron(ui.painter(), hit.center(), dpi::s(3.5), 0, egui::Stroke::new(1.5f32, pal.icon));
             if let Some(serial) = open {
                 let mut order = members.clone();
                 order.sort_by_key(|&i| self.docs[i].title().to_lowercase());
@@ -1496,17 +1485,15 @@ fn one_press_per_pass(mut raw: egui::RawInput) -> Vec<egui::RawInput> {
         .collect()
 }
 
-/// The document menu button's face (VM): hot (255, 244, 202) → (255, 220,
-/// 122) under the pointer, (252, 151, 61) → (254, 181, 91) while pressed or
-/// while its list is open; none otherwise.
-fn doc_menu_fill(open: bool, down: bool, hot: bool) -> Option<(egui::Color32, egui::Color32)> {
-    let c = egui::Color32::from_rgb;
+/// The document list button's fill (design 4): `window` at rest, `sunken` under the pointer, `pressed` while pressed
+/// or while its list is open.
+fn doc_menu_fill(pal: &theme::Palette, open: bool, down: bool, hot: bool) -> egui::Color32 {
     if open || down {
-        Some((c(252, 151, 61), c(254, 181, 91)))
+        pal.pressed
     } else if hot {
-        Some((c(255, 244, 202), c(255, 220, 122)))
+        pal.sunken
     } else {
-        None
+        pal.window
     }
 }
 
@@ -8488,14 +8475,57 @@ mod window_tests {
         assert!(winframe::max_button().is_some(), "the dialog closed");
     }
 
+    /// The shapes of one frame at 1280 x 720 with the pointer at `at`, with `down` held.
+    fn strip_shapes(app: &mut App, ctx: &egui::Context, at: Pos2, down: bool) -> Vec<egui::Shape> {
+        let ev = vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: down, modifiers: Default::default() }];
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0))), time: Some(ctx.input(|i| i.time) + 0.05), events: if down { ev } else { vec![ev[0].clone()] }, ..Default::default() };
+        ctx.run(raw, |ctx| app.frame_ui(ctx)).shapes.into_iter().map(|c| c.shape).collect()
+    }
+
+    /// A plain-colour mesh of more than one colour over `r`: a gradient fill.
+    fn has_gradient(shapes: &[egui::Shape], r: Rect) -> bool {
+        shapes.iter().any(|s| match s {
+            egui::Shape::Mesh(m) => m.texture_id == egui::TextureId::default() && m.calc_bounds().intersects(r) && m.vertices.windows(2).any(|w| w[0].color != w[1].color) && m.calc_bounds().width() > 40.0,
+            egui::Shape::Vec(v) => has_gradient(v, r),
+            _ => false,
+        })
+    }
+
+    /// #406 / #407: neither the record tab strip nor the channel-area window draws a gradient or a frame in the
+    /// record's colour, in any state of the list button (rest, hover, pressed), with one tab group and
+    /// with two.
     #[test]
-    fn the_document_menu_button_is_lit_hot_pressed_and_open() {
-        assert_eq!(doc_menu_fill(false, false, false), None);
-        let hot = doc_menu_fill(false, false, true).unwrap();
-        let lit = doc_menu_fill(false, true, true).unwrap();
-        assert_eq!(hot.0, egui::Color32::from_rgb(255, 244, 202));
-        assert_eq!(lit.1, egui::Color32::from_rgb(254, 181, 91));
-        assert_eq!(doc_menu_fill(true, false, false), Some(lit));
+    fn the_tab_strip_and_the_channel_area_draw_no_gradient_or_coloured_frame() {
+        for groups in [1usize, 2] {
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Demo);
+            w.idle(3);
+            if groups == 2 {
+                w.app.new_group_after(1, 0, true);
+                w.idle(3);
+            }
+            assert_eq!(w.app.group_count(), groups);
+            let ctx = egui::Context::default();
+            for _ in 0..3 {
+                strip_shapes(&mut w.app, &ctx, Pos2::new(5.0, 5.0), false);
+            }
+            let strip = w.app.mdi_strips[0];
+            let btn = w.app.list_buttons[0];
+            let all = w.app.mdi_rects.iter().fold(Rect::NOTHING, |a, r| a.union(*r));
+            for (name, at, down) in [("rest", Pos2::new(5.0, 5.0), false), ("hover", btn.center(), false), ("pressed", btn.center(), true)] {
+                let shapes = strip_shapes(&mut w.app, &ctx, at, down);
+                assert!(!has_gradient(&shapes, all), "{groups} groups, {name}: a gradient over the MDI area (strip {strip:?})");
+            }
+        }
+    }
+
+    #[test]
+    fn the_document_menu_button_is_flat_hot_pressed_and_open() {
+        let p = theme::palette();
+        assert_eq!(doc_menu_fill(&p, false, false, false), p.window);
+        assert_eq!(doc_menu_fill(&p, false, false, true), p.sunken);
+        assert_eq!(doc_menu_fill(&p, false, true, true), p.pressed);
+        assert_eq!(doc_menu_fill(&p, true, false, false), p.pressed);
     }
 
     /// `FV_WINDOW_DUMP=<file.png> cargo test window_dump` renders the window

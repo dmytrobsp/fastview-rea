@@ -1408,34 +1408,11 @@ impl App {
                 ui.painter().hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0f32, pal.line));
                 self.doc_tabs(ui, g);
             });
-        let (r, g, b) = crate::app::TAB_COLORS[self.active_doc().and_then(|d| d.tab_color).unwrap_or(0)];
         egui::CentralPanel::default()
-            // The child frame in the tab's colour — 2 px, 1 px at the
-            // top — round the view's sunken client edge (VM: (160,
-            // 160, 160) / (105, 105, 105) at the top and left, white /
-            // (227, 227, 227) at the right and bottom).
+            // No frame in the tab's colour (#407): the record is told by its tab; a plain margin round the view's
+            // client edge.
             .frame(egui::Frame::none().inner_margin(egui::Margin { left: crate::dpi::s(2.0), right: crate::dpi::s(2.0), top: 1.0, bottom: crate::dpi::s(2.0) }))
             .show_inside(ui, |ui| {
-                // The frame's colour runs along the diagonal from
-                // the tab's colour at the top left to 35 lighter per
-                // channel at the bottom right (VM: (255, 220, 120) →
-                // (255, 254, 155)).
-                let m = ui.max_rect();
-                let fr = egui::Rect::from_min_max(m.min - egui::vec2(crate::dpi::s(2.0), 1.0), m.max + egui::vec2(crate::dpi::s(2.0), crate::dpi::s(2.0)));
-                let base = egui::Color32::from_rgb(r, g, b);
-                let shade = |t: f32| {
-                    let up = |c: u8| (c as f32 + 35.0 * t).round().min(255.0) as u8;
-                    egui::Color32::from_rgb(up(r), up(g), up(b))
-                };
-                let (w, h) = (fr.width(), fr.height());
-                let d2 = (w * w + h * h).max(1.0);
-                let mut mesh = egui::Mesh::default();
-                for (pt, c) in [(fr.left_top(), base), (fr.right_top(), shade(w * w / d2)), (fr.right_bottom(), shade(1.0)), (fr.left_bottom(), shade(h * h / d2))] {
-                    mesh.colored_vertex(pt, c);
-                }
-                mesh.add_triangle(0, 1, 2);
-                mesh.add_triangle(0, 2, 3);
-                ui.painter().add(egui::Shape::mesh(mesh));
                 let edge = ui.available_rect_before_wrap();
                 egui::Frame::none().fill(ui.visuals().panel_fill).inner_margin(egui::Margin::same(crate::dpi::s(2.0))).show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
