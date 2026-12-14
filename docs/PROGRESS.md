@@ -42,10 +42,7 @@ Last rewritten: 2026-12-11 (CASTOR, milestone 0.8.0 in its final stage; latest r
   - the graph and the diagrams scaled with the display, and the channel-area scale drop-down, ribbon item 35 (#155,
     #354);
   - the print follow-ups #341–#343 and `.gitattributes` (#345).
-- Left before the merge: the lane / comment context menu tied to its document with two tab groups (#399, PR #400) and
-  the narrow ribbon that scrolls instead of shrinking its big buttons (PR #402), both in review; the maintainer's look at
-  the final 165 % window dumps; a new `docs/screenshot.png`; the maintainer's word to merge into `main`; then a release
-  (the maintainer's word).
+- Left before the merge: the maintainer's word to merge into `main`; then a release (the maintainer's word).
 - The repository rename to `castor` is the owner's action (our account has no admin right).
 
 ## Next topics
