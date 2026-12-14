@@ -456,6 +456,7 @@ vertical separators between the ribbon's groups, as drawn (§1).
   heights and panel width; not the Windows display scale), with a «Print at 100 %» checkbox in the print settings; the
   details are in the display-scaling design's last deviation line.
 - 2026-12-11, the maintainer (after the narrow-window screenshot), **replacing the shrink step**: the big buttons
-  («Файл», «Канали», «Створити», «Аналіз РЗА») never shrink. In a narrow window «Діаграми» collapses into one drop-down,
-  then «Редагування» collapses; if the ribbon still does not fit, it scrolls: the arrows at both ends, and the mouse wheel
-  over the ribbon.
+  («Файл», «Канали», «Створити», «Аналіз РЗА») never shrink. In a narrow window «Діаграми» collapses into one drop-down;
+  if the ribbon still does not fit, it scrolls: the arrows at both ends, and the mouse wheel over the ribbon.
+  «Редагування» does not collapse, so «Створити» stays a big button (the controller's reading of the maintainer's
+  "«Канали» and «Створити» stay big", 2026-12-14).
