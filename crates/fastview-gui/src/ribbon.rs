@@ -547,6 +547,13 @@ impl App {
         });
     }
 
+    /// A menu opened from the ribbon is open: the scale menu (either place), the File menu, or a collapsed group's popup.
+    fn ribbon_menu_open(&self, ctx: &egui::Context) -> bool {
+        let scale = [false, true].into_iter().any(|popup| ctx.data(|d| d.get_temp::<crate::popmenu::PopMenu>(egui::Id::new(("fv_scale_menu", popup)))).is_some());
+        let file = self.kt_bar.is_some_and(|(bar, ..)| egui::menu::BarState::load(ctx, bar).is_some());
+        scale || file || ctx.memory(|m| m.any_popup_open())
+    }
+
     /// The one-row ribbon: the groups at the plan for this width, the separators between them, the captions under
     /// them; when even the narrowest plan does not fit, the row scrolls with arrow buttons at its ends.
     fn ribbon_main(&mut self, ui: &mut egui::Ui, row: egui::Rect, cmds: &mut Vec<Command>) {
@@ -561,8 +568,16 @@ impl App {
         let view = row.shrink2(egui::vec2(arrow_w, 0.0));
         let max_off = (s(plan.total) - view.width()).max(0.0);
         let mut offset = if plan.scrolls { ctx.data(|d| d.get_temp::<f32>(scroll_id)).unwrap_or(0.0).clamp(0.0, max_off) } else { 0.0 };
-        if plan.scrolls && ui.rect_contains_pointer(row) {
-            // The wheel (vertical) and a swipe (horizontal) move the ribbon sideways; nothing else scrolls with it.
+        if !plan.scrolls {
+            // The stored offset does not outlive the scrolling: a later narrowing starts from the left.
+            ctx.data_mut(|d| d.remove::<f32>(scroll_id));
+        } else if self.keytips.shown() || self.kt_open_menu {
+            // The keytips (F10) and the File menu opened from the keyboard point at the File button: show it.
+            offset = 0.0;
+        } else if ui.rect_contains_pointer(row) && !self.ribbon_menu_open(&ctx) {
+            // The wheel (vertical) and a swipe (horizontal) move the ribbon sideways; nothing else scrolls with it
+            // (the lanes and panes read the wheel only under their own pointer: clearing egui's deltas is defensive).
+            // Not while a menu opened from the ribbon is open: it stays where it opened.
             let d = ctx.input_mut(|i| {
                 let d = i.smooth_scroll_delta;
                 i.smooth_scroll_delta = egui::Vec2::ZERO;
@@ -1309,14 +1324,13 @@ mod tests {
     }
 
     /// The narrow steps at given windows (design §1, the maintainer's decisions of 2026-12-11): nothing while the full
-    /// ribbon fits; then Diagrams alone becomes a drop-down; then Editing; then the ribbon scrolls. No big button ever
-    /// shrinks. At 100 % and at 165 % (window widths are device pixels).
+    /// ribbon fits; then Diagrams alone becomes a drop-down; then the ribbon scrolls (Editing never collapses). No big
+    /// button ever shrinks. At 100 % and at 165 % (window widths are device pixels).
     #[test]
     fn the_narrow_window_steps_draw_as_planned() {
         let _g = i18n::isolate();
         let w = items::groups();
         let diag = [false, true, false, false, false];
-        let diag_edit = [false, true, false, true, false];
         for dpi in [96u32, 158] {
             crate::dpi::set(dpi);
             let k = crate::dpi::k();
@@ -1329,12 +1343,9 @@ mod tests {
             let s1 = Rig::new(demo_app(), px(items::total_width(&w, &[false; 5]) - 1.0).floor());
             assert!(recorded(&s1.ctx, 5).is_none() && recorded(&s1.ctx, 8).is_none(), "{dpi}: Diagrams collapsed");
             assert!(big(&s1, 9) && big(&s1, 38) && big(&s1, 1), "{dpi}: Channels / Create stay big");
-            // Step 2: Editing too (its Create is in the drop-down); Channels stays big.
-            let s2 = Rig::new(demo_app(), px(items::total_width(&w, &diag) - 1.0).floor());
-            assert!(recorded(&s2.ctx, 38).is_none() && recorded(&s2.ctx, 5).is_none() && big(&s2, 9), "{dpi}: Editing collapsed");
-            // Step 3: the ribbon scrolls; nothing shrinks (Editing shows again with its big Create).
-            let mut s3 = Rig::new(demo_app(), px(items::total_width(&w, &diag_edit) - 1.0).floor());
-            assert!(items::plan(items::total_width(&w, &diag_edit) - 1.0).scrolls);
+            // Step 2: the ribbon scrolls; nothing shrinks, Editing stays expanded with its big Create.
+            let mut s3 = Rig::new(demo_app(), px(items::total_width(&w, &diag) - 1.0).floor());
+            assert!(items::plan(items::total_width(&w, &diag) - 1.0).scrolls);
             assert!(big(&s3, 9) && big(&s3, 38) && big(&s3, 1) && big(&s3, 42), "{dpi}: the big buttons stay big while scrolling");
             assert!(recorded(&s3.ctx, 5).is_none(), "{dpi}: Diagrams still a drop-down");
             let before = s3.rect(24).left();
@@ -1384,6 +1395,93 @@ mod tests {
         let top = caption_h() + s(1.0);
         rig.click(egui::pos2(s(12.0), top + s(70.0)));
         assert!(rig.rect(24).left() > end, "the left arrow scrolls back");
+        crate::dpi::set(96);
+    }
+
+    /// The stored scroll offset does not outlive the scrolling: widen the window, narrow it again, and the ribbon starts
+    /// from the left.
+    #[test]
+    fn a_ribbon_that_stopped_scrolling_starts_from_the_left_next_time() {
+        let _g = i18n::isolate();
+        crate::dpi::set(158);
+        let mut rig = Rig::new(demo_app(), 1500.0);
+        let over = egui::pos2(700.0, caption_h() + s(1.0) + s(70.0));
+        let x0 = rig.rect(1).left();
+        let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -400.0), modifiers: Default::default() };
+        rig.frames(vec![vec![egui::Event::PointerMoved(over)], vec![ev], vec![], vec![]]);
+        assert!(rig.rect(1).left() < x0);
+        rig.size.x = 2400.0;
+        rig.frames(vec![vec![egui::Event::PointerMoved(egui::pos2(-50.0, -50.0))], vec![], vec![]]);
+        rig.size.x = 1500.0;
+        rig.frames(vec![vec![], vec![], vec![]]);
+        assert_eq!(rig.rect(1).left(), x0, "back from the left");
+        crate::dpi::set(96);
+    }
+
+    /// The wheel over a scrolling ribbon changes neither the lanes' first sample nor their vertical scroll.
+    #[test]
+    fn a_wheel_over_the_ribbon_leaves_the_lanes_alone() {
+        let _g = i18n::isolate();
+        crate::dpi::set(158);
+        let mut rig = Rig::new(demo_app(), 1500.0);
+        {
+            let d = rig.app.active_doc_mut().unwrap();
+            d.first = 7;
+            d.vscroll = 12.0;
+        }
+        rig.frames(vec![vec![], vec![]]);
+        let (first, vscroll) = {
+            let d = rig.app.active_doc().unwrap();
+            (d.first, d.vscroll)
+        };
+        assert_eq!(first, 7);
+        let over = egui::pos2(700.0, caption_h() + s(1.0) + s(70.0));
+        let x0 = rig.rect(24).left();
+        for d in [egui::vec2(0.0, -120.0), egui::vec2(-80.0, 0.0)] {
+            let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: d, modifiers: Default::default() };
+            rig.frames(vec![vec![egui::Event::PointerMoved(over)], vec![ev], vec![], vec![]]);
+        }
+        assert!(rig.rect(24).left() < x0, "the ribbon scrolled");
+        let d = rig.app.active_doc().unwrap();
+        assert_eq!((d.first, d.vscroll), (first, vscroll), "the lanes did not move");
+        crate::dpi::set(96);
+    }
+
+    /// While a menu opened from the ribbon is open (the scale menu), the wheel does not scroll the ribbon.
+    #[test]
+    fn the_wheel_does_not_scroll_the_ribbon_under_an_open_menu() {
+        let _g = i18n::isolate();
+        crate::dpi::set(158);
+        let mut rig = Rig::new(demo_app(), 1500.0);
+        let over = egui::pos2(700.0, caption_h() + s(1.0) + s(70.0));
+        let wheel = |rig: &mut Rig| {
+            let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -120.0), modifiers: Default::default() };
+            rig.frames(vec![vec![egui::Event::PointerMoved(over)], vec![ev], vec![], vec![]]);
+        };
+        rig.click(rig.rect(35).center());
+        let key = egui::Id::new(("fv_scale_menu", false));
+        assert!(rig.ctx.data(|d| d.get_temp::<crate::popmenu::PopMenu>(key)).is_some(), "the scale menu is open");
+        let x0 = rig.rect(24).left();
+        wheel(&mut rig);
+        assert_eq!(rig.rect(24).left(), x0, "an open menu keeps the ribbon still");
+        crate::dpi::set(96);
+    }
+
+    /// The keytips (F10) and the File menu opened by the keyboard show the File button: the ribbon goes back to its start.
+    #[test]
+    fn the_keytips_scroll_the_ribbon_to_the_file_button() {
+        let _g = i18n::isolate();
+        crate::dpi::set(158);
+        let mut rig = Rig::new(demo_app(), 1500.0);
+        let over = egui::pos2(700.0, caption_h() + s(1.0) + s(70.0));
+        let x0 = rig.rect(1).left();
+        let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -400.0), modifiers: Default::default() };
+        rig.frames(vec![vec![egui::Event::PointerMoved(over)], vec![ev], vec![], vec![]]);
+        assert!(rig.rect(1).left() < x0, "scrolled away from File");
+        let f10 = |pressed| egui::Event::Key { key: egui::Key::F10, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+        rig.frames(vec![vec![f10(true), f10(false)], vec![], vec![]]);
+        assert!(rig.app.keytips.shown());
+        assert_eq!(rig.rect(1).left(), x0, "F10 shows the File button");
         crate::dpi::set(96);
     }
 

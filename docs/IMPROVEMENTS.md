@@ -52,8 +52,8 @@ The original's pixel-parity tests of what these replace were rewritten or delete
   the diagram panes, «Канали», one toggle each for hiding the analog (-A), discrete (-D) and unchanging (-C) channels,
   a primary / secondary slider, «Kст», the value modes, the statistics rows, -DC and -1, the visors, the marks, the
   vertical and horizontal zoom, the scale (item 35), «Створити» (the quick analysis), copy and paste. In a narrow window
-  the big buttons become icon-only, then the groups collapse into drop-downs, right to left, and the last group's strip
-  scrolls. Tooltips are flat (a title and a sentence). Keytips remain for the file menu and the print preview only
+  the big buttons never shrink: «Діаграми» collapses into one drop-down, then the ribbon scrolls (arrows at both ends,
+  the mouse wheel over it). Tooltips are flat (a title and a sentence). Keytips remain for the file menu and the print preview only
   (F10). Functions that do not exist yet have a button drawn at 40 % that ignores clicks, its tooltip «З'явиться в
   наступних версіях» (the DFT window #349, the visible range #350, binding the horizontal visors #351, the text mark
   #352, the interval and time marks as the maintainer will describe them #353, synchronisation #355, the

@@ -1723,7 +1723,7 @@ mod window_tests {
             assert_eq!((0..c.h).rev().find(|&y| near(at(2, y), status)).map(|y| c.h - y), Some(bar), "{native}: the status bar");
             // A pane caption: its top line, then its face.
             // (Below the ribbon: its big buttons at a narrow window have sunken faces too.)
-            let top = ((165.0 * native) as usize..c.h).find(|&y| at(1100, y) == caption).expect("a pane caption");
+            let top = ((ribbon::total_h().ceil() as usize + 1)..c.h).find(|&y| at(1100, y) == caption).expect("a pane caption");
             let face = (top..c.h).take_while(|&y| at(1100, y) == caption).count();
             assert_eq!(face + 1, cap, "{native}: a pane caption");
         }

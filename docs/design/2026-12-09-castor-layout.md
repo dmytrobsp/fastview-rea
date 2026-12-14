@@ -84,10 +84,10 @@ quick-access toolbar and its customise menu; the «Стиль» menu, `SetSkin`,
 with a «Назад» (back) button at its left where the File button is.
 
 **Narrow windows** (the ribbon is 1335 wide; the window minimum is 866; the maintainer's decision of 2026-12-11): the big
-buttons never shrink. (1) Діаграми collapses into one drop-down (group icon = its first button's icon, label = the group
-caption); (2) Редагування collapses too; (3) the ribbon scrolls horizontally, by the arrow buttons at both ends and by
-the mouse wheel over it (a vertical wheel or a horizontal swipe; nothing else scrolls with it), Діаграми still a
-drop-down and Редагування shown again. Groups 1–4 and 42 have no caption.
+buttons («Файл», «Канали», «Створити», «Аналіз РЗА») never shrink. (1) Діаграми collapses into one drop-down (group icon
+= its first button's icon, label = the group caption); (2) if the ribbon still does not fit, it scrolls horizontally, by
+the arrow buttons at both ends and by the mouse wheel over it (a vertical wheel or a horizontal swipe; nothing else
+scrolls with it). Редагування does not collapse, so «Створити» stays a big button. Groups 1–4 and 42 have no caption.
 
 ## 2. The ribbon, item by item
 

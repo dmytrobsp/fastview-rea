@@ -255,7 +255,7 @@ pub fn groups() -> Vec<Group> {
 pub struct Plan {
     /// The groups collapsed into one drop-down each, indexed like [`groups`].
     pub collapsed: [bool; 5],
-    /// Step 3: the groups still do not fit, the ribbon scrolls (arrow buttons, the mouse wheel).
+    /// Step 2: the groups still do not fit, the ribbon scrolls (arrow buttons, the mouse wheel).
     pub scrolls: bool,
     /// The content's width in this plan.
     pub total: f32,
@@ -275,22 +275,19 @@ pub fn total_width(groups: &[Group], collapsed: &[bool; 5]) -> f32 {
     LEFT_PAD + groups.iter().zip(collapsed).map(|(g, &c)| width_of(g, c) + g.gap.map_or(0.0, |x| x.0)).sum::<f32>() + RIGHT_PAD
 }
 
-/// The plan for `avail` (the ribbon's width at 100 %): the first layout that fits, trying the steps in order, and
-/// none is taken while the full ribbon fits (the maintainer, 2026-12-11): (1) Diagrams collapses into one drop-down;
-/// (2) Editing collapses too (Analysis is one big button already: collapsing it would not narrow it); (3) the ribbon
-/// scrolls, Diagrams a drop-down and every big button still big (Editing shows again, with its big «Створити»).
+/// The plan for `avail` (the ribbon's width at 100 %): the first layout that fits, and none is taken while the full
+/// ribbon fits (the maintainer, 2026-12-11): (1) Diagrams collapses into one drop-down; (2) the ribbon scrolls. Editing
+/// never collapses (its big «Створити» stays big) and no big button shrinks.
 pub fn plan(avail: f32) -> Plan {
     let g = groups();
-    let steps: [[bool; 5]; 2] = [[false; 5], [false, true, false, false, false]];
-    let both = [false, true, false, true, false];
-    for collapsed in steps.into_iter().chain([both]) {
+    let diagrams = [false, true, false, false, false];
+    for collapsed in [[false; 5], diagrams] {
         let t = total_width(&g, &collapsed);
         if t <= avail {
             return Plan { collapsed, scrolls: false, total: t };
         }
     }
-    let collapsed = steps[1];
-    Plan { collapsed, scrolls: true, total: total_width(&g, &collapsed) }
+    Plan { collapsed: diagrams, scrolls: true, total: total_width(&g, &diagrams) }
 }
 
 /// Where each group starts (its left edge from the ribbon's left edge) in a plan.
@@ -344,7 +341,6 @@ mod tests {
         let w = groups();
         let none = [false; 5];
         let diag = [false, true, false, false, false];
-        let diag_edit = [false, true, false, true, false];
         let big_of = |g: &[Group]| g.iter().flat_map(|g| g.items.iter().filter(|s| s.kind == Kind::Big).map(|s| s.n)).collect::<Vec<u8>>();
         // Nothing happens while the full ribbon fits.
         let full = total_width(&w, &none);
@@ -355,17 +351,12 @@ mod tests {
         assert_eq!((p.collapsed, p.scrolls), (diag, false), "{p:?}");
         let w1 = total_width(&w, &diag);
         assert_eq!(plan(w1).collapsed, diag);
-        // Step 2: Editing collapses too.
+        // Step 2: the ribbon scrolls; Diagrams stays a drop-down, Editing stays expanded, nothing shrinks.
         let p = plan(w1 - 1.0);
-        assert_eq!((p.collapsed, p.scrolls), (diag_edit, false), "{p:?}");
-        let w2 = total_width(&w, &diag_edit);
-        assert_eq!(plan(w2).collapsed, diag_edit);
-        // Step 3: the ribbon scrolls; Diagrams stays a drop-down, Editing shows again, nothing shrinks.
-        let p = plan(w2 - 1.0);
         assert!(p.scrolls && p.collapsed == diag && p.total == w1, "{p:?}");
         assert!(plan(866.0).scrolls);
         assert_eq!(big_of(&w), [1, 5, 6, 7, 8, 9, 38, 42], "the big buttons are never shrunk");
-        assert!(full > w1 && w1 > w2, "{full} {w1} {w2}");
+        assert!(full > w1, "{full} {w1}");
     }
 
     #[test]
