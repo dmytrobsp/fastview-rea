@@ -42,9 +42,10 @@ Last rewritten: 2026-12-11 (CASTOR, milestone 0.8.0 in its final stage; latest r
   - the graph and the diagrams scaled with the display, and the channel-area scale drop-down, ribbon item 35 (#155,
     #354);
   - the print follow-ups #341–#343 and `.gitattributes` (#345).
-- Left before the merge: unit D of the scaling (the curves; PR #382, pending until it merges; the docs describing
-  its whole-pixel pen, sample marks and discrete bars are to be re-checked then), the milestone's final review, the maintainer's
-  look at the 165 % window dumps, the maintainer's word to merge into `main`; then a release (the maintainer's word).
+- Left before the merge: the lane / comment context menu tied to its document with two tab groups (#399, PR #400) and
+  the narrow ribbon that scrolls instead of shrinking its big buttons (PR #402), both in review; the maintainer's look at
+  the final 165 % window dumps; a new `docs/screenshot.png`; the maintainer's word to merge into `main`; then a release
+  (the maintainer's word).
 - The repository rename to `castor` is the owner's action (our account has no admin right).
 
 ## Next topics
@@ -56,7 +57,9 @@ Last rewritten: 2026-12-11 (CASTOR, milestone 0.8.0 in its final stage; latest r
   rectangle zoom, the reset size and the level line (#358); keytips for the ribbon's buttons (#360).
 - **Small follow-ups:** language files that let translators reorder the parts of composed messages (#375); fitting the
   channel header's stat labels to the real name column (#371); printing diagram pages independently of the display scale
-  (#370); whole-pixel line widths at fractional scaling off Windows (#383).
+  (#370); whole-pixel line widths at fractional scaling off Windows (#383); undo for lane heights, lane order and the
+  panel width (#394); a drag left waiting when a tab is switched by a right-click mid-drag (#396); the scroll bar's
+  context menu following the group, not the document (#401).
 - **Then, in the maintainer's order:** floating panes and diagrams as real windows (#156, with #209 and #211 folded in;
   size:l, design first; it also carries #290's top-appbar menu case); anti-aliased waveforms keeping every sample exact
   (#89).
