@@ -1685,12 +1685,12 @@ impl App {
             if !menu_busy && hover.is_some_and(|p| name_rect.contains(p) && p.y >= top && p.y < top + h) {
                 // A cut name: the full text in a tooltip (the name's own rectangle is the shown, cut text).
                 let name = lane_stats(doc, lane, doc.main_cursor).0;
-                if crate::laneheader::shown_name(ui.ctx(), doc, *lane, is_discrete(doc, r), &name, left_w).1 {
+                if crate::laneheader::shown_name(ui.ctx(), doc, *lane, is_discrete(doc, r), &name, left_w, if is_discrete(doc, r) { 0 } else { crate::laneheader::lane_unit_chars(doc, r, doc.main_cursor) }).1 {
                     cut_hover = Some(name);
                 }
             }
             if let Some(p) = hover.filter(|p| !menu_busy && !is_discrete(doc, r) && p.x >= client.left() && p.x < left && p.y >= top && p.y < top + h) {
-                if let Some(full) = crate::laneheader::cut_stat_tip(doc, r, ui.ctx(), p.y - top, left_w) {
+                if let Some(full) = crate::laneheader::cut_stat_tip(doc, r, ui.ctx(), p.y - top, left_w, doc.main_cursor) {
                     cut_hover = Some(full);
                 }
                 if let Some(full) = crate::laneheader::cut_value_tip(doc, r, ui.ctx(), (p.x - client.left(), p.y - top), left_w, doc.main_cursor) {
@@ -5461,7 +5461,9 @@ mod menu_tests {
     fn the_name_takes_its_name_colour() {
         let mut h = Harness::new();
         let id = h.doc().osc.analog[0].id.clone();
-        let cut = crate::laneheader::shown_name(&h.ctx, h.doc(), ChanKey::Analog(0), false, &id, h.app.view_left).0;
+        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let uw = crate::laneheader::lane_unit_chars(h.doc(), rows.iter().find(|r| r.has(ChanKey::Analog(0))).expect("lane"), h.doc().main_cursor);
+        let cut = crate::laneheader::shown_name(&h.ctx, h.doc(), ChanKey::Analog(0), false, &id, h.app.view_left, uw).0;
         let named = |h: &Harness| texts(h).into_iter().find(|(s, ..)| *s == cut).map(|t| t.1);
         assert_eq!(named(&h), Some(crate::theme::TEXT));
         h.app.active_doc_mut().unwrap().chans[0].name_color = Some(Color32::from_rgb(9, 8, 7));
