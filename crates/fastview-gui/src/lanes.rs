@@ -1682,18 +1682,21 @@ impl App {
             }
             let name_rect = ov.row(&lp, &pp, r, top, ranges[li]);
             let lane = &r.key;
+            // The hovered lane's unit column, worked out at most once (one `lane_stats` per member) for the tips below.
+            let unit_w = std::cell::OnceCell::new();
+            let unit_w = || *unit_w.get_or_init(|| if is_discrete(doc, r) { 0 } else { crate::laneheader::lane_unit_chars(doc, r, doc.main_cursor) });
             if !menu_busy && hover.is_some_and(|p| name_rect.contains(p) && p.y >= top && p.y < top + h) {
                 // A cut name: the full text in a tooltip (the name's own rectangle is the shown, cut text).
                 let name = lane_stats(doc, lane, doc.main_cursor).0;
-                if crate::laneheader::shown_name(ui.ctx(), doc, *lane, is_discrete(doc, r), &name, left_w, if is_discrete(doc, r) { 0 } else { crate::laneheader::lane_unit_chars(doc, r, doc.main_cursor) }).1 {
+                if crate::laneheader::shown_name(ui.ctx(), doc, *lane, is_discrete(doc, r), &name, left_w, unit_w()).1 {
                     cut_hover = Some(name);
                 }
             }
             if let Some(p) = hover.filter(|p| !menu_busy && !is_discrete(doc, r) && p.x >= client.left() && p.x < left && p.y >= top && p.y < top + h) {
-                if let Some(full) = crate::laneheader::cut_stat_tip(doc, r, ui.ctx(), p.y - top, left_w, doc.main_cursor) {
+                if let Some(full) = crate::laneheader::cut_stat_tip(doc, r, ui.ctx(), p.y - top, left_w, unit_w()) {
                     cut_hover = Some(full);
                 }
-                if let Some(full) = crate::laneheader::cut_value_tip(doc, r, ui.ctx(), (p.x - client.left(), p.y - top), left_w, doc.main_cursor) {
+                if let Some(full) = crate::laneheader::cut_value_tip(doc, r, ui.ctx(), (p.x - client.left(), p.y - top), left_w, doc.main_cursor, unit_w()) {
                     cut_hover = Some(full);
                 }
             }
