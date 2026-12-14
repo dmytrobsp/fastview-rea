@@ -14,7 +14,7 @@ This project reverse-engineers both its analysis engine **and its user
 interface** and reimplements them as portable Rust that builds and runs the same
 on Linux, Windows and macOS.
 
-![CASTOR: the demo record with three визиры, the ribbon and the diagram panes](docs/screenshot.png)
+![CASTOR: the demo record with three visors, the ribbon and the diagram panes](docs/screenshot.png)
 
 
 ## Behaviour proven by decompilation
