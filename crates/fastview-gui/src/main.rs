@@ -5638,7 +5638,7 @@ mod window_tests {
         let at = Pos2::new(300.0, 860.0 - 8.0);
         w.app.lane_menu_serial += 1;
         let serial = w.app.lane_menu_serial;
-        w.app.lane_menu = Some(lanes::LaneMenu { serial, pos: at, kind: lanes::LaneMenuKind::Channels });
+        w.app.lane_menu = Some(lanes::LaneMenu { serial, doc: w.app.active_doc().unwrap().serial, pos: at, kind: lanes::LaneMenuKind::Channels });
         w.idle(4);
         let menu = w.ctx.memory(|m| m.area_rect(egui::Id::new("fv_lane_menu").with(serial))).expect("the menu shown");
         assert!((menu.bottom() - at.y).abs() <= 0.5, "bottom {} at the point {}", menu.bottom(), at.y);
@@ -7352,6 +7352,125 @@ mod window_tests {
         }
     }
 
+    /// Two tab groups side by side, the demo record in each (#399): a lane or comment context menu belongs to the
+    /// document whose view opened it. Every group's view is drawn each frame; the menu stays open, shows once and acts
+    /// on that document only, with the active group on the left and on the right, and it closes when its document
+    /// is switched away from or closed.
+    #[test]
+    fn a_lane_menu_belongs_to_the_document_that_opened_it() {
+        use app::ChanKey;
+        use egui::PointerButton::Secondary;
+        for active_left in [false, true] {
+            let case = format!("active left {active_left}");
+            let setup = || {
+                let mut w = Win::new();
+                w.app.dispatch(app::Command::Demo);
+                w.idle(2);
+                w.app.new_group_after(1, 0, true);
+                w.idle(3);
+                let a = w.app.docs.iter().position(|d| d.mdi_group == usize::from(!active_left)).unwrap();
+                w.app.active = Some(a);
+                w.app.touch_front();
+                for (i, d) in w.app.docs.iter_mut().enumerate() {
+                    d.selection.clear();
+                    if i == a {
+                        d.selection = [ChanKey::Analog(0)].into_iter().collect();
+                        let (from, to) = (d.first, d.first + d.osc.time.len().saturating_sub(d.first + 1));
+                        d.comments.push(comments::Comment::new(comments::CommentKind::Level { chan: ChanKey::Analog(0), value: 0.0, from, to }));
+                    }
+                }
+                w.idle(3);
+                assert_eq!(w.app.active, Some(a), "{case}");
+                (w, a)
+            };
+            // The channel menu, from a right-click in the active view: it is that document's, stays, and its command
+            // (the first row, ↓ and Enter) acts on that document only.
+            let (mut w, a) = setup();
+            let o = 1 - a;
+            let (_, client) = w.app.view_rects.expect("the active group's view");
+            let rows = lanes::lane_layout(&w.app.docs[a], w.app.y_analog);
+            let at = Pos2::new(client.left() + 50.0, client.top() + rows[0].h / 2.0);
+            w.press(Secondary, at, at);
+            let serial = w.app.docs[a].serial;
+            assert_eq!(w.app.lane_menu.map(|m| m.doc), Some(serial), "{case}: opened by the active view, for its document");
+            w.idle(4);
+            assert!(w.app.lane_menu.is_some(), "{case}: the other group's view does not close it");
+            let (fa, fo) = (w.app.docs[a].chans[0].on_freq, w.app.docs[o].chans[0].on_freq);
+            w.key(egui::Key::ArrowDown);
+            w.idle(2);
+            w.key(egui::Key::Enter);
+            w.idle(3);
+            assert!(w.app.lane_menu.is_none(), "{case}: picked and closed");
+            assert_ne!(w.app.docs[a].chans[0].on_freq, fa, "{case}: the active document took the command");
+            assert_eq!(w.app.docs[o].chans[0].on_freq, fo, "{case}: the other group's document did not");
+            // A level comment only in the active document, its menu opened by a right-click on the level line in
+            // the active view: it stays open and its command (Lock, the second row) acts on that record only.
+            let (mut w, a) = setup();
+            let o = 1 - a;
+            let (_, client) = w.app.view_rects.expect("the active group's view");
+            let x = client.left() + 300.0;
+            let mut at = None;
+            let mut y = client.top() + 2.0;
+            while y < client.top() + rows[0].h {
+                w.run(vec![egui::Event::PointerMoved(Pos2::new(x, y))]);
+                w.idle(1);
+                if w.app.docs[a].comment_hot == Some(0) {
+                    at = Some(Pos2::new(x, y));
+                    break;
+                }
+                y += 2.0;
+            }
+            let at = at.expect("the level line is found under the pointer");
+            w.press(Secondary, at, at);
+            assert!(matches!(w.app.lane_menu.map(|m| m.kind), Some(lanes::LaneMenuKind::Comment(0))), "{case}: the comment menu opened");
+            w.idle(4);
+            assert!(w.app.lane_menu.is_some(), "{case}: the comment menu stays open");
+            w.key(egui::Key::ArrowDown);
+            w.key(egui::Key::ArrowDown);
+            w.key(egui::Key::Enter);
+            w.idle(3);
+            assert!(w.app.lane_menu.is_none(), "{case}: the comment command picked and closed");
+            assert!(w.app.docs[a].comments[0].locked, "{case}: the active record took the comment command");
+            assert!(w.app.docs[o].comments.is_empty(), "{case}: the other record has no comment");
+            // The menu open, the active document moved to the other group (a keyboard switch): it closes, and Enter
+            // runs nothing.
+            let (mut w, a) = setup();
+            let o = 1 - a;
+            w.app.lane_menu_serial += 1;
+            let doc = w.app.docs[a].serial;
+            w.app.lane_menu = Some(lanes::LaneMenu { serial: w.app.lane_menu_serial, doc, pos: client.center(), kind: lanes::LaneMenuKind::Channels });
+            w.idle(3);
+            assert!(w.app.lane_menu.is_some(), "{case}: open while its document is the active one");
+            let (fa, fo) = (w.app.docs[a].chans[0].on_freq, w.app.docs[o].chans[0].on_freq);
+            w.app.active = Some(o);
+            w.app.touch_front();
+            w.idle(2);
+            assert!(w.app.lane_menu.is_none(), "{case}: the active document moved to the other group: closed");
+            w.key(egui::Key::Enter);
+            w.idle(2);
+            assert_eq!((w.app.docs[a].chans[0].on_freq, w.app.docs[o].chans[0].on_freq), (fa, fo), "{case}: Enter ran nothing");
+            // Its document closed.
+            let (mut w, a) = setup();
+            w.app.lane_menu_serial += 1;
+            let doc = w.app.docs[a].serial;
+            w.app.lane_menu = Some(lanes::LaneMenu { serial: w.app.lane_menu_serial, doc, pos: client.center(), kind: lanes::LaneMenuKind::Channels });
+            w.idle(2);
+            w.app.docs.remove(a);
+            w.app.active = Some(0);
+            w.idle(3);
+            assert!(w.app.lane_menu.is_none(), "{case}: its document closed: closed");
+            // The last document closed with a menu open: no stale menu is left.
+            let (mut w, a) = setup();
+            w.app.lane_menu_serial += 1;
+            let doc = w.app.docs[a].serial;
+            w.app.lane_menu = Some(lanes::LaneMenu { serial: w.app.lane_menu_serial, doc, pos: client.center(), kind: lanes::LaneMenuKind::Channels });
+            w.app.docs.clear();
+            w.app.active = None;
+            w.idle(2);
+            assert!(w.app.lane_menu.is_none(), "{case}: no document left: no menu");
+        }
+    }
+
     /// «Коэффициенты» (DIALOG 477): the buttons have no WS_GROUP, so with the
     /// list before them they make one span: ↑ from ОК focuses the list (clone),
     /// not Отмена (#25).
@@ -8673,7 +8792,7 @@ mod window_tests {
         // `FV_WINDOW_STATE=lanemenu`: the channel context menu at (120, 230).
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "lanemenu") {
             app.lane_menu_serial += 1;
-            app.lane_menu = Some(lanes::LaneMenu { serial: app.lane_menu_serial, pos: Pos2::new(120.0, 230.0), kind: lanes::LaneMenuKind::Channels });
+            app.lane_menu = Some(lanes::LaneMenu { serial: app.lane_menu_serial, doc: app.active_doc().unwrap().serial, pos: Pos2::new(120.0, 230.0), kind: lanes::LaneMenuKind::Channels });
         }
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "paste") {
             use app::ChanKey;

@@ -1324,6 +1324,7 @@ impl App {
         let pal = crate::theme::palette();
         // With no document the MDI client shows its own colour, nothing else.
         if self.docs.is_empty() {
+            self.lane_menu = None;
             egui::CentralPanel::default().frame(egui::Frame::none().fill(pal.sunken)).show(ctx, |ui| self.lanes_ui(ui));
             return;
         }
@@ -1374,6 +1375,15 @@ impl App {
             }
             for g in 0..n.saturating_sub(1) {
                 self.group_edge(ui, g);
+            }
+            // A lane menu belongs to the document whose view opened it (a menu is opened only in the active view):
+            // it closes once that document is closed, is no group's front document any more (its view is not
+            // drawn), or is no longer the active document.
+            if let Some(m) = self.lane_menu {
+                let active = self.active_doc().is_some_and(|d| d.serial == m.doc);
+                if !active || !(0..n).any(|g| self.group_front(g).is_some_and(|f| self.docs[f].serial == m.doc)) {
+                    self.lane_menu = None;
+                }
             }
         });
     }
