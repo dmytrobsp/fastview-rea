@@ -152,15 +152,16 @@ impl Stat {
 }
 
 /// The full text of a stat label that was cut, by its slot (a user template's long translation) or by a narrow panel
-/// `panel_w` wide, for the tooltip of the row at `y_rel` below the lane's top; `None` when it is shown whole.
-pub fn cut_stat_tip(doc: &Doc, r: &Row, ctx: &egui::Context, y_rel: f32, panel_w: f32) -> Option<String> {
+/// `panel_w` wide, for the tooltip of the row at `y_rel` below the lane's top; `None` when it is shown whole. `unit_w`
+/// is the lane's unit column ([`lane_unit_chars`], worked out once per hovered lane by the caller).
+pub fn cut_stat_tip(doc: &Doc, r: &Row, ctx: &egui::Context, y_rel: f32, panel_w: f32, unit_w: usize) -> Option<String> {
     let m = metrics();
     let i = ((y_rel - m.top) / m.row).floor();
     if i < 0.0 {
         return None;
     }
     let stat = lines(doc, r).get(i as usize)?.stat?;
-    stat_fit(ctx, &Cols::for_doc(ctx, panel_w, doc), stat).label_cut.then(|| tr(stat.key()))
+    stat_fit(ctx, &Cols::for_units(ctx, panel_w, doc, unit_w), stat).label_cut.then(|| tr(stat.key()))
 }
 
 /// How a stat row fits a panel: the label and the number never overlap.
@@ -235,11 +236,12 @@ impl Cols {
         Self::with_units(ctx, panel_w, vchars, UNIT_CHARS, false)
     }
 
-    /// The columns of an analog lane's header in a panel `panel_w` wide: the unit column is as wide as the widest unit
-    /// the record's channels can show ([`unit_chars`]) and the half character between the number and the unit, so the
-    /// right gap of the panel is its padding and not a reserve of unused characters.
-    pub fn for_doc(ctx: &egui::Context, panel_w: f32, doc: &Doc) -> Cols {
-        Self::with_units(ctx, panel_w, value_chars(doc), unit_chars(doc), true)
+    /// The columns of an analog lane's header in a panel `panel_w` wide, its unit column `uchars` characters wide
+    /// ([`lane_unit_chars`], or [`unit_chars_of`] from the rows the painter has): as wide as the unit text the lane shows
+    /// now plus the half character before it, so the right gap is the padding and nothing is reserved for a longer unit
+    /// the lane does not show.
+    pub fn for_units(ctx: &egui::Context, panel_w: f32, doc: &Doc, uchars: usize) -> Cols {
+        Self::with_units(ctx, panel_w, value_chars(doc), uchars, uchars > 0)
     }
 
     fn with_units(ctx: &egui::Context, panel_w: f32, vchars: usize, uchars: usize, half: bool) -> Cols {
@@ -290,14 +292,15 @@ pub fn stat_fit(ctx: &egui::Context, cols: &Cols, stat: Stat) -> StatFit {
 }
 
 /// A lane's name as its header shows it in a panel `panel_w` wide, cut with "…" to its measured room (empty when not
-/// even "…" fits); whether it was cut (the tooltip then shows the full name). A discrete row (`discrete`) has a
+/// even "…" fits); whether it was cut (the tooltip then shows the full name). `unit_w` is the lane's unit column
+/// ([`lane_unit_chars`]; unused by a discrete row). A discrete row (`discrete`) has a
 /// one-character value and «−» after the name while inverted.
-pub fn shown_name(ctx: &egui::Context, doc: &Doc, key: ChanKey, discrete: bool, name: &str, panel_w: f32) -> (String, bool) {
+pub fn shown_name(ctx: &egui::Context, doc: &Doc, key: ChanKey, discrete: bool, name: &str, panel_w: f32, unit_w: usize) -> (String, bool) {
     let m = metrics();
     let w = if discrete {
         discrete_name_w(ctx, &m, &Cols::new(ctx, panel_w, 1), matches!(key, ChanKey::Digital(i) if doc.dig(i).invert))
     } else {
-        Cols::for_doc(ctx, panel_w, doc).name_w(&m)
+        Cols::for_units(ctx, panel_w, doc, unit_w).name_w(&m)
     };
     cut_to(ctx, name, m.font.size, w)
 }
@@ -336,6 +339,46 @@ pub fn lines(doc: &Doc, r: &Row) -> Vec<Line> {
     out
 }
 
+/// One text row of a lane as its header shows it: the line, its member's name, and the number and unit of its value.
+pub struct LineText {
+    pub line: Line,
+    pub name: String,
+    pub value: Option<(String, String)>,
+}
+
+/// The rows of an analog-kind lane with their texts at the visor sample `k_main` (one `lane_stats` per member).
+pub fn line_texts(doc: &Doc, r: &Row, k_main: usize) -> Vec<LineText> {
+    let mut cached: Option<(ChanKey, _)> = None;
+    lines(doc, r)
+        .into_iter()
+        .map(|line| {
+            if cached.as_ref().map(|c| c.0) != Some(line.member) {
+                cached = Some((line.member, lane_stats(doc, &line.member, k_main)));
+            }
+            let (name, unit, _, maxv, minv, rms, a1, val) = cached.as_ref().map(|c| c.1.clone()).expect("just set");
+            let v = match line.stat {
+                None => val,
+                Some(Stat::Rms) => rms,
+                Some(Stat::H1) => a1,
+                Some(Stat::Min) => minv,
+                Some(Stat::Max) => maxv,
+            };
+            LineText { line, name, value: number_unit(v, &unit) }
+        })
+        .collect()
+}
+
+/// The unit column of a lane in characters: the longest unit text any of its rows shows now (with the prefix the value
+/// has now; a row without a unit adds none). All rows of the lane share it, so they line up; another lane's may differ.
+pub fn unit_chars_of(texts: &[LineText]) -> usize {
+    texts.iter().filter_map(|t| t.value.as_ref()).map(|(_, u)| u.chars().count()).max().unwrap_or(0)
+}
+
+/// [`unit_chars_of`] for a lane at the visor sample `k_main` (the hit tests ask; the painter has its texts already).
+pub fn lane_unit_chars(doc: &Doc, r: &Row, k_main: usize) -> usize {
+    unit_chars_of(&line_texts(doc, r, k_main))
+}
+
 /// The least height of an analog-kind lane.
 pub fn lane_need(doc: &Doc, r: &Row) -> f32 {
     metrics().need(lines(doc, r).len())
@@ -348,13 +391,16 @@ pub fn value_chars(doc: &Doc) -> usize {
     if e { VALUE_CHARS_E } else { VALUE_CHARS }
 }
 
-/// The unit column's width in characters for a record: the longest unit text any channel can show (its text in the
-/// interface language, with the longest SI prefix when the unit takes one), at least 1 and at most [`UNIT_CHARS`] (the
-/// readout cuts a unit there).
+/// The most unit characters any channel of a record can show: the longest unit text any channel can have (its text in
+/// the interface language, with the longest SI prefix when the unit takes one), at least 1 and at most [`UNIT_CHARS`]
+/// (the readout cuts a unit there). It sizes only the automatic panel width ([`panel_width`]); a lane's unit column is
+/// [`lane_unit_chars`].
 pub fn unit_chars(doc: &Doc) -> usize {
     use std::hash::{Hash, Hasher};
-    // Asked per painted lane and per frame: the answer is kept while the record's units, the language and the
-    // ADC-counts flags are as they were (the key is hashed from them, with no text lookup).
+    // Asked by `panel_width`, which the lanes ask once per frame (and per printed page): the answer is kept while the
+    // record's units, the language and the ADC-counts flags are as they were (the key is hashed from them, with no text
+    // lookup). It is still worth keeping: without it every call formats the eight prefixes and every channel's unit
+    // text, and `panel_width` is asked each frame.
     thread_local! {
         static LAST: std::cell::Cell<Option<(u64, usize)>> = const { std::cell::Cell::new(None) };
     }
@@ -386,7 +432,9 @@ fn unit_chars_uncached(doc: &Doc) -> usize {
     analog.chain(computed).max().unwrap_or(1).clamp(1, UNIT_CHARS)
 }
 
-/// The panel's width: the 274 minimum, wider when the value column needs more room (the names never widen it).
+/// The panel's width: the 274 minimum, wider when the value column needs more room (the names never widen it). It
+/// reads the record's widest possible unit ([`unit_chars`]), not a lane's current one: the automatic width must not
+/// change when a prefix does, and a lane's unit column ([`lane_unit_chars`]) takes only what it shows of that room.
 pub fn panel_width(doc: &Doc) -> f32 {
     let m = metrics();
     let chars = NAME_MIN + value_chars(doc) + unit_chars(doc);
@@ -417,7 +465,7 @@ pub fn panel_width_set(doc: &Doc, view_w: f32, set: Option<f32>) -> f32 {
 /// The full value text ("number unit") of the header row `y_rel` below the lane's top, when the narrow panel `panel_w`
 /// cut its number: for the tooltip of the value column (pointer at `x_rel` from the panel's left edge), whose left
 /// edge is the row's own (a stat row's room is its [`stat_fit`]'s, a name row's [`Cols::value_room`]).
-pub fn cut_value_tip(doc: &Doc, r: &Row, ctx: &egui::Context, (x_rel, y_rel): (f32, f32), panel_w: f32, k_main: usize) -> Option<String> {
+pub fn cut_value_tip(doc: &Doc, r: &Row, ctx: &egui::Context, (x_rel, y_rel): (f32, f32), panel_w: f32, k_main: usize, unit_w: usize) -> Option<String> {
     let m = metrics();
     let i = ((y_rel - m.top) / m.row).floor();
     if i < 0.0 {
@@ -433,7 +481,7 @@ pub fn cut_value_tip(doc: &Doc, r: &Row, ctx: &egui::Context, (x_rel, y_rel): (f
         Some(Stat::Max) => maxv,
     };
     let (n, u) = number_unit(v, &unit)?;
-    let cols = Cols::for_doc(ctx, panel_w, doc);
+    let cols = Cols::for_units(ctx, panel_w, doc, unit_w);
     let room = match line.stat {
         None => cols.value_room,
         Some(s) => stat_fit(ctx, &cols, s).room,
@@ -551,31 +599,20 @@ impl Paint<'_> {
         let (doc, m) = (self.doc, metrics());
         let panel = Rect::from_min_size(Pos2::new(self.x0, top), Vec2::new(self.panel_w, h));
         let p = lp.with_clip_rect(panel.intersect(lp.clip_rect()));
-        // The columns from the measured widths, once per lane.
-        let cols = Cols::for_doc(p.ctx(), self.panel_w, doc);
+        // The rows' texts first: the unit column is as wide as the unit text this lane shows now.
+        let texts = line_texts(doc, r, self.k_main);
+        let cols = Cols::for_units(p.ctx(), self.panel_w, doc, unit_chars_of(&texts));
         let mut y = top + m.top;
         let mut first = None;
-        // `lane_stats` scans a computed channel's series: once per member, its lines reuse the tuple.
-        let mut cached: Option<(ChanKey, _)> = None;
-        for line in lines(doc, r) {
-            if cached.as_ref().map(|c| c.0) != Some(line.member) {
-                cached = Some((line.member, lane_stats(doc, &line.member, self.k_main)));
-            }
-            let (name, unit, _, maxv, minv, rms, a1, val) = cached.as_ref().map(|c| c.1.clone()).expect("just set");
+        for LineText { line, name, value } in texts {
             let rect = match line.stat {
                 None => {
                     let (short, _) = cut_to(p.ctx(), &name, m.font.size, cols.name_w(&m));
-                    self.row_text(&p, &m, &cols, y, (&short, m.name_font_in(p.ctx()), doc.name_color_of(line.member)), number_unit(val, &unit), cols.value_room)
+                    self.row_text(&p, &m, &cols, y, (&short, m.name_font_in(p.ctx()), doc.name_color_of(line.member)), value, cols.value_room)
                 }
                 Some(s) => {
-                    let v = match s {
-                        Stat::Rms => rms,
-                        Stat::H1 => a1,
-                        Stat::Min => minv,
-                        Stat::Max => maxv,
-                    };
                     let fitted = stat_fit(p.ctx(), &cols, s);
-                    self.row_text(&p, &m, &cols, y, (&fitted.label, FontId::new(fitted.size, FontFamily::Monospace), theme::TEXT), number_unit(v, &unit), fitted.room)
+                    self.row_text(&p, &m, &cols, y, (&fitted.label, FontId::new(fitted.size, FontFamily::Monospace), theme::TEXT), value, fitted.room)
                 }
             };
             if line.stat.is_none() {
@@ -722,25 +759,25 @@ mod tests {
             }
             let vchars = value_chars(doc);
             let narrow = panel_width_in(doc, 600.0);
-            let cols = Cols::for_doc(&ctx, narrow, doc);
+            let rows = crate::lanes::lane_layout(doc, app.y_analog);
+            let cols = Cols::for_units(&ctx, narrow, doc, lane_unit_chars(doc, &rows[1], 0));
             assert!(cols.value_room < vchars, "the value column is cut in a narrow panel: {}", cols.value_room);
-            assert_eq!(Cols::for_doc(&ctx, panel_width(doc), doc).value_room, vchars, "not in a wide one");
+            assert_eq!(Cols::for_units(&ctx, panel_width(doc), doc, lane_unit_chars(doc, &rows[1], 0)).value_room, vchars, "not in a wide one");
             // The value column is cut before the name has less than two characters (down to one character of value).
             for panel in [narrow, panel_width_in(doc, 900.0), panel_width_in(doc, 1200.0)] {
-                let c = Cols::for_doc(&ctx, panel, doc);
+                let c = Cols::for_units(&ctx, panel, doc, lane_unit_chars(doc, &rows[1], 0));
                 assert!(c.value_room == 1 || c.name_w(&m) >= c.cells(NAME_LEAST) - 0.01, "panel {panel}: {c:?}");
             }
-            let five = Cols::for_doc(&ctx, panel_width(doc), doc);
+            let five = Cols::for_units(&ctx, panel_width(doc), doc, lane_unit_chars(doc, &rows[1], 0));
             assert_eq!(five.cut_number(&ctx, "-123.4567", 5), ("-123…".to_owned(), true));
             assert_eq!(five.cut_number(&ctx, "-1.2", 5), ("-1.2".to_owned(), false));
             // The tooltip of the value column carries the full text; the name column has none (its own tip).
-            let rows = crate::lanes::lane_layout(doc, app.y_analog);
-            let tip_at = |x: f32, y: f32| cut_value_tip(doc, &rows[1], &ctx, (x, y), narrow, 0);
+            let tip_at = |x: f32, y: f32| cut_value_tip(doc, &rows[1], &ctx, (x, y), narrow, 0, lane_unit_chars(doc, &rows[1], 0));
             let y = m.top + m.row * 0.5;
             let tip = tip_at(narrow - m.pad_x - 2.0, y);
             assert!(tip.as_ref().is_some_and(|t| !t.contains('…')), "{tip:?}");
             assert_eq!(tip_at(1.0, y), None);
-            assert_eq!(cut_value_tip(doc, &rows[0], &ctx, (narrow - 4.0, y), panel_width(doc), 0), None, "a wide panel cuts nothing");
+            assert_eq!(cut_value_tip(doc, &rows[0], &ctx, (narrow - 4.0, y), panel_width(doc), 0, lane_unit_chars(doc, &rows[0], 0)), None, "a wide panel cuts nothing");
         });
         crate::dpi::set(96);
     }
@@ -760,16 +797,17 @@ mod tests {
             assert_eq!(vchars, VALUE_CHARS_E);
             let layout = crate::lanes::lane_layout(&doc, 150.0);
             let r = layout.iter().find(|r| r.has(ChanKey::Analog(0))).expect("channel 0's lane");
+            let uw = lane_unit_chars(&doc, r, k);
             let mut checked = 0;
             let mut label_cut_seen = false;
             for view_w in (60..=3000).step_by(10) {
                 let panel = panel_width_in(&doc, view_w as f32);
-                let cols = Cols::for_doc(&ctx, panel, &doc);
+                let cols = Cols::for_units(&ctx, panel, &doc, lane_unit_chars(&doc, r, k));
                 for (i, line) in lines(&doc, r).iter().enumerate() {
                     let Some(s) = line.stat else { continue };
                     let fit = stat_fit(&ctx, &cols, s);
                     let y = m.top + m.row * (i as f32 + 0.5);
-                    label_cut_seen |= fit.label_cut && cut_stat_tip(&doc, r, &ctx, y, panel) == Some(tr(s.key()));
+                    label_cut_seen |= fit.label_cut && cut_stat_tip(&doc, r, &ctx, y, panel, uw) == Some(tr(s.key()));
                     let (.., maxv, minv, rms, a1, _) = lane_stats(&doc, &line.member, k);
                     let v = match s {
                         Stat::Rms => rms,
@@ -784,16 +822,16 @@ mod tests {
                     // The stat column starts right of the name rows' one; the tip begins at the stat column's edge.
                     let edge = cols.number_left(fit.room);
                     assert!(edge > cols.number_left(cols.value_room) + 1.0);
-                    let tip = cut_value_tip(&doc, r, &ctx, (edge + 0.5, y), panel, k);
+                    let tip = cut_value_tip(&doc, r, &ctx, (edge + 0.5, y), panel, k, uw);
                     assert!(tip.as_ref().is_some_and(|t| t.starts_with(&n)), "view {view_w}, {s:?}: {tip:?}");
-                    assert_eq!(cut_value_tip(&doc, r, &ctx, (edge - 1.0, y), panel, k), None, "view {view_w}, {s:?}: left of the stat column");
+                    assert_eq!(cut_value_tip(&doc, r, &ctx, (edge - 1.0, y), panel, k, uw), None, "view {view_w}, {s:?}: left of the stat column");
                     checked += 1;
                 }
             }
             assert!(checked > 0, "a stat number cut in a column narrower than the name rows' was found");
             assert!(label_cut_seen, "the narrowest panels cut the label, whose tip is the full label");
             let first_stat = lines(&doc, r).iter().position(|l| l.stat.is_some()).expect("stat rows on");
-            assert_eq!(cut_stat_tip(&doc, r, &ctx, m.top + m.row * (first_stat as f32 + 0.5), panel_width(&doc)), None, "a wide panel cuts no label");
+            assert_eq!(cut_stat_tip(&doc, r, &ctx, m.top + m.row * (first_stat as f32 + 0.5), panel_width(&doc), uw), None, "a wide panel cuts no label");
         });
         crate::dpi::set(96);
     }
@@ -905,7 +943,9 @@ mod tests {
                         let layout = crate::lanes::lane_layout(doc, 150.0);
                         let analog = layout.iter().find(|r| r.has(ChanKey::Analog(0))).expect("channel 0's lane").clone();
                         let discrete = layout.iter().find(|r| r.key == ChanKey::Digital(0)).expect("the first discrete lane").clone();
-                        let lanes = [(analog, false), (discrete, true)];
+                        // A merged lane too: its members' units differ (the right edge and the shared column are checked).
+                        let merged = crate::lanes::Row { members: vec![ChanKey::Analog(1), ChanKey::Analog(0)], ..analog.clone() };
+                        let lanes = [(analog, false), (discrete, true), (merged, false)];
                         let mut panels: Vec<f32> = (60..=3000).map(|v| panel_width_in(doc, v as f32)).collect();
                         panels.dedup();
                         for (panel, lane, rows) in paint_sweep(&ctx, doc, *k, &lanes, &panels) {
@@ -919,6 +959,10 @@ mod tests {
                                 // A name / label row: [left text, number, unit]; the left text keeps the gap.
                                 if !lanes[lane].1 && row.len() == 3 && row[1].1.left() - row[0].1.right() < m.gap - 0.01 {
                                     fails.push((group("no gap"), what()));
+                                }
+                                // The unit is never clipped by the panel's edge: it ends inside the padding.
+                                if !lanes[lane].1 && row.len() == 3 && row[2].1.right() > panel - m.pad_x + 0.6 {
+                                    fails.push((group("past the right padding"), what()));
                                 }
                             }
                         }
@@ -996,9 +1040,8 @@ mod tests {
         crate::dpi::set(96);
     }
 
-    /// The unit column is as wide as the record's widest unit can be, so the gap between the last text and the panel's
-    /// right edge is the padding and at most one character (the demo's units are one letter and a prefix), not the
-    /// four-character reserve it was (a wide empty band at a large display and channel-area scale).
+    /// The gap between the last text and the panel's right edge is the padding and the characters of the unit column
+    /// this unit leaves unused (the lane's longest unit sets the column), never the four-character reserve it was.
     #[test]
     fn the_right_gap_of_the_values_is_small_at_every_scale() {
         for (dpi, zoom) in [(96u32, 1.0f32), (158, 1.5), (158, 2.0)] {
@@ -1012,7 +1055,7 @@ mod tests {
                     let analog = layout.iter().find(|r| r.has(ChanKey::Analog(0))).expect("channel 0's lane").clone();
                     let panel = panel_width(doc);
                     let rows = paint_sweep(&ctx, doc, *k, &[(analog, false)], &[panel]).remove(0).2;
-                    let u = unit_chars(doc);
+                    let u = lane_unit_chars(doc, &layout.iter().find(|r| r.has(ChanKey::Analog(0))).expect("lane").clone(), *k);
                     for (ri, row) in rows.iter().enumerate().filter(|(_, r)| r.len() == 3) {
                         let gap = panel - row[2].1.right();
                         let unit_len = row[2].0.chars().count();
@@ -1025,6 +1068,109 @@ mod tests {
                 }
                 let demo = &sweep_docs()[0].0;
                 assert!(unit_chars(demo) < UNIT_CHARS, "the demo's units are shorter than the old four-character reserve");
+                assert!(lane_unit_chars(demo, &crate::lanes::lane_layout(demo, 150.0)[0], sweep_docs()[0].1) <= unit_chars(demo));
+            });
+        }
+        crate::dpi::set(96);
+    }
+
+    /// A copy of the demo with channel 0 in `u0` and channel 1 in `u1` (their samples scaled by `f0` / `f1`), every stat
+    /// row on, and the lanes of both.
+    fn two_unit_doc(u0: &str, f0: f64, u1: &str, f1: f64) -> (Doc, usize, Vec<crate::lanes::Row>) {
+        let mut osc = crate::app::demo_record("en").expect("the demo record");
+        for (i, (u, f)) in [(u0, f0), (u1, f1)].into_iter().enumerate() {
+            osc.analog[i].unit = u.into();
+            osc.analog[i].raw_unit = u.into();
+            osc.analog[i].samples.iter_mut().for_each(|v| *v *= f);
+        }
+        let mut doc = Doc::new(osc, "synthetic".into());
+        for c in &mut doc.chans {
+            c.stats = crate::app::StatRows { rms: true, a1: true, minmax: true };
+        }
+        let k = doc.osc.sample_count() / 3 + 7;
+        let layout = crate::lanes::lane_layout(&doc, 150.0);
+        let lanes: Vec<_> = (0..2).map(|i| layout.iter().find(|r| r.has(ChanKey::Analog(i))).expect("lane").clone()).collect();
+        (doc, k, lanes)
+    }
+
+    /// A lane's unit column is as wide as the unit text that lane shows now: a lane in «мА»-like two-character units
+    /// and one in one-letter units get different columns, and a one-letter lane's right gap is the padding (plus at most
+    /// the half character) at 100 %, 165 % and 165 % × 150 %, with no room reserved for a prefix it does not have.
+    #[test]
+    fn a_lanes_unit_column_is_as_wide_as_its_own_unit() {
+        // Find scales that give channel 0 a prefixed unit (two characters) and channel 1 a bare one-letter unit.
+        let mut found = None;
+        'search: for e0 in -6..=6 {
+            for e1 in -6..=6 {
+                let (doc, k, lanes) = two_unit_doc("A", 10f64.powi(e0), "V", 10f64.powi(e1));
+                let (u0, u1) = (lane_unit_chars(&doc, &lanes[0], k), lane_unit_chars(&doc, &lanes[1], k));
+                if u0 == 2 && u1 == 1 && lanes[0].key != lanes[1].key {
+                    found = Some((10f64.powi(e0), 10f64.powi(e1)));
+                    break 'search;
+                }
+            }
+        }
+        let (f0, f1) = found.expect("a scale with a two-character unit lane and a one-letter unit lane");
+        for (dpi, zoom) in [(96u32, 1.0f32), (158, 1.0), (158, 1.5)] {
+            crate::dpi::set(dpi);
+            crate::dpi::with_zoom(zoom, || {
+                let ctx = fonts_ctx();
+                let m = metrics();
+                let cell = mono_w(&ctx, "0", m.font.size);
+                let (doc, k, lanes) = two_unit_doc("A", f0, "V", f1);
+                let panel = panel_width(&doc);
+                let c0 = Cols::for_units(&ctx, panel, &doc, lane_unit_chars(&doc, &lanes[0], k));
+                let c1 = Cols::for_units(&ctx, panel, &doc, lane_unit_chars(&doc, &lanes[1], k));
+                assert!((c1.unit_left - c0.unit_left - cell).abs() < 0.6, "{dpi} dpi, zoom {zoom}: one character apart: {} / {}", c0.unit_left, c1.unit_left);
+                let painted = paint_sweep(&ctx, &doc, k, &[(lanes[0].clone(), false), (lanes[1].clone(), false)], &[panel]);
+                for (_, j, rows) in &painted {
+                    let lane_u = rows.iter().filter(|r| r.len() == 3).map(|r| r[2].0.chars().count()).max().expect("value rows");
+                    for row in rows.iter().filter(|r| r.len() == 3) {
+                        let gap = panel - row[2].1.right();
+                        let own = row[2].0.chars().count();
+                        assert!(gap <= m.pad_x + cell * (lane_u - own) as f32 + 0.6, "{dpi} dpi, zoom {zoom}, lane {j}: gap {gap}, {:?}", row[2].0);
+                        if *j == 1 {
+                            assert_eq!(lane_u, 1);
+                            assert!(gap <= m.pad_x + cell * 0.5 + 0.6, "{dpi} dpi, zoom {zoom}: a one-letter lane: {gap}");
+                        }
+                    }
+                }
+            });
+        }
+        crate::dpi::set(96);
+    }
+
+    /// A merged lane whose rows carry units of different lengths (the one-letter channel first, then a four-character
+    /// unit, the most a readout shows): on every row the unit text is whole, ends inside the padding, starts where the
+    /// other rows' units start, and the number is clear of it. The column is the longest unit of the lane, never the
+    /// first row's.
+    #[test]
+    fn a_long_unit_fits_its_column_uncut_in_a_merged_lane() {
+        for (dpi, zoom) in [(96u32, 1.0f32), (158, 1.0), (158, 1.5)] {
+            crate::dpi::set(dpi);
+            crate::dpi::with_zoom(zoom, || {
+                let ctx = fonts_ctx();
+                let m = metrics();
+                let (doc, k, lanes) = two_unit_doc("abcd", 1.0, "V", 1.0);
+                // The «V» channel first, the long unit second.
+                let merged = crate::lanes::Row { members: vec![ChanKey::Analog(1), ChanKey::Analog(0)], ..lanes[0].clone() };
+                let texts = line_texts(&doc, &merged, k);
+                let units: Vec<usize> = texts.iter().filter_map(|t| t.value.as_ref()).map(|(_, u)| u.chars().count()).collect();
+                assert!(units[0] < 4 && units.contains(&4), "a short unit first, then the long one: {units:?}");
+                assert_eq!(lane_unit_chars(&doc, &merged, k), 4);
+                for panel in [panel_width(&doc), crate::dpi::zs(PANEL_MIN)] {
+                    let rows = paint_sweep(&ctx, &doc, k, &[(merged.clone(), false)], &[panel]).remove(0).2;
+                    let mut left = None;
+                    for (row, t) in rows.iter().zip(&texts) {
+                        assert_eq!(row.len(), 3, "{dpi} dpi, panel {panel}: {row:?}");
+                        let want = &t.value.as_ref().expect("a value").1;
+                        assert_eq!(&row[2].0, want, "the unit is whole");
+                        assert!(row[2].1.right() <= panel - m.pad_x + 0.6, "{dpi} dpi, zoom {zoom}, panel {panel}: past the padding: {row:?}");
+                        assert!(row[1].1.right() <= row[2].1.left() + 0.01, "the number is clear of the unit: {row:?}");
+                        let l = *left.get_or_insert(row[2].1.left());
+                        assert!((row[2].1.left() - l).abs() < 0.6, "one unit column on every row: {} / {l}", row[2].1.left());
+                    }
+                }
             });
         }
         crate::dpi::set(96);
