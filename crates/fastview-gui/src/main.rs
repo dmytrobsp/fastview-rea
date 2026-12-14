@@ -7375,8 +7375,8 @@ mod window_tests {
                     d.selection.clear();
                     if i == a {
                         d.selection = [ChanKey::Analog(0)].into_iter().collect();
-                        let pos = d.first + 40;
-                        d.comments.push(comments::Comment::new(comments::CommentKind::Moment { pos }));
+                        let (from, to) = (d.first, d.first + d.osc.time.len().saturating_sub(d.first + 1));
+                        d.comments.push(comments::Comment::new(comments::CommentKind::Level { chan: ChanKey::Analog(0), value: 0.0, from, to }));
                     }
                 }
                 w.idle(3);
@@ -7403,24 +7403,53 @@ mod window_tests {
             assert!(w.app.lane_menu.is_none(), "{case}: picked and closed");
             assert_ne!(w.app.docs[a].chans[0].on_freq, fa, "{case}: the active document took the command");
             assert_eq!(w.app.docs[o].chans[0].on_freq, fo, "{case}: the other group's document did not");
-            // A comment menu, the comment only in the active document: it stays open (the other view finds no such comment).
+            // A level comment only in the active document, its menu opened by a right-click on the level line in
+            // the active view: it stays open and its command (Lock, the second row) acts on that record only.
             let (mut w, a) = setup();
+            let o = 1 - a;
+            let (_, client) = w.app.view_rects.expect("the active group's view");
+            let x = client.left() + 300.0;
+            let mut at = None;
+            let mut y = client.top() + 2.0;
+            while y < client.top() + rows[0].h {
+                w.run(vec![egui::Event::PointerMoved(Pos2::new(x, y))]);
+                w.idle(1);
+                if w.app.docs[a].comment_hot == Some(0) {
+                    at = Some(Pos2::new(x, y));
+                    break;
+                }
+                y += 2.0;
+            }
+            let at = at.expect("the level line is found under the pointer");
+            w.press(Secondary, at, at);
+            assert!(matches!(w.app.lane_menu.map(|m| m.kind), Some(lanes::LaneMenuKind::Comment(0))), "{case}: the comment menu opened");
+            w.idle(4);
+            assert!(w.app.lane_menu.is_some(), "{case}: the comment menu stays open");
+            w.key(egui::Key::ArrowDown);
+            w.key(egui::Key::ArrowDown);
+            w.key(egui::Key::Enter);
+            w.idle(3);
+            assert!(w.app.lane_menu.is_none(), "{case}: the comment command picked and closed");
+            assert!(w.app.docs[a].comments[0].locked, "{case}: the active record took the comment command");
+            assert!(w.app.docs[o].comments.is_empty(), "{case}: the other record has no comment");
+            // The menu open, the active document moved to the other group (a keyboard switch): it closes, and Enter
+            // runs nothing.
+            let (mut w, a) = setup();
+            let o = 1 - a;
             w.app.lane_menu_serial += 1;
             let doc = w.app.docs[a].serial;
-            w.app.lane_menu = Some(lanes::LaneMenu { serial: w.app.lane_menu_serial, doc, pos: client.center(), kind: lanes::LaneMenuKind::Comment(0) });
-            w.idle(5);
-            assert!(w.app.lane_menu.is_some(), "{case}: the comment menu stays open");
-            // Its document switched away from: the menu closes.
-            let other = 1 - a;
-            w.app.active = Some(other);
-            w.app.touch_front();
-            w.idle(1);
-            // The document is still in front of its own group: the menu stays.
-            assert!(w.app.lane_menu.is_some(), "{case}: still a group's front document");
-            // Put a second record over it in its group, then close it.
-            w.app.move_to_group(other, w.app.docs[a].mdi_group);
+            w.app.lane_menu = Some(lanes::LaneMenu { serial: w.app.lane_menu_serial, doc, pos: client.center(), kind: lanes::LaneMenuKind::Channels });
             w.idle(3);
-            assert!(w.app.lane_menu.is_none(), "{case}: no longer a front document: closed");
+            assert!(w.app.lane_menu.is_some(), "{case}: open while its document is the active one");
+            let (fa, fo) = (w.app.docs[a].chans[0].on_freq, w.app.docs[o].chans[0].on_freq);
+            w.app.active = Some(o);
+            w.app.touch_front();
+            w.idle(2);
+            assert!(w.app.lane_menu.is_none(), "{case}: the active document moved to the other group: closed");
+            w.key(egui::Key::Enter);
+            w.idle(2);
+            assert_eq!((w.app.docs[a].chans[0].on_freq, w.app.docs[o].chans[0].on_freq), (fa, fo), "{case}: Enter ran nothing");
+            // Its document closed.
             let (mut w, a) = setup();
             w.app.lane_menu_serial += 1;
             let doc = w.app.docs[a].serial;
@@ -7430,6 +7459,15 @@ mod window_tests {
             w.app.active = Some(0);
             w.idle(3);
             assert!(w.app.lane_menu.is_none(), "{case}: its document closed: closed");
+            // The last document closed with a menu open: no stale menu is left.
+            let (mut w, a) = setup();
+            w.app.lane_menu_serial += 1;
+            let doc = w.app.docs[a].serial;
+            w.app.lane_menu = Some(lanes::LaneMenu { serial: w.app.lane_menu_serial, doc, pos: client.center(), kind: lanes::LaneMenuKind::Channels });
+            w.app.docs.clear();
+            w.app.active = None;
+            w.idle(2);
+            assert!(w.app.lane_menu.is_none(), "{case}: no document left: no menu");
         }
     }
 
