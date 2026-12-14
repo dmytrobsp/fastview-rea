@@ -178,3 +178,29 @@ the unit split).
 ## The maintainer's approval (2026-12-10)
 
 The revised design was approved («Затверджую, починай»).
+
+## Deviations recorded while building
+
+- 2026-12-10, unit A1: the print plan's width is the view's width less the scroll bars the view would have **at 100 %**
+  (one shared function decides the bars for screen and plan), so a page printed today at 100 % is unchanged and no
+  screen bar at another scale or zoom changes it (§3.4 said "without the vertical bar").
+- 2026-12-11, unit D: sample marks show while `25·f > zs(4)` (strictly greater: at 100 % exactly today's `f > 0.16`).
+- 2026-12-11, unit D: the device-pixel thresholds of §2 use `zs` only; off Windows (egui's `pixels_per_point` ≠ 1, e.g.
+  1.25 / 1.5 on Linux) a `zs(1)` pen is not a whole number of device pixels — as before this work; a follow-up issue.
+- 2026-12-11, the maintainer (after the 165 % ruler screenshots), **replacing Q1**: the time axis scales too. The
+  horizontal scale (pixels per sample) and the ruler's tick pitch follow the work-area scale `k·zoom` (display scale ×
+  item 35), so the ruler, its labels and the grid look the same at every scale (the same label stride as at 100 %), and a
+  shorter span of the record fits the view; buttons 34 / 37 change the time scale as before. Print is unchanged (under
+  `with_dpi(96)` the factor is 1).
+- 2026-12-11, unit time-scale (review): a new view's default time scale stays the fit at 25 px per sample, as at 100 %
+  (zoom-out still reaches the whole record at the current scale), so a fresh view prints the same page at every scale.
+  Because print paints at 25 px per sample over the view's width, at a work-area scale `k·zoom` ≠ 1 the printed page
+  covers `k·zoom` times the span the screen shows (the rest from past the view's right edge); the stored `View/XScale`
+  does not depend on the scale. To be shown to the maintainer.
+- 2026-12-11, the maintainer, **replacing "print never changes"** (Goal 3, §3.4 and the lines above about print): the
+  printed channel pages follow what the user chose on screen — the channel-area scale (item 35), the time scale, the
+  per-lane heights and the panel width the user dragged — but not the Windows display scale, so a record prints the same
+  on any PC. The print settings get a checkbox «Print at 100 %» (off by default; remembered with the other print
+  settings): when on, the page is printed as before this decision (item 35 = 100 %, the automatic panel width, the
+  lanes' heights without their per-lane factors — the view's vertical and time scales stay — and 25 px per sample). The diagram pages are not affected (item 35 does not
+  scale them).

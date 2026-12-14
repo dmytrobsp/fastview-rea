@@ -438,3 +438,29 @@ vertical separators between the ribbon's groups, as drawn (§1).
   while on, as before.
 - 2026-12-10: a group's marker shows while any member has the function on; its click turns it off on every member.
 - 2026-12-11 (final review): §3.1's "16 characters at 274" no longer holds with the measured columns; the name gets the width the value and unit columns leave, cut with "…" and a tooltip as before.
+- 2026-12-11, the maintainer (after the 165 % screenshots): (1) narrow windows collapse groups before shrinking buttons —
+  first «Діаграми» becomes one big drop-down button labelled «Діаграми» (its four diagrams in the list); «Канали» and
+  «Створити» stay big while they fit; buttons shrink only when collapsing is not enough (§1's narrow-window steps change
+  accordingly); (2) the title bar has the standard Windows caption height (the system caption metrics at the current
+  DPI, like other Windows programs), not the drawing's 49 pt scaled with the display.
+- 2026-12-11, the maintainer: (1) channel names in a bold face (Roboto Mono Bold, OFL, added to the bundled fonts);
+  (2) a smaller gap between the values and the panel's right edge (no wide empty band at large scales); (3) lanes are
+  resized with the mouse like windows: dragging a lane's bottom border changes that lane's height (the per-lane height
+  factor), or the heights of all selected lanes together when several are selected; (4) dragging the channel panel's
+  right edge changes the panel width for all lanes at once (persisted as a view setting, in 100 % units; the 40 % cap and
+  the plot's 60 % stay); header text size follows only the display scale and item 35, not the lane height.
+- 2026-12-11, the maintainer: lanes can be reordered by dragging. Dropping a dragged lane ON another lane's middle merges
+  them as today; dropping it BETWEEN lanes (near a border, with an insertion line shown) moves it there, including above
+  the first and below the last lane; several selected lanes move together keeping their order; the order is saved with
+  the other view state (`.set`).
+- 2026-12-11, the maintainer: printing follows the user's on-screen choices (item 35, the time scale, the dragged lane
+  heights and panel width; not the Windows display scale), with a «Print at 100 %» checkbox in the print settings; the
+  details are in the display-scaling design's last deviation line.
+- 2026-12-11, the maintainer (after the narrow-window screenshot), **replacing the shrink step**: the big buttons
+  («Файл», «Канали», «Створити», «Аналіз РЗА») never shrink. In a narrow window «Діаграми» collapses into one drop-down;
+  if the ribbon still does not fit, it scrolls: the arrows at both ends, and the mouse wheel over the ribbon.
+  «Редагування» does not collapse, so «Створити» stays a big button (the controller's reading of the maintainer's
+  "«Канали» and «Створити» stay big", 2026-12-14).
+- 2026-12-14, the maintainer (after the final screenshots): the gap to the right of the values is made smaller. A lane's
+  unit column is as wide as the unit text that lane shows now (with its current prefix), so the units always fit; the
+  values of different lanes need not line up, and a column may change width when the prefix changes.
