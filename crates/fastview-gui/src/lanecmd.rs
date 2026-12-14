@@ -334,6 +334,17 @@ impl Doc {
         own.unwrap_or(NAME_COLOR)
     }
 
+    /// The colour of a discrete channel's bar (#409): the colour the curve-colour command gave it, else [`NAME_COLOR`]
+    /// (black). A pasted discrete channel (a computed one) has its own custom colour the same way.
+    pub fn bar_color_of(&self, k: ChanKey) -> Color32 {
+        match k {
+            ChanKey::Digital(i) => self.dig(i).color,
+            ChanKey::Computed(j) => self.computed.get(j).filter(|c| c.custom_color).map(|c| c.color),
+            ChanKey::Analog(_) => None,
+        }
+        .unwrap_or(NAME_COLOR)
+    }
+
     /// The name colour the dialog starts from: the first selected channel's (in the dialog's row order).
     pub fn first_selected_name_color(&self) -> Option<Color32> {
         crate::chandlg::rows(self).into_iter().find(|k| self.selection.contains(k)).map(|k| self.name_color_of(k))

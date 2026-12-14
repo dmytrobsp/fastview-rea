@@ -260,9 +260,9 @@ impl OscView<'_> {
             Lane::Digital(i) => {
                 let s = &doc.osc.digital[*i].samples;
                 let span = crate::lanecmd::digital_bar_span(top);
-                // A solid bar in the name colour where the signal is 1 (the accent on a selected row), nothing
+                // A solid bar in the channel's curve colour (black by default) where the signal is 1 (the accent on a selected row), nothing
                 // where it is 0; transition ticks when zoomed out (design §3.2).
-                let fill = self.bar_color(doc.name_color_of(*lane), r.selected(doc));
+                let fill = self.bar_color(doc.bar_color_of(*lane), r.selected(doc));
                 // The display cache: inverted with the flag (`0x428490`).
                 let on = |k: usize| doc.dig_on(*i, k);
                 // The run ends and the ticks are whole pixels of the channel area's scale (design §2).
@@ -373,7 +373,7 @@ impl OscView<'_> {
         let left = self.left;
         let span = crate::lanecmd::digital_bar_span(top);
         let n = d.samples.len();
-        let fill = self.bar_color(self.doc.name_color_of(ChanKey::Computed(j)), selected);
+        let fill = self.bar_color(self.doc.bar_color_of(ChanKey::Computed(j)), selected);
         let k = t.first(self.first);
         let end = t.digital_end(n, self.first, k, self.f, self.right - self.left);
         let xs = t.xs(k, end, self.first, self.f);
@@ -386,7 +386,7 @@ impl OscView<'_> {
         paste_icon(pp, Pos2::new(left - crate::dpi::zs(3.0), top + crate::lanecmd::digital_row_h() - crate::dpi::zs(19.0)), false);
     }
 
-    /// A discrete bar's colour: the row's name colour, the accent on a selected row (never in a print).
+    /// A discrete bar's colour: the channel's own, the accent on a selected row (never in a print).
     fn bar_color(&self, name: Color32, selected: bool) -> Color32 {
         if selected && !self.print { crate::theme::ACCENT } else { name }
     }
@@ -1688,7 +1688,7 @@ impl App {
             if !menu_busy && hover.is_some_and(|p| name_rect.contains(p) && p.y >= top && p.y < top + h) {
                 // A cut name: the full text in a tooltip (the name's own rectangle is the shown, cut text).
                 let name = lane_stats(doc, lane, doc.main_cursor).0;
-                if crate::laneheader::shown_name(ui.ctx(), doc, *lane, is_discrete(doc, r), &name, left_w, unit_w()).1 {
+                if crate::laneheader::shown_name(ui.ctx(), doc, *lane, is_discrete(doc, r), &name, left_w, unit_w(), doc.main_cursor).1 {
                     cut_hover = Some(name);
                 }
             }
@@ -5466,7 +5466,7 @@ mod menu_tests {
         let id = h.doc().osc.analog[0].id.clone();
         let rows = lane_layout(h.doc(), h.app.y_analog);
         let uw = crate::laneheader::lane_unit_chars(h.doc(), rows.iter().find(|r| r.has(ChanKey::Analog(0))).expect("lane"), h.doc().main_cursor);
-        let cut = crate::laneheader::shown_name(&h.ctx, h.doc(), ChanKey::Analog(0), false, &id, h.app.view_left, uw).0;
+        let cut = crate::laneheader::shown_name(&h.ctx, h.doc(), ChanKey::Analog(0), false, &id, h.app.view_left, uw, h.doc().main_cursor).0;
         let named = |h: &Harness| texts(h).into_iter().find(|(s, ..)| *s == cut).map(|t| t.1);
         assert_eq!(named(&h), Some(crate::theme::TEXT));
         h.app.active_doc_mut().unwrap().chans[0].name_color = Some(Color32::from_rgb(9, 8, 7));
@@ -5504,6 +5504,32 @@ mod menu_tests {
         h.app.active_doc_mut().unwrap().dig_mut(0).invert = true;
         h.frame(vec![]);
         assert!(texts(&h).iter().any(|(s, ..)| s == "−"));
+    }
+
+    /// #409: the curve-colour command colours a discrete channel's bar (black by default); the name colour does not.
+    #[test]
+    fn the_curve_colour_command_colours_a_discrete_bar() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let li = rows.iter().position(|r| matches!(r.key, ChanKey::Digital(0))).expect("a discrete row");
+        let k_on = (0..h.doc().osc.sample_count()).find(|&k| h.doc().dig_on(0, k)).expect("on somewhere");
+        h.app.active_doc_mut().unwrap().main_cursor = k_on;
+        h.frame(vec![]);
+        let top = lane_top(&h, li);
+        let bars = |h: &Harness, col: Color32| h.shapes.iter().filter(|c| matches!(&c.shape, Shape::Rect(r) if r.fill == col && r.rect.height() == 22.0 && r.rect.top() >= top && r.rect.bottom() <= top + 47.0)).count();
+        assert!(bars(&h, crate::theme::TEXT) > 0, "black by default");
+        let blue = Color32::from_rgb(10, 60, 200);
+        h.app.active_doc_mut().unwrap().selection = [ChanKey::Digital(0)].into_iter().collect();
+        h.app.active_doc_mut().unwrap().set_name_color_selected(Color32::from_rgb(200, 10, 10));
+        h.app.active_doc_mut().unwrap().selection.clear();
+        h.frame(vec![]);
+        assert!(bars(&h, crate::theme::TEXT) > 0 && bars(&h, Color32::from_rgb(200, 10, 10)) == 0, "the name colour leaves the bar alone");
+        h.app.active_doc_mut().unwrap().selection = [ChanKey::Digital(0)].into_iter().collect();
+        h.app.active_doc_mut().unwrap().set_color_selected(blue);
+        h.app.active_doc_mut().unwrap().selection.clear();
+        h.frame(vec![]);
+        assert!(bars(&h, blue) > 0 && bars(&h, crate::theme::TEXT) == 0, "the bar is in the curve colour");
     }
 
     /// The ruler sits directly under the last lane, and is pinned to the bottom when the lanes fill the view.

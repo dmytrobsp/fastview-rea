@@ -182,6 +182,8 @@ pub struct StatFit {
 const MIN_VALUE_ROOM: usize = 2;
 /// The least characters a name keeps beside the value column before the value column is cut.
 const NAME_LEAST: usize = 2;
+/// The characters kept free between a name's end and the value it shares the row with (#408), in the value font.
+pub const NAME_VALUE_GAP: usize = 2;
 /// A measuring tolerance (layout widths are sums of floats).
 const EPS: f32 = 1e-3;
 
@@ -228,6 +230,8 @@ pub struct Cols {
     /// beside it, fewer (at least 1) in a narrower panel.
     pub value_room: usize,
     vchars: usize,
+    /// The right edge of the text area from the panel's left (the panel's width less the padding).
+    right: f32,
 }
 
 impl Cols {
@@ -249,8 +253,9 @@ impl Cols {
         let n = vchars.max(uchars).max(NAME_LEAST).max(MIN_VALUE_ROOM).max(1);
         let cells: Vec<f32> = (0..=n).map(|k| if k == 0 { 0.0 } else { mono_w(ctx, &"0".repeat(k), m.font.size) }).collect();
         let unit_left = panel_w - m.pad_x - cells[uchars] - if half { cells[1] * 0.5 } else { 0.0 };
-        let value_room = (1..=vchars).rev().find(|&r| m.pad_x + cells[NAME_LEAST] + m.gap + cells[r] <= unit_left + EPS).unwrap_or(1);
-        Cols { cells, unit_left, value_room, vchars }
+        // A name keeps [`NAME_LEAST`] characters and the name-to-value gap beside the value column.
+        let value_room = (1..=vchars).rev().find(|&r| m.pad_x + cells[NAME_LEAST] + cells[NAME_VALUE_GAP.max(1)] + cells[r] <= unit_left + EPS).unwrap_or(1);
+        Cols { cells, unit_left, value_room, vchars, right: panel_w - m.pad_x }
     }
 
     /// The measured width of `n` characters of the value font.
@@ -263,9 +268,13 @@ impl Cols {
         self.unit_left - self.cells(room)
     }
 
-    /// The width a name row's name may take: from the left pad to the gap before the value column.
-    pub fn name_w(&self, m: &Metrics) -> f32 {
-        self.number_left(self.value_room) - m.gap - m.pad_x
+    /// The width a name row's name may take beside `number` (the row's value as the painter cuts it to the value
+    /// column): from the left pad to [`NAME_VALUE_GAP`] characters before the number's own left edge, so the gap is
+    /// never more than the two characters while the name is cut (#408). A row without a value has the whole text area.
+    pub fn name_w(&self, ctx: &egui::Context, m: &Metrics, number: Option<&str>) -> f32 {
+        let Some(n) = number else { return self.right - m.pad_x };
+        let shown = self.cut_number(ctx, n, self.value_room).0;
+        self.unit_left - mono_w(ctx, &shown, m.font.size) - self.cells(NAME_VALUE_GAP) - m.pad_x
     }
 
     /// A number cut with "…" to the measured width of `room` characters; whether it was cut.
@@ -295,21 +304,26 @@ pub fn stat_fit(ctx: &egui::Context, cols: &Cols, stat: Stat) -> StatFit {
 /// even "…" fits); whether it was cut (the tooltip then shows the full name). `unit_w` is the lane's unit column
 /// ([`lane_unit_chars`]; unused by a discrete row). A discrete row (`discrete`) has a
 /// one-character value and «−» after the name while inverted.
-pub fn shown_name(ctx: &egui::Context, doc: &Doc, key: ChanKey, discrete: bool, name: &str, panel_w: f32, unit_w: usize) -> (String, bool) {
+#[allow(clippy::too_many_arguments)]
+pub fn shown_name(ctx: &egui::Context, doc: &Doc, key: ChanKey, discrete: bool, name: &str, panel_w: f32, unit_w: usize, k_main: usize) -> (String, bool) {
     let m = metrics();
     let w = if discrete {
-        discrete_name_w(ctx, &m, &Cols::new(ctx, panel_w, 1), matches!(key, ChanKey::Digital(i) if doc.dig(i).invert))
+        discrete_name_w(ctx, &m, &Cols::new(ctx, panel_w, 1), panel_w, matches!(key, ChanKey::Digital(_)), matches!(key, ChanKey::Digital(i) if doc.dig(i).invert))
     } else {
-        Cols::for_units(ctx, panel_w, doc, unit_w).name_w(&m)
+        let st = lane_stats(doc, &key, k_main);
+        let number = number_unit(st.7, &st.1).map(|(n, _)| n);
+        Cols::for_units(ctx, panel_w, doc, unit_w).name_w(ctx, &m, number.as_deref())
     };
     cut_to(ctx, name, m.font.size, w)
 }
 
-/// The width a discrete row's name may take: the name rows' structure (the value column one character wide, the unit
-/// column kept free), less «−» and its half-character space while inverted.
-fn discrete_name_w(ctx: &egui::Context, m: &Metrics, cols: &Cols, inverted: bool) -> f32 {
+/// The width a discrete row's name may take in a panel `panel_w` wide: the whole text area less the one-character value
+/// at the right (when the row has one) and [`NAME_VALUE_GAP`] characters before it, less «−» and its half-character
+/// space while inverted.
+fn discrete_name_w(ctx: &egui::Context, m: &Metrics, cols: &Cols, panel_w: f32, has_value: bool, inverted: bool) -> f32 {
     let minus = if inverted { cols.cells(1) * 0.5 + mono_w(ctx, "−", m.font.size) } else { 0.0 };
-    cols.name_w(m) - minus
+    let value = if has_value { cols.cells(1) + cols.cells(NAME_VALUE_GAP) } else { 0.0 };
+    panel_w - 2.0 * m.pad_x - value - minus
 }
 
 /// One text row of a header: a member's name / value line (`stat` None) or one of its stat rows.
@@ -607,7 +621,7 @@ impl Paint<'_> {
         for LineText { line, name, value } in texts {
             let rect = match line.stat {
                 None => {
-                    let (short, _) = cut_to(p.ctx(), &name, m.font.size, cols.name_w(&m));
+                    let (short, _) = cut_to(p.ctx(), &name, m.font.size, cols.name_w(p.ctx(), &m, value.as_ref().map(|v| v.0.as_str())));
                     self.row_text(&p, &m, &cols, y, (&short, m.name_font_in(p.ctx()), doc.name_color_of(line.member)), value, cols.value_room)
                 }
                 Some(s) => {
@@ -653,7 +667,7 @@ impl Paint<'_> {
         let inverted = matches!(key, ChanKey::Digital(i) if doc.dig(i).invert);
         // The name's room from the measured widths: the value column one character wide, «−» after the name.
         let cols = Cols::new(p.ctx(), self.panel_w, 1);
-        let (short, _) = cut_to(p.ctx(), name, m.font.size, discrete_name_w(p.ctx(), &m, &cols, inverted));
+        let (short, _) = cut_to(p.ctx(), name, m.font.size, discrete_name_w(p.ctx(), &m, &cols, self.panel_w, has_value, inverted));
         let cy = top + h / 2.0;
         let rect = if short.is_empty() {
             Rect::from_min_size(Pos2::new(self.x0 + m.pad_x, cy - m.row / 2.0), Vec2::new(0.0, m.row))
@@ -766,7 +780,7 @@ mod tests {
             // The value column is cut before the name has less than two characters (down to one character of value).
             for panel in [narrow, panel_width_in(doc, 900.0), panel_width_in(doc, 1200.0)] {
                 let c = Cols::for_units(&ctx, panel, doc, lane_unit_chars(doc, &rows[1], 0));
-                assert!(c.value_room == 1 || c.name_w(&m) >= c.cells(NAME_LEAST) - 0.01, "panel {panel}: {c:?}");
+                assert!(c.value_room == 1 || c.name_w(&ctx, &m, Some(&"0".repeat(c.value_room))) >= c.cells(NAME_LEAST) - 0.01, "panel {panel}: {c:?}");
             }
             let five = Cols::for_units(&ctx, panel_width(doc), doc, lane_unit_chars(doc, &rows[1], 0));
             assert_eq!(five.cut_number(&ctx, "-123.4567", 5), ("-123…".to_owned(), true));
@@ -959,6 +973,23 @@ mod tests {
                                 // A name / label row: [left text, number, unit]; the left text keeps the gap.
                                 if !lanes[lane].1 && row.len() == 3 && row[1].1.left() - row[0].1.right() < m.gap - 0.01 {
                                     fails.push((group("no gap"), what()));
+                                }
+                                // #408: a name keeps at least two characters before the value it shares its row with (the next
+                                // text: the number, or a discrete row's 0 / 1), and a cut name leaves no more than the room of a
+                                // third character (nothing is wasted). The first row of the discrete lane and of the single
+                                // analog lane (lane 0); the narrowest panels, where the value column itself gives way, are
+                                // left to the old rule.
+                                let name_row = ri == 0 && lane < 2 && row.len() >= 2 && row[0].0 != "−" && panel >= crate::dpi::zs(PANEL_MIN) - 0.5;
+                                if name_row {
+                                    let two = mono_w(&ctx, "00", m.font.size);
+                                    let next = row.iter().skip(1).find(|t| t.0 != "−").map(|t| t.1.left()).expect("a value");
+                                    let end = if lanes[lane].1 { row.iter().take_while(|t| t.0 != "1" && t.0 != "0").last().map_or(row[0].1.right(), |t| t.1.right()) } else { row[0].1.right() };
+                                    if next - end < two - 0.6 {
+                                        fails.push((group("gap under two characters"), what()));
+                                    }
+                                    if row[0].0.ends_with('…') && row[0].0.chars().count() > 1 && next - end > two + mono_w(&ctx, "0", m.font.size) + 0.6 {
+                                        fails.push((group("gap wasted"), what()));
+                                    }
                                 }
                                 // The unit is never clipped by the panel's edge: it ends inside the padding.
                                 if !lanes[lane].1 && row.len() == 3 && row[2].1.right() > panel - m.pad_x + 0.6 {

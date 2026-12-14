@@ -2336,6 +2336,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #409: a discrete channel's bar colour is saved like an analog colour and read back; none stays default.
+    #[test]
+    fn a_discrete_bar_colour_survives_save_and_reopen() {
+        let dir = temp_dir("dig_color");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        let di = open(&mut app, &cfg);
+        let blue = egui::Color32::from_rgb(10, 60, 200);
+        assert!(app.docs[di].dig(0).color.is_none());
+        app.docs[di].selection = [ChanKey::Digital(0)].into_iter().collect();
+        app.docs[di].set_color_selected(blue);
+        app.track_settings();
+        assert!(app.save_active());
+        let mut back = App::new();
+        let bi = open(&mut back, &cfg);
+        assert_eq!(back.docs[bi].dig(0).color, Some(blue));
+        assert_eq!(back.docs[bi].bar_color_of(ChanKey::Digital(0)), blue);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn lane_heights_and_name_colours_survive_save_and_reopen_and_old_files_read_unchanged() {
         let dir = temp_dir("lanes_extra");
