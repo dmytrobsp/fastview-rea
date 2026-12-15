@@ -964,7 +964,15 @@ impl App {
         self.insts[pane].toolbar = Some(bar.response.rect);
         if let Some(c) = fire {
             let at = ui.ctx().pointer_latest_pos().unwrap_or_default();
+            let serial = self.diag.serial;
             self.diag_cmd(pane, c, at);
+            if self.diag.serial != serial {
+                if popmenu::click_ends_pass(ui.ctx()) {
+                    self.diag_menu_opened_in(ui.ctx().cumulative_pass_nr());
+                } else {
+                    self.diag.menu = None;
+                }
+            }
         }
     }
 
@@ -1239,8 +1247,19 @@ impl App {
         self.reset_planes(pane);
     }
 
-    /// The open diagram menu and the diagram dialogs, once per frame.
+    /// The open diagram menu and the diagram dialogs, once per frame. A menu opened in an outside window is drawn
+    /// in that window's pass ([`App::diagram_popup`]); the dialogs always in the main window (#156).
     pub fn diagram_overlays(&mut self, ctx: &egui::Context) {
+        if self.outside_diag_menu_here() {
+            self.diagram_popup(ctx);
+        }
+        self.pair_dialog_ui(ctx);
+        self.freq_dialog_ui(ctx);
+    }
+
+    /// The open diagram menu in the window whose pass `ctx` runs, and the press that closed one swallowed until
+    /// the buttons are up there.
+    pub(crate) fn diagram_popup(&mut self, ctx: &egui::Context) {
         if let Some(mut m) = self.diag.menu {
             let entries = self.menu_entries(&m);
             let out = popmenu::show(ctx, MENU_ID, &mut m.pm, &entries);
@@ -1255,8 +1274,6 @@ impl App {
         if self.diag.menu_eat && !ctx.input(|i| i.pointer.any_down()) {
             self.diag.menu_eat = false;
         }
-        self.pair_dialog_ui(ctx);
-        self.freq_dialog_ui(ctx);
     }
 
     /// Right-click / wheel bookkeeping shared by the windows: opens the
@@ -1269,9 +1286,23 @@ impl App {
             return;
         }
         if resp.secondary_clicked() && !self.diag.menu_eat {
+            // A menu open when this click's press came closes on it and swallows it, as when the press has a pass of
+            // its own (#156: an outside window's press and release often share one): not replaced.
+            // Only a menu of this window sees this press (one in another window stays as it is, as with two passes).
+            if (self.diag.menu.is_some() && self.outside_diag_menu_here() && resp.ctx.input(|i| i.pointer.any_pressed())) || !popmenu::click_ends_pass(&resp.ctx) {
+                return;
+            }
             if let Some(p) = resp.interact_pointer_pos() {
                 self.open_diag_menu(pane, MenuKind::Full, p);
+                self.diag_menu_opened_in(resp.ctx.cumulative_pass_nr());
             }
+        }
+    }
+
+    /// The diagram menu just opened was opened by a click in pass `pass` (`PopMenu::opened_in`).
+    fn diag_menu_opened_in(&mut self, pass: u64) {
+        if let Some(m) = self.diag.menu.as_mut() {
+            m.pm = m.pm.opened_in(pass);
         }
     }
 
@@ -3496,6 +3527,15 @@ mod tests {
             bar.right_click(150.0);
             let shown = texts(&bar.frame(vec![]).1);
             assert_eq!(shown, names, "horizontal {h}");
+            // Its press and release in one pass (an outside window's input): the menu all the same.
+            let mut bar = Bar::new(h, 2500);
+            let at = bar.at(150.0);
+            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+            bar.frame(vec![]);
+            bar.frame(vec![egui::Event::PointerMoved(at)]);
+            bar.frame(vec![ev(true), ev(false)]);
+            let shown = texts(&bar.frame(vec![]).1);
+            assert_eq!(shown, names, "one pass, horizontal {h}");
         }
     }
 

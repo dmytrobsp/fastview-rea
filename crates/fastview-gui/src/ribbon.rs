@@ -828,7 +828,8 @@ pub(crate) fn caption_buttons(ui: &mut egui::Ui) {
     let h = ui.available_height().max(s(22.0));
     let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
     ui.spacing_mut().item_spacing.x = 0.0;
-    let focused = ui.ctx().input(|i| i.viewport().focused.unwrap_or(true));
+    // An outside diagram window active keeps the main caption active (#156, decision 5).
+    let focused = ui.ctx().input(|i| i.viewport().focused.unwrap_or(true)) || crate::views::outside::active();
     for k in 0..3 {
         let (r, resp) = ui.allocate_exact_size(egui::vec2(caption_button_w(), h), egui::Sense::click());
         let close = k == 0;
@@ -1078,6 +1079,25 @@ mod tests {
             assert_eq!(fired, [Command::AreaScale(125)]);
             assert!(!open(&rig), "the choice closes the menu");
             assert_eq!(App::AREA_SCALES, [75, 100, 125, 150, 175, 200]);
+        });
+    }
+
+    /// The menu opened by a click on the field is first shown in the pass after the click: a second press on the
+    /// field in that pass (a fast double click on a slow frame) closes it, as with an idle pass between (#156: the
+    /// first-showing exemption is only for the press of the opening click, in its own pass).
+    #[test]
+    fn a_second_press_in_the_pass_after_the_opening_click_closes_the_scale_menu() {
+        let _g = i18n::isolate();
+        crate::dpi::with_zoom(1.0, || {
+            let mut rig = Rig::new(demo_app(), 1920.0);
+            let key = egui::Id::new(("fv_scale_menu", false));
+            let open = |rig: &Rig| rig.ctx.data(|d| d.get_temp::<crate::popmenu::PopMenu>(key)).is_some();
+            let at = rig.rect(35).center();
+            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            rig.frames(vec![vec![egui::Event::PointerMoved(at)], vec![ev(true), ev(false)]]);
+            assert!(open(&rig), "the click opens it");
+            rig.frames(vec![vec![ev(true)], vec![ev(false)], vec![]]);
+            assert!(!open(&rig), "the next pass's press closes it, its release does not reopen it");
         });
     }
 

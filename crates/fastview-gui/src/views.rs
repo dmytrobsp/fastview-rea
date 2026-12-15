@@ -7,6 +7,8 @@ use crate::i18n::tr;
 use crate::oscgeom::PixelLines;
 use eframe::egui;
 
+pub(crate) mod outside;
+
 /// Remember the offset from the frame's corner of the spot a first float
 /// opens at ([`App::float_origin`]).
 pub fn set_float_corner(ctx: &egui::Context, corner: egui::Vec2) {
@@ -39,6 +41,7 @@ impl App {
         self.pane_tab_rects.clear();
         self.pane_grid.clear();
         self.dock_client = ctx.available_rect();
+        self.outside_begin_pass(ctx);
         let views = self.dock_views();
         // The strips sit outermost (shown with the frame's bars), then the
         // containers.
@@ -55,10 +58,18 @@ impl App {
             let later = roots[k + 1..].iter().filter(|v| across(self.docks.edge(v.unit))).count();
             self.dock_container(ctx, r.clone(), &views, later);
         }
-        let floating: Vec<DockView> = views.iter().filter(|v| self.docks[v.unit].place == Place::Floating).cloned().collect();
+        // A group that floats goes outside the main window where outside windows are made, and back to an
+        // in-window float where they are not (#156, `views::outside`).
+        self.outside_places(ctx);
+        let floating: Vec<DockView> = views.iter().filter(|v| self.docks[v.unit].place.floats()).cloned().collect();
         for v in floating {
-            self.floating_unit(ctx, v);
+            if self.docks[v.unit].place == Place::Outside {
+                self.outside_unit(ctx, v);
+            } else {
+                self.floating_unit(ctx, v);
+            }
         }
+        self.outside_end_pass(ctx);
         self.slid_out_units(ctx, &views);
         self.dock_drag_frame(ctx);
         self.pane_menu_frame(ctx);
@@ -138,14 +149,18 @@ impl App {
             Hide,
         }
         let Some((unit, pane, next, mut pm)) = self.pane_menu else { return };
+        // A menu opened in an outside window is drawn in that window's pass (#156).
+        if !self.outside_menu_here(unit) {
+            return;
+        }
         let place = self.docks[unit].place;
         let ah = place == Place::AutoHide;
         let entries = vec![
             // mfc120rus's texts, each with its mnemonic.
-            Entry::item(tr("pane-menu-floating"), !ah, Mark::Check(place == Place::Floating), Cmd::Float),
+            Entry::item(tr("pane-menu-floating"), !ah, Mark::Check(place.floats()), Cmd::Float),
             Entry::item(tr("pane-menu-docked"), !ah, Mark::Check(place == Place::Docked), Cmd::Dock),
             Entry::item(tr("pane-menu-tabbed"), false, Mark::None, Cmd::Tab),
-            Entry::item(tr("pane-menu-autohide"), place != Place::Floating, Mark::Check(ah), Cmd::AutoHide),
+            Entry::item(tr("pane-menu-autohide"), !place.floats(), Mark::Check(ah), Cmd::AutoHide),
             Entry::item(tr("pane-menu-hide"), !ah, Mark::None, Cmd::Hide),
         ];
         let out = crate::popmenu::show(ctx, "fv_pane_menu", &mut pm, &entries);
@@ -156,15 +171,17 @@ impl App {
             // (`0x100ceb39`–`0x100cec00`), a single pane floats.
             Some(Cmd::Float) if place == Place::Docked => match next {
                 Some(n) => {
-                    let rect = self.docks[pane].float_at(origin);
+                    let rect = self.outside_first_rect(unit, pane).unwrap_or_else(|| self.docks[pane].float_at(origin));
                     self.docks.float_tab(pane, unit, n, rect);
                 }
                 None => {
+                    // A first outside window opens over the docked group (#156).
+                    self.docks[unit].float_rect = self.outside_first_rect(unit, unit).or(self.docks[unit].float_rect);
                     self.dock_leave(unit);
                     self.docks[unit].double_click(origin);
                 }
             },
-            Some(Cmd::Dock) if place == Place::Floating => self.docks[unit].double_click(origin),
+            Some(Cmd::Dock) if place.floats() => self.docks[unit].double_click(origin),
             Some(Cmd::AutoHide) => {
                 self.pin_prepare(unit);
                 self.docks[unit].pin();
@@ -246,6 +263,8 @@ impl App {
         }
         if act.double {
             if self.docks[unit].place == Place::Docked {
+                // A first outside window opens over the docked group (#156).
+                self.docks[unit].float_rect = self.outside_first_rect(unit, unit).or(self.docks[unit].float_rect);
                 self.dock_leave(unit);
             }
             self.docks[unit].double_click(origin);
@@ -256,7 +275,7 @@ impl App {
         // and while it is dragged. An auto-hidden one's caption drag does
         // nothing: the arrow stays.
         let place = self.docks[unit].place;
-        if (act.armed || act.dragging) && matches!(place, Place::Docked | Place::Floating) {
+        if (act.armed || act.dragging) && (place == Place::Docked || place.floats()) {
             ctx.set_cursor_icon(egui::CursorIcon::Move);
         }
         if act.armed || act.dragging {
@@ -276,7 +295,7 @@ impl App {
                     }
                 }
                 // A floating pane's drag shows the markers too.
-                Place::Floating if act.dragging && !dragging => {
+                p if p.floats() && act.dragging && !dragging => {
                     let d = &mut self.docks[unit];
                     d.float_rect = d.float_rect.map(|r| r.translate(delta));
                     let r = self.docks[unit].float_at(origin);
@@ -328,8 +347,11 @@ impl App {
                 // one width, shrinking evenly down to a minimum, then a window of tabs that holds the front one.
                 let avail = ui.available_width();
                 // A floating window is sized by its content, so a row that shrinks with it would chase its own size:
-                // there the tabs keep their names' widths and the window grows to them.
-                let fits = natural.iter().sum::<f32>() <= avail || self.docks[v.unit].place == crate::docking::Place::Floating;
+                // there the tabs keep their names' widths and the window grows to them. An outside window (#156) is
+                // sized by the system, not by its content: its row fits it, as a docked group's (drawn as an
+                // in-window float where outside windows are not made, it is one).
+                let in_window_float = self.docks[v.unit].place.floats() && self.outside.drawing.is_none();
+                let fits = natural.iter().sum::<f32>() <= avail || in_window_float;
                 let act_pos = members.iter().position(|&p| p == v.front).unwrap_or(0);
                 let (first, count, uniform) = if fits { (0, members.len(), 0.0) } else { crate::tab_layout(members.len(), act_pos, avail / crate::dpi::k()) };
                 for (k, &p) in members.iter().enumerate().skip(first).take(count) {
@@ -375,7 +397,10 @@ impl App {
                         }
                         let at = ui.ctx().pointer_interact_pos().unwrap_or(rect.center());
                         let next = self.tab_order.iter().copied().find(|&q| q != p && v.mask.contains(&q));
-                        self.pane_menu = Some((v.unit, p, next, crate::popmenu::PopMenu::new(ui.ctx().cumulative_pass_nr(), at)));
+                        let pass = ui.ctx().cumulative_pass_nr();
+                        if crate::popmenu::click_ends_pass(ui.ctx()) {
+                            self.pane_menu = Some((v.unit, p, next, crate::popmenu::PopMenu::new(pass, at).opened_in(pass)));
+                        }
                     }
                     if r.dragged() {
                         dragged = Some(p);
@@ -402,7 +427,8 @@ impl App {
                 }
             }
         }
-        if let (Some(p), true) = (armed, tabs.len() > 1) {
+        // (Not out of an outside window's strip: dragging out and back is the drag's own work, #156.)
+        if let (Some(p), true, None) = (armed, tabs.len() > 1, self.outside.drawing) {
             let ctx = ui.ctx().clone();
             // The four-way move cursor from the press on and while it is
             // dragged, as a caption's (L9.411; an improvement: the original
@@ -416,12 +442,12 @@ impl App {
         if let (Some(p), true) = (double, tabs.len() > 1) {
             if self.docks[v.unit].place == crate::docking::Place::Docked && self.dock_drag.is_none() {
                 let next = self.tab_order.iter().copied().find(|&q| q != p && v.mask.contains(&q)).unwrap_or(v.unit);
-                let rect = self.docks[p].float_at(Self::float_origin(ui.ctx()));
+                let rect = self.outside_first_rect(v.unit, p).unwrap_or_else(|| self.docks[p].float_at(Self::float_origin(ui.ctx())));
                 self.docks.float_tab(p, v.unit, next, rect);
                 // Clone (FOCUS): the keyboard focus is the floated pane's own
                 // window, in its mini-frame, whichever tab it was.
                 self.copy_focus = crate::app::CopyFocus::Pane(p);
-            } else if self.docks[v.unit].place == crate::docking::Place::Floating && self.dock_drag.is_none() {
+            } else if self.docks[v.unit].place.floats() && self.dock_drag.is_none() {
                 // In a floating group the same double-click docks that pane
                 // alone where the group was last docked (clone, #162).
                 let next = self.tab_order.iter().copied().find(|&q| q != p && v.mask.contains(&q)).unwrap_or(v.unit);
@@ -443,18 +469,22 @@ impl App {
     fn pane_body(&mut self, ui: &mut egui::Ui, v: &DockView, p: PaneId, outer: egui::Rect) {
         use crate::docking::Place;
         let place = self.docks[v.unit].place;
-        let act = pane_caption(ui, &crate::theme::palette(), &pane_name(p), (place != Place::Floating).then_some(place == Place::AutoHide));
+        // An outside window has the system's title bar only (#156).
+        let act = if self.outside.drawing.is_some() { CaptionAct::default() } else { pane_caption(ui, &crate::theme::palette(), &pane_name(p), (!place.floats()).then_some(place == Place::AutoHide)) };
         // A press on the caption gives the pane the focus (its
         // WM_LBUTTONDOWN `0x10086d23`: SetFocus on the pane or its one
         // child window; WM_RBUTTONDOWN `0x10086f01`: on the pane).
         // (Not in a floating window under a modal dialog: it is disabled.)
-        if act.pressed && !(place == Place::Floating && self.modal_up) {
+        if act.pressed && !(place.floats() && self.modal_up) {
             self.copy_focus = crate::app::CopyFocus::Pane(v.unit);
         }
         let ctx = ui.ctx().clone();
         if let Some(at) = act.menu {
             let next = self.tab_order.iter().copied().find(|&q| q != p && v.mask.contains(&q));
-            self.pane_menu = Some((v.unit, p, next, crate::popmenu::PopMenu::new(ctx.cumulative_pass_nr(), at)));
+            let pass = ctx.cumulative_pass_nr();
+            if crate::popmenu::click_ends_pass(&ctx) {
+                self.pane_menu = Some((v.unit, p, next, crate::popmenu::PopMenu::new(pass, at).opened_in(pass)));
+            }
         }
         self.caption_acts(&ctx, v.unit, p, act, outer);
         if act.close {
@@ -492,7 +522,10 @@ impl App {
     fn grid_pane_menu(&mut self, ctx: &egui::Context, v: &DockView, p: PaneId, at: Option<egui::Pos2>) {
         if let Some(at) = at {
             let next = self.tab_order.iter().copied().find(|&q| q != p && v.mask.contains(&q));
-            self.pane_menu = Some((v.unit, p, next, crate::popmenu::PopMenu::new(ctx.cumulative_pass_nr(), at)));
+            let pass = ctx.cumulative_pass_nr();
+            if crate::popmenu::click_ends_pass(ctx) {
+                self.pane_menu = Some((v.unit, p, next, crate::popmenu::PopMenu::new(pass, at).opened_in(pass)));
+            }
         }
     }
 
@@ -766,7 +799,7 @@ impl App {
             ctx.data_mut(|d| d.insert_temp(min_id, m));
         }
         if let Some((mut n, [l, _, t, _])) = resized {
-            if d.place == crate::docking::Place::Floating {
+            if d.place.floats() {
                 ctx.data_mut(|m| m.insert_temp(anchor_id, [l, t]));
                 if let Some(resp) = &resp {
                     n = keep_far_edges(n, r, resp.response.rect.size(), [l, t]);
@@ -778,7 +811,7 @@ impl App {
             // Its size as the window shows it; the position the caption sets.
             // The edges a resize was dragging by still give way to the
             // content's minimum (the release frame).
-            if d.place == crate::docking::Place::Floating {
+            if d.place.floats() {
                 let base = d.float_rect.unwrap_or(r);
                 let shown = resp.response.rect.size();
                 let anchor = ctx.data(|m| m.get_temp::<[bool; 2]>(anchor_id)).unwrap_or([false; 2]);

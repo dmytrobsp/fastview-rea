@@ -1277,6 +1277,8 @@ impl App {
         // The channel drag's cursor is decided last: the targets have
         // said by then whether the pointer is over one (#73).
         self.finish_drag_cursor(ctx);
+        // A system dialog asked for this frame runs right after it: the outside windows are disabled first (#156).
+        self.outside_sync_enabled();
     }
 
     fn frame_ui_inner(&mut self, ctx: &egui::Context) {
@@ -1398,6 +1400,7 @@ impl App {
         self.diagram_panes(ctx);
         self.render_tab(ctx);
         self.track_copy_focus(ctx);
+        self.outside_lists_join();
         self.dialogs_ui(ctx);
         self.print_windows(ctx);
         self.keep_key_focus(ctx);

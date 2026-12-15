@@ -82,11 +82,27 @@ pub struct PopMenu {
     /// Opened from a button or a ribbon element (a parent button in MFC's layout): a menu that fits neither
     /// below nor above its point compares the room on both sides ([`menu_place`]). Context menus do not.
     pub anchor_top: Option<f32>,
+    /// The pass (its window's `cumulative_pass_nr`) whose click opened it, where the opener says
+    /// ([`PopMenu::opened_in`]).
+    pub opened: Option<u64>,
+    /// It has been shown. Its first showing, in the pass whose click opened it, does not take that click's press as
+    /// one outside it (#156: the press and the release that opened it may come in one pass, an outside diagram
+    /// window's input waiting for the main window's frame) — only when that click ends the pass's pointer events and
+    /// is at the menu's point: another press after it in the same pass (press, release, press) still closes the
+    /// menu. egui keeps one pointer state per pass, so a whole click at the menu's point just before the opening
+    /// one in the same pass (a double right click) is not told apart from it.
+    pub shown: bool,
 }
 
 impl PopMenu {
     pub fn new(serial: u64, pos: Pos2) -> Self {
-        PopMenu { serial, pos, sub: None, hot: None, sub_hot: None, in_sub: false, pad: true, tall: false, scroll: 0.0, anchor_top: None }
+        PopMenu { serial, pos, sub: None, hot: None, sub_hot: None, in_sub: false, pad: true, tall: false, scroll: 0.0, anchor_top: None, opened: None, shown: false }
+    }
+
+    /// Opened by a click in pass `pass` (its window's `cumulative_pass_nr`) at its point ([`PopMenu::shown`]).
+    pub fn opened_in(mut self, pass: u64) -> Self {
+        self.opened = Some(pass);
+        self
     }
 
     /// A menu opened from a button or ribbon element whose top is `button_top` ([`PopMenu::anchor_top`]).
@@ -134,6 +150,27 @@ pub struct Outcome<C> {
     pub close: bool,
     /// The closing press was outside the menu: swallow it.
     pub eat: bool,
+}
+
+/// How far from a menu's point the press that opened it may lie (egui's own click tolerance).
+const OPENING_SLOP: f32 = 6.0;
+
+/// No press of the pass comes after its last release: the click that opened a menu ends the pass's pointer events
+/// (a press after it — press, release, press — is one outside the menu).
+/// A menu opener's check: the click of this pass is its last pointer event pair, no press after it. When one comes
+/// after it (press, release, press in one pass), the menu it would open is closed by that press, as when they come in
+/// passes of their own: the opener opens none (egui's pointer position is the later press's by then).
+pub fn click_ends_pass(ctx: &egui::Context) -> bool {
+    ctx.input(|i| opening_click_last(&i.events))
+}
+
+fn opening_click_last(events: &[egui::Event]) -> bool {
+    let last = |down: bool| events.iter().rposition(|e| matches!(e, egui::Event::PointerButton { pressed, .. } if *pressed == down));
+    match (last(true), last(false)) {
+        (Some(p), Some(r)) => r > p,
+        (Some(_), None) => false,
+        (None, _) => true,
+    }
 }
 
 pub fn area_id(base: &str, serial: u64) -> egui::Id {
@@ -886,7 +923,10 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
         }
     }
     menu.sub = open;
-    let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rects.iter().any(|r| r.contains(p))));
+    // The press of the click that opened it, in this very pass, is not a press outside it.
+    let first = !std::mem::replace(&mut menu.shown, true);
+    let opening = first && menu.opened == Some(ctx.cumulative_pass_nr()) && ctx.input(|i| opening_click_last(&i.events) && i.pointer.interact_pos().is_some_and(|p| p.distance(menu.pos) <= OPENING_SLOP));
+    let outside = !opening && ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rects.iter().any(|r| r.contains(p))));
     Outcome { close: chosen.is_some() || esc_close || outside, chosen, eat: outside }
 }
 
