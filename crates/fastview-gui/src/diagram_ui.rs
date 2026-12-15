@@ -1288,7 +1288,8 @@ impl App {
         if resp.secondary_clicked() && !self.diag.menu_eat {
             // A menu open when this click's press came closes on it and swallows it, as when the press has a pass of
             // its own (#156: an outside window's press and release often share one): not replaced.
-            if (self.diag.menu.is_some() && resp.ctx.input(|i| i.pointer.any_pressed())) || !popmenu::click_ends_pass(&resp.ctx) {
+            // Only a menu of this window sees this press (one in another window stays as it is, as with two passes).
+            if (self.diag.menu.is_some() && self.outside_diag_menu_here() && resp.ctx.input(|i| i.pointer.any_pressed())) || !popmenu::click_ends_pass(&resp.ctx) {
                 return;
             }
             if let Some(p) = resp.interact_pointer_pos() {
@@ -3526,6 +3527,15 @@ mod tests {
             bar.right_click(150.0);
             let shown = texts(&bar.frame(vec![]).1);
             assert_eq!(shown, names, "horizontal {h}");
+            // Its press and release in one pass (an outside window's input): the menu all the same.
+            let mut bar = Bar::new(h, 2500);
+            let at = bar.at(150.0);
+            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+            bar.frame(vec![]);
+            bar.frame(vec![egui::Event::PointerMoved(at)]);
+            bar.frame(vec![ev(true), ev(false)]);
+            let shown = texts(&bar.frame(vec![]).1);
+            assert_eq!(shown, names, "one pass, horizontal {h}");
         }
     }
 

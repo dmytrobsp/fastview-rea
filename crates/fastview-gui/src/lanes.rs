@@ -1181,7 +1181,9 @@ pub(crate) fn scroll_menu(ui: &mut egui::Ui, id: egui::Id, r: &egui::Response, r
     let along_of = |p: Pos2| if horizontal { p.x - rect.left() } else { p.y - rect.top() };
     if r.secondary_clicked() {
         if let Some(q) = r.interact_pointer_pos() {
-            let menu = crate::popmenu::PopMenu::new(ui.ctx().cumulative_pass_nr(), q);
+            // Opened by this pass's click: its press is not one outside it (#156, an outside window's one-pass click).
+            let pass = ui.ctx().cumulative_pass_nr();
+            let menu = crate::popmenu::PopMenu::new(pass, q).opened_in(pass);
             ui.data_mut(|d| d.insert_temp(menu_id, (menu, along_of(q))));
         }
     }

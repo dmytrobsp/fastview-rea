@@ -1826,5 +1826,27 @@ mod tests {
         w.idle(5);
         assert_eq!(w.app.docks[PaneId::VECTOR].float_rect.map(|r| r.size()), size, "no growth pass after pass");
     }
+
+    /// A diagram menu open in the main window does not stop a one-pass right click in an outside window: the
+    /// menu moves there, as with two passes.
+    #[test]
+    fn a_one_pass_right_click_outside_with_a_menu_open_in_the_main_window() {
+        let sec = egui::PointerButton::Secondary;
+        let mut w = W::new(true, true);
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.panes.activate(PaneId::VECTOR);
+        w.idle(2);
+        let main = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the docked frequency diagram").1;
+        let m = main.center();
+        w.run(vec![egui::Event::PointerMoved(m), press(m, sec, true)]);
+        w.run(vec![press(m, sec, false)]);
+        w.idle(1);
+        assert_eq!(w.app.diag.menu.map(|x| x.pane), Some(PaneId::FREQUENCY), "open in the main window");
+        let a = w.canvas(PaneId::VECTOR, PaneId::VECTOR).center();
+        w.child(vec![egui::Event::PointerMoved(a)]);
+        w.child(vec![press(a, sec, true), press(a, sec, false)]);
+        w.child(vec![]);
+        assert_eq!(w.app.diag.menu.map(|x| x.pane), Some(PaneId::VECTOR), "moved to the outside window");
+    }
 }
 
