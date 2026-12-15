@@ -137,19 +137,37 @@ impl VisorChoice {
 /// A copy's choice of what it shows of one record: its channels by name (an analog channel's id, a formula
 /// channel's name — the names the pair lists use too) and its own pair lists. A channel it has not seen yet takes
 /// the record's own flag the first time ([`ChanChoice::take_new`]) and keeps the choice from then on.
+/// Keyed by name (accepted, review of #156): two channels of one record with the same name share one entry.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChanChoice {
     pub on: HashMap<String, bool>,
     pub rx_pairs: Vec<ChanPair>,
     pub dif_pairs: Vec<ChanPair>,
+    /// The record's change count and channel count when it was last brought up to the record: it is brought up
+    /// again only after a change.
+    pub seen: Option<(u64, usize)>,
 }
 
 impl ChanChoice {
     /// The record's own choice for a diagram of type `kind` (the first diagram's).
     pub fn of(d: &Doc, kind: Pane) -> ChanChoice {
-        let mut c = ChanChoice { on: HashMap::new(), rx_pairs: d.rx_pairs.clone(), dif_pairs: d.dif_pairs.clone() };
+        let mut c = ChanChoice { on: HashMap::new(), rx_pairs: d.rx_pairs.clone(), dif_pairs: d.dif_pairs.clone(), seen: None };
         c.take_new(d, kind);
         c
+    }
+
+    /// Channel `old` is now called `new` (a code page switch): its choice and the pairs naming it follow.
+    pub fn rename(&mut self, old: &str, new: &str) {
+        if let Some(on) = self.on.remove(old) {
+            self.on.insert(new.to_string(), on);
+        }
+        for p in self.rx_pairs.iter_mut().chain(self.dif_pairs.iter_mut()) {
+            for n in [&mut p.a, &mut p.b] {
+                if n == old {
+                    *n = new.to_string();
+                }
+            }
+        }
     }
 
     /// The channels of `d` it has no choice for take the record's flag; the pairs naming a channel `d` no longer
@@ -386,8 +404,45 @@ impl App {
         }
         let d = self.docs.get(self.active?)?;
         let c = self.insts.get_mut(p)?.chans.entry(d.serial).or_insert_with(|| ChanChoice::of(d, p.kind));
-        c.take_new(d, p.kind);
+        // Brought up to the record only after it changed (every change to a record counts, `Tracked`).
+        let now = (d.generation(), d.osc.analog.len() + d.computed.len());
+        if c.seen != Some(now) {
+            c.take_new(d, p.kind);
+            c.seen = Some(now);
+        }
         Some(c)
+    }
+
+    /// The refresh-all's channel rule ([`crate::chandlg::refresh_keeps`]) over every copy's choice for the active
+    /// record, as over the record's own flags: a circle copy drops a channel whose unit is not Ohm / VA, a vector copy
+    /// one failing the vector test.
+    pub(crate) fn refresh_copy_choices(&mut self) {
+        let Some(d) = self.active.and_then(|a| self.docs.get(a)) else { return };
+        let serial = d.serial;
+        let rules: Vec<(String, (bool, bool))> = crate::chandlg::rows(d)
+            .into_iter()
+            .filter_map(|k| {
+                let name = match k {
+                    crate::app::ChanKey::Analog(i) => d.osc.analog[i].id.clone(),
+                    crate::app::ChanKey::Computed(j) => d.computed[j].name.clone(),
+                    crate::app::ChanKey::Digital(_) => return None,
+                };
+                Some((name, crate::chandlg::refresh_keeps(d, k)))
+            })
+            .collect();
+        for (p, inst) in self.insts.iter_mut().filter(|(p, _)| p.n != 0) {
+            let Some(c) = inst.chans.get_mut(&serial) else { continue };
+            for (name, (circle, vector)) in &rules {
+                let keep = match p.kind {
+                    Pane::Circle => *circle,
+                    Pane::Vector => *vector,
+                    Pane::Differential | Pane::Frequency => true,
+                };
+                if let Some(on) = c.on.get_mut(name).filter(|_| !keep) {
+                    *on = false;
+                }
+            }
+        }
     }
 
     /// A copy of diagram type `kind` (#156): a new pane numbered after every copy of the type made in this run
@@ -500,13 +555,30 @@ mod tests {
     /// `n` frames of the diagram panes in a 1600 × 900 window, the settings watch after them (as the frame runs it).
     fn frames(app: &mut App, ctx: &egui::Context, n: usize) {
         for _ in 0..n {
-            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1600.0, 900.0))), ..Default::default() };
-            let _ = ctx.run(raw, |ctx| {
-                app.diagram_panes(ctx);
-                app.render_tab(ctx);
-            });
-            app.track_settings();
+            frame_with(app, ctx, Vec::new());
         }
+    }
+
+    /// One frame with `events`.
+    fn frame_with(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) {
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1600.0, 900.0))), events, ..Default::default() };
+        let _ = ctx.run(raw, |ctx| {
+            app.diagram_panes(ctx);
+            app.render_tab(ctx);
+        });
+        app.track_settings();
+    }
+
+    /// A demo record with a circle copy docked alone on the left and the first circle diagram in front of its group:
+    /// both planes paint every frame.
+    fn two_circles(ctx: &egui::Context) -> (App, PaneId) {
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let c = app.add_copy(Pane::Circle);
+        app.docks.drop_on(c, Drop::Edge(Edge::Left, true), None, 500.0);
+        app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
+        frames(&mut app, ctx, 3);
+        (app, c)
     }
 
     fn activate_record(app: &mut App, ctx: &egui::Context, i: usize) {
@@ -561,6 +633,14 @@ mod tests {
         assert_eq!((app.plane(PaneId::CIRCLE).block_idx, app.opts(PaneId::CIRCLE).circle_readout), (b1, 1));
         assert_eq!(copy_state(&app), mine);
         assert_eq!(app.insts[PaneId::CIRCLE].view.z, 1.0, "the first one's zoom is its own");
+        // Each paints with its own readout (both a values table now): the first one's off gives it the legend
+        // (a plane of another height), the copy keeps its table.
+        let h = |app: &App, p: PaneId| app.insts[p].geom.expect("painted").h;
+        let (h0, hc) = (h(&app, PaneId::CIRCLE), h(&app, c));
+        app.opts_mut(PaneId::CIRCLE).circle_readout = 0;
+        frames(&mut app, &ctx, 2);
+        assert_ne!(h(&app, PaneId::CIRCLE), h0, "the first one's legend");
+        assert_eq!(h(&app, c), hc, "the copy's table");
     }
 
     /// The names of the vector diagram `p` draws (its legend or table), painted alone.
@@ -805,5 +885,123 @@ mod tests {
             out.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Text(_))).count()
         };
         assert_eq!(texts(&mut app, v), texts(&mut app, PaneId::VECTOR) + 2, "the copy's magnitude and angle cells");
+    }
+
+    /// Review of #156, Important 1: only the first diagram writes the type's stored grid height; a copy's grid
+    /// keeps its own height under its own panel, and frames without a change save nothing.
+    #[test]
+    fn only_the_first_diagram_stores_the_grid_height() {
+        use egui::containers::panel::PanelState;
+        let key = "Circle Diagram\\Properties Height";
+        let ctx = egui::Context::default();
+        let (mut app, c) = two_circles(&ctx);
+        app.persist = true;
+        app.store.view.insert(key.into(), "200".into());
+        frames(&mut app, &ctx, 2);
+        // The copy's splitter dragged up: its grid 120 px.
+        let id = egui::Id::new(("char_grid", c));
+        let mut st = PanelState::load(&ctx, id).expect("the copy's grid");
+        st.rect.max.y = st.rect.min.y + 120.0;
+        ctx.data_mut(|d| d.insert_persisted(id, st));
+        frames(&mut app, &ctx, 1);
+        let saves = crate::persist::SAVES.with(std::cell::Cell::get);
+        frames(&mut app, &ctx, 3);
+        let grid = |p: PaneId| app.pane_grid.iter().find(|(q, _)| *q == p).expect("drawn").1.height().round();
+        assert_eq!((grid(PaneId::CIRCLE), grid(c)), (200.0, 120.0), "each its own height");
+        assert_eq!(app.store.view.get(key).map(String::as_str), Some("200"), "the first one's");
+        assert_eq!(crate::persist::SAVES.with(std::cell::Cell::get), saves, "nothing saved without a change");
+    }
+
+    /// Review of #156, Important 2: the refresh-all's channel rule reaches a copy's choice as it reaches the
+    /// record's flags: a vector copy drops a channel that fails the vector test, a circle copy one not of an Ohm / VA
+    /// unit.
+    #[test]
+    fn the_refresh_rule_reaches_a_copys_channels() {
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let d = &mut app.docs[0];
+        d.chans[0].on_vector = true;
+        d.osc.analog[1].unit = "VA".into();
+        d.chans[1].on_circle = true;
+        let (v, c) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Circle));
+        assert!(app.shown(v).unwrap().analog(0) && app.shown(c).unwrap().analog(1));
+        // The units change: Ua to one no vector diagram takes, the VA channel to W.
+        let d = &mut app.docs[0];
+        (d.osc.analog[0].unit, d.osc.analog[1].unit) = ("Hz".into(), "W".into());
+        app.refresh_blocks();
+        let d = &app.docs[0];
+        assert!(!d.chans[0].on_vector && !d.chans[1].on_circle, "the record's flags");
+        assert!(!app.shown(v).unwrap().analog(0), "the vector copy's");
+        assert!(!app.shown(c).unwrap().analog(1), "the circle copy's");
+    }
+
+    /// Review of #156, Minor 3a: Reload in the differential pane leaves it on «Нет»; the circle plane picks the
+    /// record's block again.
+    #[test]
+    fn a_reload_leaves_its_own_plane_on_none() {
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let bc = blocks_with_chars(&app)[0];
+        let lib = &app.plane(PaneId::DIFFERENTIAL).library;
+        let bd = (0..lib.blocks.len()).find(|&b| !lib.blocks[b].characteristics.is_empty()).expect("a differential block");
+        for (p, b) in [(PaneId::CIRCLE, bc), (PaneId::DIFFERENTIAL, bd)] {
+            app.plane_mut(p).block_idx = b;
+            app.ensure_block_state(p);
+            app.save_block(p);
+        }
+        app.reload_bases(PaneId::DIFFERENTIAL);
+        assert_eq!((app.plane(PaneId::DIFFERENTIAL).block_idx, app.plane(PaneId::CIRCLE).block_idx), (0, bc));
+    }
+
+    /// Review of #156, Minor 3b: a click on a copy's property grid (a characteristic's visibility box) changes the
+    /// copy's characteristic and leaves the record unmodified.
+    #[test]
+    fn a_click_in_a_copys_grid_leaves_the_record_alone() {
+        use egui::PointerButton::Primary;
+        let ctx = egui::Context::default();
+        let (mut app, c) = two_circles(&ctx);
+        let b = blocks_with_chars(&app)[0];
+        app.plane_mut(c).block_idx = b;
+        app.ensure_block_state(c);
+        frames(&mut app, &ctx, 2);
+        app.docs[0].set.modified = false;
+        let tree = app.docs[0].set.tree.clone();
+        let grid = app.pane_grid.iter().find(|(q, _)| *q == c).expect("the copy's grid").1;
+        // The first group row: «Тип блока»'s 17 px row, then its middle, in the value part.
+        let at = Pos2::new(grid.right() - 60.0, grid.top() + 1.0 + 17.0 + 8.0);
+        let vis = |app: &App| app.plane(c).chars.get(&(b, 0)).map(|s| s.visible);
+        let before = vis(&app);
+        let ev = |pressed| egui::Event::PointerButton { pos: at, button: Primary, pressed, modifiers: Default::default() };
+        frame_with(&mut app, &ctx, vec![egui::Event::PointerMoved(at), ev(true)]);
+        frame_with(&mut app, &ctx, vec![ev(false)]);
+        frames(&mut app, &ctx, 2);
+        assert_eq!(vis(&app), before.map(|v| !v), "the copy's characteristic toggled");
+        assert!(!app.docs[0].set.modified && app.docs[0].set.tree == tree, "the record untouched");
+    }
+
+    /// Review of #156, Minor 3d: the wheel over a copy's toolbar reaches the copy's plane, not the first one's.
+    #[test]
+    fn the_wheel_over_a_copys_toolbar_moves_the_copy() {
+        let ctx = egui::Context::default();
+        let (mut app, c) = two_circles(&ctx);
+        let at = app.insts[c].toolbar.expect("the copy's toolbar").center();
+        let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1.0), modifiers: Default::default() };
+        frame_with(&mut app, &ctx, vec![egui::Event::PointerMoved(at), ev]);
+        frames(&mut app, &ctx, 1);
+        assert_eq!((app.insts[c].view.oy, app.insts[PaneId::CIRCLE].view.oy), (2, 0));
+    }
+
+    /// Review of #156, Minor 6: a copy's choice is brought up to its record only after the record changed: a
+    /// channel added later takes the record's flag then.
+    #[test]
+    fn a_copy_takes_a_channel_added_later() {
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let v = app.add_copy(Pane::Vector);
+        let seen = app.choice_mut(v).unwrap().seen;
+        assert_eq!(app.choice_mut(v).unwrap().seen, seen, "no change, nothing redone");
+        assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
+        let on = app.active_doc().unwrap().computed[0].on_vector;
+        assert_eq!(app.choice_mut(v).unwrap().on.get("X"), Some(&on), "the new channel, the record's flag");
     }
 }

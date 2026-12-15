@@ -3162,6 +3162,7 @@ impl App {
         if let Some(d) = self.active_doc_mut() {
             crate::chandlg::circle_refresh_flags(d);
         }
+        self.refresh_copy_choices();
         for p in [PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
             self.refresh_live_block(p);
         }

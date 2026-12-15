@@ -111,6 +111,10 @@ impl<T> PaneMap<T> {
         self.0.iter().map(|(_, v)| v)
     }
 
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (PaneId, &mut T)> {
+        self.0.iter_mut().map(|(k, v)| (*k, v))
+    }
+
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
         self.0.iter_mut().map(|(_, v)| v)
     }

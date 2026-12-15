@@ -1570,7 +1570,9 @@ impl App {
                 ui.data_mut(|d| d.insert_temp(sid, (off, h)));
             });
         let now = grid.response.rect.height().round();
-        if (now - stored).abs() >= 1.0 && self.persist {
+        // The stored height is the first diagram's: a copy's grid keeps its own height under its own panel id,
+        // starting from the stored one, and is never written (copies are not remembered, #156).
+        if (now - stored).abs() >= 1.0 && self.persist && pane.n == 0 {
             self.store.view.insert(key, format!("{now}"));
             self.store.save();
         }

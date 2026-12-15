@@ -680,11 +680,16 @@ impl App {
         if d.codepage != cp {
             d.set.modified = true;
         }
-        // The vector diagrams' angle reference follows its channel too.
+        // The vector diagrams' angle reference follows its channel too, and so does every copy's choice of this
+        // record's channels and pairs (#156).
+        let serial = d.serial;
         for (old, new) in d.set_codepage(cp) {
             for i in self.insts.values_mut() {
                 if i.opts.vec_angle_ref.as_deref() == Some(old.as_str()) {
                     i.opts.vec_angle_ref = Some(new.clone());
+                }
+                if let Some(c) = i.chans.get_mut(&serial) {
+                    c.rename(&old, &new);
                 }
             }
         }
@@ -2604,6 +2609,24 @@ mod tests {
         d.codepage = Encoding::Koi8r;
         let t = saved_tree(&d);
         assert_eq!(t.section("Oscillogram").unwrap().attrs.get("CodepageEnc").map(String::as_str), Some("koi8-r"));
+    }
+
+    /// Review of #156, Minor 4a: a code page switch renames a copy's choice of the record's channels and its pairs,
+    /// as it renames the record's own.
+    #[test]
+    fn a_code_page_switch_renames_a_copys_channels_and_pairs() {
+        use crate::app::{Pane, PaneId};
+        use crate::diagram::{ChanPair, DiagCmd};
+        let mut app = App::new();
+        app.add_doc(enc_doc(Encoding::Utf8));
+        let (v, c): (PaneId, PaneId) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Circle));
+        app.diag_cmd(v, DiagCmd::ToggleChan(3), egui::Pos2::ZERO);
+        let (a, b) = (app.docs[0].osc.analog[3].id.clone(), app.docs[0].osc.analog[4].id.clone());
+        app.choice_mut(c).unwrap().rx_pairs.push(ChanPair::new(a, b));
+        app.apply_codepage(0, Encoding::Utf8);
+        assert_eq!(app.docs[0].osc.analog[3].id, "IA ДОМНА 6");
+        assert!(app.shown(v).unwrap().analog(3), "the copy's pick follows its channel");
+        assert_eq!(app.choice_mut(c).unwrap().rx_pairs, [ChanPair::new("IA ДОМНА 6", "IB ДОМНА 6")]);
     }
 
     /// #325: a code page switch (the file parameters' combo, the offer) marks the record modified.
