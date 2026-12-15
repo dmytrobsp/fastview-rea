@@ -464,3 +464,6 @@ vertical separators between the ribbon's groups, as drawn (§1).
 - 2026-12-14, the maintainer (after the final screenshots): the gap to the right of the values is made smaller. A lane's
   unit column is as wide as the unit text that lane shows now (with its current prefix), so the units always fit; the
   values of different lanes need not line up, and a column may change width when the prefix changes.
+- 2026-12-14 / 15 (#409, the controller's reading of the maintainer's 2026-12-09 decision that the name colour and the
+  curve colour are set separately): a discrete channel's bar is drawn in its curve colour (black by default), not in
+  the name colour (§3.2 "in the name colour" changes accordingly); the name colour colours the name only.
