@@ -8,10 +8,10 @@
 //! box zoom or egui legend — only the original's (z, ox, oy) model.
 
 use crate::app::{App, ChanKey, Doc, Pane, PaneId};
-use crate::diaginst::Shown;
+use crate::diaginst::{Shown, VisorChoice};
 use crate::i18n::{tr, tr_args};
 use crate::diagram::{self as dg, ChanPair, DiagCmd, MenuChan, PlaneView, WheelAct};
-use crate::popmenu::{self, Entry, PopMenu};
+use crate::popmenu::{self, Entry, Mark, PopMenu};
 use crate::oscgeom::PixelLines;
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 use fvb_core::geom::Shape;
@@ -1013,22 +1013,56 @@ impl App {
         dg::angle_menu(&flagged, self.opts(pane).vec_angle_ref.as_deref())
     }
 
+    /// The «Візири» submenu of diagram `pane`'s context menu (#156, decision 16): the record's visors (the default),
+    /// then each visor the record shows (vector, frequency) or each pair of them (circle, differential), the
+    /// current choice radio-marked. A fixed choice the record lacks stays listed so the mark shows (the diagram
+    /// reads the record's visors meanwhile).
+    pub(crate) fn visor_entries(&self, pane: PaneId) -> Vec<Entry<DiagCmd>> {
+        let cur = self.insts[pane].visor;
+        let exists = |k: u8| self.active_doc().is_some_and(|d| d.v_shown[usize::from(k)]);
+        let name = |k: u8| tr(["visor-v1", "visor-v2", "visor-v3"][usize::from(k)]);
+        let pairs = matches!(Window::of(pane.kind), Window::Circle | Window::Diff);
+        let choices: Vec<(String, VisorChoice)> = if pairs {
+            (0u8..3).flat_map(|a| (a + 1..3).map(move |b| (a, b))).map(|(a, b)| (format!("{} / {}", name(a), name(b)), VisorChoice::Pair(a, b))).collect()
+        } else {
+            (0u8..3).map(|k| (name(k), VisorChoice::One(k))).collect()
+        };
+        let mut v = vec![Entry::item(tr("diag-visors-record"), true, Mark::Radio(cur == VisorChoice::Follow), DiagCmd::Visor(VisorChoice::Follow))];
+        let shown = |c: VisorChoice| match c {
+            VisorChoice::One(k) => exists(k),
+            VisorChoice::Pair(a, b) => exists(a) && exists(b),
+            VisorChoice::Follow => true,
+        };
+        let fixed: Vec<Entry<DiagCmd>> = choices.into_iter().filter(|(_, c)| shown(*c) || *c == cur).map(|(l, c)| Entry::item(l, true, Mark::Radio(c == cur), DiagCmd::Visor(c))).collect();
+        if !fixed.is_empty() {
+            v.push(Entry::Sep);
+            v.extend(fixed);
+        }
+        v
+    }
+
     fn menu_entries(&self, m: &OpenMenu) -> Vec<Entry<DiagCmd>> {
         match m.kind {
             MenuKind::Channels => self.channels_entries(m.pane),
             MenuKind::Angles => self.angle_entries(m.pane),
-            MenuKind::Full => match m.win() {
-                Window::Circle | Window::Diff => {
-                    let diff = m.win() == Window::Diff;
-                    let (between, reset, readout) = self.plane_opts(m.pane);
-                    dg::plane_menu(diff, self.channels_entries(m.pane), reset, between, readout)
-                }
-                Window::Vector => {
-                    let o = self.opts(m.pane);
-                    dg::vector_menu(self.channels_entries(m.pane), self.angle_entries(m.pane), o.vec_show_values, o.vec_direction_only)
-                }
-                Window::Freq => dg::freq_menu(self.channels_entries(m.pane)),
-            },
+            MenuKind::Full => {
+                let mut v = match m.win() {
+                    Window::Circle | Window::Diff => {
+                        let diff = m.win() == Window::Diff;
+                        let (between, reset, readout) = self.plane_opts(m.pane);
+                        dg::plane_menu(diff, self.channels_entries(m.pane), reset, between, readout)
+                    }
+                    Window::Vector => {
+                        let o = self.opts(m.pane);
+                        dg::vector_menu(self.channels_entries(m.pane), self.angle_entries(m.pane), o.vec_show_values, o.vec_direction_only)
+                    }
+                    Window::Freq => dg::freq_menu(self.channels_entries(m.pane)),
+                };
+                // The visor choice (#156, decision 16) ends every diagram's menu.
+                v.push(Entry::Sep);
+                v.push(Entry::sub(tr("diag-visors"), self.visor_entries(m.pane)));
+                v
+            }
         }
     }
 
@@ -1037,6 +1071,7 @@ impl App {
         let w = Window::of(pane.kind);
         let diff = w == Window::Diff;
         match cmd {
+            DiagCmd::Visor(c) => self.insts[pane].visor = c,
             DiagCmd::ChannelsMenu => self.open_diag_menu(pane, MenuKind::Channels, at),
             DiagCmd::AngleMenu => self.open_diag_menu(pane, MenuKind::Angles, at),
             DiagCmd::CreatePairs => {
@@ -1213,10 +1248,10 @@ impl App {
     }
 
     /// The open diagram menu and the diagram dialogs, once per frame. A menu opened in an outside window is drawn
-    /// in that window's pass ([`App::diagram_menu`]); the dialogs always in the main window (#156).
+    /// in that window's pass ([`App::diagram_popup`]); the dialogs always in the main window (#156).
     pub fn diagram_overlays(&mut self, ctx: &egui::Context) {
         if self.outside_diag_menu_here() {
-            self.diagram_menu(ctx);
+            self.diagram_popup(ctx);
         }
         self.pair_dialog_ui(ctx);
         self.freq_dialog_ui(ctx);
@@ -1224,7 +1259,7 @@ impl App {
 
     /// The open diagram menu in the window whose pass `ctx` runs, and the press that closed one swallowed until
     /// the buttons are up there.
-    pub(crate) fn diagram_menu(&mut self, ctx: &egui::Context) {
+    pub(crate) fn diagram_popup(&mut self, ctx: &egui::Context) {
         if let Some(mut m) = self.diag.menu {
             let entries = self.menu_entries(&m);
             let out = popmenu::show(ctx, MENU_ID, &mut m.pm, &entries);
@@ -2575,6 +2610,73 @@ fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) {
 mod tests {
     use super::*;
     use crate::app::Command;
+
+    fn visor_labels(app: &App, pane: PaneId) -> Vec<(String, bool)> {
+        app.visor_entries(pane)
+            .into_iter()
+            .filter_map(|e| match e {
+                Entry::Item { label, check: Mark::Radio(on), .. } => Some((label, on)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Decision 16: every diagram's context menu ends with a «Візири» submenu: the record's visors (the default,
+    /// marked), then the record's visors that exist (vector, frequency) or the pairs of them (circle, differential),
+    /// in uk and en; a choice is the diagram's own and does not touch the others.
+    #[test]
+    fn the_context_menu_chooses_the_visors_a_diagram_reads() {
+        for (lang, rec, sub) in [("uk", "Візири запису", "Візири"), ("en", "Record's visors", "Visors")] {
+            let _g = crate::i18n::isolate();
+            assert!(crate::i18n::set_language(lang));
+            let mut app = App::new();
+            app.dispatch(Command::Demo);
+            let copy = app.add_copy(Pane::Vector);
+            // The menu is the last entry of every kind of diagram's full menu.
+            for pane in [PaneId::VECTOR, PaneId::FREQUENCY, PaneId::CIRCLE, PaneId::DIFFERENTIAL, copy] {
+                let m = OpenMenu { pane, kind: MenuKind::Full, pm: PopMenu::new(1, Pos2::ZERO) };
+                match app.menu_entries(&m).last() {
+                    Some(Entry::Sub { label, .. }) => assert_eq!(label, sub, "{lang} {pane:?}"),
+                    e => panic!("{pane:?}: {e:?}"),
+                }
+            }
+            // No visor shown: only the record's.
+            assert_eq!(visor_labels(&app, PaneId::VECTOR), [(rec.to_string(), true)]);
+            app.dispatch(Command::ToggleVizir(0));
+            app.dispatch(Command::ToggleVizir(2));
+            let v = |k: &str| crate::i18n::tr(k);
+            assert_eq!(visor_labels(&app, PaneId::VECTOR), [(rec.to_string(), true), (v("visor-v1"), false), (v("visor-v3"), false)]);
+            assert_eq!(visor_labels(&app, PaneId::FREQUENCY).len(), 3);
+            assert_eq!(visor_labels(&app, PaneId::CIRCLE), [(rec.to_string(), true), (format!("{} / {}", v("visor-v1"), v("visor-v3")), false)]);
+            app.dispatch(Command::ToggleVizir(1));
+            assert_eq!(visor_labels(&app, PaneId::DIFFERENTIAL).len(), 4, "the record's and three pairs");
+            // A choice is the diagram's own and is marked.
+            app.diag_cmd(copy, DiagCmd::Visor(VisorChoice::One(2)), Pos2::ZERO);
+            assert_eq!(app.insts[copy].visor, VisorChoice::One(2));
+            assert_eq!(app.insts[PaneId::VECTOR].visor, VisorChoice::Follow);
+            let marked: Vec<String> = visor_labels(&app, copy).into_iter().filter(|(_, on)| *on).map(|(l, _)| l).collect();
+            assert_eq!(marked, [v("visor-v3")]);
+            app.diag_cmd(PaneId::CIRCLE, DiagCmd::Visor(VisorChoice::Pair(1, 2)), Pos2::ZERO);
+            let marked: Vec<String> = visor_labels(&app, PaneId::CIRCLE).into_iter().filter(|(_, on)| *on).map(|(l, _)| l).collect();
+            assert_eq!(marked, [format!("{} / {}", v("visor-v2"), v("visor-v3"))]);
+            app.diag_cmd(copy, DiagCmd::Visor(VisorChoice::Follow), Pos2::ZERO);
+            assert_eq!(visor_labels(&app, copy)[0], (rec.to_string(), true));
+        }
+    }
+
+    /// A fixed choice the record lacks stays listed with its mark, and the diagram follows the record meanwhile.
+    #[test]
+    fn a_fixed_visor_the_record_lacks_stays_marked_and_follows() {
+        let _g = crate::i18n::isolate();
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        app.diag_cmd(PaneId::VECTOR, DiagCmd::Visor(VisorChoice::One(1)), Pos2::ZERO);
+        let l = visor_labels(&app, PaneId::VECTOR);
+        assert_eq!(l.iter().filter(|(_, on)| *on).count(), 1);
+        assert!(!l[0].1, "not the record's");
+        let d = app.active_doc().unwrap();
+        assert_eq!(app.insts[PaneId::VECTOR].visor.cursors(d), VisorChoice::Follow.cursors(d));
+    }
 
     /// The vector header's units follow the interface language (#348): «В» / «А» in Ukrainian, V / A in English.
     #[test]

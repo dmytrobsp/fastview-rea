@@ -385,6 +385,12 @@ tip-preview-next-desc = Перейти до наступної сторінки.
 # Tooltip of a ribbon group collapsed into one drop-down (narrow window); its title is the group's name.
 tip-collapsed-desc = Показати кнопки групи.
 
+# Tooltip title of the small arrow under a diagram button of the ribbon.
+tip-diagram-more-title = Діаграми цього типу
+
+# Tooltip sentence of the small arrow under a diagram button: its menu.
+tip-diagram-more-desc = Відкрити ще одну діаграму цього типу або показати одну з відкритих.
+
 # Print preview ribbon: label of the big button that closes the preview (where File is).
 preview-back = Назад
 
@@ -907,6 +913,14 @@ diag-angle-ref = Відлік кутів
 diag-dir-only = Лише напрямок
 
 diag-settings = Налаштування
+
+# The ribbon's menu of a diagram type: opens one more diagram of the type.
+diag-add-copy = + ще одна
+
+# The diagram's context menu: the submenu that chooses the visors the diagram reads, and its first item (the
+# record's own visors, the default).
+diag-visors = Візири
+diag-visors-record = Візири запису
 
 # Tooltips of the diagram toolbars (the first line of a tooltip is the longer description).
 dtool-channels = Налаштування каналів

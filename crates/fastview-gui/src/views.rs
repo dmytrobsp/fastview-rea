@@ -186,7 +186,8 @@ impl App {
                 self.pin_prepare(unit);
                 self.docks[unit].pin();
             }
-            Some(Cmd::Hide) => self.dispatch(hide_command(pane)),
+            // Only that pane (#156): the first diagram too, not its type's toggle.
+            Some(Cmd::Hide) => self.dispatch(Command::HidePane(pane)),
             _ => {}
         }
     }
@@ -225,7 +226,15 @@ impl App {
     fn caption_acts(&mut self, ctx: &egui::Context, unit: PaneId, shown: PaneId, act: CaptionAct, pane: egui::Rect) {
         use crate::docking::Place;
         if act.close {
-            self.dispatch(Command::HidePane(shown));
+            if shown.n == 0 {
+                self.dispatch(Command::HidePane(shown));
+            } else {
+                // A copy's «×» removes it (#156, decision 11): hidden at once, taken out once the frame that drew
+                // it is over.
+                self.close_pane(shown);
+                self.deferred.push((Command::RemoveCopy(shown), ctx.cumulative_pass_nr()));
+                ctx.request_repaint();
+            }
             return;
         }
         let origin = Self::float_origin(ctx);
@@ -330,14 +339,30 @@ impl App {
             ui.add_space(1.0);
             ui.horizontal(|ui| {
                 ui.add_space(crate::dpi::s(4.0));
-                let order = self.tab_order.clone();
-                for p in order.into_iter().filter(|p| v.mask.contains(p)) {
+                let members: Vec<PaneId> = self.tab_order.iter().copied().filter(|p| v.mask.contains(p)).collect();
+                let font = egui::FontId::proportional(crate::dpi::font(12.0));
+                let pad = crate::dpi::s(12.0);
+                let natural: Vec<f32> = members.iter().map(|&p| ui.painter().layout_no_wrap(pane_name(p), font.clone(), crate::theme::TEXT).size().x + pad).collect();
+                // The tabs at their names' widths while they fit; else as the record tab strip does (`tab_layout`):
+                // one width, shrinking evenly down to a minimum, then a window of tabs that holds the front one.
+                let avail = ui.available_width();
+                // A floating window is sized by its content, so a row that shrinks with it would chase its own size:
+                // there the tabs keep their names' widths and the window grows to them.
+                let fits = natural.iter().sum::<f32>() <= avail || self.docks[v.unit].place == crate::docking::Place::Floating;
+                let act_pos = members.iter().position(|&p| p == v.front).unwrap_or(0);
+                let (first, count, uniform) = if fits { (0, members.len(), 0.0) } else { crate::tab_layout(members.len(), act_pos, avail / crate::dpi::k()) };
+                for (k, &p) in members.iter().enumerate().skip(first).take(count) {
                     let on = p == v.front;
-                    let font = egui::FontId::proportional(crate::dpi::font(12.0));
                     let ink = if on { crate::theme::ACCENT } else { crate::theme::TEXT };
-                    let g = ui.painter().layout_no_wrap(pane_title(p.kind).to_string(), font, ink);
+                    let name = pane_name(p);
+                    let width = if fits { natural[k] } else { crate::dpi::s(uniform) };
+                    if !fits && k > first {
+                        ui.add_space(crate::dpi::s(crate::TAB_GAP));
+                    }
+                    let fitted = if fits { None } else { Some(fit_pane_name(ui.ctx(), p, font.size, width - pad)) };
+                    let g = ui.painter().layout_no_wrap(fitted.as_ref().map_or_else(|| name.clone(), |f| f.text.clone()), fitted.as_ref().map_or(font.clone(), |f| egui::FontId::proportional(f.size)), ink);
                     // An id per pane: the drag follows the tab when it moves.
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(g.size().x + crate::dpi::s(12.0), strip_h - crate::dpi::s(4.0)), egui::Sense::hover());
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, strip_h - crate::dpi::s(4.0)), egui::Sense::hover());
                     let r = ui.interact(rect, ui.id().with(("fv_pane_tab", p)), egui::Sense::click_and_drag());
                     // A press on a tab (either button, the front one too)
                     // gives the group's pane the focus (clone: the tab
@@ -352,6 +377,10 @@ impl App {
                         pnt.rect_filled(rect.shrink2(egui::vec2(0.0, 0.5)), crate::theme::RADIUS, crate::theme::SUNKEN);
                     }
                     pnt.galley(egui::pos2(rect.left() + crate::dpi::s(6.0), rect.center().y - g.size().y / 2.0), g, ink);
+                    // A cut name: the full one is the tooltip.
+                    if fitted.as_ref().is_some_and(|f| f.cut) {
+                        crate::tips::pointer_tip(ui, &r, crate::tips::TipImage::None, "", &name, false);
+                    }
                     tabs.push((p, r.rect));
                     // A press (or a drag) brings the tab to the front.
                     if (r.clicked() || r.drag_started()) && !on {
@@ -438,7 +467,7 @@ impl App {
         use crate::docking::Place;
         let place = self.docks[v.unit].place;
         // An outside window has the system's title bar only (#156).
-        let act = if self.outside.drawing.is_some() { CaptionAct::default() } else { pane_caption(ui, &crate::theme::palette(), &pane_title(p.kind), (!place.floats()).then_some(place == Place::AutoHide)) };
+        let act = if self.outside.drawing.is_some() { CaptionAct::default() } else { pane_caption(ui, &crate::theme::palette(), &pane_name(p), (!place.floats()).then_some(place == Place::AutoHide)) };
         // A press on the caption gives the pane the focus (its
         // WM_LBUTTONDOWN `0x10086d23`: SetFocus on the pane or its one
         // child window; WM_RBUTTONDOWN `0x10086f01`: on the pane).
@@ -726,7 +755,7 @@ impl App {
             (true, true) => egui::Align2::RIGHT_BOTTOM,
         };
         let at = egui::pos2(if by_right { r.max.x } else { r.min.x }, if by_bottom { r.max.y } else { r.min.y });
-        let resp = egui::Window::new(pane_title(v.front.kind))
+        let resp = egui::Window::new(pane_name(v.front))
             .id(floating_pane_id(unit))
             .title_bar(false)
             .interactable(!self.modal_up)
@@ -869,7 +898,7 @@ impl App {
             for (v, titles) in &front {
                 let mut hit = StripHit::default();
                 for &t in titles {
-                    let title = pane_title(t.kind);
+                    let title = pane_name(t);
                     let is_front = t == v.front;
                     let len = crate::dpi::s(crate::docking::strip_button_len(title.chars().count(), is_front, vertical));
                     let rect = match edge {
@@ -2197,16 +2226,6 @@ pub fn is_slid_pane_layer(l: egui::LayerId, panes: &[PaneId]) -> bool {
     slid_pane_unit(l, panes).is_some()
 }
 
-/// What the pane menu's «Скрыть» on `pane` does: the type's toggle for its first diagram (as the ribbon's button,
-/// `0x475040`), that copy alone for a copy (#156).
-pub(crate) fn hide_command(pane: PaneId) -> Command {
-    if pane.n == 0 {
-        Command::TogglePane(pane.kind)
-    } else {
-        Command::HidePane(pane)
-    }
-}
-
 /// Whether a channel dropped on a diagram of type `kind` goes on it (`0x4415b0`, [`App::drop_channels`]): the
 /// vector and frequency diagrams take any analog-kind channel, the circle one only a channel of an Ohm / VA unit not
 /// pending a merge, the differential one none.
@@ -2221,6 +2240,31 @@ fn drop_takes(d: &crate::app::Doc, k: ChanKey, kind: Pane) -> bool {
         Pane::Circle => !pending && (unit == "ohm" || unit == "va"),
         Pane::Differential => false,
     }
+}
+
+/// The name of diagram `p` (#156, decision 14): its type's title, a copy's number after it («Векторна діаграма 2»;
+/// the first copy is the second diagram, and numbers are never reused).
+pub(crate) fn pane_name(p: PaneId) -> String {
+    if p.n == 0 {
+        pane_title(p.kind)
+    } else {
+        format!("{} {}", pane_title(p.kind), p.n + 1)
+    }
+}
+
+/// Diagram `p`'s name in `room` points, for a fitted row: shrunk, then cut with «…». A copy's number is kept and the
+/// type's words are cut («Векторна діагр… 2»), so the copies of one type stay apart.
+pub(crate) fn fit_pane_name(ctx: &egui::Context, p: PaneId, size: f32, room: f32) -> crate::i18n::Fitted {
+    let whole = crate::tab_name_fit(ctx, &pane_name(p), size, room, false);
+    if !whole.cut || p.n == 0 {
+        return whole;
+    }
+    let suffix = format!(" {}", p.n + 1);
+    let suffix_w = ctx.fonts(|f| f.layout_no_wrap(suffix.clone(), egui::FontId::proportional(size), egui::Color32::BLACK).size().x);
+    let mut title = crate::tab_name_fit(ctx, &pane_title(p.kind), size, room - suffix_w, false);
+    title.text.push_str(&suffix);
+    title.cut = true;
+    title
 }
 
 pub(crate) fn pane_title(p: Pane) -> String {
@@ -2488,6 +2532,133 @@ pub fn drag_outline(ctx: &egui::Context, r: egui::Rect, frame: Option<f32>) {
 #[cfg(test)]
 mod pane_tests {
     use super::*;
+
+    /// Every text the last frame drew.
+    fn texts_of(out: &egui::FullOutput) -> Vec<String> {
+        fn walk(s: &egui::Shape, v: &mut Vec<String>) {
+            match s {
+                egui::Shape::Text(t) => v.push(t.galley.text().to_string()),
+                egui::Shape::Vec(l) => l.iter().for_each(|s| walk(s, v)),
+                _ => {}
+            }
+        }
+        let mut v = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut v));
+        v
+    }
+
+    fn frames_of(app: &mut App, ctx: &egui::Context, w: f32, n: usize) -> Vec<String> {
+        let mut texts = Vec::new();
+        for _ in 0..n {
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 800.0))), ..Default::default() };
+            let out = ctx.run(raw, |ctx| {
+                app.pane_tab_rects.clear();
+                app.diagram_panes(ctx);
+                app.render_tab(ctx);
+            });
+            texts = texts_of(&out);
+        }
+        texts
+    }
+
+    /// #156: a group with many copies keeps its tab row inside the group (the record tab strip's rule): tabs at
+    /// their names' widths while they fit, then one shrinking width with cut names (full name in the tooltip), then a
+    /// window of tabs that holds the front one. At 100 % and 165 %, with each tab in front in turn.
+    #[test]
+    fn many_tabs_stay_inside_their_group_and_the_front_one_shows() {
+        for dpi in [96u32, 158] {
+            crate::dpi::set(dpi);
+            for n_copies in [1usize, 4, 8] {
+                for front in 0..(n_copies + 1) {
+                    let mut app = App::new();
+                    app.dispatch(Command::Demo);
+                    let ctx = egui::Context::default();
+                    ctx.set_fonts(crate::app_fonts());
+                    let copies: Vec<PaneId> = (0..n_copies).map(|_| app.add_copy(Pane::Vector)).collect();
+                    let target = if front == 0 { PaneId::VECTOR } else { copies[front - 1] };
+                    app.dispatch(Command::ActivatePane(target));
+                    let texts = frames_of(&mut app, &ctx, 1000.0, 4);
+                    let host = app.docks.host(target);
+                    let group = app.dock_rects.at(host).expect("the group's rect");
+                    let rects = app.pane_tab_rects.clone();
+                    let k = crate::dpi::k();
+                    assert!(rects.iter().any(|(p, _)| *p == target), "{dpi} dpi {n_copies}/{front}: the front tab shows: {rects:?}");
+                    for (p, r) in &rects {
+                        assert!(r.left() >= group.left() - 0.5 && r.right() <= group.right() + 0.5, "{dpi} dpi {n_copies}/{front}: {p:?} {r:?} outside {group:?}");
+                    }
+                    if n_copies >= 4 {
+                        // Overflowing: one width, at least the minimum, fewer tabs than panes in the group.
+                        let ws: Vec<f32> = rects.iter().map(|(_, r)| r.width()).collect();
+                        assert!(ws.iter().all(|w| (w - ws[0]).abs() < 1.0) && ws[0] >= 80.0 * k - 1.0, "{dpi} dpi: {ws:?}");
+                        assert!(texts.iter().any(|t| t.contains('…') && ["Вект", "Круг", "Диф", "Част"].iter().any(|p| t.starts_with(p))), "{dpi} dpi {n_copies}/{front}: a cut name ends in …: {texts:?}");
+                        if n_copies == 8 {
+                            assert!(rects.len() < app.docks.members(host).count(), "{dpi} dpi: a window of tabs");
+                        }
+                    }
+                }
+            }
+            // Minor 6: a copy's tab is labelled with its own name (longer than the first one's), not the type's.
+            let mut app = App::new();
+            app.dispatch(Command::Demo);
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::app_fonts());
+            let c = app.add_copy(Pane::Vector);
+            frames_of(&mut app, &ctx, 1400.0, 4);
+            let w = |p: PaneId| app.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.width()).unwrap();
+            assert!(w(c) > w(PaneId::VECTOR), "{dpi} dpi: the copy's tab carries its number");
+        }
+        crate::dpi::set(96);
+    }
+
+    /// A cut tab name keeps the copy's number and cuts the type's words, so copies stay apart: «Векторна діагр… 2»,
+    /// «… 3», never three equal «Векторна діагр…».
+    #[test]
+    fn cut_copy_names_keep_their_numbers() {
+        for dpi in [96u32, 158] {
+            crate::dpi::set(dpi);
+            let mut app = App::new();
+            app.dispatch(Command::Demo);
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::app_fonts());
+            let (c2, c3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
+            app.dispatch(Command::ActivatePane(c3));
+            let texts = frames_of(&mut app, &ctx, 760.0 * crate::dpi::k(), 4);
+            let cut: Vec<&String> = texts.iter().filter(|t| t.contains('…') && t.starts_with("Вект")).collect();
+            assert!(cut.len() >= 2, "{dpi} dpi: cut names {cut:?} in {texts:?}");
+            let mut distinct = cut.clone();
+            distinct.sort();
+            distinct.dedup();
+            assert_eq!(distinct.len(), cut.len(), "{dpi} dpi: the cut names differ: {cut:?}");
+            assert!(cut.iter().any(|t| t.ends_with(" 2")) || app.pane_tab_rects.iter().all(|(p, _)| *p != c2), "{dpi} dpi: {cut:?}");
+            assert!(cut.iter().any(|t| t.ends_with(" 3")), "{dpi} dpi: {cut:?}");
+        }
+        crate::dpi::set(96);
+    }
+
+    /// A copy's «×» removes it (#156): once the frame is over it is gone from the lists, the strip and the ribbon's
+    /// menu; the first diagram's «×» only hides it.
+    #[test]
+    fn a_copys_close_button_removes_it_and_the_firsts_hides_it() {
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let ctx = egui::Context::default();
+        let copy = app.add_copy(Pane::Vector);
+        let unit = app.docks.host(copy);
+        let close = CaptionAct { close: true, ..Default::default() };
+        let r = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
+        let frame = |app: &mut App| {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| app.run_deferred(ctx));
+        };
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.caption_acts(ctx, unit, copy, close, r));
+        assert!(!app.panes.visible(copy), "hidden at once");
+        assert!(app.insts.get(copy).is_some(), "taken out only once the frame is over");
+        for _ in 0..4 {
+            frame(&mut app);
+        }
+        assert!(app.insts.get(copy).is_none() && app.pane_ids(Pane::Vector) == [PaneId::VECTOR]);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.caption_acts(ctx, unit, PaneId::VECTOR, close, r));
+        assert!(!app.panes.visible(PaneId::VECTOR) && app.insts.get(PaneId::VECTOR).is_some(), "the first one hides");
+    }
 
     /// Every pane arrangement renders beside the oscillogram without panicking,
     /// at a normal and at the frame's minimum size (866×500).

@@ -535,7 +535,7 @@ impl App {
         }
         self.pane_menu_frame(cctx);
         if self.outside_diag_menu_here() {
-            self.diagram_menu(cctx);
+            self.diagram_popup(cctx);
             if self.diag.menu_eat {
                 self.outside.eat_in = Some(head);
             } else if self.outside.eat_in == Some(head) {

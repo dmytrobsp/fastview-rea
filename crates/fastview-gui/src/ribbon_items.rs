@@ -20,6 +20,10 @@ pub const SMALL: f32 = 28.0;
 pub const SLIDER: (f32, f32) = (28.0, 61.0);
 /// The drop-down's size (button 35).
 pub const DROP: (f32, f32) = (64.0, 28.0);
+/// The strip under each diagram's big button that opens its menu (#156, decision 11): the gap under the button and
+/// its height. It lies between the button and the group's caption, which stands clear of it (the caption is centred
+/// between two buttons).
+pub const MORE: (f32, f32) = (1.0, 9.0);
 /// The top of the buttons' band under the ribbon's top edge.
 pub const BAND_TOP: f32 = 19.0;
 /// The three rows of small buttons from the band's top: 28 high, 95 in all like a big button.
@@ -97,6 +101,13 @@ impl Spec {
     /// The key of the tooltip's sentence.
     pub fn tip_desc(&self) -> String {
         format!("tip-{}-desc", self.tip)
+    }
+    /// The diagram type a big diagram button toggles: it carries the ▾ strip under it.
+    pub fn diagram(&self) -> Option<Pane> {
+        match &self.act {
+            Act::Cmd(Command::TogglePane(k)) => Some(*k),
+            _ => None,
+        }
     }
     /// A not yet built function.
     pub fn is_later(&self) -> bool {

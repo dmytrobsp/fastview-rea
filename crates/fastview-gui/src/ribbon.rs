@@ -4,7 +4,7 @@
 //! preview's ribbon in the same style, and keeps the keytips of the File menu and the preview. The application menu is
 //! `appmenu.rs`.
 
-use crate::app::{App, Command};
+use crate::app::{App, Command, Pane};
 use crate::chansel::ItemState;
 use crate::dpi::s;
 use crate::i18n::{self, tr};
@@ -444,7 +444,76 @@ impl App {
         for spec in &g.items {
             let rect = egui::Rect::from_min_size(egui::pos2(left + s(spec.x), top + s(spec.y)), egui::vec2(s(spec.w), s(spec.h)));
             self.draw_spec(ui, spec, rect, popup, cmds);
+            if let Some(kind) = spec.diagram() {
+                self.draw_more(ui, rect, kind, popup);
+            }
         }
+    }
+
+    /// The ▾ under a diagram's big button (#156, decision 11): a strip in the ribbon's flat style that opens the
+    /// type's menu, «+ ще одна» and the list of its diagrams, under it. It is drawn the same in the collapsed
+    /// group's popup, which the click closes: the menu does not live in it ([`App::diagram_menu`]).
+    fn draw_more(&mut self, ui: &mut egui::Ui, button: egui::Rect, kind: Pane, popup: bool) {
+        let ctx = ui.ctx().clone();
+        let rect = egui::Rect::from_min_size(egui::pos2(button.left(), button.bottom() + s(items::MORE.0)), egui::vec2(button.width(), s(items::MORE.1)));
+        let open = ctx.data(|d| d.get_temp::<(crate::popmenu::PopMenu, Pane)>(egui::Id::new("fv_diag_menu"))).is_some_and(|m| m.1 == kind);
+        let id = egui::Id::new(("fv_rb_more", kind as u8, popup));
+        #[cfg(test)]
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(("fv_ribbon_more", kind as u8)), rect));
+        let (resp, look) = button_base(ui, id, rect, true, open);
+        chevron(ui.painter(), rect.center(), s(3.0), 0, egui::Stroke::new(1.5f32, look.ink));
+        tips::button_tip(ui, &resp, &tr("tip-diagram-more-title"), &tr("tip-diagram-more-desc"));
+        let (was_open, eaten) = ctx.data(|d| (d.get_temp::<bool>(egui::Id::new("fv_diag_menu_was")).unwrap_or(false), d.get_temp::<bool>(egui::Id::new("fv_diag_menu_eat")).unwrap_or(false)));
+        if resp.clicked() && !was_open && !eaten {
+            let menu = crate::popmenu::PopMenu::new(ctx.cumulative_pass_nr(), rect.left_bottom()).anchored(rect.top()).unpadded();
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_diag_menu"), (menu, kind)));
+        }
+    }
+
+    /// The menu of a diagram type's ▾: «+ ще одна», then (when the type has copies) its diagrams by name with a
+    /// check on the shown ones; a click on one shows and activates it.
+    pub(crate) fn diagram_entries(&self, kind: Pane) -> Vec<crate::popmenu::Entry<Command>> {
+        use crate::popmenu::{Entry, Mark};
+        let mut v = vec![Entry::item(tr("diag-add-copy"), true, Mark::None, Command::AddCopy(kind))];
+        let all = self.pane_ids(kind);
+        if all.len() > 1 {
+            v.push(Entry::Sep);
+            v.extend(all.into_iter().map(|p| Entry::item(crate::views::pane_name(p), true, Mark::Check(self.panes.visible(p)), Command::ShowCopy(p))));
+        }
+        v
+    }
+
+    /// The open diagram menu, once a frame before the buttons: it follows the scale drop-down's rule for the press
+    /// that closes it (`eat`: its release must not open it again).
+    fn diagram_menu(&mut self, ctx: &egui::Context, cmds: &mut Vec<Command>) {
+        use crate::popmenu;
+        let key = egui::Id::new("fv_diag_menu");
+        let (was, eat) = (egui::Id::new("fv_diag_menu_was"), egui::Id::new("fv_diag_menu_eat"));
+        let mut state: Option<(popmenu::PopMenu, Pane)> = ctx.data(|d| d.get_temp(key));
+        let was_open = state.is_some();
+        if !was_open && ctx.input(|i| i.pointer.any_pressed() || !(i.pointer.any_down() || i.pointer.any_released())) {
+            ctx.data_mut(|d| d.insert_temp(eat, false));
+        }
+        if let Some((mut m, kind)) = state {
+            let entries = self.diagram_entries(kind);
+            let out = popmenu::show(ctx, "fv_diag_menu_area", &mut m, &entries);
+            state = (!out.close).then_some((m, kind));
+            if out.eat {
+                ctx.data_mut(|d| d.insert_temp(eat, true));
+            }
+            if let Some(c) = out.chosen {
+                cmds.push(c);
+            }
+        }
+        ctx.data_mut(|d| {
+            d.insert_temp(was, was_open);
+            match state {
+                Some(m) => d.insert_temp(key, m),
+                None => {
+                    d.remove::<(popmenu::PopMenu, Pane)>(key);
+                }
+            }
+        });
     }
 
     /// A group collapsed into one drop-down: the first button's icon, the group's name and a chevron; a click opens
@@ -475,7 +544,7 @@ impl App {
         }
         egui::popup_below_widget(ui, open_id, &resp, egui::PopupCloseBehavior::CloseOnClick, |ui| {
             let pad = s(8.0);
-            let size = egui::vec2(s(wide.width) + 2.0 * pad, s(items::BIG.1) + 2.0 * pad);
+            let size = egui::vec2(s(wide.width) + 2.0 * pad, s(items::BIG.1 + items::MORE.0 + items::MORE.1) + 2.0 * pad);
             let (area, _) = ui.allocate_exact_size(size, egui::Sense::hover());
             let top = area.top() + pad;
             self.draw_items(ui, wide, area.left() + pad, top, true, cmds);
@@ -551,7 +620,8 @@ impl App {
     fn ribbon_menu_open(&self, ctx: &egui::Context) -> bool {
         let scale = [false, true].into_iter().any(|popup| ctx.data(|d| d.get_temp::<crate::popmenu::PopMenu>(egui::Id::new(("fv_scale_menu", popup)))).is_some());
         let file = self.kt_bar.is_some_and(|(bar, ..)| egui::menu::BarState::load(ctx, bar).is_some());
-        scale || file || ctx.memory(|m| m.any_popup_open())
+        let diagrams = ctx.data(|d| d.get_temp::<(crate::popmenu::PopMenu, Pane)>(egui::Id::new("fv_diag_menu"))).is_some();
+        scale || file || diagrams || ctx.memory(|m| m.any_popup_open())
     }
 
     /// The one-row ribbon: the groups at the plan for this width, the separators between them, the captions under
@@ -563,6 +633,7 @@ impl App {
         let groups = items::groups();
         let starts = items::starts(&groups, &plan.collapsed);
         let scroll_id = egui::Id::new("fv_ribbon_scroll");
+        self.diagram_menu(&ctx, cmds);
         // Scrolling: the arrow buttons take the row's ends, the groups run between them.
         let arrow_w = if plan.scrolls { s(24.0) } else { 0.0 };
         let view = row.shrink2(egui::vec2(arrow_w, 0.0));
@@ -918,6 +989,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paneid::PaneId;
 
     /// A button's face in each state (design §4): the pale outline at rest, `sunken` + outline under the pointer,
     /// `pressed` while pressed, `checked` + `accent` when checked; a disabled face (checked too) at 40 %.
@@ -1487,6 +1559,29 @@ mod tests {
         crate::dpi::set(96);
     }
 
+    /// The same for the diagram ▾ menu (#156): opened from the narrow popup's arrow in a scrolling ribbon, it stays
+    /// where it opened under the wheel.
+    #[test]
+    fn the_wheel_does_not_scroll_the_ribbon_under_an_open_diagram_menu() {
+        let _g = i18n::isolate();
+        crate::dpi::set(158);
+        let mut rig = Rig::new(demo_app(), 1500.0);
+        let over = egui::pos2(700.0, caption_h() + s(1.0) + s(70.0));
+        let wheel = |rig: &mut Rig| {
+            let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -120.0), modifiers: Default::default() };
+            rig.frames(vec![vec![egui::Event::PointerMoved(over)], vec![ev], vec![], vec![]]);
+        };
+        let groups = items::groups();
+        let starts = items::starts(&groups, &[false, true, false, false, false]);
+        rig.click(egui::pos2(s(starts[1] + 41.0), caption_h() + 1.0 + s(items::BAND_TOP + 47.0)));
+        rig.click(more_rect(&rig, Pane::Vector).center());
+        assert!(menu_open(&rig), "the diagram menu is open");
+        let x0 = rig.rect(9).left();
+        wheel(&mut rig);
+        assert_eq!(rig.rect(9).left(), x0, "an open diagram menu keeps the ribbon still");
+        crate::dpi::set(96);
+    }
+
     /// The keytips (F10) and the File menu opened by the keyboard show the File button: the ribbon goes back to its start.
     #[test]
     fn the_keytips_scroll_the_ribbon_to_the_file_button() {
@@ -1661,5 +1756,159 @@ mod tests {
         }
         crate::dpi::set(96);
         assert!(two_lines > 0, "the keys do have two-line labels");
+    }
+
+    // ---- the ▾ under each diagram button (#156, decisions 11, 12, 14, 15) ----
+
+    fn more_rect(rig: &Rig, kind: Pane) -> egui::Rect {
+        rig.ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("fv_ribbon_more", kind as u8)))).expect("the strip was drawn")
+    }
+
+    fn menu_open(rig: &Rig) -> bool {
+        rig.ctx.data(|d| d.get_temp::<(crate::popmenu::PopMenu, Pane)>(egui::Id::new("fv_diag_menu"))).is_some()
+    }
+
+    fn key(rig: &mut Rig, keys: &[egui::Key]) {
+        let k = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+        for &key in keys {
+            rig.frames(vec![k(key), vec![]]);
+        }
+    }
+
+    fn labels(app: &App, kind: Pane) -> Vec<String> {
+        app.diagram_entries(kind)
+            .into_iter()
+            .filter_map(|e| match e {
+                crate::popmenu::Entry::Item { label, .. } => Some(label),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Decision 11: each diagram button has a ▾ under it; a click opens a menu under it whose first item is
+    /// «+ ще одна» / «+ one more», and choosing it makes a copy (decision 12: a tab beside the type's first diagram,
+    /// shown and in front; decision 14: named with a number).
+    #[test]
+    fn the_arrow_under_a_diagram_button_adds_a_copy_beside_the_first() {
+        for (lang, add, name) in [("uk", "+ ще одна", "Векторна діаграма 2"), ("en", "+ one more", "Vector diagram 2")] {
+            let _g = i18n::isolate();
+            assert!(i18n::set_language(lang));
+            crate::dpi::with_zoom(1.0, || {
+                let mut rig = Rig::new(demo_app(), 1920.0);
+                let strip = more_rect(&rig, Pane::Vector);
+                assert_eq!(strip.width(), rig.rect(5).width(), "as wide as its button");
+                assert!(strip.top() >= rig.rect(5).bottom() && strip.height() > 0.0, "under the button");
+                assert_eq!(labels(&rig.app, Pane::Vector), [add], "{lang}: no copies yet, one item");
+                rig.click(strip.center());
+                assert!(menu_open(&rig), "{lang}: a click on the arrow opens the menu");
+                let m = rig.ctx.data(|d| d.get_temp::<(crate::popmenu::PopMenu, Pane)>(egui::Id::new("fv_diag_menu"))).unwrap();
+                assert_eq!(m.0.pos, strip.left_bottom(), "under the arrow");
+                key(&mut rig, &[egui::Key::ArrowDown, egui::Key::Enter]);
+                assert!(!menu_open(&rig));
+                let copy = PaneId { kind: Pane::Vector, n: 1 };
+                assert_eq!(rig.app.pane_ids(Pane::Vector), [PaneId::VECTOR, copy], "{lang}");
+                assert!(rig.app.panes.visible(copy) && rig.app.panes.active == copy, "shown and in front");
+                assert_eq!(rig.app.docks.host(copy), rig.app.docks.host(PaneId::VECTOR), "{lang}: a tab of the first one's group");
+                assert_eq!(crate::views::pane_name(copy), name);
+                assert_eq!(labels(&rig.app, Pane::Vector), [add.to_string(), crate::views::pane_name(PaneId::VECTOR), name.to_string()], "{lang}: the list names every diagram");
+            });
+        }
+    }
+
+    /// Decision 11: the list's items show or activate a diagram: a hidden copy is shown and brought to the front.
+    #[test]
+    fn a_list_item_shows_and_activates_its_diagram() {
+        let _g = i18n::isolate();
+        crate::dpi::with_zoom(1.0, || {
+            let mut rig = Rig::new(demo_app(), 1920.0);
+            let copy = rig.app.add_copy(Pane::Vector);
+            rig.app.dispatch(Command::HidePane(copy));
+            assert!(!rig.app.panes.visible(copy));
+            let strip = more_rect(&rig, Pane::Vector);
+            rig.click(strip.center());
+            // «+ ще одна», the separator, then the first diagram and the copy: Down x3 lands on the copy.
+            key(&mut rig, &[egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::Enter]);
+            assert!(rig.app.panes.visible(copy) && rig.app.panes.active == copy);
+            assert_eq!(rig.app.pane_ids(Pane::Vector).len(), 2, "no new diagram");
+        });
+    }
+
+    /// Decision 14: numbers are never reused within a run.
+    #[test]
+    fn a_removed_copys_number_is_not_given_again() {
+        let mut app = demo_app();
+        let (a, b) = (app.add_copy(Pane::Circle), app.add_copy(Pane::Circle));
+        app.dispatch(Command::RemoveCopy(a));
+        let c = app.add_copy(Pane::Circle);
+        assert_eq!([a.n, b.n, c.n], [1, 2, 3]);
+        let _g = i18n::isolate();
+        assert_eq!(labels(&app, Pane::Circle).len(), 4, "the add item, the first, copies 3 and 4");
+        assert_eq!(crate::views::pane_name(c), "Кругова діаграма 4");
+    }
+
+    /// Decision 15: the type's button is on while any diagram of the type shows; a click hides them all, the next
+    /// shows them all, the first and every copy.
+    #[test]
+    fn the_type_button_is_on_while_any_diagram_shows_and_toggles_them_all() {
+        let _g = i18n::isolate();
+        crate::dpi::with_zoom(1.0, || {
+            let mut rig = Rig::new(demo_app(), 1920.0);
+            let copy = rig.app.add_copy(Pane::Vector);
+            let other = rig.app.add_copy(Pane::Vector);
+            let checked = |rig: &Rig| rig.app.spec_state(&items::groups()[1].items[0]).checked;
+            assert!(checked(&rig));
+            // Only a copy shows: still on.
+            rig.app.dispatch(Command::HidePane(PaneId::VECTOR));
+            rig.app.dispatch(Command::HidePane(other));
+            assert!(rig.app.panes.visible(copy) && checked(&rig), "a shown copy keeps the button on");
+            // A click hides them all.
+            let got = rig.click(rig.rect(5).center());
+            assert_eq!(got, [Command::TogglePane(Pane::Vector)]);
+            assert!(![PaneId::VECTOR, copy, other].iter().any(|&p| rig.app.panes.visible(p)), "all hidden");
+            assert!(!checked(&rig));
+            // The next click shows them all, the hidden first one and every copy.
+            rig.click(rig.rect(5).center());
+            assert!([PaneId::VECTOR, copy, other].iter().all(|&p| rig.app.panes.visible(p)), "all shown");
+            assert!(checked(&rig));
+            // The other types are not touched.
+            assert!(rig.app.panes.visible(PaneId::CIRCLE));
+        });
+    }
+
+    /// Decision 11, narrow ribbon: the «Діаграми» drop-down's popup has the same arrows, and they open the same menu.
+    #[test]
+    fn the_narrow_drop_down_has_the_same_menu_beside_each_type() {
+        let _g = i18n::isolate();
+        crate::dpi::with_zoom(1.0, || {
+            let w = items::total_width(&items::groups(), &[false; 5]) - 1.0;
+            let mut rig = Rig::new(demo_app(), w);
+            assert!(rig.ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("fv_ribbon_more", Pane::Vector as u8)))).is_none());
+            let groups = items::groups();
+            let starts = items::starts(&groups, &[false, true, false, false, false]);
+            rig.click(egui::pos2(starts[1] + 41.0, caption_h() + 1.0 + items::BAND_TOP + 47.0));
+            for kind in [Pane::Vector, Pane::Frequency, Pane::Circle, Pane::Differential] {
+                assert!(rig.ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("fv_ribbon_more", kind as u8)))).is_some(), "{kind:?}");
+            }
+            rig.click(more_rect(&rig, Pane::Frequency).center());
+            assert!(menu_open(&rig), "the arrow in the popup opens the type's menu");
+            let kind = rig.ctx.data(|d| d.get_temp::<(crate::popmenu::PopMenu, Pane)>(egui::Id::new("fv_diag_menu"))).unwrap().1;
+            assert_eq!(kind, Pane::Frequency);
+            key(&mut rig, &[egui::Key::ArrowDown, egui::Key::Enter]);
+            assert_eq!(rig.app.pane_ids(Pane::Frequency).len(), 2);
+        });
+    }
+
+    /// A second click on the arrow closes its menu again.
+    #[test]
+    fn a_second_click_on_the_arrow_closes_the_menu() {
+        let _g = i18n::isolate();
+        crate::dpi::with_zoom(1.0, || {
+            let mut rig = Rig::new(demo_app(), 1920.0);
+            let at = more_rect(&rig, Pane::Circle).center();
+            rig.click(at);
+            assert!(menu_open(&rig));
+            rig.click(at);
+            assert!(!menu_open(&rig));
+        });
     }
 }
