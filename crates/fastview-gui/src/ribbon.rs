@@ -227,7 +227,7 @@ fn paint_ratio(painter: &egui::Painter, ctx: &egui::Context, key: &str, centre: 
 }
 
 /// A chevron (a bracket pointing down, left or right) of `half` points' reach at `c`.
-fn chevron(painter: &egui::Painter, c: egui::Pos2, half: f32, dir: u8, stroke: egui::Stroke) {
+pub(crate) fn chevron(painter: &egui::Painter, c: egui::Pos2, half: f32, dir: u8, stroke: egui::Stroke) {
     let (a, b, d) = match dir {
         0 => (egui::vec2(-half, -half / 2.0), egui::vec2(0.0, half / 2.0), egui::vec2(half, -half / 2.0)),
         1 => (egui::vec2(half / 2.0, -half), egui::vec2(-half / 2.0, 0.0), egui::vec2(half / 2.0, half)),

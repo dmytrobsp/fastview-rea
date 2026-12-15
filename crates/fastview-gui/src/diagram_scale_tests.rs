@@ -2,7 +2,7 @@
 //! (The printed pages are pinned by `the_printed_diagram_pages_are_unchanged` in `diagram_ui`.)
 
 use super::*;
-use crate::app::{Command, Pane};
+use crate::app::{Command, Pane, PaneId};
 use egui::epaint::ClippedShape;
 
 const AREA: Vec2 = egui::vec2(640.0, 480.0);
@@ -14,7 +14,7 @@ fn shapes_at(pane: Pane, dpi: u32, setup: impl FnOnce(&mut App)) -> Vec<ClippedS
     crate::dpi::set(dpi);
     let mut app = App::new();
     app.dispatch(Command::Demo);
-    app.dispatch(Command::ActivatePane(pane));
+    app.dispatch(Command::ActivatePane(PaneId::first(pane)));
     setup(&mut app);
     let ctx = egui::Context::default();
     let mut out = Vec::new();
@@ -244,12 +244,12 @@ fn the_copied_picture_of_a_diagram_follows_the_screen() {
         crate::dpi::set(dpi);
         let mut app = App::new();
         app.dispatch(Command::Demo);
-        app.dispatch(Command::ActivatePane(pane));
+        app.dispatch(Command::ActivatePane(PaneId::first(pane)));
         for c in &mut app.docs[0].chans[..3] {
             c.on_freq = true;
         }
-        app.pane_canvas.push((pane, Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 400.0))));
-        let c = app.diagram_picture(pane).expect("a picture");
+        app.pane_canvas.push((PaneId::first(pane), Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 400.0))));
+        let c = app.diagram_picture(PaneId::first(pane)).expect("a picture");
         crate::dpi::set(96);
         c
     };
@@ -272,7 +272,7 @@ fn the_zoom_command_reads_the_display_scale() {
         let ppu = g.ppu_at(1.0).expect("a finite scale");
         g.char_max = 600.0 / (ppu * 1.5);
         app.diag.geom[0] = Some(g);
-        app.diag_cmd(Window::Circle, DiagCmd::Zoom(true), Pos2::ZERO);
+        app.diag_cmd(PaneId::CIRCLE, DiagCmd::Zoom(true), Pos2::ZERO);
         assert_eq!(app.diag.circle.z > 1.0, taken, "dpi {dpi}");
         crate::dpi::set(96);
     }
@@ -316,7 +316,7 @@ fn zoomed_circle(dpi: u32, z: f64, events: Vec<egui::Event>) -> (App, Vec<Clippe
     crate::dpi::set(dpi);
     let mut app = App::new();
     app.dispatch(Command::Demo);
-    app.dispatch(Command::ActivatePane(Pane::Circle));
+    app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
     app.block_idx = app.library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block");
     app.ensure_block_state();
     app.diag.circle.z = z;

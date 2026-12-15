@@ -94,8 +94,8 @@ The original's pixel-parity tests of what these replace were rewritten or delete
   function off for the channel, a group's marker shows while any member has it and clears every member), where the
   original shows always-present glyph boxes; small grey chips mark the states that have no button (window zoom, ratios
   applied, first-harmonic mode, ADC counts). The panel is as wide as its content needs and never under 274 (100 %),
-  and a longer name is cut with «…» (the tooltip has it). A discrete row is a solid bar in the name's colour where the
-  signal is 1 (a selected row's bar in the accent colour), its height 47 at 100 %, scaled with the display. The time
+  and a longer name is cut with «…» (the tooltip has it). A discrete row is a solid bar where the
+  signal is 1, in the channel's curve colour (black by default; a selected row's bar in the accent colour, #409), its height 47 at 100 %, scaled with the display. The time
   ruler sits right under the last lane (pinned to the bottom when the lanes fill the view). The status bar has a field
   for each visor that is shown («Верт. візор N», «Г. візор N» with their values) and one interval field per kind while
   two are shown, instead of the original's six fixed panes. The record tabs are a tab per open record (the name cut with
@@ -643,3 +643,9 @@ The original's pixel-parity tests of what these replace were rewritten or delete
   the hit test, in the print plan and in the «Змінити рівень» check, so a line stays where it was put and can be
   dragged anywhere on the lane. A lane of one channel is unchanged. Reason: a line that disappears where the user put
   it is a visible failure; the lane's scale is what the user sees (#405).
+- **A channel's name uses the room up to its value (#408).** The name of an analog lane's row and of a discrete row may
+  take all the room up to the value it shares the row with, keeping two characters (of the value font, at the current
+  scale) between its end and the value's start; a name that still does not fit is cut with «…» and has its tooltip. Before,
+  a name stopped at the full-width value column or at the reserved unit column, so a short value left a wide gap and long
+  names were cut early. The per-lane unit column stays; the print is the same painter. Reason: the maintainer's request
+  after 0.8.0 (2026-12-14).

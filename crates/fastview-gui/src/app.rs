@@ -10,6 +10,7 @@ use fvb_core::model::Dimension;
 use num_complex::Complex64;
 use fvb_core::Library;
 use std::collections::{BTreeSet, HashMap};
+pub use crate::paneid::{PaneId, PaneMap};
 
 /// The bundled library in each shipped language (design 6.4): the same blocks and characteristics, the names
 /// translated; every block and characteristic keeps its stable `id` (the original Russian name), which the settings
@@ -111,9 +112,9 @@ pub enum View {
     Oscillogram,
 }
 
-/// A diagram docking pane (`0x474e10`). The diagrams are panes beside the
-/// oscillogram, not views replacing it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// A diagram type: its panes (`0x474e10`) are docking panes beside the
+/// oscillogram, not views replacing it; one pane is a [`PaneId`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Pane {
     /// Векторная диаграмма (32809).
     Vector,
@@ -202,15 +203,15 @@ pub enum CopyFocus {
     #[default]
     View,
     /// A diagram pane (a click in its window): that diagram's picture only.
-    Diagram(Pane),
+    Diagram(PaneId),
     /// A circle / differential property grid (its untitled children are a
     /// scroll bar and a header, no diagram window): the document only. With
     /// the pane that holds the grid, so that it loses the focus as the pane
     /// closes.
-    Grid(Pane),
+    Grid(PaneId),
     /// A group's pane window itself: its caption or its strip button
     /// pressed (`0x10086d23` / `0x10086f01`, `0x1005f612`), or its tab.
-    Pane(Pane),
+    Pane(PaneId),
     /// A window of the frame that takes the focus and is neither the view
     /// nor a pane's (a button or combo box of the merge bar, the document
     /// tabs' ▾ button): no untitled child, so copy puts the view's picture
@@ -218,62 +219,50 @@ pub enum CopyFocus {
     Other,
 }
 
-/// Visibility of the four diagram panes (all created visible) and the active
-/// tab of the Vector | Circle | Differential group.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Visibility of the diagram panes (the four first ones all created visible)
+/// and the active tab of the Vector | Circle | Differential group.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Panes {
-    pub vector: bool,
-    pub circle: bool,
-    pub differential: bool,
-    pub frequency: bool,
+    shown: PaneMap<bool>,
     /// The pane last activated (a tab clicked, a pane shown).
-    pub active: Pane,
+    pub active: PaneId,
     /// When each pane was last activated: a tabbed group shows the most
     /// recent of its visible tabs.
-    pub stamp: [u32; 4],
+    pub stamp: PaneMap<u32>,
 }
 
 impl Default for Panes {
     fn default() -> Self {
-        Panes { vector: true, circle: true, differential: true, frequency: true, active: Pane::Vector, stamp: [4, 3, 2, 1] }
+        Panes { shown: PaneId::FIRST.into_iter().map(|p| (p, true)).collect(), active: PaneId::VECTOR, stamp: PaneId::FIRST.into_iter().zip([4, 3, 2, 1]).collect() }
     }
 }
 
 impl Panes {
     #[cfg(test)]
-    pub const GROUP: [Pane; 3] = [Pane::Vector, Pane::Circle, Pane::Differential];
+    pub const GROUP: [PaneId; 3] = [PaneId::VECTOR, PaneId::CIRCLE, PaneId::DIFFERENTIAL];
 
-    pub fn visible(&self, p: Pane) -> bool {
-        match p {
-            Pane::Vector => self.vector,
-            Pane::Circle => self.circle,
-            Pane::Differential => self.differential,
-            Pane::Frequency => self.frequency,
-        }
+    pub fn visible(&self, p: PaneId) -> bool {
+        self.shown.at(p).unwrap_or(false)
     }
 
-    pub fn set(&mut self, p: Pane, v: bool) {
-        match p {
-            Pane::Vector => self.vector = v,
-            Pane::Circle => self.circle = v,
-            Pane::Differential => self.differential = v,
-            Pane::Frequency => self.frequency = v,
-        }
+    pub fn set(&mut self, p: PaneId, v: bool) {
+        self.shown.insert(p, v);
     }
 
-    pub fn activate(&mut self, p: Pane) {
+    pub fn activate(&mut self, p: PaneId) {
         self.active = p;
-        self.stamp[p as usize] = self.stamp.iter().max().copied().unwrap_or(0) + 1;
+        let next = self.stamp.values().max().copied().unwrap_or(0) + 1;
+        self.stamp.insert(p, next);
     }
 
     /// The front tab among `members`: the most recently activated visible one.
-    pub fn front(&self, members: impl IntoIterator<Item = Pane>) -> Option<Pane> {
-        members.into_iter().filter(|&p| self.visible(p)).max_by_key(|&p| self.stamp[p as usize])
+    pub fn front(&self, members: impl IntoIterator<Item = PaneId>) -> Option<PaneId> {
+        members.into_iter().filter(|&p| self.visible(p)).max_by_key(|&p| self.stamp.at(p).unwrap_or(0))
     }
 
     /// The front tab of the Векторная | Круговая | Дифференциальная panes.
     #[cfg(test)]
-    pub fn shown_tab(&self) -> Option<Pane> {
+    pub fn shown_tab(&self) -> Option<PaneId> {
         self.front(Self::GROUP)
     }
 }
@@ -1794,7 +1783,7 @@ pub struct DigFlags {
     /// A colour set by 33030 (`ch+0x140` / `ch+0x144`), else the table's by
     /// place.
     pub color: Option<egui::Color32>,
-    /// The colour of the channel's name and of its bar (`None`: [`NAME_COLOR`]).
+    /// The colour of the channel's name (`None`: [`NAME_COLOR`]); its bar has [`DigFlags::color`].
     pub name_color: Option<egui::Color32>,
 }
 
@@ -1874,9 +1863,9 @@ pub enum Command {
     /// 32809 / 32808 / 140 / 32811: show or hide a diagram pane.
     TogglePane(Pane),
     /// Hides a pane that shows (the caption's «×»).
-    HidePane(Pane),
+    HidePane(PaneId),
     /// Bring a pane of the tab group to the front.
-    ActivatePane(Pane),
+    ActivatePane(PaneId),
     /// 32867 / 32868: every file channel to primary / secondary values.
     SetPrimaryValues(bool),
     /// 32823 / 32824 / 32852: toggle-all of a flag over the selection.
@@ -1973,30 +1962,30 @@ pub struct App {
     /// being dragged after it detached (with the pointer's grab offset in
     /// its rect), and the slid-out auto-hide areas.
     pub docks: crate::docking::Docks,
-    pub dock_drag: Option<(crate::docking::Unit, egui::Vec2)>,
+    pub dock_drag: Option<(PaneId, egui::Vec2)>,
     /// MFC's pane menu open on a caption (`0x100ce72c`): the unit, the
     /// pane shown in it, another shown tab of its group, the popup.
-    pub pane_menu: Option<(crate::docking::Unit, Pane, Option<Pane>, crate::popmenu::PopMenu)>,
+    pub pane_menu: Option<(PaneId, PaneId, Option<PaneId>, crate::popmenu::PopMenu)>,
     /// The frame client (the edge markers' rect) and each docked group's
     /// pane rect this frame (by the group's own unit).
     pub dock_client: egui::Rect,
-    pub dock_rects: [Option<egui::Rect>; 4],
+    pub dock_rects: PaneMap<egui::Rect>,
     /// The diagram tabs' order (a tab dragged over another swaps with it).
-    pub tab_order: [Pane; 4],
+    pub tab_order: Vec<PaneId>,
     /// Keeps a smart-docking drag going without a held button (the
     /// `window_dump` state `dockmarkers`).
     pub dock_drag_hold: bool,
-    pub dock_areas: [Option<egui::Rect>; 4],
-    pub dock_strips: [Option<egui::Rect>; 4],
+    pub dock_areas: PaneMap<egui::Rect>,
+    pub dock_strips: PaneMap<egui::Rect>,
     /// What each pinned group's strip buttons saw this frame.
-    pub strip_hits: [crate::views::StripHit; 4],
+    pub strip_hits: PaneMap<crate::views::StripHit>,
     /// The width / height of the strips on the left, right, top and bottom
     /// edges this frame (0: none): the ribbon, bars and status row make
     /// room for them.
     pub strip_inset: [f32; 4],
     /// Each slid-out group's divider rect, and whether it is being dragged.
-    pub dock_dividers: [Option<egui::Rect>; 4],
-    pub divider_drag: [bool; 4],
+    pub dock_dividers: PaneMap<egui::Rect>,
+    pub divider_drag: PaneMap<bool>,
     pub time_unit: TimeUnit,
     pub show_grid: bool,
 
@@ -2116,16 +2105,16 @@ pub struct App {
     pub view_rects: Option<(egui::Rect, egui::Rect)>,
     /// The diagram windows (the canvas, without toolbar or property grid)
     /// as last drawn.
-    pub pane_canvas: Vec<(Pane, egui::Rect)>,
+    pub pane_canvas: Vec<(PaneId, egui::Rect)>,
     /// The diagram windows that take a channel drop (the circle's: its grid
     /// and diagram, not its toolbar), as last drawn.
-    pub drop_targets: Vec<(Pane, egui::Rect)>,
+    pub drop_targets: Vec<(PaneId, egui::Rect)>,
     /// Each diagram window's rect as it was last drawn, kept while its pane
     /// is hidden (a hidden window keeps its size; copy of a focused hidden
     /// diagram takes its picture).
-    pub canvas_memo: Vec<(Pane, egui::Rect)>,
+    pub canvas_memo: Vec<(PaneId, egui::Rect)>,
     /// The diagram tab strips' tabs this frame.
-    pub pane_tab_rects: Vec<(Pane, egui::Rect)>,
+    pub pane_tab_rects: Vec<(PaneId, egui::Rect)>,
     /// The document tabs this frame, in strip order.
     pub doc_tab_rects: Vec<egui::Rect>,
     /// The frame's own windows that take the copy focus when pressed (the
@@ -2181,13 +2170,13 @@ pub struct App {
     pub windows_dlg: Option<crate::windows_dlg::WindowsDlg>,
     /// The serial of the next document.
     pub next_serial: u64,
-    /// The circle / differential property grids as last drawn.
-    pub pane_grid: Vec<egui::Rect>,
+    /// The circle / differential property grids as last drawn, by pane.
+    pub pane_grid: Vec<(PaneId, egui::Rect)>,
     /// Where the keyboard focus is, as far as copy (`0x405160`) cares.
     pub copy_focus: CopyFocus,
     /// Each slid-out group's diagram windows and grids in `pane_canvas` /
     /// `pane_grid`: [canvas from, to, grid from, to] (drawn last).
-    pub slid_ranges: [Option<[usize; 4]>; 4],
+    pub slid_ranges: PaneMap<[usize; 4]>,
     /// Screen pixels per point, for pictures at the screen's resolution.
     pub ppp: f32,
     /// The merge bar (shown after a paste).
@@ -2426,15 +2415,15 @@ impl App {
             dock_drag: None,
             pane_menu: None,
             dock_client: egui::Rect::NOTHING,
-            dock_rects: [None; 4],
-            tab_order: [Pane::Vector, Pane::Circle, Pane::Differential, Pane::Frequency],
+            dock_rects: PaneMap::new(),
+            tab_order: PaneId::FIRST.to_vec(),
             dock_drag_hold: false,
-            dock_areas: [None; 4],
-            dock_strips: [None; 4],
-            strip_hits: Default::default(),
+            dock_areas: PaneMap::new(),
+            dock_strips: PaneMap::new(),
+            strip_hits: PaneMap::new(),
             strip_inset: [0.0; 4],
-            dock_dividers: [None; 4],
-            divider_drag: [false; 4],
+            dock_dividers: PaneMap::new(),
+            divider_drag: PaneMap::new(),
             time_unit: TimeUnit::Milli,
             show_grid: true,
             formula_dlg: None,
@@ -2520,7 +2509,7 @@ impl App {
             windows_dlg: None,
             next_serial: 1,
             copy_focus: CopyFocus::View,
-            slid_ranges: [None; 4],
+            slid_ranges: PaneMap::new(),
             ppp: 1.0,
             window_title: String::new(),
             min_size_ppp: 0.0,
@@ -2568,8 +2557,8 @@ impl App {
             app.dispatch(Command::QuickAnalysis);
         }
         match std::env::var("FV_VIEW").as_deref() {
-            Ok("circle") => app.dispatch(Command::ActivatePane(Pane::Circle)),
-            Ok("diff") => app.dispatch(Command::ActivatePane(Pane::Differential)),
+            Ok("circle") => app.dispatch(Command::ActivatePane(PaneId::CIRCLE)),
+            Ok("diff") => app.dispatch(Command::ActivatePane(PaneId::DIFFERENTIAL)),
             _ => {}
         }
         if let Ok(bi) = std::env::var("FV_BLOCK") {
@@ -2648,7 +2637,8 @@ impl App {
     /// The ribbon's check on a pane's button: shown docked or floating — an
     /// auto-hidden pane's never checks, slid out or not (VM, `0x475040`
     /// asks the pane's window).
-    pub fn pane_checked(&self, p: Pane) -> bool {
+    pub fn pane_checked(&self, kind: Pane) -> bool {
+        let p = PaneId::first(kind);
         self.panes.visible(p) && !self.docks[self.docks.host(p)].auto_hidden()
     }
 
@@ -2658,12 +2648,12 @@ impl App {
     /// holds (a caption or strip press gave it) goes back to the view
     /// (#77) when `p` was the pane shown and has a control bar of its own;
     /// a pane of a tabbed group keeps it (#112).
-    pub fn close_pane(&mut self, p: Pane) {
+    pub fn close_pane(&mut self, p: PaneId) {
         if !self.panes.visible(p) {
             return;
         }
         let host = self.docks.host(p);
-        let strip: Vec<Pane> = self.tab_order.into_iter().filter(|&q| self.docks.host(q) == host).collect();
+        let strip: Vec<PaneId> = self.tab_order.iter().copied().filter(|&q| self.docks.host(q) == host).collect();
         let was_front = self.panes.front(strip.iter().copied()) == Some(p);
         self.panes.set(p, false);
         if was_front {
@@ -2803,7 +2793,9 @@ impl App {
             // tab comes to the front only when no other tab of its group
             // shows; hiding the front tab brings the nearest visible one on
             // its right in the strip, else on its left (`0x10067f1f`).
-            Command::TogglePane(p) => {
+            // The type's first diagram.
+            Command::TogglePane(kind) => {
+                let p = PaneId::first(kind);
                 let host = self.docks.host(p);
                 // An auto-hidden pane is shown, never hidden, by the toggle
                 // (`0x10089800`, VM: in or out it stays in its strip; its
@@ -2827,7 +2819,7 @@ impl App {
             Command::HidePane(p) => self.close_pane(p),
             Command::ActivatePane(p) => {
                 self.panes.activate(p);
-                match p {
+                match p.kind {
                     Pane::Circle => self.switch_diagram(Dimension::Ohm),
                     Pane::Differential => self.switch_diagram(Dimension::Dif),
                     _ => {}
@@ -3147,23 +3139,14 @@ impl App {
         if !self.persist {
             return;
         }
-        let v = &mut self.store.view;
-        self.docks.store_all(v);
-        for (k, p) in [("Vector", Pane::Vector), ("Circle", Pane::Circle), ("Differential", Pane::Differential), ("Frequency", Pane::Frequency)] {
-            v.insert(format!("Workspace/{k}/IsVisible"), u8::from(self.panes.visible(p)).to_string());
-            v.insert(format!("Workspace/{k}/Activated"), self.panes.stamp[p as usize].to_string());
-            if self.panes.active == p {
-                v.insert("Workspace/ActiveTab".into(), k.into());
-            }
-        }
-        // Maximised, the normal rect stays the one saved before (GDI's
-        // `rcNormalPosition`; egui reports only the maximised one).
-        let names = self.tab_order.map(|p| format!("{p:?}"));
-        v.insert("Workspace/TabOrder".into(), names.join(" "));
+        let mut v = std::mem::take(&mut self.store.view);
+        self.store_panes(&mut v);
         // The removed parameters bar's visibility (#319): dropped from files that still carry it.
         v.remove("Workspace/ParamBar/IsVisible");
         // The status bar's hidden kinds of field (the older key of the command ids is dropped).
-        crate::statusbar::write_hidden(v, &self.status_hidden);
+        crate::statusbar::write_hidden(&mut v, &self.status_hidden);
+        // Maximised, the normal rect stays the one saved before (GDI's
+        // `rcNormalPosition`; egui reports only the maximised one).
         if let Some((r, max)) = placement {
             let fmt = |r: egui::Rect| format!("{} {} {} {}", r.left(), r.top(), r.right(), r.bottom());
             let saved = v.get("Workspace/WindowPlacement").and_then(|s| s.rsplit_once(' ')).map(|(r, _)| r.to_string());
@@ -3174,7 +3157,24 @@ impl App {
             };
             v.insert("Workspace/WindowPlacement".into(), format!("{rect} {}", u8::from(max)));
         }
+        self.store.view = v;
         self.store.save();
+    }
+
+    /// The panes' part of the workspace into `v`: each pane's place, its visibility and when it was last activated,
+    /// under its workspace name ([`PaneId::key`]; copies are not stored), the active tab and the tab order.
+    fn store_panes(&self, v: &mut HashMap<String, String>) {
+        self.docks.store_all(v);
+        for p in self.docks.ids() {
+            let Some(k) = p.key() else { continue };
+            v.insert(format!("Workspace/{k}/IsVisible"), u8::from(self.panes.visible(p)).to_string());
+            v.insert(format!("Workspace/{k}/Activated"), self.panes.stamp.at(p).unwrap_or(0).to_string());
+            if self.panes.active == p {
+                v.insert("Workspace/ActiveTab".into(), k.into());
+            }
+        }
+        let names: Vec<&str> = self.tab_order.iter().filter_map(|p| p.key()).collect();
+        v.insert("Workspace/TabOrder".into(), names.join(" "));
     }
 
     /// `LoadState` (`0x101a8eea`) for the panes.
@@ -3184,23 +3184,26 @@ impl App {
         if let Some(h) = crate::statusbar::read_hidden(v) {
             self.status_hidden = h;
         }
+        // The first diagrams' order, kept when it names all four once; the others after them.
         if let Some(o) = v.get("Workspace/TabOrder") {
-            let all = [Pane::Vector, Pane::Circle, Pane::Differential, Pane::Frequency];
-            let read: Vec<Pane> = o.split_whitespace().filter_map(|w| all.into_iter().find(|p| format!("{p:?}") == w)).collect();
+            let all = PaneId::FIRST;
+            let read: Vec<PaneId> = o.split_whitespace().filter_map(PaneId::from_key).collect();
             if read.len() == 4 && all.iter().all(|p| read.contains(p)) {
-                self.tab_order.copy_from_slice(&read);
+                let rest: Vec<PaneId> = self.tab_order.iter().copied().filter(|p| !read.contains(p)).collect();
+                self.tab_order = read.into_iter().chain(rest).collect();
             }
         }
         self.docks.restore_all(v);
-        for (k, p) in [("Vector", Pane::Vector), ("Circle", Pane::Circle), ("Differential", Pane::Differential), ("Frequency", Pane::Frequency)] {
+        for p in self.docks.ids().collect::<Vec<_>>() {
+            let Some(k) = p.key() else { continue };
             if let Some(on) = v.get(&format!("Workspace/{k}/IsVisible")) {
                 self.panes.set(p, on == "1");
             }
             if let Some(n) = v.get(&format!("Workspace/{k}/Activated")).and_then(|n| n.parse().ok()) {
-                self.panes.stamp[p as usize] = n;
+                self.panes.stamp.insert(p, n);
             }
         }
-        if let Some(p) = v.get("Workspace/ActiveTab").and_then(|a| [Pane::Vector, Pane::Circle, Pane::Differential, Pane::Frequency].into_iter().find(|p| format!("{p:?}") == *a)) {
+        if let Some(p) = v.get("Workspace/ActiveTab").and_then(|a| PaneId::from_key(a)) {
             self.panes.active = p;
             // A workspace from before the stamps: the active tab in front.
             if !v.contains_key("Workspace/Vector/Activated") {
@@ -4033,25 +4036,118 @@ mod tests {
         assert!(d.set.tree.section("NullSequencePage").is_none(), "never shown, never created");
     }
 
+    /// The panes' workspace map after `v` is read back into a new App ([`App::restore_workspace`]).
+    fn panes_stored_back(v: &[(&str, &str)]) -> HashMap<String, String> {
+        let mut app = App::new();
+        app.store.view = v.iter().map(|(k, x)| (k.to_string(), x.to_string())).collect();
+        app.restore_workspace();
+        let mut back = HashMap::new();
+        app.store_panes(&mut back);
+        back
+    }
+
+    /// #156: a stored four-pane workspace reads back and is stored again key for key: the panes' workspace names
+    /// (`Workspace/Vector/…`, the spots, `ActiveTab`, `TabOrder`) stay what they were.
+    #[test]
+    fn a_four_pane_workspace_is_stored_back_identical() {
+        let four = [
+            ("Workspace/Vector/Place", "floating"),
+            ("Workspace/Vector/Spot", "edge left inner"),
+            ("Workspace/Vector/RecentDockedSize", "321"),
+            ("Workspace/Vector/DockOrder", "-2"),
+            ("Workspace/Vector/RectRecentFloat", "10 20 330 420"),
+            ("Workspace/Vector/IsVisible", "1"),
+            ("Workspace/Vector/Activated", "7"),
+            ("Workspace/Circle/Place", "docked"),
+            ("Workspace/Circle/Spot", "tab Frequency"),
+            ("Workspace/Circle/DockOrder", "0"),
+            ("Workspace/Circle/IsVisible", "0"),
+            ("Workspace/Circle/Activated", "3"),
+            ("Workspace/Differential/Place", "autohide"),
+            ("Workspace/Differential/Spot", "beside Frequency top"),
+            ("Workspace/Differential/RecentDockedSize", "150"),
+            ("Workspace/Differential/DockOrder", "0"),
+            ("Workspace/Differential/IsVisible", "1"),
+            ("Workspace/Differential/Activated", "5"),
+            ("Workspace/Frequency/Place", "docked"),
+            ("Workspace/Frequency/Spot", "edge bottom outer"),
+            ("Workspace/Frequency/RecentDockedSize", "200"),
+            ("Workspace/Frequency/DockOrder", "1"),
+            ("Workspace/Frequency/RectRecentFloat", "5 6 205 206"),
+            ("Workspace/Frequency/IsVisible", "1"),
+            ("Workspace/Frequency/Activated", "6"),
+            ("Workspace/ActiveTab", "Frequency"),
+            ("Workspace/TabOrder", "Frequency Circle Vector Differential"),
+        ];
+        let want: HashMap<String, String> = four.iter().map(|(k, x)| (k.to_string(), x.to_string())).collect();
+        assert_eq!(panes_stored_back(&four), want);
+    }
+
+    /// #156: an L9.98 workspace (the group as `Group`, Частотная as `Freq`) reads into the four panes and is
+    /// stored in the four-pane form, the two panes it does not name at their defaults.
+    #[test]
+    fn a_two_unit_workspace_is_stored_back_as_four() {
+        let old = [
+            ("Workspace/Group/Place", "floating"),
+            ("Workspace/Group/Spot", "beside top"),
+            ("Workspace/Group/RecentDockedSize", "480"),
+            ("Workspace/Group/RectRecentFloat", "40 60 540 560"),
+            ("Workspace/Freq/Place", "docked"),
+            ("Workspace/Freq/Spot", "edge bottom outer"),
+            ("Workspace/Freq/RecentDockedSize", "180"),
+        ];
+        let want: HashMap<String, String> = [
+            ("Workspace/Vector/Place", "floating"),
+            ("Workspace/Vector/Spot", "beside Frequency top"),
+            ("Workspace/Vector/RecentDockedSize", "480"),
+            ("Workspace/Vector/DockOrder", "0"),
+            ("Workspace/Vector/RectRecentFloat", "40 60 540 560"),
+            ("Workspace/Vector/IsVisible", "1"),
+            ("Workspace/Vector/Activated", "4"),
+            ("Workspace/Circle/Place", "docked"),
+            ("Workspace/Circle/Spot", "tab Vector"),
+            ("Workspace/Circle/DockOrder", "0"),
+            ("Workspace/Circle/IsVisible", "1"),
+            ("Workspace/Circle/Activated", "3"),
+            ("Workspace/Differential/Place", "docked"),
+            ("Workspace/Differential/Spot", "edge right outer"),
+            ("Workspace/Differential/DockOrder", "1"),
+            ("Workspace/Differential/IsVisible", "1"),
+            ("Workspace/Differential/Activated", "2"),
+            ("Workspace/Frequency/Place", "docked"),
+            ("Workspace/Frequency/Spot", "edge bottom outer"),
+            ("Workspace/Frequency/RecentDockedSize", "180"),
+            ("Workspace/Frequency/DockOrder", "-1"),
+            ("Workspace/Frequency/IsVisible", "1"),
+            ("Workspace/Frequency/Activated", "1"),
+            ("Workspace/ActiveTab", "Vector"),
+            ("Workspace/TabOrder", "Vector Circle Differential Frequency"),
+        ]
+        .iter()
+        .map(|(k, x)| (k.to_string(), x.to_string()))
+        .collect();
+        assert_eq!(panes_stored_back(&old), want);
+    }
+
     #[test]
     fn diagram_panes_start_visible_and_toggle_beside_the_oscillogram() {
         let mut app = demo_app();
         app.docks = crate::docking::Docks::one_group();
-        assert!(Panes::GROUP.iter().all(|&p| app.panes.visible(p)) && app.panes.frequency);
-        assert_eq!(app.panes.shown_tab(), Some(Pane::Vector), "the vector pane is the active tab");
+        assert!(Panes::GROUP.iter().all(|&p| app.panes.visible(p)) && app.panes.visible(PaneId::FREQUENCY));
+        assert_eq!(app.panes.shown_tab(), Some(PaneId::VECTOR), "the vector pane is the active tab");
         app.dispatch(Command::TogglePane(Pane::Vector));
-        assert!(!app.panes.vector);
-        assert_eq!(app.panes.shown_tab(), Some(Pane::Circle));
+        assert!(!app.panes.visible(PaneId::VECTOR));
+        assert_eq!(app.panes.shown_tab(), Some(PaneId::CIRCLE));
         assert_eq!(app.current_dimension(), Dimension::Ohm);
         app.dispatch(Command::TogglePane(Pane::Differential));
         app.dispatch(Command::TogglePane(Pane::Differential));
-        assert_eq!(app.panes.shown_tab(), Some(Pane::Circle), "a re-shown tab stays behind the front one");
+        assert_eq!(app.panes.shown_tab(), Some(PaneId::CIRCLE), "a re-shown tab stays behind the front one");
         app.dispatch(Command::TogglePane(Pane::Circle));
-        assert_eq!(app.panes.shown_tab(), Some(Pane::Differential), "the nearest visible tab on the right");
+        assert_eq!(app.panes.shown_tab(), Some(PaneId::DIFFERENTIAL), "the nearest visible tab on the right");
         assert_eq!(app.current_dimension(), Dimension::Dif);
         app.dispatch(Command::TogglePane(Pane::Differential));
         app.dispatch(Command::TogglePane(Pane::Vector));
-        assert_eq!(app.panes.shown_tab(), Some(Pane::Vector), "the only one shown comes to the front");
+        assert_eq!(app.panes.shown_tab(), Some(PaneId::VECTOR), "the only one shown comes to the front");
         assert_eq!(app.view, View::Oscillogram, "the oscillogram never goes away");
     }
 
@@ -4776,7 +4872,7 @@ mod tests {
     #[test]
     fn each_diagram_shows_only_its_plane() {
         let mut app = demo_app();
-        for (pane, dim) in [(Pane::Circle, Dimension::Ohm), (Pane::Differential, Dimension::Dif)] {
+        for (pane, dim) in [(PaneId::CIRCLE, Dimension::Ohm), (PaneId::DIFFERENTIAL, Dimension::Dif)] {
             app.dispatch(Command::ActivatePane(pane));
             assert_eq!(app.current_dimension(), dim);
             for b in &app.library.blocks {
@@ -4882,7 +4978,7 @@ mod tests {
     #[test]
     fn bad_setting_reports_the_formula_and_keeps_old_geometry() {
         let mut app = demo_app();
-        app.dispatch(Command::ActivatePane(Pane::Circle));
+        app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
         app.block_idx = 1;
         app.ensure_block_state();
         let key = (app.block_idx, 0);
@@ -4897,7 +4993,7 @@ mod tests {
     #[test]
     fn circle_view_selects_an_ohm_block() {
         let mut app = demo_app();
-        app.dispatch(Command::ActivatePane(Pane::Circle));
+        app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
         assert_eq!(app.current_dimension(), Dimension::Ohm);
     }
 

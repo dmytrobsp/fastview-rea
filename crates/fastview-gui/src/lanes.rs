@@ -260,9 +260,9 @@ impl OscView<'_> {
             Lane::Digital(i) => {
                 let s = &doc.osc.digital[*i].samples;
                 let span = crate::lanecmd::digital_bar_span(top);
-                // A solid bar in the name colour where the signal is 1 (the accent on a selected row), nothing
+                // A solid bar in the channel's curve colour (black by default) where the signal is 1 (the accent on a selected row), nothing
                 // where it is 0; transition ticks when zoomed out (design §3.2).
-                let fill = self.bar_color(doc.name_color_of(*lane), r.selected(doc));
+                let fill = self.bar_color(doc.bar_color_of(*lane), r.selected(doc));
                 // The display cache: inverted with the flag (`0x428490`).
                 let on = |k: usize| doc.dig_on(*i, k);
                 // The run ends and the ticks are whole pixels of the channel area's scale (design §2).
@@ -373,7 +373,7 @@ impl OscView<'_> {
         let left = self.left;
         let span = crate::lanecmd::digital_bar_span(top);
         let n = d.samples.len();
-        let fill = self.bar_color(self.doc.name_color_of(ChanKey::Computed(j)), selected);
+        let fill = self.bar_color(self.doc.bar_color_of(ChanKey::Computed(j)), selected);
         let k = t.first(self.first);
         let end = t.digital_end(n, self.first, k, self.f, self.right - self.left);
         let xs = t.xs(k, end, self.first, self.f);
@@ -386,7 +386,7 @@ impl OscView<'_> {
         paste_icon(pp, Pos2::new(left - crate::dpi::zs(3.0), top + crate::lanecmd::digital_row_h() - crate::dpi::zs(19.0)), false);
     }
 
-    /// A discrete bar's colour: the row's name colour, the accent on a selected row (never in a print).
+    /// A discrete bar's colour: the channel's own, the accent on a selected row (never in a print).
     fn bar_color(&self, name: Color32, selected: bool) -> Color32 {
         if selected && !self.print { crate::theme::ACCENT } else { name }
     }
@@ -1706,7 +1706,7 @@ impl App {
             if !menu_busy && hover.is_some_and(|p| name_rect.contains(p) && p.y >= top && p.y < top + h) {
                 // A cut name: the full text in a tooltip (the name's own rectangle is the shown, cut text).
                 let name = lane_stats(doc, lane, doc.main_cursor).0;
-                if crate::laneheader::shown_name(ui.ctx(), doc, *lane, is_discrete(doc, r), &name, left_w, unit_w()).1 {
+                if crate::laneheader::shown_name(ui.ctx(), doc, *lane, is_discrete(doc, r), &name, left_w, unit_w(), doc.main_cursor).1 {
                     cut_hover = Some(name);
                 }
             }
@@ -2229,7 +2229,8 @@ impl App {
         // it: a floating or slid-out pane's window over the view (its
         // caption, tab strip, toolbar; a diagram of it takes the drop as a
         // pane's) leaves the lane out (clone).
-        let over_float = |p: Pos2| ctx.layer_id_at(p).is_some_and(crate::views::is_pane_window_layer);
+        let panes: Vec<crate::app::PaneId> = self.docks.ids().collect();
+        let over_float = |p: Pos2| ctx.layer_id_at(p).is_some_and(|l| crate::views::is_pane_window_layer(l, &panes));
         if released && !self.modal_up {
             if let Some(p) = now.filter(|p| in_view(*p) && p.y < ruler_bottom && !over_float(*p)) {
                 // On an analog lane's middle: combine; near a border of the analog lanes: move there (`lanesize`).
@@ -3706,7 +3707,7 @@ mod menu_tests {
             let same = (1..h.rows()).find(|&li| unit(&h, li).is_some() && unit(&h, li) == unit(&h, 0)).expect("a lane with the same unit");
             let to = h.row(same);
             if covered {
-                let id = egui::Id::new(("fv_slide", crate::docking::Unit::Frequency));
+                let id = egui::Id::new(("fv_slide", crate::app::PaneId::FREQUENCY));
                 h.cover = Some((id, egui::Order::Foreground, Rect::from_min_size(Pos2::new(to.x + 100.0, to.y - 20.0), Vec2::new(300.0, 40.0))));
                 h.frame(vec![]);
             }
@@ -3872,7 +3873,7 @@ mod menu_tests {
         // In a pane drop it is skipped.
         let j = match pdk { Lane::Computed(j) => j, _ => unreachable!() };
         h.app.active_doc_mut().unwrap().computed[j].on_freq = false;
-        h.app.drop_channels(&[pdk], crate::app::Pane::Frequency);
+        h.app.drop_channels(&[pdk], crate::app::PaneId::FREQUENCY);
         assert!(!h.doc().computed[j].on_freq, "a pasted digital lane never reaches a pane");
     }
 
@@ -3888,9 +3889,9 @@ mod menu_tests {
         let d = app.active_doc_mut().unwrap();
         d.computed[0].unit = "Ohm".into();
         (d.computed[0].on_freq, d.computed[0].on_vector, d.computed[0].on_circle) = (false, false, false);
-        app.drop_channels(&[ChanKey::Computed(0)], crate::app::Pane::Frequency);
-        app.drop_channels(&[ChanKey::Computed(0)], crate::app::Pane::Vector);
-        app.drop_channels(&[ChanKey::Computed(0)], crate::app::Pane::Circle);
+        app.drop_channels(&[ChanKey::Computed(0)], crate::app::PaneId::FREQUENCY);
+        app.drop_channels(&[ChanKey::Computed(0)], crate::app::PaneId::VECTOR);
+        app.drop_channels(&[ChanKey::Computed(0)], crate::app::PaneId::CIRCLE);
         let d = app.active_doc().unwrap();
         assert!(d.computed[0].on_freq && d.computed[0].on_vector && d.computed[0].on_circle);
         assert!(d.set.modified);
@@ -3902,7 +3903,7 @@ mod menu_tests {
         let p = d.computed.iter().position(|c| c.formula == crate::merge_ui::PENDING).expect("the pasted lane");
         d.computed[p].unit = "Ohm".into();
         (d.computed[p].on_freq, d.computed[p].on_vector, d.computed[p].on_circle) = (false, false, false);
-        for pane in [crate::app::Pane::Frequency, crate::app::Pane::Vector, crate::app::Pane::Circle] {
+        for pane in [crate::app::PaneId::FREQUENCY, crate::app::PaneId::VECTOR, crate::app::PaneId::CIRCLE] {
             app.drop_channels(&[ChanKey::Computed(p)], pane);
         }
         let c = &app.active_doc().unwrap().computed[p];
@@ -3911,7 +3912,7 @@ mod menu_tests {
         let d = app.active_doc_mut().unwrap();
         d.computed[0].unit = "A".into();
         d.computed[0].on_circle = false;
-        app.drop_channels(&[ChanKey::Computed(0)], crate::app::Pane::Circle);
+        app.drop_channels(&[ChanKey::Computed(0)], crate::app::PaneId::CIRCLE);
         assert!(!app.active_doc().unwrap().computed[0].on_circle);
     }
 
@@ -3924,10 +3925,10 @@ mod menu_tests {
             (c.on_freq, c.on_vector, c.on_circle) = (false, false, false);
         }
         let ohm = d.osc.analog.iter().position(|a| a.unit.eq_ignore_ascii_case("ohm"));
-        app.drop_channels(&[ChanKey::Analog(0), ChanKey::Analog(1)], crate::app::Pane::Frequency);
-        app.drop_channels(&[ChanKey::Analog(0)], crate::app::Pane::Vector);
-        app.drop_channels(&[ChanKey::Analog(0)], crate::app::Pane::Circle);
-        app.drop_channels(&[ChanKey::Analog(0)], crate::app::Pane::Differential);
+        app.drop_channels(&[ChanKey::Analog(0), ChanKey::Analog(1)], crate::app::PaneId::FREQUENCY);
+        app.drop_channels(&[ChanKey::Analog(0)], crate::app::PaneId::VECTOR);
+        app.drop_channels(&[ChanKey::Analog(0)], crate::app::PaneId::CIRCLE);
+        app.drop_channels(&[ChanKey::Analog(0)], crate::app::PaneId::DIFFERENTIAL);
         let d = app.active_doc().unwrap();
         assert!(d.chans[0].on_freq && d.chans[1].on_freq && d.chans[0].on_vector);
         assert_eq!(d.chans[0].on_circle, ohm == Some(0) || d.osc.analog[0].unit.eq_ignore_ascii_case("va"), "the circle diagram takes Ohm / VA only");
@@ -5485,7 +5486,7 @@ mod menu_tests {
         let id = h.doc().osc.analog[0].id.clone();
         let rows = lane_layout(h.doc(), h.app.y_analog);
         let uw = crate::laneheader::lane_unit_chars(h.doc(), rows.iter().find(|r| r.has(ChanKey::Analog(0))).expect("lane"), h.doc().main_cursor);
-        let cut = crate::laneheader::shown_name(&h.ctx, h.doc(), ChanKey::Analog(0), false, &id, h.app.view_left, uw).0;
+        let cut = crate::laneheader::shown_name(&h.ctx, h.doc(), ChanKey::Analog(0), false, &id, h.app.view_left, uw, h.doc().main_cursor).0;
         let named = |h: &Harness| texts(h).into_iter().find(|(s, ..)| *s == cut).map(|t| t.1);
         assert_eq!(named(&h), Some(crate::theme::TEXT));
         h.app.active_doc_mut().unwrap().chans[0].name_color = Some(Color32::from_rgb(9, 8, 7));
@@ -5493,7 +5494,7 @@ mod menu_tests {
         assert_eq!(named(&h), Some(Color32::from_rgb(9, 8, 7)));
     }
 
-    /// A discrete row: the design's height, a solid bar in the name colour where the signal is 1 (the accent when
+    /// A discrete row: the design's height, a solid bar in the curve colour (black by default) where the signal is 1 (the accent when
     /// selected), the value at visor 1 at the right of the panel, «−» while inverted.
     #[test]
     fn a_discrete_row_draws_a_solid_bar_and_its_value() {
@@ -5510,7 +5511,7 @@ mod menu_tests {
             h.shapes.iter().filter_map(|c| match &c.shape { Shape::Rect(r) if r.fill == col && r.rect.height() == 22.0 && r.rect.top() >= top && r.rect.bottom() <= top + 47.0 => Some(r.rect), _ => None }).collect()
         };
         let b = bars(&h, crate::theme::TEXT);
-        assert!(!b.is_empty(), "a bar in the name colour");
+        assert!(!b.is_empty(), "a bar in the curve colour (black by default)");
         assert_eq!(b[0].center().y, top + 23.0, "centred on the row's middle");
         let right = 8.0 + h.app.view_left;
         let one = texts(&h).into_iter().find(|(s, _, p)| s == "1" && (p.y - (top + 23.5)).abs() < 16.0 && p.x < right && p.x > right - 40.0);
@@ -5523,6 +5524,32 @@ mod menu_tests {
         h.app.active_doc_mut().unwrap().dig_mut(0).invert = true;
         h.frame(vec![]);
         assert!(texts(&h).iter().any(|(s, ..)| s == "−"));
+    }
+
+    /// #409: the curve-colour command colours a discrete channel's bar (black by default); the name colour does not.
+    #[test]
+    fn the_curve_colour_command_colours_a_discrete_bar() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let li = rows.iter().position(|r| matches!(r.key, ChanKey::Digital(0))).expect("a discrete row");
+        let k_on = (0..h.doc().osc.sample_count()).find(|&k| h.doc().dig_on(0, k)).expect("on somewhere");
+        h.app.active_doc_mut().unwrap().main_cursor = k_on;
+        h.frame(vec![]);
+        let top = lane_top(&h, li);
+        let bars = |h: &Harness, col: Color32| h.shapes.iter().filter(|c| matches!(&c.shape, Shape::Rect(r) if r.fill == col && r.rect.height() == 22.0 && r.rect.top() >= top && r.rect.bottom() <= top + 47.0)).count();
+        assert!(bars(&h, crate::theme::TEXT) > 0, "black by default");
+        let blue = Color32::from_rgb(10, 60, 200);
+        h.app.active_doc_mut().unwrap().selection = [ChanKey::Digital(0)].into_iter().collect();
+        h.app.active_doc_mut().unwrap().set_name_color_selected(Color32::from_rgb(200, 10, 10));
+        h.app.active_doc_mut().unwrap().selection.clear();
+        h.frame(vec![]);
+        assert!(bars(&h, crate::theme::TEXT) > 0 && bars(&h, Color32::from_rgb(200, 10, 10)) == 0, "the name colour leaves the bar alone");
+        h.app.active_doc_mut().unwrap().selection = [ChanKey::Digital(0)].into_iter().collect();
+        h.app.active_doc_mut().unwrap().set_color_selected(blue);
+        h.app.active_doc_mut().unwrap().selection.clear();
+        h.frame(vec![]);
+        assert!(bars(&h, blue) > 0 && bars(&h, crate::theme::TEXT) == 0, "the bar is in the curve colour");
     }
 
     /// The ruler sits directly under the last lane, and is pinned to the bottom when the lanes fill the view.
@@ -6561,7 +6588,7 @@ mod menu_tests {
         assert!(h.doc().v_shown[0] && h.doc().main_cursor == v1, "shown, moved back");
         assert!(h.doc().v1_placed, "the key places В1 too");
         // With a diagram focused the keys are the pane's.
-        h.app.copy_focus = crate::app::CopyFocus::Diagram(crate::app::Pane::Vector);
+        h.app.copy_focus = crate::app::CopyFocus::Diagram(crate::app::PaneId::VECTOR);
         h.frame_mod(vec![key(egui::Key::ArrowRight, egui::Modifiers::NONE)], egui::Modifiers::NONE);
         assert_eq!(h.doc().main_cursor, v1, "not the view's key");
         // ↑ on a ГВ never placed puts it at the view's top (`0x4944a0` → −1,

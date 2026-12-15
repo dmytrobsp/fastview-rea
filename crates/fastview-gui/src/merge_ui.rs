@@ -140,6 +140,8 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
                 rec.channels.push(ClipChannel {
                     discrete: true,
                     desc2: x.phase.clone(),
+                    // The curve colour (the bar's, #409): only a set one, like an analog channel's.
+                    color: d.dig(i).color.map(colorref),
                     data: x.samples.iter().map(|&b| f64::from(u8::from(b))).collect(),
                     ..common(&x.id)
                 });
@@ -1341,7 +1343,7 @@ mod tests {
     /// merged channel is still drawn on both panes); the circle's never.
     #[test]
     fn a_merged_channel_keeps_its_pasted_lanes_pane_bits() {
-        use crate::app::{ChanKey, Pane};
+        use crate::app::{ChanKey, PaneId};
         let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         let n0 = d.osc.analog.len();
@@ -1352,9 +1354,9 @@ mod tests {
         for c in &mut app.active_doc_mut().unwrap().chans {
             (c.on_freq, c.on_vector, c.on_circle) = (false, false, false);
         }
-        app.drop_channels(&[ChanKey::Computed(j)], Pane::Frequency);
-        app.drop_channels(&[ChanKey::Computed(j)], Pane::Vector);
-        app.drop_channels(&[ChanKey::Computed(j)], Pane::Circle);
+        app.drop_channels(&[ChanKey::Computed(j)], PaneId::FREQUENCY);
+        app.drop_channels(&[ChanKey::Computed(j)], PaneId::VECTOR);
+        app.drop_channels(&[ChanKey::Computed(j)], PaneId::CIRCLE);
         app.merge_records();
         let d = app.active_doc().unwrap();
         assert_eq!(d.osc.analog.len(), n0 + 1);
@@ -1897,7 +1899,7 @@ ASCII
         frames(&mut app, &ctx, 5);
         assert_eq!(app.setfile.prints, before, "frames with no change clone and print nothing");
         // Whichever diagram pane is in front.
-        for pane in [crate::app::Pane::Circle, crate::app::Pane::Differential, crate::app::Pane::Frequency, crate::app::Pane::Vector] {
+        for pane in [crate::app::PaneId::CIRCLE, crate::app::PaneId::DIFFERENTIAL, crate::app::PaneId::FREQUENCY, crate::app::PaneId::VECTOR] {
             app.panes.active = pane;
             frames(&mut app, &ctx, 3);
             let before = app.setfile.prints;
@@ -1952,5 +1954,39 @@ ASCII
             frames(&mut app, &ctx, 3);
             assert_eq!(app.setfile.prints, before, "{what}: and is quiet again");
         }
+    }
+
+    /// #409: a copied discrete channel carries its curve colour (the bar's) to the clipboard, and the pasted one keeps
+    /// it; without one it is black, and the curve-colour command colours the pasted bar.
+    #[test]
+    fn a_copied_discrete_channel_keeps_its_bar_colour() {
+        let blue = egui::Color32::from_rgb(10, 60, 200);
+        let mut app = demo_app();
+        let d = app.active_doc_mut().unwrap();
+        d.dig_mut(0).color = Some(blue);
+        d.selection.insert(ChanKey::Digital(0));
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        let d = app.active_doc().unwrap();
+        let j = (0..d.computed.len()).find(|&j| d.pending_digital(j)).expect("a pasted digital lane");
+        assert_eq!(d.bar_color_of(ChanKey::Computed(j)), blue, "the pasted bar keeps the colour");
+    }
+
+    #[test]
+    fn a_pasted_discrete_bar_is_black_until_it_gets_a_curve_colour() {
+        let blue = egui::Color32::from_rgb(10, 60, 200);
+        let mut app = demo_app();
+        let d = app.active_doc_mut().unwrap();
+        assert!(d.dig(0).color.is_none(), "the demo's channel has no curve colour of its own");
+        d.selection.insert(ChanKey::Digital(0));
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        let d = app.active_doc_mut().unwrap();
+        let j = (0..d.computed.len()).find(|&j| d.pending_digital(j)).expect("a pasted digital lane");
+        let k = ChanKey::Computed(j);
+        assert_eq!(d.bar_color_of(k), crate::app::NAME_COLOR, "black by default, not the colour table's");
+        d.selection = [k].into_iter().collect();
+        d.set_color_selected(blue);
+        assert_eq!(d.bar_color_of(k), blue, "the curve colour colours the pasted bar");
     }
 }
