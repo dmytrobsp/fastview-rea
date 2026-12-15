@@ -521,6 +521,8 @@ pub enum DiagCmd {
     DirectionOnly,
     /// 32863 «Настройки» (frequency): DIALOG 353.
     FreqSettings,
+    /// The visors the diagram reads (#156, decision 16): the record's, a visor or a pair.
+    Visor(crate::diaginst::VisorChoice),
 }
 
 /// A channel as a diagram menu lists it: index (analog, then computed),

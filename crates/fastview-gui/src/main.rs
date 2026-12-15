@@ -3798,7 +3798,7 @@ mod window_tests {
         // (its button 4 px + its length down), so with the hovered pane in front the former front keeps
         // its place as a 24 px stub and the new long button follows it. (The new button does not start
         // where the hovered stub lay: the former front shrank above it.)
-        let len = |p: app::PaneId, front: bool| docking::strip_button_len(views::pane_title(p.kind).chars().count(), front, true);
+        let len = |p: app::PaneId, front: bool| docking::strip_button_len(views::pane_name(p).chars().count(), front, true);
         assert!((front_slot.bottom() - (4.0 + len(front.unwrap(), true))).abs() < 0.5, "the front pane was first in the column: {front_slot:?}");
         assert!((long_rect.bottom() - (4.0 + len(front.unwrap(), false) + len(now.unwrap(), true))).abs() < 0.5, "the former front's slot is a 24 px stub, the new long button after it: {long_rect:?}");
         assert!((stub_rect.top() - front_slot.bottom()).abs() < 0.5, "the hovered stub lay right after the former front's button");
@@ -8740,6 +8740,10 @@ mod window_tests {
             "hdrcomment" => vec![C::HdrComment],
             "explorer" => vec![C::ToggleExplorer],
             "vizirs" => vec![C::ToggleVizir(0), C::ToggleVizir(1), C::ToggleVizir(2)],
+            // `copies`: two more vector diagrams and one more circle diagram (tabs beside the first ones);
+            // `visormenu`: the vector diagram's context menu with «Візири» open (the visors shown first).
+            "copies" => vec![C::AddCopy(app::Pane::Vector), C::AddCopy(app::Pane::Vector), C::AddCopy(app::Pane::Circle)],
+            "visormenu" => vec![C::ToggleVizir(0), C::ToggleVizir(1), C::ToggleVizir(2), C::AddCopy(app::Pane::Vector)],
             // `statusfields`: every kind of status field (three vertical and two horizontal visors) and a second record
             // with a long name (a cut tab).
             "statusfields" => (0..5).map(C::ToggleVizir).collect(),
@@ -8785,6 +8789,14 @@ mod window_tests {
         // `colordlg`: «Цвет канала» on the first channel's colour.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "colordlg") {
             app.color_dialog = app.active_doc().and_then(|d| crate::chandlg::rows(d).into_iter().next().map(|k| d.color_of(k)));
+        }
+        // `visormenu`: the vector diagram's menu with «Візири» open at (`FV_WINDOW_MENU=x,y`).
+        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "visormenu") {
+            let at = pos("FV_WINDOW_MENU").unwrap_or(Pos2::new(300.0, 300.0));
+            app.open_diag_menu(PaneId::VECTOR, diagram_ui::MenuKind::Full, at);
+            if let Some(m) = app.diag.menu.as_mut() {
+                m.pm.sub = Some(7);
+            }
         }
         // `pairdlg`: the differential diagram's «Каналы ▸ Создать» (DIALOG 554).
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "pairdlg") {

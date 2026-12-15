@@ -208,7 +208,13 @@ impl App {
     fn caption_acts(&mut self, ctx: &egui::Context, unit: PaneId, shown: PaneId, act: CaptionAct, pane: egui::Rect) {
         use crate::docking::Place;
         if act.close {
-            self.dispatch(Command::HidePane(shown));
+            if shown.n == 0 {
+                self.dispatch(Command::HidePane(shown));
+            } else {
+                // A copy's «×» removes it (#156, decision 11), once the frame that drew it is over.
+                self.deferred.push((Command::RemoveCopy(shown), ctx.cumulative_pass_nr()));
+                ctx.request_repaint();
+            }
             return;
         }
         let origin = Self::float_origin(ctx);
@@ -316,7 +322,7 @@ impl App {
                     let on = p == v.front;
                     let font = egui::FontId::proportional(crate::dpi::font(12.0));
                     let ink = if on { crate::theme::ACCENT } else { crate::theme::TEXT };
-                    let g = ui.painter().layout_no_wrap(pane_title(p.kind).to_string(), font, ink);
+                    let g = ui.painter().layout_no_wrap(pane_name(p), font, ink);
                     // An id per pane: the drag follows the tab when it moves.
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(g.size().x + crate::dpi::s(12.0), strip_h - crate::dpi::s(4.0)), egui::Sense::hover());
                     let r = ui.interact(rect, ui.id().with(("fv_pane_tab", p)), egui::Sense::click_and_drag());
@@ -414,7 +420,7 @@ impl App {
     fn pane_body(&mut self, ui: &mut egui::Ui, v: &DockView, p: PaneId, outer: egui::Rect) {
         use crate::docking::Place;
         let place = self.docks[v.unit].place;
-        let act = pane_caption(ui, &crate::theme::palette(), &pane_title(p.kind), (place != Place::Floating).then_some(place == Place::AutoHide));
+        let act = pane_caption(ui, &crate::theme::palette(), &pane_name(p), (place != Place::Floating).then_some(place == Place::AutoHide));
         // A press on the caption gives the pane the focus (its
         // WM_LBUTTONDOWN `0x10086d23`: SetFocus on the pane or its one
         // child window; WM_RBUTTONDOWN `0x10086f01`: on the pane).
@@ -696,7 +702,7 @@ impl App {
             (true, true) => egui::Align2::RIGHT_BOTTOM,
         };
         let at = egui::pos2(if by_right { r.max.x } else { r.min.x }, if by_bottom { r.max.y } else { r.min.y });
-        let resp = egui::Window::new(pane_title(v.front.kind))
+        let resp = egui::Window::new(pane_name(v.front))
             .id(floating_pane_id(unit))
             .title_bar(false)
             .interactable(!self.modal_up)
@@ -839,7 +845,7 @@ impl App {
             for (v, titles) in &front {
                 let mut hit = StripHit::default();
                 for &t in titles {
-                    let title = pane_title(t.kind);
+                    let title = pane_name(t);
                     let is_front = t == v.front;
                     let len = crate::dpi::s(crate::docking::strip_button_len(title.chars().count(), is_front, vertical));
                     let rect = match edge {
@@ -2193,6 +2199,16 @@ fn drop_takes(d: &crate::app::Doc, k: ChanKey, kind: Pane) -> bool {
     }
 }
 
+/// The name of diagram `p` (#156, decision 14): its type's title, a copy's number after it («Векторна діаграма 2»;
+/// the first copy is the second diagram, and numbers are never reused).
+pub(crate) fn pane_name(p: PaneId) -> String {
+    if p.n == 0 {
+        pane_title(p.kind)
+    } else {
+        format!("{} {}", pane_title(p.kind), p.n + 1)
+    }
+}
+
 pub(crate) fn pane_title(p: Pane) -> String {
     tr(match p {
         Pane::Vector => "pane-title-vector",
@@ -2458,6 +2474,30 @@ pub fn drag_outline(ctx: &egui::Context, r: egui::Rect, frame: Option<f32>) {
 #[cfg(test)]
 mod pane_tests {
     use super::*;
+
+    /// A copy's «×» removes it (#156): once the frame is over it is gone from the lists, the strip and the ribbon's
+    /// menu; the first diagram's «×» only hides it.
+    #[test]
+    fn a_copys_close_button_removes_it_and_the_firsts_hides_it() {
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let ctx = egui::Context::default();
+        let copy = app.add_copy(Pane::Vector);
+        let unit = app.docks.host(copy);
+        let close = CaptionAct { close: true, ..Default::default() };
+        let r = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
+        let frame = |app: &mut App| {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| app.run_deferred(ctx));
+        };
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.caption_acts(ctx, unit, copy, close, r));
+        assert!(app.insts.get(copy).is_some(), "not before the frame is over");
+        for _ in 0..4 {
+            frame(&mut app);
+        }
+        assert!(app.insts.get(copy).is_none() && app.pane_ids(Pane::Vector) == [PaneId::VECTOR]);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.caption_acts(ctx, unit, PaneId::VECTOR, close, r));
+        assert!(!app.panes.visible(PaneId::VECTOR) && app.insts.get(PaneId::VECTOR).is_some(), "the first one hides");
+    }
 
     /// Every pane arrangement renders beside the oscillogram without panicking,
     /// at a normal and at the frame's minimum size (866×500).

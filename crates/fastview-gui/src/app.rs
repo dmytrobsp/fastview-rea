@@ -1873,6 +1873,12 @@ pub enum Command {
     TogglePane(Pane),
     /// Hides a pane that shows (the caption's «×»).
     HidePane(PaneId),
+    /// «+ ще одна» (#156, decision 11): a new diagram of the type, a tab beside its first one.
+    AddCopy(Pane),
+    /// A copy's «×» (#156): the copy goes, for good.
+    RemoveCopy(PaneId),
+    /// A diagram of the type's list in the ribbon's menu: shown (if hidden) and brought to the front.
+    ShowCopy(PaneId),
     /// Bring a pane of the tab group to the front.
     ActivatePane(PaneId),
     /// 32867 / 32868: every file channel to primary / secondary values.
@@ -2597,8 +2603,14 @@ impl App {
     /// auto-hidden pane's never checks, slid out or not (VM, `0x475040`
     /// asks the pane's window).
     pub fn pane_checked(&self, kind: Pane) -> bool {
-        let p = PaneId::first(kind);
-        self.panes.visible(p) && !self.docks[self.docks.host(p)].auto_hidden()
+        self.pane_ids(kind).into_iter().any(|p| self.panes.visible(p) && !self.docks[self.docks.host(p)].auto_hidden())
+    }
+
+    /// Every diagram of type `kind`: the first, then its copies in the order they were made.
+    pub fn pane_ids(&self, kind: Pane) -> Vec<PaneId> {
+        let mut v: Vec<PaneId> = self.insts.iter().map(|(p, _)| p).filter(|p| p.kind == kind).collect();
+        v.sort_by_key(|p| p.n);
+        v
     }
 
     // ---------- command dispatch ----------
@@ -2638,6 +2650,17 @@ impl App {
             if let Some(&q) = next {
                 self.dispatch(Command::ActivatePane(q));
             }
+        }
+    }
+
+    /// Pane `p` shows. An auto-hidden pane (`0x10089800`, VM: in or out it stays in its strip): its group slides
+    /// out with it in front.
+    fn show_pane(&mut self, p: PaneId) {
+        let host = self.docks.host(p);
+        self.panes.set(p, true);
+        if self.docks[host].auto_hidden() {
+            self.dispatch(Command::ActivatePane(p));
+            self.docks[host].request_show();
         }
     }
 
@@ -2754,28 +2777,37 @@ impl App {
             // its right in the strip, else on its left (`0x10067f1f`).
             // The type's first diagram.
             Command::TogglePane(kind) => {
-                let p = PaneId::first(kind);
-                let host = self.docks.host(p);
-                // An auto-hidden pane is shown, never hidden, by the toggle
-                // (`0x10089800`, VM: in or out it stays in its strip; its
-                // ribbon button never checks): its group slides out with
-                // it in front, the next hide check takes it back.
-                if self.docks[host].auto_hidden() {
-                    self.panes.set(p, true);
-                    self.dispatch(Command::ActivatePane(p));
-                    self.docks[host].request_show();
+                // The type's button (#156, decision 15): on while any diagram of the type shows; a click hides
+                // them all, or shows them all (the first and every copy) when none shows.
+                let all = self.pane_ids(kind);
+                if self.pane_checked(kind) {
+                    for p in all {
+                        self.close_pane(p);
+                    }
                     return;
                 }
-                if self.panes.visible(p) {
-                    self.close_pane(p);
-                } else {
-                    self.panes.set(p, true);
+                for p in all {
+                    self.show_pane(p);
                 }
             }
             // The caption's «×» (MFC's OnPressCloseButton, apart from the
             // ribbon's toggle): closes the pane whether its group is docked,
             // floating or slid out of its strip.
             Command::HidePane(p) => self.close_pane(p),
+            Command::AddCopy(kind) => {
+                let p = self.add_copy(kind);
+                let host = self.docks.host(p);
+                if self.docks[host].auto_hidden() {
+                    self.docks[host].request_show();
+                }
+            }
+            Command::RemoveCopy(p) => self.remove_copy(p),
+            Command::ShowCopy(p) => {
+                if self.insts.get(p).is_some() {
+                    self.show_pane(p);
+                    self.dispatch(Command::ActivatePane(p));
+                }
+            }
             Command::ActivatePane(p) => self.panes.activate(p),
             Command::SetPrimaryValues(p) => self.set_primary_values(p),
             Command::ChannelsDialog => self.open_channels_dialog(),

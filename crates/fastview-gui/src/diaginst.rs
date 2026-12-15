@@ -109,8 +109,6 @@ impl DiagramInst {
 /// visors» range — or a fixed one: a visor for the vector and frequency diagrams, a pair for the planes. No visor
 /// is made: a fixed one the record does not show falls back to the record's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-// The fixed choices come from the diagram's menu (unit more-diagrams); until then only tests make them.
-#[cfg_attr(not(test), allow(dead_code))]
 pub enum VisorChoice {
     #[default]
     Follow,
@@ -450,7 +448,6 @@ impl App {
     /// (options, view, characteristics; its channels the active record's choice). It is added to the docking, the
     /// panes' visibility and activation and the tab order together, and leaves them together
     /// ([`App::remove_copy`]).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn add_copy(&mut self, kind: Pane) -> PaneId {
         let first = PaneId::first(kind);
         let n = self.copies_made.iter().find(|(k, _)| *k == kind).map_or(0, |(_, n)| *n) + 1;
@@ -474,7 +471,6 @@ impl App {
 
     /// Copy `p` goes: hidden first (the next tab of its group to the front), then out of the docking, the panes,
     /// the tab order, the diagrams' state and whatever still names it.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn remove_copy(&mut self, p: PaneId) {
         if p.n == 0 || self.insts.get(p).is_none() {
             return;
