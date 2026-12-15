@@ -1184,14 +1184,20 @@ mod tests {
         d.add(c, Dockable::new(big, Spot::Tab(PaneId::VECTOR)));
         d.remove(c);
         assert_eq!(d, Docks::default());
-        // Heading a group on the left with Векторная (and Круговая behind it) tabbed in.
+        // Heading a floating group (its docked place on the left) with Векторная (and Круговая behind it) tabbed
+        // in: Векторная heads it, floating where it floated, with its docked place and size.
         let mut d = Docks::default();
         let left = Spot::Edge { edge: Edge::Left, outer: true };
-        d.add(c, Dockable::new(big, left));
+        let float = Rect::from_min_size(Pos2::new(123.0, 45.0), Vec2::new(321.0, 234.0));
+        let mut head = Dockable::new(big, left);
+        (head.place, head.float_rect, head.extent, head.order) = (Place::Floating, Some(float), Some(321.0), -3);
+        d.add(c, head);
         d[PaneId::VECTOR].spot = Spot::Tab(c);
         assert_eq!(d.host(PaneId::CIRCLE), c);
         d.remove(c);
-        assert_eq!((d[PaneId::VECTOR].spot, d.host(PaneId::CIRCLE), names_c(&d)), (left, PaneId::VECTOR, false));
+        let v = d[PaneId::VECTOR];
+        assert_eq!((v.spot, v.place, v.float_rect, v.extent, v.order), (left, Place::Floating, Some(float), Some(321.0), -3));
+        assert_eq!((d.host(PaneId::CIRCLE), names_c(&d)), (PaneId::VECTOR, false));
         // Alone on the bottom edge with Частотная beside it: Частотная takes the container.
         let mut d = Docks::default();
         let bottom = Spot::Edge { edge: Edge::Bottom, outer: true };
