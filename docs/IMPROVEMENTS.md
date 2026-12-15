@@ -635,6 +635,14 @@ The original's pixel-parity tests of what these replace were rewritten or delete
   orientation and the document's ticks, and only the range's pages go into the file, each keeping its own number in the
   header and footer. Enter is OK, Esc Отмена (nothing is made, nothing written). The choice is kept for the rest of the
   session, not in the settings file. Reason: the user asked for what the print window offers (2026-12-03).
+- **A level line on a group lane uses the lane's scale (#405).** The original places a level line on a lane that holds
+  a group on the range of the channel the line belongs to (its own range, `0x471020`), while the group's curves are
+  drawn on one scale, the union of the members' ranges. A line put on the part of the lane outside that channel's own
+  range (a formula channel of twice the record channel's range in one lane: the upper and lower part) was stored but
+  drawn nowhere and could not be grabbed. Ours maps the line on the lane's scale, the one the curves use, on screen, in
+  the hit test, in the print plan and in the «Змінити рівень» check, so a line stays where it was put and can be
+  dragged anywhere on the lane. A lane of one channel is unchanged. Reason: a line that disappears where the user put
+  it is a visible failure; the lane's scale is what the user sees (#405).
 - **A channel's name uses the room up to its value (#408).** The name of an analog lane's row and of a discrete row may
   take all the room up to the value it shares the row with, keeping two characters (of the value font, at the current
   scale) between its end and the value's start; a name that still does not fit is cut with «…» and has its tooltip. Before,

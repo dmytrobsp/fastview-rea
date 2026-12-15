@@ -860,17 +860,16 @@ pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
     }
 }
 
-/// An analog channel's drawing range: min..max of its displayed series over
-/// the whole record, or its window zoom (`0x42b640`).
-/// A level's channel range for 33042's commit (ch+0xb0 / ch+0xa8, the
-/// whole record): `None` when the channel does not resolve.
-fn level_range(doc: &crate::app::Doc, chan: crate::app::ChanKey) -> Option<(f64, f64)> {
+/// A level's range for 33042's commit: the scale its lane is drawn on (a group lane's union, a formula channel's
+/// displayed series), the whole record; `None` when the channel does not resolve (#405).
+fn level_range(doc: &crate::app::Doc, y_analog: f32, chan: crate::app::ChanKey) -> Option<(f64, f64)> {
     use crate::app::ChanKey;
     match chan {
-        ChanKey::Analog(i) if i < doc.osc.analog.len() => Some(chan_range(doc, i)),
-        ChanKey::Computed(j) => doc.computed.get(j).map(|c| c.samples.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| (lo.min(v), hi.max(v)))),
+        ChanKey::Analog(i) if i >= doc.osc.analog.len() => None,
+        ChanKey::Computed(j) if j >= doc.computed.len() => None,
         ChanKey::Digital(k) if k < doc.osc.digital.len() => Some((0.0, 1.0)),
-        _ => None,
+        ChanKey::Digital(_) => None,
+        _ => lane_layout(doc, y_analog).iter().find(|r| r.has(chan)).map(|r| row_range(doc, r)),
     }
 }
 
@@ -892,6 +891,8 @@ fn member_range(doc: &crate::app::Doc, k: ChanKey) -> (f64, f64) {
     }
 }
 
+/// An analog channel's drawing range: min..max of its displayed series over
+/// the whole record, or its window zoom (`0x42b640`).
 pub fn chan_range(doc: &crate::app::Doc, i: usize) -> (f64, f64) {
     let [mut lo, mut hi, mn, mx] = scaled_minmax(doc, i);
     // A lane of nothing but infinite or NaN samples (a zero ratio field, #170): the infinite extremes are the range,
@@ -1052,13 +1053,16 @@ pub struct RowGeo<'a> {
 }
 
 /// The analog lane under `y` and the value there on its scale.
-/// A level line's place (`0x471020`): the lane of channel `k` and its
-/// current range — a digital channel its raw 0 / 1 window, drawn snapped.
+/// A level line's place (`0x471020`): the lane of channel `k` and the lane's
+/// current range — a digital channel its raw 0 / 1 window, drawn snapped. A
+/// group lane's members are all drawn on the lane's one scale (the union of
+/// their ranges), and a line is put and grabbed by the pointer on that scale
+/// too: a member's own narrower range would leave the line out of range, drawn
+/// nowhere and never hit (#405).
 pub fn level_place(doc: &crate::app::Doc, (rows, tops, ranges): (&[Row], &[f32], &[(f64, f64)]), k: Lane, v: f64) -> Option<g::LevelY> {
     let li = rows.iter().position(|r| r.has(k))?;
     let ((lo, hi), digital) = match k {
         Lane::Digital(j) => (g::digital_window(&doc.osc.digital.get(j)?.samples), true),
-        _ if rows[li].members.len() > 1 => (member_range(doc, k), false),
         _ => (ranges[li], false),
     };
     g::level_y(v, tops[li], rows[li].h, lo, hi, digital)
@@ -1081,6 +1085,20 @@ fn level_lane_at(doc: &crate::app::Doc, y: f32, geo: &RowGeo, ranges: &[(f64, f6
     let li = geo.tops.iter().zip(geo.rows).position(|(&t, r)| y >= t && y < t + r.h)?;
     let r = &geo.rows[li];
     analog_kind(doc, r.key).then(|| (r.key, g::y_value(y, geo.tops[li], r.h, ranges[li].0, ranges[li].1)))
+}
+
+/// The analog-kind lane under `y` a horizontal visor can sit on (a record channel's or a settled computed one's; a
+/// discrete lane and a pasted, still pending one have no scale) and the value there.
+fn hviz_at(doc: &crate::app::Doc, y: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -> Option<(ChanKey, f64)> {
+    let li = geo.tops.iter().zip(geo.rows).position(|(&t, r)| y >= t && y < t + r.h)?;
+    let r = &geo.rows[li];
+    let ok = match r.key {
+        Lane::Analog(_) => true,
+        Lane::Computed(j) => doc.pending_of(j).is_none(),
+        Lane::Digital(_) => false,
+    };
+    let (lo, hi) = ranges[li];
+    ok.then(|| (r.key, g::y_value(y, geo.tops[li], r.h, lo, hi)))
 }
 
 fn analog_at(y: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -> Option<(usize, f64)> {
@@ -1409,7 +1427,7 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
 enum Act {
     PlaceV(usize, usize),
     MoveV(usize, usize),
-    SetH(usize, usize, f64),
+    SetH(usize, ChanKey, f64),
     Drag(VizDrag),
     EndDrag,
     SetFirst(usize),
@@ -1733,7 +1751,7 @@ impl App {
         let mut hrows: [Option<(f32, usize)>; 2] = [None, None];
         for (j, h) in doc.hviz.iter().enumerate() {
             let Some(ch) = h.chan else { continue };
-            let Some(li) = rows.iter().position(|r| r.has(Lane::Analog(ch))) else { continue };
+            let Some(li) = rows.iter().position(|r| r.has(ch)) else { continue };
             let (lo, hi) = vranges[li];
             if h.value.is_nan() {
                 // First show: 10 / 20 px from the top of its lane.
@@ -2004,7 +2022,7 @@ impl App {
                                 }
                             }
                         } else if shift {
-                            if let Some((ch, v)) = analog_at(pos.y, &geo, &vranges) {
+                            if let Some((ch, v)) = hviz_at(doc, pos.y, &geo, &vranges) {
                                 actions.push(Act::SetH(usize::from(pressed_r), ch, v));
                             }
                         } else if pressed_l && self.rect_zoom == RectZoom::Armed {
@@ -2065,7 +2083,7 @@ impl App {
                 match drag {
                     VizDrag::V(k) => actions.push(Act::MoveV(k, sample_at(pos.x.clamp(left, plot_right.max(left))))),
                     VizDrag::H(j) => {
-                        if let Some((ch, v)) = analog_at(pos.y.clamp(client.top(), (plot_bottom - 1.0).max(client.top())), &geo, &vranges) {
+                        if let Some((ch, v)) = hviz_at(doc, pos.y.clamp(client.top(), (plot_bottom - 1.0).max(client.top())), &geo, &vranges) {
                             actions.push(Act::SetH(j, ch, v));
                         }
                     }
@@ -2337,7 +2355,7 @@ impl App {
                     actions.push(Act::MoveV(vk, c as usize));
                 }
                 if let Some(y) = y[vk].filter(|_| moved_h[vk]) {
-                    if let Some((ch, v)) = analog_at(y, &geo, &vranges) {
+                    if let Some((ch, v)) = hviz_at(doc, y, &geo, &vranges) {
                         actions.push(Act::SetH(vk, ch, v));
                     }
                 }
@@ -2788,10 +2806,11 @@ impl App {
     /// The level edit's commit.
     fn finish_level(&mut self, ai: usize, text: &str) {
         let v = crate::chandlg::wtof(text);
+        let y_analog = self.y_analog;
         let d = &mut self.docs[ai];
         let target = d.comment_hot;
         let range = target.and_then(|t| d.comments.get(t)).and_then(|c| match c.kind {
-            crate::comments::CommentKind::Level { chan, .. } => level_range(d, chan),
+            crate::comments::CommentKind::Level { chan, .. } => level_range(d, y_analog, chan),
             _ => None,
         });
         if let (Some(t), Some((lo, hi))) = (target, range) {
@@ -5068,7 +5087,7 @@ mod menu_tests {
         let mut h = Harness::new();
         let (lo, hi) = chan_range(h.doc(), 0);
         let d = h.app.active_doc_mut().unwrap();
-        d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(0), value: (lo + hi) / 2.0 };
+        d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Analog(0)), value: (lo + hi) / 2.0 };
         h.frame(vec![]);
         assert!(!texts(&h).iter().any(|t| t == "ГВ1"), "an on-screen ГВ has no label");
         // Tall lanes scrolled so lane 0 is above the view: the label hangs
@@ -6108,6 +6127,377 @@ mod menu_tests {
         assert!(matches!(h.doc().comments.last().map(|c| &c.kind), Some(CommentKind::Level { chan: ChanKey::Computed(0), .. })), "{:?}", h.doc().comments);
     }
 
+    /// A record channel and a formula channel of twice its range in one group lane (#405). The lane's curves are drawn
+    /// on one scale, the union of the members' ranges.
+    fn group_with_formula() -> Harness {
+        let mut h = Harness::new();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let d = h.app.active_doc_mut().unwrap();
+        d.chans[0].group = Some(7);
+        d.computed[0].group = Some(7);
+        for c in d.chans.iter_mut().skip(1) {
+            c.visible = false;
+        }
+        h.frame(vec![]);
+        h
+    }
+
+    /// #405: a level line placed on a group lane that holds a formula channel stays where it was put: it is drawn,
+    /// grabbed there and dragged along the lane, wherever in the lane the press falls (the formula's range is twice the
+    /// record channel's, so the upper and the lower part of the lane lie outside the first member's own range).
+    #[test]
+    fn a_level_line_on_a_group_lane_with_a_formula_channel_is_placed_and_dragged() {
+        use crate::comments::CommentKind;
+        for dy in [-35.0f32, -20.0, 0.0, 20.0, 35.0] {
+            let mut h = group_with_formula();
+            let y = h.row(0).y + dy;
+            h.app.dispatch(Command::CommentMode(2));
+            drag(&mut h, Pos2::new(600.0, y), Pos2::new(700.0, y));
+            let Some(CommentKind::Level { value, .. }) = h.doc().comments.last().map(|c| c.kind.clone()) else { panic!("dy {dy}: no level") };
+            h.frame(vec![egui::Event::PointerMoved(Pos2::new(300.0, 5.0))]);
+            h.frame(vec![]);
+            drag(&mut h, Pos2::new(650.0, y), Pos2::new(650.0, y + 10.0));
+            let Some(CommentKind::Level { value: moved, .. }) = h.doc().comments.last().map(|c| c.kind.clone()) else { panic!() };
+            assert!(moved < value, "dy {dy}: the line was grabbed and dragged down ({value} -> {moved})");
+        }
+    }
+
+    /// #405: «Змінити рівень» accepts a value anywhere on the scale of a group lane with a formula channel (the
+    /// formula's own range reaches beyond the record channel's).
+    #[test]
+    fn the_level_edit_on_a_group_lane_takes_the_lane_scale() {
+        use crate::comments::{Comment, CommentKind};
+        let mut h = group_with_formula();
+        let hi = row_range(h.doc(), &lane_layout(h.doc(), h.app.y_analog)[0]).1;
+        let own = chan_range(h.doc(), 0).1;
+        assert!(hi > own * 1.5, "the formula reaches further ({hi} vs {own})");
+        h.app.active_doc_mut().unwrap().comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(0), value: 0.0, from: 10, to: 20 }));
+        h.app.active_doc_mut().unwrap().comment_hot = Some(0);
+        h.app.finish_level(h.app.active.unwrap(), &format!("{:.2}", hi * 0.9));
+        assert!(matches!(h.doc().comments[0].kind, CommentKind::Level { value, .. } if value > own), "{:?}", h.doc().comments[0].kind);
+    }
+
+    /// #405: the print plan places a level line on a group lane with a formula channel as the screen does.
+    #[test]
+    fn a_level_line_on_a_group_lane_is_placed_on_the_lane_scale() {
+        let mut h = group_with_formula();
+        let d = h.doc();
+        let rows = lane_layout(d, h.app.y_analog);
+        let tops = [0.0f32];
+        let ranges = [row_range(d, &rows[0])];
+        let (lo, hi) = ranges[0];
+        for k in [Lane::Analog(0), Lane::Computed(0)] {
+            let at = |v: f64| level_place(d, (&rows, &tops, &ranges), k, v).map(|l| l.hit);
+            assert!(at(hi).is_some() && at(lo).is_some(), "{k:?}: the whole lane scale is in range");
+            assert_eq!(at(hi), at(hi), "{k:?}");
+        }
+        let y = |k, v| level_place(d, (&rows, &tops, &ranges), k, v).and_then(|l| l.hit).unwrap();
+        assert_eq!(y(Lane::Analog(0), hi / 2.0), y(Lane::Computed(0), hi / 2.0), "one scale for the lane's members");
+        h.frame(vec![]);
+    }
+
+    /// A harness with the demo record's first channel and one formula channel visible, the formula lane right under it.
+    fn record_and_formula_lanes() -> Harness {
+        let mut h = Harness::new();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let d = h.app.active_doc_mut().unwrap();
+        d.computed[0].unit = "kV".into();
+        for c in d.chans.iter_mut().skip(1) {
+            c.visible = false;
+        }
+        h.frame(vec![]);
+        h.frame(vec![]);
+        h
+    }
+
+    /// The drawn row of a horizontal visor of value `v` on the lane at `li` (the screen's own mapping).
+    fn hviz_row(h: &Harness, li: usize, v: f64) -> f32 {
+        let d = h.doc();
+        let rows = lane_layout(d, h.app.y_analog);
+        let top: f32 = 8.0 + rows[..li].iter().map(|r| r.h).sum::<f32>();
+        let vr = visor_window(d, &rows[li], row_range(d, &rows[li]));
+        hviz_y(v, top, rows[li].h, vr.0, vr.1)
+    }
+
+    fn shift_press(h: &mut Harness, at: Pos2, button: egui::PointerButton) {
+        let shift = egui::Modifiers { shift: true, ..Default::default() };
+        let ev = |pressed| egui::Event::PointerButton { pos: at, button, pressed, modifiers: shift };
+        h.frame_mod(vec![egui::Event::PointerMoved(at), ev(true)], shift);
+        h.frame_mod(vec![ev(false)], shift);
+        h.frame(vec![]);
+    }
+
+    /// #405: Shift+press on a computed lane places ГВ1 (left button) or ГВ2 (right) there, as on a record lane.
+    #[test]
+    fn a_horizontal_visor_is_placed_on_a_computed_lane() {
+        let mut h = record_and_formula_lanes();
+        let at = Pos2::new(h.app.view_left + 500.0, h.row(1).y);
+        shift_press(&mut h, at, egui::PointerButton::Primary);
+        assert!(h.doc().hviz[0].shown && h.doc().hviz[0].chan == Some(ChanKey::Computed(0)), "{:?}", h.doc().hviz[0]);
+        let (lo, hi) = row_range(h.doc(), &lane_layout(h.doc(), h.app.y_analog)[1]);
+        assert!((lo..=hi).contains(&h.doc().hviz[0].value), "{} in {lo}..{hi}", h.doc().hviz[0].value);
+        shift_press(&mut h, at + Vec2::new(0.0, 12.0), egui::PointerButton::Secondary);
+        assert_eq!(h.doc().hviz[1].chan, Some(ChanKey::Computed(0)));
+        // The ribbon / menu path: a never-placed visor takes the first visible channel (a record one while there is one).
+        let mut d2 = record_and_formula_lanes();
+        d2.app.active_doc_mut().unwrap().chans[0].visible = false;
+        d2.app.active_doc_mut().unwrap().toggle_vizir(3, 0.0, 0.0);
+        assert_eq!(d2.doc().hviz[0].chan, Some(ChanKey::Computed(0)), "no record lane shown: the formula lane");
+    }
+
+    /// #405: a horizontal visor is grabbed on a computed lane and dragged onto a record lane and back; its binding and
+    /// value follow the lane under the pointer.
+    #[test]
+    fn a_horizontal_visor_is_dragged_between_a_record_and_a_computed_lane() {
+        let mut h = record_and_formula_lanes();
+        let v = row_range(h.doc(), &lane_layout(h.doc(), h.app.y_analog)[0]);
+        h.app.active_doc_mut().unwrap().hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Analog(0)), value: (v.0 + v.1) / 2.0 };
+        h.frame(vec![]);
+        let x = h.app.view_left + 500.0;
+        let from = Pos2::new(x, hviz_row(&h, 0, (v.0 + v.1) / 2.0));
+        let to = Pos2::new(x, h.row(1).y);
+        drag(&mut h, from, to);
+        let hv = h.doc().hviz[0];
+        assert_eq!(hv.chan, Some(ChanKey::Computed(0)), "dragged onto the computed lane: {hv:?}");
+        assert!(h.app.vizir_drag.is_none(), "the drag ended");
+        let back = Pos2::new(x, hviz_row(&h, 1, hv.value));
+        let up = Pos2::new(x, h.row(0).y);
+        drag(&mut h, back, up);
+        assert_eq!(h.doc().hviz[0].chan, Some(ChanKey::Analog(0)), "and back: {:?}", h.doc().hviz[0]);
+    }
+
+    /// #405: the status fields of a ГВ on a computed channel: the value with the channel's unit; with ГВ2 on the same
+    /// channel the difference (through the unit's SI prefixes); on another channel none.
+    #[test]
+    fn the_status_bar_reads_horizontal_visors_on_a_computed_channel() {
+        let mut h = record_and_formula_lanes();
+        let d = h.app.active_doc_mut().unwrap();
+        d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(0)), value: 3.0 };
+        d.hviz[1] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(0)), value: 1.5 };
+        let fields = h.app.cursor_status().expect("fields");
+        let text = |k: crate::statusbar::FieldKind| fields.iter().find(|f| f.kind == k).map(|f| f.value.clone());
+        let unit = fvb_core::units::Shown::computed("kV").text(&tr);
+        assert_eq!(text(crate::statusbar::FieldKind::H(0)), Some(format!("{:>4} {unit}", "3")));
+        assert!(text(crate::statusbar::FieldKind::H(1)).is_some_and(|t| t.ends_with(&unit)));
+        let diff = text(crate::statusbar::FieldKind::HInterval).expect("the difference");
+        assert_eq!(diff, format!("1.5 {unit}"));
+        h.app.active_doc_mut().unwrap().hviz[1].chan = Some(ChanKey::Analog(0));
+        let fields = h.app.cursor_status().expect("fields");
+        assert!(fields.iter().all(|f| f.kind != crate::statusbar::FieldKind::HInterval), "two channels: no difference");
+    }
+
+    /// #405: the visor follows its computed channel when the lanes are merged into a group, reordered or hidden.
+    #[test]
+    fn a_horizontal_visor_follows_its_computed_channel() {
+        let mut h = record_and_formula_lanes();
+        h.app.active_doc_mut().unwrap().hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(0)), value: 1.0 };
+        let grab = |h: &mut Harness, li: usize| {
+            let y = hviz_row(h, li, h.doc().hviz[0].value);
+            h.app.vizir_drag = None;
+            let pos = Pos2::new(h.app.view_left + 500.0, y);
+            h.frame(vec![egui::Event::PointerMoved(pos)]);
+            let ev = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            h.frame(vec![ev(true)]);
+            let grabbed = h.app.vizir_drag.is_some();
+            h.frame(vec![ev(false)]);
+            h.frame(vec![]);
+            grabbed
+        };
+        assert!(grab(&mut h, 1), "on its own lane");
+        // In a group led by the record channel: the visor is on a member that is not the lane's key.
+        let d = h.app.active_doc_mut().unwrap();
+        d.chans[0].group = Some(7);
+        d.computed[0].group = Some(7);
+        h.frame(vec![]);
+        let lane = lane_layout(h.doc(), h.app.y_analog)[0].clone();
+        assert!(lane.key == Lane::Analog(0) && lane.members.contains(&ChanKey::Computed(0)), "the record channel leads: {:?}", lane.key);
+        assert!(grab(&mut h, 0), "on a non-lead member of a group lane");
+        let d = h.app.active_doc_mut().unwrap();
+        d.chans[0].group = None;
+        d.computed[0].group = None;
+        h.frame(vec![]);
+        // Reordered: the formula lane goes above the record lane.
+        assert!(h.app.active_doc_mut().unwrap().move_lanes(&[ChanKey::Computed(0)], 0));
+        h.frame(vec![]);
+        assert_eq!(lane_layout(h.doc(), h.app.y_analog)[0].key, Lane::Computed(0));
+        assert!(grab(&mut h, 0), "after the lane moved up");
+        // Merged into one group lane with the record channel.
+        let d = h.app.active_doc_mut().unwrap();
+        d.chans[0].group = Some(7);
+        d.computed[0].group = Some(7);
+        h.frame(vec![]);
+        let row_of = lane_layout(h.doc(), h.app.y_analog).iter().position(|r| r.has(ChanKey::Computed(0))).unwrap();
+        assert!(grab(&mut h, row_of), "on the group lane");
+        // Hidden: no line, no grab, nothing breaks; shown again it is back.
+        h.app.active_doc_mut().unwrap().computed[0].visible = false;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert_eq!(h.doc().hviz[0].chan, Some(ChanKey::Computed(0)), "the binding stays");
+        h.app.active_doc_mut().unwrap().computed[0].visible = true;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let row_of = lane_layout(h.doc(), h.app.y_analog).iter().position(|r| r.has(ChanKey::Computed(0))).unwrap();
+        assert!(grab(&mut h, row_of), "shown again");
+        // Dissolving the group takes the visor back to never placed.
+        h.app.active_doc_mut().unwrap().dissolve_groups(&[ChanKey::Analog(0)]);
+        assert_eq!(h.doc().hviz[0], crate::app::HVizir::default());
+    }
+
+    /// #405: undo and redo swap the channel lists: a visor on a formula channel that the undo removes goes back to
+    /// "never placed" (was: the status bar indexed past the list, a panic every frame), and one on a channel that
+    /// stays keeps it, also through redo.
+    #[test]
+    fn undo_and_redo_re_resolve_the_horizontal_visors() {
+        let mut h = Harness::new();
+        h.app.snapshot_undo();
+        h.app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ua*3".into())]).unwrap();
+        h.app.snapshot_undo();
+        h.app.append_computed(&[("Z".into(), "Ua*4".into())]).unwrap();
+        let d = h.app.active_doc_mut().unwrap();
+        d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(2)), value: 1.0 };
+        d.hviz[1] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(1)), value: 1.0 };
+        h.app.undo();
+        h.frame(vec![]);
+        assert_eq!(h.doc().hviz[0], crate::app::HVizir::default(), "Z is gone");
+        assert_eq!(h.doc().hviz[1].chan, Some(ChanKey::Computed(1)), "Y stays");
+        assert!(h.app.cursor_status().is_some());
+        h.app.undo();
+        h.frame(vec![]);
+        assert_eq!(h.doc().hviz[1], crate::app::HVizir::default(), "Y is gone too");
+        assert!(h.app.cursor_status().is_some());
+        h.app.redo();
+        h.app.active_doc_mut().unwrap().hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(1)), value: 1.0 };
+        h.app.redo();
+        h.frame(vec![]);
+        assert_eq!(h.doc().hviz[0].chan, Some(ChanKey::Computed(1)));
+        h.app.undo();
+        h.app.undo();
+        h.frame(vec![]);
+        assert!(h.app.cursor_status().is_some());
+    }
+
+    /// #405 (re-review P5): an undo that takes a formula channel away drops the level / area comments on it (was: the
+    /// key pointed past the computed list, a panic on the next formula deletion or `.set` save); the others stay.
+    #[test]
+    fn undo_drops_a_comment_on_a_formula_channel_it_takes_away() {
+        use crate::comments::{Comment, CommentKind};
+        let mut h = Harness::new();
+        h.app.append_computed(&[("Y".into(), "Ua*3".into())]).unwrap();
+        h.app.snapshot_undo();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let d = h.app.active_doc_mut().unwrap();
+        d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(1), value: 0.5, from: 1, to: 2 }));
+        d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(0), chan_to: ChanKey::Computed(1), from: 3, to: 4 }));
+        d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(0), value: 0.5, from: 5, to: 6 }));
+        d.comments.push(Comment::new(CommentKind::Moment { pos: 7 }));
+        h.app.undo();
+        h.frame(vec![]);
+        let d = h.app.active_doc_mut().unwrap();
+        assert_eq!(d.computed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Y"]);
+        // The `.set` writer and the formula deletion's sweep name every comment's channel (the probe's panic).
+        assert!(!d.settings_print().is_empty());
+        let kept = d.comments.clone();
+        assert!(d.removing_channels(|d| {
+            d.computed.remove(0);
+        }));
+        assert!(
+            matches!(kept[..], [Comment { kind: CommentKind::Level { chan: ChanKey::Computed(0), .. }, .. }, Comment { kind: CommentKind::Moment { pos: 7 }, .. }]),
+            "{kept:?}"
+        );
+        assert!(matches!(d.comments[..], [Comment { kind: CommentKind::Moment { .. }, .. }]));
+    }
+
+    /// #405: undo and redo put a level / area comment back on its channel by name when the channel lists shift (a
+    /// formula before it deleted and undone), and leave a record channel's comment on its own key where two record
+    /// channels share a name.
+    #[test]
+    fn undo_and_redo_re_resolve_the_level_comments() {
+        use crate::comments::{Comment, CommentKind};
+        let mut h = Harness::new();
+        h.app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ua*3".into())]).unwrap();
+        let d = h.app.active_doc_mut().unwrap();
+        let id = d.osc.analog[0].id.clone();
+        d.osc.analog[2].id = id;
+        d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(1), value: 0.5, from: 1, to: 2 }));
+        h.app.snapshot_undo();
+        let d = h.app.active_doc_mut().unwrap();
+        d.removing_channels(|d| {
+            d.computed.remove(0);
+        });
+        // Put after the deletion: the sweep itself rebinds by name alone (`0x42edf0`).
+        d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(2), chan_to: ChanKey::Computed(0), from: 3, to: 4 }));
+        let level = |h: &Harness| match h.doc().comments[0].kind {
+            CommentKind::Level { chan, .. } => chan,
+            _ => unreachable!(),
+        };
+        let area = |h: &Harness| match h.doc().comments[1].kind {
+            CommentKind::Area { chan_from, chan_to, .. } => (chan_from, chan_to),
+            _ => unreachable!(),
+        };
+        assert_eq!(level(&h), ChanKey::Computed(0), "the sweep moved it with Y");
+        h.app.undo();
+        h.frame(vec![]);
+        assert_eq!(h.doc().computed.len(), 2);
+        assert_eq!((level(&h), area(&h)), (ChanKey::Computed(1), (ChanKey::Analog(2), ChanKey::Computed(1))), "back on Y");
+        h.app.redo();
+        h.frame(vec![]);
+        assert_eq!((level(&h), area(&h)), (ChanKey::Computed(0), (ChanKey::Analog(2), ChanKey::Computed(0))), "on Y again");
+        assert!(!h.doc().settings_print().is_empty());
+    }
+
+    /// #405: a formula deletion leaves the visors on record channels alone, also where two record channels share a
+    /// name (the by-name lookup finds the first).
+    #[test]
+    fn a_formula_deletion_leaves_a_visor_on_a_record_channel_with_a_shared_name() {
+        let mut h = Harness::new();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let d = h.app.active_doc_mut().unwrap();
+        let id = d.osc.analog[0].id.clone();
+        d.osc.analog[2].id = id;
+        d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Analog(2)), value: 1.0 };
+        d.hviz[1] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(0)), value: 1.0 };
+        d.removing_channels(|d| {
+            d.computed.remove(0);
+        });
+        assert_eq!(d.hviz[0].chan, Some(ChanKey::Analog(2)), "not moved to the other channel of that name");
+        assert_eq!(d.hviz[1], crate::app::HVizir::default());
+    }
+
+    /// #405: deleting the computed channel a visor is on takes the visor back to never placed; one on a later
+    /// computed channel follows it to its new index.
+    #[test]
+    fn a_horizontal_visor_follows_a_computed_channel_through_a_deletion() {
+        let mut h = record_and_formula_lanes();
+        h.app.append_computed(&[("Y".into(), "Ua*3".into())]).unwrap();
+        let d = h.app.active_doc_mut().unwrap();
+        d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(0)), value: 1.0 };
+        d.hviz[1] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(1)), value: 2.0 };
+        d.removing_channels(|d| {
+            d.computed.remove(0);
+        });
+        assert_eq!(d.hviz[0], crate::app::HVizir::default(), "its channel went");
+        assert_eq!((d.hviz[1].chan, d.hviz[1].shown), (Some(ChanKey::Computed(0)), true), "the next one moved up");
+    }
+
+    /// #405: with two documents open the drag belongs to the one it started in: the other's visors do not move.
+    #[test]
+    fn a_horizontal_visor_drag_stays_in_its_document() {
+        let mut h = record_and_formula_lanes();
+        let first = h.app.active.unwrap();
+        h.app.active_doc_mut().unwrap().hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(0)), value: 1.0 };
+        let serial = h.doc().serial;
+        h.app.dispatch(Command::Demo);
+        h.frame(vec![]);
+        assert_ne!(h.app.active, Some(first), "a second document is active");
+        h.app.vizir_drag = Some(VizDrag::H(0));
+        h.app.drag_doc = Some(serial);
+        let at = Pos2::new(h.app.view_left + 500.0, h.row(0).y);
+        h.frame(vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }]);
+        h.frame(vec![egui::Event::PointerMoved(at + Vec2::new(0.0, 5.0))]);
+        assert_eq!(h.doc().hviz[0], crate::app::HVizir::default(), "the other document's view does not follow the drag");
+        assert_eq!(h.app.docs[first].hviz[0].chan, Some(ChanKey::Computed(0)));
+    }
+
     #[test]
     fn comment_tools_are_one_shot_and_drag_out_levels_and_areas() {
         use crate::comments::CommentKind;
@@ -6207,7 +6597,7 @@ mod menu_tests {
         h.app.active_doc_mut().unwrap().hviz[0] = crate::app::HVizir::default();
         h.frame_mod(vec![key(egui::Key::ArrowUp, egui::Modifiers::NONE)], egui::Modifiers::NONE);
         let hv = h.doc().hviz[0];
-        assert!(hv.shown && hv.chan == Some(0), "{hv:?}");
+        assert!(hv.shown && hv.chan == Some(ChanKey::Analog(0)), "{hv:?}");
     }
 
     /// The menu rows: a checked item's `checked` box in the column (its

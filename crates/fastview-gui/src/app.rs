@@ -817,13 +817,13 @@ pub fn shown_series(c: &fvb_core::comtrade::AnalogChannel, v: &ChanView, dc: f64
     )
 }
 
-/// A horizontal визир (`doc+0x2c8` / `+0x2e0`): shown, the analog channel
-/// whose scale it is on (`None` = never placed), and its value in that
-/// channel's units.
+/// A horizontal визир (`doc+0x2c8` / `+0x2e0`): shown, the analog-kind channel (a record channel or a computed one,
+/// never a discrete one) whose scale it is on (`None` = never placed), and its value in that channel's units. Not
+/// saved in `.set`.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct HVizir {
     pub shown: bool,
-    pub chan: Option<usize>,
+    pub chan: Option<ChanKey>,
     pub value: f64,
 }
 
@@ -1605,6 +1605,13 @@ impl Doc {
         }
     }
 
+    /// The first visible settled channel a horizontal visor can sit on: a record channel, else a formula one (a pending,
+    /// pasted lane has no scale of its own).
+    fn first_visor_channel(&self) -> Option<ChanKey> {
+        let record = self.chans.iter().position(|c| c.visible).map(ChanKey::Analog);
+        record.or_else(|| (0..self.computed.len()).find(|&j| self.computed[j].visible && self.pending_of(j).is_none()).map(ChanKey::Computed))
+    }
+
     /// 32813 / 32814 / 139 (`0x45c120`): a never-placed vertical визир is
     /// placed at ¼ / ½ / ¾ of the plot width and shown, else its visibility
     /// flips. `width` is the view's client width, which excludes the vertical
@@ -1630,9 +1637,10 @@ impl Doc {
             self.v_shown[k] = !self.v_shown[k];
             self.v1_placed |= k == 0 && self.v_shown[k];
         } else if k < 5 {
+            let first = self.first_visor_channel();
             let h = &mut self.hviz[k - 3];
             if h.chan.is_none() {
-                h.chan = self.chans.iter().position(|c| c.visible);
+                h.chan = first;
                 h.value = f64::NAN;
                 h.shown = h.chan.is_some();
             } else {
@@ -3442,6 +3450,8 @@ impl App {
     fn restore(d: &mut Doc, s: DocSnapshot) {
         // The lanes' heights and places are view state outside the undo history: an undo does not take them back.
         let view = d.lane_view_state();
+        let hviz_names = d.hviz_names();
+        let comment_names = d.comment_names();
         d.osc = s.osc;
         d.chans = s.chans;
         d.computed = s.computed;
@@ -3453,6 +3463,10 @@ impl App {
         d.loose_defs = s.loose_defs;
         d.def_order = s.def_order;
         d.put_lane_view_state(&view);
+        // The channel lists were swapped: a horizontal visor goes back to its channel by name, or is "never placed";
+        // a level / area comment goes back to its channel(s) by name, or is dropped.
+        d.rebind_hviz(hviz_names, false);
+        d.rebind_comments(comment_names);
         d.sel_anchor = None;
         let last = d.osc.time.len().saturating_sub(1);
         for k in [&mut d.main_cursor, &mut d.aux_cursor, &mut d.v3_cursor, &mut d.first] {

@@ -385,12 +385,94 @@ impl Doc {
     }
 
     /// The displayed name of a channel for the comment records.
-    fn key_name(&self, k: ChanKey) -> String {
+    pub(crate) fn key_name(&self, k: ChanKey) -> String {
         crate::chandlg::row_name(self, k)
     }
 
     fn key_by_name(&self, n: &str) -> Option<ChanKey> {
         crate::chandlg::rows(self).into_iter().find(|&k| self.key_name(k) == n)
+    }
+
+    /// The displayed names the horizontal visors' channels have now, to give [`Doc::rebind_hviz`] after the channel
+    /// lists changed.
+    pub(crate) fn hviz_names(&self) -> [Option<String>; 2] {
+        self.hviz.map(|h| h.chan.filter(|&k| self.key_resolves(k)).map(|k| self.key_name(k)))
+    }
+
+    fn key_resolves(&self, k: ChanKey) -> bool {
+        match k {
+            ChanKey::Analog(i) => i < self.osc.analog.len() && i < self.chans.len(),
+            ChanKey::Computed(j) => j < self.computed.len(),
+            ChanKey::Digital(i) => i < self.osc.digital.len(),
+        }
+    }
+
+    /// Puts each horizontal visor back on its channel after the channel lists changed (`names` from
+    /// [`Doc::hviz_names`], taken before): a key that still names the channel stays (so a duplicate name never moves
+    /// it), else the channel is found by name; one that is gone — or a key that never resolved — is "never placed".
+    /// `computed_only`: record channels do not change, only their keys are left alone.
+    pub(crate) fn rebind_hviz(&mut self, names: [Option<String>; 2], computed_only: bool) {
+        for (j, n) in names.into_iter().enumerate() {
+            let Some(k) = self.hviz[j].chan else { continue };
+            if computed_only && !matches!(k, ChanKey::Computed(_)) {
+                continue;
+            }
+            match self.rebound(k, n) {
+                Some(k) => self.hviz[j].chan = Some(k),
+                None => self.hviz[j] = crate::app::HVizir::default(),
+            }
+        }
+    }
+
+    /// Where a channel key named `n` before the channel lists changed is now: the same key while it still names that
+    /// channel (so a duplicate name never moves it), else the first channel of that name; `None` when nothing does.
+    fn rebound(&self, k: ChanKey, n: Option<String>) -> Option<ChanKey> {
+        let n = n?;
+        if self.key_resolves(k) && self.key_name(k) == n {
+            Some(k)
+        } else {
+            self.key_by_name(&n)
+        }
+    }
+
+    /// The displayed names the level / area comments' channels have now (`None` for a key naming no channel), to give
+    /// [`Doc::rebind_comments`] after the channel lists changed.
+    pub(crate) fn comment_names(&self) -> Vec<[Option<String>; 2]> {
+        let name = |k: ChanKey| self.key_resolves(k).then(|| self.key_name(k));
+        self.comments
+            .iter()
+            .map(|c| match c.kind {
+                CommentKind::Level { chan, .. } => [name(chan), None],
+                CommentKind::Area { chan_from, chan_to, .. } => [name(chan_from), name(chan_to)],
+                _ => [None, None],
+            })
+            .collect()
+    }
+
+    /// Puts each level / area comment back on its channel(s) after the channel lists changed (`names` from
+    /// [`Doc::comment_names`], taken before), as [`Doc::rebind_hviz`] does; one whose channel is gone is dropped (a
+    /// comment must name a channel). A moment stays.
+    pub(crate) fn rebind_comments(&mut self, names: Vec<[Option<String>; 2]>) {
+        let before = self.comments.len();
+        let comments = std::mem::take(&mut self.comments);
+        self.comments = comments
+            .into_iter()
+            .zip(names)
+            .filter_map(|(mut c, [a, b])| {
+                match &mut c.kind {
+                    CommentKind::Level { chan, .. } => *chan = self.rebound(*chan, a)?,
+                    CommentKind::Area { chan_from, chan_to, .. } => {
+                        *chan_from = self.rebound(*chan_from, a)?;
+                        *chan_to = self.rebound(*chan_to, b)?;
+                    }
+                    CommentKind::Moment { .. } | CommentKind::Kept(_) => {}
+                }
+                Some(c)
+            })
+            .collect();
+        if self.comments.len() != before {
+            self.comment_hot = None;
+        }
     }
 
     /// Delete channels (`remove`), as the remove-by-name routine `0x42ecf0`
@@ -421,6 +503,8 @@ impl Doc {
                 _ => Vec::new(),
             })
             .collect();
+        // A horizontal visor follows its channel by name too; one on a channel that went is "never placed".
+        let hnames = self.hviz_names();
         remove(self);
         if !force && (self.computed.len(), self.osc.digital.len()) == before {
             return false;
@@ -445,6 +529,7 @@ impl Doc {
                 Some(c)
             })
             .collect();
+        self.rebind_hviz(hnames, true);
         self.comment_hot = None;
         true
     }
@@ -1584,6 +1669,29 @@ mod tests {
         std::fs::remove_file(dir.join("other.dat")).unwrap();
         app.save_doc_to(di, &other).unwrap();
         assert!(dir.join("other.dat").exists(), "after a Save As the record is written again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #405: a level line on a formula channel is saved in the `.set` by the channel's name and found on it again
+    /// when the record is reopened (the formula channels are rebuilt first).
+    #[test]
+    fn a_level_on_a_formula_channel_survives_save_and_reopen() {
+        use crate::comments::{Comment, CommentKind};
+        let dir = temp_dir("lvlcomp");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &cfg);
+        assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
+        app.docs[di].comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(0), value: 1.5, from: 3, to: 9 }));
+        app.docs[di].comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(0), value: 0.5, from: 3, to: 9 }));
+        app.save_doc_to(di, &cfg).unwrap();
+        let mut app2 = App::new();
+        app2.persist = false;
+        let d2 = open(&mut app2, &cfg);
+        let kinds: Vec<CommentKind> = app2.docs[d2].comments.iter().map(|c| c.kind.clone()).collect();
+        assert!(kinds.contains(&CommentKind::Level { chan: ChanKey::Computed(0), value: 1.5, from: 3, to: 9 }), "{kinds:?}");
+        assert!(kinds.contains(&CommentKind::Level { chan: ChanKey::Analog(0), value: 0.5, from: 3, to: 9 }), "{kinds:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

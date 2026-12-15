@@ -5950,7 +5950,7 @@ mod window_tests {
         let mut w = Win::new();
         let d = w.app.active_doc_mut().unwrap();
         d.v_shown = [true, true, false];
-        d.hviz[0] = app::HVizir { shown: true, chan: Some(0), value: 5.0 };
+        d.hviz[0] = app::HVizir { shown: true, chan: Some(app::ChanKey::Analog(0)), value: 5.0 };
         let paint = |w: &mut Win| {
             w.idle(2);
             let t = w.ctx.input(|i| i.time) + 0.05;
@@ -9108,6 +9108,16 @@ mod window_tests {
         }
         let size = std::env::var("FV_WINDOW_SIZE").ok().and_then(|s| s.split_once(',').map(|(x, y)| Vec2::new(x.trim().parse().unwrap_or(1280.0), y.trim().parse().unwrap_or(720.0)))).unwrap_or(Vec2::new(1280.0, 720.0));
         let state = std::env::var("FV_LANES_STATE").unwrap_or_default();
+        // `hviz`: a formula channel under the first record channel, ГВ1 on the formula lane and ГВ2 on the record one.
+        if state == "hviz" {
+            app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+            let d = app.active_doc_mut().unwrap();
+            d.chans.iter_mut().skip(2).for_each(|c| c.visible = false);
+            let mid = |v: &[f64]| v.iter().copied().filter(|x| x.is_finite()).fold((f64::MAX, f64::MIN), |(l, h), x| (l.min(x), h.max(x)));
+            let (lo, hi) = mid(d.computed[0].shown_series());
+            d.hviz[0] = app::HVizir { shown: true, chan: Some(app::ChanKey::Computed(0)), value: lo + (hi - lo) * 0.3 };
+            d.hviz[1] = app::HVizir { shown: true, chan: Some(app::ChanKey::Analog(0)), value: 0.0 };
+        }
         let rows = lanes::lane_layout(app.active_doc().unwrap(), app.y_analog);
         let left = laneheader::panel_width_in(app.active_doc().unwrap(), size.x);
         let top = |li: usize| rows[..li].iter().map(|r| r.h).sum::<f32>();
