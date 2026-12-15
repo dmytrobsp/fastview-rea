@@ -4022,6 +4022,99 @@ mod tests {
         assert!(d.set.tree.section("NullSequencePage").is_none(), "never shown, never created");
     }
 
+    /// The panes' workspace map after `v` is read back into a new App ([`App::restore_workspace`]).
+    fn panes_stored_back(v: &[(&str, &str)]) -> HashMap<String, String> {
+        let mut app = App::new();
+        app.store.view = v.iter().map(|(k, x)| (k.to_string(), x.to_string())).collect();
+        app.restore_workspace();
+        let mut back = HashMap::new();
+        app.store_panes(&mut back);
+        back
+    }
+
+    /// #156: a stored four-pane workspace reads back and is stored again key for key: the panes' workspace names
+    /// (`Workspace/Vector/…`, the spots, `ActiveTab`, `TabOrder`) stay what they were.
+    #[test]
+    fn a_four_pane_workspace_is_stored_back_identical() {
+        let four = [
+            ("Workspace/Vector/Place", "floating"),
+            ("Workspace/Vector/Spot", "edge left inner"),
+            ("Workspace/Vector/RecentDockedSize", "321"),
+            ("Workspace/Vector/DockOrder", "-2"),
+            ("Workspace/Vector/RectRecentFloat", "10 20 330 420"),
+            ("Workspace/Vector/IsVisible", "1"),
+            ("Workspace/Vector/Activated", "7"),
+            ("Workspace/Circle/Place", "docked"),
+            ("Workspace/Circle/Spot", "tab Frequency"),
+            ("Workspace/Circle/DockOrder", "0"),
+            ("Workspace/Circle/IsVisible", "0"),
+            ("Workspace/Circle/Activated", "3"),
+            ("Workspace/Differential/Place", "autohide"),
+            ("Workspace/Differential/Spot", "beside Frequency top"),
+            ("Workspace/Differential/RecentDockedSize", "150"),
+            ("Workspace/Differential/DockOrder", "0"),
+            ("Workspace/Differential/IsVisible", "1"),
+            ("Workspace/Differential/Activated", "5"),
+            ("Workspace/Frequency/Place", "docked"),
+            ("Workspace/Frequency/Spot", "edge bottom outer"),
+            ("Workspace/Frequency/RecentDockedSize", "200"),
+            ("Workspace/Frequency/DockOrder", "1"),
+            ("Workspace/Frequency/RectRecentFloat", "5 6 205 206"),
+            ("Workspace/Frequency/IsVisible", "1"),
+            ("Workspace/Frequency/Activated", "6"),
+            ("Workspace/ActiveTab", "Frequency"),
+            ("Workspace/TabOrder", "Frequency Circle Vector Differential"),
+        ];
+        let want: HashMap<String, String> = four.iter().map(|(k, x)| (k.to_string(), x.to_string())).collect();
+        assert_eq!(panes_stored_back(&four), want);
+    }
+
+    /// #156: an L9.98 workspace (the group as `Group`, Частотная as `Freq`) reads into the four panes and is
+    /// stored in the four-pane form, the two panes it does not name at their defaults.
+    #[test]
+    fn a_two_unit_workspace_is_stored_back_as_four() {
+        let old = [
+            ("Workspace/Group/Place", "floating"),
+            ("Workspace/Group/Spot", "beside top"),
+            ("Workspace/Group/RecentDockedSize", "480"),
+            ("Workspace/Group/RectRecentFloat", "40 60 540 560"),
+            ("Workspace/Freq/Place", "docked"),
+            ("Workspace/Freq/Spot", "edge bottom outer"),
+            ("Workspace/Freq/RecentDockedSize", "180"),
+        ];
+        let want: HashMap<String, String> = [
+            ("Workspace/Vector/Place", "floating"),
+            ("Workspace/Vector/Spot", "beside Frequency top"),
+            ("Workspace/Vector/RecentDockedSize", "480"),
+            ("Workspace/Vector/DockOrder", "0"),
+            ("Workspace/Vector/RectRecentFloat", "40 60 540 560"),
+            ("Workspace/Vector/IsVisible", "1"),
+            ("Workspace/Vector/Activated", "4"),
+            ("Workspace/Circle/Place", "docked"),
+            ("Workspace/Circle/Spot", "tab Vector"),
+            ("Workspace/Circle/DockOrder", "0"),
+            ("Workspace/Circle/IsVisible", "1"),
+            ("Workspace/Circle/Activated", "3"),
+            ("Workspace/Differential/Place", "docked"),
+            ("Workspace/Differential/Spot", "edge right outer"),
+            ("Workspace/Differential/DockOrder", "1"),
+            ("Workspace/Differential/IsVisible", "1"),
+            ("Workspace/Differential/Activated", "2"),
+            ("Workspace/Frequency/Place", "docked"),
+            ("Workspace/Frequency/Spot", "edge bottom outer"),
+            ("Workspace/Frequency/RecentDockedSize", "180"),
+            ("Workspace/Frequency/DockOrder", "-1"),
+            ("Workspace/Frequency/IsVisible", "1"),
+            ("Workspace/Frequency/Activated", "1"),
+            ("Workspace/ActiveTab", "Vector"),
+            ("Workspace/TabOrder", "Vector Circle Differential Frequency"),
+        ]
+        .iter()
+        .map(|(k, x)| (k.to_string(), x.to_string()))
+        .collect();
+        assert_eq!(panes_stored_back(&old), want);
+    }
+
     #[test]
     fn diagram_panes_start_visible_and_toggle_beside_the_oscillogram() {
         let mut app = demo_app();
