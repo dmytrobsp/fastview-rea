@@ -153,9 +153,35 @@ impl App {
     }
 
     /// The start of the main window's pass, before the groups are laid out: the outside windows' events.
-    pub(super) fn outside_begin_pass(&mut self) {
+    pub(super) fn outside_begin_pass(&mut self, ctx: &egui::Context) {
         self.outside.shown.clear();
         self.outside_events();
+        self.outside_stress(ctx);
+    }
+
+    /// `FV_OUTSIDE_STRESS=n` (a clone's check of window recreation): every sixth pass the vector group goes out or
+    /// back, n times each way, then, outside, its diagrams are hidden and shown by the ribbon's toggles n times.
+    fn outside_stress(&mut self, ctx: &egui::Context) {
+        let Some(n) = win::stress() else { return };
+        if self.splash_until.is_some() {
+            return;
+        }
+        win::set_ctx(ctx);
+        let Some(k) = win::stress_step(4 * n + 1) else { return };
+        ctx.request_repaint();
+        let head = self.docks.host(PaneId::VECTOR);
+        if k <= 2 * n {
+            if self.docks[head].place == Place::Docked {
+                self.dock_leave(head);
+            }
+            self.docks[head].double_click(Self::float_origin(ctx));
+        } else {
+            self.dispatch(Command::TogglePane(crate::app::Pane::Vector));
+            self.dispatch(Command::TogglePane(crate::app::Pane::Circle));
+        }
+        if k + 1 == 2 * n || k == 4 * n {
+            win::log(&format!("stress: step {k} of {}, vector group {:?}", 4 * n, self.docks[head].place));
+        }
     }
 
     /// Before the floating groups are drawn: a group that floats goes outside where outside windows are made
@@ -270,9 +296,15 @@ impl App {
         };
         win::child_time(win::now_ms() - t0);
         if !shown {
-            // eframe makes the window again after this pass and keeps it one frame: asked to close at once.
             win::log(&format!("creation failed for {head:?}: outside windows off, the group floats in the window"));
-            ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Close);
+            win::watch_after_failure();
+            // eframe tries the window again after this pass and shows it, unowned, for a frame (a Close sent to it
+            // is dropped: it has no window yet when the pass's commands are applied — seen on a clone). Tried again
+            // here instead, its window (if made now) is hidden at once; the next pass does not show the viewport,
+            // and eframe removes it.
+            let before = win::top_levels();
+            let _ = win::guarded(&mut || ctx.show_viewport_immediate(id, builder.clone(), |_, _| win::entered()));
+            win::hide_new(&before);
             self.outside.failed = true;
             self.outside.shown.retain(|h| *h != head);
             self.outside.builders.clear();
@@ -351,6 +383,18 @@ impl App {
             }
         }
         self.outside_copy_focus(cctx, &v);
+        if win::logging() {
+            let evs: Vec<String> = cctx.input(|i| i.events.iter().filter_map(|e| match e {
+                egui::Event::PointerButton { button, pressed, .. } => Some(format!("{button:?}{}", if *pressed { "+" } else { "-" })),
+                egui::Event::Key { key, pressed: true, .. } => Some(format!("{key:?}")),
+                egui::Event::Copy => Some("Copy".into()),
+                egui::Event::Paste(_) => Some("Paste".into()),
+                _ => None,
+            }).collect());
+            if !evs.is_empty() {
+                win::log(&format!("pass {head:?}: {evs:?} focused={focused:?} menu={:?} pane_menu={:?} focus={:?}", self.diag.menu.map(|m| m.pane), self.pane_menu.map(|m| m.0), self.copy_focus));
+            }
+        }
         self.outside.drawing = None;
         let mut mine = self.take_lists();
         self.put_lists(root_lists);
@@ -489,6 +533,13 @@ mod win {
         static ENTERED: Cell<bool> = const { Cell::new(false) };
         static T0: std::time::Instant = std::time::Instant::now();
         static FRAMES: RefCell<Frames> = RefCell::new(Frames::default());
+        /// Main-window passes still to list the thread's windows in after a failed creation (the log).
+        static AFTER_FAIL: Cell<u32> = const { Cell::new(0) };
+    }
+
+    /// With `FV_OUTSIDE_LOG`: the next passes list egui's windows (does eframe's own retry leave one shown?).
+    pub fn watch_after_failure() {
+        AFTER_FAIL.with(|a| a.set(4));
     }
 
     pub fn main() -> HWND {
@@ -597,6 +648,17 @@ mod win {
         // SAFETY: our window, on its thread; the procedure lives as long as the program.
         unsafe {
             SetWindowSubclass(h as HWND, Some(proc_), SUBCLASS, 0);
+        }
+    }
+
+    /// The windows of egui's class made since `before`: hidden (a failed creation's retry).
+    pub fn hide_new(before: &[isize]) {
+        for h in top_levels().into_iter().filter(|h| !before.contains(h) && class_of(*h) == "Window Class") {
+            // SAFETY: a window of this thread.
+            unsafe {
+                wm::ShowWindow(h as HWND, wm::SW_HIDE);
+            }
+            log(&format!("hidden after the failure: {}", describe(h)));
         }
     }
 
@@ -780,6 +842,35 @@ mod win {
         T0.with(|t| t.elapsed().as_secs_f64() * 1000.0)
     }
 
+    pub fn logging() -> bool {
+        std::env::var_os("FV_OUTSIDE_LOG").is_some()
+    }
+
+    pub fn stress() -> Option<u32> {
+        std::env::var("FV_OUTSIDE_STRESS").ok()?.parse().ok().filter(|&n| n > 0)
+    }
+
+    /// The stress's step now, every sixth pass (none in between and after `steps`).
+    pub fn stress_step(steps: u32) -> Option<u32> {
+        thread_local!(static AT: Cell<(u32, u32)> = const { Cell::new((0, 0)) });
+        AT.with(|a| {
+            let (tick, done) = a.get();
+            if done >= steps {
+                return None;
+            }
+            let step = (tick % 6 == 5).then_some(done);
+            a.set((tick + 1, done + u32::from(step.is_some())));
+            if step.is_none() {
+                CTX.with(|c| {
+                    if let Some(c) = c.borrow().as_ref() {
+                        c.request_repaint();
+                    }
+                });
+            }
+            step
+        })
+    }
+
     pub fn log(text: &str) {
         let Some(p) = std::env::var_os("FV_OUTSIDE_LOG") else { return };
         use std::io::Write;
@@ -807,6 +898,14 @@ mod win {
     pub fn end_frame(ctx: &egui::Context, windows: usize) {
         if std::env::var_os("FV_OUTSIDE_LOG").is_none() {
             return;
+        }
+        if AFTER_FAIL.with(|a| a.get()) > 0 {
+            AFTER_FAIL.with(|a| a.set(a.get() - 1));
+            for h in top_levels().into_iter().filter(|h| class_of(*h) == "Window Class") {
+                // SAFETY: a plain query.
+                let vis = unsafe { wm::IsWindowVisible(h as HWND) } != 0;
+                log(&format!("after the failure: {} visible={vis}", describe(h)));
+            }
         }
         if std::env::var("FV_OUTSIDE_BENCH").as_deref() == Ok("1") {
             ctx.request_repaint();
@@ -856,6 +955,7 @@ mod win {
         Vec::new()
     }
     pub fn adopt(_: PaneId, _: &[isize]) {}
+    pub fn hide_new(_: &[isize]) {}
     pub fn check(_: PaneId) {}
     pub fn prune(_: &[PaneId]) {}
     pub fn enable_all(_: bool) {}
@@ -879,7 +979,17 @@ mod win {
     pub fn now_ms() -> f64 {
         0.0
     }
+    pub fn watch_after_failure() {}
     pub fn log(_: &str) {}
+    pub fn logging() -> bool {
+        false
+    }
+    pub fn stress() -> Option<u32> {
+        None
+    }
+    pub fn stress_step(_: u32) -> Option<u32> {
+        None
+    }
     pub fn child_time(_: f64) {}
     pub fn end_frame(_: &egui::Context, _: usize) {}
 }

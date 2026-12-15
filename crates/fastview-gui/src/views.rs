@@ -41,7 +41,7 @@ impl App {
         self.pane_tab_rects.clear();
         self.pane_grid.clear();
         self.dock_client = ctx.available_rect();
-        self.outside_begin_pass();
+        self.outside_begin_pass(ctx);
         let views = self.dock_views();
         // The strips sit outermost (shown with the frame's bars), then the
         // containers.
