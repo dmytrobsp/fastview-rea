@@ -819,13 +819,13 @@ pub fn shown_series(c: &fvb_core::comtrade::AnalogChannel, v: &ChanView, dc: f64
     )
 }
 
-/// A horizontal визир (`doc+0x2c8` / `+0x2e0`): shown, the analog channel
-/// whose scale it is on (`None` = never placed), and its value in that
-/// channel's units.
+/// A horizontal визир (`doc+0x2c8` / `+0x2e0`): shown, the analog-kind channel (a record channel or a computed one,
+/// never a discrete one) whose scale it is on (`None` = never placed), and its value in that channel's units. Not
+/// saved in `.set`.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct HVizir {
     pub shown: bool,
-    pub chan: Option<usize>,
+    pub chan: Option<ChanKey>,
     pub value: f64,
 }
 
@@ -1632,9 +1632,15 @@ impl Doc {
             self.v_shown[k] = !self.v_shown[k];
             self.v1_placed |= k == 0 && self.v_shown[k];
         } else if k < 5 {
+            let first = self
+                .chans
+                .iter()
+                .position(|c| c.visible)
+                .map(ChanKey::Analog)
+                .or_else(|| (0..self.computed.len()).find(|&j| self.computed[j].visible && self.pending_of(j).is_none()).map(ChanKey::Computed));
             let h = &mut self.hviz[k - 3];
             if h.chan.is_none() {
-                h.chan = self.chans.iter().position(|c| c.visible);
+                h.chan = first;
                 h.value = f64::NAN;
                 h.shown = h.chan.is_some();
             } else {

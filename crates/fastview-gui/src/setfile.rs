@@ -421,6 +421,8 @@ impl Doc {
                 _ => Vec::new(),
             })
             .collect();
+        // A horizontal visor follows its channel by name too; one on a channel that went is "never placed".
+        let hnames = self.hviz.map(|h| h.chan.map(|k| self.key_name(k)));
         remove(self);
         if !force && (self.computed.len(), self.osc.digital.len()) == before {
             return false;
@@ -445,6 +447,14 @@ impl Doc {
                 Some(c)
             })
             .collect();
+        for (j, n) in hnames.into_iter().enumerate() {
+            if let Some(n) = n {
+                match self.key_by_name(&n) {
+                    Some(k) => self.hviz[j].chan = Some(k),
+                    None => self.hviz[j] = crate::app::HVizir::default(),
+                }
+            }
+        }
         self.comment_hot = None;
         true
     }

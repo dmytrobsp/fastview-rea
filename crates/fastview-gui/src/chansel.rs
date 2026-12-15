@@ -157,7 +157,7 @@ impl Doc {
     pub fn dissolve_groups(&mut self, keys: &[ChanKey]) {
         let members: Vec<ChanKey> = self.with_groups(keys).into_iter().filter(|&k| self.group_of(k).is_some()).collect();
         for h in &mut self.hviz {
-            if h.chan.is_some_and(|c| members.contains(&ChanKey::Analog(c))) {
+            if h.chan.is_some_and(|c| members.contains(&c)) {
                 *h = crate::app::HVizir::default();
             }
         }

@@ -366,7 +366,7 @@ impl Doc {
         self.selection = self.selection.iter().map(|&k| key(k)).collect();
         self.sel_anchor = self.sel_anchor.map(key);
         for h in &mut self.hviz {
-            h.chan = h.chan.map(analog);
+            h.chan = h.chan.map(|k| if let ChanKey::Analog(i) = k { ChanKey::Analog(analog(i)) } else { k });
         }
         for c in &mut self.comments {
             use crate::comments::CommentKind::*;
@@ -1602,7 +1602,7 @@ mod tests {
         // Select channel 1 of the target: the paste goes in front of it.
         let d = app.active_doc_mut().unwrap();
         d.selection = [ChanKey::Analog(1)].into();
-        d.hviz[0].chan = Some(1);
+        d.hviz[0].chan = Some(ChanKey::Analog(1));
         app.paste_channels_for_merge();
         let d = app.active_doc().unwrap();
         let rows = crate::lanes::lane_layout(d, 93.0);
@@ -1617,7 +1617,7 @@ mod tests {
         let m = &d.osc.analog[1];
         assert_eq!((m.primary_tok.clone(), m.secondary_tok.clone()), (fvb_core::views::fmt_g(m.primary), fvb_core::views::fmt_g(m.secondary)), "the ratios written %g");
         assert_eq!(d.osc.analog[2].id, id1);
-        assert_eq!(d.hviz[0].chan, Some(2), "stored indices follow");
+        assert_eq!(d.hviz[0].chan, Some(ChanKey::Analog(2)), "stored indices follow");
         assert_eq!(d.chans.len(), d.osc.analog.len());
         // Pasted again: « (вст.)» is taken now, so "(2)" without a space.
         app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();

@@ -11,7 +11,7 @@
 //! The settings: [`Hidden`] (seven kinds) is saved as `Workspace/StatusBar/HiddenFields`; the older
 //! `Workspace/StatusBar/Hidden` (one command id for the six old panes, one for the extended element) is still read.
 
-use crate::app::{App, TimeUnit};
+use crate::app::{App, ChanKey, TimeUnit};
 use crate::i18n::tr_args;
 use crate::oscgeom as g;
 
@@ -163,15 +163,20 @@ impl App {
             let v = if no_tod { String::new() } else { time((t(cb) - t(ca)).abs(), (cb as i64 - ca as i64).abs(), true) };
             out.push(StatusField { kind: FieldKind::VInterval, label: FieldKind::VInterval.label(false), value: v });
         }
-        let hval = |j: usize| -> Option<(usize, f64)> {
+        let hval = |j: usize| -> Option<(ChanKey, f64)> {
             let h = &d.hviz[j];
             // Infinite values show ("-1.#INF"); NaN is the never-placed sentinel.
             (h.shown && !h.value.is_nan()).then_some(())?;
             Some((h.chan?, h.value))
         };
         // The stored value as it is, the plain unit; none in ADC mode.
-        let adc = |ch: usize| d.chans.get(ch).is_some_and(|c| c.adc_counts);
-        let plain = |ch: usize| if adc(ch) { String::new() } else { d.osc.analog[ch].shown_unit().text(&crate::i18n::tr) };
+        let adc = |ch: ChanKey| matches!(ch, ChanKey::Analog(i) if d.chans.get(i).is_some_and(|c| c.adc_counts));
+        let unit = |ch: ChanKey| match ch {
+            ChanKey::Analog(i) => d.osc.analog[i].shown_unit(),
+            ChanKey::Computed(j) => fvb_core::units::Shown::computed(&d.computed[j].unit),
+            ChanKey::Digital(_) => fvb_core::units::Shown::computed(""),
+        };
+        let plain = |ch: ChanKey| if adc(ch) { String::new() } else { unit(ch).text(&crate::i18n::tr) };
         for j in 0..2 {
             if let Some((ch, v)) = hval(j) {
                 out.push(StatusField { kind: FieldKind::H(j), label: FieldKind::H(j).label(false), value: format!("{:>4} {}", fvb_core::views::fmt_g(v), plain(ch)) });
@@ -184,7 +189,7 @@ impl App {
                 let value = if adc(c1) {
                     format!("{} ", fvb_core::views::fmt_g((dv + 0.5).floor()))
                 } else {
-                    let (v, u) = fvb_core::views::si_scaled(dv, d.osc.analog[c1].shown_unit(), &crate::i18n::tr);
+                    let (v, u) = fvb_core::views::si_scaled(dv, unit(c1), &crate::i18n::tr);
                     format!("{} {u}", fvb_core::views::fmt_g(v))
                 };
                 out.push(StatusField { kind: FieldKind::HInterval, label: FieldKind::HInterval.label(false), value });
@@ -215,8 +220,8 @@ mod tests {
     fn show(app: &mut App, v: [bool; 3], h: [bool; 2]) {
         let d = app.active_doc_mut().unwrap();
         d.v_shown = v;
-        d.hviz[0] = HVizir { shown: h[0], chan: Some(0), value: 5.0 };
-        d.hviz[1] = HVizir { shown: h[1], chan: Some(0), value: 2005.0 };
+        d.hviz[0] = HVizir { shown: h[0], chan: Some(ChanKey::Analog(0)), value: 5.0 };
+        d.hviz[1] = HVizir { shown: h[1], chan: Some(ChanKey::Analog(0)), value: 2005.0 };
     }
 
     /// A field per shown visor, an interval per kind while two or more are shown.
@@ -242,7 +247,7 @@ mod tests {
         show(&mut a, [false; 3], [true, true]);
         assert_eq!(kinds(&a), vec![h(0), h(1), hi]);
         // The horizontal interval needs both visors on one channel.
-        a.active_doc_mut().unwrap().hviz[1].chan = Some(1);
+        a.active_doc_mut().unwrap().hviz[1].chan = Some(ChanKey::Analog(1));
         assert_eq!(kinds(&a), vec![h(0), h(1)]);
         assert!(App::new().cursor_status().is_none(), "no document: the bar keeps what it showed");
     }
