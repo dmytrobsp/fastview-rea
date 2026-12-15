@@ -28,13 +28,11 @@ pub const KEPT_FOR_EDIT: &str = "fv_insert_events_for_edit";
 /// A key-down message (`WM_KEYDOWN` / `WM_SYSKEYDOWN`): the virtual key, the
 /// message's repeat flag, and the modifiers held.
 pub fn note_key_down(vk: u32, repeat: bool, ctrl: bool, shift: bool, alt: bool) {
-    const VK_INSERT: u32 = 0x2D;
-    const VK_V: u32 = 0x56;
-    let count = match vk {
-        VK_V if ctrl && !shift && !alt && !repeat => &PASTE_KEYS,
-        VK_INSERT if ctrl && !shift && !alt => &CTRL_INSERTS,
-        VK_INSERT if shift && !ctrl && !alt => &SHIFT_INSERTS,
-        _ => return,
+    let count = match key_kind(vk, repeat, ctrl, shift, alt) {
+        Some(0) => &PASTE_KEYS,
+        Some(1) => &CTRL_INSERTS,
+        Some(_) => &SHIFT_INSERTS,
+        None => return,
     };
     // A saturating count by compare-and-swap (`fetch_update` is renamed in newer toolchains).
     let mut n = count.load(Ordering::Relaxed);
@@ -44,6 +42,28 @@ pub fn note_key_down(vk: u32, repeat: bool, ctrl: bool, shift: bool, alt: bool) 
             Err(now) => n = now,
         }
     }
+}
+
+/// Which of the counted presses a key-down message is: 0 a Ctrl+V (not an auto-repeat), 1 a Ctrl+Insert, 2 a
+/// Shift+Insert; none another key.
+pub fn key_kind(vk: u32, repeat: bool, ctrl: bool, shift: bool, alt: bool) -> Option<usize> {
+    const VK_INSERT: u32 = 0x2D;
+    const VK_V: u32 = 0x56;
+    match vk {
+        VK_V if ctrl && !shift && !alt && !repeat => Some(0),
+        VK_INSERT if ctrl && !shift && !alt => Some(1),
+        VK_INSERT if shift && !ctrl && !alt => Some(2),
+        _ => None,
+    }
+}
+
+/// [`filter`] for an outside diagram window's pass (#156): its own presses `counts` (as [`key_kind`] numbers
+/// them, noted by its subclass) correct its own `events`. Returns what was kept for an edit.
+pub fn correct(events: &mut Vec<egui::Event>, counts: [u8; 3], edit_has_keys: bool) -> (u8, u8) {
+    let mut raw = egui::RawInput { events: std::mem::take(events), ..Default::default() };
+    let kept = apply(&mut raw, Seen { paste_keys: counts[0], ctrl_inserts: counts[1], shift_inserts: counts[2] }, edit_has_keys);
+    *events = raw.events;
+    kept
 }
 
 /// What the messages noted.
@@ -217,5 +237,22 @@ mod tests {
         note_key_down(0x2D, false, false, true, false);
         note_key_down(0x2D, true, false, true, false);
         assert_eq!(take(), Seen { paste_keys: 1, ctrl_inserts: 0, shift_inserts: 2 });
+    }
+
+    /// An outside diagram window's pass (#156) corrects its own events by its own presses, as `filter` does the
+    /// main window's: an Insert's copy is dropped, a Ctrl+V with nothing to paste becomes its key press; the
+    /// global counters are not touched.
+    #[test]
+    fn an_outside_windows_presses_correct_its_own_events() {
+        let mut ev = vec![egui::Event::Copy];
+        assert_eq!(correct(&mut ev, [0, 1, 0], false), (0, 0));
+        assert!(ev.is_empty(), "Ctrl+Insert");
+        let mut ev = vec![egui::Event::Paste("t".into())];
+        assert_eq!(correct(&mut ev, [0, 0, 1], true), (0, 1), "kept for an edit");
+        assert_eq!(ev.len(), 1);
+        let mut ev = Vec::new();
+        correct(&mut ev, [1, 0, 0], false);
+        assert!(matches!(ev[..], [egui::Event::Key { key: egui::Key::V, pressed: true, .. }]), "Ctrl+V with no text: the press");
+        assert_eq!(key_kind(0x56, true, true, false, false), None, "an auto-repeat is not another paste");
     }
 }
