@@ -46,7 +46,7 @@ impl App {
         self.auto_hide_strips(ctx, &views);
         self.dock_rects.clear();
         let shown = self.groups_shown();
-        let mut roots: Vec<DockView> = views.iter().cloned().filter(|v| self.docks[v.unit].place == Place::Docked && self.docks.parent(v.unit, |u| shown.contains(&u)).is_none()).collect();
+        let mut roots: Vec<DockView> = views.iter().filter(|v| self.docks[v.unit].place == Place::Docked && self.docks.parent(v.unit, |u| shown.contains(&u)).is_none()).cloned().collect();
         // In the docking manager's list order: each block spans the space
         // the earlier ones left (`AdjustDockingLayout` `0x1008cd55`).
         roots.sort_by_key(|v| self.docks[v.unit].order);
@@ -56,7 +56,7 @@ impl App {
             let later = roots[k + 1..].iter().filter(|v| across(self.docks.edge(v.unit))).count();
             self.dock_container(ctx, r.clone(), &views, later);
         }
-        let floating: Vec<DockView> = views.iter().cloned().filter(|v| self.docks[v.unit].place == Place::Floating).collect();
+        let floating: Vec<DockView> = views.iter().filter(|v| self.docks[v.unit].place == Place::Floating).cloned().collect();
         for v in floating {
             self.floating_unit(ctx, v);
         }
@@ -809,7 +809,7 @@ impl App {
     /// in front (the group's other panes are not shown with it).
     fn strip_edge(&mut self, ctx: &egui::Context, edge: crate::docking::Edge, views: &[DockView]) {
         use crate::docking::{Edge, Place};
-        let groups: Vec<DockView> = views.iter().cloned().filter(|v| self.docks[v.unit].place == Place::AutoHide && self.docks.edge(v.unit) == edge).collect();
+        let groups: Vec<DockView> = views.iter().filter(|v| self.docks[v.unit].place == Place::AutoHide && self.docks.edge(v.unit) == edge).cloned().collect();
         if groups.is_empty() {
             return;
         }
@@ -911,7 +911,7 @@ impl App {
         // The next frame any of them needs (the slide, the hover's open
         // time, the hide check's timer).
         let mut wake: Option<f64> = None;
-        let pinned: Vec<DockView> = views.iter().cloned().filter(|v| self.docks[v.unit].place == Place::AutoHide).collect();
+        let pinned: Vec<DockView> = views.iter().filter(|v| self.docks[v.unit].place == Place::AutoHide).cloned().collect();
         // A unit that no longer shows (its panes hidden) is back in its
         // strip when it shows again.
         for u in self.docks.ids().collect::<Vec<_>>() {
