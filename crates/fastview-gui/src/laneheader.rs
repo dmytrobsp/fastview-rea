@@ -854,9 +854,10 @@ mod tests {
     /// discrete channel with a long name; and a synthetic copy whose first channel has a unit without an SI prefix and
     /// huge values (a 13-character value column, 12-character E-notation numbers).
     fn sweep_docs() -> Vec<(Doc, usize)> {
-        let make = |e_notation: bool| {
+        let make = |e_notation: bool, invert: bool| {
             let mut osc = crate::app::demo_record("en").expect("the demo record");
             osc.analog[0].id = "a-synthetic-channel-name-longer-than-its-column".into();
+            osc.analog[1].id = "another-synthetic-member-name-longer-than-its-column".into();
             osc.digital[0].id = "a-synthetic-discrete-name-longer-than-its-column".into();
             if e_notation {
                 osc.analog[0].unit = "pu".into();
@@ -867,12 +868,12 @@ mod tests {
             for c in &mut doc.chans {
                 c.stats = crate::app::StatRows { rms: true, a1: true, minmax: true };
             }
-            doc.dig_flags = vec![crate::app::DigFlags { invert: true, ..Default::default() }];
+            doc.dig_flags = vec![crate::app::DigFlags { invert, ..Default::default() }];
             // A visor where the values are not zero (8-character numbers, or 12 in E-notation).
             let k = doc.osc.sample_count() / 3 + 7;
             (doc, k)
         };
-        vec![make(false), make(true)]
+        vec![make(false, true), make(false, false), make(true, false)]
     }
 
     /// One painted text: its string and its painted rectangle (the galley at the shape's position).
@@ -976,10 +977,11 @@ mod tests {
                                 }
                                 // #408: a name keeps at least two characters before the value it shares its row with (the next
                                 // text: the number, or a discrete row's 0 / 1), and a cut name leaves no more than the room of a
-                                // third character (nothing is wasted). The first row of the discrete lane and of the single
-                                // analog lane (lane 0); the narrowest panels, where the value column itself gives way, are
-                                // left to the old rule.
-                                let name_row = ri == 0 && lane < 2 && row.len() >= 2 && row[0].0 != "−" && panel >= crate::dpi::zs(PANEL_MIN) - 0.5;
+                                // third character (nothing is wasted). Every name row: the discrete lane's (inverted or not),
+                                // the single analog lane's and each member's of the merged lane (not the stat rows); the
+                                // narrowest panels, where the value column itself gives way, are left to the old rule.
+                                let is_name = if lanes[lane].1 { ri == 0 } else { lines(doc, &lanes[lane].0).get(ri).is_some_and(|l| l.stat.is_none()) };
+                                let name_row = is_name && row.len() >= 2 && row[0].0 != "−" && row[0].0 != "…" && panel >= crate::dpi::zs(PANEL_MIN) - 0.5;
                                 if name_row {
                                     let two = mono_w(&ctx, "00", m.font.size);
                                     let next = row.iter().skip(1).find(|t| t.0 != "−").map(|t| t.1.left()).expect("a value");

@@ -5474,7 +5474,7 @@ mod menu_tests {
         assert_eq!(named(&h), Some(Color32::from_rgb(9, 8, 7)));
     }
 
-    /// A discrete row: the design's height, a solid bar in the name colour where the signal is 1 (the accent when
+    /// A discrete row: the design's height, a solid bar in the curve colour (black by default) where the signal is 1 (the accent when
     /// selected), the value at visor 1 at the right of the panel, «−» while inverted.
     #[test]
     fn a_discrete_row_draws_a_solid_bar_and_its_value() {
@@ -5491,7 +5491,7 @@ mod menu_tests {
             h.shapes.iter().filter_map(|c| match &c.shape { Shape::Rect(r) if r.fill == col && r.rect.height() == 22.0 && r.rect.top() >= top && r.rect.bottom() <= top + 47.0 => Some(r.rect), _ => None }).collect()
         };
         let b = bars(&h, crate::theme::TEXT);
-        assert!(!b.is_empty(), "a bar in the name colour");
+        assert!(!b.is_empty(), "a bar in the curve colour (black by default)");
         assert_eq!(b[0].center().y, top + 23.0, "centred on the row's middle");
         let right = 8.0 + h.app.view_left;
         let one = texts(&h).into_iter().find(|(s, _, p)| s == "1" && (p.y - (top + 23.5)).abs() < 16.0 && p.x < right && p.x > right - 40.0);

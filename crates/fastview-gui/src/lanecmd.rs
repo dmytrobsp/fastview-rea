@@ -821,6 +821,41 @@ mod tests {
         assert_eq!(app.color_target, crate::app::ColorTarget::Curve);
     }
 
+    /// #409: the curve-colour dialog for a discrete channel starts from the colour its bar shows (black unless it has
+    /// a curve colour), and an OK without a change leaves the bar black and stores no colour.
+    #[test]
+    fn the_curve_colour_dialog_starts_from_the_bar_colour_of_a_discrete_channel() {
+        let mut app = demo();
+        app.active_doc_mut().unwrap().selection = [ChanKey::Digital(0)].into_iter().collect();
+        assert_ne!(doc(&app).color_of(ChanKey::Digital(0)), NAME_COLOR, "the colour table's entry differs from the bar's black");
+        app.run_menu_cmd(0, crate::lanes::MenuCmd::Color);
+        assert_eq!(app.color_dialog, Some(NAME_COLOR), "the dialog opens on the bar's black");
+        let ctx = egui::Context::default();
+        let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
+        assert!(app.color_dialog.is_none());
+        assert_eq!(doc(&app).dig(0).color, None, "no colour is stored");
+        assert_eq!(doc(&app).bar_color_of(ChanKey::Digital(0)), NAME_COLOR, "the bar stays black");
+        // A coloured one opens on its colour.
+        let red = Color32::from_rgb(200, 30, 20);
+        app.active_doc_mut().unwrap().dig_mut(0).color = Some(red);
+        app.run_menu_cmd(0, crate::lanes::MenuCmd::Color);
+        assert_eq!(app.color_dialog, Some(red));
+        app.color_dialog = None;
+        // A pasted discrete channel too.
+        let d = app.active_doc_mut().unwrap();
+        d.dig_mut(0).color = None;
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        let d = app.active_doc_mut().unwrap();
+        let j = (0..d.computed.len()).find(|&j| d.pending_digital(j)).expect("a pasted digital lane");
+        d.selection = [ChanKey::Computed(j)].into_iter().collect();
+        app.run_menu_cmd(0, crate::lanes::MenuCmd::Color);
+        assert_eq!(app.color_dialog, Some(NAME_COLOR), "the pasted one opens on black");
+        let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
+        assert!(!doc(&app).computed[j].custom_color, "no colour is stored for it either");
+        assert_eq!(doc(&app).bar_color_of(ChanKey::Computed(j)), NAME_COLOR);
+    }
+
     #[test]
     fn discrete_row_height_comes_from_one_function() {
         crate::dpi::set(96);

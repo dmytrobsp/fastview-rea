@@ -94,8 +94,8 @@ The original's pixel-parity tests of what these replace were rewritten or delete
   function off for the channel, a group's marker shows while any member has it and clears every member), where the
   original shows always-present glyph boxes; small grey chips mark the states that have no button (window zoom, ratios
   applied, first-harmonic mode, ADC counts). The panel is as wide as its content needs and never under 274 (100 %),
-  and a longer name is cut with «…» (the tooltip has it). A discrete row is a solid bar in the name's colour where the
-  signal is 1 (in the channel's curve colour, black by default; a selected row's bar in the accent colour, #409), its height 47 at 100 %, scaled with the display. The time
+  and a longer name is cut with «…» (the tooltip has it). A discrete row is a solid bar where the
+  signal is 1, in the channel's curve colour (black by default; a selected row's bar in the accent colour, #409), its height 47 at 100 %, scaled with the display. The time
   ruler sits right under the last lane (pinned to the bottom when the lanes fill the view). The status bar has a field
   for each visor that is shown («Верт. візор N», «Г. візор N» with their values) and one interval field per kind while
   two are shown, instead of the original's six fixed panes. The record tabs are a tab per open record (the name cut with
