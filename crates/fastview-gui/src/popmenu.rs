@@ -82,11 +82,15 @@ pub struct PopMenu {
     /// Opened from a button or a ribbon element (a parent button in MFC's layout): a menu that fits neither
     /// below nor above its point compares the room on both sides ([`menu_place`]). Context menus do not.
     pub anchor_top: Option<f32>,
+    /// It has been shown: its first showing does not take the pass's press as one outside it (#156: the press and
+    /// the release that opened it may come in one pass, an outside diagram window's input waiting for the main
+    /// window's frame).
+    pub shown: bool,
 }
 
 impl PopMenu {
     pub fn new(serial: u64, pos: Pos2) -> Self {
-        PopMenu { serial, pos, sub: None, hot: None, sub_hot: None, in_sub: false, pad: true, tall: false, scroll: 0.0, anchor_top: None }
+        PopMenu { serial, pos, sub: None, hot: None, sub_hot: None, in_sub: false, pad: true, tall: false, scroll: 0.0, anchor_top: None, shown: false }
     }
 
     /// A menu opened from a button or ribbon element whose top is `button_top` ([`PopMenu::anchor_top`]).
@@ -886,7 +890,8 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
         }
     }
     menu.sub = open;
-    let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rects.iter().any(|r| r.contains(p))));
+    let first = !std::mem::replace(&mut menu.shown, true);
+    let outside = !first && ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rects.iter().any(|r| r.contains(p))));
     Outcome { close: chosen.is_some() || esc_close || outside, chosen, eat: outside }
 }
 
