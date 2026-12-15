@@ -12,3 +12,7 @@ repository = "https://github.com/dmytrobsp/fastview-rea"
 [profile.release]
 opt-level = 3
 lto = "thin"
+
+# #156 spike (throwaway): egui-winit with the owner window at creation (ownership option B).
+[patch.crates-io]
+egui-winit = { path = "spike-patches/egui-winit" }

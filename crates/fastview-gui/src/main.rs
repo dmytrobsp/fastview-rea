@@ -62,6 +62,8 @@ mod ribbon_items;
 mod setfile;
 #[cfg(windows)]
 mod softrun;
+#[cfg(windows)]
+mod spike;
 mod spool;
 mod statusbar;
 mod sysdlg;
@@ -431,6 +433,8 @@ fn window_scale(w: &impl winit::raw_window_handle::HasWindowHandle) -> Option<f3
 }
 
 fn main() -> eframe::Result<()> {
+    #[cfg(windows)]
+    spike::load_env();
     // Before the work area is read (`default_frame_size`).
     let scale = system_scale();
     // The ribbon draws the caption row (L9.150): no system decorations,
@@ -467,6 +471,9 @@ fn main() -> eframe::Result<()> {
         viewport.min_inner_size = viewport.min_inner_size.map(|v| v / s);
         viewport.position = viewport.position.map(|p| (p.to_vec2() / s).to_pos2());
     }
+    #[cfg(windows)]
+    let options = eframe::NativeOptions { viewport, vsync: spike::vsync(), ..Default::default() };
+    #[cfg(not(windows))]
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     // Command line (`InitInstance` 0x4483f0): `-Dst <dir>`, `-Find` (open
     // Проводник at start-up) and the file to open.
@@ -1216,9 +1223,17 @@ impl eframe::App for App {
                 winframe::install_on(_frame, ctx);
             }
             printq::set_app(self);
+            spike::set_ctx(ctx);
         }
+        #[cfg(windows)]
+        let t = spike::frame_start();
         self.frame_ui(ctx);
         self.splash(ctx);
+        #[cfg(windows)]
+        {
+            spike::frame_end(ctx, t);
+            spike::idle_tick();
+        }
     }
 
     /// The window is closing: nothing of the print system reaches the program from now on (#263).

@@ -41,6 +41,8 @@ impl App {
         self.pane_grid.clear();
         self.dock_client = ctx.available_rect();
         let dim = self.current_dimension();
+        #[cfg(windows)]
+        self.spike_events(ctx);
         let views = self.dock_views();
         // The strips sit outermost (shown with the frame's bars), then the
         // containers.
@@ -59,8 +61,15 @@ impl App {
         }
         let floating: Vec<DockView> = views.iter().copied().filter(|v| self.docks[v.unit].place == Place::Floating).collect();
         for v in floating {
+            #[cfg(windows)]
+            if crate::spike::enabled() && !crate::spike::failed() {
+                self.outside_unit(ctx, v);
+                continue;
+            }
             self.floating_unit(ctx, v);
         }
+        #[cfg(windows)]
+        crate::spike::end_pass();
         self.slid_out_units(ctx, &views);
         self.dock_drag_frame(ctx);
         self.pane_menu_frame(ctx);
@@ -679,6 +688,164 @@ impl App {
         // nothing of its parent, so the side panel would shrink to its
         // minimum).
         ui.expand_to_include_rect(rect);
+    }
+
+    /// #156 spike: the subclass's events (dock back, close) and the start-up list (`FV_OUTSIDE_START`).
+    #[cfg(windows)]
+    fn spike_events(&mut self, ctx: &egui::Context) {
+        use crate::docking::{Place, UNITS};
+        if !crate::spike::enabled() {
+            return;
+        }
+        let origin = Self::float_origin(ctx);
+        thread_local!(static STARTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+        if self.splash_until.is_none() && !STARTED.with(|s| s.replace(true)) {
+            let list = std::env::var("FV_OUTSIDE_START").unwrap_or_default();
+            for (k, name) in list.split(',').map(str::trim).filter(|n| !n.is_empty()).enumerate() {
+                let unit = match name.chars().next() {
+                    Some('v') => crate::docking::Unit::Vector,
+                    Some('c') => crate::docking::Unit::Circle,
+                    Some('d') => crate::docking::Unit::Differential,
+                    Some('f') => crate::docking::Unit::Frequency,
+                    _ => continue,
+                };
+                if self.docks[unit].place == Place::Docked && self.docks.host(unit) == unit {
+                    self.dock_leave(unit);
+                    let o = origin + egui::vec2(60.0 + 140.0 * k as f32, 40.0 + 60.0 * k as f32);
+                    self.docks[unit].float_rect = None;
+                    self.docks[unit].double_click(o);
+                    crate::spike::log(&format!("start outside {unit:?} at {:?}", self.docks[unit].float_rect));
+                }
+            }
+        }
+        if crate::spike::moving().is_some() {
+            // The root's own picture during the outside window's move loop: a counter at the window's middle.
+            let c = ctx.screen_rect().center();
+            let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("fv_spike_move")));
+            let r = egui::Rect::from_center_size(c + egui::vec2(0.0, 90.0), egui::vec2(360.0, 40.0));
+            p.rect_filled(r, 4.0, egui::Color32::from_rgb(255, 230, 120));
+            p.text(r.center(), egui::Align2::CENTER_CENTER, format!("root pass during move, t={:.0} ms", crate::spike::now_ms()), egui::FontId::proportional(18.0), egui::Color32::BLACK);
+        }
+        for (u, ev) in crate::spike::take_events() {
+            let Some(&unit) = UNITS.iter().find(|x| **x as u8 == u) else { continue };
+            match ev {
+                crate::spike::Ev::DockBack if self.docks[unit].place == Place::Floating => {
+                    self.docks[unit].double_click(origin);
+                    crate::spike::log(&format!("docked back {unit:?}: place {:?}", self.docks[unit].place));
+                }
+                crate::spike::Ev::Close => {
+                    let shown = self.dock_views().iter().find(|v| v.unit == unit).map(|v| v.front);
+                    if let Some(p) = shown {
+                        self.dispatch(Command::HidePane(p));
+                        crate::spike::log(&format!("closed {p:?}"));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// #156 spike: a floating group in an owned native window (an immediate viewport), drawing `unit_body`.
+    #[cfg(windows)]
+    fn outside_unit(&mut self, ctx: &egui::Context, v: DockView) {
+        thread_local!(static BUILDERS: std::cell::RefCell<std::collections::HashMap<u8, egui::ViewportBuilder>> = std::cell::RefCell::new(std::collections::HashMap::new()));
+        let u = v.unit as u8;
+        let id = egui::ViewportId::from_hash_of(("fv_outside", u));
+        // A creation-time snapshot, the same every pass (a changed builder may recreate the window).
+        let builder = BUILDERS.with(|b| {
+            b.borrow_mut()
+                .entry(u)
+                .or_insert_with(|| {
+                    let r = self.docks[v.unit].float_at(Self::float_origin(ctx));
+                    let inner = ctx.input(|i| i.viewport().inner_rect).map_or(egui::Pos2::ZERO, |r| r.min);
+                    let at = inner + r.min.to_vec2();
+                    crate::spike::log(&format!("builder unit={u} at={at:?} size={:?}", r.size()));
+                    egui::ViewportBuilder::default()
+                        .with_title(pane_title(v.front))
+                        .with_position(at)
+                        .with_inner_size(r.size())
+                        .with_taskbar(false)
+                        .with_active(false)
+                        .with_minimize_button(false)
+                        .with_maximize_button(false)
+                })
+                .clone()
+        });
+        let armed = crate::spike::arm_failure();
+        let before = crate::spike::before_show(u);
+        let t = crate::spike::now_ms();
+        let mut embedded = false;
+        let ok = crate::spike::guarded(|| {
+            ctx.show_viewport_immediate(id, builder, |cctx, class| {
+                if class == egui::ViewportClass::Embedded {
+                    embedded = true;
+                    return;
+                }
+                self.outside_pass(cctx, v);
+            })
+        });
+        if armed {
+            crate::spike::disarm_failure();
+        }
+        crate::spike::add_child_time(crate::spike::now_ms() - t);
+        if ok.is_none() {
+            // The window could not be made: outside windows are off for the run, the group floats in the window.
+            crate::spike::set_failed();
+            crate::spike::log(&format!("creation failed for unit {u}: outside windows off, in-window float"));
+            BUILDERS.with(|b| b.borrow_mut().clear());
+            self.floating_unit(ctx, v);
+            return;
+        }
+        if embedded {
+            self.floating_unit(ctx, v);
+            return;
+        }
+        crate::spike::after_show(u, before);
+        if crate::spike::hwnd_of(u).is_none() {
+            BUILDERS.with(|b| b.borrow_mut().remove(&u));
+        }
+        // Forget the builder when the group docks back (its next outside window starts afresh).
+        if self.docks[v.unit].place != crate::docking::Place::Floating {
+            BUILDERS.with(|b| b.borrow_mut().remove(&u));
+        }
+    }
+
+    /// #156 spike: one pass of an outside window: the group's body, the program's keys on its input.
+    #[cfg(windows)]
+    fn outside_pass(&mut self, cctx: &egui::Context, v: DockView) {
+        let t = crate::spike::now_ms();
+        // The close button / Alt+F4 arrive as a close request too (WM_CLOSE is taken by the subclass first).
+        if cctx.input(|i| i.viewport().close_requested()) {
+            cctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        // A press in the window focuses its pane (copy's target).
+        if cctx.input(|i| i.pointer.any_pressed()) {
+            self.copy_focus = crate::app::CopyFocus::Pane(v.front);
+        }
+        let copies = cctx.input(|i| i.events.iter().filter(|e| matches!(e, egui::Event::Copy)).count());
+        let keys: Vec<String> = cctx.input(|i| i.events.iter().filter_map(|e| match e { egui::Event::Key { key, pressed: true, modifiers, .. } => Some(format!("{key:?}{}", if modifiers.ctrl { "+ctrl" } else { "" })), _ => None }).collect());
+        if copies > 0 || !keys.is_empty() {
+            crate::spike::log(&format!("child input unit={} copy_events={copies} keys={keys:?} copy_focus={:?}", v.unit as u8, self.copy_focus));
+        }
+        // The program's shortcuts on the child's input (Ctrl+C reaches our copy).
+        if !self.modal_up {
+            self.handle_keys(cctx);
+        }
+        if copies > 0 {
+            crate::spike::log(&format!("after handle_keys: status={:?}", self.status));
+        }
+        // One more frame after input, as the root's rule.
+        if cctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::PointerButton { .. } | egui::Event::Key { .. } | egui::Event::Copy))) {
+            cctx.request_repaint();
+        }
+        let pal = crate::theme::palette();
+        egui::CentralPanel::default().frame(egui::Frame::none().fill(pal.window)).show(cctx, |ui| {
+            self.unit_body(ui, v);
+        });
+        let ms = crate::spike::now_ms() - t;
+        if crate::spike::moving().is_some() {
+            crate::spike::log(&format!("child pass in move unit={} ui={ms:.1}ms", v.unit as u8));
+        }
     }
 
     /// A floating group: its own window at its recent floating rect; the
