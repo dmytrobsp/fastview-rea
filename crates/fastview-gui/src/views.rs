@@ -340,7 +340,7 @@ impl App {
                     if !fits && k > first {
                         ui.add_space(crate::dpi::s(crate::TAB_GAP));
                     }
-                    let fitted = if fits { None } else { Some(crate::tab_name_fit(ui.ctx(), &name, font.size, width - pad, false)) };
+                    let fitted = if fits { None } else { Some(fit_pane_name(ui.ctx(), p, font.size, width - pad)) };
                     let g = ui.painter().layout_no_wrap(fitted.as_ref().map_or_else(|| name.clone(), |f| f.text.clone()), fitted.as_ref().map_or(font.clone(), |f| egui::FontId::proportional(f.size)), ink);
                     // An id per pane: the drag follows the tab when it moves.
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, strip_h - crate::dpi::s(4.0)), egui::Sense::hover());
@@ -2222,6 +2222,21 @@ pub(crate) fn pane_name(p: PaneId) -> String {
     }
 }
 
+/// Diagram `p`'s name in `room` points, for a fitted row: shrunk, then cut with «…». A copy's number is kept and the
+/// type's words are cut («Векторна діагр… 2»), so the copies of one type stay apart.
+pub(crate) fn fit_pane_name(ctx: &egui::Context, p: PaneId, size: f32, room: f32) -> crate::i18n::Fitted {
+    let whole = crate::tab_name_fit(ctx, &pane_name(p), size, room, false);
+    if !whole.cut || p.n == 0 {
+        return whole;
+    }
+    let suffix = format!(" {}", p.n + 1);
+    let suffix_w = ctx.fonts(|f| f.layout_no_wrap(suffix.clone(), egui::FontId::proportional(size), egui::Color32::BLACK).size().x);
+    let mut title = crate::tab_name_fit(ctx, &pane_title(p.kind), size, room - suffix_w, false);
+    title.text.push_str(&suffix);
+    title.cut = true;
+    title
+}
+
 pub(crate) fn pane_title(p: Pane) -> String {
     tr(match p {
         Pane::Vector => "pane-title-vector",
@@ -2561,6 +2576,31 @@ mod pane_tests {
             frames_of(&mut app, &ctx, 1400.0, 4);
             let w = |p: PaneId| app.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.width()).unwrap();
             assert!(w(c) > w(PaneId::VECTOR), "{dpi} dpi: the copy's tab carries its number");
+        }
+        crate::dpi::set(96);
+    }
+
+    /// A cut tab name keeps the copy's number and cuts the type's words, so copies stay apart: «Векторна діагр… 2»,
+    /// «… 3», never three equal «Векторна діагр…».
+    #[test]
+    fn cut_copy_names_keep_their_numbers() {
+        for dpi in [96u32, 158] {
+            crate::dpi::set(dpi);
+            let mut app = App::new();
+            app.dispatch(Command::Demo);
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::app_fonts());
+            let (c2, c3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
+            app.dispatch(Command::ActivatePane(c3));
+            let texts = frames_of(&mut app, &ctx, 760.0 * crate::dpi::k(), 4);
+            let cut: Vec<&String> = texts.iter().filter(|t| t.contains('…') && t.starts_with("Вект")).collect();
+            assert!(cut.len() >= 2, "{dpi} dpi: cut names {cut:?} in {texts:?}");
+            let mut distinct = cut.clone();
+            distinct.sort();
+            distinct.dedup();
+            assert_eq!(distinct.len(), cut.len(), "{dpi} dpi: the cut names differ: {cut:?}");
+            assert!(cut.iter().any(|t| t.ends_with(" 2")) || app.pane_tab_rects.iter().all(|(p, _)| *p != c2), "{dpi} dpi: {cut:?}");
+            assert!(cut.iter().any(|t| t.ends_with(" 3")), "{dpi} dpi: {cut:?}");
         }
         crate::dpi::set(96);
     }
