@@ -1,6 +1,7 @@
 //! One diagram's own state (#156). Every diagram pane — the first of its type and each copy — has a
 //! [`DiagramInst`]: its view (zoom and pan, what its last paint measured, its toolbar), its type's options and, for a
-//! circle or differential diagram, its own characteristics ([`PlaneChars`]).
+//! circle or differential diagram, its own characteristics ([`PlaneChars`]), and the visors it reads
+//! ([`VisorChoice`]).
 //!
 //! The first diagram of a type belongs to the record, as before copies existed: its options follow the active
 //! record's settings (`track_settings`), its block is the record's `SelectedBlock` and its values the record's, its
@@ -85,6 +86,8 @@ pub struct DiagramInst {
     /// A copy's own choice of channels, per record (its serial); the first diagram of a type has none (it shows the
     /// record's own).
     pub chans: HashMap<u64, ChanChoice>,
+    /// The visors it reads (decision 16; chosen from its menu, unit more-diagrams).
+    pub visor: VisorChoice,
 }
 
 impl DiagramInst {
@@ -97,7 +100,37 @@ impl DiagramInst {
             Pane::Differential => Some(PlaneChars::new(full, Dimension::Dif)),
             Pane::Vector | Pane::Frequency => None,
         };
-        DiagramInst { opts: DiagOpts::default(), view, geom: None, toolbar: None, char_view: None, chars, chans: HashMap::new() }
+        DiagramInst { opts: DiagOpts::default(), view, geom: None, toolbar: None, char_view: None, chars, chans: HashMap::new(), visor: VisorChoice::Follow }
+    }
+}
+
+/// The visors a diagram reads (#156, decision 16): by default the record's — В1 for the vector diagram's values and
+/// the frequency diagram's window, В1 and В2 for the circle / differential diagram's marks and «between the
+/// visors» range — or a fixed one: a visor for the vector and frequency diagrams, a pair for the planes. No visor
+/// is made: a fixed one the record does not show falls back to the record's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+// The fixed choices come from the diagram's menu (unit more-diagrams); until then only tests make them.
+#[cfg_attr(not(test), allow(dead_code))]
+pub enum VisorChoice {
+    #[default]
+    Follow,
+    /// Visor 0, 1 or 2 (В1, В2, В3) in place of В1.
+    One(u8),
+    /// The pair in place of (В1, В2).
+    Pair(u8, u8),
+}
+
+impl VisorChoice {
+    /// The positions read in record `d` as (cursor 1, cursor 2), and whether cursor 1 has been placed (the vector
+    /// table's values wait for В1 to be placed once, VM; a fixed visor shows).
+    pub fn cursors(self, d: &Doc) -> ((usize, usize), bool) {
+        let at = |k: u8| [d.main_cursor, d.aux_cursor, d.v3_cursor][usize::from(k)];
+        let shown = |k: u8| d.v_shown.get(usize::from(k)).copied().unwrap_or(false);
+        match self {
+            VisorChoice::One(k) if shown(k) => ((at(k), d.aux_cursor), true),
+            VisorChoice::Pair(a, b) if shown(a) && shown(b) => ((at(a), at(b)), true),
+            _ => ((d.main_cursor, d.aux_cursor), d.v1_placed || d.v_shown[0]),
+        }
     }
 }
 
@@ -146,13 +179,18 @@ pub struct Shown<'a> {
     pub d: &'a Doc,
     kind: Pane,
     own: Option<&'a ChanChoice>,
+    /// The sample indices of cursor 1 and 2 it reads ([`VisorChoice::cursors`]).
+    pub k: (usize, usize),
+    /// Cursor 1 placed: the vector table's values show.
+    pub placed: bool,
 }
 
 impl<'a> Shown<'a> {
     /// The record's own choice for a diagram of type `kind`.
     #[cfg(test)]
     pub fn record(d: &'a Doc, kind: Pane) -> Shown<'a> {
-        Shown { d, kind, own: None }
+        let (k, placed) = VisorChoice::Follow.cursors(d);
+        Shown { d, kind, own: None, k, placed }
     }
 
     /// The record's flag of analog channel `i` for a diagram of type `kind`.
@@ -333,8 +371,10 @@ impl App {
     /// What diagram `p` shows of the active record (none without one).
     pub fn shown(&self, p: PaneId) -> Option<Shown<'_>> {
         let d = self.active_doc()?;
-        let own = if p.n == 0 { None } else { self.insts.get(p).and_then(|i| i.chans.get(&d.serial)) };
-        Some(Shown { d, kind: p.kind, own })
+        let inst = self.insts.get(p);
+        let own = if p.n == 0 { None } else { inst.and_then(|i| i.chans.get(&d.serial)) };
+        let (k, placed) = inst.map_or(VisorChoice::Follow, |i| i.visor).cursors(d);
+        Some(Shown { d, kind: p.kind, own, k, placed })
     }
 
     /// Copy `p`'s choice for the active record, made from the record's own the first time and brought up to its
@@ -732,5 +772,38 @@ mod tests {
         app.refresh_blocks();
         assert_eq!(app.plane(PaneId::CIRCLE).block_text.as_deref(), Some("XYZ - circle"));
         assert_eq!(app.plane(PaneId::DIFFERENTIAL).block_text.as_deref(), Some("XYZ - diff"));
+    }
+
+    /// #156, decision 16: a diagram reads the record's visors, or a fixed visor (vector, frequency) or pair
+    /// (circle, differential); a fixed one the record does not show falls back to the record's.
+    #[test]
+    fn a_diagram_reads_the_visors_it_chose() {
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let d = app.active_doc_mut().unwrap();
+        (d.main_cursor, d.aux_cursor, d.v3_cursor) = (111, 222, 333);
+        let d = app.active_doc().unwrap();
+        assert_eq!(VisorChoice::Follow.cursors(d), ((111, 222), false), "В1 never placed: no values yet");
+        assert_eq!(VisorChoice::One(2).cursors(d), ((111, 222), false), "В3 hidden: the record's");
+        assert_eq!(VisorChoice::Pair(1, 2).cursors(d), ((111, 222), false));
+        app.active_doc_mut().unwrap().v_shown = [false, true, true];
+        let d = app.active_doc().unwrap();
+        assert_eq!(VisorChoice::One(2).cursors(d), ((333, 222), true));
+        assert_eq!(VisorChoice::Pair(2, 1).cursors(d), ((333, 222), true));
+        assert_eq!(VisorChoice::Pair(0, 1).cursors(d), ((111, 222), false), "В1 hidden: the record's");
+        // A vector copy on В2 shows its values while the record's diagram waits for В1.
+        app.docs[0].chans[0].on_vector = true;
+        app.opts_mut(PaneId::VECTOR).vec_show_values = true;
+        let v = app.add_copy(Pane::Vector);
+        app.insts[v].visor = VisorChoice::One(1);
+        let texts = |app: &mut App, p: PaneId| -> usize {
+            let ctx = egui::Context::default();
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 500.0))), ..Default::default() };
+            let out = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.vector_ui(ui, p));
+            });
+            out.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Text(_))).count()
+        };
+        assert_eq!(texts(&mut app, v), texts(&mut app, PaneId::VECTOR) + 2, "the copy's magnitude and angle cells");
     }
 }

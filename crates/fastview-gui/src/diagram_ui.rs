@@ -474,10 +474,10 @@ pub(crate) fn pending_bins(d: &Doc, j: usize, pos: usize, periods: usize, k_max:
     fvb_core::freqcorr::spectrum(pending_corr(d, j), &c.pending_own, pos, d.osc.period_of(p.pasted.rate).max(2), periods, k_max, d.osc.harmonic1_gain)
 }
 
-fn circle_range(d: &Doc, between: bool) -> std::ops::RangeInclusive<usize> {
+fn circle_range(d: &Doc, between: bool, (k1, k2): (usize, usize)) -> std::ops::RangeInclusive<usize> {
     let len = d.osc.sample_count();
     let n = d.osc.samples_per_cycle().max(1);
-    let (a, b) = if between { (d.main_cursor.min(d.aux_cursor), d.main_cursor.max(d.aux_cursor)) } else { (n, len) };
+    let (a, b) = if between { (k1.min(k2), k1.max(k2)) } else { (n, len) };
     a.max(n).min(len)..=b.max(n).min(len)
 }
 
@@ -487,12 +487,12 @@ fn circle_range(d: &Doc, between: bool) -> std::ops::RangeInclusive<usize> {
 /// N..=len, or with «Диапазон между визирами» [min(c1,c2), max(c1,c2)]
 /// NOT raised to N — each bound only capped at the sample count — while
 /// the curves keep the circle's range.
-fn diff_scale_range(d: &Doc, between: bool) -> std::ops::RangeInclusive<usize> {
+fn diff_scale_range(d: &Doc, between: bool, (k1, k2): (usize, usize)) -> std::ops::RangeInclusive<usize> {
     let len = d.osc.sample_count();
     if !between {
-        return circle_range(d, false);
+        return circle_range(d, false, (k1, k2));
     }
-    let (a, b) = (d.main_cursor.min(d.aux_cursor), d.main_cursor.max(d.aux_cursor));
+    let (a, b) = (k1.min(k2), k1.max(k2));
     a.min(len)..=b.min(len)
 }
 
@@ -528,9 +528,9 @@ fn finite_or_origin(p: [f64; 2]) -> [f64; 2] {
 fn plane_loci(sh: Shown, diff: bool, between: bool) -> Vec<Locus> {
     let d = sh.d;
     let mut out = Vec::new();
-    let range = circle_range(d, between);
+    let range = circle_range(d, between, sh.k);
     // The marks use the cursors as they are: past the values, the origin.
-    let (k1, k2) = (d.main_cursor, d.aux_cursor);
+    let (k1, k2) = sh.k;
     let len = d.osc.sample_count();
     // `0x426020`: 0 past the values or for NaN.
     let inst = |s: &dyn Fn(usize) -> f64, k: usize| if k < len { Some(s(k)).filter(|v| v.is_finite()).unwrap_or(0.0) } else { 0.0 };
@@ -1312,7 +1312,7 @@ impl App {
         if diff {
             // The differential's scale over its own range (`0x4441b0`).
             if let Some(sh) = self.shown(pane) {
-                max[0] = max[0].max(diff_scale_max(sh, diff_scale_range(sh.d, between)));
+                max[0] = max[0].max(diff_scale_max(sh, diff_scale_range(sh.d, between, sh.k)));
             }
         } else {
             for l in &loci {
@@ -1627,12 +1627,12 @@ impl App {
         let _ = self.choice_mut(pane);
         let Some(sh) = self.shown(pane) else { return };
         let d = sh.d;
-        let k = d.main_cursor;
+        let k = sh.k.0;
         // The table's value cells stay empty until В1 has been placed (VM:
         // a record just opened, also after a quick-analysis run, shows the
         // rows with empty cells; a click, the 32813 toggle or the keys
         // place it and the values stay when it is hidden again).
-        let values = d.v1_placed || d.v_shown[0];
+        let values = sh.placed;
         let phasor_of = |name: &str| -> Option<Complex64> {
             if let Some(i) = d.osc.analog.iter().position(|c| c.id == name) {
                 return d.analysis.phasors.get(i).and_then(|p| p.get(k)).copied();
@@ -1815,7 +1815,7 @@ impl App {
         let Some(sh) = self.shown(pane) else { return };
         let d = sh.d;
         let n = d.osc.samples_per_cycle().max(2);
-        let pos = d.main_cursor;
+        let pos = sh.k.0;
         // NumHarmonics is capped at the Nyquist bin of the window.
         let k_max = harmonics.min(n * periods / 2);
         let f = d.osc.line_freq;
@@ -3070,14 +3070,15 @@ mod tests {
         let mut h = H::new(PaneId::CIRCLE);
         let d = h.app.active_doc_mut().unwrap();
         let (len, n) = (d.osc.sample_count(), d.osc.samples_per_cycle());
-        assert_eq!(circle_range(d, false), n..=len);
+        let k = |d: &Doc| (d.main_cursor, d.aux_cursor);
+        assert_eq!(circle_range(d, false, k(d)), n..=len);
         (d.main_cursor, d.aux_cursor) = (len + 50, 1);
-        assert_eq!(circle_range(d, true), n..=len, "both bounds ≥ N, ≤ len");
+        assert_eq!(circle_range(d, true, k(d)), n..=len, "both bounds ≥ N, ≤ len");
         // The differential's scale range is not raised to N (`0x44425d`).
-        assert_eq!(diff_scale_range(d, true), 1..=len);
+        assert_eq!(diff_scale_range(d, true, k(d)), 1..=len);
         (d.main_cursor, d.aux_cursor) = (3, 1);
-        assert_eq!((diff_scale_range(d, true), circle_range(d, true)), (1..=3, n..=n));
-        assert_eq!(diff_scale_range(d, false), n..=len);
+        assert_eq!((diff_scale_range(d, true, k(d)), circle_range(d, true, k(d))), (1..=3, n..=n));
+        assert_eq!(diff_scale_range(d, false, k(d)), n..=len);
         assert_eq!(finite_or_origin([f64::NAN, 1.0]), [0.0, 0.0]);
         let names: Vec<String> = d.osc.analog.iter().take(2).map(|c| c.id.clone()).collect();
         d.rx_pairs.push(crate::diagram::ChanPair::new(names[0].clone(), names[1].clone()));
