@@ -43,6 +43,7 @@ mod modernprint;
 #[cfg(windows)]
 mod pagesetup_win;
 mod oscgeom;
+mod paneid;
 mod pdfout;
 mod persist;
 mod popmenu;

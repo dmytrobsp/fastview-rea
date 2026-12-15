@@ -111,9 +111,9 @@ pub enum View {
     Oscillogram,
 }
 
-/// A diagram docking pane (`0x474e10`). The diagrams are panes beside the
-/// oscillogram, not views replacing it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// A diagram type: its panes (`0x474e10`) are docking panes beside the
+/// oscillogram, not views replacing it; one pane is a [`PaneId`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Pane {
     /// Векторная диаграмма (32809).
     Vector,
