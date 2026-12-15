@@ -20,7 +20,10 @@
 # enabled, rectangle — into shots/), "FLOATAT x,y" (the first visible
 # floating pane's mini-frame moved so that its top-left corner is at x,y,
 # its size kept), "CLIPEMF name.emf" (the clipboard's enhanced metafile
-# saved into shots/), "SCROLL name.txt" (the scroll bars of the front window
+# saved into shots/), "WINSX name.txt" (the program's top-level windows with owner, styles, taskbar flags and
+# rectangle, appended to shots/), "WIN d" (Win+<letter>, e.g. Win+D), "TASKBAR name.txt" (the taskbar's buttons
+# through UI Automation, appended to shots/), "TBCLICK text" (a click on the first taskbar button whose name has
+# text), "SLEEP ms", "SCROLL name.txt" (the scroll bars of the front window
 # and its descendants: range, page and position — appended to shots/), "HOLDLOG x,y,ms,H|V,name.txt[,range]" (the left
 # button held at x,y for ms milliseconds on a window scroll bar of range 0..10000, or `range`: its position logged
 # whenever it changes, as "t_ms pos", into shots/. Ours has no window scroll bars (it draws them itself): where the
@@ -214,6 +217,56 @@ public static class In {
 }
 '@
 [In]::SetProcessDPIAware() | Out-Null
+# Window styles (WINSX), Win-key chords (WIN), the taskbar's buttons through UI Automation (TASKBAR, TBCLICK): #156.
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class Sp {
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
+  [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int l, t, r, b; }
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+  public static string List(uint pid) {
+    var o = new System.Text.StringBuilder();
+    o.AppendFormat("foreground={0:X}\n", (long)GetForegroundWindow());
+    EnumWindows((h, l) => {
+      uint p; GetWindowThreadProcessId(h, out p);
+      if (p == pid) {
+        var c = new System.Text.StringBuilder(256); GetClassName(h, c, 256);
+        var t = new System.Text.StringBuilder(256); GetWindowText(h, t, 256);
+        RECT r; GetWindowRect(h, out r);
+        int s = GetWindowLong(h, -16), x = GetWindowLong(h, -20);
+        o.AppendFormat("{0:X} owner={1:X} vis={2} iconic={3} style={4:X8} ex={5:X8} appwin={6} tool={7} topmost={8} rect={9},{10},{11},{12} class={13} title={14}\n", (long)h, (long)GetWindow(h, 4), IsWindowVisible(h), IsIconic(h), s, x, (x & 0x40000) != 0, (x & 0x80) != 0, (x & 0x8) != 0, r.l, r.t, r.r, r.b, c, t);
+      }
+      return true;
+    }, IntPtr.Zero);
+    return o.ToString();
+  }
+  public static void Win(byte vk) {
+    keybd_event(0x5B, 0x5B, 1, UIntPtr.Zero); System.Threading.Thread.Sleep(40);
+    keybd_event(vk, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(40);
+    keybd_event(vk, 0, 2, UIntPtr.Zero); System.Threading.Thread.Sleep(40);
+    keybd_event(0x5B, 0x5B, 3, UIntPtr.Zero);
+  }
+}
+'@
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+function Taskbar-Buttons {
+    $root = [Windows.Automation.AutomationElement]::RootElement
+    $cond = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ClassNameProperty, 'Shell_TrayWnd')
+    $tray = $root.FindFirst([Windows.Automation.TreeScope]::Children, $cond)
+    if (-not $tray) { return @() }
+    $bc = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+    @($tray.FindAll([Windows.Automation.TreeScope]::Descendants, $bc) | ForEach-Object { $r = $_.Current.BoundingRectangle; [pscustomobject]@{ Name = $_.Current.Name; Auto = $_.Current.AutomationId; X = [int]($r.X + $r.Width / 2); Y = [int]($r.Y + $r.Height / 2) } })
+}
 # Keep the display on while the steps run (ES_CONTINUOUS | ES_DISPLAY_REQUIRED):
 # an idle VM turns it off and the captures freeze on its last frame.
 [In]::SetThreadExecutionState([uint32]2147483650) | Out-Null
@@ -435,6 +488,19 @@ public static class Px {
         # The program's loaded modules (one file name per line; a 32-bit program under 64-bit PowerShell: a note).
         $m = try { @($p.Modules | ForEach-Object { $_.ModuleName }) -join "`n" } catch { "(modules not readable: $($_.Exception.Message))" }
         $m | Out-File (Join-Path (Join-Path $here 'shots') $Matches[1]) -Encoding utf8
+    } elseif ($k -match '^WINSX (.+)$') {
+        "--- $(Get-Date -f HH:mm:ss.fff)`n" + [Sp]::List([uint32]$p.Id) | Out-File (Join-Path (Join-Path $here 'shots') $Matches[1]) -Append -Encoding utf8
+    } elseif ($k -match '^WIN ([A-Za-z])$') {
+        [Sp]::Win([byte][char]$Matches[1].ToUpper())
+    } elseif ($k -match '^TASKBAR (.+)$') {
+        $b = Taskbar-Buttons
+        "--- $(Get-Date -f HH:mm:ss.fff) $($b.Count) buttons`n" + (($b | ForEach-Object { "$($_.Name) | $($_.Auto) | $($_.X),$($_.Y)" }) -join "`n") | Out-File (Join-Path (Join-Path $here 'shots') $Matches[1]) -Append -Encoding utf8
+    } elseif ($k -match '^TBCLICK (.+)$') {
+        $want = $Matches[1]
+        $b = @(Taskbar-Buttons | Where-Object { $_.Name -like "*$want*" }) | Select-Object -First 1
+        if ($b) { Click $b.X $b.Y 0x2 0x4 } else { "no taskbar button like $want" | Out-File $log -Append -Encoding utf8 }
+    } elseif ($k -match '^SLEEP (\d+)$') {
+        Start-Sleep -Milliseconds ([int]$Matches[1])
     } elseif ($k -match '^SHOT (.+)$') {
         & (Join-Path $here 'shot.ps1') -Out (Join-Path (Join-Path $here 'shots') $Matches[1])
     } else {
