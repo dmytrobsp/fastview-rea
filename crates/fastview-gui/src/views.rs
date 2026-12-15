@@ -1389,8 +1389,7 @@ impl App {
     }
 
     /// Tab group `g` in its part of the MDI area, its front document taken
-    /// as the active one: the tab strip, the child frame in the tab's
-    /// colour, the view (or the preview, in the active group), the border.
+    /// as the active one: the tab strip, the view (or the preview, in the active group), the border.
     fn doc_group_ui(&mut self, ui: &mut egui::Ui, g: usize, front_is_active: bool) {
         let pal = crate::theme::palette();
         let edge = egui::Stroke::new(1.0f32, pal.line);
@@ -1406,12 +1405,12 @@ impl App {
                 let r = ui.max_rect();
                 ui.painter().rect_filled(r, 0.0, pal.sunken);
                 ui.painter().hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0f32, pal.line));
-                self.doc_tabs(ui, g);
+                self.doc_tabs(ui, g, front_is_active);
             });
         egui::CentralPanel::default()
-            // No frame in the tab's colour (#407): the record is told by its tab; a plain margin round the view's
-            // client edge.
-            .frame(egui::Frame::none().inner_margin(egui::Margin { left: crate::dpi::s(2.0), right: crate::dpi::s(2.0), top: 1.0, bottom: crate::dpi::s(2.0) }))
+            // No frame in the tab's colour (#407), no margin round the view: its client edge is one 1 px rule at the
+            // left, right and bottom; the strip's own line is the rule at the top.
+            .frame(egui::Frame::none())
             .show_inside(ui, |ui| {
                 let edge = ui.available_rect_before_wrap();
                 egui::Frame::none().fill(ui.visuals().panel_fill).inner_margin(egui::Margin::same(crate::dpi::s(2.0))).show(ui, |ui| {
@@ -1424,11 +1423,10 @@ impl App {
                 });
                 let p = ui.painter();
                 let line = egui::Stroke::new(1.0f32, crate::theme::LINE);
-                let (l, t, r_, b_) = (edge.left(), edge.top(), edge.right(), edge.bottom());
-                p.px_hline(l..=r_ - 1.0, t, line);
-                p.px_vline(l, t..=b_ - 1.0, line);
+                let (l, r_, b_) = (edge.left(), edge.right(), edge.bottom());
+                p.px_vline(l, edge.top()..=b_ - 1.0, line);
                 p.px_hline(l..=r_ - 1.0, b_ - 1.0, line);
-                p.px_vline(r_ - 1.0, t..=b_ - 1.0, line);
+                p.px_vline(r_ - 1.0, edge.top()..=b_ - 1.0, line);
             });
         });
     }
@@ -1455,7 +1453,7 @@ impl App {
         let moved = |r: &egui::Response| r.interact_pointer_pos().zip(ui.ctx().input(|i| i.pointer.press_origin())).map(|(p, o)| if v { p.x - o.x } else { p.y - o.y });
         if resp.dragged() {
             if let Some(d) = moved(&resp) {
-                // The halftone bar (`0x1013f622`), kept within 40 px of the
+                // The drag bar (`0x1013f622`), kept within 40 px of the
                 // neighbours' far ends.
                 let span = win.union(self.mdi_wins[g + 1]);
                 let zone = crate::mdi::zone();
@@ -1466,7 +1464,7 @@ impl App {
                     let y = (strip.top() + d).clamp(span.top() + zone, span.bottom() - zone - w);
                     egui::Rect::from_min_size(egui::pos2(strip.left(), y), strip.size())
                 };
-                halftone(ui.ctx(), bar, None);
+                drag_outline(ui.ctx(), bar, None);
             }
         }
         if resp.drag_stopped() {
@@ -2405,33 +2403,21 @@ enum GridRow {
     Param(egui::Id, usize, usize),
 }
 
-/// MFC's drag feedback (`DrawDragRect` with the halftone brush, XOR): a
-/// checkerboard of dark pixels over `r`, or only a `frame`-wide outline of it.
-pub fn halftone(ctx: &egui::Context, r: egui::Rect, frame: Option<f32>) {
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("fv_halftone")));
-    let ink = egui::Color32::from_black_alpha(150);
+/// The drag feedback (a tab dragged off its strip, a group edge dragged): CASTOR's flat style, a thin `accent`
+/// outline (`frame`: the drop target, `Some`) or a solid `accent` bar (`None`: the edge being moved), on top of
+/// everything (the MFC dithered black pattern is gone).
+pub fn drag_outline(ctx: &egui::Context, r: egui::Rect, frame: Option<f32>) {
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("fv_drag_outline")));
+    let accent = crate::theme::palette().accent;
     let r = egui::Rect::from_min_max(r.min.round(), r.max.round());
-    let parts = match frame {
-        None => vec![r],
-        Some(t) => vec![
-            egui::Rect::from_min_max(r.min, egui::pos2(r.right(), r.top() + t)),
-            egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - t), r.max),
-            egui::Rect::from_min_max(egui::pos2(r.left(), r.top() + t), egui::pos2(r.left() + t, r.bottom() - t)),
-            egui::Rect::from_min_max(egui::pos2(r.right() - t, r.top() + t), egui::pos2(r.right(), r.bottom() - t)),
-        ],
-    };
-    let mut mesh = egui::Mesh::default();
-    for p in parts {
-        let (x0, y0, x1, y1) = (p.left() as i32, p.top() as i32, p.right() as i32, p.bottom() as i32);
-        for y in y0..y1 {
-            let mut x = x0 + (x0 + y).rem_euclid(2);
-            while x < x1 {
-                mesh.add_colored_rect(egui::Rect::from_min_size(egui::pos2(x as f32, y as f32), egui::vec2(1.0, 1.0)), ink);
-                x += 2;
-            }
+    match frame {
+        None => {
+            painter.rect_filled(r, 0.0, accent);
+        }
+        Some(_) => {
+            painter.rect_stroke(r.shrink(crate::dpi::s(1.0)), 0.0, egui::Stroke::new(crate::dpi::s(2.0), accent));
         }
     }
-    painter.add(egui::Shape::mesh(mesh));
 }
 
 #[cfg(test)]
