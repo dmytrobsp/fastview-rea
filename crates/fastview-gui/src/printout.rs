@@ -1802,6 +1802,29 @@ mod tests {
         }
     }
 
+    /// #409: a discrete channel's bar is printed in the colour the curve-colour command gave it.
+    #[test]
+    fn a_discrete_bar_is_printed_in_its_curve_colour() {
+        crate::dpi::set(96);
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let blue = Color32::from_rgb(10, 60, 200);
+        app.docs[0].selection = [crate::app::ChanKey::Digital(0)].into_iter().collect();
+        app.docs[0].set_color_selected(blue);
+        app.docs[0].selection.clear();
+        // The page starts just before the channel's first transition, so a bar is on it.
+        let at = (1..app.docs[0].osc.sample_count()).find(|&k| app.docs[0].dig_on(0, k) != app.docs[0].dig_on(0, k - 1)).unwrap_or(2);
+        app.docs[0].first = at.saturating_sub(2);
+        let setup = PageSetup::default();
+        let dev = Device::sheet(&setup, 96.0);
+        let job = app.print_job(0, dev, setup);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &job.plan, 0, 0.0));
+        let bars = |col: Color32| out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == col)).count();
+        assert!(bars(blue) > 0, "the bar is printed in its colour");
+    }
+
     #[test]
     fn renders_an_oscillogram_page_with_frame_and_header() {
         let mut app = App::new();

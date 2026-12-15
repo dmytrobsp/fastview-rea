@@ -1786,7 +1786,7 @@ pub struct DigFlags {
     /// A colour set by 33030 (`ch+0x140` / `ch+0x144`), else the table's by
     /// place.
     pub color: Option<egui::Color32>,
-    /// The colour of the channel's name and of its bar (`None`: [`NAME_COLOR`]).
+    /// The colour of the channel's name (`None`: [`NAME_COLOR`]); its bar has [`DigFlags::color`].
     pub name_color: Option<egui::Color32>,
 }
 

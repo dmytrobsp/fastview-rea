@@ -540,9 +540,17 @@ impl Doc {
     }
 
     /// The colour «Цвет канала» starts from (`0x465850`): the first selected
-    /// record in vector order, a digital one too.
+    /// record in vector order, a digital one too. A discrete channel starts from the colour its bar shows (#409:
+    /// black unless it has a curve colour), not from the colour table's entry for its place.
     pub fn first_selected_color(&self) -> Option<eframe::egui::Color32> {
-        crate::chandlg::rows(self).into_iter().find(|k| self.selection.contains(k)).map(|k| self.color_of(k))
+        crate::chandlg::rows(self).into_iter().find(|k| self.selection.contains(k)).map(|k| {
+            let discrete = match k {
+                ChanKey::Digital(_) => true,
+                ChanKey::Computed(j) => self.pending_digital(j),
+                ChanKey::Analog(_) => false,
+            };
+            if discrete { self.bar_color_of(k) } else { self.color_of(k) }
+        })
     }
 
     /// 33030 OK (`0x4310b0`): every selected record, digital ones too, gets
@@ -556,12 +564,14 @@ impl Doc {
                     }
                 }
                 ChanKey::Computed(i) => {
-                    if let Some(c) = self.computed.get_mut(i) {
+                    // A discrete bar with no colour of its own is black: an OK on that colour changes nothing.
+                    let keep = self.pending_digital(i) && col == crate::app::NAME_COLOR && self.bar_color_of(k) == col;
+                    if let Some(c) = self.computed.get_mut(i).filter(|_| !keep) {
                         (c.color, c.custom_color) = (col, true);
                     }
                 }
                 ChanKey::Digital(i) => {
-                    if i < self.osc.digital.len() {
+                    if i < self.osc.digital.len() && !(self.dig(i).color.is_none() && col == crate::app::NAME_COLOR) {
                         self.dig_mut(i).color = Some(col);
                     }
                 }
