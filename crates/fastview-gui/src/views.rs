@@ -347,8 +347,11 @@ impl App {
                 // one width, shrinking evenly down to a minimum, then a window of tabs that holds the front one.
                 let avail = ui.available_width();
                 // A floating window is sized by its content, so a row that shrinks with it would chase its own size:
-                // there the tabs keep their names' widths and the window grows to them.
-                let fits = natural.iter().sum::<f32>() <= avail || self.docks[v.unit].place == crate::docking::Place::Floating;
+                // there the tabs keep their names' widths and the window grows to them. An outside window (#156) is
+                // sized by the system, not by its content: its row fits it, as a docked group's (drawn as an
+                // in-window float where outside windows are not made, it is one).
+                let in_window_float = self.docks[v.unit].place.floats() && self.outside.drawing.is_none();
+                let fits = natural.iter().sum::<f32>() <= avail || in_window_float;
                 let act_pos = members.iter().position(|&p| p == v.front).unwrap_or(0);
                 let (first, count, uniform) = if fits { (0, members.len(), 0.0) } else { crate::tab_layout(members.len(), act_pos, avail / crate::dpi::k()) };
                 for (k, &p) in members.iter().enumerate().skip(first).take(count) {

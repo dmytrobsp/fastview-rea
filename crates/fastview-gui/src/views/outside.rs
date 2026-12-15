@@ -123,15 +123,11 @@ pub fn viewport_id(token: u64) -> egui::ViewportId {
     egui::ViewportId::from_hash_of(("fv_outside", token))
 }
 
-/// The title of an outside window showing `front`: the diagram's name, a copy's with its number («… 2» for the
-/// first copy, decision 14).
+/// The title of an outside window showing `front`: the diagram's name ([`super::pane_name`], a copy's with its
+/// number, decision 14). The system's title bar cuts a long one itself; a title fitted by us would keep the copy's
+/// number ([`super::fit_pane_name`]).
 pub fn window_title(front: PaneId) -> String {
-    let name = super::pane_title(front.kind);
-    if front.n == 0 {
-        name
-    } else {
-        format!("{name} {}", front.n + 1)
-    }
+    super::pane_name(front)
 }
 
 /// One outside window's per-frame lists as its last pass drew them, in its own points, and its client's corner on
@@ -261,7 +257,7 @@ impl App {
     /// The start of the main window's pass, before the groups are laid out: the outside windows' events.
     pub(super) fn outside_begin_pass(&mut self, ctx: &egui::Context) {
         self.outside.shown_before = std::mem::take(&mut self.outside.shown);
-        self.outside_events();
+        self.outside_events(ctx);
         self.outside_stress(ctx);
     }
 
@@ -336,7 +332,7 @@ impl App {
 
     /// The queued events of the outside windows. While a dialog is up they stay where they are (decision 10: they
     /// are disabled then; an event already queued is dropped).
-    pub fn outside_events(&mut self) {
+    pub fn outside_events(&mut self, ctx: &egui::Context) {
         let mut evs = std::mem::take(&mut self.outside.queued);
         evs.extend(win::take_events().into_iter().filter_map(|(t, ev)| self.outside.head_of(t).map(|h| (h, ev))));
         for (head, ev) in evs {
@@ -346,12 +342,16 @@ impl App {
             }
             match ev {
                 Ev::DockBack => self.docks[head].double_click(egui::Pos2::ZERO),
+                // The docked ✕'s commands (`caption_acts`): the first hides, a copy hides at once and is taken out
+                // once the frame is over.
                 Ev::Close => {
                     let Some(front) = self.panes.front(self.docks.members(head)) else { continue };
                     if front.n == 0 {
                         self.dispatch(Command::HidePane(front));
                     } else {
-                        self.remove_copy(front);
+                        self.close_pane(front);
+                        self.deferred.push((Command::RemoveCopy(front), ctx.cumulative_pass_nr()));
+                        ctx.request_repaint();
                     }
                 }
             }
@@ -1368,8 +1368,9 @@ mod tests {
 
     #[test]
     fn a_copys_window_title_carries_its_number() {
-        assert_eq!(window_title(PaneId::VECTOR), crate::views::pane_title(Pane::Vector));
-        assert_eq!(window_title(PaneId { kind: Pane::Vector, n: 1 }), format!("{} 2", crate::views::pane_title(Pane::Vector)));
+        // (`pane_name`'s check: the first's name is its type's, a copy's has its number.)
+        assert_eq!(window_title(PaneId::VECTOR), crate::i18n::tr("pane-title-vector"));
+        assert_eq!(window_title(PaneId { kind: Pane::Vector, n: 1 }), format!("{} 2", crate::i18n::tr("pane-title-vector")));
     }
 
     /// Decision 2 / 3: a double click on a docked diagram's caption takes its group outside (embedded here: it
@@ -1411,8 +1412,10 @@ mod tests {
         w.idle(2);
         assert_eq!((w.app.docks[head].place, front(&w.app, head)), (Place::Outside, Some(copy)));
         w.app.outside.push(head, Ev::Close);
-        w.idle(2);
-        assert!(!w.app.docks.ids().any(|u| u == copy) && w.app.insts.get(copy).is_none(), "the copy is gone");
+        w.idle(1);
+        assert!(!w.app.panes.visible(copy), "hidden at once");
+        w.idle(3);
+        assert!(!w.app.docks.ids().any(|u| u == copy) && w.app.insts.get(copy).is_none(), "the copy is gone (RemoveCopy, once the frame is over)");
     }
 
     /// Decision 10: while a dialog of ours is up the outside windows stay where they are (and are disabled): what
@@ -1736,7 +1739,7 @@ mod tests {
         assert_eq!(w.app.docks[c1].place, Place::Outside);
         let token = w.app.outside.token_of(c1).expect("its window");
         w.app.outside.push(c1, Ev::Close);
-        w.idle(2);
+        w.idle(4);
         assert!(!w.app.docks.ids().any(|u| u == c1), "the copy is gone");
         assert_eq!(w.app.docks.host(c2), c2);
         assert_eq!(w.app.outside.token_of(c2), Some(token), "the same window");
@@ -1795,4 +1798,33 @@ mod tests {
         assert_eq!(log_switch(Some("0".into())), None);
         assert_eq!(log_switch(Some("C:/t/o.log".into())), Some("C:/t/o.log".into()));
     }
+
+    /// The pane tab row in an outside window fits the window (the system sizes it, not its content); drawn as an
+    /// in-window float (embedded) the tabs keep their names' widths and the window does not grow pass after pass.
+    #[test]
+    fn an_outside_windows_tab_row_fits_it_and_nothing_grows() {
+        let mut w = W::new(true, true);
+        w.double_click_caption(PaneId::VECTOR);
+        w.idle(1);
+        let rect = |a: [f32; 4]| Some(Rect::from_min_max(Pos2::new(a[0], a[1]), Pos2::new(a[2], a[3])));
+        w.app.outside.child.as_mut().unwrap().main.inner_rect = rect([0.0, 0.0, 1320.0, 860.0]);
+        {
+            let info = &mut w.stand_in(PaneId::VECTOR).3;
+            (info.outer_rect, info.inner_rect) = (rect([100.0, 50.0, 316.0, 389.0]), rect([108.0, 81.0, 308.0, 381.0]));
+        }
+        w.idle(3);
+        let tabs = w.app.outside.lists.iter().find(|l| l.head == Some(PaneId::VECTOR)).expect("drawn").tabs.clone();
+        assert!(!tabs.is_empty(), "the group's tabs (as many as fit, the front one among them)");
+        let right = tabs.iter().map(|(_, r)| r.right()).fold(0.0, f32::max);
+        assert!(right <= 200.5, "the row fits the 200-point window: {right}");
+        assert_eq!(w.app.docks[PaneId::VECTOR].float_rect.map(|r| r.size()), Some(egui::vec2(200.0, 300.0)), "the window's size is the system's");
+        // Embedded: an in-window float, its tabs at their names' widths, its size settled.
+        let mut w = W::new(true, false);
+        w.double_click_caption(PaneId::VECTOR);
+        w.idle(3);
+        let size = w.app.docks[PaneId::VECTOR].float_rect.map(|r| r.size());
+        w.idle(5);
+        assert_eq!(w.app.docks[PaneId::VECTOR].float_rect.map(|r| r.size()), size, "no growth pass after pass");
+    }
 }
+
