@@ -1366,8 +1366,8 @@ mod tests {
         let mut app = App::new();
         app.dispatch(crate::app::Command::Demo);
         // The first block of the library with characteristics, all shown.
-        app.block_idx = app.library.blocks.iter().position(|b| !b.characteristics.is_empty()).expect("a block with characteristics");
-        app.ensure_block_state();
+        app.plane_mut(PaneId::CIRCLE).block_idx = app.plane(PaneId::CIRCLE).library.blocks.iter().position(|b| !b.characteristics.is_empty()).expect("a block with characteristics");
+        app.ensure_block_state(PaneId::CIRCLE);
         app.docs[0].print_ticks = [true; 5];
         let setup = PageSetup::default();
         let job = app.print_job(0, Device::sheet(&setup, 300.0), setup);

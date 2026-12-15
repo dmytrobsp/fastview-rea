@@ -1659,6 +1659,7 @@ mod tests {
         let mut app = App::new();
         app.persist = false;
         let (bi, blk) = app
+            .plane(PaneId::CIRCLE)
             .library
             .blocks
             .iter()
@@ -1678,14 +1679,14 @@ mod tests {
         let di = open(&mut app, &cfg);
         app.refresh_blocks();
         assert_eq!(
-            (app.library.blocks[app.block_idx].name.as_str(), app.block_text.as_deref()),
+            (app.plane(PaneId::CIRCLE).library.blocks[app.plane(PaneId::CIRCLE).block_idx].name.as_str(), app.plane(PaneId::CIRCLE).block_text.as_deref()),
             (blk.name.as_str(), None),
             "the block, not «Нет» with the old name"
         );
-        assert_eq!(app.chars[&(bi, ci)].settings[&p], value, "the saved уставка");
+        assert_eq!(app.plane(PaneId::CIRCLE).chars[&(bi, ci)].settings[&p], value, "the saved уставка");
         assert!(!app.docs[di].set.modified, "loading changes nothing");
         // A block save (any edit, or the «Тип блока» click) writes the new name and keeps the уставка.
-        app.save_block();
+        app.save_block(PaneId::CIRCLE);
         let sec = app.docs[di].set.tree.section("Circle Chart").unwrap();
         assert_eq!(sec.get_str("SelectedBlock", ""), blk.id);
         let saved = recset::saved_char(Some(sec), &ch.id).and_then(|c| c.child(&p)).map(|n| n.get_str("value", ""));
@@ -1693,7 +1694,7 @@ mod tests {
         // A name matching nothing, prefixed or not, stays «Нет» with its text.
         app.docs[di].set.tree.section_mut("Circle Chart").set_str("SelectedBlock", "XYZ - Нет такого");
         app.refresh_blocks();
-        assert_eq!((app.block_idx, app.block_text.as_deref()), (0, Some("XYZ - Нет такого")));
+        assert_eq!((app.plane(PaneId::CIRCLE).block_idx, app.plane(PaneId::CIRCLE).block_text.as_deref()), (0, Some("XYZ - Нет такого")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

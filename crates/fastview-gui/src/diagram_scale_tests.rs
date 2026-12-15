@@ -317,8 +317,8 @@ fn zoomed_circle(dpi: u32, z: f64, events: Vec<egui::Event>) -> (App, Vec<Clippe
     let mut app = App::new();
     app.dispatch(Command::Demo);
     app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
-    app.block_idx = app.library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block");
-    app.ensure_block_state();
+    app.plane_mut(PaneId::CIRCLE).block_idx = app.plane(PaneId::CIRCLE).library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block");
+    app.ensure_block_state(PaneId::CIRCLE);
     app.insts[PaneId::CIRCLE].view.z = z;
     let ctx = egui::Context::default();
     let mut out = Vec::new();

@@ -1094,7 +1094,7 @@ impl App {
                     o.circle_readout = if o.circle_readout == m { 0 } else { m };
                 }
             }
-            DiagCmd::Reload => self.reload_bases(),
+            DiagCmd::Reload => self.reload_bases(pane),
             DiagCmd::Zoom(zin) => {
                 if let Some(g) = self.insts[pane].geom {
                     self.plane_view(pane).zoom(zin, g.char_max, |z| g.ppu_at(z), f64::from(dk()));
@@ -1137,19 +1137,14 @@ impl App {
         }
     }
 
-    /// 32864 «Перезагрузить базы характеристик» (`0x436080` → `0x40c7e0`):
-    /// load the `*.fvb` bases again; the loader ends on «Нет».
-    pub fn reload_bases(&mut self) {
+    /// 32864 «Перезагрузить базы характеристик» (`0x436080` → `0x40c7e0`) of diagram `pane`:
+    /// load the `*.fvb` bases again; the loader ends on «Нет» there.
+    pub fn reload_bases(&mut self, pane: PaneId) {
         let (lib, name, bundled) = crate::app::load_libraries(&crate::i18n::language());
         self.full_library = lib;
         self.source_name = name;
         self.library_bundled = bundled;
-        self.diagrams = [None, None];
-        self.library = crate::app::plane_library(&self.full_library, self.diagram_dim);
-        self.block_idx = 0;
-        self.chars.clear();
-        self.selected_char = None;
-        self.ensure_block_state();
+        self.reset_planes(pane);
     }
 
     /// The open diagram menu and the diagram dialogs, once per frame.
@@ -1225,16 +1220,17 @@ impl App {
             return;
         }
         // Characteristics: extent of every visible one (operate and reset).
-        let b = self.block_idx;
+        let cs = self.plane(pane);
+        let b = cs.block_idx;
         let mut draws = Vec::new();
         // The circle splits them by dimension (`0x4387d0`): string 3060
         // «Ohm» upper-cased (MakeUpper, `0x43897c`), then an exact compare —
         // the shipped «OHM» ones go to the Ω extent, any other text
         // (a literal «Ohm» too) to the power one.
         let mut char_ext = [0.0f64; 2];
-        if let Some(block) = self.library.blocks.get(b) {
+        if let Some(block) = cs.library.blocks.get(b) {
             for (ci, ch) in block.characteristics.iter().enumerate() {
-                let Some(st) = self.chars.get(&(b, ci)) else { continue };
+                let Some(st) = cs.chars.get(&(b, ci)) else { continue };
                 if !st.visible {
                     continue;
                 }
@@ -2825,9 +2821,9 @@ mod tests {
         // reads X ±64, an 8 Ом cell: its largest circle's `Ellipse` box
         // reaches 65 on the right, which GDI leaves out of the path.
         let mut h = H::new(PaneId::CIRCLE);
-        let b = h.app.library.blocks.iter().position(|b| b.id == "Защита генераторов (с 2025 г.в.)").expect("the block");
-        h.app.block_idx = b;
-        h.app.ensure_block_state();
+        let b = h.app.plane(PaneId::CIRCLE).library.blocks.iter().position(|b| b.id == "Защита генераторов (с 2025 г.в.)").expect("the block");
+        h.app.plane_mut(PaneId::CIRCLE).block_idx = b;
+        h.app.ensure_block_state(PaneId::CIRCLE);
         h.frame(vec![], Default::default());
         let g = h.app.insts[PaneId::CIRCLE].geom.as_ref().expect("the circle plane painted");
         assert_eq!(g.max[0], 64.0);
@@ -2839,9 +2835,9 @@ mod tests {
         // edges read ±66 Ом and 0 Вт, the circles drawn (`0x4387d0`
         // upper-cases «Ohm» before its exact compare with «OHM»).
         let mut h = H::new(PaneId::CIRCLE);
-        let b = h.app.library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the block");
-        h.app.block_idx = b;
-        h.app.ensure_block_state();
+        let b = h.app.plane(PaneId::CIRCLE).library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the block");
+        h.app.plane_mut(PaneId::CIRCLE).block_idx = b;
+        h.app.ensure_block_state(PaneId::CIRCLE);
         h.frame(vec![], Default::default());
         let g = h.app.insts[PaneId::CIRCLE].geom.as_ref().expect("the circle plane painted");
         assert!(g.max[0] > 0.0 && g.char_max == g.max[0], "the Ω extent: {:?}", g.max);

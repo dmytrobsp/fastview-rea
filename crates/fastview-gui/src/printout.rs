@@ -882,13 +882,11 @@ impl App {
         self.with_diagram_pane(di, |app| raster::capture(size, k, 1.0, fonts, |ctx| app.paint_diagram(ctx, pane)))
     }
 
-    /// `f` with document `di` active and the diagram dimension put back afterwards.
+    /// `f` with document `di` active.
     fn with_diagram_pane<R>(&mut self, di: usize, f: impl FnOnce(&mut App) -> R) -> R {
         let active = self.active;
-        let dim = self.diagram_dim;
         self.active = Some(di);
         let r = f(self);
-        self.switch_diagram(dim);
         self.active = active;
         r
     }
@@ -897,11 +895,8 @@ impl App {
         egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| match pane.kind {
             Pane::Frequency => self.frequency_ui(ui, pane),
             Pane::Vector => self.vector_ui(ui, pane),
-            Pane::Circle | Pane::Differential => {
-                // That plane's characteristics with its dimension.
-                self.switch_diagram(if pane.kind == Pane::Circle { fvb_core::model::Dimension::Ohm } else { fvb_core::model::Dimension::Dif });
-                self.plane_ui(ui, pane);
-            }
+            // The diagram's own characteristics.
+            Pane::Circle | Pane::Differential => self.plane_ui(ui, pane),
         });
     }
 }

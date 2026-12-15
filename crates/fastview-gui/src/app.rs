@@ -1901,42 +1901,16 @@ pub enum Command {
     ActivateDoc(usize),
 }
 
-/// One characteristic diagram's state (circle or differential), stashed while
-/// the other diagram is active.
-pub struct DiagramState {
-    pub library: Library,
-    pub block_idx: usize,
-    pub chars: HashMap<(usize, usize), CharState>,
-    pub selected_char: Option<usize>,
-}
-
 pub struct App {
-    /// Every loaded `.fvb` library, both planes.
+    /// Every loaded `.fvb` library, both planes (each circle / differential diagram keeps its plane's part).
     pub full_library: Library,
-    /// Plane of the active characteristic diagram, and the stashed state of
-    /// each diagram (`[Ohm, Dif]`) while it is not active.
-    pub diagram_dim: Dimension,
-    pub diagrams: [Option<DiagramState>; 2],
-    /// The document each diagram last loaded its block values from
-    /// (`this+0x98` of the circle / differential window; its serial).
-    pub diag_bound: [Option<u64>; 2],
-    // active diagram state
-    pub library: Library,
     pub source_name: String,
     /// The library in use is the bundled one (so a language switch swaps its names); false once a `.fvb` was opened
     /// or one was found beside the executable.
     pub library_bundled: bool,
     /// A folder a command asked to open (the language template's); opened by the next frame.
     pub open_folder: Option<std::path::PathBuf>,
-    pub block_idx: usize,
-    /// «Тип блока»'s text when the document names a block the library
-    /// lacks: the refresh writes the saved name into the cell (`0x436d3b`)
-    /// while block 0 is active (`0x407814`); a click on the cell saves the
-    /// active block over it.
-    pub block_text: Option<String>,
-    pub chars: HashMap<(usize, usize), CharState>,
-    pub selected_char: Option<usize>,
-    /// Each diagram's own state: its view, options (#156).
+    /// Each diagram's own state: its view, options, characteristics (#156).
     pub insts: PaneMap<crate::diaginst::DiagramInst>,
     /// The diagram windows' menus and dialogs.
     pub diag: crate::diagram_ui::DiagState,
@@ -2230,7 +2204,8 @@ pub struct App {
     pub print: crate::print_ui::PrintUi,
 }
 
-/// Per-characteristic UI state (circle diagram).
+/// Per-characteristic UI state (circle / differential diagram).
+#[derive(Clone)]
 pub struct CharState {
     pub visible: bool,
     /// Parameter values as formula text (the settings grid's string values).
@@ -2242,6 +2217,13 @@ pub struct CharState {
     /// kept with the geometry.
     pub extent: f64,
     pub color: egui::Color32,
+}
+
+impl CharState {
+    /// Characteristic `ci` shown, with `settings`, not yet evaluated, in its palette colour.
+    pub fn new(settings: fvb_core::Settings, ci: usize) -> CharState {
+        CharState { visible: true, settings, figs: Vec::new(), geo: None, extent: 0.0, color: App::palette(ci) }
+    }
 }
 
 #[cfg(test)]
@@ -2361,20 +2343,13 @@ impl App {
 
     pub fn new() -> Self {
         let (full_library, source_name, library_bundled) = load_libraries(&crate::i18n::language());
+        let insts = PaneId::FIRST.into_iter().map(|p| (p, crate::diaginst::DiagramInst::new(p.kind, &full_library))).collect();
         let mut app = App {
-            library: plane_library(&full_library, Dimension::Ohm),
             full_library,
-            diagram_dim: Dimension::Ohm,
-            diagrams: [None, None],
-            diag_bound: [None, None],
             source_name,
             library_bundled,
             open_folder: None,
-            block_idx: 0,
-            block_text: None,
-            chars: HashMap::new(),
-            selected_char: None,
-            insts: PaneId::FIRST.into_iter().map(|p| (p, crate::diaginst::DiagramInst::new(p.kind))).collect(),
+            insts,
             diag: Default::default(),
             docs: Vec::new(),
             active: None,
@@ -2505,7 +2480,9 @@ impl App {
             instance: None,
             print: Default::default(),
         };
-        app.ensure_block_state();
+        for p in app.plane_panes() {
+            app.ensure_block_state(p);
+        }
 
         // Test/demo hooks (used for headless screenshots).
         if std::env::var("FV_DEMO").is_ok() {
@@ -2523,11 +2500,12 @@ impl App {
             _ => {}
         }
         if let Ok(bi) = std::env::var("FV_BLOCK") {
+            let p = app.last_plane();
             if let Ok(i) = bi.parse::<usize>() {
-                if i < app.library.blocks.len() {
-                    app.block_idx = i;
-                    app.selected_char = None;
-                    app.ensure_block_state();
+                if i < app.plane(p).library.blocks.len() {
+                    let c = app.plane_mut(p);
+                    (c.block_idx, c.selected_char) = (i, None);
+                    app.ensure_block_state(p);
                 }
             }
         }
@@ -2778,14 +2756,7 @@ impl App {
             // ribbon's toggle): closes the pane whether its group is docked,
             // floating or slid out of its strip.
             Command::HidePane(p) => self.close_pane(p),
-            Command::ActivatePane(p) => {
-                self.panes.activate(p);
-                match p.kind {
-                    Pane::Circle => self.switch_diagram(Dimension::Ohm),
-                    Pane::Differential => self.switch_diagram(Dimension::Dif),
-                    _ => {}
-                }
-            }
+            Command::ActivatePane(p) => self.panes.activate(p),
             Command::SetPrimaryValues(p) => self.set_primary_values(p),
             Command::ChannelsDialog => self.open_channels_dialog(),
             Command::Coefficients => self.open_coef_dialog(),
@@ -2972,53 +2943,23 @@ impl App {
         egui::Color32::from_rgb(r, g, b)
     }
 
-    pub fn ensure_block_state(&mut self) {
-        let b = self.block_idx;
-        let Some(block) = self.library.blocks.get(b) else {
-            return;
-        };
-        for (ci, ch) in block.characteristics.iter().enumerate() {
-            self.chars.entry((b, ci)).or_insert_with(|| CharState {
-                visible: true,
-                settings: ch.default_settings(),
-                figs: Vec::new(),
-                geo: None,
-                extent: 0.0,
-                color: Self::palette(ci),
-            });
-        }
-        if self.selected_char.is_none() && !block.characteristics.is_empty() {
-            self.selected_char = Some(0);
-        }
-        self.recompute_block();
+    /// Circle / differential diagram `p`'s block given its characteristics' state, then evaluated
+    /// ([`App::recompute_block`]).
+    pub fn ensure_block_state(&mut self, p: PaneId) {
+        let r = self.plane_mut(p).ensure();
+        self.block_alert(r);
     }
 
-    /// Re-evaluate the whole selected block, as the original does after any
-    /// settings change (`FUN_00409260`): characteristics in order, stopping at
-    /// the first failing formula — the rest keep their previous figures.
-    pub fn recompute_block(&mut self) {
-        let b = self.block_idx;
-        let Some(block) = self.library.blocks.get(b) else {
-            return;
-        };
-        let mut states: Vec<(usize, CharState)> = (0..block.characteristics.len())
-            .filter_map(|ci| self.chars.remove(&(b, ci)).map(|st| (ci, st)))
-            .collect();
-        let result = fvb_core::evaluate_block(
-            states
-                .iter_mut()
-                .map(|(ci, st)| (&block.characteristics[*ci], &st.settings, &mut st.figs)),
-        );
-        for (ci, mut st) in states {
-            let ch = &block.characteristics[ci];
-            st.geo = Some(fvb_core::geom::build_geometry(ch, &st.figs, None));
-            st.extent = fvb_core::geom::integer_extent(ch, &st.figs);
-            self.chars.insert((b, ci), st);
-        }
-        // The block evaluation's exception is posted and reported in an
-        // MB_OK box (`0x409260` → `0x475680`).
-        if let Err(e) = result {
-            self.dlg.push_alert(e.text(&crate::i18n::tr));
+    /// Re-evaluate diagram `p`'s whole selected block ([`crate::diaginst::PlaneChars::recompute`]).
+    pub fn recompute_block(&mut self, p: PaneId) {
+        let r = self.plane_mut(p).recompute();
+        self.block_alert(r);
+    }
+
+    /// The block evaluation's exception is posted and reported in an MB_OK box (`0x409260` → `0x475680`).
+    fn block_alert(&mut self, r: Result<(), String>) {
+        if let Err(e) = r {
+            self.dlg.push_alert(e);
         }
     }
 
@@ -3086,9 +3027,12 @@ impl App {
         self.load_program_settings();
         self.apply_stored_area_scale();
         self.restore_workspace();
-        self.chars.clear();
-        self.selected_char = None;
-        self.ensure_block_state();
+        for p in self.plane_panes() {
+            let c = self.plane_mut(p);
+            c.chars.clear();
+            c.selected_char = None;
+            self.ensure_block_state(p);
+        }
         self
     }
 
@@ -3174,129 +3118,56 @@ impl App {
     }
 
     /// `0x408cf0` (DiagramWnd slot 94, after a visibility click, a
-    /// parameter commit or a block change): the block into the active
+    /// parameter commit or a block change): diagram `p`'s block into the active
     /// document's settings tree, the document marked modified; with no
-    /// document nothing is kept.
-    pub fn save_block(&mut self) {
-        let Some(block) = self.library.blocks.get(self.block_idx) else { return };
-        let chars: Vec<fvb_core::recset::SavedChar> = block
-            .characteristics
-            .iter()
-            .enumerate()
-            .filter_map(|(ci, ch)| {
-                let st = self.chars.get(&(self.block_idx, ci))?;
-                let params = ch.parameters.iter().map(|p| (p.name.clone(), st.settings.get(&p.name).cloned().unwrap_or_default())).collect();
-                // The settings file carries the stable ids, not the names of the language in use.
-                Some((ch.id.clone(), st.visible, params))
-            })
-            .collect();
-        let (key, name) = (Self::diagram_key(self.diagram_dim), block.id.clone());
+    /// document nothing is kept. Only the record's own diagram, the first of its type, saves: a copy's block is
+    /// its own (#156).
+    pub fn save_block(&mut self, p: PaneId) {
+        if p.n != 0 {
+            return;
+        }
+        let c = self.plane(p);
+        let Some((name, chars)) = c.saved() else { return };
+        let key = c.key();
         let Some(d) = self.active_doc_mut() else { return };
         fvb_core::recset::write_block(d.set.tree.section_mut(key), &name, &chars);
         d.set.modified = true;
     }
 
     /// The diagrams' refresh (`0x436b30` / `0x442a10`, slot 90 — on a
-    /// document's activation, 32860, …): each picks its block by the active
-    /// document's `SelectedBlock` (`find_block`; empty or unknown: «Нет»), and loads the
-    /// block's values from it only when the document is not the one it
-    /// last loaded from. No document: nothing changes.
+    /// document's activation, 32860, …): each record's diagram (the first circle and differential ones) picks its
+    /// block by the active document's `SelectedBlock` and loads its values ([`crate::diaginst::PlaneChars::refresh`]);
+    /// a copy keeps its own. No document: nothing changes.
     pub fn refresh_blocks(&mut self) {
         if let Some(d) = self.active_doc_mut() {
             crate::chandlg::circle_refresh_flags(d);
         }
-        self.refresh_live_block();
-        let (here, other) = (self.diagram_dim, if self.diagram_dim == Dimension::Ohm { Dimension::Dif } else { Dimension::Ohm });
-        if self.diagrams[usize::from(other == Dimension::Dif)].is_some() {
-            self.switch_diagram(other);
-            self.refresh_live_block();
-            self.switch_diagram(here);
+        for p in [PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
+            self.refresh_live_block(p);
         }
     }
 
-    fn refresh_live_block(&mut self) {
-        let gi = usize::from(self.diagram_dim == Dimension::Dif);
-        let Some(d) = self.active_doc() else { return };
-        let sec = d.set.tree.section(Self::diagram_key(self.diagram_dim)).cloned();
-        let sec = sec.as_ref();
-        let name = sec.map(|s| s.get_str("SelectedBlock", "")).filter(|n| !n.is_empty()).unwrap_or_else(|| NO_BLOCK.to_string());
-        let serial = d.serial;
-        let mut changed = false;
-        let found = find_block(&self.library, &name);
-        self.block_text = (!self.library.blocks.is_empty() && found.is_none()).then(|| name.clone());
-        if found != Some(self.block_idx) {
-            self.block_idx = found.unwrap_or(0);
-            self.selected_char = None;
-            changed = true;
+    fn refresh_live_block(&mut self, p: PaneId) {
+        let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
+        let Some(c) = self.insts.get_mut(p).and_then(|i| i.chars.as_mut()) else { return };
+        let r = c.refresh(&self.docs[ai]);
+        self.block_alert(r);
+    }
+
+    /// A library opened or reloaded: every circle / differential diagram takes its plane's part of it on «Нет»;
+    /// the record's diagrams other than `none` then pick the record's block again (as the original's windows
+    /// refresh), `none` — the one the command was given in — stays on «Нет» (the loader ends there).
+    pub fn reset_planes(&mut self, none: PaneId) {
+        for p in self.plane_panes() {
+            let r = self.insts[p].chars.as_mut().map_or(Ok(()), |c| c.reset(&self.full_library));
+            self.block_alert(r);
         }
-        if self.diag_bound[gi] != Some(serial) {
-            self.diag_bound[gi] = Some(serial);
-            if let Some(block) = self.library.blocks.get(self.block_idx) {
-                for (ci, ch) in block.characteristics.iter().enumerate() {
-                    let saved = fvb_core::recset::saved_char(sec, &ch.id).or_else(|| fvb_core::recset::saved_char(sec, &ch.name));
-                    let mut settings = ch.default_settings();
-                    for p in &ch.parameters {
-                        if let Some(v) = saved.and_then(|c| c.child(&p.name)).and_then(|n| n.attrs.get("value")) {
-                            settings.insert(p.name.clone(), v.clone());
-                        }
-                    }
-                    let st = self.chars.entry((self.block_idx, ci)).or_insert_with(|| CharState {
-                        visible: true,
-                        settings: Default::default(),
-                        figs: Vec::new(),
-                        geo: None,
-                        extent: 0.0,
-                        color: Self::palette(ci),
-                    });
-                    st.visible = saved.is_none_or(|c| c.get_bool("visible", true));
-                    st.settings = settings;
-                }
+        for p in [PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
+            if p != none {
+                self.plane_mut(p).bound = None;
+                self.refresh_live_block(p);
             }
-            changed = true;
         }
-        if changed {
-            self.ensure_block_state();
-        }
-    }
-
-    /// Switch the characteristic panel to the circle (`Ohm`) or differential
-    /// (`Dif`) diagram. Each diagram has its own library (only characteristics
-    /// of its plane, empty blocks dropped) and its own block/settings state.
-    pub fn switch_diagram(&mut self, dim: Dimension) {
-        if dim == self.diagram_dim {
-            return;
-        }
-        let current = DiagramState {
-            library: std::mem::take(&mut self.library),
-            block_idx: self.block_idx,
-            chars: std::mem::take(&mut self.chars),
-            selected_char: self.selected_char,
-        };
-        let idx = |d: Dimension| usize::from(d == Dimension::Dif);
-        self.diagrams[idx(self.diagram_dim)] = Some(current);
-        // A diagram first shown starts on «Нет», then refreshes from the
-        // active document (the original's windows exist from the start).
-        let fresh = self.diagrams[idx(dim)].is_none();
-        let next = self.diagrams[idx(dim)].take().unwrap_or_else(|| DiagramState {
-            library: plane_library(&self.full_library, dim),
-            block_idx: 0,
-            chars: HashMap::new(),
-            selected_char: None,
-        });
-        self.library = next.library;
-        self.block_idx = next.block_idx;
-        self.chars = next.chars;
-        self.selected_char = next.selected_char;
-        self.diagram_dim = dim;
-        self.ensure_block_state();
-        if fresh {
-            self.diag_bound[idx(dim)] = None;
-            self.refresh_live_block();
-        }
-    }
-
-    pub fn current_dimension(&self) -> Dimension {
-        self.diagram_dim
     }
 
     // ---------- data loading ----------
@@ -3312,18 +3183,13 @@ impl App {
                 .and_then(|b| fvb_core::load_fvb_bytes(&b).map_err(|e| e.to_string()))
             {
                 Ok(lib) => {
-                    app.library = plane_library(&lib, app.diagram_dim);
                     app.full_library = lib;
                     app.library_bundled = false;
-                    app.diagrams = [None, None];
                     app.source_name = path
                         .file_name()
                         .map(|s| s.to_string_lossy().into_owned())
                         .unwrap_or_default();
-                    app.block_idx = 0;
-                    app.chars.clear();
-                    app.selected_char = None;
-                    app.ensure_block_state();
+                    app.reset_planes(app.last_plane());
                     app.status = tr_args("status-library-loaded", &[("name", app.source_name.clone().into())]);
                 }
                 Err(e) => app.status = tr_args("status-library-error", &[("error", e.to_string().into())]),
@@ -4094,13 +3960,13 @@ mod tests {
         app.dispatch(Command::TogglePane(Pane::Vector));
         assert!(!app.panes.visible(PaneId::VECTOR));
         assert_eq!(app.panes.shown_tab(), Some(PaneId::CIRCLE));
-        assert_eq!(app.current_dimension(), Dimension::Ohm);
+        assert_eq!(app.last_plane(), PaneId::CIRCLE);
         app.dispatch(Command::TogglePane(Pane::Differential));
         app.dispatch(Command::TogglePane(Pane::Differential));
         assert_eq!(app.panes.shown_tab(), Some(PaneId::CIRCLE), "a re-shown tab stays behind the front one");
         app.dispatch(Command::TogglePane(Pane::Circle));
         assert_eq!(app.panes.shown_tab(), Some(PaneId::DIFFERENTIAL), "the nearest visible tab on the right");
-        assert_eq!(app.current_dimension(), Dimension::Dif);
+        assert_eq!(app.last_plane(), PaneId::DIFFERENTIAL);
         app.dispatch(Command::TogglePane(Pane::Differential));
         app.dispatch(Command::TogglePane(Pane::Vector));
         assert_eq!(app.panes.shown_tab(), Some(PaneId::VECTOR), "the only one shown comes to the front");
@@ -4700,17 +4566,17 @@ mod tests {
     #[test]
     fn block_state_is_the_documents() {
         let mut app = demo_app();
-        assert_eq!(app.library.blocks[app.block_idx].id, NO_BLOCK, "no section: «Нет»");
-        app.block_idx = 1;
-        app.ensure_block_state();
-        let blk = app.library.blocks[1].clone();
+        assert_eq!(app.plane(PaneId::CIRCLE).library.blocks[app.plane(PaneId::CIRCLE).block_idx].id, NO_BLOCK, "no section: «Нет»");
+        app.plane_mut(PaneId::CIRCLE).block_idx = 1;
+        app.ensure_block_state(PaneId::CIRCLE);
+        let blk = app.plane(PaneId::CIRCLE).library.blocks[1].clone();
         let ch = &blk.characteristics[0];
         let p = ch.parameters[0].name.clone();
-        let st = app.chars.get_mut(&(1, 0)).unwrap();
+        let st = app.plane_mut(PaneId::CIRCLE).chars.get_mut(&(1, 0)).unwrap();
         st.settings.insert(p.clone(), "1+1".into());
         st.visible = false;
         app.active_doc_mut().unwrap().set.modified = false;
-        app.save_block();
+        app.save_block(PaneId::CIRCLE);
         let d = app.active_doc().unwrap();
         assert!(d.set.modified);
         let sec = d.set.tree.section("Circle Chart").unwrap();
@@ -4720,20 +4586,20 @@ mod tests {
         let osc = fvb_core::comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap();
         app.add_doc(Doc::new(osc, "b".into()));
         app.refresh_blocks();
-        assert_eq!(app.block_idx, 0);
-        app.chars.clear();
+        assert_eq!(app.plane(PaneId::CIRCLE).block_idx, 0);
+        app.plane_mut(PaneId::CIRCLE).chars.clear();
         app.active = Some(0);
         app.refresh_blocks();
-        assert_eq!(app.block_idx, 1);
-        let st = &app.chars[&(1, 0)];
+        assert_eq!(app.plane(PaneId::CIRCLE).block_idx, 1);
+        let st = &app.plane(PaneId::CIRCLE).chars[&(1, 0)];
         assert_eq!(st.settings[&p], "1+1");
         assert!(!st.visible);
-        assert_eq!(app.block_text, None);
+        assert_eq!(app.plane(PaneId::CIRCLE).block_text, None);
         // A saved name the library lacks: block 0, the cell shows the name
         // (`0x407814`, `0x436d3b`).
         app.active_doc_mut().unwrap().set.tree.section_mut("Circle Chart").set_str("SelectedBlock", "Неизвестный");
         app.refresh_blocks();
-        assert_eq!((app.block_idx, app.block_text.as_deref()), (0, Some("Неизвестный")));
+        assert_eq!((app.plane(PaneId::CIRCLE).block_idx, app.plane(PaneId::CIRCLE).block_text.as_deref()), (0, Some("Неизвестный")));
     }
 
     /// `ch+0xf0` (`0x428490`, L9.57): a «P» record shown «Вторичные» (the
@@ -4830,8 +4696,8 @@ mod tests {
         let mut app = demo_app();
         for (pane, dim) in [(PaneId::CIRCLE, Dimension::Ohm), (PaneId::DIFFERENTIAL, Dimension::Dif)] {
             app.dispatch(Command::ActivatePane(pane));
-            assert_eq!(app.current_dimension(), dim);
-            for b in &app.library.blocks {
+            assert_eq!((app.last_plane(), app.plane(pane).dim), (pane, dim));
+            for b in &app.plane(pane).library.blocks {
                 assert!(b.characteristics.iter().all(|c| c.dimension == dim), "{}", b.name);
             }
         }
@@ -4935,22 +4801,22 @@ mod tests {
     fn bad_setting_reports_the_formula_and_keeps_old_geometry() {
         let mut app = demo_app();
         app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
-        app.block_idx = 1;
-        app.ensure_block_state();
-        let key = (app.block_idx, 0);
-        let before = app.chars[&key].figs.clone();
-        let name = app.library.blocks[app.block_idx].characteristics[0].parameters[0].name.clone();
-        app.chars.get_mut(&key).unwrap().settings.insert(name, "1+".into());
-        app.recompute_block();
+        app.plane_mut(PaneId::CIRCLE).block_idx = 1;
+        app.ensure_block_state(PaneId::CIRCLE);
+        let key = (app.plane(PaneId::CIRCLE).block_idx, 0);
+        let before = app.plane(PaneId::CIRCLE).chars[&key].figs.clone();
+        let name = app.plane(PaneId::CIRCLE).library.blocks[app.plane(PaneId::CIRCLE).block_idx].characteristics[0].parameters[0].name.clone();
+        app.plane_mut(PaneId::CIRCLE).chars.get_mut(&key).unwrap().settings.insert(name, "1+".into());
+        app.recompute_block(PaneId::CIRCLE);
         assert_eq!(app.dlg.alert(), Some(format!("1+: {}", crate::i18n::tr("formula-error-syntax")).as_str()), "an MB_OK box (`0x409260` posts it)");
-        assert_eq!(app.chars[&key].figs, before);
+        assert_eq!(app.plane(PaneId::CIRCLE).chars[&key].figs, before);
     }
 
     #[test]
     fn circle_view_selects_an_ohm_block() {
         let mut app = demo_app();
         app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
-        assert_eq!(app.current_dimension(), Dimension::Ohm);
+        assert_eq!((app.last_plane(), app.plane(PaneId::CIRCLE).dim), (PaneId::CIRCLE, Dimension::Ohm));
     }
 
     fn enter_key() -> egui::RawInput {
