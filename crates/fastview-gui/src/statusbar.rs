@@ -163,20 +163,23 @@ impl App {
             let v = if no_tod { String::new() } else { time((t(cb) - t(ca)).abs(), (cb as i64 - ca as i64).abs(), true) };
             out.push(StatusField { kind: FieldKind::VInterval, label: FieldKind::VInterval.label(false), value: v });
         }
+        // The channel's shown unit; none for a key that names no channel.
+        let unit = |ch: ChanKey| match ch {
+            ChanKey::Analog(i) => d.osc.analog.get(i).map(|a| a.shown_unit()),
+            ChanKey::Computed(j) => d.computed.get(j).map(|c| fvb_core::units::Shown::computed(&c.unit)),
+            ChanKey::Digital(_) => None,
+        };
         let hval = |j: usize| -> Option<(ChanKey, f64)> {
             let h = &d.hviz[j];
+            // A key that names no channel (stale after a change of the lists) shows no field.
+            h.chan.filter(|&k| unit(k).is_some())?;
             // Infinite values show ("-1.#INF"); NaN is the never-placed sentinel.
             (h.shown && !h.value.is_nan()).then_some(())?;
             Some((h.chan?, h.value))
         };
         // The stored value as it is, the plain unit; none in ADC mode.
         let adc = |ch: ChanKey| matches!(ch, ChanKey::Analog(i) if d.chans.get(i).is_some_and(|c| c.adc_counts));
-        let unit = |ch: ChanKey| match ch {
-            ChanKey::Analog(i) => d.osc.analog[i].shown_unit(),
-            ChanKey::Computed(j) => fvb_core::units::Shown::computed(&d.computed[j].unit),
-            ChanKey::Digital(_) => fvb_core::units::Shown::computed(""),
-        };
-        let plain = |ch: ChanKey| if adc(ch) { String::new() } else { unit(ch).text(&crate::i18n::tr) };
+        let plain = |ch: ChanKey| if adc(ch) { String::new() } else { unit(ch).map(|u| u.text(&crate::i18n::tr)).unwrap_or_default() };
         for j in 0..2 {
             if let Some((ch, v)) = hval(j) {
                 out.push(StatusField { kind: FieldKind::H(j), label: FieldKind::H(j).label(false), value: format!("{:>4} {}", fvb_core::views::fmt_g(v), plain(ch)) });
@@ -189,7 +192,7 @@ impl App {
                 let value = if adc(c1) {
                     format!("{} ", fvb_core::views::fmt_g((dv + 0.5).floor()))
                 } else {
-                    let (v, u) = fvb_core::views::si_scaled(dv, unit(c1), &crate::i18n::tr);
+                    let (v, u) = fvb_core::views::si_scaled(dv, unit(c1).expect("hval checked it"), &crate::i18n::tr);
                     format!("{} {u}", fvb_core::views::fmt_g(v))
                 };
                 out.push(StatusField { kind: FieldKind::HInterval, label: FieldKind::HInterval.label(false), value });

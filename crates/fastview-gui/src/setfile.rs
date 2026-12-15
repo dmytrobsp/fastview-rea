@@ -385,12 +385,44 @@ impl Doc {
     }
 
     /// The displayed name of a channel for the comment records.
-    fn key_name(&self, k: ChanKey) -> String {
+    pub(crate) fn key_name(&self, k: ChanKey) -> String {
         crate::chandlg::row_name(self, k)
     }
 
     fn key_by_name(&self, n: &str) -> Option<ChanKey> {
         crate::chandlg::rows(self).into_iter().find(|&k| self.key_name(k) == n)
+    }
+
+    /// The displayed names the horizontal visors' channels have now, to give [`Doc::rebind_hviz`] after the channel
+    /// lists changed.
+    pub(crate) fn hviz_names(&self) -> [Option<String>; 2] {
+        self.hviz.map(|h| h.chan.filter(|&k| self.key_resolves(k)).map(|k| self.key_name(k)))
+    }
+
+    fn key_resolves(&self, k: ChanKey) -> bool {
+        match k {
+            ChanKey::Analog(i) => i < self.osc.analog.len() && i < self.chans.len(),
+            ChanKey::Computed(j) => j < self.computed.len(),
+            ChanKey::Digital(i) => i < self.osc.digital.len(),
+        }
+    }
+
+    /// Puts each horizontal visor back on its channel after the channel lists changed (`names` from
+    /// [`Doc::hviz_names`], taken before): a key that still names the channel stays (so a duplicate name never moves
+    /// it), else the channel is found by name; one that is gone — or a key that never resolved — is "never placed".
+    /// `computed_only`: record channels do not change, only their keys are left alone.
+    pub(crate) fn rebind_hviz(&mut self, names: [Option<String>; 2], computed_only: bool) {
+        for (j, n) in names.into_iter().enumerate() {
+            let Some(k) = self.hviz[j].chan else { continue };
+            if computed_only && !matches!(k, ChanKey::Computed(_)) {
+                continue;
+            }
+            let found = n.and_then(|n| if self.key_resolves(k) && self.key_name(k) == n { Some(k) } else { self.key_by_name(&n) });
+            match found {
+                Some(k) => self.hviz[j].chan = Some(k),
+                None => self.hviz[j] = crate::app::HVizir::default(),
+            }
+        }
     }
 
     /// Delete channels (`remove`), as the remove-by-name routine `0x42ecf0`
@@ -422,7 +454,7 @@ impl Doc {
             })
             .collect();
         // A horizontal visor follows its channel by name too; one on a channel that went is "never placed".
-        let hnames = self.hviz.map(|h| h.chan.map(|k| self.key_name(k)));
+        let hnames = self.hviz_names();
         remove(self);
         if !force && (self.computed.len(), self.osc.digital.len()) == before {
             return false;
@@ -447,14 +479,7 @@ impl Doc {
                 Some(c)
             })
             .collect();
-        for (j, n) in hnames.into_iter().enumerate() {
-            if let Some(n) = n {
-                match self.key_by_name(&n) {
-                    Some(k) => self.hviz[j].chan = Some(k),
-                    None => self.hviz[j] = crate::app::HVizir::default(),
-                }
-            }
-        }
+        self.rebind_hviz(hnames, true);
         self.comment_hot = None;
         true
     }

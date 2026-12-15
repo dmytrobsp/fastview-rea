@@ -831,6 +831,29 @@ impl App {
                 d.selection.insert(ChanKey::Digital(i));
             }
         }
+        // The visors and the level / area comments on formula channels follow their channels' new places.
+        for h in &mut d.hviz {
+            if let Some(k) = h.chan {
+                match remap(k) {
+                    Some(k) => h.chan = Some(k),
+                    None => *h = crate::app::HVizir::default(),
+                }
+            }
+        }
+        d.comments.retain_mut(|c| {
+            use crate::comments::CommentKind::*;
+            match &mut c.kind {
+                Level { chan, .. } => remap(*chan).map(|k| *chan = k).is_some(),
+                Area { chan_from, chan_to, .. } => match (remap(*chan_from), remap(*chan_to)) {
+                    (Some(a), Some(b)) => {
+                        (*chan_from, *chan_to) = (a, b);
+                        true
+                    }
+                    _ => false,
+                },
+                _ => true,
+            }
+        });
         d.computed.retain(|c| c.formula != PENDING);
         d.pending.clear();
         // Lanes that have places (dragged by the mouse): the merged channels take the place their lane was drawn at.
@@ -1007,6 +1030,64 @@ mod tests {
         let mut app = App::new();
         app.dispatch(Command::Demo);
         app
+    }
+
+    /// #405: the merge commit drops the pending lanes from the computed list; a horizontal visor and a level line on a
+    /// formula channel added while the paste was pending follow the channel to its new index (were: another channel
+    /// or an index past the list, a panic in the status bar).
+    #[test]
+    fn the_merge_commit_keeps_visors_and_levels_on_formula_channels() {
+        use crate::comments::{Comment, CommentKind};
+        let mut app = demo_app();
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ua*3".into())]).unwrap();
+        let d = app.active_doc_mut().unwrap();
+        let at = |d: &crate::app::Doc, n: &str| ChanKey::Computed(d.computed.iter().position(|c| c.name == n).unwrap());
+        let (y, pend) = (at(d, "Y"), d.computed.iter().position(|c| c.formula == PENDING).unwrap());
+        assert!(matches!(y, ChanKey::Computed(j) if j > pend), "the formulas come after the pending lane");
+        d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(y), value: 1.0 };
+        d.hviz[1] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(pend)), value: 1.0 };
+        d.comments.push(Comment::new(CommentKind::Level { chan: y, value: 0.5, from: 1, to: 2 }));
+        d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(pend), value: 0.5, from: 1, to: 2 }));
+        app.merge_records();
+        let d = app.active_doc().unwrap();
+        assert_eq!(d.computed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["X", "Y"]);
+        assert_eq!(d.hviz[0].chan, Some(at(d, "Y")), "ГВ1 on Y follows it");
+        assert_eq!(d.hviz[1], crate::app::HVizir::default(), "ГВ2 was on the pending lane, which is gone");
+        assert!(matches!(d.comments[..], [Comment { kind: CommentKind::Level { chan, .. }, .. }] if chan == at(d, "Y")), "{:?}", d.comments);
+        assert!(app.cursor_status().is_some());
+    }
+
+    /// #405: undoing a record merge takes a visor on the merged record channel back to "never placed" (the channel is
+    /// gone); the status bar reads no field for a stale key.
+    #[test]
+    fn undoing_a_merge_resets_a_visor_on_the_merged_channel() {
+        let mut app = demo_app();
+        let id0 = app.active_doc().unwrap().osc.analog[1].id.clone();
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        app.merge_records();
+        let d = app.active_doc_mut().unwrap();
+        let merged = d.osc.analog.iter().position(|a| a.id.contains("(вст.)")).expect("the merged channel");
+        let n = d.osc.analog.len();
+        d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Analog(merged)), value: 1.0 };
+        d.hviz[1] = crate::app::HVizir { shown: true, chan: d.osc.analog.iter().position(|a| a.id == id0).map(ChanKey::Analog), value: 2.0 };
+        // The merge's own undo point is the merged record (with the old rate); the one before it is the paste.
+        app.undo();
+        app.undo();
+        let d = app.active_doc().unwrap();
+        assert!(d.osc.analog.len() < n, "the merged channel is gone");
+        assert_eq!(d.hviz[0], crate::app::HVizir::default(), "the merged channel is gone");
+        assert_eq!(d.hviz[1].chan, d.osc.analog.iter().position(|a| a.id == id0).map(ChanKey::Analog), "a channel that stays keeps its visor");
+        assert!(d.hviz[1].chan.is_some());
+        assert!(app.cursor_status().is_some());
+        // A key that dangles anyway (stale) shows no field and does not panic.
+        app.active_doc_mut().unwrap().hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(9)), value: 1.0 };
+        let fields = app.cursor_status().unwrap();
+        assert!(fields.iter().all(|f| f.kind != crate::statusbar::FieldKind::H(0)));
     }
 
     /// Pending lanes keep their kind (`0x429380` dispatches on `+0x5c`): a

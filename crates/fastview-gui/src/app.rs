@@ -1607,6 +1607,13 @@ impl Doc {
         }
     }
 
+    /// The first visible settled channel a horizontal visor can sit on: a record channel, else a formula one (a pending,
+    /// pasted lane has no scale of its own).
+    fn first_visor_channel(&self) -> Option<ChanKey> {
+        let record = self.chans.iter().position(|c| c.visible).map(ChanKey::Analog);
+        record.or_else(|| (0..self.computed.len()).find(|&j| self.computed[j].visible && self.pending_of(j).is_none()).map(ChanKey::Computed))
+    }
+
     /// 32813 / 32814 / 139 (`0x45c120`): a never-placed vertical визир is
     /// placed at ¼ / ½ / ¾ of the plot width and shown, else its visibility
     /// flips. `width` is the view's client width, which excludes the vertical
@@ -1632,12 +1639,7 @@ impl Doc {
             self.v_shown[k] = !self.v_shown[k];
             self.v1_placed |= k == 0 && self.v_shown[k];
         } else if k < 5 {
-            let first = self
-                .chans
-                .iter()
-                .position(|c| c.visible)
-                .map(ChanKey::Analog)
-                .or_else(|| (0..self.computed.len()).find(|&j| self.computed[j].visible && self.pending_of(j).is_none()).map(ChanKey::Computed));
+            let first = self.first_visor_channel();
             let h = &mut self.hviz[k - 3];
             if h.chan.is_none() {
                 h.chan = first;
@@ -3598,6 +3600,7 @@ impl App {
     fn restore(d: &mut Doc, s: DocSnapshot) {
         // The lanes' heights and places are view state outside the undo history: an undo does not take them back.
         let view = d.lane_view_state();
+        let hviz_names = d.hviz_names();
         d.osc = s.osc;
         d.chans = s.chans;
         d.computed = s.computed;
@@ -3609,6 +3612,8 @@ impl App {
         d.loose_defs = s.loose_defs;
         d.def_order = s.def_order;
         d.put_lane_view_state(&view);
+        // The channel lists were swapped: a horizontal visor goes back to its channel by name, or is "never placed".
+        d.rebind_hviz(hviz_names, false);
         d.sel_anchor = None;
         let last = d.osc.time.len().saturating_sub(1);
         for k in [&mut d.main_cursor, &mut d.aux_cursor, &mut d.v3_cursor, &mut d.first] {

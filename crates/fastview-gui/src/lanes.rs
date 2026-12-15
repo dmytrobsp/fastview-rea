@@ -860,8 +860,6 @@ pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
     }
 }
 
-/// An analog channel's drawing range: min..max of its displayed series over
-/// the whole record, or its window zoom (`0x42b640`).
 /// A level's range for 33042's commit: the scale its lane is drawn on (a group lane's union, a formula channel's
 /// displayed series), the whole record; `None` when the channel does not resolve (#405).
 fn level_range(doc: &crate::app::Doc, y_analog: f32, chan: crate::app::ChanKey) -> Option<(f64, f64)> {
@@ -893,6 +891,8 @@ fn member_range(doc: &crate::app::Doc, k: ChanKey) -> (f64, f64) {
     }
 }
 
+/// An analog channel's drawing range: min..max of its displayed series over
+/// the whole record, or its window zoom (`0x42b640`).
 pub fn chan_range(doc: &crate::app::Doc, i: usize) -> (f64, f64) {
     let [mut lo, mut hi, mn, mx] = scaled_minmax(doc, i);
     // A lane of nothing but infinite or NaN samples (a zero ratio field, #170): the infinite extremes are the range,
@@ -6277,6 +6277,18 @@ mod menu_tests {
             grabbed
         };
         assert!(grab(&mut h, 1), "on its own lane");
+        // In a group led by the record channel: the visor is on a member that is not the lane's key.
+        let d = h.app.active_doc_mut().unwrap();
+        d.chans[0].group = Some(7);
+        d.computed[0].group = Some(7);
+        h.frame(vec![]);
+        let lane = lane_layout(h.doc(), h.app.y_analog)[0].clone();
+        assert!(lane.key == Lane::Analog(0) && lane.members.contains(&ChanKey::Computed(0)), "the record channel leads: {:?}", lane.key);
+        assert!(grab(&mut h, 0), "on a non-lead member of a group lane");
+        let d = h.app.active_doc_mut().unwrap();
+        d.chans[0].group = None;
+        d.computed[0].group = None;
+        h.frame(vec![]);
         // Reordered: the formula lane goes above the record lane.
         assert!(h.app.active_doc_mut().unwrap().move_lanes(&[ChanKey::Computed(0)], 0));
         h.frame(vec![]);
@@ -6302,6 +6314,57 @@ mod menu_tests {
         // Dissolving the group takes the visor back to never placed.
         h.app.active_doc_mut().unwrap().dissolve_groups(&[ChanKey::Analog(0)]);
         assert_eq!(h.doc().hviz[0], crate::app::HVizir::default());
+    }
+
+    /// #405: undo and redo swap the channel lists: a visor on a formula channel that the undo removes goes back to
+    /// "never placed" (was: the status bar indexed past the list, a panic every frame), and one on a channel that
+    /// stays keeps it, also through redo.
+    #[test]
+    fn undo_and_redo_re_resolve_the_horizontal_visors() {
+        let mut h = Harness::new();
+        h.app.snapshot_undo();
+        h.app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ua*3".into())]).unwrap();
+        h.app.snapshot_undo();
+        h.app.append_computed(&[("Z".into(), "Ua*4".into())]).unwrap();
+        let d = h.app.active_doc_mut().unwrap();
+        d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(2)), value: 1.0 };
+        d.hviz[1] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(1)), value: 1.0 };
+        h.app.undo();
+        h.frame(vec![]);
+        assert_eq!(h.doc().hviz[0], crate::app::HVizir::default(), "Z is gone");
+        assert_eq!(h.doc().hviz[1].chan, Some(ChanKey::Computed(1)), "Y stays");
+        assert!(h.app.cursor_status().is_some());
+        h.app.undo();
+        h.frame(vec![]);
+        assert_eq!(h.doc().hviz[1], crate::app::HVizir::default(), "Y is gone too");
+        assert!(h.app.cursor_status().is_some());
+        h.app.redo();
+        h.app.active_doc_mut().unwrap().hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(1)), value: 1.0 };
+        h.app.redo();
+        h.frame(vec![]);
+        assert_eq!(h.doc().hviz[0].chan, Some(ChanKey::Computed(1)));
+        h.app.undo();
+        h.app.undo();
+        h.frame(vec![]);
+        assert!(h.app.cursor_status().is_some());
+    }
+
+    /// #405: a formula deletion leaves the visors on record channels alone, also where two record channels share a
+    /// name (the by-name lookup finds the first).
+    #[test]
+    fn a_formula_deletion_leaves_a_visor_on_a_record_channel_with_a_shared_name() {
+        let mut h = Harness::new();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let d = h.app.active_doc_mut().unwrap();
+        let id = d.osc.analog[0].id.clone();
+        d.osc.analog[2].id = id;
+        d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Analog(2)), value: 1.0 };
+        d.hviz[1] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(0)), value: 1.0 };
+        d.removing_channels(|d| {
+            d.computed.remove(0);
+        });
+        assert_eq!(d.hviz[0].chan, Some(ChanKey::Analog(2)), "not moved to the other channel of that name");
+        assert_eq!(d.hviz[1], crate::app::HVizir::default());
     }
 
     /// #405: deleting the computed channel a visor is on takes the visor back to never placed; one on a later
