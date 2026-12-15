@@ -3601,6 +3601,7 @@ impl App {
         // The lanes' heights and places are view state outside the undo history: an undo does not take them back.
         let view = d.lane_view_state();
         let hviz_names = d.hviz_names();
+        let comment_names = d.comment_names();
         d.osc = s.osc;
         d.chans = s.chans;
         d.computed = s.computed;
@@ -3612,8 +3613,10 @@ impl App {
         d.loose_defs = s.loose_defs;
         d.def_order = s.def_order;
         d.put_lane_view_state(&view);
-        // The channel lists were swapped: a horizontal visor goes back to its channel by name, or is "never placed".
+        // The channel lists were swapped: a horizontal visor goes back to its channel by name, or is "never placed";
+        // a level / area comment goes back to its channel(s) by name, or is dropped.
         d.rebind_hviz(hviz_names, false);
+        d.rebind_comments(comment_names);
         d.sel_anchor = None;
         let last = d.osc.time.len().saturating_sub(1);
         for k in [&mut d.main_cursor, &mut d.aux_cursor, &mut d.v3_cursor, &mut d.first] {

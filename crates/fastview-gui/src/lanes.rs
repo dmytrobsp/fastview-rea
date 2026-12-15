@@ -6349,6 +6349,75 @@ mod menu_tests {
         assert!(h.app.cursor_status().is_some());
     }
 
+    /// #405 (re-review P5): an undo that takes a formula channel away drops the level / area comments on it (was: the
+    /// key pointed past the computed list, a panic on the next formula deletion or `.set` save); the others stay.
+    #[test]
+    fn undo_drops_a_comment_on_a_formula_channel_it_takes_away() {
+        use crate::comments::{Comment, CommentKind};
+        let mut h = Harness::new();
+        h.app.append_computed(&[("Y".into(), "Ua*3".into())]).unwrap();
+        h.app.snapshot_undo();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let d = h.app.active_doc_mut().unwrap();
+        d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(1), value: 0.5, from: 1, to: 2 }));
+        d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(0), chan_to: ChanKey::Computed(1), from: 3, to: 4 }));
+        d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(0), value: 0.5, from: 5, to: 6 }));
+        d.comments.push(Comment::new(CommentKind::Moment { pos: 7 }));
+        h.app.undo();
+        h.frame(vec![]);
+        let d = h.app.active_doc_mut().unwrap();
+        assert_eq!(d.computed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Y"]);
+        // The `.set` writer and the formula deletion's sweep name every comment's channel (the probe's panic).
+        assert!(!d.settings_print().is_empty());
+        let kept = d.comments.clone();
+        assert!(d.removing_channels(|d| {
+            d.computed.remove(0);
+        }));
+        assert!(
+            matches!(kept[..], [Comment { kind: CommentKind::Level { chan: ChanKey::Computed(0), .. }, .. }, Comment { kind: CommentKind::Moment { pos: 7 }, .. }]),
+            "{kept:?}"
+        );
+        assert!(matches!(d.comments[..], [Comment { kind: CommentKind::Moment { .. }, .. }]));
+    }
+
+    /// #405: undo and redo put a level / area comment back on its channel by name when the channel lists shift (a
+    /// formula before it deleted and undone), and leave a record channel's comment on its own key where two record
+    /// channels share a name.
+    #[test]
+    fn undo_and_redo_re_resolve_the_level_comments() {
+        use crate::comments::{Comment, CommentKind};
+        let mut h = Harness::new();
+        h.app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ua*3".into())]).unwrap();
+        let d = h.app.active_doc_mut().unwrap();
+        let id = d.osc.analog[0].id.clone();
+        d.osc.analog[2].id = id;
+        d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(1), value: 0.5, from: 1, to: 2 }));
+        h.app.snapshot_undo();
+        let d = h.app.active_doc_mut().unwrap();
+        d.removing_channels(|d| {
+            d.computed.remove(0);
+        });
+        // Put after the deletion: the sweep itself rebinds by name alone (`0x42edf0`).
+        d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(2), chan_to: ChanKey::Computed(0), from: 3, to: 4 }));
+        let level = |h: &Harness| match h.doc().comments[0].kind {
+            CommentKind::Level { chan, .. } => chan,
+            _ => unreachable!(),
+        };
+        let area = |h: &Harness| match h.doc().comments[1].kind {
+            CommentKind::Area { chan_from, chan_to, .. } => (chan_from, chan_to),
+            _ => unreachable!(),
+        };
+        assert_eq!(level(&h), ChanKey::Computed(0), "the sweep moved it with Y");
+        h.app.undo();
+        h.frame(vec![]);
+        assert_eq!(h.doc().computed.len(), 2);
+        assert_eq!((level(&h), area(&h)), (ChanKey::Computed(1), (ChanKey::Analog(2), ChanKey::Computed(1))), "back on Y");
+        h.app.redo();
+        h.frame(vec![]);
+        assert_eq!((level(&h), area(&h)), (ChanKey::Computed(0), (ChanKey::Analog(2), ChanKey::Computed(0))), "on Y again");
+        assert!(!h.doc().settings_print().is_empty());
+    }
+
     /// #405: a formula deletion leaves the visors on record channels alone, also where two record channels share a
     /// name (the by-name lookup finds the first).
     #[test]

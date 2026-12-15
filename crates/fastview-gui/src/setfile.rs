@@ -417,11 +417,61 @@ impl Doc {
             if computed_only && !matches!(k, ChanKey::Computed(_)) {
                 continue;
             }
-            let found = n.and_then(|n| if self.key_resolves(k) && self.key_name(k) == n { Some(k) } else { self.key_by_name(&n) });
-            match found {
+            match self.rebound(k, n) {
                 Some(k) => self.hviz[j].chan = Some(k),
                 None => self.hviz[j] = crate::app::HVizir::default(),
             }
+        }
+    }
+
+    /// Where a channel key named `n` before the channel lists changed is now: the same key while it still names that
+    /// channel (so a duplicate name never moves it), else the first channel of that name; `None` when nothing does.
+    fn rebound(&self, k: ChanKey, n: Option<String>) -> Option<ChanKey> {
+        let n = n?;
+        if self.key_resolves(k) && self.key_name(k) == n {
+            Some(k)
+        } else {
+            self.key_by_name(&n)
+        }
+    }
+
+    /// The displayed names the level / area comments' channels have now (`None` for a key naming no channel), to give
+    /// [`Doc::rebind_comments`] after the channel lists changed.
+    pub(crate) fn comment_names(&self) -> Vec<[Option<String>; 2]> {
+        let name = |k: ChanKey| self.key_resolves(k).then(|| self.key_name(k));
+        self.comments
+            .iter()
+            .map(|c| match c.kind {
+                CommentKind::Level { chan, .. } => [name(chan), None],
+                CommentKind::Area { chan_from, chan_to, .. } => [name(chan_from), name(chan_to)],
+                _ => [None, None],
+            })
+            .collect()
+    }
+
+    /// Puts each level / area comment back on its channel(s) after the channel lists changed (`names` from
+    /// [`Doc::comment_names`], taken before), as [`Doc::rebind_hviz`] does; one whose channel is gone is dropped (a
+    /// comment must name a channel). A moment stays.
+    pub(crate) fn rebind_comments(&mut self, names: Vec<[Option<String>; 2]>) {
+        let before = self.comments.len();
+        let comments = std::mem::take(&mut self.comments);
+        self.comments = comments
+            .into_iter()
+            .zip(names)
+            .filter_map(|(mut c, [a, b])| {
+                match &mut c.kind {
+                    CommentKind::Level { chan, .. } => *chan = self.rebound(*chan, a)?,
+                    CommentKind::Area { chan_from, chan_to, .. } => {
+                        *chan_from = self.rebound(*chan_from, a)?;
+                        *chan_to = self.rebound(*chan_to, b)?;
+                    }
+                    CommentKind::Moment { .. } | CommentKind::Kept(_) => {}
+                }
+                Some(c)
+            })
+            .collect();
+        if self.comments.len() != before {
+            self.comment_hot = None;
         }
     }
 
