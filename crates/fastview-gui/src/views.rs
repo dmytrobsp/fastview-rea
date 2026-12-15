@@ -171,10 +171,12 @@ impl App {
             // (`0x100ceb39`–`0x100cec00`), a single pane floats.
             Some(Cmd::Float) if place == Place::Docked => match next {
                 Some(n) => {
-                    let rect = self.docks[pane].float_at(origin);
+                    let rect = self.outside_first_rect(unit, pane).unwrap_or_else(|| self.docks[pane].float_at(origin));
                     self.docks.float_tab(pane, unit, n, rect);
                 }
                 None => {
+                    // A first outside window opens over the docked group (#156).
+                    self.docks[unit].float_rect = self.outside_first_rect(unit, unit).or(self.docks[unit].float_rect);
                     self.dock_leave(unit);
                     self.docks[unit].double_click(origin);
                 }
@@ -252,6 +254,8 @@ impl App {
         }
         if act.double {
             if self.docks[unit].place == Place::Docked {
+                // A first outside window opens over the docked group (#156).
+                self.docks[unit].float_rect = self.outside_first_rect(unit, unit).or(self.docks[unit].float_rect);
                 self.dock_leave(unit);
             }
             self.docks[unit].double_click(origin);
@@ -403,7 +407,7 @@ impl App {
         if let (Some(p), true) = (double, tabs.len() > 1) {
             if self.docks[v.unit].place == crate::docking::Place::Docked && self.dock_drag.is_none() {
                 let next = self.tab_order.iter().copied().find(|&q| q != p && v.mask.contains(&q)).unwrap_or(v.unit);
-                let rect = self.docks[p].float_at(Self::float_origin(ui.ctx()));
+                let rect = self.outside_first_rect(v.unit, p).unwrap_or_else(|| self.docks[p].float_at(Self::float_origin(ui.ctx())));
                 self.docks.float_tab(p, v.unit, next, rect);
                 // Clone (FOCUS): the keyboard focus is the floated pane's own
                 // window, in its mini-frame, whichever tab it was.

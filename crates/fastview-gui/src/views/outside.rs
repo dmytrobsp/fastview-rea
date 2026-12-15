@@ -10,6 +10,10 @@
 //!
 //! The window's messages that matter are turned into [`Ev`] by a pure reading ([`react`]) in the window's subclass,
 //! queued, and applied by the main window's next pass ([`App::outside_events`]): a state machine tested headless.
+//!
+//! Clone switches (environment, read once; see docs/agents/windows-testing.md): `FV_OUTSIDE_LOG=<file>` a trace,
+//! `FV_OUTSIDE_BENCH=1` continuous repaint, `FV_OUTSIDE_FAIL=1` the first creation refused, `FV_OUTSIDE_STRESS=n`
+//! window recreation cycles.
 
 // Off Windows the window side is stubs: the messages, the dock-back event and the dialog owner have no reader.
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -64,9 +68,53 @@ pub fn react(m: u32, wparam: usize) -> Reaction {
     }
 }
 
-/// An outside window's viewport: one per group, by the group's own pane.
-pub fn viewport_id(head: PaneId) -> egui::ViewportId {
-    egui::ViewportId::from_hash_of(("fv_outside", head))
+/// Disabling the outside windows while one of them is active leaves the keyboard nowhere (a disabled window takes
+/// no keys): the main window, where the dialog is, is activated first.
+pub fn activate_main_first(disable: bool, outside_active: bool) -> bool {
+    disable && outside_active
+}
+
+/// The key presses egui-winit turns into copy / paste events ([`crate::winkeys::key_kind`]: Ctrl+V, Ctrl+Insert,
+/// Shift+Insert), counted per window since that window's last pass: each window's pass takes its own.
+#[derive(Debug, Clone)]
+pub struct KeyCounts<K> {
+    per: Vec<(K, [u8; 3])>,
+}
+
+impl<K> Default for KeyCounts<K> {
+    fn default() -> Self {
+        KeyCounts { per: Vec::new() }
+    }
+}
+
+impl<K: PartialEq + Copy> KeyCounts<K> {
+    /// A press of `kind` in window `w`.
+    pub fn note(&mut self, w: K, kind: usize) {
+        let i = match self.per.iter().position(|(x, _)| *x == w) {
+            Some(i) => i,
+            None => {
+                self.per.push((w, [0; 3]));
+                self.per.len() - 1
+            }
+        };
+        if let Some(c) = self.per[i].1.get_mut(kind) {
+            *c = c.saturating_add(1);
+        }
+    }
+
+    /// Window `w`'s presses since its last pass (then none).
+    pub fn take(&mut self, w: K) -> [u8; 3] {
+        match self.per.iter().position(|(x, _)| *x == w) {
+            Some(i) => self.per.swap_remove(i).1,
+            None => [0; 3],
+        }
+    }
+}
+
+/// An outside window's viewport: one per group, by the group's token (a group keeps its window while its own pane
+/// changes, a copy heading it removed).
+pub fn viewport_id(token: u64) -> egui::ViewportId {
+    egui::ViewportId::from_hash_of(("fv_outside", token))
 }
 
 /// The title of an outside window showing `front`: the diagram's name, a copy's with its number («… 2» for the
@@ -94,6 +142,24 @@ pub struct WinLists {
     pub drag_cursor: Option<egui::CursorIcon>,
 }
 
+/// An outside group as last shown: its window's token, its own pane and its panes.
+#[derive(Debug, Clone)]
+struct Group {
+    token: u64,
+    head: PaneId,
+    members: Vec<PaneId>,
+}
+
+/// Tests: stand-ins for real outside windows, each group's passes run in a context of its own with the events
+/// and the window information given, nested in the main window's pass as a native window's are.
+#[cfg(test)]
+#[derive(Default)]
+pub struct StandIn {
+    pub windows: Vec<(PaneId, egui::Context, Vec<egui::Event>, egui::ViewportInfo)>,
+    /// The main window's information, as the windows' passes see it.
+    pub main: egui::ViewportInfo,
+}
+
 /// The program's state of its outside windows.
 #[derive(Default)]
 pub struct Outside {
@@ -102,17 +168,22 @@ pub struct Outside {
     /// Tests: outside windows "made" where viewports are embedded (the embedded fallback draws them).
     #[cfg(test)]
     pub forced: bool,
-    /// Tests: a stand-in for a real outside window: its passes run in this context with these events (taken by
-    /// each pass), nested in the main window's pass as a native window's are.
     #[cfg(test)]
-    pub child: Option<(egui::Context, Vec<egui::Event>)>,
+    pub child: Option<StandIn>,
+    /// Tests: the stand-in windows' noted presses.
+    #[cfg(test)]
+    pub test_keys: KeyCounts<PaneId>,
     /// The group whose outside window's pass runs now (its own pane); None in the main window's pass.
     pub drawing: Option<PaneId>,
-    /// The groups shown in real outside windows in this pass.
+    /// The groups shown in real outside windows in this pass, and in the last.
     shown: Vec<PaneId>,
-    /// Each group's window as made: the builder's snapshot at creation, only its title kept current (a changed
-    /// builder would recreate the window or fight the system's move).
-    builders: Vec<(PaneId, egui::ViewportBuilder)>,
+    shown_before: Vec<PaneId>,
+    /// The outside groups and their windows' tokens; the tokens given out so far.
+    groups: Vec<Group>,
+    tokens: u64,
+    /// Each group's window as made (by token): the builder's snapshot at creation, only its title kept current (a
+    /// changed builder would recreate the window or fight the system's move).
+    builders: Vec<(u64, egui::ViewportBuilder)>,
     /// Events for the next pass (the subclass's go through [`win::take_events`]).
     queued: Vec<(PaneId, Ev)>,
     /// Each outside window's lists as last drawn.
@@ -121,6 +192,10 @@ pub struct Outside {
     eat_in: Option<PaneId>,
     /// The outside windows are disabled (a dialog of ours or a system dialog is up, decision 10).
     disabled: bool,
+    /// Outside windows were made in the last pass (a first outside window opens over its docked rect).
+    on: bool,
+    /// The first pass has been: a group restored floating has docked (decision 19).
+    started: bool,
 }
 
 impl Outside {
@@ -136,6 +211,31 @@ impl Outside {
         }
         let head = docks.host(unit);
         self.shown.contains(&head).then_some(head)
+    }
+
+    /// Group `head`'s window token: its own, or that of the group its panes were in (a copy heading it removed,
+    /// the group handed to another pane), or a new one.
+    fn claim(&mut self, head: PaneId, members: &[PaneId], claimed: &[u64]) -> u64 {
+        let found = self.groups.iter().position(|g| g.head == head && !claimed.contains(&g.token)).or_else(|| self.groups.iter().position(|g| !claimed.contains(&g.token) && g.members.iter().any(|m| members.contains(m))));
+        match found {
+            Some(i) => {
+                (self.groups[i].head, self.groups[i].members) = (head, members.to_vec());
+                self.groups[i].token
+            }
+            None => {
+                self.tokens += 1;
+                self.groups.push(Group { token: self.tokens, head, members: members.to_vec() });
+                self.tokens
+            }
+        }
+    }
+
+    fn token_of(&self, head: PaneId) -> Option<u64> {
+        self.groups.iter().find(|g| g.head == head).map(|g| g.token)
+    }
+
+    fn head_of(&self, token: u64) -> Option<PaneId> {
+        self.groups.iter().find(|g| g.token == token).map(|g| g.head)
     }
 }
 
@@ -154,13 +254,15 @@ impl App {
 
     /// The start of the main window's pass, before the groups are laid out: the outside windows' events.
     pub(super) fn outside_begin_pass(&mut self, ctx: &egui::Context) {
-        self.outside.shown.clear();
+        self.outside.shown_before = std::mem::take(&mut self.outside.shown);
         self.outside_events();
         self.outside_stress(ctx);
     }
 
     /// `FV_OUTSIDE_STRESS=n` (a clone's check of window recreation): every sixth pass the vector group goes out or
-    /// back, n times each way, then, outside, its diagrams are hidden and shown by the ribbon's toggles n times.
+    /// back, n times each way, then, outside, its diagrams are hidden and shown by the ribbon's toggles n times,
+    /// the language switched each time (the title follows by command, nothing recreates). The process's handles,
+    /// USER / GDI objects and private bytes are logged before and after.
     fn outside_stress(&mut self, ctx: &egui::Context) {
         let Some(n) = win::stress() else { return };
         if self.splash_until.is_some() {
@@ -169,6 +271,9 @@ impl App {
         win::set_ctx(ctx);
         let Some(k) = win::stress_step(4 * n + 1) else { return };
         ctx.request_repaint();
+        if k == 0 {
+            win::log(&format!("stress: before: {}", win::resources()));
+        }
         let head = self.docks.host(PaneId::VECTOR);
         if k <= 2 * n {
             if self.docks[head].place == Place::Docked {
@@ -178,21 +283,30 @@ impl App {
         } else {
             self.dispatch(Command::TogglePane(crate::app::Pane::Vector));
             self.dispatch(Command::TogglePane(crate::app::Pane::Circle));
+            let lang = if crate::i18n::language() == "uk" { "en" } else { "uk" };
+            crate::i18n::set_language(lang);
         }
         if k + 1 == 2 * n || k == 4 * n {
             win::log(&format!("stress: step {k} of {}, vector group {:?}", 4 * n, self.docks[head].place));
+        }
+        if k == 4 * n {
+            win::log(&format!("stress: after: {}", win::resources()));
         }
     }
 
     /// Before the floating groups are drawn: a group that floats goes outside where outside windows are made
     /// (decision 3) and back inside where they are not (the fallback). A group being dragged in the window stays a
-    /// float until the drag ends.
+    /// float until the drag ends. In the first pass a group restored floating docks where outside windows are made:
+    /// nothing outside is remembered (decision 19; an old workspace or one stored after a failed creation).
     pub(super) fn outside_places(&mut self, ctx: &egui::Context) {
         let on = self.outside_available(ctx);
+        let first = !std::mem::replace(&mut self.outside.started, true);
+        self.outside.on = on;
         let dragged = self.dock_drag.map(|d| d.0);
         for u in self.docks.ids().collect::<Vec<_>>() {
             let d = &mut self.docks[u];
             match d.place {
+                Place::Floating if on && first => d.place = Place::Docked,
                 Place::Floating if on && dragged != Some(u) => d.place = Place::Outside,
                 Place::Outside if !on => d.place = Place::Floating,
                 _ => {}
@@ -200,11 +314,25 @@ impl App {
         }
     }
 
+    /// Where a docked group (or a tab of it) goes outside the first time, with no recent floating rect: over the
+    /// group's own docked rect — the window's client where the pane was under its caption, its frame around (in
+    /// the main window's points, the window's outer corner from the main client's). None where outside windows
+    /// are not made, or with a recent rect (kept).
+    pub(super) fn outside_first_rect(&self, group: PaneId, pane: PaneId) -> Option<egui::Rect> {
+        if !self.outside.on || self.docks[pane].float_rect.is_some() {
+            return None;
+        }
+        let r = self.dock_rects.at(group)?;
+        let client = egui::Rect::from_min_max(r.min + egui::vec2(0.0, crate::docking::pane_caption_h()), r.max);
+        let inset = win::frame_insets() / self.ppp.max(0.01);
+        Some(egui::Rect::from_min_size(client.min - inset, client.size()))
+    }
+
     /// The queued events of the outside windows. While a dialog is up they stay where they are (decision 10: they
     /// are disabled then; an event already queued is dropped).
     pub fn outside_events(&mut self) {
         let mut evs = std::mem::take(&mut self.outside.queued);
-        evs.extend(win::take_events());
+        evs.extend(win::take_events().into_iter().filter_map(|(t, ev)| self.outside.head_of(t).map(|h| (h, ev))));
         for (head, ev) in evs {
             win::log(&format!("event {head:?} {ev:?} modal={}", self.modal_up));
             if self.modal_up || !self.docks.ids().any(|u| u == head) || self.docks[head].place != Place::Outside {
@@ -247,9 +375,12 @@ impl App {
     /// windows off for the run and the group floats in the window in this same pass.
     pub(super) fn outside_unit(&mut self, ctx: &egui::Context, v: DockView) {
         let head = v.unit;
-        let id = viewport_id(head);
+        let members: Vec<PaneId> = self.docks.members(head).collect();
+        let claimed: Vec<u64> = self.outside.shown.iter().filter_map(|h| self.outside.token_of(*h)).collect();
+        let token = self.outside.claim(head, &members, &claimed);
+        let id = viewport_id(token);
         let title = window_title(v.front);
-        let builder = match self.outside.builders.iter_mut().find(|(h, _)| *h == head) {
+        let builder = match self.outside.builders.iter_mut().find(|(t, _)| *t == token) {
             Some((_, b)) => {
                 // The title follows the front pane (egui sends it as a title command; nothing recreates).
                 if b.title.as_deref() != Some(title.as_str()) {
@@ -259,20 +390,17 @@ impl App {
             }
             None => {
                 let b = self.outside_builder(ctx, head, title);
-                self.outside.builders.push((head, b.clone()));
+                self.outside.builders.push((token, b.clone()));
                 b
             }
         };
         #[cfg(test)]
-        if let Some((c, events)) = self.outside.child.as_mut().map(|(c, e)| (c.clone(), std::mem::take(e))) {
-            let size = builder.inner_size.unwrap_or(egui::vec2(500.0, 500.0));
-            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), time: Some(ctx.input(|i| i.time)), events, ..Default::default() };
-            self.outside.shown.push(head);
-            let _ = c.run(raw, |c| self.outside_pass(c, v.clone()));
+        if self.outside.child.is_some() {
+            self.stand_in_pass(ctx, v, id, &builder);
             return;
         }
         win::set_ctx(ctx);
-        let creating = !ctx.embed_viewports() && !win::known(head);
+        let creating = !ctx.embed_viewports() && !win::known(token);
         let before = creating.then(win::top_levels);
         let mut class = None;
         let t0 = win::now_ms();
@@ -314,17 +442,48 @@ impl App {
         }
         match class {
             Some(egui::ViewportClass::Embedded) | None => {
-                self.outside.builders.retain(|(h, _)| *h != head);
+                self.outside.builders.retain(|(t, _)| *t != token);
                 self.floating_unit(ctx, v);
             }
             Some(_) => {
                 if let Some(before) = before {
-                    win::adopt(head, &before);
+                    win::adopt(token, &before);
                 } else {
-                    win::check(head);
+                    win::check(token);
                 }
             }
         }
+    }
+
+    /// Tests: group `v`'s pass in its stand-in window's context (made at its first pass), with the events and the
+    /// window information given for it.
+    #[cfg(test)]
+    fn stand_in_pass(&mut self, ctx: &egui::Context, v: DockView, id: egui::ViewportId, builder: &egui::ViewportBuilder) {
+        let head = v.unit;
+        let Some(s) = self.outside.child.as_mut() else { return };
+        if !s.windows.iter().any(|w| w.0 == head) {
+            s.windows.push((head, egui::Context::default(), Vec::new(), egui::ViewportInfo::default()));
+        }
+        let main = s.main.clone();
+        let w = s.windows.iter_mut().find(|w| w.0 == head).expect("just made");
+        let (c, events) = (w.1.clone(), std::mem::take(&mut w.2));
+        let info = w.3.clone();
+        w.3.events.clear();
+        let size = info.inner_rect.map_or(builder.inner_size.unwrap_or(egui::vec2(500.0, 500.0)), |r| r.size());
+        let mut raw = egui::RawInput { viewport_id: id, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), time: Some(ctx.input(|i| i.time)), events, ..Default::default() };
+        raw.viewports.insert(id, info);
+        raw.viewports.insert(egui::ViewportId::ROOT, main);
+        self.outside.shown.push(head);
+        let _ = c.run(raw, |c| self.outside_pass(c, v.clone()));
+    }
+
+    /// The presses noted for group `head`'s window since its last pass.
+    fn outside_keys(&mut self, head: PaneId) -> [u8; 3] {
+        #[cfg(test)]
+        if self.outside.child.is_some() {
+            return self.outside.test_keys.take(head);
+        }
+        self.outside.token_of(head).map_or([0; 3], win::take_keys)
     }
 
     /// One pass of group `v`'s outside window, in its own context: the window's place read back, the program's
@@ -350,13 +509,13 @@ impl App {
         if cctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::PointerButton { .. } | egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Copy | egui::Event::Paste(_)))) {
             cctx.request_repaint();
         }
-        // The window's own key corrections (the main window's `winkeys::filter`, on this window's presses).
-        let counts = win::take_keys();
+        // The window's own key corrections (the main window's `winkeys::filter`, on this window's own presses),
+        // handed straight to its shortcuts (egui's data is shared by every window).
+        let counts = self.outside_keys(head);
         let edit = cctx.wants_keyboard_input();
         let kept = cctx.input_mut(|i| crate::winkeys::correct(&mut i.events, counts, edit));
-        cctx.data_mut(|d| d.insert_temp(egui::Id::new(crate::winkeys::KEPT_FOR_EDIT), kept));
         if !self.modal_up && self.print.preview.is_none() {
-            self.handle_keys(cctx);
+            self.handle_keys_with(cctx, kept);
         }
         let root_lists = self.take_lists();
         self.outside.drawing = Some(head);
@@ -366,12 +525,7 @@ impl App {
         });
         // A menu of this window closes when the window loses the focus (a press in the main window or elsewhere).
         if focused == Some(false) {
-            if self.pane_menu.is_some_and(|m| self.outside.window_of(&self.docks, m.0) == Some(head)) {
-                self.pane_menu = None;
-            }
-            if self.diag.menu.is_some_and(|m| self.outside.window_of(&self.docks, m.pane) == Some(head)) {
-                self.diag.menu = None;
-            }
+            self.outside_close_menus(&[head]);
         }
         self.pane_menu_frame(cctx);
         if self.outside_diag_menu_here() {
@@ -384,13 +538,18 @@ impl App {
         }
         self.outside_copy_focus(cctx, &v);
         if win::logging() {
-            let evs: Vec<String> = cctx.input(|i| i.events.iter().filter_map(|e| match e {
-                egui::Event::PointerButton { button, pressed, .. } => Some(format!("{button:?}{}", if *pressed { "+" } else { "-" })),
-                egui::Event::Key { key, pressed: true, .. } => Some(format!("{key:?}")),
-                egui::Event::Copy => Some("Copy".into()),
-                egui::Event::Paste(_) => Some("Paste".into()),
-                _ => None,
-            }).collect());
+            let evs: Vec<String> = cctx.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::PointerButton { button, pressed, .. } => Some(format!("{button:?}{}", if *pressed { "+" } else { "-" })),
+                        egui::Event::Key { key, pressed: true, .. } => Some(format!("{key:?}")),
+                        egui::Event::Copy => Some("Copy".into()),
+                        egui::Event::Paste(_) => Some("Paste".into()),
+                        _ => None,
+                    })
+                    .collect()
+            });
             if !evs.is_empty() {
                 win::log(&format!("pass {head:?}: {evs:?} focused={focused:?} menu={:?} pane_menu={:?} focus={:?}", self.diag.menu.map(|m| m.pane), self.pane_menu.map(|m| m.0), self.copy_focus));
             }
@@ -408,6 +567,17 @@ impl App {
         }
         self.outside.lists.retain(|l| l.head != Some(head));
         self.outside.lists.push(mine);
+    }
+
+    /// The pane menu and the diagram menu of the windows of groups `heads` close.
+    fn outside_close_menus(&mut self, heads: &[PaneId]) {
+        let in_group = |app: &App, p: PaneId| app.docks.ids().any(|u| u == p) && heads.contains(&app.docks.host(p));
+        if self.pane_menu.is_some_and(|m| in_group(self, m.0)) {
+            self.pane_menu = None;
+        }
+        if self.diag.menu.is_some_and(|m| in_group(self, m.pane)) {
+            self.diag.menu = None;
+        }
     }
 
     /// A press in an outside window: on a diagram's window that diagram takes the copy focus, on a property grid
@@ -470,22 +640,36 @@ impl App {
     }
 
     /// After the floating groups: the windows of groups no longer shown outside are gone (eframe destroys a
-    /// viewport not shown in a pass) with their builders and lists; the windows are disabled while a dialog is up
+    /// viewport not shown in a pass) with their builders, lists and menus (a menu of a window docked back would be
+    /// drawn in the main window at that window's coordinates); the windows are disabled while a dialog is up
     /// (decision 10).
     pub(super) fn outside_end_pass(&mut self, ctx: &egui::Context) {
         let shown = self.outside.shown.clone();
-        self.outside.builders.retain(|(h, _)| shown.contains(h));
+        let gone: Vec<PaneId> = self.outside.shown_before.iter().copied().filter(|h| !shown.contains(h)).collect();
+        if !gone.is_empty() {
+            self.outside_close_menus(&gone);
+        }
+        self.outside.groups.retain(|g| shown.contains(&g.head));
+        let tokens: Vec<u64> = self.outside.groups.iter().map(|g| g.token).collect();
+        self.outside.builders.retain(|(t, _)| tokens.contains(t));
         self.outside.lists.retain(|l| l.head.is_some_and(|h| shown.contains(&h)));
         if self.outside.eat_in.is_some_and(|h| !shown.contains(&h)) {
             self.outside.eat_in = None;
         }
-        win::prune(&shown);
+        win::prune(&tokens);
+        self.outside_sync_enabled();
+        win::end_frame(ctx, shown.len());
+    }
+
+    /// The outside windows disabled while a dialog of ours is up or a system dialog is pending, enabled otherwise;
+    /// the main window activated first when one of them has the keyboard (the dialog is in the main window). Also
+    /// at the end of the frame: a system dialog asked for after the floating groups runs right after it.
+    pub fn outside_sync_enabled(&mut self) {
         let disable = self.modal_up || self.sysdlg.is_some();
-        if disable != self.outside.disabled || !shown.is_empty() {
+        if disable != self.outside.disabled || !self.outside.shown.is_empty() {
             win::enable_all(!disable);
         }
         self.outside.disabled = disable;
-        win::end_frame(ctx, shown.len());
     }
 }
 
@@ -505,12 +689,12 @@ pub fn dialog_owner(active: isize) -> isize {
 mod win {
     //! The Win32 side: finding an outside window, owning it by the main window, its subclass, enabling.
 
-    use super::{react, Ev, PaneId};
+    use super::{react, Ev, KeyCounts};
     use eframe::egui;
     use std::cell::{Cell, RefCell};
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetActiveWindow, IsWindowEnabled};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetActiveWindow, IsWindowEnabled, SetActiveWindow};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
@@ -518,13 +702,14 @@ mod win {
     const SUBCLASS: usize = 0x0F56;
 
     thread_local! {
-        /// Each outside window by its group.
-        static WINS: RefCell<Vec<(PaneId, isize)>> = const { RefCell::new(Vec::new()) };
+        /// Each outside window by its group's token.
+        static WINS: RefCell<Vec<(u64, isize)>> = const { RefCell::new(Vec::new()) };
+        /// Tokens whose window was shown but not found (not looked for again).
+        static NOT_FOUND: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
         /// The subclass's events, by window.
         static EVENTS: RefCell<Vec<(isize, Ev)>> = const { RefCell::new(Vec::new()) };
-        /// The key presses egui-winit turns into copy / paste events, noted since the last pass of an outside
-        /// window (`winkeys::key_kind`).
-        static KEYS: Cell<[u8; 3]> = const { Cell::new([0; 3]) };
+        /// The key presses egui-winit turns into copy / paste events, by window, since its last pass.
+        static KEYS: RefCell<KeyCounts<isize>> = RefCell::new(KeyCounts::default());
         /// The context to wake the main window by.
         static CTX: RefCell<Option<egui::Context>> = const { RefCell::new(None) };
         /// A guarded creation's panic is expected (egui's "the user callback was never called"): not printed.
@@ -566,14 +751,14 @@ mod win {
         });
     }
 
-    fn hwnd_of(head: PaneId) -> Option<isize> {
-        WINS.with(|w| w.borrow().iter().find(|(h, _)| *h == head).map(|(_, x)| *x))
+    fn hwnd_of(token: u64) -> Option<isize> {
+        WINS.with(|w| w.borrow().iter().find(|(t, _)| *t == token).map(|(_, x)| *x))
     }
 
-    /// Group `head`'s window is known and alive.
-    pub fn known(head: PaneId) -> bool {
+    /// The window of `token` is known and alive (or was looked for and not found: not looked for again).
+    pub fn known(token: u64) -> bool {
         // SAFETY: a plain query; a stale handle answers false.
-        hwnd_of(head).is_some_and(|h| unsafe { wm::IsWindow(h as HWND) } != 0)
+        hwnd_of(token).is_some_and(|h| unsafe { wm::IsWindow(h as HWND) } != 0) || NOT_FOUND.with(|n| n.borrow().contains(&token))
     }
 
     /// The thread's top-level windows.
@@ -629,22 +814,23 @@ mod win {
         }
     }
 
-    /// The window group `head`'s first show made: the one top-level window of egui's class that was not there
-    /// `before`; owned and subclassed.
-    pub fn adopt(head: PaneId, before: &[isize]) {
+    /// The window token's first show made: the one top-level window of egui's class that was not there `before`;
+    /// owned and subclassed. Not found (it never was: eframe makes it during the show), it is not looked for again.
+    pub fn adopt(token: u64, before: &[isize]) {
         let new: Vec<isize> = top_levels().into_iter().filter(|h| !before.contains(h) && class_of(*h) == "Window Class").collect();
         let Some(&h) = new.first() else {
-            log(&format!("made {head:?}: no new window found ({} candidates)", new.len()));
+            log(&format!("made window {token}: no new window found"));
+            NOT_FOUND.with(|n| n.borrow_mut().push(token));
             return;
         };
-        log(&format!("made {head:?}: {}", describe(h)));
+        log(&format!("made window {token}: {}", describe(h)));
         WINS.with(|w| {
             let mut w = w.borrow_mut();
-            w.retain(|(x, _)| *x != head);
-            w.push((head, h));
+            w.retain(|(x, _)| *x != token);
+            w.push((token, h));
         });
         own(h, true);
-        log(&format!("owned {head:?}: {}", describe(h)));
+        log(&format!("owned window {token}: {}", describe(h)));
         // SAFETY: our window, on its thread; the procedure lives as long as the program.
         unsafe {
             SetWindowSubclass(h as HWND, Some(proc_), SUBCLASS, 0);
@@ -664,23 +850,35 @@ mod win {
 
     /// Each pass: the window still owned and off the taskbar (winit rewrites the extended style on some changes),
     /// owned again if not.
-    pub fn check(head: PaneId) {
-        let Some(h) = hwnd_of(head) else { return };
+    pub fn check(token: u64) {
+        let Some(h) = hwnd_of(token) else { return };
         // SAFETY: plain queries of a window of this thread.
         let (ex, owner) = unsafe { (wm::GetWindowLongW(h as HWND, wm::GWL_EXSTYLE) as u32, wm::GetWindow(h as HWND, wm::GW_OWNER)) };
         if owner != main() || ex & wm::WS_EX_APPWINDOW != 0 {
-            log(&format!("owned again {head:?}: was {}", describe(h)));
+            log(&format!("owned again window {token}: was {}", describe(h)));
             own(h, false);
         }
     }
 
     /// The windows of groups not shown this pass are gone (eframe destroys them after the pass).
-    pub fn prune(shown: &[PaneId]) {
-        WINS.with(|w| w.borrow_mut().retain(|(h, _)| shown.contains(h)));
+    pub fn prune(shown: &[u64]) {
+        WINS.with(|w| w.borrow_mut().retain(|(t, _)| shown.contains(t)));
+        NOT_FOUND.with(|n| n.borrow_mut().retain(|t| shown.contains(t)));
     }
 
-    /// Every outside window enabled or not.
+    /// Every outside window enabled or not; disabled while one of them is active, the main window is activated
+    /// first, so the dialog there gets the keyboard ([`super::activate_main_first`]).
     pub fn enable_all(on: bool) {
+        if super::activate_main_first(!on, outside_active()) {
+            let main = main();
+            if !main.is_null() {
+                // SAFETY: our own main window, on this thread (the active window is ours, so this is allowed).
+                unsafe {
+                    SetActiveWindow(main);
+                }
+                log("the main window activated before the outside windows are disabled");
+            }
+        }
         WINS.with(|w| {
             for &(_, h) in w.borrow().iter() {
                 // SAFETY: a window of this thread (a stale handle fails quietly).
@@ -711,14 +909,46 @@ mod win {
         }
     }
 
-    pub fn take_events() -> Vec<(PaneId, Ev)> {
+    pub fn take_events() -> Vec<(u64, Ev)> {
         let evs = EVENTS.with(|e| std::mem::take(&mut *e.borrow_mut()));
-        evs.into_iter().filter_map(|(h, ev)| WINS.with(|w| w.borrow().iter().find(|(_, x)| *x == h).map(|(p, _)| (*p, ev)))).collect()
+        evs.into_iter().filter_map(|(h, ev)| WINS.with(|w| w.borrow().iter().find(|(_, x)| *x == h).map(|(t, _)| (*t, ev)))).collect()
     }
 
-    /// The presses noted since the last call.
-    pub fn take_keys() -> [u8; 3] {
-        KEYS.with(|k| k.replace([0; 3]))
+    /// The presses noted in the window of `token` since its last pass.
+    pub fn take_keys(token: u64) -> [u8; 3] {
+        hwnd_of(token).map_or([0; 3], |h| KEYS.with(|k| k.borrow_mut().take(h)))
+    }
+
+    /// The outer frame an outside window has around its client, left and top, in pixels at the main window's
+    /// scale (the style winit gives a decorated, resizable window: caption, system menu, sizing border).
+    pub fn frame_insets() -> egui::Vec2 {
+        let main = main();
+        let mut r = windows_sys::Win32::Foundation::RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        // SAFETY: plain queries into a local RECT.
+        let ok = unsafe {
+            let dpi = if main.is_null() { 96 } else { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(main) };
+            windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi(&mut r, wm::WS_CAPTION | wm::WS_SYSMENU | wm::WS_THICKFRAME, 0, 0, dpi.max(96)) != 0
+        };
+        if ok {
+            egui::vec2(-r.left as f32, -r.top as f32)
+        } else {
+            egui::Vec2::ZERO
+        }
+    }
+
+    /// The process's handles, USER and GDI objects and private bytes (the stress's before / after).
+    pub fn resources() -> String {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetGuiResources, GetProcessHandleCount, GR_GDIOBJECTS, GR_USEROBJECTS};
+        // SAFETY: queries of our own process into locals.
+        unsafe {
+            let p = GetCurrentProcess();
+            let mut handles = 0u32;
+            GetProcessHandleCount(p, &mut handles);
+            let mut mem: windows_sys::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
+            mem.cb = std::mem::size_of_val(&mem) as u32;
+            windows_sys::Win32::System::ProcessStatus::K32GetProcessMemoryInfo(p, &mut mem as *mut _ as *mut _, mem.cb);
+            format!("handles {handles}, USER {}, GDI {}, private {} KB", GetGuiResources(p, GR_USEROBJECTS), GetGuiResources(p, GR_GDIOBJECTS), mem.PrivateUsage / 1024)
+        }
     }
 
     unsafe extern "system" fn proc_(hwnd: HWND, m: u32, wparam: WPARAM, lparam: LPARAM, id: usize, _data: usize) -> LRESULT {
@@ -727,11 +957,7 @@ mod win {
             // SAFETY: plain queries of this thread's key state.
             let held = |vk: u16| unsafe { GetKeyState(vk as i32) } < 0;
             if let Some(k) = crate::winkeys::key_kind(wparam as u32, lparam & (1 << 30) != 0, held(VK_CONTROL), held(VK_SHIFT), held(VK_MENU)) {
-                KEYS.with(|c| {
-                    let mut v = c.get();
-                    v[k] = v[k].saturating_add(1);
-                    c.set(v);
-                });
+                KEYS.with(|c| c.borrow_mut().note(hwnd as isize, k));
             }
         }
         let r = react(m, wparam);
@@ -744,6 +970,7 @@ mod win {
         }
         if r.unhook {
             WINS.with(|w| w.borrow_mut().retain(|&(_, x)| x != hwnd as isize));
+            KEYS.with(|k| k.borrow_mut().take(hwnd as isize));
             // SAFETY: the subclass set in `adopt`, on this window.
             unsafe {
                 RemoveWindowSubclass(hwnd, Some(proc_), id);
@@ -778,7 +1005,9 @@ mod win {
         HOOK.call_once(|| {
             let prev = std::panic::take_hook();
             std::panic::set_hook(Box::new(move |info| {
-                if QUIET.with(Cell::get) {
+                // Only egui's own answer to a window that was not made is unprinted (any panic before the pass is
+                // still taken as a failed creation, but printed as it would be).
+                if QUIET.with(Cell::get) && info.payload_as_str().is_some_and(|m| m.contains("callback was never called")) {
                     log(&format!("window not made: {info}"));
                 } else {
                     prev(info);
@@ -816,7 +1045,7 @@ mod win {
     }
 
     fn fail_armed() -> bool {
-        if std::env::var("FV_OUTSIDE_FAIL").as_deref() != Ok("1") || FAIL_DONE.with(|d| d.replace(true)) {
+        if !switches().fail || FAIL_DONE.with(|d| d.replace(true)) {
             return false;
         }
         // SAFETY: a hook of this thread, removed by `fail_disarm`.
@@ -842,12 +1071,30 @@ mod win {
         T0.with(|t| t.elapsed().as_secs_f64() * 1000.0)
     }
 
+    /// The clone switches, read once.
+    struct Switches {
+        log: Option<std::ffi::OsString>,
+        bench: bool,
+        fail: bool,
+        stress: Option<u32>,
+    }
+
+    fn switches() -> &'static Switches {
+        static S: std::sync::OnceLock<Switches> = std::sync::OnceLock::new();
+        S.get_or_init(|| Switches {
+            log: std::env::var_os("FV_OUTSIDE_LOG"),
+            bench: std::env::var("FV_OUTSIDE_BENCH").as_deref() == Ok("1"),
+            fail: std::env::var("FV_OUTSIDE_FAIL").as_deref() == Ok("1"),
+            stress: std::env::var("FV_OUTSIDE_STRESS").ok().and_then(|v| v.parse().ok()).filter(|&n| n > 0),
+        })
+    }
+
     pub fn logging() -> bool {
-        std::env::var_os("FV_OUTSIDE_LOG").is_some()
+        switches().log.is_some()
     }
 
     pub fn stress() -> Option<u32> {
-        std::env::var("FV_OUTSIDE_STRESS").ok()?.parse().ok().filter(|&n| n > 0)
+        switches().stress
     }
 
     /// The stress's step now, every sixth pass (none in between and after `steps`).
@@ -872,7 +1119,7 @@ mod win {
     }
 
     pub fn log(text: &str) {
-        let Some(p) = std::env::var_os("FV_OUTSIDE_LOG") else { return };
+        let Some(p) = switches().log.as_ref() else { return };
         use std::io::Write;
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
             let _ = writeln!(f, "{:10.1} {text}", now_ms());
@@ -896,7 +1143,7 @@ mod win {
     /// The end of a main-window pass: with `FV_OUTSIDE_LOG` the frame times are summed up every 5 s
     /// (`FV_OUTSIDE_BENCH=1`: repainting continuously, so they measure the frame itself).
     pub fn end_frame(ctx: &egui::Context, windows: usize) {
-        if std::env::var_os("FV_OUTSIDE_LOG").is_none() {
+        if !logging() {
             return;
         }
         if AFTER_FAIL.with(|a| a.get()) > 0 {
@@ -907,7 +1154,7 @@ mod win {
                 log(&format!("after the failure: {} visible={vis}", describe(h)));
             }
         }
-        if std::env::var("FV_OUTSIDE_BENCH").as_deref() == Ok("1") {
+        if switches().bench {
             ctx.request_repaint();
         }
         let t = now_ms();
@@ -941,23 +1188,23 @@ mod win {
 mod win {
     //! No outside windows off Windows (decision 20): the groups float inside the main window.
 
-    use super::{Ev, PaneId};
+    use super::Ev;
     use eframe::egui;
 
     pub fn main_known() -> bool {
         false
     }
     pub fn set_ctx(_: &egui::Context) {}
-    pub fn known(_: PaneId) -> bool {
+    pub fn known(_: u64) -> bool {
         false
     }
     pub fn top_levels() -> Vec<isize> {
         Vec::new()
     }
-    pub fn adopt(_: PaneId, _: &[isize]) {}
+    pub fn adopt(_: u64, _: &[isize]) {}
     pub fn hide_new(_: &[isize]) {}
-    pub fn check(_: PaneId) {}
-    pub fn prune(_: &[PaneId]) {}
+    pub fn check(_: u64) {}
+    pub fn prune(_: &[u64]) {}
     pub fn enable_all(_: bool) {}
     pub fn outside_active() -> bool {
         false
@@ -965,11 +1212,17 @@ mod win {
     pub fn dialog_owner(active: isize) -> isize {
         active
     }
-    pub fn take_events() -> Vec<(PaneId, Ev)> {
+    pub fn take_events() -> Vec<(u64, Ev)> {
         Vec::new()
     }
-    pub fn take_keys() -> [u8; 3] {
+    pub fn take_keys(_: u64) -> [u8; 3] {
         [0; 3]
+    }
+    pub fn frame_insets() -> egui::Vec2 {
+        egui::Vec2::ZERO
+    }
+    pub fn resources() -> String {
+        String::new()
     }
     pub fn entered() {}
     pub fn guarded(show: &mut dyn FnMut()) -> bool {
@@ -1017,7 +1270,7 @@ mod tests {
             app.docks = Docks::one_group();
             app.outside.forced = forced;
             if child {
-                app.outside.child = Some((egui::Context::default(), Vec::new()));
+                app.outside.child = Some(StandIn::default());
             }
             let mut w = W { ctx: egui::Context::default(), app };
             w.idle(3);
@@ -1036,10 +1289,25 @@ mod tests {
             }
         }
 
-        /// The outside window's next pass gets `events`.
+        /// The vector group's outside window's next pass gets `events`.
         fn child(&mut self, events: Vec<egui::Event>) {
-            self.app.outside.child.as_mut().expect("a stand-in window").1 = events;
+            self.child_of(PaneId::VECTOR, events);
+        }
+
+        /// Group `head`'s outside window's next pass gets `events` (then a main-window pass runs).
+        fn child_of(&mut self, head: PaneId, events: Vec<egui::Event>) {
+            self.stand_in(head).2 = events;
             self.run(vec![]);
+        }
+
+        /// Group `head`'s stand-in window (it has shown).
+        fn stand_in(&mut self, head: PaneId) -> &mut (PaneId, egui::Context, Vec<egui::Event>, egui::ViewportInfo) {
+            self.app.outside.child.as_mut().expect("stand-ins").windows.iter_mut().find(|w| w.0 == head).expect("the group's window has shown")
+        }
+
+        /// A diagram window's rect in group `head`'s outside window, as last drawn.
+        fn canvas(&self, head: PaneId, pane: PaneId) -> Rect {
+            self.app.outside.lists.iter().find(|l| l.head == Some(head)).and_then(|l| l.canvas.iter().find(|(p, _)| *p == pane)).expect("drawn outside").1
         }
 
         /// A double click on the caption of the docked group `head`.
@@ -1192,7 +1460,7 @@ mod tests {
         assert_eq!(w.app.outside.shown, vec![PaneId::VECTOR], "in its own window");
         w.app.panes.activate(PaneId::VECTOR);
         w.idle(2);
-        let canvas = w.app.outside.lists.iter().find(|l| l.head == Some(PaneId::VECTOR)).and_then(|l| l.canvas.iter().find(|(p, _)| *p == PaneId::VECTOR)).expect("drawn outside").1;
+        let canvas = w.canvas(PaneId::VECTOR, PaneId::VECTOR);
         w.child(click(canvas.center(), egui::PointerButton::Primary));
         assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
         assert_eq!(w.app.clip.picture(), None);
@@ -1228,7 +1496,7 @@ mod tests {
         w.double_click_caption(PaneId::VECTOR);
         w.app.panes.activate(PaneId::VECTOR);
         w.idle(2);
-        let canvas = w.app.outside.lists.iter().find(|l| l.head == Some(PaneId::VECTOR)).and_then(|l| l.canvas.iter().find(|(p, _)| *p == PaneId::VECTOR)).expect("drawn outside").1;
+        let canvas = w.canvas(PaneId::VECTOR, PaneId::VECTOR);
         let at = canvas.center();
         w.child(vec![egui::Event::PointerMoved(at), press(at, egui::PointerButton::Secondary, true)]);
         w.child(vec![press(at, egui::PointerButton::Secondary, false)]);
@@ -1236,10 +1504,226 @@ mod tests {
         let m = w.app.diag.menu.expect("the diagram's menu is open");
         assert_eq!(m.pane, PaneId::VECTOR);
         let id = crate::popmenu::area_id("fv_diag_menu", m.pm.serial);
-        let child = w.app.outside.child.as_ref().unwrap().0.clone();
+        let child = w.stand_in(PaneId::VECTOR).1.clone();
         assert!(child.memory(|mm| mm.area_rect(id)).is_some(), "in the outside window");
         assert!(w.ctx.memory(|mm| mm.area_rect(id)).is_none(), "not in the main window");
         w.idle(2);
         assert!(w.app.diag.menu.is_some(), "the main window's passes leave it open");
     }
+
+    /// Important 1: each window's noted presses are its own pass's: B's are never taken by A's pass.
+    #[test]
+    fn key_counts_are_taken_per_window() {
+        let mut k: KeyCounts<u32> = KeyCounts::default();
+        k.note(2, 0);
+        k.note(2, 1);
+        k.note(2, 1);
+        assert_eq!(k.take(1), [0; 3], "window A: nothing noted");
+        assert_eq!(k.take(2), [1, 2, 0], "window B: its own");
+        assert_eq!(k.take(2), [0; 3], "taken once");
+        k.note(1, 2);
+        assert_eq!((k.take(2), k.take(1)), ([0; 3], [0, 0, 1]));
+    }
+
+    /// Two windows outside, B (the frequency diagram) with the keyboard: its Ctrl+Insert (Event::Copy as
+    /// egui-winit sends it) is dropped by B's own correction — never a program Copy — though A's pass runs first;
+    /// with the press counted for B's window only, and a Ctrl+V with text on the clipboard pastes once.
+    #[test]
+    fn two_windows_each_correct_their_own_keys() {
+        let mut w = W::new(true, true);
+        w.double_click_caption(PaneId::VECTOR);
+        w.double_click_caption(PaneId::FREQUENCY);
+        w.idle(2);
+        assert_eq!(w.app.outside.shown, vec![PaneId::VECTOR, PaneId::FREQUENCY], "A then B, in the views' order");
+        w.app.active_doc_mut().unwrap().selection.insert(crate::app::ChanKey::Analog(0));
+        w.app.copy_focus = CopyFocus::View;
+        w.app.outside.test_keys.note(PaneId::FREQUENCY, 1);
+        w.child_of(PaneId::FREQUENCY, vec![egui::Event::Copy]);
+        assert!(!w.app.clip.available(), "Ctrl+Insert in B: no program copy");
+        w.child_of(PaneId::FREQUENCY, vec![egui::Event::Copy]);
+        assert!(w.app.clip.available(), "Ctrl+C in B copies");
+        let pending = |w: &W| w.app.active_doc().unwrap().pending.len();
+        w.app.outside.test_keys.note(PaneId::FREQUENCY, 0);
+        w.child_of(PaneId::FREQUENCY, vec![egui::Event::Paste("x".into())]);
+        w.idle(1);
+        assert_eq!(pending(&w), 1, "Ctrl+V in B pastes once");
+        assert_eq!(w.app.outside.test_keys.take(PaneId::FREQUENCY), [0; 3], "B's pass took B's press");
+    }
+
+    /// Important 2 / decision 19: a group stored floating (an old workspace, or one stored after a failed
+    /// creation) docks in the first pass where outside windows are made; where they are not it floats as stored.
+    #[test]
+    fn a_restored_floating_group_docks_where_outside_windows_are_made() {
+        let mut stored = Docks::one_group();
+        stored[PaneId::VECTOR].double_click(Pos2::new(40.0, 60.0));
+        let mut v = std::collections::HashMap::new();
+        stored.store_all(&mut v);
+        for forced in [true, false] {
+            let mut app = App::new();
+            app.dispatch(Command::Demo);
+            app.docks = Docks::one_group();
+            app.docks.restore_all(&v);
+            assert_eq!(app.docks[PaneId::VECTOR].place, Place::Floating, "restored as stored");
+            app.outside.forced = forced;
+            let mut w = W { ctx: egui::Context::default(), app };
+            w.idle(2);
+            let want = if forced { Place::Docked } else { Place::Floating };
+            assert_eq!(w.app.docks[PaneId::VECTOR].place, want, "outside windows made: {forced}");
+        }
+    }
+
+    /// Important 3: with no recent floating rect a group goes outside over its own docked rect — the window's
+    /// client where the pane was under its caption; with one (it was outside before) the window opens there.
+    #[test]
+    fn a_first_outside_window_opens_over_its_docked_rect() {
+        let mut w = W::new(true, false);
+        assert_eq!(w.app.docks[PaneId::FREQUENCY].float_rect, None);
+        let docked = w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked");
+        w.double_click_caption(PaneId::FREQUENCY);
+        let cap = crate::docking::pane_caption_h();
+        let inset = win::frame_insets() / w.app.ppp;
+        let r = w.app.docks[PaneId::FREQUENCY].float_rect.expect("its rect");
+        assert_eq!(r.min, docked.min + egui::vec2(0.0, cap) - inset, "its client where the pane was");
+        assert_eq!(r.size(), docked.size() - egui::vec2(0.0, cap));
+        // Back, then out again: the recent rect, as it was.
+        let moved = r.translate(egui::vec2(33.0, 21.0));
+        w.app.docks[PaneId::FREQUENCY].float_rect = Some(moved);
+        w.app.outside.push(PaneId::FREQUENCY, Ev::DockBack);
+        w.idle(2);
+        w.double_click_caption(PaneId::FREQUENCY);
+        assert_eq!(w.app.docks[PaneId::FREQUENCY].float_rect, Some(moved));
+    }
+
+    /// Important 4: a press and its release in one pass of an outside window (its input waits for the main
+    /// window's next frame): the diagram's menu opened by a right click or by its toolbar's button stays open
+    /// (the opening press is not a press outside the menu), and a property grid's row takes the press.
+    #[test]
+    fn a_click_in_one_outside_pass_is_not_lost() {
+        let mut w = W::new(true, true);
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.panes.activate(PaneId::VECTOR);
+        w.idle(2);
+        let both = |at: Pos2, b: egui::PointerButton| vec![press(at, b, true), press(at, b, false)];
+        // The canvas, a right click.
+        let at = w.canvas(PaneId::VECTOR, PaneId::VECTOR).center();
+        w.child(vec![egui::Event::PointerMoved(at)]);
+        w.child(both(at, egui::PointerButton::Secondary));
+        w.child(vec![]);
+        assert!(w.app.diag.menu.is_some_and(|m| m.pane == PaneId::VECTOR), "the canvas's menu");
+        w.child(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        w.idle(1);
+        assert!(w.app.diag.menu.is_none());
+        // The toolbar's first button (the channels' menu).
+        let bar = w.app.insts[PaneId::VECTOR].toolbar.expect("the toolbar");
+        let side = crate::dpi::img(16.0) + 6.0;
+        let at = egui::pos2(bar.center().x, bar.top() + 1.0 + side / 2.0);
+        w.child(vec![egui::Event::PointerMoved(at)]);
+        w.child(both(at, egui::PointerButton::Primary));
+        w.child(vec![]);
+        assert!(w.app.diag.menu.is_some(), "the toolbar button's menu");
+        w.child(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        w.idle(1);
+        // A grid row (the circle diagram in front), right click: the pane's menu; a left click: the grid's focus.
+        w.app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
+        w.idle(2);
+        let grid = w.app.outside.lists.iter().find(|l| l.head == Some(PaneId::VECTOR)).and_then(|l| l.grid.first().map(|g| g.1)).expect("the grid");
+        let row = egui::pos2(grid.left() + 20.0, grid.top() + 8.0);
+        w.child(vec![egui::Event::PointerMoved(row)]);
+        w.child(both(row, egui::PointerButton::Secondary));
+        w.child(vec![]);
+        assert!(w.app.pane_menu.is_some(), "the grid row's pane menu");
+        w.child(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        w.idle(1);
+        w.app.copy_focus = CopyFocus::View;
+        w.child(both(row, egui::PointerButton::Primary));
+        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::CIRCLE), "the grid row's press");
+    }
+
+    /// Important 5: disabling the outside windows while one of them has the keyboard activates the main window
+    /// first (the dialog is there); otherwise the activation stays where it is.
+    #[test]
+    fn the_main_window_is_activated_before_an_active_outside_window_is_disabled() {
+        assert!(activate_main_first(true, true));
+        assert!(!activate_main_first(true, false), "the main window active already");
+        assert!(!activate_main_first(false, true), "enabling");
+    }
+
+    /// The window's place read back from the system (the outer corner from the main client's, the client size),
+    /// not while the main window is minimised; a close request is the ✕; a menu of the window closes when the
+    /// window loses the focus.
+    #[test]
+    fn an_outside_windows_place_close_and_focus_loss() {
+        let mut w = W::new(true, true);
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.panes.activate(PaneId::VECTOR);
+        w.idle(1);
+        let rect = |a: [f32; 4]| Some(Rect::from_min_max(Pos2::new(a[0], a[1]), Pos2::new(a[2], a[3])));
+        w.app.outside.child.as_mut().unwrap().main.inner_rect = rect([10.0, 20.0, 1290.0, 880.0]);
+        {
+            let info = &mut w.stand_in(PaneId::VECTOR).3;
+            (info.outer_rect, info.inner_rect) = (rect([100.0, 50.0, 616.0, 589.0]), rect([108.0, 81.0, 608.0, 581.0]));
+        }
+        w.idle(1);
+        assert_eq!(w.app.docks[PaneId::VECTOR].float_rect, Some(Rect::from_min_size(Pos2::new(90.0, 30.0), egui::vec2(500.0, 500.0))));
+        w.app.outside.child.as_mut().unwrap().main.minimized = Some(true);
+        w.stand_in(PaneId::VECTOR).3.outer_rect = rect([-32000.0, -32000.0, -31840.0, -31972.0]);
+        w.idle(1);
+        assert_eq!(w.app.docks[PaneId::VECTOR].float_rect.map(|r| r.min), Some(Pos2::new(90.0, 30.0)), "kept while minimised");
+        w.app.outside.child.as_mut().unwrap().main.minimized = Some(false);
+        w.stand_in(PaneId::VECTOR).3.outer_rect = rect([100.0, 50.0, 616.0, 589.0]);
+        // A menu, then the window loses the focus.
+        let at = w.canvas(PaneId::VECTOR, PaneId::VECTOR).center();
+        w.child(vec![egui::Event::PointerMoved(at), press(at, egui::PointerButton::Secondary, true)]);
+        w.child(vec![press(at, egui::PointerButton::Secondary, false)]);
+        assert!(w.app.diag.menu.is_some());
+        w.stand_in(PaneId::VECTOR).3.focused = Some(false);
+        w.idle(1);
+        assert!(w.app.diag.menu.is_none(), "closed with the focus gone");
+        // A close request: the front diagram hides.
+        w.stand_in(PaneId::VECTOR).3.events.push(egui::ViewportEvent::Close);
+        w.idle(2);
+        assert!(!w.app.panes.visible(PaneId::VECTOR));
+    }
+
+    /// A menu open in an outside window closes when the window goes (docked back by its title bar, which egui
+    /// does not see as a press).
+    #[test]
+    fn a_windows_menu_closes_when_the_window_docks_back() {
+        let mut w = W::new(true, true);
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.panes.activate(PaneId::VECTOR);
+        w.idle(1);
+        let at = w.canvas(PaneId::VECTOR, PaneId::VECTOR).center();
+        w.child(vec![egui::Event::PointerMoved(at), press(at, egui::PointerButton::Secondary, true)]);
+        w.child(vec![press(at, egui::PointerButton::Secondary, false)]);
+        assert!(w.app.diag.menu.is_some());
+        w.app.outside.push(PaneId::VECTOR, Ev::DockBack);
+        w.idle(1);
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked);
+        assert!(w.app.diag.menu.is_none());
+    }
+
+    /// A copy heading an outside group removed (its ✕): the group, handed to its next tab, keeps its window.
+    #[test]
+    fn a_group_keeps_its_window_when_its_heading_copy_goes() {
+        let mut w = W::new(true, true);
+        let (c1, c2) = (w.app.add_copy(Pane::Frequency), w.app.add_copy(Pane::Frequency));
+        w.idle(1);
+        // The first frequency diagram floats alone; its tabs stay docked under the first copy.
+        let rect = Rect::from_min_size(Pos2::new(100.0, 100.0), egui::vec2(300.0, 200.0));
+        w.app.docks.float_tab(PaneId::FREQUENCY, PaneId::FREQUENCY, c1, rect);
+        w.app.dispatch(Command::ActivatePane(c1));
+        w.idle(1);
+        assert_eq!(w.app.docks.host(c2), c1);
+        w.app.docks[c1].double_click(Pos2::new(100.0, 100.0));
+        w.idle(2);
+        assert_eq!(w.app.docks[c1].place, Place::Outside);
+        let token = w.app.outside.token_of(c1).expect("its window");
+        w.app.outside.push(c1, Ev::Close);
+        w.idle(2);
+        assert!(!w.app.docks.ids().any(|u| u == c1), "the copy is gone");
+        assert_eq!(w.app.docks.host(c2), c2);
+        assert_eq!(w.app.outside.token_of(c2), Some(token), "the same window");
+    }
 }
+

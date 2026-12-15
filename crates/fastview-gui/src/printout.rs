@@ -823,7 +823,7 @@ impl App {
         } else if self.pane_grid[g0..g1].iter().map(|(_, r)| r).any(|r| r.contains(p) && on_float.is_none_or(|u| self.docks[u].float_rect.is_some_and(|f| f.contains_rect(*r)))) {
             // The grid's group: the slid-out one, else the floating window
             // or docked group it lies in (floating ones over the docked).
-            let floating = |u: PaneId| self.docks[u].float_rect.filter(|_| self.docks[u].place.floats());
+            let floating = |u: PaneId| self.docks[u].float_rect.filter(|_| self.docks[u].place == crate::docking::Place::Floating);
             let owner = slid
                 .or_else(|| panes.iter().copied().find(|&u| floating(u).is_some_and(|r| r.contains(p))))
                 .or_else(|| panes.iter().copied().find(|&u| self.dock_rects.at(u).is_some_and(|r| r.contains(p))));

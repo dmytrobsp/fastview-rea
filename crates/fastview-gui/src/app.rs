@@ -2895,6 +2895,12 @@ impl App {
     pub fn handle_keys(&mut self, ctx: &egui::Context) {
         // (Taken before the input's lock: the data store shares it.)
         let edit = ctx.data_mut(|d| d.remove_temp::<(u8, u8)>(egui::Id::new(crate::winkeys::KEPT_FOR_EDIT))).unwrap_or_default();
+        self.handle_keys_with(ctx, edit);
+    }
+
+    /// [`App::handle_keys`] with the copies and pastes kept for a text edit given (an outside diagram window's
+    /// own, #156: egui's data store is shared by every window).
+    pub fn handle_keys_with(&mut self, ctx: &egui::Context, edit: (u8, u8)) {
         let cmds = ctx.input(|i| self.accel_commands(&i.events, edit, !i.modifiers.shift && !i.modifiers.alt));
         for c in cmds {
             if self.shortcut_enabled(&c) {
