@@ -227,6 +227,8 @@ const TAB_LEFT: f32 = 6.0;
 /// The narrowest a tab shrinks to before tabs start to drop out of the row; the room kept for the ▾ button.
 const TAB_MIN_W: f32 = 80.0;
 const TAB_LIST_ROOM: f32 = 22.0;
+/// The list button's width (4 pt in from the strip's right end; its height is the tabs').
+const TAB_LIST_W: f32 = 16.0;
 /// The name starts this far into the tab (after the colour marker) and keeps this much clear at the right end;
 /// the active tab keeps room for its close button.
 const TAB_TEXT_LEFT: f32 = 13.0;
@@ -256,8 +258,8 @@ fn tab_font_px() -> f32 {
 }
 
 /// A record's name in the room of its tab: shrunk to 85 %, then cut with "…" (the full name is the tooltip).
-fn tab_name_fit(ctx: &egui::Context, name: &str, size: f32, room: f32) -> i18n::Fitted {
-    i18n::fit(ctx, name, i18n::Face::Regular, size, room.max(0.0))
+fn tab_name_fit(ctx: &egui::Context, name: &str, size: f32, room: f32, bold: bool) -> i18n::Fitted {
+    i18n::fit(ctx, name, if bold { i18n::Face::Bold } else { i18n::Face::Regular }, size, room.max(0.0))
 }
 
 /// A dpi (None: the call is missing or failed) as a display scale (dpi / 96).
@@ -748,9 +750,10 @@ impl App {
     /// active tab, tab swap left on): tabs coloured per document, the ▾
     /// document list; a tab dragged over another swaps with it
     /// (`0x100690b4`), off the strip it goes to a group (`crate::mdi`).
-    /// Group `g`'s tabs, its front document taken as `self.active`; the
-    /// label bold only on `bold`, the active document (`0x1013b543`).
-    fn doc_tabs(&mut self, ui: &mut egui::Ui, g: usize) {
+    /// Group `g`'s tabs, its front document taken as `self.active`. The front tab of the group that holds the
+    /// active record (`group_active`) is `checked` with an `accent` outline; the front tab of another group is a
+    /// plain `window` tab with its name in semibold.
+    fn doc_tabs(&mut self, ui: &mut egui::Ui, g: usize, group_active: bool) {
         let mut activate = None;
         let mut close = None;
         let mut dragged = None;
@@ -792,15 +795,18 @@ impl App {
                 let resp = ui.interact(rect, egui::Id::new(("fv_doc_tab", self.docs[i].serial)), egui::Sense::click_and_drag());
                 tabs.push((i, rect));
                 let round = egui::Rounding { nw: dpi::s(theme::RADIUS), ne: dpi::s(theme::RADIUS), sw: 0.0, se: 0.0 };
-                let fill = if active {
+                let lead = active && group_active;
+                let fill = if lead {
                     pal.checked
+                } else if active {
+                    pal.window
                 } else if resp.hovered() {
                     pal.sunken
                 } else {
                     pal.window
                 };
                 ui.painter().rect_filled(rect, round, fill);
-                ui.painter().rect_stroke(rect, round, egui::Stroke::new(1.0f32, pal.line));
+                ui.painter().rect_stroke(rect, round, if lead { egui::Stroke::new(1.0f32, pal.accent) } else { egui::Stroke::new(1.0f32, pal.line) });
                 // The document's colour as a thin marker at the left edge.
                 let (r, g, b) = app::TAB_COLORS[self.docs[i].tab_color.unwrap_or(0)];
                 let marker = egui::Rect::from_min_size(rect.left_top() + egui::vec2(dpi::s(5.0), dpi::s(5.0)), egui::vec2(dpi::s(3.0), rect.height() - dpi::s(9.0)));
@@ -808,8 +814,11 @@ impl App {
                 // The name in the room the close button (active tab) leaves, cut with "…" and the full name in the tooltip.
                 let text_left = rect.left() + dpi::s(TAB_TEXT_LEFT);
                 let right_pad = if active { dpi::s(TAB_CLOSE_ROOM) } else { dpi::s(TAB_TEXT_RIGHT) };
-                let fitted = tab_name_fit(ui.ctx(), &title, font.size, rect.right() - right_pad - text_left);
-                ui.painter().text(egui::pos2(text_left, rect.center().y), egui::Align2::LEFT_CENTER, &fitted.text, egui::FontId::proportional(fitted.size), pal.text);
+                // (A context without the app's fonts, as in some tests, has no semibold.)
+                let semibold = active && !group_active && ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("bold".into())));
+                let fitted = tab_name_fit(ui.ctx(), &title, font.size, rect.right() - right_pad - text_left, semibold);
+                let family = if semibold { egui::FontFamily::Name("bold".into()) } else { egui::FontFamily::Proportional };
+                ui.painter().text(egui::pos2(text_left, rect.center().y), egui::Align2::LEFT_CENTER, &fitted.text, egui::FontId::new(fitted.size, family), pal.text);
                 // The name tooltip is not asked for while the pointer is on the close button (it has its own).
                 let on_close = active && ui.ctx().pointer_hover_pos().is_some_and(|q| rect.right() - q.x < dpi::s(TAB_CLOSE_ROOM));
                 if fitted.cut && !on_close {
@@ -844,23 +853,13 @@ impl App {
                 }
                 ui.add_space(dpi::s(TAB_GAP));
             }
-            // The document menu's button: a bare (86, 125, 177) triangle,
-            // 9 px across its top row 8 px down the strip, 5 rows to its
-            // point, its right end 7 px in from the strip's (VM).
-            let x0 = strip.right() - dpi::s(15.0);
-            let y0 = strip.top() + 8.0 + ((strip.height() - 20.0) / 2.0).floor();
-            let hit = egui::Rect::from_min_max(egui::pos2(x0 - 3.0, strip.top()), egui::pos2(x0 - 3.0 + dpi::s(15.0), strip.bottom()));
-            let tri = egui::Color32::from_rgb(86, 125, 177);
-            for k in 0..5 {
-                let row = egui::Rect::from_min_max(egui::pos2(x0 + k as f32, y0 + k as f32), egui::pos2(x0 + 9.0 - k as f32, y0 + k as f32 + 1.0));
-                ui.painter().rect_filled(row, 0.0, tri);
-            }
+            // The document list's button (#406): CASTOR's flat button at the strip's right end, as tall as a tab, a
+            // pale outline at rest, `sunken` on hover, `pressed` while pressed or open, the ribbon's chevron.
+            let hit = egui::Rect::from_min_size(egui::pos2(strip.right() - dpi::s(TAB_LIST_W + 4.0), strip.top() + dpi::s(TAB_TOP)), egui::vec2(dpi::s(TAB_LIST_W), dpi::s(TAB_H)));
             // The documents sorted by title, each with a small window
             // image, none marked; no «Окна...» (VM: MFC adds it to a
-            // «Window» menu only, which this ribbon has not). An MFC popup
-            // at the button's left under it; the button lit 15 px, hot
-            // (255, 244, 202) → (255, 220, 122), pressed or open (252, 151, 61)
-            // → (254, 181, 91) (VM).
+            // «Window» menu only, which this ribbon has not). A popup
+            // at the button's left under it.
             let list_id = ui.id().with("fv_doc_list");
             let btn = ui.interact(hit, list_id.with("btn"), egui::Sense::click());
             self.focus_other.push(hit);
@@ -885,22 +884,16 @@ impl App {
             if btn.clicked() && !list_keys.2 {
                 open = if open.is_some() { None } else { Some(ui.ctx().cumulative_pass_nr()) };
             }
-            let lit = egui::Rect::from_min_size(egui::pos2(x0 - 3.0, (y0 + 2.0 - (dpi::s(15.0) / 2.0).ceil()).round()), egui::vec2(dpi::s(15.0), dpi::s(15.0)));
-            // Lit (15 px) when hot, pressed or open (L9.265's residual, VM).
-            if let Some((top, bottom)) = doc_menu_fill(open.is_some(), btn.is_pointer_button_down_on(), btn.hovered()) {
-                crate::lanes::gradient(ui.painter(), lit, top, bottom);
-                for k in 0..5 {
-                    let row = egui::Rect::from_min_max(egui::pos2(x0 + k as f32, y0 + k as f32), egui::pos2(x0 + 9.0 - k as f32, y0 + k as f32 + 1.0));
-                    ui.painter().rect_filled(row, 0.0, tri);
-                }
-            }
+            let fill = doc_menu_fill(&pal, open.is_some(), btn.is_pointer_button_down_on(), btn.hovered());
+            ui.painter().rect(hit.shrink(0.5), dpi::s(theme::RADIUS), fill, egui::Stroke::new(1.0f32, pal.border));
+            crate::ribbon::chevron(ui.painter(), hit.center(), dpi::s(3.5), 0, egui::Stroke::new(1.5f32, pal.icon));
             if let Some(serial) = open {
                 let mut order = members.clone();
                 order.sort_by_key(|&i| self.docs[i].title().to_lowercase());
                 let window = |p: &egui::Painter, r: egui::Rect, _c: egui::Color32| {
                     let w = egui::Rect::from_center_size(r.center(), egui::vec2(12.0, 10.0));
-                    p.rect_stroke(w, 0.0, egui::Stroke::new(1.0f32, egui::Color32::from_gray(110)));
-                    p.rect_filled(egui::Rect::from_min_max(w.left_top(), egui::pos2(w.left() + 3.0, w.bottom())), 0.0, egui::Color32::from_rgb(70, 130, 110));
+                    p.rect_stroke(w, 0.0, egui::Stroke::new(1.0f32, pal.muted));
+                    p.rect_filled(egui::Rect::from_min_max(w.left_top(), egui::pos2(w.left() + 3.0, w.bottom())), 0.0, pal.accent);
                 };
                 let n = order.len();
                 if n > 0 && (list_keys.0 || list_keys.1) {
@@ -912,14 +905,14 @@ impl App {
                     });
                 }
                 if let (Some(h), true) = (hot, list_keys.0 || list_keys.1) {
-                    crate::popmenu::reveal(ui.ctx(), list_id.with(serial), lit.left_bottom(), Some(lit.top()), h as f32 * crate::popmenu::row_pitch(), crate::popmenu::row_pitch());
+                    crate::popmenu::reveal(ui.ctx(), list_id.with(serial), hit.left_bottom(), Some(hit.top()), h as f32 * crate::popmenu::row_pitch(), crate::popmenu::row_pitch());
                 }
                 if list_keys.2 {
                     activate = hot.and_then(|h| order.get(h).copied());
                 }
-                let area = egui::Area::new(list_id.with(serial)).kind(egui::UiKind::Menu).order(egui::Order::Foreground).fixed_pos(lit.left_bottom() - egui::vec2(0.0, 1.0)).constrain_to(crate::popmenu::bounds(ui.ctx(), lit.left_bottom())).show(ui.ctx(), |ui| {
+                let area = egui::Area::new(list_id.with(serial)).kind(egui::UiKind::Menu).order(egui::Order::Foreground).fixed_pos(hit.left_bottom() - egui::vec2(0.0, 1.0)).constrain_to(crate::popmenu::bounds(ui.ctx(), hit.left_bottom())).show(ui.ctx(), |ui| {
                     crate::popmenu::mfc_frame(ui, |ui| {
-                        crate::popmenu::cut_to_screen(ui, list_id.with(serial), lit.left_bottom(), Some(lit.top()), |ui| {
+                        crate::popmenu::cut_to_screen(ui, list_id.with(serial), hit.left_bottom(), Some(hit.top()), |ui| {
                             for (k, i) in order.iter().copied().enumerate() {
                                 if crate::popmenu::mark_item_icon(ui, &self.docs[i].title(), None, true, None, hot == Some(k), Some(&window)).clicked() {
                                     activate = Some(i);
@@ -963,7 +956,7 @@ impl App {
             // Off the strip: the outline of where it would go (4 px).
             if !strip.contains(at) {
                 if let Some((_, r)) = self.drop_preview(i, at) {
-                    crate::views::halftone(ui.ctx(), r, Some(4.0));
+                    crate::views::drag_outline(ui.ctx(), r, Some(4.0));
                 }
             }
         }
@@ -1496,17 +1489,15 @@ fn one_press_per_pass(mut raw: egui::RawInput) -> Vec<egui::RawInput> {
         .collect()
 }
 
-/// The document menu button's face (VM): hot (255, 244, 202) → (255, 220,
-/// 122) under the pointer, (252, 151, 61) → (254, 181, 91) while pressed or
-/// while its list is open; none otherwise.
-fn doc_menu_fill(open: bool, down: bool, hot: bool) -> Option<(egui::Color32, egui::Color32)> {
-    let c = egui::Color32::from_rgb;
+/// The document list button's fill (design 4): `window` at rest, `sunken` under the pointer, `pressed` while pressed
+/// or while its list is open.
+fn doc_menu_fill(pal: &theme::Palette, open: bool, down: bool, hot: bool) -> egui::Color32 {
     if open || down {
-        Some((c(252, 151, 61), c(254, 181, 91)))
+        pal.pressed
     } else if hot {
-        Some((c(255, 244, 202), c(255, 220, 122)))
+        pal.sunken
     } else {
-        None
+        pal.window
     }
 }
 
@@ -5724,7 +5715,7 @@ mod window_tests {
         let _ = ctx.run(Default::default(), |_| {});
         let measure = |t: &str, size: f32| ctx.fonts(|f| f.layout_no_wrap(t.to_owned(), egui::FontId::proportional(size), egui::Color32::BLACK).size().x);
         let room = 162.0 - TAB_TEXT_LEFT - TAB_CLOSE_ROOM;
-        let short = tab_name_fit(&ctx, "demo.cfg", 12.0, room);
+        let short = tab_name_fit(&ctx, "demo.cfg", 12.0, room, false);
         assert_eq!((short.text.as_str(), short.size, short.cut), ("demo.cfg", 12.0, false));
         // A little too wide: it shrinks and shows whole.
         let mut name = String::from("a_record_");
@@ -5734,12 +5725,12 @@ mod window_tests {
         let name = name.as_str();
         let w12 = measure(name, 12.0);
         assert!(w12 > room && w12 < room / 0.9, "the sample is a little too wide: {w12} in {room}");
-        let shrunk = tab_name_fit(&ctx, name, 12.0, room);
+        let shrunk = tab_name_fit(&ctx, name, 12.0, room, false);
         assert!(!shrunk.cut && shrunk.size < 12.0 && shrunk.size >= 12.0 * 0.85, "{shrunk:?}");
         assert!(measure(&shrunk.text, shrunk.size) <= room);
         // Far too wide: cut with "…" at 85 %, and it fits.
         let long = "a_very_long_record_name_of_a_substation_fault_2026-12-09.cfg";
-        let cut = tab_name_fit(&ctx, long, 12.0, room);
+        let cut = tab_name_fit(&ctx, long, 12.0, room, false);
         assert!(cut.cut && cut.text.ends_with('…') && (cut.size - 12.0 * 0.85).abs() < 1e-3, "{cut:?}");
         assert!(measure(&cut.text, cut.size) <= room && cut.text.len() < long.len());
     }
@@ -8488,14 +8479,221 @@ mod window_tests {
         assert!(winframe::max_button().is_some(), "the dialog closed");
     }
 
+    /// The shapes of one frame at 1280 x 720 with the pointer at `at`, with `down` held.
+    fn strip_shapes(app: &mut App, ctx: &egui::Context, at: Pos2, down: bool) -> Vec<egui::Shape> {
+        let ev = vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: down, modifiers: Default::default() }];
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0))), time: Some(ctx.input(|i| i.time) + 0.05), events: if down { ev } else { vec![ev[0].clone()] }, ..Default::default() };
+        ctx.run(raw, |ctx| app.frame_ui(ctx)).shapes.into_iter().map(|c| c.shape).collect()
+    }
+
+    /// A plain-colour mesh of more than one colour over `r` and wider than `min_w`: a gradient fill.
+    fn has_gradient(shapes: &[egui::Shape], r: Rect, min_w: f32) -> bool {
+        shapes.iter().any(|s| match s {
+            egui::Shape::Mesh(m) => m.texture_id == egui::TextureId::default() && m.calc_bounds().intersects(r) && m.vertices.windows(2).any(|w| w[0].color != w[1].color) && m.calc_bounds().width() > min_w,
+            egui::Shape::Vec(v) => has_gradient(v, r, min_w),
+            _ => false,
+        })
+    }
+
+    /// Every shape, the groups flattened.
+    fn flat_shapes(shapes: &[egui::Shape], out: &mut Vec<egui::Shape>) {
+        for s in shapes {
+            match s {
+                egui::Shape::Vec(v) => flat_shapes(v, out),
+                other => out.push(other.clone()),
+            }
+        }
+    }
+
+    /// The colours a shape paints with (a fill, a stroke, a mesh's vertices).
+    fn shape_colors(s: &egui::Shape) -> Vec<egui::Color32> {
+        let solid = |m: &egui::epaint::ColorMode| if let egui::epaint::ColorMode::Solid(c) = m { *c } else { egui::Color32::TRANSPARENT };
+        match s {
+            egui::Shape::Rect(r) => vec![r.fill, r.stroke.color],
+            egui::Shape::Path(p) => vec![p.fill, solid(&p.stroke.color)],
+            egui::Shape::LineSegment { stroke, .. } => vec![solid(&stroke.color)],
+            egui::Shape::Mesh(m) => m.vertices.iter().map(|v| v.color).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The window as drawn at 1280 x 720, 100 %, the pointer at `at`: the pixels.
+    fn strip_pixels(app: &mut App, at: Pos2) -> raster::Canvas {
+        raster::crisp(|| raster::render_input(Vec2::new(1280.0, 720.0), 1.0, None, vec![vec![], vec![], vec![egui::Event::PointerMoved(at)], vec![]], |ctx| app.frame_ui(ctx)))
+    }
+
+    /// #406 / #407: neither the record tab strip nor the channel-area window draws a gradient or a frame in the
+    /// record's colour, in any state of the list button (rest, hover, pressed), with one tab group and
+    /// with two; and the button's face really takes the state's fill.
     #[test]
-    fn the_document_menu_button_is_lit_hot_pressed_and_open() {
-        assert_eq!(doc_menu_fill(false, false, false), None);
-        let hot = doc_menu_fill(false, false, true).unwrap();
-        let lit = doc_menu_fill(false, true, true).unwrap();
-        assert_eq!(hot.0, egui::Color32::from_rgb(255, 244, 202));
-        assert_eq!(lit.1, egui::Color32::from_rgb(254, 181, 91));
-        assert_eq!(doc_menu_fill(true, false, false), Some(lit));
+    fn the_tab_strip_and_the_channel_area_draw_no_gradient_or_coloured_frame() {
+        let pal = theme::palette();
+        for groups in [1usize, 2] {
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Demo);
+            w.idle(3);
+            if groups == 2 {
+                w.app.new_group_after(1, 0, true);
+                w.idle(3);
+            }
+            assert_eq!(w.app.group_count(), groups);
+            let ctx = egui::Context::default();
+            for _ in 0..3 {
+                strip_shapes(&mut w.app, &ctx, Pos2::new(5.0, 5.0), false);
+            }
+            let strips = w.app.mdi_strips.clone();
+            let btn = w.app.list_buttons[0];
+            let all = w.app.mdi_rects.iter().fold(Rect::NOTHING, |a, r| a.union(*r));
+            let tab_colors: Vec<egui::Color32> = app::TAB_COLORS.iter().map(|&(r, g, b)| egui::Color32::from_rgb(r, g, b)).collect();
+            for (name, at, down, face) in [("rest", Pos2::new(5.0, 5.0), false, pal.window), ("hover", btn.center(), false, pal.sunken), ("pressed", btn.center(), true, pal.pressed)] {
+                let shapes = strip_shapes(&mut w.app, &ctx, at, down);
+                // No gradient in a strip, of any width (the old list button's face was 15 pt wide); in the view
+                // area only a wide one counts (a lane's own narrow ramps are not the frame).
+                for (g, s) in strips.iter().enumerate() {
+                    assert!(!has_gradient(&shapes, *s, 0.0), "{groups} groups, {name}: a gradient in strip {g} {s:?}");
+                }
+                assert!(!has_gradient(&shapes, all, 40.0), "{groups} groups, {name}: a gradient over the MDI area");
+                let mut flat = Vec::new();
+                flat_shapes(&shapes, &mut flat);
+                // No shape in a record's colour but the 3 pt marker of a tab: nothing round the view.
+                for s in &flat {
+                    let Some(c) = shape_colors(s).into_iter().find(|c| tab_colors.contains(c)) else { continue };
+                    let in_strip = |r: Rect| strips.iter().any(|st| st.contains_rect(r));
+                    let ok = matches!(s, egui::Shape::Rect(r) if r.fill == c && r.stroke.is_empty() && r.rect.width() < dpi::s(4.0) && in_strip(r.rect));
+                    assert!(ok || !all.intersects(shape_bounds(s)), "{groups} groups, {name}: a shape in a record's colour {c:?} that is no tab marker: {s:?}");
+                }
+                // The button's face is the state's fill (the state was reached).
+                let on_btn = flat.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill == face && btn.expand(1.0).contains_rect(r.rect) && r.rect.width() > btn.width() - 3.0));
+                assert!(on_btn, "{groups} groups, {name}: no {face:?} face on the button {btn:?}");
+            }
+        }
+    }
+
+    /// Two tab groups: the front tab of the group that holds the active record is `checked` with an `accent`
+    /// outline; the other group's front tab is a plain `window` tab with a `line` outline and its name in semibold.
+    /// The active group on the left, and on the right.
+    #[test]
+    fn the_active_groups_front_tab_shows_and_the_others_is_plain() {
+        let pal = theme::palette();
+        for active_group in [0usize, 1] {
+            let mut w = Win::new();
+            w.ctx.set_fonts(app_fonts());
+            w.app.dispatch(app::Command::Demo);
+            w.idle(3);
+            w.app.new_group_after(1, 0, true);
+            w.idle(3);
+            assert_eq!(w.app.group_count(), 2);
+            let front = |app: &App, g: usize| app.group_front(g).expect("a front record");
+            let (f0, f1) = (front(&w.app, 0), front(&w.app, 1));
+            w.app.dispatch(app::Command::ActivateDoc(if active_group == 0 { f0 } else { f1 }));
+            let ctx = egui::Context::default();
+            ctx.set_fonts(app_fonts());
+            for _ in 0..3 {
+                strip_shapes(&mut w.app, &ctx, Pos2::new(5.0, 5.0), false);
+            }
+            let shapes = strip_shapes(&mut w.app, &ctx, Pos2::new(5.0, 5.0), false);
+            let mut flat = Vec::new();
+            flat_shapes(&shapes, &mut flat);
+            for (g, f) in [(0usize, f0), (1, f1)] {
+                let tab = w.app.doc_tab_rects[f];
+                assert!(tab.width() > 10.0, "group {g}: its front tab is drawn");
+                let rect_with = |pred: &dyn Fn(&egui::epaint::RectShape) -> bool| flat.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.rect == tab && pred(r)));
+                let semibold = flat.iter().any(|s| matches!(s, egui::Shape::Text(t) if tab.contains_rect(t.visual_bounding_rect().intersect(tab)) && tab.contains(t.pos) && t.galley.job.sections.iter().any(|sec| sec.format.font_id.family == egui::FontFamily::Name("bold".into()))));
+                if g == active_group {
+                    assert!(rect_with(&|r| r.fill == pal.checked), "active group {active_group}, group {g}: the front tab is checked");
+                    assert!(rect_with(&|r| r.stroke.color == pal.accent && r.stroke.width > 0.0), "active group {active_group}, group {g}: an accent outline");
+                    assert!(!semibold, "active group {active_group}, group {g}: the name is regular");
+                } else {
+                    assert!(rect_with(&|r| r.fill == pal.window), "active group {active_group}, group {g}: a plain window tab");
+                    assert!(!rect_with(&|r| r.stroke.color == pal.accent && r.stroke.width > 0.0), "active group {active_group}, group {g}: no accent outline");
+                    assert!(rect_with(&|r| r.stroke.color == pal.line && r.stroke.width > 0.0), "active group {active_group}, group {g}: an ordinary outline");
+                    assert!(semibold, "active group {active_group}, group {g}: the name is semibold");
+                }
+            }
+        }
+    }
+
+    /// The drag feedback (a tab dragged off the strip, a group edge dragged) is a thin `accent` outline or bar: no
+    /// dithered pattern (a mesh of 1 px dots), and the accent shape is drawn.
+    #[test]
+    fn the_drag_feedback_is_an_accent_outline_and_bar_not_a_halftone() {
+        let pal = theme::palette();
+        let r = Rect::from_min_size(Pos2::new(100.0, 100.0), Vec2::new(300.0, 200.0));
+        for frame in [Some(4.0), None] {
+            let ctx = egui::Context::default();
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0))), ..Default::default() };
+            let shapes: Vec<egui::Shape> = ctx.run(raw, |ctx| views::drag_outline(ctx, r, frame)).shapes.into_iter().map(|c| c.shape).collect();
+            let mut flat = Vec::new();
+            flat_shapes(&shapes, &mut flat);
+            assert!(!flat.iter().any(|s| matches!(s, egui::Shape::Mesh(_))), "{frame:?}: a dithered pattern");
+            assert!(flat.iter().any(|s| matches!(s, egui::Shape::Rect(q) if q.fill == pal.accent || (q.stroke.color == pal.accent && q.stroke.width > 0.0))), "{frame:?}: no accent shape");
+            assert!(flat.len() <= 2, "{frame:?}: a thin outline is one shape: {}", flat.len());
+        }
+    }
+
+    /// The painted bounds of a shape.
+    fn shape_bounds(s: &egui::Shape) -> Rect {
+        s.visual_bounding_rect()
+    }
+
+    /// Where the view meets the group's frame and the strip's line there is one rule, not a white channel between
+    /// two (#407's leftover margin), and nothing in a record's colour in it: the pixels at the group's left, right and
+    /// bottom edges and under the strip.
+    #[test]
+    fn the_view_meets_the_frame_and_the_strip_with_one_rule() {
+        let pal = theme::palette();
+        for groups in [1usize, 2] {
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Demo);
+            w.idle(3);
+            if groups == 2 {
+                w.app.new_group_after(1, 0, true);
+                w.idle(3);
+            }
+            let canvas = strip_pixels(&mut w.app, Pos2::new(5.0, 5.0));
+            let tab_colors: Vec<[u8; 3]> = app::TAB_COLORS.iter().map(|&(r, g, b)| [r, g, b]).collect();
+            let line = [pal.line.r(), pal.line.g(), pal.line.b()];
+            for g in 0..groups {
+                let (win, strip) = (w.app.mdi_rects[g], w.app.mdi_strips[g]);
+                let (top, bottom) = ((strip.bottom() + 1.0) as usize, (win.bottom() - 1.0) as usize);
+                let mid = (top + bottom) / 2;
+                // Each side of the view has one rule in its first 5 pixels: left, right (at mid height), bottom (at a
+                // column right of the tabs).
+                let left = win.left() as usize;
+                let right = win.right() as usize;
+                // A column past the tabs (an active tab's accent outline covers the strip's line under it).
+                let qx = (win.right() - 4.0 * dpi::s(TAB_LIST_W)) as usize;
+                let rules = |cells: Vec<[u8; 3]>| cells.into_iter().filter(|&c| c == line).count();
+                let l = rules((left..left + 5).map(|x| canvas.get(x, mid)).collect());
+                let r = rules((right - 5..right).map(|x| canvas.get(x, mid)).collect());
+                let b = rules((bottom - 4..bottom + 1).map(|y| canvas.get(qx, y)).collect());
+                assert_eq!((l, r, b), (1, 1, 1), "{groups} groups, group {g}: rules at the left, right, bottom edge");
+                // Under the strip's line: the rows below it.
+                let sy = (strip.bottom() - 1.0) as usize;
+                let t = rules((sy..sy + 5).map(|y| canvas.get(qx, y)).collect());
+                assert_eq!(t, 1, "{groups} groups, group {g}: under the strip there are {t} rules");
+                // No record colour in the first 4 pixels of the frame's sides and bottom, nor in 4 rows under the strip.
+                for y in (top..bottom).step_by(3) {
+                    for x in (left..left + 4).chain((win.right() as usize - 4)..win.right() as usize) {
+                        assert!(!tab_colors.contains(&canvas.get(x, y)), "{groups} groups, group {g}: a record's colour at {x},{y}");
+                    }
+                }
+                for x in (win.left() as usize..win.right() as usize).step_by(7) {
+                    for y in (sy + 1..sy + 5).chain(bottom - 3..bottom) {
+                        assert!(!tab_colors.contains(&canvas.get(x, y)), "{groups} groups, group {g}: a record's colour at {x},{y}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_document_menu_button_is_flat_hot_pressed_and_open() {
+        let p = theme::palette();
+        assert_eq!(doc_menu_fill(&p, false, false, false), p.window);
+        assert_eq!(doc_menu_fill(&p, false, false, true), p.sunken);
+        assert_eq!(doc_menu_fill(&p, false, true, true), p.pressed);
+        assert_eq!(doc_menu_fill(&p, true, false, false), p.pressed);
     }
 
     /// `FV_WINDOW_DUMP=<file.png> cargo test window_dump` renders the window
@@ -8861,6 +9059,10 @@ mod window_tests {
             }
             if pass == 2 && std::env::var("FV_WINDOW_STATE").is_ok_and(|v| v == "groups") && app.docs.len() > 1 {
                 app.new_group_after(1, 0, true);
+                // `FV_WINDOW_ACTIVE=<group>`: the active record is that group's front one.
+                if let Some(f) = std::env::var("FV_WINDOW_ACTIVE").ok().and_then(|v| v.parse::<usize>().ok()).and_then(|g| app.group_front(g)) {
+                    app.dispatch(app::Command::ActivateDoc(f));
+                }
             }
             if pass == 2 {
                 if let Some(b) = block.as_ref().and_then(|v| v.parse().ok().or_else(|| app.library.blocks.iter().position(|b| &b.name == v || &b.id == v))) {
@@ -8869,7 +9071,14 @@ mod window_tests {
                 }
             }
             pass += 1;
-            app.frame_ui(ctx)
+            app.frame_ui(ctx);
+            // `FV_WINDOW_DRAGOUT=x,y,w,h[,bar]`: the drag feedback (the outline, or with `bar` the bar) over that rect.
+            if let (true, Some(v)) = (pass > 2, std::env::var("FV_WINDOW_DRAGOUT").ok()) {
+                let n: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                if n.len() == 4 {
+                    views::drag_outline(ctx, Rect::from_min_size(Pos2::new(n[0], n[1]), Vec2::new(n[2], n[3])), if v.contains("bar") { None } else { Some(4.0) });
+                }
+            }
         };
         let c = match native {
             Some(native) => raster::render_native(size, native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), passes, paint),
