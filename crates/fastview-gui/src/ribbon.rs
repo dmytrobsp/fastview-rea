@@ -757,7 +757,8 @@ pub(crate) fn caption_buttons(ui: &mut egui::Ui) {
     let h = ui.available_height().max(s(22.0));
     let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
     ui.spacing_mut().item_spacing.x = 0.0;
-    let focused = ui.ctx().input(|i| i.viewport().focused.unwrap_or(true));
+    // An outside diagram window active keeps the main caption active (#156, decision 5).
+    let focused = ui.ctx().input(|i| i.viewport().focused.unwrap_or(true)) || crate::views::outside::active();
     for k in 0..3 {
         let (r, resp) = ui.allocate_exact_size(egui::vec2(caption_button_w(), h), egui::Sense::click());
         let close = k == 0;

@@ -222,9 +222,22 @@ pub fn swap_tabs<T: PartialEq + Copy>(order: &mut [T], a: T, b: T) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
     Docked,
+    /// In a window of its own drawn inside the main window: where outside windows are not made (Linux, macOS,
+    /// embedded viewports, a failed creation), and while a caption drag moves it (#156).
     Floating,
     /// Pinned off: a button on its edge's auto-hide strip.
     AutoHide,
+    /// In a native window of its own outside the main window, owned by it (Windows, #156; `views::outside`). Its
+    /// `float_rect` is the window's outer corner and client size in the main window's points from the main window's
+    /// client corner. Never stored: the workspace keeps the place it docks back to.
+    Outside,
+}
+
+impl Place {
+    /// In a window of its own (in the main window or outside it).
+    pub fn floats(self) -> bool {
+        matches!(self, Place::Floating | Place::Outside)
+    }
 }
 
 /// A docking pane's caption height: 20 px at 100 %, 29 / 33 on the VM at 125 / 150 % (MFC's caption from the system
@@ -330,15 +343,16 @@ impl Dockable {
         Vec2::new(crate::dpi::s(self.create.x), crate::dpi::s(self.create.y))
     }
 
-    /// A caption double-click (`0x100886dd`): floating → back to its dock,
-    /// docked → floating at its recent floating rect; ignored auto-hidden.
+    /// A caption double-click (`0x100886dd`): floating or outside → back to
+    /// its dock, docked → floating at its recent floating rect (outside on
+    /// Windows, `views::outside`); ignored auto-hidden.
     pub fn double_click(&mut self, origin: Pos2) {
         match self.place {
             Place::Docked => {
                 self.float_rect = Some(self.float_at(origin));
                 self.place = Place::Floating;
             }
-            Place::Floating => self.place = Place::Docked,
+            Place::Floating | Place::Outside => self.place = Place::Docked,
             Place::AutoHide => {}
         }
     }
@@ -718,7 +732,7 @@ impl Docks {
             }
             let n = &mut self[next];
             (n.spot, n.extent, n.gen, n.place, n.out, n.slide, n.order) = (r.spot, r.extent, n.gen + 1, r.place, r.out, r.slide, r.order);
-            if r.place == Place::Floating {
+            if r.place.floats() {
                 n.float_rect = r.float_rect;
             }
             self[root].spot = Spot::Tab(next);
@@ -778,7 +792,8 @@ impl Docks {
 /// and recent floating rect under `Workspace/<unit>/…`.
 pub fn store(unit: &str, d: &Dockable, v: &mut std::collections::HashMap<String, String>) {
     let place = match d.place {
-        Place::Docked => "docked",
+        // An outside window is never stored: after a restart the diagram is docked where it docks back to (#156).
+        Place::Docked | Place::Outside => "docked",
         Place::Floating => "floating",
         Place::AutoHide => "autohide",
     };

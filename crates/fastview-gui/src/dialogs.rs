@@ -1828,7 +1828,8 @@ impl Owner {
     pub fn active() -> Option<Owner> {
         // SAFETY: no arguments; the calling (UI) thread's active window.
         let h = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow() };
-        std::num::NonZeroIsize::new(h as isize).map(Owner)
+        // An outside diagram window active: the main window owns the dialog (#156).
+        std::num::NonZeroIsize::new(crate::views::outside::dialog_owner(h as isize)).map(Owner)
     }
 
     pub fn hwnd(&self) -> windows_sys::Win32::Foundation::HWND {

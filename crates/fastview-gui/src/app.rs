@@ -2221,6 +2221,8 @@ pub struct App {
     pub instance: Option<crate::instance::Server>,
     /// Printing: page setup, the dialogs and the preview.
     pub print: crate::print_ui::PrintUi,
+    /// The diagram windows outside the main window (#156).
+    pub outside: crate::views::outside::Outside,
 }
 
 /// Per-characteristic UI state (circle / differential diagram).
@@ -2499,6 +2501,7 @@ impl App {
             toast: (String::new(), f64::NEG_INFINITY),
             instance: None,
             print: Default::default(),
+            outside: Default::default(),
         };
         for p in app.plane_panes() {
             app.ensure_block_state(p);

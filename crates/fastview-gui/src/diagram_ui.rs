@@ -1204,8 +1204,19 @@ impl App {
         self.reset_planes(pane);
     }
 
-    /// The open diagram menu and the diagram dialogs, once per frame.
+    /// The open diagram menu and the diagram dialogs, once per frame. A menu opened in an outside window is drawn
+    /// in that window's pass ([`App::diagram_menu`]); the dialogs always in the main window (#156).
     pub fn diagram_overlays(&mut self, ctx: &egui::Context) {
+        if self.outside_diag_menu_here() {
+            self.diagram_menu(ctx);
+        }
+        self.pair_dialog_ui(ctx);
+        self.freq_dialog_ui(ctx);
+    }
+
+    /// The open diagram menu in the window whose pass `ctx` runs, and the press that closed one swallowed until
+    /// the buttons are up there.
+    pub(crate) fn diagram_menu(&mut self, ctx: &egui::Context) {
         if let Some(mut m) = self.diag.menu {
             let entries = self.menu_entries(&m);
             let out = popmenu::show(ctx, MENU_ID, &mut m.pm, &entries);
@@ -1220,8 +1231,6 @@ impl App {
         if self.diag.menu_eat && !ctx.input(|i| i.pointer.any_down()) {
             self.diag.menu_eat = false;
         }
-        self.pair_dialog_ui(ctx);
-        self.freq_dialog_ui(ctx);
     }
 
     /// Right-click / wheel bookkeeping shared by the windows: opens the

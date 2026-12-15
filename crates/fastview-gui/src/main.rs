@@ -1398,6 +1398,7 @@ impl App {
         self.diagram_panes(ctx);
         self.render_tab(ctx);
         self.track_copy_focus(ctx);
+        self.outside_lists_join();
         self.dialogs_ui(ctx);
         self.print_windows(ctx);
         self.keep_key_focus(ctx);
