@@ -85,6 +85,11 @@ impl<T> PaneMap<T> {
         }
     }
 
+    /// Drops `id`'s value; the old one back.
+    pub fn remove(&mut self, id: PaneId) -> Option<T> {
+        self.find(id).ok().map(|i| self.0.remove(i).1)
+    }
+
     pub fn clear(&mut self) {
         self.0.clear();
     }

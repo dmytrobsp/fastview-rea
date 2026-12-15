@@ -255,6 +255,15 @@ impl Panes {
         self.stamp.insert(p, next);
     }
 
+    /// Pane `p` goes (a copy removed, #156): the last activated of the others is the active one if it was.
+    pub fn forget(&mut self, p: PaneId) {
+        self.shown.remove(p);
+        self.stamp.remove(p);
+        if self.active == p {
+            self.active = self.stamp.iter().max_by_key(|(_, s)| **s).map_or(PaneId::first(p.kind), |(q, _)| q);
+        }
+    }
+
     /// The front tab among `members`: the most recently activated visible one.
     pub fn front(&self, members: impl IntoIterator<Item = PaneId>) -> Option<PaneId> {
         members.into_iter().filter(|&p| self.visible(p)).max_by_key(|&p| self.stamp.at(p).unwrap_or(0))
@@ -1910,8 +1919,10 @@ pub struct App {
     pub library_bundled: bool,
     /// A folder a command asked to open (the language template's); opened by the next frame.
     pub open_folder: Option<std::path::PathBuf>,
-    /// Each diagram's own state: its view, options, characteristics (#156).
+    /// Each diagram's own state: its view, options, characteristics and a copy's channels (#156).
     pub insts: PaneMap<crate::diaginst::DiagramInst>,
+    /// The copies made of each diagram type this run: the next copy's number follows (never reused).
+    pub copies_made: Vec<(Pane, u32)>,
     /// The diagram windows' menus and dialogs.
     pub diag: crate::diagram_ui::DiagState,
 
@@ -2350,6 +2361,7 @@ impl App {
             library_bundled,
             open_folder: None,
             insts,
+            copies_made: Vec::new(),
             diag: Default::default(),
             docs: Vec::new(),
             active: None,
@@ -3068,7 +3080,7 @@ impl App {
 
     /// The panes' part of the workspace into `v`: each pane's place, its visibility and when it was last activated,
     /// under its workspace name ([`PaneId::key`]; copies are not stored), the active tab and the tab order.
-    fn store_panes(&self, v: &mut HashMap<String, String>) {
+    pub(crate) fn store_panes(&self, v: &mut HashMap<String, String>) {
         self.docks.store_all(v);
         for p in self.docks.ids() {
             let Some(k) = p.key() else { continue };

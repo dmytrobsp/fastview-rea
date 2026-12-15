@@ -173,12 +173,14 @@ pub enum PageKind {
 }
 
 /// The pages of a job (`0x4054b0`): the checkboxes are Осциллограмма,
-/// Частотная, Векторная, Круговая, Дифференциальная.
-pub fn page_queue(ticks: [bool; 5], osc_pages: usize) -> Vec<PageKind> {
+/// Частотная, Векторная, Круговая, Дифференциальная. A ticked type prints its first diagram, then each of `copies`
+/// of that type (the shown ones), each on its own page (#156).
+pub fn page_queue(ticks: [bool; 5], osc_pages: usize, copies: &[PaneId]) -> Vec<PageKind> {
     let mut q: Vec<PageKind> = if ticks[0] { (0..osc_pages).map(PageKind::Osc).collect() } else { Vec::new() };
     for (t, p) in ticks[1..].iter().zip([PaneId::FREQUENCY, PaneId::VECTOR, PaneId::CIRCLE, PaneId::DIFFERENTIAL]) {
         if *t {
             q.push(PageKind::Diagram(p));
+            q.extend(copies.iter().filter(|c| c.kind == p.kind && c.n != 0).map(|&c| PageKind::Diagram(c)));
         }
     }
     q
@@ -395,7 +397,9 @@ impl App {
     /// The job of document `di` for `ticks`.
     fn print_job_ticked(&self, di: usize, dev: Device, setup: PageSetup, ticks: [bool; 5]) -> Job {
         let plan = self.osc_plan(di, &dev, &setup);
-        Job { di, dev, attrib_dpi: dev.dpi, setup, pages: page_queue(ticks, plan.pages), plan }
+        // The copies shown, in their order.
+        let copies: Vec<PaneId> = self.docks.ids().filter(|&p| p.n != 0 && self.panes.visible(p)).collect();
+        Job { di, dev, attrib_dpi: dev.dpi, setup, pages: page_queue(ticks, plan.pages, &copies), plan }
     }
 
     /// The print window's job (Windows, #263 §4.3): document `serial` (`None`: gone) on the window's page `dev` (its
@@ -1494,8 +1498,8 @@ mod tests {
 
     #[test]
     fn queue_order_and_setup_persistence() {
-        assert_eq!(page_queue([true, true, false, true, true], 2), [PageKind::Osc(0), PageKind::Osc(1), PageKind::Diagram(PaneId::FREQUENCY), PageKind::Diagram(PaneId::CIRCLE), PageKind::Diagram(PaneId::DIFFERENTIAL)]);
-        assert!(page_queue([false; 5], 3).is_empty());
+        assert_eq!(page_queue([true, true, false, true, true], 2, &[]), [PageKind::Osc(0), PageKind::Osc(1), PageKind::Diagram(PaneId::FREQUENCY), PageKind::Diagram(PaneId::CIRCLE), PageKind::Diagram(PaneId::DIFFERENTIAL)]);
+        assert!(page_queue([false; 5], 3, &[]).is_empty());
         let mut v = std::collections::HashMap::new();
         let s = PageSetup { margins: [1000, 1500, 2000, 2500], portrait: false, at_100: false };
         s.store(&mut v);

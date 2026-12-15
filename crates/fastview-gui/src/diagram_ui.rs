@@ -8,6 +8,7 @@
 //! box zoom or egui legend — only the original's (z, ox, oy) model.
 
 use crate::app::{App, ChanKey, Doc, Pane, PaneId};
+use crate::diaginst::Shown;
 use crate::i18n::{tr, tr_args};
 use crate::diagram::{self as dg, ChanPair, DiagCmd, MenuChan, PlaneView, WheelAct};
 use crate::popmenu::{self, Entry, PopMenu};
@@ -368,6 +369,16 @@ fn chan_flag(d: &Doc, w: Window, c: &DChan) -> bool {
     }
 }
 
+/// Whether a diagram shows a channel: the record's flag for the first diagram of its type, a copy's own choice
+/// for a copy.
+fn shown_flag(sh: &Shown, c: &DChan) -> bool {
+    match (c.analog, c.computed) {
+        (Some(i), _) => sh.analog(i),
+        (_, Some(j)) => sh.computed(j),
+        _ => false,
+    }
+}
+
 fn set_chan_flag(d: &mut Doc, w: Window, c: &DChan, v: bool) {
     if let Some(i) = c.analog {
         let c = &mut d.chans[i];
@@ -487,10 +498,11 @@ fn diff_scale_range(d: &Doc, between: bool) -> std::ops::RangeInclusive<usize> {
 
 /// The largest |value| of the enabled differential pairs over `range`
 /// (`0x444391`–`0x44441b`: NaN skipped, 0 past the values).
-fn diff_scale_max(d: &Doc, range: std::ops::RangeInclusive<usize>) -> f64 {
+fn diff_scale_max(sh: Shown, range: std::ops::RangeInclusive<usize>) -> f64 {
+    let d = sh.d;
     let len = d.osc.sample_count();
     let mut m = 0.0f64;
-    for p in d.dif_pairs.iter().filter(|p| p.on) {
+    for p in sh.dif_pairs().iter().filter(|p| p.on) {
         if let (Some((dif, _)), Some((tor, _))) = (inst_by_name(d, &p.a), inst_by_name(d, &p.b)) {
             for k in range.clone().filter(|&k| k < len) {
                 for v in [tor(k), dif(k)] {
@@ -512,7 +524,9 @@ fn finite_or_origin(p: [f64; 2]) -> [f64; 2] {
     }
 }
 
-fn plane_loci(d: &Doc, diff: bool, between: bool) -> Vec<Locus> {
+/// The loci of a plane as diagram `sh` shows the record.
+fn plane_loci(sh: Shown, diff: bool, between: bool) -> Vec<Locus> {
+    let d = sh.d;
     let mut out = Vec::new();
     let range = circle_range(d, between);
     // The marks use the cursors as they are: past the values, the origin.
@@ -523,7 +537,7 @@ fn plane_loci(d: &Doc, diff: bool, between: bool) -> Vec<Locus> {
     if diff {
         // `0x4457a0`: (Iторм, Iдиф) of every enabled pair, the same range
         // as the circle's, the Iдиф channel's colour, one scale.
-        for p in d.dif_pairs.iter().filter(|p| p.on) {
+        for p in sh.dif_pairs().iter().filter(|p| p.on) {
             if let (Some((dif, col)), Some((tor, _))) = (inst_by_name(d, &p.a), inst_by_name(d, &p.b)) {
                 let f = |k| [inst(&tor, k), inst(&dif, k)];
                 let pair_units = Some([shown_by_name(d, &p.a), shown_by_name(d, &p.b)]);
@@ -540,7 +554,7 @@ fn plane_loci(d: &Doc, diff: bool, between: bool) -> Vec<Locus> {
         out.push(Locus { name, unit, color, power, pts: range.clone().map(g).collect(), c1: f(k1), c2: f(k2), markers, pair_units: None });
     };
     for (i, ch) in d.osc.analog.iter().enumerate() {
-        if d.chans[i].on_circle {
+        if sh.analog(i) {
             // The phasor cache holds the values read through the shown factor (`0x428490`).
             let ph = &d.analysis.phasors[i];
             // The scale by the canonical unit, "" in ADC mode (→ power).
@@ -549,7 +563,7 @@ fn plane_loci(d: &Doc, diff: bool, between: bool) -> Vec<Locus> {
             push(ch.id.clone(), unit, d.chans[i].color, !dg::is_ohm(canon), true, &|k| ph.get(k).map_or([0.0, 0.0], |z| [z.re, z.im]));
         }
     }
-    for (j, c) in d.computed.iter().enumerate().filter(|(_, c)| c.on_circle) {
+    for (j, c) in d.computed.iter().enumerate().filter(|(j, _)| sh.computed(*j)) {
         let series = |k: usize| {
             if k >= len {
                 return [0.0, 0.0];
@@ -567,7 +581,7 @@ fn plane_loci(d: &Doc, diff: bool, between: bool) -> Vec<Locus> {
     }
     // R/X pairs: instantaneous values (`0x426020`: 0 past the values or
     // NaN, per coordinate), the Ω scale, the R channel's unit, no marks.
-    for p in d.rx_pairs.iter().filter(|p| p.on) {
+    for p in sh.rx_pairs().iter().filter(|p| p.on) {
         if let (Some((r, col)), Some((x, _))) = (inst_by_name(d, &p.a), inst_by_name(d, &p.b)) {
             push(p.legend_label(), shown_by_name(d, &p.a), col, false, false, &|k| [inst(&r, k), inst(&x, k)]);
         }
@@ -959,54 +973,53 @@ impl App {
         self.diag.menu = Some(OpenMenu { pane, kind, pm: PopMenu::new(self.diag.serial, pos) });
     }
 
-    fn menu_chans(&self, w: Window) -> Vec<MenuChan> {
-        let Some(d) = self.active_doc() else { return Vec::new() };
+    fn menu_chans(&self, pane: PaneId) -> Vec<MenuChan> {
+        let w = Window::of(pane.kind);
+        let Some(sh) = self.shown(pane) else { return Vec::new() };
+        let d = sh.d;
         doc_chans(d)
             .iter()
             .enumerate()
             // The circle's list (`0x43d2a5`) skips pending (bit 14) channels.
             .filter(|(_, c)| if w == Window::Circle { !c.computed.is_some_and(|j| d.computed[j].formula == crate::merge_ui::PENDING) } else { listed(w, c) })
-            .map(|(idx, c)| MenuChan { idx, name: c.name.clone(), unit: c.unit.clone(), on: chan_flag(d, w, c) })
+            .map(|(idx, c)| MenuChan { idx, name: c.name.clone(), unit: c.unit.clone(), on: shown_flag(&sh, c) })
             .collect()
     }
 
-    /// The Каналы submenu of a window.
-    fn channels_entries(&self, w: Window) -> Vec<Entry<DiagCmd>> {
-        let d = self.active_doc();
-        match w {
+    /// The Каналы submenu of diagram `pane`.
+    fn channels_entries(&self, pane: PaneId) -> Vec<Entry<DiagCmd>> {
+        let sh = self.shown(pane);
+        match Window::of(pane.kind) {
             Window::Circle => {
-                let pairs = d.map(|d| d.rx_pairs.clone()).unwrap_or_default();
-                let n = d.map_or(0, |d| d.chans.len() + d.computed.len());
-                dg::circle_channels_menu(d.is_some(), &self.menu_chans(w), n, &pairs)
+                let pairs = sh.map(|s| s.rx_pairs().to_vec()).unwrap_or_default();
+                let n = sh.map_or(0, |s| s.d.chans.len() + s.d.computed.len());
+                dg::circle_channels_menu(sh.is_some(), &self.menu_chans(pane), n, &pairs)
             }
-            Window::Diff => dg::diff_channels_menu(d.is_some(), &d.map(|d| d.dif_pairs.clone()).unwrap_or_default()),
-            _ => dg::simple_channels_menu(&self.menu_chans(w)),
+            Window::Diff => dg::diff_channels_menu(sh.is_some(), &sh.map(|s| s.dif_pairs().to_vec()).unwrap_or_default()),
+            _ => dg::simple_channels_menu(&self.menu_chans(pane)),
         }
     }
 
     fn angle_entries(&self, pane: PaneId) -> Vec<Entry<DiagCmd>> {
-        let flagged: Vec<String> = self
-            .active_doc()
-            .map(|d| doc_chans(d).iter().filter(|c| chan_flag(d, Window::Vector, c)).map(|c| c.name.clone()).collect())
-            .unwrap_or_default();
+        let flagged: Vec<String> = self.shown(pane).map(|sh| doc_chans(sh.d).iter().filter(|c| shown_flag(&sh, c)).map(|c| c.name.clone()).collect()).unwrap_or_default();
         dg::angle_menu(&flagged, self.opts(pane).vec_angle_ref.as_deref())
     }
 
     fn menu_entries(&self, m: &OpenMenu) -> Vec<Entry<DiagCmd>> {
         match m.kind {
-            MenuKind::Channels => self.channels_entries(m.win()),
+            MenuKind::Channels => self.channels_entries(m.pane),
             MenuKind::Angles => self.angle_entries(m.pane),
             MenuKind::Full => match m.win() {
                 Window::Circle | Window::Diff => {
                     let diff = m.win() == Window::Diff;
                     let (between, reset, readout) = self.plane_opts(m.pane);
-                    dg::plane_menu(diff, self.channels_entries(m.win()), reset, between, readout)
+                    dg::plane_menu(diff, self.channels_entries(m.pane), reset, between, readout)
                 }
                 Window::Vector => {
                     let o = self.opts(m.pane);
-                    dg::vector_menu(self.channels_entries(m.win()), self.angle_entries(m.pane), o.vec_show_values, o.vec_direction_only)
+                    dg::vector_menu(self.channels_entries(m.pane), self.angle_entries(m.pane), o.vec_show_values, o.vec_direction_only)
                 }
-                Window::Freq => dg::freq_menu(self.channels_entries(m.win())),
+                Window::Freq => dg::freq_menu(self.channels_entries(m.pane)),
             },
         }
     }
@@ -1019,17 +1032,24 @@ impl App {
             DiagCmd::ChannelsMenu => self.open_diag_menu(pane, MenuKind::Channels, at),
             DiagCmd::AngleMenu => self.open_diag_menu(pane, MenuKind::Angles, at),
             DiagCmd::CreatePairs => {
-                if let Some(d) = self.active_doc_mut() {
-                    d.purge_pairs();
+                // (A copy's own lists are kept clean by `choice_mut`.)
+                if pane.n == 0 {
+                    if let Some(d) = self.active_doc_mut() {
+                        d.purge_pairs();
+                    }
                 }
-                if let Some(d) = self.active_doc() {
-                    let pairs = if diff { d.dif_pairs.clone() } else { d.rx_pairs.clone() };
+                let _ = self.choice_mut(pane);
+                if let Some(sh) = self.shown(pane) {
+                    let d = sh.d;
+                    let pairs = if diff { sh.dif_pairs().to_vec() } else { sh.rx_pairs().to_vec() };
                     // Both combos open on their first channel (`0x4216b0`,
                     // CB_SETCURSEL 0), so «Добавить» is usable at once.
                     let first = doc_chans(d).into_iter().next().map(|c| c.name);
                     self.diag.pair_dlg = Some(PairDialog { pane, diff, pairs, a: first.clone(), b: first, sel: None, list_focus: false });
                 }
             }
+            // A copy's list commands change its own choice, never the record (#156).
+            DiagCmd::ShowAll(_) | DiagCmd::ToggleChan(_) | DiagCmd::TogglePair(_) if pane.n != 0 => self.copy_chan_cmd(pane, cmd),
             DiagCmd::ShowAll(on) => {
                 let Some(d) = self.active_doc_mut() else { return };
                 match w {
@@ -1107,11 +1127,13 @@ impl App {
                     self.plane_view(pane).pan(x_axis, delta, limit);
                 }
             }
-            // 36000+ (`0x48f8d0`): saved and modified even when unchanged.
+            // 36000+ (`0x48f8d0`): saved and modified even when unchanged (a copy's is its own).
             DiagCmd::AngleRef(r) => {
                 self.opts_mut(pane).vec_angle_ref = r;
-                if let Some(d) = self.active_doc_mut() {
-                    d.set.modified = true;
+                if pane.n == 0 {
+                    if let Some(d) = self.active_doc_mut() {
+                        d.set.modified = true;
+                    }
                 }
             }
             DiagCmd::ShowValues => {
@@ -1134,6 +1156,41 @@ impl App {
                     radios_on: o.freq_percent,
                 })
             }
+        }
+    }
+
+    /// A list command of copy `pane` on its own choice of the active record's channels and pairs (the record's own
+    /// commands are in [`App::diag_cmd`]): the same rules, nothing marked modified.
+    fn copy_chan_cmd(&mut self, pane: PaneId, cmd: DiagCmd) {
+        let w = Window::of(pane.kind);
+        let Some(d) = self.active_doc() else { return };
+        let chans = doc_chans(d);
+        let Some(c) = self.choice_mut(pane) else { return };
+        match cmd {
+            DiagCmd::ShowAll(on) if w == Window::Diff => c.dif_pairs.iter_mut().for_each(|p| p.on = on),
+            DiagCmd::ShowAll(on) => {
+                for ch in &chans {
+                    if !on || listed(w, ch) && !(w == Window::Circle && ch.pending) {
+                        c.on.insert(ch.name.clone(), on);
+                    }
+                }
+                if w == Window::Circle {
+                    c.rx_pairs.iter_mut().for_each(|p| p.on = on);
+                }
+            }
+            DiagCmd::ToggleChan(idx) => {
+                if let Some(ch) = chans.get(idx) {
+                    let v = c.on.get(&ch.name).copied().unwrap_or(false);
+                    c.on.insert(ch.name.clone(), !v);
+                }
+            }
+            DiagCmd::TogglePair(j) => {
+                let list = if w == Window::Diff { &mut c.dif_pairs } else { &mut c.rx_pairs };
+                if let Some(p) = list.get_mut(j) {
+                    p.on = !p.on;
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1248,13 +1305,14 @@ impl App {
                 draws.push(CharDraw { pal: ci % 9, op: geo.operate.shapes.clone(), rs: geo.reset.shapes.clone() });
             }
         }
-        let loci = self.active_doc().map(|d| plane_loci(d, diff, between)).unwrap_or_default();
+        let _ = self.choice_mut(pane);
+        let loci = self.shown(pane).map(|sh| plane_loci(sh, diff, between)).unwrap_or_default();
         let mut max = char_ext;
         let char_ext = char_ext[0].max(char_ext[1]);
         if diff {
             // The differential's scale over its own range (`0x4441b0`).
-            if let Some(d) = self.active_doc() {
-                max[0] = max[0].max(diff_scale_max(d, diff_scale_range(d, between)));
+            if let Some(sh) = self.shown(pane) {
+                max[0] = max[0].max(diff_scale_max(sh, diff_scale_range(sh.d, between)));
             }
         } else {
             for l in &loci {
@@ -1566,7 +1624,9 @@ impl App {
         let o = self.opts(pane);
         let (radians, dir_only, show_values) = (o.vec_radians, o.vec_direction_only, o.vec_show_values);
         let angle_ref = o.vec_angle_ref.clone();
-        let Some(d) = self.active_doc() else { return };
+        let _ = self.choice_mut(pane);
+        let Some(sh) = self.shown(pane) else { return };
+        let d = sh.d;
         let k = d.main_cursor;
         // The table's value cells stay empty until В1 has been placed (VM:
         // a record just opened, also after a quick-analysis run, shows the
@@ -1591,7 +1651,7 @@ impl App {
         };
         let shown: Vec<(String, String, Complex64, Color32, fvb_core::units::Shown)> = doc_chans(d)
             .into_iter()
-            .filter(|c| chan_flag(d, Window::Vector, c))
+            .filter(|c| shown_flag(&sh, c))
             .map(|c| {
                 let z = fvb_core::views::finite_or_zero(phasor_of(&c.name).unwrap_or_default());
                 (c.name, c.unit, z, c.color, c.shown)
@@ -1751,7 +1811,9 @@ impl App {
         self.window_menu_click(&resp, pane);
         let o = self.opts(pane);
         let (periods, percent, use_rms, harmonics) = (o.freq_periods.max(1), o.freq_percent, o.freq_use_rms, o.freq_harmonics);
-        let Some(d) = self.active_doc() else { return };
+        let _ = self.choice_mut(pane);
+        let Some(sh) = self.shown(pane) else { return };
+        let d = sh.d;
         let n = d.osc.samples_per_cycle().max(2);
         let pos = d.main_cursor;
         // NumHarmonics is capped at the Nyquist bin of the window.
@@ -1773,9 +1835,9 @@ impl App {
             pend: Option<usize>,
         }
         let chans: Vec<FreqChan> = (0..d.osc.analog.len())
-            .filter(|i| d.chans[*i].on_freq)
+            .filter(|i| sh.analog(*i))
             .map(|i| FreqChan { name: &d.osc.analog[i].id, color: d.chans[i].color, samples: d.shown_samples(i), file: Some(ChanKey::Analog(i)), own_rate: d.osc.analog[i].own_rate, pend: None })
-            .chain(d.computed.iter().enumerate().filter(|(j, c)| c.on_freq && !d.pending_digital(*j)).map(|(j, c)| match d.pending_of(j) {
+            .chain(d.computed.iter().enumerate().filter(|(j, _)| sh.computed(*j) && !d.pending_digital(*j)).map(|(j, c)| match d.pending_of(j) {
                 // A pasted analog lane too (`0x46fb1c` tests bit 1 only; clone,
                 // #133): the spectrum at the record's cursor index over the
                 // lane's own samples, its own rate's period.
@@ -2027,18 +2089,28 @@ impl App {
         match done {
             None => self.diag.pair_dlg = Some(dlg),
             Some(false) => {}
-            // The callers (`0x447041`, `0x43d6f1`) copy the list and mark the
-            // document modified on every IDOK.
-            Some(true) => {
-                if let Some(d) = self.active_doc_mut() {
-                    if dlg.diff {
-                        d.dif_pairs = dlg.pairs;
-                    } else {
-                        d.rx_pairs = dlg.pairs;
-                    }
-                    d.set.modified = true;
+            Some(true) => self.apply_pair_dialog(dlg),
+        }
+    }
+
+    /// OK of DIALOG 554: the callers (`0x447041`, `0x43d6f1`) copy the list into the record and mark it modified
+    /// on every IDOK; a copy's dialog sets the copy's own list, nothing marked (#156).
+    pub(crate) fn apply_pair_dialog(&mut self, dlg: PairDialog) {
+        if dlg.pane.n != 0 {
+            if let Some(c) = self.choice_mut(dlg.pane) {
+                if dlg.diff {
+                    c.dif_pairs = dlg.pairs;
+                } else {
+                    c.rx_pairs = dlg.pairs;
                 }
             }
+        } else if let Some(d) = self.active_doc_mut() {
+            if dlg.diff {
+                d.dif_pairs = dlg.pairs;
+            } else {
+                d.rx_pairs = dlg.pairs;
+            }
+            d.set.modified = true;
         }
     }
 
@@ -2103,7 +2175,7 @@ impl App {
 
     /// OK of DIALOG 353: the exchange as read, or the message with the
     /// dialog kept.
-    fn apply_freq_dialog(&mut self, mut dlg: FreqDialog) {
+    pub(crate) fn apply_freq_dialog(&mut self, mut dlg: FreqDialog) {
         let (n, r, f) = self.active_doc().map_or((usize::MAX, 0.0, 50.0), |d| (d.osc.sample_count(), d.osc.rate_r, d.osc.line_freq));
         match freq_exchange_field(&dlg.periods, &dlg.harmonics, n, r, f) {
             Ok((p, h)) => {
@@ -2948,7 +3020,7 @@ mod tests {
         h.app.diag.pair_dlg = None;
         h.app.active_doc_mut().unwrap().rx_pairs = pairs;
         let d = h.app.active_doc().unwrap();
-        let loci = plane_loci(d, false, false);
+        let loci = plane_loci(Shown::record(d, Pane::Circle), false, false);
         let l = loci.iter().find(|l| l.name == format!("{} {}", names[0], names[1])).expect("R X locus");
         assert!(!l.power && !l.pts.is_empty());
         for _ in 0..2 {
@@ -2958,7 +3030,7 @@ mod tests {
         // Disabled from the Каналы submenu: gone.
         h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::TogglePair(0), Pos2::ZERO);
         let label = format!("{} {}", names[0], names[1]);
-        assert!(plane_loci(h.app.active_doc().unwrap(), false, false).iter().all(|l| l.name != label));
+        assert!(plane_loci(Shown::record(h.app.active_doc().unwrap(), Pane::Circle), false, false).iter().all(|l| l.name != label));
     }
 
     /// A formula channel is listed on the circle pane by its unit like any
@@ -3009,7 +3081,7 @@ mod tests {
         assert_eq!(finite_or_origin([f64::NAN, 1.0]), [0.0, 0.0]);
         let names: Vec<String> = d.osc.analog.iter().take(2).map(|c| c.id.clone()).collect();
         d.rx_pairs.push(crate::diagram::ChanPair::new(names[0].clone(), names[1].clone()));
-        let loci = plane_loci(d, false, false);
+        let loci = plane_loci(Shown::record(d, Pane::Circle), false, false);
         let pair = loci.last().unwrap();
         assert!(!pair.markers && !pair.power);
         assert_eq!(pair.unit, d.osc.analog[0].shown_unit(), "the R channel's unit");
@@ -3052,7 +3124,7 @@ mod tests {
         let id = d.osc.analog[0].id.clone();
         // The point of sample k: the range's end is one past it (0x43a880).
         let at = |d: &Doc| {
-            let pts = plane_loci(d, false, false).into_iter().find(|l| l.name == id).unwrap().pts;
+            let pts = plane_loci(Shown::record(d, Pane::Circle), false, false).into_iter().find(|l| l.name == id).unwrap().pts;
             assert_eq!(pts.last(), Some(&[0.0, 0.0]), "the locus ends at the origin");
             pts[pts.len() - 2]
         };
@@ -3154,7 +3226,7 @@ mod tests {
         app.add_doc(doc);
         app.refresh_blocks();
         let names = |app: &App| -> Vec<String> {
-            app.menu_chans(Window::Vector).into_iter().map(|c| c.name).collect()
+            app.menu_chans(PaneId::VECTOR).into_iter().map(|c| c.name).collect()
         };
         assert_eq!(names(&app), ["Ua", "Ub", "Ia", "Ib", "Ic"]);
         let on = |app: &App| app.active_doc().unwrap().chans.iter().map(|c| c.on_vector).collect::<Vec<_>>();

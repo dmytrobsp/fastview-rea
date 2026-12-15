@@ -169,7 +169,7 @@ impl App {
                 self.pin_prepare(unit);
                 self.docks[unit].pin();
             }
-            Some(Cmd::Hide) => self.dispatch(Command::TogglePane(pane.kind)),
+            Some(Cmd::Hide) => self.dispatch(hide_command(pane)),
             _ => {}
         }
     }
@@ -1272,28 +1272,43 @@ impl App {
     /// unit, `0x414c30`; none in ADC mode). A digital channel never reaches a
     /// pane: the drag payload stops at `doc+0x1d8` (analog-kind records).
     pub fn drop_channels(&mut self, keys: &[ChanKey], pane: PaneId) {
+        // A copy's choice is its own: the same test, nothing marked (#156).
+        if pane.n != 0 {
+            let Some(d) = self.active_doc() else { return };
+            let name = |k: ChanKey| match k {
+                ChanKey::Analog(i) => Some(d.osc.analog[i].id.clone()),
+                ChanKey::Computed(j) => Some(d.computed[j].name.clone()),
+                ChanKey::Digital(_) => None,
+            };
+            let names: Vec<String> = keys.iter().filter(|&&k| drop_takes(d, k, pane.kind)).filter_map(|&k| name(k)).collect();
+            if let Some(c) = self.choice_mut(pane) {
+                for n in names {
+                    c.on.insert(n, true);
+                }
+            }
+            return;
+        }
         let Some(d) = self.active_doc_mut() else { return };
         let mut changed = false;
         for &k in keys {
-            let (pending, unit, flag) = match k {
-                ChanKey::Analog(i) if i < d.chans.len() => {
-                    let unit = if d.chans[i].adc_counts { String::new() } else { d.osc.analog[i].unit.to_lowercase() };
+            if !drop_takes(d, k, pane.kind) {
+                continue;
+            }
+            let [freq, vector, circle] = match k {
+                ChanKey::Analog(i) => {
                     let c = &mut d.chans[i];
-                    (false, unit, [&mut c.on_freq, &mut c.on_vector, &mut c.on_circle])
+                    [&mut c.on_freq, &mut c.on_vector, &mut c.on_circle]
                 }
-                ChanKey::Computed(j) if j < d.computed.len() && !d.pending_digital(j) => {
-                    let pending = d.computed[j].formula == crate::merge_ui::PENDING;
+                ChanKey::Computed(j) => {
                     let c = &mut d.computed[j];
-                    (pending, c.unit.trim().to_lowercase(), [&mut c.on_freq, &mut c.on_vector, &mut c.on_circle])
+                    [&mut c.on_freq, &mut c.on_vector, &mut c.on_circle]
                 }
-                _ => continue,
+                ChanKey::Digital(_) => continue,
             };
-            let [freq, vector, circle] = flag;
             let flag = match pane.kind {
                 Pane::Frequency => freq,
                 Pane::Vector => vector,
-                Pane::Circle if !pending && (unit == "ohm" || unit == "va") => circle,
-                _ => continue,
+                _ => circle,
             };
             if !*flag {
                 *flag = true;
@@ -2148,6 +2163,32 @@ pub fn is_pane_window_layer(l: egui::LayerId, panes: &[PaneId]) -> bool {
 /// Whether `l` is a slid-out auto-hidden group's window; `panes` every pane.
 pub fn is_slid_pane_layer(l: egui::LayerId, panes: &[PaneId]) -> bool {
     slid_pane_unit(l, panes).is_some()
+}
+
+/// What the pane menu's «Скрыть» on `pane` does: the type's toggle for its first diagram (as the ribbon's button,
+/// `0x475040`), that copy alone for a copy (#156).
+pub(crate) fn hide_command(pane: PaneId) -> Command {
+    if pane.n == 0 {
+        Command::TogglePane(pane.kind)
+    } else {
+        Command::HidePane(pane)
+    }
+}
+
+/// Whether a channel dropped on a diagram of type `kind` goes on it (`0x4415b0`, [`App::drop_channels`]): the
+/// vector and frequency diagrams take any analog-kind channel, the circle one only a channel of an Ohm / VA unit not
+/// pending a merge, the differential one none.
+fn drop_takes(d: &crate::app::Doc, k: ChanKey, kind: Pane) -> bool {
+    let (pending, unit) = match k {
+        ChanKey::Analog(i) if i < d.chans.len() => (false, if d.chans[i].adc_counts { String::new() } else { d.osc.analog[i].unit.to_lowercase() }),
+        ChanKey::Computed(j) if j < d.computed.len() && !d.pending_digital(j) => (d.computed[j].formula == crate::merge_ui::PENDING, d.computed[j].unit.trim().to_lowercase()),
+        _ => return false,
+    };
+    match kind {
+        Pane::Frequency | Pane::Vector => true,
+        Pane::Circle => !pending && (unit == "ohm" || unit == "va"),
+        Pane::Differential => false,
+    }
 }
 
 pub(crate) fn pane_title(p: Pane) -> String {
