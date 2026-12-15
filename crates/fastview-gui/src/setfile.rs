@@ -16,7 +16,7 @@
 //! question (`SaveModified`, not overridden except for `.sto`), and so does
 //! leaving the program, once per modified document.
 
-use crate::app::{App, ChanKey, Command, Doc, TimeUnit, ValueMode};
+use crate::app::{App, ChanKey, Command, Doc, PaneId, TimeUnit, ValueMode};
 use crate::comments::{Comment, CommentKind};
 use eframe::egui;
 use fvb_core::comtrade::{self, Encoding};
@@ -1173,30 +1173,32 @@ impl App {
     fn view_snap(&self) -> ViewSnap {
         let circle_sel = self.setfile.sync.as_ref().map(|s| s.1.circle.selected_block.clone()).unwrap_or_default();
         let diff_sel = self.setfile.sync.as_ref().map(|s| s.1.diff.selected_block.clone()).unwrap_or_default();
+        // The record's diagrams: the first of each type (a copy's options are its own, #156).
+        let (c, f, v, q) = (self.opts(PaneId::CIRCLE), self.opts(PaneId::DIFFERENTIAL), self.opts(PaneId::VECTOR), self.opts(PaneId::FREQUENCY));
         ViewSnap {
             circle: recset::PlaneChart {
-                sights_only: self.circle_between_cursors,
-                show_off: self.show_reset,
-                view_type: i32::from(self.circle_readout),
+                sights_only: c.circle_between_cursors,
+                show_off: c.circle_show_reset,
+                view_type: i32::from(c.circle_readout),
                 selected_block: circle_sel,
             },
             diff: recset::PlaneChart {
-                sights_only: self.diag.diff_between,
-                show_off: self.diag.diff_show_reset,
-                view_type: i32::from(self.diag.diff_values),
+                sights_only: f.diff_between,
+                show_off: f.diff_show_reset,
+                view_type: i32::from(f.diff_values),
                 selected_block: diff_sel,
             },
             vector: recset::VectorChart {
-                angle_in_radians: self.vec_radians,
-                only_direction: self.vec_direction_only,
-                show_angles_value: self.vec_show_values,
-                angle_channel: self.vec_angle_ref.clone().unwrap_or_default(),
+                angle_in_radians: v.vec_radians,
+                only_direction: v.vec_direction_only,
+                show_angles_value: v.vec_show_values,
+                angle_channel: v.vec_angle_ref.clone().unwrap_or_default(),
             },
             freq: recset::FrequencyChart {
-                num_periods: self.freq_periods as i32,
-                num_harmonics: self.freq_harmonics as i32,
-                show_persents: i32::from(!self.freq_percent),
-                use_rms: self.freq_use_rms,
+                num_periods: q.freq_periods as i32,
+                num_harmonics: q.freq_harmonics as i32,
+                show_persents: i32::from(!q.freq_percent),
+                use_rms: q.freq_use_rms,
             },
             y_analog: self.y_analog.round() as i32,
             ruler: i32::from(crate::persist::ruler_state(self.time_unit)),
@@ -1206,20 +1208,24 @@ impl App {
     }
 
     fn apply_view_snap(&mut self, s: &ViewSnap) {
-        self.circle_between_cursors = s.circle.sights_only;
-        self.show_reset = s.circle.show_off;
-        self.circle_readout = s.circle.view_type.clamp(0, 2) as u8;
-        self.diag.diff_between = s.diff.sights_only;
-        self.diag.diff_show_reset = s.diff.show_off;
-        self.diag.diff_values = s.diff.view_type != 0;
-        self.vec_radians = s.vector.angle_in_radians;
-        self.vec_direction_only = s.vector.only_direction;
-        self.vec_show_values = s.vector.show_angles_value;
-        self.vec_angle_ref = Some(s.vector.angle_channel.clone()).filter(|n| !n.is_empty());
-        self.freq_periods = s.freq.num_periods.max(1) as usize;
-        self.freq_harmonics = s.freq.num_harmonics.max(1) as usize;
-        self.freq_percent = s.freq.show_persents == 0;
-        self.freq_use_rms = s.freq.use_rms;
+        let c = self.opts_mut(PaneId::CIRCLE);
+        c.circle_between_cursors = s.circle.sights_only;
+        c.circle_show_reset = s.circle.show_off;
+        c.circle_readout = s.circle.view_type.clamp(0, 2) as u8;
+        let f = self.opts_mut(PaneId::DIFFERENTIAL);
+        f.diff_between = s.diff.sights_only;
+        f.diff_show_reset = s.diff.show_off;
+        f.diff_values = s.diff.view_type != 0;
+        let v = self.opts_mut(PaneId::VECTOR);
+        v.vec_radians = s.vector.angle_in_radians;
+        v.vec_direction_only = s.vector.only_direction;
+        v.vec_show_values = s.vector.show_angles_value;
+        v.vec_angle_ref = Some(s.vector.angle_channel.clone()).filter(|n| !n.is_empty());
+        let q = self.opts_mut(PaneId::FREQUENCY);
+        q.freq_periods = s.freq.num_periods.max(1) as usize;
+        q.freq_harmonics = s.freq.num_harmonics.max(1) as usize;
+        q.freq_percent = s.freq.show_persents == 0;
+        q.freq_use_rms = s.freq.use_rms;
         self.y_analog = s.y_analog as f32;
         self.time_unit = crate::persist::time_unit(s.ruler.clamp(0, 255) as u8).unwrap_or(TimeUnit::Milli);
         self.show_grid = s.grid;
@@ -2491,7 +2497,7 @@ mod tests {
             d.computed[0].mode = crate::app::ValueMode::Rms;
             d.reflag_computed(0);
         }
-        app.vec_show_values = !app.vec_show_values;
+        app.insts[PaneId::VECTOR].opts.vec_show_values = !app.insts[PaneId::VECTOR].opts.vec_show_values;
         app.track_settings();
         assert!(app.docs[di].set.modified);
         let cfg_before = std::fs::read(&cfg).unwrap();
@@ -2508,7 +2514,7 @@ mod tests {
         // A differential pair (Iдиф Ia, Iторм Ib) is stored as `doc+0x878`
         // holds it: BrakeCurr = Iторм, DiffCurr = Iдиф (L9.81).
         assert!(text.contains("BrakeCurr=\"Ib\" DiffCurr=\"Ia\""), "{text}");
-        let vec_shown = app.vec_show_values;
+        let vec_shown = app.insts[PaneId::VECTOR].opts.vec_show_values;
 
         let mut back = App::new();
         let bi = open(&mut back, &cfg);
@@ -2531,7 +2537,7 @@ mod tests {
         assert_eq!(d.comments[0].text, "уровень\r\nвторая");
         assert!(d.comments[0].locked);
         assert_eq!(d.comments[1].kind, CommentKind::Moment { pos: 100 });
-        assert_eq!(back.vec_show_values, vec_shown);
+        assert_eq!(back.insts[PaneId::VECTOR].opts.vec_show_values, vec_shown);
         assert!(!d.set.modified);
         let _ = std::fs::remove_dir_all(&dir);
         // An element on a channel the record lacks stays in its place in the

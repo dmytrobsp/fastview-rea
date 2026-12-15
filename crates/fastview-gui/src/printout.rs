@@ -895,12 +895,12 @@ impl App {
 
     fn paint_diagram(&mut self, ctx: &egui::Context, pane: PaneId) {
         egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| match pane.kind {
-            Pane::Frequency => self.frequency_ui(ui),
-            Pane::Vector => self.vector_ui(ui),
+            Pane::Frequency => self.frequency_ui(ui, pane),
+            Pane::Vector => self.vector_ui(ui, pane),
             Pane::Circle | Pane::Differential => {
                 // That plane's characteristics with its dimension.
                 self.switch_diagram(if pane.kind == Pane::Circle { fvb_core::model::Dimension::Ohm } else { fvb_core::model::Dimension::Dif });
-                self.plane_ui(ui);
+                self.plane_ui(ui, pane);
             }
         });
     }
@@ -1693,7 +1693,7 @@ mod tests {
                 c.on_vector = true;
             }
         }
-        app.vec_show_values = false;
+        app.insts[PaneId::VECTOR].opts.vec_show_values = false;
         let colour = app.docs[0].chans[0].color;
         app.docs[0].print_ticks = [false, false, true, false, false];
         let setup = PageSetup::default();
@@ -1735,7 +1735,7 @@ mod tests {
                 c.on_vector = true;
             }
         }
-        app.vec_show_values = false;
+        app.insts[PaneId::VECTOR].opts.vec_show_values = false;
         app.docs[0].print_ticks = [false, false, true, false, false];
         let setup = PageSetup::default();
         let dev = Device::sheet(&setup, 300.0);
@@ -1751,7 +1751,7 @@ mod tests {
         assert!(past(&app.render_page(&fonts, &job, 0, false)) > 0, "a real print lets the legend run onto the sheet");
         assert_eq!(past(&app.render_page(&fonts, &job, 0, true)), 0, "the preview's bitmap is R");
         // The table (values shown), wider than R: its left border is R's left + 6s.
-        app.vec_show_values = true;
+        app.insts[PaneId::VECTOR].opts.vec_show_values = true;
         let real = app.render_page(&fonts, &job, 0, false);
         let rows = (r.min.y as usize + 20 * s)..(r.max.y as usize - 4 * s);
         let leftmost = (0..real.w).find(|&x| rows.clone().filter(|&y| real.get(x, y) != [255, 255, 255]).count() > 8 * s);

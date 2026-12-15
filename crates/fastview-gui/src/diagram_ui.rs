@@ -35,16 +35,6 @@ impl Window {
             Pane::Frequency => Window::Freq,
         }
     }
-
-    /// Its diagram type.
-    pub fn kind(self) -> Pane {
-        match self {
-            Window::Vector => Pane::Vector,
-            Window::Circle => Pane::Circle,
-            Window::Diff => Pane::Differential,
-            Window::Freq => Pane::Frequency,
-        }
-    }
 }
 
 /// Which menu is open: the whole context menu, or one submenu popped from
@@ -156,45 +146,15 @@ pub fn freq_exchange_field(periods: &str, harmonics: &str, n: usize, r: f64, f: 
     Ok((p, h))
 }
 
+/// The diagram windows' menus and dialogs (each diagram's own state is its [`crate::diaginst::DiagramInst`]).
+#[derive(Default)]
 pub struct DiagState {
-    pub circle: PlaneView,
-    pub diff: PlaneView,
-    /// The differential window's own options (`Diff Chart`): SightsOnly,
-    /// ShowOffCharacteristics (on), ViewChannelType (boolean).
-    pub diff_between: bool,
-    pub diff_show_reset: bool,
-    pub diff_values: bool,
-    pub geom: [Option<PlaneGeom>; 2],
-    /// The circle / differential panes' toolbars: a wheel over one reaches
-    /// the plane (the pane's window procedure `0x436220` posts every
-    /// WM_MOUSEWHEEL on to its diagram window; the toolbar has no wheel
-    /// handler, so Windows hands its wheel to the pane).
-    pub toolbar: [Option<Rect>; 2],
     pub menu: Option<OpenMenu>,
     pub serial: u64,
     /// A press that dismissed a menu is swallowed until the buttons are up.
     pub menu_eat: bool,
     pub pair_dlg: Option<PairDialog>,
     pub freq_dlg: Option<FreqDialog>,
-}
-
-impl Default for DiagState {
-    fn default() -> Self {
-        DiagState {
-            circle: PlaneView::default(),
-            diff: PlaneView { initial_pending: true, ..Default::default() },
-            diff_between: false,
-            diff_show_reset: true,
-            diff_values: false,
-            geom: [None, None],
-            toolbar: [None, None],
-            menu: None,
-            serial: 0,
-            menu_eat: false,
-            pair_dlg: None,
-            freq_dlg: None,
-        }
-    }
 }
 
 const MENU_ID: &str = "fv_diag_menu";
@@ -864,26 +824,26 @@ fn tip2(desc: &str, title: &str) -> String {
 }
 
 impl App {
-    fn plane_opts(&self, diff: bool) -> (bool, bool, u8) {
-        if diff {
-            (self.diag.diff_between, self.diag.diff_show_reset, u8::from(self.diag.diff_values))
+    /// A plane's (between cursors, reset shown, readout) options.
+    fn plane_opts(&self, pane: PaneId) -> (bool, bool, u8) {
+        let o = self.opts(pane);
+        if pane.kind == Pane::Differential {
+            (o.diff_between, o.diff_show_reset, u8::from(o.diff_values))
         } else {
-            (self.circle_between_cursors, self.show_reset, self.circle_readout)
+            (o.circle_between_cursors, o.circle_show_reset, o.circle_readout)
         }
     }
 
-    fn plane_view(&mut self, diff: bool) -> &mut PlaneView {
-        if diff {
-            &mut self.diag.diff
-        } else {
-            &mut self.diag.circle
-        }
+    fn plane_view(&mut self, pane: PaneId) -> &mut PlaneView {
+        &mut self.insts[pane].view
     }
 
-    /// The buttons of TOOLBAR 550 / 552 / 553, top to bottom; `None` marks a
+    /// The buttons of TOOLBAR 550 / 552 / 553 of `pane`, top to bottom; `None` marks a
     /// separator.
-    fn toolbar_buttons(&self, w: Window) -> Vec<Option<ToolButton>> {
+    fn toolbar_buttons(&self, pane: PaneId) -> Vec<Option<ToolButton>> {
+        let w = Window::of(pane.kind);
         let diff = w == Window::Diff;
+        let o = self.opts(pane);
         match w {
             // 33012 / 33013 (`0x48f490` / `0x48f4f0`): enabled with a
             // document, checked only with one and the flag.
@@ -895,12 +855,12 @@ impl App {
                     None,
                     Some((Tool::Angles, tip2("diag-angle-ref", "diag-angle-ref"), DiagCmd::AngleMenu, None)),
                     None,
-                    Some((Tool::Values, tip2("diag-show-polar", "diag-show-polar"), DiagCmd::ShowValues, Some(doc && self.vec_show_values))),
-                    Some((Tool::Direction, tip2("dtool-dir-only", "diag-dir-only"), DiagCmd::DirectionOnly, Some(doc && self.vec_direction_only))),
+                    Some((Tool::Values, tip2("diag-show-polar", "diag-show-polar"), DiagCmd::ShowValues, Some(doc && o.vec_show_values))),
+                    Some((Tool::Direction, tip2("dtool-dir-only", "diag-dir-only"), DiagCmd::DirectionOnly, Some(doc && o.vec_direction_only))),
                 ]
             }
             Window::Circle | Window::Diff => {
-                let (between, reset, readout) = self.plane_opts(diff);
+                let (between, reset, readout) = self.plane_opts(pane);
                 let mut v = vec![
                     // 33014 … 33025, 33028.
                     Some((Tool::Channels, tip2("dtool-channels", "diag-channels"), DiagCmd::ChannelsMenu, None)),
@@ -938,7 +898,7 @@ impl App {
     /// buttons. Call before the window's contents.
     pub fn pane_toolbar(&mut self, ui: &mut egui::Ui, pane: PaneId) {
         let w = Window::of(pane.kind);
-        let buttons = self.toolbar_buttons(w);
+        let buttons = self.toolbar_buttons(pane);
         let doc = self.active_doc().is_some();
         let mut fire = None;
         // A 24 px strip, flat `window`.
@@ -987,11 +947,7 @@ impl App {
                 }
             }
         });
-        match w {
-            Window::Circle => self.diag.toolbar[0] = Some(bar.response.rect),
-            Window::Diff => self.diag.toolbar[1] = Some(bar.response.rect),
-            _ => {}
-        }
+        self.insts[pane].toolbar = Some(bar.response.rect);
         if let Some(c) = fire {
             let at = ui.ctx().pointer_latest_pos().unwrap_or_default();
             self.diag_cmd(pane, c, at);
@@ -1028,25 +984,28 @@ impl App {
         }
     }
 
-    fn angle_entries(&self) -> Vec<Entry<DiagCmd>> {
+    fn angle_entries(&self, pane: PaneId) -> Vec<Entry<DiagCmd>> {
         let flagged: Vec<String> = self
             .active_doc()
             .map(|d| doc_chans(d).iter().filter(|c| chan_flag(d, Window::Vector, c)).map(|c| c.name.clone()).collect())
             .unwrap_or_default();
-        dg::angle_menu(&flagged, self.vec_angle_ref.as_deref())
+        dg::angle_menu(&flagged, self.opts(pane).vec_angle_ref.as_deref())
     }
 
     fn menu_entries(&self, m: &OpenMenu) -> Vec<Entry<DiagCmd>> {
         match m.kind {
             MenuKind::Channels => self.channels_entries(m.win()),
-            MenuKind::Angles => self.angle_entries(),
+            MenuKind::Angles => self.angle_entries(m.pane),
             MenuKind::Full => match m.win() {
                 Window::Circle | Window::Diff => {
                     let diff = m.win() == Window::Diff;
-                    let (between, reset, readout) = self.plane_opts(diff);
+                    let (between, reset, readout) = self.plane_opts(m.pane);
                     dg::plane_menu(diff, self.channels_entries(m.win()), reset, between, readout)
                 }
-                Window::Vector => dg::vector_menu(self.channels_entries(m.win()), self.angle_entries(), self.vec_show_values, self.vec_direction_only),
+                Window::Vector => {
+                    let o = self.opts(m.pane);
+                    dg::vector_menu(self.channels_entries(m.win()), self.angle_entries(m.pane), o.vec_show_values, o.vec_direction_only)
+                }
                 Window::Freq => dg::freq_menu(self.channels_entries(m.win())),
             },
         }
@@ -1056,7 +1015,6 @@ impl App {
     pub fn diag_cmd(&mut self, pane: PaneId, cmd: DiagCmd, at: Pos2) {
         let w = Window::of(pane.kind);
         let diff = w == Window::Diff;
-        let gi = usize::from(diff);
         match cmd {
             DiagCmd::ChannelsMenu => self.open_diag_menu(pane, MenuKind::Channels, at),
             DiagCmd::AngleMenu => self.open_diag_menu(pane, MenuKind::Angles, at),
@@ -1112,58 +1070,68 @@ impl App {
                 }
             }
             DiagCmd::ShowReset => {
+                let o = self.opts_mut(pane);
                 if diff {
-                    self.diag.diff_show_reset = !self.diag.diff_show_reset;
+                    o.diff_show_reset = !o.diff_show_reset;
                 } else {
-                    self.show_reset = !self.show_reset;
+                    o.circle_show_reset = !o.circle_show_reset;
                 }
             }
             DiagCmd::BetweenCursors => {
+                let o = self.opts_mut(pane);
                 if diff {
-                    self.diag.diff_between = !self.diag.diff_between;
+                    o.diff_between = !o.diff_between;
                 } else {
-                    self.circle_between_cursors = !self.circle_between_cursors;
+                    o.circle_between_cursors = !o.circle_between_cursors;
                 }
             }
             DiagCmd::Readout(m) => {
+                let o = self.opts_mut(pane);
                 if diff {
-                    self.diag.diff_values = !self.diag.diff_values;
+                    o.diff_values = !o.diff_values;
                 } else {
                     // Mutually exclusive; clicking the checked one turns it off.
-                    self.circle_readout = if self.circle_readout == m { 0 } else { m };
+                    o.circle_readout = if o.circle_readout == m { 0 } else { m };
                 }
             }
             DiagCmd::Reload => self.reload_bases(),
             DiagCmd::Zoom(zin) => {
-                if let Some(g) = self.diag.geom[gi] {
-                    self.plane_view(diff).zoom(zin, g.char_max, |z| g.ppu_at(z), f64::from(dk()));
+                if let Some(g) = self.insts[pane].geom {
+                    self.plane_view(pane).zoom(zin, g.char_max, |z| g.ppu_at(z), f64::from(dk()));
                 }
             }
             DiagCmd::Pan(x_axis, delta) => {
-                if let Some(g) = self.diag.geom[gi] {
-                    let z = self.plane_view(diff).z;
+                if let Some(g) = self.insts[pane].geom {
+                    let z = self.plane_view(pane).z;
                     let limit = dg::max_pan(if x_axis { g.pan.0 } else { g.pan.1 }, z);
-                    self.plane_view(diff).pan(x_axis, delta, limit);
+                    self.plane_view(pane).pan(x_axis, delta, limit);
                 }
             }
             // 36000+ (`0x48f8d0`): saved and modified even when unchanged.
             DiagCmd::AngleRef(r) => {
-                self.vec_angle_ref = r;
+                self.opts_mut(pane).vec_angle_ref = r;
                 if let Some(d) = self.active_doc_mut() {
                     d.set.modified = true;
                 }
             }
-            DiagCmd::ShowValues => self.vec_show_values = !self.vec_show_values,
-            DiagCmd::DirectionOnly => self.vec_direction_only = !self.vec_direction_only,
+            DiagCmd::ShowValues => {
+                let o = self.opts_mut(pane);
+                o.vec_show_values = !o.vec_show_values;
+            }
+            DiagCmd::DirectionOnly => {
+                let o = self.opts_mut(pane);
+                o.vec_direction_only = !o.vec_direction_only;
+            }
             DiagCmd::FreqSettings => {
+                let o = self.opts(pane);
                 self.diag.freq_dlg = Some(FreqDialog {
                     pane,
-                    percent: self.freq_percent,
-                    use_rms: self.freq_use_rms,
-                    harmonics: self.freq_harmonics.to_string(),
-                    periods: self.freq_periods.to_string(),
+                    percent: o.freq_percent,
+                    use_rms: o.freq_use_rms,
+                    harmonics: o.freq_harmonics.to_string(),
+                    periods: o.freq_periods.to_string(),
                     fail: None,
-                    radios_on: self.freq_percent,
+                    radios_on: o.freq_percent,
                 })
             }
         }
@@ -1205,9 +1173,9 @@ impl App {
     }
 
     /// Right-click / wheel bookkeeping shared by the windows: opens the
-    /// whole menu on a right click unless a press is being swallowed. (The
-    /// windows' painters do not know their pane: the type's first one.)
-    fn window_menu_click(&mut self, resp: &egui::Response, w: Window) {
+    /// whole menu of `pane` on a right click unless a press is being swallowed.
+    fn window_menu_click(&mut self, resp: &egui::Response, pane: PaneId) {
+        let w = Window::of(pane.kind);
         // The vector (`0x48fc80`) and frequency (`0x46f2e0`) windows show
         // no menu without a document.
         if matches!(w, Window::Vector | Window::Freq) && self.active_doc().is_none() {
@@ -1215,34 +1183,32 @@ impl App {
         }
         if resp.secondary_clicked() && !self.diag.menu_eat {
             if let Some(p) = resp.interact_pointer_pos() {
-                self.open_diag_menu(PaneId::first(w.kind()), MenuKind::Full, p);
+                self.open_diag_menu(pane, MenuKind::Full, p);
             }
         }
     }
 
     // ---- circle / differential plane ----
 
-    /// The circle (`Ohm`) or differential (`Dif`) plane below the grid.
-    pub fn plane_ui(&mut self, ui: &mut egui::Ui) {
+    /// The circle (`Ohm`) or differential (`Dif`) plane of `pane` below the grid.
+    pub fn plane_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
         if self.active_doc().is_some_and(Doc::has_stale_pairs) {
             if let Some(d) = self.active_doc_mut() {
                 d.purge_pairs();
             }
         }
-        let diff = self.current_dimension() == fvb_core::model::Dimension::Dif;
-        let win = if diff { Window::Diff } else { Window::Circle };
-        let gi = usize::from(diff);
+        let diff = pane.kind == Pane::Differential;
         let full = ui.available_rect_before_wrap();
         let resp = ui.allocate_rect(full, egui::Sense::click());
-        let (between, show_reset, readout) = self.plane_opts(diff);
-        let view = *self.plane_view(diff);
+        let (between, show_reset, readout) = self.plane_opts(pane);
+        let view = *self.plane_view(pane);
         // Scroll bars take client area while zoomed (`0x437ca0`).
         let sb = dg::scroll_range(view.z);
         let client = if sb.is_some() { Rect::from_min_max(full.min, full.max - Vec2::splat(scroll_w())) } else { full };
         let painter = ui.painter_at(full);
         // White below the splitter's 5 rows, which the window keeps.
         painter.rect_filled(Rect::from_min_max(full.min + Vec2::new(0.0, splitter_rows()), full.max), 0.0, Color32::WHITE);
-        self.window_menu_click(&resp, win);
+        self.window_menu_click(&resp, pane);
         if client.width() < dpx(121.0) || client.height() < dpx(121.0) {
             // Too small to paint, the painter still runs its tail
             // (`0x445eb2` → `0x44611f`): the differential window's initial
@@ -1254,7 +1220,7 @@ impl App {
                 rect.min.y += splitter_rows();
                 let mut v = view;
                 v.push_lower_left(dg::max_pan(rect.width() as i32, v.z), dg::max_pan((rect.height() - ds(20.0)) as i32, v.z));
-                *self.plane_view(diff) = v;
+                *self.plane_view(pane) = v;
             }
             return;
         }
@@ -1278,7 +1244,7 @@ impl App {
                     char_ext[s] = char_ext[s].max(st.extent);
                 }
                 // Open polypoints are closed against the visible area.
-                let in_view = match self.char_view {
+                let in_view = match self.insts[pane].char_view {
                     Some(v) if fvb_core::geom::depends_on_view(ch) => Some(fvb_core::geom::build_geometry(ch, &st.figs, Some(v))),
                     _ => None,
                 };
@@ -1526,8 +1492,8 @@ impl App {
             let wx = |x: f32| f64::from(x - origin.x) / ppu;
             let wy = |y: f32| f64::from(origin.y - y) / ppu;
             let next = Some((wx(rect.left()), wy(rect.bottom()), wx(rect.right()), wy(rect.top())));
-            if next != self.char_view {
-                self.char_view = next;
+            if next != self.insts[pane].char_view {
+                self.insts[pane].char_view = next;
                 ui.ctx().request_repaint();
             }
         }
@@ -1540,17 +1506,17 @@ impl App {
             painter.rect_filled(Rect::from_min_size(client.max - Vec2::splat(1.0), Vec2::splat(1.0)), 0.0, crate::theme::SCROLL_TRACK);
             let hb = Rect::from_min_max(Pos2::new(full.left(), client.bottom()), Pos2::new(client.right(), full.bottom()));
             let vb = Rect::from_min_max(Pos2::new(client.right(), full.top()), Pos2::new(full.right(), client.bottom()));
-            if let Some(pos) = scrollbar(ui, hb, true, view.thumb_pos(true, lim.0, m), page, m, (MENU_ID, "h", gi)) {
+            if let Some(pos) = scrollbar(ui, hb, true, view.thumb_pos(true, lim.0, m), page, m, (MENU_ID, "h", pane)) {
                 view.scroll_to(true, pos, lim.0, m);
             }
-            if let Some(pos) = scrollbar(ui, vb, false, view.thumb_pos(false, lim.1, m), page, m, (MENU_ID, "v", gi)) {
+            if let Some(pos) = scrollbar(ui, vb, false, view.thumb_pos(false, lim.1, m), page, m, (MENU_ID, "v", pane)) {
                 view.scroll_to(false, pos, lim.1, m);
             }
         }
         // Wheel (`0x437ae0`): one step per WM_MOUSEWHEEL; wParam is
         // exactly MK_CONTROL / MK_SHIFT only with no mouse button held.
         let over_bar = ui.ctx().pointer_hover_pos().is_some_and(|p| {
-            self.diag.toolbar[gi].is_some_and(|r| r.contains(p)) && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
+            self.insts[pane].toolbar.is_some_and(|r| r.contains(p)) && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
         });
         if (resp.hovered() || over_bar) && self.diag.menu.is_none() {
             let (wheels, mods, buttons) = ui.input(|i| (crate::lanes::wheel_deltas(&i.events), i.modifiers, i.pointer.any_down()));
@@ -1575,16 +1541,16 @@ impl App {
         // the limits from the live window's client (`0x443620`).
         let printing = print_s().is_some();
         if diff && view.initial_pending {
-            let live = if printing { self.diag.geom[gi].map(|g| (dg::max_pan(g.pan.0, view.z), dg::max_pan(g.pan.1, view.z))) } else { Some(lim) };
+            let live = if printing { self.insts[pane].geom.map(|g| (dg::max_pan(g.pan.0, view.z), dg::max_pan(g.pan.1, view.z))) } else { Some(lim) };
             if let Some(l) = live {
                 view.push_lower_left(l.0, l.1);
                 ui.ctx().request_repaint();
             }
         }
-        *self.plane_view(diff) = view;
+        *self.plane_view(pane) = view;
         // The page's geometry is not the live window's.
         if !printing {
-            self.diag.geom[gi] = Some(PlaneGeom { w, h, pan, max, char_max: char_ext, gate });
+            self.insts[pane].geom = Some(PlaneGeom { w, h, pan, max, char_max: char_ext, gate });
         }
     }
 
@@ -1592,7 +1558,7 @@ impl App {
 
     /// Vector diagram (`0x490360`): no zoom, pan or wheel; options from the
     /// toolbar and MENU 355.
-    pub fn vector_ui(&mut self, ui: &mut egui::Ui) {
+    pub fn vector_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
         let avail = ui.available_rect_before_wrap();
         // A real print: the canvas is the sheet, R inside it, nothing clipped.
         let print_r = PRINT_R.with(std::cell::Cell::get);
@@ -1600,9 +1566,10 @@ impl App {
         let resp = ui.allocate_rect(avail, egui::Sense::click());
         let painter = if print_r.is_some() { ui.painter().clone() } else { ui.painter_at(full) };
         painter.rect_filled(full, 0.0, Color32::WHITE);
-        self.window_menu_click(&resp, Window::Vector);
-        let (radians, dir_only, show_values) = (self.vec_radians, self.vec_direction_only, self.vec_show_values);
-        let angle_ref = self.vec_angle_ref.clone();
+        self.window_menu_click(&resp, pane);
+        let o = self.opts(pane);
+        let (radians, dir_only, show_values) = (o.vec_radians, o.vec_direction_only, o.vec_show_values);
+        let angle_ref = o.vec_angle_ref.clone();
         let Some(d) = self.active_doc() else { return };
         let k = d.main_cursor;
         // The table's value cells stay empty until В1 has been placed (VM:
@@ -1778,20 +1745,21 @@ impl App {
     /// normalised to the channel's largest bin (bin 0 included), labels
     /// in percent of the fundamental (or RMS) or absolute, no grid, no zoom
     /// or pan. Geometry in device pixels at the print scale `s`.
-    pub fn frequency_ui(&mut self, ui: &mut egui::Ui) {
+    pub fn frequency_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
         let avail = ui.available_rect_before_wrap();
         let print_r = PRINT_R.with(std::cell::Cell::get);
         let full = print_r.unwrap_or(avail);
         let resp = ui.allocate_rect(avail, egui::Sense::click());
         let painter = if print_r.is_some() { ui.painter().clone() } else { ui.painter_at(full) };
         painter.rect_filled(full, 0.0, Color32::WHITE);
-        self.window_menu_click(&resp, Window::Freq);
-        let (periods, percent, use_rms) = (self.freq_periods.max(1), self.freq_percent, self.freq_use_rms);
+        self.window_menu_click(&resp, pane);
+        let o = self.opts(pane);
+        let (periods, percent, use_rms, harmonics) = (o.freq_periods.max(1), o.freq_percent, o.freq_use_rms, o.freq_harmonics);
         let Some(d) = self.active_doc() else { return };
         let n = d.osc.samples_per_cycle().max(2);
         let pos = d.main_cursor;
         // NumHarmonics is capped at the Nyquist bin of the window.
-        let k_max = self.freq_harmonics.min(n * periods / 2);
+        let k_max = harmonics.min(n * periods / 2);
         let f = d.osc.line_freq;
         // Only the diagram's own flag counts (`0x46fb1c`), not the lane's
         // visibility on the oscillogram.
@@ -1834,7 +1802,7 @@ impl App {
         let rot_font = font();
         let corr = fvb_core::freqcorr::of(&d.osc);
         // In print the panels tile the page by the screen pane's aspect.
-        let screen = self.pane_canvas.iter().find(|(p, _)| *p == crate::app::PaneId::FREQUENCY).map_or((0, 0), |(_, r)| (r.width() as i32, r.height() as i32));
+        let screen = self.pane_canvas.iter().find(|(p, _)| *p == pane).map_or((0, 0), |(_, r)| (r.width() as i32, r.height() as i32));
         let tl = if print_look().is_some() { g.print_tiling(chans.len(), k_max, screen) } else { g.screen_tiling(chans.len()) };
         // Pass 1: swatch and name under each panel's row; the x labels
         // (with several rows their rects are inverted: none).
@@ -2143,10 +2111,8 @@ impl App {
         let (n, r, f) = self.active_doc().map_or((usize::MAX, 0.0, 50.0), |d| (d.osc.sample_count(), d.osc.rate_r, d.osc.line_freq));
         match freq_exchange_field(&dlg.periods, &dlg.harmonics, n, r, f) {
             Ok((p, h)) => {
-                self.freq_percent = dlg.percent;
-                self.freq_use_rms = dlg.use_rms;
-                self.freq_periods = p;
-                self.freq_harmonics = h;
+                let o = self.opts_mut(dlg.pane);
+                (o.freq_percent, o.freq_use_rms, o.freq_periods, o.freq_harmonics) = (dlg.percent, dlg.use_rms, p, h);
             }
             Err((field, m)) => {
                 self.dlg.push_alert(m);
@@ -2650,12 +2616,12 @@ mod tests {
     fn the_vector_table_values_wait_for_the_first_vizir() {
         let mut app = App::new();
         app.dispatch(crate::app::Command::Demo);
-        app.vec_show_values = true;
+        app.insts[PaneId::VECTOR].opts.vec_show_values = true;
         app.active_doc_mut().unwrap().chans[3].on_vector = true;
         let texts = |app: &mut App| -> Vec<String> {
             let ctx = egui::Context::default();
             let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 500.0))), ..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.vector_ui(ui));
+                egui::CentralPanel::default().show(ctx, |ui| app.vector_ui(ui, PaneId::VECTOR));
             });
             out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect()
         };
@@ -2683,10 +2649,10 @@ mod tests {
     fn the_fundamentals_percent_label_is_painted_100() {
         let mut app = App::new();
         app.dispatch(crate::app::Command::Demo);
-        app.freq_percent = true;
-        app.freq_use_rms = false;
-        let periods = app.freq_periods.max(1);
-        let k_max = app.freq_harmonics;
+        app.insts[PaneId::FREQUENCY].opts.freq_percent = true;
+        app.insts[PaneId::FREQUENCY].opts.freq_use_rms = false;
+        let periods = app.insts[PaneId::FREQUENCY].opts.freq_periods.max(1);
+        let k_max = app.insts[PaneId::FREQUENCY].opts.freq_harmonics;
         // A channel and a cursor position where the original's label would read «100.0».
         let (i, pos) = {
             let d = app.active_doc().unwrap();
@@ -2705,7 +2671,7 @@ mod tests {
         d.main_cursor = pos;
         let ctx = egui::Context::default();
         let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 500.0))), ..Default::default() }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.frequency_ui(ui));
+            egui::CentralPanel::default().show(ctx, |ui| app.frequency_ui(ui, PaneId::FREQUENCY));
         });
         let texts: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
         assert!(texts.iter().any(|t| t == "100"), "the fundamental reads 100: {texts:?}");
@@ -2724,14 +2690,14 @@ mod tests {
         d.selection.insert(crate::app::ChanKey::Analog(0));
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
-        let periods = app.freq_periods.max(1);
+        let periods = app.insts[PaneId::FREQUENCY].opts.freq_periods.max(1);
         let d = app.active_doc_mut().unwrap();
         let n = d.osc.samples_per_cycle().max(2);
         let j = d.computed.iter().position(|c| c.formula == crate::merge_ui::PENDING).expect("the pasted lane");
         d.computed[j].on_freq = true;
         let name = format!("{}, %", d.computed[j].name);
         // A cursor position where the lane's spectrum is not empty.
-        let k_max = app.freq_harmonics.min(n * periods / 2).max(periods);
+        let k_max = app.insts[PaneId::FREQUENCY].opts.freq_harmonics.min(n * periods / 2).max(periods);
         let d = app.active_doc().unwrap();
         let pos = (n * periods..d.osc.sample_count())
             .find(|&pos| super::freq_bins(d, &d.computed[j].pending_own, None, d.pending_of(j).unwrap().pasted.rate, pos, periods, k_max)[periods] != 0.0)
@@ -2739,7 +2705,7 @@ mod tests {
         app.active_doc_mut().unwrap().main_cursor = pos;
         let ctx = egui::Context::default();
         let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 500.0))), ..Default::default() }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.frequency_ui(ui));
+            egui::CentralPanel::default().show(ctx, |ui| app.frequency_ui(ui, PaneId::FREQUENCY));
         });
         let texts: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
         assert!(texts.contains(&name), "the pasted lane's legend entry {name:?}: {texts:?}");
@@ -2803,8 +2769,8 @@ mod tests {
         d.selection.insert(crate::app::ChanKey::Analog(0));
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
-        app.freq_percent = false;
-        let periods = app.freq_periods.max(1);
+        app.insts[PaneId::FREQUENCY].opts.freq_percent = false;
+        let periods = app.insts[PaneId::FREQUENCY].opts.freq_periods.max(1);
         let d = app.active_doc_mut().unwrap();
         let j = d.computed.iter().position(|c| c.formula == crate::merge_ui::PENDING).expect("the pasted lane");
         d.pending_of_mut(j).unwrap().pasted.rate = 1234.0;
@@ -2813,7 +2779,7 @@ mod tests {
         let d = app.active_doc().unwrap();
         let rate = d.pending_of(j).unwrap().pasted.rate;
         let n = d.osc.period_of(rate).max(2);
-        let k_max = app.freq_harmonics.min(n * periods / 2).max(periods);
+        let k_max = app.insts[PaneId::FREQUENCY].opts.freq_harmonics.min(n * periods / 2).max(periods);
         let x = &d.computed[j].pending_own;
         let label = |v: f64| fvb_core::views::freq_label(v).trim().to_string();
         let mut found = None;
@@ -2832,7 +2798,7 @@ mod tests {
         let mut texts = Vec::new();
         for _ in 0..2 {
             let out = ctx.run(raw(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.frequency_ui(ui));
+                egui::CentralPanel::default().show(ctx, |ui| app.frequency_ui(ui, PaneId::FREQUENCY));
             });
             texts = out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
         }
@@ -2863,7 +2829,7 @@ mod tests {
         h.app.block_idx = b;
         h.app.ensure_block_state();
         h.frame(vec![], Default::default());
-        let g = h.app.diag.geom[0].as_ref().expect("the circle plane painted");
+        let g = h.app.insts[PaneId::CIRCLE].geom.as_ref().expect("the circle plane painted");
         assert_eq!(g.max[0], 64.0);
     }
 
@@ -2877,7 +2843,7 @@ mod tests {
         h.app.block_idx = b;
         h.app.ensure_block_state();
         h.frame(vec![], Default::default());
-        let g = h.app.diag.geom[0].as_ref().expect("the circle plane painted");
+        let g = h.app.insts[PaneId::CIRCLE].geom.as_ref().expect("the circle plane painted");
         assert!(g.max[0] > 0.0 && g.char_max == g.max[0], "the Ω extent: {:?}", g.max);
         assert_eq!(g.max[1], 0.0, "nothing on the power scale");
     }
@@ -2885,15 +2851,15 @@ mod tests {
     #[test]
     fn circle_wheel_pans_and_zooms_without_egui_plot() {
         let mut h = H::new(PaneId::CIRCLE);
-        assert!(h.app.diag.geom[0].is_some(), "the circle plane painted");
+        assert!(h.app.insts[PaneId::CIRCLE].geom.is_some(), "the circle plane painted");
         h.wheel(1.0, egui::Modifiers::NONE);
-        assert_eq!(h.app.diag.circle.oy, 2, "plain wheel up: oy + 2");
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view.oy, 2, "plain wheel up: oy + 2");
         h.wheel(-1.0, egui::Modifiers::SHIFT);
-        assert_eq!(h.app.diag.circle.ox, -2, "Shift+wheel down: ox − 2");
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view.ox, -2, "Shift+wheel down: ox − 2");
         // No block and no Ω locus: the Ω scale is infinite, no zoom
         // (`0x438b50`).
         h.wheel(1.0, egui::Modifiers::CTRL);
-        assert_eq!(h.app.diag.circle.z, 1.0, "no Ω locus: Ctrl+wheel cannot zoom");
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view.z, 1.0, "no Ω locus: Ctrl+wheel cannot zoom");
         let d = h.app.active_doc_mut().unwrap();
         let n = d.osc.sample_count();
         // Large enough that the characteristics fit the zoomed Ω scale.
@@ -2903,19 +2869,19 @@ mod tests {
         d.computed.push(z);
         h.frame(vec![], Default::default());
         h.wheel(1.0, egui::Modifiers::CTRL);
-        assert_eq!(h.app.diag.circle.z, 1.5, "Ctrl+wheel up: ×1.5");
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view.z, 1.5, "Ctrl+wheel up: ×1.5");
         h.wheel(-1.0, egui::Modifiers::CTRL);
-        assert_eq!((h.app.diag.circle.z, h.app.diag.circle.ox, h.app.diag.circle.oy), (1.0, 0, 0), "back to z = 1 resets the pans");
+        assert_eq!((h.app.insts[PaneId::CIRCLE].view.z, h.app.insts[PaneId::CIRCLE].view.ox, h.app.insts[PaneId::CIRCLE].view.oy), (1.0, 0, 0), "back to z = 1 resets the pans");
     }
 
     #[test]
     fn a_wheel_over_the_pane_toolbar_reaches_the_plane() {
         let mut h = H::new(PaneId::CIRCLE);
-        let at = h.app.diag.toolbar[0].expect("the circle toolbar drawn").center();
+        let at = h.app.insts[PaneId::CIRCLE].toolbar.expect("the circle toolbar drawn").center();
         let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1.0), modifiers: Default::default() };
         h.frame(vec![egui::Event::PointerMoved(at), ev], Default::default());
         h.frame(vec![], Default::default());
-        assert_eq!(h.app.diag.circle.oy, 2, "posted on to the plane (`0x436220`)");
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view.oy, 2, "posted on to the plane (`0x436220`)");
     }
 
     #[test]
@@ -2931,7 +2897,7 @@ mod tests {
     #[test]
     fn differential_starts_in_quadrant_one() {
         let h = H::new(PaneId::DIFFERENTIAL);
-        let v = h.app.diag.diff;
+        let v = h.app.insts[PaneId::DIFFERENTIAL].view;
         assert!(!v.initial_pending);
         assert!(v.oy > 0 && v.ox < 0, "origin pushed lower-left: {v:?}");
     }
@@ -2959,12 +2925,12 @@ mod tests {
         let mut h = H::new(PaneId::CIRCLE);
         let at = Pos2::ZERO;
         h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::Readout(2), at);
-        assert_eq!(h.app.circle_readout, 2);
+        assert_eq!(h.app.insts[PaneId::CIRCLE].opts.circle_readout, 2);
         h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::Readout(2), at);
-        assert_eq!(h.app.circle_readout, 0, "the checked readout turns off");
-        let reset = h.app.show_reset;
+        assert_eq!(h.app.insts[PaneId::CIRCLE].opts.circle_readout, 0, "the checked readout turns off");
+        let reset = h.app.insts[PaneId::CIRCLE].opts.circle_show_reset;
         h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::ShowReset, at);
-        assert_eq!(h.app.show_reset, !reset);
+        assert_eq!(h.app.insts[PaneId::CIRCLE].opts.circle_show_reset, !reset);
         // Circle «Показать все»: only Ohm / VA channels (the demo has A / V).
         h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::ShowAll(true), at);
         assert!(h.app.active_doc().unwrap().chans.iter().all(|c| !c.on_circle));
@@ -2992,7 +2958,7 @@ mod tests {
         for _ in 0..2 {
             h.frame(vec![], Default::default());
         }
-        assert!(h.app.diag.geom[0].unwrap().max[0] > 0.0);
+        assert!(h.app.insts[PaneId::CIRCLE].geom.unwrap().max[0] > 0.0);
         // Disabled from the Каналы submenu: gone.
         h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::TogglePair(0), Pos2::ZERO);
         let label = format!("{} {}", names[0], names[1]);
@@ -3136,21 +3102,21 @@ mod tests {
     #[test]
     fn frequency_settings_dialog_edits_a_copy_until_ok() {
         let mut h = H::new(PaneId::VECTOR);
-        assert!(h.app.freq_percent, "percent is the default");
+        assert!(h.app.insts[PaneId::FREQUENCY].opts.freq_percent, "percent is the default");
         h.app.diag_cmd(PaneId::FREQUENCY, DiagCmd::FreqSettings, Pos2::ZERO);
         h.app.diag.freq_dlg.as_mut().unwrap().percent = false;
         h.frame(vec![], Default::default());
-        assert!(h.app.diag.freq_dlg.is_some() && h.app.freq_percent, "not applied before OK");
+        assert!(h.app.diag.freq_dlg.is_some() && h.app.insts[PaneId::FREQUENCY].opts.freq_percent, "not applied before OK");
         let dlg = h.app.diag.freq_dlg.take().unwrap();
         h.app.apply_freq_dialog(FreqDialog { periods: "0".into(), ..dlg });
         let o = &h.app.active_doc().unwrap().osc;
         let max = o.sample_count() / (o.rate_r as usize / o.line_freq as usize);
         assert_eq!(h.app.dlg.alerts.front().map(|a| a.0.as_str()), Some(format!("Введіть ціле число від 1 до {max}.").as_str()), "the record's whole periods");
-        assert!(h.app.diag.freq_dlg.is_some() && h.app.freq_percent, "kept, nothing applied");
+        assert!(h.app.diag.freq_dlg.is_some() && h.app.insts[PaneId::FREQUENCY].opts.freq_percent, "kept, nothing applied");
         let dlg = h.app.diag.freq_dlg.take().unwrap();
         h.app.apply_freq_dialog(FreqDialog { periods: "2".into(), harmonics: "20".into(), ..dlg });
-        assert!(!h.app.freq_percent);
-        assert_eq!((h.app.freq_periods, h.app.freq_harmonics), (2, 20));
+        assert!(!h.app.insts[PaneId::FREQUENCY].opts.freq_percent);
+        assert_eq!((h.app.insts[PaneId::FREQUENCY].opts.freq_periods, h.app.insts[PaneId::FREQUENCY].opts.freq_harmonics), (2, 20));
         // Opened in absolute mode (`0x46ee20`): the two radios greyed.
         h.app.diag_cmd(PaneId::FREQUENCY, DiagCmd::FreqSettings, Pos2::ZERO);
         assert!(!h.app.diag.freq_dlg.as_ref().unwrap().radios_on);
@@ -3785,9 +3751,9 @@ mod tests {
                 }
                 app.docs[0].rx_pairs.push(ChanPair::new(names[0].clone(), names[1].clone()));
                 app.docs[0].dif_pairs.push(ChanPair::new(names[0].clone(), names[2].clone()));
-                app.vec_show_values = true;
-                app.circle_readout = 1;
-                app.diag.diff_values = true;
+                app.insts[PaneId::VECTOR].opts.vec_show_values = true;
+                app.insts[PaneId::CIRCLE].opts.circle_readout = 1;
+                app.insts[PaneId::DIFFERENTIAL].opts.diff_values = true;
             }
             app.view_width = 1700.0;
             app.view_rects = None;

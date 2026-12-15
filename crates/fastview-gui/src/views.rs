@@ -483,7 +483,7 @@ impl App {
                 self.pane_toolbar(ui, p);
                 egui::CentralPanel::default().frame(egui::Frame::none().inner_margin(egui::Margin { left: 1.0, right: 2.0, top: 1.0, bottom: 1.0 })).show_inside(ui, |ui| {
                     self.pane_canvas.push((p, ui.available_rect_before_wrap()));
-                    self.vector_ui(ui);
+                    self.vector_ui(ui, p);
                     self.pane_drop(ui, ui.max_rect(), p);
                     // A white column before the toolbar, as the plane's.
                     let m = ui.max_rect();
@@ -508,7 +508,7 @@ impl App {
             }
             Pane::Frequency => {
                 self.pane_canvas.push((p, ui.available_rect_before_wrap()));
-                self.frequency_ui(ui);
+                self.frequency_ui(ui, p);
                 self.pane_drop(ui, ui.max_rect(), p);
             }
         }
@@ -1589,7 +1589,7 @@ impl App {
             let client = egui::Rect::from_min_max(egui::pos2(outer.left() + 1.0, strip.top() + 1.0), egui::pos2(outer.right() - 2.0, outer.bottom() - 1.0));
             self.pane_canvas.push((pane, client));
             let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(client).layout(*ui.layout()));
-            self.plane_ui(&mut inner);
+            self.plane_ui(&mut inner, pane);
             ui.advance_cursor_after_rect(outer);
             let border = outer.with_max_x(outer.right() - 1.0);
             ui.painter().px_vline(border.right(), border.y_range(), egui::Stroke::new(1.0f32, egui::Color32::WHITE));

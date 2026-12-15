@@ -680,10 +680,12 @@ impl App {
         if d.codepage != cp {
             d.set.modified = true;
         }
-        // The vector diagram's angle reference follows its channel too.
+        // The vector diagrams' angle reference follows its channel too.
         for (old, new) in d.set_codepage(cp) {
-            if self.vec_angle_ref.as_deref() == Some(old.as_str()) {
-                self.vec_angle_ref = Some(new);
+            for i in self.insts.values_mut() {
+                if i.opts.vec_angle_ref.as_deref() == Some(old.as_str()) {
+                    i.opts.vec_angle_ref = Some(new.clone());
+                }
             }
         }
     }

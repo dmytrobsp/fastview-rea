@@ -106,6 +106,10 @@ impl<T> PaneMap<T> {
         self.0.iter().map(|(_, v)| v)
     }
 
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.0.iter_mut().map(|(_, v)| v)
+    }
+
     /// `id`'s value as a copy, none when it has none (a per-frame rect not drawn this frame).
     pub fn at(&self, id: PaneId) -> Option<T>
     where

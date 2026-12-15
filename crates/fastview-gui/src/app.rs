@@ -1936,11 +1936,9 @@ pub struct App {
     pub block_text: Option<String>,
     pub chars: HashMap<(usize, usize), CharState>,
     pub selected_char: Option<usize>,
-    pub show_reset: bool,
-    /// World rectangle the characteristic plot showed last frame; open
-    /// polypoints are closed against it (`fvb_core::geom::evaluate_in_view`).
-    pub char_view: Option<fvb_core::geom::View>,
-    /// Diagram windows' own state (zoom/pan, menus, dialogs).
+    /// Each diagram's own state: its view, options (#156).
+    pub insts: PaneMap<crate::diaginst::DiagramInst>,
+    /// The diagram windows' menus and dialogs.
     pub diag: crate::diagram_ui::DiagState,
 
     // documents
@@ -1984,23 +1982,6 @@ pub struct App {
     // formula editor
     /// «Добавить новую формулу» (DIALOG 359) while open.
     pub formula_dlg: Option<crate::formula_dlg::AddFormulaDlg>,
-
-    // vector diagram options (MENU 355)
-    pub vec_radians: bool,
-    pub vec_direction_only: bool,
-    pub vec_show_values: bool,
-    /// Vector-diagram angle reference channel (None = absolute angles).
-    pub vec_angle_ref: Option<String>,
-    /// Circle-diagram readout at cursor 1: 0 none, 1 Re ± jIm, 2 |·|∠.
-    pub circle_readout: u8,
-    /// Circle diagram: only the samples between the cursors (SightsOnly).
-    pub circle_between_cursors: bool,
-    /// Frequency diagram: periods in the window, harmonic count, percent
-    /// labels and percent of the true RMS instead of the fundamental.
-    pub freq_periods: usize,
-    pub freq_harmonics: usize,
-    pub freq_percent: bool,
-    pub freq_use_rms: bool,
 
     // analysis
     pub analysis_tab: AnalysisTab,
@@ -2393,8 +2374,7 @@ impl App {
             block_text: None,
             chars: HashMap::new(),
             selected_char: None,
-            show_reset: true,
-            char_view: None,
+            insts: PaneId::FIRST.into_iter().map(|p| (p, crate::diaginst::DiagramInst::new(p.kind))).collect(),
             diag: Default::default(),
             docs: Vec::new(),
             active: None,
@@ -2419,17 +2399,6 @@ impl App {
             time_unit: TimeUnit::Milli,
             show_grid: true,
             formula_dlg: None,
-            vec_radians: false,
-            vec_direction_only: false,
-            vec_show_values: true,
-            vec_angle_ref: None,
-            circle_readout: 0,
-            circle_between_cursors: false,
-            freq_periods: 1,
-            freq_harmonics: 10,
-            // `Frequency Chart/ShowPersents` 0 = percent (`0x46f470`).
-            freq_percent: true,
-            freq_use_rms: false,
             analysis_tab: AnalysisTab::Formula,
             quick_open: false,
             quick_shown: [false; 6],
@@ -3709,20 +3678,21 @@ impl App {
                 d.dif_pairs.push(crate::diagram::ChanPair::new(real(dif), real(tor)));
             }
         }
+        // The record's diagrams: the first of each type.
         if let Some(r) = &g.angle_ref {
-            self.vec_angle_ref = Some(real(r));
+            self.opts_mut(PaneId::VECTOR).vec_angle_ref = Some(real(r));
         }
         if g.show_values {
-            self.vec_show_values = true;
+            self.opts_mut(PaneId::VECTOR).vec_show_values = true;
         }
         if let Some(m) = g.circle_readout {
-            self.circle_readout = m;
+            self.opts_mut(PaneId::CIRCLE).circle_readout = m;
         }
         // `0x446280` (from «Рассчитать», `0x417426`): with Iдиф / Iторм
         // pairs the differential readout goes on — `ViewChannelType` 1, the
         // document modified — unless it already is.
-        if !g.dif_pairs.is_empty() && !self.diag.diff_values {
-            self.diag.diff_values = true;
+        if !g.dif_pairs.is_empty() && !self.opts(PaneId::DIFFERENTIAL).diff_values {
+            self.opts_mut(PaneId::DIFFERENTIAL).diff_values = true;
             if let Some(d) = self.active_doc_mut() {
                 d.set.modified = true;
             }
@@ -4846,8 +4816,8 @@ mod tests {
         let get = |n: &str| d.computed.iter().find(|c| c.name == n).unwrap();
         assert!(get("3I0").on_vector && get("3U0").on_vector && get("S0").on_circle);
         assert_eq!(get("S0").unit, "VA");
-        assert_eq!(app.vec_angle_ref.as_deref(), Some("3U0"));
-        assert_eq!(app.circle_readout, 1);
+        assert_eq!(app.opts(PaneId::VECTOR).vec_angle_ref.as_deref(), Some("3U0"));
+        assert_eq!(app.opts(PaneId::CIRCLE).circle_readout, 1);
         // Applying again renames and toggles the new channels' flags.
         let g = app.quick[crate::quick_ui::page_index(AnalysisTab::Zero).unwrap()].generate(AnalysisTab::Zero, &[]);
         app.apply_quick(&g);

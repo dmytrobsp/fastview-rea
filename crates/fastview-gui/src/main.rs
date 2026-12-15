@@ -14,6 +14,7 @@ mod comments;
 mod d2d;
 mod diagram;
 mod diagram_ui;
+mod diaginst;
 mod dialogs;
 mod docking;
 mod dragcursor;
@@ -2359,13 +2360,13 @@ mod window_tests {
         let mut app = demo(&[]);
         let ctx = egui::Context::default();
         frames_held(&mut app, &ctx, Vec2::new(944.0, 483.0), vec![vec![]; 3], egui::Modifiers::NONE);
-        let v = app.diag.diff;
+        let v = app.insts[PaneId::DIFFERENTIAL].view;
         assert!(!v.initial_pending, "pushed on the small first paint");
         // 483 px high (the 560 px of the original's first run less the removed parameters bar, #319, and the 6 pt
         // that the 18 pt status bar gives, less the 3 pt of the 23 pt tab strip).
         assert_eq!(v.oy, 0, "no room to push y");
         frames_held(&mut app, &ctx, Vec2::new(1280.0, 760.0), vec![vec![]; 3], egui::Modifiers::NONE);
-        assert_eq!((app.diag.diff.ox, app.diag.diff.oy), (v.ox, v.oy), "kept after the frame grows");
+        assert_eq!((app.insts[PaneId::DIFFERENTIAL].view.ox, app.insts[PaneId::DIFFERENTIAL].view.oy), (v.ox, v.oy), "kept after the frame grows");
     }
 
     /// A dialog taller than the work area hangs from its top (MFC's
@@ -8962,7 +8963,7 @@ mod window_tests {
         // channel, Iторм the second) and its values table.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "difftable") {
             app.track_settings();
-            app.diag.diff_values = true;
+            app.insts[PaneId::DIFFERENTIAL].opts.diff_values = true;
             if let Some(d) = app.active_doc_mut() {
                 let (a, b) = (d.osc.analog[0].id.clone(), d.osc.analog[1].id.clone());
                 d.dif_pairs.push(diagram::ChanPair::new(a, b));
@@ -8975,7 +8976,7 @@ mod window_tests {
         let circle_state = std::env::var("FV_WINDOW_STATE").unwrap_or_default();
         if circle_state == "circletable" || circle_state == "circlelegend" {
             app.track_settings();
-            app.circle_readout = if circle_state == "circletable" { 2 } else { 0 };
+            app.insts[PaneId::CIRCLE].opts.circle_readout = if circle_state == "circletable" { 2 } else { 0 };
             if let Some(d) = app.active_doc_mut() {
                 d.chans[0].on_circle = true;
                 let (a, b) = (d.osc.analog[0].id.clone(), d.osc.analog[1].id.clone());
@@ -8984,7 +8985,7 @@ mod window_tests {
         }
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "vecvalues") {
             app.track_settings();
-            app.vec_show_values = true;
+            app.insts[PaneId::VECTOR].opts.vec_show_values = true;
         }
         // `FV_WINDOW_STATE=paste`: the first analog and digital channels
         // copied and pasted back, 3 ms later (pending, bit 14).
@@ -9146,9 +9147,9 @@ mod window_tests {
         for (dpi_v, native, bar) in [(96u32, 1.0f32, 16usize), (120, 1.25, 20), (144, 1.5, 25)] {
             dpi::set(dpi_v);
             let mut app = demo(&[]);
-            app.diag.circle.z = 2.0;
+            app.insts[PaneId::CIRCLE].view.z = 2.0;
             let c = raster::render_native(Vec2::new(700.0, 500.0), native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 3], |ctx| {
-                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui));
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
             });
             let y = 250;
             let run = (0..c.w).rev().take_while(|&x| c.px[y * c.w + x] == crate::theme::rgb(crate::theme::SCROLL_TRACK) || c.px[y * c.w + x] == crate::theme::rgb(crate::theme::SCROLL_THUMB)).count();
@@ -9165,11 +9166,11 @@ mod window_tests {
         let fonts = app_fonts();
         dpi::set(96);
         let mut app = demo(&[]);
-        app.diag.circle.z = 2.0;
+        app.insts[PaneId::CIRCLE].view.z = 2.0;
         let size = Vec2::new(700.0, 500.0);
         let shot = |app: &mut App, passes: Vec<Vec<egui::Event>>| {
             raster::render_native(size, 1.0, |ctx| device_options_on(true, ctx, Some(1.0)), device_screen, Some(&fonts), passes, |ctx| {
-                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui));
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
             })
         };
         // The vertical bar's thumb: the rows of its middle column in the thumb's gray.
@@ -9179,17 +9180,17 @@ mod window_tests {
             (*rows.first().expect("a thumb"), *rows.last().unwrap())
         };
         let before = thumb(&shot(&mut app, vec![vec![]; 3]));
-        let pan_before = (app.diag.circle.ox, app.diag.circle.oy);
+        let pan_before = (app.insts[PaneId::CIRCLE].view.ox, app.insts[PaneId::CIRCLE].view.oy);
         // A click on the track below the thumb pages forward by 100 of the 5000.
         let at = Pos2::new(size.x - 8.0, before.1 as f32 + 20.0);
         let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         let away = egui::Event::PointerMoved(Pos2::new(5.0, 5.0));
         let after = thumb(&shot(&mut app, vec![vec![], vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![away.clone()], vec![away.clone()], vec![]]));
-        assert_eq!((app.diag.circle.ox, app.diag.circle.oy), pan_before, "the view pans by whole cells: not at all for 100 of 5000");
+        assert_eq!((app.insts[PaneId::CIRCLE].view.ox, app.insts[PaneId::CIRCLE].view.oy), pan_before, "the view pans by whole cells: not at all for 100 of 5000");
         assert!(after.0 > before.0, "the thumb moved down with the command: {before:?} to {after:?}");
         // Any other pan (a wheel notch, a button) puts the thumb back where the pan says.
-        app.diag.circle.pan(false, 1, 100);
-        assert_eq!(app.diag.circle.thumb, [None; 2]);
+        app.insts[PaneId::CIRCLE].view.pan(false, 1, 100);
+        assert_eq!(app.insts[PaneId::CIRCLE].view.thumb, [None; 2]);
     }
 
     /// #280 (clone): where a zoomed plane's two scroll bars meet, the window paints a (240) gray square, as
@@ -9200,9 +9201,9 @@ mod window_tests {
         for (dpi_v, native, bar) in [(96u32, 1.0f32, 16usize), (144, 1.5, 25)] {
             dpi::set(dpi_v);
             let mut app = demo(&[]);
-            app.diag.circle.z = 2.0;
+            app.insts[PaneId::CIRCLE].view.z = 2.0;
             let c = raster::render_native(Vec2::new(700.0, 500.0), native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 3], |ctx| {
-                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui));
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
             });
             // The vertical bar's column, from the bottom up: the corner, then the bar's own gray.
             let x = c.w - bar / 2;
