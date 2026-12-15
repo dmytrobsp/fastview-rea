@@ -385,6 +385,12 @@ tip-preview-next-desc = Go to the next page.
 # Tooltip of a ribbon group collapsed into one drop-down (narrow window); its title is the group's name.
 tip-collapsed-desc = Show the group's buttons.
 
+# Tooltip title of the small arrow under a diagram button of the ribbon.
+tip-diagram-more-title = Diagrams of this type
+
+# Tooltip sentence of the small arrow under a diagram button: its menu.
+tip-diagram-more-desc = Open one more diagram of this type, or show one that is open.
+
 # Print preview ribbon: label of the big button that closes the preview (where File is).
 preview-back = Back
 
@@ -906,6 +912,14 @@ diag-angle-ref = Angle reference
 diag-dir-only = Direction only
 
 diag-settings = Settings
+
+# The ribbon's menu of a diagram type: opens one more diagram of the type.
+diag-add-copy = + one more
+
+# The diagram's context menu: the submenu that chooses the visors the diagram reads, and its first item (the
+# record's own visors, the default).
+diag-visors = Visors
+diag-visors-record = Record's visors
 
 # Tooltips of the diagram toolbars (the first line of a tooltip is the longer description).
 dtool-channels = Channel setup

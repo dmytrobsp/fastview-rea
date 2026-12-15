@@ -109,8 +109,6 @@ impl DiagramInst {
 /// visors» range — or a fixed one: a visor for the vector and frequency diagrams, a pair for the planes. No visor
 /// is made: a fixed one the record does not show falls back to the record's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-// The fixed choices come from the diagram's menu (unit more-diagrams); until then only tests make them.
-#[cfg_attr(not(test), allow(dead_code))]
 pub enum VisorChoice {
     #[default]
     Follow,
@@ -450,7 +448,6 @@ impl App {
     /// (options, view, characteristics; its channels the active record's choice). It is added to the docking, the
     /// panes' visibility and activation and the tab order together, and leaves them together
     /// ([`App::remove_copy`]).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn add_copy(&mut self, kind: Pane) -> PaneId {
         let first = PaneId::first(kind);
         let n = self.copies_made.iter().find(|(k, _)| *k == kind).map_or(0, |(_, n)| *n) + 1;
@@ -468,13 +465,15 @@ impl App {
         self.docks.add(p, crate::docking::Dockable::new(create, crate::docking::Spot::Tab(self.docks.host(first))));
         self.panes.set(p, true);
         self.panes.activate(p);
-        self.tab_order.push(p);
+        // Beside its first: after the last diagram of its type in that group.
+        let host = self.docks.host(first);
+        let at = self.tab_order.iter().rposition(|&q| q.kind == kind && self.docks.host(q) == host).map_or(self.tab_order.len(), |i| i + 1);
+        self.tab_order.insert(at, p);
         p
     }
 
     /// Copy `p` goes: hidden first (the next tab of its group to the front), then out of the docking, the panes,
     /// the tab order, the diagrams' state and whatever still names it.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn remove_copy(&mut self, p: PaneId) {
         if p.n == 0 || self.insts.get(p).is_none() {
             return;
@@ -785,16 +784,36 @@ mod tests {
         assert_eq!(app.diagram_picture(PaneId::VECTOR).unwrap().px, first, "the first one's unchanged");
     }
 
-    /// #156: the pane menu's «Скрыть» on a copy hides that copy alone; on the first diagram it is the type's
-    /// toggle, as before.
+    /// #156: the pane menu's «Скрыть» hides that pane alone, on a copy and on the first diagram (a shown copy
+    /// stays shown, and a hidden copy stays in the ribbon's list).
     #[test]
-    fn hiding_a_copy_hides_that_copy() {
+    fn the_pane_menu_hides_only_its_own_pane() {
         let mut app = App::new();
         let c = app.add_copy(Pane::Circle);
-        assert_eq!(crate::views::hide_command(PaneId::CIRCLE), Command::TogglePane(Pane::Circle));
-        assert_eq!(crate::views::hide_command(c), Command::HidePane(c));
-        app.dispatch(crate::views::hide_command(c));
-        assert!(!app.panes.visible(c) && app.panes.visible(PaneId::CIRCLE));
+        let ctx = egui::Context::default();
+        let hide = |app: &mut App, p: PaneId| {
+            // The menu's «Сховати» item of pane `p` (the fifth of its items), chosen with the keyboard.
+            app.pane_menu = Some((app.docks.host(p), p, None, crate::popmenu::PopMenu::new(1, Pos2::new(50.0, 50.0))));
+            let k = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+            let mut batches = vec![vec![]];
+            for key in [egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::Enter] {
+                batches.push(k(key));
+                batches.push(vec![]);
+            }
+            for events in batches {
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1600.0, 900.0))), events, ..Default::default() };
+                let _ = ctx.run(raw, |ctx| {
+                    app.diagram_panes(ctx);
+                    app.render_tab(ctx);
+                });
+            }
+        };
+        hide(&mut app, PaneId::CIRCLE);
+        assert!(!app.panes.visible(PaneId::CIRCLE) && app.panes.visible(c), "the first hidden, the copy shown");
+        app.dispatch(Command::ShowCopy(PaneId::CIRCLE));
+        hide(&mut app, c);
+        assert!(app.panes.visible(PaneId::CIRCLE) && !app.panes.visible(c), "the copy hidden, the first shown");
+        assert!(app.insts.get(c).is_some() && app.pane_ids(Pane::Circle).len() == 2, "a hidden copy stays in the list");
     }
 
     /// #156: a copy joins the docking, the panes' visibility and activation, the tab order and the diagrams'
@@ -805,7 +824,19 @@ mod tests {
         let mut app = App::new();
         app.dispatch(Command::Demo);
         let c = app.add_copy(Pane::Vector);
-        assert_eq!((c.n, app.docks.host(c), app.panes.active, app.tab_order.last()), (1, app.docks.host(PaneId::VECTOR), c, Some(&c)));
+        let at = |app: &App, p: PaneId| app.tab_order.iter().position(|&q| q == p).unwrap();
+        assert_eq!((c.n, app.docks.host(c), app.panes.active, at(&app, c)), (1, app.docks.host(PaneId::VECTOR), c, at(&app, PaneId::VECTOR) + 1), "right after its first");
+        // Decision 12: copies sit beside their first, the type's copies in the order made, whatever was added between.
+        let k = app.add_copy(Pane::Circle);
+        let c3 = app.add_copy(Pane::Vector);
+        let k2 = app.add_copy(Pane::Circle);
+        let kinds: Vec<(Pane, u32)> = app.tab_order.iter().map(|p| (p.kind, p.n)).collect();
+        assert_eq!(&kinds[..5], [(Pane::Vector, 0), (Pane::Vector, 1), (Pane::Vector, 2), (Pane::Circle, 0), (Pane::Circle, 1)], "{kinds:?}");
+        assert_eq!((c3.n, k.n, k2.n, at(&app, k2)), (2, 1, 2, at(&app, k) + 1));
+        app.remove_copy(k);
+        app.remove_copy(k2);
+        app.remove_copy(c3);
+        app.dispatch(Command::ActivatePane(c));
         assert!(app.panes.visible(c) && app.panes.stamp.at(c).is_some() && app.insts.get(c).is_some());
         assert_eq!(app.panes.front(app.docks.members(app.docks.host(c))), Some(c), "in front of its group");
         let mut v = HashMap::new();
@@ -817,8 +848,8 @@ mod tests {
         assert!(app.docks.ids().all(|p| p != c) && !app.tab_order.contains(&c) && app.insts.get(c).is_none() && app.panes.stamp.at(c).is_none());
         assert!(!app.panes.visible(c) && app.panes.active != c);
         assert!(app.docks.ids().all(|p| !matches!(app.docks[p].spot, crate::docking::Spot::Tab(q) | crate::docking::Spot::Beside(q, _) if q == c)));
-        assert_eq!(app.add_copy(Pane::Vector).n, 2, "numbers are not reused");
-        assert_eq!(app.add_copy(Pane::Circle).n, 1, "each type counts its own");
+        assert_eq!(app.add_copy(Pane::Vector).n, 3, "numbers are not reused");
+        assert_eq!(app.add_copy(Pane::Circle).n, 3, "each type counts its own");
     }
 
     /// #156: channels dropped on a copy go on the copy's own choice (the same test of the channel as the record's

@@ -224,7 +224,7 @@ fn device_zoom(native: f32) -> f32 {
 const TAB_W: f32 = 162.0;
 const TAB_H: f32 = 19.0;
 const TAB_TOP: f32 = 3.0;
-const TAB_GAP: f32 = 4.0;
+pub(crate) const TAB_GAP: f32 = 4.0;
 const TAB_LEFT: f32 = 6.0;
 /// The narrowest a tab shrinks to before tabs start to drop out of the row; the room kept for the ▾ button.
 const TAB_MIN_W: f32 = 80.0;
@@ -240,7 +240,7 @@ const TAB_CLOSE_ROOM: f32 = 26.0;
 /// Which tabs of `n` show in `avail` points and how wide each is (design 1): 162 while they fit, all shrinking
 /// evenly down to `TAB_MIN_W`, then as many as fit (at least one) in a window that holds the active tab `act`;
 /// the rest are reached through the ▾ list. Returns (first shown, count shown, width).
-fn tab_layout(n: usize, act: usize, avail: f32) -> (usize, usize, f32) {
+pub(crate) fn tab_layout(n: usize, act: usize, avail: f32) -> (usize, usize, f32) {
     if n == 0 {
         return (0, 0, TAB_W);
     }
@@ -260,7 +260,7 @@ fn tab_font_px() -> f32 {
 }
 
 /// A record's name in the room of its tab: shrunk to 85 %, then cut with "…" (the full name is the tooltip).
-fn tab_name_fit(ctx: &egui::Context, name: &str, size: f32, room: f32, bold: bool) -> i18n::Fitted {
+pub(crate) fn tab_name_fit(ctx: &egui::Context, name: &str, size: f32, room: f32, bold: bool) -> i18n::Fitted {
     i18n::fit(ctx, name, if bold { i18n::Face::Bold } else { i18n::Face::Regular }, size, room.max(0.0))
 }
 
@@ -3798,7 +3798,7 @@ mod window_tests {
         // (its button 4 px + its length down), so with the hovered pane in front the former front keeps
         // its place as a 24 px stub and the new long button follows it. (The new button does not start
         // where the hovered stub lay: the former front shrank above it.)
-        let len = |p: app::PaneId, front: bool| docking::strip_button_len(views::pane_title(p.kind).chars().count(), front, true);
+        let len = |p: app::PaneId, front: bool| docking::strip_button_len(views::pane_name(p).chars().count(), front, true);
         assert!((front_slot.bottom() - (4.0 + len(front.unwrap(), true))).abs() < 0.5, "the front pane was first in the column: {front_slot:?}");
         assert!((long_rect.bottom() - (4.0 + len(front.unwrap(), false) + len(now.unwrap(), true))).abs() < 0.5, "the former front's slot is a 24 px stub, the new long button after it: {long_rect:?}");
         assert!((stub_rect.top() - front_slot.bottom()).abs() < 0.5, "the hovered stub lay right after the former front's button");
@@ -8740,6 +8740,10 @@ mod window_tests {
             "hdrcomment" => vec![C::HdrComment],
             "explorer" => vec![C::ToggleExplorer],
             "vizirs" => vec![C::ToggleVizir(0), C::ToggleVizir(1), C::ToggleVizir(2)],
+            // `copies`: two more vector diagrams and one more circle diagram (tabs beside the first ones);
+            // `visormenu`: the vector diagram's context menu with «Візири» open (the visors shown first).
+            "copies" => vec![C::AddCopy(app::Pane::Vector), C::AddCopy(app::Pane::Vector), C::AddCopy(app::Pane::Circle)],
+            "visormenu" => vec![C::ToggleVizir(0), C::ToggleVizir(1), C::ToggleVizir(2), C::AddCopy(app::Pane::Vector)],
             // `statusfields`: every kind of status field (three vertical and two horizontal visors) and a second record
             // with a long name (a cut tab).
             "statusfields" => (0..5).map(C::ToggleVizir).collect(),
@@ -8785,6 +8789,29 @@ mod window_tests {
         // `colordlg`: «Цвет канала» on the first channel's colour.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "colordlg") {
             app.color_dialog = app.active_doc().and_then(|d| crate::chandlg::rows(d).into_iter().next().map(|k| d.color_of(k)));
+        }
+        // `visormenu`: a diagram's menu with «Візири» open at (`FV_WINDOW_MENU=x,y`); the diagram is the vector one,
+        // or `FV_WINDOW_MENU_PANE=circle|diff`.
+        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "visormenu") {
+            let at = pos("FV_WINDOW_MENU").unwrap_or(Pos2::new(300.0, 300.0));
+            let (pane, sub) = match std::env::var("FV_WINDOW_MENU_PANE").unwrap_or_default().as_str() {
+                "circle" => (PaneId::CIRCLE, 9),
+                "diff" => (PaneId::DIFFERENTIAL, 8),
+                _ => (PaneId::VECTOR, 7),
+            };
+            app.open_diag_menu(pane, diagram_ui::MenuKind::Full, at);
+            if let Some(m) = app.diag.menu.as_mut() {
+                m.pm.sub = Some(sub);
+            }
+        }
+        // `autohidecopies`: four more vector diagrams, the group auto-hidden at the left edge (its strip's buttons).
+        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "autohidecopies") {
+            for _ in 0..4 {
+                app.dispatch(C::AddCopy(app::Pane::Vector));
+            }
+            let host = app.docks.host(PaneId::VECTOR);
+            app.docks.leave(host, |_| true);
+            app.docks[host].pin();
         }
         // `pairdlg`: the differential diagram's «Каналы ▸ Создать» (DIALOG 554).
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "pairdlg") {
