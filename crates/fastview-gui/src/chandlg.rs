@@ -167,23 +167,37 @@ pub fn circle_unit_ok(unit: &str) -> bool {
 /// or var channel ticked in column 4 keeps the tick only until then.
 pub fn circle_refresh_flags(doc: &mut Doc) {
     for key in rows(doc) {
-        let ok = unit_of(doc, key).is_some_and(|u| ["Ohm", "VA"].iter().any(|x| u.eq_ignore_ascii_case(x)));
-        match key {
-            ChanKey::Analog(i) if !ok => doc.chans[i].on_circle = false,
-            ChanKey::Computed(j) if !ok => doc.computed[j].on_circle = false,
-            _ => {}
+        let (circle, vector) = refresh_keeps(doc, key);
+        let flags = match key {
+            ChanKey::Analog(i) => {
+                let c = &mut doc.chans[i];
+                Some((&mut c.on_circle, &mut c.on_vector))
+            }
+            ChanKey::Computed(j) => {
+                let c = &mut doc.computed[j];
+                Some((&mut c.on_circle, &mut c.on_vector))
+            }
+            ChanKey::Digital(_) => None,
+        };
+        if let Some((c, v)) = flags {
+            if !circle {
+                *c = false;
+            }
+            if !vector {
+                *v = false;
+            }
         }
     }
-    // The vector window's refresh (`0x48fda0`, the same refresh-all) clears
-    // the vector flag of every channel failing the vector test (`0x4900cb`).
-    for key in rows(doc) {
-        let ok = unit_of(doc, key).is_some_and(|u| vector_unit_ok(&u));
-        match key {
-            ChanKey::Analog(i) if !ok => doc.chans[i].on_vector = false,
-            ChanKey::Computed(j) if !ok => doc.computed[j].on_vector = false,
-            _ => {}
-        }
-    }
+}
+
+/// The refresh-all's rule for one channel, (circle, vector): whether it may stay on the circle diagram (its
+/// canonical unit "Ohm" or "VA", `0x436d77`) and on the vector diagram (the vector window's refresh `0x48fda0`
+/// clears every channel failing the vector test, `0x4900cb`). The record's flags ([`circle_refresh_flags`]) and a
+/// copy's own choice (#156) follow the same rule.
+pub fn refresh_keeps(doc: &Doc, key: ChanKey) -> (bool, bool) {
+    let unit = unit_of(doc, key);
+    let circle = unit.as_deref().is_some_and(|u| ["Ohm", "VA"].iter().any(|x| u.eq_ignore_ascii_case(x)));
+    (circle, unit.is_some_and(|u| vector_unit_ok(&u)))
 }
 
 /// The flag a cell shows, or `None` where it does not apply (drawn grey).

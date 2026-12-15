@@ -140,17 +140,15 @@ impl App {
                 b.name.clone_from(&none);
             }
         };
-        if self.library_bundled {
-            let names = crate::app::bundled_library(code);
-            self.full_library.localize(&names);
-            self.library.localize(&names);
-            for d in self.diagrams.iter_mut().flatten() {
-                d.library.localize(&names);
-            }
+        let names = self.library_bundled.then(|| crate::app::bundled_library(code));
+        if let Some(names) = &names {
+            self.full_library.localize(names);
         }
-        rename_none(&mut self.library);
-        for d in self.diagrams.iter_mut().flatten() {
-            rename_none(&mut d.library);
+        for c in self.insts.values_mut().filter_map(|i| i.chars.as_mut()) {
+            if let Some(names) = &names {
+                c.library.localize(names);
+            }
+            rename_none(&mut c.library);
         }
     }
 
@@ -188,6 +186,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::PaneId;
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| (*x).to_owned()).collect()
@@ -375,41 +374,41 @@ mod tests {
         app.persist = false;
         app.add_doc(crate::app::demo_doc("uk").unwrap());
         assert!(app.library_bundled);
-        assert_eq!((app.library.blocks[0].name.as_str(), app.library.blocks[0].id.as_str()), ("Немає", NO_BLOCK));
-        let bi = (1..app.library.blocks.len()).find(|&b| app.library.blocks[b].characteristics.iter().any(|c| !c.parameters.is_empty())).unwrap();
-        let (uk_block, id) = (app.library.blocks[bi].clone(), app.library.blocks[bi].id.clone());
+        assert_eq!((app.plane(PaneId::CIRCLE).library.blocks[0].name.as_str(), app.plane(PaneId::CIRCLE).library.blocks[0].id.as_str()), ("Немає", NO_BLOCK));
+        let bi = (1..app.plane(PaneId::CIRCLE).library.blocks.len()).find(|&b| app.plane(PaneId::CIRCLE).library.blocks[b].characteristics.iter().any(|c| !c.parameters.is_empty())).unwrap();
+        let (uk_block, id) = (app.plane(PaneId::CIRCLE).library.blocks[bi].clone(), app.plane(PaneId::CIRCLE).library.blocks[bi].id.clone());
         assert_ne!(uk_block.name, id, "the Ukrainian name is not the id");
         let p = uk_block.characteristics[0].parameters[0].name.clone();
         // Saved under Ukrainian: the settings file carries the ids.
-        app.block_idx = bi;
-        app.ensure_block_state();
-        app.chars.get_mut(&(bi, 0)).unwrap().settings.insert(p.clone(), "7.25".into());
-        app.save_block();
+        app.plane_mut(PaneId::CIRCLE).block_idx = bi;
+        app.ensure_block_state(PaneId::CIRCLE);
+        app.plane_mut(PaneId::CIRCLE).chars.get_mut(&(bi, 0)).unwrap().settings.insert(p.clone(), "7.25".into());
+        app.save_block(PaneId::CIRCLE);
         let sec = app.active_doc().unwrap().set.tree.section("Circle Chart").unwrap();
         assert_eq!(sec.get_str("SelectedBlock", ""), id);
         assert!(sec.child("Selected Block").unwrap().child(&uk_block.characteristics[0].id).is_some(), "the characteristic by id");
         // Switch to English: names follow, the selection does not move.
         assert!(app.set_interface_language("en"));
-        let en_block = &app.library.blocks[bi];
-        assert_eq!((en_block.id.as_str(), app.block_idx), (id.as_str(), bi));
+        let en_block = &app.plane(PaneId::CIRCLE).library.blocks[bi];
+        assert_eq!((en_block.id.as_str(), app.plane(PaneId::CIRCLE).block_idx), (id.as_str(), bi));
         assert_ne!(en_block.name, uk_block.name);
         assert!(en_block.name.is_ascii(), "{}", en_block.name);
-        assert_eq!(app.library.blocks[0].name, "None");
+        assert_eq!(app.plane(PaneId::CIRCLE).library.blocks[0].name, "None");
         assert_eq!(app.full_library.blocks.iter().find(|b| b.id == id).map(|b| b.name.clone()), Some(en_block.name.clone()));
         // Read it back under English: the block, its characteristic and the setting.
         let at = app.docs.len() - 1;
-        app.chars.clear();
-        app.block_idx = 0;
-        app.diag_bound = [None, None];
+        app.plane_mut(PaneId::CIRCLE).chars.clear();
+        app.plane_mut(PaneId::CIRCLE).block_idx = 0;
+        app.plane_mut(PaneId::CIRCLE).bound = None;
         app.active = Some(at);
         app.refresh_blocks();
-        assert_eq!(app.block_idx, bi);
-        assert_eq!(app.chars[&(bi, 0)].settings[&p], "7.25");
+        assert_eq!(app.plane(PaneId::CIRCLE).block_idx, bi);
+        assert_eq!(app.plane(PaneId::CIRCLE).chars[&(bi, 0)].settings[&p], "7.25");
         // Every way a file can name the block finds it, in either language.
         for lang in ["en", "uk"] {
             assert!(app.set_interface_language(lang));
             for name in [id.clone(), uk_block.name.clone(), format!("XYZ - {id}")] {
-                let found = find_block(&app.library, &name);
+                let found = find_block(&app.plane(PaneId::CIRCLE).library, &name);
                 if name == uk_block.name && lang == "en" {
                     // A Ukrainian name is no id of ours: not found under English (a saved file never has one).
                     assert_eq!(found, None, "{lang}: {name}");
@@ -417,7 +416,7 @@ mod tests {
                     assert_eq!(found, Some(bi), "{lang}: {name}");
                 }
             }
-            assert_eq!(find_block(&app.library, NO_BLOCK), Some(0));
+            assert_eq!(find_block(&app.plane(PaneId::CIRCLE).library, NO_BLOCK), Some(0));
         }
     }
 

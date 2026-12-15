@@ -23,9 +23,9 @@ fn shapes_at(pane: Pane, dpi: u32, setup: impl FnOnce(&mut App)) -> Vec<ClippedS
         out = ctx
             .run(raw, |ctx| {
                 egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| match pane {
-                    Pane::Vector => app.vector_ui(ui),
-                    Pane::Frequency => app.frequency_ui(ui),
-                    _ => app.plane_ui(ui),
+                    Pane::Vector => app.vector_ui(ui, PaneId::VECTOR),
+                    Pane::Frequency => app.frequency_ui(ui, PaneId::FREQUENCY),
+                    _ => app.plane_ui(ui, PaneId::first(pane)),
                 });
             })
             .shapes;
@@ -271,9 +271,9 @@ fn the_zoom_command_reads_the_display_scale() {
         let mut g = PlaneGeom { w: 600, h: 400, pan: (600, 400), max: [10.0, 10.0], char_max: 1.0, gate: (584, 368) };
         let ppu = g.ppu_at(1.0).expect("a finite scale");
         g.char_max = 600.0 / (ppu * 1.5);
-        app.diag.geom[0] = Some(g);
+        app.insts[PaneId::CIRCLE].geom = Some(g);
         app.diag_cmd(PaneId::CIRCLE, DiagCmd::Zoom(true), Pos2::ZERO);
-        assert_eq!(app.diag.circle.z > 1.0, taken, "dpi {dpi}");
+        assert_eq!(app.insts[PaneId::CIRCLE].view.z > 1.0, taken, "dpi {dpi}");
         crate::dpi::set(96);
     }
 }
@@ -317,9 +317,9 @@ fn zoomed_circle(dpi: u32, z: f64, events: Vec<egui::Event>) -> (App, Vec<Clippe
     let mut app = App::new();
     app.dispatch(Command::Demo);
     app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
-    app.block_idx = app.library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block");
-    app.ensure_block_state();
-    app.diag.circle.z = z;
+    app.plane_mut(PaneId::CIRCLE).block_idx = app.plane(PaneId::CIRCLE).library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block");
+    app.ensure_block_state(PaneId::CIRCLE);
+    app.insts[PaneId::CIRCLE].view.z = z;
     let ctx = egui::Context::default();
     let mut out = Vec::new();
     for t in 0..3 {
@@ -332,7 +332,7 @@ fn zoomed_circle(dpi: u32, z: f64, events: Vec<egui::Event>) -> (App, Vec<Clippe
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))), time: Some(f64::from(t) * 0.05), events, modifiers, ..Default::default() };
         out = ctx
             .run(raw, |ctx| {
-                egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| app.plane_ui(ui));
+                egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
             })
             .shapes;
     }
@@ -360,8 +360,8 @@ fn the_zoom_reset_and_the_characteristics_gates_read_the_display_scale() {
     // characteristics at that zoom); at 165 % the zoom stays and the characteristics are still drawn (their limit is 800·k too).
     let (a, a_shapes) = zoomed_circle(96, 5.0, vec![]);
     let (b, b_shapes) = zoomed_circle(DPI_165, 5.0, vec![]);
-    assert_eq!(a.diag.circle.z, 1.0, "100 %: reset");
-    assert_eq!(b.diag.circle.z, 5.0, "165 %: kept");
+    assert_eq!(a.insts[PaneId::CIRCLE].view.z, 1.0, "100 %: reset");
+    assert_eq!(b.insts[PaneId::CIRCLE].view.z, 5.0, "165 %: kept");
     assert!(char_fills(&a_shapes) > 0 && char_fills(&b_shapes) > 0, "{} / {} characteristic fills", char_fills(&a_shapes), char_fills(&b_shapes));
 }
 
@@ -370,7 +370,7 @@ fn the_mouse_wheel_zoom_reads_the_display_scale() {
     // Ctrl + wheel up from z = 1.5 lands at 2.25: its extent is over 400 px but under 400·1.65 px: refused at 100 %, taken at 165 %.
     let wheel = |dpi| {
         let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1.0), modifiers: egui::Modifiers::CTRL };
-        zoomed_circle(dpi, 1.5, vec![ev]).0.diag.circle.z
+        zoomed_circle(dpi, 1.5, vec![ev]).0.insts[PaneId::CIRCLE].view.z
     };
     assert_eq!((wheel(96), wheel(DPI_165)), (1.5, 2.25));
 }

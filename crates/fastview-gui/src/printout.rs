@@ -173,12 +173,14 @@ pub enum PageKind {
 }
 
 /// The pages of a job (`0x4054b0`): the checkboxes are Осциллограмма,
-/// Частотная, Векторная, Круговая, Дифференциальная.
-pub fn page_queue(ticks: [bool; 5], osc_pages: usize) -> Vec<PageKind> {
+/// Частотная, Векторная, Круговая, Дифференциальная. A ticked type prints its first diagram, then each of `copies`
+/// of that type (the shown ones), each on its own page (#156).
+pub fn page_queue(ticks: [bool; 5], osc_pages: usize, copies: &[PaneId]) -> Vec<PageKind> {
     let mut q: Vec<PageKind> = if ticks[0] { (0..osc_pages).map(PageKind::Osc).collect() } else { Vec::new() };
     for (t, p) in ticks[1..].iter().zip([PaneId::FREQUENCY, PaneId::VECTOR, PaneId::CIRCLE, PaneId::DIFFERENTIAL]) {
         if *t {
             q.push(PageKind::Diagram(p));
+            q.extend(copies.iter().filter(|c| c.kind == p.kind && c.n != 0).map(|&c| PageKind::Diagram(c)));
         }
     }
     q
@@ -395,7 +397,9 @@ impl App {
     /// The job of document `di` for `ticks`.
     fn print_job_ticked(&self, di: usize, dev: Device, setup: PageSetup, ticks: [bool; 5]) -> Job {
         let plan = self.osc_plan(di, &dev, &setup);
-        Job { di, dev, attrib_dpi: dev.dpi, setup, pages: page_queue(ticks, plan.pages), plan }
+        // The copies shown, in their order.
+        let copies: Vec<PaneId> = self.docks.ids().filter(|&p| p.n != 0 && self.panes.visible(p)).collect();
+        Job { di, dev, attrib_dpi: dev.dpi, setup, pages: page_queue(ticks, plan.pages, &copies), plan }
     }
 
     /// The print window's job (Windows, #263 §4.3): document `serial` (`None`: gone) on the window's page `dev` (its
@@ -882,26 +886,21 @@ impl App {
         self.with_diagram_pane(di, |app| raster::capture(size, k, 1.0, fonts, |ctx| app.paint_diagram(ctx, pane)))
     }
 
-    /// `f` with document `di` active and the diagram dimension put back afterwards.
+    /// `f` with document `di` active.
     fn with_diagram_pane<R>(&mut self, di: usize, f: impl FnOnce(&mut App) -> R) -> R {
         let active = self.active;
-        let dim = self.diagram_dim;
         self.active = Some(di);
         let r = f(self);
-        self.switch_diagram(dim);
         self.active = active;
         r
     }
 
     fn paint_diagram(&mut self, ctx: &egui::Context, pane: PaneId) {
         egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| match pane.kind {
-            Pane::Frequency => self.frequency_ui(ui),
-            Pane::Vector => self.vector_ui(ui),
-            Pane::Circle | Pane::Differential => {
-                // That plane's characteristics with its dimension.
-                self.switch_diagram(if pane.kind == Pane::Circle { fvb_core::model::Dimension::Ohm } else { fvb_core::model::Dimension::Dif });
-                self.plane_ui(ui);
-            }
+            Pane::Frequency => self.frequency_ui(ui, pane),
+            Pane::Vector => self.vector_ui(ui, pane),
+            // The diagram's own characteristics.
+            Pane::Circle | Pane::Differential => self.plane_ui(ui, pane),
         });
     }
 }
@@ -1499,8 +1498,8 @@ mod tests {
 
     #[test]
     fn queue_order_and_setup_persistence() {
-        assert_eq!(page_queue([true, true, false, true, true], 2), [PageKind::Osc(0), PageKind::Osc(1), PageKind::Diagram(PaneId::FREQUENCY), PageKind::Diagram(PaneId::CIRCLE), PageKind::Diagram(PaneId::DIFFERENTIAL)]);
-        assert!(page_queue([false; 5], 3).is_empty());
+        assert_eq!(page_queue([true, true, false, true, true], 2, &[]), [PageKind::Osc(0), PageKind::Osc(1), PageKind::Diagram(PaneId::FREQUENCY), PageKind::Diagram(PaneId::CIRCLE), PageKind::Diagram(PaneId::DIFFERENTIAL)]);
+        assert!(page_queue([false; 5], 3, &[]).is_empty());
         let mut v = std::collections::HashMap::new();
         let s = PageSetup { margins: [1000, 1500, 2000, 2500], portrait: false, at_100: false };
         s.store(&mut v);
@@ -1693,7 +1692,7 @@ mod tests {
                 c.on_vector = true;
             }
         }
-        app.vec_show_values = false;
+        app.insts[PaneId::VECTOR].opts.vec_show_values = false;
         let colour = app.docs[0].chans[0].color;
         app.docs[0].print_ticks = [false, false, true, false, false];
         let setup = PageSetup::default();
@@ -1735,7 +1734,7 @@ mod tests {
                 c.on_vector = true;
             }
         }
-        app.vec_show_values = false;
+        app.insts[PaneId::VECTOR].opts.vec_show_values = false;
         app.docs[0].print_ticks = [false, false, true, false, false];
         let setup = PageSetup::default();
         let dev = Device::sheet(&setup, 300.0);
@@ -1751,7 +1750,7 @@ mod tests {
         assert!(past(&app.render_page(&fonts, &job, 0, false)) > 0, "a real print lets the legend run onto the sheet");
         assert_eq!(past(&app.render_page(&fonts, &job, 0, true)), 0, "the preview's bitmap is R");
         // The table (values shown), wider than R: its left border is R's left + 6s.
-        app.vec_show_values = true;
+        app.insts[PaneId::VECTOR].opts.vec_show_values = true;
         let real = app.render_page(&fonts, &job, 0, false);
         let rows = (r.min.y as usize + 20 * s)..(r.max.y as usize - 4 * s);
         let leftmost = (0..real.w).find(|&x| rows.clone().filter(|&y| real.get(x, y) != [255, 255, 255]).count() > 8 * s);

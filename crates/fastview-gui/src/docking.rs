@@ -512,6 +512,42 @@ impl Docks {
         self.0.ids()
     }
 
+    /// A new pane (a copy of a diagram, #156) docked as `d` says.
+    pub fn add(&mut self, u: PaneId, d: Dockable) {
+        self.0.insert(u, d);
+    }
+
+    /// Pane `u` goes: a group it heads is handed to another of its tabs, a container it holds alone to a docked
+    /// group beside it ([`Docks::leave`]); a spot that still names it then names its host, or takes its own place.
+    pub fn remove(&mut self, u: PaneId) {
+        if self.0.get(u).is_none() {
+            return;
+        }
+        let next = self.members(u).find(|&m| m != u);
+        match next {
+            Some(next) => self.hand_group(u, u, next),
+            None => self.leave_sized(u, |_| true, None),
+        }
+        let (host, own) = (self.host(u), self[u].spot);
+        for x in self.id_list().into_iter().filter(|&x| x != u) {
+            let spot = match self[x].spot {
+                Spot::Tab(h) if h == u => Some(if host != u { Spot::Tab(host) } else { own }),
+                Spot::Beside(t, e) if t == u => Some(match own {
+                    _ if host != u => Spot::Beside(host, e),
+                    Spot::Beside(p, _) | Spot::Tab(p) => Spot::Beside(p, e),
+                    edge @ Spot::Edge { .. } => edge,
+                }),
+                _ => None,
+            };
+            if let Some(s) = spot {
+                // Never a spot in or beside itself.
+                let own_name = matches!(s, Spot::Tab(t) | Spot::Beside(t, _) if t == x);
+                self[x].spot = if own_name { Spot::Edge { edge: self.edge(u), outer: true } } else { s };
+            }
+        }
+        self.0.remove(u);
+    }
+
     /// [`Docks::ids`] collected, for a loop that changes the states.
     fn id_list(&self) -> Vec<PaneId> {
         self.ids().collect()
@@ -1134,6 +1170,41 @@ mod tests {
         let mut back = Docks::one_group();
         back.restore_all(&v);
         assert!(PaneId::FIRST.iter().all(|&u| back[u].order == d[u].order));
+    }
+
+    /// #156: a removed copy leaves no spot naming it: a copy that was a tab goes alone; a group it headed goes to
+    /// the next of its tabs, with its place; a container it held alone goes to the group beside it.
+    #[test]
+    fn a_removed_copy_hands_on_its_place() {
+        let big = Vec2::splat(500.0);
+        let c = PaneId { kind: crate::app::Pane::Vector, n: 1 };
+        let names_c = |d: &Docks| d.ids().any(|u| matches!(d[u].spot, Spot::Tab(t) | Spot::Beside(t, _) if t == c));
+        // A tab of the first one's group.
+        let mut d = Docks::default();
+        d.add(c, Dockable::new(big, Spot::Tab(PaneId::VECTOR)));
+        d.remove(c);
+        assert_eq!(d, Docks::default());
+        // Heading a floating group (its docked place on the left) with Векторная (and Круговая behind it) tabbed
+        // in: Векторная heads it, floating where it floated, with its docked place and size.
+        let mut d = Docks::default();
+        let left = Spot::Edge { edge: Edge::Left, outer: true };
+        let float = Rect::from_min_size(Pos2::new(123.0, 45.0), Vec2::new(321.0, 234.0));
+        let mut head = Dockable::new(big, left);
+        (head.place, head.float_rect, head.extent, head.order) = (Place::Floating, Some(float), Some(321.0), -3);
+        d.add(c, head);
+        d[PaneId::VECTOR].spot = Spot::Tab(c);
+        assert_eq!(d.host(PaneId::CIRCLE), c);
+        d.remove(c);
+        let v = d[PaneId::VECTOR];
+        assert_eq!((v.spot, v.place, v.float_rect, v.extent, v.order), (left, Place::Floating, Some(float), Some(321.0), -3));
+        assert_eq!((d.host(PaneId::CIRCLE), names_c(&d)), (PaneId::VECTOR, false));
+        // Alone on the bottom edge with Частотная beside it: Частотная takes the container.
+        let mut d = Docks::default();
+        let bottom = Spot::Edge { edge: Edge::Bottom, outer: true };
+        d.add(c, Dockable::new(big, bottom));
+        d[PaneId::FREQUENCY].spot = Spot::Beside(c, Edge::Right);
+        d.remove(c);
+        assert_eq!((d[PaneId::FREQUENCY].spot, names_c(&d), d.ids().count()), (bottom, false, 4));
     }
 
     /// #155: the smart-docking markers and the five-way group grow with the display (their 100 % sizes are the

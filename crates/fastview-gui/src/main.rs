@@ -14,6 +14,7 @@ mod comments;
 mod d2d;
 mod diagram;
 mod diagram_ui;
+mod diaginst;
 mod dialogs;
 mod docking;
 mod dragcursor;
@@ -2330,14 +2331,14 @@ mod window_tests {
         w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.idle(2);
         // A block with characteristics (the record's `.set` has none: «Нет»).
-        w.app.block_idx = 1;
-        w.app.ensure_block_state();
+        w.app.plane_mut(PaneId::CIRCLE).block_idx = 1;
+        w.app.ensure_block_state(PaneId::CIRCLE);
         w.idle(2);
         w.app.active_doc_mut().unwrap().set.modified = false;
         let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         // The first group row: «Тип блока»'s 17 px row, then its middle.
         let at = Pos2::new(grid.right() - 60.0, grid.top() + 1.0 + 17.0 + 8.0);
-        let vis = |w: &Win| w.app.chars.get(&(w.app.block_idx, 0)).map(|c| c.visible);
+        let vis = |w: &Win| w.app.plane(PaneId::CIRCLE).chars.get(&(w.app.plane(PaneId::CIRCLE).block_idx, 0)).map(|c| c.visible);
         let before = vis(&w);
         w.press(Primary, at, at);
         assert_eq!(vis(&w), before.map(|v| !v), "one click flips");
@@ -2359,13 +2360,13 @@ mod window_tests {
         let mut app = demo(&[]);
         let ctx = egui::Context::default();
         frames_held(&mut app, &ctx, Vec2::new(944.0, 483.0), vec![vec![]; 3], egui::Modifiers::NONE);
-        let v = app.diag.diff;
+        let v = app.insts[PaneId::DIFFERENTIAL].view;
         assert!(!v.initial_pending, "pushed on the small first paint");
         // 483 px high (the 560 px of the original's first run less the removed parameters bar, #319, and the 6 pt
         // that the 18 pt status bar gives, less the 3 pt of the 23 pt tab strip).
         assert_eq!(v.oy, 0, "no room to push y");
         frames_held(&mut app, &ctx, Vec2::new(1280.0, 760.0), vec![vec![]; 3], egui::Modifiers::NONE);
-        assert_eq!((app.diag.diff.ox, app.diag.diff.oy), (v.ox, v.oy), "kept after the frame grows");
+        assert_eq!((app.insts[PaneId::DIFFERENTIAL].view.ox, app.insts[PaneId::DIFFERENTIAL].view.oy), (v.ox, v.oy), "kept after the frame grows");
     }
 
     /// A dialog taller than the work area hangs from its top (MFC's
@@ -2540,7 +2541,7 @@ mod window_tests {
         let mut w = Win::new();
         w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.idle(2);
-        assert_eq!(w.app.block_idx, 0, "«Нет»");
+        assert_eq!(w.app.plane(PaneId::CIRCLE).block_idx, 0, "«Нет»");
         let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = Pos2::new(grid.left() + 30.0, grid.top() + 9.0);
         w.app.active_doc_mut().unwrap().set.modified = false;
@@ -2554,22 +2555,22 @@ mod window_tests {
         // Nothing is saved for a keyed-in block: the document stays unmodified
         // (clone: closed right after, no save prompt) — #24's SelectedBlock.
         assert!(!w.app.active_doc().unwrap().set.modified);
-        let names: Vec<String> = w.app.library.blocks.iter().map(|b| b.name.clone()).collect();
-        assert_eq!((w.app.block_idx, w.app.block_text.as_deref()), (0, Some(names[2].as_str())), "the text only");
-        assert!(w.app.chars.is_empty(), "no block's rows");
+        let names: Vec<String> = w.app.plane(PaneId::CIRCLE).library.blocks.iter().map(|b| b.name.clone()).collect();
+        assert_eq!((w.app.plane(PaneId::CIRCLE).block_idx, w.app.plane(PaneId::CIRCLE).block_text.as_deref()), (0, Some(names[2].as_str())), "the text only");
+        assert!(w.app.plane(PaneId::CIRCLE).chars.is_empty(), "no block's rows");
         w.key(egui::Key::ArrowUp);
         w.key(egui::Key::Escape);
         w.idle(2);
-        assert_eq!(w.app.block_text.as_deref(), Some(names[2].as_str()), "Esc puts the edit's text back");
+        assert_eq!(w.app.plane(PaneId::CIRCLE).block_text.as_deref(), Some(names[2].as_str()), "Esc puts the edit's text back");
         // A click on the value keeps the text; ↓ goes on from it.
         let value = Pos2::new(grid.left() + grid.width() * 0.75, grid.top() + 9.0);
         w.press(Primary, value, value);
         w.idle(1);
-        assert_eq!(w.app.block_text.as_deref(), Some(names[2].as_str()), "the click keeps the text");
+        assert_eq!(w.app.plane(PaneId::CIRCLE).block_text.as_deref(), Some(names[2].as_str()), "the click keeps the text");
         w.key(egui::Key::ArrowDown);
         w.key(egui::Key::Enter);
         w.idle(2);
-        assert_eq!((w.app.block_idx, w.app.block_text.as_deref()), (0, Some(names[3].as_str())), "↓ from the shown text");
+        assert_eq!((w.app.plane(PaneId::CIRCLE).block_idx, w.app.plane(PaneId::CIRCLE).block_text.as_deref()), (0, Some(names[3].as_str())), "↓ from the shown text");
     }
 
     /// The grid's keys (CMFCPropertyGridCtrl): ↓ from a group selects its
@@ -2582,16 +2583,16 @@ mod window_tests {
         let mut w = Win::new();
         w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.idle(2);
-        let b = (0..w.app.library.blocks.len()).find(|&b| w.app.library.blocks[b].characteristics.len() >= 2 && !w.app.library.blocks[b].characteristics[0].parameters.is_empty()).expect("a block with two characteristics");
-        w.app.block_idx = b;
-        w.app.ensure_block_state();
+        let b = (0..w.app.plane(PaneId::CIRCLE).library.blocks.len()).find(|&b| w.app.plane(PaneId::CIRCLE).library.blocks[b].characteristics.len() >= 2 && !w.app.plane(PaneId::CIRCLE).library.blocks[b].characteristics[0].parameters.is_empty()).expect("a block with two characteristics");
+        w.app.plane_mut(PaneId::CIRCLE).block_idx = b;
+        w.app.ensure_block_state(PaneId::CIRCLE);
         w.idle(2);
         let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = Pos2::new(grid.left() + 60.0, grid.top() + 1.0 + 17.0 + 8.0);
         w.press(Primary, at, at);
-        assert_eq!(w.app.selected_char, Some(0));
-        let p0 = w.app.library.blocks[b].characteristics[0].parameters[0].name.clone();
-        let text = |w: &Win| w.app.chars.get(&(b, 0)).and_then(|c| c.settings.get(&p0).cloned()).unwrap_or_default();
+        assert_eq!(w.app.plane(PaneId::CIRCLE).selected_char, Some(0));
+        let p0 = w.app.plane(PaneId::CIRCLE).library.blocks[b].characteristics[0].parameters[0].name.clone();
+        let text = |w: &Win| w.app.plane(PaneId::CIRCLE).chars.get(&(b, 0)).and_then(|c| c.settings.get(&p0).cloned()).unwrap_or_default();
         let before = text(&w);
         w.key(egui::Key::ArrowDown);
         w.run(vec![egui::Event::Text("7".into())]);
@@ -2605,7 +2606,7 @@ mod window_tests {
         w.key(egui::Key::ArrowLeft);
         w.key(egui::Key::ArrowDown);
         w.idle(1);
-        assert_eq!(w.app.selected_char, Some(1), "the closed group's parameters are skipped");
+        assert_eq!(w.app.plane(PaneId::CIRCLE).selected_char, Some(1), "the closed group's parameters are skipped");
     }
 
     /// A row selected by a key comes into view (CMFCPropertyGridCtrl's
@@ -2618,9 +2619,9 @@ mod window_tests {
         w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.app.store.view.insert("Circle Diagram\\Properties Height".into(), "68".into());
         w.idle(2);
-        let b = (0..w.app.library.blocks.len()).find(|&b| w.app.library.blocks[b].characteristics.len() >= 2 && !w.app.library.blocks[b].characteristics[0].parameters.is_empty()).expect("a block with two characteristics");
-        w.app.block_idx = b;
-        w.app.ensure_block_state();
+        let b = (0..w.app.plane(PaneId::CIRCLE).library.blocks.len()).find(|&b| w.app.plane(PaneId::CIRCLE).library.blocks[b].characteristics.len() >= 2 && !w.app.plane(PaneId::CIRCLE).library.blocks[b].characteristics[0].parameters.is_empty()).expect("a block with two characteristics");
+        w.app.plane_mut(PaneId::CIRCLE).block_idx = b;
+        w.app.ensure_block_state(PaneId::CIRCLE);
         w.idle(3);
         let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = Pos2::new(grid.left() + 60.0, grid.top() + 1.0 + 8.0);
@@ -2650,9 +2651,9 @@ mod window_tests {
         w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.app.store.view.insert("Circle Diagram\\Properties Height".into(), "120".into());
         w.idle(2);
-        let b = (0..w.app.library.blocks.len()).find(|&b| w.app.library.blocks[b].characteristics.len() >= 2 && !w.app.library.blocks[b].characteristics[0].parameters.is_empty()).expect("a block with two characteristics");
-        w.app.block_idx = b;
-        w.app.ensure_block_state();
+        let b = (0..w.app.plane(PaneId::CIRCLE).library.blocks.len()).find(|&b| w.app.plane(PaneId::CIRCLE).library.blocks[b].characteristics.len() >= 2 && !w.app.plane(PaneId::CIRCLE).library.blocks[b].characteristics[0].parameters.is_empty()).expect("a block with two characteristics");
+        w.app.plane_mut(PaneId::CIRCLE).block_idx = b;
+        w.app.ensure_block_state(PaneId::CIRCLE);
         w.idle(3);
         let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = Pos2::new(grid.left() + 60.0, grid.top() + 1.0 + 8.0);
@@ -5823,7 +5824,7 @@ mod window_tests {
         w.press(egui::PointerButton::Secondary, at, at);
         w.idle(2);
         assert!(w.app.status_menu.is_some());
-        let none_of = |w: &Win| w.app.library.blocks[0].name.clone();
+        let none_of = |w: &Win| w.app.plane(PaneId::CIRCLE).library.blocks[0].name.clone();
         for lang in ["uk", "en", "uk", "en"] {
             assert!(w.app.set_interface_language(lang));
             w.idle(2);
@@ -5838,7 +5839,7 @@ mod window_tests {
             let label = i18n::tr_args("status-v-visor", &[("n", 1.into())]);
             assert!(w.app.status_fields.iter().any(|f| f.label == label), "{lang}: the status label {label:?} in {:?}", w.app.status_fields);
             assert_eq!(none_of(&w), i18n::tr("block-none"), "{lang}: the block list's first entry");
-            assert_eq!(w.app.library.blocks[1].name, crate::app::bundled_library(lang).for_dimension(fvb_core::Dimension::Ohm).blocks[0].name, "{lang}: the first block");
+            assert_eq!(w.app.plane(PaneId::CIRCLE).library.blocks[1].name, crate::app::bundled_library(lang).for_dimension(fvb_core::Dimension::Ohm).blocks[0].name, "{lang}: the first block");
         }
         // The texts of the other language are gone: no Ukrainian ribbon label under English.
         assert!(!painted_texts(&mut w).iter().any(|t| *t == "Файл"));
@@ -6142,7 +6143,7 @@ mod window_tests {
         // Back to the circle tab: both planes keep their own state.
         w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.idle(2);
-        assert_eq!(w.app.current_dimension(), fvb_core::model::Dimension::Ohm);
+        assert_eq!(w.app.last_plane(), app::PaneId::CIRCLE);
         assert!(drawn(&w, app::PaneId::CIRCLE));
     }
 
@@ -8962,7 +8963,7 @@ mod window_tests {
         // channel, Iторм the second) and its values table.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "difftable") {
             app.track_settings();
-            app.diag.diff_values = true;
+            app.insts[PaneId::DIFFERENTIAL].opts.diff_values = true;
             if let Some(d) = app.active_doc_mut() {
                 let (a, b) = (d.osc.analog[0].id.clone(), d.osc.analog[1].id.clone());
                 d.dif_pairs.push(diagram::ChanPair::new(a, b));
@@ -8975,7 +8976,7 @@ mod window_tests {
         let circle_state = std::env::var("FV_WINDOW_STATE").unwrap_or_default();
         if circle_state == "circletable" || circle_state == "circlelegend" {
             app.track_settings();
-            app.circle_readout = if circle_state == "circletable" { 2 } else { 0 };
+            app.insts[PaneId::CIRCLE].opts.circle_readout = if circle_state == "circletable" { 2 } else { 0 };
             if let Some(d) = app.active_doc_mut() {
                 d.chans[0].on_circle = true;
                 let (a, b) = (d.osc.analog[0].id.clone(), d.osc.analog[1].id.clone());
@@ -8984,7 +8985,7 @@ mod window_tests {
         }
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "vecvalues") {
             app.track_settings();
-            app.vec_show_values = true;
+            app.insts[PaneId::VECTOR].opts.vec_show_values = true;
         }
         // `FV_WINDOW_STATE=paste`: the first analog and digital channels
         // copied and pasted back, 3 ms later (pending, bit 14).
@@ -9066,9 +9067,11 @@ mod window_tests {
                 }
             }
             if pass == 2 {
-                if let Some(b) = block.as_ref().and_then(|v| v.parse().ok().or_else(|| app.library.blocks.iter().position(|b| &b.name == v || &b.id == v))) {
-                    app.block_idx = b;
-                    app.ensure_block_state();
+                // The plane last activated (`FV_WINDOW_STATE=diff`: the differential one).
+                let lp = app.last_plane();
+                if let Some(b) = block.as_ref().and_then(|v| v.parse().ok().or_else(|| app.plane(lp).library.blocks.iter().position(|b| &b.name == v || &b.id == v))) {
+                    app.plane_mut(lp).block_idx = b;
+                    app.ensure_block_state(lp);
                 }
             }
             pass += 1;
@@ -9156,9 +9159,9 @@ mod window_tests {
         for (dpi_v, native, bar) in [(96u32, 1.0f32, 16usize), (120, 1.25, 20), (144, 1.5, 25)] {
             dpi::set(dpi_v);
             let mut app = demo(&[]);
-            app.diag.circle.z = 2.0;
+            app.insts[PaneId::CIRCLE].view.z = 2.0;
             let c = raster::render_native(Vec2::new(700.0, 500.0), native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 3], |ctx| {
-                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui));
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
             });
             let y = 250;
             let run = (0..c.w).rev().take_while(|&x| c.px[y * c.w + x] == crate::theme::rgb(crate::theme::SCROLL_TRACK) || c.px[y * c.w + x] == crate::theme::rgb(crate::theme::SCROLL_THUMB)).count();
@@ -9175,11 +9178,11 @@ mod window_tests {
         let fonts = app_fonts();
         dpi::set(96);
         let mut app = demo(&[]);
-        app.diag.circle.z = 2.0;
+        app.insts[PaneId::CIRCLE].view.z = 2.0;
         let size = Vec2::new(700.0, 500.0);
         let shot = |app: &mut App, passes: Vec<Vec<egui::Event>>| {
             raster::render_native(size, 1.0, |ctx| device_options_on(true, ctx, Some(1.0)), device_screen, Some(&fonts), passes, |ctx| {
-                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui));
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
             })
         };
         // The vertical bar's thumb: the rows of its middle column in the thumb's gray.
@@ -9189,17 +9192,17 @@ mod window_tests {
             (*rows.first().expect("a thumb"), *rows.last().unwrap())
         };
         let before = thumb(&shot(&mut app, vec![vec![]; 3]));
-        let pan_before = (app.diag.circle.ox, app.diag.circle.oy);
+        let pan_before = (app.insts[PaneId::CIRCLE].view.ox, app.insts[PaneId::CIRCLE].view.oy);
         // A click on the track below the thumb pages forward by 100 of the 5000.
         let at = Pos2::new(size.x - 8.0, before.1 as f32 + 20.0);
         let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         let away = egui::Event::PointerMoved(Pos2::new(5.0, 5.0));
         let after = thumb(&shot(&mut app, vec![vec![], vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![away.clone()], vec![away.clone()], vec![]]));
-        assert_eq!((app.diag.circle.ox, app.diag.circle.oy), pan_before, "the view pans by whole cells: not at all for 100 of 5000");
+        assert_eq!((app.insts[PaneId::CIRCLE].view.ox, app.insts[PaneId::CIRCLE].view.oy), pan_before, "the view pans by whole cells: not at all for 100 of 5000");
         assert!(after.0 > before.0, "the thumb moved down with the command: {before:?} to {after:?}");
         // Any other pan (a wheel notch, a button) puts the thumb back where the pan says.
-        app.diag.circle.pan(false, 1, 100);
-        assert_eq!(app.diag.circle.thumb, [None; 2]);
+        app.insts[PaneId::CIRCLE].view.pan(false, 1, 100);
+        assert_eq!(app.insts[PaneId::CIRCLE].view.thumb, [None; 2]);
     }
 
     /// #280 (clone): where a zoomed plane's two scroll bars meet, the window paints a (240) gray square, as
@@ -9210,9 +9213,9 @@ mod window_tests {
         for (dpi_v, native, bar) in [(96u32, 1.0f32, 16usize), (144, 1.5, 25)] {
             dpi::set(dpi_v);
             let mut app = demo(&[]);
-            app.diag.circle.z = 2.0;
+            app.insts[PaneId::CIRCLE].view.z = 2.0;
             let c = raster::render_native(Vec2::new(700.0, 500.0), native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 3], |ctx| {
-                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui));
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
             });
             // The vertical bar's column, from the bottom up: the corner, then the bar's own gray.
             let x = c.w - bar / 2;
@@ -9249,8 +9252,8 @@ mod window_tests {
             let mut pass = 0;
             let c = raster::render_native(Vec2::new(1280.0, 722.0), native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 5], |ctx| {
                 if pass == 2 {
-                    app.block_idx = 1;
-                    app.ensure_block_state();
+                    app.plane_mut(PaneId::CIRCLE).block_idx = 1;
+                    app.ensure_block_state(PaneId::CIRCLE);
                 }
                 pass += 1;
                 app.frame_ui(ctx);

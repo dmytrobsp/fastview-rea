@@ -39,7 +39,6 @@ impl App {
         self.pane_tab_rects.clear();
         self.pane_grid.clear();
         self.dock_client = ctx.available_rect();
-        let dim = self.current_dimension();
         let views = self.dock_views();
         // The strips sit outermost (shown with the frame's bars), then the
         // containers.
@@ -70,11 +69,6 @@ impl App {
                 None => self.canvas_memo.push((p, r)),
             }
         }
-        // The circle / differential state stays the last activated one's.
-        self.switch_diagram(match self.panes.active.kind {
-            Pane::Circle | Pane::Differential => pane_dim(self.panes.active.kind),
-            _ => dim,
-        });
     }
 
     /// How many groups show on their own (a tabbed-in pane shows in its
@@ -175,7 +169,7 @@ impl App {
                 self.pin_prepare(unit);
                 self.docks[unit].pin();
             }
-            Some(Cmd::Hide) => self.dispatch(Command::TogglePane(pane.kind)),
+            Some(Cmd::Hide) => self.dispatch(hide_command(pane)),
             _ => {}
         }
     }
@@ -483,7 +477,7 @@ impl App {
                 self.pane_toolbar(ui, p);
                 egui::CentralPanel::default().frame(egui::Frame::none().inner_margin(egui::Margin { left: 1.0, right: 2.0, top: 1.0, bottom: 1.0 })).show_inside(ui, |ui| {
                     self.pane_canvas.push((p, ui.available_rect_before_wrap()));
-                    self.vector_ui(ui);
+                    self.vector_ui(ui, p);
                     self.pane_drop(ui, ui.max_rect(), p);
                     // A white column before the toolbar, as the plane's.
                     let m = ui.max_rect();
@@ -493,9 +487,6 @@ impl App {
                 });
             }
             Pane::Circle | Pane::Differential => {
-                // The two planes share the characteristics state: this
-                // pane's is brought in.
-                self.switch_diagram(pane_dim(p.kind));
                 self.pane_toolbar(ui, p);
                 // The circle window (grid and diagram, `0x437560`) is the drop
                 // target, not the toolbar of the pane around it.
@@ -508,7 +499,7 @@ impl App {
             }
             Pane::Frequency => {
                 self.pane_canvas.push((p, ui.available_rect_before_wrap()));
-                self.frequency_ui(ui);
+                self.frequency_ui(ui, p);
                 self.pane_drop(ui, ui.max_rect(), p);
             }
         }
@@ -1281,28 +1272,43 @@ impl App {
     /// unit, `0x414c30`; none in ADC mode). A digital channel never reaches a
     /// pane: the drag payload stops at `doc+0x1d8` (analog-kind records).
     pub fn drop_channels(&mut self, keys: &[ChanKey], pane: PaneId) {
+        // A copy's choice is its own: the same test, nothing marked (#156).
+        if pane.n != 0 {
+            let Some(d) = self.active_doc() else { return };
+            let name = |k: ChanKey| match k {
+                ChanKey::Analog(i) => Some(d.osc.analog[i].id.clone()),
+                ChanKey::Computed(j) => Some(d.computed[j].name.clone()),
+                ChanKey::Digital(_) => None,
+            };
+            let names: Vec<String> = keys.iter().filter(|&&k| drop_takes(d, k, pane.kind)).filter_map(|&k| name(k)).collect();
+            if let Some(c) = self.choice_mut(pane) {
+                for n in names {
+                    c.on.insert(n, true);
+                }
+            }
+            return;
+        }
         let Some(d) = self.active_doc_mut() else { return };
         let mut changed = false;
         for &k in keys {
-            let (pending, unit, flag) = match k {
-                ChanKey::Analog(i) if i < d.chans.len() => {
-                    let unit = if d.chans[i].adc_counts { String::new() } else { d.osc.analog[i].unit.to_lowercase() };
+            if !drop_takes(d, k, pane.kind) {
+                continue;
+            }
+            let [freq, vector, circle] = match k {
+                ChanKey::Analog(i) => {
                     let c = &mut d.chans[i];
-                    (false, unit, [&mut c.on_freq, &mut c.on_vector, &mut c.on_circle])
+                    [&mut c.on_freq, &mut c.on_vector, &mut c.on_circle]
                 }
-                ChanKey::Computed(j) if j < d.computed.len() && !d.pending_digital(j) => {
-                    let pending = d.computed[j].formula == crate::merge_ui::PENDING;
+                ChanKey::Computed(j) => {
                     let c = &mut d.computed[j];
-                    (pending, c.unit.trim().to_lowercase(), [&mut c.on_freq, &mut c.on_vector, &mut c.on_circle])
+                    [&mut c.on_freq, &mut c.on_vector, &mut c.on_circle]
                 }
-                _ => continue,
+                ChanKey::Digital(_) => continue,
             };
-            let [freq, vector, circle] = flag;
             let flag = match pane.kind {
                 Pane::Frequency => freq,
                 Pane::Vector => vector,
-                Pane::Circle if !pending && (unit == "ohm" || unit == "va") => circle,
-                _ => continue,
+                _ => circle,
             };
             if !*flag {
                 *flag = true;
@@ -1564,7 +1570,9 @@ impl App {
                 ui.data_mut(|d| d.insert_temp(sid, (off, h)));
             });
         let now = grid.response.rect.height().round();
-        if (now - stored).abs() >= 1.0 && self.persist {
+        // The stored height is the first diagram's: a copy's grid keeps its own height under its own panel id,
+        // starting from the stored one, and is never written (copies are not remembered, #156).
+        if (now - stored).abs() >= 1.0 && self.persist && pane.n == 0 {
             self.store.view.insert(key, format!("{now}"));
             self.store.save();
         }
@@ -1589,7 +1597,7 @@ impl App {
             let client = egui::Rect::from_min_max(egui::pos2(outer.left() + 1.0, strip.top() + 1.0), egui::pos2(outer.right() - 2.0, outer.bottom() - 1.0));
             self.pane_canvas.push((pane, client));
             let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(client).layout(*ui.layout()));
-            self.plane_ui(&mut inner);
+            self.plane_ui(&mut inner, pane);
             ui.advance_cursor_after_rect(outer);
             let border = outer.with_max_x(outer.right() - 1.0);
             ui.painter().px_vline(border.right(), border.y_range(), egui::Stroke::new(1.0f32, egui::Color32::WHITE));
@@ -1662,9 +1670,9 @@ impl App {
         let (_, vr) = row(ui, type_key, &tr("pane-block-type"), false, 3.0, false);
         // The rows in order, for the keys.
         let mut order: Vec<(egui::Id, GridRow)> = vec![(type_key, GridRow::Type)];
-        let prev = self.block_idx;
-        let names: Vec<String> = self.library.blocks.iter().map(|b| crate::app::block_label(&b.name)).collect();
-        let shown = self.block_text.clone().or_else(|| names.get(self.block_idx).cloned()).unwrap_or_default();
+        let prev = self.plane(pane).block_idx;
+        let names: Vec<String> = self.plane(pane).library.blocks.iter().map(|b| crate::app::block_label(&b.name)).collect();
+        let shown = self.plane(pane).block_text.clone().or_else(|| names.get(prev).cloned()).unwrap_or_default();
         let combo = ui.interact(vr, ui.id().with("fv_grid_type_value"), egui::Sense::click());
         // «Тип блока» stepped by ↓ / ↑ (below): its in-place edit, the text
         // selected, until Enter, Esc or a click; holds the text before.
@@ -1714,26 +1722,28 @@ impl App {
             // Under the row's line, from 3 px left of the value (VM: x 1791
             // for a value from 1794, row 258 under a 241–256 row).
             let under = egui::Rect::from_min_max(egui::pos2(vr.left() - 3.0, vr.top()), egui::pos2(vr.right(), vr.bottom() + 1.0));
-            if let Some(i) = crate::dialogs::combo_popup_in(ui, under, list_id, &names, Some(self.block_idx), grid_row_h() - 4.0, egui::FontId::proportional(crate::dpi::font(12.0))) {
-                self.block_idx = i;
+            if let Some(i) = crate::dialogs::combo_popup_in(ui, under, list_id, &names, Some(prev), grid_row_h() - 4.0, egui::FontId::proportional(crate::dpi::font(12.0))) {
+                self.plane_mut(pane).block_idx = i;
             }
         }
         // A click in any value area marks the document modified, «Тип
         // блока»'s included (`0x4075c0` → `0x407c40`).
         let mut touched = combo.clicked();
-        if self.block_idx != prev {
-            self.selected_char = None;
+        if self.plane(pane).block_idx != prev {
+            self.plane_mut(pane).selected_char = None;
             // The rebuild evaluates, then saves (`0x407cc0` → `0x407750`).
-            self.ensure_block_state();
-            self.save_block();
+            self.ensure_block_state(pane);
+            self.save_block(pane);
             // The rebuild (`0x407750`) ends with ExpandAll: every group open.
-            if let Some(blk) = self.library.blocks.get(self.block_idx) {
-                let b = self.block_idx;
+            let c = self.plane(pane);
+            if let Some(blk) = c.library.blocks.get(c.block_idx) {
+                let b = c.block_idx;
                 ui.data_mut(|d| (0..blk.characteristics.len()).for_each(|ci| d.remove::<bool>(ui.id().with(("fv_grid_open", b, ci)))));
             }
         }
-        let b = self.block_idx;
+        let b = self.plane(pane).block_idx;
         let groups: Vec<(usize, String, Vec<String>)> = self
+            .plane(pane)
             .library
             .blocks
             .get(b)
@@ -1764,9 +1774,9 @@ impl App {
                 ui.data_mut(|d| d.insert_temp(open_id, !open));
             }
             if select.get() == Some(sel_id.with(("group", *ci))) {
-                self.selected_char = Some(*ci);
+                self.plane_mut(pane).selected_char = Some(*ci);
             }
-            if let Some(st) = self.chars.get_mut(&(b, *ci)) {
+            if let Some(st) = self.plane_mut(pane).chars.get_mut(&(b, *ci)) {
                 // `0x407dc0`: Rectangle(right − 14, top + 3, right − 2,
                 // top + 15) with a pen in the operate colour and a brush in
                 // the palette's fourth column; when visible, image 0 of
@@ -1793,7 +1803,7 @@ impl App {
             for (pi, p) in params.iter().enumerate() {
                 let key = sel_id.with(("param", *ci, pi));
                 let (_, vr) = row(ui, key, p, false, crate::dpi::s(22.0), false);
-                if let Some(st) = self.chars.get_mut(&(b, *ci)) {
+                if let Some(st) = self.plane_mut(pane).chars.get_mut(&(b, *ci)) {
                     let text = st.settings.entry(p.clone()).or_default();
                     // The edit in its cell, its line centred 4 px in as
                     // «Тип блока»'s, on a child that leaves the row's
@@ -1866,19 +1876,21 @@ impl App {
             if let Some(before) = type_edit.clone() {
                 if enter || esc {
                     if esc {
-                        self.block_text = before;
+                        self.plane_mut(pane).block_text = before;
                     }
                     ui.data_mut(|d| d.remove::<Option<String>>(type_edit_id));
                 }
             }
             let to = if sole_type && (up || down) {
-                let cur = self.block_text.as_ref().and_then(|t| names.iter().position(|n| n == t)).unwrap_or(self.block_idx);
+                let c = self.plane(pane);
+                let cur = c.block_text.as_ref().and_then(|t| names.iter().position(|n| n == t)).unwrap_or(c.block_idx);
                 let next = if down { (cur + 1).min(names.len().saturating_sub(1)) } else { cur.saturating_sub(1) };
                 if type_edit.is_none() {
-                    let before = self.block_text.clone();
+                    let before = c.block_text.clone();
                     ui.data_mut(|d| d.insert_temp(type_edit_id, before));
                 }
-                self.block_text = (next != self.block_idx).then(|| names[next].clone());
+                let c = self.plane_mut(pane);
+                c.block_text = (next != c.block_idx).then(|| names[next].clone());
                 None
             } else if pg_up || pg_down {
                 ui.data_mut(|d| d.insert_temp(grid_page_id(pane), if pg_down { page_rows as i32 } else { -(page_rows as i32) }));
@@ -1901,7 +1913,7 @@ impl App {
                 ui.data_mut(|d| d.insert_temp(ui_grid_ensure_id(pane), j));
                 // As a click on the group's row does.
                 if let GridRow::Group(.., ci) = order[j].1 {
-                    self.selected_char = Some(ci);
+                    self.plane_mut(pane).selected_char = Some(ci);
                 }
             } else if let Some((_, r)) = order.get(at) {
                 match *r {
@@ -1912,7 +1924,7 @@ impl App {
                     GridRow::Param(edit, ..) if enter || f4 => ui.memory_mut(|m| m.request_focus(edit)),
                     GridRow::Param(edit, ci, pi) => {
                         let name = groups.iter().find(|g| g.0 == ci).and_then(|g| g.2.get(pi)).cloned();
-                        if let (Some(t), Some(name), Some(st)) = (typed.filter(|t| !t.trim().is_empty()), name, self.chars.get_mut(&(b, ci))) {
+                        if let (Some(t), Some(name), Some(st)) = (typed.filter(|t| !t.trim().is_empty()), name, self.plane_mut(pane).chars.get_mut(&(b, ci))) {
                             // The text before the edit, for Esc and the
                             // commit's comparison.
                             let before = st.settings.insert(name, t).unwrap_or_default();
@@ -1936,7 +1948,8 @@ impl App {
             ui.data_mut(|d| d.insert_temp(focus_id, area.contains(q)));
             ui.data_mut(|d| d.remove::<Option<String>>(type_edit_id));
         }
-        if touched {
+        // (A copy's grid is its own: no record is touched, #156.)
+        if touched && pane.n == 0 {
             if let Some(d) = self.active_doc_mut() {
                 d.set.modified = true;
             }
@@ -1944,18 +1957,18 @@ impl App {
         // «Тип блока»'s value click saves the active block too (slot 94),
         // over a saved name the library lacks; the cell keeps its text (VM:
         // stepped to «… линии», Enter, a click and ↓ give «… генераторов»).
-        if self.block_idx != prev {
-            self.block_text = None;
+        if self.plane(pane).block_idx != prev {
+            self.plane_mut(pane).block_text = None;
         } else if combo.clicked() {
-            self.save_block();
+            self.save_block(pane);
         }
         // A parameter commit (`0x407580`) re-evaluates, then the block is
         // saved into the document (`0x408cf0`), as after a visibility click.
         if changed {
-            self.recompute_block();
+            self.recompute_block(pane);
         }
         if changed || vis_changed {
-            self.save_block();
+            self.save_block(pane);
         }
     }
 
@@ -2154,11 +2167,29 @@ pub fn is_slid_pane_layer(l: egui::LayerId, panes: &[PaneId]) -> bool {
     slid_pane_unit(l, panes).is_some()
 }
 
-fn pane_dim(p: Pane) -> fvb_core::model::Dimension {
-    if p == Pane::Differential {
-        fvb_core::model::Dimension::Dif
+/// What the pane menu's «Скрыть» on `pane` does: the type's toggle for its first diagram (as the ribbon's button,
+/// `0x475040`), that copy alone for a copy (#156).
+pub(crate) fn hide_command(pane: PaneId) -> Command {
+    if pane.n == 0 {
+        Command::TogglePane(pane.kind)
     } else {
-        fvb_core::model::Dimension::Ohm
+        Command::HidePane(pane)
+    }
+}
+
+/// Whether a channel dropped on a diagram of type `kind` goes on it (`0x4415b0`, [`App::drop_channels`]): the
+/// vector and frequency diagrams take any analog-kind channel, the circle one only a channel of an Ohm / VA unit not
+/// pending a merge, the differential one none.
+fn drop_takes(d: &crate::app::Doc, k: ChanKey, kind: Pane) -> bool {
+    let (pending, unit) = match k {
+        ChanKey::Analog(i) if i < d.chans.len() => (false, if d.chans[i].adc_counts { String::new() } else { d.osc.analog[i].unit.to_lowercase() }),
+        ChanKey::Computed(j) if j < d.computed.len() && !d.pending_digital(j) => (d.computed[j].formula == crate::merge_ui::PENDING, d.computed[j].unit.trim().to_lowercase()),
+        _ => return false,
+    };
+    match kind {
+        Pane::Frequency | Pane::Vector => true,
+        Pane::Circle => !pending && (unit == "ohm" || unit == "va"),
+        Pane::Differential => false,
     }
 }
 
