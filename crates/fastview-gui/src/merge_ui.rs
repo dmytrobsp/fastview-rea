@@ -1196,7 +1196,7 @@ mod tests {
     /// merged channel is still drawn on both panes); the circle's never.
     #[test]
     fn a_merged_channel_keeps_its_pasted_lanes_pane_bits() {
-        use crate::app::{ChanKey, Pane};
+        use crate::app::{ChanKey, PaneId};
         let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         let n0 = d.osc.analog.len();
@@ -1207,9 +1207,9 @@ mod tests {
         for c in &mut app.active_doc_mut().unwrap().chans {
             (c.on_freq, c.on_vector, c.on_circle) = (false, false, false);
         }
-        app.drop_channels(&[ChanKey::Computed(j)], Pane::Frequency);
-        app.drop_channels(&[ChanKey::Computed(j)], Pane::Vector);
-        app.drop_channels(&[ChanKey::Computed(j)], Pane::Circle);
+        app.drop_channels(&[ChanKey::Computed(j)], PaneId::FREQUENCY);
+        app.drop_channels(&[ChanKey::Computed(j)], PaneId::VECTOR);
+        app.drop_channels(&[ChanKey::Computed(j)], PaneId::CIRCLE);
         app.merge_records();
         let d = app.active_doc().unwrap();
         assert_eq!(d.osc.analog.len(), n0 + 1);
@@ -1752,7 +1752,7 @@ ASCII
         frames(&mut app, &ctx, 5);
         assert_eq!(app.setfile.prints, before, "frames with no change clone and print nothing");
         // Whichever diagram pane is in front.
-        for pane in [crate::app::Pane::Circle, crate::app::Pane::Differential, crate::app::Pane::Frequency, crate::app::Pane::Vector] {
+        for pane in [crate::app::PaneId::CIRCLE, crate::app::PaneId::DIFFERENTIAL, crate::app::PaneId::FREQUENCY, crate::app::PaneId::VECTOR] {
             app.panes.active = pane;
             frames(&mut app, &ctx, 3);
             let before = app.setfile.prints;
