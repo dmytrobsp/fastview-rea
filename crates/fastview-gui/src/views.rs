@@ -726,6 +726,27 @@ impl App {
             p.rect_filled(r, 4.0, egui::Color32::from_rgb(255, 230, 120));
             p.text(r.center(), egui::Align2::CENTER_CENTER, format!("root pass during move, t={:.0} ms", crate::spike::now_ms()), egui::FontId::proportional(18.0), egui::Color32::BLACK);
         }
+        // FV_SPIKE_CYCLES=n: the vector group goes outside and back n times (every 6th pass), stress for window recreation.
+        thread_local!(static CYC: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) });
+        if let Some(n) = std::env::var("FV_SPIKE_CYCLES").ok().and_then(|v| v.parse::<u32>().ok()) {
+            let (done, tick) = CYC.with(std::cell::Cell::get);
+            if self.splash_until.is_none() && done < 2 * n {
+                ctx.request_repaint();
+                if tick % 6 == 5 {
+                    let unit = crate::docking::Unit::Vector;
+                    if self.docks[unit].place == Place::Docked {
+                        self.dock_leave(unit);
+                    }
+                    self.docks[unit].double_click(origin);
+                    if done + 1 == 2 * n {
+                        crate::spike::log(&format!("cycles done: {n} out / back"));
+                    }
+                    CYC.with(|c| c.set((done + 1, tick + 1)));
+                } else {
+                    CYC.with(|c| c.set((done, tick + 1)));
+                }
+            }
+        }
         for (u, ev) in crate::spike::take_events() {
             let Some(&unit) = UNITS.iter().find(|x| **x as u8 == u) else { continue };
             match ev {
@@ -758,7 +779,11 @@ impl App {
                 .or_insert_with(|| {
                     let r = self.docks[v.unit].float_at(Self::float_origin(ctx));
                     let inner = ctx.input(|i| i.viewport().inner_rect).map_or(egui::Pos2::ZERO, |r| r.min);
-                    let at = inner + r.min.to_vec2();
+                    let mut at = inner + r.min.to_vec2();
+                    // FV_OUTSIDE_ABS=1: fixed screen spots per unit (repeatable clone runs).
+                    if std::env::var("FV_OUTSIDE_ABS").is_ok_and(|v| v == "1") {
+                        at = egui::pos2(100.0 + 150.0 * u as f32, 60.0 + 60.0 * u as f32);
+                    }
                     crate::spike::log(&format!("builder unit={u} at={at:?} size={:?}", r.size()));
                     egui::ViewportBuilder::default()
                         .with_title(pane_title(v.front))

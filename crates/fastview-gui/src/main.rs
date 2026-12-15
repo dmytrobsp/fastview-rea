@@ -1233,6 +1233,15 @@ impl eframe::App for App {
         {
             spike::frame_end(ctx, t);
             spike::idle_tick();
+            // FV_SPIKE_QUIT_AT=s: the main window closes itself at s seconds (its caption's close path).
+            if let Some(q) = std::env::var("FV_SPIKE_QUIT_AT").ok().and_then(|v| v.parse::<f64>().ok()) {
+                if spike::now_ms() / 1000.0 >= q {
+                    spike::log("quit: ViewportCommand::Close to the main window");
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                } else {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                }
+            }
         }
     }
 
@@ -1240,6 +1249,7 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         #[cfg(windows)]
         {
+            spike::log("on_exit");
             printq::clear_app();
             modernprint::shutdown();
         }

@@ -444,6 +444,17 @@ fn bench() -> Option<(f64, f64)> {
 /// Call at the start of the root update; returns the start time.
 pub fn frame_start() -> f64 {
     let t = now_ms();
+    // After a failed creation: does eframe's own retry (initialize_all_windows after the pass) make a ghost window?
+    thread_local!(static AFTER: Cell<u32> = const { Cell::new(0) });
+    if failed() && AFTER.with(|a| a.get()) < 4 {
+        AFTER.with(|a| a.set(a.get() + 1));
+        for h in top_levels().into_iter().filter(|h| class_of(*h) == "Window Class") {
+            let mut buf = [0u16; 128];
+            // SAFETY: a local buffer of the given length.
+            let n = unsafe { wm::GetWindowTextW(h as HWND, buf.as_mut_ptr(), buf.len() as i32) };
+            log(&format!("after failure, frame {}: {} title={}", AFTER.with(Cell::get), describe(h), String::from_utf16_lossy(&buf[..n.max(0) as usize])));
+        }
+    }
     FRAMES.with(|f| f.borrow_mut().child_ms = 0.0);
     t
 }
