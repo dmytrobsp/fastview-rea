@@ -2211,7 +2211,8 @@ impl App {
         // it: a floating or slid-out pane's window over the view (its
         // caption, tab strip, toolbar; a diagram of it takes the drop as a
         // pane's) leaves the lane out (clone).
-        let over_float = |p: Pos2| ctx.layer_id_at(p).is_some_and(crate::views::is_pane_window_layer);
+        let panes: Vec<crate::app::PaneId> = self.docks.ids().collect();
+        let over_float = |p: Pos2| ctx.layer_id_at(p).is_some_and(|l| crate::views::is_pane_window_layer(l, &panes));
         if released && !self.modal_up {
             if let Some(p) = now.filter(|p| in_view(*p) && p.y < ruler_bottom && !over_float(*p)) {
                 // On an analog lane's middle: combine; near a border of the analog lanes: move there (`lanesize`).
@@ -3687,7 +3688,7 @@ mod menu_tests {
             let same = (1..h.rows()).find(|&li| unit(&h, li).is_some() && unit(&h, li) == unit(&h, 0)).expect("a lane with the same unit");
             let to = h.row(same);
             if covered {
-                let id = egui::Id::new(("fv_slide", crate::docking::Unit::Frequency));
+                let id = egui::Id::new(("fv_slide", crate::app::PaneId::FREQUENCY));
                 h.cover = Some((id, egui::Order::Foreground, Rect::from_min_size(Pos2::new(to.x + 100.0, to.y - 20.0), Vec2::new(300.0, 40.0))));
                 h.frame(vec![]);
             }
@@ -3853,7 +3854,7 @@ mod menu_tests {
         // In a pane drop it is skipped.
         let j = match pdk { Lane::Computed(j) => j, _ => unreachable!() };
         h.app.active_doc_mut().unwrap().computed[j].on_freq = false;
-        h.app.drop_channels(&[pdk], crate::app::Pane::Frequency);
+        h.app.drop_channels(&[pdk], crate::app::PaneId::FREQUENCY);
         assert!(!h.doc().computed[j].on_freq, "a pasted digital lane never reaches a pane");
     }
 
@@ -3869,9 +3870,9 @@ mod menu_tests {
         let d = app.active_doc_mut().unwrap();
         d.computed[0].unit = "Ohm".into();
         (d.computed[0].on_freq, d.computed[0].on_vector, d.computed[0].on_circle) = (false, false, false);
-        app.drop_channels(&[ChanKey::Computed(0)], crate::app::Pane::Frequency);
-        app.drop_channels(&[ChanKey::Computed(0)], crate::app::Pane::Vector);
-        app.drop_channels(&[ChanKey::Computed(0)], crate::app::Pane::Circle);
+        app.drop_channels(&[ChanKey::Computed(0)], crate::app::PaneId::FREQUENCY);
+        app.drop_channels(&[ChanKey::Computed(0)], crate::app::PaneId::VECTOR);
+        app.drop_channels(&[ChanKey::Computed(0)], crate::app::PaneId::CIRCLE);
         let d = app.active_doc().unwrap();
         assert!(d.computed[0].on_freq && d.computed[0].on_vector && d.computed[0].on_circle);
         assert!(d.set.modified);
@@ -3883,7 +3884,7 @@ mod menu_tests {
         let p = d.computed.iter().position(|c| c.formula == crate::merge_ui::PENDING).expect("the pasted lane");
         d.computed[p].unit = "Ohm".into();
         (d.computed[p].on_freq, d.computed[p].on_vector, d.computed[p].on_circle) = (false, false, false);
-        for pane in [crate::app::Pane::Frequency, crate::app::Pane::Vector, crate::app::Pane::Circle] {
+        for pane in [crate::app::PaneId::FREQUENCY, crate::app::PaneId::VECTOR, crate::app::PaneId::CIRCLE] {
             app.drop_channels(&[ChanKey::Computed(p)], pane);
         }
         let c = &app.active_doc().unwrap().computed[p];
@@ -3892,7 +3893,7 @@ mod menu_tests {
         let d = app.active_doc_mut().unwrap();
         d.computed[0].unit = "A".into();
         d.computed[0].on_circle = false;
-        app.drop_channels(&[ChanKey::Computed(0)], crate::app::Pane::Circle);
+        app.drop_channels(&[ChanKey::Computed(0)], crate::app::PaneId::CIRCLE);
         assert!(!app.active_doc().unwrap().computed[0].on_circle);
     }
 
@@ -3905,10 +3906,10 @@ mod menu_tests {
             (c.on_freq, c.on_vector, c.on_circle) = (false, false, false);
         }
         let ohm = d.osc.analog.iter().position(|a| a.unit.eq_ignore_ascii_case("ohm"));
-        app.drop_channels(&[ChanKey::Analog(0), ChanKey::Analog(1)], crate::app::Pane::Frequency);
-        app.drop_channels(&[ChanKey::Analog(0)], crate::app::Pane::Vector);
-        app.drop_channels(&[ChanKey::Analog(0)], crate::app::Pane::Circle);
-        app.drop_channels(&[ChanKey::Analog(0)], crate::app::Pane::Differential);
+        app.drop_channels(&[ChanKey::Analog(0), ChanKey::Analog(1)], crate::app::PaneId::FREQUENCY);
+        app.drop_channels(&[ChanKey::Analog(0)], crate::app::PaneId::VECTOR);
+        app.drop_channels(&[ChanKey::Analog(0)], crate::app::PaneId::CIRCLE);
+        app.drop_channels(&[ChanKey::Analog(0)], crate::app::PaneId::DIFFERENTIAL);
         let d = app.active_doc().unwrap();
         assert!(d.chans[0].on_freq && d.chans[1].on_freq && d.chans[0].on_vector);
         assert_eq!(d.chans[0].on_circle, ohm == Some(0) || d.osc.analog[0].unit.eq_ignore_ascii_case("va"), "the circle diagram takes Ohm / VA only");
@@ -6171,7 +6172,7 @@ mod menu_tests {
         assert!(h.doc().v_shown[0] && h.doc().main_cursor == v1, "shown, moved back");
         assert!(h.doc().v1_placed, "the key places В1 too");
         // With a diagram focused the keys are the pane's.
-        h.app.copy_focus = crate::app::CopyFocus::Diagram(crate::app::Pane::Vector);
+        h.app.copy_focus = crate::app::CopyFocus::Diagram(crate::app::PaneId::VECTOR);
         h.frame_mod(vec![key(egui::Key::ArrowRight, egui::Modifiers::NONE)], egui::Modifiers::NONE);
         assert_eq!(h.doc().main_cursor, v1, "not the view's key");
         // ↑ on a ГВ never placed puts it at the view's top (`0x4944a0` → −1,

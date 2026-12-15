@@ -13,7 +13,7 @@
 //! below its margin rectangle. Pages are painted off screen with egui and
 //! rasterised (`raster`).
 
-use crate::app::{App, CopyFocus, Pane};
+use crate::app::{App, CopyFocus, Pane, PaneId};
 use crate::i18n::{tr, tr_args};
 use crate::lanes::{self, OscView, Row};
 use crate::oscgeom as g;
@@ -169,14 +169,14 @@ pub fn diagram_scale(dpi: f32) -> f32 {
 pub enum PageKind {
     /// Oscillogram slice `i` (0-based).
     Osc(usize),
-    Diagram(Pane),
+    Diagram(PaneId),
 }
 
 /// The pages of a job (`0x4054b0`): the checkboxes are Осциллограмма,
 /// Частотная, Векторная, Круговая, Дифференциальная.
 pub fn page_queue(ticks: [bool; 5], osc_pages: usize) -> Vec<PageKind> {
     let mut q: Vec<PageKind> = if ticks[0] { (0..osc_pages).map(PageKind::Osc).collect() } else { Vec::new() };
-    for (t, p) in ticks[1..].iter().zip([Pane::Frequency, Pane::Vector, Pane::Circle, Pane::Differential]) {
+    for (t, p) in ticks[1..].iter().zip([PaneId::FREQUENCY, PaneId::VECTOR, PaneId::CIRCLE, PaneId::DIFFERENTIAL]) {
         if *t {
             q.push(PageKind::Diagram(p));
         }
@@ -690,7 +690,7 @@ impl App {
                 // that does not fit (it starts at the page's own 6s, `0x490d4b`)
                 // or the frequency separators — lands on the sheet (clone,
                 // #191). So the layer is the whole sheet with R at `o`.
-                let sheet = page.filter(|_| matches!(pane, Pane::Vector | Pane::Frequency));
+                let sheet = page.filter(|_| matches!(pane.kind, Pane::Vector | Pane::Frequency));
                 // The diagram is painted before the header and footer: the decor stays over it outside R (it paints
                 // nothing inside), R is the diagram's.
                 let layer = if let Some(o) = sheet {
@@ -711,7 +711,7 @@ impl App {
                 // also paints its 5 px splitter strip after RestoreDC: a
                 // PatBlt at the DC's (0, 0), as wide as the live window
                 // (`0x438110`, a solid brush: `theme::SPLITTER`).
-                if s == 1.0 && matches!(pane, Pane::Circle | Pane::Differential) {
+                if s == 1.0 && matches!(pane.kind, Pane::Circle | Pane::Differential) {
                     let live = self.pane_canvas.iter().find(|(p, _)| *p == pane).map_or(0.0, |(_, r)| r.width());
                     let (r, g, b, _) = crate::theme::SPLITTER.to_tuple();
                     let w = ((live / to_printer) as usize).clamp(1, size.0.max(1));
@@ -762,7 +762,7 @@ impl App {
     /// Copy's picture of a diagram (`0x441e60`): its window (the canvas,
     /// no toolbar or property grid) as last drawn, at the screen's
     /// resolution.
-    pub fn diagram_picture(&mut self, pane: Pane) -> Option<Canvas> {
+    pub fn diagram_picture(&mut self, pane: PaneId) -> Option<Canvas> {
         let rect = self.pane_canvas.iter().chain(&self.canvas_memo).find(|(p, _)| *p == pane)?.1;
         let (di, fonts, ppp) = (self.active?, self.print.fonts.clone(), self.ppp);
         Some(self.render_diagram(&fonts, di, pane, rect.size(), ppp))
@@ -782,21 +782,22 @@ impl App {
         // another popup reaches no pane under it; elsewhere the topmost
         // pane window (floating ones drawn after the docked).
         let top = ctx.layer_id_at(p);
-        let slid = top.and_then(crate::views::slid_pane_unit);
+        let panes: Vec<PaneId> = self.docks.ids().collect();
+        let slid = top.and_then(|l| crate::views::slid_pane_unit(l, &panes));
         let popup = slid.is_none() && top.is_some_and(|l| l.order >= egui::Order::Foreground);
         let editor = top.is_some_and(|l| {
             let at = |name: &str, i: usize| egui::LayerId::new(egui::Order::Foreground, egui::Id::new(name).with(i));
             self.rename_edit.as_ref().is_some_and(|(i, _)| l == at("fv_rename", *i)) || self.level_edit.as_ref().is_some_and(|(i, _)| l == at("fv_level_edit", *i))
         });
         let [c0, c1, g0, g1] = match slid {
-            Some(u) => self.slid_ranges[u as usize].unwrap_or([0; 4]),
+            Some(u) => self.slid_ranges.at(u).unwrap_or([0; 4]),
             None if popup => [0; 4],
             None => [0, self.pane_canvas.len(), 0, self.pane_grid.len()],
         };
         // A floating pane's window on top there: its own diagram or grid,
         // else (caption, tab strip, toolbar) the press keeps the focus
         // where it is — it is a window of its own, not the view under it.
-        let on_float = if slid.is_none() && !popup { crate::docking::UNITS.into_iter().find(|&u| top == Some(crate::views::floating_pane_layer(u))) } else { None };
+        let on_float = if slid.is_none() && !popup { top.and_then(|l| crate::views::floating_pane_unit(l, &panes)) } else { None };
         // The frame's own windows lie under any pane window or popup: a
         // press on the merge bar's combo box or buttons or the tab list's
         // button gives that window the focus (no untitled child: copy takes
@@ -812,16 +813,16 @@ impl App {
                 return;
             }
         }
-        let own = |pane: Pane| on_float.is_none_or(|u| self.docks.members(u).any(|m| m == pane));
+        let own = |pane: PaneId| on_float.is_none_or(|u| self.docks.members(u).any(|m| m == pane));
         if let Some(&(pane, _)) = self.pane_canvas[c0..c1].iter().rev().find(|(q, r)| own(*q) && r.contains(p)) {
             self.copy_focus = CopyFocus::Diagram(pane);
-        } else if self.pane_grid[g0..g1].iter().any(|r| r.contains(p) && on_float.is_none_or(|u| self.docks[u].float_rect.is_some_and(|f| f.contains_rect(*r)))) {
+        } else if self.pane_grid[g0..g1].iter().map(|(_, r)| r).any(|r| r.contains(p) && on_float.is_none_or(|u| self.docks[u].float_rect.is_some_and(|f| f.contains_rect(*r)))) {
             // The grid's group: the slid-out one, else the floating window
             // or docked group it lies in (floating ones over the docked).
-            let floating = |u: crate::docking::Unit| self.docks[u].float_rect.filter(|_| self.docks[u].place == crate::docking::Place::Floating);
+            let floating = |u: PaneId| self.docks[u].float_rect.filter(|_| self.docks[u].place == crate::docking::Place::Floating);
             let owner = slid
-                .or_else(|| crate::docking::UNITS.into_iter().find(|&u| floating(u).is_some_and(|r| r.contains(p))))
-                .or_else(|| crate::docking::UNITS.into_iter().find(|&u| self.dock_rects[u as usize].is_some_and(|r| r.contains(p))));
+                .or_else(|| panes.iter().copied().find(|&u| floating(u).is_some_and(|r| r.contains(p))))
+                .or_else(|| panes.iter().copied().find(|&u| self.dock_rects.at(u).is_some_and(|r| r.contains(p))));
             // The grid is its group's front pane's (circle or differential).
             if let Some(pane) = owner.and_then(|u| self.panes.front(self.docks.members(u))) {
                 self.copy_focus = CopyFocus::Grid(pane);
@@ -841,7 +842,8 @@ impl App {
     pub fn keep_key_focus(&mut self, ctx: &egui::Context) {
         // The foreground layers (menus, popups) now and last frame: one that appeared while a frame control
         // holds the keyboard is a menu the press opened, which has the keys.
-        let now: Vec<egui::LayerId> = ctx.memory(|m| m.areas().visible_layer_ids().into_iter().filter(|l| l.order == egui::Order::Foreground && !crate::views::is_floating_pane_layer(*l) && crate::views::slid_pane_unit(*l).is_none() && !crate::views::is_pane_chrome_layer(*l)).collect());
+        let panes: Vec<PaneId> = self.docks.ids().collect();
+        let now: Vec<egui::LayerId> = ctx.memory(|m| m.areas().visible_layer_ids().into_iter().filter(|l| l.order == egui::Order::Foreground && !crate::views::is_floating_pane_layer(*l, &panes) && crate::views::slid_pane_unit(*l, &panes).is_none() && !crate::views::is_pane_chrome_layer(*l, &panes)).collect());
         // (A pane that slides out on hover is a foreground layer too, without a press: not a menu.)
         let appeared = now.iter().any(|l| !self.fg_prev.contains(l));
         self.fg_prev = now;
@@ -851,7 +853,7 @@ impl App {
         // dialog.
         // The frame control's own list (the merge combos', the ▾'s) is not a menu of the ribbon's.
         let own_list = self.doc_list_open || ["merge_method", "merge_ch1", "merge_ch2"].iter().any(|n| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(*n).with("open"))).unwrap_or(false));
-        if self.modal_up || crate::dialogs::window_up(ctx) || (appeared && !own_list) {
+        if self.modal_up || crate::dialogs::window_up(ctx, &panes) || (appeared && !own_list) {
             ctx.memory_mut(|m| m.surrender_focus(owner));
             return;
         }
@@ -863,7 +865,7 @@ impl App {
 
     /// The group holding the keyboard focus, if a pane's window or one in
     /// it has it.
-    pub fn focus_group(&self) -> Option<crate::docking::Unit> {
+    pub fn focus_group(&self) -> Option<PaneId> {
         match self.copy_focus {
             CopyFocus::View | CopyFocus::Other => None,
             CopyFocus::Diagram(u) | CopyFocus::Grid(u) | CopyFocus::Pane(u) => Some(self.docks.host(u)),
@@ -871,12 +873,12 @@ impl App {
     }
 
     /// A diagram's own painter over `size` points at `k` px a point, as one canvas (Copy's picture).
-    fn render_diagram(&mut self, fonts: &egui::FontDefinitions, di: usize, pane: Pane, size: Vec2, k: f32) -> Canvas {
+    fn render_diagram(&mut self, fonts: &egui::FontDefinitions, di: usize, pane: PaneId, size: Vec2, k: f32) -> Canvas {
         self.with_diagram_pane(di, |app| raster::render(size, k, Some(fonts), |ctx| app.paint_diagram(ctx, pane)))
     }
 
     /// The same as a scene layer (the page's diagram): captured at `k` px a point, placed by the caller.
-    fn capture_diagram(&mut self, fonts: &egui::FontDefinitions, di: usize, pane: Pane, size: Vec2, k: f32) -> Layer {
+    fn capture_diagram(&mut self, fonts: &egui::FontDefinitions, di: usize, pane: PaneId, size: Vec2, k: f32) -> Layer {
         self.with_diagram_pane(di, |app| raster::capture(size, k, 1.0, fonts, |ctx| app.paint_diagram(ctx, pane)))
     }
 
@@ -891,13 +893,13 @@ impl App {
         r
     }
 
-    fn paint_diagram(&mut self, ctx: &egui::Context, pane: Pane) {
-        egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| match pane {
+    fn paint_diagram(&mut self, ctx: &egui::Context, pane: PaneId) {
+        egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| match pane.kind {
             Pane::Frequency => self.frequency_ui(ui),
             Pane::Vector => self.vector_ui(ui),
             Pane::Circle | Pane::Differential => {
                 // That plane's characteristics with its dimension.
-                self.switch_diagram(if pane == Pane::Circle { fvb_core::model::Dimension::Ohm } else { fvb_core::model::Dimension::Dif });
+                self.switch_diagram(if pane.kind == Pane::Circle { fvb_core::model::Dimension::Ohm } else { fvb_core::model::Dimension::Dif });
                 self.plane_ui(ui);
             }
         });
@@ -1463,7 +1465,7 @@ mod tests {
         let margins = [1234, 987, 1111, 1500];
         let job = app.window_job(serial, dev, margins, false, [true, true, false, false, false]).expect("the document is there");
         assert_eq!((job.setup.margins, job.setup.portrait, job.attrib_dpi), (margins, false, 600.0));
-        assert_eq!(job.pages.last(), Some(&PageKind::Diagram(Pane::Frequency)), "the toggles' ticks, not the document's");
+        assert_eq!(job.pages.last(), Some(&PageKind::Diagram(PaneId::FREQUENCY)), "the toggles' ticks, not the document's");
         assert!(app.window_job(serial + 1, dev, margins, false, [true; 5]).is_none(), "a document that is gone");
         // The window's preview page: 499 x 353 DIPs at 100 % and at 150 %; a page wider than the 110-dpi sheet.
         for want in [[499usize, 353], [749, 529], [1600, 1131]] {
@@ -1497,7 +1499,7 @@ mod tests {
 
     #[test]
     fn queue_order_and_setup_persistence() {
-        assert_eq!(page_queue([true, true, false, true, true], 2), [PageKind::Osc(0), PageKind::Osc(1), PageKind::Diagram(Pane::Frequency), PageKind::Diagram(Pane::Circle), PageKind::Diagram(Pane::Differential)]);
+        assert_eq!(page_queue([true, true, false, true, true], 2), [PageKind::Osc(0), PageKind::Osc(1), PageKind::Diagram(PaneId::FREQUENCY), PageKind::Diagram(PaneId::CIRCLE), PageKind::Diagram(PaneId::DIFFERENTIAL)]);
         assert!(page_queue([false; 5], 3).is_empty());
         let mut v = std::collections::HashMap::new();
         let s = PageSetup { margins: [1000, 1500, 2000, 2500], portrait: false, at_100: false };
@@ -1518,7 +1520,7 @@ mod tests {
         let mut app = App::new();
         app.dispatch(Command::Demo);
         app.docs[0].print_ticks = [false, false, false, true, false];
-        app.pane_canvas.push((crate::app::Pane::Circle, Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))));
+        app.pane_canvas.push((crate::app::PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))));
         let fonts = egui::FontDefinitions::default();
         let (r, g, b, _) = crate::theme::SPLITTER.to_tuple();
         for (dpi, strip) in [(150.0, true), (300.0, false)] {
@@ -1541,7 +1543,7 @@ mod tests {
     fn tiny_harmonics_page_in(dpi: f32, pane: Option<(f32, f32)>) -> (Canvas, [u8; 3], usize) {
         let mut app = App::new();
         if let Some((w, h)) = pane {
-            app.pane_canvas.push((crate::app::Pane::Frequency, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(w, h))));
+            app.pane_canvas.push((crate::app::PaneId::FREQUENCY, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(w, h))));
         }
         app.dispatch(Command::Demo);
         {
@@ -2133,7 +2135,7 @@ mod dump {
         app.docs[0].print_ticks = [true, true, true, true, true];
         app.docs[0].main_cursor = 300;
         // A bottom-docked frequency pane as on screen (its aspect tiles the page).
-        app.pane_canvas.push((crate::app::Pane::Frequency, Rect::from_min_size(Pos2::ZERO, Vec2::new(1300.0, 200.0))));
+        app.pane_canvas.push((crate::app::PaneId::FREQUENCY, Rect::from_min_size(Pos2::ZERO, Vec2::new(1300.0, 200.0))));
         // `FV_PRINT_ZOOM=1.5` (item 35), `FV_PRINT_AT_100=1` («Print at 100 %») and `FV_PRINT_PNG=<file.png>` (the first
         // page as a picture, 120 dpi sheet) for looking at a page (#395).
         app.set_area_zoom(std::env::var("FV_PRINT_ZOOM").ok().and_then(|z| z.parse().ok()).unwrap_or(1.0));
@@ -2245,7 +2247,7 @@ mod dump {
                     // that does not fit (it starts at the page's own 6s, `0x490d4b`)
                     // or the frequency separators — lands on the sheet (clone,
                     // #191). So the page image is the whole sheet with R at `o`.
-                    let sheet = page.filter(|_| matches!(pane, Pane::Vector | Pane::Frequency));
+                    let sheet = page.filter(|_| matches!(pane.kind, Pane::Vector | Pane::Frequency));
                     if let Some(o) = sheet {
                         let whole = Vec2::new(dev.w as f32, dev.h as f32) * to_printer / s;
                         let r = Rect::from_min_size(Pos2::new(o.x, o.y), size);
@@ -2271,7 +2273,7 @@ mod dump {
                     // also paints its 5 px splitter strip after RestoreDC: a
                     // PatBlt at the DC's (0, 0), as wide as the live window
                     // (`0x438110`, a solid brush: `theme::SPLITTER`).
-                    if s == 1.0 && matches!(pane, Pane::Circle | Pane::Differential) {
+                    if s == 1.0 && matches!(pane.kind, Pane::Circle | Pane::Differential) {
                         let live = self.pane_canvas.iter().find(|(p, _)| *p == pane).map_or(0.0, |(_, r)| r.width());
                         let (r, g, b, _) = crate::theme::SPLITTER.to_tuple();
                         let w = ((live / to_printer) as usize).clamp(1, canvas.w.max(1));
@@ -2291,11 +2293,11 @@ mod dump {
         app.view_width = client_w;
         app.view_rects = None;
         // A live circle window narrower than the sheet's 5 px strip's cap, for the s = 1 splitter strip.
-        app.pane_canvas.push((Pane::Circle, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0))));
+        app.pane_canvas.push((PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0))));
         app
     }
 
-    fn page_of(job: &Job, pane: Pane) -> usize {
+    fn page_of(job: &Job, pane: PaneId) -> usize {
         job.pages.iter().position(|p| *p == PageKind::Diagram(pane)).expect("the page is in the job")
     }
 
@@ -2350,7 +2352,7 @@ mod dump {
         let fonts = egui::FontDefinitions::default();
         let mut app = scene_app(1700.0);
         let setup = PageSetup::default();
-        let (osc, circle, vector) = (PageKind::Osc(0), PageKind::Diagram(Pane::Circle), PageKind::Diagram(Pane::Vector));
+        let (osc, circle, vector) = (PageKind::Osc(0), PageKind::Diagram(PaneId::CIRCLE), PageKind::Diagram(PaneId::VECTOR));
         for (dpi, preview, only) in [(110.0, true, None), (110.0, false, None), (150.0, false, Some([circle, vector])), (300.0, false, Some([osc, osc]))] {
             let job = app.print_job(0, Device::sheet(&setup, dpi), setup);
             assert!(job.pages.len() >= 5, "an oscillogram page and four diagrams");
@@ -2374,7 +2376,7 @@ mod dump {
         let mut app = scene_app(1700.0);
         let setup = PageSetup::default();
         let job = app.print_job(0, Device::sheet(&setup, 110.0), setup);
-        let freq = page_of(&job, Pane::Frequency);
+        let freq = page_of(&job, PaneId::FREQUENCY);
         let scene = app.page_scene(&fonts, &job, freq, false, Target::Raster);
         // The diagram layer first, the decor over it; the decor paints nothing inside R.
         assert_eq!(scene.layers.len(), 2);
@@ -2420,7 +2422,7 @@ mod dump {
         assert!(slice.scale > 1.0 && slice.oversample == 1.0 && (slice.density() - slice.scale).abs() < 1e-6, "{} {}", slice.scale, slice.oversample);
         // Diagram pages: the preview's layer is R, clipped to it; a real print's vector page is the sheet, unclipped,
         // a circle page clipped to R; the splitter strip only at s = 1.
-        let (vector, circle) = (page_of(&job, Pane::Vector), page_of(&job, Pane::Circle));
+        let (vector, circle) = (page_of(&job, PaneId::VECTOR), page_of(&job, PaneId::CIRCLE));
         for idx in [vector, circle] {
             let p = app.page_scene(&fonts, &job, idx, true, Target::Raster);
             let d = &p.layers[0];
@@ -2616,7 +2618,7 @@ mod dump {
             // Paths that are not series (grid, ticks) have two points; a thinned series at most four a column.
             assert!(p.points.len() as f32 <= 4.0 * columns, "{} points in {columns} device columns", p.points.len());
         }
-        for pane in [Pane::Vector, Pane::Frequency, Pane::Circle, Pane::Differential] {
+        for pane in [PaneId::VECTOR, PaneId::FREQUENCY, PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
             let idx = page_of(&job, pane);
             let v = app.page_scene(&fonts, &job, idx, false, Target::Vector);
             assert!(!v.layers.iter().any(pixel_mesh), "{pane:?}: no pixel meshes");
@@ -2649,7 +2651,7 @@ mod dump {
                 // spokes and rings at 0.45 % (budget 0.8 %); the ink totals within 2 % (measured 1.7 % since the channel header's text in Roboto Mono and the sparser grid).
                 let budget = match job.pages[i] {
                     PageKind::Osc(_) => 1,
-                    PageKind::Diagram(Pane::Vector) => 8,
+                    PageKind::Diagram(PaneId::VECTOR) => 8,
                     PageKind::Diagram(_) => 0,
                 };
                 assert!(lost_old * 1000 <= budget * n_old && lost_new * 1000 <= budget * n_new, "page {i} at {dpi} dpi: unmatched {lost_old} of {n_old}, {lost_new} of {n_new}");

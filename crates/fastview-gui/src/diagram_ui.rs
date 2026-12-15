@@ -7,7 +7,7 @@
 //! frequency settings dialog 353. Painted with egui's painter: no free pan,
 //! box zoom or egui legend — only the original's (z, ox, oy) model.
 
-use crate::app::{App, ChanKey, Doc};
+use crate::app::{App, ChanKey, Doc, Pane, PaneId};
 use crate::i18n::{tr, tr_args};
 use crate::diagram::{self as dg, ChanPair, DiagCmd, MenuChan, PlaneView, WheelAct};
 use crate::popmenu::{self, Entry, PopMenu};
@@ -25,6 +25,28 @@ pub enum Window {
     Freq,
 }
 
+impl Window {
+    /// The window of a diagram type.
+    pub fn of(kind: Pane) -> Window {
+        match kind {
+            Pane::Vector => Window::Vector,
+            Pane::Circle => Window::Circle,
+            Pane::Differential => Window::Diff,
+            Pane::Frequency => Window::Freq,
+        }
+    }
+
+    /// Its diagram type.
+    pub fn kind(self) -> Pane {
+        match self {
+            Window::Vector => Pane::Vector,
+            Window::Circle => Pane::Circle,
+            Window::Diff => Pane::Differential,
+            Window::Freq => Pane::Frequency,
+        }
+    }
+}
+
 /// Which menu is open: the whole context menu, or one submenu popped from
 /// a toolbar drop-down (33014 / 33010 Каналы, 33011 Отсчет углов).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,9 +58,17 @@ pub enum MenuKind {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OpenMenu {
-    pub win: Window,
+    /// The pane whose menu it is.
+    pub pane: PaneId,
     pub kind: MenuKind,
     pub pm: PopMenu,
+}
+
+impl OpenMenu {
+    /// The window of its pane's type.
+    pub fn win(&self) -> Window {
+        Window::of(self.pane.kind)
+    }
 }
 
 /// What the last paint of a plane measured, for the toolbar's zoom / pan
@@ -69,6 +99,8 @@ impl PlaneGeom {
 /// DIALOG 554 (ChanPairDlg): the pair list being edited.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PairDialog {
+    /// The pane that opened it.
+    pub pane: PaneId,
     pub diff: bool,
     pub pairs: Vec<ChanPair>,
     pub a: Option<String>,
@@ -82,6 +114,8 @@ pub struct PairDialog {
 /// DIALOG 353 «Настройки частотной диаграммы».
 #[derive(Debug, Clone, PartialEq)]
 pub struct FreqDialog {
+    /// The pane that opened it.
+    pub pane: PaneId,
     pub percent: bool,
     pub use_rms: bool,
     /// The two int edits as typed (0x3fe NumHarmonics, 0x401 NumPeriods).
@@ -902,7 +936,8 @@ impl App {
 
     /// The pane's vertical toolbar on its right edge (`0x436270`), 16×16
     /// buttons. Call before the window's contents.
-    pub fn pane_toolbar(&mut self, ui: &mut egui::Ui, w: Window) {
+    pub fn pane_toolbar(&mut self, ui: &mut egui::Ui, pane: PaneId) {
+        let w = Window::of(pane.kind);
         let buttons = self.toolbar_buttons(w);
         let doc = self.active_doc().is_some();
         let mut fire = None;
@@ -910,7 +945,7 @@ impl App {
         // At > 100 % its images stretched (`dpi::img`), the buttons and the
         // strip with them (VM, 150 %: 30 px buttons).
         let side = crate::dpi::img(16.0) + 6.0;
-        let bar = egui::SidePanel::right(egui::Id::new(("pane_toolbar", w as u8))).resizable(false).show_separator_line(false).frame(egui::Frame::none()).exact_width(side + 2.0).show_inside(ui, |ui| {
+        let bar = egui::SidePanel::right(egui::Id::new(("pane_toolbar", pane))).resizable(false).show_separator_line(false).frame(egui::Frame::none()).exact_width(side + 2.0).show_inside(ui, |ui| {
             let r = ui.max_rect();
             ui.painter().rect_filled(r, 0.0, crate::theme::WINDOW);
             // CMFCToolBar's vertical layout (VM): 22 px buttons touching,
@@ -959,13 +994,13 @@ impl App {
         }
         if let Some(c) = fire {
             let at = ui.ctx().pointer_latest_pos().unwrap_or_default();
-            self.diag_cmd(w, c, at);
+            self.diag_cmd(pane, c, at);
         }
     }
 
-    pub(crate) fn open_diag_menu(&mut self, win: Window, kind: MenuKind, pos: Pos2) {
+    pub(crate) fn open_diag_menu(&mut self, pane: PaneId, kind: MenuKind, pos: Pos2) {
         self.diag.serial += 1;
-        self.diag.menu = Some(OpenMenu { win, kind, pm: PopMenu::new(self.diag.serial, pos) });
+        self.diag.menu = Some(OpenMenu { pane, kind, pm: PopMenu::new(self.diag.serial, pos) });
     }
 
     fn menu_chans(&self, w: Window) -> Vec<MenuChan> {
@@ -1003,27 +1038,28 @@ impl App {
 
     fn menu_entries(&self, m: &OpenMenu) -> Vec<Entry<DiagCmd>> {
         match m.kind {
-            MenuKind::Channels => self.channels_entries(m.win),
+            MenuKind::Channels => self.channels_entries(m.win()),
             MenuKind::Angles => self.angle_entries(),
-            MenuKind::Full => match m.win {
+            MenuKind::Full => match m.win() {
                 Window::Circle | Window::Diff => {
-                    let diff = m.win == Window::Diff;
+                    let diff = m.win() == Window::Diff;
                     let (between, reset, readout) = self.plane_opts(diff);
-                    dg::plane_menu(diff, self.channels_entries(m.win), reset, between, readout)
+                    dg::plane_menu(diff, self.channels_entries(m.win()), reset, between, readout)
                 }
-                Window::Vector => dg::vector_menu(self.channels_entries(m.win), self.angle_entries(), self.vec_show_values, self.vec_direction_only),
-                Window::Freq => dg::freq_menu(self.channels_entries(m.win)),
+                Window::Vector => dg::vector_menu(self.channels_entries(m.win()), self.angle_entries(), self.vec_show_values, self.vec_direction_only),
+                Window::Freq => dg::freq_menu(self.channels_entries(m.win())),
             },
         }
     }
 
-    /// Run a diagram command (`at` = where a drop-down pops up).
-    pub fn diag_cmd(&mut self, w: Window, cmd: DiagCmd, at: Pos2) {
+    /// Run a diagram command of `pane` (`at` = where a drop-down pops up).
+    pub fn diag_cmd(&mut self, pane: PaneId, cmd: DiagCmd, at: Pos2) {
+        let w = Window::of(pane.kind);
         let diff = w == Window::Diff;
         let gi = usize::from(diff);
         match cmd {
-            DiagCmd::ChannelsMenu => self.open_diag_menu(w, MenuKind::Channels, at),
-            DiagCmd::AngleMenu => self.open_diag_menu(w, MenuKind::Angles, at),
+            DiagCmd::ChannelsMenu => self.open_diag_menu(pane, MenuKind::Channels, at),
+            DiagCmd::AngleMenu => self.open_diag_menu(pane, MenuKind::Angles, at),
             DiagCmd::CreatePairs => {
                 if let Some(d) = self.active_doc_mut() {
                     d.purge_pairs();
@@ -1033,7 +1069,7 @@ impl App {
                     // Both combos open on their first channel (`0x4216b0`,
                     // CB_SETCURSEL 0), so «Добавить» is usable at once.
                     let first = doc_chans(d).into_iter().next().map(|c| c.name);
-                    self.diag.pair_dlg = Some(PairDialog { diff, pairs, a: first.clone(), b: first, sel: None, list_focus: false });
+                    self.diag.pair_dlg = Some(PairDialog { pane, diff, pairs, a: first.clone(), b: first, sel: None, list_focus: false });
                 }
             }
             DiagCmd::ShowAll(on) => {
@@ -1121,6 +1157,7 @@ impl App {
             DiagCmd::DirectionOnly => self.vec_direction_only = !self.vec_direction_only,
             DiagCmd::FreqSettings => {
                 self.diag.freq_dlg = Some(FreqDialog {
+                    pane,
                     percent: self.freq_percent,
                     use_rms: self.freq_use_rms,
                     harmonics: self.freq_harmonics.to_string(),
@@ -1157,7 +1194,7 @@ impl App {
                 self.diag.menu_eat = true;
             }
             if let Some(c) = out.chosen {
-                self.diag_cmd(m.win, c, m.pm.pos);
+                self.diag_cmd(m.pane, c, m.pm.pos);
             }
         }
         if self.diag.menu_eat && !ctx.input(|i| i.pointer.any_down()) {
@@ -1168,7 +1205,8 @@ impl App {
     }
 
     /// Right-click / wheel bookkeeping shared by the windows: opens the
-    /// whole menu on a right click unless a press is being swallowed.
+    /// whole menu on a right click unless a press is being swallowed. (The
+    /// windows' painters do not know their pane: the type's first one.)
     fn window_menu_click(&mut self, resp: &egui::Response, w: Window) {
         // The vector (`0x48fc80`) and frequency (`0x46f2e0`) windows show
         // no menu without a document.
@@ -1177,7 +1215,7 @@ impl App {
         }
         if resp.secondary_clicked() && !self.diag.menu_eat {
             if let Some(p) = resp.interact_pointer_pos() {
-                self.open_diag_menu(w, MenuKind::Full, p);
+                self.open_diag_menu(PaneId::first(w.kind()), MenuKind::Full, p);
             }
         }
     }
@@ -1796,7 +1834,7 @@ impl App {
         let rot_font = font();
         let corr = fvb_core::freqcorr::of(&d.osc);
         // In print the panels tile the page by the screen pane's aspect.
-        let screen = self.pane_canvas.iter().find(|(p, _)| *p == crate::app::Pane::Frequency).map_or((0, 0), |(_, r)| (r.width() as i32, r.height() as i32));
+        let screen = self.pane_canvas.iter().find(|(p, _)| *p == crate::app::PaneId::FREQUENCY).map_or((0, 0), |(_, r)| (r.width() as i32, r.height() as i32));
         let tl = if print_look().is_some() { g.print_tiling(chans.len(), k_max, screen) } else { g.screen_tiling(chans.len()) };
         // Pass 1: swatch and name under each panel's row; the x labels
         // (with several rows their rects are inverted: none).
@@ -2472,7 +2510,7 @@ fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{Command, Pane};
+    use crate::app::Command;
 
     /// The vector header's units follow the interface language (#348): «В» / «А» in Ukrainian, V / A in English.
     #[test]
@@ -2558,7 +2596,7 @@ mod tests {
     const SCREEN: egui::Vec2 = egui::vec2(1320.0, 860.0);
 
     impl H {
-        fn new(pane: Pane) -> H {
+        fn new(pane: PaneId) -> H {
             let mut app = App::new();
             app.dispatch(Command::Demo);
             app.dispatch(Command::ActivatePane(pane));
@@ -2820,7 +2858,7 @@ mod tests {
         // VM: «Защита генераторов (с 2025 г.в.)» on an 8-cell plane
         // reads X ±64, an 8 Ом cell: its largest circle's `Ellipse` box
         // reaches 65 on the right, which GDI leaves out of the path.
-        let mut h = H::new(Pane::Circle);
+        let mut h = H::new(PaneId::CIRCLE);
         let b = h.app.library.blocks.iter().position(|b| b.id == "Защита генераторов (с 2025 г.в.)").expect("the block");
         h.app.block_idx = b;
         h.app.ensure_block_state();
@@ -2834,7 +2872,7 @@ mod tests {
         // VM: «Защита генераторов» on the circle plane, no loci: the
         // edges read ±66 Ом and 0 Вт, the circles drawn (`0x4387d0`
         // upper-cases «Ohm» before its exact compare with «OHM»).
-        let mut h = H::new(Pane::Circle);
+        let mut h = H::new(PaneId::CIRCLE);
         let b = h.app.library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the block");
         h.app.block_idx = b;
         h.app.ensure_block_state();
@@ -2846,7 +2884,7 @@ mod tests {
 
     #[test]
     fn circle_wheel_pans_and_zooms_without_egui_plot() {
-        let mut h = H::new(Pane::Circle);
+        let mut h = H::new(PaneId::CIRCLE);
         assert!(h.app.diag.geom[0].is_some(), "the circle plane painted");
         h.wheel(1.0, egui::Modifiers::NONE);
         assert_eq!(h.app.diag.circle.oy, 2, "plain wheel up: oy + 2");
@@ -2872,7 +2910,7 @@ mod tests {
 
     #[test]
     fn a_wheel_over_the_pane_toolbar_reaches_the_plane() {
-        let mut h = H::new(Pane::Circle);
+        let mut h = H::new(PaneId::CIRCLE);
         let at = h.app.diag.toolbar[0].expect("the circle toolbar drawn").center();
         let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1.0), modifiers: Default::default() };
         h.frame(vec![egui::Event::PointerMoved(at), ev], Default::default());
@@ -2882,8 +2920,8 @@ mod tests {
 
     #[test]
     fn pair_dialog_opens_on_the_first_channel() {
-        let mut h = H::new(Pane::Circle);
-        h.app.diag_cmd(Window::Circle, DiagCmd::CreatePairs, Pos2::ZERO);
+        let mut h = H::new(PaneId::CIRCLE);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::CreatePairs, Pos2::ZERO);
         let first = doc_chans(h.app.active_doc().unwrap()).into_iter().next().map(|c| c.name);
         let dlg = h.app.diag.pair_dlg.as_ref().unwrap();
         assert!(first.is_some());
@@ -2892,7 +2930,7 @@ mod tests {
 
     #[test]
     fn differential_starts_in_quadrant_one() {
-        let h = H::new(Pane::Differential);
+        let h = H::new(PaneId::DIFFERENTIAL);
         let v = h.app.diag.diff;
         assert!(!v.initial_pending);
         assert!(v.oy > 0 && v.ox < 0, "origin pushed lower-left: {v:?}");
@@ -2900,47 +2938,47 @@ mod tests {
 
     #[test]
     fn right_click_opens_the_original_menus() {
-        let mut h = H::new(Pane::Circle);
+        let mut h = H::new(PaneId::CIRCLE);
         let at = h.plane_point();
         h.right_click(at);
         let m = h.app.diag.menu.expect("MENU 387 open");
-        assert_eq!((m.win, m.kind), (Window::Circle, MenuKind::Full));
+        assert_eq!((m.win(), m.kind), (Window::Circle, MenuKind::Full));
         let e = h.app.menu_entries(&m);
         assert!(matches!(&e[0], Entry::Sub { label, .. } if label == "Канали"));
         // Escape closes it.
         h.frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }], Default::default());
         assert!(h.app.diag.menu.is_none());
-        let mut h = H::new(Pane::Vector);
+        let mut h = H::new(PaneId::VECTOR);
         h.right_click(at);
         let m = h.app.diag.menu.expect("MENU 355 open");
-        assert_eq!(m.win, Window::Vector);
+        assert_eq!(m.win(), Window::Vector);
     }
 
     #[test]
     fn menu_commands_toggle_the_options() {
-        let mut h = H::new(Pane::Circle);
+        let mut h = H::new(PaneId::CIRCLE);
         let at = Pos2::ZERO;
-        h.app.diag_cmd(Window::Circle, DiagCmd::Readout(2), at);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::Readout(2), at);
         assert_eq!(h.app.circle_readout, 2);
-        h.app.diag_cmd(Window::Circle, DiagCmd::Readout(2), at);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::Readout(2), at);
         assert_eq!(h.app.circle_readout, 0, "the checked readout turns off");
         let reset = h.app.show_reset;
-        h.app.diag_cmd(Window::Circle, DiagCmd::ShowReset, at);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::ShowReset, at);
         assert_eq!(h.app.show_reset, !reset);
         // Circle «Показать все»: only Ohm / VA channels (the demo has A / V).
-        h.app.diag_cmd(Window::Circle, DiagCmd::ShowAll(true), at);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::ShowAll(true), at);
         assert!(h.app.active_doc().unwrap().chans.iter().all(|c| !c.on_circle));
-        h.app.diag_cmd(Window::Vector, DiagCmd::ShowAll(false), at);
+        h.app.diag_cmd(PaneId::VECTOR, DiagCmd::ShowAll(false), at);
         assert!(h.app.active_doc().unwrap().chans.iter().all(|c| !c.on_vector));
-        h.app.diag_cmd(Window::Vector, DiagCmd::ToggleChan(0), at);
+        h.app.diag_cmd(PaneId::VECTOR, DiagCmd::ToggleChan(0), at);
         assert!(h.app.active_doc().unwrap().chans[0].on_vector);
     }
 
     #[test]
     fn rx_pairs_draw_as_loci_and_extend_the_ohm_scale() {
-        let mut h = H::new(Pane::Circle);
+        let mut h = H::new(PaneId::CIRCLE);
         let names: Vec<String> = h.app.active_doc().unwrap().osc.analog.iter().map(|c| c.id.clone()).collect();
-        h.app.diag_cmd(Window::Circle, DiagCmd::CreatePairs, Pos2::ZERO);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::CreatePairs, Pos2::ZERO);
         let dlg = h.app.diag.pair_dlg.as_mut().expect("dialog 554");
         assert!(!dlg.diff);
         dlg.pairs.push(ChanPair::new(names[0].clone(), names[1].clone()));
@@ -2956,7 +2994,7 @@ mod tests {
         }
         assert!(h.app.diag.geom[0].unwrap().max[0] > 0.0);
         // Disabled from the Каналы submenu: gone.
-        h.app.diag_cmd(Window::Circle, DiagCmd::TogglePair(0), Pos2::ZERO);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::TogglePair(0), Pos2::ZERO);
         let label = format!("{} {}", names[0], names[1]);
         assert!(plane_loci(h.app.active_doc().unwrap(), false, false).iter().all(|l| l.name != label));
     }
@@ -2995,7 +3033,7 @@ mod tests {
     /// or non-finite are the origin; R/X pairs get no cursor marks.
     #[test]
     fn circle_range_and_points_as_read() {
-        let mut h = H::new(Pane::Circle);
+        let mut h = H::new(PaneId::CIRCLE);
         let d = h.app.active_doc_mut().unwrap();
         let (len, n) = (d.osc.sample_count(), d.osc.samples_per_cycle());
         assert_eq!(circle_range(d, false), n..=len);
@@ -3024,7 +3062,7 @@ mod tests {
     #[test]
     fn diagrams_carry_the_display_factor() {
         use fvb_core::signal::{phasor_at, rms_at, spectrum};
-        let mut h = H::new(Pane::Circle);
+        let mut h = H::new(PaneId::CIRCLE);
         let d = h.app.active_doc_mut().unwrap();
         (d.osc.analog[0].primary, d.osc.analog[0].secondary, d.osc.analog[0].is_primary) = (1234.0, 1.0, true);
         // Synthetic values whose per-sample and after-the-sum orders give different bits.
@@ -3070,7 +3108,7 @@ mod tests {
     #[test]
     fn remove_dc_follows_the_accessors_order() {
         use fvb_core::signal::{phasor_at, rms_at};
-        let mut h = H::new(Pane::Circle);
+        let mut h = H::new(PaneId::CIRCLE);
         let d = h.app.active_doc_mut().unwrap();
         (d.osc.analog[0].primary, d.osc.analog[0].secondary, d.osc.analog[0].is_primary) = (1234.0, 1.0, true);
         let mut z: u64 = 0x9e37_79b9_7f4a_7c15;
@@ -3097,9 +3135,9 @@ mod tests {
 
     #[test]
     fn frequency_settings_dialog_edits_a_copy_until_ok() {
-        let mut h = H::new(Pane::Vector);
+        let mut h = H::new(PaneId::VECTOR);
         assert!(h.app.freq_percent, "percent is the default");
-        h.app.diag_cmd(Window::Freq, DiagCmd::FreqSettings, Pos2::ZERO);
+        h.app.diag_cmd(PaneId::FREQUENCY, DiagCmd::FreqSettings, Pos2::ZERO);
         h.app.diag.freq_dlg.as_mut().unwrap().percent = false;
         h.frame(vec![], Default::default());
         assert!(h.app.diag.freq_dlg.is_some() && h.app.freq_percent, "not applied before OK");
@@ -3114,7 +3152,7 @@ mod tests {
         assert!(!h.app.freq_percent);
         assert_eq!((h.app.freq_periods, h.app.freq_harmonics), (2, 20));
         // Opened in absolute mode (`0x46ee20`): the two radios greyed.
-        h.app.diag_cmd(Window::Freq, DiagCmd::FreqSettings, Pos2::ZERO);
+        h.app.diag_cmd(PaneId::FREQUENCY, DiagCmd::FreqSettings, Pos2::ZERO);
         assert!(!h.app.diag.freq_dlg.as_ref().unwrap().radios_on);
     }
 
@@ -3160,13 +3198,13 @@ mod tests {
         let on = |app: &App| app.active_doc().unwrap().chans.iter().map(|c| c.on_vector).collect::<Vec<_>>();
         assert_eq!(on(&app), [true, true, false, true, true, true], "the ineligible channel is cleared on attach");
         let at = Pos2::ZERO;
-        app.diag_cmd(Window::Vector, DiagCmd::ShowAll(false), at);
+        app.diag_cmd(PaneId::VECTOR, DiagCmd::ShowAll(false), at);
         assert!(on(&app).iter().all(|v| !v));
         assert!(app.active_doc().unwrap().set.modified);
-        app.diag_cmd(Window::Vector, DiagCmd::ShowAll(true), at);
+        app.diag_cmd(PaneId::VECTOR, DiagCmd::ShowAll(true), at);
         assert_eq!(on(&app), [true, true, false, true, true, true], "«Показать все» brings them back");
-        app.diag_cmd(Window::Vector, DiagCmd::ToggleChan(3), at);
-        app.diag_cmd(Window::Vector, DiagCmd::ToggleChan(3), at);
+        app.diag_cmd(PaneId::VECTOR, DiagCmd::ToggleChan(3), at);
+        app.diag_cmd(PaneId::VECTOR, DiagCmd::ToggleChan(3), at);
         assert!(on(&app)[3], "a tick in the list brings one back");
         // 32850 on a «кА» channel, the «Каналы» vector column.
         let d = app.active_doc_mut().unwrap();
@@ -3753,8 +3791,8 @@ mod tests {
             }
             app.view_width = 1700.0;
             app.view_rects = None;
-            app.pane_canvas.push((Pane::Circle, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0))));
-            app.pane_canvas.push((Pane::Frequency, Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 360.0))));
+            app.pane_canvas.push((PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0))));
+            app.pane_canvas.push((PaneId::FREQUENCY, Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 360.0))));
             let setup = PageSetup::default();
             let sheets: &[(u32, bool)] = if rich {
                 if dpi == 96 { &[(96, false), (192, false), (300, false), (600, false)] } else { &[(400, false)] }

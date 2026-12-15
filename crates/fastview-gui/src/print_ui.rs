@@ -1894,7 +1894,7 @@ mod tests {
         app.dispatch(Command::PrintPreview);
         app.run_posted_now();
         let pv = app.print.preview.as_ref().expect("the preview opens");
-        assert_eq!(pv.job.pages.last(), Some(&PageKind::Diagram(crate::app::Pane::Vector)));
+        assert_eq!(pv.job.pages.last(), Some(&PageKind::Diagram(crate::app::PaneId::VECTOR)));
         assert_eq!(pv.two, pv.job.pages.len() >= 2);
         frame(&ctx, &mut app, vec![]);
         let pv = app.print.preview.as_ref().unwrap();
