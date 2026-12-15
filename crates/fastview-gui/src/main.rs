@@ -224,7 +224,7 @@ fn device_zoom(native: f32) -> f32 {
 const TAB_W: f32 = 162.0;
 const TAB_H: f32 = 19.0;
 const TAB_TOP: f32 = 3.0;
-const TAB_GAP: f32 = 4.0;
+pub(crate) const TAB_GAP: f32 = 4.0;
 const TAB_LEFT: f32 = 6.0;
 /// The narrowest a tab shrinks to before tabs start to drop out of the row; the room kept for the ▾ button.
 const TAB_MIN_W: f32 = 80.0;
@@ -240,7 +240,7 @@ const TAB_CLOSE_ROOM: f32 = 26.0;
 /// Which tabs of `n` show in `avail` points and how wide each is (design 1): 162 while they fit, all shrinking
 /// evenly down to `TAB_MIN_W`, then as many as fit (at least one) in a window that holds the active tab `act`;
 /// the rest are reached through the ▾ list. Returns (first shown, count shown, width).
-fn tab_layout(n: usize, act: usize, avail: f32) -> (usize, usize, f32) {
+pub(crate) fn tab_layout(n: usize, act: usize, avail: f32) -> (usize, usize, f32) {
     if n == 0 {
         return (0, 0, TAB_W);
     }
@@ -260,7 +260,7 @@ fn tab_font_px() -> f32 {
 }
 
 /// A record's name in the room of its tab: shrunk to 85 %, then cut with "…" (the full name is the tooltip).
-fn tab_name_fit(ctx: &egui::Context, name: &str, size: f32, room: f32, bold: bool) -> i18n::Fitted {
+pub(crate) fn tab_name_fit(ctx: &egui::Context, name: &str, size: f32, room: f32, bold: bool) -> i18n::Fitted {
     i18n::fit(ctx, name, if bold { i18n::Face::Bold } else { i18n::Face::Regular }, size, room.max(0.0))
 }
 
@@ -8790,13 +8790,28 @@ mod window_tests {
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "colordlg") {
             app.color_dialog = app.active_doc().and_then(|d| crate::chandlg::rows(d).into_iter().next().map(|k| d.color_of(k)));
         }
-        // `visormenu`: the vector diagram's menu with «Візири» open at (`FV_WINDOW_MENU=x,y`).
+        // `visormenu`: a diagram's menu with «Візири» open at (`FV_WINDOW_MENU=x,y`); the diagram is the vector one,
+        // or `FV_WINDOW_MENU_PANE=circle|diff`.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "visormenu") {
             let at = pos("FV_WINDOW_MENU").unwrap_or(Pos2::new(300.0, 300.0));
-            app.open_diag_menu(PaneId::VECTOR, diagram_ui::MenuKind::Full, at);
+            let (pane, sub) = match std::env::var("FV_WINDOW_MENU_PANE").unwrap_or_default().as_str() {
+                "circle" => (PaneId::CIRCLE, 9),
+                "diff" => (PaneId::DIFFERENTIAL, 8),
+                _ => (PaneId::VECTOR, 7),
+            };
+            app.open_diag_menu(pane, diagram_ui::MenuKind::Full, at);
             if let Some(m) = app.diag.menu.as_mut() {
-                m.pm.sub = Some(7);
+                m.pm.sub = Some(sub);
             }
+        }
+        // `autohidecopies`: four more vector diagrams, the group auto-hidden at the left edge (its strip's buttons).
+        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "autohidecopies") {
+            for _ in 0..4 {
+                app.dispatch(C::AddCopy(app::Pane::Vector));
+            }
+            let host = app.docks.host(PaneId::VECTOR);
+            app.docks.leave(host, |_| true);
+            app.docks[host].pin();
         }
         // `pairdlg`: the differential diagram's «Каналы ▸ Создать» (DIALOG 554).
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "pairdlg") {

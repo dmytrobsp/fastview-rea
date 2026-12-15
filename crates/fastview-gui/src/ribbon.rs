@@ -620,7 +620,8 @@ impl App {
     fn ribbon_menu_open(&self, ctx: &egui::Context) -> bool {
         let scale = [false, true].into_iter().any(|popup| ctx.data(|d| d.get_temp::<crate::popmenu::PopMenu>(egui::Id::new(("fv_scale_menu", popup)))).is_some());
         let file = self.kt_bar.is_some_and(|(bar, ..)| egui::menu::BarState::load(ctx, bar).is_some());
-        scale || file || ctx.memory(|m| m.any_popup_open())
+        let diagrams = ctx.data(|d| d.get_temp::<(crate::popmenu::PopMenu, Pane)>(egui::Id::new("fv_diag_menu"))).is_some();
+        scale || file || diagrams || ctx.memory(|m| m.any_popup_open())
     }
 
     /// The one-row ribbon: the groups at the plan for this width, the separators between them, the captions under
@@ -1535,6 +1536,29 @@ mod tests {
         let x0 = rig.rect(24).left();
         wheel(&mut rig);
         assert_eq!(rig.rect(24).left(), x0, "an open menu keeps the ribbon still");
+        crate::dpi::set(96);
+    }
+
+    /// The same for the diagram ▾ menu (#156): opened from the narrow popup's arrow in a scrolling ribbon, it stays
+    /// where it opened under the wheel.
+    #[test]
+    fn the_wheel_does_not_scroll_the_ribbon_under_an_open_diagram_menu() {
+        let _g = i18n::isolate();
+        crate::dpi::set(158);
+        let mut rig = Rig::new(demo_app(), 1500.0);
+        let over = egui::pos2(700.0, caption_h() + s(1.0) + s(70.0));
+        let wheel = |rig: &mut Rig| {
+            let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -120.0), modifiers: Default::default() };
+            rig.frames(vec![vec![egui::Event::PointerMoved(over)], vec![ev], vec![], vec![]]);
+        };
+        let groups = items::groups();
+        let starts = items::starts(&groups, &[false, true, false, false, false]);
+        rig.click(egui::pos2(s(starts[1] + 41.0), caption_h() + 1.0 + s(items::BAND_TOP + 47.0)));
+        rig.click(more_rect(&rig, Pane::Vector).center());
+        assert!(menu_open(&rig), "the diagram menu is open");
+        let x0 = rig.rect(9).left();
+        wheel(&mut rig);
+        assert_eq!(rig.rect(9).left(), x0, "an open diagram menu keeps the ribbon still");
         crate::dpi::set(96);
     }
 
