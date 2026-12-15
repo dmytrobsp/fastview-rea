@@ -1385,8 +1385,8 @@ mod tests {
         d.chans[1].group = Some(7);
         d.selection.insert(ChanKey::Analog(0));
         d.selection.insert(ChanKey::Analog(1));
-        d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(1), value: 5.0 };
-        d.hviz[1] = crate::app::HVizir { shown: true, chan: Some(2), value: 5.0 };
+        d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Analog(1)), value: 5.0 };
+        d.hviz[1] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Analog(2)), value: 5.0 };
         toggle_cell(&mut d, ChanKey::Analog(0), 1);
         assert!(!d.chans[0].visible && !d.chans[1].visible, "the whole group hides (`0x434b1c`)");
         assert_eq!((d.chans[0].group, d.chans[1].group), (None, None));

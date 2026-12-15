@@ -537,7 +537,7 @@ impl App {
         // print as well (lines and the out-of-view labels).
         let ys = [0, 1].map(|j| {
             let hv = &doc.hviz[j];
-            let y = hv.chan.filter(|_| !hv.value.is_nan()).and_then(|ch| rows.iter().position(|r| r.has(crate::app::ChanKey::Analog(ch)))).map(|li| lanes::hviz_y(doc.hviz[j].value, tops[li], rows[li].h, vranges[li].0, vranges[li].1));
+            let y = hv.chan.filter(|_| !hv.value.is_nan()).and_then(|ch| rows.iter().position(|r| r.has(ch))).map(|li| lanes::hviz_y(doc.hviz[j].value, tops[li], rows[li].h, vranges[li].0, vranges[li].1));
             (hv.shown, y)
         });
         lanes::paint_hvizirs(&painter, (x0, left, right), (dy, v_bottom), ys);
@@ -1898,7 +1898,29 @@ mod hviz_tests {
         let without = reddest_row(&mut app);
         let d = &mut app.docs[0];
         let (lo, hi) = crate::lanes::chan_range(d, 0);
-        d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(0), value: (lo + hi) / 2.0 };
+        d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(crate::app::ChanKey::Analog(0)), value: (lo + hi) / 2.0 };
+        let with = reddest_row(&mut app);
+        assert!(with > without + 200, "a red line across the plot: {with} vs {without}");
+    }
+
+    /// #405: a horizontal visor on a formula channel prints on its lane too.
+    #[test]
+    fn a_horizontal_vizir_on_a_computed_channel_is_printed() {
+        let reddest_row = |app: &mut App| {
+            let setup = PageSetup::default();
+            let dev = Device::sheet(&setup, 100.0);
+            let job = app.print_job(0, dev, setup);
+            let c = app.render_page(&egui::FontDefinitions::default(), &job, 0, false);
+            let near = |p: [u8; 3]| i32::from(p[0]) > i32::from(p[1]) + 40 && i32::from(p[0]) > i32::from(p[2]) + 40 && (i32::from(p[1]) - i32::from(p[2])).abs() < 30;
+            (0..c.h).map(|y| (0..c.w).filter(|&x| near(c.get(x, y))).count()).max().unwrap_or(0)
+        };
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let without = reddest_row(&mut app);
+        let d = &mut app.docs[0];
+        let (lo, hi) = d.computed[0].shown_series().iter().filter(|v| v.is_finite()).fold((f64::MAX, f64::MIN), |(l, h), &v| (l.min(v), h.max(v)));
+        d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(crate::app::ChanKey::Computed(0)), value: (lo + hi) / 2.0 };
         let with = reddest_row(&mut app);
         assert!(with > without + 200, "a red line across the plot: {with} vs {without}");
     }

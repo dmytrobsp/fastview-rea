@@ -368,7 +368,7 @@ impl Doc {
         self.selection = self.selection.iter().map(|&k| key(k)).collect();
         self.sel_anchor = self.sel_anchor.map(key);
         for h in &mut self.hviz {
-            h.chan = h.chan.map(analog);
+            h.chan = h.chan.map(|k| if let ChanKey::Analog(i) = k { ChanKey::Analog(analog(i)) } else { k });
         }
         for c in &mut self.comments {
             use crate::comments::CommentKind::*;
@@ -678,6 +678,8 @@ impl App {
             /// The lane's frequency / vector / circle bits (#133): the merged
             /// channel is the lane's channel and keeps them (clone).
             bits: Option<[bool; 3]>,
+            /// The lane's place in the computed list (its `ChanKey::Computed`).
+            lane: Option<usize>,
         }
         let pend = |p: &ClipChan| {
             let j = d.computed.iter().position(|c| c.formula == PENDING && c.seq == p.lane);
@@ -698,6 +700,7 @@ impl App {
                 picked: j.is_some_and(|j| d.selection.contains(&ChanKey::Computed(j))),
                 raw: c.and_then(|c| c.name_raw.clone()),
                 bits: c.map(|c| [c.on_freq, c.on_vector, c.on_circle]),
+                lane: j,
             }
         };
         let (pend_a, pend_d): (Vec<Pend>, Vec<Pend>) = {
@@ -833,6 +836,39 @@ impl App {
                 d.selection.insert(ChanKey::Digital(i));
             }
         }
+        // The visors and the level / area comments on formula channels follow their channels' new places.
+        for h in &mut d.hviz {
+            if let Some(k) = h.chan {
+                match remap(k) {
+                    Some(k) => h.chan = Some(k),
+                    None => *h = crate::app::HVizir::default(),
+                }
+            }
+        }
+        // A comment on a pending lane follows it to the merged record channel it became (its rank among the pending
+        // lanes of its kind, as the selection above); one that maps nowhere goes.
+        let merged = |j: usize| {
+            let rank = |pend: &[Pend], n: usize| pend.iter().take(n).position(|p| p.lane == Some(j));
+            rank(&pend_a, ka).map(|k| ChanKey::Analog(at_a + k)).or_else(|| rank(&pend_d, kd).map(|k| ChanKey::Digital(at_d + k)))
+        };
+        let follow = |k: ChanKey| match k {
+            ChanKey::Computed(j) => remap(k).or_else(|| merged(j)),
+            k => Some(k),
+        };
+        d.comments.retain_mut(|c| {
+            use crate::comments::CommentKind::*;
+            match &mut c.kind {
+                Level { chan, .. } => follow(*chan).map(|k| *chan = k).is_some(),
+                Area { chan_from, chan_to, .. } => match (follow(*chan_from), follow(*chan_to)) {
+                    (Some(a), Some(b)) => {
+                        (*chan_from, *chan_to) = (a, b);
+                        true
+                    }
+                    _ => false,
+                },
+                _ => true,
+            }
+        });
         d.computed.retain(|c| c.formula != PENDING);
         d.pending.clear();
         // Lanes that have places (dragged by the mouse): the merged channels take the place their lane was drawn at.
@@ -1009,6 +1045,117 @@ mod tests {
         let mut app = App::new();
         app.dispatch(Command::Demo);
         app
+    }
+
+    /// #405: the merge commit drops the pending lanes from the computed list; a horizontal visor and a level line on a
+    /// formula channel added while the paste was pending follow the channel to its new index (were: another channel
+    /// or an index past the list, a panic in the status bar); a level line on the pending lane follows it to the
+    /// merged record channel it becomes.
+    #[test]
+    fn the_merge_commit_keeps_visors_and_levels_on_formula_channels() {
+        use crate::comments::{Comment, CommentKind};
+        let mut app = demo_app();
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ua*3".into())]).unwrap();
+        let d = app.active_doc_mut().unwrap();
+        let at = |d: &crate::app::Doc, n: &str| ChanKey::Computed(d.computed.iter().position(|c| c.name == n).unwrap());
+        let (y, pend) = (at(d, "Y"), d.computed.iter().position(|c| c.formula == PENDING).unwrap());
+        assert!(matches!(y, ChanKey::Computed(j) if j > pend), "the formulas come after the pending lane");
+        d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(y), value: 1.0 };
+        d.hviz[1] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(pend)), value: 1.0 };
+        d.comments.push(Comment::new(CommentKind::Level { chan: y, value: 0.5, from: 1, to: 2 }));
+        d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(pend), value: 0.5, from: 1, to: 2 }));
+        let pasted = d.key_name(ChanKey::Computed(pend));
+        app.merge_records();
+        let d = app.active_doc().unwrap();
+        assert_eq!(d.computed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["X", "Y"]);
+        assert_eq!(d.hviz[0].chan, Some(at(d, "Y")), "ГВ1 on Y follows it");
+        assert_eq!(d.hviz[1], crate::app::HVizir::default(), "ГВ2 was on the pending lane, which is gone");
+        let merged = ChanKey::Analog(d.osc.analog.iter().position(|a| a.id == pasted).expect("the merged channel"));
+        let chans: Vec<ChanKey> = d.comments.iter().filter_map(|c| if let CommentKind::Level { chan, .. } = c.kind { Some(chan) } else { None }).collect();
+        assert_eq!(chans, [at(d, "Y"), merged], "the level on Y follows it, the one on the pending lane follows to the merged channel");
+        assert!(app.cursor_status().is_some());
+    }
+
+    /// #405 (re-review P4): a level / area comment on a pasted lane follows it to the merged record channel it becomes
+    /// at «Объединить» — an analog lane to its analog channel, a digital one to its digital channel, an area across a
+    /// record channel and a pasted lane keeps both ends (was: dropped; before that a key past the computed list, a
+    /// panic on the next `.set` save).
+    #[test]
+    fn a_comment_on_a_pasted_lane_follows_it_to_the_merged_channel() {
+        use crate::comments::{Comment, CommentKind};
+        let mut app = demo_app();
+        app.active_doc_mut().unwrap().selection.extend([ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Digital(0)]);
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        let d = app.active_doc_mut().unwrap();
+        let lanes: Vec<usize> = (0..d.computed.len()).filter(|&j| d.pending_of(j).is_some()).collect();
+        let (analog, digital): (Vec<usize>, Vec<usize>) = lanes.into_iter().partition(|&j| !d.pending_digital(j));
+        assert_eq!((analog.len(), digital.len()), (2, 1), "two pasted analog lanes, one digital");
+        let (a1, dg) = (ChanKey::Computed(analog[1]), ChanKey::Computed(digital[0]));
+        let names = [d.key_name(a1), d.key_name(dg)];
+        let rec = d.key_name(ChanKey::Analog(2));
+        d.comments.push(Comment::new(CommentKind::Level { chan: a1, value: 0.5, from: 1, to: 2 }));
+        d.comments.push(Comment::new(CommentKind::Area { chan_from: dg, chan_to: dg, from: 3, to: 4 }));
+        d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(2), chan_to: a1, from: 5, to: 6 }));
+        app.merge_records();
+        let d = app.active_doc().unwrap();
+        assert!(d.pending.is_empty());
+        let named: Vec<Vec<String>> = d
+            .comments
+            .iter()
+            .map(|c| match c.kind {
+                CommentKind::Level { chan, .. } => vec![d.key_name(chan)],
+                CommentKind::Area { chan_from, chan_to, .. } => vec![d.key_name(chan_from), d.key_name(chan_to)],
+                _ => vec![],
+            })
+            .collect();
+        assert_eq!(named, [vec![names[0].clone()], vec![names[1].clone(), names[1].clone()], vec![rec, names[0].clone()]]);
+        assert!(matches!(d.comments[0].kind, CommentKind::Level { chan: ChanKey::Analog(_), .. }));
+        assert!(matches!(d.comments[1].kind, CommentKind::Area { chan_from: ChanKey::Digital(_), chan_to: ChanKey::Digital(_), .. }));
+        let a = d.osc.analog.iter().position(|a| a.id == names[0]).unwrap();
+        assert!(matches!(d.comments[2].kind, CommentKind::Area { chan_to: ChanKey::Analog(i), .. } if i == a));
+        assert!(!d.settings_print().is_empty(), "the .set writer names every comment's channel");
+        // The merge's own undo point keeps the merged channels (the old rate) and the comments; the next one goes back
+        // to before the paste: the comments on the pasted channels go with them, none is left dangling.
+        app.undo();
+        assert_eq!(app.active_doc().unwrap().comments.len(), 3);
+        app.undo();
+        let d = app.active_doc().unwrap();
+        assert!(d.pending.is_empty() && d.comments.is_empty(), "{:?}", d.comments);
+        assert!(!d.settings_print().is_empty());
+    }
+
+    /// #405: undoing a record merge takes a visor on the merged record channel back to "never placed" (the channel is
+    /// gone); the status bar reads no field for a stale key.
+    #[test]
+    fn undoing_a_merge_resets_a_visor_on_the_merged_channel() {
+        let mut app = demo_app();
+        let id0 = app.active_doc().unwrap().osc.analog[1].id.clone();
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        app.merge_records();
+        let d = app.active_doc_mut().unwrap();
+        let merged = d.osc.analog.iter().position(|a| a.id.contains("(вст.)")).expect("the merged channel");
+        let n = d.osc.analog.len();
+        d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Analog(merged)), value: 1.0 };
+        d.hviz[1] = crate::app::HVizir { shown: true, chan: d.osc.analog.iter().position(|a| a.id == id0).map(ChanKey::Analog), value: 2.0 };
+        // The merge's own undo point is the merged record (with the old rate); the one before it is the paste.
+        app.undo();
+        app.undo();
+        let d = app.active_doc().unwrap();
+        assert!(d.osc.analog.len() < n, "the merged channel is gone");
+        assert_eq!(d.hviz[0], crate::app::HVizir::default(), "the merged channel is gone");
+        assert_eq!(d.hviz[1].chan, d.osc.analog.iter().position(|a| a.id == id0).map(ChanKey::Analog), "a channel that stays keeps its visor");
+        assert!(d.hviz[1].chan.is_some());
+        assert!(app.cursor_status().is_some());
+        // A key that dangles anyway (stale) shows no field and does not panic.
+        app.active_doc_mut().unwrap().hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(9)), value: 1.0 };
+        let fields = app.cursor_status().unwrap();
+        assert!(fields.iter().all(|f| f.kind != crate::statusbar::FieldKind::H(0)));
     }
 
     /// Pending lanes keep their kind (`0x429380` dispatches on `+0x5c`): a
@@ -1604,7 +1751,7 @@ mod tests {
         // Select channel 1 of the target: the paste goes in front of it.
         let d = app.active_doc_mut().unwrap();
         d.selection = [ChanKey::Analog(1)].into();
-        d.hviz[0].chan = Some(1);
+        d.hviz[0].chan = Some(ChanKey::Analog(1));
         app.paste_channels_for_merge();
         let d = app.active_doc().unwrap();
         let rows = crate::lanes::lane_layout(d, 93.0);
@@ -1619,7 +1766,7 @@ mod tests {
         let m = &d.osc.analog[1];
         assert_eq!((m.primary_tok.clone(), m.secondary_tok.clone()), (fvb_core::views::fmt_g(m.primary), fvb_core::views::fmt_g(m.secondary)), "the ratios written %g");
         assert_eq!(d.osc.analog[2].id, id1);
-        assert_eq!(d.hviz[0].chan, Some(2), "stored indices follow");
+        assert_eq!(d.hviz[0].chan, Some(ChanKey::Analog(2)), "stored indices follow");
         assert_eq!(d.chans.len(), d.osc.analog.len());
         // Pasted again: « (вст.)» is taken now, so "(2)" without a space.
         app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();
