@@ -661,11 +661,12 @@ impl App {
         win::end_frame(ctx, shown.len());
     }
 
-    /// The outside windows disabled while a dialog of ours is up or a system dialog is pending, enabled otherwise;
-    /// the main window activated first when one of them has the keyboard (the dialog is in the main window). Also
-    /// at the end of the frame: a system dialog asked for after the floating groups runs right after it.
+    /// The outside windows disabled while a dialog of ours is up, a system dialog is pending or the main window is
+    /// disabled (a system dialog it owns: the print window, the page setup), enabled otherwise; the main window
+    /// activated first when one of them has the keyboard (the dialog is in the main window). Also at the end of the
+    /// frame: a system dialog asked for after the floating groups runs right after it.
     pub fn outside_sync_enabled(&mut self) {
-        let disable = self.modal_up || self.sysdlg.is_some();
+        let disable = self.modal_up || self.sysdlg.is_some() || win::main_disabled();
         if disable != self.outside.disabled || !self.outside.shown.is_empty() {
             win::enable_all(!disable);
         }
@@ -733,6 +734,12 @@ mod win {
 
     pub fn main_known() -> bool {
         crate::minsize::frame().is_some()
+    }
+
+    /// The main window is disabled (a system dialog it owns is up).
+    pub fn main_disabled() -> bool {
+        // SAFETY: a plain query of our own window.
+        crate::minsize::frame().is_some_and(|h| unsafe { IsWindowEnabled(h) } == 0)
     }
 
     pub fn set_ctx(ctx: &egui::Context) {
@@ -1192,6 +1199,9 @@ mod win {
     use eframe::egui;
 
     pub fn main_known() -> bool {
+        false
+    }
+    pub fn main_disabled() -> bool {
         false
     }
     pub fn set_ctx(_: &egui::Context) {}
