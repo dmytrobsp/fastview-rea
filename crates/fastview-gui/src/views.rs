@@ -365,7 +365,10 @@ impl App {
                         }
                         let at = ui.ctx().pointer_interact_pos().unwrap_or(rect.center());
                         let next = self.tab_order.iter().copied().find(|&q| q != p && v.mask.contains(&q));
-                        self.pane_menu = Some((v.unit, p, next, crate::popmenu::PopMenu::new(ui.ctx().cumulative_pass_nr(), at)));
+                        let pass = ui.ctx().cumulative_pass_nr();
+                        if crate::popmenu::click_ends_pass(ui.ctx()) {
+                            self.pane_menu = Some((v.unit, p, next, crate::popmenu::PopMenu::new(pass, at).opened_in(pass)));
+                        }
                     }
                     if r.dragged() {
                         dragged = Some(p);
@@ -446,7 +449,10 @@ impl App {
         let ctx = ui.ctx().clone();
         if let Some(at) = act.menu {
             let next = self.tab_order.iter().copied().find(|&q| q != p && v.mask.contains(&q));
-            self.pane_menu = Some((v.unit, p, next, crate::popmenu::PopMenu::new(ctx.cumulative_pass_nr(), at)));
+            let pass = ctx.cumulative_pass_nr();
+            if crate::popmenu::click_ends_pass(&ctx) {
+                self.pane_menu = Some((v.unit, p, next, crate::popmenu::PopMenu::new(pass, at).opened_in(pass)));
+            }
         }
         self.caption_acts(&ctx, v.unit, p, act, outer);
         if act.close {
@@ -484,7 +490,10 @@ impl App {
     fn grid_pane_menu(&mut self, ctx: &egui::Context, v: &DockView, p: PaneId, at: Option<egui::Pos2>) {
         if let Some(at) = at {
             let next = self.tab_order.iter().copied().find(|&q| q != p && v.mask.contains(&q));
-            self.pane_menu = Some((v.unit, p, next, crate::popmenu::PopMenu::new(ctx.cumulative_pass_nr(), at)));
+            let pass = ctx.cumulative_pass_nr();
+            if crate::popmenu::click_ends_pass(ctx) {
+                self.pane_menu = Some((v.unit, p, next, crate::popmenu::PopMenu::new(pass, at).opened_in(pass)));
+            }
         }
     }
 

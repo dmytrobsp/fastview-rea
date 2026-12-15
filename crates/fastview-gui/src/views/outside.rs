@@ -74,6 +74,12 @@ pub fn activate_main_first(disable: bool, outside_active: bool) -> bool {
     disable && outside_active
 }
 
+/// `FV_OUTSIDE_LOG`'s file: none when unset, empty or `0` (`setx FV_OUTSIDE_LOG 0` turns it off, as the other
+/// switches).
+pub fn log_switch(v: Option<std::ffi::OsString>) -> Option<std::ffi::OsString> {
+    v.filter(|v| !v.is_empty() && v != "0")
+}
+
 /// The key presses egui-winit turns into copy / paste events ([`crate::winkeys::key_kind`]: Ctrl+V, Ctrl+Insert,
 /// Shift+Insert), counted per window since that window's last pass: each window's pass takes its own.
 #[derive(Debug, Clone)]
@@ -1089,7 +1095,7 @@ mod win {
     fn switches() -> &'static Switches {
         static S: std::sync::OnceLock<Switches> = std::sync::OnceLock::new();
         S.get_or_init(|| Switches {
-            log: std::env::var_os("FV_OUTSIDE_LOG"),
+            log: super::log_switch(std::env::var_os("FV_OUTSIDE_LOG")),
             bench: std::env::var("FV_OUTSIDE_BENCH").as_deref() == Ok("1"),
             fail: std::env::var("FV_OUTSIDE_FAIL").as_deref() == Ok("1"),
             stress: std::env::var("FV_OUTSIDE_STRESS").ok().and_then(|v| v.parse().ok()).filter(|&n| n > 0),
@@ -1735,5 +1741,58 @@ mod tests {
         assert_eq!(w.app.docks.host(c2), c2);
         assert_eq!(w.app.outside.token_of(c2), Some(token), "the same window");
     }
-}
 
+    /// A right click whose press and release share a pass while a diagram menu is open closes that menu and is
+    /// swallowed (as when they come in two passes), in the main window and in an outside window; a right click
+    /// and another press in one pass leave no menu either.
+    #[test]
+    fn a_one_pass_right_click_with_a_menu_open_closes_it() {
+        let sec = egui::PointerButton::Secondary;
+        let both = |at: Pos2| vec![egui::Event::PointerMoved(at), press(at, sec, true), press(at, sec, false)];
+        // The main window: the docked vector diagram.
+        let mut w = W::new(false, false);
+        w.app.panes.activate(PaneId::VECTOR);
+        w.idle(2);
+        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("docked").1;
+        let (a, b) = (canvas.center(), canvas.min + egui::vec2(12.0, 12.0));
+        w.run(vec![egui::Event::PointerMoved(a), press(a, sec, true)]);
+        w.run(vec![press(a, sec, false)]);
+        w.idle(1);
+        assert!(w.app.diag.menu.is_some(), "main window: open");
+        w.run(both(b));
+        w.idle(2);
+        assert!(w.app.diag.menu.is_none(), "main window: the one-pass right click closes it");
+        w.run(vec![egui::Event::PointerMoved(a), press(a, sec, true), press(a, sec, false), press(b, egui::PointerButton::Primary, true)]);
+        w.run(vec![press(b, egui::PointerButton::Primary, false)]);
+        w.idle(1);
+        assert!(w.app.diag.menu.is_none(), "main window: press, release, press in one pass");
+        // An outside window.
+        let mut w = W::new(true, true);
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.panes.activate(PaneId::VECTOR);
+        w.idle(2);
+        let canvas = w.canvas(PaneId::VECTOR, PaneId::VECTOR);
+        let (a, b) = (canvas.center(), canvas.min + egui::vec2(12.0, 12.0));
+        w.child(vec![egui::Event::PointerMoved(a)]);
+        w.child(vec![press(a, sec, true), press(a, sec, false)]);
+        w.child(vec![]);
+        assert!(w.app.diag.menu.is_some(), "outside: open (one pass)");
+        w.child(both(b));
+        w.child(vec![]);
+        w.child(vec![]);
+        assert!(w.app.diag.menu.is_none(), "outside: the one-pass right click closes it");
+        w.child(vec![egui::Event::PointerMoved(a), press(a, sec, true), press(a, sec, false), press(b, egui::PointerButton::Primary, true)]);
+        w.child(vec![press(b, egui::PointerButton::Primary, false)]);
+        w.child(vec![]);
+        assert!(w.app.diag.menu.is_none(), "outside: press, release, press in one pass");
+    }
+
+    /// The trace switch is off when unset, empty or `0`.
+    #[test]
+    fn an_empty_or_zero_log_switch_is_off() {
+        assert_eq!(log_switch(None), None);
+        assert_eq!(log_switch(Some("".into())), None);
+        assert_eq!(log_switch(Some("0".into())), None);
+        assert_eq!(log_switch(Some("C:/t/o.log".into())), Some("C:/t/o.log".into()));
+    }
+}

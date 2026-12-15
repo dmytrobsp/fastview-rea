@@ -150,8 +150,10 @@ date). After that Windows warns and may shut down hourly. Renewal is a **new bas
 same command; it refuses an existing name, so build under a new `-Name` and set `FV_BASE`, or remove the old base
 first; a failed build removes what it made, the VM's empty `Virtual Machines` folder included; `-KeepOnFail` keeps it for a look and prints the commands that remove it), then delete the old base's disk once no clone depends on it (`Get-VHD` of a clone shows its parent).
 
-**Ours' switches for the outside diagram windows (#156)**, read once at start from the environment (set them in a clone
-with `exec 'setx NAME value'`: the next `run` sees them; `setx NAME 0` turns one off): `FV_OUTSIDE_LOG=<file>` a
+### Ours' switches for the outside diagram windows (#156)
+
+Read once at start from the environment (set them in a clone with `exec 'setx NAME value'`: the next `run` sees them;
+`setx NAME 0` turns any of them off): `FV_OUTSIDE_LOG=<file>` a
 trace (windows made and owned, the subclass's events, the outside windows' input, the frame times every 5 s);
 `FV_OUTSIDE_BENCH=1` continuous repaint (frame times); `FV_OUTSIDE_FAIL=1` the first outside window's creation refused
 (the creation guard); `FV_OUTSIDE_STRESS=n` n out / back and n hide / show cycles of the vector group, with the

@@ -964,7 +964,15 @@ impl App {
         self.insts[pane].toolbar = Some(bar.response.rect);
         if let Some(c) = fire {
             let at = ui.ctx().pointer_latest_pos().unwrap_or_default();
+            let serial = self.diag.serial;
             self.diag_cmd(pane, c, at);
+            if self.diag.serial != serial {
+                if popmenu::click_ends_pass(ui.ctx()) {
+                    self.diag_menu_opened_in(ui.ctx().cumulative_pass_nr());
+                } else {
+                    self.diag.menu = None;
+                }
+            }
         }
     }
 
@@ -1243,9 +1251,22 @@ impl App {
             return;
         }
         if resp.secondary_clicked() && !self.diag.menu_eat {
+            // A menu open when this click's press came closes on it and swallows it, as when the press has a pass of
+            // its own (#156: an outside window's press and release often share one): not replaced.
+            if (self.diag.menu.is_some() && resp.ctx.input(|i| i.pointer.any_pressed())) || !popmenu::click_ends_pass(&resp.ctx) {
+                return;
+            }
             if let Some(p) = resp.interact_pointer_pos() {
                 self.open_diag_menu(pane, MenuKind::Full, p);
+                self.diag_menu_opened_in(resp.ctx.cumulative_pass_nr());
             }
+        }
+    }
+
+    /// The diagram menu just opened was opened by a click in pass `pass` (`PopMenu::opened_in`).
+    fn diag_menu_opened_in(&mut self, pass: u64) {
+        if let Some(m) = self.diag.menu.as_mut() {
+            m.pm = m.pm.opened_in(pass);
         }
     }
 

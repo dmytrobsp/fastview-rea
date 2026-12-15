@@ -1010,6 +1010,25 @@ mod tests {
         });
     }
 
+    /// The menu opened by a click on the field is first shown in the pass after the click: a second press on the
+    /// field in that pass (a fast double click on a slow frame) closes it, as with an idle pass between (#156: the
+    /// first-showing exemption is only for the press of the opening click, in its own pass).
+    #[test]
+    fn a_second_press_in_the_pass_after_the_opening_click_closes_the_scale_menu() {
+        let _g = i18n::isolate();
+        crate::dpi::with_zoom(1.0, || {
+            let mut rig = Rig::new(demo_app(), 1920.0);
+            let key = egui::Id::new(("fv_scale_menu", false));
+            let open = |rig: &Rig| rig.ctx.data(|d| d.get_temp::<crate::popmenu::PopMenu>(key)).is_some();
+            let at = rig.rect(35).center();
+            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            rig.frames(vec![vec![egui::Event::PointerMoved(at)], vec![ev(true), ev(false)]]);
+            assert!(open(&rig), "the click opens it");
+            rig.frames(vec![vec![ev(true)], vec![ev(false)], vec![]]);
+            assert!(!open(&rig), "the next pass's press closes it, its release does not reopen it");
+        });
+    }
+
     /// A second click on the field closes the menu (the press that closes it is swallowed, so its release does not
     /// reopen it); a tap or click on another button closes the menu and also runs that button, as with the File menu
     /// and the collapsed groups' popups (the press is not swallowed), whichever side of the field the button is on.
