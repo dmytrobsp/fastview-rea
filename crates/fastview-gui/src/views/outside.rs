@@ -1577,7 +1577,8 @@ mod win {
     }
 
     /// The outside window under the pointer by Windows' hit test (its top-level window), as its token; none when
-    /// the window there is not one of them.
+    /// the window there is not one of them. (Tests stub it: `Outside::under`.)
+    #[cfg_attr(test, allow(dead_code))]
     pub fn window_under_pointer() -> Option<u64> {
         let p = cursor();
         // SAFETY: plain queries.
@@ -1592,7 +1593,8 @@ mod win {
     }
 
     /// Windows says a drag of the main window is over: the primary button (the right one with the buttons
-    /// swapped) is up, or the main window no longer holds the capture.
+    /// swapped) is up, or the main window no longer holds the capture. (Tests stub it: `Outside::input_lost`.)
+    #[cfg_attr(test, allow(dead_code))]
     pub fn drag_input_lost() -> bool {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetCapture, VK_LBUTTON, VK_RBUTTON};
         let main = main();
