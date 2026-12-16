@@ -2541,6 +2541,54 @@ mod tests {
         assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::CIRCLE), "the grid row's press");
     }
 
+    /// #423: a double click toggles only when both clicks land on the same tab: two quick clicks on different tabs
+    /// of an outside window (or of a docked group) are two clicks; two on one tab dock that pane back alone.
+    #[test]
+    fn a_double_click_needs_both_clicks_on_the_same_tab() {
+        let mut w = W::new(true, true);
+        w.double_click_caption(PaneId::VECTOR);
+        w.idle(2);
+        let tab = |w: &W, p: PaneId| w.app.outside.lists.iter().find(|l| l.head == Some(PaneId::VECTOR)).and_then(|l| l.tabs.iter().find(|t| t.0 == p)).expect("the tab").1.center();
+        let together = |w: &W| [PaneId::CIRCLE, PaneId::DIFFERENTIAL].iter().all(|&p| w.app.docks.host(p) == PaneId::VECTOR) && w.app.docks[PaneId::VECTOR].place == Place::Outside;
+        assert!(together(&w));
+        let (a, b) = (tab(&w, PaneId::CIRCLE), tab(&w, PaneId::DIFFERENTIAL));
+        w.child(click(a, egui::PointerButton::Primary));
+        w.child(click(b, egui::PointerButton::Primary));
+        w.idle(3);
+        assert!(together(&w), "two clicks on different tabs dock nothing back");
+        assert_eq!(front(&w.app, PaneId::VECTOR), Some(PaneId::DIFFERENTIAL), "the second click brought its tab to the front");
+        // Past the double-click time; then two clicks on one tab.
+        w.idle(12);
+        let b = tab(&w, PaneId::DIFFERENTIAL);
+        w.child(click(b, egui::PointerButton::Primary));
+        w.child(click(b, egui::PointerButton::Primary));
+        w.idle(3);
+        assert_eq!((w.app.docks[PaneId::DIFFERENTIAL].place, w.app.docks[PaneId::VECTOR].place), (Place::Docked, Place::Outside), "the double-clicked tab docks back alone");
+        // The main window: two quick clicks on different tabs of a docked group float nothing.
+        let mut w = W::new(true, false);
+        let tab = |w: &W, p: PaneId| w.app.pane_tab_rects.iter().find(|t| t.0 == p).expect("the tab").1.center();
+        let (a, b) = (tab(&w, PaneId::CIRCLE), tab(&w, PaneId::VECTOR));
+        w.run(click(a, egui::PointerButton::Primary));
+        w.run(click(b, egui::PointerButton::Primary));
+        w.idle(3);
+        assert!([PaneId::VECTOR, PaneId::CIRCLE].iter().all(|&p| w.app.docks[p].place == Place::Docked), "two clicks on different tabs float nothing");
+        // A click on a tab, one elsewhere, one on the tab: no double click either.
+        w.idle(12);
+        let a = tab(&w, PaneId::CIRCLE);
+        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1.center();
+        w.run(click(a, egui::PointerButton::Primary));
+        w.run(click(canvas, egui::PointerButton::Primary));
+        w.run(click(a, egui::PointerButton::Primary));
+        w.idle(3);
+        assert_eq!(w.app.docks[PaneId::CIRCLE].place, Place::Docked, "a click between them");
+        w.idle(12);
+        let a = tab(&w, PaneId::CIRCLE);
+        w.run(click(a, egui::PointerButton::Primary));
+        w.run(click(a, egui::PointerButton::Primary));
+        w.idle(3);
+        assert_eq!(w.app.docks[PaneId::CIRCLE].place, Place::Outside, "two on one tab take it out");
+    }
+
     /// Important 5: disabling the outside windows while one of them has the keyboard activates the main window
     /// first (the dialog is there); otherwise the activation stays where it is.
     #[test]
