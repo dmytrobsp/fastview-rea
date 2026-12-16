@@ -704,10 +704,14 @@ with several diagrams of one type (#156; the design: [design/2026-12-14-floating
   maintainer's request (#156, decisions 11–19).
 - **Diagram windows outside the main window (Windows, #156).** The original's diagram can float only in a mini-frame
   inside the program's window. Ours: a diagram is docked (or auto-hidden) or **outside**, a window of its own with the
-  system title bar showing the diagram's name and no caption of ours. The window is owned by the main window: always above
-  it, minimised and restored with it, closed with it, and the whole program has one taskbar button. Its «✕» (or Alt+F4)
-  hides the diagram, or removes a copy. The title bar's double click takes a docked diagram out and, on an outside one,
-  docks it back where it was; the pane menu's «Плавающее» does the first. Dragging a diagram's caption or tab out of the
+  system title bar showing the diagram's name and no caption of ours. Since the maintainer's test of the 0.9.0 build
+  (#423) it is a full window of its own: its own taskbar button, grouped with CASTOR's; minimised, maximised and
+  snapped to a screen edge on its own; not kept above the main window — a click in the main window, or a dialog of
+  ours or a system one coming up there, brings the main window with its menus and dialogs above it (a press that
+  starts a drag does not, so channels can still be dragged onto it); closed with the program. Its title bar is white
+  whatever the Windows theme. Its «✕» (or Alt+F4) hides the diagram, or removes a copy. A double click on a diagram's
+  caption or tab counts only when both clicks land on the same one. The title bar's double click takes a docked
+  diagram out and, on an outside one, docks it back where it was (instead of maximising it); the pane menu's «Плавающее» does the first. Dragging a diagram's caption or tab out of the
   main window makes it a window under the pointer that follows it until the button is let go (a drag cannot leave a
   maximised main window: the double click takes the diagram out). Dragging an outside window back by its title bar shows
   the docking markers over the main window, as small windows of their own above the dragged one, and letting go on a
