@@ -958,7 +958,7 @@ pub trait PixelLines {
     fn px_rect_stroke(&self, r: eframe::egui::Rect, rounding: f32, s: eframe::egui::Stroke);
 }
 
-fn px_snap(ppp: f32, v: f32, w: f32) -> f32 {
+pub(crate) fn px_snap(ppp: f32, v: f32, w: f32) -> f32 {
     if (w * ppp).round() as i64 % 2 == 1 {
         ((v * ppp).floor() + 0.5) / ppp
     } else {

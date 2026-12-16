@@ -626,9 +626,12 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
         }
         return;
     }
-    let (y0, y1) = (clip.top().floor() as i32 - 1, clip.bottom().ceil() as i32 + 1);
     // The frame's pen: a square of whole pixels at the display scale (one pixel at 100 % and on paper).
     let pen = ds(1.0);
+    // The rows the spans are computed on reach past the clip by the pen and a row, so that the first and last rows' synthetic
+    // edge (a region cut off by the rows' range, not by its own border) never lands inside the clip.
+    let pad = pen.ceil() as i32 + 1;
+    let (y0, y1) = (clip.top().floor() as i32 - pad, clip.bottom().ceil() as i32 + pad);
     let spans = dg::scanline_spans(rings, y0, y1);
     if let Some(fc) = fill {
         let mut mesh = egui::Mesh::default();
@@ -650,11 +653,15 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
     p.add(egui::Shape::mesh(mesh));
 }
 
-/// The area the plot's shapes may cover: inside the frame's lines (GDI's Rectangle leaves out the right and bottom
-/// edges, so those lines lie a device pixel in), and inside the client.
-fn plot_clip(frame: Rect, client: Rect) -> Rect {
-    let px = dpx(1.0);
-    Rect::from_min_max(frame.min + Vec2::splat(px), frame.max - Vec2::splat(px)).intersect(client)
+/// The area the plot's shapes may cover: the pixels inside the frame's four lines as they are really drawn. The pen
+/// is `pen` wide (the one in use: 1 device pixel to 2 on screen at 165 %, ⌊2s/3⌋ on paper) and `px_snap`ped as the lines
+/// are; the right and bottom lines lie `edge` (one device pixel) in, as GDI's Rectangle leaves its edges out. Within the client.
+fn plot_clip(frame: Rect, client: Rect, pen: f32, ppp: f32, edge: f32) -> Rect {
+    let snap = |v: f32| crate::oscgeom::px_snap(ppp, v, pen);
+    let half = pen / 2.0;
+    let min = Pos2::new(snap(frame.left()) + half, snap(frame.top()) + half);
+    let max = Pos2::new(snap(frame.right() - edge) - half, snap(frame.bottom() - edge) - half);
+    Rect::from_min_max(min, max).intersect(client)
 }
 
 fn dotted(p: &egui::Painter, a: Pos2, b: Pos2, color: Color32, width: f32) {
@@ -1549,7 +1556,7 @@ impl App {
         let to_px = |x: f64, y: f64, ppu: f64| [origin.x + (x * ppu) as f32, origin.y - (y * ppu) as f32];
         // What belongs to the plot (characteristics, loci, points) stays inside the grid area: the frame's own lines
         // (a pixel in on the right and bottom) and what lies outside it are not painted over (#424).
-        let plot = plot_clip(frame, client);
+        let plot = plot_clip(frame, client, fs.width, ui.ctx().pixels_per_point(), dpx(1.0));
         let clip = painter.with_clip_rect(plot);
         // Characteristics (`0x43a4a0`), last first so the first ends on top,
         // only while their extent stays under 800 px.
@@ -1690,19 +1697,27 @@ impl App {
             let mut st: PlaneDrag = ui.data(|d| d.get_temp(drag_id)).unwrap_or_default();
             let (sec, mid) = (egui::PointerButton::Secondary, egui::PointerButton::Middle);
             let (pressed, down, released, at, esc) = ui.input(|i| {
+                // Where each button went down in this pass: its own event's position, not the pointer's last one
+                // (a press and the moves after it, or its release, often share a pass).
+                let press_at = |b| i.events.iter().find_map(|e| match e {
+                    egui::Event::PointerButton { pos, button, pressed: true, .. } if *button == b => Some(*pos),
+                    _ => None,
+                });
                 (
-                    (i.pointer.button_pressed(sec), i.pointer.button_pressed(mid)),
+                    (press_at(sec), press_at(mid)),
                     (i.pointer.button_down(sec), i.pointer.button_down(mid)),
                     i.pointer.button_released(sec),
                     i.pointer.latest_pos(),
                     i.key_pressed(egui::Key::Escape),
                 )
             });
-            if pressed.0 && resp.hovered() {
-                st = PlaneDrag { start: at, ..PlaneDrag::default() };
+            // Taken by the plane when the press is on it and nothing lies over it there (the toolbar, a menu).
+            let mine = |p: Pos2| resp.rect.contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id());
+            if let Some(p) = pressed.0.filter(|p| mine(*p)) {
+                st = PlaneDrag { start: Some(p), ..PlaneDrag::default() };
             }
-            if pressed.1 && resp.hovered() {
-                st.mid = at;
+            if let Some(p) = pressed.1.filter(|p| mine(*p)) {
+                st.mid = Some(p);
                 st.pan = Vec2::ZERO;
             }
             if let (Some(start), Some(now)) = (st.start, at) {
@@ -1721,7 +1736,7 @@ impl App {
                         [frame.width(), frame.height()],
                         cell,
                         char_ext,
-                        |z| dg::plane_scale_s(w, h, z, max, ps).ppu[0],
+                        |z| dg::plane_scale_s(w, h, z, max, ps).ppu,
                         |z| g.ppu_at(z),
                         |z| (dg::max_pan(pan.0, z), dg::max_pan(pan.1, z)),
                         f64::from(dk()),
@@ -3245,6 +3260,35 @@ mod tests {
         h.drag(egui::PointerButton::Secondary, at, at + Vec2::new(3.0, 2.0), true);
         assert!(h.app.diag.menu.is_some(), "within the click distance: the menu");
         assert_eq!(h.app.insts[PaneId::CIRCLE].view, before, "and no zoom");
+    }
+
+    #[test]
+    fn a_right_drag_in_a_copy_changes_only_its_own_view() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_locus();
+        let copy = h.app.add_copy(Pane::Circle);
+        for _ in 0..3 {
+            h.frame(vec![], Default::default());
+        }
+        let first = h.app.insts[PaneId::CIRCLE].view;
+        let at = h.plane_point();
+        h.drag(egui::PointerButton::Secondary, at + Vec2::new(30.0, -90.0), at + Vec2::new(130.0, -20.0), true);
+        assert!(h.app.insts[copy].view.z > 1.0, "the copy zoomed: {:?}", h.app.insts[copy].view);
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view, first, "the first diagram's view stayed");
+        h.drag(egui::PointerButton::Middle, at, at + Vec2::new(2.0 * dg::cell_px() as f32, 0.0), true);
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view, first, "and a middle drag too");
+    }
+
+    #[test]
+    fn a_drag_whose_press_and_moves_share_one_pass_starts_at_the_press() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_locus();
+        let at = h.plane_point();
+        let (from, to) = (at + Vec2::new(30.0, -90.0), at + Vec2::new(130.0, -20.0));
+        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+        h.frame(vec![egui::Event::PointerMoved(from), ev(from, true), egui::Event::PointerMoved(to), ev(to, false)], Default::default());
+        h.frame(vec![], Default::default());
+        assert!(h.app.insts[PaneId::CIRCLE].view.z > 1.0, "a quick drag in one pass zooms: {:?}", h.app.insts[PaneId::CIRCLE].view);
     }
 
     #[test]

@@ -728,7 +728,9 @@ with several diagrams of one type (#156; the design: [design/2026-12-14-floating
   Ours clips everything that belongs to the plot (circles, characteristics, trajectory, marks) to the grid area, on
   screen and on paper; the axis labels outside the grid stay. A drag with the right button draws a zoom rectangle (an
   accent outline over a translucent fill) and on release zooms the plane to it, with the plane's own rules: one factor
-  for both axes, the scale at its round values and never past the rectangle, the same 400 px gate as the wheel; Esc drops
-  the rectangle. A right click that does not become a drag still opens the context menu. A drag with the middle button
+  for both axes, each scale at its round values and never past the rectangle (so the rectangle always fits), centred on
+  the rectangle. The wheel's 400 px gate caps how far it zooms: a rectangle that asks for more zooms as far as the gate
+  allows, and is refused only when even that does not enlarge the plane; the zoom stops at 10 000. Known limit, as with
+  the wheel: a plane with only power loci and no Ω scale does not zoom. Esc drops the rectangle. A right click that does not become a drag still opens the context menu. A drag with the middle button
   pans the plane by whole grid cells, as in an illustration program. The vector and frequency diagrams have no zoom and
   are unchanged. Reason: the maintainer's request after testing the 0.9.0 build (#424).
