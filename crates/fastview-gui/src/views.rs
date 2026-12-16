@@ -72,6 +72,7 @@ impl App {
         self.outside_end_pass(ctx);
         self.slid_out_units(ctx, &views);
         self.outside_publish(ctx);
+        self.outside_channel_drop(ctx);
         self.dock_drag_frame(ctx);
         self.pane_menu_frame(ctx);
         self.diagram_overlays(ctx);
@@ -1296,7 +1297,8 @@ impl App {
         // The window under the pointer takes the drop: not a diagram that a
         // floating or slid-out window lies over (clone).
         let panes: Vec<PaneId> = self.docks.ids().collect();
-        let over = pos.filter(|p| rect.contains(*p) && !ctx.layer_id_at(*p).is_some_and(|l| l != ui.layer_id() && is_pane_window_layer(l, &panes)));
+        // Nor one an outside window lies over (#156: that window's diagram takes it, `outside_channel_drop`).
+        let over = pos.filter(|p| rect.contains(*p) && !ctx.layer_id_at(*p).is_some_and(|l| l != ui.layer_id() && is_pane_window_layer(l, &panes)) && !self.over_outside(ctx, *p));
         let Some(_) = over else { return };
         // Another record's channel numbers mean nothing here (#74).
         let mine = self.active_doc().is_some_and(|d| d.serial == drag.doc);

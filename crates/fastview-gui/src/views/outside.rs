@@ -459,6 +459,8 @@ pub fn window_title(front: PaneId) -> String {
 pub struct WinLists {
     pub head: Option<PaneId>,
     pub client: Option<egui::Rect>,
+    /// The window's outer rect on the screen (points): over it nothing of the main window takes a drop.
+    pub outer: Option<egui::Rect>,
     pub canvas: Vec<(PaneId, egui::Rect)>,
     pub grid: Vec<(PaneId, egui::Rect)>,
     pub drop_targets: Vec<(PaneId, egui::Rect)>,
@@ -658,6 +660,48 @@ impl App {
         let client = egui::Rect::from_min_max(r.min + egui::vec2(0.0, crate::docking::pane_caption_h()), r.max);
         let inset = win::frame_insets() / self.ppp.max(0.01);
         Some(egui::Rect::from_min_size(client.min - inset, client.size()))
+    }
+
+    /// The outside windows' outer rects in the main window's points (this pass's main window): the main window's
+    /// pointer over one of them is over that window, not over what of the main window lies under it. None in an
+    /// outside window's own pass.
+    pub fn outside_cover(&self, ctx: &egui::Context) -> Vec<egui::Rect> {
+        let Some(main) = ctx.input(|i| i.viewport().inner_rect) else { return Vec::new() };
+        if self.outside.drawing.is_some() {
+            return Vec::new();
+        }
+        self.outside.lists.iter().filter_map(|l| l.outer.or(l.client)).map(|r| r.translate(-main.min.to_vec2())).collect()
+    }
+
+    /// The main window's pointer `p` lies over an outside window (a lane or a docked diagram under it takes no
+    /// channel drop).
+    pub fn over_outside(&self, ctx: &egui::Context, p: egui::Pos2) -> bool {
+        self.outside_cover(ctx).iter().any(|r| r.contains(p))
+    }
+
+    /// Decision 9: channels dragged from the oscillogram (the main window holds the mouse) over an outside window,
+    /// the pointer read in screen points: its diagram under the pointer takes them at the release as a docked one
+    /// does, and the drag's cursor says so meanwhile.
+    pub(super) fn outside_channel_drop(&mut self, ctx: &egui::Context) {
+        if egui::DragAndDrop::payload::<crate::lanes::ChanDrag>(ctx).is_none() {
+            return;
+        }
+        let (Some(main), Some(p), released) = ctx.input(|i| (i.viewport().inner_rect, i.pointer.latest_pos(), i.pointer.primary_released())) else { return };
+        let at = main.min + p.to_vec2();
+        let Some(l) = self.outside.lists.iter().find(|l| l.outer.or(l.client).is_some_and(|o| o.contains(at))) else { return };
+        let Some(client) = l.client else { return };
+        let Some(pane) = l.drop_targets.iter().rev().find(|(_, r)| r.translate(client.min.to_vec2()).contains(at)).map(|x| x.0) else { return };
+        let Some(drag) = egui::DragAndDrop::payload::<crate::lanes::ChanDrag>(ctx) else { return };
+        // Another record's channel numbers mean nothing here (#74).
+        let mine = self.active_doc().is_some_and(|d| d.serial == drag.doc);
+        self.drag_cursor = Some(if mine { crate::lanes::MOVE_DROP_CURSOR } else { egui::CursorIcon::NoDrop });
+        if !released || !mine || self.modal_up {
+            return;
+        }
+        if let Some(drag) = egui::DragAndDrop::take_payload::<crate::lanes::ChanDrag>(ctx) {
+            win::log(&format!("channels dropped on {pane:?} outside"));
+            self.drop_channels(&drag.keys(), pane);
+        }
     }
 
     /// The markers' scene of this pass, `moving` (the dragged group) left out of the docked targets.
@@ -980,7 +1024,7 @@ impl App {
         self.outside.drawing = None;
         let mut mine = self.take_lists();
         self.put_lists(root_lists);
-        (mine.head, mine.client) = (Some(head), inner);
+        (mine.head, mine.client, mine.outer) = (Some(head), inner, outer);
         // Copy's picture of a focused diagram takes its window's size as last drawn.
         for &(p, r) in &mine.canvas {
             match self.canvas_memo.iter_mut().find(|(q, _)| *q == p) {
@@ -1026,6 +1070,7 @@ impl App {
         WinLists {
             head: None,
             client: None,
+            outer: None,
             canvas: std::mem::take(&mut self.pane_canvas),
             grid: std::mem::take(&mut self.pane_grid),
             drop_targets: std::mem::take(&mut self.drop_targets),
@@ -2759,6 +2804,41 @@ mod tests {
         w.app.outside.push(PaneId::VECTOR, Ev::Dock(Drop::Edge(Edge::Left, true), None));
         w.idle(2);
         assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "a dialog is up");
+    }
+
+    /// Decision 9: channels dragged from the oscillogram over an outside diagram (the main window holds the
+    /// mouse; the pointer read in screen points) are added to it at the release — not to the docked diagram the
+    /// outside window lies over.
+    #[test]
+    fn channels_dropped_on_an_outside_diagram_are_added_to_it() {
+        let mut w = W::new(true, true);
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.panes.activate(PaneId::VECTOR);
+        w.idle(2);
+        let target = w.app.outside.lists.iter().find(|l| l.head == Some(PaneId::VECTOR)).and_then(|l| l.drop_targets.iter().find(|(p, _)| *p == PaneId::VECTOR)).expect("the vector diagram takes drops").1;
+        let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the docked frequency diagram").1;
+        // The outside window lies over the docked frequency diagram: its target's centre on that diagram's.
+        let main = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(1320.0, 860.0));
+        w.main.inner_rect = Some(main);
+        let size = w.stand_in(PaneId::VECTOR).1.screen_rect().size();
+        let inner = Rect::from_min_size(main.min + freq.center().to_vec2() - target.center().to_vec2(), size);
+        {
+            let info = &mut w.stand_in(PaneId::VECTOR).3;
+            (info.inner_rect, info.outer_rect) = (Some(inner), Some(inner.expand2(Vec2::new(8.0, 0.0)).with_min_y(inner.top() - 31.0).with_max_y(inner.bottom() + 8.0)));
+        }
+        w.idle(2);
+        let p = freq.center();
+        assert!(w.app.over_outside(&w.ctx, p), "the pointer is over the outside window");
+        let serial = w.app.active_doc().unwrap().serial;
+        let flags = |w: &W| (w.app.active_doc().unwrap().chans[0].on_vector, w.app.active_doc().unwrap().chans[0].on_freq);
+        assert_eq!(flags(&w), (false, false));
+        egui::DragAndDrop::set_payload(&w.ctx, crate::lanes::ChanDrag { chans: vec![0], computed: vec![], doc: serial });
+        w.run(vec![egui::Event::PointerMoved(p)]);
+        w.run(vec![]);
+        assert_eq!(crate::lanes::drop_picture(&w.ctx), crate::dragcursor::Drop::Move, "the move-drop cursor over the outside diagram");
+        w.run(vec![press(p, egui::PointerButton::Primary, false)]);
+        w.idle(1);
+        assert_eq!(flags(&w), (true, false), "added to the outside vector diagram, not the frequency one under it");
     }
 }
 
