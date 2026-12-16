@@ -1457,7 +1457,11 @@ mod win {
     }
 
     pub fn publish(scene: &super::DropScene, ppp: f32) {
-        SCENE.with(|s| *s.borrow_mut() = (scene.clone(), ppp));
+        SCENE.with(|s| {
+            if let Ok(mut s) = s.try_borrow_mut() {
+                *s = (scene.clone(), ppp);
+            }
+        });
     }
 
     /// The main window's client corner on the screen (pixels).
@@ -1535,8 +1539,19 @@ mod win {
         unsafe { wm::DefWindowProcW(h, m, w, l) }
     }
 
-    /// A new markers' window: an owned, topmost, layered window that never takes the activation or the pointer.
+    /// Whether markers' windows may be made: only owned by a main window of ours, and never in a test (the tests run
+    /// on a real desktop: nothing of ours may show there).
+    pub fn overlay_allowed(main: HWND) -> bool {
+        !cfg!(test) && !main.is_null()
+    }
+
+    /// A new markers' window: an owned, topmost, layered window that never takes the activation or the pointer
+    /// (none without a main window to own it, none in a test: 0).
     fn overlay_window() -> isize {
+        let owner = main();
+        if !overlay_allowed(owner) {
+            return 0;
+        }
         static CLASS: std::sync::Once = std::sync::Once::new();
         let class: Vec<u16> = "CastorDockMarker\0".encode_utf16().collect();
         // SAFETY: a class registered once with a static procedure; a window of this thread owned by the main one.
@@ -1547,7 +1562,7 @@ mod win {
                 wm::RegisterClassW(&wc);
             });
             let ex = wm::WS_EX_LAYERED | wm::WS_EX_TRANSPARENT | wm::WS_EX_TOPMOST | wm::WS_EX_NOACTIVATE | wm::WS_EX_TOOLWINDOW;
-            wm::CreateWindowExW(ex, class.as_ptr(), std::ptr::null(), wm::WS_POPUP, 0, 0, 1, 1, main(), std::ptr::null_mut(), inst, std::ptr::null()) as isize
+            wm::CreateWindowExW(ex, class.as_ptr(), std::ptr::null(), wm::WS_POPUP, 0, 0, 1, 1, owner, std::ptr::null_mut(), inst, std::ptr::null()) as isize
         }
     }
 
@@ -1575,6 +1590,9 @@ mod win {
                 let (at, size, src) = (POINT { x: r.min.x.round() as i32, y: r.min.y.round() as i32 }, SIZE { cx: w as i32, cy: ht as i32 }, POINT { x: 0, y: 0 });
                 wm::UpdateLayeredWindow(h as HWND, screen, &at, &size, mem, &src, 0, &blend, wm::ULW_ALPHA);
                 gdi::SelectObject(mem, old);
+            }
+            // The section is freed on every path it was made on (also without its bits).
+            if !dib.is_null() {
                 gdi::DeleteObject(dib);
             }
             gdi::DeleteDC(mem);
@@ -1585,8 +1603,13 @@ mod win {
     /// The markers' windows show `list` (screen pixels, bottom to top); the others are hidden. A window is painted
     /// again only when what it shows changes.
     fn overlay(list: &[(egui::Rect, super::Look)], ppp: f32) {
+        // Nothing without a main window to own the markers (and nothing in a test).
+        if !overlay_allowed(main()) {
+            return;
+        }
         OVERLAY.with(|o| {
-            let mut o = o.borrow_mut();
+            // Called from a window procedure, where a panic would end the program: a re-entry is skipped.
+            let Ok(mut o) = o.try_borrow_mut() else { return };
             while o.len() < list.len() {
                 let h = overlay_window();
                 if h == 0 {
@@ -1627,7 +1650,7 @@ mod win {
     /// A move-loop message of outside window `hwnd`, read against the main window's last scene: the markers'
     /// windows and the dock event ([`super::move_message`]).
     fn move_loop(hwnd: HWND, msg: super::MoveMsg) {
-        let (scene, ppp) = SCENE.with(|s| s.borrow().clone());
+        let Some((scene, ppp)) = SCENE.with(|s| s.try_borrow().ok().map(|s| s.clone())) else { return };
         let mut c = windows_sys::Win32::Foundation::RECT { left: 0, top: 0, right: 0, bottom: 0 };
         // SAFETY: a plain query into a local RECT.
         unsafe {
@@ -1636,7 +1659,8 @@ mod win {
         let fsize = egui::vec2((c.right - c.left) as f32, (c.bottom - c.top) as f32) / ppp.max(0.01);
         let view = super::MoveView { scene, origin: origin(), ppp, fsize };
         let (p, ctrl) = (cursor(), ctrl_held());
-        let out = MOVE.with(|m| super::move_message(&mut m.borrow_mut(), msg, p, ctrl, &view));
+        // (In the window procedure: a re-entry is skipped rather than a panic that would end the program.)
+        let Some(out) = MOVE.with(|m| m.try_borrow_mut().ok().map(|mut m| super::move_message(&mut m, msg, p, ctrl, &view))) else { return };
         if let Some(list) = out.overlay {
             BY_DRAG.with(|b| b.set(false));
             overlay(&list, ppp);
@@ -1674,7 +1698,7 @@ mod win {
         }
         if r.unhook {
             // A window gone during its own move loop takes its markers down.
-            if MOVE.with(|m| m.borrow_mut().take()).is_some() {
+            if MOVE.with(|m| m.try_borrow_mut().ok().and_then(|mut m| m.take())).is_some() {
                 overlay(&[], 1.0);
             }
             WINS.with(|w| w.borrow_mut().retain(|&(_, x)| x != hwnd as isize));
@@ -2684,6 +2708,7 @@ mod tests {
     /// follows it while the button is held; the button-up (the main window holds the mouse) leaves it outside.
     #[test]
     fn a_caption_drag_that_leaves_the_main_window_takes_the_group_outside() {
+        let windows = win::top_levels().len();
         let mut w = W::new(true, false);
         let at = w.press_caption(PaneId::VECTOR);
         w.move_to(at + Vec2::new(-60.0, 80.0));
@@ -2699,6 +2724,7 @@ mod tests {
         w.release(further);
         assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.dock_drag, w.app.outside.drag_out), (Place::Outside, None, None), "the button-up ends the drag outside");
         assert!(w.app.outside.overlay.is_empty());
+        assert_eq!(win::top_levels().len(), windows, "no window of ours was made on the desktop the tests run on");
     }
 
     /// The interim rule is gone: a drag that never left the main window and ends on no marker leaves the group
@@ -2786,6 +2812,7 @@ mod tests {
     /// windows (above the dragged one; none drawn in the main window) and docks on the one it is released on.
     #[test]
     fn a_drag_back_over_the_main_window_shows_the_markers_windows_and_docks() {
+        let windows = win::top_levels().len();
         let mut w = W::new(true, false);
         w.press_caption(PaneId::VECTOR);
         w.move_to(Pos2::new(-40.0, 300.0));
@@ -2796,6 +2823,7 @@ mod tests {
         w.release(centre);
         assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.docks.host(PaneId::VECTOR)), (Place::Docked, w.app.docks.host(PaneId::FREQUENCY)), "tabbed into the frequency group");
         assert!(w.app.outside.overlay.is_empty(), "the markers taken down");
+        assert_eq!(win::top_levels().len(), windows, "the markers' windows were recorded, never made on the desktop the tests run on");
     }
 
     /// The dock a move loop asks for: into a docked group, on a frame edge; a target no longer docked leaves the
