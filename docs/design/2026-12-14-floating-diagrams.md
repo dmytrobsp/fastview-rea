@@ -287,3 +287,22 @@ go; unit 6 last.
   https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowlongptrw
 - Raymond Chen, "A window can have a parent or an owner but not both":
   https://devblogs.microsoft.com/oldnewthing/20100315-00/?p=14613
+
+## Changes after the maintainer's test of the 0.9.0 build (2026-12-16)
+
+- **Replacing decision 4 (owned windows):** an outside diagram window is a full window of its own: its own taskbar button
+  (grouped with CASTOR's), its own minimise / maximise, minimised on its own, Windows' snap (dragged to a screen edge it
+  takes half the screen), and it is NOT kept above the main window: activating the main window (or opening a dialog, a
+  menu, the File menu there) brings the main window and its dialogs on top. It still closes with the program. Its title
+  bar is white (light), not following the Windows theme.
+- **A double click** toggles out / back only when both clicks land on the same caption or tab; two quick clicks on
+  different tabs are two clicks.
+- **Replacing decisions 11, 13 (for copies), 14 and 15 (the ribbon):** a diagram button is no longer a toggle and the ▾
+  menus go. A click shows the type's first diagram when no diagram of the type is shown; any further click adds a new
+  copy. A new copy is clean (default options, no channels chosen, the visors followed), takes the lowest free number
+  («Векторна діаграма 2» again after it was closed), and opens as a tab beside its type. Diagrams are closed by their ✕.
+  The narrow ribbon's «Діаграми» drop-down has the same buttons with the same rule.
+- **The channel context menu with several diagrams of a type:** «Відображати на … діаграмі» becomes a submenu listing
+  every diagram of that type with its check mark; with one diagram it stays one item.
+- **Circle and differential diagrams:** circles, characteristics and points are clipped to the grid area. A right-button
+  drag draws a zoom rectangle (a right click without a drag still opens the menu); a middle-button drag pans.
