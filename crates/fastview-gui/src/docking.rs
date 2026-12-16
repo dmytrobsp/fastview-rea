@@ -284,7 +284,19 @@ pub fn strip_capacity(natural: &[f32], avail: f32, min: f32) -> usize {
     if natural.iter().sum::<f32>() <= avail {
         return natural.len();
     }
-    ((avail / min).floor() as usize).clamp(1, natural.len().max(1)).min(natural.len())
+    // The buttons that would fit at `min` (a shorter one at its own length), counting the longest first: any
+    // window of that many fits.
+    let mut at_min: Vec<f32> = natural.iter().map(|&x| x.min(min)).collect();
+    at_min.sort_by(|a, b| b.total_cmp(a));
+    let (mut used, mut k) = (0.0, 0);
+    for x in at_min {
+        used += x;
+        if used > avail {
+            break;
+        }
+        k += 1;
+    }
+    k.clamp(1, natural.len().max(1)).min(natural.len())
 }
 
 /// The lengths of buttons of natural lengths `natural` in `avail`: as they are while they fit, else the longer ones
@@ -310,12 +322,12 @@ pub fn strip_lens(natural: &[f32], avail: f32) -> Vec<f32> {
 }
 
 /// The first button of the window of `cap` among `n`: the window the last frame had (`prev`), moved no more than
-/// needed to hold the front button `front` once the front changed (a hover or a click on a button of the window
-/// never moves the window under the pointer), and kept inside the buttons.
-pub fn strip_first(n: usize, cap: usize, front: usize, prev: usize, front_changed: bool) -> usize {
+/// needed to hold the front button `front` when `reaim` (the front changed, the window or the pane list changed: a
+/// hover or a click on a button of the window never moves the window under the pointer), and kept inside the buttons.
+pub fn strip_first(n: usize, cap: usize, front: usize, prev: usize, reaim: bool) -> usize {
     let last = n.saturating_sub(cap.max(1));
     let mut first = prev.min(last);
-    if front_changed {
+    if reaim {
         if front < first {
             first = front;
         } else if front >= first + cap {
@@ -1044,6 +1056,9 @@ mod tests {
         // ... 250 three, and 70 one (never none).
         assert_eq!(strip_capacity(&natural, 250.0, STRIP_MIN_PX), 3);
         assert_eq!(strip_capacity(&natural, 70.0, STRIP_MIN_PX), 1);
+        // Buttons shorter than the minimum count at their own length.
+        assert_eq!(strip_capacity(&[30.0, 30.0, 30.0, 30.0, 30.0], 100.0, STRIP_MIN_PX), 3);
+        assert_eq!(strip_capacity(&[30.0, 90.0, 30.0], 100.0, STRIP_MIN_PX), 1);
         assert_eq!(strip_lens(&natural[..1], 70.0), vec![70.0]);
         // The window: the front one out of it moves it by what is needed; one in it does not.
         assert_eq!(strip_first(8, 3, 6, 0, true), 4);

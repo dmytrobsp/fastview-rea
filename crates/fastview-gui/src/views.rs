@@ -900,7 +900,8 @@ impl App {
             let font_px = crate::dpi::font(11.0);
             let pad = crate::dpi::s(STRIP_PAD);
             let natural: Vec<Vec<f32>> = front.iter().map(|(_, ts)| ts.iter().map(|&t| ui.fonts(|f| f.layout_no_wrap(pane_name(t), egui::FontId::proportional(font_px), egui::Color32::BLACK).size().x) + 2.0 * pad).collect()).collect();
-            let room = (if vertical { strip.height() } else { strip.width() }) - at - crate::dpi::s(8.0) * (front.len() - 1) as f32;
+            // A 4 px end margin as the start's.
+            let room = (if vertical { strip.height() } else { strip.width() }) - at - crate::dpi::s(4.0) - crate::dpi::s(8.0) * (front.len() - 1) as f32;
             let all: f32 = natural.iter().flatten().sum();
             let count: usize = natural.iter().map(Vec::len).sum();
             for (gi, (v, titles)) in front.iter().enumerate() {
@@ -910,17 +911,45 @@ impl App {
                 let cap = crate::docking::strip_capacity(&natural[gi], share, min);
                 let state = egui::Id::new(("fv_strip_window", v.unit));
                 let at_front = titles.iter().position(|&t| t == v.front).unwrap_or(0);
-                let prev: Option<(usize, PaneId)> = ui.ctx().data(|d| d.get_temp(state));
-                let mut first = crate::docking::strip_first(titles.len(), cap, at_front, prev.map_or(0, |p| p.0), prev.is_none_or(|p| p.1 != v.front));
-                // The wheel over the strip moves the window a button at a time, to reach the hidden buttons.
-                if cap < titles.len() && ui.rect_contains_pointer(strip) {
-                    let wheel = ui.input(|i| i.raw_scroll_delta.y);
-                    if wheel != 0.0 {
-                        first = if wheel < 0.0 { (first + 1).min(titles.len() - cap) } else { first.saturating_sub(1) };
+                let prev: Option<StripWindow> = ui.ctx().data(|d| d.get_temp(state));
+                // Only the wheel takes the window away from the front: it is aimed at the front again when the front
+                // changed, the window's size or the pane list changed (a resize, a dpi change, another group on the
+                // edge, a copy added, a pane hidden or shown), or the last move was not a wheel step.
+                let reaim = prev.is_none_or(|p| p.front != v.front || p.cap != cap || p.n != titles.len() || titles.get(p.first) != Some(&p.first_pane) || !p.wheeled);
+                let mut win = prev.unwrap_or_default();
+                let mut first = crate::docking::strip_first(titles.len(), cap, at_front, win.first, reaim);
+                if reaim {
+                    win.wheeled = false;
+                }
+                let mut lens = crate::docking::strip_lens(&natural[gi][first..first + cap], share);
+                // The wheel (or a swipe, x when y is 0) over this group's buttons moves the window a button a line.
+                if cap < titles.len() {
+                    let span = lens.iter().sum::<f32>();
+                    let start = at;
+                    let group = if vertical {
+                        egui::Rect::from_min_size(egui::pos2(strip.left(), strip.top() + start), egui::vec2(strip.width(), span))
+                    } else {
+                        egui::Rect::from_min_size(egui::pos2(strip.left() + start, strip.top()), egui::vec2(span, strip.height()))
+                    };
+                    if ui.rect_contains_pointer(group) {
+                        let d = ui.input(|i| if i.raw_scroll_delta.y != 0.0 { i.raw_scroll_delta.y } else { i.raw_scroll_delta.x });
+                        win.acc += d;
+                        let line = ui.ctx().options(|o| o.line_scroll_speed);
+                        let steps = (win.acc / line).trunc();
+                        if steps != 0.0 {
+                            win.acc -= steps * line;
+                            let moved = (first as f32 - steps).clamp(0.0, (titles.len() - cap) as f32) as usize;
+                            if moved != first {
+                                first = moved;
+                                win.wheeled = true;
+                                lens = crate::docking::strip_lens(&natural[gi][first..first + cap], share);
+                            }
+                        }
+                    } else {
+                        win.acc = 0.0;
                     }
                 }
-                ui.ctx().data_mut(|d| d.insert_temp(state, (first, v.front)));
-                let lens = crate::docking::strip_lens(&natural[gi][first..first + cap], share);
+                ui.ctx().data_mut(|d| d.insert_temp(state, StripWindow { first, first_pane: titles[first], front: v.front, cap, n: titles.len(), wheeled: win.wheeled, acc: win.acc }));
                 for (&t, &len) in titles[first..first + cap].iter().zip(&lens) {
                     let title = pane_name(t);
                     let is_front = t == v.front;
@@ -932,10 +961,8 @@ impl App {
                     };
                     let fitted = fit_pane_name(ui.ctx(), t, font_px, len - 2.0 * pad);
                     at += len;
-                    // A button is hovered where it lies, under the caption's
-                    // glass too (VM: the stub of a left strip's first tab, 4 px
-                    // under the window's top, slides its pane out); the window's
-                    // own buttons, above the strip, take theirs.
+                    // A button is hovered where it lies, inside the panel; the window's own buttons, above the strip,
+                    // take theirs.
                     let vis = rect.intersect(full);
                     if vis.width() <= 0.0 || vis.height() <= 0.0 {
                         continue;
@@ -956,6 +983,7 @@ impl App {
                         hit.pane = Some(t);
                     }
                     hit.buttons.push(vis);
+                    hit.rects.push(rect);
                     hit.panes.push(t);
                 }
                 hits.push((v.unit, hit));
@@ -2105,6 +2133,8 @@ pub struct StripHit {
     pub buttons: Vec<egui::Rect>,
     /// The pane of each of `buttons` (the window of buttons that shows, #418).
     pub panes: Vec<PaneId>,
+    /// The buttons as laid out, not clipped to the panel (for the fit checks).
+    pub rects: Vec<egui::Rect>,
 }
 
 /// A group as it shows: its own unit, its visible tabs, the
@@ -2525,6 +2555,26 @@ fn strip_button(p: &egui::Painter, rect: egui::Rect, title: &crate::i18n::Fitted
     }
 }
 
+/// What a group's strip kept from the last frame: its window of buttons (#418).
+#[derive(Clone, Copy)]
+struct StripWindow {
+    first: usize,
+    first_pane: PaneId,
+    front: PaneId,
+    cap: usize,
+    n: usize,
+    /// The window was last moved by the wheel (it may then lie away from the front).
+    wheeled: bool,
+    /// The scroll delta not yet worth a step.
+    acc: f32,
+}
+
+impl Default for StripWindow {
+    fn default() -> Self {
+        StripWindow { first: 0, first_pane: PaneId::VECTOR, front: PaneId::VECTOR, cap: 0, n: 0, wheeled: false, acc: 0.0 }
+    }
+}
+
 /// A strip button's text starts this far in from its end and keeps as much clear at the other.
 const STRIP_PAD: f32 = 8.0;
 
@@ -2686,18 +2736,18 @@ mod pane_tests {
                         let tag = format!("{dpi} dpi {edge:?} {copies} copies, front {front}");
                         assert_eq!(hit.buttons.len(), hit.panes.len(), "{tag}");
                         assert!(hit.panes.contains(&members[front]), "{tag}: the front one shows: {:?}", hit.panes);
-                        for r in &hit.buttons {
+                        assert_eq!(hit.rects.len(), hit.panes.len(), "{tag}");
+                        for r in &hit.rects {
+                            // As laid out, not clipped: inside the window with the 4 pt margin at the end.
                             let (lo, hi) = if edge.vertical() { (r.top(), r.bottom()) } else { (r.left(), r.right()) };
-                            assert!(lo >= -0.5 && hi <= size + 0.5, "{tag}: {r:?} inside the window");
-                            let len = hi - lo;
-                            assert!(len >= (80.0 * k).min(len) - 0.5, "{tag}");
+                            assert!(lo >= -0.5 && hi <= size - 4.0 * k + 0.5, "{tag}: {r:?} inside the window");
                         }
                         let total = members.len();
                         if total * (80.0 * k) as usize > size as usize {
                             assert!(hit.buttons.len() < total, "{tag}: a window: {}", hit.buttons.len());
                         }
                         if hit.buttons.len() < total {
-                            assert!(hit.buttons.iter().all(|r| (if edge.vertical() { r.height() } else { r.width() }) >= 80.0 * k - 0.5), "{tag}: at least the minimum: {:?}", hit.buttons);
+                            assert!(hit.rects.iter().all(|r| (if edge.vertical() { r.height() } else { r.width() }) >= 80.0 * k - 0.5), "{tag}: at least the minimum: {:?}", hit.buttons);
                         }
                         if copies == 1 {
                             assert_eq!(hit.buttons.len(), members.len(), "{tag}: the buttons fit");
@@ -2784,6 +2834,99 @@ mod pane_tests {
         frame(&mut app, vec![]);
         frame(&mut app, vec![]);
         assert!(app.strip_hits[host].panes.contains(&last), "{:?}", app.strip_hits[host].panes);
+    }
+
+    /// One strip frame at `size` points with `events`; the app keeps its state between calls.
+    fn strip_frame(app: &mut App, ctx: &egui::Context, size: f32, events: Vec<egui::Event>) {
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size, size))), time: Some(ctx.input(|i| i.time) + 0.05), events, ..Default::default() };
+        let _ = ctx.run(raw, |ctx| {
+            app.strips_outer(ctx);
+            app.strip_bottom(ctx);
+        });
+    }
+
+    /// #418 review: only the wheel takes the window away from the front. A strip narrowed with the last pane in front
+    /// keeps it shown, and a pane hidden (the indices shift) does too.
+    #[test]
+    fn the_front_button_stays_shown_when_the_strip_narrows_or_the_pane_list_changes() {
+        use crate::docking::Edge;
+        crate::dpi::set(96);
+        let (mut app, ctx, _, host, members) = strip_run(Edge::Bottom, 8, 8, 1600.0);
+        let last = members[8];
+        assert!(app.strip_hits[host].panes.contains(&last) && app.strip_hits[host].panes.len() == members.len(), "wide: all shown");
+        for size in [600.0, 420.0, 600.0, 1600.0, 500.0] {
+            strip_frame(&mut app, &ctx, size, vec![]);
+            strip_frame(&mut app, &ctx, size, vec![]);
+            assert!(app.strip_hits[host].panes.contains(&last), "{size}: the front stays: {:?}", app.strip_hits[host].panes);
+        }
+        // A pane hidden before the window: the indices shift, the front stays.
+        app.dispatch(Command::HidePane(members[1]));
+        strip_frame(&mut app, &ctx, 500.0, vec![]);
+        strip_frame(&mut app, &ctx, 500.0, vec![]);
+        assert!(!app.strip_hits[host].panes.contains(&members[1]));
+        assert!(app.strip_hits[host].panes.contains(&last), "{:?}", app.strip_hits[host].panes);
+        // The wheel may take the window away from the front, but nothing else may: after it a narrowing, a pane list
+        // changed (hidden: the count; reordered: the pane at the window's start) brings the front back.
+        let line = ctx.options(|o| o.line_scroll_speed);
+        let wheel_away = |app: &mut App| {
+            strip_frame(app, &ctx, 500.0, vec![egui::Event::PointerMoved(egui::pos2(250.0, 490.0))]);
+            for _ in 0..12 {
+                strip_frame(app, &ctx, 500.0, vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, line), modifiers: Default::default() }]);
+            }
+            assert!(!app.strip_hits[host].panes.contains(&last), "the wheel took the window away: {:?}", app.strip_hits[host].panes);
+        };
+        wheel_away(&mut app);
+        strip_frame(&mut app, &ctx, 500.0, vec![]);
+        assert!(!app.strip_hits[host].panes.contains(&last), "it stays away while nothing changes");
+        strip_frame(&mut app, &ctx, 430.0, vec![]);
+        assert!(app.strip_hits[host].panes.contains(&last), "narrowed: {:?}", app.strip_hits[host].panes);
+        strip_frame(&mut app, &ctx, 500.0, vec![]);
+        wheel_away(&mut app);
+        app.dispatch(Command::HidePane(members[2]));
+        strip_frame(&mut app, &ctx, 500.0, vec![]);
+        assert!(app.strip_hits[host].panes.contains(&last), "a pane hidden: {:?}", app.strip_hits[host].panes);
+        wheel_away(&mut app);
+        let (a, b) = (app.strip_hits[host].panes[0], app.strip_hits[host].panes[1]);
+        let (at, other) = (app.tab_order.iter().position(|p| *p == a).unwrap(), app.tab_order.iter().position(|p| *p == b).unwrap());
+        app.tab_order.swap(at, other);
+        strip_frame(&mut app, &ctx, 500.0, vec![]);
+        assert!(app.strip_hits[host].panes.contains(&last), "panes reordered: {:?}", app.strip_hits[host].panes);
+    }
+
+    /// #418 review: a scroll step needs a line of delta (collected over frames), the wheel acts on the group under
+    /// the pointer only, and a horizontal swipe counts when there is no vertical delta.
+    #[test]
+    fn the_strips_window_steps_once_per_line_of_scroll_over_its_own_group() {
+        use crate::docking::Edge;
+        crate::dpi::set(96);
+        let (mut app, ctx, _, host, members) = strip_run(Edge::Bottom, 8, 0, 600.0);
+        let line = ctx.options(|o| o.line_scroll_speed);
+        let first = |app: &App| app.strip_hits[host].panes[0];
+        let scroll = |app: &mut App, d: egui::Vec2| strip_frame(app, &ctx, 600.0, vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: d, modifiers: Default::default() }]);
+        let over = egui::pos2(300.0, 590.0);
+        strip_frame(&mut app, &ctx, 600.0, vec![egui::Event::PointerMoved(over)]);
+        scroll(&mut app, egui::vec2(0.0, -line * 0.4));
+        assert_eq!(first(&app), members[0], "a part of a line: no step");
+        scroll(&mut app, egui::vec2(0.0, -line * 0.4));
+        assert_eq!(first(&app), members[0], "still under a line");
+        scroll(&mut app, egui::vec2(0.0, -line * 0.4));
+        assert_eq!(first(&app), members[1], "a line collected: one step");
+        scroll(&mut app, egui::vec2(-line * 2.0, 0.0));
+        scroll(&mut app, egui::vec2(-line * 2.0, 0.0));
+        assert_eq!(first(&app), members[3], "x counts when y is 0: two lines, two steps");
+        // A second group on the edge: the wheel over it leaves this group's window alone.
+        let f = app.docks.host(PaneId::FREQUENCY);
+        app.docks.leave(f, |_| true);
+        app.docks[f].spot = crate::docking::Spot::Edge { edge: Edge::Bottom, outer: true };
+        app.docks[f].pin();
+        strip_frame(&mut app, &ctx, 600.0, vec![]);
+        strip_frame(&mut app, &ctx, 600.0, vec![]);
+        let before = app.strip_hits[host].panes.clone();
+        let other = app.strip_hits[f].buttons[0].center();
+        assert!(app.strip_hits[host].buttons.iter().all(|r| !r.contains(other)), "the other group's button lies apart");
+        strip_frame(&mut app, &ctx, 600.0, vec![egui::Event::PointerMoved(other)]);
+        scroll(&mut app, egui::vec2(0.0, -line * 2.0));
+        assert_eq!(app.strip_hits[host].panes, before, "the wheel over the other group does not move this window");
     }
 
     /// A cut tab name keeps the copy's number and cuts the type's words, so copies stay apart: «Векторна діагр… 2»,
