@@ -1442,13 +1442,16 @@ mod win {
 
     // ---- Dragging back: the move loop of an outside window and the markers' windows ----
 
+    /// What a markers' window shows now (screen pixels; None: hidden).
+    type Shown = Option<(egui::Rect, super::Look)>;
+
     thread_local! {
         /// The main window's markers' scene and pixels per point, as its last pass laid them out.
         static SCENE: RefCell<(super::DropScene, f32)> = RefCell::new((super::DropScene::default(), 1.0));
         /// The move loop under way (one at a time: the system's loop is modal).
         static MOVE: RefCell<Option<super::MoveLoop>> = const { RefCell::new(None) };
         /// The markers' windows (made once, reused) and what each shows now (None: hidden).
-        static OVERLAY: RefCell<Vec<(isize, Option<(egui::Rect, super::Look)>)>> = const { RefCell::new(Vec::new()) };
+        static OVERLAY: RefCell<Vec<(isize, Shown)>> = const { RefCell::new(Vec::new()) };
         /// The markers' windows show a caption drag's markers (not a move loop's).
         static BY_DRAG: Cell<bool> = const { Cell::new(false) };
     }
