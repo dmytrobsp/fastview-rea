@@ -632,9 +632,13 @@ impl App {
         cfg!(windows) && !ctx.embed_viewports() && win::main_known()
     }
 
-    /// The start of the main window's pass, before the groups are laid out: the outside windows' events.
+    /// The start of the main window's pass, before the groups are laid out: the outside windows' events; a press
+    /// raises the main window above the windows shown so far (one this press makes comes above it, #423).
     pub(super) fn outside_begin_pass(&mut self, ctx: &egui::Context) {
         self.outside.shown_before = std::mem::take(&mut self.outside.shown);
+        if raise_main(!self.outside.shown_before.is_empty(), ctx.input(|i| i.pointer.any_pressed()), false) {
+            self.outside_raise_main();
+        }
         self.outside_events(ctx);
         self.outside_stress(ctx);
     }
@@ -1219,9 +1223,6 @@ impl App {
     /// (decision 10).
     pub(super) fn outside_end_pass(&mut self, ctx: &egui::Context) {
         let shown = self.outside.shown.clone();
-        if raise_main(!shown.is_empty(), ctx.input(|i| i.pointer.any_pressed()), false) {
-            self.outside_raise_main();
-        }
         let gone: Vec<PaneId> = self.outside.shown_before.iter().copied().filter(|h| !shown.contains(h)).collect();
         if !gone.is_empty() {
             self.outside_close_menus(&gone);
@@ -2659,6 +2660,7 @@ mod tests {
         assert_eq!(w.app.outside.raised, 0, "no outside window: nothing raised");
         w.double_click_caption(PaneId::VECTOR);
         let r0 = w.app.outside.raised;
+        assert_eq!(r0, 0, "the press that makes the window raises nothing (the new window comes above)");
         w.idle(3);
         w.run(vec![egui::Event::Key { key: egui::Key::ArrowRight, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
         assert_eq!(w.app.outside.raised, r0, "idle passes and a key raise nothing");
