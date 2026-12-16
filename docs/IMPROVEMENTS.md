@@ -723,3 +723,14 @@ with several diagrams of one type (#156; the design: [design/2026-12-14-floating
   windows is stored: a workspace that held a floating diagram opens it docked. On Linux and macOS a diagram floats inside
   the program as before. Known limits: [ACCEPTED-DIFFERENCES.md](ACCEPTED-DIFFERENCES.md); an outside window can cover a
   dialog of ours (the maintainer's decision 10 leaves it where it is). Reason: the maintainer's request (#156).
+
+- **A vertical visor moved by the arrow keys past the visible range scrolls the view after it** (#425). The original's
+  view stayed where it was while the status bar showed the new position, and the painter's fallback drew the visor
+  somewhere else (without the stats panel's width, so inside the plot at another sample). Ours scrolls one step at a
+  time like a text caret: going right the visor stays on the last whole column, going left on the first column drawn
+  clear of the stats panel at the view's scale (a few samples after the first one when several samples share a pixel),
+  down to the first sample and up to the record's end. A visor on the first visible sample is drawn at the plot's first
+  column (the original drew nothing there, though it grabbed the visor there), so it is seen at the record's start too;
+  a visor outside the drawn columns is drawn, or kept out of sight, at its own place, never at another sample's. The
+  keys act on the active tab group's record only (before, the other group's visor moved too). Reason: the maintainer's
+  test of the 0.9.0 build.
