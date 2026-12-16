@@ -21,7 +21,7 @@
 # floating pane's mini-frame moved so that its top-left corner is at x,y,
 # its size kept), "CLIPEMF name.emf" (the clipboard's enhanced metafile
 # saved into shots/), "WINSX name.txt" (the program's top-level windows with owner, styles, taskbar flags and
-# rectangle, appended to shots/), "WIN d" (Win+<letter>, e.g. Win+D), "TASKBAR name.txt" (the taskbar's buttons
+# rectangle, appended to shots/), "WIN d" (Win+<letter>, e.g. Win+D; "WIN left|right|up|down": Win+an arrow), "TASKBAR name.txt" (the taskbar's buttons
 # through UI Automation, appended to shots/), "TBCLICK text" (a click on the first taskbar button whose name has
 # text), "SLEEP ms", "SCROLL name.txt" (the scroll bars of the front window
 # and its descendants: range, page and position — appended to shots/), "HOLDLOG x,y,ms,H|V,name.txt[,range]" (the left
@@ -254,6 +254,12 @@ public static class Sp {
     keybd_event(0x5B, 0x5B, 1, UIntPtr.Zero); System.Threading.Thread.Sleep(40);
     keybd_event(vk, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(40);
     keybd_event(vk, 0, 2, UIntPtr.Zero); System.Threading.Thread.Sleep(40);
+    keybd_event(0x5B, 0x5B, 3, UIntPtr.Zero);
+  }
+  public static void WinX(byte vk) {
+    keybd_event(0x5B, 0x5B, 1, UIntPtr.Zero); System.Threading.Thread.Sleep(40);
+    keybd_event(vk, 0, 1, UIntPtr.Zero); System.Threading.Thread.Sleep(40);
+    keybd_event(vk, 0, 3, UIntPtr.Zero); System.Threading.Thread.Sleep(40);
     keybd_event(0x5B, 0x5B, 3, UIntPtr.Zero);
   }
 }
@@ -490,6 +496,8 @@ public static class Px {
         $m | Out-File (Join-Path (Join-Path $here 'shots') $Matches[1]) -Encoding utf8
     } elseif ($k -match '^WINSX (.+)$') {
         "--- $(Get-Date -f HH:mm:ss.fff)`n" + [Sp]::List([uint32]$p.Id) | Out-File (Join-Path (Join-Path $here 'shots') $Matches[1]) -Append -Encoding utf8
+    } elseif ($k -match '^WIN (left|right|up|down)$') {
+        [Sp]::WinX([byte](@{ left = 0x25; up = 0x26; right = 0x27; down = 0x28 }[$Matches[1]]))
     } elseif ($k -match '^WIN ([A-Za-z])$') {
         [Sp]::Win([byte][char]$Matches[1].ToUpper())
     } elseif ($k -match '^TASKBAR (.+)$') {

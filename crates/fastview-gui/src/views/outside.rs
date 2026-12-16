@@ -422,6 +422,14 @@ pub fn activate_main_first(disable: bool, outside_active: bool) -> bool {
     disable && outside_active
 }
 
+/// Whether the main window is raised above the outside windows (without activation, #423): on a press in it, or
+/// when a dialog (ours or a system one) comes up. An outside window is made without activation over the active main
+/// window, where a click alone would not raise the main window above it; a key does not raise it (the visor keys
+/// may be pressed while an outside diagram over the main window is watched).
+pub fn raise_main(any_outside: bool, pressed: bool, disabling: bool) -> bool {
+    any_outside && (pressed || disabling)
+}
+
 /// `FV_OUTSIDE_LOG`'s file: none when unset, empty or `0` (`setx FV_OUTSIDE_LOG 0` turns it off, as the other
 /// switches).
 pub fn log_switch(v: Option<std::ffi::OsString>) -> Option<std::ffi::OsString> {
@@ -566,6 +574,8 @@ pub struct Outside {
     pub input_lost: bool,
     /// Since when a drag's input has seemed lost ([`DRAG_LOST_S`]).
     lost_since: Option<f64>,
+    /// How many times the main window was raised above the outside windows ([`raise_main`]).
+    pub raised: u32,
 }
 
 impl Outside {
@@ -1209,6 +1219,9 @@ impl App {
     /// (decision 10).
     pub(super) fn outside_end_pass(&mut self, ctx: &egui::Context) {
         let shown = self.outside.shown.clone();
+        if raise_main(!shown.is_empty(), ctx.input(|i| i.pointer.any_pressed()), false) {
+            self.outside_raise_main();
+        }
         let gone: Vec<PaneId> = self.outside.shown_before.iter().copied().filter(|h| !shown.contains(h)).collect();
         if !gone.is_empty() {
             self.outside_close_menus(&gone);
@@ -1231,10 +1244,18 @@ impl App {
     /// frame: a system dialog asked for after the floating groups runs right after it.
     pub fn outside_sync_enabled(&mut self) {
         let disable = self.modal_up || self.sysdlg.is_some() || win::main_disabled();
+        if raise_main(!self.outside.shown.is_empty(), false, disable && !self.outside.disabled) {
+            self.outside_raise_main();
+        }
         if disable != self.outside.disabled || !self.outside.shown.is_empty() {
             win::enable_all(!disable);
         }
         self.outside.disabled = disable;
+    }
+
+    fn outside_raise_main(&mut self) {
+        self.outside.raised += 1;
+        win::raise_main();
     }
 }
 
@@ -1450,6 +1471,17 @@ mod win {
                 }
             }
         });
+    }
+
+    /// The main window above the outside windows, not activated (its owned windows, the system dialogs, with it).
+    pub fn raise_main() {
+        let main = main();
+        if !main.is_null() {
+            // SAFETY: our own main window; only its place in the z-order changes.
+            unsafe {
+                wm::SetWindowPos(main, wm::HWND_TOP, 0, 0, 0, 0, wm::SWP_NOMOVE | wm::SWP_NOSIZE | wm::SWP_NOACTIVATE);
+            }
+        }
     }
 
     fn is_outside(h: isize) -> bool {
@@ -2074,6 +2106,7 @@ mod win {
     pub fn hide_new(_: &[isize]) {}
     pub fn prune(_: &[u64]) {}
     pub fn enable_all(_: bool) {}
+    pub fn raise_main() {}
     pub fn outside_active() -> bool {
         false
     }
@@ -2609,6 +2642,33 @@ mod tests {
         w.run(click(a, egui::PointerButton::Primary));
         w.idle(3);
         assert_eq!(w.app.docks[PaneId::CIRCLE].place, Place::Outside, "two on one tab take it out");
+    }
+
+    /// #423: with an outside window shown, a press in the main window or a dialog coming up raises the main window
+    /// above it (an outside window is made without activation over the active main window); a key or an idle pass
+    /// does not, nor anything without an outside window.
+    #[test]
+    fn a_press_or_a_dialog_raises_the_main_window_above_the_outside_ones() {
+        assert!(raise_main(true, true, false) && raise_main(true, false, true));
+        assert!(!raise_main(false, true, true), "no outside window");
+        assert!(!raise_main(true, false, false));
+        let mut w = W::new(true, true);
+        w.idle(2);
+        let at = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1.center();
+        w.run(click(at, egui::PointerButton::Primary));
+        assert_eq!(w.app.outside.raised, 0, "no outside window: nothing raised");
+        w.double_click_caption(PaneId::VECTOR);
+        let r0 = w.app.outside.raised;
+        w.idle(3);
+        w.run(vec![egui::Event::Key { key: egui::Key::ArrowRight, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        assert_eq!(w.app.outside.raised, r0, "idle passes and a key raise nothing");
+        w.run(click(at, egui::PointerButton::Primary));
+        assert_eq!(w.app.outside.raised, r0 + 1, "a press in the main window");
+        w.idle(2);
+        w.app.color_dialog = Some(egui::Color32::RED);
+        w.idle(3);
+        assert!(w.app.modal_up);
+        assert_eq!(w.app.outside.raised, r0 + 2, "a dialog coming up, once");
     }
 
     /// Important 5: disabling the outside windows while one of them has the keyboard activates the main window
