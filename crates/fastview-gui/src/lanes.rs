@@ -533,7 +533,7 @@ impl OscView<'_> {
         let viz = self.viz();
         let xs: Vec<f32> = viz.iter().map(|v| self.vizir_x(v.0)).collect();
         for (i, (_, shown, col, _)) in viz.iter().enumerate() {
-            if !shown || xs[i] <= self.left {
+            if !shown || xs[i] < self.left {
                 continue;
             }
             let col = if i == 1 && xs[1] == xs[0] { viz[2].2 } else { *col };
@@ -2317,7 +2317,7 @@ impl App {
         // at N, `0x45f52f`, a sample past the data).
         let view_keys = self.copy_focus == crate::app::CopyFocus::View;
         let popup_up = self.pane_menu.is_some() || self.diag.menu.is_some();
-        if view_keys && !menu_busy && !popup_up && !ui.ctx().wants_keyboard_input() && self.rename_edit.is_none() && !self.modal_up {
+        if view_keys && self.view_in_front && !menu_busy && !popup_up && !ui.ctx().wants_keyboard_input() && self.rename_edit.is_none() && !self.modal_up {
             // Each press is a WM_KEYDOWN, with the modifiers it came with
             // (several in one slow frame each move; Ctrl may be up again
             // by the frame's end).
@@ -2344,11 +2344,19 @@ impl App {
                         let c = cur[vk].unwrap_or(viz[vk].0 as i64) + if k == ArrowRight { 1 } else { -1 };
                         let c = c.clamp(0, n.max(1) as i64 - 1);
                         cur[vk] = Some(c);
-                        let (lo, hi) = (first_k as i64 + 1, (first_k + visible) as i64);
-                        if c > hi {
-                            first_k = (c - visible as i64).clamp(0, hmax as i64) as usize;
-                        } else if c < lo {
-                            first_k = (c - 1).clamp(0, hmax as i64) as usize;
+                        let vis = visible.max(1);
+                        // Drawn where `vizir_x` puts a column right of the panel's edge (at 1 sample a pixel or more
+                        // that is the sample after `first`; with more samples to a pixel, a few after it).
+                        let (lw, ww) = (left - client.left(), plot_right - client.left());
+                        let drawn = |fst: i64, s: i64| g::vizir_x(s.max(0) as usize, fst.max(0) as usize, n, f, lw, ww) > lw;
+                        if c > first_k as i64 + vis as i64 {
+                            first_k = (c - vis as i64).clamp(0, hmax as i64) as usize;
+                        } else if c <= first_k as i64 || !drawn(first_k as i64, c) {
+                            // Left of the view (or under the panel): the visor on the first column that is drawn;
+                            // at the record's start there is none, the visor sits on the first column.
+                            let d = (1..=vis as i64).take_while(|&d| c - d >= 0).find(|&d| drawn(c - d, c));
+                            // Never to the right of where it was (a visor near the record's start stays in view).
+                            first_k = d.map_or(0, |d| (c - d).clamp(0, hmax as i64) as usize).min(first_k);
                         }
                     }
                     _ => {
@@ -5243,8 +5251,8 @@ mod menu_tests {
     }
 
     /// The визир hit test (`0x495800`) uses trunc(leftW + (s − first)·25·f),
-    /// not the painter's column search: В1 on `first` is not drawn (the
-    /// painter's fallback quirk) yet is grabbed just right of the stats panel.
+    /// not the painter's column search: В1 on `first` is drawn at the plot's first column (#425) and grabbed just
+    /// right of the stats panel.
     #[test]
     fn a_vizir_on_the_first_sample_is_grabbed_at_the_plot_edge() {
         let mut h = Harness::new();
@@ -6625,50 +6633,109 @@ mod menu_tests {
         })
     }
 
-    /// #425: a visor moved by the keys past the visible range scrolls the view one step at a time and is drawn at its
-    /// sample's column (the position the status bar reads), at every scale; before, it was drawn by the painter's
-    /// fallback — without the panel's width — somewhere else.
+    /// A synthetic ASCII record of `n` samples at 1237 Hz (a rate that is no round number), one analog channel.
+    fn long_record(n: usize) -> fvb_core::comtrade::Oscillogram {
+        let rate = 1237;
+        let cfg = format!("SYN,1,1999
+1,1A,0D
+1,Ua,A,,V,1.0,0.0,0.0,-1000000,1000000,1.0,1.0,S
+50
+1
+{rate},{n}
+01/01/2024,00:00:00.000000
+01/01/2024,00:00:00.030000
+ASCII
+1
+");
+        let mut dat = String::new();
+        for k in 0..n {
+            let t = k as f64 / f64::from(rate);
+            dat += &format!("{},{},{:.4}
+", k + 1, (t * 1e6).round() as i64, 100.0 * (2.0 * std::f64::consts::PI * 50.0 * t).sin());
+        }
+        fvb_core::comtrade::parse(&cfg, dat.as_bytes()).expect("the synthetic record parses")
+    }
+
+    /// #425: a visor moved by the keys past the visible range scrolls the view one step at a time and is drawn, in every
+    /// frame, at its sample's column (the position the status bar reads), at every scale (one sample over several
+    /// pixels and several samples over one pixel), at the record's ends too. Before, the view did not follow and the
+    /// painter's fallback (without the panel's width) drew the visor at another sample's place.
     #[test]
     fn a_visor_moved_by_the_keys_past_the_view_scrolls_it_and_is_drawn_at_its_sample() {
         let key = |k, m: egui::Modifiers| egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: m };
-        for f in [1.0, 0.25, 0.0625, 0.01, 2.0] {
+        // (record length, xscale, start of the view, visor, key, presses)
+        let right = egui::Key::ArrowRight;
+        let left = egui::Key::ArrowLeft;
+        let mut cases: Vec<(usize, f64, usize, usize, egui::Key, usize)> = vec![];
+        for f in [1.0, 0.25, 2.0] {
+            cases.push((0, f, 0, 3, right, 500));
+            cases.push((0, f, 0, 3, left, 3));
+        }
+        for f in [1.0, 0.5, 0.1, 0.03, 0.01, 0.003] {
+            cases.push((20_000, f, 10_000, 10_010, right, 70));
+            cases.push((20_000, f, 10_000, 10_005, left, 150));
+            cases.push((20_000, f, 19_940, 19_945, right, 80));
+            cases.push((20_000, f, 0, 20, left, 40));
+        }
+        for (len, f, start_first, start_c, k, presses) in cases {
             let mut h = Harness::new();
+            if len > 0 {
+                h.app.add_doc(crate::app::Doc::new(long_record(len), "syn".into()));
+                h.frame(vec![]);
+            }
             let n = h.doc().osc.sample_count();
-            h.app.active_doc_mut().unwrap().xscale = Some(f);
-            h.app.active_doc_mut().unwrap().first = 0;
-            h.frame(vec![]);
-            let (left, k) = (8.0 + h.app.view_left, g::px_per_sample() * f);
-            let first_of = |h: &Harness| h.doc().first;
             let d = h.app.active_doc_mut().unwrap();
-            (d.main_cursor, d.v_shown[0], d.v1_placed) = (3, true, true);
+            (d.xscale, d.first, d.main_cursor, d.v_shown[0], d.v1_placed) = (Some(f), start_first, start_c, true, true);
             h.frame(vec![]);
-            let mut scrolled = 0;
-            for step in 0..(n + 5) {
-                let (before_c, before_first) = (h.doc().main_cursor, first_of(&h));
-                h.frame_mod(vec![key(egui::Key::ArrowRight, egui::Modifiers::NONE)], egui::Modifiers::NONE);
-                let (c, first) = (h.doc().main_cursor, first_of(&h));
-                assert_eq!(c, (before_c + 1).min(n - 1), "f {f} step {step}: one sample");
-                assert!(first >= before_first && first - before_first <= 1, "f {f} step {step}: one step, {before_first} -> {first}");
-                scrolled += usize::from(first != before_first);
-                // Drawn at the sample's column: the same sample under the drawn line (within the sample's pixels).
-                let x = drawn_visor_x(&h, crate::theme::VISOR[0]);
-                if c > first {
-                    let x = x.unwrap_or_else(|| panic!("f {f} step {step}: visor {c} not drawn, first {first}"));
-                    let at = g::sample_at(x, first, f, left);
-                    assert!((at - c as i64).abs() <= (1.0 / k).ceil() as i64, "f {f} step {step}: status {c}, drawn at sample {at} (x {x}, first {first})");
-                    assert!(x > left && x < SCREEN.x - 8.0, "f {f} step {step}: x {x} inside the view");
+            h.frame(vec![]);
+            let (plot_left, kk) = (8.0 + h.app.view_left, g::px_per_sample() * f);
+            let case = format!("n {n}, f {f}, from {start_first}/{start_c}, {k:?}");
+            let max_step = (1.0 / kk).ceil().max(1.0) as usize + 1;
+            for step in 0..presses {
+                let (before_c, before_first) = (h.doc().main_cursor, h.doc().first);
+                h.frame_mod(vec![key(k, egui::Modifiers::NONE)], egui::Modifiers::NONE);
+                // The key's actions are applied after the frame is drawn: an idle frame draws the result.
+                h.frame(vec![]);
+                let (c, first) = (h.doc().main_cursor, h.doc().first);
+                let want = if k == right { (before_c + 1).min(n - 1) } else { before_c.saturating_sub(1) };
+                assert_eq!(c, want, "{case} step {step}: one sample");
+                assert!(first.abs_diff(before_first) <= max_step, "{case} step {step}: one step, {before_first} -> {first}");
+                assert!(if k == right { first >= before_first } else { first <= before_first }, "{case} step {step}: the view goes with the key");
+                let x = drawn_visor_x(&h, crate::theme::VISOR[0]).unwrap_or_else(|| panic!("{case} step {step}: visor {c} not drawn, first {first}"));
+                if kk >= 0.5 {
+                    // A column a sample or more wide: the sample under the line is the status bar's sample (a
+                    // column narrower than a sample may sit one sample off).
+                    let at = g::sample_at(x, first, f, plot_left);
+                    assert!((at - c as i64).abs() <= i64::from(kk < 1.0), "{case} step {step}: status {c}, drawn at sample {at} (x {x}, first {first})");
+                } else {
+                    // Several samples a pixel: the column the waveform's own search finds for the sample.
+                    let (full, plot) = h.app.view_rects.expect("the view's rects");
+                    let want = full.left() + g::vizir_x(c, first, n, f, plot_left - full.left(), plot.right() - full.left());
+                    assert!((x - want).abs() <= 1.0, "{case} step {step}: status {c}, drawn at x {x}, its column is {want} (first {first})");
+                }
+                assert!(x >= plot_left && x < SCREEN.x - 8.0, "{case} step {step}: x {x} inside the view");
+                if k == left && c > 0 && first > 0 {
+                    assert!(c > first, "{case} step {step}: {c} is right of the view's first sample {first}");
+                    assert!(x >= plot_left + 1.0, "{case} step {step}: {c} is drawn clear of the panel's edge, x {x}");
                 }
             }
-            assert_eq!(h.doc().main_cursor, n - 1, "f {f}: the end of the record");
-            assert!(scrolled > 0 || first_of(&h) == 0, "f {f}");
-            // Back to the left edge.
-            for step in 0..(n + 5) {
-                h.frame_mod(vec![key(egui::Key::ArrowLeft, egui::Modifiers::NONE)], egui::Modifiers::NONE);
-                let (c, first) = (h.doc().main_cursor, first_of(&h));
-                assert!(c + 1 >= first && c <= first + g::visible_count(SCREEN.x - 16.0, h.app.view_left, f), "f {f} back {step}: {c} within the view from {first}");
-            }
-            assert_eq!((h.doc().main_cursor, first_of(&h)), (0, 0), "f {f}: the left edge");
         }
+    }
+
+    /// The visor keys act in the active tab group's view only (every group's view is drawn with its front record as
+    /// the active one, and took the key too: the other group's visor moved, and now it scrolled as well).
+    #[test]
+    fn the_visor_keys_do_not_reach_the_other_tab_groups_record() {
+        let key = |k| egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        let mut h = Harness::new();
+        let before = (h.doc().main_cursor, h.doc().first);
+        h.app.view_in_front = false;
+        h.frame(vec![key(egui::Key::ArrowRight)]);
+        h.frame(vec![]);
+        assert_eq!((h.doc().main_cursor, h.doc().first), before, "a view that is not in front takes no key");
+        h.app.view_in_front = true;
+        h.frame(vec![key(egui::Key::ArrowRight)]);
+        assert_eq!(h.doc().main_cursor, before.0 + 1);
     }
 
     /// The menu rows: a checked item's `checked` box in the column (its

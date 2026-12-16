@@ -7237,6 +7237,38 @@ mod window_tests {
         }
     }
 
+    /// The visor keys with two tab groups (the demo record in each): the arrow key moves the visor of the active
+    /// group's record, and scrolls its view past the edge; the other group's record (cursor and first sample) stays
+    /// (#425; before, every group's view took the key).
+    #[test]
+    fn the_visor_keys_act_only_on_the_active_groups_document() {
+        for active_left in [false, true] {
+            let case = format!("active left {active_left}");
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Demo);
+            w.idle(2);
+            w.app.new_group_after(1, 0, true);
+            w.idle(3);
+            let a = w.app.docs.iter().position(|d| d.mdi_group == usize::from(!active_left)).unwrap();
+            let o = 1 - a;
+            for i in [o, a] {
+                w.app.active = Some(i);
+                w.app.touch_front();
+                let d = w.app.active_doc_mut().unwrap();
+                (d.xscale, d.first, d.main_cursor, d.v_shown[0], d.v1_placed) = (Some(1.0), 0, 3, true, true);
+            }
+            w.idle(3);
+            assert_eq!(w.app.active, Some(a), "{case}");
+            let other = (w.app.docs[o].main_cursor, w.app.docs[o].first);
+            for _ in 0..80 {
+                w.key(egui::Key::ArrowRight);
+            }
+            assert_eq!(w.app.docs[a].main_cursor, 83, "{case}: the active group's visor moved");
+            assert!(w.app.docs[a].first > 0, "{case}: and its view followed");
+            assert_eq!((w.app.docs[o].main_cursor, w.app.docs[o].first), other, "{case}: the other group's record did not");
+        }
+    }
+
     /// The other pointer drags with two tab groups (the demo record in each): a visor drag, a comment drag, the zoom
     /// rectangle, a pasted lane dragged in time and a channel drag that reorders the lanes, each in the active group
     /// (on the left and on the right), act on the active group's document only; the other document is untouched.
@@ -9072,6 +9104,13 @@ mod window_tests {
             }
             passes.extend([vec![], vec![], vec![]]);
         }
+        // `FV_WINDOW_KEYS=n`: В1 put on the last whole visible sample, then n presses of → (each with a frame after it);
+        // `FV_WINDOW_CLICK` should then point at a harmless place (say `1300,6`).
+        let keys_n = std::env::var("FV_WINDOW_KEYS").ok().and_then(|v| v.parse::<usize>().ok());
+        for _ in 0..keys_n.unwrap_or(0) {
+            passes.push(key(egui::Key::ArrowRight));
+            passes.push(vec![]);
+        }
         let fonts = app_fonts();
         // `FV_WINDOW_BLOCK=<n|name>`: the active diagram grid's block (0 =
         // «Нет»; with `FV_WINDOW_STATE=diff` the differential one), set
@@ -9081,6 +9120,15 @@ mod window_tests {
         let late_preview = std::env::var("FV_WINDOW_LATE").is_ok_and(|v| v == "preview");
         let mut pass = 0;
         let paint = |ctx: &egui::Context| {
+            if pass == 7 && keys_n.is_some() {
+                if let Some((full, plot)) = app.view_rects {
+                    let left = app.view_left;
+                    if let Some(d) = app.active_doc_mut() {
+                        let visible = oscgeom::visible_count(plot.right() - full.left(), left, d.xscale.unwrap_or(1.0));
+                        (d.main_cursor, d.v_shown[0], d.v1_placed) = (d.first + visible, true, true);
+                    }
+                }
+            }
             if pass == 2 && late_preview {
                 app.dispatch(app::Command::PrintPreview);
             }

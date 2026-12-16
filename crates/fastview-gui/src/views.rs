@@ -1532,7 +1532,9 @@ impl App {
                     if self.print.preview.is_some() && front_is_active {
                         self.preview_ui(ui);
                     } else {
+                        self.view_in_front = front_is_active;
                         self.lanes_ui(ui);
+                        self.view_in_front = true;
                     }
                 });
                 let p = ui.painter();
