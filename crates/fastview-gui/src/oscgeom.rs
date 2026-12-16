@@ -776,7 +776,10 @@ mod level_tests {
 /// columns 1..P−1 — and found at `leftW + xrel`; when not found the original
 /// falls back to `trunc((s − first)·k)` **without** leftW (a quirk: a визир
 /// on `first` lands at 0, one just past the right edge is drawn inside the
-/// plot).
+/// plot). Ours keeps the first quirk (nothing is drawn on `first`) but puts a
+/// визир outside the drawn columns at `leftW + trunc((s − first)·k)`, beyond
+/// the plot's edge, so a line is never drawn where the status bar does not
+/// say (#425).
 pub fn vizir_x(s: usize, first: usize, n: usize, f: f64, left_w: f32, w: f32) -> f32 {
     let k = px_per_sample() * f;
     let rem = n as i64 - first as i64 - 1;
@@ -799,7 +802,11 @@ pub fn vizir_x(s: usize, first: usize, n: usize, f: f64, left_w: f32, w: f32) ->
     };
     match found {
         Some(x) => left_w + x as f32,
-        None => (d as f64 * k).trunc() as f32,
+        // On `first` itself: the original's fallback (0, not drawn). Outside the drawn columns the visor stays where
+        // its sample is, left or right of the plot (#425: the original's fallback, without leftW, put a visor past the
+        // right edge inside the plot at another place than the status bar's position).
+        None if d == 0 => 0.0,
+        None => left_w + (d as f64 * k).trunc() as f32,
     }
 }
 
@@ -879,11 +886,13 @@ mod vizir_tests {
         assert_eq!(vizir_x(14, 10, 480, 1.0, 150.0, 1000.0), 150.0 + 100.0);
         // On `first` itself: not searched — the fallback gives 0.
         assert_eq!(vizir_x(10, 10, 480, 1.0, 150.0, 1000.0), 0.0);
-        // Past the right edge by less than leftW: drawn inside the plot.
+        // Past the right edge: at its own place beyond it, not inside the plot (#425).
         let beyond = 10 + 36;
         let x = vizir_x(beyond, 10, 480, 1.0, 150.0, 1000.0);
-        assert_eq!(x, (36.0f64 * 25.0).trunc() as f32);
-        assert!(x > 150.0 && x < 1000.0);
+        assert_eq!(x, 150.0 + 36.0 * 25.0);
+        assert!(x > 1000.0);
+        // Left of the first sample: left of the plot.
+        assert!(vizir_x(7, 10, 480, 1.0, 150.0, 1000.0) < 150.0);
         // Truncation, not rounding (k = 12.5).
         assert_eq!(vizir_x(11, 10, 480, 0.5, 150.0, 1000.0), 150.0 + 12.0);
     }

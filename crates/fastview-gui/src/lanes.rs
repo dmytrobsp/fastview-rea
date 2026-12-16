@@ -2332,6 +2332,9 @@ impl App {
                     .collect()
             });
             let mut cur = [None::<i64>; 2];
+            // The view follows the visor like a text caret (#425): one step past the edge it left, the visor on the
+            // last whole column / the first drawn one (the sample on `first` itself is not drawn, the painter's quirk).
+            let mut first_k = first;
             let mut y = [hrows[0].map(|(hy, _)| hy), hrows[1].map(|(hy, _)| hy)];
             let mut moved_h = [false; 2];
             for (k, km) in keys {
@@ -2339,7 +2342,14 @@ impl App {
                 match k {
                     ArrowLeft | ArrowRight => {
                         let c = cur[vk].unwrap_or(viz[vk].0 as i64) + if k == ArrowRight { 1 } else { -1 };
-                        cur[vk] = Some(c.clamp(0, n.max(1) as i64 - 1));
+                        let c = c.clamp(0, n.max(1) as i64 - 1);
+                        cur[vk] = Some(c);
+                        let (lo, hi) = (first_k as i64 + 1, (first_k + visible) as i64);
+                        if c > hi {
+                            first_k = (c - visible as i64).clamp(0, hmax as i64) as usize;
+                        } else if c < lo {
+                            first_k = (c - 1).clamp(0, hmax as i64) as usize;
+                        }
                     }
                     _ => {
                         // y ∓ 1, ↑ clamped at the view's top; a ГВ never
@@ -2353,6 +2363,9 @@ impl App {
                         moved_h[vk] = true;
                     }
                 }
+            }
+            if first_k != first {
+                actions.push(Act::SetFirst(first_k));
             }
             for vk in 0..2 {
                 if let Some(c) = cur[vk] {
@@ -6602,6 +6615,60 @@ mod menu_tests {
         h.frame_mod(vec![key(egui::Key::ArrowUp, egui::Modifiers::NONE)], egui::Modifiers::NONE);
         let hv = h.doc().hviz[0];
         assert!(hv.shown && hv.chan == Some(ChanKey::Analog(0)), "{hv:?}");
+    }
+
+    /// X of the vertical visor drawn in `colour` (a tall vertical segment), if any.
+    fn drawn_visor_x(h: &Harness, colour: Color32) -> Option<f32> {
+        h.shapes.iter().find_map(|c| match &c.shape {
+            Shape::LineSegment { points, stroke } if stroke.color == egui::epaint::ColorMode::Solid(colour) && points[0].x == points[1].x && (points[1].y - points[0].y).abs() > 50.0 => Some(points[0].x),
+            _ => None,
+        })
+    }
+
+    /// #425: a visor moved by the keys past the visible range scrolls the view one step at a time and is drawn at its
+    /// sample's column (the position the status bar reads), at every scale; before, it was drawn by the painter's
+    /// fallback — without the panel's width — somewhere else.
+    #[test]
+    fn a_visor_moved_by_the_keys_past_the_view_scrolls_it_and_is_drawn_at_its_sample() {
+        let key = |k, m: egui::Modifiers| egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: m };
+        for f in [1.0, 0.25, 0.0625, 0.01, 2.0] {
+            let mut h = Harness::new();
+            let n = h.doc().osc.sample_count();
+            h.app.active_doc_mut().unwrap().xscale = Some(f);
+            h.app.active_doc_mut().unwrap().first = 0;
+            h.frame(vec![]);
+            let (left, k) = (8.0 + h.app.view_left, g::px_per_sample() * f);
+            let first_of = |h: &Harness| h.doc().first;
+            let d = h.app.active_doc_mut().unwrap();
+            (d.main_cursor, d.v_shown[0], d.v1_placed) = (3, true, true);
+            h.frame(vec![]);
+            let mut scrolled = 0;
+            for step in 0..(n + 5) {
+                let (before_c, before_first) = (h.doc().main_cursor, first_of(&h));
+                h.frame_mod(vec![key(egui::Key::ArrowRight, egui::Modifiers::NONE)], egui::Modifiers::NONE);
+                let (c, first) = (h.doc().main_cursor, first_of(&h));
+                assert_eq!(c, (before_c + 1).min(n - 1), "f {f} step {step}: one sample");
+                assert!(first >= before_first && first - before_first <= 1, "f {f} step {step}: one step, {before_first} -> {first}");
+                scrolled += usize::from(first != before_first);
+                // Drawn at the sample's column: the same sample under the drawn line (within the sample's pixels).
+                let x = drawn_visor_x(&h, crate::theme::VISOR[0]);
+                if c > first {
+                    let x = x.unwrap_or_else(|| panic!("f {f} step {step}: visor {c} not drawn, first {first}"));
+                    let at = g::sample_at(x, first, f, left);
+                    assert!((at - c as i64).abs() <= (1.0 / k).ceil() as i64, "f {f} step {step}: status {c}, drawn at sample {at} (x {x}, first {first})");
+                    assert!(x > left && x < SCREEN.x - 8.0, "f {f} step {step}: x {x} inside the view");
+                }
+            }
+            assert_eq!(h.doc().main_cursor, n - 1, "f {f}: the end of the record");
+            assert!(scrolled > 0 || first_of(&h) == 0, "f {f}");
+            // Back to the left edge.
+            for step in 0..(n + 5) {
+                h.frame_mod(vec![key(egui::Key::ArrowLeft, egui::Modifiers::NONE)], egui::Modifiers::NONE);
+                let (c, first) = (h.doc().main_cursor, first_of(&h));
+                assert!(c + 1 >= first && c <= first + g::visible_count(SCREEN.x - 16.0, h.app.view_left, f), "f {f} back {step}: {c} within the view from {first}");
+            }
+            assert_eq!((h.doc().main_cursor, first_of(&h)), (0, 0), "f {f}: the left edge");
+        }
     }
 
     /// The menu rows: a checked item's `checked` box in the column (its
