@@ -11,6 +11,13 @@
 //! The window's messages that matter are turned into [`Ev`] by a pure reading ([`react`]) in the window's subclass,
 //! queued, and applied by the main window's next pass ([`App::outside_events`]): a state machine tested headless.
 //!
+//! Dragging (unit outside-drag): a caption drag (or a pulled-out tab) floats the group in the main window while the
+//! pointer is inside it and takes it outside when the pointer leaves the main window's client; the window then
+//! follows the pointer until the button-up, which the main window gets (it holds the mouse). Dragged back by its
+//! title bar (the system's move loop, [`move_message`]), the smart-docking markers show over the main window in
+//! small windows of their own above the dragged one ([`Look`]), and the loop ending on one docks the group there.
+//! The drop is one pure function of the pointer, the markers and Ctrl ([`drop_at`]) for both drags.
+//!
 //! Clone switches (environment, read once; see docs/agents/windows-testing.md): `FV_OUTSIDE_LOG=<file>` a trace,
 //! `FV_OUTSIDE_BENCH=1` continuous repaint, `FV_OUTSIDE_FAIL=1` the first creation refused, `FV_OUTSIDE_STRESS=n`
 //! window recreation cycles.
@@ -20,7 +27,7 @@
 
 use super::DockView;
 use crate::app::{App, Command, PaneId};
-use crate::docking::Place;
+use crate::docking::{Drop, Place};
 use eframe::egui;
 
 /// What an outside window asks of the program.
@@ -30,6 +37,9 @@ pub enum Ev {
     DockBack,
     /// Its ✕ or Alt+F4 (WM_CLOSE): the front diagram hides (the first of a type) or goes (a copy).
     Close,
+    /// Its title bar dragged onto a marker over the main window: the group docks by that drop on that docked group
+    /// (beside it, into it) or on a frame edge.
+    Dock(Drop, Option<PaneId>),
 }
 
 /// The Win32 messages the subclass reads (winuser.h).
@@ -66,6 +76,318 @@ pub fn react(m: u32, wparam: usize) -> Reaction {
         msg::WM_NCDESTROY => Reaction { unhook: true, ..Reaction::default() },
         _ => Reaction::default(),
     }
+}
+
+/// What the smart-docking markers are laid over, in the main window's points: the edge markers' frame (the main
+/// client with its 8-point ring), the frame client an outer edge drop docks along, the document area (an inner edge
+/// drop, and the five-way group over it) and the docked groups' pane rects (the dragged group is not among them).
+/// The in-window caption drag and an outside window's move loop read the same scene (#156).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DropScene {
+    pub frame: egui::Rect,
+    pub client: egui::Rect,
+    pub docs: egui::Rect,
+    pub targets: Vec<(PaneId, egui::Rect)>,
+}
+
+impl Default for DropScene {
+    fn default() -> Self {
+        DropScene { frame: egui::Rect::NOTHING, client: egui::Rect::NOTHING, docs: egui::Rect::NOTHING, targets: Vec::new() }
+    }
+}
+
+impl DropScene {
+    /// The docked group under `p` and its pane rect.
+    pub fn target_at(&self, p: egui::Pos2) -> Option<(PaneId, egui::Rect)> {
+        self.targets.iter().copied().find(|(_, r)| r.contains(p))
+    }
+
+    /// The markers with the pointer at `p`: the four edge markers, and the five-way group over the docked group
+    /// under the pointer (its centre tabs into it) or, over the document area, the one docking innermost.
+    pub fn markers(&self, p: Option<egui::Pos2>) -> Vec<(egui::Rect, Drop)> {
+        let mut m: Vec<(egui::Rect, Drop)> = crate::docking::edge_markers(self.frame).to_vec();
+        match (p.and_then(|p| self.target_at(p)), p) {
+            (Some((_, h)), _) => m.extend(crate::docking::five_way(h, true)),
+            (None, Some(p)) if self.docs.contains(p) => m.extend(crate::docking::five_way(self.docs, false)),
+            _ => {}
+        }
+        m
+    }
+
+    /// The area a drop's docked size is taken from ([`crate::docking::dock_extent`]): the frame client along an
+    /// outer edge, the target pane beside it, else the document area.
+    pub fn area(&self, d: Drop, host: Option<egui::Rect>) -> egui::Rect {
+        match (d, host) {
+            (Drop::Edge(_, true), _) => self.client,
+            (Drop::Beside(_), Some(h)) => h,
+            _ => self.docs,
+        }
+    }
+
+    /// The drop preview (`CalcExpectedDockedRect` `0x1008c45d`) of `d` for a group of floating size `fsize`: along a
+    /// frame edge (outer) or the document area (inner) as thick as the floating window, beside a pane min(that,
+    /// half the pane), into a pane the pane less a tab strip, and the tab (`0x100962d3`: 40 px, 10 px in).
+    pub fn preview(&self, d: Drop, host: Option<egui::Rect>, fsize: egui::Vec2) -> Vec<egui::Rect> {
+        use crate::docking::Edge;
+        let along = |r: egui::Rect, e: Edge, x: f32| match e {
+            Edge::Left => egui::Rect::from_min_max(r.min, egui::pos2(r.left() + x, r.bottom())),
+            Edge::Right => egui::Rect::from_min_max(egui::pos2(r.right() - x, r.top()), r.max),
+            Edge::Top => egui::Rect::from_min_max(r.min, egui::pos2(r.right(), r.top() + x)),
+            Edge::Bottom => egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - x), r.max),
+        };
+        match (d, host) {
+            (Drop::Edge(e, outer), _) => vec![along(if outer { self.client } else { self.docs }, e, if e.vertical() { fsize.x } else { fsize.y })],
+            (Drop::Beside(e), Some(h)) => vec![along(h, e, crate::docking::dock_extent(d, fsize, h))],
+            (Drop::Tab, Some(h)) => {
+                let strip = crate::dpi::measured(20.0, 26.0, 30.0);
+                let body = egui::Rect::from_min_max(h.min, egui::pos2(h.right(), h.bottom() - strip));
+                let tab = egui::Rect::from_min_size(egui::pos2(h.left() + crate::dpi::s(10.0), h.bottom() - strip), egui::vec2(crate::dpi::s(40.0).min(h.width() - crate::dpi::s(14.0)), strip));
+                vec![body, tab]
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// The drop decision: the marker under the pointer `p` ([`crate::docking::hit_marker`]), none with Ctrl held (the
+/// move handler returns at once, `OnMoveMiniFrame` `0x1008c860`: the window just moves).
+pub fn drop_at(markers: &[(egui::Rect, Drop)], p: egui::Pos2, ctrl: bool) -> Option<Drop> {
+    if ctrl {
+        None
+    } else {
+        crate::docking::hit_marker(markers, p)
+    }
+}
+
+/// An outside window's own move loop (its title bar dragged; WM_ENTERSIZEMOVE … WM_EXITSIZEMOVE), as the subclass
+/// reads it: the pointer where it began (screen pixels), the window's rect then and as the last WM_MOVING proposed
+/// it. Until the pointer has passed the drag distance it is a click: no markers, never a dock (the title bar's
+/// double click runs a loop of no length first).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MoveLoop {
+    start: egui::Pos2,
+    rect0: egui::Rect,
+    last: Option<egui::Rect>,
+    dragged: bool,
+}
+
+impl MoveLoop {
+    pub fn enter(pointer: egui::Pos2, rect: egui::Rect) -> MoveLoop {
+        MoveLoop { start: pointer, rect0: rect, last: None, dragged: false }
+    }
+
+    /// A WM_MOVING with the pointer at `pointer` and the window proposed at `rect`; `reach` the drag distance in
+    /// pixels. True once the pointer has passed it (the markers show from then on).
+    pub fn moving(&mut self, pointer: egui::Pos2, rect: egui::Rect, reach: f32) -> bool {
+        let d = pointer - self.start;
+        self.dragged |= d.x.abs() > reach || d.y.abs() > reach;
+        self.last = Some(rect);
+        self.dragged
+    }
+
+    /// The markers show.
+    pub fn dragged(&self) -> bool {
+        self.dragged
+    }
+
+    /// The loop ended with the window at `rect`: whether it was a drag that may dock — not a click, not a move
+    /// cancelled by Esc (the window back where it began though it was moved).
+    pub fn ends_a_drag(&self, rect: egui::Rect) -> bool {
+        let cancelled = rect == self.rect0 && self.last.is_some_and(|l| l != self.rect0);
+        self.dragged && !cancelled
+    }
+}
+
+/// What one of the markers' own windows shows (#156: over the main window an outside window is dragged above it, so
+/// its markers are small owned, topmost windows that never take the activation, as the original's are windows).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Look {
+    /// A marker (hot or not), drawn as the in-window `dock_marker`.
+    Marker(Drop, bool),
+    /// A part of the drop preview: a translucent accent fill with an accent frame.
+    Preview,
+}
+
+/// The markers' windows for markers `markers` with `hot` the one under the pointer `pos`, and the drop preview
+/// `preview`: the preview first, the markers above it (the order the windows are stacked in).
+pub fn overlay_list(markers: &[(egui::Rect, Drop)], hot: Option<Drop>, pos: Option<egui::Pos2>, preview: &[egui::Rect]) -> Vec<(egui::Rect, Look)> {
+    let mut v: Vec<(egui::Rect, Look)> = preview.iter().map(|r| (*r, Look::Preview)).collect();
+    v.extend(markers.iter().map(|&(r, d)| (r, Look::Marker(d, hot == Some(d) && pos.is_some_and(|p| r.contains(p))))));
+    v
+}
+
+/// A rect in the main window's points as screen pixels: `origin` the main client's corner on the screen, `ppp` the
+/// main window's pixels per point.
+pub fn to_px(r: egui::Rect, origin: egui::Pos2, ppp: f32) -> egui::Rect {
+    egui::Rect::from_min_max((origin + r.min.to_vec2() * ppp).round(), (origin + r.max.to_vec2() * ppp).round())
+}
+
+/// A point on the screen (pixels) in the main window's points.
+pub fn to_points(p: egui::Pos2, origin: egui::Pos2, ppp: f32) -> egui::Pos2 {
+    ((p - origin) / ppp.max(0.01)).to_pos2()
+}
+
+/// The premultiplied BGRA pixels (`0xAARRGGBB`, rows top down) of a marker window `w` × `h` pixels showing `look`
+/// at `ppp` pixels per point: the in-window `dock_marker` (a white rounded box with a border outline, `checked` with
+/// an `accent` one while hot, the `accent` triangle pointing to its edge, the centre a small pane) or a preview part
+/// (`accent` at 24 % with a 2-point `accent` frame). Edges are smoothed by 4 × 4 samples.
+pub fn overlay_pixels(look: Look, w: usize, h: usize, ppp: f32) -> Vec<u32> {
+    use crate::theme::{ACCENT, BORDER, CHECKED, WINDOW};
+    let s = |v: f32| crate::dpi::s(v) * ppp;
+    let argb = |c: egui::Color32| (u32::from(c.a()) << 24) | (u32::from(c.r()) << 16) | (u32::from(c.g()) << 8) | u32::from(c.b());
+    let mut px = vec![0u32; w * h];
+    match look {
+        Look::Preview => {
+            let (fill, frame) = (argb(ACCENT.gamma_multiply(0.24)), argb(ACCENT));
+            let b = s(2.0).round().max(1.0) as usize;
+            for y in 0..h {
+                for x in 0..w {
+                    let edge = x < b || y < b || x + b >= w || y + b >= h;
+                    px[y * w + x] = if edge { frame } else { fill };
+                }
+            }
+        }
+        Look::Marker(d, on) => {
+            use crate::docking::Edge;
+            let r = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w as f32, h as f32)).shrink(s(2.0));
+            let rad = crate::theme::RADIUS * ppp;
+            let line = ppp.max(1.0);
+            // The signed distance to the rounded box (negative inside).
+            let sd = |x: f32, y: f32, r: egui::Rect, rad: f32| {
+                let c = r.center();
+                let (qx, qy) = ((x - c.x).abs() - (r.width() / 2.0 - rad), (y - c.y).abs() - (r.height() / 2.0 - rad));
+                (qx.max(0.0).hypot(qy.max(0.0))) + qx.max(qy).min(0.0) - rad
+            };
+            let (c, tri_h, gap) = (r.center(), s(5.0), s(7.0));
+            let edge = match d {
+                Drop::Edge(e, _) | Drop::Beside(e) => Some(e),
+                Drop::Tab => None,
+            };
+            let tri = edge.map(|e| match e {
+                Edge::Top => [egui::pos2(c.x - tri_h, r.bottom() - gap), egui::pos2(c.x + tri_h, r.bottom() - gap), egui::pos2(c.x, r.bottom() - gap - tri_h)],
+                Edge::Bottom => [egui::pos2(c.x - tri_h, r.top() + gap), egui::pos2(c.x + tri_h, r.top() + gap), egui::pos2(c.x, r.top() + gap + tri_h)],
+                Edge::Left => [egui::pos2(r.right() - gap, c.y - tri_h), egui::pos2(r.right() - gap, c.y + tri_h), egui::pos2(r.right() - gap - tri_h, c.y)],
+                Edge::Right => [egui::pos2(r.left() + gap, c.y - tri_h), egui::pos2(r.left() + gap, c.y + tri_h), egui::pos2(r.left() + gap + tri_h, c.y)],
+            });
+            let in_tri = |t: &[egui::Pos2; 3], x: f32, y: f32| {
+                let side = |a: egui::Pos2, b: egui::Pos2| (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+                let (d0, d1, d2) = (side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0]));
+                (d0 >= 0.0 && d1 >= 0.0 && d2 >= 0.0) || (d0 <= 0.0 && d1 <= 0.0 && d2 <= 0.0)
+            };
+            // The centre's small pane: a window outline with a title band.
+            let pane = egui::Rect::from_center_size(c, egui::vec2(s(16.0), s(14.0)));
+            let band = egui::Rect::from_min_size(pane.min, egui::vec2(s(16.0), s(3.0)));
+            let (fill, outline) = if on { (CHECKED, ACCENT) } else { (WINDOW, BORDER) };
+            const N: usize = 4;
+            for y in 0..h {
+                for x in 0..w {
+                    let mut acc = [0.0f32; 4];
+                    for sy in 0..N {
+                        for sx in 0..N {
+                            let (fx, fy) = (x as f32 + (sx as f32 + 0.5) / N as f32, y as f32 + (sy as f32 + 0.5) / N as f32);
+                            let dist = sd(fx, fy, r, rad);
+                            if dist > 0.0 {
+                                continue;
+                            }
+                            let mut col = if dist > -line { outline } else { fill };
+                            if let Some(t) = &tri {
+                                if in_tri(t, fx, fy) {
+                                    col = ACCENT;
+                                }
+                            } else if pane.contains(egui::pos2(fx, fy)) {
+                                let inner = pane.shrink(line);
+                                col = if band.contains(egui::pos2(fx, fy)) || !inner.contains(egui::pos2(fx, fy)) { ACCENT } else { WINDOW };
+                            }
+                            let c = [f32::from(col.r()), f32::from(col.g()), f32::from(col.b()), 255.0];
+                            for k in 0..4 {
+                                acc[k] += c[k];
+                            }
+                        }
+                    }
+                    let n = (N * N) as f32;
+                    // Premultiplied: the samples outside the box add nothing.
+                    let [r8, g8, b8, a8] = acc.map(|v| (v / n).round().clamp(0.0, 255.0) as u32);
+                    px[y * w + x] = (a8 << 24) | (r8 << 16) | (g8 << 8) | b8;
+                }
+            }
+        }
+    }
+    px
+}
+
+/// A message of an outside window's move loop.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MoveMsg {
+    /// WM_ENTERSIZEMOVE, the window at that rect (screen pixels).
+    Enter(egui::Rect),
+    /// WM_MOVING, the window proposed at that rect.
+    Moving(egui::Rect),
+    /// WM_EXITSIZEMOVE, the window where it ended.
+    Exit(egui::Rect),
+}
+
+/// What the move loop is read against: the main window's markers' scene, its client corner on the screen
+/// (pixels), its pixels per point and the moved window's client size (points: the floating size of the drop).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MoveView {
+    pub scene: DropScene,
+    pub origin: egui::Pos2,
+    pub ppp: f32,
+    pub fsize: egui::Vec2,
+}
+
+/// What a move-loop message does: the markers' windows to show (screen pixels; empty hides them, None leaves them)
+/// and the event for the main window's next pass (the dock).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MoveOut {
+    pub overlay: Option<Vec<(egui::Rect, Look)>>,
+    pub event: Option<Ev>,
+}
+
+/// The move loop's state machine: `state` the loop under way, `m` its message with the pointer at `pointer`
+/// (screen pixels, `GetCursorPos`) and Ctrl held or not (`GetAsyncKeyState`). Once the pointer has passed the drag
+/// distance the markers show over the main window, the one under the pointer hot with its preview; the loop ending
+/// over a marker docks the group there (none with Ctrl, a click, or a move given up by Esc).
+pub fn move_message(state: &mut Option<MoveLoop>, m: MoveMsg, pointer: egui::Pos2, ctrl: bool, view: &MoveView) -> MoveOut {
+    let p = to_points(pointer, view.origin, view.ppp);
+    let decide = |at: egui::Pos2| {
+        let markers = view.scene.markers(Some(at));
+        let hot = drop_at(&markers, at, ctrl);
+        (markers, hot, view.scene.target_at(at))
+    };
+    match m {
+        MoveMsg::Enter(rect) => {
+            *state = Some(MoveLoop::enter(pointer, rect));
+            MoveOut::default()
+        }
+        MoveMsg::Moving(rect) => {
+            let reach = crate::dpi::s(crate::docking::DRAG_PX) * view.ppp;
+            let Some(st) = state.as_mut() else { return MoveOut::default() };
+            if !st.moving(pointer, rect, reach) {
+                return MoveOut::default();
+            }
+            let (markers, hot, host) = decide(p);
+            let preview = hot.map(|d| view.scene.preview(d, host.map(|h| h.1), view.fsize)).unwrap_or_default();
+            let list = overlay_list(&markers, hot, Some(p), &preview).into_iter().map(|(r, l)| (to_px(r, view.origin, view.ppp), l)).collect();
+            MoveOut { overlay: Some(list), event: None }
+        }
+        MoveMsg::Exit(rect) => {
+            let Some(st) = state.take() else { return MoveOut::default() };
+            let event = if st.ends_a_drag(rect) {
+                let (_, hot, host) = decide(p);
+                hot.map(|d| Ev::Dock(d, host.map(|h| h.0)))
+            } else {
+                None
+            };
+            MoveOut { overlay: st.dragged().then(Vec::new), event }
+        }
+    }
+}
+
+/// A caption drag (or a tab pulled out) whose pointer `p` (main window's points) has left the main window's client
+/// `screen` goes outside — never from a maximised main window, which a drag cannot leave (decision 21).
+pub fn leaves_main(p: egui::Pos2, screen: egui::Rect, maximised: bool) -> bool {
+    !maximised && !screen.contains(p)
 }
 
 /// Disabling the outside windows while one of them is active leaves the keyboard nowhere (a disabled window takes
@@ -198,6 +520,13 @@ pub struct Outside {
     on: bool,
     /// The first pass has been: a group restored floating has docked (decision 19).
     started: bool,
+    /// The group a caption drag took outside while the button is still held: its window follows the pointer.
+    pub drag_out: Option<PaneId>,
+    /// The markers' scene as the last main-window pass laid it out (an outside window's move loop reads it).
+    scene: DropScene,
+    /// Tests: the markers' windows as last shown by the drag (the main window's points).
+    #[cfg(test)]
+    pub overlay: Vec<(egui::Rect, Look)>,
 }
 
 impl Outside {
@@ -298,7 +627,8 @@ impl App {
 
     /// Before the floating groups are drawn: a group that floats goes outside where outside windows are made
     /// (decision 3) and back inside where they are not (the fallback). A group being dragged in the window stays a
-    /// float until the drag ends. In the first pass a group restored floating docks where outside windows are made:
+    /// float while the drag lasts (it goes outside when the pointer leaves the main window, `outside_drag_out`, and
+    /// back where it was when it ends inside on no marker, `outside_drag_ended`). In the first pass a group restored floating docks where outside windows are made:
     /// nothing outside is remembered (decision 19; an old workspace or one stored after a failed creation).
     pub(super) fn outside_places(&mut self, ctx: &egui::Context) {
         let on = self.outside_available(ctx);
@@ -330,6 +660,79 @@ impl App {
         Some(egui::Rect::from_min_size(client.min - inset, client.size()))
     }
 
+    /// The markers' scene of this pass, `moving` (the dragged group) left out of the docked targets.
+    pub(super) fn drop_scene(&self, ctx: &egui::Context, moving: Option<PaneId>) -> DropScene {
+        let targets = self.docks.ids().filter(|&t| Some(t) != moving && self.docks[t].place == Place::Docked).filter_map(|t| self.dock_rects.at(t).map(|r| (t, r))).collect();
+        DropScene { frame: ctx.screen_rect().expand(8.0), client: self.dock_client, docs: ctx.available_rect(), targets }
+    }
+
+    /// After the groups are laid out: the markers' scene kept for the outside windows' move loops (read by their
+    /// subclass, and when their dock is applied); the markers a drag showed are taken down once it is over.
+    pub(super) fn outside_publish(&mut self, ctx: &egui::Context) {
+        self.outside.scene = self.drop_scene(ctx, None);
+        if !self.outside.shown.is_empty() {
+            win::publish(&self.outside.scene, ctx.pixels_per_point());
+        }
+        if self.dock_drag.is_none() {
+            self.outside.drag_out = None;
+            win::overlay_from_drag_off();
+        }
+    }
+
+    /// A caption drag (or a pulled-out tab) of group `unit`, floating in the main window while the button is held:
+    /// when the pointer `pos` leaves the main window's client the group goes outside with the pointer `grab` from
+    /// its window's corner (the main window keeps the mouse capture winit took at the press: its passes go on
+    /// reading the pointer, and the button-up ends the drag). Where outside windows are not made, or the main
+    /// window is maximised (decision 21), it stays a float in the window.
+    pub(super) fn outside_drag_out(&mut self, ctx: &egui::Context, unit: PaneId, grab: egui::Vec2, pos: Option<egui::Pos2>) {
+        if !self.outside.on || self.docks[unit].place != Place::Floating {
+            return;
+        }
+        let Some(p) = pos else { return };
+        let maximised = ctx.input(|i| i.viewport().maximized == Some(true));
+        if !leaves_main(p, ctx.screen_rect(), maximised) {
+            return;
+        }
+        let d = &mut self.docks[unit];
+        let size = d.float_rect.map_or(d.create_size(), |r| r.size());
+        d.float_rect = Some(egui::Rect::from_min_size(p - grab, size));
+        d.place = Place::Outside;
+        self.outside.drag_out = Some(unit);
+        win::log(&format!("drag out {unit:?} at {p:?}"));
+    }
+
+    /// While the button is held, the window a drag took outside follows the pointer: its corner at the screen
+    /// pointer (`GetCursorPos`, not egui's converted points) less the grab (#156, mixed display scales).
+    pub(super) fn outside_follow(&mut self, ctx: &egui::Context, unit: PaneId, grab: egui::Vec2) {
+        if self.outside.drag_out != Some(unit) || self.docks[unit].place != Place::Outside {
+            return;
+        }
+        if let Some(t) = self.outside.token_of(unit) {
+            win::follow(t, grab * ctx.pixels_per_point());
+        }
+    }
+
+    /// A drag released over no marker: where outside windows are made, a group that never left the main window
+    /// is back where it was (docked, or a tab of its group: its place there is kept while it floats); one that left
+    /// it stays an outside window. Elsewhere it floats where it was dropped.
+    pub(super) fn outside_drag_ended(&mut self, unit: PaneId) {
+        self.outside.drag_out = None;
+        if self.outside.on && self.docks[unit].place == Place::Floating {
+            self.docks[unit].place = Place::Docked;
+        }
+    }
+
+    /// The markers of a drag that took its group outside, over the main window, in windows of their own above the
+    /// dragged one (none: taken down).
+    pub(super) fn outside_markers(&mut self, ctx: &egui::Context, markers: &[(egui::Rect, Drop)], hot: Option<Drop>, pos: Option<egui::Pos2>, preview: &[egui::Rect]) {
+        let list = overlay_list(markers, hot, pos, preview);
+        win::overlay_from_drag(&list, ctx.pixels_per_point());
+        #[cfg(test)]
+        {
+            self.outside.overlay = list;
+        }
+    }
+
     /// The queued events of the outside windows. While a dialog is up they stay where they are (decision 10: they
     /// are disabled then; an event already queued is dropped).
     pub fn outside_events(&mut self, ctx: &egui::Context) {
@@ -353,6 +756,20 @@ impl App {
                         self.deferred.push((Command::RemoveCopy(front), ctx.cumulative_pass_nr()));
                         ctx.request_repaint();
                     }
+                }
+                // Dragged back by its title bar onto a marker: docked there as an in-window drag's drop (a target no
+                // longer docked: it stays outside).
+                Ev::Dock(d, target) => {
+                    let target = target.filter(|&t| t != head && self.docks.ids().any(|u| u == t) && self.docks[t].place == Place::Docked);
+                    let host = target.and_then(|t| self.outside.scene.targets.iter().find(|x| x.0 == t).map(|x| x.1));
+                    let fsize = self.docks[head].float_rect.map_or(self.docks[head].create_size(), |r| r.size());
+                    let area = self.outside.scene.area(d, host);
+                    let front = self.panes.front(self.docks.members(head));
+                    self.docks.drop_on(head, d, target, crate::docking::dock_extent(d, fsize, area));
+                    if let (Drop::Tab, Some(p), Place::Docked) = (d, front, self.docks[head].place) {
+                        self.dispatch(Command::ActivatePane(p));
+                    }
+                    ctx.request_repaint();
                 }
             }
         }
@@ -964,7 +1381,219 @@ mod win {
         }
     }
 
+    // ---- Dragging back: the move loop of an outside window and the markers' windows ----
+
+    thread_local! {
+        /// The main window's markers' scene and pixels per point, as its last pass laid them out.
+        static SCENE: RefCell<(super::DropScene, f32)> = RefCell::new((super::DropScene::default(), 1.0));
+        /// The move loop under way (one at a time: the system's loop is modal).
+        static MOVE: RefCell<Option<super::MoveLoop>> = const { RefCell::new(None) };
+        /// The markers' windows (made once, reused) and what each shows now (None: hidden).
+        static OVERLAY: RefCell<Vec<(isize, Option<(egui::Rect, super::Look)>)>> = const { RefCell::new(Vec::new()) };
+        /// The markers' windows show a caption drag's markers (not a move loop's).
+        static BY_DRAG: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub fn publish(scene: &super::DropScene, ppp: f32) {
+        SCENE.with(|s| *s.borrow_mut() = (scene.clone(), ppp));
+    }
+
+    /// The main window's client corner on the screen (pixels).
+    fn origin() -> egui::Pos2 {
+        let mut p = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+        let main = main();
+        if !main.is_null() {
+            // SAFETY: our own window, into a local POINT.
+            unsafe {
+                windows_sys::Win32::Graphics::Gdi::ClientToScreen(main, &mut p);
+            }
+        }
+        egui::pos2(p.x as f32, p.y as f32)
+    }
+
+    fn cursor() -> egui::Pos2 {
+        let mut p = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+        // SAFETY: into a local POINT.
+        unsafe {
+            wm::GetCursorPos(&mut p);
+        }
+        egui::pos2(p.x as f32, p.y as f32)
+    }
+
+    fn ctrl_held() -> bool {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL};
+        // SAFETY: a plain query.
+        unsafe { GetAsyncKeyState(i32::from(VK_CONTROL)) < 0 }
+    }
+
+    fn rect_of(r: &windows_sys::Win32::Foundation::RECT) -> egui::Rect {
+        egui::Rect::from_min_max(egui::pos2(r.left as f32, r.top as f32), egui::pos2(r.right as f32, r.bottom as f32))
+    }
+
+    fn window_rect(h: HWND) -> egui::Rect {
+        let mut r = windows_sys::Win32::Foundation::RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        // SAFETY: a plain query into a local RECT.
+        unsafe {
+            wm::GetWindowRect(h, &mut r);
+        }
+        rect_of(&r)
+    }
+
+    /// The window of `token` moved so that its corner is at the screen pointer less `grab` (pixels).
+    pub fn follow(token: u64, grab: egui::Vec2) {
+        let Some(h) = hwnd_of(token) else { return };
+        let at = cursor() - grab;
+        // SAFETY: a window of this thread; only its place changes.
+        unsafe {
+            wm::SetWindowPos(h as HWND, std::ptr::null_mut(), at.x.round() as i32, at.y.round() as i32, 0, 0, wm::SWP_NOSIZE | wm::SWP_NOZORDER | wm::SWP_NOACTIVATE);
+        }
+    }
+
+    /// A caption drag's markers (the main window's points) in their windows.
+    pub fn overlay_from_drag(list: &[(egui::Rect, super::Look)], ppp: f32) {
+        let o = origin();
+        let px: Vec<(egui::Rect, super::Look)> = list.iter().map(|&(r, l)| (super::to_px(r, o, ppp), l)).collect();
+        BY_DRAG.with(|b| b.set(!px.is_empty()));
+        overlay(&px, ppp);
+    }
+
+    /// The caption drag is over: its markers' windows hidden (a move loop's stay).
+    pub fn overlay_from_drag_off() {
+        if BY_DRAG.with(|b| b.replace(false)) {
+            overlay(&[], 1.0);
+        }
+    }
+
+    unsafe extern "system" fn overlay_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        // The pointer passes through (the dragged window keeps it).
+        if m == wm::WM_NCHITTEST {
+            return wm::HTTRANSPARENT as LRESULT;
+        }
+        // SAFETY: the default handling of our own window's message.
+        unsafe { wm::DefWindowProcW(h, m, w, l) }
+    }
+
+    /// A new markers' window: an owned, topmost, layered window that never takes the activation or the pointer.
+    fn overlay_window() -> isize {
+        static CLASS: std::sync::Once = std::sync::Once::new();
+        let class: Vec<u16> = "CastorDockMarker\0".encode_utf16().collect();
+        // SAFETY: a class registered once with a static procedure; a window of this thread owned by the main one.
+        unsafe {
+            let inst = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null());
+            CLASS.call_once(|| {
+                let wc = wm::WNDCLASSW { style: 0, lpfnWndProc: Some(overlay_proc), cbClsExtra: 0, cbWndExtra: 0, hInstance: inst, hIcon: std::ptr::null_mut(), hCursor: std::ptr::null_mut(), hbrBackground: std::ptr::null_mut(), lpszMenuName: std::ptr::null(), lpszClassName: class.as_ptr() };
+                wm::RegisterClassW(&wc);
+            });
+            let ex = wm::WS_EX_LAYERED | wm::WS_EX_TRANSPARENT | wm::WS_EX_TOPMOST | wm::WS_EX_NOACTIVATE | wm::WS_EX_TOOLWINDOW;
+            wm::CreateWindowExW(ex, class.as_ptr(), std::ptr::null(), wm::WS_POPUP, 0, 0, 1, 1, main(), std::ptr::null_mut(), inst, std::ptr::null()) as isize
+        }
+    }
+
+    /// The pixels of `look` into layered window `h` at `r` (screen pixels).
+    fn paint(h: isize, r: egui::Rect, look: super::Look, ppp: f32) {
+        use windows_sys::Win32::Foundation::{POINT, SIZE};
+        use windows_sys::Win32::Graphics::Gdi as gdi;
+        let (w, ht) = (r.width().round().max(1.0) as usize, r.height().round().max(1.0) as usize);
+        let px = super::overlay_pixels(look, w, ht, ppp);
+        // SAFETY: a DIB section of exactly w × ht 32-bit pixels, filled from `px` of that length, selected into a
+        // memory DC for the one call and freed after it.
+        unsafe {
+            let screen = gdi::GetDC(std::ptr::null_mut());
+            let mem = gdi::CreateCompatibleDC(screen);
+            let mut bmi: gdi::BITMAPINFO = std::mem::zeroed();
+            bmi.bmiHeader.biSize = std::mem::size_of::<gdi::BITMAPINFOHEADER>() as u32;
+            (bmi.bmiHeader.biWidth, bmi.bmiHeader.biHeight, bmi.bmiHeader.biPlanes, bmi.bmiHeader.biBitCount) = (w as i32, -(ht as i32), 1, 32);
+            bmi.bmiHeader.biCompression = gdi::BI_RGB;
+            let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+            let dib = gdi::CreateDIBSection(mem, &bmi, gdi::DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+            if !dib.is_null() && !bits.is_null() {
+                std::ptr::copy_nonoverlapping(px.as_ptr(), bits as *mut u32, px.len());
+                let old = gdi::SelectObject(mem, dib);
+                let blend = gdi::BLENDFUNCTION { BlendOp: gdi::AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: gdi::AC_SRC_ALPHA as u8 };
+                let (at, size, src) = (POINT { x: r.min.x.round() as i32, y: r.min.y.round() as i32 }, SIZE { cx: w as i32, cy: ht as i32 }, POINT { x: 0, y: 0 });
+                wm::UpdateLayeredWindow(h as HWND, screen, &at, &size, mem, &src, 0, &blend, wm::ULW_ALPHA);
+                gdi::SelectObject(mem, old);
+                gdi::DeleteObject(dib);
+            }
+            gdi::DeleteDC(mem);
+            gdi::ReleaseDC(std::ptr::null_mut(), screen);
+        }
+    }
+
+    /// The markers' windows show `list` (screen pixels, bottom to top); the others are hidden. A window is painted
+    /// again only when what it shows changes.
+    fn overlay(list: &[(egui::Rect, super::Look)], ppp: f32) {
+        OVERLAY.with(|o| {
+            let mut o = o.borrow_mut();
+            while o.len() < list.len() {
+                let h = overlay_window();
+                if h == 0 {
+                    break;
+                }
+                o.push((h, None));
+            }
+            let mut changed = false;
+            for (i, (h, now)) in o.iter_mut().enumerate() {
+                let want = list.get(i).copied();
+                if *now == want {
+                    continue;
+                }
+                changed = true;
+                match want {
+                    Some((r, look)) => paint(*h, r, look, ppp),
+                    None => {
+                        // SAFETY: our own window.
+                        unsafe {
+                            wm::ShowWindow(*h as HWND, wm::SW_HIDE);
+                        }
+                    }
+                }
+                *now = want;
+            }
+            // Shown without activation, each above the ones before it (the preview under the markers).
+            if changed {
+                for (h, _) in o.iter().filter(|(_, now)| now.is_some()) {
+                    // SAFETY: our own window.
+                    unsafe {
+                        wm::SetWindowPos(*h as HWND, wm::HWND_TOPMOST, 0, 0, 0, 0, wm::SWP_NOMOVE | wm::SWP_NOSIZE | wm::SWP_NOACTIVATE | wm::SWP_SHOWWINDOW);
+                    }
+                }
+            }
+        });
+    }
+
+    /// A move-loop message of outside window `hwnd`, read against the main window's last scene: the markers'
+    /// windows and the dock event ([`super::move_message`]).
+    fn move_loop(hwnd: HWND, msg: super::MoveMsg) {
+        let (scene, ppp) = SCENE.with(|s| s.borrow().clone());
+        let mut c = windows_sys::Win32::Foundation::RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        // SAFETY: a plain query into a local RECT.
+        unsafe {
+            wm::GetClientRect(hwnd, &mut c);
+        }
+        let fsize = egui::vec2((c.right - c.left) as f32, (c.bottom - c.top) as f32) / ppp.max(0.01);
+        let view = super::MoveView { scene, origin: origin(), ppp, fsize };
+        let (p, ctrl) = (cursor(), ctrl_held());
+        let out = MOVE.with(|m| super::move_message(&mut m.borrow_mut(), msg, p, ctrl, &view));
+        if let Some(list) = out.overlay {
+            BY_DRAG.with(|b| b.set(false));
+            overlay(&list, ppp);
+        }
+        if let Some(ev) = out.event {
+            log(&format!("move loop ends on a marker: {ev:?}"));
+            EVENTS.with(|e| e.borrow_mut().push((hwnd as isize, ev)));
+        }
+        repaint_main();
+    }
+
     unsafe extern "system" fn proc_(hwnd: HWND, m: u32, wparam: WPARAM, lparam: LPARAM, id: usize, _data: usize) -> LRESULT {
+        match m {
+            wm::WM_ENTERSIZEMOVE => move_loop(hwnd, super::MoveMsg::Enter(window_rect(hwnd))),
+            // SAFETY: WM_MOVING's lParam is the proposed window RECT.
+            wm::WM_MOVING if lparam != 0 => move_loop(hwnd, super::MoveMsg::Moving(rect_of(unsafe { &*(lparam as *const windows_sys::Win32::Foundation::RECT) }))),
+            wm::WM_EXITSIZEMOVE => move_loop(hwnd, super::MoveMsg::Exit(window_rect(hwnd))),
+            _ => {}
+        }
         if m == wm::WM_KEYDOWN || m == wm::WM_SYSKEYDOWN {
             use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
             // SAFETY: plain queries of this thread's key state.
@@ -982,6 +1611,10 @@ mod win {
             return 0;
         }
         if r.unhook {
+            // A window gone during its own move loop takes its markers down.
+            if MOVE.with(|m| m.borrow_mut().take()).is_some() {
+                overlay(&[], 1.0);
+            }
             WINS.with(|w| w.borrow_mut().retain(|&(_, x)| x != hwnd as isize));
             KEYS.with(|k| k.borrow_mut().take(hwnd as isize));
             // SAFETY: the subclass set in `adopt`, on this window.
@@ -1207,6 +1840,10 @@ mod win {
     pub fn main_known() -> bool {
         false
     }
+    pub fn publish(_: &super::DropScene, _: f32) {}
+    pub fn follow(_: u64, _: egui::Vec2) {}
+    pub fn overlay_from_drag(_: &[(egui::Rect, super::Look)], _: f32) {}
+    pub fn overlay_from_drag_off() {}
     pub fn main_disabled() -> bool {
         false
     }
@@ -1275,6 +1912,9 @@ mod tests {
     struct W {
         ctx: egui::Context,
         app: App,
+        /// The main window's information (its screen rect, maximised) and the modifiers held.
+        main: egui::ViewportInfo,
+        held: egui::Modifiers,
     }
 
     impl W {
@@ -1288,14 +1928,15 @@ mod tests {
             if child {
                 app.outside.child = Some(StandIn::default());
             }
-            let mut w = W { ctx: egui::Context::default(), app };
+            let mut w = W { ctx: egui::Context::default(), app, main: Default::default(), held: Default::default() };
             w.idle(3);
             w
         }
 
         fn run(&mut self, events: Vec<egui::Event>) {
             let t = self.ctx.input(|i| i.time) + 0.05;
-            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), events, ..Default::default() };
+            let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), events, modifiers: self.held, ..Default::default() };
+            raw.viewports.insert(egui::ViewportId::ROOT, self.main.clone());
             let _ = self.ctx.run(raw, |c| self.app.frame_ui(c));
         }
 
@@ -1324,6 +1965,36 @@ mod tests {
         /// A diagram window's rect in group `head`'s outside window, as last drawn.
         fn canvas(&self, head: PaneId, pane: PaneId) -> Rect {
             self.app.outside.lists.iter().find(|l| l.head == Some(head)).and_then(|l| l.canvas.iter().find(|(p, _)| *p == pane)).expect("drawn outside").1
+        }
+
+        /// The primary button pressed on the caption of the docked group `head` (where it is returned).
+        fn press_caption(&mut self, head: PaneId) -> Pos2 {
+            let r = self.app.dock_rects.at(head).expect("docked");
+            let at = Pos2::new(r.left() + 60.0, r.top() + 8.0);
+            self.run(vec![egui::Event::PointerMoved(at)]);
+            self.run(vec![press(at, egui::PointerButton::Primary, true)]);
+            at
+        }
+
+        /// The primary button pressed on the tab of `pane` in its group's strip.
+        fn press_tab(&mut self, pane: PaneId) -> Pos2 {
+            let at = self.app.pane_tab_rects.iter().find(|(p, _)| *p == pane).map(|(_, r)| r.center()).expect("the tab");
+            self.run(vec![egui::Event::PointerMoved(at)]);
+            self.run(vec![press(at, egui::PointerButton::Primary, true)]);
+            at
+        }
+
+        /// The pointer to `to` in four steps (the button as it is).
+        fn move_to(&mut self, to: Pos2) {
+            let from = self.ctx.input(|i| i.pointer.latest_pos()).unwrap_or(to);
+            for k in 1..=4 {
+                self.run(vec![egui::Event::PointerMoved(from + (to - from) * (k as f32 / 4.0))]);
+            }
+        }
+
+        fn release(&mut self, at: Pos2) {
+            self.run(vec![press(at, egui::PointerButton::Primary, false)]);
+            self.idle(2);
         }
 
         /// A double click on the caption of the docked group `head`.
@@ -1584,7 +2255,7 @@ mod tests {
             app.docks.restore_all(&v);
             assert_eq!(app.docks[PaneId::VECTOR].place, Place::Floating, "restored as stored");
             app.outside.forced = forced;
-            let mut w = W { ctx: egui::Context::default(), app };
+            let mut w = W { ctx: egui::Context::default(), app, main: Default::default(), held: Default::default() };
             w.idle(2);
             let want = if forced { Place::Docked } else { Place::Floating };
             assert_eq!(w.app.docks[PaneId::VECTOR].place, want, "outside windows made: {forced}");
@@ -1847,6 +2518,247 @@ mod tests {
         w.child(vec![press(a, sec, true), press(a, sec, false)]);
         w.child(vec![]);
         assert_eq!(w.app.diag.menu.map(|x| x.pane), Some(PaneId::VECTOR), "moved to the outside window");
+    }
+
+    /// A scene of a 1000 × 800 main window: the documents on the left, one docked group (the frequency diagram)
+    /// on the right.
+    fn scene() -> DropScene {
+        let client = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 800.0));
+        DropScene { frame: client.expand(8.0), client, docs: Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(600.0, 800.0)), targets: vec![(PaneId::FREQUENCY, Rect::from_min_max(Pos2::new(650.0, 100.0), Pos2::new(1000.0, 800.0)))] }
+    }
+
+    /// Unit outside-drag: the drop decision is the marker under the pointer — the centre of the five-way group
+    /// over a docked group tabs into it, its sides dock beside it, the frame's edge markers on that edge, over the
+    /// documents the inner edges — none elsewhere, and none at all with Ctrl held.
+    #[test]
+    fn the_drop_decision_is_the_marker_under_the_pointer_unless_ctrl_is_held() {
+        use crate::docking::Edge;
+        let sc = scene();
+        let target = sc.targets[0].1;
+        let at = |p: Pos2, ctrl: bool| drop_at(&sc.markers(Some(p)), p, ctrl);
+        let five = crate::docking::five_way(target, true);
+        assert_eq!(at(five[4].0.center(), false), Some(Drop::Tab), "the centre over the docked group");
+        assert_eq!(at(five[0].0.center(), false), Some(Drop::Beside(Edge::Left)), "its left side");
+        assert_eq!(at(five[4].0.center(), true), None, "Ctrl held: nothing docks");
+        let edges = crate::docking::edge_markers(sc.frame);
+        assert_eq!(at(edges[0].0.center(), false), Some(Drop::Edge(Edge::Left, true)), "the frame's left edge");
+        let inner = crate::docking::five_way(sc.docs, false);
+        assert_eq!(at(inner[2].0.center(), false), Some(Drop::Edge(Edge::Top, false)), "the documents' top side");
+        assert_eq!(at(Pos2::new(120.0, 700.0), false), None, "over the documents, off the markers");
+        assert_eq!(at(Pos2::new(-200.0, 300.0), false), None, "outside the main window");
+        // The docked size a drop takes comes from the client, the target, or the documents.
+        assert_eq!(sc.area(Drop::Edge(Edge::Left, true), None), sc.client);
+        assert_eq!(sc.area(Drop::Beside(Edge::Left), Some(target)), target);
+        assert_eq!(sc.area(Drop::Edge(Edge::Top, false), None), sc.docs);
+    }
+
+    /// The move loop of an outside window's title bar: a loop that never passes the drag distance (a click, the
+    /// double click's first loop) shows no markers and never docks, wherever it ends; past it the markers show
+    /// over the main window (in screen pixels, the one under the pointer hot, with its preview), and the loop
+    /// ending on a marker docks there — not with Ctrl held, not when Esc gave the move up.
+    #[test]
+    fn a_move_loop_docks_on_a_marker_only_after_a_real_drag() {
+        let view = MoveView { scene: scene(), origin: Pos2::new(200.0, 100.0), ppp: 1.25, fsize: Vec2::new(300.0, 200.0) };
+        let px = |p: Pos2| view.origin + p.to_vec2() * view.ppp;
+        let centre = crate::docking::five_way(view.scene.targets[0].1, true)[4].0.center();
+        let (start, r0, r1) = (Pos2::new(150.0, 40.0), Rect::from_min_size(Pos2::new(100.0, 20.0), Vec2::new(400.0, 300.0)), Rect::from_min_size(Pos2::new(900.0, 300.0), Vec2::new(400.0, 300.0)));
+        let mut st = None;
+        // A click: under the drag distance (4 points at 125 %: 5 pixels).
+        assert_eq!(move_message(&mut st, MoveMsg::Enter(r0), start, false, &view), MoveOut::default());
+        assert_eq!(move_message(&mut st, MoveMsg::Moving(r0), start + Vec2::new(5.0, -5.0), false, &view), MoveOut::default(), "within the distance: no markers");
+        assert_eq!(move_message(&mut st, MoveMsg::Exit(r0), px(centre), false, &view), MoveOut::default(), "a click never docks");
+        assert_eq!(move_message(&mut st, MoveMsg::Enter(r0), start, false, &view), MoveOut::default());
+        assert_eq!(move_message(&mut st, MoveMsg::Exit(r0), px(centre), false, &view), MoveOut::default(), "a loop of no length (the double click's first)");
+        // A drag onto the centre marker.
+        move_message(&mut st, MoveMsg::Enter(r0), start, false, &view);
+        let out = move_message(&mut st, MoveMsg::Moving(r1), px(centre), false, &view);
+        let list = out.overlay.expect("the markers show");
+        let hot: Vec<_> = list.iter().filter(|(_, l)| *l == Look::Marker(Drop::Tab, true)).collect();
+        assert_eq!(hot.len(), 1, "the centre is hot: {list:?}");
+        assert!(hot[0].0.contains(px(centre)), "in screen pixels");
+        assert_eq!(list.iter().filter(|(_, l)| *l == Look::Preview).count(), 2, "the tab preview: the pane and its tab");
+        assert_eq!(list.iter().filter(|(_, l)| matches!(l, Look::Marker(..))).count(), 9, "four edges and the five-way group");
+        let out = move_message(&mut st, MoveMsg::Exit(r1), px(centre), false, &view);
+        assert_eq!(out, MoveOut { overlay: Some(Vec::new()), event: Some(Ev::Dock(Drop::Tab, Some(PaneId::FREQUENCY))) }, "docked there, the markers taken down");
+        // Ctrl held: the markers show, none hot, and nothing docks.
+        move_message(&mut st, MoveMsg::Enter(r0), start, true, &view);
+        let out = move_message(&mut st, MoveMsg::Moving(r1), px(centre), true, &view);
+        assert!(out.overlay.expect("shown").iter().all(|(_, l)| !matches!(l, Look::Marker(_, true) | Look::Preview)));
+        assert_eq!(move_message(&mut st, MoveMsg::Exit(r1), px(centre), true, &view).event, None, "Ctrl: no dock");
+        // Esc: the window back where it began.
+        move_message(&mut st, MoveMsg::Enter(r0), start, false, &view);
+        move_message(&mut st, MoveMsg::Moving(r1), px(centre), false, &view);
+        assert_eq!(move_message(&mut st, MoveMsg::Exit(r0), px(centre), false, &view).event, None, "given up by Esc");
+        // Ended on no marker: it stays outside.
+        move_message(&mut st, MoveMsg::Enter(r0), start, false, &view);
+        move_message(&mut st, MoveMsg::Moving(r1), px(Pos2::new(120.0, 700.0)), false, &view);
+        assert_eq!(move_message(&mut st, MoveMsg::Exit(r1), px(Pos2::new(120.0, 700.0)), false, &view).event, None);
+    }
+
+    /// The markers' windows look as the in-window markers: a white box with its outline, the accent triangle, hot
+    /// in the checked colour, transparent outside the rounded box; the preview the accent at 24 % in an accent
+    /// frame (premultiplied BGRA).
+    #[test]
+    fn the_marker_windows_pixels() {
+        use crate::docking::Edge;
+        use crate::theme::{ACCENT, CHECKED, WINDOW};
+        let argb = |c: egui::Color32| (u32::from(c.a()) << 24) | (u32::from(c.r()) << 16) | (u32::from(c.g()) << 8) | u32::from(c.b());
+        let (w, h) = (36usize, 35usize);
+        let cold = overlay_pixels(Look::Marker(Drop::Edge(Edge::Left, true), false), w, h, 1.0);
+        let hot = overlay_pixels(Look::Marker(Drop::Edge(Edge::Left, true), true), w, h, 1.0);
+        assert_eq!(cold[0], 0, "outside the box: transparent");
+        assert_eq!(cold[17 * w + 8], argb(WINDOW), "the box");
+        assert_eq!(hot[17 * w + 8], argb(CHECKED), "the hot box");
+        assert_eq!(cold[17 * w + 26], argb(ACCENT), "the triangle (pointing left)");
+        let tab = overlay_pixels(Look::Marker(Drop::Tab, false), 31, 30, 1.0);
+        assert_eq!(tab[8 * 31 + 15], argb(ACCENT), "the small pane's title band");
+        let pre = overlay_pixels(Look::Preview, 20, 10, 1.0);
+        assert_eq!((pre[0], pre[5 * 20 + 10]), (argb(ACCENT), argb(ACCENT.gamma_multiply(0.24))));
+    }
+
+    /// Decision 2 (drag out): a caption drag floats the group in the main window while the pointer is inside it;
+    /// once the pointer leaves the main window's client the group goes outside at the pointer less the grab, and
+    /// follows it while the button is held; the button-up (the main window holds the mouse) leaves it outside.
+    #[test]
+    fn a_caption_drag_that_leaves_the_main_window_takes_the_group_outside() {
+        let mut w = W::new(true, false);
+        let at = w.press_caption(PaneId::VECTOR);
+        w.move_to(at + Vec2::new(-60.0, 80.0));
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating, "inside: a float in the main window");
+        let grab = w.app.dock_drag.expect("dragged").1;
+        let out = Pos2::new(-40.0, 300.0);
+        w.move_to(out);
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "left the main window: outside");
+        assert_eq!(w.app.outside.drag_out, Some(PaneId::VECTOR));
+        let further = Pos2::new(-90.0, 330.0);
+        w.move_to(further);
+        assert_eq!(w.app.docks[PaneId::VECTOR].float_rect.map(|r| r.min), Some(further - grab), "the window follows the pointer");
+        w.release(further);
+        assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.dock_drag, w.app.outside.drag_out), (Place::Outside, None, None), "the button-up ends the drag outside");
+        assert!(w.app.outside.overlay.is_empty());
+    }
+
+    /// The interim rule is gone: a drag that never left the main window and ends on no marker leaves the group
+    /// where it was (docked as before); a pane tab pulled out goes back into its group; with Ctrl held a drop on a
+    /// marker does not dock either. Where outside windows are not made it stays a float where it was let go.
+    #[test]
+    fn a_drag_inside_that_ends_on_no_marker_leaves_the_group_where_it_was() {
+        let mut w = W::new(true, false);
+        let docked = w.app.dock_rects.at(PaneId::VECTOR).expect("docked");
+        let at = w.press_caption(PaneId::VECTOR);
+        w.move_to(Pos2::new(600.0, 600.0));
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
+        w.release(Pos2::new(600.0, 600.0));
+        w.idle(2);
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "back where it was, not outside");
+        let back = w.app.dock_rects.at(PaneId::VECTOR).expect("docked again");
+        assert!((back.min - docked.min).length() < 2.0 && (back.size() - docked.size()).length() < 2.0, "{docked:?} → {back:?}");
+        let _ = at;
+        // A tab pulled out and let go inside.
+        w.app.dispatch(Command::ActivatePane(PaneId::VECTOR));
+        w.idle(2);
+        w.press_tab(PaneId::CIRCLE);
+        w.move_to(Pos2::new(600.0, 600.0));
+        assert_eq!(w.app.docks[PaneId::CIRCLE].place, Place::Floating, "pulled out");
+        w.release(Pos2::new(600.0, 600.0));
+        assert_eq!((w.app.docks[PaneId::CIRCLE].place, w.app.docks.host(PaneId::CIRCLE)), (Place::Docked, w.app.docks.host(PaneId::VECTOR)), "back in its group");
+        // Ctrl held, released on the frequency group's centre marker: back where it was, not tabbed.
+        w.held = egui::Modifiers::CTRL;
+        w.press_caption(PaneId::VECTOR);
+        let centre = crate::docking::five_way(w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked"), true)[4].0.center();
+        w.move_to(centre);
+        w.release(centre);
+        w.held = egui::Modifiers::NONE;
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked);
+        assert_ne!(w.app.docks.host(PaneId::VECTOR), w.app.docks.host(PaneId::FREQUENCY), "Ctrl: not tabbed into the frequency group");
+        // No outside windows: the float stays where it was let go (as before #156).
+        let mut w = W::new(false, false);
+        w.press_caption(PaneId::VECTOR);
+        w.move_to(Pos2::new(600.0, 600.0));
+        w.release(Pos2::new(600.0, 600.0));
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
+        w.press_caption(PaneId::FREQUENCY);
+        w.move_to(Pos2::new(-60.0, 600.0));
+        assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::Floating, "no outside windows: the drag cannot take it out");
+        w.release(Pos2::new(-60.0, 600.0));
+    }
+
+    /// A pane tab pulled out of its group and on out of the main window goes outside alone.
+    #[test]
+    fn a_tab_dragged_out_of_the_main_window_goes_outside_alone() {
+        let mut w = W::new(true, false);
+        w.app.dispatch(Command::ActivatePane(PaneId::VECTOR));
+        w.idle(2);
+        w.press_tab(PaneId::CIRCLE);
+        w.move_to(Pos2::new(600.0, 600.0));
+        w.move_to(Pos2::new(1400.0, 500.0));
+        w.release(Pos2::new(1400.0, 500.0));
+        assert_eq!(w.app.docks[PaneId::CIRCLE].place, Place::Outside);
+        assert_eq!(w.app.docks.host(PaneId::CIRCLE), PaneId::CIRCLE, "alone");
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "its group stays");
+    }
+
+    /// Decision 21: from a maximised main window a drag cannot leave it — the group stays a float in it and is
+    /// back where it was at the release; the double click still takes it outside.
+    #[test]
+    fn a_maximised_main_window_keeps_the_drag_and_the_double_click_takes_it_out() {
+        let mut w = W::new(true, false);
+        w.main.maximized = Some(true);
+        w.idle(1);
+        w.press_caption(PaneId::VECTOR);
+        w.move_to(Pos2::new(600.0, 600.0));
+        w.move_to(Pos2::new(600.0, 900.0));
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating, "the pointer below the window (the taskbar): still inside");
+        w.release(Pos2::new(600.0, 900.0));
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "back where it was");
+        w.double_click_caption(PaneId::VECTOR);
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "the double click goes outside");
+    }
+
+    /// A drag that took its group outside and comes back over the main window shows the markers in their own
+    /// windows (above the dragged one; none drawn in the main window) and docks on the one it is released on.
+    #[test]
+    fn a_drag_back_over_the_main_window_shows_the_markers_windows_and_docks() {
+        let mut w = W::new(true, false);
+        w.press_caption(PaneId::VECTOR);
+        w.move_to(Pos2::new(-40.0, 300.0));
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside);
+        let centre = crate::docking::five_way(w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked"), true)[4].0.center();
+        w.move_to(centre);
+        assert!(w.app.outside.overlay.iter().any(|(r, l)| *l == Look::Marker(Drop::Tab, true) && r.contains(centre)), "the hot centre in its window: {:?}", w.app.outside.overlay);
+        w.release(centre);
+        assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.docks.host(PaneId::VECTOR)), (Place::Docked, w.app.docks.host(PaneId::FREQUENCY)), "tabbed into the frequency group");
+        assert!(w.app.outside.overlay.is_empty(), "the markers taken down");
+    }
+
+    /// The dock a move loop asks for: into a docked group, on a frame edge; a target no longer docked leaves the
+    /// window outside; while a dialog is up nothing happens.
+    #[test]
+    fn the_move_loops_dock_is_applied_as_a_drop() {
+        use crate::docking::{Edge, Spot};
+        let mut w = W::new(true, false);
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.outside.push(PaneId::VECTOR, Ev::Dock(Drop::Tab, Some(PaneId::FREQUENCY)));
+        w.idle(2);
+        assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.docks[PaneId::VECTOR].spot), (Place::Docked, Spot::Tab(PaneId::FREQUENCY)));
+        let mut w = W::new(true, false);
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.outside.push(PaneId::VECTOR, Ev::Dock(Drop::Edge(Edge::Left, true), None));
+        w.idle(2);
+        assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.docks[PaneId::VECTOR].spot), (Place::Docked, Spot::Edge { edge: Edge::Left, outer: true }));
+        // The frequency group outside too: no longer a target.
+        let mut w = W::new(true, false);
+        w.double_click_caption(PaneId::FREQUENCY);
+        w.double_click_caption(PaneId::VECTOR);
+        assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.docks[PaneId::FREQUENCY].place), (Place::Outside, Place::Outside));
+        w.app.outside.push(PaneId::VECTOR, Ev::Dock(Drop::Tab, Some(PaneId::FREQUENCY)));
+        w.idle(2);
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "the target is not docked");
+        w.app.color_dialog = Some(egui::Color32::RED);
+        w.idle(2);
+        w.app.outside.push(PaneId::VECTOR, Ev::Dock(Drop::Edge(Edge::Left, true), None));
+        w.idle(2);
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "a dialog is up");
     }
 }
 

@@ -71,6 +71,7 @@ impl App {
         }
         self.outside_end_pass(ctx);
         self.slid_out_units(ctx, &views);
+        self.outside_publish(ctx);
         self.dock_drag_frame(ctx);
         self.pane_menu_frame(ctx);
         self.diagram_overlays(ctx);
@@ -1210,69 +1211,49 @@ impl App {
     /// another docked group's pane or the document area, the five-way
     /// group; the marker under the pointer is hot and shows the drop
     /// preview; released on it the group docks there, elsewhere it stays
-    /// floating (`0x100d7313`–`0x100d7445`, `0x10136b50`).
+    /// floating (`0x100d7313`–`0x100d7445`, `0x10136b50`). Where outside
+    /// windows are made (#156) a drag leaving the main window takes the group
+    /// outside, and one released inside on no marker leaves it where it was.
     fn dock_drag_frame(&mut self, ctx: &egui::Context) {
-        use crate::docking::{Drop, Edge, Place};
+        use crate::docking::Place;
         let Some((unit, grab)) = self.dock_drag else { return };
         let (down, pos) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.latest_pos()));
         let down = down || self.dock_drag_hold;
-        let client = self.dock_client;
-        let docs = ctx.available_rect();
+        // A drag whose pointer leaves the main window takes the group outside (#156, Windows).
+        if down {
+            self.outside_drag_out(ctx, unit, grab, pos);
+        }
         // The edge markers on the frame's client — the whole window with
         // its 8 px invisible frame: the ribbon draws the caption (VM,
         // maximised: the top one over the caption row 8 px from the
-        // screen's top, the side ones centred on the window's height).
-        let mut markers: Vec<(egui::Rect, Drop)> = crate::docking::edge_markers(ctx.screen_rect().expand(8.0)).to_vec();
-        // The docked group under the pointer (its slot's pane rect).
-        let target = pos.and_then(|p| self.docks.ids().filter(|&t| t != unit && self.docks[t].place == Place::Docked).find_map(|t| self.dock_rects.at(t).filter(|r| r.contains(p)).map(|r| (t, r))));
-        let host = target.map(|(_, r)| r);
-        match (host, pos) {
-            (Some(h), _) => markers.extend(crate::docking::five_way(h, true)),
-            (_, Some(p)) if docs.contains(p) => markers.extend(crate::docking::five_way(docs, false)),
-            _ => {}
-        }
+        // screen's top, the side ones centred on the window's height); the
+        // five-way group over the docked group under the pointer (its
+        // slot's pane rect) or the document area.
+        let scene = self.drop_scene(ctx, Some(unit));
+        let markers = scene.markers(pos);
+        let host = pos.and_then(|p| scene.target_at(p));
         // With Ctrl held nothing docks: the move handler returns at once
         // (`OnMoveMiniFrame` `0x1008c860`), no expected rect (`0x1008c49b`),
         // no drop (`0x1008a2cd`) — the window just moves.
         let ctrl = ctx.input(|i| i.modifiers.ctrl);
-        let hot = pos.filter(|_| !ctrl).and_then(|p| crate::docking::hit_marker(&markers, p));
-        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("fv_dock_markers")));
-        // The drop preview (`CalcExpectedDockedRect` `0x1008c45d`): along a
-        // frame edge (outer) or the document area (inner) as thick as the
-        // floating window, beside a pane min(that, half the pane), into a
-        // pane the pane less a tab strip.
+        let hot = pos.and_then(|p| outside::drop_at(&markers, p, ctrl));
+        // The drop preview (`CalcExpectedDockedRect` `0x1008c45d`).
         let fsize = self.docks[unit].float_rect.map_or(self.docks[unit].create_size(), |r| r.size());
-        if let Some(d) = hot {
-            let along = |r: egui::Rect, e: Edge, x: f32| match e {
-                Edge::Left => egui::Rect::from_min_max(r.min, egui::pos2(r.left() + x, r.bottom())),
-                Edge::Right => egui::Rect::from_min_max(egui::pos2(r.right() - x, r.top()), r.max),
-                Edge::Top => egui::Rect::from_min_max(r.min, egui::pos2(r.right(), r.top() + x)),
-                Edge::Bottom => egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - x), r.max),
-            };
+        let preview = hot.map(|d| scene.preview(d, host.map(|h| h.1), fsize)).unwrap_or_default();
+        if self.docks[unit].place == Place::Outside {
+            // Over the main window an outside window is dragged under its own markers' windows, above it (#156).
+            self.outside_markers(ctx, &markers, hot, pos, &preview);
+        } else {
+            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("fv_dock_markers")));
             let fill = crate::theme::ACCENT.gamma_multiply(0.24);
             let stroke = egui::Stroke::new(crate::dpi::s(2.0), crate::theme::ACCENT);
-            match (d, host) {
-                (Drop::Edge(e, outer), _) => {
-                    let base = if outer { client } else { docs };
-                    painter.rect(along(base, e, if e.vertical() { fsize.x } else { fsize.y }), 0.0, fill, stroke);
-                }
-                (Drop::Beside(e), Some(h)) => {
-                    painter.rect(along(h, e, crate::docking::dock_extent(d, fsize, h)), 0.0, fill, stroke);
-                }
-                (Drop::Tab, Some(h)) => {
-                    // The target less a bottom tab strip with a 40 px tab
-                    // 10 px in (`0x100962d3`).
-                    let strip = crate::dpi::measured(20.0, 26.0, 30.0);
-                    painter.rect(egui::Rect::from_min_max(h.min, egui::pos2(h.right(), h.bottom() - strip)), 0.0, fill, stroke);
-                    let tab = egui::Rect::from_min_size(egui::pos2(h.left() + crate::dpi::s(10.0), h.bottom() - strip), egui::vec2(crate::dpi::s(40.0).min(h.width() - crate::dpi::s(14.0)), strip));
-                    painter.rect(tab, 0.0, fill, stroke);
-                }
-                _ => {}
+            for r in &preview {
+                painter.rect(*r, 0.0, fill, stroke);
             }
-        }
-        for (r, d) in &markers {
-            let on = hot == Some(*d) && pos.is_some_and(|p| r.contains(p));
-            dock_marker(&painter, *r, *d, on);
+            for (r, d) in &markers {
+                let on = hot == Some(*d) && pos.is_some_and(|p| r.contains(p));
+                dock_marker(&painter, *r, *d, on);
+            }
         }
         if down {
             ctx.set_cursor_icon(egui::CursorIcon::Move);
@@ -1280,23 +1261,25 @@ impl App {
             if let (Some(p), None) = (pos, hot) {
                 let d = &mut self.docks[unit];
                 d.float_rect = d.float_rect.map(|r| egui::Rect::from_min_size(p - grab, r.size()));
+                self.outside_follow(ctx, unit, grab);
             }
             ctx.request_repaint();
         } else {
             if let Some(d) = hot {
-                let area = match (d, host) {
-                    (Drop::Edge(_, true), _) => client,
-                    (Drop::Beside(_), Some(h)) => h,
-                    _ => docs,
-                };
+                let area = scene.area(d, host.map(|h| h.1));
                 let front = self.panes.front(self.docks.members(unit));
-                self.docks.drop_on(unit, d, target.map(|(t, _)| t), crate::docking::dock_extent(d, fsize, area));
+                self.docks.drop_on(unit, d, host.map(|(t, _)| t), crate::docking::dock_extent(d, fsize, area));
                 // A tab dropped in comes to the front (`AttachToTabWnd`,
                 // bSetActive).
-                if let (Drop::Tab, Some(p)) = (d, front) {
+                if let (crate::docking::Drop::Tab, Some(p)) = (d, front) {
                     self.dispatch(Command::ActivatePane(p));
                 }
+            } else {
+                // Not docked: where outside windows are made, a drag that never left the main window leaves the
+                // group where it was; one that left it is an outside window (#156).
+                self.outside_drag_ended(unit);
             }
+            self.outside_markers(ctx, &[], None, None, &[]);
             self.dock_drag = None;
         }
     }
