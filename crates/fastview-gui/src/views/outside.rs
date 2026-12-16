@@ -1618,6 +1618,9 @@ mod win {
 
     /// A caption drag's markers (the main window's points) in their windows.
     pub fn overlay_from_drag(list: &[(egui::Rect, super::Look)], ppp: f32) {
+        // A minimised main window has its client off the screen: no markers then.
+        // SAFETY: a plain query of our own window.
+        let list = if !main().is_null() && unsafe { wm::IsIconic(main()) } != 0 { &[] } else { list };
         let o = origin();
         let px: Vec<(egui::Rect, super::Look)> = list.iter().map(|&(r, l)| (super::to_px(r, o, ppp), l)).collect();
         BY_DRAG.with(|b| b.set(!px.is_empty()));
@@ -1711,6 +1714,17 @@ mod win {
         OVERLAY.with(|o| {
             // Called from a window procedure, where a panic would end the program: a re-entry is skipped.
             let Ok(mut o) = o.try_borrow_mut() else { return };
+            // Taken down: the windows are destroyed, not hidden (a window hidden while its owner was minimised is
+            // shown again by the system when the owner is restored; seen on a clone after Win+D during a drag).
+            if list.is_empty() {
+                for (h, _) in o.drain(..) {
+                    // SAFETY: our own window, on this thread.
+                    unsafe {
+                        wm::DestroyWindow(h as HWND);
+                    }
+                }
+                return;
+            }
             while o.len() < list.len() {
                 let h = overlay_window();
                 if h == 0 {
@@ -2827,6 +2841,8 @@ mod tests {
         w.move_to(out);
         assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "left the main window: outside");
         assert_eq!(w.app.outside.drag_out, Some(PaneId::VECTOR));
+        assert!(!w.app.outside.overlay.is_empty(), "markers recorded");
+        assert_eq!(win::top_levels().len(), windows, "while they show: no window of ours made on the desktop the tests run on");
         let further = Pos2::new(-90.0, 330.0);
         w.move_to(further);
         assert_eq!(w.app.docks[PaneId::VECTOR].float_rect.map(|r| r.min), Some(further - grab), "the window follows the pointer");
@@ -2929,6 +2945,7 @@ mod tests {
         let centre = crate::docking::five_way(w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked"), true)[4].0.center();
         w.move_to(centre);
         assert!(w.app.outside.overlay.iter().any(|(r, l)| *l == Look::Marker(Drop::Tab, true) && r.contains(centre)), "the hot centre in its window: {:?}", w.app.outside.overlay);
+        assert_eq!(win::top_levels().len(), windows, "while they show: recorded, never made on the desktop the tests run on");
         w.release(centre);
         assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.docks.host(PaneId::VECTOR)), (Place::Docked, w.app.docks.host(PaneId::FREQUENCY)), "tabbed into the frequency group");
         assert!(w.app.outside.overlay.is_empty(), "the markers taken down");
