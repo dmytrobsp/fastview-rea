@@ -8790,6 +8790,20 @@ mod window_tests {
                 m.pm.sub = Some(sub);
             }
         }
+        // `chansub`: a second vector diagram and the channel menu opened on the first channel at
+        // (`FV_WINDOW_MENU=x,y`): hover its «Відображати на векторній діаграмі» item (`FV_WINDOW_HOVER`) for the list.
+        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "chansub") {
+            app.dispatch(C::AddCopy(app::Pane::Vector));
+            let at = pos("FV_WINDOW_MENU").unwrap_or(Pos2::new(300.0, 300.0));
+            if let Some(d) = app.active_doc_mut() {
+                d.selection.clear();
+                d.selection.insert(app::ChanKey::Analog(0));
+                d.chans[0].on_vector = true;
+            }
+            let doc = app.active_doc().map_or(0, |d| d.serial);
+            app.lane_menu_serial += 1;
+            app.lane_menu = Some(lanes::LaneMenu { serial: app.lane_menu_serial, doc, pos: at, kind: lanes::LaneMenuKind::Channels });
+        }
         // `autohidecopies`: five more vector diagrams (`FV_WINDOW_COPIES`), the group auto-hidden at the left edge or
         // `FV_WINDOW_EDGE=left|right|top|bottom` (its strip's buttons).
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "autohidecopies") {

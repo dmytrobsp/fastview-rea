@@ -1873,12 +1873,13 @@ pub enum Command {
     TogglePane(Pane),
     /// Hides a pane that shows (the caption's «×»).
     HidePane(PaneId),
-    /// «+ ще одна» (#156, decision 11): a new diagram of the type, a tab beside its first one.
+    /// A diagram button of the ribbon (#426): shows the type's first diagram when no diagram of the type is shown;
+    /// any further click adds a new copy ([`Command::AddCopy`]). Nothing is hidden by it: diagrams close by their ✕.
+    DiagramButton(Pane),
+    /// A new, clean diagram of the type (#156, #426): a tab beside the type's first one.
     AddCopy(Pane),
     /// A copy's «×» (#156): the copy goes, for good.
     RemoveCopy(PaneId),
-    /// A diagram of the type's list in the ribbon's menu: shown (if hidden) and brought to the front.
-    ShowCopy(PaneId),
     /// Bring a pane of the tab group to the front.
     ActivatePane(PaneId),
     /// 32867 / 32868: every file channel to primary / secondary values.
@@ -1935,8 +1936,6 @@ pub struct App {
     pub open_folder: Option<std::path::PathBuf>,
     /// Each diagram's own state: its view, options, characteristics and a copy's channels (#156).
     pub insts: PaneMap<crate::diaginst::DiagramInst>,
-    /// The copies made of each diagram type this run: the next copy's number follows (never reused).
-    pub copies_made: Vec<(Pane, u32)>,
     /// The diagram windows' menus and dialogs.
     pub diag: crate::diagram_ui::DiagState,
 
@@ -2377,7 +2376,6 @@ impl App {
             library_bundled,
             open_folder: None,
             insts,
-            copies_made: Vec::new(),
             diag: Default::default(),
             docs: Vec::new(),
             active: None,
@@ -2797,6 +2795,17 @@ impl App {
             // ribbon's toggle): closes the pane whether its group is docked,
             // floating or slid out of its strip.
             Command::HidePane(p) => self.close_pane(p),
+            Command::DiagramButton(kind) => {
+                // Not shown (no diagram of the type on screen): the type's first diagram, in front. Shown: one more,
+                // clean and numbered after the free numbers.
+                if self.pane_checked(kind) {
+                    self.dispatch(Command::AddCopy(kind));
+                } else {
+                    let first = PaneId::first(kind);
+                    self.show_pane(first);
+                    self.dispatch(Command::ActivatePane(first));
+                }
+            }
             Command::AddCopy(kind) => {
                 let p = self.add_copy(kind);
                 let host = self.docks.host(p);
@@ -2805,12 +2814,6 @@ impl App {
                 }
             }
             Command::RemoveCopy(p) => self.remove_copy(p),
-            Command::ShowCopy(p) => {
-                if self.insts.get(p).is_some() {
-                    self.show_pane(p);
-                    self.dispatch(Command::ActivatePane(p));
-                }
-            }
             Command::ActivatePane(p) => self.panes.activate(p),
             Command::SetPrimaryValues(p) => self.set_primary_values(p),
             Command::ChannelsDialog => self.open_channels_dialog(),

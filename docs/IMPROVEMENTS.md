@@ -687,21 +687,26 @@ with several diagrams of one type (#156; the design: [design/2026-12-14-floating
   the `.set`, copied with it and carried by a pasted discrete channel. The colour dialog starts from the bar's colour; a
   name colour and a curve colour stay separate choices. A selected row's bar is still the accent colour. Reason: a
   discrete channel's bar is its curve (the maintainer, 2026-12-09 and 12-14).
-- **Several diagrams of one type, each with its own settings (#156).** The original has one diagram of each of the four
-  types. Ours: a small «▾» under each diagram button of the ribbon (and the same items in the narrow ribbon's drop-down)
-  opens «+ ще одна» and the list of that type's diagrams, the first included, checked when shown. A new diagram opens as
-  a tab right after the type's first one in its group, named «Векторна діаграма 2», «… 3»; a number is never given
-  again (closing «2» leaves «1» and «3»). A copy's «✕» removes it, the first one's hides it, and a pane's menu «Скрыть»
-  hides only that pane. Each diagram has all its own settings: its channels (chosen by name, per record), pairs, scale
-  and view, options, and for the circle and the differential diagram its library, block and characteristics. A copy's
-  choices belong to it and never mark a record modified or reach its file; the first diagram of a type keeps taking its
-  options from the record. The type's ribbon button is on while any diagram of the type shows and shows or hides them all.
-  Each diagram's context menu has a «Візири» submenu: the record's visors (the default, as before), one of the visors
-  (vector, frequency) or a pair (circle, differential); no new visor is made. The pane tab row shrinks its tabs to a
-  minimum and cuts names with «…» keeping a copy's number, with a tooltip and a window of tabs that holds the front
+- **Several diagrams of one type, each with its own settings (#156, #426).** The original has one diagram of each of the
+  four types. Ours: a diagram button of the ribbon is no longer a toggle, and has no menu. A click shows the type's
+  first diagram when no diagram of the type is shown; every further click adds a new diagram. The button is on while any
+  diagram of the type is shown, and a click never hides one: diagrams close by their «✕». The narrow ribbon's
+  «Діаграми» drop-down holds the same four buttons with the same rule. A new diagram is clean — the default options and
+  view, the default characteristic state, no channel chosen for any record, the visors followed — not a copy of the first
+  one's state; it takes the lowest free number of its type («Векторна діаграма 2» again after «2» was closed) and opens
+  as a tab right after the type's first one in its group. A copy's «✕» removes it, the first one's hides it, and a pane's
+  menu «Скрыть» hides only that pane. Each diagram has all its own settings: its channels (chosen by name, per record),
+  pairs, scale and view, options, and for the circle and the differential diagram its library, block and
+  characteristics. A copy's choices belong to it and never mark a record modified or reach its file; the first diagram
+  of a type keeps taking its options from the record. In the channel context menu «Відображати на … діаграмі» stays one
+  item while the type has one diagram; with several it is a submenu listing each diagram by name with a check for the
+  selected channels, and a pick changes only that diagram's choice (the first diagram's is the record's flag, a copy's its
+  own). Each diagram's context menu has a «Візири» submenu: the record's visors (the default, as before), one of the
+  visors (vector, frequency) or a pair (circle, differential); no new visor is made. The pane tab row shrinks its tabs to
+  a minimum and cuts names with «…» keeping a copy's number, with a tooltip and a window of tabs that holds the front
   one; a copy's channel list follows the same unit rules as the first's. Printing: each shown diagram has its own page.
   Nothing of the copies is remembered between runs: after a restart there is one diagram of each type. Reason: the
-  maintainer's request (#156, decisions 11–19).
+  maintainer's request (#156, decisions 11–19) and the maintainer's test of the 0.9.0 build (#426).
 - **Diagram windows outside the main window (Windows, #156).** The original's diagram can float only in a mini-frame
   inside the program's window. Ours: a diagram is docked (or auto-hidden) or **outside**, a window of its own with the
   system title bar showing the diagram's name and no caption of ours. The window is owned by the main window: always above
