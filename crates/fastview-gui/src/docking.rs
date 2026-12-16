@@ -274,20 +274,67 @@ pub const DIVIDER_PX: f32 = 4.0;
 pub const GROUP_FRAME_PX: f32 = 3.0;
 /// The splitter brush between two panes docked beside each other (VM, 4 px).
 pub const SLOT_GAP_PX: f32 = 4.0;
-/// An auto-hide strip button's length along its strip at 100 % (VM, the
-/// original; three tabs pinned): the group's front pane's button is full
-/// length — about 7.86 px per character of its title plus 5 on a side
-/// strip (19 characters 154, 26 characters 209), 7.58 per character along
-/// a top / bottom one (19 characters 144, one datum) —, every other tab's
-/// a stub of 24 px with its title clipped. Hovering a stub shows its pane,
-/// which becomes the front one and takes the full length.
-pub fn strip_button_len(chars: usize, front: bool, vertical: bool) -> f32 {
-    let n = chars as f32;
-    match (front, vertical) {
-        (false, _) => 24.0,
-        (true, true) => (7.86 * n + 5.0).round(),
-        (true, false) => (7.58 * n).round(),
+/// The narrowest an auto-hide strip button shrinks to along its strip, at 100 % (#418): as the pane tab row's tabs
+/// shrink to a minimum before tabs drop out, the strip's buttons do.
+pub const STRIP_MIN_PX: f32 = 80.0;
+
+/// How many of a group's strip buttons show: all of them while they fit `avail` at their natural lengths or shrunk
+/// evenly down to `min` each, else as many as fit at `min` (at least one), a window of them (#418).
+pub fn strip_capacity(natural: &[f32], avail: f32, min: f32) -> usize {
+    if natural.iter().sum::<f32>() <= avail {
+        return natural.len();
     }
+    // The buttons that would fit at `min` (a shorter one at its own length), counting the longest first: any
+    // window of that many fits.
+    let mut at_min: Vec<f32> = natural.iter().map(|&x| x.min(min)).collect();
+    at_min.sort_by(|a, b| b.total_cmp(a));
+    let (mut used, mut k) = (0.0, 0);
+    for x in at_min {
+        used += x;
+        if used > avail {
+            break;
+        }
+        k += 1;
+    }
+    k.clamp(1, natural.len().max(1)).min(natural.len())
+}
+
+/// The lengths of buttons of natural lengths `natural` in `avail`: as they are while they fit, else the longer ones
+/// shrink to one common length so that together they fill `avail` (the shorter ones keep their own). No length is
+/// below 1 unless `avail` is.
+pub fn strip_lens(natural: &[f32], avail: f32) -> Vec<f32> {
+    if natural.iter().sum::<f32>() <= avail {
+        return natural.to_vec();
+    }
+    let mut sorted = natural.to_vec();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let (mut left, mut k) = (avail, sorted.len());
+    for &x in &sorted {
+        if x * k as f32 <= left {
+            left -= x;
+            k -= 1;
+        } else {
+            break;
+        }
+    }
+    let level = if k == 0 { f32::INFINITY } else { (left / k as f32).max(1.0) };
+    natural.iter().map(|&x| x.min(level)).collect()
+}
+
+/// The first button of the window of `cap` among `n`: the window the last frame had (`prev`), moved no more than
+/// needed to hold the front button `front` when `reaim` (the front changed, the window or the pane list changed: a
+/// hover or a click on a button of the window never moves the window under the pointer), and kept inside the buttons.
+pub fn strip_first(n: usize, cap: usize, front: usize, prev: usize, reaim: bool) -> usize {
+    let last = n.saturating_sub(cap.max(1));
+    let mut first = prev.min(last);
+    if reaim {
+        if front < first {
+            first = front;
+        } else if front >= first + cap {
+            first = front + 1 - cap;
+        }
+    }
+    first.min(last)
 }
 
 /// The smallest a slid-out pane is dragged to by its divider.
@@ -991,14 +1038,35 @@ mod tests {
         crate::dpi::set(96);
     }
 
+    /// #418: the strip's buttons keep their lengths while they fit; else the longer ones share one length and the
+    /// shorter keep theirs; with no room for even the minimum, a window of buttons holds the front one and the
+    /// hovered one never moves the window under the pointer.
     #[test]
-    fn strip_buttons_are_full_length_for_the_front_pane_only() {
-        let title = |t: &str| t.chars().count();
-        assert_eq!(strip_button_len(title("Векторная диаграмма"), true, true), 154.0);
-        assert_eq!(strip_button_len(title("Дифференциальная диаграмма"), true, true), 209.0);
-        assert_eq!(strip_button_len(title("Частотная диаграмма"), true, false), 144.0);
-        assert_eq!(strip_button_len(title("Круговая диаграмма"), false, true), 24.0);
-        assert_eq!(strip_button_len(title("Круговая диаграмма"), false, false), 24.0);
+    fn strip_buttons_shrink_evenly_then_a_window_holds_the_front_one() {
+        let natural = [120.0, 150.0, 90.0, 160.0];
+        assert_eq!(strip_capacity(&natural, 600.0, STRIP_MIN_PX), 4);
+        assert_eq!(strip_lens(&natural, 600.0), natural.to_vec(), "they fit: as they are");
+        // 400 for four: 90 keeps its own, the others share (400 - 90) / 3.
+        let lens = strip_lens(&natural, 400.0);
+        assert!((lens.iter().sum::<f32>() - 400.0).abs() < 0.01, "{lens:?}");
+        assert_eq!(lens[2], 90.0);
+        assert!((lens[0] - lens[1]).abs() < 0.01 && (lens[1] - lens[3]).abs() < 0.01 && lens[0] < 120.0, "{lens:?}");
+        // 330 holds four at the minimum (4 x 80 = 320) ...
+        assert_eq!(strip_capacity(&natural, 330.0, STRIP_MIN_PX), 4);
+        // ... 250 three, and 70 one (never none).
+        assert_eq!(strip_capacity(&natural, 250.0, STRIP_MIN_PX), 3);
+        assert_eq!(strip_capacity(&natural, 70.0, STRIP_MIN_PX), 1);
+        // Buttons shorter than the minimum count at their own length.
+        assert_eq!(strip_capacity(&[30.0, 30.0, 30.0, 30.0, 30.0], 100.0, STRIP_MIN_PX), 3);
+        assert_eq!(strip_capacity(&[30.0, 90.0, 30.0], 100.0, STRIP_MIN_PX), 1);
+        assert_eq!(strip_lens(&natural[..1], 70.0), vec![70.0]);
+        // The window: the front one out of it moves it by what is needed; one in it does not.
+        assert_eq!(strip_first(8, 3, 6, 0, true), 4);
+        assert_eq!(strip_first(8, 3, 1, 4, true), 1);
+        assert_eq!(strip_first(8, 3, 5, 4, true), 4, "inside: kept");
+        assert_eq!(strip_first(8, 3, 7, 4, false), 4, "the front did not change: kept (the wheel's window)");
+        assert_eq!(strip_first(8, 3, 0, 9, true), 0);
+        assert_eq!(strip_first(3, 3, 2, 5, true), 0, "all shown: from the start");
     }
 
     #[test]

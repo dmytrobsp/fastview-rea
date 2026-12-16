@@ -649,3 +649,11 @@ The original's pixel-parity tests of what these replace were rewritten or delete
   a name stopped at the full-width value column or at the reserved unit column, so a short value left a wide gap and long
   names were cut early. The per-lane unit column stays; the print is the same painter. Reason: the maintainer's request
   after 0.8.0 (2026-12-14).
+- **An auto-hidden group's edge strip fits its buttons (#418).** The original gives a group's front tab a button as long
+  as its title and every other tab a 24 px stub with its title clipped, so the buttons of several copies of one
+  diagram type could not be told apart. Ours gives every button the length of its name while they fit the strip; when
+  they do not, the longer buttons shrink to one common length down to a minimum (80 pt), names are cut with «…» keeping
+  a copy's number, and a cut button's tooltip is the full name; when even the minimum does not fit, a window of buttons
+  shows, always holding the front one (the wheel over the strip moves it a button at a time). A side strip's buttons
+  start below the caption row, not behind its glass as the original's did, which cut the first names. Reason: the
+  maintainer's request after #417 (2026-12-16).
