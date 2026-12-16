@@ -2432,13 +2432,17 @@ fn dock_frame(strip: egui::Color32, edge: crate::docking::Edge) -> egui::Frame {
     egui::Frame::none().fill(strip).inner_margin(margin)
 }
 
-/// A double-click on one target (#423): in a pass with a primary click (in this window), the target `on` the
-/// click landed on (None: elsewhere) when the window's previous click landed on it too within the double-click time;
-/// the click is kept under `key` for the next one. Two quick clicks on different targets are two clicks.
+/// A double-click on one target (#423): in a pass with a click of any button (in this window), the target `on` the
+/// primary click landed on (None: elsewhere) when the window's previous click landed on it too within the
+/// double-click time; the click is kept under `key` for the next one. Two quick clicks on different targets are two clicks.
 fn double_on<T: Copy + PartialEq + Send + Sync + 'static>(ui: &egui::Ui, key: egui::Id, on: Option<T>) -> Option<T> {
-    if !ui.input(|i| i.pointer.button_clicked(egui::PointerButton::Primary)) {
+    // A click of any button counts as the one between (Windows resets its double click on another button); only
+    // a primary one lands on a target.
+    let any = ui.input(|i| [egui::PointerButton::Primary, egui::PointerButton::Secondary, egui::PointerButton::Middle].into_iter().any(|b| i.pointer.button_clicked(b)));
+    if !any {
         return None;
     }
+    let on = on.filter(|_| ui.input(|i| i.pointer.button_clicked(egui::PointerButton::Primary)));
     let (now, delay) = (ui.input(|i| i.time), ui.ctx().options(|o| o.input_options.max_double_click_delay));
     let last = ui.data(|d| d.get_temp::<(T, f64)>(key));
     let double = on.filter(|&t| last.is_some_and(|(q, at)| q == t && now - at <= delay));
