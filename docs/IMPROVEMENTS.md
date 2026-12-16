@@ -723,3 +723,12 @@ with several diagrams of one type (#156; the design: [design/2026-12-14-floating
   windows is stored: a workspace that held a floating diagram opens it docked. On Linux and macOS a diagram floats inside
   the program as before. Known limits: [ACCEPTED-DIFFERENCES.md](ACCEPTED-DIFFERENCES.md); an outside window can cover a
   dialog of ours (the maintainer's decision 10 leaves it where it is). Reason: the maintainer's request (#156).
+- **Circle and differential diagrams: clipping, zoom rectangle, middle-button pan (#424).** The original paints the
+  characteristic circles, their borders and the trajectory over the whole client area, so they spill outside the grid.
+  Ours clips everything that belongs to the plot (circles, characteristics, trajectory, marks) to the grid area, on
+  screen and on paper; the axis labels outside the grid stay. A drag with the right button draws a zoom rectangle (an
+  accent outline over a translucent fill) and on release zooms the plane to it, with the plane's own rules: one factor
+  for both axes, the scale at its round values and never past the rectangle, the same 400 px gate as the wheel; Esc drops
+  the rectangle. A right click that does not become a drag still opens the context menu. A drag with the middle button
+  pans the plane by whole grid cells, as in an illustration program. The vector and frequency diagrams have no zoom and
+  are unchanged. Reason: the maintainer's request after testing the 0.9.0 build (#424).

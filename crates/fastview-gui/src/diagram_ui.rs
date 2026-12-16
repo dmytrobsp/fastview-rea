@@ -62,6 +62,21 @@ impl OpenMenu {
     }
 }
 
+/// What a plane's mouse drags carry between frames (#424).
+#[derive(Debug, Clone, Copy, Default)]
+struct PlaneDrag {
+    /// Where the right button went down while a zoom rectangle is being drawn.
+    start: Option<Pos2>,
+    /// The pointer has gone past the click distance: it is a drag, and its rectangle is drawn.
+    active: bool,
+    /// Esc was pressed: the rectangle is dropped, the release zooms nothing.
+    cancelled: bool,
+    /// Where the middle button's drag last saw the pointer.
+    mid: Option<Pos2>,
+    /// The middle drag's pointer movement not yet worth a whole cell.
+    pan: Vec2,
+}
+
 /// What the last paint of a plane measured, for the toolbar's zoom / pan
 /// commands (which the original also checks against the current layout).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -633,6 +648,13 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
         }
     }
     p.add(egui::Shape::mesh(mesh));
+}
+
+/// The area the plot's shapes may cover: inside the frame's lines (GDI's Rectangle leaves out the right and bottom
+/// edges, so those lines lie a device pixel in), and inside the client.
+fn plot_clip(frame: Rect, client: Rect) -> Rect {
+    let px = dpx(1.0);
+    Rect::from_min_max(frame.min + Vec2::splat(px), frame.max - Vec2::splat(px)).intersect(client)
 }
 
 fn dotted(p: &egui::Painter, a: Pos2, b: Pos2, color: Color32, width: f32) {
@@ -1525,7 +1547,10 @@ impl App {
         };
         opaque(Pos2::new(bx.right() + ds(3.0), bx.center().y), egui::Align2::LEFT_CENTER, &scale_text);
         let to_px = |x: f64, y: f64, ppu: f64| [origin.x + (x * ppu) as f32, origin.y - (y * ppu) as f32];
-        let clip = painter.with_clip_rect(client);
+        // What belongs to the plot (characteristics, loci, points) stays inside the grid area: the frame's own lines
+        // (a pixel in on the right and bottom) and what lies outside it are not painted over (#424).
+        let plot = plot_clip(frame, client);
+        let clip = painter.with_clip_rect(plot);
         // Characteristics (`0x43a4a0`), last first so the first ends on top,
         // only while their extent stays under 800 px.
         if let Some(ppu) = sc.ppu[0].filter(|ppu| char_ext * ppu < dg::ZOOM_RESET_PX * f64::from(dk())) {
@@ -1541,12 +1566,12 @@ impl App {
                 };
                 if show_reset {
                     for r in rings(&d.rs) {
-                        paint_region(&clip, &r, None, rgb(rs), client);
+                        paint_region(&clip, &r, None, rgb(rs), plot);
                     }
                 }
                 let (r, g, bb) = fl;
                 for r_ in rings(&d.op) {
-                    paint_region(&clip, &r_, Some(crate::theme::alpha(r, g, bb, dg::FILL_ALPHA)), rgb(op), client);
+                    paint_region(&clip, &r_, Some(crate::theme::alpha(r, g, bb, dg::FILL_ALPHA)), rgb(op), plot);
                 }
             }
         }
@@ -1654,6 +1679,73 @@ impl App {
                     }
                 }
             }
+        }
+        // The right button's drag draws a zoom rectangle and zooms to it on release (Esc cancels), the middle
+        // button's drag pans (#424). Followed from the raw pointer, not as a widget drag: the grid's splitter
+        // below the plane is a primary-button drag of its own. A right press that stays within egui's click
+        // distance is a click and the menu's (`window_menu_click`).
+        if print_s().is_none() {
+            let click_dist = ui.ctx().options(|o| o.input_options.max_click_dist);
+            let drag_id = egui::Id::new(("plane-drag", pane));
+            let mut st: PlaneDrag = ui.data(|d| d.get_temp(drag_id)).unwrap_or_default();
+            let (sec, mid) = (egui::PointerButton::Secondary, egui::PointerButton::Middle);
+            let (pressed, down, released, at, esc) = ui.input(|i| {
+                (
+                    (i.pointer.button_pressed(sec), i.pointer.button_pressed(mid)),
+                    (i.pointer.button_down(sec), i.pointer.button_down(mid)),
+                    i.pointer.button_released(sec),
+                    i.pointer.latest_pos(),
+                    i.key_pressed(egui::Key::Escape),
+                )
+            });
+            if pressed.0 && resp.hovered() {
+                st = PlaneDrag { start: at, ..PlaneDrag::default() };
+            }
+            if pressed.1 && resp.hovered() {
+                st.mid = at;
+                st.pan = Vec2::ZERO;
+            }
+            if let (Some(start), Some(now)) = (st.start, at) {
+                st.cancelled |= esc;
+                st.active |= start.distance(now) > click_dist;
+                let zr = Rect::from_two_pos(plot.clamp(start), plot.clamp(now));
+                if st.active && !st.cancelled && down.0 {
+                    painter.with_clip_rect(plot).rect(zr, 0.0, crate::theme::alpha(crate::theme::ACCENT.r(), crate::theme::ACCENT.g(), crate::theme::ACCENT.b(), 40), stroke(ds(1.0), crate::theme::ACCENT));
+                }
+                if released && st.active && !st.cancelled {
+                    let g = PlaneGeom { w, h, pan, max, char_max: char_ext, gate };
+                    let pc = zr.center() - c;
+                    view.zoom_to_rect(
+                        [pc.x, pc.y],
+                        [zr.width(), zr.height()],
+                        [frame.width(), frame.height()],
+                        cell,
+                        char_ext,
+                        |z| dg::plane_scale_s(w, h, z, max, ps).ppu[0],
+                        |z| g.ppu_at(z),
+                        |z| (dg::max_pan(pan.0, z), dg::max_pan(pan.1, z)),
+                        f64::from(dk()),
+                    );
+                }
+            }
+            if !down.0 {
+                st.start = None;
+                st.active = false;
+                st.cancelled = false;
+            }
+            if let (Some(last), Some(now), true) = (st.mid, at, down.1) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                st.pan += now - last;
+                st.mid = Some(now);
+                let (cx, cy) = ((st.pan.x / cell).trunc(), (st.pan.y / cell).trunc());
+                st.pan -= Vec2::new(cx * cell, cy * cell);
+                view.pan_clamped(true, cx as i32, lim.0);
+                view.pan_clamped(false, cy as i32, lim.1);
+            } else if !down.1 {
+                st.mid = None;
+                st.pan = Vec2::ZERO;
+            }
+            ui.data_mut(|d| d.insert_temp(drag_id, st));
         }
         // The differential window's initial view, once after its first paint.
         // The initial push (`0x445e00` tail, `0x44612d`–`0x44619e`) has no
@@ -2803,6 +2895,36 @@ mod tests {
             self.frame(vec![], Default::default());
         }
 
+        /// A drag of `button` from `from` to `to` in five frames; `release` ends it with the button up (else the
+        /// button stays down after the last move).
+        fn drag(&mut self, button: egui::PointerButton, from: Pos2, to: Pos2, release: bool) {
+            let ev = |at, pressed| egui::Event::PointerButton { pos: at, button, pressed, modifiers: Default::default() };
+            self.frame(vec![egui::Event::PointerMoved(from), ev(from, true)], Default::default());
+            for k in 1..=3 {
+                let at = from + (to - from) * (k as f32 / 3.0);
+                self.frame(vec![egui::Event::PointerMoved(at)], Default::default());
+            }
+            if release {
+                self.frame(vec![ev(to, false)], Default::default());
+                self.frame(vec![], Default::default());
+            }
+        }
+
+        fn escape(&mut self) {
+            self.frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }], Default::default());
+        }
+
+        /// The circle plane given an Ω channel, so that it has a scale to zoom.
+        fn with_locus(&mut self) {
+            let d = self.app.active_doc_mut().unwrap();
+            let n = d.osc.sample_count();
+            let wave: Vec<f64> = (0..n).map(|k| 1e6 * (k as f64 * 0.3).sin()).collect();
+            let mut z = crate::app::Computed::new("Z".into(), "Zf: ()".into(), wave, Color32::RED);
+            (z.unit, z.on_circle) = ("Ohm".into(), true);
+            d.computed.push(z);
+            self.frame(vec![], Default::default());
+        }
+
         fn right_click(&mut self, at: Pos2) {
             let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
             self.frame(vec![egui::Event::PointerMoved(at), ev(true)], Default::default());
@@ -3073,6 +3195,72 @@ mod tests {
         assert_eq!(h.app.insts[PaneId::CIRCLE].view.z, 1.5, "Ctrl+wheel up: ×1.5");
         h.wheel(-1.0, egui::Modifiers::CTRL);
         assert_eq!((h.app.insts[PaneId::CIRCLE].view.z, h.app.insts[PaneId::CIRCLE].view.ox, h.app.insts[PaneId::CIRCLE].view.oy), (1.0, 0, 0), "back to z = 1 resets the pans");
+    }
+
+    #[test]
+    fn a_right_drag_zooms_the_plane_to_its_rectangle() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_locus();
+        let at = h.plane_point();
+        let before = h.app.insts[PaneId::CIRCLE].view;
+        h.drag(egui::PointerButton::Secondary, at + Vec2::new(30.0, -90.0), at + Vec2::new(130.0, -20.0), true);
+        let v = h.app.insts[PaneId::CIRCLE].view;
+        assert!(v.z > before.z, "the plane zoomed in: {before:?} -> {v:?}");
+        assert!(h.app.diag.menu.is_none(), "a drag is not a click: no menu");
+        assert!(v.ox != before.ox || v.oy != before.oy, "the origin moved: {v:?}");
+        assert!(v.ox < 0 && v.oy > 0, "a rectangle up and right of the centre brings that part to the middle: the origin goes down and left: {v:?}");
+    }
+
+    #[test]
+    fn escape_drops_a_zoom_rectangle() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_locus();
+        let at = h.plane_point();
+        h.drag(egui::PointerButton::Secondary, at + Vec2::new(30.0, -90.0), at + Vec2::new(130.0, -20.0), false);
+        h.escape();
+        let to = at + Vec2::new(130.0, -20.0);
+        h.frame(vec![egui::Event::PointerButton { pos: to, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() }], Default::default());
+        h.frame(vec![], Default::default());
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view.z, 1.0, "cancelled: no zoom");
+        assert!(h.app.diag.menu.is_none(), "and no menu either");
+    }
+
+    #[test]
+    fn a_short_right_click_opens_the_menu_and_does_not_zoom() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_locus();
+        let at = h.plane_point();
+        let before = h.app.insts[PaneId::CIRCLE].view;
+        h.right_click(at);
+        assert!(h.app.diag.menu.is_some(), "the menu opened");
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view, before, "the view did not change");
+    }
+
+    #[test]
+    fn a_right_press_that_slips_a_few_pixels_is_still_a_click() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_locus();
+        let at = h.plane_point();
+        let before = h.app.insts[PaneId::CIRCLE].view;
+        h.drag(egui::PointerButton::Secondary, at, at + Vec2::new(3.0, 2.0), true);
+        assert!(h.app.diag.menu.is_some(), "within the click distance: the menu");
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view, before, "and no zoom");
+    }
+
+    #[test]
+    fn a_middle_drag_pans_the_plane_by_the_pointer_delta() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_locus();
+        let cell = dg::cell_px() as f32;
+        let at = h.plane_point();
+        let v0 = h.app.insts[PaneId::CIRCLE].view;
+        // Three cells right and two up, with 3 px to spare that are not a cell.
+        let to = at + Vec2::new(3.0 * cell + 3.0, -2.0 * cell);
+        h.drag(egui::PointerButton::Middle, at, to, true);
+        let v = h.app.insts[PaneId::CIRCLE].view;
+        assert_eq!((v.ox - v0.ox, v.oy - v0.oy), (3, -2), "the origin follows the pointer by whole cells");
+        assert_eq!(v.z, v0.z);
+        assert!(h.app.diag.menu.is_none());
     }
 
     #[test]

@@ -253,6 +253,83 @@ impl PlaneView {
         true
     }
 
+    /// Zoom so that a rectangle of the plot fills it (#424: the right-button drag). `centre` is the rectangle's
+    /// centre and `size` its size, `frame` the grid area's size, all in points, `centre` measured from the plot's
+    /// centre; `cell` is the grid cell in points. The plane's rule stays: one factor for both axes (the smaller
+    /// of the two), the scale snapping to its round values (never past the factor, so the rectangle always fits),
+    /// the 400 px gate of [`PlaneView::zoom`] (`gate_ppu`, the gate's own rectangle) and the pans kept within
+    /// `limits(z)`. The origin moves so that the rectangle's centre ends up at the plot's centre. Refused, and the
+    /// view left as it was, when the rectangle is empty, the plane has no scale, the zoom would not grow, or the
+    /// gate stops it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn zoom_to_rect(
+        &mut self,
+        centre: [f32; 2],
+        size: [f32; 2],
+        frame: [f32; 2],
+        cell: f32,
+        char_max: f64,
+        paint_ppu: impl Fn(f64) -> Option<f64>,
+        gate_ppu: impl Fn(f64) -> Option<f64>,
+        limits: impl Fn(f64) -> (i32, i32),
+        k: f64,
+    ) -> bool {
+        if !(size[0] > 0.0 && size[1] > 0.0 && cell > 0.0) {
+            return false;
+        }
+        let factor = f64::from((frame[0] / size[0]).min(frame[1] / size[1]));
+        if factor.is_nan() || factor <= 1.0 {
+            return false;
+        }
+        let Some(p0) = paint_ppu(self.z) else { return false };
+        // The scale moves in steps (`nice_up`), so z is searched for the largest zoom whose scale grows by no more
+        // than the factor: the rectangle then always fits.
+        let grow = |z: f64| paint_ppu(z).map_or(f64::NAN, |p| p / p0);
+        let mut z = self.z * factor;
+        if grow(z) > factor {
+            let (mut lo, mut hi) = (self.z, z);
+            for _ in 0..48 {
+                let mid = (lo + hi) / 2.0;
+                if grow(mid) > factor {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            z = lo;
+        }
+        let ratio = grow(z);
+        if ratio.is_nan() || ratio <= 1.0 {
+            return false;
+        }
+        let Some(g0) = gate_ppu(self.z) else { return false };
+        let px = g0 * z / self.z * char_max;
+        if px.is_nan() || px >= ZOOM_IN_LIMIT_PX * k {
+            return false;
+        }
+        // The point under the rectangle's centre keeps its world position and moves to the plot's centre.
+        let off = |o: i32, c: f32| (-((f64::from(c) - f64::from(o) * f64::from(cell)) * ratio) / f64::from(cell)).round() as i32;
+        let (lx, ly) = limits(z);
+        let (ox, oy) = (off(self.ox, centre[0]).clamp(-lx, lx), off(self.oy, centre[1]).clamp(-ly, ly));
+        self.z = z;
+        (self.ox, self.oy) = (ox, oy);
+        self.thumb = [None; 2];
+        true
+    }
+
+    /// Pan one axis by up to `delta` cells (the middle-button drag, #424), stopping at `limit` where
+    /// [`PlaneView::pan`] refuses the whole step.
+    pub fn pan_clamped(&mut self, x_axis: bool, delta: i32, limit: i32) -> bool {
+        let o = if x_axis { &mut self.ox } else { &mut self.oy };
+        let n = (*o + delta).clamp(-limit.abs(), limit.abs());
+        if n == *o {
+            return false;
+        }
+        *o = n;
+        self.thumb = [None; 2];
+        true
+    }
+
     /// The differential window's initial view: the origin pushed to the
     /// lower left in 2-cell steps (`0x445e00` tail), showing quadrant I.
     pub fn push_lower_left(&mut self, limit_x: i32, limit_y: i32) {
@@ -1054,5 +1131,51 @@ mod tests {
         assert_eq!(g.screen_tiling(6).row_bottom(&g, 0), g.b);
         // A hidden pane: no aspect, one row.
         assert_eq!(g.print_tiling(6, 10, (0, 0)).rows, 1);
+    }
+
+    /// The point under a drag's rectangle centre ends at the plot's centre, and the larger of the two ratios is
+    /// not used: the smaller one decides, so the whole rectangle fits (#424).
+    #[test]
+    fn zoom_to_rect_centres_the_rectangle_and_keeps_the_aspect() {
+        let ppu = |max: f64, w: i32, h: i32| move |z: f64| plane_scale(w, h, z, [max, max]).ppu[0];
+        let (w, h, max) = (600, 400, 1234.0);
+        let cell = cell_px() as f32;
+        let mut v = PlaneView::default();
+        // 120 × 60 rectangle 100 px right of and 40 px above the centre, in a 600 × 400 grid: the wide side
+        // gives 600 / 120 = 5, the tall one 400 / 60 = 6.7; the 5 decides.
+        let ok = v.zoom_to_rect([100.0, -40.0], [120.0, 60.0], [600.0, 400.0], cell, 0.0, ppu(max, w, h), ppu(max, w, h), |z| (max_pan(w, z), max_pan(h, z)), 1.0);
+        assert!(ok);
+        assert!(v.z > 1.0 && v.z <= 5.0 * 1.0001, "{v:?}");
+        let r = ppu(max, w, h)(v.z).unwrap() / ppu(max, w, h)(1.0).unwrap();
+        assert!(r > 1.0 && r <= 5.0, "the scale grows by at most the factor, snapped to a round value: {r}");
+        // The rectangle's centre, at (100, -40) from the plot centre with the origin there, lands within a cell of the centre.
+        let on_screen = (100.0 * r as f32 + v.ox as f32 * cell, -40.0 * r as f32 + v.oy as f32 * cell);
+        assert!(on_screen.0.abs() <= cell && on_screen.1.abs() <= cell, "{on_screen:?} with {v:?}");
+        // The pans are kept within the limit of the new zoom.
+        assert!(v.ox.abs() <= max_pan(w, v.z) && v.oy.abs() <= max_pan(h, v.z));
+    }
+
+    #[test]
+    fn zoom_to_rect_refuses_what_the_wheel_would() {
+        let ppu = |z: f64| plane_scale(600, 400, z, [10.0, 10.0]).ppu[0];
+        let lim = |_z: f64| (100, 100);
+        let cell = cell_px() as f32;
+        // Empty rectangle, one covering the grid, no scale, and the 400 px gate (an extent of 1000 units).
+        for (size, max_ext, p) in [([0.0, 20.0], 0.0, true), ([600.0, 400.0], 0.0, true), ([100.0, 100.0], 1000.0, true), ([100.0, 100.0], 0.0, false)] {
+            let mut v = PlaneView::default();
+            let none = |_z: f64| None;
+            let r = if p { v.zoom_to_rect([0.0, 0.0], size, [600.0, 400.0], cell, max_ext, ppu, ppu, lim, 1.0) } else { v.zoom_to_rect([0.0, 0.0], size, [600.0, 400.0], cell, max_ext, none, none, lim, 1.0) };
+            assert!(!r && v == PlaneView::default(), "{size:?} {max_ext} {p}");
+        }
+    }
+
+    #[test]
+    fn a_pan_stops_at_the_limit_instead_of_refusing_the_step() {
+        let mut v = PlaneView { ox: 8, ..PlaneView::default() };
+        assert!(v.pan_clamped(true, 5, 10));
+        assert_eq!(v.ox, 10);
+        assert!(!v.pan_clamped(true, 5, 10));
+        assert!(v.pan_clamped(true, -30, 10));
+        assert_eq!(v.ox, -10);
     }
 }

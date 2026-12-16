@@ -9175,6 +9175,42 @@ mod window_tests {
         std::fs::write(path, util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
     }
 
+    /// #424: dumps of a circle plane whose characteristic circle crosses the grid edge (clipped to the grid) and of the zoom
+    /// rectangle being drawn, at 100 % and 165 %. Writes `<FV_DIAG_ZOOM_DUMP>/circle-<state>-<pct>.png`; does nothing unset.
+    #[test]
+    fn diag_zoom_dumps() {
+        let Some(dir) = std::env::var_os("FV_DIAG_ZOOM_DUMP") else { return };
+        let fonts = app_fonts();
+        for (dpi_v, native, pct) in [(96u32, 1.0f32, 100), (158, 1.65, 165)] {
+            for state in ["clipped", "rect"] {
+                dpi::set(dpi_v);
+                let mut app = demo(&[]);
+                let b = app.plane(PaneId::CIRCLE).library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block");
+                app.plane_mut(PaneId::CIRCLE).block_idx = b;
+                app.ensure_block_state(PaneId::CIRCLE);
+                app.insts[PaneId::CIRCLE].view.z = 3.0;
+                (app.insts[PaneId::CIRCLE].view.ox, app.insts[PaneId::CIRCLE].view.oy) = if state == "clipped" { (14, 14) } else { (0, 0) };
+                let size = Vec2::new(700.0 * native, 500.0 * native);
+                let at = Pos2::new(250.0, 200.0);
+                let to = Pos2::new(450.0, 330.0);
+                let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+                let mut passes: Vec<Vec<egui::Event>> = vec![vec![]; 3];
+                if state == "rect" {
+                    passes.push(vec![egui::Event::PointerMoved(at), ev(at, true)]);
+                    for k in 1..=6 {
+                        passes.push(vec![egui::Event::PointerMoved(at + (to - at) * (k as f32 / 6.0))]);
+                    }
+                }
+                let c = raster::render_native(size, native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), passes, |ctx| {
+                    egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
+                });
+                let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+                std::fs::write(std::path::Path::new(&dir).join(format!("circle-{state}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+            }
+        }
+        dpi::set(96);
+    }
+
     /// #78, #141 through the call site: a zoomed plane's scroll bar is 25 px at
     /// 150 % (the system's 26 less one; its grey track across the window's right
     /// edge), not the 100 % width scaled (24).

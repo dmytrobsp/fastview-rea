@@ -374,3 +374,79 @@ fn the_mouse_wheel_zoom_reads_the_display_scale() {
     };
     assert_eq!((wheel(96), wheel(DPI_165)), (1.5, 2.25));
 }
+
+/// The frame's four lines' bounding box (the grid area) in the shapes.
+fn grid_box(shapes: &[ClippedShape]) -> Rect {
+    let mut r = Rect::NOTHING;
+    for c in shapes {
+        if let egui::Shape::LineSegment { points, stroke } = &c.shape {
+            if stroke.color == egui::epaint::ColorMode::Solid(FRAME) {
+                r.extend_with(points[0]);
+                r.extend_with(points[1]);
+            }
+        }
+    }
+    r
+}
+
+/// The characteristic palette's colours (frames and fill) of the first characteristic.
+fn is_char_colour(c: Color32) -> bool {
+    let [op, rs, fl, _] = crate::diagram::CHAR_PALETTE[0];
+    let fill = crate::theme::alpha(fl.0, fl.1, fl.2, crate::diagram::FILL_ALPHA);
+    c == rgb(op) || c == rgb(rs) || c == fill
+}
+
+#[test]
+fn the_characteristics_stay_inside_the_grid_area() {
+    // The shipped Ω block at z = 3, panned so that its circles cross the frame's lower right (#424): no vertex outside the frame, at 100 % and 165 %.
+    for dpi in [96, DPI_165] {
+        let (mut app, _) = zoomed_circle(dpi, 3.0, vec![]);
+        let mut n = 0;
+        for (ox, oy) in [(20, 20), (14, 14), (8, 8), (0, 0), (-8, -8)] {
+            app.insts[PaneId::CIRCLE].view.ox = ox;
+            app.insts[PaneId::CIRCLE].view.oy = oy;
+            crate::dpi::set(dpi);
+            let ctx = egui::Context::default();
+            let mut shapes = Vec::new();
+            for t in 0..3 {
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))), time: Some(f64::from(t) * 0.05), ..Default::default() };
+                shapes = ctx.run(raw, |ctx| { egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE)); }).shapes;
+            }
+            crate::dpi::set(96);
+            let grid = grid_box(&shapes);
+            assert!(grid.is_positive(), "{dpi}: the frame was drawn");
+            for c in &shapes {
+                let egui::Shape::Mesh(m) = &c.shape else { continue };
+                for v in m.vertices.iter().filter(|v| is_char_colour(v.color)) {
+                    n += 1;
+                    assert!(grid.expand(0.5).contains(v.pos), "{dpi} pan {ox},{oy}: vertex {:?} outside the grid {grid:?}", v.pos);
+                }
+            }
+        }
+        assert!(n > 0, "{dpi}: characteristics were drawn");
+    }
+}
+
+#[test]
+fn the_loci_and_their_marks_are_clipped_to_the_grid_area() {
+    let (mut app, _) = zoomed_circle(96, 1.0, vec![]);
+    let d = app.active_doc_mut().unwrap();
+    let n = d.osc.sample_count();
+    let wave: Vec<f64> = (0..n).map(|k| 3e3 * (k as f64 * 0.3).sin() + 1e5 * (k == 7) as u8 as f64).collect();
+    let mut z = crate::app::Computed::new("Z".into(), "Zf: ()".into(), wave, Color32::from_rgb(1, 2, 3));
+    (z.unit, z.on_circle) = ("Ohm".into(), true);
+    d.computed.push(z);
+    app.insts[PaneId::CIRCLE].view.z = 4.0;
+    let ctx = egui::Context::default();
+    let mut shapes = Vec::new();
+    for t in 0..3 {
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))), time: Some(f64::from(t) * 0.05), ..Default::default() };
+        shapes = ctx.run(raw, |ctx| { egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE)); }).shapes;
+    }
+    let grid = grid_box(&shapes);
+    let trace: Vec<_> = shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Path(p) if p.stroke.color == egui::epaint::ColorMode::Solid(Color32::from_rgb(1, 2, 3)))).collect();
+    assert!(!trace.is_empty(), "the trajectory was drawn");
+    for c in trace {
+        assert!(grid.expand(0.5).contains_rect(c.clip_rect), "clip {:?} outside the grid {grid:?}", c.clip_rect);
+    }
+}
