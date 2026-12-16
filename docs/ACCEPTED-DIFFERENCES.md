@@ -245,3 +245,18 @@ maintainer), **issue**.
 - **Where it shows**: a pixel in a thumb or a corner; a held bar after a freeze of ours.
 - **Why it isn't fixed**: small and rare; measuring them would take clone runs for little gain.
 - **Decided**: 2026-12-01, the user.
+
+## A diagram outside on a monitor with another display scale
+
+- **What differs**: a diagram window outside the main window (#156) that lies on a monitor whose display scale differs
+  from the main window's is drawn at the main window's scale and stretched by the system, so it is correct in size but
+  slightly soft. Outside windows are also made on Windows only in 0.9.0: on Linux and macOS a diagram floats inside the
+  program's window as before.
+- **Where it shows**: a diagram dragged to a second monitor of another scale (text and lines a little blurred); a diagram
+  that cannot leave the main window on Linux and macOS.
+- **Why it isn't fixed**: drawing each window at its own monitor's scale needs a rendering pass per scale and per-window
+  scale handling that the window library does not give; the maintainer chose the soft but correct result over that work.
+  Outside windows on Linux and macOS were left out of this milestone's scope (design decision 20).
+- **Decided**: 2026-12-14, the maintainer (decision 22 of [the design](design/2026-12-14-floating-diagrams.md); the
+  Windows-only limit is decision 20, the maintainer's).
+- **Issue**: [#156](https://github.com/dmytrobsp/fastview-rea/issues/156).

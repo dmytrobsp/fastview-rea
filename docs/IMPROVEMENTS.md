@@ -635,6 +635,12 @@ The original's pixel-parity tests of what these replace were rewritten or delete
   orientation and the document's ticks, and only the range's pages go into the file, each keeping its own number in the
   header and footer. Enter is OK, Esc Отмена (nothing is made, nothing written). The choice is kept for the rest of the
   session, not in the settings file. Reason: the user asked for what the print window offers (2026-12-03).
+
+## Milestone 0.9.0 (#405–#409, #418, #156)
+
+Fixes and looks the maintainer asked for after using 0.8.0 (2026-12-14), and diagram windows outside the main window
+with several diagrams of one type (#156; the design: [design/2026-12-14-floating-diagrams.md](design/2026-12-14-floating-diagrams.md)).
+
 - **A level line on a group lane uses the lane's scale (#405).** The original places a level line on a lane that holds
   a group on the range of the channel the line belongs to (its own range, `0x471020`), while the group's curves are
   drawn on one scale, the union of the members' ranges. A line put on the part of the lane outside that channel's own
@@ -657,3 +663,63 @@ The original's pixel-parity tests of what these replace were rewritten or delete
   shows, always holding the front one (the wheel over the strip moves it a button at a time). A side strip's buttons
   start below the caption row, not behind its glass as the original's did, which cut the first names. Reason: the
   maintainer's request after #417 (2026-12-16).
+- **The horizontal visors ГВ1 / ГВ2 work on a computed channel (#405).** The original binds a horizontal visor to a record
+  channel only: on a formula (computed) channel it cannot be placed, dragged or read. Ours binds a visor to a record or
+  a computed channel (never a discrete one): Shift+press, the ribbon and the menu place it there, it is dragged between
+  a record lane and a computed one, it is read in the status bar with the channel's unit (and the ГВ1 - ГВ2 difference
+  when both sit on one channel), and it is printed. It follows its channel through a reorder, a group, a merge, hiding
+  and an undo / redo, and goes back to "never placed" when its channel is deleted. Level and area comments on a channel
+  follow it the same way through undo / redo and «Объединить», and one whose channel is gone is dropped (a known gap:
+  undo does not bring such a comment back, #414). The horizontal visors are still not saved in the `.set`, as before.
+  Reason: a visor that cannot be put on a calculated channel is a visible failure; the maintainer's request (#405).
+- **The record tab strip is flat, and the active group's front tab shows (#406, #407).** The original draws the list
+  button («▾», the open records) with a yellow gradient face when hot and a bare blue triangle, and a diagonal gradient
+  frame in the active record's tab colour round the channel-area window. Ours draws the button flat in CASTOR's style
+  (an outline at rest, the sunken fill hovered, the pressed fill pressed or open, the ribbon's chevron), keeps the list it
+  opens, and has no frame: the channel-area window meets the strip and the window frame with one rule. With two tab
+  groups the front tab of the group that holds the active record has the checked fill with an accent outline, and the
+  other group's front tab is a plain tab with a thin outline and a semibold name. The drop target of a tab drag is an
+  accent outline and a group's edge drop a solid accent bar, instead of the hatched halftone of the original. Reason:
+  one flat light style (the layout design), the maintainer's request (2026-12-14).
+- **A discrete channel's bar has the channel's curve colour (#409).** The original draws a discrete row's bar in the
+  name's colour, so the «Цвет кривой» command changed nothing on a discrete channel. Ours paints the bar in the
+  channel's curve colour (black until one is chosen), on screen and in the print; the colour is saved with the channel in
+  the `.set`, copied with it and carried by a pasted discrete channel. The colour dialog starts from the bar's colour; a
+  name colour and a curve colour stay separate choices. A selected row's bar is still the accent colour. Reason: a
+  discrete channel's bar is its curve (the maintainer, 2026-12-09 and 12-14).
+- **Several diagrams of one type, each with its own settings (#156).** The original has one diagram of each of the four
+  types. Ours: a small «▾» under each diagram button of the ribbon (and the same items in the narrow ribbon's drop-down)
+  opens «+ ще одна» and the list of that type's diagrams, the first included, checked when shown. A new diagram opens as
+  a tab right after the type's first one in its group, named «Векторна діаграма 2», «… 3»; a number is never given
+  again (closing «2» leaves «1» and «3»). A copy's «✕» removes it, the first one's hides it, and a pane's menu «Скрыть»
+  hides only that pane. Each diagram has all its own settings: its channels (chosen by name, per record), pairs, scale
+  and view, options, and for the circle and the differential diagram its library, block and characteristics. A copy's
+  choices belong to it and never mark a record modified or reach its file; the first diagram of a type keeps taking its
+  options from the record. The type's ribbon button is on while any diagram of the type shows and shows or hides them all.
+  Each diagram's context menu has a «Візири» submenu: the record's visors (the default, as before), one of the visors
+  (vector, frequency) or a pair (circle, differential); no new visor is made. The pane tab row shrinks its tabs to a
+  minimum and cuts names with «…» keeping a copy's number, with a tooltip and a window of tabs that holds the front
+  one; a copy's channel list follows the same unit rules as the first's. Printing: each shown diagram has its own page.
+  Nothing of the copies is remembered between runs: after a restart there is one diagram of each type. Reason: the
+  maintainer's request (#156, decisions 11–19).
+- **Diagram windows outside the main window (Windows, #156).** The original's diagram can float only in a mini-frame
+  inside the program's window. Ours: a diagram is docked (or auto-hidden) or **outside**, a window of its own with the
+  system title bar showing the diagram's name and no caption of ours. The window is owned by the main window: always above
+  it, minimised and restored with it, closed with it, and the whole program has one taskbar button. Its «✕» (or Alt+F4)
+  hides the diagram, or removes a copy. The title bar's double click takes a docked diagram out and, on an outside one,
+  docks it back where it was; the pane menu's «Плавающее» does the first. Dragging a diagram's caption or tab out of the
+  main window makes it a window under the pointer that follows it until the button is let go (a drag cannot leave a
+  maximised main window: the double click takes the diagram out). Dragging an outside window back by its title bar shows
+  the docking markers over the main window, as small windows of their own above the dragged one, and letting go on a
+  marker docks the diagram there; Ctrl keeps it outside, Esc gives a move up, and a click or the double click never docks
+  by a marker. A drag that never left the main window and ends on no marker leaves the diagram where it was. Channels
+  dragged from the oscillogram onto an outside diagram are added to it, as on a docked one, and nothing in the main window
+  under an outside window takes the drop. The program's keys (Ctrl+C picture, Ctrl+V, Ctrl+S, Ctrl+P, the visor keys)
+  work with an outside window in focus, each window counting its own; its context menu opens in that window, and a
+  dialog of ours (channels, pairs, settings, file and print windows) opens in the main window, which is activated first,
+  while every outside window is disabled and stays put. The main window's caption stays drawn active while an outside
+  diagram has the focus. The first outside window opens over the diagram's docked place. If the system refuses to make a
+  window, the diagram floats inside the program as before and outside windows are off for the run. Nothing about outside
+  windows is stored: a workspace that held a floating diagram opens it docked. On Linux and macOS a diagram floats inside
+  the program as before. Known limits: [ACCEPTED-DIFFERENCES.md](ACCEPTED-DIFFERENCES.md); an outside window can cover a
+  dialog of ours (the maintainer's decision 10 leaves it where it is). Reason: the maintainer's request (#156).
