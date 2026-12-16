@@ -2,9 +2,10 @@
 //! window (Windows)").
 //!
 //! On Windows a diagram group that floats is a native window of its own ([`Place::Outside`]): an immediate egui
-//! viewport shown from the main window's pass, owned by the main window (always above it, minimised and closed with
-//! it, no taskbar button), with the system's title bar only. A double click on that title bar docks it back where it
-//! was docked; its ✕ (and Alt+F4) hides the diagram, or removes a copy. Where outside windows are not made (Linux,
+//! viewport shown from the main window's pass, a full window (#423: not owned, its own taskbar button grouped with
+//! the program's, minimised, maximised and snapped on its own, under the main window when that is activated, closed
+//! with the program), with the system's title bar only, white whatever the Windows theme. A double click on that
+//! title bar docks it back where it was docked; its ✕ (and Alt+F4) hides the diagram, or removes a copy. Where outside windows are not made (Linux,
 //! macOS, an embedded viewport, a window that could not be made) a floating group stays in a window drawn inside the
 //! main one ([`Place::Floating`]).
 //!
@@ -45,6 +46,8 @@ pub enum Ev {
 /// The Win32 messages the subclass reads (winuser.h).
 pub mod msg {
     pub const WM_CLOSE: u32 = 0x0010;
+    pub const WM_SETTINGCHANGE: u32 = 0x001A;
+    pub const WM_THEMECHANGED: u32 = 0x031A;
     pub const WM_NCDESTROY: u32 = 0x0082;
     pub const WM_NCACTIVATE: u32 = 0x0086;
     pub const WM_NCLBUTTONDBLCLK: u32 = 0x00A3;
@@ -64,7 +67,15 @@ pub struct Reaction {
     pub tell_main: bool,
     /// The window goes: the subclass is removed.
     pub unhook: bool,
+    /// The system's theme or settings changed (winit gives the window the theme's title bar again): the title bar
+    /// is made light again after the window's own handling ([`TITLE_BAR`]).
+    pub restyle: bool,
 }
+
+/// The outside window's title bar, white whatever the Windows theme (#423): DWM's attributes set on it, by number
+/// and value — DWMWA_USE_IMMERSIVE_DARK_MODE off (Windows 10 20H1 on) and DWMWA_CAPTION_COLOR white (Windows 11; a
+/// COLORREF). A system without one refuses it, harmlessly.
+pub const TITLE_BAR: [(u32, u32); 2] = [(20, 0), (35, 0x00FF_FFFF)];
 
 /// The subclass's reading of message `m` with `wparam`.
 pub fn react(m: u32, wparam: usize) -> Reaction {
@@ -74,6 +85,7 @@ pub fn react(m: u32, wparam: usize) -> Reaction {
         msg::WM_CLOSE => Reaction { event: Some(Ev::Close), swallow: true, ..Reaction::default() },
         msg::WM_NCACTIVATE => Reaction { tell_main: true, ..Reaction::default() },
         msg::WM_NCDESTROY => Reaction { unhook: true, ..Reaction::default() },
+        msg::WM_SETTINGCHANGE | msg::WM_THEMECHANGED => Reaction { restyle: true, ..Reaction::default() },
         _ => Reaction::default(),
     }
 }
@@ -199,7 +211,8 @@ impl MoveLoop {
 }
 
 /// What one of the markers' own windows shows (#156: over the main window an outside window is dragged above it, so
-/// its markers are small owned, topmost windows that never take the activation, as the original's are windows).
+/// its markers are small topmost windows owned by the main window that never take the activation, as the original's
+/// are windows; topmost, they stay above the dragged window, which is not owned, #423).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Look {
     /// A marker (hot or not), drawn as the in-window `dock_marker`.
@@ -905,8 +918,8 @@ impl App {
     }
 
     /// The window builder of group `head` at its creation: its recent floating rect placed from the main window's
-    /// client corner (the outer corner there, the client that large), no taskbar button, not activated, no
-    /// minimise or maximise button.
+    /// client corner (the outer corner there, the client that large), not activated; a full window (#423): its own
+    /// taskbar button with the program's icon, minimise and maximise buttons.
     fn outside_builder(&self, ctx: &egui::Context, head: PaneId, title: String) -> egui::ViewportBuilder {
         let r = self.docks[head].float_at(Self::float_origin(ctx));
         let corner = ctx.input(|i| i.viewport().inner_rect).map_or(egui::Pos2::ZERO, |c| c.min);
@@ -916,10 +929,8 @@ impl App {
             .with_position(corner + r.min.to_vec2())
             .with_inner_size(r.size().max(least))
             .with_min_inner_size(least)
-            .with_taskbar(false)
+            .with_icon(crate::app_icon())
             .with_active(false)
-            .with_minimize_button(false)
-            .with_maximize_button(false)
     }
 
     /// An outside group: its window shown for this pass (made in the first). Embedded (no native windows: the
@@ -1000,8 +1011,6 @@ impl App {
             Some(_) => {
                 if let Some(before) = before {
                     win::adopt(token, &before);
-                } else {
-                    win::check(token);
                 }
             }
         }
@@ -1049,12 +1058,14 @@ impl App {
             self.outside.push(head, Ev::Close);
         }
         // Where the system moved or sized it, in the main window's points from its client corner (not while the
-        // main window is minimised: its corner is off the screen then).
-        let (outer, inner, main, main_min, focused) = cctx.input(|i| {
+        // main window is minimised: its corner is off the screen then; nor while the window itself is minimised or
+        // maximised, #423: its restored place is the one kept).
+        let (outer, inner, main, main_min, focused, aside) = cctx.input(|i| {
             let m = i.raw.viewports.get(&egui::ViewportId::ROOT);
-            (i.viewport().outer_rect, i.viewport().inner_rect, m.and_then(|m| m.inner_rect), m.and_then(|m| m.minimized), i.viewport().focused)
+            let v = i.viewport();
+            (v.outer_rect, v.inner_rect, m.and_then(|m| m.inner_rect), m.and_then(|m| m.minimized), v.focused, v.minimized == Some(true) || v.maximized == Some(true))
         });
-        if let (Some(o), Some(n), Some(m), false) = (outer, inner, main, main_min.unwrap_or(false)) {
+        if let (Some(o), Some(n), Some(m), false, false) = (outer, inner, main, main_min.unwrap_or(false), aside) {
             self.docks[head].float_rect = Some(egui::Rect::from_min_size(o.min - m.min.to_vec2(), n.size()));
         }
         // A click or a key acts after the pass that drew it: one more pass shows the state it left.
@@ -1350,32 +1361,35 @@ mod win {
         format!("hwnd={h:X} style={s:08X} ex={x:08X} owner={o:X} appwindow={}", x & wm::WS_EX_APPWINDOW != 0)
     }
 
-    /// Owned by the main window after creation (the spike's option A): hidden while it changes, the owner set,
-    /// `WS_EX_APPWINDOW` cleared (no taskbar button), the frame told, shown again without activation.
-    fn own(h: isize, first: bool) {
-        let main = main();
-        if main.is_null() {
-            return;
-        }
-        // SAFETY: windows of this thread.
-        unsafe {
-            let hw = h as HWND;
-            let vis = wm::IsWindowVisible(hw) != 0;
-            if first && vis {
-                wm::ShowWindow(hw, wm::SW_HIDE);
+    /// The title bar made light (#423, [`super::TITLE_BAR`]); `DwmSetWindowAttribute` resolved at run time, as
+    /// the DPI calls are (a system without it, or without an attribute, keeps its own title bar).
+    fn light_title_bar(h: isize) {
+        type F = unsafe extern "system" fn(HWND, u32, *const core::ffi::c_void, u32) -> i32;
+        static SET: std::sync::OnceLock<Option<F>> = std::sync::OnceLock::new();
+        let set = *SET.get_or_init(|| {
+            use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
+            // SAFETY: NUL-terminated names; a loaded module stays loaded; the documented signature.
+            unsafe {
+                let m = LoadLibraryA(c"dwmapi.dll".as_ptr().cast());
+                if m.is_null() {
+                    return None;
+                }
+                GetProcAddress(m, c"DwmSetWindowAttribute".as_ptr().cast()).map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, F>(f))
             }
-            wm::SetWindowLongPtrW(hw, wm::GWLP_HWNDPARENT, main as isize);
-            let ex = wm::GetWindowLongW(hw, wm::GWL_EXSTYLE) as u32;
-            wm::SetWindowLongW(hw, wm::GWL_EXSTYLE, (ex & !wm::WS_EX_APPWINDOW) as i32);
-            wm::SetWindowPos(hw, std::ptr::null_mut(), 0, 0, 0, 0, wm::SWP_FRAMECHANGED | wm::SWP_NOMOVE | wm::SWP_NOSIZE | wm::SWP_NOZORDER | wm::SWP_NOACTIVATE);
-            if first && vis {
-                wm::ShowWindow(hw, wm::SW_SHOWNOACTIVATE);
+        });
+        let Some(set) = set else { return };
+        for (attr, value) in super::TITLE_BAR {
+            // SAFETY: a window of this thread; a 4-byte value, its size given.
+            let hr = unsafe { set(h as HWND, attr, &value as *const u32 as *const core::ffi::c_void, 4) };
+            if hr != 0 {
+                log(&format!("title bar attribute {attr}: {hr:#X}"));
             }
         }
     }
 
     /// The window token's first show made: the one top-level window of egui's class that was not there `before`;
-    /// owned and subclassed. Not found (it never was: eframe makes it during the show), it is not looked for again.
+    /// its title bar made light and subclassed (not owned, #423: a full window). Not found (it never was: eframe
+    /// makes it during the show), it is not looked for again.
     pub fn adopt(token: u64, before: &[isize]) {
         let new: Vec<isize> = top_levels().into_iter().filter(|h| !before.contains(h) && class_of(*h) == "Window Class").collect();
         let Some(&h) = new.first() else {
@@ -1389,8 +1403,7 @@ mod win {
             w.retain(|(x, _)| *x != token);
             w.push((token, h));
         });
-        own(h, true);
-        log(&format!("owned window {token}: {}", describe(h)));
+        light_title_bar(h);
         // SAFETY: our window, on its thread; the procedure lives as long as the program.
         unsafe {
             SetWindowSubclass(h as HWND, Some(proc_), SUBCLASS, 0);
@@ -1405,18 +1418,6 @@ mod win {
                 wm::ShowWindow(h as HWND, wm::SW_HIDE);
             }
             log(&format!("hidden after the failure: {}", describe(h)));
-        }
-    }
-
-    /// Each pass: the window still owned and off the taskbar (winit rewrites the extended style on some changes),
-    /// owned again if not.
-    pub fn check(token: u64) {
-        let Some(h) = hwnd_of(token) else { return };
-        // SAFETY: plain queries of a window of this thread.
-        let (ex, owner) = unsafe { (wm::GetWindowLongW(h as HWND, wm::GWL_EXSTYLE) as u32, wm::GetWindow(h as HWND, wm::GW_OWNER)) };
-        if owner != main() || ex & wm::WS_EX_APPWINDOW != 0 {
-            log(&format!("owned again window {token}: was {}", describe(h)));
-            own(h, false);
         }
     }
 
@@ -1827,6 +1828,9 @@ mod win {
         }
         // SAFETY: the next procedure in the chain, with the message as it came.
         let out = unsafe { DefSubclassProc(hwnd, m, wparam, lparam) };
+        if r.restyle {
+            light_title_bar(hwnd as isize);
+        }
         if r.tell_main {
             let main = main();
             if !main.is_null() {
@@ -2068,7 +2072,6 @@ mod win {
     }
     pub fn adopt(_: u64, _: &[isize]) {}
     pub fn hide_new(_: &[isize]) {}
-    pub fn check(_: u64) {}
     pub fn prune(_: &[u64]) {}
     pub fn enable_all(_: bool) {}
     pub fn outside_active() -> bool {
@@ -2247,6 +2250,25 @@ mod tests {
         assert!(r.tell_main && !r.swallow && r.event.is_none());
         assert!(react(msg::WM_NCDESTROY, 0).unhook);
         assert_eq!(react(0x0200, 0), Reaction::default(), "a mouse move");
+        // #423: a theme or settings change makes the title bar light again, after the window's own handling.
+        for m in [msg::WM_SETTINGCHANGE, msg::WM_THEMECHANGED] {
+            assert_eq!(react(m, 0), Reaction { restyle: true, ..Reaction::default() });
+        }
+    }
+
+    /// #423: an outside window is a full window — its own taskbar button with the program's icon, minimise and
+    /// maximise buttons — and its title bar is white: dark mode off, the caption colour white.
+    #[test]
+    fn an_outside_window_is_a_full_window_with_a_white_title_bar() {
+        let mut w = W::new(true, true);
+        w.double_click_caption(PaneId::VECTOR);
+        let b = w.app.outside.builders.first().map(|(_, b)| b.clone()).expect("the window's builder");
+        assert_ne!(b.taskbar, Some(false), "its own taskbar button");
+        assert_ne!(b.minimize_button, Some(false), "a minimise button");
+        assert_ne!(b.maximize_button, Some(false), "a maximise button");
+        assert!(b.icon.is_some(), "the program's icon on its button");
+        assert_eq!(b.active, Some(false), "not activated when made");
+        assert_eq!(TITLE_BAR, [(20, 0), (35, 0x00FF_FFFF)], "DWMWA_USE_IMMERSIVE_DARK_MODE off, DWMWA_CAPTION_COLOR white");
     }
 
     #[test]
@@ -2620,6 +2642,17 @@ mod tests {
         w.idle(1);
         assert_eq!(w.app.docks[PaneId::VECTOR].float_rect.map(|r| r.min), Some(Pos2::new(90.0, 30.0)), "kept while minimised");
         w.app.outside.child.as_mut().unwrap().main.minimized = Some(false);
+        // #423: the window minimised or maximised on its own keeps its restored place.
+        for (min, max, outer) in [(true, false, [-32000.0, -32000.0, -31840.0, -31972.0]), (false, true, [-8.0, -8.0, 1288.0, 768.0])] {
+            let info = &mut w.stand_in(PaneId::VECTOR).3;
+            (info.minimized, info.maximized, info.outer_rect) = (Some(min), Some(max), rect(outer));
+            w.idle(1);
+            assert_eq!(w.app.docks[PaneId::VECTOR].float_rect.map(|r| r.min), Some(Pos2::new(90.0, 30.0)), "kept while the window is minimised ({min}) or maximised ({max})");
+        }
+        {
+            let info = &mut w.stand_in(PaneId::VECTOR).3;
+            (info.minimized, info.maximized) = (Some(false), Some(false));
+        }
         w.stand_in(PaneId::VECTOR).3.outer_rect = rect([100.0, 50.0, 616.0, 589.0]);
         // A menu, then the window loses the focus.
         let at = w.canvas(PaneId::VECTOR, PaneId::VECTOR).center();
