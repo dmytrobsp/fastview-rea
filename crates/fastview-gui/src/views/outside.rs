@@ -211,8 +211,8 @@ impl MoveLoop {
 }
 
 /// What one of the markers' own windows shows (#156: over the main window an outside window is dragged above it, so
-/// its markers are small topmost windows owned by the main window that never take the activation, as the original's
-/// are windows; topmost, they stay above the dragged window, which is not owned, #423).
+/// its markers are small topmost windows that never take the activation, as the original's are windows; not owned,
+/// #423: owned by the main window they brought it up over the dragged window).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Look {
     /// A marker (hot or not), drawn as the in-window `dock_marker`.
@@ -1679,22 +1679,22 @@ mod win {
         unsafe { wm::DefWindowProcW(h, m, w, l) }
     }
 
-    /// Whether markers' windows may be made: only owned by a main window of ours, and never in a test (the tests run
-    /// on a real desktop: nothing of ours may show there).
+    /// Whether markers' windows may be made: only while a main window of ours is there, and never in a test (the
+    /// tests run on a real desktop: nothing of ours may show there).
     pub fn overlay_allowed(main: HWND) -> bool {
         !cfg!(test) && !main.is_null()
     }
 
-    /// A new markers' window: an owned, topmost, layered window that never takes the activation or the pointer
-    /// (none without a main window to own it, none in a test: 0).
+    /// A new markers' window: a topmost, layered tool window that never takes the activation or the pointer (none
+    /// without a main window, none in a test: 0). Not owned (#423): a topmost window owned by the main window brings
+    /// the main window up with it, over the outside window being dragged (seen on a clone).
     fn overlay_window() -> isize {
-        let owner = main();
-        if !overlay_allowed(owner) {
+        if !overlay_allowed(main()) {
             return 0;
         }
         static CLASS: std::sync::Once = std::sync::Once::new();
         let class: Vec<u16> = "CastorDockMarker\0".encode_utf16().collect();
-        // SAFETY: a class registered once with a static procedure; a window of this thread owned by the main one.
+        // SAFETY: a class registered once with a static procedure; a window of this thread.
         unsafe {
             let inst = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null());
             CLASS.call_once(|| {
@@ -1702,7 +1702,7 @@ mod win {
                 wm::RegisterClassW(&wc);
             });
             let ex = wm::WS_EX_LAYERED | wm::WS_EX_TRANSPARENT | wm::WS_EX_TOPMOST | wm::WS_EX_NOACTIVATE | wm::WS_EX_TOOLWINDOW;
-            wm::CreateWindowExW(ex, class.as_ptr(), std::ptr::null(), wm::WS_POPUP, 0, 0, 1, 1, owner, std::ptr::null_mut(), inst, std::ptr::null()) as isize
+            wm::CreateWindowExW(ex, class.as_ptr(), std::ptr::null(), wm::WS_POPUP, 0, 0, 1, 1, std::ptr::null_mut(), std::ptr::null_mut(), inst, std::ptr::null()) as isize
         }
     }
 
@@ -1750,8 +1750,8 @@ mod win {
         OVERLAY.with(|o| {
             // Called from a window procedure, where a panic would end the program: a re-entry is skipped.
             let Ok(mut o) = o.try_borrow_mut() else { return };
-            // Taken down: the windows are destroyed, not hidden (a window hidden while its owner was minimised is
-            // shown again by the system when the owner is restored; seen on a clone after Win+D during a drag).
+            // Taken down: the windows are destroyed, not hidden (a hidden owned window was shown again by the system
+            // when its owner was restored; seen on a clone after Win+D during a drag, when they were owned).
             if list.is_empty() {
                 for (h, _) in o.drain(..) {
                     // SAFETY: our own window, on this thread.
