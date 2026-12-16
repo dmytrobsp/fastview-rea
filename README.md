@@ -118,6 +118,8 @@ area), визиры and status readouts, records loaded on a worker thread.
 **Diagrams** (docking panes): circle (characteristics from the
 bundled `.fvb` library, impedance loci, R/X pairs), differential, vector,
 frequency — each with the original's zoom/pan model, toolbars and menus.
+Several diagrams of one type can be open at once, each with its own settings, and on Windows a diagram can be dragged
+out of the main window into a window of its own and back.
 
 **Analysis**: Быстрый анализ as the original's channel generator (symmetric /
 zero sequence / impedances / differential currents / formulas) on the
