@@ -1875,7 +1875,8 @@ mod win {
                 iv.sort_by(f64::total_cmp);
                 let pct = |p: f64| iv.get(((iv.len().max(1) - 1) as f64 * p).round() as usize).copied().unwrap_or(0.0);
                 let ch = f.samples.iter().map(|s| s.1).sum::<f64>() / f.samples.len().max(1) as f64;
-                let line = format!("frames: {} in {:.0} ms, outside windows {}, interval p50 {:.2} p95 {:.2} max {:.2} ms, outside passes mean {ch:.2} ms", f.samples.len(), t - f.since, f.windows, pct(0.5), pct(0.95), iv.last().copied().unwrap_or(0.0));
+                let causes: Vec<String> = ctx.repaint_causes().iter().map(|c| c.to_string()).collect();
+                let line = format!("frames: {} in {:.0} ms, outside windows {}, interval p50 {:.2} p95 {:.2} max {:.2} ms, outside passes mean {ch:.2} ms, repaint causes {causes:?}", f.samples.len(), t - f.since, f.windows, pct(0.5), pct(0.95), iv.last().copied().unwrap_or(0.0));
                 (f.since, f.windows) = (t, windows);
                 f.samples.clear();
                 Some(line)
@@ -2857,6 +2858,36 @@ mod tests {
         w.run(vec![press(p, egui::PointerButton::Primary, false)]);
         w.idle(1);
         assert_eq!(flags(&w), (true, false), "added to the outside vector diagram, not the frequency one under it");
+    }
+
+    /// A channel drag released over an outside window's title bar (no diagram there) that lies over the
+    /// oscillogram: the lane under it takes nothing (the window is in the way, as an in-window float is).
+    #[test]
+    fn a_channel_drop_on_an_outside_windows_title_bar_is_not_a_lanes() {
+        let mut w = W::new(true, true);
+        w.double_click_caption(PaneId::VECTOR);
+        w.idle(2);
+        let view = w.app.view_rects.expect("the view").1;
+        let p = Pos2::new(view.center().x, view.top() + 40.0);
+        let main = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(1320.0, 860.0));
+        w.main.inner_rect = Some(main);
+        let size = w.stand_in(PaneId::VECTOR).1.screen_rect().size();
+        // The window's client 15 points below the pointer: the pointer on its title bar.
+        let inner = Rect::from_min_size(main.min + p.to_vec2() + Vec2::new(-100.0, 15.0), size);
+        {
+            let info = &mut w.stand_in(PaneId::VECTOR).3;
+            (info.inner_rect, info.outer_rect) = (Some(inner), Some(Rect::from_min_max(inner.min - Vec2::new(8.0, 31.0), inner.max + Vec2::new(8.0, 8.0))));
+        }
+        w.idle(2);
+        assert!(w.app.over_outside(&w.ctx, p));
+        w.app.active_doc_mut().unwrap().set.modified = false;
+        let (serial, selection) = (w.app.active_doc().unwrap().serial, w.app.active_doc().unwrap().selection.clone());
+        egui::DragAndDrop::set_payload(&w.ctx, crate::lanes::ChanDrag { chans: vec![1], computed: vec![], doc: serial });
+        w.run(vec![egui::Event::PointerMoved(p)]);
+        w.run(vec![press(p, egui::PointerButton::Primary, false)]);
+        w.idle(1);
+        let d = w.app.active_doc().unwrap();
+        assert!(!d.set.modified && d.selection == selection, "no lane took the channel (no combine, no move)");
     }
 }
 

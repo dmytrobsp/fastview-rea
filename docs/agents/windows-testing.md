@@ -154,7 +154,8 @@ first; a failed build removes what it made, the VM's empty `Virtual Machines` fo
 
 Read once at start from the environment (set them in a clone with `exec 'setx NAME value'`: the next `run` sees them;
 `setx NAME 0` turns any of them off): `FV_OUTSIDE_LOG=<file>` a
-trace (windows made and owned, the subclass's events, the outside windows' input, the frame times every 5 s);
+trace (windows made and owned, the subclass's events, the outside windows' input, a drag taking a group out, a
+move loop ending on a marker, channels dropped outside, the frame times and the last pass's repaint causes every 5 s);
 `FV_OUTSIDE_BENCH=1` continuous repaint (frame times); `FV_OUTSIDE_FAIL=1` the first outside window's creation refused
 (the creation guard); `FV_OUTSIDE_STRESS=n` n out / back and n hide / show cycles of the vector group, with the
 language switched and the process's handles, USER / GDI objects and private bytes logged before and after. The keys
