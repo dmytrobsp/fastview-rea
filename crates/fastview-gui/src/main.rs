@@ -3762,51 +3762,36 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// An auto-hidden tabbed group has a strip button per visible tab (#62;
-    /// VM, three tabs): the front pane's full length, the others' stubs of
-    /// 24 px, the buttons laid out in the tab order from 4 px under the
-    /// window's top (so the first ones' ends lie under the caption glass);
-    /// hovering a stub slides the group out with that pane alone, no tab
-    /// strip, and the pane becomes the front one with the full length.
+    /// An auto-hidden tabbed group has a strip button per visible tab (#62), each as long as its name (#418: the
+    /// original's 24 px stubs of the background tabs hid the copies' numbers), laid out in the tab order from 4 px
+    /// under the caption row (the original's start, behind its glass, cut the first names); hovering one slides the group
+    /// out with that pane alone, no tab strip, the pane the front one, the buttons where they were.
     #[test]
-    fn an_auto_hidden_tabbed_group_has_a_full_front_button_and_stubs() {
+    fn an_auto_hidden_tabbed_group_has_a_button_per_tab_and_hovering_one_brings_its_pane() {
         use crate::app::PaneId;
         let mut w = Win::new();
         w.app.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        let long_stub = |w: &Win| {
-            let b = &w.app.strip_hits[PaneId::VECTOR].buttons;
-            (b.iter().filter(|r| r.height() > 100.0).count(), b.iter().filter(|r| r.height() <= 24.5).count(), b.clone())
-        };
-        let (long, stubs, buttons) = long_stub(&w);
-        assert_eq!((long, stubs), (1, buttons.len() - 1), "one full button, the rest stubs: {buttons:?}");
+        let buttons = w.app.strip_hits[PaneId::VECTOR].buttons.clone();
+        assert!(buttons.len() >= 2, "a button per tab: {buttons:?}");
+        assert!(buttons.iter().all(|r| r.height() > 80.0), "each as long as its name: {buttons:?}");
         assert!(buttons.windows(2).all(|b| (b[0].bottom() - b[1].top()).abs() < 0.5), "one after the other");
+        assert!((buttons[0].top() - (ribbon::caption_h() + 4.0)).abs() < 0.5, "from 4 px under the caption row: {:?}", buttons[0]);
         let shown = |w: &Win| w.app.pane_canvas.iter().filter(|(p, _)| *p != app::PaneId::FREQUENCY).map(|(p, _)| *p).collect::<Vec<_>>();
         assert!(shown(&w).is_empty(), "in its strip nothing of it is drawn");
-        // A stub: its pane in front, alone in the pane, the button long now.
+        // A background tab's button: its pane in front, alone in the pane.
         let front = w.app.panes.front(w.app.docks.members(PaneId::VECTOR));
-        let stub_rect = *buttons.iter().find(|r| r.height() <= 24.5).expect("a visible stub");
-        let (front_slot, stub) = (*buttons.iter().find(|r| r.height() > 100.0).expect("the front's button"), stub_rect.center());
-        w.run(vec![egui::Event::PointerMoved(stub)]);
+        let hovered = *buttons.last().unwrap();
+        w.run(vec![egui::Event::PointerMoved(hovered.center())]);
         w.idle(30);
         assert!(w.app.docks[PaneId::VECTOR].out);
         let now = w.app.panes.front(w.app.docks.members(PaneId::VECTOR));
-        assert_ne!(now, front, "the stub's pane came to the front");
+        assert_ne!(now, front, "the hovered button's pane came to the front");
         assert!(w.app.pane_tab_rects.is_empty(), "no tab strip in the slid-out pane: {:?}", w.app.pane_tab_rects);
         assert!(shown(&w).iter().all(|&p| Some(p) == now), "only the front pane is drawn: {:?}", shown(&w));
-        let (long, _, after) = long_stub(&w);
-        assert_eq!(long, 1, "one full button again: {after:?}");
-        let long_rect = after.iter().find(|r| r.height() > 100.0).expect("the front's button");
-        // The column starts 4 px under the window's top and runs in tab order: the front pane was first
-        // (its button 4 px + its length down), so with the hovered pane in front the former front keeps
-        // its place as a 24 px stub and the new long button follows it. (The new button does not start
-        // where the hovered stub lay: the former front shrank above it.)
-        let len = |p: app::PaneId, front: bool| docking::strip_button_len(views::pane_name(p).chars().count(), front, true);
-        assert!((front_slot.bottom() - (4.0 + len(front.unwrap(), true))).abs() < 0.5, "the front pane was first in the column: {front_slot:?}");
-        assert!((long_rect.bottom() - (4.0 + len(front.unwrap(), false) + len(now.unwrap(), true))).abs() < 0.5, "the former front's slot is a 24 px stub, the new long button after it: {long_rect:?}");
-        assert!((stub_rect.top() - front_slot.bottom()).abs() < 0.5, "the hovered stub lay right after the former front's button");
-        let stub_after = after.iter().find(|r| r.height() <= 24.5 && r.top() >= long_rect.bottom() - 0.5).expect("the stub that followed");
-        assert!((stub_after.top() - long_rect.bottom()).abs() < 0.5 && stub_after.height() == 24.0, "the stubs follow the long button: {stub_after:?}");
+        let after = w.app.strip_hits[PaneId::VECTOR].buttons.clone();
+        assert_eq!(after.len(), buttons.len());
+        assert!(buttons.iter().zip(&after).all(|(a, b)| (a.top() - b.top()).abs() < 0.5 && (a.height() - b.height()).abs() < 0.5), "the buttons did not move: {buttons:?} {after:?}");
     }
 
     /// A divider beside a slid-out pane (#63; VM, `0x10087a4a`): the pointer
@@ -4433,12 +4418,10 @@ mod window_tests {
         assert!(!w.app.docks[PaneId::VECTOR].out, "resting in the caption row above the pane lets it slide in");
     }
 
-    /// A strip button lying wholly under the caption glass is hovered like any
-    /// other (#110; VM, the original, a left strip with the second tab in front:
-    /// the first tab's 24 px stub, 4 px under the window's top, slides its pane
-    /// out when the pointer rests on it).
+    /// The first button of a side strip starts below the caption row, whole (#418; the original's lay 4 px under the
+    /// window's top, behind the caption's glass, #110), and hovering it slides its pane out.
     #[test]
-    fn a_stub_under_the_caption_glass_can_be_hovered() {
+    fn the_first_side_strip_button_lies_below_the_caption_row_and_slides_its_pane_out() {
         use docking::{Edge, Spot};
         let mut w = Win::new();
         w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Left, outer: true };
@@ -4446,12 +4429,12 @@ mod window_tests {
         w.app.docks[PaneId::VECTOR].pin();
         w.idle(3);
         let cap = ribbon::caption_h();
-        let stub = w.app.strip_hits[PaneId::VECTOR].buttons.iter().copied().find(|r| r.bottom() <= cap).expect("a button wholly under the glass");
-        assert!(stub.height() <= 24.5, "a stub: {stub:?}");
-        w.run(vec![egui::Event::PointerMoved(stub.center())]);
+        let first = w.app.strip_hits[PaneId::VECTOR].buttons[0];
+        assert!(first.top() >= cap, "the first button is clear of the glass: {first:?}");
+        w.run(vec![egui::Event::PointerMoved(first.center())]);
         w.idle(30);
         assert!(w.app.docks[PaneId::VECTOR].out, "the hover slid the group out");
-        assert_eq!(w.app.panes.front(w.app.docks.members(PaneId::VECTOR)), Some(app::PaneId::VECTOR), "with the stub's pane in front");
+        assert_eq!(w.app.panes.front(w.app.docks.members(PaneId::VECTOR)), Some(app::PaneId::VECTOR), "with the first button's pane in front");
     }
 
     /// Hiding a background tab of the focused pane's group leaves the focus.
@@ -8807,13 +8790,25 @@ mod window_tests {
                 m.pm.sub = Some(sub);
             }
         }
-        // `autohidecopies`: four more vector diagrams, the group auto-hidden at the left edge (its strip's buttons).
+        // `autohidecopies`: five more vector diagrams (`FV_WINDOW_COPIES`), the group auto-hidden at the left edge or
+        // `FV_WINDOW_EDGE=left|right|top|bottom` (its strip's buttons).
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "autohidecopies") {
-            for _ in 0..4 {
+            let copies = std::env::var("FV_WINDOW_COPIES").ok().and_then(|v| v.parse().ok()).unwrap_or(5);
+            for _ in 0..copies {
                 app.dispatch(C::AddCopy(app::Pane::Vector));
             }
             let host = app.docks.host(PaneId::VECTOR);
             app.docks.leave(host, |_| true);
+            let edge = match std::env::var("FV_WINDOW_EDGE").unwrap_or_default().as_str() {
+                "left" => Some(docking::Edge::Left),
+                "right" => Some(docking::Edge::Right),
+                "top" => Some(docking::Edge::Top),
+                "bottom" => Some(docking::Edge::Bottom),
+                _ => None,
+            };
+            if let Some(edge) = edge {
+                app.docks[host].spot = docking::Spot::Edge { edge, outer: true };
+            }
             app.docks[host].pin();
         }
         // `pairdlg`: the differential diagram's «Каналы ▸ Создать» (DIALOG 554).

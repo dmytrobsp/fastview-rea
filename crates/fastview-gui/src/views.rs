@@ -867,7 +867,6 @@ impl App {
             return;
         }
         let vertical = edge.vertical();
-        let screen = ctx.screen_rect();
         let brush = crate::theme::SPLITTER;
         // The strip: 23 px across a side edge, 21 along the top / bottom
         // one (VM); the buttons 2 px less across, on its outer side, 4 px
@@ -891,25 +890,47 @@ impl App {
             } else {
                 ui.painter().rect_filled(full, 0.0, egui::Color32::WHITE);
             }
-            // Along a side strip the buttons start 4 px under the window's
-            // top, behind the caption row's glass (VM: the first button's
-            // title is cut by it); along the others 4 px in.
-            let maximised = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-            let origin = if vertical { screen.top() - if maximised { 8.0 } else { 0.0 } - strip.top() } else { 0.0 };
-            let mut at = origin + crate::dpi::s(4.0);
+            // The buttons start 4 px in along the strip, a side one below the caption row (#418: the original's start
+            // 4 px under the window's top, behind the caption's glass, cut the first buttons' names).
+            let mut at = crate::dpi::s(4.0);
             let paint = ui.painter().with_clip_rect(strip);
-            for (v, titles) in &front {
+            // The buttons fit the column like the pane tab row (#418): at their names' lengths while they fit, the
+            // longer ones shrinking evenly to a minimum, then a window of buttons that holds the front one; the
+            // groups on the edge share it by their buttons' counts.
+            let font_px = crate::dpi::font(11.0);
+            let pad = crate::dpi::s(STRIP_PAD);
+            let natural: Vec<Vec<f32>> = front.iter().map(|(_, ts)| ts.iter().map(|&t| ui.fonts(|f| f.layout_no_wrap(pane_name(t), egui::FontId::proportional(font_px), egui::Color32::BLACK).size().x) + 2.0 * pad).collect()).collect();
+            let room = (if vertical { strip.height() } else { strip.width() }) - at - crate::dpi::s(8.0) * (front.len() - 1) as f32;
+            let all: f32 = natural.iter().flatten().sum();
+            let count: usize = natural.iter().map(Vec::len).sum();
+            for (gi, (v, titles)) in front.iter().enumerate() {
                 let mut hit = StripHit::default();
-                for &t in titles {
+                let share = if all <= room { f32::INFINITY } else { room * natural[gi].len() as f32 / count.max(1) as f32 };
+                let min = crate::dpi::s(crate::docking::STRIP_MIN_PX);
+                let cap = crate::docking::strip_capacity(&natural[gi], share, min);
+                let state = egui::Id::new(("fv_strip_window", v.unit));
+                let at_front = titles.iter().position(|&t| t == v.front).unwrap_or(0);
+                let prev: Option<(usize, PaneId)> = ui.ctx().data(|d| d.get_temp(state));
+                let mut first = crate::docking::strip_first(titles.len(), cap, at_front, prev.map_or(0, |p| p.0), prev.is_none_or(|p| p.1 != v.front));
+                // The wheel over the strip moves the window a button at a time, to reach the hidden buttons.
+                if cap < titles.len() && ui.rect_contains_pointer(strip) {
+                    let wheel = ui.input(|i| i.raw_scroll_delta.y);
+                    if wheel != 0.0 {
+                        first = if wheel < 0.0 { (first + 1).min(titles.len() - cap) } else { first.saturating_sub(1) };
+                    }
+                }
+                ui.ctx().data_mut(|d| d.insert_temp(state, (first, v.front)));
+                let lens = crate::docking::strip_lens(&natural[gi][first..first + cap], share);
+                for (&t, &len) in titles[first..first + cap].iter().zip(&lens) {
                     let title = pane_name(t);
                     let is_front = t == v.front;
-                    let len = crate::dpi::s(crate::docking::strip_button_len(title.chars().count(), is_front, vertical));
                     let rect = match edge {
                         Edge::Left => egui::Rect::from_min_size(egui::pos2(strip.left(), strip.top() + at), egui::vec2(across - crate::dpi::s(2.0), len)),
                         Edge::Right => egui::Rect::from_min_size(egui::pos2(strip.left() + crate::dpi::s(2.0), strip.top() + at), egui::vec2(across - crate::dpi::s(2.0), len)),
                         Edge::Top => egui::Rect::from_min_size(egui::pos2(strip.left() + at, strip.top()), egui::vec2(len, across - crate::dpi::s(2.0))),
                         Edge::Bottom => egui::Rect::from_min_size(egui::pos2(strip.left() + at, strip.top() + crate::dpi::s(2.0)), egui::vec2(len, across - crate::dpi::s(2.0))),
                     };
+                    let fitted = fit_pane_name(ui.ctx(), t, font_px, len - 2.0 * pad);
                     at += len;
                     // A button is hovered where it lies, under the caption's
                     // glass too (VM: the stub of a left strip's first tab, 4 px
@@ -921,7 +942,11 @@ impl App {
                     }
                     let r = ui.interact(vis, id.with((v.unit, t)), egui::Sense::click());
                     if seen {
-                        strip_button(&paint, rect, &title, vertical, is_front, r.hovered());
+                        strip_button(&paint, rect, &fitted, vertical, is_front, r.hovered());
+                    }
+                    // A cut name: the full one is the tooltip.
+                    if seen && fitted.cut {
+                        crate::tips::pointer_tip(ui, &r, crate::tips::TipImage::None, "", &title, false);
                     }
                     // The strip acts on the press (WM_LBUTTONDOWN).
                     let pressed = r.hovered() && ui.input(|i| i.pointer.primary_pressed());
@@ -931,6 +956,7 @@ impl App {
                         hit.pane = Some(t);
                     }
                     hit.buttons.push(vis);
+                    hit.panes.push(t);
                 }
                 hits.push((v.unit, hit));
                 // A group's buttons are set apart from the next group's.
@@ -2077,6 +2103,8 @@ pub struct StripHit {
     /// The pane whose button the pointer is on.
     pub pane: Option<PaneId>,
     pub buttons: Vec<egui::Rect>,
+    /// The pane of each of `buttons` (the window of buttons that shows, #418).
+    pub panes: Vec<PaneId>,
 }
 
 /// A group as it shows: its own unit, its visible tabs, the
@@ -2481,16 +2509,14 @@ fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pin
 /// An auto-hide strip button in `rect`, flat: the pane's title, written down a side strip or along a top / bottom
 /// one. The front pane of its group (and a hot one) on `checked` with an `accent` outline, the others on `sunken`
 /// with a `border` one; the ink `text`.
-fn strip_button(p: &egui::Painter, rect: egui::Rect, title: &str, vertical: bool, front: bool, hot: bool) {
+fn strip_button(p: &egui::Painter, rect: egui::Rect, title: &crate::i18n::Fitted, vertical: bool, front: bool, hot: bool) {
     use crate::theme::{ACCENT, BORDER, CHECKED, SUNKEN, TEXT};
-    let font = egui::FontId::proportional(crate::dpi::font(11.0));
-    let galley = p.layout_no_wrap(title.to_owned(), font, TEXT);
+    let galley = p.layout_no_wrap(title.text.clone(), egui::FontId::proportional(title.size), TEXT);
     let on = front || hot;
     p.rect_filled(rect, 0.0, if on { CHECKED } else { SUNKEN });
     p.rect_stroke(rect, 0.0, egui::Stroke::new(1.0f32, if on { ACCENT } else { BORDER }));
-    // A stub's title starts at its edge and is cut by it.
     let text = p.with_clip_rect(rect);
-    let lead = crate::dpi::s(if front { 8.0 } else { 3.0 });
+    let lead = crate::dpi::s(STRIP_PAD);
     if vertical {
         let at = egui::pos2(rect.center().x + galley.size().y / 2.0, rect.top() + lead);
         text.add(egui::epaint::TextShape::new(at, galley, TEXT).with_angle(std::f32::consts::FRAC_PI_2));
@@ -2498,6 +2524,9 @@ fn strip_button(p: &egui::Painter, rect: egui::Rect, title: &str, vertical: bool
         text.galley(rect.left_center() + egui::vec2(lead, -galley.size().y / 2.0), galley, TEXT);
     }
 }
+
+/// A strip button's text starts this far in from its end and keeps as much clear at the other.
+const STRIP_PAD: f32 = 8.0;
 
 /// The index of an edge in the per-edge arrays: left, right, top, bottom.
 fn edge_ix(e: crate::docking::Edge) -> usize {
@@ -2611,6 +2640,150 @@ mod pane_tests {
             assert!(w(c) > w(PaneId::VECTOR), "{dpi} dpi: the copy's tab carries its number");
         }
         crate::dpi::set(96);
+    }
+
+    /// An auto-hidden group on `edge` with `copies` more vector diagrams, `front` (0: the first) in front; the
+    /// frames' texts and the app after a few frames at `size` points.
+    fn strip_run(edge: crate::docking::Edge, copies: usize, front: usize, size: f32) -> (App, egui::Context, Vec<String>, PaneId, Vec<PaneId>) {
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let all: Vec<PaneId> = std::iter::once(PaneId::VECTOR).chain((0..copies).map(|_| app.add_copy(Pane::Vector))).collect();
+        app.dispatch(Command::ActivatePane(all[front]));
+        let host = app.docks.host(PaneId::VECTOR);
+        app.docks.leave(host, |_| true);
+        app.docks[host].spot = crate::docking::Spot::Edge { edge, outer: true };
+        app.docks[host].pin();
+        let mut texts = Vec::new();
+        for _ in 0..4 {
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size, size))), ..Default::default() };
+            let out = ctx.run(raw, |ctx| {
+                app.strips_outer(ctx);
+                app.strip_bottom(ctx);
+            });
+            texts = texts_of(&out);
+        }
+        let members: Vec<PaneId> = app.tab_order.iter().copied().filter(|p| app.docks.members(host).any(|m| m == *p)).collect();
+        (app, ctx, texts, host, members)
+    }
+
+    /// #418: an auto-hidden group's edge strip fits like the pane tab row: buttons at their names' lengths while
+    /// they fit, then shrinking evenly to a minimum with names cut, a copy's number kept, then a window of buttons
+    /// that always holds the front one. All four edges, at 100 % and 165 %, with 1, 5 and 8 copies.
+    #[test]
+    fn an_edge_strip_fits_its_buttons_and_always_shows_the_front_one() {
+        use crate::docking::Edge;
+        for dpi in [96u32, 158] {
+            crate::dpi::set(dpi);
+            let k = crate::dpi::k();
+            for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
+                for copies in [1usize, 5, 8] {
+                    for front in [0, copies / 2, copies] {
+                        let size = 600.0;
+                        let (app, _ctx, texts, host, members) = strip_run(edge, copies, front, size);
+                        let hit = &app.strip_hits[host];
+                        let tag = format!("{dpi} dpi {edge:?} {copies} copies, front {front}");
+                        assert_eq!(hit.buttons.len(), hit.panes.len(), "{tag}");
+                        assert!(hit.panes.contains(&members[front]), "{tag}: the front one shows: {:?}", hit.panes);
+                        for r in &hit.buttons {
+                            let (lo, hi) = if edge.vertical() { (r.top(), r.bottom()) } else { (r.left(), r.right()) };
+                            assert!(lo >= -0.5 && hi <= size + 0.5, "{tag}: {r:?} inside the window");
+                            let len = hi - lo;
+                            assert!(len >= (80.0 * k).min(len) - 0.5, "{tag}");
+                        }
+                        let total = members.len();
+                        if total * (80.0 * k) as usize > size as usize {
+                            assert!(hit.buttons.len() < total, "{tag}: a window: {}", hit.buttons.len());
+                        }
+                        if hit.buttons.len() < total {
+                            assert!(hit.buttons.iter().all(|r| (if edge.vertical() { r.height() } else { r.width() }) >= 80.0 * k - 0.5), "{tag}: at least the minimum: {:?}", hit.buttons);
+                        }
+                        if copies == 1 {
+                            assert_eq!(hit.buttons.len(), members.len(), "{tag}: the buttons fit");
+                        }
+                        // Cut names stay apart through their numbers (the top strip lies under the caption's glass:
+                        // nothing drawn).
+                        if edge != Edge::Top {
+                            let cut: Vec<&String> = texts.iter().filter(|t| t.contains('…') && t.starts_with("Вект")).collect();
+                            let mut distinct = cut.clone();
+                            distinct.sort();
+                            distinct.dedup();
+                            assert_eq!(distinct.len(), cut.len(), "{tag}: cut names differ: {cut:?}");
+                            for (p, _) in hit.panes.iter().zip(&hit.buttons).filter(|(p, _)| p.n > 0) {
+                                let suffix = format!(" {}", p.n + 1);
+                                let name = pane_name(*p);
+                                let drawn = texts.iter().any(|t| *t == name || (t.contains('…') && t.ends_with(&suffix)));
+                                assert!(drawn, "{tag}: {name} drawn whole or cut with its number: {texts:?}");
+                            }
+                            if copies >= 5 {
+                                assert!(!cut.is_empty(), "{tag}: some name is cut: {texts:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        crate::dpi::set(96);
+    }
+
+    /// #418: a cut button's tooltip is the full name; a whole one has none.
+    #[test]
+    fn a_cut_strip_button_has_the_full_name_as_its_tooltip() {
+        use crate::docking::Edge;
+        crate::dpi::set(96);
+        let (mut app, ctx, _, host, members) = strip_run(Edge::Bottom, 5, 0, 600.0);
+        let hit = app.strip_hits[host].clone();
+        let at = hit.panes.iter().position(|&p| p == members[3]).expect("a button for the fourth diagram");
+        let target = hit.buttons[at].center();
+        // (The tip's area sizes itself in a frame of its own, so it shows in some frames only: all are collected.)
+        let mut seen = Vec::new();
+        for i in 0..40 {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 600.0))),
+                time: Some(10.0 + f64::from(i) * 0.05),
+                events: vec![egui::Event::PointerMoved(target)],
+                ..Default::default()
+            };
+            let out = ctx.run(raw, |ctx| {
+                app.strips_outer(ctx);
+                app.strip_bottom(ctx);
+            });
+            seen.extend(texts_of(&out));
+        }
+        assert!(seen.contains(&pane_name(members[3])), "the full name shows as the tip: {seen:?}");
+    }
+
+    /// #418: in a window of buttons the wheel over the strip moves the window a button at a time, to reach the hidden
+    /// ones; the window stays while nothing changes, and follows a front pane that moves out of it.
+    #[test]
+    fn the_wheel_moves_the_strips_window_and_a_new_front_pane_brings_it_back() {
+        use crate::docking::Edge;
+        crate::dpi::set(96);
+        let (mut app, ctx, _, host, members) = strip_run(Edge::Bottom, 8, 0, 600.0);
+        let first_shown = |app: &App| app.strip_hits[host].panes[0];
+        let frame = |app: &mut App, events: Vec<egui::Event>| {
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 600.0))), time: Some(ctx.input(|i| i.time) + 0.05), events, ..Default::default() };
+            let _ = ctx.run(raw, |ctx| {
+                app.strips_outer(ctx);
+                app.strip_bottom(ctx);
+            });
+        };
+        assert!(app.strip_hits[host].panes.len() < members.len(), "a window");
+        assert_eq!(first_shown(&app), members[0]);
+        let over = egui::pos2(300.0, 590.0);
+        frame(&mut app, vec![egui::Event::PointerMoved(over)]);
+        frame(&mut app, vec![]);
+        assert_eq!(first_shown(&app), members[0], "nothing moves it");
+        frame(&mut app, vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, -1.0), modifiers: Default::default() }]);
+        frame(&mut app, vec![]);
+        assert_eq!(first_shown(&app), members[1], "one notch: one button");
+        // A front pane out of the window brings the window to it.
+        let last = *members.last().unwrap();
+        app.dispatch(Command::ActivatePane(last));
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![]);
+        assert!(app.strip_hits[host].panes.contains(&last), "{:?}", app.strip_hits[host].panes);
     }
 
     /// A cut tab name keeps the copy's number and cuts the type's words, so copies stay apart: «Векторна діагр… 2»,
