@@ -1223,6 +1223,12 @@ impl App {
         let Some((unit, grab)) = self.dock_drag else { return };
         let (down, pos) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.latest_pos()));
         let down = down || self.dock_drag_hold;
+        // A drag whose button is let go where the main window does not hear it (another program in front, the
+        // capture gone, a dialog up) ends as a release on no marker (#156).
+        if down && self.outside_drag_lost(ctx) {
+            self.outside_drag_abort(ctx, unit);
+            return;
+        }
         // A drag whose pointer leaves the main window takes the group outside (#156, Windows).
         if down {
             self.outside_drag_out(ctx, unit, grab, pos);

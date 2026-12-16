@@ -384,6 +384,19 @@ pub fn move_message(state: &mut Option<MoveLoop>, m: MoveMsg, pointer: egui::Pos
     }
 }
 
+/// An outside window's visible rect on the screen (points): its client and, above it, its title bar — not the
+/// invisible resize border Windows 10 / 11 keep around the left, right and bottom inside the outer rect.
+pub fn visible_rect(outer: Option<egui::Rect>, client: Option<egui::Rect>) -> Option<egui::Rect> {
+    match (outer, client) {
+        (Some(o), Some(c)) => Some(egui::Rect::from_min_max(egui::pos2(c.left(), o.top().min(c.top())), c.max)),
+        (o, c) => c.or(o),
+    }
+}
+
+/// How long the button must have seemed up (or the capture or the focus lost) before a drag ends without its
+/// release: the release itself may still be on its way to the main window.
+pub const DRAG_LOST_S: f64 = 0.25;
+
 /// A caption drag (or a tab pulled out) whose pointer `p` (main window's points) has left the main window's client
 /// `screen` goes outside — never from a maximised main window, which a drag cannot leave (decision 21).
 pub fn leaves_main(p: egui::Pos2, screen: egui::Rect, maximised: bool) -> bool {
@@ -532,6 +545,14 @@ pub struct Outside {
     /// Tests: the markers' windows as last shown by the drag (the main window's points).
     #[cfg(test)]
     pub overlay: Vec<(egui::Rect, Look)>,
+    /// Tests: the outside window under the pointer (Windows' hit test), by its group's own pane.
+    #[cfg(test)]
+    pub under: Option<PaneId>,
+    /// Tests: the mouse as Windows has it says the drag is over (the button up, the capture gone).
+    #[cfg(test)]
+    pub input_lost: bool,
+    /// Since when a drag's input has seemed lost ([`DRAG_LOST_S`]).
+    lost_since: Option<f64>,
 }
 
 impl Outside {
@@ -665,15 +686,25 @@ impl App {
         Some(egui::Rect::from_min_size(client.min - inset, client.size()))
     }
 
-    /// The outside windows' outer rects in the main window's points (this pass's main window): the main window's
-    /// pointer over one of them is over that window, not over what of the main window lies under it. None in an
-    /// outside window's own pass.
+    /// The outside windows' visible rects ([`visible_rect`]) in the main window's points (this pass's main window):
+    /// the main window's pointer over one of them is over that window, not over what of the main window lies under
+    /// it. None in an outside window's own pass.
     pub fn outside_cover(&self, ctx: &egui::Context) -> Vec<egui::Rect> {
         let Some(main) = ctx.input(|i| i.viewport().inner_rect) else { return Vec::new() };
         if self.outside.drawing.is_some() {
             return Vec::new();
         }
-        self.outside.lists.iter().filter_map(|l| l.outer.or(l.client)).map(|r| r.translate(-main.min.to_vec2())).collect()
+        self.outside.lists.iter().filter_map(|l| visible_rect(l.outer, l.client)).map(|r| r.translate(-main.min.to_vec2())).collect()
+    }
+
+    /// The outside window under the pointer, by its group's own pane: the one Windows' hit test finds (the top one
+    /// where windows overlap, none where another program's or the main window is on top). Tests: the stand-in
+    /// named by `Outside::under`.
+    fn outside_under(&self) -> Option<PaneId> {
+        #[cfg(test)]
+        return self.outside.under;
+        #[cfg(not(test))]
+        win::window_under_pointer().and_then(|t| self.outside.head_of(t))
     }
 
     /// The main window's pointer `p` lies over an outside window (a lane or a docked diagram under it takes no
@@ -691,7 +722,9 @@ impl App {
         }
         let (Some(main), Some(p), released) = ctx.input(|i| (i.viewport().inner_rect, i.pointer.latest_pos(), i.pointer.primary_released())) else { return };
         let at = main.min + p.to_vec2();
-        let Some(l) = self.outside.lists.iter().find(|l| l.outer.or(l.client).is_some_and(|o| o.contains(at))) else { return };
+        // The window under the pointer (overlapping outside windows: the top one), not the first in drawing order.
+        let Some(head) = self.outside_under() else { return };
+        let Some(l) = self.outside.lists.iter().find(|l| l.head == Some(head)) else { return };
         let Some(client) = l.client else { return };
         let Some(pane) = l.drop_targets.iter().rev().find(|(_, r)| r.translate(client.min.to_vec2()).contains(at)).map(|x| x.0) else { return };
         let Some(drag) = egui::DragAndDrop::payload::<crate::lanes::ChanDrag>(ctx) else { return };
@@ -721,9 +754,47 @@ impl App {
             win::publish(&self.outside.scene, ctx.pixels_per_point());
         }
         if self.dock_drag.is_none() {
-            (self.outside.drag_out, self.outside.drag_from) = (None, None);
+            (self.outside.drag_out, self.outside.drag_from, self.outside.lost_since) = (None, None, None);
             win::overlay_from_drag_off();
         }
+    }
+
+    /// A caption drag (where outside windows are made) whose button egui still holds must end anyway: a dialog of
+    /// ours or a system dialog came up, or — for [`DRAG_LOST_S`] — the main window lost the focus (Alt+Tab, another
+    /// program in front), or Windows has the button up or the capture elsewhere (released over another program's
+    /// window). Without this the markers' topmost windows would stay over other programs, and an outside window
+    /// would follow the pointer with no button held.
+    pub(super) fn outside_drag_lost(&mut self, ctx: &egui::Context) -> bool {
+        if !self.outside.on || self.dock_drag_hold {
+            return false;
+        }
+        if self.modal_up || self.sysdlg.is_some() {
+            return true;
+        }
+        let focus = ctx.input(|i| i.viewport().focused == Some(false));
+        #[cfg(test)]
+        let input = self.outside.input_lost;
+        #[cfg(not(test))]
+        let input = win::drag_input_lost();
+        if !(focus || input) {
+            self.outside.lost_since = None;
+            return false;
+        }
+        let now = ctx.input(|i| i.time);
+        let since = *self.outside.lost_since.get_or_insert(now);
+        ctx.request_repaint();
+        now - since >= DRAG_LOST_S
+    }
+
+    /// The drag of `unit` ends as a release on no marker though egui still holds the button
+    /// ([`App::outside_drag_lost`]): the group goes where such a release takes it, the markers go, its window no
+    /// longer follows the pointer. (egui's stale button starts no new drag: the caption it was pressed on went when
+    /// the group came off, and egui forgets a press whose widget is gone — the test checks it.)
+    pub(super) fn outside_drag_abort(&mut self, ctx: &egui::Context, unit: PaneId) {
+        win::log(&format!("drag of {unit:?} ended without its release"));
+        self.outside_drag_ended(unit);
+        self.outside_markers(ctx, &[], None, None, &[]);
+        (self.dock_drag, self.outside.lost_since) = (None, None);
     }
 
     /// A caption drag (or a pulled-out tab) of group `unit`, floating in the main window while the button is held:
@@ -1505,6 +1576,36 @@ mod win {
         rect_of(&r)
     }
 
+    /// The outside window under the pointer by Windows' hit test (its top-level window), as its token; none when
+    /// the window there is not one of them.
+    pub fn window_under_pointer() -> Option<u64> {
+        let p = cursor();
+        // SAFETY: plain queries.
+        let root = unsafe {
+            let h = wm::WindowFromPoint(windows_sys::Win32::Foundation::POINT { x: p.x as i32, y: p.y as i32 });
+            if h.is_null() {
+                return None;
+            }
+            wm::GetAncestor(h, wm::GA_ROOT) as isize
+        };
+        WINS.with(|w| w.borrow().iter().find(|(_, x)| *x == root).map(|(t, _)| *t))
+    }
+
+    /// Windows says a drag of the main window is over: the primary button (the right one with the buttons
+    /// swapped) is up, or the main window no longer holds the capture.
+    pub fn drag_input_lost() -> bool {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetCapture, VK_LBUTTON, VK_RBUTTON};
+        let main = main();
+        if main.is_null() {
+            return false;
+        }
+        // SAFETY: plain queries.
+        unsafe {
+            let vk = if wm::GetSystemMetrics(wm::SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
+            GetAsyncKeyState(i32::from(vk)) >= 0 || GetCapture() != main
+        }
+    }
+
     /// The window of `token` moved so that its corner is at the screen pointer less `grab` (pixels).
     pub fn follow(token: u64, grab: egui::Vec2) {
         let Some(h) = hwnd_of(token) else { return };
@@ -1928,6 +2029,14 @@ mod win {
         false
     }
     pub fn publish(_: &super::DropScene, _: f32) {}
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn window_under_pointer() -> Option<u64> {
+        None
+    }
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn drag_input_lost() -> bool {
+        false
+    }
     pub fn follow(_: u64, _: egui::Vec2) {}
     pub fn overlay_from_drag(_: &[(egui::Rect, super::Look)], _: f32) {}
     pub fn overlay_from_drag_off() {}
@@ -2879,6 +2988,7 @@ mod tests {
         w.idle(2);
         let p = freq.center();
         assert!(w.app.over_outside(&w.ctx, p), "the pointer is over the outside window");
+        w.app.outside.under = Some(PaneId::VECTOR);
         let serial = w.app.active_doc().unwrap().serial;
         let flags = |w: &W| (w.app.active_doc().unwrap().chans[0].on_vector, w.app.active_doc().unwrap().chans[0].on_freq);
         assert_eq!(flags(&w), (false, false));
@@ -2919,6 +3029,113 @@ mod tests {
         w.idle(1);
         let d = w.app.active_doc().unwrap();
         assert!(!d.set.modified && d.selection == selection, "no lane took the channel (no combine, no move)");
+    }
+
+    /// Important 2 (round 2): two outside windows overlap where the channels are let go: the one Windows finds
+    /// under the pointer (the top one) takes them, whatever order the windows were drawn in; over neither of ours
+    /// (another window on top) none does.
+    #[test]
+    fn overlapping_outside_windows_the_one_under_the_pointer_takes_the_channels() {
+        let mut w = W::new(true, true);
+        w.double_click_caption(PaneId::FREQUENCY);
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.panes.activate(PaneId::VECTOR);
+        w.idle(2);
+        assert_eq!(w.app.outside.shown, vec![PaneId::VECTOR, PaneId::FREQUENCY], "the vector window drawn first");
+        let main = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(1320.0, 860.0));
+        w.main.inner_rect = Some(main);
+        // Both windows' clients at the same place on the screen: their diagrams overlap.
+        let at = Rect::from_min_size(Pos2::new(300.0, 200.0), Vec2::new(400.0, 300.0));
+        for head in [PaneId::VECTOR, PaneId::FREQUENCY] {
+            let info = &mut w.stand_in(head).3;
+            (info.inner_rect, info.outer_rect) = (Some(at), Some(Rect::from_min_max(at.min - Vec2::new(8.0, 31.0), at.max + Vec2::new(8.0, 8.0))));
+        }
+        w.idle(2);
+        let target = |w: &W, head: PaneId| w.app.outside.lists.iter().find(|l| l.head == Some(head)).and_then(|l| l.drop_targets.iter().find(|(p, _)| *p == head)).expect("its diagram takes drops").1;
+        let (tv, tf) = (target(&w, PaneId::VECTOR), target(&w, PaneId::FREQUENCY));
+        let common = tv.intersect(tf);
+        assert!(common.is_positive(), "the diagrams overlap: {tv:?} {tf:?}");
+        let p = at.min + common.center().to_vec2() - main.min.to_vec2();
+        let serial = w.app.active_doc().unwrap().serial;
+        let flags = |w: &W| (w.app.active_doc().unwrap().chans[0].on_vector, w.app.active_doc().unwrap().chans[0].on_freq);
+        let drop = |w: &mut W| {
+            egui::DragAndDrop::set_payload(&w.ctx, crate::lanes::ChanDrag { chans: vec![0], computed: vec![], doc: serial });
+            w.run(vec![egui::Event::PointerMoved(p)]);
+            w.run(vec![press(p, egui::PointerButton::Primary, false)]);
+            w.idle(1);
+        };
+        // Another program's window on top: nothing.
+        w.app.outside.under = None;
+        drop(&mut w);
+        assert_eq!(flags(&w), (false, false), "not one of ours under the pointer");
+        // The frequency window on top (drawn second, so not the first found by its rect).
+        w.app.outside.under = Some(PaneId::FREQUENCY);
+        drop(&mut w);
+        assert_eq!(flags(&w), (false, true), "the frequency window is the one under the pointer");
+        w.app.outside.under = Some(PaneId::VECTOR);
+        drop(&mut w);
+        assert_eq!(flags(&w), (true, true), "now the vector window");
+    }
+
+    /// Minor 3 (round 2): an outside window covers the main window by its client and its title bar, not by the
+    /// invisible resize border around them.
+    #[test]
+    fn an_outside_windows_visible_rect_leaves_out_the_resize_border() {
+        let client = Rect::from_min_max(Pos2::new(108.0, 81.0), Pos2::new(608.0, 581.0));
+        let outer = Rect::from_min_max(Pos2::new(100.0, 50.0), Pos2::new(616.0, 589.0));
+        assert_eq!(visible_rect(Some(outer), Some(client)), Some(Rect::from_min_max(Pos2::new(108.0, 50.0), Pos2::new(608.0, 581.0))));
+        assert_eq!(visible_rect(None, Some(client)), Some(client));
+        assert_eq!(visible_rect(Some(outer), None), Some(outer));
+    }
+
+    /// Important 3 (round 2): a drag whose button is let go where the main window does not hear it (Windows has
+    /// the button up or the capture elsewhere, or the main window lost the focus) ends after a moment as a release
+    /// on no marker: taken outside, it stays there, its markers go and it no longer follows the pointer; one still
+    /// inside is back where it was; egui's stale button starts no new drag. A dialog coming up ends it at once.
+    #[test]
+    fn a_drag_whose_release_never_comes_ends_as_a_release_on_no_marker() {
+        let mut w = W::new(true, false);
+        w.press_caption(PaneId::VECTOR);
+        w.move_to(Pos2::new(-40.0, 300.0));
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside);
+        assert!(!w.app.outside.overlay.is_empty(), "markers shown");
+        // The button let go over another program's window: Windows knows, egui does not.
+        w.app.outside.input_lost = true;
+        w.idle(1);
+        assert!(w.app.dock_drag.is_some(), "not at once: the release may still be on its way");
+        w.idle(8);
+        assert_eq!((w.app.dock_drag, w.app.outside.drag_out), (None, None), "ended");
+        assert!(w.app.outside.overlay.is_empty(), "the markers taken down");
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "it had left: it stays outside");
+        let rect = w.app.docks[PaneId::VECTOR].float_rect;
+        w.app.outside.input_lost = false;
+        // Back over the main window, egui still holding the button: no following, no new drag from a caption.
+        let freq = w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked");
+        w.move_to(Pos2::new(freq.left() + 60.0, freq.top() + 8.0));
+        w.move_to(Pos2::new(400.0, 500.0));
+        assert_eq!((w.app.dock_drag, w.app.docks[PaneId::VECTOR].float_rect, w.app.docks[PaneId::FREQUENCY].place), (None, rect, Place::Docked), "nothing follows, nothing starts");
+        w.release(Pos2::new(400.0, 500.0));
+        // The main window loses the focus during a drag still inside it: back where it was.
+        let mut w = W::new(true, false);
+        w.press_caption(PaneId::VECTOR);
+        w.move_to(Pos2::new(600.0, 600.0));
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
+        w.main.focused = Some(false);
+        w.idle(8);
+        assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.dock_drag), (Place::Docked, None), "focus lost: back where it was");
+        w.main.focused = Some(true);
+        // Back with egui still holding the button pressed on that caption: it does not come off again.
+        w.move_to(Pos2::new(620.0, 640.0));
+        w.idle(2);
+        assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.dock_drag), (Place::Docked, None), "the stale button drags nothing");
+        w.release(Pos2::new(620.0, 640.0));
+        // A dialog of ours comes up: at once.
+        w.press_caption(PaneId::VECTOR);
+        w.move_to(Pos2::new(-40.0, 300.0));
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside);
+        w.app.color_dialog = Some(egui::Color32::RED);
+        w.idle(2);
+        assert_eq!((w.app.dock_drag, w.app.docks[PaneId::VECTOR].place), (None, Place::Outside), "a dialog ends the drag");
     }
 }
 
