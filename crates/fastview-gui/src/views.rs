@@ -289,7 +289,9 @@ impl App {
                 // pointer is (the drag has not yet reached egui's own
                 // click-or-drag decision).
                 Place::Docked if act.armed => {
+                    let before = self.docks[unit].float_rect;
                     if self.docks[unit].drag_detach(press, now, pane, origin) {
+                        self.outside_drag_began(unit, before);
                         // A group beside it takes its slot.
                         self.dock_leave(unit);
                         let r = self.docks[unit].float_at(origin);
@@ -593,6 +595,7 @@ impl App {
         let origin = Self::float_origin(ctx);
         let grab = crate::docking::tab_float_grab();
         let size = self.docks[pulled].float_at(origin).size();
+        self.outside_drag_began(pulled, self.docks[pulled].float_rect);
         self.docks.float_tab(pulled, v.unit, next, egui::Rect::from_min_size(now - grab, size));
         self.dock_drag = Some((pulled, grab));
     }

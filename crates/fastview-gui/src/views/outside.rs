@@ -524,6 +524,9 @@ pub struct Outside {
     started: bool,
     /// The group a caption drag took outside while the button is still held: its window follows the pointer.
     pub drag_out: Option<PaneId>,
+    /// The group a drag began floating and its recent floating rect before (given back when the drag ends where it
+    /// began: the drag's own rect is no place the group was).
+    drag_from: Option<(PaneId, Option<egui::Rect>)>,
     /// The markers' scene as the last main-window pass laid it out (an outside window's move loop reads it).
     scene: DropScene,
     /// Tests: the markers' windows as last shown by the drag (the main window's points).
@@ -718,7 +721,7 @@ impl App {
             win::publish(&self.outside.scene, ctx.pixels_per_point());
         }
         if self.dock_drag.is_none() {
-            self.outside.drag_out = None;
+            (self.outside.drag_out, self.outside.drag_from) = (None, None);
             win::overlay_from_drag_off();
         }
     }
@@ -756,13 +759,24 @@ impl App {
         }
     }
 
+    /// A drag of group `unit` floated it (a caption drag past the drag distance, a tab pulled out); `before` its
+    /// recent floating rect until then.
+    pub(super) fn outside_drag_began(&mut self, unit: PaneId, before: Option<egui::Rect>) {
+        self.outside.drag_from = Some((unit, before));
+    }
+
     /// A drag released over no marker: where outside windows are made, a group that never left the main window
-    /// is back where it was (docked, or a tab of its group: its place there is kept while it floats); one that left
-    /// it stays an outside window. Elsewhere it floats where it was dropped.
+    /// is back where it was (docked, or a tab of its group: its place there is kept while it floats), with the
+    /// recent floating rect it had (a later double click opens its window there, or over its docked rect); one
+    /// that left it stays an outside window. Elsewhere it floats where it was dropped.
     pub(super) fn outside_drag_ended(&mut self, unit: PaneId) {
         self.outside.drag_out = None;
+        let from = self.outside.drag_from.take();
         if self.outside.on && self.docks[unit].place == Place::Floating {
             self.docks[unit].place = Place::Docked;
+            if let Some((u, before)) = from.filter(|f| f.0 == unit) {
+                self.docks[u].float_rect = before;
+            }
         }
     }
 
@@ -2756,8 +2770,12 @@ mod tests {
         assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating, "the pointer below the window (the taskbar): still inside");
         w.release(Pos2::new(600.0, 900.0));
         assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "back where it was");
+        assert_eq!(w.app.docks[PaneId::VECTOR].float_rect, None, "with the floating rect it had (none): the drag's is no place it was");
+        let docked = w.app.dock_rects.at(PaneId::VECTOR).expect("docked");
         w.double_click_caption(PaneId::VECTOR);
         assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "the double click goes outside");
+        let r = w.app.docks[PaneId::VECTOR].float_rect.expect("its window's rect");
+        assert!((r.min.y - docked.top()).abs() < 60.0 && (r.min.x - docked.left()).abs() < 60.0, "over its docked rect, not where the drag was let go: {r:?} {docked:?}");
     }
 
     /// A drag that took its group outside and comes back over the main window shows the markers in their own
