@@ -729,9 +729,9 @@ with several diagrams of one type (#156; the design:
   system one coming up there, brings the main window with its menus and dialogs above it (a press that starts a drag
   does not, so channels can still be dragged onto it); closed with the program. Its title bar is white whatever the
   Windows theme. Its «✕» (or Alt+F4) closes its front diagram as the diagram's own «✕» does (#426). A double click on a
-  diagram's caption or tab counts only when both clicks land on the same one. The title bar's double click takes a
-  docked diagram out and, on an outside one, docks it back where it was (instead of maximising it); on a maximised
-  outside window it restores its size, as Windows does, and a further double click docks it. The pane menu's «Плавающее»
+  diagram's caption or tab counts only when both clicks land on the same one. A double click on a docked diagram's
+  caption takes it out; on an outside window's title bar it docks it back where it was (instead of maximising it); on a
+  maximised outside window it restores its size, as Windows does, and a further double click docks it. The pane menu's «Плавающее»
   does the first. Dragging a diagram's caption or tab out of the main window makes it a window under the pointer that
   follows it until the button is let go (a drag cannot leave a maximised main window: the double click takes the diagram
   out). Dragging an outside window back by its title bar shows the docking markers over the main window, as small

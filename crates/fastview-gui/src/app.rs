@@ -2834,10 +2834,10 @@ impl App {
             // tab comes to the front only when no other tab of its group
             // shows; hiding the front tab brings the nearest visible one on
             // its right in the strip, else on its left (`0x10067f1f`).
-            // The type's first diagram.
             Command::TogglePane(kind) => {
-                // The type's button (#156, decision 15): on while any diagram of the type shows; a click hides
-                // them all, or shows them all (the first and every copy) when none shows.
+                // Every diagram of the type at once (kept for the tests and `FV_OUTSIDE_STRESS`; the ribbon's
+                // button is `DiagramButton`, #426): while any shows it hides them all, else it shows them all (the
+                // first and every copy).
                 let all = self.pane_ids(kind);
                 if self.pane_checked(kind) {
                     for p in all {

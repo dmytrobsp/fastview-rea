@@ -715,7 +715,8 @@ impl App {
     }
 
     /// `FV_OUTSIDE_STRESS=n` (a clone's check of window recreation): every sixth pass the vector group goes out or
-    /// back, n times each way, then, outside, its diagrams are hidden and shown by the ribbon's toggles n times,
+    /// back, n times each way, then, outside, its diagrams are hidden and shown n times by the pane toggle command
+    /// (`TogglePane`, kept for this and the tests; the ribbon's buttons are `DiagramButton`),
     /// the language switched each time (the title follows by command, nothing recreates). The process's handles,
     /// USER / GDI objects and private bytes are logged before and after.
     fn outside_stress(&mut self, ctx: &egui::Context) {
@@ -1347,7 +1348,8 @@ pub fn dialog_owner(active: isize) -> isize {
 
 #[cfg(windows)]
 mod win {
-    //! The Win32 side: finding an outside window, owning it by the main window, its subclass, enabling.
+    //! The Win32 side: finding an outside window (a full window, not owned by the main one, #423), its title bar,
+    //! its subclass, enabling.
 
     use super::{react, Ev, KeyCounts};
     use eframe::egui;
