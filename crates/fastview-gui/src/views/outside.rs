@@ -592,6 +592,9 @@ pub struct Outside {
     /// Tests: the groups whose windows came forward, in order.
     #[cfg(test)]
     pub brought: Vec<PaneId>,
+    /// The visor keys pressed in the outside windows in this pass, each with its modifiers: the active record's
+    /// view takes them later in the pass as its own (decision 8, [`crate::lanes::visor_key_presses`]).
+    pub visor_keys: Vec<(egui::Key, egui::Modifiers)>,
 }
 
 impl Outside {
@@ -703,6 +706,7 @@ impl App {
     /// raises the main window above the windows shown so far (one this click makes comes above it, #423).
     pub(super) fn outside_begin_pass(&mut self, ctx: &egui::Context) {
         self.outside.shown_before = std::mem::take(&mut self.outside.shown);
+        self.outside.visor_keys.clear();
         if raise_main(!self.outside.shown_before.is_empty(), ctx.input(|i| i.pointer.any_click()), false) {
             self.outside_raise_main();
         }
@@ -711,7 +715,8 @@ impl App {
     }
 
     /// `FV_OUTSIDE_STRESS=n` (a clone's check of window recreation): every sixth pass the vector group goes out or
-    /// back, n times each way, then, outside, its diagrams are hidden and shown by the ribbon's toggles n times,
+    /// back, n times each way, then, outside, its diagrams are hidden and shown n times by the pane toggle command
+    /// (`TogglePane`, kept for this and the tests; the ribbon's buttons are `DiagramButton`),
     /// the language switched each time (the title follows by command, nothing recreates). The process's handles,
     /// USER / GDI objects and private bytes are logged before and after.
     fn outside_stress(&mut self, ctx: &egui::Context) {
@@ -1160,6 +1165,11 @@ impl App {
         let kept = cctx.input_mut(|i| crate::winkeys::correct(&mut i.events, counts, edit));
         if !self.modal_up && self.print.preview.is_none() {
             self.handle_keys_with(cctx, kept);
+            // The visor keys go to the active record's view, as if it had the focus (decision 8): not while a text
+            // field or a circle / differential property grid has it.
+            if !edit && !matches!(self.copy_focus, crate::app::CopyFocus::Grid(_)) {
+                self.outside.visor_keys.extend(crate::lanes::visor_key_presses(cctx));
+            }
         }
         let root_lists = self.take_lists();
         self.outside.drawing = Some(head);
@@ -1338,7 +1348,8 @@ pub fn dialog_owner(active: isize) -> isize {
 
 #[cfg(windows)]
 mod win {
-    //! The Win32 side: finding an outside window, owning it by the main window, its subclass, enabling.
+    //! The Win32 side: finding an outside window (a full window, not owned by the main one, #423), its title bar,
+    //! its subclass, enabling.
 
     use super::{react, Ev, KeyCounts};
     use eframe::egui;
@@ -2481,6 +2492,112 @@ mod tests {
         w.idle(1);
         assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.docks[PaneId::VECTOR].float_rect), (Place::Floating, rect));
         assert!(w.ctx.memory(|m| m.area_rect(super::super::floating_pane_id(w.app.insts[PaneId::VECTOR].uid))).is_some());
+    }
+
+    fn arrow(k: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    /// The vector group outside, its diagram clicked (the copy focus), the record's view at 1 sample to 25 px from
+    /// its start with В1 and В2 shown at `v1` / `v2`.
+    fn outside_diagram_focused(v1: usize, v2: usize) -> W {
+        let mut w = W::new(true, true);
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.panes.activate(PaneId::VECTOR);
+        w.idle(2);
+        let canvas = w.canvas(PaneId::VECTOR, PaneId::VECTOR);
+        w.child(click(canvas.center(), egui::PointerButton::Primary));
+        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
+        let d = w.app.active_doc_mut().unwrap();
+        (d.xscale, d.first, d.main_cursor, d.aux_cursor, d.v_shown, d.v1_placed) = (Some(1.0), 0, v1, v2, [true, true, false], true);
+        w.idle(2);
+        w
+    }
+
+    /// Decision 8: with an outside diagram window focused the visor keys act on the active record's view exactly as
+    /// with the view focused — В1 a sample per →, the view following it a step past its right edge (#425), Ctrl+→
+    /// for В2 — and raise no window (#423). Before, they did nothing there.
+    #[test]
+    fn the_visor_keys_act_on_the_view_from_an_outside_window() {
+        let none = egui::Modifiers::NONE;
+        let mut out = outside_diagram_focused(3, 6);
+        // The same with the view focused, the group outside as well (the same view's width).
+        let mut view = outside_diagram_focused(3, 6);
+        view.app.copy_focus = CopyFocus::View;
+        let raised = out.app.outside.raised;
+        let at = |w: &W| (w.app.active_doc().unwrap().main_cursor, w.app.active_doc().unwrap().first);
+        let mut scrolled = false;
+        for step in 0..80 {
+            let before = at(&out);
+            out.child(vec![arrow(egui::Key::ArrowRight, none)]);
+            view.run(vec![arrow(egui::Key::ArrowRight, none)]);
+            assert_eq!(at(&out).0, before.0 + 1, "step {step}: one sample");
+            assert_eq!(at(&out), at(&view), "step {step}: as the view's own key");
+            scrolled |= at(&out).1 != before.1;
+        }
+        assert!(scrolled && at(&out).1 > 0, "the view followed the visor past its edge");
+        assert_eq!(out.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "the diagram keeps the focus");
+        let v2 = out.app.active_doc().unwrap().aux_cursor;
+        out.child(vec![arrow(egui::Key::ArrowRight, egui::Modifiers::CTRL)]);
+        assert_eq!(out.app.active_doc().unwrap().aux_cursor, v2 + 1, "Ctrl+→: В2");
+        out.child(vec![arrow(egui::Key::ArrowLeft, egui::Modifiers::ALT)]);
+        assert_eq!(out.app.active_doc().unwrap().main_cursor, at(&view).0, "Alt+← is a WM_SYSKEYDOWN");
+        assert_eq!(out.app.outside.raised, raised, "a key raises no window");
+    }
+
+    /// Review of final-fixes-2, Minor 4: a text field (any focused widget) in the outside window keeps the arrows;
+    /// with two tab groups the keys from an outside window move the active group's record only.
+    #[test]
+    fn outside_visor_keys_stop_at_a_text_field_and_reach_the_active_group_only() {
+        let none = egui::Modifiers::NONE;
+        let mut w = outside_diagram_focused(3, 6);
+        w.stand_in(PaneId::VECTOR).1.memory_mut(|m| m.request_focus(egui::Id::new("a text field")));
+        w.child(vec![arrow(egui::Key::ArrowRight, none)]);
+        assert_eq!(w.app.active_doc().unwrap().main_cursor, 3, "a text field has the focus");
+        w.stand_in(PaneId::VECTOR).1.memory_mut(|m| m.surrender_focus(egui::Id::new("a text field")));
+        w.child(vec![arrow(egui::Key::ArrowRight, none)]);
+        assert_eq!(w.app.active_doc().unwrap().main_cursor, 4, "no text field: the view's key");
+        // Two tab groups, the demo record in each.
+        w.app.dispatch(Command::Demo);
+        w.idle(2);
+        w.app.new_group_after(1, 0, true);
+        w.idle(3);
+        let a = w.app.active.expect("an active record");
+        let o = 1 - a;
+        assert_ne!(w.app.docs[a].mdi_group, w.app.docs[o].mdi_group);
+        let d = &mut w.app.docs[o];
+        (d.xscale, d.first, d.main_cursor, d.v_shown, d.v1_placed) = (Some(1.0), 0, 3, [true, true, false], true);
+        w.idle(2);
+        let (ca, other) = (w.app.docs[a].main_cursor, (w.app.docs[o].main_cursor, w.app.docs[o].first));
+        w.app.copy_focus = CopyFocus::Diagram(PaneId::VECTOR);
+        for _ in 0..5 {
+            w.child(vec![arrow(egui::Key::ArrowRight, none)]);
+        }
+        assert_eq!(w.app.docs[a].main_cursor, ca + 5, "the active group's record");
+        assert_eq!((w.app.docs[o].main_cursor, w.app.docs[o].first), other, "the other group's record stays");
+    }
+
+    /// The visor keys from an outside window stop at a property grid with the focus there; a docked diagram with the
+    /// focus takes none (as the original: the view's WM_KEYDOWN only).
+    #[test]
+    fn a_focused_grid_outside_or_a_docked_diagram_takes_no_visor_key() {
+        let none = egui::Modifiers::NONE;
+        let mut w = outside_diagram_focused(3, 6);
+        w.app.copy_focus = CopyFocus::Grid(PaneId::CIRCLE);
+        w.child(vec![arrow(egui::Key::ArrowRight, none)]);
+        assert_eq!(w.app.active_doc().unwrap().main_cursor, 3, "a property grid's focus");
+        w.app.outside.push(PaneId::VECTOR, Ev::DockBack);
+        w.idle(3);
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked);
+        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("docked, drawn").1;
+        w.run(click(canvas.center(), egui::PointerButton::Primary));
+        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
+        w.run(vec![arrow(egui::Key::ArrowRight, none)]);
+        w.idle(1);
+        assert_eq!(w.app.active_doc().unwrap().main_cursor, 3, "a docked diagram's focus");
+        w.app.copy_focus = CopyFocus::View;
+        w.run(vec![arrow(egui::Key::ArrowRight, none)]);
+        assert_eq!(w.app.active_doc().unwrap().main_cursor, 4, "the view's own");
     }
 
     /// Decision 8: the program's shortcuts run on an outside window's input (Ctrl+C as egui-winit sends it).

@@ -1573,6 +1573,12 @@ impl Doc {
         (self.rx_pairs, self.dif_pairs) = (rx, dif);
     }
 
+    /// The names the diagrams know the channels by: the analog channels' ids and the formula channels' names, in
+    /// order.
+    pub fn chan_names(&self) -> (Vec<String>, Vec<String>) {
+        (self.osc.analog.iter().map(|c| c.id.clone()).collect(), self.computed.iter().map(|c| c.name.clone()).collect())
+    }
+
     fn pair_names(&self) -> std::collections::HashSet<&str> {
         self.osc.analog.iter().map(|c| c.id.as_str()).chain(self.computed.iter().map(|c| c.name.as_str())).collect()
     }
@@ -2834,10 +2840,10 @@ impl App {
             // tab comes to the front only when no other tab of its group
             // shows; hiding the front tab brings the nearest visible one on
             // its right in the strip, else on its left (`0x10067f1f`).
-            // The type's first diagram.
             Command::TogglePane(kind) => {
-                // The type's button (#156, decision 15): on while any diagram of the type shows; a click hides
-                // them all, or shows them all (the first and every copy) when none shows.
+                // Every diagram of the type at once (kept for the tests and `FV_OUTSIDE_STRESS`; the ribbon's
+                // button is `DiagramButton`, #426): while any shows it hides them all, else it shows them all (the
+                // first and every copy).
                 let all = self.pane_ids(kind);
                 if self.pane_checked(kind) {
                     for p in all {
@@ -3597,21 +3603,31 @@ impl App {
 
     /// 57643 (`0x454640`): the current record goes to redo, the top of undo
     /// is restored. No modified mark or recompute of formulas.
+    /// A rename is no undo step, but the snapshot holds the names: one restored across a rename takes it back (or
+    /// does it again), and what named the channel on the diagrams follows ([`App::carry_restored_names`]).
     pub fn undo(&mut self) {
-        let Some(d) = self.active_doc_mut() else { return };
+        let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
+        let d = &mut self.docs[ai];
         let Some(snap) = d.undo.pop() else { return };
         let cur = Self::snapshot_of_doc(d);
         d.redo.push(cur);
+        let before = d.chan_names();
         Self::restore(d, snap);
+        let after = d.chan_names();
+        self.carry_restored_names(ai, before, after);
     }
 
     /// 57644 (`0x4548d0`), the mirror of [`App::undo`].
     pub fn redo(&mut self) {
-        let Some(d) = self.active_doc_mut() else { return };
+        let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
+        let d = &mut self.docs[ai];
         let Some(snap) = d.redo.pop() else { return };
         let cur = Self::snapshot_of_doc(d);
         d.undo.push(cur);
+        let before = d.chan_names();
         Self::restore(d, snap);
+        let after = d.chan_names();
+        self.carry_restored_names(ai, before, after);
     }
 
     /// Append computed channels to the active record, evaluated in order in

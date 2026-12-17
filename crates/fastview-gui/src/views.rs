@@ -1429,9 +1429,9 @@ impl App {
     }
 
     /// The MDI area: what the docking panes and bars leave (under the
-    /// ribbon, beside the diagrams — seen on the VM). The tab strip
-    /// (20 px on a light band, 1 px edge) sits inside it, and the active
-    /// document is framed 2 px in its tab's colour.
+    /// ribbon, beside the diagrams — seen on the VM). Each tab group's
+    /// strip sits inside it over its view; no frame in the tab's colour
+    /// (#407).
     fn view_oscillogram(&mut self, ctx: &egui::Context) {
         let pal = crate::theme::palette();
         // With no document the MDI client shows its own colour, nothing else.

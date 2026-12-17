@@ -2312,27 +2312,23 @@ impl App {
                 }
             }
         }
-        // Keys (`0x45f490`, the view's WM_KEYDOWN — so only while the view
-        // has the focus, and never with Alt, a WM_SYSKEYDOWN): ←/→ move В1
-        // (Ctrl: В2) a sample, ↑/↓ move ГВ1 (Ctrl: ГВ2) a pixel; the setter
-        // (`0x492f20`) shows the визир. Ours caps → at N − 1 (the original
-        // at N, `0x45f52f`, a sample past the data).
-        let view_keys = self.copy_focus == crate::app::CopyFocus::View;
+        // Keys (`0x45f490`, the view's WM_KEYDOWN — so in the main window only
+        // while the view has the focus, and never with Alt, a WM_SYSKEYDOWN):
+        // ←/→ move В1 (Ctrl: В2) a sample, ↑/↓ move ГВ1 (Ctrl: ГВ2) a pixel;
+        // the setter (`0x492f20`) shows the визир. Ours caps → at N − 1 (the
+        // original at N, `0x45f52f`, a sample past the data).
+        // An outside diagram window with the focus hands its presses here, taken in its pass earlier in this frame
+        // (#156, decision 8): the active record's view takes them as its own. A docked diagram with the focus takes
+        // none (as the original).
+        let outside_keys = if self.view_in_front { std::mem::take(&mut self.outside.visor_keys) } else { Vec::new() };
+        let view_keys = self.copy_focus == crate::app::CopyFocus::View && !ui.ctx().wants_keyboard_input();
         let popup_up = self.pane_menu.is_some() || self.diag.menu.is_some();
-        if view_keys && self.view_in_front && !menu_busy && !popup_up && !ui.ctx().wants_keyboard_input() && self.rename_edit.is_none() && !self.modal_up {
-            // Each press is a WM_KEYDOWN, with the modifiers it came with
-            // (several in one slow frame each move; Ctrl may be up again
-            // by the frame's end).
-            use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp};
-            let keys: Vec<(egui::Key, egui::Modifiers)> = ui.input(|i| {
-                i.events
-                    .iter()
-                    .filter_map(|e| match e {
-                        egui::Event::Key { key: k @ (ArrowLeft | ArrowRight | ArrowUp | ArrowDown), pressed: true, modifiers, .. } if !modifiers.alt => Some((*k, *modifiers)),
-                        _ => None,
-                    })
-                    .collect()
-            });
+        if (view_keys || !outside_keys.is_empty()) && self.view_in_front && !menu_busy && !popup_up && self.rename_edit.is_none() && !self.modal_up {
+            use egui::Key::{ArrowDown, ArrowLeft, ArrowRight};
+            let mut keys = outside_keys;
+            if view_keys {
+                keys.extend(visor_key_presses(ui.ctx()));
+            }
             let mut cur = [None::<i64>; 2];
             // The view follows the visor like a text caret (#425): one step past the edge it left, the visor on the
             // last whole column / the first drawn one (the sample on `first` itself is not drawn, the painter's quirk).
@@ -2758,11 +2754,15 @@ impl App {
             // as after a rename in «Каналы» (L9.227).
             let recs: Vec<_> = d.comments.iter().map(|c| d.comment_rec(c)).collect();
             d.ensure_name_raw();
-            d.osc.analog[i].id = crate::chandlg::shown_after_rename(d, key, text);
+            let new = crate::chandlg::shown_after_rename(d, key, text);
+            let old = std::mem::replace(&mut d.osc.analog[i].id, new.clone());
             d.mark_alias(key, !text.is_empty());
             d.comments = recs.iter().map(|r| d.comment_of(r)).collect();
+            // Every diagram keeps it under its new name: №1's pairs, the angle references, the copies' choices
+            // (#156: all diagrams equal).
+            self.rename_channel(ai, &old, &new);
         }
-        d.set.modified = true;
+        self.docs[ai].set.modified = true;
         // The rename `0x465df0` ends in the refresh-all (`0x46607c`).
         self.refresh_blocks();
     }
@@ -3364,6 +3364,22 @@ fn time_axis_menu(ui: &mut egui::Ui, unit: TimeUnit, grid: bool, band: bool, pic
     if menu_check(ui, &tr("rmenu-diff-band"), ItemState { enabled: true, checked: band }) {
         pick(MenuCmd::DiffBand);
     }
+}
+
+/// The visor keys pressed this pass in `ctx`'s window (the view's own, or an outside diagram window's): ←/→/↑/↓,
+/// each press a WM_KEYDOWN with the modifiers it came with (several in one slow frame each move; Ctrl may be up
+/// again by the frame's end), never with Alt (a WM_SYSKEYDOWN).
+pub fn visor_key_presses(ctx: &egui::Context) -> Vec<(egui::Key, egui::Modifiers)> {
+    use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp};
+    ctx.input(|i| {
+        i.events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::Key { key: k @ (ArrowLeft | ArrowRight | ArrowUp | ArrowDown), pressed: true, modifiers, .. } if !modifiers.alt => Some((*k, *modifiers)),
+                _ => None,
+            })
+            .collect()
+    })
 }
 
 /// MENU 563 (a comment under the pointer), relabelled by the comment's kind
@@ -6110,6 +6126,118 @@ mod menu_tests {
         h.frame(vec![rk(egui::Key::Enter, true)]);
         h.frame(vec![rk(egui::Key::Enter, false)]);
         h.frame(vec![]);
+    }
+
+    /// Review of 0.9.0, Minor 3: a channel renamed in its lane keeps its place on every copy — a vector copy's choice
+    /// and a circle copy's pair follow the new name. Before, it left the copies (№1 kept it).
+    #[test]
+    fn a_lane_rename_keeps_the_channel_on_every_copy() {
+        use crate::app::Pane;
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let (a, b) = (h.doc().osc.analog[0].id.clone(), h.doc().osc.analog[1].id.clone());
+        let (v, c) = (h.app.add_copy(Pane::Vector), h.app.add_copy(Pane::Circle));
+        h.app.choice_mut(v).unwrap().on.insert(a.clone(), true);
+        h.app.choice_mut(c).unwrap().rx_pairs.push(crate::diagram::ChanPair::new(a.clone(), b.clone()));
+        open_rename(&mut h, 0);
+        h.frame(vec![]);
+        type_and_enter(&mut h, "Qz");
+        let new = "Qz".to_string();
+        assert_eq!(h.doc().osc.analog[0].id, new);
+        assert!(h.app.shown(v).unwrap().analog(0), "the vector copy still shows it");
+        let pairs: Vec<(String, String)> = h.app.choice_mut(c).unwrap().rx_pairs.iter().map(|p| (p.a.clone(), p.b.clone())).collect();
+        assert_eq!(pairs, [(new, b)], "the circle copy's pair names it");
+    }
+
+    /// A channel renamed in its lane stays in diagram №1's pairs (the record's own R/X and differential pairs) and
+    /// in every diagram's vector angle reference, №1's and a copy's, as after a code page switch. Before, the
+    /// record's pairs naming it were dropped and the angle references named no channel.
+    #[test]
+    fn a_lane_rename_keeps_no1s_pairs_and_the_angle_references() {
+        use crate::app::{Pane, PaneId};
+        use crate::diagram::ChanPair;
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let (a, b) = (h.doc().osc.analog[0].id.clone(), h.doc().osc.analog[1].id.clone());
+        let v = h.app.add_copy(Pane::Vector);
+        let d = h.app.active_doc_mut().unwrap();
+        (d.rx_pairs, d.dif_pairs) = (vec![ChanPair::new(a.clone(), b.clone())], vec![ChanPair::new(b.clone(), a.clone())]);
+        for p in [PaneId::VECTOR, v] {
+            h.app.opts_mut(p).vec_angle_ref = Some(a.clone());
+        }
+        open_rename(&mut h, 0);
+        h.frame(vec![]);
+        type_and_enter(&mut h, "Qz");
+        let new = "Qz".to_string();
+        assert_eq!(h.doc().osc.analog[0].id, new);
+        assert_eq!((h.doc().rx_pairs.clone(), h.doc().dif_pairs.clone()), (vec![ChanPair::new(new.clone(), b.clone())], vec![ChanPair::new(b, new.clone())]), "№1's pairs");
+        for p in [PaneId::VECTOR, v] {
+            assert_eq!(h.app.opts(p).vec_angle_ref.as_deref(), Some(new.as_str()), "{p:?}'s angle reference");
+        }
+    }
+
+    /// Review of final-fixes-2, Important 1: an undo / redo across lane renames carries what named the channels on
+    /// the diagrams back and forth — a copy's choice, every angle reference, №1's pairs —, a swap of two names (three
+    /// renames: Pqrs → Tuvw, Qrst → Pqrs, Tuvw → Qrst) included, without merging them. Before, the undo put the old names back and
+    /// left the diagrams on the new ones.
+    #[test]
+    fn an_undo_and_a_redo_across_lane_renames_carry_the_diagrams_references() {
+        use crate::app::{Pane, PaneId};
+        use crate::diagram::ChanPair;
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let (a, b) = (h.doc().osc.analog[0].id.clone(), h.doc().osc.analog[1].id.clone());
+        let v = h.app.add_copy(Pane::Vector);
+        h.app.choice_mut(v).unwrap().on.insert(a.clone(), true);
+        let d = h.app.active_doc_mut().unwrap();
+        (d.rx_pairs, d.dif_pairs) = (vec![ChanPair::new(a.clone(), b.clone())], vec![ChanPair::new(b.clone(), a.clone())]);
+        for p in [PaneId::VECTOR, v] {
+            h.app.opts_mut(p).vec_angle_ref = Some(a.clone());
+        }
+        // Channel 0 under `n0` and channel 1 under `n1`: the copy shows channel 0 only, the angle references and №1's
+        // pairs name them.
+        let check = |h: &mut Harness, n0: &str, n1: &str, case: &str| {
+            assert_eq!((h.doc().osc.analog[0].id.as_str(), h.doc().osc.analog[1].id.as_str()), (n0, n1), "{case}");
+            let shown = h.app.shown(v).unwrap();
+            assert!(shown.analog(0) && !shown.analog(1), "{case}: the copy shows channel 0 only");
+            assert_eq!((h.doc().rx_pairs.clone(), h.doc().dif_pairs.clone()), (vec![ChanPair::new(n0, n1)], vec![ChanPair::new(n1, n0)]), "{case}: №1's pairs");
+            for p in [PaneId::VECTOR, v] {
+                assert_eq!(h.app.opts(p).vec_angle_ref.as_deref(), Some(n0), "{case}: {p:?}'s angle reference");
+            }
+        };
+        let rename = |h: &mut Harness, li: usize, text: &str| {
+            // Past the double-click time of the last rename's clicks.
+            for _ in 0..8 {
+                h.frame(vec![]);
+            }
+            open_rename(h, li);
+            h.frame(vec![]);
+            type_and_enter(h, text);
+        };
+        // One rename.
+        h.app.snapshot_undo();
+        rename(&mut h, 0, "Qz");
+        check(&mut h, "Qz", &b, "renamed");
+        h.app.dispatch(Command::Undo);
+        check(&mut h, &a, &b, "undone");
+        h.app.dispatch(Command::Redo);
+        check(&mut h, "Qz", &b, "redone");
+        h.app.dispatch(Command::Undo);
+        check(&mut h, &a, &b, "undone again");
+        // A swap of two names (a file's name is never another channel's, so the swap is of two given names, long
+        // enough for a click on the painted name to open its edit).
+        rename(&mut h, 0, "Pqrs");
+        rename(&mut h, 1, "Qrst");
+        check(&mut h, "Pqrs", "Qrst", "named");
+        h.app.snapshot_undo();
+        rename(&mut h, 0, "Tuvw");
+        rename(&mut h, 1, "Pqrs");
+        rename(&mut h, 0, "Qrst");
+        check(&mut h, "Qrst", "Pqrs", "swapped");
+        h.app.dispatch(Command::Undo);
+        check(&mut h, "Pqrs", "Qrst", "the swap undone");
+        h.app.dispatch(Command::Redo);
+        check(&mut h, "Qrst", "Pqrs", "the swap redone");
     }
 
     /// End puts the caret after the name: the typed text is appended.
