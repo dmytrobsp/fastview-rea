@@ -3366,9 +3366,6 @@ fn time_axis_menu(ui: &mut egui::Ui, unit: TimeUnit, grid: bool, band: bool, pic
     }
 }
 
-/// MENU 563 (a comment under the pointer), relabelled by the comment's kind
-/// as `0x45efa0` does: a moment («визир», strings 206/229/236) or a level
-/// line (207/237/238); «Изменить уровень» exists only for a level line.
 /// The visor keys pressed this pass in `ctx`'s window (the view's own, or an outside diagram window's): ←/→/↑/↓,
 /// each press a WM_KEYDOWN with the modifiers it came with (several in one slow frame each move; Ctrl may be up
 /// again by the frame's end), never with Alt (a WM_SYSKEYDOWN).
@@ -3385,6 +3382,9 @@ pub fn visor_key_presses(ctx: &egui::Context) -> Vec<(egui::Key, egui::Modifiers
     })
 }
 
+/// MENU 563 (a comment under the pointer), relabelled by the comment's kind
+/// as `0x45efa0` does: a moment («визир», strings 206/229/236) or a level
+/// line (207/237/238); «Изменить уровень» exists only for a level line.
 /// The wheel events of a frame as WM_MOUSEWHEEL deltas in the view's
 /// pixels: a notch (a line) is 120, a page three notches, points as they
 /// come.
