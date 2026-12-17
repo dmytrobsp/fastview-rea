@@ -2362,8 +2362,8 @@ mod tests {
         assert!(w.app.dock_rects.at(PaneId::VECTOR).is_some());
     }
 
-    /// Decision 4: the ✕ (or Alt+F4) of an outside window hides its front diagram when it is the first of its
-    /// type — the next tab comes to the front, the window stays — and removes it when it is a copy.
+    /// Decision 4, #426: the ✕ (or Alt+F4) of an outside window closes its front diagram as the diagram's ✕ does: the
+    /// type's only diagram hides — the next tab comes to the front, the window stays — and one of several goes.
     #[test]
     fn the_close_button_hides_the_first_and_removes_a_copy() {
         let mut w = W::new(true, false);

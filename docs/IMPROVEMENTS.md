@@ -721,7 +721,7 @@ with several diagrams of one type (#156; the design: [design/2026-12-14-floating
   snapped to a screen edge on its own; not kept above the main window — a click in the main window, or a dialog of
   ours or a system one coming up there, brings the main window with its menus and dialogs above it (a press that
   starts a drag does not, so channels can still be dragged onto it); closed with the program. Its title bar is white
-  whatever the Windows theme. Its «✕» (or Alt+F4) hides the diagram, or removes a copy. A double click on a diagram's
+  whatever the Windows theme. Its «✕» (or Alt+F4) closes its front diagram as the diagram's own «✕» does (#426). A double click on a diagram's
   caption or tab counts only when both clicks land on the same one. The title bar's double click takes a docked
   diagram out and, on an outside one, docks it back where it was (instead of maximising it); on a maximised outside
   window it restores its size, as Windows does, and a further double click docks it. The pane menu's «Плавающее» does
