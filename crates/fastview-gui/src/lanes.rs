@@ -2312,27 +2312,23 @@ impl App {
                 }
             }
         }
-        // Keys (`0x45f490`, the view's WM_KEYDOWN — so only while the view
-        // has the focus, and never with Alt, a WM_SYSKEYDOWN): ←/→ move В1
-        // (Ctrl: В2) a sample, ↑/↓ move ГВ1 (Ctrl: ГВ2) a pixel; the setter
-        // (`0x492f20`) shows the визир. Ours caps → at N − 1 (the original
-        // at N, `0x45f52f`, a sample past the data).
-        let view_keys = self.copy_focus == crate::app::CopyFocus::View;
+        // Keys (`0x45f490`, the view's WM_KEYDOWN — so in the main window only
+        // while the view has the focus, and never with Alt, a WM_SYSKEYDOWN):
+        // ←/→ move В1 (Ctrl: В2) a sample, ↑/↓ move ГВ1 (Ctrl: ГВ2) a pixel;
+        // the setter (`0x492f20`) shows the визир. Ours caps → at N − 1 (the
+        // original at N, `0x45f52f`, a sample past the data).
+        // An outside diagram window with the focus hands its presses here, taken in its pass earlier in this frame
+        // (#156, decision 8): the active record's view takes them as its own. A docked diagram with the focus takes
+        // none (as the original).
+        let outside_keys = if self.view_in_front { std::mem::take(&mut self.outside.visor_keys) } else { Vec::new() };
+        let view_keys = self.copy_focus == crate::app::CopyFocus::View && !ui.ctx().wants_keyboard_input();
         let popup_up = self.pane_menu.is_some() || self.diag.menu.is_some();
-        if view_keys && self.view_in_front && !menu_busy && !popup_up && !ui.ctx().wants_keyboard_input() && self.rename_edit.is_none() && !self.modal_up {
-            // Each press is a WM_KEYDOWN, with the modifiers it came with
-            // (several in one slow frame each move; Ctrl may be up again
-            // by the frame's end).
-            use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp};
-            let keys: Vec<(egui::Key, egui::Modifiers)> = ui.input(|i| {
-                i.events
-                    .iter()
-                    .filter_map(|e| match e {
-                        egui::Event::Key { key: k @ (ArrowLeft | ArrowRight | ArrowUp | ArrowDown), pressed: true, modifiers, .. } if !modifiers.alt => Some((*k, *modifiers)),
-                        _ => None,
-                    })
-                    .collect()
-            });
+        if (view_keys || !outside_keys.is_empty()) && self.view_in_front && !menu_busy && !popup_up && self.rename_edit.is_none() && !self.modal_up {
+            use egui::Key::{ArrowDown, ArrowLeft, ArrowRight};
+            let mut keys = outside_keys;
+            if view_keys {
+                keys.extend(visor_key_presses(ui.ctx()));
+            }
             let mut cur = [None::<i64>; 2];
             // The view follows the visor like a text caret (#425): one step past the edge it left, the visor on the
             // last whole column / the first drawn one (the sample on `first` itself is not drawn, the painter's quirk).
@@ -3369,6 +3365,22 @@ fn time_axis_menu(ui: &mut egui::Ui, unit: TimeUnit, grid: bool, band: bool, pic
 /// MENU 563 (a comment under the pointer), relabelled by the comment's kind
 /// as `0x45efa0` does: a moment («визир», strings 206/229/236) or a level
 /// line (207/237/238); «Изменить уровень» exists only for a level line.
+/// The visor keys pressed this pass in `ctx`'s window (the view's own, or an outside diagram window's): ←/→/↑/↓,
+/// each press a WM_KEYDOWN with the modifiers it came with (several in one slow frame each move; Ctrl may be up
+/// again by the frame's end), never with Alt (a WM_SYSKEYDOWN).
+pub fn visor_key_presses(ctx: &egui::Context) -> Vec<(egui::Key, egui::Modifiers)> {
+    use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp};
+    ctx.input(|i| {
+        i.events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::Key { key: k @ (ArrowLeft | ArrowRight | ArrowUp | ArrowDown), pressed: true, modifiers, .. } if !modifiers.alt => Some((*k, *modifiers)),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
 /// The wheel events of a frame as WM_MOUSEWHEEL deltas in the view's
 /// pixels: a notch (a line) is 120, a page three notches, points as they
 /// come.
