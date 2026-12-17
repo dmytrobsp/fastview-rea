@@ -2188,6 +2188,9 @@ pub struct App {
     /// A dialog window was up last frame: the original's dialogs are all
     /// modal, so the main window takes no pointer or key input.
     pub modal_up: bool,
+    /// The view being drawn belongs to the active tab group (a group's view takes the keys only then; every other
+    /// group's view is drawn with its own front document as the active one, #425). True outside the MDI groups.
+    pub view_in_front: bool,
     /// The frame's last restored (not maximised) rect this session, saved
     /// as the normal placement when the frame closes maximised (GDI's
     /// `rcNormalPosition`).
@@ -2491,6 +2494,7 @@ impl App {
             color_target: ColorTarget::Curve,
             screen: crate::eyedrop::system(),
             modal_up: false,
+            view_in_front: true,
             frame_normal: None,
             paste_announced: false,
             own_caption: false,

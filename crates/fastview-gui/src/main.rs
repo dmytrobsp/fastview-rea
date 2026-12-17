@@ -7237,6 +7237,38 @@ mod window_tests {
         }
     }
 
+    /// The visor keys with two tab groups (the demo record in each): the arrow key moves the visor of the active
+    /// group's record, and scrolls its view past the edge; the other group's record (cursor and first sample) stays
+    /// (#425; before, every group's view took the key).
+    #[test]
+    fn the_visor_keys_act_only_on_the_active_groups_document() {
+        for active_left in [false, true] {
+            let case = format!("active left {active_left}");
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Demo);
+            w.idle(2);
+            w.app.new_group_after(1, 0, true);
+            w.idle(3);
+            let a = w.app.docs.iter().position(|d| d.mdi_group == usize::from(!active_left)).unwrap();
+            let o = 1 - a;
+            for i in [o, a] {
+                w.app.active = Some(i);
+                w.app.touch_front();
+                let d = w.app.active_doc_mut().unwrap();
+                (d.xscale, d.first, d.main_cursor, d.v_shown[0], d.v1_placed) = (Some(1.0), 0, 3, true, true);
+            }
+            w.idle(3);
+            assert_eq!(w.app.active, Some(a), "{case}");
+            let other = (w.app.docs[o].main_cursor, w.app.docs[o].first);
+            for _ in 0..80 {
+                w.key(egui::Key::ArrowRight);
+            }
+            assert_eq!(w.app.docs[a].main_cursor, 83, "{case}: the active group's visor moved");
+            assert!(w.app.docs[a].first > 0, "{case}: and its view followed");
+            assert_eq!((w.app.docs[o].main_cursor, w.app.docs[o].first), other, "{case}: the other group's record did not");
+        }
+    }
+
     /// The other pointer drags with two tab groups (the demo record in each): a visor drag, a comment drag, the zoom
     /// rectangle, a pasted lane dragged in time and a channel drag that reorders the lanes, each in the active group
     /// (on the left and on the right), act on the active group's document only; the other document is untouched.
@@ -9072,6 +9104,13 @@ mod window_tests {
             }
             passes.extend([vec![], vec![], vec![]]);
         }
+        // `FV_WINDOW_KEYS=n`: В1 put on the last whole visible sample, then n presses of → (each with a frame after it);
+        // `FV_WINDOW_CLICK` should then point at a harmless place (say `1300,6`).
+        let keys_n = std::env::var("FV_WINDOW_KEYS").ok().and_then(|v| v.parse::<usize>().ok());
+        for _ in 0..keys_n.unwrap_or(0) {
+            passes.push(key(egui::Key::ArrowRight));
+            passes.push(vec![]);
+        }
         let fonts = app_fonts();
         // `FV_WINDOW_BLOCK=<n|name>`: the active diagram grid's block (0 =
         // «Нет»; with `FV_WINDOW_STATE=diff` the differential one), set
@@ -9081,6 +9120,15 @@ mod window_tests {
         let late_preview = std::env::var("FV_WINDOW_LATE").is_ok_and(|v| v == "preview");
         let mut pass = 0;
         let paint = |ctx: &egui::Context| {
+            if pass == 7 && keys_n.is_some() {
+                if let Some((full, plot)) = app.view_rects {
+                    let left = app.view_left;
+                    if let Some(d) = app.active_doc_mut() {
+                        let visible = oscgeom::visible_count(plot.right() - full.left(), left, d.xscale.unwrap_or(1.0));
+                        (d.main_cursor, d.v_shown[0], d.v1_placed) = (d.first + visible, true, true);
+                    }
+                }
+            }
             if pass == 2 && late_preview {
                 app.dispatch(app::Command::PrintPreview);
             }
@@ -9173,6 +9221,90 @@ mod window_tests {
         };
         let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
         std::fs::write(path, util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+    }
+
+    /// #424: dumps of a circle plane whose characteristic circle crosses the grid edge (clipped to the grid) and of the zoom
+    /// rectangle being drawn, at 100 % and 165 %. Writes `<FV_DIAG_ZOOM_DUMP>/circle-<state>-<pct>.png`; does nothing unset.
+    #[test]
+    fn diag_zoom_dumps() {
+        let Some(dir) = std::env::var_os("FV_DIAG_ZOOM_DUMP") else { return };
+        let fonts = app_fonts();
+        for (dpi_v, native, pct) in [(96u32, 1.0f32, 100), (158, 1.65, 165)] {
+            for state in ["clipped", "rect"] {
+                dpi::set(dpi_v);
+                let mut app = demo(&[]);
+                let b = app.plane(PaneId::CIRCLE).library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block");
+                app.plane_mut(PaneId::CIRCLE).block_idx = b;
+                app.ensure_block_state(PaneId::CIRCLE);
+                app.insts[PaneId::CIRCLE].view.z = 3.0;
+                (app.insts[PaneId::CIRCLE].view.ox, app.insts[PaneId::CIRCLE].view.oy) = if state == "clipped" { (14, 14) } else { (0, 0) };
+                let size = Vec2::new(700.0 * native, 500.0 * native);
+                let at = Pos2::new(250.0, 200.0);
+                let to = Pos2::new(450.0, 330.0);
+                let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+                let mut passes: Vec<Vec<egui::Event>> = vec![vec![]; 3];
+                if state == "rect" {
+                    passes.push(vec![egui::Event::PointerMoved(at), ev(at, true)]);
+                    for k in 1..=6 {
+                        passes.push(vec![egui::Event::PointerMoved(at + (to - at) * (k as f32 / 6.0))]);
+                    }
+                }
+                let c = raster::render_native(size, native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), passes, |ctx| {
+                    egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
+                });
+                let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+                std::fs::write(std::path::Path::new(&dir).join(format!("circle-{state}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+            }
+        }
+        dpi::set(96);
+    }
+
+    /// #424 (review): where a characteristic is cut by the grid, the clip's edge is the frame lines' real inner pixel at every
+    /// display scale: no gap row inside the frame, no border colour on the cut edge, nothing painted on the frame's own pixels.
+    #[test]
+    fn a_clipped_characteristic_meets_the_frame_without_gap_or_false_border() {
+        let fonts = app_fonts();
+        let frame = crate::theme::rgb(egui::Color32::from_rgb(200, 200, 200));
+        for (dpi_v, native) in [(96u32, 1.0f32), (120, 1.25), (158, 1.65), (192, 2.0)] {
+            dpi::set(dpi_v);
+            let mut app = demo(&[]);
+            let b = app.plane(PaneId::CIRCLE).library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block");
+            app.plane_mut(PaneId::CIRCLE).block_idx = b;
+            app.ensure_block_state(PaneId::CIRCLE);
+            app.insts[PaneId::CIRCLE].view.z = 3.0;
+            let size = Vec2::new(700.0 * native, 500.0 * native);
+            let c = raster::render_native(size, native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 3], |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
+            });
+            let px = |x: usize, y: usize| c.px[y * c.w + x];
+            let borders: Vec<[u8; 3]> = crate::diagram::CHAR_PALETTE.iter().flat_map(|p| [crate::theme::rgb(egui::Color32::from_rgb(p[0].0, p[0].1, p[0].2)), crate::theme::rgb(egui::Color32::from_rgb(p[1].0, p[1].1, p[1].2))]).collect();
+            // Down a column: the top frame's rows, then what follows.
+            let mut checked = 0;
+            for x in (c.w / 2..c.w * 9 / 10).step_by(7) {
+                let Some(t0) = (0..c.h).find(|&y| px(x, y) == frame) else { continue };
+                let t1 = (t0..c.h).take_while(|&y| px(x, y) == frame).last().unwrap();
+                let first = px(x, t1 + 1);
+                if first == [255, 255, 255] || first == frame || (t1 + 6 >= c.h) {
+                    continue;
+                }
+                // Where the plot has something under the top edge: the very next row is already the fill, never the border colour.
+                if px(x, t1 + 6) != [255, 255, 255] && !borders.contains(&px(x, t1 + 6)) {
+                    assert!(!borders.contains(&first), "{dpi_v}: a false border row under the top frame at x = {x}: {first:?}");
+                    checked += 1;
+                }
+            }
+            assert!(checked > 0, "{dpi_v}: a characteristic met the top edge");
+            // The gap: where a fill runs under the top frame, the row just inside is white nowhere in that run.
+            let x = (c.w / 2..c.w * 9 / 10).find(|&x| { let Some(t0) = (0..c.h).find(|&y| px(x, y) == frame) else { return false }; let t1 = (t0..c.h).take_while(|&y| px(x, y) == frame).last().unwrap(); px(x, t1 + 5) != [255, 255, 255] && px(x, t1 + 5) != frame }).expect("a column under the top frame with a fill");
+            let t0 = (0..c.h).find(|&y| px(x, y) == frame).unwrap();
+            let t1 = (t0..c.h).take_while(|&y| px(x, y) == frame).last().unwrap();
+            assert_ne!(px(x, t1 + 1), [255, 255, 255], "{dpi_v}: a gap row inside the top frame at x = {x}");
+            // The bottom frame: its rows are the frame's colour whole, the fill ends one row above them.
+            let b1 = (0..c.h).rev().find(|&y| px(x, y) == frame && y > c.h / 2).expect("the bottom frame");
+            let b0 = (0..=b1).rev().take_while(|&y| px(x, y) == frame).last().unwrap();
+            assert_eq!(b1 - b0 + 1, t1 - t0 + 1, "{dpi_v}: the bottom frame is as thick as the top one, no fill on its inner pixel");
+        }
+        dpi::set(96);
     }
 
     /// #78, #141 through the call site: a zoomed plane's scroll bar is 25 px at
