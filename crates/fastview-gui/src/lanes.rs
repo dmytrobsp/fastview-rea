@@ -6176,6 +6176,70 @@ mod menu_tests {
         }
     }
 
+    /// Review of final-fixes-2, Important 1: an undo / redo across lane renames carries what named the channels on
+    /// the diagrams back and forth — a copy's choice, every angle reference, №1's pairs —, a swap of two names (three
+    /// renames: Pqrs → Tuvw, Qrst → Pqrs, Tuvw → Qrst) included, without merging them. Before, the undo put the old names back and
+    /// left the diagrams on the new ones.
+    #[test]
+    fn an_undo_and_a_redo_across_lane_renames_carry_the_diagrams_references() {
+        use crate::app::{Pane, PaneId};
+        use crate::diagram::ChanPair;
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let (a, b) = (h.doc().osc.analog[0].id.clone(), h.doc().osc.analog[1].id.clone());
+        let v = h.app.add_copy(Pane::Vector);
+        h.app.choice_mut(v).unwrap().on.insert(a.clone(), true);
+        let d = h.app.active_doc_mut().unwrap();
+        (d.rx_pairs, d.dif_pairs) = (vec![ChanPair::new(a.clone(), b.clone())], vec![ChanPair::new(b.clone(), a.clone())]);
+        for p in [PaneId::VECTOR, v] {
+            h.app.opts_mut(p).vec_angle_ref = Some(a.clone());
+        }
+        // Channel 0 under `n0` and channel 1 under `n1`: the copy shows channel 0 only, the angle references and №1's
+        // pairs name them.
+        let check = |h: &mut Harness, n0: &str, n1: &str, case: &str| {
+            assert_eq!((h.doc().osc.analog[0].id.as_str(), h.doc().osc.analog[1].id.as_str()), (n0, n1), "{case}");
+            let shown = h.app.shown(v).unwrap();
+            assert!(shown.analog(0) && !shown.analog(1), "{case}: the copy shows channel 0 only");
+            assert_eq!((h.doc().rx_pairs.clone(), h.doc().dif_pairs.clone()), (vec![ChanPair::new(n0, n1)], vec![ChanPair::new(n1, n0)]), "{case}: №1's pairs");
+            for p in [PaneId::VECTOR, v] {
+                assert_eq!(h.app.opts(p).vec_angle_ref.as_deref(), Some(n0), "{case}: {p:?}'s angle reference");
+            }
+        };
+        let rename = |h: &mut Harness, li: usize, text: &str| {
+            // Past the double-click time of the last rename's clicks.
+            for _ in 0..8 {
+                h.frame(vec![]);
+            }
+            open_rename(h, li);
+            h.frame(vec![]);
+            type_and_enter(h, text);
+        };
+        // One rename.
+        h.app.snapshot_undo();
+        rename(&mut h, 0, "Qz");
+        check(&mut h, "Qz", &b, "renamed");
+        h.app.dispatch(Command::Undo);
+        check(&mut h, &a, &b, "undone");
+        h.app.dispatch(Command::Redo);
+        check(&mut h, "Qz", &b, "redone");
+        h.app.dispatch(Command::Undo);
+        check(&mut h, &a, &b, "undone again");
+        // A swap of two names (a file's name is never another channel's, so the swap is of two given names, long
+        // enough for a click on the painted name to open its edit).
+        rename(&mut h, 0, "Pqrs");
+        rename(&mut h, 1, "Qrst");
+        check(&mut h, "Pqrs", "Qrst", "named");
+        h.app.snapshot_undo();
+        rename(&mut h, 0, "Tuvw");
+        rename(&mut h, 1, "Pqrs");
+        rename(&mut h, 0, "Qrst");
+        check(&mut h, "Qrst", "Pqrs", "swapped");
+        h.app.dispatch(Command::Undo);
+        check(&mut h, "Pqrs", "Qrst", "the swap undone");
+        h.app.dispatch(Command::Redo);
+        check(&mut h, "Qrst", "Pqrs", "the swap redone");
+    }
+
     /// End puts the caret after the name: the typed text is appended.
     #[test]
     fn end_in_the_rename_field_appends_to_the_name() {

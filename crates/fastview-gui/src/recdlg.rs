@@ -683,9 +683,8 @@ impl App {
         // The vector diagrams' angle reference follows its channel too, and so does every copy's choice of this
         // record's channels and pairs (#156).
         let serial = d.serial;
-        for (old, new) in d.set_codepage(cp) {
-            self.rename_on_diagrams(serial, &old, &new);
-        }
+        let renamed = d.set_codepage(cp);
+        self.rename_on_diagrams(serial, &renamed);
     }
 
     /// A batch's failure as a box (`0x475680`): the bad-channel-name one shows once per record (ours, #321: the
