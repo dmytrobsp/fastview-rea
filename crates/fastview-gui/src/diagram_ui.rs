@@ -690,6 +690,30 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
     p.add(egui::Shape::mesh(mesh));
 }
 
+/// How the second label of an axis's pair of edge labels is written (diff-pan, 0.9.0): the right one across, the
+/// bottom one up and down. The first is always written in full.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EdgeFit {
+    Full,
+    /// The value alone, without the axis name and unit the first label already gives.
+    Short,
+    Hidden,
+}
+
+/// Whether the second edge label fits beside the first: in full when its box keeps `gap` clear of the first's, else
+/// as its value alone when that does, else not at all — so the two never overlap (a narrow plot with long values
+/// ran them into each other).
+fn edge_fit(first: Rect, full: Rect, short: Rect, gap: f32) -> EdgeFit {
+    let clear = |r: Rect| !first.expand(gap).intersects(r);
+    if clear(full) {
+        EdgeFit::Full
+    } else if clear(short) {
+        EdgeFit::Short
+    } else {
+        EdgeFit::Hidden
+    }
+}
+
 /// The area the plot's shapes may cover: the pixels inside the frame's four lines as they are really drawn. The pen
 /// is `pen` wide (the one in use: 1 device pixel to 2 on screen at 165 %, ⌊2s/3⌋ on paper) and `px_snap`ped as the lines
 /// are; the right and bottom lines lie `edge` (one device pixel) in, as GDI's Rectangle leaves its edges out. Within the client.
@@ -1557,7 +1581,9 @@ impl App {
             let (sb, pb) = fvb_core::views::si(b);
             let step = if b != 0.0 { sc.upc[1] * sb / b } else { sc.upc[1] };
             let pb = fvb_core::views::prefix_text(pb, &crate::i18n::tr);
-            format!(" {axis}: {} {}, {} {pb}{}", g_signed(a, sc.upc[0]), fvb_core::units::localise("Ohm", &crate::i18n::tr), g_signed(sb, step), fvb_core::units::localise(ub, &crate::i18n::tr))
+            let full = format!(" {axis}: {} {}, {} {pb}{}", g_signed(a, sc.upc[0]), fvb_core::units::localise("Ohm", &crate::i18n::tr), g_signed(sb, step), fvb_core::units::localise(ub, &crate::i18n::tr));
+            // Short: the values alone; the power one keeps its prefixed unit (the prefix can differ between the edges).
+            (full, format!(" {}, {} {pb}{}", g_signed(a, sc.upc[0]), g_signed(sb, step), fvb_core::units::localise(ub, &crate::i18n::tr)))
         };
         // The circle plane's edges in the original's order of operations:
         // ±(n·u) − ox·u across, oy·u ± n·u up and down.
@@ -1568,9 +1594,12 @@ impl App {
         // «ном», never prefixed.
         let fmt1 = |axis: &str, a: f64| {
             let value = if fitted { fit_num(a, sc.upc[0]) } else { fvb_core::views::fmt_g(a) };
-            tr_args("diag-axis-value", &[("axis", tr(axis).into()), ("value", value.into()), ("unit", fvb_core::units::localise("nom", &crate::i18n::tr).into())])
+            let full = tr_args("diag-axis-value", &[("axis", tr(axis).into()), ("value", value.clone().into()), ("unit", fvb_core::units::localise("nom", &crate::i18n::tr).into())]);
+            (full, format!(" {value}"))
         };
-        let labels: [(String, Pos2, egui::Align2); 4] = if diff {
+        // Each label in full and short (its value alone), where it is anchored and how; the right one, then the left,
+        // the top, the bottom.
+        let labels: [((String, String), Pos2, egui::Align2); 4] = if diff {
             [
                 (fmt1("diag-axis-restraint", edge(nx, oc[0], 0, 1.0)), Pos2::new(frame.right() - ds(3.0), c.y - ds(3.0)), egui::Align2::RIGHT_BOTTOM),
                 (fmt1("diag-axis-restraint", edge(nx, oc[0], 0, -1.0)), Pos2::new(frame.left() + ds(3.0), c.y - ds(3.0)), egui::Align2::LEFT_BOTTOM),
@@ -1593,8 +1622,22 @@ impl App {
             painter.rect_filled(r, 0.0, Color32::WHITE);
             painter.galley(r.min, gal, TEXT);
         };
-        for (t, at, align) in &labels {
-            opaque(*at, *align, t);
+        // The edge labels never overlap (diff-pan): of each axis's pair the left / top one is written in full, the
+        // other in full, as its value alone, or not at all, whichever first keeps clear of it ([`edge_fit`]).
+        let label_box = |at: Pos2, align: egui::Align2, t: &str| align.anchor_size(at, painter.layout_no_wrap(t.to_string(), font(), TEXT).size());
+        let mut fits = [EdgeFit::Full; 4];
+        for (first, second) in [(1, 0), (2, 3)] {
+            let ((ft, _), fat, fal) = &labels[first];
+            let ((full, short), at, al) = &labels[second];
+            fits[second] = edge_fit(label_box(*fat, *fal, ft), label_box(*at, *al, full), label_box(*at, *al, short), ds(3.0));
+        }
+        // Painted in the original's order: right, left, top, bottom.
+        for (((full, short), at, align), fit) in labels.iter().zip(fits) {
+            match fit {
+                EdgeFit::Full => opaque(*at, *align, full),
+                EdgeFit::Short => opaque(*at, *align, short),
+                EdgeFit::Hidden => {}
+            }
         }
         // Scale box: one cell filled (240,240,240) and the value of a cell.
         let bx = Rect::from_min_size(Pos2::new(frame.left() + cell, frame.bottom() - 2.0 * cell), Vec2::splat(cell));
@@ -3538,6 +3581,65 @@ mod tests {
         assert_eq!((v.ox - v0.ox, v.oy - v0.oy), (3, -2), "the origin follows the pointer by whole cells");
         assert_eq!(v.z, v0.z);
         assert!(h.app.diag.menu.is_none());
+    }
+
+    /// diff-pan (0.9.0 smoke test): after a ×1.6 rectangle on the differential plane (pushed to its lower left), a
+    /// middle drag carries the view to the far edge the unzoomed view showed — it stopped at about 16 of 18.
+    #[test]
+    fn a_zoomed_differential_pans_to_the_unzoomed_far_edge() {
+        let pane = PaneId::DIFFERENTIAL;
+        let mut h = H::new(pane);
+        h.with_block(pane);
+        let m0 = h.map(pane);
+        let far = world(&m0, m0.frame.right_top());
+        let f = m0.frame;
+        assert_zooms_to(&mut h, pane, Rect::from_center_size(f.center(), f.size() / 1.6));
+        let cell = dg::cell_px() as f32;
+        // Drag left (the view goes towards larger Ires) and down, a few cells at a time, far past any limit.
+        for _ in 0..12 {
+            let at = h.map(pane).frame.center();
+            h.drag(egui::PointerButton::Middle, at, at + Vec2::new(-4.0 * cell, 4.0 * cell), true);
+        }
+        let m1 = h.map(pane);
+        let got = world(&m1, m1.frame.right_top());
+        let (v, g) = (h.app.insts[pane].view, h.app.insts[pane].geom.expect("painted"));
+        assert!(got[0] >= far[0] - 1e-9, "the zoomed view reaches Ires {} of the unzoomed {}: {v:?} spans {:?} frames {:?} {:?}", got[0], far[0], g.pan, m0.frame, m1.frame);
+        assert!(got[1] >= far[1] - 1e-9, "and Idiff {} of {}", got[1], far[1]);
+    }
+
+    /// diff-pan (0.9.0 smoke test): on a narrow plot the edge labels never overlap — a fitted view's long values ran
+    /// the left and right Ires labels into each other («Ires: 10.432 nom2.925 nom»).
+    #[test]
+    fn the_edge_labels_of_a_narrow_plot_do_not_overlap() {
+        for (pane, w) in [(PaneId::DIFFERENTIAL, 190.0), (PaneId::DIFFERENTIAL, 260.0), (PaneId::CIRCLE, 230.0), (PaneId::CIRCLE, 330.0)] {
+            let mut app = App::new();
+            app.dispatch(Command::Demo);
+            app.insts[pane].view = PlaneView { z: 1.6, ox: -3, oy: 2, fit: Some(dg::Fit { upc: [0.312_345_7, 0.0], mag: 1.6, sub: [0.371, -0.213] }), ..PlaneView::default() };
+            let ctx = egui::Context::default();
+            let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, 420.0))), ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.plane_ui(ui, pane));
+            });
+            let boxes: Vec<(String, Rect)> = out
+                .shapes
+                .iter()
+                .filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some((t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2()))) } else { None })
+                .collect();
+            assert!(boxes.len() >= 3, "{pane:?} at {w}: the labels painted: {boxes:?}");
+            for (i, (a, ra)) in boxes.iter().enumerate() {
+                for (b, rb) in &boxes[i + 1..] {
+                    assert!(!ra.intersects(*rb), "{pane:?} at {w}: «{a}» {ra:?} overlaps «{b}» {rb:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn edge_labels_give_way_in_full_short_hidden_order() {
+        let first = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(100.0, 13.0));
+        let at = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, 0.0), Vec2::new(w, 13.0));
+        assert_eq!(edge_fit(first, at(110.0, 90.0), at(150.0, 50.0), 3.0), EdgeFit::Full);
+        assert_eq!(edge_fit(first, at(102.0, 90.0), at(150.0, 50.0), 3.0), EdgeFit::Short, "2 px is under the gap");
+        assert_eq!(edge_fit(first, at(60.0, 90.0), at(90.0, 50.0), 3.0), EdgeFit::Hidden);
     }
 
     #[test]

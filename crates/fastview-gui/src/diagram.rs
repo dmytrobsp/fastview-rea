@@ -195,10 +195,19 @@ pub fn plane_scale_s(w: i32, h: i32, z: f64, max: [f64; 2], s: f32) -> PlaneScal
     PlaneScale { cell, cells, upc, ppu, cell_pt, half_cells: ((wd / 2) / cell, (hd / 2) / cell) }
 }
 
-/// The pan limit of one axis (`0x437b90`): `round((span / cell) · z / 2)`
-/// with the plot rect's width (x) or height (y).
+/// The pan limit of one axis, in cells, with `n` the whole cells across the plot rect's width (x) or height (y):
+/// `L₁ = round(n · z / 2)` up to `z = 1` (`0x437b90`), `⌈z · (L₁ + n/2) − n/2⌉` past it with `L₁` that at `z = 1`
+/// (diff-pan, 0.9.0: the original's `n · z / 2` keeps a zoomed view's centre among the unzoomed view's centres, so a
+/// view pushed to the limit — the differential plane's initial one — had a far half view a zoomed one could never
+/// reach; this way a zoomed view's edge, `(limit + n/2) / z`, reaches the unzoomed one's farthest, `L₁ + n/2`). Both
+/// meet at `z = 1`.
 pub fn max_pan(span: i32, z: f64) -> i32 {
-    (f64::from(span / cell_px()) * z * 0.5).round() as i32
+    let n = f64::from(span / cell_px());
+    if z <= 1.0 {
+        return (n * z * 0.5).round() as i32;
+    }
+    let l1 = (n * 0.5).round();
+    (z * (l1 + n * 0.5) - n * 0.5 - 1e-9).ceil().min(f64::from(i32::MAX)) as i32
 }
 
 /// What a wheel notch does (`0x437ae0`): exactly Ctrl zooms ×1.5 / ×⅔,
@@ -219,11 +228,19 @@ pub fn wheel_action(up: bool, ctrl: bool, shift: bool) -> WheelAct {
     }
 }
 
-/// The least zoom whose pan limit ([`max_pan`], round(n · z / 2) with n the cells across `span`) reaches the pan `v`
-/// (in cells, rounded to whole ones).
+/// The least zoom whose pan limit ([`max_pan`]: round(n · z / 2) up to z = 1, ⌈z · (L₁ + n/2) − n/2⌉ past it, with n
+/// the cells across `span`) reaches the pan `v` (in cells, rounded to whole ones).
 fn reach(span: i32, v: f64) -> f64 {
-    let n = span / cell_px();
-    if n > 0 { 2.0 * v.round().abs() / f64::from(n) } else { 0.0 }
+    let n = f64::from(span / cell_px());
+    let v = v.round().abs();
+    let l1 = (n * 0.5).round();
+    if n <= 0.0 {
+        0.0
+    } else if v <= l1 {
+        2.0 * v / n
+    } else {
+        (v + n * 0.5) / (l1 + n * 0.5)
+    }
 }
 
 /// An origin offset in cells split into whole-cell pans and the rest below a cell.
@@ -428,23 +445,24 @@ pub fn scroll_range(z: f64) -> Option<(i32, i32)> {
     })
 }
 
-/// Thumb position for a pan: `M/2 − o·M/maxPan` (`0x437ca0`).
+/// Thumb position for a pan: `M/2 − o·M/(2·maxPan)`, rounded — the inverse of [`pan_from_scroll`], so the bar spans
+/// the whole pan range (diff-pan, 0.9.0: the original's `0x437ca0` drops the 2, and its thumb sat at an end for
+/// every pan past half the limit).
 pub fn scroll_pos(o: i32, limit: i32, m: i32) -> i32 {
     if limit == 0 {
         m / 2
     } else {
-        m / 2 - o * m / limit
+        m / 2 - (f64::from(o) * f64::from(m) / (2.0 * f64::from(limit))).round() as i32
     }
 }
 
 /// Pan for a thumb position: `maxPan·(M/2 − pos)·2/M` (`0x437f00` /
-/// `0x437ff0`). Not the inverse of [`scroll_pos`] — the original's factor 2
-/// is kept.
+/// `0x437ff0`), rounded to the nearest cell; [`scroll_pos`] is its inverse.
 pub fn pan_from_scroll(pos: i32, limit: i32, m: i32) -> i32 {
     if m == 0 {
         0
     } else {
-        limit * (m / 2 - pos) * 2 / m
+        (f64::from(limit) * f64::from(m / 2 - pos) * 2.0 / f64::from(m)).round() as i32
     }
 }
 
@@ -1116,10 +1134,48 @@ mod tests {
         let (page, m) = scroll_range(2.0).unwrap();
         assert_eq!((page, m), (5000, 5000));
         assert_eq!(scroll_pos(0, 10, m), 2500);
-        assert_eq!(scroll_pos(2, 10, m), 1500);
-        assert_eq!(pan_from_scroll(1500, 10, m), 4, "pos → o doubles");
+        assert_eq!(pan_from_scroll(1500, 10, m), 4, "pos → o keeps the factor 2");
         assert_eq!(scroll_step(50, false, m), 0);
         assert_eq!(scroll_step(4950, true, m), 4999);
+    }
+
+    /// diff-pan (0.9.0 smoke test): the thumb shows every pan within the limit — the whole bar spans −limit…limit
+    /// (the original's thumb sat at an end for any pan past half the limit, so a differential plane pushed to its
+    /// lower left showed a thumb that never moved), and a thumb dragged to a place gives that pan back.
+    #[test]
+    fn the_thumb_spans_the_whole_pan_range() {
+        let (_, m) = scroll_range(1.6).unwrap();
+        for limit in [3, 10, 17] {
+            let mut last = None;
+            for o in -limit..=limit {
+                let p = scroll_pos(o, limit, m);
+                assert!((0..=m).contains(&p), "pan {o} of ±{limit}: thumb {p} outside 0…{m}");
+                assert!(last.is_none_or(|l| p < l), "the thumb moves with every cell: pan {o}, {p} after {last:?}");
+                assert_eq!(pan_from_scroll(p, limit, m), o, "the thumb's place gives the pan back");
+                last = Some(p);
+            }
+        }
+    }
+
+    /// diff-pan (0.9.0 smoke test): a zoomed view pans at least over the whole area the unzoomed view could show —
+    /// with the differential plane's initial push to the lower left that view sits at the pan limit, and a ×1.6 view
+    /// stopped short of its far edge (Ires 16 of 18). The reachable edge of a zoomed view, in unzoomed cells from the
+    /// centre: the limit over z plus half its width.
+    #[test]
+    fn a_zoomed_view_reaches_the_unzoomed_area() {
+        crate::dpi::set(96);
+        for span in [300, 600, 1000] {
+            let n = f64::from(span / cell_px());
+            let unzoomed = f64::from(max_pan(span, 1.0)) + n / 2.0;
+            for z in [1.001, 1.6, 2.5, 7.0, 40.0] {
+                let zoomed = f64::from(max_pan(span, z)) / z + n / (2.0 * z);
+                assert!(zoomed >= unzoomed - 1e-9, "span {span} z {z}: reaches {zoomed} cells, the unzoomed view {unzoomed}");
+                let v = max_pan(span, z);
+                assert!(max_pan(span, reach(span, f64::from(v))) >= v, "reach gives a zoom whose limit reaches the pan: span {span} z {z}");
+            }
+            assert_eq!(max_pan(span, 1.0), (n * 0.5).round() as i32, "the unzoomed limit as before");
+            assert_eq!(max_pan(span, 0.5), (n * 0.25).round() as i32, "zoomed out as before");
+        }
     }
 
     #[test]

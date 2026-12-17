@@ -793,3 +793,16 @@ with several diagrams of one type (#156; the design:
   illustration program. The vector and frequency diagrams have no zoom and are unchanged. Reason: the maintainer's
   request after testing the 0.9.0 build (#424), and the smoke test, where a moderate rectangle was refused (the next
   round scale overshot), the gate cut a ×6 rectangle to ×1.65, and the new view was off the rectangle's centre.
+  The final smoke test of 0.9.0 added three changes. (1) Pan limits past a zoom of 1: the original's limit,
+  round(n · z / 2) cells with n the whole cells across the plot, keeps a zoomed view's centre among the unzoomed view's
+  centres, so a view that sat at the limit before the zoom — the differential plane always does, pushed to its lower
+  left when it opens — had up to half a view a zoomed one could never reach (Ires 16 of the 18 shown before a ×1.6
+  rectangle). Ours allows round(n · (z − ½)) past z = 1 (the same at z = 1, unchanged below it), so a zoomed view's edge
+  reaches the farthest edge the unzoomed one could show, on both planes. (2) The scroll-bar thumb: the original places
+  it at M/2 − o·M/limit, but reads a thumb back as o = limit·(M/2 − pos)·2/M, so for every pan past half the limit the
+  thumb sat at the end of the bar and did not move; ours places it at M/2 − o·M/(2·limit), the inverse, so the bar spans
+  the whole pan range. The middle-button drag follows the pointer by whole cells (the part below a cell carried on to
+  the next move), up to the limits. (3) The edge labels never overlap: on a narrow plot (long, non-round values of a
+  fitted view) the right label of each axis's pair (across) and the bottom one (up and down) is written in full when it
+  keeps 3 points clear of its partner, else as its value alone (the axis name and unit are on the other label; the circle's
+  power value keeps its prefixed unit, which can differ between the edges), else not at all; the same on paper.
