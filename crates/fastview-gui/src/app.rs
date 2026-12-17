@@ -264,6 +264,13 @@ impl Panes {
         }
     }
 
+    /// Diagram `gone` has gone ([`Panes::forget`]): its type's later diagrams move down one number (#426).
+    pub fn renumber(&mut self, gone: PaneId) {
+        self.shown.renumber(gone);
+        self.stamp.renumber(gone);
+        self.active = self.active.renumbered(gone).unwrap_or(self.active);
+    }
+
     /// The front tab among `members`: the most recently activated visible one.
     pub fn front(&self, members: impl IntoIterator<Item = PaneId>) -> Option<PaneId> {
         members.into_iter().filter(|&p| self.visible(p)).max_by_key(|&p| self.stamp.at(p).unwrap_or(0))
@@ -1869,16 +1876,23 @@ pub enum Command {
     /// 137 «Быстрый анализ»: the modal sheet (`0x4167f0`), opened on the
     /// formula editor; enabled iff the record has analog channels.
     QuickAnalysis,
-    /// 32809 / 32808 / 140 / 32811: show or hide a diagram pane.
+    /// 32809 / 32808 / 140 / 32811 as the original toggled them: hide every diagram of the type, or show them all.
+    /// No longer on the ribbon (#426, [`Command::DiagramButton`]); kept for the tests and the outside windows'
+    /// stress diagnostic (`FV_OUTSIDE_STRESS`).
     TogglePane(Pane),
-    /// Hides a pane that shows (the caption's «×»).
+    /// Hides a pane that shows, nothing more ([`App::close_pane`]): the tests' way to hide a pane. A diagram's ✕,
+    /// its menu's «Сховати» and its outside window's ✕ are [`App::close_diagram`] (#426).
+    #[cfg_attr(not(test), allow(dead_code))]
     HidePane(PaneId),
-    /// «+ ще одна» (#156, decision 11): a new diagram of the type, a tab beside its first one.
+    /// A diagram button of the ribbon (#426): shows the type's diagram when none of the type is shown (sliding an
+    /// auto-hidden group out); while any is shown, adds a new one ([`Command::AddCopy`]). Nothing is hidden by it:
+    /// diagrams close by their ✕.
+    DiagramButton(Pane),
+    /// A new, clean diagram of the type (#156, #426): numbered after the type's last, a tab beside it.
     AddCopy(Pane),
-    /// A copy's «×» (#156): the copy goes, for good.
-    RemoveCopy(PaneId),
-    /// A diagram of the type's list in the ribbon's menu: shown (if hidden) and brought to the front.
-    ShowCopy(PaneId),
+    /// A closed diagram goes for good and the type's later diagrams move down one number (#426,
+    /// [`App::remove_diagram`]).
+    RemoveDiagram(PaneId),
     /// Bring a pane of the tab group to the front.
     ActivatePane(PaneId),
     /// 32867 / 32868: every file channel to primary / secondary values.
@@ -1924,6 +1938,19 @@ pub enum Command {
     ActivateDoc(usize),
 }
 
+impl Command {
+    /// The command once diagram `gone` has gone and its type's later diagrams moved down one number (#426): one
+    /// about `gone` itself is dropped.
+    pub fn renumbered(self, gone: PaneId) -> Option<Command> {
+        Some(match self {
+            Command::HidePane(p) => Command::HidePane(p.renumbered(gone)?),
+            Command::RemoveDiagram(p) => Command::RemoveDiagram(p.renumbered(gone)?),
+            Command::ActivatePane(p) => Command::ActivatePane(p.renumbered(gone)?),
+            c => c,
+        })
+    }
+}
+
 pub struct App {
     /// Every loaded `.fvb` library, both planes (each circle / differential diagram keeps its plane's part).
     pub full_library: Library,
@@ -1935,8 +1962,6 @@ pub struct App {
     pub open_folder: Option<std::path::PathBuf>,
     /// Each diagram's own state: its view, options, characteristics and a copy's channels (#156).
     pub insts: PaneMap<crate::diaginst::DiagramInst>,
-    /// The copies made of each diagram type this run: the next copy's number follows (never reused).
-    pub copies_made: Vec<(Pane, u32)>,
     /// The diagram windows' menus and dialogs.
     pub diag: crate::diagram_ui::DiagState,
 
@@ -2218,6 +2243,9 @@ pub struct App {
     /// later pass once the closed menu has been painted (the dialog blocks
     /// the frame loop).
     pub deferred: Vec<(Command, u64)>,
+    /// Diagrams gone and not yet followed by the egui state (#426), each with the panes as they were: the state of
+    /// their groups follows the renumbered panes in `run_deferred`, right after the removal ([`App::renumber_ui`]).
+    pub pane_renumbers: Vec<(Vec<PaneId>, PaneId)>,
     /// The system dialog in progress (#190): [`crate::sysdlg`].
     pub sysdlg: Option<crate::sysdlg::Pending>,
     /// Dialogs and bars of `chandlg` / `recdlg` (backlog 16, 18, 28, 29, 34, 39).
@@ -2380,7 +2408,6 @@ impl App {
             library_bundled,
             open_folder: None,
             insts,
-            copies_made: Vec::new(),
             diag: Default::default(),
             docs: Vec::new(),
             active: None,
@@ -2503,6 +2530,7 @@ impl App {
             status_menu: None,
             status_grip: None,
             deferred: Vec::new(),
+            pane_renumbers: Vec::new(),
             sysdlg: None,
             status_fields: Vec::new(),
             status_lang: String::new(),
@@ -2601,19 +2629,43 @@ impl App {
         if !self.deferred.is_empty() {
             ctx.request_repaint();
         }
-        for (c, _) in due {
+        let mut due: Vec<Command> = due.into_iter().map(|(c, _)| c).collect();
+        while !due.is_empty() {
+            let c = due.remove(0);
+            let gone_before = self.pane_renumbers.len();
             self.dispatch(c);
+            // A diagram gone (#426): the commands still due name the renumbered panes.
+            for gone in self.pane_renumbers[gone_before..].iter().map(|r| r.1).collect::<Vec<_>>() {
+                due = due.into_iter().filter_map(|c| c.renumbered(gone)).collect();
+            }
+        }
+        // The egui state of the renumbered groups follows at once, before anything of this pass is drawn (review of
+        // #426, round 2).
+        self.renumber_ui(ctx);
+    }
+
+    /// The egui state kept under a pane's number follows the diagrams gone since the last call
+    /// ([`crate::views::renumber_ui_state`]).
+    pub fn renumber_ui(&mut self, ctx: &egui::Context) {
+        for (before, gone) in std::mem::take(&mut self.pane_renumbers) {
+            crate::views::renumber_ui_state(ctx, &before, gone);
         }
     }
 
     /// The ribbon's check on a pane's button: shown docked or floating — an
     /// auto-hidden pane's never checks, slid out or not (VM, `0x475040`
-    /// asks the pane's window).
+    /// asks the pane's window). Only the look: what a click does reads [`App::type_shown`].
     pub fn pane_checked(&self, kind: Pane) -> bool {
         self.pane_ids(kind).into_iter().any(|p| self.panes.visible(p) && !self.docks[self.docks.host(p)].auto_hidden())
     }
 
-    /// Every diagram of type `kind`: the first, then its copies in the order they were made.
+    /// Any diagram of type `kind` is shown, its group docked, floating, outside or auto-hidden (slid out or not):
+    /// a click on the type's button then adds a new one (#426).
+    pub fn type_shown(&self, kind: Pane) -> bool {
+        self.pane_ids(kind).into_iter().any(|p| self.panes.visible(p))
+    }
+
+    /// Every diagram of type `kind`, by number: №1, №2, ….
     pub fn pane_ids(&self, kind: Pane) -> Vec<PaneId> {
         let mut v: Vec<PaneId> = self.insts.iter().map(|(p, _)| p).filter(|p| p.kind == kind).collect();
         v.sort_by_key(|p| p.n);
@@ -2797,24 +2849,31 @@ impl App {
                     self.show_pane(p);
                 }
             }
-            // The caption's «×» (MFC's OnPressCloseButton, apart from the
-            // ribbon's toggle): closes the pane whether its group is docked,
-            // floating or slid out of its strip.
+            // Hides the pane whether its group is docked, floating or slid out of
+            // its strip (the tests'; a diagram's «×» is `close_diagram`, #426).
             Command::HidePane(p) => self.close_pane(p),
+            Command::DiagramButton(kind) => {
+                // None of the type shown: its diagram (№1, the only one), in front — an auto-hidden group slides out
+                // with it. Any shown, docked or auto-hidden: one more, clean, numbered after the last (#426). Decided
+                // on visibility, not on the button's check (an auto-hidden group's never checks).
+                if self.type_shown(kind) {
+                    self.dispatch(Command::AddCopy(kind));
+                } else {
+                    let first = PaneId::first(kind);
+                    self.show_pane(first);
+                    self.dispatch(Command::ActivatePane(first));
+                }
+            }
             Command::AddCopy(kind) => {
                 let p = self.add_copy(kind);
                 let host = self.docks.host(p);
                 if self.docks[host].auto_hidden() {
                     self.docks[host].request_show();
                 }
+                // Into an outside window: it comes forward, so the new diagram is seen (#434).
+                self.outside.bring_forward(host, self.docks[host].place);
             }
-            Command::RemoveCopy(p) => self.remove_copy(p),
-            Command::ShowCopy(p) => {
-                if self.insts.get(p).is_some() {
-                    self.show_pane(p);
-                    self.dispatch(Command::ActivatePane(p));
-                }
-            }
+            Command::RemoveDiagram(p) => self.remove_diagram(p),
             Command::ActivatePane(p) => self.panes.activate(p),
             Command::SetPrimaryValues(p) => self.set_primary_values(p),
             Command::ChannelsDialog => self.open_channels_dialog(),
@@ -3132,7 +3191,7 @@ impl App {
     }
 
     /// The panes' part of the workspace into `v`: each pane's place, its visibility and when it was last activated,
-    /// under its workspace name ([`PaneId::key`]; copies are not stored), the active tab and the tab order.
+    /// under its workspace name ([`PaneId::key`]; only №1 of a type is stored, #426), the active tab and the tab order.
     pub(crate) fn store_panes(&self, v: &mut HashMap<String, String>) {
         self.docks.store_all(v);
         for p in self.docks.ids() {

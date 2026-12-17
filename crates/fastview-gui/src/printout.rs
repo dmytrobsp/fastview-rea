@@ -786,7 +786,7 @@ impl App {
         // another popup reaches no pane under it; elsewhere the topmost
         // pane window (floating ones drawn after the docked).
         let top = ctx.layer_id_at(p);
-        let panes: Vec<PaneId> = self.docks.ids().collect();
+        let panes = self.pane_keys();
         let slid = top.and_then(|l| crate::views::slid_pane_unit(l, &panes));
         let popup = slid.is_none() && top.is_some_and(|l| l.order >= egui::Order::Foreground);
         let editor = top.is_some_and(|l| {
@@ -825,8 +825,8 @@ impl App {
             // or docked group it lies in (floating ones over the docked).
             let floating = |u: PaneId| self.docks[u].float_rect.filter(|_| self.docks[u].place == crate::docking::Place::Floating);
             let owner = slid
-                .or_else(|| panes.iter().copied().find(|&u| floating(u).is_some_and(|r| r.contains(p))))
-                .or_else(|| panes.iter().copied().find(|&u| self.dock_rects.at(u).is_some_and(|r| r.contains(p))));
+                .or_else(|| panes.iter().map(|&(u, _)| u).find(|&u| floating(u).is_some_and(|r| r.contains(p))))
+                .or_else(|| panes.iter().map(|&(u, _)| u).find(|&u| self.dock_rects.at(u).is_some_and(|r| r.contains(p))));
             // The grid is its group's front pane's (circle or differential).
             if let Some(pane) = owner.and_then(|u| self.panes.front(self.docks.members(u))) {
                 self.copy_focus = CopyFocus::Grid(pane);
@@ -846,7 +846,7 @@ impl App {
     pub fn keep_key_focus(&mut self, ctx: &egui::Context) {
         // The foreground layers (menus, popups) now and last frame: one that appeared while a frame control
         // holds the keyboard is a menu the press opened, which has the keys.
-        let panes: Vec<PaneId> = self.docks.ids().collect();
+        let panes = self.pane_keys();
         let now: Vec<egui::LayerId> = ctx.memory(|m| m.areas().visible_layer_ids().into_iter().filter(|l| l.order == egui::Order::Foreground && !crate::views::is_floating_pane_layer(*l, &panes) && crate::views::slid_pane_unit(*l, &panes).is_none() && !crate::views::is_pane_chrome_layer(*l, &panes)).collect());
         // (A pane that slides out on hover is a foreground layer too, without a press: not a menu.)
         let appeared = now.iter().any(|l| !self.fg_prev.contains(l));

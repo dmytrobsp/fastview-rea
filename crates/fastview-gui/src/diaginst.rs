@@ -3,11 +3,14 @@
 //! circle or differential diagram, its own characteristics ([`PlaneChars`]), and the visors it reads
 //! ([`VisorChoice`]).
 //!
-//! The first diagram of a type belongs to the record, as before copies existed: its options follow the active
-//! record's settings (`track_settings`), its block is the record's `SelectedBlock` and its values the record's, its
-//! channels the record's diagram flags and pair lists. A copy (`n` ≥ 1) starts as a copy of the first one and then
-//! keeps all of it to itself, with its own choice of channels for each record ([`ChanChoice`]); it never touches a
-//! record: nothing of it is written into the record's settings and nothing it does marks the record modified.
+//! The diagrams of a type are numbered №1…№N with no gaps (`PaneId.n` 0…N−1): a diagram that closes renumbers the
+//! ones after it ([`App::remove_diagram`], #426). Diagram №1 belongs to the record, whichever diagram holds that
+//! number: its options follow the active record's settings (`track_settings`), its block is the record's
+//! `SelectedBlock` and its values the record's, its channels the record's diagram flags and pair lists. When №1
+//! closes, №2 becomes №1 and its own choice becomes the record's ([`App::adopt_record_choice`]). The others (`n` ≥ 1)
+//! start clean (default options, no channel chosen for any record, the visors followed) and keep all of it to
+//! themselves, with their own choice of channels for each record ([`ChanChoice`]); they never touch a record: nothing
+//! of them is written into the record's settings and nothing they do marks the record modified.
 
 use crate::app::{App, CharState, Doc, Pane, PaneId};
 use crate::diagram::{ChanPair, PlaneView};
@@ -16,6 +19,10 @@ use eframe::egui::Rect;
 use fvb_core::model::Dimension;
 use fvb_core::Library;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// The diagrams made so far in this run: each takes the next as its [`DiagramInst::uid`].
+static MADE: AtomicU64 = AtomicU64::new(0);
 
 /// A diagram's options (each type reads its own; the others are kept unused).
 #[derive(Debug, Clone, PartialEq)]
@@ -88,6 +95,9 @@ pub struct DiagramInst {
     pub chans: HashMap<u64, ChanChoice>,
     /// The visors it reads (decision 16; chosen from its menu, unit more-diagrams).
     pub visor: VisorChoice,
+    /// Its own name for the egui state of its content (the property grid's height, scroll, rows; its toolbar), kept
+    /// for its life: a diagram whose number changes (#426) keeps its own.
+    pub uid: u64,
 }
 
 impl DiagramInst {
@@ -100,7 +110,8 @@ impl DiagramInst {
             Pane::Differential => Some(PlaneChars::new(full, Dimension::Dif)),
             Pane::Vector | Pane::Frequency => None,
         };
-        DiagramInst { opts: DiagOpts::default(), view, geom: None, toolbar: None, char_view: None, chars, chans: HashMap::new(), visor: VisorChoice::Follow }
+        let uid = MADE.fetch_add(1, Ordering::Relaxed);
+        DiagramInst { opts: DiagOpts::default(), view, geom: None, toolbar: None, char_view: None, chars, chans: HashMap::new(), visor: VisorChoice::Follow, uid }
     }
 }
 
@@ -133,8 +144,8 @@ impl VisorChoice {
 }
 
 /// A copy's choice of what it shows of one record: its channels by name (an analog channel's id, a formula
-/// channel's name — the names the pair lists use too) and its own pair lists. A channel it has not seen yet takes
-/// the record's own flag the first time ([`ChanChoice::take_new`]) and keeps the choice from then on.
+/// channel's name — the names the pair lists use too) and its own pair lists. A channel it has not seen yet is not
+/// chosen ([`ChanChoice::take_new`]) until its menu or lists choose it.
 /// Keyed by name (accepted, review of #156): two channels of one record with the same name share one entry.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChanChoice {
@@ -147,10 +158,11 @@ pub struct ChanChoice {
 }
 
 impl ChanChoice {
-    /// The record's own choice for a diagram of type `kind` (the first diagram's).
-    pub fn of(d: &Doc, kind: Pane) -> ChanChoice {
-        let mut c = ChanChoice { on: HashMap::new(), rx_pairs: d.rx_pairs.clone(), dif_pairs: d.dif_pairs.clone(), seen: None };
-        c.take_new(d, kind);
+    /// A copy's first choice for record `d`: nothing chosen, no pairs (#426). The copy's channels are picked from
+    /// the lane menu or the diagram's lists.
+    pub fn of(d: &Doc) -> ChanChoice {
+        let mut c = ChanChoice::default();
+        c.take_new(d);
         c
     }
 
@@ -168,18 +180,14 @@ impl ChanChoice {
         }
     }
 
-    /// The channels of `d` it has no choice for take the record's flag; the pairs naming a channel `d` no longer
-    /// has go, as the record's own do ([`Doc::purge_pairs`]).
-    pub fn take_new(&mut self, d: &Doc, kind: Pane) {
-        for (i, c) in d.osc.analog.iter().enumerate() {
-            if !self.on.contains_key(&c.id) {
-                self.on.insert(c.id.clone(), Shown::record_analog(d, i, kind));
-            }
+    /// The channels of `d` it has no choice for are not chosen; the pairs naming a channel `d` no longer has go, as
+    /// the record's own do ([`Doc::purge_pairs`]).
+    pub fn take_new(&mut self, d: &Doc) {
+        for c in &d.osc.analog {
+            self.on.entry(c.id.clone()).or_insert(false);
         }
-        for (j, c) in d.computed.iter().enumerate() {
-            if !self.on.contains_key(&c.name) {
-                self.on.insert(c.name.clone(), Shown::record_computed(d, j, kind));
-            }
+        for c in &d.computed {
+            self.on.entry(c.name.clone()).or_insert(false);
         }
         let names: std::collections::HashSet<&str> = d.osc.analog.iter().map(|c| c.id.as_str()).chain(d.computed.iter().map(|c| c.name.as_str())).collect();
         let keep = |p: &ChanPair| names.contains(p.a.as_str()) && names.contains(p.b.as_str());
@@ -188,13 +196,15 @@ impl ChanChoice {
     }
 }
 
-/// What one diagram shows of a record: the record's own diagram flags and pair lists (the first diagram of a type)
-/// or a copy's own choice.
+/// What one diagram shows of a record: the record's own diagram flags and pair lists (diagram №1 of a type) or
+/// another diagram's own choice.
 #[derive(Clone, Copy)]
 pub struct Shown<'a> {
     pub d: &'a Doc,
     kind: Pane,
     own: Option<&'a ChanChoice>,
+    /// Not №1: what it has no choice for is not shown (the record's flags are №1's).
+    copy: bool,
     /// The sample indices of cursor 1 and 2 it reads ([`VisorChoice::cursors`]).
     pub k: (usize, usize),
     /// Cursor 1 placed: the vector table's values show.
@@ -206,7 +216,7 @@ impl<'a> Shown<'a> {
     #[cfg(test)]
     pub fn record(d: &'a Doc, kind: Pane) -> Shown<'a> {
         let (k, placed) = VisorChoice::Follow.cursors(d);
-        Shown { d, kind, own: None, k, placed }
+        Shown { d, kind, own: None, copy: false, k, placed }
     }
 
     /// The record's flag of analog channel `i` for a diagram of type `kind`.
@@ -235,6 +245,7 @@ impl<'a> Shown<'a> {
     pub fn analog(&self, i: usize) -> bool {
         match self.own.and_then(|c| c.on.get(&self.d.osc.analog[i].id)) {
             Some(&on) => on,
+            None if self.copy => false,
             None => Self::record_analog(self.d, i, self.kind),
         }
     }
@@ -243,18 +254,19 @@ impl<'a> Shown<'a> {
     pub fn computed(&self, j: usize) -> bool {
         match self.own.and_then(|c| c.on.get(&self.d.computed[j].name)) {
             Some(&on) => on,
+            None if self.copy => false,
             None => Self::record_computed(self.d, j, self.kind),
         }
     }
 
     /// The circle diagram's R / X pairs.
     pub fn rx_pairs(&self) -> &'a [ChanPair] {
-        self.own.map_or(&self.d.rx_pairs, |c| &c.rx_pairs)
+        self.own.map_or(if self.copy { &[] } else { &self.d.rx_pairs }, |c| &c.rx_pairs)
     }
 
     /// The differential diagram's (Iдиф, Iторм) pairs.
     pub fn dif_pairs(&self) -> &'a [ChanPair] {
-        self.own.map_or(&self.d.dif_pairs, |c| &c.dif_pairs)
+        self.own.map_or(if self.copy { &[] } else { &self.d.dif_pairs }, |c| &c.dif_pairs)
     }
 }
 
@@ -383,6 +395,17 @@ impl PlaneChars {
     }
 }
 
+/// The per-channel flag of the record that the channel menu's «Відображати на … діаграмі» sets for a diagram type.
+pub(crate) fn menu_flag(kind: Pane) -> Option<crate::chansel::ChanFlag> {
+    use crate::chansel::ChanFlag;
+    match kind {
+        Pane::Frequency => Some(ChanFlag::OnFreq),
+        Pane::Vector => Some(ChanFlag::OnVector),
+        Pane::Circle => Some(ChanFlag::OnCircle),
+        Pane::Differential => None,
+    }
+}
+
 impl App {
     /// What diagram `p` shows of the active record (none without one).
     pub fn shown(&self, p: PaneId) -> Option<Shown<'_>> {
@@ -390,25 +413,55 @@ impl App {
         let inst = self.insts.get(p);
         let own = if p.n == 0 { None } else { inst.and_then(|i| i.chans.get(&d.serial)) };
         let (k, placed) = inst.map_or(VisorChoice::Follow, |i| i.visor).cursors(d);
-        Some(Shown { d, kind: p.kind, own, k, placed })
+        Some(Shown { d, kind: p.kind, own, copy: p.n != 0, k, placed })
     }
 
     /// Copy `p`'s choice for the active record, made from the record's own the first time and brought up to its
     /// channels ([`ChanChoice::take_new`]); none for the first diagram of a type (it changes the record's own) or
     /// without a record.
     pub fn choice_mut(&mut self, p: PaneId) -> Option<&mut ChanChoice> {
+        self.choice_in(p, self.active?)
+    }
+
+    /// [`App::choice_mut`] for the record at index `ai`.
+    pub fn choice_in(&mut self, p: PaneId, ai: usize) -> Option<&mut ChanChoice> {
         if p.n == 0 {
             return None;
         }
-        let d = self.docs.get(self.active?)?;
-        let c = self.insts.get_mut(p)?.chans.entry(d.serial).or_insert_with(|| ChanChoice::of(d, p.kind));
+        let d = self.docs.get(ai)?;
+        let c = self.insts.get_mut(p)?.chans.entry(d.serial).or_insert_with(|| ChanChoice::of(d));
         // Brought up to the record only after it changed (every change to a record counts, `Tracked`).
         let now = (d.generation(), d.osc.analog.len() + d.computed.len());
         if c.seen != Some(now) {
-            c.take_new(d, p.kind);
+            c.take_new(d);
             c.seen = Some(now);
         }
         Some(c)
+    }
+
+    /// The channel menu's «Відображати на … діаграмі» for diagram `p` (a copy) and the selected channels of the
+    /// record at `ai` (#426): enabled as the record's own flag is (a selection, the unit fits the diagram), checked
+    /// while every selected channel is on in the copy's own choice. The names of the selected channels back.
+    pub fn copy_flag_state(&self, ai: usize, p: PaneId) -> (crate::chansel::ItemState, Vec<String>) {
+        let f = menu_flag(p.kind);
+        let (Some(d), Some(f)) = (self.docs.get(ai), f) else { return (crate::chansel::ItemState { enabled: false, checked: false }, Vec::new()) };
+        let names: Vec<String> = d.selected_analog().into_iter().map(|i| d.osc.analog[i].id.clone()).chain(d.selected_computed().into_iter().map(|j| d.computed[j].name.clone())).collect();
+        let on = |n: &String| self.insts.get(p).and_then(|i| i.chans.get(&d.serial)).and_then(|c| c.on.get(n)).copied().unwrap_or(false);
+        let st = crate::chansel::ItemState { enabled: d.flag_state(f).enabled, checked: !names.is_empty() && names.iter().all(on) };
+        (st, names)
+    }
+
+    /// The channel menu's pick on copy `p`: the selected channels of the record at `ai` all on in the copy's own
+    /// choice, or — when they all are — all off. Only the copy's choice changes: the record is not marked modified.
+    pub fn toggle_copy_flag(&mut self, ai: usize, p: PaneId) {
+        let (st, names) = self.copy_flag_state(ai, p);
+        if !st.enabled || names.is_empty() {
+            return;
+        }
+        let Some(c) = self.choice_in(p, ai) else { return };
+        for n in names {
+            c.on.insert(n, !st.checked);
+        }
     }
 
     /// The refresh-all's channel rule ([`crate::chandlg::refresh_keeps`]) over every copy's choice for the active
@@ -443,65 +496,213 @@ impl App {
         }
     }
 
-    /// A copy of diagram type `kind` (#156): a new pane numbered after every copy of the type made in this run
-    /// (numbers are never reused), a tab of the first one's group in front, its state a copy of the first one's
-    /// (options, view, characteristics; its channels the active record's choice). It is added to the docking, the
-    /// panes' visibility and activation and the tab order together, and leaves them together
-    /// ([`App::remove_copy`]).
+    /// A new diagram of type `kind` (#156, #426): number N + 1 after the type's N, a tab beside the type's last one
+    /// in №1's group, in front. It starts clean, as the program starts a diagram — default options and view, the
+    /// default characteristic state, no channel chosen for any record, the visors followed — nothing of another
+    /// diagram's state. It is added to the docking, the panes' visibility and activation and the tab order together,
+    /// and leaves them together ([`App::remove_diagram`]).
     pub fn add_copy(&mut self, kind: Pane) -> PaneId {
         let first = PaneId::first(kind);
-        let n = self.copies_made.iter().find(|(k, _)| *k == kind).map_or(0, |(_, n)| *n) + 1;
-        match self.copies_made.iter_mut().find(|(k, _)| *k == kind) {
-            Some(c) => c.1 = n,
-            None => self.copies_made.push((kind, n)),
-        }
+        let n = self.pane_ids(kind).last().map_or(0, |q| q.n + 1);
         let p = PaneId { kind, n };
-        let mut inst = self.insts[first].clone();
-        // What a paint measures is measured anew.
-        (inst.geom, inst.toolbar, inst.char_view) = (None, None, None);
-        self.insts.insert(p, inst);
+        self.insts.insert(p, DiagramInst::new(kind, &self.full_library));
         self.choice_mut(p);
         let create = self.docks[first].create;
         self.docks.add(p, crate::docking::Dockable::new(create, crate::docking::Spot::Tab(self.docks.host(first))));
         self.panes.set(p, true);
         self.panes.activate(p);
-        // Beside its first: after the last diagram of its type in that group.
+        // Beside №1: after the last diagram of its type in that group.
         let host = self.docks.host(first);
         let at = self.tab_order.iter().rposition(|&q| q.kind == kind && self.docks.host(q) == host).map_or(self.tab_order.len(), |i| i + 1);
         self.tab_order.insert(at, p);
         p
     }
 
-    /// Copy `p` goes: hidden first (the next tab of its group to the front), then out of the docking, the panes,
-    /// the tab order, the diagrams' state and whatever still names it.
-    pub fn remove_copy(&mut self, p: PaneId) {
-        if p.n == 0 || self.insts.get(p).is_none() {
+    /// A diagram's ✕, its pane menu's «Сховати» or its outside window's ✕ (#426): every diagram closes alike. It
+    /// hides at once and, unless it is its type's only diagram, goes for good once the frame that drew it is over
+    /// ([`App::remove_diagram`]); the type's only diagram stays hidden (it is №1, the record's: the type's button
+    /// shows it again).
+    pub fn close_diagram(&mut self, ctx: &eframe::egui::Context, p: PaneId) {
+        let others = self.pane_ids(p.kind).into_iter().any(|q| q != p && self.panes.visible(q));
+        self.close_pane(p);
+        if others {
+            self.deferred.push((crate::app::Command::RemoveDiagram(p), ctx.cumulative_pass_nr()));
+            ctx.request_repaint();
+        }
+    }
+
+    /// Diagram `p` goes for good (#426): hidden first (the next tab of its group to the front), then out of the
+    /// docking, the panes, the tab order, the diagrams' state and whatever still names it; its type's later diagrams
+    /// move down one number ([`App::renumber_panes`]). When №1 goes, №2 becomes №1 and its own choice of channels
+    /// becomes the record's ([`App::adopt_record_choice`]); its options become the active record's through the
+    /// settings watch, its block the active record's. The type's only diagram never goes.
+    pub fn remove_diagram(&mut self, p: PaneId) {
+        if self.insts.get(p).is_none() || self.pane_ids(p.kind).len() < 2 {
             return;
+        }
+        if p.n == 0 {
+            // A hidden diagram beside it was closed in the same pass and waits for its removal: it goes first, so a
+            // closed diagram never becomes №1 (review of #426, round 2). With none of the type shown any more, №1
+            // stays, hidden, as the type's only diagram.
+            let hidden: Vec<PaneId> = self.pane_ids(p.kind).into_iter().filter(|q| q.n > 0 && !self.panes.visible(*q)).collect();
+            for q in hidden.into_iter().rev() {
+                self.remove_diagram(q);
+            }
+            if self.pane_ids(p.kind).len() < 2 {
+                return;
+            }
+        }
+        let before: Vec<PaneId> = self.docks.ids().collect();
+        // The new №1 has shown the active record: its own options and block become the record's. Else it takes the
+        // record's, as on an activation (review of #426, round 2).
+        let shown_active = p.n == 0 && self.active.and_then(|a| self.docs.get(a)).is_some_and(|d| self.insts.get(PaneId { kind: p.kind, n: 1 }).is_some_and(|i| i.chans.contains_key(&d.serial)));
+        if p.n == 0 {
+            self.adopt_record_choice(PaneId { kind: p.kind, n: 1 });
+            if !shown_active {
+                self.setfile.sync = None;
+            }
         }
         self.close_pane(p);
         self.docks.remove(p);
         self.panes.forget(p);
-        self.tab_order.retain(|&q| q != p);
         self.insts.remove(p);
-        self.canvas_memo.retain(|(q, _)| *q != p);
         if matches!(self.copy_focus, crate::app::CopyFocus::Diagram(q) | crate::app::CopyFocus::Grid(q) | crate::app::CopyFocus::Pane(q) if q == p) {
             self.copy_focus = crate::app::CopyFocus::View;
         }
         if self.pane_menu.is_some_and(|m| m.0 == p || m.1 == p || m.2 == Some(p)) {
             self.pane_menu = None;
         }
-        if self.dock_drag.is_some_and(|d| d.0 == p) {
-            self.dock_drag = None;
+        self.renumber_panes(p);
+        if p.n == 0 {
+            self.take_record_block(PaneId::first(p.kind), shown_active);
         }
-        if self.diag.menu.is_some_and(|m| m.pane == p) {
-            self.diag.menu = None;
+        self.pane_renumbers.push((before, p));
+    }
+
+    /// Diagram `next`'s own choice of channels becomes each record's it has shown (diagram №1 has closed and `next`,
+    /// №2, is to be №1; #426): its channels the record's diagram flags of its type, its pair list the record's. A
+    /// record whose choice changes is marked modified. A record it never showed (it has no choice for it) keeps its
+    /// own saved choice, unmodified: the new №1 takes that one (the coordinator's ruling, 2026-12-17).
+    pub fn adopt_record_choice(&mut self, next: PaneId) {
+        for ai in 0..self.docs.len() {
+            let serial = self.docs[ai].serial;
+            if !self.insts.get(next).is_some_and(|i| i.chans.contains_key(&serial)) {
+                continue;
+            }
+            let Some(c) = self.choice_in(next, ai).cloned() else { continue };
+            let d = &mut self.docs[ai];
+            let mut changed = false;
+            let on = |name: &str| c.on.get(name).copied().unwrap_or(false);
+            for i in 0..d.chans.len().min(d.osc.analog.len()) {
+                let v = on(&d.osc.analog[i].id);
+                let ch = &mut d.chans[i];
+                let flag = match next.kind {
+                    Pane::Vector => &mut ch.on_vector,
+                    Pane::Frequency => &mut ch.on_freq,
+                    Pane::Circle => &mut ch.on_circle,
+                    Pane::Differential => continue,
+                };
+                changed |= *flag != v;
+                *flag = v;
+            }
+            for j in 0..d.computed.len() {
+                let v = on(&d.computed[j].name);
+                let ch = &mut d.computed[j];
+                let flag = match next.kind {
+                    Pane::Vector => &mut ch.on_vector,
+                    Pane::Frequency => &mut ch.on_freq,
+                    Pane::Circle => &mut ch.on_circle,
+                    Pane::Differential => continue,
+                };
+                changed |= *flag != v;
+                *flag = v;
+            }
+            let pairs = match next.kind {
+                Pane::Circle => Some((&mut d.rx_pairs, c.rx_pairs)),
+                Pane::Differential => Some((&mut d.dif_pairs, c.dif_pairs)),
+                Pane::Vector | Pane::Frequency => None,
+            };
+            if let Some((mine, theirs)) = pairs {
+                changed |= *mine != theirs;
+                *mine = theirs;
+            }
+            if changed {
+                d.set.modified = true;
+            }
         }
-        if self.diag.pair_dlg.as_ref().is_some_and(|d| d.pane == p) {
-            self.diag.pair_dlg = None;
+    }
+
+    /// The new №1 `p` (#426): its own channel choice is no longer read (№1 shows the record's). Of a circle /
+    /// differential type, when it has shown the active record (`shown`): its block and values are that record's from
+    /// now on — saved into the record (marked modified only where they differ) and bound to it, so the next refresh
+    /// keeps them; when it has not, it is unbound and the next refresh loads the record's block and values.
+    fn take_record_block(&mut self, p: PaneId, shown: bool) {
+        if let Some(i) = self.insts.get_mut(p) {
+            i.chans.clear();
         }
-        if self.diag.freq_dlg.as_ref().is_some_and(|d| d.pane == p) {
-            self.diag.freq_dlg = None;
+        let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
+        let serial = self.docs[ai].serial;
+        let Some(c) = self.insts.get_mut(p).and_then(|i| i.chars.as_mut()) else { return };
+        if !shown {
+            c.bound = None;
+            return;
         }
+        c.bound = Some(serial);
+        let (tree, modified) = (self.docs[ai].set.tree.clone(), self.docs[ai].set.modified);
+        self.save_block(p);
+        let d = &mut self.docs[ai];
+        if d.set.tree == tree {
+            d.set.modified = modified;
+        }
+    }
+
+    /// Every pane named anywhere follows its diagram once diagram `gone` has gone (#426): the diagrams' state, the
+    /// docking and its spots, visibility, activation and the tab order, the frame's rects and strips, the open
+    /// menus and dialogs, the copy focus, the commands waiting for the next pass, the outside windows' groups and the
+    /// print preview's pages. A list entry or a menu of `gone` goes. The egui state kept under a group's number
+    /// follows in `run_deferred`, right after the removal ([`App::renumber_ui`]); a diagram's own content and a
+    /// floating group's window keep their egui state by the diagram's [`DiagramInst::uid`].
+    pub fn renumber_panes(&mut self, gone: PaneId) {
+        let f = |p: PaneId| p.renumbered(gone);
+        self.insts.renumber(gone);
+        self.docks.renumber(gone);
+        self.panes.renumber(gone);
+        self.tab_order = self.tab_order.iter().filter_map(|&p| f(p)).collect();
+        for m in [&mut self.dock_rects, &mut self.dock_areas, &mut self.dock_strips, &mut self.dock_dividers] {
+            m.renumber(gone);
+        }
+        self.divider_drag.renumber(gone);
+        self.slid_ranges.renumber(gone);
+        // The auto-hide strips' hits are the last frame's, laid out again by the next: none until then.
+        self.strip_hits.clear();
+        for v in [&mut self.pane_canvas, &mut self.drop_targets, &mut self.canvas_memo, &mut self.pane_tab_rects, &mut self.pane_grid] {
+            *v = v.iter().filter_map(|&(p, r)| f(p).map(|q| (q, r))).collect();
+        }
+        self.dock_drag = self.dock_drag.and_then(|(p, v)| f(p).map(|q| (q, v)));
+        self.pane_menu = self.pane_menu.and_then(|(u, p, n, m)| Some((f(u)?, f(p)?, match n {
+            Some(n) => Some(f(n)?),
+            None => None,
+        }, m)));
+        self.copy_focus = match self.copy_focus {
+            crate::app::CopyFocus::Diagram(p) => f(p).map_or(crate::app::CopyFocus::View, crate::app::CopyFocus::Diagram),
+            crate::app::CopyFocus::Grid(p) => f(p).map_or(crate::app::CopyFocus::View, crate::app::CopyFocus::Grid),
+            crate::app::CopyFocus::Pane(p) => f(p).map_or(crate::app::CopyFocus::View, crate::app::CopyFocus::Pane),
+            c => c,
+        };
+        self.diag.menu = self.diag.menu.and_then(|m| Some(crate::diagram_ui::OpenMenu { pane: f(m.pane)?, ..m }));
+        self.diag.pair_dlg = self.diag.pair_dlg.take().and_then(|d| Some(crate::diagram_ui::PairDialog { pane: f(d.pane)?, ..d }));
+        self.diag.freq_dlg = self.diag.freq_dlg.take().and_then(|d| Some(crate::diagram_ui::FreqDialog { pane: f(d.pane)?, ..d }));
+        self.deferred = std::mem::take(&mut self.deferred).into_iter().filter_map(|(c, at)| c.renumbered(gone).map(|c| (c, at))).collect();
+        self.outside.renumber(gone);
+        if let Some(pv) = self.print.preview.as_mut() {
+            pv.renumber(gone);
+        }
+    }
+
+    /// Every pane with its diagram's [`DiagramInst::uid`], in [`PaneId`] order: what the egui ids of a group's
+    /// windows are made of.
+    pub fn pane_keys(&self) -> Vec<(PaneId, u64)> {
+        self.docks.ids().map(|p| (p, self.insts.get(p).map_or(u64::MAX, |i| i.uid))).collect()
     }
 
     /// Circle / differential diagram `p`'s characteristics.
@@ -656,9 +857,9 @@ mod tests {
         seen
     }
 
-    /// #156: two vector diagrams show different channels of a record, and a copy keeps its own choice for each
-    /// record: it starts from the record's own the first time it shows it; the record's flags never change, and
-    /// the record is never marked modified.
+    /// #156, #426: two vector diagrams show different channels of a record, and a copy keeps its own choice for each
+    /// record: it starts with none chosen for any record; the record's flags never change, and the record is never
+    /// marked modified.
     #[test]
     fn two_vector_diagrams_keep_their_own_channels_per_record() {
         let mut app = two_records();
@@ -674,20 +875,20 @@ mod tests {
         }
         let v = app.add_copy(Pane::Vector);
         frames(&mut app, &ctx, 2);
-        assert_eq!(vector_names(&mut app, v), ["Ua"], "the copy starts from B's choice");
-        // On B the copy turns Ua off and Ia on.
+        assert_eq!(vector_names(&mut app, v), Vec::<String>::new(), "the copy starts clean on B");
+        // On B the copy chooses Ua and Ia.
         app.diag_cmd(v, DiagCmd::ToggleChan(0), Pos2::ZERO);
         app.diag_cmd(v, DiagCmd::ToggleChan(3), Pos2::ZERO);
-        assert_eq!(vector_names(&mut app, v), ["Ia"]);
+        assert_eq!(vector_names(&mut app, v), ["Ia", "Ua"]);
         assert_eq!(vector_names(&mut app, PaneId::VECTOR), ["Ua"], "the first one shows the record's own");
-        // On A it starts from A's own choice, and changes it there only.
+        // On A it starts clean too, and changes its choice there only.
         activate_record(&mut app, &ctx, 0);
-        assert_eq!(vector_names(&mut app, v), ["Ub"]);
+        assert_eq!(vector_names(&mut app, v), Vec::<String>::new());
         app.diag_cmd(v, DiagCmd::ToggleChan(2), Pos2::ZERO);
-        assert_eq!(vector_names(&mut app, v), ["Ub", "Uc"]);
+        assert_eq!(vector_names(&mut app, v), ["Uc"]);
         assert_eq!(vector_names(&mut app, PaneId::VECTOR), ["Ub"]);
         activate_record(&mut app, &ctx, 1);
-        assert_eq!(vector_names(&mut app, v), ["Ia"], "B's choice kept");
+        assert_eq!(vector_names(&mut app, v), ["Ia", "Ua"], "B's choice kept");
         let flags = |d: &Doc| d.chans.iter().map(|c| c.on_vector).collect::<Vec<_>>();
         assert_eq!(flags(&app.docs[0]), [false, true, false, false, false, false]);
         assert_eq!(flags(&app.docs[1]), [true, false, false, false, false, false]);
@@ -773,6 +974,8 @@ mod tests {
         app.dispatch(Command::Demo);
         app.docs[0].chans[0].on_vector = true;
         let v = app.add_copy(Pane::Vector);
+        // A new copy shows no channel: it is given the first one's.
+        app.diag_cmd(v, DiagCmd::ToggleChan(0), Pos2::ZERO);
         let r = Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 300.0));
         app.canvas_memo = vec![(PaneId::VECTOR, r), (v, r)];
         let first = app.diagram_picture(PaneId::VECTOR).expect("the first one's picture").px;
@@ -784,12 +987,13 @@ mod tests {
         assert_eq!(app.diagram_picture(PaneId::VECTOR).unwrap().px, first, "the first one's unchanged");
     }
 
-    /// #156: the pane menu's «Скрыть» hides that pane alone, on a copy and on the first diagram (a shown copy
-    /// stays shown, and a hidden copy stays in the ribbon's list).
+    /// Review of #426, Important 2: the pane menu's «Сховати» closes its own diagram as its ✕ does — №1 too: the
+    /// other one becomes №1 and shows — and the type's only diagram hides and stays (the button shows it again).
     #[test]
-    fn the_pane_menu_hides_only_its_own_pane() {
+    fn the_pane_menu_closes_its_own_diagram() {
         let mut app = App::new();
         let c = app.add_copy(Pane::Circle);
+        let uid = app.insts[c].uid;
         let ctx = egui::Context::default();
         let hide = |app: &mut App, p: PaneId| {
             // The menu's «Сховати» item of pane `p` (the fifth of its items), chosen with the keyboard.
@@ -800,25 +1004,418 @@ mod tests {
                 batches.push(k(key));
                 batches.push(vec![]);
             }
+            batches.extend([vec![], vec![], vec![]]);
             for events in batches {
                 let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1600.0, 900.0))), events, ..Default::default() };
                 let _ = ctx.run(raw, |ctx| {
                     app.diagram_panes(ctx);
                     app.render_tab(ctx);
+                    app.run_deferred(ctx);
                 });
             }
         };
         hide(&mut app, PaneId::CIRCLE);
-        assert!(!app.panes.visible(PaneId::CIRCLE) && app.panes.visible(c), "the first hidden, the copy shown");
-        app.dispatch(Command::ShowCopy(PaneId::CIRCLE));
-        hide(&mut app, c);
-        assert!(app.panes.visible(PaneId::CIRCLE) && !app.panes.visible(c), "the copy hidden, the first shown");
-        assert!(app.insts.get(c).is_some() && app.pane_ids(Pane::Circle).len() == 2, "a hidden copy stays in the list");
+        assert_eq!(app.pane_ids(Pane::Circle), [PaneId::CIRCLE], "№1 closed: one left");
+        assert_eq!(app.insts[PaneId::CIRCLE].uid, uid, "the other one is №1 now");
+        assert!(app.panes.visible(PaneId::CIRCLE), "and it shows");
+        hide(&mut app, PaneId::CIRCLE);
+        assert!(!app.panes.visible(PaneId::CIRCLE) && app.pane_ids(Pane::Circle) == [PaneId::CIRCLE], "the only one hides and stays");
     }
 
-    /// #156: a copy joins the docking, the panes' visibility and activation, the tab order and the diagrams'
-    /// state together — a tab of its type's first diagram, in front — and leaves them together; its number is
-    /// never reused; the stored workspace never names it.
+    /// The vector flags of record `d`, channel by channel.
+    fn vflags(d: &Doc) -> Vec<bool> {
+        d.chans.iter().map(|c| c.on_vector).collect()
+    }
+
+    /// #426 (further answers): №1 of three closes — through its ✕'s path, once the frame is over. №2 becomes №1 and
+    /// №3 becomes №2, each keeping its own state; the new №1's own choice of channels becomes each record's (the
+    /// record marked modified where it differs: not record A, whose flags it matched; record B, whose did not), and
+    /// its options the active record's; №1 shows the record's flags from then on.
+    #[test]
+    fn closing_number_one_of_three_hands_the_record_to_number_two() {
+        let mut app = two_records();
+        let ctx = egui::Context::default();
+        app.docs[0].chans[2].on_vector = true;
+        app.docs[1].chans[0].on_vector = true;
+        activate_record(&mut app, &ctx, 0);
+        activate_record(&mut app, &ctx, 1);
+        let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
+        let (u2, u3) = (app.insts[v2].uid, app.insts[v3].uid);
+        // №2: on A the record's own channel (Uc), on B Ia and Ib, radians; №3: Ub on B.
+        app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(4), Pos2::ZERO);
+        app.opts_mut(v2).vec_radians = true;
+        app.diag_cmd(v3, DiagCmd::ToggleChan(1), Pos2::ZERO);
+        activate_record(&mut app, &ctx, 0);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(2), Pos2::ZERO);
+        activate_record(&mut app, &ctx, 1);
+        for d in app.docs.iter_mut() {
+            d.set.modified = false;
+        }
+        app.close_diagram(&ctx, PaneId::VECTOR);
+        assert!(!app.panes.visible(PaneId::VECTOR) && app.pane_ids(Pane::Vector).len() == 3, "hidden at once, there until the frame is over");
+        for _ in 0..3 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| app.run_deferred(ctx));
+        }
+        frames(&mut app, &ctx, 1);
+        assert_eq!(app.pane_ids(Pane::Vector), [PaneId::VECTOR, v2], "№1 and №2 left");
+        assert_eq!((app.insts[PaneId::VECTOR].uid, app.insts[v2].uid), (u2, u3), "№2 is №1, №3 is №2");
+        assert!(app.panes.visible(PaneId::VECTOR) && app.panes.visible(v2));
+        // The record's choice is the new №1's.
+        assert_eq!(vflags(&app.docs[1]), [false, false, false, true, true, false], "B: Ia and Ib");
+        assert_eq!(vflags(&app.docs[0]), [false, false, true, false, false, false], "A: Uc, as before");
+        assert!(app.docs[1].set.modified && !app.docs[0].set.modified, "only the record whose choice changed");
+        assert!(app.insts[PaneId::VECTOR].chans.is_empty(), "№1 reads the record's");
+        assert_eq!(vector_names(&mut app, PaneId::VECTOR), ["Ia", "Ib"]);
+        assert_eq!(vector_names(&mut app, v2), ["Ub"], "the former №3 keeps its own");
+        // Its options are the active record's now (the settings watch wrote them).
+        assert!(app.opts(PaneId::VECTOR).vec_radians);
+        assert!(app.docs[1].set.tree.section("Vector Chart").is_some_and(|s| s.get_bool("AngleInRadians", false)), "B's settings");
+        // Record A shows A's own choice on the new №1.
+        activate_record(&mut app, &ctx, 0);
+        assert_eq!(vector_names(&mut app, PaneId::VECTOR), ["Uc"]);
+    }
+
+    /// #426 (ruling 2026-12-17): when №1 closes, a record the new №1 never showed keeps its own saved choice — its
+    /// flags unchanged, not marked modified — and the new №1 shows it there; the record it did show takes its choice.
+    #[test]
+    fn a_record_the_new_number_one_never_showed_keeps_its_choice() {
+        let mut app = two_records();
+        let ctx = egui::Context::default();
+        app.docs[0].chans[2].on_vector = true;
+        app.docs[1].chans[0].on_vector = true;
+        activate_record(&mut app, &ctx, 0);
+        activate_record(&mut app, &ctx, 1);
+        // The copy is made and used on B only.
+        let v2 = app.add_copy(Pane::Vector);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
+        assert!(!app.insts[v2].chans.contains_key(&app.docs[0].serial), "never shown on A");
+        for d in app.docs.iter_mut() {
+            d.set.modified = false;
+        }
+        app.remove_diagram(PaneId::VECTOR);
+        assert_eq!(vflags(&app.docs[0]), [false, false, true, false, false, false], "A keeps its own");
+        assert!(!app.docs[0].set.modified, "A not modified");
+        assert_eq!(vflags(&app.docs[1]), [false, false, false, true, false, false], "B takes the new №1's");
+        assert!(app.docs[1].set.modified);
+        activate_record(&mut app, &ctx, 0);
+        assert_eq!(vector_names(&mut app, PaneId::VECTOR), ["Uc"], "the new №1 shows A's own");
+    }
+
+    /// #426: the middle of three closes: №1 (the record's) is untouched and the record not modified; №3 becomes №2
+    /// with its own state, its place in the docking, its tab, and whatever named it — an open pane menu, a diagram
+    /// menu, the pair dialog, the copy focus, the activation — follows it; the closed one's go.
+    #[test]
+    fn closing_the_middle_of_three() {
+        let ctx = egui::Context::default();
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let (c2, c3) = (app.add_copy(Pane::Circle), app.add_copy(Pane::Circle));
+        // №2 docked alone on the left, №3 a tab of №1's group.
+        app.docks.drop_on(c2, Drop::Edge(Edge::Left, true), None, 400.0);
+        frames(&mut app, &ctx, 2);
+        let u3 = app.insts[c3].uid;
+        app.opts_mut(c3).circle_readout = 2;
+        app.diag_cmd(c3, DiagCmd::CreatePairs, Pos2::ZERO);
+        assert!(app.diag.pair_dlg.as_ref().is_some_and(|d| d.pane == c3));
+        app.pane_menu = Some((app.docks.host(c3), c3, None, crate::popmenu::PopMenu::new(1, Pos2::new(50.0, 50.0))));
+        app.copy_focus = crate::app::CopyFocus::Diagram(c3);
+        app.dispatch(Command::ActivatePane(c3));
+        app.docs[0].set.modified = false;
+        let flags = app.docs[0].chans.iter().map(|c| c.on_circle).collect::<Vec<_>>();
+        let order = |app: &App| app.tab_order.iter().filter(|p| p.kind == Pane::Circle).map(|&p| app.insts[p].uid).collect::<Vec<_>>();
+        let before = order(&app);
+        app.remove_diagram(c2);
+        assert_eq!(app.pane_ids(Pane::Circle), [PaneId::CIRCLE, c2]);
+        assert_eq!(app.insts[c2].uid, u3, "№3 is №2");
+        assert_eq!(app.opts(c2).circle_readout, 2, "with its own options");
+        assert_eq!(app.docks.host(c2), app.docks.host(PaneId::CIRCLE), "and its place");
+        assert!(app.docks.ids().all(|p| p.kind != Pane::Circle || p.n < 2));
+        assert_eq!(order(&app), [before[0], before[2]], "the tab order");
+        assert!(app.diag.pair_dlg.as_ref().is_some_and(|d| d.pane == c2), "its dialog");
+        assert!(app.pane_menu.is_some_and(|m| m.1 == c2 && m.0 == app.docks.host(c2)), "its pane menu");
+        assert_eq!(app.copy_focus, crate::app::CopyFocus::Diagram(c2));
+        assert_eq!(app.panes.active, c2);
+        assert!(!app.docs[0].set.modified && app.docs[0].chans.iter().map(|c| c.on_circle).collect::<Vec<_>>() == flags, "the record untouched");
+        frames(&mut app, &ctx, 2);
+        assert!(app.panes.visible(c2) && app.pane_canvas.iter().any(|(p, _)| *p == c2));
+        // A menu of the closed one goes with it.
+        let c3 = app.add_copy(Pane::Circle);
+        app.diag.menu = Some(crate::diagram_ui::OpenMenu { pane: c3, kind: crate::diagram_ui::MenuKind::Full, pm: crate::popmenu::PopMenu::new(2, Pos2::ZERO) });
+        app.remove_diagram(c3);
+        assert!(app.diag.menu.is_none());
+    }
+
+    /// #426: two diagrams closed in one frame both go: the second's removal, waiting behind the first's, names it by
+    /// its new number.
+    #[test]
+    fn two_closes_in_one_frame_both_go() {
+        let ctx = egui::Context::default();
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
+        app.close_diagram(&ctx, v2);
+        app.close_diagram(&ctx, v3);
+        for _ in 0..4 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| app.run_deferred(ctx));
+        }
+        assert_eq!(app.pane_ids(Pane::Vector), [PaneId::VECTOR]);
+        assert!(app.panes.visible(PaneId::VECTOR));
+    }
+
+    /// #426: when a circle diagram's №1 closes, the new №1's block becomes the active record's (saved into its
+    /// settings), and the record's refresh keeps it.
+    #[test]
+    fn the_new_number_one_takes_its_block_into_the_record() {
+        let ctx = egui::Context::default();
+        let (mut app, c) = two_circles(&ctx);
+        let b = blocks_with_chars(&app)[1];
+        app.plane_mut(c).block_idx = b;
+        app.ensure_block_state(c);
+        let id = app.plane(c).library.blocks[b].id.clone();
+        app.docs[0].set.modified = false;
+        app.remove_diagram(PaneId::CIRCLE);
+        let saved = app.docs[0].set.tree.section("Circle Chart").map(|s| s.get_str("SelectedBlock", ""));
+        assert_eq!(saved.as_deref(), Some(id.as_str()), "the record's block");
+        assert!(app.docs[0].set.modified);
+        app.refresh_blocks();
+        frames(&mut app, &ctx, 2);
+        assert_eq!(app.plane(PaneId::CIRCLE).block_idx, b, "kept by the refresh");
+    }
+
+    /// #426: a diagram's grid keeps its own height when its number changes (its egui state is keyed by the diagram,
+    /// not its number).
+    #[test]
+    fn a_renumbered_diagram_keeps_its_grid() {
+        use egui::containers::panel::PanelState;
+        let ctx = egui::Context::default();
+        let (mut app, c2) = two_circles(&ctx);
+        let c3 = app.add_copy(Pane::Circle);
+        app.docks.drop_on(c3, Drop::Edge(Edge::Bottom, true), None, 500.0);
+        frames(&mut app, &ctx, 3);
+        for (p, h) in [(c2, 90.0), (c3, 130.0)] {
+            let id = crate::views::char_grid_id(app.insts[p].uid);
+            let mut st = PanelState::load(&ctx, id).expect("its grid");
+            st.rect.max.y = st.rect.min.y + h;
+            ctx.data_mut(|d| d.insert_persisted(id, st));
+        }
+        frames(&mut app, &ctx, 2);
+        let grid = |app: &App, p: PaneId| app.pane_grid.iter().find(|(q, _)| *q == p).expect("drawn").1.height().round();
+        assert_eq!((grid(&app, c2), grid(&app, c3)), (90.0, 130.0));
+        // №3's grid: a block, its first group collapsed (a click on its expand box), that group's row selected.
+        let b = blocks_with_chars(&app)[0];
+        app.plane_mut(c3).block_idx = b;
+        app.ensure_block_state(c3);
+        frames(&mut app, &ctx, 2);
+        let param = app.plane(c3).library.blocks[b].characteristics[0].parameters[0].name.clone();
+        let count = |app: &mut App| -> usize {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1600.0, 900.0))), ..Default::default() };
+            let out = ctx.run(raw, |ctx| {
+                app.diagram_panes(ctx);
+                app.render_tab(ctx);
+            });
+            out.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == param)).count()
+        };
+        let open = count(&mut app);
+        let g = app.pane_grid.iter().find(|(q, _)| *q == c3).expect("drawn").1;
+        for at in [Pos2::new(g.left() + 8.0, g.top() + 1.0 + 17.0 + 8.0), Pos2::new(g.left() + 60.0, g.top() + 1.0 + 17.0 + 8.0)] {
+            // The expand box, then the group's name.
+            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            frame_with(&mut app, &ctx, vec![egui::Event::PointerMoved(at), ev(true)]);
+            frame_with(&mut app, &ctx, vec![ev(false)]);
+            frames(&mut app, &ctx, 1);
+        }
+        let collapsed = count(&mut app);
+        assert!(collapsed < open, "the group collapsed: {open} → {collapsed}");
+        let u3 = app.insts[c3].uid;
+        let sel = |app: &App, p: PaneId| ctx.data(|d| d.get_temp::<egui::Id>(crate::views::char_grid_id(app.insts[p].uid).with("fv_grid_sel")));
+        let selected = sel(&app, c3);
+        assert!(selected.is_some(), "a row selected");
+        app.remove_diagram(c2);
+        frames(&mut app, &ctx, 2);
+        assert_eq!(app.insts[c2].uid, u3);
+        assert_eq!(grid(&app, c2), 130.0, "the former №3's own height");
+        assert_eq!(count(&mut app), collapsed, "its group still collapsed");
+        assert_eq!(sel(&app, c2), selected, "its row still selected");
+    }
+
+    /// Review of #426 round 2, Minor 1: a floating group's window is keyed by its head diagram, not its number: a
+    /// renumber leaves it where it was, drawn in the very next frame (no sizing pass).
+    #[test]
+    fn a_renumbered_floating_window_stays() {
+        let ctx = egui::Context::default();
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
+        let host = app.docks.host(v3);
+        app.docks.float_tab(v3, host, v2, Rect::from_min_size(Pos2::new(300.0, 200.0), Vec2::new(320.0, 260.0)));
+        frames(&mut app, &ctx, 3);
+        assert_eq!(app.docks[v3].place, crate::docking::Place::Floating);
+        let layer = crate::views::floating_pane_layer(app.insts[v3].uid);
+        let rect = ctx.memory(|m| m.area_rect(layer.id)).expect("its window");
+        app.remove_diagram(v2);
+        frames(&mut app, &ctx, 1);
+        assert_eq!(crate::views::floating_pane_layer(app.insts[v2].uid), layer, "the same window");
+        assert!(ctx.memory(|m| m.areas().visible_layer_ids().contains(&layer)), "drawn in the next frame");
+        assert_eq!(ctx.memory(|m| m.area_rect(layer.id)), Some(rect));
+    }
+
+    /// Review of #426 round 2, Important 1: №1 closes while the active record is one the new №1 never showed: the new
+    /// №1 takes that record's options and block, as on an activation, and writes nothing into it — the record keeps
+    /// its saved options, block and flags and is not marked modified.
+    #[test]
+    fn the_new_number_one_takes_a_record_it_never_showed() {
+        let ctx = egui::Context::default();
+        let mut app = two_records();
+        // B (active): radians on, a circle block, one vector flag — all saved into its settings.
+        app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
+        frames(&mut app, &ctx, 2);
+        let b = blocks_with_chars(&app)[0];
+        app.opts_mut(PaneId::VECTOR).vec_radians = true;
+        app.plane_mut(PaneId::CIRCLE).block_idx = b;
+        app.ensure_block_state(PaneId::CIRCLE);
+        app.save_block(PaneId::CIRCLE);
+        app.docs[1].chans[0].on_vector = true;
+        frames(&mut app, &ctx, 2);
+        // On A: a second vector and circle diagram, never painted (№1 of the vector diagram in front of the group).
+        activate_record(&mut app, &ctx, 0);
+        let (v2, c2) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Circle));
+        app.dispatch(Command::ActivatePane(PaneId::VECTOR));
+        frames(&mut app, &ctx, 2);
+        activate_record(&mut app, &ctx, 1);
+        let serial = app.docs[1].serial;
+        assert!(!app.insts[v2].chans.contains_key(&serial) && !app.insts[c2].chans.contains_key(&serial), "never shown on B");
+        app.docs[1].set.modified = false;
+        let tree = app.docs[1].set.tree.clone();
+        app.remove_diagram(PaneId::VECTOR);
+        app.remove_diagram(PaneId::CIRCLE);
+        frames(&mut app, &ctx, 3);
+        let d = &app.docs[1];
+        assert!(!d.set.modified, "B not modified");
+        assert_eq!(d.set.tree, tree, "B's saved options and block unchanged");
+        assert!(d.chans[0].on_vector, "B's flag kept");
+        assert!(app.opts(PaneId::VECTOR).vec_radians, "the new №1 shows B's options");
+        assert_eq!(app.plane(PaneId::CIRCLE).block_idx, b, "and B's block");
+    }
+
+    /// Review of #426 round 2, Minor 2: №1 and №2 closed in one pass while №3 shows: the closed №2 never becomes №1 —
+    /// the former №3 is №1 and its choice is the record's; with none left shown, №1 stays hidden alone and the
+    /// record is untouched.
+    #[test]
+    fn closing_number_one_and_two_in_one_pass() {
+        let ctx = egui::Context::default();
+        let run = |app: &mut App| {
+            for _ in 0..4 {
+                let _ = ctx.run(egui::RawInput::default(), |ctx| app.run_deferred(ctx));
+            }
+        };
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
+        app.diag_cmd(v2, DiagCmd::ToggleChan(1), Pos2::ZERO);
+        app.diag_cmd(v3, DiagCmd::ToggleChan(4), Pos2::ZERO);
+        let u3 = app.insts[v3].uid;
+        app.close_diagram(&ctx, PaneId::VECTOR);
+        app.close_diagram(&ctx, v2);
+        run(&mut app);
+        assert_eq!(app.pane_ids(Pane::Vector), [PaneId::VECTOR]);
+        assert_eq!(app.insts[PaneId::VECTOR].uid, u3, "the former №3 is №1");
+        assert!(app.panes.visible(PaneId::VECTOR));
+        assert_eq!(vflags(&app.docs[0]), [false, false, false, false, true, false], "its choice is the record's");
+        // Both of two closed in one pass: №1 stays, hidden, the record untouched.
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        app.docs[0].chans[0].on_vector = true;
+        let v2 = app.add_copy(Pane::Vector);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
+        let u1 = app.insts[PaneId::VECTOR].uid;
+        app.docs[0].set.modified = false;
+        app.close_diagram(&ctx, PaneId::VECTOR);
+        app.close_diagram(&ctx, v2);
+        run(&mut app);
+        assert_eq!(app.pane_ids(Pane::Vector), [PaneId::VECTOR]);
+        assert!(app.insts[PaneId::VECTOR].uid == u1 && !app.panes.visible(PaneId::VECTOR), "№1 itself, hidden");
+        assert_eq!(vflags(&app.docs[0]), [true, false, false, false, false, false]);
+        assert!(!app.docs[0].set.modified);
+    }
+
+    /// #426: the «Канали» dialog's vector column edits the record's choice, which №1 shows — also once №1 has closed
+    /// and №2 holds the number; the others keep their own.
+    #[test]
+    fn the_channels_dialog_edits_number_one_after_a_renumber() {
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
+        app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
+        app.diag_cmd(v3, DiagCmd::ToggleChan(1), Pos2::ZERO);
+        app.remove_diagram(PaneId::VECTOR);
+        assert!(app.shown(PaneId::VECTOR).unwrap().analog(3));
+        let d = app.active_doc_mut().unwrap();
+        crate::chandlg::toggle_cell(d, crate::app::ChanKey::Analog(4), 3);
+        crate::chandlg::toggle_cell(d, crate::app::ChanKey::Analog(3), 3);
+        let (one, two) = (app.shown(PaneId::VECTOR).unwrap(), app.shown(v2).unwrap());
+        assert!(one.analog(4) && !one.analog(3), "№1 follows the dialog");
+        assert!(two.analog(1) && !two.analog(4) && !two.analog(3), "№2 keeps its own");
+    }
+
+    /// #426: the workspace stores №1's place: once №1 has closed, the diagram that is №1 now is stored under the
+    /// type's name, and the closed one's place is gone.
+    #[test]
+    fn the_workspace_stores_number_one() {
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let v2 = app.add_copy(Pane::Vector);
+        app.docks.drop_on(v2, Drop::Edge(Edge::Left, true), None, 345.0);
+        let mut before = HashMap::new();
+        app.store_panes(&mut before);
+        assert_eq!(before["Workspace/Vector/Spot"], "edge right outer");
+        app.remove_diagram(PaneId::VECTOR);
+        let mut v = HashMap::new();
+        app.store_panes(&mut v);
+        assert_eq!(v["Workspace/Vector/Spot"], "edge left outer", "the new №1's place");
+        assert_eq!(v["Workspace/Vector/RecentDockedSize"], "345");
+        assert_eq!(v["Workspace/Vector/IsVisible"], "1");
+        assert!(v["Workspace/TabOrder"].split(' ').filter(|k| *k == "Vector").count() == 1);
+        // The circle diagram, a tab of the closed one's group, is handed on with its group.
+        assert_eq!(app.docks.host(PaneId::CIRCLE), PaneId::CIRCLE);
+    }
+
+    /// #426: print pages follow a renumber: once №1 of three has closed, the job prints the type's №1 and №2 — the
+    /// former №2's and №3's pages, the same pictures apart from the page numbers — and an open preview's pages are renumbered with it.
+    #[test]
+    fn print_pages_follow_a_renumber() {
+        use crate::printout::{Device, PageKind, PageSetup, A4_MM};
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        app.docs[0].chans[0].on_vector = true;
+        let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
+        app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
+        app.diag_cmd(v3, DiagCmd::ToggleChan(4), Pos2::ZERO);
+        app.docs[0].print_ticks = [false, false, true, false, false];
+        let setup = PageSetup::default();
+        let dev = Device::printable(setup.oriented(A4_MM), setup.oriented_margins([5.0; 4]), 110.0);
+        let fonts = app.print.fonts.clone();
+        let job = app.print_job(0, dev, setup);
+        let d = PageKind::Diagram;
+        assert_eq!(job.pages, [d(PaneId::VECTOR), d(v2), d(v3)]);
+        // A page without its header and footer (they carry the page's number).
+        let body = |c: crate::raster::Canvas| c.px[c.w * c.h / 10..c.w * c.h * 9 / 10].to_vec();
+        let old: Vec<_> = (0..3).map(|i| body(app.preview_canvas(&fonts, &job, i, false, [300, 424]))).collect();
+        assert_ne!(old[1], old[2]);
+        app.print.preview = Some(crate::print_ui::Preview::for_test(job.clone()));
+        app.remove_diagram(PaneId::VECTOR);
+        let job = app.print_job(0, dev, setup);
+        assert_eq!(job.pages, [d(PaneId::VECTOR), d(v2)]);
+        let new: Vec<_> = (0..2).map(|i| body(app.preview_canvas(&fonts, &job, i, false, [300, 424]))).collect();
+        assert_eq!(new[0], old[1], "№1's page is the former №2's");
+        assert_eq!(new[1], old[2], "№2's the former №3's");
+        let pv = app.print.preview.as_ref().unwrap();
+        assert_eq!((pv.job.pages.clone(), pv.pages()), (job.pages.clone(), 2), "the open preview's pages");
+    }
+
+    /// #156, #426: a copy joins the docking, the panes' visibility and activation, the tab order and the diagrams'
+    /// state together — a tab of its type's first diagram, in front — and leaves them together, the later ones
+    /// moving down one number; the stored workspace never names it.
     #[test]
     fn a_copy_joins_and_leaves_every_pane_list_together() {
         let mut app = App::new();
@@ -833,9 +1430,11 @@ mod tests {
         let kinds: Vec<(Pane, u32)> = app.tab_order.iter().map(|p| (p.kind, p.n)).collect();
         assert_eq!(&kinds[..5], [(Pane::Vector, 0), (Pane::Vector, 1), (Pane::Vector, 2), (Pane::Circle, 0), (Pane::Circle, 1)], "{kinds:?}");
         assert_eq!((c3.n, k.n, k2.n, at(&app, k2)), (2, 1, 2, at(&app, k) + 1));
-        app.remove_copy(k);
-        app.remove_copy(k2);
-        app.remove_copy(c3);
+        app.remove_diagram(k);
+        assert_eq!(app.pane_ids(Pane::Circle), [PaneId::CIRCLE, k], "«… 3» is «… 2» now");
+        app.remove_diagram(k);
+        assert!(app.insts.get(k2).is_none());
+        app.remove_diagram(c3);
         app.dispatch(Command::ActivatePane(c));
         assert!(app.panes.visible(c) && app.panes.stamp.at(c).is_some() && app.insts.get(c).is_some());
         assert_eq!(app.panes.front(app.docks.members(app.docks.host(c))), Some(c), "in front of its group");
@@ -844,12 +1443,12 @@ mod tests {
         let firsts = ["Vector", "Circle", "Differential", "Frequency"];
         assert!(v.keys().all(|k| firsts.iter().any(|f| k.starts_with(&format!("Workspace/{f}/"))) || k == "Workspace/TabOrder"), "{v:?}");
         assert_eq!(v["Workspace/TabOrder"], "Vector Circle Differential Frequency");
-        app.remove_copy(c);
+        app.remove_diagram(c);
         assert!(app.docks.ids().all(|p| p != c) && !app.tab_order.contains(&c) && app.insts.get(c).is_none() && app.panes.stamp.at(c).is_none());
         assert!(!app.panes.visible(c) && app.panes.active != c);
         assert!(app.docks.ids().all(|p| !matches!(app.docks[p].spot, crate::docking::Spot::Tab(q) | crate::docking::Spot::Beside(q, _) if q == c)));
-        assert_eq!(app.add_copy(Pane::Vector).n, 3, "numbers are not reused");
-        assert_eq!(app.add_copy(Pane::Circle).n, 3, "each type counts its own");
+        assert_eq!(app.add_copy(Pane::Vector).n, 1, "N + 1 again");
+        assert_eq!(app.add_copy(Pane::Circle).n, 1, "each type counts its own");
     }
 
     /// #156: channels dropped on a copy go on the copy's own choice (the same test of the channel as the record's
@@ -906,6 +1505,7 @@ mod tests {
         app.docs[0].chans[0].on_vector = true;
         app.opts_mut(PaneId::VECTOR).vec_show_values = true;
         let v = app.add_copy(Pane::Vector);
+        app.diag_cmd(v, DiagCmd::ToggleChan(0), Pos2::ZERO);
         app.insts[v].visor = VisorChoice::One(1);
         let texts = |app: &mut App, p: PaneId| -> usize {
             let ctx = egui::Context::default();
@@ -930,7 +1530,7 @@ mod tests {
         app.store.view.insert(key.into(), "200".into());
         frames(&mut app, &ctx, 2);
         // The copy's splitter dragged up: its grid 120 px.
-        let id = egui::Id::new(("char_grid", c));
+        let id = crate::views::char_grid_id(app.insts[c].uid);
         let mut st = PanelState::load(&ctx, id).expect("the copy's grid");
         st.rect.max.y = st.rect.min.y + 120.0;
         ctx.data_mut(|d| d.insert_persisted(id, st));
@@ -955,6 +1555,8 @@ mod tests {
         d.osc.analog[1].unit = "VA".into();
         d.chans[1].on_circle = true;
         let (v, c) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Circle));
+        app.diag_cmd(v, DiagCmd::ToggleChan(0), Pos2::ZERO);
+        app.diag_cmd(c, DiagCmd::ToggleChan(1), Pos2::ZERO);
         assert!(app.shown(v).unwrap().analog(0) && app.shown(c).unwrap().analog(1));
         // The units change: Ua to one no vector diagram takes, the VA channel to W.
         let d = &mut app.docs[0];

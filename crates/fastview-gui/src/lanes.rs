@@ -1575,6 +1575,8 @@ pub const MSG_COMBINE_RATES: &str = "msg-combine-rates";
 /// A command chosen in one of the context menus.
 pub(crate) enum MenuCmd {
     Flag(ChanFlag),
+    /// «Відображати на … діаграмі» for a copy of a diagram type (#426): the selected channels in the copy's own choice.
+    CopyFlag(crate::app::PaneId),
     Hide,
     Mode(ValueMode),
     ResetZoom,
@@ -2231,7 +2233,7 @@ impl App {
         // it: a floating or slid-out pane's window over the view (its
         // caption, tab strip, toolbar; a diagram of it takes the drop as a
         // pane's) leaves the lane out (clone).
-        let panes: Vec<crate::app::PaneId> = self.docks.ids().collect();
+        let panes = self.pane_keys();
         // An outside diagram window over the view is one too (#156).
         let cover = self.outside_cover(&ctx);
         let over_float = |p: Pos2| ctx.layer_id_at(p).is_some_and(|l| crate::views::is_pane_window_layer(l, &panes)) || cover.iter().any(|r| r.contains(p));
@@ -2869,6 +2871,7 @@ impl App {
         // 57637 (`0x45bf88`): the clipboard format and no pending channel.
         let can_paste = self.clip.available() && !crate::merge_ui::has_pending_paste(doc);
         let (time_unit, grid, band) = (self.time_unit, self.show_grid, doc.diff_band);
+        let diags = self.channel_menu_diagrams(ai);
         let mut chosen: Option<MenuCmd> = None;
         // The keyboard state: reset for a new menu, rows counted afresh.
         ctx.data_mut(|d| {
@@ -2878,6 +2881,7 @@ impl App {
             }
             k.count = 0;
             k.enabled.clear();
+            k.subs.clear();
         });
         let menu_id = egui::Id::new("fv_lane_menu").with(menu.serial);
         let area = egui::Area::new(menu_id)
@@ -2890,44 +2894,75 @@ impl App {
                     crate::popmenu::cut_to_screen(ui, menu_id, menu.pos, None, |ui| {
                         let mut pick = |c: MenuCmd| chosen = Some(c);
                         match menu.kind {
-                            LaneMenuKind::Channels => channel_menu(ui, doc, can_paste, &mut pick),
+                            LaneMenuKind::Channels => channel_menu(ui, doc, can_paste, &diags, &mut pick),
                             LaneMenuKind::TimeAxis => time_axis_menu(ui, time_unit, grid, band, &mut pick),
                             LaneMenuKind::Comment(i) => comment_menu(ui, &doc.comments[i], i, &mut pick),
                         }
                     });
                 });
             });
-        let rect = area.response.rect;
+        let menu_rect = area.response.rect;
+        ctx.data_mut(|d| d.insert_temp(menu_rect_id(), menu_rect));
+        // The open submenu belongs to the menu: a press in it is not a press outside (only this menu's submenu: a
+        // closed menu's rect is never read).
+        let rect = sub_rect(ctx, menu.serial).map_or(menu_rect, |s| menu_rect.union(s));
         // ↑ / ↓ over the rows, the disabled ones too (wrapping; VM: a
         // grey bar on a greyed row); Enter picks an enabled one on the
-        // next pass.
+        // next pass. A submenu's keys are a Win32 popup's, as `popmenu`'s
+        // (#426): → or Enter on its item goes in with its first row hot,
+        // ↑ / ↓ move over its rows, Enter picks, ← goes back out and closes
+        // it, Esc goes back out first.
         // Taken from the input, as a Win32 menu loop eats its keys.
-        let (up, down, enter) = ctx.input_mut(|i| {
+        let (up, down, enter, right, left, esc_key) = ctx.input_mut(|i| {
             let mut k = |key| i.consume_key(egui::Modifiers::NONE, key);
-            (k(egui::Key::ArrowUp), k(egui::Key::ArrowDown), k(egui::Key::Enter))
+            (k(egui::Key::ArrowUp), k(egui::Key::ArrowDown), k(egui::Key::Enter), k(egui::Key::ArrowRight), k(egui::Key::ArrowLeft), k(egui::Key::Escape))
         });
+        let mut esc = esc_key;
         ctx.data_mut(|d| {
             let k: &mut MenuKeys = d.get_temp_mut_or_default(menu_keys_id());
-            k.activate = false;
+            (k.activate, k.sub_activate) = (false, false);
+            if k.in_sub {
+                let n = k.sub_count;
+                if (up || down) && n > 0 {
+                    let i = k.sub_hot.unwrap_or(if down { n - 1 } else { 0 });
+                    k.sub_hot = Some(if down { (i + 1) % n } else { (i + n - 1) % n });
+                }
+                if left || esc_key {
+                    (k.in_sub, k.sub_hot) = (false, None);
+                    esc = false;
+                    if left {
+                        d.remove::<(u64, usize)>(sub_state_id());
+                    }
+                } else if enter && k.sub_hot.is_some() {
+                    k.sub_activate = true;
+                }
+                return;
+            }
             let n = k.enabled.len();
             if (up || down) && n > 0 {
                 let mut i = k.hot.unwrap_or(if down { n - 1 } else { 0 });
                 i = if down { (i + 1) % n } else { (i + n - 1) % n };
                 k.hot = Some(i);
             }
-            if enter && k.hot.is_some() {
-                k.activate = true;
+            let parent = k.hot.and_then(|h| k.subs.iter().find(|s| s.0 == h)).copied();
+            match parent {
+                Some((_, which, true)) if right || enter => {
+                    (k.in_sub, k.sub_hot) = (true, Some(0));
+                    let serial = k.serial;
+                    d.insert_temp(sub_state_id(), (serial, which));
+                }
+                Some(_) => {}
+                None if enter && k.hot.is_some() => k.activate = true,
+                None => {}
             }
         });
-        if up || down || enter {
+        if up || down || enter || right || left || esc_key {
             ctx.request_repaint();
         }
-        let (esc, pressed_outside) = ctx.input(|i| {
-            (
-                i.key_pressed(egui::Key::Escape),
-                i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p)),
-            )
-        });
+        let pressed_outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p)));
+        if chosen.is_some() || esc || pressed_outside {
+            ctx.data_mut(|d| d.remove::<(u64, Rect)>(sub_rect_id()));
+        }
         if chosen.is_some() || esc {
             self.lane_menu = None;
         }
@@ -2938,6 +2973,31 @@ impl App {
         if let Some(c) = chosen {
             self.run_menu_cmd(ai, c);
         }
+    }
+
+    /// The three diagram types' lists for the channel menu's «Відображати на … діаграмі» items (frequency, vector,
+    /// circle): every diagram of the type with the check of the selected channels of the record at `ai` on it. The
+    /// menu shows a submenu where there are several, one item where there is one (#426).
+    fn channel_menu_diagrams(&self, ai: usize) -> [Vec<DiagRow>; 3] {
+        use crate::app::Pane;
+        let rows = |kind: Pane| -> Vec<DiagRow> {
+            let ids = self.pane_ids(kind);
+            if ids.len() < 2 {
+                return Vec::new();
+            }
+            let f = crate::diaginst::menu_flag(kind);
+            ids.into_iter()
+                .map(|p| DiagRow {
+                    pane: p,
+                    name: crate::views::pane_name(p),
+                    st: match (p.n, f, self.docs.get(ai)) {
+                        (0, Some(f), Some(d)) => d.flag_state(f),
+                        _ => self.copy_flag_state(ai, p).0,
+                    },
+                })
+                .collect()
+        };
+        [rows(Pane::Frequency), rows(Pane::Vector), rows(Pane::Circle)]
     }
 
     pub(crate) fn run_menu_cmd(&mut self, ai: usize, cmd: MenuCmd) {
@@ -2953,6 +3013,7 @@ impl App {
 
     fn run_menu_cmd_inner(&mut self, ai: usize, cmd: MenuCmd) {
         match cmd {
+            MenuCmd::CopyFlag(p) => self.toggle_copy_flag(ai, p),
             MenuCmd::CopyMerge => self.copy_channels_for_merge(),
             MenuCmd::PasteMerge => self.paste_channels_for_merge(),
             // 32853–32857 (`0x45caa0`) and 33007 (`0x45d290`): every pick —
@@ -3045,6 +3106,14 @@ struct MenuKeys {
     activate: bool,
     count: usize,
     enabled: Vec<bool>,
+    /// The rows that open a submenu, as laid out: (row, which submenu, enabled).
+    subs: Vec<(usize, usize, bool)>,
+    /// The keys are in the open submenu (#426): its hot row, an Enter to pick it on the next pass, its rows as last
+    /// laid out. Its rows are counted apart from the menu's.
+    in_sub: bool,
+    sub_hot: Option<usize>,
+    sub_activate: bool,
+    sub_count: usize,
 }
 
 fn menu_keys_id() -> egui::Id {
@@ -3063,6 +3132,11 @@ fn menu_row_keys(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enabled: bo
 /// A row with its image in the menu's column (MENU 561's items carry the
 /// toolbar images; ours are our glyphs).
 fn menu_row_icon(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enabled: bool, mark: Option<&str>, icon: Option<crate::popmenu::RowIcon>) -> bool {
+    menu_row_resp(ui, label, keys, enabled, mark, icon).0
+}
+
+/// [`menu_row_icon`] with the row's response too.
+fn menu_row_resp(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enabled: bool, mark: Option<&str>, icon: Option<crate::popmenu::RowIcon>) -> (bool, egui::Response) {
     let mut k: MenuKeys = ui.ctx().data(|d| d.get_temp(menu_keys_id())).unwrap_or_default();
     let idx = k.count;
     k.count += 1;
@@ -3070,7 +3144,8 @@ fn menu_row_icon(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enabled: bo
     let hot = k.hot == Some(idx);
     let picked = enabled && hot && k.activate;
     ui.ctx().data_mut(|d| d.insert_temp(menu_keys_id(), k));
-    crate::popmenu::mark_item_icon(ui, label, keys, enabled, mark, hot, icon).clicked() || picked
+    let resp = crate::popmenu::mark_item_icon(ui, label, keys, enabled, mark, hot, icon);
+    (resp.clicked() || picked, resp)
 }
 
 fn menu_item(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
@@ -3101,13 +3176,19 @@ fn menu_radio(ui: &mut egui::Ui, label: &str, st: ItemState) -> bool {
 /// MENU 561 (stats panel), in resource order; every item acts on the
 /// selected channels. Diagram flags are radio-styled (SetRadio), the rest
 /// check-styled (SetCheck), as the original's CMDUI handlers do.
-fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, pick: &mut dyn FnMut(MenuCmd)) {
-    for (label, f) in [
+fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags: &[Vec<DiagRow>; 3], pick: &mut dyn FnMut(MenuCmd)) {
+    for (i, (label, f)) in [
         (tr("cmenu-on-freq"), ChanFlag::OnFreq),
         (tr("cmenu-on-vector"), ChanFlag::OnVector),
         (tr("cmenu-on-circle"), ChanFlag::OnCircle),
-    ] {
-        if menu_radio(ui, &label, doc.flag_state(f)) {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // With several diagrams of the type the item is a submenu listing each (#426).
+        if diags[i].len() > 1 {
+            diagram_submenu(ui, &label, i, doc.flag_state(f).enabled, &diags[i], f, pick);
+        } else if menu_radio(ui, &label, doc.flag_state(f)) {
             pick(MenuCmd::Flag(f));
         }
     }
@@ -3169,6 +3250,94 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, pick:
     if menu_item(ui, &tr("cmenu-plot-color"), true) {
         pick(MenuCmd::Color);
     }
+}
+
+/// One diagram of a type in the channel menu's submenu: its name and the check of the selected channels on it.
+pub(crate) struct DiagRow {
+    pub pane: crate::app::PaneId,
+    pub name: String,
+    pub st: ItemState,
+}
+
+fn sub_state_id() -> egui::Id {
+    egui::Id::new("fv_lane_menu_sub")
+}
+
+/// Where the open channel menu's submenu is (its window) with the menu's serial, for the press-outside test of the
+/// menu.
+pub(crate) fn sub_rect_id() -> egui::Id {
+    egui::Id::new("fv_lane_menu_sub_rect")
+}
+
+/// The open submenu's window of menu `serial` (none of another menu: one closed with its submenu open).
+fn sub_rect(ctx: &egui::Context, serial: u64) -> Option<Rect> {
+    ctx.data(|d| d.get_temp::<(u64, Rect)>(sub_rect_id())).filter(|s| s.0 == serial).map(|s| s.1)
+}
+
+/// The menu's own window as last drawn, where its submenu opens.
+pub(crate) fn menu_rect_id() -> egui::Id {
+    egui::Id::new("fv_lane_menu_rect")
+}
+
+/// An item with a submenu arrow: the diagrams of one type, each a check item. It opens under the pointer, a click,
+/// or → / Enter on it (its first row hot, [`MenuKeys::in_sub`]) and stays while the pointer is on it or on the
+/// submenu or the keys are in it; diagram №1 is the record's own flag.
+fn diagram_submenu(ui: &mut egui::Ui, label: &str, which: usize, enabled: bool, rows: &[DiagRow], f: ChanFlag, pick: &mut dyn FnMut(MenuCmd)) {
+    let ctx = ui.ctx().clone();
+    let k0: MenuKeys = ctx.data(|d| d.get_temp(menu_keys_id())).unwrap_or_default();
+    let serial = k0.serial;
+    let open = ctx.data(|d| d.get_temp::<(u64, usize)>(sub_state_id())).is_some_and(|s| s == (serial, which));
+    let (opened, resp) = menu_row_resp(ui, label, Some("▸"), enabled, None, None);
+    let at_row = k0.count;
+    let sub_rect = sub_rect(&ctx, serial);
+    let pointer = ctx.input(|i| i.pointer.hover_pos());
+    let on_it = pointer.is_some_and(|p| resp.rect.union(egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), resp.rect.y_range())).contains(p) || sub_rect.is_some_and(|r| r.contains(p)));
+    let moved = ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
+    let now_open = enabled && (opened || resp.hovered() || (open && !(moved && !on_it)));
+    ctx.data_mut(|d| {
+        let k: &mut MenuKeys = d.get_temp_mut_or_default(menu_keys_id());
+        k.subs.push((at_row, which, enabled));
+        if !now_open && open {
+            // The pointer took it away: the keys are back in the menu.
+            (k.in_sub, k.sub_hot) = (false, None);
+        }
+        if now_open {
+            d.insert_temp(sub_state_id(), (serial, which));
+        } else if open {
+            d.remove::<(u64, usize)>(sub_state_id());
+        }
+    });
+    if !now_open {
+        if sub_rect.is_some() && open {
+            ctx.data_mut(|d| d.remove::<(u64, Rect)>(sub_rect_id()));
+        }
+        return;
+    }
+    let menu = ctx.data(|d| d.get_temp::<egui::Rect>(menu_rect_id()));
+    let at = egui::pos2(menu.map_or(resp.rect.right() + 8.0, |m| m.right() - 2.0), resp.rect.top() - crate::dpi::s(3.0));
+    let id = egui::Id::new("fv_lane_menu_sub_area").with(serial);
+    let k: MenuKeys = ctx.data(|d| d.get_temp(menu_keys_id())).unwrap_or_default();
+    let area = egui::Area::new(id)
+        .kind(egui::UiKind::Menu)
+        .order(egui::Order::Foreground)
+        .fixed_pos(at)
+        .constrain_to(crate::popmenu::bounds(&ctx, at))
+        .show(&ctx, |ui| {
+            crate::popmenu::mfc_frame(ui, |ui| {
+                for (i, r) in rows.iter().enumerate() {
+                    // The submenu's rows: hot and picked by its own keys, not counted among the menu's.
+                    let hot = k.in_sub && k.sub_hot == Some(i);
+                    let resp = crate::popmenu::mark_item_icon(ui, &r.name, None, r.st.enabled, r.st.checked.then_some("✓"), hot, None);
+                    if resp.clicked() || (hot && k.sub_activate && r.st.enabled) {
+                        pick(if r.pane.n == 0 { MenuCmd::Flag(f) } else { MenuCmd::CopyFlag(r.pane) });
+                    }
+                }
+            });
+        });
+    ctx.data_mut(|d| {
+        d.insert_temp(sub_rect_id(), (serial, area.response.rect));
+        d.get_temp_mut_or_default::<MenuKeys>(menu_keys_id()).sub_count = rows.len();
+    });
 }
 
 /// MENU 560 (time-axis band): the RulerState radios, Сетка and 33033
@@ -6807,6 +6976,248 @@ ASCII
         assert_eq!(h.doc().comment_mode, 0);
         pick(&mut h, "Лінія рівня");
         assert_eq!(h.doc().comment_mode, 2);
+    }
+
+    /// The centre of the first text `label` drawn last frame.
+    fn text_at(h: &Harness, label: &str) -> Option<Pos2> {
+        h.shapes.iter().find_map(|c| if let Shape::Text(t) = &c.shape { (t.galley.text() == label).then(|| t.pos + t.galley.rect.center().to_vec2()) } else { None })
+    }
+
+    /// Right-click a stats row whose channel the vector flag is enabled for, so the menu is about it.
+    fn open_channel_menu(h: &mut Harness) -> usize {
+        for li in 0..h.rows() {
+            let at = h.row(li);
+            h.button(at, egui::PointerButton::Secondary);
+            if h.doc().selected_analog().len() == 1 && h.doc().flag_state(ChanFlag::OnVector).enabled {
+                return li;
+            }
+            h.frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        }
+        panic!("no analog channel the vector flag is enabled for");
+    }
+
+    /// #426: with several diagrams of one type «Відображати на … діаграмі» is a submenu listing every diagram of the
+    /// type (its name) with its check for the selected channels; a pick changes only that diagram's choice — the first
+    /// diagram's is the record's flag, a copy's its own — and a copy's pick leaves the record unmodified.
+    #[test]
+    fn several_diagrams_make_the_show_on_item_a_submenu() {
+        for lang in ["uk", "en"] {
+            let _g = crate::i18n::isolate();
+            assert!(crate::i18n::set_language(lang));
+            let mut h = Harness::new();
+            let copy = h.app.add_copy(crate::app::Pane::Vector);
+            let li = open_channel_menu(&mut h);
+            let name = h.doc().osc.analog[match h.app.active_doc().unwrap().selected_analog()[..] {
+                [i] => i,
+                _ => panic!("one channel selected"),
+            }]
+            .id
+            .clone();
+            let serial = h.doc().serial;
+            let (first, second) = (crate::views::pane_name(crate::app::PaneId::VECTOR), crate::views::pane_name(copy));
+            let label = tr("cmenu-on-vector");
+            // The other two types have one diagram: still one item.
+            assert!(text_at(&h, &tr("cmenu-on-circle")).is_some() && text_at(&h, &first).is_none(), "{lang}: the list is closed");
+            let parent = text_at(&h, &label).unwrap_or_else(|| panic!("{lang}: the item"));
+            let shown = |h: &Harness| h.shapes.iter().filter(|c| matches!(&c.shape, Shape::Text(t) if t.galley.text() == "•" || t.galley.text() == "✓")).count();
+            // Hovering the item opens the list: both diagrams by name, none checked yet.
+            for _ in 0..3 {
+                h.frame(vec![egui::Event::PointerMoved(parent)]);
+            }
+            let (a, b) = (text_at(&h, &first).unwrap_or_else(|| panic!("{lang}: {first} listed")), text_at(&h, &second).unwrap_or_else(|| panic!("{lang}: {second} listed")));
+            assert!(b.y > a.y, "{lang}: in order");
+            let flag0 = h.doc().chans[match h.app.active_doc().unwrap().selected_analog()[..] { [i] => i, _ => unreachable!() }].on_vector;
+            assert_eq!(shown(&h), usize::from(flag0), "{lang}: the first's check is the record's flag, the copy's is clear");
+            let modified = h.doc().set.modified;
+            // Pick the copy: only its own choice, the record's flag and modified mark stay.
+            h.frame(vec![egui::Event::PointerMoved(b)]);
+            h.button(b, egui::PointerButton::Primary);
+            assert!(h.app.lane_menu.is_none(), "{lang}: picked and closed");
+            assert!(h.app.insts[copy].chans[&serial].on[&name], "{lang}: the copy shows it");
+            assert_eq!(h.doc().chans[match h.app.active_doc().unwrap().selected_analog()[..] { [i] => i, _ => unreachable!() }].on_vector, flag0, "{lang}: the record's flag is the first's");
+            assert_eq!(h.doc().set.modified, modified, "{lang}: nothing marked modified");
+            // Open again: the copy's row is checked now.
+            let at = h.row(li);
+            h.button(at, egui::PointerButton::Secondary);
+            let parent = text_at(&h, &label).unwrap();
+            for _ in 0..3 {
+                h.frame(vec![egui::Event::PointerMoved(parent)]);
+            }
+            let b = text_at(&h, &second).unwrap();
+            let checks: Vec<Pos2> = h.shapes.iter().filter_map(|c| if let Shape::Text(t) = &c.shape { (t.galley.text() == "✓").then_some(t.pos) } else { None }).collect();
+            assert!(checks.iter().any(|p| (p.y - b.y).abs() < 12.0), "{lang}: the copy's row has its check");
+            // Pick the first: the record's flag flips, the copy keeps its choice.
+            let a = text_at(&h, &first).unwrap();
+            h.frame(vec![egui::Event::PointerMoved(a)]);
+            h.button(a, egui::PointerButton::Primary);
+            assert_eq!(h.doc().chans[match h.app.active_doc().unwrap().selected_analog()[..] { [i] => i, _ => unreachable!() }].on_vector, !flag0, "{lang}: the first diagram is the record's flag");
+            assert!(h.app.insts[copy].chans[&serial].on[&name], "{lang}: the copy is untouched");
+            // A second pick on the copy turns it off again.
+            let at = h.row(li);
+            h.button(at, egui::PointerButton::Secondary);
+            let parent = text_at(&h, &label).unwrap();
+            for _ in 0..3 {
+                h.frame(vec![egui::Event::PointerMoved(parent)]);
+            }
+            let b = text_at(&h, &second).unwrap();
+            h.frame(vec![egui::Event::PointerMoved(b)]);
+            h.button(b, egui::PointerButton::Primary);
+            assert!(!h.app.insts[copy].chans[&serial].on[&name], "{lang}");
+        }
+    }
+
+    /// #426: with one diagram of the type the item stays one item (no list, the record's flag).
+    #[test]
+    fn one_diagram_keeps_the_show_on_item_single() {
+        let _g = crate::i18n::isolate();
+        let mut h = Harness::new();
+        open_channel_menu(&mut h);
+        let parent = text_at(&h, &tr("cmenu-on-vector")).unwrap();
+        for _ in 0..3 {
+            h.frame(vec![egui::Event::PointerMoved(parent)]);
+        }
+        assert!(text_at(&h, &crate::views::pane_name(crate::app::PaneId::VECTOR)).is_none(), "no list");
+        let before = h.doc().chans[h.doc().selected_analog()[0]].on_vector;
+        h.button(parent, egui::PointerButton::Primary);
+        assert_ne!(h.doc().chans[h.doc().selected_analog()[0]].on_vector, before);
+    }
+
+    /// One key pressed, then frames to draw it (a window newly shown is drawn from its second frame).
+    fn key(h: &mut Harness, key: egui::Key) {
+        h.frame(vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        h.frame(vec![]);
+        h.frame(vec![]);
+    }
+
+    fn keys(h: &Harness) -> MenuKeys {
+        h.ctx.data(|d| d.get_temp::<MenuKeys>(menu_keys_id())).expect("the menu's keys")
+    }
+
+    /// The analog channel the open menu is about.
+    fn selected(h: &Harness) -> usize {
+        match h.doc().selected_analog()[..] {
+            [i] => i,
+            _ => panic!("one channel selected"),
+        }
+    }
+
+    /// Review of #426, Minor 2: the submenu takes a Win32 popup's keys, as `popmenu`'s submenus do: → on its item
+    /// goes in with its first row hot, ↓ moves within it, ← goes back out and closes it, Enter on the item goes in
+    /// too, Esc goes back out first (the menu stays) and a second Esc closes the menu. The menu's own rows keep their
+    /// count whether it is open or not; Enter in it picks its hot row.
+    #[test]
+    fn the_submenu_takes_the_popup_keys() {
+        use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Enter, Escape};
+        let _g = crate::i18n::isolate();
+        let mut h = Harness::new();
+        let copy = h.app.add_copy(crate::app::Pane::Vector);
+        let second = crate::views::pane_name(copy);
+        open_channel_menu(&mut h);
+        let (i, serial) = (selected(&h), h.doc().serial);
+        let name = h.doc().osc.analog[i].id.clone();
+        let rows = keys(&h).enabled.len();
+        // ↓ ↓: the vector item, the menu's second row; its list stays closed until a key opens it.
+        key(&mut h, ArrowDown);
+        key(&mut h, ArrowDown);
+        assert_eq!((keys(&h).hot, keys(&h).in_sub), (Some(1), false));
+        assert!(text_at(&h, &second).is_none());
+        key(&mut h, ArrowRight);
+        assert_eq!((keys(&h).in_sub, keys(&h).sub_hot), (true, Some(0)), "→: in, the first row hot");
+        assert!(text_at(&h, &second).is_some(), "the list shows");
+        assert_eq!(keys(&h).enabled.len(), rows, "its rows are not the menu's");
+        key(&mut h, ArrowDown);
+        assert_eq!((keys(&h).sub_hot, keys(&h).hot), (Some(1), Some(1)), "↓ in the list; the item stays hot");
+        key(&mut h, ArrowLeft);
+        assert!(!keys(&h).in_sub && text_at(&h, &second).is_none(), "←: out, closed");
+        key(&mut h, ArrowDown);
+        assert_eq!(keys(&h).hot, Some(2), "the menu's rows as before");
+        key(&mut h, ArrowUp);
+        key(&mut h, Enter);
+        assert_eq!((keys(&h).in_sub, keys(&h).sub_hot), (true, Some(0)), "Enter on the item: in");
+        key(&mut h, Escape);
+        assert!(!keys(&h).in_sub && h.app.lane_menu.is_some(), "Esc: out of the list, the menu stays");
+        key(&mut h, Escape);
+        assert!(h.app.lane_menu.is_none(), "a second Esc closes the menu");
+        // Picked by the keys: the copy's row.
+        let flag = h.doc().chans[i].on_vector;
+        open_channel_menu(&mut h);
+        for k in [ArrowDown, ArrowDown, ArrowRight, ArrowDown, Enter] {
+            key(&mut h, k);
+        }
+        assert!(h.app.lane_menu.is_none(), "picked and closed");
+        assert!(h.app.insts[copy].chans[&serial].on[&name], "the copy's row picked");
+        assert_eq!(h.doc().chans[i].on_vector, flag, "not the record's");
+    }
+
+    /// Review of #426, Minor 3: the submenu's window is forgotten when its menu closes by a press outside, and a menu
+    /// never reads another menu's: a press where an old submenu was closes the new menu.
+    #[test]
+    fn a_closed_menus_submenu_is_forgotten() {
+        let _g = crate::i18n::isolate();
+        let mut h = Harness::new();
+        h.app.add_copy(crate::app::Pane::Vector);
+        let li = open_channel_menu(&mut h);
+        // The pointer rests far away; the keys open the list (no pointer move closes it).
+        let far = Pos2::new(SCREEN.x - 20.0, SCREEN.y / 2.0);
+        h.frame(vec![egui::Event::PointerMoved(far)]);
+        for k in [egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowRight] {
+            key(&mut h, k);
+        }
+        let (old, sub) = h.ctx.data(|d| d.get_temp::<(u64, Rect)>(sub_rect_id())).expect("the open list's window");
+        // A press there closes the menu and forgets the list.
+        let ev = |pressed| egui::Event::PointerButton { pos: far, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        h.frame(vec![ev(true)]);
+        h.frame(vec![ev(false)]);
+        h.frame(vec![]);
+        assert!(h.app.lane_menu.is_none());
+        assert!(h.ctx.data(|d| d.get_temp::<(u64, Rect)>(sub_rect_id())).is_none(), "forgotten");
+        // An old menu's list left behind: the next menu does not take it for its own.
+        h.ctx.data_mut(|d| d.insert_temp(sub_rect_id(), (old, sub)));
+        h.button(h.row(li), egui::PointerButton::Secondary);
+        assert!(h.app.lane_menu.is_some_and(|m| m.serial != old));
+        assert!(!h.menu_rect().contains(sub.center()));
+        h.button(sub.center(), egui::PointerButton::Primary);
+        assert!(h.app.lane_menu.is_none(), "a press where the old list was is outside the new menu");
+    }
+
+    /// #426 (further answers): after №1 closes the submenu lists the renumbered diagrams — «… діаграма» is the former
+    /// №2, its check the record's flag (its choice handed over), «… 2» the former №3 — and a pick on «… 2» changes
+    /// the former №3's choice only.
+    #[test]
+    fn the_submenu_follows_a_renumber() {
+        use crate::app::{Pane, PaneId};
+        for lang in ["uk", "en"] {
+            let _g = crate::i18n::isolate();
+            assert!(crate::i18n::set_language(lang));
+            let mut h = Harness::new();
+            let (v2, v3) = (h.app.add_copy(Pane::Vector), h.app.add_copy(Pane::Vector));
+            let li = open_channel_menu(&mut h);
+            key(&mut h, egui::Key::Escape);
+            let (i, serial, ai) = (selected(&h), h.doc().serial, h.app.active.unwrap());
+            let name = h.doc().osc.analog[i].id.clone();
+            let u3 = h.app.insts[v3].uid;
+            // №1 (the record) does not show the channel, №2 does, №3 does not.
+            h.app.docs[ai].chans[i].on_vector = false;
+            h.app.toggle_copy_flag(ai, v2);
+            h.app.docs[ai].set.modified = false;
+            h.app.remove_diagram(PaneId::VECTOR);
+            assert!(h.doc().chans[i].on_vector && h.doc().set.modified, "{lang}: №2's choice is the record's now");
+            h.button(h.row(li), egui::PointerButton::Secondary);
+            let parent = text_at(&h, &tr("cmenu-on-vector")).unwrap();
+            for _ in 0..3 {
+                h.frame(vec![egui::Event::PointerMoved(parent)]);
+            }
+            let (one, two) = (crate::views::pane_name(PaneId::VECTOR), crate::views::pane_name(v2));
+            assert!(text_at(&h, &crate::views::pane_name(v3)).is_none(), "{lang}: two rows, no «… 3»");
+            let (a, b) = (text_at(&h, &one).expect("№1 listed"), text_at(&h, &two).expect("№2 listed"));
+            let checks: Vec<Pos2> = h.shapes.iter().filter_map(|c| if let Shape::Text(t) = &c.shape { (t.galley.text() == "✓").then_some(t.pos) } else { None }).collect();
+            assert!(checks.len() == 1 && (checks[0].y - a.y).abs() < 12.0, "{lang}: only №1's row checked");
+            h.frame(vec![egui::Event::PointerMoved(b)]);
+            h.button(b, egui::PointerButton::Primary);
+            assert_eq!(h.app.insts[v2].uid, u3, "{lang}");
+            assert!(h.app.insts[v2].chans[&serial].on[&name], "{lang}: the former №3 shows it now");
+            assert!(h.doc().chans[i].on_vector, "{lang}: the record's flag stays");
+        }
     }
 
     /// User report: the menu was never about the top row, and its subject

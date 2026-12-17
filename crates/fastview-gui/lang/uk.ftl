@@ -116,25 +116,25 @@ tip-save-desc = Зберегти активний запис у його фай�
 tip-vector-title = Векторна діаграма
 
 # Tooltip sentence: Vector diagram.
-tip-vector-desc = Показати або сховати векторну діаграму.
+tip-vector-desc = Показати векторну діаграму; кожне наступне натискання додає ще одну.
 
 # Tooltip title: Frequency diagram.
 tip-frequency-title = Частотна діаграма
 
 # Tooltip sentence: Frequency diagram.
-tip-frequency-desc = Показати або сховати частотну діаграму.
+tip-frequency-desc = Показати частотну діаграму; кожне наступне натискання додає ще одну.
 
 # Tooltip title: R/X diagram.
 tip-rx-title = Діаграма R/X
 
 # Tooltip sentence: R/X diagram.
-tip-rx-desc = Показати або сховати діаграму повних опорів (R/X).
+tip-rx-desc = Показати діаграму повних опорів (R/X); кожне наступне натискання додає ще одну.
 
 # Tooltip title: Differential diagram.
 tip-differential-title = Диференціальна діаграма
 
 # Tooltip sentence: Differential diagram.
-tip-differential-desc = Показати або сховати диференціальну характеристику.
+tip-differential-desc = Показати диференціальну характеристику; кожне наступне натискання додає ще одну.
 
 # Tooltip title: Channels.
 tip-channels-title = Канали
@@ -384,12 +384,6 @@ tip-preview-next-desc = Перейти до наступної сторінки.
 
 # Tooltip of a ribbon group collapsed into one drop-down (narrow window); its title is the group's name.
 tip-collapsed-desc = Показати кнопки групи.
-
-# Tooltip title of the small arrow under a diagram button of the ribbon.
-tip-diagram-more-title = Діаграми цього типу
-
-# Tooltip sentence of the small arrow under a diagram button: its menu.
-tip-diagram-more-desc = Відкрити ще одну діаграму цього типу або показати одну з відкритих.
 
 # Print preview ribbon: label of the big button that closes the preview (where File is).
 preview-back = Назад
@@ -913,9 +907,6 @@ diag-angle-ref = Відлік кутів
 diag-dir-only = Лише напрямок
 
 diag-settings = Налаштування
-
-# The ribbon's menu of a diagram type: opens one more diagram of the type.
-diag-add-copy = + ще одна
 
 # The diagram's context menu: the submenu that chooses the visors the diagram reads, and its first item (the
 # record's own visors, the default).

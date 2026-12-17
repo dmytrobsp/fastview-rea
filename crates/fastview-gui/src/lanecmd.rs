@@ -416,7 +416,7 @@ impl App {
                 let [g, s, ..] = self.zoom_enabled();
                 ItemState { enabled: if *grow { g } else { s }, checked: false }
             }
-            Command::TogglePane(p) => ItemState { enabled: true, checked: self.pane_checked(*p) },
+            Command::TogglePane(p) | Command::DiagramButton(p) => ItemState { enabled: true, checked: self.pane_checked(*p) },
             Command::SetPrimaryValues(p) => ItemState { enabled: !d.osc.analog.is_empty(), checked: d.primary_shown() == Some(*p) },
             Command::QuickAnalysis => ItemState { enabled: !d.osc.analog.is_empty(), checked: false },
             Command::Copy => ItemState { enabled: d.can_copy(), checked: false },

@@ -20,10 +20,6 @@ pub const SMALL: f32 = 28.0;
 pub const SLIDER: (f32, f32) = (28.0, 61.0);
 /// The drop-down's size (button 35).
 pub const DROP: (f32, f32) = (64.0, 28.0);
-/// The strip under each diagram's big button that opens its menu (#156, decision 11): the gap under the button and
-/// its height. It lies between the button and the group's caption, which stands clear of it (the caption is centred
-/// between two buttons).
-pub const MORE: (f32, f32) = (1.0, 9.0);
 /// The top of the buttons' band under the ribbon's top edge.
 pub const BAND_TOP: f32 = 19.0;
 /// The three rows of small buttons from the band's top: 28 high, 95 in all like a big button.
@@ -102,13 +98,6 @@ impl Spec {
     pub fn tip_desc(&self) -> String {
         format!("tip-{}-desc", self.tip)
     }
-    /// The diagram type a big diagram button toggles: it carries the ▾ strip under it.
-    pub fn diagram(&self) -> Option<Pane> {
-        match &self.act {
-            Act::Cmd(Command::TogglePane(k)) => Some(*k),
-            _ => None,
-        }
-    }
     /// A not yet built function.
     pub fn is_later(&self) -> bool {
         self.act == Act::Later
@@ -175,10 +164,10 @@ pub fn groups() -> Vec<Group> {
     };
     // 5–8
     let diagrams = vec![
-        big(5, I::VectorDiagram, "ribbon-label-vector", cmd(Command::TogglePane(Pane::Vector)), "vector", 0.0),
-        big(6, I::FrequencyDiagram, "ribbon-label-frequency", cmd(Command::TogglePane(Pane::Frequency)), "frequency", 94.0),
-        big(7, I::RxDiagram, "ribbon-label-rx", cmd(Command::TogglePane(Pane::Circle)), "rx", 188.0),
-        big(8, I::DifferentialDiagram, "ribbon-label-differential", cmd(Command::TogglePane(Pane::Differential)), "differential", 281.0),
+        big(5, I::VectorDiagram, "ribbon-label-vector", cmd(Command::DiagramButton(Pane::Vector)), "vector", 0.0),
+        big(6, I::FrequencyDiagram, "ribbon-label-frequency", cmd(Command::DiagramButton(Pane::Frequency)), "frequency", 94.0),
+        big(7, I::RxDiagram, "ribbon-label-rx", cmd(Command::DiagramButton(Pane::Circle)), "rx", 188.0),
+        big(8, I::DifferentialDiagram, "ribbon-label-differential", cmd(Command::DiagramButton(Pane::Differential)), "differential", 281.0),
     ];
     let diagrams_w = 363.0;
     let diagrams = Group {

@@ -1331,7 +1331,7 @@ impl App {
         self.key_owner = ctx.memory(|m| m.focused()).filter(|f| ctx.read_response(*f).is_some_and(|r| self.focus_other.iter().any(|q| q.contains(r.rect.center()))));
         self.keep_focus_rects.clear();
         self.focus_other.clear();
-        let panes: Vec<app::PaneId> = self.docks.ids().collect();
+        let panes = self.pane_keys();
         let was_modal = std::mem::replace(&mut self.modal_up, dialogs::window_up(ctx, &panes));
         winframe::set_modal(self.modal_up);
         // A closed dialog gives the activation back to the frame, which
@@ -2629,7 +2629,7 @@ mod window_tests {
         let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = Pos2::new(grid.left() + 60.0, grid.top() + 1.0 + 8.0);
         w.press(Primary, at, at);
-        let sid = egui::Id::new(("char_grid_scroll", app::PaneId::CIRCLE));
+        let sid = egui::Id::new(("char_grid_scroll", w.app.insts[app::PaneId::CIRCLE].uid));
         let state = |w: &Win| w.ctx.data(|d| d.get_temp::<(f32, f32)>(sid)).expect("the grid's scroll state");
         let (_, content) = state(&w);
         assert!(content > grid.height(), "the rows overflow the window: {content} in {}", grid.height());
@@ -2661,9 +2661,9 @@ mod window_tests {
         let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = Pos2::new(grid.left() + 60.0, grid.top() + 1.0 + 8.0);
         w.press(Primary, at, at);
-        let sid = egui::Id::new(("char_grid_scroll", app::PaneId::CIRCLE));
+        let sid = egui::Id::new(("char_grid_scroll", w.app.insts[app::PaneId::CIRCLE].uid));
         let state = |w: &Win| w.ctx.data(|d| d.get_temp::<(f32, f32)>(sid)).expect("the grid's scroll state");
-        let rows_in_view = w.ctx.data(|d| d.get_temp::<i32>(egui::Id::new(("fv_grid_rows_in_view", app::PaneId::CIRCLE)))).expect("the rows in view") as f32;
+        let rows_in_view = w.ctx.data(|d| d.get_temp::<i32>(crate::views::grid_rows_id(w.app.insts[app::PaneId::CIRCLE].uid))).expect("the rows in view") as f32;
         let (_, content) = state(&w);
         let row = 17.0;
         let max = content - (rows_in_view - 2.0) * row;
@@ -2802,7 +2802,7 @@ mod window_tests {
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
             frames(&mut app, &ctx, Vec2::new(1320.0, h), vec![vec![]; 3]);
-            let bar = PanelState::load(&ctx, egui::Id::new(("pane_toolbar", PaneId::VECTOR))).expect("the vector toolbar").rect;
+            let bar = PanelState::load(&ctx, egui::Id::new(("pane_toolbar", app.insts[PaneId::VECTOR].uid))).expect("the vector toolbar").rect;
             let tabs = PanelState::load(&ctx, egui::Id::new(("pane_tabs", PaneId::VECTOR))).expect("the tab strip").rect;
             // Either it ends above the tabs or it is too short for a button.
             assert!(bar.bottom() <= tabs.top() + 0.5 || bar.height() < 22.0, "h {h}: toolbar {bar:?} over tabs {tabs:?}");
@@ -3030,7 +3030,7 @@ mod window_tests {
         w.idle(3);
         assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
         assert!(!w.app.modal_up, "a floating pane is no dialog");
-        let win = w.ctx.memory(|m| m.area_rect(egui::Id::new(("fv_floating_pane", PaneId::VECTOR)))).expect("the floating window");
+        let win = w.ctx.memory(|m| m.area_rect(views::floating_pane_id(w.app.insts[PaneId::VECTOR].uid))).expect("the floating window");
         // The view takes input beside the window.
         let free = [Pos2::new(700.0, 470.0), Pos2::new(700.0, 330.0), Pos2::new(420.0, 470.0), Pos2::new(560.0, 330.0), Pos2::new(250.0, 600.0)]
             .into_iter()
@@ -3139,7 +3139,7 @@ mod window_tests {
                 let r = w.app.docks[PaneId::VECTOR].float_rect.unwrap();
                 (w, r)
             };
-            let shown = |w: &Win| w.ctx.memory(|m| m.area_rect(views::floating_pane_layer(PaneId::VECTOR).id)).expect("the window");
+            let shown = |w: &Win| w.ctx.memory(|m| m.area_rect(views::floating_pane_layer(w.app.insts[PaneId::VECTOR].uid).id)).expect("the window");
             // The body: pressed in the middle, dragged about.
             let (mut w, r) = fresh();
             assert_eq!(shown(&w), r, "{dpi}: the window is where float_rect says");
@@ -7845,7 +7845,7 @@ mod window_tests {
         // Wherever the dialog lies, it is the window on top there.
         for at in [dialog.center(), Pos2::new(dialog.right() - 3.0, dialog.top() + 3.0)] {
             let layer = w.ctx.layer_id_at(at).expect("a layer");
-            assert!(!crate::views::is_slid_pane_layer(layer, &PaneId::FIRST), "{at:?}: the dialog is above the slid-out pane");
+            assert!(!crate::views::is_slid_pane_layer(layer, &w.app.pane_keys()), "{at:?}: the dialog is above the slid-out pane");
         }
         w.press(Primary, close, close);
         assert!(w.app.panes.visible(PaneId::VECTOR), "a press on the pane's caption button does nothing");
@@ -7892,7 +7892,7 @@ mod window_tests {
         w.run(vec![ev(at, true), ev(at, false)]);
         w.idle(3);
         assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
-        let id = egui::Id::new(("fv_floating_pane", PaneId::VECTOR));
+        let id = views::floating_pane_id(w.app.insts[PaneId::VECTOR].uid);
         let win = |w: &Win| w.ctx.memory(|m| m.area_rect(id)).expect("the floating window");
         let (caption, tab) = (Pos2::new(win(&w).left() + 60.0, win(&w).top() + 10.0), w.app.pane_tab_rects.iter().find(|(p, _)| *p == PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the circle tab"));
         let shown = win(&w);
@@ -8265,7 +8265,7 @@ mod window_tests {
                 d.chans[0].on_vector = false;
             }
             let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
-            let win = w.ctx.memory(|m| m.area_rect(egui::Id::new(("fv_floating_pane", PaneId::VECTOR)))).expect("the floating window");
+            let win = w.ctx.memory(|m| m.area_rect(views::floating_pane_id(w.app.insts[PaneId::VECTOR].uid))).expect("the floating window");
             let to = if onto_diagram {
                 let v = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the floating vector diagram").1;
                 Pos2::new(freq.left() + 60.0, v.center().y)
@@ -8821,6 +8821,30 @@ mod window_tests {
             if let Some(m) = app.diag.menu.as_mut() {
                 m.pm.sub = Some(sub);
             }
+        }
+        // `chansub`: a second vector diagram and the channel menu opened on the first channel at
+        // (`FV_WINDOW_MENU=x,y`): hover its «Відображати на векторній діаграмі» item (`FV_WINDOW_HOVER`) for the list.
+        // `chansubrenum`: the same after a renumber (#426) — three vector diagrams, №1 closed: the former №2 and №3
+        // are №1 and №2. `renum`: that without the menu.
+        let renum = std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "chansubrenum");
+        if renum || std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "renum") {
+            app.dispatch(C::AddCopy(app::Pane::Vector));
+            app.dispatch(C::AddCopy(app::Pane::Vector));
+            app.remove_diagram(app::PaneId::VECTOR);
+        }
+        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "chansub") || renum {
+            if !renum {
+                app.dispatch(C::AddCopy(app::Pane::Vector));
+            }
+            let at = pos("FV_WINDOW_MENU").unwrap_or(Pos2::new(300.0, 300.0));
+            if let Some(d) = app.active_doc_mut() {
+                d.selection.clear();
+                d.selection.insert(app::ChanKey::Analog(0));
+                d.chans[0].on_vector = true;
+            }
+            let doc = app.active_doc().map_or(0, |d| d.serial);
+            app.lane_menu_serial += 1;
+            app.lane_menu = Some(lanes::LaneMenu { serial: app.lane_menu_serial, doc, pos: at, kind: lanes::LaneMenuKind::Channels });
         }
         // `autohidecopies`: five more vector diagrams (`FV_WINDOW_COPIES`), the group auto-hidden at the left edge or
         // `FV_WINDOW_EDGE=left|right|top|bottom` (its strip's buttons).

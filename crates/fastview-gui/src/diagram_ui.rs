@@ -948,7 +948,7 @@ impl App {
         // At > 100 % its images stretched (`dpi::img`), the buttons and the
         // strip with them (VM, 150 %: 30 px buttons).
         let side = crate::dpi::img(16.0) + 6.0;
-        let bar = egui::SidePanel::right(egui::Id::new(("pane_toolbar", pane))).resizable(false).show_separator_line(false).frame(egui::Frame::none()).exact_width(side + 2.0).show_inside(ui, |ui| {
+        let bar = egui::SidePanel::right(egui::Id::new(("pane_toolbar", self.insts[pane].uid))).resizable(false).show_separator_line(false).frame(egui::Frame::none()).exact_width(side + 2.0).show_inside(ui, |ui| {
             let r = ui.max_rect();
             ui.painter().rect_filled(r, 0.0, crate::theme::WINDOW);
             // CMFCToolBar's vertical layout (VM): 22 px buttons touching,
@@ -1693,7 +1693,7 @@ impl App {
         // distance is a click and the menu's (`window_menu_click`).
         if print_s().is_none() {
             let click_dist = ui.ctx().options(|o| o.input_options.max_click_dist);
-            let drag_id = egui::Id::new(("plane-drag", pane));
+            let drag_id = egui::Id::new(("plane-drag", self.insts[pane].uid));
             let mut st: PlaneDrag = ui.data(|d| d.get_temp(drag_id)).unwrap_or_default();
             let (sec, mid) = (egui::PointerButton::Secondary, egui::PointerButton::Middle);
             let (pressed, down, released, at, esc) = ui.input(|i| {
@@ -3267,6 +3267,8 @@ mod tests {
         let mut h = H::new(PaneId::CIRCLE);
         h.with_locus();
         let copy = h.app.add_copy(Pane::Circle);
+        // A new diagram starts clean (#426): it is given the Ω channel too, for a scale to zoom.
+        h.app.choice_mut(copy).expect("its choice").on.insert("Z".into(), true);
         for _ in 0..3 {
             h.frame(vec![], Default::default());
         }
