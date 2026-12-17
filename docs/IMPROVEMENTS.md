@@ -663,8 +663,10 @@ with several diagrams of one type (#156; the design: [design/2026-12-14-floating
   shows, always holding the front one (the wheel over the strip moves it a button at a time). A side strip's buttons
   start below the caption row, not behind its glass as the original's did, which cut the first names. Reason: the
   maintainer's request after #417 (2026-12-16).
-- **The horizontal visors ГВ1 / ГВ2 work on a computed channel (#405).** The original binds a horizontal visor to a record
-  channel only: on a formula (computed) channel it cannot be placed, dragged or read. Ours binds a visor to a record or
+- **The horizontal visors ГВ1 / ГВ2 work on a computed channel (#405).** The original places a horizontal visor in an analog
+  lane ([L9-ui-000](original/L9-ui-000.md) records Shift+press placing it in the lane under the pointer; the record does
+  not say what it does on a formula lane, #244), and the maintainer found that on a formula (computed) channel it could
+  not be placed, dragged or read. Ours binds a visor to a record or
   a computed channel (never a discrete one): Shift+press, the ribbon and the menu place it there, it is dragged between
   a record lane and a computed one, it is read in the status bar with the channel's unit (and the ГВ1 - ГВ2 difference
   when both sit on one channel), and it is printed. It follows its channel through a reorder, a group, a merge, hiding
@@ -714,7 +716,7 @@ with several diagrams of one type (#156; the design: [design/2026-12-14-floating
   menu has a «Візири» submenu: the record's visors (the default, as before), one of the visors (vector, frequency) or a
   pair (circle, differential); no new visor is made. The pane tab row shrinks its tabs to a minimum and cuts names with
   «…» keeping a diagram's number, with a tooltip and a window of tabs that holds the front one; every diagram's channel
-  list follows the same unit rules. Printing: each shown diagram has its own page. Only №1 is remembered between runs:
+  list follows the same unit rules. Printing: a ticked diagram type prints its №1, then each other shown diagram of the type, each on its own page. Only №1 is remembered between runs:
   after a restart there is one diagram of each type. Reason: the maintainer's request (#156, decisions 11–19) and the
   maintainer's test of the 0.9.0 build and further answers (#426).
 - **Diagram windows outside the main window (Windows, #156).** The original's diagram can float only in a mini-frame

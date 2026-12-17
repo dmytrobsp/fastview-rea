@@ -249,8 +249,8 @@ maintainer), **issue**.
 ## A diagram outside on a monitor with another display scale
 
 - **What differs**: a diagram window outside the main window (#156) that lies on a monitor whose display scale differs
-  from the main window's is drawn at the main window's scale and stretched by the system, so it is correct in size but
-  slightly soft. Outside windows are also made on Windows only in 0.9.0: on Linux and macOS a diagram floats inside the
+  from the main window's is drawn at the main window's scale (one egui zoom serves every window) and stretched by the
+  system, so it is correct in size but slightly soft. Outside windows are also made on Windows only in 0.9.0: on Linux and macOS a diagram floats inside the
   program's window as before.
 - **Where it shows**: a diagram dragged to a second monitor of another scale (text and lines a little blurred); a diagram
   that cannot leave the main window on Linux and macOS.
