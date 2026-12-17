@@ -688,10 +688,8 @@ impl App {
                 if i.opts.vec_angle_ref.as_deref() == Some(old.as_str()) {
                     i.opts.vec_angle_ref = Some(new.clone());
                 }
-                if let Some(c) = i.chans.get_mut(&serial) {
-                    c.rename(&old, &new);
-                }
             }
+            self.rename_in_copies(serial, &old, &new);
         }
     }
 

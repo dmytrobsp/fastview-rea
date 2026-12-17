@@ -2754,11 +2754,15 @@ impl App {
             // as after a rename in «Каналы» (L9.227).
             let recs: Vec<_> = d.comments.iter().map(|c| d.comment_rec(c)).collect();
             d.ensure_name_raw();
-            d.osc.analog[i].id = crate::chandlg::shown_after_rename(d, key, text);
+            let new = crate::chandlg::shown_after_rename(d, key, text);
+            let old = std::mem::replace(&mut d.osc.analog[i].id, new.clone());
             d.mark_alias(key, !text.is_empty());
             d.comments = recs.iter().map(|r| d.comment_of(r)).collect();
+            // Every copy keeps showing it under its new name (#156: all diagrams equal).
+            let serial = d.serial;
+            self.rename_in_copies(serial, &old, &new);
         }
-        d.set.modified = true;
+        self.docs[ai].set.modified = true;
         // The rename `0x465df0` ends in the refresh-all (`0x46607c`).
         self.refresh_blocks();
     }
@@ -6122,6 +6126,27 @@ mod menu_tests {
         h.frame(vec![rk(egui::Key::Enter, true)]);
         h.frame(vec![rk(egui::Key::Enter, false)]);
         h.frame(vec![]);
+    }
+
+    /// Review of 0.9.0, Minor 3: a channel renamed in its lane keeps its place on every copy — a vector copy's choice
+    /// and a circle copy's pair follow the new name. Before, it left the copies (№1 kept it).
+    #[test]
+    fn a_lane_rename_keeps_the_channel_on_every_copy() {
+        use crate::app::Pane;
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let (a, b) = (h.doc().osc.analog[0].id.clone(), h.doc().osc.analog[1].id.clone());
+        let (v, c) = (h.app.add_copy(Pane::Vector), h.app.add_copy(Pane::Circle));
+        h.app.choice_mut(v).unwrap().on.insert(a.clone(), true);
+        h.app.choice_mut(c).unwrap().rx_pairs.push(crate::diagram::ChanPair::new(a.clone(), b.clone()));
+        open_rename(&mut h, 0);
+        h.frame(vec![]);
+        type_and_enter(&mut h, "Qz");
+        let new = "Qz".to_string();
+        assert_eq!(h.doc().osc.analog[0].id, new);
+        assert!(h.app.shown(v).unwrap().analog(0), "the vector copy still shows it");
+        let pairs: Vec<(String, String)> = h.app.choice_mut(c).unwrap().rx_pairs.iter().map(|p| (p.a.clone(), p.b.clone())).collect();
+        assert_eq!(pairs, [(new, b)], "the circle copy's pair names it");
     }
 
     /// End puts the caret after the name: the typed text is appended.

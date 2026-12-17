@@ -464,6 +464,20 @@ impl App {
         }
     }
 
+    /// Channel `old` of record `serial` is now called `new` (a rename in its lane or in «Канали», a code page
+    /// switch): every copy's choice of it and the pairs naming it follow ([`ChanChoice::rename`]), so it keeps its
+    /// place on each copy.
+    pub fn rename_in_copies(&mut self, serial: u64, old: &str, new: &str) {
+        if old == new {
+            return;
+        }
+        for i in self.insts.values_mut() {
+            if let Some(c) = i.chans.get_mut(&serial) {
+                c.rename(old, new);
+            }
+        }
+    }
+
     /// The refresh-all's channel rule ([`crate::chandlg::refresh_keeps`]) over every copy's choice for the active
     /// record, as over the record's own flags: a circle copy drops a channel whose unit is not Ohm / VA, a vector copy
     /// one failing the vector test.
