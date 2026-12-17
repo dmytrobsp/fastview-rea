@@ -451,6 +451,32 @@ fn the_loci_and_their_marks_are_clipped_to_the_grid_area() {
     }
 }
 
+/// The smoke test of 0.9.0 (item 8): the vector diagram with its values table on and no channel shown drew the empty
+/// table's top rule, a lone line under the circle. An empty table draws nothing; one with rows keeps its rules.
+#[test]
+fn an_empty_vector_table_draws_no_rule() {
+    let rules = |shapes: &[ClippedShape]| {
+        shapes
+            .iter()
+            .filter(|c| matches!(&c.shape, egui::Shape::LineSegment { points, stroke } if stroke.color == egui::epaint::ColorMode::Solid(AXES) && points[0].y == points[1].y && (points[1].x - points[0].x).abs() > 50.0))
+            .count()
+    };
+    let with = |values: bool, chans: bool| {
+        rules(&shapes_at(Pane::Vector, 96, |a| {
+            for c in &mut a.docs[0].chans {
+                c.on_vector = false;
+            }
+            if chans {
+                flag_all(a);
+            }
+            a.insts[PaneId::VECTOR].opts.vec_show_values = values;
+        }))
+    };
+    // The header's own rules are there either way: the values option must add none without a channel.
+    assert_eq!(with(true, false), with(false, false), "no channel: no table rule");
+    assert!(with(true, true) > with(false, true) + 1, "with rows the table keeps its rules");
+}
+
 /// The texts of the circle plane painted in a 1000 × 700 area, on screen or at print scale `s`.
 fn plane_texts(app: &mut App, s: Option<f32>) -> Vec<String> {
     let ctx = egui::Context::default();
