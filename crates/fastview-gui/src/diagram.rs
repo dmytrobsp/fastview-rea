@@ -285,7 +285,7 @@ impl PlaneView {
             let z = self.z * m;
             if zoom_in {
                 let px = f64::from(cell_px()) / f.upc[0] * m * char_max;
-                if !(px < ZOOM_IN_LIMIT_PX * k) || z > ZOOM_MAX {
+                if px.is_nan() || px >= ZOOM_IN_LIMIT_PX * k || z > ZOOM_MAX {
                     return false;
                 }
             }
