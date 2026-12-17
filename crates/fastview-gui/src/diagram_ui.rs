@@ -1220,7 +1220,7 @@ impl App {
             DiagCmd::Reload => self.reload_bases(pane),
             DiagCmd::Zoom(zin) => {
                 if let Some(g) = self.insts[pane].geom {
-                    self.plane_view(pane).zoom(zin, g.char_max, |z| g.ppu_at(z), f64::from(dk()));
+                    self.plane_view(pane).zoom(zin, g.char_max, |z| g.ppu_at(z), f64::from(dk()), g.pan);
                 }
             }
             DiagCmd::Pan(x_axis, delta) => {
@@ -1728,7 +1728,7 @@ impl App {
                 let g = PlaneGeom { w, h, pan, max, char_max: char_ext, gate, map: None };
                 match dg::wheel_action(delta > 0.0, (mods.ctrl || mods.command) && !buttons, mods.shift && !buttons) {
                     WheelAct::Zoom(zin) => {
-                        view.zoom(zin, char_ext, |z| g.ppu_at(z), f64::from(dk()));
+                        view.zoom(zin, char_ext, |z| g.ppu_at(z), f64::from(dk()), pan);
                     }
                     WheelAct::PanX(d) => {
                         view.pan(true, d, lim.0);
@@ -3458,22 +3458,30 @@ mod tests {
         assert_ne!(m.upc[0], crate::diagram::nice_up(m.upc[0]), "a non-round scale: {}", m.upc[0]);
     }
 
-    /// Ctrl + wheel from the view a rectangle left: ×1.5 / ⅔ of its own (non-round) scale, the origin kept.
+    /// Ctrl + wheel from the view a rectangle left: ×1.5 / ⅔ of its own (non-round) scale about the plot's centre, so a
+    /// rectangle off the origin stays in the middle (review of #424, Important 1).
     #[test]
     fn the_wheel_after_a_rectangle_steps_its_own_scale() {
         let mut h = H::new(PaneId::CIRCLE);
         h.with_locus();
         let f = h.map(PaneId::CIRCLE).frame;
-        let r = Rect::from_center_size(f.center() + Vec2::new(9.0, -6.0), f.size() / 2.6);
+        let r = Rect::from_min_size(f.min + Vec2::new(8.0, 6.0), f.size() / 3.0);
         assert_zooms_to(&mut h, PaneId::CIRCLE, r);
         let m0 = h.map(PaneId::CIRCLE);
+        let centre = |m: &PlaneMap| world(m, m.frame.center());
+        let half = |m: &PlaneMap| 0.5 / m.ppu[0].unwrap();
         h.wheel(1.0, egui::Modifiers::CTRL);
         let m1 = h.map(PaneId::CIRCLE);
         assert!((m0.upc[0] / m1.upc[0] - 1.5).abs() < 1e-9, "in: {} -> {}", m0.upc[0], m1.upc[0]);
-        assert_eq!(m1.origin, m0.origin, "about the origin");
+        for k in 0..2 {
+            assert!((centre(&m1)[k] - centre(&m0)[k]).abs() <= half(&m1), "in, axis {k}: {:?} -> {:?}", centre(&m0), centre(&m1));
+        }
         h.wheel(-1.0, egui::Modifiers::CTRL);
         let m2 = h.map(PaneId::CIRCLE);
         assert!((m2.upc[0] / m0.upc[0] - 1.0).abs() < 1e-9, "and back: {} against {}", m2.upc[0], m0.upc[0]);
+        for k in 0..2 {
+            assert!((centre(&m2)[k] - centre(&m0)[k]).abs() <= half(&m2), "out, axis {k}: {:?} -> {:?}", centre(&m0), centre(&m2));
+        }
     }
 
     /// After a large rectangle (the characteristics now far past the wheel's 400 px gate), Ctrl + wheel and the +

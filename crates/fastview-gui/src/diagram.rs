@@ -134,8 +134,12 @@ impl Default for PlaneView {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Fit {
     /// Units per grid cell, Ω then power; 0 for a scale that had nothing to show when the rectangle was drawn (it then
-    /// follows `z` as in a round view).
+    /// takes the round scale at `mag`).
     pub upc: [f64; 2],
+    /// The magnification the fitted scales have reached: the round zoom the first rectangle started from times every
+    /// factor and wheel step since (not raised for the pan limits, as `z` may be). A scale left at 0 shows the round
+    /// scale of this zoom, so it grows with the Ω one.
+    pub mag: f64,
     /// The origin's place beyond the whole-cell pans `ox`, `oy`, in cells.
     pub sub: [f64; 2],
 }
@@ -215,12 +219,26 @@ pub fn wheel_action(up: bool, ctrl: bool, shift: bool) -> WheelAct {
     }
 }
 
+/// The least zoom whose pan limit ([`max_pan`], round(n · z / 2) with n the cells across `span`) reaches the pan `v`
+/// (in cells, rounded to whole ones).
+fn reach(span: i32, v: f64) -> f64 {
+    let n = span / cell_px();
+    if n > 0 { 2.0 * v.round().abs() / f64::from(n) } else { 0.0 }
+}
+
+/// An origin offset in cells split into whole-cell pans and the rest below a cell.
+fn split(at: [f64; 2]) -> ([i32; 2], [f64; 2]) {
+    let whole = at.map(|v| v.round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)));
+    ([whole[0] as i32, whole[1] as i32], [at[0] - whole[0], at[1] - whole[1]])
+}
+
 impl PlaneView {
     /// The scale of one paint ([`plane_scale_s`]), with the units per cell a zoom rectangle left in place of the round
     /// ones.
     pub fn scale(&self, w: i32, h: i32, max: [f64; 2], s: f32) -> PlaneScale {
-        let mut sc = plane_scale_s(w, h, self.z, max, s);
-        if let Some(f) = self.fit.filter(|_| sc.cells > 0) {
+        let Some(f) = self.fit else { return plane_scale_s(w, h, self.z, max, s) };
+        let mut sc = plane_scale_s(w, h, f.mag, max, s);
+        if sc.cells > 0 {
             for k in 0..2 {
                 if f.upc[k] > 0.0 {
                     sc.upc[k] = f.upc[k];
@@ -277,24 +295,32 @@ impl PlaneView {
     /// The 400 px gate is scaled by `k` (the display scale on screen, 1 on paper).
     ///
     /// From a view a zoom rectangle left (#424) the step is the same factor on its own scale (no snapping to a round
-    /// one): ×1.5 in without the 400 px gate (such a view is usually past it already, and the plot is clipped; the
-    /// controller's ruling), only up to the zoom ceiling; ⅔ out, never refused, back to the round view with the pans
-    /// reset once `z` comes to 1 or below.
-    pub fn zoom(&mut self, zoom_in: bool, char_max: f64, ppu_at: impl Fn(f64) -> Option<f64>, k: f64) -> bool {
+    /// one), about the plot's centre (the whole origin offset scales with it, so what is in the middle stays there):
+    /// ×1.5 in without the 400 px gate (such a view is usually past it already, and the plot is clipped; the
+    /// controller's ruling), refused only past the zoom ceiling; ⅔ out, never refused, back to the round view with the
+    /// pans reset once `z` comes to 1 or below. `spans` are the pan spans (`z` grows where the pan limits must reach
+    /// the new pans).
+    pub fn zoom(&mut self, zoom_in: bool, char_max: f64, ppu_at: impl Fn(f64) -> Option<f64>, k: f64, spans: (i32, i32)) -> bool {
         if let Some(mut f) = self.fit {
             let m = if zoom_in { 1.5 } else { 0.6666666666666666 };
-            let z = self.z * m;
-            if zoom_in && z > ZOOM_MAX {
+            if !zoom_in && self.z * m <= 1.0 {
+                (self.z, self.fit, self.ox, self.oy, self.thumb) = (self.z * m, None, 0, 0, [None; 2]);
+                return true;
+            }
+            let o = self.origin_cells();
+            let at = o.map(|v| v * m);
+            let z = (self.z * m).max(reach(spans.0, at[0])).max(reach(spans.1, at[1]));
+            if z > ZOOM_MAX {
                 return false;
             }
+            let (whole, sub) = split(at);
             self.z = z;
+            [self.ox, self.oy] = whole;
+            f.sub = sub;
+            f.upc = f.upc.map(|u| u / m);
+            f.mag *= m;
+            self.fit = Some(f);
             self.thumb = [None; 2];
-            if !zoom_in && z <= 1.0 {
-                (self.fit, self.ox, self.oy) = (None, 0, 0);
-            } else {
-                f.upc = f.upc.map(|u| u / m);
-                self.fit = Some(f);
-            }
             return true;
         }
         let z = self.z * if zoom_in { 1.5 } else { 0.6666666666666666 };
@@ -332,40 +358,41 @@ impl PlaneView {
         let z0 = self.z;
         let fit = |bars: bool| {
             let (frame, spans) = after(bars);
-            let factor = f64::from((frame[0] / size[0]).min(frame[1] / size[1])).min(ZOOM_MAX / z0);
-            // The point under the rectangle's centre goes to the plot's centre: the origin moves away from it by the factor.
-            let at = [0, 1].map(|k| (o[k] - f64::from(centre[k]) / f64::from(cell)) * factor);
-            // The pan limit of an axis is round(n · z / 2) with n the cells across it: z must reach 2|o| / n.
-            let reach = |span: i32, v: f64| {
+            // The point under the rectangle's centre goes to the plot's centre: the origin moves away from it by the
+            // factor. The factor stops where the pan limits would need z past the ceiling (`reach` is about linear in
+            // it), so the centre is always exact and only the zoom is smaller.
+            let d = [0, 1].map(|k| o[k] - f64::from(centre[k]) / f64::from(cell));
+            let mut factor = f64::from((frame[0] / size[0]).min(frame[1] / size[1])).min(ZOOM_MAX / z0);
+            for (span, dk) in [(spans.0, d[0]), (spans.1, d[1])] {
                 let n = span / cell_px();
-                if n > 0 { 2.0 * v.round().abs() / f64::from(n) } else { 0.0 }
-            };
+                if n > 0 && dk.abs() > 0.0 {
+                    factor = factor.min((ZOOM_MAX * f64::from(n) / 2.0 - 1.0) / dk.abs());
+                }
+            }
+            let at = d.map(|v| v * factor);
             let z = (z0 * factor).max(reach(spans.0, at[0])).max(reach(spans.1, at[1])).min(ZOOM_MAX);
-            (factor, at, z, spans)
+            (factor, at, z)
         };
-        // Whether the bars show after the zoom decides the grid it fits; they show when z > 1.
-        let (factor, at, z, spans) = if z0 > 1.0 {
+        // Whether the bars show after the zoom decides the grid it fits; they show when z > 1. Right at that edge (the
+        // grid without bars asks for z > 1, the one with them for z ≤ 1) the grid with bars is fitted and z set just
+        // past 1, so that the bars do show and the rectangle spans the grid it fitted.
+        let (factor, at, mut z) = if z0 > 1.0 {
             fit(true)
         } else {
             let bare = fit(false);
             if bare.2 <= 1.0 { bare } else { fit(true) }
         };
+        if z0 <= 1.0 && z <= 1.0 && fit(false).2 > 1.0 {
+            z = 1.001;
+        }
         if factor.is_nan() || factor <= 1.0 + 1e-9 {
             return false;
         }
-        let lim = [max_pan(spans.0, z), max_pan(spans.1, z)];
-        let mut sub = [0.0; 2];
-        let mut whole = [0; 2];
-        for k in 0..2 {
-            let w = at[k].round().clamp(-f64::from(lim[k]), f64::from(lim[k]));
-            whole[k] = w as i32;
-            if w == at[k].round() {
-                sub[k] = at[k] - w;
-            }
-        }
+        let (whole, sub) = split(at);
+        let mag = self.fit.map_or(z0, |f| f.mag) * factor;
         self.z = z;
         [self.ox, self.oy] = whole;
-        self.fit = Some(Fit { upc: upc.map(|u| if u > 0.0 && u.is_finite() { u / factor } else { 0.0 }), sub });
+        self.fit = Some(Fit { upc: upc.map(|u| if u > 0.0 && u.is_finite() { u / factor } else { 0.0 }), sub, mag });
         self.thumb = [None; 2];
         true
     }
@@ -1054,14 +1081,14 @@ mod tests {
         let mut v = PlaneView { ox: 4, oy: -2, ..Default::default() };
         let ppu = |z: f64| Some(20.0 * z);
         // 10 Ω at 20 px/Ω × 1.5 = 300 px < 400: accepted.
-        assert!(v.zoom(true, 10.0, ppu, 1.0));
+        assert!(v.zoom(true, 10.0, ppu, 1.0, (600, 400)));
         assert_eq!(v.z, 1.5);
         // 30 px/Ω × 1.5 × 10 Ω = 450 px: refused.
-        assert!(!v.zoom(true, 10.0, ppu, 1.0));
+        assert!(!v.zoom(true, 10.0, ppu, 1.0, (600, 400)));
         // The gate holds both ways: no finite scale refuses a zoom-out too.
-        assert!(!v.zoom(false, 0.0, |_| None, 1.0), "no finite scale: refused");
-        assert!(!v.zoom(false, 30.0, ppu, 1.0), "30 px/Ω × ⅔ × 30 Ω = 600 px: refused");
-        assert!(v.zoom(false, 10.0, ppu, 1.0));
+        assert!(!v.zoom(false, 0.0, |_| None, 1.0, (600, 400)), "no finite scale: refused");
+        assert!(!v.zoom(false, 30.0, ppu, 1.0, (600, 400)), "30 px/Ω × ⅔ × 30 Ω = 600 px: refused");
+        assert!(v.zoom(false, 10.0, ppu, 1.0, (600, 400)));
         assert_eq!(v.z, 1.0, "1.5 × 0.666… rounds to 1");
         assert_eq!((v.ox, v.oy), (0, 0), "z ≤ 1 resets the pans");
     }
@@ -1252,6 +1279,26 @@ mod tests {
         let mut w = PlaneView { z: 0.5, ..PlaneView::default() };
         assert!(w.zoom_to_rect([0.0, 0.0], [300.0, 100.0], cell, [1.0, 1.0], after));
         assert_eq!((w.z, w.fit.unwrap().upc), (1.0, [0.5, 0.5]), "600 / 300 without them");
+        // Right at the edge (without bars z would pass 1, with them it would not): the grid with the bars is fitted and z
+        // set just past 1, so the bars do show (review of #424, Minor 2).
+        let mut e = PlaneView { z: 0.52, ..PlaneView::default() };
+        assert!(e.zoom_to_rect([0.0, 0.0], [300.0, 100.0], cell, [1.0, 1.0], after));
+        let u = e.fit.unwrap().upc;
+        assert!(e.z > 1.0 && u.iter().all(|u| (u - 1.0 / 1.9).abs() < 1e-7), "{e:?}");
+    }
+
+    /// A scale the rectangle left at 0 (no power loci then) shows the round scale of the fitted magnification, not of
+    /// `z`, which the pan limits may have raised (review of #424, Minor 3).
+    #[test]
+    fn an_empty_scale_follows_the_fitted_magnification() {
+        let cell = cell_px() as f32;
+        let mut v = PlaneView { z: 1.0, ox: max_pan(600, 1.0), ..PlaneView::default() };
+        assert!(v.zoom_to_rect([-290.0, 0.0], [20.0, 12.0], cell, [1.0, 0.0], grid600));
+        let f = v.fit.unwrap();
+        assert!((f.mag - 30.0).abs() < 1e-9 && v.z > f.mag, "z raised past the magnification for the pans: {v:?}");
+        let max = [5.0, 7.0];
+        assert_eq!(v.scale(600, 400, max, 1.0).upc[1], plane_scale(600, 400, f.mag, max).upc[1]);
+        assert_eq!(v.scale(600, 400, max, 1.0).upc[0], f.upc[0]);
     }
 
     /// Rectangles drawn again and again stop growing at the ceiling, and the pans stay finite (#424).
@@ -1275,31 +1322,75 @@ mod tests {
         assert!(!e.pan(true, i32::MAX, 5));
     }
 
-    /// The wheel and the zoom buttons from a fitted view: ×1.5 / ⅔ on its own scale, in under the 400 px gate measured
-    /// on that scale, out never refused, back to the round view with the pans reset at z ≤ 1 (#424).
+    /// The world point at the plot's centre of a fitted view (x right, y up), in units of the Ω scale.
+    fn centre_world(v: &PlaneView) -> [f64; 2] {
+        let (o, u) = (v.origin_cells(), v.fit.unwrap().upc[0]);
+        [-o[0] * u, o[1] * u]
+    }
+
+    /// The wheel and the zoom buttons from a fitted view: ×1.5 / ⅔ on its own scale about the plot's centre, in past
+    /// the 400 px gate, out never refused, back to the round view with the pans reset at z ≤ 1 (#424).
     #[test]
     fn the_wheel_steps_a_fitted_view_by_its_own_factor() {
         let cell = f64::from(cell_px());
         let round = |_z: f64| Some(1.0);
-        let mut v = PlaneView { z: 2.0, ox: 3, oy: -1, fit: Some(Fit { upc: [0.137, 0.42], sub: [0.25, -0.4] }), ..PlaneView::default() };
+        let mut v = PlaneView { z: 2.0, ox: 3, oy: -1, fit: Some(Fit { upc: [0.137, 0.42], sub: [0.25, -0.4], mag: 2.0 }), ..PlaneView::default() };
+        let c0 = centre_world(&v);
         // The characteristics 100 units across: cell / 0.137 px per unit × 1.5 × 100 is far over 400 px, and the
         // fitted view zooms in all the same (no gate there).
         assert!(cell / 0.137 * 1.5 * 100.0 > 400.0);
-        assert!(v.zoom(true, 100.0, round, 1.0), "a fitted view zooms in past the 400 px gate");
+        assert!(v.zoom(true, 100.0, round, 1.0, (600, 400)), "a fitted view zooms in past the 400 px gate");
         let f = v.fit.unwrap();
         assert!((f.upc[0] - 0.137 / 1.5).abs() < 1e-12 && (f.upc[1] - 0.42 / 1.5).abs() < 1e-12, "{f:?}");
-        assert_eq!((v.z, v.ox, v.oy, f.sub), (3.0, 3, -1, [0.25, -0.4]), "about the origin: the pans stay");
+        assert!((f.mag - 3.0).abs() < 1e-12 && v.z >= 3.0, "{v:?}");
+        let c1 = centre_world(&v);
+        assert!((c1[0] - c0[0]).abs() < 1e-12 && (c1[1] - c0[1]).abs() < 1e-12, "about the centre: {c0:?} -> {c1:?}");
+        assert!(f.sub.iter().all(|s| s.abs() <= 0.5), "{f:?}");
         // Out, even with the characteristics far past the gate.
-        assert!(v.zoom(false, 1e9, round, 1.0));
+        assert!(v.zoom(false, 1e9, round, 1.0, (600, 400)));
         assert!((v.fit.unwrap().upc[0] - 0.137).abs() < 1e-12 && (v.z - 2.0).abs() < 1e-12);
-        assert!(v.zoom(false, 1e9, round, 1.0));
-        assert!(v.fit.is_some() && v.ox == 3, "z = 4/3: still the fitted view: {v:?}");
-        assert!(v.zoom(false, 1e9, round, 1.0));
+        let c2 = centre_world(&v);
+        assert!((c2[0] - c0[0]).abs() < 1e-12 && (c2[1] - c0[1]).abs() < 1e-12, "{c0:?} -> {c2:?}");
+        assert!(v.zoom(false, 1e9, round, 1.0, (600, 400)));
+        assert!(v.fit.is_some(), "z = 4/3: still the fitted view: {v:?}");
+        assert!(v.zoom(false, 1e9, round, 1.0, (600, 400)));
         assert_eq!((v.fit, v.ox, v.oy), (None, 0, 0), "z = 8/9 ≤ 1: back to the round view, pans reset: {v:?}");
         assert!(v.z <= 1.0);
         // The ceiling still holds.
-        let mut top = PlaneView { z: ZOOM_MAX / 1.2, fit: Some(Fit { upc: [0.1, 0.0], sub: [0.0; 2] }), ..PlaneView::default() };
-        assert!(!top.zoom(true, 0.0, round, 1.0), "×1.5 past 10 000: refused");
+        let mut top = PlaneView { z: ZOOM_MAX / 1.2, fit: Some(Fit { upc: [0.1, 0.0], sub: [0.0; 2], mag: 1.0 }), ..PlaneView::default() };
+        assert!(!top.zoom(true, 0.0, round, 1.0, (600, 400)), "×1.5 past 10 000: refused");
+        // And a step in whose pans would need z past the ceiling is refused, not off centre.
+        let mut far = PlaneView { z: ZOOM_MAX / 1.6, ox: max_pan(600, ZOOM_MAX), fit: Some(Fit { upc: [0.1, 0.0], sub: [0.0; 2], mag: 1.0 }), ..PlaneView::default() };
+        let before = far;
+        assert!(!far.zoom(true, 0.0, round, 1.0, (600, 400)) && far == before);
+    }
+
+    /// Small rectangles in a corner, again and again, up to the ceiling: each one's centre becomes the view's centre
+    /// within half a pixel, or it is refused (review of #424: at the ceiling the pans were clamped off the centre).
+    #[test]
+    fn corner_rectangles_up_to_the_ceiling_stay_centred() {
+        let cell = cell_px() as f32;
+        let mut v = PlaneView::default();
+        let (mut took, mut refused) = (0, 0);
+        for _ in 0..12 {
+            let upc = v.fit.map_or([1.0, 1.0], |f| f.upc);
+            // The rectangle's centre 280 px right of and 180 px below the plot's centre, in a 600 × 400 grid.
+            let (cx, cy) = (280.0f32, 180.0f32);
+            let o = v.origin_cells();
+            let want = [(f64::from(cx) / f64::from(cell) - o[0]) * upc[0], -(f64::from(cy) / f64::from(cell) - o[1]) * upc[0]];
+            let before = v;
+            if v.zoom_to_rect([cx, cy], [20.0, 14.0], cell, upc, grid600) {
+                took += 1;
+                let got = centre_world(&v);
+                let half_px = 0.5 / f64::from(cell) * v.fit.unwrap().upc[0];
+                assert!((got[0] - want[0]).abs() <= half_px && (got[1] - want[1]).abs() <= half_px, "{want:?} -> {got:?} ({v:?})");
+                assert!(v.z <= ZOOM_MAX && v.ox.abs() <= max_pan(600, v.z) && v.oy.abs() <= max_pan(400, v.z), "{v:?}");
+            } else {
+                refused += 1;
+                assert_eq!(v, before, "a refused rectangle leaves the view");
+            }
+        }
+        assert!(took >= 3 && refused >= 1, "it zoomed up to the ceiling, then refused: {took} / {refused}");
     }
 
     #[test]

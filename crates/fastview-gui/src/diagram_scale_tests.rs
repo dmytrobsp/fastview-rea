@@ -158,8 +158,8 @@ fn the_zoom_limits_scale_on_screen_only() {
     // 400 px zoom-in gate: ×1.5 of 300 px is 450.
     let ppu = |_: f64| Some(10.0);
     let mut v = PlaneView::default();
-    assert!(!v.zoom(true, 30.0, ppu, 1.0), "450 px against 400");
-    assert!(v.zoom(true, 30.0, ppu, 1.65), "450 px against 660");
+    assert!(!v.zoom(true, 30.0, ppu, 1.0, (600, 400)), "450 px against 400");
+    assert!(v.zoom(true, 30.0, ppu, 1.65, (600, 400)), "450 px against 660");
     // On paper the printed page keeps 800 · s in device pixels, i.e. 800 in points.
     crate::dpi::set(DPI_165);
     assert_eq!(with_print_scale(Some(3.0), None, dk), 1.0);
@@ -493,7 +493,7 @@ fn plane_texts(app: &mut App, s: Option<f32>) -> Vec<String> {
 #[test]
 fn a_fitted_view_labels_its_scale_readably_and_prints_the_same() {
     let (mut app, _) = zoomed_circle(96, 1.0, vec![]);
-    app.insts[PaneId::CIRCLE].view = PlaneView { z: 2.3, ox: 2, oy: -1, fit: Some(crate::diagram::Fit { upc: [1.371_542, 0.0], sub: [0.3, -0.2] }), ..PlaneView::default() };
+    app.insts[PaneId::CIRCLE].view = PlaneView { z: 2.3, ox: 2, oy: -1, fit: Some(crate::diagram::Fit { upc: [1.371_542, 0.0], sub: [0.3, -0.2], mag: 2.3 }), ..PlaneView::default() };
     let screen = plane_texts(&mut app, None);
     let scale = screen.iter().find(|t| t.contains("1.37 ")).unwrap_or_else(|| panic!("the scale box reads 1.37: {screen:?}"));
     assert!(!scale.contains("1.371"), "{scale}");
