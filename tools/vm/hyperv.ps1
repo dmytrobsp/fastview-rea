@@ -398,7 +398,7 @@ try {
             if ($gpu) { $keys = if ($keys -match ';\s*CLOSE\s*$') { ($keys -replace ';\s*CLOSE\s*$', ";MODULES $glFile;CLOSE") } else { "$keys;MODULES $glFile" } }
             $exe = if ($who -eq 'o') { "$G\FastView5\FastView.exe" } else { "$G\ours\castor.exe" }
             $open = if ($rec -notin '-', '--', 'none') { "$G\records\$rec" } else { '' }
-            $out = Invoke-Command -VMName $name -Credential $cred -ArgumentList $G, $exe, $open, (($who -eq 'u') -and -not $gpu), $keys, $who, [bool]$env:FV_FRESH -ScriptBlock {
+            $out = Invoke-Command -VMName $name -Credential $cred -ArgumentList $G, $exe, $open, (($who -eq 'u') -and -not $gpu), $keys, $who, ([bool]$env:FV_FRESH) -ScriptBlock {
                 param($G, $exe, $open, $soft, $Keys, $Who, $Fresh)
                 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
                 $H = "$G\harness"
