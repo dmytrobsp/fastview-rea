@@ -735,3 +735,26 @@ with several diagrams of one type (#156; the design: [design/2026-12-14-floating
   windows is stored: a workspace that held a floating diagram opens it docked. On Linux and macOS a diagram floats inside
   the program as before. Known limits: [ACCEPTED-DIFFERENCES.md](ACCEPTED-DIFFERENCES.md); an outside window can cover a
   dialog of ours (the maintainer's decision 10 leaves it where it is). Reason: the maintainer's request (#156).
+
+- **A vertical visor moved by the arrow keys past the visible range scrolls the view after it** (#425). The original's
+  view stayed where it was while the status bar showed the new position, and the painter's fallback drew the visor
+  somewhere else (without the stats panel's width, so inside the plot at another sample). Ours scrolls one step at a
+  time like a text caret: going right the visor stays on the last whole column, going left on the first column drawn
+  clear of the stats panel at the view's scale (a few samples after the first one when several samples share a pixel),
+  down to the first sample and up to the record's end. A visor on the first visible sample is drawn at the plot's first
+  column (the original drew nothing there, though it grabbed the visor there), so it is seen at the record's start too;
+  a visor outside the drawn columns is drawn, or kept out of sight, at its own place, never at another sample's. The
+  keys act on the active tab group's record only (before, the other group's visor moved too). Reason: the maintainer's
+  test of the 0.9.0 build.
+
+- **Circle and differential diagrams: clipping, zoom rectangle, middle-button pan (#424).** The original paints the
+  characteristic circles, their borders and the trajectory over the whole client area, so they spill outside the grid.
+  Ours clips everything that belongs to the plot (circles, characteristics, trajectory, marks) to the grid area, on
+  screen and on paper; the axis labels outside the grid stay. A drag with the right button draws a zoom rectangle (an
+  accent outline over a translucent fill) and on release zooms the plane to it, with the plane's own rules: one factor
+  for both axes, each scale at its round values and never past the rectangle (so the rectangle always fits), centred on
+  the rectangle. The wheel's 400 px gate caps how far it zooms: a rectangle that asks for more zooms as far as the gate
+  allows, and is refused only when even that does not enlarge the plane; the zoom stops at 10 000. Known limit, as with
+  the wheel: a plane with only power loci and no Ω scale does not zoom. Esc drops the rectangle. A right click that does not become a drag still opens the context menu. A drag with the middle button
+  pans the plane by whole grid cells, as in an illustration program. The vector and frequency diagrams have no zoom and
+  are unchanged. Reason: the maintainer's request after testing the 0.9.0 build (#424).
