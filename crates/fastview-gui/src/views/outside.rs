@@ -49,7 +49,6 @@ pub mod msg {
     pub const WM_SETTINGCHANGE: u32 = 0x001A;
     pub const WM_THEMECHANGED: u32 = 0x031A;
     pub const WM_NCDESTROY: u32 = 0x0082;
-    pub const WM_NCACTIVATE: u32 = 0x0086;
     pub const WM_NCLBUTTONDBLCLK: u32 = 0x00A3;
     /// `WM_NCLBUTTONDBLCLK`'s hit-test code for the title bar.
     pub const HTCAPTION: usize = 2;
@@ -60,11 +59,9 @@ pub mod msg {
 pub struct Reaction {
     /// The event queued for the main window's next pass.
     pub event: Option<Ev>,
-    /// The window's own handling is skipped (no maximise on the double click, no destruction on WM_CLOSE).
+    /// The window's own handling is skipped (no docking-back double click maximising it, no destruction on
+    /// WM_CLOSE).
     pub swallow: bool,
-    /// The main window is told the same activation (WM_NCACTIVATE): its caption stays drawn active while an
-    /// outside window has the focus, and both lose it together.
-    pub tell_main: bool,
     /// The window goes: the subclass is removed.
     pub unhook: bool,
     /// The system's theme or settings changed (winit gives the window the theme's title bar again): the title bar
@@ -77,13 +74,15 @@ pub struct Reaction {
 /// COLORREF). A system without one refuses it, harmlessly.
 pub const TITLE_BAR: [(u32, u32); 2] = [(20, 0), (35, 0x00FF_FFFF)];
 
-/// The subclass's reading of message `m` with `wparam`.
-pub fn react(m: u32, wparam: usize) -> Reaction {
+/// The subclass's reading of message `m` with `wparam`, the window being maximised (`zoomed`) or not. The
+/// activation is not passed on: the main window's caption is drawn inactive while an outside window has the focus,
+/// as Windows draws it (#423, replacing decision 5).
+pub fn react(m: u32, wparam: usize, zoomed: bool) -> Reaction {
     match m {
-        msg::WM_NCLBUTTONDBLCLK if wparam == msg::HTCAPTION => Reaction { event: Some(Ev::DockBack), swallow: true, ..Reaction::default() },
+        // A maximised window's title bar double click is the system's: it restores the window (#423).
+        msg::WM_NCLBUTTONDBLCLK if wparam == msg::HTCAPTION && !zoomed => Reaction { event: Some(Ev::DockBack), swallow: true, ..Reaction::default() },
         // The ✕, Alt+F4 and the system menu's Close all arrive as WM_CLOSE.
         msg::WM_CLOSE => Reaction { event: Some(Ev::Close), swallow: true, ..Reaction::default() },
-        msg::WM_NCACTIVATE => Reaction { tell_main: true, ..Reaction::default() },
         msg::WM_NCDESTROY => Reaction { unhook: true, ..Reaction::default() },
         msg::WM_SETTINGCHANGE | msg::WM_THEMECHANGED => Reaction { restyle: true, ..Reaction::default() },
         _ => Reaction::default(),
@@ -1261,12 +1260,6 @@ impl App {
     }
 }
 
-/// Whether the active window is one of the program's outside windows (the main window's caption stays drawn
-/// active then, decision 5).
-pub fn active() -> bool {
-    win::outside_active()
-}
-
 /// The window a system dialog is owned by: the main window when `active` is an outside window (decision 10), else
 /// `active` itself.
 pub fn dialog_owner(active: isize) -> isize {
@@ -1840,7 +1833,8 @@ mod win {
                 KEYS.with(|c| c.borrow_mut().note(hwnd as isize, k));
             }
         }
-        let r = react(m, wparam);
+        // SAFETY: a plain query of this window.
+        let r = react(m, wparam, unsafe { wm::IsZoomed(hwnd) } != 0);
         if let Some(ev) = r.event {
             EVENTS.with(|e| e.borrow_mut().push((hwnd as isize, ev)));
             repaint_main();
@@ -1864,16 +1858,6 @@ mod win {
         let out = unsafe { DefSubclassProc(hwnd, m, wparam, lparam) };
         if r.restyle {
             light_title_bar(hwnd as isize);
-        }
-        if r.tell_main {
-            let main = main();
-            if !main.is_null() {
-                // SAFETY: a message to our own main window, on its thread.
-                unsafe {
-                    wm::SendMessageW(main, wm::WM_NCACTIVATE, wparam, 0);
-                }
-            }
-            repaint_main();
         }
         out
     }
@@ -2271,23 +2255,27 @@ mod tests {
         app.panes.front(app.docks.members(head))
     }
 
-    /// The subclass's reading of the window's messages: the title bar's double click docks back and the ✕ /
-    /// Alt+F4 (both WM_CLOSE) closes, neither reaching the window's own handling; a double click in the client
-    /// is the diagram's own; the activation is passed on to the main window.
+    /// The subclass's reading of the window's messages: the title bar's double click docks back (on a maximised
+    /// window it is the system's: it restores it, #423) and the ✕ / Alt+F4 (both WM_CLOSE) closes, neither
+    /// reaching the window's own handling; a double click in the client is the diagram's own; the activation is
+    /// the window's own (#423: the main window's caption goes inactive, as Windows draws it).
     #[test]
     fn the_window_messages_the_program_reads() {
-        let r = react(msg::WM_NCLBUTTONDBLCLK, msg::HTCAPTION);
+        let r = react(msg::WM_NCLBUTTONDBLCLK, msg::HTCAPTION, false);
         assert_eq!((r.event, r.swallow), (Some(Ev::DockBack), true));
-        assert_eq!(react(msg::WM_NCLBUTTONDBLCLK, 1), Reaction::default(), "not on the title bar");
-        let r = react(msg::WM_CLOSE, 0);
+        assert_eq!(react(msg::WM_NCLBUTTONDBLCLK, msg::HTCAPTION, true), Reaction::default(), "maximised: the system restores it");
+        assert_eq!(react(msg::WM_NCLBUTTONDBLCLK, 1, false), Reaction::default(), "not on the title bar");
+        let r = react(msg::WM_CLOSE, 0, false);
         assert_eq!((r.event, r.swallow), (Some(Ev::Close), true));
-        let r = react(msg::WM_NCACTIVATE, 1);
-        assert!(r.tell_main && !r.swallow && r.event.is_none());
-        assert!(react(msg::WM_NCDESTROY, 0).unhook);
-        assert_eq!(react(0x0200, 0), Reaction::default(), "a mouse move");
+        // WM_NCACTIVATE (0x0086), either way: nothing of ours, the main window is not told.
+        for w in [0, 1] {
+            assert_eq!(react(0x0086, w, false), Reaction::default(), "the activation is the window's own");
+        }
+        assert!(react(msg::WM_NCDESTROY, 0, false).unhook);
+        assert_eq!(react(0x0200, 0, false), Reaction::default(), "a mouse move");
         // #423: a theme or settings change makes the title bar light again, after the window's own handling.
         for m in [msg::WM_SETTINGCHANGE, msg::WM_THEMECHANGED] {
-            assert_eq!(react(m, 0), Reaction { restyle: true, ..Reaction::default() });
+            assert_eq!(react(m, 0, false), Reaction { restyle: true, ..Reaction::default() });
         }
     }
 
