@@ -158,8 +158,8 @@ fn the_zoom_limits_scale_on_screen_only() {
     // 400 px zoom-in gate: ×1.5 of 300 px is 450.
     let ppu = |_: f64| Some(10.0);
     let mut v = PlaneView::default();
-    assert!(!v.zoom(true, 30.0, ppu, 1.0), "450 px against 400");
-    assert!(v.zoom(true, 30.0, ppu, 1.65), "450 px against 660");
+    assert!(!v.zoom(true, 30.0, ppu, 1.0, (600, 400)), "450 px against 400");
+    assert!(v.zoom(true, 30.0, ppu, 1.65, (600, 400)), "450 px against 660");
     // On paper the printed page keeps 800 · s in device pixels, i.e. 800 in points.
     crate::dpi::set(DPI_165);
     assert_eq!(with_print_scale(Some(3.0), None, dk), 1.0);
@@ -268,7 +268,7 @@ fn the_zoom_command_reads_the_display_scale() {
         crate::dpi::set(dpi);
         let mut app = App::new();
         app.dispatch(Command::Demo);
-        let mut g = PlaneGeom { w: 600, h: 400, pan: (600, 400), max: [10.0, 10.0], char_max: 1.0, gate: (584, 368) };
+        let mut g = PlaneGeom { w: 600, h: 400, pan: (600, 400), max: [10.0, 10.0], char_max: 1.0, gate: (584, 368), map: None };
         let ppu = g.ppu_at(1.0).expect("a finite scale");
         g.char_max = 600.0 / (ppu * 1.5);
         app.insts[PaneId::CIRCLE].geom = Some(g);
@@ -448,5 +448,141 @@ fn the_loci_and_their_marks_are_clipped_to_the_grid_area() {
     assert!(!trace.is_empty(), "the trajectory was drawn");
     for c in trace {
         assert!(grid.expand(0.5).contains_rect(c.clip_rect), "clip {:?} outside the grid {grid:?}", c.clip_rect);
+    }
+}
+
+/// The smoke test of 0.9.0 (item 8): the vector diagram with its values table on and no channel shown drew the empty
+/// table's top rule, a lone line under the circle. An empty table draws nothing; one with rows keeps its rules.
+#[test]
+fn an_empty_vector_table_draws_no_rule() {
+    let rules = |shapes: &[ClippedShape]| {
+        shapes
+            .iter()
+            .filter(|c| matches!(&c.shape, egui::Shape::LineSegment { points, stroke } if stroke.color == egui::epaint::ColorMode::Solid(AXES) && points[0].y == points[1].y && (points[1].x - points[0].x).abs() > 50.0))
+            .count()
+    };
+    let with = |values: bool, chans: bool| {
+        rules(&shapes_at(Pane::Vector, 96, |a| {
+            for c in &mut a.docs[0].chans {
+                c.on_vector = false;
+            }
+            if chans {
+                flag_all(a);
+            }
+            a.insts[PaneId::VECTOR].opts.vec_show_values = values;
+        }))
+    };
+    // The header's own rules are there either way: the values option must add none without a channel.
+    assert_eq!(with(true, false), with(false, false), "no channel: no table rule");
+    assert!(with(true, true) > with(false, true) + 1, "with rows the table keeps its rules");
+}
+
+/// The texts of the circle plane painted in a 1000 × 700 area, on screen or at print scale `s`.
+fn plane_texts(app: &mut App, s: Option<f32>) -> Vec<String> {
+    let ctx = egui::Context::default();
+    let mut shapes = Vec::new();
+    for t in 0..3 {
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))), time: Some(f64::from(t) * 0.05), ..Default::default() };
+        shapes = with_print_scale(s, None, || ctx.run(raw, |ctx| { egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE)); }).shapes);
+    }
+    shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.job.text.clone()) } else { None }).collect()
+}
+
+/// A view a zoom rectangle left (#424): its non-round scale is written to three significant digits, its edges to the
+/// same decimals, and the printed page shows the same scale and edges as the screen.
+#[test]
+fn a_fitted_view_labels_its_scale_readably_and_prints_the_same() {
+    let (mut app, _) = zoomed_circle(96, 1.0, vec![]);
+    app.insts[PaneId::CIRCLE].view = PlaneView { z: 2.3, ox: 2, oy: -1, fit: Some(crate::diagram::Fit { upc: [1.371_542, 0.0], sub: [0.3, -0.2], mag: 2.3 }), ..PlaneView::default() };
+    let screen = plane_texts(&mut app, None);
+    let scale = screen.iter().find(|t| t.contains("1.37 ")).unwrap_or_else(|| panic!("the scale box reads 1.37: {screen:?}"));
+    assert!(!scale.contains("1.371"), "{scale}");
+    // The right edge: (n − 2.3) · 1.371542 to two decimals, n whole cells from the centre.
+    let right = screen.iter().find(|t| t.starts_with(" R: ") && !t.contains(": -")).expect("the right edge's label");
+    let num: &str = right[4..].split(' ').next().unwrap();
+    let decimals = num.split_once('.').map_or(0, |(_, d)| d.len());
+    assert!(decimals <= 2, "{right}");
+    assert!(screen.iter().all(|t| !t.contains("e+") && !t.contains("e-")), "{screen:?}");
+    let paper = plane_texts(&mut app, Some(3.0));
+    for t in [scale, right] {
+        assert!(paper.contains(t), "printed as on screen: {t:?} in {paper:?}");
+    }
+    assert_eq!(app.insts[PaneId::CIRCLE].view.fit.map(|f| f.upc), Some([1.371_542, 0.0]), "the zoom rectangle's scale is kept (no 800 px reset)");
+}
+
+#[test]
+fn fit_numbers_follow_the_scales_precision() {
+    assert_eq!(fit_num(1.371_542, 1.371_542), "1.37");
+    assert_eq!(fit_num(12.334_9, 1.371_542), "12.33");
+    assert_eq!(fit_num(-0.001, 1.37), "0", "no «-0»");
+    assert_eq!(fit_num(1500.0, 1.0), "1500");
+    assert_eq!(fit_num(137_154.2, 137.154), "137154", "never an exponent");
+    assert_eq!(fit_num(0.013_715_4, 0.013_715_4), "0.0137");
+    assert_eq!(fit_num(2.0, 2.0), "2", "a round value stays short");
+}
+
+/// The bounding box of the straight lines drawn in `color` (the grid's frame: FRAME on screen, (50, 50, 50) on paper).
+fn lines_box(shapes: &[ClippedShape], color: Color32) -> Rect {
+    let mut r = Rect::NOTHING;
+    for c in shapes {
+        if let egui::Shape::LineSegment { points, stroke } = &c.shape {
+            if stroke.color == egui::epaint::ColorMode::Solid(color) {
+                r.extend_with(points[0]);
+                r.extend_with(points[1]);
+            }
+        }
+    }
+    r
+}
+
+/// A deep fitted view centred on a circle characteristic's edge (#424 review, Important 3): the operate fill ends on
+/// the row through the plot's centre within a pixel of the centre, where the true circle passes, on screen and on
+/// paper. The 180-point ring lay about 30 px inside there (1.5·10⁻⁴ of a 2·10⁵ px radius, between two of its points).
+#[test]
+fn a_deep_fitted_view_draws_a_circle_on_its_true_edge() {
+    let xml = r#"<blocks><block name="zf"><characteristic name="c" dimension="OHM"><circle mode="on" radius="10" xcenter="0" ycenter="0"/></characteristic></block></blocks>"#;
+    let block = fvb_core::parse_library(xml).unwrap().blocks.remove(0);
+    for (print, frame) in [(None, FRAME), (Some(3.0f32), Color32::from_rgb(50, 50, 50))] {
+        let t0 = std::time::Instant::now();
+        crate::dpi::set(96);
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
+        let pl = app.plane_mut(PaneId::CIRCLE);
+        pl.library.blocks.push(block.clone());
+        pl.block_idx = pl.library.blocks.len() - 1;
+        app.ensure_block_state(PaneId::CIRCLE);
+        // 2·10⁵ px of radius; the plot's centre on the circle at 1° (midway between two of the 180 points).
+        let upc = 10.0 * f64::from(crate::diagram::cell_px()) / 2.0e5;
+        let w = [10.0 * 1f64.to_radians().cos(), 10.0 * 1f64.to_radians().sin()];
+        let o = [-w[0] / upc, w[1] / upc];
+        let (ox, oy) = (o[0].round(), o[1].round());
+        app.insts[PaneId::CIRCLE].view = PlaneView { z: 9000.0, ox: ox as i32, oy: oy as i32, fit: Some(crate::diagram::Fit { upc: [upc, 0.0], sub: [o[0] - ox, o[1] - oy], mag: 9000.0 }), ..PlaneView::default() };
+        let ctx = egui::Context::default();
+        let mut shapes = Vec::new();
+        for t in 0..3 {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))), time: Some(f64::from(t) * 0.05), ..Default::default() };
+            shapes = with_print_scale(print, None, || ctx.run(raw, |ctx| { egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE)); }).shapes);
+        }
+        let grid = lines_box(&shapes, frame);
+        assert!(grid.is_positive(), "{print:?}: the frame");
+        let c = grid.center();
+        let (r, g, b) = crate::diagram::CHAR_PALETTE[0][2];
+        let fill = crate::theme::alpha(r, g, b, crate::diagram::FILL_ALPHA);
+        let mut edge = f32::MIN;
+        for s in &shapes {
+            let egui::Shape::Mesh(m) = &s.shape else { continue };
+            for q in m.vertices.chunks(4).filter(|q| q.len() == 4 && q[0].color == fill) {
+                let (y0, y1) = (q.iter().map(|v| v.pos.y).fold(f32::MAX, f32::min), q.iter().map(|v| v.pos.y).fold(f32::MIN, f32::max));
+                if y0 <= c.y && c.y < y1 {
+                    edge = edge.max(q.iter().map(|v| v.pos.x).fold(f32::MIN, f32::max));
+                }
+            }
+        }
+        assert!(edge > f32::MIN, "{print:?}: the fill crosses the centre's row");
+        assert!((edge - c.x).abs() <= 1.5, "{print:?}: the circle's edge at {edge}, the true one at {}", c.x);
+        // A region 2·10⁵ px across is cut to the plot's width before its frame is traced: that took over 100 s per
+        // paint in a debug build (pixel by pixel along every row), now a fraction of one.
+        assert!(t0.elapsed() < std::time::Duration::from_secs(20), "{print:?}: {:?}", t0.elapsed());
     }
 }

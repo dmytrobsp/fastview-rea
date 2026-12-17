@@ -5,7 +5,8 @@
 # "CLICK x,y" / "RCLICK x,y" / "DCLICK x,y" (screen pixels; "CLICK2 x1,y1,x2,y2": two quick clicks at two points), "MOVE x,y" (the
 # pointer there in five steps, no button), "DRAG x1,y1,x2,y2"
 # (a left-button drag in ten steps; "HOLD x1,y1,x2,y2" the same left held,
-# then "UP"), "WHEEL x,y,n"
+# then "UP"; "RDRAG x1,y1,x2,y2" / "MDRAG x1,y1,x2,y2" the right / middle button's drag, "RHOLD x1,y1,x2,y2" the
+# right held, then "RUP"), "WHEEL x,y,n"
 # (n notches, + up), "KEYDOWN ctrl" / "KEYUP ctrl" (shift, alt: a modifier
 # held across steps; also space, enter, esc, insert, home, end, pgup, pgdn, the arrows and tab: a key held), "SIZE w,h" (the front window restored, w × h at 0,0),
 # "CLOSE" (WM_CLOSE to the front window), "SHOT name.png" (a capture now),
@@ -369,6 +370,19 @@ foreach ($k in ($Keys -split ';')) {
         }
         Start-Sleep -Milliseconds 200
         if ($Matches[1] -eq 'DRAG') { [In]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero) }
+    } elseif ($k -eq 'RUP') {
+        [In]::mouse_event(0x10, 0, 0, 0, [UIntPtr]::Zero)
+    } elseif ($k -match '^(RDRAG|MDRAG|RHOLD) (\d+),(\d+),(\d+),(\d+)$') {
+        # A right (RDRAG) or middle (MDRAG) button drag in ten steps; RHOLD keeps the right button down (then RUP).
+        $dn = if ($Matches[1] -ne 'MDRAG') { 0x8 } else { 0x20 }; $upb = if ($Matches[1] -ne 'MDRAG') { 0x10 } else { 0x40 }
+        $x1 = [int]$Matches[2]; $y1 = [int]$Matches[3]; $x2 = [int]$Matches[4]; $y2 = [int]$Matches[5]
+        [In]::SetCursorPos($x1, $y1) | Out-Null; Start-Sleep -Milliseconds 120
+        [In]::mouse_event($dn, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 120
+        for ($i = 1; $i -le 10; $i++) {
+            [In]::SetCursorPos([int]($x1 + ($x2 - $x1) * $i / 10), [int]($y1 + ($y2 - $y1) * $i / 10)) | Out-Null; Start-Sleep -Milliseconds 60
+        }
+        Start-Sleep -Milliseconds 200
+        if ($Matches[1] -ne 'RHOLD') { [In]::mouse_event($upb, 0, 0, 0, [UIntPtr]::Zero) }
     } elseif ($k -match '^KEY(DOWN|UP) (ctrl|shift|alt|space|enter|esc|insert|home|end|pgup|pgdn|up|down|left|right|tab)$') {
         # A modifier held across the next steps (KEYDOWN ctrl; WHEEL …; KEYUP ctrl);
         # a key too (KEYDOWN space; SHOT x.png; KEYUP space: a pushed button's look).

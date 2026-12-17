@@ -9254,7 +9254,7 @@ mod window_tests {
         let Some(dir) = std::env::var_os("FV_DIAG_ZOOM_DUMP") else { return };
         let fonts = app_fonts();
         for (dpi_v, native, pct) in [(96u32, 1.0f32, 100), (158, 1.65, 165)] {
-            for state in ["clipped", "rect"] {
+            for state in ["clipped", "rect", "fitted"] {
                 dpi::set(dpi_v);
                 let mut app = demo(&[]);
                 let b = app.plane(PaneId::CIRCLE).library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block");
@@ -9267,11 +9267,16 @@ mod window_tests {
                 let to = Pos2::new(450.0, 330.0);
                 let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
                 let mut passes: Vec<Vec<egui::Event>> = vec![vec![]; 3];
-                if state == "rect" {
+                if state != "clipped" {
                     passes.push(vec![egui::Event::PointerMoved(at), ev(at, true)]);
                     for k in 1..=6 {
                         passes.push(vec![egui::Event::PointerMoved(at + (to - at) * (k as f32 / 6.0))]);
                     }
+                }
+                if state == "fitted" {
+                    // Released: the view becomes the rectangle, at its own (non-round) scale.
+                    passes.push(vec![ev(to, false)]);
+                    passes.extend(vec![vec![]; 3]);
                 }
                 let c = raster::render_native(size, native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), passes, |ctx| {
                     egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));

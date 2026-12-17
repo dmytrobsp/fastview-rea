@@ -27,7 +27,8 @@ FV_CLONE=… FV_PURPOSE=… tools/vm/clone.sh rm          # always, when done �
   and wait (a bounded wait) rather than fail.
 - **Run options**: `FV_FRESH=1` drops the saved state first (a first run); `FV_NOMAX=1` leaves the window as first
   shown (otherwise maximised first); record `-` opens none. Keys: `CLICK` / `RCLICK` / `DCLICK` / `DRAG` / `MOVE` /
-  `WHEEL` / `SIZE` / `CLOSE` / `SHOT` / `WINS` / `CURSOR` and SendKeys text, 1.5 s apart.
+  `WHEEL` / `SIZE` / `CLOSE` / `SHOT` / `WINS` / `CURSOR` and SendKeys text, 1.5 s apart; the right / middle button's
+  drags `RDRAG` / `MDRAG` (and `RHOLD` ... `RUP`). The full list is in `tools/vm/keys.ps1`'s header.
 - **Other files**: `push SRC DST`, `pull SRC DST`, `exec CMD` (no desktop), `desk CMD` (in the desktop session; no
   stdout — write to a file and `pull` it).
 - **Loops**: the claim tool reads stdin; close it (`</dev/null`) for every call inside a loop.
