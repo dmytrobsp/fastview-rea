@@ -757,8 +757,8 @@ pub(crate) fn caption_buttons(ui: &mut egui::Ui) {
     let h = ui.available_height().max(s(22.0));
     let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
     ui.spacing_mut().item_spacing.x = 0.0;
-    // An outside diagram window active keeps the main caption active (#156, decision 5).
-    let focused = ui.ctx().input(|i| i.viewport().focused.unwrap_or(true)) || crate::views::outside::active();
+    // Drawn inactive while another window has the focus, an outside diagram window too (#423: as Windows draws it).
+    let focused = ui.ctx().input(|i| i.viewport().focused.unwrap_or(true));
     for k in 0..3 {
         let (r, resp) = ui.allocate_exact_size(egui::vec2(caption_button_w(), h), egui::Sense::click());
         let close = k == 0;
@@ -932,6 +932,28 @@ mod tests {
         let (fill, line) = face_colors(&p, FaceState::Checked, true);
         assert_eq!((fill, line), (p.checked.gamma_multiply(0.4), p.accent.gamma_multiply(0.4)));
         assert_ne!(line, p.accent, "a checked but disabled button is faded");
+    }
+
+    /// #423 (replacing decision 5): the caption's buttons are drawn inactive whenever the main window has not the
+    /// focus — an outside diagram window having it too — and active when it has it.
+    #[test]
+    fn the_caption_follows_the_main_windows_own_focus() {
+        let ink = |focused: bool| {
+            let ctx = egui::Context::default();
+            let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 60.0))), ..Default::default() };
+            raw.viewports.insert(egui::ViewportId::ROOT, egui::ViewportInfo { focused: Some(focused), ..Default::default() });
+            let out = ctx.run(raw, |c| {
+                egui::CentralPanel::default().show(c, |ui| ui.horizontal(caption_buttons));
+            });
+            // The maximise glyph: a 1.5-point square.
+            out.shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Rect(r) if r.stroke.width == 1.5 => Some(r.stroke.color),
+                _ => None,
+            })
+        };
+        let p = crate::theme::palette();
+        assert_eq!(ink(true), Some(p.text), "focused: active");
+        assert_eq!(ink(false), Some(p.disabled()), "another window (an outside diagram window too) has the focus: inactive");
     }
 
     // ---- the wired ribbon (design §2) ----
