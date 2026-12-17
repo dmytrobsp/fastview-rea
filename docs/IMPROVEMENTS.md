@@ -702,8 +702,9 @@ with several diagrams of one type (#156; the design: [design/2026-12-14-floating
   its own settings: its channels (chosen by name, per record), pairs, scale and view, options, and for the circle and the
   differential diagram its library, block and characteristics. The record's saved choice — its diagram flags and pairs,
   edited by the «Канали» dialog's columns and kept in its `.set` — belongs to diagram №1, whichever diagram holds that
-  number, as do its options, block and the workspace's place: when №1 closes, the new №1's own choice becomes each
-  record's (a record whose choice changes is marked modified), its options and block the active record's. The others'
+  number, as do its options, block and the workspace's place: when №1 closes, the new №1's own choice becomes the
+  choice of each record it has shown (a record whose choice changes is marked modified), its options and block the
+  active record's; a record it never showed keeps its own saved choice, unmodified, and the new №1 shows that. The others'
   choices belong to them and never mark a record modified or reach its file. In the channel context menu «Відображати на
   … діаграмі» stays one item while the type has one diagram; with several it is a submenu listing each diagram by name
   with a check for the selected channels, and a pick changes only that diagram's choice (№1's is the record's flag); the

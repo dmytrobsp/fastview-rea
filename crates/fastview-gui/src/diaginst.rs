@@ -561,11 +561,16 @@ impl App {
         self.pane_renumbers.push((before, p));
     }
 
-    /// Diagram `next`'s own choice of channels becomes each record's (diagram №1 has closed and `next`, №2, is to
-    /// be №1; #426): its channels the record's diagram flags of its type, its pair list the record's. A record
-    /// whose choice changes is marked modified.
+    /// Diagram `next`'s own choice of channels becomes each record's it has shown (diagram №1 has closed and `next`,
+    /// №2, is to be №1; #426): its channels the record's diagram flags of its type, its pair list the record's. A
+    /// record whose choice changes is marked modified. A record it never showed (it has no choice for it) keeps its
+    /// own saved choice, unmodified: the new №1 takes that one (the coordinator's ruling, 2026-12-17).
     pub fn adopt_record_choice(&mut self, next: PaneId) {
         for ai in 0..self.docs.len() {
+            let serial = self.docs[ai].serial;
+            if !self.insts.get(next).is_some_and(|i| i.chans.contains_key(&serial)) {
+                continue;
+            }
             let Some(c) = self.choice_in(next, ai).cloned() else { continue };
             let d = &mut self.docs[ai];
             let mut changed = false;
@@ -1040,6 +1045,32 @@ mod tests {
         // Record A shows A's own choice on the new №1.
         activate_record(&mut app, &ctx, 0);
         assert_eq!(vector_names(&mut app, PaneId::VECTOR), ["Uc"]);
+    }
+
+    /// #426 (ruling 2026-12-17): when №1 closes, a record the new №1 never showed keeps its own saved choice — its
+    /// flags unchanged, not marked modified — and the new №1 shows it there; the record it did show takes its choice.
+    #[test]
+    fn a_record_the_new_number_one_never_showed_keeps_its_choice() {
+        let mut app = two_records();
+        let ctx = egui::Context::default();
+        app.docs[0].chans[2].on_vector = true;
+        app.docs[1].chans[0].on_vector = true;
+        activate_record(&mut app, &ctx, 0);
+        activate_record(&mut app, &ctx, 1);
+        // The copy is made and used on B only.
+        let v2 = app.add_copy(Pane::Vector);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
+        assert!(!app.insts[v2].chans.contains_key(&app.docs[0].serial), "never shown on A");
+        for d in app.docs.iter_mut() {
+            d.set.modified = false;
+        }
+        app.remove_diagram(PaneId::VECTOR);
+        assert_eq!(vflags(&app.docs[0]), [false, false, true, false, false, false], "A keeps its own");
+        assert!(!app.docs[0].set.modified, "A not modified");
+        assert_eq!(vflags(&app.docs[1]), [false, false, false, true, false, false], "B takes the new №1's");
+        assert!(app.docs[1].set.modified);
+        activate_record(&mut app, &ctx, 0);
+        assert_eq!(vector_names(&mut app, PaneId::VECTOR), ["Uc"], "the new №1 shows A's own");
     }
 
     /// #426: the middle of three closes: №1 (the record's) is untouched and the record not modified; №3 becomes №2
