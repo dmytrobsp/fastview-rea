@@ -3,6 +3,12 @@
 Status: **approved** by the maintainer on 2026-12-15 ("Так, затверджую, починай"). Milestone 0.9.0. Draft 1 was read
 by a fresh builder; its findings and the maintainer's answers are folded in.
 
+Parts of this design were superseded on 2026-12-16 / 17 by its two last sections, "Changes after the maintainer's
+test" and "Further answers": decisions 4 (owned windows), 5 (the main caption kept active), 11 (the ▾ menus), 13 for
+copies (a copy of instance 0), 14 (numbers never reused) and 15 (the toggle button); in the Model, "instance 0" is
+diagram №1, whichever diagram holds that number, and a new copy is clean; the outside window is a full window, not an
+owned one. Where they differ, the last sections hold.
+
 ## Intent (the maintainer's words, translated)
 
 "Make it possible to move the diagram windows outside the program": a diagram popped out of the main window into a
@@ -336,3 +342,6 @@ go; unit 6 last.
 - **Raising (built in #423):** the main window is raised above the outside windows on a click in it. A press that
   starts a drag does not raise it, and neither do keys. It is also raised when a dialog of ours, or a system dialog,
   comes up there. The dock markers' windows are topmost and not owned.
+- **The visor keys in an outside window (decision 8, as built in the final fixes):** while an outside diagram window has
+  the focus, the visor keys act on the active record's view as if the view had the focus. A docked diagram with the
+  focus does not take them, as in the original.
