@@ -450,6 +450,12 @@ impl Dockable {
         }
     }
 
+    /// Tests: a slide out has been asked for ([`Dockable::request_show`]).
+    #[cfg(test)]
+    pub fn show_requested(&self) -> bool {
+        self.show_req
+    }
+
     /// Whether the group is in auto-hide mode (shown from its strip, not
     /// docked): the ribbon's buttons for its panes do not check.
     pub fn auto_hidden(&self) -> bool {
@@ -607,6 +613,20 @@ impl Docks {
             }
         }
         self.0.remove(u);
+    }
+
+    /// After [`Docks::remove`] of diagram `gone` (#426): the later diagrams of its type move down one number, and
+    /// every spot naming one of them follows it.
+    pub fn renumber(&mut self, gone: PaneId) {
+        self.0.renumber(gone);
+        let f = |p: PaneId| p.renumbered(gone).unwrap_or(p);
+        for d in self.0.values_mut() {
+            d.spot = match d.spot {
+                Spot::Tab(h) => Spot::Tab(f(h)),
+                Spot::Beside(t, e) => Spot::Beside(f(t), e),
+                s => s,
+            };
+        }
     }
 
     /// [`Docks::ids`] collected, for a loop that changes the states.
@@ -845,7 +865,7 @@ pub fn store(unit: &str, d: &Dockable, v: &mut std::collections::HashMap<String,
         Place::AutoHide => "autohide",
     };
     v.insert(format!("Workspace/{unit}/Place"), place.into());
-    // A spot beside or in a copy has no name to store (copies are not stored).
+    // A spot beside or in a diagram other than №1 has no name to store (only №1 is stored, #426).
     let spot = match d.spot {
         Spot::Edge { edge, outer } => Some(format!("edge {} {}", edge.name(), if outer { "outer" } else { "inner" })),
         Spot::Beside(u, e) => u.key().map(|k| format!("beside {k} {}", e.name())),

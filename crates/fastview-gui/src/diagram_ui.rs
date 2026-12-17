@@ -919,7 +919,7 @@ impl App {
         // At > 100 % its images stretched (`dpi::img`), the buttons and the
         // strip with them (VM, 150 %: 30 px buttons).
         let side = crate::dpi::img(16.0) + 6.0;
-        let bar = egui::SidePanel::right(egui::Id::new(("pane_toolbar", pane))).resizable(false).show_separator_line(false).frame(egui::Frame::none()).exact_width(side + 2.0).show_inside(ui, |ui| {
+        let bar = egui::SidePanel::right(egui::Id::new(("pane_toolbar", self.insts[pane].uid))).resizable(false).show_separator_line(false).frame(egui::Frame::none()).exact_width(side + 2.0).show_inside(ui, |ui| {
             let r = ui.max_rect();
             ui.painter().rect_filled(r, 0.0, crate::theme::WINDOW);
             // CMFCToolBar's vertical layout (VM): 22 px buttons touching,

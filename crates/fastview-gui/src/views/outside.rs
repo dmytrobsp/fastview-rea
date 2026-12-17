@@ -35,11 +35,21 @@ use eframe::egui;
 pub enum Ev {
     /// A double click on its title bar: dock the group back where it was docked last.
     DockBack,
-    /// Its ✕ or Alt+F4 (WM_CLOSE): the front diagram hides (the first of a type) or goes (a copy).
+    /// Its ✕ or Alt+F4 (WM_CLOSE): the front diagram closes ([`App::close_diagram`]).
     Close,
     /// Its title bar dragged onto a marker over the main window: the group docks by that drop on that docked group
     /// (beside it, into it) or on a frame edge.
     Dock(Drop, Option<PaneId>),
+}
+
+impl Ev {
+    /// The event once diagram `gone` has closed ([`PaneId::renumbered`]): a target that closed is no target.
+    fn renumbered(self, gone: PaneId) -> Ev {
+        match self {
+            Ev::Dock(d, t) => Ev::Dock(d, t.and_then(|t| t.renumbered(gone))),
+            e => e,
+        }
+    }
 }
 
 /// The Win32 messages the subclass reads (winuser.h).
@@ -594,6 +604,46 @@ impl Outside {
     fn head_of(&self, token: u64) -> Option<PaneId> {
         self.groups.iter().find(|g| g.token == token).map(|g| g.head)
     }
+
+    /// Diagram `gone` has closed and its type's later diagrams moved down one number (#426): every pane named here
+    /// follows its diagram, so each window keeps its own group (its token, its place on the screen). A group that
+    /// `gone` headed is named by another of its panes; a group of `gone` alone goes, and its window with it.
+    pub(crate) fn renumber(&mut self, gone: PaneId) {
+        let f = |p: PaneId| p.renumbered(gone);
+        let list = |v: &mut Vec<PaneId>| *v = v.iter().filter_map(|&p| f(p)).collect();
+        let rects = |v: &mut Vec<(PaneId, egui::Rect)>| *v = v.iter().filter_map(|&(p, r)| f(p).map(|q| (q, r))).collect();
+        for g in &mut self.groups {
+            g.members = g.members.iter().filter_map(|&p| f(p)).collect();
+            g.head = f(g.head).or_else(|| g.members.first().copied()).unwrap_or(g.head);
+        }
+        self.groups.retain(|g| !g.members.is_empty());
+        list(&mut self.shown);
+        list(&mut self.shown_before);
+        self.queued = self.queued.iter().filter_map(|(p, ev)| f(*p).map(|q| (q, ev.renumbered(gone)))).collect();
+        for l in &mut self.lists {
+            l.head = l.head.and_then(f);
+            rects(&mut l.canvas);
+            rects(&mut l.grid);
+            rects(&mut l.drop_targets);
+            rects(&mut l.tabs);
+        }
+        self.lists.retain(|l| l.head.is_some());
+        rects(&mut self.scene.targets);
+        self.drawing = self.drawing.and_then(f);
+        self.eat_in = self.eat_in.and_then(f);
+        self.drag_out = self.drag_out.and_then(f);
+        self.drag_from = self.drag_from.and_then(|(p, r)| f(p).map(|q| (q, r)));
+        #[cfg(test)]
+        {
+            self.under = self.under.and_then(f);
+            self.test_keys.per = self.test_keys.per.iter().filter_map(|&(p, k)| f(p).map(|q| (q, k))).collect();
+            if let Some(c) = self.child.as_mut() {
+                for w in &mut c.windows {
+                    w.0 = f(w.0).unwrap_or(w.0);
+                }
+            }
+        }
+    }
 }
 
 impl App {
@@ -874,17 +924,10 @@ impl App {
             }
             match ev {
                 Ev::DockBack => self.docks[head].double_click(egui::Pos2::ZERO),
-                // The docked ✕'s commands (`caption_acts`): the first hides, a copy hides at once and is taken out
-                // once the frame is over.
+                // The docked ✕'s command (`caption_acts`): the front diagram closes (#426).
                 Ev::Close => {
                     let Some(front) = self.panes.front(self.docks.members(head)) else { continue };
-                    if front.n == 0 {
-                        self.dispatch(Command::HidePane(front));
-                    } else {
-                        self.close_pane(front);
-                        self.deferred.push((Command::RemoveCopy(front), ctx.cumulative_pass_nr()));
-                        ctx.request_repaint();
-                    }
+                    self.close_diagram(ctx, front);
                 }
                 // Dragged back by its title bar onto a marker: docked there as an in-window drag's drop (a target no
                 // longer docked: it stays outside).
@@ -2621,11 +2664,41 @@ mod tests {
         w.idle(2);
         assert_eq!(w.app.docks[c1].place, Place::Outside);
         let token = w.app.outside.token_of(c1).expect("its window");
+        let (u1, u2) = (w.app.insts[c1].uid, w.app.insts[c2].uid);
         w.app.outside.push(c1, Ev::Close);
         w.idle(4);
-        assert!(!w.app.docks.ids().any(|u| u == c1), "the copy is gone");
-        assert_eq!(w.app.docks.host(c2), c2);
-        assert_eq!(w.app.outside.token_of(c2), Some(token), "the same window");
+        assert!(w.app.insts.values().all(|i| i.uid != u1), "the copy is gone");
+        assert!(!w.app.docks.ids().any(|u| u == c2), "the next one renumbered (#426)");
+        assert_eq!(w.app.insts[c1].uid, u2);
+        assert_eq!(w.app.docks.host(c1), c1);
+        assert_eq!(w.app.outside.token_of(c1), Some(token), "the same window");
+    }
+
+    /// #426: a renumber keeps every outside window on its own diagram: №2 and №3, each alone in an outside window;
+    /// №2 closes by its window's ✕ — that window goes — and №3, now №2, stays in its own window (the same token,
+    /// the same rect), titled with its new number.
+    #[test]
+    fn outside_windows_follow_a_renumber() {
+        let mut w = W::new(true, true);
+        let (c1, c2) = (w.app.add_copy(Pane::Frequency), w.app.add_copy(Pane::Frequency));
+        w.idle(1);
+        let (ra, rb) = (Rect::from_min_size(Pos2::new(100.0, 100.0), egui::vec2(300.0, 200.0)), Rect::from_min_size(Pos2::new(500.0, 150.0), egui::vec2(320.0, 220.0)));
+        w.app.docks.float_tab(c2, PaneId::FREQUENCY, c1, rb);
+        w.idle(2);
+        w.app.docks.float_tab(c1, PaneId::FREQUENCY, PaneId::FREQUENCY, ra);
+        w.idle(2);
+        assert_eq!((w.app.docks[c1].place, w.app.docks[c2].place), (Place::Outside, Place::Outside));
+        let (ta, tb) = (w.app.outside.token_of(c1).expect("№2's window"), w.app.outside.token_of(c2).expect("№3's window"));
+        assert_ne!(ta, tb);
+        let (u3, float3) = (w.app.insts[c2].uid, w.app.docks[c2].float_rect);
+        w.app.outside.push(c1, Ev::Close);
+        w.idle(4);
+        assert_eq!(w.app.pane_ids(Pane::Frequency), [PaneId::FREQUENCY, c1]);
+        assert_eq!(w.app.insts[c1].uid, u3, "№3 is №2");
+        assert_eq!((w.app.docks[c1].place, w.app.docks[c1].float_rect), (Place::Outside, float3), "in its own place");
+        assert_eq!(w.app.outside.token_of(c1), Some(tb), "in its own window");
+        assert!(w.app.outside.head_of(ta).is_none(), "the closed one's window is gone");
+        assert_eq!(window_title(c1), format!("{} 2", crate::i18n::tr("pane-title-frequency")));
     }
 
     /// A right click whose press and release share a pass while a diagram menu is open closes that menu and is

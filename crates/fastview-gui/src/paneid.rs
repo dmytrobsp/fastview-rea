@@ -1,13 +1,15 @@
 //! The identity of one diagram pane (#156): its type and its number among the diagrams of that type. Everything kept
-//! per pane — its docking, visibility, tab place, the rects and strips of a frame, its egui ids, an open menu or
-//! dialog, its print page and the copy focus — is keyed by [`PaneId`], so that a second diagram of a type is one more
-//! key. Where the code means a type (the ribbon's toggle, the type's options, the `.set` sections) it keeps the
+//! per pane — its docking, visibility, tab place, the rects and strips of a frame, its group's egui ids, an open menu
+//! or dialog, its print page and the copy focus — is keyed by [`PaneId`], so that a second diagram of a type is one
+//! more key; a close renumbers them all (`App::renumber_panes`, #426). A diagram's content keeps its egui state by its
+//! own `DiagramInst::uid`. Where the code means a type (the ribbon's button, the type's options, the `.set` sections) it keeps the
 //! [`Pane`] kind.
 
 use crate::app::Pane;
 
-/// One diagram pane: `kind` its type, `n` its number among that type's diagrams — 0 the first one (the one a record's
-/// settings and the workspace belong to), then 1, 2, … for copies.
+/// One diagram pane: `kind` its type, `n` its number among that type's diagrams — 0 for №1 (the one a record's
+/// settings and the workspace belong to), then 1, 2, … for №2, №3, …. The numbers of a type are always 0…N−1: a
+/// diagram that closes renumbers the ones after it ([`PaneId::renumbered`], #426).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PaneId {
     pub kind: Pane,
@@ -38,6 +40,16 @@ impl PaneId {
             Pane::Differential => "Differential",
             Pane::Frequency => "Frequency",
         })
+    }
+
+    /// This pane's identity once diagram `gone` has closed (#426): none for `gone` itself; a diagram of its type
+    /// after it moves down one number (№3 becomes №2); every other pane keeps its own.
+    pub fn renumbered(self, gone: PaneId) -> Option<PaneId> {
+        match self {
+            p if p == gone => None,
+            PaneId { kind, n } if kind == gone.kind && n > gone.n => Some(PaneId { kind, n: n - 1 }),
+            p => Some(p),
+        }
     }
 
     /// The pane a workspace key names ([`PaneId::key`]).
@@ -119,6 +131,15 @@ impl<T> PaneMap<T> {
         self.0.iter_mut().map(|(_, v)| v)
     }
 
+    /// Diagram `gone` has closed (#426): its value goes, the values of its type's later diagrams move down one
+    /// number ([`PaneId::renumbered`]); the order stays.
+    pub fn renumber(&mut self, gone: PaneId) {
+        self.0.retain(|(k, _)| *k != gone);
+        for (k, _) in self.0.iter_mut() {
+            *k = k.renumbered(gone).unwrap_or(*k);
+        }
+    }
+
     /// `id`'s value as a copy, none when it has none (a per-frame rect not drawn this frame).
     pub fn at(&self, id: PaneId) -> Option<T>
     where
@@ -167,6 +188,22 @@ mod tests {
             assert_eq!(PaneId::from_key(p.key().unwrap()), Some(p));
         }
         assert_eq!(PaneId::from_key("Group"), None);
+    }
+
+    /// #426: a closed diagram's later ones of its type move down one number; nothing else changes, and the map
+    /// stays in order.
+    #[test]
+    fn a_close_renumbers_the_later_diagrams_of_its_type() {
+        let v = |n| PaneId { kind: Pane::Vector, n };
+        let c1 = PaneId { kind: Pane::Circle, n: 1 };
+        assert_eq!(v(1).renumbered(v(1)), None);
+        assert_eq!(v(2).renumbered(v(1)), Some(v(1)));
+        assert_eq!(v(0).renumbered(v(1)), Some(v(0)));
+        assert_eq!(c1.renumbered(v(0)), Some(c1), "another type keeps its number");
+        let mut m: PaneMap<u32> = [(v(0), 0), (v(1), 1), (v(2), 2), (PaneId::CIRCLE, 7), (c1, 8)].into_iter().collect();
+        m.renumber(v(0));
+        assert_eq!(m.iter().map(|(k, x)| (k, *x)).collect::<Vec<_>>(), [(v(0), 1), (v(1), 2), (PaneId::CIRCLE, 7), (c1, 8)]);
+        assert_eq!(m.get(v(1)), Some(&2), "found by its new number");
     }
 
     /// The first diagrams iterate in the order of creation; a copy comes after the first of its type.

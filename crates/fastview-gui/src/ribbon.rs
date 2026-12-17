@@ -1704,8 +1704,8 @@ mod tests {
         }
     }
 
-    /// #426: the button's look is on while any diagram of the type shows (a copy alone is enough) and a click never
-    /// hides anything; a type with none shown is off.
+    /// #426: the button's look is on while any diagram of the type shows and a click never hides anything; with
+    /// none shown it is off, and a click shows the type's diagram rather than adding one.
     #[test]
     fn the_button_is_on_while_any_diagram_of_the_type_shows() {
         let _g = i18n::isolate();
@@ -1716,16 +1716,46 @@ mod tests {
             rig.click(rig.rect(5).center());
             assert!(checked(&rig), "a click does not turn it off");
             assert_eq!(shown_of(&rig.app, Pane::Vector), [0, 1]);
-            rig.app.dispatch(Command::HidePane(PaneId::VECTOR));
-            assert!(checked(&rig), "the copy alone keeps it on");
-            rig.app.dispatch(Command::HidePane(PaneId { kind: Pane::Vector, n: 1 }));
-            assert!(!checked(&rig), "none shown: off");
-            // With none shown the click shows the first diagram, not a copy; the hidden copy stays hidden.
-            rig.click(rig.rect(5).center());
+            // №1 closed: №2 is №1 now and keeps it on.
+            rig.app.remove_diagram(PaneId::VECTOR);
             assert_eq!(shown_of(&rig.app, Pane::Vector), [0]);
-            assert_eq!(rig.app.pane_ids(Pane::Vector).len(), 2);
+            assert!(checked(&rig), "the other diagram keeps it on");
+            // The last one closes by hiding (the type's only diagram stays, hidden).
+            rig.app.dispatch(Command::HidePane(PaneId::VECTOR));
+            assert!(!checked(&rig), "none shown: off");
+            rig.click(rig.rect(5).center());
+            assert_eq!(shown_of(&rig.app, Pane::Vector), [0], "the diagram again, no new one");
+            assert_eq!(rig.app.pane_ids(Pane::Vector).len(), 1);
             assert!(checked(&rig));
         });
+    }
+
+    /// Review of #426, Important 1: in an auto-hidden group (the button never checks there) a click still adds a
+    /// diagram while one of the type is shown, and slides the group out; with none shown it shows the type's diagram
+    /// and slides the group out with it.
+    #[test]
+    fn the_button_works_for_an_auto_hidden_group() {
+        let _g = i18n::isolate();
+        let mut app = demo_app();
+        let host = app.docks.host(PaneId::VECTOR);
+        app.docks[host].pin();
+        assert!(app.docks[host].auto_hidden() && !app.pane_checked(Pane::Vector), "pinned: the look is off");
+        for n in 2..=4 {
+            app.dispatch(Command::DiagramButton(Pane::Vector));
+            assert_eq!(app.pane_ids(Pane::Vector).len(), n, "a click adds one");
+        }
+        assert!(app.docks[app.docks.host(PaneId::VECTOR)].show_requested(), "the group slides out");
+        assert_eq!(shown_of(&app, Pane::Vector), [0, 1, 2, 3]);
+        // None shown: the click shows the diagram and slides the group out.
+        let mut app = demo_app();
+        let host = app.docks.host(PaneId::VECTOR);
+        app.docks[host].pin();
+        app.dispatch(Command::HidePane(PaneId::VECTOR));
+        app.docks[host].hide();
+        app.dispatch(Command::DiagramButton(Pane::Vector));
+        assert_eq!(shown_of(&app, Pane::Vector), [0]);
+        assert_eq!(app.pane_ids(Pane::Vector).len(), 1, "shown, not added");
+        assert!(app.docks[host].show_requested() && app.panes.active == PaneId::VECTOR);
     }
 
     /// #426: no ▾ under the diagram buttons: the button is the whole control, a click just under it does nothing.
@@ -1791,37 +1821,42 @@ mod tests {
         }
     }
 
-    /// #426: a new copy takes the lowest free number of its type: «… 2» again after «… 2» was closed.
+    /// #426 (further answers): the numbers of a type are always 1…N. A new diagram takes N + 1; a closed one's
+    /// later diagrams move down one number, and their names follow («… 3» is «… 2» now).
     #[test]
-    fn a_new_copy_takes_the_lowest_free_number() {
+    fn numbers_are_always_one_to_n() {
         for (lang, n2, n3, n4) in [("uk", "Кругова діаграма 2", "Кругова діаграма 3", "Кругова діаграма 4"), ("en", "Circle diagram 2", "Circle diagram 3", "Circle diagram 4")] {
             let _g = i18n::isolate();
             assert!(i18n::set_language(lang));
             let mut app = demo_app();
             let nums = |app: &App| app.pane_ids(Pane::Circle).iter().map(|p| p.n).collect::<Vec<_>>();
+            let uids = |app: &App| app.pane_ids(Pane::Circle).iter().map(|&p| app.insts[p].uid).collect::<Vec<_>>();
             // The demo shows the circle diagram: each click adds one.
             for _ in 0..2 {
                 app.dispatch(Command::DiagramButton(Pane::Circle));
             }
             assert_eq!(nums(&app), [0, 1, 2], "{lang}");
-            let [_, two, three] = [PaneId::CIRCLE, PaneId { kind: Pane::Circle, n: 1 }, PaneId { kind: Pane::Circle, n: 2 }];
+            let [two, three] = [PaneId { kind: Pane::Circle, n: 1 }, PaneId { kind: Pane::Circle, n: 2 }];
             assert_eq!([crate::views::pane_name(two), crate::views::pane_name(three)], [n2, n3]);
-            app.dispatch(Command::RemoveCopy(two));
-            assert_eq!(nums(&app), [0, 2]);
+            let [u1, _, u3] = uids(&app)[..] else { panic!() };
+            app.dispatch(Command::RemoveDiagram(two));
+            assert_eq!(nums(&app), [0, 1], "{lang}: no gap");
+            assert_eq!(uids(&app), [u1, u3], "{lang}: «… 3» is «… 2» now");
             app.dispatch(Command::DiagramButton(Pane::Circle));
-            assert_eq!(nums(&app), [0, 1, 2], "{lang}: the freed number comes again");
-            assert_eq!(crate::views::pane_name(two), n2);
-            // Two gaps: the lowest of them first.
-            app.dispatch(Command::RemoveCopy(three));
-            app.dispatch(Command::RemoveCopy(two));
+            assert_eq!(nums(&app), [0, 1, 2], "{lang}: N + 1");
+            assert_ne!(uids(&app)[2], u3, "{lang}: a new diagram");
             app.dispatch(Command::DiagramButton(Pane::Circle));
-            app.dispatch(Command::DiagramButton(Pane::Circle));
-            app.dispatch(Command::DiagramButton(Pane::Circle));
-            assert_eq!(nums(&app), [0, 1, 2, 3], "{lang}");
             assert_eq!(crate::views::pane_name(PaneId { kind: Pane::Circle, n: 3 }), n4);
+            // №1 closed: every other one moves down.
+            let before = uids(&app);
+            app.dispatch(Command::RemoveDiagram(PaneId::CIRCLE));
+            assert_eq!((nums(&app), uids(&app)), (vec![0, 1, 2], before[1..].to_vec()), "{lang}");
             // Another type has its own numbers.
             app.dispatch(Command::DiagramButton(Pane::Frequency));
             assert_eq!(app.pane_ids(Pane::Frequency).iter().map(|p| p.n).collect::<Vec<_>>(), [0, 1]);
+            // The type's only diagram never goes.
+            app.dispatch(Command::RemoveDiagram(PaneId::DIFFERENTIAL));
+            assert_eq!(app.pane_ids(Pane::Differential), [PaneId::DIFFERENTIAL]);
         }
     }
 
