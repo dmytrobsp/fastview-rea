@@ -306,3 +306,33 @@ go; unit 6 last.
   every diagram of that type with its check mark; with one diagram it stays one item.
 - **Circle and differential diagrams:** circles, characteristics and points are clipped to the grid area. A right-button
   drag draws a zoom rectangle (a right click without a drag still opens the menu); a middle-button drag pans.
+
+### Further answers (2026-12-16 / 12-17), replacing parts of the section above
+
+- **A diagram button:** the first click shows a diagram of the type when none is shown. While any diagram of the type
+  is shown, a click always adds a new clean copy. This applies also when the shown diagram is not №1, and also when the
+  type's group is auto-hidden; such a group slides out first.
+- **Numbers are always 1…N, with no gaps.**
+  - Closing a diagram renumbers the ones after it: close №1 of 1, 2 and №2 becomes №1; close №2 of 1, 2, 3 and №3
+    becomes №2.
+  - A new diagram takes N + 1.
+  - Names follow the numbers: «Векторна діаграма» for №1, «Векторна діаграма 2» for №2, and so on.
+  - This replaces "the lowest free number".
+- **All diagrams are equal in use.** Every diagram has the same menus, the same channel submenu entry, and the same
+  close / hide behaviour.
+  - «Скрыть» in a diagram's menu closes it, as its ✕ does.
+  - No diagram is hidden-but-kept.
+- **The record's saved choice belongs to diagram №1, whichever diagram holds that number.** This is the record's
+  per-type channel choice: `on_vector / on_circle / on_freq`, the circle and differential pairs, and the `.set`
+  sections. It is edited by the «Канали» dialog's columns.
+  - №1 reads and writes that choice, and `track_settings` sees it, exactly as instance 0 did before.
+  - When №1 closes and №2 becomes №1, the new №1's own choice becomes the record's saved choice. Where it differs, the
+    record is marked modified.
+  - The workspace stores №1's place and options, as it stored instance 0's before. The other diagrams are not stored.
+- **Main window caption (replacing decision 5):** while an outside diagram window has the focus, the main window's
+  caption is drawn inactive, as Windows does.
+- **A maximised outside window:** a double click on its title bar restores its size, as in Windows. On a restored
+  outside window it docks the diagram back, as before.
+- **Raising (built in #423):** the main window is raised above the outside windows on a click in it. A press that
+  starts a drag does not raise it, and neither do keys. It is also raised when a dialog of ours, or a system dialog,
+  comes up there. The dock markers' windows are topmost and not owned.
