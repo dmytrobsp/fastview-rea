@@ -1014,7 +1014,7 @@ mod tests {
             let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 60.0))), ..Default::default() };
             raw.viewports.insert(egui::ViewportId::ROOT, egui::ViewportInfo { focused: Some(focused), ..Default::default() });
             let out = ctx.run(raw, |c| {
-                egui::CentralPanel::default().show(c, |ui| ui.horizontal(|ui| caption_buttons(ui)));
+                egui::CentralPanel::default().show(c, |ui| ui.horizontal(caption_buttons));
             });
             // The maximise glyph: a 1.5-point square.
             out.shapes.iter().find_map(|c| match &c.shape {
