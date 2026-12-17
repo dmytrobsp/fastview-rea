@@ -711,7 +711,9 @@ with several diagrams of one type (#156; the design: [design/2026-12-14-floating
   starts a drag does not, so channels can still be dragged onto it); closed with the program. Its title bar is white
   whatever the Windows theme. Its «✕» (or Alt+F4) hides the diagram, or removes a copy. A double click on a diagram's
   caption or tab counts only when both clicks land on the same one. The title bar's double click takes a docked
-  diagram out and, on an outside one, docks it back where it was (instead of maximising it); the pane menu's «Плавающее» does the first. Dragging a diagram's caption or tab out of the
+  diagram out and, on an outside one, docks it back where it was (instead of maximising it); on a maximised outside
+  window it restores its size, as Windows does, and a further double click docks it. The pane menu's «Плавающее» does
+  the first. Dragging a diagram's caption or tab out of the
   main window makes it a window under the pointer that follows it until the button is let go (a drag cannot leave a
   maximised main window: the double click takes the diagram out). Dragging an outside window back by its title bar shows
   the docking markers over the main window, as small windows of their own above the dragged one, and letting go on a
@@ -721,9 +723,8 @@ with several diagrams of one type (#156; the design: [design/2026-12-14-floating
   under an outside window takes the drop. The program's keys (Ctrl+C picture, Ctrl+V, Ctrl+S, Ctrl+P, the visor keys)
   work with an outside window in focus, each window counting its own; its context menu opens in that window, and a
   dialog of ours (channels, pairs, settings, file and print windows) opens in the main window, which is activated first,
-  while every outside window is disabled and stays put. The main window's caption stays drawn active while an outside
-  diagram has the focus. The first outside window opens over the diagram's docked place. If the system refuses to make a
+  while every outside window is disabled and stays put. Only the window with the focus is drawn active: while an outside
+  diagram has it, the main window's caption is drawn inactive, as Windows draws it (#423). The first outside window opens over the diagram's docked place. If the system refuses to make a
   window, the diagram floats inside the program as before and outside windows are off for the run. Nothing about outside
   windows is stored: a workspace that held a floating diagram opens it docked. On Linux and macOS a diagram floats inside
-  the program as before. Known limits: [ACCEPTED-DIFFERENCES.md](ACCEPTED-DIFFERENCES.md); an outside window can cover a
-  dialog of ours (the maintainer's decision 10 leaves it where it is). Reason: the maintainer's request (#156).
+  the program as before. Known limits: [ACCEPTED-DIFFERENCES.md](ACCEPTED-DIFFERENCES.md). Reason: the maintainer's request (#156).
