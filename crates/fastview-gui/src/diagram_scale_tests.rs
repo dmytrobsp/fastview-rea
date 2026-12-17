@@ -268,7 +268,7 @@ fn the_zoom_command_reads_the_display_scale() {
         crate::dpi::set(dpi);
         let mut app = App::new();
         app.dispatch(Command::Demo);
-        let mut g = PlaneGeom { w: 600, h: 400, pan: (600, 400), max: [10.0, 10.0], char_max: 1.0, gate: (584, 368) };
+        let mut g = PlaneGeom { w: 600, h: 400, pan: (600, 400), max: [10.0, 10.0], char_max: 1.0, gate: (584, 368), map: None };
         let ppu = g.ppu_at(1.0).expect("a finite scale");
         g.char_max = 600.0 / (ppu * 1.5);
         app.insts[PaneId::CIRCLE].geom = Some(g);
@@ -449,4 +449,48 @@ fn the_loci_and_their_marks_are_clipped_to_the_grid_area() {
     for c in trace {
         assert!(grid.expand(0.5).contains_rect(c.clip_rect), "clip {:?} outside the grid {grid:?}", c.clip_rect);
     }
+}
+
+/// The texts of the circle plane painted in a 1000 × 700 area, on screen or at print scale `s`.
+fn plane_texts(app: &mut App, s: Option<f32>) -> Vec<String> {
+    let ctx = egui::Context::default();
+    let mut shapes = Vec::new();
+    for t in 0..3 {
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))), time: Some(f64::from(t) * 0.05), ..Default::default() };
+        shapes = with_print_scale(s, None, || ctx.run(raw, |ctx| { egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE)); }).shapes);
+    }
+    shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.job.text.clone()) } else { None }).collect()
+}
+
+/// A view a zoom rectangle left (#424): its non-round scale is written to three significant digits, its edges to the
+/// same decimals, and the printed page shows the same scale and edges as the screen.
+#[test]
+fn a_fitted_view_labels_its_scale_readably_and_prints_the_same() {
+    let (mut app, _) = zoomed_circle(96, 1.0, vec![]);
+    app.insts[PaneId::CIRCLE].view = PlaneView { z: 2.3, ox: 2, oy: -1, fit: Some(crate::diagram::Fit { upc: [1.371_542, 0.0], sub: [0.3, -0.2] }), ..PlaneView::default() };
+    let screen = plane_texts(&mut app, None);
+    let scale = screen.iter().find(|t| t.contains("1.37 ")).unwrap_or_else(|| panic!("the scale box reads 1.37: {screen:?}"));
+    assert!(!scale.contains("1.371"), "{scale}");
+    // The right edge: (n − 2.3) · 1.371542 to two decimals, n whole cells from the centre.
+    let right = screen.iter().find(|t| t.starts_with(" R: ") && !t.contains(": -")).expect("the right edge's label");
+    let num: &str = right[4..].split(' ').next().unwrap();
+    let decimals = num.split_once('.').map_or(0, |(_, d)| d.len());
+    assert!(decimals <= 2, "{right}");
+    assert!(screen.iter().all(|t| !t.contains("e+") && !t.contains("e-")), "{screen:?}");
+    let paper = plane_texts(&mut app, Some(3.0));
+    for t in [scale, right] {
+        assert!(paper.contains(t), "printed as on screen: {t:?} in {paper:?}");
+    }
+    assert_eq!(app.insts[PaneId::CIRCLE].view.fit.map(|f| f.upc), Some([1.371_542, 0.0]), "the zoom rectangle's scale is kept (no 800 px reset)");
+}
+
+#[test]
+fn fit_numbers_follow_the_scales_precision() {
+    assert_eq!(fit_num(1.371_542, 1.371_542), "1.37");
+    assert_eq!(fit_num(12.334_9, 1.371_542), "12.33");
+    assert_eq!(fit_num(-0.001, 1.37), "0", "no «-0»");
+    assert_eq!(fit_num(1500.0, 1.0), "1500");
+    assert_eq!(fit_num(137_154.2, 137.154), "137154", "never an exponent");
+    assert_eq!(fit_num(0.013_715_4, 0.013_715_4), "0.0137");
+    assert_eq!(fit_num(2.0, 2.0), "2", "a round value stays short");
 }

@@ -93,6 +93,18 @@ pub struct PlaneGeom {
     /// (`InflateRect(−8, −16)`, `0x437a2f`–`0x437a37`) — not the painted
     /// plane.
     pub gate: (i32, i32),
+    /// Where the paint put the plane: `None` on a geometry made up for a command.
+    pub map: Option<PlaneMap>,
+}
+
+/// How a paint mapped the plane to the screen: the grid's frame, the origin and each scale's units per cell and
+/// pixels per unit (Ω, power).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlaneMap {
+    pub frame: Rect,
+    pub origin: Pos2,
+    pub upc: [f64; 2],
+    pub ppu: [Option<f64>; 2],
 }
 
 impl PlaneGeom {
@@ -312,6 +324,25 @@ fn font() -> FontId {
 fn g_si(v: f64) -> (String, &'static str) {
     let (s, p) = fvb_core::views::si(v);
     (fvb_core::views::fmt_g(s), p)
+}
+
+/// A number of a plane a zoom rectangle left (#424), whose scale `step` (units per cell) need not be round: to three
+/// significant digits of the step (1.37 for 1.3715…; the edges to the same decimals, 12.33), trailing zeros dropped,
+/// never in exponent form, no «-0».
+pub(crate) fn fit_num(v: f64, step: f64) -> String {
+    if !v.is_finite() {
+        return fvb_core::views::fmt_g(v);
+    }
+    let mag = if step.is_finite() && step != 0.0 { step.abs().log10().floor() } else { 0.0 };
+    let d = (2.0 - mag).clamp(0.0, 15.0) as usize;
+    let mut t = format!("{v:.d$}");
+    if t.contains('.') {
+        t = t.trim_end_matches('0').trim_end_matches('.').to_string();
+    }
+    if t == "-0" {
+        t = "0".into();
+    }
+    t
 }
 
 /// A channel of the active document as the diagrams list it: analog
@@ -1431,27 +1462,34 @@ impl App {
             Some(s) => (52.0 * s / 5.0).floor() / s,
             None => ds(13.0),
         };
-        let mut rect = client.shrink(ds(6.0));
-        rect.min.y += splitter_rows();
-        let pan = (rect.width() as i32, (rect.height() - ds(20.0)) as i32);
         let rows = loci.len() as f32;
         let table_h = (text_h + ds(6.0)) * rows + ds(12.0);
-        let table = readout != 0 && rect.height() - table_h >= dpx(120.0);
-        rect.max.y -= if table { table_h } else { ds(20.0) };
+        // The plot's rectangle, the pan spans and whether the readout table shows, in a client.
+        let layout = |client: Rect| {
+            let mut rect = client.shrink(ds(6.0));
+            rect.min.y += splitter_rows();
+            let pan = (rect.width() as i32, (rect.height() - ds(20.0)) as i32);
+            let table = readout != 0 && rect.height() - table_h >= dpx(120.0);
+            rect.max.y -= if table { table_h } else { ds(20.0) };
+            (rect, pan, table)
+        };
+        let (rect, pan, table) = layout(client);
         let (w, h) = (rect.width() as i32, rect.height() as i32);
         let gate = (client.width() as i32 - ds(16.0) as i32, client.height() as i32 - ds(32.0) as i32);
         let mut view = view;
         let ps = print_s().unwrap_or(1.0);
-        let mut sc = dg::plane_scale_s(w, h, view.z, max, ps);
-        // Device px against 800·s (`0x43b72f`) — in points against 800.
-        if dg::zoom_resets(char_ext, sc.ppu[0], f64::from(dk())) {
+        let mut sc = view.scale(w, h, max, ps);
+        // Device px against 800·s (`0x43b72f`) — in points against 800. Not in a view a zoom rectangle left, which goes
+        // past it on purpose (#424; the plot is clipped to the grid).
+        if view.fit.is_none() && dg::zoom_resets(char_ext, sc.ppu[0], f64::from(dk())) {
             view.z = 1.0;
             view.thumb = [None; 2];
             sc = dg::plane_scale_s(w, h, 1.0, max, ps);
         }
         let cell = sc.cell_pt;
         let c = Pos2::new(rect.left() + (w / 2) as f32, rect.top() + (h / 2) as f32);
-        let origin = c + Vec2::new(view.ox as f32 * cell, view.oy as f32 * cell);
+        let oc = view.origin_cells();
+        let origin = c + Vec2::new(oc[0] as f32 * cell, oc[1] as f32 * cell);
         let (nx, ny) = sc.half_cells;
         // Grid (`0x4393b0`): lines every cell outward from the centre, the
         // frame at a whole number of cells, axes through the origin.
@@ -1489,34 +1527,47 @@ impl App {
             painter.px_segment([Pos2::new(frame.left(), origin.y), Pos2::new(frame.right(), origin.y)], axs);
         }
         // Edge labels: the coordinate at each frame edge (pan included).
-        let edge = |n: i32, o: i32, s: usize, sign: f64| (sign * f64::from(n) - f64::from(o)) * sc.upc[s];
-        let edge_y = |n: i32, s: usize, sign: f64| (f64::from(view.oy) + sign * f64::from(n)) * sc.upc[s];
+        let edge = |n: i32, o: f64, s: usize, sign: f64| (sign * f64::from(n) - o) * sc.upc[s];
+        let edge_y = |n: i32, s: usize, sign: f64| (oc[1] + sign * f64::from(n)) * sc.upc[s];
+        // A view a zoom rectangle left has a scale that need not be round: its numbers are written to the scale's own
+        // precision (`fit_num`), the round views' as `%g` (#424).
+        let fitted = view.fit.is_some();
         // `" R: %g %s%s, %g %s%s"`: the Ω value goes to `0x43d960` with the
         // unit «Ω», which it never prefixes; the power one with "W"; the
         // unit texts are "Ohm" / "W" / "var" as shown (`0x42b740`).
         // C's `%g` keeps a zero's sign: with no loci (scale 0) the left
         // edge, −(n·u) − ox·u, is −0 (VM: «R: -0 Ом, -0 Вт» on the left,
         // «0» on the other three edges, `0x439b3a`–`0x439d7d`).
-        let g_signed = |v: f64| if v == 0.0 && v.is_sign_negative() { "-0".to_string() } else { fvb_core::views::fmt_g(v) };
+        let g_signed = |v: f64, step: f64| {
+            if fitted {
+                fit_num(v, step)
+            } else if v == 0.0 && v.is_sign_negative() {
+                "-0".to_string()
+            } else {
+                fvb_core::views::fmt_g(v)
+            }
+        };
         let fmt2 = |axis: &str, a: f64, b: f64, ub: &str| {
             let (sb, pb) = fvb_core::views::si(b);
+            let step = if b != 0.0 { sc.upc[1] * sb / b } else { sc.upc[1] };
             let pb = fvb_core::views::prefix_text(pb, &crate::i18n::tr);
-            format!(" {axis}: {} {}, {} {pb}{}", g_signed(a), fvb_core::units::localise("Ohm", &crate::i18n::tr), g_signed(sb), fvb_core::units::localise(ub, &crate::i18n::tr))
+            format!(" {axis}: {} {}, {} {pb}{}", g_signed(a, sc.upc[0]), fvb_core::units::localise("Ohm", &crate::i18n::tr), g_signed(sb, step), fvb_core::units::localise(ub, &crate::i18n::tr))
         };
         // The circle plane's edges in the original's order of operations:
         // ±(n·u) − ox·u across, oy·u ± n·u up and down.
-        let cedge = |s: usize, sign: f64| sign * (f64::from(nx) * sc.upc[s]) - f64::from(view.ox) * sc.upc[s];
-        let cedge_y = |s: usize, sign: f64| f64::from(view.oy) * sc.upc[s] + sign * (f64::from(ny) * sc.upc[s]);
+        let cedge = |s: usize, sign: f64| sign * (f64::from(nx) * sc.upc[s]) - oc[0] * sc.upc[s];
+        let cedge_y = |s: usize, sign: f64| oc[1] * sc.upc[s] + sign * (f64::from(ny) * sc.upc[s]);
         // The differential plane: strings 163 « Iторм: %g %s%s» (left /
         // right) and 161 « Iдиф: %g %s%s» (top / bottom), unit string 162
         // «ном», never prefixed.
         let fmt1 = |axis: &str, a: f64| {
-            tr_args("diag-axis-value", &[("axis", tr(axis).into()), ("value", fvb_core::views::fmt_g(a).into()), ("unit", fvb_core::units::localise("nom", &crate::i18n::tr).into())])
+            let value = if fitted { fit_num(a, sc.upc[0]) } else { fvb_core::views::fmt_g(a) };
+            tr_args("diag-axis-value", &[("axis", tr(axis).into()), ("value", value.into()), ("unit", fvb_core::units::localise("nom", &crate::i18n::tr).into())])
         };
         let labels: [(String, Pos2, egui::Align2); 4] = if diff {
             [
-                (fmt1("diag-axis-restraint", edge(nx, view.ox, 0, 1.0)), Pos2::new(frame.right() - ds(3.0), c.y - ds(3.0)), egui::Align2::RIGHT_BOTTOM),
-                (fmt1("diag-axis-restraint", edge(nx, view.ox, 0, -1.0)), Pos2::new(frame.left() + ds(3.0), c.y - ds(3.0)), egui::Align2::LEFT_BOTTOM),
+                (fmt1("diag-axis-restraint", edge(nx, oc[0], 0, 1.0)), Pos2::new(frame.right() - ds(3.0), c.y - ds(3.0)), egui::Align2::RIGHT_BOTTOM),
+                (fmt1("diag-axis-restraint", edge(nx, oc[0], 0, -1.0)), Pos2::new(frame.left() + ds(3.0), c.y - ds(3.0)), egui::Align2::LEFT_BOTTOM),
                 (fmt1("diag-axis-diff", edge_y(ny, 0, 1.0)), Pos2::new(c.x + ds(3.0), frame.top() + ds(3.0)), egui::Align2::LEFT_TOP),
                 (fmt1("diag-axis-diff", edge_y(ny, 0, -1.0)), Pos2::new(c.x + ds(3.0), frame.bottom() - ds(3.0)), egui::Align2::LEFT_BOTTOM),
             ]
@@ -1545,12 +1596,13 @@ impl App {
         painter.rect(bx, 0.0, Color32::from_gray(240), axs);
         // `" %g %s%s, %g %s%s"` (Ω never prefixed); the differential plane
         // `" %g %S%s"` with «ном».
+        let per_cell = |v: f64| if fitted { fit_num(v, v) } else { fvb_core::views::fmt_g(v) };
         let scale_text = if diff {
-            tr_args("diag-axis-value-bare", &[("value", fvb_core::views::fmt_g(sc.upc[0]).into()), ("unit", fvb_core::units::localise("nom", &crate::i18n::tr).into())])
+            tr_args("diag-axis-value-bare", &[("value", per_cell(sc.upc[0]).into()), ("unit", fvb_core::units::localise("nom", &crate::i18n::tr).into())])
         } else {
-            let (tb, pb) = g_si(sc.upc[1]);
+            let (tb, pb) = if fitted { let (v, p) = fvb_core::views::si(sc.upc[1]); (fit_num(v, v), p) } else { g_si(sc.upc[1]) };
             let pb = fvb_core::views::prefix_text(pb, &crate::i18n::tr);
-            format!(" {} {}, {tb} {pb}{}", fvb_core::views::fmt_g(sc.upc[0]), fvb_core::units::localise("Ohm", &crate::i18n::tr), fvb_core::units::localise("W", &crate::i18n::tr))
+            format!(" {} {}, {tb} {pb}{}", per_cell(sc.upc[0]), fvb_core::units::localise("Ohm", &crate::i18n::tr), fvb_core::units::localise("W", &crate::i18n::tr))
         };
         opaque(Pos2::new(bx.right() + ds(3.0), bx.center().y), egui::Align2::LEFT_CENTER, &scale_text);
         let to_px = |x: f64, y: f64, ppu: f64| [origin.x + (x * ppu) as f32, origin.y - (y * ppu) as f32];
@@ -1559,8 +1611,8 @@ impl App {
         let plot = plot_clip(frame, client, fs.width, ui.ctx().pixels_per_point(), dpx(1.0));
         let clip = painter.with_clip_rect(plot);
         // Characteristics (`0x43a4a0`), last first so the first ends on top,
-        // only while their extent stays under 800 px.
-        if let Some(ppu) = sc.ppu[0].filter(|ppu| char_ext * ppu < dg::ZOOM_RESET_PX * f64::from(dk())) {
+        // only while their extent stays under 800 px (always in a view a zoom rectangle left: they are clipped, #424).
+        if let Some(ppu) = sc.ppu[0].filter(|ppu| fitted || char_ext * ppu < dg::ZOOM_RESET_PX * f64::from(dk())) {
             for d in draws.iter().rev() {
                 let [op, rs, fl, _] = dg::CHAR_PALETTE[d.pal];
                 // Polygon's whole-pixel points: the scaled offsets
@@ -1673,7 +1725,7 @@ impl App {
         if (resp.hovered() || over_bar) && self.diag.menu.is_none() {
             let (wheels, mods, buttons) = ui.input(|i| (crate::lanes::wheel_deltas(&i.events), i.modifiers, i.pointer.any_down()));
             for delta in wheels {
-                let g = PlaneGeom { w, h, pan, max, char_max: char_ext, gate };
+                let g = PlaneGeom { w, h, pan, max, char_max: char_ext, gate, map: None };
                 match dg::wheel_action(delta > 0.0, (mods.ctrl || mods.command) && !buttons, mods.shift && !buttons) {
                     WheelAct::Zoom(zin) => {
                         view.zoom(zin, char_ext, |z| g.ppu_at(z), f64::from(dk()));
@@ -1728,19 +1780,15 @@ impl App {
                     painter.with_clip_rect(plot).rect(zr, 0.0, crate::theme::alpha(crate::theme::ACCENT.r(), crate::theme::ACCENT.g(), crate::theme::ACCENT.b(), 40), stroke(ds(1.0), crate::theme::ACCENT));
                 }
                 if released && st.active && !st.cancelled {
-                    let g = PlaneGeom { w, h, pan, max, char_max: char_ext, gate };
                     let pc = zr.center() - c;
-                    view.zoom_to_rect(
-                        [pc.x, pc.y],
-                        [zr.width(), zr.height()],
-                        [frame.width(), frame.height()],
-                        cell,
-                        char_ext,
-                        |z| dg::plane_scale_s(w, h, z, max, ps).ppu,
-                        |z| g.ppu_at(z),
-                        |z| (dg::max_pan(pan.0, z), dg::max_pan(pan.1, z)),
-                        f64::from(dk()),
-                    );
+                    // The grid the zoomed view will have: with the scroll bars a zoomed view shows, or without.
+                    let after = |bars: bool| {
+                        let cl = if bars { Rect::from_min_max(full.min, full.max - Vec2::splat(scroll_w())) } else { full };
+                        let (r, p, _) = layout(cl);
+                        let (nx, ny) = dg::plane_scale_s(r.width() as i32, r.height() as i32, 1.0, [0.0; 2], ps).half_cells;
+                        ([2.0 * nx as f32 * cell, 2.0 * ny as f32 * cell], p)
+                    };
+                    view.zoom_to_rect([pc.x, pc.y], [zr.width(), zr.height()], cell, sc.upc, after);
                 }
             }
             if !down.0 {
@@ -1777,7 +1825,7 @@ impl App {
         *self.plane_view(pane) = view;
         // The page's geometry is not the live window's.
         if !printing {
-            self.insts[pane].geom = Some(PlaneGeom { w, h, pan, max, char_max: char_ext, gate });
+            self.insts[pane].geom = Some(PlaneGeom { w, h, pan, max, char_max: char_ext, gate, map: Some(PlaneMap { frame, origin, upc: sc.upc, ppu: sc.ppu }) });
         }
     }
 
@@ -2856,7 +2904,7 @@ mod tests {
 
     #[test]
     fn the_zoom_gate_measures_its_own_rectangle() {
-        let g = PlaneGeom { w: 100, h: 100, pan: (0, 0), max: [10.0, 10.0], char_max: 10.0, gate: (400, 400) };
+        let g = PlaneGeom { w: 100, h: 100, pan: (0, 0), max: [10.0, 10.0], char_max: 10.0, gate: (400, 400), map: None };
         assert_eq!(g.ppu_at(1.0), dg::plane_scale(400, 400, 1.0, [10.0, 10.0]).ppu[0]);
         assert_ne!(g.ppu_at(1.0), dg::plane_scale(100, 100, 1.0, [10.0, 10.0]).ppu[0]);
     }
@@ -3291,6 +3339,140 @@ mod tests {
         h.frame(vec![egui::Event::PointerMoved(from), ev(from, true), egui::Event::PointerMoved(to), ev(to, false)], Default::default());
         h.frame(vec![], Default::default());
         assert!(h.app.insts[PaneId::CIRCLE].view.z > 1.0, "a quick drag in one pass zooms: {:?}", h.app.insts[PaneId::CIRCLE].view);
+    }
+
+    impl H {
+        /// The plane given its first block with characteristics (the circle's shipped Ω block), so that it has a
+        /// scale and the wheel's 400 px gate applies.
+        fn with_block(&mut self, pane: PaneId) {
+            let lib = &self.app.plane(pane).library;
+            let b = if pane.kind == Pane::Circle {
+                lib.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block")
+            } else {
+                (0..lib.blocks.len()).find(|&b| !lib.blocks[b].characteristics.is_empty()).expect("a differential block")
+            };
+            self.app.plane_mut(pane).block_idx = b;
+            self.app.ensure_block_state(pane);
+            for _ in 0..3 {
+                self.frame(vec![], Default::default());
+            }
+        }
+
+        fn map(&self, pane: PaneId) -> PlaneMap {
+            self.app.insts[pane].geom.and_then(|g| g.map).expect("the plane painted")
+        }
+    }
+
+    /// The plane's coordinates (units of the Ω scale) of a screen point under the paint `m`.
+    fn world(m: &PlaneMap, p: Pos2) -> [f64; 2] {
+        let ppu = m.ppu[0].expect("an Ω scale");
+        [f64::from(p.x - m.origin.x) / ppu, f64::from(m.origin.y - p.y) / ppu]
+    }
+
+    /// A right drag over `r` makes the view that rectangle (the maintainer's decision on the smoke test of #424): the
+    /// grid's centre is the rectangle's centre, the whole rectangle lies inside the grid and one of its sides spans the
+    /// grid's (the plane keeps one scale for both axes). Within half a pixel of the new view. Returns the scale's growth.
+    fn assert_zooms_to(h: &mut H, pane: PaneId, r: Rect) -> f64 {
+        let m0 = h.map(pane);
+        assert!(m0.frame.contains_rect(r), "the rectangle {r:?} lies in the grid {:?}", m0.frame);
+        let (a, b) = (world(&m0, r.left_bottom()), world(&m0, r.right_top()));
+        h.drag(egui::PointerButton::Secondary, r.min, r.max, true);
+        for _ in 0..3 {
+            h.frame(vec![], Default::default());
+        }
+        assert!(h.app.diag.menu.is_none(), "a drag is not a click: no menu");
+        let m1 = h.map(pane);
+        let tol = 0.5 / m1.ppu[0].expect("an Ω scale");
+        let (fa, fb) = (world(&m1, m1.frame.left_bottom()), world(&m1, m1.frame.right_top()));
+        let grew = m1.ppu[0].unwrap() / m0.ppu[0].unwrap();
+        for k in 0..2 {
+            let (rc, fc) = ((a[k] + b[k]) / 2.0, (fa[k] + fb[k]) / 2.0);
+            assert!((rc - fc).abs() <= tol, "axis {k}: the view's centre {fc} is the rectangle's {rc} (±{tol}); ×{grew}");
+            assert!(a[k] >= fa[k] - tol && b[k] <= fb[k] + tol, "axis {k}: the rectangle {}…{} inside the view {}…{}; ×{grew}", a[k], b[k], fa[k], fb[k]);
+        }
+        let touch = (0..2).any(|k| ((b[k] - a[k]) - (fb[k] - fa[k])).abs() <= 2.0 * tol);
+        assert!(touch, "one side of the rectangle {a:?}…{b:?} spans the view {fa:?}…{fb:?}; ×{grew}");
+        if let (Some(p0), Some(p1)) = (m0.ppu[1], m1.ppu[1]) {
+            assert!((p1 / p0 - grew).abs() < 1e-9 * grew, "the power scale grew as the Ω one: {} against {grew}", p1 / p0);
+        }
+        grew
+    }
+
+    /// The smoke test's moderate rectangle on the circle (about ×1.47): it was refused, the next round scale being too far.
+    #[test]
+    fn a_moderate_rectangle_zooms_the_circle_exactly() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_block(PaneId::CIRCLE);
+        let f = h.map(PaneId::CIRCLE).frame;
+        let r = Rect::from_center_size(f.center() + Vec2::new(14.0, -9.0), Vec2::new(f.width() / 1.47, f.height() / 1.47 * 0.9));
+        let grew = assert_zooms_to(&mut h, PaneId::CIRCLE, r);
+        assert!(grew > 1.3 && grew < 1.7, "about ×1.47 (the scroll bars take a little of the grid): ×{grew}");
+    }
+
+    /// The smoke test's ×1.9 on the differential plane.
+    #[test]
+    fn a_moderate_rectangle_zooms_the_differential_plane_exactly() {
+        let mut h = H::new(PaneId::DIFFERENTIAL);
+        h.with_block(PaneId::DIFFERENTIAL);
+        let f = h.map(PaneId::DIFFERENTIAL).frame;
+        let r = Rect::from_center_size(f.center() + Vec2::new(-11.0, 7.0), Vec2::new(f.width() / 1.9 * 0.93, f.height() / 1.9));
+        let grew = assert_zooms_to(&mut h, PaneId::DIFFERENTIAL, r);
+        assert!(grew > 1.7 && grew < 2.1, "about ×1.9: ×{grew}");
+    }
+
+    /// A ×6 rectangle goes past the wheel's 400 px gate (the gate capped it at about ×1.65).
+    #[test]
+    fn a_rectangle_zooms_past_the_wheels_gate() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_block(PaneId::CIRCLE);
+        let f = h.map(PaneId::CIRCLE).frame;
+        let r = Rect::from_center_size(f.center() + Vec2::new(-20.0, 12.0), f.size() / 6.0);
+        let grew = assert_zooms_to(&mut h, PaneId::CIRCLE, r);
+        assert!(grew > 5.0, "×6, not the gate's ×1.65: ×{grew}");
+    }
+
+    /// A rectangle in the grid's corner is centred exactly: whole-cell pans and the pan limit moved it by cells.
+    #[test]
+    fn a_rectangle_off_the_centre_becomes_the_views_centre() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_block(PaneId::CIRCLE);
+        let f = h.map(PaneId::CIRCLE).frame;
+        let r = Rect::from_min_size(f.min + Vec2::new(7.0, 5.0), f.size() / 3.3);
+        assert_zooms_to(&mut h, PaneId::CIRCLE, r);
+        // And again from the zoomed view, in the other corner.
+        let f = h.map(PaneId::CIRCLE).frame;
+        let r = Rect::from_min_max(f.max - f.size() / 2.7, f.max - Vec2::new(6.0, 4.0));
+        assert_zooms_to(&mut h, PaneId::CIRCLE, r);
+    }
+
+    /// A tall rectangle: its height decides, its width lies inside the view.
+    #[test]
+    fn a_tall_rectangle_fits_by_its_height() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_block(PaneId::CIRCLE);
+        let f = h.map(PaneId::CIRCLE).frame;
+        let r = Rect::from_center_size(f.center() + Vec2::new(31.0, 17.0), Vec2::new(f.width() / 9.0, f.height() / 4.0));
+        assert_zooms_to(&mut h, PaneId::CIRCLE, r);
+        let m = h.map(PaneId::CIRCLE);
+        assert_ne!(m.upc[0], crate::diagram::nice_up(m.upc[0]), "a non-round scale: {}", m.upc[0]);
+    }
+
+    /// Ctrl + wheel from the view a rectangle left: ×1.5 / ⅔ of its own (non-round) scale, the origin kept.
+    #[test]
+    fn the_wheel_after_a_rectangle_steps_its_own_scale() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_locus();
+        let f = h.map(PaneId::CIRCLE).frame;
+        let r = Rect::from_center_size(f.center() + Vec2::new(9.0, -6.0), f.size() / 2.6);
+        assert_zooms_to(&mut h, PaneId::CIRCLE, r);
+        let m0 = h.map(PaneId::CIRCLE);
+        h.wheel(1.0, egui::Modifiers::CTRL);
+        let m1 = h.map(PaneId::CIRCLE);
+        assert!((m0.upc[0] / m1.upc[0] - 1.5).abs() < 1e-9, "in: {} -> {}", m0.upc[0], m1.upc[0]);
+        assert_eq!(m1.origin, m0.origin, "about the origin");
+        h.wheel(-1.0, egui::Modifiers::CTRL);
+        let m2 = h.map(PaneId::CIRCLE);
+        assert!((m2.upc[0] / m0.upc[0] - 1.0).abs() < 1e-9, "and back: {} against {}", m2.upc[0], m0.upc[0]);
     }
 
     #[test]

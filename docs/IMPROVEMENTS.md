@@ -762,11 +762,18 @@ with several diagrams of one type (#156; the design:
   characteristic circles, their borders and the trajectory over the whole client area, so they spill outside the grid.
   Ours clips everything that belongs to the plot (circles, characteristics, trajectory, marks) to the grid area, on
   screen and on paper; the axis labels outside the grid stay. A drag with the right button draws a zoom rectangle (an
-  accent outline over a translucent fill) and on release zooms the plane to it, with the plane's own rules: one factor
-  for both axes, each scale at its round values and never past the rectangle (so the rectangle always fits), centred on
-  the rectangle. The wheel's 400 px gate caps how far it zooms: a rectangle that asks for more zooms as far as the gate
-  allows, and is refused only when even that does not enlarge the plane; the zoom stops at 10 000. Known limit, as with
-  the wheel: a plane with only power loci and no Ω scale does not zoom. Esc drops the rectangle. A right click that does
-  not become a drag still opens the context menu. A drag with the middle button pans the plane by whole grid cells, as
-  in an illustration program. The vector and frequency diagrams have no zoom and are unchanged. Reason: the maintainer's
-  request after testing the 0.9.0 build (#424).
+  accent outline over a translucent fill) and on release the view becomes exactly that rectangle (the maintainer's
+  decision after the smoke test): centred on it, with one scale for both axes, so the whole rectangle fits and its larger
+  side (against the grid, as the grid will be with the scroll bars a zoomed view shows) spans the grid. Every scale is
+  divided by exactly that factor, so the value of a cell need not be round (1.37 Ω): such a view writes its scale to
+  three significant digits and its edge values to the same decimals, never in exponent form. The rectangle ignores the
+  wheel's 400 px gate and the 800 px reset (the plot is clipped to the grid); the zoom stops at 10 000, and the pan
+  limits grow with it so that the exact centre is reachable (the origin may sit between grid lines). From such a view
+  Ctrl + wheel and the zoom buttons step its own scale by ×1.5 / ⅔ about the origin, without snapping to a round value:
+  in only under the 400 px gate measured on that scale, out always, and back at a zoom of 1 or less the plane returns
+  to its round view with the pans reset. Printing shows the same scale and centre. Known limit, as with the wheel: a
+  plane with only power loci and no Ω scale does not zoom. Esc drops the rectangle. A right click that does not become a
+  drag still opens the context menu. A drag with the middle button pans the plane by whole grid cells, as in an
+  illustration program. The vector and frequency diagrams have no zoom and are unchanged. Reason: the maintainer's
+  request after testing the 0.9.0 build (#424), and the smoke test, where a moderate rectangle was refused (the next
+  round scale overshot), the gate cut a ×6 rectangle to ×1.65, and the new view was off the rectangle's centre.
