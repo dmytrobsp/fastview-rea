@@ -2,7 +2,7 @@
 # In the desktop session: start the program (with a file), bring it to the
 # front, run each ';'-separated step 1.5 s apart, optionally capture the
 # screen, then close it (unless -Leave). A step is SendKeys text, or
-# "CLICK x,y" / "RCLICK x,y" / "DCLICK x,y" (screen pixels), "MOVE x,y" (the
+# "CLICK x,y" / "RCLICK x,y" / "DCLICK x,y" (screen pixels; "CLICK2 x1,y1,x2,y2": two quick clicks at two points), "MOVE x,y" (the
 # pointer there in five steps, no button), "DRAG x1,y1,x2,y2"
 # (a left-button drag in ten steps; "HOLD x1,y1,x2,y2" the same left held,
 # then "UP"), "WHEEL x,y,n"
@@ -21,7 +21,7 @@
 # floating pane's mini-frame moved so that its top-left corner is at x,y,
 # its size kept), "CLIPEMF name.emf" (the clipboard's enhanced metafile
 # saved into shots/), "WINSX name.txt" (the program's top-level windows with owner, styles, taskbar flags and
-# rectangle, appended to shots/), "WIN d" (Win+<letter>, e.g. Win+D), "TASKBAR name.txt" (the taskbar's buttons
+# rectangle, appended to shots/), "WIN d" (Win+<letter>, e.g. Win+D; "WIN left|right|up|down": Win+an arrow), "TASKBAR name.txt" (the taskbar's buttons
 # through UI Automation, appended to shots/), "TBCLICK text" (a click on the first taskbar button whose name has
 # text), "SLEEP ms", "SCROLL name.txt" (the scroll bars of the front window
 # and its descendants: range, page and position — appended to shots/), "HOLDLOG x,y,ms,H|V,name.txt[,range]" (the left
@@ -256,6 +256,12 @@ public static class Sp {
     keybd_event(vk, 0, 2, UIntPtr.Zero); System.Threading.Thread.Sleep(40);
     keybd_event(0x5B, 0x5B, 3, UIntPtr.Zero);
   }
+  public static void WinX(byte vk) {
+    keybd_event(0x5B, 0x5B, 1, UIntPtr.Zero); System.Threading.Thread.Sleep(40);
+    keybd_event(vk, 0, 1, UIntPtr.Zero); System.Threading.Thread.Sleep(40);
+    keybd_event(vk, 0, 3, UIntPtr.Zero); System.Threading.Thread.Sleep(40);
+    keybd_event(0x5B, 0x5B, 3, UIntPtr.Zero);
+  }
 }
 '@
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -346,6 +352,11 @@ foreach ($k in ($Keys -split ';')) {
     if ($k -match '^(R|D)?CLICK (\d+),(\d+)(?:,(\d+))?$') {
         $x = [int]$Matches[2]; $y = [int]$Matches[3]
         switch ($Matches[1]) { 'R' { Click $x $y 0x8 0x10 1 $(if ($Matches[4]) { [int]$Matches[4] } else { 60 }) } 'D' { Click $x $y 0x2 0x4 2 $(if ($Matches[4]) { [int]$Matches[4] } else { 60 }) } default { Click $x $y 0x2 0x4 } }
+    } elseif ($k -match '^CLICK2 (\d+),(\d+),(\d+),(\d+)$') {
+        # Two quick left clicks at two points (within the double-click time, #423).
+        Click ([int]$Matches[1]) ([int]$Matches[2]) 0x2 0x4
+        [In]::SetCursorPos([int]$Matches[3], [int]$Matches[4]) | Out-Null; Start-Sleep -Milliseconds 40
+        [In]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero); [In]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)
     } elseif ($k -match '^MOVE (\d+),(\d+)$') {
         $x = [int]$Matches[1]; $y = [int]$Matches[2]
         for ($i = 4; $i -ge 0; $i--) { [In]::SetCursorPos($x - 2 * $i, $y) | Out-Null; Start-Sleep -Milliseconds 40 }
@@ -490,6 +501,8 @@ public static class Px {
         $m | Out-File (Join-Path (Join-Path $here 'shots') $Matches[1]) -Encoding utf8
     } elseif ($k -match '^WINSX (.+)$') {
         "--- $(Get-Date -f HH:mm:ss.fff)`n" + [Sp]::List([uint32]$p.Id) | Out-File (Join-Path (Join-Path $here 'shots') $Matches[1]) -Append -Encoding utf8
+    } elseif ($k -match '^WIN (left|right|up|down)$') {
+        [Sp]::WinX([byte](@{ left = 0x25; up = 0x26; right = 0x27; down = 0x28 }[$Matches[1]]))
     } elseif ($k -match '^WIN ([A-Za-z])$') {
         [Sp]::Win([byte][char]$Matches[1].ToUpper())
     } elseif ($k -match '^TASKBAR (.+)$') {

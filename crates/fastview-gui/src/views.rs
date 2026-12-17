@@ -328,8 +328,9 @@ impl App {
         // The tab a left press is held on (the detach's arming: the original
         // tracks the press itself, not egui's drag decision).
         let mut armed: Option<PaneId> = None;
-        // The tab a double-click landed on (`0x10068d99`: the detach, mode 2).
-        let mut double: Option<PaneId> = None;
+        // The tab this pass's click landed on: a second click on the same tab is a double-click (`0x10068d99`: the
+        // detach, mode 2); two quick clicks on different tabs are two clicks (#423).
+        let mut clicked: Option<PaneId> = None;
         let mut tabs: Vec<(PaneId, egui::Rect)> = Vec::new();
         // The tab strip: a `line` over the splitter brush, 20 px tabs from 4 px in; the front tab on the `checked` fill
         // in `accent`, a hot one on `sunken`, flat.
@@ -409,8 +410,8 @@ impl App {
                     if r.dragged() {
                         dragged = Some(p);
                     }
-                    if r.double_clicked() {
-                        double = Some(p);
+                    if r.clicked() {
+                        clicked = Some(p);
                     }
                     if r.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down()) {
                         armed = Some(p);
@@ -419,6 +420,7 @@ impl App {
             });
         });
         self.pane_tab_rects.extend(&tabs);
+        let double = double_on(ui, egui::Id::new(("fv_pane_tab_last", v.unit)), clicked);
         // Inside the strip a dragged tab passing over another swaps with it
         // (`0x100690b4`, tab swapping on, more than one tab).
         if let (Some(p), Some(at)) = (dragged, ui.ctx().input(|i| i.pointer.latest_pos())) {
@@ -2432,6 +2434,27 @@ fn dock_frame(strip: egui::Color32, edge: crate::docking::Edge) -> egui::Frame {
     egui::Frame::none().fill(strip).inner_margin(margin)
 }
 
+/// A double-click on one target (#423): in a pass with a click of any button (in this window), the target `on` the
+/// primary click landed on (None: elsewhere) when the window's previous click landed on it too within the
+/// double-click time; the click is kept under `key` for the next one. Two quick clicks on different targets are two clicks.
+fn double_on<T: Copy + PartialEq + Send + Sync + 'static>(ui: &egui::Ui, key: egui::Id, on: Option<T>) -> Option<T> {
+    // A click of any button counts as the one between (Windows resets its double click on another button); only
+    // a primary one lands on a target.
+    let any = ui.input(|i| [egui::PointerButton::Primary, egui::PointerButton::Secondary, egui::PointerButton::Middle].into_iter().any(|b| i.pointer.button_clicked(b)));
+    if !any {
+        return None;
+    }
+    let on = on.filter(|_| ui.input(|i| i.pointer.button_clicked(egui::PointerButton::Primary)));
+    let (now, delay) = (ui.input(|i| i.time), ui.ctx().options(|o| o.input_options.max_double_click_delay));
+    let last = ui.data(|d| d.get_temp::<(T, f64)>(key));
+    let double = on.filter(|&t| last.is_some_and(|(q, at)| q == t && now - at <= delay));
+    ui.data_mut(|d| match on.filter(|_| double.is_none()) {
+        Some(t) => d.insert_temp(key, (t, now)),
+        None => d.remove::<(T, f64)>(key),
+    });
+    double
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 struct CaptionAct {
     close: bool,
@@ -2465,15 +2488,9 @@ fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pin
     ui.spacing_mut().item_spacing.y = 0.0;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::hover());
     let resp = ui.interact(rect, ui.id().with("fv_pane_caption"), egui::Sense::click_and_drag());
-    // A double-click: two clicks within the system double-click time
-    // (Windows' default 500 ms; WM_LBUTTONDBLCLK on the caption).
-    let id = ui.id().with("fv_pane_caption_last");
-    if resp.clicked() {
-        let now = ui.input(|i| i.time);
-        let last = ui.data(|d| d.get_temp::<f64>(id));
-        act.double = last.is_some_and(|t| now - t <= 0.5);
-        ui.data_mut(|d| if act.double { d.remove::<f64>(id) } else { d.insert_temp(id, now) });
-    }
+    // A double-click: two clicks on the caption within the system double-click time (Windows' default 500 ms;
+    // WM_LBUTTONDBLCLK on the caption), with no click elsewhere between them (#423).
+    act.double = double_on(ui, ui.id().with("fv_pane_caption_last"), resp.clicked().then_some(())).is_some();
     // The buttons (the close at 11 px from the right edge, the pin at 26)
     // never start a drag: a press that began on one is no caption press.
     let spots = [Some(rect.right() - s(11.0)), pinned.map(|_| rect.right() - s(26.0))];

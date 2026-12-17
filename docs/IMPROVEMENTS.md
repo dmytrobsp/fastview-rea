@@ -704,10 +704,16 @@ with several diagrams of one type (#156; the design: [design/2026-12-14-floating
   maintainer's request (#156, decisions 11–19).
 - **Diagram windows outside the main window (Windows, #156).** The original's diagram can float only in a mini-frame
   inside the program's window. Ours: a diagram is docked (or auto-hidden) or **outside**, a window of its own with the
-  system title bar showing the diagram's name and no caption of ours. The window is owned by the main window: always above
-  it, minimised and restored with it, closed with it, and the whole program has one taskbar button. Its «✕» (or Alt+F4)
-  hides the diagram, or removes a copy. The title bar's double click takes a docked diagram out and, on an outside one,
-  docks it back where it was; the pane menu's «Плавающее» does the first. Dragging a diagram's caption or tab out of the
+  system title bar showing the diagram's name and no caption of ours. Since the maintainer's test of the 0.9.0 build
+  (#423) it is a full window of its own: its own taskbar button, grouped with CASTOR's; minimised, maximised and
+  snapped to a screen edge on its own; not kept above the main window — a click in the main window, or a dialog of
+  ours or a system one coming up there, brings the main window with its menus and dialogs above it (a press that
+  starts a drag does not, so channels can still be dragged onto it); closed with the program. Its title bar is white
+  whatever the Windows theme. Its «✕» (or Alt+F4) hides the diagram, or removes a copy. A double click on a diagram's
+  caption or tab counts only when both clicks land on the same one. The title bar's double click takes a docked
+  diagram out and, on an outside one, docks it back where it was (instead of maximising it); on a maximised outside
+  window it restores its size, as Windows does, and a further double click docks it. The pane menu's «Плавающее» does
+  the first. Dragging a diagram's caption or tab out of the
   main window makes it a window under the pointer that follows it until the button is let go (a drag cannot leave a
   maximised main window: the double click takes the diagram out). Dragging an outside window back by its title bar shows
   the docking markers over the main window, as small windows of their own above the dragged one, and letting go on a
@@ -717,12 +723,11 @@ with several diagrams of one type (#156; the design: [design/2026-12-14-floating
   under an outside window takes the drop. The program's keys (Ctrl+C picture, Ctrl+V, Ctrl+S, Ctrl+P, the visor keys)
   work with an outside window in focus, each window counting its own; its context menu opens in that window, and a
   dialog of ours (channels, pairs, settings, file and print windows) opens in the main window, which is activated first,
-  while every outside window is disabled and stays put. The main window's caption stays drawn active while an outside
-  diagram has the focus. The first outside window opens over the diagram's docked place. If the system refuses to make a
+  while every outside window is disabled and stays put. Only the window with the focus is drawn active: while an outside
+  diagram has it, the main window's caption is drawn inactive, as Windows draws it (#423). The first outside window opens over the diagram's docked place. If the system refuses to make a
   window, the diagram floats inside the program as before and outside windows are off for the run. Nothing about outside
   windows is stored: a workspace that held a floating diagram opens it docked. On Linux and macOS a diagram floats inside
-  the program as before. Known limits: [ACCEPTED-DIFFERENCES.md](ACCEPTED-DIFFERENCES.md); an outside window can cover a
-  dialog of ours (the maintainer's decision 10 leaves it where it is). Reason: the maintainer's request (#156).
+  the program as before. Known limits: [ACCEPTED-DIFFERENCES.md](ACCEPTED-DIFFERENCES.md). Reason: the maintainer's request (#156).
 
 - **A vertical visor moved by the arrow keys past the visible range scrolls the view after it** (#425). The original's
   view stayed where it was while the status bar showed the new position, and the painter's fallback drew the visor
