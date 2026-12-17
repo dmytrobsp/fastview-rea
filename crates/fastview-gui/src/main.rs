@@ -1331,7 +1331,7 @@ impl App {
         self.key_owner = ctx.memory(|m| m.focused()).filter(|f| ctx.read_response(*f).is_some_and(|r| self.focus_other.iter().any(|q| q.contains(r.rect.center()))));
         self.keep_focus_rects.clear();
         self.focus_other.clear();
-        let panes: Vec<app::PaneId> = self.docks.ids().collect();
+        let panes = self.pane_keys();
         let was_modal = std::mem::replace(&mut self.modal_up, dialogs::window_up(ctx, &panes));
         winframe::set_modal(self.modal_up);
         // A closed dialog gives the activation back to the frame, which
@@ -3139,7 +3139,7 @@ mod window_tests {
                 let r = w.app.docks[PaneId::VECTOR].float_rect.unwrap();
                 (w, r)
             };
-            let shown = |w: &Win| w.ctx.memory(|m| m.area_rect(views::floating_pane_layer(PaneId::VECTOR).id)).expect("the window");
+            let shown = |w: &Win| w.ctx.memory(|m| m.area_rect(views::floating_pane_layer(w.app.insts[PaneId::VECTOR].uid).id)).expect("the window");
             // The body: pressed in the middle, dragged about.
             let (mut w, r) = fresh();
             assert_eq!(shown(&w), r, "{dpi}: the window is where float_rect says");
@@ -7845,7 +7845,7 @@ mod window_tests {
         // Wherever the dialog lies, it is the window on top there.
         for at in [dialog.center(), Pos2::new(dialog.right() - 3.0, dialog.top() + 3.0)] {
             let layer = w.ctx.layer_id_at(at).expect("a layer");
-            assert!(!crate::views::is_slid_pane_layer(layer, &PaneId::FIRST), "{at:?}: the dialog is above the slid-out pane");
+            assert!(!crate::views::is_slid_pane_layer(layer, &w.app.pane_keys()), "{at:?}: the dialog is above the slid-out pane");
         }
         w.press(Primary, close, close);
         assert!(w.app.panes.visible(PaneId::VECTOR), "a press on the pane's caption button does nothing");

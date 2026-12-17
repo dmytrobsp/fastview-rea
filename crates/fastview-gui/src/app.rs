@@ -2243,8 +2243,8 @@ pub struct App {
     /// later pass once the closed menu has been painted (the dialog blocks
     /// the frame loop).
     pub deferred: Vec<(Command, u64)>,
-    /// Diagrams gone since the last frame (#426), each with the panes as they were: the egui state of their groups
-    /// follows the renumbered panes at the next frame ([`crate::views::renumber_ui_state`]).
+    /// Diagrams gone and not yet followed by the egui state (#426), each with the panes as they were: the state of
+    /// their groups follows the renumbered panes in `run_deferred`, right after the removal ([`App::renumber_ui`]).
     pub pane_renumbers: Vec<(Vec<PaneId>, PaneId)>,
     /// The system dialog in progress (#190): [`crate::sysdlg`].
     pub sysdlg: Option<crate::sysdlg::Pending>,
@@ -2639,6 +2639,17 @@ impl App {
                 due = due.into_iter().filter_map(|c| c.renumbered(gone)).collect();
             }
         }
+        // The egui state of the renumbered groups follows at once, before anything of this pass is drawn (review of
+        // #426, round 2).
+        self.renumber_ui(ctx);
+    }
+
+    /// The egui state kept under a pane's number follows the diagrams gone since the last call
+    /// ([`crate::views::renumber_ui_state`]).
+    pub fn renumber_ui(&mut self, ctx: &egui::Context) {
+        for (before, gone) in std::mem::take(&mut self.pane_renumbers) {
+            crate::views::renumber_ui_state(ctx, &before, gone);
+        }
     }
 
     /// The ribbon's check on a pane's button: shown docked or floating — an
@@ -2859,6 +2870,8 @@ impl App {
                 if self.docks[host].auto_hidden() {
                     self.docks[host].request_show();
                 }
+                // Into an outside window: it comes forward, so the new diagram is seen (#434).
+                self.outside.bring_forward(host, self.docks[host].place);
             }
             Command::RemoveDiagram(p) => self.remove_diagram(p),
             Command::ActivatePane(p) => self.panes.activate(p),

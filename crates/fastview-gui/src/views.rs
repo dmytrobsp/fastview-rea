@@ -36,9 +36,8 @@ impl App {
     /// hides. Call before the central view.
     pub fn diagram_panes(&mut self, ctx: &egui::Context) {
         use crate::docking::Place;
-        for (before, gone) in std::mem::take(&mut self.pane_renumbers) {
-            renumber_ui_state(ctx, &before, gone);
-        }
+        // A removal outside `run_deferred` (the tests'): its egui state follows here.
+        self.renumber_ui(ctx);
         self.pane_canvas.clear();
         self.drop_targets.clear();
         self.pane_tab_rects.clear();
@@ -763,7 +762,7 @@ impl App {
         };
         let at = egui::pos2(if by_right { r.max.x } else { r.min.x }, if by_bottom { r.max.y } else { r.min.y });
         let resp = egui::Window::new(pane_name(v.front))
-            .id(floating_pane_id(unit))
+            .id(floating_pane_id(self.insts[unit].uid))
             .title_bar(false)
             .interactable(!self.modal_up)
             .resizable(false)
@@ -1358,7 +1357,7 @@ impl App {
         let Some(drag) = egui::DragAndDrop::payload::<crate::lanes::ChanDrag>(ctx) else { return };
         // The window under the pointer takes the drop: not a diagram that a
         // floating or slid-out window lies over (clone).
-        let panes: Vec<PaneId> = self.docks.ids().collect();
+        let panes = self.pane_keys();
         // Nor one an outside window lies over (#156: that window's diagram takes it, `outside_channel_drop`).
         let over = pos.filter(|p| rect.contains(*p) && !ctx.layer_id_at(*p).is_some_and(|l| l != ui.layer_id() && is_pane_window_layer(l, &panes)) && !self.over_outside(ctx, *p));
         let Some(_) = over else { return };
@@ -1739,11 +1738,14 @@ impl App {
         // (clone, #173; the dialogs' base units gave 21 / 26).
         let row_h = grid_row_h();
         let ukey = self.insts[pane].uid;
+        // The rows' state (selection, focus, the block's edit and list, the open groups) by the diagram's own grid,
+        // not by the chain of the group's ids: a renumbered group keeps it (#426).
+        let gid = char_grid_id(ukey);
         // Rows edge to edge (VM: a 17 px pitch).
         ui.spacing_mut().item_spacing.y = 0.0;
         let line = egui::Stroke::new(1.0f32, crate::theme::BORDER);
-        let sel_id = ui.id().with("fv_grid_sel");
-        let focus_id = ui.id().with("fv_grid_focus");
+        let sel_id = gid.with("fv_grid_sel");
+        let focus_id = gid.with("fv_grid_focus");
         // The rebuild selects «Тип блока» (`0x407750`).
         let selected: egui::Id = ui.data(|d| d.get_temp(sel_id)).unwrap_or(sel_id.with("type"));
         let focused = ui.data(|d| d.get_temp::<bool>(focus_id)).unwrap_or(false);
@@ -1787,10 +1789,10 @@ impl App {
         let prev = self.plane(pane).block_idx;
         let names: Vec<String> = self.plane(pane).library.blocks.iter().map(|b| crate::app::block_label(&b.name)).collect();
         let shown = self.plane(pane).block_text.clone().or_else(|| names.get(prev).cloned()).unwrap_or_default();
-        let combo = ui.interact(vr, ui.id().with("fv_grid_type_value"), egui::Sense::click());
+        let combo = ui.interact(vr, gid.with("fv_grid_type_value"), egui::Sense::click());
         // «Тип блока» stepped by ↓ / ↑ (below): its in-place edit, the text
         // selected, until Enter, Esc or a click; holds the text before.
-        let type_edit_id = ui.id().with("fv_grid_type_edit");
+        let type_edit_id = gid.with("fv_grid_type_edit");
         let type_edit: Option<Option<String>> = ui.data(|d| d.get_temp(type_edit_id));
         let at_text = egui::pos2(vr.left() + 4.0, vr.center().y);
         let font12 = egui::FontId::proportional(crate::dpi::font(12.0));
@@ -1802,7 +1804,7 @@ impl App {
         } else {
             ui.painter().with_clip_rect(vr).text(at_text, egui::Align2::LEFT_CENTER, &shown, font12, TEXT);
         }
-        let list_id = ui.id().with("fv_grid_type_list");
+        let list_id = gid.with("fv_grid_type_list");
         if selected == type_key {
             // A 15 px drop-down button: `sunken`, `pressed` under the pointer, a flat arrow.
             let bt = egui::Rect::from_min_max(egui::pos2(vr.right() - crate::dpi::s(15.0), vr.top()), vr.max);
@@ -1852,7 +1854,7 @@ impl App {
             let c = self.plane(pane);
             if let Some(blk) = c.library.blocks.get(c.block_idx) {
                 let b = c.block_idx;
-                ui.data_mut(|d| (0..blk.characteristics.len()).for_each(|ci| d.remove::<bool>(ui.id().with(("fv_grid_open", b, ci)))));
+                ui.data_mut(|d| (0..blk.characteristics.len()).for_each(|ci| d.remove::<bool>(gid.with(("fv_grid_open", b, ci)))));
             }
         }
         let b = self.plane(pane).block_idx;
@@ -1865,7 +1867,7 @@ impl App {
             .unwrap_or_default();
         let (mut changed, mut vis_changed) = (false, false);
         for (ci, name, params) in &groups {
-            let open_id = ui.id().with(("fv_grid_open", b, *ci));
+            let open_id = gid.with(("fv_grid_open", b, *ci));
             let open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(true);
             let (r, _) = row(ui, sel_id.with(("group", *ci)), name, true, crate::dpi::s(22.0), true);
             order.push((sel_id.with(("group", *ci)), GridRow::Group(open_id, open, *ci)));
@@ -1884,7 +1886,7 @@ impl App {
             // The grid drops a double-click on a group row (`0x407640`): the
             // second click of a pair does nothing.
             let once = |r: egui::Response| r.clicked() && !r.double_clicked();
-            if once(ui.interact(toggle.expand(2.0), ui.id().with(("fv_grid_tg", b, *ci)), egui::Sense::click())) {
+            if once(ui.interact(toggle.expand(2.0), gid.with(("fv_grid_tg", b, *ci)), egui::Sense::click())) {
                 ui.data_mut(|d| d.insert_temp(open_id, !open));
             }
             if select.get() == Some(sel_id.with(("group", *ci))) {
@@ -1905,7 +1907,7 @@ impl App {
                     ui.painter().line_segment([egui::pos2(bx.left() + 5.0, bx.bottom() - 3.0), egui::pos2(bx.right() - 2.5, bx.top() + 2.5)], tick);
                 }
                 let value_area = egui::Rect::from_min_max(egui::pos2(r.left() + name_w, r.top()), r.max);
-                if once(ui.interact(value_area, ui.id().with(("fv_grid_vis", b, *ci)), egui::Sense::click())) {
+                if once(ui.interact(value_area, gid.with(("fv_grid_vis", b, *ci)), egui::Sense::click())) {
                     st.visible = !st.visible;
                     vis_changed = true;
                     touched = true;
@@ -2266,37 +2268,38 @@ fn float_edges(ui: &mut egui::Ui, unit: PaneId, r: egui::Rect, min: egui::Vec2) 
     out
 }
 
-/// The egui window id of a floating group's mini-frame.
-fn floating_pane_id(unit: PaneId) -> egui::Id {
-    egui::Id::new(("fv_floating_pane", unit))
+/// The egui window id of a floating group's mini-frame, by its head diagram's
+/// [`crate::diaginst::DiagramInst::uid`] (`key`): a renumber leaves it alone (#426).
+pub(crate) fn floating_pane_id(key: u64) -> egui::Id {
+    egui::Id::new(("fv_floating_pane", key))
 }
 
-/// The layer a floating group's window is on.
-pub fn floating_pane_layer(unit: PaneId) -> egui::LayerId {
-    egui::LayerId::new(egui::Order::Middle, floating_pane_id(unit))
+/// The layer a floating group's window is on (`key` its head diagram's uid).
+pub fn floating_pane_layer(key: u64) -> egui::LayerId {
+    egui::LayerId::new(egui::Order::Middle, floating_pane_id(key))
 }
 
-/// The floating group of `panes` (every pane, [`crate::docking::Docks::ids`]) whose window `l` is.
-pub fn floating_pane_unit(l: egui::LayerId, panes: &[PaneId]) -> Option<PaneId> {
-    panes.iter().copied().find(|&u| l == floating_pane_layer(u))
+/// The floating group of `panes` (every pane with its diagram's uid, [`App::pane_keys`]) whose window `l` is.
+pub fn floating_pane_unit(l: egui::LayerId, panes: &[(PaneId, u64)]) -> Option<PaneId> {
+    panes.iter().find(|&&(_, k)| l == floating_pane_layer(k)).map(|&(u, _)| u)
 }
 
 /// Whether `l` is a floating pane's window (an ordinary tool window, not a
-/// dialog); `panes` every pane.
-pub fn is_floating_pane_layer(l: egui::LayerId, panes: &[PaneId]) -> bool {
+/// dialog); `panes` every pane ([`App::pane_keys`]).
+pub fn is_floating_pane_layer(l: egui::LayerId, panes: &[(PaneId, u64)]) -> bool {
     floating_pane_unit(l, panes).is_some()
 }
 
 /// A foreground layer that is pane chrome, no menu: the caption buttons' row and a slid-out pane's divider; `panes`
-/// every pane.
-pub fn is_pane_chrome_layer(l: egui::LayerId, panes: &[PaneId]) -> bool {
-    l.id == egui::Id::new("fv_caption_buttons") || panes.iter().any(|&u| l.id == egui::Id::new(("fv_slide_div", u)))
+/// every pane ([`App::pane_keys`]).
+pub fn is_pane_chrome_layer(l: egui::LayerId, panes: &[(PaneId, u64)]) -> bool {
+    l.id == egui::Id::new("fv_caption_buttons") || panes.iter().any(|&(u, _)| l.id == egui::Id::new(("fv_slide_div", u)))
 }
 
-/// The group of `panes` (every pane) whose slid-out window `l` is (it lies over the view like a
+/// The group of `panes` (every pane, [`App::pane_keys`]) whose slid-out window `l` is (it lies over the view like a
 /// floating one).
-pub fn slid_pane_unit(l: egui::LayerId, panes: &[PaneId]) -> Option<PaneId> {
-    panes.iter().copied().find(|&u| [slid_order(false), slid_order(true)].into_iter().any(|o| l == egui::LayerId::new(o, egui::Id::new(("fv_slide", u)))))
+pub fn slid_pane_unit(l: egui::LayerId, panes: &[(PaneId, u64)]) -> Option<PaneId> {
+    panes.iter().map(|&(u, _)| u).find(|&u| [slid_order(false), slid_order(true)].into_iter().any(|o| l == egui::LayerId::new(o, egui::Id::new(("fv_slide", u)))))
 }
 
 /// The order a slid-out pane's window is drawn in: over the view; under a
@@ -2312,12 +2315,12 @@ fn slid_order(modal: bool) -> egui::Order {
 
 /// Whether `l` is a floating group's window or a slid-out one's (a pane's own
 /// window, over the view).
-pub fn is_pane_window_layer(l: egui::LayerId, panes: &[PaneId]) -> bool {
+pub fn is_pane_window_layer(l: egui::LayerId, panes: &[(PaneId, u64)]) -> bool {
     is_floating_pane_layer(l, panes) || is_slid_pane_layer(l, panes)
 }
 
 /// Whether `l` is a slid-out auto-hidden group's window; `panes` every pane.
-pub fn is_slid_pane_layer(l: egui::LayerId, panes: &[PaneId]) -> bool {
+pub fn is_slid_pane_layer(l: egui::LayerId, panes: &[(PaneId, u64)]) -> bool {
     slid_pane_unit(l, panes).is_some()
 }
 
@@ -2337,8 +2340,8 @@ fn drop_takes(d: &crate::app::Doc, k: ChanKey, kind: Pane) -> bool {
     }
 }
 
-/// The name of diagram `p` (#156, decision 14): its type's title, a copy's number after it («Векторна діаграма 2»;
-/// the first copy is the second diagram, and numbers are never reused).
+/// The name of diagram `p` (#156, decision 14): its type's title, and from №2 on its number after it («Векторна
+/// діаграма 2»). The numbers are always 1…N: a close renumbers the later diagrams, and their names follow (#426).
 pub(crate) fn pane_name(p: PaneId) -> String {
     if p.n == 0 {
         pane_title(p.kind)
@@ -3019,6 +3022,24 @@ mod pane_tests {
         renumber_ui_state(&ctx, &before, v(1));
         let get = |p: PaneId| ctx.data(|d| d.get_temp::<[bool; 2]>(id(p)));
         assert_eq!((get(v(1)), get(v(2)), get(PaneId::CIRCLE)), (Some([false, true]), None, Some([true, true])));
+    }
+
+    /// Review of #426 round 2, Minor 1: the egui state a group keeps under its number follows at once, in the pass
+    /// that removes the diagram, before anything is drawn.
+    #[test]
+    fn a_removal_carries_the_ui_state_at_once() {
+        let ctx = egui::Context::default();
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
+        let id = |p: PaneId| egui::Id::new(("fv_float_anchor", p));
+        ctx.data_mut(|d| d.insert_temp(id(v3), [true, true]));
+        app.close_diagram(&ctx, v2);
+        for _ in 0..4 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| app.run_deferred(ctx));
+        }
+        assert!(app.pane_renumbers.is_empty());
+        assert_eq!(ctx.data(|d| (d.get_temp::<[bool; 2]>(id(v2)), d.get_temp::<[bool; 2]>(id(v3)))), (Some([true, true]), None));
     }
 
     /// A diagram's «×» removes it while another of its type shows (#156, #426): once the frame is over it is gone

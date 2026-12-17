@@ -5,7 +5,7 @@
 //! viewport shown from the main window's pass, a full window (#423: not owned, its own taskbar button grouped with
 //! the program's, minimised, maximised and snapped on its own, under the main window when that is activated, closed
 //! with the program), with the system's title bar only, white whatever the Windows theme. A double click on that
-//! title bar docks it back where it was docked; its ✕ (and Alt+F4) hides the diagram, or removes a copy. Where outside windows are not made (Linux,
+//! title bar docks it back where it was docked; its ✕ (and Alt+F4) closes its front diagram as the diagram's ✕ does (#426). Where outside windows are not made (Linux,
 //! macOS, an embedded viewport, a window that could not be made) a floating group stays in a window drawn inside the
 //! main one ([`Place::Floating`]).
 //!
@@ -586,6 +586,11 @@ pub struct Outside {
     lost_since: Option<f64>,
     /// How many times the main window was raised above the outside windows ([`raise_main`]).
     pub raised: u32,
+    /// The groups whose windows are to come forward at their next pass ([`Outside::bring_forward`]).
+    raise: Vec<PaneId>,
+    /// Tests: the groups whose windows came forward, in order.
+    #[cfg(test)]
+    pub brought: Vec<PaneId>,
 }
 
 impl Outside {
@@ -628,6 +633,16 @@ impl Outside {
         self.groups.iter().find(|g| g.token == token).map(|g| g.head)
     }
 
+    /// A diagram was added to group `head` (#434): when the group lives in an outside window, that window comes
+    /// forward at its next pass — restored if it is minimised and put above the main window, without taking the
+    /// focus — so the new diagram is seen. A group docked, floating or auto-hidden in the main window needs nothing
+    /// (an auto-hidden one slides out by itself).
+    pub(crate) fn bring_forward(&mut self, head: PaneId, place: Place) {
+        if place == Place::Outside && !self.raise.contains(&head) {
+            self.raise.push(head);
+        }
+    }
+
     /// Diagram `gone` has closed and its type's later diagrams moved down one number (#426): every pane named here
     /// follows its diagram, so each window keeps its own group (its token, its place on the screen). A group that
     /// `gone` headed is named by another of its panes; a group of `gone` alone goes, and its window with it.
@@ -642,6 +657,7 @@ impl Outside {
         self.groups.retain(|g| !g.members.is_empty());
         list(&mut self.shown);
         list(&mut self.shown_before);
+        list(&mut self.raise);
         self.queued = self.queued.iter().filter_map(|(p, ev)| f(*p).map(|q| (q, ev.renumbered(gone)))).collect();
         for l in &mut self.lists {
             l.head = l.head.and_then(f);
@@ -1014,9 +1030,13 @@ impl App {
                 b
             }
         };
+        let raise = self.outside.raise.iter().position(|&h| h == head).map(|i| self.outside.raise.remove(i)).is_some();
         #[cfg(test)]
         if self.outside.child.is_some() {
             self.stand_in_pass(ctx, v, id, &builder);
+            if raise {
+                self.outside.brought.push(head);
+            }
             return;
         }
         win::set_ctx(ctx);
@@ -1068,6 +1088,9 @@ impl App {
             Some(_) => {
                 if let Some(before) = before {
                     win::adopt(token, &before);
+                }
+                if raise {
+                    win::bring_forward(token);
                 }
             }
         }
@@ -1271,6 +1294,9 @@ impl App {
             self.outside_close_menus(&gone);
         }
         self.outside.groups.retain(|g| shown.contains(&g.head));
+        // A window to bring forward whose group is no longer outside: nothing to do.
+        let docks = &self.docks;
+        self.outside.raise.retain(|h| docks.ids().any(|u| u == *h) && docks[*h].place == Place::Outside);
         let tokens: Vec<u64> = self.outside.groups.iter().map(|g| g.token).collect();
         self.outside.builders.retain(|(t, _)| tokens.contains(t));
         self.outside.lists.retain(|l| l.head.is_some_and(|h| shown.contains(&h)));
@@ -1509,6 +1535,19 @@ mod win {
                 }
             }
         });
+    }
+
+    /// Outside window `token` forward, not activated (#434): restored when minimised (to its last size and place),
+    /// then above the main window.
+    pub fn bring_forward(token: u64) {
+        let Some(h) = hwnd_of(token) else { return };
+        // SAFETY: our own outside window; its show state and its place in the z-order change, the focus does not.
+        unsafe {
+            if wm::IsIconic(h as HWND) != 0 {
+                wm::ShowWindow(h as HWND, wm::SW_SHOWNOACTIVATE);
+            }
+            wm::SetWindowPos(h as HWND, wm::HWND_TOP, 0, 0, 0, 0, wm::SWP_NOMOVE | wm::SWP_NOSIZE | wm::SWP_NOACTIVATE);
+        }
     }
 
     /// The main window above the outside windows, not activated (its owned windows, the system dialogs, with it).
@@ -2136,6 +2175,7 @@ mod win {
     pub fn prune(_: &[u64]) {}
     pub fn enable_all(_: bool) {}
     pub fn raise_main() {}
+    pub fn bring_forward(_: u64) {}
     pub fn outside_active() -> bool {
         false
     }
@@ -2354,7 +2394,7 @@ mod tests {
         assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside);
         let spot = w.app.docks[PaneId::VECTOR].spot;
         assert!(w.app.dock_rects.at(PaneId::VECTOR).is_none(), "no longer docked");
-        let float = w.ctx.memory(|m| m.area_rect(super::super::floating_pane_id(PaneId::VECTOR)));
+        let float = w.ctx.memory(|m| m.area_rect(super::super::floating_pane_id(w.app.insts[PaneId::VECTOR].uid)));
         assert!(float.is_some(), "the embedded fallback: an in-window float");
         w.app.outside.push(PaneId::VECTOR, Ev::DockBack);
         w.idle(2);
@@ -2365,7 +2405,7 @@ mod tests {
     /// Decision 4, #426: the ✕ (or Alt+F4) of an outside window closes its front diagram as the diagram's ✕ does: the
     /// type's only diagram hides — the next tab comes to the front, the window stays — and one of several goes.
     #[test]
-    fn the_close_button_hides_the_first_and_removes_a_copy() {
+    fn the_close_button_closes_the_front_diagram() {
         let mut w = W::new(true, false);
         w.double_click_caption(PaneId::VECTOR);
         let shown = front(&w.app, PaneId::VECTOR).expect("a front tab");
@@ -2386,7 +2426,7 @@ mod tests {
         w.idle(1);
         assert!(!w.app.panes.visible(copy), "hidden at once");
         w.idle(3);
-        assert!(!w.app.docks.ids().any(|u| u == copy) && w.app.insts.get(copy).is_none(), "the copy is gone (RemoveCopy, once the frame is over)");
+        assert!(!w.app.docks.ids().any(|u| u == copy) && w.app.insts.get(copy).is_none(), "the copy is gone (RemoveDiagram, once the frame is over)");
     }
 
     /// Decision 10: while a dialog of ours is up the outside windows stay where they are (and are disabled): what
@@ -2439,7 +2479,7 @@ mod tests {
         w.app.outside.failed = true;
         w.idle(1);
         assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.docks[PaneId::VECTOR].float_rect), (Place::Floating, rect));
-        assert!(w.ctx.memory(|m| m.area_rect(super::super::floating_pane_id(PaneId::VECTOR))).is_some());
+        assert!(w.ctx.memory(|m| m.area_rect(super::super::floating_pane_id(w.app.insts[PaneId::VECTOR].uid))).is_some());
     }
 
     /// Decision 8: the program's shortcuts run on an outside window's input (Ctrl+C as egui-winit sends it).
@@ -2821,6 +2861,25 @@ mod tests {
         assert_eq!(w.app.insts[c1].uid, u2);
         assert_eq!(w.app.docks.host(c1), c1);
         assert_eq!(w.app.outside.token_of(c1), Some(token), "the same window");
+    }
+
+    /// #434: a diagram added into a group in an outside window brings that window forward (restored if minimised,
+    /// above the main window, the focus left alone: Windows-only calls, not made here) at its next pass, once; a
+    /// group docked in the main window asks nothing.
+    #[test]
+    fn a_new_diagram_brings_its_outside_window_forward() {
+        let mut w = W::new(true, true);
+        w.double_click_caption(PaneId::VECTOR);
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside);
+        w.app.dispatch(Command::AddCopy(Pane::Vector));
+        w.idle(2);
+        assert_eq!(w.app.outside.brought, [PaneId::VECTOR], "once");
+        assert_eq!(w.app.docks.host(PaneId { kind: Pane::Vector, n: 1 }), PaneId::VECTOR);
+        w.app.dispatch(Command::AddCopy(Pane::Frequency));
+        assert!(w.app.outside.raise.is_empty(), "a docked group asks nothing");
+        w.idle(2);
+        assert_eq!(w.app.outside.brought, [PaneId::VECTOR]);
+        assert!(w.app.outside.raise.is_empty());
     }
 
     /// #426: a renumber keeps every outside window on its own diagram: №2 and №3, each alone in an outside window;

@@ -2233,7 +2233,7 @@ impl App {
         // it: a floating or slid-out pane's window over the view (its
         // caption, tab strip, toolbar; a diagram of it takes the drop as a
         // pane's) leaves the lane out (clone).
-        let panes: Vec<crate::app::PaneId> = self.docks.ids().collect();
+        let panes = self.pane_keys();
         // An outside diagram window over the view is one too (#156).
         let cover = self.outside_cover(&ctx);
         let over_float = |p: Pos2| ctx.layer_id_at(p).is_some_and(|l| crate::views::is_pane_window_layer(l, &panes)) || cover.iter().any(|r| r.contains(p));

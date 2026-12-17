@@ -694,7 +694,8 @@ with several diagrams of one type (#156; the design: [design/2026-12-14-floating
   (an auto-hidden group's never checks, as before); a click never hides one. The narrow ribbon's «Діаграми» drop-down
   holds the same four buttons with the same rule. A new diagram is clean — the default options and view, the default
   characteristic state, no channel chosen for any record, the visors followed — not a copy of another's state; it opens
-  as a tab after the type's last one in №1's group. The diagrams of a type are numbered №1…№N with no gaps, and the names
+  as a tab after the type's last one in №1's group; when that group is in an outside window, the window comes forward —
+  restored if minimised and put above the main window, without taking the focus — so the new diagram is seen (#434). The diagrams of a type are numbered №1…№N with no gaps, and the names
   follow the numbers («Векторна діаграма» for №1, «Векторна діаграма 2», …): a new one takes N + 1, and a closed one's
   later diagrams move down one number, each keeping its own state, place, window and tab. All diagrams are equal in use:
   the «✕», the pane menu's «Сховати» and an outside window's «✕» close any diagram the same way; the type's only
@@ -703,8 +704,9 @@ with several diagrams of one type (#156; the design: [design/2026-12-14-floating
   differential diagram its library, block and characteristics. The record's saved choice — its diagram flags and pairs,
   edited by the «Канали» dialog's columns and kept in its `.set` — belongs to diagram №1, whichever diagram holds that
   number, as do its options, block and the workspace's place: when №1 closes, the new №1's own choice becomes the
-  choice of each record it has shown (a record whose choice changes is marked modified), its options and block the
-  active record's; a record it never showed keeps its own saved choice, unmodified, and the new №1 shows that. The others'
+  choice of each record it has shown (a record whose choice changes is marked modified), and its options and block the
+  active record's when it has shown that one; a record it never showed keeps its own saved choice, options and block,
+  unmodified, and the new №1 takes them, as on an activation. The others'
   choices belong to them and never mark a record modified or reach its file. In the channel context menu «Відображати на
   … діаграмі» stays one item while the type has one diagram; with several it is a submenu listing each diagram by name
   with a check for the selected channels, and a pick changes only that diagram's choice (№1's is the record's flag); the

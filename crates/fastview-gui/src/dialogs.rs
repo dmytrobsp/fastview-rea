@@ -1890,7 +1890,7 @@ fn message_icon(p: &egui::Painter, r: Rect, icon: MsgIcon) {
 /// A floating diagram pane is a Middle window too but no dialog: in the
 /// original it is an ordinary tool window and the frame keeps working;
 /// `panes` every pane ([`crate::docking::Docks::ids`]).
-pub fn window_up(ctx: &egui::Context, panes: &[crate::app::PaneId]) -> bool {
+pub fn window_up(ctx: &egui::Context, panes: &[(crate::app::PaneId, u64)]) -> bool {
     // A backdrop shown in the last pass counts too, whatever its order (a
     // message box over a dialog sits above the Middle windows).
     let pass = ctx.cumulative_pass_nr();
