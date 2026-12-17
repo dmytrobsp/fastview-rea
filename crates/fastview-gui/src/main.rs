@@ -3030,7 +3030,7 @@ mod window_tests {
         w.idle(3);
         assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
         assert!(!w.app.modal_up, "a floating pane is no dialog");
-        let win = w.ctx.memory(|m| m.area_rect(egui::Id::new(("fv_floating_pane", PaneId::VECTOR)))).expect("the floating window");
+        let win = w.ctx.memory(|m| m.area_rect(views::floating_pane_id(w.app.insts[PaneId::VECTOR].uid))).expect("the floating window");
         // The view takes input beside the window.
         let free = [Pos2::new(700.0, 470.0), Pos2::new(700.0, 330.0), Pos2::new(420.0, 470.0), Pos2::new(560.0, 330.0), Pos2::new(250.0, 600.0)]
             .into_iter()
@@ -7892,7 +7892,7 @@ mod window_tests {
         w.run(vec![ev(at, true), ev(at, false)]);
         w.idle(3);
         assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
-        let id = egui::Id::new(("fv_floating_pane", PaneId::VECTOR));
+        let id = views::floating_pane_id(w.app.insts[PaneId::VECTOR].uid);
         let win = |w: &Win| w.ctx.memory(|m| m.area_rect(id)).expect("the floating window");
         let (caption, tab) = (Pos2::new(win(&w).left() + 60.0, win(&w).top() + 10.0), w.app.pane_tab_rects.iter().find(|(p, _)| *p == PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the circle tab"));
         let shown = win(&w);
@@ -8265,7 +8265,7 @@ mod window_tests {
                 d.chans[0].on_vector = false;
             }
             let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
-            let win = w.ctx.memory(|m| m.area_rect(egui::Id::new(("fv_floating_pane", PaneId::VECTOR)))).expect("the floating window");
+            let win = w.ctx.memory(|m| m.area_rect(views::floating_pane_id(w.app.insts[PaneId::VECTOR].uid))).expect("the floating window");
             let to = if onto_diagram {
                 let v = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the floating vector diagram").1;
                 Pos2::new(freq.left() + 60.0, v.center().y)
