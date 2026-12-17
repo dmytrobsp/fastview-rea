@@ -684,12 +684,7 @@ impl App {
         // record's channels and pairs (#156).
         let serial = d.serial;
         for (old, new) in d.set_codepage(cp) {
-            for i in self.insts.values_mut() {
-                if i.opts.vec_angle_ref.as_deref() == Some(old.as_str()) {
-                    i.opts.vec_angle_ref = Some(new.clone());
-                }
-            }
-            self.rename_in_copies(serial, &old, &new);
+            self.rename_on_diagrams(serial, &old, &new);
         }
     }
 

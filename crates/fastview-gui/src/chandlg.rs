@@ -905,7 +905,7 @@ impl App {
         }
         let mut open = true;
         let mut alert: Option<&'static str> = None;
-        // The renames committed in this pass, (old, new): every copy's choice follows them.
+        // The renames committed in this pass, (old, new): what names the channel on the diagrams follows them.
         let mut renamed: Vec<(String, String)> = Vec::new();
         crate::dialogs::dlg(ctx, tr("chan-title")).tool().margin(0.0)
             .collapsible(false)
@@ -1089,9 +1089,8 @@ impl App {
                 });
                 });
             });
-        let serial = self.docs[ai].serial;
         for (old, new) in renamed {
-            self.rename_in_copies(serial, &old, &new);
+            self.rename_channel(ai, &old, &new);
         }
         if let Some(m) = alert {
             self.dlg.push_alert(tr(m));
@@ -1843,6 +1842,44 @@ mod ui_tests {
         h.app.dlg.channels.as_mut().unwrap().rename.as_mut().unwrap().1 = "Qa2".into();
         h.click(ch_cell(h.ch_origin(), Some(2), 0));
         check(&mut h, "Qa2");
+    }
+
+    /// A channel renamed in «Канали» — by Enter or by a press elsewhere — stays in diagram №1's pairs (the record's
+    /// own R/X and differential pairs) and in every diagram's vector angle reference, №1's and a copy's, as after a
+    /// code page switch. Before, the record's pairs naming it were dropped and the angle references named no channel.
+    #[test]
+    fn a_rename_in_the_channels_dialog_keeps_no1s_pairs_and_the_angle_references() {
+        use crate::app::{Pane, PaneId};
+        use crate::diagram::ChanPair;
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        let mut h = Harness::new();
+        let (a, b) = (h.app.docs[0].osc.analog[0].id.clone(), h.app.docs[0].osc.analog[1].id.clone());
+        let v = h.app.add_copy(Pane::Vector);
+        let d = &mut h.app.docs[0];
+        (d.rx_pairs, d.dif_pairs) = (vec![ChanPair::new(a.clone(), b.clone())], vec![ChanPair::new(b.clone(), a.clone())]);
+        for p in [PaneId::VECTOR, v] {
+            h.app.opts_mut(p).vec_angle_ref = Some(a.clone());
+        }
+        let check = |h: &Harness, name: &str| {
+            let d = &h.app.docs[0];
+            assert_eq!(d.osc.analog[0].id, name);
+            assert_eq!((d.rx_pairs.clone(), d.dif_pairs.clone()), (vec![ChanPair::new(name, b.clone())], vec![ChanPair::new(b.clone(), name)]), "{name}: №1's pairs");
+            for p in [PaneId::VECTOR, v] {
+                assert_eq!(h.app.opts(p).vec_angle_ref.as_deref(), Some(name), "{name}: {p:?}'s angle reference");
+            }
+        };
+        h.app.dispatch(Command::ChannelsDialog);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        h.click(ch_cell(h.ch_origin(), Some(0), 0));
+        h.app.dlg.channels.as_mut().unwrap().rename.as_mut().unwrap().1 = "Qa1".into();
+        h.frame(vec![key(egui::Key::Enter)]);
+        h.frame(vec![]);
+        check(&h, "Qa1");
+        h.click(ch_cell(h.ch_origin(), Some(0), 0));
+        h.app.dlg.channels.as_mut().unwrap().rename.as_mut().unwrap().1 = "Qa2".into();
+        h.click(ch_cell(h.ch_origin(), Some(2), 0));
+        check(&h, "Qa2");
     }
 
     const NONE: egui::Modifiers = egui::Modifiers::NONE;

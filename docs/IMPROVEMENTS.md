@@ -721,6 +721,12 @@ with several diagrams of one type (#156; the design:
   №1, then each other shown diagram of the type, each on its own page. Only №1 is remembered between runs: after a
   restart there is one diagram of each type. Reason: the maintainer's request (#156, decisions 11–19) and the
   maintainer's test of the 0.9.0 build and further answers (#426).
+- **A renamed channel keeps its place on every diagram (#156).** A rename in a channel's lane or in «Каналы» left
+  the diagrams' references to it on the old name: the differential / R-X pairs naming it were dropped (the painters'
+  purge, as the original's `0x4554e0` / `0x455210`) and the vector diagrams' angle reference named no channel. Ours
+  now carries every one of them to the new name, as «Кодировка» does (#7): the record's own pairs (diagram №1's), the
+  angle reference of every vector diagram, and each other diagram's channels and pairs. Reason: the channel is the
+  same, only its name changed; and all diagrams are equal in use.
 - **Diagram windows outside the main window (Windows, #156).** The original's diagram can float only in a mini-frame
   inside the program's window. Ours: a diagram is docked (or auto-hidden) or **outside**, a window of its own with the
   system title bar showing the diagram's name and no caption of ours. Since the maintainer's test of the 0.9.0 build

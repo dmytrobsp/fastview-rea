@@ -2758,9 +2758,9 @@ impl App {
             let old = std::mem::replace(&mut d.osc.analog[i].id, new.clone());
             d.mark_alias(key, !text.is_empty());
             d.comments = recs.iter().map(|r| d.comment_of(r)).collect();
-            // Every copy keeps showing it under its new name (#156: all diagrams equal).
-            let serial = d.serial;
-            self.rename_in_copies(serial, &old, &new);
+            // Every diagram keeps it under its new name: №1's pairs, the angle references, the copies' choices
+            // (#156: all diagrams equal).
+            self.rename_channel(ai, &old, &new);
         }
         self.docs[ai].set.modified = true;
         // The rename `0x465df0` ends in the refresh-all (`0x46607c`).
@@ -6147,6 +6147,33 @@ mod menu_tests {
         assert!(h.app.shown(v).unwrap().analog(0), "the vector copy still shows it");
         let pairs: Vec<(String, String)> = h.app.choice_mut(c).unwrap().rx_pairs.iter().map(|p| (p.a.clone(), p.b.clone())).collect();
         assert_eq!(pairs, [(new, b)], "the circle copy's pair names it");
+    }
+
+    /// A channel renamed in its lane stays in diagram №1's pairs (the record's own R/X and differential pairs) and
+    /// in every diagram's vector angle reference, №1's and a copy's, as after a code page switch. Before, the
+    /// record's pairs naming it were dropped and the angle references named no channel.
+    #[test]
+    fn a_lane_rename_keeps_no1s_pairs_and_the_angle_references() {
+        use crate::app::{Pane, PaneId};
+        use crate::diagram::ChanPair;
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let (a, b) = (h.doc().osc.analog[0].id.clone(), h.doc().osc.analog[1].id.clone());
+        let v = h.app.add_copy(Pane::Vector);
+        let d = h.app.active_doc_mut().unwrap();
+        (d.rx_pairs, d.dif_pairs) = (vec![ChanPair::new(a.clone(), b.clone())], vec![ChanPair::new(b.clone(), a.clone())]);
+        for p in [PaneId::VECTOR, v] {
+            h.app.opts_mut(p).vec_angle_ref = Some(a.clone());
+        }
+        open_rename(&mut h, 0);
+        h.frame(vec![]);
+        type_and_enter(&mut h, "Qz");
+        let new = "Qz".to_string();
+        assert_eq!(h.doc().osc.analog[0].id, new);
+        assert_eq!((h.doc().rx_pairs.clone(), h.doc().dif_pairs.clone()), (vec![ChanPair::new(new.clone(), b.clone())], vec![ChanPair::new(b, new.clone())]), "№1's pairs");
+        for p in [PaneId::VECTOR, v] {
+            assert_eq!(h.app.opts(p).vec_angle_ref.as_deref(), Some(new.as_str()), "{p:?}'s angle reference");
+        }
     }
 
     /// End puts the caret after the name: the typed text is appended.

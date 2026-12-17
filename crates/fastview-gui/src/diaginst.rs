@@ -464,18 +464,43 @@ impl App {
         }
     }
 
-    /// Channel `old` of record `serial` is now called `new` (a rename in its lane or in «Канали», a code page
-    /// switch): every copy's choice of it and the pairs naming it follow ([`ChanChoice::rename`]), so it keeps its
-    /// place on each copy.
-    pub fn rename_in_copies(&mut self, serial: u64, old: &str, new: &str) {
+    /// Channel `old` of record `serial` is now called `new` (a code page switch, a rename): every diagram's vector
+    /// angle reference naming it, and every copy's choice of it and the pairs naming it ([`ChanChoice::rename`]),
+    /// follow, so it keeps its place on each diagram. The record's own pairs (№1's) are the caller's: the code page
+    /// switch renames them itself, a rename through [`App::rename_channel`].
+    pub fn rename_on_diagrams(&mut self, serial: u64, old: &str, new: &str) {
         if old == new {
             return;
         }
         for i in self.insts.values_mut() {
+            if i.opts.vec_angle_ref.as_deref() == Some(old) {
+                i.opts.vec_angle_ref = Some(new.to_string());
+            }
             if let Some(c) = i.chans.get_mut(&serial) {
                 c.rename(old, new);
             }
         }
+    }
+
+    /// The user renamed channel `old` of the record at `ai` to `new` (in its lane or in «Канали»): what named it on
+    /// the diagrams follows, as after a code page switch — the record's own circle / differential pairs (№1's) and,
+    /// through [`App::rename_on_diagrams`], every angle reference and every copy's choice (#156: all diagrams equal).
+    pub fn rename_channel(&mut self, ai: usize, old: &str, new: &str) {
+        let Some(d) = self.docs.get_mut(ai) else { return };
+        if old == new {
+            return;
+        }
+        let follow = |pairs: &mut Vec<crate::diagram::ChanPair>| {
+            for n in pairs.iter_mut().flat_map(|p| [&mut p.a, &mut p.b]) {
+                if n == old {
+                    *n = new.to_string();
+                }
+            }
+        };
+        follow(&mut d.rx_pairs);
+        follow(&mut d.dif_pairs);
+        let serial = d.serial;
+        self.rename_on_diagrams(serial, old, new);
     }
 
     /// The refresh-all's channel rule ([`crate::chandlg::refresh_keeps`]) over every copy's choice for the active
