@@ -520,3 +520,69 @@ fn fit_numbers_follow_the_scales_precision() {
     assert_eq!(fit_num(0.013_715_4, 0.013_715_4), "0.0137");
     assert_eq!(fit_num(2.0, 2.0), "2", "a round value stays short");
 }
+
+/// The bounding box of the straight lines drawn in `color` (the grid's frame: FRAME on screen, (50, 50, 50) on paper).
+fn lines_box(shapes: &[ClippedShape], color: Color32) -> Rect {
+    let mut r = Rect::NOTHING;
+    for c in shapes {
+        if let egui::Shape::LineSegment { points, stroke } = &c.shape {
+            if stroke.color == egui::epaint::ColorMode::Solid(color) {
+                r.extend_with(points[0]);
+                r.extend_with(points[1]);
+            }
+        }
+    }
+    r
+}
+
+/// A deep fitted view centred on a circle characteristic's edge (#424 review, Important 3): the operate fill ends on
+/// the row through the plot's centre within a pixel of the centre, where the true circle passes, on screen and on
+/// paper. The 180-point ring lay about 30 px inside there (1.5·10⁻⁴ of a 2·10⁵ px radius, between two of its points).
+#[test]
+fn a_deep_fitted_view_draws_a_circle_on_its_true_edge() {
+    let xml = r#"<blocks><block name="zf"><characteristic name="c" dimension="OHM"><circle mode="on" radius="10" xcenter="0" ycenter="0"/></characteristic></block></blocks>"#;
+    let block = fvb_core::parse_library(xml).unwrap().blocks.remove(0);
+    for (print, frame) in [(None, FRAME), (Some(3.0f32), Color32::from_rgb(50, 50, 50))] {
+        let t0 = std::time::Instant::now();
+        crate::dpi::set(96);
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
+        let pl = app.plane_mut(PaneId::CIRCLE);
+        pl.library.blocks.push(block.clone());
+        pl.block_idx = pl.library.blocks.len() - 1;
+        app.ensure_block_state(PaneId::CIRCLE);
+        // 2·10⁵ px of radius; the plot's centre on the circle at 1° (midway between two of the 180 points).
+        let upc = 10.0 * f64::from(crate::diagram::cell_px()) / 2.0e5;
+        let w = [10.0 * 1f64.to_radians().cos(), 10.0 * 1f64.to_radians().sin()];
+        let o = [-w[0] / upc, w[1] / upc];
+        let (ox, oy) = (o[0].round(), o[1].round());
+        app.insts[PaneId::CIRCLE].view = PlaneView { z: 9000.0, ox: ox as i32, oy: oy as i32, fit: Some(crate::diagram::Fit { upc: [upc, 0.0], sub: [o[0] - ox, o[1] - oy], mag: 9000.0 }), ..PlaneView::default() };
+        let ctx = egui::Context::default();
+        let mut shapes = Vec::new();
+        for t in 0..3 {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))), time: Some(f64::from(t) * 0.05), ..Default::default() };
+            shapes = with_print_scale(print, None, || ctx.run(raw, |ctx| { egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE)); }).shapes);
+        }
+        let grid = lines_box(&shapes, frame);
+        assert!(grid.is_positive(), "{print:?}: the frame");
+        let c = grid.center();
+        let (r, g, b) = crate::diagram::CHAR_PALETTE[0][2];
+        let fill = crate::theme::alpha(r, g, b, crate::diagram::FILL_ALPHA);
+        let mut edge = f32::MIN;
+        for s in &shapes {
+            let egui::Shape::Mesh(m) = &s.shape else { continue };
+            for q in m.vertices.chunks(4).filter(|q| q.len() == 4 && q[0].color == fill) {
+                let (y0, y1) = (q.iter().map(|v| v.pos.y).fold(f32::MAX, f32::min), q.iter().map(|v| v.pos.y).fold(f32::MIN, f32::max));
+                if y0 <= c.y && c.y < y1 {
+                    edge = edge.max(q.iter().map(|v| v.pos.x).fold(f32::MIN, f32::max));
+                }
+            }
+        }
+        assert!(edge > f32::MIN, "{print:?}: the fill crosses the centre's row");
+        assert!((edge - c.x).abs() <= 1.5, "{print:?}: the circle's edge at {edge}, the true one at {}", c.x);
+        // A region 2·10⁵ px across is cut to the plot's width before its frame is traced: that took over 100 s per
+        // paint in a debug build (pixel by pixel along every row), now a fraction of one.
+        assert!(t0.elapsed() < std::time::Duration::from_secs(20), "{print:?}: {:?}", t0.elapsed());
+    }
+}

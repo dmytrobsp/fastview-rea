@@ -640,6 +640,9 @@ struct CharDraw {
     pal: usize,
     op: Vec<Shape>,
     rs: Vec<Shape>,
+    /// Its index in the block, and whether it has circles or ellipses (built again finer in a fitted view).
+    ci: usize,
+    curves: bool,
 }
 
 /// Paint one region: even-odd fill (alpha 50) clipped to the region, then
@@ -663,7 +666,10 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
     // edge (a region cut off by the rows' range, not by its own border) never lands inside the clip.
     let pad = pen.ceil() as i32 + 1;
     let (y0, y1) = (clip.top().floor() as i32 - pad, clip.bottom().ceil() as i32 + pad);
-    let spans = dg::scanline_spans(rings, y0, y1);
+    // The same across: a span is cut that far past the clip, so a region far wider than the plot (a deep zoom, #424)
+    // costs the plot's width per row, not its own; the cut's synthetic edge stays outside the clip.
+    let (x0, x1) = (clip.left().floor() - pad as f32, clip.right().ceil() + pad as f32);
+    let spans: Vec<(i32, f32, f32)> = dg::scanline_spans(rings, y0, y1).into_iter().filter_map(|(y, a, b)| (b.min(x1) > a.max(x0)).then_some((y, a.max(x0), b.min(x1)))).collect();
     if let Some(fc) = fill {
         let mut mesh = egui::Mesh::default();
         for (y, a, b) in dg::region_runs(&spans) {
@@ -1428,7 +1434,7 @@ impl App {
                     _ => None,
                 };
                 let geo = in_view.as_ref().unwrap_or(geo);
-                draws.push(CharDraw { pal: ci % 9, op: geo.operate.shapes.clone(), rs: geo.reset.shapes.clone() });
+                draws.push(CharDraw { pal: ci % 9, op: geo.operate.shapes.clone(), rs: geo.reset.shapes.clone(), ci, curves: fvb_core::geom::has_curves(ch) });
             }
         }
         let _ = self.choice_mut(pane);
@@ -1613,8 +1619,22 @@ impl App {
         // Characteristics (`0x43a4a0`), last first so the first ends on top,
         // only while their extent stays under 800 px (always in a view a zoom rectangle left: they are clipped, #424).
         if let Some(ppu) = sc.ppu[0].filter(|ppu| fitted || char_ext * ppu < dg::ZOOM_RESET_PX * f64::from(dk())) {
+            // The world box the plot shows, as `char_view` measures it.
+            let wbox = (f64::from(rect.left() - origin.x) / ppu, f64::from(origin.y - rect.bottom()) / ppu, f64::from(rect.right() - origin.x) / ppu, f64::from(origin.y - rect.top()) / ppu);
             for d in draws.iter().rev() {
                 let [op, rs, fl, _] = dg::CHAR_PALETTE[d.pal];
+                // A fitted view can be deep: its circles and ellipses are flattened for this view and scale, within a
+                // quarter of a point of the true curve where they meet the plot (#424 review; the usual 180 points are
+                // many pixels off there).
+                let fine = (fitted && d.curves)
+                    .then(|| {
+                        let cs = self.plane(pane);
+                        let ch = cs.library.blocks.get(b)?.characteristics.get(d.ci)?;
+                        let st = cs.chars.get(&(b, d.ci))?;
+                        Some(fvb_core::geom::build_geometry_fine(ch, &st.figs, Some(wbox), Some(0.25 / ppu)))
+                    })
+                    .flatten();
+                let (d_op, d_rs) = fine.as_ref().map_or((&d.op, &d.rs), |g| (&g.operate.shapes, &g.reset.shapes));
                 // Polygon's whole-pixel points: the scaled offsets
                 // truncated (VM: the slopes' pixels as the original's).
                 let rings = |shapes: &[Shape]| -> Vec<Vec<Vec<[f32; 2]>>> {
@@ -1624,12 +1644,12 @@ impl App {
                         .collect()
                 };
                 if show_reset {
-                    for r in rings(&d.rs) {
+                    for r in rings(d_rs) {
                         paint_region(&clip, &r, None, rgb(rs), plot);
                     }
                 }
                 let (r, g, bb) = fl;
-                for r_ in rings(&d.op) {
+                for r_ in rings(d_op) {
                     paint_region(&clip, &r_, Some(crate::theme::alpha(r, g, bb, dg::FILL_ALPHA)), rgb(op), plot);
                 }
             }
