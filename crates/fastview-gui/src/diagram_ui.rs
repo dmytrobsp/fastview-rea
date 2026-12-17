@@ -1693,7 +1693,7 @@ impl App {
         // distance is a click and the menu's (`window_menu_click`).
         if print_s().is_none() {
             let click_dist = ui.ctx().options(|o| o.input_options.max_click_dist);
-            let drag_id = egui::Id::new(("plane-drag", pane));
+            let drag_id = egui::Id::new(("plane-drag", self.insts[pane].uid));
             let mut st: PlaneDrag = ui.data(|d| d.get_temp(drag_id)).unwrap_or_default();
             let (sec, mid) = (egui::PointerButton::Secondary, egui::PointerButton::Middle);
             let (pressed, down, released, at, esc) = ui.input(|i| {
@@ -3267,6 +3267,8 @@ mod tests {
         let mut h = H::new(PaneId::CIRCLE);
         h.with_locus();
         let copy = h.app.add_copy(Pane::Circle);
+        // A new diagram starts clean (#426): it is given the Ω channel too, for a scale to zoom.
+        h.app.choice_mut(copy).expect("its choice").on.insert("Z".into(), true);
         for _ in 0..3 {
             h.frame(vec![], Default::default());
         }
