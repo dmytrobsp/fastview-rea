@@ -958,7 +958,7 @@ impl App {
             // Off the strip: the outline of where it would go (4 px).
             if !strip.contains(at) {
                 if let Some((_, r)) = self.drop_preview(i, at) {
-                    crate::views::drag_outline(ui.ctx(), r, Some(4.0));
+                    crate::views::drag_outline(ui.ctx(), r, true);
                 }
             }
         }
@@ -8639,7 +8639,7 @@ mod window_tests {
     fn the_drag_feedback_is_an_accent_outline_and_bar_not_a_halftone() {
         let pal = theme::palette();
         let r = Rect::from_min_size(Pos2::new(100.0, 100.0), Vec2::new(300.0, 200.0));
-        for frame in [Some(4.0), None] {
+        for frame in [true, false] {
             let ctx = egui::Context::default();
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0))), ..Default::default() };
             let shapes: Vec<egui::Shape> = ctx.run(raw, |ctx| views::drag_outline(ctx, r, frame)).shapes.into_iter().map(|c| c.shape).collect();
@@ -9177,7 +9177,7 @@ mod window_tests {
             if let (true, Some(v)) = (pass > 2, std::env::var("FV_WINDOW_DRAGOUT").ok()) {
                 let n: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
                 if n.len() == 4 {
-                    views::drag_outline(ctx, Rect::from_min_size(Pos2::new(n[0], n[1]), Vec2::new(n[2], n[3])), if v.contains("bar") { None } else { Some(4.0) });
+                    views::drag_outline(ctx, Rect::from_min_size(Pos2::new(n[0], n[1]), Vec2::new(n[2], n[3])), !v.contains("bar"));
                 }
             }
         };

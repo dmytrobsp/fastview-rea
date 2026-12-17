@@ -1578,7 +1578,7 @@ impl App {
                     let y = (strip.top() + d).clamp(span.top() + zone, span.bottom() - zone - w);
                     egui::Rect::from_min_size(egui::pos2(strip.left(), y), strip.size())
                 };
-                drag_outline(ui.ctx(), bar, None);
+                drag_outline(ui.ctx(), bar, false);
             }
         }
         if resp.drag_stopped() {
@@ -2647,19 +2647,16 @@ enum GridRow {
 }
 
 /// The drag feedback (a tab dragged off its strip, a group edge dragged): CASTOR's flat style, a thin `accent`
-/// outline (`frame`: the drop target, `Some`) or a solid `accent` bar (`None`: the edge being moved), on top of
+/// outline (`outline`: the drop target) or a solid `accent` bar (not `outline`: the edge being moved), on top of
 /// everything (the MFC dithered black pattern is gone).
-pub fn drag_outline(ctx: &egui::Context, r: egui::Rect, frame: Option<f32>) {
+pub fn drag_outline(ctx: &egui::Context, r: egui::Rect, outline: bool) {
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("fv_drag_outline")));
     let accent = crate::theme::palette().accent;
     let r = egui::Rect::from_min_max(r.min.round(), r.max.round());
-    match frame {
-        None => {
-            painter.rect_filled(r, 0.0, accent);
-        }
-        Some(_) => {
-            painter.rect_stroke(r.shrink(crate::dpi::s(1.0)), 0.0, egui::Stroke::new(crate::dpi::s(2.0), accent));
-        }
+    if outline {
+        painter.rect_stroke(r.shrink(crate::dpi::s(1.0)), 0.0, egui::Stroke::new(crate::dpi::s(2.0), accent));
+    } else {
+        painter.rect_filled(r, 0.0, accent);
     }
 }
 

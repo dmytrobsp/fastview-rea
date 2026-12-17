@@ -432,10 +432,11 @@ pub fn activate_main_first(disable: bool, outside_active: bool) -> bool {
 }
 
 /// Whether the main window is raised above the outside windows (without activation, #423): on a click in it (a
-/// release without a drag, any button: a press that starts a drag — channels dragged onto an outside diagram over
-/// the main window — raises nothing), or when a dialog (ours or a system one) comes up. An outside window is made without activation over the active main
-/// window, where a click alone would not raise the main window above it; a key does not raise it (the visor keys
-/// may be pressed while an outside diagram over the main window is watched).
+/// release without a drag, any button: a button-down that starts a drag — channels dragged onto an outside diagram
+/// over the main window — raises nothing), or when a dialog (ours or a system one) comes up. An outside window is
+/// made without activation over the active main window, where a click alone would not raise the main window above
+/// it; a key does not raise it (the visor keys may be pressed while an outside diagram over the main window is
+/// watched).
 pub fn raise_main(any_outside: bool, clicked: bool, disabling: bool) -> bool {
     any_outside && (clicked || disabling)
 }
@@ -2727,10 +2728,10 @@ mod tests {
 
     /// #423: with an outside window shown, a click in the main window or a dialog coming up raises the main window
     /// above it (an outside window is made without activation over the active main window); a key, an idle pass or
-    /// a press that starts a drag (channels dragged onto an outside diagram over the main window) does not, nor
+    /// a button-down that starts a drag (channels dragged onto an outside diagram over the main window) does not, nor
     /// anything without an outside window.
     #[test]
-    fn a_press_or_a_dialog_raises_the_main_window_above_the_outside_ones() {
+    fn a_click_or_a_dialog_raises_the_main_window_above_the_outside_ones() {
         assert!(raise_main(true, true, false) && raise_main(true, false, true));
         assert!(!raise_main(false, true, true), "no outside window");
         assert!(!raise_main(true, false, false));
@@ -2747,7 +2748,7 @@ mod tests {
         assert_eq!(w.app.outside.raised, r0, "idle passes and a key raise nothing");
         w.run(click(at, egui::PointerButton::Primary));
         assert_eq!(w.app.outside.raised, r0 + 1, "a click in the main window");
-        // A press that starts a drag, the drag and its release: nothing raised.
+        // A button-down that starts a drag, the drag and its release: nothing raised.
         w.run(vec![egui::Event::PointerMoved(at), press(at, egui::PointerButton::Primary, true)]);
         w.move_to(at + Vec2::new(60.0, 40.0));
         w.release(at + Vec2::new(60.0, 40.0));
