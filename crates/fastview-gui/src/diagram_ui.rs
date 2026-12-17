@@ -3476,6 +3476,26 @@ mod tests {
         assert!((m2.upc[0] / m0.upc[0] - 1.0).abs() < 1e-9, "and back: {} against {}", m2.upc[0], m0.upc[0]);
     }
 
+    /// After a large rectangle (the characteristics now far past the wheel's 400 px gate), Ctrl + wheel and the +
+    /// button still zoom in ×1.5: the gate is the round views' only (the controller's ruling on #424).
+    #[test]
+    fn the_wheel_zooms_in_past_the_gate_after_a_large_rectangle() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_block(PaneId::CIRCLE);
+        let f = h.map(PaneId::CIRCLE).frame;
+        assert_zooms_to(&mut h, PaneId::CIRCLE, Rect::from_center_size(f.center() + Vec2::new(-20.0, 12.0), f.size() / 6.0));
+        let g = h.app.insts[PaneId::CIRCLE].geom.expect("painted");
+        let m0 = h.map(PaneId::CIRCLE);
+        assert!(g.char_max * m0.ppu[0].unwrap() * 1.5 >= dg::ZOOM_IN_LIMIT_PX, "the characteristics are past the gate");
+        h.wheel(1.0, egui::Modifiers::CTRL);
+        let m1 = h.map(PaneId::CIRCLE);
+        assert!((m0.upc[0] / m1.upc[0] - 1.5).abs() < 1e-9, "Ctrl + wheel in: {} -> {}", m0.upc[0], m1.upc[0]);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::Zoom(true), Pos2::ZERO);
+        h.frame(vec![], Default::default());
+        let m2 = h.map(PaneId::CIRCLE);
+        assert!((m1.upc[0] / m2.upc[0] - 1.5).abs() < 1e-9, "the + button: {} -> {}", m1.upc[0], m2.upc[0]);
+    }
+
     #[test]
     fn a_middle_drag_pans_the_plane_by_the_pointer_delta() {
         let mut h = H::new(PaneId::CIRCLE);

@@ -277,17 +277,15 @@ impl PlaneView {
     /// The 400 px gate is scaled by `k` (the display scale on screen, 1 on paper).
     ///
     /// From a view a zoom rectangle left (#424) the step is the same factor on its own scale (no snapping to a round
-    /// one): ×1.5 in, still under the gate (measured on that scale) and the zoom ceiling; ⅔ out, never refused, back to
-    /// the round view with the pans reset once `z` comes to 1 or below.
+    /// one): ×1.5 in without the 400 px gate (such a view is usually past it already, and the plot is clipped; the
+    /// controller's ruling), only up to the zoom ceiling; ⅔ out, never refused, back to the round view with the pans
+    /// reset once `z` comes to 1 or below.
     pub fn zoom(&mut self, zoom_in: bool, char_max: f64, ppu_at: impl Fn(f64) -> Option<f64>, k: f64) -> bool {
         if let Some(mut f) = self.fit {
             let m = if zoom_in { 1.5 } else { 0.6666666666666666 };
             let z = self.z * m;
-            if zoom_in {
-                let px = f64::from(cell_px()) / f.upc[0] * m * char_max;
-                if px.is_nan() || px >= ZOOM_IN_LIMIT_PX * k || z > ZOOM_MAX {
-                    return false;
-                }
+            if zoom_in && z > ZOOM_MAX {
+                return false;
             }
             self.z = z;
             self.thumb = [None; 2];
@@ -1284,9 +1282,10 @@ mod tests {
         let cell = f64::from(cell_px());
         let round = |_z: f64| Some(1.0);
         let mut v = PlaneView { z: 2.0, ox: 3, oy: -1, fit: Some(Fit { upc: [0.137, 0.42], sub: [0.25, -0.4] }), ..PlaneView::default() };
-        // The characteristics 100 units across: cell / 0.137 px per unit × 1.5 × 100 is over 400 px: refused.
-        assert!(!v.zoom(true, 100.0, round, 1.0));
-        assert!(v.zoom(true, 1.0, round, 1.0), "{} px", cell / 0.137 * 1.5);
+        // The characteristics 100 units across: cell / 0.137 px per unit × 1.5 × 100 is far over 400 px, and the
+        // fitted view zooms in all the same (no gate there).
+        assert!(cell / 0.137 * 1.5 * 100.0 > 400.0);
+        assert!(v.zoom(true, 100.0, round, 1.0), "a fitted view zooms in past the 400 px gate");
         let f = v.fit.unwrap();
         assert!((f.upc[0] - 0.137 / 1.5).abs() < 1e-12 && (f.upc[1] - 0.42 / 1.5).abs() < 1e-12, "{f:?}");
         assert_eq!((v.z, v.ox, v.oy, f.sub), (3.0, 3, -1, [0.25, -0.4]), "about the origin: the pans stay");
@@ -1298,6 +1297,9 @@ mod tests {
         assert!(v.zoom(false, 1e9, round, 1.0));
         assert_eq!((v.fit, v.ox, v.oy), (None, 0, 0), "z = 8/9 ≤ 1: back to the round view, pans reset: {v:?}");
         assert!(v.z <= 1.0);
+        // The ceiling still holds.
+        let mut top = PlaneView { z: ZOOM_MAX / 1.2, fit: Some(Fit { upc: [0.1, 0.0], sub: [0.0; 2] }), ..PlaneView::default() };
+        assert!(!top.zoom(true, 0.0, round, 1.0), "×1.5 past 10 000: refused");
     }
 
     #[test]

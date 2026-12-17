@@ -769,9 +769,10 @@ with several diagrams of one type (#156; the design:
   three significant digits and its edge values to the same decimals, never in exponent form. The rectangle ignores the
   wheel's 400 px gate and the 800 px reset (the plot is clipped to the grid); the zoom stops at 10 000, and the pan
   limits grow with it so that the exact centre is reachable (the origin may sit between grid lines). From such a view
-  Ctrl + wheel and the zoom buttons step its own scale by ×1.5 / ⅔ about the origin, without snapping to a round value:
-  in only under the 400 px gate measured on that scale, out always, and back at a zoom of 1 or less the plane returns
-  to its round view with the pans reset. Printing shows the same scale and centre. Known limit, as with the wheel: a
+  Ctrl + wheel and the zoom buttons step its own scale by ×1.5 / ⅔ about the origin, without snapping to a round value
+  and without the 400 px gate (a wheel that did nothing after a large rectangle would look broken; only the 10 000
+  ceiling stops it), and back at a zoom of 1 or less the plane returns to its round view with the pans reset; round
+  views keep the gate. Printing shows the same scale and centre. Known limit, as with the wheel: a
   plane with only power loci and no Ω scale does not zoom. Esc drops the rectangle. A right click that does not become a
   drag still opens the context menu. A drag with the middle button pans the plane by whole grid cells, as in an
   illustration program. The vector and frequency diagrams have no zoom and are unchanged. Reason: the maintainer's
