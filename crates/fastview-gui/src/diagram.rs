@@ -1374,12 +1374,13 @@ mod tests {
         let (mut took, mut refused) = (0, 0);
         for _ in 0..12 {
             let upc = v.fit.map_or([1.0, 1.0], |f| f.upc);
-            // The rectangle's centre 280 px right of and 180 px below the plot's centre, in a 600 × 400 grid.
-            let (cx, cy) = (280.0f32, 180.0f32);
+            // The rectangle's centre 290 px right of and 195 px below the plot's centre, in a 600 × 400 grid: so near the
+            // edge that the pans outgrow the limits z gives (n·z/2 cells) once z stops at the ceiling.
+            let (cx, cy) = (290.0f32, 195.0f32);
             let o = v.origin_cells();
             let want = [(f64::from(cx) / f64::from(cell) - o[0]) * upc[0], -(f64::from(cy) / f64::from(cell) - o[1]) * upc[0]];
             let before = v;
-            if v.zoom_to_rect([cx, cy], [20.0, 14.0], cell, upc, grid600) {
+            if v.zoom_to_rect([cx, cy], [16.0, 10.0], cell, upc, grid600) {
                 took += 1;
                 let got = centre_world(&v);
                 let half_px = 0.5 / f64::from(cell) * v.fit.unwrap().upc[0];
