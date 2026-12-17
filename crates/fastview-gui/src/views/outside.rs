@@ -2545,6 +2545,38 @@ mod tests {
         assert_eq!(out.app.outside.raised, raised, "a key raises no window");
     }
 
+    /// Review of final-fixes-2, Minor 4: a text field (any focused widget) in the outside window keeps the arrows;
+    /// with two tab groups the keys from an outside window move the active group's record only.
+    #[test]
+    fn outside_visor_keys_stop_at_a_text_field_and_reach_the_active_group_only() {
+        let none = egui::Modifiers::NONE;
+        let mut w = outside_diagram_focused(3, 6);
+        w.stand_in(PaneId::VECTOR).1.memory_mut(|m| m.request_focus(egui::Id::new("a text field")));
+        w.child(vec![arrow(egui::Key::ArrowRight, none)]);
+        assert_eq!(w.app.active_doc().unwrap().main_cursor, 3, "a text field has the focus");
+        w.stand_in(PaneId::VECTOR).1.memory_mut(|m| m.surrender_focus(egui::Id::new("a text field")));
+        w.child(vec![arrow(egui::Key::ArrowRight, none)]);
+        assert_eq!(w.app.active_doc().unwrap().main_cursor, 4, "no text field: the view's key");
+        // Two tab groups, the demo record in each.
+        w.app.dispatch(Command::Demo);
+        w.idle(2);
+        w.app.new_group_after(1, 0, true);
+        w.idle(3);
+        let a = w.app.active.expect("an active record");
+        let o = 1 - a;
+        assert_ne!(w.app.docs[a].mdi_group, w.app.docs[o].mdi_group);
+        let d = &mut w.app.docs[o];
+        (d.xscale, d.first, d.main_cursor, d.v_shown, d.v1_placed) = (Some(1.0), 0, 3, [true, true, false], true);
+        w.idle(2);
+        let (ca, other) = (w.app.docs[a].main_cursor, (w.app.docs[o].main_cursor, w.app.docs[o].first));
+        w.app.copy_focus = CopyFocus::Diagram(PaneId::VECTOR);
+        for _ in 0..5 {
+            w.child(vec![arrow(egui::Key::ArrowRight, none)]);
+        }
+        assert_eq!(w.app.docs[a].main_cursor, ca + 5, "the active group's record");
+        assert_eq!((w.app.docs[o].main_cursor, w.app.docs[o].first), other, "the other group's record stays");
+    }
+
     /// The visor keys from an outside window stop at a property grid with the focus there; a docked diagram with the
     /// focus takes none (as the original: the view's WM_KEYDOWN only).
     #[test]

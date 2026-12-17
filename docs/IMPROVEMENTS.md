@@ -739,21 +739,22 @@ with several diagrams of one type (#156; the design:
   Windows theme. Its «✕» (or Alt+F4) closes its front diagram as the diagram's own «✕» does (#426). A double click on a
   diagram's caption or tab counts only when both clicks land on the same one. A double click on a docked diagram's
   caption takes it out; on an outside window's title bar it docks it back where it was (instead of maximising it); on a
-  maximised outside window it restores its size, as Windows does, and a further double click docks it. The pane menu's «Плавающее»
-  does the first. Dragging a diagram's caption or tab out of the main window makes it a window under the pointer that
-  follows it until the button is let go (a drag cannot leave a maximised main window: the double click takes the diagram
-  out). Dragging an outside window back by its title bar shows the docking markers over the main window, as small
-  windows of their own above the dragged one, and letting go on a marker docks the diagram there; Ctrl keeps it outside,
-  Esc gives a move up, and a click or the double click never docks by a marker. A drag that never left the main window
-  and ends on no marker leaves the diagram where it was. Channels dragged from the oscillogram onto an outside diagram
-  are added to it, as on a docked one, and nothing in the main window under an outside window takes the drop. The
-  program's keys (Ctrl+C picture, Ctrl+V, Ctrl+S, Ctrl+P) work with an outside window in focus, each window counting
-  its own. So do the visor keys (← / → move В1 a sample, with Ctrl В2; ↑ / ↓ the horizontal visor 1, with Ctrl 2): they
-  act on the active record's view exactly as when the view has the focus, the view following the visor a step past its
-  edge (#425), and raise no window; not while the window's property grid or a text field has the focus. A docked
-  diagram with the focus takes no visor key, as in the original (there only the view takes them). An outside window's
-  context menu opens in that window, and a dialog of ours (channels, pairs, settings, file and print windows) opens in
-  the main window, which is activated first, while every outside window is disabled and stays put. Only the window with the focus is drawn active: while an outside diagram has it, the main window's caption
+  maximised outside window it restores its size, as Windows does, and a further double click docks it. The pane menu's
+  «Плавающее» does the first. Dragging a diagram's caption or tab out of the main window makes it a window under the
+  pointer that follows it until the button is let go (a drag cannot leave a maximised main window: the double click
+  takes the diagram out). Dragging an outside window back by its title bar shows the docking markers over the main
+  window, as small windows of their own above the dragged one, and letting go on a marker docks the diagram there; Ctrl
+  keeps it outside, Esc gives a move up, and a click or the double click never docks by a marker. A drag that never left
+  the main window and ends on no marker leaves the diagram where it was. Channels dragged from the oscillogram onto an
+  outside diagram are added to it, as on a docked one, and nothing in the main window under an outside window takes the
+  drop. The program's keys (Ctrl+C picture, Ctrl+V, Ctrl+S, Ctrl+P) work with an outside window in focus, each window
+  counting its own. So do the visor keys (← / → move В1 a sample, with Ctrl В2; ↑ / ↓ the horizontal visor 1, with Ctrl
+  2): they act on the active record's view exactly as when the view has the focus, the view following the visor a step
+  past its edge (#425), and raise no window; not while the window's property grid or a text field has the focus. A
+  docked or in-window floating diagram with the focus takes no visor key, as in the original (there only the view takes
+  them). An outside window's context menu opens in that window, and a dialog of ours (channels, pairs, settings, file
+  and print windows) opens in the main window, which is activated first, while every outside window is disabled and
+  stays put. Only the window with the focus is drawn active: while an outside diagram has it, the main window's caption
   is drawn inactive, as Windows draws it (#423). The first outside window opens over the diagram's docked place. If the
   system refuses to make a window, the diagram floats inside the program as before and outside windows are off for the
   run. Nothing about outside windows is stored: a workspace that held a floating diagram opens it docked. On Linux and

@@ -228,9 +228,8 @@ pub enum Place {
     /// Pinned off: a button on its edge's auto-hide strip.
     AutoHide,
     /// In a native window of its own outside the main window, a full window not owned by it (Windows, #156, #423;
-    /// `views::outside`). Its
-    /// `float_rect` is the window's outer corner and client size in the main window's points from the main window's
-    /// client corner. Never stored: the workspace keeps the place it docks back to.
+    /// `views::outside`). Its `float_rect` is the window's outer corner and client size in the main window's points
+    /// from the main window's client corner. Never stored: the workspace keeps the place it docks back to.
     Outside,
 }
 
