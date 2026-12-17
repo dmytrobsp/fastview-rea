@@ -797,8 +797,9 @@ with several diagrams of one type (#156; the design:
   round(n · z / 2) cells with n the whole cells across the plot, keeps a zoomed view's centre among the unzoomed view's
   centres, so a view that sat at the limit before the zoom — the differential plane always does, pushed to its lower
   left when it opens — had up to half a view a zoomed one could never reach (Ires 16 of the 18 shown before a ×1.6
-  rectangle). Ours allows round(n · (z − ½)) past z = 1 (the same at z = 1, unchanged below it), so a zoomed view's edge
-  reaches the farthest edge the unzoomed one could show, on both planes. (2) The scroll-bar thumb: the original places
+  rectangle). Past z = 1 ours allows enough for a zoomed view's edge to reach the farthest edge the unzoomed view could
+  show (⌈z · (L₁ + u/2) − (n − 1)/2⌉, with u = n + 1 the unzoomed view's cells, as the scroll bars of a zoomed view
+  take up to a cell, and L₁ = round(u/2) its limit), on both planes; at z ≤ 1 the limit is the original's. (2) The scroll-bar thumb: the original places
   it at M/2 − o·M/limit, but reads a thumb back as o = limit·(M/2 − pos)·2/M, so for every pan past half the limit the
   thumb sat at the end of the bar and did not move; ours places it at M/2 − o·M/(2·limit), the inverse, so the bar spans
   the whole pan range. The middle-button drag follows the pointer by whole cells (the part below a cell carried on to

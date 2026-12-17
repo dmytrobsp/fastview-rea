@@ -196,18 +196,19 @@ pub fn plane_scale_s(w: i32, h: i32, z: f64, max: [f64; 2], s: f32) -> PlaneScal
 }
 
 /// The pan limit of one axis, in cells, with `n` the whole cells across the plot rect's width (x) or height (y):
-/// `L₁ = round(n · z / 2)` up to `z = 1` (`0x437b90`), `⌈z · (L₁ + n/2) − n/2⌉` past it with `L₁` that at `z = 1`
-/// (diff-pan, 0.9.0: the original's `n · z / 2` keeps a zoomed view's centre among the unzoomed view's centres, so a
-/// view pushed to the limit — the differential plane's initial one — had a far half view a zoomed one could never
-/// reach; this way a zoomed view's edge, `(limit + n/2) / z`, reaches the unzoomed one's farthest, `L₁ + n/2`). Both
-/// meet at `z = 1`.
+/// `round(n · z / 2)` up to `z = 1` (`0x437b90`), `⌈z · (L₁ + u/2) − (n − 1)/2⌉` past it (diff-pan, 0.9.0). The
+/// original's `n · z / 2` keeps a zoomed view's centre among the unzoomed view's centres, so a view pushed to the limit
+/// — the differential plane's initial one — had a far half view a zoomed one could never reach. Here a zoomed view's
+/// edge, at least `(limit + (n − 1)/2) / z` (the frame's whole half cells), reaches the unzoomed view's farthest,
+/// `L₁ + u/2` with `u = n + 1` the unzoomed view's cells (a zoomed view's scroll bar takes less than a cell from the
+/// span) and `L₁ = round(u / 2)` its limit.
 pub fn max_pan(span: i32, z: f64) -> i32 {
     let n = f64::from(span / cell_px());
     if z <= 1.0 {
         return (n * z * 0.5).round() as i32;
     }
-    let l1 = (n * 0.5).round();
-    (z * (l1 + n * 0.5) - n * 0.5 - 1e-9).ceil().min(f64::from(i32::MAX)) as i32
+    let u = n + 1.0;
+    (z * ((u * 0.5).round() + u * 0.5) - (n - 1.0) * 0.5 - 1e-9).ceil().clamp(0.0, f64::from(i32::MAX)) as i32
 }
 
 /// What a wheel notch does (`0x437ae0`): exactly Ctrl zooms ×1.5 / ×⅔,
@@ -228,18 +229,18 @@ pub fn wheel_action(up: bool, ctrl: bool, shift: bool) -> WheelAct {
     }
 }
 
-/// The least zoom whose pan limit ([`max_pan`]: round(n · z / 2) up to z = 1, ⌈z · (L₁ + n/2) − n/2⌉ past it, with n
-/// the cells across `span`) reaches the pan `v` (in cells, rounded to whole ones).
+/// A zoom whose pan limit ([`max_pan`]) reaches the pan `v` (in cells, rounded to whole ones): the least below z = 1,
+/// past it the one where `max_pan`'s line meets `v`.
 fn reach(span: i32, v: f64) -> f64 {
     let n = f64::from(span / cell_px());
     let v = v.round().abs();
-    let l1 = (n * 0.5).round();
+    let u = n + 1.0;
     if n <= 0.0 {
         0.0
-    } else if v <= l1 {
+    } else if v <= (n * 0.5).round() {
         2.0 * v / n
     } else {
-        (v + n * 0.5) / (l1 + n * 0.5)
+        ((v + (n - 1.0) * 0.5) / ((u * 0.5).round() + u * 0.5)).max(1.0 + 1e-9)
     }
 }
 
@@ -1348,7 +1349,9 @@ mod tests {
     #[test]
     fn an_empty_scale_follows_the_fitted_magnification() {
         let cell = cell_px() as f32;
-        let mut v = PlaneView { z: 1.0, ox: max_pan(600, 1.0), ..PlaneView::default() };
+        // Far off the centre (three times the unzoomed limit), so that the pans need more than ×30 lets (the limit past
+        // z = 1 grows about twice as fast since diff-pan).
+        let mut v = PlaneView { z: 1.0, ox: 3 * max_pan(600, 1.0), ..PlaneView::default() };
         assert!(v.zoom_to_rect([-290.0, 0.0], [20.0, 12.0], cell, [1.0, 0.0], grid600));
         let f = v.fit.unwrap();
         assert!((f.mag - 30.0).abs() < 1e-9 && v.z > f.mag, "z raised past the magnification for the pans: {v:?}");
