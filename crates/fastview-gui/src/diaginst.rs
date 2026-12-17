@@ -166,15 +166,16 @@ impl ChanChoice {
         c
     }
 
-    /// Channel `old` is now called `new` (a code page switch): its choice and the pairs naming it follow.
-    pub fn rename(&mut self, old: &str, new: &str) {
-        if let Some(on) = self.on.remove(old) {
-            self.on.insert(new.to_string(), on);
-        }
+    /// The channels `new_of` names (old -> new) are renamed, all at once (a swap of two names stays a swap): their
+    /// choices and the pairs naming them follow. A renamed channel's choice wins over a stale entry of its new name.
+    pub fn rename_all(&mut self, new_of: &dyn Fn(&str) -> Option<String>) {
+        let (renamed, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.on).into_iter().map(|(k, on)| (new_of(&k), k, on)).partition(|(n, _, _)| n.is_some());
+        self.on = kept.into_iter().map(|(_, k, on)| (k, on)).collect();
+        self.on.extend(renamed.into_iter().filter_map(|(n, _, on)| Some((n?, on))));
         for p in self.rx_pairs.iter_mut().chain(self.dif_pairs.iter_mut()) {
             for n in [&mut p.a, &mut p.b] {
-                if n == old {
-                    *n = new.to_string();
+                if let Some(new) = new_of(n) {
+                    *n = new;
                 }
             }
         }
@@ -461,6 +462,71 @@ impl App {
         let Some(c) = self.choice_in(p, ai) else { return };
         for n in names {
             c.on.insert(n, !st.checked);
+        }
+    }
+
+    /// The channels of record `serial` renamed by `map` (old, new), all at once (a swap of two names stays a swap): a
+    /// code page switch, a rename, an undo / redo across one. Every copy's choice of them and the pairs naming them
+    /// follow ([`ChanChoice::rename_all`]), and so does every diagram's vector angle reference naming one — unless
+    /// another open record has a channel of that old name (the reference is read against the active record, and
+    /// there it still names a channel). The record's own pairs (№1's) are the caller's: the code page switch renames
+    /// them itself, the others through [`App::rename_channels`].
+    pub fn rename_on_diagrams(&mut self, serial: u64, map: &[(String, String)]) {
+        let map: Vec<&(String, String)> = map.iter().filter(|(o, n)| o != n).collect();
+        if map.is_empty() {
+            return;
+        }
+        let elsewhere: std::collections::HashSet<&str> =
+            self.docs.iter().filter(|d| d.serial != serial).flat_map(|d| d.osc.analog.iter().map(|c| c.id.as_str()).chain(d.computed.iter().map(|c| c.name.as_str()))).collect();
+        let by_old = |n: &str| map.iter().find(|(o, _)| o == n).map(|(_, new)| new.clone());
+        for i in self.insts.values_mut() {
+            if let Some(new) = i.opts.vec_angle_ref.as_deref().filter(|r| !elsewhere.contains(r)).and_then(by_old) {
+                i.opts.vec_angle_ref = Some(new);
+            }
+            if let Some(c) = i.chans.get_mut(&serial) {
+                c.rename_all(&by_old);
+            }
+        }
+    }
+
+    /// The user renamed channel `old` of the record at `ai` to `new` (in its lane or in «Канали»): what named it on
+    /// the diagrams follows ([`App::rename_channels`]).
+    pub fn rename_channel(&mut self, ai: usize, old: &str, new: &str) {
+        self.rename_channels(ai, &[(old.to_string(), new.to_string())]);
+    }
+
+    /// The channels of the record at `ai` renamed by `map` (old, new), all at once: what named them on the diagrams
+    /// follows, as after a code page switch — the record's own circle / differential pairs (№1's) and, through
+    /// [`App::rename_on_diagrams`], the angle references and every copy's choice (#156: all diagrams equal).
+    pub fn rename_channels(&mut self, ai: usize, map: &[(String, String)]) {
+        let Some(d) = self.docs.get_mut(ai) else { return };
+        let by_old = |n: &str| map.iter().find(|(o, new)| o == n && o != new).map(|(_, new)| new.clone());
+        let follow = |pairs: &mut Vec<crate::diagram::ChanPair>| {
+            for n in pairs.iter_mut().flat_map(|p| [&mut p.a, &mut p.b]) {
+                if let Some(new) = by_old(n) {
+                    *n = new;
+                }
+            }
+        };
+        follow(&mut d.rx_pairs);
+        follow(&mut d.dif_pairs);
+        let serial = d.serial;
+        self.rename_on_diagrams(serial, map);
+    }
+
+    /// An undo / redo restored the record at `ai` with channel names `after` where it had `before` (analog ids,
+    /// formula names, [`crate::app::Doc::chan_names`]): a rename taken back or done again. The names are matched by
+    /// identity — the analog channel by its index, the formula channel by its index — for a kind whose count is the
+    /// same on both sides, and what named them on the diagrams follows ([`App::rename_channels`]).
+    pub fn carry_restored_names(&mut self, ai: usize, before: (Vec<String>, Vec<String>), after: (Vec<String>, Vec<String>)) {
+        let mut map = Vec::new();
+        for (b, a) in [(before.0, after.0), (before.1, after.1)] {
+            if b.len() == a.len() {
+                map.extend(b.into_iter().zip(a).filter(|(b, a)| b != a));
+            }
+        }
+        if !map.is_empty() {
+            self.rename_channels(ai, &map);
         }
     }
 
@@ -1546,6 +1612,36 @@ mod tests {
     /// Review of #156, Important 2: the refresh-all's channel rule reaches a copy's choice as it reaches the
     /// record's flags: a vector copy drops a channel that fails the vector test, a circle copy one not of an Ohm / VA
     /// unit.
+    /// Review of final-fixes-2, Minor 1: a rename moves a vector diagram's angle reference only when no other open
+    /// record has a channel of the old name (the reference is read against the active record; there it still names a
+    /// channel). The renamed record's copies follow either way.
+    #[test]
+    fn a_rename_leaves_an_angle_reference_another_record_still_uses() {
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        app.dispatch(Command::Demo);
+        let a = app.docs[0].osc.analog[0].id.clone();
+        assert_eq!(app.docs[1].osc.analog[0].id, a, "the same channel names");
+        let v = app.add_copy(Pane::Vector);
+        app.choice_in(v, 0).unwrap().on.insert(a.clone(), true);
+        for p in [PaneId::VECTOR, v] {
+            app.opts_mut(p).vec_angle_ref = Some(a.clone());
+        }
+        app.docs[0].osc.analog[0].id = "Qz".into();
+        app.rename_channel(0, &a, "Qz");
+        for p in [PaneId::VECTOR, v] {
+            assert_eq!(app.opts(p).vec_angle_ref.as_deref(), Some(a.as_str()), "{p:?}: record 2 still has {a}");
+        }
+        assert_eq!(app.choice_in(v, 0).unwrap().on.get("Qz"), Some(&true), "record 1's copy choice follows");
+        // With the other record closed, a reference to the channel follows it.
+        app.docs.remove(1);
+        app.active = Some(0);
+        app.opts_mut(PaneId::VECTOR).vec_angle_ref = Some("Qz".into());
+        app.docs[0].osc.analog[0].id = "Qx".into();
+        app.rename_channel(0, "Qz", "Qx");
+        assert_eq!(app.opts(PaneId::VECTOR).vec_angle_ref.as_deref(), Some("Qx"));
+    }
+
     #[test]
     fn the_refresh_rule_reaches_a_copys_channels() {
         let mut app = App::new();

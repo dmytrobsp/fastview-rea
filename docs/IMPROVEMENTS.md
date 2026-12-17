@@ -721,6 +721,14 @@ with several diagrams of one type (#156; the design:
   №1, then each other shown diagram of the type, each on its own page. Only №1 is remembered between runs: after a
   restart there is one diagram of each type. Reason: the maintainer's request (#156, decisions 11–19) and the
   maintainer's test of the 0.9.0 build and further answers (#426).
+- **A renamed channel keeps its place on every diagram (#156).** A rename in a channel's lane or in «Канали» left the
+  diagrams' references to it on the old name: the differential / R-X pairs naming it were dropped (the painters' purge,
+  as the original's `0x4554e0` / `0x455210`) and the vector diagrams' angle reference named no channel. Ours now carries
+  every one of them to the new name, as «Кодировка» does (#7): the record's own pairs (diagram №1's), the angle
+  reference of every vector diagram, and each other diagram's channels and pairs; an undo or a redo across a rename
+  carries them back and forth (a swap of two names stays a swap). An angle reference stays on a name another open record
+  still has: the diagram reads it against the active record, where it still names a channel. Reason: the channel is the
+  same, only its name changed; and all diagrams are equal in use.
 - **Diagram windows outside the main window (Windows, #156).** The original's diagram can float only in a mini-frame
   inside the program's window. Ours: a diagram is docked (or auto-hidden) or **outside**, a window of its own with the
   system title bar showing the diagram's name and no caption of ours. Since the maintainer's test of the 0.9.0 build
@@ -729,18 +737,22 @@ with several diagrams of one type (#156; the design:
   system one coming up there, brings the main window with its menus and dialogs above it (a press that starts a drag
   does not, so channels can still be dragged onto it); closed with the program. Its title bar is white whatever the
   Windows theme. Its «✕» (or Alt+F4) closes its front diagram as the diagram's own «✕» does (#426). A double click on a
-  diagram's caption or tab counts only when both clicks land on the same one. The title bar's double click takes a
-  docked diagram out and, on an outside one, docks it back where it was (instead of maximising it); on a maximised
-  outside window it restores its size, as Windows does, and a further double click docks it. The pane menu's «Плавающее»
-  does the first. Dragging a diagram's caption or tab out of the main window makes it a window under the pointer that
-  follows it until the button is let go (a drag cannot leave a maximised main window: the double click takes the diagram
-  out). Dragging an outside window back by its title bar shows the docking markers over the main window, as small
-  windows of their own above the dragged one, and letting go on a marker docks the diagram there; Ctrl keeps it outside,
-  Esc gives a move up, and a click or the double click never docks by a marker. A drag that never left the main window
-  and ends on no marker leaves the diagram where it was. Channels dragged from the oscillogram onto an outside diagram
-  are added to it, as on a docked one, and nothing in the main window under an outside window takes the drop. The
-  program's keys (Ctrl+C picture, Ctrl+V, Ctrl+S, Ctrl+P, the visor keys) work with an outside window in focus, each
-  window counting its own; its context menu opens in that window, and a dialog of ours (channels, pairs, settings, file
+  diagram's caption or tab counts only when both clicks land on the same one. A double click on a docked diagram's
+  caption takes it out; on an outside window's title bar it docks it back where it was (instead of maximising it); on a
+  maximised outside window it restores its size, as Windows does, and a further double click docks it. The pane menu's
+  «Плавающее» does the first. Dragging a diagram's caption or tab out of the main window makes it a window under the
+  pointer that follows it until the button is let go (a drag cannot leave a maximised main window: the double click
+  takes the diagram out). Dragging an outside window back by its title bar shows the docking markers over the main
+  window, as small windows of their own above the dragged one, and letting go on a marker docks the diagram there; Ctrl
+  keeps it outside, Esc gives a move up, and a click or the double click never docks by a marker. A drag that never left
+  the main window and ends on no marker leaves the diagram where it was. Channels dragged from the oscillogram onto an
+  outside diagram are added to it, as on a docked one, and nothing in the main window under an outside window takes the
+  drop. The program's keys (Ctrl+C picture, Ctrl+V, Ctrl+S, Ctrl+P) work with an outside window in focus, each window
+  counting its own. So do the visor keys (← / → move В1 a sample, with Ctrl В2; ↑ / ↓ the horizontal visor 1, with Ctrl
+  2): they act on the active record's view exactly as when the view has the focus, the view following the visor a step
+  past its edge (#425), and raise no window; not while the window's property grid or a text field has the focus. A
+  docked or in-window floating diagram with the focus takes no visor key, as in the original (there only the view takes
+  them). An outside window's context menu opens in that window, and a dialog of ours (channels, pairs, settings, file
   and print windows) opens in the main window, which is activated first, while every outside window is disabled and
   stays put. Only the window with the focus is drawn active: while an outside diagram has it, the main window's caption
   is drawn inactive, as Windows draws it (#423). The first outside window opens over the diagram's docked place. If the
