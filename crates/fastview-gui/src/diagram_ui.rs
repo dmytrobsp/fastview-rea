@@ -1999,22 +1999,49 @@ impl App {
             Some(s) => dev_pen(s / 2.0, Color32::from_rgb(100, 100, 100)),
             None => stroke(ds(1.0), Color32::from_rgb(150, 150, 150)),
         };
-        // The table's columns: names, magnitudes, angles.
+        // The table's columns: names, magnitudes, angles. The values are centred in their cells; a table wider than
+        // the window's room (the window less a margin each side) gives its value columns up to what the values need,
+        // then cuts the names (#445), so the columns follow the window continuously.
         let name_w = shown.iter().map(|c| measure(&c.0).x).fold(0.0, f32::max) + sq + 5.0 * m;
         let val_w = measure("-0.0000000").x + 4.0 * m;
+        // The value cells (magnitude, angle) of the rows.
+        let cells: Vec<[String; 2]> = if lay.table && values {
+            shown
+                .iter()
+                .map(|(name, _, z, _, unit_text)| {
+                    let ang = if angle_ref.as_deref() == Some(name.as_str()) { 0.0 } else { fvb_core::views::vector_angle(*z, reference) };
+                    [fvb_core::views::vector_value_text(z.norm(), unit_text, &crate::i18n::tr), fvb_core::views::angle_text(ang, radians)]
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let pad = ds(3.0);
+        let lead = cy + (cy / 2.0).floor();
+        let need = cells.iter().flatten().map(|t| measure(t.trim()).x).chain([measure("-000.00º").x]).fold(0.0, f32::max) + 2.0 * pad;
+        let (name_w, val_w) = dg::narrow_table_cols(full.width() - 2.0 * m, name_w, val_w, lead + 3.0 * cy, need);
         let tw = name_w + 2.0 * val_w;
-        let xoff = if tw <= full.width() { ((full.width() - tw) / 2.0).floor() } else { m };
+        let xoff = ((full.width() - tw) / 2.0).floor();
         // A table with no rows draws nothing: its top line alone was a stray rule under the circle (0.8.0 too).
         if lay.table && !shown.is_empty() {
             let (x0, x1) = (full.left() + xoff, full.left() + xoff + tw);
             let y1 = lay.b + shown.len() as f32 * h;
             painter.px_hline(x0..=x1, lay.b, grid);
+            let names: Vec<String> = shown.iter().map(|c| c.0.clone()).collect();
+            let (names, name_size) = fit_column(&painter, &names, name_w - lead - pad, cy);
+            let mag_col = fit_column(&painter, &cells.iter().map(|c| c[0].trim().to_string()).collect::<Vec<_>>(), val_w - 2.0 * pad, cy);
+            let ang_col = fit_column(&painter, &cells.iter().map(|c| c[1].trim().to_string()).collect::<Vec<_>>(), val_w - 2.0 * pad, cy);
             for (row, c) in shown.iter().enumerate() {
                 let y = lay.b + row as f32 * h;
                 painter.px_hline(x0..=x1, y + h, grid);
                 let third = (cy / 3.0).floor();
                 swatch(Rect::from_min_max(Pos2::new(x0 + third, y + third), Pos2::new(x0 + third + cy - ds(1.0), y + h - third)), c.3);
-                painter.text(Pos2::new(x0 + cy + (cy / 2.0).floor(), y + cy / 4.0), egui::Align2::LEFT_TOP, &c.0, font(), ink);
+                painter.text(Pos2::new(x0 + lead, y + cy / 4.0 + level_drop(name_size, cy)), egui::Align2::LEFT_TOP, &names[row], FontId::new(name_size, font().family), ink);
+                if lay.table && values {
+                    for ((texts, size), left) in [(&mag_col, x0 + name_w), (&ang_col, x1 - val_w)] {
+                        painter.text(Pos2::new(left + val_w / 2.0, y + cy / 4.0 + level_drop(*size, cy)), egui::Align2::CENTER_TOP, &texts[row], FontId::new(*size, font().family), ink);
+                    }
+                }
             }
             for x in [x0, x0 + name_w, x1 - val_w, x1] {
                 painter.px_vline(x, lay.b..=y1, grid);
@@ -2077,7 +2104,7 @@ impl App {
         painter.text(Pos2::new(c.x, c.y + r - dpx(2.0)), egui::Align2::LEFT_BOTTOM, lbl("180º", "π"), font(), ink);
         painter.text(Pos2::new(c.x - r + dpx(7.0), c.y), egui::Align2::LEFT_BOTTOM, lbl("90º", "π/2"), font(), ink);
         painter.text(Pos2::new(c.x + r - dpx(2.0), c.y), egui::Align2::RIGHT_BOTTOM, lbl("-90º", "-π/2"), font(), ink);
-        for (row, (name, unit, z, color, unit_text)) in shown.iter().enumerate() {
+        for (name, unit, z, color, _) in &shown {
             let is_ref = angle_ref.as_deref() == Some(name.as_str());
             let ang = if is_ref { 0.0 } else { fvb_core::views::vector_angle(*z, reference) };
             let scale = if is_current(unit) { i_scale } else { u_scale };
@@ -2103,11 +2130,6 @@ impl App {
                 painter.extend(egui::Shape::dashed_line(&[p0, p1], pen, ds(3.0), ds(2.0)));
             }
             painter.add(egui::Shape::convex_polygon(vec![p1, p2, p3], *color, pen));
-            if lay.table && values {
-                let y = lay.b + row as f32 * h + cy / 4.0;
-                painter.text(Pos2::new(full.left() + xoff + name_w + m, y), egui::Align2::LEFT_TOP, fvb_core::views::vector_value_text(z.norm(), unit_text, &crate::i18n::tr), font(), ink);
-                painter.text(Pos2::new(full.right() - xoff - val_w + m, y), egui::Align2::LEFT_TOP, fvb_core::views::angle_text(ang, radians), font(), ink);
-            }
         }
     }
 
@@ -2528,6 +2550,27 @@ fn legend(p: &egui::Painter, ui: &egui::Ui, rect: Rect, loci: &[Locus]) {
     }
 }
 
+/// A column of texts in cells `room` wide (#445): all at one size, the smallest any of them needs (down to the
+/// fitted texts' floor), and a text that still does not fit cut with an ellipsis at that size. Returns the texts and
+/// the size.
+fn fit_column(p: &egui::Painter, texts: &[String], room: f32, _cy: f32) -> (Vec<String>, f32) {
+    let family = font().family;
+    let size = font().size;
+    let measure = |t: &str, s: f32| p.layout_no_wrap(t.to_string(), FontId::new(s, family.clone()), Color32::WHITE).size().x;
+    let room = room.max(0.0);
+    let at = texts.iter().map(|t| crate::i18n::fit::fit_with(measure, t, size, room).size).fold(size, f32::min);
+    let cut = texts
+        .iter()
+        .map(|t| if measure(t, at) <= room { t.clone() } else { crate::i18n::fit::fit_with(|t, _| measure(t, at), t, at, room).text })
+        .collect();
+    (cut, at)
+}
+
+/// How far down a text of `size` sits in a row, so that it keeps the middle of the row's full-size text.
+fn level_drop(size: f32, cy: f32) -> f32 {
+    cy * (1.0 - size / font().size) / 2.0
+}
+
 /// The circle diagram's value cells at cursor 1 (`0x43bbf0`): mode 1
 /// `"%s%sj%s %s%s"` of Re and |Im| (`%.3f`, scaled by the prefix chosen on
 /// |z|; both «0.0» when |z| is 0), mode 2 `"%.3f %s%s"` of |z| and
@@ -2581,8 +2624,15 @@ fn circle_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, cy: f32, loci: &[L
     let names = loci.iter().map(|l| width(&l.name)).fold(0.0, f32::max);
     let name_col = names + ds(30.0) + (4.0 * cy / 5.0).floor();
     let val_col = width("-0.0000000") + ds(24.0);
+    let cells: Vec<[String; 2]> = loci.iter().map(|l| circle_cells(l, mode)).collect();
+    let pad = ds(3.0);
+    let lead = (cy / 2.0).floor() + cy;
+    // Mode 1's one text spans both value columns.
+    let spans = if mode == 2 { 1.0 } else { 2.0 };
+    let need = ((cells.iter().flatten().map(|t| width(t.trim())).fold(0.0, f32::max) + 2.0 * pad) / spans).max(width("-0.00º") + 2.0 * pad);
+    let (name_col, val_col) = dg::narrow_table_cols(rect.width() - 2.0 * ds(6.0), name_col, val_col, lead + 3.0 * cy, need);
     let total = name_col + 2.0 * val_col;
-    let left = if total < rect.width() { rect.left() + ((rect.width() - total) / 2.0).floor() } else { rect.left() + ds(6.0) };
+    let left = rect.left() + ((rect.width() - total) / 2.0).floor();
     let top = rect.bottom();
     let row_h = (1.5 * cy).floor();
     let rule = match print_s() {
@@ -2591,14 +2641,21 @@ fn circle_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, cy: f32, loci: &[L
     };
     let third = (cy / 3.0).floor();
     let px = dpx(1.0);
+    let (names, name_size) = fit_column(p, &loci.iter().map(|l| l.name.clone()).collect::<Vec<_>>(), name_col - lead - pad, cy);
+    // The value columns: mode 2 one each, mode 1 the first cell across both.
+    let cols: Vec<(Vec<String>, f32)> = (0..2).map(|c| fit_column(p, &cells.iter().map(|r| r[c].trim().to_string()).collect::<Vec<_>>(), spans * val_col - 2.0 * pad, cy)).collect();
     for (ri, l) in loci.iter().enumerate() {
         let y = top + row_h * ri as f32;
         let sw = Rect::from_min_max(Pos2::new(left + third, y + third), Pos2::new(left + third + cy - ds(1.0), y + row_h - third));
         p.rect(sw, 0.0, l.color, stroke(px, Color32::BLACK));
         let ty = y + (cy / 4.0).floor();
-        p.text(Pos2::new(left + (cy / 2.0).floor() + cy, ty), egui::Align2::LEFT_TOP, &l.name, font(), TEXT);
-        for (c, t) in circle_cells(l, mode).iter().enumerate() {
-            p.text(Pos2::new(left + name_col + ds(6.0) + c as f32 * val_col, ty), egui::Align2::LEFT_TOP, t, font(), TEXT);
+        p.text(Pos2::new(left + lead, ty + level_drop(name_size, cy)), egui::Align2::LEFT_TOP, &names[ri], FontId::new(name_size, font().family), TEXT);
+        for (c, (texts, size)) in cols.iter().enumerate() {
+            if texts[ri].is_empty() || (mode != 2 && c == 1) {
+                continue;
+            }
+            let (x0, w) = if mode == 2 { (left + name_col + c as f32 * val_col, val_col) } else { (left + name_col, 2.0 * val_col) };
+            p.text(Pos2::new(x0 + w / 2.0, ty + level_drop(*size, cy)), egui::Align2::CENTER_TOP, &texts[ri], FontId::new(*size, font().family), TEXT);
         }
     }
     let bottom = top + row_h * loci.len() as f32;
@@ -4732,6 +4789,10 @@ mod tests {
                         for b in v {
                             h = (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
                         }
+                    }
+                    if let Some(dir) = std::env::var_os("FV_PAGE_DUMP") {
+                        let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+                        std::fs::write(std::path::Path::new(&dir).join(format!("{rich}_{dpi}_{sheet}_{i}.png")), crate::util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
                     }
                     out.push((dpi, sheet, preview, i, h));
                 }
