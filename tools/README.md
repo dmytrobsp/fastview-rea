@@ -11,8 +11,10 @@ publish guard, and prints GATES-OK only when everything passed (logs in `target/
 
 `python3 -I tools/publish_guard.py --staged | --range A..B | --all` keeps out of the history what must never be
 published: third-party binaries and local analysis output (by path), files over the size limit, lines that look like
-decompiler or disassembler output, and identities that are not on the allowlist. `git config core.hooksPath
-tools/git-hooks` runs it before every commit and push; CI runs `--all`.
+decompiler or disassembler output, names the project has dropped (held as SHA-256 hashes, so the guard does not
+spell them; checked in what was added since the names were dropped), and identities that are not on the allowlist.
+`git config core.hooksPath tools/git-hooks` runs it before every commit and push; CI runs `--all`. Its tests:
+`python3 -I -m unittest discover -s tools -p 'test_publish_guard.py'` (CI runs them).
 
 ## Synthetic records
 

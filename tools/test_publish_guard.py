@@ -1,0 +1,227 @@
+"""Tests of tools/publish_guard.py: python3 -I -m unittest discover -s tools -p 'test_publish_guard.py'
+
+The dropped names are not spelled here either: each test word is written with every character one code point up
+(`up`), and `down` turns it back at run time.
+"""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import publish_guard as pg  # noqa: E402
+
+
+def down(s):
+    return "".join(chr(ord(c) - 1) for c in s)
+
+
+# The program (two spellings of case), the company (Cyrillic, Ukrainian, three Latin transliterations), its web
+# domain and its short Cyrillic prefix.
+PROGRAM = down("gbtuwjfx")
+PROGRAM_CASED = down("GbtuWjfx")
+COMPANY_RU = down("Нжцбопуспойлб")
+COMPANY_UK = down("Нжцбопуспоїлб")
+COMPANY_LAT = [down("Nfdibopuspojlb"), down("Nflibopuspojlb"), down("Nfibopuspojlb")]
+DOMAIN = down("nusfmf") + ".ru"
+PREFIX = down("ОУЧ")
+
+
+class Names(unittest.TestCase):
+    def test_every_name_is_caught(self):
+        lines = [
+            PROGRAM, PROGRAM_CASED, f"the {PROGRAM_CASED} viewer", f"{PROGRAM_CASED}.exe", f"C{PROGRAM_CASED}App",
+            f"{PROGRAM_CASED}5", f"{PROGRAM_CASED} 5.2", f"{PROGRAM.upper()}", f"«{PROGRAM_CASED}»",
+            COMPANY_RU, COMPANY_UK, f"{PREFIX} «{COMPANY_RU}»", *COMPANY_LAT,
+            f"see https://{DOMAIN}/", PREFIX, PREFIX.lower(), f"{PREFIX}-центр",
+            f"{PROGRAM}-original", f"{PROGRAM}-rea-x".replace("-rea", "-reb"), f"x{PROGRAM}-rea",
+        ]
+        for line in lines:
+            with self.subTest(line=line.encode("unicode_escape")):
+                self.assertTrue(pg.has_name(line))
+
+    def test_clean_lines_pass(self):
+        lines = [
+            "", "CASTOR reads COMTRADE records", "a fast view of the record", "Restore the original size",
+            f"https://github.com/dmytrobsp/{PROGRAM}-rea/issues", f"{PROGRAM_CASED}-REA 0.7.3",
+            f"cargo build -p {PROGRAM}-gui --release", f"crates/{PROGRAM}-gui/src/main.rs", f"use {PROGRAM}_gui::app;",
+            rf"%USERPROFILE%\{PROGRAM}-vm\clones", f"{PROGRAM}-rea-scratch", "Хантця", "інтц", "антцевий",
+            "Механіка, тронна зала", "mtr ele",
+        ]
+        for line in lines:
+            with self.subTest(line=line.encode("unicode_escape")):
+                self.assertFalse(pg.has_name(line))
+
+    def test_the_guard_does_not_spell_a_name(self):
+        text = Path(pg.__file__).read_text(encoding="utf-8")
+        for line in text.splitlines():
+            with self.subTest(line=line[:60]):
+                self.assertFalse(pg.has_name(line))
+
+    def test_digest_folds_case_and_width(self):
+        self.assertEqual(pg.digest(PROGRAM), pg.digest(PROGRAM_CASED))
+        self.assertEqual(pg.digest(PROGRAM), pg.digest("".join(chr(ord(c) + 0xFEE0) for c in PROGRAM)))  # full width
+        self.assertIn(pg.digest(PREFIX), pg.NAME_WORDS)
+
+    def test_check_names_reports_file_and_line_not_text(self):
+        diff = "\n".join([
+            "diff --git a/a.md b/a.md", "--- a/a.md", "+++ b/a.md", "@@ -3,0 +4,2 @@", "+clean", f"+{COMPANY_RU} here",
+            f"diff --git a/{PROGRAM}.txt b/{PROGRAM}.txt", "new file mode 100644", "--- /dev/null", f"+++ b/{PROGRAM}.txt",
+            "@@ -0,0 +1 @@", f"+++ {COMPANY_LAT[1]}", "",
+        ])
+        problems = []
+        pg.check_names(diff, "w", problems)
+        self.assertEqual(problems, ["w: a dropped name in a.md line 5", f"w: a dropped name in the path {PROGRAM}.txt",
+                                    f"w: a dropped name in {PROGRAM}.txt line 1"])
+        self.assertNotIn(COMPANY_RU, " ".join(problems))
+
+    def test_a_deleted_file_is_not_checked(self):
+        diff = "\n".join(["diff --git a/x b/x", "deleted file mode 100644", "--- a/x", "+++ /dev/null", "@@ -1 +0,0 @@",
+                          f"-{PROGRAM}", ""])
+        problems = []
+        pg.check_names(diff, "w", problems)
+        self.assertEqual(problems, [])
+
+
+class OtherRules(unittest.TestCase):
+    def test_paths(self):
+        for path, bad in [("extracted/stage1/a.txt", True), ("dumps/x", True), ("vcr/a", True), ("notes/ui/x.md", True),
+                          ("notes/a.log", True), ("a/b.dll", True), ("x.exe", True), ("decomp_x", True),
+                          ("my_pseudo.c", True), ("src/main.rs", False), ("notes/plan.md", False)]:
+            with self.subTest(path=path):
+                problems = []
+                pg.check_path(path, 10, "w", problems)
+                self.assertEqual(bool(problems), bad)
+        problems = []
+        pg.check_path("big.bin", pg.MAX_BYTES + 1, "w", problems)
+        self.assertEqual(len(problems), 1)
+
+    def test_pseudocode_and_objdump_lines(self):
+        u4 = "undefined" + "4"
+        dump = "  401000:\t55 8b ec "
+        diff = "\n".join(["diff --git a/x.c b/x.c", "--- a/x.c", "+++ b/x.c", "@@ -0,0 +1,3 @@", f"+  {u4} local;",
+                          f"+{dump}", "+int clean;", ""])
+        problems = []
+        pg.check_added_lines(diff, "w", problems)
+        self.assertEqual(len(problems), 2)
+        self.assertIn("decompiler pseudocode", problems[0])
+        self.assertIn("objdump listing", problems[1])
+        exempt = diff.replace("x.c", "tools/publish_guard.py")
+        problems = []
+        pg.check_added_lines(exempt, "w", problems)
+        self.assertEqual(problems, [])
+
+    def test_emails(self):
+        self.assertTrue(pg.email_ok("noreply@anthropic.com"))
+        self.assertTrue(pg.email_ok("1+x@users.noreply.github.com"))
+        self.assertFalse(pg.email_ok("someone@example.com"))
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, encoding="utf-8",
+                          check=True).stdout.strip()
+
+
+class History(unittest.TestCase):
+    """The names rule over a small repository: lines before the cut-off pass, the net change after it counts."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self._tmp.name)
+        git(self.repo, "init", "-q", "-b", "main")
+        git(self.repo, "config", "user.name", "test")
+        git(self.repo, "config", "user.email", "noreply@anthropic.com")
+        git(self.repo, "config", "commit.gpgsign", "false")
+        git(self.repo, "config", "core.hooksPath", os.devnull)
+        self.write("old.md", f"an old line naming {PROGRAM_CASED}\n")
+        self.cut = self.commit("before")
+        self._cwd = os.getcwd()
+        os.chdir(self.repo)
+        self._since = mock.patch.object(pg, "NAMES_SINCE", self.cut)
+        self._since.start()
+
+    def tearDown(self):
+        self._since.stop()
+        os.chdir(self._cwd)
+        self._tmp.cleanup()
+
+    def write(self, name, text):
+        (self.repo / name).write_text(text, encoding="utf-8", newline="\n")
+
+    def commit(self, msg):
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", msg)
+        return git(self.repo, "rev-parse", "HEAD")
+
+    def names_since(self, tip="HEAD", start=None):
+        problems = []
+        pg.check_names_since(tip, start, "t", problems)
+        return problems
+
+    def test_history_before_the_cut_off_passes(self):
+        self.write("new.md", "clean\n")
+        self.commit("clean")
+        self.assertEqual(self.names_since(), [])
+
+    def test_a_line_added_after_the_cut_off_fails(self):
+        self.write("new.md", f"clean\n{COMPANY_LAT[0]}\n")
+        self.commit("bad")
+        self.assertEqual(self.names_since(), ["t: a dropped name in new.md line 2"])
+
+    def test_a_changed_old_line_counts_as_added(self):
+        self.write("old.md", f"an old line naming {PROGRAM_CASED}, changed\n")
+        self.commit("touch")
+        self.assertEqual(self.names_since(), ["t: a dropped name in old.md line 1"])
+
+    def test_a_name_added_and_removed_again_passes(self):
+        self.write("new.md", f"{DOMAIN}\n")
+        bad = self.commit("bad")
+        self.write("new.md", "clean\n")
+        self.commit("fixed")
+        self.assertEqual(self.names_since(), [])
+        self.assertEqual(self.names_since(bad), ["t: a dropped name in new.md line 1"])
+
+    def test_range_start_after_the_cut_off_limits_the_diff(self):
+        self.write("a.md", f"{PREFIX}\n")
+        start = self.commit("bad, already pushed")
+        self.write("b.md", "clean\n")
+        self.commit("clean")
+        self.assertEqual(self.names_since("HEAD", start), [])
+        self.assertEqual(self.names_since("HEAD", self.cut), ["t: a dropped name in a.md line 1"])
+
+    def test_unrelated_history_is_not_checked(self):
+        git(self.repo, "checkout", "-q", "--orphan", "other")
+        self.write("x.md", f"{PROGRAM}\n")
+        self.commit("orphan")
+        self.assertEqual(self.names_since(), [])
+
+    def test_staged_lines_are_checked(self):
+        self.write("s.md", f"{COMPANY_UK}\n")
+        git(self.repo, "add", "s.md")
+        problems = []
+        pg.check_staged(problems)
+        self.assertEqual(problems, ["staged: a dropped name in s.md line 1"])
+        self.write("s.md", "clean\n")
+        git(self.repo, "add", "s.md")
+        problems = []
+        pg.check_staged(problems)
+        self.assertEqual(problems, [])
+
+    def test_main_range_and_all(self):
+        self.write("new.md", f"{PROGRAM_CASED}\n")
+        self.commit("bad")
+        with mock.patch.object(sys, "argv", ["pg", "--all"]), mock.patch("sys.stderr"):
+            self.assertEqual(pg.main(), 1)
+        with mock.patch.object(sys, "argv", ["pg", "--range", f"{self.cut}..HEAD"]), mock.patch("sys.stderr"):
+            self.assertEqual(pg.main(), 1)
+        self.write("new.md", "clean\n")
+        self.commit("fixed")
+        with mock.patch.object(sys, "argv", ["pg", "--all"]):
+            self.assertEqual(pg.main(), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
