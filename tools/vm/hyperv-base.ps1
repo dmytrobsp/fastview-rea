@@ -6,14 +6,12 @@ hyperv-base.ps1 - builds the base VM that hyperv.ps1 clones, on Hyper-V (a Windo
      language, ru-RU system locale and Format, local administrator `tbuser` signed in automatically);
   2. activates the evaluation (it is TIMEBASED_EVAL: with no network it reports "grace time expired" and may shut down
      hourly) through a temporary adapter on the Default Switch, removed again;
-  3. provisions it as clone.sh prepared a clone: the original from YOUR copy (its English resource DLL moved to eng\ so
-     the UI is Russian), the VC++ 2013 x86 runtime, the records, the harness scripts of tools\vm, ours;
+  3. provisions it as clone.sh prepares a clone: the records, the harness scripts of tools\vm, ours;
   4. shuts it down and makes its disk read-only: the parent of the clones' differencing disks.
 
-  hyperv-base.ps1 -Iso <Windows ISO> -Orig <folder with FastView.exe and vcredist_vs13_x86.exe>
-                  [-Records <folder>] [-Ours <castor.exe>] [-Root <folder>] [-Name fv-base]
+  hyperv-base.ps1 -Iso <Windows ISO> [-Records <folder>] [-Ours <castor.exe>] [-Root <folder>] [-Name fv-base]
 
-Nothing of the ISO, the original or the records goes into the repository. The guest's password is random, written to
+Nothing of the ISO or the records goes into the repository. The guest's password is random, written to
 the answers ISO (deleted at the end) and kept only as <Root>\<Name>.cred.xml, encrypted with this Windows user's DPAPI
 key (only this user on this machine reads it). Takes about 25 minutes. A 90-day evaluation: renew by building a new
 base (see docs/agents/windows-testing.md). To test this script, build under another -Name and -Root, then remove it.
@@ -25,7 +23,6 @@ half-built VM; it then prints the commands that remove them.
 #>
 param(
     [Parameter(Mandatory)][string]$Iso,
-    [string]$Orig = $env:FV_ORIG,
     [string]$Records = $(if ($env:FV_RECORDS) { $env:FV_RECORDS } else { Join-Path $env:USERPROFILE 'Downloads' }),
     [string]$Ours,
     [string]$Root = $(if ($env:FV_VMROOT) { $env:FV_VMROOT } else { Join-Path $env:USERPROFILE 'fastview-vm' }),
@@ -42,9 +39,6 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-if (-not $Orig -or -not (Test-Path (Join-Path $Orig 'FastView.exe')) -or -not (Test-Path (Join-Path $Orig 'vcredist_vs13_x86.exe'))) {
-    throw "-Orig (or FV_ORIG) must name your copy of the original: a folder with FastView.exe and vcredist_vs13_x86.exe"
-}
 if (Get-VM -Name $Name -ErrorAction SilentlyContinue) { throw "a VM named $Name already exists" }
 $Iso = (Resolve-Path $Iso).Path
 New-Item -ItemType Directory -Force $Root | Out-Null
@@ -147,17 +141,13 @@ if (-not $NoActivate) {
     Write-Host "${Name}: evaluation activated (license status 1)"
 }
 
-# 7. Provisioning, as clone.sh prepared a clone. Layout: C:\Users\tbuser\fv-test\{FastView5 (eng\ holds the English
-#    resource DLL), harness (the *.ps1 of tools\vm, shots\), records, out, ours}.
+# 7. Provisioning, as clone.sh prepares a clone. Layout: C:\Users\tbuser\fv-test\{harness (the *.ps1 of tools\vm,
+#    shots\), records, out, ours}.
 $s = New-PSSession -VMName $Name -Credential $cred
 try {
     Invoke-Command -Session $s -ArgumentList $G -ScriptBlock {
         param($G)
-        foreach ($d in 'FastView5\eng', 'records', 'out', 'ours', 'harness\shots') { New-Item -ItemType Directory -Force (Join-Path $G $d) | Out-Null }
-    }
-    foreach ($f in Get-ChildItem $Orig -File) {
-        $dst = if ($f.Name -eq 'FastView_ResEng.dll') { "$G\FastView5\eng\" } else { "$G\FastView5\" }
-        Copy-Item -ToSession $s -LiteralPath $f.FullName -Destination $dst
+        foreach ($d in 'records', 'out', 'ours', 'harness\shots') { New-Item -ItemType Directory -Force (Join-Path $G $d) | Out-Null }
     }
     foreach ($f in Get-ChildItem $Harness -Filter *.ps1 -File | Where-Object { $_.Name -notlike 'hyperv*' }) {
         Copy-Item -ToSession $s -LiteralPath $f.FullName -Destination "$G\harness\"
@@ -172,17 +162,13 @@ try {
     if ($Ours) { Copy-Item -ToSession $s -LiteralPath $Ours -Destination "$G\ours\castor.exe" }
     $r = Invoke-Command -Session $s -ArgumentList $G -ScriptBlock {
         param($G)
-        $p = Start-Process -FilePath "$G\FastView5\vcredist_vs13_x86.exe" -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru
         [pscustomobject]@{
-            VcRedist = $p.ExitCode
-            Msvcr120 = Test-Path "$env:windir\SysWOW64\msvcr120.dll"
-            Mfc120u  = Test-Path "$env:windir\SysWOW64\mfc120u.dll"
             Locale   = (Get-WinSystemLocale).Name
             Culture  = (Get-Culture).Name
             Files    = (Get-ChildItem -Recurse -File $G | Measure-Object).Count
         }
     }
-    Write-Host "${Name}: provisioned - vcredist exit $($r.VcRedist), msvcr120 $($r.Msvcr120), mfc120u $($r.Mfc120u), locale $($r.Locale) / $($r.Culture), $($r.Files) files; records: $($recs -join ', ')"
+    Write-Host "${Name}: provisioned - locale $($r.Locale) / $($r.Culture), $($r.Files) files; records: $($recs -join ', ')"
 } finally { Remove-PSSession $s }
 
 # 8. Freeze: shut down and make the disk read-only; clones run on differencing disks of it.

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# clone.sh: runs of the original and ours in a throwaway Windows clone of
-# testbox (`instance new --desktop windows`), instead of a shared VM.
+# clone.sh: runs of CASTOR in a throwaway Windows clone of testbox
+# (`instance new --desktop windows`), instead of a shared VM.
 #
 #   clone.sh new                 start a clone and prepare it (below); prints its name
-#   clone.sh run o|u "<keys>" [record]
-#                                drive.ps1 in the clone: the original (o) or ours (u),
+#   clone.sh run u "<keys>" [record]
+#                                drive.ps1 in the clone: ours (u, in its software runner),
 #                                maximised first (not with FV_NOMAX=1), with
 #                                records\<record> (WIN_1999.cfg, "-" for none); FV_FRESH=1
 #                                first drops its saved state (a first run);
@@ -22,25 +22,19 @@
 # the clone right after the pull (FV_KEEP=1 keeps it), OneDrive is stopped at the start and
 # before each run, ours is pushed once. The logic is in cloneutil.py (tested).
 #
-# Preparing: the original from your own copy (FV_ORIG, default extracted/stage1:
-# its files, the English resource DLL moved to eng\ so the UI is Russian), the
-# VC++ 2013 x86 runtime from it, ru-RU as system locale and Format (the
-# original narrows names through the thread code page) and one restart, the
-# records (FV_RECORDS, default ~/Downloads: BINARY, DOC_1999, WIN_1999), this
-# folder as harness\, and ours (target/x86_64-pc-windows-gnu/release). Layout
-# in the guest: C:\Users\tbuser\fv-test\{FastView5,harness,records,out,ours}.
+# Preparing: ru-RU as system locale and Format (a non-English system: a
+# Cyrillic ANSI code page, the decimal comma) and one restart, the records
+# (FV_RECORDS, default ~/Downloads: BINARY, DOC_1999, WIN_1999), this folder as
+# harness\, and ours (target/x86_64-pc-windows-gnu/release). Layout in the
+# guest: C:\Users\tbuser\fv-test\{harness,records,out,ours}.
 # The clone's name and id are kept in FV_CLONE (0600); the id is the key to
 # the clone, so it is never printed. Parallel agents: one FV_CLONE file each
-# (and FV_PURPOSE to say whose clone it is); a worktree finds the original in
-# the main checkout's extracted/.
+# (and FV_PURPOSE to say whose clone it is).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 TB=(python3 "$HOME/projects/testbox/tb.py")
 state=${FV_CLONE:-$HOME/.cache/fastview-rea/clone}
-# The main checkout (a worktree has no extracted/): beside the common .git.
-main=$(dirname "$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)")
-orig=${FV_ORIG:-$main/extracted/stage1}
 records=${FV_RECORDS:-$HOME/Downloads}
 shots=${FV_SHOTS:-$PWD}
 ours=$repo/target/x86_64-pc-windows-gnu/release/castor.exe
@@ -96,24 +90,14 @@ push_ours() {
 case ${1:-} in
 new)
     [ ! -f "$state" ] || { echo "a clone is already recorded in $state (clone.sh rm first)" >&2; exit 2; }
-    [ -f "$orig/FastView.exe" ] && [ -f "$orig/vcredist_vs13_x86.exe" ] || { echo "no original in $orig (FV_ORIG)" >&2; exit 2; }
-    out=$("${TB[@]}" instance new --desktop windows --purpose "${FV_PURPOSE:-fastview-rea: runs of the original and ours}" --wait 30m)
+    out=$("${TB[@]}" instance new --desktop windows --purpose "${FV_PURPOSE:-castor: test runs}" --wait 30m)
     name=$(printf '%s\n' "$out" | sed -n 's/^instance \([^ ]*\) id=\([^ ]*\) .*/\1/p')
     id=$(printf '%s\n' "$out" | sed -n 's/^instance \([^ ]*\) id=\([^ ]*\) .*/\2/p')
     [ -n "$name" ] && [ -n "$id" ] || { echo "clone: instance new said: $out" >&2; exit 5; }
     mkdir -p "$(dirname "$state")"; (umask 077; printf '%s %s\n' "$name" "$id" >"$state")
     echo "clone $name: preparing"
     stop_onedrive
-    tb_exec "mkdir $G\\FastView5\\eng $G\\records $G\\out $G\\ours $G\\harness\\shots"
-    for f in "$orig"/*; do
-        case $(basename "$f") in
-        FastView_ResEng.dll) tb_push "$f" "$G\\FastView5\\eng\\FastView_ResEng.dll" ;;
-        *) tb_push "$f" "$G\\FastView5\\$(basename "$f")" ;;
-        esac
-    done
-    overlay
-    tb_exec "$G\\FastView5\\vcredist_vs13_x86.exe /install /quiet /norestart"
-    overlay
+    tb_exec "mkdir $G\\records $G\\out $G\\ours $G\\harness\\shots"
     for r in BINARY DOC_1999 WIN_1999; do
         for e in cfg dat; do tb_push "$records/$r.$e" "$G\\records\\$r.$e"; done
     done
@@ -131,24 +115,21 @@ new)
     ;;
 run)
     load
-    who=$2; keys=$3; rec=${4:-WIN_1999.cfg}
+    [ "${2:-}" = u ] && [ -n "${3+x}" ] || { echo 'usage: clone.sh run u "<keys>" [record]' >&2; exit 2; }
+    keys=$3; rec=${4:-WIN_1999.cfg}
     H="$G\\harness"
     open="-Open $G\\records\\$rec"; [ "$rec" != - ] || open=""
     [ -n "${FV_NOMAX:-}" ] || keys="% ;x;;$keys"
     tb_exec "powershell -NoProfile -ExecutionPolicy Bypass -File $H\\cleanup.ps1" >/dev/null 2>&1 || true
     stop_onedrive
-    if [ "$who" = o ]; then exe="$G\\FastView5\\FastView.exe"; extra=""; else exe="$G\\ours\\castor.exe"; extra="-Soft"; fi
+    exe="$G\\ours\\castor.exe"
     if [ -n "${FV_FRESH:-}" ]; then
-        if [ "$who" = o ]; then
-            tb_exec 'powershell -NoProfile -Command "Get-ChildItem HKCU:\Software | Get-ChildItem | Where-Object PSChildName -like *FastView | Remove-Item -Recurse"'
-        else
-            tb_exec 'if exist "%APPDATA%\fastview-rea" rmdir /s /q "%APPDATA%\fastview-rea" & if exist "%APPDATA%\castor" rmdir /s /q "%APPDATA%\castor"'
-        fi
+        tb_exec 'if exist "%APPDATA%\fastview-rea" rmdir /s /q "%APPDATA%\fastview-rea" & if exist "%APPDATA%\castor" rmdir /s /q "%APPDATA%\castor"'
     fi
     # drive.ps1's exit code is the run's: 3 = the program died or showed no window before the first key (nothing was
     # sent), 124 = it did not finish in time. The log is shown and the shots pulled first, then the code is returned.
     rc=0
-    out=$(tb_exec "powershell -NoProfile -ExecutionPolicy Bypass -File $H\\drive.ps1 -Exe $exe $open $extra -Keys \"$keys\"" 2>&1) || rc=$?
+    out=$(tb_exec "powershell -NoProfile -ExecutionPolicy Bypass -File $H\\drive.ps1 -Exe $exe $open -Soft -Keys \"$keys\"" 2>&1) || rc=$?
     printf '%s\n' "$out" | { grep -v '^step' || true; } | tail -3
     for s in $(printf '%s' "$keys" | grep -o 'SHOT [^;]*' | cut -d' ' -f2); do
         # After a failed run a shot may not exist: what is there is still pulled, the failure stays the answer.
@@ -156,7 +137,7 @@ run)
     done
     overlay
     if [ "$rc" -ne 0 ]; then
-        echo "clone.sh run $who: failed in the clone (code $rc; 3 = the program died or showed no window, no key was sent; 124 = timeout)" >&2
+        echo "clone.sh run u: failed in the clone (code $rc; 3 = the program died or showed no window, no key was sent; 124 = timeout)" >&2
         # As hyperv.ps1: 3 and 124 as they are, any other failure (testbox's own codes included) is 4.
         case "$rc" in 3|124) exit "$rc" ;; *) exit 4 ;; esac
     fi

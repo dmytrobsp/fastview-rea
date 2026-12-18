@@ -97,7 +97,7 @@ class PullCleanup(unittest.TestCase):
         self.assertIn(r'"C:\Users\tbuser\fv-test\out\z.txt"', cu.pull_cleanup(G + "/out/z.txt"))
 
     def test_installation_and_areas_themselves_are_kept(self):
-        for src in (G + r"\FastView5\FastView.exe", G + r"\ours\castor.exe", G + r"\records\x.cfg",
+        for src in (G + r"\ours\castor.exe", G + r"\records\x.cfg",
                     G + r"\harness\drive.ps1", G + r"\harness\shots", G + "\\out", G + "\\out\\",
                     G, r"C:\Windows\System32\x", r"C:\Users\tbuser\Documents\a.pdf", "", G + r"\outside\a"):
             self.assertIsNone(cu.pull_cleanup(src), src)
