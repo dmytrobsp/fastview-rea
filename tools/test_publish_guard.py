@@ -178,9 +178,9 @@ class History(unittest.TestCase):
         git(self.repo, "config", "commit.gpgsign", "false")
         git(self.repo, "config", "core.hooksPath", os.devnull)
         self.write("root.md", f"the first line naming {PROGRAM_CASED}\n")
-        self.root = self.commit("root")
+        self.root = self.commit(f"root, by {COMPANY_LAT[0]}")
         self.write("old.md", f"an old line naming {PROGRAM_CASED}\n")
-        self.cut = self.commit("before")
+        self.cut = self.commit(f"before: {PROGRAM_CASED} 5")
         self._cwd = os.getcwd()
         os.chdir(self.repo)
         self._since = mock.patch.object(pg, "NAMES_SINCE", self.cut)
@@ -194,9 +194,10 @@ class History(unittest.TestCase):
     def write(self, name, text):
         (self.repo / name).write_text(text, encoding="utf-8", newline="\n")
 
-    def commit(self, msg):
+    def commit(self, msg, date=None):
         git(self.repo, "add", "-A")
-        git(self.repo, "commit", "-q", "-m", msg)
+        env = dict(os.environ, GIT_COMMITTER_DATE=date, GIT_AUTHOR_DATE=date) if date else None
+        subprocess.run(["git", "-C", str(self.repo), "commit", "-q", "-m", msg], check=True, capture_output=True, env=env)
         return git(self.repo, "rev-parse", "HEAD")
 
     def names_since(self, tip="HEAD", start=None):
@@ -273,6 +274,33 @@ class History(unittest.TestCase):
         self.assertEqual(self.names_since(), ["t: a dropped name in o.md line 2"])
         self.assertEqual(self.names_since("HEAD", self.root), ["t: a dropped name in o.md line 2"])
         self.assertEqual(self.names_since("HEAD", "HEAD"), [])
+
+    def test_a_message_written_after_the_cut_off_is_checked(self):
+        self.write("m.md", "clean\n")
+        bad = self.commit(f"Subject\n\nBody naming {DOMAIN}")
+        self.assertEqual(self.names_since(), [f"{bad[:9]}: a dropped name in the commit message, line 3"])
+        self.assertEqual(self.names_since("HEAD", "HEAD"), [])
+
+    def test_an_older_commit_merged_later_keeps_its_message(self):
+        git(self.repo, "checkout", "-q", "-b", "side", self.root)
+        self.write("side.md", "clean\n")
+        self.commit(f"side work on {PROGRAM_CASED}", date="2001-01-01T00:00:00")
+        git(self.repo, "checkout", "-q", "main")
+        git(self.repo, "merge", "-q", "--no-edit", "--allow-unrelated-histories", "side")
+        self.assertEqual(self.names_since(), [])
+
+    def test_the_commit_msg_hook_mode(self):
+        msg = self.repo / "MSG"
+        cases = [(f"Subject\n\n{PREFIX} text\n", 1), (f"Subject\n# {PROGRAM} in a comment\n", 0),
+                 (f"Subject\n# ------------------------ >8 ------------------------\n+{PROGRAM}\n", 0),
+                 (f"Subject {COMPANY_RU}\n", 1), ("Subject\n\nclean body\n", 0)]
+        for text, code in cases:
+            with self.subTest(text=text.encode("unicode_escape")):
+                msg.write_bytes(text.encode("cp1251" if COMPANY_RU in text else "utf-8"))
+                with mock.patch.object(sys, "argv", ["pg", "--message", str(msg)]), mock.patch("sys.stderr"):
+                    self.assertEqual(pg.main(), code)
+        hook = (Path(pg.__file__).resolve().parent / "git-hooks" / "commit-msg").read_text(encoding="utf-8")
+        self.assertIn('--message "$1"', hook)
 
     def test_unrelated_history_is_not_checked(self):
         git(self.repo, "checkout", "-q", "--orphan", "other")

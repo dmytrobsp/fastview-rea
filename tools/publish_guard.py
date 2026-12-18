@@ -6,6 +6,7 @@ history.
   tools/publish_guard.py --staged          what is about to be committed
   tools/publish_guard.py --range A..B      commits about to be pushed
   tools/publish_guard.py --all             the whole history (CI)
+  tools/publish_guard.py --message FILE    a commit message (the commit-msg hook)
   tools/publish_guard.py --digest WORD     the hash a new dropped name is held as
 
 Checks
@@ -15,7 +16,8 @@ Checks
     path), no file over the size limit;
   * no added line that looks like decompiler pseudocode or an objdump
     listing;
-  * no dropped name (below) in a line or a path added since NAMES_SINCE.
+  * no dropped name (below) in a line or a path added since NAMES_SINCE, nor
+    in a commit message written since.
 Wired as git hooks by `git config core.hooksPath tools/git-hooks`; CI runs
 `--all`. Exit status 1 with a list of findings when anything is caught.
 
@@ -255,9 +257,26 @@ def names_base(tip, start=None):
 
 
 def check_names_since(tip, start, where, problems):
+    """The names rule on the net change from names_base to TIP, and on the messages of the commits in between that
+    were committed after NAMES_SINCE (a merged branch's older commits keep their messages)."""
     base = names_base(tip, start)
-    if base is not None:
-        check_names(git("diff", "--no-color", "-M", "-U0", base, tip), where, problems)
+    if base is None:
+        return
+    check_names(git("diff", "--no-color", "-M", "-U0", base, tip), where, problems)
+    cut_time = int(git("show", "-s", "--format=%ct", NAMES_SINCE).strip())
+    for entry in git("log", "--format=%H%x00%ct%x00%B%x01", f"{base}..{tip}").split("\x01"):
+        parts = entry.strip("\n").split("\x00", 2)
+        if len(parts) == 3 and int(parts[1]) >= cut_time:
+            check_message(parts[2], parts[0][:9], problems)
+
+
+def check_message(text, where, problems):
+    """A commit message: its lines without git's comments, up to a scissors line (`git commit -v`)."""
+    for n, line in enumerate(text.split("\n"), 1):
+        if line.startswith("# ") and ">8" in line:
+            break
+        if not line.startswith("#") and text_has_name(line):
+            problems.append(f"{where}: a dropped name in the commit message, line {n}")
 
 
 def check_staged(problems):
@@ -309,6 +328,9 @@ def main():
     elif args == ["--all"]:
         check_commits(["--all"], problems)
         check_names_since("HEAD", None, "HEAD", problems)
+    elif len(args) == 2 and args[0] == "--message":
+        with open(args[1], "rb") as f:
+            check_message(f.read().decode("utf-8", "surrogateescape"), "commit message", problems)
     elif len(args) == 2 and args[0] == "--digest":
         print(digest(args[1]))
         return 0
