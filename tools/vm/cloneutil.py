@@ -21,7 +21,7 @@ DEFAULT_CAP_GB = 2.0
 WARN_FRACTION = 0.6  # a warning from 60 % of the cap
 GUEST = "C:\\Users\\tbuser\\fv-test"
 # Under GUEST the folders the harness writes outputs to: a pull deletes what is inside them, nothing else
-# (FastView5, records, ours and the harness scripts are the clone's installation).
+# (records, ours and the harness scripts are the clone's installation).
 PULLED_AREAS = ("harness\\shots", "out")
 BAD_CHARS = set('"&|%^<>\r\n\t!')
 

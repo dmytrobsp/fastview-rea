@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Refuse a commit message that holds a dropped name (tools/publish_guard.py).
+set -euo pipefail
+exec python3 -I "$(git rev-parse --show-toplevel)/tools/publish_guard.py" --message "$1"

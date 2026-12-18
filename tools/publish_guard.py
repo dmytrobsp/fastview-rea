@@ -1,24 +1,48 @@
 #!/usr/bin/env python3
-"""Publish guard: keeps the original program, raw decompilation / disassembly
-output and non-approved identities out of this repository's history.
+"""Publish guard: keeps third-party binaries, raw decompilation / disassembly
+output, dropped names and non-approved identities out of this repository's
+history.
 
   tools/publish_guard.py --staged          what is about to be committed
   tools/publish_guard.py --range A..B      commits about to be pushed
   tools/publish_guard.py --all             the whole history (CI)
+  tools/publish_guard.py --message FILE    a commit message (the commit-msg hook)
+  tools/publish_guard.py --digest WORD     the hash a new dropped name is held as
 
 Checks
   * author / committer emails and any email in commit messages must be on
     the allowlist (an allowlist, so no other address is ever written here);
-  * no binaries of the original, no regenerated dumps, no carved payloads
-    (by path), no file over the size limit;
+  * no third-party binaries, no regenerated dumps, no carved payloads (by
+    path), no file over the size limit;
   * no added line that looks like decompiler pseudocode or an objdump
-    listing.
+    listing;
+  * no dropped name (below) in a line or a path added since NAMES_SINCE, nor
+    in a commit message written since.
 Wired as git hooks by `git config core.hooksPath tools/git-hooks`; CI runs
 `--all`. Exit status 1 with a list of findings when anything is caught.
+
+Dropped names. The names of a program and a company the project no longer
+mentions must not come back. They are held only as SHA-256 hashes of the word
+in NFKC form, case-folded (`fold` below), so this file does not spell them; a
+line is checked by hashing its words (runs of letters). A stem (NAME_STEMS, by
+length) matches anywhere inside a word, so every ending and a word glued to
+others are caught; a short name (NAME_WORDS) matches a whole word only.
+Two words that spell a stem exactly are caught too: joined by a hyphen or
+an underscore in any case, by a space when both are capitalised.
+OWN_COMPOUNDS are the project's own old names that begin with such a stem
+(the word, a hyphen or underscore, the next word): they pass. A new entry's
+hash: `python3 -I tools/publish_guard.py --digest WORD`. The rule looks at
+the net change since NAMES_SINCE (the last commit before the names were
+dropped), or, on a branch made from an older commit, at that branch's own
+changes: the history before the cut, and a line added and removed again
+within a pushed range, are not its business.
 """
+import functools
+import hashlib
 import re
 import subprocess
 import sys
+import unicodedata
 
 ALLOWED_EMAILS = {
     "dmytrobsp@gmail.com",
@@ -28,11 +52,11 @@ ALLOWED_EMAILS = {
 ALLOWED_EMAIL_SUFFIXES = ("@users.noreply.github.com",)
 
 FORBIDDEN_PATHS = [
-    r"^extracted/",  # the original installer payload
-    r"^dumps/",  # tools/regen-dumps.sh output
-    r"^vcr/",  # carved vcredist payload
+    r"^extracted/",  # third-party program files, kept locally
+    r"^dumps/",  # local analysis dumps
+    r"^vcr/",  # carved redistributable payloads
     r"(^|/)notes/ui/",  # resource dumps
-    r"^notes/.*\.(txt|json|log)$",  # raw tool output next to the specs
+    r"^notes/.*\.(txt|json|log)$",  # raw tool output
     r"\.(exe|dll|chm|cab|msi|ocx|sys|pdb|asm)$",
     r"(^|/)decomp[^/]*$",
     r"(^|/)[^/]*pseudo[^/]*\.(c|txt)$",
@@ -42,11 +66,102 @@ CONTENT = [
     (r"\bundefined[1248]\b|\bin_ECX\b|\bExceptionList\b|\bpu?Stack_[0-9a-f]+\b|\bOrdinal_\d+\(", "decompiler pseudocode"),
     (r"^\s*[0-9a-f]{6,8}:\t([0-9a-f]{2} )+", "objdump listing"),
 ]
+# The content patterns above would match their own definitions.
+CONTENT_EXEMPT = {"tools/publish_guard.py"}
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
+
+NAMES_SINCE = "25f8379814f2defef9c02b3ada221a5b615e824d"
+NAME_STEMS = {
+    6: {"09b6fcb6059092bffb7d6f7e7143de7c7f5f6e5138d015bd5890f7d93297d80f"},
+    8: {"b4e521ac185379f0e2a3e7c1cd4e8c020436777a92691ef2a149866ef02d557c"},
+    10: {
+        "c6753f8336a07f850f1446734299496dc422dad1548d665effce24832627fde4",
+        "26e5566a27f594a352e8516e7a54c599b811f36c867232ce3d86ba27e1d533b0",
+    },
+    11: {
+        "14ed305d7120adf20c77571964531fa39287ab8a25083ef9b6e90b7ac965ab3b",
+        "54b24a50f5915cd469ba38f04a758862941a056316e83930af789e1101e6ee7b",
+    },
+}
+NAME_WORDS = {"f3e2ab596247376f7843d309e6541465162d8ae0bf7cbfa287bb8d90ffc5021f"}
+OWN_COMPOUNDS = {
+    "2f11c94e654da861f68cc95ef133dbfcd54b9817c2e6dc8cad0b6a4cbeb7f0e1",  # the repository's old name
+    "372f92af4d74a1b24669c4ebff57ce78e565a1dfd11ccc78740bdb8770a18adf",  # the GUI crate (package name)
+    "9c227c19605bbef22b63d2c732065449e5d095d168f9bf4d86c52c7d505ca4c8",  # the GUI crate (Rust identifier)
+    "428eb1e53feaf988d4885fc399e4df04d3134bc8982a168c4486dfda5d0a9ce7",  # the Hyper-V harness's root folder
+}
+LETTERS = re.compile(r"[^\W\d_]+")
+COMPOUND_TAIL = re.compile(r"([-_])([^\W\d_]+)")
+SPLIT_TAIL = re.compile(r"([-_ ])([^\W\d_]+)")
+STEMS = set().union(*NAME_STEMS.values())
+
+
+def fold(word):
+    return unicodedata.normalize("NFKC", word).casefold()
+
+
+def digest(word):
+    return hashlib.sha256(fold(word).encode("utf-8")).hexdigest()
+
+
+@functools.lru_cache(maxsize=1 << 16)
+def word_has_name(folded):
+    if hashlib.sha256(folded.encode("utf-8")).hexdigest() in NAME_WORDS:
+        return True
+    for n, hashes in NAME_STEMS.items():
+        for i in range(len(folded) - n + 1):
+            if hashlib.sha256(folded[i:i + n].encode("utf-8")).hexdigest() in hashes:
+                return True
+    return False
+
+
+def is_split_name(first, sep, second):
+    """Whether two words joined by SEP spell a stem exactly: joined by a hyphen or an underscore in any case, by a
+    space only with both words capitalised (as a name is written; in lower case they are two ordinary words)."""
+    if sep == " " and not (first[0].isupper() and second[0].isupper()):
+        return False
+    return digest(first + second) in STEMS
+
+
+def has_name(text):
+    """Whether TEXT holds a dropped name outside the project's own old names."""
+    for m in LETTERS.finditer(text):
+        split = SPLIT_TAIL.match(text, m.end())
+        if split and is_split_name(m.group(), split.group(1), split.group(2)):
+            return True
+        w = fold(m.group())
+        if not word_has_name(w):
+            continue
+        tail = COMPOUND_TAIL.match(text, m.end())
+        if tail and digest(w + tail.group(1) + tail.group(2)) in OWN_COMPOUNDS:
+            continue
+        return True
+    return False
+
+
+LEGACY_ENCODING = "cp1251"  # what recorders and older tools often write instead of UTF-8 (COMTRADE .cfg / .hdr)
+UNDECODED = re.compile(r"[\udc80-\udcff]")
+
+
+def text_has_name(text):
+    """has_name of TEXT read as UTF-8 and, when some of its bytes are not UTF-8 (kept as surrogates by `git`), also
+    read as LEGACY_ENCODING."""
+    if has_name(text):
+        return True
+    if UNDECODED.search(text):
+        return has_name(text.encode("utf-8", "surrogateescape").decode(LEGACY_ENCODING, "replace"))
+    return False
 
 
 def git(*args):
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True, errors="replace").stdout
+    # Paths as they are (not octal-quoted), so a path with letters beyond ASCII is checked like any other. Bytes
+    # that are not UTF-8 are kept as surrogates, for text_has_name's second reading.
+    return subprocess.run(["git", "-c", "core.quotePath=false", *args], check=True, capture_output=True,
+                          encoding="utf-8", errors="surrogateescape").stdout
+
+
+def git_ok(*args):
+    return subprocess.run(["git", *args], capture_output=True).returncode == 0
 
 
 def email_ok(e):
@@ -63,16 +178,120 @@ def check_path(path, size, where, problems):
         problems.append(f"{where}: {path} is {size} bytes (limit {MAX_BYTES})")
 
 
+GIT_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+
+
+def unquote(s):
+    """A path as git writes it in a diff header: as it is, or C-quoted ("...", backslash escapes, octal bytes) when it
+    holds a quote, a backslash or a control character (even with core.quotePath=false)."""
+    if len(s) < 2 or s[0] != '"' or s[-1] != '"':
+        return s
+    body, out, i = s[1:-1], bytearray(), 0
+    while i < len(body):
+        c = body[i]
+        if c == "\\" and re.fullmatch(r"[0-7]{3}", body[i + 1:i + 4]):
+            out.append(int(body[i + 1:i + 4], 8) & 0xFF)
+            i += 4
+        elif c == "\\" and body[i + 1:i + 2] in GIT_ESCAPES:
+            out.append(GIT_ESCAPES[body[i + 1]])
+            i += 2
+        else:
+            out += c.encode("utf-8", "surrogateescape")
+            i += 1
+    return out.decode("utf-8", "surrogateescape")
+
+
+def diff_items(diff):
+    """Walk a `-U0` diff: ("file", path, 0, "") when a file's new side starts (path None for a deleted file), then
+    ("line", path, line number, text) for each of its added lines. A `+++` inside a hunk is an added line. A rename or
+    copy (`-M` / `-C`) announces its new path in its `rename to` / `copy to` header: a pure one has no `+++` line."""
+    path, n, header = None, 0, False
+    for line in diff.split("\n"):
+        if line.startswith("diff "):
+            path, header = None, True
+        elif header and (line.startswith("rename to ") or line.startswith("copy to ")):
+            path = unquote(line.split(" to ", 1)[1])
+            yield "file", path, 0, ""
+        elif header and line.startswith("+++ "):
+            new = unquote(line[4:])
+            new = new[2:] if new.startswith("b/") else None
+            if new is None or new != path:
+                path = new
+                yield "file", path, 0, ""
+        elif line.startswith("@@"):
+            header = False
+            m = re.match(r"@@ -\S+ \+(\d+)", line)
+            n = int(m.group(1)) if m else 0
+        elif not header and line.startswith("+"):
+            yield "line", path, n, line[1:]
+            n += 1
+
+
 def check_added_lines(diff, where, problems):
-    path = None
-    for line in diff.splitlines():
-        if line.startswith("+++ "):
-            path = line[6:] if line.startswith("+++ b/") else None
-        elif line.startswith("+") and not line.startswith("+++") and path and path != "tools/publish_guard.py":
+    for kind, path, _, text in diff_items(diff):
+        if kind == "line" and path and path not in CONTENT_EXEMPT:
             for pat, what in CONTENT:
-                if re.search(pat, line[1:]):
-                    problems.append(f"{where}: {what} in {path}: {line[1:80].strip()}")
+                if re.search(pat, text):
+                    problems.append(f"{where}: {what} in {path}: {text[:79].strip()}")
                     break
+
+
+def check_names(diff, where, problems):
+    """Dropped names in the added lines and the paths of a `-U0` diff. A finding names the file and the line, not
+    the line's text (CI logs are public)."""
+    for kind, path, n, text in diff_items(diff):
+        if not path:
+            continue
+        if kind == "file" and text_has_name(path):
+            problems.append(f"{where}: a dropped name in the path {path}")
+        elif kind == "line" and text_has_name(text):
+            problems.append(f"{where}: a dropped name in {path} line {n}")
+
+
+def git_out(*args):
+    """git's output, or "" when it fails (an unrelated history has no merge base)."""
+    r = subprocess.run(["git", *args], capture_output=True, encoding="utf-8", errors="surrogateescape")
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def names_base(tip, start=None):
+    """The commit the names rule diffs TIP against. The cut: NAMES_SINCE when TIP descends from it, otherwise their
+    merge base (a branch made from an older commit: only its own changes count). START's merge base with TIP when it
+    is later than the cut. None when TIP shares no history with NAMES_SINCE (an orphan branch): nothing to check."""
+    if not git_ok("cat-file", "-e", NAMES_SINCE + "^{commit}"):
+        print(f"publish guard: {NAMES_SINCE[:9]} is not in this clone (shallow?): dropped names not checked", file=sys.stderr)
+        return None
+    cut = NAMES_SINCE if git_ok("merge-base", "--is-ancestor", NAMES_SINCE, tip) else git_out("merge-base", NAMES_SINCE, tip)
+    if not cut:
+        return None
+    if start:
+        base = git_out("merge-base", start, tip)
+        if base and git_ok("merge-base", "--is-ancestor", cut, base):
+            return base
+    return cut
+
+
+def check_names_since(tip, start, where, problems):
+    """The names rule on the net change from names_base to TIP, and on the messages of the commits in between that
+    were committed after NAMES_SINCE (a merged branch's older commits keep their messages)."""
+    base = names_base(tip, start)
+    if base is None:
+        return
+    check_names(git("diff", "--no-color", "-M", "-U0", base, tip), where, problems)
+    cut_time = int(git("show", "-s", "--format=%ct", NAMES_SINCE).strip())
+    for entry in git("log", "--format=%H%x00%ct%x00%B%x01", f"{base}..{tip}").split("\x01"):
+        parts = entry.strip("\n").split("\x00", 2)
+        if len(parts) == 3 and int(parts[1]) >= cut_time:
+            check_message(parts[2], parts[0][:9], problems)
+
+
+def check_message(text, where, problems):
+    """A commit message: its lines without git's comments, up to a scissors line (`git commit -v`)."""
+    for n, line in enumerate(text.split("\n"), 1):
+        if line.startswith("# ") and ">8" in line:
+            break
+        if not line.startswith("#") and text_has_name(line):
+            problems.append(f"{where}: a dropped name in the commit message, line {n}")
 
 
 def check_staged(problems):
@@ -83,7 +302,10 @@ def check_staged(problems):
         if line:
             size = int(git("cat-file", "-s", f":{line}").strip())
             check_path(line, size, "staged", problems)
-    check_added_lines(git("diff", "--cached", "--no-color", "-U0"), "staged", problems)
+    # -M whatever diff.renames says: a renamed file announces its new path, and its old lines are not added lines.
+    diff = git("diff", "--cached", "--no-color", "-M", "-U0")
+    check_added_lines(diff, "staged", problems)
+    check_names(diff, "staged", problems)
 
 
 def check_commits(rev_args, problems):
@@ -114,8 +336,19 @@ def main():
         check_staged(problems)
     elif len(args) == 2 and args[0] == "--range":
         check_commits([args[1]], problems)
+        start, sep, tip = args[1].partition("..")
+        if not sep:
+            start, tip = None, args[1]
+        check_names_since(tip, start, args[1], problems)
     elif args == ["--all"]:
         check_commits(["--all"], problems)
+        check_names_since("HEAD", None, "HEAD", problems)
+    elif len(args) == 2 and args[0] == "--message":
+        with open(args[1], "rb") as f:
+            check_message(f.read().decode("utf-8", "surrogateescape"), "commit message", problems)
+    elif len(args) == 2 and args[0] == "--digest":
+        print(digest(args[1]))
+        return 0
     else:
         print(__doc__)
         return 2
