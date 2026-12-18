@@ -6,6 +6,7 @@ history.
   tools/publish_guard.py --staged          what is about to be committed
   tools/publish_guard.py --range A..B      commits about to be pushed
   tools/publish_guard.py --all             the whole history (CI)
+  tools/publish_guard.py --digest WORD     the hash a new dropped name is held as
 
 Checks
   * author / committer emails and any email in commit messages must be on
@@ -25,9 +26,8 @@ line is checked by hashing its words (runs of letters). A stem (NAME_STEMS, by
 length) matches anywhere inside a word, so every ending and a word glued to
 others are caught; a short name (NAME_WORDS) matches a whole word only.
 OWN_COMPOUNDS are the project's own old names that begin with such a stem
-(the word, a hyphen or underscore, the next word): they pass. A new entry is
-`python3 -I -c "import sys, publish_guard as g; print(g.digest(sys.argv[1]))" WORD`
-from tools/. The rule looks at the net change since NAMES_SINCE (the last
+(the word, a hyphen or underscore, the next word): they pass. A new entry's
+hash: `python3 -I tools/publish_guard.py --digest WORD`. The rule looks at the net change since NAMES_SINCE (the last
 commit before the names were dropped): the history before it, and a line
 added and removed again within a pushed range, are not its business.
 """
@@ -299,6 +299,9 @@ def main():
     elif args == ["--all"]:
         check_commits(["--all"], problems)
         check_names_since("HEAD", None, "HEAD", problems)
+    elif len(args) == 2 and args[0] == "--digest":
+        print(digest(args[1]))
+        return 0
     else:
         print(__doc__)
         return 2

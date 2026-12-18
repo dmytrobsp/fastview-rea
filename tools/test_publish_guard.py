@@ -66,6 +66,13 @@ class Names(unittest.TestCase):
         self.assertEqual(pg.digest(PROGRAM), pg.digest("".join(chr(ord(c) + 0xFEE0) for c in PROGRAM)))  # full width
         self.assertIn(pg.digest(PREFIX), pg.NAME_WORDS)
 
+    def test_the_documented_digest_command_works(self):
+        r = subprocess.run([sys.executable, "-I", pg.__file__, "--digest", PROGRAM_CASED], capture_output=True,
+                           text=True, cwd=Path(pg.__file__).resolve().parent.parent)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(r.stdout.strip(), pg.NAME_STEMS[len(PROGRAM)])
+        self.assertIn("--digest WORD", pg.__doc__)
+
     def test_check_names_reports_file_and_line_not_text(self):
         diff = "\n".join([
             "diff --git a/a.md b/a.md", "--- a/a.md", "+++ b/a.md", "@@ -3,0 +4,2 @@", "+clean", f"+{COMPANY_RU} here",
