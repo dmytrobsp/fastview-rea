@@ -3670,6 +3670,79 @@ mod tests {
         assert!(got[1] >= far[1] - 1e-9, "and Idiff {} of {}: {v:?}", got[1], far[1]);
     }
 
+    /// diff-pan re-review (Important 1, round 2): on the circle the power / V / A scale takes its round steps apart from
+    /// the Ω one. Three channels on the circle and the shipped block, painted at several sizes and round zooms; where the
+    /// power cell shrank more than the Ω cell, the toolbar's pans to the limits bring the farthest edges the unzoomed
+    /// view showed back into view on both scales — in some of them only because the power scale set the limit (a limit
+    /// from the Ω scale alone would leave power content of the unzoomed view out of reach there).
+    #[test]
+    fn a_round_zoomed_circle_reaches_the_unzoomed_area_on_both_scales() {
+        let pane = PaneId::CIRCLE;
+        let paint = |app: &mut App, size: Vec2| {
+            let ctx = egui::Context::default();
+            for _ in 0..2 {
+                let _ = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.plane_ui(ui, pane));
+                });
+            }
+            app.insts[pane].geom.and_then(|g| g.map).expect("the plane painted")
+        };
+        let far = |m: &PlaneMap, s: usize| {
+            let ppu = m.ppu[s].expect("both scales");
+            [f64::from(m.frame.right() - m.origin.x) / ppu, f64::from(m.origin.y - m.frame.top()) / ppu]
+        };
+        let (mut cases, mut decisive) = (0, 0);
+        for (w, hh) in [(300.0, 250.0), (350.0, 370.0), (400.0, 490.0), (500.0, 430.0), (700.0, 560.0), (860.0, 620.0)] {
+            for z in [1.5, 2.25, 3.375] {
+                let mut app = App::new();
+                app.dispatch(Command::Demo);
+                let b = app.plane(pane).library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block");
+                app.plane_mut(pane).block_idx = b;
+                app.ensure_block_state(pane);
+                for c in &mut app.active_doc_mut().unwrap().chans[..3] {
+                    c.on_circle = true;
+                }
+                let size = Vec2::new(w, hh);
+                // The unzoomed view panned to its limits towards the upper right: the farthest it could show there.
+                paint(&mut app, size);
+                for _ in 0..400 {
+                    app.diag_cmd(pane, DiagCmd::Pan(true, -1), Pos2::ZERO);
+                    app.diag_cmd(pane, DiagCmd::Pan(false, 1), Pos2::ZERO);
+                }
+                let m0 = paint(&mut app, size);
+                (app.insts[pane].view.ox, app.insts[pane].view.oy) = (0, 0);
+                app.insts[pane].view.z = z;
+                let m1 = paint(&mut app, size);
+                if app.insts[pane].view.z != z || m0.upc[1] / m1.upc[1] <= m0.upc[0] / m1.upc[0] + 1e-9 {
+                    continue;
+                }
+                for _ in 0..400 {
+                    app.diag_cmd(pane, DiagCmd::Pan(true, -1), Pos2::ZERO);
+                    app.diag_cmd(pane, DiagCmd::Pan(false, 1), Pos2::ZERO);
+                }
+                let m2 = paint(&mut app, size);
+                let v = app.insts[pane].view;
+                // The limits from the Ω scale alone, and how far power would reach with them.
+                let g = app.insts[pane].geom.expect("painted");
+                let sc = v.scale(g.w, g.h, g.max, 1.0);
+                let lo = dg::pan_limits(v.z, g.pan, &dg::PlaneScale { upc: [sc.upc[0], 0.0], ..sc }, g.unzoomed);
+                let lo = [lo.0, lo.1];
+                for s in 0..2 {
+                    let (want, got) = (far(&m0, s), far(&m2, s));
+                    for k in 0..2 {
+                        assert!(got[k] >= want[k] - 1e-9, "{w}×{hh} z {z} scale {s} axis {k}: reaches {} of the unzoomed {}: {v:?}", got[k], want[k]);
+                        let pan = [-v.ox, v.oy][k];
+                        if s == 1 && got[k] - f64::from(pan - lo[k]) * m2.upc[1] < want[k] - 1e-9 {
+                            decisive += 1;
+                        }
+                    }
+                }
+                cases += 1;
+            }
+        }
+        assert!(cases >= 6 && decisive >= 4, "views where power stepped more than Ω: {cases}, where it decided the limit: {decisive}");
+    }
+
     /// diff-pan (0.9.0 smoke test): on a narrow plot the edge labels never overlap — a fitted view's long values ran
     /// the left and right Ires labels into each other («Ires: 10.432 nom2.925 nom»).
     #[test]

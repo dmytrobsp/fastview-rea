@@ -800,14 +800,15 @@ with several diagrams of one type (#156; the design:
   Past z = 1 ours allows at least that, and as far as the view's frame edge needs to reach the farthest edge the
   unzoomed view (z = 1, no scroll bars) could show: ⌈m · far − half + ½⌉ cells, with m the real magnification (the
   unzoomed view's value per cell over this one's: a round Ctrl + wheel step can shrink a cell more than the zoom
-  grows, and a rectangle's view keeps its own scale), far that view's limit plus its frame's half cells, half this
-  frame's half cells, and the ½ for the origin's place below a cell; so every zoomed view, round or a rectangle's, on
-  both planes, reaches at least the unzoomed area, up to about a cell more. At z ≤ 1 the limit is the original's. (2)
-  The scroll-bar thumb: the original places it at M/2 − o·M/limit, but reads a thumb back as o = limit·(M/2 −
-  pos)·2/M, so for every pan past half the limit the thumb sat at the end of the bar and did not move; ours places it
-  at M/2 − o·M/(2·limit), the inverse, so the bar spans the whole pan range, and a thumb read back is kept within
-  ±limit (a drag to the end reads M + 1). A page of the bar, with the wider limits, now pans a cell or more; the thumb
-  still stands where the command put it (#279; its test is now
+  grows, and a rectangle's view keeps its own scale; the largest over the scales, as the circle's power / V / A scale
+  takes its round steps apart from the Ω one), far that view's limit plus its frame's half cells, half this frame's
+  half cells, and the ½ for the origin's place below a cell; so every zoomed view, round or a rectangle's, on both
+  planes, reaches at least the unzoomed area on every scale, up to about a cell more on the one that stepped most. At
+  z ≤ 1 the limit is the original's. (2) The scroll-bar thumb: the original places it at M/2 − o·M/limit, but reads a
+  thumb back as o = limit·(M/2 − pos)·2/M, so for every pan past half the limit the thumb sat at the end of the bar
+  and did not move; ours places it at M/2 − o·M/(2·limit), the inverse, so the bar spans the whole pan range, and a
+  thumb read back is kept within ±limit (a drag to the end reads M + 1). A page of the bar, with the wider limits, now
+  pans a cell or more; the thumb still stands where the command put it (#279; its test is now
   `a_page_on_a_planes_scroll_bar_leaves_its_thumb_where_the_command_put_it`, the one the record calls
   `…_moves_its_thumb_though_the_pan_stays`). The middle-button drag pans by whole cells: while the button is held the
   part of the pointer's way below a cell is carried on to the next move, and when it is released that remainder is
