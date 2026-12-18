@@ -78,6 +78,33 @@ class Names(unittest.TestCase):
                                     f"w: a dropped name in {PROGRAM}.txt line 1"])
         self.assertNotIn(COMPANY_RU, " ".join(problems))
 
+    def test_a_pure_rename_announces_its_new_path(self):
+        diff = "\n".join([f"diff --git a/a.md b/{PROGRAM}.md", "similarity index 100%", "rename from a.md",
+                          f"rename to {PROGRAM}.md", "diff --git a/b.md b/c.md", "similarity index 90%",
+                          "rename from b.md", "rename to c.md", "--- a/b.md", "+++ b/c.md", "@@ -1 +1 @@", "+x", ""])
+        self.assertEqual([(k, p) for k, p, _, _ in pg.diff_items(diff)],
+                         [("file", f"{PROGRAM}.md"), ("file", "c.md"), ("line", "c.md")])
+        problems = []
+        pg.check_names(diff, "w", problems)
+        self.assertEqual(problems, [f"w: a dropped name in the path {PROGRAM}.md"])
+
+    def test_quoted_paths_are_unquoted(self):
+        self.assertEqual(pg.unquote('"q\\"x\\\\y\\t.md"'), 'q"x\\y\t.md')
+        self.assertEqual(pg.unquote('"\\320\\226.md"'), "Ж.md")
+        self.assertEqual(pg.unquote("plain.md"), "plain.md")
+        name = 'q"' + PROGRAM + '.md'
+        quoted = '"b/q\\"' + PROGRAM + '.md"'
+        u4 = "undefined" + "4"
+        diff = "\n".join([f"diff --git {quoted.replace('b/', 'a/')} {quoted}", "new file mode 100644", "--- /dev/null",
+                          f"+++ {quoted}", "@@ -0,0 +1 @@", f"+{u4} x;", ""])
+        problems = []
+        pg.check_names(diff, "w", problems)
+        self.assertEqual(problems, [f"w: a dropped name in the path {name}"])
+        problems = []
+        pg.check_added_lines(diff, "w", problems)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("decompiler pseudocode", problems[0])
+
     def test_a_deleted_file_is_not_checked(self):
         diff = "\n".join(["diff --git a/x b/x", "deleted file mode 100644", "--- a/x", "+++ /dev/null", "@@ -1 +0,0 @@",
                           f"-{PROGRAM}", ""])
@@ -191,6 +218,30 @@ class History(unittest.TestCase):
         self.commit("clean")
         self.assertEqual(self.names_since("HEAD", start), [])
         self.assertEqual(self.names_since("HEAD", self.cut), ["t: a dropped name in a.md line 1"])
+
+    def test_a_rename_into_a_named_path_fails_everywhere(self):
+        git(self.repo, "config", "diff.renames", "false")  # -M must not depend on the user's setting
+        self.write("plain.md", "clean\n")
+        self.commit("clean")
+        git(self.repo, "mv", "plain.md", f"{PROGRAM}.md")
+        problems = []
+        pg.check_staged(problems)
+        self.assertEqual(problems, [f"staged: a dropped name in the path {PROGRAM}.md"])
+        self.commit("renamed")
+        self.assertEqual(self.names_since(), [f"t: a dropped name in the path {PROGRAM}.md"])
+        with mock.patch.object(sys, "argv", ["pg", "--all"]), mock.patch("sys.stderr"):
+            self.assertEqual(pg.main(), 1)
+        with mock.patch.object(sys, "argv", ["pg", "--range", f"{self.cut}..HEAD"]), mock.patch("sys.stderr"):
+            self.assertEqual(pg.main(), 1)
+
+    def test_a_renamed_file_keeps_its_old_lines(self):
+        git(self.repo, "config", "diff.renames", "false")
+        git(self.repo, "mv", "old.md", "moved.md")
+        problems = []
+        pg.check_staged(problems)
+        self.assertEqual(problems, [])
+        self.commit("moved")
+        self.assertEqual(self.names_since(), [])
 
     def test_unrelated_history_is_not_checked(self):
         git(self.repo, "checkout", "-q", "--orphan", "other")

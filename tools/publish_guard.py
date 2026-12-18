@@ -144,16 +144,46 @@ def check_path(path, size, where, problems):
         problems.append(f"{where}: {path} is {size} bytes (limit {MAX_BYTES})")
 
 
+GIT_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+
+
+def unquote(s):
+    """A path as git writes it in a diff header: as it is, or C-quoted ("...", backslash escapes, octal bytes) when it
+    holds a quote, a backslash or a control character (even with core.quotePath=false)."""
+    if len(s) < 2 or s[0] != '"' or s[-1] != '"':
+        return s
+    body, out, i = s[1:-1], bytearray(), 0
+    while i < len(body):
+        c = body[i]
+        if c == "\\" and re.fullmatch(r"[0-7]{3}", body[i + 1:i + 4]):
+            out.append(int(body[i + 1:i + 4], 8) & 0xFF)
+            i += 4
+        elif c == "\\" and body[i + 1:i + 2] in GIT_ESCAPES:
+            out.append(GIT_ESCAPES[body[i + 1]])
+            i += 2
+        else:
+            out += c.encode("utf-8", "surrogateescape")
+            i += 1
+    return out.decode("utf-8", "surrogateescape")
+
+
 def diff_items(diff):
     """Walk a `-U0` diff: ("file", path, 0, "") when a file's new side starts (path None for a deleted file), then
-    ("line", path, line number, text) for each of its added lines. A `+++` inside a hunk is an added line."""
+    ("line", path, line number, text) for each of its added lines. A `+++` inside a hunk is an added line. A rename or
+    copy (`-M` / `-C`) announces its new path in its `rename to` / `copy to` header: a pure one has no `+++` line."""
     path, n, header = None, 0, False
     for line in diff.split("\n"):
         if line.startswith("diff "):
-            header = True
-        elif header and line.startswith("+++ "):
-            path = line[6:] if line.startswith("+++ b/") else None
+            path, header = None, True
+        elif header and (line.startswith("rename to ") or line.startswith("copy to ")):
+            path = unquote(line.split(" to ", 1)[1])
             yield "file", path, 0, ""
+        elif header and line.startswith("+++ "):
+            new = unquote(line[4:])
+            new = new[2:] if new.startswith("b/") else None
+            if new is None or new != path:
+                path = new
+                yield "file", path, 0, ""
         elif line.startswith("@@"):
             header = False
             m = re.match(r"@@ -\S+ \+(\d+)", line)
@@ -202,7 +232,7 @@ def names_base(tip, start=None):
 def check_names_since(tip, start, where, problems):
     base = names_base(tip, start)
     if base is not None:
-        check_names(git("diff", "--no-color", "-U0", base, tip), where, problems)
+        check_names(git("diff", "--no-color", "-M", "-U0", base, tip), where, problems)
 
 
 def check_staged(problems):
@@ -213,7 +243,8 @@ def check_staged(problems):
         if line:
             size = int(git("cat-file", "-s", f":{line}").strip())
             check_path(line, size, "staged", problems)
-    diff = git("diff", "--cached", "--no-color", "-U0")
+    # -M whatever diff.renames says: a renamed file announces its new path, and its old lines are not added lines.
+    diff = git("diff", "--cached", "--no-color", "-M", "-U0")
     check_added_lines(diff, "staged", problems)
     check_names(diff, "staged", problems)
 
