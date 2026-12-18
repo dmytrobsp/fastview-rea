@@ -1359,19 +1359,19 @@ mod tests {
     /// characteristic palette at `FILL_ALPHA`), with every ring and no mesh of scanline runs.
     #[test]
     fn a_vector_pages_characteristic_zones_are_polygon_fills() {
-        use crate::app::{App, Pane};
+        use crate::app::{App, PaneId};
         use crate::printout::{Device, PageKind, PageSetup};
         use crate::scene::Target;
         let fonts = crate::app_fonts();
         let mut app = App::new();
         app.dispatch(crate::app::Command::Demo);
         // The first block of the library with characteristics, all shown.
-        app.block_idx = app.library.blocks.iter().position(|b| !b.characteristics.is_empty()).expect("a block with characteristics");
-        app.ensure_block_state();
+        app.plane_mut(PaneId::CIRCLE).block_idx = app.plane(PaneId::CIRCLE).library.blocks.iter().position(|b| !b.characteristics.is_empty()).expect("a block with characteristics");
+        app.ensure_block_state(PaneId::CIRCLE);
         app.docs[0].print_ticks = [true; 5];
         let setup = PageSetup::default();
         let job = app.print_job(0, Device::sheet(&setup, 300.0), setup);
-        let idx = job.pages.iter().position(|p| *p == PageKind::Diagram(Pane::Circle)).expect("a circle page");
+        let idx = job.pages.iter().position(|p| *p == PageKind::Diagram(PaneId::CIRCLE)).expect("a circle page");
         let scene = app.page_scene(&fonts, &job, idx, false, Target::Vector);
         let polys: Vec<&Poly> = scene
             .layers

@@ -519,3 +519,34 @@ fn a_big_circle_cut_by_a_wedge_is_exact() {
         assert!(ext >= lo && ext <= hi, "r {r}: {ext}");
     }
 }
+
+/// A deep zoom on a circle's boundary (#424 review): where the view is, the fine ring's chords stay within the
+/// tolerance of the true circle; elsewhere it keeps the 180 points, so its size grows only with the visible arc.
+#[test]
+fn a_fine_circle_is_exact_in_the_view_only() {
+    use fvb_core::geom::{ellipse_points, ellipse_points_fine};
+    let (r, tol) = (10.0, 1e-6);
+    // A view 0.01 × 0.01 around the point at 1° (between two of the 180 points, where the 180-gon is farthest in).
+    let p = [r * 1f64.to_radians().cos(), r * 1f64.to_radians().sin()];
+    let view = (p[0] - 0.005, p[1] - 0.005, p[0] + 0.005, p[1] + 0.005);
+    let coarse = ellipse_points([0.0, 0.0], r, r, 0.0);
+    let fine = ellipse_points_fine([0.0, 0.0], r, r, 0.0, view, tol);
+    // The 180-gon's chord under the point lies about 1.5e-4·r inside: far past the tolerance.
+    let chord_mid = |a: [f64; 2], b: [f64; 2]| (((a[0] + b[0]) / 2.0).powi(2) + ((a[1] + b[1]) / 2.0).powi(2)).sqrt();
+    assert!(r - chord_mid(coarse[0], coarse[1]) > 1e-3);
+    let n = fine.len();
+    let mut worst: f64 = 0.0;
+    for i in 0..n {
+        let (a, b) = (fine[i], fine[(i + 1) % n]);
+        let m = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        if m[0] >= view.0 && m[0] <= view.2 && m[1] >= view.1 && m[1] <= view.3 {
+            worst = worst.max(r - chord_mid(a, b));
+        }
+    }
+    assert!(worst > 0.0 && worst <= tol, "in the view the chords are within {tol}: {worst}");
+    assert!(n > 180 && n < 180 + 20_000, "only the steps near the view are refined: {n} points");
+    // Every point lies on the circle.
+    assert!(fine.iter().all(|q| ((q[0] * q[0] + q[1] * q[1]).sqrt() - r).abs() < 1e-9));
+    // With the view elsewhere, the ring is the 180 points.
+    assert_eq!(ellipse_points_fine([0.0, 0.0], r, r, 0.0, (100.0, 100.0, 101.0, 101.0), tol).len(), 180);
+}

@@ -94,8 +94,8 @@ The original's pixel-parity tests of what these replace were rewritten or delete
   function off for the channel, a group's marker shows while any member has it and clears every member), where the
   original shows always-present glyph boxes; small grey chips mark the states that have no button (window zoom, ratios
   applied, first-harmonic mode, ADC counts). The panel is as wide as its content needs and never under 274 (100 %),
-  and a longer name is cut with «…» (the tooltip has it). A discrete row is a solid bar in the name's colour where the
-  signal is 1 (a selected row's bar in the accent colour), its height 47 at 100 %, scaled with the display. The time
+  and a longer name is cut with «…» (the tooltip has it). A discrete row is a solid bar where the
+  signal is 1, in the channel's curve colour (black by default; a selected row's bar in the accent colour, #409), its height 47 at 100 %, scaled with the display. The time
   ruler sits right under the last lane (pinned to the bottom when the lanes fill the view). The status bar has a field
   for each visor that is shown («Верт. візор N», «Г. візор N» with their values) and one interval field per kind while
   two are shown, instead of the original's six fixed panes. The record tabs are a tab per open record (the name cut with
@@ -635,3 +635,187 @@ The original's pixel-parity tests of what these replace were rewritten or delete
   orientation and the document's ticks, and only the range's pages go into the file, each keeping its own number in the
   header and footer. Enter is OK, Esc Отмена (nothing is made, nothing written). The choice is kept for the rest of the
   session, not in the settings file. Reason: the user asked for what the print window offers (2026-12-03).
+
+## Milestone 0.9.0 (#405–#409, #418, #423–#426, #434, #156)
+
+Fixes and looks the maintainer asked for after using 0.8.0 (2026-12-14), and diagram windows outside the main window
+with several diagrams of one type (#156; the design:
+[design/2026-12-14-floating-diagrams.md](design/2026-12-14-floating-diagrams.md)).
+
+- **A level line on a group lane uses the lane's scale (#405).** The original places a level line on a lane that holds
+  a group on the range of the channel the line belongs to (its own range, `0x471020`), while the group's curves are
+  drawn on one scale, the union of the members' ranges. A line put on the part of the lane outside that channel's own
+  range (a formula channel of twice the record channel's range in one lane: the upper and lower part) was stored but
+  drawn nowhere and could not be grabbed. Ours maps the line on the lane's scale, the one the curves use, on screen, in
+  the hit test, in the print plan and in the «Змінити рівень» check, so a line stays where it was put and can be
+  dragged anywhere on the lane. A lane of one channel is unchanged. Reason: a line that disappears where the user put
+  it is a visible failure; the lane's scale is what the user sees (#405).
+- **A channel's name uses the room up to its value (#408).** The name of an analog lane's row and of a discrete row may
+  take all the room up to the value it shares the row with, keeping two characters (of the value font, at the current
+  scale) between its end and the value's start; a name that still does not fit is cut with «…» and has its tooltip.
+  Before, a name stopped at the full-width value column or at the reserved unit column, so a short value left a wide gap
+  and long names were cut early. The per-lane unit column stays; the print is the same painter. Reason: the maintainer's
+  request after 0.8.0 (2026-12-14).
+- **An auto-hidden group's edge strip fits its buttons (#418).** The original gives a group's front tab a button as long
+  as its title and every other tab a 24 px stub with its title clipped, so the buttons of several copies of one
+  diagram type could not be told apart. Ours gives every button the length of its name while they fit the strip; when
+  they do not, the longer buttons shrink to one common length down to a minimum (80 pt), names are cut with «…» keeping
+  a copy's number, and a cut button's tooltip is the full name; when even the minimum does not fit, a window of buttons
+  shows, always holding the front one (the wheel over the strip moves it a button at a time). A side strip's buttons
+  start below the caption row, not behind its glass as the original's did, which cut the first names. Reason: the
+  maintainer's request after #417 (2026-12-16).
+- **The horizontal visors ГВ1 / ГВ2 work on a computed channel (#405).** The record has Shift+press place a horizontal
+  visor in the analog lane under the pointer ([L9-ui-000](original/L9-ui-000.md)); whether the original takes a formula
+  lane there is not recorded. Ours, up to 0.8.0, bound a visor to a record channel only, so on a formula (computed)
+  channel it could not be placed, dragged or read (the maintainer's report, #405). Ours now binds a visor to a record or
+  a computed channel (never a discrete one): Shift+press, the ribbon and the menu place it there, it is dragged between
+  a record lane and a computed one, it is read in the status bar with the channel's unit (and the ГВ1 - ГВ2 difference
+  when both sit on one channel), and it is printed. It follows its channel through a reorder, a group, a merge, hiding
+  and an undo / redo, and goes back to "never placed" when its channel is deleted. Level and area comments on a channel
+  follow it the same way through undo / redo and «Объединить», and one whose channel is gone is dropped (a known gap:
+  undo does not bring such a comment back, #414). The horizontal visors are still not saved in the `.set`, as before.
+  Reason: a visor that cannot be put on a calculated channel is a visible failure; the maintainer's request (#405).
+- **The record tab strip is flat, and the active group's front tab shows (#406, #407).** The original draws the list
+  button («▾», the open records) with a yellow gradient face when hot and a bare blue triangle, and a diagonal gradient
+  frame in the active record's tab colour round the channel-area window. Ours draws the button flat in CASTOR's style
+  (an outline at rest, the sunken fill hovered, the pressed fill pressed or open, the ribbon's chevron), keeps the list
+  it opens, and has no frame: the channel-area window meets the strip and the window frame with one rule. With two tab
+  groups the front tab of the group that holds the active record has the checked fill with an accent outline, and the
+  other group's front tab is a plain tab with a thin outline and a semibold name. The drop target of a tab drag is an
+  accent outline and a group's edge drop a solid accent bar, instead of the hatched halftone of the original. Reason:
+  one flat light style (the layout design), the maintainer's request (2026-12-14).
+- **A discrete channel's bar has the channel's curve colour (#409).** The original draws a discrete row's bar in the
+  name's colour, so the «Цвет кривой» command changed nothing on a discrete channel. Ours paints the bar in the
+  channel's curve colour (black until one is chosen), on screen and in the print; the colour is saved with the channel
+  in the `.set`, copied with it and carried by a pasted discrete channel. The colour dialog starts from the bar's
+  colour; a name colour and a curve colour stay separate choices. A selected row's bar is still the accent colour.
+  Reason: a discrete channel's bar is its curve (the maintainer, 2026-12-09 and 12-14).
+- **Several diagrams of one type, each with its own settings (#156, #426).** The original has one diagram of each of the
+  four types. Ours: a diagram button of the ribbon is no longer a toggle, and has no menu. A click shows the type's
+  diagram when none of the type is shown; while any is shown — docked, outside or in an auto-hidden group — a click adds
+  a new diagram (an auto-hidden group slides out first). The button's check is on while any diagram of the type is shown
+  (an auto-hidden group's never checks, as before); a click never hides one. The narrow ribbon's «Діаграми» drop-down
+  holds the same four buttons with the same rule. A new diagram is clean — the default options and view, the default
+  characteristic state, no channel chosen for any record, the visors followed — not a copy of another's state; it opens
+  as a tab after the type's last one in №1's group; when that group is in an outside window, the window comes forward —
+  restored if minimised and put above the main window, without taking the focus — so the new diagram is seen (#434). The
+  diagrams of a type are numbered №1…№N with no gaps, and the names follow the numbers («Векторна діаграма» for №1,
+  «Векторна діаграма 2», …): a new one takes N + 1, and a closed one's later diagrams move down one number, each keeping
+  its own state, place, window and tab. All diagrams are equal in use: the «✕», the pane menu's «Сховати» and an outside
+  window's «✕» close any diagram the same way; the type's only diagram hides instead (the button shows it again), and no
+  other diagram is ever hidden and kept. Each diagram has all its own settings: its channels (chosen by name, per
+  record), pairs, scale and view, options, and for the circle and the differential diagram its library, block and
+  characteristics. The record's saved choice — its diagram flags and pairs, edited by the «Канали» dialog's columns and
+  kept in its `.set` — belongs to diagram №1, whichever diagram holds that number, as do its options, block and the
+  workspace's place: when №1 closes, the new №1's own choice becomes the choice of each record it has shown (a record
+  whose choice changes is marked modified), and its options and block the active record's when it has shown that one; a
+  record it never showed keeps its own saved choice, options and block, unmodified, and the new №1 takes them, as on an
+  activation. The others' choices belong to them and never mark a record modified or reach its file. In the channel
+  context menu «Відображати на … діаграмі» stays one item while the type has one diagram; with several it is a submenu
+  listing each diagram by name with a check for the selected channels, and a pick changes only that diagram's choice
+  (№1's is the record's flag); the submenu takes a menu's keys (→ or Enter in with its first row hot, ← back out, Esc
+  out first). Each diagram's context menu has a «Візири» submenu: the record's visors (the default, as before), one of
+  the visors (vector, frequency) or a pair (circle, differential); no new visor is made. The pane tab row shrinks its
+  tabs to a minimum and cuts names with «…» keeping a diagram's number, with a tooltip and a window of tabs that holds
+  the front one; every diagram's channel list follows the same unit rules. Printing: a ticked diagram type prints its
+  №1, then each other shown diagram of the type, each on its own page. Only №1 is remembered between runs: after a
+  restart there is one diagram of each type. Reason: the maintainer's request (#156, decisions 11–19) and the
+  maintainer's test of the 0.9.0 build and further answers (#426).
+- **A renamed channel keeps its place on every diagram (#156).** A rename in a channel's lane or in «Канали» left the
+  diagrams' references to it on the old name: the differential / R-X pairs naming it were dropped (the painters' purge,
+  as the original's `0x4554e0` / `0x455210`) and the vector diagrams' angle reference named no channel. Ours now carries
+  every one of them to the new name, as «Кодировка» does (#7): the record's own pairs (diagram №1's), the angle
+  reference of every vector diagram, and each other diagram's channels and pairs; an undo or a redo across a rename
+  carries them back and forth (a swap of two names stays a swap). An angle reference stays on a name another open record
+  still has: the diagram reads it against the active record, where it still names a channel. Reason: the channel is the
+  same, only its name changed; and all diagrams are equal in use.
+- **Diagram windows outside the main window (Windows, #156).** The original's diagram can float only in a mini-frame
+  inside the program's window. Ours: a diagram is docked (or auto-hidden) or **outside**, a window of its own with the
+  system title bar showing the diagram's name and no caption of ours. Since the maintainer's test of the 0.9.0 build
+  (#423) it is a full window of its own: its own taskbar button, grouped with CASTOR's; minimised, maximised and snapped
+  to a screen edge on its own; not kept above the main window — a click in the main window, or a dialog of ours or a
+  system one coming up there, brings the main window with its menus and dialogs above it (a press that starts a drag
+  does not, so channels can still be dragged onto it); closed with the program. Its title bar is white whatever the
+  Windows theme. Its «✕» (or Alt+F4) closes its front diagram as the diagram's own «✕» does (#426). A double click on a
+  diagram's caption or tab counts only when both clicks land on the same one. A double click on a docked diagram's
+  caption takes it out; on an outside window's title bar it docks it back where it was (instead of maximising it); on a
+  maximised outside window it restores its size, as Windows does, and a further double click docks it. The pane menu's
+  «Плавающее» does the first. Dragging a diagram's caption or tab out of the main window makes it a window under the
+  pointer that follows it until the button is let go (a drag cannot leave a maximised main window: the double click
+  takes the diagram out). Dragging an outside window back by its title bar shows the docking markers over the main
+  window, as small windows of their own above the dragged one, and letting go on a marker docks the diagram there; Ctrl
+  keeps it outside, Esc gives a move up, and a click or the double click never docks by a marker. A drag that never left
+  the main window and ends on no marker leaves the diagram where it was. Channels dragged from the oscillogram onto an
+  outside diagram are added to it, as on a docked one, and nothing in the main window under an outside window takes the
+  drop. The program's keys (Ctrl+C picture, Ctrl+V, Ctrl+S, Ctrl+P) work with an outside window in focus, each window
+  counting its own. So do the visor keys (← / → move В1 a sample, with Ctrl В2; ↑ / ↓ the horizontal visor 1, with Ctrl
+  2): they act on the active record's view exactly as when the view has the focus, the view following the visor a step
+  past its edge (#425), and raise no window; not while the window's property grid or a text field has the focus. A
+  docked or in-window floating diagram with the focus takes no visor key, as in the original (there only the view takes
+  them). An outside window's context menu opens in that window, and a dialog of ours (channels, pairs, settings, file
+  and print windows) opens in the main window, which is activated first, while every outside window is disabled and
+  stays put. Only the window with the focus is drawn active: while an outside diagram has it, the main window's caption
+  is drawn inactive, as Windows draws it (#423). The first outside window opens over the diagram's docked place. If the
+  system refuses to make a window, the diagram floats inside the program as before and outside windows are off for the
+  run. Nothing about outside windows is stored: a workspace that held a floating diagram opens it docked. On Linux and
+  macOS a diagram floats inside the program as before. Known limits: [ACCEPTED-DIFFERENCES.md](ACCEPTED-DIFFERENCES.md).
+  Reason: the maintainer's request (#156).
+- **A vertical visor moved by the arrow keys past the visible range scrolls the view after it** (#425). The original's
+  view stayed where it was while the status bar showed the new position, and the painter's fallback drew the visor
+  somewhere else (without the stats panel's width, so inside the plot at another sample). Ours scrolls one step at a
+  time like a text caret: going right the visor stays on the last whole column, going left on the first column drawn
+  clear of the stats panel at the view's scale (a few samples after the first one when several samples share a pixel),
+  down to the first sample and up to the record's end. A visor on the first visible sample is drawn at the plot's first
+  column (the original drew nothing there, though it grabbed the visor there), so it is seen at the record's start too;
+  a visor outside the drawn columns is drawn, or kept out of sight, at its own place, never at another sample's. The
+  keys act on the active tab group's record only (before, the other group's visor moved too). Reason: the maintainer's
+  test of the 0.9.0 build.
+- **Circle and differential diagrams: clipping, zoom rectangle, middle-button pan (#424).** The original paints the
+  characteristic circles, their borders and the trajectory over the whole client area, so they spill outside the grid.
+  Ours clips everything that belongs to the plot (circles, characteristics, trajectory, marks) to the grid area, on
+  screen and on paper; the axis labels outside the grid stay. A drag with the right button draws a zoom rectangle (an
+  accent outline over a translucent fill) and on release the view becomes exactly that rectangle (the maintainer's
+  decision after the smoke test): centred on it, with one scale for both axes, so the whole rectangle fits and its larger
+  side (against the grid, as the grid will be with the scroll bars a zoomed view shows) spans the grid. Every scale is
+  divided by exactly that factor, so the value of a cell need not be round (1.37 Ω): such a view writes its scale to
+  three significant digits and its edge values to the same decimals, never in exponent form. The rectangle ignores the
+  wheel's 400 px gate and the 800 px reset (the plot is clipped to the grid); the zoom stops at 10 000, and the pan
+  limits grow with it so that the exact centre is reachable (the origin may sit between grid lines); near the ceiling a
+  rectangle is magnified less rather than off its centre. Circles and ellipses of the characteristics are flattened for
+  the view and scale shown, within a quarter of a point of the true curve where they meet the plot (the usual 180-point
+  polygon would be many pixels off in a deep zoom). From such a view Ctrl + wheel and the zoom buttons step its own scale
+  by ×1.5 / ⅔ about the plot's centre (what is in the middle stays there), without snapping to a round value and without
+  the 400 px gate (a wheel that did nothing after a large rectangle would look broken; only the 10 000 ceiling stops
+  it), and back at a zoom of 1 or less the plane returns to its round view with the pans reset; round views keep the
+  gate and zoom about the origin as before. Printing shows the same scale and centre. Known limit, as with the wheel: a
+  plane with only power loci and no Ω scale does not zoom. Esc drops the rectangle. A right click that does not become a
+  drag still opens the context menu. A drag with the middle button pans the plane by whole grid cells, as in an
+  illustration program. The vector and frequency diagrams have no zoom and are unchanged. Reason: the maintainer's
+  request after testing the 0.9.0 build (#424), and the smoke test, where a moderate rectangle was refused (the next
+  round scale overshot), the gate cut a ×6 rectangle to ×1.65, and the new view was off the rectangle's centre.
+  The final smoke test of 0.9.0 added three changes. (1) Pan limits past a zoom of 1: the original's limit, round(n ·
+  z / 2) cells with n the whole cells across the plot, keeps a zoomed view's centre among the unzoomed view's centres,
+  so a view that sat at the limit before the zoom — the differential plane always does, pushed to its lower left when
+  it opens — had up to half a view a zoomed one could never reach (Ires 16 of the 18 shown before a ×1.6 rectangle).
+  Past z = 1 ours allows at least that, and as far as the view's frame edge needs to reach the farthest edge the
+  unzoomed view (z = 1, no scroll bars) could show: ⌈m · far − half + ½⌉ cells, with m the real magnification (the
+  unzoomed view's value per cell over this one's: a round Ctrl + wheel step can shrink a cell more than the zoom
+  grows, and a rectangle's view keeps its own scale; the largest over the scales, as the circle's power / V / A scale
+  takes its round steps apart from the Ω one), far that view's limit plus its frame's half cells, half this frame's
+  half cells, and the ½ for the origin's place below a cell; so every zoomed view, round or a rectangle's, on both
+  planes, reaches at least the unzoomed area on every scale, up to about a cell more on the one that stepped most. At
+  z ≤ 1 the limit is the original's. (2) The scroll-bar thumb: the original places it at M/2 − o·M/limit, but reads a
+  thumb back as o = limit·(M/2 − pos)·2/M, so for every pan past half the limit the thumb sat at the end of the bar
+  and did not move; ours places it at M/2 − o·M/(2·limit), the inverse, so the bar spans the whole pan range, and a
+  thumb read back is kept within ±limit (a drag to the end reads M + 1). A page of the bar, with the wider limits, now
+  pans a cell or more; the thumb still stands where the command put it (#279; its test is now
+  `a_page_on_a_planes_scroll_bar_leaves_its_thumb_where_the_command_put_it`, the one the record calls
+  `…_moves_its_thumb_though_the_pan_stays`). The middle-button drag pans by whole cells: while the button is held the
+  part of the pointer's way below a cell is carried on to the next move, and when it is released that remainder is
+  dropped, so a drag ends up to just under a cell short of the pointer; up to the limits. (3) The plane's texts never
+  overlap and stay within the grid's width: in turn the scale box's value, the left, the top, the right and the bottom
+  label is written in full, as its value alone (an edge label without its axis name and unit, which the label across
+  gives; the circle's power value keeps its prefixed unit, which can differ between the edges; the scale's value has
+  no short form), or not at all, whichever first stays within the grid's width and keeps 3 points clear of the texts
+  placed before it; a top or bottom label too long for the room right of the centre line moves left to end inside the
+  grid (a narrow plot cut it at the scroll bar). The same on paper.

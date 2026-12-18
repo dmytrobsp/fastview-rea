@@ -164,10 +164,10 @@ pub fn groups() -> Vec<Group> {
     };
     // 5–8
     let diagrams = vec![
-        big(5, I::VectorDiagram, "ribbon-label-vector", cmd(Command::TogglePane(Pane::Vector)), "vector", 0.0),
-        big(6, I::FrequencyDiagram, "ribbon-label-frequency", cmd(Command::TogglePane(Pane::Frequency)), "frequency", 94.0),
-        big(7, I::RxDiagram, "ribbon-label-rx", cmd(Command::TogglePane(Pane::Circle)), "rx", 188.0),
-        big(8, I::DifferentialDiagram, "ribbon-label-differential", cmd(Command::TogglePane(Pane::Differential)), "differential", 281.0),
+        big(5, I::VectorDiagram, "ribbon-label-vector", cmd(Command::DiagramButton(Pane::Vector)), "vector", 0.0),
+        big(6, I::FrequencyDiagram, "ribbon-label-frequency", cmd(Command::DiagramButton(Pane::Frequency)), "frequency", 94.0),
+        big(7, I::RxDiagram, "ribbon-label-rx", cmd(Command::DiagramButton(Pane::Circle)), "rx", 188.0),
+        big(8, I::DifferentialDiagram, "ribbon-label-differential", cmd(Command::DiagramButton(Pane::Differential)), "differential", 281.0),
     ];
     let diagrams_w = 363.0;
     let diagrams = Group {

@@ -117,7 +117,10 @@ area), визиры and status readouts, records loaded on a worker thread.
 
 **Diagrams** (docking panes): circle (characteristics from the
 bundled `.fvb` library, impedance loci, R/X pairs), differential, vector,
-frequency — each with the original's zoom/pan model, toolbars and menus.
+frequency — each with the original's zoom/pan model (the circle and differential diagrams also zoom to a
+right-drag rectangle and pan with the middle button), toolbars and menus.
+Several diagrams of one type can be open at once, each with its own settings, and on Windows a diagram can be dragged
+out of the main window into a window of its own and back.
 
 **Analysis**: Быстрый анализ as the original's channel generator (symmetric /
 zero sequence / impedances / differential currents / formulas) on the
@@ -143,6 +146,8 @@ crates/
     i18n/ langs.rs   language files (lang/*.ftl), user languages
     lanes.rs oscgeom.rs chansel.rs comments.rs   oscillogram view
     views.rs diagram.rs diagram_ui.rs popmenu.rs  diagram panes
+    diaginst.rs paneid.rs   each diagram's own state, diagram numbers
+    views/outside.rs        diagram windows outside the main window
     dialogs.rs chandlg.rs recdlg.rs finder.rs quick_ui.rs merge_ui.rs
     persist.rs     settings (characteristics, View, MRU, language)
 tools/           msgmaps.py (message-map inventory), index.py, symbols_export.py, …

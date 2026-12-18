@@ -14,6 +14,7 @@ mod comments;
 mod d2d;
 mod diagram;
 mod diagram_ui;
+mod diaginst;
 mod dialogs;
 mod docking;
 mod dragcursor;
@@ -43,6 +44,7 @@ mod modernprint;
 #[cfg(windows)]
 mod pagesetup_win;
 mod oscgeom;
+mod paneid;
 mod pdfout;
 mod persist;
 mod popmenu;
@@ -222,11 +224,13 @@ fn device_zoom(native: f32) -> f32 {
 const TAB_W: f32 = 162.0;
 const TAB_H: f32 = 19.0;
 const TAB_TOP: f32 = 3.0;
-const TAB_GAP: f32 = 4.0;
+pub(crate) const TAB_GAP: f32 = 4.0;
 const TAB_LEFT: f32 = 6.0;
 /// The narrowest a tab shrinks to before tabs start to drop out of the row; the room kept for the ▾ button.
 const TAB_MIN_W: f32 = 80.0;
 const TAB_LIST_ROOM: f32 = 22.0;
+/// The list button's width (4 pt in from the strip's right end; its height is the tabs').
+const TAB_LIST_W: f32 = 16.0;
 /// The name starts this far into the tab (after the colour marker) and keeps this much clear at the right end;
 /// the active tab keeps room for its close button.
 const TAB_TEXT_LEFT: f32 = 13.0;
@@ -236,7 +240,7 @@ const TAB_CLOSE_ROOM: f32 = 26.0;
 /// Which tabs of `n` show in `avail` points and how wide each is (design 1): 162 while they fit, all shrinking
 /// evenly down to `TAB_MIN_W`, then as many as fit (at least one) in a window that holds the active tab `act`;
 /// the rest are reached through the ▾ list. Returns (first shown, count shown, width).
-fn tab_layout(n: usize, act: usize, avail: f32) -> (usize, usize, f32) {
+pub(crate) fn tab_layout(n: usize, act: usize, avail: f32) -> (usize, usize, f32) {
     if n == 0 {
         return (0, 0, TAB_W);
     }
@@ -256,8 +260,8 @@ fn tab_font_px() -> f32 {
 }
 
 /// A record's name in the room of its tab: shrunk to 85 %, then cut with "…" (the full name is the tooltip).
-fn tab_name_fit(ctx: &egui::Context, name: &str, size: f32, room: f32) -> i18n::Fitted {
-    i18n::fit(ctx, name, i18n::Face::Regular, size, room.max(0.0))
+pub(crate) fn tab_name_fit(ctx: &egui::Context, name: &str, size: f32, room: f32, bold: bool) -> i18n::Fitted {
+    i18n::fit(ctx, name, if bold { i18n::Face::Bold } else { i18n::Face::Regular }, size, room.max(0.0))
 }
 
 /// A dpi (None: the call is missing or failed) as a display scale (dpi / 96).
@@ -748,9 +752,10 @@ impl App {
     /// active tab, tab swap left on): tabs coloured per document, the ▾
     /// document list; a tab dragged over another swaps with it
     /// (`0x100690b4`), off the strip it goes to a group (`crate::mdi`).
-    /// Group `g`'s tabs, its front document taken as `self.active`; the
-    /// label bold only on `bold`, the active document (`0x1013b543`).
-    fn doc_tabs(&mut self, ui: &mut egui::Ui, g: usize) {
+    /// Group `g`'s tabs, its front document taken as `self.active`. The front tab of the group that holds the
+    /// active record (`group_active`) is `checked` with an `accent` outline; the front tab of another group is a
+    /// plain `window` tab with its name in semibold.
+    fn doc_tabs(&mut self, ui: &mut egui::Ui, g: usize, group_active: bool) {
         let mut activate = None;
         let mut close = None;
         let mut dragged = None;
@@ -792,15 +797,18 @@ impl App {
                 let resp = ui.interact(rect, egui::Id::new(("fv_doc_tab", self.docs[i].serial)), egui::Sense::click_and_drag());
                 tabs.push((i, rect));
                 let round = egui::Rounding { nw: dpi::s(theme::RADIUS), ne: dpi::s(theme::RADIUS), sw: 0.0, se: 0.0 };
-                let fill = if active {
+                let lead = active && group_active;
+                let fill = if lead {
                     pal.checked
+                } else if active {
+                    pal.window
                 } else if resp.hovered() {
                     pal.sunken
                 } else {
                     pal.window
                 };
                 ui.painter().rect_filled(rect, round, fill);
-                ui.painter().rect_stroke(rect, round, egui::Stroke::new(1.0f32, pal.line));
+                ui.painter().rect_stroke(rect, round, if lead { egui::Stroke::new(1.0f32, pal.accent) } else { egui::Stroke::new(1.0f32, pal.line) });
                 // The document's colour as a thin marker at the left edge.
                 let (r, g, b) = app::TAB_COLORS[self.docs[i].tab_color.unwrap_or(0)];
                 let marker = egui::Rect::from_min_size(rect.left_top() + egui::vec2(dpi::s(5.0), dpi::s(5.0)), egui::vec2(dpi::s(3.0), rect.height() - dpi::s(9.0)));
@@ -808,8 +816,11 @@ impl App {
                 // The name in the room the close button (active tab) leaves, cut with "…" and the full name in the tooltip.
                 let text_left = rect.left() + dpi::s(TAB_TEXT_LEFT);
                 let right_pad = if active { dpi::s(TAB_CLOSE_ROOM) } else { dpi::s(TAB_TEXT_RIGHT) };
-                let fitted = tab_name_fit(ui.ctx(), &title, font.size, rect.right() - right_pad - text_left);
-                ui.painter().text(egui::pos2(text_left, rect.center().y), egui::Align2::LEFT_CENTER, &fitted.text, egui::FontId::proportional(fitted.size), pal.text);
+                // (A context without the app's fonts, as in some tests, has no semibold.)
+                let semibold = active && !group_active && ui.ctx().fonts(|f| f.families().contains(&egui::FontFamily::Name("bold".into())));
+                let fitted = tab_name_fit(ui.ctx(), &title, font.size, rect.right() - right_pad - text_left, semibold);
+                let family = if semibold { egui::FontFamily::Name("bold".into()) } else { egui::FontFamily::Proportional };
+                ui.painter().text(egui::pos2(text_left, rect.center().y), egui::Align2::LEFT_CENTER, &fitted.text, egui::FontId::new(fitted.size, family), pal.text);
                 // The name tooltip is not asked for while the pointer is on the close button (it has its own).
                 let on_close = active && ui.ctx().pointer_hover_pos().is_some_and(|q| rect.right() - q.x < dpi::s(TAB_CLOSE_ROOM));
                 if fitted.cut && !on_close {
@@ -844,23 +855,13 @@ impl App {
                 }
                 ui.add_space(dpi::s(TAB_GAP));
             }
-            // The document menu's button: a bare (86, 125, 177) triangle,
-            // 9 px across its top row 8 px down the strip, 5 rows to its
-            // point, its right end 7 px in from the strip's (VM).
-            let x0 = strip.right() - dpi::s(15.0);
-            let y0 = strip.top() + 8.0 + ((strip.height() - 20.0) / 2.0).floor();
-            let hit = egui::Rect::from_min_max(egui::pos2(x0 - 3.0, strip.top()), egui::pos2(x0 - 3.0 + dpi::s(15.0), strip.bottom()));
-            let tri = egui::Color32::from_rgb(86, 125, 177);
-            for k in 0..5 {
-                let row = egui::Rect::from_min_max(egui::pos2(x0 + k as f32, y0 + k as f32), egui::pos2(x0 + 9.0 - k as f32, y0 + k as f32 + 1.0));
-                ui.painter().rect_filled(row, 0.0, tri);
-            }
+            // The document list's button (#406): CASTOR's flat button at the strip's right end, as tall as a tab, a
+            // pale outline at rest, `sunken` on hover, `pressed` while pressed or open, the ribbon's chevron.
+            let hit = egui::Rect::from_min_size(egui::pos2(strip.right() - dpi::s(TAB_LIST_W + 4.0), strip.top() + dpi::s(TAB_TOP)), egui::vec2(dpi::s(TAB_LIST_W), dpi::s(TAB_H)));
             // The documents sorted by title, each with a small window
             // image, none marked; no «Окна...» (VM: MFC adds it to a
-            // «Window» menu only, which this ribbon has not). An MFC popup
-            // at the button's left under it; the button lit 15 px, hot
-            // (255, 244, 202) → (255, 220, 122), pressed or open (252, 151, 61)
-            // → (254, 181, 91) (VM).
+            // «Window» menu only, which this ribbon has not). A popup
+            // at the button's left under it.
             let list_id = ui.id().with("fv_doc_list");
             let btn = ui.interact(hit, list_id.with("btn"), egui::Sense::click());
             self.focus_other.push(hit);
@@ -885,22 +886,16 @@ impl App {
             if btn.clicked() && !list_keys.2 {
                 open = if open.is_some() { None } else { Some(ui.ctx().cumulative_pass_nr()) };
             }
-            let lit = egui::Rect::from_min_size(egui::pos2(x0 - 3.0, (y0 + 2.0 - (dpi::s(15.0) / 2.0).ceil()).round()), egui::vec2(dpi::s(15.0), dpi::s(15.0)));
-            // Lit (15 px) when hot, pressed or open (L9.265's residual, VM).
-            if let Some((top, bottom)) = doc_menu_fill(open.is_some(), btn.is_pointer_button_down_on(), btn.hovered()) {
-                crate::lanes::gradient(ui.painter(), lit, top, bottom);
-                for k in 0..5 {
-                    let row = egui::Rect::from_min_max(egui::pos2(x0 + k as f32, y0 + k as f32), egui::pos2(x0 + 9.0 - k as f32, y0 + k as f32 + 1.0));
-                    ui.painter().rect_filled(row, 0.0, tri);
-                }
-            }
+            let fill = doc_menu_fill(&pal, open.is_some(), btn.is_pointer_button_down_on(), btn.hovered());
+            ui.painter().rect(hit.shrink(0.5), dpi::s(theme::RADIUS), fill, egui::Stroke::new(1.0f32, pal.border));
+            crate::ribbon::chevron(ui.painter(), hit.center(), dpi::s(3.5), 0, egui::Stroke::new(1.5f32, pal.icon));
             if let Some(serial) = open {
                 let mut order = members.clone();
                 order.sort_by_key(|&i| self.docs[i].title().to_lowercase());
                 let window = |p: &egui::Painter, r: egui::Rect, _c: egui::Color32| {
                     let w = egui::Rect::from_center_size(r.center(), egui::vec2(12.0, 10.0));
-                    p.rect_stroke(w, 0.0, egui::Stroke::new(1.0f32, egui::Color32::from_gray(110)));
-                    p.rect_filled(egui::Rect::from_min_max(w.left_top(), egui::pos2(w.left() + 3.0, w.bottom())), 0.0, egui::Color32::from_rgb(70, 130, 110));
+                    p.rect_stroke(w, 0.0, egui::Stroke::new(1.0f32, pal.muted));
+                    p.rect_filled(egui::Rect::from_min_max(w.left_top(), egui::pos2(w.left() + 3.0, w.bottom())), 0.0, pal.accent);
                 };
                 let n = order.len();
                 if n > 0 && (list_keys.0 || list_keys.1) {
@@ -912,14 +907,14 @@ impl App {
                     });
                 }
                 if let (Some(h), true) = (hot, list_keys.0 || list_keys.1) {
-                    crate::popmenu::reveal(ui.ctx(), list_id.with(serial), lit.left_bottom(), Some(lit.top()), h as f32 * crate::popmenu::row_pitch(), crate::popmenu::row_pitch());
+                    crate::popmenu::reveal(ui.ctx(), list_id.with(serial), hit.left_bottom(), Some(hit.top()), h as f32 * crate::popmenu::row_pitch(), crate::popmenu::row_pitch());
                 }
                 if list_keys.2 {
                     activate = hot.and_then(|h| order.get(h).copied());
                 }
-                let area = egui::Area::new(list_id.with(serial)).kind(egui::UiKind::Menu).order(egui::Order::Foreground).fixed_pos(lit.left_bottom() - egui::vec2(0.0, 1.0)).constrain_to(crate::popmenu::bounds(ui.ctx(), lit.left_bottom())).show(ui.ctx(), |ui| {
+                let area = egui::Area::new(list_id.with(serial)).kind(egui::UiKind::Menu).order(egui::Order::Foreground).fixed_pos(hit.left_bottom() - egui::vec2(0.0, 1.0)).constrain_to(crate::popmenu::bounds(ui.ctx(), hit.left_bottom())).show(ui.ctx(), |ui| {
                     crate::popmenu::mfc_frame(ui, |ui| {
-                        crate::popmenu::cut_to_screen(ui, list_id.with(serial), lit.left_bottom(), Some(lit.top()), |ui| {
+                        crate::popmenu::cut_to_screen(ui, list_id.with(serial), hit.left_bottom(), Some(hit.top()), |ui| {
                             for (k, i) in order.iter().copied().enumerate() {
                                 if crate::popmenu::mark_item_icon(ui, &self.docs[i].title(), None, true, None, hot == Some(k), Some(&window)).clicked() {
                                     activate = Some(i);
@@ -963,7 +958,7 @@ impl App {
             // Off the strip: the outline of where it would go (4 px).
             if !strip.contains(at) {
                 if let Some((_, r)) = self.drop_preview(i, at) {
-                    crate::views::halftone(ui.ctx(), r, Some(4.0));
+                    crate::views::drag_outline(ui.ctx(), r, true);
                 }
             }
         }
@@ -1282,6 +1277,8 @@ impl App {
         // The channel drag's cursor is decided last: the targets have
         // said by then whether the pointer is over one (#73).
         self.finish_drag_cursor(ctx);
+        // A system dialog asked for this frame runs right after it: the outside windows are disabled first (#156).
+        self.outside_sync_enabled();
     }
 
     fn frame_ui_inner(&mut self, ctx: &egui::Context) {
@@ -1334,7 +1331,8 @@ impl App {
         self.key_owner = ctx.memory(|m| m.focused()).filter(|f| ctx.read_response(*f).is_some_and(|r| self.focus_other.iter().any(|q| q.contains(r.rect.center()))));
         self.keep_focus_rects.clear();
         self.focus_other.clear();
-        let was_modal = std::mem::replace(&mut self.modal_up, dialogs::window_up(ctx));
+        let panes = self.pane_keys();
+        let was_modal = std::mem::replace(&mut self.modal_up, dialogs::window_up(ctx, &panes));
         winframe::set_modal(self.modal_up);
         // A closed dialog gives the activation back to the frame, which
         // hands the focus to its view (clone: a pane's or a window's focus
@@ -1402,6 +1400,7 @@ impl App {
         self.diagram_panes(ctx);
         self.render_tab(ctx);
         self.track_copy_focus(ctx);
+        self.outside_lists_join();
         self.dialogs_ui(ctx);
         self.print_windows(ctx);
         self.keep_key_focus(ctx);
@@ -1496,17 +1495,15 @@ fn one_press_per_pass(mut raw: egui::RawInput) -> Vec<egui::RawInput> {
         .collect()
 }
 
-/// The document menu button's face (VM): hot (255, 244, 202) → (255, 220,
-/// 122) under the pointer, (252, 151, 61) → (254, 181, 91) while pressed or
-/// while its list is open; none otherwise.
-fn doc_menu_fill(open: bool, down: bool, hot: bool) -> Option<(egui::Color32, egui::Color32)> {
-    let c = egui::Color32::from_rgb;
+/// The document list button's fill (design 4): `window` at rest, `sunken` under the pointer, `pressed` while pressed
+/// or while its list is open.
+fn doc_menu_fill(pal: &theme::Palette, open: bool, down: bool, hot: bool) -> egui::Color32 {
     if open || down {
-        Some((c(252, 151, 61), c(254, 181, 91)))
+        pal.pressed
     } else if hot {
-        Some((c(255, 244, 202), c(255, 220, 122)))
+        pal.sunken
     } else {
-        None
+        pal.window
     }
 }
 
@@ -1609,6 +1606,7 @@ mod tests {
 #[cfg(test)]
 mod window_tests {
     use super::*;
+    use crate::app::PaneId;
     use eframe::egui::{Pos2, Rect, Vec2};
 
     /// Runs whole-window frames at `size`, one per event batch.
@@ -2020,8 +2018,8 @@ mod window_tests {
         sweep(&mut demo(&[C::QuickAnalysis]));
         sweep(&mut demo(&[C::ToggleExplorer]));
         sweep(&mut demo(&[C::TogglePane(Pane::Vector), C::TogglePane(Pane::Circle), C::TogglePane(Pane::Differential), C::TogglePane(Pane::Frequency)]));
-        sweep(&mut demo(&[C::ActivatePane(Pane::Circle)]));
-        sweep(&mut demo(&[C::ActivatePane(Pane::Differential)]));
+        sweep(&mut demo(&[C::ActivatePane(PaneId::CIRCLE)]));
+        sweep(&mut demo(&[C::ActivatePane(PaneId::DIFFERENTIAL)]));
         sweep(&mut demo(&[C::PrintPreview]));
         sweep(&mut demo(&[C::ZoomX(true), C::ZoomX(true), C::ZoomY(true)]));
         sweep(&mut demo(&[C::StatsRow(0), C::StatsRow(1), C::StatsRow(2)]));
@@ -2333,17 +2331,17 @@ mod window_tests {
     fn grid_group_click_toggles_once_and_marks_modified() {
         use egui::PointerButton::Primary;
         let mut w = Win::new();
-        w.app.dispatch(app::Command::ActivatePane(app::Pane::Circle));
+        w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.idle(2);
         // A block with characteristics (the record's `.set` has none: «Нет»).
-        w.app.block_idx = 1;
-        w.app.ensure_block_state();
+        w.app.plane_mut(PaneId::CIRCLE).block_idx = 1;
+        w.app.ensure_block_state(PaneId::CIRCLE);
         w.idle(2);
         w.app.active_doc_mut().unwrap().set.modified = false;
-        let grid = *w.app.pane_grid.first().expect("the circle pane's grid");
+        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         // The first group row: «Тип блока»'s 17 px row, then its middle.
         let at = Pos2::new(grid.right() - 60.0, grid.top() + 1.0 + 17.0 + 8.0);
-        let vis = |w: &Win| w.app.chars.get(&(w.app.block_idx, 0)).map(|c| c.visible);
+        let vis = |w: &Win| w.app.plane(PaneId::CIRCLE).chars.get(&(w.app.plane(PaneId::CIRCLE).block_idx, 0)).map(|c| c.visible);
         let before = vis(&w);
         w.press(Primary, at, at);
         assert_eq!(vis(&w), before.map(|v| !v), "one click flips");
@@ -2365,13 +2363,13 @@ mod window_tests {
         let mut app = demo(&[]);
         let ctx = egui::Context::default();
         frames_held(&mut app, &ctx, Vec2::new(944.0, 483.0), vec![vec![]; 3], egui::Modifiers::NONE);
-        let v = app.diag.diff;
+        let v = app.insts[PaneId::DIFFERENTIAL].view;
         assert!(!v.initial_pending, "pushed on the small first paint");
         // 483 px high (the 560 px of the original's first run less the removed parameters bar, #319, and the 6 pt
         // that the 18 pt status bar gives, less the 3 pt of the 23 pt tab strip).
         assert_eq!(v.oy, 0, "no room to push y");
         frames_held(&mut app, &ctx, Vec2::new(1280.0, 760.0), vec![vec![]; 3], egui::Modifiers::NONE);
-        assert_eq!((app.diag.diff.ox, app.diag.diff.oy), (v.ox, v.oy), "kept after the frame grows");
+        assert_eq!((app.insts[PaneId::DIFFERENTIAL].view.ox, app.insts[PaneId::DIFFERENTIAL].view.oy), (v.ox, v.oy), "kept after the frame grows");
     }
 
     /// A dialog taller than the work area hangs from its top (MFC's
@@ -2397,7 +2395,7 @@ mod window_tests {
         app.persist = true;
         let ctx = egui::Context::default();
         frames_held(&mut app, &ctx, Vec2::new(944.0, 560.0), vec![vec![]; 3], egui::Modifiers::NONE);
-        let g = *app.pane_grid.first().expect("the differential grid");
+        let g = app.pane_grid.first().map(|g| g.1).expect("the differential grid");
         assert_eq!(g.height().round(), 200.0, "{g:?}");
         let saved = app.store.view.get("Diff Diagram\\Properties Height");
         assert!(!matches!(saved, Some(v) if v != "200"), "kept, not clamped: {saved:?}");
@@ -2410,11 +2408,11 @@ mod window_tests {
     #[test]
     fn the_splitter_snaps_into_its_range_at_the_first_move() {
         let mut w = Win::new();
-        w.app.dispatch(app::Command::ActivatePane(app::Pane::Circle));
+        w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.app.store.view.insert(r"Circle Diagram\Properties Height".into(), "450".into());
         w.idle(3);
-        let g = *w.app.pane_grid.first().expect("the circle pane's grid");
-        let canvas = *w.app.pane_canvas.iter().find(|c| c.0 == app::Pane::Circle).expect("the plane");
+        let g = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
+        let canvas = *w.app.pane_canvas.iter().find(|c| c.0 == app::PaneId::CIRCLE).expect("the plane");
         let pane_h = canvas.1.bottom() - g.top();
         // The pane's client (grid, splitter, plane); the 365 px grid of a
         // saved 450 overflows the limit pane - 150 either way.
@@ -2424,11 +2422,11 @@ mod window_tests {
         w.run(vec![egui::Event::PointerMoved(from)]);
         w.run(vec![ev(from, true)]);
         w.idle(2);
-        let pressed = *w.app.pane_grid.first().unwrap();
+        let pressed = w.app.pane_grid.first().map(|g| g.1).unwrap();
         assert!((pressed.height() - g.height()).abs() <= 6.0, "a press alone leaves the grid: {} -> {}", g.height(), pressed.height());
         w.run(vec![egui::Event::PointerMoved(from + Vec2::new(0.0, 1.0))]);
         w.idle(1);
-        let g1 = *w.app.pane_grid.first().unwrap();
+        let g1 = w.app.pane_grid.first().map(|g| g.1).unwrap();
         assert!((g1.height() - (pane_h - 150.0)).abs() <= 6.0, "snapped to pane - 150 at the first move: {} -> {}", g.height(), g1.height());
         w.run(vec![ev(from, false)]);
     }
@@ -2465,14 +2463,14 @@ mod window_tests {
     /// earlier ones leave, then kept as the frame grows or shrinks.
     #[test]
     fn start_up_blocks_take_half_the_area_left_and_keep_it() {
-        use docking::Unit;
+        use crate::app::PaneId;
         let mut app = demo(&[]);
         let ctx = egui::Context::default();
         let mut seen = Vec::new();
         for size in [Vec2::new(944.0, 560.0), Vec2::new(1280.0, 760.0), Vec2::new(852.0, 493.0)] {
             frames_held(&mut app, &ctx, size, vec![vec![]; 3], egui::Modifiers::NONE);
-            let r = app.dock_rects;
-            let (v, d, f) = (r[Unit::Vector as usize].expect("vector"), r[Unit::Differential as usize].expect("differential"), r[Unit::Frequency as usize].expect("frequency"));
+            let r = app.dock_rects.clone();
+            let (v, d, f) = (r.at(PaneId::VECTOR).expect("vector"), r.at(PaneId::DIFFERENTIAL).expect("differential"), r.at(PaneId::FREQUENCY).expect("frequency"));
             seen.push((v.width(), d.width(), f.height()));
             if size.x == 944.0 {
                 assert_eq!(v.width(), 472.0, "⌊944 / 2⌋");
@@ -2490,12 +2488,12 @@ mod window_tests {
     fn the_grid_splitter_drags() {
         use egui::PointerButton::Primary;
         let mut w = Win::new();
-        w.app.dispatch(app::Command::ActivatePane(app::Pane::Circle));
+        w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.idle(2);
-        let g0 = *w.app.pane_grid.first().expect("the circle pane's grid");
+        let g0 = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = Pos2::new(g0.center().x, g0.bottom() + 2.0);
         w.press(Primary, at, at + Vec2::new(0.0, 12.0));
-        let g1 = *w.app.pane_grid.first().unwrap();
+        let g1 = w.app.pane_grid.first().map(|g| g.1).unwrap();
         assert!((g1.bottom() - at.y - 12.0).abs() <= 1.0, "{g0:?} → {g1:?}");
         // After a click on a pane tab too (VM: ours' splitters stopped
         // dragging after one).
@@ -2505,15 +2503,15 @@ mod window_tests {
             w.run(vec![egui::Event::PointerMoved(at), ev(true), ev(false)]);
             w.idle(2);
         };
-        let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::Pane::Vector).map(|(_, r)| r.center()).expect("the vector tab");
+        let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| r.center()).expect("the vector tab");
         quick(&mut w, tab);
-        let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::Pane::Circle).map(|(_, r)| r.center()).expect("the circle tab");
+        let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the circle tab");
         quick(&mut w, tab);
         assert_eq!(w.app.pane_grid.len(), 1, "the circle in front");
-        let g1 = *w.app.pane_grid.first().unwrap();
+        let g1 = w.app.pane_grid.first().map(|g| g.1).unwrap();
         let at = Pos2::new(g1.center().x, g1.bottom() + 2.0);
         w.press(Primary, at, at - Vec2::new(0.0, 12.0));
-        let g2 = *w.app.pane_grid.first().unwrap();
+        let g2 = w.app.pane_grid.first().map(|g| g.1).unwrap();
         assert!((g2.bottom() - (at.y - 12.0)).abs() <= 1.0, "after a tab click: {g1:?} → {g2:?}");
         // Its line and brush show the resize cursor; the plane under them
         // does not (VM, L9.392).
@@ -2528,9 +2526,9 @@ mod window_tests {
         // The start-up layout's differential pane too.
         let mut w = Win::new();
         w.app.docks = docking::Docks::default();
-        w.app.dispatch(app::Command::ActivatePane(app::Pane::Differential));
+        w.app.dispatch(app::Command::ActivatePane(app::PaneId::DIFFERENTIAL));
         w.idle(3);
-        let g = *w.app.pane_grid.first().expect("the differential pane's grid");
+        let g = w.app.pane_grid.first().map(|g| g.1).expect("the differential pane's grid");
         for dy in [1.0, 3.0, 5.0] {
             let c = { w.run(vec![egui::Event::PointerMoved(Pos2::new(g.center().x, g.bottom() + dy))]); w.run(vec![]) };
             assert_eq!(c, egui::CursorIcon::ResizeVertical, "{dy} under the differential grid {g:?}");
@@ -2544,10 +2542,10 @@ mod window_tests {
     fn the_block_type_alone_steps_its_text() {
         use egui::PointerButton::Primary;
         let mut w = Win::new();
-        w.app.dispatch(app::Command::ActivatePane(app::Pane::Circle));
+        w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.idle(2);
-        assert_eq!(w.app.block_idx, 0, "«Нет»");
-        let grid = *w.app.pane_grid.first().expect("the circle pane's grid");
+        assert_eq!(w.app.plane(PaneId::CIRCLE).block_idx, 0, "«Нет»");
+        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = Pos2::new(grid.left() + 30.0, grid.top() + 9.0);
         w.app.active_doc_mut().unwrap().set.modified = false;
         w.press(Primary, at, at);
@@ -2560,22 +2558,22 @@ mod window_tests {
         // Nothing is saved for a keyed-in block: the document stays unmodified
         // (clone: closed right after, no save prompt) — #24's SelectedBlock.
         assert!(!w.app.active_doc().unwrap().set.modified);
-        let names: Vec<String> = w.app.library.blocks.iter().map(|b| b.name.clone()).collect();
-        assert_eq!((w.app.block_idx, w.app.block_text.as_deref()), (0, Some(names[2].as_str())), "the text only");
-        assert!(w.app.chars.is_empty(), "no block's rows");
+        let names: Vec<String> = w.app.plane(PaneId::CIRCLE).library.blocks.iter().map(|b| b.name.clone()).collect();
+        assert_eq!((w.app.plane(PaneId::CIRCLE).block_idx, w.app.plane(PaneId::CIRCLE).block_text.as_deref()), (0, Some(names[2].as_str())), "the text only");
+        assert!(w.app.plane(PaneId::CIRCLE).chars.is_empty(), "no block's rows");
         w.key(egui::Key::ArrowUp);
         w.key(egui::Key::Escape);
         w.idle(2);
-        assert_eq!(w.app.block_text.as_deref(), Some(names[2].as_str()), "Esc puts the edit's text back");
+        assert_eq!(w.app.plane(PaneId::CIRCLE).block_text.as_deref(), Some(names[2].as_str()), "Esc puts the edit's text back");
         // A click on the value keeps the text; ↓ goes on from it.
         let value = Pos2::new(grid.left() + grid.width() * 0.75, grid.top() + 9.0);
         w.press(Primary, value, value);
         w.idle(1);
-        assert_eq!(w.app.block_text.as_deref(), Some(names[2].as_str()), "the click keeps the text");
+        assert_eq!(w.app.plane(PaneId::CIRCLE).block_text.as_deref(), Some(names[2].as_str()), "the click keeps the text");
         w.key(egui::Key::ArrowDown);
         w.key(egui::Key::Enter);
         w.idle(2);
-        assert_eq!((w.app.block_idx, w.app.block_text.as_deref()), (0, Some(names[3].as_str())), "↓ from the shown text");
+        assert_eq!((w.app.plane(PaneId::CIRCLE).block_idx, w.app.plane(PaneId::CIRCLE).block_text.as_deref()), (0, Some(names[3].as_str())), "↓ from the shown text");
     }
 
     /// The grid's keys (CMFCPropertyGridCtrl): ↓ from a group selects its
@@ -2586,18 +2584,18 @@ mod window_tests {
     fn grid_keys_move_edit_and_fold() {
         use egui::PointerButton::Primary;
         let mut w = Win::new();
-        w.app.dispatch(app::Command::ActivatePane(app::Pane::Circle));
+        w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.idle(2);
-        let b = (0..w.app.library.blocks.len()).find(|&b| w.app.library.blocks[b].characteristics.len() >= 2 && !w.app.library.blocks[b].characteristics[0].parameters.is_empty()).expect("a block with two characteristics");
-        w.app.block_idx = b;
-        w.app.ensure_block_state();
+        let b = (0..w.app.plane(PaneId::CIRCLE).library.blocks.len()).find(|&b| w.app.plane(PaneId::CIRCLE).library.blocks[b].characteristics.len() >= 2 && !w.app.plane(PaneId::CIRCLE).library.blocks[b].characteristics[0].parameters.is_empty()).expect("a block with two characteristics");
+        w.app.plane_mut(PaneId::CIRCLE).block_idx = b;
+        w.app.ensure_block_state(PaneId::CIRCLE);
         w.idle(2);
-        let grid = *w.app.pane_grid.first().expect("the circle pane's grid");
+        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = Pos2::new(grid.left() + 60.0, grid.top() + 1.0 + 17.0 + 8.0);
         w.press(Primary, at, at);
-        assert_eq!(w.app.selected_char, Some(0));
-        let p0 = w.app.library.blocks[b].characteristics[0].parameters[0].name.clone();
-        let text = |w: &Win| w.app.chars.get(&(b, 0)).and_then(|c| c.settings.get(&p0).cloned()).unwrap_or_default();
+        assert_eq!(w.app.plane(PaneId::CIRCLE).selected_char, Some(0));
+        let p0 = w.app.plane(PaneId::CIRCLE).library.blocks[b].characteristics[0].parameters[0].name.clone();
+        let text = |w: &Win| w.app.plane(PaneId::CIRCLE).chars.get(&(b, 0)).and_then(|c| c.settings.get(&p0).cloned()).unwrap_or_default();
         let before = text(&w);
         w.key(egui::Key::ArrowDown);
         w.run(vec![egui::Event::Text("7".into())]);
@@ -2611,7 +2609,7 @@ mod window_tests {
         w.key(egui::Key::ArrowLeft);
         w.key(egui::Key::ArrowDown);
         w.idle(1);
-        assert_eq!(w.app.selected_char, Some(1), "the closed group's parameters are skipped");
+        assert_eq!(w.app.plane(PaneId::CIRCLE).selected_char, Some(1), "the closed group's parameters are skipped");
     }
 
     /// A row selected by a key comes into view (CMFCPropertyGridCtrl's
@@ -2621,17 +2619,17 @@ mod window_tests {
     fn a_key_selected_grid_row_scrolls_into_view() {
         use egui::PointerButton::Primary;
         let mut w = Win::new();
-        w.app.dispatch(app::Command::ActivatePane(app::Pane::Circle));
+        w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.app.store.view.insert("Circle Diagram\\Properties Height".into(), "68".into());
         w.idle(2);
-        let b = (0..w.app.library.blocks.len()).find(|&b| w.app.library.blocks[b].characteristics.len() >= 2 && !w.app.library.blocks[b].characteristics[0].parameters.is_empty()).expect("a block with two characteristics");
-        w.app.block_idx = b;
-        w.app.ensure_block_state();
+        let b = (0..w.app.plane(PaneId::CIRCLE).library.blocks.len()).find(|&b| w.app.plane(PaneId::CIRCLE).library.blocks[b].characteristics.len() >= 2 && !w.app.plane(PaneId::CIRCLE).library.blocks[b].characteristics[0].parameters.is_empty()).expect("a block with two characteristics");
+        w.app.plane_mut(PaneId::CIRCLE).block_idx = b;
+        w.app.ensure_block_state(PaneId::CIRCLE);
         w.idle(3);
-        let grid = *w.app.pane_grid.first().expect("the circle pane's grid");
+        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = Pos2::new(grid.left() + 60.0, grid.top() + 1.0 + 8.0);
         w.press(Primary, at, at);
-        let sid = egui::Id::new(("char_grid_scroll", app::Pane::Circle));
+        let sid = egui::Id::new(("char_grid_scroll", w.app.insts[app::PaneId::CIRCLE].uid));
         let state = |w: &Win| w.ctx.data(|d| d.get_temp::<(f32, f32)>(sid)).expect("the grid's scroll state");
         let (_, content) = state(&w);
         assert!(content > grid.height(), "the rows overflow the window: {content} in {}", grid.height());
@@ -2653,19 +2651,19 @@ mod window_tests {
     fn page_keys_and_the_scroll_range_of_the_grid() {
         use egui::PointerButton::Primary;
         let mut w = Win::new();
-        w.app.dispatch(app::Command::ActivatePane(app::Pane::Circle));
+        w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.app.store.view.insert("Circle Diagram\\Properties Height".into(), "120".into());
         w.idle(2);
-        let b = (0..w.app.library.blocks.len()).find(|&b| w.app.library.blocks[b].characteristics.len() >= 2 && !w.app.library.blocks[b].characteristics[0].parameters.is_empty()).expect("a block with two characteristics");
-        w.app.block_idx = b;
-        w.app.ensure_block_state();
+        let b = (0..w.app.plane(PaneId::CIRCLE).library.blocks.len()).find(|&b| w.app.plane(PaneId::CIRCLE).library.blocks[b].characteristics.len() >= 2 && !w.app.plane(PaneId::CIRCLE).library.blocks[b].characteristics[0].parameters.is_empty()).expect("a block with two characteristics");
+        w.app.plane_mut(PaneId::CIRCLE).block_idx = b;
+        w.app.ensure_block_state(PaneId::CIRCLE);
         w.idle(3);
-        let grid = *w.app.pane_grid.first().expect("the circle pane's grid");
+        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = Pos2::new(grid.left() + 60.0, grid.top() + 1.0 + 8.0);
         w.press(Primary, at, at);
-        let sid = egui::Id::new(("char_grid_scroll", app::Pane::Circle));
+        let sid = egui::Id::new(("char_grid_scroll", w.app.insts[app::PaneId::CIRCLE].uid));
         let state = |w: &Win| w.ctx.data(|d| d.get_temp::<(f32, f32)>(sid)).expect("the grid's scroll state");
-        let rows_in_view = w.ctx.data(|d| d.get_temp::<i32>(egui::Id::new(("fv_grid_rows_in_view", app::Pane::Circle)))).expect("the rows in view") as f32;
+        let rows_in_view = w.ctx.data(|d| d.get_temp::<i32>(crate::views::grid_rows_id(w.app.insts[app::PaneId::CIRCLE].uid))).expect("the rows in view") as f32;
         let (_, content) = state(&w);
         let row = 17.0;
         let max = content - (rows_in_view - 2.0) * row;
@@ -2804,8 +2802,8 @@ mod window_tests {
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
             frames(&mut app, &ctx, Vec2::new(1320.0, h), vec![vec![]; 3]);
-            let bar = PanelState::load(&ctx, egui::Id::new(("pane_toolbar", diagram_ui::Window::Vector as u8))).expect("the vector toolbar").rect;
-            let tabs = PanelState::load(&ctx, egui::Id::new(("pane_tabs", docking::Unit::Vector))).expect("the tab strip").rect;
+            let bar = PanelState::load(&ctx, egui::Id::new(("pane_toolbar", app.insts[PaneId::VECTOR].uid))).expect("the vector toolbar").rect;
+            let tabs = PanelState::load(&ctx, egui::Id::new(("pane_tabs", PaneId::VECTOR))).expect("the tab strip").rect;
             // Either it ends above the tabs or it is too short for a button.
             assert!(bar.bottom() <= tabs.top() + 0.5 || bar.height() < 22.0, "h {h}: toolbar {bar:?} over tabs {tabs:?}");
         }
@@ -2977,7 +2975,7 @@ mod window_tests {
         let ribbon = PanelState::load(&ctx, egui::Id::new("top")).map(|p| p.rect.bottom()).unwrap_or(0.0);
         assert!(tab.top() >= ribbon, "tab {tab:?} under the ribbon ({ribbon})");
         // The panes beside it (the frequency diagram docks below it).
-        let diagrams = app.pane_canvas.iter().filter(|(p, _)| *p != app::Pane::Frequency).map(|(_, r)| r.left()).fold(f32::MAX, f32::min);
+        let diagrams = app.pane_canvas.iter().filter(|(p, _)| *p != app::PaneId::FREQUENCY).map(|(_, r)| r.left()).fold(f32::MAX, f32::min);
         assert!(tab.right() < diagrams, "tab {tab:?} left of the diagrams at {diagrams}");
     }
 
@@ -2987,9 +2985,9 @@ mod window_tests {
     /// out.
     #[test]
     fn diagram_panes_float_redock_and_auto_hide() {
-        use docking::{Place, Unit};
+        use docking::Place;
         let mut w = Win::new();
-        let canvas = |w: &Win| w.app.pane_canvas.iter().find(|(p, _)| *p == app::Pane::Vector).map(|(_, r)| *r);
+        let canvas = |w: &Win| w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r);
         let double = |w: &mut Win, at: Pos2| {
             let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
             w.run(vec![egui::Event::PointerMoved(at)]);
@@ -2999,17 +2997,17 @@ mod window_tests {
         };
         let docked = canvas(&w).expect("the vector pane is drawn");
         double(&mut w, Pos2::new(docked.left() + 60.0, docked.top() - 10.0));
-        assert_eq!(w.app.docks[Unit::Vector].place, Place::Floating);
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
         let floating = canvas(&w).expect("drawn in its window");
         double(&mut w, Pos2::new(floating.left() + 60.0, floating.top() - 10.0));
-        assert_eq!(w.app.docks[Unit::Vector].place, Place::Docked, "a double-click on the floating caption redocks");
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "a double-click on the floating caption redocks");
         // Pin: the strip on the right; hover its first button 400 ms.
-        w.app.docks[Unit::Vector].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(2);
         assert!(canvas(&w).is_none(), "pinned away");
-        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[Unit::Vector as usize].buttons[0].center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
         w.idle(10);
-        assert!(w.app.docks[Unit::Vector].out, "the hover slid it out");
+        assert!(w.app.docks[PaneId::VECTOR].out, "the hover slid it out");
         w.idle(14);
         assert!(canvas(&w).is_some(), "drawn over the content");
     }
@@ -3020,9 +3018,9 @@ mod window_tests {
     /// hand the focus to the view.
     #[test]
     fn a_floating_pane_is_no_dialog() {
-        use docking::{Place, Unit};
+        use docking::Place;
         let mut w = Win::new();
-        let canvas = |w: &Win| w.app.pane_canvas.iter().find(|(p, _)| *p == app::Pane::Vector).map(|(_, r)| *r);
+        let canvas = |w: &Win| w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r);
         let docked = canvas(&w).expect("the vector pane is drawn");
         let at = Pos2::new(docked.left() + 60.0, docked.top() - 10.0);
         let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, modifiers: Default::default(), pressed };
@@ -3030,9 +3028,9 @@ mod window_tests {
         w.run(vec![ev(true), ev(false)]);
         w.run(vec![ev(true), ev(false)]);
         w.idle(3);
-        assert_eq!(w.app.docks[Unit::Vector].place, Place::Floating);
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
         assert!(!w.app.modal_up, "a floating pane is no dialog");
-        let win = w.ctx.memory(|m| m.area_rect(egui::Id::new(("fv_floating_pane", Unit::Vector)))).expect("the floating window");
+        let win = w.ctx.memory(|m| m.area_rect(views::floating_pane_id(w.app.insts[PaneId::VECTOR].uid))).expect("the floating window");
         // The view takes input beside the window.
         let free = [Pos2::new(700.0, 470.0), Pos2::new(700.0, 330.0), Pos2::new(420.0, 470.0), Pos2::new(560.0, 330.0), Pos2::new(250.0, 600.0)]
             .into_iter()
@@ -3047,10 +3045,10 @@ mod window_tests {
         let toolbar = Pos2::new(win.right() - 12.0, win.center().y);
         let caption = Pos2::new(win.left() + 60.0, win.top() + 10.0);
         w.press(egui::PointerButton::Primary, caption, caption);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(Unit::Vector), "the caption gives the pane the focus");
+        assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(PaneId::VECTOR), "the caption gives the pane the focus");
         for (what, p) in [("tab strip", tab), ("toolbar", toolbar)] {
             w.press(egui::PointerButton::Primary, p, p);
-            assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(Unit::Vector), "{what}: the press leaves the focus on the pane");
+            assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(PaneId::VECTOR), "{what}: the press leaves the focus on the pane");
         }
         // The same from the view's focus: the window's caption takes it.
         w.press(egui::PointerButton::Primary, free, free);
@@ -3065,7 +3063,7 @@ mod window_tests {
     /// the press on (#90); the caption's buttons never start a drag.
     #[test]
     fn a_short_caption_drag_floats_a_docked_pane_with_the_move_cursor() {
-        use docking::{Place, Unit};
+        use docking::Place;
         use egui::CursorIcon::{Default as Arrow, Move};
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         for dpi in [96, 120, 144] {
@@ -3074,7 +3072,7 @@ mod window_tests {
             let fresh = || {
                 let mut w = Win::new();
                 w.idle(3);
-                let pane = w.app.dock_rects[Unit::Vector as usize].expect("the docked group");
+                let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("the docked group");
                 (w, pane)
             };
             // The press on the caption body, 60 px in from the pane's left.
@@ -3084,13 +3082,13 @@ mod window_tests {
             assert_eq!(w.run(vec![ev(at, true)]), Move, "{dpi}: the press arms the drag: move cursor");
             // Up to the distance: still docked, still armed.
             assert_eq!(w.run(vec![egui::Event::PointerMoved(at + Vec2::new(reach, 0.0))]), Move);
-            assert_eq!(w.app.docks[Unit::Vector].place, Place::Docked, "{dpi}: {reach} px is not past the distance");
+            assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "{dpi}: {reach} px is not past the distance");
             // One more px, the pointer still over the pane: it floats.
             let to = at + Vec2::new(reach + 1.0, 0.0);
-            assert!(w.app.dock_rects[Unit::Vector as usize].is_some_and(|r| r.contains(to)));
+            assert!(w.app.dock_rects.at(PaneId::VECTOR).is_some_and(|r| r.contains(to)));
             assert_eq!(w.run(vec![egui::Event::PointerMoved(to)]), Move, "{dpi}: the cursor goes on while dragging");
             w.idle(1);
-            assert_eq!(w.app.docks[Unit::Vector].place, Place::Floating, "{dpi}: past the drag distance");
+            assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating, "{dpi}: past the drag distance");
             assert_eq!(w.run(vec![egui::Event::PointerMoved(to + Vec2::new(3.0, 3.0))]), Move, "{dpi}: moving the floated pane");
             w.run(vec![ev(to, false)]);
             w.idle(3);
@@ -3101,10 +3099,10 @@ mod window_tests {
             w.run(vec![egui::Event::PointerMoved(at)]);
             w.run(vec![ev(at, true)]);
             w.run(vec![egui::Event::PointerMoved(at + Vec2::new(0.0, reach))]);
-            assert_eq!(w.app.docks[Unit::Vector].place, Place::Docked);
+            assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked);
             w.run(vec![egui::Event::PointerMoved(at + Vec2::new(0.0, reach + 1.0))]);
             w.idle(1);
-            assert_eq!(w.app.docks[Unit::Vector].place, Place::Floating, "{dpi}: down past the distance");
+            assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating, "{dpi}: down past the distance");
             // The caption's buttons (close at 11 px from the right edge, pin
             // at 26) never start a drag, however far the pointer goes.
             for from_right in [11.0, 26.0] {
@@ -3115,7 +3113,7 @@ mod window_tests {
                 for k in 1..=6 {
                     w.run(vec![egui::Event::PointerMoved(btn + Vec2::new(-20.0 * k as f32, 3.0 * k as f32))]);
                 }
-                assert_eq!(w.app.docks[Unit::Vector].place, Place::Docked, "{dpi}: a drag from the button at {from_right} did not float it");
+                assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "{dpi}: a drag from the button at {from_right} did not float it");
             }
         }
         dpi::set(96);
@@ -3127,21 +3125,21 @@ mod window_tests {
     /// stay put, and the pane never gets smaller than its minimum.
     #[test]
     fn a_floating_pane_body_drag_does_nothing_and_each_edge_resizes_alone() {
-        use docking::Unit;
+        use crate::app::PaneId;
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         for dpi in [96, 120, 144] {
             dpi::set(dpi);
             let fresh = || {
                 let mut w = Win::new();
-                w.app.docks.0[Unit::Vector as usize].double_click(Pos2::ZERO);
+                w.app.docks[PaneId::VECTOR].double_click(Pos2::ZERO);
                 w.idle(3);
                 // Away from the screen's edges, room to shrink and grow.
-                w.app.docks.0[Unit::Vector as usize].float_rect = Some(Rect::from_min_size(Pos2::new(70.0, 70.0), Vec2::new(820.0, 640.0)));
+                w.app.docks[PaneId::VECTOR].float_rect = Some(Rect::from_min_size(Pos2::new(70.0, 70.0), Vec2::new(820.0, 640.0)));
                 w.idle(3);
-                let r = w.app.docks[Unit::Vector].float_rect.unwrap();
+                let r = w.app.docks[PaneId::VECTOR].float_rect.unwrap();
                 (w, r)
             };
-            let shown = |w: &Win| w.ctx.memory(|m| m.area_rect(views::floating_pane_layer(Unit::Vector).id)).expect("the window");
+            let shown = |w: &Win| w.ctx.memory(|m| m.area_rect(views::floating_pane_layer(w.app.insts[PaneId::VECTOR].uid).id)).expect("the window");
             // The body: pressed in the middle, dragged about.
             let (mut w, r) = fresh();
             assert_eq!(shown(&w), r, "{dpi}: the window is where float_rect says");
@@ -3151,11 +3149,11 @@ mod window_tests {
             for k in 1..=8 {
                 w.run(vec![egui::Event::PointerMoved(at + Vec2::new(9.0 * k as f32, 5.0 * k as f32))]);
                 assert_eq!(shown(&w), r, "{dpi}: step {k}: the window does not jitter");
-                assert_eq!(w.app.docks[Unit::Vector].float_rect, Some(r), "{dpi}: step {k}: float_rect");
+                assert_eq!(w.app.docks[PaneId::VECTOR].float_rect, Some(r), "{dpi}: step {k}: float_rect");
             }
             w.run(vec![ev(at + Vec2::new(72.0, 40.0), false)]);
             w.idle(2);
-            assert_eq!((shown(&w), w.app.docks[Unit::Vector].float_rect), (r, Some(r)), "{dpi}: after the body drag");
+            assert_eq!((shown(&w), w.app.docks[PaneId::VECTOR].float_rect), (r, Some(r)), "{dpi}: after the body drag");
             // The edges and corners: (grab point, which sides follow the pointer).
             let d = Vec2::new(-37.0, -23.0);
             type Grab = fn(Rect) -> Pos2;
@@ -3185,7 +3183,7 @@ mod window_tests {
                     if rt { want.max.x += d.x }
                     if t { want.min.y += d.y }
                     if b { want.max.y += d.y }
-                    let got = w.app.docks[Unit::Vector].float_rect.unwrap();
+                    let got = w.app.docks[PaneId::VECTOR].float_rect.unwrap();
                     let close = |a: Rect, b: Rect| (a.min - b.min).abs().max_elem() <= 1.5 && (a.max - b.max).abs().max_elem() <= 1.5;
                     assert!(close(got, want), "{dpi}: {name} by {d:?}: {r:?} -> {got:?}, wanted {want:?}");
                     assert!(close(shown(&w), got), "{dpi}: {name}: the window follows float_rect: {:?} vs {got:?}", shown(&w));
@@ -3203,7 +3201,7 @@ mod window_tests {
                 }
                 w.run(vec![ev(at + far, false)]);
                 w.idle(3);
-                let got = w.app.docks[Unit::Vector].float_rect.unwrap();
+                let got = w.app.docks[PaneId::VECTOR].float_rect.unwrap();
                 if far.x != 0.0 {
                     assert_eq!((got.max.x, got.min.y, got.max.y), (r.max.x, r.min.y, r.max.y), "{dpi}: left past the minimum: the right edge stays: {got:?}");
                     assert!(got.width() >= 200.0 && got.width() < r.width(), "{dpi}: shrunk to the minimum: {got:?}");
@@ -3227,7 +3225,7 @@ mod window_tests {
                 for f in 0..6 {
                     w.run(vec![]);
                     assert_eq!(shown(&w).max.x, r.max.x, "{dpi}: {name}: held still, frame {f}: the right edge stays");
-                    assert_eq!(w.app.docks[Unit::Vector].float_rect.unwrap().max.x, r.max.x, "{dpi}: {name}: held still, frame {f}: float_rect");
+                    assert_eq!(w.app.docks[PaneId::VECTOR].float_rect.unwrap().max.x, r.max.x, "{dpi}: {name}: held still, frame {f}: float_rect");
                 }
             }
         }
@@ -3239,11 +3237,11 @@ mod window_tests {
     /// moves no floating window.
     #[test]
     fn a_right_drag_on_a_caption_does_nothing() {
-        use docking::{Place, Unit};
+        use docking::Place;
         use egui::CursorIcon::Move;
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
         let mut w = Win::new();
-        let pane = w.app.dock_rects[Unit::Vector as usize].expect("docked");
+        let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("docked");
         let at = Pos2::new(pane.left() + 60.0, pane.top() + 8.0);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(at, true)]);
@@ -3252,11 +3250,11 @@ mod window_tests {
         }
         w.run(vec![ev(at + Vec2::new(60.0, 0.0), false)]);
         w.idle(2);
-        assert_eq!(w.app.docks[Unit::Vector].place, Place::Docked, "a right-drag floats nothing");
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "a right-drag floats nothing");
         w.app.pane_menu = None;
-        w.app.docks.0[Unit::Vector as usize].double_click(Pos2::ZERO);
+        w.app.docks[PaneId::VECTOR].double_click(Pos2::ZERO);
         w.idle(3);
-        let win = w.app.docks[Unit::Vector].float_rect.expect("floating");
+        let win = w.app.docks[PaneId::VECTOR].float_rect.expect("floating");
         let at = Pos2::new(win.left() + 60.0, win.top() + 10.0);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(at, true)]);
@@ -3265,7 +3263,7 @@ mod window_tests {
         }
         w.run(vec![ev(at + Vec2::new(60.0, 5.0), false)]);
         w.idle(2);
-        assert_eq!(w.app.docks[Unit::Vector].float_rect, Some(win), "a right-drag moves no window");
+        assert_eq!(w.app.docks[PaneId::VECTOR].float_rect, Some(win), "a right-drag moves no window");
     }
 
     /// The new drag rule leaves the other captions alone (#90): a floating
@@ -3274,42 +3272,42 @@ mod window_tests {
     /// floated by a drag.
     #[test]
     fn floating_and_slid_out_captions_under_the_short_drag_rule() {
-        use docking::{Place, Unit};
+        use docking::Place;
         use egui::CursorIcon::Move;
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         // Slid out.
         let mut w = Win::new();
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[Unit::Vector as usize].buttons[0].center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
         w.idle(30);
-        assert!(w.app.docks[Unit::Vector].out);
-        let area = w.app.dock_areas[Unit::Vector as usize].expect("slid out");
+        assert!(w.app.docks[PaneId::VECTOR].out);
+        let area = w.app.dock_areas.at(PaneId::VECTOR).expect("slid out");
         let at = Pos2::new(area.left() + 60.0, area.top() + 8.0);
         w.run(vec![egui::Event::PointerMoved(at)]);
         assert_ne!(w.run(vec![ev(at, true)]), Move, "a slid-out caption keeps the arrow");
         w.run(vec![egui::Event::PointerMoved(at + Vec2::new(30.0, 10.0))]);
         w.run(vec![ev(at + Vec2::new(30.0, 10.0), false)]);
         w.idle(2);
-        assert_eq!(w.app.docks[Unit::Vector].place, Place::AutoHide, "no float from a drag");
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::AutoHide, "no float from a drag");
         // Floating: a click (press and release in place) changes nothing,
         // the press shows the move cursor.
         let mut w = Win::new();
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == app::Pane::Vector).map(|(_, r)| *r).expect("drawn");
+        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r).expect("drawn");
         let dbl = Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0);
         w.run(vec![egui::Event::PointerMoved(dbl)]);
         w.run(vec![ev(dbl, true), ev(dbl, false)]);
         w.run(vec![ev(dbl, true), ev(dbl, false)]);
         w.idle(3);
-        assert_eq!(w.app.docks[Unit::Vector].place, Place::Floating);
-        let win = w.app.docks[Unit::Vector].float_rect.expect("floating");
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
+        let win = w.app.docks[PaneId::VECTOR].float_rect.expect("floating");
         let at = Pos2::new(win.left() + 60.0, win.top() + 10.0);
         w.run(vec![egui::Event::PointerMoved(at)]);
         assert_eq!(w.run(vec![ev(at, true)]), Move);
         w.run(vec![ev(at, false)]);
         w.idle(2);
-        assert_eq!(w.app.docks[Unit::Vector].float_rect, Some(win), "a click moves nothing");
-        assert_eq!(w.app.docks[Unit::Vector].place, Place::Floating);
+        assert_eq!(w.app.docks[PaneId::VECTOR].float_rect, Some(win), "a click moves nothing");
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
     }
 
     /// An auto-hidden group slid out by hovering its strip button stays
@@ -3321,26 +3319,26 @@ mod window_tests {
     /// button while it slides in, the button is hovered at once.
     #[test]
     fn auto_hidden_pane_stays_out_while_its_button_is_hovered() {
-        use docking::{Edge, Spot, Unit};
+        use docking::{Edge, Spot};
         let edge = |edge| Some(Spot::Edge { edge, outer: true });
-        let cases = [(Unit::Vector, edge(Edge::Right)), (Unit::Vector, edge(Edge::Left)), (Unit::Vector, edge(Edge::Top)), (Unit::Vector, edge(Edge::Bottom)), (Unit::Frequency, None), (Unit::Frequency, edge(Edge::Left))];
+        let cases = [(PaneId::VECTOR, edge(Edge::Right)), (PaneId::VECTOR, edge(Edge::Left)), (PaneId::VECTOR, edge(Edge::Top)), (PaneId::VECTOR, edge(Edge::Bottom)), (PaneId::FREQUENCY, None), (PaneId::FREQUENCY, edge(Edge::Left))];
         for (unit, spot) in cases {
             let case = format!("{unit:?} {spot:?}");
             let mut w = Win::new();
             if let Some(spot) = spot {
-                w.app.docks.0[unit as usize].spot = spot;
+                w.app.docks[unit].spot = spot;
                 w.idle(2);
             }
-            w.app.docks.0[unit as usize].pin();
+            w.app.docks[unit].pin();
             w.idle(2);
-            let strip = w.app.dock_strips[unit as usize].unwrap_or_else(|| panic!("{case}: its strip"));
+            let strip = w.app.dock_strips.at(unit).unwrap_or_else(|| panic!("{case}: its strip"));
             // The top strip lies under the caption's glass and the pane
             // slides out over it, from the window's top (VM): the pane
             // covers its buttons, so the hover ends once it is out.
             let top = w.app.docks.edge(unit) == docking::Edge::Top;
             let area = |w: &Win| w.ctx.memory(|m| m.area_rect(egui::Id::new(("fv_slide", unit))));
             // On the first button.
-            let on = w.app.strip_hits[unit as usize].buttons[0].center();
+            let on = w.app.strip_hits[unit].buttons[0].center();
             w.run(vec![egui::Event::PointerMoved(on)]);
             let mut first = None;
             for k in 0..80 {
@@ -3350,7 +3348,7 @@ mod window_tests {
                 if d.out {
                     first.get_or_insert(k);
                     // The pane keeps to its rect: the strip stays uncovered.
-                    let (a, r) = (area(&w).expect("the slid-out pane"), w.app.dock_areas[unit as usize].expect("its rect"));
+                    let (a, r) = (area(&w).expect("the slid-out pane"), w.app.dock_areas.at(unit).expect("its rect"));
                     assert!(r.expand(0.5).contains_rect(a) && (top || !a.intersects(strip.shrink(0.5))), "{case}: frame {k}: area {a:?}, rect {r:?}, strip {strip:?}");
                 } else {
                     assert!(first.is_none(), "{case}: frame {k}: it went back while the button was hovered");
@@ -3362,7 +3360,7 @@ mod window_tests {
             let first = first.unwrap_or_else(|| panic!("{case}: the hover slid it out"));
             assert!(first * 50 <= 600, "{case}: out after {} ms", first * 50);
             // Into the pane: still out; then away from both: it slides back.
-            let rect = w.app.dock_areas[unit as usize].expect("its rect");
+            let rect = w.app.dock_areas.at(unit).expect("its rect");
             w.run(vec![egui::Event::PointerMoved(rect.center())]);
             w.idle(30);
             assert!(w.app.docks[unit].out, "{case}: the pointer in the pane keeps it out");
@@ -3387,7 +3385,7 @@ mod window_tests {
             }
             w.run(vec![egui::Event::PointerMoved(away)]);
             w.idle(30);
-            let pane = w.app.dock_areas[unit as usize];
+            let pane = w.app.dock_areas.at(unit);
             assert!(!w.app.docks[unit].out && pane.is_none(), "{case}: away from both it slid back ({pane:?})");
         }
     }
@@ -3398,9 +3396,9 @@ mod window_tests {
     /// only when the last one asked (the event loop with no input).
     #[test]
     fn auto_hide_wakes_only_for_its_slide_and_timers() {
-        use docking::Unit;
+        use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(2);
         // One frame with `events`, then frames only as asked, for `secs`;
         // the frames' times and delays.
@@ -3412,7 +3410,7 @@ mod window_tests {
                 let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), events: std::mem::take(&mut events), ..Default::default() };
                 let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
                 let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(f64::INFINITY, |v| v.repaint_delay.as_secs_f64());
-                log.push((t - start, w.app.docks[Unit::Vector].out, w.app.docks[Unit::Vector].slide, delay));
+                log.push((t - start, w.app.docks[PaneId::VECTOR].out, w.app.docks[PaneId::VECTOR].slide, delay));
                 // The delay less the frame time egui expects (a 60 Hz
                 // display): the next frame comes that much later.
                 t += (delay + 1.0 / 60.0).min(10.0);
@@ -3420,7 +3418,7 @@ mod window_tests {
             log
         };
         // On the button: out at 400 ms, with no frames between.
-        let button = w.app.strip_hits[Unit::Vector as usize].buttons[0].center();
+        let button = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
         let log = run(&mut w, vec![egui::Event::PointerMoved(button)], 0.6);
         let open = log.iter().find(|f| f.1).expect("the hover slid it out");
         assert!((0.4..0.45).contains(&open.0), "out at {:.3} s: {log:?}", open.0);
@@ -3447,14 +3445,14 @@ mod window_tests {
     /// check.
     #[test]
     fn a_focused_slid_out_pane_stays_out() {
-        use docking::Unit;
+        use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[Unit::Vector as usize].buttons[0].center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
         w.idle(30);
-        assert!(w.app.docks[Unit::Vector].out, "the hover slid it out");
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == app::Pane::Vector).map(|(_, r)| *r).expect("the slid-out vector diagram");
+        assert!(w.app.docks[PaneId::VECTOR].out, "the hover slid it out");
+        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r).expect("the slid-out vector diagram");
         let away = w.app.view_rects.expect("the view").0.left_top() + Vec2::new(40.0, 40.0);
         let press = |w: &mut Win, at: Pos2| {
             let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
@@ -3463,14 +3461,14 @@ mod window_tests {
             w.run(vec![ev(false)]);
         };
         press(&mut w, canvas.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::Pane::Vector));
+        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR));
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(90);
-        assert!(w.app.docks[Unit::Vector].out, "the focus in the pane keeps it out");
+        assert!(w.app.docks[PaneId::VECTOR].out, "the focus in the pane keeps it out");
         press(&mut w, away);
         assert_eq!(w.app.copy_focus, app::CopyFocus::View);
         w.idle(30);
-        assert!(!w.app.docks[Unit::Vector].out && w.app.docks[Unit::Vector].slide == 0.0, "the focus gone, it slid back");
+        assert!(!w.app.docks[PaneId::VECTOR].out && w.app.docks[PaneId::VECTOR].slide == 0.0, "the focus gone, it slid back");
     }
 
     /// A press on the strip button gives the pane the focus (`0x1005f612`;
@@ -3479,49 +3477,49 @@ mod window_tests {
     /// strip it slides back as soon as the pointer is away.
     #[test]
     fn a_pane_clicked_out_holds_the_focus_until_it_hides() {
-        use docking::Unit;
+        use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        let on = w.app.strip_hits[Unit::Vector as usize].buttons[0].center();
+        let on = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
         let away = w.app.view_rects.expect("the view").0.left_top() + Vec2::new(40.0, 40.0);
         let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         w.run(vec![egui::Event::PointerMoved(on), ev(on, true), ev(on, false)]);
         w.idle(2);
-        assert!(w.app.docks[Unit::Vector].out, "the click slid it out at once");
+        assert!(w.app.docks[PaneId::VECTOR].out, "the click slid it out at once");
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(90);
-        assert!(w.app.docks[Unit::Vector].out, "the focus in the pane keeps it out");
+        assert!(w.app.docks[PaneId::VECTOR].out, "the focus in the pane keeps it out");
         // Pinned to its edge and back: hidden, the focus is gone.
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(2);
         assert_eq!(w.app.copy_focus, app::CopyFocus::View, "the focus left the hidden pane");
         w.run(vec![egui::Event::PointerMoved(on)]);
         w.idle(30);
-        assert!(w.app.docks[Unit::Vector].out, "the hover slid it out");
+        assert!(w.app.docks[PaneId::VECTOR].out, "the hover slid it out");
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(30);
-        assert!(!w.app.docks[Unit::Vector].out, "no focus: away, it slid back");
+        assert!(!w.app.docks[PaneId::VECTOR].out, "no focus: away, it slid back");
     }
 
     /// The slid-out pane only slides: from its first frame out it is
     /// painted opaque (no fade-in).
     #[test]
     fn a_sliding_pane_is_opaque_from_its_first_frame() {
-        use docking::Unit;
+        use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        w.app.docks.0[Unit::Vector as usize].out = true;
+        w.app.docks[PaneId::VECTOR].out = true;
         let (mut seen, mut out_frames) = (0, 0);
         for k in 0..14 {
             let t = w.ctx.input(|i| i.time) + 0.016;
-            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), events: if k == 0 { vec![egui::Event::PointerMoved(w.app.strip_hits[Unit::Vector as usize].buttons[0].center())] } else { vec![] }, ..Default::default() };
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), events: if k == 0 { vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())] } else { vec![] }, ..Default::default() };
             let app = &mut w.app;
             let out = w.ctx.run(raw, |ctx| app.frame_ui(ctx));
-            let Some(rect) = w.app.dock_areas[Unit::Vector as usize] else { continue };
+            let Some(rect) = w.app.dock_areas.at(PaneId::VECTOR) else { continue };
             out_frames += 1;
             let fill = w.ctx.style().visuals.panel_fill;
             // The pane's background: the shape filling its rect.
@@ -3542,37 +3540,37 @@ mod window_tests {
     /// takes the focus, and the slid-out pane slides back.
     #[test]
     fn a_caption_press_gives_its_pane_the_focus() {
-        use docking::{Edge, Spot, Unit};
+        use docking::{Edge, Spot};
         let mut w = Win::new();
         // Частотная on the left edge, clear of the slid-out vector pane.
-        w.app.docks.0[Unit::Frequency as usize].spot = Spot::Edge { edge: Edge::Left, outer: true };
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::FREQUENCY].spot = Spot::Edge { edge: Edge::Left, outer: true };
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(3);
         let away = w.app.view_rects.expect("the view").0.center();
-        let canvas = |w: &Win, p: app::Pane| w.app.pane_canvas.iter().rev().find(|(q, _)| *q == p).map(|(_, r)| *r);
+        let canvas = |w: &Win, p: app::PaneId| w.app.pane_canvas.iter().rev().find(|(q, _)| *q == p).map(|(_, r)| *r);
         let press = |w: &mut Win, at: Pos2, button| {
             let ev = |pressed| egui::Event::PointerButton { pos: at, button, pressed, modifiers: Default::default() };
             w.run(vec![egui::Event::PointerMoved(at)]);
             w.run(vec![ev(true)]);
             w.run(vec![ev(false)]);
         };
-        let freq = canvas(&w, app::Pane::Frequency).expect("Частотная docked");
+        let freq = canvas(&w, app::PaneId::FREQUENCY).expect("Частотная docked");
         for button in [egui::PointerButton::Primary, egui::PointerButton::Secondary] {
-            w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[Unit::Vector as usize].buttons[0].center())]);
+            w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
             w.idle(30);
-            let v = canvas(&w, app::Pane::Vector).expect("the slid-out vector diagram");
-            assert!(w.app.dock_areas[Unit::Vector as usize].is_some_and(|a| !a.contains(away) && !a.contains(freq.center())), "away and Частотная clear of the pane");
+            let v = canvas(&w, app::PaneId::VECTOR).expect("the slid-out vector diagram");
+            assert!(w.app.dock_areas.at(PaneId::VECTOR).is_some_and(|a| !a.contains(away) && !a.contains(freq.center())), "away and Частотная clear of the pane");
             press(&mut w, Pos2::new(v.left() + 60.0, v.top() - 10.0), button);
             w.run(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
             w.run(vec![egui::Event::PointerMoved(away)]);
             w.idle(60);
-            assert!(w.app.docks[Unit::Vector].out, "{button:?}: its caption pressed, it stays out");
+            assert!(w.app.docks[PaneId::VECTOR].out, "{button:?}: its caption pressed, it stays out");
             // Частотная's caption: the focus goes there.
             press(&mut w, Pos2::new(freq.left() + 60.0, freq.top() - 10.0), button);
             w.run(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
             w.run(vec![egui::Event::PointerMoved(away)]);
             w.idle(30);
-            assert!(!w.app.docks[Unit::Vector].out, "{button:?}: another caption pressed, it slid back");
+            assert!(!w.app.docks[PaneId::VECTOR].out, "{button:?}: another caption pressed, it slid back");
         }
     }
 
@@ -3580,14 +3578,14 @@ mod window_tests {
     /// back in its strip when they show again (not fully out, sliding in).
     #[test]
     fn a_group_hidden_while_out_shows_in_its_strip() {
-        use docking::Unit;
+        use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[Unit::Vector as usize].buttons[0].center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
         w.idle(30);
-        assert!(w.app.docks[Unit::Vector].out);
-        let shown: Vec<app::Pane> = [app::Pane::Vector, app::Pane::Circle, app::Pane::Differential].into_iter().filter(|&p| w.app.panes.visible(p)).collect();
+        assert!(w.app.docks[PaneId::VECTOR].out);
+        let shown: Vec<app::PaneId> = [app::PaneId::VECTOR, app::PaneId::CIRCLE, app::PaneId::DIFFERENTIAL].into_iter().filter(|&p| w.app.panes.visible(p)).collect();
         // (The ribbon's toggle does not hide an auto-hidden pane: closed here
         // as the pane's caption does.)
         for &p in &shown {
@@ -3598,7 +3596,7 @@ mod window_tests {
             w.app.panes.set(p, true);
         }
         w.run(vec![egui::Event::PointerMoved(w.app.view_rects.expect("the view").0.center())]);
-        let d = w.app.docks[Unit::Vector];
+        let d = w.app.docks[PaneId::VECTOR];
         assert!(!d.out && d.slide == 0.0, "in its strip: {d:?}");
     }
 
@@ -3611,16 +3609,16 @@ mod window_tests {
     /// whole width, against its strip.
     #[test]
     fn auto_hide_strips_are_the_outermost_on_every_edge() {
-        use docking::{Edge, Spot, Unit};
+        use docking::{Edge, Spot};
         let (screen, cap) = (Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0)), ribbon::caption_h());
         for edge in Edge::ALL {
             let mut w = Win::new();
-            w.app.docks.0[Unit::Vector as usize].spot = Spot::Edge { edge, outer: true };
+            w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
             w.idle(2);
             let base = w.app.dock_client;
-            w.app.docks.0[Unit::Vector as usize].pin();
+            w.app.docks[PaneId::VECTOR].pin();
             w.idle(2);
-            let strip = w.app.dock_strips[Unit::Vector as usize].unwrap_or_else(|| panic!("{edge:?}: its strip"));
+            let strip = w.app.dock_strips.at(PaneId::VECTOR).unwrap_or_else(|| panic!("{edge:?}: its strip"));
             let after = w.app.dock_client;
             match edge {
                 Edge::Right => {
@@ -3643,10 +3641,10 @@ mod window_tests {
             // Out: the pane against its strip, over the whole extent along it,
             // from below the caption row (not from the window's top, as the
             // original's: its caption's buttons would lie under the window's).
-            let button = w.app.strip_hits[Unit::Vector as usize].buttons[0].center();
+            let button = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
             w.run(vec![egui::Event::PointerMoved(button)]);
             w.idle(30);
-            let pane = w.app.dock_areas[Unit::Vector as usize].unwrap_or_else(|| panic!("{edge:?}: slid out"));
+            let pane = w.app.dock_areas.at(PaneId::VECTOR).unwrap_or_else(|| panic!("{edge:?}: slid out"));
             match edge {
                 Edge::Right => assert_eq!((pane.right(), pane.top(), pane.bottom()), (strip.left(), cap, screen.bottom()), "{edge:?}: {pane:?}"),
                 Edge::Left => assert_eq!((pane.left(), pane.top(), pane.bottom()), (strip.right(), cap, screen.bottom()), "{edge:?}: {pane:?}"),
@@ -3662,13 +3660,13 @@ mod window_tests {
     /// the window — not clipped by the strip's or the ribbon's panel.
     #[test]
     fn the_window_buttons_stay_live_beside_a_right_and_a_top_strip() {
-        use docking::{Edge, Spot, Unit};
+        use docking::{Edge, Spot};
         let screen = Vec2::new(1320.0, 860.0);
         for edge in [Edge::Right, Edge::Top] {
             let mut w = Win::new();
             w.app.own_caption = true;
-            w.app.docks.0[Unit::Vector as usize].spot = Spot::Edge { edge, outer: true };
-            w.app.docks.0[Unit::Vector as usize].pin();
+            w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
+            w.app.docks[PaneId::VECTOR].pin();
             w.idle(3);
             for y in [2.0, 15.0, ribbon::caption_h() - 3.0] {
                 for dx in [2.0, 10.0] {
@@ -3691,12 +3689,12 @@ mod window_tests {
     /// less that inset. A drag anywhere in the row up to the buttons moves the window, as elsewhere in the row.
     #[test]
     fn the_caption_row_beside_a_right_strip_has_no_dead_band() {
-        use docking::{Edge, Spot, Unit};
+        use docking::{Edge, Spot};
         let screen = Vec2::new(1320.0, 860.0);
         let mut w = Win::new();
         w.app.own_caption = true;
-        w.app.docks.0[Unit::Vector as usize].spot = Spot::Edge { edge: Edge::Right, outer: true };
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Right, outer: true };
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(3);
         let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         // The strip is 23 px wide and the three buttons 3 bw together: the free space ends at W - 3 bw (the buttons
@@ -3764,51 +3762,36 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// An auto-hidden tabbed group has a strip button per visible tab (#62;
-    /// VM, three tabs): the front pane's full length, the others' stubs of
-    /// 24 px, the buttons laid out in the tab order from 4 px under the
-    /// window's top (so the first ones' ends lie under the caption glass);
-    /// hovering a stub slides the group out with that pane alone, no tab
-    /// strip, and the pane becomes the front one with the full length.
+    /// An auto-hidden tabbed group has a strip button per visible tab (#62), each as long as its name (#418: the
+    /// original's 24 px stubs of the background tabs hid the copies' numbers), laid out in the tab order from 4 px
+    /// under the caption row (the original's start, behind its glass, cut the first names); hovering one slides the group
+    /// out with that pane alone, no tab strip, the pane the front one, the buttons where they were.
     #[test]
-    fn an_auto_hidden_tabbed_group_has_a_full_front_button_and_stubs() {
-        use docking::Unit;
+    fn an_auto_hidden_tabbed_group_has_a_button_per_tab_and_hovering_one_brings_its_pane() {
+        use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        let long_stub = |w: &Win| {
-            let b = &w.app.strip_hits[Unit::Vector as usize].buttons;
-            (b.iter().filter(|r| r.height() > 100.0).count(), b.iter().filter(|r| r.height() <= 24.5).count(), b.clone())
-        };
-        let (long, stubs, buttons) = long_stub(&w);
-        assert_eq!((long, stubs), (1, buttons.len() - 1), "one full button, the rest stubs: {buttons:?}");
+        let buttons = w.app.strip_hits[PaneId::VECTOR].buttons.clone();
+        assert!(buttons.len() >= 2, "a button per tab: {buttons:?}");
+        assert!(buttons.iter().all(|r| r.height() > 80.0), "each as long as its name: {buttons:?}");
         assert!(buttons.windows(2).all(|b| (b[0].bottom() - b[1].top()).abs() < 0.5), "one after the other");
-        let shown = |w: &Win| w.app.pane_canvas.iter().filter(|(p, _)| *p != app::Pane::Frequency).map(|(p, _)| *p).collect::<Vec<_>>();
+        assert!((buttons[0].top() - (ribbon::caption_h() + 4.0)).abs() < 0.5, "from 4 px under the caption row: {:?}", buttons[0]);
+        let shown = |w: &Win| w.app.pane_canvas.iter().filter(|(p, _)| *p != app::PaneId::FREQUENCY).map(|(p, _)| *p).collect::<Vec<_>>();
         assert!(shown(&w).is_empty(), "in its strip nothing of it is drawn");
-        // A stub: its pane in front, alone in the pane, the button long now.
-        let front = w.app.panes.front(w.app.docks.members(Unit::Vector));
-        let stub_rect = *buttons.iter().find(|r| r.height() <= 24.5).expect("a visible stub");
-        let (front_slot, stub) = (*buttons.iter().find(|r| r.height() > 100.0).expect("the front's button"), stub_rect.center());
-        w.run(vec![egui::Event::PointerMoved(stub)]);
+        // A background tab's button: its pane in front, alone in the pane.
+        let front = w.app.panes.front(w.app.docks.members(PaneId::VECTOR));
+        let hovered = *buttons.last().unwrap();
+        w.run(vec![egui::Event::PointerMoved(hovered.center())]);
         w.idle(30);
-        assert!(w.app.docks[Unit::Vector].out);
-        let now = w.app.panes.front(w.app.docks.members(Unit::Vector));
-        assert_ne!(now, front, "the stub's pane came to the front");
+        assert!(w.app.docks[PaneId::VECTOR].out);
+        let now = w.app.panes.front(w.app.docks.members(PaneId::VECTOR));
+        assert_ne!(now, front, "the hovered button's pane came to the front");
         assert!(w.app.pane_tab_rects.is_empty(), "no tab strip in the slid-out pane: {:?}", w.app.pane_tab_rects);
         assert!(shown(&w).iter().all(|&p| Some(p) == now), "only the front pane is drawn: {:?}", shown(&w));
-        let (long, _, after) = long_stub(&w);
-        assert_eq!(long, 1, "one full button again: {after:?}");
-        let long_rect = after.iter().find(|r| r.height() > 100.0).expect("the front's button");
-        // The column starts 4 px under the window's top and runs in tab order: the front pane was first
-        // (its button 4 px + its length down), so with the hovered pane in front the former front keeps
-        // its place as a 24 px stub and the new long button follows it. (The new button does not start
-        // where the hovered stub lay: the former front shrank above it.)
-        let len = |p: app::Pane, front: bool| docking::strip_button_len(views::pane_title(p).chars().count(), front, true);
-        assert!((front_slot.bottom() - (4.0 + len(front.unwrap(), true))).abs() < 0.5, "the front pane was first in the column: {front_slot:?}");
-        assert!((long_rect.bottom() - (4.0 + len(front.unwrap(), false) + len(now.unwrap(), true))).abs() < 0.5, "the former front's slot is a 24 px stub, the new long button after it: {long_rect:?}");
-        assert!((stub_rect.top() - front_slot.bottom()).abs() < 0.5, "the hovered stub lay right after the former front's button");
-        let stub_after = after.iter().find(|r| r.height() <= 24.5 && r.top() >= long_rect.bottom() - 0.5).expect("the stub that followed");
-        assert!((stub_after.top() - long_rect.bottom()).abs() < 0.5 && stub_after.height() == 24.0, "the stubs follow the long button: {stub_after:?}");
+        let after = w.app.strip_hits[PaneId::VECTOR].buttons.clone();
+        assert_eq!(after.len(), buttons.len());
+        assert!(buttons.iter().zip(&after).all(|(a, b)| (a.top() - b.top()).abs() < 0.5 && (a.height() - b.height()).abs() < 0.5), "the buttons did not move: {buttons:?} {after:?}");
     }
 
     /// A divider beside a slid-out pane (#63; VM, `0x10087a4a`): the pointer
@@ -3816,19 +3799,19 @@ mod window_tests {
     /// stays; a visible dock-bar tooltip of the pane holds it out too.
     #[test]
     fn a_slid_out_pane_has_a_divider_that_resizes_it_and_holds_it_out() {
-        use docking::Unit;
+        use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        let button = w.app.strip_hits[Unit::Vector as usize].buttons[0].center();
+        let button = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
         w.run(vec![egui::Event::PointerMoved(button)]);
         w.idle(30);
-        let (pane, div) = (w.app.dock_areas[Unit::Vector as usize].expect("its rect"), w.app.dock_dividers[Unit::Vector as usize].expect("its divider"));
+        let (pane, div) = (w.app.dock_areas.at(PaneId::VECTOR).expect("its rect"), w.app.dock_dividers.at(PaneId::VECTOR).expect("its divider"));
         assert_eq!((div.right(), div.width(), div.top(), div.bottom()), (pane.left(), docking::DIVIDER_PX, pane.top(), pane.bottom()), "against the pane on the side facing the view: {div:?} {pane:?}");
         // The pointer on the divider alone: still out through the checks.
         w.run(vec![egui::Event::PointerMoved(div.center())]);
         w.idle(40);
-        assert!(w.app.docks[Unit::Vector].out, "the divider counts as inside");
+        assert!(w.app.docks[PaneId::VECTOR].out, "the divider counts as inside");
         // Dragged, it resizes the pane; the size stays for the next time.
         let before = pane.width();
         let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
@@ -3840,28 +3823,28 @@ mod window_tests {
         w.idle(2);
         w.run(vec![ev(to, false)]);
         w.idle(3);
-        let wider = w.app.dock_areas[Unit::Vector as usize].expect("its rect").width();
+        let wider = w.app.dock_areas.at(PaneId::VECTOR).expect("its rect").width();
         assert!((wider - before - 120.0).abs() <= 2.0, "wider by the drag: {before} → {wider}");
         w.run(vec![egui::Event::PointerMoved(Pos2::new(300.0, 400.0))]);
         w.idle(30);
-        assert!(!w.app.docks[Unit::Vector].out);
-        let button = w.app.strip_hits[Unit::Vector as usize].buttons[0].center();
+        assert!(!w.app.docks[PaneId::VECTOR].out);
+        let button = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
         w.run(vec![egui::Event::PointerMoved(button)]);
         w.idle(30);
-        let again = w.app.dock_areas[Unit::Vector as usize].expect("its rect").width();
+        let again = w.app.dock_areas.at(PaneId::VECTOR).expect("its rect").width();
         assert!((again - wider).abs() <= 1.0, "the size stays: {wider} → {again}");
         // A visible tooltip of the pane holds it out with the pointer away
         // (the anchor the tips module records for the check).
-        let inside = w.app.dock_areas[Unit::Vector as usize].expect("its rect").shrink(20.0);
+        let inside = w.app.dock_areas.at(PaneId::VECTOR).expect("its rect").shrink(20.0);
         w.run(vec![egui::Event::PointerMoved(Pos2::new(300.0, 400.0))]);
         for _ in 0..40 {
             let pass = w.ctx.cumulative_pass_nr();
             w.ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_tip_anchor"), (inside, pass)));
             w.run(vec![]);
         }
-        assert!(w.app.docks[Unit::Vector].out, "its tooltip holds it out");
+        assert!(w.app.docks[PaneId::VECTOR].out, "its tooltip holds it out");
         w.idle(40);
-        assert!(!w.app.docks[Unit::Vector].out, "the tooltip gone, it slides back");
+        assert!(!w.app.docks[PaneId::VECTOR].out, "the tooltip gone, it slides back");
     }
 
     /// The ribbon's pane toggle on an auto-hidden group (#64; VM, the
@@ -3871,10 +3854,10 @@ mod window_tests {
     /// check slides it back.
     #[test]
     fn the_ribbon_toggle_shows_an_auto_hidden_pane_and_never_closes_it() {
-        use docking::{Place, Unit};
+        use docking::Place;
         let mut w = Win::new();
         assert!(w.app.pane_checked(app::Pane::Vector), "docked, its button is checked");
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(2);
         let away = w.app.view_rects.expect("the view").0.center();
         w.run(vec![egui::Event::PointerMoved(away)]);
@@ -3883,40 +3866,40 @@ mod window_tests {
         // In its strip: the toggle slides it out, the check takes it back.
         w.app.dispatch(app::Command::TogglePane(app::Pane::Vector));
         w.idle(3);
-        assert!(w.app.docks[Unit::Vector].out, "the toggle slid it out");
-        assert!(w.app.panes.visible(app::Pane::Vector) && w.app.docks[Unit::Vector].place == Place::AutoHide, "not closed, not docked");
+        assert!(w.app.docks[PaneId::VECTOR].out, "the toggle slid it out");
+        assert!(w.app.panes.visible(app::PaneId::VECTOR) && w.app.docks[PaneId::VECTOR].place == Place::AutoHide, "not closed, not docked");
         assert!(!w.app.pane_checked(app::Pane::Vector), "slid out, still unchecked");
         w.idle(30);
-        assert!(!w.app.docks[Unit::Vector].out, "taken back by the next check");
+        assert!(!w.app.docks[PaneId::VECTOR].out, "taken back by the next check");
         // The pointer on the pane keeps it out.
         w.app.dispatch(app::Command::TogglePane(app::Pane::Vector));
         w.idle(4);
-        let rect = w.app.dock_areas[Unit::Vector as usize].expect("its rect");
+        let rect = w.app.dock_areas.at(PaneId::VECTOR).expect("its rect");
         w.run(vec![egui::Event::PointerMoved(rect.center())]);
         w.idle(30);
-        assert!(w.app.docks[Unit::Vector].out, "the pointer in the pane holds it");
+        assert!(w.app.docks[PaneId::VECTOR].out, "the pointer in the pane holds it");
         // Out, toggled again: still out, still in its strip afterwards.
         w.app.dispatch(app::Command::TogglePane(app::Pane::Vector));
         w.idle(3);
-        assert!(w.app.docks[Unit::Vector].out && w.app.panes.visible(app::Pane::Vector));
+        assert!(w.app.docks[PaneId::VECTOR].out && w.app.panes.visible(app::PaneId::VECTOR));
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(30);
-        assert!(!w.app.docks[Unit::Vector].out && w.app.panes.visible(app::Pane::Vector), "back in its strip, open");
+        assert!(!w.app.docks[PaneId::VECTOR].out && w.app.panes.visible(app::PaneId::VECTOR), "back in its strip, open");
         // The real click on the ribbon's button, the pane out from a hover:
         // taken back with the pointer left on the ribbon.
-        let button = w.app.strip_hits[Unit::Vector as usize].buttons[0].center();
+        let button = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
         w.run(vec![egui::Event::PointerMoved(button)]);
         w.idle(20);
-        assert!(w.app.docks[Unit::Vector].out, "hovered out");
+        assert!(w.app.docks[PaneId::VECTOR].out, "hovered out");
         let ribbon = Pos2::new(240.0, ribbon::caption_h() + 1.0 + 130.0); // the captions row: on the ribbon, on no button
         w.press(egui::PointerButton::Primary, ribbon, ribbon);
         w.idle(30);
-        assert!(!w.app.docks[Unit::Vector].out && w.app.panes.visible(app::Pane::Vector), "taken back with the pointer on the ribbon");
+        assert!(!w.app.docks[PaneId::VECTOR].out && w.app.panes.visible(app::PaneId::VECTOR), "taken back with the pointer on the ribbon");
         // A tab of the group other than the front one: shown in front.
         w.app.dispatch(app::Command::TogglePane(app::Pane::Differential));
         w.idle(3);
-        assert!(w.app.docks[Unit::Vector].out);
-        assert_eq!(w.app.panes.front(w.app.docks.members(Unit::Vector)), Some(app::Pane::Differential), "the toggled pane in front");
+        assert!(w.app.docks[PaneId::VECTOR].out);
+        assert_eq!(w.app.panes.front(w.app.docks.members(PaneId::VECTOR)), Some(app::PaneId::DIFFERENTIAL), "the toggled pane in front");
     }
 
     /// Toggled out from a hover, the pane is taken back with frames only as
@@ -3924,9 +3907,9 @@ mod window_tests {
     /// coming while the pointer rests on the ribbon.
     #[test]
     fn a_toggled_out_pane_is_taken_back_by_the_timer_alone() {
-        use docking::Unit;
+        use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(2);
         let run = |w: &mut Win, events: Vec<egui::Event>, secs: f64| {
             let (start, mut events) = (w.ctx.input(|i| i.time) + 0.05, events);
@@ -3936,20 +3919,20 @@ mod window_tests {
                 let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), events: std::mem::take(&mut events), ..Default::default() };
                 let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
                 let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(f64::INFINITY, |v| v.repaint_delay.as_secs_f64());
-                log.push((t - start, w.app.docks[Unit::Vector].out));
+                log.push((t - start, w.app.docks[PaneId::VECTOR].out));
                 t += (delay + 1.0 / 60.0).min(10.0);
             }
             log
         };
-        let button = w.app.strip_hits[Unit::Vector as usize].buttons[0].center();
+        let button = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
         run(&mut w, vec![egui::Event::PointerMoved(button)], 1.0);
-        assert!(w.app.docks[Unit::Vector].out);
+        assert!(w.app.docks[PaneId::VECTOR].out);
         let at = Pos2::new(240.0, ribbon::caption_h() + 1.0 + 130.0); // the captions row, on no button
         let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         let log = run(&mut w, vec![egui::Event::PointerMoved(at), ev(true), ev(false)], 2.0);
         assert!(log[0].1, "still out right after the press (the toggle shows it, never hides it): {log:?}");
         assert!(log.iter().any(|f| !f.1), "taken back within 2 s: {log:?}");
-        assert!(w.app.panes.visible(app::Pane::Vector) && w.app.docks[Unit::Vector].place == docking::Place::AutoHide, "still open and auto-hidden");
+        assert!(w.app.panes.visible(app::PaneId::VECTOR) && w.app.docks[PaneId::VECTOR].place == docking::Place::AutoHide, "still open and auto-hidden");
     }
 
     /// A strip press gives the pane window the focus, the one focus there
@@ -3958,7 +3941,7 @@ mod window_tests {
     /// stop, Copy gives the pane's diagram; the pane opens on the press.
     #[test]
     fn a_pane_focus_takes_the_keys_and_copy_from_the_view() {
-        use docking::Unit;
+        use crate::app::PaneId;
         let mut w = Win::new();
         let view = w.app.view_rects.expect("the view").0;
         let at = view.left_top() + Vec2::new(300.0, 60.0);
@@ -3967,21 +3950,21 @@ mod window_tests {
         let before = b1(&w);
         w.key(egui::Key::ArrowRight);
         assert_ne!(b1(&w), before, "the view has the keys");
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        let on = w.app.strip_hits[Unit::Vector as usize].buttons[0].center();
+        let on = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
         let ev = |pressed| egui::Event::PointerButton { pos: on, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         w.run(vec![egui::Event::PointerMoved(on), ev(true)]);
         w.idle(1);
-        assert!(w.app.docks[Unit::Vector].out, "out on the press");
+        assert!(w.app.docks[PaneId::VECTOR].out, "out on the press");
         w.run(vec![ev(false)]);
         w.idle(14);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(Unit::Vector));
+        assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(PaneId::VECTOR));
         let before = b1(&w);
         w.key(egui::Key::ArrowRight);
         assert_eq!(b1(&w), before, "the pane has the keys");
         w.app.dispatch(app::Command::Copy);
-        let canvas = w.app.pane_canvas.iter().rev().find(|(p, _)| *p == app::Pane::Vector).map(|(_, r)| *r).expect("the vector diagram");
+        let canvas = w.app.pane_canvas.iter().rev().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r).expect("the vector diagram");
         assert_eq!(w.app.clip.picture(), Some((canvas.width().round() as usize, canvas.height().round() as usize)), "the pane's diagram");
         assert_eq!(w.app.clip.get(), None, "no document");
     }
@@ -3990,44 +3973,44 @@ mod window_tests {
     /// changes — Частотная focused, then tabbed into the vector group.
     #[test]
     fn the_focus_follows_a_pane_into_another_group() {
-        use docking::{Spot, Unit};
+        use docking::Spot;
         let mut w = Win::new();
-        let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == app::Pane::Frequency).map(|(_, r)| *r).expect("Частотная");
+        let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("Частотная");
         w.press(egui::PointerButton::Primary, freq.center(), freq.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::Pane::Frequency));
-        w.app.docks.0[Unit::Frequency as usize].spot = Spot::Tab(Unit::Vector);
+        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::FREQUENCY));
+        w.app.docks[PaneId::FREQUENCY].spot = Spot::Tab(PaneId::VECTOR);
         w.idle(3);
-        assert_eq!(w.app.docks.host(Unit::Frequency), Unit::Vector);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::Pane::Frequency), "still shown: the focus stays");
+        assert_eq!(w.app.docks.host(PaneId::FREQUENCY), PaneId::VECTOR);
+        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::FREQUENCY), "still shown: the focus stays");
     }
 
     /// Two slid-out groups over one another: a press goes to the one on
     /// top (egui's order — the one shown last), not the other.
     #[test]
     fn a_press_goes_to_the_slid_out_pane_on_top() {
-        use docking::Unit;
+        use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks.0[Unit::Vector as usize].pin();
-        w.app.docks.0[Unit::Frequency as usize].pin();
+        w.app.docks[PaneId::VECTOR].pin();
+        w.app.docks[PaneId::FREQUENCY].pin();
         w.idle(3);
-        let button = |w: &Win, u: Unit| {
-            w.app.strip_hits[u as usize].buttons[0].center()
+        let button = |w: &Win, u: PaneId| {
+            w.app.strip_hits[u].buttons[0].center()
         };
         // Частотная clicked out (it keeps the focus), then the vector group
         // hovered out over it.
-        let f = button(&w, Unit::Frequency);
+        let f = button(&w, PaneId::FREQUENCY);
         let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         w.run(vec![egui::Event::PointerMoved(f), ev(f, true), ev(f, false)]);
         w.idle(14);
-        let v = button(&w, Unit::Vector);
+        let v = button(&w, PaneId::VECTOR);
         w.run(vec![egui::Event::PointerMoved(v)]);
         w.idle(30);
-        assert!(w.app.docks[Unit::Frequency].out && w.app.docks[Unit::Vector].out, "both out: {:?} {:?} f {f:?} v {v:?} {:?}", w.app.docks[Unit::Frequency], w.app.docks[Unit::Vector], w.app.dock_strips);
-        let canvas = |w: &Win, p: app::Pane| w.app.pane_canvas.iter().rev().find(|(q, _)| *q == p).map(|(_, r)| *r);
-        let over = canvas(&w, app::Pane::Vector).expect("the vector diagram").intersect(canvas(&w, app::Pane::Frequency).expect("Частотная"));
+        assert!(w.app.docks[PaneId::FREQUENCY].out && w.app.docks[PaneId::VECTOR].out, "both out: {:?} {:?} f {f:?} v {v:?} {:?}", w.app.docks[PaneId::FREQUENCY], w.app.docks[PaneId::VECTOR], w.app.dock_strips);
+        let canvas = |w: &Win, p: app::PaneId| w.app.pane_canvas.iter().rev().find(|(q, _)| *q == p).map(|(_, r)| *r);
+        let over = canvas(&w, app::PaneId::VECTOR).expect("the vector diagram").intersect(canvas(&w, app::PaneId::FREQUENCY).expect("Частотная"));
         assert!(over.is_positive(), "they overlap");
         w.press(egui::PointerButton::Primary, over.center(), over.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::Pane::Vector), "the one on top");
+        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR), "the one on top");
     }
 
     /// Presses inside a slid-out pane stay in it: its property grid holds it
@@ -4035,37 +4018,37 @@ mod window_tests {
     /// diagram nor the view under it.
     #[test]
     fn presses_in_a_slid_out_pane_stay_in_it() {
-        use docking::{Edge, Spot, Unit};
+        use docking::{Edge, Spot};
         // Out, the circle diagram in front: its property grid.
         let mut w = Win::new();
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(3);
-        let on = w.app.strip_hits[Unit::Vector as usize].buttons[0].center();
+        let on = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
         let away = w.app.view_rects.expect("the view").0.left_top() + Vec2::new(40.0, 40.0);
         w.run(vec![egui::Event::PointerMoved(on)]);
         w.idle(30);
-        w.app.dispatch(app::Command::ActivatePane(app::Pane::Circle));
-        w.run(vec![egui::Event::PointerMoved(w.app.dock_areas[Unit::Vector as usize].expect("out").center())]);
+        w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
+        w.run(vec![egui::Event::PointerMoved(w.app.dock_areas.at(PaneId::VECTOR).expect("out").center())]);
         w.idle(3);
-        let [_, _, g0, g1] = w.app.slid_ranges[Unit::Vector as usize].expect("drawn out");
+        let [_, _, g0, g1] = w.app.slid_ranges.at(PaneId::VECTOR).expect("drawn out");
         assert!(g1 > g0, "its grid drawn");
-        let grid = w.app.pane_grid[g0];
+        let grid = w.app.pane_grid[g0].1;
         w.press(egui::PointerButton::Primary, grid.center(), grid.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Grid(app::Pane::Circle));
+        assert_eq!(w.app.copy_focus, app::CopyFocus::Grid(app::PaneId::CIRCLE));
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(60);
-        assert!(w.app.docks[Unit::Vector].out, "the grid's focus holds it out");
+        assert!(w.app.docks[PaneId::VECTOR].out, "the grid's focus holds it out");
         w.press(egui::PointerButton::Primary, away, away);
         w.idle(30);
         // Over the docked Частотная: a press on the pane off its diagram.
         let mut w = Win::new();
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(3);
         w.run(vec![egui::Event::PointerMoved(on)]);
         w.idle(30);
-        let area = w.app.dock_areas[Unit::Vector as usize].expect("out");
-        let [c0, c1, ..] = w.app.slid_ranges[Unit::Vector as usize].expect("drawn out");
-        let freq = w.app.pane_canvas[..c0].iter().find(|(p, _)| *p == app::Pane::Frequency).map(|(_, r)| *r).expect("Частотная docked");
+        let area = w.app.dock_areas.at(PaneId::VECTOR).expect("out");
+        let [c0, c1, ..] = w.app.slid_ranges.at(PaneId::VECTOR).expect("drawn out");
+        let freq = w.app.pane_canvas[..c0].iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("Частотная docked");
         let own = w.app.pane_canvas[c0..c1].to_vec();
         let off = (0..200)
             .flat_map(|i| (0..200).map(move |j| Pos2::new(freq.left() + freq.width() * i as f32 / 200.0, freq.top() + freq.height() * j as f32 / 200.0)))
@@ -4075,24 +4058,24 @@ mod window_tests {
         assert_eq!(w.app.copy_focus, app::CopyFocus::View, "not Частотная's under it");
         // Over the view: Частотная on the left edge, the pane over the view.
         let mut w = Win::new();
-        w.app.docks.0[Unit::Frequency as usize].spot = Spot::Edge { edge: Edge::Left, outer: true };
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::FREQUENCY].spot = Spot::Edge { edge: Edge::Left, outer: true };
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(3);
-        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[Unit::Vector as usize].buttons[0].center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
         w.idle(30);
-        let area = w.app.dock_areas[Unit::Vector as usize].expect("out");
-        let [c0, c1, ..] = w.app.slid_ranges[Unit::Vector as usize].expect("drawn out");
+        let area = w.app.dock_areas.at(PaneId::VECTOR).expect("out");
+        let [c0, c1, ..] = w.app.slid_ranges.at(PaneId::VECTOR).expect("drawn out");
         let own = w.app.pane_canvas[c0..c1].to_vec();
         let view = w.app.view_rects.expect("the view").0;
-        let canvas = own.iter().find(|(p, _)| *p == app::Pane::Vector).map(|(_, r)| *r).expect("the vector diagram");
+        let canvas = own.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r).expect("the vector diagram");
         w.press(egui::PointerButton::Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::Pane::Vector));
+        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR));
         let off = (0..200)
             .flat_map(|i| (0..200).map(move |j| Pos2::new(area.left() + area.width() * i as f32 / 200.0, area.top() + area.height() * j as f32 / 200.0)))
             .find(|&q| view.contains(q) && area.shrink(4.0).contains(q) && q.y > area.top() + 30.0 && !own.iter().any(|(_, r)| r.expand(2.0).contains(q)))
             .expect("a point of the pane, off its diagram, over the view");
         w.press(egui::PointerButton::Primary, off, off);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::Pane::Vector), "not the view under it");
+        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR), "not the view under it");
     }
 
     /// The focus leaves a standalone pane that closes (#77; clone: Частотная's
@@ -4105,9 +4088,9 @@ mod window_tests {
         use app::{Command, CopyFocus, Pane};
         // A focused diagram.
         let mut w = Win::new();
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == Pane::Frequency).expect("the frequency diagram").1;
+        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
         w.press(egui::PointerButton::Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(Pane::Frequency));
+        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::FREQUENCY));
         w.app.dispatch(Command::TogglePane(Pane::Frequency));
         w.idle(3);
         assert_eq!(w.app.copy_focus, CopyFocus::View, "the diagram's pane closed");
@@ -4115,9 +4098,9 @@ mod window_tests {
         let mut w = Win::new();
         w.app.docks = docking::Docks::default();
         w.idle(3);
-        let grid = *w.app.pane_grid.first().expect("the differential pane's grid");
+        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the differential pane's grid");
         w.press(egui::PointerButton::Primary, grid.center(), grid.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Grid(Pane::Differential));
+        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::DIFFERENTIAL));
         w.app.dispatch(Command::TogglePane(Pane::Differential));
         w.idle(3);
         assert_eq!(w.app.copy_focus, CopyFocus::View, "the grid's pane closed");
@@ -4140,12 +4123,12 @@ mod window_tests {
         // The focused diagram of the front tab.
         let mut w = Win::new();
         w.app.active_doc_mut().unwrap().selection.insert(app::ChanKey::Analog(0));
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == Pane::Vector).expect("the vector diagram").1;
+        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
         w.press(Primary, canvas.center(), canvas.center());
         w.app.dispatch(Command::TogglePane(Pane::Vector));
         w.idle(3);
-        assert_eq!(w.app.panes.front(w.app.docks.members(docking::Unit::Vector)), Some(Pane::Circle), "the next tab came to the front");
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(Pane::Vector), "the hidden pane keeps the focus");
+        assert_eq!(w.app.panes.front(w.app.docks.members(PaneId::VECTOR)), Some(PaneId::CIRCLE), "the next tab came to the front");
+        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "the hidden pane keeps the focus");
         let before = w.view_state();
         w.key(egui::Key::ArrowRight);
         assert_eq!(w.view_state(), before, "the view's keys stay dead");
@@ -4157,51 +4140,51 @@ mod window_tests {
         let mut w = Win::new();
         let at = Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0);
         w.press(Primary, at, at);
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(Pane::Vector));
+        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR));
         w.app.dispatch(Command::TogglePane(Pane::Vector));
         w.idle(3);
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(Pane::Vector), "the caption's window, hidden, keeps the focus");
+        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "the caption's window, hidden, keeps the focus");
         // A property grid, the whole group hidden: the grid's window keeps it and copy takes the document alone.
         let mut w = Win::new();
         w.app.active_doc_mut().unwrap().selection.insert(app::ChanKey::Analog(0));
-        w.app.dispatch(Command::ActivatePane(Pane::Circle));
+        w.app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
         w.idle(3);
-        let grid = *w.app.pane_grid.first().expect("the circle pane's grid");
+        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         w.press(Primary, grid.center(), grid.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Grid(Pane::Circle));
+        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::CIRCLE));
         for p in [Pane::Circle, Pane::Vector, Pane::Differential] {
             w.app.dispatch(Command::TogglePane(p));
         }
         w.idle(3);
-        assert_eq!(w.app.copy_focus, CopyFocus::Grid(Pane::Circle), "the group is gone, the grid's window keeps the focus");
+        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::CIRCLE), "the group is gone, the grid's window keeps the focus");
         w.app.dispatch(Command::Copy);
         assert_eq!(w.app.clip.picture(), None);
         assert!(w.app.clip.get().is_some_and(|t| t.contains("<channels")), "the document alone");
         // Shown again, the same window: the focus is still on it.
         w.app.dispatch(Command::TogglePane(Pane::Circle));
         w.idle(3);
-        assert_eq!(w.app.copy_focus, CopyFocus::Grid(Pane::Circle));
+        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::CIRCLE));
     }
 
     /// The same through the pane's caption «×» (#77): the press on the
     /// button first gives the pane the focus, and closing takes it back.
     #[test]
     fn closing_a_pane_with_its_caption_button_returns_the_focus_to_the_view() {
-        use app::{CopyFocus, Pane};
-        use docking::Unit;
+        use app::CopyFocus;
+        use crate::app::PaneId;
         // The caption sits right over the pane's window, its «×» 11 px in from the group's right edge.
-        let close_button = |w: &Win, unit: Unit, window_top: f32| {
-            let r = w.app.dock_rects[unit as usize].expect("the group's rect");
+        let close_button = |w: &Win, unit: PaneId, window_top: f32| {
+            let r = w.app.dock_rects.at(unit).expect("the group's rect");
             Pos2::new(r.right() - dpi::s(11.0), window_top - dpi::s(10.0))
         };
         // A focused diagram.
         let mut w = Win::new();
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == Pane::Frequency).expect("the frequency diagram").1;
+        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
         w.press(egui::PointerButton::Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(Pane::Frequency));
-        let at = close_button(&w, Unit::Frequency, canvas.top());
+        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::FREQUENCY));
+        let at = close_button(&w, PaneId::FREQUENCY, canvas.top());
         w.press(egui::PointerButton::Primary, at, at);
-        assert!(!w.app.panes.visible(Pane::Frequency), "the caption button closed the pane");
+        assert!(!w.app.panes.visible(PaneId::FREQUENCY), "the caption button closed the pane");
         assert_eq!(w.app.copy_focus, CopyFocus::View, "the diagram's pane closed");
         let before = w.view_state();
         w.key(egui::Key::ArrowRight);
@@ -4210,12 +4193,12 @@ mod window_tests {
         let mut w = Win::new();
         w.app.docks = docking::Docks::default();
         w.idle(3);
-        let grid = *w.app.pane_grid.first().expect("the differential pane's grid");
+        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the differential pane's grid");
         w.press(egui::PointerButton::Primary, grid.center(), grid.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Grid(Pane::Differential));
-        let at = close_button(&w, Unit::Differential, grid.top());
+        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::DIFFERENTIAL));
+        let at = close_button(&w, PaneId::DIFFERENTIAL, grid.top());
         w.press(egui::PointerButton::Primary, at, at);
-        assert!(!w.app.panes.visible(Pane::Differential), "the caption button closed the pane");
+        assert!(!w.app.panes.visible(PaneId::DIFFERENTIAL), "the caption button closed the pane");
         assert_eq!(w.app.copy_focus, CopyFocus::View, "the grid's pane closed");
         let before = w.view_state();
         w.key(egui::Key::ArrowRight);
@@ -4230,7 +4213,7 @@ mod window_tests {
         use app::{Command, CopyFocus, Pane};
         use egui::PointerButton::{Primary, Secondary};
         let caption = |w: &Win| {
-            let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == Pane::Frequency).expect("the frequency diagram").1;
+            let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
             Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0)
         };
         // The pane menu's last entry, «Скрыть».
@@ -4238,13 +4221,13 @@ mod window_tests {
         let at = caption(&w);
         w.press(Secondary, at, at);
         assert!(w.app.pane_menu.is_some(), "the pane menu opens");
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(Pane::Frequency), "the right-click gave the pane the focus");
+        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::FREQUENCY), "the right-click gave the pane the focus");
         for _ in 0..5 {
             w.key(egui::Key::ArrowDown);
         }
         w.key(egui::Key::Enter);
         w.idle(3);
-        assert!(!w.app.panes.visible(Pane::Frequency), "the menu hid the pane");
+        assert!(!w.app.panes.visible(PaneId::FREQUENCY), "the menu hid the pane");
         assert_eq!(w.app.copy_focus, CopyFocus::View, "the menu's Скрыть");
         let before = w.view_state();
         w.key(egui::Key::ArrowRight);
@@ -4253,7 +4236,7 @@ mod window_tests {
         let mut w = Win::new();
         let at = caption(&w);
         w.press(Primary, at, at);
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(Pane::Frequency));
+        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::FREQUENCY));
         w.app.dispatch(Command::TogglePane(Pane::Frequency));
         w.idle(3);
         assert_eq!(w.app.copy_focus, CopyFocus::View, "the ribbon toggle");
@@ -4267,25 +4250,25 @@ mod window_tests {
     /// front and the press's focus on its window (#64, #77, #143).
     #[test]
     fn the_caption_button_closes_a_slid_out_pane() {
-        use app::{CopyFocus, Pane};
-        use docking::{Edge, Spot, Unit};
+        use app::CopyFocus;
+        use docking::{Edge, Spot};
         for edge in [Edge::Bottom, Edge::Right] {
             let mut w = Win::new();
-            w.app.docks.0[Unit::Vector as usize].spot = Spot::Edge { edge, outer: true };
-            w.app.docks.0[Unit::Vector as usize].pin();
+            w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
+            w.app.docks[PaneId::VECTOR].pin();
             w.idle(3);
-            w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[Unit::Vector as usize].buttons[0].center())]);
+            w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
             w.idle(30);
-            let area = w.app.dock_areas[Unit::Vector as usize].expect("slid out");
+            let area = w.app.dock_areas.at(PaneId::VECTOR).expect("slid out");
             let at = Pos2::new(area.right() - dpi::s(11.0), area.top() + dpi::s(10.0));
             w.press(egui::PointerButton::Primary, at, at);
             w.idle(30);
-            assert!(!w.app.panes.visible(Pane::Vector), "{edge:?}: the caption button closed the pane");
+            assert!(!w.app.panes.visible(PaneId::VECTOR), "{edge:?}: the caption button closed the pane");
             // #143 (clone): the group stays out, the next tab in front, and
             // the focus the press gave sits on the group's window.
-            assert!(w.app.docks[Unit::Vector].out, "{edge:?}: the group stays slid out");
-            assert!(w.app.panes.front(w.app.docks.members(Unit::Vector)).is_some_and(|p| p != Pane::Vector), "{edge:?}: another tab in front");
-            assert_eq!(w.app.copy_focus, CopyFocus::Pane(Pane::Vector), "{edge:?}");
+            assert!(w.app.docks[PaneId::VECTOR].out, "{edge:?}: the group stays slid out");
+            assert!(w.app.panes.front(w.app.docks.members(PaneId::VECTOR)).is_some_and(|p| p != PaneId::VECTOR), "{edge:?}: another tab in front");
+            assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "{edge:?}");
         }
     }
 
@@ -4296,7 +4279,7 @@ mod window_tests {
     /// the strip.
     #[test]
     fn a_divider_resize_is_forgotten_when_the_pane_docks_back() {
-        use docking::{Edge, Place, Spot, Unit};
+        use docking::{Edge, Place, Spot};
         let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         for edge in [Edge::Bottom, Edge::Right] {
             // pin, slide out (resized by `drag` px or not), unpin, pin again,
@@ -4304,9 +4287,9 @@ mod window_tests {
             // size, with the first one.
             let run = |drag: f32| {
                 let mut w = Win::new();
-                w.app.docks.0[Unit::Vector as usize].spot = Spot::Edge { edge, outer: true };
+                w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
                 // On its own: no pane beside it to share its slot.
-                w.app.docks.0[Unit::Frequency as usize].spot = Spot::Edge { edge: edge.opposite(), outer: true };
+                w.app.docks[PaneId::FREQUENCY].spot = Spot::Edge { edge: edge.opposite(), outer: true };
                 w.idle(3);
                 let across = |r: Rect| if edge.vertical() { r.width() } else { r.height() };
                 let pin = |w: &mut Win, pane: Rect| {
@@ -4317,18 +4300,18 @@ mod window_tests {
                 let slid = |w: &mut Win| {
                     w.run(vec![egui::Event::PointerMoved(Pos2::new(300.0, 300.0))]);
                     w.idle(40);
-                    let button = w.app.strip_hits[Unit::Vector as usize].buttons[0].center();
+                    let button = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
                     w.run(vec![egui::Event::PointerMoved(button)]);
                     w.idle(30);
-                    w.app.dock_areas[Unit::Vector as usize].expect("slid out")
+                    w.app.dock_areas.at(PaneId::VECTOR).expect("slid out")
                 };
-                let pane = w.app.dock_rects[Unit::Vector as usize].expect("docked");
+                let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("docked");
                 pin(&mut w, pane);
-                assert_eq!(w.app.docks[Unit::Vector].place, Place::AutoHide);
+                assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::AutoHide);
                 let first = across(slid(&mut w));
-                let mut area = w.app.dock_areas[Unit::Vector as usize].expect("slid out");
+                let mut area = w.app.dock_areas.at(PaneId::VECTOR).expect("slid out");
                 if drag != 0.0 {
-                    let div = w.app.dock_dividers[Unit::Vector as usize].expect("its divider");
+                    let div = w.app.dock_dividers.at(PaneId::VECTOR).expect("its divider");
                     let by = if edge.vertical() { Vec2::new(-drag, 0.0) } else { Vec2::new(0.0, -drag) };
                     w.run(vec![egui::Event::PointerMoved(div.center())]);
                     w.run(vec![ev(div.center(), true)]);
@@ -4337,13 +4320,13 @@ mod window_tests {
                     w.idle(2);
                     w.run(vec![ev(div.center() + by, false)]);
                     w.idle(3);
-                    area = w.app.dock_areas[Unit::Vector as usize].expect("slid out");
+                    area = w.app.dock_areas.at(PaneId::VECTOR).expect("slid out");
                     assert!((across(area) - first - drag).abs() <= 2.0, "{edge:?}: wider by the drag: {first} → {}", across(area));
                 }
                 pin(&mut w, area);
-                assert_eq!(w.app.docks[Unit::Vector].place, Place::Docked, "{edge:?}: docked again");
-                let back = across(w.app.dock_rects[Unit::Vector as usize].expect("docked"));
-                let pane = w.app.dock_rects[Unit::Vector as usize].expect("docked");
+                assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "{edge:?}: docked again");
+                let back = across(w.app.dock_rects.at(PaneId::VECTOR).expect("docked"));
+                let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("docked");
                 pin(&mut w, pane);
                 (first, back, across(slid(&mut w)))
             };
@@ -4362,27 +4345,27 @@ mod window_tests {
     /// the window's buttons present.
     #[test]
     fn a_slid_out_pane_lies_below_the_caption_row_with_its_caption_in_reach() {
-        use docking::{Edge, Place, Spot, Unit};
+        use docking::{Edge, Place, Spot};
         let cap = ribbon::caption_h();
         for edge in [Edge::Right, Edge::Left, Edge::Top] {
             for close in [false, true] {
                 let case = format!("{edge:?} close={close}");
                 let mut w = Win::new();
                 w.app.own_caption = true;
-                w.app.docks.0[Unit::Vector as usize].spot = Spot::Edge { edge, outer: true };
-                w.app.docks.0[Unit::Vector as usize].pin();
+                w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
+                w.app.docks[PaneId::VECTOR].pin();
                 w.idle(3);
-                w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[Unit::Vector as usize].buttons[0].center())]);
+                w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
                 w.idle(30);
-                let area = w.app.dock_areas[Unit::Vector as usize].expect("slid out");
+                let area = w.app.dock_areas.at(PaneId::VECTOR).expect("slid out");
                 assert!(area.top() >= cap, "{case}: below the caption row: {area:?}");
                 let at = Pos2::new(area.right() - dpi::s(if close { 11.0 } else { 26.0 }), area.top() + dpi::s(10.0));
                 w.press(egui::PointerButton::Primary, at, at);
                 w.idle(30);
                 if close {
-                    assert!(!w.app.panes.visible(app::Pane::Vector), "{case}: the close acts");
+                    assert!(!w.app.panes.visible(app::PaneId::VECTOR), "{case}: the close acts");
                 } else {
-                    assert_eq!(w.app.docks[Unit::Vector].place, Place::Docked, "{case}: the pin acts");
+                    assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "{case}: the pin acts");
                 }
             }
         }
@@ -4393,22 +4376,22 @@ mod window_tests {
     /// strip and its pane, or in the caption row above a side pane, keeps it out.
     #[test]
     fn the_hide_check_covers_the_band_above_a_slid_out_pane() {
-        use docking::{Edge, Spot, Unit};
+        use docking::{Edge, Spot};
         for (edge, y) in [(Edge::Top, 23.0), (Edge::Right, 5.0), (Edge::Left, 5.0)] {
             let mut w = Win::new();
-            w.app.docks.0[Unit::Vector as usize].spot = Spot::Edge { edge, outer: true };
-            w.app.docks.0[Unit::Vector as usize].pin();
+            w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
+            w.app.docks[PaneId::VECTOR].pin();
             w.idle(3);
-            w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[Unit::Vector as usize].buttons[0].center())]);
+            w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
             w.idle(30);
-            let area = w.app.dock_areas[Unit::Vector as usize].expect("slid out");
+            let area = w.app.dock_areas.at(PaneId::VECTOR).expect("slid out");
             assert!(y < area.top(), "{edge:?}: the probe lies above the pane");
             let at = Pos2::new(area.center().x, y);
-            let button = w.app.strip_hits[Unit::Vector as usize].buttons.iter().any(|b| b.contains(at));
+            let button = w.app.strip_hits[PaneId::VECTOR].buttons.iter().any(|b| b.contains(at));
             assert!(!button, "{edge:?}: the probe is on no button");
             w.run(vec![egui::Event::PointerMoved(at)]);
             w.idle(60);
-            assert!(w.app.docks[Unit::Vector].out, "{edge:?}: resting above the pane keeps it out");
+            assert!(w.app.docks[PaneId::VECTOR].out, "{edge:?}: resting above the pane keeps it out");
         }
     }
 
@@ -4418,42 +4401,40 @@ mod window_tests {
     /// no longer keeps it out.
     #[test]
     fn a_side_pane_beside_a_top_strip_is_not_held_from_the_windows_top() {
-        use docking::{Edge, Spot, Unit};
+        use docking::{Edge, Spot};
         let mut w = Win::new();
-        w.app.docks.0[Unit::Vector as usize].spot = Spot::Edge { edge: Edge::Right, outer: true };
-        w.app.docks.0[Unit::Frequency as usize].spot = Spot::Edge { edge: Edge::Top, outer: true };
-        w.app.docks.0[Unit::Frequency as usize].pin();
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Right, outer: true };
+        w.app.docks[PaneId::FREQUENCY].spot = Spot::Edge { edge: Edge::Top, outer: true };
+        w.app.docks[PaneId::FREQUENCY].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(3);
-        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[Unit::Vector as usize].buttons[0].center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
         w.idle(30);
-        let area = w.app.dock_areas[Unit::Vector as usize].expect("slid out");
+        let area = w.app.dock_areas.at(PaneId::VECTOR).expect("slid out");
         let at = Pos2::new(area.center().x, 5.0);
         assert!(at.y < area.top());
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.idle(60);
-        assert!(!w.app.docks[Unit::Vector].out, "resting in the caption row above the pane lets it slide in");
+        assert!(!w.app.docks[PaneId::VECTOR].out, "resting in the caption row above the pane lets it slide in");
     }
 
-    /// A strip button lying wholly under the caption glass is hovered like any
-    /// other (#110; VM, the original, a left strip with the second tab in front:
-    /// the first tab's 24 px stub, 4 px under the window's top, slides its pane
-    /// out when the pointer rests on it).
+    /// The first button of a side strip starts below the caption row, whole (#418; the original's lay 4 px under the
+    /// window's top, behind the caption's glass, #110), and hovering it slides its pane out.
     #[test]
-    fn a_stub_under_the_caption_glass_can_be_hovered() {
-        use docking::{Edge, Spot, Unit};
+    fn the_first_side_strip_button_lies_below_the_caption_row_and_slides_its_pane_out() {
+        use docking::{Edge, Spot};
         let mut w = Win::new();
-        w.app.docks.0[Unit::Vector as usize].spot = Spot::Edge { edge: Edge::Left, outer: true };
-        w.app.dispatch(app::Command::ActivatePane(app::Pane::Circle));
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Left, outer: true };
+        w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(3);
         let cap = ribbon::caption_h();
-        let stub = w.app.strip_hits[Unit::Vector as usize].buttons.iter().copied().find(|r| r.bottom() <= cap).expect("a button wholly under the glass");
-        assert!(stub.height() <= 24.5, "a stub: {stub:?}");
-        w.run(vec![egui::Event::PointerMoved(stub.center())]);
+        let first = w.app.strip_hits[PaneId::VECTOR].buttons[0];
+        assert!(first.top() >= cap, "the first button is clear of the glass: {first:?}");
+        w.run(vec![egui::Event::PointerMoved(first.center())]);
         w.idle(30);
-        assert!(w.app.docks[Unit::Vector].out, "the hover slid the group out");
-        assert_eq!(w.app.panes.front(w.app.docks.members(Unit::Vector)), Some(app::Pane::Vector), "with the stub's pane in front");
+        assert!(w.app.docks[PaneId::VECTOR].out, "the hover slid the group out");
+        assert_eq!(w.app.panes.front(w.app.docks.members(PaneId::VECTOR)), Some(app::PaneId::VECTOR), "with the first button's pane in front");
     }
 
     /// Hiding a background tab of the focused pane's group leaves the focus.
@@ -4461,14 +4442,14 @@ mod window_tests {
     fn hiding_a_background_tab_keeps_the_pane_focus() {
         use app::{Command, CopyFocus, Pane};
         let mut w = Win::new();
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == Pane::Vector).expect("the vector diagram").1;
+        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
         let at = Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0);
         w.press(egui::PointerButton::Primary, at, at);
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(Pane::Vector));
+        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR));
         w.app.dispatch(Command::TogglePane(Pane::Circle));
         w.idle(3);
-        assert!(!w.app.panes.visible(Pane::Circle));
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(Pane::Vector), "the shown pane keeps the focus");
+        assert!(!w.app.panes.visible(PaneId::CIRCLE));
+        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the shown pane keeps the focus");
     }
 
     /// A press on a menu or other popup over a pane gives that pane no
@@ -4476,7 +4457,7 @@ mod window_tests {
     #[test]
     fn a_press_on_a_popup_reaches_no_pane_under_it() {
         let mut w = Win::new();
-        let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == app::Pane::Frequency).map(|(_, r)| *r).expect("Частотная");
+        let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("Частотная");
         let at = freq.center();
         let cover = Rect::from_center_size(at, Vec2::splat(60.0));
         for events in [vec![egui::Event::PointerMoved(at)], vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }], vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }], vec![]] {
@@ -4500,13 +4481,13 @@ mod window_tests {
     /// slid-out pane covers later does not hold that one out.
     #[test]
     fn the_focus_is_the_pressed_windows_group() {
-        use docking::Unit;
+        use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(3);
-        let on = w.app.strip_hits[Unit::Vector as usize].buttons[0].center();
+        let on = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
         let away = w.app.view_rects.expect("the view").0.left_top() + Vec2::new(40.0, 40.0);
-        let canvas = |w: &Win, p: app::Pane| w.app.pane_canvas.iter().rev().find(|(q, _)| *q == p).map(|(_, r)| *r);
+        let canvas = |w: &Win, p: app::PaneId| w.app.pane_canvas.iter().rev().find(|(q, _)| *q == p).map(|(_, r)| *r);
         let press = |w: &mut Win, at: Pos2| {
             let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
             w.run(vec![egui::Event::PointerMoved(at)]);
@@ -4514,27 +4495,27 @@ mod window_tests {
             w.run(vec![ev(false)]);
         };
         // Where the slid-out vector diagram will lie over the docked Частотная.
-        let freq = canvas(&w, app::Pane::Frequency).expect("Частотная docked");
+        let freq = canvas(&w, app::PaneId::FREQUENCY).expect("Частотная docked");
         w.run(vec![egui::Event::PointerMoved(on)]);
         w.idle(30);
-        let over = canvas(&w, app::Pane::Vector).expect("the slid-out vector diagram").intersect(freq);
+        let over = canvas(&w, app::PaneId::VECTOR).expect("the slid-out vector diagram").intersect(freq);
         assert!(over.is_positive(), "the slid-out pane covers Частотная: {over:?}");
         let at = over.center();
         // Pressed there while out: the vector diagram's.
         press(&mut w, at);
-        assert_eq!((w.app.copy_focus, w.app.focus_group()), (app::CopyFocus::Diagram(app::Pane::Vector), Some(Unit::Vector)));
+        assert_eq!((w.app.copy_focus, w.app.focus_group()), (app::CopyFocus::Diagram(app::PaneId::VECTOR), Some(PaneId::VECTOR)));
         press(&mut w, away);
         w.idle(30);
-        assert!(!w.app.docks[Unit::Vector].out, "the focus in the view: back");
+        assert!(!w.app.docks[PaneId::VECTOR].out, "the focus in the view: back");
         // Pressed there while in: Частотная's; out again, away, it slides back.
         press(&mut w, at);
-        assert_eq!((w.app.copy_focus, w.app.focus_group()), (app::CopyFocus::Diagram(app::Pane::Frequency), Some(w.app.docks.host(Unit::Frequency))));
+        assert_eq!((w.app.copy_focus, w.app.focus_group()), (app::CopyFocus::Diagram(app::PaneId::FREQUENCY), Some(w.app.docks.host(PaneId::FREQUENCY))));
         w.run(vec![egui::Event::PointerMoved(on)]);
         w.idle(30);
-        assert!(w.app.docks[Unit::Vector].out && w.app.dock_areas[Unit::Vector as usize].is_some_and(|a| a.contains(at)));
+        assert!(w.app.docks[PaneId::VECTOR].out && w.app.dock_areas.at(PaneId::VECTOR).is_some_and(|a| a.contains(at)));
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(30);
-        assert!(!w.app.docks[Unit::Vector].out, "Частотная's focus does not hold the vector pane");
+        assert!(!w.app.docks[PaneId::VECTOR].out, "Частотная's focus does not hold the vector pane");
     }
 
     /// The hide check finds the pointer on the strip button by position
@@ -4543,14 +4524,14 @@ mod window_tests {
     /// though the button no longer has the hover.
     #[test]
     fn a_window_over_the_strip_button_keeps_the_pane_out() {
-        use docking::Unit;
+        use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        let on = w.app.strip_hits[Unit::Vector as usize].buttons[0].center();
+        let on = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
         w.run(vec![egui::Event::PointerMoved(on)]);
         w.idle(30);
-        assert!(w.app.docks[Unit::Vector].out, "the hover slid it out");
+        assert!(w.app.docks[PaneId::VECTOR].out, "the hover slid it out");
         // A window over the button (as a dialog or tooltip would be).
         let cover = Rect::from_center_size(on, Vec2::splat(60.0));
         for k in 0..40 {
@@ -4563,7 +4544,7 @@ mod window_tests {
                     ui.allocate_exact_size(cover.size(), egui::Sense::click());
                 });
             });
-            let d = w.app.docks[Unit::Vector];
+            let d = w.app.docks[PaneId::VECTOR];
             assert!(k < 2 || !d.on_button(), "frame {k}: the cover takes the button's hover");
             assert!(d.out, "frame {k}: the pointer on the button keeps it out");
         }
@@ -4574,25 +4555,25 @@ mod window_tests {
     /// on screen), sliding out and back on every edge.
     #[test]
     fn slid_out_pane_claims_its_rect_without_an_id_clash() {
-        use docking::{Edge, Spot, Unit};
+        use docking::{Edge, Spot};
         for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
             let ctx = egui::Context::default();
             ctx.set_pixels_per_point(1.25);
             let mut app = demo(&[]);
             app.docks = docking::Docks::one_group();
-            app.docks.0[Unit::Vector as usize].spot = Spot::Edge { edge, outer: true };
-            app.docks.0[Unit::Vector as usize].pin();
+            app.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
+            app.docks[PaneId::VECTOR].pin();
             for k in 0..60 {
                 // Out from frame 3 to 29 (no pointer: the check would close it).
-                let d = &mut app.docks.0[Unit::Vector as usize];
+                let d = &mut app.docks[PaneId::VECTOR];
                 d.out = (3..30).contains(&k);
                 let t = ctx.input(|i| i.time) + 0.05;
                 let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1056.0, 688.0))), time: Some(t), ..Default::default() };
                 let shapes = format!("{:?}", ctx.run(raw, |ctx| app.frame_ui(ctx)).shapes);
                 assert!(!shapes.contains("Double use"), "{edge:?}: frame {k}: an id clash");
                 // The rect the hide check and the presses use is the one drawn.
-                if let Some(r) = app.dock_areas[Unit::Vector as usize] {
-                    let drawn = ctx.memory(|m| m.area_rect(egui::Id::new(("fv_slide", Unit::Vector)))).expect("drawn");
+                if let Some(r) = app.dock_areas.at(PaneId::VECTOR) {
+                    let drawn = ctx.memory(|m| m.area_rect(egui::Id::new(("fv_slide", PaneId::VECTOR)))).expect("drawn");
                     assert!((drawn.min - r.min).length() < 0.01 && (drawn.max - r.max).length() < 0.01, "{edge:?}: frame {k}: drawn {drawn:?}, kept {r:?}");
                 }
             }
@@ -4604,11 +4585,11 @@ mod window_tests {
     /// once, no slide, and Ctrl on an auto-hidden one brings them all back.
     #[test]
     fn ctrl_pin_takes_the_whole_edge() {
-        use docking::{Place, Unit};
+        use docking::Place;
         let mut w = Win::new();
         let caption_pin = |w: &Win| {
-            let r = w.app.pane_canvas.iter().find(|(p, _)| *p == app::Pane::Vector).map(|(_, r)| *r).expect("the vector pane");
-            let group = w.app.dock_rects[Unit::Vector as usize].expect("its group");
+            let r = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r).expect("the vector pane");
+            let group = w.app.dock_rects.at(PaneId::VECTOR).expect("its group");
             Pos2::new(group.right() - 26.0, r.top() - 10.0)
         };
         let click = |w: &mut Win, at: Pos2, ctrl: bool| {
@@ -4619,8 +4600,8 @@ mod window_tests {
             w.run(vec![ev(true), ev(false)]);
             w.held = egui::Modifiers::NONE;
         };
-        let edge = w.app.docks.edge(Unit::Vector);
-        let same: Vec<Unit> = docking::UNITS
+        let edge = w.app.docks.edge(PaneId::VECTOR);
+        let same: Vec<PaneId> = PaneId::FIRST
             .into_iter()
             .filter(|&u| w.app.docks.host(u) == u && w.app.docks[u].place == Place::Docked && w.app.docks.edge(u) == edge && w.app.panes.front(w.app.docks.members(u)).is_some())
             .collect();
@@ -4630,12 +4611,12 @@ mod window_tests {
             assert_eq!((w.app.docks[u].place, w.app.docks[u].slide), (Place::AutoHide, 0.0), "{u:?} at once");
         }
         // A plain pin back, then a plain pin: it slides shut from 1.
-        w.app.docks[Unit::Vector].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(3);
         let at = caption_pin(&w);
         click(&mut w, at, false);
-        assert_eq!(w.app.docks[Unit::Vector].place, Place::AutoHide);
-        assert!(w.app.docks[Unit::Vector].slide > 0.0, "sliding shut");
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::AutoHide);
+        assert!(w.app.docks[PaneId::VECTOR].slide > 0.0, "sliding shut");
     }
 
     /// Smart docking (L9.101): Частотная's caption dragged out of its pane
@@ -4644,10 +4625,10 @@ mod window_tests {
     /// released on the frame's left edge marker the group docks there.
     #[test]
     fn smart_docking_drops_on_the_markers() {
-        use docking::{Edge, Place, Spot, Unit};
+        use docking::{Edge, Place, Spot};
         let mut w = Win::new();
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        let canvas = |w: &Win, p: app::Pane| w.app.pane_canvas.iter().find(|(q, _)| *q == p).map(|(_, r)| *r);
+        let canvas = |w: &Win, p: app::PaneId| w.app.pane_canvas.iter().find(|(q, _)| *q == p).map(|(_, r)| *r);
         // Press on a caption, pull it out over the lanes (it detaches),
         // then over the marker `target` picks from the layout, release.
         let drag = |w: &mut Win, from: Pos2, target: &dyn Fn(&App) -> Pos2| {
@@ -4664,33 +4645,33 @@ mod window_tests {
             w.run(vec![ev(to, false)]);
             w.idle(3);
         };
-        let f = canvas(&w, app::Pane::Frequency).expect("Частотная drawn");
-        let centre = |a: &App| docking::five_way(a.dock_rects[Unit::Vector as usize].expect("the group's pane"), true)[4].0.center();
+        let f = canvas(&w, app::PaneId::FREQUENCY).expect("Частотная drawn");
+        let centre = |a: &App| docking::five_way(a.dock_rects.at(PaneId::VECTOR).expect("the group's pane"), true)[4].0.center();
         drag(&mut w, Pos2::new(f.left() + 80.0, f.top() - 10.0), &centre);
-        assert_eq!((w.app.docks[Unit::Frequency].place, w.app.docks[Unit::Frequency].spot), (Place::Docked, Spot::Tab(Unit::Vector)));
+        assert_eq!((w.app.docks[PaneId::FREQUENCY].place, w.app.docks[PaneId::FREQUENCY].spot), (Place::Docked, Spot::Tab(PaneId::VECTOR)));
         assert_eq!(w.app.dock_views_shown(), 1, "one tabbed group");
         // The group's caption out to the left edge marker.
-        let v = canvas(&w, app::Pane::Vector).or_else(|| canvas(&w, app::Pane::Frequency)).expect("the group's pane");
+        let v = canvas(&w, app::PaneId::VECTOR).or_else(|| canvas(&w, app::PaneId::FREQUENCY)).expect("the group's pane");
         let left = |_: &App| docking::edge_markers(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0)).expand(8.0))[0].0.center();
         drag(&mut w, Pos2::new(v.left() + 80.0, v.top() - 10.0), &left);
-        assert_eq!((w.app.docks[Unit::Vector].place, w.app.docks[Unit::Vector].spot), (Place::Docked, Spot::Edge { edge: Edge::Left, outer: true }));
-        assert_eq!(w.app.docks[Unit::Frequency].spot, Spot::Tab(Unit::Vector), "the tab went along");
-        let g = w.app.dock_rects[Unit::Vector as usize].unwrap();
+        assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.docks[PaneId::VECTOR].spot), (Place::Docked, Spot::Edge { edge: Edge::Left, outer: true }));
+        assert_eq!(w.app.docks[PaneId::FREQUENCY].spot, Spot::Tab(PaneId::VECTOR), "the tab went along");
+        let g = w.app.dock_rects.at(PaneId::VECTOR).unwrap();
         assert!(g.left() < 20.0, "on the left edge: {g:?}");
         // The Частотная tab pulled out of the strip floats it alone (it
         // remembers its tab place); released over nothing it stays.
-        let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::Pane::Frequency).map(|(_, r)| r.center()).expect("the Частотная tab");
+        let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| r.center()).expect("the Частотная tab");
         let nowhere = |_: &App| Pos2::new(600.0, 600.0);
         drag(&mut w, tab, &nowhere);
-        assert_eq!((w.app.docks[Unit::Frequency].place, w.app.docks[Unit::Frequency].spot), (Place::Floating, Spot::Tab(Unit::Vector)));
-        assert_eq!((w.app.docks[Unit::Vector].place, w.app.dock_views_shown()), (Place::Docked, 2));
+        assert_eq!((w.app.docks[PaneId::FREQUENCY].place, w.app.docks[PaneId::FREQUENCY].spot), (Place::Floating, Spot::Tab(PaneId::VECTOR)));
+        assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.dock_views_shown()), (Place::Docked, 2));
         // The pane's corner under the pointer, the frame 4 left, 27 up (VM).
-        let at = w.app.docks[Unit::Frequency].float_rect.expect("floating").min;
+        let at = w.app.docks[PaneId::FREQUENCY].float_rect.expect("floating").min;
         assert!((at - Pos2::new(596.0, 573.0)).length() < 1.0, "{at:?}");
         // With Ctrl held nothing docks (`0x1008c860`, `0x1008a2cd`): the
         // floating Частотная released on the group's centre marker stays
         // floating where it was let go.
-        let fr = w.app.docks[Unit::Frequency].float_rect.expect("floating");
+        let fr = w.app.docks[PaneId::FREQUENCY].float_rect.expect("floating");
         let from = Pos2::new(fr.left() + 40.0, fr.top() + 8.0);
         w.held = egui::Modifiers::CTRL;
         w.run(vec![egui::Event::PointerMoved(from)]);
@@ -4703,8 +4684,8 @@ mod window_tests {
         w.run(vec![ev(to, false)]);
         w.idle(3);
         w.held = egui::Modifiers::NONE;
-        assert_eq!(w.app.docks[Unit::Frequency].place, Place::Floating, "Ctrl held: no dock");
-        let moved = w.app.docks[Unit::Frequency].float_rect.unwrap();
+        assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::Floating, "Ctrl held: no dock");
+        let moved = w.app.docks[PaneId::FREQUENCY].float_rect.unwrap();
         assert!((moved.min - (fr.min + (to - from))).length() < 2.0, "it moved with the pointer: {fr:?} → {moved:?}");
     }
 
@@ -4713,14 +4694,14 @@ mod window_tests {
     /// − (4, 27); Векторная stays docked in front.
     #[test]
     fn a_pane_tab_pulled_out_floats_that_pane_at_the_pointer() {
-        use docking::{Place, Unit};
+        use docking::Place;
         // 100 %: (4, 27); at 165 % the caption is 39 px, so the pointer lands 12 + 27 = 46 px below the frame's corner.
         for dpi_step in [96u32, 158] {
             dpi::set(dpi_step);
             let mut w = Win::new();
             w.idle(2);
             let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-            let from = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::Pane::Circle).map(|(_, r)| r.center()).expect("the Круговая tab");
+            let from = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the Круговая tab");
             let to = Pos2::new(500.0, 400.0);
             w.run(vec![egui::Event::PointerMoved(from)]);
             w.run(vec![ev(from, true)]);
@@ -4729,9 +4710,9 @@ mod window_tests {
             }
             w.run(vec![ev(to, false)]);
             w.idle(3);
-            assert_eq!(w.app.docks[Unit::Circle].place, Place::Floating);
-            assert_eq!(w.app.docks[Unit::Vector].place, Place::Docked);
-            let at = w.app.docks[Unit::Circle].float_rect.expect("floating").min;
+            assert_eq!(w.app.docks[PaneId::CIRCLE].place, Place::Floating);
+            assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked);
+            let at = w.app.docks[PaneId::CIRCLE].float_rect.expect("floating").min;
             let grab = docking::tab_float_grab();
             assert!((at - (to - grab)).length() < 1.0, "{dpi_step} dpi: {at:?} for the grab {grab:?}");
             if dpi_step == 96 {
@@ -4748,47 +4729,47 @@ mod window_tests {
     /// tab control's 3 px frame and the divider's place (the right group).
     #[test]
     fn a_slid_out_pane_is_as_large_as_it_was_docked() {
-        use docking::Unit;
+        use crate::app::PaneId;
         let mut w = Win::new();
         w.app.docks = docking::Docks::default();
         w.idle(4);
-        let slide_out = |w: &mut Win, u: Unit| -> egui::Rect {
+        let slide_out = |w: &mut Win, u: PaneId| -> egui::Rect {
             // A click on the caption's pin.
-            let pane = if u == Unit::Vector { app::Pane::Vector } else { app::Pane::Frequency };
+            let pane = if u == PaneId::VECTOR { app::PaneId::VECTOR } else { app::PaneId::FREQUENCY };
             let r = w.app.pane_canvas.iter().find(|(p, _)| *p == pane).map(|(_, r)| *r).expect("the pane");
-            let at = Pos2::new(w.app.dock_rects[u as usize].expect("docked").right() - 26.0, r.top() - 10.0);
+            let at = Pos2::new(w.app.dock_rects.at(u).expect("docked").right() - 26.0, r.top() - 10.0);
             let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
             w.run(vec![egui::Event::PointerMoved(at)]);
             w.run(vec![ev(true), ev(false)]);
             w.idle(3);
             assert_eq!(w.app.docks[u].place, docking::Place::AutoHide, "{u:?} pinned");
-            let button = w.app.strip_hits[u as usize].buttons[0].center();
+            let button = w.app.strip_hits[u].buttons[0].center();
             w.run(vec![egui::Event::PointerMoved(button)]);
             w.idle(30);
             assert!(w.app.docks[u].out, "{u:?} slid out");
-            w.app.dock_areas[u as usize].expect("its rect")
+            w.app.dock_areas.at(u).expect("its rect")
         };
         // The lone bottom pane: the docked height, the window with no inset.
-        let docked = w.app.dock_rects[Unit::Frequency as usize].expect("docked");
-        let area = slide_out(&mut w, Unit::Frequency);
+        let docked = w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked");
+        let area = slide_out(&mut w, PaneId::FREQUENCY);
         assert_eq!(area.height(), docked.height(), "the pane as tall as docked: {area:?} vs {docked:?}");
-        let div = w.app.dock_dividers[Unit::Frequency as usize].expect("its divider");
+        let div = w.app.dock_dividers.at(PaneId::FREQUENCY).expect("its divider");
         assert_eq!((div.height(), div.bottom()), (docking::DIVIDER_PX, area.top()), "the divider above it");
         // The right group (two tabs): the docked width less 3 + 4 px.
         let mut w = Win::new();
         w.app.docks = docking::Docks::default();
         w.idle(4);
-        let docked = w.app.dock_rects[Unit::Vector as usize].expect("docked");
-        let area = slide_out(&mut w, Unit::Vector);
+        let docked = w.app.dock_rects.at(PaneId::VECTOR).expect("docked");
+        let area = slide_out(&mut w, PaneId::VECTOR);
         assert_eq!(area.width(), docked.width() - docking::GROUP_FRAME_PX - docking::DIVIDER_PX, "the group's pane: {area:?} vs {docked:?}");
         // A group on the bottom edge: its tab strip lies across the extent
         // (clone: 48 px lower than docked at 100 %).
         let mut w = Win::new();
         w.app.docks = docking::Docks::default();
-        w.app.docks.0[Unit::Vector as usize].spot = docking::Spot::Edge { edge: docking::Edge::Bottom, outer: true };
+        w.app.docks[PaneId::VECTOR].spot = docking::Spot::Edge { edge: docking::Edge::Bottom, outer: true };
         w.idle(4);
-        let docked = w.app.dock_rects[Unit::Vector as usize].expect("docked");
-        let area = slide_out(&mut w, Unit::Vector);
+        let docked = w.app.dock_rects.at(PaneId::VECTOR).expect("docked");
+        let area = slide_out(&mut w, PaneId::VECTOR);
         assert_eq!(area.height(), docked.height() - 48.0, "the bottom group's pane: {area:?} vs {docked:?}");
     }
 
@@ -4800,29 +4781,29 @@ mod window_tests {
     /// whose share the container did not store.
     #[test]
     fn a_pane_sharing_its_slot_docks_back_at_its_size() {
-        use docking::{Edge, Place, Spot, Unit};
+        use docking::{Edge, Place, Spot};
         for (dpi_step, neighbour_share, resize) in [96u32, 158].into_iter().flat_map(|d| [(d, 500.0, None), (d, 500.0, Some(280.0)), (d, 250.0, None)]) {
             dpi::set(dpi_step);
             let mut w = Win::new();
             w.app.docks = docking::Docks::default();
-            w.app.docks.0[Unit::Differential as usize].spot = Spot::Beside(Unit::Frequency, Edge::Right);
-            w.app.docks.0[Unit::Differential as usize].extent = Some(neighbour_share);
+            w.app.docks[PaneId::DIFFERENTIAL].spot = Spot::Beside(PaneId::FREQUENCY, Edge::Right);
+            w.app.docks[PaneId::DIFFERENTIAL].extent = Some(neighbour_share);
             w.idle(4);
             if let Some(e) = resize {
-                w.app.docks.0[Unit::Differential as usize].extent = Some(e);
+                w.app.docks[PaneId::DIFFERENTIAL].extent = Some(e);
                 w.idle(3);
             }
-            let before = w.app.dock_rects[Unit::Frequency as usize].expect("docked").width();
-            let r = w.app.pane_canvas.iter().find(|(p, _)| *p == app::Pane::Frequency).map(|(_, r)| *r).expect("the pane");
-            let at = Pos2::new(w.app.dock_rects[Unit::Frequency as usize].unwrap().right() - dpi::s(26.0), r.top() - dpi::s(10.0));
+            let before = w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked").width();
+            let r = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the pane");
+            let at = Pos2::new(w.app.dock_rects.at(PaneId::FREQUENCY).unwrap().right() - dpi::s(26.0), r.top() - dpi::s(10.0));
             let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
             w.run(vec![egui::Event::PointerMoved(at)]);
             w.run(vec![ev(true), ev(false)]);
             w.idle(3);
-            assert_eq!(w.app.docks[Unit::Frequency].place, Place::AutoHide, "pinned");
-            w.app.docks.0[Unit::Frequency as usize].pin();
+            assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::AutoHide, "pinned");
+            w.app.docks[PaneId::FREQUENCY].pin();
             w.idle(4);
-            let after = w.app.dock_rects[Unit::Frequency as usize].expect("docked again").width();
+            let after = w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked again").width();
             assert!((after - before).abs() < 1.0, "{dpi_step} dpi, share {neighbour_share} {resize:?}: it docks back at {after}, was {before}");
         }
         dpi::set(96);
@@ -4833,15 +4814,15 @@ mod window_tests {
     /// unpinned. Real drag of the block's grip.
     #[test]
     fn a_dragged_block_keeps_its_size_through_a_pin_and_unpin() {
-        use docking::{Edge, Place, Spot, Unit};
+        use docking::{Edge, Place, Spot};
         let mut w = Win::new();
         w.app.docks = docking::Docks::default();
-        w.app.docks.0[Unit::Differential as usize].spot = Spot::Beside(Unit::Frequency, Edge::Right);
-        w.app.docks.0[Unit::Differential as usize].extent = Some(500.0);
+        w.app.docks[PaneId::DIFFERENTIAL].spot = Spot::Beside(PaneId::FREQUENCY, Edge::Right);
+        w.app.docks[PaneId::DIFFERENTIAL].extent = Some(500.0);
         w.idle(4);
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        let h0 = w.app.dock_rects[Unit::Frequency as usize].expect("docked").height();
-        let top = w.app.dock_rects[Unit::Frequency as usize].unwrap().top();
+        let h0 = w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked").height();
+        let top = w.app.dock_rects.at(PaneId::FREQUENCY).unwrap().top();
         let from = Pos2::new(100.0, top - 2.0);
         w.run(vec![egui::Event::PointerMoved(from)]);
         w.run(vec![ev(from, true)]);
@@ -4850,20 +4831,20 @@ mod window_tests {
         }
         w.run(vec![ev(from - Vec2::new(0.0, 60.0), false)]);
         w.idle(3);
-        let h1 = w.app.dock_rects[Unit::Frequency as usize].unwrap().height();
+        let h1 = w.app.dock_rects.at(PaneId::FREQUENCY).unwrap().height();
         assert!((h1 - h0 - 60.0).abs() < 2.0, "the grip drag grew the block: {h0} -> {h1}");
         // Pin Частотная by its caption; Дифференциальная keeps the block's size.
-        let r = w.app.pane_canvas.iter().find(|(p, _)| *p == app::Pane::Frequency).map(|(_, r)| *r).expect("the pane");
-        let at = Pos2::new(w.app.dock_rects[Unit::Frequency as usize].unwrap().right() - 26.0, r.top() - 10.0);
+        let r = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the pane");
+        let at = Pos2::new(w.app.dock_rects.at(PaneId::FREQUENCY).unwrap().right() - 26.0, r.top() - 10.0);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(at, true), ev(at, false)]);
         w.idle(4);
-        assert_eq!(w.app.docks[Unit::Frequency].place, Place::AutoHide);
-        let d = w.app.dock_rects[Unit::Differential as usize].expect("it took the block").height();
+        assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::AutoHide);
+        let d = w.app.dock_rects.at(PaneId::DIFFERENTIAL).expect("it took the block").height();
         assert!((d - h1).abs() < 2.0, "the neighbour's block keeps the dragged size: {d} vs {h1}");
-        w.app.docks.0[Unit::Frequency as usize].pin();
+        w.app.docks[PaneId::FREQUENCY].pin();
         w.idle(4);
-        let back = w.app.dock_rects[Unit::Frequency as usize].expect("docked again").height();
+        let back = w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked again").height();
         assert!((back - h1).abs() < 2.0, "it docks back at {back}, was {h1}");
     }
 
@@ -4874,13 +4855,13 @@ mod window_tests {
         let mut w = Win::new();
         w.app.docks = docking::Docks::default();
         w.idle(4);
-        let before: Vec<Option<f32>> = docking::UNITS.iter().map(|&u| w.app.docks[u].extent).collect();
+        let before: Vec<Option<f32>> = PaneId::FIRST.iter().map(|&u| w.app.docks[u].extent).collect();
         for size in [Vec2::new(420.0, 360.0), Vec2::new(1320.0, 860.0)] {
             for _ in 0..3 {
                 frames_held(&mut w.app, &w.ctx, size, vec![vec![]], w.held);
             }
         }
-        let after: Vec<Option<f32>> = docking::UNITS.iter().map(|&u| w.app.docks[u].extent).collect();
+        let after: Vec<Option<f32>> = PaneId::FIRST.iter().map(|&u| w.app.docks[u].extent).collect();
         assert_eq!(before, after, "no clamp is stored");
     }
 
@@ -4888,13 +4869,13 @@ mod window_tests {
     /// caption pin's rule: the slid-out pane is as large as it was docked.
     #[test]
     fn auto_hide_from_the_pane_menu_slides_out_at_the_docked_size() {
-        use docking::{Place, Unit};
+        use docking::Place;
         let mut w = Win::new();
         w.app.docks = docking::Docks::default();
-        w.app.docks.0[Unit::Frequency as usize].extent = Some(260.0);
+        w.app.docks[PaneId::FREQUENCY].extent = Some(260.0);
         w.idle(4);
-        let docked = w.app.dock_rects[Unit::Frequency as usize].expect("docked").height();
-        let f = w.app.pane_canvas.iter().find(|(q, _)| *q == app::Pane::Frequency).map(|(_, r)| *r).expect("Частотная drawn");
+        let docked = w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked").height();
+        let f = w.app.pane_canvas.iter().find(|(q, _)| *q == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("Частотная drawn");
         let at = Pos2::new(f.left() + 80.0, f.top() - 10.0);
         w.press(egui::PointerButton::Secondary, at, at);
         assert!(w.app.pane_menu.is_some(), "the pane menu opens");
@@ -4903,11 +4884,11 @@ mod window_tests {
         }
         w.key(egui::Key::Enter);
         w.idle(3);
-        assert_eq!(w.app.docks[Unit::Frequency].place, Place::AutoHide, "Автоматически скрывать");
-        let button = w.app.strip_hits[Unit::Frequency as usize].buttons[0].center();
+        assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::AutoHide, "Автоматически скрывать");
+        let button = w.app.strip_hits[PaneId::FREQUENCY].buttons[0].center();
         w.run(vec![egui::Event::PointerMoved(button)]);
         w.idle(30);
-        let area = w.app.dock_areas[Unit::Frequency as usize].expect("slid out");
+        let area = w.app.dock_areas.at(PaneId::FREQUENCY).expect("slid out");
         assert!((area.height() - docked).abs() < 1.0, "slid out at {} but docked {docked}", area.height());
     }
 
@@ -4915,21 +4896,21 @@ mod window_tests {
     /// and the view has the focus (not seen on a clone: the group is gone).
     #[test]
     fn closing_the_last_tab_of_a_slid_out_group_gives_the_view_the_focus() {
-        use app::{CopyFocus, Pane};
-        use docking::{Edge, Spot, Unit};
+        use app::CopyFocus;
+        use docking::{Edge, Spot};
         let mut w = Win::new();
-        w.app.docks.0[Unit::Vector as usize].spot = Spot::Edge { edge: Edge::Bottom, outer: true };
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Bottom, outer: true };
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(3);
-        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[Unit::Vector as usize].buttons[0].center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
         w.idle(30);
-        for p in [Pane::Circle, Pane::Differential] {
-            if w.app.docks.members(Unit::Vector).any(|u| u as usize == p as usize) {
+        for p in [PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
+            if w.app.docks.members(PaneId::VECTOR).any(|u| u == p) {
                 w.app.dispatch(app::Command::HidePane(p));
             }
         }
-        w.app.copy_focus = CopyFocus::Pane(Pane::Vector);
-        w.app.close_pane(Pane::Vector);
+        w.app.copy_focus = CopyFocus::Pane(PaneId::VECTOR);
+        w.app.close_pane(PaneId::VECTOR);
         assert_eq!(w.app.copy_focus, CopyFocus::View);
     }
 
@@ -4939,37 +4920,37 @@ mod window_tests {
     /// when the group has more than one tab); a single click floats nothing.
     #[test]
     fn a_double_click_on_a_tab_floats_that_pane() {
-        use docking::{Place, Unit};
+        use docking::Place;
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        let tab_of = |w: &Win, p: app::Pane| w.app.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.center()).expect("the tab");
+        let tab_of = |w: &Win, p: app::PaneId| w.app.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.center()).expect("the tab");
         // A single click only brings the tab to the front.
         let mut w = Win::new();
         w.idle(2);
-        let at = tab_of(&w, app::Pane::Circle);
+        let at = tab_of(&w, app::PaneId::CIRCLE);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(at, true), ev(at, false)]);
         w.idle(3);
-        assert_eq!((w.app.docks[Unit::Circle].place, w.app.docks[Unit::Vector].place), (Place::Docked, Place::Docked), "a click floats nothing");
+        assert_eq!((w.app.docks[PaneId::CIRCLE].place, w.app.docks[PaneId::VECTOR].place), (Place::Docked, Place::Docked), "a click floats nothing");
         // A double-click on the other tab floats that pane; the group stays.
         let mut w = Win::new();
         w.idle(2);
-        let at = tab_of(&w, app::Pane::Circle);
+        let at = tab_of(&w, app::PaneId::CIRCLE);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(at, true), ev(at, false)]);
         w.run(vec![ev(at, true), ev(at, false)]);
         w.idle(3);
-        assert_eq!((w.app.docks[Unit::Circle].place, w.app.docks[Unit::Vector].place), (Place::Floating, Place::Docked), "the double-clicked tab floats alone");
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(app::Pane::Circle), "the focus is the floated pane's window (clone)");
+        assert_eq!((w.app.docks[PaneId::CIRCLE].place, w.app.docks[PaneId::VECTOR].place), (Place::Floating, Place::Docked), "the double-clicked tab floats alone");
+        assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(app::PaneId::CIRCLE), "the focus is the floated pane's window (clone)");
         // On the front tab: the group's own pane floats, the next tab takes the group.
         let mut w = Win::new();
         w.idle(2);
-        let at = tab_of(&w, app::Pane::Vector);
+        let at = tab_of(&w, app::PaneId::VECTOR);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(at, true), ev(at, false)]);
         w.run(vec![ev(at, true), ev(at, false)]);
         w.idle(3);
-        assert_eq!(w.app.docks[Unit::Vector].place, Place::Floating, "the front tab floats too");
-        assert_eq!(w.app.docks[Unit::Circle].place, Place::Docked);
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating, "the front tab floats too");
+        assert_eq!(w.app.docks[PaneId::CIRCLE].place, Place::Docked);
     }
 
     /// #161 (clone, the original): a pane floated for the first time opens with
@@ -4978,7 +4959,7 @@ mod window_tests {
     /// however it floats (a caption or a tab double-click).
     #[test]
     fn a_pane_floated_for_the_first_time_opens_at_the_frames_corner() {
-        use docking::{Place, Unit};
+        use docking::Place;
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         let double = |w: &mut Win, at: Pos2| {
             w.run(vec![egui::Event::PointerMoved(at)]);
@@ -4990,21 +4971,21 @@ mod window_tests {
         let mut w = Win::new();
         w.idle(3);
         let screen = w.ctx.screen_rect();
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == app::Pane::Frequency).expect("the frequency diagram").1;
+        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).expect("the frequency diagram").1;
         assert!(w.ctx.available_rect().min != screen.min, "the ribbon takes the top: the documents' corner is elsewhere");
         double(&mut w, Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0));
-        assert_eq!(w.app.docks[Unit::Frequency].place, Place::Floating);
-        assert_eq!(w.app.docks[Unit::Frequency].float_rect, Some(Rect::from_min_size(screen.min, Vec2::splat(200.0))), "Частотная: the mini-frame's outer size is the create size (clone)");
-        let pane = w.app.dock_rects[Unit::Vector as usize].expect("the docked group");
+        assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::Floating);
+        assert_eq!(w.app.docks[PaneId::FREQUENCY].float_rect, Some(Rect::from_min_size(screen.min, Vec2::splat(200.0))), "Частотная: the mini-frame's outer size is the create size (clone)");
+        let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("the docked group");
         double(&mut w, Pos2::new(pane.left() + 60.0, pane.top() + 8.0));
-        assert_eq!(w.app.docks[Unit::Vector].place, Place::Floating);
-        assert_eq!(w.app.docks[Unit::Vector].float_rect, Some(Rect::from_min_size(screen.min, Vec2::splat(500.0))), "the group");
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
+        assert_eq!(w.app.docks[PaneId::VECTOR].float_rect, Some(Rect::from_min_size(screen.min, Vec2::splat(500.0))), "the group");
         // A tab's double-click floats that pane at the same corner.
         let mut w = Win::new();
         w.idle(2);
-        let at = w.app.pane_tab_rects.iter().find(|(q, _)| *q == app::Pane::Circle).map(|(_, r)| r.center()).expect("the tab");
+        let at = w.app.pane_tab_rects.iter().find(|(q, _)| *q == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the tab");
         double(&mut w, at);
-        assert_eq!(w.app.docks[Unit::Circle].float_rect.map(|r| r.min), Some(w.ctx.screen_rect().min), "a tab");
+        assert_eq!(w.app.docks[PaneId::CIRCLE].float_rect.map(|r| r.min), Some(w.ctx.screen_rect().min), "a tab");
     }
 
     /// #161: with a saved or maximised placement the frame is not where it was
@@ -5014,7 +4995,7 @@ mod window_tests {
     /// that lies outside it.
     #[test]
     fn a_first_float_lands_where_the_default_frame_stood() {
-        use docking::Unit;
+        use crate::app::PaneId;
         let (c, corner) = (|s| first_float_corner(s), |x: f32, y: f32| Vec2::new(x, y));
         assert_eq!(c(None), Vec2::ZERO, "a first run: the frame is where it was made");
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0));
@@ -5025,13 +5006,13 @@ mod window_tests {
         views::set_float_corner(&w.ctx, c(Some((screen, true))));
         w.idle(3);
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        let pane = w.app.dock_rects[Unit::Vector as usize].expect("the docked group");
+        let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("the docked group");
         let at = Pos2::new(pane.left() + 60.0, pane.top() + 8.0);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(at, true), ev(at, false)]);
         w.run(vec![ev(at, true), ev(at, false)]);
         w.idle(3);
-        assert_eq!(w.app.docks[Unit::Vector].float_rect.map(|r| r.min), Some(Pos2::new(86.0, 78.0)), "a maximised start");
+        assert_eq!(w.app.docks[PaneId::VECTOR].float_rect.map(|r| r.min), Some(Pos2::new(86.0, 78.0)), "a maximised start");
     }
 
     /// #162 (clone, the original): a double-click on a tab of a floating
@@ -5042,27 +5023,27 @@ mod window_tests {
     /// nothing.
     #[test]
     fn a_double_click_on_a_floating_groups_tab_docks_that_pane_back() {
-        use docking::{Edge, Place, Spot, Unit};
+        use docking::{Edge, Place, Spot};
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         let floated = |edge: Edge| {
             let mut w = Win::new();
             // The start-up layout (the group alone on its edge); the shared
             // slot is the next test.
             w.app.docks = docking::Docks::default();
-            w.app.docks[Unit::Vector].spot = Spot::Edge { edge, outer: true };
+            w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
             w.idle(3);
             // Floated by its caption's double-click, as the UI does (the
             // slot's neighbours see it leave); idle past egui's click window.
-            let pane = w.app.dock_rects[Unit::Vector as usize].expect("the docked group");
+            let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("the docked group");
             let at = Pos2::new(pane.left() + 60.0, pane.top() + 8.0);
             w.run(vec![egui::Event::PointerMoved(at)]);
             w.run(vec![ev(at, true), ev(at, false)]);
             w.run(vec![ev(at, true), ev(at, false)]);
             w.idle(12);
-            assert_eq!(w.app.docks[Unit::Vector].place, Place::Floating);
+            assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
             w
         };
-        let tab_of = |w: &Win, p: app::Pane| w.app.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.center()).expect("the tab");
+        let tab_of = |w: &Win, p: app::PaneId| w.app.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.center()).expect("the tab");
         let double = |w: &mut Win, at: Pos2| {
             w.run(vec![egui::Event::PointerMoved(at)]);
             w.run(vec![ev(at, true), ev(at, false)]);
@@ -5072,24 +5053,24 @@ mod window_tests {
         for edge in [Edge::Right, Edge::Left] {
             // Another tab than the front one.
             let mut w = floated(edge);
-            let at = tab_of(&w, app::Pane::Circle);
+            let at = tab_of(&w, app::PaneId::CIRCLE);
             w.run(vec![egui::Event::PointerMoved(at)]);
             w.run(vec![ev(at, true), ev(at, false)]);
             w.idle(12);
-            assert_eq!(w.app.docks[Unit::Circle].place, Place::Docked, "{edge:?}: a click docks nothing");
-            let at = tab_of(&w, app::Pane::Circle);
+            assert_eq!(w.app.docks[PaneId::CIRCLE].place, Place::Docked, "{edge:?}: a click docks nothing");
+            let at = tab_of(&w, app::PaneId::CIRCLE);
             double(&mut w, at);
-            let c = w.app.docks[Unit::Circle];
+            let c = w.app.docks[PaneId::CIRCLE];
             assert_eq!((c.place, c.spot), (Place::Docked, Spot::Edge { edge, outer: true }), "{edge:?}: the double-clicked pane docks at the group's edge");
-            assert_eq!(w.app.docks[Unit::Vector].place, Place::Floating, "{edge:?}: the group stays floating");
-            assert!(w.app.dock_rects[Unit::Circle as usize].is_some_and(|r| (edge == Edge::Left) == (r.center().x < 600.0)), "{edge:?}: drawn on that side");
+            assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating, "{edge:?}: the group stays floating");
+            assert!(w.app.dock_rects.at(PaneId::CIRCLE).is_some_and(|r| (edge == Edge::Left) == (r.center().x < 600.0)), "{edge:?}: drawn on that side");
             // The front tab: the group's own pane docks, the next tab takes the group.
             let mut w = floated(edge);
-            let at = tab_of(&w, app::Pane::Vector);
+            let at = tab_of(&w, app::PaneId::VECTOR);
             double(&mut w, at);
-            let v = w.app.docks[Unit::Vector];
+            let v = w.app.docks[PaneId::VECTOR];
             assert_eq!((v.place, v.spot), (Place::Docked, Spot::Edge { edge, outer: true }), "{edge:?}: the front pane docks");
-            let c = w.app.docks[Unit::Circle];
+            let c = w.app.docks[PaneId::CIRCLE];
             assert_eq!(c.place, Place::Floating, "{edge:?}: the next tab holds the floating group");
         }
     }
@@ -5099,7 +5080,7 @@ mod window_tests {
     /// on the right — outside Дифференциальная's block).
     #[test]
     fn a_pane_docked_back_from_a_floating_group_keeps_the_groups_size_and_order() {
-        use docking::{Place, Spot, Unit};
+        use docking::{Place, Spot};
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         let double = |w: &mut Win, at: Pos2| {
             w.run(vec![egui::Event::PointerMoved(at)]);
@@ -5111,42 +5092,42 @@ mod window_tests {
         // The start-up layout: the group outermost on the right, Дифференциальная
         // a block of its own inside it.
         w.app.docks = docking::Docks::default();
-        w.app.docks[Unit::Vector].extent = Some(437.0);
+        w.app.docks[PaneId::VECTOR].extent = Some(437.0);
         // Circle's own order is not the group's (a tab's is never read).
-        w.app.docks[Unit::Circle].order = 5;
+        w.app.docks[PaneId::CIRCLE].order = 5;
         w.idle(6);
-        let pane = w.app.dock_rects[Unit::Vector as usize].expect("the docked group");
+        let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("the docked group");
         assert!((pane.width() - 437.0).abs() < 8.0, "the group's width: {pane:?}");
         double(&mut w, Pos2::new(pane.left() + 60.0, pane.top() + 8.0));
-        assert_eq!(w.app.docks[Unit::Vector].place, Place::Floating);
-        let at = w.app.pane_tab_rects.iter().find(|(q, _)| *q == app::Pane::Circle).map(|(_, r)| r.center()).expect("the tab");
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
+        let at = w.app.pane_tab_rects.iter().find(|(q, _)| *q == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the tab");
         double(&mut w, at);
-        let c = w.app.docks[Unit::Circle];
+        let c = w.app.docks[PaneId::CIRCLE];
         assert_eq!((c.place, c.extent), (Place::Docked, Some(437.0)), "the group's size");
-        assert!(c.order < w.app.docks[Unit::Differential].order, "its block comes before Дифференциальная's");
-        let (rc, rd) = (w.app.dock_rects[Unit::Circle as usize].expect("docked"), w.app.dock_rects[Unit::Differential as usize].expect("docked"));
+        assert!(c.order < w.app.docks[PaneId::DIFFERENTIAL].order, "its block comes before Дифференциальная's");
+        let (rc, rd) = (w.app.dock_rects.at(PaneId::CIRCLE).expect("docked"), w.app.dock_rects.at(PaneId::DIFFERENTIAL).expect("docked"));
         assert!((rc.width() - 437.0).abs() < 8.0, "docked at the group's width: {rc:?}");
         assert!(rc.left() >= rd.right() - 1.0, "outside Дифференциальная's block: {rc:?} {rd:?}");
         assert_eq!(c.spot, Spot::Edge { edge: docking::Edge::Right, outer: true });
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(app::Pane::Circle), "the focus is the docked pane's window (clone)");
+        assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(app::PaneId::CIRCLE), "the focus is the docked pane's window (clone)");
         // The floating rest's caption double-click joins the docked pane as a tab (clone).
-        assert_eq!(w.app.docks[Unit::Vector].spot, Spot::Tab(Unit::Circle));
-        let win = w.app.docks[Unit::Vector].float_rect.expect("floating");
+        assert_eq!(w.app.docks[PaneId::VECTOR].spot, Spot::Tab(PaneId::CIRCLE));
+        let win = w.app.docks[PaneId::VECTOR].float_rect.expect("floating");
         double(&mut w, Pos2::new(win.left() + 60.0, win.top() + 10.0));
-        assert_eq!(w.app.docks[Unit::Vector].place, Place::Docked, "redocked");
-        assert_eq!(w.app.docks.host(Unit::Vector), Unit::Circle, "as a tab of the docked pane");
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "redocked");
+        assert_eq!(w.app.docks.host(PaneId::VECTOR), PaneId::CIRCLE, "as a tab of the docked pane");
     }
 
     /// #162 (clone): a group that shared its column with Частотная docks the
     /// pane back into that slot, beside Частотная, at the group's share.
     #[test]
     fn a_pane_docked_back_from_a_group_sharing_its_column_takes_the_slot() {
-        use docking::{Place, Spot, Unit};
+        use docking::{Place, Spot};
         let mut w = Win::new();
         w.idle(3);
-        let before = w.app.docks[Unit::Vector].spot;
+        let before = w.app.docks[PaneId::VECTOR].spot;
         assert!(matches!(before, Spot::Edge { .. }));
-        w.app.docks[Unit::Frequency].spot = Spot::Beside(Unit::Vector, docking::Edge::Top);
+        w.app.docks[PaneId::FREQUENCY].spot = Spot::Beside(PaneId::VECTOR, docking::Edge::Top);
         w.idle(3);
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         let double = |w: &mut Win, at: Pos2| {
@@ -5155,12 +5136,12 @@ mod window_tests {
             w.run(vec![ev(at, true), ev(at, false)]);
             w.idle(12);
         };
-        let pane = w.app.dock_rects[Unit::Vector as usize].expect("the docked group");
+        let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("the docked group");
         double(&mut w, Pos2::new(pane.left() + 60.0, pane.top() + 8.0));
-        let root_spot = w.app.docks[Unit::Vector].spot;
-        let at = w.app.pane_tab_rects.iter().find(|(q, _)| *q == app::Pane::Circle).map(|(_, r)| r.center()).expect("the tab");
+        let root_spot = w.app.docks[PaneId::VECTOR].spot;
+        let at = w.app.pane_tab_rects.iter().find(|(q, _)| *q == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the tab");
         double(&mut w, at);
-        let c = w.app.docks[Unit::Circle];
+        let c = w.app.docks[PaneId::CIRCLE];
         assert_eq!((c.place, c.spot), (Place::Docked, root_spot), "in the group's slot beside Частотная");
         assert!(matches!(c.spot, Spot::Beside(..) | Spot::Edge { .. }));
     }
@@ -5174,7 +5155,7 @@ mod window_tests {
     /// floats the pane), with the caption drag's move cursor from the press on.
     #[test]
     fn a_tab_pulled_out_follows_the_drag_distance_and_shows_the_move_cursor() {
-        use docking::{Place, Unit};
+        use docking::Place;
         use egui::CursorIcon::{Default as Arrow, Move};
         let ev = |pos, pressed, button| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
         let primary = egui::PointerButton::Primary;
@@ -5186,14 +5167,14 @@ mod window_tests {
             let pull = |dist: f32| {
                 let mut w = Win::new();
                 w.idle(2);
-                let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::Pane::Circle).map(|(_, r)| *r).expect("the Круговая tab");
+                let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| *r).expect("the Круговая tab");
                 let at = Pos2::new(tab.center().x, tab.top() + 0.5);
                 assert_eq!(w.run(vec![egui::Event::PointerMoved(at)]), Arrow, "{dpi}: hovering a tab leaves the arrow");
                 assert_eq!(w.run(vec![ev(at, true, primary)]), Move, "{dpi}: the press arms the drag: move cursor");
                 let to = at - Vec2::new(0.0, dist);
                 assert_eq!(w.run(vec![egui::Event::PointerMoved(to)]), Move, "{dpi}: still");
                 w.idle(2);
-                let floated = w.app.docks[Unit::Circle].place == Place::Floating;
+                let floated = w.app.docks[PaneId::CIRCLE].place == Place::Floating;
                 w.run(vec![ev(to, false, primary)]);
                 w.idle(3);
                 assert_eq!(w.run(vec![egui::Event::PointerMoved(Pos2::new(5.0, 5.0))]), Arrow, "{dpi}: released: the arrow");
@@ -5207,13 +5188,13 @@ mod window_tests {
         // tab area), and only the left button arms the drag.
         let mut w = Win::new();
         w.idle(2);
-        let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::Pane::Circle).map(|(_, r)| *r).expect("the Круговая tab");
+        let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| *r).expect("the Круговая tab");
         let at = Pos2::new(tab.center().x, tab.top() + 8.0);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(at, true, primary)]);
         w.run(vec![egui::Event::PointerMoved(at - Vec2::new(0.0, 7.0))]);
         w.idle(2);
-        assert_eq!(w.app.docks[Unit::Circle].place, Place::Docked, "7 px up inside the strip floats nothing");
+        assert_eq!(w.app.docks[PaneId::CIRCLE].place, Place::Docked, "7 px up inside the strip floats nothing");
         w.run(vec![ev(at, false, primary)]);
         w.idle(2);
         let sec = egui::PointerButton::Secondary;
@@ -5279,18 +5260,18 @@ mod window_tests {
     /// floats the pane, Закрепленное docks it back; В закладке is greyed.
     #[test]
     fn the_pane_menu_floats_and_docks() {
-        use docking::{Place, Unit};
+        use docking::Place;
         let mut w = Win::new();
-        let f = w.app.pane_canvas.iter().find(|(q, _)| *q == app::Pane::Frequency).map(|(_, r)| *r).expect("Частотная drawn");
+        let f = w.app.pane_canvas.iter().find(|(q, _)| *q == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("Частотная drawn");
         w.press(egui::PointerButton::Secondary, Pos2::new(f.left() + 80.0, f.top() - 10.0), Pos2::new(f.left() + 80.0, f.top() - 10.0));
         assert!(w.app.pane_menu.is_some(), "the pane menu opens");
         w.key(egui::Key::ArrowDown);
         w.key(egui::Key::Enter);
         w.idle(2);
         assert!(w.app.pane_menu.is_none());
-        assert_eq!(w.app.docks[Unit::Frequency].place, Place::Floating, "Плавающее");
+        assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::Floating, "Плавающее");
         // On the floating mini-frame: ↓ ↓ = Закрепленное.
-        let fr = w.app.docks[Unit::Frequency].float_rect.unwrap();
+        let fr = w.app.docks[PaneId::FREQUENCY].float_rect.unwrap();
         let at = Pos2::new(fr.left() + 40.0, fr.top() + 8.0);
         w.press(egui::PointerButton::Secondary, at, at);
         assert!(w.app.pane_menu.is_some());
@@ -5298,7 +5279,7 @@ mod window_tests {
         w.key(egui::Key::ArrowDown);
         w.key(egui::Key::Enter);
         w.idle(2);
-        assert_eq!(w.app.docks[Unit::Frequency].place, Place::Docked, "Закрепленное");
+        assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::Docked, "Закрепленное");
     }
 
     /// A property grid leaves the right-click to its pane: the pane's menu
@@ -5306,13 +5287,13 @@ mod window_tests {
     #[test]
     fn a_right_click_on_the_property_grid_opens_its_panes_menu() {
         let mut w = Win::new();
-        w.app.dispatch(app::Command::ActivatePane(app::Pane::Circle));
+        w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.idle(2);
-        let grid = *w.app.pane_grid.first().expect("the circle pane's grid");
+        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = Pos2::new(grid.left() + 40.0, grid.bottom() - 20.0);
         w.press(egui::PointerButton::Secondary, at, at);
         let (_, pane, _, menu) = w.app.pane_menu.expect("the pane menu opens");
-        assert_eq!(pane, app::Pane::Circle);
+        assert_eq!(pane, app::PaneId::CIRCLE);
         assert_eq!(menu.pos, at, "at the pointer");
     }
 
@@ -5342,7 +5323,7 @@ mod window_tests {
     fn a_docked_container_resizes_from_its_strip_only() {
         use egui::PointerButton::Primary;
         let mut w = Win::new();
-        let g = |w: &Win| w.app.dock_rects[docking::Unit::Vector as usize].expect("the docked group");
+        let g = |w: &Win| w.app.dock_rects.at(PaneId::VECTOR).expect("the docked group");
         let r = g(&w);
         let y = r.center().y;
         w.press(Primary, Pos2::new(r.left() - 6.0, y), Pos2::new(r.left() - 106.0, y));
@@ -5357,7 +5338,7 @@ mod window_tests {
     #[test]
     fn tab_into_an_edit_selects_its_text() {
         let mut w = Win::new();
-        w.app.diag_cmd(diagram_ui::Window::Freq, diagram::DiagCmd::FreqSettings, Pos2::ZERO);
+        w.app.diag_cmd(crate::app::PaneId::FREQUENCY, diagram::DiagCmd::FreqSettings, Pos2::ZERO);
         w.idle(3);
         w.key(egui::Key::Tab);
         w.idle(1);
@@ -5371,7 +5352,7 @@ mod window_tests {
     #[test]
     fn a_menu_enter_does_not_reach_the_dialog_it_opens() {
         let mut w = Win::new();
-        w.app.open_diag_menu(diagram_ui::Window::Freq, diagram_ui::MenuKind::Full, Pos2::new(300.0, 700.0));
+        w.app.open_diag_menu(crate::app::PaneId::FREQUENCY, diagram_ui::MenuKind::Full, Pos2::new(300.0, 700.0));
         w.idle(1);
         w.key(egui::Key::ArrowDown);
         w.key(egui::Key::ArrowDown);
@@ -5430,12 +5411,12 @@ mod window_tests {
     /// not.
     #[test]
     fn the_dividers_hit_where_they_are_drawn_at_165_percent() {
-        use docking::Unit;
+        use crate::app::PaneId;
         use egui::CursorIcon::{ResizeHorizontal, ResizeVertical};
         for dpi in [96, 158] {
             dpi::set(dpi);
             let mut w = Win::new();
-            let pane = w.app.dock_rects[Unit::Vector as usize].expect("the docked group");
+            let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("the docked group");
             let div = dpi::s(docking::DIVIDER_PX);
             let y = pane.center().y;
             // The grip lies on the pane's left side (a right-docked block), `div` wide.
@@ -5724,7 +5705,7 @@ mod window_tests {
         let _ = ctx.run(Default::default(), |_| {});
         let measure = |t: &str, size: f32| ctx.fonts(|f| f.layout_no_wrap(t.to_owned(), egui::FontId::proportional(size), egui::Color32::BLACK).size().x);
         let room = 162.0 - TAB_TEXT_LEFT - TAB_CLOSE_ROOM;
-        let short = tab_name_fit(&ctx, "demo.cfg", 12.0, room);
+        let short = tab_name_fit(&ctx, "demo.cfg", 12.0, room, false);
         assert_eq!((short.text.as_str(), short.size, short.cut), ("demo.cfg", 12.0, false));
         // A little too wide: it shrinks and shows whole.
         let mut name = String::from("a_record_");
@@ -5734,12 +5715,12 @@ mod window_tests {
         let name = name.as_str();
         let w12 = measure(name, 12.0);
         assert!(w12 > room && w12 < room / 0.9, "the sample is a little too wide: {w12} in {room}");
-        let shrunk = tab_name_fit(&ctx, name, 12.0, room);
+        let shrunk = tab_name_fit(&ctx, name, 12.0, room, false);
         assert!(!shrunk.cut && shrunk.size < 12.0 && shrunk.size >= 12.0 * 0.85, "{shrunk:?}");
         assert!(measure(&shrunk.text, shrunk.size) <= room);
         // Far too wide: cut with "…" at 85 %, and it fits.
         let long = "a_very_long_record_name_of_a_substation_fault_2026-12-09.cfg";
-        let cut = tab_name_fit(&ctx, long, 12.0, room);
+        let cut = tab_name_fit(&ctx, long, 12.0, room, false);
         assert!(cut.cut && cut.text.ends_with('…') && (cut.size - 12.0 * 0.85).abs() < 1e-3, "{cut:?}");
         assert!(measure(&cut.text, cut.size) <= room && cut.text.len() < long.len());
     }
@@ -5829,7 +5810,7 @@ mod window_tests {
         w.press(egui::PointerButton::Secondary, at, at);
         w.idle(2);
         assert!(w.app.status_menu.is_some());
-        let none_of = |w: &Win| w.app.library.blocks[0].name.clone();
+        let none_of = |w: &Win| w.app.plane(PaneId::CIRCLE).library.blocks[0].name.clone();
         for lang in ["uk", "en", "uk", "en"] {
             assert!(w.app.set_interface_language(lang));
             w.idle(2);
@@ -5844,7 +5825,7 @@ mod window_tests {
             let label = i18n::tr_args("status-v-visor", &[("n", 1.into())]);
             assert!(w.app.status_fields.iter().any(|f| f.label == label), "{lang}: the status label {label:?} in {:?}", w.app.status_fields);
             assert_eq!(none_of(&w), i18n::tr("block-none"), "{lang}: the block list's first entry");
-            assert_eq!(w.app.library.blocks[1].name, crate::app::bundled_library(lang).for_dimension(fvb_core::Dimension::Ohm).blocks[0].name, "{lang}: the first block");
+            assert_eq!(w.app.plane(PaneId::CIRCLE).library.blocks[1].name, crate::app::bundled_library(lang).for_dimension(fvb_core::Dimension::Ohm).blocks[0].name, "{lang}: the first block");
         }
         // The texts of the other language are gone: no Ukrainian ribbon label under English.
         assert!(!painted_texts(&mut w).iter().any(|t| *t == "Файл"));
@@ -5955,7 +5936,7 @@ mod window_tests {
         let mut w = Win::new();
         let d = w.app.active_doc_mut().unwrap();
         d.v_shown = [true, true, false];
-        d.hviz[0] = app::HVizir { shown: true, chan: Some(0), value: 5.0 };
+        d.hviz[0] = app::HVizir { shown: true, chan: Some(app::ChanKey::Analog(0)), value: 5.0 };
         let paint = |w: &mut Win| {
             w.idle(2);
             let t = w.ctx.input(|i| i.time) + 0.05;
@@ -6080,12 +6061,12 @@ mod window_tests {
     #[test]
     fn a_tab_right_click_opens_its_pane_menu() {
         let mut w = Win::new();
-        let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::Pane::Circle).map(|(_, r)| r.center()).expect("the circle tab");
+        let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the circle tab");
         w.press(egui::PointerButton::Secondary, tab, tab);
         let menu = w.app.pane_menu.as_ref().map(|m| m.1);
-        assert_eq!(menu, Some(app::Pane::Circle), "the tab's pane menu");
-        assert!(w.app.pane_tab_rects.iter().any(|(p, _)| *p == app::Pane::Circle), "still tabbed");
-        assert!(w.app.pane_canvas.iter().any(|(p, _)| *p == app::Pane::Circle), "in front");
+        assert_eq!(menu, Some(app::PaneId::CIRCLE), "the tab's pane menu");
+        assert!(w.app.pane_tab_rects.iter().any(|(p, _)| *p == app::PaneId::CIRCLE), "still tabbed");
+        assert!(w.app.pane_canvas.iter().any(|(p, _)| *p == app::PaneId::CIRCLE), "in front");
     }
 
     /// IsDialogMessage: Enter is the default button, Esc cancels; Enter on a
@@ -6093,7 +6074,7 @@ mod window_tests {
     #[test]
     fn dialogs_take_enter_and_escape() {
         let mut w = Win::new();
-        w.app.diag_cmd(diagram_ui::Window::Freq, diagram::DiagCmd::FreqSettings, Pos2::ZERO);
+        w.app.diag_cmd(crate::app::PaneId::FREQUENCY, diagram::DiagCmd::FreqSettings, Pos2::ZERO);
         w.app.diag.freq_dlg.as_mut().unwrap().periods = "0".into();
         w.key(egui::Key::Enter);
         assert!(w.app.diag.freq_dlg.is_some() && w.app.dlg.alerts.len() == 1, "OK refused with a message");
@@ -6111,7 +6092,7 @@ mod window_tests {
     /// circle (behind) and differential planes then show at once.
     #[test]
     fn group_tabs_dock_as_panes_of_their_own() {
-        use docking::{Edge, Place, Spot, Unit};
+        use docking::{Edge, Place, Spot};
         let mut w = Win::new();
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         let drag = |w: &mut Win, from: Pos2, target: &dyn Fn(&App) -> Pos2| {
@@ -6128,28 +6109,28 @@ mod window_tests {
             w.run(vec![ev(to, false)]);
             w.idle(3);
         };
-        let tab = |w: &Win, p: app::Pane| w.app.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.center()).expect("the tab");
-        let side = |u: Unit, k: usize| move |a: &App| docking::five_way(a.dock_rects[u as usize].expect("the docked group"), true)[k].0.center();
-        let from = tab(&w, app::Pane::Circle);
-        drag(&mut w, from, &side(Unit::Vector, 0));
-        assert_eq!((w.app.docks[Unit::Circle].place, w.app.docks[Unit::Circle].spot), (Place::Docked, Spot::Beside(Unit::Vector, Edge::Left)));
+        let tab = |w: &Win, p: app::PaneId| w.app.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.center()).expect("the tab");
+        let side = |u: PaneId, k: usize| move |a: &App| docking::five_way(a.dock_rects.at(u).expect("the docked group"), true)[k].0.center();
+        let from = tab(&w, app::PaneId::CIRCLE);
+        drag(&mut w, from, &side(PaneId::VECTOR, 0));
+        assert_eq!((w.app.docks[PaneId::CIRCLE].place, w.app.docks[PaneId::CIRCLE].spot), (Place::Docked, Spot::Beside(PaneId::VECTOR, Edge::Left)));
         assert_eq!(w.app.dock_views_shown(), 3, "Векторная | Дифференциальная, Круговая, Частотная");
-        let rects = w.app.dock_rects;
+        let rects = w.app.dock_rects.clone();
         w.idle(4);
         assert_eq!(w.app.dock_rects, rects, "the slots keep their sizes");
-        let drawn = |w: &Win, p: app::Pane| w.app.pane_canvas.iter().any(|(q, _)| *q == p);
-        assert!(drawn(&w, app::Pane::Vector) && drawn(&w, app::Pane::Circle));
-        let from = tab(&w, app::Pane::Differential);
-        drag(&mut w, from, &side(Unit::Circle, 4));
-        assert_eq!(w.app.docks[Unit::Differential].spot, Spot::Tab(Unit::Circle));
-        assert_eq!(w.app.panes.active, app::Pane::Differential, "dropped in front");
-        assert!(drawn(&w, app::Pane::Vector) && drawn(&w, app::Pane::Differential) && !drawn(&w, app::Pane::Circle));
-        assert!(w.app.pane_tab_rects.iter().all(|(p, _)| *p != app::Pane::Vector), "Векторная alone: no strip");
+        let drawn = |w: &Win, p: app::PaneId| w.app.pane_canvas.iter().any(|(q, _)| *q == p);
+        assert!(drawn(&w, app::PaneId::VECTOR) && drawn(&w, app::PaneId::CIRCLE));
+        let from = tab(&w, app::PaneId::DIFFERENTIAL);
+        drag(&mut w, from, &side(PaneId::CIRCLE, 4));
+        assert_eq!(w.app.docks[PaneId::DIFFERENTIAL].spot, Spot::Tab(PaneId::CIRCLE));
+        assert_eq!(w.app.panes.active, app::PaneId::DIFFERENTIAL, "dropped in front");
+        assert!(drawn(&w, app::PaneId::VECTOR) && drawn(&w, app::PaneId::DIFFERENTIAL) && !drawn(&w, app::PaneId::CIRCLE));
+        assert!(w.app.pane_tab_rects.iter().all(|(p, _)| *p != app::PaneId::VECTOR), "Векторная alone: no strip");
         // Back to the circle tab: both planes keep their own state.
-        w.app.dispatch(app::Command::ActivatePane(app::Pane::Circle));
+        w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.idle(2);
-        assert_eq!(w.app.current_dimension(), fvb_core::model::Dimension::Ohm);
-        assert!(drawn(&w, app::Pane::Circle));
+        assert_eq!(w.app.last_plane(), app::PaneId::CIRCLE);
+        assert!(drawn(&w, app::PaneId::CIRCLE));
     }
 
     /// Document tabs (`EnableMDITabbedGroups`, tab swap on): the second
@@ -6222,8 +6203,8 @@ mod window_tests {
     #[test]
     fn a_tab_dragged_over_another_swaps_with_it() {
         let mut w = Win::new();
-        let tab = |w: &Win, p: app::Pane| w.app.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| *r).unwrap();
-        let (circle, vector) = (tab(&w, app::Pane::Circle), tab(&w, app::Pane::Vector));
+        let tab = |w: &Win, p: app::PaneId| w.app.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| *r).unwrap();
+        let (circle, vector) = (tab(&w, app::PaneId::CIRCLE), tab(&w, app::PaneId::VECTOR));
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         let (from, to) = (circle.center(), Pos2::new(vector.left() + 6.0, vector.center().y));
         w.run(vec![egui::Event::PointerMoved(from), ev(from, true)]);
@@ -6232,9 +6213,9 @@ mod window_tests {
         }
         w.run(vec![ev(to, false)]);
         w.idle(2);
-        assert_eq!(w.app.tab_order[..2], [app::Pane::Circle, app::Pane::Vector]);
-        assert_eq!(w.app.panes.active, app::Pane::Circle, "the dragged tab in front");
-        assert_eq!(w.app.docks[docking::Unit::Vector].place, docking::Place::Docked, "inside the strip: no float");
+        assert_eq!(w.app.tab_order[..2], [app::PaneId::CIRCLE, app::PaneId::VECTOR]);
+        assert_eq!(w.app.panes.active, app::PaneId::CIRCLE, "the dragged tab in front");
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, docking::Place::Docked, "inside the strip: no float");
     }
 
     /// Copy (`0x45be28` / `0x405160`): a picture of the view's client area
@@ -6258,9 +6239,9 @@ mod window_tests {
         }
         assert!(w.app.clip.get().is_some_and(|t| t.contains("<channels")), "the document follows the picture");
         // Focus the vector diagram.
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == app::Pane::Vector).expect("the vector pane").1;
+        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).expect("the vector pane").1;
         w.press(Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::Pane::Vector));
+        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR));
         w.app.dispatch(app::Command::Copy);
         assert_eq!(w.app.clip.picture(), Some((canvas.width().round() as usize, canvas.height().round() as usize)));
         assert_eq!(w.app.clip.get(), None, "a diagram copy leaves no document");
@@ -6270,9 +6251,9 @@ mod window_tests {
         w.app.dispatch(app::Command::Copy);
         assert!(w.app.clip.get().is_some());
         // The circle diagram's property grid: the document, no picture.
-        w.app.dispatch(app::Command::ActivatePane(app::Pane::Circle));
+        w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.idle(2);
-        let grid = *w.app.pane_grid.first().expect("the circle pane's grid");
+        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = grid.center();
         w.press(Primary, at, at);
         assert!(matches!(w.app.copy_focus, app::CopyFocus::Grid(_)), "{:?}", w.app.copy_focus);
@@ -6280,9 +6261,9 @@ mod window_tests {
         assert_eq!(w.app.clip.picture(), None, "no picture with the grid focused");
         assert!(w.app.clip.get().is_some_and(|t| t.contains("<channels")), "the document alone");
         // A press in the diagram below the grid gives the pane the focus.
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == app::Pane::Circle).expect("the circle canvas").1;
+        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).expect("the circle canvas").1;
         w.press(Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::Pane::Circle));
+        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::CIRCLE));
     }
 
     /// A press on a pane's tab — the front one's too, with either button —
@@ -6291,35 +6272,35 @@ mod window_tests {
     /// the focus, not the hidden circle pane's grid; #112, #65).
     #[test]
     fn a_press_on_a_tab_gives_the_front_pane_the_focus() {
-        use app::{Command, CopyFocus, Pane};
+        use app::{Command, CopyFocus};
         use egui::PointerButton::{Primary, Secondary};
         let tab = |w: &Win, p| w.app.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.center()).expect("the tab");
         let mut w = Win::new();
-        w.app.dispatch(Command::ActivatePane(Pane::Circle));
+        w.app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
         w.idle(3);
-        let grid = *w.app.pane_grid.first().expect("the circle pane's grid");
+        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         w.press(Primary, grid.center(), grid.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Grid(Pane::Circle));
-        let at = tab(&w, Pane::Vector);
+        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::CIRCLE));
+        let at = tab(&w, PaneId::VECTOR);
         w.press(Primary, at, at);
-        assert_eq!(w.app.panes.front(w.app.docks.members(docking::Unit::Vector)), Some(Pane::Vector), "the tab came to the front");
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(Pane::Vector), "the shown pane holds the focus");
+        assert_eq!(w.app.panes.front(w.app.docks.members(PaneId::VECTOR)), Some(PaneId::VECTOR), "the tab came to the front");
+        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the shown pane holds the focus");
         // Copy now takes the shown pane's diagram, not the hidden grid's document.
         w.app.dispatch(Command::Copy);
         assert!(w.app.clip.picture().is_some() && w.app.clip.get().is_none(), "the vector diagram's picture alone");
         // The front tab, pressed while a diagram of the group holds the focus.
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == Pane::Vector).expect("the vector diagram").1;
+        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
         w.press(Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(Pane::Vector));
-        let at = tab(&w, Pane::Vector);
+        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
+        let at = tab(&w, PaneId::VECTOR);
         w.press(Primary, at, at);
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(Pane::Vector), "the front tab too");
+        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the front tab too");
         // A right press activates the tab and gives the pane the focus.
         w.app.copy_focus = CopyFocus::View;
-        let at = tab(&w, Pane::Circle);
+        let at = tab(&w, PaneId::CIRCLE);
         w.press(Secondary, at, at);
-        assert_eq!(w.app.panes.front(w.app.docks.members(docking::Unit::Vector)), Some(Pane::Circle));
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(Pane::Vector), "the right press");
+        assert_eq!(w.app.panes.front(w.app.docks.members(PaneId::VECTOR)), Some(PaneId::CIRCLE));
+        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the right press");
     }
 
     /// Every dialog is modal, and the frame it gives the activation back to
@@ -6329,7 +6310,7 @@ mod window_tests {
     #[test]
     fn a_dialog_that_closes_hands_the_focus_to_the_view() {
         use app::CopyFocus;
-        for before in [CopyFocus::Diagram(app::Pane::Vector), CopyFocus::Grid(app::Pane::Circle), CopyFocus::Pane(app::Pane::Vector), CopyFocus::Other] {
+        for before in [CopyFocus::Diagram(app::PaneId::VECTOR), CopyFocus::Grid(app::PaneId::CIRCLE), CopyFocus::Pane(app::PaneId::VECTOR), CopyFocus::Other] {
             let mut w = Win::new();
             w.app.copy_focus = before;
             w.app.color_dialog = Some(egui::Color32::RED);
@@ -6353,13 +6334,13 @@ mod window_tests {
     /// document's tab, which gives it to the view (#65).
     #[test]
     fn the_frames_own_windows_take_the_copy_focus() {
-        use app::{ChanKey, CopyFocus, Pane};
+        use app::{ChanKey, CopyFocus};
         use egui::PointerButton::Primary;
         let mut w = Win::new();
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == Pane::Vector).expect("the vector diagram").1;
+        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
         let focus_diagram = |w: &mut Win| {
             w.press(Primary, canvas.center(), canvas.center());
-            assert_eq!(w.app.copy_focus, CopyFocus::Diagram(Pane::Vector));
+            assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
         };
         // The tab list's button at the strip's right end.
         let strip = w.app.mdi_strips[0];
@@ -6391,7 +6372,7 @@ mod window_tests {
         assert_eq!(controls.len(), 4, "the method combo, «Синхронизация», «Объединить», the tab list's button: {controls:?}");
         // (The last one is the tab list's; «Объединить» takes the bar away.)
         for r in controls.into_iter().take(3) {
-            w.app.copy_focus = CopyFocus::Diagram(Pane::Vector);
+            w.app.copy_focus = CopyFocus::Diagram(PaneId::VECTOR);
             w.press(Primary, r.center(), r.center());
             assert_eq!(w.app.copy_focus, CopyFocus::Other, "{r:?}");
         }
@@ -6912,20 +6893,20 @@ mod window_tests {
     #[test]
     fn a_pane_sliding_out_on_hover_leaves_the_merge_bars_focus() {
         use app::ChanKey;
-        use docking::Unit;
+        use crate::app::PaneId;
         use egui::PointerButton::Primary;
         let mut w = Win::new();
         w.app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
         w.app.copy_channels_for_merge();
         w.app.paste_channels_for_merge();
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(3);
         let combo = w.app.focus_other[0];
         w.press(Primary, combo.center(), combo.center());
         w.key(egui::Key::Escape);
-        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[Unit::Vector as usize].buttons[0].center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
         w.idle(30);
-        assert!(w.app.docks[Unit::Vector].out, "the hover slid it out");
+        assert!(w.app.docks[PaneId::VECTOR].out, "the hover slid it out");
         w.key(egui::Key::ArrowDown);
         assert_eq!(w.app.merge.as_ref().unwrap().method, 1, "↓ still reaches the combo box");
     }
@@ -7253,6 +7234,38 @@ mod window_tests {
             assert!(w.app.level_edit.is_none(), "{case}: committed");
             assert!(w.app.docs[a].set.modified, "{case}: the owner's record took the commit");
             assert!(!w.app.docs[o].set.modified, "{case}: the other record did not");
+        }
+    }
+
+    /// The visor keys with two tab groups (the demo record in each): the arrow key moves the visor of the active
+    /// group's record, and scrolls its view past the edge; the other group's record (cursor and first sample) stays
+    /// (#425; before, every group's view took the key).
+    #[test]
+    fn the_visor_keys_act_only_on_the_active_groups_document() {
+        for active_left in [false, true] {
+            let case = format!("active left {active_left}");
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Demo);
+            w.idle(2);
+            w.app.new_group_after(1, 0, true);
+            w.idle(3);
+            let a = w.app.docs.iter().position(|d| d.mdi_group == usize::from(!active_left)).unwrap();
+            let o = 1 - a;
+            for i in [o, a] {
+                w.app.active = Some(i);
+                w.app.touch_front();
+                let d = w.app.active_doc_mut().unwrap();
+                (d.xscale, d.first, d.main_cursor, d.v_shown[0], d.v1_placed) = (Some(1.0), 0, 3, true, true);
+            }
+            w.idle(3);
+            assert_eq!(w.app.active, Some(a), "{case}");
+            let other = (w.app.docs[o].main_cursor, w.app.docs[o].first);
+            for _ in 0..80 {
+                w.key(egui::Key::ArrowRight);
+            }
+            assert_eq!(w.app.docs[a].main_cursor, 83, "{case}: the active group's visor moved");
+            assert!(w.app.docs[a].first > 0, "{case}: and its view followed");
+            assert_eq!((w.app.docs[o].main_cursor, w.app.docs[o].first), other, "{case}: the other group's record did not");
         }
     }
 
@@ -7603,7 +7616,7 @@ mod window_tests {
         // 554 the pair dialog.
         let mut w = Win::new();
         let names: Vec<String> = vec!["A".into(), "B".into()];
-        w.app.diag.pair_dlg = Some(crate::diagram_ui::PairDialog { diff: true, pairs: Vec::new(), a: Some(names[0].clone()), b: Some(names[1].clone()), sel: None, list_focus: false });
+        w.app.diag.pair_dlg = Some(crate::diagram_ui::PairDialog { pane: PaneId::DIFFERENTIAL, diff: true, pairs: Vec::new(), a: Some(names[0].clone()), b: Some(names[1].clone()), sel: None, list_focus: false });
         w.idle(4);
         has(&w, &crate::i18n::tr("pair-title-diff"), &[Push, Push, Other, Other, Push, Other]);
         // («Удалить» is disabled with no row selected.)
@@ -7667,7 +7680,7 @@ mod window_tests {
         w.idle(4);
         check(&w, &crate::i18n::tr("ratios-title"), &["OPP"]);
         let mut w = Win::new();
-        w.app.diag_cmd(diagram_ui::Window::Freq, diagram::DiagCmd::FreqSettings, Pos2::ZERO);
+        w.app.diag_cmd(crate::app::PaneId::FREQUENCY, diagram::DiagCmd::FreqSettings, Pos2::ZERO);
         w.idle(4);
         check(&w, &crate::i18n::tr("freq-title"), &["RR", "RR", "PP"]);
         let mut w = Win::new();
@@ -7685,7 +7698,7 @@ mod window_tests {
         check(&w, &crate::i18n::tr("settings-title"), &["PP", "P", "RR", "RRRR"]);
         let mut w = Win::new();
         let names: Vec<String> = vec!["A".into(), "B".into()];
-        w.app.diag.pair_dlg = Some(crate::diagram_ui::PairDialog { diff: true, pairs: Vec::new(), a: Some(names[0].clone()), b: Some(names[1].clone()), sel: None, list_focus: false });
+        w.app.diag.pair_dlg = Some(crate::diagram_ui::PairDialog { pane: PaneId::DIFFERENTIAL, diff: true, pairs: Vec::new(), a: Some(names[0].clone()), b: Some(names[1].clone()), sel: None, list_focus: false });
         w.idle(4);
         check(&w, &crate::i18n::tr("pair-title-diff"), &["PPOOPOp"]);
         // The quick-analysis pages 536–539, 543 and the formula editor 340 (each with the sheet's own buttons) and 359.
@@ -7806,43 +7819,43 @@ mod window_tests {
     /// does not cover it (final review, Important 1; #113).
     #[test]
     fn a_slid_out_pane_takes_no_input_while_a_dialog_is_up() {
-        use app::{CopyFocus, Pane};
-        use docking::{Edge, Spot, Unit};
+        use app::CopyFocus;
+        use docking::{Edge, Spot};
         use egui::PointerButton::Primary;
         let mut w = Win::new();
-        w.app.docks.0[Unit::Vector as usize].spot = Spot::Edge { edge: Edge::Right, outer: true };
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Right, outer: true };
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(3);
-        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[Unit::Vector as usize].buttons[0].center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
         w.idle(30);
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == Pane::Vector).map(|(_, r)| *r).expect("the slid-out diagram");
+        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).map(|(_, r)| *r).expect("the slid-out diagram");
         // A press in its diagram: it holds the focus, so it stays out.
         w.press(Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(Pane::Vector));
+        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
         let away = w.app.view_rects.expect("the view").0.left_top() + Vec2::new(40.0, 40.0);
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(5);
         w.app.color_dialog = Some(egui::Color32::RED);
         w.idle(3);
         assert!(w.app.modal_up);
-        assert!(w.app.docks[Unit::Vector].out, "the pane is still out under the dialog");
-        let area = w.app.dock_areas[Unit::Vector as usize].expect("slid out");
+        assert!(w.app.docks[PaneId::VECTOR].out, "the pane is still out under the dialog");
+        let area = w.app.dock_areas.at(PaneId::VECTOR).expect("slid out");
         let close = Pos2::new(area.right() - dpi::s(11.0), area.top() + dpi::s(10.0));
         let dialog = w.ctx.memory(|m| m.area_rect(egui::Id::new(crate::i18n::tr("color-title")))).expect("the colour dialog");
         // Wherever the dialog lies, it is the window on top there.
         for at in [dialog.center(), Pos2::new(dialog.right() - 3.0, dialog.top() + 3.0)] {
             let layer = w.ctx.layer_id_at(at).expect("a layer");
-            assert!(!crate::views::is_slid_pane_layer(layer), "{at:?}: the dialog is above the slid-out pane");
+            assert!(!crate::views::is_slid_pane_layer(layer, &w.app.pane_keys()), "{at:?}: the dialog is above the slid-out pane");
         }
         w.press(Primary, close, close);
-        assert!(w.app.panes.visible(Pane::Vector), "a press on the pane's caption button does nothing");
+        assert!(w.app.panes.visible(PaneId::VECTOR), "a press on the pane's caption button does nothing");
         let top = w.ctx.memory(|m| m.areas().top_layer_id(egui::Order::Middle));
         assert_eq!(top.map(|l| l.id), Some(egui::Id::new(crate::i18n::tr("color-title"))), "the dialog stays on top");
         // Its divider takes no drag either.
         // A point of it clear of the dialog (the dialog lies over its middle).
-        let strip = w.app.dock_dividers[Unit::Vector as usize].expect("its divider");
+        let strip = w.app.dock_dividers.at(PaneId::VECTOR).expect("its divider");
         let div = [strip.top() + 30.0, strip.bottom() - 30.0].into_iter().map(|y| Pos2::new(strip.center().x, y)).find(|p| !dialog.contains(*p)).expect("a divider point clear of the dialog");
-        let extent = w.app.docks[Unit::Vector].slide_extent;
+        let extent = w.app.docks[PaneId::VECTOR].slide_extent;
         let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: Primary, pressed, modifiers: Default::default() };
         w.run(vec![egui::Event::PointerMoved(div)]);
         w.run(vec![ev(div, true)]);
@@ -7851,13 +7864,13 @@ mod window_tests {
         w.idle(2);
         w.run(vec![ev(div - Vec2::new(120.0, 0.0), false)]);
         w.idle(3);
-        assert_eq!(w.app.docks[Unit::Vector].slide_extent, extent, "a drag of the divider does nothing");
+        assert_eq!(w.app.docks[PaneId::VECTOR].slide_extent, extent, "a drag of the divider does nothing");
         // The dialog gone, the same press closes the pane.
         w.app.color_dialog = None;
         w.idle(3);
         w.press(Primary, close, close);
         w.idle(30);
-        assert!(!w.app.panes.visible(Pane::Vector), "the dialog gone, the caption button works");
+        assert!(!w.app.panes.visible(PaneId::VECTOR), "the dialog gone, the caption button works");
     }
 
     /// MFC's frame disables its floating windows while a modal dialog is up
@@ -7867,21 +7880,21 @@ mod window_tests {
     /// (#113).
     #[test]
     fn a_floating_pane_takes_no_input_while_a_dialog_is_up() {
-        use app::{CopyFocus, Pane};
-        use docking::{Place, Unit};
+        use app::CopyFocus;
+        use docking::Place;
         use egui::PointerButton::Primary;
         let mut w = Win::new();
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == Pane::Vector).expect("the vector pane").1;
+        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector pane").1;
         let at = Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0);
         let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: Primary, modifiers: Default::default(), pressed };
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(at, true), ev(at, false)]);
         w.run(vec![ev(at, true), ev(at, false)]);
         w.idle(3);
-        assert_eq!(w.app.docks[Unit::Vector].place, Place::Floating);
-        let id = egui::Id::new(("fv_floating_pane", Unit::Vector));
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
+        let id = views::floating_pane_id(w.app.insts[PaneId::VECTOR].uid);
         let win = |w: &Win| w.ctx.memory(|m| m.area_rect(id)).expect("the floating window");
-        let (caption, tab) = (Pos2::new(win(&w).left() + 60.0, win(&w).top() + 10.0), w.app.pane_tab_rects.iter().find(|(p, _)| *p == Pane::Circle).map(|(_, r)| r.center()).expect("the circle tab"));
+        let (caption, tab) = (Pos2::new(win(&w).left() + 60.0, win(&w).top() + 10.0), w.app.pane_tab_rects.iter().find(|(p, _)| *p == PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the circle tab"));
         let shown = win(&w);
         w.app.copy_focus = CopyFocus::View;
         w.app.color_dialog = Some(egui::Color32::RED);
@@ -7889,16 +7902,16 @@ mod window_tests {
         assert!(w.app.modal_up);
         let dialog = w.ctx.memory(|m| m.area_rect(egui::Id::new(crate::i18n::tr("color-title")))).expect("the colour dialog");
         assert!(!dialog.contains(caption) && !dialog.contains(tab), "the dialog stays clear of the window's caption and tab");
-        let (rect, front) = (win(&w), w.app.panes.front(w.app.docks.members(Unit::Vector)));
+        let (rect, front) = (win(&w), w.app.panes.front(w.app.docks.members(PaneId::VECTOR)));
         w.press(Primary, caption, caption);
         assert_eq!(w.app.copy_focus, CopyFocus::View, "the caption's press");
         w.press(Primary, tab, tab);
-        assert_eq!(w.app.panes.front(w.app.docks.members(Unit::Vector)), front, "the tab's press");
+        assert_eq!(w.app.panes.front(w.app.docks.members(PaneId::VECTOR)), front, "the tab's press");
         w.run(vec![egui::Event::PointerMoved(caption)]);
         w.run(vec![ev(caption, true), ev(caption, false)]);
         w.run(vec![ev(caption, true), ev(caption, false)]);
         w.idle(3);
-        assert_eq!(w.app.docks[Unit::Vector].place, Place::Floating, "the double-click on the caption");
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating, "the double-click on the caption");
         w.press(Primary, caption, caption + Vec2::new(90.0, 70.0));
         assert_eq!(win(&w), rect, "a drag of the caption");
         // A press on it does not raise it over the dialog.
@@ -7908,7 +7921,7 @@ mod window_tests {
         w.app.color_dialog = None;
         w.idle(3);
         w.press(Primary, caption, caption);
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(Pane::Vector), "the dialog gone");
+        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the dialog gone");
         assert_eq!(win(&w).size(), shown.size(), "the window keeps its size");
     }
 
@@ -7920,7 +7933,7 @@ mod window_tests {
     /// the lane under it (#113).
     #[test]
     fn a_channel_dropped_on_a_floating_window_over_the_view_drops_nowhere() {
-        use docking::{Place, Unit};
+        use docking::Place;
         use egui::PointerButton::Primary;
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: Primary, modifiers: Default::default(), pressed };
         // The lane under `to` is the first one after lane 0 of its unit.
@@ -7941,7 +7954,7 @@ mod window_tests {
             let to = Pos2::new(client.left() + 320.0, client.top() + rows[..same].iter().map(|r| r.h).sum::<f32>() + rows[same].h / 2.0);
             if floating {
                 // The window's caption (its top 20 px) over `to`.
-                let d = &mut w.app.docks.0[Unit::Vector as usize];
+                let d = &mut w.app.docks[PaneId::VECTOR];
                 d.float_rect = Some(Rect::from_min_size(Pos2::new(to.x - 90.0, to.y - 8.0), Vec2::new(260.0, 220.0)));
                 d.place = Place::Floating;
                 w.idle(3);
@@ -7965,7 +7978,7 @@ mod window_tests {
         assert!(d.chans[c0].group.is_some() && d.chans[c0].group == d.chans[cs].group, "dropped on the lane");
         // On the floating window's caption lying over that lane: nothing.
         let (mut w, from, to, c0, cs) = setup(true);
-        assert_eq!(w.app.docks[Unit::Vector].place, Place::Floating);
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
         drag(&mut w, from, to);
         let d = w.app.active_doc().unwrap();
         assert!(d.chans[c0].group.is_none() && d.chans[cs].group.is_none(), "dropped on the window over the lane");
@@ -7978,13 +7991,12 @@ mod window_tests {
     /// bars, a pane's caption (clone, #73).
     #[test]
     fn a_channel_drag_shows_the_drop_cursor_over_its_targets_only() {
-        use app::Pane;
         use egui::CursorIcon::{Copy, NoDrop};
         let mut w = Win::new();
         let serial = w.app.active_doc().unwrap().serial;
         let client = w.app.view_rects.expect("the view").1;
-        let canvas = |w: &Win, p: Pane| w.app.pane_canvas.iter().find(|(q, _)| *q == p).unwrap_or_else(|| panic!("{p:?}")).1;
-        let (vector, freq) = (canvas(&w, Pane::Vector), canvas(&w, Pane::Frequency));
+        let canvas = |w: &Win, p: PaneId| w.app.pane_canvas.iter().find(|(q, _)| *q == p).unwrap_or_else(|| panic!("{p:?}")).1;
+        let (vector, freq) = (canvas(&w, PaneId::VECTOR), canvas(&w, PaneId::FREQUENCY));
         egui::DragAndDrop::set_payload(&w.ctx, lanes::ChanDrag { chans: vec![0], computed: vec![], doc: serial });
         let at = |w: &mut Win, p: Pos2| {
             w.run(vec![egui::Event::PointerMoved(p)]);
@@ -8030,15 +8042,15 @@ mod window_tests {
     /// floating window over the view is no part of the view (clone, #73).
     #[test]
     fn the_circle_toolbar_and_the_differential_pane_are_no_drop_targets() {
-        use app::{Command, Pane};
-        use docking::{Place, Unit};
+        use app::Command;
+        use docking::Place;
         let mut w = Win::new();
         let serial = w.app.active_doc().unwrap().serial;
         // The vector and circle panes share a dock: the toolbar column right of the vector canvas is the circle pane's too.
-        let toolbar = w.app.pane_canvas.iter().find(|(p, _)| *p == Pane::Vector).map(|(_, r)| Pos2::new(r.right() + 8.0, r.center().y)).expect("the vector diagram");
-        w.app.dispatch(Command::ActivatePane(Pane::Circle));
+        let toolbar = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).map(|(_, r)| Pos2::new(r.right() + 8.0, r.center().y)).expect("the vector diagram");
+        w.app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
         w.idle(3);
-        let circle = w.app.drop_targets.iter().find(|(p, _)| *p == Pane::Circle).expect("the circle window").1;
+        let circle = w.app.drop_targets.iter().find(|(p, _)| *p == PaneId::CIRCLE).expect("the circle window").1;
         let payload = || lanes::ChanDrag { chans: vec![0], computed: vec![], doc: serial };
         let at = |w: &mut Win, p: Pos2| {
             egui::DragAndDrop::set_payload(&w.ctx, payload());
@@ -8050,7 +8062,7 @@ mod window_tests {
         assert!(!circle.contains(toolbar), "the toolbar is outside the circle window");
         assert_eq!(at(&mut w, toolbar), no, "over the circle pane's toolbar");
         // Every point that shows the drop cursor lies in the view window (its scroll bars too) or a drop target: none in the differential pane.
-        w.app.dispatch(Command::ActivatePane(Pane::Differential));
+        w.app.dispatch(Command::ActivatePane(PaneId::DIFFERENTIAL));
         w.idle(3);
         let view = w.app.view_rects.expect("the view").1;
         let mut seen = 0;
@@ -8066,9 +8078,9 @@ mod window_tests {
         assert!(seen > 0);
         egui::DragAndDrop::clear_payload(&w.ctx);
         // A floating pane's window lying over the view: no-drop on its caption.
-        w.app.dispatch(Command::ActivatePane(Pane::Vector));
+        w.app.dispatch(Command::ActivatePane(PaneId::VECTOR));
         let to = Pos2::new(view.left() + 200.0, view.center().y);
-        let d = &mut w.app.docks.0[Unit::Vector as usize];
+        let d = &mut w.app.docks[PaneId::VECTOR];
         d.float_rect = Some(Rect::from_min_size(Pos2::new(to.x - 90.0, to.y - 8.0), Vec2::new(260.0, 220.0)));
         d.place = Place::Floating;
         w.idle(3);
@@ -8135,7 +8147,7 @@ mod window_tests {
         assert!(w.app.dlg.alert().is_none(), "no message");
         assert!(!egui::DragAndDrop::has_any_payload(&w.ctx), "the drag is over");
         // Nor on a diagram that shows the other record.
-        let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == app::Pane::Frequency).unwrap().1;
+        let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).unwrap().1;
         w.app.docs[b].chans[c0].on_freq = false;
         egui::DragAndDrop::set_payload(&w.ctx, lanes::ChanDrag { chans: vec![c0], computed: vec![], doc: sa });
         w.run(vec![egui::Event::PointerMoved(freq.center())]);
@@ -8151,14 +8163,14 @@ mod window_tests {
     /// the focus then — not in a popup that leaves it where it was (#83).
     #[test]
     fn a_press_in_an_editor_over_the_view_gives_the_view_the_focus() {
-        use app::{CopyFocus, Pane};
+        use app::CopyFocus;
         use egui::PointerButton::Primary;
         let mut w = Win::new();
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == Pane::Vector).expect("the vector diagram").1;
+        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
         let mut seen = 0;
         for edit in ["fv_rename", "fv_level_edit"] {
             w.press(Primary, canvas.center(), canvas.center());
-            assert_eq!(w.app.copy_focus, CopyFocus::Diagram(Pane::Vector));
+            assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
             if edit == "fv_rename" {
                 w.app.rename_edit = Some((0, "Ia".into()));
             } else {
@@ -8179,7 +8191,7 @@ mod window_tests {
         let (full, _) = w.app.view_rects.expect("the view");
         let at = full.min + Vec2::new(180.0, 200.0);
         let cover = Rect::from_center_size(at, Vec2::splat(60.0));
-        for before in [CopyFocus::Other, CopyFocus::Diagram(Pane::Vector)] {
+        for before in [CopyFocus::Other, CopyFocus::Diagram(PaneId::VECTOR)] {
             w.app.copy_focus = before;
             for pressed in [None, Some(true), Some(false), None] {
                 let events = match pressed {
@@ -8232,30 +8244,30 @@ mod window_tests {
     /// takes the drop).
     #[test]
     fn a_channel_dropped_on_a_floating_window_over_a_docked_diagram_misses_the_docked_one() {
-        use app::{ChanKey, Pane};
-        use docking::{Place, Unit};
+        use app::ChanKey;
+        use docking::Place;
         use egui::PointerButton::Primary;
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: Primary, modifiers: Default::default(), pressed };
         let run = |onto_diagram: bool| {
             let mut w = Win::new();
-            let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == Pane::Frequency).expect("the frequency diagram").1;
-            let d = &mut w.app.docks.0[Unit::Vector as usize];
+            let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
+            let d = &mut w.app.docks[PaneId::VECTOR];
             d.float_rect = Some(Rect::from_min_size(freq.min + Vec2::new(40.0, 4.0), Vec2::new(300.0, 200.0)));
             d.place = Place::Floating;
             w.idle(3);
             // The docked layout changed as the group left: place the window over where Частотная is now.
-            let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == Pane::Frequency).expect("the frequency diagram").1;
-            w.app.docks.0[Unit::Vector as usize].float_rect = Some(Rect::from_min_size(freq.min + Vec2::new(40.0, 4.0), Vec2::new(300.0, 200.0)));
+            let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
+            w.app.docks[PaneId::VECTOR].float_rect = Some(Rect::from_min_size(freq.min + Vec2::new(40.0, 4.0), Vec2::new(300.0, 200.0)));
             w.idle(3);
             {
                 let d = w.app.active_doc_mut().unwrap();
                 d.chans[0].on_freq = false;
                 d.chans[0].on_vector = false;
             }
-            let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == Pane::Frequency).expect("the frequency diagram").1;
-            let win = w.ctx.memory(|m| m.area_rect(egui::Id::new(("fv_floating_pane", Unit::Vector)))).expect("the floating window");
+            let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
+            let win = w.ctx.memory(|m| m.area_rect(views::floating_pane_id(w.app.insts[PaneId::VECTOR].uid))).expect("the floating window");
             let to = if onto_diagram {
-                let v = w.app.pane_canvas.iter().find(|(p, _)| *p == Pane::Vector).expect("the floating vector diagram").1;
+                let v = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the floating vector diagram").1;
                 Pos2::new(freq.left() + 60.0, v.center().y)
             } else {
                 Pos2::new(freq.left() + 30.0, win.top() + 10.0)
@@ -8284,20 +8296,19 @@ mod window_tests {
     /// diagram under it (#113).
     #[test]
     fn a_channel_dropped_on_a_slid_out_pane_over_a_docked_diagram_misses_the_docked_one() {
-        use app::Pane;
-        use docking::{Edge, Spot, Unit};
+        use docking::{Edge, Spot};
         use egui::PointerButton::Primary;
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: Primary, modifiers: Default::default(), pressed };
         let mut w = Win::new();
-        w.app.docks.0[Unit::Frequency as usize].spot = Spot::Edge { edge: Edge::Right, outer: true };
-        w.app.docks.0[Unit::Vector as usize].spot = Spot::Edge { edge: Edge::Right, outer: true };
-        w.app.docks.0[Unit::Vector as usize].pin();
+        w.app.docks[PaneId::FREQUENCY].spot = Spot::Edge { edge: Edge::Right, outer: true };
+        w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Right, outer: true };
+        w.app.docks[PaneId::VECTOR].pin();
         w.idle(3);
-        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[Unit::Vector as usize].buttons[0].center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
         w.idle(30);
-        let [c0, c1, ..] = w.app.slid_ranges[Unit::Vector as usize].expect("slid out");
-        let slid = w.app.pane_canvas[c0..c1].iter().find(|(p, _)| *p == Pane::Vector).expect("the slid-out vector diagram").1;
-        let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == Pane::Frequency).expect("the docked frequency diagram").1;
+        let [c0, c1, ..] = w.app.slid_ranges.at(PaneId::VECTOR).expect("slid out");
+        let slid = w.app.pane_canvas[c0..c1].iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the slid-out vector diagram").1;
+        let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the docked frequency diagram").1;
         let to = Pos2::new(freq.center().x, slid.center().y);
         {
             let d = w.app.active_doc_mut().unwrap();
@@ -8327,12 +8338,12 @@ mod window_tests {
     /// closed unanswered does not (#65).
     #[test]
     fn a_new_active_document_gives_the_view_the_focus() {
-        use app::{Command, CopyFocus, Pane};
+        use app::{Command, CopyFocus};
         let mut w = Win::new();
         w.app.dispatch(Command::Demo);
         w.idle(3);
         assert_eq!(w.app.docs.len(), 2);
-        for before in [CopyFocus::Other, CopyFocus::Diagram(Pane::Vector), CopyFocus::Pane(Pane::Vector), CopyFocus::Grid(Pane::Circle)] {
+        for before in [CopyFocus::Other, CopyFocus::Diagram(PaneId::VECTOR), CopyFocus::Pane(PaneId::VECTOR), CopyFocus::Grid(PaneId::CIRCLE)] {
             // The tab list's pick: the other document.
             let other = 1 - w.app.active.unwrap();
             w.app.copy_focus = before;
@@ -8462,20 +8473,20 @@ mod window_tests {
 
     #[test]
     fn the_maximise_button_is_not_published_under_a_modal_or_a_pane() {
-        use app::{Command, Pane};
-        use docking::{Place, Unit};
+        use app::Command;
+        use docking::Place;
         let mut w = Win::new();
         w.app.own_caption = true;
         w.idle(3);
         let r = winframe::max_button().expect("published");
         // A floating pane over the top-right corner takes the clicks there.
-        w.app.dispatch(Command::ActivatePane(Pane::Vector));
-        let d = &mut w.app.docks.0[Unit::Vector as usize];
+        w.app.dispatch(Command::ActivatePane(PaneId::VECTOR));
+        let d = &mut w.app.docks[PaneId::VECTOR];
         d.float_rect = Some(Rect::from_min_size(Pos2::new(r[0] as f32 - 60.0, r[1] as f32 - 2.0), Vec2::new(260.0, 220.0)));
         d.place = Place::Floating;
         w.idle(4);
         assert_eq!(winframe::max_button(), None, "a floating pane lies over the button");
-        w.app.docks.0[Unit::Vector as usize].float_rect = Some(Rect::from_min_size(Pos2::new(300.0, 300.0), Vec2::new(260.0, 220.0)));
+        w.app.docks[PaneId::VECTOR].float_rect = Some(Rect::from_min_size(Pos2::new(300.0, 300.0), Vec2::new(260.0, 220.0)));
         w.idle(4);
         assert!(winframe::max_button().is_some(), "the pane moved away");
         // A modal dialog disables the frame's buttons.
@@ -8488,14 +8499,221 @@ mod window_tests {
         assert!(winframe::max_button().is_some(), "the dialog closed");
     }
 
+    /// The shapes of one frame at 1280 x 720 with the pointer at `at`, with `down` held.
+    fn strip_shapes(app: &mut App, ctx: &egui::Context, at: Pos2, down: bool) -> Vec<egui::Shape> {
+        let ev = vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: down, modifiers: Default::default() }];
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0))), time: Some(ctx.input(|i| i.time) + 0.05), events: if down { ev } else { vec![ev[0].clone()] }, ..Default::default() };
+        ctx.run(raw, |ctx| app.frame_ui(ctx)).shapes.into_iter().map(|c| c.shape).collect()
+    }
+
+    /// A plain-colour mesh of more than one colour over `r` and wider than `min_w`: a gradient fill.
+    fn has_gradient(shapes: &[egui::Shape], r: Rect, min_w: f32) -> bool {
+        shapes.iter().any(|s| match s {
+            egui::Shape::Mesh(m) => m.texture_id == egui::TextureId::default() && m.calc_bounds().intersects(r) && m.vertices.windows(2).any(|w| w[0].color != w[1].color) && m.calc_bounds().width() > min_w,
+            egui::Shape::Vec(v) => has_gradient(v, r, min_w),
+            _ => false,
+        })
+    }
+
+    /// Every shape, the groups flattened.
+    fn flat_shapes(shapes: &[egui::Shape], out: &mut Vec<egui::Shape>) {
+        for s in shapes {
+            match s {
+                egui::Shape::Vec(v) => flat_shapes(v, out),
+                other => out.push(other.clone()),
+            }
+        }
+    }
+
+    /// The colours a shape paints with (a fill, a stroke, a mesh's vertices).
+    fn shape_colors(s: &egui::Shape) -> Vec<egui::Color32> {
+        let solid = |m: &egui::epaint::ColorMode| if let egui::epaint::ColorMode::Solid(c) = m { *c } else { egui::Color32::TRANSPARENT };
+        match s {
+            egui::Shape::Rect(r) => vec![r.fill, r.stroke.color],
+            egui::Shape::Path(p) => vec![p.fill, solid(&p.stroke.color)],
+            egui::Shape::LineSegment { stroke, .. } => vec![solid(&stroke.color)],
+            egui::Shape::Mesh(m) => m.vertices.iter().map(|v| v.color).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The window as drawn at 1280 x 720, 100 %, the pointer at `at`: the pixels.
+    fn strip_pixels(app: &mut App, at: Pos2) -> raster::Canvas {
+        raster::crisp(|| raster::render_input(Vec2::new(1280.0, 720.0), 1.0, None, vec![vec![], vec![], vec![egui::Event::PointerMoved(at)], vec![]], |ctx| app.frame_ui(ctx)))
+    }
+
+    /// #406 / #407: neither the record tab strip nor the channel-area window draws a gradient or a frame in the
+    /// record's colour, in any state of the list button (rest, hover, pressed), with one tab group and
+    /// with two; and the button's face really takes the state's fill.
     #[test]
-    fn the_document_menu_button_is_lit_hot_pressed_and_open() {
-        assert_eq!(doc_menu_fill(false, false, false), None);
-        let hot = doc_menu_fill(false, false, true).unwrap();
-        let lit = doc_menu_fill(false, true, true).unwrap();
-        assert_eq!(hot.0, egui::Color32::from_rgb(255, 244, 202));
-        assert_eq!(lit.1, egui::Color32::from_rgb(254, 181, 91));
-        assert_eq!(doc_menu_fill(true, false, false), Some(lit));
+    fn the_tab_strip_and_the_channel_area_draw_no_gradient_or_coloured_frame() {
+        let pal = theme::palette();
+        for groups in [1usize, 2] {
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Demo);
+            w.idle(3);
+            if groups == 2 {
+                w.app.new_group_after(1, 0, true);
+                w.idle(3);
+            }
+            assert_eq!(w.app.group_count(), groups);
+            let ctx = egui::Context::default();
+            for _ in 0..3 {
+                strip_shapes(&mut w.app, &ctx, Pos2::new(5.0, 5.0), false);
+            }
+            let strips = w.app.mdi_strips.clone();
+            let btn = w.app.list_buttons[0];
+            let all = w.app.mdi_rects.iter().fold(Rect::NOTHING, |a, r| a.union(*r));
+            let tab_colors: Vec<egui::Color32> = app::TAB_COLORS.iter().map(|&(r, g, b)| egui::Color32::from_rgb(r, g, b)).collect();
+            for (name, at, down, face) in [("rest", Pos2::new(5.0, 5.0), false, pal.window), ("hover", btn.center(), false, pal.sunken), ("pressed", btn.center(), true, pal.pressed)] {
+                let shapes = strip_shapes(&mut w.app, &ctx, at, down);
+                // No gradient in a strip, of any width (the old list button's face was 15 pt wide); in the view
+                // area only a wide one counts (a lane's own narrow ramps are not the frame).
+                for (g, s) in strips.iter().enumerate() {
+                    assert!(!has_gradient(&shapes, *s, 0.0), "{groups} groups, {name}: a gradient in strip {g} {s:?}");
+                }
+                assert!(!has_gradient(&shapes, all, 40.0), "{groups} groups, {name}: a gradient over the MDI area");
+                let mut flat = Vec::new();
+                flat_shapes(&shapes, &mut flat);
+                // No shape in a record's colour but the 3 pt marker of a tab: nothing round the view.
+                for s in &flat {
+                    let Some(c) = shape_colors(s).into_iter().find(|c| tab_colors.contains(c)) else { continue };
+                    let in_strip = |r: Rect| strips.iter().any(|st| st.contains_rect(r));
+                    let ok = matches!(s, egui::Shape::Rect(r) if r.fill == c && r.stroke.is_empty() && r.rect.width() < dpi::s(4.0) && in_strip(r.rect));
+                    assert!(ok || !all.intersects(shape_bounds(s)), "{groups} groups, {name}: a shape in a record's colour {c:?} that is no tab marker: {s:?}");
+                }
+                // The button's face is the state's fill (the state was reached).
+                let on_btn = flat.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill == face && btn.expand(1.0).contains_rect(r.rect) && r.rect.width() > btn.width() - 3.0));
+                assert!(on_btn, "{groups} groups, {name}: no {face:?} face on the button {btn:?}");
+            }
+        }
+    }
+
+    /// Two tab groups: the front tab of the group that holds the active record is `checked` with an `accent`
+    /// outline; the other group's front tab is a plain `window` tab with a `line` outline and its name in semibold.
+    /// The active group on the left, and on the right.
+    #[test]
+    fn the_active_groups_front_tab_shows_and_the_others_is_plain() {
+        let pal = theme::palette();
+        for active_group in [0usize, 1] {
+            let mut w = Win::new();
+            w.ctx.set_fonts(app_fonts());
+            w.app.dispatch(app::Command::Demo);
+            w.idle(3);
+            w.app.new_group_after(1, 0, true);
+            w.idle(3);
+            assert_eq!(w.app.group_count(), 2);
+            let front = |app: &App, g: usize| app.group_front(g).expect("a front record");
+            let (f0, f1) = (front(&w.app, 0), front(&w.app, 1));
+            w.app.dispatch(app::Command::ActivateDoc(if active_group == 0 { f0 } else { f1 }));
+            let ctx = egui::Context::default();
+            ctx.set_fonts(app_fonts());
+            for _ in 0..3 {
+                strip_shapes(&mut w.app, &ctx, Pos2::new(5.0, 5.0), false);
+            }
+            let shapes = strip_shapes(&mut w.app, &ctx, Pos2::new(5.0, 5.0), false);
+            let mut flat = Vec::new();
+            flat_shapes(&shapes, &mut flat);
+            for (g, f) in [(0usize, f0), (1, f1)] {
+                let tab = w.app.doc_tab_rects[f];
+                assert!(tab.width() > 10.0, "group {g}: its front tab is drawn");
+                let rect_with = |pred: &dyn Fn(&egui::epaint::RectShape) -> bool| flat.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.rect == tab && pred(r)));
+                let semibold = flat.iter().any(|s| matches!(s, egui::Shape::Text(t) if tab.contains_rect(t.visual_bounding_rect().intersect(tab)) && tab.contains(t.pos) && t.galley.job.sections.iter().any(|sec| sec.format.font_id.family == egui::FontFamily::Name("bold".into()))));
+                if g == active_group {
+                    assert!(rect_with(&|r| r.fill == pal.checked), "active group {active_group}, group {g}: the front tab is checked");
+                    assert!(rect_with(&|r| r.stroke.color == pal.accent && r.stroke.width > 0.0), "active group {active_group}, group {g}: an accent outline");
+                    assert!(!semibold, "active group {active_group}, group {g}: the name is regular");
+                } else {
+                    assert!(rect_with(&|r| r.fill == pal.window), "active group {active_group}, group {g}: a plain window tab");
+                    assert!(!rect_with(&|r| r.stroke.color == pal.accent && r.stroke.width > 0.0), "active group {active_group}, group {g}: no accent outline");
+                    assert!(rect_with(&|r| r.stroke.color == pal.line && r.stroke.width > 0.0), "active group {active_group}, group {g}: an ordinary outline");
+                    assert!(semibold, "active group {active_group}, group {g}: the name is semibold");
+                }
+            }
+        }
+    }
+
+    /// The drag feedback (a tab dragged off the strip, a group edge dragged) is a thin `accent` outline or bar: no
+    /// dithered pattern (a mesh of 1 px dots), and the accent shape is drawn.
+    #[test]
+    fn the_drag_feedback_is_an_accent_outline_and_bar_not_a_halftone() {
+        let pal = theme::palette();
+        let r = Rect::from_min_size(Pos2::new(100.0, 100.0), Vec2::new(300.0, 200.0));
+        for frame in [true, false] {
+            let ctx = egui::Context::default();
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0))), ..Default::default() };
+            let shapes: Vec<egui::Shape> = ctx.run(raw, |ctx| views::drag_outline(ctx, r, frame)).shapes.into_iter().map(|c| c.shape).collect();
+            let mut flat = Vec::new();
+            flat_shapes(&shapes, &mut flat);
+            assert!(!flat.iter().any(|s| matches!(s, egui::Shape::Mesh(_))), "{frame:?}: a dithered pattern");
+            assert!(flat.iter().any(|s| matches!(s, egui::Shape::Rect(q) if q.fill == pal.accent || (q.stroke.color == pal.accent && q.stroke.width > 0.0))), "{frame:?}: no accent shape");
+            assert!(flat.len() <= 2, "{frame:?}: a thin outline is one shape: {}", flat.len());
+        }
+    }
+
+    /// The painted bounds of a shape.
+    fn shape_bounds(s: &egui::Shape) -> Rect {
+        s.visual_bounding_rect()
+    }
+
+    /// Where the view meets the group's frame and the strip's line there is one rule, not a white channel between
+    /// two (#407's leftover margin), and nothing in a record's colour in it: the pixels at the group's left, right and
+    /// bottom edges and under the strip.
+    #[test]
+    fn the_view_meets_the_frame_and_the_strip_with_one_rule() {
+        let pal = theme::palette();
+        for groups in [1usize, 2] {
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Demo);
+            w.idle(3);
+            if groups == 2 {
+                w.app.new_group_after(1, 0, true);
+                w.idle(3);
+            }
+            let canvas = strip_pixels(&mut w.app, Pos2::new(5.0, 5.0));
+            let tab_colors: Vec<[u8; 3]> = app::TAB_COLORS.iter().map(|&(r, g, b)| [r, g, b]).collect();
+            let line = [pal.line.r(), pal.line.g(), pal.line.b()];
+            for g in 0..groups {
+                let (win, strip) = (w.app.mdi_rects[g], w.app.mdi_strips[g]);
+                let (top, bottom) = ((strip.bottom() + 1.0) as usize, (win.bottom() - 1.0) as usize);
+                let mid = (top + bottom) / 2;
+                // Each side of the view has one rule in its first 5 pixels: left, right (at mid height), bottom (at a
+                // column right of the tabs).
+                let left = win.left() as usize;
+                let right = win.right() as usize;
+                // A column past the tabs (an active tab's accent outline covers the strip's line under it).
+                let qx = (win.right() - 4.0 * dpi::s(TAB_LIST_W)) as usize;
+                let rules = |cells: Vec<[u8; 3]>| cells.into_iter().filter(|&c| c == line).count();
+                let l = rules((left..left + 5).map(|x| canvas.get(x, mid)).collect());
+                let r = rules((right - 5..right).map(|x| canvas.get(x, mid)).collect());
+                let b = rules((bottom - 4..bottom + 1).map(|y| canvas.get(qx, y)).collect());
+                assert_eq!((l, r, b), (1, 1, 1), "{groups} groups, group {g}: rules at the left, right, bottom edge");
+                // Under the strip's line: the rows below it.
+                let sy = (strip.bottom() - 1.0) as usize;
+                let t = rules((sy..sy + 5).map(|y| canvas.get(qx, y)).collect());
+                assert_eq!(t, 1, "{groups} groups, group {g}: under the strip there are {t} rules");
+                // No record colour in the first 4 pixels of the frame's sides and bottom, nor in 4 rows under the strip.
+                for y in (top..bottom).step_by(3) {
+                    for x in (left..left + 4).chain((win.right() as usize - 4)..win.right() as usize) {
+                        assert!(!tab_colors.contains(&canvas.get(x, y)), "{groups} groups, group {g}: a record's colour at {x},{y}");
+                    }
+                }
+                for x in (win.left() as usize..win.right() as usize).step_by(7) {
+                    for y in (sy + 1..sy + 5).chain(bottom - 3..bottom) {
+                        assert!(!tab_colors.contains(&canvas.get(x, y)), "{groups} groups, group {g}: a record's colour at {x},{y}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_document_menu_button_is_flat_hot_pressed_and_open() {
+        let p = theme::palette();
+        assert_eq!(doc_menu_fill(&p, false, false, false), p.window);
+        assert_eq!(doc_menu_fill(&p, false, false, true), p.sunken);
+        assert_eq!(doc_menu_fill(&p, false, true, true), p.pressed);
+        assert_eq!(doc_menu_fill(&p, true, false, false), p.pressed);
     }
 
     /// `FV_WINDOW_DUMP=<file.png> cargo test window_dump` renders the window
@@ -8523,13 +8741,13 @@ mod window_tests {
         let at = pos("FV_WINDOW_CLICK").unwrap_or(Pos2::new(48.0, 12.0));
         let hover = pos("FV_WINDOW_HOVER").unwrap_or(at);
         // `FV_WINDOW_STATE=<name>` dispatches commands first.
-        use app::{Command as C, Pane};
+        use app::Command as C;
         let cmds = match std::env::var("FV_WINDOW_STATE").unwrap_or_default().as_str() {
             "analysis" => vec![C::QuickAnalysis],
-            "circle" => vec![C::ActivatePane(Pane::Circle)],
-            "circletable" | "circlelegend" => vec![C::ActivatePane(Pane::Circle)],
-            "difftable" => vec![C::ActivatePane(Pane::Differential)],
-            "diff" => vec![C::ActivatePane(Pane::Differential)],
+            "circle" => vec![C::ActivatePane(PaneId::CIRCLE)],
+            "circletable" | "circlelegend" => vec![C::ActivatePane(PaneId::CIRCLE)],
+            "difftable" => vec![C::ActivatePane(PaneId::DIFFERENTIAL)],
+            "diff" => vec![C::ActivatePane(PaneId::DIFFERENTIAL)],
             "preview" => vec![C::PrintPreview],
             "print" => vec![C::Print],
             "pagesetup" => vec![C::PageSetup],
@@ -8540,6 +8758,10 @@ mod window_tests {
             "hdrcomment" => vec![C::HdrComment],
             "explorer" => vec![C::ToggleExplorer],
             "vizirs" => vec![C::ToggleVizir(0), C::ToggleVizir(1), C::ToggleVizir(2)],
+            // `copies`: two more vector diagrams and one more circle diagram (tabs beside the first ones);
+            // `visormenu`: the vector diagram's context menu with «Візири» open (the visors shown first).
+            "copies" => vec![C::AddCopy(app::Pane::Vector), C::AddCopy(app::Pane::Vector), C::AddCopy(app::Pane::Circle)],
+            "visormenu" => vec![C::ToggleVizir(0), C::ToggleVizir(1), C::ToggleVizir(2), C::AddCopy(app::Pane::Vector)],
             // `statusfields`: every kind of status field (three vertical and two horizontal visors) and a second record
             // with a long name (a cut tab).
             "statusfields" => (0..5).map(C::ToggleVizir).collect(),
@@ -8586,9 +8808,68 @@ mod window_tests {
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "colordlg") {
             app.color_dialog = app.active_doc().and_then(|d| crate::chandlg::rows(d).into_iter().next().map(|k| d.color_of(k)));
         }
+        // `visormenu`: a diagram's menu with «Візири» open at (`FV_WINDOW_MENU=x,y`); the diagram is the vector one,
+        // or `FV_WINDOW_MENU_PANE=circle|diff`.
+        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "visormenu") {
+            let at = pos("FV_WINDOW_MENU").unwrap_or(Pos2::new(300.0, 300.0));
+            let (pane, sub) = match std::env::var("FV_WINDOW_MENU_PANE").unwrap_or_default().as_str() {
+                "circle" => (PaneId::CIRCLE, 9),
+                "diff" => (PaneId::DIFFERENTIAL, 8),
+                _ => (PaneId::VECTOR, 7),
+            };
+            app.open_diag_menu(pane, diagram_ui::MenuKind::Full, at);
+            if let Some(m) = app.diag.menu.as_mut() {
+                m.pm.sub = Some(sub);
+            }
+        }
+        // `chansub`: a second vector diagram and the channel menu opened on the first channel at
+        // (`FV_WINDOW_MENU=x,y`): hover its «Відображати на векторній діаграмі» item (`FV_WINDOW_HOVER`) for the list.
+        // `chansubrenum`: the same after a renumber (#426) — three vector diagrams, №1 closed: the former №2 and №3
+        // are №1 and №2. `renum`: that without the menu.
+        let renum = std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "chansubrenum");
+        if renum || std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "renum") {
+            app.dispatch(C::AddCopy(app::Pane::Vector));
+            app.dispatch(C::AddCopy(app::Pane::Vector));
+            app.remove_diagram(app::PaneId::VECTOR);
+        }
+        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "chansub") || renum {
+            if !renum {
+                app.dispatch(C::AddCopy(app::Pane::Vector));
+            }
+            let at = pos("FV_WINDOW_MENU").unwrap_or(Pos2::new(300.0, 300.0));
+            if let Some(d) = app.active_doc_mut() {
+                d.selection.clear();
+                d.selection.insert(app::ChanKey::Analog(0));
+                d.chans[0].on_vector = true;
+            }
+            let doc = app.active_doc().map_or(0, |d| d.serial);
+            app.lane_menu_serial += 1;
+            app.lane_menu = Some(lanes::LaneMenu { serial: app.lane_menu_serial, doc, pos: at, kind: lanes::LaneMenuKind::Channels });
+        }
+        // `autohidecopies`: five more vector diagrams (`FV_WINDOW_COPIES`), the group auto-hidden at the left edge or
+        // `FV_WINDOW_EDGE=left|right|top|bottom` (its strip's buttons).
+        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "autohidecopies") {
+            let copies = std::env::var("FV_WINDOW_COPIES").ok().and_then(|v| v.parse().ok()).unwrap_or(5);
+            for _ in 0..copies {
+                app.dispatch(C::AddCopy(app::Pane::Vector));
+            }
+            let host = app.docks.host(PaneId::VECTOR);
+            app.docks.leave(host, |_| true);
+            let edge = match std::env::var("FV_WINDOW_EDGE").unwrap_or_default().as_str() {
+                "left" => Some(docking::Edge::Left),
+                "right" => Some(docking::Edge::Right),
+                "top" => Some(docking::Edge::Top),
+                "bottom" => Some(docking::Edge::Bottom),
+                _ => None,
+            };
+            if let Some(edge) = edge {
+                app.docks[host].spot = docking::Spot::Edge { edge, outer: true };
+            }
+            app.docks[host].pin();
+        }
         // `pairdlg`: the differential diagram's «Каналы ▸ Создать» (DIALOG 554).
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "pairdlg") {
-            app.diag_cmd(diagram_ui::Window::Diff, diagram::DiagCmd::CreatePairs, Pos2::ZERO);
+            app.diag_cmd(crate::app::PaneId::DIFFERENTIAL, diagram::DiagCmd::CreatePairs, Pos2::ZERO);
         }
         // `addformula`: «Быстрый анализ» with «Добавить новую формулу» over it.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "addformula") {
@@ -8646,7 +8927,7 @@ mod window_tests {
         }
         // `FV_WINDOW_STATE=freqdlg`: the frequency diagram's settings.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "freqdlg") {
-            app.diag_cmd(diagram_ui::Window::Freq, diagram::DiagCmd::FreqSettings, Pos2::ZERO);
+            app.diag_cmd(crate::app::PaneId::FREQUENCY, diagram::DiagCmd::FreqSettings, Pos2::ZERO);
         }
         // `FV_WINDOW_STATE=alert`: message 1086 over the window.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "alert") {
@@ -8707,8 +8988,8 @@ mod window_tests {
         // `dockleft` / `dockbottom` / `docktab` / `dockmarkers` below.
         match std::env::var("FV_WINDOW_STATE").unwrap_or_default().as_str() {
             "floating" => {
-                app.docks.leave(docking::Unit::Vector, |_| true);
-                app.docks[docking::Unit::Vector].double_click(egui::pos2(60.0, 220.0));
+                app.docks.leave(PaneId::VECTOR, |_| true);
+                app.docks[PaneId::VECTOR].double_click(egui::pos2(60.0, 220.0));
             }
             // `groups`: the record open twice, the second copy's tab let go
             // over the view (a second, vertical tab group — at pass 2,
@@ -8724,8 +9005,8 @@ mod window_tests {
                 }
             }
             "autohide" => {
-                app.docks.leave(docking::Unit::Vector, |_| true);
-                let d = &mut app.docks[docking::Unit::Vector];
+                app.docks.leave(PaneId::VECTOR, |_| true);
+                let d = &mut app.docks[PaneId::VECTOR];
                 d.pin();
                 (d.out, d.slide) = (true, 1.0);
             }
@@ -8734,11 +9015,11 @@ mod window_tests {
             // into the group (in front); Частотная dragged over the group
             // (the markers, the hot centre's preview — hover the pane);
             // Дифференциальная on its own beside the group (`docksplit`).
-            "dockleft" => app.docks[docking::Unit::Vector].spot = docking::Spot::Edge { edge: docking::Edge::Left, outer: true },
-            "dockbottom" => app.docks.drop_on(docking::Unit::Frequency, docking::Drop::Edge(docking::Edge::Bottom, true), None, 200.0),
+            "dockleft" => app.docks[PaneId::VECTOR].spot = docking::Spot::Edge { edge: docking::Edge::Left, outer: true },
+            "dockbottom" => app.docks.drop_on(PaneId::FREQUENCY, docking::Drop::Edge(docking::Edge::Bottom, true), None, 200.0),
             "docktab" => {
-                app.docks[docking::Unit::Frequency].spot = docking::Spot::Tab(docking::Unit::Vector);
-                app.dispatch(app::Command::ActivatePane(app::Pane::Frequency));
+                app.docks[PaneId::FREQUENCY].spot = docking::Spot::Tab(PaneId::VECTOR);
+                app.dispatch(app::Command::ActivatePane(app::PaneId::FREQUENCY));
             }
             // An `.osc`-like trigger at sample 60 (the dotted line, the
             // ruler from it).
@@ -8747,10 +9028,10 @@ mod window_tests {
                     d.osc.trigger_sample = 60;
                 }
             }
-            "docksplit" => app.docks[docking::Unit::Differential].spot = docking::Spot::Beside(docking::Unit::Vector, docking::Edge::Left),
+            "docksplit" => app.docks[PaneId::DIFFERENTIAL].spot = docking::Spot::Beside(PaneId::VECTOR, docking::Edge::Left),
             "dockmarkers" => {
-                app.docks[docking::Unit::Frequency].double_click(egui::pos2(80.0, 300.0));
-                app.dock_drag = Some((docking::Unit::Frequency, egui::vec2(40.0, 10.0)));
+                app.docks[PaneId::FREQUENCY].double_click(egui::pos2(80.0, 300.0));
+                app.dock_drag = Some((PaneId::FREQUENCY, egui::vec2(40.0, 10.0)));
                 app.dock_drag_hold = true;
             }
             _ => {}
@@ -8763,7 +9044,7 @@ mod window_tests {
         // channel, Iторм the second) and its values table.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "difftable") {
             app.track_settings();
-            app.diag.diff_values = true;
+            app.insts[PaneId::DIFFERENTIAL].opts.diff_values = true;
             if let Some(d) = app.active_doc_mut() {
                 let (a, b) = (d.osc.analog[0].id.clone(), d.osc.analog[1].id.clone());
                 d.dif_pairs.push(diagram::ChanPair::new(a, b));
@@ -8776,7 +9057,7 @@ mod window_tests {
         let circle_state = std::env::var("FV_WINDOW_STATE").unwrap_or_default();
         if circle_state == "circletable" || circle_state == "circlelegend" {
             app.track_settings();
-            app.circle_readout = if circle_state == "circletable" { 2 } else { 0 };
+            app.insts[PaneId::CIRCLE].opts.circle_readout = if circle_state == "circletable" { 2 } else { 0 };
             if let Some(d) = app.active_doc_mut() {
                 d.chans[0].on_circle = true;
                 let (a, b) = (d.osc.analog[0].id.clone(), d.osc.analog[1].id.clone());
@@ -8785,7 +9066,7 @@ mod window_tests {
         }
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "vecvalues") {
             app.track_settings();
-            app.vec_show_values = true;
+            app.insts[PaneId::VECTOR].opts.vec_show_values = true;
         }
         // `FV_WINDOW_STATE=paste`: the first analog and digital channels
         // copied and pasted back, 3 ms later (pending, bit 14).
@@ -8847,6 +9128,13 @@ mod window_tests {
             }
             passes.extend([vec![], vec![], vec![]]);
         }
+        // `FV_WINDOW_KEYS=n`: В1 put on the last whole visible sample, then n presses of → (each with a frame after it);
+        // `FV_WINDOW_CLICK` should then point at a harmless place (say `1300,6`).
+        let keys_n = std::env::var("FV_WINDOW_KEYS").ok().and_then(|v| v.parse::<usize>().ok());
+        for _ in 0..keys_n.unwrap_or(0) {
+            passes.push(key(egui::Key::ArrowRight));
+            passes.push(vec![]);
+        }
         let fonts = app_fonts();
         // `FV_WINDOW_BLOCK=<n|name>`: the active diagram grid's block (0 =
         // «Нет»; with `FV_WINDOW_STATE=diff` the differential one), set
@@ -8856,20 +9144,42 @@ mod window_tests {
         let late_preview = std::env::var("FV_WINDOW_LATE").is_ok_and(|v| v == "preview");
         let mut pass = 0;
         let paint = |ctx: &egui::Context| {
+            if pass == 7 && keys_n.is_some() {
+                if let Some((full, plot)) = app.view_rects {
+                    let left = app.view_left;
+                    if let Some(d) = app.active_doc_mut() {
+                        let visible = oscgeom::visible_count(plot.right() - full.left(), left, d.xscale.unwrap_or(1.0));
+                        (d.main_cursor, d.v_shown[0], d.v1_placed) = (d.first + visible, true, true);
+                    }
+                }
+            }
             if pass == 2 && late_preview {
                 app.dispatch(app::Command::PrintPreview);
             }
             if pass == 2 && std::env::var("FV_WINDOW_STATE").is_ok_and(|v| v == "groups") && app.docs.len() > 1 {
                 app.new_group_after(1, 0, true);
+                // `FV_WINDOW_ACTIVE=<group>`: the active record is that group's front one.
+                if let Some(f) = std::env::var("FV_WINDOW_ACTIVE").ok().and_then(|v| v.parse::<usize>().ok()).and_then(|g| app.group_front(g)) {
+                    app.dispatch(app::Command::ActivateDoc(f));
+                }
             }
             if pass == 2 {
-                if let Some(b) = block.as_ref().and_then(|v| v.parse().ok().or_else(|| app.library.blocks.iter().position(|b| &b.name == v || &b.id == v))) {
-                    app.block_idx = b;
-                    app.ensure_block_state();
+                // The plane last activated (`FV_WINDOW_STATE=diff`: the differential one).
+                let lp = app.last_plane();
+                if let Some(b) = block.as_ref().and_then(|v| v.parse().ok().or_else(|| app.plane(lp).library.blocks.iter().position(|b| &b.name == v || &b.id == v))) {
+                    app.plane_mut(lp).block_idx = b;
+                    app.ensure_block_state(lp);
                 }
             }
             pass += 1;
-            app.frame_ui(ctx)
+            app.frame_ui(ctx);
+            // `FV_WINDOW_DRAGOUT=x,y,w,h[,bar]`: the drag feedback (the outline, or with `bar` the bar) over that rect.
+            if let (true, Some(v)) = (pass > 2, std::env::var("FV_WINDOW_DRAGOUT").ok()) {
+                let n: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                if n.len() == 4 {
+                    views::drag_outline(ctx, Rect::from_min_size(Pos2::new(n[0], n[1]), Vec2::new(n[2], n[3])), !v.contains("bar"));
+                }
+            }
         };
         let c = match native {
             Some(native) => raster::render_native(size, native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), passes, paint),
@@ -8895,6 +9205,16 @@ mod window_tests {
         }
         let size = std::env::var("FV_WINDOW_SIZE").ok().and_then(|s| s.split_once(',').map(|(x, y)| Vec2::new(x.trim().parse().unwrap_or(1280.0), y.trim().parse().unwrap_or(720.0)))).unwrap_or(Vec2::new(1280.0, 720.0));
         let state = std::env::var("FV_LANES_STATE").unwrap_or_default();
+        // `hviz`: a formula channel under the first record channel, ГВ1 on the formula lane and ГВ2 on the record one.
+        if state == "hviz" {
+            app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+            let d = app.active_doc_mut().unwrap();
+            d.chans.iter_mut().skip(2).for_each(|c| c.visible = false);
+            let mid = |v: &[f64]| v.iter().copied().filter(|x| x.is_finite()).fold((f64::MAX, f64::MIN), |(l, h), x| (l.min(x), h.max(x)));
+            let (lo, hi) = mid(d.computed[0].shown_series());
+            d.hviz[0] = app::HVizir { shown: true, chan: Some(app::ChanKey::Computed(0)), value: lo + (hi - lo) * 0.3 };
+            d.hviz[1] = app::HVizir { shown: true, chan: Some(app::ChanKey::Analog(0)), value: 0.0 };
+        }
         let rows = lanes::lane_layout(app.active_doc().unwrap(), app.y_analog);
         let left = laneheader::panel_width_in(app.active_doc().unwrap(), size.x);
         let top = |li: usize| rows[..li].iter().map(|r| r.h).sum::<f32>();
@@ -8927,6 +9247,145 @@ mod window_tests {
         std::fs::write(path, util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
     }
 
+    /// #424: dumps of a circle plane whose characteristic circle crosses the grid edge (clipped to the grid) and of the zoom
+    /// rectangle being drawn, at 100 % and 165 %. Writes `<FV_DIAG_ZOOM_DUMP>/circle-<state>-<pct>.png`; does nothing unset.
+    #[test]
+    fn diag_zoom_dumps() {
+        let Some(dir) = std::env::var_os("FV_DIAG_ZOOM_DUMP") else { return };
+        let fonts = app_fonts();
+        for (dpi_v, native, pct) in [(96u32, 1.0f32, 100), (158, 1.65, 165)] {
+            for state in ["clipped", "rect", "fitted"] {
+                dpi::set(dpi_v);
+                let mut app = demo(&[]);
+                let b = app.plane(PaneId::CIRCLE).library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block");
+                app.plane_mut(PaneId::CIRCLE).block_idx = b;
+                app.ensure_block_state(PaneId::CIRCLE);
+                app.insts[PaneId::CIRCLE].view.z = 3.0;
+                (app.insts[PaneId::CIRCLE].view.ox, app.insts[PaneId::CIRCLE].view.oy) = if state == "clipped" { (14, 14) } else { (0, 0) };
+                let size = Vec2::new(700.0 * native, 500.0 * native);
+                let at = Pos2::new(250.0, 200.0);
+                let to = Pos2::new(450.0, 330.0);
+                let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+                let mut passes: Vec<Vec<egui::Event>> = vec![vec![]; 3];
+                if state != "clipped" {
+                    passes.push(vec![egui::Event::PointerMoved(at), ev(at, true)]);
+                    for k in 1..=6 {
+                        passes.push(vec![egui::Event::PointerMoved(at + (to - at) * (k as f32 / 6.0))]);
+                    }
+                }
+                if state == "fitted" {
+                    // Released: the view becomes the rectangle, at its own (non-round) scale.
+                    passes.push(vec![ev(to, false)]);
+                    passes.extend(vec![vec![]; 3]);
+                }
+                let c = raster::render_native(size, native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), passes, |ctx| {
+                    egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
+                });
+                let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+                std::fs::write(std::path::Path::new(&dir).join(format!("circle-{state}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+            }
+        }
+        dpi::set(96);
+    }
+
+    /// diff-pan (0.9.0): dumps of a narrow differential plane, zoomed by a rectangle (`zoomed`), then panned by a long
+    /// middle drag towards larger Ires and Idiff (`panned`), and a narrow, short one zoomed (`short`), at 100 % and 165 %.
+    /// Writes `<FV_DIFF_PAN_DUMP>/diff-<state>-<pct>.png`; does nothing unset.
+    #[test]
+    fn diff_pan_dumps() {
+        let Some(dir) = std::env::var_os("FV_DIFF_PAN_DUMP") else { return };
+        let fonts = app_fonts();
+        for (dpi_v, native, pct) in [(96u32, 1.0f32, 100), (158, 1.65, 165)] {
+            for state in ["zoomed", "panned", "short"] {
+                dpi::set(dpi_v);
+                let mut app = demo(&[]);
+                let pane = PaneId::DIFFERENTIAL;
+                let lib = &app.plane(pane).library;
+                let b = (0..lib.blocks.len()).find(|&b| !lib.blocks[b].characteristics.is_empty()).expect("a differential block");
+                app.plane_mut(pane).block_idx = b;
+                app.ensure_block_state(pane);
+                let (w, h) = if state == "short" { (230.0, 200.0) } else { (260.0, 420.0) };
+                let size = Vec2::new(w * native, h * native);
+                let ev = |pos, button, pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+                let (sec, mid) = (egui::PointerButton::Secondary, egui::PointerButton::Middle);
+                // A rectangle about 1/1.6 of the plot around its middle.
+                let (cx, cy) = (w / 2.0, if state == "short" { 80.0 } else { 160.0 });
+                let (at, to) = (Pos2::new(cx - w * 0.29, cy - h * 0.18), Pos2::new(cx + w * 0.29, cy + h * 0.18));
+                let mut passes: Vec<Vec<egui::Event>> = vec![vec![]; 3];
+                passes.push(vec![egui::Event::PointerMoved(at), ev(at, sec, true)]);
+                for k in 1..=6 {
+                    passes.push(vec![egui::Event::PointerMoved(at + (to - at) * (k as f32 / 6.0))]);
+                }
+                passes.push(vec![ev(to, sec, false)]);
+                passes.extend(vec![vec![]; 3]);
+                if state == "panned" {
+                    let p = Pos2::new(cx, cy);
+                    passes.push(vec![egui::Event::PointerMoved(p), ev(p, mid, true)]);
+                    for k in 1..=12 {
+                        passes.push(vec![egui::Event::PointerMoved(p + Vec2::new(-30.0, 30.0) * k as f32)]);
+                    }
+                    passes.push(vec![ev(p + Vec2::new(-360.0, 360.0), mid, false)]);
+                    passes.extend(vec![vec![]; 3]);
+                }
+                let c = raster::render_native(size, native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), passes, |ctx| {
+                    egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, pane));
+                });
+                let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+                std::fs::write(std::path::Path::new(&dir).join(format!("diff-{state}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+                eprintln!("diff-{state}-{pct}: {:?}", app.insts[pane].view);
+            }
+        }
+        dpi::set(96);
+    }
+
+    /// #424 (review): where a characteristic is cut by the grid, the clip's edge is the frame lines' real inner pixel at every
+    /// display scale: no gap row inside the frame, no border colour on the cut edge, nothing painted on the frame's own pixels.
+    #[test]
+    fn a_clipped_characteristic_meets_the_frame_without_gap_or_false_border() {
+        let fonts = app_fonts();
+        let frame = crate::theme::rgb(egui::Color32::from_rgb(200, 200, 200));
+        for (dpi_v, native) in [(96u32, 1.0f32), (120, 1.25), (158, 1.65), (192, 2.0)] {
+            dpi::set(dpi_v);
+            let mut app = demo(&[]);
+            let b = app.plane(PaneId::CIRCLE).library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block");
+            app.plane_mut(PaneId::CIRCLE).block_idx = b;
+            app.ensure_block_state(PaneId::CIRCLE);
+            app.insts[PaneId::CIRCLE].view.z = 3.0;
+            let size = Vec2::new(700.0 * native, 500.0 * native);
+            let c = raster::render_native(size, native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 3], |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
+            });
+            let px = |x: usize, y: usize| c.px[y * c.w + x];
+            let borders: Vec<[u8; 3]> = crate::diagram::CHAR_PALETTE.iter().flat_map(|p| [crate::theme::rgb(egui::Color32::from_rgb(p[0].0, p[0].1, p[0].2)), crate::theme::rgb(egui::Color32::from_rgb(p[1].0, p[1].1, p[1].2))]).collect();
+            // Down a column: the top frame's rows, then what follows.
+            let mut checked = 0;
+            for x in (c.w / 2..c.w * 9 / 10).step_by(7) {
+                let Some(t0) = (0..c.h).find(|&y| px(x, y) == frame) else { continue };
+                let t1 = (t0..c.h).take_while(|&y| px(x, y) == frame).last().unwrap();
+                let first = px(x, t1 + 1);
+                if first == [255, 255, 255] || first == frame || (t1 + 6 >= c.h) {
+                    continue;
+                }
+                // Where the plot has something under the top edge: the very next row is already the fill, never the border colour.
+                if px(x, t1 + 6) != [255, 255, 255] && !borders.contains(&px(x, t1 + 6)) {
+                    assert!(!borders.contains(&first), "{dpi_v}: a false border row under the top frame at x = {x}: {first:?}");
+                    checked += 1;
+                }
+            }
+            assert!(checked > 0, "{dpi_v}: a characteristic met the top edge");
+            // The gap: where a fill runs under the top frame, the row just inside is white nowhere in that run.
+            let x = (c.w / 2..c.w * 9 / 10).find(|&x| { let Some(t0) = (0..c.h).find(|&y| px(x, y) == frame) else { return false }; let t1 = (t0..c.h).take_while(|&y| px(x, y) == frame).last().unwrap(); px(x, t1 + 5) != [255, 255, 255] && px(x, t1 + 5) != frame }).expect("a column under the top frame with a fill");
+            let t0 = (0..c.h).find(|&y| px(x, y) == frame).unwrap();
+            let t1 = (t0..c.h).take_while(|&y| px(x, y) == frame).last().unwrap();
+            assert_ne!(px(x, t1 + 1), [255, 255, 255], "{dpi_v}: a gap row inside the top frame at x = {x}");
+            // The bottom frame: its rows are the frame's colour whole, the fill ends one row above them.
+            let b1 = (0..c.h).rev().find(|&y| px(x, y) == frame && y > c.h / 2).expect("the bottom frame");
+            let b0 = (0..=b1).rev().take_while(|&y| px(x, y) == frame).last().unwrap();
+            assert_eq!(b1 - b0 + 1, t1 - t0 + 1, "{dpi_v}: the bottom frame is as thick as the top one, no fill on its inner pixel");
+        }
+        dpi::set(96);
+    }
+
     /// #78, #141 through the call site: a zoomed plane's scroll bar is 25 px at
     /// 150 % (the system's 26 less one; its grey track across the window's right
     /// edge), not the 100 % width scaled (24).
@@ -8936,9 +9395,9 @@ mod window_tests {
         for (dpi_v, native, bar) in [(96u32, 1.0f32, 16usize), (120, 1.25, 20), (144, 1.5, 25)] {
             dpi::set(dpi_v);
             let mut app = demo(&[]);
-            app.diag.circle.z = 2.0;
+            app.insts[PaneId::CIRCLE].view.z = 2.0;
             let c = raster::render_native(Vec2::new(700.0, 500.0), native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 3], |ctx| {
-                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui));
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
             });
             let y = 250;
             let run = (0..c.w).rev().take_while(|&x| c.px[y * c.w + x] == crate::theme::rgb(crate::theme::SCROLL_TRACK) || c.px[y * c.w + x] == crate::theme::rgb(crate::theme::SCROLL_THUMB)).count();
@@ -8949,17 +9408,21 @@ mod window_tests {
 
     /// #279 (clone): a Page Down on a zoomed plane's scroll bar leaves the thumb where the command put it
     /// (the handlers `0x437f00` / `0x437ff0` set the scroll position to the value itself: 2 px lower in the
-    /// original) although the view, which pans by whole cells, does not move; ours put it back from the pan.
+    /// original) although the view, which pans by whole cells, does not move; ours put it back from the pan. (Since
+    /// diff-pan the wider pan limits make a page about a cell and a half at this zoom, so the view now pans a cell too;
+    /// the painted thumb still stands where the command put it, not where the whole-cell pan would place it.)
     #[test]
-    fn a_page_on_a_planes_scroll_bar_moves_its_thumb_though_the_pan_stays() {
+    fn a_page_on_a_planes_scroll_bar_leaves_its_thumb_where_the_command_put_it() {
         let fonts = app_fonts();
         dpi::set(96);
         let mut app = demo(&[]);
-        app.diag.circle.z = 2.0;
-        let size = Vec2::new(700.0, 500.0);
+        app.insts[PaneId::CIRCLE].view.z = 2.0;
+        // A plot 14 cells tall: the page (100 of 5000) pans one cell, and the pan's own thumb place, 5000/28 below the
+        // middle, is two pixels from the command's.
+        let size = Vec2::new(700.0, 320.0);
         let shot = |app: &mut App, passes: Vec<Vec<egui::Event>>| {
             raster::render_native(size, 1.0, |ctx| device_options_on(true, ctx, Some(1.0)), device_screen, Some(&fonts), passes, |ctx| {
-                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui));
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
             })
         };
         // The vertical bar's thumb: the rows of its middle column in the thumb's gray.
@@ -8969,17 +9432,34 @@ mod window_tests {
             (*rows.first().expect("a thumb"), *rows.last().unwrap())
         };
         let before = thumb(&shot(&mut app, vec![vec![]; 3]));
-        let pan_before = (app.diag.circle.ox, app.diag.circle.oy);
+        let pan_before = (app.insts[PaneId::CIRCLE].view.ox, app.insts[PaneId::CIRCLE].view.oy);
         // A click on the track below the thumb pages forward by 100 of the 5000.
         let at = Pos2::new(size.x - 8.0, before.1 as f32 + 20.0);
         let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         let away = egui::Event::PointerMoved(Pos2::new(5.0, 5.0));
         let after = thumb(&shot(&mut app, vec![vec![], vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![away.clone()], vec![away.clone()], vec![]]));
-        assert_eq!((app.diag.circle.ox, app.diag.circle.oy), pan_before, "the view pans by whole cells: not at all for 100 of 5000");
-        assert!(after.0 > before.0, "the thumb moved down with the command: {before:?} to {after:?}");
+        let v = app.insts[PaneId::CIRCLE].view;
+        let (page, m) = crate::diagram::scroll_range(v.z).unwrap();
+        assert_eq!(v.thumb[1], Some(m / 2 + 100), "a page of 100 below the middle");
+        assert_eq!(v.ox, pan_before.0);
+        assert!((v.oy - pan_before.1).abs() <= 2, "the view pans by whole cells, a cell or two for 100 of {m}: {pan_before:?} to {v:?}");
+        // The painted thumb went down by the pixels of those 100 units (`scrollbar`: the place is the whole pixel below
+        // free · pos / M, the bar's arrows' room kept at both ends) ...
+        let sw = diagram_ui::scroll_w();
+        let len = size.y - sw - 2.0 * sw;
+        let free = len - (len * page as f32 / 10000.0).max(8.0).min(len);
+        let place = |pos: i32| (free * pos as f32 / m as f32).floor() as i64;
+        assert_eq!(after.0 as i64 - before.0 as i64, place(m / 2 + 100) - place(m / 2), "the thumb stands at the command's place: {before:?} to {after:?}");
+        // ... which is not where the pan would put it: a repaint from the pan alone (the thumb forgotten) moves it.
+        let mut from_pan = app.insts[PaneId::CIRCLE].view;
+        from_pan.thumb = [None; 2];
+        app.insts[PaneId::CIRCLE].view = from_pan;
+        let pan_place = thumb(&shot(&mut app, vec![vec![]; 3]));
+        assert_ne!(after.0, pan_place.0, "the pan's own place differs: the command's {after:?}, the pan's {pan_place:?}");
+        app.insts[PaneId::CIRCLE].view = v;
         // Any other pan (a wheel notch, a button) puts the thumb back where the pan says.
-        app.diag.circle.pan(false, 1, 100);
-        assert_eq!(app.diag.circle.thumb, [None; 2]);
+        app.insts[PaneId::CIRCLE].view.pan(false, 1, 100);
+        assert_eq!(app.insts[PaneId::CIRCLE].view.thumb, [None; 2]);
     }
 
     /// #280 (clone): where a zoomed plane's two scroll bars meet, the window paints a (240) gray square, as
@@ -8990,9 +9470,9 @@ mod window_tests {
         for (dpi_v, native, bar) in [(96u32, 1.0f32, 16usize), (144, 1.5, 25)] {
             dpi::set(dpi_v);
             let mut app = demo(&[]);
-            app.diag.circle.z = 2.0;
+            app.insts[PaneId::CIRCLE].view.z = 2.0;
             let c = raster::render_native(Vec2::new(700.0, 500.0), native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 3], |ctx| {
-                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui));
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
             });
             // The vertical bar's column, from the bottom up: the corner, then the bar's own gray.
             let x = c.w - bar / 2;
@@ -9024,17 +9504,17 @@ mod window_tests {
             dpi::set(96);
             chrome_dpi(Some(native));
             let mut app = demo(&[]);
-            app.dispatch(app::Command::ActivatePane(app::Pane::Circle));
+            app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
             let mut grid = None;
             let mut pass = 0;
             let c = raster::render_native(Vec2::new(1280.0, 722.0), native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 5], |ctx| {
                 if pass == 2 {
-                    app.block_idx = 1;
-                    app.ensure_block_state();
+                    app.plane_mut(PaneId::CIRCLE).block_idx = 1;
+                    app.ensure_block_state(PaneId::CIRCLE);
                 }
                 pass += 1;
                 app.frame_ui(ctx);
-                grid = app.pane_grid.first().copied();
+                grid = app.pane_grid.first().map(|g| g.1);
             });
             let g = grid.expect("the circle pane's grid");
             // The rows' rules (`BORDER`) down a column in the name part.

@@ -227,7 +227,7 @@ fn paint_ratio(painter: &egui::Painter, ctx: &egui::Context, key: &str, centre: 
 }
 
 /// A chevron (a bracket pointing down, left or right) of `half` points' reach at `c`.
-fn chevron(painter: &egui::Painter, c: egui::Pos2, half: f32, dir: u8, stroke: egui::Stroke) {
+pub(crate) fn chevron(painter: &egui::Painter, c: egui::Pos2, half: f32, dir: u8, stroke: egui::Stroke) {
     let (a, b, d) = match dir {
         0 => (egui::vec2(-half, -half / 2.0), egui::vec2(0.0, half / 2.0), egui::vec2(half, -half / 2.0)),
         1 => (egui::vec2(half / 2.0, -half), egui::vec2(-half / 2.0, 0.0), egui::vec2(half / 2.0, half)),
@@ -321,7 +321,7 @@ impl App {
             }
             Act::Cmd(c) => match c {
                 // A diagram pane shows without a record.
-                Command::TogglePane(p) => ItemState { enabled: true, checked: self.pane_checked(*p) },
+                Command::TogglePane(p) | Command::DiagramButton(p) => ItemState { enabled: true, checked: self.pane_checked(*p) },
                 Command::Save => ItemState { enabled: self.can_save(), checked: false },
                 c => self.command_state(c),
             },
@@ -757,6 +757,7 @@ pub(crate) fn caption_buttons(ui: &mut egui::Ui) {
     let h = ui.available_height().max(s(22.0));
     let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
     ui.spacing_mut().item_spacing.x = 0.0;
+    // Drawn inactive while another window has the focus, an outside diagram window too (#423: as Windows draws it).
     let focused = ui.ctx().input(|i| i.viewport().focused.unwrap_or(true));
     for k in 0..3 {
         let (r, resp) = ui.allocate_exact_size(egui::vec2(caption_button_w(), h), egui::Sense::click());
@@ -917,6 +918,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paneid::PaneId;
 
     /// A button's face in each state (design §4): the pale outline at rest, `sunken` + outline under the pointer,
     /// `pressed` while pressed, `checked` + `accent` when checked; a disabled face (checked too) at 40 %.
@@ -930,6 +932,28 @@ mod tests {
         let (fill, line) = face_colors(&p, FaceState::Checked, true);
         assert_eq!((fill, line), (p.checked.gamma_multiply(0.4), p.accent.gamma_multiply(0.4)));
         assert_ne!(line, p.accent, "a checked but disabled button is faded");
+    }
+
+    /// #423 (replacing decision 5): the caption's buttons are drawn inactive whenever the main window has not the
+    /// focus — an outside diagram window having it too — and active when it has it.
+    #[test]
+    fn the_caption_follows_the_main_windows_own_focus() {
+        let ink = |focused: bool| {
+            let ctx = egui::Context::default();
+            let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 60.0))), ..Default::default() };
+            raw.viewports.insert(egui::ViewportId::ROOT, egui::ViewportInfo { focused: Some(focused), ..Default::default() });
+            let out = ctx.run(raw, |c| {
+                egui::CentralPanel::default().show(c, |ui| ui.horizontal(caption_buttons));
+            });
+            // The maximise glyph: a 1.5-point square.
+            out.shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Rect(r) if r.stroke.width == 1.5 => Some(r.stroke.color),
+                _ => None,
+            })
+        };
+        let p = crate::theme::palette();
+        assert_eq!(ink(true), Some(p.text), "focused: active");
+        assert_eq!(ink(false), Some(p.disabled()), "another window (an outside diagram window too) has the focus: inactive");
     }
 
     // ---- the wired ribbon (design §2) ----
@@ -1006,6 +1030,25 @@ mod tests {
             assert_eq!(fired, [Command::AreaScale(125)]);
             assert!(!open(&rig), "the choice closes the menu");
             assert_eq!(App::AREA_SCALES, [75, 100, 125, 150, 175, 200]);
+        });
+    }
+
+    /// The menu opened by a click on the field is first shown in the pass after the click: a second press on the
+    /// field in that pass (a fast double click on a slow frame) closes it, as with an idle pass between (#156: the
+    /// first-showing exemption is only for the press of the opening click, in its own pass).
+    #[test]
+    fn a_second_press_in_the_pass_after_the_opening_click_closes_the_scale_menu() {
+        let _g = i18n::isolate();
+        crate::dpi::with_zoom(1.0, || {
+            let mut rig = Rig::new(demo_app(), 1920.0);
+            let key = egui::Id::new(("fv_scale_menu", false));
+            let open = |rig: &Rig| rig.ctx.data(|d| d.get_temp::<crate::popmenu::PopMenu>(key)).is_some();
+            let at = rig.rect(35).center();
+            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            rig.frames(vec![vec![egui::Event::PointerMoved(at)], vec![ev(true), ev(false)]]);
+            assert!(open(&rig), "the click opens it");
+            rig.frames(vec![vec![ev(true)], vec![ev(false)], vec![]]);
+            assert!(!open(&rig), "the next pass's press closes it, its release does not reopen it");
         });
     }
 
@@ -1514,7 +1557,7 @@ mod tests {
         assert!(recorded(&rig.ctx, 5).is_some() && recorded(&rig.ctx, 8).is_some(), "the popup shows the group's buttons");
         // The popup's button works: it toggles its pane.
         let got = rig.click(rig.rect(5).center());
-        assert_eq!(got, vec![Command::TogglePane(crate::app::Pane::Vector)]);
+        assert_eq!(got, vec![Command::DiagramButton(crate::app::Pane::Vector)]);
     }
 
     /// The program's title row: «CASTOR» only, our window buttons, and none of it with the system's title bar.
@@ -1641,5 +1684,230 @@ mod tests {
         }
         crate::dpi::set(96);
         assert!(two_lines > 0, "the keys do have two-line labels");
+    }
+
+    // ---- the diagram buttons (#426: no toggle, no ▾) ----
+
+    use crate::app::Pane;
+
+    /// The diagrams of `kind` that show, by number.
+    fn shown_of(app: &App, kind: Pane) -> Vec<u32> {
+        app.pane_ids(kind).into_iter().filter(|&p| app.panes.visible(p)).map(|p| p.n).collect()
+    }
+
+    /// #426: a click on a diagram button shows the type's first diagram when none of the type shows; every further
+    /// click adds a new copy (a tab beside the first, shown and in front, numbered in its name) — in both languages.
+    #[test]
+    fn a_diagram_button_shows_the_first_diagram_then_adds_copies() {
+        for (lang, names) in [("uk", ["Векторна діаграма", "Векторна діаграма 2", "Векторна діаграма 3"]), ("en", ["Vector diagram", "Vector diagram 2", "Vector diagram 3"])] {
+            let _g = i18n::isolate();
+            assert!(i18n::set_language(lang));
+            crate::dpi::with_zoom(1.0, || {
+                let mut rig = Rig::new(demo_app(), 1920.0);
+                rig.app.dispatch(Command::HidePane(PaneId::VECTOR));
+                assert!(!rig.app.pane_checked(Pane::Vector));
+                let got = rig.click(rig.rect(5).center());
+                assert_eq!(got, [Command::DiagramButton(Pane::Vector)], "{lang}");
+                assert_eq!(rig.app.pane_ids(Pane::Vector), [PaneId::VECTOR], "{lang}: the first diagram shows, no copy");
+                assert!(rig.app.panes.visible(PaneId::VECTOR) && rig.app.panes.active == PaneId::VECTOR);
+                for (n, name) in [(1u32, names[1]), (2, names[2])] {
+                    rig.click(rig.rect(5).center());
+                    let copy = PaneId { kind: Pane::Vector, n };
+                    assert_eq!(rig.app.pane_ids(Pane::Vector).len(), n as usize + 1, "{lang}: one more");
+                    assert!(rig.app.panes.visible(copy) && rig.app.panes.active == copy, "{lang}: shown and in front");
+                    assert_eq!(rig.app.docks.host(copy), rig.app.docks.host(PaneId::VECTOR), "{lang}: a tab of the type's group");
+                    assert_eq!(crate::views::pane_name(copy), name);
+                }
+                assert_eq!(crate::views::pane_name(PaneId::VECTOR), names[0]);
+                assert_eq!(shown_of(&rig.app, Pane::Vector), [0, 1, 2], "{lang}: nothing was hidden by the clicks");
+                // The other types are untouched.
+                assert_eq!(rig.app.pane_ids(Pane::Circle), [PaneId::CIRCLE]);
+            });
+        }
+    }
+
+    /// #426: the button's look is on while any diagram of the type shows and a click never hides anything; with
+    /// none shown it is off, and a click shows the type's diagram rather than adding one.
+    #[test]
+    fn the_button_is_on_while_any_diagram_of_the_type_shows() {
+        let _g = i18n::isolate();
+        crate::dpi::with_zoom(1.0, || {
+            let mut rig = Rig::new(demo_app(), 1920.0);
+            let checked = |rig: &Rig| rig.app.spec_state(&items::groups()[1].items[0]).checked;
+            assert!(checked(&rig));
+            rig.click(rig.rect(5).center());
+            assert!(checked(&rig), "a click does not turn it off");
+            assert_eq!(shown_of(&rig.app, Pane::Vector), [0, 1]);
+            // №1 closed: №2 is №1 now and keeps it on.
+            rig.app.remove_diagram(PaneId::VECTOR);
+            assert_eq!(shown_of(&rig.app, Pane::Vector), [0]);
+            assert!(checked(&rig), "the other diagram keeps it on");
+            // The last one closes by hiding (the type's only diagram stays, hidden).
+            rig.app.dispatch(Command::HidePane(PaneId::VECTOR));
+            assert!(!checked(&rig), "none shown: off");
+            rig.click(rig.rect(5).center());
+            assert_eq!(shown_of(&rig.app, Pane::Vector), [0], "the diagram again, no new one");
+            assert_eq!(rig.app.pane_ids(Pane::Vector).len(), 1);
+            assert!(checked(&rig));
+        });
+    }
+
+    /// Review of #426, Important 1: in an auto-hidden group (the button never checks there) a click still adds a
+    /// diagram while one of the type is shown, and slides the group out; with none shown it shows the type's diagram
+    /// and slides the group out with it.
+    #[test]
+    fn the_button_works_for_an_auto_hidden_group() {
+        let _g = i18n::isolate();
+        let mut app = demo_app();
+        let host = app.docks.host(PaneId::VECTOR);
+        app.docks[host].pin();
+        assert!(app.docks[host].auto_hidden() && !app.pane_checked(Pane::Vector), "pinned: the look is off");
+        for n in 2..=4 {
+            app.dispatch(Command::DiagramButton(Pane::Vector));
+            assert_eq!(app.pane_ids(Pane::Vector).len(), n, "a click adds one");
+        }
+        assert!(app.docks[app.docks.host(PaneId::VECTOR)].show_requested(), "the group slides out");
+        assert_eq!(shown_of(&app, Pane::Vector), [0, 1, 2, 3]);
+        // None shown: the click shows the diagram and slides the group out.
+        let mut app = demo_app();
+        let host = app.docks.host(PaneId::VECTOR);
+        app.docks[host].pin();
+        app.dispatch(Command::HidePane(PaneId::VECTOR));
+        app.docks[host].hide();
+        app.dispatch(Command::DiagramButton(Pane::Vector));
+        assert_eq!(shown_of(&app, Pane::Vector), [0]);
+        assert_eq!(app.pane_ids(Pane::Vector).len(), 1, "shown, not added");
+        assert!(app.docks[host].show_requested() && app.panes.active == PaneId::VECTOR);
+    }
+
+    /// #426: no ▾ under the diagram buttons: the button is the whole control, a click just under it does nothing.
+    #[test]
+    fn there_is_no_arrow_under_a_diagram_button() {
+        let _g = i18n::isolate();
+        crate::dpi::with_zoom(1.0, || {
+            let mut rig = Rig::new(demo_app(), 1920.0);
+            for n in [5u8, 6, 7, 8] {
+                let r = rig.rect(n);
+                assert_eq!(r.height(), s(items::BIG.1), "button {n}");
+                let got = rig.click(egui::pos2(r.center().x, r.bottom() + s(4.0)));
+                assert!(got.is_empty(), "button {n}: nothing under it, got {got:?}");
+            }
+            assert_eq!(rig.app.pane_ids(Pane::Vector).len(), 1);
+            assert!(rig.ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("fv_ribbon_more", 0u8)))).is_none());
+        });
+    }
+
+    /// #426: the copy a button adds is clean — the program's default options, view and characteristics, no channel
+    /// chosen for any record, the visors followed — whatever the first diagram has been set to.
+    #[test]
+    fn a_new_copy_is_clean_not_a_copy_of_the_first() {
+        let _g = i18n::isolate();
+        for kind in [Pane::Vector, Pane::Circle, Pane::Differential, Pane::Frequency] {
+            let mut app = demo_app();
+            let first = PaneId::first(kind);
+            // The first diagram, set up away from every default.
+            {
+                let i = &mut app.insts[first];
+                i.opts.vec_radians = true;
+                i.opts.vec_direction_only = true;
+                i.opts.circle_readout = 2;
+                i.opts.circle_between_cursors = true;
+                i.opts.diff_between = true;
+                i.opts.freq_periods = 3;
+                i.opts.freq_percent = false;
+                i.view.z = 2.5;
+                i.visor = crate::diaginst::VisorChoice::One(2);
+            }
+            let d = app.active_doc_mut().unwrap();
+            d.chans.iter_mut().for_each(|c| (c.on_vector, c.on_freq, c.on_circle) = (true, true, true));
+            let copy = app.add_copy(kind);
+            let (a, b) = (&app.insts[first], &app.insts[copy]);
+            assert_eq!(b.opts, crate::diaginst::DiagOpts::default(), "{kind:?}: default options");
+            assert_eq!(b.view, crate::diagram::PlaneView { initial_pending: kind == Pane::Differential, ..Default::default() }, "{kind:?}: default view");
+            assert_eq!(b.visor, crate::diaginst::VisorChoice::Follow, "{kind:?}");
+            assert_ne!(a.opts, b.opts, "{kind:?}: the first was changed");
+            assert_eq!(b.chars.as_ref().map(|c| (c.block_idx, c.chars.len(), c.selected_char)), a.chars.as_ref().map(|_| (0, 0, None)), "{kind:?}: «Нет» and no state");
+            let shown = app.shown(copy).unwrap();
+            let d = app.active_doc().unwrap();
+            assert!(d.chans.len() > 1);
+            assert!((0..d.osc.analog.len()).all(|i| !shown.analog(i)), "{kind:?}: no channel chosen");
+            assert!((0..d.computed.len()).all(|j| !shown.computed(j)));
+            assert!(shown.rx_pairs().is_empty() && shown.dif_pairs().is_empty(), "{kind:?}: no pairs");
+            // A record the copy has no choice for yet is clean for it too.
+            app.insts[copy].chans.clear();
+            let shown = app.shown(copy).unwrap();
+            let d = app.active_doc().unwrap();
+            assert!((0..d.osc.analog.len()).all(|i| !shown.analog(i)) && (0..d.computed.len()).all(|j| !shown.computed(j)), "{kind:?}: no entry, nothing shown");
+            let first_shown = app.shown(first).unwrap();
+            assert!(kind == Pane::Differential || (0..d.osc.analog.len()).any(|i| first_shown.analog(i)), "{kind:?}: the first still shows the record's");
+        }
+    }
+
+    /// #426 (further answers): the numbers of a type are always 1…N. A new diagram takes N + 1; a closed one's
+    /// later diagrams move down one number, and their names follow («… 3» is «… 2» now).
+    #[test]
+    fn numbers_are_always_one_to_n() {
+        for (lang, n2, n3, n4) in [("uk", "Кругова діаграма 2", "Кругова діаграма 3", "Кругова діаграма 4"), ("en", "Circle diagram 2", "Circle diagram 3", "Circle diagram 4")] {
+            let _g = i18n::isolate();
+            assert!(i18n::set_language(lang));
+            let mut app = demo_app();
+            let nums = |app: &App| app.pane_ids(Pane::Circle).iter().map(|p| p.n).collect::<Vec<_>>();
+            let uids = |app: &App| app.pane_ids(Pane::Circle).iter().map(|&p| app.insts[p].uid).collect::<Vec<_>>();
+            // The demo shows the circle diagram: each click adds one.
+            for _ in 0..2 {
+                app.dispatch(Command::DiagramButton(Pane::Circle));
+            }
+            assert_eq!(nums(&app), [0, 1, 2], "{lang}");
+            let [two, three] = [PaneId { kind: Pane::Circle, n: 1 }, PaneId { kind: Pane::Circle, n: 2 }];
+            assert_eq!([crate::views::pane_name(two), crate::views::pane_name(three)], [n2, n3]);
+            let [u1, _, u3] = uids(&app)[..] else { panic!() };
+            app.dispatch(Command::RemoveDiagram(two));
+            assert_eq!(nums(&app), [0, 1], "{lang}: no gap");
+            assert_eq!(uids(&app), [u1, u3], "{lang}: «… 3» is «… 2» now");
+            app.dispatch(Command::DiagramButton(Pane::Circle));
+            assert_eq!(nums(&app), [0, 1, 2], "{lang}: N + 1");
+            assert_ne!(uids(&app)[2], u3, "{lang}: a new diagram");
+            app.dispatch(Command::DiagramButton(Pane::Circle));
+            assert_eq!(crate::views::pane_name(PaneId { kind: Pane::Circle, n: 3 }), n4);
+            // №1 closed: every other one moves down.
+            let before = uids(&app);
+            app.dispatch(Command::RemoveDiagram(PaneId::CIRCLE));
+            assert_eq!((nums(&app), uids(&app)), (vec![0, 1, 2], before[1..].to_vec()), "{lang}");
+            // Another type has its own numbers.
+            app.dispatch(Command::DiagramButton(Pane::Frequency));
+            assert_eq!(app.pane_ids(Pane::Frequency).iter().map(|p| p.n).collect::<Vec<_>>(), [0, 1]);
+            // The type's only diagram never goes.
+            app.dispatch(Command::RemoveDiagram(PaneId::DIFFERENTIAL));
+            assert_eq!(app.pane_ids(Pane::Differential), [PaneId::DIFFERENTIAL]);
+        }
+    }
+
+    /// #426: the narrow ribbon's «Діаграми» drop-down holds the same four buttons with the same rule, and no strip
+    /// or «+ one more» button is left behind.
+    #[test]
+    fn the_narrow_drop_down_has_the_same_buttons_and_rule() {
+        let _g = i18n::isolate();
+        crate::dpi::with_zoom(1.0, || {
+            let w = items::total_width(&items::groups(), &[false; 5]) - 1.0;
+            let mut rig = Rig::new(demo_app(), w);
+            assert!(recorded(&rig.ctx, 5).is_none(), "collapsed");
+            let groups = items::groups();
+            let starts = items::starts(&groups, &[false, true, false, false, false]);
+            let open = egui::pos2(starts[1] + 41.0, caption_h() + 1.0 + items::BAND_TOP + 47.0);
+            for (n, kind) in [(5u8, Pane::Vector), (6, Pane::Frequency), (7, Pane::Circle), (8, Pane::Differential)] {
+                rig.click(open);
+                assert_eq!(rig.rect(n).height(), s(items::BIG.1), "{kind:?}: a plain big button, nothing under it");
+                let got = rig.click(rig.rect(n).center());
+                assert_eq!(got, [Command::DiagramButton(kind)]);
+                assert_eq!(rig.app.pane_ids(kind).len(), 2, "{kind:?}: shown, so one more");
+                assert!(!rig.ctx.memory(|m| m.any_popup_open()), "{kind:?}: the popup closed, nothing stays");
+            }
+            // The rule on a hidden type: the first diagram.
+            rig.app.dispatch(Command::HidePane(PaneId::FREQUENCY));
+            rig.app.dispatch(Command::HidePane(PaneId { kind: Pane::Frequency, n: 1 }));
+            rig.click(open);
+            rig.click(rig.rect(6).center());
+            assert_eq!(shown_of(&rig.app, Pane::Frequency), [0]);
+        });
     }
 }

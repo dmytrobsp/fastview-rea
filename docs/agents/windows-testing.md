@@ -27,7 +27,8 @@ FV_CLONE=… FV_PURPOSE=… tools/vm/clone.sh rm          # always, when done �
   and wait (a bounded wait) rather than fail.
 - **Run options**: `FV_FRESH=1` drops the saved state first (a first run); `FV_NOMAX=1` leaves the window as first
   shown (otherwise maximised first); record `-` opens none. Keys: `CLICK` / `RCLICK` / `DCLICK` / `DRAG` / `MOVE` /
-  `WHEEL` / `SIZE` / `CLOSE` / `SHOT` / `WINS` / `CURSOR` and SendKeys text, 1.5 s apart.
+  `WHEEL` / `SIZE` / `CLOSE` / `SHOT` / `WINS` / `CURSOR` and SendKeys text, 1.5 s apart; the right / middle button's
+  drags `RDRAG` / `MDRAG` (and `RHOLD` ... `RUP`). The full list is in `tools/vm/keys.ps1`'s header.
 - **Other files**: `push SRC DST`, `pull SRC DST`, `exec CMD` (no desktop), `desk CMD` (in the desktop session; no
   stdout — write to a file and `pull` it).
 - **Loops**: the claim tool reads stdin; close it (`</dev/null`) for every call inside a loop.
@@ -149,6 +150,17 @@ remaining time in the watermark; in a clone `cscript //nologo %windir%\system32\
 date). After that Windows warns and may shut down hourly. Renewal is a **new base**: run `hyperv-base.ps1` again (the
 same command; it refuses an existing name, so build under a new `-Name` and set `FV_BASE`, or remove the old base
 first; a failed build removes what it made, the VM's empty `Virtual Machines` folder included; `-KeepOnFail` keeps it for a look and prints the commands that remove it), then delete the old base's disk once no clone depends on it (`Get-VHD` of a clone shows its parent).
+
+### Ours' switches for the outside diagram windows (#156)
+
+Read once at start from the environment (set them in a clone with `exec 'setx NAME value'`: the next `run` sees them;
+`setx NAME 0` turns any of them off): `FV_OUTSIDE_LOG=<file>` a
+trace (windows made, the subclass's events, the outside windows' input, a drag taking a group out, a
+move loop ending on a marker, channels dropped outside, the frame times and the last pass's repaint causes every 5 s);
+`FV_OUTSIDE_BENCH=1` continuous repaint (frame times); `FV_OUTSIDE_FAIL=1` the first outside window's creation refused
+(the creation guard); `FV_OUTSIDE_STRESS=n` n out / back and n hide / show cycles of the vector group, with the
+language switched and the process's handles, USER / GDI objects and private bytes logged before and after. The keys
+of `run` have `WINSX` / `WIN` / `TASKBAR` / `TBCLICK` / `SLEEP` for these checks (`keys.ps1`'s header).
 
 ## What a clone is
 

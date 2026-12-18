@@ -210,6 +210,27 @@ pub struct Preview {
 }
 
 impl Preview {
+    /// Diagram `gone` has gone and its type's later diagrams moved down one number (#426): each page names its
+    /// diagram's new number, `gone`'s page goes; the pages are laid out again.
+    pub fn renumber(&mut self, gone: crate::app::PaneId) {
+        use crate::printout::PageKind;
+        self.job.pages = self.job.pages.iter().filter_map(|&k| match k {
+            PageKind::Diagram(p) => p.renumbered(gone).map(PageKind::Diagram),
+            k => Some(k),
+        }).collect();
+        let n = self.job.pages.len();
+        self.tex = vec![None; n];
+        self.sheets = vec![None; n];
+        self.cur = self.cur.min(n.saturating_sub(1));
+    }
+
+    /// Tests: a preview of `job` on its first page.
+    #[cfg(test)]
+    pub fn for_test(job: Job) -> Preview {
+        let n = job.pages.len();
+        Preview { job, tex: vec![None; n], sheets: vec![None; n], cur: 0, two: false, zoom: 0, cmd: None }
+    }
+
     pub fn pages(&self) -> usize {
         self.job.pages.len().max(1)
     }
@@ -1894,7 +1915,7 @@ mod tests {
         app.dispatch(Command::PrintPreview);
         app.run_posted_now();
         let pv = app.print.preview.as_ref().expect("the preview opens");
-        assert_eq!(pv.job.pages.last(), Some(&PageKind::Diagram(crate::app::Pane::Vector)));
+        assert_eq!(pv.job.pages.last(), Some(&PageKind::Diagram(crate::app::PaneId::VECTOR)));
         assert_eq!(pv.two, pv.job.pages.len() >= 2);
         frame(&ctx, &mut app, vec![]);
         let pv = app.print.preview.as_ref().unwrap();

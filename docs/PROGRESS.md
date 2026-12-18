@@ -4,7 +4,7 @@ The current state, in short. This page is rewritten when things change, never ap
 What happened before is in the milestones' ledgers ([milestones/](milestones/README.md)), the record of the original
 ([original/](original/README.md)), [history/](history/) and `git log`.
 
-Last rewritten: 2026-12-14 (CASTOR 0.8.0 released; no milestone open).
+Last rewritten: 2026-12-16 (CASTOR 0.8.0 released; milestone 0.9.0 in flight).
 
 ## Latest release
 
@@ -33,8 +33,13 @@ Last rewritten: 2026-12-14 (CASTOR 0.8.0 released; no milestone open).
 
 ## In flight
 
-- No milestone is open. The next one is proposed to the maintainer from the topics below; nothing is created on GitHub
-  until they agree.
+- **Milestone 0.9.0** ([plan and ledger](milestones/0.9.0.md), branch `milestone/0.9.0`): the maintainer's requests after
+  0.8.0 and #156. Done on the branch: the horizontal visors and level lines on computed channels (#405), the flat record
+  tab strip and no frame round the channel area (#406, #407), the name up to its value and the discrete bar in the
+  curve colour (#408, #409), the edge strip fitted to its buttons (#418), several diagrams of one type with their own
+  settings, and diagram windows outside the main window on Windows ([design](design/2026-12-14-floating-diagrams.md),
+  #156). Left before the merge: the final review, the maintainer's look on real monitors (vsync with windows outside,
+  mixed display scales, an Intel GPU), then the merge and the release, by the maintainer's word.
 - The repository rename to `castor` is the owner's action (our account has no admin right); the old-name links that
   remain after it are #388.
 
@@ -48,10 +53,12 @@ Last rewritten: 2026-12-14 (CASTOR 0.8.0 released; no milestone open).
 - **Small follow-ups:** language files that let translators reorder the parts of composed messages (#375); fitting the
   channel header's stat labels to the real name column (#371); printing diagram pages independently of the display scale
   (#370); whole-pixel line widths at fractional scaling off Windows (#383); undo for lane heights, lane order and the
-  panel width (#394); a drag left waiting when a tab is switched by a right-click mid-drag (#396); the scroll bar's
+  panel width (#394); undo / redo bringing back a level or area comment dropped with its channel (#414); a sign of the hidden
+  buttons of a windowed edge strip (#420); a drag left waiting when a tab is switched by a right-click mid-drag (#396); the scroll bar's
   context menu following the group, not the document (#401).
-- **Then, in the maintainer's order:** floating panes and diagrams as real windows (#156, with #209 and #211 folded in;
-  size:l, design first; it also carries #290's top-appbar menu case); anti-aliased waveforms keeping every sample exact
+- **Then, in the maintainer's order:** what #156 left: panes other than the diagrams as real windows, diagram
+  windows outside the main window on Linux and macOS (0.9.0 did the diagrams, on Windows only), and the menu cases of
+  #209, #211 and #290 that were folded into it (check each against 0.9.0 first); anti-aliased waveforms keeping every sample exact
   (#89).
 - **Also in `later`:** the coefficients grid's Ctrl+A / Delete / copy-paste (#286), the finder's shell namespace and
   icons (#39).

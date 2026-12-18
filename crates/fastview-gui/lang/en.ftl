@@ -116,25 +116,25 @@ tip-save-desc = Save the active record to its file.
 tip-vector-title = Vector diagram
 
 # Tooltip sentence: Vector diagram.
-tip-vector-desc = Show or hide the vector diagram.
+tip-vector-desc = Show the vector diagram; each further click adds another one.
 
 # Tooltip title: Frequency diagram.
 tip-frequency-title = Frequency diagram
 
 # Tooltip sentence: Frequency diagram.
-tip-frequency-desc = Show or hide the frequency diagram.
+tip-frequency-desc = Show the frequency diagram; each further click adds another one.
 
 # Tooltip title: R/X diagram.
 tip-rx-title = R/X diagram
 
 # Tooltip sentence: R/X diagram.
-tip-rx-desc = Show or hide the impedance (R/X) diagram.
+tip-rx-desc = Show the impedance (R/X) diagram; each further click adds another one.
 
 # Tooltip title: Differential diagram.
 tip-differential-title = Differential diagram
 
 # Tooltip sentence: Differential diagram.
-tip-differential-desc = Show or hide the differential characteristic.
+tip-differential-desc = Show the differential characteristic; each further click adds another one.
 
 # Tooltip title: Channels.
 tip-channels-title = Channels
@@ -906,6 +906,11 @@ diag-angle-ref = Angle reference
 diag-dir-only = Direction only
 
 diag-settings = Settings
+
+# The diagram's context menu: the submenu that chooses the visors the diagram reads, and its first item (the
+# record's own visors, the default).
+diag-visors = Visors
+diag-visors-record = Record's visors
 
 # Tooltips of the diagram toolbars (the first line of a tooltip is the longer description).
 dtool-channels = Channel setup

@@ -109,6 +109,12 @@ impl Store {
     }
 
     pub fn save(&self) {
+        #[cfg(test)]
+        SAVES.with(|c| c.set(c.get() + 1));
+        // Tests count the saves and never write the user's settings file.
+        if cfg!(test) {
+            return;
+        }
         if let Some(p) = config_file() {
             if let Some(dir) = p.parent() {
                 let _ = std::fs::create_dir_all(dir);
@@ -116,6 +122,12 @@ impl Store {
             let _ = std::fs::write(p, self.serialize());
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// [`Store::save`] calls on this thread.
+    pub static SAVES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]

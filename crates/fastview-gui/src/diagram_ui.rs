@@ -7,10 +7,11 @@
 //! frequency settings dialog 353. Painted with egui's painter: no free pan,
 //! box zoom or egui legend — only the original's (z, ox, oy) model.
 
-use crate::app::{App, ChanKey, Doc};
+use crate::app::{App, ChanKey, Doc, Pane, PaneId};
+use crate::diaginst::{Shown, VisorChoice};
 use crate::i18n::{tr, tr_args};
 use crate::diagram::{self as dg, ChanPair, DiagCmd, MenuChan, PlaneView, WheelAct};
-use crate::popmenu::{self, Entry, PopMenu};
+use crate::popmenu::{self, Entry, Mark, PopMenu};
 use crate::oscgeom::PixelLines;
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 use fvb_core::geom::Shape;
@@ -25,6 +26,18 @@ pub enum Window {
     Freq,
 }
 
+impl Window {
+    /// The window of a diagram type.
+    pub fn of(kind: Pane) -> Window {
+        match kind {
+            Pane::Vector => Window::Vector,
+            Pane::Circle => Window::Circle,
+            Pane::Differential => Window::Diff,
+            Pane::Frequency => Window::Freq,
+        }
+    }
+}
+
 /// Which menu is open: the whole context menu, or one submenu popped from
 /// a toolbar drop-down (33014 / 33010 Каналы, 33011 Отсчет углов).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,9 +49,32 @@ pub enum MenuKind {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OpenMenu {
-    pub win: Window,
+    /// The pane whose menu it is.
+    pub pane: PaneId,
     pub kind: MenuKind,
     pub pm: PopMenu,
+}
+
+impl OpenMenu {
+    /// The window of its pane's type.
+    pub fn win(&self) -> Window {
+        Window::of(self.pane.kind)
+    }
+}
+
+/// What a plane's mouse drags carry between frames (#424).
+#[derive(Debug, Clone, Copy, Default)]
+struct PlaneDrag {
+    /// Where the right button went down while a zoom rectangle is being drawn.
+    start: Option<Pos2>,
+    /// The pointer has gone past the click distance: it is a drag, and its rectangle is drawn.
+    active: bool,
+    /// Esc was pressed: the rectangle is dropped, the release zooms nothing.
+    cancelled: bool,
+    /// Where the middle button's drag last saw the pointer.
+    mid: Option<Pos2>,
+    /// The middle drag's pointer movement not yet worth a whole cell.
+    pan: Vec2,
 }
 
 /// What the last paint of a plane measured, for the toolbar's zoom / pan
@@ -57,9 +93,28 @@ pub struct PlaneGeom {
     /// (`InflateRect(−8, −16)`, `0x437a2f`–`0x437a37`) — not the painted
     /// plane.
     pub gate: (i32, i32),
+    /// Where the paint put the plane: `None` on a geometry made up for a command.
+    pub map: Option<PlaneMap>,
+    /// What the plane's unzoomed view could show, for the pan limits of a zoomed one (diff-pan).
+    pub unzoomed: Option<dg::Unzoomed>,
+}
+
+/// How a paint mapped the plane to the screen: the grid's frame, the origin and each scale's units per cell and
+/// pixels per unit (Ω, power).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlaneMap {
+    pub frame: Rect,
+    pub origin: Pos2,
+    pub upc: [f64; 2],
+    pub ppu: [Option<f64>; 2],
 }
 
 impl PlaneGeom {
+    /// The pan limits of `view` on this geometry ([`dg::pan_limits`]), x then y.
+    fn limits(&self, view: &PlaneView) -> (i32, i32) {
+        dg::pan_limits(view.z, self.pan, &view.scale(self.w, self.h, self.max, 1.0), self.unzoomed)
+    }
+
     /// The gate's Ω pixels per unit at zoom `z`.
     fn ppu_at(&self, z: f64) -> Option<f64> {
         dg::plane_scale(self.gate.0, self.gate.1, z, self.max).ppu[0]
@@ -69,6 +124,8 @@ impl PlaneGeom {
 /// DIALOG 554 (ChanPairDlg): the pair list being edited.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PairDialog {
+    /// The pane that opened it.
+    pub pane: PaneId,
     pub diff: bool,
     pub pairs: Vec<ChanPair>,
     pub a: Option<String>,
@@ -82,6 +139,8 @@ pub struct PairDialog {
 /// DIALOG 353 «Настройки частотной диаграммы».
 #[derive(Debug, Clone, PartialEq)]
 pub struct FreqDialog {
+    /// The pane that opened it.
+    pub pane: PaneId,
     pub percent: bool,
     pub use_rms: bool,
     /// The two int edits as typed (0x3fe NumHarmonics, 0x401 NumPeriods).
@@ -122,45 +181,15 @@ pub fn freq_exchange_field(periods: &str, harmonics: &str, n: usize, r: f64, f: 
     Ok((p, h))
 }
 
+/// The diagram windows' menus and dialogs (each diagram's own state is its [`crate::diaginst::DiagramInst`]).
+#[derive(Default)]
 pub struct DiagState {
-    pub circle: PlaneView,
-    pub diff: PlaneView,
-    /// The differential window's own options (`Diff Chart`): SightsOnly,
-    /// ShowOffCharacteristics (on), ViewChannelType (boolean).
-    pub diff_between: bool,
-    pub diff_show_reset: bool,
-    pub diff_values: bool,
-    pub geom: [Option<PlaneGeom>; 2],
-    /// The circle / differential panes' toolbars: a wheel over one reaches
-    /// the plane (the pane's window procedure `0x436220` posts every
-    /// WM_MOUSEWHEEL on to its diagram window; the toolbar has no wheel
-    /// handler, so Windows hands its wheel to the pane).
-    pub toolbar: [Option<Rect>; 2],
     pub menu: Option<OpenMenu>,
     pub serial: u64,
     /// A press that dismissed a menu is swallowed until the buttons are up.
     pub menu_eat: bool,
     pub pair_dlg: Option<PairDialog>,
     pub freq_dlg: Option<FreqDialog>,
-}
-
-impl Default for DiagState {
-    fn default() -> Self {
-        DiagState {
-            circle: PlaneView::default(),
-            diff: PlaneView { initial_pending: true, ..Default::default() },
-            diff_between: false,
-            diff_show_reset: true,
-            diff_values: false,
-            geom: [None, None],
-            toolbar: [None, None],
-            menu: None,
-            serial: 0,
-            menu_eat: false,
-            pair_dlg: None,
-            freq_dlg: None,
-        }
-    }
 }
 
 const MENU_ID: &str = "fv_diag_menu";
@@ -304,6 +333,25 @@ fn g_si(v: f64) -> (String, &'static str) {
     (fvb_core::views::fmt_g(s), p)
 }
 
+/// A number of a plane a zoom rectangle left (#424), whose scale `step` (units per cell) need not be round: to three
+/// significant digits of the step (1.37 for 1.3715…; the edges to the same decimals, 12.33), trailing zeros dropped,
+/// never in exponent form, no «-0».
+pub(crate) fn fit_num(v: f64, step: f64) -> String {
+    if !v.is_finite() {
+        return fvb_core::views::fmt_g(v);
+    }
+    let mag = if step.is_finite() && step != 0.0 { step.abs().log10().floor() } else { 0.0 };
+    let d = (2.0 - mag).clamp(0.0, 15.0) as usize;
+    let mut t = format!("{v:.d$}");
+    if t.contains('.') {
+        t = t.trim_end_matches('0').trim_end_matches('.').to_string();
+    }
+    if t == "-0" {
+        t = "0".into();
+    }
+    t
+}
+
 /// A channel of the active document as the diagrams list it: analog
 /// channels then computed ones (our computed channels stand for the
 /// original's appended analog channels).
@@ -370,6 +418,16 @@ fn chan_flag(d: &Doc, w: Window, c: &DChan) -> bool {
         (_, Some(j), Window::Vector) => d.computed[j].on_vector,
         (_, Some(j), Window::Circle) => d.computed[j].on_circle,
         (_, Some(j), Window::Freq) => d.computed[j].on_freq,
+        _ => false,
+    }
+}
+
+/// Whether a diagram shows a channel: the record's flag for the first diagram of its type, a copy's own choice
+/// for a copy.
+fn shown_flag(sh: &Shown, c: &DChan) -> bool {
+    match (c.analog, c.computed) {
+        (Some(i), _) => sh.analog(i),
+        (_, Some(j)) => sh.computed(j),
         _ => false,
     }
 }
@@ -469,10 +527,10 @@ pub(crate) fn pending_bins(d: &Doc, j: usize, pos: usize, periods: usize, k_max:
     fvb_core::freqcorr::spectrum(pending_corr(d, j), &c.pending_own, pos, d.osc.period_of(p.pasted.rate).max(2), periods, k_max, d.osc.harmonic1_gain)
 }
 
-fn circle_range(d: &Doc, between: bool) -> std::ops::RangeInclusive<usize> {
+fn circle_range(d: &Doc, between: bool, (k1, k2): (usize, usize)) -> std::ops::RangeInclusive<usize> {
     let len = d.osc.sample_count();
     let n = d.osc.samples_per_cycle().max(1);
-    let (a, b) = if between { (d.main_cursor.min(d.aux_cursor), d.main_cursor.max(d.aux_cursor)) } else { (n, len) };
+    let (a, b) = if between { (k1.min(k2), k1.max(k2)) } else { (n, len) };
     a.max(n).min(len)..=b.max(n).min(len)
 }
 
@@ -482,21 +540,22 @@ fn circle_range(d: &Doc, between: bool) -> std::ops::RangeInclusive<usize> {
 /// N..=len, or with «Диапазон между визирами» [min(c1,c2), max(c1,c2)]
 /// NOT raised to N — each bound only capped at the sample count — while
 /// the curves keep the circle's range.
-fn diff_scale_range(d: &Doc, between: bool) -> std::ops::RangeInclusive<usize> {
+fn diff_scale_range(d: &Doc, between: bool, (k1, k2): (usize, usize)) -> std::ops::RangeInclusive<usize> {
     let len = d.osc.sample_count();
     if !between {
-        return circle_range(d, false);
+        return circle_range(d, false, (k1, k2));
     }
-    let (a, b) = (d.main_cursor.min(d.aux_cursor), d.main_cursor.max(d.aux_cursor));
+    let (a, b) = (k1.min(k2), k1.max(k2));
     a.min(len)..=b.min(len)
 }
 
 /// The largest |value| of the enabled differential pairs over `range`
 /// (`0x444391`–`0x44441b`: NaN skipped, 0 past the values).
-fn diff_scale_max(d: &Doc, range: std::ops::RangeInclusive<usize>) -> f64 {
+fn diff_scale_max(sh: Shown, range: std::ops::RangeInclusive<usize>) -> f64 {
+    let d = sh.d;
     let len = d.osc.sample_count();
     let mut m = 0.0f64;
-    for p in d.dif_pairs.iter().filter(|p| p.on) {
+    for p in sh.dif_pairs().iter().filter(|p| p.on) {
         if let (Some((dif, _)), Some((tor, _))) = (inst_by_name(d, &p.a), inst_by_name(d, &p.b)) {
             for k in range.clone().filter(|&k| k < len) {
                 for v in [tor(k), dif(k)] {
@@ -518,18 +577,20 @@ fn finite_or_origin(p: [f64; 2]) -> [f64; 2] {
     }
 }
 
-fn plane_loci(d: &Doc, diff: bool, between: bool) -> Vec<Locus> {
+/// The loci of a plane as diagram `sh` shows the record.
+fn plane_loci(sh: Shown, diff: bool, between: bool) -> Vec<Locus> {
+    let d = sh.d;
     let mut out = Vec::new();
-    let range = circle_range(d, between);
+    let range = circle_range(d, between, sh.k);
     // The marks use the cursors as they are: past the values, the origin.
-    let (k1, k2) = (d.main_cursor, d.aux_cursor);
+    let (k1, k2) = sh.k;
     let len = d.osc.sample_count();
     // `0x426020`: 0 past the values or for NaN.
     let inst = |s: &dyn Fn(usize) -> f64, k: usize| if k < len { Some(s(k)).filter(|v| v.is_finite()).unwrap_or(0.0) } else { 0.0 };
     if diff {
         // `0x4457a0`: (Iторм, Iдиф) of every enabled pair, the same range
         // as the circle's, the Iдиф channel's colour, one scale.
-        for p in d.dif_pairs.iter().filter(|p| p.on) {
+        for p in sh.dif_pairs().iter().filter(|p| p.on) {
             if let (Some((dif, col)), Some((tor, _))) = (inst_by_name(d, &p.a), inst_by_name(d, &p.b)) {
                 let f = |k| [inst(&tor, k), inst(&dif, k)];
                 let pair_units = Some([shown_by_name(d, &p.a), shown_by_name(d, &p.b)]);
@@ -546,7 +607,7 @@ fn plane_loci(d: &Doc, diff: bool, between: bool) -> Vec<Locus> {
         out.push(Locus { name, unit, color, power, pts: range.clone().map(g).collect(), c1: f(k1), c2: f(k2), markers, pair_units: None });
     };
     for (i, ch) in d.osc.analog.iter().enumerate() {
-        if d.chans[i].on_circle {
+        if sh.analog(i) {
             // The phasor cache holds the values read through the shown factor (`0x428490`).
             let ph = &d.analysis.phasors[i];
             // The scale by the canonical unit, "" in ADC mode (→ power).
@@ -555,7 +616,7 @@ fn plane_loci(d: &Doc, diff: bool, between: bool) -> Vec<Locus> {
             push(ch.id.clone(), unit, d.chans[i].color, !dg::is_ohm(canon), true, &|k| ph.get(k).map_or([0.0, 0.0], |z| [z.re, z.im]));
         }
     }
-    for (j, c) in d.computed.iter().enumerate().filter(|(_, c)| c.on_circle) {
+    for (j, c) in d.computed.iter().enumerate().filter(|(j, _)| sh.computed(*j)) {
         let series = |k: usize| {
             if k >= len {
                 return [0.0, 0.0];
@@ -573,7 +634,7 @@ fn plane_loci(d: &Doc, diff: bool, between: bool) -> Vec<Locus> {
     }
     // R/X pairs: instantaneous values (`0x426020`: 0 past the values or
     // NaN, per coordinate), the Ω scale, the R channel's unit, no marks.
-    for p in d.rx_pairs.iter().filter(|p| p.on) {
+    for p in sh.rx_pairs().iter().filter(|p| p.on) {
         if let (Some((r, col)), Some((x, _))) = (inst_by_name(d, &p.a), inst_by_name(d, &p.b)) {
             push(p.legend_label(), shown_by_name(d, &p.a), col, false, false, &|k| [inst(&r, k), inst(&x, k)]);
         }
@@ -586,6 +647,9 @@ struct CharDraw {
     pal: usize,
     op: Vec<Shape>,
     rs: Vec<Shape>,
+    /// Its index in the block, and whether it has circles or ellipses (built again finer in a fitted view).
+    ci: usize,
+    curves: bool,
 }
 
 /// Paint one region: even-odd fill (alpha 50) clipped to the region, then
@@ -603,10 +667,16 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
         }
         return;
     }
-    let (y0, y1) = (clip.top().floor() as i32 - 1, clip.bottom().ceil() as i32 + 1);
     // The frame's pen: a square of whole pixels at the display scale (one pixel at 100 % and on paper).
     let pen = ds(1.0);
-    let spans = dg::scanline_spans(rings, y0, y1);
+    // The rows the spans are computed on reach past the clip by the pen and a row, so that the first and last rows' synthetic
+    // edge (a region cut off by the rows' range, not by its own border) never lands inside the clip.
+    let pad = pen.ceil() as i32 + 1;
+    let (y0, y1) = (clip.top().floor() as i32 - pad, clip.bottom().ceil() as i32 + pad);
+    // The same across: a span is cut that far past the clip, so a region far wider than the plot (a deep zoom, #424)
+    // costs the plot's width per row, not its own; the cut's synthetic edge stays outside the clip.
+    let (x0, x1) = (clip.left().floor() - pad as f32, clip.right().ceil() + pad as f32);
+    let spans: Vec<(i32, f32, f32)> = dg::scanline_spans(rings, y0, y1).into_iter().filter_map(|(y, a, b)| (b.min(x1) > a.max(x0)).then_some((y, a.max(x0), b.min(x1)))).collect();
     if let Some(fc) = fill {
         let mut mesh = egui::Mesh::default();
         for (y, a, b) in dg::region_runs(&spans) {
@@ -625,6 +695,41 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
         }
     }
     p.add(egui::Shape::mesh(mesh));
+}
+
+/// How one of the plane's texts — an edge label or the scale's value — is written (diff-pan, 0.9.0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EdgeFit {
+    Full,
+    /// The value alone, without the axis name and unit the first label already gives.
+    Short,
+    Hidden,
+}
+
+/// How a text fits among the texts already placed (`taken`): in full when its box lies within `across` (the grid's
+/// left and right, half a point of slack) and keeps `gap` clear of all of them, else as its value alone when that does,
+/// else not at all — so the plane's texts never overlap (a narrow plot with long values ran the two Ires labels into
+/// each other) nor run out of the grid (a narrow circle plane's).
+fn edge_fit(taken: &[Rect], across: (f32, f32), full: Rect, short: Rect, gap: f32) -> EdgeFit {
+    let clear = |r: Rect| r.min.x >= across.0 - 0.5 && r.max.x <= across.1 + 0.5 && taken.iter().all(|t| !t.expand(gap).intersects(r));
+    if clear(full) {
+        EdgeFit::Full
+    } else if clear(short) {
+        EdgeFit::Short
+    } else {
+        EdgeFit::Hidden
+    }
+}
+
+/// The area the plot's shapes may cover: the pixels inside the frame's four lines as they are really drawn. The pen
+/// is `pen` wide (the one in use: 1 device pixel to 2 on screen at 165 %, ⌊2s/3⌋ on paper) and `px_snap`ped as the lines
+/// are; the right and bottom lines lie `edge` (one device pixel) in, as GDI's Rectangle leaves its edges out. Within the client.
+fn plot_clip(frame: Rect, client: Rect, pen: f32, ppp: f32, edge: f32) -> Rect {
+    let snap = |v: f32| crate::oscgeom::px_snap(ppp, v, pen);
+    let half = pen / 2.0;
+    let min = Pos2::new(snap(frame.left()) + half, snap(frame.top()) + half);
+    let max = Pos2::new(snap(frame.right() - edge) - half, snap(frame.bottom() - edge) - half);
+    Rect::from_min_max(min, max).intersect(client)
 }
 
 fn dotted(p: &egui::Painter, a: Pos2, b: Pos2, color: Color32, width: f32) {
@@ -830,26 +935,26 @@ fn tip2(desc: &str, title: &str) -> String {
 }
 
 impl App {
-    fn plane_opts(&self, diff: bool) -> (bool, bool, u8) {
-        if diff {
-            (self.diag.diff_between, self.diag.diff_show_reset, u8::from(self.diag.diff_values))
+    /// A plane's (between cursors, reset shown, readout) options.
+    fn plane_opts(&self, pane: PaneId) -> (bool, bool, u8) {
+        let o = self.opts(pane);
+        if pane.kind == Pane::Differential {
+            (o.diff_between, o.diff_show_reset, u8::from(o.diff_values))
         } else {
-            (self.circle_between_cursors, self.show_reset, self.circle_readout)
+            (o.circle_between_cursors, o.circle_show_reset, o.circle_readout)
         }
     }
 
-    fn plane_view(&mut self, diff: bool) -> &mut PlaneView {
-        if diff {
-            &mut self.diag.diff
-        } else {
-            &mut self.diag.circle
-        }
+    fn plane_view(&mut self, pane: PaneId) -> &mut PlaneView {
+        &mut self.insts[pane].view
     }
 
-    /// The buttons of TOOLBAR 550 / 552 / 553, top to bottom; `None` marks a
+    /// The buttons of TOOLBAR 550 / 552 / 553 of `pane`, top to bottom; `None` marks a
     /// separator.
-    fn toolbar_buttons(&self, w: Window) -> Vec<Option<ToolButton>> {
+    fn toolbar_buttons(&self, pane: PaneId) -> Vec<Option<ToolButton>> {
+        let w = Window::of(pane.kind);
         let diff = w == Window::Diff;
+        let o = self.opts(pane);
         match w {
             // 33012 / 33013 (`0x48f490` / `0x48f4f0`): enabled with a
             // document, checked only with one and the flag.
@@ -861,12 +966,12 @@ impl App {
                     None,
                     Some((Tool::Angles, tip2("diag-angle-ref", "diag-angle-ref"), DiagCmd::AngleMenu, None)),
                     None,
-                    Some((Tool::Values, tip2("diag-show-polar", "diag-show-polar"), DiagCmd::ShowValues, Some(doc && self.vec_show_values))),
-                    Some((Tool::Direction, tip2("dtool-dir-only", "diag-dir-only"), DiagCmd::DirectionOnly, Some(doc && self.vec_direction_only))),
+                    Some((Tool::Values, tip2("diag-show-polar", "diag-show-polar"), DiagCmd::ShowValues, Some(doc && o.vec_show_values))),
+                    Some((Tool::Direction, tip2("dtool-dir-only", "diag-dir-only"), DiagCmd::DirectionOnly, Some(doc && o.vec_direction_only))),
                 ]
             }
             Window::Circle | Window::Diff => {
-                let (between, reset, readout) = self.plane_opts(diff);
+                let (between, reset, readout) = self.plane_opts(pane);
                 let mut v = vec![
                     // 33014 … 33025, 33028.
                     Some((Tool::Channels, tip2("dtool-channels", "diag-channels"), DiagCmd::ChannelsMenu, None)),
@@ -902,15 +1007,16 @@ impl App {
 
     /// The pane's vertical toolbar on its right edge (`0x436270`), 16×16
     /// buttons. Call before the window's contents.
-    pub fn pane_toolbar(&mut self, ui: &mut egui::Ui, w: Window) {
-        let buttons = self.toolbar_buttons(w);
+    pub fn pane_toolbar(&mut self, ui: &mut egui::Ui, pane: PaneId) {
+        let w = Window::of(pane.kind);
+        let buttons = self.toolbar_buttons(pane);
         let doc = self.active_doc().is_some();
         let mut fire = None;
         // A 24 px strip, flat `window`.
         // At > 100 % its images stretched (`dpi::img`), the buttons and the
         // strip with them (VM, 150 %: 30 px buttons).
         let side = crate::dpi::img(16.0) + 6.0;
-        let bar = egui::SidePanel::right(egui::Id::new(("pane_toolbar", w as u8))).resizable(false).show_separator_line(false).frame(egui::Frame::none()).exact_width(side + 2.0).show_inside(ui, |ui| {
+        let bar = egui::SidePanel::right(egui::Id::new(("pane_toolbar", self.insts[pane].uid))).resizable(false).show_separator_line(false).frame(egui::Frame::none()).exact_width(side + 2.0).show_inside(ui, |ui| {
             let r = ui.max_rect();
             ui.painter().rect_filled(r, 0.0, crate::theme::WINDOW);
             // CMFCToolBar's vertical layout (VM): 22 px buttons touching,
@@ -952,90 +1058,138 @@ impl App {
                 }
             }
         });
-        match w {
-            Window::Circle => self.diag.toolbar[0] = Some(bar.response.rect),
-            Window::Diff => self.diag.toolbar[1] = Some(bar.response.rect),
-            _ => {}
-        }
+        self.insts[pane].toolbar = Some(bar.response.rect);
         if let Some(c) = fire {
             let at = ui.ctx().pointer_latest_pos().unwrap_or_default();
-            self.diag_cmd(w, c, at);
+            let serial = self.diag.serial;
+            self.diag_cmd(pane, c, at);
+            if self.diag.serial != serial {
+                if popmenu::click_ends_pass(ui.ctx()) {
+                    self.diag_menu_opened_in(ui.ctx().cumulative_pass_nr());
+                } else {
+                    self.diag.menu = None;
+                }
+            }
         }
     }
 
-    pub(crate) fn open_diag_menu(&mut self, win: Window, kind: MenuKind, pos: Pos2) {
+    pub(crate) fn open_diag_menu(&mut self, pane: PaneId, kind: MenuKind, pos: Pos2) {
         self.diag.serial += 1;
-        self.diag.menu = Some(OpenMenu { win, kind, pm: PopMenu::new(self.diag.serial, pos) });
+        self.diag.menu = Some(OpenMenu { pane, kind, pm: PopMenu::new(self.diag.serial, pos) });
     }
 
-    fn menu_chans(&self, w: Window) -> Vec<MenuChan> {
-        let Some(d) = self.active_doc() else { return Vec::new() };
+    fn menu_chans(&self, pane: PaneId) -> Vec<MenuChan> {
+        let w = Window::of(pane.kind);
+        let Some(sh) = self.shown(pane) else { return Vec::new() };
+        let d = sh.d;
         doc_chans(d)
             .iter()
             .enumerate()
             // The circle's list (`0x43d2a5`) skips pending (bit 14) channels.
             .filter(|(_, c)| if w == Window::Circle { !c.computed.is_some_and(|j| d.computed[j].formula == crate::merge_ui::PENDING) } else { listed(w, c) })
-            .map(|(idx, c)| MenuChan { idx, name: c.name.clone(), unit: c.unit.clone(), on: chan_flag(d, w, c) })
+            .map(|(idx, c)| MenuChan { idx, name: c.name.clone(), unit: c.unit.clone(), on: shown_flag(&sh, c) })
             .collect()
     }
 
-    /// The Каналы submenu of a window.
-    fn channels_entries(&self, w: Window) -> Vec<Entry<DiagCmd>> {
-        let d = self.active_doc();
-        match w {
+    /// The Каналы submenu of diagram `pane`.
+    fn channels_entries(&self, pane: PaneId) -> Vec<Entry<DiagCmd>> {
+        let sh = self.shown(pane);
+        match Window::of(pane.kind) {
             Window::Circle => {
-                let pairs = d.map(|d| d.rx_pairs.clone()).unwrap_or_default();
-                let n = d.map_or(0, |d| d.chans.len() + d.computed.len());
-                dg::circle_channels_menu(d.is_some(), &self.menu_chans(w), n, &pairs)
+                let pairs = sh.map(|s| s.rx_pairs().to_vec()).unwrap_or_default();
+                let n = sh.map_or(0, |s| s.d.chans.len() + s.d.computed.len());
+                dg::circle_channels_menu(sh.is_some(), &self.menu_chans(pane), n, &pairs)
             }
-            Window::Diff => dg::diff_channels_menu(d.is_some(), &d.map(|d| d.dif_pairs.clone()).unwrap_or_default()),
-            _ => dg::simple_channels_menu(&self.menu_chans(w)),
+            Window::Diff => dg::diff_channels_menu(sh.is_some(), &sh.map(|s| s.dif_pairs().to_vec()).unwrap_or_default()),
+            _ => dg::simple_channels_menu(&self.menu_chans(pane)),
         }
     }
 
-    fn angle_entries(&self) -> Vec<Entry<DiagCmd>> {
-        let flagged: Vec<String> = self
-            .active_doc()
-            .map(|d| doc_chans(d).iter().filter(|c| chan_flag(d, Window::Vector, c)).map(|c| c.name.clone()).collect())
-            .unwrap_or_default();
-        dg::angle_menu(&flagged, self.vec_angle_ref.as_deref())
+    fn angle_entries(&self, pane: PaneId) -> Vec<Entry<DiagCmd>> {
+        let flagged: Vec<String> = self.shown(pane).map(|sh| doc_chans(sh.d).iter().filter(|c| shown_flag(&sh, c)).map(|c| c.name.clone()).collect()).unwrap_or_default();
+        dg::angle_menu(&flagged, self.opts(pane).vec_angle_ref.as_deref())
+    }
+
+    /// The «Візири» submenu of diagram `pane`'s context menu (#156, decision 16): the record's visors (the default),
+    /// then each visor the record shows (vector, frequency) or each pair of them (circle, differential), the
+    /// current choice radio-marked. A fixed choice the record lacks stays listed so the mark shows (the diagram
+    /// reads the record's visors meanwhile).
+    pub(crate) fn visor_entries(&self, pane: PaneId) -> Vec<Entry<DiagCmd>> {
+        let cur = self.insts[pane].visor;
+        let exists = |k: u8| self.active_doc().is_some_and(|d| d.v_shown[usize::from(k)]);
+        let name = |k: u8| tr(["visor-v1", "visor-v2", "visor-v3"][usize::from(k)]);
+        let pairs = matches!(Window::of(pane.kind), Window::Circle | Window::Diff);
+        let choices: Vec<(String, VisorChoice)> = if pairs {
+            (0u8..3).flat_map(|a| (a + 1..3).map(move |b| (a, b))).map(|(a, b)| (format!("{} / {}", name(a), name(b)), VisorChoice::Pair(a, b))).collect()
+        } else {
+            (0u8..3).map(|k| (name(k), VisorChoice::One(k))).collect()
+        };
+        let mut v = vec![Entry::item(tr("diag-visors-record"), true, Mark::Radio(cur == VisorChoice::Follow), DiagCmd::Visor(VisorChoice::Follow))];
+        let shown = |c: VisorChoice| match c {
+            VisorChoice::One(k) => exists(k),
+            VisorChoice::Pair(a, b) => exists(a) && exists(b),
+            VisorChoice::Follow => true,
+        };
+        let fixed: Vec<Entry<DiagCmd>> = choices.into_iter().filter(|(_, c)| shown(*c) || *c == cur).map(|(l, c)| Entry::item(l, true, Mark::Radio(c == cur), DiagCmd::Visor(c))).collect();
+        if !fixed.is_empty() {
+            v.push(Entry::Sep);
+            v.extend(fixed);
+        }
+        v
     }
 
     fn menu_entries(&self, m: &OpenMenu) -> Vec<Entry<DiagCmd>> {
         match m.kind {
-            MenuKind::Channels => self.channels_entries(m.win),
-            MenuKind::Angles => self.angle_entries(),
-            MenuKind::Full => match m.win {
-                Window::Circle | Window::Diff => {
-                    let diff = m.win == Window::Diff;
-                    let (between, reset, readout) = self.plane_opts(diff);
-                    dg::plane_menu(diff, self.channels_entries(m.win), reset, between, readout)
-                }
-                Window::Vector => dg::vector_menu(self.channels_entries(m.win), self.angle_entries(), self.vec_show_values, self.vec_direction_only),
-                Window::Freq => dg::freq_menu(self.channels_entries(m.win)),
-            },
+            MenuKind::Channels => self.channels_entries(m.pane),
+            MenuKind::Angles => self.angle_entries(m.pane),
+            MenuKind::Full => {
+                let mut v = match m.win() {
+                    Window::Circle | Window::Diff => {
+                        let diff = m.win() == Window::Diff;
+                        let (between, reset, readout) = self.plane_opts(m.pane);
+                        dg::plane_menu(diff, self.channels_entries(m.pane), reset, between, readout)
+                    }
+                    Window::Vector => {
+                        let o = self.opts(m.pane);
+                        dg::vector_menu(self.channels_entries(m.pane), self.angle_entries(m.pane), o.vec_show_values, o.vec_direction_only)
+                    }
+                    Window::Freq => dg::freq_menu(self.channels_entries(m.pane)),
+                };
+                // The visor choice (#156, decision 16) ends every diagram's menu.
+                v.push(Entry::Sep);
+                v.push(Entry::sub(tr("diag-visors"), self.visor_entries(m.pane)));
+                v
+            }
         }
     }
 
-    /// Run a diagram command (`at` = where a drop-down pops up).
-    pub fn diag_cmd(&mut self, w: Window, cmd: DiagCmd, at: Pos2) {
+    /// Run a diagram command of `pane` (`at` = where a drop-down pops up).
+    pub fn diag_cmd(&mut self, pane: PaneId, cmd: DiagCmd, at: Pos2) {
+        let w = Window::of(pane.kind);
         let diff = w == Window::Diff;
-        let gi = usize::from(diff);
         match cmd {
-            DiagCmd::ChannelsMenu => self.open_diag_menu(w, MenuKind::Channels, at),
-            DiagCmd::AngleMenu => self.open_diag_menu(w, MenuKind::Angles, at),
+            DiagCmd::Visor(c) => self.insts[pane].visor = c,
+            DiagCmd::ChannelsMenu => self.open_diag_menu(pane, MenuKind::Channels, at),
+            DiagCmd::AngleMenu => self.open_diag_menu(pane, MenuKind::Angles, at),
             DiagCmd::CreatePairs => {
-                if let Some(d) = self.active_doc_mut() {
-                    d.purge_pairs();
+                // (A copy's own lists are kept clean by `choice_mut`.)
+                if pane.n == 0 {
+                    if let Some(d) = self.active_doc_mut() {
+                        d.purge_pairs();
+                    }
                 }
-                if let Some(d) = self.active_doc() {
-                    let pairs = if diff { d.dif_pairs.clone() } else { d.rx_pairs.clone() };
+                let _ = self.choice_mut(pane);
+                if let Some(sh) = self.shown(pane) {
+                    let d = sh.d;
+                    let pairs = if diff { sh.dif_pairs().to_vec() } else { sh.rx_pairs().to_vec() };
                     // Both combos open on their first channel (`0x4216b0`,
                     // CB_SETCURSEL 0), so «Добавить» is usable at once.
                     let first = doc_chans(d).into_iter().next().map(|c| c.name);
-                    self.diag.pair_dlg = Some(PairDialog { diff, pairs, a: first.clone(), b: first, sel: None, list_focus: false });
+                    self.diag.pair_dlg = Some(PairDialog { pane, diff, pairs, a: first.clone(), b: first, sel: None, list_focus: false });
                 }
             }
+            // A copy's list commands change its own choice, never the record (#156).
+            DiagCmd::ShowAll(_) | DiagCmd::ToggleChan(_) | DiagCmd::TogglePair(_) if pane.n != 0 => self.copy_chan_cmd(pane, cmd),
             DiagCmd::ShowAll(on) => {
                 let Some(d) = self.active_doc_mut() else { return };
                 match w {
@@ -1076,79 +1230,132 @@ impl App {
                 }
             }
             DiagCmd::ShowReset => {
+                let o = self.opts_mut(pane);
                 if diff {
-                    self.diag.diff_show_reset = !self.diag.diff_show_reset;
+                    o.diff_show_reset = !o.diff_show_reset;
                 } else {
-                    self.show_reset = !self.show_reset;
+                    o.circle_show_reset = !o.circle_show_reset;
                 }
             }
             DiagCmd::BetweenCursors => {
+                let o = self.opts_mut(pane);
                 if diff {
-                    self.diag.diff_between = !self.diag.diff_between;
+                    o.diff_between = !o.diff_between;
                 } else {
-                    self.circle_between_cursors = !self.circle_between_cursors;
+                    o.circle_between_cursors = !o.circle_between_cursors;
                 }
             }
             DiagCmd::Readout(m) => {
+                let o = self.opts_mut(pane);
                 if diff {
-                    self.diag.diff_values = !self.diag.diff_values;
+                    o.diff_values = !o.diff_values;
                 } else {
                     // Mutually exclusive; clicking the checked one turns it off.
-                    self.circle_readout = if self.circle_readout == m { 0 } else { m };
+                    o.circle_readout = if o.circle_readout == m { 0 } else { m };
                 }
             }
-            DiagCmd::Reload => self.reload_bases(),
+            DiagCmd::Reload => self.reload_bases(pane),
             DiagCmd::Zoom(zin) => {
-                if let Some(g) = self.diag.geom[gi] {
-                    self.plane_view(diff).zoom(zin, g.char_max, |z| g.ppu_at(z), f64::from(dk()));
+                if let Some(g) = self.insts[pane].geom {
+                    self.plane_view(pane).zoom(zin, g.char_max, |z| g.ppu_at(z), f64::from(dk()), g.pan);
                 }
             }
             DiagCmd::Pan(x_axis, delta) => {
-                if let Some(g) = self.diag.geom[gi] {
-                    let z = self.plane_view(diff).z;
-                    let limit = dg::max_pan(if x_axis { g.pan.0 } else { g.pan.1 }, z);
-                    self.plane_view(diff).pan(x_axis, delta, limit);
+                if let Some(g) = self.insts[pane].geom {
+                    let lim = g.limits(self.plane_view(pane));
+                    self.plane_view(pane).pan(x_axis, delta, if x_axis { lim.0 } else { lim.1 });
                 }
             }
-            // 36000+ (`0x48f8d0`): saved and modified even when unchanged.
+            // 36000+ (`0x48f8d0`): saved and modified even when unchanged (a copy's is its own).
             DiagCmd::AngleRef(r) => {
-                self.vec_angle_ref = r;
-                if let Some(d) = self.active_doc_mut() {
-                    d.set.modified = true;
+                self.opts_mut(pane).vec_angle_ref = r;
+                if pane.n == 0 {
+                    if let Some(d) = self.active_doc_mut() {
+                        d.set.modified = true;
+                    }
                 }
             }
-            DiagCmd::ShowValues => self.vec_show_values = !self.vec_show_values,
-            DiagCmd::DirectionOnly => self.vec_direction_only = !self.vec_direction_only,
+            DiagCmd::ShowValues => {
+                let o = self.opts_mut(pane);
+                o.vec_show_values = !o.vec_show_values;
+            }
+            DiagCmd::DirectionOnly => {
+                let o = self.opts_mut(pane);
+                o.vec_direction_only = !o.vec_direction_only;
+            }
             DiagCmd::FreqSettings => {
+                let o = self.opts(pane);
                 self.diag.freq_dlg = Some(FreqDialog {
-                    percent: self.freq_percent,
-                    use_rms: self.freq_use_rms,
-                    harmonics: self.freq_harmonics.to_string(),
-                    periods: self.freq_periods.to_string(),
+                    pane,
+                    percent: o.freq_percent,
+                    use_rms: o.freq_use_rms,
+                    harmonics: o.freq_harmonics.to_string(),
+                    periods: o.freq_periods.to_string(),
                     fail: None,
-                    radios_on: self.freq_percent,
+                    radios_on: o.freq_percent,
                 })
             }
         }
     }
 
-    /// 32864 «Перезагрузить базы характеристик» (`0x436080` → `0x40c7e0`):
-    /// load the `*.fvb` bases again; the loader ends on «Нет».
-    pub fn reload_bases(&mut self) {
+    /// A list command of copy `pane` on its own choice of the active record's channels and pairs (the record's own
+    /// commands are in [`App::diag_cmd`]): the same rules, nothing marked modified.
+    fn copy_chan_cmd(&mut self, pane: PaneId, cmd: DiagCmd) {
+        let w = Window::of(pane.kind);
+        let Some(d) = self.active_doc() else { return };
+        let chans = doc_chans(d);
+        let Some(c) = self.choice_mut(pane) else { return };
+        match cmd {
+            DiagCmd::ShowAll(on) if w == Window::Diff => c.dif_pairs.iter_mut().for_each(|p| p.on = on),
+            DiagCmd::ShowAll(on) => {
+                for ch in &chans {
+                    if !on || listed(w, ch) && !(w == Window::Circle && ch.pending) {
+                        c.on.insert(ch.name.clone(), on);
+                    }
+                }
+                if w == Window::Circle {
+                    c.rx_pairs.iter_mut().for_each(|p| p.on = on);
+                }
+            }
+            DiagCmd::ToggleChan(idx) => {
+                if let Some(ch) = chans.get(idx) {
+                    let v = c.on.get(&ch.name).copied().unwrap_or(false);
+                    c.on.insert(ch.name.clone(), !v);
+                }
+            }
+            DiagCmd::TogglePair(j) => {
+                let list = if w == Window::Diff { &mut c.dif_pairs } else { &mut c.rx_pairs };
+                if let Some(p) = list.get_mut(j) {
+                    p.on = !p.on;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// 32864 «Перезагрузить базы характеристик» (`0x436080` → `0x40c7e0`) of diagram `pane`:
+    /// load the `*.fvb` bases again; the loader ends on «Нет» there.
+    pub fn reload_bases(&mut self, pane: PaneId) {
         let (lib, name, bundled) = crate::app::load_libraries(&crate::i18n::language());
         self.full_library = lib;
         self.source_name = name;
         self.library_bundled = bundled;
-        self.diagrams = [None, None];
-        self.library = crate::app::plane_library(&self.full_library, self.diagram_dim);
-        self.block_idx = 0;
-        self.chars.clear();
-        self.selected_char = None;
-        self.ensure_block_state();
+        self.reset_planes(pane);
     }
 
-    /// The open diagram menu and the diagram dialogs, once per frame.
+    /// The open diagram menu and the diagram dialogs, once per frame. A menu opened in an outside window is drawn
+    /// in that window's pass ([`App::diagram_popup`]); the dialogs always in the main window (#156).
     pub fn diagram_overlays(&mut self, ctx: &egui::Context) {
+        if self.outside_diag_menu_here() {
+            self.diagram_popup(ctx);
+        }
+        self.pair_dialog_ui(ctx);
+        self.freq_dialog_ui(ctx);
+    }
+
+    /// The open diagram menu in the window whose pass `ctx` runs, and the press that closed one swallowed until
+    /// the buttons are up there.
+    pub(crate) fn diagram_popup(&mut self, ctx: &egui::Context) {
         if let Some(mut m) = self.diag.menu {
             let entries = self.menu_entries(&m);
             let out = popmenu::show(ctx, MENU_ID, &mut m.pm, &entries);
@@ -1157,54 +1364,65 @@ impl App {
                 self.diag.menu_eat = true;
             }
             if let Some(c) = out.chosen {
-                self.diag_cmd(m.win, c, m.pm.pos);
+                self.diag_cmd(m.pane, c, m.pm.pos);
             }
         }
         if self.diag.menu_eat && !ctx.input(|i| i.pointer.any_down()) {
             self.diag.menu_eat = false;
         }
-        self.pair_dialog_ui(ctx);
-        self.freq_dialog_ui(ctx);
     }
 
     /// Right-click / wheel bookkeeping shared by the windows: opens the
-    /// whole menu on a right click unless a press is being swallowed.
-    fn window_menu_click(&mut self, resp: &egui::Response, w: Window) {
+    /// whole menu of `pane` on a right click unless a press is being swallowed.
+    fn window_menu_click(&mut self, resp: &egui::Response, pane: PaneId) {
+        let w = Window::of(pane.kind);
         // The vector (`0x48fc80`) and frequency (`0x46f2e0`) windows show
         // no menu without a document.
         if matches!(w, Window::Vector | Window::Freq) && self.active_doc().is_none() {
             return;
         }
         if resp.secondary_clicked() && !self.diag.menu_eat {
-            if let Some(p) = resp.interact_pointer_pos() {
-                self.open_diag_menu(w, MenuKind::Full, p);
+            // A menu open when this click's press came closes on it and swallows it, as when the press has a pass of
+            // its own (#156: an outside window's press and release often share one): not replaced.
+            // Only a menu of this window sees this press (one in another window stays as it is, as with two passes).
+            if (self.diag.menu.is_some() && self.outside_diag_menu_here() && resp.ctx.input(|i| i.pointer.any_pressed())) || !popmenu::click_ends_pass(&resp.ctx) {
+                return;
             }
+            if let Some(p) = resp.interact_pointer_pos() {
+                self.open_diag_menu(pane, MenuKind::Full, p);
+                self.diag_menu_opened_in(resp.ctx.cumulative_pass_nr());
+            }
+        }
+    }
+
+    /// The diagram menu just opened was opened by a click in pass `pass` (`PopMenu::opened_in`).
+    fn diag_menu_opened_in(&mut self, pass: u64) {
+        if let Some(m) = self.diag.menu.as_mut() {
+            m.pm = m.pm.opened_in(pass);
         }
     }
 
     // ---- circle / differential plane ----
 
-    /// The circle (`Ohm`) or differential (`Dif`) plane below the grid.
-    pub fn plane_ui(&mut self, ui: &mut egui::Ui) {
+    /// The circle (`Ohm`) or differential (`Dif`) plane of `pane` below the grid.
+    pub fn plane_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
         if self.active_doc().is_some_and(Doc::has_stale_pairs) {
             if let Some(d) = self.active_doc_mut() {
                 d.purge_pairs();
             }
         }
-        let diff = self.current_dimension() == fvb_core::model::Dimension::Dif;
-        let win = if diff { Window::Diff } else { Window::Circle };
-        let gi = usize::from(diff);
+        let diff = pane.kind == Pane::Differential;
         let full = ui.available_rect_before_wrap();
         let resp = ui.allocate_rect(full, egui::Sense::click());
-        let (between, show_reset, readout) = self.plane_opts(diff);
-        let view = *self.plane_view(diff);
+        let (between, show_reset, readout) = self.plane_opts(pane);
+        let view = *self.plane_view(pane);
         // Scroll bars take client area while zoomed (`0x437ca0`).
         let sb = dg::scroll_range(view.z);
         let client = if sb.is_some() { Rect::from_min_max(full.min, full.max - Vec2::splat(scroll_w())) } else { full };
         let painter = ui.painter_at(full);
         // White below the splitter's 5 rows, which the window keeps.
         painter.rect_filled(Rect::from_min_max(full.min + Vec2::new(0.0, splitter_rows()), full.max), 0.0, Color32::WHITE);
-        self.window_menu_click(&resp, win);
+        self.window_menu_click(&resp, pane);
         if client.width() < dpx(121.0) || client.height() < dpx(121.0) {
             // Too small to paint, the painter still runs its tail
             // (`0x445eb2` → `0x44611f`): the differential window's initial
@@ -1216,21 +1434,22 @@ impl App {
                 rect.min.y += splitter_rows();
                 let mut v = view;
                 v.push_lower_left(dg::max_pan(rect.width() as i32, v.z), dg::max_pan((rect.height() - ds(20.0)) as i32, v.z));
-                *self.plane_view(diff) = v;
+                *self.plane_view(pane) = v;
             }
             return;
         }
         // Characteristics: extent of every visible one (operate and reset).
-        let b = self.block_idx;
+        let cs = self.plane(pane);
+        let b = cs.block_idx;
         let mut draws = Vec::new();
         // The circle splits them by dimension (`0x4387d0`): string 3060
         // «Ohm» upper-cased (MakeUpper, `0x43897c`), then an exact compare —
         // the shipped «OHM» ones go to the Ω extent, any other text
         // (a literal «Ohm» too) to the power one.
         let mut char_ext = [0.0f64; 2];
-        if let Some(block) = self.library.blocks.get(b) {
+        if let Some(block) = cs.library.blocks.get(b) {
             for (ci, ch) in block.characteristics.iter().enumerate() {
-                let Some(st) = self.chars.get(&(b, ci)) else { continue };
+                let Some(st) = cs.chars.get(&(b, ci)) else { continue };
                 if !st.visible {
                     continue;
                 }
@@ -1240,21 +1459,22 @@ impl App {
                     char_ext[s] = char_ext[s].max(st.extent);
                 }
                 // Open polypoints are closed against the visible area.
-                let in_view = match self.char_view {
+                let in_view = match self.insts[pane].char_view {
                     Some(v) if fvb_core::geom::depends_on_view(ch) => Some(fvb_core::geom::build_geometry(ch, &st.figs, Some(v))),
                     _ => None,
                 };
                 let geo = in_view.as_ref().unwrap_or(geo);
-                draws.push(CharDraw { pal: ci % 9, op: geo.operate.shapes.clone(), rs: geo.reset.shapes.clone() });
+                draws.push(CharDraw { pal: ci % 9, op: geo.operate.shapes.clone(), rs: geo.reset.shapes.clone(), ci, curves: fvb_core::geom::has_curves(ch) });
             }
         }
-        let loci = self.active_doc().map(|d| plane_loci(d, diff, between)).unwrap_or_default();
+        let _ = self.choice_mut(pane);
+        let loci = self.shown(pane).map(|sh| plane_loci(sh, diff, between)).unwrap_or_default();
         let mut max = char_ext;
         let char_ext = char_ext[0].max(char_ext[1]);
         if diff {
             // The differential's scale over its own range (`0x4441b0`).
-            if let Some(d) = self.active_doc() {
-                max[0] = max[0].max(diff_scale_max(d, diff_scale_range(d, between)));
+            if let Some(sh) = self.shown(pane) {
+                max[0] = max[0].max(diff_scale_max(sh, diff_scale_range(sh.d, between, sh.k)));
             }
         } else {
             for l in &loci {
@@ -1278,27 +1498,34 @@ impl App {
             Some(s) => (52.0 * s / 5.0).floor() / s,
             None => ds(13.0),
         };
-        let mut rect = client.shrink(ds(6.0));
-        rect.min.y += splitter_rows();
-        let pan = (rect.width() as i32, (rect.height() - ds(20.0)) as i32);
         let rows = loci.len() as f32;
         let table_h = (text_h + ds(6.0)) * rows + ds(12.0);
-        let table = readout != 0 && rect.height() - table_h >= dpx(120.0);
-        rect.max.y -= if table { table_h } else { ds(20.0) };
+        // The plot's rectangle, the pan spans and whether the readout table shows, in a client.
+        let layout = |client: Rect| {
+            let mut rect = client.shrink(ds(6.0));
+            rect.min.y += splitter_rows();
+            let pan = (rect.width() as i32, (rect.height() - ds(20.0)) as i32);
+            let table = readout != 0 && rect.height() - table_h >= dpx(120.0);
+            rect.max.y -= if table { table_h } else { ds(20.0) };
+            (rect, pan, table)
+        };
+        let (rect, pan, table) = layout(client);
         let (w, h) = (rect.width() as i32, rect.height() as i32);
         let gate = (client.width() as i32 - ds(16.0) as i32, client.height() as i32 - ds(32.0) as i32);
         let mut view = view;
         let ps = print_s().unwrap_or(1.0);
-        let mut sc = dg::plane_scale_s(w, h, view.z, max, ps);
-        // Device px against 800·s (`0x43b72f`) — in points against 800.
-        if dg::zoom_resets(char_ext, sc.ppu[0], f64::from(dk())) {
+        let mut sc = view.scale(w, h, max, ps);
+        // Device px against 800·s (`0x43b72f`) — in points against 800. Not in a view a zoom rectangle left, which goes
+        // past it on purpose (#424; the plot is clipped to the grid).
+        if view.fit.is_none() && dg::zoom_resets(char_ext, sc.ppu[0], f64::from(dk())) {
             view.z = 1.0;
             view.thumb = [None; 2];
             sc = dg::plane_scale_s(w, h, 1.0, max, ps);
         }
         let cell = sc.cell_pt;
         let c = Pos2::new(rect.left() + (w / 2) as f32, rect.top() + (h / 2) as f32);
-        let origin = c + Vec2::new(view.ox as f32 * cell, view.oy as f32 * cell);
+        let oc = view.origin_cells();
+        let origin = c + Vec2::new(oc[0] as f32 * cell, oc[1] as f32 * cell);
         let (nx, ny) = sc.half_cells;
         // Grid (`0x4393b0`): lines every cell outward from the centre, the
         // frame at a whole number of cells, axes through the origin.
@@ -1336,34 +1563,52 @@ impl App {
             painter.px_segment([Pos2::new(frame.left(), origin.y), Pos2::new(frame.right(), origin.y)], axs);
         }
         // Edge labels: the coordinate at each frame edge (pan included).
-        let edge = |n: i32, o: i32, s: usize, sign: f64| (sign * f64::from(n) - f64::from(o)) * sc.upc[s];
-        let edge_y = |n: i32, s: usize, sign: f64| (f64::from(view.oy) + sign * f64::from(n)) * sc.upc[s];
+        let edge = |n: i32, o: f64, s: usize, sign: f64| (sign * f64::from(n) - o) * sc.upc[s];
+        let edge_y = |n: i32, s: usize, sign: f64| (oc[1] + sign * f64::from(n)) * sc.upc[s];
+        // A view a zoom rectangle left has a scale that need not be round: its numbers are written to the scale's own
+        // precision (`fit_num`), the round views' as `%g` (#424).
+        let fitted = view.fit.is_some();
         // `" R: %g %s%s, %g %s%s"`: the Ω value goes to `0x43d960` with the
         // unit «Ω», which it never prefixes; the power one with "W"; the
         // unit texts are "Ohm" / "W" / "var" as shown (`0x42b740`).
         // C's `%g` keeps a zero's sign: with no loci (scale 0) the left
         // edge, −(n·u) − ox·u, is −0 (VM: «R: -0 Ом, -0 Вт» on the left,
         // «0» on the other three edges, `0x439b3a`–`0x439d7d`).
-        let g_signed = |v: f64| if v == 0.0 && v.is_sign_negative() { "-0".to_string() } else { fvb_core::views::fmt_g(v) };
+        let g_signed = |v: f64, step: f64| {
+            if fitted {
+                fit_num(v, step)
+            } else if v == 0.0 && v.is_sign_negative() {
+                "-0".to_string()
+            } else {
+                fvb_core::views::fmt_g(v)
+            }
+        };
         let fmt2 = |axis: &str, a: f64, b: f64, ub: &str| {
             let (sb, pb) = fvb_core::views::si(b);
+            let step = if b != 0.0 { sc.upc[1] * sb / b } else { sc.upc[1] };
             let pb = fvb_core::views::prefix_text(pb, &crate::i18n::tr);
-            format!(" {axis}: {} {}, {} {pb}{}", g_signed(a), fvb_core::units::localise("Ohm", &crate::i18n::tr), g_signed(sb), fvb_core::units::localise(ub, &crate::i18n::tr))
+            let full = format!(" {axis}: {} {}, {} {pb}{}", g_signed(a, sc.upc[0]), fvb_core::units::localise("Ohm", &crate::i18n::tr), g_signed(sb, step), fvb_core::units::localise(ub, &crate::i18n::tr));
+            // Short: the values alone; the power one keeps its prefixed unit (the prefix can differ between the edges).
+            (full, format!(" {}, {} {pb}{}", g_signed(a, sc.upc[0]), g_signed(sb, step), fvb_core::units::localise(ub, &crate::i18n::tr)))
         };
         // The circle plane's edges in the original's order of operations:
         // ±(n·u) − ox·u across, oy·u ± n·u up and down.
-        let cedge = |s: usize, sign: f64| sign * (f64::from(nx) * sc.upc[s]) - f64::from(view.ox) * sc.upc[s];
-        let cedge_y = |s: usize, sign: f64| f64::from(view.oy) * sc.upc[s] + sign * (f64::from(ny) * sc.upc[s]);
+        let cedge = |s: usize, sign: f64| sign * (f64::from(nx) * sc.upc[s]) - oc[0] * sc.upc[s];
+        let cedge_y = |s: usize, sign: f64| oc[1] * sc.upc[s] + sign * (f64::from(ny) * sc.upc[s]);
         // The differential plane: strings 163 « Iторм: %g %s%s» (left /
         // right) and 161 « Iдиф: %g %s%s» (top / bottom), unit string 162
         // «ном», never prefixed.
         let fmt1 = |axis: &str, a: f64| {
-            tr_args("diag-axis-value", &[("axis", tr(axis).into()), ("value", fvb_core::views::fmt_g(a).into()), ("unit", fvb_core::units::localise("nom", &crate::i18n::tr).into())])
+            let value = if fitted { fit_num(a, sc.upc[0]) } else { fvb_core::views::fmt_g(a) };
+            let full = tr_args("diag-axis-value", &[("axis", tr(axis).into()), ("value", value.clone().into()), ("unit", fvb_core::units::localise("nom", &crate::i18n::tr).into())]);
+            (full, format!(" {value}"))
         };
-        let labels: [(String, Pos2, egui::Align2); 4] = if diff {
+        // Each label in full and short (its value alone), where it is anchored and how; the right one, then the left,
+        // the top, the bottom.
+        let labels: [((String, String), Pos2, egui::Align2); 4] = if diff {
             [
-                (fmt1("diag-axis-restraint", edge(nx, view.ox, 0, 1.0)), Pos2::new(frame.right() - ds(3.0), c.y - ds(3.0)), egui::Align2::RIGHT_BOTTOM),
-                (fmt1("diag-axis-restraint", edge(nx, view.ox, 0, -1.0)), Pos2::new(frame.left() + ds(3.0), c.y - ds(3.0)), egui::Align2::LEFT_BOTTOM),
+                (fmt1("diag-axis-restraint", edge(nx, oc[0], 0, 1.0)), Pos2::new(frame.right() - ds(3.0), c.y - ds(3.0)), egui::Align2::RIGHT_BOTTOM),
+                (fmt1("diag-axis-restraint", edge(nx, oc[0], 0, -1.0)), Pos2::new(frame.left() + ds(3.0), c.y - ds(3.0)), egui::Align2::LEFT_BOTTOM),
                 (fmt1("diag-axis-diff", edge_y(ny, 0, 1.0)), Pos2::new(c.x + ds(3.0), frame.top() + ds(3.0)), egui::Align2::LEFT_TOP),
                 (fmt1("diag-axis-diff", edge_y(ny, 0, -1.0)), Pos2::new(c.x + ds(3.0), frame.bottom() - ds(3.0)), egui::Align2::LEFT_BOTTOM),
             ]
@@ -1383,30 +1628,83 @@ impl App {
             painter.rect_filled(r, 0.0, Color32::WHITE);
             painter.galley(r.min, gal, TEXT);
         };
-        for (t, at, align) in &labels {
-            opaque(*at, *align, t);
-        }
         // Scale box: one cell filled (240,240,240) and the value of a cell.
         let bx = Rect::from_min_size(Pos2::new(frame.left() + cell, frame.bottom() - 2.0 * cell), Vec2::splat(cell));
-        // Outlined with the axes pen (`0x444630`) — black ⌊2s/3⌋ on paper.
-        painter.rect(bx, 0.0, Color32::from_gray(240), axs);
         // `" %g %s%s, %g %s%s"` (Ω never prefixed); the differential plane
         // `" %g %S%s"` with «ном».
+        let per_cell = |v: f64| if fitted { fit_num(v, v) } else { fvb_core::views::fmt_g(v) };
         let scale_text = if diff {
-            tr_args("diag-axis-value-bare", &[("value", fvb_core::views::fmt_g(sc.upc[0]).into()), ("unit", fvb_core::units::localise("nom", &crate::i18n::tr).into())])
+            tr_args("diag-axis-value-bare", &[("value", per_cell(sc.upc[0]).into()), ("unit", fvb_core::units::localise("nom", &crate::i18n::tr).into())])
         } else {
-            let (tb, pb) = g_si(sc.upc[1]);
+            let (tb, pb) = if fitted { let (v, p) = fvb_core::views::si(sc.upc[1]); (fit_num(v, v), p) } else { g_si(sc.upc[1]) };
             let pb = fvb_core::views::prefix_text(pb, &crate::i18n::tr);
-            format!(" {} {}, {tb} {pb}{}", fvb_core::views::fmt_g(sc.upc[0]), fvb_core::units::localise("Ohm", &crate::i18n::tr), fvb_core::units::localise("W", &crate::i18n::tr))
+            format!(" {} {}, {tb} {pb}{}", per_cell(sc.upc[0]), fvb_core::units::localise("Ohm", &crate::i18n::tr), fvb_core::units::localise("W", &crate::i18n::tr))
         };
-        opaque(Pos2::new(bx.right() + ds(3.0), bx.center().y), egui::Align2::LEFT_CENTER, &scale_text);
+        let scale_at = Pos2::new(bx.right() + ds(3.0), bx.center().y);
+        // The plane's texts never overlap and stay inside the grid across (diff-pan): in turn the scale's value, the
+        // left, the top, the right and the bottom label is written in full, as its value alone (an edge label without
+        // its axis name and unit; the scale's value has no short form), or not at all, whichever first stays within
+        // the grid's width and keeps clear of the texts placed before it ([`edge_fit`]).
+        // The top and bottom labels start right of the centre line; one too long for the room there moves left so
+        // that it ends inside the frame (a narrow plot cut it at the scroll bar), but no further than the frame's left.
+        let width = |t: &str| painter.layout_no_wrap(t.to_string(), font(), TEXT).size().x;
+        let place = |k: usize, t: &str| {
+            let at = labels[k].1;
+            if k < 2 { at } else { Pos2::new(at.x.min(frame.right() - ds(3.0) - width(t)).max(frame.left() + ds(3.0)), at.y) }
+        };
+        let label_box = |k: usize, t: &str| labels[k].2.anchor_size(place(k, t), painter.layout_no_wrap(t.to_string(), font(), TEXT).size());
+        let across = (frame.left(), frame.right());
+        let scale_box = egui::Align2::LEFT_CENTER.anchor_size(scale_at, painter.layout_no_wrap(scale_text.clone(), font(), TEXT).size());
+        let scale_fit = edge_fit(&[], across, scale_box, scale_box, ds(3.0));
+        let mut taken = if scale_fit == EdgeFit::Full { vec![scale_box] } else { vec![] };
+        let mut fits = [EdgeFit::Full; 4];
+        for k in [1, 2, 0, 3] {
+            let (full, short) = &labels[k].0;
+            let (fb, sb) = (label_box(k, full), label_box(k, short));
+            fits[k] = edge_fit(&taken, across, fb, sb, ds(3.0));
+            match fits[k] {
+                EdgeFit::Full => taken.push(fb),
+                EdgeFit::Short => taken.push(sb),
+                EdgeFit::Hidden => {}
+            }
+        }
+        // Painted in the original's order: right, left, top, bottom, then the scale box and its value.
+        for (k, (((full, short), _, align), fit)) in labels.iter().zip(fits).enumerate() {
+            match fit {
+                EdgeFit::Full => opaque(place(k, full), *align, full),
+                EdgeFit::Short => opaque(place(k, short), *align, short),
+                EdgeFit::Hidden => {}
+            }
+        }
+        // Outlined with the axes pen (`0x444630`) — black ⌊2s/3⌋ on paper.
+        painter.rect(bx, 0.0, Color32::from_gray(240), axs);
+        if scale_fit == EdgeFit::Full {
+            opaque(scale_at, egui::Align2::LEFT_CENTER, &scale_text);
+        }
         let to_px = |x: f64, y: f64, ppu: f64| [origin.x + (x * ppu) as f32, origin.y - (y * ppu) as f32];
-        let clip = painter.with_clip_rect(client);
+        // What belongs to the plot (characteristics, loci, points) stays inside the grid area: the frame's own lines
+        // (a pixel in on the right and bottom) and what lies outside it are not painted over (#424).
+        let plot = plot_clip(frame, client, fs.width, ui.ctx().pixels_per_point(), dpx(1.0));
+        let clip = painter.with_clip_rect(plot);
         // Characteristics (`0x43a4a0`), last first so the first ends on top,
-        // only while their extent stays under 800 px.
-        if let Some(ppu) = sc.ppu[0].filter(|ppu| char_ext * ppu < dg::ZOOM_RESET_PX * f64::from(dk())) {
+        // only while their extent stays under 800 px (always in a view a zoom rectangle left: they are clipped, #424).
+        if let Some(ppu) = sc.ppu[0].filter(|ppu| fitted || char_ext * ppu < dg::ZOOM_RESET_PX * f64::from(dk())) {
+            // The world box the plot shows, as `char_view` measures it.
+            let wbox = (f64::from(rect.left() - origin.x) / ppu, f64::from(origin.y - rect.bottom()) / ppu, f64::from(rect.right() - origin.x) / ppu, f64::from(origin.y - rect.top()) / ppu);
             for d in draws.iter().rev() {
                 let [op, rs, fl, _] = dg::CHAR_PALETTE[d.pal];
+                // A fitted view can be deep: its circles and ellipses are flattened for this view and scale, within a
+                // quarter of a point of the true curve where they meet the plot (#424 review; the usual 180 points are
+                // many pixels off there).
+                let fine = (fitted && d.curves)
+                    .then(|| {
+                        let cs = self.plane(pane);
+                        let ch = cs.library.blocks.get(b)?.characteristics.get(d.ci)?;
+                        let st = cs.chars.get(&(b, d.ci))?;
+                        Some(fvb_core::geom::build_geometry_fine(ch, &st.figs, Some(wbox), Some(0.25 / ppu)))
+                    })
+                    .flatten();
+                let (d_op, d_rs) = fine.as_ref().map_or((&d.op, &d.rs), |g| (&g.operate.shapes, &g.reset.shapes));
                 // Polygon's whole-pixel points: the scaled offsets
                 // truncated (VM: the slopes' pixels as the original's).
                 let rings = |shapes: &[Shape]| -> Vec<Vec<Vec<[f32; 2]>>> {
@@ -1416,13 +1714,13 @@ impl App {
                         .collect()
                 };
                 if show_reset {
-                    for r in rings(&d.rs) {
-                        paint_region(&clip, &r, None, rgb(rs), client);
+                    for r in rings(d_rs) {
+                        paint_region(&clip, &r, None, rgb(rs), plot);
                     }
                 }
                 let (r, g, bb) = fl;
-                for r_ in rings(&d.op) {
-                    paint_region(&clip, &r_, Some(crate::theme::alpha(r, g, bb, dg::FILL_ALPHA)), rgb(op), client);
+                for r_ in rings(d_op) {
+                    paint_region(&clip, &r_, Some(crate::theme::alpha(r, g, bb, dg::FILL_ALPHA)), rgb(op), plot);
                 }
             }
         }
@@ -1488,13 +1786,18 @@ impl App {
             let wx = |x: f32| f64::from(x - origin.x) / ppu;
             let wy = |y: f32| f64::from(origin.y - y) / ppu;
             let next = Some((wx(rect.left()), wy(rect.bottom()), wx(rect.right()), wy(rect.top())));
-            if next != self.char_view {
-                self.char_view = next;
+            if next != self.insts[pane].char_view {
+                self.insts[pane].char_view = next;
                 ui.ctx().request_repaint();
             }
         }
         // Scroll bars.
-        let lim = (dg::max_pan(pan.0, view.z), dg::max_pan(pan.1, view.z));
+        // The pan limits: the original's, and past z = 1 as far as the unzoomed view (no bars, z = 1) could show.
+        let unzoomed = {
+            let (r1, p1, _) = layout(full);
+            dg::Unzoomed::of(r1.width() as i32, r1.height() as i32, p1, max, ps)
+        };
+        let lim = dg::pan_limits(view.z, pan, &sc, Some(unzoomed));
         if let Some((page, m)) = sb {
             // Where the bars meet the window paints its (240) gray square, 16 × 16 at 100 % (clone, #280).
             painter.rect_filled(Rect::from_min_max(client.max, full.max), 0.0, crate::theme::SCROLL_TRACK);
@@ -1502,25 +1805,25 @@ impl App {
             painter.rect_filled(Rect::from_min_size(client.max - Vec2::splat(1.0), Vec2::splat(1.0)), 0.0, crate::theme::SCROLL_TRACK);
             let hb = Rect::from_min_max(Pos2::new(full.left(), client.bottom()), Pos2::new(client.right(), full.bottom()));
             let vb = Rect::from_min_max(Pos2::new(client.right(), full.top()), Pos2::new(full.right(), client.bottom()));
-            if let Some(pos) = scrollbar(ui, hb, true, view.thumb_pos(true, lim.0, m), page, m, (MENU_ID, "h", gi)) {
+            if let Some(pos) = scrollbar(ui, hb, true, view.thumb_pos(true, lim.0, m), page, m, (MENU_ID, "h", pane)) {
                 view.scroll_to(true, pos, lim.0, m);
             }
-            if let Some(pos) = scrollbar(ui, vb, false, view.thumb_pos(false, lim.1, m), page, m, (MENU_ID, "v", gi)) {
+            if let Some(pos) = scrollbar(ui, vb, false, view.thumb_pos(false, lim.1, m), page, m, (MENU_ID, "v", pane)) {
                 view.scroll_to(false, pos, lim.1, m);
             }
         }
         // Wheel (`0x437ae0`): one step per WM_MOUSEWHEEL; wParam is
         // exactly MK_CONTROL / MK_SHIFT only with no mouse button held.
         let over_bar = ui.ctx().pointer_hover_pos().is_some_and(|p| {
-            self.diag.toolbar[gi].is_some_and(|r| r.contains(p)) && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
+            self.insts[pane].toolbar.is_some_and(|r| r.contains(p)) && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
         });
         if (resp.hovered() || over_bar) && self.diag.menu.is_none() {
             let (wheels, mods, buttons) = ui.input(|i| (crate::lanes::wheel_deltas(&i.events), i.modifiers, i.pointer.any_down()));
             for delta in wheels {
-                let g = PlaneGeom { w, h, pan, max, char_max: char_ext, gate };
+                let g = PlaneGeom { w, h, pan, max, char_max: char_ext, gate, map: None, unzoomed: Some(unzoomed) };
                 match dg::wheel_action(delta > 0.0, (mods.ctrl || mods.command) && !buttons, mods.shift && !buttons) {
                     WheelAct::Zoom(zin) => {
-                        view.zoom(zin, char_ext, |z| g.ppu_at(z), f64::from(dk()));
+                        view.zoom(zin, char_ext, |z| g.ppu_at(z), f64::from(dk()), pan);
                     }
                     WheelAct::PanX(d) => {
                         view.pan(true, d, lim.0);
@@ -1531,22 +1834,93 @@ impl App {
                 }
             }
         }
+        // The right button's drag draws a zoom rectangle and zooms to it on release (Esc cancels), the middle
+        // button's drag pans (#424). Followed from the raw pointer, not as a widget drag: the grid's splitter
+        // below the plane is a primary-button drag of its own. A right press that stays within egui's click
+        // distance is a click and the menu's (`window_menu_click`).
+        if print_s().is_none() {
+            let click_dist = ui.ctx().options(|o| o.input_options.max_click_dist);
+            let drag_id = egui::Id::new(("plane-drag", self.insts[pane].uid));
+            let mut st: PlaneDrag = ui.data(|d| d.get_temp(drag_id)).unwrap_or_default();
+            let (sec, mid) = (egui::PointerButton::Secondary, egui::PointerButton::Middle);
+            let (pressed, down, released, at, esc) = ui.input(|i| {
+                // Where each button went down in this pass: its own event's position, not the pointer's last one
+                // (a press and the moves after it, or its release, often share a pass).
+                let press_at = |b| i.events.iter().find_map(|e| match e {
+                    egui::Event::PointerButton { pos, button, pressed: true, .. } if *button == b => Some(*pos),
+                    _ => None,
+                });
+                (
+                    (press_at(sec), press_at(mid)),
+                    (i.pointer.button_down(sec), i.pointer.button_down(mid)),
+                    i.pointer.button_released(sec),
+                    i.pointer.latest_pos(),
+                    i.key_pressed(egui::Key::Escape),
+                )
+            });
+            // Taken by the plane when the press is on it and nothing lies over it there (the toolbar, a menu).
+            let mine = |p: Pos2| resp.rect.contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id());
+            if let Some(p) = pressed.0.filter(|p| mine(*p)) {
+                st = PlaneDrag { start: Some(p), ..PlaneDrag::default() };
+            }
+            if let Some(p) = pressed.1.filter(|p| mine(*p)) {
+                st.mid = Some(p);
+                st.pan = Vec2::ZERO;
+            }
+            if let (Some(start), Some(now)) = (st.start, at) {
+                st.cancelled |= esc;
+                st.active |= start.distance(now) > click_dist;
+                let zr = Rect::from_two_pos(plot.clamp(start), plot.clamp(now));
+                if st.active && !st.cancelled && down.0 {
+                    painter.with_clip_rect(plot).rect(zr, 0.0, crate::theme::alpha(crate::theme::ACCENT.r(), crate::theme::ACCENT.g(), crate::theme::ACCENT.b(), 40), stroke(ds(1.0), crate::theme::ACCENT));
+                }
+                if released && st.active && !st.cancelled {
+                    let pc = zr.center() - c;
+                    // The grid the zoomed view will have: with the scroll bars a zoomed view shows, or without.
+                    let after = |bars: bool| {
+                        let cl = if bars { Rect::from_min_max(full.min, full.max - Vec2::splat(scroll_w())) } else { full };
+                        let (r, p, _) = layout(cl);
+                        let (nx, ny) = dg::plane_scale_s(r.width() as i32, r.height() as i32, 1.0, [0.0; 2], ps).half_cells;
+                        ([2.0 * nx as f32 * cell, 2.0 * ny as f32 * cell], p)
+                    };
+                    view.zoom_to_rect([pc.x, pc.y], [zr.width(), zr.height()], cell, sc.upc, after);
+                }
+            }
+            if !down.0 {
+                st.start = None;
+                st.active = false;
+                st.cancelled = false;
+            }
+            if let (Some(last), Some(now), true) = (st.mid, at, down.1) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                st.pan += now - last;
+                st.mid = Some(now);
+                let (cx, cy) = ((st.pan.x / cell).trunc(), (st.pan.y / cell).trunc());
+                st.pan -= Vec2::new(cx * cell, cy * cell);
+                view.pan_clamped(true, cx as i32, lim.0);
+                view.pan_clamped(false, cy as i32, lim.1);
+            } else if !down.1 {
+                st.mid = None;
+                st.pan = Vec2::ZERO;
+            }
+            ui.data_mut(|d| d.insert_temp(drag_id, st));
+        }
         // The differential window's initial view, once after its first paint.
         // The initial push (`0x445e00` tail, `0x44612d`–`0x44619e`) has no
         // print test: a print consumes it too, after its page is drawn, with
         // the limits from the live window's client (`0x443620`).
         let printing = print_s().is_some();
         if diff && view.initial_pending {
-            let live = if printing { self.diag.geom[gi].map(|g| (dg::max_pan(g.pan.0, view.z), dg::max_pan(g.pan.1, view.z))) } else { Some(lim) };
+            let live = if printing { self.insts[pane].geom.map(|g| g.limits(&view)) } else { Some(lim) };
             if let Some(l) = live {
                 view.push_lower_left(l.0, l.1);
                 ui.ctx().request_repaint();
             }
         }
-        *self.plane_view(diff) = view;
+        *self.plane_view(pane) = view;
         // The page's geometry is not the live window's.
         if !printing {
-            self.diag.geom[gi] = Some(PlaneGeom { w, h, pan, max, char_max: char_ext, gate });
+            self.insts[pane].geom = Some(PlaneGeom { w, h, pan, max, char_max: char_ext, gate, map: Some(PlaneMap { frame, origin, upc: sc.upc, ppu: sc.ppu }), unzoomed: Some(unzoomed) });
         }
     }
 
@@ -1554,7 +1928,7 @@ impl App {
 
     /// Vector diagram (`0x490360`): no zoom, pan or wheel; options from the
     /// toolbar and MENU 355.
-    pub fn vector_ui(&mut self, ui: &mut egui::Ui) {
+    pub fn vector_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
         let avail = ui.available_rect_before_wrap();
         // A real print: the canvas is the sheet, R inside it, nothing clipped.
         let print_r = PRINT_R.with(std::cell::Cell::get);
@@ -1562,16 +1936,19 @@ impl App {
         let resp = ui.allocate_rect(avail, egui::Sense::click());
         let painter = if print_r.is_some() { ui.painter().clone() } else { ui.painter_at(full) };
         painter.rect_filled(full, 0.0, Color32::WHITE);
-        self.window_menu_click(&resp, Window::Vector);
-        let (radians, dir_only, show_values) = (self.vec_radians, self.vec_direction_only, self.vec_show_values);
-        let angle_ref = self.vec_angle_ref.clone();
-        let Some(d) = self.active_doc() else { return };
-        let k = d.main_cursor;
+        self.window_menu_click(&resp, pane);
+        let o = self.opts(pane);
+        let (radians, dir_only, show_values) = (o.vec_radians, o.vec_direction_only, o.vec_show_values);
+        let angle_ref = o.vec_angle_ref.clone();
+        let _ = self.choice_mut(pane);
+        let Some(sh) = self.shown(pane) else { return };
+        let d = sh.d;
+        let k = sh.k.0;
         // The table's value cells stay empty until В1 has been placed (VM:
         // a record just opened, also after a quick-analysis run, shows the
         // rows with empty cells; a click, the 32813 toggle or the keys
         // place it and the values stay when it is hidden again).
-        let values = d.v1_placed || d.v_shown[0];
+        let values = sh.placed;
         let phasor_of = |name: &str| -> Option<Complex64> {
             if let Some(i) = d.osc.analog.iter().position(|c| c.id == name) {
                 return d.analysis.phasors.get(i).and_then(|p| p.get(k)).copied();
@@ -1590,7 +1967,7 @@ impl App {
         };
         let shown: Vec<(String, String, Complex64, Color32, fvb_core::units::Shown)> = doc_chans(d)
             .into_iter()
-            .filter(|c| chan_flag(d, Window::Vector, c))
+            .filter(|c| shown_flag(&sh, c))
             .map(|c| {
                 let z = fvb_core::views::finite_or_zero(phasor_of(&c.name).unwrap_or_default());
                 (c.name, c.unit, z, c.color, c.shown)
@@ -1627,7 +2004,8 @@ impl App {
         let val_w = measure("-0.0000000").x + 4.0 * m;
         let tw = name_w + 2.0 * val_w;
         let xoff = if tw <= full.width() { ((full.width() - tw) / 2.0).floor() } else { m };
-        if lay.table {
+        // A table with no rows draws nothing: its top line alone was a stray rule under the circle (0.8.0 too).
+        if lay.table && !shown.is_empty() {
             let (x0, x1) = (full.left() + xoff, full.left() + xoff + tw);
             let y1 = lay.b + shown.len() as f32 * h;
             painter.px_hline(x0..=x1, lay.b, grid);
@@ -1740,20 +2118,23 @@ impl App {
     /// normalised to the channel's largest bin (bin 0 included), labels
     /// in percent of the fundamental (or RMS) or absolute, no grid, no zoom
     /// or pan. Geometry in device pixels at the print scale `s`.
-    pub fn frequency_ui(&mut self, ui: &mut egui::Ui) {
+    pub fn frequency_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
         let avail = ui.available_rect_before_wrap();
         let print_r = PRINT_R.with(std::cell::Cell::get);
         let full = print_r.unwrap_or(avail);
         let resp = ui.allocate_rect(avail, egui::Sense::click());
         let painter = if print_r.is_some() { ui.painter().clone() } else { ui.painter_at(full) };
         painter.rect_filled(full, 0.0, Color32::WHITE);
-        self.window_menu_click(&resp, Window::Freq);
-        let (periods, percent, use_rms) = (self.freq_periods.max(1), self.freq_percent, self.freq_use_rms);
-        let Some(d) = self.active_doc() else { return };
+        self.window_menu_click(&resp, pane);
+        let o = self.opts(pane);
+        let (periods, percent, use_rms, harmonics) = (o.freq_periods.max(1), o.freq_percent, o.freq_use_rms, o.freq_harmonics);
+        let _ = self.choice_mut(pane);
+        let Some(sh) = self.shown(pane) else { return };
+        let d = sh.d;
         let n = d.osc.samples_per_cycle().max(2);
-        let pos = d.main_cursor;
+        let pos = sh.k.0;
         // NumHarmonics is capped at the Nyquist bin of the window.
-        let k_max = self.freq_harmonics.min(n * periods / 2);
+        let k_max = harmonics.min(n * periods / 2);
         let f = d.osc.line_freq;
         // Only the diagram's own flag counts (`0x46fb1c`), not the lane's
         // visibility on the oscillogram.
@@ -1771,9 +2152,9 @@ impl App {
             pend: Option<usize>,
         }
         let chans: Vec<FreqChan> = (0..d.osc.analog.len())
-            .filter(|i| d.chans[*i].on_freq)
+            .filter(|i| sh.analog(*i))
             .map(|i| FreqChan { name: &d.osc.analog[i].id, color: d.chans[i].color, samples: d.shown_samples(i), file: Some(ChanKey::Analog(i)), own_rate: d.osc.analog[i].own_rate, pend: None })
-            .chain(d.computed.iter().enumerate().filter(|(j, c)| c.on_freq && !d.pending_digital(*j)).map(|(j, c)| match d.pending_of(j) {
+            .chain(d.computed.iter().enumerate().filter(|(j, _)| sh.computed(*j) && !d.pending_digital(*j)).map(|(j, c)| match d.pending_of(j) {
                 // A pasted analog lane too (`0x46fb1c` tests bit 1 only; clone,
                 // #133): the spectrum at the record's cursor index over the
                 // lane's own samples, its own rate's period.
@@ -1796,7 +2177,7 @@ impl App {
         let rot_font = font();
         let corr = fvb_core::freqcorr::of(&d.osc);
         // In print the panels tile the page by the screen pane's aspect.
-        let screen = self.pane_canvas.iter().find(|(p, _)| *p == crate::app::Pane::Frequency).map_or((0, 0), |(_, r)| (r.width() as i32, r.height() as i32));
+        let screen = self.pane_canvas.iter().find(|(p, _)| *p == pane).map_or((0, 0), |(_, r)| (r.width() as i32, r.height() as i32));
         let tl = if print_look().is_some() { g.print_tiling(chans.len(), k_max, screen) } else { g.screen_tiling(chans.len()) };
         // Pass 1: swatch and name under each panel's row; the x labels
         // (with several rows their rects are inverted: none).
@@ -2025,18 +2406,28 @@ impl App {
         match done {
             None => self.diag.pair_dlg = Some(dlg),
             Some(false) => {}
-            // The callers (`0x447041`, `0x43d6f1`) copy the list and mark the
-            // document modified on every IDOK.
-            Some(true) => {
-                if let Some(d) = self.active_doc_mut() {
-                    if dlg.diff {
-                        d.dif_pairs = dlg.pairs;
-                    } else {
-                        d.rx_pairs = dlg.pairs;
-                    }
-                    d.set.modified = true;
+            Some(true) => self.apply_pair_dialog(dlg),
+        }
+    }
+
+    /// OK of DIALOG 554: the callers (`0x447041`, `0x43d6f1`) copy the list into the record and mark it modified
+    /// on every IDOK; a copy's dialog sets the copy's own list, nothing marked (#156).
+    pub(crate) fn apply_pair_dialog(&mut self, dlg: PairDialog) {
+        if dlg.pane.n != 0 {
+            if let Some(c) = self.choice_mut(dlg.pane) {
+                if dlg.diff {
+                    c.dif_pairs = dlg.pairs;
+                } else {
+                    c.rx_pairs = dlg.pairs;
                 }
             }
+        } else if let Some(d) = self.active_doc_mut() {
+            if dlg.diff {
+                d.dif_pairs = dlg.pairs;
+            } else {
+                d.rx_pairs = dlg.pairs;
+            }
+            d.set.modified = true;
         }
     }
 
@@ -2101,14 +2492,12 @@ impl App {
 
     /// OK of DIALOG 353: the exchange as read, or the message with the
     /// dialog kept.
-    fn apply_freq_dialog(&mut self, mut dlg: FreqDialog) {
+    pub(crate) fn apply_freq_dialog(&mut self, mut dlg: FreqDialog) {
         let (n, r, f) = self.active_doc().map_or((usize::MAX, 0.0, 50.0), |d| (d.osc.sample_count(), d.osc.rate_r, d.osc.line_freq));
         match freq_exchange_field(&dlg.periods, &dlg.harmonics, n, r, f) {
             Ok((p, h)) => {
-                self.freq_percent = dlg.percent;
-                self.freq_use_rms = dlg.use_rms;
-                self.freq_periods = p;
-                self.freq_harmonics = h;
+                let o = self.opts_mut(dlg.pane);
+                (o.freq_percent, o.freq_use_rms, o.freq_periods, o.freq_harmonics) = (dlg.percent, dlg.use_rms, p, h);
             }
             Err((field, m)) => {
                 self.dlg.push_alert(m);
@@ -2472,7 +2861,74 @@ fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{Command, Pane};
+    use crate::app::Command;
+
+    fn visor_labels(app: &App, pane: PaneId) -> Vec<(String, bool)> {
+        app.visor_entries(pane)
+            .into_iter()
+            .filter_map(|e| match e {
+                Entry::Item { label, check: Mark::Radio(on), .. } => Some((label, on)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Decision 16: every diagram's context menu ends with a «Візири» submenu: the record's visors (the default,
+    /// marked), then the record's visors that exist (vector, frequency) or the pairs of them (circle, differential),
+    /// in uk and en; a choice is the diagram's own and does not touch the others.
+    #[test]
+    fn the_context_menu_chooses_the_visors_a_diagram_reads() {
+        for (lang, rec, sub) in [("uk", "Візири запису", "Візири"), ("en", "Record's visors", "Visors")] {
+            let _g = crate::i18n::isolate();
+            assert!(crate::i18n::set_language(lang));
+            let mut app = App::new();
+            app.dispatch(Command::Demo);
+            let copy = app.add_copy(Pane::Vector);
+            // The menu is the last entry of every kind of diagram's full menu.
+            for pane in [PaneId::VECTOR, PaneId::FREQUENCY, PaneId::CIRCLE, PaneId::DIFFERENTIAL, copy] {
+                let m = OpenMenu { pane, kind: MenuKind::Full, pm: PopMenu::new(1, Pos2::ZERO) };
+                match app.menu_entries(&m).last() {
+                    Some(Entry::Sub { label, .. }) => assert_eq!(label, sub, "{lang} {pane:?}"),
+                    e => panic!("{pane:?}: {e:?}"),
+                }
+            }
+            // No visor shown: only the record's.
+            assert_eq!(visor_labels(&app, PaneId::VECTOR), [(rec.to_string(), true)]);
+            app.dispatch(Command::ToggleVizir(0));
+            app.dispatch(Command::ToggleVizir(2));
+            let v = |k: &str| crate::i18n::tr(k);
+            assert_eq!(visor_labels(&app, PaneId::VECTOR), [(rec.to_string(), true), (v("visor-v1"), false), (v("visor-v3"), false)]);
+            assert_eq!(visor_labels(&app, PaneId::FREQUENCY).len(), 3);
+            assert_eq!(visor_labels(&app, PaneId::CIRCLE), [(rec.to_string(), true), (format!("{} / {}", v("visor-v1"), v("visor-v3")), false)]);
+            app.dispatch(Command::ToggleVizir(1));
+            assert_eq!(visor_labels(&app, PaneId::DIFFERENTIAL).len(), 4, "the record's and three pairs");
+            // A choice is the diagram's own and is marked.
+            app.diag_cmd(copy, DiagCmd::Visor(VisorChoice::One(2)), Pos2::ZERO);
+            assert_eq!(app.insts[copy].visor, VisorChoice::One(2));
+            assert_eq!(app.insts[PaneId::VECTOR].visor, VisorChoice::Follow);
+            let marked: Vec<String> = visor_labels(&app, copy).into_iter().filter(|(_, on)| *on).map(|(l, _)| l).collect();
+            assert_eq!(marked, [v("visor-v3")]);
+            app.diag_cmd(PaneId::CIRCLE, DiagCmd::Visor(VisorChoice::Pair(1, 2)), Pos2::ZERO);
+            let marked: Vec<String> = visor_labels(&app, PaneId::CIRCLE).into_iter().filter(|(_, on)| *on).map(|(l, _)| l).collect();
+            assert_eq!(marked, [format!("{} / {}", v("visor-v2"), v("visor-v3"))]);
+            app.diag_cmd(copy, DiagCmd::Visor(VisorChoice::Follow), Pos2::ZERO);
+            assert_eq!(visor_labels(&app, copy)[0], (rec.to_string(), true));
+        }
+    }
+
+    /// A fixed choice the record lacks stays listed with its mark, and the diagram follows the record meanwhile.
+    #[test]
+    fn a_fixed_visor_the_record_lacks_stays_marked_and_follows() {
+        let _g = crate::i18n::isolate();
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        app.diag_cmd(PaneId::VECTOR, DiagCmd::Visor(VisorChoice::One(1)), Pos2::ZERO);
+        let l = visor_labels(&app, PaneId::VECTOR);
+        assert_eq!(l.iter().filter(|(_, on)| *on).count(), 1);
+        assert!(!l[0].1, "not the record's");
+        let d = app.active_doc().unwrap();
+        assert_eq!(app.insts[PaneId::VECTOR].visor.cursors(d), VisorChoice::Follow.cursors(d));
+    }
 
     /// The vector header's units follow the interface language (#348): «В» / «А» in Ukrainian, V / A in English.
     #[test]
@@ -2544,7 +3000,7 @@ mod tests {
 
     #[test]
     fn the_zoom_gate_measures_its_own_rectangle() {
-        let g = PlaneGeom { w: 100, h: 100, pan: (0, 0), max: [10.0, 10.0], char_max: 10.0, gate: (400, 400) };
+        let g = PlaneGeom { w: 100, h: 100, pan: (0, 0), max: [10.0, 10.0], char_max: 10.0, gate: (400, 400), map: None, unzoomed: None };
         assert_eq!(g.ppu_at(1.0), dg::plane_scale(400, 400, 1.0, [10.0, 10.0]).ppu[0]);
         assert_ne!(g.ppu_at(1.0), dg::plane_scale(100, 100, 1.0, [10.0, 10.0]).ppu[0]);
     }
@@ -2558,7 +3014,7 @@ mod tests {
     const SCREEN: egui::Vec2 = egui::vec2(1320.0, 860.0);
 
     impl H {
-        fn new(pane: Pane) -> H {
+        fn new(pane: PaneId) -> H {
             let mut app = App::new();
             app.dispatch(Command::Demo);
             app.dispatch(Command::ActivatePane(pane));
@@ -2598,6 +3054,36 @@ mod tests {
             self.frame(vec![], Default::default());
         }
 
+        /// A drag of `button` from `from` to `to` in five frames; `release` ends it with the button up (else the
+        /// button stays down after the last move).
+        fn drag(&mut self, button: egui::PointerButton, from: Pos2, to: Pos2, release: bool) {
+            let ev = |at, pressed| egui::Event::PointerButton { pos: at, button, pressed, modifiers: Default::default() };
+            self.frame(vec![egui::Event::PointerMoved(from), ev(from, true)], Default::default());
+            for k in 1..=3 {
+                let at = from + (to - from) * (k as f32 / 3.0);
+                self.frame(vec![egui::Event::PointerMoved(at)], Default::default());
+            }
+            if release {
+                self.frame(vec![ev(to, false)], Default::default());
+                self.frame(vec![], Default::default());
+            }
+        }
+
+        fn escape(&mut self) {
+            self.frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }], Default::default());
+        }
+
+        /// The circle plane given an Ω channel, so that it has a scale to zoom.
+        fn with_locus(&mut self) {
+            let d = self.app.active_doc_mut().unwrap();
+            let n = d.osc.sample_count();
+            let wave: Vec<f64> = (0..n).map(|k| 1e6 * (k as f64 * 0.3).sin()).collect();
+            let mut z = crate::app::Computed::new("Z".into(), "Zf: ()".into(), wave, Color32::RED);
+            (z.unit, z.on_circle) = ("Ohm".into(), true);
+            d.computed.push(z);
+            self.frame(vec![], Default::default());
+        }
+
         fn right_click(&mut self, at: Pos2) {
             let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
             self.frame(vec![egui::Event::PointerMoved(at), ev(true)], Default::default());
@@ -2612,12 +3098,12 @@ mod tests {
     fn the_vector_table_values_wait_for_the_first_vizir() {
         let mut app = App::new();
         app.dispatch(crate::app::Command::Demo);
-        app.vec_show_values = true;
+        app.insts[PaneId::VECTOR].opts.vec_show_values = true;
         app.active_doc_mut().unwrap().chans[3].on_vector = true;
         let texts = |app: &mut App| -> Vec<String> {
             let ctx = egui::Context::default();
             let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 500.0))), ..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.vector_ui(ui));
+                egui::CentralPanel::default().show(ctx, |ui| app.vector_ui(ui, PaneId::VECTOR));
             });
             out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect()
         };
@@ -2645,10 +3131,10 @@ mod tests {
     fn the_fundamentals_percent_label_is_painted_100() {
         let mut app = App::new();
         app.dispatch(crate::app::Command::Demo);
-        app.freq_percent = true;
-        app.freq_use_rms = false;
-        let periods = app.freq_periods.max(1);
-        let k_max = app.freq_harmonics;
+        app.insts[PaneId::FREQUENCY].opts.freq_percent = true;
+        app.insts[PaneId::FREQUENCY].opts.freq_use_rms = false;
+        let periods = app.insts[PaneId::FREQUENCY].opts.freq_periods.max(1);
+        let k_max = app.insts[PaneId::FREQUENCY].opts.freq_harmonics;
         // A channel and a cursor position where the original's label would read «100.0».
         let (i, pos) = {
             let d = app.active_doc().unwrap();
@@ -2667,7 +3153,7 @@ mod tests {
         d.main_cursor = pos;
         let ctx = egui::Context::default();
         let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 500.0))), ..Default::default() }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.frequency_ui(ui));
+            egui::CentralPanel::default().show(ctx, |ui| app.frequency_ui(ui, PaneId::FREQUENCY));
         });
         let texts: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
         assert!(texts.iter().any(|t| t == "100"), "the fundamental reads 100: {texts:?}");
@@ -2686,14 +3172,14 @@ mod tests {
         d.selection.insert(crate::app::ChanKey::Analog(0));
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
-        let periods = app.freq_periods.max(1);
+        let periods = app.insts[PaneId::FREQUENCY].opts.freq_periods.max(1);
         let d = app.active_doc_mut().unwrap();
         let n = d.osc.samples_per_cycle().max(2);
         let j = d.computed.iter().position(|c| c.formula == crate::merge_ui::PENDING).expect("the pasted lane");
         d.computed[j].on_freq = true;
         let name = format!("{}, %", d.computed[j].name);
         // A cursor position where the lane's spectrum is not empty.
-        let k_max = app.freq_harmonics.min(n * periods / 2).max(periods);
+        let k_max = app.insts[PaneId::FREQUENCY].opts.freq_harmonics.min(n * periods / 2).max(periods);
         let d = app.active_doc().unwrap();
         let pos = (n * periods..d.osc.sample_count())
             .find(|&pos| super::freq_bins(d, &d.computed[j].pending_own, None, d.pending_of(j).unwrap().pasted.rate, pos, periods, k_max)[periods] != 0.0)
@@ -2701,7 +3187,7 @@ mod tests {
         app.active_doc_mut().unwrap().main_cursor = pos;
         let ctx = egui::Context::default();
         let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 500.0))), ..Default::default() }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.frequency_ui(ui));
+            egui::CentralPanel::default().show(ctx, |ui| app.frequency_ui(ui, PaneId::FREQUENCY));
         });
         let texts: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
         assert!(texts.contains(&name), "the pasted lane's legend entry {name:?}: {texts:?}");
@@ -2765,8 +3251,8 @@ mod tests {
         d.selection.insert(crate::app::ChanKey::Analog(0));
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
-        app.freq_percent = false;
-        let periods = app.freq_periods.max(1);
+        app.insts[PaneId::FREQUENCY].opts.freq_percent = false;
+        let periods = app.insts[PaneId::FREQUENCY].opts.freq_periods.max(1);
         let d = app.active_doc_mut().unwrap();
         let j = d.computed.iter().position(|c| c.formula == crate::merge_ui::PENDING).expect("the pasted lane");
         d.pending_of_mut(j).unwrap().pasted.rate = 1234.0;
@@ -2775,7 +3261,7 @@ mod tests {
         let d = app.active_doc().unwrap();
         let rate = d.pending_of(j).unwrap().pasted.rate;
         let n = d.osc.period_of(rate).max(2);
-        let k_max = app.freq_harmonics.min(n * periods / 2).max(periods);
+        let k_max = app.insts[PaneId::FREQUENCY].opts.freq_harmonics.min(n * periods / 2).max(periods);
         let x = &d.computed[j].pending_own;
         let label = |v: f64| fvb_core::views::freq_label(v).trim().to_string();
         let mut found = None;
@@ -2794,7 +3280,7 @@ mod tests {
         let mut texts = Vec::new();
         for _ in 0..2 {
             let out = ctx.run(raw(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.frequency_ui(ui));
+                egui::CentralPanel::default().show(ctx, |ui| app.frequency_ui(ui, PaneId::FREQUENCY));
             });
             texts = out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
         }
@@ -2820,12 +3306,12 @@ mod tests {
         // VM: «Защита генераторов (с 2025 г.в.)» on an 8-cell plane
         // reads X ±64, an 8 Ом cell: its largest circle's `Ellipse` box
         // reaches 65 on the right, which GDI leaves out of the path.
-        let mut h = H::new(Pane::Circle);
-        let b = h.app.library.blocks.iter().position(|b| b.id == "Защита генераторов (с 2025 г.в.)").expect("the block");
-        h.app.block_idx = b;
-        h.app.ensure_block_state();
+        let mut h = H::new(PaneId::CIRCLE);
+        let b = h.app.plane(PaneId::CIRCLE).library.blocks.iter().position(|b| b.id == "Защита генераторов (с 2025 г.в.)").expect("the block");
+        h.app.plane_mut(PaneId::CIRCLE).block_idx = b;
+        h.app.ensure_block_state(PaneId::CIRCLE);
         h.frame(vec![], Default::default());
-        let g = h.app.diag.geom[0].as_ref().expect("the circle plane painted");
+        let g = h.app.insts[PaneId::CIRCLE].geom.as_ref().expect("the circle plane painted");
         assert_eq!(g.max[0], 64.0);
     }
 
@@ -2834,28 +3320,28 @@ mod tests {
         // VM: «Защита генераторов» on the circle plane, no loci: the
         // edges read ±66 Ом and 0 Вт, the circles drawn (`0x4387d0`
         // upper-cases «Ohm» before its exact compare with «OHM»).
-        let mut h = H::new(Pane::Circle);
-        let b = h.app.library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the block");
-        h.app.block_idx = b;
-        h.app.ensure_block_state();
+        let mut h = H::new(PaneId::CIRCLE);
+        let b = h.app.plane(PaneId::CIRCLE).library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the block");
+        h.app.plane_mut(PaneId::CIRCLE).block_idx = b;
+        h.app.ensure_block_state(PaneId::CIRCLE);
         h.frame(vec![], Default::default());
-        let g = h.app.diag.geom[0].as_ref().expect("the circle plane painted");
+        let g = h.app.insts[PaneId::CIRCLE].geom.as_ref().expect("the circle plane painted");
         assert!(g.max[0] > 0.0 && g.char_max == g.max[0], "the Ω extent: {:?}", g.max);
         assert_eq!(g.max[1], 0.0, "nothing on the power scale");
     }
 
     #[test]
     fn circle_wheel_pans_and_zooms_without_egui_plot() {
-        let mut h = H::new(Pane::Circle);
-        assert!(h.app.diag.geom[0].is_some(), "the circle plane painted");
+        let mut h = H::new(PaneId::CIRCLE);
+        assert!(h.app.insts[PaneId::CIRCLE].geom.is_some(), "the circle plane painted");
         h.wheel(1.0, egui::Modifiers::NONE);
-        assert_eq!(h.app.diag.circle.oy, 2, "plain wheel up: oy + 2");
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view.oy, 2, "plain wheel up: oy + 2");
         h.wheel(-1.0, egui::Modifiers::SHIFT);
-        assert_eq!(h.app.diag.circle.ox, -2, "Shift+wheel down: ox − 2");
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view.ox, -2, "Shift+wheel down: ox − 2");
         // No block and no Ω locus: the Ω scale is infinite, no zoom
         // (`0x438b50`).
         h.wheel(1.0, egui::Modifiers::CTRL);
-        assert_eq!(h.app.diag.circle.z, 1.0, "no Ω locus: Ctrl+wheel cannot zoom");
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view.z, 1.0, "no Ω locus: Ctrl+wheel cannot zoom");
         let d = h.app.active_doc_mut().unwrap();
         let n = d.osc.sample_count();
         // Large enough that the characteristics fit the zoomed Ω scale.
@@ -2865,25 +3351,490 @@ mod tests {
         d.computed.push(z);
         h.frame(vec![], Default::default());
         h.wheel(1.0, egui::Modifiers::CTRL);
-        assert_eq!(h.app.diag.circle.z, 1.5, "Ctrl+wheel up: ×1.5");
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view.z, 1.5, "Ctrl+wheel up: ×1.5");
         h.wheel(-1.0, egui::Modifiers::CTRL);
-        assert_eq!((h.app.diag.circle.z, h.app.diag.circle.ox, h.app.diag.circle.oy), (1.0, 0, 0), "back to z = 1 resets the pans");
+        assert_eq!((h.app.insts[PaneId::CIRCLE].view.z, h.app.insts[PaneId::CIRCLE].view.ox, h.app.insts[PaneId::CIRCLE].view.oy), (1.0, 0, 0), "back to z = 1 resets the pans");
+    }
+
+    #[test]
+    fn a_right_drag_zooms_the_plane_to_its_rectangle() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_locus();
+        let at = h.plane_point();
+        let before = h.app.insts[PaneId::CIRCLE].view;
+        h.drag(egui::PointerButton::Secondary, at + Vec2::new(30.0, -90.0), at + Vec2::new(130.0, -20.0), true);
+        let v = h.app.insts[PaneId::CIRCLE].view;
+        assert!(v.z > before.z, "the plane zoomed in: {before:?} -> {v:?}");
+        assert!(h.app.diag.menu.is_none(), "a drag is not a click: no menu");
+        assert!(v.ox != before.ox || v.oy != before.oy, "the origin moved: {v:?}");
+        assert!(v.ox < 0 && v.oy > 0, "a rectangle up and right of the centre brings that part to the middle: the origin goes down and left: {v:?}");
+    }
+
+    #[test]
+    fn escape_drops_a_zoom_rectangle() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_locus();
+        let at = h.plane_point();
+        h.drag(egui::PointerButton::Secondary, at + Vec2::new(30.0, -90.0), at + Vec2::new(130.0, -20.0), false);
+        h.escape();
+        let to = at + Vec2::new(130.0, -20.0);
+        h.frame(vec![egui::Event::PointerButton { pos: to, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() }], Default::default());
+        h.frame(vec![], Default::default());
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view.z, 1.0, "cancelled: no zoom");
+        assert!(h.app.diag.menu.is_none(), "and no menu either");
+    }
+
+    #[test]
+    fn a_short_right_click_opens_the_menu_and_does_not_zoom() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_locus();
+        let at = h.plane_point();
+        let before = h.app.insts[PaneId::CIRCLE].view;
+        h.right_click(at);
+        assert!(h.app.diag.menu.is_some(), "the menu opened");
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view, before, "the view did not change");
+    }
+
+    #[test]
+    fn a_right_press_that_slips_a_few_pixels_is_still_a_click() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_locus();
+        let at = h.plane_point();
+        let before = h.app.insts[PaneId::CIRCLE].view;
+        h.drag(egui::PointerButton::Secondary, at, at + Vec2::new(3.0, 2.0), true);
+        assert!(h.app.diag.menu.is_some(), "within the click distance: the menu");
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view, before, "and no zoom");
+    }
+
+    #[test]
+    fn a_right_drag_in_a_copy_changes_only_its_own_view() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_locus();
+        let copy = h.app.add_copy(Pane::Circle);
+        // A new diagram starts clean (#426): it is given the Ω channel too, for a scale to zoom.
+        h.app.choice_mut(copy).expect("its choice").on.insert("Z".into(), true);
+        for _ in 0..3 {
+            h.frame(vec![], Default::default());
+        }
+        let first = h.app.insts[PaneId::CIRCLE].view;
+        let at = h.plane_point();
+        h.drag(egui::PointerButton::Secondary, at + Vec2::new(30.0, -90.0), at + Vec2::new(130.0, -20.0), true);
+        assert!(h.app.insts[copy].view.z > 1.0, "the copy zoomed: {:?}", h.app.insts[copy].view);
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view, first, "the first diagram's view stayed");
+        h.drag(egui::PointerButton::Middle, at, at + Vec2::new(2.0 * dg::cell_px() as f32, 0.0), true);
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view, first, "and a middle drag too");
+    }
+
+    #[test]
+    fn a_drag_whose_press_and_moves_share_one_pass_starts_at_the_press() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_locus();
+        let at = h.plane_point();
+        let (from, to) = (at + Vec2::new(30.0, -90.0), at + Vec2::new(130.0, -20.0));
+        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+        h.frame(vec![egui::Event::PointerMoved(from), ev(from, true), egui::Event::PointerMoved(to), ev(to, false)], Default::default());
+        h.frame(vec![], Default::default());
+        assert!(h.app.insts[PaneId::CIRCLE].view.z > 1.0, "a quick drag in one pass zooms: {:?}", h.app.insts[PaneId::CIRCLE].view);
+    }
+
+    impl H {
+        /// The plane given its first block with characteristics (the circle's shipped Ω block), so that it has a
+        /// scale and the wheel's 400 px gate applies.
+        fn with_block(&mut self, pane: PaneId) {
+            let lib = &self.app.plane(pane).library;
+            let b = if pane.kind == Pane::Circle {
+                lib.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block")
+            } else {
+                (0..lib.blocks.len()).find(|&b| !lib.blocks[b].characteristics.is_empty()).expect("a differential block")
+            };
+            self.app.plane_mut(pane).block_idx = b;
+            self.app.ensure_block_state(pane);
+            for _ in 0..3 {
+                self.frame(vec![], Default::default());
+            }
+        }
+
+        fn map(&self, pane: PaneId) -> PlaneMap {
+            self.app.insts[pane].geom.and_then(|g| g.map).expect("the plane painted")
+        }
+    }
+
+    /// The plane's coordinates (units of the Ω scale) of a screen point under the paint `m`.
+    fn world(m: &PlaneMap, p: Pos2) -> [f64; 2] {
+        let ppu = m.ppu[0].expect("an Ω scale");
+        [f64::from(p.x - m.origin.x) / ppu, f64::from(m.origin.y - p.y) / ppu]
+    }
+
+    /// A right drag over `r` makes the view that rectangle (the maintainer's decision on the smoke test of #424): the
+    /// grid's centre is the rectangle's centre, the whole rectangle lies inside the grid and one of its sides spans the
+    /// grid's (the plane keeps one scale for both axes). Within half a pixel of the new view. Returns the scale's growth.
+    fn assert_zooms_to(h: &mut H, pane: PaneId, r: Rect) -> f64 {
+        let m0 = h.map(pane);
+        assert!(m0.frame.contains_rect(r), "the rectangle {r:?} lies in the grid {:?}", m0.frame);
+        let (a, b) = (world(&m0, r.left_bottom()), world(&m0, r.right_top()));
+        h.drag(egui::PointerButton::Secondary, r.min, r.max, true);
+        for _ in 0..3 {
+            h.frame(vec![], Default::default());
+        }
+        assert!(h.app.diag.menu.is_none(), "a drag is not a click: no menu");
+        let m1 = h.map(pane);
+        let tol = 0.5 / m1.ppu[0].expect("an Ω scale");
+        let (fa, fb) = (world(&m1, m1.frame.left_bottom()), world(&m1, m1.frame.right_top()));
+        let grew = m1.ppu[0].unwrap() / m0.ppu[0].unwrap();
+        for k in 0..2 {
+            let (rc, fc) = ((a[k] + b[k]) / 2.0, (fa[k] + fb[k]) / 2.0);
+            assert!((rc - fc).abs() <= tol, "axis {k}: the view's centre {fc} is the rectangle's {rc} (±{tol}); ×{grew}");
+            assert!(a[k] >= fa[k] - tol && b[k] <= fb[k] + tol, "axis {k}: the rectangle {}…{} inside the view {}…{}; ×{grew}", a[k], b[k], fa[k], fb[k]);
+        }
+        let touch = (0..2).any(|k| ((b[k] - a[k]) - (fb[k] - fa[k])).abs() <= 2.0 * tol);
+        assert!(touch, "one side of the rectangle {a:?}…{b:?} spans the view {fa:?}…{fb:?}; ×{grew}");
+        if let (Some(p0), Some(p1)) = (m0.ppu[1], m1.ppu[1]) {
+            assert!((p1 / p0 - grew).abs() < 1e-9 * grew, "the power scale grew as the Ω one: {} against {grew}", p1 / p0);
+        }
+        grew
+    }
+
+    /// The smoke test's moderate rectangle on the circle (about ×1.47): it was refused, the next round scale being too far.
+    #[test]
+    fn a_moderate_rectangle_zooms_the_circle_exactly() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_block(PaneId::CIRCLE);
+        let f = h.map(PaneId::CIRCLE).frame;
+        let r = Rect::from_center_size(f.center() + Vec2::new(14.0, -9.0), Vec2::new(f.width() / 1.47, f.height() / 1.47 * 0.9));
+        let grew = assert_zooms_to(&mut h, PaneId::CIRCLE, r);
+        assert!(grew > 1.3 && grew < 1.7, "about ×1.47 (the scroll bars take a little of the grid): ×{grew}");
+    }
+
+    /// The smoke test's ×1.9 on the differential plane.
+    #[test]
+    fn a_moderate_rectangle_zooms_the_differential_plane_exactly() {
+        let mut h = H::new(PaneId::DIFFERENTIAL);
+        h.with_block(PaneId::DIFFERENTIAL);
+        let f = h.map(PaneId::DIFFERENTIAL).frame;
+        let r = Rect::from_center_size(f.center() + Vec2::new(-11.0, 7.0), Vec2::new(f.width() / 1.9 * 0.93, f.height() / 1.9));
+        let grew = assert_zooms_to(&mut h, PaneId::DIFFERENTIAL, r);
+        assert!(grew > 1.7 && grew < 2.1, "about ×1.9: ×{grew}");
+    }
+
+    /// A ×6 rectangle goes past the wheel's 400 px gate (the gate capped it at about ×1.65).
+    #[test]
+    fn a_rectangle_zooms_past_the_wheels_gate() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_block(PaneId::CIRCLE);
+        let f = h.map(PaneId::CIRCLE).frame;
+        let r = Rect::from_center_size(f.center() + Vec2::new(-20.0, 12.0), f.size() / 6.0);
+        let grew = assert_zooms_to(&mut h, PaneId::CIRCLE, r);
+        assert!(grew > 5.0, "×6, not the gate's ×1.65: ×{grew}");
+    }
+
+    /// A rectangle in the grid's corner is centred exactly: whole-cell pans and the pan limit moved it by cells.
+    #[test]
+    fn a_rectangle_off_the_centre_becomes_the_views_centre() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_block(PaneId::CIRCLE);
+        let f = h.map(PaneId::CIRCLE).frame;
+        let r = Rect::from_min_size(f.min + Vec2::new(7.0, 5.0), f.size() / 3.3);
+        assert_zooms_to(&mut h, PaneId::CIRCLE, r);
+        // And again from the zoomed view, in the other corner.
+        let f = h.map(PaneId::CIRCLE).frame;
+        let r = Rect::from_min_max(f.max - f.size() / 2.7, f.max - Vec2::new(6.0, 4.0));
+        assert_zooms_to(&mut h, PaneId::CIRCLE, r);
+    }
+
+    /// A tall rectangle: its height decides, its width lies inside the view.
+    #[test]
+    fn a_tall_rectangle_fits_by_its_height() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_block(PaneId::CIRCLE);
+        let f = h.map(PaneId::CIRCLE).frame;
+        let r = Rect::from_center_size(f.center() + Vec2::new(31.0, 17.0), Vec2::new(f.width() / 9.0, f.height() / 4.0));
+        assert_zooms_to(&mut h, PaneId::CIRCLE, r);
+        let m = h.map(PaneId::CIRCLE);
+        assert_ne!(m.upc[0], crate::diagram::nice_up(m.upc[0]), "a non-round scale: {}", m.upc[0]);
+    }
+
+    /// Ctrl + wheel from the view a rectangle left: ×1.5 / ⅔ of its own (non-round) scale about the plot's centre, so a
+    /// rectangle off the origin stays in the middle (review of #424, Important 1).
+    #[test]
+    fn the_wheel_after_a_rectangle_steps_its_own_scale() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_locus();
+        let f = h.map(PaneId::CIRCLE).frame;
+        let r = Rect::from_min_size(f.min + Vec2::new(8.0, 6.0), f.size() / 3.0);
+        assert_zooms_to(&mut h, PaneId::CIRCLE, r);
+        let m0 = h.map(PaneId::CIRCLE);
+        let centre = |m: &PlaneMap| world(m, m.frame.center());
+        let half = |m: &PlaneMap| 0.5 / m.ppu[0].unwrap();
+        h.wheel(1.0, egui::Modifiers::CTRL);
+        let m1 = h.map(PaneId::CIRCLE);
+        assert!((m0.upc[0] / m1.upc[0] - 1.5).abs() < 1e-9, "in: {} -> {}", m0.upc[0], m1.upc[0]);
+        for k in 0..2 {
+            assert!((centre(&m1)[k] - centre(&m0)[k]).abs() <= half(&m1), "in, axis {k}: {:?} -> {:?}", centre(&m0), centre(&m1));
+        }
+        h.wheel(-1.0, egui::Modifiers::CTRL);
+        let m2 = h.map(PaneId::CIRCLE);
+        assert!((m2.upc[0] / m0.upc[0] - 1.0).abs() < 1e-9, "and back: {} against {}", m2.upc[0], m0.upc[0]);
+        for k in 0..2 {
+            assert!((centre(&m2)[k] - centre(&m0)[k]).abs() <= half(&m2), "out, axis {k}: {:?} -> {:?}", centre(&m0), centre(&m2));
+        }
+    }
+
+    /// After a large rectangle (the characteristics now far past the wheel's 400 px gate), Ctrl + wheel and the +
+    /// button still zoom in ×1.5: the gate is the round views' only (the controller's ruling on #424).
+    #[test]
+    fn the_wheel_zooms_in_past_the_gate_after_a_large_rectangle() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_block(PaneId::CIRCLE);
+        let f = h.map(PaneId::CIRCLE).frame;
+        assert_zooms_to(&mut h, PaneId::CIRCLE, Rect::from_center_size(f.center() + Vec2::new(-20.0, 12.0), f.size() / 6.0));
+        let g = h.app.insts[PaneId::CIRCLE].geom.expect("painted");
+        let m0 = h.map(PaneId::CIRCLE);
+        assert!(g.char_max * m0.ppu[0].unwrap() * 1.5 >= dg::ZOOM_IN_LIMIT_PX, "the characteristics are past the gate");
+        h.wheel(1.0, egui::Modifiers::CTRL);
+        let m1 = h.map(PaneId::CIRCLE);
+        assert!((m0.upc[0] / m1.upc[0] - 1.5).abs() < 1e-9, "Ctrl + wheel in: {} -> {}", m0.upc[0], m1.upc[0]);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::Zoom(true), Pos2::ZERO);
+        h.frame(vec![], Default::default());
+        let m2 = h.map(PaneId::CIRCLE);
+        assert!((m1.upc[0] / m2.upc[0] - 1.5).abs() < 1e-9, "the + button: {} -> {}", m1.upc[0], m2.upc[0]);
+    }
+
+    #[test]
+    fn a_middle_drag_pans_the_plane_by_the_pointer_delta() {
+        let mut h = H::new(PaneId::CIRCLE);
+        h.with_locus();
+        let cell = dg::cell_px() as f32;
+        let at = h.plane_point();
+        let v0 = h.app.insts[PaneId::CIRCLE].view;
+        // Three cells right and two up, with 3 px to spare that are not a cell.
+        let to = at + Vec2::new(3.0 * cell + 3.0, -2.0 * cell);
+        h.drag(egui::PointerButton::Middle, at, to, true);
+        let v = h.app.insts[PaneId::CIRCLE].view;
+        assert_eq!((v.ox - v0.ox, v.oy - v0.oy), (3, -2), "the origin follows the pointer by whole cells");
+        assert_eq!(v.z, v0.z);
+        assert!(h.app.diag.menu.is_none());
+    }
+
+    /// diff-pan (0.9.0 smoke test): after a ×1.6 rectangle on the differential plane (pushed to its lower left), a
+    /// middle drag carries the view to the far edge the unzoomed view showed — it stopped at about 16 of 18.
+    #[test]
+    fn a_zoomed_differential_pans_to_the_unzoomed_far_edge() {
+        let pane = PaneId::DIFFERENTIAL;
+        let mut h = H::new(pane);
+        h.with_block(pane);
+        let m0 = h.map(pane);
+        let far = world(&m0, m0.frame.right_top());
+        let f = m0.frame;
+        assert_zooms_to(&mut h, pane, Rect::from_center_size(f.center(), f.size() / 1.6));
+        let cell = dg::cell_px() as f32;
+        // Drag left (the view goes towards larger Ires) and down, a few cells at a time, far past any limit.
+        for _ in 0..12 {
+            let at = h.map(pane).frame.center();
+            h.drag(egui::PointerButton::Middle, at, at + Vec2::new(-4.0 * cell, 4.0 * cell), true);
+        }
+        let m1 = h.map(pane);
+        let got = world(&m1, m1.frame.right_top());
+        let (v, g) = (h.app.insts[pane].view, h.app.insts[pane].geom.expect("painted"));
+        assert!(got[0] >= far[0] - 1e-9, "the zoomed view reaches Ires {} of the unzoomed {}: {v:?} spans {:?} frames {:?} {:?}", got[0], far[0], g.pan, m0.frame, m1.frame);
+        assert!(got[1] >= far[1] - 1e-9, "and Idiff {} of {}", got[1], far[1]);
+    }
+
+    /// diff-pan review (Important 1): after two Ctrl + wheel notches (a round view, z = 2.25, whose nice scale shrank
+    /// the cell by more than z) the middle drag still carries the view to the far edges the unzoomed view showed.
+    #[test]
+    fn a_round_zoomed_differential_pans_to_the_unzoomed_far_edge() {
+        let pane = PaneId::DIFFERENTIAL;
+        let mut h = H::new(pane);
+        h.with_block(pane);
+        let m0 = h.map(pane);
+        let far = world(&m0, m0.frame.right_top());
+        for _ in 0..2 {
+            let at = h.map(pane).frame.center();
+            let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1.0), modifiers: egui::Modifiers::CTRL };
+            h.frame(vec![egui::Event::PointerMoved(at), ev], egui::Modifiers::CTRL);
+            h.frame(vec![], Default::default());
+        }
+        let v = h.app.insts[pane].view;
+        assert!(v.fit.is_none() && (v.z - 2.25).abs() < 1e-9, "two round steps: {v:?}");
+        let m1 = h.map(pane);
+        assert!(m0.upc[0] / m1.upc[0] > 2.25 + 1e-9, "the nice scale shrank the cell by more than z: {} -> {}", m0.upc[0], m1.upc[0]);
+        let cell = dg::cell_px() as f32;
+        for _ in 0..25 {
+            let at = h.map(pane).frame.center();
+            h.drag(egui::PointerButton::Middle, at, at + Vec2::new(-4.0 * cell, 4.0 * cell), true);
+        }
+        let m2 = h.map(pane);
+        let got = world(&m2, m2.frame.right_top());
+        let v = h.app.insts[pane].view;
+        assert!(got[0] >= far[0] - 1e-9, "the zoomed view reaches Ires {} of the unzoomed {}: {v:?}", got[0], far[0]);
+        assert!(got[1] >= far[1] - 1e-9, "and Idiff {} of {}: {v:?}", got[1], far[1]);
+    }
+
+    /// diff-pan re-review (Important 1, round 2): on the circle the power / V / A scale takes its round steps apart from
+    /// the Ω one. Three channels on the circle and the shipped block, painted at several sizes and round zooms; where the
+    /// power cell shrank more than the Ω cell, the toolbar's pans to the limits bring the farthest edges the unzoomed
+    /// view showed back into view on both scales — in some of them only because the power scale set the limit (a limit
+    /// from the Ω scale alone would leave power content of the unzoomed view out of reach there).
+    #[test]
+    fn a_round_zoomed_circle_reaches_the_unzoomed_area_on_both_scales() {
+        let pane = PaneId::CIRCLE;
+        let paint = |app: &mut App, size: Vec2| {
+            let ctx = egui::Context::default();
+            for _ in 0..2 {
+                let _ = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.plane_ui(ui, pane));
+                });
+            }
+            app.insts[pane].geom.and_then(|g| g.map).expect("the plane painted")
+        };
+        let far = |m: &PlaneMap, s: usize| {
+            let ppu = m.ppu[s].expect("both scales");
+            [f64::from(m.frame.right() - m.origin.x) / ppu, f64::from(m.origin.y - m.frame.top()) / ppu]
+        };
+        let (mut cases, mut decisive) = (0, 0);
+        for (w, hh) in [(300.0, 250.0), (350.0, 370.0), (400.0, 490.0), (500.0, 430.0), (700.0, 560.0), (860.0, 620.0)] {
+            for z in [1.5, 2.25, 3.375] {
+                let mut app = App::new();
+                app.dispatch(Command::Demo);
+                let b = app.plane(pane).library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block");
+                app.plane_mut(pane).block_idx = b;
+                app.ensure_block_state(pane);
+                for c in &mut app.active_doc_mut().unwrap().chans[..3] {
+                    c.on_circle = true;
+                }
+                let size = Vec2::new(w, hh);
+                // The unzoomed view panned to its limits towards the upper right: the farthest it could show there.
+                paint(&mut app, size);
+                for _ in 0..400 {
+                    app.diag_cmd(pane, DiagCmd::Pan(true, -1), Pos2::ZERO);
+                    app.diag_cmd(pane, DiagCmd::Pan(false, 1), Pos2::ZERO);
+                }
+                let m0 = paint(&mut app, size);
+                (app.insts[pane].view.ox, app.insts[pane].view.oy) = (0, 0);
+                app.insts[pane].view.z = z;
+                let m1 = paint(&mut app, size);
+                if app.insts[pane].view.z != z || m0.upc[1] / m1.upc[1] <= m0.upc[0] / m1.upc[0] + 1e-9 {
+                    continue;
+                }
+                for _ in 0..400 {
+                    app.diag_cmd(pane, DiagCmd::Pan(true, -1), Pos2::ZERO);
+                    app.diag_cmd(pane, DiagCmd::Pan(false, 1), Pos2::ZERO);
+                }
+                let m2 = paint(&mut app, size);
+                let v = app.insts[pane].view;
+                // The limits from the Ω scale alone, and how far power would reach with them.
+                let g = app.insts[pane].geom.expect("painted");
+                let sc = v.scale(g.w, g.h, g.max, 1.0);
+                let lo = dg::pan_limits(v.z, g.pan, &dg::PlaneScale { upc: [sc.upc[0], 0.0], ..sc }, g.unzoomed);
+                let lo = [lo.0, lo.1];
+                for s in 0..2 {
+                    let (want, got) = (far(&m0, s), far(&m2, s));
+                    for k in 0..2 {
+                        assert!(got[k] >= want[k] - 1e-9, "{w}×{hh} z {z} scale {s} axis {k}: reaches {} of the unzoomed {}: {v:?}", got[k], want[k]);
+                        let pan = [-v.ox, v.oy][k];
+                        if s == 1 && got[k] - f64::from(pan - lo[k]) * m2.upc[1] < want[k] - 1e-9 {
+                            decisive += 1;
+                        }
+                    }
+                }
+                cases += 1;
+            }
+        }
+        assert!(cases >= 6 && decisive >= 4, "views where power stepped more than Ω: {cases}, where it decided the limit: {decisive}");
+    }
+
+    /// diff-pan (0.9.0 smoke test): on a narrow plot the edge labels never overlap — a fitted view's long values ran
+    /// the left and right Ires labels into each other («Ires: 10.432 nom2.925 nom»).
+    #[test]
+    fn the_edge_labels_of_a_narrow_plot_do_not_overlap() {
+        // Narrow (the Ires pair), and narrow and short (the right / bottom labels against the scale's value too), in a
+        // fitted view with long values; and a narrow circle plane with the shipped block in its round view, whose
+        // labels and scale value («R: -120000 Ом, -60 МВт») are wider than its grid (review, Minor 1). At 100 % and
+        // 165 %.
+        let fitted = PlaneView { z: 1.6, ox: -3, oy: 2, fit: Some(dg::Fit { upc: [0.312_345_7, 0.0], mag: 1.6, sub: [0.371, -0.213] }), ..PlaneView::default() };
+        let sizes = [
+            (PaneId::DIFFERENTIAL, 190.0, 420.0, false),
+            (PaneId::DIFFERENTIAL, 260.0, 420.0, false),
+            (PaneId::CIRCLE, 230.0, 420.0, false),
+            (PaneId::CIRCLE, 330.0, 420.0, false),
+            (PaneId::DIFFERENTIAL, 200.0, 190.0, false),
+            (PaneId::DIFFERENTIAL, 170.0, 190.0, false),
+            (PaneId::CIRCLE, 260.0, 190.0, false),
+            (PaneId::CIRCLE, 140.0, 300.0, true),
+            (PaneId::CIRCLE, 150.0, 300.0, true),
+            (PaneId::CIRCLE, 163.0, 300.0, true),
+            (PaneId::CIRCLE, 200.0, 300.0, true),
+        ];
+        for (dpi, k) in [(96u32, 1.0f32), (158, 1.65)] {
+            crate::dpi::set(dpi);
+            for (pane, w, h, block) in sizes {
+                let (w, h) = (w * k, h * k);
+                let mut app = App::new();
+                app.dispatch(Command::Demo);
+                if block {
+                    let b = app.plane(pane).library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block");
+                    app.plane_mut(pane).block_idx = b;
+                    app.ensure_block_state(pane);
+                } else {
+                    app.insts[pane].view = fitted;
+                }
+                let ctx = egui::Context::default();
+                let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h))), ..Default::default() }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.plane_ui(ui, pane));
+                });
+                let boxes: Vec<(String, Rect)> = out
+                    .shapes
+                    .iter()
+                    .filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some((t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2()))) } else { None })
+                    .collect();
+                let at = format!("{pane:?} at {w} × {h}, {dpi} dpi");
+                assert!(boxes.len() >= 2, "{at}: the labels painted: {boxes:?}");
+                // And the texts beside the grid stay inside it across (none cut at the scroll bar or the window's edge).
+                let frame = app.insts[pane].geom.and_then(|g| g.map).expect("the plane painted").frame;
+                for (t, r) in boxes.iter().filter(|(_, r)| r.max.y > frame.min.y && r.min.y < frame.max.y) {
+                    assert!(r.min.x >= frame.min.x - 0.5 && r.max.x <= frame.max.x + 0.5, "{at}: «{t}» {r:?} leaves the grid {frame:?}");
+                }
+                for (i, (a, ra)) in boxes.iter().enumerate() {
+                    for (b, rb) in &boxes[i + 1..] {
+                        assert!(!ra.intersects(*rb), "{at}: «{a}» {ra:?} overlaps «{b}» {rb:?}");
+                    }
+                }
+            }
+        }
+        crate::dpi::set(96);
+    }
+
+    #[test]
+    fn edge_labels_give_way_in_full_short_hidden_order() {
+        let first = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(100.0, 13.0));
+        let at = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, 0.0), Vec2::new(w, 13.0));
+        assert_eq!(edge_fit(&[first], (0.0, 1000.0), at(110.0, 90.0), at(150.0, 50.0), 3.0), EdgeFit::Full);
+        assert_eq!(edge_fit(&[first], (0.0, 1000.0), at(102.0, 90.0), at(150.0, 50.0), 3.0), EdgeFit::Short, "2 px is under the gap");
+        assert_eq!(edge_fit(&[first], (0.0, 1000.0), at(60.0, 90.0), at(90.0, 50.0), 3.0), EdgeFit::Hidden);
+        // Every text placed before counts: one further right takes the short place too.
+        let other = at(140.0, 30.0);
+        assert_eq!(edge_fit(&[first, other], (0.0, 1000.0), at(150.0, 90.0), at(172.0, 30.0), 3.0), EdgeFit::Hidden);
+        assert_eq!(edge_fit(&[first, other], (0.0, 1000.0), at(110.0, 20.0), at(110.0, 10.0), 3.0), EdgeFit::Full);
+        // And the grid's width: a text past its right falls back to the short form, then hides.
+        assert_eq!(edge_fit(&[], (0.0, 120.0), at(10.0, 150.0), at(10.0, 60.0), 3.0), EdgeFit::Short);
+        assert_eq!(edge_fit(&[], (0.0, 120.0), at(10.0, 150.0), at(10.0, 130.0), 3.0), EdgeFit::Hidden);
+        assert_eq!(edge_fit(&[], (0.0, 120.0), at(10.0, 110.0), at(10.0, 60.0), 3.0), EdgeFit::Full, "half a point of slack");
     }
 
     #[test]
     fn a_wheel_over_the_pane_toolbar_reaches_the_plane() {
-        let mut h = H::new(Pane::Circle);
-        let at = h.app.diag.toolbar[0].expect("the circle toolbar drawn").center();
+        let mut h = H::new(PaneId::CIRCLE);
+        let at = h.app.insts[PaneId::CIRCLE].toolbar.expect("the circle toolbar drawn").center();
         let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1.0), modifiers: Default::default() };
         h.frame(vec![egui::Event::PointerMoved(at), ev], Default::default());
         h.frame(vec![], Default::default());
-        assert_eq!(h.app.diag.circle.oy, 2, "posted on to the plane (`0x436220`)");
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view.oy, 2, "posted on to the plane (`0x436220`)");
     }
 
     #[test]
     fn pair_dialog_opens_on_the_first_channel() {
-        let mut h = H::new(Pane::Circle);
-        h.app.diag_cmd(Window::Circle, DiagCmd::CreatePairs, Pos2::ZERO);
+        let mut h = H::new(PaneId::CIRCLE);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::CreatePairs, Pos2::ZERO);
         let first = doc_chans(h.app.active_doc().unwrap()).into_iter().next().map(|c| c.name);
         let dlg = h.app.diag.pair_dlg.as_ref().unwrap();
         assert!(first.is_some());
@@ -2892,55 +3843,55 @@ mod tests {
 
     #[test]
     fn differential_starts_in_quadrant_one() {
-        let h = H::new(Pane::Differential);
-        let v = h.app.diag.diff;
+        let h = H::new(PaneId::DIFFERENTIAL);
+        let v = h.app.insts[PaneId::DIFFERENTIAL].view;
         assert!(!v.initial_pending);
         assert!(v.oy > 0 && v.ox < 0, "origin pushed lower-left: {v:?}");
     }
 
     #[test]
     fn right_click_opens_the_original_menus() {
-        let mut h = H::new(Pane::Circle);
+        let mut h = H::new(PaneId::CIRCLE);
         let at = h.plane_point();
         h.right_click(at);
         let m = h.app.diag.menu.expect("MENU 387 open");
-        assert_eq!((m.win, m.kind), (Window::Circle, MenuKind::Full));
+        assert_eq!((m.win(), m.kind), (Window::Circle, MenuKind::Full));
         let e = h.app.menu_entries(&m);
         assert!(matches!(&e[0], Entry::Sub { label, .. } if label == "Канали"));
         // Escape closes it.
         h.frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }], Default::default());
         assert!(h.app.diag.menu.is_none());
-        let mut h = H::new(Pane::Vector);
+        let mut h = H::new(PaneId::VECTOR);
         h.right_click(at);
         let m = h.app.diag.menu.expect("MENU 355 open");
-        assert_eq!(m.win, Window::Vector);
+        assert_eq!(m.win(), Window::Vector);
     }
 
     #[test]
     fn menu_commands_toggle_the_options() {
-        let mut h = H::new(Pane::Circle);
+        let mut h = H::new(PaneId::CIRCLE);
         let at = Pos2::ZERO;
-        h.app.diag_cmd(Window::Circle, DiagCmd::Readout(2), at);
-        assert_eq!(h.app.circle_readout, 2);
-        h.app.diag_cmd(Window::Circle, DiagCmd::Readout(2), at);
-        assert_eq!(h.app.circle_readout, 0, "the checked readout turns off");
-        let reset = h.app.show_reset;
-        h.app.diag_cmd(Window::Circle, DiagCmd::ShowReset, at);
-        assert_eq!(h.app.show_reset, !reset);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::Readout(2), at);
+        assert_eq!(h.app.insts[PaneId::CIRCLE].opts.circle_readout, 2);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::Readout(2), at);
+        assert_eq!(h.app.insts[PaneId::CIRCLE].opts.circle_readout, 0, "the checked readout turns off");
+        let reset = h.app.insts[PaneId::CIRCLE].opts.circle_show_reset;
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::ShowReset, at);
+        assert_eq!(h.app.insts[PaneId::CIRCLE].opts.circle_show_reset, !reset);
         // Circle «Показать все»: only Ohm / VA channels (the demo has A / V).
-        h.app.diag_cmd(Window::Circle, DiagCmd::ShowAll(true), at);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::ShowAll(true), at);
         assert!(h.app.active_doc().unwrap().chans.iter().all(|c| !c.on_circle));
-        h.app.diag_cmd(Window::Vector, DiagCmd::ShowAll(false), at);
+        h.app.diag_cmd(PaneId::VECTOR, DiagCmd::ShowAll(false), at);
         assert!(h.app.active_doc().unwrap().chans.iter().all(|c| !c.on_vector));
-        h.app.diag_cmd(Window::Vector, DiagCmd::ToggleChan(0), at);
+        h.app.diag_cmd(PaneId::VECTOR, DiagCmd::ToggleChan(0), at);
         assert!(h.app.active_doc().unwrap().chans[0].on_vector);
     }
 
     #[test]
     fn rx_pairs_draw_as_loci_and_extend_the_ohm_scale() {
-        let mut h = H::new(Pane::Circle);
+        let mut h = H::new(PaneId::CIRCLE);
         let names: Vec<String> = h.app.active_doc().unwrap().osc.analog.iter().map(|c| c.id.clone()).collect();
-        h.app.diag_cmd(Window::Circle, DiagCmd::CreatePairs, Pos2::ZERO);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::CreatePairs, Pos2::ZERO);
         let dlg = h.app.diag.pair_dlg.as_mut().expect("dialog 554");
         assert!(!dlg.diff);
         dlg.pairs.push(ChanPair::new(names[0].clone(), names[1].clone()));
@@ -2948,17 +3899,17 @@ mod tests {
         h.app.diag.pair_dlg = None;
         h.app.active_doc_mut().unwrap().rx_pairs = pairs;
         let d = h.app.active_doc().unwrap();
-        let loci = plane_loci(d, false, false);
+        let loci = plane_loci(Shown::record(d, Pane::Circle), false, false);
         let l = loci.iter().find(|l| l.name == format!("{} {}", names[0], names[1])).expect("R X locus");
         assert!(!l.power && !l.pts.is_empty());
         for _ in 0..2 {
             h.frame(vec![], Default::default());
         }
-        assert!(h.app.diag.geom[0].unwrap().max[0] > 0.0);
+        assert!(h.app.insts[PaneId::CIRCLE].geom.unwrap().max[0] > 0.0);
         // Disabled from the Каналы submenu: gone.
-        h.app.diag_cmd(Window::Circle, DiagCmd::TogglePair(0), Pos2::ZERO);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::TogglePair(0), Pos2::ZERO);
         let label = format!("{} {}", names[0], names[1]);
-        assert!(plane_loci(h.app.active_doc().unwrap(), false, false).iter().all(|l| l.name != label));
+        assert!(plane_loci(Shown::record(h.app.active_doc().unwrap(), Pane::Circle), false, false).iter().all(|l| l.name != label));
     }
 
     /// A formula channel is listed on the circle pane by its unit like any
@@ -2995,21 +3946,22 @@ mod tests {
     /// or non-finite are the origin; R/X pairs get no cursor marks.
     #[test]
     fn circle_range_and_points_as_read() {
-        let mut h = H::new(Pane::Circle);
+        let mut h = H::new(PaneId::CIRCLE);
         let d = h.app.active_doc_mut().unwrap();
         let (len, n) = (d.osc.sample_count(), d.osc.samples_per_cycle());
-        assert_eq!(circle_range(d, false), n..=len);
+        let k = |d: &Doc| (d.main_cursor, d.aux_cursor);
+        assert_eq!(circle_range(d, false, k(d)), n..=len);
         (d.main_cursor, d.aux_cursor) = (len + 50, 1);
-        assert_eq!(circle_range(d, true), n..=len, "both bounds ≥ N, ≤ len");
+        assert_eq!(circle_range(d, true, k(d)), n..=len, "both bounds ≥ N, ≤ len");
         // The differential's scale range is not raised to N (`0x44425d`).
-        assert_eq!(diff_scale_range(d, true), 1..=len);
+        assert_eq!(diff_scale_range(d, true, k(d)), 1..=len);
         (d.main_cursor, d.aux_cursor) = (3, 1);
-        assert_eq!((diff_scale_range(d, true), circle_range(d, true)), (1..=3, n..=n));
-        assert_eq!(diff_scale_range(d, false), n..=len);
+        assert_eq!((diff_scale_range(d, true, k(d)), circle_range(d, true, k(d))), (1..=3, n..=n));
+        assert_eq!(diff_scale_range(d, false, k(d)), n..=len);
         assert_eq!(finite_or_origin([f64::NAN, 1.0]), [0.0, 0.0]);
         let names: Vec<String> = d.osc.analog.iter().take(2).map(|c| c.id.clone()).collect();
         d.rx_pairs.push(crate::diagram::ChanPair::new(names[0].clone(), names[1].clone()));
-        let loci = plane_loci(d, false, false);
+        let loci = plane_loci(Shown::record(d, Pane::Circle), false, false);
         let pair = loci.last().unwrap();
         assert!(!pair.markers && !pair.power);
         assert_eq!(pair.unit, d.osc.analog[0].shown_unit(), "the R channel's unit");
@@ -3024,7 +3976,7 @@ mod tests {
     #[test]
     fn diagrams_carry_the_display_factor() {
         use fvb_core::signal::{phasor_at, rms_at, spectrum};
-        let mut h = H::new(Pane::Circle);
+        let mut h = H::new(PaneId::CIRCLE);
         let d = h.app.active_doc_mut().unwrap();
         (d.osc.analog[0].primary, d.osc.analog[0].secondary, d.osc.analog[0].is_primary) = (1234.0, 1.0, true);
         // Synthetic values whose per-sample and after-the-sum orders give different bits.
@@ -3052,7 +4004,7 @@ mod tests {
         let id = d.osc.analog[0].id.clone();
         // The point of sample k: the range's end is one past it (0x43a880).
         let at = |d: &Doc| {
-            let pts = plane_loci(d, false, false).into_iter().find(|l| l.name == id).unwrap().pts;
+            let pts = plane_loci(Shown::record(d, Pane::Circle), false, false).into_iter().find(|l| l.name == id).unwrap().pts;
             assert_eq!(pts.last(), Some(&[0.0, 0.0]), "the locus ends at the origin");
             pts[pts.len() - 2]
         };
@@ -3070,7 +4022,7 @@ mod tests {
     #[test]
     fn remove_dc_follows_the_accessors_order() {
         use fvb_core::signal::{phasor_at, rms_at};
-        let mut h = H::new(Pane::Circle);
+        let mut h = H::new(PaneId::CIRCLE);
         let d = h.app.active_doc_mut().unwrap();
         (d.osc.analog[0].primary, d.osc.analog[0].secondary, d.osc.analog[0].is_primary) = (1234.0, 1.0, true);
         let mut z: u64 = 0x9e37_79b9_7f4a_7c15;
@@ -3097,24 +4049,24 @@ mod tests {
 
     #[test]
     fn frequency_settings_dialog_edits_a_copy_until_ok() {
-        let mut h = H::new(Pane::Vector);
-        assert!(h.app.freq_percent, "percent is the default");
-        h.app.diag_cmd(Window::Freq, DiagCmd::FreqSettings, Pos2::ZERO);
+        let mut h = H::new(PaneId::VECTOR);
+        assert!(h.app.insts[PaneId::FREQUENCY].opts.freq_percent, "percent is the default");
+        h.app.diag_cmd(PaneId::FREQUENCY, DiagCmd::FreqSettings, Pos2::ZERO);
         h.app.diag.freq_dlg.as_mut().unwrap().percent = false;
         h.frame(vec![], Default::default());
-        assert!(h.app.diag.freq_dlg.is_some() && h.app.freq_percent, "not applied before OK");
+        assert!(h.app.diag.freq_dlg.is_some() && h.app.insts[PaneId::FREQUENCY].opts.freq_percent, "not applied before OK");
         let dlg = h.app.diag.freq_dlg.take().unwrap();
         h.app.apply_freq_dialog(FreqDialog { periods: "0".into(), ..dlg });
         let o = &h.app.active_doc().unwrap().osc;
         let max = o.sample_count() / (o.rate_r as usize / o.line_freq as usize);
         assert_eq!(h.app.dlg.alerts.front().map(|a| a.0.as_str()), Some(format!("Введіть ціле число від 1 до {max}.").as_str()), "the record's whole periods");
-        assert!(h.app.diag.freq_dlg.is_some() && h.app.freq_percent, "kept, nothing applied");
+        assert!(h.app.diag.freq_dlg.is_some() && h.app.insts[PaneId::FREQUENCY].opts.freq_percent, "kept, nothing applied");
         let dlg = h.app.diag.freq_dlg.take().unwrap();
         h.app.apply_freq_dialog(FreqDialog { periods: "2".into(), harmonics: "20".into(), ..dlg });
-        assert!(!h.app.freq_percent);
-        assert_eq!((h.app.freq_periods, h.app.freq_harmonics), (2, 20));
+        assert!(!h.app.insts[PaneId::FREQUENCY].opts.freq_percent);
+        assert_eq!((h.app.insts[PaneId::FREQUENCY].opts.freq_periods, h.app.insts[PaneId::FREQUENCY].opts.freq_harmonics), (2, 20));
         // Opened in absolute mode (`0x46ee20`): the two radios greyed.
-        h.app.diag_cmd(Window::Freq, DiagCmd::FreqSettings, Pos2::ZERO);
+        h.app.diag_cmd(PaneId::FREQUENCY, DiagCmd::FreqSettings, Pos2::ZERO);
         assert!(!h.app.diag.freq_dlg.as_ref().unwrap().radios_on);
     }
 
@@ -3154,19 +4106,19 @@ mod tests {
         app.add_doc(doc);
         app.refresh_blocks();
         let names = |app: &App| -> Vec<String> {
-            app.menu_chans(Window::Vector).into_iter().map(|c| c.name).collect()
+            app.menu_chans(PaneId::VECTOR).into_iter().map(|c| c.name).collect()
         };
         assert_eq!(names(&app), ["Ua", "Ub", "Ia", "Ib", "Ic"]);
         let on = |app: &App| app.active_doc().unwrap().chans.iter().map(|c| c.on_vector).collect::<Vec<_>>();
         assert_eq!(on(&app), [true, true, false, true, true, true], "the ineligible channel is cleared on attach");
         let at = Pos2::ZERO;
-        app.diag_cmd(Window::Vector, DiagCmd::ShowAll(false), at);
+        app.diag_cmd(PaneId::VECTOR, DiagCmd::ShowAll(false), at);
         assert!(on(&app).iter().all(|v| !v));
         assert!(app.active_doc().unwrap().set.modified);
-        app.diag_cmd(Window::Vector, DiagCmd::ShowAll(true), at);
+        app.diag_cmd(PaneId::VECTOR, DiagCmd::ShowAll(true), at);
         assert_eq!(on(&app), [true, true, false, true, true, true], "«Показать все» brings them back");
-        app.diag_cmd(Window::Vector, DiagCmd::ToggleChan(3), at);
-        app.diag_cmd(Window::Vector, DiagCmd::ToggleChan(3), at);
+        app.diag_cmd(PaneId::VECTOR, DiagCmd::ToggleChan(3), at);
+        app.diag_cmd(PaneId::VECTOR, DiagCmd::ToggleChan(3), at);
         assert!(on(&app)[3], "a tick in the list brings one back");
         // 32850 on a «кА» channel, the «Каналы» vector column.
         let d = app.active_doc_mut().unwrap();
@@ -3321,6 +4273,15 @@ mod tests {
             bar.right_click(150.0);
             let shown = texts(&bar.frame(vec![]).1);
             assert_eq!(shown, names, "horizontal {h}");
+            // Its press and release in one pass (an outside window's input): the menu all the same.
+            let mut bar = Bar::new(h, 2500);
+            let at = bar.at(150.0);
+            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+            bar.frame(vec![]);
+            bar.frame(vec![egui::Event::PointerMoved(at)]);
+            bar.frame(vec![ev(true), ev(false)]);
+            let shown = texts(&bar.frame(vec![]).1);
+            assert_eq!(shown, names, "one pass, horizontal {h}");
         }
     }
 
@@ -3747,14 +4708,14 @@ mod tests {
                 }
                 app.docs[0].rx_pairs.push(ChanPair::new(names[0].clone(), names[1].clone()));
                 app.docs[0].dif_pairs.push(ChanPair::new(names[0].clone(), names[2].clone()));
-                app.vec_show_values = true;
-                app.circle_readout = 1;
-                app.diag.diff_values = true;
+                app.insts[PaneId::VECTOR].opts.vec_show_values = true;
+                app.insts[PaneId::CIRCLE].opts.circle_readout = 1;
+                app.insts[PaneId::DIFFERENTIAL].opts.diff_values = true;
             }
             app.view_width = 1700.0;
             app.view_rects = None;
-            app.pane_canvas.push((Pane::Circle, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0))));
-            app.pane_canvas.push((Pane::Frequency, Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 360.0))));
+            app.pane_canvas.push((PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0))));
+            app.pane_canvas.push((PaneId::FREQUENCY, Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 360.0))));
             let setup = PageSetup::default();
             let sheets: &[(u32, bool)] = if rich {
                 if dpi == 96 { &[(96, false), (192, false), (300, false), (600, false)] } else { &[(400, false)] }
@@ -3780,6 +4741,10 @@ mod tests {
         out
     }
 
+    /// (The vector pages, the second, changed in 0.9.0: with no channel the values table's lone top rule is gone. The
+    /// circle and differential pages at 300 dpi changed in diff-pan by one grey level on a few dozen text pixels: the edge
+    /// labels and the scale's value are laid out to be measured before they are painted; their texts and places are
+    /// unchanged.)
     #[test]
     fn the_printed_diagram_pages_are_unchanged() {
         let got = page_hashes(false);
@@ -3791,7 +4756,8 @@ mod tests {
         assert_eq!(got, GOLDEN_PAGES);
     }
 
-    /// The pages with every diagram filled (see `page_hashes`), made on the milestone tip d1703e4.
+    /// The pages with every diagram filled (see `page_hashes`), made on the milestone tip d1703e4 (the circle and
+    /// differential pages at 192 to 600 dpi re-made in diff-pan: one grey level on a few dozen text pixels, as above).
     #[test]
     fn the_printed_diagram_pages_with_content_are_unchanged() {
         let got = page_hashes(true);
@@ -3811,60 +4777,60 @@ mod tests {
     (96, 192, false, 1, 8832186698478733362),
     (96, 192, false, 2, 14703064189859268549),
     (96, 192, false, 3, 13698544639607580540),
-    (96, 192, false, 4, 622495746196172627),
+    (96, 192, false, 4, 12372767981174544998),
     (96, 300, false, 1, 9952439852995747245),
     (96, 300, false, 2, 17926350776523037380),
-    (96, 300, false, 3, 11506266824378802708),
-    (96, 300, false, 4, 3563286580529571974),
+    (96, 300, false, 3, 12937348460022397463),
+    (96, 300, false, 4, 15177676506890385645),
     (96, 600, false, 1, 4183400853925918808),
     (96, 600, false, 2, 9141442160211798078),
-    (96, 600, false, 3, 5795707404715009759),
-    (96, 600, false, 4, 4844515064691283414),
+    (96, 600, false, 3, 18017590910706191550),
+    (96, 600, false, 4, 12003758571098894186),
     (158, 400, false, 1, 4562990704254325330),
     (158, 400, false, 2, 7217384213455932607),
     (158, 400, false, 3, 9140357932878411883),
-    (158, 400, false, 4, 577648902908072968),
+    (158, 400, false, 4, 12154631100604107805),
     ];
 
     const GOLDEN_PAGES: &[(u32, u32, bool, usize, u64)] = &[
     (96, 110, true, 1, 6249004196838408498),
-    (96, 110, true, 2, 5836616771076598111),
+    (96, 110, true, 2, 11535502309521546083),
     (96, 110, true, 3, 8651213763621141187),
     (96, 110, true, 4, 17211578997050649264),
     (96, 150, false, 1, 2090805391101425069),
-    (96, 150, false, 2, 17611816884094009205),
+    (96, 150, false, 2, 17357797001796820817),
     (96, 150, false, 3, 15176202087960519957),
     (96, 150, false, 4, 1181439644249389048),
     (96, 300, false, 1, 6027757247220426794),
-    (96, 300, false, 2, 17079329613832518524),
-    (96, 300, false, 3, 3794853531757612340),
-    (96, 300, false, 4, 8422314257464162807),
+    (96, 300, false, 2, 12626450585897244658),
+    (96, 300, false, 3, 9977956597857596794),
+    (96, 300, false, 4, 13120135967502545371),
     (120, 110, true, 1, 6249004196838408498),
-    (120, 110, true, 2, 5836616771076598111),
+    (120, 110, true, 2, 11535502309521546083),
     (120, 110, true, 3, 4488659102842508771),
     (120, 110, true, 4, 4396609721068465491),
     (120, 150, false, 1, 2090805391101425069),
-    (120, 150, false, 2, 17611816884094009205),
+    (120, 150, false, 2, 17357797001796820817),
     (120, 150, false, 3, 12350175739584465911),
     (120, 150, false, 4, 6556104952280707857),
     (120, 300, false, 1, 6027757247220426794),
-    (120, 300, false, 2, 16480822664386492854),
+    (120, 300, false, 2, 9123301725521719791),
     (120, 300, false, 3, 15986242613335429866),
-    (120, 300, false, 4, 2866920133085415041),
+    (120, 300, false, 4, 5698552642939438380),
     (158, 110, true, 1, 6249004196838408498),
-    (158, 110, true, 2, 5836616771076598111),
+    (158, 110, true, 2, 11535502309521546083),
     (158, 110, true, 3, 17389733271138544078),
     (158, 110, true, 4, 16483149312819585738),
     (158, 150, false, 1, 2090805391101425069),
-    (158, 150, false, 2, 17611816884094009205),
+    (158, 150, false, 2, 17357797001796820817),
     (158, 150, false, 3, 16026478079681349114),
     (158, 150, false, 4, 11713874556046134036),
     (192, 110, true, 1, 6249004196838408498),
-    (192, 110, true, 2, 5836616771076598111),
+    (192, 110, true, 2, 11535502309521546083),
     (192, 110, true, 3, 1936962708224591041),
     (192, 110, true, 4, 835544910969424254),
     (192, 150, false, 1, 2090805391101425069),
-    (192, 150, false, 2, 17611816884094009205),
+    (192, 150, false, 2, 17357797001796820817),
     (192, 150, false, 3, 10468534494347102623),
     (192, 150, false, 4, 16875072632034385326),
     ];

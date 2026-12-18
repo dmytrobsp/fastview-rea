@@ -178,8 +178,17 @@ pub fn evaluate_in_view(
 /// Build the operate and reset regions from evaluated figure values (the
 /// original's vtable slot 3 + the CombineRgn fold of paint `0x43a4a0`).
 pub fn build_geometry(ch: &Characteristic, figs: &[Option<FigureValues>], view: Option<View>) -> CharGeometry {
-    let operate = build_mode(ch, figs, Mode::On, view);
-    let reset = build_mode(ch, figs, Mode::Off, view);
+    build_geometry_fine(ch, figs, view, None)
+}
+
+/// [`build_geometry`] for a plot that shows `view` at a scale where `tol` units are about a quarter of a pixel: circles
+/// and ellipses are flattened finely enough there (their chords within `tol` of the true curve wherever they can meet
+/// the view, the usual 180 points elsewhere), so a deep zoom on a boundary shows the curve, not a 180-gon's edge.
+/// With no `tol` (or no `view`) the same as [`build_geometry`].
+pub fn build_geometry_fine(ch: &Characteristic, figs: &[Option<FigureValues>], view: Option<View>, tol: Option<f64>) -> CharGeometry {
+    let fine = view.zip(tol).filter(|(_, t)| *t > 0.0 && t.is_finite());
+    let operate = build_mode(ch, figs, Mode::On, view, fine);
+    let reset = build_mode(ch, figs, Mode::Off, view, fine);
     let mut geo = CharGeometry {
         operate,
         reset,
@@ -187,6 +196,11 @@ pub fn build_geometry(ch: &Characteristic, figs: &[Option<FigureValues>], view: 
     };
     geo.bounds = compute_bounds(&geo);
     geo
+}
+
+/// True if any figure of `ch` is a circle or an ellipse (flattened to a polygon, see [`build_geometry_fine`]).
+pub fn has_curves(ch: &Characteristic) -> bool {
+    ch.primitives.iter().any(|p| matches!(p, Primitive::Circle { .. } | Primitive::Ellipse { .. }))
 }
 
 /// True if any figure of `ch` is an open polypoint, i.e. its geometry depends
@@ -197,7 +211,7 @@ pub fn depends_on_view(ch: &Characteristic) -> bool {
         .any(|p| matches!(p, Primitive::PolyPoint { closed: false, .. }))
 }
 
-fn build_mode(ch: &Characteristic, figs: &[Option<FigureValues>], mode: Mode, view: Option<View>) -> ModeGeometry {
+fn build_mode(ch: &Characteristic, figs: &[Option<FigureValues>], mode: Mode, view: Option<View>, fine: Option<(View, f64)>) -> ModeGeometry {
     // `None` until the first figure of this mode starts the region. A figure
     // whose region is degenerate (zero area) still starts it: the original
     // substitutes a 1x1-pixel rectangle, which we treat as empty. A figure
@@ -205,7 +219,7 @@ fn build_mode(ch: &Characteristic, figs: &[Option<FigureValues>], mode: Mode, vi
     let mut region: Option<IShapes> = None;
     for (i, p) in ch.primitives.iter().enumerate().filter(|(_, p)| p.mode() == mode) {
         let fig = match figs.get(i) {
-            Some(Some(v)) => figure_region(p, v, view),
+            Some(Some(v)) => figure_region(p, v, view, fine),
             _ => Vec::new(),
         };
         region = Some(match region {
@@ -223,7 +237,11 @@ fn build_mode(ch: &Characteristic, figs: &[Option<FigureValues>], mode: Mode, vi
 }
 
 /// The region one figure contributes (its vtable slot 3).
-fn figure_region(p: &Primitive, v: &FigureValues, view: Option<View>) -> IShapes {
+fn figure_region(p: &Primitive, v: &FigureValues, view: Option<View>, fine: Option<(View, f64)>) -> IShapes {
+    let curve = |center: Pt, rx: f64, ry: f64, angle: f64| match fine {
+        Some((box_, tol)) => ellipse_points_fine(center, rx, ry, angle, box_, tol),
+        None => ellipse_points(center, rx, ry, angle),
+    };
     match v {
         FigureValues::PolyPoint(pts) => {
             let closed = !matches!(p, Primitive::PolyPoint { closed: false, .. });
@@ -237,7 +255,7 @@ fn figure_region(p: &Primitive, v: &FigureValues, view: Option<View>) -> IShapes
             if radius.abs() < 1e-9 {
                 return Vec::new();
             }
-            simplify_ring(ellipse_points(*center, radius.abs(), radius.abs(), 0.0))
+            simplify_ring(curve(*center, radius.abs(), radius.abs(), 0.0))
         }
         FigureValues::Ellipse {
             center,
@@ -249,7 +267,7 @@ fn figure_region(p: &Primitive, v: &FigureValues, view: Option<View>) -> IShapes
             if width.abs() < 1e-9 || height.abs() < 1e-9 {
                 return Vec::new();
             }
-            simplify_ring(ellipse_points(*center, width.abs() / 2.0, height.abs() / 2.0, *angle))
+            simplify_ring(curve(*center, width.abs() / 2.0, height.abs() / 2.0, *angle))
         }
     }
 }
@@ -768,6 +786,39 @@ pub fn ellipse_points(center: Pt, rx: f64, ry: f64, angle_deg: f64) -> Vec<Pt> {
             [center[0] + ex * ca - ey * sa, center[1] + ex * sa + ey * ca]
         })
         .collect()
+}
+
+/// [`ellipse_points`] refined where the curve can meet `view` (x0, y0, x1, y1): each of the 180 steps whose chord,
+/// widened by its sagitta, touches the view box is cut into as many sub-steps as keep every chord within `tol` of the
+/// curve (sagitta R·(1 − cos(Δt/2)) with R the larger half-axis, which bounds an ellipse's too); the others stay
+/// single, so the ring is the 180-point one off the view and the cost grows only with the visible arc.
+pub fn ellipse_points_fine(center: Pt, rx: f64, ry: f64, angle_deg: f64, view: View, tol: f64) -> Vec<Pt> {
+    const SEG: usize = 180;
+    const MAX_SUB: f64 = 100_000.0;
+    let r = rx.max(ry);
+    let a = angle_deg.to_radians();
+    let (sa, ca) = a.sin_cos();
+    let at = |t: f64| {
+        let (st, ct) = t.sin_cos();
+        let (ex, ey) = (rx * ct, ry * st);
+        [center[0] + ex * ca - ey * sa, center[1] + ex * sa + ey * ca]
+    };
+    let step = std::f64::consts::TAU / SEG as f64;
+    let sag = r * (1.0 - (step / 2.0).cos());
+    // The angle step whose sagitta is `tol`.
+    let fine = if tol >= r { step } else { 2.0 * (1.0 - tol / r).acos() };
+    let (x0, y0, x1, y1) = (view.0.min(view.2), view.1.min(view.3), view.0.max(view.2), view.1.max(view.3));
+    let mut out = Vec::with_capacity(SEG);
+    for i in 0..SEG {
+        let (t0, t1) = (i as f64 * step, (i + 1) as f64 * step);
+        let (p, q) = (at(t0), at(t1));
+        let near = p[0].min(q[0]) - sag <= x1 && p[0].max(q[0]) + sag >= x0 && p[1].min(q[1]) - sag <= y1 && p[1].max(q[1]) + sag >= y0;
+        let k = if near && fine < step { (step / fine).ceil().min(MAX_SUB) as usize } else { 1 };
+        for j in 0..k {
+            out.push(if j == 0 { p } else { at(t0 + (t1 - t0) * j as f64 / k as f64) });
+        }
+    }
+    out
 }
 
 fn compute_bounds(geo: &CharGeometry) -> Option<(f64, f64, f64, f64)> {

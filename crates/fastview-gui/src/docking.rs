@@ -7,10 +7,7 @@
 
 use eframe::egui::{Pos2, Rect, Vec2};
 
-/// A dockable unit: one diagram pane.
-pub use crate::app::Pane as Unit;
-
-pub const UNITS: [Unit; 4] = [Unit::Vector, Unit::Circle, Unit::Differential, Unit::Frequency];
+use crate::paneid::{PaneId, PaneMap};
 
 /// A frame edge, or a side of a pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -60,9 +57,9 @@ pub enum Spot {
     Edge { edge: Edge, outer: bool },
     /// Beside that unit, splitting its slot in its container, on that side
     /// of it (`DockToWindow` `0x100891c3`).
-    Beside(Unit, Edge),
+    Beside(PaneId, Edge),
     /// A tab of that unit's tabbed group (`AttachToTabWnd` `0x1008a390`).
-    Tab(Unit),
+    Tab(PaneId),
 }
 
 /// What a smart-docking marker does on the drop.
@@ -225,9 +222,22 @@ pub fn swap_tabs<T: PartialEq + Copy>(order: &mut [T], a: T, b: T) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
     Docked,
+    /// In a window of its own drawn inside the main window: where outside windows are not made (Linux, macOS,
+    /// embedded viewports, a failed creation), and while a caption drag moves it (#156).
     Floating,
     /// Pinned off: a button on its edge's auto-hide strip.
     AutoHide,
+    /// In a native window of its own outside the main window, a full window not owned by it (Windows, #156, #423;
+    /// `views::outside`). Its `float_rect` is the window's outer corner and client size in the main window's points
+    /// from the main window's client corner. Never stored: the workspace keeps the place it docks back to.
+    Outside,
+}
+
+impl Place {
+    /// In a window of its own (in the main window or outside it).
+    pub fn floats(self) -> bool {
+        matches!(self, Place::Floating | Place::Outside)
+    }
 }
 
 /// A docking pane's caption height: 20 px at 100 %, 29 / 33 on the VM at 125 / 150 % (MFC's caption from the system
@@ -264,20 +274,67 @@ pub const DIVIDER_PX: f32 = 4.0;
 pub const GROUP_FRAME_PX: f32 = 3.0;
 /// The splitter brush between two panes docked beside each other (VM, 4 px).
 pub const SLOT_GAP_PX: f32 = 4.0;
-/// An auto-hide strip button's length along its strip at 100 % (VM, the
-/// original; three tabs pinned): the group's front pane's button is full
-/// length — about 7.86 px per character of its title plus 5 on a side
-/// strip (19 characters 154, 26 characters 209), 7.58 per character along
-/// a top / bottom one (19 characters 144, one datum) —, every other tab's
-/// a stub of 24 px with its title clipped. Hovering a stub shows its pane,
-/// which becomes the front one and takes the full length.
-pub fn strip_button_len(chars: usize, front: bool, vertical: bool) -> f32 {
-    let n = chars as f32;
-    match (front, vertical) {
-        (false, _) => 24.0,
-        (true, true) => (7.86 * n + 5.0).round(),
-        (true, false) => (7.58 * n).round(),
+/// The narrowest an auto-hide strip button shrinks to along its strip, at 100 % (#418): as the pane tab row's tabs
+/// shrink to a minimum before tabs drop out, the strip's buttons do.
+pub const STRIP_MIN_PX: f32 = 80.0;
+
+/// How many of a group's strip buttons show: all of them while they fit `avail` at their natural lengths or shrunk
+/// evenly down to `min` each, else as many as fit at `min` (at least one), a window of them (#418).
+pub fn strip_capacity(natural: &[f32], avail: f32, min: f32) -> usize {
+    if natural.iter().sum::<f32>() <= avail {
+        return natural.len();
     }
+    // The buttons that would fit at `min` (a shorter one at its own length), counting the longest first: any
+    // window of that many fits.
+    let mut at_min: Vec<f32> = natural.iter().map(|&x| x.min(min)).collect();
+    at_min.sort_by(|a, b| b.total_cmp(a));
+    let (mut used, mut k) = (0.0, 0);
+    for x in at_min {
+        used += x;
+        if used > avail {
+            break;
+        }
+        k += 1;
+    }
+    k.clamp(1, natural.len().max(1)).min(natural.len())
+}
+
+/// The lengths of buttons of natural lengths `natural` in `avail`: as they are while they fit, else the longer ones
+/// shrink to one common length so that together they fill `avail` (the shorter ones keep their own). No length is
+/// below 1 unless `avail` is.
+pub fn strip_lens(natural: &[f32], avail: f32) -> Vec<f32> {
+    if natural.iter().sum::<f32>() <= avail {
+        return natural.to_vec();
+    }
+    let mut sorted = natural.to_vec();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let (mut left, mut k) = (avail, sorted.len());
+    for &x in &sorted {
+        if x * k as f32 <= left {
+            left -= x;
+            k -= 1;
+        } else {
+            break;
+        }
+    }
+    let level = if k == 0 { f32::INFINITY } else { (left / k as f32).max(1.0) };
+    natural.iter().map(|&x| x.min(level)).collect()
+}
+
+/// The first button of the window of `cap` among `n`: the window the last frame had (`prev`), moved no more than
+/// needed to hold the front button `front` when `reaim` (the front changed, the window or the pane list changed: a
+/// hover or a click on a button of the window never moves the window under the pointer), and kept inside the buttons.
+pub fn strip_first(n: usize, cap: usize, front: usize, prev: usize, reaim: bool) -> usize {
+    let last = n.saturating_sub(cap.max(1));
+    let mut first = prev.min(last);
+    if reaim {
+        if front < first {
+            first = front;
+        } else if front >= first + cap {
+            first = front + 1 - cap;
+        }
+    }
+    first.min(last)
 }
 
 /// The smallest a slid-out pane is dragged to by its divider.
@@ -333,15 +390,16 @@ impl Dockable {
         Vec2::new(crate::dpi::s(self.create.x), crate::dpi::s(self.create.y))
     }
 
-    /// A caption double-click (`0x100886dd`): floating → back to its dock,
-    /// docked → floating at its recent floating rect; ignored auto-hidden.
+    /// A caption double-click (`0x100886dd`): floating or outside → back to
+    /// its dock, docked → floating at its recent floating rect (outside on
+    /// Windows, `views::outside`); ignored auto-hidden.
     pub fn double_click(&mut self, origin: Pos2) {
         match self.place {
             Place::Docked => {
                 self.float_rect = Some(self.float_at(origin));
                 self.place = Place::Floating;
             }
-            Place::Floating => self.place = Place::Docked,
+            Place::Floating | Place::Outside => self.place = Place::Docked,
             Place::AutoHide => {}
         }
     }
@@ -390,6 +448,12 @@ impl Dockable {
         if self.place == Place::AutoHide {
             self.show_req = true;
         }
+    }
+
+    /// Tests: a slide out has been asked for ([`Dockable::request_show`]).
+    #[cfg(test)]
+    pub fn show_requested(&self) -> bool {
+        self.show_req
     }
 
     /// Whether the group is in auto-hide mode (shown from its strip, not
@@ -456,20 +520,20 @@ impl Dockable {
     }
 }
 
-/// The four units' docking state, indexed by pane.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Docks(pub [Dockable; 4]);
+/// Every pane's docking state, by pane.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Docks(PaneMap<Dockable>);
 
-impl std::ops::Index<Unit> for Docks {
+impl std::ops::Index<PaneId> for Docks {
     type Output = Dockable;
-    fn index(&self, u: Unit) -> &Dockable {
-        &self.0[u as usize]
+    fn index(&self, u: PaneId) -> &Dockable {
+        &self.0[u]
     }
 }
 
-impl std::ops::IndexMut<Unit> for Docks {
-    fn index_mut(&mut self, u: Unit) -> &mut Dockable {
-        &mut self.0[u as usize]
+impl std::ops::IndexMut<PaneId> for Docks {
+    fn index_mut(&mut self, u: PaneId) -> &mut Dockable {
+        &mut self.0[u]
     }
 }
 
@@ -482,9 +546,9 @@ impl Default for Docks {
     fn default() -> Docks {
         let big = Vec2::splat(500.0);
         let edge = |e: Edge, size: Vec2, order: i32| Dockable { order, ..Dockable::new(size, Spot::Edge { edge: e, outer: true }) };
-        Docks([
+        Docks::of([
             edge(Edge::Right, big, 0),
-            Dockable::new(big, Spot::Tab(Unit::Vector)),
+            Dockable::new(big, Spot::Tab(PaneId::VECTOR)),
             edge(Edge::Right, big, 1),
             edge(Edge::Bottom, Vec2::splat(200.0), 2),
         ])
@@ -492,24 +556,89 @@ impl Default for Docks {
 }
 
 impl Docks {
+    /// The four first diagrams' states, in [`PaneId::FIRST`]'s order.
+    fn of(d: [Dockable; 4]) -> Docks {
+        Docks(PaneId::FIRST.into_iter().zip(d).collect())
+    }
+
     /// One tabbed group of three on the right and Частотная below it — the
     /// layout the docking tests start from.
     #[cfg(test)]
     pub fn one_group() -> Docks {
         let big = Vec2::splat(500.0);
-        Docks([
+        Docks::of([
             Dockable::new(big, Spot::Edge { edge: Edge::Right, outer: true }),
-            Dockable::new(big, Spot::Tab(Unit::Vector)),
-            Dockable::new(big, Spot::Tab(Unit::Vector)),
-            Dockable::new(Vec2::splat(200.0), Spot::Beside(Unit::Vector, Edge::Bottom)),
+            Dockable::new(big, Spot::Tab(PaneId::VECTOR)),
+            Dockable::new(big, Spot::Tab(PaneId::VECTOR)),
+            Dockable::new(Vec2::splat(200.0), Spot::Beside(PaneId::VECTOR, Edge::Bottom)),
         ])
+    }
+
+    /// Every pane, in [`PaneId`] order.
+    pub fn ids(&self) -> impl Iterator<Item = PaneId> + '_ {
+        self.0.ids()
+    }
+
+    /// A new pane (a copy of a diagram, #156) docked as `d` says.
+    pub fn add(&mut self, u: PaneId, d: Dockable) {
+        self.0.insert(u, d);
+    }
+
+    /// Pane `u` goes: a group it heads is handed to another of its tabs, a container it holds alone to a docked
+    /// group beside it ([`Docks::leave`]); a spot that still names it then names its host, or takes its own place.
+    pub fn remove(&mut self, u: PaneId) {
+        if self.0.get(u).is_none() {
+            return;
+        }
+        let next = self.members(u).find(|&m| m != u);
+        match next {
+            Some(next) => self.hand_group(u, u, next),
+            None => self.leave_sized(u, |_| true, None),
+        }
+        let (host, own) = (self.host(u), self[u].spot);
+        for x in self.id_list().into_iter().filter(|&x| x != u) {
+            let spot = match self[x].spot {
+                Spot::Tab(h) if h == u => Some(if host != u { Spot::Tab(host) } else { own }),
+                Spot::Beside(t, e) if t == u => Some(match own {
+                    _ if host != u => Spot::Beside(host, e),
+                    Spot::Beside(p, _) | Spot::Tab(p) => Spot::Beside(p, e),
+                    edge @ Spot::Edge { .. } => edge,
+                }),
+                _ => None,
+            };
+            if let Some(s) = spot {
+                // Never a spot in or beside itself.
+                let own_name = matches!(s, Spot::Tab(t) | Spot::Beside(t, _) if t == x);
+                self[x].spot = if own_name { Spot::Edge { edge: self.edge(u), outer: true } } else { s };
+            }
+        }
+        self.0.remove(u);
+    }
+
+    /// After [`Docks::remove`] of diagram `gone` (#426): the later diagrams of its type move down one number, and
+    /// every spot naming one of them follows it.
+    pub fn renumber(&mut self, gone: PaneId) {
+        self.0.renumber(gone);
+        let f = |p: PaneId| p.renumbered(gone).unwrap_or(p);
+        for d in self.0.values_mut() {
+            d.spot = match d.spot {
+                Spot::Tab(h) => Spot::Tab(f(h)),
+                Spot::Beside(t, e) => Spot::Beside(f(t), e),
+                s => s,
+            };
+        }
+    }
+
+    /// [`Docks::ids`] collected, for a loop that changes the states.
+    fn id_list(&self) -> Vec<PaneId> {
+        self.ids().collect()
     }
 
     /// The unit whose tabbed group `u` shows in: a docked tab follows its
     /// host wherever that is (a tab pulled out floats alone).
-    pub fn host(&self, u: Unit) -> Unit {
+    pub fn host(&self, u: PaneId) -> PaneId {
         let mut x = u;
-        for _ in 0..UNITS.len() {
+        for _ in 0..self.0.len() {
             match self[x] {
                 Dockable { place: Place::Docked, spot: Spot::Tab(h), .. } if h != u => x = h,
                 _ => return x,
@@ -519,15 +648,15 @@ impl Docks {
     }
 
     /// `root`'s tabbed group, `root` among them.
-    pub fn members(&self, root: Unit) -> impl Iterator<Item = Unit> + '_ {
-        UNITS.into_iter().filter(move |&u| self.host(u) == root)
+    pub fn members(&self, root: PaneId) -> impl Iterator<Item = PaneId> + '_ {
+        self.ids().filter(move |&u| self.host(u) == root)
     }
 
     /// The frame edge `u`'s container is on (its own, or the unit's it
     /// sits beside / in).
-    pub fn edge(&self, u: Unit) -> Edge {
+    pub fn edge(&self, u: PaneId) -> Edge {
         let mut x = u;
-        for _ in 0..UNITS.len() {
+        for _ in 0..self.0.len() {
             match self[x].spot {
                 Spot::Edge { edge, .. } => return edge,
                 Spot::Beside(t, _) | Spot::Tab(t) => x = t,
@@ -539,8 +668,8 @@ impl Docks {
     /// The group whose slot the docked group `u` splits, when that one
     /// shows docked (`shown`: its group has a visible pane); none — `u` is
     /// a container of its own — otherwise, or on a loop.
-    pub fn parent(&self, u: Unit, shown: impl Fn(Unit) -> bool) -> Option<Unit> {
-        let step = |x: Unit| match self[x] {
+    pub fn parent(&self, u: PaneId, shown: impl Fn(PaneId) -> bool) -> Option<PaneId> {
+        let step = |x: PaneId| match self[x] {
             Dockable { place: Place::Docked, spot: Spot::Beside(t, _), .. } => {
                 let p = self.host(t);
                 (p != x && self[p].place == Place::Docked && shown(p)).then_some(p)
@@ -549,7 +678,7 @@ impl Docks {
         };
         let p = step(u)?;
         let mut q = Some(p);
-        for _ in 0..UNITS.len() {
+        for _ in 0..self.0.len() {
             match q {
                 Some(x) if x == u => return None,
                 Some(x) => q = step(x),
@@ -562,7 +691,7 @@ impl Docks {
     /// Dock `u` by `drop` on `target` (a docked group; beside / into it),
     /// `extent` its docked size ([`dock_extent`]). A group tabbed in brings
     /// its tabs along (`AttachToTabWnd` moves every tab).
-    pub fn drop_on(&mut self, u: Unit, drop: Drop, target: Option<Unit>, extent: f32) {
+    pub fn drop_on(&mut self, u: PaneId, drop: Drop, target: Option<PaneId>, extent: f32) {
         let spot = match (drop, target) {
             (Drop::Edge(edge, outer), _) => Spot::Edge { edge, outer },
             (Drop::Beside(e), Some(t)) if t != u => Spot::Beside(t, e),
@@ -570,7 +699,7 @@ impl Docks {
             _ => return,
         };
         if let Spot::Tab(t) = spot {
-            for x in UNITS {
+            for x in self.id_list() {
                 if x != u && self[x].spot == Spot::Tab(u) {
                     self[x].spot = Spot::Tab(t);
                 }
@@ -578,7 +707,7 @@ impl Docks {
         }
         let order = match spot {
             Spot::Edge { outer, .. } => {
-                let (lo, hi) = (self.0.iter().map(|d| d.order).min().unwrap_or(0), self.0.iter().map(|d| d.order).max().unwrap_or(0));
+                let (lo, hi) = (self.0.values().map(|d| d.order).min().unwrap_or(0), self.0.values().map(|d| d.order).max().unwrap_or(0));
                 if outer {
                     lo - 1
                 } else {
@@ -601,7 +730,7 @@ impl Docks {
     /// info); groups beside a split slot go to the slot's parent. Its tabs
     /// go along (the tabbed pane moves whole).
     #[cfg(test)]
-    pub fn leave(&mut self, u: Unit, shown: impl Fn(Unit) -> bool) {
+    pub fn leave(&mut self, u: PaneId, shown: impl Fn(PaneId) -> bool) {
         self.leave_sized(u, shown, None);
     }
 
@@ -610,11 +739,11 @@ impl Docks {
     /// keeps `u` beside it at that share, so a redock gives `u` the size it
     /// had (#127; the neighbour's share, taken before, grew or shrank it by
     /// the difference). Without it the neighbour's share stands in.
-    pub fn leave_sized(&mut self, u: Unit, shown: impl Fn(Unit) -> bool, own: Option<Vec2>) {
-        let beside: Vec<Unit> = UNITS.into_iter().filter(|&c| c != u && matches!(self[c].spot, Spot::Beside(t, _) if self.host(t) == u)).collect();
+    pub fn leave_sized(&mut self, u: PaneId, shown: impl Fn(PaneId) -> bool, own: Option<Vec2>) {
+        let beside: Vec<PaneId> = self.ids().filter(|&c| c != u && matches!(self[c].spot, Spot::Beside(t, _) if self.host(t) == u)).collect();
         match self[u].spot {
             Spot::Edge { edge, .. } => {
-                let docked = |c: &&Unit| self[**c].place == Place::Docked;
+                let docked = |c: &&PaneId| self[**c].place == Place::Docked;
                 let Some(&taker) = beside.iter().filter(docked).find(|&&c| shown(c)).or_else(|| beside.iter().find(docked)) else { return };
                 let Spot::Beside(_, side) = self[taker].spot else { return };
                 let size = |d: &Dockable, vertical: bool| d.extent.unwrap_or_else(|| { let c = d.create_size(); if vertical { c.x } else { c.y } });
@@ -650,7 +779,7 @@ impl Docks {
     /// floats alone at `rect`, remembering its tab place. The group's own
     /// unit pulled out hands the group — its place, size and the units
     /// beside it — to `next`, another of its tabs.
-    pub fn float_tab(&mut self, m: Unit, root: Unit, next: Unit, rect: Rect) {
+    pub fn float_tab(&mut self, m: PaneId, root: PaneId, next: PaneId, rect: Rect) {
         self.hand_group(m, root, next);
         let d = &mut self[m];
         (d.place, d.float_rect, d.out, d.slide) = (Place::Floating, Some(rect), false, 0.0);
@@ -658,10 +787,10 @@ impl Docks {
 
     /// The group's own unit `m` leaving it hands the group — its place,
     /// size and the units beside it — to `next`, another of its tabs.
-    fn hand_group(&mut self, m: Unit, root: Unit, next: Unit) {
+    fn hand_group(&mut self, m: PaneId, root: PaneId, next: PaneId) {
         if m == root && next != root {
             let r = self[root];
-            for x in UNITS.into_iter().filter(|&x| x != next) {
+            for x in self.id_list().into_iter().filter(|&x| x != next) {
                 match self[x].spot {
                     Spot::Tab(h) if h == root => self[x].spot = Spot::Tab(next),
                     Spot::Beside(t, s) if t == root => self[x].spot = Spot::Beside(next, s),
@@ -670,7 +799,7 @@ impl Docks {
             }
             let n = &mut self[next];
             (n.spot, n.extent, n.gen, n.place, n.out, n.slide, n.order) = (r.spot, r.extent, n.gen + 1, r.place, r.out, r.slide, r.order);
-            if r.place == Place::Floating {
+            if r.place.floats() {
                 n.float_rect = r.float_rect;
             }
             self[root].spot = Spot::Tab(next);
@@ -683,7 +812,7 @@ impl Docks {
     /// same edge or slot, its size, the group's place in the blocks' order —
     /// and the others stay floating. The group's own unit docking hands the
     /// group to `next`, another of its tabs.
-    pub fn dock_tab_back(&mut self, m: Unit, root: Unit, next: Unit) {
+    pub fn dock_tab_back(&mut self, m: PaneId, root: PaneId, next: PaneId) {
         let r = self[root];
         self.hand_group(m, root, next);
         let d = &mut self[m];
@@ -698,10 +827,13 @@ impl Docks {
         }
     }
 
-    /// Every unit's workspace entries ([`store`]).
+    /// Every unit's workspace entries ([`store`]) under its workspace name ([`PaneId::key`]; copies are not
+    /// stored).
     pub fn store_all(&self, v: &mut std::collections::HashMap<String, String>) {
-        for u in UNITS {
-            store(&format!("{u:?}"), &self[u], v);
+        for (u, d) in self.0.iter() {
+            if let Some(k) = u.key() {
+                store(k, d, v);
+            }
         }
     }
 
@@ -709,12 +841,14 @@ impl Docks {
     /// (`Group` → Векторная with its tabs, `Freq` → Частотная).
     pub fn restore_all(&mut self, v: &std::collections::HashMap<String, String>) {
         if v.contains_key("Workspace/Vector/Place") || !v.contains_key("Workspace/Group/Place") {
-            for u in UNITS {
-                restore(&format!("{u:?}"), &mut self[u], v, None);
+            for u in self.id_list() {
+                if let Some(k) = u.key() {
+                    restore(k, &mut self[u], v, None);
+                }
             }
         } else {
-            restore("Group", &mut self[Unit::Vector], v, Some(Unit::Frequency));
-            restore("Freq", &mut self[Unit::Frequency], v, Some(Unit::Vector));
+            restore("Group", &mut self[PaneId::VECTOR], v, Some(PaneId::FREQUENCY));
+            restore("Freq", &mut self[PaneId::FREQUENCY], v, Some(PaneId::VECTOR));
         }
     }
 }
@@ -725,17 +859,22 @@ impl Docks {
 /// and recent floating rect under `Workspace/<unit>/…`.
 pub fn store(unit: &str, d: &Dockable, v: &mut std::collections::HashMap<String, String>) {
     let place = match d.place {
-        Place::Docked => "docked",
+        // An outside window is never stored: after a restart the diagram is docked where it docks back to (#156).
+        Place::Docked | Place::Outside => "docked",
         Place::Floating => "floating",
         Place::AutoHide => "autohide",
     };
     v.insert(format!("Workspace/{unit}/Place"), place.into());
+    // A spot beside or in a diagram other than №1 has no name to store (only №1 is stored, #426).
     let spot = match d.spot {
-        Spot::Edge { edge, outer } => format!("edge {} {}", edge.name(), if outer { "outer" } else { "inner" }),
-        Spot::Beside(u, e) => format!("beside {u:?} {}", e.name()),
-        Spot::Tab(u) => format!("tab {u:?}"),
+        Spot::Edge { edge, outer } => Some(format!("edge {} {}", edge.name(), if outer { "outer" } else { "inner" })),
+        Spot::Beside(u, e) => u.key().map(|k| format!("beside {k} {}", e.name())),
+        Spot::Tab(u) => u.key().map(|k| format!("tab {k}")),
     };
-    v.insert(format!("Workspace/{unit}/Spot"), spot);
+    match spot {
+        Some(s) => v.insert(format!("Workspace/{unit}/Spot"), s),
+        None => v.remove(&format!("Workspace/{unit}/Spot")),
+    };
     match d.extent {
         Some(e) => v.insert(format!("Workspace/{unit}/RecentDockedSize"), e.to_string()),
         None => v.remove(&format!("Workspace/{unit}/RecentDockedSize")),
@@ -749,7 +888,7 @@ pub fn store(unit: &str, d: &Dockable, v: &mut std::collections::HashMap<String,
 
 /// Read back what [`store`] wrote (an auto-hidden pane comes back slid in);
 /// `legacy` the other unit of an L9.98 workspace's "beside <edge>" / "tab".
-pub fn restore(unit: &str, d: &mut Dockable, v: &std::collections::HashMap<String, String>, legacy: Option<Unit>) {
+pub fn restore(unit: &str, d: &mut Dockable, v: &std::collections::HashMap<String, String>, legacy: Option<PaneId>) {
     d.place = match v.get(&format!("Workspace/{unit}/Place")).map(String::as_str) {
         Some("floating") => Place::Floating,
         Some("autohide") => Place::AutoHide,
@@ -766,12 +905,12 @@ pub fn restore(unit: &str, d: &mut Dockable, v: &std::collections::HashMap<Strin
             }
         }
         ["beside", u, e] => {
-            if let (Some(u), Some(e)) = (unit_named(u), Edge::from_name(e)) {
+            if let (Some(u), Some(e)) = (PaneId::from_key(u), Edge::from_name(e)) {
                 d.spot = Spot::Beside(u, e);
             }
         }
         ["tab", u] => {
-            if let Some(u) = unit_named(u) {
+            if let Some(u) = PaneId::from_key(u) {
                 d.spot = Spot::Tab(u);
             }
         }
@@ -796,10 +935,6 @@ pub fn restore(unit: &str, d: &mut Dockable, v: &std::collections::HashMap<Strin
     if d.place == Place::Floating && d.float_rect.is_none() {
         d.place = Place::Docked;
     }
-}
-
-fn unit_named(s: &str) -> Option<Unit> {
-    UNITS.into_iter().find(|u| format!("{u:?}") == s)
 }
 
 /// "l t r b".
@@ -858,22 +993,22 @@ mod tests {
 
         // Частотная beside the group; the group floats: Частотная takes
         // its column.
-        let all = |_: Unit| true;
+        let all = |_: PaneId| true;
         let mut d = Docks::one_group();
-        d[Unit::Vector].place = Place::Floating;
-        d.leave(Unit::Vector, all);
-        assert_eq!(d[Unit::Frequency].spot, Spot::Edge { edge: Edge::Right, outer: true });
-        assert_eq!(d[Unit::Vector].spot, Spot::Beside(Unit::Frequency, Edge::Top), "a redock goes back above it");
-        assert_eq!((d[Unit::Frequency].extent, d[Unit::Vector].extent), (Some(500.0), Some(200.0)), "the column keeps its width");
-        assert_eq!(d.members(Unit::Vector).collect::<Vec<_>>(), [Unit::Vector, Unit::Circle, Unit::Differential], "its tabs went along");
+        d[PaneId::VECTOR].place = Place::Floating;
+        d.leave(PaneId::VECTOR, all);
+        assert_eq!(d[PaneId::FREQUENCY].spot, Spot::Edge { edge: Edge::Right, outer: true });
+        assert_eq!(d[PaneId::VECTOR].spot, Spot::Beside(PaneId::FREQUENCY, Edge::Top), "a redock goes back above it");
+        assert_eq!((d[PaneId::FREQUENCY].extent, d[PaneId::VECTOR].extent), (Some(500.0), Some(200.0)), "the column keeps its width");
+        assert_eq!(d.members(PaneId::VECTOR).collect::<Vec<_>>(), [PaneId::VECTOR, PaneId::CIRCLE, PaneId::DIFFERENTIAL], "its tabs went along");
         // Dropped into Частотная's tabs: its tabs come too.
-        d.drop_on(Unit::Vector, Drop::Tab, Some(Unit::Frequency), 0.0);
-        assert_eq!((d[Unit::Vector].place, d[Unit::Vector].spot), (Place::Docked, Spot::Tab(Unit::Frequency)));
-        assert_eq!(d[Unit::Circle].spot, Spot::Tab(Unit::Frequency));
-        assert_eq!(d.members(Unit::Frequency).count(), 4);
-        d.drop_on(Unit::Frequency, Drop::Edge(Edge::Left, true), None, 400.0);
-        assert_eq!((d[Unit::Frequency].spot, d[Unit::Frequency].extent, d[Unit::Frequency].gen), (Spot::Edge { edge: Edge::Left, outer: true }, Some(400.0), 2));
-        assert_eq!(d.edge(Unit::Circle), Edge::Left);
+        d.drop_on(PaneId::VECTOR, Drop::Tab, Some(PaneId::FREQUENCY), 0.0);
+        assert_eq!((d[PaneId::VECTOR].place, d[PaneId::VECTOR].spot), (Place::Docked, Spot::Tab(PaneId::FREQUENCY)));
+        assert_eq!(d[PaneId::CIRCLE].spot, Spot::Tab(PaneId::FREQUENCY));
+        assert_eq!(d.members(PaneId::FREQUENCY).count(), 4);
+        d.drop_on(PaneId::FREQUENCY, Drop::Edge(Edge::Left, true), None, 400.0);
+        assert_eq!((d[PaneId::FREQUENCY].spot, d[PaneId::FREQUENCY].extent, d[PaneId::FREQUENCY].gen), (Spot::Edge { edge: Edge::Left, outer: true }, Some(400.0), 2));
+        assert_eq!(d.edge(PaneId::CIRCLE), Edge::Left);
         // Sizes: the floating width, at most half the frame; beside, at
         // most half the pane.
         let frame = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 600.0));
@@ -923,14 +1058,35 @@ mod tests {
         crate::dpi::set(96);
     }
 
+    /// #418: the strip's buttons keep their lengths while they fit; else the longer ones share one length and the
+    /// shorter keep theirs; with no room for even the minimum, a window of buttons holds the front one and the
+    /// hovered one never moves the window under the pointer.
     #[test]
-    fn strip_buttons_are_full_length_for_the_front_pane_only() {
-        let title = |t: &str| t.chars().count();
-        assert_eq!(strip_button_len(title("Векторная диаграмма"), true, true), 154.0);
-        assert_eq!(strip_button_len(title("Дифференциальная диаграмма"), true, true), 209.0);
-        assert_eq!(strip_button_len(title("Частотная диаграмма"), true, false), 144.0);
-        assert_eq!(strip_button_len(title("Круговая диаграмма"), false, true), 24.0);
-        assert_eq!(strip_button_len(title("Круговая диаграмма"), false, false), 24.0);
+    fn strip_buttons_shrink_evenly_then_a_window_holds_the_front_one() {
+        let natural = [120.0, 150.0, 90.0, 160.0];
+        assert_eq!(strip_capacity(&natural, 600.0, STRIP_MIN_PX), 4);
+        assert_eq!(strip_lens(&natural, 600.0), natural.to_vec(), "they fit: as they are");
+        // 400 for four: 90 keeps its own, the others share (400 - 90) / 3.
+        let lens = strip_lens(&natural, 400.0);
+        assert!((lens.iter().sum::<f32>() - 400.0).abs() < 0.01, "{lens:?}");
+        assert_eq!(lens[2], 90.0);
+        assert!((lens[0] - lens[1]).abs() < 0.01 && (lens[1] - lens[3]).abs() < 0.01 && lens[0] < 120.0, "{lens:?}");
+        // 330 holds four at the minimum (4 x 80 = 320) ...
+        assert_eq!(strip_capacity(&natural, 330.0, STRIP_MIN_PX), 4);
+        // ... 250 three, and 70 one (never none).
+        assert_eq!(strip_capacity(&natural, 250.0, STRIP_MIN_PX), 3);
+        assert_eq!(strip_capacity(&natural, 70.0, STRIP_MIN_PX), 1);
+        // Buttons shorter than the minimum count at their own length.
+        assert_eq!(strip_capacity(&[30.0, 30.0, 30.0, 30.0, 30.0], 100.0, STRIP_MIN_PX), 3);
+        assert_eq!(strip_capacity(&[30.0, 90.0, 30.0], 100.0, STRIP_MIN_PX), 1);
+        assert_eq!(strip_lens(&natural[..1], 70.0), vec![70.0]);
+        // The window: the front one out of it moves it by what is needed; one in it does not.
+        assert_eq!(strip_first(8, 3, 6, 0, true), 4);
+        assert_eq!(strip_first(8, 3, 1, 4, true), 1);
+        assert_eq!(strip_first(8, 3, 5, 4, true), 4, "inside: kept");
+        assert_eq!(strip_first(8, 3, 7, 4, false), 4, "the front did not change: kept (the wheel's window)");
+        assert_eq!(strip_first(8, 3, 0, 9, true), 0);
+        assert_eq!(strip_first(3, 3, 2, 5, true), 0, "all shown: from the start");
     }
 
     #[test]
@@ -1008,19 +1164,19 @@ mod tests {
     fn a_tab_pulled_out_floats_alone() {
         let r = Rect::from_min_size(Pos2::new(50.0, 60.0), Vec2::splat(300.0));
         let mut d = Docks::one_group();
-        d.float_tab(Unit::Circle, Unit::Vector, Unit::Circle, r);
-        assert_eq!((d[Unit::Circle].place, d[Unit::Circle].spot, d.host(Unit::Circle)), (Place::Floating, Spot::Tab(Unit::Vector), Unit::Circle));
-        assert_eq!(d.members(Unit::Vector).collect::<Vec<_>>(), [Unit::Vector, Unit::Differential]);
+        d.float_tab(PaneId::CIRCLE, PaneId::VECTOR, PaneId::CIRCLE, r);
+        assert_eq!((d[PaneId::CIRCLE].place, d[PaneId::CIRCLE].spot, d.host(PaneId::CIRCLE)), (Place::Floating, Spot::Tab(PaneId::VECTOR), PaneId::CIRCLE));
+        assert_eq!(d.members(PaneId::VECTOR).collect::<Vec<_>>(), [PaneId::VECTOR, PaneId::DIFFERENTIAL]);
         // Векторная's own tab: Дифференциальная takes the column and
         // Частотная below it.
-        d.float_tab(Unit::Vector, Unit::Vector, Unit::Differential, r);
-        assert_eq!(d[Unit::Differential].spot, Spot::Edge { edge: Edge::Right, outer: true });
-        assert_eq!(d[Unit::Frequency].spot, Spot::Beside(Unit::Differential, Edge::Bottom));
-        assert_eq!(d[Unit::Circle].spot, Spot::Tab(Unit::Differential), "the floating tab's place follows");
-        assert_eq!((d[Unit::Vector].place, d[Unit::Vector].spot), (Place::Floating, Spot::Tab(Unit::Differential)));
+        d.float_tab(PaneId::VECTOR, PaneId::VECTOR, PaneId::DIFFERENTIAL, r);
+        assert_eq!(d[PaneId::DIFFERENTIAL].spot, Spot::Edge { edge: Edge::Right, outer: true });
+        assert_eq!(d[PaneId::FREQUENCY].spot, Spot::Beside(PaneId::DIFFERENTIAL, Edge::Bottom));
+        assert_eq!(d[PaneId::CIRCLE].spot, Spot::Tab(PaneId::DIFFERENTIAL), "the floating tab's place follows");
+        assert_eq!((d[PaneId::VECTOR].place, d[PaneId::VECTOR].spot), (Place::Floating, Spot::Tab(PaneId::DIFFERENTIAL)));
         // Redocked (a double-click), Векторная is a tab of that group.
-        d[Unit::Vector].double_click(Pos2::ZERO);
-        assert_eq!(d.host(Unit::Vector), Unit::Differential);
+        d[PaneId::VECTOR].double_click(Pos2::ZERO);
+        assert_eq!(d.host(PaneId::VECTOR), PaneId::DIFFERENTIAL);
     }
 
     /// Slots split beside one another; a loop of beside places is no
@@ -1028,18 +1184,18 @@ mod tests {
     #[test]
     fn beside_slots_nest_and_collapse() {
         let mut d = Docks::one_group();
-        d.drop_on(Unit::Differential, Drop::Beside(Edge::Left), Some(Unit::Frequency), 200.0);
-        let all = |_: Unit| true;
-        assert_eq!(d.parent(Unit::Differential, all), Some(Unit::Frequency));
-        assert_eq!(d.parent(Unit::Frequency, all), Some(Unit::Vector));
-        assert_eq!(d.parent(Unit::Vector, all), None);
-        assert_eq!(d.parent(Unit::Frequency, |u| u != Unit::Vector), None, "the group hidden");
+        d.drop_on(PaneId::DIFFERENTIAL, Drop::Beside(Edge::Left), Some(PaneId::FREQUENCY), 200.0);
+        let all = |_: PaneId| true;
+        assert_eq!(d.parent(PaneId::DIFFERENTIAL, all), Some(PaneId::FREQUENCY));
+        assert_eq!(d.parent(PaneId::FREQUENCY, all), Some(PaneId::VECTOR));
+        assert_eq!(d.parent(PaneId::VECTOR, all), None);
+        assert_eq!(d.parent(PaneId::FREQUENCY, |u| u != PaneId::VECTOR), None, "the group hidden");
         // Частотная leaves: Дифференциальная goes beside the group.
-        d[Unit::Frequency].place = Place::Floating;
-        d.leave(Unit::Frequency, all);
-        assert_eq!(d[Unit::Differential].spot, Spot::Beside(Unit::Vector, Edge::Left));
-        d[Unit::Vector].spot = Spot::Beside(Unit::Differential, Edge::Top);
-        assert_eq!((d.parent(Unit::Vector, all), d.parent(Unit::Differential, all)), (None, None), "a loop");
+        d[PaneId::FREQUENCY].place = Place::Floating;
+        d.leave(PaneId::FREQUENCY, all);
+        assert_eq!(d[PaneId::DIFFERENTIAL].spot, Spot::Beside(PaneId::VECTOR, Edge::Left));
+        d[PaneId::VECTOR].spot = Spot::Beside(PaneId::DIFFERENTIAL, Edge::Top);
+        assert_eq!((d.parent(PaneId::VECTOR, all), d.parent(PaneId::DIFFERENTIAL, all)), (None, None), "a loop");
     }
 
     /// An L9.98 workspace (two units) reads into the four.
@@ -1051,8 +1207,8 @@ mod tests {
         }
         let mut d = Docks::one_group();
         d.restore_all(&v);
-        assert_eq!((d[Unit::Vector].spot, d[Unit::Frequency].spot), (Spot::Tab(Unit::Frequency), Spot::Edge { edge: Edge::Left, outer: true }));
-        assert_eq!(d.members(Unit::Frequency).count(), 4);
+        assert_eq!((d[PaneId::VECTOR].spot, d[PaneId::FREQUENCY].spot), (Spot::Tab(PaneId::FREQUENCY), Spot::Edge { edge: Edge::Left, outer: true }));
+        assert_eq!(d.members(PaneId::FREQUENCY).count(), 4);
         let mut w = std::collections::HashMap::new();
         d.store_all(&mut w);
         let mut back = Docks::one_group();
@@ -1066,13 +1222,13 @@ mod tests {
         for (dpi, k) in [(96u32, 1.0f32), (120, 1.25), (158, 1.65), (192, 2.0)] {
             crate::dpi::set(dpi);
             let d = Docks::default();
-            assert_eq!(d[Unit::Vector].create_size(), Vec2::splat((500.0 * crate::dpi::k()).round()), "{dpi}: 500 on this display");
-            assert_eq!(d[Unit::Frequency].create_size(), Vec2::splat((200.0 * crate::dpi::k()).round()), "{dpi}");
+            assert_eq!(d[PaneId::VECTOR].create_size(), Vec2::splat((500.0 * crate::dpi::k()).round()), "{dpi}: 500 on this display");
+            assert_eq!(d[PaneId::FREQUENCY].create_size(), Vec2::splat((200.0 * crate::dpi::k()).round()), "{dpi}");
             assert!((crate::dpi::k() - k).abs() < 0.02, "{dpi}");
-            assert_eq!(d[Unit::Vector].float_at(Pos2::new(10.0, 80.0)).size(), d[Unit::Vector].create_size(), "{dpi}: the mini-frame");
+            assert_eq!(d[PaneId::VECTOR].float_at(Pos2::new(10.0, 80.0)).size(), d[PaneId::VECTOR].create_size(), "{dpi}: the mini-frame");
             // At 1280 wide, two blocks on the right: the second leaves the area its minimum.
-            let first = keep_mdi_room(start_extent(d[Unit::Vector].create_size().x, 1280.0), 1280.0, 1);
-            let second = keep_mdi_room(start_extent(d[Unit::Differential].create_size().x, 1280.0 - first), 1280.0 - first, 0);
+            let first = keep_mdi_room(start_extent(d[PaneId::VECTOR].create_size().x, 1280.0), 1280.0, 1);
+            let second = keep_mdi_room(start_extent(d[PaneId::DIFFERENTIAL].create_size().x, 1280.0 - first), 1280.0 - first, 0);
             let area = 1280.0 - first - second;
             assert!(area >= crate::dpi::s(MDI_MIN_PT + 6.0) - 1.0, "{dpi}: the area is {area}");
             assert!(second >= crate::dpi::s(CLAMPED_MIN_PT) - 1.0, "{dpi}: the block keeps {second}");
@@ -1093,11 +1249,11 @@ mod tests {
     fn the_start_up_layout() {
         let d = Docks::default();
         let right = Spot::Edge { edge: Edge::Right, outer: true };
-        assert_eq!((d[Unit::Vector].spot, d[Unit::Vector].order), (right, 0));
-        assert_eq!(d[Unit::Circle].spot, Spot::Tab(Unit::Vector));
-        assert_eq!((d[Unit::Differential].spot, d[Unit::Differential].order), (right, 1));
-        assert_eq!((d[Unit::Frequency].spot, d[Unit::Frequency].order), (Spot::Edge { edge: Edge::Bottom, outer: true }, 2));
-        assert_eq!(d[Unit::Frequency].create, Vec2::splat(200.0));
+        assert_eq!((d[PaneId::VECTOR].spot, d[PaneId::VECTOR].order), (right, 0));
+        assert_eq!(d[PaneId::CIRCLE].spot, Spot::Tab(PaneId::VECTOR));
+        assert_eq!((d[PaneId::DIFFERENTIAL].spot, d[PaneId::DIFFERENTIAL].order), (right, 1));
+        assert_eq!((d[PaneId::FREQUENCY].spot, d[PaneId::FREQUENCY].order), (Spot::Edge { edge: Edge::Bottom, outer: true }, 2));
+        assert_eq!(d[PaneId::FREQUENCY].create, Vec2::splat(200.0));
     }
 
     /// Edge drops (`0x1008bc77`, `AddPane` `0x1008b521`): an outer one
@@ -1106,17 +1262,52 @@ mod tests {
     #[test]
     fn edge_blocks_in_docking_order() {
         let mut d = Docks::one_group();
-        d.drop_on(Unit::Frequency, Drop::Edge(Edge::Bottom, true), None, 200.0);
-        d.drop_on(Unit::Circle, Drop::Edge(Edge::Left, false), None, 300.0);
-        d.drop_on(Unit::Differential, Drop::Edge(Edge::Top, true), None, 150.0);
-        let mut by: Vec<Unit> = UNITS.to_vec();
+        d.drop_on(PaneId::FREQUENCY, Drop::Edge(Edge::Bottom, true), None, 200.0);
+        d.drop_on(PaneId::CIRCLE, Drop::Edge(Edge::Left, false), None, 300.0);
+        d.drop_on(PaneId::DIFFERENTIAL, Drop::Edge(Edge::Top, true), None, 150.0);
+        let mut by: Vec<PaneId> = PaneId::FIRST.to_vec();
         by.sort_by_key(|&u| d[u].order);
-        assert_eq!(by, [Unit::Differential, Unit::Frequency, Unit::Vector, Unit::Circle], "newest outer outermost, inner innermost");
+        assert_eq!(by, [PaneId::DIFFERENTIAL, PaneId::FREQUENCY, PaneId::VECTOR, PaneId::CIRCLE], "newest outer outermost, inner innermost");
         let mut v = std::collections::HashMap::new();
         d.store_all(&mut v);
         let mut back = Docks::one_group();
         back.restore_all(&v);
-        assert!(UNITS.iter().all(|&u| back[u].order == d[u].order));
+        assert!(PaneId::FIRST.iter().all(|&u| back[u].order == d[u].order));
+    }
+
+    /// #156: a removed copy leaves no spot naming it: a copy that was a tab goes alone; a group it headed goes to
+    /// the next of its tabs, with its place; a container it held alone goes to the group beside it.
+    #[test]
+    fn a_removed_copy_hands_on_its_place() {
+        let big = Vec2::splat(500.0);
+        let c = PaneId { kind: crate::app::Pane::Vector, n: 1 };
+        let names_c = |d: &Docks| d.ids().any(|u| matches!(d[u].spot, Spot::Tab(t) | Spot::Beside(t, _) if t == c));
+        // A tab of the first one's group.
+        let mut d = Docks::default();
+        d.add(c, Dockable::new(big, Spot::Tab(PaneId::VECTOR)));
+        d.remove(c);
+        assert_eq!(d, Docks::default());
+        // Heading a floating group (its docked place on the left) with Векторная (and Круговая behind it) tabbed
+        // in: Векторная heads it, floating where it floated, with its docked place and size.
+        let mut d = Docks::default();
+        let left = Spot::Edge { edge: Edge::Left, outer: true };
+        let float = Rect::from_min_size(Pos2::new(123.0, 45.0), Vec2::new(321.0, 234.0));
+        let mut head = Dockable::new(big, left);
+        (head.place, head.float_rect, head.extent, head.order) = (Place::Floating, Some(float), Some(321.0), -3);
+        d.add(c, head);
+        d[PaneId::VECTOR].spot = Spot::Tab(c);
+        assert_eq!(d.host(PaneId::CIRCLE), c);
+        d.remove(c);
+        let v = d[PaneId::VECTOR];
+        assert_eq!((v.spot, v.place, v.float_rect, v.extent, v.order), (left, Place::Floating, Some(float), Some(321.0), -3));
+        assert_eq!((d.host(PaneId::CIRCLE), names_c(&d)), (PaneId::VECTOR, false));
+        // Alone on the bottom edge with Частотная beside it: Частотная takes the container.
+        let mut d = Docks::default();
+        let bottom = Spot::Edge { edge: Edge::Bottom, outer: true };
+        d.add(c, Dockable::new(big, bottom));
+        d[PaneId::FREQUENCY].spot = Spot::Beside(c, Edge::Right);
+        d.remove(c);
+        assert_eq!((d[PaneId::FREQUENCY].spot, names_c(&d), d.ids().count()), (bottom, false, 4));
     }
 
     /// #155: the smart-docking markers and the five-way group grow with the display (their 100 % sizes are the

@@ -16,7 +16,7 @@
 //! question (`SaveModified`, not overridden except for `.sto`), and so does
 //! leaving the program, once per modified document.
 
-use crate::app::{App, ChanKey, Command, Doc, TimeUnit, ValueMode};
+use crate::app::{App, ChanKey, Command, Doc, PaneId, TimeUnit, ValueMode};
 use crate::comments::{Comment, CommentKind};
 use eframe::egui;
 use fvb_core::comtrade::{self, Encoding};
@@ -385,12 +385,94 @@ impl Doc {
     }
 
     /// The displayed name of a channel for the comment records.
-    fn key_name(&self, k: ChanKey) -> String {
+    pub(crate) fn key_name(&self, k: ChanKey) -> String {
         crate::chandlg::row_name(self, k)
     }
 
     fn key_by_name(&self, n: &str) -> Option<ChanKey> {
         crate::chandlg::rows(self).into_iter().find(|&k| self.key_name(k) == n)
+    }
+
+    /// The displayed names the horizontal visors' channels have now, to give [`Doc::rebind_hviz`] after the channel
+    /// lists changed.
+    pub(crate) fn hviz_names(&self) -> [Option<String>; 2] {
+        self.hviz.map(|h| h.chan.filter(|&k| self.key_resolves(k)).map(|k| self.key_name(k)))
+    }
+
+    fn key_resolves(&self, k: ChanKey) -> bool {
+        match k {
+            ChanKey::Analog(i) => i < self.osc.analog.len() && i < self.chans.len(),
+            ChanKey::Computed(j) => j < self.computed.len(),
+            ChanKey::Digital(i) => i < self.osc.digital.len(),
+        }
+    }
+
+    /// Puts each horizontal visor back on its channel after the channel lists changed (`names` from
+    /// [`Doc::hviz_names`], taken before): a key that still names the channel stays (so a duplicate name never moves
+    /// it), else the channel is found by name; one that is gone — or a key that never resolved — is "never placed".
+    /// `computed_only`: record channels do not change, only their keys are left alone.
+    pub(crate) fn rebind_hviz(&mut self, names: [Option<String>; 2], computed_only: bool) {
+        for (j, n) in names.into_iter().enumerate() {
+            let Some(k) = self.hviz[j].chan else { continue };
+            if computed_only && !matches!(k, ChanKey::Computed(_)) {
+                continue;
+            }
+            match self.rebound(k, n) {
+                Some(k) => self.hviz[j].chan = Some(k),
+                None => self.hviz[j] = crate::app::HVizir::default(),
+            }
+        }
+    }
+
+    /// Where a channel key named `n` before the channel lists changed is now: the same key while it still names that
+    /// channel (so a duplicate name never moves it), else the first channel of that name; `None` when nothing does.
+    fn rebound(&self, k: ChanKey, n: Option<String>) -> Option<ChanKey> {
+        let n = n?;
+        if self.key_resolves(k) && self.key_name(k) == n {
+            Some(k)
+        } else {
+            self.key_by_name(&n)
+        }
+    }
+
+    /// The displayed names the level / area comments' channels have now (`None` for a key naming no channel), to give
+    /// [`Doc::rebind_comments`] after the channel lists changed.
+    pub(crate) fn comment_names(&self) -> Vec<[Option<String>; 2]> {
+        let name = |k: ChanKey| self.key_resolves(k).then(|| self.key_name(k));
+        self.comments
+            .iter()
+            .map(|c| match c.kind {
+                CommentKind::Level { chan, .. } => [name(chan), None],
+                CommentKind::Area { chan_from, chan_to, .. } => [name(chan_from), name(chan_to)],
+                _ => [None, None],
+            })
+            .collect()
+    }
+
+    /// Puts each level / area comment back on its channel(s) after the channel lists changed (`names` from
+    /// [`Doc::comment_names`], taken before), as [`Doc::rebind_hviz`] does; one whose channel is gone is dropped (a
+    /// comment must name a channel). A moment stays.
+    pub(crate) fn rebind_comments(&mut self, names: Vec<[Option<String>; 2]>) {
+        let before = self.comments.len();
+        let comments = std::mem::take(&mut self.comments);
+        self.comments = comments
+            .into_iter()
+            .zip(names)
+            .filter_map(|(mut c, [a, b])| {
+                match &mut c.kind {
+                    CommentKind::Level { chan, .. } => *chan = self.rebound(*chan, a)?,
+                    CommentKind::Area { chan_from, chan_to, .. } => {
+                        *chan_from = self.rebound(*chan_from, a)?;
+                        *chan_to = self.rebound(*chan_to, b)?;
+                    }
+                    CommentKind::Moment { .. } | CommentKind::Kept(_) => {}
+                }
+                Some(c)
+            })
+            .collect();
+        if self.comments.len() != before {
+            self.comment_hot = None;
+        }
     }
 
     /// Delete channels (`remove`), as the remove-by-name routine `0x42ecf0`
@@ -421,6 +503,8 @@ impl Doc {
                 _ => Vec::new(),
             })
             .collect();
+        // A horizontal visor follows its channel by name too; one on a channel that went is "never placed".
+        let hnames = self.hviz_names();
         remove(self);
         if !force && (self.computed.len(), self.osc.digital.len()) == before {
             return false;
@@ -445,6 +529,7 @@ impl Doc {
                 Some(c)
             })
             .collect();
+        self.rebind_hviz(hnames, true);
         self.comment_hot = None;
         true
     }
@@ -1173,30 +1258,32 @@ impl App {
     fn view_snap(&self) -> ViewSnap {
         let circle_sel = self.setfile.sync.as_ref().map(|s| s.1.circle.selected_block.clone()).unwrap_or_default();
         let diff_sel = self.setfile.sync.as_ref().map(|s| s.1.diff.selected_block.clone()).unwrap_or_default();
+        // The record's diagrams: the first of each type (a copy's options are its own, #156).
+        let (c, f, v, q) = (self.opts(PaneId::CIRCLE), self.opts(PaneId::DIFFERENTIAL), self.opts(PaneId::VECTOR), self.opts(PaneId::FREQUENCY));
         ViewSnap {
             circle: recset::PlaneChart {
-                sights_only: self.circle_between_cursors,
-                show_off: self.show_reset,
-                view_type: i32::from(self.circle_readout),
+                sights_only: c.circle_between_cursors,
+                show_off: c.circle_show_reset,
+                view_type: i32::from(c.circle_readout),
                 selected_block: circle_sel,
             },
             diff: recset::PlaneChart {
-                sights_only: self.diag.diff_between,
-                show_off: self.diag.diff_show_reset,
-                view_type: i32::from(self.diag.diff_values),
+                sights_only: f.diff_between,
+                show_off: f.diff_show_reset,
+                view_type: i32::from(f.diff_values),
                 selected_block: diff_sel,
             },
             vector: recset::VectorChart {
-                angle_in_radians: self.vec_radians,
-                only_direction: self.vec_direction_only,
-                show_angles_value: self.vec_show_values,
-                angle_channel: self.vec_angle_ref.clone().unwrap_or_default(),
+                angle_in_radians: v.vec_radians,
+                only_direction: v.vec_direction_only,
+                show_angles_value: v.vec_show_values,
+                angle_channel: v.vec_angle_ref.clone().unwrap_or_default(),
             },
             freq: recset::FrequencyChart {
-                num_periods: self.freq_periods as i32,
-                num_harmonics: self.freq_harmonics as i32,
-                show_persents: i32::from(!self.freq_percent),
-                use_rms: self.freq_use_rms,
+                num_periods: q.freq_periods as i32,
+                num_harmonics: q.freq_harmonics as i32,
+                show_persents: i32::from(!q.freq_percent),
+                use_rms: q.freq_use_rms,
             },
             y_analog: self.y_analog.round() as i32,
             ruler: i32::from(crate::persist::ruler_state(self.time_unit)),
@@ -1206,20 +1293,24 @@ impl App {
     }
 
     fn apply_view_snap(&mut self, s: &ViewSnap) {
-        self.circle_between_cursors = s.circle.sights_only;
-        self.show_reset = s.circle.show_off;
-        self.circle_readout = s.circle.view_type.clamp(0, 2) as u8;
-        self.diag.diff_between = s.diff.sights_only;
-        self.diag.diff_show_reset = s.diff.show_off;
-        self.diag.diff_values = s.diff.view_type != 0;
-        self.vec_radians = s.vector.angle_in_radians;
-        self.vec_direction_only = s.vector.only_direction;
-        self.vec_show_values = s.vector.show_angles_value;
-        self.vec_angle_ref = Some(s.vector.angle_channel.clone()).filter(|n| !n.is_empty());
-        self.freq_periods = s.freq.num_periods.max(1) as usize;
-        self.freq_harmonics = s.freq.num_harmonics.max(1) as usize;
-        self.freq_percent = s.freq.show_persents == 0;
-        self.freq_use_rms = s.freq.use_rms;
+        let c = self.opts_mut(PaneId::CIRCLE);
+        c.circle_between_cursors = s.circle.sights_only;
+        c.circle_show_reset = s.circle.show_off;
+        c.circle_readout = s.circle.view_type.clamp(0, 2) as u8;
+        let f = self.opts_mut(PaneId::DIFFERENTIAL);
+        f.diff_between = s.diff.sights_only;
+        f.diff_show_reset = s.diff.show_off;
+        f.diff_values = s.diff.view_type != 0;
+        let v = self.opts_mut(PaneId::VECTOR);
+        v.vec_radians = s.vector.angle_in_radians;
+        v.vec_direction_only = s.vector.only_direction;
+        v.vec_show_values = s.vector.show_angles_value;
+        v.vec_angle_ref = Some(s.vector.angle_channel.clone()).filter(|n| !n.is_empty());
+        let q = self.opts_mut(PaneId::FREQUENCY);
+        q.freq_periods = s.freq.num_periods.max(1) as usize;
+        q.freq_harmonics = s.freq.num_harmonics.max(1) as usize;
+        q.freq_percent = s.freq.show_persents == 0;
+        q.freq_use_rms = s.freq.use_rms;
         self.y_analog = s.y_analog as f32;
         self.time_unit = crate::persist::time_unit(s.ruler.clamp(0, 255) as u8).unwrap_or(TimeUnit::Milli);
         self.show_grid = s.grid;
@@ -1581,6 +1672,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #405: a level line on a formula channel is saved in the `.set` by the channel's name and found on it again
+    /// when the record is reopened (the formula channels are rebuilt first).
+    #[test]
+    fn a_level_on_a_formula_channel_survives_save_and_reopen() {
+        use crate::comments::{Comment, CommentKind};
+        let dir = temp_dir("lvlcomp");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &cfg);
+        assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
+        app.docs[di].comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(0), value: 1.5, from: 3, to: 9 }));
+        app.docs[di].comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(0), value: 0.5, from: 3, to: 9 }));
+        app.save_doc_to(di, &cfg).unwrap();
+        let mut app2 = App::new();
+        app2.persist = false;
+        let d2 = open(&mut app2, &cfg);
+        let kinds: Vec<CommentKind> = app2.docs[d2].comments.iter().map(|c| c.kind.clone()).collect();
+        assert!(kinds.contains(&CommentKind::Level { chan: ChanKey::Computed(0), value: 1.5, from: 3, to: 9 }), "{kinds:?}");
+        assert!(kinds.contains(&CommentKind::Level { chan: ChanKey::Analog(0), value: 0.5, from: 3, to: 9 }), "{kinds:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn save_as_filters_and_extension() {
         assert_eq!(save_filters().map(|x| x.1), ["cfg", "cff"]);
@@ -1653,6 +1767,7 @@ mod tests {
         let mut app = App::new();
         app.persist = false;
         let (bi, blk) = app
+            .plane(PaneId::CIRCLE)
             .library
             .blocks
             .iter()
@@ -1672,14 +1787,14 @@ mod tests {
         let di = open(&mut app, &cfg);
         app.refresh_blocks();
         assert_eq!(
-            (app.library.blocks[app.block_idx].name.as_str(), app.block_text.as_deref()),
+            (app.plane(PaneId::CIRCLE).library.blocks[app.plane(PaneId::CIRCLE).block_idx].name.as_str(), app.plane(PaneId::CIRCLE).block_text.as_deref()),
             (blk.name.as_str(), None),
             "the block, not «Нет» with the old name"
         );
-        assert_eq!(app.chars[&(bi, ci)].settings[&p], value, "the saved уставка");
+        assert_eq!(app.plane(PaneId::CIRCLE).chars[&(bi, ci)].settings[&p], value, "the saved уставка");
         assert!(!app.docs[di].set.modified, "loading changes nothing");
         // A block save (any edit, or the «Тип блока» click) writes the new name and keeps the уставка.
-        app.save_block();
+        app.save_block(PaneId::CIRCLE);
         let sec = app.docs[di].set.tree.section("Circle Chart").unwrap();
         assert_eq!(sec.get_str("SelectedBlock", ""), blk.id);
         let saved = recset::saved_char(Some(sec), &ch.id).and_then(|c| c.child(&p)).map(|n| n.get_str("value", ""));
@@ -1687,7 +1802,7 @@ mod tests {
         // A name matching nothing, prefixed or not, stays «Нет» with its text.
         app.docs[di].set.tree.section_mut("Circle Chart").set_str("SelectedBlock", "XYZ - Нет такого");
         app.refresh_blocks();
-        assert_eq!((app.block_idx, app.block_text.as_deref()), (0, Some("XYZ - Нет такого")));
+        assert_eq!((app.plane(PaneId::CIRCLE).block_idx, app.plane(PaneId::CIRCLE).block_text.as_deref()), (0, Some("XYZ - Нет такого")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2336,6 +2451,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #409: a discrete channel's bar colour is saved like an analog colour and read back; none stays default.
+    #[test]
+    fn a_discrete_bar_colour_survives_save_and_reopen() {
+        let dir = temp_dir("dig_color");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        let di = open(&mut app, &cfg);
+        let blue = egui::Color32::from_rgb(10, 60, 200);
+        assert!(app.docs[di].dig(0).color.is_none());
+        app.docs[di].selection = [ChanKey::Digital(0)].into_iter().collect();
+        app.docs[di].set_color_selected(blue);
+        app.track_settings();
+        assert!(app.save_active());
+        let mut back = App::new();
+        let bi = open(&mut back, &cfg);
+        assert_eq!(back.docs[bi].dig(0).color, Some(blue));
+        assert_eq!(back.docs[bi].bar_color_of(ChanKey::Digital(0)), blue);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn lane_heights_and_name_colours_survive_save_and_reopen_and_old_files_read_unchanged() {
         let dir = temp_dir("lanes_extra");
@@ -2471,7 +2606,7 @@ mod tests {
             d.computed[0].mode = crate::app::ValueMode::Rms;
             d.reflag_computed(0);
         }
-        app.vec_show_values = !app.vec_show_values;
+        app.insts[PaneId::VECTOR].opts.vec_show_values = !app.insts[PaneId::VECTOR].opts.vec_show_values;
         app.track_settings();
         assert!(app.docs[di].set.modified);
         let cfg_before = std::fs::read(&cfg).unwrap();
@@ -2488,7 +2623,7 @@ mod tests {
         // A differential pair (Iдиф Ia, Iторм Ib) is stored as `doc+0x878`
         // holds it: BrakeCurr = Iторм, DiffCurr = Iдиф (L9.81).
         assert!(text.contains("BrakeCurr=\"Ib\" DiffCurr=\"Ia\""), "{text}");
-        let vec_shown = app.vec_show_values;
+        let vec_shown = app.insts[PaneId::VECTOR].opts.vec_show_values;
 
         let mut back = App::new();
         let bi = open(&mut back, &cfg);
@@ -2511,7 +2646,7 @@ mod tests {
         assert_eq!(d.comments[0].text, "уровень\r\nвторая");
         assert!(d.comments[0].locked);
         assert_eq!(d.comments[1].kind, CommentKind::Moment { pos: 100 });
-        assert_eq!(back.vec_show_values, vec_shown);
+        assert_eq!(back.insts[PaneId::VECTOR].opts.vec_show_values, vec_shown);
         assert!(!d.set.modified);
         let _ = std::fs::remove_dir_all(&dir);
         // An element on a channel the record lacks stays in its place in the

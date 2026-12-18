@@ -20,6 +20,9 @@ pub fn cell_px() -> i32 {
 pub const ZOOM_IN_LIMIT_PX: f64 = 400.0;
 pub const ZOOM_RESET_PX: f64 = 800.0;
 
+/// The farthest a drag-drawn rectangle zooms (#424): well inside where f32 pixel positions and i32 pans stay exact.
+pub const ZOOM_MAX: f64 = 1.0e4;
+
 /// A characteristic's colours: operate frame, reset frame, fill and the
 /// grid check box's interior, by `index mod 9` (the 16-byte table at
 /// `0x4c3030`, a copy at `0x4c2f50` for the grid). The index is field
@@ -116,12 +119,29 @@ pub struct PlaneView {
     /// bars from the pan (`0x437ca0`: a zoom, a wheel or button pan) puts it
     /// back where the pan says.
     pub thumb: [Option<i32>; 2],
+    /// The view a zoom rectangle left (#424): its own scale and centre instead of the round ones `z` gives.
+    pub fit: Option<Fit>,
 }
 
 impl Default for PlaneView {
     fn default() -> Self {
-        PlaneView { z: 1.0, ox: 0, oy: 0, initial_pending: false, thumb: [None; 2] }
+        PlaneView { z: 1.0, ox: 0, oy: 0, initial_pending: false, thumb: [None; 2], fit: None }
     }
+}
+
+/// A plane zoomed to a drawn rectangle (#424): the rectangle's exact scale, which need not be a round one, and its exact
+/// centre. `z` then only sizes the scroll bars and the pan limits.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fit {
+    /// Units per grid cell, Ω then power; 0 for a scale that had nothing to show when the rectangle was drawn (it then
+    /// takes the round scale at `mag`).
+    pub upc: [f64; 2],
+    /// The magnification the fitted scales have reached: the round zoom the first rectangle started from times every
+    /// factor and wheel step since (not raised for the pan limits, as `z` may be). A scale left at 0 shows the round
+    /// scale of this zoom, so it grows with the Ω one.
+    pub mag: f64,
+    /// The origin's place beyond the whole-cell pans `ox`, `oy`, in cells.
+    pub sub: [f64; 2],
 }
 
 /// The scale of one paint (`0x438b50`): grid cell, the number of cells from
@@ -176,9 +196,46 @@ pub fn plane_scale_s(w: i32, h: i32, z: f64, max: [f64; 2], s: f32) -> PlaneScal
 }
 
 /// The pan limit of one axis (`0x437b90`): `round((span / cell) · z / 2)`
-/// with the plot rect's width (x) or height (y).
+/// with the plot rect's width (x) or height (y). A zoomed view may pan
+/// further, over the unzoomed view's area ([`pan_limits`]).
 pub fn max_pan(span: i32, z: f64) -> i32 {
     (f64::from(span / cell_px()) * z * 0.5).round() as i32
+}
+
+/// What the unzoomed view of a plane (z = 1, no scroll bars) could show (diff-pan, 0.9.0): each scale's units per cell
+/// (Ω, then the circle's power / V / A one), and per axis its farthest edge from the plot's centre, in its own cells —
+/// the pan limit plus the frame's half cells.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Unzoomed {
+    pub upc: [f64; 2],
+    pub far: [f64; 2],
+}
+
+impl Unzoomed {
+    /// From the bar-less plot rect `w` × `h`, its pan spans and the extents `max`, on a device `s` times the screen's.
+    pub fn of(w: i32, h: i32, spans: (i32, i32), max: [f64; 2], s: f32) -> Unzoomed {
+        let sc = plane_scale_s(w, h, 1.0, max, s);
+        Unzoomed { upc: sc.upc, far: [f64::from(max_pan(spans.0, 1.0) + sc.half_cells.0), f64::from(max_pan(spans.1, 1.0) + sc.half_cells.1)] }
+    }
+}
+
+/// The pan limits of a view at zoom `z` with the scale `sc` of its paint, x then y. Up to z = 1 the original's
+/// [`max_pan`]. Past it (diff-pan, 0.9.0) at least that, and as far as the view's frame edge needs to reach the farthest
+/// edge the unzoomed view could show: `⌈m · far − half + ½⌉` with `m` the real magnification, the unzoomed view's units
+/// per cell over this one's (not `z`: a round step can shrink a cell more than the zoom grows, and a rectangle's view
+/// keeps its own scale), the largest over the scales that have one in both views (the circle's two scales take their
+/// round steps apart, and the content of either must come back into view), `half` this frame's whole half cells and
+/// the ½ for the origin's place below a cell. So a
+/// zoomed view reaches at least the unzoomed area on every scale, up to about a cell more on the one that stepped most. The original's `n · z / 2` keeps a zoomed
+/// view's centre among the unzoomed view's centres, and a view pushed to the limit — the differential plane's initial
+/// one — had a far half view a zoomed one could never reach. Without a scale (no extents) the original's.
+pub fn pan_limits(z: f64, spans: (i32, i32), sc: &PlaneScale, unzoomed: Option<Unzoomed>) -> (i32, i32) {
+    let base = (max_pan(spans.0, z), max_pan(spans.1, z));
+    let ok = |u: f64| u > 0.0 && u.is_finite();
+    let Some(u) = unzoomed.filter(|_| z > 1.0) else { return base };
+    let Some(m) = (0..2).filter(|&k| ok(u.upc[k]) && ok(sc.upc[k])).map(|k| u.upc[k] / sc.upc[k]).reduce(f64::max) else { return base };
+    let need = |k: usize, half: i32| (m * u.far[k] - f64::from(half) + 0.5 - 1e-9).ceil().clamp(0.0, f64::from(i32::MAX)) as i32;
+    (base.0.max(need(0, sc.half_cells.0)), base.1.max(need(1, sc.half_cells.1)))
 }
 
 /// What a wheel notch does (`0x437ae0`): exactly Ctrl zooms ×1.5 / ×⅔,
@@ -199,11 +256,47 @@ pub fn wheel_action(up: bool, ctrl: bool, shift: bool) -> WheelAct {
     }
 }
 
+/// The least zoom whose pan limit ([`max_pan`], round(n · z / 2) with n the cells across `span`) reaches the pan `v`
+/// (in cells, rounded to whole ones); [`pan_limits`] never gives less.
+fn reach(span: i32, v: f64) -> f64 {
+    let n = span / cell_px();
+    if n > 0 { 2.0 * v.round().abs() / f64::from(n) } else { 0.0 }
+}
+
+/// An origin offset in cells split into whole-cell pans and the rest below a cell.
+fn split(at: [f64; 2]) -> ([i32; 2], [f64; 2]) {
+    let whole = at.map(|v| v.round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)));
+    ([whole[0] as i32, whole[1] as i32], [at[0] - whole[0], at[1] - whole[1]])
+}
+
 impl PlaneView {
+    /// The scale of one paint ([`plane_scale_s`]), with the units per cell a zoom rectangle left in place of the round
+    /// ones.
+    pub fn scale(&self, w: i32, h: i32, max: [f64; 2], s: f32) -> PlaneScale {
+        let Some(f) = self.fit else { return plane_scale_s(w, h, self.z, max, s) };
+        let mut sc = plane_scale_s(w, h, f.mag, max, s);
+        if sc.cells > 0 {
+            for k in 0..2 {
+                if f.upc[k] > 0.0 {
+                    sc.upc[k] = f.upc[k];
+                    sc.ppu[k] = Some(f64::from(sc.cell_pt) / f.upc[k]);
+                }
+            }
+        }
+        sc
+    }
+
+    /// The origin's offset from the plot's centre in cells, x right and y down: the pans and what a zoom rectangle
+    /// added below a cell.
+    pub fn origin_cells(&self) -> [f64; 2] {
+        let sub = self.fit.map_or([0.0; 2], |f| f.sub);
+        [f64::from(self.ox) + sub[0], f64::from(self.oy) + sub[1]]
+    }
+
     /// Pan one axis by `delta` cells, refused when `|o + delta| > limit`.
     pub fn pan(&mut self, x_axis: bool, delta: i32, limit: i32) -> bool {
         let o = if x_axis { &mut self.ox } else { &mut self.oy };
-        if (*o + delta).abs() > limit {
+        if o.saturating_add(delta).saturating_abs() > limit {
             return false;
         }
         *o += delta;
@@ -237,7 +330,36 @@ impl PlaneView {
     /// no finite scale and refuses both; at `z′ ≤ 1` the pans reset to 0.
     ///
     /// The 400 px gate is scaled by `k` (the display scale on screen, 1 on paper).
-    pub fn zoom(&mut self, zoom_in: bool, char_max: f64, ppu_at: impl Fn(f64) -> Option<f64>, k: f64) -> bool {
+    ///
+    /// From a view a zoom rectangle left (#424) the step is the same factor on its own scale (no snapping to a round
+    /// one), about the plot's centre (the whole origin offset scales with it, so what is in the middle stays there):
+    /// ×1.5 in without the 400 px gate (such a view is usually past it already, and the plot is clipped; the
+    /// controller's ruling), refused only past the zoom ceiling; ⅔ out, never refused, back to the round view with the
+    /// pans reset once `z` comes to 1 or below. `spans` are the pan spans (`z` grows where the pan limits must reach
+    /// the new pans).
+    pub fn zoom(&mut self, zoom_in: bool, char_max: f64, ppu_at: impl Fn(f64) -> Option<f64>, k: f64, spans: (i32, i32)) -> bool {
+        if let Some(mut f) = self.fit {
+            let m = if zoom_in { 1.5 } else { 0.6666666666666666 };
+            if !zoom_in && self.z * m <= 1.0 {
+                (self.z, self.fit, self.ox, self.oy, self.thumb) = (self.z * m, None, 0, 0, [None; 2]);
+                return true;
+            }
+            let o = self.origin_cells();
+            let at = o.map(|v| v * m);
+            let z = (self.z * m).max(reach(spans.0, at[0])).max(reach(spans.1, at[1]));
+            if z > ZOOM_MAX {
+                return false;
+            }
+            let (whole, sub) = split(at);
+            self.z = z;
+            [self.ox, self.oy] = whole;
+            f.sub = sub;
+            f.upc = f.upc.map(|u| u / m);
+            f.mag *= m;
+            self.fit = Some(f);
+            self.thumb = [None; 2];
+            return true;
+        }
         let z = self.z * if zoom_in { 1.5 } else { 0.6666666666666666 };
         let Some(ppu) = ppu_at(self.z) else { return false };
         let px = ppu * z / self.z * char_max;
@@ -250,6 +372,79 @@ impl PlaneView {
             self.ox = 0;
             self.oy = 0;
         }
+        true
+    }
+
+    /// Zoom so that a rectangle of the plot becomes the view (#424: the right-button drag; the maintainer's decision
+    /// after the smoke test, «exactly to the rectangle»). `centre` is the rectangle's centre measured from the plot's
+    /// centre and `size` its size, in points; `cell` is the grid cell in points and `upc` the units per cell each scale
+    /// shows now (Ω, power). `after(bars)` gives the grid's size and the pan spans the plane will have with or without
+    /// the scroll bars (a zoomed view shows them, and they take room from the grid).
+    ///
+    /// One factor for both axes, the smaller of grid / rectangle, so that the whole rectangle fits and its larger side
+    /// (against the grid) spans it; every scale is divided by exactly that factor, whatever value per cell it gives; the
+    /// rectangle's centre becomes the plot's centre exactly (whole-cell pans and the rest below a cell). The wheel's
+    /// 400 px gate does not apply (the plot is clipped to the grid); the zoom stops at [`ZOOM_MAX`]; `z` grows by the
+    /// factor, or further when the pan limits it sets must reach the new pans. Refused, and the view left as it was,
+    /// when the rectangle is empty, the plane has no Ω scale (as the wheel), or the zoom cannot grow.
+    pub fn zoom_to_rect(&mut self, centre: [f32; 2], size: [f32; 2], cell: f32, upc: [f64; 2], after: impl Fn(bool) -> ([f32; 2], (i32, i32))) -> bool {
+        if !(size[0] > 0.0 && size[1] > 0.0 && cell > 0.0 && upc[0] > 0.0 && upc[0].is_finite()) {
+            return false;
+        }
+        let o = self.origin_cells();
+        let z0 = self.z;
+        let fit = |bars: bool| {
+            let (frame, spans) = after(bars);
+            // The point under the rectangle's centre goes to the plot's centre: the origin moves away from it by the
+            // factor. The factor stops where [`max_pan`]'s limit, round(n · z / 2), would need z past the ceiling to
+            // reach the new pan (the cap is that limit's inverse: `reach` is linear in the pan), so the centre is
+            // always exact and only the zoom is smaller.
+            let d = [0, 1].map(|k| o[k] - f64::from(centre[k]) / f64::from(cell));
+            let mut factor = f64::from((frame[0] / size[0]).min(frame[1] / size[1])).min(ZOOM_MAX / z0);
+            for (span, dk) in [(spans.0, d[0]), (spans.1, d[1])] {
+                let n = span / cell_px();
+                if n > 0 && dk.abs() > 0.0 {
+                    factor = factor.min((ZOOM_MAX * f64::from(n) / 2.0 - 1.0) / dk.abs());
+                }
+            }
+            let at = d.map(|v| v * factor);
+            let z = (z0 * factor).max(reach(spans.0, at[0])).max(reach(spans.1, at[1])).min(ZOOM_MAX);
+            (factor, at, z)
+        };
+        // Whether the bars show after the zoom decides the grid it fits; they show when z > 1. Right at that edge (the
+        // grid without bars asks for z > 1, the one with them for z ≤ 1) the grid with bars is fitted and z set just
+        // past 1, so that the bars do show and the rectangle spans the grid it fitted.
+        let (factor, at, mut z) = if z0 > 1.0 {
+            fit(true)
+        } else {
+            let bare = fit(false);
+            if bare.2 <= 1.0 { bare } else { fit(true) }
+        };
+        if z0 <= 1.0 && z <= 1.0 && fit(false).2 > 1.0 {
+            z = 1.001;
+        }
+        if factor.is_nan() || factor <= 1.0 + 1e-9 {
+            return false;
+        }
+        let (whole, sub) = split(at);
+        let mag = self.fit.map_or(z0, |f| f.mag) * factor;
+        self.z = z;
+        [self.ox, self.oy] = whole;
+        self.fit = Some(Fit { upc: upc.map(|u| if u > 0.0 && u.is_finite() { u / factor } else { 0.0 }), sub, mag });
+        self.thumb = [None; 2];
+        true
+    }
+
+    /// Pan one axis by up to `delta` cells (the middle-button drag, #424), stopping at `limit` where
+    /// [`PlaneView::pan`] refuses the whole step.
+    pub fn pan_clamped(&mut self, x_axis: bool, delta: i32, limit: i32) -> bool {
+        let o = if x_axis { &mut self.ox } else { &mut self.oy };
+        let n = o.saturating_add(delta).clamp(-limit.abs(), limit.abs());
+        if n == *o {
+            return false;
+        }
+        *o = n;
+        self.thumb = [None; 2];
         true
     }
 
@@ -271,23 +466,26 @@ pub fn scroll_range(z: f64) -> Option<(i32, i32)> {
     })
 }
 
-/// Thumb position for a pan: `M/2 − o·M/maxPan` (`0x437ca0`).
+/// Thumb position for a pan: `M/2 − o·M/(2·maxPan)`, rounded — the inverse of [`pan_from_scroll`], so the bar spans
+/// the whole pan range (diff-pan, 0.9.0: the original's `0x437ca0` drops the 2, and its thumb sat at an end for
+/// every pan past half the limit).
 pub fn scroll_pos(o: i32, limit: i32, m: i32) -> i32 {
     if limit == 0 {
         m / 2
     } else {
-        m / 2 - o * m / limit
+        m / 2 - (f64::from(o) * f64::from(m) / (2.0 * f64::from(limit))).round() as i32
     }
 }
 
 /// Pan for a thumb position: `maxPan·(M/2 − pos)·2/M` (`0x437f00` /
-/// `0x437ff0`). Not the inverse of [`scroll_pos`] — the original's factor 2
-/// is kept.
+/// `0x437ff0`), rounded to the nearest cell and kept within ±limit (a drag to
+/// the end reads M + 1); [`scroll_pos`] is its inverse.
 pub fn pan_from_scroll(pos: i32, limit: i32, m: i32) -> i32 {
     if m == 0 {
         0
     } else {
-        limit * (m / 2 - pos) * 2 / m
+        let l = limit.abs();
+        ((f64::from(limit) * f64::from(m / 2 - pos) * 2.0 / f64::from(m)).round() as i32).clamp(-l, l)
     }
 }
 
@@ -521,6 +719,8 @@ pub enum DiagCmd {
     DirectionOnly,
     /// 32863 «Настройки» (frequency): DIALOG 353.
     FreqSettings,
+    /// The visors the diagram reads (#156, decision 16): the record's, a visor or a pair.
+    Visor(crate::diaginst::VisorChoice),
 }
 
 /// A channel as a diagram menu lists it: index (analog, then computed),
@@ -922,14 +1122,14 @@ mod tests {
         let mut v = PlaneView { ox: 4, oy: -2, ..Default::default() };
         let ppu = |z: f64| Some(20.0 * z);
         // 10 Ω at 20 px/Ω × 1.5 = 300 px < 400: accepted.
-        assert!(v.zoom(true, 10.0, ppu, 1.0));
+        assert!(v.zoom(true, 10.0, ppu, 1.0, (600, 400)));
         assert_eq!(v.z, 1.5);
         // 30 px/Ω × 1.5 × 10 Ω = 450 px: refused.
-        assert!(!v.zoom(true, 10.0, ppu, 1.0));
+        assert!(!v.zoom(true, 10.0, ppu, 1.0, (600, 400)));
         // The gate holds both ways: no finite scale refuses a zoom-out too.
-        assert!(!v.zoom(false, 0.0, |_| None, 1.0), "no finite scale: refused");
-        assert!(!v.zoom(false, 30.0, ppu, 1.0), "30 px/Ω × ⅔ × 30 Ω = 600 px: refused");
-        assert!(v.zoom(false, 10.0, ppu, 1.0));
+        assert!(!v.zoom(false, 0.0, |_| None, 1.0, (600, 400)), "no finite scale: refused");
+        assert!(!v.zoom(false, 30.0, ppu, 1.0, (600, 400)), "30 px/Ω × ⅔ × 30 Ω = 600 px: refused");
+        assert!(v.zoom(false, 10.0, ppu, 1.0, (600, 400)));
         assert_eq!(v.z, 1.0, "1.5 × 0.666… rounds to 1");
         assert_eq!((v.ox, v.oy), (0, 0), "z ≤ 1 resets the pans");
     }
@@ -957,10 +1157,144 @@ mod tests {
         let (page, m) = scroll_range(2.0).unwrap();
         assert_eq!((page, m), (5000, 5000));
         assert_eq!(scroll_pos(0, 10, m), 2500);
-        assert_eq!(scroll_pos(2, 10, m), 1500);
-        assert_eq!(pan_from_scroll(1500, 10, m), 4, "pos → o doubles");
+        assert_eq!(pan_from_scroll(1500, 10, m), 4, "pos → o keeps the factor 2");
         assert_eq!(scroll_step(50, false, m), 0);
         assert_eq!(scroll_step(4950, true, m), 4999);
+    }
+
+    /// diff-pan (0.9.0 smoke test): the thumb shows every pan within the limit — the whole bar spans −limit…limit
+    /// (the original's thumb sat at an end for any pan past half the limit, so a differential plane pushed to its
+    /// lower left showed a thumb that never moved), and a thumb dragged to a place gives that pan back.
+    #[test]
+    fn the_thumb_spans_the_whole_pan_range() {
+        let (_, m) = scroll_range(1.6).unwrap();
+        for limit in [3, 10, 17] {
+            let mut last = None;
+            for o in -limit..=limit {
+                let p = scroll_pos(o, limit, m);
+                assert!((0..=m).contains(&p), "pan {o} of ±{limit}: thumb {p} outside 0…{m}");
+                assert!(last.is_none_or(|l| p < l), "the thumb moves with every cell: pan {o}, {p} after {last:?}");
+                assert_eq!(pan_from_scroll(p, limit, m), o, "the thumb's place gives the pan back");
+                last = Some(p);
+            }
+        }
+        // A drag to the end reads M + 1 (the bar's own range): the pan stays within the limit (diff-pan review, Minor 2),
+        // also where the bar has fewer places than pans.
+        for (z, limit) in [(1.001, 10), (1.6, 17), (1000.0, 26_000)] {
+            let (_, m) = scroll_range(z).unwrap();
+            assert_eq!(pan_from_scroll(m + 1, limit, m), -limit, "z {z}: M + 1");
+            assert_eq!(pan_from_scroll(0, limit, m), limit, "z {z}: 0");
+            let mut v = PlaneView { z, ..PlaneView::default() };
+            v.scroll_to(true, m + 1, limit, m);
+            assert_eq!(v.ox, -limit, "z {z}: scroll_to");
+        }
+    }
+
+    /// The farthest edge a view reaches on axis `k` at its limit, in the world units of scale `s`, with the origin's
+    /// place below a cell against it (−½).
+    fn reached(limit: i32, sc: &PlaneScale, k: usize, s: usize) -> f64 {
+        let half = if k == 0 { sc.half_cells.0 } else { sc.half_cells.1 };
+        (f64::from(limit) - 0.5 + f64::from(half)) * sc.upc[s]
+    }
+
+    /// diff-pan (0.9.0 smoke test): a zoomed view pans at least over the whole area the unzoomed view could show —
+    /// with the differential plane's initial push to the lower left that view sits at the pan limit, and a ×1.6 view
+    /// stopped short of its far edge (Ires 16 of 18). Swept over the extents of both scales (the circle's power / V / A
+    /// scale takes its round steps apart from the Ω one; none too), the views (round ones after wheel steps, whose nice
+    /// scale can shrink a cell more than the zoom grows, and a rectangle's exact ones) and the plot sizes, both axes,
+    /// the scroll bars (16 px) taken from the zoomed view; at most about a cell further on the scale that stepped most
+    /// where the area sets the limit.
+    #[test]
+    fn a_zoomed_view_reaches_the_unzoomed_area() {
+        crate::dpi::set(96);
+        let mut checked = [0; 2];
+        for (w, h) in [(300, 300), (340, 520), (420, 380), (560, 300), (700, 460), (500, 700)] {
+            let spans = (w - 16, h - 36);
+            for i in 0..300 {
+                let omega = 0.05 * 10f64.powf(f64::from(i) / 60.0);
+                for power in [0.0, 0.37, 13.0, 4100.0] {
+                    let max = [omega, power];
+                    let u1 = Unzoomed::of(w, h - 20, (w, h - 20), max, 1.0);
+                    let round = [1.5, 2.25, 3.375, 5.0625].map(|z| (z, plane_scale(spans.0, spans.1, z, max)));
+                    let fitted = [1.001, 1.6, 7.3, 40.0].map(|f| {
+                        let mut sc = plane_scale(spans.0, spans.1, f, max);
+                        sc.upc = u1.upc.map(|u| u / f);
+                        (f, sc)
+                    });
+                    for (z, sc) in round.into_iter().chain(fitted) {
+                        let lim = pan_limits(z, spans, &sc, Some(u1));
+                        let mags: Vec<(usize, f64)> = (0..2).filter(|&s| u1.upc[s] > 0.0 && sc.upc[s] > 0.0).map(|s| (s, u1.upc[s] / sc.upc[s])).collect();
+                        let top = mags.iter().map(|m| m.1).fold(0.0, f64::max);
+                        for (k, l) in [lim.0, lim.1].into_iter().enumerate() {
+                            let base = if k == 0 { max_pan(spans.0, z) } else { max_pan(spans.1, z) };
+                            for &(s, m) in &mags {
+                                let want = u1.far[k] * u1.upc[s];
+                                let got = reached(l, &sc, k, s);
+                                assert!(got >= want * (1.0 - 1e-12), "{w}×{h} max {max:?} z {z} axis {k} scale {s}: reaches {got} of {want}");
+                                if l > base && m == top {
+                                    assert!(got <= want + sc.upc[s] + 1e-9, "{w}×{h} max {max:?} z {z} axis {k} scale {s}: {got} goes past {want} by over a cell");
+                                }
+                                checked[s] += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked[0] > 50_000 && checked[1] > 30_000, "{checked:?}");
+        // Up to z = 1 (and without a scale) the original's limit.
+        let sc = plane_scale(600, 400, 1.0, [10.0, 0.0]);
+        let u = Unzoomed::of(600, 400, (600, 400), [10.0, 0.0], 1.0);
+        assert_eq!(pan_limits(1.0, (600, 400), &sc, Some(u)), (max_pan(600, 1.0), max_pan(400, 1.0)));
+        assert_eq!(pan_limits(0.5, (600, 400), &sc, Some(u)), (max_pan(600, 0.5), max_pan(400, 0.5)));
+        assert_eq!(pan_limits(3.0, (600, 400), &plane_scale(600, 400, 3.0, [0.0; 2]), Some(u)), (max_pan(600, 3.0), max_pan(400, 3.0)));
+        assert_eq!(max_pan(400, 1.0), 11, "the original's limit unchanged");
+    }
+
+    /// diff-pan review (Important 1): one Ctrl + wheel step of a round view shrinks the cell by its nice scale, here
+    /// from 2 to 0.7 for z = 1.5 (×2.86): the limit follows the real magnification, not z, and reaches the unzoomed
+    /// edge; z alone (the original's limit and a limit from z) falls short.
+    #[test]
+    fn a_round_step_that_shrinks_the_cell_more_than_z_still_reaches() {
+        crate::dpi::set(96);
+        let (w, h) = (300, 300);
+        let u = Unzoomed::of(w, h, (w, h), [7.2, 0.0], 1.0);
+        assert_eq!(u.upc[0], 2.0);
+        let spans = (w - 16, h - 16);
+        let sc = plane_scale(spans.0, spans.1, 1.5, [7.2, 0.0]);
+        assert!((sc.upc[0] - 0.7).abs() < 1e-12, "{}", sc.upc[0]);
+        assert!(u.upc[0] / sc.upc[0] > 2.8, "the cell shrank by more than z");
+        let lim = pan_limits(1.5, spans, &sc, Some(u));
+        for (k, l) in [lim.0, lim.1].into_iter().enumerate() {
+            assert!(reached(l, &sc, k, 0) >= u.far[k] * u.upc[0], "axis {k}: {} of {}", reached(l, &sc, k, 0), u.far[k] * u.upc[0]);
+            let by_z = (1.5 * u.far[k] - f64::from(if k == 0 { sc.half_cells.0 } else { sc.half_cells.1 }) + 0.5).ceil() as i32;
+            assert!(reached(by_z.max(max_pan(spans.0, 1.5)), &sc, k, 0) < u.far[k] * u.upc[0], "axis {k}: z alone falls short");
+        }
+    }
+
+    /// diff-pan re-review (Important 1, round 2): the circle's two scales step apart. Plot 300 × 300 (7 cells), z = 3.375:
+    /// Ω 0.009 → 0.003 per cell (×3) but power 0.03 → 0.009 (×3.33). The limit follows the larger, so power content the
+    /// unzoomed view showed at its edge comes back into view; from the Ω scale alone it falls short.
+    #[test]
+    fn the_scale_that_steps_most_sets_the_limit() {
+        crate::dpi::set(96);
+        let (w, h) = (300, 300);
+        let max = [0.06, 0.2];
+        let u = Unzoomed::of(w, h, (w, h), max, 1.0);
+        let spans = (w - 16, h - 16);
+        let sc = plane_scale(spans.0, spans.1, 3.375, max);
+        for (k, (a, b)) in [(0.009, 0.003), (0.03, 0.009)].into_iter().enumerate() {
+            assert!((u.upc[k] - a).abs() < 1e-12 && (sc.upc[k] - b).abs() < 1e-12, "scale {k}: {} → {}", u.upc[k], sc.upc[k]);
+        }
+        assert!(u.upc[1] / sc.upc[1] > u.upc[0] / sc.upc[0] + 0.3, "power steps more than Ω");
+        let lim = pan_limits(3.375, spans, &sc, Some(u));
+        let omega_only = pan_limits(3.375, spans, &PlaneScale { upc: [sc.upc[0], 0.0], ..sc }, Some(u));
+        for (k, (l, lo)) in [(lim.0, omega_only.0), (lim.1, omega_only.1)].into_iter().enumerate() {
+            for s in 0..2 {
+                assert!(reached(l, &sc, k, s) >= u.far[k] * u.upc[s], "axis {k} scale {s}: {} of {}", reached(l, &sc, k, s), u.far[k] * u.upc[s]);
+            }
+            assert!(reached(lo, &sc, k, 1) < u.far[k] * u.upc[1], "axis {k}: the Ω scale alone leaves power short");
+        }
     }
 
     #[test]
@@ -1052,5 +1386,196 @@ mod tests {
         assert_eq!(g.screen_tiling(6).row_bottom(&g, 0), g.b);
         // A hidden pane: no aspect, one row.
         assert_eq!(g.print_tiling(6, 10, (0, 0)).rows, 1);
+    }
+
+    /// A grid of 600 × 400 points with the pan spans of the same size, bars or not.
+    fn grid600(_bars: bool) -> ([f32; 2], (i32, i32)) {
+        ([600.0, 400.0], (600, 400))
+    }
+
+    /// The point under a drag's rectangle centre becomes the plot's centre exactly, and the smaller of the two ratios
+    /// is the factor every scale is divided by, round or not (#424, «exactly to the rectangle»).
+    #[test]
+    fn zoom_to_rect_centres_the_rectangle_and_keeps_the_aspect() {
+        let cell = cell_px() as f32;
+        let mut v = PlaneView::default();
+        // 120 × 70 rectangle 100 px right of and 40 px above the centre, in a 600 × 400 grid: the wide side gives
+        // 600 / 120 = 5, the tall one 400 / 70 = 5.7; the 5 decides.
+        assert!(v.zoom_to_rect([100.0, -40.0], [120.0, 70.0], cell, [3.0, 7.0], grid600));
+        let f = v.fit.expect("a fitted view");
+        assert_eq!(f.upc, [3.0 / 5.0, 7.0 / 5.0], "every scale divided by exactly the factor");
+        let o = v.origin_cells();
+        let want = [-100.0 / f64::from(cell) * 5.0, 40.0 / f64::from(cell) * 5.0];
+        assert!((o[0] - want[0]).abs() < 1e-9 && (o[1] - want[1]).abs() < 1e-9, "{o:?} against {want:?}");
+        assert!(f.sub.iter().all(|s| s.abs() <= 0.5), "whole cells in the pans, the rest below a cell: {f:?}");
+        assert_eq!(v.z, 5.0);
+        // The pans are within the limits of the new zoom.
+        assert!(v.ox.abs() <= max_pan(600, v.z) && v.oy.abs() <= max_pan(400, v.z));
+        // A second rectangle multiplies: the centre of the plot stays the reference.
+        assert!(v.zoom_to_rect([0.0, 0.0], [300.0, 100.0], cell, f.upc, grid600));
+        assert_eq!(v.fit.unwrap().upc, [3.0 / 5.0 / 2.0, 7.0 / 5.0 / 2.0]);
+        let o2 = v.origin_cells();
+        assert!((o2[0] - 2.0 * o[0]).abs() < 1e-9 && (o2[1] - 2.0 * o[1]).abs() < 1e-9, "{o2:?}");
+    }
+
+    #[test]
+    fn zoom_to_rect_refuses_an_empty_rectangle_and_a_plane_without_a_scale() {
+        let cell = cell_px() as f32;
+        for (size, upc) in [([0.0, 20.0], [1.0, 1.0]), ([600.0, 400.0], [1.0, 1.0]), ([100.0, 100.0], [0.0, 1.0]), ([100.0, 100.0], [f64::INFINITY, 1.0])] {
+            let mut v = PlaneView::default();
+            assert!(!v.zoom_to_rect([0.0, 0.0], size, cell, upc, grid600) && v == PlaneView::default(), "{size:?} {upc:?}");
+        }
+    }
+
+    /// A rectangle at the grid's edge, deep in a zoomed view: the new pans may lie past the old zoom's limits, so z grows
+    /// until its limits reach them, and the centre is still exact.
+    #[test]
+    fn zoom_to_rect_raises_the_pan_limits_to_its_centre() {
+        let cell = cell_px() as f32;
+        let mut v = PlaneView { z: 1.0, ox: max_pan(600, 1.0), ..PlaneView::default() };
+        assert!(v.zoom_to_rect([-290.0, 0.0], [20.0, 12.0], cell, [1.0, 0.0], grid600));
+        let want = (f64::from(max_pan(600, 1.0)) + 290.0 / f64::from(cell)) * 30.0;
+        assert!((v.origin_cells()[0] - want).abs() < 1e-9, "{v:?}");
+        assert!(v.z >= 30.0 && v.ox.abs() <= max_pan(600, v.z), "z {} limit {} pan {}", v.z, max_pan(600, v.z), v.ox);
+        assert_eq!(v.fit.unwrap().upc, [1.0 / 30.0, 0.0], "an empty scale stays empty (it follows z)");
+    }
+
+    /// The grid after the zoom decides: from z = 1 the scroll bars come and take room, so the rectangle is fitted to
+    /// that smaller grid.
+    #[test]
+    fn zoom_to_rect_fits_the_grid_the_scroll_bars_leave() {
+        let cell = cell_px() as f32;
+        let after = |bars: bool| if bars { ([570.0, 380.0], (570, 380)) } else { ([600.0, 400.0], (600, 400)) };
+        let mut v = PlaneView::default();
+        assert!(v.zoom_to_rect([0.0, 0.0], [300.0, 100.0], cell, [1.0, 1.0], after));
+        let u = v.fit.unwrap().upc;
+        assert!(u.iter().all(|u| (u - 1.0 / 1.9).abs() < 1e-7), "570 / 300, with the bars: {u:?}");
+        // A rectangle that leaves z at or under 1 shows no bars: the whole grid counts.
+        let mut w = PlaneView { z: 0.5, ..PlaneView::default() };
+        assert!(w.zoom_to_rect([0.0, 0.0], [300.0, 100.0], cell, [1.0, 1.0], after));
+        assert_eq!((w.z, w.fit.unwrap().upc), (1.0, [0.5, 0.5]), "600 / 300 without them");
+        // Right at the edge (without bars z would pass 1, with them it would not): the grid with the bars is fitted and z
+        // set just past 1, so the bars do show (review of #424, Minor 2).
+        let mut e = PlaneView { z: 0.52, ..PlaneView::default() };
+        assert!(e.zoom_to_rect([0.0, 0.0], [300.0, 100.0], cell, [1.0, 1.0], after));
+        let u = e.fit.unwrap().upc;
+        assert!(e.z > 1.0 && u.iter().all(|u| (u - 1.0 / 1.9).abs() < 1e-7), "{e:?}");
+    }
+
+    /// A scale the rectangle left at 0 (no power loci then) shows the round scale of the fitted magnification, not of
+    /// `z`, which the pan limits may have raised (review of #424, Minor 3).
+    #[test]
+    fn an_empty_scale_follows_the_fitted_magnification() {
+        let cell = cell_px() as f32;
+        let mut v = PlaneView { z: 1.0, ox: max_pan(600, 1.0), ..PlaneView::default() };
+        assert!(v.zoom_to_rect([-290.0, 0.0], [20.0, 12.0], cell, [1.0, 0.0], grid600));
+        let f = v.fit.unwrap();
+        assert!((f.mag - 30.0).abs() < 1e-9 && v.z > f.mag, "z raised past the magnification for the pans: {v:?}");
+        let max = [5.0, 7.0];
+        assert_eq!(v.scale(600, 400, max, 1.0).upc[1], plane_scale(600, 400, f.mag, max).upc[1]);
+        assert_eq!(v.scale(600, 400, max, 1.0).upc[0], f.upc[0]);
+    }
+
+    /// Rectangles drawn again and again stop growing at the ceiling, and the pans stay finite (#424).
+    #[test]
+    fn repeated_tiny_rectangles_stop_at_the_zoom_ceiling() {
+        let cell = cell_px() as f32;
+        let mut v = PlaneView::default();
+        let mut grew = 0;
+        for _ in 0..40 {
+            let upc = v.fit.map_or([10.0, 10.0], |f| f.upc);
+            if v.zoom_to_rect([300.0, 200.0], [7.0, 5.0], cell, upc, grid600) {
+                grew += 1;
+            }
+            assert!(v.z <= ZOOM_MAX, "{v:?}");
+            assert!(v.ox.abs() <= max_pan(600, v.z) && v.oy.abs() <= max_pan(400, v.z), "{v:?}");
+        }
+        assert!(grew > 1 && grew < 40, "it grew, then stopped: {grew} times");
+        // A pan at the extremes cannot overflow.
+        let mut e = PlaneView { ox: i32::MAX, ..PlaneView::default() };
+        e.pan_clamped(true, i32::MAX, i32::MAX);
+        assert!(!e.pan(true, i32::MAX, 5));
+    }
+
+    /// The world point at the plot's centre of a fitted view (x right, y up), in units of the Ω scale.
+    fn centre_world(v: &PlaneView) -> [f64; 2] {
+        let (o, u) = (v.origin_cells(), v.fit.unwrap().upc[0]);
+        [-o[0] * u, o[1] * u]
+    }
+
+    /// The wheel and the zoom buttons from a fitted view: ×1.5 / ⅔ on its own scale about the plot's centre, in past
+    /// the 400 px gate, out never refused, back to the round view with the pans reset at z ≤ 1 (#424).
+    #[test]
+    fn the_wheel_steps_a_fitted_view_by_its_own_factor() {
+        let cell = f64::from(cell_px());
+        let round = |_z: f64| Some(1.0);
+        let mut v = PlaneView { z: 2.0, ox: 3, oy: -1, fit: Some(Fit { upc: [0.137, 0.42], sub: [0.25, -0.4], mag: 2.0 }), ..PlaneView::default() };
+        let c0 = centre_world(&v);
+        // The characteristics 100 units across: cell / 0.137 px per unit × 1.5 × 100 is far over 400 px, and the
+        // fitted view zooms in all the same (no gate there).
+        assert!(cell / 0.137 * 1.5 * 100.0 > 400.0);
+        assert!(v.zoom(true, 100.0, round, 1.0, (600, 400)), "a fitted view zooms in past the 400 px gate");
+        let f = v.fit.unwrap();
+        assert!((f.upc[0] - 0.137 / 1.5).abs() < 1e-12 && (f.upc[1] - 0.42 / 1.5).abs() < 1e-12, "{f:?}");
+        assert!((f.mag - 3.0).abs() < 1e-12 && v.z >= 3.0, "{v:?}");
+        let c1 = centre_world(&v);
+        assert!((c1[0] - c0[0]).abs() < 1e-12 && (c1[1] - c0[1]).abs() < 1e-12, "about the centre: {c0:?} -> {c1:?}");
+        assert!(f.sub.iter().all(|s| s.abs() <= 0.5), "{f:?}");
+        // Out, even with the characteristics far past the gate.
+        assert!(v.zoom(false, 1e9, round, 1.0, (600, 400)));
+        assert!((v.fit.unwrap().upc[0] - 0.137).abs() < 1e-12 && (v.z - 2.0).abs() < 1e-12);
+        let c2 = centre_world(&v);
+        assert!((c2[0] - c0[0]).abs() < 1e-12 && (c2[1] - c0[1]).abs() < 1e-12, "{c0:?} -> {c2:?}");
+        assert!(v.zoom(false, 1e9, round, 1.0, (600, 400)));
+        assert!(v.fit.is_some(), "z = 4/3: still the fitted view: {v:?}");
+        assert!(v.zoom(false, 1e9, round, 1.0, (600, 400)));
+        assert_eq!((v.fit, v.ox, v.oy), (None, 0, 0), "z = 8/9 ≤ 1: back to the round view, pans reset: {v:?}");
+        assert!(v.z <= 1.0);
+        // The ceiling still holds.
+        let mut top = PlaneView { z: ZOOM_MAX / 1.2, fit: Some(Fit { upc: [0.1, 0.0], sub: [0.0; 2], mag: 1.0 }), ..PlaneView::default() };
+        assert!(!top.zoom(true, 0.0, round, 1.0, (600, 400)), "×1.5 past 10 000: refused");
+        // And a step in whose pans would need z past the ceiling is refused, not off centre.
+        let mut far = PlaneView { z: ZOOM_MAX / 1.6, ox: max_pan(600, ZOOM_MAX), fit: Some(Fit { upc: [0.1, 0.0], sub: [0.0; 2], mag: 1.0 }), ..PlaneView::default() };
+        let before = far;
+        assert!(!far.zoom(true, 0.0, round, 1.0, (600, 400)) && far == before);
+    }
+
+    /// Small rectangles in a corner, again and again, up to the ceiling: each one's centre becomes the view's centre
+    /// within half a pixel, or it is refused (review of #424: at the ceiling the pans were clamped off the centre).
+    #[test]
+    fn corner_rectangles_up_to_the_ceiling_stay_centred() {
+        let cell = cell_px() as f32;
+        let mut v = PlaneView::default();
+        let (mut took, mut refused) = (0, 0);
+        for _ in 0..12 {
+            let upc = v.fit.map_or([1.0, 1.0], |f| f.upc);
+            // The rectangle's centre 290 px right of and 195 px below the plot's centre, in a 600 × 400 grid: so near the
+            // edge that the pans outgrow the limits z gives (n·z/2 cells) once z stops at the ceiling.
+            let (cx, cy) = (290.0f32, 195.0f32);
+            let o = v.origin_cells();
+            let want = [(f64::from(cx) / f64::from(cell) - o[0]) * upc[0], -(f64::from(cy) / f64::from(cell) - o[1]) * upc[0]];
+            let before = v;
+            if v.zoom_to_rect([cx, cy], [16.0, 10.0], cell, upc, grid600) {
+                took += 1;
+                let got = centre_world(&v);
+                let half_px = 0.5 / f64::from(cell) * v.fit.unwrap().upc[0];
+                assert!((got[0] - want[0]).abs() <= half_px && (got[1] - want[1]).abs() <= half_px, "{want:?} -> {got:?} ({v:?})");
+                assert!(v.z <= ZOOM_MAX && v.ox.abs() <= max_pan(600, v.z) && v.oy.abs() <= max_pan(400, v.z), "{v:?}");
+            } else {
+                refused += 1;
+                assert_eq!(v, before, "a refused rectangle leaves the view");
+            }
+        }
+        assert!(took >= 3 && refused >= 1, "it zoomed up to the ceiling, then refused: {took} / {refused}");
+    }
+
+    #[test]
+    fn a_pan_stops_at_the_limit_instead_of_refusing_the_step() {
+        let mut v = PlaneView { ox: 8, ..PlaneView::default() };
+        assert!(v.pan_clamped(true, 5, 10));
+        assert_eq!(v.ox, 10);
+        assert!(!v.pan_clamped(true, 5, 10));
+        assert!(v.pan_clamped(true, -30, 10));
+        assert_eq!(v.ox, -10);
     }
 }
