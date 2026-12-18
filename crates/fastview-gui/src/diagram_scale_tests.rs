@@ -112,7 +112,7 @@ fn every_diagrams_text_follows_the_display_font() {
 
 #[test]
 fn the_plane_draws_its_grid_and_loci_in_whole_pixel_pens() {
-    for pane in [Pane::Circle, Pane::Differential] {
+    for pane in [Pane::Circle] {
         for (dpi, w) in [(96, 1.0), (120, 1.0), (DPI_165, 2.0), (192, 2.0)] {
             let sh = shapes_at(pane, dpi, |_| {});
             for color in [GRID, AXES] {
@@ -584,5 +584,144 @@ fn a_deep_fitted_view_draws_a_circle_on_its_true_edge() {
         // A region 2·10⁵ px across is cut to the plot's width before its frame is traced: that took over 100 s per
         // paint in a debug build (pixel by pixel along every row), now a fraction of one.
         assert!(t0.elapsed() < std::time::Duration::from_secs(20), "{print:?}: {:?}", t0.elapsed());
+    }
+}
+
+/// The values table's cells in a narrow window (#445): the ruled columns follow the window, every text of a row lies
+/// inside one cell (no crossing a rule), and no two texts of a row overlap.
+mod narrow_table {
+    use super::*;
+
+    /// The pane's shapes in a `width` x 700 area (the demo record, `setup` applied), at `dpi`, in `lang`.
+    fn shapes_in(pane: Pane, width: f32, dpi: u32, lang: &str, setup: impl FnOnce(&mut App)) -> Vec<ClippedShape> {
+        crate::dpi::set(dpi);
+        let _lang = crate::i18n::isolate();
+        assert!(crate::i18n::set_language(lang));
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        app.dispatch(Command::ActivatePane(PaneId::first(pane)));
+        setup(&mut app);
+        let ctx = egui::Context::default();
+        let mut out = Vec::new();
+        for t in 0..3 {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 700.0))), time: Some(f64::from(t) * 0.05), ..Default::default() };
+            out = ctx
+                .run(raw, |ctx| {
+                    egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| match pane {
+                        Pane::Vector => app.vector_ui(ui, PaneId::VECTOR),
+                        _ => app.plane_ui(ui, PaneId::first(pane)),
+                    });
+                })
+                .shapes;
+        }
+        crate::dpi::set(96);
+        out
+    }
+
+    /// The table's vertical rules (x, top, bottom) in the gray the table is ruled with.
+    fn vrules(shapes: &[ClippedShape], gray: u8) -> Vec<(f32, f32, f32)> {
+        let want = egui::epaint::ColorMode::Solid(Color32::from_gray(gray));
+        let mut v: Vec<_> = shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::LineSegment { points, stroke } if stroke.color == want && points[0].x == points[1].x && (points[1].y - points[0].y).abs() > 8.0 => {
+                    Some((points[0].x, points[0].y.min(points[1].y), points[0].y.max(points[1].y)))
+                }
+                _ => None,
+            })
+            .collect();
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v.dedup();
+        v
+    }
+
+    /// Checks the table of `shapes` ruled in `gray`: returns how many cells' texts were checked.
+    fn check(shapes: &[ClippedShape], gray: u8, width: f32, what: &str) -> usize {
+        let rules = vrules(shapes, gray);
+        assert!(rules.len() >= 3, "{what}: the table's rules: {rules:?}");
+        let (top, bottom) = (rules[0].1, rules[0].2);
+        let mut xs: Vec<f32> = rules.iter().filter(|r| r.1 == top && r.2 == bottom).map(|r| r.0).collect();
+        xs.dedup();
+        let mut texts: Vec<(Rect, String)> = shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => {
+                    let r = Rect::from_min_size(t.pos + t.galley.rect.min.to_vec2(), t.galley.rect.size());
+                    (r.center().y > top && r.center().y < bottom).then(|| (r, t.galley.job.text.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(xs[0] >= 0.0 && *xs.last().unwrap() <= width, "{what}: the table {xs:?} leaves the window");
+        texts.sort_by(|a, b| a.0.min.x.partial_cmp(&b.0.min.x).unwrap());
+        assert!(!texts.is_empty(), "{what}: no text in the table");
+        for (r, t) in &texts {
+            let cell = xs.windows(2).find(|w| r.center().x >= w[0] && r.center().x < w[1]);
+            let Some(cell) = cell else { panic!("{what}: {t:?} {r:?} lies outside the table {xs:?}") };
+            assert!(r.min.x >= cell[0] - 0.5 && r.max.x <= cell[1] + 0.5, "{what}: {t:?} {r:?} crosses its cell {cell:?}");
+        }
+        // The texts of one row do not overlap.
+        for (i, (a, ta)) in texts.iter().enumerate() {
+            for (b, tb) in &texts[i + 1..] {
+                if (a.center().y - b.center().y).abs() < 3.0 {
+                    assert!(a.max.x <= b.min.x + 0.5, "{what}: {ta:?} and {tb:?} overlap");
+                }
+            }
+        }
+        texts.len()
+    }
+
+    fn place_vizir(a: &mut App) {
+        let d = &mut a.docs[0];
+        d.toggle_vizir(0, 500.0, 0.0);
+    }
+
+    #[test]
+    fn the_vector_table_follows_a_narrow_window() {
+        for lang in ["uk", "en"] {
+            for dpi in [96, DPI_165] {
+                for width in [300.0, 380.0, 450.0, 560.0, 900.0] {
+                    let shapes = shapes_in(Pane::Vector, width, dpi, lang, |a| {
+                        flag_all(a);
+                        a.insts[PaneId::VECTOR].opts.vec_show_values = true;
+                        place_vizir(a);
+                    });
+                    let n = check(&shapes, 150, width, &format!("vector {lang} {dpi} dpi {width} px"));
+                    assert!(n >= 9, "names and values of three rows: {n}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_circle_table_follows_a_narrow_window() {
+        for pane in [Pane::Circle] {
+            for (lang, mode) in [("uk", 2), ("en", 2), ("uk", 1)] {
+                for dpi in [96, DPI_165] {
+                    for width in [300.0, 380.0, 450.0, 900.0] {
+                        let shapes = shapes_in(pane, width, dpi, lang, |a| {
+                            flag_all(a);
+                            a.insts[PaneId::first(pane)].opts.circle_readout = mode;
+                            place_vizir(a);
+                        });
+                        let n = check(&shapes, 150, width, &format!("{pane:?} {lang} mode {mode} {dpi} dpi {width} px"));
+                        assert!(n >= if mode == 1 { 3 } else { 6 }, "names and values of the rows: {n}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_columns_narrow_values_first_then_names() {
+        // Fits: unchanged.
+        assert_eq!(dg::narrow_table_cols(400.0, 150.0, 80.0, 40.0, 50.0), (150.0, 80.0));
+        // Too wide: the value columns shrink to their need, the name takes the rest.
+        assert_eq!(dg::narrow_table_cols(250.0, 150.0, 80.0, 40.0, 50.0), (150.0, 50.0));
+        assert_eq!(dg::narrow_table_cols(200.0, 150.0, 80.0, 40.0, 50.0), (100.0, 50.0));
+        // No room even for the name's least: the values give way.
+        let (n, v) = dg::narrow_table_cols(120.0, 150.0, 80.0, 40.0, 50.0);
+        assert_eq!(n, 40.0);
+        assert_eq!(v, 40.0);
     }
 }

@@ -2002,8 +2002,37 @@ impl App {
         // The table's columns: names, magnitudes, angles.
         let name_w = shown.iter().map(|c| measure(&c.0).x).fold(0.0, f32::max) + sq + 5.0 * m;
         let val_w = measure("-0.0000000").x + 4.0 * m;
-        let tw = name_w + 2.0 * val_w;
-        let xoff = if tw <= full.width() { ((full.width() - tw) / 2.0).floor() } else { m };
+        let mut tw = name_w + 2.0 * val_w;
+        let mut xoff = if tw <= full.width() { ((full.width() - tw) / 2.0).floor() } else { m };
+        // The value cells (magnitude, angle) of the rows.
+        let cells: Vec<[String; 2]> = if lay.table && values {
+            shown
+                .iter()
+                .map(|(name, _, z, _, unit_text)| {
+                    let ang = if angle_ref.as_deref() == Some(name.as_str()) { 0.0 } else { fvb_core::views::vector_angle(*z, reference) };
+                    [fvb_core::views::vector_value_text(z.norm(), unit_text, &crate::i18n::tr), fvb_core::views::angle_text(ang, radians)]
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // A table wider than the window (#445): the columns narrow to the window, the values centred in their cells
+        // and cut when there is really no room; the names take what the values leave.
+        let narrow = tw > full.width();
+        let pad = ds(3.0);
+        let (mut name_w, mut val_w) = (name_w, val_w);
+        if narrow && lay.table {
+            let need = cells.iter().flatten().map(|t| measure(t.trim()).x).chain([measure("-000.00º").x]).fold(0.0, f32::max) + 2.0 * pad;
+            (name_w, val_w) = dg::narrow_table_cols(full.width() - 2.0 * m, name_w, val_w, cy * 1.5 + 4.0 * ds(6.0), need);
+            tw = name_w + 2.0 * val_w;
+        }
+        if narrow {
+            xoff = m;
+        }
+        let fit_cell = |t: &str, room: f32| {
+            let fam = font().family;
+            crate::i18n::fit::fit_with(|t, sz| painter.layout_no_wrap(t.to_string(), FontId::new(sz, fam.clone()), ink).size().x, t, font().size, room.max(0.0))
+        };
         // A table with no rows draws nothing: its top line alone was a stray rule under the circle (0.8.0 too).
         if lay.table && !shown.is_empty() {
             let (x0, x1) = (full.left() + xoff, full.left() + xoff + tw);
@@ -2014,7 +2043,13 @@ impl App {
                 painter.px_hline(x0..=x1, y + h, grid);
                 let third = (cy / 3.0).floor();
                 swatch(Rect::from_min_max(Pos2::new(x0 + third, y + third), Pos2::new(x0 + third + cy - ds(1.0), y + h - third)), c.3);
-                painter.text(Pos2::new(x0 + cy + (cy / 2.0).floor(), y + cy / 4.0), egui::Align2::LEFT_TOP, &c.0, font(), ink);
+                if narrow {
+                    let lead = cy + (cy / 2.0).floor();
+                    let f = fit_cell(&c.0, name_w - lead - pad);
+                    painter.text(Pos2::new(x0 + lead, y + cy / 4.0), egui::Align2::LEFT_TOP, &f.text, FontId::new(f.size, font().family), ink);
+                } else {
+                    painter.text(Pos2::new(x0 + cy + (cy / 2.0).floor(), y + cy / 4.0), egui::Align2::LEFT_TOP, &c.0, font(), ink);
+                }
             }
             for x in [x0, x0 + name_w, x1 - val_w, x1] {
                 painter.px_vline(x, lay.b..=y1, grid);
@@ -2077,7 +2112,7 @@ impl App {
         painter.text(Pos2::new(c.x, c.y + r - dpx(2.0)), egui::Align2::LEFT_BOTTOM, lbl("180º", "π"), font(), ink);
         painter.text(Pos2::new(c.x - r + dpx(7.0), c.y), egui::Align2::LEFT_BOTTOM, lbl("90º", "π/2"), font(), ink);
         painter.text(Pos2::new(c.x + r - dpx(2.0), c.y), egui::Align2::RIGHT_BOTTOM, lbl("-90º", "-π/2"), font(), ink);
-        for (row, (name, unit, z, color, unit_text)) in shown.iter().enumerate() {
+        for (row, (name, unit, z, color, _)) in shown.iter().enumerate() {
             let is_ref = angle_ref.as_deref() == Some(name.as_str());
             let ang = if is_ref { 0.0 } else { fvb_core::views::vector_angle(*z, reference) };
             let scale = if is_current(unit) { i_scale } else { u_scale };
@@ -2105,8 +2140,18 @@ impl App {
             painter.add(egui::Shape::convex_polygon(vec![p1, p2, p3], *color, pen));
             if lay.table && values {
                 let y = lay.b + row as f32 * h + cy / 4.0;
-                painter.text(Pos2::new(full.left() + xoff + name_w + m, y), egui::Align2::LEFT_TOP, fvb_core::views::vector_value_text(z.norm(), unit_text, &crate::i18n::tr), font(), ink);
-                painter.text(Pos2::new(full.right() - xoff - val_w + m, y), egui::Align2::LEFT_TOP, fvb_core::views::angle_text(ang, radians), font(), ink);
+                let [mag, angle] = &cells[row];
+                if narrow {
+                    // Each value centred in its cell, cut to the cell less its paddings.
+                    let (x0, x1) = (full.left() + xoff, full.left() + xoff + tw);
+                    for (text, left) in [(mag, x0 + name_w), (angle, x1 - val_w)] {
+                        let f = fit_cell(text.trim(), val_w - 2.0 * pad);
+                        painter.text(Pos2::new(left + val_w / 2.0, y), egui::Align2::CENTER_TOP, &f.text, FontId::new(f.size, font().family), ink);
+                    }
+                } else {
+                    painter.text(Pos2::new(full.left() + xoff + name_w + m, y), egui::Align2::LEFT_TOP, mag, font(), ink);
+                    painter.text(Pos2::new(full.right() - xoff - val_w + m, y), egui::Align2::LEFT_TOP, angle, font(), ink);
+                }
             }
         }
     }
@@ -2579,10 +2624,27 @@ fn circle_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, cy: f32, loci: &[L
     }
     let width = |t: &str| ui.painter().layout_no_wrap(t.to_string(), font(), TEXT).size().x;
     let names = loci.iter().map(|l| width(&l.name)).fold(0.0, f32::max);
-    let name_col = names + ds(30.0) + (4.0 * cy / 5.0).floor();
-    let val_col = width("-0.0000000") + ds(24.0);
-    let total = name_col + 2.0 * val_col;
-    let left = if total < rect.width() { rect.left() + ((rect.width() - total) / 2.0).floor() } else { rect.left() + ds(6.0) };
+    let mut name_col = names + ds(30.0) + (4.0 * cy / 5.0).floor();
+    let mut val_col = width("-0.0000000") + ds(24.0);
+    let cells: Vec<[String; 2]> = loci.iter().map(|l| circle_cells(l, mode)).collect();
+    let mut total = name_col + 2.0 * val_col;
+    let mut left = if total < rect.width() { rect.left() + ((rect.width() - total) / 2.0).floor() } else { rect.left() + ds(6.0) };
+    // A table wider than the plot (#445): the columns narrow to it, every text is cut to its cell and the values
+    // are centred in theirs (mode 1's one text across both value columns).
+    let narrow = !(total < rect.width());
+    let pad = ds(3.0);
+    let lead = (cy / 2.0).floor() + cy;
+    if narrow {
+        let spans = if mode == 2 { 1.0 } else { 2.0 };
+        let need = cells.iter().flatten().map(|t| width(t.trim())).fold(0.0, f32::max) / spans + 2.0 * pad;
+        (name_col, val_col) = dg::narrow_table_cols(rect.width() - 2.0 * ds(6.0), name_col, val_col, lead + 3.0 * cy, need.max(width("-0.00º") + 2.0 * pad));
+        total = name_col + 2.0 * val_col;
+        left = rect.left() + ds(6.0);
+    }
+    let fit_cell = |t: &str, room: f32| {
+        let fam = font().family;
+        crate::i18n::fit::fit_with(|t, sz| ui.painter().layout_no_wrap(t.to_string(), FontId::new(sz, fam.clone()), TEXT).size().x, t, font().size, room.max(0.0))
+    };
     let top = rect.bottom();
     let row_h = (1.5 * cy).floor();
     let rule = match print_s() {
@@ -2596,8 +2658,22 @@ fn circle_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, cy: f32, loci: &[L
         let sw = Rect::from_min_max(Pos2::new(left + third, y + third), Pos2::new(left + third + cy - ds(1.0), y + row_h - third));
         p.rect(sw, 0.0, l.color, stroke(px, Color32::BLACK));
         let ty = y + (cy / 4.0).floor();
-        p.text(Pos2::new(left + (cy / 2.0).floor() + cy, ty), egui::Align2::LEFT_TOP, &l.name, font(), TEXT);
-        for (c, t) in circle_cells(l, mode).iter().enumerate() {
+        if narrow {
+            let f = fit_cell(&l.name, name_col - lead - pad);
+            p.text(Pos2::new(left + lead, ty), egui::Align2::LEFT_TOP, &f.text, FontId::new(f.size, font().family), TEXT);
+            for (c, t) in cells[ri].iter().enumerate() {
+                if t.is_empty() {
+                    continue;
+                }
+                // Mode 1: the one text across both value columns.
+                let (x0, w) = if mode == 2 { (left + name_col + c as f32 * val_col, val_col) } else { (left + name_col, 2.0 * val_col) };
+                let f = fit_cell(t.trim(), w - 2.0 * pad);
+                p.text(Pos2::new(x0 + w / 2.0, ty), egui::Align2::CENTER_TOP, &f.text, FontId::new(f.size, font().family), TEXT);
+            }
+            continue;
+        }
+        p.text(Pos2::new(left + lead, ty), egui::Align2::LEFT_TOP, &l.name, font(), TEXT);
+        for (c, t) in cells[ri].iter().enumerate() {
             p.text(Pos2::new(left + name_col + ds(6.0) + c as f32 * val_col, ty), egui::Align2::LEFT_TOP, t, font(), TEXT);
         }
     }
