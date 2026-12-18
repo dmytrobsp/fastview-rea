@@ -120,10 +120,25 @@ def has_name(text):
     return False
 
 
+LEGACY_ENCODING = "cp1251"  # what recorders and older tools often write instead of UTF-8 (COMTRADE .cfg / .hdr)
+UNDECODED = re.compile(r"[\udc80-\udcff]")
+
+
+def text_has_name(text):
+    """has_name of TEXT read as UTF-8 and, when some of its bytes are not UTF-8 (kept as surrogates by `git`), also
+    read as LEGACY_ENCODING."""
+    if has_name(text):
+        return True
+    if UNDECODED.search(text):
+        return has_name(text.encode("utf-8", "surrogateescape").decode(LEGACY_ENCODING, "replace"))
+    return False
+
+
 def git(*args):
-    # Paths as they are (not octal-quoted), so a path with letters beyond ASCII is checked like any other.
+    # Paths as they are (not octal-quoted), so a path with letters beyond ASCII is checked like any other. Bytes
+    # that are not UTF-8 are kept as surrogates, for text_has_name's second reading.
     return subprocess.run(["git", "-c", "core.quotePath=false", *args], check=True, capture_output=True,
-                          encoding="utf-8", errors="replace").stdout
+                          encoding="utf-8", errors="surrogateescape").stdout
 
 
 def git_ok(*args):
@@ -208,9 +223,9 @@ def check_names(diff, where, problems):
     for kind, path, n, text in diff_items(diff):
         if not path:
             continue
-        if kind == "file" and has_name(path):
+        if kind == "file" and text_has_name(path):
             problems.append(f"{where}: a dropped name in the path {path}")
-        elif kind == "line" and has_name(text):
+        elif kind == "line" and text_has_name(text):
             problems.append(f"{where}: a dropped name in {path} line {n}")
 
 

@@ -105,6 +105,13 @@ class Names(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("decompiler pseudocode", problems[0])
 
+    def test_bytes_that_are_not_utf8_are_read_as_cp1251_too(self):
+        raw = f"x {COMPANY_UK} y".encode("cp1251").decode("utf-8", "surrogateescape")
+        self.assertFalse(pg.has_name(raw))
+        self.assertTrue(pg.text_has_name(raw))
+        self.assertFalse(pg.text_has_name("x чисто y".encode("cp1251").decode("utf-8", "surrogateescape")))
+        self.assertTrue(pg.text_has_name(PROGRAM))
+
     def test_a_deleted_file_is_not_checked(self):
         diff = "\n".join(["diff --git a/x b/x", "deleted file mode 100644", "--- a/x", "+++ /dev/null", "@@ -1 +0,0 @@",
                           f"-{PROGRAM}", ""])
@@ -218,6 +225,12 @@ class History(unittest.TestCase):
         self.commit("clean")
         self.assertEqual(self.names_since("HEAD", start), [])
         self.assertEqual(self.names_since("HEAD", self.cut), ["t: a dropped name in a.md line 1"])
+
+    def test_a_legacy_encoded_line_is_read_both_ways(self):
+        (self.repo / "rec.cfg").write_bytes(f"Подстанция,{COMPANY_RU} рекордер,1999\r\n".encode("cp1251"))
+        (self.repo / "ok.cfg").write_bytes("Подстанция,рекордер,1999\r\n".encode("cp1251"))
+        self.commit("records")
+        self.assertEqual(self.names_since(), ["t: a dropped name in rec.cfg line 1"])
 
     def test_a_rename_into_a_named_path_fails_everywhere(self):
         git(self.repo, "config", "diff.renames", "false")  # -M must not depend on the user's setting
