@@ -95,6 +95,8 @@ pub struct PlaneGeom {
     pub gate: (i32, i32),
     /// Where the paint put the plane: `None` on a geometry made up for a command.
     pub map: Option<PlaneMap>,
+    /// What the plane's unzoomed view could show, for the pan limits of a zoomed one (diff-pan).
+    pub unzoomed: Option<dg::Unzoomed>,
 }
 
 /// How a paint mapped the plane to the screen: the grid's frame, the origin and each scale's units per cell and
@@ -108,6 +110,11 @@ pub struct PlaneMap {
 }
 
 impl PlaneGeom {
+    /// The pan limits of `view` on this geometry ([`dg::pan_limits`]), x then y.
+    fn limits(&self, view: &PlaneView) -> (i32, i32) {
+        dg::pan_limits(view.z, self.pan, &view.scale(self.w, self.h, self.max, 1.0), self.unzoomed)
+    }
+
     /// The gate's Ω pixels per unit at zoom `z`.
     fn ppu_at(&self, z: f64) -> Option<f64> {
         dg::plane_scale(self.gate.0, self.gate.1, z, self.max).ppu[0]
@@ -690,8 +697,7 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
     p.add(egui::Shape::mesh(mesh));
 }
 
-/// How the second label of an axis's pair of edge labels is written (diff-pan, 0.9.0): the right one across, the
-/// bottom one up and down. The first of each pair (the left one, the top one) is always written in full.
+/// How one of the plane's texts — an edge label or the scale's value — is written (diff-pan, 0.9.0).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EdgeFit {
     Full,
@@ -700,12 +706,12 @@ enum EdgeFit {
     Hidden,
 }
 
-/// Whether a second edge label fits among the texts already placed (`taken`: the first labels, the scale box's value,
-/// the other second label): in full when its box keeps `gap` clear of all of them, else as its value alone when that
-/// does, else not at all — so the plane's texts never overlap (a narrow plot with long values ran the two Ires labels
-/// into each other).
-fn edge_fit(taken: &[Rect], full: Rect, short: Rect, gap: f32) -> EdgeFit {
-    let clear = |r: Rect| taken.iter().all(|t| !t.expand(gap).intersects(r));
+/// How a text fits among the texts already placed (`taken`): in full when its box lies within `across` (the grid's
+/// left and right, half a point of slack) and keeps `gap` clear of all of them, else as its value alone when that does,
+/// else not at all — so the plane's texts never overlap (a narrow plot with long values ran the two Ires labels into
+/// each other) nor run out of the grid (a narrow circle plane's).
+fn edge_fit(taken: &[Rect], across: (f32, f32), full: Rect, short: Rect, gap: f32) -> EdgeFit {
+    let clear = |r: Rect| r.min.x >= across.0 - 0.5 && r.max.x <= across.1 + 0.5 && taken.iter().all(|t| !t.expand(gap).intersects(r));
     if clear(full) {
         EdgeFit::Full
     } else if clear(short) {
@@ -1256,9 +1262,8 @@ impl App {
             }
             DiagCmd::Pan(x_axis, delta) => {
                 if let Some(g) = self.insts[pane].geom {
-                    let z = self.plane_view(pane).z;
-                    let limit = dg::max_pan(if x_axis { g.pan.0 } else { g.pan.1 }, z);
-                    self.plane_view(pane).pan(x_axis, delta, limit);
+                    let lim = g.limits(self.plane_view(pane));
+                    self.plane_view(pane).pan(x_axis, delta, if x_axis { lim.0 } else { lim.1 });
                 }
             }
             // 36000+ (`0x48f8d0`): saved and modified even when unchanged (a copy's is its own).
@@ -1636,9 +1641,10 @@ impl App {
             format!(" {} {}, {tb} {pb}{}", per_cell(sc.upc[0]), fvb_core::units::localise("Ohm", &crate::i18n::tr), fvb_core::units::localise("W", &crate::i18n::tr))
         };
         let scale_at = Pos2::new(bx.right() + ds(3.0), bx.center().y);
-        // The edge labels never overlap each other or the scale's value (diff-pan): the left and the top one are
-        // written in full, the right and then the bottom one in full, as the value alone, or not at all, whichever
-        // first keeps clear of the texts placed before it ([`edge_fit`]).
+        // The plane's texts never overlap and stay inside the grid across (diff-pan): in turn the scale's value, the
+        // left, the top, the right and the bottom label is written in full, as its value alone (an edge label without
+        // its axis name and unit; the scale's value has no short form), or not at all, whichever first stays within
+        // the grid's width and keeps clear of the texts placed before it ([`edge_fit`]).
         // The top and bottom labels start right of the centre line; one too long for the room there moves left so
         // that it ends inside the frame (a narrow plot cut it at the scroll bar), but no further than the frame's left.
         let width = |t: &str| painter.layout_no_wrap(t.to_string(), font(), TEXT).size().x;
@@ -1647,13 +1653,16 @@ impl App {
             if k < 2 { at } else { Pos2::new(at.x.min(frame.right() - ds(3.0) - width(t)).max(frame.left() + ds(3.0)), at.y) }
         };
         let label_box = |k: usize, t: &str| labels[k].2.anchor_size(place(k, t), painter.layout_no_wrap(t.to_string(), font(), TEXT).size());
-        let mut taken = vec![label_box(1, &labels[1].0 .0), label_box(2, &labels[2].0 .0), egui::Align2::LEFT_CENTER.anchor_size(scale_at, painter.layout_no_wrap(scale_text.clone(), font(), TEXT).size())];
+        let across = (frame.left(), frame.right());
+        let scale_box = egui::Align2::LEFT_CENTER.anchor_size(scale_at, painter.layout_no_wrap(scale_text.clone(), font(), TEXT).size());
+        let scale_fit = edge_fit(&[], across, scale_box, scale_box, ds(3.0));
+        let mut taken = if scale_fit == EdgeFit::Full { vec![scale_box] } else { vec![] };
         let mut fits = [EdgeFit::Full; 4];
-        for second in [0, 3] {
-            let (full, short) = &labels[second].0;
-            let (fb, sb) = (label_box(second, full), label_box(second, short));
-            fits[second] = edge_fit(&taken, fb, sb, ds(3.0));
-            match fits[second] {
+        for k in [1, 2, 0, 3] {
+            let (full, short) = &labels[k].0;
+            let (fb, sb) = (label_box(k, full), label_box(k, short));
+            fits[k] = edge_fit(&taken, across, fb, sb, ds(3.0));
+            match fits[k] {
                 EdgeFit::Full => taken.push(fb),
                 EdgeFit::Short => taken.push(sb),
                 EdgeFit::Hidden => {}
@@ -1669,7 +1678,9 @@ impl App {
         }
         // Outlined with the axes pen (`0x444630`) — black ⌊2s/3⌋ on paper.
         painter.rect(bx, 0.0, Color32::from_gray(240), axs);
-        opaque(scale_at, egui::Align2::LEFT_CENTER, &scale_text);
+        if scale_fit == EdgeFit::Full {
+            opaque(scale_at, egui::Align2::LEFT_CENTER, &scale_text);
+        }
         let to_px = |x: f64, y: f64, ppu: f64| [origin.x + (x * ppu) as f32, origin.y - (y * ppu) as f32];
         // What belongs to the plot (characteristics, loci, points) stays inside the grid area: the frame's own lines
         // (a pixel in on the right and bottom) and what lies outside it are not painted over (#424).
@@ -1781,7 +1792,12 @@ impl App {
             }
         }
         // Scroll bars.
-        let lim = (dg::max_pan(pan.0, view.z), dg::max_pan(pan.1, view.z));
+        // The pan limits: the original's, and past z = 1 as far as the unzoomed view (no bars, z = 1) could show.
+        let unzoomed = {
+            let (r1, p1, _) = layout(full);
+            dg::Unzoomed::of(r1.width() as i32, r1.height() as i32, p1, max, ps)
+        };
+        let lim = dg::pan_limits(view.z, pan, &sc, Some(unzoomed));
         if let Some((page, m)) = sb {
             // Where the bars meet the window paints its (240) gray square, 16 × 16 at 100 % (clone, #280).
             painter.rect_filled(Rect::from_min_max(client.max, full.max), 0.0, crate::theme::SCROLL_TRACK);
@@ -1804,7 +1820,7 @@ impl App {
         if (resp.hovered() || over_bar) && self.diag.menu.is_none() {
             let (wheels, mods, buttons) = ui.input(|i| (crate::lanes::wheel_deltas(&i.events), i.modifiers, i.pointer.any_down()));
             for delta in wheels {
-                let g = PlaneGeom { w, h, pan, max, char_max: char_ext, gate, map: None };
+                let g = PlaneGeom { w, h, pan, max, char_max: char_ext, gate, map: None, unzoomed: Some(unzoomed) };
                 match dg::wheel_action(delta > 0.0, (mods.ctrl || mods.command) && !buttons, mods.shift && !buttons) {
                     WheelAct::Zoom(zin) => {
                         view.zoom(zin, char_ext, |z| g.ppu_at(z), f64::from(dk()), pan);
@@ -1895,7 +1911,7 @@ impl App {
         // the limits from the live window's client (`0x443620`).
         let printing = print_s().is_some();
         if diff && view.initial_pending {
-            let live = if printing { self.insts[pane].geom.map(|g| (dg::max_pan(g.pan.0, view.z), dg::max_pan(g.pan.1, view.z))) } else { Some(lim) };
+            let live = if printing { self.insts[pane].geom.map(|g| g.limits(&view)) } else { Some(lim) };
             if let Some(l) = live {
                 view.push_lower_left(l.0, l.1);
                 ui.ctx().request_repaint();
@@ -1904,7 +1920,7 @@ impl App {
         *self.plane_view(pane) = view;
         // The page's geometry is not the live window's.
         if !printing {
-            self.insts[pane].geom = Some(PlaneGeom { w, h, pan, max, char_max: char_ext, gate, map: Some(PlaneMap { frame, origin, upc: sc.upc, ppu: sc.ppu }) });
+            self.insts[pane].geom = Some(PlaneGeom { w, h, pan, max, char_max: char_ext, gate, map: Some(PlaneMap { frame, origin, upc: sc.upc, ppu: sc.ppu }), unzoomed: Some(unzoomed) });
         }
     }
 
@@ -2984,7 +3000,7 @@ mod tests {
 
     #[test]
     fn the_zoom_gate_measures_its_own_rectangle() {
-        let g = PlaneGeom { w: 100, h: 100, pan: (0, 0), max: [10.0, 10.0], char_max: 10.0, gate: (400, 400), map: None };
+        let g = PlaneGeom { w: 100, h: 100, pan: (0, 0), max: [10.0, 10.0], char_max: 10.0, gate: (400, 400), map: None, unzoomed: None };
         assert_eq!(g.ppu_at(1.0), dg::plane_scale(400, 400, 1.0, [10.0, 10.0]).ppu[0]);
         assert_ne!(g.ppu_at(1.0), dg::plane_scale(100, 100, 1.0, [10.0, 10.0]).ppu[0]);
     }
@@ -3623,50 +3639,113 @@ mod tests {
         assert!(got[1] >= far[1] - 1e-9, "and Idiff {} of {}", got[1], far[1]);
     }
 
+    /// diff-pan review (Important 1): after two Ctrl + wheel notches (a round view, z = 2.25, whose nice scale shrank
+    /// the cell by more than z) the middle drag still carries the view to the far edges the unzoomed view showed.
+    #[test]
+    fn a_round_zoomed_differential_pans_to_the_unzoomed_far_edge() {
+        let pane = PaneId::DIFFERENTIAL;
+        let mut h = H::new(pane);
+        h.with_block(pane);
+        let m0 = h.map(pane);
+        let far = world(&m0, m0.frame.right_top());
+        for _ in 0..2 {
+            let at = h.map(pane).frame.center();
+            let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1.0), modifiers: egui::Modifiers::CTRL };
+            h.frame(vec![egui::Event::PointerMoved(at), ev], egui::Modifiers::CTRL);
+            h.frame(vec![], Default::default());
+        }
+        let v = h.app.insts[pane].view;
+        assert!(v.fit.is_none() && (v.z - 2.25).abs() < 1e-9, "two round steps: {v:?}");
+        let m1 = h.map(pane);
+        assert!(m0.upc[0] / m1.upc[0] > 2.25 + 1e-9, "the nice scale shrank the cell by more than z: {} -> {}", m0.upc[0], m1.upc[0]);
+        let cell = dg::cell_px() as f32;
+        for _ in 0..25 {
+            let at = h.map(pane).frame.center();
+            h.drag(egui::PointerButton::Middle, at, at + Vec2::new(-4.0 * cell, 4.0 * cell), true);
+        }
+        let m2 = h.map(pane);
+        let got = world(&m2, m2.frame.right_top());
+        let v = h.app.insts[pane].view;
+        assert!(got[0] >= far[0] - 1e-9, "the zoomed view reaches Ires {} of the unzoomed {}: {v:?}", got[0], far[0]);
+        assert!(got[1] >= far[1] - 1e-9, "and Idiff {} of {}: {v:?}", got[1], far[1]);
+    }
+
     /// diff-pan (0.9.0 smoke test): on a narrow plot the edge labels never overlap — a fitted view's long values ran
     /// the left and right Ires labels into each other («Ires: 10.432 nom2.925 nom»).
     #[test]
     fn the_edge_labels_of_a_narrow_plot_do_not_overlap() {
-        // Narrow (the Ires pair), and narrow and short (the right / bottom labels against the scale's value too).
-        let sizes = [(PaneId::DIFFERENTIAL, 190.0, 420.0), (PaneId::DIFFERENTIAL, 260.0, 420.0), (PaneId::CIRCLE, 230.0, 420.0), (PaneId::CIRCLE, 330.0, 420.0), (PaneId::DIFFERENTIAL, 200.0, 190.0), (PaneId::DIFFERENTIAL, 170.0, 190.0), (PaneId::CIRCLE, 260.0, 190.0)];
-        for (pane, w, h) in sizes {
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
-            app.insts[pane].view = PlaneView { z: 1.6, ox: -3, oy: 2, fit: Some(dg::Fit { upc: [0.312_345_7, 0.0], mag: 1.6, sub: [0.371, -0.213] }), ..PlaneView::default() };
-            let ctx = egui::Context::default();
-            let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h))), ..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.plane_ui(ui, pane));
-            });
-            let boxes: Vec<(String, Rect)> = out
-                .shapes
-                .iter()
-                .filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some((t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2()))) } else { None })
-                .collect();
-            assert!(boxes.len() >= 3, "{pane:?} at {w} × {h}: the labels painted: {boxes:?}");
-            // And the texts beside the grid stay inside it across (none cut at the scroll bar).
-            let frame = app.insts[pane].geom.and_then(|g| g.map).expect("the plane painted").frame;
-            for (t, r) in boxes.iter().filter(|(_, r)| r.max.y > frame.min.y && r.min.y < frame.max.y) {
-                assert!(r.min.x >= frame.min.x - 0.5 && r.max.x <= frame.max.x + 0.5, "{pane:?} at {w} × {h}: «{t}» {r:?} leaves the grid {frame:?}");
-            }
-            for (i, (a, ra)) in boxes.iter().enumerate() {
-                for (b, rb) in &boxes[i + 1..] {
-                    assert!(!ra.intersects(*rb), "{pane:?} at {w} × {h}: «{a}» {ra:?} overlaps «{b}» {rb:?}");
+        // Narrow (the Ires pair), and narrow and short (the right / bottom labels against the scale's value too), in a
+        // fitted view with long values; and a narrow circle plane with the shipped block in its round view, whose
+        // labels and scale value («R: -120000 Ом, -60 МВт») are wider than its grid (review, Minor 1). At 100 % and
+        // 165 %.
+        let fitted = PlaneView { z: 1.6, ox: -3, oy: 2, fit: Some(dg::Fit { upc: [0.312_345_7, 0.0], mag: 1.6, sub: [0.371, -0.213] }), ..PlaneView::default() };
+        let sizes = [
+            (PaneId::DIFFERENTIAL, 190.0, 420.0, false),
+            (PaneId::DIFFERENTIAL, 260.0, 420.0, false),
+            (PaneId::CIRCLE, 230.0, 420.0, false),
+            (PaneId::CIRCLE, 330.0, 420.0, false),
+            (PaneId::DIFFERENTIAL, 200.0, 190.0, false),
+            (PaneId::DIFFERENTIAL, 170.0, 190.0, false),
+            (PaneId::CIRCLE, 260.0, 190.0, false),
+            (PaneId::CIRCLE, 140.0, 300.0, true),
+            (PaneId::CIRCLE, 150.0, 300.0, true),
+            (PaneId::CIRCLE, 163.0, 300.0, true),
+            (PaneId::CIRCLE, 200.0, 300.0, true),
+        ];
+        for (dpi, k) in [(96u32, 1.0f32), (158, 1.65)] {
+            crate::dpi::set(dpi);
+            for (pane, w, h, block) in sizes {
+                let (w, h) = (w * k, h * k);
+                let mut app = App::new();
+                app.dispatch(Command::Demo);
+                if block {
+                    let b = app.plane(pane).library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block");
+                    app.plane_mut(pane).block_idx = b;
+                    app.ensure_block_state(pane);
+                } else {
+                    app.insts[pane].view = fitted;
+                }
+                let ctx = egui::Context::default();
+                let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h))), ..Default::default() }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.plane_ui(ui, pane));
+                });
+                let boxes: Vec<(String, Rect)> = out
+                    .shapes
+                    .iter()
+                    .filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some((t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2()))) } else { None })
+                    .collect();
+                let at = format!("{pane:?} at {w} × {h}, {dpi} dpi");
+                assert!(boxes.len() >= 2, "{at}: the labels painted: {boxes:?}");
+                // And the texts beside the grid stay inside it across (none cut at the scroll bar or the window's edge).
+                let frame = app.insts[pane].geom.and_then(|g| g.map).expect("the plane painted").frame;
+                for (t, r) in boxes.iter().filter(|(_, r)| r.max.y > frame.min.y && r.min.y < frame.max.y) {
+                    assert!(r.min.x >= frame.min.x - 0.5 && r.max.x <= frame.max.x + 0.5, "{at}: «{t}» {r:?} leaves the grid {frame:?}");
+                }
+                for (i, (a, ra)) in boxes.iter().enumerate() {
+                    for (b, rb) in &boxes[i + 1..] {
+                        assert!(!ra.intersects(*rb), "{at}: «{a}» {ra:?} overlaps «{b}» {rb:?}");
+                    }
                 }
             }
         }
+        crate::dpi::set(96);
     }
 
     #[test]
     fn edge_labels_give_way_in_full_short_hidden_order() {
         let first = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(100.0, 13.0));
         let at = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, 0.0), Vec2::new(w, 13.0));
-        assert_eq!(edge_fit(&[first], at(110.0, 90.0), at(150.0, 50.0), 3.0), EdgeFit::Full);
-        assert_eq!(edge_fit(&[first], at(102.0, 90.0), at(150.0, 50.0), 3.0), EdgeFit::Short, "2 px is under the gap");
-        assert_eq!(edge_fit(&[first], at(60.0, 90.0), at(90.0, 50.0), 3.0), EdgeFit::Hidden);
+        assert_eq!(edge_fit(&[first], (0.0, 1000.0), at(110.0, 90.0), at(150.0, 50.0), 3.0), EdgeFit::Full);
+        assert_eq!(edge_fit(&[first], (0.0, 1000.0), at(102.0, 90.0), at(150.0, 50.0), 3.0), EdgeFit::Short, "2 px is under the gap");
+        assert_eq!(edge_fit(&[first], (0.0, 1000.0), at(60.0, 90.0), at(90.0, 50.0), 3.0), EdgeFit::Hidden);
         // Every text placed before counts: one further right takes the short place too.
         let other = at(140.0, 30.0);
-        assert_eq!(edge_fit(&[first, other], at(150.0, 90.0), at(172.0, 30.0), 3.0), EdgeFit::Hidden);
-        assert_eq!(edge_fit(&[first, other], at(110.0, 20.0), at(110.0, 10.0), 3.0), EdgeFit::Full);
+        assert_eq!(edge_fit(&[first, other], (0.0, 1000.0), at(150.0, 90.0), at(172.0, 30.0), 3.0), EdgeFit::Hidden);
+        assert_eq!(edge_fit(&[first, other], (0.0, 1000.0), at(110.0, 20.0), at(110.0, 10.0), 3.0), EdgeFit::Full);
+        // And the grid's width: a text past its right falls back to the short form, then hides.
+        assert_eq!(edge_fit(&[], (0.0, 120.0), at(10.0, 150.0), at(10.0, 60.0), 3.0), EdgeFit::Short);
+        assert_eq!(edge_fit(&[], (0.0, 120.0), at(10.0, 150.0), at(10.0, 130.0), 3.0), EdgeFit::Hidden);
+        assert_eq!(edge_fit(&[], (0.0, 120.0), at(10.0, 110.0), at(10.0, 60.0), 3.0), EdgeFit::Full, "half a point of slack");
     }
 
     #[test]
@@ -4591,7 +4670,8 @@ mod tests {
 
     /// (The vector pages, the second, changed in 0.9.0: with no channel the values table's lone top rule is gone. The
     /// circle and differential pages at 300 dpi changed in diff-pan by one grey level on a few dozen text pixels: the edge
-    /// labels are laid out to be measured before they are painted; their texts and places are unchanged.)
+    /// labels and the scale's value are laid out to be measured before they are painted; their texts and places are
+    /// unchanged.)
     #[test]
     fn the_printed_diagram_pages_are_unchanged() {
         let got = page_hashes(false);
@@ -4604,7 +4684,7 @@ mod tests {
     }
 
     /// The pages with every diagram filled (see `page_hashes`), made on the milestone tip d1703e4 (the circle and
-    /// differential pages at 300 / 600 dpi re-made in diff-pan: one grey level on a few dozen text pixels, as above).
+    /// differential pages at 192 to 600 dpi re-made in diff-pan: one grey level on a few dozen text pixels, as above).
     #[test]
     fn the_printed_diagram_pages_with_content_are_unchanged() {
         let got = page_hashes(true);
@@ -4624,19 +4704,19 @@ mod tests {
     (96, 192, false, 1, 8832186698478733362),
     (96, 192, false, 2, 14703064189859268549),
     (96, 192, false, 3, 13698544639607580540),
-    (96, 192, false, 4, 622495746196172627),
+    (96, 192, false, 4, 12372767981174544998),
     (96, 300, false, 1, 9952439852995747245),
     (96, 300, false, 2, 17926350776523037380),
-    (96, 300, false, 3, 281082403387126586),
-    (96, 300, false, 4, 756309850972094185),
+    (96, 300, false, 3, 12937348460022397463),
+    (96, 300, false, 4, 15177676506890385645),
     (96, 600, false, 1, 4183400853925918808),
     (96, 600, false, 2, 9141442160211798078),
-    (96, 600, false, 3, 2374709067538623537),
-    (96, 600, false, 4, 7625293713208477246),
+    (96, 600, false, 3, 18017590910706191550),
+    (96, 600, false, 4, 12003758571098894186),
     (158, 400, false, 1, 4562990704254325330),
     (158, 400, false, 2, 7217384213455932607),
     (158, 400, false, 3, 9140357932878411883),
-    (158, 400, false, 4, 577648902908072968),
+    (158, 400, false, 4, 12154631100604107805),
     ];
 
     const GOLDEN_PAGES: &[(u32, u32, bool, usize, u64)] = &[
@@ -4650,8 +4730,8 @@ mod tests {
     (96, 150, false, 4, 1181439644249389048),
     (96, 300, false, 1, 6027757247220426794),
     (96, 300, false, 2, 12626450585897244658),
-    (96, 300, false, 3, 15656341695400982682),
-    (96, 300, false, 4, 8422314257464162807),
+    (96, 300, false, 3, 9977956597857596794),
+    (96, 300, false, 4, 13120135967502545371),
     (120, 110, true, 1, 6249004196838408498),
     (120, 110, true, 2, 11535502309521546083),
     (120, 110, true, 3, 4488659102842508771),
@@ -4663,7 +4743,7 @@ mod tests {
     (120, 300, false, 1, 6027757247220426794),
     (120, 300, false, 2, 9123301725521719791),
     (120, 300, false, 3, 15986242613335429866),
-    (120, 300, false, 4, 2866920133085415041),
+    (120, 300, false, 4, 5698552642939438380),
     (158, 110, true, 1, 6249004196838408498),
     (158, 110, true, 2, 11535502309521546083),
     (158, 110, true, 3, 17389733271138544078),

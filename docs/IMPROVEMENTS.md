@@ -797,19 +797,24 @@ with several diagrams of one type (#156; the design:
   z / 2) cells with n the whole cells across the plot, keeps a zoomed view's centre among the unzoomed view's centres,
   so a view that sat at the limit before the zoom — the differential plane always does, pushed to its lower left when
   it opens — had up to half a view a zoomed one could never reach (Ires 16 of the 18 shown before a ×1.6 rectangle).
-  Past z = 1 ours allows enough for a zoomed view's edge to reach the farthest edge the unzoomed view could show (⌈z ·
-  (L₁ + u/2) − (n − 1)/2⌉, with u = n + 1 the unzoomed view's cells, as the scroll bars of a zoomed view take up to a
-  cell, and L₁ = round(u/2) its limit), on both planes; at z ≤ 1 the limit is the original's. (2) The scroll-bar
-  thumb: the original places it at M/2 − o·M/limit, but reads a thumb back as o = limit·(M/2 − pos)·2/M, so for every
-  pan past half the limit the thumb sat at the end of the bar and did not move; ours places it at M/2 − o·M/(2·limit),
-  the inverse, so the bar spans the whole pan range (a page of the bar, with the wider limits, now pans a cell or
-  more; the thumb still stays where the command put it, #279; its test is now
+  Past z = 1 ours allows at least that, and as far as the view's frame edge needs to reach the farthest edge the
+  unzoomed view (z = 1, no scroll bars) could show: ⌈m · far − half + ½⌉ cells, with m the real magnification (the
+  unzoomed view's value per cell over this one's: a round Ctrl + wheel step can shrink a cell more than the zoom
+  grows, and a rectangle's view keeps its own scale), far that view's limit plus its frame's half cells, half this
+  frame's half cells, and the ½ for the origin's place below a cell; so every zoomed view, round or a rectangle's, on
+  both planes, reaches at least the unzoomed area, up to about a cell more. At z ≤ 1 the limit is the original's. (2)
+  The scroll-bar thumb: the original places it at M/2 − o·M/limit, but reads a thumb back as o = limit·(M/2 −
+  pos)·2/M, so for every pan past half the limit the thumb sat at the end of the bar and did not move; ours places it
+  at M/2 − o·M/(2·limit), the inverse, so the bar spans the whole pan range, and a thumb read back is kept within
+  ±limit (a drag to the end reads M + 1). A page of the bar, with the wider limits, now pans a cell or more; the thumb
+  still stands where the command put it (#279; its test is now
   `a_page_on_a_planes_scroll_bar_leaves_its_thumb_where_the_command_put_it`, the one the record calls
-  `…_moves_its_thumb_though_the_pan_stays`). The middle-button drag follows the pointer by whole cells (the part below
-  a cell carried on to the next move), up to the limits. (3) The edge labels never overlap: on a narrow or short plot
-  (long, non-round values of a fitted view) the left and the top label are written in full, and the right one
-  (across), then the bottom one (up and down), in full when it keeps 3 points clear of every text placed before it
-  (the left and top labels, the scale box's value, the right label), else as its value alone (the axis name and unit
-  are on the other label; the circle's power value keeps its prefixed unit, which can differ between the edges), else
-  not at all; a top or bottom label too long for the room right of the centre line moves left to end inside the grid
-  (a narrow plot cut it at the scroll bar); the same on paper.
+  `…_moves_its_thumb_though_the_pan_stays`). The middle-button drag pans by whole cells: while the button is held the
+  part of the pointer's way below a cell is carried on to the next move, and when it is released that remainder is
+  dropped, so a drag ends up to just under a cell short of the pointer; up to the limits. (3) The plane's texts never
+  overlap and stay within the grid's width: in turn the scale box's value, the left, the top, the right and the bottom
+  label is written in full, as its value alone (an edge label without its axis name and unit, which the label across
+  gives; the circle's power value keeps its prefixed unit, which can differ between the edges; the scale's value has
+  no short form), or not at all, whichever first stays within the grid's width and keeps 3 points clear of the texts
+  placed before it; a top or bottom label too long for the room right of the centre line moves left to end inside the
+  grid (a narrow plot cut it at the scroll bar). The same on paper.
