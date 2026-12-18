@@ -1,10 +1,9 @@
 # CASTOR — where things stand
 
 This page gives the current state in short. Rewrite it when things change; never append to it. Keep it near 100 lines.
-What happened before is in the milestones' ledgers ([milestones/](milestones/README.md)), [history/](history/) and
-`git log`.
+What happened before is in the milestones' ledgers ([milestones/](milestones/README.md)) and `git log`.
 
-Last rewritten: 2026-12-18 (CASTOR 0.9.0 released; no milestone open).
+Last rewritten: 2026-12-18 (CASTOR 0.9.0 released; milestone 0.10.0 open).
 
 ## Latest release
 
@@ -29,18 +28,14 @@ Last rewritten: 2026-12-18 (CASTOR 0.9.0 released; no milestone open).
 
 - The program is called **CASTOR** (COMTRADE Analysis & Synthesis Tool for Oscillogram Records; binary `castor`).
   It is an independent program: work is judged on the maintainer's decisions, sensible behaviour and tests.
-- Behaviour decisions are in [IMPROVEMENTS.md](IMPROVEMENTS.md) and [ACCEPTED-DIFFERENCES.md](ACCEPTED-DIFFERENCES.md).
-  The separation milestone rewrites or replaces both.
+- What CASTOR does not do, or does only in part, is in [KNOWN-LIMITS.md](KNOWN-LIMITS.md).
 - Windows runs of ours: the testbox clones (`tools/vm/clone.sh`) on a Linux host, and local Hyper-V clones
   (`tools/vm/hyperv.ps1`, with a GPU-P option) on a Windows host ([agents/windows-testing.md](agents/windows-testing.md)).
 
 ## In flight
 
-- No milestone is open.
-- **Next, agreed with the maintainer (2026-12-18): the separation milestone.** It removes everything about the earlier
-  program and its maker from the project, from GitHub and from the local machine, after first copying it to one local
-  archive folder. README and the repository description then describe CASTOR only. The plan is proposed in chat
-  first.
+- **Milestone 0.10.0** (2026-12-18): the project describes CASTOR alone, as an independent program (#446) — the
+  documents, the code's comments and tests, the tools; and diagram values tables that fit a narrow window (#445).
 - **Also next: faster gates without losing quality.**
   - Measure each step of `tools/gates.sh`.
   - While a unit is being built, run only its module's tests.
@@ -93,12 +88,11 @@ Last rewritten: 2026-12-18 (CASTOR 0.9.0 released; no milestone open).
 | The workflow | [agents/workflow.md](agents/workflow.md), reviews [agents/review.md](agents/review.md), Windows runs [agents/windows-testing.md](agents/windows-testing.md) |
 | The queue | [GitHub Issues](https://github.com/dmytrobsp/fastview-rea/issues), milestones and labels |
 | Milestones, designs | [milestones/](milestones/README.md): plan and ledger per milestone; [design/](design/README.md) |
-| Behaviour decisions | [IMPROVEMENTS.md](IMPROVEMENTS.md), [ACCEPTED-DIFFERENCES.md](ACCEPTED-DIFFERENCES.md) |
-| History | [history/](history/) |
+| Known limits | [KNOWN-LIMITS.md](KNOWN-LIMITS.md) |
 | Tools | [tools/README.md](../tools/README.md); `tools/milestone/milestone.py`, `tools/review-package.sh` |
 
 ## Keeping this page
 
 - Rewrite it when a release ships, a milestone starts or ends, or the next topics change.
-- Write short plain lines. Link to issues, milestones and the record instead of giving detail.
+- Write short plain lines. Link to issues, milestones and designs instead of giving detail.
 - Put nothing private here: no user data, no machine names, no account names.

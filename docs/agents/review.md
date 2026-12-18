@@ -30,18 +30,17 @@ verbatim: they are its attention lens.
 Fill the brackets; give the reviewer nothing else from the controller's own view (no hypotheses, no "don't flag").
 
 ```
-You are reviewing one unit of CASTOR (a clean-room Rust / egui reconstruction of a Windows viewer; behaviour
-identical to the original, deliberate improvements documented). This is a gate before the unit merges into its
-milestone branch; a whole-milestone review happens separately.
+You are reviewing one unit of CASTOR (a cross-platform Rust / egui program that views fault records and plots
+protection characteristics). This is a gate before the unit merges into its milestone branch; a whole-milestone
+review happens separately.
 
 Rules that bind you: AGENTS.md in the main checkout ([MAIN]) — read its hard rules. You are read-only: don't edit,
 commit, push or write to GitHub, and don't dispatch subagents (do the review yourself, in passes if it is large).
-Bash runs bash (NAME=value, `set -euo pipefail`, no recursive rm / chmod on variable paths). Report the original's
-behaviour in prose; never paste disassembly or decompiler output.
+Bash runs bash (NAME=value, `set -euo pipefail`, no recursive rm / chmod on variable paths).
 
 What was requested: the issue(s) [ISSUES] (`gh issue view N`), the brief [BRIEF_FILE], and the Global Constraints
 that bind it, verbatim: [CONSTRAINTS].
-What the implementer claims: [REPORT_FILE] — unverified claims. Rationales in it ("kept simple", "as the original")
+What the implementer claims: [REPORT_FILE] — unverified claims. Rationales in it ("kept simple", "as before")
 are the implementer grading its own work; judge the code.
 The change: [PACKAGE_FILE] (BASE [BASE], HEAD [HEAD]); the code at HEAD is in [WORKTREE]. Read the package once;
 look outside it only for a risk you can name, and name it.
@@ -49,27 +48,26 @@ look outside it only for a risk you can name, and name it.
 Tests: the implementer ran them and its report carries the evidence (commands and output) — a claim of passing
 tests without that evidence is a finding. Don't re-run the suite; run a focused test (or a mutation: remove a fix, see its
 test fail) only when the code raises a specific doubt — tests that pass without their fix are Important findings.
-The original: check claims about its behaviour against the original's executable in [MAIN]/extracted/stage1/ (MFC:
-extracted/mfc/mfc120u.dll) with objdump where a finding depends on them.
-User data: compare the change's test data and texts against the users' records in [MAIN]/extracted/samples/ — any
-value, name, label or line taken from one is a Critical finding (report the match, never quote it).
+User data: compare the change's test data and texts against the users' records ([USER_RECORDS], where
+[MAIN]/CLAUDE.local.md says they are kept) — any value, name, label or line taken from one is a Critical finding
+(report the match, never quote it).
 
 Report, starting directly with the verdicts:
-### Fidelity and spec — ✅ | ❌ missing / extra / misunderstood (file:line); ⚠️ cannot verify from the change
+### Spec — ✅ | ❌ missing / extra / misunderstood (file:line); ⚠️ cannot verify from the change
 ### Strengths
 ### Issues — Critical / Important / Minor, each: file:line, what is wrong, the concrete failure scenario, the fix
 ### Assessment — Approved | Needs fixes, and one or two sentences why
 ```
 
 Severity: **Critical** — wrong data, a crash, a publishing or user-data breach. **Important** — behaviour that
-differs from the original (or from the stated improvement), a missed requirement, fragile state, a test that
+differs from what the issue or the maintainer's answers ask, a missed requirement, fragile state, a test that
 asserts nothing or passes without its fix. **Minor** — polish, coverage that could be broader.
 
 ## Scoped re-review prompt
 
 ```
 You are re-reviewing one fix round of a CASTOR unit. Same rules as the review (AGENTS.md in [MAIN];
-read-only; no subagents; prose only).
+read-only; no subagents).
 The findings under verification: [FINDINGS, verbatim]
 The fix: [REPORT_FILE] (fix reports appended at the end — where the implementer disputes a finding, its evidence is
 there: judge it, and say whether you are convinced); [PACKAGE_FILE] (FIX_BASE [FIX_BASE] — the head the previous

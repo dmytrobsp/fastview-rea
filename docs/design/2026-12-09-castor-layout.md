@@ -63,8 +63,8 @@ the tokens and sizes needed to build are copied into this file.
 - Licences: Inter (OFL 1.1), Roboto Mono (Apache 2.0), `fluent-bundle` (Apache 2.0 / MIT); licence files ship next
   to the fonts. Static TTF instances only (see §5).
 - Text that is file data or file syntax is never translated (§6.4).
-- The original no longer binds (since 0.7.3): each unit deletes or rewrites the pixel-parity tests of what it
-  replaces and keeps the behaviour tests.
+- The new layout replaces the old looks: each unit deletes or rewrites the pixel tests of the looks it replaces and
+  keeps the behaviour tests.
 
 ## 1. Window structure (top to bottom)
 
@@ -413,7 +413,7 @@ the status glyphs without buttons (§3.1); RMS vs first-harmonic mode (§3.1); u
 read (§6.3); -A / -C definitions (§2.1); ribbon minimising and keytips (§1, §2); the window title (§1); lanes and print
 share one painter (§3.7); discrete rows (§3.2); the channel colour (§3.1, Q4); the number format and groups (§3.1);
 the lane height (§3.1); selection (§3.1); parts not drawn (§3.6); the mock-ups linked (top); dialogs as their own unit
-(§10 i); bundled data (§6.4, Q5); `em_sized` kept and static fonts (§5); font-dependent and parity tests (§5,
+(§10 i); bundled data (§6.4, Q5); `em_sized` kept and static fonts (§5); font-dependent and pixel tests (§5,
 Constraints); egui-i18n replaced (§6.1); file data and written text (§6.4); cached text on a switch (§6.1); the slot
 registry (§6.2); the unit split (§10); narrow windows (§1); the dump's language variable (§9); persisted keys (§8);
 the exe icon (Constraints).

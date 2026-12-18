@@ -5,8 +5,8 @@ Status: **approved by the maintainer on 2026-12-10** («Затверджую, п
 ## Intent (the maintainer's words, translated)
 
 - 2026-11-01 (#155): "With display scaling above 100 % the graph is not scaled according to the OS settings, while the
-  ribbon and the rest of the UI are." Decided then: scale the graph with the OS on purpose, a deliberate improvement
-  over the original (which does not).
+  ribbon and the rest of the UI are." Decided then: scale the graph with the OS on purpose (until then it was drawn
+  in device pixels at any scaling).
 - 2026-12-09: "I run Windows at 165 %; I don't want the text in the channel area to be very small." (The layout's
   unit h already moved the channel header, rows, markers, ruler labels and ticks to the chrome's scaling.)
 - 2026-12-10: line widths of the curves and the grid scale with the display; the ribbon's item 35, the channel-area
@@ -151,12 +151,12 @@ or "raw → converted" or "kept (why)", and lists them in its report.
 
 A1, B, C in parallel; A2 after A1's dpi.rs commit (or against a stubbed setter); D after A1.
 
-## 8. IMPROVEMENTS.md entry (draft)
+## 8. The behaviour change, for the pull request (draft)
 
-"The graph and the diagrams follow the display scaling (the original draws them in device pixels at any scaling), and
-the channel area has its own scale (ribbon item 35). Lanes are therefore taller at scales above 100 %; a lane height
-raised earlier to compensate can be lowered again. Reason: at 150–200 % the original's channel text and lines are too
-small to read (the maintainer, #155, #354)."
+"The graph and the diagrams follow the display scaling (they were drawn in device pixels at any scaling), and the
+channel area has its own scale (ribbon item 35). Lanes are therefore taller at scales above 100 %; a lane height
+raised earlier to compensate can be lowered again. Reason: at 150–200 % channel text and lines in device pixels are
+too small to read (the maintainer, #155, #354)."
 
 ## 9. Decided / guessed / open
 
