@@ -27,9 +27,11 @@ length) matches anywhere inside a word, so every ending and a word glued to
 others are caught; a short name (NAME_WORDS) matches a whole word only.
 OWN_COMPOUNDS are the project's own old names that begin with such a stem
 (the word, a hyphen or underscore, the next word): they pass. A new entry's
-hash: `python3 -I tools/publish_guard.py --digest WORD`. The rule looks at the net change since NAMES_SINCE (the last
-commit before the names were dropped): the history before it, and a line
-added and removed again within a pushed range, are not its business.
+hash: `python3 -I tools/publish_guard.py --digest WORD`. The rule looks at
+the net change since NAMES_SINCE (the last commit before the names were
+dropped), or, on a branch made from an older commit, at that branch's own
+changes: the history before the cut, and a line added and removed again
+within a pushed range, are not its business.
 """
 import functools
 import hashlib
@@ -229,19 +231,27 @@ def check_names(diff, where, problems):
             problems.append(f"{where}: a dropped name in {path} line {n}")
 
 
+def git_out(*args):
+    """git's output, or "" when it fails (an unrelated history has no merge base)."""
+    r = subprocess.run(["git", *args], capture_output=True, encoding="utf-8", errors="surrogateescape")
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
 def names_base(tip, start=None):
-    """The commit the names rule diffs TIP against: NAMES_SINCE, or START's merge base with TIP when that is later;
-    None when TIP does not descend from NAMES_SINCE (older history, an unrelated branch): nothing to check."""
+    """The commit the names rule diffs TIP against. The cut: NAMES_SINCE when TIP descends from it, otherwise their
+    merge base (a branch made from an older commit: only its own changes count). START's merge base with TIP when it
+    is later than the cut. None when TIP shares no history with NAMES_SINCE (an orphan branch): nothing to check."""
     if not git_ok("cat-file", "-e", NAMES_SINCE + "^{commit}"):
         print(f"publish guard: {NAMES_SINCE[:9]} is not in this clone (shallow?): dropped names not checked", file=sys.stderr)
         return None
-    if not git_ok("merge-base", "--is-ancestor", NAMES_SINCE, tip):
+    cut = NAMES_SINCE if git_ok("merge-base", "--is-ancestor", NAMES_SINCE, tip) else git_out("merge-base", NAMES_SINCE, tip)
+    if not cut:
         return None
     if start:
-        base = git("merge-base", start, tip).strip()
-        if base and git_ok("merge-base", "--is-ancestor", NAMES_SINCE, base):
+        base = git_out("merge-base", start, tip)
+        if base and git_ok("merge-base", "--is-ancestor", cut, base):
             return base
-    return NAMES_SINCE
+    return cut
 
 
 def check_names_since(tip, start, where, problems):

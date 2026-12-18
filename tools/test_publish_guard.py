@@ -177,6 +177,8 @@ class History(unittest.TestCase):
         git(self.repo, "config", "user.email", "noreply@anthropic.com")
         git(self.repo, "config", "commit.gpgsign", "false")
         git(self.repo, "config", "core.hooksPath", os.devnull)
+        self.write("root.md", f"the first line naming {PROGRAM_CASED}\n")
+        self.root = self.commit("root")
         self.write("old.md", f"an old line naming {PROGRAM_CASED}\n")
         self.cut = self.commit("before")
         self._cwd = os.getcwd()
@@ -262,6 +264,15 @@ class History(unittest.TestCase):
         self.assertEqual(problems, [])
         self.commit("moved")
         self.assertEqual(self.names_since(), [])
+
+    def test_a_branch_from_an_older_commit_is_checked_for_its_own_changes(self):
+        git(self.repo, "checkout", "-q", "-b", "old-based", self.root)
+        self.assertEqual(self.names_since(), [])  # an older commit itself: nothing of its own
+        self.write("o.md", f"clean\n{COMPANY_LAT[2]}\n")
+        self.commit("bad on an old base")
+        self.assertEqual(self.names_since(), ["t: a dropped name in o.md line 2"])
+        self.assertEqual(self.names_since("HEAD", self.root), ["t: a dropped name in o.md line 2"])
+        self.assertEqual(self.names_since("HEAD", "HEAD"), [])
 
     def test_unrelated_history_is_not_checked(self):
         git(self.repo, "checkout", "-q", "--orphan", "other")
