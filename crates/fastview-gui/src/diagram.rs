@@ -196,9 +196,46 @@ pub fn plane_scale_s(w: i32, h: i32, z: f64, max: [f64; 2], s: f32) -> PlaneScal
 }
 
 /// The pan limit of one axis (`0x437b90`): `round((span / cell) · z / 2)`
-/// with the plot rect's width (x) or height (y).
+/// with the plot rect's width (x) or height (y). A zoomed view may pan
+/// further, over the unzoomed view's area ([`pan_limits`]).
 pub fn max_pan(span: i32, z: f64) -> i32 {
     (f64::from(span / cell_px()) * z * 0.5).round() as i32
+}
+
+/// What the unzoomed view of a plane (z = 1, no scroll bars) could show (diff-pan, 0.9.0): each scale's units per cell
+/// (Ω, then the circle's power / V / A one), and per axis its farthest edge from the plot's centre, in its own cells —
+/// the pan limit plus the frame's half cells.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Unzoomed {
+    pub upc: [f64; 2],
+    pub far: [f64; 2],
+}
+
+impl Unzoomed {
+    /// From the bar-less plot rect `w` × `h`, its pan spans and the extents `max`, on a device `s` times the screen's.
+    pub fn of(w: i32, h: i32, spans: (i32, i32), max: [f64; 2], s: f32) -> Unzoomed {
+        let sc = plane_scale_s(w, h, 1.0, max, s);
+        Unzoomed { upc: sc.upc, far: [f64::from(max_pan(spans.0, 1.0) + sc.half_cells.0), f64::from(max_pan(spans.1, 1.0) + sc.half_cells.1)] }
+    }
+}
+
+/// The pan limits of a view at zoom `z` with the scale `sc` of its paint, x then y. Up to z = 1 the original's
+/// [`max_pan`]. Past it (diff-pan, 0.9.0) at least that, and as far as the view's frame edge needs to reach the farthest
+/// edge the unzoomed view could show: `⌈m · far − half + ½⌉` with `m` the real magnification, the unzoomed view's units
+/// per cell over this one's (not `z`: a round step can shrink a cell more than the zoom grows, and a rectangle's view
+/// keeps its own scale), the largest over the scales that have one in both views (the circle's two scales take their
+/// round steps apart, and the content of either must come back into view), `half` this frame's whole half cells and
+/// the ½ for the origin's place below a cell. So a
+/// zoomed view reaches at least the unzoomed area on every scale, up to about a cell more on the one that stepped most. The original's `n · z / 2` keeps a zoomed
+/// view's centre among the unzoomed view's centres, and a view pushed to the limit — the differential plane's initial
+/// one — had a far half view a zoomed one could never reach. Without a scale (no extents) the original's.
+pub fn pan_limits(z: f64, spans: (i32, i32), sc: &PlaneScale, unzoomed: Option<Unzoomed>) -> (i32, i32) {
+    let base = (max_pan(spans.0, z), max_pan(spans.1, z));
+    let ok = |u: f64| u > 0.0 && u.is_finite();
+    let Some(u) = unzoomed.filter(|_| z > 1.0) else { return base };
+    let Some(m) = (0..2).filter(|&k| ok(u.upc[k]) && ok(sc.upc[k])).map(|k| u.upc[k] / sc.upc[k]).reduce(f64::max) else { return base };
+    let need = |k: usize, half: i32| (m * u.far[k] - f64::from(half) + 0.5 - 1e-9).ceil().clamp(0.0, f64::from(i32::MAX)) as i32;
+    (base.0.max(need(0, sc.half_cells.0)), base.1.max(need(1, sc.half_cells.1)))
 }
 
 /// What a wheel notch does (`0x437ae0`): exactly Ctrl zooms ×1.5 / ×⅔,
@@ -220,7 +257,7 @@ pub fn wheel_action(up: bool, ctrl: bool, shift: bool) -> WheelAct {
 }
 
 /// The least zoom whose pan limit ([`max_pan`], round(n · z / 2) with n the cells across `span`) reaches the pan `v`
-/// (in cells, rounded to whole ones).
+/// (in cells, rounded to whole ones); [`pan_limits`] never gives less.
 fn reach(span: i32, v: f64) -> f64 {
     let n = span / cell_px();
     if n > 0 { 2.0 * v.round().abs() / f64::from(n) } else { 0.0 }
@@ -359,8 +396,9 @@ impl PlaneView {
         let fit = |bars: bool| {
             let (frame, spans) = after(bars);
             // The point under the rectangle's centre goes to the plot's centre: the origin moves away from it by the
-            // factor. The factor stops where the pan limits would need z past the ceiling (`reach` is about linear in
-            // it), so the centre is always exact and only the zoom is smaller.
+            // factor. The factor stops where [`max_pan`]'s limit, round(n · z / 2), would need z past the ceiling to
+            // reach the new pan (the cap is that limit's inverse: `reach` is linear in the pan), so the centre is
+            // always exact and only the zoom is smaller.
             let d = [0, 1].map(|k| o[k] - f64::from(centre[k]) / f64::from(cell));
             let mut factor = f64::from((frame[0] / size[0]).min(frame[1] / size[1])).min(ZOOM_MAX / z0);
             for (span, dk) in [(spans.0, d[0]), (spans.1, d[1])] {
@@ -428,23 +466,26 @@ pub fn scroll_range(z: f64) -> Option<(i32, i32)> {
     })
 }
 
-/// Thumb position for a pan: `M/2 − o·M/maxPan` (`0x437ca0`).
+/// Thumb position for a pan: `M/2 − o·M/(2·maxPan)`, rounded — the inverse of [`pan_from_scroll`], so the bar spans
+/// the whole pan range (diff-pan, 0.9.0: the original's `0x437ca0` drops the 2, and its thumb sat at an end for
+/// every pan past half the limit).
 pub fn scroll_pos(o: i32, limit: i32, m: i32) -> i32 {
     if limit == 0 {
         m / 2
     } else {
-        m / 2 - o * m / limit
+        m / 2 - (f64::from(o) * f64::from(m) / (2.0 * f64::from(limit))).round() as i32
     }
 }
 
 /// Pan for a thumb position: `maxPan·(M/2 − pos)·2/M` (`0x437f00` /
-/// `0x437ff0`). Not the inverse of [`scroll_pos`] — the original's factor 2
-/// is kept.
+/// `0x437ff0`), rounded to the nearest cell and kept within ±limit (a drag to
+/// the end reads M + 1); [`scroll_pos`] is its inverse.
 pub fn pan_from_scroll(pos: i32, limit: i32, m: i32) -> i32 {
     if m == 0 {
         0
     } else {
-        limit * (m / 2 - pos) * 2 / m
+        let l = limit.abs();
+        ((f64::from(limit) * f64::from(m / 2 - pos) * 2.0 / f64::from(m)).round() as i32).clamp(-l, l)
     }
 }
 
@@ -1116,10 +1157,144 @@ mod tests {
         let (page, m) = scroll_range(2.0).unwrap();
         assert_eq!((page, m), (5000, 5000));
         assert_eq!(scroll_pos(0, 10, m), 2500);
-        assert_eq!(scroll_pos(2, 10, m), 1500);
-        assert_eq!(pan_from_scroll(1500, 10, m), 4, "pos → o doubles");
+        assert_eq!(pan_from_scroll(1500, 10, m), 4, "pos → o keeps the factor 2");
         assert_eq!(scroll_step(50, false, m), 0);
         assert_eq!(scroll_step(4950, true, m), 4999);
+    }
+
+    /// diff-pan (0.9.0 smoke test): the thumb shows every pan within the limit — the whole bar spans −limit…limit
+    /// (the original's thumb sat at an end for any pan past half the limit, so a differential plane pushed to its
+    /// lower left showed a thumb that never moved), and a thumb dragged to a place gives that pan back.
+    #[test]
+    fn the_thumb_spans_the_whole_pan_range() {
+        let (_, m) = scroll_range(1.6).unwrap();
+        for limit in [3, 10, 17] {
+            let mut last = None;
+            for o in -limit..=limit {
+                let p = scroll_pos(o, limit, m);
+                assert!((0..=m).contains(&p), "pan {o} of ±{limit}: thumb {p} outside 0…{m}");
+                assert!(last.is_none_or(|l| p < l), "the thumb moves with every cell: pan {o}, {p} after {last:?}");
+                assert_eq!(pan_from_scroll(p, limit, m), o, "the thumb's place gives the pan back");
+                last = Some(p);
+            }
+        }
+        // A drag to the end reads M + 1 (the bar's own range): the pan stays within the limit (diff-pan review, Minor 2),
+        // also where the bar has fewer places than pans.
+        for (z, limit) in [(1.001, 10), (1.6, 17), (1000.0, 26_000)] {
+            let (_, m) = scroll_range(z).unwrap();
+            assert_eq!(pan_from_scroll(m + 1, limit, m), -limit, "z {z}: M + 1");
+            assert_eq!(pan_from_scroll(0, limit, m), limit, "z {z}: 0");
+            let mut v = PlaneView { z, ..PlaneView::default() };
+            v.scroll_to(true, m + 1, limit, m);
+            assert_eq!(v.ox, -limit, "z {z}: scroll_to");
+        }
+    }
+
+    /// The farthest edge a view reaches on axis `k` at its limit, in the world units of scale `s`, with the origin's
+    /// place below a cell against it (−½).
+    fn reached(limit: i32, sc: &PlaneScale, k: usize, s: usize) -> f64 {
+        let half = if k == 0 { sc.half_cells.0 } else { sc.half_cells.1 };
+        (f64::from(limit) - 0.5 + f64::from(half)) * sc.upc[s]
+    }
+
+    /// diff-pan (0.9.0 smoke test): a zoomed view pans at least over the whole area the unzoomed view could show —
+    /// with the differential plane's initial push to the lower left that view sits at the pan limit, and a ×1.6 view
+    /// stopped short of its far edge (Ires 16 of 18). Swept over the extents of both scales (the circle's power / V / A
+    /// scale takes its round steps apart from the Ω one; none too), the views (round ones after wheel steps, whose nice
+    /// scale can shrink a cell more than the zoom grows, and a rectangle's exact ones) and the plot sizes, both axes,
+    /// the scroll bars (16 px) taken from the zoomed view; at most about a cell further on the scale that stepped most
+    /// where the area sets the limit.
+    #[test]
+    fn a_zoomed_view_reaches_the_unzoomed_area() {
+        crate::dpi::set(96);
+        let mut checked = [0; 2];
+        for (w, h) in [(300, 300), (340, 520), (420, 380), (560, 300), (700, 460), (500, 700)] {
+            let spans = (w - 16, h - 36);
+            for i in 0..300 {
+                let omega = 0.05 * 10f64.powf(f64::from(i) / 60.0);
+                for power in [0.0, 0.37, 13.0, 4100.0] {
+                    let max = [omega, power];
+                    let u1 = Unzoomed::of(w, h - 20, (w, h - 20), max, 1.0);
+                    let round = [1.5, 2.25, 3.375, 5.0625].map(|z| (z, plane_scale(spans.0, spans.1, z, max)));
+                    let fitted = [1.001, 1.6, 7.3, 40.0].map(|f| {
+                        let mut sc = plane_scale(spans.0, spans.1, f, max);
+                        sc.upc = u1.upc.map(|u| u / f);
+                        (f, sc)
+                    });
+                    for (z, sc) in round.into_iter().chain(fitted) {
+                        let lim = pan_limits(z, spans, &sc, Some(u1));
+                        let mags: Vec<(usize, f64)> = (0..2).filter(|&s| u1.upc[s] > 0.0 && sc.upc[s] > 0.0).map(|s| (s, u1.upc[s] / sc.upc[s])).collect();
+                        let top = mags.iter().map(|m| m.1).fold(0.0, f64::max);
+                        for (k, l) in [lim.0, lim.1].into_iter().enumerate() {
+                            let base = if k == 0 { max_pan(spans.0, z) } else { max_pan(spans.1, z) };
+                            for &(s, m) in &mags {
+                                let want = u1.far[k] * u1.upc[s];
+                                let got = reached(l, &sc, k, s);
+                                assert!(got >= want * (1.0 - 1e-12), "{w}×{h} max {max:?} z {z} axis {k} scale {s}: reaches {got} of {want}");
+                                if l > base && m == top {
+                                    assert!(got <= want + sc.upc[s] + 1e-9, "{w}×{h} max {max:?} z {z} axis {k} scale {s}: {got} goes past {want} by over a cell");
+                                }
+                                checked[s] += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked[0] > 50_000 && checked[1] > 30_000, "{checked:?}");
+        // Up to z = 1 (and without a scale) the original's limit.
+        let sc = plane_scale(600, 400, 1.0, [10.0, 0.0]);
+        let u = Unzoomed::of(600, 400, (600, 400), [10.0, 0.0], 1.0);
+        assert_eq!(pan_limits(1.0, (600, 400), &sc, Some(u)), (max_pan(600, 1.0), max_pan(400, 1.0)));
+        assert_eq!(pan_limits(0.5, (600, 400), &sc, Some(u)), (max_pan(600, 0.5), max_pan(400, 0.5)));
+        assert_eq!(pan_limits(3.0, (600, 400), &plane_scale(600, 400, 3.0, [0.0; 2]), Some(u)), (max_pan(600, 3.0), max_pan(400, 3.0)));
+        assert_eq!(max_pan(400, 1.0), 11, "the original's limit unchanged");
+    }
+
+    /// diff-pan review (Important 1): one Ctrl + wheel step of a round view shrinks the cell by its nice scale, here
+    /// from 2 to 0.7 for z = 1.5 (×2.86): the limit follows the real magnification, not z, and reaches the unzoomed
+    /// edge; z alone (the original's limit and a limit from z) falls short.
+    #[test]
+    fn a_round_step_that_shrinks_the_cell_more_than_z_still_reaches() {
+        crate::dpi::set(96);
+        let (w, h) = (300, 300);
+        let u = Unzoomed::of(w, h, (w, h), [7.2, 0.0], 1.0);
+        assert_eq!(u.upc[0], 2.0);
+        let spans = (w - 16, h - 16);
+        let sc = plane_scale(spans.0, spans.1, 1.5, [7.2, 0.0]);
+        assert!((sc.upc[0] - 0.7).abs() < 1e-12, "{}", sc.upc[0]);
+        assert!(u.upc[0] / sc.upc[0] > 2.8, "the cell shrank by more than z");
+        let lim = pan_limits(1.5, spans, &sc, Some(u));
+        for (k, l) in [lim.0, lim.1].into_iter().enumerate() {
+            assert!(reached(l, &sc, k, 0) >= u.far[k] * u.upc[0], "axis {k}: {} of {}", reached(l, &sc, k, 0), u.far[k] * u.upc[0]);
+            let by_z = (1.5 * u.far[k] - f64::from(if k == 0 { sc.half_cells.0 } else { sc.half_cells.1 }) + 0.5).ceil() as i32;
+            assert!(reached(by_z.max(max_pan(spans.0, 1.5)), &sc, k, 0) < u.far[k] * u.upc[0], "axis {k}: z alone falls short");
+        }
+    }
+
+    /// diff-pan re-review (Important 1, round 2): the circle's two scales step apart. Plot 300 × 300 (7 cells), z = 3.375:
+    /// Ω 0.009 → 0.003 per cell (×3) but power 0.03 → 0.009 (×3.33). The limit follows the larger, so power content the
+    /// unzoomed view showed at its edge comes back into view; from the Ω scale alone it falls short.
+    #[test]
+    fn the_scale_that_steps_most_sets_the_limit() {
+        crate::dpi::set(96);
+        let (w, h) = (300, 300);
+        let max = [0.06, 0.2];
+        let u = Unzoomed::of(w, h, (w, h), max, 1.0);
+        let spans = (w - 16, h - 16);
+        let sc = plane_scale(spans.0, spans.1, 3.375, max);
+        for (k, (a, b)) in [(0.009, 0.003), (0.03, 0.009)].into_iter().enumerate() {
+            assert!((u.upc[k] - a).abs() < 1e-12 && (sc.upc[k] - b).abs() < 1e-12, "scale {k}: {} → {}", u.upc[k], sc.upc[k]);
+        }
+        assert!(u.upc[1] / sc.upc[1] > u.upc[0] / sc.upc[0] + 0.3, "power steps more than Ω");
+        let lim = pan_limits(3.375, spans, &sc, Some(u));
+        let omega_only = pan_limits(3.375, spans, &PlaneScale { upc: [sc.upc[0], 0.0], ..sc }, Some(u));
+        for (k, (l, lo)) in [(lim.0, omega_only.0), (lim.1, omega_only.1)].into_iter().enumerate() {
+            for s in 0..2 {
+                assert!(reached(l, &sc, k, s) >= u.far[k] * u.upc[s], "axis {k} scale {s}: {} of {}", reached(l, &sc, k, s), u.far[k] * u.upc[s]);
+            }
+            assert!(reached(lo, &sc, k, 1) < u.far[k] * u.upc[1], "axis {k}: the Ω scale alone leaves power short");
+        }
     }
 
     #[test]
