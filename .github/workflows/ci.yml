@@ -95,7 +95,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macOS is off for now: GitHub assigned no macOS runner for days (jobs cancelled after
+        # 15 minutes with no step run). Put macos-latest back here and in `build` when it works.
+        os: [ubuntu-latest, windows-latest]
     env:
       RUSTFLAGS: -D warnings
     steps:
@@ -142,10 +144,11 @@ jobs:
             os: windows-latest
             targets: x86_64-pc-windows-msvc
             exe: castor.exe
-          - name: macos-universal
-            os: macos-latest
-            targets: aarch64-apple-darwin,x86_64-apple-darwin
-            exe: castor
+          # macos-universal is off for now (see `check`):
+          # - name: macos-universal
+          #   os: macos-latest
+          #   targets: aarch64-apple-darwin,x86_64-apple-darwin
+          #   exe: castor
     steps:
       - uses: actions/checkout@v4
       - name: Linux GUI libraries
