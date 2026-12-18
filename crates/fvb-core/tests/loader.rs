@@ -1,7 +1,5 @@
-//! `.fvb` loading and characteristic evaluation pinned to the decompiled
-//! original (ledger L5): loader `FUN_0040c7e0`, attribute lookup
-//! `FUN_00408ab0`, block evaluation `FUN_00409260` / `SetVariable`
-//! `FUN_004083b0`.
+//! `.fvb` loading and characteristic evaluation pinned by tests: the loader,
+//! attribute lookup, and block evaluation (`SetVariable`).
 
 use fvb_core::geom::{build_geometry, evaluate_figures};
 use fvb_core::*;
@@ -16,7 +14,7 @@ fn settings(pairs: &[(&str, &str)]) -> Settings {
 }
 
 /// A missing expression attribute is stored as "" and only fails when
-/// evaluated, with the original's syntax-error message.
+/// evaluated, with the syntax-error message.
 #[test]
 fn missing_expression_fails_at_evaluation_not_load() {
     let l = lib(r#"<characteristic name="c"><circle mode="on" xcenter="0" ycenter="0"/></characteristic>"#);

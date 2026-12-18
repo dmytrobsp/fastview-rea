@@ -1,9 +1,7 @@
 //! The per-record settings file (`<base>.set`, legacy `<base>.ini`): the
-//! document's settings tree (`doc+0x300`) — a map of named sections, each a
+//! document's settings tree — a map of named sections, each a
 //! node with attributes and named children, both kept ordered by name
-//! (`CString::Compare`). Loader `0x48e470`, writer `0x48e1c0`; the record
-//! settings are read by `0x44f5b0` and written by `0x44cbc0`. See
-//! `docs/original/specs/ui-behaviour.md` §5.6 / §6.7 and the ledger (track S).
+//! (`CString::Compare`).
 //!
 //! On disk the tree is the in-house XML ([`crate::settree`]): a root
 //! `<settings>` whose every section and child is a `<category name="KEY" …>`
@@ -77,17 +75,17 @@ pub(crate) fn wtof(s: &str) -> f64 {
 }
 
 impl SetNode {
-    /// `0x48da40`: the value, or `default` when the key is absent.
+    /// The value, or `default` when the key is absent.
     pub fn get_str(&self, k: &str, default: &str) -> String {
         self.attrs.get(k).cloned().unwrap_or_else(|| default.into())
     }
 
-    /// `0x48db10`: `_wtoi` of the value, `default` only when absent.
+    /// `_wtoi` of the value, `default` only when absent.
     pub fn get_int(&self, k: &str, default: i32) -> i32 {
         self.attrs.get(k).map_or(default, |v| wtoi(v))
     }
 
-    /// `0x48dbb0`: `_wtof` of the value, `default` only when absent.
+    /// `_wtof` of the value, `default` only when absent.
     pub fn get_dbl(&self, k: &str, default: f64) -> f64 {
         self.attrs.get(k).map_or(default, |v| wtof(v))
     }
@@ -97,12 +95,12 @@ impl SetNode {
         self.get_int(k, i32::from(default)) != 0
     }
 
-    /// `0x48d970`.
+    /// Set a string attribute.
     pub fn set_str(&mut self, k: &str, v: &str) {
         self.attrs.insert(k.into(), v.into());
     }
 
-    /// `0x48d780`: `"%i"`.
+    /// `"%i"`.
     pub fn set_int(&mut self, k: &str, v: i32) {
         self.attrs.insert(k.into(), v.to_string());
     }
@@ -111,7 +109,7 @@ impl SetNode {
         self.set_int(k, i32::from(v));
     }
 
-    /// `0x48d870`: `"%f"` (six decimals).
+    /// `"%f"` (six decimals).
     pub fn set_dbl(&mut self, k: &str, v: f64) {
         self.attrs.insert(k.into(), format!("{v:.6}"));
     }
@@ -120,7 +118,7 @@ impl SetNode {
         self.children.get(k)
     }
 
-    /// `0x48dea0`: the child, created empty when missing.
+    /// The child, created empty when missing.
     pub fn child_mut(&mut self, k: &str) -> &mut SetNode {
         self.children.entry(k.into()).or_default()
     }
@@ -135,7 +133,7 @@ impl SetNode {
         n
     }
 
-    /// `0x48e370`: every attribute (`name` included) set into the node, each
+    /// Every attribute (`name` included) set into the node, each
     /// child element into the child its `name` selects — got or created, so
     /// elements sharing a name merge (later attributes win).
     fn merge_xml(&mut self, n: &Node) {
@@ -159,12 +157,12 @@ impl SetTree {
         self.sections.get(k)
     }
 
-    /// `0x48dc80`: the section, created empty when missing.
+    /// The section, created empty when missing.
     pub fn section_mut(&mut self, k: &str) -> &mut SetNode {
         self.sections.entry(k.into()).or_default()
     }
 
-    /// The document text `0x48e1c0` writes.
+    /// The document text that is written.
     pub fn to_xml(&self) -> String {
         let mut root = Node::new("settings");
         root.children = self.sections.iter().map(|(k, s)| s.to_xml(k)).collect();
@@ -176,7 +174,7 @@ impl SetTree {
         settree::utf16le_crlf(&self.to_xml())
     }
 
-    /// Load a settings file's bytes into the tree (`0x48e470`). The XML
+    /// Load a settings file's bytes into the tree. The XML
     /// reading skips the first two bytes (the BOM) and reads UTF-16LE; any
     /// error is swallowed and loads nothing. A non-empty root replaces the
     /// whole tree; an empty one falls back to the INI reading
@@ -200,7 +198,7 @@ impl SetTree {
         self.load_ini(&crate::comtrade::decode_bytes(bytes, crate::comtrade::Encoding::Cp1251));
     }
 
-    /// The INI fallback of `0x48e470` (`fgetws` lines; `"[%[^]]"` selects or
+    /// The INI fallback (`fgetws` lines; `"[%[^]]"` selects or
     /// creates a section, `"%[^=\n\r]=%[^\n\r"` with a non-empty key sets a
     /// value; lines before any section are dropped).
     fn load_ini(&mut self, text: &str) {
@@ -226,7 +224,7 @@ impl SetTree {
     }
 
     /// Read a file as the record loader does: `path` when it exists, else
-    /// the path minus its last three characters + `ini` (`0x44f5b0`). A
+    /// the path minus its last three characters + `ini`. A
     /// missing file loads nothing (the parser swallows the open error).
     pub fn load_path(&mut self, path: &std::path::Path) {
         let p = if path.exists() {
@@ -245,16 +243,16 @@ impl SetTree {
     }
 }
 
-/// The settings file of a record (`0x44c710`): when the last four
+/// The settings file of a record: when the last four
 /// characters, lowercased, are `.cfg`, `.osc`, `.sto`, `.zip` or `.cff` they
-/// are dropped, otherwise the whole path is kept; then `.set` (`0x4c85d0`)
+/// are dropped, otherwise the whole path is kept; then `.set`
 /// is appended (`x.OSC` → `x.set`, `x.dat` → `x.dat.set`).
 pub fn set_path(record: &std::path::Path) -> std::path::PathBuf {
     std::path::PathBuf::from(format!("{}.set", record_base(record)))
 }
 
 /// A record's path less its `.cfg` / `.osc` / `.sto` / `.zip` / `.cff`
-/// (the last four characters, lowercased; `0x44c710`), else whole.
+/// (the last four characters, lowercased), else whole.
 pub fn record_base(record: &std::path::Path) -> String {
     let s = record.to_string_lossy();
     let chars: Vec<char> = s.chars().collect();
@@ -272,17 +270,17 @@ pub fn record_base(record: &std::path::Path) -> String {
 /// The kind fields of a review element.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommentKindRec {
-    /// `MomentItem` (`0x47a2f0`): `position` (sample).
+    /// `MomentItem`: `position` (sample).
     Moment { position: i32 },
-    /// `LevelItem` (`0x470b20` / `0x470c10`): `channel` (name), `positionY`
+    /// `LevelItem`: `channel` (name), `positionY`
     /// (value, `%f`), `positionFrom` / `positionTo` (samples).
     Level { channel: String, y: f64, from: i32, to: i32 },
-    /// `AreaItem` (`0x403820` / `0x403930`): `channelFrom` / `channelTo`
+    /// `AreaItem`: `channelFrom` / `channelTo`
     /// (names), `positionFrom` / `positionTo`.
     Area { channel_from: String, channel_to: String, from: i32, to: i32 },
 }
 
-/// One review element as stored (`0x43ddd0` / `0x43deb0`: `text`, `locked`
+/// One review element as stored (`text`, `locked`
 /// default 0, `visible` default 1).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CommentRec {
@@ -292,7 +290,7 @@ pub struct CommentRec {
     pub visible: bool,
 }
 
-/// `0x43fcf0`: children `Areas`, `Levels`, `Moments` in that order; in each
+/// Children `Areas`, `Levels`, `Moments` in that order; in each
 /// the items `Area<n>` / `Level<n>` / `Moment<n>` from n = child count down
 /// to 1, appended in that (descending) order. The text is taken as stored.
 pub fn read_comments(sec: &SetNode) -> Vec<CommentRec> {
@@ -327,7 +325,7 @@ pub fn read_comments(sec: &SetNode) -> Vec<CommentRec> {
     out
 }
 
-/// `0x4402d0`: `Moments`, `Areas` and `Levels` are cleared, then every item
+/// `Moments`, `Areas` and `Levels` are cleared, then every item
 /// in document order becomes `Moment<n>` / `Level<n>` / `Area<n>` with a
 /// counter per kind from 1; the text with `\r\n` replaced by `\n`.
 pub fn write_comments(sec: &mut SetNode, items: &[CommentRec]) {
@@ -366,7 +364,7 @@ pub fn write_comments(sec: &mut SetNode, items: &[CommentRec]) {
 
 // ---------------------------------------------------------------- channels
 
-/// Channel flag bits (`ch+0x60`, `ShowFlags`).
+/// Channel flag bits (`ShowFlags`).
 pub mod flag {
     pub const VISIBLE: u32 = 1 << 0;
     pub const FREQUENCY: u32 = 1 << 1;
@@ -385,7 +383,7 @@ pub mod flag {
     pub const PENDING: u32 = 1 << 14;
 }
 
-/// A channel's section (`0x427bc0` writer / `0x427d20` reader), keyed by the
+/// A channel's section (written and read), keyed by the
 /// channel's file name; never cleared, so keys it does not write (a loaded
 /// `NetFreq`) survive.
 #[derive(Debug, Clone, PartialEq)]
@@ -399,7 +397,7 @@ pub struct ChannelRec {
     pub custom_color: Option<u32>,
 }
 
-/// `0x427d20`: every attribute defaults to the channel's current value
+/// Every attribute defaults to the channel's current value
 /// (`cur`); `CustomColorSet` defaults to 0.
 pub fn read_channel(sec: &SetNode, cur: &ChannelRec) -> ChannelRec {
     let custom = sec.get_bool("CustomColorSet", false);
@@ -412,7 +410,7 @@ pub fn read_channel(sec: &SetNode, cur: &ChannelRec) -> ChannelRec {
     }
 }
 
-/// `0x427bc0`.
+/// Write a channel's section.
 pub fn write_channel(sec: &mut SetNode, c: &ChannelRec) {
     sec.set_int("ShowFlags", c.show_flags as i32);
     sec.set_dbl("PrimaryMul", c.primary_mul);
@@ -422,7 +420,7 @@ pub fn write_channel(sec: &mut SetNode, c: &ChannelRec) {
     sec.set_int("colorCustom", c.custom_color.unwrap_or(0) as i32);
 }
 
-/// `NetFreq` (`0x427bc0` via `0x427a00`): an analog channel's own
+/// `NetFreq`: an analog channel's own
 /// frequency vector, every element `%g`, joined by "," — written only when
 /// it is not empty.
 pub fn write_net_freq(sec: &mut SetNode, v: &[f64]) {
@@ -440,7 +438,7 @@ pub fn write_net_freq_stand_in(sec: &mut SetNode, v: &[f64], generation: u64) {
     }
 }
 
-/// `0x427af0`: a non-empty `NetFreq` resizes the vector to the channel's
+/// A non-empty `NetFreq` resizes the vector to the channel's
 /// `count` values (old ones kept, new ones 0) and fills it from the
 /// comma-separated `_wtof` pieces, stopping at `count` or the string's end;
 /// none or an empty one leaves `cur`.
@@ -459,7 +457,7 @@ pub fn read_net_freq(sec: &SetNode, count: usize, cur: &[f64]) -> Vec<f64> {
 
 // ---------------------------------------------------------------- formulas
 
-/// `0x415500` over `CalculatedChannels`: `Channel<i>` for i below the
+/// Written over `CalculatedChannels`: `Channel<i>` for i below the
 /// attribute map's size (a `name` attribute counts too; its extra index
 /// finds no key), each `name,formula` (`"%[^,\n\r],%[^\r\n"`: both parts
 /// non-empty, the formula is the rest of the line).
@@ -478,7 +476,7 @@ pub fn read_calculated(sec: &SetNode) -> Vec<(String, String)> {
     out
 }
 
-/// `0x4153a0`: the section cleared, then `Channel<i>` = `name,formula`.
+/// The section cleared, then `Channel<i>` = `name,formula`.
 pub fn write_calculated(sec: &mut SetNode, chans: &[(String, String)]) {
     *sec = SetNode::default();
     for (i, (n, f)) in chans.iter().enumerate() {
@@ -500,7 +498,7 @@ pub struct PairRec {
 pub const DIFF_KEYS: (&str, &str) = ("BrakeCurr", "DiffCurr");
 pub const CIRCLE_KEYS: (&str, &str) = ("ActiveResist", "ReactiveResist");
 
-/// `0x421150` / `0x420f80`: child `Channels`, items `"%u"` from 0 to the
+/// Child `Channels`, items `"%u"` from 0 to the
 /// child count − 1 (names default `?`, `visible` 1).
 pub fn read_pairs(chart: &SetNode, (ka, kb): (&str, &str)) -> Vec<PairRec> {
     let Some(c) = chart.child("Channels") else { return Vec::new() };
@@ -513,7 +511,7 @@ pub fn read_pairs(chart: &SetNode, (ka, kb): (&str, &str)) -> Vec<PairRec> {
         .collect()
 }
 
-/// `0x421090` / `0x420ea0`: only the child `Channels` is cleared and
+/// Only the child `Channels` is cleared and
 /// rebuilt.
 pub fn write_pairs(chart: &mut SetNode, (ka, kb): (&str, &str), pairs: &[PairRec]) {
     let c = chart.child_mut("Channels");
@@ -528,7 +526,7 @@ pub fn write_pairs(chart: &mut SetNode, (ka, kb): (&str, &str), pairs: &[PairRec
 
 // ---------------------------------------------------------------- views
 
-/// `Circle Chart` (`0x436b30`) / `Diff Chart` (`0x442a10`): SightsOnly
+/// `Circle Chart` / `Diff Chart`: SightsOnly
 /// (default 1), ShowOffCharacteristics (1), ViewChannelType (circle 0 = none
 /// / 1 Re+jIm / 2 |·|∠; differential a boolean, default 1), SelectedBlock.
 #[derive(Debug, Clone, PartialEq)]
@@ -551,9 +549,9 @@ pub fn read_plane_chart(sec: Option<&SetNode>, diff: bool) -> PlaneChart {
     }
 }
 
-/// The toggles' setters (`0x436f10` / `0x437390` / `0x43b930` and the
-/// differential's `0x442cc0` / `0x442ee0` / `0x4461f0`): each writes only
-/// its own key, so after a block save has emptied the section (L9.162) the
+/// The toggles' setters (the plane's and the
+/// differential's): each writes only
+/// its own key, so after a block save has emptied the section the
 /// untouched ones stay absent.
 pub fn write_plane_chart(sec: &mut SetNode, old: &PlaneChart, c: &PlaneChart) {
     if c.sights_only != old.sights_only {
@@ -570,7 +568,7 @@ pub fn write_plane_chart(sec: &mut SetNode, old: &PlaneChart, c: &PlaneChart) {
 /// One characteristic's saved state: name, visible, (parameter, value text).
 pub type SavedChar = (String, bool, Vec<(String, String)>);
 
-/// The block state of a plane, as `0x408cf0` saves it into `Circle Chart` /
+/// The block state of a plane, as it is saved into `Circle Chart` /
 /// `Diff Chart`: the section emptied first (its keys and subtrees — so
 /// SightsOnly, ShowOffCharacteristics and ViewChannelType go too until
 /// their toggles write them again), then `SelectedBlock` = the block's
@@ -591,14 +589,14 @@ pub fn write_block(sec: &mut SetNode, name: &str, chars: &[SavedChar]) {
     }
 }
 
-/// `0x409030`: a characteristic's saved state under `Selected Block` —
+/// A characteristic's saved state under `Selected Block` —
 /// `visible` (default 1) and a parameter's `value` (default: the
 /// library's text).
 pub fn saved_char<'a>(sec: Option<&'a SetNode>, ch: &str) -> Option<&'a SetNode> {
     sec?.child("Selected Block")?.child(ch)
 }
 
-/// `Vector Chart` (`0x48fc80`): flags true only when stored as exactly 1.
+/// `Vector Chart`: flags true only when stored as exactly 1.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct VectorChart {
     pub angle_in_radians: bool,
@@ -618,7 +616,7 @@ pub fn read_vector_chart(sec: Option<&SetNode>) -> VectorChart {
     }
 }
 
-/// `0x48faa0` / `0x48fb40` / `0x48fbe0` / `0x492940`: each its own key.
+/// Each its own key.
 pub fn write_vector_chart(sec: &mut SetNode, old: &VectorChart, c: &VectorChart) {
     if c.angle_in_radians != old.angle_in_radians {
         sec.set_bool("AngleInRadians", c.angle_in_radians);
@@ -634,7 +632,7 @@ pub fn write_vector_chart(sec: &mut SetNode, old: &VectorChart, c: &VectorChart)
     }
 }
 
-/// `Frequency Chart` (`0x46f4a0` reader, `0x46ee70` writer).
+/// `Frequency Chart`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrequencyChart {
     pub num_periods: i32,
@@ -665,8 +663,8 @@ pub fn write_frequency_chart(sec: &mut SetNode, c: &FrequencyChart) {
     sec.set_bool("UseRMS", c.use_rms);
 }
 
-/// `View` (read at the view's initial update `0x45ab70`; written by the zoom
-/// 32800–32803 `0x45c4f0`, ruler / grid `0x45caa0` and 33007 `0x45d290` handlers):
+/// `View` (read at the view's initial update; written by the zoom
+/// 32800–32803, ruler / grid and 33007 handlers):
 /// XScale (default 2 × fit), RulerState (1 = ms), YAnalogSize (93), Sells
 /// (grid, 1).
 #[derive(Debug, Clone, PartialEq)]
@@ -729,7 +727,7 @@ mod tests {
     }
 
     #[test]
-    fn written_layout_matches_the_original() {
+    fn written_layout_matches_the_older_layout() {
         let x = sample_tree().to_xml();
         let lines: Vec<&str> = x.lines().collect();
         assert_eq!(lines[0], "<?xml version=\"1.0\" encoding=\"utf-16\"?>");
@@ -764,7 +762,7 @@ mod tests {
         assert!(back.contains("text=\"a\r\nb\""));
     }
 
-    /// `NetFreq` (`0x427bc0` / `0x427af0`): `%g` joined by ","; read back
+    /// `NetFreq`: `%g` joined by ","; read back
     /// into the channel's count, old values past the string kept.
     #[test]
     fn net_freq_round_trip() {
@@ -813,7 +811,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_hand_made_file_in_the_original_layout() {
+    fn reads_a_hand_made_file_in_the_older_layout() {
         let xml = "<?xml version=\"1.0\" encoding=\"utf-16\"?>\r\n<settings>\r\n\
             \t<category name=\"Comments\">\r\n\
             \t\t<category name=\"Areas\">\r\n\
@@ -873,7 +871,7 @@ mod tests {
     }
 
     #[test]
-    fn set_path_follows_0x44c710() {
+    fn set_path_follows_the_record_base() {
         use std::path::Path;
         assert_eq!(set_path(Path::new("/d/rec.cfg")), Path::new("/d/rec.set"));
         assert_eq!(set_path(Path::new("/d/rec.OSC")), Path::new("/d/rec.set"));
@@ -922,7 +920,7 @@ mod tests {
         assert_eq!(wtoi("99999999999"), i32::MAX);
     }
 
-    /// `0x48e370`: categories sharing a name merge (later attributes win,
+    /// Categories sharing a name merge (later attributes win,
     /// the rest and the children kept) — at the top level and nested.
     #[test]
     fn same_named_categories_merge() {

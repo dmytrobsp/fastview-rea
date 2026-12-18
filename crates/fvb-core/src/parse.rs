@@ -1,6 +1,6 @@
 //! Parse a `.fvb` XML document into the [`Library`] model.
 //!
-//! Mirrors the original loader `FUN_0040c7e0` (ledger L5): the document is read
+//! The document is read
 //! into a node tree and walked **by structure** — the root's children are
 //! blocks, their children are characteristics, and only the characteristic's
 //! children are dispatched by tag (`parameter var polygon polypoint circle
@@ -52,7 +52,7 @@ impl Node {
         })
     }
 
-    /// `FUN_00408ab0`: exact-key lookup, empty string when absent.
+    /// Exact-key lookup, empty string when absent.
     fn attr(&self, name: &str) -> &str {
         self.attrs
             .iter()

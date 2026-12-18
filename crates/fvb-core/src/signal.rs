@@ -1,9 +1,8 @@
 //! Signal analysis over an oscillogram: DFT phasors, RMS, symmetric components
 //! and loop impedances.
 //!
-//! The per-channel methods reproduce the decompiled original (ledger L6):
-//! phasor `FUN_00426fc0`, rms `FUN_004272a0`, a0 `FUN_00426c90`, harmonic
-//! `FUN_00426240`, fault `FUN_00427670`. Every window is the `N` samples ending
+//! The per-channel methods are phasor, rms, a0, harmonic and fault.
+//! Every window is the `N` samples ending
 //! at (and including) the sample index, and every method returns 0 until a
 //! full window is available. Phasors are RMS-scaled and **sine-referenced at
 //! the newest sample**: `x[i] = √2·X·sin(ωi + ψ)` gives the phasor `X∠ψ` at `i`.
@@ -17,8 +16,8 @@ use num_complex::Complex64;
 /// (for points before a full window is available the value is zero).
 pub type Phasors = Vec<Complex64>;
 
-/// Samples per nominal period as the original computes it: `rate / trunc(f)`
-/// with unsigned integer division (`0x427062`), from the record's integer
+/// Samples per nominal period: `rate / trunc(f)`
+/// with unsigned integer division, from the record's integer
 /// working sample rate and nominal frequency. Never a measured frequency.
 /// A negative rate (an int typed into «Параметры осциллограммы») divides
 /// as its unsigned 32-bit pattern; a rate under f gives 0.
@@ -28,15 +27,14 @@ pub fn samples_per_period(sample_rate: f64, line_freq: f64) -> Option<usize> {
     (f >= 1.0).then(|| (rate / f as u64) as usize)
 }
 
-/// The 120° rotation operator `a` of the symmetric-component transform, as the original forms it
-/// (`0x41d800`, `0x41d593`): the pair (−0.5, √3 · 0.5), the root taken by the runtime's correctly rounded
-/// `sqrt` (`0x420650` calls `_libm_sse2_sqrt_precise` on 3.0) — no sin / cos and no angle (#107). The polar
+/// The 120° rotation operator `a` of the symmetric-component transform: the pair (−0.5, √3 · 0.5), the root taken by the runtime's correctly rounded
+/// `sqrt` (on 3.0) — no sin / cos and no angle (#107). The polar
 /// form `1∠120°` differs from it in the last bits.
 pub fn operator_a() -> Complex64 {
     Complex64::new(-0.5, 3f64.sqrt() * 0.5)
 }
 
-/// Fundamental phasor at every sample (`FUN_00426fc0`):
+/// Fundamental phasor at every sample:
 /// `Re = (√2/N)·Σ sin(2πk/N)·x[i−N+k]`, `Im = (√2/N)·Σ cos(2πk/N)·x[i−N+k]`,
 /// k = 1..N; zero while `i < N − 1`.
 pub fn sliding_phasors(samples: &[f64], n: usize) -> Phasors {
@@ -79,9 +77,9 @@ pub fn phasor_at(samples: &[f64], i: usize, n: usize) -> Complex64 {
 }
 
 /// RMS magnitude of harmonic `h` at sample `i` over the phasor window
-/// (`fourie:`, `FUN_00426240`): `sqrt(C² + S²)·√2/N` with angles `k·(h·2π)/N`;
-/// `h = 0` is `|a0|`. Zero before a full window. (The original also scales
-/// `h = 1` by a per-record gain that only non-COMTRADE loaders set.)
+/// (`fourie:`): `sqrt(C² + S²)·√2/N` with angles `k·(h·2π)/N`;
+/// `h = 0` is `|a0|`. Zero before a full window. (A per-record gain that only non-COMTRADE loaders set
+/// also scales `h = 1`.)
 pub fn harmonic_rms(samples: &[f64], i: usize, n: usize, h: usize) -> f64 {
     if n == 0 || i + 1 < n || i >= samples.len() {
         return 0.0;
@@ -135,7 +133,7 @@ pub fn sliding_dc(samples: &[f64], n: usize) -> Vec<f64> {
     out
 }
 
-/// True RMS over the `n` samples ending at `i` (`FUN_004272a0(i, 1)`); 0
+/// True RMS over the `n` samples ending at `i`; 0
 /// before a full window.
 pub fn rms_at(samples: &[f64], i: usize, n: usize) -> f64 {
     if n == 0 || i + 1 < n || i >= samples.len() {
@@ -145,7 +143,7 @@ pub fn rms_at(samples: &[f64], i: usize, n: usize) -> f64 {
     (s / n as f64).sqrt()
 }
 
-/// Signed mean over the `n` samples ending at `i` (`FUN_00426c90(i, 1)`); 0
+/// Signed mean over the `n` samples ending at `i`; 0
 /// before a full window.
 pub fn a0_at(samples: &[f64], i: usize, n: usize) -> f64 {
     if n == 0 || i + 1 < n || i >= samples.len() {
@@ -170,11 +168,10 @@ pub fn fault_at(samples: &[f64], i: usize, n: usize) -> f64 {
     sum.sqrt() / (n as f64).sqrt()
 }
 
-/// Frequency-diagram spectrum (`0x426510(k, idx, P)`): over the `n·periods`
+/// Frequency-diagram spectrum: over the `n·periods`
 /// samples ending at `i`, bin `k` (frequency `k·f/periods`) =
 /// `√2·√(C²+S²)/W` with angles `j·(k·2π)/W`; bin 0 = |mean|; the record's
-/// harmonic-1 gain multiplies bin 1 (even when `periods > 1`, as the original
-/// does). Bins `0..=k_max`; all 0 before a full window.
+/// harmonic-1 gain multiplies bin 1 (even when `periods > 1`). Bins `0..=k_max`; all 0 before a full window.
 pub fn spectrum(samples: &[f64], i: usize, n: usize, periods: usize, k_max: usize, gain1: f64) -> Vec<f64> {
     let w = n * periods.max(1);
     let mut out = vec![0.0; k_max + 1];
@@ -202,7 +199,7 @@ pub fn spectrum(samples: &[f64], i: usize, n: usize, periods: usize, k_max: usiz
     out
 }
 
-/// Fault (emergency, аварийная) component per sample (`FUN_00427670`): the
+/// Fault (emergency, аварийная) component per sample: the
 /// RMS over one period of the one-period-lag second difference
 /// `d[s] = x[s] − 2·x[s−N] + x[s−2N]`, where terms with `s < 2N` count as 0:
 /// `sqrt(Σ d²) / sqrt(N)` over the N samples ending at `i`.

@@ -41,8 +41,8 @@ pub struct Analysis {
     /// Phasor series aligned to the oscillogram samples, one per analog channel.
     pub phasors: Vec<Phasors>,
     /// Channel indices assigned to voltage phases (A,B,C). Initially auto-detected
-    /// from channel names; the user can reassign them (the original's channel-role
-    /// mapping, e.g. DIALOG 536).
+    /// from channel names; the user can reassign them (the channel-role
+    /// mapping, e.g. the channel-role dialog).
     pub u_abc: [Option<usize>; 3],
     /// Channel indices assigned to current phases (A,B,C).
     pub i_abc: [Option<usize>; 3],
@@ -66,11 +66,11 @@ impl Analysis {
 
     /// [`Analysis::compute_with`] with the phasors taken over `series` (one per
     /// analog channel) instead of the channels' own samples: the values as the
-    /// accessor `0x426020` returns them, the display factor already applied
+    /// accessor returns them, the display factor already applied
     /// per sample.
     pub fn compute_over(osc: &Oscillogram, series: &[&[f64]], corr: Option<crate::freqcorr::FreqCorr<'_>>) -> Analysis {
         let n = osc.samples_per_cycle().max(2);
-        // Each channel at its own period (`ch+0x108`, else the record's).
+        // Each channel at its own period (else the record's).
         let own = |i: usize| osc.analog.get(i).map_or(0.0, |c| c.own_rate);
         let phasors: Vec<Phasors> = series
             .iter()

@@ -1,12 +1,11 @@
-//! Pure computations of the original's analysis views (ledger L8,
-//! `docs/original/specs/views.md`), kept here so they can be tested without a GUI.
+//! Pure computations of the analysis views, kept here so they can be tested without a GUI.
 
 use num_complex::Complex64;
 use std::f64::consts::PI;
 
-/// Vector-diagram group scale (`0x4910c3`): `p = 10^(⌊log10 max⌋ − 1)`,
+/// Vector-diagram group scale: `p = 10^(⌊log10 max⌋ − 1)`,
 /// `scale = ⌈⌈max/p⌉/5⌉·5p`; a result that is not > 0 (an empty group's
-/// 0 gives NaN) is 0 (`0x49123f`).
+/// 0 gives NaN) is 0.
 pub fn nice_scale(max: f64) -> f64 {
     let p = 10f64.powf(max.log10().floor() - 1.0);
     let v = ((max / p).ceil() / 5.0).ceil() * 5.0 * p;
@@ -17,9 +16,9 @@ pub fn nice_scale(max: f64) -> f64 {
     }
 }
 
-/// The header value (`0x491331`): `%.1f` above 1 or at 0, else
-/// `%w.(w−2)f` with `w = |⌊log10 v⌋| + 3`. `0x43d960` is passed the unit
-/// "U" / "I", which it never prefixes, so the value stays in V / A.
+/// The header value: `%.1f` above 1 or at 0, else
+/// `%w.(w−2)f` with `w = |⌊log10 v⌋| + 3`. The unit passed
+/// is "U" / "I", which is never prefixed, so the value stays in V / A.
 pub fn vector_header_value(v: f64) -> String {
     if v > 1.0 || v == 0.0 {
         format!("{v:.1}")
@@ -29,9 +28,9 @@ pub fn vector_header_value(v: f64) -> String {
     }
 }
 
-/// The values table's magnitude (`0x4925c5`): `"%.2f %s%s"` above 1 or at
+/// The values table's magnitude: `"%.2f %s%s"` above 1 or at
 /// 0, else `"%w.(w−2)f"` with `w = |⌊log10 |z|⌋| + 3` (of the unscaled
-/// value — INFERRED); value and prefix from `0x43d960` on the canonical unit.
+/// value — INFERRED); value and prefix from the canonical unit.
 pub fn vector_value_text(v: f64, unit: impl Into<crate::units::Shown>, tr: crate::Tr) -> String {
     let (scaled, u) = si_scaled(v, unit, tr);
     if v > 1.0 || v == 0.0 {
@@ -89,12 +88,11 @@ pub fn window_magnitude(samples: &[f64], i: usize, w: usize) -> f64 {
 }
 
 /// The value a frequency-diagram bar's label prints. In «% of the fundamental» mode it is `100·v / norm`
-/// (`0x4704e7`), except for the fundamental's own bar, which always reads 100: the original's
-/// `(v·100)/v` lands one bit under 100 for some `v`, and its «%2.1f below 100» branch then prints
-/// «100.0» (an approved improvement, #60). `norm == 0` gives 0. A norm that is only rounding noise
-/// (below [`NOISE_FRACTION`] of `magnitude`, the window's largest |sample|) gives 0 as well: the original
-/// divides noise by noise there and prints numbers like «37.5» for a channel stuck at one value (an
-/// approved improvement, #93).
+/// except for the fundamental's own bar, which always reads 100: `(v·100)/v`
+/// lands one bit under 100 for some `v`, and a «%2.1f below 100» branch would then print
+/// «100.0» (#60). `norm == 0` gives 0. A norm that is only rounding noise
+/// (below [`NOISE_FRACTION`] of `magnitude`, the window's largest |sample|) gives 0 as well: dividing
+/// noise by noise would print numbers like «37.5» for a channel stuck at one value (#93).
 pub fn percent_bar_value(v: f64, norm: f64, fundamental: bool, magnitude: f64) -> f64 {
     if norm == 0.0 || norm.abs() < NOISE_FRACTION * magnitude {
         0.0
@@ -105,7 +103,7 @@ pub fn percent_bar_value(v: f64, norm: f64, fundamental: bool, magnitude: f64) -
     }
 }
 
-/// Frequency-diagram bar label (`0x46f5a0`): below 0.01 the literal "0",
+/// Frequency-diagram bar label: below 0.01 the literal "0",
 /// below 10 `"%1.1f"`, below 100 `"%2.1f"`, else `"%10.0f"`.
 pub fn freq_label(v: f64) -> String {
     if v < 0.01 {
@@ -119,7 +117,7 @@ pub fn freq_label(v: f64) -> String {
 
 /// C's `%g` (precision 6): exponent form when the decimal exponent is below
 /// −4 or at least 6, trailing zeros removed — with MSVC 12's three exponent
-/// digits (the VS2013 CRT; seen on the VM: a small value printed with a three-digit exponent).
+/// digits (the VS2013 CRT: a small value prints with a three-digit exponent).
 pub fn fmt_g(v: f64) -> String {
     fmt_gp(v, 6)
 }
@@ -158,7 +156,7 @@ pub fn fmt_gp(v: f64, p: usize) -> String {
     }
 }
 
-/// The per-channel readout text (`0x461440`): `" %-8g %s"` with an SI
+/// The per-channel readout text: `" %-8g %s"` with an SI
 /// prefix on the unit.
 pub fn readout_text(v: f64, unit: impl Into<crate::units::Shown>, tr: crate::Tr) -> String {
     let (scaled, unit) = si_scaled(v, unit, tr);
@@ -169,15 +167,15 @@ pub fn readout_text(v: f64, unit: impl Into<crate::units::Shown>, tr: crate::Tr)
     }
 }
 
-/// Units that get an SI prefix (`0x43d960`, exact case-sensitive compares):
+/// Units that get an SI prefix (exact case-sensitive compares):
 /// V, A, VA, W, ОM (Cyrillic О), Ohm, OHM, var, F, H, GN, Hz, m. Any other
 /// unit prints the raw value.
 pub fn si_unit(unit: &str) -> bool {
-    // not translated: the original's spelling of a unit, compared with the unit as a record or formula has it
-    matches!(unit, "V" | "A" | "VA" | "W" | "ОM" | "Ohm" | "OHM" | "var" | "F" | "H" | "GN" | "Hz" | "m") // not translated: the original's spelling of a unit, compared with a record's
+    // not translated: the spelling of a unit, compared with the unit as a record or formula has it
+    matches!(unit, "V" | "A" | "VA" | "W" | "ОM" | "Ohm" | "OHM" | "var" | "F" | "H" | "GN" | "Hz" | "m") // not translated: the spelling of a unit, compared with a record's
 }
 
-/// SI-prefixed value (`0x43d960`) and the **key** of the prefix's text (`prefix-*`, empty for none), not the text: a
+/// SI-prefixed value and the **key** of the prefix's text (`prefix-*`, empty for none), not the text: a
 /// caller must pass it through [`prefix_text`] (every current caller does).
 pub fn si(v: f64) -> (f64, &'static str) {
     let a = v.abs();
@@ -215,7 +213,7 @@ pub fn prefix_text(key: &str, tr: crate::Tr) -> String {
 
 /// `v` scaled for display and its unit with the SI prefix, when the
 /// canonical unit takes one; the text is the unit as the interface shows
-/// it (`0x42bc50`: «В», «мА», «Ом», «В/с»; "V", "mA", "Ω", "V/s").
+/// it («В», «мА», «Ом», «В/с»; "V", "mA", "Ω", "V/s").
 pub fn si_scaled(v: f64, unit: impl Into<crate::units::Shown>, tr: crate::Tr) -> (f64, String) {
     let unit = unit.into();
     if si_unit(&unit.canon) {
@@ -226,7 +224,7 @@ pub fn si_scaled(v: f64, unit: impl Into<crate::units::Shown>, tr: crate::Tr) ->
     }
 }
 
-/// The stats-panel value at В1 (`0x461440`): the sign, then `%-6g %s` of
+/// The stats-panel value at В1: the sign, then `%-6g %s` of
 /// |v|; the unit (prefixed) cut to 5 characters, "none" printed as nothing;
 /// NaN is not drawn.
 pub fn stats_value_text(v: f64, unit: impl Into<crate::units::Shown>, tr: crate::Tr) -> Option<String> {
@@ -235,7 +233,7 @@ pub fn stats_value_text(v: f64, unit: impl Into<crate::units::Shown>, tr: crate:
     }
     let unit = unit.into();
     // The readout lower-cases the unit before the "none" test
-    // (`_wcslwr_s`, `0x461c31`–`0x461c3e`): «None» / «NONE» blank too.
+    // (`_wcslwr_s`): «None» / «NONE» blank too.
     let unit = if unit.canon.to_lowercase() == "none" { crate::units::Shown::default() } else { unit };
     let (s, u) = si_scaled(v.abs(), unit, tr);
     let u: String = u.chars().take(5).collect();
@@ -247,7 +245,7 @@ mod tests {
     use super::*;
     use crate::units::test_tr::{en, uk};
 
-    /// SI prefix table of 0x43d960 (strict comparisons, Cyrillic prefixes).
+    /// SI prefix table (strict comparisons, Cyrillic prefixes).
     #[test]
     fn si_prefixes() {
         assert_eq!(si(23_000.0), (23.0, "prefix-kilo"));
@@ -259,7 +257,7 @@ mod tests {
 
     /// A kV / kA channel's unit in every readout (#86): the value column,
     /// the single-lane rows all take the SI prefix from
-    /// the magnitude (`0x43d960`) and the unit text through `0x42bc50`, so
+    /// the magnitude and the unit text through the same readout, so
     /// 354 V of a kV channel reads «В» and 70 kV «кВ» in all of them.
     #[test]
     fn kilovolt_and_kiloampere_units_in_every_row() {
@@ -352,7 +350,7 @@ mod tests {
         assert_eq!(freq_label(1234.6), "      1235");
     }
 
-    /// #60: the fundamental's own label reads «100», not the original's «100.0» for the values whose
+    /// #60: the fundamental's own label reads «100», not «100.0» for the values whose
     /// `(v·100)/v` lands one bit under 100.
     #[test]
     fn the_fundamentals_label_is_always_100() {
@@ -360,14 +358,14 @@ mod tests {
         let mut v = 0.731_f64;
         for _ in 0..2000 {
             v = v * 1.0137 + 0.0113;
-            let original = 100.0 * v / v;
-            under += usize::from(original < 100.0);
+            let plain = 100.0 * v / v;
+            under += usize::from(plain < 100.0);
             let own = percent_bar_value(v, v, true, 0.0);
             assert_eq!(own, 100.0);
             assert_eq!(freq_label(own).trim(), "100", "{v}");
-            // Other bars and the original's own formula are untouched.
-            assert_eq!(percent_bar_value(v, v, false, 0.0), original);
-            other += usize::from(freq_label(original).trim() == "100.0");
+            // Other bars and the plain formula are untouched.
+            assert_eq!(percent_bar_value(v, v, false, 0.0), plain);
+            other += usize::from(freq_label(plain).trim() == "100.0");
         }
         assert!(under > 0 && other == under, "the synthetic values include ones under 100 ({under})");
         assert_eq!(percent_bar_value(3.0, 0.0, true, 0.0), 0.0, "a zero norm gives 0");

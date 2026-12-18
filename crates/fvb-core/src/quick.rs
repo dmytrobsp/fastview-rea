@@ -1,16 +1,16 @@
-//! "Быстрый анализ" — the original's quick-analysis property sheet
-//! (`CQAnPropSheet`, ledger L8, `docs/original/specs/views.md`) is a *channel
+//! "Быстрый анализ" — the quick-analysis property sheet
+//! (`CQAnPropSheet`) is a *channel
 //! generator*: the active tab turns its controls into a list of computed
 //! channels (name + formula in the formula language), plus which of them to
 //! toggle on the vector / circle diagrams, a vector-diagram angle reference
 //! and (Iдиф, Iторм) pairs for the differential diagram. The channels are then
 //! appended and evaluated like any computed channel.
 //!
-//! Every formula comes from the «Добавить…» builder (`0x4129e0`) in its
-//! quick mode (ledger L9.73): `Fn: (a, b)`, a channel name quoted unless it
+//! Every formula comes from the «Добавить…» builder in its
+//! quick mode: `Fn: (a, b)`, a channel name quoted unless it
 //! is a letter and alphanumerics, a numeric field passed as typed ("," →
 //! "."; empty stays empty), and a channel of the same batch named as it
-//! will be appended (`uniq`, `0x48bff0`: "3I0", or "3I0_2" when the record
+//! will be appended (`uniq`: "3I0", or "3I0_2" when the record
 //! has one).
 
 /// What one tab produces.
@@ -38,7 +38,7 @@ impl Generated {
     }
 }
 
-/// A channel field's text (`0x412700` quoting).
+/// A channel field's text (with quoting).
 fn c(name: &str) -> String {
     crate::addformula::arg(crate::addformula::id::IA, name)
 }
@@ -75,7 +75,7 @@ pub struct Currents {
     pub calc_ib: bool,
 }
 
-/// Симметричные составляющие (`0x48c2b0`): with «Рассчитать Ib» Ib =
+/// Симметричные составляющие: with «Рассчитать Ib» Ib =
 /// form 401 (3Io absent → 0) and I1 / I2 = forms 800 / 801 naming it,
 /// no 3I0; else I1, I2, 3I0 = 403, 404, 402. Phase voltages U1, U2, 3U0 =
 /// 410, 411, 407; line voltages U1, U2 = 408, 409.
@@ -127,7 +127,7 @@ pub enum ZeroVoltage {
     Measured(String),
 }
 
-/// Нулевая последовательность (`0x4887c0`): 3I0 = form 402 or 515
+/// Нулевая последовательность: 3I0 = form 402 or 515
 /// `Chan: (…)`; 3U0 = 407, 517 `Uniik: (…)` or 516 `Chan: (…)`; with both,
 /// S0 = 518 `Mod:(Pf: (3I0, 3U0))[VA]` naming them as appended.
 pub fn zero(i: Option<&ZeroCurrent>, u: Option<&ZeroVoltage>, taken: &[String]) -> Generated {
@@ -159,7 +159,7 @@ pub fn zero(i: Option<&ZeroCurrent>, u: Option<&ZeroVoltage>, taken: &[String]) 
     g
 }
 
-/// Междуфазные сопротивления (`0x487640`): Ib = 401 when computed; phase
+/// Междуфазные сопротивления: Ib = 401 when computed; phase
 /// voltages: Uab, Ubc, Uca = 449, 511, 512 and Z = 802 / 804, 803 / 513,
 /// 514 naming them as appended (never quoted: those fields are not channel
 /// fields); line voltages: Uca = 450 and Z = 806 / 805, 808 / 807, 514.
@@ -206,7 +206,7 @@ pub enum PhaseComp {
     Coefficients { k0: String, km: String, f0: String, fm: String },
 }
 
-/// Фазные сопротивления (`0x48a4c0`): 3I0 = 402, then Za, Zb, Zc = 519 /
+/// Фазные сопротивления: 3I0 = 402, then Za, Zb, Zc = 519 /
 /// 544 / 545 `Mod:(Zf: (U, I, 3I0, 3Ion, R0, R1, Rm, X0, X1, Xm, Iтр))` or
 /// 546–548 `Mod:(Zk: (U, I, 3I0, 3Ion, K0, Km, Ф0, Фm, Iтр))`; 3Ion
 /// «Не учитывать» (empty here) → 0. The page has no «Рассчитать Ib».
@@ -273,13 +273,13 @@ pub struct Arm {
     pub currents: Vec<String>,
     /// The checked reduction methods with this arm's values, in the
     /// generation's order (cast, TT, power, nominal current) — one from the
-    /// page, more only from a hand-edited `.set` (L9.87).
+    /// page, more only from a hand-edited `.set`.
     pub reductions: Vec<Reduction>,
     pub group: String,
     pub remove_i0: bool,
 }
 
-/// Дифференциальные токи (`0x47ff60`), in the original's order: every arm's
+/// Дифференциальные токи, in the order of the sheet: every arm's
 /// reduced phase currents (forms 501–504, «Ia плечо k прив.»), then with
 /// three phases and a group method every arm's turned currents (505–507
 /// `Mod:(GrsPoslI?: …)` / 508, 520, 521 `Mod:(GrsTriangleI?: …)`,
@@ -297,7 +297,7 @@ pub fn differential(phases: usize, arms: &[Arm], group: &GroupComp, braking: &Br
         (tr("quick-name-arm"), tr("quick-name-reduced"), tr("quick-name-turned"), tr("quick-name-diff"), tr("quick-name-restraint"));
     let reduced = |k: usize, l: &str| format!("I{l} {arm_w} {} {reduced_w}", k + 1);
     let turned = |k: usize, l: &str| format!("I{l} {arm_w} {} {reduced_w} {turned_w}", k + 1);
-    // Each checked method emits its lines for every arm (`0x47ff60`: four
+    // Each checked method emits its lines for every arm (four
     // independent tests).
     let methods = arms.iter().map(|a| a.reductions.len()).max().unwrap_or(0);
     for (m, (k, arm)) in (0..methods).flat_map(|m| arms.iter().enumerate().map(move |ka| (m, ka))) {
@@ -355,11 +355,11 @@ pub fn differential(phases: usize, arms: &[Arm], group: &GroupComp, braking: &Br
     g
 }
 
-/// The name an appended channel gets (`0x48bff0`): unchanged if free, else
-/// the first free "name_2", "name_3", … A name is taken (`0x48bed0`) when
+/// The name an appended channel gets: unchanged if free, else
+/// the first free "name_2", "name_3", … A name is taken when
 /// it equals a channel's or a formula definition's name ignoring case —
 /// `_wcsicmp` under the program's `Russian_Russia.1251` locale
-/// (`0x4484e5`), so Cyrillic folds too.
+/// so Cyrillic folds too.
 pub fn unique_name(name: &str, taken: &[String]) -> String {
     let lower: Vec<String> = taken.iter().map(|t| t.to_lowercase()).collect();
     let free = |n: &str| !lower.contains(&n.to_lowercase());
@@ -370,8 +370,7 @@ pub fn unique_name(name: &str, taken: &[String]) -> String {
 }
 
 /// The names a new channel must not take: every channel of the record's
-/// vector (analog and digital, `doc+0x184`) and every formula definition
-/// (`doc+0x194`).
+/// vector (analog and digital) and every formula definition.
 pub fn taken_names<'a>(osc: &crate::comtrade::Oscillogram, computed: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     let rec = osc.analog.iter().map(|c| c.id.clone()).chain(osc.digital.iter().map(|c| c.id.clone()));
     rec.chain(computed.into_iter().map(String::from)).collect()
@@ -379,7 +378,7 @@ pub fn taken_names<'a>(osc: &crate::comtrade::Oscillogram, computed: impl IntoIt
 
 /// The names the channels of `batch` get once added to `existing_names` (each made unique against the record, the
 /// existing definitions and the batch's earlier ones): the names the definition list holds when the batch is
-/// evaluated (`0x41699d`), which the name guard of the formulas compares against (#30).
+/// evaluated, which the name guard of the formulas compares against (#30).
 pub fn batch_names<'a>(osc: &crate::comtrade::Oscillogram, existing_names: impl IntoIterator<Item = &'a str>, batch: &[(String, String)]) -> Vec<String> {
     let mut taken = taken_names(osc, existing_names);
     batch
@@ -401,16 +400,16 @@ pub struct ComputedChannel {
     pub formula: String,
     pub samples: Vec<f64>,
     pub phasors: Option<Vec<num_complex::Complex64>>,
-    /// The channel's own rate (`ch+0x108`), 0 for a formula added after the merge.
+    /// The channel's own rate, 0 for a formula added after the merge.
     pub own_rate: f64,
 }
 
 /// Evaluate `(name, formula)` channels in order on `osc` plus the
-/// already-existing computed channels (`0x415780`): each formula sees the
+/// already-existing computed channels: each formula sees the
 /// channels added before it; names are made unique ("_2", …); a channel keeps
 /// its scalar if valid at every sample, else Re(complex) if that is, else
-/// error 0x42e. Any failure discards the whole batch (the original removes
-/// the additions) and reports `"<formula>: <message>"`.
+/// error 0x42e. Any failure discards the whole batch (the additions are
+/// removed) and reports `"<formula>: <message>"`.
 pub fn evaluate_batch(
     osc: &crate::comtrade::Oscillogram,
     existing: &[ComputedChannel],
@@ -445,10 +444,10 @@ pub fn evaluate_batch_shown(
     evaluate_batch_late(osc, shown, None, corr, existing, batch, &[], show_primary)
 }
 
-/// [`evaluate_batch_shown`] with the values `0x426120` returns (`late`, per analog channel, see
+/// [`evaluate_batch_shown`] with the values the late accessor returns (`late`, per analog channel, see
 /// [`crate::channels::late_series`]) and the names of the definitions that follow the batch in the definition
 /// list (`tail`): a formula naming its own definition or a later one (the batch's, then `tail`) fails with
-/// 0x1d4 (`0x419074`) instead of reading whatever channel carries the name.
+/// 0x1d4 instead of reading whatever channel carries the name.
 #[allow(clippy::too_many_arguments)]
 pub fn evaluate_batch_late(
     osc: &crate::comtrade::Oscillogram,
@@ -488,7 +487,7 @@ pub fn evaluate_batch_late(
         } else if all_c {
             cplx.iter().map(|z| z.re).collect()
         } else {
-            // 1070 after the definition's NAME (`0x415b16`–`0x415b3b`), not
+            // 1070 after the definition's NAME, not
             // its formula.
             return Err(FormulaError { formula: name.clone(), error: ExprError::InvalidResult });
         };
@@ -507,7 +506,7 @@ pub fn evaluate_batch_late(
     Ok(added)
 }
 
-/// «Загрузить» of the formula editor (`0x414ee0`): the text (already
+/// «Загрузить» of the formula editor: the text (already
 /// decoded with the program's code page) as `name,formula,` lines — tab,
 /// space, CR and LF skipped before each line, a line ending at CR or LF,
 /// the name up to the first comma, the formula the rest minus the line's
@@ -535,7 +534,7 @@ pub fn parse_frm(text: &str) -> Vec<(String, String)> {
     }
 }
 
-/// «Сохранить» (`0x415230`): one `name,formula,` line per entry, CR LF
+/// «Сохранить»: one `name,formula,` line per entry, CR LF
 /// (text mode; encoded CP1251 by the caller — the process locale).
 pub fn write_frm(rows: &[(String, String)]) -> String {
     rows.iter().map(|(n, f)| format!("{n},{f},\r\n")).collect()

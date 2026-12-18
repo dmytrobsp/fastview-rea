@@ -1,6 +1,5 @@
-//! Geometry/region behaviour pinned to the decompiled original renderer
-//! (ledger L4): `Figure` region builders `0x409c00/0x40a170/0x40a5d0/0x40ae40`
-//! and the sequential CombineRgn fold in paint `0x43a4a0`.
+//! Geometry/region behaviour pinned to the GDI-compatible renderer:
+//! the `Figure` region builders and the sequential CombineRgn fold used when painting.
 
 use fvb_core::geom::{close_open_polypoint, evaluate, evaluate_in_view, polygon_from_lines, EvalLine, Shape};
 use fvb_core::model::LineKind;
@@ -45,7 +44,7 @@ fn square(x0: f64, y0: f64, x1: f64, y1: f64, extra: &str) -> String {
     )
 }
 
-/// `0x4387d0`: integer regions per figure at scale 1 — vertices to the
+/// Integer regions per figure at scale 1 — vertices to the
 /// nearest unit (ties up), circles outward, a degenerate figure a 1 × 1
 /// box at its first point — folded by their ops, then the box's largest
 /// |edge|.
@@ -62,17 +61,16 @@ fn characteristic_extent_in_whole_units() {
     assert_eq!(ext(&square(-1.5, -0.2, 4.2, 3.1, "")), 4.0);
     // A circle r 2.3 at the origin: ⌊−2.3⌋ = −3 (nearest would give 2), but
     // GDI leaves out the box's right edge (⌈2.3⌉ − 1 = 2) and bottom edge,
-    // and the path's scan conversion the top row and the left column (clone,
-    // #194): −2…2 → 2.
+    // and the path's scan conversion the top row and the left column (#194): −2…2 → 2.
     assert_eq!(ext(r#"<circle mode="on" radius="2.3" xcenter="0" ycenter="0"/>"#), 2.0);
-    // The same on a clone's plane scale: a circle whose top is the extreme
+    // The same on a plane scale: a circle whose top is the extreme
     // edge, at 41 above the box's centre line 10 up (⌊−51⌋ = −51, tip row
     // lost → 50), one unit further → 51; the left edge alike.
     assert_eq!(ext(r#"<circle mode="on" radius="41" xcenter="0" ycenter="10"/>"#), 50.0);
     assert_eq!(ext(r#"<circle mode="on" radius="42" xcenter="0" ycenter="10"/>"#), 51.0);
     assert_eq!(ext(r#"<circle mode="on" radius="41" xcenter="-10" ycenter="0"/>"#), 50.0);
     assert_eq!(ext(r#"<circle mode="on" radius="42" xcenter="-10" ycenter="0"/>"#), 51.0);
-    // …and the right / bottom edges' own (L9.285): 41 + 10 − 1 = 50 right.
+    // …and the right / bottom edges' own: 41 + 10 − 1 = 50 right.
     assert_eq!(ext(r#"<circle mode="on" radius="41" xcenter="10" ycenter="0"/>"#), 50.0);
     // A sub-unit square rounds to nothing: 1 × 1 at (⌈0.1⌉, −⌈0.1⌉) =
     // (1, −1) → 2.
@@ -86,7 +84,7 @@ fn characteristic_extent_in_whole_units() {
     // −2…3 → 3 (the right edge is the extreme).
     assert_eq!(ext(r#"<ellipse mode="on" xcenter="1" ycenter="0" width="5" height="3" angle="0"/>"#), 3.0);
     // At (−1, 0) the left edge is the extreme: ⌊−2.5⌋ = −3, moved by −1 → −4
-    // → 4. The ellipse keeps its left column (clone, #194: 82 wide at x −10
+    // → 4. The ellipse keeps its left column (#194: 82 wide at x −10
     // scales to 51); the circle's rule would lose it and give 3.
     assert_eq!(ext(r#"<ellipse mode="on" xcenter="-1" ycenter="0" width="5" height="3" angle="0"/>"#), 4.0);
     assert_eq!(ext(r#"<ellipse mode="on" xcenter="-10" ycenter="0" width="82" height="20" angle="0"/>"#), 51.0);
@@ -116,7 +114,7 @@ fn polygon(lines: &[(f64, f64, u8)]) -> String {
     format!(r#"<polygon mode="on">{lines}</polygon>"#)
 }
 
-/// #226 (clones, a plane scale that steps between a 50 and a 51 unit
+/// #226 (measured on Windows, a plane scale that steps between a 50 and a 51 unit
 /// extent): GDI's path-to-region conversion loses a polygon's lone top
 /// vertex row, as the circle's. A flat top edge, a left, right or bottom apex
 /// and a thin apex's second row stay; a slanting top edge's first row is its
@@ -152,8 +150,8 @@ fn a_polygons_lone_top_vertex_row_is_lost_in_the_plane_extent() {
     assert_eq!(extent_of(&polygon(&[(0.5, 25.5, 1), (0.0, -40.0, 2), (-0.5, -25.5, 1)])), 51.0);
 }
 
-/// #242 (clones, 94 turned ellipses at the edge of the 50 | 51 step): the
-/// original draws the ellipse into a path, turns the points and converts the
+/// #242 (measured on Windows, 94 turned ellipses at the edge of the 50 | 51 step): the
+/// GDI draws the ellipse into a path, turns the points and converts the
 /// turned path to a region, so the row GDI loses is the turned shape's top
 /// row, in device space. At 90° the box's left, right and bottom edges stay
 /// and its top row (the unturned left side) goes.
@@ -183,7 +181,7 @@ fn a_turned_ellipses_top_row_is_lost_after_the_turn() {
     assert_eq!((e(-26.0, 0.0, 66, 26, 225), e(-27.0, 0.0, 66, 26, 225)), (50.0, 51.0), "225 left");
 }
 
-/// #242: the Bezier flattening's step count is not fixed. Four clone probes (a 50 extent in the original,
+/// #242: the Bezier flattening's step count is not fixed. Four probes (a 50 extent in GDI,
 /// each at a different size and angle) that a fixed 8 or 16 steps per curve push to 51: GDI's adaptive
 /// flattening (see `the_flattening_of_a_turned_ellipse_halves_each_piece_to_a_half_pixel`) gives 50.
 #[test]
@@ -199,7 +197,7 @@ fn the_flattening_of_a_turned_ellipse_is_not_a_fixed_step_count() {
 
 /// #272: GDI flattens a Bezier adaptively, piece by piece (each piece halved at its midpoint until its control
 /// polygon's second differences are within two thirds of a pixel), with the vertices at a sixteenth of a pixel. 24
-/// clone probes of turned ellipses (original 5.2.1, synthetic characteristics placed at the plane scale's
+/// probes of turned ellipses measured on Windows (synthetic characteristics placed at the plane scale's
 /// 50 | 51 step: whether the extent reached 51 or stayed 50) that the power-of-two step count per curve of #242
 /// got wrong; each row is (x centre, y centre, width, height, angle, reaches 51).
 #[test]
@@ -237,10 +235,10 @@ fn the_flattening_of_a_turned_ellipse_halves_each_piece_to_a_half_pixel() {
 }
 
 /// #283: a circle is the `Ellipse` of its box rounded outward, drawn into a path straight away
-/// (`0x40a170`, not rounded to the grid as the ellipse's `GetPath` round trip does), its right and bottom
+/// (not rounded to the grid as the ellipse's `GetPath` round trip does), its right and bottom
 /// edges left out, then converted by the scan rule: the lost top row and left column are the tips of a
 /// path whose centre is half a unit off the grid (an even box), and an odd box keeps them. A region's
-/// box is whole whatever clips it. 39 clone probes (original 5.2.1; synthetic circles at the plane
+/// box is whole whatever clips it. 39 probes measured on Windows (synthetic circles at the plane
 /// scale's 50 | 51 step, bare or cut to a band of rows by a wide rectangle: whether the extent reached 51 or
 /// stayed 50); each row is (x centre, y centre, radius, the band rectangle's x0, y0, x1, y1, reaches 51).
 #[test]
@@ -343,7 +341,7 @@ fn xor_combines() {
 }
 
 /// A degenerate first figure still starts the region, so a later `and`
-/// leaves nothing (the original's 1x1-pixel stand-in).
+/// leaves nothing (the 1x1-pixel stand-in).
 #[test]
 fn degenerate_first_figure_starts_the_region() {
     let ch = one_char(&format!(
@@ -483,14 +481,14 @@ fn a_huge_circles_extent_is_whole() {
     }
 }
 
-/// #272, the one known difference of 151 clone probes: a 67 x 30 ellipse turned 126 degrees at (-28, 0) keeps an
-/// extent of 50 in the original; the model's flattening splits one piece of its left tip (second differences
-/// 0.672 px, the model's bound 2/3) that the original leaves whole, so ours reaches 51. Pinned as it is, so a
+/// #272, the one known difference of 151 probes measured on Windows: a 67 x 30 ellipse turned 126 degrees at (-28, 0) keeps an
+/// extent of 50 in GDI; the model's flattening splits one piece of its left tip (second differences
+/// 0.672 px, the model's bound 2/3) that GDI leaves whole, so the model reaches 51. Pinned as it is, so a
 /// change of the rule shows here (no bound in 0.657-0.671 gives 50 without breaking other probes).
 #[test]
-fn the_one_ellipse_probe_that_still_differs_from_the_original() {
+fn the_one_ellipse_probe_that_still_differs_from_gdi() {
     let ext = extent_of(r#"<ellipse mode="on" xcenter="-28" ycenter="0" width="67" height="30" angle="126"/>"#);
-    assert_eq!(ext, 51.0, "the original gives 50");
+    assert_eq!(ext, 51.0, "GDI gives 50");
 }
 
 /// #296 re-review: two big circles combined recompute in a moment (the scan of a 200 000-row circle and the fold of

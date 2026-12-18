@@ -1,4 +1,4 @@
-//! Channel signal methods pinned to the decompiled original (ledger L6).
+//! Channel signal methods pinned by tests.
 
 use fvb_core::signal::*;
 use std::f64::consts::{PI, SQRT_2};
@@ -9,7 +9,7 @@ fn sine(n: usize, len: usize, amp_rms: f64, phase_deg: f64) -> Vec<f64> {
         .collect()
 }
 
-/// `N = rate / trunc(f)` with integer division (0x427062).
+/// `N = rate / trunc(f)` with integer division.
 #[test]
 fn samples_per_period_rule() {
     assert_eq!(samples_per_period(1000.0, 50.0), Some(20));
@@ -23,7 +23,7 @@ fn samples_per_period_rule() {
 }
 
 /// Phasors are RMS-scaled and sine-referenced at the newest sample: a sine
-/// of phase ψ at sample i reads X∠ψ(i) (FUN_00426fc0).
+/// of phase ψ at sample i reads X∠ψ(i).
 #[test]
 fn phasor_is_sine_referenced_at_the_newest_sample() {
     let n = 20;
@@ -39,7 +39,7 @@ fn phasor_is_sine_referenced_at_the_newest_sample() {
     }
 }
 
-/// `fault` = RMS of the one-period-lag second difference (FUN_00427670): zero
+/// `fault` = RMS of the one-period-lag second difference: zero
 /// for a steady sine, non-zero after an amplitude step, zero before 2N.
 #[test]
 fn fault_component_uses_a_one_period_lag() {
@@ -77,7 +77,7 @@ fn harmonic_magnitudes() {
 }
 
 /// Frequency-diagram spectrum over P periods: bin P is the fundamental, the
-/// harmonic-1 gain lands on bin 1 even then (0x426510 quirk).
+/// harmonic-1 gain lands on bin 1 even then (a quirk).
 #[test]
 fn spectrum_over_periods() {
     let n = 20;
@@ -95,12 +95,12 @@ fn spectrum_over_periods() {
     assert_eq!(phasor_at(&x, 57, n), ph[57]);
 }
 
-/// #72: every sin / cos of the DFT, the phasor and the harmonic is the original's runtime's, and the
-/// angle is formed as the original does (`0x426510`, `0x426240`: `j·(k·2π)/w`, the harmonic's
+/// #72: every sin / cos of the DFT, the phasor and the harmonic is the reference runtime's, and the
+/// angle is formed as `j·(k·2π)/w` (the harmonic's
 /// `k·2π` first, so it differs from `(j·k)·2π/w` for some k above 10). A flat window makes every
 /// harmonic rounding noise, so a single last-bit difference in an angle's sine shows in the result.
 #[test]
-fn dft_angles_and_trig_are_the_originals() {
+fn dft_angles_and_trig_are_the_reference() {
     use fvb_core::trig::{cos, sin};
     let tau = 2.0 * std::f64::consts::PI;
     let mut checked = 0;
@@ -135,10 +135,10 @@ fn dft_angles_and_trig_are_the_originals() {
     assert_eq!(phasor_at(&x, 79, 40), want);
 }
 
-/// #107: the operator `a` is (−0.5, √3·0.5) with the root taken by `sqrt` (`0x41d800`, `0x420650`), not the polar
+/// #107: the operator `a` is (−0.5, √3·0.5) with the root taken by `sqrt`, not the polar
 /// `1∠120°`, whose cosine and sine round differently.
 #[test]
-fn the_operator_a_is_the_originals_pair() {
+fn the_operator_a_is_the_sqrt_pair() {
     let a = fvb_core::signal::operator_a();
     assert_eq!((a.re.to_bits(), a.im.to_bits()), ((-0.5f64).to_bits(), (3f64.sqrt() * 0.5).to_bits()));
     let polar = num_complex::Complex64::from_polar(1.0, 120f64.to_radians());

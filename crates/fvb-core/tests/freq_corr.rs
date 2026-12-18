@@ -1,6 +1,6 @@
-//! Correction of computed values by a measured frequency (ledger L9.65):
-//! `0x4267e0` / `0x427450` / `0x426df0` / `0x427830`, the candidates and
-//! the selection of `0x42ebd0`.
+//! Correction of computed values by a measured frequency:
+//! the phasor / harmonic, rms, a0 and fault, the candidates and
+//! the selection.
 
 use fvb_core::analysis::Analysis;
 use fvb_core::comtrade::{self, Oscillogram};
@@ -116,7 +116,7 @@ fn candidates_selection_and_gate() {
     assert_ne!(a.phasors[3][k], b.phasors[3][k]);
 }
 
-/// The list follows the vector (`0x42ec10`): an extra candidate (a pasted
+/// The list follows the vector: an extra candidate (a pasted
 /// channel) in front of a file one comes first, a formula one after them;
 /// the selection is a number, so it now names another channel.
 #[test]

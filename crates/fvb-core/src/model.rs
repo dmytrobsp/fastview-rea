@@ -14,7 +14,7 @@ pub enum Dimension {
 }
 
 impl Dimension {
-    /// `Compare(dimension, L"DIF")` (case-sensitive, `0x4c3c28`): anything but
+    /// `Compare(dimension, L"DIF")` (case-sensitive): anything but
     /// exactly `DIF` — including `dif` — is the impedance plane.
     pub fn parse(s: &str) -> Dimension {
         if s == "DIF" {
@@ -31,9 +31,9 @@ impl Dimension {
 /// and its `type` is ignored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Combine {
-    /// No `type` attribute. The original leaves the mode uninitialised here
+    /// No `type` attribute. The mode would be left uninitialised here
     /// (undefined for a non-first figure; never occurs in the shipped
-    /// library); we union.
+    /// library); the figures are unioned.
     Base,
     /// `type="or"`: unioned with the region.
     Or,
@@ -41,12 +41,12 @@ pub enum Combine {
     And,
     /// `type="not"`: subtracted from the region (e.g. load-encroachment cutout).
     Not,
-    /// `type="xor"`: symmetric difference (accepted by the original's parser).
+    /// `type="xor"`: symmetric difference (accepted by the parser).
     Xor,
 }
 
 impl Combine {
-    /// Exact, case-sensitive compares (`CString::Compare`) in `FUN_0040c7e0`.
+    /// Exact, case-sensitive compares (`CString::Compare`).
     pub fn parse(s: Option<&str>) -> Combine {
         match s {
             Some("and") => Combine::And,
@@ -67,7 +67,7 @@ pub enum Mode {
 
 impl Mode {
     pub fn parse(s: Option<&str>) -> Mode {
-        // FUN_0040c7e0: mode is 1 only for exactly "on" (case-sensitive);
+        // Mode is 1 only for exactly "on" (case-sensitive);
         // anything else, including a missing attribute, is 0 (reset).
         if s == Some("on") {
             Mode::On
@@ -84,8 +84,8 @@ pub enum LineKind {
     Slope,
     /// `type="2"`: x = k*y + b (used for near-vertical boundaries).
     InverseSlope,
-    /// Any other `_wtoi(type)` value: the original places every vertex that
-    /// touches such a line at the origin.
+    /// Any other `_wtoi(type)` value: every vertex that
+    /// touches such a line is placed at the origin.
     Invalid,
 }
 
@@ -197,8 +197,8 @@ pub struct Characteristic {
     /// the id, so a record saved under one language's library opens under another's.
     pub id: String,
     pub dimension: Dimension,
-    /// The `dimension` attribute as written (`char+0x28`): the circle
-    /// diagram's scale test compares it with «Ohm» exactly (`0x4387d0`).
+    /// The `dimension` attribute as written: the circle
+    /// diagram's scale test compares it with «Ohm» exactly.
     pub dimension_text: String,
     pub parameters: Vec<Parameter>,
     pub vars: Vec<Var>,
@@ -223,7 +223,7 @@ pub struct Library {
 pub type Settings = HashMap<String, String>;
 
 impl Characteristic {
-    /// Build the variable map exactly as `FUN_00409260` does for one
+    /// Build the variable map for one
     /// characteristic: each parameter's current value text (the settings grid
     /// value, initially the `default` text) is evaluated as a formula against
     /// the parameters before it, then each `<var>` against everything before
@@ -255,7 +255,7 @@ impl Characteristic {
 }
 
 impl Library {
-    /// The library one diagram loads: `FUN_0040c7e0` with flag 0 (circle
+    /// The library one diagram loads: flag 0 (circle
     /// diagram) keeps characteristics whose dimension is not `DIF`, flag 1
     /// (differential diagram) keeps only `DIF` ones; blocks left without
     /// characteristics are dropped.
@@ -281,8 +281,8 @@ impl Library {
         }
     }
 
-    /// Append another library's blocks (the original loads every `*.fvb` next
-    /// to the executable into one list).
+    /// Append another library's blocks (every `*.fvb` next
+    /// to the executable is loaded into one list).
     pub fn extend(&mut self, other: Library) {
         self.blocks.extend(other.blocks);
     }

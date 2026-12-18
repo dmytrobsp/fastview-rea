@@ -1,5 +1,4 @@
-//! The original's in-house XML settings tree (`FUN_004aa220` node, reader
-//! `0x48e470`, serializer `0x48e1c0` / `0x4aa750`): an element has a tag,
+//! The in-house XML settings tree: an element has a tag,
 //! attributes kept in a map ordered by name and ordered children. The same
 //! tree is used by the per-record
 //! settings file (`.set`, see [`crate::recset`]).
@@ -25,7 +24,7 @@ impl Node {
         self.attrs.insert(k.into(), v.into());
     }
 
-    /// The attribute, or `default` when absent (`0x48da40`).
+    /// The attribute, or `default` when absent.
     pub fn get(&self, k: &str, default: &str) -> String {
         self.attrs.get(k).cloned().unwrap_or_else(|| default.into())
     }
@@ -47,7 +46,7 @@ impl Node {
         &mut self.children[i]
     }
 
-    /// `0x4aa750`: `<tag a="v" …/>` or `>` + children one tab deeper +
+    /// `<tag a="v" …/>` or `>` + children one tab deeper +
     /// `</tag>`; `& " < >` escaped in values; `\n` line ends.
     pub fn write(&self, indent: &str, out: &mut String) {
         out.push_str(indent);
@@ -76,13 +75,13 @@ impl Node {
         out
     }
 
-    /// The document as the original writes the file: a BOM, then UTF-16LE
+    /// The document as the file is written: a BOM, then UTF-16LE
     /// with every `\n` written as CR LF.
     pub fn to_file_bytes(&self) -> Vec<u8> {
         utf16le_crlf(&self.to_document())
     }
 
-    /// Parse a document's root element (`0x4aa220`: the declaration and
+    /// Parse a document's root element (the declaration and
     /// comments skipped; attribute values in double quotes).
     pub fn parse(xml: &str) -> Result<Node, String> {
         fn from_start(e: &BytesStart) -> Result<Node, String> {
@@ -126,13 +125,13 @@ impl Node {
     }
 }
 
-/// Attribute values are unescaped by four replacements in this order
-/// (`0x4aa400`), so `&amp;lt;` comes out as `<`.
+/// Attribute values are unescaped by four replacements in this order,
+/// so `&amp;lt;` comes out as `<`.
 pub fn unescape(v: &str) -> String {
     v.replace("&amp;", "&").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">")
 }
 
-/// A wide text file as the original's `_wfopen(…, "w, ccs=UTF-16LE")` writes
+/// A wide text file as `_wfopen(…, "w, ccs=UTF-16LE")` writes
 /// it: a BOM, then UTF-16LE with every `\n` written as CR LF.
 pub fn utf16le_crlf(text: &str) -> Vec<u8> {
     let mut out = vec![0xFF, 0xFE];

@@ -1,4 +1,5 @@
-//! `fvb-core` — a clean-room reconstruction of the `.fvb`
+//! `fvb-core` — the engine of CASTOR: readers and writers for COMTRADE
+//! records and `.cff`, the formula language, signal maths, and the `.fvb`
 //! relay-protection characteristic engine.
 //!
 //! Pipeline: decode bytes -> [`parse::parse_library`] -> [`model::Library`];

@@ -1,16 +1,15 @@
-//! «Добавить новую формулу» — the original's formula dialog (DIALOG 359,
-//! `AddFormulaDlg`, opened by «Добавить» of the formula-editor page,
-//! `0x486df0`). A tree of templates (`0x401c70`) on the left; selecting an
-//! item (TVN_SELCHANGED `0x403260` → `0x403280`) replaces the child form
+//! «Добавить новую формулу» — the formula dialog (`AddFormulaDlg`, opened by «Добавить» of the formula-editor page).
+//! A tree of templates on the left; selecting an
+//! item replaces the child form
 //! (`FormulaWnd`) hosted in the placeholder with the dialog named by the
 //! item's lParam — a group (lParam 0) shows no form and disables OK. On OK
-//! (`0x403530`) the channel name is checked (DDX `0x403180`, `0x4033a0`) and
-//! the form's fields are turned into one formula string (`0x4129e0`).
+//! the channel name is checked and
+//! the form's fields are turned into one formula string.
 //!
 //! Everything here is pure: the tree, the forms (labels and control ids, as
 //! in the dialog templates), the field kinds and defaults the form's
-//! `OnInitDialog` sets (`0x411f40`, `0x411c70`), the argument rules of
-//! `0x412700` and the formula templates of `0x4129e0`.
+//! `OnInitDialog` sets, the argument rules
+//! and the formula templates.
 
 use std::collections::BTreeMap;
 
@@ -28,7 +27,7 @@ pub const NO_PARAMS: &str = "formula-no-params";
 /// [`item_label`] makes the text to show, [`Sentinel::from_value`] recognises the token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sentinel {
-    /// First item of the 3Io / 3Ion lists (string 3299, `0x411c70`): the current is not counted (written as 0).
+    /// First item of the 3Io / 3Ion lists: the current is not counted (written as 0).
     NotCounted,
     /// First item of the 24 current lists of the differential forms (string 136): the current is not used (0).
     NotUsed,
@@ -63,7 +62,7 @@ impl Sentinel {
 }
 
 impl Sentinel {
-    /// The text a saved file carries for it, the same whatever the interface language: the original's own text, which
+    /// The text a saved file carries for it, the same whatever the interface language: its Russian text, which
     /// the old `.set` files hold (file syntax, not interface text).
     pub const fn file_text(self) -> &'static str {
         // not translated: file syntax
@@ -119,8 +118,7 @@ impl Label {
 
 use Label::{Key as K, Plain as P};
 
-/// Dialog id of the free-formula form, selected when the dialog opens
-/// (`0x401c10` → `0x403280(400)`).
+/// Dialog id of the free-formula form, selected when the dialog opens.
 pub const FREE_FORMULA: u16 = 400;
 
 /// Control ids shared by the forms (one id = one meaning in every form).
@@ -188,7 +186,7 @@ use Node::{Group, Leaf};
 
 const P_Q_S_PHASE: &[Node] = &[Leaf("ftree-active-p", 413), Leaf("ftree-reactive-q", 415), Leaf("ftree-apparent-s", 414)];
 
-/// The tree exactly as `0x401c70` inserts it (labels from the string table;
+/// The tree as it is inserted (labels from the string table;
 /// every group is inserted expanded, TVIS_EXPANDED).
 pub const TREE: &[Node] = &[
     Leaf("ftree-formula", FREE_FORMULA),
@@ -295,10 +293,10 @@ pub fn leaves() -> Vec<(&'static str, u16)> {
     out
 }
 
-/// What a control of a form is, with the initial state `0x411f40` gives it.
+/// What a control of a form is, with its initial state.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
-    /// A channel drop-down list (`0x411c70`): an optional leading item
+    /// A channel drop-down list: an optional leading item
     /// ([`Sentinel::NotCounted`] / [`Sentinel::NotUsed`]), the record's analog channels, then
     /// the computed channels; the default is selected when present.
     Channel { none: Option<Sentinel>, default: Option<&'static str> },
@@ -312,7 +310,7 @@ pub enum Kind {
     Check,
 }
 
-/// The kind of the control `id` (`0x411f40`).
+/// The kind of the control `id`.
 pub fn kind(id: u16) -> Kind {
     let ch = |default| Kind::Channel { none: None, default };
     match id {
@@ -450,7 +448,7 @@ pub fn form(dialog: u16) -> Option<Form> {
     Some(Form { dialog, fields })
 }
 
-/// Control ids whose text `0x412700` treats as a channel name.
+/// Control ids whose text is treated as a channel name.
 fn is_channel_field(id: u16) -> bool {
     matches!(
         id,
@@ -472,7 +470,7 @@ fn is_channel_field(id: u16) -> bool {
         || (0x831..=0x848).contains(&id)
 }
 
-/// One argument as `0x412700` reads it from control `id`. A channel name is
+/// One argument as it is read from control `id`. A channel name is
 /// wrapped in quotes unless it is a letter followed by letters and digits
 /// (an empty name becomes `""`). Any other field is passed as typed, except
 /// that a text of digits, blanks, '.' and ',' has its commas made dots.
@@ -493,7 +491,7 @@ pub fn arg(id: u16, text: &str) -> String {
 /// a list's selected item, an edit's text; a check box is "1" when checked.
 pub type Values = BTreeMap<u16, String>;
 
-/// `0x4129e0`: the formula built from form `dialog` with `values`; `None`
+/// The formula built from form `dialog` with `values`; `None`
 /// for a dialog id that is no form (a group). A sentinel left in a channel field that cannot take it is written in
 /// the interface language (`tr`) as the channel name, a formula text the program makes at this moment (design 6.4).
 pub fn build(dialog: u16, values: &Values, tr: Tr) -> Option<String> {
@@ -583,7 +581,7 @@ pub fn build(dialog: u16, values: &Values, tr: Tr) -> Option<String> {
         }
         540 => format!("Mod:(Zk: ({}))", join(&[UA, IA, I0, I0N, K0, RM, F0, XM, ITR])),
         541 => format!("Re:(Zk: ({}))", join(&[UA, IA, I0, I0N, K0, RM, F0, XM, ITR])),
-        // The original passes Km again in place of Фm here (0x413f69).
+        // Km is passed again in place of Фm here, as the saved formulas expect.
         542 => format!("Im:(Zk: ({}))", join(&[UA, IA, I0, I0N, K0, RM, F0, RM, ITR])),
         1069 => format!("Uncn: ({})", join(&[UOS, UF1, UF2, UNI, UNK])),
         _ => return None,
@@ -610,14 +608,14 @@ impl NameError {
     }
 }
 
-/// The DDX rule of the name control (`0x403180`): an empty text or one
+/// The DDX rule of the name control: an empty text or one
 /// starting with a digit fails (396, then `CDataExchange::Fail`).
 pub fn ddx_name_ok(text: &str) -> bool {
     !text.chars().next().is_none_or(|c| c.is_ascii_digit())
 }
 
-/// The OK-time name check: the DDX rule (`0x403180`: empty or a leading
-/// digit → 396), then `0x4033a0` (leading non-letter → 396; equal, case
+/// The OK-time name check: the DDX rule (empty or a leading
+/// digit → 396), then the name rule (leading non-letter → 396; equal, case
 /// sensitively, to a record channel or another formula → 473).
 pub fn check_name(name: &str, taken: &[&str]) -> Result<(), NameError> {
     if !name.chars().next().is_some_and(char::is_alphabetic) {
@@ -629,7 +627,7 @@ pub fn check_name(name: &str, taken: &[&str]) -> Result<(), NameError> {
     Ok(())
 }
 
-/// The name «Добавить» proposes (`0x486df0`): `base` (the interface language's «Канал») and a number one more than
+/// The name «Добавить» proposes: `base` (the interface language's «Канал») and a number one more than
 /// the largest trailing number of the existing formula names (at least 1).
 pub fn default_name(existing: &[&str], base: &str) -> String {
     let next = existing
@@ -642,8 +640,8 @@ pub fn default_name(existing: &[&str], base: &str) -> String {
     format!("{base}{next}")
 }
 
-/// The items of a channel list and the one initially selected
-/// (`0x411c70`): the leading item, then `channels`; the default is looked up
+/// The items of a channel list and the one initially selected:
+/// the leading item, then `channels`; the default is looked up
 /// case-insensitively (CB_FINDSTRINGEXACT); a missing default of a list
 /// without a leading item inserts [`Sentinel::NoChannel`] at the top and selects it.
 pub fn channel_items(kind: Kind, channels: &[String]) -> (Vec<String>, usize) {
