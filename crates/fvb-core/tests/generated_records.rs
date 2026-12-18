@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 
 /// The fixtures are compiled into the test executable and written to a folder of the system's temporary
 /// directory on first use (a file already there with the same bytes is left alone), so that an executable
-/// cross-built on one machine (a Windows test executable run on a clone) runs as it is: no path of the
+/// cross-built on one machine (a Windows test executable run on another machine) runs as it is: no path of the
 /// build machine is looked up at run time.
 const FIXTURES: &[(&str, &str, &[u8])] = &[
     ("a", "a.cfg", include_bytes!("data/generated/a/a.cfg")),

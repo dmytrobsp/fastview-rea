@@ -80,8 +80,8 @@ fn load(tag: &str, cfg: &[u8]) -> comtrade::Oscillogram {
     comtrade::load_with(record(tag, cfg).cfg(), Encoding::Cp1251).unwrap()
 }
 
-/// A BOM fixes the `.cfg` as UTF-8 whatever the program encoding (the
-/// original widens through `Display Encoding`, 1251 by default, and shows
+/// A BOM fixes the `.cfg` as UTF-8 whatever the program encoding (otherwise
+/// a `.cfg` is widened through `Display Encoding`, 1251 by default, and shows
 /// mojibake with «п»ї» before the station); the BOM is not part of the
 /// station; the exporter's U+FFFD stays in its name.
 #[test]
@@ -112,14 +112,14 @@ fn a_bomless_2013_cfg_in_utf8_is_utf8_others_keep_the_program_encoding() {
     assert_eq!((rec.station.as_str(), rec.text_enc, rec.text_bom), ("Підстанція Тест", Some(Encoding::Utf8), false));
     let rec = load("plain1999", cfg("1999").as_bytes());
     assert_eq!(rec.text_enc, None);
-    assert_eq!(rec.station, comtrade::decode_bytes("Підстанція Тест".as_bytes(), Encoding::Cp1251), "1251 as the original reads it");
+    assert_eq!(rec.station, comtrade::decode_bytes("Підстанція Тест".as_bytes(), Encoding::Cp1251), "1251 by default");
     let text = cfg("2013").replace('\u{FFFD}', "?");
     let rec = load("cp1251", &comtrade::encode_text(&text, Encoding::Cp1251));
     assert_eq!((rec.analog[0].id.as_str(), rec.text_enc), ("Струм фази А", None));
     // Arrows and mathematical operators are plausible (U+2190–U+22FF).
     let rec = load("maths2013", cfg("2013").replacen("Струм фази А", "Uл−√3∠∆", 1).as_bytes());
     assert_eq!((rec.analog[0].id.as_str(), rec.text_enc), ("Uл−√3∠∆", Some(Encoding::Utf8)));
-    // Windows' best fit to 1251, as the original's narrowing shows it (VM).
+    // Windows' best fit to 1251, as the narrowing shows it.
     let fit: String = "√─äÃ∆−".chars().map(comtrade::best_fit_1251).collect();
     assert_eq!(fit, "v-aA∆−", "∆ and − have no fit: «?» once narrowed");
     // Plain ASCII fixes nothing either.
@@ -132,7 +132,7 @@ fn a_bomless_2013_cfg_in_utf8_is_utf8_others_keep_the_program_encoding() {
 }
 
 /// The 2013 lines: the multiplier, `time_code,local_code` (the local stamp
-/// adds the offset), `tmq_code,leapsec` ignored as in the original.
+/// adds the offset), `tmq_code,leapsec` ignored.
 #[test]
 fn the_2013_time_lines() {
     let rec = load("time", &with_bom(&cfg("2013")));
@@ -146,8 +146,8 @@ fn the_2013_time_lines() {
 }
 
 /// Float samples over the whole float32 range with `a` ≈ 1e‑37: the value
-/// is `m·a·x + b` in f64 (`0x451904`) — a few tens of volts here; the cfg's
-/// min / max (±3.4·10³⁸) are not used; the ADC code (`0x422250`) gives
+/// is `m·a·x + b` in f64 — a few tens of volts here; the cfg's
+/// min / max (±3.4·10³⁸) are not used; the ADC code gives
 /// the raw sample back, `m` included, however small `a`.
 #[test]
 fn float32_range_samples_with_tiny_scale_factors() {
@@ -165,7 +165,7 @@ fn float32_range_samples_with_tiny_scale_factors() {
             assert!((code - x.round()).abs() <= 1e-9 * x.abs().max(1.0), "{} {code} {x}", c.id);
         }
     }
-    // The original's rounding: down unless at least half-way.
+    // Rounds down unless at least half-way.
     let mut c = ia.clone();
     (c.a, c.b, c.unit_mult) = (1.0, 0.0, 1.0);
     assert_eq!([c.adc_code(-2.5), c.adc_code(2.5), c.adc_code(-2.6)], [-2.0, 3.0, -3.0]);
@@ -173,8 +173,8 @@ fn float32_range_samples_with_tiny_scale_factors() {
 }
 
 /// Codes beyond ±2³¹ are written whole to an ASCII `.dat`; a `.cff` (its
-/// data always binary int32) saturates them — the class of loss the
-/// original has there too (it writes −2147483648 for every one).
+/// data always binary int32) saturates them — the class of loss a
+/// 32-bit integer has there too (it writes −2147483648 for every one).
 #[test]
 fn float32_range_codes_in_the_ascii_and_binary_writers() {
     let rec = load("wcodes", &with_bom(&cfg("2013")));
@@ -245,8 +245,8 @@ fn a_utf8_record_saves_and_reads_back_as_utf8() {
     let sections = CffSections { hdr: Some(HDR.into()), ..Default::default() };
     let file = comtrade::write_cff(&rec, &sections, Encoding::Utf8).unwrap();
     assert!(file.starts_with(b"\xEF\xBB\xBF--- file type: CFG ---\r\n"));
-    // (Its data are int32 rows under the «ASCII» line, as the original
-    // writes them: only the text part is read back here.)
+    // (Its data are int32 rows under the «ASCII» line:
+    // only the text part is read back here.)
     let nul = file.iter().position(|b| *b == 0).unwrap();
     let text = comtrade::cfg_utf8(&file[..nul], true).expect("all UTF-8");
     assert!(text.starts_with("--- file type: CFG ---\r\nПідстанція Тест,Реєстратор 1,2013\r\n4,2A,2D\r\n1,Струм фази А,А,,кА,"), "{text}");

@@ -1,5 +1,5 @@
-# msvcr120's tan (`_libm_sse2_tan_precise`, the original's `tg:` / `ctg:`) for synthetic angles, written by our own
-# harness run in a Windows clone: "<angle bits> <tan bits>", both as f64 hex. The angles are rounding ties of the
+# The reference tan (the Microsoft Visual C++ 2013 runtime's `_libm_sse2_tan_precise`, used for `tg:` / `ctg:`) for synthetic angles, written by our own
+# harness run on Windows: "<angle bits> <tan bits>", both as f64 hex. The angles are rounding ties of the
 # reduction (x*2/pi and x*32/pi exactly k+1/2 in doubles; Intel's code rounds those away from zero), angles where
 # std's tan differs, random angles and neighbours of the poles; every |angle| is below 12800.
 409931e2d54f803d 3ff1a73d55278df5

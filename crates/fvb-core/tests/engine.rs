@@ -38,7 +38,7 @@ fn power_operator() {
     let c = Context::new();
     assert_relative_eq!(eval_str("3^2", &c).unwrap(), 9.0);
     assert_relative_eq!(eval_str("2*3^2", &c).unwrap(), 18.0); // ^ tighter than *
-    // Unary minus binds tighter than ^ in the original (0x419f20/0x419fc0).
+    // Unary minus binds tighter than ^.
     assert_relative_eq!(eval_str("-2^2", &c).unwrap(), 4.0);
     // The library idiom: radius = sqrt(xc^2 + p^2)
     assert_relative_eq!(

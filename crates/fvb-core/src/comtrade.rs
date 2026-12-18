@@ -1,10 +1,8 @@
-//! COMTRADE (IEEE C37.111) oscillogram reader — the open interchange format the
-//! original's `OscillHelper::ComtradeConverter` produces from the native `.sto`.
+//! COMTRADE (IEEE C37.111) oscillogram reader and writer, the open interchange format.
 //!
 //! Supports the 1991 and 1999 revisions (and the common 2013 layout) with the
-//! data-file types the original accepts — exactly `ASCII`, `BINARY` (int16) and
-//! `binary32` — plus the single-file `.cff` container (ledger L3,
-//! `docs/original/specs/formats.md`).
+//! data-file types accepted: exactly `ASCII`, `BINARY` (int16) and
+//! `binary32`, plus the single-file `.cff` container.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -17,16 +15,16 @@ pub enum ComtradeError {
     Cfg(usize, String),
     #[error("malformed .dat: {0}")]
     Dat(String),
-    /// String 330 — the original's "invalid file format" (unknown data file
+    /// The `error-bad-file-format` message (unknown data file
     /// type, a `.cff` without CFG or DAT section).
     #[error("invalid file format")]
     Format,
-    /// String 330 with its detail: the `.cfg` loader's check that the data
-    /// gave samples (`0x450bc1`), the detail the record's path less its
-    /// extension (`0x44c710`) — for a `.cff` its unpacked copy's.
+    /// The same message with its detail: the `.cfg` loader's check that the data
+    /// gave samples, the detail the record's path less its
+    /// extension — for a `.cff` its unpacked copy's.
     #[error("invalid file format")]
     FormatAt(String),
-    /// An original exception object's own text, shown alone (`0x4186a0`): the
+    /// An error's own text, shown alone: the
     /// `.sto` open's messages carry no " - <file>" detail.
     #[error("{0}")]
     Plain(String),
@@ -34,7 +32,7 @@ pub enum ComtradeError {
 
 impl ComtradeError {
     /// The text for the screen in the interface language, where the error has one of its own (`error-bad-file-format`
-    /// for string 330); `None` for the technical ones (`Io`, `Cfg`, `Dat`, `Plain`, whose text is shown as it is).
+    /// for [`ComtradeError::Format`] and [`ComtradeError::FormatAt`]); `None` for the technical ones (`Io`, `Cfg`, `Dat`, `Plain`, whose text is shown as it is).
     pub fn text(&self, tr: crate::Tr) -> Option<String> {
         match self {
             ComtradeError::Format | ComtradeError::FormatAt(_) => Some(tr("error-bad-file-format")),
@@ -56,55 +54,55 @@ pub struct AnalogChannel {
     pub index: u32,
     pub id: String,
     pub phase: String,
-    /// The COMTRADE `ccbm` field (`ch+0x74`).
+    /// The COMTRADE `ccbm` field.
     pub ccbm: String,
-    /// The canonical unit (`ch+0x7c`, [`crate::units::normalize`]): "A" for
+    /// The canonical unit ([`crate::units::normalize`]): "A" for
     /// a file's «кА»; what every unit test and readout uses.
     pub unit: String,
-    /// The unit as written in the file (`ch+0x78`), saved back as is.
+    /// The unit as written in the file, saved back as is.
     pub raw_unit: String,
-    /// The unit's SI-prefix multiplier, folded into `samples` (`ch+0x98`).
+    /// The unit's SI-prefix multiplier, folded into `samples`.
     pub unit_mult: f64,
-    /// The unit ended in «/с» or "/s" (`ch+0x154`): shown with «/с».
+    /// The unit ended in «/с» or "/s": shown with «/с».
     pub per_second: bool,
     pub a: f64,
     pub b: f64,
-    /// The skew field (`ch+0xc8`), written back with `%g`.
+    /// The skew field, written back with `%g`.
     pub skew: f64,
     pub primary: f64,
     pub secondary: f64,
-    /// The primary / secondary tokens as read (`ch+0x80` / `ch+0x84`): the
+    /// The primary / secondary tokens as read: the
     /// writer copies them; empty when the record had none (then `%f`).
     pub primary_tok: String,
     pub secondary_tok: String,
     /// `true` if the stored channel is already a primary value (`PS` = 'P').
     pub is_primary: bool,
     pub samples: Vec<f64>,
-    /// The channel's own frequency per sample (ch+0x50): empty for a
+    /// The channel's own frequency per sample: empty for a
     /// file's channel; a pasted one's `net_frequency`, a merged one's
-    /// resampled (`0x47e4b5`).
+    /// resampled.
     pub own_freq: Vec<f64>,
     /// Which build of [`Self::own_freq`] this is: a fresh number from [`next_freq_gen`] wherever the vector is
     /// assigned. The per-frame change watch of the settings stands it in for the vector's text (#322).
     pub own_freq_gen: u64,
-    /// The channel's own sample rate (`ch+0x108`): 0 for a channel of the
-    /// file; «Объединить» (`0x47d990`) gives every channel present the merged
+    /// The channel's own sample rate: 0 for a channel of the
+    /// file; «Объединить» gives every channel present the merged
     /// rate R. The rate dialog and the settings load leave it alone.
     pub own_rate: f64,
 }
 
 impl AnalogChannel {
-    /// The unit as the readouts show it (`0x42bc50`).
+    /// The unit as the readouts show it.
     pub fn shown_unit(&self) -> crate::units::Shown {
         crate::units::Shown::file(&self.unit, self.per_second)
     }
 
-    /// The ADC code of a stored value (`0x422250`): `(v − b) / (m·a)`, the
-    /// unit multiplier `m` with `a` — the raw sample back —, rounded as
-    /// `0x411bf0` (down unless at least half-way), whatever the size of
-    /// `a` (a 2013 export's float samples have `a` ≈ 1e‑37). The original
-    /// then truncates to a 32-bit int, which a code beyond ±2³¹ (those
-    /// float samples) turns into −2147483648; ours keeps the code whole,
+    /// The ADC code of a stored value: `(v − b) / (m·a)`, the
+    /// unit multiplier `m` with `a` — the raw sample back —, rounded by
+    /// the half-way-down rounding (down unless at least half-way), whatever the size of
+    /// `a` (a 2013 export's float samples have `a` ≈ 1e‑37). A 32-bit int
+    /// would truncate it: a code beyond ±2³¹ (those
+    /// float samples) turns into −2147483648; here the code is kept whole,
     /// as its ASCII writer does (a binary one saturates it to 32 bits). A
     /// zero divisor gives the value back.
     pub fn adc_code(&self, v: f64) -> f64 {
@@ -131,11 +129,11 @@ pub struct DigitalChannel {
     pub index: u32,
     pub id: String,
     pub phase: String,
-    /// The normal state as read (`ch+0x104`), written back as is.
+    /// The normal state as read, written back as is.
     pub normal: i32,
     pub samples: Vec<bool>,
-    /// The channel's own sample rate (`ch+0x108`), as an analog channel's:
-    /// 0 for a file's channel, R after «Объединить» (`0x47d990`).
+    /// The channel's own sample rate, as an analog channel's:
+    /// 0 for a file's channel, R after «Объединить».
     pub own_rate: f64,
 }
 
@@ -147,7 +145,7 @@ pub struct Oscillogram {
     /// Line 1's revision token as read ("" when absent): the writer adds it,
     /// the primary / secondary fields and the multiplier line only when set.
     pub rev_text: String,
-    /// The data-file format line as read (`doc+0x25c`): "ASCII" writes an
+    /// The data-file format line as read: "ASCII" writes an
     /// ASCII `.dat`, anything else a binary one.
     pub format: String,
     pub line_freq: f64,
@@ -158,30 +156,30 @@ pub struct Oscillogram {
     pub digital: Vec<DigitalChannel>,
     /// Nominal samples-per-second of the first rate section (for DFT windowing).
     pub sample_rate: f64,
-    /// Gain applied to the fundamental by `fourie:` (`rec+0x278`): 1 for
+    /// Gain applied to the fundamental by `fourie:`: 1 for
     /// COMTRADE (the OSC2 reader that set it is gone, #59).
     pub harmonic1_gain: f64,
-    /// The record's time stamps as the `.cfg` writes them (the loader
-    /// `0x450e70` keeps the four tokens: `doc+0x24c` start date, `+0x250`
-    /// start time, `+0x254` trigger date, `+0x258` trigger time).
+    /// The record's time stamps as the `.cfg` writes them (the four tokens are
+    /// kept: start date,
+    /// start time, trigger date, trigger time).
     pub stamps: Stamps,
-    /// The sample-rate segments (`rec+0x1f0`): the rate and `end`, the
+    /// The sample-rate segments: the rate and `end`, the
     /// 0-based index of the next run's first sample (COMTRADE's endsamp,
-    /// the original's OSC2 block × samples per block, which we no longer read).
+    /// as an OSC2 block × samples per block, which we no longer read).
     pub rate_segs: Vec<(f64, usize)>,
-    /// The record's integer rate (`rec+0x228`, `0x453db0`).
+    /// The record's integer rate.
     pub rate_r: f64,
-    /// The `.cfg`'s time multiplier (`rec+0x230`; 1 elsewhere).
+    /// The `.cfg`'s time multiplier (1 elsewhere).
     pub time_mult: f64,
-    /// The per-sample nominal frequency (`rec+0x1fc`, built by
+    /// The per-sample nominal frequency (built by
     /// [`nominal_track`]): what `frequency:` and the clipboard's
     /// `net_frequency` read.
     pub freq_track: Vec<f64>,
-    /// The trigger's sample (`doc+0x214`): pre-trigger blocks × samples per
-    /// block for `.osc` (`0x452d89`; not read any more, #59), 0 for COMTRADE and after a `.cfg` /
-    /// `.cff` Save-As (`0x44d6c5`, `0x44daaa`).
+    /// The trigger's sample: pre-trigger blocks × samples per
+    /// block for `.osc` (not read any more, #59), 0 for COMTRADE and after a `.cfg` /
+    /// `.cff` Save-As.
     pub trigger_sample: usize,
-    /// «Частота для коррекции расчётных значений» (`rec+0x874`): 0 none,
+    /// «Частота для коррекции расчётных значений»: 0 none,
     /// k the k-th entry of [`crate::freqcorr::candidate_names`].
     pub freq_sel: i32,
     /// Frequency candidates that are not file channels (formula and pasted
@@ -198,8 +196,8 @@ pub struct Oscillogram {
 }
 
 /// A frequency candidate outside the file's channels: a formula channel
-/// (inserted after the analog channels, `0x42ea36`) or a pasted one
-/// (before the first selected analog channel, else after them, `0x45ad77`).
+/// (inserted after the analog channels) or a pasted one
+/// (before the first selected analog channel, else after them).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExtraFreq {
     pub name: String,
@@ -213,7 +211,7 @@ pub struct ExtraFreq {
 }
 
 /// The two `.cfg` time-stamp lines, token by token, and the COMTRADE 2013
-/// `time_code,local_code` line (`local_code` = `doc+0x264`).
+/// `time_code,local_code` line.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Stamps {
     pub start_date: String,
@@ -229,8 +227,8 @@ impl Oscillogram {
         self.time.len()
     }
 
-    /// Samples per nominal period for DFT windows: rec+0x228 div trunc(f)
-    /// (`0x42734b` and every signal function, L9.142 — the integer rate,
+    /// Samples per nominal period for DFT windows: the integer rate div trunc(f)
+    /// (for every signal function: the integer rate,
     /// not the first rate line); estimated from the time axis if unknown.
     pub fn int_rate_hz(&self) -> f64 {
         if self.rate_r != 0.0 {
@@ -240,9 +238,9 @@ impl Oscillogram {
         }
     }
 
-    /// The window of a channel's statistics and phasors (`0x428490`, every
-    /// signal function, L9.142): round(own rate / 50) for a channel with an
-    /// own rate (`ch+0x108`, a fixed 50), else the record's
+    /// The window of a channel's statistics and phasors (every
+    /// signal function): round(own rate / 50) for a channel with an
+    /// own rate (a fixed 50), else the record's
     /// [`Oscillogram::samples_per_cycle`].
     pub fn period_of(&self, own_rate: f64) -> usize {
         if own_rate != 0.0 {
@@ -283,9 +281,9 @@ impl Oscillogram {
     }
 }
 
-/// Loading progress shared with the «Загрузка» dialog (DIALOG 492): the
-/// document's position `+0x82c`, total `+0x830` and cancel flag `+0x838`,
-/// plain 32-bit counters as in the original (ledger L9.31).
+/// Loading progress shared with the «Загрузка» dialog: the
+/// document's position, total and cancel flag,
+/// plain 32-bit counters.
 #[derive(Debug, Default)]
 pub struct Progress {
     pub pos: AtomicU32,
@@ -294,7 +292,7 @@ pub struct Progress {
 }
 
 impl Progress {
-    /// What the dialog's 500 ms timer shows (`0x471870`):
+    /// What the dialog's 500 ms timer shows:
     /// `((pos·100) mod 2³²) / total`, 0 with no total, clamped to 100 by the
     /// progress control.
     pub fn percent(&self) -> u32 {
@@ -318,8 +316,8 @@ impl Progress {
         self.pos.store(self.total.load(Ordering::Relaxed).wrapping_sub(remaining as u32), Ordering::Relaxed);
     }
 
-    /// The recompute phase's counter (`0x428490`, `0x428809`): the original adds `step` per sample of every analog
-    /// channel while its values are rebuilt. This is that `step` = ⌊T / (N·C)⌋ (`0x450c17`), N the first channel's
+    /// The recompute phase's counter: `step` is added per sample of every analog
+    /// channel while its values are rebuilt. This is that `step` = ⌊T / (N·C)⌋, N the first channel's
     /// samples, C all analog + digital channels; 0 when N·C is 0.
     pub fn step_per_sample(&self, rec: &Oscillogram) -> u32 {
         let n = rec.analog.first().map(|c| c.samples.len()).or_else(|| rec.digital.first().map(|c| c.samples.len())).unwrap_or(0);
@@ -336,7 +334,7 @@ impl Progress {
         rec.analog.iter().map(|ch| step.wrapping_mul(ch.samples.len() as u32)).collect()
     }
 
-    /// Add `by` to the position (wrapping, as the original's 32-bit counter).
+    /// Add `by` to the position (wrapping, as a 32-bit counter does).
     pub fn advance(&self, by: u32) {
         self.pos.fetch_add(by, Ordering::Relaxed);
     }
@@ -349,7 +347,7 @@ pub fn load(path: impl AsRef<Path>) -> Result<Oscillogram, ComtradeError> {
 }
 
 /// Load a COMTRADE record, decoding the `.cfg` with a specific text encoding
-/// (the original's program-settings dialog lets the user choose it).
+/// (the program-settings dialog lets the user choose it).
 pub fn load_with(path: impl AsRef<Path>, enc: Encoding) -> Result<Oscillogram, ComtradeError> {
     load_progress(path, enc, None)
 }
@@ -358,7 +356,7 @@ pub fn load_with(path: impl AsRef<Path>, enc: Encoding) -> Result<Oscillogram, C
 /// readers at their next poll (the result is then to be discarded).
 pub fn load_progress(path: impl AsRef<Path>, enc: Encoding, prog: Option<&Progress>) -> Result<Oscillogram, ComtradeError> {
     let path = path.as_ref();
-    // 0x44ee70: the last four characters, lowercased, choose the reader.
+    // The last four characters, lowercased, choose the reader.
     let name = path.to_string_lossy();
     let ext: String = name.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<String>().to_lowercase();
     if ext == ".cff" {
@@ -383,8 +381,7 @@ pub fn load_progress(path: impl AsRef<Path>, enc: Encoding, prog: Option<&Progre
     Ok(rec)
 }
 
-/// The `.cfg` / `.dat` bytes the save writes (`0x44dfa0`, the analog line
-/// `0x425530`, the ASCII data `0x44e680`, the binary data `0x44e920`): a
+/// The `.cfg` / `.dat` bytes the save writes: a
 /// narrow text stream with default formatting (doubles as `%g`), CR LF line
 /// ends, the names in the thread code page (cp1251 on a Russian system).
 /// Line 1 is the station, `,device` when not empty and `,rev` when the
@@ -398,7 +395,7 @@ pub fn load_progress(path: impl AsRef<Path>, enc: Encoding, prog: Option<&Progre
 /// The data file follows the format line: exactly "ASCII" writes rows
 /// `n,µs` then `, value` per channel; anything else binary records.
 /// The record keeps its texts as the bytes read, the station, recorder and
-/// channel names shown through the record's code page (`0x4543e0`): so
+/// channel names shown through the record's code page: so
 /// those go out in `names` (the record's code page), the rest in cp1251.
 /// A record read as UTF-8 by [`cfg_utf8`] (ours only) whose names still go
 /// out in UTF-8 is written all in UTF-8, with the BOM it came with, so it
@@ -417,7 +414,7 @@ pub struct Numbers {
 }
 
 /// [`write`] with the channels' numbers given: channels left out of the
-/// record still count in the original's numbering (VM).
+/// record still count in the numbering.
 pub fn write_numbered(osc: &Oscillogram, names: Encoding, nums: &Numbers) -> (Vec<u8>, Vec<u8>) {
     let (cfg, dat) = write_rows(osc, names, nums, osc.format != "ASCII");
     let bom = if utf8_file(osc, names) && needs_bom(osc, &cfg, false) { UTF8_BOM } else { b"" };
@@ -462,7 +459,7 @@ fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, binary: bool) 
     cfg.push_str(&format!("{},{}A,{}D\r\n", na + nd, na, nd));
     let raw = |ch: &AnalogChannel, v: f64| round_fv((v - ch.b) / (ch.unit_mult * ch.a));
     for (i, ch) in osc.analog.iter().enumerate() {
-        // `0x411bf0` over the stored values, from ±DBL_MAX.
+        // Half-way-down rounding over the stored values, from ±DBL_MAX.
         let (lo, hi) = ch.samples.iter().fold((f64::MAX, f64::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
         let ext = |v: f64| if ch.samples.is_empty() { 0.0 } else { round_fv((v - ch.b) / ch.a) };
         cfg.push_str(&format!(
@@ -501,7 +498,7 @@ fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, binary: bool) 
         for k in 0..n {
             text.push_str(&format!("{},{}", k + 1, us(k)));
             for ch in &osc.analog {
-                // An integer: a value rounding to −0 is written «0» (VM).
+                // An integer: a value rounding to −0 is written «0».
                 text.push_str(&format!(", {}", ch.samples.get(k).map_or(0.0, |&v| raw(ch, v)) + 0.0));
             }
             for ch in &osc.digital {
@@ -546,7 +543,7 @@ fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, binary: bool) 
 }
 
 /// Parse from in-memory cfg text + dat bytes (used by tests and the `.cff` path).
-/// The tokenizer's integer (`0x477130`): blanks skipped, then decimal
+/// The tokenizer's integer: blanks skipped, then decimal
 /// digits into a wrapping 32-bit int, every '-' among them flipping the
 /// sign; any other character ('+' and '.' too) ends the number.
 pub fn read_int(s: &str) -> i32 {
@@ -589,7 +586,7 @@ fn find_from(hay: &str, needle: &str, from: usize) -> Option<usize> {
     hay.get(from..).and_then(|h| h.find(needle)).map(|i| i + from)
 }
 
-/// One text section of a `.cff` as the original extracts it (`0x44fe30`):
+/// One text section of a `.cff` as it is extracted:
 /// content starts two characters after the first CRLF following the marker
 /// (index 1 if there is none) and runs to the next `--- file type:`; with no
 /// later marker it is empty. `None` if the marker is absent.
@@ -602,21 +599,21 @@ fn cff_section(text: &str, kind: &str) -> Option<String> {
     })
 }
 
-/// Read a single-file COMTRADE (`.cff`) the way the original does
-/// (`0x44fe30`, ledger L3): text sections from the file decoded up to its
+/// Read a single-file COMTRADE (`.cff`):
+/// text sections from the file decoded up to its
 /// first NUL byte; the DAT payload located on the raw bytes — the byte count
 /// is the first run of digits on the first line containing
 /// `--- file type: DAT`, and the payload starts **one byte after** that
 /// line's terminator: the line reader consumes the terminator (CR or LF) and
 /// the caller steps over one more byte — so a CRLF file's payload is exact and
-/// an LF-only file loses its first byte (`0x476f30`, `0x4771f0`, `0x450284`;
-/// a clone run reading a binary `.cff` aligned). Missing CFG or DAT → error 330.
+/// an LF-only file loses its first byte (a binary `.cff` read
+/// this way stays aligned). Missing CFG or DAT → [`ComtradeError::Format`].
 pub fn parse_cff(bytes: &[u8], enc: Encoding) -> Result<(Oscillogram, CffSections), ComtradeError> {
     parse_cff_progress(bytes, enc, None)
 }
 
-/// [`parse_cff`] reporting progress: none while the container is split
-/// (`0x44fe30`), then the inner `.cfg` rule over the DAT part.
+/// [`parse_cff`] reporting progress: none while the container is split,
+/// then the inner `.cfg` rule over the DAT part.
 pub fn parse_cff_progress(bytes: &[u8], enc: Encoding, prog: Option<&Progress>) -> Result<(Oscillogram, CffSections), ComtradeError> {
     let nul = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
     let (text, utf8) = match cfg_utf8(&bytes[..nul], true) {
@@ -667,12 +664,11 @@ pub fn parse_cff_progress(bytes: &[u8], enc: Encoding, prog: Option<&Progress>) 
     Ok((rec, sections))
 }
 
-/// The `.cfg` loader's check after the data (`0x450bc1`): no analog
+/// The `.cfg` loader's check after the data: no analog
 /// channel, or none of the first one's samples read — an empty data file,
 /// or a load cancelled before its first line or record (the readers poll
-/// the cancel before each, the `.cff` split never) — is string 330.
-/// (The original takes the first analog channel without bit 14 at `+0x60`,
-/// `0x431020`; the bit is not modelled: the first.)
+/// the cancel before each, the `.cff` split never) — is [`ComtradeError::FormatAt`].
+/// (The first analog channel is taken; the channel flag that could skip one is not modelled.)
 fn check_samples(rec: &Oscillogram, detail: impl FnOnce() -> String) -> Result<(), ComtradeError> {
     if rec.analog.first().is_none_or(|a| a.samples.is_empty()) {
         return Err(ComtradeError::FormatAt(detail()));
@@ -680,15 +676,15 @@ fn check_samples(rec: &Oscillogram, detail: impl FnOnce() -> String) -> Result<(
     Ok(())
 }
 
-/// Where the original unpacks a `.cff` (`0x44fe30`): `tmp_cfg` in a
-/// `castor_<hex>` folder under the temporary folder (the original's own folder name is not reproduced), named from the
-/// clock (the hex's form INFERRED).
+/// Where a `.cff` is unpacked: `tmp_cfg` in a
+/// `castor_<hex>` folder under the temporary folder (named from the
+/// clock; the hex's form INFERRED).
 fn cff_temp_base() -> String {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() / 100 + 116_444_736_000_000_000);
     std::env::temp_dir().join(format!("castor_{t:X}")).join("tmp_cfg").to_string_lossy().into_owned()
 }
 
-/// Encode text as CP1251 (the original writes every text section in it).
+/// Encode text as CP1251 (every text section is written in it).
 fn to_cp1251(text: &str) -> Vec<u8> {
     text.chars()
         .map(|c| {
@@ -711,7 +707,7 @@ impl CffRevisionError {
     pub const KEY: &'static str = "error-cff-revision";
 }
 
-/// Write a single-file COMTRADE (`0x44d0f0`): only records of revision ≥ 2013;
+/// Write a single-file COMTRADE: only records of revision ≥ 2013;
 /// `--- file type: CFG ---` + the cfg (CRLF lines), then the HDR, INF, SET
 /// sections that came with the record, then `--- file type: DAT BINARY: n---`
 /// and the data bytes. Text in CP1251 (all UTF-8, BOM as read, for a
@@ -726,7 +722,7 @@ pub fn write_cff_numbered(osc: &Oscillogram, sections: &CffSections, names: Enco
         return Err(CffRevisionError);
     }
     // The `.cfg` writer's bytes (cp1251, CR LF, the revision and format
-    // line as read); the data binary whatever that line says (VM: an
+    // line as read); the data binary whatever that line says (an
     // «ASCII» record saved as `.cff` has int32 rows).
     let (cfg, dat) = write_rows(osc, names, nums, true);
     let utf8 = utf8_file(osc, names);
@@ -746,7 +742,7 @@ pub fn write_cff_numbered(osc: &Oscillogram, sections: &CffSections, names: Enco
     Ok(out)
 }
 
-/// The original's rounding (`FUN_00411bf0`): floor unless at least half-way.
+/// Rounds down unless at least half-way (floor of x + ½ only from half).
 pub(crate) fn round_fv(x: f64) -> f64 {
     let f = x.floor();
     if (f - x).abs() >= 0.5 {
@@ -756,13 +752,13 @@ pub(crate) fn round_fv(x: f64) -> f64 {
     }
 }
 
-/// `0x453db0` without the snap: round(R/f)·round(f), both truncated to
+/// The integer rate without the snap: round(R/f)·round(f), both truncated to
 /// integers.
 pub fn int_rate(fs: f64, fnom: f64) -> f64 {
     ((round_fv(fs / fnom) as i32).wrapping_mul(round_fv(fnom) as i32)) as f64
 }
 
-/// The record's nominal-frequency track (`0x454960`): `old` resized to `n`
+/// The record's nominal-frequency track: `old` resized to `n`
 /// (old values kept, new ones 0); then from sample 0 each sample gets its
 /// segment's rate ÷ X · f, X = [`int_rate`](R, f), moving to the next
 /// segment after the sample whose index is the segment's `end` and
@@ -790,21 +786,21 @@ pub fn nominal_track(segs: &[(f64, usize)], n: usize, r: f64, f: f64, old: &[f64
 }
 
 impl Oscillogram {
-    /// The number of rate segments (`rec+0x1f0`).
+    /// The number of rate segments.
     pub fn segments(&self) -> usize {
         self.rate_segs.len()
     }
 
     /// Rebuild [`Oscillogram::freq_track`] over the current samples
-    /// (`0x454960`; after a load, a rate change in «Параметры
-    /// осциллограммы» `0x42e540`, «Объединить»).
+    /// (after a load, a rate change in «Параметры
+    /// осциллограммы», «Объединить»).
     pub fn rebuild_freq_track(&mut self) {
         self.freq_track = nominal_track(&self.rate_segs, self.time.len(), self.rate_r, self.line_freq, &self.freq_track);
     }
 }
 
-/// The first block's sample rate snapped to the standard rates (`0x453db0`
-/// with its flag set: the tables only for a network frequency of exactly
+/// The first block's sample rate snapped to the standard rates
+/// (with its flag set: the tables only for a network frequency of exactly
 /// 50 or 60).
 fn snap_rate(fs: f64, fnom: f64) -> f64 {
     if fnom != 50.0 && fnom != 60.0 {
@@ -832,7 +828,7 @@ fn snap_rate(fs: f64, fnom: f64) -> f64 {
         .unwrap_or_else(|| int_rate(fs, fnom))
 }
 
-/// A `.cfg`'s `rec+0x228` (`0x45146a`): `0x453db0` of the mean of the
+/// A `.cfg`'s integer rate: that of the mean of the
 /// rates, snapped only with several rate lines.
 fn comtrade_rate(rates: &[RateSection], f: f64) -> f64 {
     let mean = rates.iter().map(|r| r.rate).sum::<f64>() / rates.len().max(1) as f64;
@@ -865,8 +861,8 @@ fn sibling_paths(path: &Path) -> Result<(std::path::PathBuf, std::path::PathBuf)
     Ok((cfg, dat))
 }
 
-/// Text encoding for the `.cfg` (the original's program-settings dialog lets the
-/// user pick among these — `DIALOG 510`).
+/// Text encoding for the `.cfg` (the program-settings dialog lets the
+/// user pick among these).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Encoding {
     /// UTF-8 if valid, else CP1251 — the previous behaviour.
@@ -894,14 +890,12 @@ fn decode_text_enc(bytes: &[u8], enc: Encoding) -> String {
 }
 
 /// A `.cfg` (or a whole `.cff`, `cff`) that fixes its own encoding as
-/// UTF-8, decoded; `None` leaves it to the program encoding. The original
-/// widens every `.cfg` token through the program encoding (`0x422300`:
-/// UTF-8 / 1251 / 866 / KOI8-R by `Display Encoding`, default 1251) and
-/// knows no BOM, so a UTF-8 export (C37.111-2013 prescribes UTF-8) shows
+/// UTF-8, decoded; `None` leaves it to the program encoding. Every other `.cfg` token
+/// goes through the program encoding (UTF-8 / 1251 / 866 / KOI8-R by `Display Encoding`, default 1251) and
+/// no BOM is known, so a UTF-8 export (C37.111-2013 prescribes UTF-8) would show
 /// mojibake and its BOM («п»ї», «?» under UTF-8) before the station unless
-/// the user switched the program to UTF-8. Ours reads such a file as
-/// UTF-8 whatever the setting — a deliberate divergence where the original
-/// visibly fails: a file starting with the UTF-8 BOM (stripped), or one of
+/// the user switched the program to UTF-8. Such a file is read as
+/// UTF-8 whatever the setting, so it never shows mojibake: a file starting with the UTF-8 BOM (stripped), or one of
 /// revision 2013 that is valid UTF-8 with at least one multi-byte character
 /// and nothing but Latin, Greek, Cyrillic, general punctuation, letterlike
 /// symbols, arrows, mathematical operators (−, √, ∆, ∠) and U+FFFD
@@ -949,15 +943,15 @@ pub fn encode_text(text: &str, enc: Encoding) -> Vec<u8> {
 }
 
 /// Re-read text decoded with `from` as if its bytes were in `to` — the
-/// code-page switches of the original (file parameters `0x4543e0`, the
-/// comment dialog `0x43e410`) re-decode the record's raw bytes.
+/// code-page switches (the file parameters, the
+/// comment dialog) re-decode the record's raw bytes.
 pub fn recode(text: &str, from: Encoding, to: Encoding) -> String {
     decode_text_enc(&encode_text(text, from), to)
 }
 
-/// A character as the original's ANSI strings keep it (Windows-1251, the
-/// system code page it runs under): one 1251 lacks takes Windows' best fit
-/// (`WideCharToMultiByte` with no flags, as `0x422300` narrows; VM: «√»
+/// A character as an ANSI string (Windows-1251, the
+/// system code page) keeps it: one 1251 lacks takes Windows' best fit
+/// (`WideCharToMultiByte` with no flags: «√»
 /// «─» «ä» show «v» «-» «a», and IBM866's pseudo-graphics as listed);
 /// everything else is kept (narrowed to bytes, a character without a fit
 /// is «?»).
@@ -970,7 +964,7 @@ pub fn best_fit_1251(c: char) -> char {
 }
 
 /// Windows' best fit to code page 1251 (WideCharToMultiByte, no flags,
-/// read off a Windows 11 clone for every BMP character; Microsoft publishes
+/// read off Windows 11 for every BMP character; Microsoft publishes
 /// the same mapping as `WindowsBestFit/bestfit1251.txt` at unicode.org):
 /// the characters 1251 lacks that map to a byte other than «?», by code
 /// point.
@@ -1049,7 +1043,7 @@ const BEST_FIT_1251: &[(u16, u8)] = &[
 /// The bytes a name shown in `enc` stands for: [`encode_text`], with a
 /// character 866 lacks but its reading shows ([`best_fit_1251`]: «¦»)
 /// taken as the first 866 byte read so — as Windows' best fit narrows it
-/// (VM: a best-fit name with the «(вст.)» suffix pasted while the record
+/// (a best-fit name with the «(вст.)» suffix pasted while the record
 /// shows 866 reads back in 1251 with «¦» turned to 0xB3).
 pub fn encode_shown(text: &str, enc: Encoding) -> Vec<u8> {
     if enc != Encoding::Cp866 {
@@ -1067,7 +1061,7 @@ pub fn encode_shown(text: &str, enc: Encoding) -> Vec<u8> {
 }
 
 /// The record code page guessed from the raw channel-name bytes
-/// (`0x459e60`, run by the settings loader `0x44f5b0` at every open): count
+/// (run by the settings loader at every open): count
 /// the bytes that are Cyrillic letters read as Windows-1251 (0xC0..0xFF) and
 /// read as IBM866 (А–п 0x80..0xAF, р–я 0xE0..0xEF); 1251 wins only with
 /// strictly more letters, otherwise 866.
@@ -1177,7 +1171,7 @@ fn wtoi(s: &str) -> i64 {
     scan_ints(s, &[]).first().copied().unwrap_or(0)
 }
 
-/// A `d/m/y` date field as the original orders it (`0x455800`, `0x456e90`):
+/// A `d/m/y` date field as the format orders it:
 /// the first number is the month unless the revision is exactly 2013 (then
 /// the day); a "month" above 12 swaps the two; a year below 100 gets +2000.
 /// Returns (year, month, day).
@@ -1239,25 +1233,25 @@ pub fn stamp_seconds(date: &str, time: &str, rev_year: i32) -> Option<f64> {
     Some(days as f64 * 86_400.0 + (h * 3600 + mi * 60) as f64 + sec)
 }
 
-/// The raw form of a time stamp (`0x4495e0` / `0x449690`): the date
+/// The raw form of a time stamp: the date
 /// re-ordered as `dd/mm/yyyy` (empty when it does not parse) + ", " + the
 /// time field as written.
 pub fn raw_stamp(date: &str, time: &str, rev_year: i32) -> String {
     format!("{}, {time}", stamp_date_text(date, rev_year).unwrap_or_default())
 }
 
-/// A stamp's date as `dd/mm/yyyy` (the absolute-time ruler `0x464350` and
+/// A stamp's date as `dd/mm/yyyy` (the absolute-time ruler and
 /// the raw stamp), `None` when it does not parse.
 pub fn stamp_date_text(date: &str, rev_year: i32) -> Option<String> {
     stamp_date(date, rev_year).map(|(y, m, d)| format!("{d:02}/{m:02}/{y:04}"))
 }
 
-/// The «Время:» value of a moment comment (`0x47a4e0`), `dt_us` after the
+/// The «Время:» value of a moment comment, `dt_us` after the
 /// first sample. The start date (as [`stamp_date_text`], "" when it does
 /// not parse) + " " + the raw start time is cut at its first `.`; the left
 /// part is parsed as an OLE date (`VarDateFromStr`, user locale — taken as
 /// ru-RU / uk-UA: day first) and the first three characters after the `.`
-/// are `_wtoi`-ed and **added to the µs offset** (the original's slip: the
+/// are `_wtoi`-ed and **added to the µs offset** (a long-standing quirk: the
 /// start's milliseconds count as microseconds). Whole seconds of that sum
 /// move the date; it is printed as `VarBstrFromDate` does (`dd.MM.yyyy
 /// H:mm:ss`, the date alone at midnight, the time alone on day 0) + "." +
@@ -1311,7 +1305,7 @@ fn ole_date(s: &str) -> Option<(i64, i64)> {
 }
 
 /// A stamp's time of day in seconds as the absolute-time labels read it
-/// (`0x464350`, `0x466170`): `_wtoi` of the hours and of the minutes after
+/// The time of day: `_wtoi` of the hours and of the minutes after
 /// the first `:`, `_wtof` of the seconds after the second; a missing field
 /// counts 0.
 pub fn time_of_day(time: &str) -> f64 {
@@ -1334,13 +1328,13 @@ fn wtof(s: &str) -> f64 {
     (0..=end).rev().find_map(|e| s[..e].parse().ok()).unwrap_or(0.0)
 }
 
-/// A record time stamp as the parameters bar shows it (`0x456e90`).
+/// A record time stamp as the parameters bar shows it.
 ///
-/// Without a COMTRADE 2013 `local_code` (`doc+0x264`, trimmed) the raw form
+/// Without a COMTRADE 2013 `local_code` (trimmed) the raw form
 /// is shown. Otherwise `d/m/y` and `h:m:s.frac` are parsed (failure → raw
 /// form) and printed `dd.mm.YYYY, HH:MM:SS.` + the fraction as an integer
-/// (`_itow`: its leading zeros are lost, as in the original) + « (UTC)» or
-/// the local-time mark in the interface language (`tr("record-local-time")`, «Местное время» in the original).
+/// (`_itow`: its leading zeros are lost) + « (UTC)» or
+/// the local-time mark in the interface language (`tr("record-local-time")`, «Местное время» in Russian).
 /// Local time adds the `local_code` offset — `+h`,
 /// `-h`, `+hhmm` written `±<h>h<m>` — to the stamp, unless the code is "0"
 /// or has no single sign.
@@ -1376,8 +1370,8 @@ pub fn format_stamp(date: &str, time: &str, rev_year: i32, local_code: &str, utc
 }
 
 impl Oscillogram {
-    /// «Параметры осциллограммы»' new rate (`0x44a257`, `0x42e540`): only
-    /// the integer rate `rec+0x228` and the nominal track built from it —
+    /// «Параметры осциллограммы»' new rate: only
+    /// the integer rate and the nominal track built from it —
     /// the time axis, the rate segments and the first rate stay, so the
     /// ruler does not move; the windows' N follows R.
     pub fn set_rate_r(&mut self, rate: f64) {
@@ -1385,7 +1379,7 @@ impl Oscillogram {
         self.rebuild_freq_track();
     }
 
-    /// The record duration (`0x44c0b0`): last minus first sample time, s.
+    /// The record duration: last minus first sample time, s.
     pub fn duration(&self) -> f64 {
         self.time.last().copied().unwrap_or(0.0) - self.time.first().copied().unwrap_or(0.0)
     }
@@ -1445,14 +1439,13 @@ fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), ComtradeError> {
         let l = next(&mut li)?;
         let f: Vec<&str> = l.split(',').collect();
         let g = |i: usize| f.get(i).map(|s| s.trim()).unwrap_or("");
-        // The numeric fields go through C's `atof` where the original calls
-        // it (`0x42277f`, `0x422796`, `0x4227ad`, `0x422880`, `0x422892`): a
+        // The numeric fields go through C's `atof`: a
         // field that is there is read by its leading number (garbage, inf /
         // nan, empty: 0), one that is not keeps the default. (An empty last
-        // field after a trailing comma now reads 0; the original's stream
-        // tokenizer reads the next line's token there, #204.)
+        // field after a trailing comma now reads 0; a stream
+        // tokenizer would read the next line's token there, #204.)
         let at = |i: usize, dflt: f64| f.get(i).map_or(dflt, |s| c_atof(s.as_bytes()));
-        // The unit token is not trimmed (`0x477050` cuts at TAB, CR, LF or
+        // The unit token is not trimmed (the field ends at TAB, CR, LF or
         // a comma only).
         let raw_unit = f.get(4).copied().unwrap_or("").to_string();
         let norm = crate::units::normalize(&raw_unit);
@@ -1501,7 +1494,7 @@ fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), ComtradeError> {
 
     // line frequency
     let lf = next(&mut li)?;
-    // `0x45128b`: the token through `atof` (garbage reads 0).
+    // The token through `atof` (garbage reads 0).
     let line_freq = c_atof(lf.as_bytes());
 
     // nrates then that many "samp,endsamp"
@@ -1510,14 +1503,13 @@ fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), ComtradeError> {
     for _ in 0..nrates {
         let l = next(&mut li)?;
         let f: Vec<&str> = l.split(',').collect();
-        // `0x4512fd`.
         let rate = f.first().map_or(0.0, |s| c_atof(s.as_bytes()));
         let end = read_int(f.get(1).copied().unwrap_or("")).max(0) as usize;
         rates.push(RateSection { rate, end_sample: end });
     }
 
     // Two time-stamp lines (first sample, trigger): `date,time` tokens kept
-    // as text, as the loader `0x450e70` stores them.
+    // as text, as the loader stores them.
     let mut stamps = Stamps::default();
     let split2 = |l: Option<&str>| -> (String, String) {
         let l = l.unwrap_or("");
@@ -1531,8 +1523,8 @@ fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), ComtradeError> {
     let ft = next(&mut li).map(|s| s.trim().to_string()).unwrap_or_default();
 
     // 1999+: timemult (optional)
-    // `0x451632` stores the token's `atof` as it is (1 only when no token is
-    // left, `0x451617`): garbage reads 0, a negative one stays negative.
+    // The token's `atof` is stored as it is (1 only when no token is
+    // left): garbage reads 0, a negative one stays negative.
     let timemult = next(&mut li).map_or(1.0, |s| c_atof(s.as_bytes()));
     // 2013: `time_code,local_code` (only read for revision "2013").
     if rev_year == 2013 {
@@ -1555,8 +1547,8 @@ fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), ComtradeError> {
     let sample_rate = rates.first().map(|r| r.rate).unwrap_or(0.0);
 
     let fmt = match ft.as_str() {
-        // 0x45158a: exactly these three spellings; anything else (FLOAT32,
-        // BINARY32, lowercase ascii…) is error 330.
+        // Exactly these three spellings; anything else (FLOAT32,
+        // BINARY32, lowercase ascii…) is [`ComtradeError::Format`].
         "ASCII" => DataFormat::Ascii,
         "BINARY" => DataFormat::Int16,
         "binary32" => DataFormat::Int32,
@@ -1585,15 +1577,14 @@ fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), ComtradeError> {
         text_enc: None,
         text_bom: false,
     };
-    // The loader rebuilds the frequency candidates (`0x45127d`), which
+    // The loader rebuilds the frequency candidates, which
     // selects the first one.
     let mut rec = rec;
     crate::freqcorr::refresh_selection(&mut rec);
     Ok((rec, fmt))
 }
 
-/// The ASCII data reader's tokenizer over the mapped bytes (`0x4771f0`,
-/// `0x477130`, `0x477050`): blanks are TAB, LF, CR and space; a field ends
+/// The ASCII data reader's tokenizer over the mapped bytes: blanks are TAB, LF, CR and space; a field ends
 /// at TAB, LF, CR or a comma, which is consumed; NUL and bytes ≥ 0x80 are
 /// ordinary.
 struct AsciiScan<'a> {
@@ -1649,9 +1640,9 @@ impl AsciiScan<'_> {
 }
 
 /// C's `atof` over bytes: blanks, then the longest sign / digits / point /
-/// exponent prefix (up to a NUL or anything else); none gives 0. MSVCR120's
-/// reads «d» / «D» as an exponent letter like «e» («1d5» is 100000; a clone
-/// run, #42); «inf» / «nan» and the hexadecimal forms give 0 (the same run).
+/// exponent prefix (up to a NUL or anything else); none gives 0. As the Microsoft
+/// C runtime does, «d» / «D» read as an exponent letter like «e» («1d5» is 100000; #42);
+/// «inf» / «nan» and the hexadecimal forms give 0.
 pub(crate) fn c_atof(f: &[u8]) -> f64 {
     let mut i = f.iter().take_while(|c| matches!(c, 9..=13 | 32)).count();
     let start = i;
@@ -1687,7 +1678,7 @@ pub(crate) fn c_atof(f: &[u8]) -> f64 {
     text.parse().or_else(|_| std::str::from_utf8(&f[start..mantissa]).unwrap_or("0").parse()).unwrap_or(0.0)
 }
 
-/// The data file. Progress (`0x451800` / `0x451be0` / `0x4520f0`): ASCII
+/// The data file. Progress: ASCII
 /// total 5·S, position = the cursor's offset after each row; BINARY total 5·S,
 /// position `T − remaining` after each record; binary32 never sets the
 /// total (the bar stays at 0). Cancel is polled before each line / record.
@@ -1710,7 +1701,7 @@ fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog: Option<&P
 
     match fmt {
         DataFormat::Ascii => {
-            // A byte cursor over the mapped file (`0x451863`–`0x451b05`), a
+            // A byte cursor over the mapped file, a
             // row being 2 + nA + nD fields wherever the line ends fall.
             let mut sc = AsciiScan { b: dat, at: 0 };
             let mut stamps_us: Vec<f64> = Vec::new();
@@ -1720,17 +1711,17 @@ fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog: Option<&P
                     break;
                 }
                 // The sample number, read and dropped; the timestamp as an
-                // integer (`0x477130`).
+                // integer.
                 sc.int();
                 let ts = sc.int();
                 // Nothing after them: the reader is at the buffer's end
-                // (`0x45189b`) — no row (a trailing ^Z).
+                // — no row (a trailing ^Z).
                 sc.blank();
                 if sc.at >= dat.len() {
                     break;
                 }
                 stamps_us.push(f64::from(ts));
-                // value = mult·a·raw + b (`0x451904`); fields past the end
+                // value = mult·a·raw + b; fields past the end
                 // read as 0.
                 for ch in rec.analog.iter_mut() {
                     let raw = sc.float();
@@ -1744,7 +1735,7 @@ fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog: Option<&P
                 }
             }
             // Every row's time is its timestamp × the multiplier, rounded
-            // to whole µs (`0x4518a7`–`0x4518cd`) — whatever the rates say.
+            // to whole µs — whatever the rates say.
             rec.time = stamps_us.iter().map(|t| round_fv(t * rec.time_mult) / 1e6).collect();
         }
         DataFormat::Int16 | DataFormat::Int32 => {
@@ -1757,16 +1748,13 @@ fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog: Option<&P
             let words = nd.div_ceil(16);
             let mut rec_len = 8 + na * abytes + words * 2;
             let sample_no = |at: usize| -> Option<i32> { dat.get(at..at + 4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]])) };
-            // The readers test the record size against the data (BINARY
-            // `0x451c32`–`0x451cea`, binary32 `0x4521bd`–`0x4521dc`): the
+            // The readers test the record size against the data (BINARY and binary32): the
             // sample numbers of the first three records, `size` apart, are
             // read unconditionally and must be 1, 2, 3; the fourth is read
             // (and must be 4) only then. A record that does not fit is a
-            // null pointer in the original — it faults when fewer than three
-            // records exist, or when 1, 2, 3 have no fourth after them
-            // (a clone run: the original dies with an access violation, #171;
-            // ours takes the computed size, an improvement recorded in
-            // docs/IMPROVEMENTS.md). Some(true) = numbered, Some(false) = not,
+            // null pointer for a reader that dereferences it, which faults when fewer than three
+            // records exist, or when 1, 2, 3 have no fourth after them (#171);
+            // here the computed size is taken instead. Some(true) = numbered, Some(false) = not,
             // None = the fault zone.
             let numbered = |size: usize| -> Option<bool> {
                 let at = |k: usize| sample_no(k * size).filter(|_| (k + 1) * size <= dat.len());
@@ -1788,7 +1776,7 @@ fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog: Option<&P
                     rec_len = if numbered(first) == Some(false) { packed } else { first };
                 }
                 DataFormat::Int32 => {
-                    // binary32 has no fallback: the check failing is error 330.
+                    // binary32 has no fallback: the check failing is [`ComtradeError::Format`].
                     if numbered(rec_len) == Some(false) {
                         return Err(ComtradeError::Format);
                     }
@@ -1799,8 +1787,8 @@ fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog: Option<&P
                 return Err(ComtradeError::Dat("zero record length".into()));
             }
             let count = dat.len() / rec_len;
-            // Each record's time (`0x451d4d`–`0x451dad`): k · 1e6 / R × the
-            // multiplier with an integer rate R (rec+0x228), else its
+            // Each record's time: k · 1e6 / R × the
+            // multiplier with an integer rate R, else its
             // timestamp × the multiplier; whole µs.
             let mut times = Vec::with_capacity(count);
             for r in 0..count {
@@ -1831,12 +1819,11 @@ fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog: Option<&P
                         DataFormat::Ascii => 0.0,
                     };
                     // Both fold in the unit multiplier: BINARY inline
-                    // (`0x451de0`), binary32 through its store `0x449200`
-                    // (from `0x4522c2`): unit · a · raw + b.
+                    // unit · a · raw + b (binary32 through its own store).
                     ch.samples.push(ch.unit_mult * ch.a * raw + ch.b);
                     off += abytes;
                 }
-                // The digital bits, byte by byte (`0x451ea3`: byte b / 8,
+                // The digital bits, byte by byte (byte b / 8,
                 // bit b mod 8 — the words' own order).
                 for di in 0..nd {
                     let byte = dat.get(off + di / 8).copied().unwrap_or(0);
@@ -1855,8 +1842,8 @@ fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog: Option<&P
         rec.time.truncate(rows);
     }
     let _ = na;
-    // A rate of 0 takes R from the second sample's time (`0x451b49`); then
-    // the nominal track (`0x450c36`).
+    // A rate of 0 takes R from the second sample's time; then
+    // the nominal track.
     if rec.rate_r == 0.0 && rec.time.get(1).is_some_and(|&t| t > 0.0) {
         rec.rate_r = int_rate(1.0 / rec.time[1], rec.line_freq);
     }
@@ -1901,13 +1888,13 @@ mod stamp_seconds_tests {
 mod freq_track_tests {
     use super::*;
 
-    /// `0x454960` on the shapes it meets (`0x453db0` for X).
+    /// The nominal track and the integer rate on the shapes they meet.
     #[test]
     fn nominal_track_as_read() {
         // One segment at a rate that is not a multiple of 50: X = 25·50.
         let t = nominal_track(&[(1234.0, 10)], 10, int_rate(1234.0, 50.0), 50.0, &[]);
         assert!(t.iter().all(|&v| (v - 1234.0 / 1250.0 * 50.0).abs() < 1e-12), "{t:?}");
-        // Two .cfg rate lines: R = the mean snapped (2500 → 2400); the
+        // Two.cfg rate lines: R = the mean snapped (2500 → 2400); the
         // sample at a segment's `end` still has that segment's value.
         let segs = [(4000.0, 1000), (1000.0, 3000)];
         let r = comtrade_rate(&[RateSection { rate: 4000.0, end_sample: 1000 }, RateSection { rate: 1000.0, end_sample: 3000 }], 50.0);
@@ -1926,7 +1913,7 @@ mod freq_track_tests {
         assert_eq!(snap_rate(2500.0, 55.0), int_rate(2500.0, 55.0));
     }
 
-    /// The readers' times (`0x451800`, `0x451be0`): ASCII rows take their
+    /// The readers' times: ASCII rows take their
     /// own timestamps × the multiplier; BINARY records k·1e6 / R × the
     /// multiplier with the integer rate — a two-rate file is timed
     /// uniformly at the snapped mean.
@@ -1946,7 +1933,7 @@ mod freq_track_tests {
         }
         let rec = parse(&cfg, &dat).unwrap();
         assert_eq!(rec.rate_r, 1600.0, "snap(1500)");
-        assert_eq!(rec.samples_per_cycle(), 32, "N from rec+0x228, not the first rate line");
+        assert_eq!(rec.samples_per_cycle(), 32, "N from the integer rate, not the first rate line");
         // A single rate not a multiple of f: N = round(r/f)·round(f) div f.
         let one = |rate: &str, f: &str| {
             let cfg = format!("S,D,1999\n1,1A,0D\n1,A,,,V,1,0,0,-32768,32767,1,1,S\n{f}\n1\n{rate},2\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n");
@@ -1962,8 +1949,8 @@ mod freq_track_tests {
 mod atof_tests {
     use super::c_atof;
 
-    /// MSVCR120's `atof` (a clone run of its DLL under the application's
-    /// locale): «d» / «D» is an exponent letter; inf / nan, hexadecimal
+    /// The Microsoft C runtime's `atof` (measured under the
+    /// Russian locale): «d» / «D» is an exponent letter; inf / nan, hexadecimal
     /// forms and a bare exponent give 0; a dangling exponent is dropped.
     #[test]
     fn atof_takes_d_as_an_exponent_letter_and_no_inf_nan() {
@@ -2040,7 +2027,7 @@ mod cfg_atof_tests {
 
     #[test]
     fn the_time_multiplier_is_kept_as_read() {
-        // 0x451632 stores atof's result unfiltered; the default 1 is for no token.
+        // atof's result is stored unfiltered; the default 1 is for no token.
         assert_eq!(rec(["1", "0", "0", "1", "1", "50", "1250", "junk"]).time_mult, 0.0);
         assert_eq!(rec(["1", "0", "0", "1", "1", "50", "1250", "-2"]).time_mult, -2.0);
         let cfg = "Stn,Dev,1999\r\n1,1A,0D\r\n1,Ix,A,,A,1,0,0,-1,1,1,1,P\r\n50\r\n1\r\n1250,2\r\n\
@@ -2082,11 +2069,11 @@ mod short_binary_tests {
         super::parse(&cfg, &dat).unwrap()
     }
 
-    /// The original (a clone run, #171) dies with an access violation on a
-    /// BINARY (`0x451be0`) or binary32 (`0x4521bd`) record of one, two or
+    /// A reader that dereferences a null pointer (#171) would die with an access violation on a
+    /// BINARY or binary32 record of one, two or
     /// three rows: its size check reads the first three sample numbers, and
     /// the fourth after 1, 2, 3, unconditionally. Ours loads them at the
-    /// computed record size (an improvement, docs/IMPROVEMENTS.md).
+    /// computed record size.
     #[test]
     fn a_record_of_fewer_than_four_rows_loads_at_the_computed_size() {
         for fmt in ["BINARY", "binary32"] {

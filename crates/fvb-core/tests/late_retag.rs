@@ -1,5 +1,5 @@
-//! #30 (ledger L6): after one of the analysis functions (tokens 0x30–0x39) every later channel reference is
-//! retagged 0x46 and reads its scalar through `0x426120`; and the name guard (error 0x1d4).
+//! #30: after one of the analysis functions (tokens 0x30–0x39) every later channel reference is
+//! retagged 0x46 and reads its scalar through the late accessor; and the name guard (`NotDefined`).
 
 use fvb_core::expr::{Channels, Context, Expr, ExprError, FormulaError};
 use fvb_core::quick::{evaluate_batch_late, ComputedChannel};
@@ -85,7 +85,7 @@ fn a_primary_stored_channel_reads_its_late_series() {
         let out = evaluate_batch_late(&osc, None, late(show_primary), None, &[], &batch, &[], show_primary).unwrap();
         let (x, p) = (&out[0].samples, &out[1].samples);
         // Shown secondary: both give secondary / primary · raw; shown primary: the accessor the stored value,
-        // the late series secondary / primary of it (clone: `coeffpriv:(Ua,1)+Ua` read twice the shown value).
+        // the late series secondary / primary of it (`coeffpriv:(Ua,1)+Ua` reads twice the shown value).
         let (acc, lat) = if show_primary { (1.0, 5.5 / 1234.0) } else { (5.5 / 1234.0, 5.5 / 1234.0) };
         for i in [10, 77, 150] {
             assert_eq!(p[i], raw[i] * acc, "accessor, shown primary {show_primary}");
@@ -104,8 +104,8 @@ fn run(batch: &[(&str, &str)], tail: &[&str]) -> Result<Vec<ComputedChannel>, Fo
     evaluate_batch_late(&osc, None, None, None, &[], &batch, &tail, false)
 }
 
-/// The name guard (`0x419074`): a formula naming its own definition or a later one fails with 0x1d4, whether or
-/// not a channel of that name exists; the message is "<definition>: '<name>' -  <the text of string 468>", shown as is.
+/// The name guard: a formula naming its own definition or a later one fails with `NotDefined`, whether or
+/// not a channel of that name exists; the message is "<definition>: '<name>' -  <the "is not defined" message>", shown as is.
 #[test]
 fn a_formula_naming_its_own_or_a_later_definition_is_an_error() {
     let key = |k: &str| format!("<{k}>");
@@ -118,7 +118,7 @@ fn a_formula_naming_its_own_or_a_later_definition_is_an_error() {
     assert_eq!(later.text(&key), "A: 'b' -  <formula-error-not-defined>", "case-insensitive, the typed (lowercased) text");
     // The names that follow the batch in the list count too.
     assert_eq!(run(&[("A", "ia + z9")], &["Z9"]).unwrap_err().text(&key), "A: 'z9' -  <formula-error-not-defined>");
-    // The guard is before the lookup: a name no definition has is still 0x162.
+    // The guard is before the lookup: a name no definition has is still `BadChannelName`.
     assert_eq!(run(&[("A", "ia + qq")], &[]).unwrap_err().error, ExprError::BadChannelName("qq".into()));
     // …and a record channel's name that a definition also takes is the guard's, not the channel.
     let name = fvb_core::comtrade::parse(CFG, DAT).unwrap().analog[0].id.clone();

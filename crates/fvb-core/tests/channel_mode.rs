@@ -1,5 +1,4 @@
-//! The formula language's channel mode pinned to the decompiled `Calculator`
-//! (ledger L6): CHANNEL atoms, the channel flag, and the channel functions.
+//! The formula language's channel mode pinned by tests: CHANNEL atoms, the channel flag, and the channel functions.
 
 use fvb_core::expr::{Channels, Context, Expr, ExprError};
 use num_complex::Complex64;
@@ -43,7 +42,7 @@ fn at(src: &str, idx: usize) -> Result<f64, ExprError> {
 }
 
 /// A CHANNEL atom's scalar is the instantaneous value; its complex pair is
-/// the phasor (0x41f960), so `mod:` reads the phasor magnitude.
+/// the phasor, so `mod:` reads the phasor magnitude.
 #[test]
 fn channel_atom_slots() {
     assert_eq!(at("ib", 7).unwrap(), 107.0);
@@ -51,7 +50,7 @@ fn channel_atom_slots() {
     assert!((at("mod:(ib)", 0).unwrap() - 1.0).abs() < 1e-12);
 }
 
-/// An identifier that names no channel is error 0x162 (`CalcChannels`
+/// An identifier that names no channel is `BadChannelName` (the channel provider
 /// never returns null).
 #[test]
 fn unknown_channel_name_is_an_error() {
@@ -59,7 +58,7 @@ fn unknown_channel_name_is_an_error() {
     assert_eq!(ExprError::BadChannelName("zz".into()).key(), "formula-error-bad-channel-name");
 }
 
-/// Channel functions need a bare channel argument (error 0x431).
+/// Channel functions need a bare channel argument (`NeedsChannel`).
 #[test]
 fn channel_functions_need_a_bare_channel() {
     assert_eq!(at("rms:(ib)", 0).unwrap(), 11.0);
@@ -80,7 +79,7 @@ fn arg_warmup_and_frequency() {
     assert_eq!(fvb_core::expr::eval_str("frequency:(1)", &Context::new()).unwrap(), 0.0);
 }
 
-/// Symmetric components (0x41ad96, 0x41a796, 0x41aa6e): a balanced positive
+/// Symmetric components: a balanced positive
 /// sequence has |I1| = 1, I2 = 0, 3I0 = 0.
 #[test]
 fn symmetric_components() {
@@ -100,7 +99,7 @@ fn close(a: Complex64, b: Complex64) -> bool {
 }
 
 /// Flag bits decide what a computed channel stores: scalar (bit 0) and/or
-/// complex (bit 1); `pf:` is complex-only, `null` neither (0x415780).
+/// complex (bit 1); `pf:` is complex-only, `null` neither.
 #[test]
 fn result_flags() {
     let (s, c) = z("ia");
@@ -112,7 +111,7 @@ fn result_flags() {
     assert_eq!(z("null"), (None, None));
 }
 
-/// Line/phase helpers (0x41a611, 0x41b55d, 0x41b5f8, 0x41b712, 0x41c105).
+/// Line/phase helpers.
 #[test]
 fn voltage_and_current_helpers() {
     let (a, b, c) = (Mock.phasor(0, 0), Mock.phasor(1, 0), Mock.phasor(2, 0));
@@ -127,7 +126,7 @@ fn voltage_and_current_helpers() {
     assert!(close(z("uncn:(ia, ib, ic, ia, ib)").1.unwrap(), want));
 }
 
-/// Power and power factor (0x41c37b, 0x41c414, 0x41c756).
+/// Power and power factor.
 #[test]
 fn power_functions() {
     let (a, b) = (Mock.phasor(0, 0), Mock.phasor(1, 0));
@@ -171,7 +170,7 @@ fn channel_helpers() {
     assert!((at("tormsubcur:(ia, ib, 2)", 0).unwrap() - (b - a).norm() / 2.0).abs() < 1e-12);
 }
 
-/// Winding-group positive/negative-sequence transform (0x41d7a7).
+/// Winding-group positive/negative-sequence transform.
 #[test]
 fn grspos_variants() {
     let (a, b, c) = (Mock.phasor(0, 0), Mock.phasor(1, 0), Mock.phasor(2, 0));

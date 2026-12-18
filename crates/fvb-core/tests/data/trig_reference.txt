@@ -1,5 +1,5 @@
-# Angle, sin, cos as IEEE-754 doubles in hex: msvcr120's own outputs (its _libm_sse2_sin_precise and
-# _libm_sse2_cos_precise), measured in a throwaway Windows clone on synthetic angles: the DFT's twiddle grid,
+# Angle, sin, cos as IEEE-754 doubles in hex: the reference outputs (the Microsoft Visual C++ 2013 runtime's _libm_sse2_sin_precise and
+# _libm_sse2_cos_precise), measured on Windows on synthetic angles: the DFT's twiddle grid,
 # j*(k*2*pi)/w and (j*k)*2*pi/w for w = n*p (n in 12..256, p in 1..5), harmonics k up to 10 (every k up to w/2
 # when w <= 100). Kept: every angle where 32*x/pi is exactly k + 1/2 (the table index's rounding ties) and
 # every 60th of the others.

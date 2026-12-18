@@ -1,6 +1,6 @@
 //! What the record keeps for the parameters bar and the dialogs: time
-//! stamps, the COMTRADE 2013 local code, the time-stamp formatting of
-//! `0x456e90` and the code-page tools (ledger L9, UI spec §7.3/§7.9).
+//! stamps, the COMTRADE 2013 local code, the time-stamp formatting
+//! and the code-page tools.
 
 use fvb_core::comtrade::{self, detect_codepage, encode_text, format_stamp, raw_stamp, recode, Encoding};
 
@@ -38,7 +38,7 @@ fn analog_line_primary_secondary_ps() {
     let c = comtrade::decode_bytes(&c, comtrade::Encoding::Cp1251);
     let back = comtrade::parse(&c, &d).unwrap();
     assert_eq!((back.analog[0].primary, back.analog[0].secondary, back.analog[0].is_primary), (110000.0, 100.0, true));
-    // The tokens go back as read (`0x425530`).
+    // The tokens go back as read.
     assert!(c.contains(",110000,100,P\r\n"));
 }
 
@@ -52,7 +52,7 @@ fn rev_2013_reads_time_code_line_and_writer_keeps_stamps() {
     let c = comtrade::decode_bytes(&c, comtrade::Encoding::Cp1251);
     assert!(c.contains("01/01/2024,00:00:00.030000\r\n"));
     // The writer keeps the revision as read but never writes the time-code
-    // line (`0x44dfa0`).
+    // line.
     assert!(c.lines().next().unwrap().ends_with(",2013"));
     assert!(!c.contains("+3h30"));
     let back = comtrade::parse(&c, &d).unwrap();
@@ -73,7 +73,7 @@ fn raw_form_without_local_code() {
 fn formatted_2013_stamp_utc_and_local() {
     // 2013: first field = day.
     let s = format_stamp("31/12/2023", "23:30:00.012500", 2013, "+3h30", true, &tr);
-    // _itow of the fraction drops its leading zero, as the original does.
+    // _itow of the fraction drops its leading zero.
     assert_eq!(s, "31.12.2023, 23:30:00.12500 (UTC)");
     let l = format_stamp("31/12/2023", "23:30:00.012500", 2013, "+3h30", false, &tr);
     assert_eq!(l, "01.01.2024, 03:00:00.12500 (Місцевий час)");

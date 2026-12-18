@@ -1,4 +1,4 @@
-//! The unit of a formula channel (`0x415bd0`, ledger L9.70): a `[...]`
+//! The unit of a formula channel: a `[...]`
 //! where the evaluation stops, else the dimension walk.
 
 use fvb_core::comtrade;

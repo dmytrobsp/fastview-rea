@@ -1,4 +1,4 @@
-//! Quick analysis as a channel generator (ledger L8, `docs/original/specs/views.md`).
+//! Quick analysis as a channel generator.
 
 use fvb_core::comtrade;
 use fvb_core::quick::*;
@@ -95,8 +95,8 @@ fn phase_impedances_use_k0() {
     evaluates(&g);
 }
 
-/// The words of the generated names (the keys' texts); these are the original's Russian ones, so the tests pin the
-/// names' structure the way the original made them.
+/// The words of the generated names (the keys' texts); these are the Russian ones, so the tests pin the
+/// names' structure.
 fn tr(key: &str) -> String {
     match key {
         "quick-name-arm" => "плечо",
@@ -145,7 +145,7 @@ fn differential_currents() {
     assert_eq!(names(&differential(1, &arms, &GroupComp::None, &Braking::Max, &taken(), &tr))[0], "Ia плечо 1 прив.");
 }
 
-/// A taken name gets "_2", "_3", … (0x48bff0).
+/// A taken name gets "_2", "_3", ….
 #[test]
 fn unique_names() {
     let names_taken = vec!["I1".to_string(), "I1_2".to_string()];

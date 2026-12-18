@@ -1,4 +1,4 @@
-//! #72: each site of the signal maths that calls the original's runtime sin / cos does so through
+//! #72: each site of the signal maths that calls the reference runtime's sin / cos does so through
 //! `fvb_core::trig`. Each test builds its reference from `trig` and a second one from std, asserts the
 //! site equals the first bit for bit, and asserts that the two references differ somewhere in the
 //! scanned range (`must_differ`; so a site reverted to std fails). CI's three platforms all satisfy
@@ -79,7 +79,7 @@ fn phasors_use_the_runtime_sin_cos() {
 
 #[test]
 fn the_corrected_harmonic_uses_the_runtime_sin_cos() {
-    // 0x4267e0: weights dt/2, dt, dt/2 + τ − τ²/2dt, τ²/2dt; angle j·(((n/p)·2π)·f·dt).
+    // Weights dt/2, dt, dt/2 + τ − τ²/2dt, τ²/2dt; angle j·(((n/p)·2π)·f·dt).
     fn reference(x: &[f64], idx: usize, fs: f64, f: f64, fns: Fns) -> Complex64 {
         let (dt, p) = (1.0 / fs, 1.0);
         let m = p * fs / f;
@@ -260,8 +260,8 @@ fn cosui_uses_the_runtime_cos() {
     must_differ("cosui, cos", differs);
 }
 
-/// The polar pair of the loop impedance `zk:` (`0x41a110`): `r·cos(deg)`, `r·sin(deg)` for each of the
-/// two compensation terms; Z = U / (I + Ia·Za + Ib·Zb), divided as `0x420ca0`.
+/// The polar pair of the loop impedance `zk:`: `r·cos(deg)`, `r·sin(deg)` for each of the
+/// two compensation terms; Z = U / (I + Ia·Za + Ib·Zb), divided as complex division.
 #[test]
 fn the_polar_impedance_pair_uses_both_halves() {
     fn cdiv(a: Complex64, b: Complex64) -> Complex64 {
@@ -291,7 +291,7 @@ fn the_polar_impedance_pair_uses_both_halves() {
     }
 }
 
-/// The corrected harmonic (`0x4267e0`) with the impulse at `x[idx − j]`: its term is `−sin(j·θ)`,
+/// The corrected harmonic with the impulse at `x[idx − j]`: its term is `−sin(j·θ)`,
 /// `cos(j·θ)` times the weight of step j.
 #[test]
 fn the_corrected_harmonic_uses_both_halves() {

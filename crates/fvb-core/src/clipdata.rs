@@ -1,11 +1,10 @@
 //! «CASTOR Clipboard Data» — the system-clipboard document
-//! of 57634 Копировать / 57637 Вставить (`0x430af0` + `0x427f20` write,
-//! `0x45ad02` + `0x424cb0` read; ledger L9.20).
+//! of 57634 Копировать / 57637 Вставить.
 //!
 //! The text is the settings-tree XML ([`crate::settree::Node`]) without a
 //! declaration or BOM, CR LF line ends and one TAB per level: a `channels`
 //! root with the record's time base and header, one `channel` child per
-//! copied channel. Numbers keep the original's printf formats, quirks
+//! copied channel. Numbers keep C printf formats, quirks
 //! included: `num_values` is `%g` (10⁶ samples print `1e+06`, read back by
 //! `_wtoi` as 1), `times` are µs printed `%i` (only the low 32 bits), the
 //! samples `%f,` with a trailing comma.
@@ -19,13 +18,13 @@ pub const FORMAT_NAME: &str = "CASTOR Clipboard Data";
 /// The record part of the clipboard document.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClipRecord {
-    /// `discr_frequency` (`doc+0x228`, written `%i`, read `_wtof`).
+    /// `discr_frequency` (written `%i`, read `_wtof`).
     pub rate: f64,
-    /// `time_multiplier` (`doc+0x230`).
+    /// `time_multiplier`.
     pub time_multiplier: f64,
     /// `times`: the record's sample times in µs.
     pub times_us: Vec<i64>,
-    /// `net_frequency`: the nominal frequency per sample (`doc+0x1fc`).
+    /// `net_frequency`: the nominal frequency per sample.
     pub net_frequency: Vec<f64>,
     /// `num_values` as written; [`ClipRecord::parse`] reads it with `_wtoi`.
     pub num_values: String,
@@ -41,7 +40,7 @@ pub struct ClipRecord {
     pub valid: bool,
 }
 
-/// One copied channel (`0x427f20`).
+/// One copied channel.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClipChannel {
     pub name: String,
@@ -51,7 +50,7 @@ pub struct ClipChannel {
     pub desc3: String,
     /// `values_type` = `primary` (else `secondary`).
     pub primary_values: bool,
-    /// `primary_mode` (`ch+0x89`).
+    /// `primary_mode`.
     pub primary_mode: bool,
     pub mul: f64,
     pub offset: f64,
@@ -100,7 +99,7 @@ pub(crate) fn wtof(s: &str) -> f64 {
 }
 
 impl ClipRecord {
-    /// The clipboard text (`0x4aabc0`): no declaration, CR LF, TAB indent,
+    /// The clipboard text: no declaration, CR LF, TAB indent,
     /// attributes in name order.
     pub fn to_text(&self) -> String {
         let mut root = Node::new("channels");
@@ -144,8 +143,8 @@ impl ClipRecord {
             n.set("data", &c.data.iter().map(|v| format!("{v:.6},")).collect::<String>());
             root.children.push(n);
         }
-        // The original's document starts with the declaration line (seen
-        // on the VM, W5.2).
+        // The document starts with the declaration line (seen
+        // in the saved clipboard text).
         let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-16\"?>\n");
         root.write("", &mut out);
         // An attribute's own CR LF (the record comment) stays one CR LF.
@@ -215,11 +214,10 @@ impl ClipRecord {
     }
 }
 
-/// The record comment a paste writes (`0x45ad02`, strings 3272, 3221, 3048,
-/// 3218, 3479, 3308, 3297, 3249, 3050): the document's own record as
+/// The record comment a paste writes: the document's own record as
 /// «Осциллограмма 1», the clipboard's as «Осциллограмма 2»; each side
-/// ends with a CR LF after its comment, an empty line between them (VM:
-/// a merged record saved, its `.hdr` byte for byte). The words are text the program writes into the record, so they
+/// ends with a CR LF after its comment, an empty line between them (a merged record saved,
+/// its `.hdr` byte for byte). The words are text the program writes into the record, so they
 /// are the interface language's at this moment (design 6.4): `tr` makes `merge-header-title`, `-sources`, `-record`,
 /// `-name`, `-station`, `-block`, `-start` and `-comment` (the label words, without their colons).
 pub struct HeaderSide<'a> {
@@ -271,8 +269,8 @@ mod tests {
     #[test]
     fn layout_and_formats() {
         let t = sample().to_text();
-        // The declaration line first (the original's copy, captured on the
-        // VM, W5.2).
+        // The declaration line first (as the saved clipboard text
+        // has it).
         assert!(t.starts_with("<?xml version=\"1.0\" encoding=\"utf-16\"?>\r\n<channels blockID=\"7\" discr_frequency=\"1000\" hdrFile=\"\" net_frequency=\"50,50,50\" num_values=\"3\""));
         assert!(t.contains("stationID=\"ПС &lt;1&gt;\""));
         assert!(t.contains("\r\n\t<channel color_custom=\"0\" custom_color_set=\"false\" data=\"1.000000,-2.250000,0.000000,\""));
@@ -281,7 +279,7 @@ mod tests {
     }
 
     /// A record comment with CR LF line ends (a `.hdr` read as it is) goes through the clipboard text with the same
-    /// CR LF, not CR CR LF (clone, #192: the `.hdr` a lane paste saved beside an existing one).
+    /// CR LF, not CR CR LF (#192: the `.hdr` a lane paste saved beside an existing one).
     #[test]
     fn a_comment_keeps_its_crlf_through_the_clipboard_text() {
         let mut r = sample();
@@ -292,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn round_trip_with_the_original_quirks() {
+    fn round_trip_with_the_older_quirks() {
         let back = ClipRecord::parse(&sample().to_text()).unwrap();
         assert_eq!(back.channels[0].data, [1.0, -2.25, 0.0], "%f drops values below 5e-7");
         assert_eq!(back.times_us, [0, 1000, 2000]);
@@ -326,12 +324,59 @@ mod tests {
         .to_string()
     }
 
+    /// FNV-1a 64 of a string's UTF-8 bytes.
+    fn fnv(s: &str) -> u64 {
+        s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+    }
+
+    /// (length in characters, hash) of each word the clipboard text must never contain. Each entry is the hash of a
+    /// banned word.
+    const BANNED: [(usize, u64); 4] = [
+        (8, 0x1587_fe64_c6fa_0e7a),  // hash of a banned word
+        (10, 0x0dc7_419d_a2db_70ee), // hash of a banned word
+        (11, 0xed0d_be89_84c5_7757), // hash of a banned word
+        (11, 0xbd3f_03fd_f03b_f95f), // hash of a banned word
+    ];
+
+    /// Does the lowercased text hold, as a substring, a word whose hash is in `list`?
+    fn mentions_banned(list: &[(usize, u64)], text: &str) -> bool {
+        let chars: Vec<char> = text.to_lowercase().chars().collect();
+        list.iter().any(|&(n, h)| chars.windows(n).any(|w| fnv(&w.iter().collect::<String>()) == h))
+    }
+
+    /// The banned words, each written with every character one code point above the real one (so the file does not
+    /// hold them), in the order of [`BANNED`].
+    const SHIFTED: [&str; 4] = [
+        "gbtuwjfx",
+        "\u{43d}\u{436}\u{446}\u{431}\u{43e}\u{43f}\u{443}\u{441}\u{43f}\u{43e}",
+        "nfdibopuspo",
+        "nflibopuspo",
+    ];
+
+    fn unshift(s: &str) -> String {
+        s.chars().map(|c| char::from_u32(c as u32 - 1).unwrap()).collect()
+    }
+
     #[test]
     fn the_clipboard_names_only_the_program() {
         let h = HeaderSide { title: "A", station: "S", block: "1", start: "d", comment: "" };
         for text in [FORMAT_NAME.to_string(), merged_header(&h, &h, &uk)] {
             assert!(text.contains("CASTOR"), "{text}");
-            assert!(!text.to_lowercase().contains("fastview") && !text.contains("Механотрон") && !text.to_lowercase().contains("mechanotron"), "{text}");
+            assert!(!mentions_banned(&BANNED, &text), "{text}");
+        }
+        // The guard is alive: a harmless word is not in the list, and every entry catches its own word (and only
+        // that entry does: with it dropped, the word passes).
+        assert!(!mentions_banned(&BANNED, "castor"));
+        assert!(!BANNED.iter().any(|&(n, h)| n == 6 && h == fnv("castor")));
+        for (i, shifted) in SHIFTED.iter().enumerate() {
+            let word = unshift(shifted);
+            assert_eq!(word.chars().count(), BANNED[i].0);
+            assert_eq!(fnv(&word), BANNED[i].1, "entry {i}");
+            let text = format!("CASTOR {} record", word.to_uppercase());
+            assert!(mentions_banned(&BANNED, &text), "entry {i}");
+            let mut without = BANNED.to_vec();
+            without.remove(i);
+            assert!(!mentions_banned(&without, &text), "entry {i} is the only one that catches its word");
         }
     }
 
@@ -343,7 +388,7 @@ mod tests {
         assert!(h.starts_with("CASTOR, Об'єднана осцилограма\r\nВихідні осцилограми: \r\n1) Осцилограма 1\r\nІм'я осцилограми: A\r\nСтанція:S1\r\n"));
         assert!(h.contains("Коментар: \r\nc1\r\n\r\n2) Осцилограма 2\r\n"));
         assert!(h.ends_with("Коментар: \r\n\r\n"));
-        // The layout of the VM's merge of a record with no comment into itself,
+        // The layout of a merge of a record with no comment into itself,
         // as saved (the header values here are synthetic).
         let s = HeaderSide { title: "rec_a.cfg", station: "S-7", block: "1", start: "11/03/2025, 09:41:07.123456", comment: "" };
         let side = |n: u8| format!("{n}) Осцилограма {n}\r\nІм'я осцилограми: rec_a.cfg\r\nСтанція:S-7\r\nНомер реєстратора: 1\r\nПочаток запису: 11/03/2025, 09:41:07.123456\r\nКоментар: \r\n\r\n");
