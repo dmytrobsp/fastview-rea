@@ -213,7 +213,8 @@ def diff_items(diff):
             path = unquote(line.split(" to ", 1)[1])
             yield "file", path, 0, ""
         elif header and line.startswith("+++ "):
-            new = unquote(line[4:])
+            # git ends a `+++` path holding a space with a tab.
+            new = unquote(line[4:][:-1] if line.endswith("\t") else line[4:])
             new = new[2:] if new.startswith("b/") else None
             if new is None or new != path:
                 path = new
@@ -236,13 +237,18 @@ def check_added_lines(diff, where, problems):
                     break
 
 
-def check_names(diff, where, problems):
+def check_names(diff, where, problems, paths=None):
     """Dropped names in the added lines and the paths of a `-U0` diff. A finding names the file and the line, not
-    the line's text (CI logs are public)."""
+    the line's text (CI logs are public). PATHS, a NUL-separated `--name-only` list, replaces the patch headers as
+    the source of the paths: a binary or empty new file has no `+++` header."""
+    if paths is not None:
+        for path in paths.split("\0"):
+            if path and text_has_name(path):
+                problems.append(f"{where}: a dropped name in the path {path}")
     for kind, path, n, text in diff_items(diff):
         if not path:
             continue
-        if kind == "file" and text_has_name(path):
+        if kind == "file" and paths is None and text_has_name(path):
             problems.append(f"{where}: a dropped name in the path {path}")
         elif kind == "line" and text_has_name(text):
             problems.append(f"{where}: a dropped name in {path} line {n}")
@@ -277,7 +283,8 @@ def check_names_since(tip, start, where, problems):
     base = names_base(tip, start)
     if base is None:
         return
-    check_names(git("diff", "--no-color", "-M", "-U0", base, tip), where, problems)
+    check_names(git("diff", "--no-color", "-M", "-U0", base, tip), where, problems,
+                paths=git("diff", "--name-only", "-z", "-M", "--diff-filter=ACR", base, tip))
     cut_time = int(git("show", "-s", "--format=%ct", NAMES_SINCE).strip())
     for entry in git("log", "--format=%H%x00%ct%x00%B%x01", f"{base}..{tip}").split("\x01"):
         parts = entry.strip("\n").split("\x00", 2)
@@ -285,12 +292,22 @@ def check_names_since(tip, start, where, problems):
             check_message(parts[2], parts[0][:9], problems)
 
 
-def check_message(text, where, problems):
-    """A commit message: its lines without git's comments, up to a scissors line (`git commit -v`)."""
+def comment_chars():
+    """The characters git's comment lines may start with: core.commentChar (`#` by default; with `auto`, git picks
+    one of these, so any of them)."""
+    c = git_out("config", "core.commentChar")
+    return "#;@!$%^&|:" if c == "auto" else (c or "#")
+
+
+def check_message(text, where, problems, comments=None):
+    """A commit message. Stored (COMMENTS None): every line, as git keeps it. Being written (the commit-msg hook):
+    git's comment lines (starting with one of COMMENTS) are skipped, and everything below a scissors line."""
     for n, line in enumerate(text.split("\n"), 1):
-        if line.startswith("# ") and ">8" in line:
-            break
-        if not line.startswith("#") and text_has_name(line):
+        if comments and line[:1] in comments:
+            if ">8" in line and "-----" in line:
+                break
+            continue
+        if text_has_name(line):
             problems.append(f"{where}: a dropped name in the commit message, line {n}")
 
 
@@ -305,7 +322,8 @@ def check_staged(problems):
     # -M whatever diff.renames says: a renamed file announces its new path, and its old lines are not added lines.
     diff = git("diff", "--cached", "--no-color", "-M", "-U0")
     check_added_lines(diff, "staged", problems)
-    check_names(diff, "staged", problems)
+    check_names(diff, "staged", problems,
+                paths=git("diff", "--cached", "--name-only", "-z", "-M", "--diff-filter=ACR"))
 
 
 def check_commits(rev_args, problems):
@@ -345,7 +363,7 @@ def main():
         check_names_since("HEAD", None, "HEAD", problems)
     elif len(args) == 2 and args[0] == "--message":
         with open(args[1], "rb") as f:
-            check_message(f.read().decode("utf-8", "surrogateescape"), "commit message", problems)
+            check_message(f.read().decode("utf-8", "surrogateescape"), "commit message", problems, comment_chars())
     elif len(args) == 2 and args[0] == "--digest":
         print(digest(args[1]))
         return 0

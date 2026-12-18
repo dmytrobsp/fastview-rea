@@ -106,6 +106,14 @@ class Names(unittest.TestCase):
         pg.check_names(diff, "w", problems)
         self.assertEqual(problems, [f"w: a dropped name in the path {PROGRAM}.md"])
 
+    def test_a_quoted_rename_and_a_path_with_a_space(self):
+        diff = "\n".join([f'diff --git "a/x.md" "b/q\\"{PROGRAM}.md"', "similarity index 100%", "rename from x.md",
+                          f'rename to "q\\"{PROGRAM}.md"', "diff --git a/a b.md b/a b.md", "--- a/a b.md\t",
+                          "+++ b/a b.md\t", "@@ -1 +1 @@", f"+{PREFIX}", ""])
+        problems = []
+        pg.check_names(diff, "w", problems)
+        self.assertEqual(problems, [f'w: a dropped name in the path q"{PROGRAM}.md', "w: a dropped name in a b.md line 1"])
+
     def test_quoted_paths_are_unquoted(self):
         self.assertEqual(pg.unquote('"q\\"x\\\\y\\t.md"'), 'q"x\\y\t.md')
         self.assertEqual(pg.unquote('"\\320\\226.md"'), "Ж.md")
@@ -299,6 +307,35 @@ class History(unittest.TestCase):
         git(self.repo, "checkout", "-q", "main")
         git(self.repo, "merge", "-q", "--no-edit", "--allow-unrelated-histories", "side")
         self.assertEqual(self.names_since(), [])
+
+    def test_binary_and_empty_files_at_named_paths(self):
+        (self.repo / f"{PROGRAM}.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00")
+        (self.repo / f"{PROGRAM_CASED}.txt").write_bytes(b"")
+        (self.repo / PROGRAM).mkdir()
+        (self.repo / PROGRAM / "x.bin").write_bytes(b"\x00\x01\x02")
+        git(self.repo, "add", "-A")
+        expected = sorted([f"a dropped name in the path {PROGRAM}.png", f"a dropped name in the path {PROGRAM_CASED}.txt",
+                           f"a dropped name in the path {PROGRAM}/x.bin"])
+        problems = []
+        pg.check_staged(problems)
+        self.assertEqual(sorted(p.split(": ", 1)[1] for p in problems), expected)
+        self.commit("binaries")
+        self.assertEqual(sorted(p.split(": ", 1)[1] for p in self.names_since()), expected)
+
+    def test_a_stored_message_is_checked_line_by_line(self):
+        self.write("m.md", "clean\n")
+        bad = self.commit(f"Subject\n\n#446 drop {PROGRAM}")
+        self.assertEqual(self.names_since(), [f"{bad[:9]}: a dropped name in the commit message, line 3"])
+
+    def test_the_hook_honours_core_comment_char(self):
+        git(self.repo, "config", "core.commentChar", ";")
+        msg = self.repo / "MSG"
+        for text, code in [(f"Subject\n; {PROGRAM} in a comment\n", 0), (f"Subject\n# {PROGRAM} kept by git\n", 1),
+                           (f"Subject\n; ------------------------ >8 ------------------------\n+{PROGRAM}\n", 0)]:
+            with self.subTest(text=text.encode("unicode_escape")):
+                msg.write_text(text, encoding="utf-8")
+                with mock.patch.object(sys, "argv", ["pg", "--message", str(msg)]), mock.patch("sys.stderr"):
+                    self.assertEqual(pg.main(), code)
 
     def test_the_commit_msg_hook_mode(self):
         msg = self.repo / "MSG"
