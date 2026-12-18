@@ -1,8 +1,19 @@
 # Milestones
 
-One file per milestone, `<name>.md` (e.g. [0.4.0.md](0.4.0.md)): its plan and its ledger — what was agreed at the
+One file per milestone, `<name>.md` (e.g. [0.9.0.md](0.9.0.md)): its plan and its ledger — what was agreed at the
 start and what happened to each unit. It is how the work resumes after a crash, a lost session or on another machine.
 The workflow around it: [Running a milestone](../agents/workflow.md#running-a-milestone).
+
+## The ledgers
+
+- [0.7.3](0.7.3.md) — vector printing with the system's print window and page setup, the user's fixes after 0.7.2
+  (released 2026-12-03).
+- [0.8.0](0.8.0.md) — the name CASTOR, the new layout and look, the interface languages, display scaling (released
+  2026-12-14).
+- [0.9.0](0.9.0.md) — several diagrams per type, diagram windows outside the main window, zoom and pan of the planes
+  (released 2026-12-18).
+
+Older ledgers are archived.
 
 ## Where
 
