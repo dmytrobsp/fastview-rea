@@ -27,6 +27,8 @@ in NFKC form, case-folded (`fold` below), so this file does not spell them; a
 line is checked by hashing its words (runs of letters). A stem (NAME_STEMS, by
 length) matches anywhere inside a word, so every ending and a word glued to
 others are caught; a short name (NAME_WORDS) matches a whole word only.
+Two words that spell a stem exactly are caught too: joined by a hyphen or
+an underscore in any case, by a space when both are capitalised.
 OWN_COMPOUNDS are the project's own old names that begin with such a stem
 (the word, a hyphen or underscore, the next word): they pass. A new entry's
 hash: `python3 -I tools/publish_guard.py --digest WORD`. The rule looks at
@@ -90,6 +92,8 @@ OWN_COMPOUNDS = {
 }
 LETTERS = re.compile(r"[^\W\d_]+")
 COMPOUND_TAIL = re.compile(r"([-_])([^\W\d_]+)")
+SPLIT_TAIL = re.compile(r"([-_ ])([^\W\d_]+)")
+STEMS = set().union(*NAME_STEMS.values())
 
 
 def fold(word):
@@ -111,9 +115,20 @@ def word_has_name(folded):
     return False
 
 
+def is_split_name(first, sep, second):
+    """Whether two words joined by SEP spell a stem exactly: joined by a hyphen or an underscore in any case, by a
+    space only with both words capitalised (as a name is written; in lower case they are two ordinary words)."""
+    if sep == " " and not (first[0].isupper() and second[0].isupper()):
+        return False
+    return digest(first + second) in STEMS
+
+
 def has_name(text):
     """Whether TEXT holds a dropped name outside the project's own old names."""
     for m in LETTERS.finditer(text):
+        split = SPLIT_TAIL.match(text, m.end())
+        if split and is_split_name(m.group(), split.group(1), split.group(2)):
+            return True
         w = fold(m.group())
         if not word_has_name(w):
             continue

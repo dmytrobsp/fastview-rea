@@ -55,6 +55,17 @@ class Names(unittest.TestCase):
             with self.subTest(line=line.encode("unicode_escape")):
                 self.assertFalse(pg.has_name(line))
 
+    def test_the_program_split_in_two_words(self):
+        a, b = PROGRAM_CASED[:4], PROGRAM_CASED[4:]
+        for line in [f"{a}-{b}", f"{a.lower()}_{b.lower()}", f"{a.upper()}-{b.upper()}", f"the {a} {b} viewer",
+                     f"{a.upper()} {b.upper()}", f"{a} {b}-REA"]:
+            with self.subTest(line=line):
+                self.assertTrue(pg.has_name(line))
+        for line in [f"a {a.lower()} {b.lower()}", f"{a} {b.lower()} of the record", f"{a.lower()} {b}",
+                     f"break{a.lower()}-{b.lower()}er", f"{a}-{b}er", f"{a}--{b}", f"{a}. {b}"]:
+            with self.subTest(line=line):
+                self.assertFalse(pg.has_name(line))
+
     def test_the_guard_does_not_spell_a_name(self):
         text = Path(pg.__file__).read_text(encoding="utf-8")
         for line in text.splitlines():
