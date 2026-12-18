@@ -1,68 +1,89 @@
 # CASTOR — where things stand
 
-The current state, in short. This page is rewritten when things change, never appended to; keep it near 100 lines.
-What happened before is in the milestones' ledgers ([milestones/](milestones/README.md)), the record of the original
-([original/](original/README.md)), [history/](history/) and `git log`.
+This page gives the current state in short. Rewrite it when things change; never append to it. Keep it near 100 lines.
+What happened before is in the milestones' ledgers ([milestones/](milestones/README.md)), [history/](history/) and
+`git log`.
 
-Last rewritten: 2026-12-16 (CASTOR 0.8.0 released; milestone 0.9.0 in flight).
+Last rewritten: 2026-12-18 (CASTOR 0.9.0 released; no milestone open).
 
 ## Latest release
 
-- **v0.8.0**, 2026-12-14: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.8.0). Linux x86-64,
-  Windows x86-64 and macOS (universal) archives. The program renamed CASTOR (#344); the maintainer's layout and one flat
-  light look (#92): an own title bar, a one-row ribbon that scrolls when narrow, record tabs, bold channel names, state
-  markers, lanes and the panel resized and lanes reordered with the mouse; Ukrainian and English from language files
-  with user languages (#348); the graph, the time axis and the diagrams scaled with the display, and a channel-area
-  scale (#155, #354); printing that follows the on-screen choices with a «Print at 100 %» checkbox (#395); the inline
-  rename (#393); context menus, renames and drags tied to their record with two tab groups (#399). 13 issues.
+- **v0.9.0**, 2026-12-18: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.9.0). Linux
+  x86-64 and Windows x86-64 archives (no macOS: no runner, #444).
+  - **Several diagrams per type** (#156, #426, #434):
+    - the buttons add clean diagrams;
+    - diagrams are numbered 1…N and are all equal;
+    - the record's channel choice belongs to diagram 1;
+    - with several diagrams of a type, the channel menu gets a per-diagram submenu.
+  - **Diagram windows outside the program on Windows** (#156, #423): full windows with their own taskbar button. You
+    drag them out and back, the visor keys work in them, and the title bar is white.
+  - **Circle and differential diagrams** (#424): the plot is clipped to the grid, a right-drag zooms exactly to the
+    rectangle, a middle-drag pans, and the labels never overlap.
+  - **Visor keys** (#425) scroll the view.
+  - **The maintainer's fixes for 0.8.0** (#405–#409, #418).
+  - 15 issues in all.
+- v0.8.0, 2026-12-14: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.8.0).
 - v0.7.3, 2026-12-03: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.7.3).
-- v0.7.2, 2026-12-01: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.7.2).
 
-## Where the reconstruction stands
+## Where the program stands
 
-- The program is called **CASTOR** (COMTRADE Analysis & Synthesis Tool for Oscillogram Records; binary `castor`). The
-  original no longer binds (since 0.7.3): work is judged on the maintainer's decisions, sensible behaviour and tests.
-- Every engine and the UI layer of the original were read and reconciled: the record runs L1–L9.462
-  ([original/](original/README.md)); 91.8 % of the original's own code is in cited functions (`tools/coverage.py`, last
-  counted for 0.7.0).
-- Deliberate improvements: [IMPROVEMENTS.md](IMPROVEMENTS.md); differences the maintainer accepted:
-  [ACCEPTED-DIFFERENCES.md](ACCEPTED-DIFFERENCES.md).
-- Windows VMs for runs of the original and ours: the testbox clones (`tools/vm/clone.sh`) on a Linux host, local
-  Hyper-V clones (`tools/vm/hyperv.ps1`, with a GPU-P option) on a Windows host
-  ([agents/windows-testing.md](agents/windows-testing.md)).
+- The program is called **CASTOR** (COMTRADE Analysis & Synthesis Tool for Oscillogram Records; binary `castor`).
+  It is an independent program: work is judged on the maintainer's decisions, sensible behaviour and tests.
+- Behaviour decisions are in [IMPROVEMENTS.md](IMPROVEMENTS.md) and [ACCEPTED-DIFFERENCES.md](ACCEPTED-DIFFERENCES.md).
+  The separation milestone rewrites or replaces both.
+- Windows runs of ours: the testbox clones (`tools/vm/clone.sh`) on a Linux host, and local Hyper-V clones
+  (`tools/vm/hyperv.ps1`, with a GPU-P option) on a Windows host ([agents/windows-testing.md](agents/windows-testing.md)).
 
 ## In flight
 
-- **Milestone 0.9.0** ([plan and ledger](milestones/0.9.0.md), branch `milestone/0.9.0`): the maintainer's requests after
-  0.8.0 and #156. Done on the branch: the horizontal visors and level lines on computed channels (#405), the flat record
-  tab strip and no frame round the channel area (#406, #407), the name up to its value and the discrete bar in the
-  curve colour (#408, #409), the edge strip fitted to its buttons (#418), several diagrams of one type with their own
-  settings, and diagram windows outside the main window on Windows ([design](design/2026-12-14-floating-diagrams.md),
-  #156). Left before the merge: the final review, the maintainer's look on real monitors (vsync with windows outside,
-  mixed display scales, an Intel GPU), then the merge and the release, by the maintainer's word.
-- The repository rename to `castor` is the owner's action (our account has no admin right); the old-name links that
-  remain after it are #388.
+- No milestone is open.
+- **Next, agreed with the maintainer (2026-12-18): the separation milestone.** It removes everything about the earlier
+  program and its maker from the project, from GitHub and from the local machine, after first copying it to one local
+  archive folder. README and the repository description then describe CASTOR only. The plan is proposed in chat
+  first.
+- **Also next: faster gates without losing quality.**
+  - Measure each step of `tools/gates.sh`.
+  - While a unit is being built, run only its module's tests.
+  - Share a compile cache between worktrees, and try cargo-nextest.
+  - The full suite stays at each merge and in CI.
+- The repository rename to `castor` is the owner's action. The old-name links that remain after it are #388.
 
 ## Next topics
 
-- **Layout follow-ups (filed during 0.8.0):** the functions behind the disabled ribbon buttons — the DFT window (#349),
-  the visible range (#350), binding the horizontal visors (#351), the text mark (#352), the interval and time marks (#353,
-  needs the maintainer's description), synchronisation (#355), the relay-protection analysis window (#356); the
-  extra time axis (#357) and the File menu's new content (#359), both needing the maintainer's drawing; reworking the
-  rectangle zoom, the reset size and the level line (#358); keytips for the ribbon's buttons (#360).
-- **Small follow-ups:** language files that let translators reorder the parts of composed messages (#375); fitting the
-  channel header's stat labels to the real name column (#371); printing diagram pages independently of the display scale
-  (#370); whole-pixel line widths at fractional scaling off Windows (#383); undo for lane heights, lane order and the
-  panel width (#394); undo / redo bringing back a level or area comment dropped with its channel (#414); a sign of the hidden
-  buttons of a windowed edge strip (#420); a drag left waiting when a tab is switched by a right-click mid-drag (#396); the scroll bar's
-  context menu following the group, not the document (#401).
-- **Then, in the maintainer's order:** what #156 left: panes other than the diagrams as real windows, diagram
-  windows outside the main window on Linux and macOS (0.9.0 did the diagrams, on Windows only), and the menu cases of
-  #209, #211 and #290 that were folded into it (check each against 0.9.0 first); anti-aliased waveforms keeping every sample exact
-  (#89).
-- **Also in `later`:** the coefficients grid's Ctrl+A / Delete / copy-paste (#286), the finder's shell namespace and
-  icons (#39).
-- The Hyper-V base's evaluation expires about 2027-02-24: rebuild it with `tools/vm/hyperv-base.ps1` before then.
+- **Follow-ups from 0.9.0:**
+  - a power-only circle plane does not zoom (#431);
+  - the snap preview shows with an edge marker (#432);
+  - a click on a disabled outside window (#433);
+  - menus in an outside window use the main window's work area (#436);
+  - a shared temp folder in one test (#437);
+  - the scale drop-down on a fast double press (#438);
+  - what #156 left: other panes outside, Linux / macOS, menus past the window (#439).
+- **Layout follow-ups (filed during 0.8.0):**
+  - the functions behind the disabled ribbon buttons:
+    - the DFT window (#349);
+    - the visible range (#350);
+    - binding the horizontal visors (#351);
+    - the text mark (#352);
+    - the interval and time marks (#353);
+    - synchronisation (#355);
+    - the relay-protection analysis window (#356);
+  - the extra time axis (#357);
+  - the File menu (#359);
+  - the rectangle zoom, the reset size and the level line (#358);
+  - ribbon keytips (#360).
+- **Small follow-ups:**
+  - composed messages in language files (#375);
+  - the stat labels' fit (#371);
+  - printing diagram pages independently of the display scale (#370);
+  - whole-pixel lines off Windows (#383);
+  - undo for lane heights, order and the panel width (#394);
+  - a drag waiting after a right-click tab switch (#396);
+  - the scroll bar's menu (#401);
+  - undo of comments (#414);
+  - #420.
+- **Then:** anti-aliased waveforms that keep every sample exact (#89).
+- **Also in `later`:** #286 and #39.
+- The Hyper-V base's evaluation expires about 2027-02-24. Rebuild it with `tools/vm/hyperv-base.ps1` before then.
 
 ## Where things live
 
@@ -72,13 +93,12 @@ Last rewritten: 2026-12-16 (CASTOR 0.8.0 released; milestone 0.9.0 in flight).
 | The workflow | [agents/workflow.md](agents/workflow.md), reviews [agents/review.md](agents/review.md), Windows runs [agents/windows-testing.md](agents/windows-testing.md) |
 | The queue | [GitHub Issues](https://github.com/dmytrobsp/fastview-rea/issues), milestones and labels |
 | Milestones, designs | [milestones/](milestones/README.md): plan and ledger per milestone; [design/](design/README.md) |
-| What the original does | [original/](original/README.md): L1–L9.x and the specs |
-| Deliberate differences | [IMPROVEMENTS.md](IMPROVEMENTS.md) (improvements), [ACCEPTED-DIFFERENCES.md](ACCEPTED-DIFFERENCES.md) (accepted by the maintainer) |
-| History | [history/](history/): the completion plan (to 2026-10-30), the ledger's session notes |
+| Behaviour decisions | [IMPROVEMENTS.md](IMPROVEMENTS.md), [ACCEPTED-DIFFERENCES.md](ACCEPTED-DIFFERENCES.md) |
+| History | [history/](history/) |
 | Tools | [tools/README.md](../tools/README.md); `tools/milestone/milestone.py`, `tools/review-package.sh` |
 
 ## Keeping this page
 
 - Rewrite it when a release ships, a milestone starts or ends, or the next topics change.
-- Short plain lines; links to issues, milestones and the record instead of detail.
-- Nothing private: no user data, no machine or account names.
+- Write short plain lines. Link to issues, milestones and the record instead of giving detail.
+- Put nothing private here: no user data, no machine names, no account names.
