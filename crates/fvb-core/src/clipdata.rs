@@ -144,7 +144,7 @@ impl ClipRecord {
             root.children.push(n);
         }
         // The document starts with the declaration line (seen
-        // in the program's own copy).
+        // in the saved clipboard text).
         let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-16\"?>\n");
         root.write("", &mut out);
         // An attribute's own CR LF (the record comment) stays one CR LF.
@@ -214,11 +214,10 @@ impl ClipRecord {
     }
 }
 
-/// The record comment a paste writes (strings 3272, 3221, 3048,
-/// 3218, 3479, 3308, 3297, 3249, 3050): the document's own record as
+/// The record comment a paste writes: the document's own record as
 /// «Осциллограмма 1», the clipboard's as «Осциллограмма 2»; each side
 /// ends with a CR LF after its comment, an empty line between them (a merged record saved,
-/// a merged record saved, its `.hdr` byte for byte). The words are text the program writes into the record, so they
+/// its `.hdr` byte for byte). The words are text the program writes into the record, so they
 /// are the interface language's at this moment (design 6.4): `tr` makes `merge-header-title`, `-sources`, `-record`,
 /// `-name`, `-station`, `-block`, `-start` and `-comment` (the label words, without their colons).
 pub struct HeaderSide<'a> {
@@ -270,7 +269,7 @@ mod tests {
     #[test]
     fn layout_and_formats() {
         let t = sample().to_text();
-        // The declaration line first (as the program's own copy
+        // The declaration line first (as the saved clipboard text
         // has it).
         assert!(t.starts_with("<?xml version=\"1.0\" encoding=\"utf-16\"?>\r\n<channels blockID=\"7\" discr_frequency=\"1000\" hdrFile=\"\" net_frequency=\"50,50,50\" num_values=\"3\""));
         assert!(t.contains("stationID=\"ПС &lt;1&gt;\""));
@@ -325,13 +324,59 @@ mod tests {
         .to_string()
     }
 
+    /// FNV-1a 64 of a string's UTF-8 bytes.
+    fn fnv(s: &str) -> u64 {
+        s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+    }
+
+    /// (length in characters, hash) of each word the clipboard text must never contain. Each entry is the hash of a
+    /// banned word.
+    const BANNED: [(usize, u64); 4] = [
+        (8, 0x1587_fe64_c6fa_0e7a),  // hash of a banned word
+        (10, 0x0dc7_419d_a2db_70ee), // hash of a banned word
+        (11, 0xed0d_be89_84c5_7757), // hash of a banned word
+        (11, 0xbd3f_03fd_f03b_f95f), // hash of a banned word
+    ];
+
+    /// Does the lowercased text hold, as a substring, a word whose hash is in `list`?
+    fn mentions_banned(list: &[(usize, u64)], text: &str) -> bool {
+        let chars: Vec<char> = text.to_lowercase().chars().collect();
+        list.iter().any(|&(n, h)| chars.windows(n).any(|w| fnv(&w.iter().collect::<String>()) == h))
+    }
+
+    /// The banned words, each written with every character one code point above the real one (so the file does not
+    /// hold them), in the order of [`BANNED`].
+    const SHIFTED: [&str; 4] = [
+        "gbtuwjfx",
+        "\u{43d}\u{436}\u{446}\u{431}\u{43e}\u{43f}\u{443}\u{441}\u{43f}\u{43e}",
+        "nfdibopuspo",
+        "nflibopuspo",
+    ];
+
+    fn unshift(s: &str) -> String {
+        s.chars().map(|c| char::from_u32(c as u32 - 1).unwrap()).collect()
+    }
+
     #[test]
     fn the_clipboard_names_only_the_program() {
         let h = HeaderSide { title: "A", station: "S", block: "1", start: "d", comment: "" };
         for text in [FORMAT_NAME.to_string(), merged_header(&h, &h, &uk)] {
             assert!(text.contains("CASTOR"), "{text}");
-            let banned = [["fast", "view"].concat(), ["Механо", "трон"].concat(), ["mechano", "tron"].concat()];
-            assert!(!banned.iter().any(|b| text.to_lowercase().contains(&b.to_lowercase())), "{text}");
+            assert!(!mentions_banned(&BANNED, &text), "{text}");
+        }
+        // The guard is alive: a harmless word is not in the list, and every entry catches its own word (and only
+        // that entry does: with it dropped, the word passes).
+        assert!(!mentions_banned(&BANNED, "castor"));
+        assert!(!BANNED.iter().any(|&(n, h)| n == 6 && h == fnv("castor")));
+        for (i, shifted) in SHIFTED.iter().enumerate() {
+            let word = unshift(shifted);
+            assert_eq!(word.chars().count(), BANNED[i].0);
+            assert_eq!(fnv(&word), BANNED[i].1, "entry {i}");
+            let text = format!("CASTOR {} record", word.to_uppercase());
+            assert!(mentions_banned(&BANNED, &text), "entry {i}");
+            let mut without = BANNED.to_vec();
+            without.remove(i);
+            assert!(!mentions_banned(&without, &text), "entry {i} is the only one that catches its word");
         }
     }
 

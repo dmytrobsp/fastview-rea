@@ -75,7 +75,7 @@ fn cff_needs_revision_2013() {
     assert!(write_cff(&osc, &CffSections::default(), comtrade::Encoding::Cp1251).is_err());
 }
 
-/// No CFG or DAT section → error 330.
+/// No CFG or DAT section → `Format`.
 #[test]
 fn cff_missing_sections() {
     assert!(matches!(parse_cff(b"--- file type: DAT ASCII: 4 ---\r\n1234", Encoding::Auto), Err(ComtradeError::Format)));
@@ -108,7 +108,7 @@ fn cff_dat_line_quirks() {
     let file2 = format!("--- file type: CFG ---\r\n{}--- file type: DAT BINARY32: 100---\r\n{}", CFG.replace('\n', "\r\n"), "x".repeat(200));
     let r = parse_cff(file2.as_bytes(), Encoding::Auto);
     // Its 32 bytes are one ASCII field, so no row: the loader's
-    // zero-sample check answers string 330.
+    // zero-sample check answers `FormatAt`.
     assert!(matches!(r, Err(ComtradeError::FormatAt(_))), "{:?}", r.map(|r| r.0.analog.len()));
 }
 
@@ -168,7 +168,7 @@ fn loading_progress_follows_the_dialog_counters() {
     assert_eq!(rec.analog[0].samples.len() as u32, n);
     assert_eq!((p.total.load(Relaxed), p.percent()), (0, 0));
     // Cancelled before the first line: nothing is read, and the loader's
-    // zero-sample check gives string 330 with the record's
+    // zero-sample check gives `FormatAt` with the record's
     // path less its extension.
     let p = Progress::default();
     p.cancel.store(true, Relaxed);
@@ -269,7 +269,7 @@ fn ascii_rows_are_fields_not_lines() {
 /// of the first three records at the computed size must read 1, 2, 3 (the
 /// fourth, 4, only then), else the digital part is taken as `nd/8 + 1` bytes
 /// (nd not a multiple of 16); the computed size itself has a slip for nd = 8..15
-/// mod 16 (one byte too many); binary32 has no fallback (error 330). Seen in a
+/// mod 16 (one byte too many); binary32 has no fallback (`Format`). Seen in a
 /// a record with an int32 data part under a BINARY label read in 21-byte records (#28).
 #[test]
 fn binary_record_size_follows_the_sample_number_check() {
@@ -308,9 +308,9 @@ fn binary_record_size_follows_the_sample_number_check() {
     // nd = 24 (= 8 mod 16): the fallback's digital part is nd/8 + 1 = 4 bytes,
     // the standard record's (two words), not 3.
     assert_eq!(first(&load("n24_std", 24, "BINARY", &rows(40, 24)).unwrap()), want(40));
-    // binary32 has no fallback: three rows not numbered 1, 2, 3 is error 330.
-    assert!(matches!(load("z32", 1, "binary32", &vec![0u8; 34 * 40]), Err(ComtradeError::Format)), "error 330");
-    assert!(matches!(load("z32_three", 1, "binary32", &[0u8; 34 * 3]), Err(ComtradeError::Format)), "error 330 with three rows");
+    // binary32 has no fallback: three rows not numbered 1, 2, 3 is `Format`.
+    assert!(matches!(load("z32", 1, "binary32", &vec![0u8; 34 * 40]), Err(ComtradeError::Format)), "Format");
+    assert!(matches!(load("z32_three", 1, "binary32", &[0u8; 34 * 3]), Err(ComtradeError::Format)), "Format with three rows");
     // A reader that dereferences a null pointer would fault with fewer than three records (or 1, 2, 3 and no fourth);
     // here they are read at the computed size.
     assert_eq!(first(&load("two", 1, "BINARY", &rows(2, 22)).unwrap()), want(2));

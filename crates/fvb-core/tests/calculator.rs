@@ -147,8 +147,8 @@ fn channel_functions_need_a_channel() {
     assert_eq!(eval_str("pk:(1)", &c()).unwrap(), 1.0);
 }
 
-/// Consuming the END token throws 0x157, so a group missing its
-/// `)` — whose closing step consumes without checking — is a syntax error.
+/// Consuming the END token is a syntax error; a group missing its
+/// `)` (whose closing step consumes without checking) is one too.
 #[test]
 fn a_missing_close_paren_is_a_syntax_error() {
     for src in ["(1+2", "2*(3", "sin:(0", "((1)"] {

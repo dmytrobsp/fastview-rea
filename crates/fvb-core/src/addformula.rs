@@ -29,9 +29,9 @@ pub const NO_PARAMS: &str = "formula-no-params";
 pub enum Sentinel {
     /// First item of the 3Io / 3Ion lists: the current is not counted (written as 0).
     NotCounted,
-    /// First item of the 24 current lists of the differential forms (string 136): the current is not used (0).
+    /// First item of the 24 current lists of the differential forms: the current is not used (0).
     NotUsed,
-    /// Inserted and selected when a list's default channel is missing (string 191).
+    /// Inserted and selected when a list's default channel is missing.
     NoChannel,
 }
 

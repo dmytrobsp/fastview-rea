@@ -358,7 +358,7 @@ pub fn differential(phases: usize, arms: &[Arm], group: &GroupComp, braking: &Br
 /// The name an appended channel gets: unchanged if free, else
 /// the first free "name_2", "name_3", … A name is taken when
 /// it equals a channel's or a formula definition's name ignoring case —
-/// `_wcsicmp` under the program's `Russian_Russia.1251` locale
+/// `_wcsicmp` under the `Russian_Russia.1251` locale,
 /// so Cyrillic folds too.
 pub fn unique_name(name: &str, taken: &[String]) -> String {
     let lower: Vec<String> = taken.iter().map(|t| t.to_lowercase()).collect();
@@ -408,7 +408,7 @@ pub struct ComputedChannel {
 /// already-existing computed channels: each formula sees the
 /// channels added before it; names are made unique ("_2", …); a channel keeps
 /// its scalar if valid at every sample, else Re(complex) if that is, else
-/// error 0x42e. Any failure discards the whole batch (the additions are
+/// [`ExprError::InvalidResult`]. Any failure discards the whole batch (the additions are
 /// removed) and reports `"<formula>: <message>"`.
 pub fn evaluate_batch(
     osc: &crate::comtrade::Oscillogram,
@@ -447,7 +447,7 @@ pub fn evaluate_batch_shown(
 /// [`evaluate_batch_shown`] with the values the late accessor returns (`late`, per analog channel, see
 /// [`crate::channels::late_series`]) and the names of the definitions that follow the batch in the definition
 /// list (`tail`): a formula naming its own definition or a later one (the batch's, then `tail`) fails with
-/// 0x1d4 instead of reading whatever channel carries the name.
+/// [`ExprError::NotDefined`] instead of reading whatever channel carries the name.
 #[allow(clippy::too_many_arguments)]
 pub fn evaluate_batch_late(
     osc: &crate::comtrade::Oscillogram,
@@ -507,7 +507,7 @@ pub fn evaluate_batch_late(
 }
 
 /// «Загрузить» of the formula editor: the text (already
-/// decoded with the program's code page) as `name,formula,` lines — tab,
+/// decoded with the record's code page) as `name,formula,` lines — tab,
 /// space, CR and LF skipped before each line, a line ending at CR or LF,
 /// the name up to the first comma, the formula the rest minus the line's
 /// last character (the trailing comma «Сохранить» writes). No validation.

@@ -1,7 +1,7 @@
 //! The sin / cos / tan of the signal maths and the formulas, bit for bit as the reference runtime (the Microsoft Visual C++ 2013 C runtime) computes them (#72, #107).
 //!
 //! The DFT, phasors, RMS and harmonics use the reference runtime's `sin` / `cos`
-//! (`_libm_sse2_sin_precise` / `_libm_sse2_cos_precise`), so that printed digits agree with records computed there. Those differ in the last bit from glibc's
+//! (`_libm_sse2_sin_precise` / `_libm_sse2_cos_precise`). Those differ in the last bit from glibc's
 //! and from mingw's on a few tenths of a percent of angles, which flips printed digits (a flat
 //! channel's harmonic labels especially). This module computes the same doubles on every platform.
 //!

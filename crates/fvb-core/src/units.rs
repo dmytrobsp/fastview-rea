@@ -30,7 +30,7 @@ fn is_nom(s: &str) -> bool {
     matches!(s, "ном" | "Ном" | "НОМ") || s.eq_ignore_ascii_case("NOM") // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
 }
 
-/// The SI prefix of `raw` (in test order): its length in
+/// The SI prefix of `raw` (tried in the order of the checks below): its length in
 /// characters and its multiplier.
 fn prefix(raw: &str) -> Option<(usize, f64)> {
     let chars: Vec<char> = raw.chars().collect();
@@ -95,7 +95,7 @@ pub fn normalize(raw: &str) -> Unit {
         _ if s == "Ом" || s == "Ω" || u == "OHM" => canon("Ohm"), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
         _ if matches!(u.as_str(), "Ф" | "F") => canon("F"), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
         _ if matches!(u.as_str(), "ГН" | "H") => canon("H"), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
-        // Degrees, nominal and per-unit drop the prefix again; string 3105
+        // Degrees, nominal and per-unit drop the prefix again;
         // «°» is the fifth degree spelling.
         _ if matches!(s.as_str(), "гр" | "ГР" | "Гр" | "гР" | "°") || u == "DEG" => plain("DEG", false), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
         _ if matches!(s.as_str(), "н" | "Н" | "ном" | "Ном" | "НОМ") || u == "NOM" => plain("nom", false), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
@@ -108,8 +108,8 @@ pub fn normalize(raw: &str) -> Unit {
     }
 }
 
-/// The unit as the interface shows it (the texts follow the interface language): "DEG" → «°» (string 3105), then each Latin spelling
-/// replaced in this order wherever it occurs (`CString::Replace`), then "Ohm" → «Ω» (string 3546, a no-op by then).
+/// The unit as the interface shows it (the texts follow the interface language): "DEG" → «°», then each Latin spelling
+/// replaced in this order wherever it occurs (`CString::Replace`), then "Ohm" → «Ω» (a no-op by then).
 /// Applied to recognised units only (an unrecognised unit is left as it is). `tr` makes the texts (keys `unit-*`, `prefix-*`);
 /// the canonical unit itself stays Latin.
 pub fn localise(unit: &str, tr: crate::Tr) -> String {
@@ -286,7 +286,7 @@ mod tests {
         assert_eq!(ru("W"), "Вт");
         assert_eq!(ru("nom"), "ном");
         assert_eq!(ru("DEG"), "°");
-        assert_eq!(normalize("°").unit, "DEG", "string 3105");
+        assert_eq!(normalize("°").unit, "DEG", "the degree sign normalises to DEG");
         assert_eq!(ru("S"), "См");
         assert_eq!(ru("p. u."), "в.о.");
     }

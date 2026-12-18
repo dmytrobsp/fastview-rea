@@ -34,7 +34,7 @@
 //! * Trig arguments are **degrees**, converted as `v * pi / 180` (in that
 //!   order); `ctg = 1 / tan`; there are no domain checks (IEEE inf/NaN flow
 //!   through); `^` needs an integer exponent, `n = 0 -> 1`, `n > 0` is repeated
-//!   multiplication and `n < 0` returns the base unchanged.
+//!   multiplication and `n < 0` returns the base unchanged (a quirk kept for compatibility with existing files).
 //!
 //! Variables are resolved by name through a [`Context`] map.
 
@@ -102,8 +102,7 @@ struct Env<'a> {
 /// Variable/parameter environment: name -> value.
 pub type Context = HashMap<String, f64>;
 
-/// Evaluation errors. The messages are string-table entries
-/// (`0x157`, `0x42f`, `0x430`, `0x431`); they are shown as
+/// Evaluation errors. The variants map to message keys through [`ExprError::key`]; they are shown as
 /// `"<formula>: <message>"` (see [`FormulaError`]). `Display` is a plain English text for logs and tests; the
 /// interface text is [`ExprError::key`] through [`FormulaError::text`].
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -126,14 +125,14 @@ pub enum ExprError {
     NonIntegerPower,
     #[error("the function argument must be a channel")]
     NeedsChannel(&'static str),
-    /// 0x162: no channel of that name (channel mode).
+    /// No channel of that name (channel mode).
     #[error("the channel name is not valid")]
     BadChannelName(String),
-    /// 0x1d4: a formula names the definition being built or one after it (the text is the
-    /// definition's name, the offending identifier and string 468).
+    /// A formula names the definition being built or one after it (the text is the
+    /// definition's name, the offending identifier and the "is not defined" message).
     #[error("{owner}: '{ident}' - is not defined")]
     NotDefined { owner: String, ident: String },
-    /// 0x42e: a computed channel whose samples are neither all scalar nor all
+    /// A computed channel whose samples are neither all scalar nor all
     /// complex.
     #[error("the result is not valid")]
     InvalidResult,
@@ -161,8 +160,8 @@ impl ExprError {
 
 /// An [`ExprError`] together with the formula text it came from, displayed
 /// as the message box shows it: "<formula>: <message>", except
-/// 0x430 / 0x431, built as "<message>: '<formula>'",
-/// and 0x162, the bare message (the resolver throws it with
+/// [`ExprError::ArgCount`] / [`ExprError::NeedsChannel`], built as "<message>: '<formula>'",
+/// and [`ExprError::BadChannelName`], the bare message (the resolver throws it with
 /// no text; «Быстрый анализ»
 /// with a formula on a name the record no longer has).
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -198,7 +197,7 @@ impl std::fmt::Display for FormulaError {
 /// Formula functions (token ids 0x08..0x3f of the token table). Only the
 /// ones that are pure math are evaluated here; the channel/analysis accessors
 /// are recognised (so tokenizing and argument counts match) but evaluating them
-/// without an oscillogram channel is an error (0x431).
+/// without an oscillogram channel is [`ExprError::NeedsChannel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Func {
     Sin,
@@ -432,7 +431,7 @@ impl Expr {
 
     /// [`Expr::parse_channels`] for the definition `owner` of a batch: an identifier equal, ignoring
     /// case, to the name of a definition from this one on (`guard`: its own name and the later ones) is the
-    /// error 0x1d4 before any channel lookup, #30.
+    /// [`ExprError::NotDefined`] before any channel lookup, #30.
     pub fn parse_channels_guarded(src: &str, chans: &dyn Channels, owner: &str, guard: &[String]) -> Result<Expr, ExprError> {
         let e = Expr::compile(src, Some(chans), Some((owner, guard)));
         match &e.root {
@@ -695,7 +694,7 @@ fn tokenize(src: &str, chans: Option<&dyn Channels>, guard: Option<(&str, &[Stri
 }
 
 /// An identifier: a variable, or in channel mode a channel (the channel
-/// provider never returns null — an unknown name is error 0x162).
+/// provider never returns null — an unknown name is [`ExprError::BadChannelName`]).
 fn ident(name: &str, chans: Option<&dyn Channels>, guard: Option<(&str, &[String])>, toks: &mut Vec<Tok>, idents: &mut Vec<String>) -> Result<(), ExprError> {
     match chans {
         None => {
@@ -961,8 +960,8 @@ impl Walk<'_> {
 /// The unit a function token gives ("cut" = the list
 /// truncated to one element): trigonometric, sqrt, exp, arg, fault → "";
 /// cosui, fourie → "" cut; frequency → "Hz"; ib, 3i0, i1, i2 → "A"; the
-/// voltage functions and uniik → "V"; pf* → "W"; zf / zk / zl → "Ohm"
-/// (string 3060); the power / amplitude reductions → «ном»; tormsumcur →
+/// voltage functions and uniik → "V"; pf* → "W"; zf / zk / zl → "Ohm";
+/// the power / amplitude reductions → «ном»; tormsumcur →
 /// its second argument's; chan → cut; the rest keep the first argument's.
 fn unit_rule(id: u8, out: &mut Vec<String>) {
     let set = |out: &mut Vec<String>, u: &str| {
@@ -1114,8 +1113,7 @@ fn complex_div(ar: f64, ai: f64, br: f64, bi: f64) -> (f64, f64) {
     }
 }
 
-/// A channel argument: the value must carry the channel flag (else error
-/// 0x431). A flagged value without a channel (e.g. `rms:(a+b)`) dereferences
+/// A channel argument: the value must carry the channel flag (else [`ExprError::NeedsChannel`]). A flagged value without a channel (e.g. `rms:(a+b)`) dereferences
 /// a null channel; the same error is reported.
 fn channel_arg<'a>(x: Value, name: &'static str, env: Env<'a>) -> Result<(&'a dyn Channels, usize), ExprError> {
     match (x.f & 4 != 0, x.ch, env.chans) {
@@ -1172,7 +1170,7 @@ fn call(f: Func, name: &'static str, a: &[Value], env: Env) -> Result<Value, Exp
     })
 }
 
-/// Flag-bit-2 check of a channel argument (error 0x431).
+/// Flag-bit-2 check of a channel argument ([`ExprError::NeedsChannel`]).
 fn check(x: Value, name: &'static str) -> Result<(), ExprError> {
     if x.f & 4 != 0 {
         Ok(())
@@ -1190,7 +1188,7 @@ fn safe(x: f64) -> f64 {
     }
 }
 
-/// The program's rounding: floor unless at least half-way.
+/// Rounds down unless at least half-way.
 fn round_fv(x: f64) -> f64 {
     let f = x.floor();
     if (f - x).abs() >= 0.5 {

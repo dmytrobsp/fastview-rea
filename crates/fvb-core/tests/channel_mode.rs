@@ -50,7 +50,7 @@ fn channel_atom_slots() {
     assert!((at("mod:(ib)", 0).unwrap() - 1.0).abs() < 1e-12);
 }
 
-/// An identifier that names no channel is error 0x162 (`CalcChannels`
+/// An identifier that names no channel is `BadChannelName` (the channel provider
 /// never returns null).
 #[test]
 fn unknown_channel_name_is_an_error() {
@@ -58,7 +58,7 @@ fn unknown_channel_name_is_an_error() {
     assert_eq!(ExprError::BadChannelName("zz".into()).key(), "formula-error-bad-channel-name");
 }
 
-/// Channel functions need a bare channel argument (error 0x431).
+/// Channel functions need a bare channel argument (`NeedsChannel`).
 #[test]
 fn channel_functions_need_a_bare_channel() {
     assert_eq!(at("rms:(ib)", 0).unwrap(), 11.0);

@@ -15,11 +15,11 @@ pub enum ComtradeError {
     Cfg(usize, String),
     #[error("malformed .dat: {0}")]
     Dat(String),
-    /// String 330, "invalid file format" (unknown data file
+    /// The `error-bad-file-format` message (unknown data file
     /// type, a `.cff` without CFG or DAT section).
     #[error("invalid file format")]
     Format,
-    /// String 330 with its detail: the `.cfg` loader's check that the data
+    /// The same message with its detail: the `.cfg` loader's check that the data
     /// gave samples, the detail the record's path less its
     /// extension — for a `.cff` its unpacked copy's.
     #[error("invalid file format")]
@@ -32,7 +32,7 @@ pub enum ComtradeError {
 
 impl ComtradeError {
     /// The text for the screen in the interface language, where the error has one of its own (`error-bad-file-format`
-    /// for string 330); `None` for the technical ones (`Io`, `Cfg`, `Dat`, `Plain`, whose text is shown as it is).
+    /// for [`ComtradeError::Format`] and [`ComtradeError::FormatAt`]); `None` for the technical ones (`Io`, `Cfg`, `Dat`, `Plain`, whose text is shown as it is).
     pub fn text(&self, tr: crate::Tr) -> Option<String> {
         match self {
             ComtradeError::Format | ComtradeError::FormatAt(_) => Some(tr("error-bad-file-format")),
@@ -99,7 +99,7 @@ impl AnalogChannel {
 
     /// The ADC code of a stored value: `(v − b) / (m·a)`, the
     /// unit multiplier `m` with `a` — the raw sample back —, rounded by
-    /// the program's rounding (down unless at least half-way), whatever the size of
+    /// the half-way-down rounding (down unless at least half-way), whatever the size of
     /// `a` (a 2013 export's float samples have `a` ≈ 1e‑37). A 32-bit int
     /// would truncate it: a code beyond ±2³¹ (those
     /// float samples) turns into −2147483648; here the code is kept whole,
@@ -459,7 +459,7 @@ fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, binary: bool) 
     cfg.push_str(&format!("{},{}A,{}D\r\n", na + nd, na, nd));
     let raw = |ch: &AnalogChannel, v: f64| round_fv((v - ch.b) / (ch.unit_mult * ch.a));
     for (i, ch) in osc.analog.iter().enumerate() {
-        // The program's rounding over the stored values, from ±DBL_MAX.
+        // Half-way-down rounding over the stored values, from ±DBL_MAX.
         let (lo, hi) = ch.samples.iter().fold((f64::MAX, f64::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
         let ext = |v: f64| if ch.samples.is_empty() { 0.0 } else { round_fv((v - ch.b) / ch.a) };
         cfg.push_str(&format!(
@@ -607,7 +607,7 @@ fn cff_section(text: &str, kind: &str) -> Option<String> {
 /// line's terminator: the line reader consumes the terminator (CR or LF) and
 /// the caller steps over one more byte — so a CRLF file's payload is exact and
 /// an LF-only file loses its first byte (a binary `.cff` read
-/// this way stays aligned). Missing CFG or DAT → error 330.
+/// this way stays aligned). Missing CFG or DAT → [`ComtradeError::Format`].
 pub fn parse_cff(bytes: &[u8], enc: Encoding) -> Result<(Oscillogram, CffSections), ComtradeError> {
     parse_cff_progress(bytes, enc, None)
 }
@@ -667,7 +667,7 @@ pub fn parse_cff_progress(bytes: &[u8], enc: Encoding, prog: Option<&Progress>) 
 /// The `.cfg` loader's check after the data: no analog
 /// channel, or none of the first one's samples read — an empty data file,
 /// or a load cancelled before its first line or record (the readers poll
-/// the cancel before each, the `.cff` split never) — is string 330.
+/// the cancel before each, the `.cff` split never) — is [`ComtradeError::FormatAt`].
 /// (The first analog channel is taken; the channel flag that could skip one is not modelled.)
 fn check_samples(rec: &Oscillogram, detail: impl FnOnce() -> String) -> Result<(), ComtradeError> {
     if rec.analog.first().is_none_or(|a| a.samples.is_empty()) {
@@ -742,7 +742,7 @@ pub fn write_cff_numbered(osc: &Oscillogram, sections: &CffSections, names: Enco
     Ok(out)
 }
 
-/// The program's rounding: floor unless at least half-way.
+/// Rounds down unless at least half-way (floor of x + ½ only from half).
 pub(crate) fn round_fv(x: f64) -> f64 {
     let f = x.floor();
     if (f - x).abs() >= 0.5 {
@@ -1548,7 +1548,7 @@ fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), ComtradeError> {
 
     let fmt = match ft.as_str() {
         // Exactly these three spellings; anything else (FLOAT32,
-        // BINARY32, lowercase ascii…) is error 330.
+        // BINARY32, lowercase ascii…) is [`ComtradeError::Format`].
         "ASCII" => DataFormat::Ascii,
         "BINARY" => DataFormat::Int16,
         "binary32" => DataFormat::Int32,
@@ -1776,7 +1776,7 @@ fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog: Option<&P
                     rec_len = if numbered(first) == Some(false) { packed } else { first };
                 }
                 DataFormat::Int32 => {
-                    // binary32 has no fallback: the check failing is error 330.
+                    // binary32 has no fallback: the check failing is [`ComtradeError::Format`].
                     if numbered(rec_len) == Some(false) {
                         return Err(ComtradeError::Format);
                     }
@@ -1949,8 +1949,8 @@ mod freq_track_tests {
 mod atof_tests {
     use super::c_atof;
 
-    /// The Microsoft C runtime's `atof` (measured under the program's
-    /// locale): «d» / «D» is an exponent letter; inf / nan, hexadecimal
+    /// The Microsoft C runtime's `atof` (measured under the
+    /// Russian locale): «d» / «D» is an exponent letter; inf / nan, hexadecimal
     /// forms and a bare exponent give 0; a dangling exponent is dropped.
     #[test]
     fn atof_takes_d_as_an_exponent_letter_and_no_inf_nan() {

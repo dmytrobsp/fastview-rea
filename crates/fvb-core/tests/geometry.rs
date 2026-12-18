@@ -488,7 +488,7 @@ fn a_huge_circles_extent_is_whole() {
 #[test]
 fn the_one_ellipse_probe_that_still_differs_from_gdi() {
     let ext = extent_of(r#"<ellipse mode="on" xcenter="-28" ycenter="0" width="67" height="30" angle="126"/>"#);
-    assert_eq!(ext, 51.0, "GDI gives 50");
+    assert_eq!(ext, 51.0, "measured on Windows GDI: 50");
 }
 
 /// #296 re-review: two big circles combined recompute in a moment (the scan of a 200 000-row circle and the fold of

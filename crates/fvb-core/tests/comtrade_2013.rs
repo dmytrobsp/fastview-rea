@@ -165,7 +165,7 @@ fn float32_range_samples_with_tiny_scale_factors() {
             assert!((code - x.round()).abs() <= 1e-9 * x.abs().max(1.0), "{} {code} {x}", c.id);
         }
     }
-    // The program's rounding: down unless at least half-way.
+    // Rounds down unless at least half-way.
     let mut c = ia.clone();
     (c.a, c.b, c.unit_mult) = (1.0, 0.0, 1.0);
     assert_eq!([c.adc_code(-2.5), c.adc_code(2.5), c.adc_code(-2.6)], [-2.0, 3.0, -3.0]);
