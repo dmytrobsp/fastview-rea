@@ -9268,6 +9268,19 @@ mod window_tests {
             c.on_vector = true;
             c.on_circle = true;
         }
+        // `FV_TABLE_REAL=1`: long channel names and values of real length (volts, milliamps, angles like -156.34 degrees).
+        if std::env::var_os("FV_TABLE_REAL").is_some() {
+            let names = ["Напруга фази A шини 110 кВ", "Напруга фази B шини 110 кВ", "Напруга фази C шини 110 кВ (резерв)", "Струм фази A лінії Л-110 до підстанції", "Струм фази B лінії Л-110", "Струм фази C лінії Л-110"];
+            let vals = [(57.73, 119.60), (60.17, -156.34), (62.74, -0.47), (0.12345, -36.87), (0.14892, 83.13), (0.17345, -156.34)];
+            let d = app.active_doc_mut().unwrap();
+            for (i, (mag, deg)) in vals.into_iter().enumerate() {
+                d.osc.analog[i].id = names[i].to_string();
+                d.osc.analog[i].unit = if i < 3 { "V" } else { "A" }.to_string();
+                let z = num_complex::Complex64::from_polar(mag, f64::to_radians(deg));
+                d.analysis.phasors[i].iter_mut().for_each(|p| *p = z);
+                d.chans[i].on_vector = true;
+            }
+        }
         let size = std::env::var("FV_WINDOW_SIZE").ok().and_then(|s| s.split_once(',').map(|(x, y)| Vec2::new(x.trim().parse().unwrap_or(450.0), y.trim().parse().unwrap_or(700.0)))).unwrap_or(Vec2::new(450.0, 700.0));
         let fonts = app_fonts();
         let paint = |ctx: &egui::Context| {

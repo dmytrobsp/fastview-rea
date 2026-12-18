@@ -630,18 +630,18 @@ pub fn vector_layout((left, top, right, bottom): (f32, f32, f32, f32), (m, ten):
     VectorLayout { b, table, r, cx: (left + w / 2.0).floor(), cy: (top + (y - r).min((b - top) / 2.0 + m + cy)).floor() }
 }
 
-/// The values table's column widths when the table is wider than the window (the rows keep their natural widths
-/// while it fits, so this is never called then): `avail` the room between the table's margins, `name_full` /
-/// `val_full` the natural widths of the name column and of one value column (two of them), `name_min` the name
-/// column's least width, `val_need` the widest value text of a row plus its two paddings. The value columns give up
-/// their idle room first (down to what the values need), the name column takes the rest and is cut to it; only when
-/// even `name_min` does not fit does a value column go narrower than its text (the text is then cut in its cell).
-/// Returns `(name, value)` widths; the table is never wider than `avail`.
+/// The values table's column widths (#445): `avail` the room between the table's margins, `name_full` / `val_full` the
+/// natural widths of the name column and of one value column (two of them), `name_min` the name column's least width,
+/// `val_need` the widest value text of a row plus its two paddings. A table that fits keeps its natural widths. A
+/// wider one fills `avail`: the value columns give up only what is needed, down to `val_need`, and only then the name
+/// column is cut (to `name_min`); if even that does not fit the values give way too and their texts are cut. The
+/// widths follow `avail` continuously. Returns `(name, value)`.
 pub fn narrow_table_cols(avail: f32, name_full: f32, val_full: f32, name_min: f32, val_need: f32) -> (f32, f32) {
     if name_full + 2.0 * val_full <= avail {
         return (name_full, val_full);
     }
-    let val = val_full.min(val_need);
+    // They give up only what is needed to fit: the table fills `avail` and grows continuously from the natural one.
+    let val = val_full.min(val_need.max((avail - name_full) / 2.0));
     let name = (avail - 2.0 * val).clamp(name_min.min(name_full), name_full);
     // Not even the name's least width fits beside the values: the values give way.
     (name, val.min(((avail - name) / 2.0).max(0.0)))

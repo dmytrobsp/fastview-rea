@@ -112,7 +112,7 @@ fn every_diagrams_text_follows_the_display_font() {
 
 #[test]
 fn the_plane_draws_its_grid_and_loci_in_whole_pixel_pens() {
-    for pane in [Pane::Circle] {
+    for pane in [Pane::Circle, Pane::Differential] {
         for (dpi, w) in [(96, 1.0), (120, 1.0), (DPI_165, 2.0), (192, 2.0)] {
             let sh = shapes_at(pane, dpi, |_| {});
             for color in [GRID, AXES] {
@@ -635,8 +635,8 @@ mod narrow_table {
         v
     }
 
-    /// Checks the table of `shapes` ruled in `gray`: returns how many cells' texts were checked.
-    fn check(shapes: &[ClippedShape], gray: u8, width: f32, what: &str) -> usize {
+    /// The table ruled in `gray`: the x of its vertical rules, and its non-empty texts (rect, text) left to right.
+    fn table_of(shapes: &[ClippedShape], gray: u8, what: &str) -> (Vec<f32>, Vec<(Rect, String)>) {
         let rules = vrules(shapes, gray);
         assert!(rules.len() >= 3, "{what}: the table's rules: {rules:?}");
         let (top, bottom) = (rules[0].1, rules[0].2);
@@ -645,15 +645,21 @@ mod narrow_table {
         let mut texts: Vec<(Rect, String)> = shapes
             .iter()
             .filter_map(|c| match &c.shape {
-                egui::Shape::Text(t) => {
+                egui::Shape::Text(t) if !t.galley.job.text.trim().is_empty() => {
                     let r = Rect::from_min_size(t.pos + t.galley.rect.min.to_vec2(), t.galley.rect.size());
                     (r.center().y > top && r.center().y < bottom).then(|| (r, t.galley.job.text.clone()))
                 }
                 _ => None,
             })
             .collect();
-        assert!(xs[0] >= 0.0 && *xs.last().unwrap() <= width, "{what}: the table {xs:?} leaves the window");
         texts.sort_by(|a, b| a.0.min.x.partial_cmp(&b.0.min.x).unwrap());
+        (xs, texts)
+    }
+
+    /// Checks the table of `shapes` ruled in `gray`: returns how many cells' texts were checked.
+    fn check(shapes: &[ClippedShape], gray: u8, width: f32, what: &str) -> usize {
+        let (xs, texts) = table_of(shapes, gray, what);
+        assert!(xs[0] >= 0.0 && *xs.last().unwrap() <= width, "{what}: the table {xs:?} leaves the window");
         assert!(!texts.is_empty(), "{what}: no text in the table");
         for (r, t) in &texts {
             let cell = xs.windows(2).find(|w| r.center().x >= w[0] && r.center().x < w[1]);
@@ -669,6 +675,54 @@ mod narrow_table {
             }
         }
         texts.len()
+    }
+
+    /// The largest font size of the texts of `shapes`: the table's full size when drawn in a roomy window.
+    fn full_size(shapes: &[ClippedShape]) -> f32 {
+        shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { t.galley.job.sections.first().map(|s| s.format.font_id.size) } else { None }).fold(0.0, f32::max)
+    }
+
+    /// The laws of a values table in a window `width` wide at margin `m`: inside the room, symmetric, filling the room
+    /// when it had to narrow, the values centred in their cells (mode 1's merged cell too), every cut name ending with
+    /// an ellipsis. Returns (right edge, value column width, a name was cut).
+    fn laws(shapes: &[ClippedShape], width: f32, (m, pad, full): (f32, f32, f32), full_names: &[&str], what: &str) -> (f32, f32, bool) {
+        check(shapes, 150, width, what);
+        let (xs, texts) = table_of(shapes, 150, what);
+        let (l, r) = (xs[0], *xs.last().unwrap());
+        assert!(l >= m - 1.5 && r <= width - m + 1.5, "{what}: the table {l}..{r} is outside the margins");
+        assert!((l - (width - r)).abs() <= 1.5, "{what}: the table {l}..{r} is not centred in {width}");
+        assert!(r - l >= width - 2.0 * m - 1.0 || l > m + 1.0, "{what}: the table {l}..{r} leaves an empty strip");
+        let mut cut = false;
+        for (rect, t) in &texts {
+            let i = xs.windows(2).position(|w| rect.center().x >= w[0] && rect.center().x < w[1]).unwrap();
+            if i == 0 {
+                if !full_names.contains(&t.as_str()) {
+                    assert!(t.ends_with('…'), "{what}: the cut name {t:?} has no ellipsis");
+                    cut = true;
+                }
+            } else {
+                // The cell of a value: its own, or (the merged one) from the first value rule to the last.
+                let (c0, c1) = if xs.len() == 3 { (xs[1], xs[2]) } else { (xs[i], xs[i + 1]) };
+                assert!((rect.center().x - (c0 + c1) / 2.0).abs() <= 1.0, "{what}: {t:?} {rect:?} is not centred in {c0}..{c1}");
+            }
+        }
+        // While a name is cut the values have given up all they can: every value cell is no wider than the widest value
+        // and its two paddings (no gaps beside a number while the names have no room) - unless the values themselves
+        // had to shrink, when they fill their cells.
+        let size_of = |c: &ClippedShape| match &c.shape {
+            egui::Shape::Text(t) => t.galley.job.sections.first().map(|s| (t.galley.job.text.clone(), s.format.font_id.size)),
+            _ => None,
+        };
+        let values: Vec<&(Rect, String)> = texts.iter().filter(|(r, _)| r.center().x >= xs[1]).collect();
+        let shrunk = shapes.iter().filter_map(size_of).any(|(t, sz)| sz < full - 0.01 && values.iter().any(|(_, v)| *v == t));
+        if cut && !shrunk {
+            let widest = values.iter().map(|(r, _)| r.width()).fold(0.0, f32::max);
+            for i in 1..xs.len() - 1 {
+                let (c0, c1) = if xs.len() == 3 { (xs[1], xs[2]) } else { (xs[i], xs[i + 1]) };
+                assert!(c1 - c0 - widest <= 2.0 * pad + 1.5, "{what}: the cell {c0}..{c1} has gaps beside its widest value ({widest} wide) while a name is cut");
+            }
+        }
+        (r, xs[xs.len() - 1] - xs[xs.len() - 2], cut)
     }
 
     fn place_vizir(a: &mut App) {
@@ -719,9 +773,131 @@ mod narrow_table {
         // Too wide: the value columns shrink to their need, the name takes the rest.
         assert_eq!(dg::narrow_table_cols(250.0, 150.0, 80.0, 40.0, 50.0), (150.0, 50.0));
         assert_eq!(dg::narrow_table_cols(200.0, 150.0, 80.0, 40.0, 50.0), (100.0, 50.0));
+        // Continuous with the natural layout: just under it the value columns give up only the difference.
+        assert_eq!(dg::narrow_table_cols(300.0, 150.0, 80.0, 40.0, 50.0), (150.0, 75.0));
         // No room even for the name's least: the values give way.
         let (n, v) = dg::narrow_table_cols(120.0, 150.0, 80.0, 40.0, 50.0);
         assert_eq!(n, 40.0);
         assert_eq!(v, 40.0);
+    }
+
+    const LONG: [&str; 6] = [
+        "Напруга фази A шини 110 кВ",
+        "Напруга фази B шини 110 кВ",
+        "Напруга фази C шини 110 кВ (резерв)",
+        "Струм фази A лінії Л-110 до підстанції",
+        "Струм фази B лінії Л-110",
+        "Струм фази C лінії Л-110",
+    ];
+
+    /// Long names and real-length values on the first six channels: volts at about 58-63 V, milliamps at 123-173 mA,
+    /// angles like -156.34 degrees, the values table on and В1 placed.
+    fn real_values(a: &mut App) {
+        let vals = [(57.73, 119.60), (60.17, -156.34), (62.74, -0.47), (0.12345, -36.87), (0.14892, 83.13), (0.17345, -156.34)];
+        let d = &mut a.docs[0];
+        for (i, (mag, deg)) in vals.into_iter().enumerate() {
+            d.osc.analog[i].id = LONG[i].to_string();
+            d.osc.analog[i].unit = if i < 3 { "V" } else { "A" }.to_string();
+            let z = num_complex::Complex64::from_polar(mag, f64::to_radians(deg));
+            d.analysis.phasors[i].iter_mut().for_each(|p| *p = z);
+            d.chans[i].on_vector = true;
+        }
+        a.insts[PaneId::VECTOR].opts.vec_show_values = true;
+        place_vizir(a);
+    }
+
+    #[test]
+    fn long_names_and_real_values_are_centred_and_fill_the_table_through_the_boundary() {
+        for lang in ["uk", "en"] {
+            for dpi in [96, DPI_165] {
+                let z = if dpi == DPI_165 { 1.65 } else { 1.0 };
+                let m = 6.0 * z;
+                let full = full_size(&shapes_in(Pane::Vector, 1400.0 * z, dpi, lang, real_values));
+                let mut cuts = false;
+                let mut prev: Option<(f32, f32)> = None;
+                // Both sides of the natural layout's boundary, in 4 px steps.
+                let mut w = (240.0 * z) as i32;
+                while w <= (560.0 * z) as i32 {
+                    let width = w as f32;
+                    let what = format!("{lang} {dpi} dpi {width} px");
+                    let shapes = shapes_in(Pane::Vector, width, dpi, lang, real_values);
+                    let (right, val, cut) = laws(&shapes, width, (m, 3.0 * z, full), &LONG, &what);
+                    cuts |= cut;
+                    // No jump as the window narrows by four pixels: the edge follows it, the columns shrink a little.
+                    if let Some((pr, pv)) = prev {
+                        assert!((right - pr).abs() <= 6.5 && (val - pv).abs() <= 5.0, "{what}: the table jumps: right {pr} -> {right}, value column {pv} -> {val}");
+                    }
+                    prev = Some((right, val));
+                    w += 4;
+                }
+                assert!(cuts, "{lang} {dpi} dpi: a name is cut somewhere in the sweep");
+            }
+        }
+    }
+
+    /// `circle_table` on built loci (mode 1, mode 2, and differential pair rows).
+    fn circle_shapes(width: f32, dpi: u32, lang: &str, mode: u8, pairs: bool) -> Vec<ClippedShape> {
+        use fvb_core::units::Shown;
+        crate::dpi::set(dpi);
+        let _lang = crate::i18n::isolate();
+        assert!(crate::i18n::set_language(lang));
+        let rows: Vec<Locus> = LONG
+            .iter()
+            .enumerate()
+            .map(|(i, name)| Locus {
+                name: name.to_string(),
+                unit: Shown::computed(if i < 3 { "V" } else { "A" }),
+                color: Color32::from_rgb(200, 30 * i as u8, 40),
+                power: false,
+                pts: Vec::new(),
+                c1: [-28.518 + i as f64 * 11.1, 50.2 - i as f64 * 7.3],
+                c2: [0.0, 0.0],
+                markers: false,
+                pair_units: pairs.then(|| [Shown::computed("A"), Shown::computed("A")]),
+            })
+            .collect();
+        let ctx = egui::Context::default();
+        let mut out = Vec::new();
+        for t in 0..2 {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 400.0))), time: Some(f64::from(t) * 0.05), ..Default::default() };
+            out = ctx
+                .run(raw, |ctx| {
+                    egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| {
+                        let rect = Rect::from_min_max(Pos2::new(ds(6.0), ds(6.0)), Pos2::new(width - ds(6.0), 200.0));
+                        circle_table(ui.painter(), ui, rect, ds(13.0), &rows, mode);
+                    });
+                })
+                .shapes;
+        }
+        crate::dpi::set(96);
+        out
+    }
+
+    #[test]
+    fn the_circle_and_differential_tables_centre_real_values_through_the_boundary() {
+        for (lang, mode, pairs) in [("uk", 1, false), ("uk", 2, false), ("en", 2, false), ("uk", 2, true)] {
+            for dpi in [96, DPI_165] {
+                let z = if dpi == DPI_165 { 1.65 } else { 1.0 };
+                // The plane's rectangle is the client less 6 px each side, so the table's margin is 12 px.
+                let m = 12.0 * z;
+                let full = full_size(&circle_shapes(1400.0 * z, dpi, lang, mode, pairs));
+                let mut cuts = false;
+                let mut prev: Option<(f32, f32)> = None;
+                let mut w = (260.0 * z) as i32;
+                while w <= (600.0 * z) as i32 {
+                    let width = w as f32;
+                    let what = format!("{lang} mode {mode} pairs {pairs} {dpi} dpi {width} px");
+                    let shapes = circle_shapes(width, dpi, lang, mode, pairs);
+                    let (right, val, cut) = laws(&shapes, width, (m, 3.0 * z, full), &LONG, &what);
+                    cuts |= cut;
+                    if let Some((pr, pv)) = prev {
+                        assert!((right - pr).abs() <= 6.5 && (val - pv).abs() <= 5.0, "{what}: the table jumps: right {pr} -> {right}, value column {pv} -> {val}");
+                    }
+                    prev = Some((right, val));
+                    w += 4;
+                }
+                assert!(cuts, "{lang} mode {mode}: a name is cut somewhere in the sweep");
+            }
+        }
     }
 }
