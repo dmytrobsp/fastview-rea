@@ -793,17 +793,23 @@ with several diagrams of one type (#156; the design:
   illustration program. The vector and frequency diagrams have no zoom and are unchanged. Reason: the maintainer's
   request after testing the 0.9.0 build (#424), and the smoke test, where a moderate rectangle was refused (the next
   round scale overshot), the gate cut a ×6 rectangle to ×1.65, and the new view was off the rectangle's centre.
-  The final smoke test of 0.9.0 added three changes. (1) Pan limits past a zoom of 1: the original's limit,
-  round(n · z / 2) cells with n the whole cells across the plot, keeps a zoomed view's centre among the unzoomed view's
-  centres, so a view that sat at the limit before the zoom — the differential plane always does, pushed to its lower
-  left when it opens — had up to half a view a zoomed one could never reach (Ires 16 of the 18 shown before a ×1.6
-  rectangle). Past z = 1 ours allows enough for a zoomed view's edge to reach the farthest edge the unzoomed view could
-  show (⌈z · (L₁ + u/2) − (n − 1)/2⌉, with u = n + 1 the unzoomed view's cells, as the scroll bars of a zoomed view
-  take up to a cell, and L₁ = round(u/2) its limit), on both planes; at z ≤ 1 the limit is the original's. (2) The scroll-bar thumb: the original places
-  it at M/2 − o·M/limit, but reads a thumb back as o = limit·(M/2 − pos)·2/M, so for every pan past half the limit the
-  thumb sat at the end of the bar and did not move; ours places it at M/2 − o·M/(2·limit), the inverse, so the bar spans
-  the whole pan range. The middle-button drag follows the pointer by whole cells (the part below a cell carried on to
-  the next move), up to the limits. (3) The edge labels never overlap: on a narrow plot (long, non-round values of a
-  fitted view) the right label of each axis's pair (across) and the bottom one (up and down) is written in full when it
-  keeps 3 points clear of its partner, else as its value alone (the axis name and unit are on the other label; the circle's
-  power value keeps its prefixed unit, which can differ between the edges), else not at all; the same on paper.
+  The final smoke test of 0.9.0 added three changes. (1) Pan limits past a zoom of 1: the original's limit, round(n ·
+  z / 2) cells with n the whole cells across the plot, keeps a zoomed view's centre among the unzoomed view's centres,
+  so a view that sat at the limit before the zoom — the differential plane always does, pushed to its lower left when
+  it opens — had up to half a view a zoomed one could never reach (Ires 16 of the 18 shown before a ×1.6 rectangle).
+  Past z = 1 ours allows enough for a zoomed view's edge to reach the farthest edge the unzoomed view could show (⌈z ·
+  (L₁ + u/2) − (n − 1)/2⌉, with u = n + 1 the unzoomed view's cells, as the scroll bars of a zoomed view take up to a
+  cell, and L₁ = round(u/2) its limit), on both planes; at z ≤ 1 the limit is the original's. (2) The scroll-bar
+  thumb: the original places it at M/2 − o·M/limit, but reads a thumb back as o = limit·(M/2 − pos)·2/M, so for every
+  pan past half the limit the thumb sat at the end of the bar and did not move; ours places it at M/2 − o·M/(2·limit),
+  the inverse, so the bar spans the whole pan range (a page of the bar, with the wider limits, now pans a cell or
+  more; the thumb still stays where the command put it, #279; its test is now
+  `a_page_on_a_planes_scroll_bar_leaves_its_thumb_where_the_command_put_it`, the one the record calls
+  `…_moves_its_thumb_though_the_pan_stays`). The middle-button drag follows the pointer by whole cells (the part below
+  a cell carried on to the next move), up to the limits. (3) The edge labels never overlap: on a narrow or short plot
+  (long, non-round values of a fitted view) the left and the top label are written in full, and the right one
+  (across), then the bottom one (up and down), in full when it keeps 3 points clear of every text placed before it
+  (the left and top labels, the scale box's value, the right label), else as its value alone (the axis name and unit
+  are on the other label; the circle's power value keeps its prefixed unit, which can differ between the edges), else
+  not at all; a top or bottom label too long for the room right of the centre line moves left to end inside the grid
+  (a narrow plot cut it at the scroll bar); the same on paper.

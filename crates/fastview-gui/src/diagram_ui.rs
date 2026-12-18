@@ -691,7 +691,7 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
 }
 
 /// How the second label of an axis's pair of edge labels is written (diff-pan, 0.9.0): the right one across, the
-/// bottom one up and down. The first is always written in full.
+/// bottom one up and down. The first of each pair (the left one, the top one) is always written in full.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EdgeFit {
     Full,
@@ -700,11 +700,12 @@ enum EdgeFit {
     Hidden,
 }
 
-/// Whether the second edge label fits beside the first: in full when its box keeps `gap` clear of the first's, else
-/// as its value alone when that does, else not at all — so the two never overlap (a narrow plot with long values
-/// ran them into each other).
-fn edge_fit(first: Rect, full: Rect, short: Rect, gap: f32) -> EdgeFit {
-    let clear = |r: Rect| !first.expand(gap).intersects(r);
+/// Whether a second edge label fits among the texts already placed (`taken`: the first labels, the scale box's value,
+/// the other second label): in full when its box keeps `gap` clear of all of them, else as its value alone when that
+/// does, else not at all — so the plane's texts never overlap (a narrow plot with long values ran the two Ires labels
+/// into each other).
+fn edge_fit(taken: &[Rect], full: Rect, short: Rect, gap: f32) -> EdgeFit {
+    let clear = |r: Rect| taken.iter().all(|t| !t.expand(gap).intersects(r));
     if clear(full) {
         EdgeFit::Full
     } else if clear(short) {
@@ -1622,27 +1623,8 @@ impl App {
             painter.rect_filled(r, 0.0, Color32::WHITE);
             painter.galley(r.min, gal, TEXT);
         };
-        // The edge labels never overlap (diff-pan): of each axis's pair the left / top one is written in full, the
-        // other in full, as its value alone, or not at all, whichever first keeps clear of it ([`edge_fit`]).
-        let label_box = |at: Pos2, align: egui::Align2, t: &str| align.anchor_size(at, painter.layout_no_wrap(t.to_string(), font(), TEXT).size());
-        let mut fits = [EdgeFit::Full; 4];
-        for (first, second) in [(1, 0), (2, 3)] {
-            let ((ft, _), fat, fal) = &labels[first];
-            let ((full, short), at, al) = &labels[second];
-            fits[second] = edge_fit(label_box(*fat, *fal, ft), label_box(*at, *al, full), label_box(*at, *al, short), ds(3.0));
-        }
-        // Painted in the original's order: right, left, top, bottom.
-        for (((full, short), at, align), fit) in labels.iter().zip(fits) {
-            match fit {
-                EdgeFit::Full => opaque(*at, *align, full),
-                EdgeFit::Short => opaque(*at, *align, short),
-                EdgeFit::Hidden => {}
-            }
-        }
         // Scale box: one cell filled (240,240,240) and the value of a cell.
         let bx = Rect::from_min_size(Pos2::new(frame.left() + cell, frame.bottom() - 2.0 * cell), Vec2::splat(cell));
-        // Outlined with the axes pen (`0x444630`) — black ⌊2s/3⌋ on paper.
-        painter.rect(bx, 0.0, Color32::from_gray(240), axs);
         // `" %g %s%s, %g %s%s"` (Ω never prefixed); the differential plane
         // `" %g %S%s"` with «ном».
         let per_cell = |v: f64| if fitted { fit_num(v, v) } else { fvb_core::views::fmt_g(v) };
@@ -1653,7 +1635,41 @@ impl App {
             let pb = fvb_core::views::prefix_text(pb, &crate::i18n::tr);
             format!(" {} {}, {tb} {pb}{}", per_cell(sc.upc[0]), fvb_core::units::localise("Ohm", &crate::i18n::tr), fvb_core::units::localise("W", &crate::i18n::tr))
         };
-        opaque(Pos2::new(bx.right() + ds(3.0), bx.center().y), egui::Align2::LEFT_CENTER, &scale_text);
+        let scale_at = Pos2::new(bx.right() + ds(3.0), bx.center().y);
+        // The edge labels never overlap each other or the scale's value (diff-pan): the left and the top one are
+        // written in full, the right and then the bottom one in full, as the value alone, or not at all, whichever
+        // first keeps clear of the texts placed before it ([`edge_fit`]).
+        // The top and bottom labels start right of the centre line; one too long for the room there moves left so
+        // that it ends inside the frame (a narrow plot cut it at the scroll bar), but no further than the frame's left.
+        let width = |t: &str| painter.layout_no_wrap(t.to_string(), font(), TEXT).size().x;
+        let place = |k: usize, t: &str| {
+            let at = labels[k].1;
+            if k < 2 { at } else { Pos2::new(at.x.min(frame.right() - ds(3.0) - width(t)).max(frame.left() + ds(3.0)), at.y) }
+        };
+        let label_box = |k: usize, t: &str| labels[k].2.anchor_size(place(k, t), painter.layout_no_wrap(t.to_string(), font(), TEXT).size());
+        let mut taken = vec![label_box(1, &labels[1].0 .0), label_box(2, &labels[2].0 .0), egui::Align2::LEFT_CENTER.anchor_size(scale_at, painter.layout_no_wrap(scale_text.clone(), font(), TEXT).size())];
+        let mut fits = [EdgeFit::Full; 4];
+        for second in [0, 3] {
+            let (full, short) = &labels[second].0;
+            let (fb, sb) = (label_box(second, full), label_box(second, short));
+            fits[second] = edge_fit(&taken, fb, sb, ds(3.0));
+            match fits[second] {
+                EdgeFit::Full => taken.push(fb),
+                EdgeFit::Short => taken.push(sb),
+                EdgeFit::Hidden => {}
+            }
+        }
+        // Painted in the original's order: right, left, top, bottom, then the scale box and its value.
+        for (k, (((full, short), _, align), fit)) in labels.iter().zip(fits).enumerate() {
+            match fit {
+                EdgeFit::Full => opaque(place(k, full), *align, full),
+                EdgeFit::Short => opaque(place(k, short), *align, short),
+                EdgeFit::Hidden => {}
+            }
+        }
+        // Outlined with the axes pen (`0x444630`) — black ⌊2s/3⌋ on paper.
+        painter.rect(bx, 0.0, Color32::from_gray(240), axs);
+        opaque(scale_at, egui::Align2::LEFT_CENTER, &scale_text);
         let to_px = |x: f64, y: f64, ppu: f64| [origin.x + (x * ppu) as f32, origin.y - (y * ppu) as f32];
         // What belongs to the plot (characteristics, loci, points) stays inside the grid area: the frame's own lines
         // (a pixel in on the right and bottom) and what lies outside it are not painted over (#424).
@@ -3611,12 +3627,14 @@ mod tests {
     /// the left and right Ires labels into each other («Ires: 10.432 nom2.925 nom»).
     #[test]
     fn the_edge_labels_of_a_narrow_plot_do_not_overlap() {
-        for (pane, w) in [(PaneId::DIFFERENTIAL, 190.0), (PaneId::DIFFERENTIAL, 260.0), (PaneId::CIRCLE, 230.0), (PaneId::CIRCLE, 330.0)] {
+        // Narrow (the Ires pair), and narrow and short (the right / bottom labels against the scale's value too).
+        let sizes = [(PaneId::DIFFERENTIAL, 190.0, 420.0), (PaneId::DIFFERENTIAL, 260.0, 420.0), (PaneId::CIRCLE, 230.0, 420.0), (PaneId::CIRCLE, 330.0, 420.0), (PaneId::DIFFERENTIAL, 200.0, 190.0), (PaneId::DIFFERENTIAL, 170.0, 190.0), (PaneId::CIRCLE, 260.0, 190.0)];
+        for (pane, w, h) in sizes {
             let mut app = App::new();
             app.dispatch(Command::Demo);
             app.insts[pane].view = PlaneView { z: 1.6, ox: -3, oy: 2, fit: Some(dg::Fit { upc: [0.312_345_7, 0.0], mag: 1.6, sub: [0.371, -0.213] }), ..PlaneView::default() };
             let ctx = egui::Context::default();
-            let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, 420.0))), ..Default::default() }, |ctx| {
+            let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h))), ..Default::default() }, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| app.plane_ui(ui, pane));
             });
             let boxes: Vec<(String, Rect)> = out
@@ -3624,10 +3642,15 @@ mod tests {
                 .iter()
                 .filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some((t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2()))) } else { None })
                 .collect();
-            assert!(boxes.len() >= 3, "{pane:?} at {w}: the labels painted: {boxes:?}");
+            assert!(boxes.len() >= 3, "{pane:?} at {w} × {h}: the labels painted: {boxes:?}");
+            // And the texts beside the grid stay inside it across (none cut at the scroll bar).
+            let frame = app.insts[pane].geom.and_then(|g| g.map).expect("the plane painted").frame;
+            for (t, r) in boxes.iter().filter(|(_, r)| r.max.y > frame.min.y && r.min.y < frame.max.y) {
+                assert!(r.min.x >= frame.min.x - 0.5 && r.max.x <= frame.max.x + 0.5, "{pane:?} at {w} × {h}: «{t}» {r:?} leaves the grid {frame:?}");
+            }
             for (i, (a, ra)) in boxes.iter().enumerate() {
                 for (b, rb) in &boxes[i + 1..] {
-                    assert!(!ra.intersects(*rb), "{pane:?} at {w}: «{a}» {ra:?} overlaps «{b}» {rb:?}");
+                    assert!(!ra.intersects(*rb), "{pane:?} at {w} × {h}: «{a}» {ra:?} overlaps «{b}» {rb:?}");
                 }
             }
         }
@@ -3637,9 +3660,13 @@ mod tests {
     fn edge_labels_give_way_in_full_short_hidden_order() {
         let first = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(100.0, 13.0));
         let at = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, 0.0), Vec2::new(w, 13.0));
-        assert_eq!(edge_fit(first, at(110.0, 90.0), at(150.0, 50.0), 3.0), EdgeFit::Full);
-        assert_eq!(edge_fit(first, at(102.0, 90.0), at(150.0, 50.0), 3.0), EdgeFit::Short, "2 px is under the gap");
-        assert_eq!(edge_fit(first, at(60.0, 90.0), at(90.0, 50.0), 3.0), EdgeFit::Hidden);
+        assert_eq!(edge_fit(&[first], at(110.0, 90.0), at(150.0, 50.0), 3.0), EdgeFit::Full);
+        assert_eq!(edge_fit(&[first], at(102.0, 90.0), at(150.0, 50.0), 3.0), EdgeFit::Short, "2 px is under the gap");
+        assert_eq!(edge_fit(&[first], at(60.0, 90.0), at(90.0, 50.0), 3.0), EdgeFit::Hidden);
+        // Every text placed before counts: one further right takes the short place too.
+        let other = at(140.0, 30.0);
+        assert_eq!(edge_fit(&[first, other], at(150.0, 90.0), at(172.0, 30.0), 3.0), EdgeFit::Hidden);
+        assert_eq!(edge_fit(&[first, other], at(110.0, 20.0), at(110.0, 10.0), 3.0), EdgeFit::Full);
     }
 
     #[test]
@@ -4562,7 +4589,9 @@ mod tests {
         out
     }
 
-    /// (The vector pages, the second, changed in 0.9.0: with no channel the values table's lone top rule is gone.)
+    /// (The vector pages, the second, changed in 0.9.0: with no channel the values table's lone top rule is gone. The
+    /// circle and differential pages at 300 dpi changed in diff-pan by one grey level on a few dozen text pixels: the edge
+    /// labels are laid out to be measured before they are painted; their texts and places are unchanged.)
     #[test]
     fn the_printed_diagram_pages_are_unchanged() {
         let got = page_hashes(false);
@@ -4574,7 +4603,8 @@ mod tests {
         assert_eq!(got, GOLDEN_PAGES);
     }
 
-    /// The pages with every diagram filled (see `page_hashes`), made on the milestone tip d1703e4.
+    /// The pages with every diagram filled (see `page_hashes`), made on the milestone tip d1703e4 (the circle and
+    /// differential pages at 300 / 600 dpi re-made in diff-pan: one grey level on a few dozen text pixels, as above).
     #[test]
     fn the_printed_diagram_pages_with_content_are_unchanged() {
         let got = page_hashes(true);
@@ -4597,12 +4627,12 @@ mod tests {
     (96, 192, false, 4, 622495746196172627),
     (96, 300, false, 1, 9952439852995747245),
     (96, 300, false, 2, 17926350776523037380),
-    (96, 300, false, 3, 11506266824378802708),
-    (96, 300, false, 4, 3563286580529571974),
+    (96, 300, false, 3, 281082403387126586),
+    (96, 300, false, 4, 756309850972094185),
     (96, 600, false, 1, 4183400853925918808),
     (96, 600, false, 2, 9141442160211798078),
-    (96, 600, false, 3, 5795707404715009759),
-    (96, 600, false, 4, 4844515064691283414),
+    (96, 600, false, 3, 2374709067538623537),
+    (96, 600, false, 4, 7625293713208477246),
     (158, 400, false, 1, 4562990704254325330),
     (158, 400, false, 2, 7217384213455932607),
     (158, 400, false, 3, 9140357932878411883),
@@ -4620,7 +4650,7 @@ mod tests {
     (96, 150, false, 4, 1181439644249389048),
     (96, 300, false, 1, 6027757247220426794),
     (96, 300, false, 2, 12626450585897244658),
-    (96, 300, false, 3, 3794853531757612340),
+    (96, 300, false, 3, 15656341695400982682),
     (96, 300, false, 4, 8422314257464162807),
     (120, 110, true, 1, 6249004196838408498),
     (120, 110, true, 2, 11535502309521546083),

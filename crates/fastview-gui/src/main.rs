@@ -9288,6 +9288,56 @@ mod window_tests {
         dpi::set(96);
     }
 
+    /// diff-pan (0.9.0): dumps of a narrow differential plane, zoomed by a rectangle (`zoomed`), then panned by a long
+    /// middle drag towards larger Ires and Idiff (`panned`), and a narrow, short one zoomed (`short`), at 100 % and 165 %.
+    /// Writes `<FV_DIFF_PAN_DUMP>/diff-<state>-<pct>.png`; does nothing unset.
+    #[test]
+    fn diff_pan_dumps() {
+        let Some(dir) = std::env::var_os("FV_DIFF_PAN_DUMP") else { return };
+        let fonts = app_fonts();
+        for (dpi_v, native, pct) in [(96u32, 1.0f32, 100), (158, 1.65, 165)] {
+            for state in ["zoomed", "panned", "short"] {
+                dpi::set(dpi_v);
+                let mut app = demo(&[]);
+                let pane = PaneId::DIFFERENTIAL;
+                let lib = &app.plane(pane).library;
+                let b = (0..lib.blocks.len()).find(|&b| !lib.blocks[b].characteristics.is_empty()).expect("a differential block");
+                app.plane_mut(pane).block_idx = b;
+                app.ensure_block_state(pane);
+                let (w, h) = if state == "short" { (230.0, 200.0) } else { (260.0, 420.0) };
+                let size = Vec2::new(w * native, h * native);
+                let ev = |pos, button, pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+                let (sec, mid) = (egui::PointerButton::Secondary, egui::PointerButton::Middle);
+                // A rectangle about 1/1.6 of the plot around its middle.
+                let (cx, cy) = (w / 2.0, if state == "short" { 80.0 } else { 160.0 });
+                let (at, to) = (Pos2::new(cx - w * 0.29, cy - h * 0.18), Pos2::new(cx + w * 0.29, cy + h * 0.18));
+                let mut passes: Vec<Vec<egui::Event>> = vec![vec![]; 3];
+                passes.push(vec![egui::Event::PointerMoved(at), ev(at, sec, true)]);
+                for k in 1..=6 {
+                    passes.push(vec![egui::Event::PointerMoved(at + (to - at) * (k as f32 / 6.0))]);
+                }
+                passes.push(vec![ev(to, sec, false)]);
+                passes.extend(vec![vec![]; 3]);
+                if state == "panned" {
+                    let p = Pos2::new(cx, cy);
+                    passes.push(vec![egui::Event::PointerMoved(p), ev(p, mid, true)]);
+                    for k in 1..=12 {
+                        passes.push(vec![egui::Event::PointerMoved(p + Vec2::new(-30.0, 30.0) * k as f32)]);
+                    }
+                    passes.push(vec![ev(p + Vec2::new(-360.0, 360.0), mid, false)]);
+                    passes.extend(vec![vec![]; 3]);
+                }
+                let c = raster::render_native(size, native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), passes, |ctx| {
+                    egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, pane));
+                });
+                let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+                std::fs::write(std::path::Path::new(&dir).join(format!("diff-{state}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+                eprintln!("diff-{state}-{pct}: {:?}", app.insts[pane].view);
+            }
+        }
+        dpi::set(96);
+    }
+
     /// #424 (review): where a characteristic is cut by the grid, the clip's edge is the frame lines' real inner pixel at every
     /// display scale: no gap row inside the frame, no border colour on the cut edge, nothing painted on the frame's own pixels.
     #[test]
@@ -9358,9 +9408,11 @@ mod window_tests {
 
     /// #279 (clone): a Page Down on a zoomed plane's scroll bar leaves the thumb where the command put it
     /// (the handlers `0x437f00` / `0x437ff0` set the scroll position to the value itself: 2 px lower in the
-    /// original) although the view, which pans by whole cells, does not move; ours put it back from the pan.
+    /// original) although the view, which pans by whole cells, does not move; ours put it back from the pan. (Since
+    /// diff-pan the wider pan limits make a page about a cell and a half at this zoom, so the view now pans a cell too;
+    /// the thumb still stays where the command put it, not where the whole-cell pan would place it.)
     #[test]
-    fn a_page_on_a_planes_scroll_bar_moves_its_thumb_though_the_pan_stays() {
+    fn a_page_on_a_planes_scroll_bar_leaves_its_thumb_where_the_command_put_it() {
         let fonts = app_fonts();
         dpi::set(96);
         let mut app = demo(&[]);
@@ -9384,7 +9436,12 @@ mod window_tests {
         let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         let away = egui::Event::PointerMoved(Pos2::new(5.0, 5.0));
         let after = thumb(&shot(&mut app, vec![vec![], vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![away.clone()], vec![away.clone()], vec![]]));
-        assert_eq!((app.insts[PaneId::CIRCLE].view.ox, app.insts[PaneId::CIRCLE].view.oy), pan_before, "the view pans by whole cells: not at all for 100 of 5000");
+        let v = app.insts[PaneId::CIRCLE].view;
+        let (_, m) = crate::diagram::scroll_range(v.z).unwrap();
+        let pos = v.thumb[1].expect("the thumb kept where the command put it");
+        assert_eq!(pos, m / 2 + 100, "a page of 100 below the middle");
+        assert_eq!(v.ox, pan_before.0);
+        assert!((v.oy - pan_before.1).abs() <= 2, "the view pans by whole cells, a cell or two for 100 of {m}: {pan_before:?} to {v:?}");
         assert!(after.0 > before.0, "the thumb moved down with the command: {before:?} to {after:?}");
         // Any other pan (a wheel notch, a button) puts the thumb back where the pan says.
         app.insts[PaneId::CIRCLE].view.pan(false, 1, 100);
