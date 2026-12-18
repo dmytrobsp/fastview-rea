@@ -2631,7 +2631,7 @@ fn circle_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, cy: f32, loci: &[L
     let mut left = if total < rect.width() { rect.left() + ((rect.width() - total) / 2.0).floor() } else { rect.left() + ds(6.0) };
     // A table wider than the plot (#445): the columns narrow to it, every text is cut to its cell and the values
     // are centred in theirs (mode 1's one text across both value columns).
-    let narrow = !(total < rect.width());
+    let narrow = total >= rect.width();
     let pad = ds(3.0);
     let lead = (cy / 2.0).floor() + cy;
     if narrow {
