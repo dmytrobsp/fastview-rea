@@ -21,14 +21,13 @@ window of its own, and several diagrams of each type at once (#156, filed 2026-1
    copies. Record windows stay in the main window.
 2. **Dragging:** drag a diagram's caption out of the main window and it becomes its own window; drag that window back
    onto the main window and it docks. A double click toggles.
-3. **No in-window floating any more.** Every floating diagram is a separate Windows window, as the original's
-   mini-frames are. A diagram is either docked (with auto-hide as today) or outside.
+3. **No in-window floating any more.** Every floating diagram is a separate Windows window. A diagram is either docked (with auto-hide as today) or outside.
 4. **The outside window:**
    - it has only the system title bar, with the diagram's name, and no caption of ours inside;
    - it is owned by the main window: always above it, minimised with it, no taskbar button of its own, closed with it;
    - its ✕ hides the diagram (the first of a type) or removes it (an extra copy), like the ✕ of a docked pane.
-5. **The main window's caption** stays drawn active while an outside diagram has the focus, as the original's frame
-   does with its mini-frames.
+5. **The main window's caption** stays drawn active while an outside diagram has the focus, as a main
+   window does with its own tool windows.
 
 **Inside an outside window**
 
@@ -102,8 +101,8 @@ window of its own, and several diagrams of each type at once (#156, filed 2026-1
     run (decision 14).
   - `PaneId` replaces `Pane` / `docking::Unit` wherever a specific pane is meant: the dock layout, rects, strips,
     tab order, every per-frame list, the egui ids, the open menu and dialogs, print pages and copy focus.
-  - **Workspace keys** stay as today for `n = 0`: spelled out by hand, never derived from `Debug`. The L9.98
-    legacy read keeps working; copies are never stored.
+  - **Workspace keys** stay as today for `n = 0`: spelled out by hand, never derived from `Debug`. The legacy
+    workspace read keeps working; copies are never stored.
 - **`DiagramInst`, one per instance.** It holds:
   - the view: zoom, pan, geometry, toolbar rects;
   - the type's options;
@@ -196,7 +195,7 @@ window of its own, and several diagrams of each type at once (#156, filed 2026-1
   - The pointer and Ctrl are read from Win32 during the move.
 - **Markers above the dragged window.** An owned window is always above its owner, so markers painted in the main
   window would be hidden under the dragged one. The markers are shown in their own small owned, topmost, no-activate
-  windows, as the original's markers are separate windows. The spike checks that the main window repaints during the
+  windows. The spike checks that the main window repaints during the
   move. If it does not, the marker windows are driven from the subclass.
 - **Double click (decision 2):**
   - on a docked diagram's caption it takes the diagram outside;
@@ -251,7 +250,7 @@ demand.
    - Its code is not merged; its findings set units 3–4.
 1. **instances-a (identity, mechanical).** `PaneId` with `n = 0` only, every key and list per PaneId, workspace keys
    unchanged.
-   - Acceptance: the whole suite green; an old workspace (four-unit and L9.98) restored and stored back identical;
+   - Acceptance: the whole suite green; an old workspace (four-unit and legacy) restored and stored back identical;
      `.set` round trips unchanged; the default layout's window dump pixel-identical.
 2. **instances-b (per-instance state).** `DiagramInst`: views, options, characteristic state without
    `switch_diagram`, the visor choice, copies' channels, print pages and copy per instance, and a test constructor for
@@ -344,4 +343,4 @@ go; unit 6 last.
   comes up there. The dock markers' windows are topmost and not owned.
 - **The visor keys in an outside window (decision 8, as built in the final fixes):** while an outside diagram window has
   the focus, the visor keys act on the active record's view as if the view had the focus. A docked diagram with the
-  focus does not take them, as in the original.
+  focus does not take them.
