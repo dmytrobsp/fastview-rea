@@ -1,14 +1,15 @@
 # CASTOR — instructions for coding agents
 
 CASTOR (COMTRADE Analysis & Synthesis Tool for Oscillogram Records; repository `dmytrobsp/fastview-rea`) is a
-cross-platform Rust / egui program for relay-protection engineers: it views fault records (COMTRADE and others),
+cross-platform Rust / egui program for relay-protection engineers: it views fault records (COMTRADE),
 computes and analyses channels, and plots protection characteristics. It is an independent program: a change is
 judged on the maintainer's decisions, sensible behaviour and its tests. One maintainer owns the project and the GitHub
 repository `dmytrobsp/fastview-rea`; agents do most of the building. This page is the front door: the rules that
 always apply and the workflow in short.
 
 **Read `CLAUDE.local.md` in the main checkout** (git-ignored; a worktree has none, so the brief gives its path): it
-holds this machine's specifics — the shared test boxes and the claim tool, the Windows clones.
+holds this machine's specifics — the shared test boxes and the claim tool, the Windows clones, where the users'
+records are kept.
 
 ## Where things are
 
@@ -38,12 +39,14 @@ python3 -I -m unittest discover -s tools/milestone -p 'test_*.py'      # the mil
 Run `tools/gates.sh` as its own command, never chained with a commit.
 
 The Rust toolchain is pinned in `rust-toolchain.toml` (local builds and CI use it; rustup installs it on first use);
-bump it on purpose: change `channel` in that one file, run `tools/gates.sh`, and let CI confirm on all three platforms.
+bump it on purpose: change `channel` in that one file, run `tools/gates.sh`, and let CI confirm on the platforms it
+checks (Linux and Windows; macOS returns with #444).
 
 ## Hard rules
 
 - **Never publish third-party programs or raw analysis output.** Never commit or push binaries or installers
-  (`.exe`, `.dll`, `.chm`, `.cab`, `.msi`), disassembly or decompiler output, or anything from the git-ignored local
+  (`.exe`, `.dll`, `.chm`, `.cab`, `.msi`) or any part of a third-party program (help, resources, artwork),
+  disassembly or decompiler output, resource / string / dialog dumps, or anything from the git-ignored local
   folders. What is published is our own work: the Rust code, the documents, the tools, the synthetic test records.
   Commits, pull requests, issues and comments describe behaviour in prose.
 - **Never publish user data.** Records users send stay local, outside the repository (`CLAUDE.local.md` says where
@@ -69,9 +72,9 @@ bump it on purpose: change `channel` in that one file, run `tools/gates.sh`, and
 - **Nothing on the maintainer's screen**: no screenshots of the real desktop, no windows popping up on it. Look at
   ours through the headless window dump, or in a clone.
 - **Judged on its merits.** A change does what its issue and the maintainer's answers ask, behaves sensibly and is
-  pinned by tests; small visual differences (a pixel, a font width) are noted, not chased. A limitation the
-  maintainer accepts is recorded in [KNOWN-LIMITS.md](docs/KNOWN-LIMITS.md) and its issue closed with the `accepted`
-  label; until then it is an open issue.
+  pinned by tests; small deviations from a design or mock-up (a pixel, a font width) are noted, not chased. A
+  limitation the maintainer accepts is recorded in [KNOWN-LIMITS.md](docs/KNOWN-LIMITS.md) and its issue closed with
+  the `accepted` label; until then it is an open issue.
 - **A refused action** (a permission prompt, a safety check): stop, check `git status` for partial writes, explain,
   and give the maintainer the exact command. Never reword or retry it to get around the refusal.
 - **The maintainer's word** is needed for: tags and releases, force-pushes and history rewrites, deleting anything on

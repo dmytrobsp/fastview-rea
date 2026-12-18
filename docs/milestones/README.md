@@ -13,7 +13,8 @@ The workflow around it: [Running a milestone](../agents/workflow.md#running-a-mi
 - [0.9.0](0.9.0.md) — several diagrams per type, diagram windows outside the main window, zoom and pan of the planes
   (released 2026-12-18).
 
-Older ledgers are archived.
+Older ledgers are archived. The `IMPROVEMENTS.md` and `ACCEPTED-DIFFERENCES.md` that older ledgers name were retired in
+0.10.0; live limits are in [KNOWN-LIMITS.md](../KNOWN-LIMITS.md).
 
 ## Where
 

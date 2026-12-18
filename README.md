@@ -4,8 +4,8 @@
 
 [![CI](https://github.com/dmytrobsp/fastview-rea/actions/workflows/ci.yml/badge.svg)](https://github.com/dmytrobsp/fastview-rea/actions/workflows/ci.yml)
 
-A cross-platform (Linux, Windows, macOS) program in Rust for relay-protection engineers: it views fault records
-(COMTRADE), computes and analyses channels, and plots protection characteristics.
+A cross-platform program in Rust (Linux and Windows; macOS builds from source) for relay-protection engineers: it
+views fault records (COMTRADE), computes and analyses channels, and plots protection characteristics.
 
 ![CASTOR: the demo record with three visors, the ribbon and the diagram panes](docs/screenshot.png)
 
@@ -56,11 +56,11 @@ What CASTOR does not do (yet, or on purpose) is in [docs/KNOWN-LIMITS.md](docs/K
 ## Download
 
 Prebuilt binaries for Linux (x86_64) and Windows (x86_64) are attached to each
-[release](https://github.com/dmytrobsp/fastview-rea/releases) (macOS builds return when CI has a macOS runner again);
-every push to `main` also leaves them as CI artifacts. Each download is one archive with the program, this README and
-the licences directly inside (no folders). CI artifacts are zips made by GitHub, which drop the executable bit: on
-Linux / macOS run `chmod +x castor` after unpacking one (release archives keep it). On Linux the app needs GTK 3 (file
-dialogs) and a Wayland or X11 session.
+[release](https://github.com/dmytrobsp/fastview-rea/releases); every push to `main` also leaves them as CI
+artifacts. There is no macOS download at present (#444): build it from source (below). Each download is one archive
+with the program, this README and the licences directly inside (no folders). CI artifacts are zips made by GitHub,
+which drop the executable bit: on Linux run `chmod +x castor` after unpacking one (release archives keep it). On
+Linux the app needs GTK 3 (file dialogs) and a Wayland or X11 session.
 
 ## Build & run
 

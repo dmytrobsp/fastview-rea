@@ -56,7 +56,8 @@ It installs unattended (`autounattend.template.xml`: 1280 x 800, no network adap
 system locale and Format, user `tbuser` signed in automatically, a random password), activates the evaluation through
 a temporary adapter on the `Default Switch` (a few seconds of network, then removed; needs the host's internet),
 provisions the guest as `clone.sh` does (records, harness, ours) and makes the disk read-only. Files in
-`$env:USERPROFILE\fastview-vm` (`FV_VMROOT`): `fv-base.vhdx` and `fv-base.cred.xml` (the guest credential, encrypted with your Windows user's DPAPI key: only you on this PC read it).
+`$env:USERPROFILE\fastview-vm` (`FV_VMROOT`): `fv-base.vhdx` and `fv-base.cred.xml` (the guest credential, encrypted
+with your Windows user's DPAPI key: only you on this PC read it).
 Never start or change the base after that. To test the script itself, build under another `-Name` and `-Root`.
 
 **The commands** are `clone.sh`'s, with the same environment (`FV_CLONE` = a state file naming the clone, one per

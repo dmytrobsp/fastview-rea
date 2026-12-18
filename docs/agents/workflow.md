@@ -29,7 +29,8 @@ Everything to do is an issue; nothing is queued in a file — not in a doc, not 
   change to how CASTOR behaves); `area:*` (ui, diagrams, formats, formulas, omp, print, scaling, windows, tools, docs,
   ci); `size:s` / `size:m` / `size:l` (`l` needs a design first); `needs-vm` (needs a run in a Windows clone);
   `needs-user` (a decision only the maintainer can make); `process` (how the work gets done); `triage` (a report
-  nobody has looked at yet — the issue forms set it); `accepted` (closed: a limitation the maintainer accepted, see below).
+  nobody has looked at yet — the issue forms set it); `accepted` (closed: a limitation the maintainer accepted, see
+  below).
   `-label:triage` is the curated queue.
 - **Commits that fix an issue** say `Fixes #N` (the pull request too).
 - **New items** — a residual a unit leaves, a bug found on the way, a review finding outside the unit's scope, a wish
@@ -160,7 +161,8 @@ repository. Only the controller runs it. Pushes run from the main checkout, whic
      and a KNOWN-LIMITS.md line where the unit leaves a limitation for the maintainer to accept.
 4. **Controller's check.** The controller runs the publish guard and the user-data check over every new commit and
    the body (`git log -p` of the range and the body in a scratch folder, compared field by field and line by line
-   against the users' records — any value taken from one is a finding, however generic it looks), then pushes
+   against the users' records, where `CLAUDE.local.md` says they are kept — any value taken from one is a finding,
+   however generic it looks), then pushes
    (`git push -u origin <unit branch>`) and opens or updates the pull request (`--base milestone/NAME`, `Fixes #N`,
    milestone set). CI runs on it, and the controller reads that run's result before each review and re-review (`gh pr checks`; a conflicting pull request runs no CI — merge the milestone tip first): a red platform the unit's own Linux gates can't show (a Windows runtime difference, once) goes into the next fix round. The controller doesn't judge the code here: that is the review's job.
 5. **Task review** by an independent reviewer — never the implementer, never a reviewer the implementer dispatched,
@@ -228,7 +230,7 @@ repository. Only the controller runs it. Pushes run from the main checkout, whic
   FV_WINDOW_CLICK=x,y FV_WINDOW_HOVER=x,y cargo test -p fastview-gui --bin castor window_dump` (the `window_dump`
   test lists every knob); read pixel columns with `convert x.png -crop 1xN+X+Y txt:-`.
 - **Judged on its merits**: what the issue and the maintainer's answers ask, sensible behaviour, tests that pin it;
-  small visual differences are noted, not chased.
+  small deviations from a design or mock-up (a pixel, a font width) are noted, not chased.
 
 ## Verification and honesty
 

@@ -21,7 +21,8 @@ window of its own, and several diagrams of each type at once (#156, filed 2026-1
    copies. Record windows stay in the main window.
 2. **Dragging:** drag a diagram's caption out of the main window and it becomes its own window; drag that window back
    onto the main window and it docks. A double click toggles.
-3. **No in-window floating any more.** Every floating diagram is a separate Windows window. A diagram is either docked (with auto-hide as today) or outside.
+3. **No in-window floating any more.** Every floating diagram is a separate Windows window. A diagram is either
+   docked (with auto-hide as today) or outside.
 4. **The outside window:**
    - it has only the system title bar, with the diagram's name, and no caption of ours inside;
    - it is owned by the main window: always above it, minimised with it, no taskbar button of its own, closed with it;
