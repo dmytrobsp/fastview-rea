@@ -73,11 +73,18 @@ fn caption_h() -> f32 {
 }
 /// The controls' font: the templates' MS Shell Dlg 8 (the 8 pt dialog font, 11 px, here Inter);
 /// the caption is the system's 9 pt (12 px).
+/// The most height a dialog's client may take for the whole dialog to fit the work area (ours: the main window,
+/// maximised on its monitor's work area, `ctx.screen_rect()`): the area's height less the caption, the 1 pt border
+/// above and below, the client's `margin` above and below and the invisible 2 px frame below ([`work_area_fit`]). A
+/// dialog whose client can give up height (a list that scrolls) takes at most this (#460).
+pub fn client_room(ctx: &egui::Context, margin: Vec2) -> f32 {
+    ctx.screen_rect().height() - caption_h() - 2.0 - 2.0 * margin.y - 2.0
+}
+
 /// The centring's last step: the window rect — the visible one with
 /// Windows 11's invisible 2 px frame left, right and below — moved inside
 /// the work area, its right and bottom edges first, then its left and top,
-/// so a dialog taller than the work area hangs from its top (e.g.
-/// «Відображення каналів» at 1280 × 800 from row 0). Ours' work area is its
+/// so a dialog taller than the work area hangs from its top. Ours' work area is its
 /// window (maximised, the monitor's). `at` the visible left-top.
 pub fn work_area_fit(at: Pos2, size: Vec2, area: egui::Rect) -> Pos2 {
     let (w, h) = (size.x + 4.0, size.y + 2.0);

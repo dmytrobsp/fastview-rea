@@ -30,6 +30,8 @@ pub struct ChannelsDlg {
     pub refused: bool,
     /// Top-left of the header row at the last frame (for tests).
     pub origin: Option<Pos2>,
+    /// The list's height at the last frame (for tests).
+    pub list_h: Option<f32>,
 }
 
 /// The channel rows: the analog channels (file channels, then the computed
@@ -930,11 +932,17 @@ impl App {
                 // At > 100 % the client in dialog units of the larger font,
                 // the rows and header from its height (the base unit's + 4
                 // and + 11), the columns with the client's width.
-                let (list, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(237, 463), Sense::hover());
-                ui.painter().rect_filled(list, 0.0, crate::theme::WINDOW);
-                crate::dialogs::frame_outline(ui.painter(), list);
+                // On a work area too low for it (a 768 px screen, a large display scale) the list gives up height so the
+                // whole dialog fits, its caption and close button too; its rows scroll (#460). It keeps the header and
+                // a few rows however low the area.
                 let by = crate::dpi::base_units().1 as f32;
                 let (name_w, row_h, hdr_h) = (crate::dpi::dx(172.0), by + 4.0, by + 11.0);
+                let full = crate::dialogs::dlu_size(237, 463);
+                let room = crate::dialogs::client_room(ui.ctx(), Vec2::ZERO).floor().max(hdr_h + 3.0 * row_h);
+                let (list, _) = ui.allocate_exact_size(Vec2::new(full.x, full.y.min(room)), Sense::hover());
+                st.list_h = Some(list.height());
+                ui.painter().rect_filled(list, 0.0, crate::theme::WINDOW);
+                crate::dialogs::frame_outline(ui.painter(), list);
                 let img_w = crate::dpi::dx(32.0);
                 let col_x = |c: usize| if c == 0 { 0.0 } else { name_w + img_w * (c - 1) as f32 };
                 let col_w = |c: usize| if c == 0 { name_w } else { img_w };
@@ -1563,6 +1571,49 @@ mod tests {
         toggle_pair_cell(&mut d, PairRow::Dif(0), 5);
         assert_eq!(d.dif_pairs[0].on, !on);
         assert!(d.set.modified);
+    }
+
+    /// The dialog's window rect after it settled on a `screen` (the work area) at `dpi`, and the list's height.
+    fn channels_dialog_on(dpi: u32, screen: Vec2) -> (Rect, f32) {
+        crate::dpi::set(dpi);
+        let mut app = App::new();
+        app.dispatch(crate::app::Command::Demo);
+        app.open_channels_dialog();
+        let ctx = egui::Context::default();
+        for k in 0..6 {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)), time: Some(0.05 * f64::from(k)), ..Default::default() };
+            let _ = ctx.run(raw, |ctx| app.channels_window(ctx));
+        }
+        let win = ctx.memory(|m| m.area_rect(egui::Id::new(tr("chan-title")))).expect("the dialog is shown");
+        let list = app.dlg.channels.as_ref().and_then(|s| s.list_h).expect("the list is drawn");
+        crate::dpi::set(96);
+        (win, list)
+    }
+
+    /// #460: the dialog fits the work area at every display scale — on a 768 px high screen (and its work area above
+    /// a 40 px task bar) at 100 / 125 / 150 / 165 % the whole window, its caption's close button too, lies inside;
+    /// the list gives up the height (its rows scroll). With room enough the list keeps its 463 dialog units.
+    #[test]
+    fn the_channels_dialog_fits_the_work_area_at_every_scale() {
+        for dpi in [96, 120, 144, 158] {
+            for h in [768.0, 728.0] {
+                let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1366.0, h));
+                let (win, list) = channels_dialog_on(dpi, screen.size());
+                assert!(screen.contains_rect(win), "{dpi} dpi, {h} px: the dialog {win:?} lies outside the work area");
+                crate::dpi::set(dpi);
+                let full = crate::dialogs::dlu_size(237, 463).y;
+                crate::dpi::set(96);
+                assert!(list <= full, "{dpi} dpi: the list never grows past its template");
+                // The window takes the work area's height when the list had to give way, less a pixel or two.
+                if list < full {
+                    assert!(win.height() >= h - 4.0, "{dpi} dpi, {h} px: the list gave up more than it had to: {win:?}");
+                }
+            }
+            let (_, list) = channels_dialog_on(dpi, Vec2::new(2560.0, 1600.0));
+            crate::dpi::set(dpi);
+            assert_eq!(list, crate::dialogs::dlu_size(237, 463).y, "{dpi} dpi: room enough");
+            crate::dpi::set(96);
+        }
     }
 
     #[test]
