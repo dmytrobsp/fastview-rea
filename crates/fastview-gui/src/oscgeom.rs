@@ -1019,6 +1019,7 @@ impl PixelLines for eframe::egui::Painter {
 /// widens every run to `[x, x + w) × [y0, y1 + w)`, moved by `−⌊(w − 1) / 2⌋` on both axes so the pen is centred on
 /// the pixel the 1 px line covered. The same mesh of rectangles at every width (the runs of neighbouring columns
 /// overlap), so the cost does not grow with it; `w = 1` is today's line.
+#[cfg(test)]
 pub fn aliased_runs(pts: &[eframe::egui::Pos2], w: f32) -> Vec<eframe::egui::Rect> {
     aliased_runs_at(pts, w, 1.0)
 }
