@@ -576,6 +576,7 @@ fn make_app(ctx: &egui::Context, args: &StartupArgs, inst_dir: Option<&std::path
     // the system's language).
     let lang_report = langs::init_for_run(&persist::Store::load());
     let mut app = App::new().with_persistence();
+    app.lang_dirs = Some(langs::user_language_dirs());
     if let Some(m) = lang_report {
         app.status = m;
     }

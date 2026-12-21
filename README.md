@@ -36,9 +36,9 @@ time, by the fault component or by the pre-fault state, with resampling.
 PNG.
 
 **The interface** is in Ukrainian and English, from editable language files (`languages/` in the settings folder; a
-template is written on first run), and more languages can be added from that template. The window has its own title
-bar, a one-row ribbon and one flat light style, with the Inter and Roboto Mono fonts and its own icon set; the graph and
-the diagrams scale with the display.
+template is written on first run), and more languages can be added from that template; opening the settings reads the
+files again, so an edit shows without a restart. The window has its own title bar, a one-row ribbon and one flat light
+style, with the Inter and Roboto Mono fonts and its own icon set; the graph and the diagrams scale with the display.
 
 What CASTOR does not do (yet, or on purpose) is in [docs/KNOWN-LIMITS.md](docs/KNOWN-LIMITS.md).
 

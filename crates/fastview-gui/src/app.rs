@@ -1983,6 +1983,9 @@ pub struct App {
     pub library_bundled: bool,
     /// A folder a command asked to open (the language template's); opened by the next frame.
     pub open_folder: Option<std::path::PathBuf>,
+    /// The folders of the user's language files (`langs::user_language_dirs`, set by `main`), read again when the
+    /// settings open (#387); `None`: nothing is reloaded (a test's app).
+    pub lang_dirs: Option<Vec<std::path::PathBuf>>,
     /// Each diagram's own state: its view, options, characteristics and a copy's channels (#156).
     pub insts: PaneMap<crate::diaginst::DiagramInst>,
     /// The diagram windows' menus and dialogs.
@@ -2428,6 +2431,7 @@ impl App {
             source_name,
             library_bundled,
             open_folder: None,
+            lang_dirs: None,
             insts,
             diag: Default::default(),
             docs: Vec::new(),
@@ -2815,7 +2819,10 @@ impl App {
             Command::FileParams => self.show_file_params = true,
             Command::ChannelMap => self.show_channel_map = true,
             Command::About => self.show_about = true,
-            Command::Settings => self.show_settings = true,
+            Command::Settings => {
+                self.reload_user_languages();
+                self.show_settings = true;
+            }
             Command::LangTemplate => self.write_language_template(),
             Command::Archive => self.archive_record(),
             Command::ToggleExplorer => self.open_finder(),
