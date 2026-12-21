@@ -7738,8 +7738,8 @@ ASCII
             format!("{:?} {} {} {:?} {:?} {:?} {} {:?}", d.chans.iter().map(|c| c.window).collect::<Vec<_>>(), d.main_cursor, d.aux_cursor, d.v_shown, d.hviz, d.comments.iter().map(|c| format!("{:?}", c.kind)).collect::<Vec<_>>(), d.merge_offset, d.comment_hot)
         };
         let drag_state = |h: &mut Harness| {
-            h.app.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone });
-            h.app.panel_resize = Some(crate::lanesize::PanelResize { start_x: 0.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone });
+            h.app.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone, before: h.doc().lane_view_state() });
+            h.app.panel_resize = Some(crate::lanesize::PanelResize { start_x: 0.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone, before: None });
             h.app.rect_zoom = RectZoom::Dragging { chan: 0, x: 400.0, y0: y0 - 20.0, y1: y0 + 20.0 };
             h.app.vizir_drag = Some(VizDrag::V(0));
             h.app.comment_drag = Some((0, 0));
@@ -7760,6 +7760,7 @@ ASCII
         assert!(h.app.vizir_drag.is_none() && h.app.comment_drag.is_none() && h.app.merge_drag.is_none(), "every drag ended");
         assert!(h.app.lane_resize.is_none(), "the lane grip ended at the release");
         assert!(h.app.panel_resize.is_none(), "the panel grip ended at the release");
+        assert!(h.doc().undo.is_empty(), "the closed record's grip drags left no undo step in the open one");
         assert_eq!(h.app.rect_zoom, RectZoom::Off, "the zoom rectangle ended at the release");
         assert!(!h.app.view_drag_under_way());
     }
