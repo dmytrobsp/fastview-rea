@@ -1724,7 +1724,9 @@ impl App {
             // The hovered lane's unit column, worked out at most once (one `lane_stats` per member) for the tips below.
             let unit_w = std::cell::OnceCell::new();
             let unit_w = || *unit_w.get_or_init(|| if is_discrete(doc, r) { 0 } else { crate::laneheader::lane_unit_chars(doc, r, doc.main_cursor) });
-            if !menu_busy && hover.is_some_and(|p| name_rect.contains(p) && p.y >= top && p.y < top + h) {
+            // A name cut to nothing has no text to hover: its whole row in the panel takes the tooltip (#386).
+            let on_name = |p: Pos2| name_rect.contains(p) || (name_rect.width() <= 0.0 && p.x >= client.left() && p.x < left && p.y >= name_rect.top() && p.y < name_rect.bottom());
+            if !menu_busy && hover.is_some_and(|p| on_name(p) && p.y >= top && p.y < top + h) {
                 // A cut name: the full text in a tooltip (the name's own rectangle is the shown, cut text).
                 let name = lane_stats(doc, lane, doc.main_cursor).0;
                 if crate::laneheader::shown_name(ui.ctx(), doc, *lane, is_discrete(doc, r), &name, left_w, unit_w(), doc.main_cursor).1 {
@@ -7674,6 +7676,51 @@ ASCII
         assert!(h.app.panel_resize.is_none(), "the panel grip ended at the release");
         assert_eq!(h.app.rect_zoom, RectZoom::Off, "the zoom rectangle ended at the release");
         assert!(!h.app.view_drag_under_way());
+    }
+
+    /// #386: a view so narrow that the name is cut to nothing still gives the full name as a tooltip over the name
+    /// row (there is no text left to hover).
+    #[test]
+    fn a_name_cut_to_nothing_has_its_tooltip_over_its_row() {
+        crate::dpi::set(96);
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let screen = Vec2::new(150.0, 600.0);
+        let mut t = 0.0;
+        let mut frame = |app: &mut App, events: Vec<egui::Event>| {
+            t += 0.05;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)), time: Some(t), events, ..Default::default() };
+            ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.lanes_ui(ui));
+            })
+            .shapes
+        };
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![]);
+        let d = app.active_doc().unwrap();
+        let rows = lane_layout(d, app.y_analog);
+        let name = lane_stats(d, &rows[0].key, d.main_cursor).0;
+        let unit_w = crate::laneheader::lane_unit_chars(d, &rows[0], d.main_cursor);
+        let panel = crate::laneheader::panel_width_set(d, app.view_width, app.panel_w);
+        let shown = crate::laneheader::shown_name(&ctx, d, rows[0].key, false, &name, panel, unit_w, d.main_cursor);
+        assert!(shown.0.is_empty() && shown.1, "the name is cut to nothing in a {panel} px panel: {shown:?}");
+        let m = crate::laneheader::metrics();
+        let texts = |shapes: &[egui::epaint::ClippedShape]| -> Vec<String> { shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect() };
+        // Anywhere along the name row inside the panel, not only at the (empty) name's own spot.
+        for x in [2.0, m.pad_x + 4.0, panel / 2.0, panel - 3.0] {
+            let at = Pos2::new(8.0 + x, 8.0 + m.top + m.row / 2.0);
+            frame(&mut app, vec![egui::Event::PointerMoved(Pos2::new(140.0, 580.0))]);
+            frame(&mut app, vec![egui::Event::PointerMoved(at)]);
+            let shapes = frame(&mut app, vec![egui::Event::PointerMoved(at)]);
+            assert!(texts(&shapes).contains(&name), "x {x}: the full name {name:?} is in a tooltip: {:?}", texts(&shapes));
+        }
+        // Below the name row: no name tooltip.
+        let off = Pos2::new(8.0 + panel / 2.0, 8.0 + m.top + m.row * 1.5);
+        frame(&mut app, vec![egui::Event::PointerMoved(off)]);
+        let shapes = frame(&mut app, vec![egui::Event::PointerMoved(off)]);
+        assert!(!texts(&shapes).contains(&name), "no name tooltip off the name row");
     }
 
     // ---- vector mode (#263, design U3) ----
