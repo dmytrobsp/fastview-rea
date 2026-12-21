@@ -6273,7 +6273,7 @@ mod window_tests {
             }
             w.held = egui::Modifiers::NONE;
             w.idle(2);
-            let (full, client2) = w.app.view_rects.map_or((full, client), |r| r);
+            let (full, client2) = w.app.view_rects.unwrap_or((full, client));
             bars.push(Pos2::new(client2.center().x, (client2.bottom() + full.bottom()) / 2.0));
         }
         let names = lanes::scroll_menu_names(true);
