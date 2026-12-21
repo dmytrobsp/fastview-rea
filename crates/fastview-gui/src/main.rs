@@ -838,7 +838,10 @@ impl App {
                 }
                 // A press (or a drag) brings the tab to the front; so does a
                 // right-click.
-                if (resp.clicked() || resp.drag_started() || resp.secondary_clicked()) && close.is_none() {
+                // Not mid-drag: a drag in the view, the left button still held, stays with its view (as a mouse
+                // capture would hold it); a tab switched now would leave the drag waiting in a hidden record (#396).
+                let view_drag = self.view_drag_under_way() && ui.input(|i| i.pointer.primary_down());
+                if (resp.clicked() || resp.drag_started() || (resp.secondary_clicked() && !view_drag)) && close.is_none() {
                     activate = Some(i);
                 }
                 if resp.dragged() {
@@ -6211,6 +6214,91 @@ mod window_tests {
         w.press(Secondary, at, at);
         assert_eq!(w.app.active, Some(other));
         assert!(!w.ctx.memory(|m| m.any_popup_open()), "no menu");
+    }
+
+    /// #396: a right-click on the group's other tab while a left-button drag runs in the view does not switch the
+    /// tab (the drag would be left waiting in a hidden record); with no drag it still does.
+    #[test]
+    fn a_right_click_on_a_tab_mid_drag_leaves_the_drag_in_its_view() {
+        use egui::PointerButton::{Primary, Secondary};
+        let mut w = Win { ctx: egui::Context::default(), app: demo(&[app::Command::Demo]), held: egui::Modifiers::NONE };
+        w.idle(3);
+        let first = w.app.active.unwrap();
+        let other = 1 - first;
+        let tab = w.app.doc_tab_rects[other].center();
+        let (_, client) = w.app.view_rects.expect("the view was drawn");
+        let d = &w.app.docs[first];
+        let rows = lanes::lane_layout(d, w.app.y_analog);
+        let pps = oscgeom::px_per_sample() * d.xscale.unwrap();
+        let plot = Pos2::new(client.left() + w.app.view_left + (60.0 * pps).trunc() as f32 + 3.0, client.top() + rows[0].h / 2.0);
+        w.app.rect_zoom = app::RectZoom::Armed;
+        let ev = |button, pos, pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+        w.run(vec![egui::Event::PointerMoved(plot)]);
+        w.run(vec![ev(Primary, plot, true)]);
+        w.run(vec![egui::Event::PointerMoved(plot + Vec2::new(10.0, 10.0))]);
+        assert!(matches!(w.app.rect_zoom, app::RectZoom::Dragging { .. }), "a zoom-rectangle drag is under way");
+        w.run(vec![egui::Event::PointerMoved(tab)]);
+        w.run(vec![ev(Secondary, tab, true)]);
+        w.run(vec![ev(Secondary, tab, false)]);
+        w.idle(2);
+        assert_eq!(w.app.active, Some(first), "the right-click did not switch the tab mid-drag");
+        w.run(vec![ev(Primary, tab, false)]);
+        w.idle(2);
+        assert_eq!(w.app.rect_zoom, app::RectZoom::Off, "the release ended the drag");
+        w.press(Secondary, tab, tab);
+        assert_eq!(w.app.active, Some(other), "without a drag the right-click switches");
+    }
+
+    /// #401: with two tab groups each oscillogram bar has its own menu: a right-click on the other group's bar closes the
+    /// first group's menu and opens its own, never two at once and never one on the wrong record.
+    #[test]
+    fn two_tab_groups_keep_their_scroll_bar_menus_apart() {
+        use egui::PointerButton::Secondary;
+        let mut w = Win::new();
+        w.app.dispatch(app::Command::Demo);
+        w.idle(2);
+        w.app.new_group_after(1, 0, true);
+        w.idle(3);
+        assert_eq!(w.app.group_count(), 2);
+        // Zoom each group's record in, so its horizontal bar shows; remember where the bars are.
+        let mut bars = Vec::new();
+        for g in 0..2 {
+            w.app.active = w.app.group_front(g);
+            w.app.touch_front();
+            w.idle(2);
+            let (full, client) = w.app.view_rects.expect("the group's view");
+            w.held = egui::Modifiers::CTRL;
+            for _ in 0..3 {
+                w.wheel(client.center());
+            }
+            w.held = egui::Modifiers::NONE;
+            w.idle(2);
+            let (full, client2) = w.app.view_rects.unwrap_or((full, client));
+            bars.push(Pos2::new(client2.center().x, (client2.bottom() + full.bottom()) / 2.0));
+        }
+        let names = lanes::scroll_menu_names(true);
+        let shown = |w: &mut Win, events: Vec<egui::Event>| -> usize {
+            let t = w.ctx.input(|i| i.time) + 0.05;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), events, ..Default::default() };
+            let app = &mut w.app;
+            let out = w.ctx.run(raw, |ctx| app.frame_ui(ctx));
+            let text: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
+            text.iter().filter(|t| **t == names[0]).count()
+        };
+        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: Secondary, pressed, modifiers: Default::default() };
+        for (first, second) in [(0usize, 1usize), (1, 0)] {
+            let (a, b) = (bars[first], bars[second]);
+            w.run(vec![egui::Event::PointerMoved(a)]);
+            w.run(vec![ev(a, true)]);
+            w.run(vec![ev(a, false)]);
+            assert_eq!(shown(&mut w, vec![]), 1, "group {first}: its menu is open");
+            w.run(vec![egui::Event::PointerMoved(b)]);
+            w.run(vec![ev(b, true)]);
+            w.run(vec![ev(b, false)]);
+            assert_eq!(shown(&mut w, vec![]), 1, "group {second}: one menu only, after the other group's");
+            w.run(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+            assert_eq!(shown(&mut w, vec![]), 0, "Escape closes it");
+        }
     }
 
     /// A tab dragged along its strip over another swaps with
