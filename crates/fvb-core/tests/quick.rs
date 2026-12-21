@@ -97,8 +97,8 @@ fn phase_impedances_use_k0() {
 
 /// The words of the generated names (the keys' texts); these are the Russian ones, so the tests pin the
 /// names' structure.
-fn tr(key: &str, args: &[(&str, &str)]) -> String {
-    let arg = |name: &str| args.iter().find(|(k, _)| *k == name).map_or_else(|| panic!("{key}: no `{name}`"), |(_, v)| (*v).to_string());
+fn tr(key: &str, args: &[(&str, fvb_core::TrArg)]) -> String {
+    let arg = |name: &str| args.iter().find(|(k, _)| *k == name).map_or_else(|| panic!("{key}: no `{name}`"), |(_, v)| v.to_string());
     match key {
         "quick-channel-reduced" => format!("I{} плечо {} прив.", arg("phase"), arg("arm")),
         "quick-channel-turned" => format!("I{} плечо {} прив. пов.", arg("phase"), arg("arm")),
@@ -112,8 +112,9 @@ fn tr(key: &str, args: &[(&str, &str)]) -> String {
 /// first and the phase last); the formulas name the channels as the language made them.
 #[test]
 fn differential_names_take_the_languages_order() {
-    let tr = |key: &str, args: &[(&str, &str)]| {
-        let arg = |name: &str| args.iter().find(|(k, _)| *k == name).map(|(_, v)| (*v).to_string()).unwrap_or_default();
+    let tr = |key: &str, args: &[(&str, fvb_core::TrArg)]| {
+        let arg = |name: &str| args.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string()).unwrap_or_default();
+        assert!(args.iter().all(|(k, v)| *k != "arm" || matches!(v, fvb_core::TrArg::Num(_))), "the arm's number is a number");
         match key {
             "quick-channel-reduced" => format!("{}-arm scaled I{}", arg("arm"), arg("phase")),
             "quick-channel-turned" => format!("{}-arm rotated I{}", arg("arm"), arg("phase")),

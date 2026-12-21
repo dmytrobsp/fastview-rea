@@ -232,11 +232,11 @@ pub struct HeaderSide<'a> {
 }
 
 pub fn merged_header(own: &HeaderSide, clip: &HeaderSide, tr: crate::TrArgs) -> String {
-    let line = |key: &str, value: &str| tr(key, &[("value", value)]);
-    let side = |s: &HeaderSide, n: &str| {
+    let line = |key: &str, value: &str| tr(key, &[("value", value.into())]);
+    let side = |s: &HeaderSide, n: usize| {
         format!(
             "{}\r\n{}\r\n{}\r\n{}\r\n{}\r\n{} \r\n{}",
-            tr("merge-header-record-line", &[("n", n)]),
+            tr("merge-header-record-line", &[("n", n.into())]),
             line("merge-header-name-line", s.title),
             line("merge-header-station-line", s.station),
             line("merge-header-block-line", s.block),
@@ -245,7 +245,7 @@ pub fn merged_header(own: &HeaderSide, clip: &HeaderSide, tr: crate::TrArgs) -> 
             s.comment
         )
     };
-    format!("{}\r\n{} \r\n{}\r\n\r\n{}\r\n", tr("merge-header-title", &[]), tr("merge-header-sources-line", &[]), side(own, "1"), side(clip, "2"))
+    format!("{}\r\n{} \r\n{}\r\n\r\n{}\r\n", tr("merge-header-title", &[]), tr("merge-header-sources-line", &[]), side(own, 1), side(clip, 2))
 }
 
 #[cfg(test)]
@@ -312,8 +312,9 @@ mod tests {
     }
 
     /// The merged header's lines in Ukrainian (as `lang/uk.ftl` makes them).
-    fn uk(key: &str, args: &[(&str, &str)]) -> String {
-        let arg = |name: &str| args.iter().find(|(k, _)| *k == name).map_or_else(|| panic!("{key}: no `{name}`"), |(_, v)| (*v).to_string());
+    fn uk(key: &str, args: &[(&str, crate::TrArg)]) -> String {
+        let arg = |name: &str| args.iter().find(|(k, _)| *k == name).map_or_else(|| panic!("{key}: no `{name}`"), |(_, v)| v.to_string());
+        assert!(key != "merge-header-record-line" || matches!(args[0].1, crate::TrArg::Num(_)), "the record's number is a number");
         match key {
             "merge-header-title" => "CASTOR, Об'єднана осцилограма".to_string(),
             "merge-header-sources-line" => "Вихідні осцилограми:".to_string(),
@@ -330,7 +331,7 @@ mod tests {
     /// The parts of a line in the order a language's message puts them (#375): here the value before the label.
     #[test]
     fn merged_header_lines_take_the_languages_order() {
-        let tr = |key: &str, args: &[(&str, &str)]| {
+        let tr = |key: &str, args: &[(&str, crate::TrArg)]| {
             let v = args.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(",");
             format!("[{v}] {key}")
         };

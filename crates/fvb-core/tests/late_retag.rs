@@ -108,7 +108,7 @@ fn run(batch: &[(&str, &str)], tail: &[&str]) -> Result<Vec<ComputedChannel>, Fo
 /// not a channel of that name exists; the message is "<definition>: '<name>' -  <the "is not defined" message>", shown as is.
 #[test]
 fn a_formula_naming_its_own_or_a_later_definition_is_an_error() {
-    let key = |k: &str, a: &[(&str, &str)]| format!("{}: '{}' -  <{k}>", a[0].1, a[1].1);
+    let key = |k: &str, a: &[(&str, fvb_core::TrArg)]| format!("{}: '{}' -  <{k}>", a[0].1, a[1].1);
     let ok = run(&[("A", "ia * 2"), ("B", "a + 1")], &[]).unwrap();
     assert_eq!(ok.len(), 2, "a later definition may read an earlier one");
     let own = run(&[("A", "ia + a")], &[]).unwrap_err();

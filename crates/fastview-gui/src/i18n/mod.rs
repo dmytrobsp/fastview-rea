@@ -302,10 +302,16 @@ pub fn tr_args(key: &str, args: &[(&str, Arg)]) -> String {
     tr_try(key, Some(args)).unwrap_or_else(|| missing(key))
 }
 
-/// [`tr_args`] with text arguments, as the core's composed messages call it (`fvb_core::TrArgs`, #375):
-/// `err.text(&i18n::tr_with)`.
-pub fn tr_with(key: &str, args: &[(&str, &str)]) -> String {
-    let args: Vec<(&str, Arg)> = args.iter().map(|(k, v)| (*k, Arg::from(*v))).collect();
+/// [`tr_args`] as the core's composed messages call it (`fvb_core::TrArgs`, #375): `err.text(&i18n::tr_with)`. A
+/// numeric parameter stays a number for Fluent (plural and number variants).
+pub fn tr_with(key: &str, args: &[(&str, fvb_core::TrArg)]) -> String {
+    let args: Vec<(&str, Arg)> = args
+        .iter()
+        .map(|(k, v)| match v {
+            fvb_core::TrArg::Str(s) => (*k, Arg::from(*s)),
+            fvb_core::TrArg::Num(n) => (*k, Arg::Num(*n)),
+        })
+        .collect();
     tr_args(key, &args)
 }
 
@@ -536,6 +542,9 @@ mod tests {
             let g = differential(1, &arms, &GroupComp::None, &Braking::Max, &[], &tr_with);
             g.channels.into_iter().map(|(n, _)| n).collect::<Vec<_>>()
         };
+        // Three phases with a group method: the arms' turned currents.
+        let three = [Arm { currents: vec!["Ia".into(), "Ib".into(), "Ic".into()], ..arms[0].clone() }];
+        let turned = || differential(3, &three, &GroupComp::Posl, &Braking::Max, &[], &tr_with).channels[3].0.clone();
         assert_eq!(err(ExprError::UnexpectedEof), "rms:(1): Синтаксична помилка у формулі");
         assert_eq!(err(ExprError::ArgCount("rms", 1, 2)), "Неправильна кількість змінних: 'rms:(1)'");
         assert_eq!(err(ExprError::BadChannelName("q".into())), "Ім'я каналу задано неправильно.");
@@ -543,24 +552,29 @@ mod tests {
         let side_uk = |n: u8| format!("{n}) Осцилограма {n}\r\nІм'я осцилограми: rec_a.cfg\r\nСтанція:S-7\r\nНомер реєстратора: 1\r\nПочаток запису: 11/03/2025, 09:41:07.123456\r\nКоментар: \r\nc\r\n");
         assert_eq!(header(), format!("CASTOR, Об'єднана осцилограма\r\nВихідні осцилограми: \r\n{}\r\n{}", side_uk(1), side_uk(2)));
         assert_eq!(names(), ["Ia плече 1 прив.", "Ia диф.", "Ia гальм."]);
+        assert_eq!(turned(), "Ia плече 1 прив. пов.");
         set_language("en");
         assert_eq!(err(ExprError::NeedsChannel("rms")), "The function argument must be a channel: 'rms:(1)'");
         assert_eq!(err(nd()), "X: 'y' -  is not defined");
         assert!(header().starts_with("CASTOR, Merged record\r\nSource records: \r\n1) Record 1\r\nRecord name: rec_a.cfg\r\nStation:S-7\r\n"), "{}", header());
         assert_eq!(names(), ["Ia arm 1 scaled", "Ia diff.", "Ia rest."]);
+        assert_eq!(turned(), "Ia arm 1 scaled rotated");
         // A translator's language with another word order.
         let dir = tempfile::tempdir().unwrap();
         let de = "formula-message-syntax = Syntaxfehler in { $formula }\n\
                   formula-message-not-defined = { $ident } ist in { $owner } nicht definiert\n\
                   merge-header-name-line = { $value } (Name)\n\
-                  quick-channel-reduced = Arm { $arm }: I{ $phase } skaliert\n";
+                  merge-header-record-line = { $n ->\n    [1] Erste Aufzeichnung\n   *[other] Aufzeichnung { $n }\n}\n\
+                  quick-channel-reduced = { $arm ->\n    [1] Erster Arm\n   *[other] Arm { $arm }\n}: I{ $phase } skaliert\n";
         std::fs::write(dir.path().join("de.ftl"), de).unwrap();
         load_user_languages(&[dir.path().to_owned()]);
         set_language("de");
         assert_eq!(err(ExprError::UnexpectedEof), "Syntaxfehler in rms:(1)");
         assert_eq!(err(nd()), "y ist in X nicht definiert");
         assert!(header().contains("\r\nrec_a.cfg (Name)\r\nStation:S-7\r\n"), "{}", header());
-        assert_eq!(names()[0], "Arm 1: Ia skaliert");
+        // The numbers reach Fluent as numbers: a selector on them takes its numeric variant.
+        assert_eq!(names()[0], "Erster Arm: Ia skaliert");
+        assert!(header().contains("\r\nErste Aufzeichnung\r\n") && header().contains("\r\nAufzeichnung 2\r\n"), "{}", header());
         // The template tells the translator the parameters.
         let t = user::template_text();
         assert!(t.contains("formula-message-not-defined = { $owner }: '{ $ident }' -  is not defined"), "{t}");

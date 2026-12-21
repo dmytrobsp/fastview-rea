@@ -288,16 +288,16 @@ pub struct Arm {
 ///
 /// The channel names are text the program writes (design 6.4), so they are made in the interface language, each one
 /// message whose parts the language orders (#375): `tr` makes `quick-channel-reduced` («Ia плече 1 прив.»),
-/// `quick-channel-turned` («Ia плече 1 прив. пов.»), with the parameters `phase` (a, b, c) and `arm` (1, 2, …), and
+/// `quick-channel-turned` («Ia плече 1 прив. пов.»), with the parameters `phase` (a, b, c) and `arm` (1, 2, …, a number), and
 /// `quick-channel-diff` («Ia диф.») and `quick-channel-restraint` («Ia гальм.») with `phase`.
 pub fn differential(phases: usize, arms: &[Arm], group: &GroupComp, braking: &Braking, taken: &[String], tr: crate::TrArgs) -> Generated {
     let mut g = Generated::default();
     let letters: Vec<&str> = if phases == 3 { vec!["a", "b", "c"] } else { vec!["a"] };
-    let arm_name = |key: &str, k: usize, l: &str| tr(key, &[("phase", l), ("arm", &(k + 1).to_string())]);
+    let arm_name = |key: &str, k: usize, l: &str| tr(key, &[("phase", l.into()), ("arm", (k + 1).into())]);
     let reduced = |k: usize, l: &str| arm_name("quick-channel-reduced", k, l);
     let turned = |k: usize, l: &str| arm_name("quick-channel-turned", k, l);
-    let diff_name = |l: &str| tr("quick-channel-diff", &[("phase", l)]);
-    let restraint_name = |l: &str| tr("quick-channel-restraint", &[("phase", l)]);
+    let diff_name = |l: &str| tr("quick-channel-diff", &[("phase", l.into())]);
+    let restraint_name = |l: &str| tr("quick-channel-restraint", &[("phase", l.into())]);
     // Each checked method emits its lines for every arm (four
     // independent tests).
     let methods = arms.iter().map(|a| a.reductions.len()).max().unwrap_or(0);

@@ -35,8 +35,38 @@ pub type Tr<'a> = &'a dyn Fn(&str) -> String;
 
 /// [`Tr`] with named arguments (#375): an interface key and its parameters (name, text) in, the message out. A text
 /// composed of parts (a value and its label, a formula and its error) is one message with placeables (`{ $formula }`),
-/// so each language puts the parts in its own order.
-pub type TrArgs<'a> = &'a dyn Fn(&str, &[(&str, &str)]) -> String;
+/// so each language puts the parts in its own order. Numeric parameters are numbers ([`TrArg::Num`]).
+pub type TrArgs<'a> = &'a dyn Fn(&str, &[(&str, TrArg)]) -> String;
+
+/// A parameter of a [`TrArgs`] message: a text, or a number (a count, an arm's number), so that a language may choose
+/// a plural or number variant by it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TrArg<'a> {
+    Str(&'a str),
+    Num(f64),
+}
+
+impl<'a> From<&'a str> for TrArg<'a> {
+    fn from(s: &'a str) -> Self {
+        TrArg::Str(s)
+    }
+}
+
+impl From<usize> for TrArg<'_> {
+    fn from(n: usize) -> Self {
+        TrArg::Num(n as f64)
+    }
+}
+
+impl std::fmt::Display for TrArg<'_> {
+    /// As a message shows it: the text, or the number as Fluent writes it without options (`1`, `2.5`).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TrArg::Str(s) => f.write_str(s),
+            TrArg::Num(n) => write!(f, "{n}"),
+        }
+    }
+}
 
 pub use comtrade::{AnalogChannel, DigitalChannel, Oscillogram};
 pub use expr::{Context, Expr, ExprError, FormulaError};

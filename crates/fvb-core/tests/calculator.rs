@@ -163,11 +163,11 @@ fn a_missing_close_paren_is_a_syntax_error() {
 fn formula_errors_are_one_message_with_the_formula_as_a_parameter() {
     use fvb_core::expr::FormulaError;
     // Here the message is the key with its parameters.
-    let tr = |k: &str, args: &[(&str, &str)]| format!("<{k}> {args:?}");
+    let tr = |k: &str, args: &[(&str, fvb_core::TrArg)]| format!("<{k}> {}", args.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join(" "));
     let e = |error| FormulaError { formula: "rms:(1)".into(), error }.text(&tr);
-    assert_eq!(e(ExprError::NeedsChannel("rms")), r#"<formula-message-needs-channel> [("formula", "rms:(1)")]"#);
-    assert_eq!(e(ExprError::ArgCount("rms", 1, 2)), r#"<formula-message-arg-count> [("formula", "rms:(1)")]"#);
-    assert_eq!(e(ExprError::UnexpectedEof), r#"<formula-message-syntax> [("formula", "rms:(1)")]"#);
+    assert_eq!(e(ExprError::NeedsChannel("rms")), "<formula-message-needs-channel> formula=rms:(1)");
+    assert_eq!(e(ExprError::ArgCount("rms", 1, 2)), "<formula-message-arg-count> formula=rms:(1)");
+    assert_eq!(e(ExprError::UnexpectedEof), "<formula-message-syntax> formula=rms:(1)");
     let nd = ExprError::NotDefined { owner: "X".into(), ident: "y".into() };
-    assert_eq!(FormulaError { formula: "x".into(), error: nd }.text(&tr), r#"<formula-message-not-defined> [("owner", "X"), ("ident", "y")]"#);
+    assert_eq!(FormulaError { formula: "x".into(), error: nd }.text(&tr), "<formula-message-not-defined> owner=X ident=y");
 }

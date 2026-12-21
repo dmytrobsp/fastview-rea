@@ -178,8 +178,8 @@ impl FormulaError {
     /// (the name it may not use).
     pub fn text(&self, tr: crate::TrArgs) -> String {
         match &self.error {
-            ExprError::NotDefined { owner, ident } => tr(self.error.key(), &[("owner", owner), ("ident", ident)]),
-            _ => tr(self.error.key(), &[("formula", &self.formula)]),
+            ExprError::NotDefined { owner, ident } => tr(self.error.key(), &[("owner", owner.as_str().into()), ("ident", ident.as_str().into())]),
+            _ => tr(self.error.key(), &[("formula", self.formula.as_str().into())]),
         }
     }
 }
