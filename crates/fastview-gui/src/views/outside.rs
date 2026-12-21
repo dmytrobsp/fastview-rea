@@ -60,8 +60,14 @@ pub mod msg {
     pub const WM_THEMECHANGED: u32 = 0x031A;
     pub const WM_NCDESTROY: u32 = 0x0082;
     pub const WM_NCLBUTTONDBLCLK: u32 = 0x00A3;
+    pub const WM_SETCURSOR: u32 = 0x0020;
     /// `WM_NCLBUTTONDBLCLK`'s hit-test code for the title bar.
     pub const HTCAPTION: usize = 2;
+    /// `WM_SETCURSOR`'s hit-test code (lParam's low word) over a disabled window.
+    pub const HTERROR: i16 = -2;
+    /// The mouse messages (`WM_SETCURSOR`'s lParam high word) of a button going down: left, right, middle and X, in
+    /// the client and on the frame.
+    pub const BUTTON_DOWNS: [u16; 8] = [0x0201, 0x0204, 0x0207, 0x020B, 0x00A1, 0x00A4, 0x00A7, 0x00AB];
 }
 
 /// What the subclass does with a message of an outside window.
@@ -77,18 +83,45 @@ pub struct Reaction {
     /// The system's theme or settings changed (winit gives the window the theme's title bar again): the title bar
     /// is made light again after the window's own handling ([`TITLE_BAR`]).
     pub restyle: bool,
+    /// A button pressed on the window while it is disabled (a dialog is up, decision 10): the dialog comes forward
+    /// ([`dialog_forward`], #433). The window's own handling still runs (the system's beep).
+    pub forward: bool,
 }
+
+/// How the dialog that disabled the outside windows comes forward on a click on one of them (#433), as Windows
+/// brings forward the dialog of a disabled window that owns it: `foreground` the dialog's window (the main window's
+/// last active popup: a system dialog it owns, or the main window itself with a dialog of ours in it) already has
+/// the foreground, the main window is `minimised` or not. Not in front (or minimised): it is restored and activated;
+/// in front: its title bar flashes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forward {
+    Activate,
+    Flash,
+}
+
+pub fn dialog_forward(foreground: bool, minimised: bool) -> Forward {
+    if foreground && !minimised {
+        Forward::Flash
+    } else {
+        Forward::Activate
+    }
+}
+
+/// The flash of [`Forward::Flash`]: how many times the title bar flashes, and how fast (ms per flash).
+pub const FLASH: (u32, u32) = (4, 70);
 
 /// The outside window's title bar, white whatever the Windows theme (#423): DWM's attributes set on it, by number
 /// and value — DWMWA_USE_IMMERSIVE_DARK_MODE off (Windows 10 20H1 on) and DWMWA_CAPTION_COLOR white (Windows 11; a
 /// COLORREF). A system without one refuses it, harmlessly.
 pub const TITLE_BAR: [(u32, u32); 2] = [(20, 0), (35, 0x00FF_FFFF)];
 
-/// The subclass's reading of message `m` with `wparam`, the window being maximised (`zoomed`) or not. The
-/// activation is not passed on: the main window's caption is drawn inactive while an outside window has the focus,
-/// as Windows draws it (#423, replacing decision 5).
-pub fn react(m: u32, wparam: usize, zoomed: bool) -> Reaction {
+/// The subclass's reading of message `m` with `wparam` and `lparam`, the window being maximised (`zoomed`) or not.
+/// The activation is not passed on: the main window's caption is drawn inactive while an outside window has the
+/// focus, as Windows draws it (#423, replacing decision 5).
+pub fn react(m: u32, wparam: usize, lparam: isize, zoomed: bool) -> Reaction {
     match m {
+        // A press on the disabled window (#433): the system's hit test says HTERROR, the mouse message a button down.
+        msg::WM_SETCURSOR if lparam as u16 as i16 == msg::HTERROR && msg::BUTTON_DOWNS.contains(&((lparam as usize >> 16) as u16)) => Reaction { forward: true, ..Reaction::default() },
         // A maximised window's title bar double click is the system's: it restores the window (#423).
         msg::WM_NCLBUTTONDBLCLK if wparam == msg::HTCAPTION && !zoomed => Reaction { event: Some(Ev::DockBack), swallow: true, ..Reaction::default() },
         // The ✕, Alt+F4 and the system menu's Close all arrive as WM_CLOSE.
@@ -1911,6 +1944,40 @@ mod win {
         repaint_main();
     }
 
+    /// A press on outside window `hwnd` while it is disabled (#433): the dialog up in the main window comes forward
+    /// ([`super::dialog_forward`]) — the main window's last active popup (a system dialog it owns, else the main
+    /// window with our dialog in it), restored if minimised and activated, or flashed when it is already in front.
+    fn dialog_forward(hwnd: HWND) {
+        let main = main();
+        // SAFETY: plain queries of our own windows.
+        if main.is_null() || unsafe { IsWindowEnabled(hwnd) } != 0 {
+            return;
+        }
+        // SAFETY: our own main window and the popup it owns (or itself); its show state, its place and the
+        // activation change, as a click on a disabled owner changes them.
+        unsafe {
+            let popup = wm::GetLastActivePopup(main);
+            let popup = if popup.is_null() { main } else { popup };
+            let minimised = wm::IsIconic(main) != 0;
+            match super::dialog_forward(wm::GetForegroundWindow() == popup, minimised) {
+                super::Forward::Activate => {
+                    if minimised {
+                        wm::ShowWindow(main, wm::SW_RESTORE);
+                    }
+                    let ok = wm::SetForegroundWindow(popup) != 0;
+                    log(&format!("dialog forward: {} activated: {ok}", describe(popup as isize)));
+                }
+                super::Forward::Flash => {
+                    raise_main();
+                    let (count, ms) = super::FLASH;
+                    let fi = wm::FLASHWINFO { cbSize: std::mem::size_of::<wm::FLASHWINFO>() as u32, hwnd: popup, dwFlags: wm::FLASHW_CAPTION, uCount: count, dwTimeout: ms };
+                    wm::FlashWindowEx(&fi);
+                    log(&format!("dialog forward: {} flashed", describe(popup as isize)));
+                }
+            }
+        }
+    }
+
     unsafe extern "system" fn proc_(hwnd: HWND, m: u32, wparam: WPARAM, lparam: LPARAM, id: usize, _data: usize) -> LRESULT {
         match m {
             wm::WM_ENTERSIZEMOVE => move_loop(hwnd, super::MoveMsg::Enter(window_rect(hwnd))),
@@ -1928,7 +1995,10 @@ mod win {
             }
         }
         // SAFETY: a plain query of this window.
-        let r = react(m, wparam, unsafe { wm::IsZoomed(hwnd) } != 0);
+        let r = react(m, wparam, lparam, unsafe { wm::IsZoomed(hwnd) } != 0);
+        if r.forward {
+            dialog_forward(hwnd);
+        }
         if let Some(ev) = r.event {
             EVENTS.with(|e| e.borrow_mut().push((hwnd as isize, ev)));
             repaint_main();
@@ -2356,22 +2426,43 @@ mod tests {
     /// the window's own (#423: the main window's caption goes inactive, as Windows draws it).
     #[test]
     fn the_window_messages_the_program_reads() {
-        let r = react(msg::WM_NCLBUTTONDBLCLK, msg::HTCAPTION, false);
+        let r = react(msg::WM_NCLBUTTONDBLCLK, msg::HTCAPTION, 0, false);
         assert_eq!((r.event, r.swallow), (Some(Ev::DockBack), true));
-        assert_eq!(react(msg::WM_NCLBUTTONDBLCLK, msg::HTCAPTION, true), Reaction::default(), "maximised: the system restores it");
-        assert_eq!(react(msg::WM_NCLBUTTONDBLCLK, 1, false), Reaction::default(), "not on the title bar");
-        let r = react(msg::WM_CLOSE, 0, false);
+        assert_eq!(react(msg::WM_NCLBUTTONDBLCLK, msg::HTCAPTION, 0, true), Reaction::default(), "maximised: the system restores it");
+        assert_eq!(react(msg::WM_NCLBUTTONDBLCLK, 1, 0, false), Reaction::default(), "not on the title bar");
+        let r = react(msg::WM_CLOSE, 0, 0, false);
         assert_eq!((r.event, r.swallow), (Some(Ev::Close), true));
         // The title bar's activation message (0x0086), either way: nothing of ours, the main window is not told.
         for w in [0, 1] {
-            assert_eq!(react(0x0086, w, false), Reaction::default(), "the activation is the window's own");
+            assert_eq!(react(0x0086, w, 0, false), Reaction::default(), "the activation is the window's own");
         }
-        assert!(react(msg::WM_NCDESTROY, 0, false).unhook);
-        assert_eq!(react(0x0200, 0, false), Reaction::default(), "a mouse move");
+        assert!(react(msg::WM_NCDESTROY, 0, 0, false).unhook);
+        assert_eq!(react(0x0200, 0, 0, false), Reaction::default(), "a mouse move");
         // #423: a theme or settings change makes the title bar light again, after the window's own handling.
         for m in [msg::WM_SETTINGCHANGE, msg::WM_THEMECHANGED] {
-            assert_eq!(react(m, 0, false), Reaction { restyle: true, ..Reaction::default() });
+            assert_eq!(react(m, 0, 0, false), Reaction { restyle: true, ..Reaction::default() });
         }
+    }
+
+    /// #433: a button pressed on a disabled outside window (the system's WM_SETCURSOR with HTERROR and a button-down
+    /// message) brings the dialog forward, the window's own handling still running; the pointer merely over it, or
+    /// a press on an enabled window, does nothing of the kind.
+    #[test]
+    fn a_press_on_a_disabled_outside_window_brings_the_dialog_forward() {
+        let set_cursor = |hit: i16, mouse: u16| react(msg::WM_SETCURSOR, 0, ((mouse as u32) << 16 | hit as u16 as u32) as isize, false);
+        for mouse in [0x0201, 0x0204, 0x0207, 0x020B, 0x00A1, 0x00A4] {
+            assert_eq!(set_cursor(msg::HTERROR, mouse), Reaction { forward: true, ..Reaction::default() }, "{mouse:#06X} on the disabled window");
+        }
+        assert_eq!(set_cursor(msg::HTERROR, 0x0200), Reaction::default(), "the pointer moving over it");
+        assert_eq!(set_cursor(msg::HTERROR, 0x0202), Reaction::default(), "a button going up");
+        assert_eq!(set_cursor(1, 0x0201), Reaction::default(), "a press in an enabled window's client");
+        assert_eq!(set_cursor(msg::HTCAPTION as i16, 0x0201), Reaction::default(), "on an enabled window's title bar");
+        // The dialog: activated when another window is in front (or the main window is minimised), flashed when it
+        // already is in front.
+        assert_eq!(dialog_forward(false, false), Forward::Activate);
+        assert_eq!(dialog_forward(true, false), Forward::Flash);
+        assert_eq!(dialog_forward(true, true), Forward::Activate, "minimised: restored");
+        assert_eq!(dialog_forward(false, true), Forward::Activate);
     }
 
     /// #423: an outside window is a full window — its own taskbar button with the program's icon, minimise and

@@ -172,6 +172,9 @@ window of its own, and several diagrams of each type at once (#156, filed 2026-1
   screen coordinates, is over that window's drop targets.
 - **Dialogs and the rest (decision 10).**
   - While any modal dialog of ours is up, outside windows are disabled (`EnableWindow(FALSE)`) and stay where they are.
+    A press on a disabled outside window brings the dialog forward (the main window's last active popup: a system
+    dialog it owns, or the main window with our dialog in it): activated when another window is in front, its title
+    bar flashed when it already is (#433).
   - System dialogs (open, save, print, folder) are always owned by the main window, never by an active outside window.
 - **Window creation failure.** The first creation for a group is guarded. The spike finds a way to detect a failed
   window without egui's panic (for example, create through a probe pass). If no safe guard exists, outside windows
