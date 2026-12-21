@@ -286,16 +286,18 @@ pub struct Arm {
 /// `TormMaxCur` / `TormSumCur`) over
 /// the 24 arm slots, unused ones 0. One phase is named «Ia».
 ///
-/// The channel names are text the program writes (design 6.4), so they are made in the interface language: `tr`
-/// makes the words `quick-name-arm` («плече»), `quick-name-reduced` («прив.»), `quick-name-turned` («пов.»),
-/// `quick-name-diff` («диф.») and `quick-name-restraint` («гальм.»).
-pub fn differential(phases: usize, arms: &[Arm], group: &GroupComp, braking: &Braking, taken: &[String], tr: crate::Tr) -> Generated {
+/// The channel names are text the program writes (design 6.4), so they are made in the interface language, each one
+/// message whose parts the language orders (#375): `tr` makes `quick-channel-reduced` («Ia плече 1 прив.»),
+/// `quick-channel-turned` («Ia плече 1 прив. пов.»), with the parameters `phase` (a, b, c) and `arm` (1, 2, …), and
+/// `quick-channel-diff` («Ia диф.») and `quick-channel-restraint` («Ia гальм.») with `phase`.
+pub fn differential(phases: usize, arms: &[Arm], group: &GroupComp, braking: &Braking, taken: &[String], tr: crate::TrArgs) -> Generated {
     let mut g = Generated::default();
     let letters: Vec<&str> = if phases == 3 { vec!["a", "b", "c"] } else { vec!["a"] };
-    let (arm_w, reduced_w, turned_w, diff_w, restraint_w) =
-        (tr("quick-name-arm"), tr("quick-name-reduced"), tr("quick-name-turned"), tr("quick-name-diff"), tr("quick-name-restraint"));
-    let reduced = |k: usize, l: &str| format!("I{l} {arm_w} {} {reduced_w}", k + 1);
-    let turned = |k: usize, l: &str| format!("I{l} {arm_w} {} {reduced_w} {turned_w}", k + 1);
+    let arm_name = |key: &str, k: usize, l: &str| tr(key, &[("phase", l), ("arm", &(k + 1).to_string())]);
+    let reduced = |k: usize, l: &str| arm_name("quick-channel-reduced", k, l);
+    let turned = |k: usize, l: &str| arm_name("quick-channel-turned", k, l);
+    let diff_name = |l: &str| tr("quick-channel-diff", &[("phase", l)]);
+    let restraint_name = |l: &str| tr("quick-channel-restraint", &[("phase", l)]);
     // Each checked method emits its lines for every arm (four
     // independent tests).
     let methods = arms.iter().map(|a| a.reductions.len()).max().unwrap_or(0);
@@ -335,7 +337,7 @@ pub fn differential(phases: usize, arms: &[Arm], group: &GroupComp, braking: &Br
             .collect()
     };
     for l in &letters {
-        g.add(&format!("I{l} {diff_w}"), format!("Mod:({})", call("GrsSumCur", &slots(l))));
+        g.add(&diff_name(l), format!("Mod:({})", call("GrsSumCur", &slots(l))));
     }
     for l in &letters {
         let s = slots(l);
@@ -348,8 +350,8 @@ pub fn differential(phases: usize, arms: &[Arm], group: &GroupComp, braking: &Br
                 call("TormSumCur", &args)
             }
         };
-        g.add(&format!("I{l} {restraint_w}"), f);
-        g.dif_pairs.push((format!("I{l} {diff_w}"), format!("I{l} {restraint_w}")));
+        g.add(&restraint_name(l), f);
+        g.dif_pairs.push((diff_name(l), restraint_name(l)));
     }
     g
 }

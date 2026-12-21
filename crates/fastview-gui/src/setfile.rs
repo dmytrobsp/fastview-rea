@@ -1063,7 +1063,7 @@ impl Doc {
             }
             let show_primary = d.primary_values();
             if let Err(e) = d.run_batch(show_primary) {
-                alerts.push(e.text(&crate::i18n::tr));
+                alerts.push(e.text(&crate::i18n::tr_with));
             }
         }
         // The section reader ends in the per-channel recompute, which adds the step
@@ -2014,7 +2014,7 @@ mod tests {
         let sec = t.section(&d.computed[j].name).expect("the lane's section");
         assert_eq!((sec.get_str("PrimaryMul", ""), sec.get_str("SecondaryMul", "")), ("1234.000000".to_string(), "5.000000".to_string()));
         let hdr = d.hdr.clone().unwrap();
-        assert_eq!(hdr.matches(format!("{}: rec.cfg\r\n", crate::i18n::tr("merge-header-name")).as_str()).count(), 2, "{hdr}");
+        assert_eq!(hdr.matches("Ім'я осцилограми: rec.cfg\r\n").count(), 2, "{hdr}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

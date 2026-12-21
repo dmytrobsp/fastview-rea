@@ -108,16 +108,16 @@ fn run(batch: &[(&str, &str)], tail: &[&str]) -> Result<Vec<ComputedChannel>, Fo
 /// not a channel of that name exists; the message is "<definition>: '<name>' -  <the "is not defined" message>", shown as is.
 #[test]
 fn a_formula_naming_its_own_or_a_later_definition_is_an_error() {
-    let key = |k: &str| format!("<{k}>");
+    let key = |k: &str, a: &[(&str, &str)]| format!("{}: '{}' -  <{k}>", a[0].1, a[1].1);
     let ok = run(&[("A", "ia * 2"), ("B", "a + 1")], &[]).unwrap();
     assert_eq!(ok.len(), 2, "a later definition may read an earlier one");
     let own = run(&[("A", "ia + a")], &[]).unwrap_err();
     assert_eq!(own.error, ExprError::NotDefined { owner: "A".into(), ident: "a".into() });
-    assert_eq!(own.text(&key), "A: 'a' -  <formula-error-not-defined>");
+    assert_eq!(own.text(&key), "A: 'a' -  <formula-message-not-defined>");
     let later = run(&[("A", "b + 1"), ("B", "ia")], &[]).unwrap_err();
-    assert_eq!(later.text(&key), "A: 'b' -  <formula-error-not-defined>", "case-insensitive, the typed (lowercased) text");
+    assert_eq!(later.text(&key), "A: 'b' -  <formula-message-not-defined>", "case-insensitive, the typed (lowercased) text");
     // The names that follow the batch in the list count too.
-    assert_eq!(run(&[("A", "ia + z9")], &["Z9"]).unwrap_err().text(&key), "A: 'z9' -  <formula-error-not-defined>");
+    assert_eq!(run(&[("A", "ia + z9")], &["Z9"]).unwrap_err().text(&key), "A: 'z9' -  <formula-message-not-defined>");
     // The guard is before the lookup: a name no definition has is still `BadChannelName`.
     assert_eq!(run(&[("A", "ia + qq")], &[]).unwrap_err().error, ExprError::BadChannelName("qq".into()));
     // …and a record channel's name that a definition also takes is the guard's, not the channel.

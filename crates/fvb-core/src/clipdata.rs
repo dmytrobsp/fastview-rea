@@ -218,8 +218,11 @@ impl ClipRecord {
 /// «Осцилограма 1», the clipboard's as «Осцилограма 2»; each side
 /// ends with a CR LF after its comment, an empty line between them (a merged record saved,
 /// its `.hdr` byte for byte). The words are text the program writes into the record, so they
-/// are the interface language's at this moment (design 6.4): `tr` makes `merge-header-title`, `-sources`, `-record`,
-/// `-name`, `-station`, `-block`, `-start` and `-comment` (the label words, without their colons).
+/// are the interface language's at this moment (design 6.4). Each line is one message, its value a parameter, so a
+/// language orders a line's parts itself (#375): `tr` makes `merge-header-title`, `merge-header-sources-line` and
+/// `merge-header-comment-line` (labels on lines of their own, a space and the line end follow), and
+/// `merge-header-record-line` (`n`: 1 or 2), `merge-header-name-line`, `-station-line`, `-block-line` and
+/// `-start-line` (`value`: the side's record name, station, recorder number, start).
 pub struct HeaderSide<'a> {
     pub title: &'a str,
     pub station: &'a str,
@@ -228,21 +231,21 @@ pub struct HeaderSide<'a> {
     pub comment: &'a str,
 }
 
-pub fn merged_header(own: &HeaderSide, clip: &HeaderSide, tr: crate::Tr) -> String {
-    let (name, station, block, start, comment) =
-        (tr("merge-header-name"), tr("merge-header-station"), tr("merge-header-block"), tr("merge-header-start"), tr("merge-header-comment"));
-    let side = |s: &HeaderSide, n: u8| {
+pub fn merged_header(own: &HeaderSide, clip: &HeaderSide, tr: crate::TrArgs) -> String {
+    let line = |key: &str, value: &str| tr(key, &[("value", value)]);
+    let side = |s: &HeaderSide, n: &str| {
         format!(
-            "{n}) {} {n}\r\n{name}: {}\r\n{station}:{}\r\n{block}: {}\r\n{start}: {}\r\n{comment}: \r\n{}",
-            tr("merge-header-record"),
-            s.title,
-            s.station,
-            s.block,
-            s.start,
+            "{}\r\n{}\r\n{}\r\n{}\r\n{}\r\n{} \r\n{}",
+            tr("merge-header-record-line", &[("n", n)]),
+            line("merge-header-name-line", s.title),
+            line("merge-header-station-line", s.station),
+            line("merge-header-block-line", s.block),
+            line("merge-header-start-line", s.start),
+            tr("merge-header-comment-line", &[]),
             s.comment
         )
     };
-    format!("{}\r\n{}: \r\n{}\r\n\r\n{}\r\n", tr("merge-header-title"), tr("merge-header-sources"), side(own, 1), side(clip, 2))
+    format!("{}\r\n{} \r\n{}\r\n\r\n{}\r\n", tr("merge-header-title", &[]), tr("merge-header-sources-line", &[]), side(own, "1"), side(clip, "2"))
 }
 
 #[cfg(test)]
@@ -308,20 +311,32 @@ mod tests {
         assert!(!other.valid && other.channels.is_empty());
     }
 
-    /// The merged header's words in Ukrainian (the same as `lang/uk.ftl`).
-    fn uk(key: &str) -> String {
+    /// The merged header's lines in Ukrainian (as `lang/uk.ftl` makes them).
+    fn uk(key: &str, args: &[(&str, &str)]) -> String {
+        let arg = |name: &str| args.iter().find(|(k, _)| *k == name).map_or_else(|| panic!("{key}: no `{name}`"), |(_, v)| (*v).to_string());
         match key {
-            "merge-header-title" => "CASTOR, Об'єднана осцилограма",
-            "merge-header-sources" => "Вихідні осцилограми",
-            "merge-header-record" => "Осцилограма",
-            "merge-header-name" => "Ім'я осцилограми",
-            "merge-header-station" => "Станція",
-            "merge-header-block" => "Номер реєстратора",
-            "merge-header-start" => "Початок запису",
-            "merge-header-comment" => "Коментар",
+            "merge-header-title" => "CASTOR, Об'єднана осцилограма".to_string(),
+            "merge-header-sources-line" => "Вихідні осцилограми:".to_string(),
+            "merge-header-record-line" => format!("{}) Осцилограма {}", arg("n"), arg("n")),
+            "merge-header-name-line" => format!("Ім'я осцилограми: {}", arg("value")),
+            "merge-header-station-line" => format!("Станція:{}", arg("value")),
+            "merge-header-block-line" => format!("Номер реєстратора: {}", arg("value")),
+            "merge-header-start-line" => format!("Початок запису: {}", arg("value")),
+            "merge-header-comment-line" => "Коментар:".to_string(),
             other => panic!("unexpected key {other}"),
         }
-        .to_string()
+    }
+
+    /// The parts of a line in the order a language's message puts them (#375): here the value before the label.
+    #[test]
+    fn merged_header_lines_take_the_languages_order() {
+        let tr = |key: &str, args: &[(&str, &str)]| {
+            let v = args.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(",");
+            format!("[{v}] {key}")
+        };
+        let s = HeaderSide { title: "A", station: "S1", block: "7", start: "d", comment: "c" };
+        let h = merged_header(&s, &s, &tr);
+        assert!(h.starts_with("[] merge-header-title\r\n[] merge-header-sources-line \r\n[n=1] merge-header-record-line\r\n[value=A] merge-header-name-line\r\n[value=S1] merge-header-station-line\r\n[value=7] merge-header-block-line\r\n[value=d] merge-header-start-line\r\n[] merge-header-comment-line \r\nc\r\n\r\n[n=2] merge-header-record-line\r\n"), "{h}");
     }
 
     /// FNV-1a 64 of a string's UTF-8 bytes.

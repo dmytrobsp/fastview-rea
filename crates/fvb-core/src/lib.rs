@@ -33,6 +33,11 @@ pub mod views;
 /// or for a file it writes.
 pub type Tr<'a> = &'a dyn Fn(&str) -> String;
 
+/// [`Tr`] with named arguments (#375): an interface key and its parameters (name, text) in, the message out. A text
+/// composed of parts (a value and its label, a formula and its error) is one message with placeables (`{ $formula }`),
+/// so each language puts the parts in its own order.
+pub type TrArgs<'a> = &'a dyn Fn(&str, &[(&str, &str)]) -> String;
+
 pub use comtrade::{AnalogChannel, DigitalChannel, Oscillogram};
 pub use expr::{Context, Expr, ExprError, FormulaError};
 pub use geom::{evaluate, evaluate_block, CharGeometry, FigureValues, ModeGeometry, Shape};

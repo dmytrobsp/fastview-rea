@@ -327,7 +327,7 @@ impl PlaneChars {
             st.extent = fvb_core::geom::integer_extent(ch, &st.figs);
             self.chars.insert((b, ci), st);
         }
-        result.map_err(|e| e.text(&crate::i18n::tr))
+        result.map_err(|e| e.text(&crate::i18n::tr_with))
     }
 
     /// A library opened or reloaded (`full`): «Немає», nothing kept but the record the values were loaded from.

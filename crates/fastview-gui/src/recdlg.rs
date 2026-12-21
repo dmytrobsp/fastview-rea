@@ -713,7 +713,7 @@ impl App {
         self.apply_codepage(ai, offer.choice);
         let show_primary = self.docs[ai].primary_values();
         if let Err(e) = self.docs[ai].run_batch(show_primary) {
-            self.push_batch_alert(ai, e.text(&crate::i18n::tr));
+            self.push_batch_alert(ai, e.text(&crate::i18n::tr_with));
         }
     }
 
@@ -2645,7 +2645,7 @@ mod tests {
         app.add_doc(mojibake_doc());
         for ai in 0..2 {
             if let Err(e) = app.docs[ai].run_batch(false) {
-                app.push_batch_alert(ai, e.text(&crate::i18n::tr));
+                app.push_batch_alert(ai, e.text(&crate::i18n::tr_with));
             }
         }
         assert_eq!(app.dlg.alerts.len(), 2, "a box each");

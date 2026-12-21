@@ -10,7 +10,7 @@
 //! different languages (or load different user files) do not interfere; **a test that touches the language must hold
 //! an [`isolate`] guard**. (Design 6.1 first said thread-local; process-wide is the ruling of the controller, round 2.)
 //!
-//! * [`tr`] / [`tr_args`] translate a key into the current language; a key missing there falls back to English, a key
+//! * [`tr`] / [`tr_args`] (and [`tr_with`], text arguments, for the core's composed messages) translate a key into the current language; a key missing there falls back to English, a key
 //!   missing everywhere comes back as itself (and panics in unit tests, so a typo is found; see [`allow_missing`]).
 //! * [`set_language`] / [`language`] / [`available_languages`]; shipped are `uk` (the default) and `en`.
 //! * [`load_user_languages`] sets the user's `<code>.ftl` files from folders: a shipped code overrides that language
@@ -302,6 +302,13 @@ pub fn tr_args(key: &str, args: &[(&str, Arg)]) -> String {
     tr_try(key, Some(args)).unwrap_or_else(|| missing(key))
 }
 
+/// [`tr_args`] with text arguments, as the core's composed messages call it (`fvb_core::TrArgs`, #375):
+/// `err.text(&i18n::tr_with)`.
+pub fn tr_with(key: &str, args: &[(&str, &str)]) -> String {
+    let args: Vec<(&str, Arg)> = args.iter().map(|(k, v)| (*k, Arg::from(*v))).collect();
+    tr_args(key, &args)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,5 +516,54 @@ mod tests {
         assert_eq!(tr_args("hello", &[("name", "Ola".into())]), "Cześć, Ola!");
         let codes: Vec<String> = available_languages().into_iter().map(|(c, _)| c).collect();
         assert_eq!(codes, ["uk", "en", "de", "pl"]);
+    }
+
+    /// #375: the core's composed texts are single messages with parameters. The shipped languages give the texts as
+    /// before (the formula errors, the merged record's header, the differential channel names), and a user language
+    /// puts the parts in its own order.
+    #[test]
+    fn composed_messages_take_their_parts_as_parameters() {
+        use fvb_core::clipdata::{merged_header, HeaderSide};
+        use fvb_core::expr::{ExprError, FormulaError};
+        use fvb_core::quick::{differential, Arm, Braking, GroupComp, Reduction};
+        let _g = isolate();
+        let err = |error| FormulaError { formula: "rms:(1)".into(), error }.text(&tr_with);
+        let nd = || ExprError::NotDefined { owner: "X".into(), ident: "y".into() };
+        let side = HeaderSide { title: "rec_a.cfg", station: "S-7", block: "1", start: "11/03/2025, 09:41:07.123456", comment: "c" };
+        let header = || merged_header(&side, &side, &tr_with);
+        let arms = [Arm { currents: vec!["Ia".into()], reductions: vec![Reduction::Priv { k: "1".into() }], group: "11".into(), remove_i0: false }];
+        let names = || {
+            let g = differential(1, &arms, &GroupComp::None, &Braking::Max, &[], &tr_with);
+            g.channels.into_iter().map(|(n, _)| n).collect::<Vec<_>>()
+        };
+        assert_eq!(err(ExprError::UnexpectedEof), "rms:(1): Синтаксична помилка у формулі");
+        assert_eq!(err(ExprError::ArgCount("rms", 1, 2)), "Неправильна кількість змінних: 'rms:(1)'");
+        assert_eq!(err(ExprError::BadChannelName("q".into())), "Ім'я каналу задано неправильно.");
+        assert_eq!(err(nd()), "X: 'y' -  не визначено");
+        let side_uk = |n: u8| format!("{n}) Осцилограма {n}\r\nІм'я осцилограми: rec_a.cfg\r\nСтанція:S-7\r\nНомер реєстратора: 1\r\nПочаток запису: 11/03/2025, 09:41:07.123456\r\nКоментар: \r\nc\r\n");
+        assert_eq!(header(), format!("CASTOR, Об'єднана осцилограма\r\nВихідні осцилограми: \r\n{}\r\n{}", side_uk(1), side_uk(2)));
+        assert_eq!(names(), ["Ia плече 1 прив.", "Ia диф.", "Ia гальм."]);
+        set_language("en");
+        assert_eq!(err(ExprError::NeedsChannel("rms")), "The function argument must be a channel: 'rms:(1)'");
+        assert_eq!(err(nd()), "X: 'y' -  is not defined");
+        assert!(header().starts_with("CASTOR, Merged record\r\nSource records: \r\n1) Record 1\r\nRecord name: rec_a.cfg\r\nStation:S-7\r\n"), "{}", header());
+        assert_eq!(names(), ["Ia arm 1 scaled", "Ia diff.", "Ia rest."]);
+        // A translator's language with another word order.
+        let dir = tempfile::tempdir().unwrap();
+        let de = "formula-message-syntax = Syntaxfehler in { $formula }\n\
+                  formula-message-not-defined = { $ident } ist in { $owner } nicht definiert\n\
+                  merge-header-name-line = { $value } (Name)\n\
+                  quick-channel-reduced = Arm { $arm }: I{ $phase } skaliert\n";
+        std::fs::write(dir.path().join("de.ftl"), de).unwrap();
+        load_user_languages(&[dir.path().to_owned()]);
+        set_language("de");
+        assert_eq!(err(ExprError::UnexpectedEof), "Syntaxfehler in rms:(1)");
+        assert_eq!(err(nd()), "y ist in X nicht definiert");
+        assert!(header().contains("\r\nrec_a.cfg (Name)\r\nStation:S-7\r\n"), "{}", header());
+        assert_eq!(names()[0], "Arm 1: Ia skaliert");
+        // The template tells the translator the parameters.
+        let t = user::template_text();
+        assert!(t.contains("formula-message-not-defined = { $owner }: '{ $ident }' -  is not defined"), "{t}");
+        assert!(t.contains("{ $value } the line's value"), "{t}");
     }
 }
