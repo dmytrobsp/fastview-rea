@@ -399,15 +399,7 @@ impl<'o> Dlg<'o> {
                     let last: Option<Vec2> = ui.ctx().data(|d| d.get_temp(size_key));
                     let over = last.map_or([false; 2], |l| [l.x > room.x + 0.5, l.y > room.y + 0.5]);
                     if over[0] || over[1] {
-                        let out = egui::ScrollArea::new(over).id_salt("fv_dlg_fit").max_width(room.x).max_height(room.y).auto_shrink([true, true]).show(ui, |ui| {
-                            let r = add_contents(ui);
-                            // A control Tab or Shift+Tab gave the focus this pass is scrolled into view.
-                            let tabbed = ui.ctx().data(|d| d.get_temp::<(egui::Id, u64)>(egui::Id::new("fv_tabbed_to"))).filter(|(_, p)| *p == ui.ctx().cumulative_pass_nr()).map(|t| t.0);
-                            if let Some(rect) = tabbed.and_then(|t| ui.ctx().read_response(t)).map(|r| r.rect) {
-                                ui.scroll_to_rect(rect, None);
-                            }
-                            r
-                        });
+                        let out = egui::ScrollArea::new(over).id_salt("fv_dlg_fit").max_width(room.x).max_height(room.y).auto_shrink([true, true]).show(ui, add_contents);
                         ui.ctx().data_mut(|d| d.insert_temp(size_key, out.content_size));
                         out.inner
                     } else {
