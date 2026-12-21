@@ -402,7 +402,13 @@ impl App {
         }
         let eaten = ctx.data(|d| d.get_temp::<bool>(eat_key)).unwrap_or(false);
         if resp.clicked() && !was_open && !eaten {
-            menu = Some(PopMenu::new(ctx.cumulative_pass_nr(), rect.left_bottom()).anchored(rect.top()).unpadded());
+            if popmenu::click_ends_pass(ctx) {
+                menu = Some(PopMenu::new(ctx.cumulative_pass_nr(), rect.left_bottom()).anchored(rect.top()).unpadded());
+            } else {
+                // Press, release, press in one pass: the click opens it and the second press closes it at once. That
+                // press is swallowed as any closing one, so its release does not open the menu again (#438).
+                ctx.data_mut(|d| d.insert_temp(eat_key, true));
+            }
         }
         ctx.data_mut(|d| match menu {
             Some(m) => d.insert_temp(key, m),
@@ -1049,6 +1055,26 @@ mod tests {
             assert!(open(&rig), "the click opens it");
             rig.frames(vec![vec![ev(true)], vec![ev(false)], vec![]]);
             assert!(!open(&rig), "the next pass's press closes it, its release does not reopen it");
+        });
+    }
+
+    /// A press, a release and another press on the closed field in one pass (a fast double press) open no menu: the
+    /// second press would close it at once (#438); the same events with the menu open leave it closed.
+    #[test]
+    fn press_release_press_in_one_frame_leaves_the_scale_menu_closed() {
+        let _g = i18n::isolate();
+        crate::dpi::with_zoom(1.0, || {
+            let mut rig = Rig::new(demo_app(), 1920.0);
+            let key = egui::Id::new(("fv_scale_menu", false));
+            let open = |rig: &Rig| rig.ctx.data(|d| d.get_temp::<crate::popmenu::PopMenu>(key)).is_some();
+            let at = rig.rect(35).center();
+            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            rig.frames(vec![vec![egui::Event::PointerMoved(at)], vec![ev(true), ev(false), ev(true)], vec![ev(false)], vec![]]);
+            assert!(!open(&rig), "press, release, press in one pass opens nothing");
+            rig.click(at);
+            assert!(open(&rig), "an ordinary click still opens it");
+            rig.frames(vec![vec![ev(true), ev(false), ev(true)], vec![ev(false)], vec![]]);
+            assert!(!open(&rig), "with the menu open the same events leave it closed");
         });
     }
 
