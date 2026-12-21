@@ -1026,8 +1026,8 @@ pub struct Doc {
     /// The record settings tree and the modified flag (`setfile`).
     pub set: crate::setfile::DocSet,
     /// This document's history (undo / redo stacks, no depth limit).
-    pub undo: Vec<DocSnapshot>,
-    pub redo: Vec<DocSnapshot>,
+    pub undo: Vec<UndoStep>,
+    pub redo: Vec<UndoStep>,
     /// The print dialog's checkboxes: oscillogram,
     /// frequency, vector, circle, differential; kept per document,
     /// also on Cancel, not persisted.
@@ -1800,10 +1800,31 @@ pub struct DigFlags {
     pub name_color: Option<egui::Color32>,
 }
 
-/// An undo/redo entry: the record's data model — the channels with their samples, flags,
+/// One entry of a document's undo / redo history.
+#[derive(Clone)]
+pub enum UndoStep {
+    /// A change of the record ([`DocSnapshot`]).
+    Record(Box<DocSnapshot>),
+    /// A change of the lanes' heights or places or of the panel's width (#394).
+    View(crate::lanesize::ViewStep),
+}
+
+impl UndoStep {
+    /// The record step's snapshot.
+    #[cfg(test)]
+    pub fn record(&self) -> Option<&DocSnapshot> {
+        match self {
+            UndoStep::Record(s) => Some(s),
+            UndoStep::View(_) => None,
+        }
+    }
+}
+
+/// A record step of the undo / redo history: the record's data model — the channels with their samples, flags,
 /// selection and pending state, the computed channels, times, rate and
-/// header. Visors, comments, the merge offset and the
-/// modified flag live outside it and are never restored.
+/// header. The lanes' heights and places are the lane steps' ([`UndoStep::View`]); visors, comments, the merge
+/// offset and the modified flag live outside it and are never restored, but a level / area comment that the
+/// restore of another step dropped with its channel comes back with this one (#414).
 #[derive(Clone)]
 pub struct DocSnapshot {
     pub osc: Oscillogram,
@@ -1819,6 +1840,9 @@ pub struct DocSnapshot {
     /// The formula editor's definitions without a channel and the list's row order (#31).
     pub loose_defs: Vec<(String, String)>,
     pub def_order: Vec<String>,
+    /// The level / area comments dropped when the record left this state (their channels went), put back when it
+    /// returns to it.
+    pub dropped: Vec<crate::setfile::DroppedComment>,
 }
 
 /// An entry of the definition list: a formula channel, or a row without a channel yet.
@@ -2938,13 +2962,13 @@ impl App {
                 self.persist_view();
             }
             Command::ZoomY(grow) => {
-                // Selected lanes change their own height factor; with none selected `View/YAnalogSize` changes and follows
-                // through `track_settings`.
+                // Selected lanes change their own height factor (one undo step for all of them, #394); with none
+                // selected `View/YAnalogSize` changes and follows through `track_settings`.
                 let y = self.y_analog;
-                if self.active_doc().is_some_and(|d| !d.selected_lanes().is_empty()) {
-                    if let Some(d) = self.active_doc_mut() {
+                if let Some(serial) = self.active_doc().filter(|d| !d.selected_lanes().is_empty()).map(|d| d.serial) {
+                    self.lane_step(serial, |d| {
                         d.zoom_selected_lanes(grow, y);
-                    }
+                    });
                 } else {
                     self.y_analog = crate::oscgeom::lane_zoom(y, grow);
                 }
@@ -3535,14 +3559,17 @@ impl App {
             name_raw: d.name_raw.clone(),
             loose_defs: d.loose_defs.clone(),
             def_order: d.def_order.clone(),
+            dropped: Vec::new(),
         }
     }
 
     /// Assign a snapshot over the live record. The derived caches (flagged
     /// values, RMS, phasors, pending lanes) are rebuilt from the restored
-    /// record.
-    fn restore(d: &mut Doc, s: DocSnapshot) {
-        // The lanes' heights and places are view state outside the undo history: an undo does not take them back.
+    /// record. Returns the level / area comments the restore dropped with their channels, for the step it leaves; the
+    /// ones the snapshot kept come back.
+    fn restore(d: &mut Doc, mut s: DocSnapshot) -> Vec<crate::setfile::DroppedComment> {
+        // The lanes' heights and places change by lane steps only: a record step does not take them back.
+        let back = std::mem::take(&mut s.dropped);
         let view = d.lane_view_state();
         let hviz_names = d.hviz_names();
         let comment_names = d.comment_names();
@@ -3560,7 +3587,8 @@ impl App {
         // The channel lists were swapped: a horizontal visor goes back to its channel by name, or is "never placed";
         // a level / area comment goes back to its channel(s) by name, or is dropped.
         d.rebind_hviz(hviz_names, false);
-        d.rebind_comments(comment_names);
+        let dropped = d.rebind_comments(comment_names);
+        d.put_back_comments(back);
         d.sel_anchor = None;
         let last = d.osc.time.len().saturating_sub(1);
         for k in [&mut d.main_cursor, &mut d.aux_cursor, &mut d.v3_cursor, &mut d.first] {
@@ -3568,12 +3596,32 @@ impl App {
         }
         d.recompute_signals();
         d.refresh_pending();
+        dropped
     }
 
     /// Push the document's record, clearing its redo history.
     pub fn push_undo(d: &mut Doc, snap: DocSnapshot) {
-        d.undo.push(snap);
+        d.undo.push(UndoStep::Record(Box::new(snap)));
         d.redo.clear();
+    }
+
+    /// Push a finished view change of the document with `serial` (#394), clearing its redo history; `None` (nothing
+    /// changed) pushes nothing.
+    pub fn push_view_step(&mut self, serial: u64, step: Option<crate::lanesize::ViewStep>) {
+        if let (Some(step), Some(d)) = (step, self.docs.iter_mut().find(|d| d.serial == serial)) {
+            d.undo.push(UndoStep::View(step));
+            d.redo.clear();
+        }
+    }
+
+    /// Runs `change` on the document with `serial` and pushes the lane step it made, if it changed a lane's height or
+    /// place (#394).
+    pub fn lane_step(&mut self, serial: u64, change: impl FnOnce(&mut Doc)) {
+        let Some(d) = self.docs.iter_mut().find(|d| d.serial == serial) else { return };
+        let before = d.lane_view_state();
+        change(d);
+        let step = crate::lanesize::ViewStep::lanes(before, d.lane_view_state());
+        self.push_view_step(serial, step);
     }
 
     /// Record the active document's state for undo, clearing its redo stack.
@@ -3588,29 +3636,40 @@ impl App {
     /// is restored. No modified mark or recompute of formulas.
     /// A rename is no undo step, but the snapshot holds the names: one restored across a rename takes it back (or
     /// does it again), and what named the channel on the diagrams follows ([`App::carry_restored_names`]).
+    /// A lane step gives its lanes their heights and places from before it, a panel step the panel its width (#394).
     pub fn undo(&mut self) {
-        let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
-        let d = &mut self.docs[ai];
-        let Some(snap) = d.undo.pop() else { return };
-        let cur = Self::snapshot_of_doc(d);
-        d.redo.push(cur);
-        let before = d.chan_names();
-        Self::restore(d, snap);
-        let after = d.chan_names();
-        self.carry_restored_names(ai, before, after);
+        self.step_history(true);
     }
 
     /// Redo, the mirror of [`App::undo`].
     pub fn redo(&mut self) {
+        self.step_history(false);
+    }
+
+    /// Takes the top step of the active document's undo (`back`) or redo history, puts it in, and moves it to the other.
+    fn step_history(&mut self, back: bool) {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
         let d = &mut self.docs[ai];
-        let Some(snap) = d.redo.pop() else { return };
-        let cur = Self::snapshot_of_doc(d);
-        d.undo.push(cur);
-        let before = d.chan_names();
-        Self::restore(d, snap);
-        let after = d.chan_names();
-        self.carry_restored_names(ai, before, after);
+        let Some(step) = (if back { d.undo.pop() } else { d.redo.pop() }) else { return };
+        let other = match step {
+            UndoStep::Record(snap) => {
+                let mut cur = Self::snapshot_of_doc(d);
+                let before = d.chan_names();
+                cur.dropped = Self::restore(d, *snap);
+                let after = d.chan_names();
+                self.carry_restored_names(ai, before, after);
+                UndoStep::Record(Box::new(cur))
+            }
+            UndoStep::View(v) => {
+                match &v {
+                    crate::lanesize::ViewStep::Lanes { before, after } => d.put_lane_view_state(if back { before } else { after }),
+                    crate::lanesize::ViewStep::Panel { before, after } => self.panel_w = if back { *before } else { *after },
+                }
+                UndoStep::View(v)
+            }
+        };
+        let d = &mut self.docs[ai];
+        if back { d.redo.push(other) } else { d.undo.push(other) }
     }
 
     /// Append computed channels to the active record, evaluated in order in

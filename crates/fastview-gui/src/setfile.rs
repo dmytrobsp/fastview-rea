@@ -449,26 +449,49 @@ impl Doc {
 
     /// Puts each level / area comment back on its channel(s) after the channel lists changed (`names` from
     /// [`Doc::comment_names`], taken before), as [`Doc::rebind_hviz`] does; one whose channel is gone is dropped (a
-    /// comment must name a channel). A moment stays.
-    pub(crate) fn rebind_comments(&mut self, names: Vec<[Option<String>; 2]>) {
-        let before = self.comments.len();
+    /// comment must name a channel) and returned as it was, for [`Doc::put_back_comments`] when the channel comes back
+    /// (an undo / redo keeps them in the step it leaves, #414). A moment stays.
+    pub(crate) fn rebind_comments(&mut self, names: Vec<[Option<String>; 2]>) -> Vec<DroppedComment> {
         let comments = std::mem::take(&mut self.comments);
-        self.comments = comments
-            .into_iter()
-            .zip(names)
-            .filter_map(|(mut c, [a, b])| {
-                match &mut c.kind {
-                    CommentKind::Level { chan, .. } => *chan = self.rebound(*chan, a)?,
-                    CommentKind::Area { chan_from, chan_to, .. } => {
-                        *chan_from = self.rebound(*chan_from, a)?;
-                        *chan_to = self.rebound(*chan_to, b)?;
-                    }
-                    CommentKind::Moment { .. } | CommentKind::Kept(_) => {}
-                }
-                Some(c)
-            })
-            .collect();
-        if self.comments.len() != before {
+        let mut dropped = Vec::new();
+        for (at, (c, names)) in comments.into_iter().zip(names).enumerate() {
+            match self.rebound_comment(&c, &names) {
+                Some(kept) => self.comments.push(kept),
+                None => dropped.push(DroppedComment { at, comment: c, names }),
+            }
+        }
+        if !dropped.is_empty() {
+            self.comment_hot = None;
+        }
+        dropped
+    }
+
+    /// The comment `c` with its channel key(s) found again by `names` ([`Doc::rebound`]); `None` when a channel is gone.
+    fn rebound_comment(&self, c: &Comment, [a, b]: &[Option<String>; 2]) -> Option<Comment> {
+        let mut c = c.clone();
+        match &mut c.kind {
+            CommentKind::Level { chan, .. } => *chan = self.rebound(*chan, a.clone())?,
+            CommentKind::Area { chan_from, chan_to, .. } => {
+                *chan_from = self.rebound(*chan_from, a.clone())?;
+                *chan_to = self.rebound(*chan_to, b.clone())?;
+            }
+            CommentKind::Moment { .. } | CommentKind::Kept(_) => {}
+        }
+        Some(c)
+    }
+
+    /// The comments an undo / redo dropped with their channel, given back when a later undo / redo brings the channel
+    /// back (#414): each one whose channel(s) the names find again returns to its place in the list, as it was.
+    pub(crate) fn put_back_comments(&mut self, mut back: Vec<DroppedComment>) {
+        back.sort_by_key(|b| b.at);
+        let mut any = false;
+        for b in back {
+            if let Some(c) = self.rebound_comment(&b.comment, &b.names) {
+                self.comments.insert(b.at.min(self.comments.len()), c);
+                any = true;
+            }
+        }
+        if any {
             self.comment_hot = None;
         }
     }
@@ -1512,6 +1535,15 @@ impl App {
             self.answer_save_prompt(ctx, a);
         }
     }
+}
+
+/// A level / area comment an undo / redo dropped because its channel went (#414): its place in the list, the comment
+/// as it was, and the names of its channel(s) then, by which it is put back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DroppedComment {
+    at: usize,
+    comment: Comment,
+    names: [Option<String>; 2],
 }
 
 #[cfg(test)]
