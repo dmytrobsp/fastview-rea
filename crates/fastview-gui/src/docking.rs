@@ -1,6 +1,6 @@
 //! The diagram panes as MFC docking panes (`CDockablePane`, ledger L9.92):
 //! The original creates all four with pane style 0xF — float, close, resize and
-//! auto-hide allowed (`0x474e10`). Each pane is a dockable unit; a unit
+//! auto-hide allowed. Each pane is a dockable unit; a unit
 //! docks on a frame edge, beside another (splitting its slot) or as a tab
 //! of another's tabbed group (a caption acts on the whole group, a tab
 //! pulled out of the strip floats that pane alone).
@@ -211,7 +211,7 @@ pub fn keep_mdi_room(size: f32, span: f32, later: usize) -> f32 {
     size.min((span - room).max(floor)).min(size.max(floor))
 }
 
-/// Swap two tabs of a strip's order (`0x100690b4`).
+/// Swap two tabs of a strip's order.
 pub fn swap_tabs<T: PartialEq + Copy>(order: &mut [T], a: T, b: T) {
     if let (Some(i), Some(j)) = (order.iter().position(|&x| x == a), order.iter().position(|&x| x == b)) {
         order.swap(i, j);
@@ -256,15 +256,15 @@ pub fn tab_float_grab() -> Vec2 {
 
 /// A caption drag detaches once the pointer is more than the system drag
 /// distance (SM_CXDRAG / SM_CYDRAG, 4 px at 100 %) from the press along an
-/// axis (`0x10086f3a`). The original does not ask for the pointer to leave
+/// axis. The original does not ask for the pointer to leave
 /// the pane; ours once did (#90).
 pub const DRAG_PX: f32 = 4.0;
 /// Hovering a strip button this long shows the pane (timer 0xec00).
 pub const HOVER_S: f64 = 0.4;
 /// The slid-out pane is checked this often and slides back when the
-/// pointer is outside it and its button (`0x10087a4a`).
+/// pointer is outside it and its button.
 pub const CHECK_S: f64 = 0.7;
-/// The slide moves 1/12 of the extent per step (`0x10088459`).
+/// The slide moves 1/12 of the extent per step.
 pub const SLIDE_STEPS: f32 = 12.0;
 /// The divider beside a slid-out pane (the pane's splitter window, +0x33c
 /// of the pane; VM: the brush between the view and the pane, 4 px).
@@ -351,12 +351,12 @@ pub struct Dockable {
     /// (a new panel takes the new size).
     pub extent: Option<f32>,
     pub gen: u32,
-    /// Its block's place in the docking manager's list (L9.109): blocks
+    /// Its block's place in the docking manager's list: blocks
     /// are laid out in ascending order, each spanning the space the
     /// earlier ones left. An outer-edge drop goes before every pane block
-    /// (`AddPane` `0x1008b521`), an inner one after them (`0x10061335`).
+    /// (`AddPane` `0x1008b521`), an inner one after them.
     pub order: i32,
-    /// `RectRecentFloat` (`+0x1d8`): where it floats; None until it first
+    /// `RectRecentFloat`: where it floats; None until it first
     /// floats — then the create rect at the frame's client top-left.
     pub float_rect: Option<Rect>,
     /// The create size (500 × 500, Частотная 200 × 200).
@@ -390,7 +390,7 @@ impl Dockable {
         Vec2::new(crate::dpi::s(self.create.x), crate::dpi::s(self.create.y))
     }
 
-    /// A caption double-click (`0x100886dd`): floating or outside → back to
+    /// A caption double-click: floating or outside → back to
     /// its dock, docked → floating at its recent floating rect (outside on
     /// Windows, `views::outside`); ignored auto-hidden.
     pub fn double_click(&mut self, origin: Pos2) {
@@ -404,7 +404,7 @@ impl Dockable {
         }
     }
 
-    /// The pin (`0x100871c7`): docked → auto-hide, auto-hide → docked.
+    /// The pin: docked → auto-hide, auto-hide → docked.
     pub fn pin(&mut self) {
         self.place = match self.place {
             Place::Docked => Place::AutoHide,
@@ -416,7 +416,7 @@ impl Dockable {
 
     /// A caption drag of a docked unit: it detaches when the pointer is more
     /// than the drag distance ([`DRAG_PX`], grown with the display scale)
-    /// from `press` along either axis, wherever it is (`0x10086f3a`); then
+    /// from `press` along either axis, wherever it is; then
     /// it floats with the caption still under the pointer. `pane` is the
     /// pane's rect, to keep the grab point. True when it detached.
     pub fn drag_detach(&mut self, press: Pos2, now: Pos2, pane: Rect, origin: Pos2) -> bool {
@@ -1243,7 +1243,7 @@ mod tests {
         crate::dpi::set(96);
     }
 
-    /// The start-up docking (`0x474e10`, L9.165): Векторная right first,
+    /// The start-up docking: Векторная right first,
     /// Круговая its tab, Дифференциальная right inside it, Частотная bottom.
     #[test]
     fn the_start_up_layout() {

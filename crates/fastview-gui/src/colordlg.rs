@@ -94,7 +94,7 @@ impl App {
             return;
         };
         let mut st: ColorState = ctx.data(|d| d.get_temp(key)).unwrap_or(ColorState { new: current, spectrum: false, pick: None });
-        // «Выбор...»'s pick mode (L9.258): the mouse is captured; the new
+        // «Выбор...»'s pick mode: the mouse is captured; the new
         // colour follows the screen pixel under the pointer until a click,
         // Enter or Esc, read from this window's own input events.
         if let Some(mut e) = st.pick {
@@ -163,7 +163,7 @@ impl App {
             if st.spectrum {
                 spectrum_page(ui, &p, client, &mut st.new);
             } else {
-                // The hexagon (VM): 13 × 15 px cells 14 px apart in rows
+                // The hexagon: 13 × 15 px cells 14 px apart in rows
                 // 12 px apart, centred at (143.5, 144.5); the cell of the new
                 // colour outlined.
                 let mut k = 0;
@@ -192,7 +192,7 @@ impl App {
                     }
                 }
                 // The greys: the large white and black hexagons, the two rows
-                // of small ones between them (VM).
+                // of small ones between them.
                 let mut greys: Vec<(Rect, f32, Color32)> = vec![
                     (Rect::from_min_max(at(13.0, 244.0), at(54.0, 283.0)), 10.0 * fy, Color32::WHITE),
                     (Rect::from_min_max(at(232.0, 244.0), at(273.0, 283.0)), 10.0 * fy, Color32::BLACK),
@@ -280,7 +280,7 @@ impl App {
                         crate::app::ColorTarget::Name => d.set_name_color_selected(st.new),
                     }
                 }
-                // 33030 ends in the refresh-all (`0x465879`), whatever the dialog returned.
+                // 33030 ends in the refresh-all, whatever the dialog returned.
                 self.refresh_blocks();
                 self.color_dialog = None;
                 ctx.data_mut(|d| d.remove::<ColorState>(key));

@@ -2,7 +2,7 @@
 //! windows' context menus and their toolbar drop-downs (MENU 387 / 388 / 355
 //! / 351). Each opening gets its own areas (fresh ids per serial, sized to the
 //! items) — egui's shared context-menu area remembers its size across
-//! menus (see ledger L9.1).
+//! menus.
 
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
@@ -275,7 +275,7 @@ pub fn separator(ui: &mut egui::Ui) {
     // No width of its own (a popup sizes to its widest row): drawn across
     // the menu's width.
     // 8 px with the item spacing: three clear, the rule, its light line,
-    // three clear (VM).
+    // three clear.
     let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, 7.0), egui::Sense::hover());
     let w = ui.max_rect();
     let x = (w.left() + col_w() + 5.0)..=w.right();
@@ -308,7 +308,7 @@ pub fn menu_style(style: &mut egui::Style) {
     style.wrap_mode = Some(egui::TextWrapMode::Extend);
     style.spacing.button_padding = Vec2::new(2.0, 0.0);
     // Rows 21 px a pixel apart: the 22 px pitch of the original's menus,
-    // and with egui's 6 px separator its 29 px across one (VM).
+    // and with egui's 6 px separator its 29 px across one.
     style.spacing.item_spacing.y = 1.0;
     style.visuals.widgets.active.bg_stroke = Stroke::NONE;
     style.visuals.widgets.hovered.bg_stroke = Stroke::NONE;
@@ -335,10 +335,10 @@ pub fn mark_item_keys(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enable
 }
 
 /// [`mark_item_keys`] with the item's image in the column: a checked item
-/// shows its image in the amber box instead of a tick (VM).
+/// shows its image in the amber box instead of a tick.
 pub fn mark_item_icon(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enabled: bool, mark: Option<&str>, hot: bool, icon: Option<RowIcon>) -> egui::Response {
-    // The check / image column: the label 31 px in from the menu's edge
-    // (VM); the column, the row and the image grow at > 100 %.
+    // The check / image column: the label 31 px in from the menu's edge;
+    // the column, the row and the image grow at > 100 %.
     let col_x = col_w() + 5.0;
     let pitch = row_pitch();
     let side = crate::dpi::img(16.0);
@@ -353,7 +353,7 @@ pub fn mark_item_icon(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enable
     let (rect, resp) = ui.allocate_exact_size(size, if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     let row = Rect::from_x_y_ranges(ui.max_rect().x_range(), rect.y_range());
     // A disabled row: the grey bar under the keyboard only, nothing under
-    // the pointer (VM).
+    // the pointer.
     let bar = Rect::from_min_max(row.min, Pos2::new(row.right(), row.top() + pitch));
     if enabled && (resp.hovered() || hot) {
         hot_bar(ui.painter(), bar);
@@ -382,7 +382,7 @@ pub fn mark_item_icon(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enable
     }
     ui.painter().galley(at, galley, col);
     match keys {
-        // A submenu's arrow: a solid triangle (VM).
+        // A submenu's arrow: a solid triangle.
         Some("▸") => {
             let c = Pos2::new(row.right() - crate::dpi::s(12.0), rect.center().y);
             ui.painter().add(egui::Shape::convex_polygon(vec![c + Vec2::new(-2.0, -4.0), c + Vec2::new(2.0, 0.0), c + Vec2::new(-2.0, 4.0)], col, Stroke::NONE));
@@ -446,7 +446,7 @@ pub fn glyph(mark: Mark) -> Option<&'static str> {
 }
 
 /// MFC copies a menu into its popup dropping a separator that comes first,
-/// follows another one or comes last (`0x100e2fdd`–`0x100e3010`).
+/// follows another one or comes last.
 pub fn shown_seps<C>(entries: &[Entry<C>]) -> Vec<bool> {
     let mut prev_sep = true;
     entries
@@ -684,7 +684,7 @@ pub fn view_height(avail: f32) -> f32 {
 fn scrolled<R>(ui: &mut egui::Ui, avail: f32, scroll: &mut f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let band = arrow_band();
     // The menu keeps its height; a band is there only while rows lie beyond it, and the rows take its room
-    // otherwise (clone). The rows' height is last frame's.
+    // otherwise. The rows' height is last frame's.
     let key = ui.id().with("fv_rows_h");
     let rows_h: f32 = ui.ctx().data(|d| d.get_temp(key)).unwrap_or(f32::INFINITY);
     let room = (avail - slack()).max(band);
@@ -934,7 +934,7 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
 mod tests {
     use super::*;
 
-    /// `0x100e2fdd`–`0x100e3010`: no separator first, after another one,
+    /// No separator first, after another one,
     /// or last.
     #[test]
     fn a_mnemonic_is_split_out_and_picks_its_item() {

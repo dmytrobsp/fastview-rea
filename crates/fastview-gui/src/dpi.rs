@@ -1,8 +1,8 @@
 //! The system DPI the MFC-side chrome is laid out for (#12).
 //!
 //! The original is system-DPI aware (its manifest's `dpiAware`): what it
-//! paints itself — the lanes, their label column and 15 / 13 px fonts
-//! (`0x404df9`–`0x404f38`), waveforms, rulers, diagrams — stays in device
+//! paints itself — the lanes, their label column and 15 / 13 px fonts,
+//! waveforms, rulers, diagrams — stays in device
 //! pixels at every scale, while MFC's own parts grow with the system DPI:
 //! the fonts it takes from the system (the 9 pt menu font, the dialogs'
 //! 8 pt one), the images it stretches by `dpi / 96` (the ribbon's,
@@ -161,7 +161,7 @@ pub fn half(v: f32) -> f32 {
 /// it only shows at scales between, 154 dpi: 16 px is 26).
 pub fn img(v: f32) -> f32 {
     // MFC sets the ribbon image scale to dpi / 96 and back to 1.0 when it
-    // is above 1 and below 1.1 (`0x100a6ee6`–`0x100a6f14`): 97–105 dpi
+    // is above 1 and below 1.1: 97–105 dpi
     // keep the images at 100 %.
     if unscaled() || (k() > 1.0 && k() < 1.1) {
         v

@@ -1,8 +1,8 @@
 //! MFC's «Окна» dialog (`CMFCWindowsManagerDialog`, template 16927 of
 //! mfc120rus): the main frame calls `EnableWindowsDialog(131, 132
-//! «&Окна...», always, no help)` (`0x47296b`), but MFC adds that item to a
-//! «Window» menu only, and the tabs' ▾ list shows none (VM, L9.220) — so
-//! nothing opens it; kept as read, rendered by the harness. Read in the carved mfc120u (L9.64): OnInitDialog
+//! «&Окна...», always, no help)`, but MFC adds that item to a
+//! «Window» menu only, and the tabs' ▾ list shows none — so
+//! nothing opens it; kept as read, rendered by the harness. Read in the carved mfc120u: OnInitDialog
 //! `0x101aa7c7`, the list fill `0x101aaafc`, the selection `0x101aaa4e`, the
 //! button states `0x101aa897` and the handlers of its message map.
 

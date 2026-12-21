@@ -126,7 +126,7 @@ pub fn encoding_of(code: u8) -> Encoding {
     ENCODINGS.get(code as usize).map_or(Encoding::Cp1251, |(e, _)| *e)
 }
 
-/// The fixed sample-rate lists of the file parameters combo (`0x4499e0`).
+/// The fixed sample-rate lists of the file parameters combo.
 pub fn rate_list(line_freq: f64) -> &'static [u32] {
     const F50: [u32; 27] = [
         160000, 80000, 40000, 32000, 20000, 19200, 16000, 10000, 9600, 8000, 6400, 5000, 4800, 4000, 3200, 2500, 2400,
@@ -145,7 +145,7 @@ pub fn rate_list(line_freq: f64) -> &'static [u32] {
     }
 }
 
-/// «Длительность»: `"%g с."` of the record duration (`0x44c0b0`).
+/// «Длительность»: `"%g с."` of the record duration.
 pub fn duration_text(osc: &comtrade::Oscillogram) -> String {
     tr_args("fileparams-duration-value", &[("duration", fvb_core::views::fmt_g(osc.duration()).into())])
 }
@@ -194,9 +194,9 @@ pub fn codepage_items_for(read: Encoding, current: Encoding) -> Vec<(Encoding, &
 
 /// A name's bytes as read (in `read`) shown in the record code page `cp`
 /// ([`Doc::set_codepage`]). Read in 1251 / 866: the bytes decoded in `cp`,
-/// the pseudo-graphics best-fitted (`0x4543e0`). Read in UTF-8 / KOI8-R
+/// the pseudo-graphics best-fitted. Read in UTF-8 / KOI8-R
 /// (ours keeps the encoding, `Doc::init_record_text`): the original's
-/// strings over the names as read (VM) — 1251 its ANSI, the text narrowed
+/// strings over the names as read — 1251 its ANSI, the text narrowed
 /// to 1251 (`0x422300`: Windows' best fit, «√» → «v», then «?» for a
 /// character with none), 866 its OEM, those
 /// bytes read as 866 —, and the record's own encoding the names as read,
@@ -309,12 +309,12 @@ impl Doc {
         Some(NamesOffer { doc: self.serial, choice: self.codepage, rows })
     }
 
-    /// 32867/32868 CMDUI (`0x42ffb0`): the radio follows channel 0.
+    /// 32867/32868 CMDUI: the radio follows channel 0.
     pub fn primary_values(&self) -> bool {
         self.chans.first().is_some_and(|c| c.primary)
     }
 
-    /// 32867 / 32868's check (`0x42ffb0`): from the first analog channel;
+    /// 32867 / 32868's check: from the first analog channel;
     /// `None` (neither checked) with no analog channel.
     pub fn primary_shown(&self) -> Option<bool> {
         self.chans.first().map(|c| c.primary)
@@ -336,7 +336,7 @@ impl Doc {
     /// MS-DOS» / «Windows-1251»; ANSI the names as read, OEM their ANSI
     /// bytes read as 866), guessed from the names at every open (`0x44f5b0`:
     /// `0x459e60` at `0x44f7eb`, applied by `0x4543e0`), the `.set`'s
-    /// `Oscillogram/Codepage` winning (`0x44f808`). Ours guesses for a
+    /// `Oscillogram/Codepage` winning. Ours guesses for a
     /// record read in 1251 or 866; one read in UTF-8 or KOI8-R keeps that
     /// encoding — its real one, which «Кодировка» shows and can pick back
     /// (`codepage_items`; the original's guess would say ANSI, the names as
@@ -365,19 +365,19 @@ impl Doc {
             self.hdr = Some(comtrade::decode_bytes(&b, self.hdr_cp));
             // The reader keeps the `.hdr` bytes (`doc+0x1e0`, written back
             // on every save) and stores their guessed code page as
-            // `Comments/Codepage` (`0x450d1f`…`0x450d63`) — the guess
+            // `Comments/Codepage` — the guess
             // under the program encoding, as the original's.
             self.set.tree.section_mut("Comments").set_int("Codepage", crate::setfile::cp_code(guess));
         }
     }
 
-    /// «Кодировка» of DIALOG 392 (`0x4543e0`): re-decode the station, the
+    /// «Кодировка» of DIALOG 392: re-decode the station, the
     /// recorder and every channel name in the new code page — from the
-    /// bytes as read, so 1251 → 866 → 1251 gives the names back (VM) —
+    /// bytes as read, so 1251 → 866 → 1251 gives the names back —
     /// into the original's ANSI strings (`comtrade::best_fit_1251`: a
     /// Cyrillic word read as 866 shows box-drawing characters, narrowed to ASCII). A renamed channel keeps its name: the
     /// shown name is the alias while there is one, else the file's name
-    /// decoded (`0x425960`). Ours alone: whatever named a channel before
+    /// decoded. Ours alone: whatever named a channel before
     /// names it after (formulas, quick-analysis picks, levels and areas,
     /// pairs); the names changed are returned (old, new).
     pub fn set_codepage(&mut self, cp: Encoding) -> Vec<(String, String)> {
@@ -415,7 +415,7 @@ impl Doc {
             .collect();
         // Each name as read, in step with the channels (`move_appended_keys`,
         // `retain_digital_keys`, undo): an alias is kept as typed, with its
-        // bytes (`0x425960`); a name still the text last decoded from its
+        // bytes; a name still the text last decoded from its
         // bytes is decoded again from them (a name changed otherwise is
         // kept as well). Out of step, a name takes the first entry with its
         // text not yet taken, in order (two names can decode alike: «В» and
@@ -510,7 +510,7 @@ impl Doc {
         // levels and areas, the diagram pairs. The original keeps the old
         // names, so a formula on them fails («Имя канала задано
         // неправильно.», the whole batch with it) and the levels no longer
-        // draw (L9.227).
+        // draw.
         let (new_f, new_rows) = (formula_names(self), row_names(self));
         // A name maps only while it stands for one channel before and one
         // after: names that decode alike («В» and «С» read as 866 both show
@@ -602,11 +602,11 @@ impl Doc {
     }
 
     /// Recompute every derived series after a coefficient, primary/secondary
-    /// or sample-rate change (`0x42e540`): phasors (keeping the channel
+    /// or sample-rate change: phasors (keeping the channel
     /// roles), one-period RMS and DC, and the formula channels.
     /// A channel was added or removed: the original rebuilds its frequency
-    /// candidates (`0x42ebd0`), which turns «Не корректировать» back into the
-    /// first candidate whenever there is one (L9.65).
+    /// candidates, which turns «Не корректировать» back into the
+    /// first candidate whenever there is one.
     pub fn channels_changed(&mut self) {
         self.recolor();
         // Formula channels (after the analog ones) and pasted analog ones
@@ -631,7 +631,7 @@ impl Doc {
             }
         }
         self.osc.extra_freq = extra;
-        // The rebuild (`0x42ebd0`) refreshes no cache (L9.103): a changed
+        // The rebuild refreshes no cache: a changed
         // selection reaches the statistics panel and the frequency diagram
         // at once (they read it live) but the cached series — phasors, RMS
         // lanes, formula channels — only at the next full recompute.
@@ -644,7 +644,7 @@ impl Doc {
         fvb_core::freqcorr::of(&self.osc).filter(|_| fvb_core::freqcorr::selected_extra(&self.osc) != Some(j)).map(|c| c.at_rate(self.computed.get(j).map_or(0.0, |c| c.own_rate)))
     }
 
-    /// Formula channel `j`'s window (`0x428490`): its own rate ÷ 50 when it has one.
+    /// Formula channel `j`'s window: its own rate ÷ 50 when it has one.
     pub fn computed_period(&self, j: usize) -> usize {
         self.osc.period_of(self.computed.get(j).map_or(0.0, |c| c.own_rate)).max(2)
     }
@@ -671,7 +671,7 @@ impl Doc {
 }
 
 impl App {
-    /// «Кодировка»'s switch (`0x44a330`): the names re-decoded in `cp`, every reference to them renamed (#7).
+    /// «Кодировка»'s switch: the names re-decoded in `cp`, every reference to them renamed (#7).
     /// The offer after a bad-name box applies it the same way (#321).
     pub fn apply_codepage(&mut self, ai: usize, cp: Encoding) {
         let Some(d) = self.docs.get_mut(ai) else { return };
@@ -687,7 +687,7 @@ impl App {
         self.rename_on_diagrams(serial, &renamed);
     }
 
-    /// A batch's failure as a box (`0x475680`): the bad-channel-name one shows once per record (ours, #321: the
+    /// A batch's failure as a box: the bad-channel-name one shows once per record (ours, #321: the
     /// original shows it again after every operation, which reruns the definition list over names that do not
     /// resolve), and the offer to change the names' encoding is queued behind it.
     pub fn push_batch_alert(&mut self, di: usize, msg: String) {
@@ -777,19 +777,19 @@ impl App {
         }
     }
 
-    /// 32867 / 32868 (`0x42fdb0`): `ch+0x89` := 1 / 0 on every file channel,
+    /// 32867 / 32868: `ch+0x89`:= 1 / 0 on every file channel,
     /// then the full recompute.
     pub fn set_primary_values(&mut self, primary: bool) {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
         for c in self.docs[ai].chans.iter_mut() {
             c.primary = primary;
         }
-        // 32866–32868 (`0x42ff54`) run the batch over the definition list too.
+        // 32866–32868 run the batch over the definition list too.
         self.docs[ai].batch_makes_rows = true;
         self.recompute_doc(ai);
     }
 
-    /// `Settings Parameters`, read at start-up (`0x448c00`).
+    /// `Settings Parameters`, read at start-up.
     pub fn load_program_settings(&mut self) {
         let s = &self.store.settings;
         if let Some(v) = s.get("Dst folder") {
@@ -823,13 +823,13 @@ impl App {
         })
     }
 
-    /// 57603 «Сохранить» (`0x475750`): greyed for a `.sto` record (its path
+    /// 57603 «Сохранить»: greyed for a `.sto` record (its path
     /// lowercased ends in ".sto") and with no document.
     pub fn can_save(&self) -> bool {
         self.active_doc().is_some_and(|d| !d.path.as_ref().is_some_and(|p| p.to_string_lossy().to_lowercase().ends_with(".sto")))
     }
 
-    /// 32800 / 32801 / 32802 / 32803's states (`0x45c8c0`): YAnalogSize
+    /// 32800 / 32801 / 32802 / 32803's states: YAnalogSize
     /// below 500 / above 70, `f` below 1.0 / above the fit scale; all
     /// greyed with no document.
     pub fn zoom_enabled(&self) -> [bool; 4] {
@@ -854,7 +854,7 @@ impl App {
         if !self.hdr_comment_enabled() {
             return;
         }
-        // 32805 (`0x44c2e0`): the `.set`'s `Comments/UserData` — not the
+        // 32805: the `.set`'s `Comments/UserData` — not the
         // `.hdr` text —, the node made if missing (kept on Cancel too).
         if let Some(d) = self.active_doc_mut() {
             let text = d.set.tree.section_mut("Comments").get_str("UserData", "");
@@ -898,8 +898,8 @@ impl App {
     }
 
     /// DIALOG 392 «Параметры осциллограммы»: «Закрыть» is IDOK and applies
-    /// the sample rate and the correction choice (`0x449f40`); Esc or the
-    /// close box cancel them. The code page applies at once (`0x44a330`).
+    /// the sample rate and the correction choice; Esc or the
+    /// close box cancel them. The code page applies at once.
     fn file_params_window(&mut self, ctx: &egui::Context) {
         if !self.show_file_params {
             return;
@@ -946,7 +946,7 @@ impl App {
                 ];
                 // The controls in the template's order, the tab order:
                 // «Закрыть» first (the initial focus), the rate combo no tab
-                // stop, then «Кодировка» and the correction combo (VM).
+                // stop, then «Кодировка» and the correction combo.
                 apply = crate::dialogs::win_button(ui, dlu(client, 258, 256, 80, 14), &tr("btn-close"), true).clicked();
                 for (x, y, label, value) in rows {
                     win_label_fit(ui, dlu(client, x, y, 96, 9), &label, true, true);
@@ -972,7 +972,7 @@ impl App {
                 }
                 win_label(ui, dlu(client, 12, 123, 96, 17), &tr("fileparams-correction"), true, true);
                 // «Не корректировать», then each frequency candidate by
-                // name (`0x4499e0`); disabled when there is none.
+                // name; disabled when there is none.
                 let items: Vec<String> = std::iter::once(tr("fileparams-no-correction"))
                     .chain(fvb_core::freqcorr::candidate_names(o))
                     .collect();
@@ -997,7 +997,7 @@ impl App {
             // The views are refreshed (UpdateAllViews, `0x44a280` / `0x44a2e5`) only for a new rate or a new
             // correction: «Закрыть» with neither keeps the Shift+wheel position (#258).
             let mut refreshed = self.docs[ai].osc.rate_r != rate_before;
-            // `0x44a2c9`: a new correction choice is stored, the document
+            // A new correction choice is stored, the document
             // marked modified and every channel recomputed.
             let d = &mut self.docs[ai];
             if st.correction as i32 != d.osc.freq_sel {
@@ -1011,7 +1011,7 @@ impl App {
             if refreshed {
                 self.docs[ai].drop_bar_position();
             }
-            // «Закрыть» (`0x449f40`) ends in the refresh-all (`0x44a294`, `0x44a2ed`).
+            // «Закрыть» ends in the refresh-all.
             self.refresh_blocks();
             self.show_file_params = false;
         } else if !open || esc {
@@ -1023,10 +1023,10 @@ impl App {
 
     /// 392's sample rate on «Закрыть». 0x415 goes through DDX_Text of an
     /// int (mfc #3761, `0x44a230`: scanf "%d", L9.148) with no DDV, so 0
-    /// and negatives are taken. A new R (`0x44a24a`): the undo snapshot, R
-    /// stored and the nominal track (`0x42e540`); then each channel's
+    /// and negatives are taken. A new R: the undo snapshot, R
+    /// stored and the nominal track; then each channel's
     /// recompute, which throws the format error when R div f is 0
-    /// (`0x4285b9`) — after the snapshot and the store, before anything
+    ///  — after the snapshot and the store, before anything
     /// else: no recompute or modified mark. Otherwise the full
     /// recompute and the modified mark.
     /// `Err(refocus)`: the dialog stays (UpdateData failed); `true` puts
@@ -1094,7 +1094,7 @@ impl App {
                 }
                 win_label_fit(ui, dlu(client, 7, 16, 405, 8), &tr("settings-dst-folder"), false, true);
                 win_group(ui, dlu(client, 7, 28, 405, 30), "");
-                // The folder as an MFC link (`0x47f840`): its text and URL,
+                // The folder as an MFC link: its text and URL,
                 // disabled — and empty — while no folder is set; a click
                 // opens the folder.
                 let link = dlu(client, 16, 38, 386, 15);
@@ -1112,7 +1112,7 @@ impl App {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(format!("file:///{}", st.dst_folder.replace('\\', "/"))));
                     }
                 }
-                // «...» (`0x47f950`): the folder browser starts at the current one.
+                // «...»: the folder browser starts at the current one.
                 // With the folder link before it one span (510 template, no
                 // WS_GROUP); with no link it is a span of its own.
                 if st.dst_folder.is_empty() {
@@ -1138,7 +1138,7 @@ impl App {
                     st.utc = false;
                 }
                 // The group box of the encodings ends the span of the two time radios: ↑ from «Отображать в UTC»
-                // and ↓ from «Отображать местное время» stay (clone).
+                // and ↓ from «Отображать местное время» stay.
                 crate::dialogs::group_static_end(ui);
                 win_group(ui, dlu(client, 7, 148, 405, 83), &tr("settings-group-encoding"));
                 for ((e, l), (y, w)) in ENCODINGS.into_iter().zip([(164, 35), (180, 63), (197, 40), (213, 39)]) {
@@ -1187,7 +1187,7 @@ impl App {
     }
 
     /// DIALOG 332 in record mode (32805, `0x44c2e0`): the code-page combo
-    /// re-encodes the text being edited (`0x43e410`); OK stores text and code
+    /// re-encodes the text being edited; OK stores text and code
     /// page (modified only when the code page changed).
     fn hdr_comment_window(&mut self, ctx: &egui::Context) {
         let Some(mut st) = self.dlg.hdr_edit.take() else { return };
@@ -1201,7 +1201,7 @@ impl App {
             .open(&mut open)
             .show(ctx, |ui| {
                 // The code-page combo stays hidden: the dialog's mode
-                // (`+0x9c`) is always 0 (`0x43e110`, `0x43e380`).
+                //  is always 0.
                 result = crate::dialogs::comment_dialog_body(ui, egui::Id::new("fv_hdr_comment_text"), &mut st.text);
             });
         match result {
@@ -2090,7 +2090,7 @@ mod tests {
 
     /// Issue #7: after «Кодировка» «Быстрый анализ» works on the names as
     /// now shown — the original's formulas look the channels up by their
-    /// shown name (`+0x68`, `0x42edf0`), which `0x4543e0` → `0x425960`
+    /// shown name, which `0x4543e0` → `0x425960`
     /// re-decodes in place. A formula on the old names no longer resolves.
     #[test]
     fn quick_analysis_takes_the_names_of_a_new_code_page() {
@@ -2288,8 +2288,8 @@ mod tests {
         assert_eq!(d.osc.digital[nd].id, "Ток");
     }
 
-    /// A stored `Oscillogram/Codepage` applies to a UTF-8 record too
-    /// (`0x44f808`): 0 = OEM (its bytes read as 866), 1 = ANSI, the names
+    /// A stored `Oscillogram/Codepage` applies to a UTF-8 record too:
+    /// 0 = OEM (its bytes read as 866), 1 = ANSI, the names
     /// as read — UTF-8.
     #[test]
     fn a_stored_code_page_applies_to_a_utf8_record() {

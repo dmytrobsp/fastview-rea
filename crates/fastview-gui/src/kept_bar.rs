@@ -1,6 +1,6 @@
 //! #258: which dialog commands drop the Shift+wheel bar position, and when. The original's views refresh
 //! (UpdateAllViews, `0x45ac60`) sets the horizontal bar from the first sample again, so the position the wheel
-//! left (L9.434) goes exactly where a command's handler reaches it: not when the dialog opens, and — by the
+//! left goes exactly where a command's handler reaches it: not when the dialog opens, and — by the
 //! command — at its OK, inside the dialog, always, or never. One test per command; each stands the marker in
 //! `Doc::hscroll_pos` (the lanes' own tests cover how the wheel sets it).
 
@@ -79,7 +79,7 @@ impl H {
     }
 }
 
-/// «Параметры страницы» (`0x448a90`) is the application's: no document is refreshed, OK or Cancel.
+/// «Параметры страницы» is the application's: no document is refreshed, OK or Cancel.
 #[cfg(not(windows))]
 #[test]
 fn page_setup_keeps_the_position() {
@@ -131,7 +131,7 @@ fn settings_keep_the_position() {
     }
 }
 
-/// «Комментарии» (`0x44c2e0`): the `.set`'s text and the modified mark only.
+/// «Комментарии»: the `.set`'s text and the modified mark only.
 #[test]
 fn comments_keep_the_position() {
     let mut h = H::new();
@@ -161,7 +161,7 @@ fn the_channel_roles_window_keeps_the_position() {
     assert!(h.kept());
 }
 
-/// «Быстрый анализ» (`0x4543a0`): UpdateAllViews only when the sheet is accepted.
+/// «Быстрый анализ»: UpdateAllViews only when the sheet is accepted.
 #[test]
 fn quick_analysis_drops_the_position_only_when_accepted() {
     let mut h = H::new();
@@ -176,7 +176,7 @@ fn quick_analysis_drops_the_position_only_when_accepted() {
     assert!(!h.kept(), "«Рассчитать»: dropped");
 }
 
-/// «Параметры файла» (`0x449f40`): the views are refreshed only for a new rate or a new correction.
+/// «Параметры файла»: the views are refreshed only for a new rate or a new correction.
 #[test]
 fn file_parameters_drop_the_position_with_a_change() {
     // Esc and an unchanged «Закрыть».
@@ -211,7 +211,7 @@ fn file_parameters_drop_the_position_with_a_change() {
     assert!(!h.kept(), "a new correction: dropped");
 }
 
-/// «Коэффициенты» (`0x42fdb0`): the handler's tail (recompute, UpdateAllViews, the bar update) runs whatever the
+/// «Коэффициенты»: the handler's tail (recompute, UpdateAllViews, the bar update) runs whatever the
 /// dialog returned.
 #[test]
 fn coefficients_drop_the_position_when_the_dialog_closes() {
@@ -225,7 +225,7 @@ fn coefficients_drop_the_position_when_the_dialog_closes() {
     }
 }
 
-/// «Каналы» (`0x4498b0`) refreshes the views from inside: each click on a row, each header click and each rename.
+/// «Каналы» refreshes the views from inside: each click on a row, each header click and each rename.
 #[test]
 fn channels_drop_the_position_at_the_first_click_inside() {
     fn cell(o: Pos2, row: Option<usize>, col: usize) -> Pos2 {

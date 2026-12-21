@@ -2,7 +2,7 @@
 //! `View`, `Settings Parameters`, the workspace, the MRU …), in a
 //! tab-separated text file in the platform configuration directory. The
 //! circle / differential block state is not here: it is each record's, in
-//! its `.set` (`0x408cf0` / `0x409030`, L9.162).
+//! its `.set`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -11,12 +11,12 @@ use std::path::PathBuf;
 pub struct Store {
     /// The original's `View` settings: XScale, YAnalogSize, RulerState, Sells.
     pub view: HashMap<String, String>,
-    /// `Settings Parameters` (`0x448c00` / `0x448da0`): Dst folder,
+    /// `Settings Parameters`: Dst folder,
     /// UTC for Comtrade2013, Display Encoding.
     pub settings: HashMap<String, String>,
 }
 
-/// `View/RulerState` codes (`view+0xe8`): 0 µs, 1 ms, 2 s, 3 absolute, 4 samples.
+/// `View/RulerState` codes: 0 µs, 1 ms, 2 s, 3 absolute, 4 samples.
 pub fn ruler_state(u: crate::app::TimeUnit) -> u8 {
     use crate::app::TimeUnit::*;
     match u {

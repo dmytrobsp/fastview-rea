@@ -791,7 +791,7 @@ pub(crate) fn caption_buttons(ui: &mut egui::Ui) {
     }
 }
 
-// ---------------- keytips (L9.90) ----------------
+// ---------------- keytips ----------------
 
 impl App {
     /// This frame's keytip keys (`crate::keytips`): F10 (Alt alone never reaches the ribbon, `0x448e80`), then — while
@@ -815,7 +815,7 @@ impl App {
         if pressed {
             self.keytips.exit();
         }
-        // A letter with Alt held is a system key: MFC passes it on and never fires a keytip (`0x100ff240`).
+        // A letter with Alt held is a system key: MFC passes it on and never fires a keytip.
         if was && self.keytips.shown() && !f10 && !mods.alt {
             for key in keys {
                 let out = match key {
@@ -893,7 +893,7 @@ impl App {
     }
 
     /// Draw the shown level's keytips on their elements: the keys upper-cased in a box the size of the larger of them
-    /// and «O» plus 10 × 2 (`0x10064ea3`), placed per element (`keytips::tip_origin`) and kept on the screen; flat in
+    /// and «O» plus 10 × 2, placed per element (`keytips::tip_origin`) and kept on the screen; flat in
     /// the tooltip's tokens (white, a `line` border), a disabled element's at 40 %.
     pub fn keytips_paint(&self, ctx: &egui::Context) {
         let Some(level) = self.keytips.level else { return };

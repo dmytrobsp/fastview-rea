@@ -10,7 +10,7 @@
 //! stops between pages and cancels the print system's document.
 //!
 //! A native window of our own composition (an empty dialog frame, the texts and the button as child windows), laid out
-//! from our measurement of the original's at 100 % scale (clone) less its printer and port rows.
+//! from our measurement of the original's at 100 % scale less its printer and port rows.
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};

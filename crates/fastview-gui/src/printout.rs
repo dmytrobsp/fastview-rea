@@ -158,7 +158,7 @@ impl Device {
     }
 }
 
-/// The diagram pages' scale (`0x441fe0`): ⌊LOGPIXELSY(printer) /
+/// The diagram pages' scale: ⌊LOGPIXELSY(printer) /
 /// LOGPIXELSY(screen)⌋, an integer — 6 at 600 dpi, 1 at 150 dpi.
 pub fn diagram_scale(dpi: f32) -> f32 {
     (dpi / screen_dpi()).floor().max(1.0)
@@ -172,7 +172,7 @@ pub enum PageKind {
     Diagram(PaneId),
 }
 
-/// The pages of a job (`0x4054b0`): the checkboxes are Осциллограмма,
+/// The pages of a job: the checkboxes are Осциллограмма,
 /// Частотная, Векторная, Круговая, Дифференциальная. A ticked type prints its first diagram, then each of `copies`
 /// of that type (the shown ones), each on its own page (#156).
 pub fn page_queue(ticks: [bool; 5], osc_pages: usize, copies: &[PaneId]) -> Vec<PageKind> {
@@ -186,7 +186,7 @@ pub fn page_queue(ticks: [bool; 5], osc_pages: usize, copies: &[PaneId]) -> Vec<
     q
 }
 
-/// The oscillogram's page count (`0x4600b0`): visible lanes packed into
+/// The oscillogram's page count: visible lanes packed into
 /// pages of `p` client px, each keeping `band` (30, or 75 with the
 /// difference band) for its ruler; a lane that reaches the band starts the
 /// next page.
@@ -202,7 +202,7 @@ pub fn osc_page_count(heights: &[f32], band: f32, p: f32) -> usize {
     pages
 }
 
-/// Lane positions on the stacked print image (`0x45fbe0` / `0x462ff0`).
+/// Lane positions on the stacked print image.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Paged {
     /// Top of each lane's waveform and stats; a lane that would reach the
@@ -281,7 +281,7 @@ pub struct Job {
     pub plan: OscPlan,
 }
 
-/// The header's record name (`0x405c20`): the path after its last
+/// The header's record name: the path after its last
 /// separator with exactly four characters cut off the end (the extension
 /// with its dot, whatever its length); empty without a path.
 pub fn header_name(path: Option<&std::path::Path>) -> String {
@@ -352,7 +352,7 @@ thread_local! {
 }
 
 impl App {
-    /// The oscillogram plan of document `di` for a device (`0x4054b0`).
+    /// The oscillogram plan of document `di` for a device.
     pub fn osc_plan(&self, di: usize, dev: &Device, setup: &PageSetup) -> OscPlan {
         // A page is laid out at the display scale 100 %, whatever the screen's, and at the screen's channel-area scale,
         // panel width and lane heights unless «Print at 100 %» is on (#395).
@@ -563,7 +563,7 @@ impl App {
         crate::comments::paint(&pp, &doc.comments, doc.comment_hot, &cgeo);
     }
 
-    /// The header (`0x405c20`) and footer (`0x406590`) of page `idx` of the
+    /// The header and footer of page `idx` of the
     /// job, painted around the margin rectangle `r` (screen px).
     fn paint_decor(&self, ctx: &egui::Context, job: &Job, r: Rect, idx: usize) {
         let d = &self.docs[job.di];
@@ -593,7 +593,7 @@ impl App {
         // right), then
         // the report line centred.
         if count > 1 {
-            // At R's right edge (VM).
+            // At R's right edge.
             p.text(Pos2::new(r.right(), r.bottom() + T), Align2::RIGHT_TOP, cur.to_string(), DECOR_FONT, black);
         }
         let width = |s: &str| ctx.fonts(|f| f.layout_no_wrap(s.to_string(), DECOR_FONT, black).size().x);
@@ -678,7 +678,7 @@ impl App {
                 scene.layers.push(scene::flat(flat.as_ref(), size, frame_shapes(rdev, size)));
             }
             PageKind::Diagram(pane) => {
-                // `0x441fe0`: the painter at the integer scale ⌊printer dpi /
+                // The painter at the integer scale ⌊printer dpi /
                 // screen dpi⌋ into all of R, with its print branches.
                 // The preview takes the printer's scale too (its attribute DC
                 // is the printer): the page laid out as on paper, then shown
@@ -745,9 +745,9 @@ impl App {
         Some(self.preview_canvas(&fonts, &job, 0, true, [want[0].max(1), want[1].max(1)]))
     }
 
-    /// A diagram page (`0x441fe0`): the pane's own painter into R, at the
+    /// A diagram page: the pane's own painter into R, at the
     /// printer/screen scale.
-    /// Copy's picture of the oscillogram view (`0x405160`): the screen
+    /// Copy's picture of the oscillogram view: the screen
     /// painter over the view's client rect (no scroll bars, no popups) at
     /// the screen's resolution — what the original blits into its EMF.
     pub fn view_picture(&mut self) -> Option<Canvas> {
@@ -763,7 +763,7 @@ impl App {
         Some(crop(&img, (client.width() * ppp).round() as usize, (client.height() * ppp).round() as usize))
     }
 
-    /// Copy's picture of a diagram (`0x441e60`): its window (the canvas,
+    /// Copy's picture of a diagram: its window (the canvas,
     /// no toolbar or property grid) as last drawn, at the screen's
     /// resolution.
     pub fn diagram_picture(&mut self, pane: PaneId) -> Option<Canvas> {
@@ -806,7 +806,7 @@ impl App {
         // press on the merge bar's combo box or buttons or the tab list's
         // button gives that window the focus (no untitled child: copy takes
         // the view's picture and the document); on a document's tab, the
-        // view's (clone).
+        // view's.
         if slid.is_none() && !popup && on_float.is_none() {
             if self.focus_other.iter().any(|r| r.contains(p)) {
                 self.copy_focus = CopyFocus::Other;
@@ -1512,7 +1512,7 @@ mod tests {
         assert_eq!(dev.margin_rect(&PageSetup::default()), Rect::from_min_max(Pos2::new(76.0, 76.0), Pos2::new(718.0, 1047.0)));
     }
 
-    /// `0x438110`: a circle page printed at s = 1 carries the live
+    /// A circle page printed at s = 1 carries the live
     /// window's 5 px splitter strip at the page origin; at s ≥ 2 none.
     #[test]
     fn a_circle_page_at_scale_one_carries_the_splitter_strip() {
@@ -1565,7 +1565,7 @@ mod tests {
         (c, [colour.r(), colour.g(), colour.b()], diagram_scale(job.attrib_dpi) as usize)
     }
 
-    /// #158 (clone): a frequency bar with no height (a bin of 1e-11 of the largest) prints as one line of
+    /// #158: a frequency bar with no height (a bin of 1e-11 of the largest) prints as one line of
     /// the pen's width centred on its edge (the original: GDI's `Rectangle` at `0x470488`), not as the
     /// outline's edges inside the box (all of it above the baseline).
     #[test]
@@ -1592,7 +1592,7 @@ mod tests {
         assert!(thin.iter().all(|&r| r <= s / 2), "a flat bar is the pen's width centred on its edge, the baseline over its middle: {:?}", thin.iter().max());
     }
 
-    /// #238 (clone): on a real print the frequency page tiles by the live pane's aspect, and a bar with no height
+    /// #238: on a real print the frequency page tiles by the live pane's aspect, and a bar with no height
     /// then comes out one row tall. GDI's `Rectangle` strokes the path from `top` to `bottom - 1`, so that box is
     /// the same flat line, centred on its top row: the pen's `s` rows, the baseline over the middle (clone, 600 dpi:
     /// two rows of colour above the baseline, three of baseline, one below; ours had drawn the outline of the box,
@@ -1626,7 +1626,7 @@ mod tests {
             let rows: Vec<usize> = (lo..=hi).collect();
             assert_eq!(ink.len(), s, "every non-background row is one of the pen's {s}, column {x}");
             assert_eq!(rows.len(), s, "a flat bar's colour and baseline cover the pen's {s} rows, column {x}: {lo}..{hi}");
-            // The baseline (s / 2 rows) sits in the pen's middle: two rows of colour above it, one below (clone).
+            // The baseline (s / 2 rows) sits in the pen's middle: two rows of colour above it, one below.
             assert_eq!((base[0] - lo, hi - base[base.len() - 1]), (2, 1), "colour above and below the baseline, column {x}");
             checked += 1;
         }
@@ -1676,7 +1676,7 @@ mod tests {
         blobs
     }
 
-    /// #191 (clone): on a real print a vector legend that does not fit starts at the page's `6·s`, left of R
+    /// #191: on a real print a vector legend that does not fit starts at the page's `6·s`, left of R
     /// (the painter gets R in page coordinates: `0x490d4b`); in the preview, whose bitmap starts at R, and
     /// when it fits (centred in R) the start is R's.
     #[test]
@@ -1718,7 +1718,7 @@ mod tests {
         assert!((x as i64 - (r.min.x as i64 + 6 * s as i64)).abs() <= 2, "the preview starts at R + 6·s: {x}");
     }
 
-    /// #191 (clone): the vector page's painter sets no clip, so on a real print the legend that does not fit
+    /// #191: the vector page's painter sets no clip, so on a real print the legend that does not fit
     /// runs past R onto the sheet; the preview's bitmap is R, which cuts it. The table's start, when it does not
     /// fit, is R's left + m on paper too (`0x4908d1`–`0x490a1b` add the rect's left).
     #[test]
@@ -2155,7 +2155,7 @@ mod dump {
     }
 
     /// #35: the page scale and the printed ratio divide by the system dpi, the screen DC's
-    /// LOGPIXELSX / Y (`0x441fe0`, `0x4054fa`): at 125 % (120 dpi) a 600 dpi printer gives scale 5
+    /// LOGPIXELSX / Y: at 125 % (120 dpi) a 600 dpi printer gives scale 5
     /// and a plane cell of 120 printer pixels, a 192 dpi one scale 1 (the screen look); the
     /// oscillogram page does not follow it (`Device::k` is printer dpi / 96).
     #[test]
@@ -2275,7 +2275,7 @@ mod dump {
                     legacy_frame(&mut canvas, rdev);
                 }
                 PageKind::Diagram(pane) => {
-                    // `0x441fe0`: the painter at the integer scale ⌊printer dpi /
+                    // The painter at the integer scale ⌊printer dpi /
                     // screen dpi⌋ into all of R, with its print branches.
                     // The preview takes the printer's scale too (its attribute DC
                     // is the printer): the page laid out as on paper, then shown

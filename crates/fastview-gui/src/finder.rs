@@ -97,7 +97,7 @@ pub fn weekday(y: i32, mo: u32, d: u32) -> u32 {
 fn date_picker(ui: &mut egui::Ui, at: egui::Rect, id: &str, st: &mut Stamp) -> bool {
     let popup = egui::Id::new(("fv_finder_date", id));
     let browse_id = popup.with("month");
-    // Closed (VM): white in a (141) frame, the long date 4 px in, the
+    // Closed: white in a (141) frame, the long date 4 px in, the
     // calendar image and its ▾ at the right (our drawing of the image).
     let r = ui.interact(at, popup.with("field"), egui::Sense::click());
     let focused = crate::dialogs::tab_stop(ui, r.id, crate::dialogs::StopKind::Other);
@@ -198,7 +198,7 @@ fn decode(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// The COMTRADE header reader (`0x46c080`): station and block from line 1
+/// The COMTRADE header reader: station and block from line 1
 /// (block «-» without a second token), the start time from the line after
 /// the channel, frequency and rate lines; `.cfg` dates are month first,
 /// `.cff` day first, swapped when the month is above 12; years below 100 get
@@ -225,7 +225,7 @@ pub fn read_comtrade_header(text: &str, cff: bool) -> Option<(String, String, St
     Some((station, block, Stamp { y: y as i32, mo: mo as u32, d: d as u32, h: nums[3] as u32, mi: nums[4] as u32, s: nums[5] as u32 }))
 }
 
-/// Read one file by its last three characters, lower-cased (`0x46bec0`).
+/// Read one file by its last three characters, lower-cased.
 fn read_entry(path: &Path, root: &Path) -> Option<Found> {
     let s = path.to_string_lossy().to_lowercase();
     let ext = &s[s.len().saturating_sub(3)..];
@@ -247,7 +247,7 @@ fn read_entry(path: &Path, root: &Path) -> Option<Found> {
 
 /// Walk `root` (recursively when asked), checking `cancel` at every step.
 pub fn scan(root: &Path, recursive: bool, cancel: &AtomicBool) -> Vec<Found> {
-    // FindFirstFile / FindNextFile with the recursion inline (`0x46bd20`):
+    // FindFirstFile / FindNextFile with the recursion inline:
     // a subfolder's files come where the subfolder is met.
     fn walk(dir: &Path, root: &Path, recursive: bool, cancel: &AtomicBool, out: &mut Vec<Found>) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
@@ -271,7 +271,7 @@ pub fn scan(root: &Path, recursive: bool, cancel: &AtomicBool) -> Vec<Found> {
     out
 }
 
-/// Files deleted together with `path` (`0x46d4b0`): the existing companions
+/// Files deleted together with `path`: the existing companions
 /// of its kind.
 pub fn companions(path: &Path) -> Vec<PathBuf> {
     let s = path.to_string_lossy().to_lowercase();
@@ -351,7 +351,7 @@ pub enum Column {
     Time,
 }
 
-/// Whether `f` passes the station / block / date filters (`0x46cb20`):
+/// Whether `f` passes the station / block / date filters:
 /// exact case-sensitive or all, `from ≤ t ≤ (to + 1 day)` at 00:00.
 pub fn passes(f: &Found, station: &Pick, block: &Pick, from: Stamp, to: Stamp) -> bool {
     station.matches(&f.station) && block.matches(&f.block) && from <= f.time && f.time <= to.next_day()
@@ -414,12 +414,12 @@ impl Node {
     }
 }
 
-/// The folder pane (L9.116): MFC's shell tree as the original leaves it — one
+/// The folder pane: MFC's shell tree as the original leaves it — one
 /// Desktop root (`0x10132fa6`), folders only, hidden ones left out
 /// (SHCONTF_FOLDERS alone, `0x10132ec6`), children read when a node is
 /// expanded, opened down to the scanned folder at start (`SelectPath`
 /// `0x46b7de`). Its selection is not the scanned folder: only «Выбрать»
-/// takes it (`0x46b8f0`).
+/// takes it.
 pub struct FolderTree {
     pub selected: Node,
     /// The nodes `open_to` expanded, in order, until the tree is first
@@ -544,7 +544,7 @@ impl FolderTree {
     }
 
     /// The first row to show once `open_to` has expanded its path, as the
-    /// Win32 TreeView scrolls (VM): each expansion in turn brings its last
+    /// Win32 TreeView scrolls: each expansion in turn brings its last
     /// child into view without taking the expanded folder above the top,
     /// then the selection is made visible. `None` after the first call.
     pub fn take_reveal(&mut self, visible: usize) -> Option<usize> {
@@ -704,7 +704,7 @@ impl Finder {
             self.to = hi;
         }
         let (stations, blocks) = (self.stations(), self.blocks());
-        // The saved text re-picked by CB_FINDSTRING (`0x46bae0`): a
+        // The saved text re-picked by CB_FINDSTRING: a
         // case-insensitive prefix, searched from after «Все» and wrapping to
         // it last — an empty text takes the first real entry; no match «Все».
         for (cur, list) in [(&mut self.station, stations), (&mut self.block, blocks)] {
@@ -745,7 +745,7 @@ impl Finder {
         (0..self.files.len()).filter(|&i| passes(&self.files[i], &self.station, &self.block, self.from, self.to)).collect()
     }
 
-    /// A header click (`0x46d420` → `0x46d2e0`): the column ascending, again
+    /// A header click: the column ascending, again
     /// descending; the listed rows sorted by it — descending with the
     /// comparison reversed, so equal keys keep their order.
     pub fn click_sort(&mut self, col: Column) {
@@ -767,7 +767,7 @@ impl Finder {
         self.sorted = Some((self.filter(), v));
     }
 
-    /// `FileFinder/SortMode` (`0x46b3f5`): 2 × column + 1 when descending.
+    /// `FileFinder/SortMode`: 2 × column + 1 when descending.
     pub fn sort_mode(&self) -> u32 {
         2 * self.sort.0 as u32 + u32::from(self.sort.1)
     }
@@ -822,8 +822,8 @@ impl App {
     }
 
     pub fn finder_window(&mut self, ctx: &egui::Context) {
-        // «Открыть файлы» is the default button: Enter is IDOK (`0x46e120`),
-        // Esc IDCANCEL (`0x46e2b0`).
+        // «Открыть файлы» is the default button: Enter is IDOK,
+        // Esc IDCANCEL.
         let keys = self.dialog_keys(ctx);
         let Some(f) = self.finder.as_mut() else { return };
         let keys = keys.filter(|_| f.confirm_delete.is_none());
@@ -860,7 +860,7 @@ impl App {
                 let rows: Vec<TreeRow> = rows_t.iter().map(|(node, depth, open, more)| TreeRow { depth: *depth, label: node.label(), has_children: *more, expanded: *open, selected: f.tree.selected == *node }).collect();
                 // 16 px rows inside the tree's 1 px frame.
                 let top_row = f.tree.take_reveal(((tree_r.shrink(4.0).height() - 2.0) / crate::dialogs::tree_row_h()).floor() as usize);
-                // The tab order is the template's (VM): «Открыть файлы»,
+                // The tab order is the template's: «Открыть файлы»,
                 // «Закрыть», «Удалить файлы», С:, По:, Станция, Блок,
                 // «Выбрать», the list, the check box, the tree.
                 crate::dialogs::tab_index(ui, 10);
@@ -885,12 +885,12 @@ impl App {
                 if let Some(k) = ev.clicked {
                     f.tree.selected = rows_t[k].0.clone();
                 }
-                // «Выбрать» (`0x46b8f0`): the tree's folder, rescanned
+                // «Выбрать»: the tree's folder, rescanned
                 // only when it differs (case-sensitively); a virtual node
                 // does nothing.
                 crate::dialogs::tab_index(ui, 7);
                 // The static 1084 (the folder text, WS_GROUP) begins the span of «Выбрать» and the check box: the
-                // wrap from the check box reaches it and stays (clone).
+                // wrap from the check box reaches it and stays.
                 crate::dialogs::group_static(ui, true, true);
                 if win_button(ui, r(12, 306, 40, 13), &tr("finder-select"), false).clicked() {
                     if let Some(p) = f.tree.chosen().filter(|p| p.as_os_str() != f.folder.as_os_str()).map(Path::to_path_buf) {
@@ -930,7 +930,7 @@ impl App {
                         *value = if pick == 0 { Pick::All } else { Pick::Name(items[pick].clone()) };
                     }
                 }
-                // A date change refilters (`0x46cfd0`).
+                // A date change refilters.
                 win_label_fit(ui, r(496, 36, 20, 9), &tr("finder-from"), true, true);
                 // One span from «Открыть файлы» to the second combo box (558 template).
                 crate::dialogs::group_continue(ui);
@@ -1032,7 +1032,7 @@ impl App {
                                 let at = Pos2::new(cx + if k == 0 { 18.0 } else { 6.0 }, row.top() + ((row_h - 1.0) / 2.0).floor());
                                 p.with_clip_rect(cell).text(at, egui::Align2::LEFT_CENTER, t, dlg_font(), ink);
                             }
-                            // NM_DBLCLK (`0x46e330`): with a selection, OnOK —
+                            // NM_DBLCLK: with a selection, OnOK —
                             // every selected file opens (the first click of
                             // the double-click has set the selection).
                             if resp.double_clicked() {
@@ -1062,7 +1062,7 @@ impl App {
                 // and disables its list).
                 crate::dialogs::tab_index(ui, 2);
                 if win_button(ui, r(198, 306, 83, 14), &tr("finder-delete"), false).clicked() && !f.selected.is_empty() {
-                    // `0x46d4b0`: every selected file and its companions in
+                    // Every selected file and its companions in
                     // one shell delete — to the recycle bin unless Shift is
                     // held; the shell asks, not the program.
                     let paths: Vec<PathBuf> = f.selected.iter().flat_map(|&i| companions(&f.files[i].path)).collect();

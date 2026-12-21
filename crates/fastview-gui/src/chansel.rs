@@ -1,8 +1,8 @@
 //! Channel selection and the per-channel commands that act on it, as in the
-//! original (ledger L9): clicks on the stats panel select channels
+//! original: clicks on the stats panel select channels
 //! (`WM_LBUTTONDOWN`/`WM_RBUTTONDOWN` `0x45dc10`, per-channel `+0x100` flag) and
 //! the channel context menu (MENU 561) and per-channel commands apply to the
-//! selected channels (`FUN_0042f4b0`, `FUN_00430340`, `0x467370`, `0x4654f0`).
+//! selected channels.
 
 use crate::app::{ChanKey, Doc, ValueMode};
 use std::collections::BTreeSet;
@@ -151,7 +151,7 @@ impl Doc {
         (0..self.chans.len()).map(ChanKey::Analog).chain((0..self.computed.len()).map(ChanKey::Computed))
     }
 
-    /// Dissolve the groups of `keys` (`0x455df0`): a horizontal визир on a
+    /// Dissolve the groups of `keys`: a horizontal визир on a
     /// member goes back to "never placed" (hidden, value 0, no channel),
     /// then the members are ungrouped.
     pub fn dissolve_groups(&mut self, keys: &[ChanKey]) {
@@ -177,7 +177,7 @@ impl Doc {
         out.into_iter().collect()
     }
 
-    /// The order a group's curves are drawn in (`0x45fbe0` → `0x4311e0`):
+    /// The order a group's curves are drawn in:
     /// the member set's, by the original names' ANSI bytes (case-sensitive),
     /// the first one drawing the zero line.
     pub fn group_paint_order(&self, members: &[ChanKey]) -> Vec<ChanKey> {
@@ -186,7 +186,7 @@ impl Doc {
         v
     }
 
-    /// After a formula evaluation (`0x455c70`): every group with a member
+    /// After a formula evaluation: every group with a member
     /// name that no longer resolves (`0x42f020`: exact, else ignoring case)
     /// is dissolved whole.
     pub fn prune_groups(&mut self) {
@@ -236,7 +236,7 @@ impl Doc {
     }
 
 
-    /// 32852's targets (`0x430650`, `0x430340`): the selected analog-kind
+    /// 32852's targets: the selected analog-kind
     /// records — file, formula (bit 13, counted but never set) and pasted
     /// analog lanes (bit 14, which take the mode). Returns (file indices,
     /// pending lanes, formula channels).
@@ -265,14 +265,14 @@ impl Doc {
             ChanFlag::RemoveDc => self.computed[j].remove_dc,
             _ => self.computed[j].on_circle,
         };
-        // 32823 / 32824 count selected digital channels too (`0x42fc60`).
+        // 32823 / 32824 count selected digital channels too.
         let dig: Vec<bool> = match f {
             ChanFlag::Invert => self.selected_digital().into_iter().map(|i| self.dig(i).invert).collect(),
             ChanFlag::RemoveDc => self.selected_digital().into_iter().map(|i| self.dig(i).remove_dc).collect(),
             _ => Vec::new(),
         };
         let mut st = state_of(self.selected_analog().into_iter().map(|i| self.flag(i, f)).chain(comp.iter().map(|&j| cflag(j))).chain(dig));
-        // CMDUI 32849..32851 (`0x430650`): enabled while the record has an
+        // CMDUI 32849..32851: enabled while the record has an
         // analog channel and no selected channel is ineligible by unit
         // (vector A / V / «ном» / none, circle Ohm / W / VA / var).
         let unit_ok = |u: &str| match f {
@@ -283,7 +283,7 @@ impl Doc {
         if matches!(f, ChanFlag::OnFreq | ChanFlag::OnVector | ChanFlag::OnCircle) {
             // Our computed channels carry a unit only when the generator
             // sets one (S0 = VA); an empty unit is not held against them.
-            // The canonical unit, none in ADC mode (`0x414c30`).
+            // The canonical unit, none in ADC mode.
             let bad = self.selected_analog().into_iter().any(|i| !unit_ok(if self.chans[i].adc_counts { "" } else { &self.osc.analog[i].unit }))
                 || comp.iter().any(|&j| {
                     let u = self.computed[j].canon_unit();
@@ -337,7 +337,7 @@ impl Doc {
         }
     }
 
-    /// 32820..32822's state (`0x42fc60`): the selected channels of every
+    /// 32820..32822's state: the selected channels of every
     /// kind, no group expansion — enabled with any selection, checked when
     /// every selected channel is in the mode (digital ones carry the bits —
     /// 0x80 by default, set by 32820–32822 and read by nothing else).
@@ -384,7 +384,7 @@ impl Doc {
         }
     }
 
-    /// 141 «Вернуть к исходному размеру» (`0x4654f0`): drop the window zoom
+    /// 141 «Вернуть к исходному размеру»: drop the window zoom
     /// of the selected analog channels and their groups.
     pub fn reset_zoom_selected(&mut self) {
         self.clear_selected_heights();
@@ -394,7 +394,7 @@ impl Doc {
         }
     }
 
-    /// Mode 8 release (`0x45e6b0`, `0x42afb0`): the rectangle's y-span as
+    /// Mode 8 release: the rectangle's y-span as
     /// fractions `a < b` of the lane applied to channel `chan` and its group,
     /// each from its current range; equal ends reset their zoom.
     pub fn apply_window_zoom(&mut self, chan: usize, a: f64, b: f64, ranges: &dyn Fn(usize) -> (f64, f64)) {
@@ -437,7 +437,7 @@ impl Doc {
         }
     }
 
-    /// CMDUI 33035 (`0x468c80`): over the selected visible channels — a
+    /// CMDUI 33035: over the selected visible channels — a
     /// digital one, an empty unit or a pasted one refuses — at least two,
     /// all with the first one's unit; formula channels take part.
     pub fn can_combine(&self) -> bool {
@@ -465,8 +465,8 @@ impl Doc {
         ok
     }
 
-    /// A channel's rate as 33035 compares it (`0x467370`): its own rate when
-    /// non-zero, else the record's integer rate (`rec+0x228`).
+    /// A channel's rate as 33035 compares it: its own rate when
+    /// non-zero, else the record's integer rate.
     fn rate_of(&self, k: ChanKey) -> f64 {
         let own = match k {
             ChanKey::Analog(i) => self.osc.analog[i].own_rate,
@@ -480,8 +480,8 @@ impl Doc {
         }
     }
 
-    /// The scale the lane painters apply to a channel with an own rate
-    /// (`0x4295dc`, `0x463e2d`): the record's integer rate ÷ the channel's
+    /// The scale the lane painters apply to a channel with an own rate:
+    /// the record's integer rate ÷ the channel's
     /// own, 1 without one. A pasted lane has its own model.
     pub fn lane_ratio(&self, k: ChanKey) -> f64 {
         let own = match k {
@@ -511,7 +511,7 @@ impl Doc {
             return false;
         }
         let members = self.with_groups(&self.selected_visible_kind0());
-        // The old groups are dissolved first (`0x467796`).
+        // The old groups are dissolved first.
         self.dissolve_groups(&members);
         let g = self.next_group;
         self.next_group += 1;
@@ -539,7 +539,7 @@ impl Doc {
         self.dissolve_groups(&sel);
     }
 
-    /// The colour «Цвет канала» starts from (`0x465850`): the first selected
+    /// The colour «Цвет канала» starts from: the first selected
     /// record in vector order, a digital one too. A discrete channel starts from the colour its bar shows (#409:
     /// black unless it has a curve colour), not from the colour table's entry for its place.
     pub fn first_selected_color(&self) -> Option<eframe::egui::Color32> {
@@ -553,7 +553,7 @@ impl Doc {
         })
     }
 
-    /// 33030 OK (`0x4310b0`): every selected record, digital ones too, gets
+    /// 33030 OK: every selected record, digital ones too, gets
     /// the colour as its own (`ch+0x140` set).
     pub fn set_color_selected(&mut self, col: eframe::egui::Color32) {
         for k in self.selection.clone() {
@@ -579,7 +579,7 @@ impl Doc {
         }
     }
 
-    /// A record's colour (`0x42b520`).
+    /// A record's colour.
     pub fn color_of(&self, k: ChanKey) -> eframe::egui::Color32 {
         match k {
             ChanKey::Analog(i) => self.chans[i].color,
@@ -661,11 +661,10 @@ mod tests {
         assert_eq!(sel, BTreeSet::from([Analog(2)]), "outside: only the clicked row");
     }
 
-    /// 33035 with a formula channel (`0x468c80`): it joins the group of a
+    /// 33035 with a formula channel: it joins the group of a
     /// file channel of the same unit; the curves are drawn in the member
-    /// names' byte order (`0x4311e0`); a member name that no longer
-    /// resolves dissolves the whole group at the next evaluation
-    /// (`0x455c70`).
+    /// names' byte order; a member name that no longer
+    /// resolves dissolves the whole group at the next evaluation.
     /// VM: with only formula channels selected «Отображать в отсчетах АЦП»
     /// is enabled and unchecked, and a click changes nothing.
     #[test]
@@ -720,7 +719,7 @@ mod tests {
         assert!(d.group_names.is_empty());
     }
 
-    /// `0x42b520`: a colour without a custom one follows the record's place;
+    /// A colour without a custom one follows the record's place;
     /// 33030 sets custom colours on every selected record, digital too.
     #[test]
     fn colours_follow_the_place_until_set() {
@@ -748,7 +747,7 @@ mod tests {
         assert_eq!((d.computed[q].color, d.color_of(Digital(0))), (blue, blue));
     }
 
-    /// 32850 ends in the refresh-all (`0x430340` → `0x475420`), whose circle
+    /// 32850 ends in the refresh-all, whose circle
     /// sweep keeps only Ohm / VA channels: a W one ticked leaves at once.
     #[test]
     fn the_circle_flag_is_swept_by_the_refresh() {
@@ -771,7 +770,7 @@ mod tests {
         assert_eq!(crate::setfile::ansi_fold(&b("ЄІЇҐЎЈЅЂЃЉЊЌЋЏ")), b("єіїґўјѕђѓљњќћџ"), "every 1251 pair");
     }
 
-    /// CMDUI 32850 / 32851 (`0x430650`): a selected channel of the wrong
+    /// CMDUI 32850 / 32851: a selected channel of the wrong
     /// unit disables the diagram flag.
     #[test]
     fn diagram_flags_follow_the_unit_rules() {

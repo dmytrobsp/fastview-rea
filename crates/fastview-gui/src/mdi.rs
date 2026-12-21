@@ -1,11 +1,11 @@
 //! MDI tab groups (`EnableMDITabbedGroups` with tab swap, L9.263). The
-//! frame keeps MFC's `OnShowMDITabContextMenu` (`0x100bc637`), which
+//! frame keeps MFC's `OnShowMDITabContextMenu`, which
 //! returns FALSE, so a document tab let go off its strip takes MFC's
-//! default (`0x100b537d`): into the group under it (appended, activated),
+//! default: into the group under it (appended, activated),
 //! or — over its own group, with another tab left there — into a new group
 //! after it, vertical unless the groups already run horizontally. Over the
 //! last 40 px of a group's right (bottom) edge the drag offers that half
-//! as a new group (`0x100b5028`). An emptied group's room goes to the one
+//! as a new group. An emptied group's room goes to the one
 //! before it (the next, if it was first; `0x100b5848`). A tab that changes
 //! group is a new tab there and takes a new colour (L9.63's pick).
 
@@ -216,7 +216,7 @@ impl App {
     }
 
     /// Where document tab `i` dragged to `at` (off its strip) would go,
-    /// and the outline the drag shows for it (`0x100b5028`): the far half
+    /// and the outline the drag shows for it: the far half
     /// of the group under it within 40 px of its far edge, or the whole
     /// group whose strip it is over. `None` with no outline: the drop's
     /// default decides.
@@ -244,7 +244,7 @@ impl App {
         None
     }
 
-    /// Document tab `i` let go at `at`, off its strip (`0x100b537d`).
+    /// Document tab `i` let go at `at`, off its strip.
     pub fn drop_doc_tab(&mut self, i: usize, at: Pos2) {
         let src = self.docs[i].mdi_group;
         let drop = match self.drop_preview(i, at) {

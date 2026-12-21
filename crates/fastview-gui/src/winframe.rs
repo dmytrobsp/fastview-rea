@@ -305,7 +305,7 @@ mod tests {
         assert!(!max_hot(), "unpublished: no hover");
     }
 
-    /// #241 (clone): Windows 11 paints its border over 1 / 1 / 2 / 2 / 2 device px of a normal undecorated window's
+    /// #241: Windows 11 paints its border over 1 / 1 / 2 / 2 / 2 device px of a normal undecorated window's
     /// outer ring at 100 / 125 / 150 / 175 / 200 %, so the layout's screen is the window less that ring at the left,
     /// right and bottom (the top row is covered in the original too); a maximised or full-screen window has none,
     /// nor has an older Windows.

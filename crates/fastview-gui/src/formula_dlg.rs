@@ -2,7 +2,7 @@
 //! «Добавить» of the formula editor (`CQAnFormulaEditorPg`, `0x486df0`):
 //! the template tree on the left, «Название канала:» and the selected
 //! template's form on the right. Selecting a tree item re-creates the form
-//! with its initial values (`0x403280`); a group shows no form and greys OK.
+//! with its initial values; a group shows no form and greys OK.
 //! OK checks the name as the original's sequence does (396 / 473, the
 //! dialog stays) and appends the formula the form builds (`fvb_core::addformula::build`) as a computed channel.
 
@@ -26,7 +26,7 @@ pub struct AddFormulaDlg {
     pub member: String,
     /// The selected tree item.
     pub selected: Path,
-    /// The hosted form: the selected leaf's dialog id (`+0x1cc`); `None` for
+    /// The hosted form: the selected leaf's dialog id; `None` for
     /// a group, which disables OK.
     pub form: Option<u16>,
     /// The form's control texts by id.
@@ -34,8 +34,8 @@ pub struct AddFormulaDlg {
     /// Groups the user folded (the original inserts every group expanded).
     pub collapsed: BTreeSet<Path>,
     /// Message boxes over the dialog (396 / 473), shown one after another:
-    /// the DDX's 396 is MB_OK (`0x403213`), the member check's 396 / 473
-    /// MB_ICONHAND (`0x4033ed` / `0x403519`).
+    /// the DDX's 396 is MB_OK, the member check's 396 / 473
+    /// MB_ICONHAND.
     pub alerts: Vec<(&'static str, MsgIcon)>,
     /// The formula member `+0x1c8`: empty until an OK passes the name check.
     pub formula: String,
@@ -43,10 +43,10 @@ pub struct AddFormulaDlg {
     /// go to the form, `0x401c40` / `0x485d10`).
     pub form_focus: bool,
     /// Items of the channel lists: the record's analog channels, then the
-    /// computed channels (`0x411c70`).
+    /// computed channels.
     pub channels: Vec<String>,
     /// Names OK refuses with 473: every channel of the record and every
-    /// computed channel (`0x4033a0`).
+    /// computed channel.
     pub taken: Vec<String>,
     pub sample_rate: f64,
     pub line_freq: f64,
@@ -79,14 +79,14 @@ impl AddFormulaDlg {
         d
     }
 
-    /// TVN_SELCHANGED (`0x403260`): host the item's form, fresh.
+    /// TVN_SELCHANGED: host the item's form, fresh.
     pub fn select(&mut self, path: Path, form: Option<u16>) {
         self.selected = path;
         self.form = form;
         self.values = form.map_or_else(Values::new, |d| af::initial_values(d, &self.channels, self.sample_rate, self.line_freq));
     }
 
-    /// OK (`0x403530`), then (name, formula, unit). `UpdateData(TRUE)`
+    /// OK, then (name, formula, unit). `UpdateData(TRUE)`
     /// runs the DDX rule — a failure shows 396 and leaves the member as it
     /// was — but its result is ignored: the member is checked (`0x4033a0`,
     /// 396 / 473 stop here), and only then `CDialog::OnOK` runs `UpdateData`
@@ -95,7 +95,7 @@ impl AddFormulaDlg {
         self.on_ok().then(|| (self.member.clone(), self.formula.clone()))
     }
 
-    /// Enter / OK in the hosted form (`0x401c40`): the parent's OnOK, then
+    /// Enter / OK in the hosted form: the parent's OnOK, then
     /// EndDialog(IDOK) whatever it did — the caller appends a row from the
     /// two members as they stand (a refused name: the member and the
     /// formula of the last OK that got that far, empty at first).
@@ -104,7 +104,7 @@ impl AddFormulaDlg {
         (self.member.clone(), self.formula.clone())
     }
 
-    /// `0x403530`: true when `CDialog::OnOK` ends the dialog. The formula
+    /// True when `CDialog::OnOK` ends the dialog. The formula
     /// is built once the member passes, before the second DDX.
     fn on_ok(&mut self) -> bool {
         let Some(form) = self.form else { return false };
@@ -138,7 +138,7 @@ impl App {
             return;
         };
         let computed: Vec<&str> = d.computed.iter().map(|c| c.name.as_str()).collect();
-        // «Канал%i» over the page's rows (`0x486df0`).
+        // «Канал%i» over the page's rows.
         let rows: Vec<&str> = self.formula_page.rows.iter().map(|r| r.0.as_str()).collect();
         let analog = d.osc.analog.iter().map(|c| c.id.clone());
         let channels: Vec<String> = analog.clone().chain(computed.iter().map(|s| s.to_string())).collect();
@@ -163,7 +163,7 @@ impl App {
         st.item_rects.clear();
         st.form_focus = false;
         // DIALOG 359 (417 × 310 DLU: 626 × 504 px), centred on its owner,
-        // the «Быстрый анализ» sheet (VM).
+        // the «Быстрый анализ» sheet.
         crate::dialogs::dlg(ctx, tr("formula-add-title"))
             .id(egui::Id::new("fv_add_formula"))
             .owner(egui::Id::new("fv_quick_sheet"))
@@ -267,7 +267,7 @@ impl App {
         match done {
             Some(true) => {
                 if let Some((name, formula)) = st.accept() {
-                    // The row is appended to the formula page (`0x486df0`).
+                    // The row is appended to the formula page.
                     self.fp_add_row(name, formula);
                     return;
                 }
@@ -797,7 +797,7 @@ mod tests {
         assert!(h.app.active_doc().unwrap().computed.is_empty());
     }
 
-    /// Enter in a form field (`0x401c40`): the parent's OnOK, then the
+    /// Enter in a form field: the parent's OnOK, then the
     /// dialog ends with IDOK anyway — a taken name leaves the formula
     /// member empty, a bad name keeps the proposal and builds the formula.
     #[test]

@@ -3,8 +3,8 @@
 //! On Windows egui-winit 0.29 answers Ctrl+C / Ctrl+Insert with
 //! `Event::Copy`, Ctrl+V / Shift+Insert with `Event::Paste` (only with text
 //! on the OS clipboard) and sends no key event for them. The original's one
-//! accelerator table has Ctrl+C and Ctrl+V and no Insert entries (L9.282), and
-//! its Ctrl+V acts at the key press whatever the clipboard holds (L9.130).
+//! accelerator table has Ctrl+C and Ctrl+V and no Insert entries, and
+//! its Ctrl+V acts at the key press whatever the clipboard holds.
 //! The main window's subclass (`minsize`) notes those key presses as the
 //! messages arrive, and [`filter`] corrects the pass's input: an Insert's
 //! copy / paste is dropped, a Ctrl+V that came as no event is a key press.

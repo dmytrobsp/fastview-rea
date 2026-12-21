@@ -49,7 +49,7 @@ pub fn px_at(y: f32, w: f32) -> f32 {
     }
 }
 
-/// The fit scale (`0x45c430`) at the current work-area scale: start at 1.0 and halve while
+/// The fit scale at the current work-area scale: start at 1.0 and halve while
 /// `width / (n·px_per_sample()) < f` — the largest power of two that shows the whole record (the zoom-out's limit).
 pub fn fit_scale(width: f32, n: usize) -> f64 {
     fit_scale_at(width, n, px_per_sample())
@@ -127,7 +127,7 @@ pub fn vbar_floor() -> f32 {
 /// vertical one) on a maximised start at 100 %, and 184 → 184 × 54 (the horizontal bar only) on a
 /// first run's small frame. Its height there, 54 px, is under the floor ([`VBAR_FLOOR`], pinned on a clone
 /// by resizing the frame, #175). Above the floor it is the
-/// original's own scroll-bar rule (`0x45d4a0`): the lanes taller than the view (after its
+/// original's own scroll-bar rule: the lanes taller than the view (after its
 /// horizontal bar) less the ruler band plus 2 — a clone at 125 %: one lane (93 px) in a view 166
 /// high, the band 75 (the difference band shown), is exactly at the limit and shows no bar; at 150 % in 148 it does. On a first
 /// run's small frame the bar is also missing at 125 % / 150 % (the view 9 / 0 px high after its
@@ -149,7 +149,7 @@ pub fn view_width_at_creation(area_w: f32, area_h: f32, lanes_h: f32, band: f32,
     (area_w - step * k - 2.0 * m.border() - 4.0 - if vbar { m.scroll } else { 0.0 }).max(1.0)
 }
 
-/// Initial scale of a new view (`0x45ab70`): the stored `View/XScale`, by default twice the fit scale at 25 px a sample
+/// Initial scale of a new view: the stored `View/XScale`, by default twice the fit scale at 25 px a sample
 /// (the 100 % fit, whatever the work-area scale: a fresh view's scale does not depend on it; the printed page follows the scale the view has).
 pub fn initial_scale(stored: Option<f64>, width: f32, n: usize) -> f64 {
     stored.unwrap_or_else(|| 2.0 * fit_scale_at(width, n, 25.0))
@@ -165,7 +165,7 @@ pub fn visible_count(width: f32, left: f32, f: f64) -> usize {
     }
 }
 
-/// The largest first sample the horizontal bar reaches: `n − visible` (0 when it all fits). The bar update (`0x45d4a0`)
+/// The largest first sample the horizontal bar reaches: `n − visible` (0 when it all fits). The bar update
 /// pulls the first sample down to it, the bar's own steps and thumb stop at it (`0x45d6d0`, `0x45d990`: first =
 /// ⌊(N − V)·pos / 10000⌋, pos at most 10000), and the bar shows only while `N > V`. The last screen then shows one
 /// column past the last sample: a clone run with a 60-sample record put the first sample at 45 with 15 in view (#291).
@@ -173,7 +173,7 @@ pub fn max_first(n: usize, visible: usize) -> usize {
     n.saturating_sub(visible)
 }
 
-/// The zoom-out's own clamp (`0x45c776`–`0x45c7bf`): `n − T − 1` for `T = visible + 1` the whole columns of the new
+/// The zoom-out's own clamp: `n − T − 1` for `T = visible + 1` the whole columns of the new
 /// scale (the bar update that follows only lowers the first sample to [`max_first`], which this stays under).
 pub fn zoom_out_max_first(n: usize, visible: usize) -> usize {
     n.saturating_sub(visible + 2)
@@ -189,7 +189,7 @@ pub fn x_of(k: f64, first: usize, f: f64, left: f32) -> f32 {
     left + ((k - first as f64) * px_per_sample() * f).round() as f32
 }
 
-/// Sample under `x`, rounded to the nearest (ties up) (`0x495980`).
+/// Sample under `x`, rounded to the nearest (ties up).
 pub fn sample_at(x: f32, first: usize, f: f64, left: f32) -> i64 {
     (f64::from(x - left) / (px_per_sample() * f) + first as f64 + 0.5).floor() as i64
 }
@@ -233,7 +233,7 @@ pub fn lane_zoom(y: f32, grow: bool) -> f32 {
     }
 }
 
-/// Value → y in a lane (`0x4944a0`): `top + h − 5 − round((v − min)(h − 10)/(max − min))`,
+/// Value → y in a lane: `top + h − 5 − round((v − min)(h − 10)/(max − min))`,
 /// the lane middle when the range is empty.
 /// Where a level line sits: `draw` for the painter, `hit` for the hit test
 /// and the info box (`None`: off-screen, never hit).
@@ -243,7 +243,7 @@ pub struct LevelY {
     pub hit: Option<f32>,
 }
 
-/// A level-line comment's y (`0x471020`): `t = (v − lo)/(hi − lo)` only for
+/// A level-line comment's y: `t = (v − lo)/(hi − lo)` only for
 /// lo ≤ v ≤ hi (else neither drawn nor hit); `y = trunc(top + h − 5 −
 /// (h − 10)·f)` — the whole expression truncated — with f = t, or on a
 /// digital lane 1 when t > 0.5 else 0. The hit test `0x470d20` and the info
@@ -301,8 +301,8 @@ pub fn value_y(v: f64, top: f32, h: f32, min: f64, max: f64) -> f32 {
 #[inline]
 pub fn value_y_m(v: f64, top: f32, h: f32, min: f64, max: f64, m: ValueMargins) -> f32 {
     // A NaN sample is placed as an infinite one: the lane painter converts the scaled offset with a truncation
-    // (`0x429a43`, `0x429ade`, `0x429810`, `0x4298b0`) that gives the same indefinite integer for NaN and for
-    // infinity, and no test of NaN lies between it and the Polyline / Ellipse calls (`0x429b4c`, `0x429b91`).
+    //  that gives the same indefinite integer for NaN and for
+    // infinity, and no test of NaN lies between it and the Polyline / Ellipse calls.
     // (A lane of nothing but NaN draws nothing at all: a lane-level rule, see `lanes::draw_series`'s callers.)
     let ValueMargins { m5, m10 } = m;
     if max <= min {
@@ -314,13 +314,13 @@ pub fn value_y_m(v: f64, top: f32, h: f32, min: f64, max: f64, m: ValueMargins) 
     if !off.is_finite() {
         // An infinite value, or one on an infinite range (a zero ratio, #170): the original's float-to-int
         // conversion gives its "indefinite" 0x80000000, the row it makes wraps back to the baseline in GDI's
-        // 16-bit coordinates, so the points sit on the lane's lowest row (clone).
+        // 16-bit coordinates, so the points sit on the lane's lowest row.
         return top + h - m5;
     }
     top + h - m5 - round_half_up(off) as f32
 }
 
-/// Inverse of [`value_y`] (`0x495b40`).
+/// Inverse of [`value_y`].
 pub fn y_value(y: f32, top: f32, h: f32, min: f64, max: f64) -> f64 {
     let (m5, m10) = (crate::dpi::zs(5.0), crate::dpi::zs(10.0));
     if max == min || h <= m10 {
@@ -329,7 +329,7 @@ pub fn y_value(y: f32, top: f32, h: f32, min: f64, max: f64) -> f64 {
     let off = f64::from(top + h - m5 - y);
     if max < min {
         // A lane without a finite sample: the window is still (DBL_MAX, -DBL_MAX), the original divides the row by
-        // (h - 10) / (max - min) (`0x495e47`–`0x495e5d`) and the span overflows to minus infinity (#244).
+        // (h - 10) / (max - min) and the span overflows to minus infinity (#244).
         return off / (f64::from(h - m10) / (max - min)) + min;
     }
     min + off * (max - min) / f64::from(h - m10)
@@ -346,7 +346,7 @@ pub struct Window {
 }
 
 /// The window for the lane fractions `a < b` (from the lane top) of the
-/// range `[lo, hi]` (`0x42afb0`); `None` unless `0 ≤ a < 1`, `0 < b ≤ 1`.
+/// range `[lo, hi]`; `None` unless `0 ≤ a < 1`, `0 < b ≤ 1`.
 pub fn window_from_fractions(lo: f64, hi: f64, a: f64, b: f64, kind: u8) -> Option<Window> {
     ((0.0..1.0).contains(&a) && b > 0.0 && b <= 1.0 && a < b).then_some(Window {
         lo: (1.0 - b) * (hi - lo) + lo,
@@ -355,7 +355,7 @@ pub fn window_from_fractions(lo: f64, hi: f64, a: f64, b: f64, kind: u8) -> Opti
     })
 }
 
-/// The range a channel is drawn in (`0x42b640`): its whole-record
+/// The range a channel is drawn in: its whole-record
 /// `[min, max]`, or its window — adapted when the display mode changed
 /// since: an instantaneous window shown as RMS/harmonic is `[0, max |·|]`,
 /// an RMS/harmonic window shown instantaneous is `±1.5·hi`.
@@ -391,7 +391,7 @@ pub fn tick_pitch() -> f32 {
 }
 
 /// Ticks every [`tick_pitch`] pixels from the stats panel edge: length 10 / 5 / 7 / 5, a
-/// label on every `label_stride()`-th (`0x464350`).
+/// label on every `label_stride()`-th.
 pub fn ruler_ticks(left: f32, width: f32) -> Vec<Tick> {
     let stride = label_stride();
     let pitch = tick_pitch();
@@ -437,7 +437,7 @@ pub fn group_thousands(v: i64) -> String {
     }
 }
 
-/// The original's rounding (`0x411bf0` / `0x42df60`): `floor(x)` when it is
+/// The original's rounding: `floor(x)` when it is
 /// less than ½ away, else `ceil(x)` — halves go up, also when negative.
 pub fn round_half_up(x: f64) -> i64 {
     let f = x.floor();
@@ -742,7 +742,7 @@ mod tests {
 mod level_tests {
     use super::*;
 
-    /// `0x471020`: inside the range y = trunc(top + h − 5 − (h − 10)·t)
+    /// Inside the range y = trunc(top + h − 5 − (h − 10)·t)
     /// (46.5 → 46, not 88 − trunc(41.5)); outside it (e.g. off a zoomed
     /// window) the level line is not drawn.
     #[test]
@@ -821,7 +821,7 @@ pub struct VizLabel {
     pub x: f32,
 }
 
-/// The В label row (`0x4938f3`–`0x49411f`): shown визиры left of the plot
+/// The В label row: shown визиры left of the plot
 /// clamp to leftW + 2 + 13·n, past the right edge to W − 5 − 13·n (n per
 /// side, in order В1 В2 В3 — the step is sideways); unclamped labels on the
 /// plot closer than half their widths merge with one space — «В1 В2 [В3]»,
@@ -934,7 +934,7 @@ mod vizir_tests {
     }
 }
 
-/// The last sample the analog painter draws (`0x4295fc`, `0x429d24`):
+/// The last sample the analog painter draws:
 /// offsets 0..min(⌈W/(k·ratio)⌉, len − first) from `first`, W the plot
 /// width, k = 25·f, `ratio` the lane's [`lane_ratio`].
 pub fn drawn_last(len: usize, first: usize, f: f64, plot_w: f32, ratio: f64) -> Option<usize> {
@@ -1095,7 +1095,7 @@ fn unit_runs(pts: &[eframe::egui::Pos2]) -> Vec<eframe::egui::Rect> {
     runs
 }
 
-/// What the digital painter draws (`0x42a0f0`), x relative to leftW: the
+/// What the digital painter draws, x relative to leftW: the
 /// filled runs (left, right) and, zoomed out, the transition ticks.
 #[derive(Debug, Default, PartialEq)]
 pub struct DigitalShapes {
@@ -1205,8 +1205,8 @@ pub fn digital_shapes(on: &dyn Fn(usize) -> bool, len: usize, first: usize, f: f
     out
 }
 
-/// Time of record sample `i` in µs from a times array in seconds
-/// (`0x454b40`): past the end the last time plus ⌊(i − len + 1)·10⁶/rate⌉
+/// Time of record sample `i` in µs from a times array in seconds:
+/// past the end the last time plus ⌊(i − len + 1)·10⁶/rate⌉
 /// (half up).
 pub fn time_us(t: &[f64], rate: f64, i: usize) -> f64 {
     extrapolated_us(t, i, |n| round_half_up(n * 1e6 / rate) as f64)
@@ -1232,7 +1232,7 @@ fn extrapolated_us(t: &[f64], i: usize, step: impl Fn(f64) -> f64) -> f64 {
 }
 
 /// A pasted, not yet merged (bit 14) channel against the record: its own
-/// times and rate, the record's, and the merge offset (`doc+0x6d8`).
+/// times and rate, the record's, and the merge offset.
 pub struct PastedTimes<'a> {
     pub own: &'a [f64],
     pub own_rate: f64,
@@ -1242,8 +1242,8 @@ pub struct PastedTimes<'a> {
 }
 
 impl PastedTimes<'_> {
-    /// `0x428b40`: the channel's own time (the record's rate when its own
-    /// is 0); the record's time (`0x454b40`) without own times.
+    /// The channel's own time (the record's rate when its own
+    /// is 0); the record's time without own times.
     fn ct(&self, i: usize) -> f64 {
         if self.own.is_empty() {
             return time_us(self.rec, self.rec_rate, i);
@@ -1253,7 +1253,7 @@ impl PastedTimes<'_> {
     }
 
     /// The own samples around record sample `k` as the stats panel scans
-    /// them (`0x461a24`–`0x461b06`): t = T(k) − offset·10⁶; i = the first own
+    /// them: t = T(k) − offset·10⁶; i = the first own
     /// index **from 1** with ct(i) ≥ t (past the values the times run on at
     /// the own rate), j = i − 1, and frac = (t − ct(j)) / (ct(i) − ct(j)) —
     /// negative before the paste, so the line through samples 0 and 1
@@ -1287,8 +1287,8 @@ impl PastedTimes<'_> {
         (j, i, (t - cj) / (ci - cj))
     }
 
-    /// The vector diagram's phasor of a pasted channel at record sample `k`
-    /// (`0x490120`): its own phasor cache scanned by own time **from index
+    /// The vector diagram's phasor of a pasted channel at record sample `k`:
+    /// its own phasor cache scanned by own time **from index
     /// 0**, v(j) + (v(i) − v(j))·frac, an entry past the cache or with a NaN
     /// part reading 0.
     pub fn phasor_at(&self, k: usize, cache: &[num_complex::Complex64]) -> num_complex::Complex64 {
@@ -1297,7 +1297,7 @@ impl PastedTimes<'_> {
         v(j) + (v(i) - v(j)) * frac
     }
 
-    /// The value at record sample `k` the stats panel reads out (`0x461a24`):
+    /// The value at record sample `k` the stats panel reads out:
     /// v(j) + (v(i) − v(j))·frac over [`Self::bracket`], a sample past the
     /// values reading 0 — so past the last one it falls to 0 within one own
     /// period, then stays 0.
@@ -1323,8 +1323,8 @@ impl PastedTimes<'_> {
         rj + (rj - r(i)) * frac
     }
 
-    /// The window of a pasted channel's own statistics (`0x427315`):
-    /// round(own rate / 50) — 50 Hz fixed (`0x4d1718`) — or `rec_n` without
+    /// The window of a pasted channel's own statistics:
+    /// round(own rate / 50) — 50 Hz fixed — or `rec_n` without
     /// an own rate.
     pub fn own_period(&self, rec_n: usize) -> usize {
         if self.own_rate == 0.0 {
@@ -1334,7 +1334,7 @@ impl PastedTimes<'_> {
         }
     }
 
-    /// R/r (`0x4295dc`, `0x42ab37`): 1 when the channel has no rate.
+    /// R/r: 1 when the channel has no rate.
     pub fn ratio(&self) -> f64 {
         if self.own_rate == 0.0 {
             1.0
@@ -1343,7 +1343,7 @@ impl PastedTimes<'_> {
         }
     }
 
-    /// The first drawn sample (`0x4293a0`): d = offset − (T(s) − T(0)); when
+    /// The first drawn sample: d = offset − (T(s) − T(0)); when
     /// d < 0 the first one whose own time reaches −d, else 0.
     pub fn first(&self, s: usize) -> usize {
         let d = self.offset * 1e6 - time_us(self.rec, self.rec_rate, s);
@@ -1353,8 +1353,8 @@ impl PastedTimes<'_> {
         (0..).find(|&i| self.ct(i) >= -d).unwrap_or(0)
     }
 
-    /// The x offsets from the plot left of samples `from..to`
-    /// (`0x42ac42`, `0x429930`): x_t = own time + offset; a forward scan
+    /// The x offsets from the plot left of samples `from..to`:
+    /// x_t = own time + offset; a forward scan
     /// keeps T(j) ≤ x_t ≤ T(j+1) (skipped while x_t < T(j));
     /// ((x_t − T(j)) / (T(j+1) − T(j)) + j − s)·25f rounded half up.
     pub fn xs(&self, from: usize, to: usize, s: usize, f: f64) -> Vec<f32> {
@@ -1376,8 +1376,7 @@ impl PastedTimes<'_> {
             .collect()
     }
 
-    /// Samples visited by the analog painter: k..min(N, ⌈W/(25f·R/r)⌉ + k)
-    /// (`0x42960f`).
+    /// Samples visited by the analog painter: k..min(N, ⌈W/(25f·R/r)⌉ + k).
     pub fn analog_end(&self, n: usize, k: usize, f: f64, plot_w: f32) -> usize {
         let c = (f64::from(plot_w) / (px_per_sample() * f * self.ratio())).ceil() as usize + k;
         c.min(n)
@@ -1385,8 +1384,7 @@ impl PastedTimes<'_> {
 
     /// Samples visited by the digital painter: count = min(⌈W/(25f·R/r)⌉ +
     /// 5, N − s) — the record index taken from the channel's count, an
-    /// unsigned compare (N < s: no clamp) — then k..k + ⌊11·count/10⌋
-    /// (`0x42ab69`).
+    /// unsigned compare (N < s: no clamp) — then k..k + ⌊11·count/10⌋.
     pub fn digital_end(&self, n: usize, s: usize, k: usize, f: f64, plot_w: f32) -> usize {
         let c = (f64::from(plot_w) / (px_per_sample() * f * self.ratio())).ceil() as usize + 5;
         let c = match n.checked_sub(s) {
@@ -1397,7 +1395,7 @@ impl PastedTimes<'_> {
     }
 }
 
-/// A pasted digital lane's rectangles (`0x42ac42`…`0x42ae27`), x offsets
+/// A pasted digital lane's rectangles, x offsets
 /// from the plot left: a run opens at an on sample (a lone last sample
 /// gives x..x+`tail`, 4); it closes at the next off sample, or at the last
 /// visited one, reaching that sample's x (+4 at the channel's last
@@ -1455,7 +1453,7 @@ mod draw_tests {
         assert_eq!(at(11), 2.5);
         assert_eq!(at(12), 0.0);
         assert_eq!(at(19), 0.0);
-        // The vector phasor (`0x490120`) scans from own index 0: before the
+        // The vector phasor scans from own index 0: before the
         // paste j wraps, v(j) = 0 and frac ≈ 1 — about the first entry.
         let cache: Vec<num_complex::Complex64> = vals.iter().map(|&v| num_complex::Complex64::new(v, -v)).collect();
         let ph = |k: usize| p.phasor_at(k, &cache);
@@ -1466,7 +1464,7 @@ mod draw_tests {
         let mut nan = cache.clone();
         nan[1].im = f64::NAN;
         assert_eq!(p.phasor_at(4, &nan), num_complex::Complex64::default(), "a NaN part reads 0");
-        // The own step past the end is not rounded (`0x428b40`).
+        // The own step past the end is not rounded.
         assert_eq!(own_time_us(&own, 3000.0, 5), 4000.0 + 1e6 / 3000.0);
         assert_eq!(time_us(&own, 3000.0, 5), 4333.0);
     }

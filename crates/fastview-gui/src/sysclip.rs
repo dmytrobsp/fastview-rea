@@ -1,5 +1,5 @@
-//! The clipboard that carries «CASTOR Clipboard Data»
-//! (ledger L9.20). On Windows it is the system clipboard under that
+//! The clipboard that carries «CASTOR Clipboard Data».
+//! On Windows it is the system clipboard under that
 //! registered format (`0x404f5e`, UTF-16 text with a trailing NUL, no other
 //! format); elsewhere a file in our settings folder stands in for it, so two
 //! instances on one machine can still merge. Tests use the in-memory kind.
@@ -263,7 +263,7 @@ mod windows_tests {
         assert!(clip.available(), "the registered format is present");
         assert_eq!(clip.get().as_deref(), Some("<channels/>"));
         // The metafile's records: header, one EMR_BITBLT (76), EOF — no
-        // EMR_STRETCHDIBITS (81) — as the original's (`0x45be28`).
+        // EMR_STRETCHDIBITS (81) — as the original's.
         let kinds = unsafe {
             use windows_sys::Win32::Graphics::Gdi::GetEnhMetaFileBits;
             use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};

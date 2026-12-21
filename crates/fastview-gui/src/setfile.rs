@@ -9,7 +9,7 @@
 //! `Diff Chart`, `Vector Chart`, `Frequency Chart`, `View`) when they attach,
 //! and their toggles write straight into the tree.
 //!
-//! Written only by `OnSaveDocument` (`0x44c940` → `0x44cbc0`): Save onto the
+//! Written only by `OnSaveDocument`: Save onto the
 //! document's own path rewrites only the `.set`, Save As writes the record
 //! and its `.set`; success clears the modified flag. Nothing is written on a
 //! change or on close: closing a modified document asks MFC's «save changes»
@@ -22,8 +22,8 @@ use eframe::egui;
 use fvb_core::comtrade::{self, Encoding};
 use fvb_core::recset::{self, flag, ChannelRec, CommentKindRec, CommentRec, PairRec, SetNode, SetTree};
 
-/// Per document: the settings tree (`doc+0x300`), the modified flag
-/// (`doc+0x48`) and our change detector.
+/// Per document: the settings tree, the modified flag
+///  and our change detector.
 #[derive(Debug, Default, Clone)]
 pub struct DocSet {
     pub tree: SetTree,
@@ -31,7 +31,7 @@ pub struct DocSet {
     /// The settings as last saved / loaded / seen (see `App::track_settings`).
     pub print: String,
     /// Section keys of the file channels (analog, then digital): the file's
-    /// name bytes read in the ANSI code page (`CStringW(ch+0x64)`).
+    /// name bytes read in the ANSI code page (`CStringW`).
     pub keys: Vec<String>,
 }
 
@@ -75,11 +75,11 @@ pub struct ViewSnap {
     pub panel_w: Option<i32>,
 }
 
-/// `Codepage`: the loader stores the guess `0x459e60` (`0x450d56`) — 1
+/// `Codepage`: the loader stores the guess `0x459e60` — 1
 /// when the text has more Cyrillic letters as it stands than converted
 /// from OEM, i.e. 1 = the ANSI code page (1251), 0 = the OEM one (866), a
 /// tie 0 (seen on the VM: a CP1251 record's new `.set` says 1); other values
-/// are code page numbers (`0x4543e0`).
+/// are code page numbers.
 /// ANSI case folding for name lookups ignoring case (`0x42f020`: mfc #2955,
 /// `_mbsicmp` under the Russian_Russia.1251 locale): ASCII and every
 /// Windows-1251 letter pair — Russian, and the Ukrainian, Belarusian and
@@ -202,7 +202,7 @@ pub fn marks_modified(cmd: &Command) -> bool {
     )
 }
 
-/// `SaveModified` (`0x454fa0`): a `.sto` record closes without a question;
+/// `SaveModified`: a `.sto` record closes without a question;
 /// otherwise MFC asks when the document is modified.
 pub fn needs_save_prompt(d: &Doc) -> bool {
     let sto = d.path.as_ref().is_some_and(|p| p.to_string_lossy().to_lowercase().ends_with(".sto"));
@@ -229,7 +229,7 @@ pub fn save_filters() -> [(String, &'static str); 2] {
     [(crate::i18n::tr("filter-save-cfg"), "cfg"), (crate::i18n::tr("filter-save-cff"), "cff")]
 }
 
-/// The name after OK (`0x448208`–`0x448368`): lowered, tested against
+/// The name after OK: lowered, tested against
 /// every extension of the filter list; one found that differs from the
 /// chosen filter's is cut (four characters) and the chosen one appended,
 /// none found the chosen one is appended ("x.txt" → "x.txt.cfg"), the
@@ -374,7 +374,7 @@ impl Doc {
         let (i, id) = match k {
             ChanKey::Analog(i) => (i, &self.osc.analog.get(i)?.id),
             ChanKey::Digital(d) => (self.osc.analog.len() + d, &self.osc.digital.get(d)?.id),
-            // A formula channel shows its definition's name (`+0x64`, `0x4292e0`) after an AliasName (#256).
+            // A formula channel shows its definition's name after an AliasName (#256).
             ChanKey::Computed(j) => return self.computed.get(j).and_then(|c| c.key.clone()),
         };
         // After a switch the name's bytes decoded now (the keys are lossy
@@ -476,16 +476,16 @@ impl Doc {
     }
 
     /// Delete channels (`remove`), as the remove-by-name routine `0x42ecf0`
-    /// does: when anything went, the review list is swept (`0x440800`) —
-    /// a level or an area stays while its channel(s) still resolve by name
-    /// (`0x42edf0`), re-bound to their new places; a moment always stays;
+    /// does: when anything went, the review list is swept —
+    /// a level or an area stays while its channel(s) still resolve by name,
+    /// re-bound to their new places; a moment always stays;
     /// an element already naming a missing channel goes; the hot element
     /// is cleared. Returns whether any channel went.
     pub fn removing_channels(&mut self, remove: impl FnOnce(&mut Doc)) -> bool {
         self.removing_channels_inner(remove, false)
     }
 
-    /// The sweep alone (`0x440800`), as the rollback of a failed quick analysis runs it after deleting the channels
+    /// The sweep alone, as the rollback of a failed quick analysis runs it after deleting the channels
     /// it had added (`0x416f1b`, `0x42ecf0` per name; #31): the batch's channels are never added in ours, so only
     /// the sweep is left.
     pub fn sweep_review_list(&mut self) {
@@ -509,7 +509,7 @@ impl Doc {
         if !force && (self.computed.len(), self.osc.digital.len()) == before {
             return false;
         }
-        // The places behind the removed ones moved (`0x42b5f0`); so did the indices -C remembers.
+        // The places behind the removed ones moved; so did the indices -C remembers.
         self.hide_memo.unchanged.clear();
         self.recolor();
         let comments = std::mem::take(&mut self.comments);
@@ -624,7 +624,7 @@ impl Doc {
     /// The modelled bits replace their stored values; the others (bits we
     /// do not model, a stored `NetFreq`, …) are kept.
     fn merged_flags(t: &SetTree, key: &str, ours: u32, known: u32) -> u32 {
-        // Without a stored word the constructor's 0xE1 (`0x422536`): its
+        // Without a stored word the constructor's 0xE1: its
         // СКЗ / A1 bits stay on a discrete channel, which nothing reads.
         let old = t.section(key).and_then(|s| s.attrs.get("ShowFlags")).map_or(0xE1, |v| recset::wtoi(v) as u32);
         ours | (old & !known)
@@ -717,7 +717,7 @@ impl Doc {
                 // A formula channel: whatever the file's section held.
                 _ => Self::kept_ratios(t, &key),
             };
-            // A renamed pasted lane shows its new name as an alias (`0x425a30`), the section keeping the raw name; a
+            // A renamed pasted lane shows its new name as an alias, the section keeping the raw name; a
             // formula channel's alias is the file's own.
             let alias = if pending {
                 c.name_raw.as_ref().filter(|r| r.alias).map_or_else(String::new, |_| c.name.clone())
@@ -731,7 +731,7 @@ impl Doc {
                 primary_mul,
                 secondary_mul,
                 alias,
-                // `ch+0x140` as it is (a VM run, L9.213): a place colour
+                // `ch+0x140` as it is: a place colour
                 // writes CustomColorSet 0, colorCustom 0.
                 custom_color: c.custom_color.then(|| colorref(c.color)),
             };
@@ -757,11 +757,11 @@ impl Doc {
                 o.attrs.remove("CodepageEnc");
             }
         }
-        // rec+0x228, `%i` (`0x44cbc0`).
+        // rec+0x228, `%i`.
         o.set_int("DiscretisationFrequensy", self.osc.rate_r as i32);
         let pairs = |v: &[crate::diagram::ChanPair]| -> Vec<PairRec> { v.iter().map(|p| PairRec { a: p.a.clone(), b: p.b.clone(), visible: p.on }).collect() };
         // `doc+0x878` holds (Iторм `BrakeCurr`, Iдиф `DiffCurr`); our
-        // differential pairs are (Iдиф, Iторм) (L9.81).
+        // differential pairs are (Iдиф, Iторм).
         let swapped = |v: &[crate::diagram::ChanPair]| -> Vec<PairRec> { v.iter().map(|p| PairRec { a: p.b.clone(), b: p.a.clone(), visible: p.on }).collect() };
         recset::write_pairs(t.section_mut("Diff Chart"), recset::DIFF_KEYS, &swapped(&self.dif_pairs));
         recset::write_pairs(t.section_mut("Circle Chart"), recset::CIRCLE_KEYS, &pairs(&self.rx_pairs));
@@ -850,13 +850,13 @@ pub(crate) struct SettingsPass {
 }
 
 impl Doc {
-    /// The first half of the read of the settings tree into the document (`0x44f5b0`): everything up to the
+    /// The first half of the read of the settings tree into the document: everything up to the
     /// recompute. Document-only, so it can run on the loader's thread (#32).
     pub(crate) fn settings_read(&mut self, from_command: bool) -> SettingsPass {
         let d = self;
         // The review elements name their channels; the painters resolve
         // those names among the shown ones (aliases included) — bound here
-        // once every channel is in place (VM, L9.227).
+        // once every channel is in place.
         let mut comment_recs = None;
         if !from_command {
             if let Some(c) = d.set.tree.section("Comments") {
@@ -870,8 +870,8 @@ impl Doc {
         // Oscillogram: the rate, then the formula channels are dropped, then
         // the stored code page wins over the guess.
         let osc = d.set.tree.section("Oscillogram").cloned().unwrap_or_default();
-        // Into rec+0x228 only (`0x44f72c`): nothing retimed, the
-        // frequency track not rebuilt (L9.142).
+        // Into rec+0x228 only: nothing retimed, the
+        // frequency track not rebuilt.
         d.osc.rate_r = f64::from(osc.get_int("DiscretisationFrequensy", d.osc.rate_r as i32));
         // `0x4156e0` deletes them one by one through `0x42ecf0`, which
         // sweeps the review list (32860; at an open there are none yet).
@@ -880,7 +880,7 @@ impl Doc {
             d.selection.retain(|k| !matches!(k, ChanKey::Computed(_)));
             d.channels_changed();
         }
-        // The manager's lists are emptied with them (`0x4156e0`): kept rows and their order go too.
+        // The manager's lists are emptied with them: kept rows and their order go too.
         d.loose_defs.clear();
         d.def_order.clear();
         if let Some(cp_raw) = osc.attrs.get("Codepage").map(|v| recset::wtoi(v)) {
@@ -898,7 +898,7 @@ impl Doc {
             let named = osc.attrs.get("CodepageEnc").filter(|_| cp_raw != 0).and_then(|v| enc_of_key(v));
             let cp = named.unwrap_or(cp);
             d.set_codepage(cp);
-            // The original keeps the value itself (`+0x6e8`, `0x44f808`) and
+            // The original keeps the value itself and
             // writes it back; only 0 and 1 are its combo's entries.
             // Only on a record read in 1251 / 866: for one read in UTF-8 /
             // KOI8-R the combo has a third entry of ours, the current one.
@@ -959,7 +959,7 @@ impl Doc {
         let pairs = |c: Option<&SetNode>, keys| -> Vec<crate::diagram::ChanPair> {
             c.map(|c| recset::read_pairs(c, keys)).unwrap_or_default().into_iter().map(|p| crate::diagram::ChanPair { a: p.a, b: p.b, on: p.visible }).collect()
         };
-        // (Iторм, Iдиф) in the file → our (Iдиф, Iторм) (L9.81).
+        // (Iторм, Iдиф) in the file → our (Iдиф, Iторм).
         d.dif_pairs = pairs(d.set.tree.section("Diff Chart"), recset::DIFF_KEYS).into_iter().map(|p| crate::diagram::ChanPair { a: p.b, b: p.a, on: p.on }).collect();
         d.rx_pairs = pairs(d.set.tree.section("Circle Chart"), recset::CIRCLE_KEYS);
         if let Some(x) = recset::read_view(d.set.tree.section("View")).xscale.filter(|f| *f > 0.0 && *f <= 1.0) {
@@ -989,9 +989,9 @@ impl Doc {
                 alerts.push(e.text(&crate::i18n::tr));
             }
         }
-        // The section reader `0x427d20` ends in the per-channel recompute `0x428490` (`0x427f06`), which adds the step
+        // The section reader `0x427d20` ends in the per-channel recompute `0x428490`, which adds the step
         // per sample for every analog-kind channel, formula channels included: `0x44f5b0` runs it for each one the
-        // batch made (`0x44f93b`-`0x44f9ab`), so the bar keeps moving after the batch (#32, #289).
+        // batch made, so the bar keeps moving after the batch (#32, #289).
         let step = prog.map_or(0, |p| p.step_per_sample(&d.osc));
         for j in 0..d.computed.len() {
             if let Some(p) = prog.filter(|_| is_formula(&d.computed[j])) {
@@ -1020,7 +1020,7 @@ impl Doc {
             }
             (c.height, c.name_color, c.order) = read_view_extras(&sec);
             // A non-empty AliasName becomes the shown name (`0x427d20`: `0x427e1d`–`0x427e66`, the same for a formula
-            // channel as for a file one; #256), the definition's name kept as its key (`ch+0x64`). Nothing refuses a
+            // channel as for a file one; #256), the definition's name kept as its key. Nothing refuses a
             // name another channel has: the reader compares only with the empty string.
             if is_formula(c) && !r.alias.is_empty() && r.alias != c.name {
                 c.key = Some(std::mem::replace(&mut c.name, r.alias));
@@ -1036,7 +1036,7 @@ impl Doc {
 
     /// Everything of an open that needs the document only, run on the loader's thread (`LoadingDlg`, #32): the
     /// record's path and files, the text encodings, then the `<base>.set` read — the `.set` file, its settings and
-    /// the formula channels it defines, evaluated off the UI thread — and channel 0 selected (`0x44f245`). The
+    /// the formula channels it defines, evaluated off the UI thread — and channel 0 selected. The
     /// alerts it raises are left in [`Doc::open_alerts`].
     pub(crate) fn finish_open(&mut self, path: &std::path::Path, cff: fvb_core::comtrade::CffSections, enc: Encoding, prog: Option<&fvb_core::comtrade::Progress>) {
         self.path = Some(path.to_path_buf());
@@ -1049,7 +1049,7 @@ impl Doc {
         self.init_set_keys();
         self.set.tree.load_path(&recset::set_path(path));
         let pass = self.settings_read(false);
-        // The one build, with the `.set`'s flags, modes, ratios and rate in place (`0x44f5b0`), counted (#32, #289).
+        // The one build, with the `.set`'s flags, modes, ratios and rate in place, counted (#32, #289).
         self.recompute_signals_counted(prog);
         // After «Отмена» the document is thrown away: no formula batch for it.
         if prog.is_some_and(|p| p.cancelled()) {
@@ -1068,7 +1068,7 @@ impl Doc {
 }
 
 impl App {
-    /// Read the settings for document `di` (`0x44f5b0`); `from_command` =
+    /// Read the settings for document `di`; `from_command` =
     /// 32860 (comments are not re-read).
     /// (An open reads them on the loader's thread, [`Doc::finish_open`].)
     pub fn apply_record_settings(&mut self, di: usize, from_command: bool) {
@@ -1082,7 +1082,7 @@ impl App {
         self.setfile.sync = None;
     }
 
-    /// 32860 «Загрузка настроек...» (`0x44fd10`): pick a `.set`, read it
+    /// 32860 «Загрузка настроек...»: pick a `.set`, read it
     /// without the comments, mark modified, refresh.
     pub fn load_settings_command(&mut self) {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
@@ -1108,12 +1108,12 @@ impl App {
         }
     }
 
-    /// `OnSaveDocument` (`0x44c940`): write the record when the target is not
+    /// `OnSaveDocument`: write the record when the target is not
     /// the document's own file, then its `.set`; clear the modified flag.
     pub fn save_doc_to(&mut self, di: usize, target: &std::path::Path) -> Result<(), String> {
         let d = self.docs.get(di).ok_or_else(|| crate::i18n::tr("status-no-record-save"))?;
         let kind = save_kind(target).ok_or_else(|| crate::i18n::tr_args("error-unknown-format", &[("path", target.display().to_string().into())]))?;
-        // `0x44d772`: the record path (never updated, case-sensitive
+        // The record path (never updated, case-sensitive
         // `wcscmp`) — the same file names the record's files are not
         // rewritten; the `.hdr` is written either way.
         let same = d.rec_path.as_ref().is_some_and(|p| p.to_string_lossy() == target.to_string_lossy());
@@ -1139,7 +1139,7 @@ impl App {
         }
         let d = &mut self.docs[di];
         // The `.cfg` / `.cff` writers set the trigger sample to 0 whether
-        // or not they wrote the record (`0x44d6c5`, `0x44daaa`).
+        // or not they wrote the record.
         d.osc.trigger_sample = 0;
         let mut t = std::mem::take(&mut d.set.tree);
         d.store_settings(&mut t, false);
@@ -1247,7 +1247,7 @@ impl App {
         match self.save_doc_to(di, path) {
             Ok(()) => true,
             // The writer's exception is reported in an MB_OK box (`0x475680`
-            // → `0x4756e0`): "<message> - <file>" (`0x42dfe0`).
+            // → `0x4756e0`): "<message> - <file>".
             Err(e) => {
                 self.dlg.push_alert(format!("{e} - {}", path.display()));
                 false
@@ -1432,7 +1432,7 @@ impl App {
         }
         let queue: Vec<usize> = if self.setfile.exit_ok { Vec::new() } else { (0..self.docs.len()).filter(|&i| needs_save_prompt(&self.docs[i])).collect() };
         if queue.is_empty() {
-            // The frame closes: the workspace is saved (`0x100a079f`).
+            // The frame closes: the workspace is saved.
             // The inner size at the outer position (egui's `with_position`).
             let placement = ctx.input(|i| {
                 let v = i.viewport();
@@ -1650,7 +1650,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// `0x44d772` / `0x44da96`: the same-file test uses the path the record
+    /// The same-file test uses the path the record
     /// was opened from, which a Save As never updates — saving onto the
     /// opened file writes only its `.set`, but after a Save As every save
     /// to the new name writes the record again.
@@ -1703,7 +1703,7 @@ mod tests {
         assert_eq!(save_target(PathBuf::from("/r/x.CFF"), &exts, None), PathBuf::from("/r/x.CFF"));
         assert_eq!(save_target(PathBuf::from("/r/x.txt"), &exts, None), PathBuf::from("/r/x.txt.cfg"));
         assert_eq!(save_target(PathBuf::from("/r/x.osc"), &exts, None), PathBuf::from("/r/x.osc.cfg"));
-        // The chosen type (`0x448208`): a different listed extension is
+        // The chosen type: a different listed extension is
         // replaced (VM: «aout.cff» under «*.cfg» → aout.cfg), the chosen
         // one kept, an unlisted one gets the chosen appended.
         assert_eq!(save_target(PathBuf::from("/r/aout.cff"), &exts, Some(0)), PathBuf::from("/r/aout.cfg"));
@@ -2048,7 +2048,7 @@ mod tests {
         again.load_bytes(&std::fs::read(dir.join("rec.set")).unwrap());
         assert_eq!(again.section(&key).unwrap().get_dbl("PrimaryMul", 0.0), 1234.5);
         assert_eq!(again.section("X").unwrap().get_dbl("SecondaryMul", 0.0), 7.25);
-        // A section that was removed writes 1 / 1 (as the constructors give) and the alias the channel now holds (`+0x6c`).
+        // A section that was removed writes 1 / 1 (as the constructors give) and the alias the channel now holds.
         let mut t2 = app.docs[di].set.tree.clone();
         t2.sections.remove("X");
         app.docs[di].store_settings(&mut t2, false);
@@ -2058,7 +2058,7 @@ mod tests {
     }
 
     /// #256, `0x427d20` (`0x427e1d`–`0x427e66`; a clone run): a hand-edited formula channel's non-empty AliasName is
-    /// shown as its name, like a file channel's. The definition keeps its own name (`ch+0x64`): the list, the
+    /// shown as its name, like a file channel's. The definition keeps its own name: the list, the
     /// section and later recomputes use it, the alias is written back, and nothing else in the file changes.
     #[test]
     fn a_formula_channels_alias_is_its_shown_name() {
@@ -2621,7 +2621,7 @@ mod tests {
         assert!(text.contains("<category Channel0=\"X,Ua+Ub\" name=\"CalculatedChannels\"/>"), "{text}");
         assert!(text.contains("name=\"Uc\"") && text.contains("AliasName=\"Uc'\""), "{text}");
         // A differential pair (Iдиф Ia, Iторм Ib) is stored as `doc+0x878`
-        // holds it: BrakeCurr = Iторм, DiffCurr = Iдиф (L9.81).
+        // holds it: BrakeCurr = Iторм, DiffCurr = Iдиф.
         assert!(text.contains("BrakeCurr=\"Ib\" DiffCurr=\"Ia\""), "{text}");
         let vec_shown = app.insts[PaneId::VECTOR].opts.vec_show_values;
 
@@ -2724,7 +2724,7 @@ mod tests {
         let mut app = App::new();
         let di = open(&mut app, &cfg);
         let d = &app.docs[di];
-        // Into rec+0x228 only: the time axis stays (`0x44f72c`, L9.142).
+        // Into rec+0x228 only: the time axis stays.
         assert_eq!(d.osc.rate_r, 1000.0);
         assert!(d.osc.time.len() < 2 || d.osc.time[1] - d.osc.time[0] > 0.0);
         // 2181 = visible | vector | instantaneous | invert.
@@ -2778,7 +2778,7 @@ mod tests {
     }
 
     /// #31: the definition list kill-active writes — rows without a channel and the order ↑ / ↓ gave — is what the
-    /// `.set` saves as `CalculatedChannels` (`0x4153a0`): a reopened record has them as channels, in that order.
+    /// `.set` saves as `CalculatedChannels`: a reopened record has them as channels, in that order.
     #[test]
     fn the_definition_list_is_saved_in_its_order() {
         let dir = temp_dir("deflist");
@@ -2808,7 +2808,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// #174 (clone): a `.set` whose `CalculatedChannels` holds a definition that cannot be evaluated shows its box
+    /// #174: a `.set` whose `CalculatedChannels` holds a definition that cannot be evaluated shows its box
     /// on load, and the definition stays in the list: the next command that runs the batch (a flag command on a
     /// lane) stays silent — the box shows once per record (#321).
     #[test]
@@ -2832,7 +2832,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// #247 (clone): a `.set` whose definitions are good, good, failing: the two good ones are channels (the batch
+    /// #247: a `.set` whose definitions are good, good, failing: the two good ones are channels (the batch
     /// `0x415780` never rolls back), the box shows once, and the list holds all three rows in the file's order. A
     /// failing row in the middle ends the walk: the row after it stays a row without a channel.
     #[test]

@@ -1,7 +1,7 @@
 //! The print dialogs and the preview (ledger L9.22, spec §7.11): «Печать»
 //! (DIALOG 347 on CPrintDialog: printer, «Параметры страницы», the five
 //! «Диаграмма» checkboxes, «Предварительный просмотр»), page setup (57605,
-//! `0x448a90`: orientation and margins, paper greyed) and the print preview
+//! Orientation and margins, paper greyed) and the print preview
 //! (57609, `AFXPrintPreview`: Печать, Увеличить / Уменьшить, Две страницы,
 //! Следующая / Предыдущая страница, Закрыть).
 //!
@@ -253,7 +253,7 @@ impl Preview {
 
     /// The status text (`OnDisplayPageNumber`, 61507 / 61508): «Стр. %u»
     /// or «Страницы %u-%u» — sent to the message bar, which under the
-    /// ribbon status bar is never shown (L9.147); kept for the tests.
+    /// ribbon status bar is never shown; kept for the tests.
     #[cfg(test)]
     pub fn page_text(&self) -> String {
         let shown = if self.two && self.zoom == 0 { (self.cur + 2).min(self.pages()) - self.cur } else { 1 };
@@ -382,7 +382,7 @@ impl App {
     ///
     /// A fresh CPageSetupDialog (0x260a) each time: its RETURNDEFAULT pass
     /// takes the SYSTEM DEFAULT printer — not the application's — with the
-    /// stored orientation written into its DEVMODE (`0x448b15`–`0x448b20`).
+    /// stored orientation written into its DEVMODE.
     #[cfg(windows)]
     pub fn page_setup_open(&mut self) {
         crate::pagesetup_win::open(self);
@@ -732,10 +732,10 @@ impl App {
                 }
             }
         });
-        // Enter is the default button OK, Esc Отмена (VM); not while Page Setup, owned by this dialog, is up.
+        // Enter is the default button OK, Esc Отмена; not while Page Setup, owned by this dialog, is up.
         let keys = self.dialog_keys(ctx).filter(|_| !self.page_setup_up());
         let (ok, cancel) = (ok || keys == Some(true), cancel || keys == Some(false));
-        // The checkboxes are kept per view, also on Отмена (`0x404b30`).
+        // The checkboxes are kept per view, also on Отмена.
         self.docs[dlg.doc].print_ticks = dlg.ticks;
         if dlg.at_100 != self.print.setup.at_100 {
             self.set_print_at_100(dlg.at_100);
@@ -752,7 +752,7 @@ impl App {
         if ok {
             self.print_run(dlg.doc, names[dlg.printer.min(names.len() - 1)].clone());
         } else if preview {
-            // «Предварительный просмотр» (`0x404960`): ends the dialog and
+            // «Предварительный просмотр»: ends the dialog and
             // opens the preview with the boxes just ticked.
             self.print_preview_open_for(dlg.doc);
         } else if !closed {
@@ -776,7 +776,7 @@ impl App {
             use crate::dialogs::{win_button, win_combo_list, win_edit, win_group, win_label_fit, win_radio};
             let (client, _) = ui.allocate_exact_size(crate::dialogs::dp_size(360.0, 390.0), egui::Sense::hover());
             let at = |x: f32, y: f32, w: f32, h: f32| crate::dialogs::dp(client, x, y, w, h);
-            // The sample page: A4's 91 × 130 px at (134, 13) (VM), across
+            // The sample page: A4's 91 × 130 px at (134, 13), across
             // when landscape, centred in the same place; a (128) frame at
             // its left and top, black at its right and bottom, an 8 px
             // (160) shadow 8 px down and right. The original paints its
@@ -825,7 +825,7 @@ impl App {
         let sheet = if dlg.portrait { dlg.paper.mm } else { (dlg.paper.mm.1, dlg.paper.mm.0) };
         if dlg.invalid {
             // The refusal's box takes Enter, Esc and its OK alike: it closes and the dialog stays, the Top field
-            // selected (clone).
+            // selected.
             let mut dismissed = false;
             crate::dialogs::dlg(ctx, tr("pagesetup-caption")).id(egui::Id::new("fv_ps_refusal")).margin(0.0).collapsible(false).resizable(false).order(egui::Order::Tooltip).show(ctx, |ui| {
                 dismissed = crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Exclamation, &margins_refused(), &[&tr("btn-ok")]).is_some();
@@ -1460,7 +1460,7 @@ mod tests {
         assert!(has(&first, "1") && !has(&first, "3"), "{first:?}");
     }
 
-    /// #229 (clone): the common Page Setup takes margins up to the paper (A4: left + right 210 and top + bottom 296
+    /// #229: the common Page Setup takes margins up to the paper (A4: left + right 210 and top + bottom 296
     /// taken, 298 refused with a message box and the dialog stays), not a clamp of each at 100 mm as ours did.
     #[test]
     fn the_margins_may_leave_no_printable_area_but_not_overlap() {
@@ -1506,7 +1506,7 @@ mod tests {
         assert_eq!(app.print.setup.margins, [12000, 2000, 5000, 2000]);
     }
 
-    /// #229 (clone): the margin refusal's box, dismissed by Enter, Esc or its OK, leaves Page Setup open with the Top
+    /// #229: the margin refusal's box, dismissed by Enter, Esc or its OK, leaves Page Setup open with the Top
     /// field selected, and the print dialog under it goes on waiting (the keys are the box's alone).
     #[cfg(not(windows))]
     #[test]
@@ -1549,7 +1549,7 @@ mod tests {
         }
     }
 
-    /// #292 (clone): the margin refusal's box is centred over the Page Setup dialog (its owner, as comdlg32's message
+    /// #292: the margin refusal's box is centred over the Page Setup dialog (its owner, as comdlg32's message
     /// box over its dialog), wherever that dialog is, not at the screen's centre or top. Page Setup is moved by its
     /// caption first (the place it was dragged to), so the owner's centre is not the screen's.
     #[cfg(not(windows))]

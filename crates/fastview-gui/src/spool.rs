@@ -1,4 +1,4 @@
-//! Print spooling (ledger L9.22): the printers, their paper and the device a page is laid out for. Windows prints
+//! Print spooling: the printers, their paper and the device a page is laid out for. Windows prints
 //! through the system's print window (`modernprint`, #263) and asks only the printer queries here (the default
 //! printer's paper and resolution for our preview and the page setup); other systems send a vector PDF to CUPS (`lp`).
 
@@ -204,7 +204,7 @@ pub fn cups_page_choice(lpoptions: &str) -> Option<&str> {
 /// The printer's hardware margins in mm (portrait l, t, r, b) for `page`
 /// of `paper_mm` from a PPD's `*ImageableArea <page>/…: "llx lly urx ury"`
 /// (points from the sheet's lower left) — the CUPS side of GDI's
-/// printable area (L9.110).
+/// printable area.
 #[cfg(any(not(windows), test))]
 pub fn ppd_margins(ppd: &str, page: &str, paper_mm: (f32, f32)) -> Option<[f32; 4]> {
     let line = ppd.lines().find(|l| l.strip_prefix("*ImageableArea ").is_some_and(|r| r.split(['/', ':']).next() == Some(page)))?;

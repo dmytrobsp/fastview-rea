@@ -27,7 +27,7 @@ pub fn pointer_tip(ui: &egui::Ui, r: &egui::Response, img: TipImage, title: &str
 }
 
 /// [`pointer_tip`] kept `inset` px inside the screen's right edge: a
-/// tooltip the system places (VM) stops 8 px short,
+/// tooltip the system places stops 8 px short,
 /// where CMFCToolBar's own placement leaves 2.
 pub fn pointer_tip_inset(ui: &egui::Ui, r: &egui::Response, img: TipImage, title: &str, desc: &str, bold: bool, inset: f32) {
     let at = ui.ctx().pointer_hover_pos().unwrap_or(r.rect.left_bottom()) + Vec2::new(0.0, crate::dpi::s(18.0));
@@ -62,7 +62,7 @@ fn tip(ui: &egui::Ui, r: &egui::Response, at: Pos2, img: TipImage, title: &str, 
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
         return;
     }
-    // The visible tip's owner, for the auto-hide check (`0x10087a4a`).
+    // The visible tip's owner, for the auto-hide check.
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_tip_anchor"), (r.rect, pass)));
     paint(ctx, at, img, title, desc, bold_title, inset);
 }

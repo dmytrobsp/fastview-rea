@@ -65,7 +65,7 @@ impl Default for DiagOpts {
             diff_values: false,
             freq_periods: 1,
             freq_harmonics: 10,
-            // `Frequency Chart/ShowPersents` 0 = percent (`0x46f470`).
+            // `Frequency Chart/ShowPersents` 0 = percent.
             freq_percent: true,
             freq_use_rms: false,
         }
@@ -280,7 +280,7 @@ pub struct PlaneChars {
     pub library: Library,
     pub block_idx: usize,
     /// «Тип блока»'s text when the record names a block the library lacks: the refresh writes the saved name into
-    /// the cell (`0x436d3b`) while block 0 is active (`0x407814`); a click on the cell saves the active block over
+    /// the cell while block 0 is active; a click on the cell saves the active block over
     /// it.
     pub block_text: Option<String>,
     pub chars: HashMap<(usize, usize), CharState>,
@@ -315,7 +315,7 @@ impl PlaneChars {
         self.recompute()
     }
 
-    /// Re-evaluate the whole selected block, as the original does after any settings change (`FUN_00409260`):
+    /// Re-evaluate the whole selected block, as the original does after any settings change:
     /// characteristics in order, stopping at the first failing formula — the rest keep their previous figures. The
     /// failure's text back.
     pub fn recompute(&mut self) -> Result<(), String> {
@@ -338,7 +338,7 @@ impl PlaneChars {
         self.ensure()
     }
 
-    /// The block and its characteristics as a record's settings keep them (`0x408cf0`): the block's stable id and
+    /// The block and its characteristics as a record's settings keep them: the block's stable id and
     /// each characteristic's id, visibility and parameter values; none for a block out of the library.
     pub fn saved(&self) -> Option<(String, Vec<fvb_core::recset::SavedChar>)> {
         let block = self.library.blocks.get(self.block_idx)?;

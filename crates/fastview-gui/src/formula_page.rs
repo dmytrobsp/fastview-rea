@@ -2,7 +2,7 @@
 //! last page of «Быстрый анализ». It edits a copy of the record's formula
 //! list (ctor `0x485e30`) — but deleting rows, «Удалить все» and «Загрузить»
 //! remove the record's channels at once, and «Отмена» undoes nothing.
-//! «Рассчитать» with this page active applies the list (`0x415780`): a
+//! «Рассчитать» with this page active applies the list: a
 //! channel with the row's name is updated in place (flags and colour kept),
 //! a new name becomes a new channel after the analog ones.
 
@@ -19,7 +19,7 @@ pub struct FormulaPage {
     pub selected: Option<usize>,
     /// `page+0x2f8`: the list was changed.
     pub dirty: bool,
-    /// The in-place edit (`0x486850`): row, column, text.
+    /// The in-place edit: row, column, text.
     pub edit: Option<(usize, usize, String)>,
     /// A message box over the sheet (396 / 473, MB_ICONERROR).
     pub alert: Option<&'static str>,
@@ -32,7 +32,7 @@ fn frm_filter() -> String {
 }
 
 impl App {
-    /// The page's copy of the record's formula channels (`0x485e30`).
+    /// The page's copy of the record's formula channels.
     pub fn formula_page_open(&mut self) {
         // The definitions: the formula channels' own, then the rows kill-active kept without a channel.
         let rows = self
@@ -63,7 +63,7 @@ impl App {
         }
     }
 
-    /// The name check of an in-place edit of column 0 (`0x486a50`): a
+    /// The name check of an in-place edit of column 0: a
     /// leading letter (396), not a channel of the record nor another row
     /// (473, case-sensitive — so re-confirming a computed channel's own
     /// name is refused too).
@@ -77,7 +77,7 @@ impl App {
         (taken.into_iter().any(|n| n == name) || other_row).then_some(af::MSG_NAME_TAKEN)
     }
 
-    /// End the in-place edit (`0x486bf0`): the text goes into the cell (a
+    /// End the in-place edit: the text goes into the cell (a
     /// name only when it passes the check), dirty when it changed.
     pub fn fp_commit_edit(&mut self) {
         let Some((row, col, text)) = self.formula_page.edit.take() else { return };
@@ -97,7 +97,7 @@ impl App {
         }
     }
 
-    /// Kill-active (`0x486d20`): end the edit and update; with the list
+    /// Kill-active: end the edit and update; with the list
     /// changed the copy is written into the record's definition list without
     /// computing it (#31): a channel of a row's name takes the row's formula
     /// text and keeps its values until the next calculation, the other rows
@@ -122,7 +122,7 @@ impl App {
         d.def_order = names;
     }
 
-    /// ↑ (`0x487210`) / ↓ (`0x4873a0`): move the selected row, keep it selected.
+    /// ↑ / ↓: move the selected row, keep it selected.
     pub fn fp_move(&mut self, up: bool) {
         let p = &mut self.formula_page;
         let Some(i) = p.selected.filter(|&i| i < p.rows.len()) else { return };
@@ -134,7 +134,7 @@ impl App {
         self.fp_update();
     }
 
-    /// «Удалить» (`0x487170`): no confirmation; the same index (or the new
+    /// «Удалить»: no confirmation; the same index (or the new
     /// last row) stays selected; the channel goes at once.
     pub fn fp_delete(&mut self) {
         let p = &mut self.formula_page;
@@ -145,7 +145,7 @@ impl App {
         self.fp_update();
     }
 
-    /// «Удалить все» (`0x487530`): no confirmation.
+    /// «Удалить все»: no confirmation.
     pub fn fp_delete_all(&mut self) {
         self.formula_page.rows.clear();
         self.formula_page.selected = None;
@@ -153,7 +153,7 @@ impl App {
         self.fp_update();
     }
 
-    /// DIALOG 359's OK (`0x486df0`): the row appended and selected.
+    /// DIALOG 359's OK: the row appended and selected.
     pub fn fp_add_row(&mut self, name: String, formula: String) {
         let p = &mut self.formula_page;
         p.rows.push((name, formula));
@@ -162,7 +162,7 @@ impl App {
         self.fp_update();
     }
 
-    /// «Загрузить» (`0x414ee0`): the rows' channels are deleted from the
+    /// «Загрузить»: the rows' channels are deleted from the
     /// record first, then the list is the file's; the record is modified.
     pub fn fp_load_rows(&mut self, rows: Vec<(String, String)>) {
         let names: Vec<String> = self.formula_page.rows.iter().map(|r| r.0.clone()).collect();
@@ -177,10 +177,10 @@ impl App {
         p.dirty = true;
     }
 
-    /// «Рассчитать» on this page (`0x415780`): each row in order — the
+    /// «Рассчитать» on this page: each row in order — the
     /// record's channel of that name (exact, else case-insensitive) gets the
     /// formula and is recomputed in place, a new name goes to the end of the
-    /// analog-kind block (`0x42ea36`). No diagram flags.
+    /// analog-kind block. No diagram flags.
     /// On an error the record's formula channels are left as before and the
     /// message is shown.
     pub fn fp_apply(&mut self) {
@@ -241,7 +241,7 @@ impl App {
         }
         // The rows are channels now.
         d.loose_defs.clear();
-        // `0x415b9a`: the batch done, groups whose member is gone dissolve.
+        // The batch done, groups whose member is gone dissolve.
         d.prune_groups();
         d.channels_changed();
     }
@@ -394,9 +394,9 @@ impl App {
     }
 }
 
-/// ↑ 1018 / ↓ 1019 (`0x4860a0`): bitmap 475's icons 6 / 5 on a push
+/// ↑ 1018 / ↓ 1019: bitmap 475's icons 6 / 5 on a push
 /// button — a flat `icon` triangle 9 px at the base and 5 rows tall,
-/// centred at +11, rows 9–13 of the 24 × 23 button (VM).
+/// centred at +11, rows 9–13 of the 24 × 23 button.
 fn tri_button(ui: &mut egui::Ui, r: egui::Rect, up: bool) -> egui::Response {
     let resp = crate::dialogs::win_button(ui, r, "", false);
     let ink = crate::theme::ICON;

@@ -384,7 +384,7 @@ impl<'o> Dlg<'o> {
                 .inner;
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("fv_cur_dlg"), outer_dlg));
             // Inactive under a message box (not the box's own window) or a
-            // dialog it owns: the caption's text and ✕ grey (VM).
+            // dialog it owns: the caption's text and ✕ grey.
             let holds_msg = ui.ctx().data(|d| d.get_temp::<u64>(egui::Id::new("fv_msgbox_pass"))) != msg_before;
             ui.ctx().data_mut(|d| d.insert_temp(id.with("fv_is_msg"), holds_msg));
             let inactive = owns_shown || (under_message(ui.ctx()) && !holds_msg);
@@ -775,7 +775,7 @@ pub fn comment_dialog_body(ui: &mut egui::Ui, id: egui::Id, text: &mut String) -
     if win_button(ui, dlu(client, 244, 288, 62, 14), &tr("btn-ok"), true).clicked() {
         return Some(true);
     }
-    // Esc is Отмена (VM); Enter stays the edit's new line (ES_WANTRETURN).
+    // Esc is Отмена; Enter stays the edit's new line (ES_WANTRETURN).
     if win_button(ui, dlu(client, 310, 288, 62, 14), &tr("btn-cancel"), false).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
         return Some(false);
     }
@@ -827,7 +827,7 @@ pub fn win_check_ex(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool, enabl
     let (shown, font) = fit_dlg(ui, text, r.width() - crate::dpi::dlg_x(19.0));
     let p = ui.painter();
     let t = if left {
-        // BS_LEFTTEXT: the text right-aligned 3 px before the box (VM).
+        // BS_LEFTTEXT: the text right-aligned 3 px before the box.
         p.text(Pos2::new(b.left() - 3.0, b.center().y), egui::Align2::RIGHT_CENTER, shown, font, ink)
     } else {
         p.text(Pos2::new(r.left() + crate::dpi::s(16.0), b.center().y), egui::Align2::LEFT_CENTER, shown, font, ink)
@@ -1287,7 +1287,7 @@ pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, rows: &[TreeRow], line
     }
     ui.data_mut(|d| d.insert_temp(focus_id, focused));
     // Under a message box the focus is the box's: the tree draws as
-    // unfocused, its focus back after (VM).
+    // unfocused, its focus back after.
     let focused = focused && !under_message(ui.ctx());
     let p = ui.painter().clone();
     p.rect_filled(r, 0.0, WINDOW);
@@ -1729,7 +1729,7 @@ pub enum MsgIcon {
 /// least 23 px above and below — over a 42 px `sunken` strip with the buttons
 /// (75 × 23, 10 px down, 10 px apart, the last 15 px from the right edge);
 /// the first is the default one, with the focus rectangle. As the dialog
-/// manager runs it (VM): ← / → (↑ / ↓) move the focus along the buttons,
+/// manager runs it: ← / → (↑ / ↓) move the focus along the buttons,
 /// round from the last to the first (one group, `GroupKind`); «Да» and «Нет» are user32's «&Да» /
 /// «&Нет», their letter underlined with the cues, and that letter pressed
 /// presses the button. Returns the button pressed.
@@ -1924,7 +1924,7 @@ impl App {
         let now = ctx.input(|i| i.time);
         let mut cancel = None;
         // DIALOG 492: a progress bar 0..100 and «Отмена», no close box, no
-        // text; the bar is set every 500 ms (`0x4717d0`, `0x471870`).
+        // text; the bar is set every 500 ms.
         for (i, l) in self.loading.iter_mut().enumerate().filter(|(_, l)| l.big) {
             if now - l.shown.1 >= 0.5 {
                 l.shown = (l.progress.percent(), now);

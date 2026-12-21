@@ -1,8 +1,8 @@
 //! Pure model of the diagram windows (ledger L9, `UI_BEHAVIOUR_SPEC` §6):
 //! the circle / differential plane's zoom-pan state and scale
 //! (`CircleDiagramWnd` `0x438b50`, `0x4393b0`, `0x437ae0`, `0x437b90`,
-//! `0x437ca0`), the characteristic palette (`0x43a4a0`), diagram eligibility
-//! by unit (`0x430650`, `0x43d220`, `0x437150`), the context-menu contents
+//! `0x437ca0`), the characteristic palette, diagram eligibility
+//! by unit, the context-menu contents
 //! (MENU 387 / 388 / 355 / 351) and the vector / frequency layout rules.
 //! Painting lives in `diagram_ui.rs`.
 
@@ -16,7 +16,7 @@ pub fn cell_px() -> i32 {
 }
 
 /// Pixel extent of the shown characteristics above which zoom-in is refused
-/// (`0x4379e0`) and above which painting resets the zoom to 1 (`0x43b570`).
+///  and above which painting resets the zoom to 1.
 pub const ZOOM_IN_LIMIT_PX: f64 = 400.0;
 pub const ZOOM_RESET_PX: f64 = 800.0;
 
@@ -41,8 +41,8 @@ pub const CHAR_PALETTE: [[(u8, u8, u8); 4]; 9] = [
 ];
 
 /// Alpha of the operate-region fill: one GDI+ rectangle fill at 50/255
-/// per visible characteristic, clipped to its operate region
-/// (`0x43a4a0`); overlapping characteristics stack, last → first.
+/// per visible characteristic, clipped to its operate region;
+/// overlapping characteristics stack, last → first.
 pub const FILL_ALPHA: u8 = 50;
 
 /// A channel pair of the circle diagram (R | X, `doc+0x884`) or of the
@@ -62,12 +62,12 @@ impl ChanPair {
         ChanPair { a: a.into(), b: b.into(), on: true }
     }
 
-    /// Menu text (`0x43d220`): «a | b».
+    /// Menu text: «a | b».
     pub fn menu_label(&self) -> String {
         format!("{} | {}", self.a, self.b)
     }
 
-    /// Legend text (`0x438210`): the two names joined by one space.
+    /// Legend text: the two names joined by one space.
     pub fn legend_label(&self) -> String {
         format!("{} {}", self.a, self.b)
     }
@@ -88,14 +88,14 @@ pub fn circle_flag_unit_ok(unit: &str) -> bool {
     ["Ohm", "W", "VA", "var"].iter().any(|u| unit.eq_ignore_ascii_case(u))
 }
 
-/// The circle pane's channel list, «Показать все» and the attach-time clear
-/// (`0x43d220`, `0x437150`, `0x436b30`): "Ohm" or "VA" only.
+/// The circle pane's channel list, «Показать все» and the attach-time clear:
+/// "Ohm" or "VA" only.
 pub fn circle_pane_unit_ok(unit: &str) -> bool {
     ["Ohm", "VA"].iter().any(|u| unit.eq_ignore_ascii_case(u))
 }
 
-/// A circle-diagram locus is on the impedance scale when its unit is "Ohm"
-/// (`0x438b50`), else on the power scale.
+/// A circle-diagram locus is on the impedance scale when its unit is "Ohm",
+/// else on the power scale.
 pub fn is_ohm(unit: &str) -> bool {
     unit == "Ohm"
 }
@@ -144,7 +144,7 @@ pub struct Fit {
     pub sub: [f64; 2],
 }
 
-/// The scale of one paint (`0x438b50`): grid cell, the number of cells from
+/// The scale of one paint: grid cell, the number of cells from
 /// the centre to the nearer edge, and per scale (`[0]` Ω, `[1]` power) the
 /// units per cell and pixels per unit (`None` when the extent is 0: the
 /// original then divides by zero and draws nothing but the grid).
@@ -160,7 +160,7 @@ pub struct PlaneScale {
     pub half_cells: (i32, i32),
 }
 
-/// One significant digit, rounded up, sign kept (`0x438b50`).
+/// One significant digit, rounded up, sign kept.
 pub fn nice_up(v: f64) -> f64 {
     if v == 0.0 || !v.is_finite() {
         return 0.0;
@@ -195,7 +195,7 @@ pub fn plane_scale_s(w: i32, h: i32, z: f64, max: [f64; 2], s: f32) -> PlaneScal
     PlaneScale { cell, cells, upc, ppu, cell_pt, half_cells: ((wd / 2) / cell, (hd / 2) / cell) }
 }
 
-/// The pan limit of one axis (`0x437b90`): `round((span / cell) · z / 2)`
+/// The pan limit of one axis: `round((span / cell) · z / 2)`
 /// with the plot rect's width (x) or height (y). A zoomed view may pan
 /// further, over the unzoomed view's area ([`pan_limits`]).
 pub fn max_pan(span: i32, z: f64) -> i32 {
@@ -238,7 +238,7 @@ pub fn pan_limits(z: f64, spans: (i32, i32), sc: &PlaneScale, unzoomed: Option<U
     (base.0.max(need(0, sc.half_cells.0)), base.1.max(need(1, sc.half_cells.1)))
 }
 
-/// What a wheel notch does (`0x437ae0`): exactly Ctrl zooms ×1.5 / ×⅔,
+/// What a wheel notch does: exactly Ctrl zooms ×1.5 / ×⅔,
 /// exactly Shift pans x by 2 cells, anything else pans y by 2 (notch up = +2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WheelAct {
@@ -310,7 +310,7 @@ impl PlaneView {
         self.thumb[usize::from(!x_axis)].unwrap_or_else(|| scroll_pos(if x_axis { self.ox } else { self.oy }, limit, m))
     }
 
-    /// A scroll command's value on one axis (`0x437f00` / `0x437ff0`): the
+    /// A scroll command's value on one axis: the
     /// thumb is set to it and the pan follows by whole cells (none at `z ≤ 1`).
     pub fn scroll_to(&mut self, x_axis: bool, pos: i32, limit: i32, m: i32) {
         let o = if self.z <= 1.0 { 0 } else { pan_from_scroll(pos, limit, m) };
@@ -323,7 +323,7 @@ impl PlaneView {
     }
 
     /// Zoom ×1.5 (in) or ×0.666… (out, the double `0x4d1650`) about the
-    /// origin (`0x43d580`), either way only when the gate allows it
+    /// origin, either way only when the gate allows it
     /// (`0x4379e0`, the differential's `0x443470`): the Ω pixels per unit
     /// at the current zoom (`ppu_at(z)`), scaled by z′ / z, times the
     /// larger characteristic extent stays under 400 px — an empty plane has
@@ -457,7 +457,7 @@ impl PlaneView {
     }
 }
 
-/// Scroll bars of a zoomed plane (`0x437ca0`): hidden at `z ≤ 1`, else range
+/// Scroll bars of a zoomed plane: hidden at `z ≤ 1`, else range
 /// 0..10000 with page `round(10000 / z)`. Returns `M = 10000 − page`.
 pub fn scroll_range(z: f64) -> Option<(i32, i32)> {
     (z > 1.0).then(|| {
@@ -508,7 +508,7 @@ pub fn scroll_step(pos: i32, forward: bool, m: i32) -> i32 {
 
 /// Horizontal spans `(y, x0, x1)` covering the even-odd interior of `rings`
 /// (screen coordinates) on the pixel rows `y0..y1`, sampled at row centres —
-/// the fill of a GDI region clipped to itself (`0x43a4a0`).
+/// the fill of a GDI region clipped to itself.
 pub fn scanline_spans(rings: &[Vec<[f32; 2]>], y0: i32, y1: i32) -> Vec<(i32, f32, f32)> {
     let mut out = Vec::new();
     let mut xs: Vec<f32> = Vec::new();
@@ -587,7 +587,7 @@ pub fn frame_runs(spans: &[(i32, f32, f32)]) -> Vec<(i32, i32, i32)> {
 
 // ---- vector and frequency layout ------------------------------------------
 
-/// Does the plane's zoom snap back to 1 (`0x43b72f`–`0x43b78e`)? The larger
+/// Does the plane's zoom snap back to 1? The larger
 /// characteristic extent × the Ω pixels per unit over 800 — an Ω scale
 /// with no extent is +∞ (a positive extent resets, none gives NaN: no).
 ///
@@ -599,7 +599,7 @@ pub fn zoom_resets(char_max: f64, ppu: Option<f64>, k: f64) -> bool {
     }
 }
 
-/// The vector window's layout (`0x4917fc`–`0x4918da`), in device units:
+/// The vector window's layout, in device units:
 /// the bottom band's top `b` (the values table: 2m + count·(m + cy) high,
 /// else the one-row legend m + cy), and the circle — radius the smallest
 /// of the circle sitting on `b − m` that clears the header box's lower
@@ -660,12 +660,12 @@ pub fn flat_bar_pen(s: i32, height: i32) -> Option<i32> {
 
 /// Whether a bar `height` device rows tall at print scale `s` is the flat line of [`flat_bar_pen`] (drawn, or not
 /// at all under the 1-pixel pen) and not a box: no height always; one row only under a wider pen. At s = 1 a box one
-/// row tall is still a box, GradientFill filling its row and the pen drawing it (`0x470447`, `0x470488`).
+/// row tall is still a box, GradientFill filling its row and the pen drawing it.
 pub fn is_flat_bar(s: i32, height: i32) -> bool {
     height <= i32::from(s > 1)
 }
 
-/// The one-row legend's start x (`0x490d2f`–`0x490d4f`): centred by a
+/// The one-row legend's start x: centred by a
 /// truncating halving while the window is strictly wider than the row,
 /// else `m` from `origin` — the window's own origin on screen and in the
 /// preview, but the DC's origin on a real print, where the painter gets
@@ -679,7 +679,7 @@ pub fn vector_legend_x(left: f32, origin: f32, width: f32, total: f32, m: f32) -
     }
 }
 
-/// Number of concentric circles of the vector grid (`0x490360`):
+/// Number of concentric circles of the vector grid:
 /// `n = ⌊R/50⌋` → 4 when n < 4, 5 when 4..9, 10 from 10.
 pub fn vector_circles(radius: f32) -> usize {
     match (radius / 50.0).floor() as i64 {
@@ -689,7 +689,7 @@ pub fn vector_circles(radius: f32) -> usize {
     }
 }
 
-/// Frequency x label (`0x46f5a0`): `"%-.0f"` when integral, else `"%-.1f"`.
+/// Frequency x label: `"%-.0f"` when integral, else `"%-.1f"`.
 pub fn freq_x_label(hz: f64) -> String {
     if hz.fract() == 0.0 {
         format!("{hz:.0}")
@@ -760,7 +760,7 @@ fn check(label: impl Into<String>, on: bool, cmd: DiagCmd) -> Entry<DiagCmd> {
     Entry::item(label, true, Mark::Check(on), cmd)
 }
 
-/// The Каналы submenu of MENU 387 (`0x43d220`): Создать, Показать все,
+/// The Каналы submenu of MENU 387: Создать, Показать все,
 /// Скрыть все, ─, then each eligible (Ohm / VA) channel inserted at position
 /// `i + 3` and each R | X pair at `nCh + 4 + j` — positions past the end
 /// append, as the original's `InsertMenu` calls do.
@@ -781,7 +781,7 @@ pub fn circle_channels_menu(doc_open: bool, chans: &[MenuChan], n_ch: usize, pai
 }
 
 /// The Каналы submenu of MENU 388: the Iдиф | Iторм pairs (35000 + j)
-/// inserted at position 4 + j, after the separator (`0x446d70`).
+/// inserted at position 4 + j, after the separator.
 pub fn diff_channels_menu(doc_open: bool, pairs: &[ChanPair]) -> Vec<Entry<DiagCmd>> {
     let mut m = vec![
         Entry::item(tr("diag-create"), doc_open, Mark::None, DiagCmd::CreatePairs),
@@ -842,7 +842,7 @@ pub fn angle_menu(flagged: &[String], current: Option<&str>) -> Vec<Entry<DiagCm
     m
 }
 
-/// MENU 355 with «Углы в радианах» (32841) removed at run time (`0x48fc80`).
+/// MENU 355 with «Углы в радианах» (32841) removed at run time.
 pub fn vector_menu(channels: Vec<Entry<DiagCmd>>, angles: Vec<Entry<DiagCmd>>, show_values: bool, dir_only: bool) -> Vec<Entry<DiagCmd>> {
     vec![
         Entry::sub(tr("diag-channels"), channels),
@@ -859,7 +859,7 @@ pub fn freq_menu(channels: Vec<Entry<DiagCmd>>) -> Vec<Entry<DiagCmd>> {
     vec![Entry::sub(tr("diag-channels"), channels), Entry::Sep, Entry::item(tr("diag-settings"), true, Mark::None, DiagCmd::FreqSettings)]
 }
 
-/// The frequency diagram's geometry (`0x46f5a0`) in device pixels for the
+/// The frequency diagram's geometry in device pixels for the
 /// rect `(left, top, right, bottom)`, scale `s`, `n` channels, bins
 /// `0..=k` and the passed font's height `h`; `None` with no channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -904,8 +904,8 @@ fn freq_geom_on((left, top, right, bottom): (i32, i32, i32, i32), s: i32, screen
     Some(FreqGeom { left, top, right, bottom, s, screen, h, b, panel_w, slot, bar, inset, u: b - px(30) - h - top })
 }
 
-/// How the frequency panels are placed (`0x46f5a0`): one row on screen;
-/// in print the rows / columns search `0x46f8b5` (ledger L9.67).
+/// How the frequency panels are placed: one row on screen;
+/// in print the rows / columns search `0x46f8b5`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FreqTiling {
     pub rows: i32,
@@ -1098,14 +1098,14 @@ mod tests {
         assert_eq!(s.ppu, [Some(19.0 / 5.0), None]);
         // Zoomed ×1.5: 30/10.5 = 2.86 → 3.
         assert_eq!(plane_scale(400, 300, 1.5, [30.0, 0.0]).upc[0], 3.0);
-        // On paper the cell is ⌊96·s/5⌋ device px (`0x4390cb`): 96 at s = 5,
+        // On paper the cell is ⌊96·s/5⌋ device px: 96 at s = 5,
         // not 5 × 19; the cells counted in device px.
         let p = plane_scale_s(400, 300, 1.0, [30.0, 0.0], 5.0);
         assert_eq!((p.cell, p.cells, p.half_cells), (96, 7, (10, 7)));
         assert_eq!(p.cell_pt, 19.2);
     }
 
-    /// #35: the plane's cell is the system DPI's ⌊LOGPIXELSX·s/5⌋ (`0x438b50`, `0x4441b0`), not
+    /// #35: the plane's cell is the system DPI's ⌊LOGPIXELSX·s/5⌋, not
     /// the 96 dpi's: 24 px at 125 %, 28 at 150 % on the screen, the print's cell on the same dpi,
     /// the pan limit counting the same cells.
     #[test]
@@ -1391,7 +1391,7 @@ mod tests {
         assert!(freq_geom((0, 0, 200, 200), 1, 0, 10, 13).is_none());
     }
 
-    /// `0x46f8b5`: a short, wide screen pane (6 channels) tiles a portrait
+    /// A short, wide screen pane (6 channels) tiles a portrait
     /// page in 3 rows of 2; one row on screen equals the screen geometry.
     #[test]
     fn frequency_print_tiling() {

@@ -237,7 +237,7 @@ mod alpha_tests {
         (c.r() as f32 + dst.0 * k, c.g() as f32 + dst.1 * k, c.b() as f32 + dst.2 * k)
     }
 
-    /// The VM's differential plane (L9.224): the green, magenta and cyan
+    /// The VM's differential plane: the green, magenta and cyan
     /// fills at 50/255 stacked over white, last → first.
     #[test]
     fn alpha_stacks_as_gdiplus() {

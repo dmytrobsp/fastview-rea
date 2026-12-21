@@ -1,8 +1,8 @@
 //! The frame's minimum size on every resize, not only a drag of its edge.
 //! The original's frame passes WM_WINDOWPOSCHANGING to DefWindowProc, which
-//! asks WM_GETMINMAXINFO (`0x4728a0`) and grows a smaller size to the
+//! asks WM_GETMINMAXINFO and grows a smaller size to the
 //! minimum: a SetWindowPos, Snap or a program asking 640 × 500 gets the
-//! minimum (VM, L9.393). winit answers that message itself and applies its
+//! minimum. winit answers that message itself and applies its
 //! minimum only to a drag, so the main window is subclassed here.
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};

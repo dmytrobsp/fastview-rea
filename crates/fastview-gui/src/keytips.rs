@@ -1,6 +1,6 @@
 //! Keytips (F10), kept for the File menu and the print preview only (design §2; keytips for the ribbon's other
 //! buttons are a later issue, their letters Latin-only). The state machine follows MFC's `CMFCRibbonBar` keyboard
-//! navigation as the original gets it (ledger L9.90): the File button «F» opens the application menu, whose items
+//! navigation as the original gets it: the File button «F» opens the application menu, whose items
 //! take Latin letters read from the language files (`keytip-menu-*`; typed keys are Latin whatever the layout,
 //! `0x100add31`) and Print «P» / «W»; a letter runs its row's command as a click does — and ours adds «More» «X» with
 //! its «About» «B» (#318). In the print preview F10 shows the preview's own keytips at once.
@@ -54,7 +54,7 @@ pub fn tip_origin(target: Target, r: Rect, size: Vec2) -> Pos2 {
         // A text-only menu row: at its left, centred on its middle (ours).
         Target::Recent(_) | Target::About => Pos2::new(r.left() + 4.0, cy - half(size.y)),
         // The preview's large buttons: centred across, on the bottom edge;
-        // the two small ones at their left + 10 on the top edge (VM).
+        // the two small ones at their left + 10 on the top edge.
         Target::Preview(c) => {
             use crate::print_ui::PreviewCmd as P;
             match c {
