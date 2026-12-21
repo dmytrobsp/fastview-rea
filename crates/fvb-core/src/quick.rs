@@ -1,12 +1,11 @@
-//! "Быстрый анализ" — the quick-analysis property sheet
-//! (`CQAnPropSheet`) is a *channel
+//! «Швидкий аналіз» — the quick-analysis property sheet is a *channel
 //! generator*: the active tab turns its controls into a list of computed
 //! channels (name + formula in the formula language), plus which of them to
 //! toggle on the vector / circle diagrams, a vector-diagram angle reference
-//! and (Iдиф, Iторм) pairs for the differential diagram. The channels are then
+//! and (Iдиф, Iгальм) pairs for the differential diagram. The channels are then
 //! appended and evaluated like any computed channel.
 //!
-//! Every formula comes from the «Добавить…» builder in its
+//! Every formula comes from the formula dialog's builder in its
 //! quick mode: `Fn: (a, b)`, a channel name quoted unless it
 //! is a letter and alphanumerics, a numeric field passed as typed ("," →
 //! "."; empty stays empty), and a channel of the same batch named as it
@@ -28,7 +27,7 @@ pub struct Generated {
     pub show_values: bool,
     /// Circle readout: 1 = Re ± jIm, 2 = |·|∠.
     pub circle_readout: Option<u8>,
-    /// (Iдиф, Iторм) channel pairs for the differential diagram.
+    /// (Iдиф, Iгальм) channel pairs for the differential diagram.
     pub dif_pairs: Vec<(String, String)>,
 }
 
@@ -75,10 +74,9 @@ pub struct Currents {
     pub calc_ib: bool,
 }
 
-/// Симметричные составляющие: with «Рассчитать Ib» Ib =
-/// form 401 (3Io absent → 0) and I1 / I2 = forms 800 / 801 naming it,
-/// no 3I0; else I1, I2, 3I0 = 403, 404, 402. Phase voltages U1, U2, 3U0 =
-/// 410, 411, 407; line voltages U1, U2 = 408, 409.
+/// «Симетричні складові»: with `calc_ib`, Ib = `Ib: (Ia, Ic, 0)` (3Io absent
+/// → 0) and I1 / I2 naming it, no 3I0; else I1, I2, 3I0 of the three
+/// currents. Phase voltages give U1, U2, 3U0; line voltages U1, U2.
 pub fn symmetric(i: Option<&Currents>, u: Option<&Voltages>, taken: &[String]) -> Generated {
     let mut g = Generated::default();
     if let Some(i) = i {
@@ -127,9 +125,9 @@ pub enum ZeroVoltage {
     Measured(String),
 }
 
-/// Нулевая последовательность: 3I0 = form 402 or 515
-/// `Chan: (…)`; 3U0 = 407, 517 `Uniik: (…)` or 516 `Chan: (…)`; with both,
-/// S0 = 518 `Mod:(Pf: (3I0, 3U0))[VA]` naming them as appended.
+/// «Нульова послідовність»: 3I0 = `3I0: (…)` or `Chan: (…)`; 3U0 =
+/// `3U0: (…)`, `Uniik: (…)` or `Chan: (…)`; with both,
+/// S0 = `Mod:(Pf: (3I0, 3U0))[VA]` naming them as appended.
 pub fn zero(i: Option<&ZeroCurrent>, u: Option<&ZeroVoltage>, taken: &[String]) -> Generated {
     let mut g = Generated::default();
     match i {
@@ -159,10 +157,10 @@ pub fn zero(i: Option<&ZeroCurrent>, u: Option<&ZeroVoltage>, taken: &[String]) 
     g
 }
 
-/// Междуфазные сопротивления: Ib = 401 when computed; phase
-/// voltages: Uab, Ubc, Uca = 449, 511, 512 and Z = 802 / 804, 803 / 513,
-/// 514 naming them as appended (never quoted: those fields are not channel
-/// fields); line voltages: Uca = 450 and Z = 806 / 805, 808 / 807, 514.
+/// «Міжфазні опори»: Ib = `Ib: (Ia, Ic, 0)` when computed; phase
+/// voltages: Uab, Ubc, Uca = `Ulf: (…)` and Zab, Zbc, Zca = `Mod:(Zl: (…))`
+/// naming them as appended (never quoted: those fields are not channel
+/// fields); line voltages: Uca = `Ull: (…)` and the same three Z.
 pub fn phase_phase(i: &Currents, u: &Voltages, itr: &str, taken: &[String]) -> Generated {
     let mut g = Generated::default();
     let (ia, ic) = (c(&i.ia), c(&i.ic));
@@ -200,16 +198,16 @@ pub fn phase_phase(i: &Currents, u: &Voltages, itr: &str, taken: &[String]) -> G
 /// Compensation parameters of the phase-impedance tab.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PhaseComp {
-    /// По удельным параметрам: R0 R1 Rm X0 X1 Xm.
+    /// «За питомими параметрами»: R0 R1 Rm X0 X1 Xm.
     PerUnit { r0: String, r1: String, rm: String, x0: String, x1: String, xm: String },
-    /// По коэффициентам компенсации: K0 Km Ф0 Фm.
+    /// «За коефіцієнтами компенсації»: K0 Km Ф0 Фm.
     Coefficients { k0: String, km: String, f0: String, fm: String },
 }
 
-/// Фазные сопротивления: 3I0 = 402, then Za, Zb, Zc = 519 /
-/// 544 / 545 `Mod:(Zf: (U, I, 3I0, 3Ion, R0, R1, Rm, X0, X1, Xm, Iтр))` or
-/// 546–548 `Mod:(Zk: (U, I, 3I0, 3Ion, K0, Km, Ф0, Фm, Iтр))`; 3Ion
-/// «Не учитывать» (empty here) → 0. The page has no «Рассчитать Ib».
+/// «Фазні опори»: 3I0 = `3I0: (…)`, then Za, Zb, Zc =
+/// `Mod:(Zf: (U, I, 3I0, 3Ion, R0, R1, Rm, X0, X1, Xm, Iтр))` or
+/// `Mod:(Zk: (U, I, 3I0, 3Ion, K0, Km, Ф0, Фm, Iтр))`; 3Ion
+/// «Не враховувати» (empty here) → 0. The page has no calculate-Ib option.
 pub fn phase_z(i: &Currents, u: [&str; 3], i0_parallel: &str, comp: &PhaseComp, itr: &str, taken: &[String]) -> Generated {
     let mut g = Generated::default();
     let ii = [c(&i.ia), c(&i.ib), c(&i.ic)];
@@ -258,15 +256,15 @@ pub enum GroupComp {
 /// Braking-current method.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Braking {
-    /// Полусумма модулей (default).
+    /// «Півсума модулів струмів» (default).
     Sum { k: String },
     /// Arms 1 and 2.
     Sub { k: String },
     Max,
 }
 
-/// One arm (плечо): its phase current channels, the reduction
-/// coefficients (the method is the page's), its group number and «Удалить
+/// One arm: its phase current channels, the reduction
+/// coefficients (the method is the page's), its group number and «Видалити
 /// I0».
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arm {
@@ -279,17 +277,18 @@ pub struct Arm {
     pub remove_i0: bool,
 }
 
-/// Дифференциальные токи, in the order of the sheet: every arm's
-/// reduced phase currents (forms 501–504, «Ia плечо k прив.»), then with
-/// three phases and a group method every arm's turned currents (505–507
-/// `Mod:(GrsPoslI?: …)` / 508, 520, 521 `Mod:(GrsTriangleI?: …)`,
-/// «Ia плечо k прив. пов.»), then per phase «Ia диф.» (522
-/// `Mod:(GrsSumCur: …)`), then per phase «Ia торм.» (523 / 524 / 525) over
+/// «Диференційні струми», in the order of the sheet: every arm's
+/// reduced phase currents (the arm-scaling forms, «Ia плече k прив.»), then with
+/// three phases and a group method every arm's turned currents
+/// (`Mod:(GrsPoslI?: …)` / `Mod:(GrsTriangleI?: …)`,
+/// «Ia плече k прив. пов.»), then per phase «Ia диф.»
+/// (`Mod:(GrsSumCur: …)`), then per phase «Ia гальм.» (`TormSubCur` /
+/// `TormMaxCur` / `TormSumCur`) over
 /// the 24 arm slots, unused ones 0. One phase is named «Ia».
 ///
 /// The channel names are text the program writes (design 6.4), so they are made in the interface language: `tr`
-/// makes the words `quick-name-arm` («плечо»), `quick-name-reduced` («прив.»), `quick-name-turned` («пов.»),
-/// `quick-name-diff` («диф.») and `quick-name-restraint` («торм.»).
+/// makes the words `quick-name-arm` («плече»), `quick-name-reduced` («прив.»), `quick-name-turned` («пов.»),
+/// `quick-name-diff` («диф.») and `quick-name-restraint` («гальм.»).
 pub fn differential(phases: usize, arms: &[Arm], group: &GroupComp, braking: &Braking, taken: &[String], tr: crate::Tr) -> Generated {
     let mut g = Generated::default();
     let letters: Vec<&str> = if phases == 3 { vec!["a", "b", "c"] } else { vec!["a"] };
@@ -506,11 +505,11 @@ pub fn evaluate_batch_late(
     Ok(added)
 }
 
-/// «Загрузить» of the formula editor: the text (already
+/// «Завантажити» of the formula editor: the text (already
 /// decoded with the record's code page) as `name,formula,` lines — tab,
 /// space, CR and LF skipped before each line, a line ending at CR or LF,
 /// the name up to the first comma, the formula the rest minus the line's
-/// last character (the trailing comma «Сохранить» writes). No validation.
+/// last character (the trailing comma «Зберегти» writes). No validation.
 pub fn parse_frm(text: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut rest = text;
@@ -534,7 +533,7 @@ pub fn parse_frm(text: &str) -> Vec<(String, String)> {
     }
 }
 
-/// «Сохранить»: one `name,formula,` line per entry, CR LF
+/// «Зберегти»: one `name,formula,` line per entry, CR LF
 /// (text mode; encoded CP1251 by the caller — the process locale).
 pub fn write_frm(rows: &[(String, String)]) -> String {
     rows.iter().map(|(n, f)| format!("{n},{f},\r\n")).collect()

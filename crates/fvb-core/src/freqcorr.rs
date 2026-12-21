@@ -1,5 +1,5 @@
 //! Correction of computed values by a measured frequency:
-//! «Частота для коррекции расчётных значений». With a
+//! «Частота для корекції розрахункових значень». With a
 //! frequency channel selected, the per-channel methods integrate over
 //! exactly `P` *measured* periods instead of `N = rate / f_nom` samples:
 //! the phasor / harmonic, rms, a0, and a
@@ -103,7 +103,7 @@ pub fn selected_extra(osc: &Oscillogram) -> Option<usize> {
 }
 
 /// The tail of the candidate refresh: a selection of 0 or past the list becomes 1 when
-/// there is a candidate (so «Не корректировать» does not survive a
+/// there is a candidate (so «Не коригувати» does not survive a
 /// rebuild); a negative one is kept.
 pub fn refresh_selection(osc: &mut Oscillogram) {
     let n = ordered(osc).len() as i32;

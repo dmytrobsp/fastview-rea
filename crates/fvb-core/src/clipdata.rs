@@ -1,5 +1,5 @@
 //! «CASTOR Clipboard Data» — the system-clipboard document
-//! of 57634 Копировать / 57637 Вставить.
+//! of the GUI's copy / paste (`Command::Copy` / `Command::Paste`).
 //!
 //! The text is the settings-tree XML ([`crate::settree::Node`]) without a
 //! declaration or BOM, CR LF line ends and one TAB per level: a `channels`
@@ -215,7 +215,7 @@ impl ClipRecord {
 }
 
 /// The record comment a paste writes: the document's own record as
-/// «Осциллограмма 1», the clipboard's as «Осциллограмма 2»; each side
+/// «Осцилограма 1», the clipboard's as «Осцилограма 2»; each side
 /// ends with a CR LF after its comment, an empty line between them (a merged record saved,
 /// its `.hdr` byte for byte). The words are text the program writes into the record, so they
 /// are the interface language's at this moment (design 6.4): `tr` makes `merge-header-title`, `-sources`, `-record`,

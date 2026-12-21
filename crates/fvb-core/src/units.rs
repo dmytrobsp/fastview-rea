@@ -2,7 +2,7 @@
 //! as written in the file becomes a canonical Latin base unit
 //! and a multiplier folded into the sample values,
 //! so «кА» is "A" ×1000. Every eligibility test (vector / circle diagrams,
-//! the «Каналы» dialog) and the SI-prefixed readouts work on the canonical
+//! the channel dialog) and the SI-prefixed readouts work on the canonical
 //! unit.
 //!
 //! CP1251 literals are compared case-sensitively against the unit

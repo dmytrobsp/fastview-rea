@@ -19,7 +19,7 @@ pub type Phasors = Vec<Complex64>;
 /// Samples per nominal period: `rate / trunc(f)`
 /// with unsigned integer division, from the record's integer
 /// working sample rate and nominal frequency. Never a measured frequency.
-/// A negative rate (an int typed into «Параметры осциллограммы») divides
+/// A negative rate (an int typed into «Параметри осцилограми») divides
 /// as its unsigned 32-bit pattern; a rate under f gives 0.
 pub fn samples_per_period(sample_rate: f64, line_freq: f64) -> Option<usize> {
     let (rate, f) = (sample_rate.trunc(), line_freq.trunc());
@@ -199,7 +199,7 @@ pub fn spectrum(samples: &[f64], i: usize, n: usize, periods: usize, k_max: usiz
     out
 }
 
-/// Fault (emergency, аварийная) component per sample: the
+/// Fault (emergency) component per sample: the
 /// RMS over one period of the one-period-lag second difference
 /// `d[s] = x[s] − 2·x[s−N] + x[s−2N]`, where terms with `s < 2N` count as 0:
 /// `sqrt(Σ d²) / sqrt(N)` over the N samples ending at `i`.

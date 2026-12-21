@@ -1,28 +1,28 @@
-//! Merging oscillograms («Объединение»): synchronising a pasted record against
+//! Merging oscillograms: synchronising a pasted record against
 //! the document (by start time, by the fault component,
 //! by the pre-fault mode) and resampling both onto one
-//! grid («Объединить»).
+//! grid («Об’єднати»).
 
 use crate::comtrade::{AnalogChannel, DigitalChannel, Oscillogram};
 use crate::signal::{fault_at, phasor_at};
 
-/// The outcome of a synchronisation, shown in the merge bar (219 is an
+/// The outcome of a synchronisation, shown in the merge bar (`NoOverlap` is an
 /// error box).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncMsg {
-    /// 3456
+    /// Synchronised.
     Done,
-    /// 219
+    /// The records do not overlap in time.
     NoOverlap,
-    /// 3260
+    /// The red visor within 3 periods of the record's start.
     CursorBefore3Periods,
-    /// 3259
+    /// The red visor within 1.5 periods of the record's start.
     CursorBefore15Periods,
-    /// 3162
+    /// The visor outside the record.
     CursorOutside,
-    /// 3507
+    /// No normal-to-fault transition at the visor.
     NoTransition,
-    /// 3305
+    /// A non-stationary section.
     Unstable,
 }
 
@@ -148,7 +148,7 @@ fn median(v: &[f64]) -> f64 {
     s[lo..=hi].iter().sum::<f64>() / (hi - lo + 1) as f64
 }
 
-/// Method 2 «По доаварийному режиму»: align the
+/// Method 2 «За доаварійним режимом»: align the
 /// fundamental's phase in the pre-fault state around the cursor. Coarse
 /// Δ = t₁(c) − t₂(c₂); in [c − N₁, c + N₁) (to the last sample near the
 /// end) the one-period window whose amplitude product |P₁|·|P₂| (P₂ at the
@@ -223,7 +223,7 @@ pub fn sync_by_prefault(c1: &SyncChan, c2: &SyncChan, cur1: usize, cur2: i64, f_
     Ok((delta - median(&diffs) / (f_net * 360.0), msg))
 }
 
-/// «Объединить»: the common rate, the highest one rounded to a multiple of
+/// «Об’єднати»: the common rate, the highest one rounded to a multiple of
 /// the network frequency.
 pub fn merged_rate(rates: &[f64], f_net: f64) -> f64 {
     let r = rates.iter().cloned().fold(0.0, f64::max);
@@ -347,7 +347,7 @@ pub struct Pasted {
     pub pad: f64,
 }
 
-/// «Объединить»: every channel on one uniform grid at the
+/// «Об’єднати»: every channel on one uniform grid at the
 /// merged rate R. With the pasted record `offset` seconds after the
 /// document, the later side is padded at its front with ceil(r·|offset|)
 /// zero samples at its own rate r and shifted by −(1/R − |fmod(offset,
@@ -372,7 +372,7 @@ pub fn merge(base: &Oscillogram, pasted: &[Pasted], offset: f64, base_pads: &[f6
 /// R is the
 /// highest of them, the front pad is ceil(rate·|offset|) and the back pad
 /// counted in the channel's own periods; so a record whose rate was changed
-/// in «Параметры файла» after a merge merges again at its channels' rates,
+/// in «Параметри файлу» after a merge merges again at its channels' rates,
 /// not at the record's new one.
 pub fn merge_with(base: &Oscillogram, pasted: &[Pasted], offset: f64, base_pads: &[f64], dig_pads: &[bool], formula_rates: &[f64]) -> Oscillogram {
     let t0 = base.time.first().copied().unwrap_or(0.0);
@@ -688,7 +688,7 @@ mod tests {
         ch.samples = vec![5.0; 100];
         let times: Vec<f64> = (0..100).map(|k| k as f64 * 0.0008).collect();
         let pasted = |rate: f64| [Pasted { channel: Ok(ch.clone()), times: times.clone(), rate, pad: 0.0 }];
-        // The record's rate changed in «Параметры файла» (the integer rate only):
+        // The record's rate changed in «Параметри файлу» (the integer rate only):
         // the channels without an own rate follow it.
         assert_eq!(base.sample_rate, 1250.0);
         base.set_rate_r(1450.0);

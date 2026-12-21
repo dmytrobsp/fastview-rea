@@ -162,7 +162,7 @@ impl ExprError {
 /// as the message box shows it: "<formula>: <message>", except
 /// [`ExprError::ArgCount`] / [`ExprError::NeedsChannel`], built as "<message>: '<formula>'",
 /// and [`ExprError::BadChannelName`], the bare message (the resolver throws it with
-/// no text; «Быстрый анализ»
+/// no text; «Швидкий аналіз»
 /// with a formula on a name the record no longer has).
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub struct FormulaError {
@@ -536,7 +536,7 @@ pub fn formula_unit(src: &str, chans: &dyn Channels) -> String {
 /// as the tokenizer passes it to the resolver (lower-cased) — written as
 /// `"new"`; everything else is kept as typed. The scan is the
 /// tokenizer's (functions, numbers, `[...]`, quoted and bare names); a
-/// formula it rejects comes back unchanged. A reference follows its channel across «Кодировка».
+/// formula it rejects comes back unchanged. A reference follows its channel across an encoding change.
 pub fn rename_channel_refs(src: &str, rename: &dyn Fn(&str) -> Option<String>) -> String {
     // The lower-cased text as the tokenizer scans it, with each of its
     // char boundaries' place in `src`.

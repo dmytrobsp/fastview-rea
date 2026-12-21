@@ -664,7 +664,7 @@ pub fn write_frequency_chart(sec: &mut SetNode, c: &FrequencyChart) {
 }
 
 /// `View` (read at the view's initial update; written by the zoom
-/// 32800–32803, ruler / grid and 33007 handlers):
+/// (`ZoomX` / `ZoomY`), ruler / grid and time-of-day ruler handlers):
 /// XScale (default 2 × fit), RulerState (1 = ms), YAnalogSize (93), Sells
 /// (grid, 1).
 #[derive(Debug, Clone, PartialEq)]

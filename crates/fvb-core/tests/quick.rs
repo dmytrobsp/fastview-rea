@@ -37,8 +37,8 @@ fn symmetric_channels() {
     assert_eq!(names(&g), ["I1", "I2", "3I0", "U1", "U2", "3U0"]);
     assert_eq!(g.channels[0].1, "I1: (Ia, Ib, Ic)");
     assert_eq!(g.channels[5].1, "3U0: (Ua, Ub, Uc)");
-    // Computing Ib: form 401, then I1 / I2 name it as it will be appended —
-    // the record has an «Ib», so "Ib_2" (forms 800 / 801); no 3I0.
+    // Computing Ib: `Ib: (…)`, then I1 / I2 name it as it will be appended —
+    // the record has an «Ib», so "Ib_2"; no 3I0.
     let g = symmetric(Some(&cur(true)), None, &t);
     assert_eq!(names(&g), ["Ib", "I1", "I2"]);
     assert_eq!(g.channels[0].1, "Ib: (Ia, Ic, 0)");
@@ -120,7 +120,7 @@ fn differential_currents() {
     let arms = [arm("Ia", "Ib", "Ic"), arm("Ib", "Ic", "Ia")];
     let g = differential(3, &arms, &GroupComp::None, &Braking::Sum { k: "0.5".into() }, &taken(), &tr);
     assert_eq!(g.dif_pairs[0], ("Ia диф.".into(), "Ia торм.".into()));
-    // Every reduction, then every диф., then every торм.
+    // Every reduction, then every differential, then every restraint current.
     assert_eq!(
         names(&g),
         ["Ia плечо 1 прив.", "Ib плечо 1 прив.", "Ic плечо 1 прив.", "Ia плечо 2 прив.", "Ib плечо 2 прив.", "Ic плечо 2 прив.", "Ia диф.", "Ib диф.", "Ic диф.", "Ia торм.", "Ib торм.", "Ic торм."]

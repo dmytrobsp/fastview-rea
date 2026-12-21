@@ -1,4 +1,4 @@
-//! «Добавить новую формулу» — the formula dialog (`AddFormulaDlg`, opened by «Добавить» of the formula-editor page).
+//! «Додати нову формулу» — the formula dialog (`AddFormulaDlg`, opened by «Додати» of the formula-editor page).
 //! A tree of templates on the left; selecting an
 //! item replaces the child form
 //! (`FormulaWnd`) hosted in the placeholder with the dialog named by the
@@ -15,11 +15,11 @@ use std::collections::BTreeMap;
 
 pub use crate::Tr;
 
-/// Message 396 (an empty name or one not starting with a letter), as the key of its text.
+/// The message for an empty name or one not starting with a letter, as the key of its text.
 pub const MSG_BAD_NAME: &str = "formula-msg-bad-name";
-/// Message 473 (the name of a record channel or of another formula), as the key of its text.
+/// The message for the name of a record channel or of another formula, as the key of its text.
 pub const MSG_NAME_TAKEN: &str = "formula-msg-name-taken";
-/// The text of DIALOG 488 («Частоты»), the form without fields, as the key of its text.
+/// The text of a form without fields (the «Частоти» form), as the key of its text.
 pub const NO_PARAMS: &str = "formula-no-params";
 
 /// The entries of a channel list that are not channels (they were texts compared as strings; now a type). A list item
@@ -161,8 +161,8 @@ pub mod id {
     pub const DROP_I0: u16 = 0x87f;
 }
 
-/// The 24 current lists I1…I24 of the differential-current forms
-/// (`DAT_004c2ef0`): I1 = 0x7e0, I2 = 0x7df, I3…I24 = 0x7e1…0x7f6.
+/// The 24 current lists I1…I24 of the differential-current forms:
+/// I1 = 0x7e0, I2 = 0x7df, I3…I24 = 0x7e1…0x7f6.
 pub const CURRENTS24: [u16; 24] = {
     let mut a = [0u16; 24];
     a[0] = 0x7e0;
@@ -186,7 +186,7 @@ use Node::{Group, Leaf};
 
 const P_Q_S_PHASE: &[Node] = &[Leaf("ftree-active-p", 413), Leaf("ftree-reactive-q", 415), Leaf("ftree-apparent-s", 414)];
 
-/// The tree as it is inserted (labels from the string table;
+/// The tree as it is inserted (labels from our message keys;
 /// every group is inserted expanded, TVIS_EXPANDED).
 pub const TREE: &[Node] = &[
     Leaf("ftree-formula", FREE_FORMULA),
@@ -592,9 +592,9 @@ pub fn build(dialog: u16, values: &Values, tr: Tr) -> Option<String> {
 /// Why OK keeps the dialog open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NameError {
-    /// Message 396: empty, or not starting with a letter.
+    /// Empty, or not starting with a letter ([`MSG_BAD_NAME`]).
     Bad,
-    /// Message 473: taken by a record channel or another formula.
+    /// Taken by a record channel or another formula ([`MSG_NAME_TAKEN`]).
     Taken,
 }
 
@@ -609,14 +609,14 @@ impl NameError {
 }
 
 /// The DDX rule of the name control: an empty text or one
-/// starting with a digit fails (396, then `CDataExchange::Fail`).
+/// starting with a digit fails (the bad-name message, then `CDataExchange::Fail`).
 pub fn ddx_name_ok(text: &str) -> bool {
     !text.chars().next().is_none_or(|c| c.is_ascii_digit())
 }
 
 /// The OK-time name check: the DDX rule (empty or a leading
-/// digit → 396), then the name rule (leading non-letter → 396; equal, case
-/// sensitively, to a record channel or another formula → 473).
+/// digit → `Bad`), then the name rule (leading non-letter → `Bad`; equal, case
+/// sensitively, to a record channel or another formula → `Taken`).
 pub fn check_name(name: &str, taken: &[&str]) -> Result<(), NameError> {
     if !name.chars().next().is_some_and(char::is_alphabetic) {
         return Err(NameError::Bad);
@@ -627,7 +627,7 @@ pub fn check_name(name: &str, taken: &[&str]) -> Result<(), NameError> {
     Ok(())
 }
 
-/// The name «Добавить» proposes: `base` (the interface language's «Канал») and a number one more than
+/// The name «Додати» proposes: `base` (the interface language's «Канал») and a number one more than
 /// the largest trailing number of the existing formula names (at least 1).
 pub fn default_name(existing: &[&str], base: &str) -> String {
     let next = existing
@@ -745,10 +745,10 @@ mod tests {
         assert_eq!(init(400)[&id::FORMULA], "Ia + Ib");
         let v = init(529);
         assert_eq!((v[&id::UA].as_str(), v[&id::IA].as_str()), ("Ua", "Ia"));
-        // No 3I0 / 3I0n channel: the list stays on «Не учитывать».
+        // No 3I0 / 3I0n channel: the list stays on «Не враховувати».
         assert_eq!((v[&id::I0].as_str(), v[&id::I0N].as_str()), (Sentinel::NotCounted.value(), Sentinel::NotCounted.value()));
         assert_eq!((v[&id::R0].as_str(), v[&id::RM].as_str(), v[&id::ITR].as_str()), ("1.", "0.", "0.25"));
-        // A missing default channel inserts «Канал отсутствует».
+        // A missing default channel inserts «Канал відсутній».
         let (items, sel) = channel_items(kind(id::UAB), &chans());
         assert_eq!((items[0].as_str(), sel, items.len()), (Sentinel::NoChannel.value(), 0, 7));
         // Case-insensitive lookup; no default → first channel.

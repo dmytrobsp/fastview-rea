@@ -98,7 +98,7 @@ fn candidates_selection_and_gate() {
     let sys = comtrade::parse(&CFG.replacen("2,Ub,B,,V,", "2,Ub,B,system,V,", 1), DAT).unwrap();
     assert_eq!(freqcorr::candidates(&sys), [1]);
 
-    // «Не корректировать» survives until the next rebuild.
+    // «Не коригувати» survives until the next rebuild.
     let mut off = rec.clone();
     off.freq_sel = 0;
     assert!(freqcorr::of(&off).is_none());
