@@ -33,7 +33,7 @@
 # the bar is read from the 7 columns about x (V) or 7 rows about y (H), limited to the gray lines (R = G = B, 96
 # to 242) around the held point, as the longest run of at least 10 dark (160 or less) lines, logged whenever it
 # changes as "t_ms first last" (pixels along the bar, in screen coordinates), sampled every ~5 ms; the first line
-# says "pixels", then "before ..." and "after ...". With a window bar of another range (the original) it reports
+# says "pixels", then "before ..." and "after ...". With a window bar of another range it reports
 # "no bar with range N" and holds nothing. The button is always released.
 # Logs next to itself.
 param([Parameter(Mandatory)][string]$Exe, [string]$Open = '', [string]$ArgLine = '', [string]$Keys = '', [int]$WaitSec = 6, [string]$Shot = '', [switch]$Leave, [switch]$Soft, [string]$SoftLog = '')
@@ -156,7 +156,7 @@ public static class In {
     for (IntPtr c = GetWindow(h, 5); c != IntPtr.Zero; c = GetWindow(c, 2)) { IntPtr r = BarWindow(c, bar, max); if (r != IntPtr.Zero) return r; }
     return IntPtr.Zero;
   }
-  // Whether h or a window under it has a scroll bar of that kind (range > 0): the original's views do, ours draws its own.
+  // Whether h or a window under it has a scroll bar of that kind (range > 0): a native window's does, ours draws its own.
   public static bool HasBar(IntPtr h, int bar) {
     var si = new SCROLLINFO(); si.cbSize = (uint)Marshal.SizeOf(typeof(SCROLLINFO)); si.fMask = 0x1F;
     if (GetScrollInfo(h, bar, ref si) && si.nMax > si.nMin) return true;
