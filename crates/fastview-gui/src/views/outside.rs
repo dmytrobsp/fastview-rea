@@ -1379,6 +1379,12 @@ pub fn dialog_owner(active: isize) -> isize {
     win::dialog_owner(active)
 }
 
+/// The outside window that viewport `vp` draws (its handle), if it is one (a popup menu's work area, #436).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn viewport_window(vp: egui::ViewportId) -> Option<isize> {
+    win::viewport_window(vp)
+}
+
 #[cfg(windows)]
 mod win {
     //! The Win32 side: finding an outside window (a full window, not owned by the main one, #423), its title bar,
@@ -1622,6 +1628,10 @@ mod win {
         } else {
             active
         }
+    }
+
+    pub fn viewport_window(vp: egui::ViewportId) -> Option<isize> {
+        WINS.with(|w| w.borrow().iter().find(|(t, _)| super::viewport_id(*t) == vp).map(|(_, h)| *h))
     }
 
     pub fn take_events() -> Vec<(u64, Ev)> {
@@ -2263,6 +2273,9 @@ mod win {
     }
     pub fn dialog_owner(active: isize) -> isize {
         active
+    }
+    pub fn viewport_window(_: egui::ViewportId) -> Option<isize> {
+        None
     }
     pub fn take_events() -> Vec<(u64, Ev)> {
         Vec::new()

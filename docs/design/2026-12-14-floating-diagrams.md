@@ -163,7 +163,7 @@ window of its own, and several diagrams of each type at once (#156, filed 2026-1
   the child's input, with the root's shortcut state. egui-winit's Copy / Paste events in the child are routed the same
   way. The main window's key corrections (`winkeys`) are not reused: the child's pass applies its own.
 - **Menus (decision 7).** A diagram's context menu opened in an outside window is drawn in that window's pass, in its
-  coordinates.
+  coordinates, and kept inside the work area of the monitor that window is on, at that window's scale (#436).
 - **Dialogs (decision 6).** A diagram's dialogs open in the main window.
 - **Per-window lists.** Every per-frame list (`pane_canvas`, `drop_targets`, `pane_tab_rects`, `pane_grid`,
   `canvas_memo`, `dock_rects`, the copy-focus match, the drag cursor) is kept per viewport. A press in the main
