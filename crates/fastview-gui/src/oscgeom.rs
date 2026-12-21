@@ -19,7 +19,7 @@ pub const Y_ANALOG_DEFAULT: f32 = 93.0;
 pub fn ruler_h() -> f32 {
     crate::dpi::zs(30.0)
 }
-/// Extra height of the difference band (33033) above the ruler.
+/// Extra height of the difference band (`MenuCmd::DiffBand`) above the ruler.
 pub fn diff_band_h() -> f32 {
     crate::dpi::zs(45.0)
 }
@@ -193,7 +193,7 @@ pub fn sample_at(x: f32, first: usize, f: f64, left: f32) -> i64 {
     (f64::from(x - left) / (px_per_sample() * f) + first as f64 + 0.5).floor() as i64
 }
 
-/// Ctrl+wheel up (32802): `f ×2` while below 1.0, anchored on a визир:
+/// Ctrl+wheel up (`Command::ZoomX(true)`): `f ×2` while below 1.0, anchored on a visor:
 /// `first' = c − (c − first)/2`.
 pub fn zoom_in(f: f64, first: usize, anchor: Option<usize>) -> (f64, usize) {
     if f >= 1.0 {
@@ -207,7 +207,7 @@ pub fn zoom_in(f: f64, first: usize, anchor: Option<usize>) -> (f64, usize) {
     (f * 2.0, first)
 }
 
-/// Ctrl+wheel down (32803): `f ÷2`, not below the fit scale:
+/// Ctrl+wheel down (`Command::ZoomX(false)`): `f ÷2`, not below the fit scale:
 /// `first' = 2·first − c`.
 pub fn zoom_out(f: f64, fit: f64, first: usize, anchor: Option<usize>) -> (f64, usize) {
     if f / 2.0 < fit {
@@ -220,7 +220,7 @@ pub fn zoom_out(f: f64, fit: f64, first: usize, anchor: Option<usize>) -> (f64, 
     (f / 2.0, first)
 }
 
-/// Alt+wheel (32800 / 32801): the analog lane height ×1.3 (below 500) or
+/// Alt+wheel (`Command::ZoomY`): the analog lane height ×1.3 (below 500) or
 /// ÷1.3 (above 70), rounded.
 pub fn lane_zoom(y: f32, grow: bool) -> f32 {
     if grow && y < 500.0 {
@@ -465,7 +465,7 @@ pub fn time_of_day_text(x: f64) -> String {
 /// A ruler label: time `t` (seconds) and sample `k`, both relative to the
 /// trigger, in the ruler unit; the unit follows every label
 /// (design §3.4, "value unit" under each major tick). `start_tod` = the record's start time of day for
-/// «Абсолютное время», which has no unit.
+/// «Абсолютний час», which has no unit.
 pub fn ruler_label(unit: TimeUnit, t: f64, k: i64, start_tod: f64) -> String {
     let (text, suffix) = match unit {
         TimeUnit::Micro => (group_thousands(micros(t)), format!(" {}", crate::i18n::tr("unit-us"))),
@@ -765,9 +765,9 @@ mod level_tests {
     }
 }
 
-/// A vertical визир's x relative to the view's left edge: the sample is looked up among the drawn columns
+/// A vertical visor's x relative to the view's left edge: the sample is looked up among the drawn columns
 /// — offsets 1..=M at `trunc(o·k)` when k = 25·f ≥ 0.5, else the decimated
-/// columns 1..P−1 — and found at `leftW + xrel`. A визир outside the drawn columns goes to
+/// columns 1..P−1 — and found at `leftW + xrel`. A visor outside the drawn columns goes to
 /// `leftW + trunc((s − first)·k)` (on `first`: `leftW`, the plot's first
 /// column; left of it, left of `leftW`; past the drawn columns, beyond the
 /// plot's edge), so a line is never drawn where the status bar does not say
@@ -802,7 +802,7 @@ pub fn vizir_x(s: usize, first: usize, n: usize, f: f64, left_w: f32, w: f32) ->
     }
 }
 
-/// One В label to draw: which визир's colour, its text, its centre x
+/// One В label to draw: which visor's colour, its text, its centre x
 /// (relative to the view's left edge).
 #[derive(Debug, Clone, PartialEq)]
 pub struct VizLabel {
@@ -811,7 +811,7 @@ pub struct VizLabel {
     pub x: f32,
 }
 
-/// The В label row: shown визиры left of the plot
+/// The В label row: shown visors left of the plot
 /// clamp to leftW + 2 + 13·n, past the right edge to W − 5 − 13·n (n per
 /// side, in order В1 В2 В3 — the step is sideways); unclamped labels on the
 /// plot closer than half their widths merge with one space — «В1 В2 [В3]»,
@@ -905,7 +905,7 @@ mod vizir_tests {
         // В1 apart: «В2 В3» in В2's colour.
         let l = vizir_labels([(true, 300.0), (true, 600.0), (true, 604.0)], 150.0, 1000.0, &w);
         assert_eq!(l.iter().map(|v| v.text.as_str()).collect::<Vec<_>>(), ["В1", "В2 В3"]);
-        // Hidden визиры take no part.
+        // Hidden visors take no part.
         assert!(vizir_labels([(false, 500.0), (false, 0.0), (false, 0.0)], 150.0, 1000.0, &w).is_empty());
     }
 
@@ -934,8 +934,8 @@ pub fn drawn_last(len: usize, first: usize, f: f64, plot_w: f32, ratio: f64) -> 
 }
 
 /// The painters' scale of a channel with an own rate: the record's integer rate ÷ the channel's own
-/// rate, 1 when it has none. After «Объединить» and a rate change in
-/// «Параметры файла» (which sets only the record's) it is not 1: the analog
+/// rate, 1 when it has none. After «Об’єднати» and a rate change in
+/// «Параметри файлу…» (which sets only the record's) it is not 1: the analog
 /// painters visit ⌈W/(25f·ratio)⌉ samples — a lane of a record whose rate
 /// was raised stops short of the right edge — and a digital lane's base bar
 /// is ratio times as long.
@@ -1299,7 +1299,7 @@ impl PastedTimes<'_> {
         val(j) + (val(i) - val(j)) * frac
     }
 
-    /// A per-index statistic (СКЗ, A1) of a pasted channel at record sample `k`: R(j) + (R(j) − R(i))·frac — the
+    /// A per-index statistic (RMS, A1) of a pasted channel at record sample `k`: R(j) + (R(j) − R(i))·frac — the
     /// interpolation mirrored (a quirk kept on purpose: the statistics readouts of a pasted channel use it).
     pub fn stat_at(&self, k: usize, n: usize, r: &dyn Fn(usize) -> f64) -> f64 {
         if n == 0 {
@@ -1430,7 +1430,7 @@ mod draw_tests {
         // Before the paste: the line through own samples 0 and 1 extended
         // backwards (the scan starts at own index 1).
         assert_eq!((at(0), at(1)), (0.0, 0.5));
-        // СКЗ / A1: R(j) + (R(j) − R(i))·frac, the mirrored interpolation.
+        // RMS / A1: R(j) + (R(j) − R(i))·frac, the mirrored interpolation.
         let r = |m: usize| [10.0, 20.0, 30.0, 40.0, 50.0][m.min(4)];
         // k = 5: t = 1500 µs between own samples 1 and 2.
         assert_eq!(p.stat_at(5, 5, &r), 20.0 + (20.0 - 30.0) * 0.5);

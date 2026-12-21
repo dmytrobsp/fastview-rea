@@ -2,7 +2,7 @@
 //! the circle / differential plane's zoom-pan state and scale,
 //! the characteristic palette, diagram eligibility
 //! by unit, the context-menu contents
-//! (MENU 387 / 388 / 355 / 351) and the vector / frequency layout rules.
+//! (circle / differential / vector / frequency) and the vector / frequency layout rules.
 //! Painting lives in `diagram_ui.rs`.
 
 use crate::i18n::tr;
@@ -44,9 +44,9 @@ pub const CHAR_PALETTE: [[(u8, u8, u8); 4]; 9] = [
 pub const FILL_ALPHA: u8 = 50;
 
 /// A channel pair of the circle diagram (R | X) or of the
-/// differential diagram (Iдиф | Iторм, kept in the order its texts
+/// differential diagram (Iдиф | Iгальм, kept in the order its texts
 /// show them): two channel names and the «enabled» flag
-/// toggled from the Каналы submenu.
+/// toggled from the «Канали» submenu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChanPair {
     pub a: String,
@@ -72,20 +72,20 @@ impl ChanPair {
 
 // ---- eligibility by unit -------------------------------------------------
 
-/// Vector diagram (CMDUI 32850 and the pane's channel list): units
+/// Vector diagram (the channel menu's vector item's enable rule and the pane's channel list): units
 /// "A", "V", «ном» (a formula's unit is now spelled "nom", the old spelling still counts) or none.
 pub fn vector_unit_ok(unit: &str) -> bool {
     // not translated: the unit spellings a record or formula carries
     ["A", "V"].iter().any(|u| unit.eq_ignore_ascii_case(u)) || matches!(unit.to_lowercase().as_str(), "ном" | "nom") || unit.is_empty()
 }
 
-/// Circle-diagram flag of the oscillogram's channel menu (CMDUI 32851):
+/// Circle-diagram flag of the oscillogram's channel menu (its enable rule):
 /// "Ohm", "W", "VA" or "var".
 pub fn circle_flag_unit_ok(unit: &str) -> bool {
     ["Ohm", "W", "VA", "var"].iter().any(|u| unit.eq_ignore_ascii_case(u))
 }
 
-/// The circle pane's channel list, «Показать все» and the attach-time clear:
+/// The circle pane's channel list, «Показати всі» and the attach-time clear:
 /// "Ohm" or "VA" only.
 pub fn circle_pane_unit_ok(unit: &str) -> bool {
     ["Ohm", "VA"].iter().any(|u| unit.eq_ignore_ascii_case(u))
@@ -698,41 +698,41 @@ pub fn freq_x_label(hz: f64) -> String {
 
 // ---- context menus --------------------------------------------------------
 
-/// A command of a diagram window; each variant's doc gives its menu command id.
+/// A command of a diagram window; each variant's doc gives its menu item or toolbar button.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DiagCmd {
-    /// 33027 «Создать»: the pair dialog 554.
+    /// «Створити»: the pair dialog (`PairDialog`).
     CreatePairs,
-    /// 32845 / 32846 «Показать все» / «Скрыть все».
+    /// «Показати всі» / «Приховати всі».
     ShowAll(bool),
-    /// 35000 + i: toggle channel i's diagram flag (analog then computed).
+    /// Toggle channel i's diagram flag (analog then computed).
     ToggleChan(usize),
-    /// 35000 + nCh + j (circle) / 35000 + j (differential): toggle pair j.
+    /// Toggle pair j (circle: after the channels; differential: the only items).
     TogglePair(usize),
-    /// 32865 / 33016 «Отображать характеристики возврата».
+    /// «Відображати характеристики повернення» (menu or toolbar).
     ShowReset,
-    /// 32843 / 33015 «Диапазон между визирами».
+    /// «Діапазон між візирами» (menu or toolbar).
     BetweenCursors,
-    /// 33008 / 33017 (1), 33009 / 33018 (2): readout mode, the checked one
-    /// returning to 0; 33028 on the differential diagram toggles.
+    /// Readout mode 1 or 2 (menu or toolbar), the checked one
+    /// returning to 0; the differential diagram's one item toggles.
     Readout(u8),
-    /// 32864 / 33019 «Перезагрузить базы характеристик».
+    /// «Перезавантажити бази характеристик» (menu or toolbar).
     Reload,
-    /// 33020 / 33021 zoom ×1.5 / ×⅔.
+    /// Toolbar: zoom ×1.5 / ×⅔.
     Zoom(bool),
-    /// 33022..33025: (x axis, delta) — ↑ oy −2, ↓ oy +2, ← ox −2, → ox +2.
+    /// Toolbar: (x axis, delta) — ↑ oy −2, ↓ oy +2, ← ox −2, → ox +2.
     Pan(bool, i32),
-    /// 33014 / 33010: pop the Каналы submenu at the pointer.
+    /// Toolbar: pop the «Канали» submenu at the pointer.
     ChannelsMenu,
-    /// 33011: pop the Отсчет углов submenu at the pointer.
+    /// Toolbar: pop the «Відлік кутів» submenu at the pointer.
     AngleMenu,
-    /// 36000 «Абсолютный угол» (None) / 36001 + i: the angle reference.
+    /// «Абсолютний кут» (None) or a channel: the angle reference.
     AngleRef(Option<String>),
-    /// 32844 / 33012 «Показывать значения» (vector).
+    /// «Показувати значення» (vector; menu or toolbar).
     ShowValues,
-    /// 32842 / 33013 «Только направление».
+    /// «Лише напрямок» (menu or toolbar).
     DirectionOnly,
-    /// 32863 «Настройки» (frequency): DIALOG 353.
+    /// «Налаштування» (frequency): the frequency settings dialog (`FreqDialog`).
     FreqSettings,
     /// The visors the diagram reads (#156, decision 16): the record's, a visor or a pair.
     Visor(crate::diaginst::VisorChoice),
@@ -758,8 +758,8 @@ fn check(label: impl Into<String>, on: bool, cmd: DiagCmd) -> Entry<DiagCmd> {
     Entry::item(label, true, Mark::Check(on), cmd)
 }
 
-/// The Каналы submenu of MENU 387: Создать, Показать все,
-/// Скрыть все, ─, then each eligible (Ohm / VA) channel inserted at position
+/// The circle menu's «Канали» submenu: «Створити», «Показати всі»,
+/// «Приховати всі», ─, then each eligible (Ohm / VA) channel inserted at position
 /// `i + 3` and each R | X pair at `nCh + 4 + j` — positions past the end
 /// append, as `InsertMenu(MF_BYPOSITION)` does.
 pub fn circle_channels_menu(doc_open: bool, chans: &[MenuChan], n_ch: usize, pairs: &[ChanPair]) -> Vec<Entry<DiagCmd>> {
@@ -778,7 +778,7 @@ pub fn circle_channels_menu(doc_open: bool, chans: &[MenuChan], n_ch: usize, pai
     m
 }
 
-/// The Каналы submenu of MENU 388: the Iдиф | Iторм pairs (35000 + j)
+/// The differential menu's «Канали» submenu: the Iдиф | Iгальм pairs
 /// inserted at position 4 + j, after the separator.
 pub fn diff_channels_menu(doc_open: bool, pairs: &[ChanPair]) -> Vec<Entry<DiagCmd>> {
     let mut m = vec![
@@ -793,7 +793,7 @@ pub fn diff_channels_menu(doc_open: bool, pairs: &[ChanPair]) -> Vec<Entry<DiagC
     m
 }
 
-/// MENU 387 (circle) or 388 (differential) in resource order.
+/// The circle or differential diagram's menu, in order.
 pub fn plane_menu(diff: bool, channels: Vec<Entry<DiagCmd>>, show_reset: bool, between: bool, readout: u8) -> Vec<Entry<DiagCmd>> {
     let mut m = vec![
         Entry::sub(tr("diag-channels"), channels),
@@ -812,7 +812,7 @@ pub fn plane_menu(diff: bool, channels: Vec<Entry<DiagCmd>>, show_reset: bool, b
     m
 }
 
-/// The Каналы submenu of MENU 355 / 351: Показать все, Скрыть все, ─ and the
+/// The vector / frequency menu's «Канали» submenu: «Показати всі», «Приховати всі», ─ and the
 /// listed channels inserted at position `3 + i`, after the separator
 /// (a skipped channel leaves no hole).
 pub fn simple_channels_menu(chans: &[MenuChan]) -> Vec<Entry<DiagCmd>> {
@@ -827,8 +827,8 @@ pub fn simple_channels_menu(chans: &[MenuChan]) -> Vec<Entry<DiagCmd>> {
     m
 }
 
-/// «Отсчет углов» (MENU 355): Абсолютный угол (36000), ─, then the
-/// vector-flagged channels (36001 + i) as a radio group.
+/// «Відлік кутів» (vector menu): «Абсолютний кут», ─, then the
+/// vector-flagged channels as a radio group.
 pub fn angle_menu(flagged: &[String], current: Option<&str>) -> Vec<Entry<DiagCmd>> {
     let mut m = vec![
         Entry::item(tr("diag-abs-angle"), true, Mark::Radio(current.is_none()), DiagCmd::AngleRef(None)),
@@ -840,7 +840,7 @@ pub fn angle_menu(flagged: &[String], current: Option<&str>) -> Vec<Entry<DiagCm
     m
 }
 
-/// MENU 355 with «Углы в радианах» (32841) removed at run time.
+/// The vector diagram's menu, without the angles-in-radians item.
 pub fn vector_menu(channels: Vec<Entry<DiagCmd>>, angles: Vec<Entry<DiagCmd>>, show_values: bool, dir_only: bool) -> Vec<Entry<DiagCmd>> {
     vec![
         Entry::sub(tr("diag-channels"), channels),
@@ -852,7 +852,7 @@ pub fn vector_menu(channels: Vec<Entry<DiagCmd>>, angles: Vec<Entry<DiagCmd>>, s
     ]
 }
 
-/// MENU 351 (frequency).
+/// The frequency diagram's menu.
 pub fn freq_menu(channels: Vec<Entry<DiagCmd>>) -> Vec<Entry<DiagCmd>> {
     vec![Entry::sub(tr("diag-channels"), channels), Entry::Sep, Entry::item(tr("diag-settings"), true, Mark::None, DiagCmd::FreqSettings)]
 }
@@ -1371,7 +1371,7 @@ mod tests {
         assert_eq!(labels(&m)[4], "Показувати значення");
         let v = vector_menu(vec![], angle_menu(&["Ua".into()], Some("Ua")), true, false);
         assert_eq!(labels(&v), ["Канали ▸", "─", "Відлік кутів ▸", "─", "Показувати значення", "Лише напрямок"]);
-        assert!(!labels(&v).iter().any(|l| l.contains("радиан")), "32841 removed");
+        assert!(!labels(&v).iter().any(|l| l.contains("радиан")), "no radians item");
     }
 
     /// The frequency geometry on screen: a 600×200 client, 3 channels, 10 harmonics.

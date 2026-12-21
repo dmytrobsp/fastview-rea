@@ -2,7 +2,7 @@
 //! (`fvb_core::recset` holds the file format).
 //!
 //! Read (from the `.cfg` / `.cff` loaders): the tree replaces
-//! the document's, then comments (unless loading settings by 32860),
+//! the document's, then comments (unless loading settings by `Command::LoadSettings`),
 //! `Oscillogram` (rate, code page — a stored one wins over the guess), every
 //! channel's section, the formula channels, the diagram pairs; the
 //! diagram windows and the view read their own sections (`Circle Chart`,
@@ -187,7 +187,7 @@ pub(crate) fn is_formula(c: &crate::app::Computed) -> bool {
 }
 
 /// The commands whose handlers call `SetModifiedFlag` even when the state
-/// ends up as it was (toggles, the zoom commands, 32860).
+/// ends up as it was (toggles, the zoom commands, `Command::LoadSettings`).
 /// Everything else that changes saved state is caught by the change
 /// detector.
 pub fn marks_modified(cmd: &Command) -> bool {
@@ -281,7 +281,7 @@ impl Doc {
     /// each key follows its channel, a new one keyed by
     /// its own name. Called before the channels move.
     pub fn move_appended_keys(&mut self, at_a: usize, nb: usize, at_d: usize, nd: usize) {
-        // The names' bytes kept by «Кодировка» move alike (a new name's are
+        // The names' bytes kept by «Кодування» move alike (a new name's are
         // its text shown in the record's code page taken back to the bytes
         // as read, `recdlg::shown_bytes_of`).
         if self.name_raw.len() == 2 + nb + nd {
@@ -324,7 +324,7 @@ impl Doc {
     }
 
     /// The names as read, taken from the names shown now when none were
-    /// kept yet (no «Кодировка» so far: they are the file's, in the
+    /// kept yet (no «Кодування» so far: they are the file's, in the
     /// record's code page).
     pub fn ensure_name_raw(&mut self) {
         if !self.name_raw.is_empty() {
@@ -622,7 +622,7 @@ impl Doc {
     /// do not model, a stored `NetFreq`, …) are kept.
     fn merged_flags(t: &SetTree, key: &str, ours: u32, known: u32) -> u32 {
         // Without a stored word the constructor's 0xE1: its
-        // СКЗ / A1 bits stay on a discrete channel, which nothing reads.
+        // RMS / A1 bits stay on a discrete channel, which nothing reads.
         let old = t.section(key).and_then(|s| s.attrs.get("ShowFlags")).map_or(0xE1, |v| recset::wtoi(v) as u32);
         ours | (old & !known)
     }
@@ -637,7 +637,7 @@ impl Doc {
 
     /// The settings save minus the serialisation: update the tree in place from the
     /// document. `print` = the change detector's variant (visibility, which
-    /// 32845–32848 change without marking the document, and pending
+    /// the discrete show / hide commands change without marking the document, and pending
     /// channels left out).
     pub fn store_settings(&self, t: &mut SetTree, print: bool) {
         // Sections and subtrees the readers get or create
@@ -743,7 +743,7 @@ impl Doc {
             }
         }
         let o = t.section_mut("Oscillogram");
-        // The stored value as loaded while «Кодировка» was not used since
+        // The stored value as loaded while «Кодування» was not used since
         // (written back as it is).
         o.set_int("Codepage", self.cp_raw.unwrap_or_else(|| cp_code(self.codepage)));
         // CASTOR's own key (#325): UTF-8 / KOI8-R, which 0 / 1 cannot say, in a key of their own beside the number (the
@@ -758,8 +758,8 @@ impl Doc {
         // The record's sample rate, `%i`.
         o.set_int("DiscretisationFrequensy", self.osc.rate_r as i32);
         let pairs = |v: &[crate::diagram::ChanPair]| -> Vec<PairRec> { v.iter().map(|p| PairRec { a: p.a.clone(), b: p.b.clone(), visible: p.on }).collect() };
-        // The file holds (Iторм `BrakeCurr`, Iдиф `DiffCurr`); the
-        // document's differential pairs are (Iдиф, Iторм).
+        // The file holds (Iгальм `BrakeCurr`, Iдиф `DiffCurr`); the
+        // document's differential pairs are (Iдиф, Iгальм).
         let swapped = |v: &[crate::diagram::ChanPair]| -> Vec<PairRec> { v.iter().map(|p| PairRec { a: p.b.clone(), b: p.a.clone(), visible: p.on }).collect() };
         recset::write_pairs(t.section_mut("Diff Chart"), recset::DIFF_KEYS, &swapped(&self.dif_pairs));
         recset::write_pairs(t.section_mut("Circle Chart"), recset::CIRCLE_KEYS, &pairs(&self.rx_pairs));
@@ -858,7 +858,7 @@ impl Doc {
         if !from_command {
             if let Some(c) = d.set.tree.section("Comments") {
                 comment_recs = Some(recset::read_comments(c));
-                // The record comment edited by 32805.
+                // The record comment edited by `Command::HdrComment`.
                 if let Some(u) = c.attrs.get("UserData") {
                     d.hdr = Some(u.clone());
                 }
@@ -871,7 +871,7 @@ impl Doc {
         // frequency track not rebuilt.
         d.osc.rate_r = f64::from(osc.get_int("DiscretisationFrequensy", d.osc.rate_r as i32));
         // They are deleted one by one by name, which
-        // sweeps the review list (32860; at an open there are none yet).
+        // sweeps the review list (`Command::LoadSettings`; at an open there are none yet).
         if d.computed.iter().any(is_formula) {
             d.removing_channels(|d| d.computed.retain(|c| !is_formula(c)));
             d.selection.retain(|k| !matches!(k, ChanKey::Computed(_)));
@@ -956,7 +956,7 @@ impl Doc {
         let pairs = |c: Option<&SetNode>, keys| -> Vec<crate::diagram::ChanPair> {
             c.map(|c| recset::read_pairs(c, keys)).unwrap_or_default().into_iter().map(|p| crate::diagram::ChanPair { a: p.a, b: p.b, on: p.visible }).collect()
         };
-        // (Iторм, Iдиф) in the file → our (Iдиф, Iторм).
+        // (Iгальм, Iдиф) in the file → our (Iдиф, Iгальм).
         d.dif_pairs = pairs(d.set.tree.section("Diff Chart"), recset::DIFF_KEYS).into_iter().map(|p| crate::diagram::ChanPair { a: p.b, b: p.a, on: p.on }).collect();
         d.rx_pairs = pairs(d.set.tree.section("Circle Chart"), recset::CIRCLE_KEYS);
         if let Some(x) = recset::read_view(d.set.tree.section("View")).xscale.filter(|f| *f > 0.0 && *f <= 1.0) {
@@ -1048,7 +1048,7 @@ impl Doc {
         let pass = self.settings_read(false);
         // The one build, with the `.set`'s flags, modes, ratios and rate in place, counted (#32, #289).
         self.recompute_signals_counted(prog);
-        // After «Отмена» the document is thrown away: no formula batch for it.
+        // After a cancelled open the document is thrown away: no formula batch for it.
         if prog.is_some_and(|p| p.cancelled()) {
             return;
         }
@@ -1066,7 +1066,7 @@ impl Doc {
 
 impl App {
     /// Read the settings for document `di`; `from_command` =
-    /// 32860 (comments are not re-read).
+    /// `Command::LoadSettings` (comments are not re-read).
     /// (An open reads them on the loader's thread, [`Doc::finish_open`].)
     pub fn apply_record_settings(&mut self, di: usize, from_command: bool) {
         let Some(d) = self.docs.get_mut(di) else { return };
@@ -1079,7 +1079,7 @@ impl App {
         self.setfile.sync = None;
     }
 
-    /// 32860 «Загрузка настроек...»: pick a `.set`, read it
+    /// «Налаштування з файлу…»: pick a `.set`, read it
     /// without the comments, mark modified, refresh.
     pub fn load_settings_command(&mut self) {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
@@ -1152,13 +1152,13 @@ impl App {
         Ok(())
     }
 
-    /// The file Сохранить writes onto: the document's own when it has one the
+    /// The file `Command::Save` writes onto: the document's own when it has one the
     /// save dispatcher knows.
     pub fn save_path_of(&self, ai: usize) -> Option<std::path::PathBuf> {
         self.docs.get(ai)?.path.clone().filter(|p| save_kind(p).is_some())
     }
 
-    /// Сохранить (57603, `DoFileSave`) onto the document's own file; false
+    /// `Command::Save` (`DoFileSave`) onto the document's own file; false
     /// when it has none (that asks for one: [`App::save_doc_then`]).
     pub fn save_active(&mut self) -> bool {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return false };
@@ -1175,7 +1175,7 @@ impl App {
         }
     }
 
-    /// Сохранить for document `ai` onto its own file (it has one: [`App::save_path_of`]).
+    /// Save for document `ai` onto its own file (it has one: [`App::save_path_of`]).
     pub(crate) fn save_active_at(&mut self, ai: usize) -> bool {
         match self.save_path_of(ai) {
             Some(p) => self.report_save(ai, &p),
@@ -1183,7 +1183,7 @@ impl App {
         }
     }
 
-    /// Сохранить for document `ai`: onto its own file, else Save As; `then`
+    /// Save for document `ai`: onto its own file, else Save As; `then`
     /// runs with whether it was saved — at once, or once the file dialog
     /// (outside the frame, [`crate::sysdlg`]) has answered.
     pub fn save_doc_then(&mut self, ctx: &egui::Context, ai: usize, then: impl FnOnce(&mut App, &egui::Context, bool) + 'static) {
@@ -1196,7 +1196,7 @@ impl App {
         }
     }
 
-    /// Сохранить как (57604): the file dialog, then `OnSaveDocument`.
+    /// `Command::SaveAs`: the file dialog, then `OnSaveDocument`.
     pub fn save_active_as(&mut self) {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else {
             self.status = crate::i18n::tr("status-no-record-save");
@@ -1401,7 +1401,7 @@ impl App {
         self.setfile.watched = Some((serial, self.docs[ai].generation()));
     }
 
-    /// Закрыть / the tab's ✕ (`OnCloseDocument` after `SaveModified`).
+    /// «Закрити» / the tab's ✕ (`OnCloseDocument` after `SaveModified`).
     pub fn request_close(&mut self, i: usize) {
         if self.docs.get(i).is_some_and(|d| needs_save_prompt(d)) {
             self.setfile.prompt = Some(SavePrompt { doc: i, exit: false });
@@ -1411,7 +1411,7 @@ impl App {
     }
 
     /// The window's close button: one question per modified document
-    /// (`SaveAllModified`); «Отмена» keeps the program open.
+    /// (`SaveAllModified`); «Скасувати» keeps the program open.
     pub fn handle_exit_request(&mut self, ctx: &egui::Context) {
         // The restored rect, kept while the frame is maximised.
         if let Some(r) = ctx.input(|i| {
@@ -1457,8 +1457,8 @@ impl App {
         self.setfile.prompt = Some(SavePrompt { doc, exit: true });
     }
 
-    /// The answer to the question: Some(true) Да, Some(false) Нет, None
-    /// Отмена.
+    /// The answer to the question: Some(true) Yes, Some(false) No, None
+    /// Cancel.
     pub fn answer_save_prompt(&mut self, ctx: &egui::Context, answer: Option<bool>) {
         let Some(p) = self.setfile.prompt.take() else { return };
         // By serial: documents may close while a Save As dialog is up (an index would outlive it).
@@ -1481,7 +1481,7 @@ impl App {
         }
     }
 
-    /// MFC's question (`AFX_IDP_ASK_TO_SAVE`, Да / Нет / Отмена).
+    /// MFC's question (`AFX_IDP_ASK_TO_SAVE`, Yes / No / Cancel).
     pub fn save_prompt_window(&mut self, ctx: &egui::Context) {
         let Some(p) = self.setfile.prompt else { return };
         let Some(d) = self.docs.get(p.doc) else {
@@ -1590,8 +1590,8 @@ mod tests {
                     app.docs[di].selection = [ChanKey::Analog(0)].into();
                     app.paste_channels_for_merge();
                 }
-                // Quick analysis, «Симметричные составляющие»: Ia / Ib / Ic =
-                // the first three analog channels, voltages «Отключить».
+                // Quick analysis, «Симетричні складові»: Ia / Ib / Ic =
+                // the first three analog channels, voltages «Відключити».
                 "symm" => {
                     app.dispatch(crate::app::Command::QuickAnalysis);
                     app.analysis_tab = crate::app::AnalysisTab::Symmetric;
@@ -1752,7 +1752,7 @@ mod tests {
     /// A `.set` written up to 0.7.3 names its
     /// block with the library's old «<line> - » prefix, which the bundled
     /// library dropped in 0.8.0: the block whose name is the saved name's
-    /// part after its first « - » is taken, with the saved уставки, and the
+    /// part after its first « - » is taken, with the saved settings, and the
     /// document stays unmodified until a block save writes the new name.
     #[test]
     fn a_block_saved_under_the_old_prefixed_name_still_loads() {
@@ -1773,7 +1773,7 @@ mod tests {
         let ch = &blk.characteristics[ci];
         let p = ch.parameters[0].name.clone();
         let value = "12.345";
-        assert_ne!(ch.default_settings().get(&p).map(String::as_str), Some(value), "a non-default уставка");
+        assert_ne!(ch.default_settings().get(&p).map(String::as_str), Some(value), "a non-default setting");
         let old_name = format!("XYZ - {}", blk.id);
         let mut tree = recset::SetTree::default();
         recset::write_block(tree.section_mut("Circle Chart"), &old_name, &[(ch.id.clone(), true, vec![(p.clone(), value.to_string())])]);
@@ -1783,17 +1783,17 @@ mod tests {
         assert_eq!(
             (app.plane(PaneId::CIRCLE).library.blocks[app.plane(PaneId::CIRCLE).block_idx].name.as_str(), app.plane(PaneId::CIRCLE).block_text.as_deref()),
             (blk.name.as_str(), None),
-            "the block, not «Нет» with the old name"
+            "the block, not «Немає» with the old name"
         );
-        assert_eq!(app.plane(PaneId::CIRCLE).chars[&(bi, ci)].settings[&p], value, "the saved уставка");
+        assert_eq!(app.plane(PaneId::CIRCLE).chars[&(bi, ci)].settings[&p], value, "the saved setting");
         assert!(!app.docs[di].set.modified, "loading changes nothing");
-        // A block save (any edit, or the «Тип блока» click) writes the new name and keeps the уставка.
+        // A block save (any edit, or the «Тип блоку» click) writes the new name and keeps the setting.
         app.save_block(PaneId::CIRCLE);
         let sec = app.docs[di].set.tree.section("Circle Chart").unwrap();
         assert_eq!(sec.get_str("SelectedBlock", ""), blk.id);
         let saved = recset::saved_char(Some(sec), &ch.id).and_then(|c| c.child(&p)).map(|n| n.get_str("value", ""));
         assert_eq!(saved.as_deref(), Some(value));
-        // A name matching nothing, prefixed or not, stays «Нет» with its text.
+        // A name matching nothing, prefixed or not, stays «Немає» with its text.
         app.docs[di].set.tree.section_mut("Circle Chart").set_str("SelectedBlock", "XYZ - Нет такого");
         app.refresh_blocks();
         assert_eq!((app.plane(PaneId::CIRCLE).block_idx, app.plane(PaneId::CIRCLE).block_text.as_deref()), (0, Some("XYZ - Нет такого")));
@@ -1872,7 +1872,7 @@ mod tests {
         assert!(n >= 3 && app.docs[di].computed.len() == 1, "{n} channels and a formula channel");
         // Its copy takes nothing: the formula channel is not a lane to move.
         app.docs[di].selection = [ChanKey::Computed(0)].into();
-        assert!(!app.active_doc().unwrap().can_copy(), "«Копировать» is disabled for it");
+        assert!(!app.active_doc().unwrap().can_copy(), "Copy is disabled for it");
         app.copy_channels_for_merge();
         assert_eq!(app.status, "Не вибрано канали для копіювання.");
         assert_eq!(app.docs[di].file_record().1.analog, Vec::<usize>::new(), "no lane, the plain numbering");
@@ -2118,7 +2118,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// #256 review I1: the formula editor lists the definition's name; «Рассчитать» and leaving the page add no
+    /// #256 review I1: the formula editor lists the definition's name; «Розрахувати» and leaving the page add no
     /// channel and no definition.
     #[test]
     fn the_formula_editor_lists_the_definition_not_the_alias() {
@@ -2149,8 +2149,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// #256 review I3: «Каналы» reads «<alias> (X)» for the aliased formula channel and refuses another channel's
-    /// rename to X (the definition's name counts as the channel's name in the renames' comparison).
+    /// #256 review I3: the channel dialog reads «<alias> (X)» for the aliased formula channel and refuses another
+    /// channel's rename to X (the definition's name counts as the channel's name in the renames' comparison).
     #[test]
     fn an_aliased_formula_channel_shows_its_definition_name_and_guards_it() {
         let dir = temp_dir("fmalias_names");
@@ -2612,8 +2612,8 @@ mod tests {
         assert!(text.starts_with("<?xml version=\"1.0\" encoding=\"utf-16\"?>\r\n<settings>\r\n"), "{text}");
         assert!(text.contains("<category Channel0=\"X,Ua+Ub\" name=\"CalculatedChannels\"/>"), "{text}");
         assert!(text.contains("name=\"Uc\"") && text.contains("AliasName=\"Uc'\""), "{text}");
-        // A differential pair (Iдиф Ia, Iторм Ib) is stored as
-        // BrakeCurr = Iторм, DiffCurr = Iдиф.
+        // A differential pair (Iдиф Ia, Iгальм Ib) is stored as
+        // BrakeCurr = Iгальм, DiffCurr = Iдиф.
         assert!(text.contains("BrakeCurr=\"Ib\" DiffCurr=\"Ia\""), "{text}");
         let vec_shown = app.insts[PaneId::VECTOR].opts.vec_show_values;
 
@@ -2663,7 +2663,7 @@ mod tests {
         let cfg = write_record(&dir);
         let mut app = App::new();
         let di = open(&mut app, &cfg);
-        // Discrete visibility (32845–32848) does not mark the document.
+        // Discrete visibility (`Command::SetHidden`) does not mark the document.
         app.dispatch(Command::SetHidden(crate::lanecmd::HideKind::Digital, true));
         app.track_settings();
         assert!(!app.docs[di].set.modified);
@@ -2678,18 +2678,18 @@ mod tests {
         app.docs[di].comments.push(Comment::new(CommentKind::Moment { pos: 5 }));
         app.track_settings();
         assert!(app.docs[di].set.modified);
-        // Closing a modified document asks; «Нет» closes without writing.
+        // Closing a modified document asks; No closes without writing.
         let ctx = egui::Context::default();
         app.dispatch(Command::CloseDoc(di));
         assert_eq!(app.setfile.prompt, Some(SavePrompt { doc: di, exit: false }));
         assert_eq!(app.docs.len(), 1);
         app.answer_save_prompt(&ctx, None);
-        assert_eq!(app.docs.len(), 1, "Отмена keeps it open");
+        assert_eq!(app.docs.len(), 1, "Cancel keeps it open");
         app.dispatch(Command::CloseDoc(di));
         app.answer_save_prompt(&ctx, Some(false));
         assert!(app.docs.is_empty());
         let saved = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
-        assert!(!saved.contains("Moment1"), "Нет writes nothing");
+        assert!(!saved.contains("Moment1"), "No writes nothing");
         // A document not read from a file starts clean and closes at once.
         let osc = fvb_core::comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap();
         app.add_doc(Doc::new(osc, "demo".into()));
@@ -2730,7 +2730,7 @@ mod tests {
         assert_eq!(d.comments, vec![Comment { kind: CommentKind::Moment { pos: 42 }, text: "пуск".into(), locked: false, hidden: true }]);
         assert!(!d.set.modified);
 
-        // 32860 reads another file without its comments and marks the
+        // `Command::LoadSettings` reads another file without its comments and marks the
         // document; the formula channels are replaced.
         let other = dir.join("other.set");
         let xml2 = "<settings><category name=\"CalculatedChannels\" Channel0=\"I0,Ia+Ib+Ic\"/>\
@@ -2864,8 +2864,8 @@ mod tests {
         assert_eq!(d.definition_pairs(), [("Ua_2".to_string(), "Ua*2".to_string())]);
     }
 
-    /// #31: «Загрузка настроек» (32860) empties the calculation manager's lists with the channels: a
-    /// row kept by kill-active and the list's order do not survive into the loaded file's channels.
+    /// #31: «Налаштування з файлу…» (`Command::LoadSettings`) empties the calculation manager's lists with the
+    /// channels: a row kept by kill-active and the list's order do not survive into the loaded file's channels.
     #[test]
     fn loading_settings_clears_the_kept_rows() {
         let dir = temp_dir("loadclear");

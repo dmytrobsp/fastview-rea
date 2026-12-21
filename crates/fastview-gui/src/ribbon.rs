@@ -1826,7 +1826,7 @@ mod tests {
             assert_eq!(b.view, crate::diagram::PlaneView { initial_pending: kind == Pane::Differential, ..Default::default() }, "{kind:?}: default view");
             assert_eq!(b.visor, crate::diaginst::VisorChoice::Follow, "{kind:?}");
             assert_ne!(a.opts, b.opts, "{kind:?}: the first was changed");
-            assert_eq!(b.chars.as_ref().map(|c| (c.block_idx, c.chars.len(), c.selected_char)), a.chars.as_ref().map(|_| (0, 0, None)), "{kind:?}: «Нет» and no state");
+            assert_eq!(b.chars.as_ref().map(|c| (c.block_idx, c.chars.len(), c.selected_char)), a.chars.as_ref().map(|_| (0, 0, None)), "{kind:?}: «Немає» and no state");
             let shown = app.shown(copy).unwrap();
             let d = app.active_doc().unwrap();
             assert!(d.chans.len() > 1);

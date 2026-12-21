@@ -1,8 +1,8 @@
-//! «Редактор формул» (DIALOG 340): the
-//! last page of «Быстрый анализ». It edits a copy of the record's formula
-//! list (made when the page opens) — but deleting rows, «Удалить все» and «Загрузить»
-//! remove the record's channels at once, and «Отмена» undoes nothing.
-//! «Рассчитать» with this page active applies the list: a
+//! «Редактор формул»: the
+//! last page of «Швидкий аналіз». It edits a copy of the record's formula
+//! list (made when the page opens) — but deleting rows, «Видалити все» and «Завантажити»
+//! remove the record's channels at once, and «Скасувати» undoes nothing.
+//! «Розрахувати» with this page active applies the list: a
 //! channel with the row's name is updated in place (flags and colour kept),
 //! a new name becomes a new channel after the analog ones.
 
@@ -133,7 +133,7 @@ impl App {
         self.fp_update();
     }
 
-    /// «Удалить»: no confirmation; the same index (or the new
+    /// «Видалити»: no confirmation; the same index (or the new
     /// last row) stays selected; the channel goes at once.
     pub fn fp_delete(&mut self) {
         let p = &mut self.formula_page;
@@ -144,7 +144,7 @@ impl App {
         self.fp_update();
     }
 
-    /// «Удалить все»: no confirmation.
+    /// «Видалити все»: no confirmation.
     pub fn fp_delete_all(&mut self) {
         self.formula_page.rows.clear();
         self.formula_page.selected = None;
@@ -152,7 +152,7 @@ impl App {
         self.fp_update();
     }
 
-    /// DIALOG 359's OK: the row appended and selected.
+    /// The add-formula dialog's OK (`AddFormulaDlg`): the row appended and selected.
     pub fn fp_add_row(&mut self, name: String, formula: String) {
         let p = &mut self.formula_page;
         p.rows.push((name, formula));
@@ -161,7 +161,7 @@ impl App {
         self.fp_update();
     }
 
-    /// «Загрузить»: the rows' channels are deleted from the
+    /// «Завантажити»: the rows' channels are deleted from the
     /// record first, then the list is the file's; the record is modified.
     pub fn fp_load_rows(&mut self, rows: Vec<(String, String)>) {
         let names: Vec<String> = self.formula_page.rows.iter().map(|r| r.0.clone()).collect();
@@ -176,7 +176,7 @@ impl App {
         p.dirty = true;
     }
 
-    /// «Рассчитать» on this page: each row in order — the
+    /// «Розрахувати» on this page: each row in order — the
     /// record's channel of that name (exact, else case-insensitive) gets the
     /// formula and is recomputed in place, a new name goes to the end of the
     /// analog-kind block. No diagram flags.
@@ -245,11 +245,11 @@ impl App {
         d.channels_changed();
     }
 
-    /// The page (DIALOG 340): the two-column list (25 % / 70 %, full-row
+    /// The page: the two-column list (25 % / 70 %, full-row
     /// selection, grid lines, no sorting), a double click on the selected
     /// row edits the cell under the pointer, and the seven buttons (never
     /// greyed).
-    /// DIALOG 340 «Редактор формул» on its 337 × 257 DLU template from the
+    /// «Редактор формул» on its 337 × 257 DLU template from the
     /// page's origin `o` (the list at 7, 7 — 316 × 203 — in a `border`
     /// frame, a 25 px header with `border` separators 2 px inside
     /// each column, columns 120 and 331 px, 17 px rows ruled in `sunken`
@@ -288,7 +288,7 @@ impl App {
         let mut pressed_outside = false;
         let rows_rect = Rect::from_min_max(egui::pos2(inner.left(), inner.top() + hdr_h), inner.max);
         // The list draws its selection only with the focus (no
-        // LVS_SHOWSELALWAYS): not under «Добавить новую формулу» or a
+        // LVS_SHOWSELALWAYS): not under «Додати нову формулу» or a
         // message box (e.g. «X1» unmarked behind the name-taken box).
         let list_focus = self.formula_dlg.is_none() && !crate::dialogs::under_message(ui.ctx());
         // A click below the rows clears the selection (as a ListView's does).
@@ -296,8 +296,8 @@ impl App {
         if blank.clicked() {
             self.formula_page.selected = None;
         }
-        // The list is the first tab stop (DIALOG 340's order: the list,
-        // «Загрузить», «Сохранить», «Добавить», «Удалить», ▲, ▼, «Удалить
+        // The list is the first tab stop (the template's order: the list,
+        // «Завантажити», «Зберегти», «Додати», «Видалити», ▲, ▼, «Видалити
         // все»).
         crate::dialogs::tab_index(ui, 0);
         crate::dialogs::tab_stop(ui, blank.id, crate::dialogs::StopKind::Other);
@@ -345,7 +345,7 @@ impl App {
         if self.formula_page.edit.is_some() && (pressed_outside || ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape))) {
             self.fp_commit_edit();
         }
-        // The buttons follow the list in its span (340 template, no WS_GROUP).
+        // The buttons follow the list in its span (the template, no WS_GROUP).
         crate::dialogs::group_continue(ui);
         crate::dialogs::tab_index(ui, 1);
         if win_button(ui, dlu(origin, 7, 218, 52, 14), &tr("formula-load"), false).clicked() {
@@ -393,7 +393,7 @@ impl App {
     }
 }
 
-/// ↑ 1018 / ↓ 1019: bitmap 475's icons 6 / 5 on a push
+/// ↑ / ↓: the move buttons' triangle icons on a push
 /// button — a flat `icon` triangle 9 px at the base and 5 rows tall,
 /// centred at +11, rows 9–13 of the 24 × 23 button.
 fn tri_button(ui: &mut egui::Ui, r: egui::Rect, up: bool) -> egui::Response {

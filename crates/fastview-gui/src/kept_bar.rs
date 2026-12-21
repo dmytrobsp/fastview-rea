@@ -79,7 +79,7 @@ impl H {
     }
 }
 
-/// «Параметры страницы» is the application's: no document is refreshed, OK or Cancel.
+/// «Параметри сторінки» is the application's: no document is refreshed, OK or Cancel.
 #[cfg(not(windows))]
 #[test]
 fn page_setup_keeps_the_position() {
@@ -117,7 +117,7 @@ fn page_setup_keeps_the_position() {
     assert!(h.kept(), "kept after the dialog");
 }
 
-/// «Настройки» (DIALOG 510): the application's settings, no refresh.
+/// «Налаштування програми»: the application's settings, no refresh.
 #[test]
 fn settings_keep_the_position() {
     for key in [Key::Escape, Key::Enter] {
@@ -131,7 +131,7 @@ fn settings_keep_the_position() {
     }
 }
 
-/// «Комментарии»: the `.set`'s text and the modified mark only.
+/// «Коментарі»: the `.set`'s text and the modified mark only.
 #[test]
 fn comments_keep_the_position() {
     let mut h = H::new();
@@ -150,7 +150,7 @@ fn comments_keep_the_position() {
     assert!(h.kept(), "OK: kept after the dialog");
 }
 
-/// The extras' «Роли каналов» window touches no view.
+/// The extras' «Ролі каналів Ua…Ic…» window touches no view.
 #[test]
 fn the_channel_roles_window_keeps_the_position() {
     let mut h = H::new();
@@ -161,25 +161,25 @@ fn the_channel_roles_window_keeps_the_position() {
     assert!(h.kept());
 }
 
-/// «Быстрый анализ»: UpdateAllViews only when the sheet is accepted.
+/// «Швидкий аналіз»: UpdateAllViews only when the sheet is accepted.
 #[test]
 fn quick_analysis_drops_the_position_only_when_accepted() {
     let mut h = H::new();
     h.open(Command::QuickAnalysis);
     assert!(h.app.quick_open, "the sheet is up");
     h.key(Key::Escape);
-    assert!(!h.app.quick_open && h.kept(), "Отмена: kept");
+    assert!(!h.app.quick_open && h.kept(), "«Скасувати»: kept");
     let mut h = H::new();
     h.open(Command::QuickAnalysis);
     h.app.quick_calc();
     assert!(!h.app.quick_open);
-    assert!(!h.kept(), "«Рассчитать»: dropped");
+    assert!(!h.kept(), "«Розрахувати»: dropped");
 }
 
-/// «Параметры файла»: the views are refreshed only for a new rate or a new correction.
+/// «Параметри файлу…»: the views are refreshed only for a new rate or a new correction.
 #[test]
 fn file_parameters_drop_the_position_with_a_change() {
-    // Esc and an unchanged «Закрыть».
+    // Esc and an unchanged «Закрити».
     for key in [Key::Escape, Key::Enter] {
         let mut h = H::new();
         h.open(Command::FileParams);
@@ -211,7 +211,7 @@ fn file_parameters_drop_the_position_with_a_change() {
     assert!(!h.kept(), "a new correction: dropped");
 }
 
-/// «Коэффициенты»: the handler's tail (recompute, UpdateAllViews, the bar update) runs whatever the
+/// «Коефіцієнти трансформації»: the handler's tail (recompute, UpdateAllViews, the bar update) runs whatever the
 /// dialog returned.
 #[test]
 fn coefficients_drop_the_position_when_the_dialog_closes() {
@@ -225,7 +225,7 @@ fn coefficients_drop_the_position_when_the_dialog_closes() {
     }
 }
 
-/// «Каналы» refreshes the views from inside: each click on a row, each header click and each rename.
+/// «Канали» refreshes the views from inside: each click on a row, each header click and each rename.
 #[test]
 fn channels_drop_the_position_at_the_first_click_inside() {
     fn cell(o: Pos2, row: Option<usize>, col: usize) -> Pos2 {

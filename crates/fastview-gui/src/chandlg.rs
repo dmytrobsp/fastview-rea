@@ -1,6 +1,6 @@
-//! The channel dialogs of the ribbon: «Каналы» (32862, DIALOG 463
-//! «Отображение каналов», `ChannelsDlg`) and «Коэффициенты» (32866, DIALOG
-//! 477 «Коэффициенты трансформации», `CoefDlg`).
+//! The channel dialogs of the ribbon: `Command::ChannelsDialog` («Відображення
+//! каналів», `ChannelsDlg`) and `Command::Coefficients` («Коефіцієнти
+//! трансформації», `CoefDlg`).
 
 use crate::app::{App, ChanKey, Doc};
 use crate::i18n::tr;
@@ -8,7 +8,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use std::collections::BTreeSet;
 
 // ---------------------------------------------------------------------------
-// DIALOG 463 «Отображение каналов»
+// The channel display dialog («Відображення каналів»)
 // ---------------------------------------------------------------------------
 
 /// Columns of the channel grid: 0 the name, 1–5 image columns.
@@ -19,7 +19,7 @@ pub const MSG_NAME_TAKEN: &str = "chan-name-taken";
 /// The message of a computed channel's rename (the key of its text; show it through `tr`).
 pub const MSG_NO_RENAME_COMPUTED: &str = "chan-no-rename-computed";
 
-/// State of the open «Каналы» dialog: the in-place rename edit, if any.
+/// State of the open channel display dialog: the in-place rename edit, if any.
 #[derive(Debug, Clone, Default)]
 pub struct ChannelsDlg {
     pub rename: Option<(ChanKey, String)>,
@@ -91,8 +91,8 @@ pub fn dlg_rows(doc: &Doc) -> Vec<DlgRow> {
 }
 
 /// A pair row's text: the stored first name « | » the second (" | ")
-/// — for a differential pair Iторм | Iдиф (the pair is stored as (Iдиф,
-/// Iторм), so the row shows it reversed).
+/// — for a differential pair Iгальм | Iдиф (the pair is stored as (Iдиф,
+/// Iгальм), so the row shows it reversed).
 pub fn pair_name(doc: &Doc, p: PairRow) -> String {
     match p {
         PairRow::Dif(i) => doc.dif_pairs.get(i).map(|q| format!("{} | {}", q.b, q.a)),
@@ -448,7 +448,7 @@ pub fn rename(doc: &mut Doc, key: ChanKey, name: &str) -> Result<(), &'static st
 }
 
 // ---------------------------------------------------------------------------
-// DIALOG 477 «Коэффициенты трансформации»
+// The transformation ratios dialog («Коефіцієнти трансформації»)
 // ---------------------------------------------------------------------------
 
 /// `_wtof`: the longest leading decimal number (after white space), 0 when
@@ -798,13 +798,13 @@ impl CoefDlg {
 const GREY: Color32 = crate::theme::MUTED;
 const SEL_BG: Color32 = crate::theme::CHECKED;
 
-/// Header glyph of an image column (bitmap 464 is not reproduced: our own
+/// Header glyph of an image column (no bitmap: our own
 /// marks for visible / frequency / vector / circle / digital).
 fn header_glyph(p: &egui::Painter, r: Rect, col: usize, c: Color32) {
     let m = r.center();
     let s = Stroke::new(1.3f32, c);
     match col {
-        // Column 1 is bitmap 464's image 0: a waveform (the oscillogram).
+        // Column 1 is a waveform (the oscillogram).
         1 => sine_glyph(p, m, c),
         2 => {
             for (k, h) in [5.0f32, 9.0, 3.0, 6.0].into_iter().enumerate() {
@@ -824,7 +824,7 @@ fn header_glyph(p: &egui::Painter, r: Rect, col: usize, c: Color32) {
         }
         _ => {
             // Column 5 is the differential pairs': a differential
-            // characteristic (bitmap 464's image 4) — axes, a flat start
+            // characteristic — axes, a flat start
             // and a rising slope.
             p.line_segment([m + Vec2::new(-7.0, 6.0), m + Vec2::new(7.0, 6.0)], s);
             p.line_segment([m + Vec2::new(-7.0, 6.0), m + Vec2::new(-7.0, -6.0)], s);
@@ -840,7 +840,7 @@ fn sine_glyph(p: &egui::Painter, m: Pos2, c: Color32) {
     p.add(egui::Shape::line(pts, Stroke::new(1.3f32, c)));
 }
 
-/// The row's image at x + 5 (bitmap 464's places): a channel 8 (a
+/// The row's image at x + 5, by its index: a channel 8 (a
 /// discrete one 9), a differential pair 4, an R/X pair 3 — our drawings.
 fn row_icon(p: &egui::Painter, r: Rect, image: u8, c: Color32) {
     let at = Rect::from_min_size(Pos2::new(r.left() + 5.0, r.center().y - 8.0), Vec2::splat(16.0));
@@ -887,7 +887,7 @@ impl App {
         }
     }
 
-    /// DIALOG 463: the channel grid.
+    /// The channel display dialog: the channel grid.
     pub fn channels_window(&mut self, ctx: &egui::Context) {
         let Some(mut st) = self.dlg.channels.take() else { return };
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
@@ -1095,7 +1095,7 @@ impl App {
         }
     }
 
-    /// DIALOG 477: the coefficient grid.
+    /// The transformation ratios dialog: the coefficient grid.
     pub fn coef_window(&mut self, ctx: &egui::Context) {
         let Some(mut st) = self.dlg.coef.take() else { return };
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
@@ -1137,7 +1137,7 @@ impl App {
                 // The 341 × 255 DLU client (512 × 414 px): the list at 7, 7
                 // (11, 11 px; 491 × 359 px) in a `border` frame,
                 // its 25 px header, 19 px rows ruled in `sunken`, columns 155 /
-                // 153 / 153 px; ОК and «Отмена» 110 × 23 px at (272, 380)
+                // 153 / 153 px; OK and Cancel 110 × 23 px at (272, 380)
                 // and (392, 380).
                 // At > 100 % in the larger font's base units, the rows and
                 // header from its height (+ 6, + 12).
@@ -1171,7 +1171,7 @@ impl App {
                 }
                 let rows = Rect::from_min_max(Pos2::new(inner.left(), hr.bottom()), inner.max);
                 // The list is the first tab stop (the template's order: the
-                // list, ОК, «Отмена»).
+                // list, OK, Cancel).
                 let list_id = egui::Id::new("fv_coef_list");
                 ui.interact(rows, list_id, Sense::click());
                 let list_focused = crate::dialogs::tab_stop(ui, list_id, crate::dialogs::StopKind::Other);
@@ -1321,7 +1321,7 @@ impl App {
                 }
                 let btn = |x: f32| crate::dialogs::dp(client, x, 380.0, 110.0, 23.0);
                 // No WS_GROUP on the buttons: with the control before them they make one span for the arrows
-                // (477: ↑ from ОК focuses the list).
+                // (↑ from OK focuses the list).
                 crate::dialogs::group_continue(ui);
                 if crate::dialogs::win_button(ui, btn(272.0), &tr("btn-ok"), true).clicked() {
                     result = Some(true);
@@ -1335,7 +1335,7 @@ impl App {
                 }
             });
         // OK with nothing edited ends as OnCancel: `apply` gives
-        // None, the same IDCANCEL as «Отмена», Esc and the caption's close
+        // None, the same IDCANCEL as Cancel, Esc and the caption's close
         // box (the dialog has no close handler of its own).
         let ok = match result {
             Some(true) => st.apply(&mut self.docs[ai]),
@@ -1490,7 +1490,7 @@ mod tests {
     }
 
     #[test]
-    fn rename_rules_397_398() {
+    fn rename_refuses_taken_names_and_computed_channels() {
         let mut d = demo_doc();
         d.computed.push(crate::app::Computed::new("X".into(), "Ua".into(), vec![], Color32::RED));
         assert_eq!(rename(&mut d, ChanKey::Computed(0), "Y"), Err(MSG_NO_RENAME_COMPUTED));
@@ -1547,7 +1547,7 @@ mod tests {
         assert_eq!(d.osc.analog[4].secondary, 0.0);
     }
 
-    /// DIALOG 463's pair rows: differential then R/X pairs
+    /// The channel display dialog's pair rows: differential then R/X pairs
     /// between the analog and the discrete channels, «b | a» / «a | b»;
     /// column 5 toggles a differential pair, column 4 an R/X one.
     #[test]
@@ -1627,7 +1627,7 @@ mod ui_tests {
             self.frame_mod(vec![ev(false)], modifiers);
         }
 
-        /// Where the «Каналы» grid is now (the window settles its size over
+        /// Where the channel grid is now (the window settles its size over
         /// the first frames).
         fn ch_origin(&self) -> Pos2 {
             self.app.dlg.channels.as_ref().and_then(|s| s.origin).expect("dialog drawn")
@@ -1710,7 +1710,7 @@ mod ui_tests {
         }
     }
 
-    /// Centre of cell (row, col) of the «Каналы» grid; row None = header.
+    /// Centre of cell (row, col) of the channel grid; row None = header.
     fn ch_cell(o: Pos2, row: Option<usize>, col: usize) -> Pos2 {
         let name_w = 172.0;
         let x = if col == 0 { 40.0 } else { name_w + 32.0 * (col - 1) as f32 + 16.0 };
@@ -1783,7 +1783,7 @@ mod ui_tests {
         assert_eq!(h.app.dlg.channels.as_ref().unwrap().rename.as_ref().map(|r| r.0), Some(ChanKey::Analog(1)));
     }
 
-    /// DIALOG 463 has no OK: Enter only commits a rename, Esc closes the
+    /// The channel display dialog has no OK: Enter only commits a rename, Esc closes the
     /// dialog and drops a running one.
     #[test]
     fn channels_enter_commits_esc_closes() {

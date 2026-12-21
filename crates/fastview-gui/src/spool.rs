@@ -113,7 +113,7 @@ impl Paper {
 
 /// The paper of `printer`. The page setup and preview work on the
 /// application's printer (the default DEVMODE, handed to the application's
-/// printer; the greyed «Размер» shows its form).
+/// printer; the greyed «Розмір:» shows its form).
 pub fn paper(printer: &str) -> Option<Paper> {
     #[cfg(test)]
     {
@@ -131,7 +131,7 @@ pub fn device(printer: &str, setup: &PageSetup) -> Device {
     imp::device(printer, setup).unwrap_or_else(|| Device::sheet(setup, PDF_DPI))
 }
 
-/// The print dialog's «Состояние», «Тип», «Место», «Комментарий» (the
+/// The print dialog's «Стан», «Тип:», «Розташування:», «Коментар:» (the
 /// common print dialog fills them from the spooler): CUPS's state,
 /// make and model, location and description.
 #[cfg(not(windows))]

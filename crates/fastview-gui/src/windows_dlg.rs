@@ -1,5 +1,5 @@
-//! MFC's «Окна» dialog (as `CMFCWindowsManagerDialog` lays it out): its list,
-//! its selection, its button states and their handlers. MFC adds the «&Окна...»
+//! MFC's «Вікна» dialog (as `CMFCWindowsManagerDialog` lays it out): its list,
+//! its selection, its button states and their handlers. MFC adds its Windows...
 //! item to a «Window» menu only, and the tabs' ▾ list shows none — so nothing
 //! in the program opens it; it is kept for the render harness.
 
@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 pub struct WindowsDlg {
     pub sel: BTreeSet<u64>,
     anchor: Option<u64>,
-    /// «Закрыть окна» under way: the windows still to close, in order.
+    /// «Закрити вікна» under way: the windows still to close, in order.
     pub closing: Vec<u64>,
     /// Refill and reselect once the closing is done.
     pub(crate) refresh: bool,
@@ -60,7 +60,7 @@ fn click(dlg: &mut WindowsDlg, rows: &[u64], at: u64, ctrl: bool, shift: bool) {
 }
 
 impl App {
-    // Not reachable from the program's UI (MFC adds «Окна...» to a
+    // Not reachable from the program's UI (MFC adds its Windows... item to a
     // «Window» menu only); kept for the render harness.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn open_windows_dialog(&mut self) {
@@ -108,7 +108,7 @@ impl App {
     pub fn windows_dialog(&mut self, ctx: &egui::Context) {
         let Some(mut dlg) = self.windows_dlg.take() else { return };
         // WM_CLOSE to each selected window, the last row
-        // first; each runs its own save question, «Отмена» keeps that one
+        // first; each runs its own save question, «Скасувати» keeps that one
         // and the next follows.
         if self.setfile.prompt.is_none() && !self.sysdlg_busy() {
             while !dlg.closing.is_empty() {
@@ -168,7 +168,7 @@ impl App {
                                     if r.clicked() {
                                         click(&mut dlg, &order, *s, ctrl, shift);
                                     }
-                                    // LBN_DBLCLK → Активировать.
+                                    // LBN_DBLCLK → «Активувати».
                                     if r.double_clicked() {
                                         dlg.sel = [*s].into();
                                         activate = true;
@@ -193,7 +193,7 @@ impl App {
                     });
                 });
             });
-        // Активировать is the default button.
+        // «Активувати» is the default button.
         if ctx.input(|i| i.key_pressed(egui::Key::Enter)) && b.activate && self.setfile.prompt.is_none() {
             activate = true;
         }
@@ -236,7 +236,7 @@ mod tests {
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.windows_dialog(ctx));
     }
 
-    /// «Закрыть окна» closes the selected windows one by one (a modified
+    /// «Закрити вікна» closes the selected windows one by one (a modified
     /// one asks first and waits for the answer), then the active one is
     /// selected; opening selects the active window.
     #[test]

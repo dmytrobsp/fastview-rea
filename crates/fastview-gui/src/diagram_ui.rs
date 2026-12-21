@@ -1,8 +1,8 @@
 //! The diagram windows painted and driven: the circle / differential plane
 //! (grid, characteristics, loci, legend, readout), the vector diagram,
-//! the frequency diagram, the vertical pane toolbars 550 / 552 /
-//! 553, the context menus 387 / 388 / 355 / 351, the pair dialog 554 and the
-//! frequency settings dialog 353. Painted with egui's painter: no free pan,
+//! the frequency diagram, the vertical pane toolbars,
+//! the context menus, the pair dialog and the
+//! frequency settings dialog. Painted with egui's painter: no free pan,
 //! box zoom or egui legend — only the plane's own (z, ox, oy) model.
 
 use crate::app::{App, ChanKey, Doc, Pane, PaneId};
@@ -37,7 +37,7 @@ impl Window {
 }
 
 /// Which menu is open: the whole context menu, or one submenu popped from
-/// a toolbar drop-down (33014 / 33010 Каналы, 33011 Отсчет углов).
+/// a toolbar drop-down («Канали», «Відлік кутів»).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuKind {
     Full,
@@ -119,7 +119,7 @@ impl PlaneGeom {
     }
 }
 
-/// DIALOG 554 (ChanPairDlg): the pair list being edited.
+/// The pair dialog: the pair list being edited.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PairDialog {
     /// The pane that opened it.
@@ -130,31 +130,31 @@ pub struct PairDialog {
     pub b: Option<String>,
     pub sel: Option<usize>,
     /// The list holds the focus: its selection `CHECKED` with `ACCENT` text, else `SUNKEN`
-    /// (LVS_SHOWSELALWAYS; also after «Добавить» / «Удалить»).
+    /// (LVS_SHOWSELALWAYS; also after «Додати» / «Видалити»).
     pub list_focus: bool,
 }
 
-/// DIALOG 353 «Настройки частотной диаграммы».
+/// The frequency settings dialog («Налаштування частотної діаграми»).
 #[derive(Debug, Clone, PartialEq)]
 pub struct FreqDialog {
     /// The pane that opened it.
     pub pane: PaneId,
     pub percent: bool,
     pub use_rms: bool,
-    /// The two int edits as typed (0x3fe NumHarmonics, 0x401 NumPeriods).
+    /// The two int edits as typed (harmonics, periods).
     pub harmonics: String,
     pub periods: String,
     /// The field a refused OK left the focus in (0 periods, 1 harmonics).
     pub fail: Option<u8>,
-    /// The enable state of 1026 / 1027 (the two «Нормализация» radios):
+    /// The enable state of the two «Нормалізація» radios:
     /// OnInitDialog disables them in absolute mode; every
-    /// click (nCode 0) sets them — and the frame 1061, which
-    /// looks the same either way — from 1023's check.
+    /// click (nCode 0) sets them — and their group frame, which
+    /// looks the same either way — from the percent radio's check.
     pub radios_on: bool,
 }
 
-/// DIALOG 353's exchange on OK: 0x401 (periods) an int in
-/// [1, N div (R div trunc f)], then 0x3fe (harmonics) an int in [1,
+/// The frequency settings dialog's exchange on OK: the periods an int in
+/// [1, N div (R div trunc f)], then the harmonics an int in [1,
 /// trunc(R/f · 0.5) · periods] — N the record's samples, R its sample rate, f
 /// the network frequency; the first failure shows its message
 /// (`diag-error-int` / `diag-error-int-range`) and the dialog stays.
@@ -360,7 +360,7 @@ struct DChan {
     color: Color32,
     analog: Option<usize>,
     computed: Option<usize>,
-    /// A pasted channel waiting for «Объединить» (bit 14).
+    /// A pasted channel waiting for «Об’єднати» (bit 14).
     pending: bool,
 }
 
@@ -447,7 +447,7 @@ fn set_chan_flag(d: &mut Doc, w: Window, c: &DChan, v: bool) {
     }
 }
 
-/// Is a channel listed in a window's Каналы submenu.
+/// Is a channel listed in a window's «Канали» submenu.
 fn listed(w: Window, c: &DChan) -> bool {
     match w {
         Window::Vector => dg::vector_unit_ok(&c.unit),
@@ -472,7 +472,7 @@ struct Locus {
     c2: [f64; 2],
     /// Gets the cursor "+" marks (not an R/X pair).
     markers: bool,
-    /// A differential pair's units, (Iдиф, Iторм): its table shows each
+    /// A differential pair's units, (Iдиф, Iгальм): its table shows each
     /// value in its own channel's unit.
     pair_units: Option<[fvb_core::units::Shown; 2]>,
 }
@@ -486,7 +486,7 @@ fn shown_by_name(d: &Doc, name: &str) -> fvb_core::units::Shown {
 }
 
 /// The circle diagram's range: N..len,
-/// or [min(c1,c2), max(c1,c2)] with «Диапазон между визирами»; both bounds
+/// or [min(c1,c2), max(c1,c2)] with «Діапазон між візирами»; both bounds
 /// raised to N, then capped at the sample count itself — so the default
 /// range ends one past the samples, at a (0, 0) point.
 /// A channel's bins in the frequency diagram: its window is
@@ -534,7 +534,7 @@ fn circle_range(d: &Doc, between: bool, (k1, k2): (usize, usize)) -> std::ops::R
 /// A point of the circle diagram: a non-finite part or a sample past the
 /// values gives the origin.
 /// The differential scale's range:
-/// N..=len, or with «Диапазон между визирами» [min(c1,c2), max(c1,c2)]
+/// N..=len, or with «Діапазон між візирами» [min(c1,c2), max(c1,c2)]
 /// NOT raised to N — each bound only capped at the sample count — while
 /// the curves keep the circle's range.
 fn diff_scale_range(d: &Doc, between: bool, (k1, k2): (usize, usize)) -> std::ops::RangeInclusive<usize> {
@@ -585,7 +585,7 @@ fn plane_loci(sh: Shown, diff: bool, between: bool) -> Vec<Locus> {
     // 0 past the values or for NaN.
     let inst = |s: &dyn Fn(usize) -> f64, k: usize| if k < len { Some(s(k)).filter(|v| v.is_finite()).unwrap_or(0.0) } else { 0.0 };
     if diff {
-        // (Iторм, Iдиф) of every enabled pair, the same range
+        // (Iгальм, Iдиф) of every enabled pair, the same range
         // as the circle's, the Iдиф channel's colour, one scale.
         for p in sh.dif_pairs().iter().filter(|p| p.on) {
             if let (Some((dif, col)), Some((tor, _))) = (inst_by_name(d, &p.a), inst_by_name(d, &p.b)) {
@@ -945,19 +945,19 @@ impl App {
         &mut self.insts[pane].view
     }
 
-    /// The buttons of TOOLBAR 550 / 552 / 553 of `pane`, top to bottom; `None` marks a
+    /// The buttons of the vector / circle / differential toolbar of `pane`, top to bottom; `None` marks a
     /// separator.
     fn toolbar_buttons(&self, pane: PaneId) -> Vec<Option<ToolButton>> {
         let w = Window::of(pane.kind);
         let diff = w == Window::Diff;
         let o = self.opts(pane);
         match w {
-            // 33012 / 33013: enabled with a
+            // Values and direction: enabled with a
             // document, checked only with one and the flag.
             Window::Vector => {
                 let doc = self.active_doc().is_some();
                 vec![
-                    // 33010 / 33011 / 33012 / 33013.
+                    // Channels, angles, values, direction.
                     Some((Tool::Channels, tip2("dtool-channels", "diag-channels"), DiagCmd::ChannelsMenu, None)),
                     None,
                     Some((Tool::Angles, tip2("diag-angle-ref", "diag-angle-ref"), DiagCmd::AngleMenu, None)),
@@ -969,7 +969,7 @@ impl App {
             Window::Circle | Window::Diff => {
                 let (between, reset, readout) = self.plane_opts(pane);
                 let mut v = vec![
-                    // 33014 … 33025, 33028.
+                    // Channels, range, reset, readout, reload, zoom, pan.
                     Some((Tool::Channels, tip2("dtool-channels", "diag-channels"), DiagCmd::ChannelsMenu, None)),
                     None,
                     Some((Tool::Range, tip2("diag-between", "diag-between"), DiagCmd::BetweenCursors, Some(between))),
@@ -1087,7 +1087,7 @@ impl App {
             .collect()
     }
 
-    /// The Каналы submenu of diagram `pane`.
+    /// The «Канали» submenu of diagram `pane`.
     fn channels_entries(&self, pane: PaneId) -> Vec<Entry<DiagCmd>> {
         let sh = self.shown(pane);
         match Window::of(pane.kind) {
@@ -1179,7 +1179,7 @@ impl App {
                     let d = sh.d;
                     let pairs = if diff { sh.dif_pairs().to_vec() } else { sh.rx_pairs().to_vec() };
                     // Both combos open on their first channel
-                    // (CB_SETCURSEL 0), so «Добавить» is usable at once.
+                    // (CB_SETCURSEL 0), so «Додати» is usable at once.
                     let first = doc_chans(d).into_iter().next().map(|c| c.name);
                     self.diag.pair_dlg = Some(PairDialog { pane, diff, pairs, a: first.clone(), b: first, sel: None, list_focus: false });
                 }
@@ -1191,9 +1191,9 @@ impl App {
                 match w {
                     Window::Diff => d.dif_pairs.iter_mut().for_each(|p| p.on = on),
                     _ => {
-                        // «Показать все» sets the flag on every listed channel
+                        // «Показати всі» sets the flag on every listed channel
                         // — the circle's skips one pending a merge (bit 14) —,
-                        // «Скрыть все» clears it on all.
+                        // «Приховати всі» clears it on all.
                         let chans = doc_chans(d);
                         for c in &chans {
                             if !on || listed(w, c) && !(w == Window::Circle && c.pending) {
@@ -1262,7 +1262,7 @@ impl App {
                     self.plane_view(pane).pan(x_axis, delta, if x_axis { lim.0 } else { lim.1 });
                 }
             }
-            // 36000+: saved and modified even when unchanged (a copy's is its own).
+            // The angle reference: saved and modified even when unchanged (a copy's is its own).
             DiagCmd::AngleRef(r) => {
                 self.opts_mut(pane).vec_angle_ref = r;
                 if pane.n == 0 {
@@ -1329,8 +1329,8 @@ impl App {
         }
     }
 
-    /// 32864 «Перезагрузить базы характеристик» of diagram `pane`:
-    /// load the `*.fvb` bases again; the loader ends on «Нет» there.
+    /// «Перезавантажити бази характеристик» of diagram `pane`:
+    /// load the `*.fvb` bases again; the loader ends on «Немає» there.
     pub fn reload_bases(&mut self, pane: PaneId) {
         let (lib, name, bundled) = crate::app::load_libraries(&crate::i18n::language());
         self.full_library = lib;
@@ -1922,7 +1922,7 @@ impl App {
     // ---- vector diagram ----
 
     /// Vector diagram: no zoom, pan or wheel; options from the
-    /// toolbar and MENU 355.
+    /// toolbar and the context menu.
     pub fn vector_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
         let avail = ui.available_rect_before_wrap();
         // A real print: the canvas is the sheet, R inside it, nothing clipped.
@@ -1941,7 +1941,7 @@ impl App {
         let k = sh.k.0;
         // The table's value cells stay empty until В1 has been placed (so
         // a record just opened, also after a quick-analysis run, shows the
-        // rows with empty cells; a click, the 32813 toggle or the keys
+        // rows with empty cells; a click, the В1 toggle or the keys
         // place it and the values stay when it is hidden again).
         let values = sh.placed;
         let phasor_of = |name: &str| -> Option<Complex64> {
@@ -2313,8 +2313,8 @@ impl App {
 
     // ---- dialogs ----
 
-    /// DIALOG 554 (ChanPairDlg, 33027): the R / X pairs of the circle
-    /// diagram or the Iдиф / Iторм pairs of the differential diagram.
+    /// The pair dialog (`DiagCmd::CreatePairs`): the R / X pairs of the circle
+    /// diagram or the Iдиф / Iгальм pairs of the differential diagram.
     fn pair_dialog_ui(&mut self, ctx: &egui::Context) {
         let Some(mut dlg) = self.diag.pair_dlg.take() else { return };
         let names: Vec<String> = self.active_doc().map(|d| doc_chans(d).into_iter().map(|c| c.name).collect()).unwrap_or_default();
@@ -2324,7 +2324,7 @@ impl App {
             (tr("pair-title-rx"), tr("pair-left-rx"), tr("pair-right-rx"))
         };
         let mut done: Option<bool> = None;
-        // DIALOG 554: 393 × 367 DLU (590 × 596 px), every control at its
+        // The pair dialog: 393 × 367 DLU (590 × 596 px), every control at its
         // rectangle.
         crate::dialogs::dlg(ctx, title).margin(0.0).collapsible(false).resizable(false).show(ctx, |ui| {
             use crate::dialogs::{dlu, win_button_en, win_combo_list, dlg_font};
@@ -2335,8 +2335,8 @@ impl App {
             for (lr, t) in [(r(18, 18, 168, 8), &ca), (r(204, 17, 168, 8), &cb)] {
                 ui.painter().text(Pos2::new(lr.center().x, lr.top()), egui::Align2::CENTER_TOP, t.as_str(), dlg_font(), Color32::BLACK);
             }
-            // The template's order is the tab order: OK, Отмена, the right
-            // combo, the left one, «Добавить», the list, «Удалить».
+            // The template's order is the tab order: OK, Cancel, the right
+            // combo, the left one, «Додати», the list, «Видалити».
             if win_button_en(ui, r(252, 348, 50, 14), &tr("btn-ok"), true, true).clicked() {
                 done = Some(true);
             }
@@ -2345,13 +2345,13 @@ impl App {
             }
             for (k, (cr, slot)) in [(1, (r(204, 36, 167, 30), &mut dlg.b)), (0, (r(18, 36, 168, 30), &mut dlg.a))] {
                 let cur = slot.as_ref().and_then(|v| names.iter().position(|n| n == v)).unwrap_or(0);
-                // One span from OK to «Удалить» (554 template).
+                // One span from OK to «Видалити» (the template).
                 crate::dialogs::group_continue(ui);
                 if let Some(pick) = win_combo_list(ui, cr, egui::Id::new(("pair_combo", k)), &names, cur, !names.is_empty()) {
                     *slot = Some(names[pick].clone());
                 }
             }
-            // «Добавить» needs both channels; the new row is selected.
+            // «Додати» needs both channels; the new row is selected.
             crate::dialogs::group_continue(ui);
             if win_button_en(ui, r(324, 60, 49, 14), &tr("btn-add"), false, dlg.a.is_some() && dlg.b.is_some()).clicked() {
                 dlg.pairs.push(ChanPair::new(dlg.a.clone().unwrap_or_default(), dlg.b.clone().unwrap_or_default()));
@@ -2410,7 +2410,7 @@ impl App {
                     dlg.sel = Some(i);
                 }
             }
-            // «Удалить» removes the selected row and selects the next (or last).
+            // «Видалити» removes the selected row and selects the next (or last).
             crate::dialogs::group_continue(ui);
             if win_button_en(ui, r(324, 318, 50, 14), &tr("btn-delete"), false, dlg.sel.is_some()).clicked() {
                 if let Some(s) = dlg.sel {
@@ -2427,7 +2427,7 @@ impl App {
         }
     }
 
-    /// OK of DIALOG 554: the callers copy the list into the record and mark it modified
+    /// OK of the pair dialog: the callers copy the list into the record and mark it modified
     /// on every IDOK; a copy's dialog sets the copy's own list, nothing marked (#156).
     pub(crate) fn apply_pair_dialog(&mut self, dlg: PairDialog) {
         if dlg.pane.n != 0 {
@@ -2448,7 +2448,7 @@ impl App {
         }
     }
 
-    /// DIALOG 353 «Настройки частотной диаграммы»; the
+    /// The frequency settings dialog («Налаштування частотної діаграми»); the
     /// normalisation radios are disabled with absolute values.
     fn freq_dialog_ui(&mut self, ctx: &egui::Context) {
         let Some(mut dlg) = self.diag.freq_dlg.take() else { return };
@@ -2507,7 +2507,7 @@ impl App {
         }
     }
 
-    /// OK of DIALOG 353: the fields' values taken, or the message with the
+    /// OK of the frequency settings dialog: the fields' values taken, or the message with the
     /// dialog kept.
     pub(crate) fn apply_freq_dialog(&mut self, mut dlg: FreqDialog) {
         let (n, r, f) = self.active_doc().map_or((usize::MAX, 0.0, 50.0), |d| (d.osc.sample_count(), d.osc.rate_r, d.osc.line_freq));
@@ -2575,7 +2575,7 @@ fn circle_cells(l: &Locus, mode: u8) -> [String; 2] {
     if !(re.is_finite() && im.is_finite()) {
         return Default::default();
     }
-    // A differential pair: Iдиф then Iторм, each `"%.3f %s%s"`
+    // A differential pair: Iдиф then Iгальм, each `"%.3f %s%s"`
     // in its own channel's prefix and unit, an exact 0 as «0.0».
     if let Some([ud, ut]) = &l.pair_units {
         let cell = |v: f64, u: &fvb_core::units::Shown| {
@@ -2669,7 +2669,7 @@ fn circle_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, cy: f32, loci: &[L
 }
 
 /// The readout table: the circle diagram's and the
-/// differential diagram's (rows «Iдиф Iторм», a value column
+/// differential diagram's (rows «Iдиф Iгальм», a value column
 /// each) share the layout, [`circle_table`].
 fn readout_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, text_h: f32, loci: &[Locus], mode: u8, diff: bool) {
     // The differential one is on / off with both value columns ruled.
@@ -3165,7 +3165,7 @@ mod tests {
         let t = texts(&mut app);
         assert!(t.iter().any(|s| s == "Ia") && !value(&t), "{t:?}");
         let d = app.active_doc_mut().unwrap();
-        // 32813 places В1; moved onto sample 0 and hidden again by 32813,
+        // The В1 toggle places В1; moved onto sample 0 and hidden again by it,
         // the values stay.
         d.toggle_vizir(0, 500.0, 0.0);
         assert!(d.v_shown[0] && d.v1_placed);
@@ -3906,7 +3906,7 @@ mod tests {
         let mut h = H::new(PaneId::CIRCLE);
         let at = h.plane_point();
         h.right_click(at);
-        let m = h.app.diag.menu.expect("MENU 387 open");
+        let m = h.app.diag.menu.expect("the circle menu open");
         assert_eq!((m.win(), m.kind), (Window::Circle, MenuKind::Full));
         let e = h.app.menu_entries(&m);
         assert!(matches!(&e[0], Entry::Sub { label, .. } if label == "Канали"));
@@ -3915,7 +3915,7 @@ mod tests {
         assert!(h.app.diag.menu.is_none());
         let mut h = H::new(PaneId::VECTOR);
         h.right_click(at);
-        let m = h.app.diag.menu.expect("MENU 355 open");
+        let m = h.app.diag.menu.expect("the vector menu open");
         assert_eq!(m.win(), Window::Vector);
     }
 
@@ -3930,7 +3930,7 @@ mod tests {
         let reset = h.app.insts[PaneId::CIRCLE].opts.circle_show_reset;
         h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::ShowReset, at);
         assert_eq!(h.app.insts[PaneId::CIRCLE].opts.circle_show_reset, !reset);
-        // Circle «Показать все»: only Ohm / VA channels (the demo has A / V).
+        // Circle «Показати всі»: only Ohm / VA channels (the demo has A / V).
         h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::ShowAll(true), at);
         assert!(h.app.active_doc().unwrap().chans.iter().all(|c| !c.on_circle));
         h.app.diag_cmd(PaneId::VECTOR, DiagCmd::ShowAll(false), at);
@@ -3944,7 +3944,7 @@ mod tests {
         let mut h = H::new(PaneId::CIRCLE);
         let names: Vec<String> = h.app.active_doc().unwrap().osc.analog.iter().map(|c| c.id.clone()).collect();
         h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::CreatePairs, Pos2::ZERO);
-        let dlg = h.app.diag.pair_dlg.as_mut().expect("dialog 554");
+        let dlg = h.app.diag.pair_dlg.as_mut().expect("pair dialog");
         assert!(!dlg.diff);
         dlg.pairs.push(ChanPair::new(names[0].clone(), names[1].clone()));
         let pairs = dlg.pairs.clone();
@@ -3958,7 +3958,7 @@ mod tests {
             h.frame(vec![], Default::default());
         }
         assert!(h.app.insts[PaneId::CIRCLE].geom.unwrap().max[0] > 0.0);
-        // Disabled from the Каналы submenu: gone.
+        // Disabled from the «Канали» submenu: gone.
         h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::TogglePair(0), Pos2::ZERO);
         let label = format!("{} {}", names[0], names[1]);
         assert!(plane_loci(Shown::record(h.app.active_doc().unwrap(), Pane::Circle), false, false).iter().all(|l| l.name != label));
@@ -4020,7 +4020,7 @@ mod tests {
         assert_eq!(pair.pts.last(), Some(&[0.0, 0.0]));
     }
 
-    /// A «P» record shown «Вторичные» is drawn in secondary values on the
+    /// A «P» record switched to secondary is drawn in secondary values on the
     /// diagrams too: the phasor cache and the channel math carry k — and
     /// every sample is read through it before it is summed (#60), so the
     /// phasor, the RMS, the first harmonic and the spectrum are sums of
@@ -4069,7 +4069,7 @@ mod tests {
         assert_eq!(d.shown_k(0), 1.0, "ADC codes are taken as is");
     }
 
-    /// With «Удалить постоянную» the accessor returns `x·k − dc·k` (negated by «Инвертировать»),
+    /// With «Видалити постійну складову» the accessor returns `x·k − dc·k` (negated by «Інвертувати»),
     /// not `(x − dc)·k`: the sums read the former.
     #[test]
     fn remove_dc_follows_the_accessors_order() {
@@ -4135,9 +4135,9 @@ mod tests {
 
     /// Records whose units carry SI prefixes and Cyrillic letters («кВ»,
     /// «кА») — as the user's: units are normalised on load, so
-    /// these channels are listed on the vector diagram, «Скрыть все» can be
-    /// undone with «Показать все» or a tick, the menu command 32850 and the
-    /// «Каналы» column are enabled; a Latin «B» stays ineligible.
+    /// these channels are listed on the vector diagram, «Приховати всі» can be
+    /// undone with «Показати всі» or a tick, the channel menu's vector item and the
+    /// channel dialog's vector column are enabled; a Latin «B» stays ineligible.
     #[test]
     fn prefixed_cyrillic_units_reach_the_vector_diagram() {
         use crate::app::{ChanKey, Doc};
@@ -4168,11 +4168,11 @@ mod tests {
         assert!(on(&app).iter().all(|v| !v));
         assert!(app.active_doc().unwrap().set.modified);
         app.diag_cmd(PaneId::VECTOR, DiagCmd::ShowAll(true), at);
-        assert_eq!(on(&app), [true, true, false, true, true, true], "«Показать все» brings them back");
+        assert_eq!(on(&app), [true, true, false, true, true, true], "«Показати всі» brings them back");
         app.diag_cmd(PaneId::VECTOR, DiagCmd::ToggleChan(3), at);
         app.diag_cmd(PaneId::VECTOR, DiagCmd::ToggleChan(3), at);
         assert!(on(&app)[3], "a tick in the list brings one back");
-        // 32850 on a «кА» channel, the «Каналы» vector column.
+        // The channel menu's vector item on a «кА» channel, the channel dialog's vector column.
         let d = app.active_doc_mut().unwrap();
         d.selection = [ChanKey::Analog(3)].into_iter().collect();
         assert!(d.flag_state(ChanFlag::OnVector).enabled);

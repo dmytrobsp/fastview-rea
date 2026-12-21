@@ -24,10 +24,10 @@ pub enum Target {
     AppButton,
     /// Application-menu item `n` (its row in the main panel).
     AppItem(usize),
-    /// Печать's main part «P» and its menu part «W».
+    /// «Друк»'s main part «P» and its menu part «W».
     PrintMain,
     PrintMenu,
-    /// «Дополнительно» «X» (ours) and, once its page shows, its «О программе...» row «B» (#318).
+    /// «Додатково» «X» (ours) and, once its page shows, its «Про програму…» row «B» (#318).
     Extras,
     About,
     /// Recent document `n` (0-based): «&1»…«&9», «1&0».
@@ -231,7 +231,7 @@ impl Keytips {
         match t {
             // The application button opens its menu and descends into it.
             Target::AppButton => self.level = Some(Level::AppMenu),
-            // The Печать menu part opens its submenu; the level stays.
+            // The «Друк» menu part opens its submenu; the level stays.
             Target::PrintMenu | Target::Extras => {}
             _ => self.exit(),
         }

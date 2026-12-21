@@ -27,7 +27,7 @@ static MADE: AtomicU64 = AtomicU64::new(0);
 /// A diagram's options (each type reads its own; the others are kept unused).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DiagOpts {
-    /// The vector diagram (MENU 355): angles in radians, directions only, the values table, the angle reference
+    /// The vector diagram: angles in radians, directions only, the values table, the angle reference
     /// channel (none: absolute angles).
     pub vec_radians: bool,
     pub vec_direction_only: bool,
@@ -264,21 +264,21 @@ impl<'a> Shown<'a> {
         self.own.map_or(if self.copy { &[] } else { &self.d.rx_pairs }, |c| &c.rx_pairs)
     }
 
-    /// The differential diagram's (Iдиф, Iторм) pairs.
+    /// The differential diagram's (Iдиф, Iгальм) pairs.
     pub fn dif_pairs(&self) -> &'a [ChanPair] {
         self.own.map_or(if self.copy { &[] } else { &self.d.dif_pairs }, |c| &c.dif_pairs)
     }
 }
 
 /// One circle / differential diagram's characteristics: its plane's library (only characteristics of that plane,
-/// empty blocks dropped, «Нет» first), the block shown and the state of its characteristics. Each diagram has its
+/// empty blocks dropped, «Немає» first), the block shown and the state of its characteristics. Each diagram has its
 /// own (the two planes once shared one state, swapped in as a pane was painted).
 #[derive(Clone)]
 pub struct PlaneChars {
     pub dim: Dimension,
     pub library: Library,
     pub block_idx: usize,
-    /// «Тип блока»'s text when the record names a block the library lacks: the refresh writes the saved name into
+    /// «Тип блоку»'s text when the record names a block the library lacks: the refresh writes the saved name into
     /// the cell while block 0 is active; a click on the cell saves the active block over
     /// it.
     pub block_text: Option<String>,
@@ -289,7 +289,7 @@ pub struct PlaneChars {
 }
 
 impl PlaneChars {
-    /// A diagram of plane `dim` on «Нет», from every loaded library `full`.
+    /// A diagram of plane `dim` on «Немає», from every loaded library `full`.
     pub fn new(full: &Library, dim: Dimension) -> PlaneChars {
         PlaneChars { dim, library: crate::app::plane_library(full, dim), block_idx: 0, block_text: None, chars: HashMap::new(), selected_char: None, bound: None }
     }
@@ -330,7 +330,7 @@ impl PlaneChars {
         result.map_err(|e| e.text(&crate::i18n::tr))
     }
 
-    /// A library opened or reloaded (`full`): «Нет», nothing kept but the record the values were loaded from.
+    /// A library opened or reloaded (`full`): «Немає», nothing kept but the record the values were loaded from.
     pub fn reset(&mut self, full: &Library) -> Result<(), String> {
         *self = PlaneChars { bound: self.bound, ..PlaneChars::new(full, self.dim) };
         self.ensure()
@@ -354,8 +354,8 @@ impl PlaneChars {
         Some((block.id.clone(), chars))
     }
 
-    /// The diagram's refresh from record `d` (on a record's activation, 32860, …): the block by the record's
-    /// `SelectedBlock` (`find_block`; empty or unknown: «Нет»), its values loaded from
+    /// The diagram's refresh from record `d` (on a record's activation, `Command::LoadSettings`, …): the block by
+    /// the record's `SelectedBlock` (`find_block`; empty or unknown: «Немає»), its values loaded from
     /// the record only when `d` is not the record they were last loaded from. A failing evaluation's text back.
     pub fn refresh(&mut self, d: &Doc) -> Result<(), String> {
         let sec = d.set.tree.section(self.key());
@@ -784,7 +784,7 @@ impl App {
     }
 
     /// The circle / differential diagram last activated (a tab clicked, a pane shown): the one a command without a
-    /// pane of its own means (an opened `.fvb` ends on «Нет» there; `FV_BLOCK`).
+    /// pane of its own means (an opened `.fvb` ends on «Немає» there; `FV_BLOCK`).
     pub fn last_plane(&self) -> PaneId {
         self.plane_panes().into_iter().max_by_key(|&p| self.panes.stamp.at(p).unwrap_or(0)).unwrap_or(PaneId::CIRCLE)
     }
@@ -888,7 +888,7 @@ mod tests {
         let copy_state = |app: &App| (app.plane(c).block_idx, app.opts(c).circle_readout, app.insts[c].view.z, app.insts[c].view.ox, char_max(app, c));
         let mine = copy_state(&app);
         assert_eq!((mine.0, mine.1, mine.2, mine.3), (b2, 2, 1.5, 2));
-        // Record A: the first diagram takes A's (none: «Нет», no readout); the copy keeps its own.
+        // Record A: the first diagram takes A's (none: «Немає», no readout); the copy keeps its own.
         activate_record(&mut app, &ctx, 0);
         assert_eq!((app.plane(PaneId::CIRCLE).block_idx, app.opts(PaneId::CIRCLE).circle_readout), (0, 0));
         assert_eq!(copy_state(&app), mine, "the copy's state stays across the switch");
@@ -980,7 +980,7 @@ mod tests {
         let (c, f) = (copies[1], copies[2]);
         for p in [c, f] {
             app.diag_cmd(p, DiagCmd::CreatePairs, Pos2::ZERO);
-            let mut dlg = app.diag.pair_dlg.take().expect("dialog 554");
+            let mut dlg = app.diag.pair_dlg.take().expect("pair dialog");
             dlg.pairs.push(crate::diagram::ChanPair::new(names[0].clone(), names[3].clone()));
             app.apply_pair_dialog(dlg);
             app.diag_cmd(p, DiagCmd::TogglePair(0), Pos2::ZERO);
@@ -989,7 +989,7 @@ mod tests {
             app.save_block(p);
         }
         app.diag_cmd(copies[3], DiagCmd::FreqSettings, Pos2::ZERO);
-        let mut dlg = app.diag.freq_dlg.take().expect("dialog 353");
+        let mut dlg = app.diag.freq_dlg.take().expect("frequency settings dialog");
         (dlg.percent, dlg.periods) = (false, "2".into());
         app.apply_freq_dialog(dlg);
         assert_eq!((app.opts(copies[3]).freq_percent, app.opts(copies[3]).freq_periods), (false, 2), "the copy's own options");
@@ -1534,7 +1534,7 @@ mod tests {
         assert!(app.active_doc().unwrap().chans[1].on_vector && app.active_doc().unwrap().set.modified);
     }
 
-    /// Each plane's refresh keeps the unknown block name of its own section of the record («Тип блока»'s text):
+    /// Each plane's refresh keeps the unknown block name of its own section of the record («Тип блоку»'s text):
     /// the second plane's refresh no longer writes over the first's.
     #[test]
     fn each_plane_keeps_the_unknown_block_name_of_its_section() {
@@ -1662,7 +1662,7 @@ mod tests {
         assert!(!app.shown(c).unwrap().analog(1), "the circle copy's");
     }
 
-    /// Review of #156, Minor 3a: Reload in the differential pane leaves it on «Нет»; the circle plane picks the
+    /// Review of #156, Minor 3a: Reload in the differential pane leaves it on «Немає»; the circle plane picks the
     /// record's block again.
     #[test]
     fn a_reload_leaves_its_own_plane_on_none() {
@@ -1694,7 +1694,7 @@ mod tests {
         app.docs[0].set.modified = false;
         let tree = app.docs[0].set.tree.clone();
         let grid = app.pane_grid.iter().find(|(q, _)| *q == c).expect("the copy's grid").1;
-        // The first group row: «Тип блока»'s 17 px row, then its middle, in the value part.
+        // The first group row: «Тип блоку»'s 17 px row, then its middle, in the value part.
         let at = Pos2::new(grid.right() - 60.0, grid.top() + 1.0 + 17.0 + 8.0);
         let vis = |app: &App| app.plane(c).chars.get(&(b, 0)).map(|s| s.visible);
         let before = vis(&app);

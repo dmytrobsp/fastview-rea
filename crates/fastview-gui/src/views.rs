@@ -1,4 +1,4 @@
-//! Diagram views (круговая/дифференциальная/векторная/частотная/быстрый анализ)
+//! Diagram views (circle / differential / vector / frequency / quick analysis)
 //! over the active document. The oscillogram (lane) view lives in
 //! `lanes.rs`.
 
@@ -137,9 +137,9 @@ impl App {
     /// double-click floats / redocks, a drag detaches a docked group (or
     /// moves a floating one).
     /// MFC's pane menu (`pane-menu-floating`, `-docked`, `-tabbed`, `-autohide`,
-    /// `-hide`): Плавающее (greyed auto-hidden), Закрепленное
-    /// (greyed auto-hidden), В закладке (always greyed: CanBeTabbedDocument
-    /// is never set), Автоматически скрывать (greyed floating), Скрыть
+    /// `-hide`): «Плаваюче» (greyed auto-hidden), «Закріплене»
+    /// (greyed auto-hidden), «У вкладці» (always greyed: CanBeTabbedDocument
+    /// is never set), «Автоматично ховати» (greyed floating), «Сховати»
     /// (greyed auto-hidden); the checks follow the place.
     fn pane_menu_frame(&mut self, ctx: &egui::Context) {
         use crate::docking::Place;
@@ -197,10 +197,10 @@ impl App {
     }
 
     /// What every way of auto-hiding a docked group does first (the caption
-    /// pin, Ctrl + pin, the pane menu's «Автоматически скрывать»; MFC has one
+    /// pin, Ctrl + pin, the pane menu's «Автоматично ховати»; MFC has one
     /// toggle): the slid-out pane's window is as large as its docked one
-    /// (#126): a lone pane (the bottom Частотная, the right
-    /// Дифференциальная) the same size, its divider outside it, over the
+    /// (#126): a lone pane (the bottom frequency diagram, the right
+    /// differential one) the same size, its divider outside it, over the
     /// view; a tabbed group without the frame its tab control drew (3 px)
     /// and without a place for the divider (4 px); then the group
     /// leaves its slot.
@@ -465,8 +465,8 @@ impl App {
     }
 
     /// One pane of group `v`: its caption (acting on the group), then the
-    /// pane's vertical toolbar on the right edge (550 / 552 / 553;
-    /// Частотная has none) and its window.
+    /// pane's vertical toolbar on the right edge (`toolbar_buttons`;
+    /// the frequency diagram has none) and its window.
     fn pane_body(&mut self, ui: &mut egui::Ui, v: &DockView, p: PaneId, outer: egui::Rect) {
         use crate::docking::Place;
         let place = self.docks[v.unit].place;
@@ -519,7 +519,7 @@ impl App {
     }
 
     /// A right-click on a property grid (`at`): its pane's menu there, as
-    /// on the caption («Floating / Docking / …» over «Тип блока»).
+    /// on the caption («Плаваюче / Закріплене / …» over «Тип блоку»).
     fn grid_pane_menu(&mut self, ctx: &egui::Context, v: &DockView, p: PaneId, at: Option<egui::Pos2>) {
         if let Some(at) = at {
             let next = self.tab_order.iter().copied().find(|&q| q != p && v.mask.contains(&q));
@@ -578,7 +578,7 @@ impl App {
     /// the drag then goes on as a floating caption drag (the markers). The
     /// mini-frame comes up at the create size with the pane's own corner
     /// under the pointer: its outer corner 4 px left of and 27 px above
-    /// it (Круговая pulled out of the group to (1500, 700) floats with
+    /// it (the circle diagram pulled out of the group to (1500, 700) floats with
     /// its frame at (1496, 673)).
     fn tab_drag_out(&mut self, ctx: &egui::Context, v: &DockView, pulled: PaneId, strip: egui::Rect) {
         let (press, now) = ctx.input(|i| (i.pointer.press_origin(), i.pointer.latest_pos()));
@@ -613,7 +613,7 @@ impl App {
             inside.extend(parents.iter().filter(|(_, p)| *p == Some(u)).map(|(v, _)| v.clone()));
             k += 1;
         }
-        // The create sizes (500 wide on the right, Частотная 200 tall) or
+        // The create sizes (500 wide on the right, the frequency diagram 200 tall) or
         // the last drop's; a new drop is a new panel.
         let id = egui::Id::new(("fv_dock", edge as u8, h.unit, hd.gen));
         let natural = inside.iter().map(|v| v.natural()).fold(0.0, f32::max);
@@ -775,7 +775,7 @@ impl App {
                     resized = float_edges(ui, unit, r, min_outer);
                 }
                 // MFC's frame disables its floating windows while a modal
-                // dialog is up («Каналы» open, the mini-frame reads
+                // dialog is up (the channel dialog open, the mini-frame reads
                 // as disabled): a widget over the whole window, the last
                 // of its layer, takes every click and drag (an egui
                 // disabled window would fade).
@@ -1346,7 +1346,7 @@ impl App {
 
     /// A stats-panel drag released over a diagram pane (kinds
     /// 2 / 4 / 8): each dragged channel not on the diagram is put on it
-    /// (35000+i; the circle diagram only takes Ohm / VA channels,
+    /// (`DiagCmd::ToggleChan`; the circle diagram only takes Ohm / VA channels,
     /// CompareNoCase) and the document is marked modified.
     pub fn pane_drop(&mut self, ui: &egui::Ui, rect: egui::Rect, pane: PaneId) {
         let ctx = ui.ctx();
@@ -1370,7 +1370,7 @@ impl App {
     }
 
     /// The drop's work on a pane: every dragged channel whose
-    /// bit for the pane is clear gets the pane's command 35000+i, which sets
+    /// bit for the pane is clear gets the pane's `DiagCmd::ToggleChan`, which sets
     /// it (recompute, modified mark) — file and
     /// formula channels alike, the vector and frequency panes without any
     /// test of the channel (#103). The circle diagram only takes channels of
@@ -1446,7 +1446,7 @@ impl App {
         self.touch_front();
         // A press in another group activates its document first (MFC's
         // mouse activation), and the view takes the click as well (the
-        // визир moves).
+        // visor moves).
         let press = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
         // Not on a group's ▾ button: that press activates nothing (the
         // title stays, the button holds the focus).
@@ -1585,7 +1585,7 @@ impl App {
             }
         }
     }
-    // ---- Круговая / Дифференциальная: characteristics + impedance overlay ----
+    // ---- Circle / differential diagrams: characteristics + impedance overlay ----
     /// Circle / differential pane: the block and settings grid above the
     /// plot behind a splitter (200 px, 50 px .. height − 150).
     /// Returns where the property grid was right-clicked: the grid leaves
@@ -1628,7 +1628,7 @@ impl App {
                 // scrolls by whole 17 px rows with the window scroll bar
                 // (Windows 11's, as the tree's) taking 17 px of its width
                 // whenever the rows overflow (the value column — and
-                // «Тип блока»'s ▾ — narrower by it), the wheel three rows a
+                // «Тип блоку»'s ▾ — narrower by it), the wheel three rows a
                 // notch. The rows' height is last frame's.
                 let inner = ui.max_rect();
                 ui.allocate_rect(inner, egui::Sense::hover());
@@ -1717,7 +1717,7 @@ impl App {
 
     /// The block property grid (`BlockPropertyGrid`, an MFC property grid
     /// with no header, text (40, 40, 40), the name column half the width):
-    /// «Тип блока» (`pane-block-type`) choosing the block,
+    /// «Тип блоку» (`pane-block-type`) choosing the block,
     /// then one group per characteristic — its row carries, at the right, a
     /// 12 × 12 box framed in the characteristic's colour with a tick while
     /// it is shown (a click there toggles it) — and
@@ -1743,7 +1743,7 @@ impl App {
         let line = egui::Stroke::new(1.0f32, crate::theme::BORDER);
         let sel_id = gid.with("fv_grid_sel");
         let focus_id = gid.with("fv_grid_focus");
-        // The rebuild selects «Тип блока».
+        // The rebuild selects «Тип блоку».
         let selected: egui::Id = ui.data(|d| d.get_temp(sel_id)).unwrap_or(sel_id.with("type"));
         let focused = ui.data(|d| d.get_temp::<bool>(focus_id)).unwrap_or(false);
         let sel_fill = if focused { crate::theme::CHECKED } else { crate::theme::SUNKEN };
@@ -1774,11 +1774,10 @@ impl App {
             (r, egui::Rect::from_min_max(egui::pos2(nr.right() + 1.0, body.top()), body.max))
         };
         ui.spacing_mut().item_spacing.y = 0.0;
-        // «Тип блока»: its text, and on the selected row the list's button
+        // «Тип блоку»: its text, and on the selected row the list's button
         // (15 px at the value's right); the list drops from the cell.
         let type_key = sel_id.with("type");
-        // The names' ink (measured on «Защита трансформаторов
-        // (с 2025 г.в.)»): «Тип блока» 6 px in, the groups' and
+        // The names' ink (measured on a library block name): «Тип блоку» 6 px in, the groups' and
         // parameters' 22–23 (the «Т» starts 2.5 px into its cell).
         let (_, vr) = row(ui, type_key, &tr("pane-block-type"), false, 3.0, false);
         // The rows in order, for the keys.
@@ -1787,7 +1786,7 @@ impl App {
         let names: Vec<String> = self.plane(pane).library.blocks.iter().map(|b| crate::app::block_label(&b.name)).collect();
         let shown = self.plane(pane).block_text.clone().or_else(|| names.get(prev).cloned()).unwrap_or_default();
         let combo = ui.interact(vr, gid.with("fv_grid_type_value"), egui::Sense::click());
-        // «Тип блока» stepped by ↓ / ↑ (below): its in-place edit, the text
+        // «Тип блоку» stepped by ↓ / ↑ (below): its in-place edit, the text
         // selected, until Enter, Esc or a click; holds the text before.
         let type_edit_id = gid.with("fv_grid_type_edit");
         let type_edit: Option<Option<String>> = ui.data(|d| d.get_temp(type_edit_id));
@@ -1840,7 +1839,7 @@ impl App {
             }
         }
         // A click in any value area marks the document modified, «Тип
-        // блока»'s included.
+        // блоку»'s included.
         let mut touched = combo.clicked();
         if self.plane(pane).block_idx != prev {
             self.plane_mut(pane).selected_char = None;
@@ -1892,8 +1891,8 @@ impl App {
             if let Some(st) = self.plane_mut(pane).chars.get_mut(&(b, *ci)) {
                 // Rectangle(right − 14, top + 3, right − 2,
                 // top + 15) with a pen in the operate colour and a brush in
-                // the palette's fourth column; when visible, image 0 of
-                // bitmap 470 (13 × 13) — a dark slate tick, drawn here.
+                // the palette's fourth column; when visible, a 13 × 13
+                // dark slate tick, drawn here.
                 let (ir, ig, ib) = crate::diagram::CHAR_PALETTE[*ci % 9][3];
                 let bx = egui::Rect::from_min_size(egui::pos2(r.right() - 15.0, r.top() + 2.0 + ((r.height() - 17.0) / 2.0).floor()), egui::vec2(12.0, 12.0));
                 ui.painter().rect_filled(bx, 0.0, egui::Color32::from_rgb(ir, ig, ib));
@@ -1919,7 +1918,7 @@ impl App {
                 if let Some(st) = self.plane_mut(pane).chars.get_mut(&(b, *ci)) {
                     let text = st.settings.entry(p.clone()).or_default();
                     // The edit in its cell, its line centred 4 px in as
-                    // «Тип блока»'s, on a child that leaves the row's
+                    // «Тип блоку»'s, on a child that leaves the row's
                     // 17 px allocation alone (`put` moved the next row to
                     // the edit's bottom: 16–19 px pitches instead of 17).
                     let font = egui::FontId::proportional(crate::dpi::font(12.0));
@@ -1979,9 +1978,9 @@ impl App {
             // rows and the scroll range.
             let (pg_up, pg_down) = ui.input(|i| (i.key_pressed(egui::Key::PageUp), i.key_pressed(egui::Key::PageDown)));
             let page_rows = ui.data(|d| d.get_temp::<i32>(grid_rows_id(ukey))).unwrap_or(2).saturating_sub(1).max(1) as usize;
-            // «Тип блока» alone (no block's rows): ↓ / ↑ step its value in
+            // «Тип блоку» alone (no block's rows): ↓ / ↑ step its value in
             // an in-place edit and Enter keeps the text — the block is not
-            // loaded («Нет» → «Защита линий» → «… генераторов»,
+            // loaded («Немає» → «Захист ліній» → «… генераторів»,
             // after Enter no rows and no characteristics); Esc restores it.
             // With rows below, the keys move the selection.
             let sole_type = order.len() == 1 && matches!(order.get(at), Some((_, GridRow::Type)));
@@ -2045,7 +2044,7 @@ impl App {
                             ui.memory_mut(|m| m.request_focus(edit));
                         }
                     }
-                    // F4 on «Тип блока» does nothing (MFC drops the list
+                    // F4 on «Тип блоку» does nothing (MFC drops the list
                     // only from an open in-place edit).
                     _ => {}
                 }
@@ -2055,7 +2054,7 @@ impl App {
             ui.data_mut(|d| d.insert_temp(sel_id, k));
         }
         // The grid has the focus after a press inside it, until one outside.
-        // A press ends «Тип блока»'s in-place edit, its text kept.
+        // A press ends «Тип блоку»'s in-place edit, its text kept.
         let area = ui.min_rect();
         if let Some(q) = ui.input(|i| i.pointer.any_pressed().then_some(i.pointer.interact_pos()).flatten()) {
             ui.data_mut(|d| d.insert_temp(focus_id, area.contains(q)));
@@ -2067,9 +2066,9 @@ impl App {
                 d.set.modified = true;
             }
         }
-        // «Тип блока»'s value click saves the active block too, over a
+        // «Тип блоку»'s value click saves the active block too, over a
         // saved name the library lacks; the cell keeps its text
-        // (stepped to «… линии», Enter, a click and ↓ give «… генераторов»).
+        // (stepped to «… лінії (диференційний)», Enter, a click and ↓ give «… генераторів»).
         if self.plane(pane).block_idx != prev {
             self.plane_mut(pane).block_text = None;
         } else if combo.clicked() {
@@ -2085,7 +2084,7 @@ impl App {
         }
     }
 
-    // ---- Быстрый анализ ----
+    // ---- Quick analysis ----
 }
 
 /// The property grid's panel of the diagram whose [`crate::diaginst::DiagramInst::uid`] is `ukey` (its rows'
@@ -2181,7 +2180,7 @@ pub(crate) struct DockView {
 }
 
 impl DockView {
-    /// Its create size across its edge: 500, Частотная alone 200.
+    /// Its create size across its edge: 500, the frequency diagram alone 200.
     fn natural(&self) -> f32 {
         crate::dpi::s(if self.mask.iter().all(|p| p.kind == Pane::Frequency) { 200.0 } else { 500.0 })
     }
@@ -2635,7 +2634,7 @@ fn edge_ix(e: crate::docking::Edge) -> usize {
 /// A row of the parameter grid, for its keys.
 #[derive(Clone, Copy)]
 enum GridRow {
-    /// «Тип блока».
+    /// «Тип блоку».
     Type,
     /// A characteristic: its open state's id, whether it is open, its index.
     Group(egui::Id, bool, usize),

@@ -472,7 +472,7 @@ fn main() -> eframe::Result<()> {
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     // Command line: `-Dst <dir>`, `-Find` (open
-    // Проводник at start-up) and the file to open.
+    // «Провідник» at start-up) and the file to open.
     let args = startup_args(std::env::args().skip(1));
     // Single instance: a file argument goes to the running instance.
     let inst_dir = instance::default_dir();
@@ -856,7 +856,7 @@ impl App {
             // pale outline at rest, `sunken` on hover, `pressed` while pressed or open, the ribbon's chevron.
             let hit = egui::Rect::from_min_size(egui::pos2(strip.right() - dpi::s(TAB_LIST_W + 4.0), strip.top() + dpi::s(TAB_TOP)), egui::vec2(dpi::s(TAB_LIST_W), dpi::s(TAB_H)));
             // The documents sorted by title, each with a small window
-            // image, none marked; no «Окна...» (MFC adds it to a
+            // image, none marked; no "Windows..." item (MFC adds it to a
             // «Window» menu only, which this ribbon has not). A popup
             // at the button's left under it.
             let list_id = ui.id().with("fv_doc_list");
@@ -1290,7 +1290,7 @@ impl App {
         self.run_deferred(ctx);
         // A click or a key acts after the frame that drew it (a command is
         // dispatched once its button is drawn): one more frame shows the
-        // state it left (otherwise «Анализ» stays drawn unchecked after its
+        // state it left (otherwise a toggle button stays drawn unchecked after its
         // run until the next input).
         if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::PointerButton { .. } | egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Copy | egui::Event::Paste(_)))) {
             ctx.request_repaint();
@@ -1349,7 +1349,7 @@ impl App {
             dialogs::backdrop(ctx, "fv_modal_backdrop", egui::Order::PanelResizeLine);
             self.keytips.exit();
         } else if !self.keytips_input(ctx) && self.print.preview.is_none() {
-            // Print preview swaps table 128 for its own table 30997.
+            // Print preview swaps the main accelerators for its own.
             self.handle_keys(ctx);
         }
 
@@ -1405,7 +1405,7 @@ impl App {
         self.track_settings();
         self.handle_exit_request(ctx);
 
-        // Image export (Печать): request a screenshot while pending, save it when
+        // Image export: request a screenshot while pending, save it when
         // the frame is delivered.
         if self.want_screenshot.is_some() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
@@ -2095,7 +2095,7 @@ mod window_tests {
 
     /// What the program shows of itself carries its name and the words it stands for, and none of the words in
     /// [`banned_words`] (names the project no longer uses): the constants of the splash screen, and the text actually
-    /// painted in a frame of the whole window and of the «О программе» window, and the window's title.
+    /// painted in a frame of the whole window and of the «Про програму» window, and the window's title.
     #[test]
     fn the_shown_names_are_castor_alone() {
         crate::banned_words::assert_guard_alive();
@@ -2149,8 +2149,8 @@ mod window_tests {
         }
     }
 
-    /// #318: the About box stays reachable by keys: F10 → «F» (the application menu) → «X» («Дополнительно», ours)
-    /// → «B» («О программе...»).
+    /// #318: the About box stays reachable by keys: F10 → «F» (the application menu) → «X» («Додатково»)
+    /// → «B» («Про програму…»).
     #[test]
     fn the_about_box_opens_from_the_keyboard() {
         let mut app = demo(&[]);
@@ -2197,7 +2197,7 @@ mod window_tests {
         }
     }
 
-    /// #318: «О программе...» is the last row of «Файл» → «Дополнительно» and opens the About box.
+    /// #318: «Про програму…» is the last row of «Файл» → «Додатково» and opens the About box.
     #[test]
     fn about_is_in_the_application_menus_extras_page() {
         use ribbon::{app_sub_id, AppSub};
@@ -2216,7 +2216,7 @@ mod window_tests {
                 w.idle(1);
                 sub(&w) == Some(AppSub::Extras)
             })
-            .expect("a «Дополнительно» item");
+            .expect("a «Додатково» item");
         // The rows' texts, in the order drawn.
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(w.ctx.input(|i| i.time) + 0.05), ..Default::default() };
         let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
@@ -2228,7 +2228,7 @@ mod window_tests {
                 _ => None,
             })
             .collect();
-        let about = rows.iter().find(|(_, t)| t == "Про програму…").expect("«О программе...» in the page").0;
+        let about = rows.iter().find(|(_, t)| t == "Про програму…").expect("«Про програму…» in the page").0;
         let last_extra = rows.iter().find(|(_, t)| t.starts_with("Експорт зображення вікна")).expect("the page's rows").0;
         assert!(about.y > last_extra.y, "last on the page");
         let at = about + Vec2::new(20.0, 6.0);
@@ -2237,8 +2237,8 @@ mod window_tests {
         assert!(w.app.show_about, "the About box opened");
     }
 
-    /// No help UI (#56, the user's decision): «Параметры страницы» shows no «Справка» (a PSD_SHOWHELP
-    /// button), and the «?» button is gone (#318). Our page setup is drawn here (Linux, macOS); Windows' is the
+    /// No help UI (#56, the user's decision): «Параметри сторінки» shows no Help button (PSD_SHOWHELP),
+    /// and the «?» button is gone (#318). Our page setup is drawn here (Linux, macOS); Windows' is the
     /// system's, without PSD_SHOWHELP.
     #[cfg(not(windows))]
     #[test]
@@ -2337,13 +2337,13 @@ mod window_tests {
         let mut w = Win::new();
         w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.idle(2);
-        // A block with characteristics (the record's `.set` has none: «Нет»).
+        // A block with characteristics (the record's `.set` has none: «Немає»).
         w.app.plane_mut(PaneId::CIRCLE).block_idx = 1;
         w.app.ensure_block_state(PaneId::CIRCLE);
         w.idle(2);
         w.app.active_doc_mut().unwrap().set.modified = false;
         let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
-        // The first group row: «Тип блока»'s 17 px row, then its middle.
+        // The first group row: «Тип блоку»'s 17 px row, then its middle.
         let at = Pos2::new(grid.right() - 60.0, grid.top() + 1.0 + 17.0 + 8.0);
         let vis = |w: &Win| w.app.plane(PaneId::CIRCLE).chars.get(&(w.app.plane(PaneId::CIRCLE).block_idx, 0)).map(|c| c.visible);
         let before = vis(&w);
@@ -2377,7 +2377,7 @@ mod window_tests {
     }
 
     /// A dialog taller than the work area hangs from its top (MFC's
-    /// CenterWindow: «Отображение каналов» at 1280 × 800).
+    /// CenterWindow: «Відображення каналів» at 1280 × 800).
     #[test]
     fn a_tall_dialog_keeps_its_caption_on_the_screen() {
         let mut app = demo(&[]);
@@ -2477,7 +2477,7 @@ mod window_tests {
             seen.push((v.width(), d.width(), f.height()));
             if size.x == 944.0 {
                 assert_eq!(v.width(), 472.0, "⌊944 / 2⌋");
-                assert_eq!(d.width(), ((944.0 - 476.0) / 2.0f32).floor(), "half of what Векторная's block leaves");
+                assert_eq!(d.width(), ((944.0 - 476.0) / 2.0f32).floor(), "half of what the vector diagram's block leaves");
                 assert_eq!(f.height(), (v.height() / 2.0).floor().min(200.0), "half the documents' height, at most 200");
                 assert!(d.left() - 4.0 > 200.0, "the documents keep {} px", d.left() - 4.0);
             }
@@ -2538,7 +2538,7 @@ mod window_tests {
         }
     }
 
-    /// «Тип блока» alone: F4 drops nothing; ↓ steps its value in an
+    /// «Тип блоку» alone: F4 drops nothing; ↓ steps its value in an
     /// in-place edit, Enter keeps the text without loading the block, Esc
     /// puts it back.
     #[test]
@@ -2547,7 +2547,7 @@ mod window_tests {
         let mut w = Win::new();
         w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.idle(2);
-        assert_eq!(w.app.plane(PaneId::CIRCLE).block_idx, 0, "«Нет»");
+        assert_eq!(w.app.plane(PaneId::CIRCLE).block_idx, 0, "«Немає»");
         let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = Pos2::new(grid.left() + 30.0, grid.top() + 9.0);
         w.app.active_doc_mut().unwrap().set.modified = false;
@@ -2762,7 +2762,7 @@ mod window_tests {
     }
 
     /// The «Файл» menu is MFC's main panel, 490 px wide, not the
-    /// window's width; hovering «Печать» puts its sub-items in the right
+    /// window's width; hovering «Друк» puts its sub-items in the right
     /// column.
     #[test]
     fn app_menu_is_two_columns_and_shows_print_items_on_the_right() {
@@ -2785,7 +2785,7 @@ mod window_tests {
                 w.idle(1);
                 sub(&w) == Some(AppSub::Print)
             })
-            .expect("a «Печать» item");
+            .expect("a «Друк» item");
         // Across to the first sub-item, «Параметри сторінки» (under the 6 px top margin and the column's 30 px header).
         let target = Pos2::new(menu.left() + 300.0, menu.top() + 6.0 + 30.0 + 15.0);
         w.run(vec![egui::Event::PointerMoved(Pos2::new(menu.left() + 230.0, print.y))]);
@@ -2946,8 +2946,8 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// #319: no «Параметры осциллограммы» button and no parameters bar: no panel of that name, the ribbon's last
-    /// panel is «Вычисления», the lanes' area starts under the ribbon's strip, and the saved key is gone.
+    /// #319: no «Параметри осцилограми» button and no parameters bar: no panel of that name, the lanes' area
+    /// starts under the ribbon's strip, and the saved key is gone.
     #[test]
     fn there_is_no_parameters_bar() {
         use egui::containers::panel::PanelState;
@@ -3544,7 +3544,7 @@ mod window_tests {
     fn a_caption_press_gives_its_pane_the_focus() {
         use docking::{Edge, Spot};
         let mut w = Win::new();
-        // Частотная on the left edge, clear of the slid-out vector pane.
+        // The frequency diagram on the left edge, clear of the slid-out vector pane.
         w.app.docks[PaneId::FREQUENCY].spot = Spot::Edge { edge: Edge::Left, outer: true };
         w.app.docks[PaneId::VECTOR].pin();
         w.idle(3);
@@ -3556,18 +3556,18 @@ mod window_tests {
             w.run(vec![ev(true)]);
             w.run(vec![ev(false)]);
         };
-        let freq = canvas(&w, app::PaneId::FREQUENCY).expect("Частотная docked");
+        let freq = canvas(&w, app::PaneId::FREQUENCY).expect("the frequency diagram docked");
         for button in [egui::PointerButton::Primary, egui::PointerButton::Secondary] {
             w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
             w.idle(30);
             let v = canvas(&w, app::PaneId::VECTOR).expect("the slid-out vector diagram");
-            assert!(w.app.dock_areas.at(PaneId::VECTOR).is_some_and(|a| !a.contains(away) && !a.contains(freq.center())), "away and Частотная clear of the pane");
+            assert!(w.app.dock_areas.at(PaneId::VECTOR).is_some_and(|a| !a.contains(away) && !a.contains(freq.center())), "away and the frequency diagram clear of the pane");
             press(&mut w, Pos2::new(v.left() + 60.0, v.top() - 10.0), button);
             w.run(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
             w.run(vec![egui::Event::PointerMoved(away)]);
             w.idle(60);
             assert!(w.app.docks[PaneId::VECTOR].out, "{button:?}: its caption pressed, it stays out");
-            // Частотная's caption: the focus goes there.
+            // The frequency diagram's caption: the focus goes there.
             press(&mut w, Pos2::new(freq.left() + 60.0, freq.top() - 10.0), button);
             w.run(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
             w.run(vec![egui::Event::PointerMoved(away)]);
@@ -3971,12 +3971,12 @@ mod window_tests {
     }
 
     /// The focus stays with a pane that is still shown when its group
-    /// changes — Частотная focused, then tabbed into the vector group.
+    /// changes — the frequency diagram focused, then tabbed into the vector group.
     #[test]
     fn the_focus_follows_a_pane_into_another_group() {
         use docking::Spot;
         let mut w = Win::new();
-        let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("Частотная");
+        let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram");
         w.press(egui::PointerButton::Primary, freq.center(), freq.center());
         assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::FREQUENCY));
         w.app.docks[PaneId::FREQUENCY].spot = Spot::Tab(PaneId::VECTOR);
@@ -3997,7 +3997,7 @@ mod window_tests {
         let button = |w: &Win, u: PaneId| {
             w.app.strip_hits[u].buttons[0].center()
         };
-        // Частотная clicked out (it keeps the focus), then the vector group
+        // The frequency diagram clicked out (it keeps the focus), then the vector group
         // hovered out over it.
         let f = button(&w, PaneId::FREQUENCY);
         let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
@@ -4008,7 +4008,7 @@ mod window_tests {
         w.idle(30);
         assert!(w.app.docks[PaneId::FREQUENCY].out && w.app.docks[PaneId::VECTOR].out, "both out: {:?} {:?} f {f:?} v {v:?} {:?}", w.app.docks[PaneId::FREQUENCY], w.app.docks[PaneId::VECTOR], w.app.dock_strips);
         let canvas = |w: &Win, p: app::PaneId| w.app.pane_canvas.iter().rev().find(|(q, _)| *q == p).map(|(_, r)| *r);
-        let over = canvas(&w, app::PaneId::VECTOR).expect("the vector diagram").intersect(canvas(&w, app::PaneId::FREQUENCY).expect("Частотная"));
+        let over = canvas(&w, app::PaneId::VECTOR).expect("the vector diagram").intersect(canvas(&w, app::PaneId::FREQUENCY).expect("the frequency diagram"));
         assert!(over.is_positive(), "they overlap");
         w.press(egui::PointerButton::Primary, over.center(), over.center());
         assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR), "the one on top");
@@ -4041,7 +4041,7 @@ mod window_tests {
         assert!(w.app.docks[PaneId::VECTOR].out, "the grid's focus holds it out");
         w.press(egui::PointerButton::Primary, away, away);
         w.idle(30);
-        // Over the docked Частотная: a press on the pane off its diagram.
+        // Over the docked frequency diagram: a press on the pane off its diagram.
         let mut w = Win::new();
         w.app.docks[PaneId::VECTOR].pin();
         w.idle(3);
@@ -4049,15 +4049,15 @@ mod window_tests {
         w.idle(30);
         let area = w.app.dock_areas.at(PaneId::VECTOR).expect("out");
         let [c0, c1, ..] = w.app.slid_ranges.at(PaneId::VECTOR).expect("drawn out");
-        let freq = w.app.pane_canvas[..c0].iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("Частотная docked");
+        let freq = w.app.pane_canvas[..c0].iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram docked");
         let own = w.app.pane_canvas[c0..c1].to_vec();
         let off = (0..200)
             .flat_map(|i| (0..200).map(move |j| Pos2::new(freq.left() + freq.width() * i as f32 / 200.0, freq.top() + freq.height() * j as f32 / 200.0)))
             .find(|&q| area.shrink(4.0).contains(q) && q.y > area.top() + 30.0 && !own.iter().any(|(_, r)| r.expand(2.0).contains(q)))
-            .expect("a point of the pane, off its diagram, over Частотная");
+            .expect("a point of the pane, off its diagram, over the frequency diagram");
         w.press(egui::PointerButton::Primary, off, off);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::View, "not Частотная's under it");
-        // Over the view: Частотная on the left edge, the pane over the view.
+        assert_eq!(w.app.copy_focus, app::CopyFocus::View, "not the frequency diagram's under it");
+        // Over the view: the frequency diagram on the left edge, the pane over the view.
         let mut w = Win::new();
         w.app.docks[PaneId::FREQUENCY].spot = Spot::Edge { edge: Edge::Left, outer: true };
         w.app.docks[PaneId::VECTOR].pin();
@@ -4079,10 +4079,10 @@ mod window_tests {
         assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR), "not the view under it");
     }
 
-    /// The focus leaves a standalone pane that closes (#77; Частотная's
+    /// The focus leaves a standalone pane that closes (#77; the frequency diagram's
     /// «×» with its diagram focused, the frame's view holds the focus): a
     /// focused diagram's, and a focused property grid's (the start-up
-    /// layout's Дифференциальная), so the view's arrow keys work again at
+    /// layout's differential diagram), so the view's arrow keys work again at
     /// once.
     #[test]
     fn closing_the_pane_that_holds_the_focus_returns_it_to_the_view() {
@@ -4207,7 +4207,7 @@ mod window_tests {
     }
 
     /// The other ways to close a pane after a caption press gave it the
-    /// focus (#77): the pane menu's «Скрыть» (the right-click that opens the
+    /// focus (#77): the pane menu's «Сховати» (the right-click that opens the
     /// menu gives the focus), and the ribbon's toggle.
     #[test]
     fn closing_a_pane_by_the_menu_or_the_ribbon_after_a_caption_press_returns_the_focus() {
@@ -4217,7 +4217,7 @@ mod window_tests {
             let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
             Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0)
         };
-        // The pane menu's last entry, «Скрыть».
+        // The pane menu's last entry, «Сховати».
         let mut w = Win::new();
         let at = caption(&w);
         w.press(Secondary, at, at);
@@ -4229,7 +4229,7 @@ mod window_tests {
         w.key(egui::Key::Enter);
         w.idle(3);
         assert!(!w.app.panes.visible(PaneId::FREQUENCY), "the menu hid the pane");
-        assert_eq!(w.app.copy_focus, CopyFocus::View, "the menu's Скрыть");
+        assert_eq!(w.app.copy_focus, CopyFocus::View, "the menu's «Сховати»");
         let before = w.view_state();
         w.key(egui::Key::ArrowRight);
         assert_ne!(w.view_state(), before, "the arrow key reaches the view");
@@ -4458,7 +4458,7 @@ mod window_tests {
     #[test]
     fn a_press_on_a_popup_reaches_no_pane_under_it() {
         let mut w = Win::new();
-        let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("Частотная");
+        let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram");
         let at = freq.center();
         let cover = Rect::from_center_size(at, Vec2::splat(60.0));
         for events in [vec![egui::Event::PointerMoved(at)], vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }], vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }], vec![]] {
@@ -4466,7 +4466,7 @@ mod window_tests {
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), events, ..Default::default() };
             let app = &mut w.app;
             let _ = w.ctx.run(raw, |ctx| {
-                // A popup over Частотная, drawn before the frame's focus
+                // A popup over the frequency diagram, drawn before the frame's focus
                 // tracking (as the menus are).
                 egui::Area::new(egui::Id::new("test_popup")).order(egui::Order::Foreground).fixed_pos(cover.min).show(ctx, |ui| {
                     ui.allocate_exact_size(cover.size(), egui::Sense::click());
@@ -4495,12 +4495,12 @@ mod window_tests {
             w.run(vec![ev(true)]);
             w.run(vec![ev(false)]);
         };
-        // Where the slid-out vector diagram will lie over the docked Частотная.
-        let freq = canvas(&w, app::PaneId::FREQUENCY).expect("Частотная docked");
+        // Where the slid-out vector diagram will lie over the docked frequency diagram.
+        let freq = canvas(&w, app::PaneId::FREQUENCY).expect("the frequency diagram docked");
         w.run(vec![egui::Event::PointerMoved(on)]);
         w.idle(30);
         let over = canvas(&w, app::PaneId::VECTOR).expect("the slid-out vector diagram").intersect(freq);
-        assert!(over.is_positive(), "the slid-out pane covers Частотная: {over:?}");
+        assert!(over.is_positive(), "the slid-out pane covers the frequency diagram: {over:?}");
         let at = over.center();
         // Pressed there while out: the vector diagram's.
         press(&mut w, at);
@@ -4508,7 +4508,7 @@ mod window_tests {
         press(&mut w, away);
         w.idle(30);
         assert!(!w.app.docks[PaneId::VECTOR].out, "the focus in the view: back");
-        // Pressed there while in: Частотная's; out again, away, it slides back.
+        // Pressed there while in: the frequency diagram's; out again, away, it slides back.
         press(&mut w, at);
         assert_eq!((w.app.copy_focus, w.app.focus_group()), (app::CopyFocus::Diagram(app::PaneId::FREQUENCY), Some(w.app.docks.host(PaneId::FREQUENCY))));
         w.run(vec![egui::Event::PointerMoved(on)]);
@@ -4516,7 +4516,7 @@ mod window_tests {
         assert!(w.app.docks[PaneId::VECTOR].out && w.app.dock_areas.at(PaneId::VECTOR).is_some_and(|a| a.contains(at)));
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(30);
-        assert!(!w.app.docks[PaneId::VECTOR].out, "Частотная's focus does not hold the vector pane");
+        assert!(!w.app.docks[PaneId::VECTOR].out, "the frequency diagram's focus does not hold the vector pane");
     }
 
     /// The hide check finds the pointer on the strip button by position
@@ -4620,7 +4620,7 @@ mod window_tests {
         assert!(w.app.docks[PaneId::VECTOR].slide > 0.0, "sliding shut");
     }
 
-    /// Smart docking: Частотная's caption dragged out of its pane
+    /// Smart docking: the frequency diagram's caption dragged out of its pane
     /// detaches; released on the group's five-way centre it becomes a tab
     /// of the group; dragged out again (the group floats with it) and
     /// released on the frame's left edge marker the group docks there.
@@ -4646,7 +4646,7 @@ mod window_tests {
             w.run(vec![ev(to, false)]);
             w.idle(3);
         };
-        let f = canvas(&w, app::PaneId::FREQUENCY).expect("Частотная drawn");
+        let f = canvas(&w, app::PaneId::FREQUENCY).expect("the frequency diagram drawn");
         let centre = |a: &App| docking::five_way(a.dock_rects.at(PaneId::VECTOR).expect("the group's pane"), true)[4].0.center();
         drag(&mut w, Pos2::new(f.left() + 80.0, f.top() - 10.0), &centre);
         assert_eq!((w.app.docks[PaneId::FREQUENCY].place, w.app.docks[PaneId::FREQUENCY].spot), (Place::Docked, Spot::Tab(PaneId::VECTOR)));
@@ -4659,9 +4659,9 @@ mod window_tests {
         assert_eq!(w.app.docks[PaneId::FREQUENCY].spot, Spot::Tab(PaneId::VECTOR), "the tab went along");
         let g = w.app.dock_rects.at(PaneId::VECTOR).unwrap();
         assert!(g.left() < 20.0, "on the left edge: {g:?}");
-        // The Частотная tab pulled out of the strip floats it alone (it
+        // The frequency tab pulled out of the strip floats it alone (it
         // remembers its tab place); released over nothing it stays.
-        let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| r.center()).expect("the Частотная tab");
+        let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| r.center()).expect("the frequency tab");
         let nowhere = |_: &App| Pos2::new(600.0, 600.0);
         drag(&mut w, tab, &nowhere);
         assert_eq!((w.app.docks[PaneId::FREQUENCY].place, w.app.docks[PaneId::FREQUENCY].spot), (Place::Floating, Spot::Tab(PaneId::VECTOR)));
@@ -4670,7 +4670,7 @@ mod window_tests {
         let at = w.app.docks[PaneId::FREQUENCY].float_rect.expect("floating").min;
         assert!((at - Pos2::new(596.0, 573.0)).length() < 1.0, "{at:?}");
         // With Ctrl held nothing docks: the
-        // floating Частотная released on the group's centre marker stays
+        // floating frequency diagram released on the group's centre marker stays
         // floating where it was let go.
         let fr = w.app.docks[PaneId::FREQUENCY].float_rect.expect("floating");
         let from = Pos2::new(fr.left() + 40.0, fr.top() + 8.0);
@@ -4690,9 +4690,9 @@ mod window_tests {
         assert!((moved.min - (fr.min + (to - from))).length() < 2.0, "it moved with the pointer: {fr:?} → {moved:?}");
     }
 
-    /// In the start-up layout the Круговая tab pulled out of the
-    /// Векторная group floats Круговая alone, its frame at the pointer
-    /// − (4, 27); Векторная stays docked in front.
+    /// In the start-up layout the circle tab pulled out of the
+    /// vector group floats the circle diagram alone, its frame at the pointer
+    /// − (4, 27); the vector diagram stays docked in front.
     #[test]
     fn a_pane_tab_pulled_out_floats_that_pane_at_the_pointer() {
         use docking::Place;
@@ -4702,7 +4702,7 @@ mod window_tests {
             let mut w = Win::new();
             w.idle(2);
             let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-            let from = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the Круговая tab");
+            let from = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the circle tab");
             let to = Pos2::new(500.0, 400.0);
             w.run(vec![egui::Event::PointerMoved(from)]);
             w.run(vec![ev(from, true)]);
@@ -4725,7 +4725,7 @@ mod window_tests {
 
     /// #126: a slid-out pane is as large across its
     /// edge as its window was docked, the 4 px divider outside it — the
-    /// bottom Частотная's pane 144 px tall slid out as docked, with no margin
+    /// bottom frequency diagram's pane 144 px tall slid out as docked, with no margin
     /// around its window; a tabbed group's pane is the docked size less its
     /// tab control's 3 px frame and the divider's place (the right group).
     #[test]
@@ -4776,9 +4776,9 @@ mod window_tests {
 
     /// #127: a pane that shares its docking slot with a neighbour docks back
     /// at the size it had when it was pinned and unpinned, to within a few px
-    /// (handing it the neighbour's share made a bottom Частотная beside
-    /// Дифференциальной grow or shrink by the difference of the two). The owner of the slot, Частотная, is the one
-    /// whose share the container did not store.
+    /// (handing it the neighbour's share made a bottom frequency diagram beside
+    /// the differential one grow or shrink by the difference of the two). The owner of the slot, the frequency
+    /// diagram, is the one whose share the container did not store.
     #[test]
     fn a_pane_sharing_its_slot_docks_back_at_its_size() {
         use docking::{Edge, Place, Spot};
@@ -4833,7 +4833,7 @@ mod window_tests {
         w.idle(3);
         let h1 = w.app.dock_rects.at(PaneId::FREQUENCY).unwrap().height();
         assert!((h1 - h0 - 60.0).abs() < 2.0, "the grip drag grew the block: {h0} -> {h1}");
-        // Pin Частотная by its caption; Дифференциальная keeps the block's size.
+        // Pin the frequency diagram by its caption; the differential diagram keeps the block's size.
         let r = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the pane");
         let at = Pos2::new(w.app.dock_rects.at(PaneId::FREQUENCY).unwrap().right() - 26.0, r.top() - 10.0);
         w.run(vec![egui::Event::PointerMoved(at)]);
@@ -4865,7 +4865,7 @@ mod window_tests {
         assert_eq!(before, after, "no clamp is stored");
     }
 
-    /// #126 through the pane menu: «Автоматически скрывать» shares the
+    /// #126 through the pane menu: «Автоматично ховати» shares the
     /// caption pin's rule: the slid-out pane is as large as it was docked.
     #[test]
     fn auto_hide_from_the_pane_menu_slides_out_at_the_docked_size() {
@@ -4875,7 +4875,7 @@ mod window_tests {
         w.app.docks[PaneId::FREQUENCY].extent = Some(260.0);
         w.idle(4);
         let docked = w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked").height();
-        let f = w.app.pane_canvas.iter().find(|(q, _)| *q == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("Частотная drawn");
+        let f = w.app.pane_canvas.iter().find(|(q, _)| *q == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram drawn");
         let at = Pos2::new(f.left() + 80.0, f.top() - 10.0);
         w.press(egui::PointerButton::Secondary, at, at);
         assert!(w.app.pane_menu.is_some(), "the pane menu opens");
@@ -4884,7 +4884,7 @@ mod window_tests {
         }
         w.key(egui::Key::Enter);
         w.idle(3);
-        assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::AutoHide, "Автоматически скрывать");
+        assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::AutoHide, "«Автоматично ховати»");
         let button = w.app.strip_hits[PaneId::FREQUENCY].buttons[0].center();
         w.run(vec![egui::Event::PointerMoved(button)]);
         w.idle(30);
@@ -4966,7 +4966,7 @@ mod window_tests {
             w.run(vec![ev(at, true), ev(at, false)]);
             w.idle(3);
         };
-        // A caption double-click: Частотная, and the group's front pane.
+        // A caption double-click: the frequency diagram, and the group's front pane.
         let mut w = Win::new();
         w.idle(3);
         let screen = w.ctx.screen_rect();
@@ -4974,7 +4974,7 @@ mod window_tests {
         assert!(w.ctx.available_rect().min != screen.min, "the ribbon takes the top: the documents' corner is elsewhere");
         double(&mut w, Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0));
         assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::Floating);
-        assert_eq!(w.app.docks[PaneId::FREQUENCY].float_rect, Some(Rect::from_min_size(screen.min, Vec2::splat(200.0))), "Частотная: the mini-frame's outer size is the create size");
+        assert_eq!(w.app.docks[PaneId::FREQUENCY].float_rect, Some(Rect::from_min_size(screen.min, Vec2::splat(200.0))), "the frequency diagram: the mini-frame's outer size is the create size");
         let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("the docked group");
         double(&mut w, Pos2::new(pane.left() + 60.0, pane.top() + 8.0));
         assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
@@ -5076,7 +5076,7 @@ mod window_tests {
 
     /// #162: the pane docks back at the group's size and in its place in the
     /// blocks' order (full height, the width the group had, outermost
-    /// on the right — outside Дифференциальная's block).
+    /// on the right — outside the differential diagram's block).
     #[test]
     fn a_pane_docked_back_from_a_floating_group_keeps_the_groups_size_and_order() {
         use docking::{Place, Spot};
@@ -5088,7 +5088,7 @@ mod window_tests {
             w.idle(12);
         };
         let mut w = Win::new();
-        // The start-up layout: the group outermost on the right, Дифференциальная
+        // The start-up layout: the group outermost on the right, the differential diagram
         // a block of its own inside it.
         w.app.docks = docking::Docks::default();
         w.app.docks[PaneId::VECTOR].extent = Some(437.0);
@@ -5103,10 +5103,10 @@ mod window_tests {
         double(&mut w, at);
         let c = w.app.docks[PaneId::CIRCLE];
         assert_eq!((c.place, c.extent), (Place::Docked, Some(437.0)), "the group's size");
-        assert!(c.order < w.app.docks[PaneId::DIFFERENTIAL].order, "its block comes before Дифференциальная's");
+        assert!(c.order < w.app.docks[PaneId::DIFFERENTIAL].order, "its block comes before the differential diagram's");
         let (rc, rd) = (w.app.dock_rects.at(PaneId::CIRCLE).expect("docked"), w.app.dock_rects.at(PaneId::DIFFERENTIAL).expect("docked"));
         assert!((rc.width() - 437.0).abs() < 8.0, "docked at the group's width: {rc:?}");
-        assert!(rc.left() >= rd.right() - 1.0, "outside Дифференциальная's block: {rc:?} {rd:?}");
+        assert!(rc.left() >= rd.right() - 1.0, "outside the differential diagram's block: {rc:?} {rd:?}");
         assert_eq!(c.spot, Spot::Edge { edge: docking::Edge::Right, outer: true });
         assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(app::PaneId::CIRCLE), "the focus is the docked pane's window");
         // The floating rest's caption double-click joins the docked pane as a tab.
@@ -5117,8 +5117,8 @@ mod window_tests {
         assert_eq!(w.app.docks.host(PaneId::VECTOR), PaneId::CIRCLE, "as a tab of the docked pane");
     }
 
-    /// #162: a group that shared its column with Частотная docks the
-    /// pane back into that slot, beside Частотная, at the group's share.
+    /// #162: a group that shared its column with the frequency diagram docks the
+    /// pane back into that slot, beside the frequency diagram, at the group's share.
     #[test]
     fn a_pane_docked_back_from_a_group_sharing_its_column_takes_the_slot() {
         use docking::{Place, Spot};
@@ -5141,7 +5141,7 @@ mod window_tests {
         let at = w.app.pane_tab_rects.iter().find(|(q, _)| *q == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the tab");
         double(&mut w, at);
         let c = w.app.docks[PaneId::CIRCLE];
-        assert_eq!((c.place, c.spot), (Place::Docked, root_spot), "in the group's slot beside Частотная");
+        assert_eq!((c.place, c.spot), (Place::Docked, root_spot), "in the group's slot beside the frequency diagram");
         assert!(matches!(c.spot, Spot::Beside(..) | Spot::Edge { .. }));
     }
 
@@ -5166,7 +5166,7 @@ mod window_tests {
             let pull = |dist: f32| {
                 let mut w = Win::new();
                 w.idle(2);
-                let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| *r).expect("the Круговая tab");
+                let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| *r).expect("the circle tab");
                 let at = Pos2::new(tab.center().x, tab.top() + 0.5);
                 assert_eq!(w.run(vec![egui::Event::PointerMoved(at)]), Arrow, "{dpi}: hovering a tab leaves the arrow");
                 assert_eq!(w.run(vec![ev(at, true, primary)]), Move, "{dpi}: the press arms the drag: move cursor");
@@ -5187,7 +5187,7 @@ mod window_tests {
         // tab area), and only the left button arms the drag.
         let mut w = Win::new();
         w.idle(2);
-        let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| *r).expect("the Круговая tab");
+        let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| *r).expect("the circle tab");
         let at = Pos2::new(tab.center().x, tab.top() + 8.0);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(at, true, primary)]);
@@ -5202,7 +5202,7 @@ mod window_tests {
         assert_ne!(w.run(vec![ev(at, true, sec)]), Move, "a right press arms nothing");
     }
 
-    /// Table 128 as egui-winit delivers it: Ctrl+C arrives as `Event::Copy`
+    /// The accelerators as egui-winit delivers them: Ctrl+C arrives as `Event::Copy`
     /// and Ctrl+V as `Event::Paste` (only with text on the OS clipboard) or
     /// nothing but its key-up; Ctrl+Shift does not match; a disabled
     /// command's accelerator does nothing.
@@ -5255,21 +5255,21 @@ mod window_tests {
         assert_eq!((w.app.docs.len(), w.app.active), (2, Some(1)), "nothing moves or closes");
     }
 
-    /// MFC's pane menu on a caption right-click: Плавающее
-    /// floats the pane, Закрепленное docks it back; В закладке is greyed.
+    /// MFC's pane menu on a caption right-click: «Плаваюче»
+    /// floats the pane, «Закріплене» docks it back; «У вкладці» is greyed.
     #[test]
     fn the_pane_menu_floats_and_docks() {
         use docking::Place;
         let mut w = Win::new();
-        let f = w.app.pane_canvas.iter().find(|(q, _)| *q == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("Частотная drawn");
+        let f = w.app.pane_canvas.iter().find(|(q, _)| *q == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram drawn");
         w.press(egui::PointerButton::Secondary, Pos2::new(f.left() + 80.0, f.top() - 10.0), Pos2::new(f.left() + 80.0, f.top() - 10.0));
         assert!(w.app.pane_menu.is_some(), "the pane menu opens");
         w.key(egui::Key::ArrowDown);
         w.key(egui::Key::Enter);
         w.idle(2);
         assert!(w.app.pane_menu.is_none());
-        assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::Floating, "Плавающее");
-        // On the floating mini-frame: ↓ ↓ = Закрепленное.
+        assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::Floating, "«Плаваюче»");
+        // On the floating mini-frame: ↓ ↓ = «Закріплене».
         let fr = w.app.docks[PaneId::FREQUENCY].float_rect.unwrap();
         let at = Pos2::new(fr.left() + 40.0, fr.top() + 8.0);
         w.press(egui::PointerButton::Secondary, at, at);
@@ -5278,11 +5278,11 @@ mod window_tests {
         w.key(egui::Key::ArrowDown);
         w.key(egui::Key::Enter);
         w.idle(2);
-        assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::Docked, "Закрепленное");
+        assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::Docked, "«Закріплене»");
     }
 
     /// A property grid leaves the right-click to its pane: the pane's menu
-    /// opens there («Floating / Docking / …» over «Тип блока»).
+    /// opens there («Плаваюче / Закріплене / …» over «Тип блоку»).
     #[test]
     fn a_right_click_on_the_property_grid_opens_its_panes_menu() {
         let mut w = Win::new();
@@ -5333,7 +5333,7 @@ mod window_tests {
     }
 
     /// Tab into a dialog's edit selects its text, so typing replaces it
-    /// (Tab into «Число гармоник», «0» → 0, not «100»).
+    /// (Tab into «Кількість гармонік», «0» → 0, not «100»).
     #[test]
     fn tab_into_an_edit_selects_its_text() {
         let mut w = Win::new();
@@ -5347,7 +5347,7 @@ mod window_tests {
     }
 
     /// A popup item chosen with Enter opens its dialog, which does not take
-    /// that Enter as its own OK (the frequency menu's «Настройки»).
+    /// that Enter as its own OK (the frequency menu's «Налаштування»).
     #[test]
     fn a_menu_enter_does_not_reach_the_dialog_it_opens() {
         let mut w = Win::new();
@@ -5473,7 +5473,7 @@ mod window_tests {
         w.idle(3);
         w.app.merge_records();
         w.idle(2);
-        assert!(w.app.merge.is_none(), "«Объединить» hides the bar");
+        assert!(w.app.merge.is_none(), "«Об’єднати» hides the bar");
     }
 
     /// #231: the kept merge bar stays over another document and after the last one is closed, its combos as
@@ -5505,7 +5505,7 @@ mod window_tests {
     }
 
     /// #261 follow-up (two runs, each record shortened by 4 ms = its trigger offset, as after any merge):
-    /// «Объединить» pressed over a record with nothing pending runs the whole routine and hides the bar.
+    /// «Об’єднати» pressed over a record with nothing pending runs the whole routine and hides the bar.
     #[test]
     fn the_merge_button_with_nothing_pending_merges_all_the_same() {
         let mut w = Win::new();
@@ -5581,7 +5581,7 @@ mod window_tests {
     }
 
     /// The merge bar with no document open (#305; after the pasted-into record closed,
-    /// «Синхронизация» and «Объединить» stay enabled, as the method combo does, and a click on either does nothing:
+    /// «Синхронізація» and «Об’єднати» stay enabled, as the method combo does, and a click on either does nothing:
     /// the bar stays and nothing is merged).
     #[test]
     fn the_merge_bar_with_no_document_keeps_its_buttons_enabled_and_inert() {
@@ -5999,7 +5999,7 @@ mod window_tests {
         assert_eq!(w.app.status_hidden, [true; 7], "an old file: the six panes hidden hides every field");
     }
 
-    /// Opening «Быстрый анализ» and leaving it with Esc does not mark
+    /// Opening «Швидкий аналіз» and leaving it with Esc does not mark
     /// the record modified (no question at the close).
     #[test]
     fn the_quick_sheet_cancelled_leaves_the_record_unmodified() {
@@ -6031,7 +6031,7 @@ mod window_tests {
     }
 
     /// Enter in an open drop-down picks its highlighted item and the
-    /// dialog stays («Быстрый анализ»' arm combos; Enter used to run
+    /// dialog stays (the quick-analysis sheet's arm combos; Enter used to run
     /// the dialog's default button).
     #[test]
     fn enter_in_an_open_drop_down_picks_and_keeps_the_dialog() {
@@ -6084,8 +6084,8 @@ mod window_tests {
         assert!(w.app.diag.freq_dlg.is_none() && w.app.dlg.alerts.is_empty(), "Esc cancels");
     }
 
-    /// The group's panes are units of their own (four panes): Круговая's tab pulled out of the strip floats alone and
-    /// docks beside the group on the five-way's left arrow; the
+    /// The group's panes are units of their own (four panes): the circle diagram's tab pulled out of the strip floats
+    /// alone and docks beside the group on the five-way's left arrow; the
     /// differential tab dropped on its centre joins it — the vector,
     /// circle (behind) and differential planes then show at once.
     #[test]
@@ -6112,7 +6112,7 @@ mod window_tests {
         let from = tab(&w, app::PaneId::CIRCLE);
         drag(&mut w, from, &side(PaneId::VECTOR, 0));
         assert_eq!((w.app.docks[PaneId::CIRCLE].place, w.app.docks[PaneId::CIRCLE].spot), (Place::Docked, Spot::Beside(PaneId::VECTOR, Edge::Left)));
-        assert_eq!(w.app.dock_views_shown(), 3, "Векторная | Дифференциальная, Круговая, Частотная");
+        assert_eq!(w.app.dock_views_shown(), 3, "vector | differential, circle, frequency");
         let rects = w.app.dock_rects.clone();
         w.idle(4);
         assert_eq!(w.app.dock_rects, rects, "the slots keep their sizes");
@@ -6123,7 +6123,7 @@ mod window_tests {
         assert_eq!(w.app.docks[PaneId::DIFFERENTIAL].spot, Spot::Tab(PaneId::CIRCLE));
         assert_eq!(w.app.panes.active, app::PaneId::DIFFERENTIAL, "dropped in front");
         assert!(drawn(&w, app::PaneId::VECTOR) && drawn(&w, app::PaneId::DIFFERENTIAL) && !drawn(&w, app::PaneId::CIRCLE));
-        assert!(w.app.pane_tab_rects.iter().all(|(p, _)| *p != app::PaneId::VECTOR), "Векторная alone: no strip");
+        assert!(w.app.pane_tab_rects.iter().all(|(p, _)| *p != app::PaneId::VECTOR), "the vector diagram alone: no strip");
         // Back to the circle tab: both planes keep their own state.
         w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.idle(2);
@@ -6302,7 +6302,7 @@ mod window_tests {
     }
 
     /// Every dialog is modal, and the frame it gives the activation back to
-    /// hands the focus to its view (a diagram's pane focused, «Каналы»
+    /// hands the focus to its view (a diagram's pane focused, the channel dialog
     /// opened and closed: the view holds it): a focus held by a pane or by another window is the view's
     /// again once the dialog is gone (#65).
     #[test]
@@ -6367,8 +6367,8 @@ mod window_tests {
         w.idle(3);
         assert!(w.app.merge.is_some(), "the merge bar is up");
         let controls = w.app.focus_other.clone();
-        assert_eq!(controls.len(), 4, "the method combo, «Синхронизация», «Объединить», the tab list's button: {controls:?}");
-        // (The last one is the tab list's; «Объединить» takes the bar away.)
+        assert_eq!(controls.len(), 4, "the method combo, «Синхронізація», «Об’єднати», the tab list's button: {controls:?}");
+        // (The last one is the tab list's; «Об’єднати» takes the bar away.)
         for r in controls.into_iter().take(3) {
             w.app.copy_focus = CopyFocus::Diagram(PaneId::VECTOR);
             w.press(Primary, r.center(), r.center());
@@ -6452,7 +6452,7 @@ mod window_tests {
         assert!(!w.app.merge.as_ref().unwrap().status.is_empty(), "the button kept the focus through the ribbon press");
     }
 
-    /// DIALOG 492's progress bar and «Отмена» are one span (neither has WS_GROUP): in a native
+    /// The loading dialog's progress bar and «Скасувати» are one span (neither has WS_GROUP): in a native
     /// dialog of just those two, an arrow from the button moves the focus to the bar and the next arrow back.
     #[test]
     fn the_loading_dialogs_arrows_pass_between_the_bar_and_cancel() {
@@ -6462,7 +6462,7 @@ mod window_tests {
         w.key(egui::Key::Tab);
         let focused = |w: &Win| w.ctx.memory(|m| m.focused());
         let cancel = focused(&w);
-        assert!(cancel.is_some(), "«Отмена» has the focus");
+        assert!(cancel.is_some(), "«Скасувати» has the focus");
         w.key(egui::Key::ArrowRight);
         let bar = focused(&w);
         assert!(bar.is_some() && bar != cancel, "→ moves the focus to the progress bar");
@@ -6470,7 +6470,7 @@ mod window_tests {
         assert_eq!(focused(&w), cancel, "and back");
     }
 
-    /// A load in flight with the progress dialog up is modal (DIALOG 492): the frame takes no input while it is
+    /// A load in flight with the progress dialog up is modal: the frame takes no input while it is
     /// shown, though the window itself keeps painting (it never waits for the loader).
     #[test]
     fn a_big_load_in_flight_blocks_the_frames_input() {
@@ -6485,9 +6485,9 @@ mod window_tests {
         assert_eq!(w.view_state(), at, "the view takes no key while the load runs");
     }
 
-    /// The quick-analysis sheet's page list is the last member of the last span of a page: on
-    /// pages 536, 537 and the formula page ↓ from the last control of that span moves the focus to the list and
-    /// the next arrow goes round; a lone «Отключить» passes the focus to the list and back (#239). The
+    /// The quick-analysis sheet's page list is the last member of the last span of a page: on the symmetrical,
+    /// zero-sequence and formula pages ↓ from the last control of that span moves the focus to the list and
+    /// the next arrow goes round; a lone «Відключити» passes the focus to the list and back (#239). The
     /// list has no tab stop: Tab skips it.
     #[test]
     fn the_quick_sheets_page_list_ends_the_last_span_for_the_arrows() {
@@ -6509,7 +6509,7 @@ mod window_tests {
             }
             panic!("no {want:?} reached by Tab");
         };
-        // 537, both «Отключить» enabled: the check, the other check, the list, round to the first.
+        // Zero sequence, both «Відключити» enabled: the check, the other check, the list, round to the first.
         let mut w = sheet(app::AnalysisTab::Zero);
         tab_to(&mut w, GroupKind::Check);
         let first = w.ctx.memory(|m| m.focused());
@@ -6541,7 +6541,7 @@ mod window_tests {
                 assert_eq!(kind(&w), Some(GroupKind::Push), "Tab from the list reaches a sheet button");
             }
         }
-        // 537 with the voltage side off: the lone «Отключить» and the list pass the focus between them.
+        // Zero sequence with the voltage side off: the lone «Відключити» and the list pass the focus between them.
         let mut w = sheet(app::AnalysisTab::Zero);
         w.app.quick[crate::quick_ui::page_index(app::AnalysisTab::Zero).unwrap()].zero_u_off = true;
         w.idle(4);
@@ -6555,22 +6555,22 @@ mod window_tests {
         assert_eq!(w.ctx.memory(|m| m.focused()), at, "↑ back to the check");
         w.key(egui::Key::ArrowUp);
         assert_eq!(kind(&w), Some(GroupKind::Bar), "↑ from the lone check reaches the list as well");
-        // 536 with its voltage «Отключить» disabled (the currents ones ticked): the same pair.
+        // Symmetrical with its voltage «Відключити» disabled (the currents ones ticked): the same pair.
         let mut w = sheet(app::AnalysisTab::Symmetric);
         w.app.quick[crate::quick_ui::page_index(app::AnalysisTab::Symmetric).unwrap()].currents_off = true;
         w.idle(4);
         let spans = crate::dialogs::arrow_spans(&w.ctx, "fv_quick_sheet");
         assert!(spans.iter().any(|s| s == &[GroupKind::Check, GroupKind::Bar]), "{spans:?}");
-        // The formula editor (340): ↓ from the last button reaches the list.
+        // The formula editor: ↓ from the last button reaches the list.
         let w = sheet(app::AnalysisTab::Formula);
         let spans = crate::dialogs::arrow_spans(&w.ctx, "fv_quick_sheet");
         assert!(spans.iter().any(|s| s.contains(&GroupKind::Bar) && s.contains(&GroupKind::Push) && s.len() > 2), "{spans:?}");
     }
 
-    /// Pages 538 / 539 / 543 of the quick-analysis sheet: no check, radio or push button shares a span with
-    /// the page list, so the arrows never reach it (focus traces: 538's radios go on to the edit /
-    /// stay, 539's stay, 543's two radios stay at the ends of their pair; the combos and edits that end
-    /// these pages' last spans keep the arrows) (#284).
+    /// The phase-to-phase, differential and phase-impedance pages of the quick-analysis sheet: no check, radio or
+    /// push button shares a span with the page list, so the arrows never reach it (focus traces: the phase-to-phase
+    /// radios go on to the edit / stay, the differential ones stay, the phase-impedance page's two radios stay at the
+    /// ends of their pair; the combos and edits that end these pages' last spans keep the arrows) (#284).
     #[test]
     fn the_page_list_is_out_of_the_arrows_reach_on_the_combo_ended_pages() {
         use crate::dialogs::GroupKind;
@@ -6586,8 +6586,8 @@ mod window_tests {
         }
     }
 
-    /// The same rule in the program's settings (510: the two time radios have the group box of the encodings after
-    /// them) and the finder (480 / 558: the folder text begins the span of «Выбрать» and the check box) (#308).
+    /// The same rule in the program's settings (the two time radios have the group box of the encodings after
+    /// them) and the finder (the folder text begins the span of «Вибрати» and the check box) (#308).
     #[test]
     fn the_arrows_stay_at_a_static_in_the_settings_and_the_finder() {
         use crate::dialogs::{focused_kind, GroupKind};
@@ -6607,12 +6607,12 @@ mod window_tests {
         to(&mut w, &crate::i18n::tr("settings-title"), GroupKind::Radio);
         let utc = focus(&w);
         w.key(egui::Key::ArrowUp);
-        assert_eq!(focus(&w), utc, "510: ↑ from «Отображать в UTC» stays");
+        assert_eq!(focus(&w), utc, "settings: ↑ from «Відображати в UTC» stays");
         w.key(egui::Key::ArrowDown);
         let local = focus(&w);
-        assert_ne!(local, utc, "510: ↓ reaches the second radio");
+        assert_ne!(local, utc, "settings: ↓ reaches the second radio");
         w.key(egui::Key::ArrowDown);
-        assert_eq!(focus(&w), local, "510: ↓ from «Отображать местное время» stays");
+        assert_eq!(focus(&w), local, "settings: ↓ from «Відображати місцевий час» stays");
         let mut w = Win::new();
         w.app.open_finder();
         w.idle(4);
@@ -6622,7 +6622,7 @@ mod window_tests {
         assert_eq!(focus(&w), check, "finder: ↓ from the check box stays");
     }
 
-    /// Where the dialog manager's arrows stop on pages 537 / 538 / 539 of the quick analysis (#308; focus
+    /// Where the dialog manager's arrows stop on the zero-sequence, phase-to-phase and differential pages (#308; focus
     /// traces): a static (the label that begins a span, a group box inside it) is never the target, so ↓ from a
     /// span's last button wraps to its label and stays, and ↑ from a radio whose predecessor is a group box stays.
     #[test]
@@ -6645,28 +6645,29 @@ mod window_tests {
             }
             panic!("{kind:?} not reached by Tab");
         };
-        // 538: ↓ from «Рассчитать Ib» (the last of its span, which «Ic:» begins) stays, ↑ reaches the combo box.
+        // Phase-to-phase: ↓ from «Розрахувати Ib …» (the last of its span, which «Ic:» begins) stays, ↑ reaches the
+        // combo box.
         let mut w = sheet(app::AnalysisTab::PhasePhase);
         to(&mut w, GroupKind::Check);
         let check = focus(&w);
         w.key(egui::Key::ArrowDown);
-        assert_eq!(focus(&w), check, "538: ↓ from the check box stays");
+        assert_eq!(focus(&w), check, "phase-to-phase: ↓ from the check box stays");
         w.key(egui::Key::ArrowUp);
-        assert_ne!(focus(&w), check, "538: ↑ reaches the combo box");
-        // 538: ↑ from the first voltage radio (the group box before it) stays.
+        assert_ne!(focus(&w), check, "phase-to-phase: ↑ reaches the combo box");
+        // Phase-to-phase: ↑ from the first voltage radio (the group box before it) stays.
         let mut w = sheet(app::AnalysisTab::PhasePhase);
         to(&mut w, GroupKind::Radio);
         let radio = focus(&w);
         w.key(egui::Key::ArrowUp);
-        assert_eq!(focus(&w), radio, "538: ↑ from the first radio stays");
+        assert_eq!(focus(&w), radio, "phase-to-phase: ↑ from the first radio stays");
         w.key(egui::Key::ArrowDown);
-        assert_ne!(focus(&w), radio, "538: ↓ reaches the second radio");
-        // 536: the same check box and voltage radios; 543: the two radios of «Ток 3Io*».
+        assert_ne!(focus(&w), radio, "phase-to-phase: ↓ reaches the second radio");
+        // Symmetrical: the same check box and voltage radios; phase impedances: the two radios of «Струм 3Io*».
         let mut w = sheet(app::AnalysisTab::Symmetric);
         to(&mut w, GroupKind::Check);
         let check = focus(&w);
         w.key(egui::Key::ArrowDown);
-        assert_eq!(focus(&w), check, "536: ↓ from the check box stays");
+        assert_eq!(focus(&w), check, "symmetrical: ↓ from the check box stays");
         for tab in [app::AnalysisTab::Symmetric, app::AnalysisTab::Phase] {
             let mut w = sheet(tab);
             to(&mut w, GroupKind::Radio);
@@ -6679,17 +6680,17 @@ mod window_tests {
             w.key(egui::Key::ArrowDown);
             assert_eq!(focus(&w), second, "{tab:?}: ↓ from the second radio stays");
         }
-        // 537: ↓ from the last radio of the span stays.
+        // Zero sequence: ↓ from the last radio of the span stays.
         let mut w = sheet(app::AnalysisTab::Zero);
         to(&mut w, GroupKind::Radio);
         w.key(egui::Key::ArrowDown);
         let last = focus(&w);
         w.key(egui::Key::ArrowDown);
-        assert_eq!(focus(&w), last, "537: ↓ from the last radio stays");
-        // 537, the labels grey with their combo boxes and the dialog manager skips a disabled one. The 3Uo span
-        // begins at «Uc:»: with 3Uo «Измеренный» and 3Io «Расчетный» («Uc:» and both combo boxes disabled) ↓ from
-        // «Измеренный» wraps past them to the first radio; with 3Io «Измеренный» it
-        // reaches the 3Io combo box. The 3Io span ends at the group box «Напряжение 3Uo»: with 3Io «Измеренный»
+        assert_eq!(focus(&w), last, "zero sequence: ↓ from the last radio stays");
+        // Zero sequence, the labels grey with their combo boxes and the dialog manager skips a disabled one. The 3Uo
+        // span begins at «Uc:»: with 3Uo «Виміряна» and 3Io «Розрахований» («Uc:» and both combo boxes disabled) ↓
+        // from «Виміряна» wraps past them to the first radio; with 3Io «Виміряний» it
+        // reaches the 3Io combo box. The 3Io span ends at the group box «Напруга 3Uo»: with 3Io «Виміряний»
         // («Ic:» disabled) ↓ from that radio stays.
         let q = crate::quick_ui::page_index(app::AnalysisTab::Zero).unwrap();
         let radio_in_span_of = |w: &mut Win, n: usize| {
@@ -6709,41 +6710,42 @@ mod window_tests {
             w.idle(4);
             let measured = radio_in_span_of(&mut w, 3);
             w.key(egui::Key::ArrowDown);
-            assert_ne!(focus(&w), measured, "537 ({i3o}): ↓ from the last 3Uo radio {what}");
+            assert_ne!(focus(&w), measured, "zero sequence ({i3o}): ↓ from the last 3Uo radio {what}");
             let kind = focused_kind(&w.ctx, "fv_quick_sheet");
-            assert_eq!(kind, Some(if i3o == 1 { GroupKind::Radio } else { GroupKind::Other }), "537 ({i3o}): {what}");
+            assert_eq!(kind, Some(if i3o == 1 { GroupKind::Radio } else { GroupKind::Other }), "zero sequence ({i3o}): {what}");
         }
         let mut w = sheet(app::AnalysisTab::Zero);
         w.app.quick[q].zero_i = 2;
         w.idle(4);
         let last = radio_in_span_of(&mut w, 2);
         w.key(egui::Key::ArrowDown);
-        assert_eq!(focus(&w), last, "537: ↓ from the 3Io «Измеренный» stays with «Ic:» disabled");
+        assert_eq!(focus(&w), last, "zero sequence: ↓ from the 3Io «Виміряний» stays with «Ic:» disabled");
         assert_eq!(w.app.quick[q].zero_i, 2);
-        // 539: the reduction radios: ↑ walks to the first and stays there, ↓ goes on to the buttons.
+        // Differential: the reduction radios: ↑ walks to the first and stays there, ↓ goes on to the buttons.
         let mut w = sheet(app::AnalysisTab::Differential);
         to(&mut w, GroupKind::Radio);
         for _ in 0..6 {
             w.key(egui::Key::ArrowUp);
         }
         let first = focus(&w);
-        assert_eq!(focused_kind(&w.ctx, "fv_quick_sheet"), Some(GroupKind::Radio), "539: still on a radio");
+        assert_eq!(focused_kind(&w.ctx, "fv_quick_sheet"), Some(GroupKind::Radio), "differential: still on a radio");
         w.key(egui::Key::ArrowUp);
-        assert_eq!(focus(&w), first, "539: ↑ from the first radio stays");
+        assert_eq!(focus(&w), first, "differential: ↑ from the first radio stays");
         for _ in 0..8 {
             w.key(egui::Key::ArrowDown);
         }
         let end = focus(&w);
         w.key(egui::Key::ArrowDown);
-        assert_eq!(focus(&w), end, "539: ↓ from the span's last button stays");
-        assert_ne!(end, first, "539: the walk left the radios");
+        assert_eq!(focus(&w), end, "differential: ↓ from the span's last button stays");
+        assert_ne!(end, first, "differential: the walk left the radios");
     }
 
-    /// Page 543's arrow walk as a native dialog's focus trace gives it (#284): from the first stop (the «Ia» combo)
-    /// Tab goes to «Ib», «Ic», then the checked radio; ↓ reaches the second radio and stays, ↑ goes back and stays
-    /// at the first radio (the box before it is no stop); Tab on goes to the first edit, which keeps ↑ and ↓.
+    /// The phase-impedance page's arrow walk as a native dialog's focus trace gives it (#284): from the first stop
+    /// (the «Ia» combo) Tab goes to «Ib», «Ic», then the checked radio; ↓ reaches the second radio and stays, ↑ goes
+    /// back and stays at the first radio (the box before it is no stop); Tab on goes to the first edit, which keeps ↑
+    /// and ↓.
     #[test]
-    fn page_543s_arrow_walk_follows_the_native_dialog() {
+    fn the_phase_impedance_pages_arrow_walk_follows_the_native_dialog() {
         use crate::dialogs::{focused_kind, GroupKind};
         let mut w = Win::new();
         w.app.dispatch(app::Command::QuickAnalysis);
@@ -6782,7 +6784,7 @@ mod window_tests {
         }
     }
 
-    /// The formula page (340): ↓ from the page list reaches the property sheet's tab control, which
+    /// The formula page: ↓ from the page list reaches the property sheet's tab control, which
     /// keeps the arrows (↑ / ↓ stay) and is the end of the Tab order (Tab -> the page's first control,
     /// Shift+Tab -> the last sheet button), and ← / → on it switch the page with the focus staying on it;
     /// the other pages have no such control after the list (#273, focus traces).
@@ -6822,7 +6824,7 @@ mod window_tests {
                 w.key(egui::Key::ArrowDown);
             }
             w.key(egui::Key::ArrowDown);
-            assert_eq!(kind(&w), Some(GroupKind::Bar), "↓ from «Удалить все» reaches the page list");
+            assert_eq!(kind(&w), Some(GroupKind::Bar), "↓ from «Видалити все» reaches the page list");
             w.key(egui::Key::ArrowDown);
             assert_eq!(kind(&w), Some(GroupKind::Other), "↓ from the list reaches the tab control");
             let ctl = w.ctx.memory(|m| m.focused());
@@ -6878,7 +6880,7 @@ mod window_tests {
         w.key(egui::Key::ArrowLeft);
         assert_eq!(w.app.analysis_tab, app::AnalysisTab::Symmetric, "← on the first page stays");
         assert_eq!(w.ctx.memory(|m| m.focused()), ctl);
-        // ↑ from the tab control's neighbour: the list goes back to «Удалить все»; other pages end at the list.
+        // ↑ from the tab control's neighbour: the list goes back to «Видалити все»; other pages end at the list.
         for tab in [app::AnalysisTab::Symmetric, app::AnalysisTab::Zero, app::AnalysisTab::PhasePhase, app::AnalysisTab::Phase, app::AnalysisTab::Differential] {
             let w = sheet(tab);
             let spans = crate::dialogs::arrow_spans(&w.ctx, "fv_quick_sheet");
@@ -6940,7 +6942,7 @@ mod window_tests {
         assert_eq!(method(&w), 0, "a menu is up: ↓ does not reach the merge bar");
     }
 
-    /// «Синхронизация» holding the focus (a press let go outside it) is
+    /// «Синхронізація» holding the focus (a press let go outside it) is
     /// pressed by Space and by Enter (the status line fills with
     /// neither a click), as the tab list's ▾ button opens its list by both
     /// and takes no arrow (#145).
@@ -6977,10 +6979,10 @@ mod window_tests {
         }
     }
 
-    /// «Объединить» holding the focus (a press let go outside it) is not
+    /// «Об’єднати» holding the focus (a press let go outside it) is not
     /// pressed by Space nor by Enter, while a click merges (#182: the
-    /// handler and the button's style are the same as «Синхронизация»'s, which
-    /// both keys press; the key does nothing on «Объединить»).
+    /// handler and the button's style are the same as «Синхронізація»'s, which
+    /// both keys press; the key does nothing on «Об’єднати»).
     #[test]
     fn the_merge_button_ignores_space_and_enter() {
         use app::ChanKey;
@@ -6996,7 +6998,7 @@ mod window_tests {
             assert!(w.app.merge.is_some(), "no click: the bar stays");
             w.key(key);
             w.idle(2);
-            assert!(w.app.merge.is_some(), "{key:?} does not press «Объединить»");
+            assert!(w.app.merge.is_some(), "{key:?} does not press «Об’єднати»");
             assert!(!w.app.active_doc().unwrap().pending.is_empty(), "{key:?}: the pasted lane is still pending");
         }
         let mut w = Win::new();
@@ -7482,9 +7484,9 @@ mod window_tests {
         }
     }
 
-    /// «Коэффициенты» (DIALOG 477): the buttons have no WS_GROUP, so with the
-    /// list before them they make one span: ↑ from ОК focuses the list,
-    /// not Отмена (#25).
+    /// The ratios dialog: the buttons have no WS_GROUP, so with the
+    /// list before them they make one span: ↑ from «ОК» focuses the list,
+    /// not «Скасувати» (#25).
     #[test]
     fn the_buttons_of_a_dialog_share_a_span_with_the_control_before_them() {
         let mut w = Win::new();
@@ -7507,16 +7509,15 @@ mod window_tests {
         w.key(egui::Key::ArrowUp);
         w.idle(2);
         let up = focused(&w);
-        assert_ne!(up, cancel, "not round to Отмена");
+        assert_ne!(up, cancel, "not round to «Скасувати»");
         assert_ne!(up, ok);
         assert!(up.is_some() && (up == list || list.is_none()), "the list: {up:?} {list:?}");
     }
 
     /// The arrows' spans of the template's WS_GROUPs that mix kinds (the
-    /// dialog manager walks a span over every control in it: 537, 477).
-    /// Each dialog family: print (347), the quick-analysis pages
-    /// (340, 536, 538, 539, 543), the finder (558), the pair dialog (554) and
-    /// the program settings (510) (#25).
+    /// dialog manager walks a span over every control in it: the zero-sequence page, the ratios dialog).
+    /// Each dialog family: print, the quick-analysis pages, the finder, the pair dialog and
+    /// the program settings (#25).
     #[test]
     fn the_templates_mixed_spans_are_one_span_for_the_arrows() {
         use crate::dialogs::{arrow_spans, GroupKind::{Bar, Check, Other, Push, Radio}};
@@ -7524,7 +7525,7 @@ mod window_tests {
             let spans = arrow_spans(&w.ctx, title);
             assert!(spans.iter().any(|s| s == span), "{title}: no span {span:?} in {spans:?}");
         };
-        // 347 «Печать» (ours: Linux, macOS): [Предв. просмотр] [OK, Отмена, five check boxes]; with no printer
+        // «Друк» (ours: Linux, macOS): [«Попередній перегляд»] [OK, «Скасувати», five check boxes]; with no printer
         // installed OK is greyed and a greyed control is no stop of the span (the host's own printers never matter:
         // `spool::stub`).
         #[cfg(not(windows))]
@@ -7553,7 +7554,7 @@ mod window_tests {
         let w = page(app::AnalysisTab::PhasePhase);
         has(&w, "fv_quick_sheet", &[Other, Check]);
         has(&w, "fv_quick_sheet", &[Radio, Radio, Other, Other, Other, Other]);
-        // 537: «Ic» with the 3Io radios; the two «Отключить» one span.
+        // Zero sequence: «Ic» with the 3Io radios; the two «Відключити» one span.
         let w = page(app::AnalysisTab::Zero);
         has(&w, "fv_quick_sheet", &[Other, Radio, Radio]);
         has(&w, "fv_quick_sheet", &[Check, Check, Bar]);
@@ -7565,7 +7566,7 @@ mod window_tests {
         let spans = arrow_spans(&w.ctx, "fv_quick_sheet");
         let with_push: Vec<_> = spans.iter().filter(|s| s.contains(&Push)).collect();
         assert_eq!(with_push, vec![&vec![Push, Push]], "{spans:?}");
-        // The disabled «Отключить» keeps its place in the span: the other one
+        // The disabled «Відключити» keeps its place in the span: the other one
         // stands alone and ↑ on it changes nothing (as Windows' dialog manager does).
         let mut w = page(app::AnalysisTab::Zero);
         let q = crate::quick_ui::page_index(app::AnalysisTab::Zero).unwrap();
@@ -7575,14 +7576,14 @@ mod window_tests {
         let with_check: Vec<_> = spans.iter().filter(|s| s.contains(&Check)).collect();
         assert_eq!(with_check, vec![&vec![Check, Bar]], "{spans:?}");
         let before = w.app.quick[q].zero_i;
-        // Ia, Ib, Ic, «Расчетный», then the 3Io «Отключить» (the voltage side is off).
+        // Ia, Ib, Ic, «Розрахований», then the 3Io «Відключити» (the voltage side is off).
         for _ in 0..4 {
             w.key(egui::Key::Tab);
         }
         w.key(egui::Key::ArrowUp);
         w.key(egui::Key::ArrowDown);
         assert_eq!(w.app.quick[q].zero_i, before, "no arrow reached the 3Io radios");
-        // A disabled combo box keeps its place too: with 3Uo «Расчитанный из Uни,
+        // A disabled combo box keeps its place too: with 3Uo «Розрахована з Uни,
         // Uик» (Ua–Uc off) the voltage radios stay a span of their own, and ↓ on
         // the 3Io radio does not reach them.
         let mut w = page(app::AnalysisTab::Zero);
@@ -7595,7 +7596,7 @@ mod window_tests {
         w.key(egui::Key::ArrowDown);
         w.key(egui::Key::ArrowDown);
         assert_eq!(w.app.quick[q].zero_u, 2, "no arrow reached the voltage radios");
-        // 359: the tree, the name edit and Отмена are one span (OK is off).
+        // «Додати нову формулу»: the tree, the name edit and «Скасувати» are one span (OK is off).
         let mut w = page(app::AnalysisTab::Formula);
         w.app.open_formula_dlg();
         w.idle(4);
@@ -7605,20 +7606,20 @@ mod window_tests {
         let w = page(app::AnalysisTab::Differential);
         // «<<» is disabled on the first arm.
         has(&w, "fv_quick_sheet", &[Other, Radio, Radio, Radio, Radio, Push]);
-        // 558 the finder.
+        // The finder.
         let mut w = Win::new();
         w.app.open_finder();
         w.idle(4);
         has(&w, "fv_finder", &[Push, Push, Push, Other, Other, Other, Other]);
         has(&w, "fv_finder", &[Push, Other, Check]);
-        // 554 the pair dialog.
+        // The pair dialog.
         let mut w = Win::new();
         let names: Vec<String> = vec!["A".into(), "B".into()];
         w.app.diag.pair_dlg = Some(crate::diagram_ui::PairDialog { pane: PaneId::DIFFERENTIAL, diff: true, pairs: Vec::new(), a: Some(names[0].clone()), b: Some(names[1].clone()), sel: None, list_focus: false });
         w.idle(4);
         has(&w, &crate::i18n::tr("pair-title-diff"), &[Push, Push, Other, Other, Push, Other]);
-        // («Удалить» is disabled with no row selected.)
-        // 510 the program's settings: the folder link and «...».
+        // («Видалити» is disabled with no row selected.)
+        // The program's settings: the folder link and «...».
         let mut w = Win::new();
         w.app.show_settings = true;
         w.idle(4);
@@ -7634,9 +7635,9 @@ mod window_tests {
     /// lower case below). The list per dialog is the template's spans that hold
     /// a push button, a radio or a check box (P, R, C; O is any other control),
     /// read from the 100 templates, so a span no heuristic of kinds can give
-    /// (536's two «Отключить», 539's «Kторм» after the radios) is checked too;
-    /// 347's «Свойства...» with «Параметры страницы» is only annotated (the kinds
-    /// already join them). 492 has its own test; 335 has no dialog of ours.
+    /// (the symmetrical page's two «Відключити», the differential page's «Kгальм:» after the radios) is checked too;
+    /// the print dialog's «Властивості...» with «Параметри сторінки» is only annotated (the kinds
+    /// already join them). The loading dialog has its own test.
     #[test]
     fn every_dialogs_arrow_spans_follow_its_template() {
         use crate::dialogs::{arrow_spans_all, GroupKind};
@@ -7662,8 +7663,9 @@ mod window_tests {
                 .collect()
         };
         let check = |w: &Win, t: &str, want: &[&str]| assert_eq!(spans(w, t), want, "{t}");
-        // 347 «Печать» (ours: Linux, macOS): «Свойства...» (greyed: no driver dialog under CUPS) with «Параметры
-        // страницы»; the «Print at 100 %» check (#395, its own span); the preview alone; OK, Отмена and the five checks.
+        // «Друк» (ours: Linux, macOS): «Властивості...» (greyed: no driver dialog under CUPS) with «Параметри
+        // сторінки»; the «Друкувати в масштабі 100 %» check (#395, its own span); the preview alone; OK, «Скасувати»
+        // and the five checks.
         #[cfg(not(windows))]
         {
             let mut w = Win::new();
@@ -7672,7 +7674,7 @@ mod window_tests {
             let kinds: Vec<String> = spans(&w, &crate::i18n::tr("print-title")).iter().map(|s| s.to_ascii_uppercase()).collect();
             assert_eq!(kinds, ["PP", "C", "P", "PPCCCCC"], "print");
         }
-        // 477, 336, 332, 353.
+        // The ratios, frequency-settings and comment dialogs.
         let mut w = Win::new();
         w.app.dispatch(app::Command::Coefficients);
         w.idle(4);
@@ -7685,7 +7687,7 @@ mod window_tests {
         w.app.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() });
         w.idle(4);
         check(&w, &crate::i18n::tr("comment-title"), &["OPP"]);
-        // 558 the finder, 510 the settings (no folder: no link), 554 the pair dialog.
+        // The finder, the settings (no folder: no link), the pair dialog.
         let mut w = Win::new();
         w.app.open_finder();
         w.idle(4);
@@ -7699,7 +7701,7 @@ mod window_tests {
         w.app.diag.pair_dlg = Some(crate::diagram_ui::PairDialog { pane: PaneId::DIFFERENTIAL, diff: true, pairs: Vec::new(), a: Some(names[0].clone()), b: Some(names[1].clone()), sel: None, list_focus: false });
         w.idle(4);
         check(&w, &crate::i18n::tr("pair-title-diff"), &["PPOOPOp"]);
-        // The quick-analysis pages 536–539, 543 and the formula editor 340 (each with the sheet's own buttons) and 359.
+        // The quick-analysis pages, the formula editor (each with the sheet's own buttons) and «Додати нову формулу».
         let page = |tab: app::AnalysisTab| {
             let mut w = Win::new();
             w.app.dispatch(app::Command::QuickAnalysis);
@@ -7746,9 +7748,9 @@ mod window_tests {
                 w.key(egui::Key::Tab);
             }
             w.key(egui::Key::Space);
-            assert_eq!(status(&w), Some(String::new()), "{tabs} Tab: «Синхронизация» not pressed, the bar stays");
+            assert_eq!(status(&w), Some(String::new()), "{tabs} Tab: «Синхронізація» not pressed, the bar stays");
         }
-        // «Синхронизация» focused: →, ↓ and Tab move nothing, Space does not merge.
+        // «Синхронізація» focused: →, ↓ and Tab move nothing, Space does not merge.
         for key in [egui::Key::ArrowRight, egui::Key::ArrowDown, egui::Key::Tab] {
             let mut w = setup();
             let sync = w.app.focus_other[1];
@@ -7763,7 +7765,7 @@ mod window_tests {
         w.press(Primary, sync.center(), sync.center() + Vec2::new(0.0, 200.0));
         w.key(egui::Key::ArrowRight);
         w.key(egui::Key::Space);
-        assert!(w.app.merge.is_some(), "→ then Space does not reach «Объединить»");
+        assert!(w.app.merge.is_some(), "→ then Space does not reach «Об’єднати»");
         // The tab list's ▾: Tab leaves the focus where it is.
         let mut w = Win::new();
         let strip = w.app.mdi_strips[0];
@@ -7872,7 +7874,7 @@ mod window_tests {
     }
 
     /// MFC's frame disables its floating windows while a modal dialog is up
-    /// («Каналы» open, the floating pane's mini-frame reads as
+    /// (the channel dialog open, the floating pane's mini-frame reads as
     /// disabled): a press, a double-click or a drag on the floating pane's
     /// caption, or a press on its tab, does nothing until the dialog is gone
     /// (#113).
@@ -8211,7 +8213,7 @@ mod window_tests {
     }
 
     /// The merge bar's button keeps the focus when the merge hides the bar
-    /// («Объединить» pressed, the bar gone: the focus still names the
+    /// («Об’єднати» pressed, the bar gone: the focus still names the
     /// hidden button): the view's keys stay dead and copy takes the view's
     /// picture and the document (#65).
     #[test]
@@ -8253,7 +8255,7 @@ mod window_tests {
             d.float_rect = Some(Rect::from_min_size(freq.min + Vec2::new(40.0, 4.0), Vec2::new(300.0, 200.0)));
             d.place = Place::Floating;
             w.idle(3);
-            // The docked layout changed as the group left: place the window over where Частотная is now.
+            // The docked layout changed as the group left: place the window over where the frequency diagram is now.
             let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
             w.app.docks[PaneId::VECTOR].float_rect = Some(Rect::from_min_size(freq.min + Vec2::new(40.0, 4.0), Vec2::new(300.0, 200.0)));
             w.idle(3);
@@ -8784,7 +8786,7 @@ mod window_tests {
             }
             Err(_) => demo(&cmds),
         };
-        // `FV_WINDOW_ZOOM=<percent>` (one of the drop-down's 75, 100, 125, 150, 175, 200): the channel-area scale of ribbon item 35.
+        // `FV_WINDOW_ZOOM=<percent>` (one of the drop-down's 75, 100, 125, 150, 175, 200): the channel-area scale.
         if let Some(p) = std::env::var("FV_WINDOW_ZOOM").ok().and_then(|s| s.parse::<u16>().ok()) {
             app.dispatch(app::Command::AreaScale(p));
         }
@@ -8802,7 +8804,7 @@ mod window_tests {
                 }
             }
         }
-        // `colordlg`: «Цвет канала» on the first channel's colour.
+        // `colordlg`: the colour dialog on the first channel's colour.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "colordlg") {
             app.color_dialog = app.active_doc().and_then(|d| crate::chandlg::rows(d).into_iter().next().map(|k| d.color_of(k)));
         }
@@ -8865,11 +8867,11 @@ mod window_tests {
             }
             app.docks[host].pin();
         }
-        // `pairdlg`: the differential diagram's «Каналы ▸ Создать» (DIALOG 554).
+        // `pairdlg`: the differential diagram's «Канали ▸ Створити» (the pair dialog).
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "pairdlg") {
             app.diag_cmd(crate::app::PaneId::DIFFERENTIAL, diagram::DiagCmd::CreatePairs, Pos2::ZERO);
         }
-        // `addformula`: «Быстрый анализ» with «Добавить новую формулу» over it.
+        // `addformula`: «Швидкий аналіз» with «Додати нову формулу» over it.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "addformula") {
             app.dispatch(C::QuickAnalysis);
             app.open_formula_dlg();
@@ -8901,12 +8903,12 @@ mod window_tests {
                 }
             }
         }
-        // `ratealert`: «Параметры осциллограммы» with a refused rate's box over it.
+        // `ratealert`: «Параметри осцилограми» with a refused rate's box over it.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "ratealert") {
             app.dispatch(C::FileParams);
             app.dlg.push_alert("Введите целое число.");
         }
-        // `FV_WINDOW_STATE=windows`: «Окна» over two documents; `twodocs`:
+        // `FV_WINDOW_STATE=windows`: «Вікна» over two documents; `twodocs`:
         // the two documents alone (the tabs' ▾ list).
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "windows" || s == "twodocs" || s == "statusfields") {
             let osc = fvb_core::comtrade::parse(app::DEMO_CFG, app::DEMO_DAT).unwrap();
@@ -8919,7 +8921,7 @@ mod window_tests {
                 app.open_windows_dialog();
             }
         }
-        // `FV_WINDOW_STATE=about`: «О программе».
+        // `FV_WINDOW_STATE=about`: «Про програму».
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "about") {
             app.show_about = true;
         }
@@ -9009,10 +9011,10 @@ mod window_tests {
                 (d.out, d.slide) = (true, 1.0);
             }
             // Smart-docking arrangements: the group on the left
-            // edge; Частотная on the frame's bottom edge; Частотная tabbed
-            // into the group (in front); Частотная dragged over the group
+            // edge; the frequency diagram on the frame's bottom edge; the frequency one tabbed
+            // into the group (in front); the frequency one dragged over the group
             // (the markers, the hot centre's preview — hover the pane);
-            // Дифференциальная on its own beside the group (`docksplit`).
+            // the differential diagram on its own beside the group (`docksplit`).
             "dockleft" => app.docks[PaneId::VECTOR].spot = docking::Spot::Edge { edge: docking::Edge::Left, outer: true },
             "dockbottom" => app.docks.drop_on(PaneId::FREQUENCY, docking::Drop::Edge(docking::Edge::Bottom, true), None, 200.0),
             "docktab" => {
@@ -9039,7 +9041,7 @@ mod window_tests {
         // (Sent as keys after the click passes; a click ends keytip mode.)
         let kt_state = std::env::var("FV_WINDOW_STATE").unwrap_or_default();
         // `FV_WINDOW_STATE=difftable`: a differential pair (Iдиф the first
-        // channel, Iторм the second) and its values table.
+        // channel, Iгальм the second) and its values table.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "difftable") {
             app.track_settings();
             app.insts[PaneId::DIFFERENTIAL].opts.diff_values = true;
@@ -9135,7 +9137,7 @@ mod window_tests {
         }
         let fonts = app_fonts();
         // `FV_WINDOW_BLOCK=<n|name>`: the active diagram grid's block (0 =
-        // «Нет»; with `FV_WINDOW_STATE=diff` the differential one), set
+        // «Немає»; with `FV_WINDOW_STATE=diff` the differential one), set
         // after the first passes have bound the grid to the document.
         let block = std::env::var("FV_WINDOW_BLOCK").ok();
         // `FV_WINDOW_LATE=preview`: the preview opened once the view is laid out.

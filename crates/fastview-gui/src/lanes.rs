@@ -2,10 +2,10 @@
 //!
 //! Each analog/computed/digital channel is a horizontal lane with a left header
 //! (`laneheader`: name · value at visor 1 · RMS / H1 / Min / Max rows · toggles) and a waveform. Two
-//! vertical визиры (red main, blue aux) with a shaded selection between them,
+//! vertical visors (red main, blue aux) with a shaded selection between them,
 //! a shared time axis, on-waveform comments, and the context menus
-//! chosen by click region (MENU 560 axis band, 561 stats panel acting on the
-//! selected channels, 563 on a comment). Lanes have a minimum
+//! chosen by click region (the time-axis band's, the stats panel's acting on the
+//! selected channels, a comment's). Lanes have a minimum
 //! height and the view scrolls vertically when there are many channels.
 
 use crate::app::{App, ChanKey, Command, CommentEdit, Doc, RectZoom, TimeUnit, ValueMode};
@@ -50,11 +50,11 @@ type Lane = ChanKey;
 /// chooses it by the click's region).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaneMenuKind {
-    /// Bottom time-axis band: MENU 560.
+    /// Bottom time-axis band: `time_axis_menu`.
     TimeAxis,
-    /// Stats panel: MENU 561, acting on the selected channels.
+    /// Stats panel: `channel_menu`, acting on the selected channels.
     Channels,
-    /// A comment under the pointer in the plot: MENU 563.
+    /// A comment under the pointer in the plot: `comment_menu`.
     Comment(usize),
 }
 
@@ -96,7 +96,7 @@ pub fn hit_test(pos: Pos2, geo: &RowGeo) -> Hit {
     }
 }
 
-/// Which визир is being dragged (drag modes 1–3 vertical, 4–5 horizontal).
+/// Which visor is being dragged (drag modes 1–3 vertical, 4–5 horizontal).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VizDrag {
     V(usize),
@@ -224,7 +224,7 @@ impl OscView<'_> {
     /// A ruler / band label's time and sample: relative to the trigger
     /// sample (0 for COMTRADE) — the tick's µs is
     /// t(k) − t(trigger) for every unit, so
-    /// «Абсолютное время» is the start's time of day plus it (a quirk with
+    /// «Абсолютний час» is the start's time of day plus it (a quirk with
     /// a trigger sample, which no record we open has now, #59); samples print k − trigger + 1.
     /// Past the record's end the times run on at its rate:
     /// the ruler labels the ticks out to the plot's edge.
@@ -472,7 +472,7 @@ impl OscView<'_> {
             }
         }
         // Dimension lines between consecutive marks of a map keyed by sample
-        // (moments and shown визиры, deduplicated): drawn when x_a > leftW and
+        // (moments and shown visors, deduplicated): drawn when x_a > leftW and
         // x_b − x_a > 16; no right-edge test.
         let keys: std::collections::BTreeSet<usize> = self.viz().iter().filter(|v| v.1).map(|v| v.0).chain(moments.keys().copied()).collect();
         let marks: Vec<(f32, usize)> = keys.into_iter().map(|k| (bx(k), k)).collect();
@@ -504,14 +504,14 @@ impl OscView<'_> {
         }
     }
 
-    /// The vertical визиры from `top` to `v_bottom`, 1 px, no
+    /// The vertical visors from `top` to `v_bottom`, 1 px, no
     /// shading between В1 and В2; `labels` = the В1/В2/В3 badges at the top.
-    /// A vertical визир's x on screen ([`g::vizir_x`]).
+    /// A vertical visor's x on screen ([`g::vizir_x`]).
     pub fn vizir_x(&self, k: usize) -> f32 {
         self.x0 + g::vizir_x(k, self.first, self.n, self.f, self.left - self.x0, self.right - self.x0)
     }
 
-    /// The vertical визиры: every shown line with x > leftW
+    /// The vertical visors: every shown line with x > leftW
     /// from `top` to `v_bottom` (В2 takes В3's green pen when it coincides
     /// with В1, shown or not), then the label row at `top` — clamped,
     /// merged (`g::vizir_labels`), each on an opaque white text cell.
@@ -572,7 +572,7 @@ pub(crate) fn comment_font() -> FontId {
     FontId::proportional(crate::dpi::zfont(11.0))
 }
 
-/// The horizontal визиры over the view whose client
+/// The horizontal visors over the view whose client
 /// spans `x0..right` × `top..` with the bottom band at `band_top`: a shown
 /// line lies at `ys[j]` (None without a channel) from leftW to W when above
 /// the band; ГВ2 takes В3's green pen on ГВ1's y. A label appears **only
@@ -617,7 +617,7 @@ pub fn paint_hvizirs(painter: &egui::Painter, (x0, left, right): (f32, f32, f32)
     }
 }
 
-/// The window a horizontal визир's value is read from: the lane's range, except for a
+/// The window a horizontal visor's value is read from: the lane's range, except for a
 /// lane none of whose samples is finite (a zero ratio field): the min / max loop never moved off its start, DBL_MAX
 /// and -DBL_MAX, so a value read off such a lane is minus infinity (the span overflows, #244).
 pub(crate) fn visor_window(doc: &crate::app::Doc, r: &Row, range: (f64, f64)) -> (f64, f64) {
@@ -633,7 +633,7 @@ pub(crate) fn visor_window(doc: &crate::app::Doc, r: &Row, range: (f64, f64)) ->
     }
 }
 
-/// A horizontal визир's row: the lane's, from its value. An infinite value (read off a lane without a finite sample)
+/// A horizontal visor's row: the lane's, from its value. An infinite value (read off a lane without a finite sample)
 /// is placed as a float-to-int conversion's indefinite integer would put it, a row far above the view: `y <= top`, so
 /// the label is at the top and the line out of sight (#244).
 pub(crate) fn hviz_y(v: f64, top: f32, h: f32, lo: f64, hi: f64) -> f32 {
@@ -857,7 +857,7 @@ pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
     }
 }
 
-/// A level's range for 33042's commit: the scale its lane is drawn on (a group lane's union, a formula channel's
+/// A level's range for its edit's commit: the scale its lane is drawn on (a group lane's union, a formula channel's
 /// displayed series), the whole record; `None` when the channel does not resolve (#405).
 fn level_range(doc: &crate::app::Doc, y_analog: f32, chan: crate::app::ChanKey) -> Option<(f64, f64)> {
     use crate::app::ChanKey;
@@ -1659,7 +1659,7 @@ impl App {
             y += r.h;
         }
         let ranges: Vec<(f64, f64)> = rows.iter().map(|r| row_range(doc, r)).collect();
-        // The window the horizontal визиры read their value from: the lane's min / max as the loop left
+        // The window the horizontal visors read their value from: the lane's min / max as the loop left
         // them, which for a lane without a finite sample is (DBL_MAX, -DBL_MAX) (#244).
         let vranges: Vec<(f64, f64)> = rows.iter().zip(&ranges).map(|(r, &rg)| visor_window(doc, r, rg)).collect();
         let grid_bottom = ruler_bottom - g::ruler_h();
@@ -1744,7 +1744,7 @@ impl App {
         // again, down through the band to the ruler.
         painter.px_vline(g::px_at(left, lw), client.top()..=ruler_top, Stroke::new(lw, crate::theme::LINE));
 
-        // ---- визиры: no shading between В1 and В2 ----
+        // ---- visors: no shading between В1 and В2 ----
         let v_bottom = if doc.diff_band { ruler_top - crate::dpi::zs(25.0) } else { ruler_top };
         let mut level_rect: Option<Rect> = None;
         ov.vizirs(&painter, client.top(), v_bottom, true);
@@ -1790,7 +1790,7 @@ impl App {
         let idle = self.vizir_drag.is_none() && self.comment_drag.is_none() && self.merge_drag.is_none() && !matches!(self.rect_zoom, RectZoom::Dragging { .. });
         // A popup menu is modal: the view gets no mouse moves under it, so
         // the element stays picked through the menu and after it (the
-        // level stays selected for «Изменить уровень»).
+        // level stays selected for «Змінити рівень»).
         let hot = match pointer_now.filter(|p| idle && !menu_busy && p.x >= left && self.view_pointer != Some(*p)) {
             Some(p) => {
                 let h = comment_at(p).map(|h| h.0);
@@ -1859,11 +1859,11 @@ impl App {
         // ---- input ----
         let geo = RowGeo { left, axis_top: plot_bottom, axis_bottom: ruler_bottom, tops: &tops, rows: &rows };
         let (shift, ctrl, alt) = ui.input(|i| (i.modifiers.shift, i.modifiers.command || i.modifiers.ctrl, i.modifiers.alt));
-        // Hit tests (on integer pixels): a визир at
+        // Hit tests (on integer pixels): a visor at
         // trunc(leftW + (s − first)·25·f) — not the painter's column search —
         // within |Δ| < 3; a ГВ at its drawn y, likewise.
         let x_rel_left = left - client.left();
-        // The grab reach of a визир: 3 px at 100 %, in the channel area's scale.
+        // The grab reach of a visor: 3 px at 100 %, in the channel area's scale.
         let reach = crate::dpi::zs(3.0);
         let v_hit = |x: f32| {
             let px = (x - client.left()).floor();
@@ -2025,13 +2025,13 @@ impl App {
                                 actions.push(Act::SetH(usize::from(pressed_r), ch, v));
                             }
                         } else if pressed_l && self.rect_zoom == RectZoom::Armed {
-                            // 138 armed: the press on an analog lane starts the
+                            // The rectangle zoom armed: the press on an analog lane starts the
                             // rectangle (mode 8).
                             if let Some((chan, _)) = analog_at(pos.y, &geo, &ranges) {
                                 actions.push(Act::RectZoom(RectZoom::Dragging { chan, x: pos.x, y0: pos.y, y1: pos.y }));
                             }
                         } else if hot.is_none() {
-                            // No визир under a selected element.
+                            // No visor under a selected element.
                             actions.push(Act::PlaceV(usize::from(pressed_r), k));
                         }
                     }
@@ -2220,7 +2220,7 @@ impl App {
         // Drop on a lane (kind 1): x is ignored; the analog-kind
         // lane under y (a digital lane is
         // no target and nothing happens), unless it is one of the dragged
-        // channels, joins them; a pasted one is refused by 33035's enable
+        // channels, joins them; a pasted one is refused by the combine's enable
         // check: `msg-combine-units`.
         // The window under the pointer takes the drop, not the lane under
         // it: a floating or slid-out pane's window over the view (its
@@ -2308,7 +2308,7 @@ impl App {
         // Keys (the view's WM_KEYDOWN — so in the main window only
         // while the view has the focus, and never with Alt, a WM_SYSKEYDOWN):
         // ←/→ move В1 (Ctrl: В2) a sample, ↑/↓ move ГВ1 (Ctrl: ГВ2) a pixel;
-        // the setter shows the визир. → stops at N − 1, the last sample
+        // the setter shows the visor. → stops at N − 1, the last sample
         // (not N, a sample past the data).
         // An outside diagram window with the focus hands its presses here, taken in its pass earlier in this frame
         // (#156, decision 8): the active record's view takes them as its own. A docked diagram with the focus takes
@@ -2378,7 +2378,7 @@ impl App {
             }
         }
         // Cursor shapes (WM_SETCURSOR, anywhere on the view): the
-        // hand for a merge drag or a pending lane wins; then the визир /
+        // hand for a merge drag or a pending lane wins; then the visor /
         // comment resize cursors; then the rectangle-zoom arrow.
         if self.lane_resize.is_some() || hover.is_some_and(|p| client.contains(p) && border_of(p).is_some()) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
@@ -2577,11 +2577,11 @@ impl App {
                 Act::Hot(h) => d.comment_hot = h,
                 Act::DropCombine(chans, target) => {
                     // The dragged channels and the target are selected (other
-                    // selections stay), then 33035 or `msg-combine-units`.
+                    // selections stay), then the combine or `msg-combine-units`.
                     d.selection.extend(chans.iter().chain([&target]).copied());
                     if d.can_combine() {
                         if d.combine_selected() {
-                            // 33035 reaches the refresh-all.
+                            // The combine reaches the refresh-all.
                             self.refresh_blocks();
                         } else {
                             // After the box (and a repaint) the target stays selected beside the dragged lane.
@@ -2743,7 +2743,7 @@ impl App {
             self.dlg.push_alert(tr(crate::chandlg::MSG_NAME_TAKEN));
         } else {
             // The levels and areas keep the names they were made on,
-            // as after a rename in «Каналы».
+            // as after a rename in the channels dialog.
             let recs: Vec<_> = d.comments.iter().map(|c| d.comment_rec(c)).collect();
             d.ensure_name_raw();
             let new = crate::chandlg::shown_after_rename(d, key, text);
@@ -2765,7 +2765,7 @@ impl App {
         }
     }
 
-    /// «Изменить уровень» (33042): an edit over the level line pre-filled
+    /// «Змінити рівень»: an edit over the level line pre-filled
     /// with `%.2f`. The commit (the level branch of the inline edit's commit)
     /// on Enter or a press elsewhere: `_wtof` of the text, stored only if the
     /// element selected NOW is a level whose channel resolves and the value
@@ -2797,7 +2797,7 @@ impl App {
             let field = Rect::from_min_max(r.min + Vec2::new(crate::dpi::zs(2.0), 0.0), r.max - Vec2::new(crate::dpi::zs(2.0), w));
             let r = egui::TextEdit::singleline(&mut text).frame(false).font(comment_font()).text_color(Color32::BLACK).margin(egui::Margin::ZERO).desired_width(field.width()).show(&mut ui.new_child(egui::UiBuilder::new().max_rect(field))).response;
             r.request_focus();
-            // As the rename edit, at the key-up (33042: Enter held, the edit
+            // As the rename edit, at the key-up (the level edit: Enter held, the edit
             // stays; let go, it commits; Esc likewise).
             if edit_key_at_release(ui, egui::Id::new(("fv_level_edit_keys", i)), egui::Key::Escape, true) {
                 done = Some(false);
@@ -2860,7 +2860,7 @@ impl App {
                 return;
             }
         }
-        // 57637: the clipboard format and no pending channel.
+        // Paste: the clipboard format and no pending channel.
         let can_paste = self.clip.available() && !crate::merge_ui::has_pending_paste(doc);
         let (time_unit, grid, band) = (self.time_unit, self.show_grid, doc.diff_band);
         let diags = self.channel_menu_diagrams(ai);
@@ -2994,8 +2994,8 @@ impl App {
 
     pub(crate) fn run_menu_cmd(&mut self, ai: usize, cmd: MenuCmd) {
         // The picks whose handlers end in the refresh-all: the flags and value modes (the same
-        // commands as the ribbon's, which `dispatch` refreshes), 33037 and 33033; 33035
-        // too, once it has combined (below). «Цвет канала» refreshes when its dialog is accepted.
+        // commands as the ribbon's, which `dispatch` refreshes), Split and DiffBand; Combine
+        // too, once it has combined (below). «Колір графіка…» refreshes when its dialog is accepted.
         let refresh = matches!(cmd, MenuCmd::Flag(_) | MenuCmd::Mode(_) | MenuCmd::Split | MenuCmd::DiffBand);
         self.run_menu_cmd_inner(ai, cmd);
         if refresh {
@@ -3008,7 +3008,7 @@ impl App {
             MenuCmd::CopyFlag(p) => self.toggle_copy_flag(ai, p),
             MenuCmd::CopyMerge => self.copy_channels_for_merge(),
             MenuCmd::PasteMerge => self.paste_channels_for_merge(),
-            // 32853–32857 and 33007: every pick —
+            // The time units and the grid: every pick —
             // the ticked one too — writes `View/Sells` and `View/RulerState`
             // and marks the document modified.
             MenuCmd::TimeUnit(_) | MenuCmd::Grid => {
@@ -3024,7 +3024,7 @@ impl App {
                     d.set.modified = true;
                 }
             }
-            // 33033: a per-document toggle, no modified mark.
+            // The difference band: a per-document toggle, no modified mark.
             MenuCmd::DiffBand => {
                 if let Some(d) = self.docs.get_mut(ai) {
                     d.diff_band = !d.diff_band;
@@ -3121,7 +3121,7 @@ fn menu_row_keys(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enabled: bo
     menu_row_icon(ui, label, keys, enabled, mark, None)
 }
 
-/// A row with its image in the menu's column (MENU 561's items carry the
+/// A row with its image in the menu's column (the channel menu's items carry the
 /// toolbar's glyphs).
 fn menu_row_icon(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enabled: bool, mark: Option<&str>, icon: Option<crate::popmenu::RowIcon>) -> bool {
     menu_row_resp(ui, label, keys, enabled, mark, icon).0
@@ -3152,7 +3152,7 @@ fn menu_check_icon(ui: &mut egui::Ui, label: &str, st: ItemState, icon: crate::p
     menu_row_icon(ui, label, None, st.enabled, st.checked.then_some("✓"), Some(icon))
 }
 
-/// The column images of MENU 561's items (our glyphs for the toolbar's).
+/// The column images of the channel menu's items (our glyphs for the toolbar's).
 fn mini_icon(m: crate::icons::Mini) -> impl Fn(&egui::Painter, Rect, Color32) {
     move |p, r, c| crate::icons::paint_mini(p, r, m, c)
 }
@@ -3165,7 +3165,7 @@ fn menu_radio(ui: &mut egui::Ui, label: &str, st: ItemState) -> bool {
     menu_row(ui, label, st.enabled, st.checked.then_some("•"))
 }
 
-/// MENU 561 (stats panel), in resource order; every item acts on the
+/// The channel menu (stats panel), in its fixed order; every item acts on the
 /// selected channels. Diagram flags are radio-styled (SetRadio), the rest
 /// check-styled (SetCheck), as Win32 menus mark them.
 fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags: &[Vec<DiagRow>; 3], pick: &mut dyn FnMut(MenuCmd)) {
@@ -3221,7 +3221,7 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
         pick(MenuCmd::Cmd(Command::CommentMode(2)));
     }
     crate::popmenu::separator(ui);
-    // MENU 561 carries the accelerators' text after a tab.
+    // The channel menu carries the accelerators' text after a tab.
     if menu_row_icon(ui, &tr("cmenu-copy-merge"), Some("Ctrl+C"), doc.can_copy(), None, Some(&big_icon(Icon::Copy))) {
         pick(MenuCmd::CopyMerge);
     }
@@ -3332,8 +3332,8 @@ fn diagram_submenu(ui: &mut egui::Ui, label: &str, which: usize, enabled: bool, 
     });
 }
 
-/// MENU 560 (time-axis band): the RulerState radios, Сетка and 33033
-/// «Разница между визирами» (checked while the band is shown);
+/// The time-axis band's menu: the RulerState radios, «Сітка» and
+/// «Різниця між візирами» (checked while the band is shown);
 /// all always enabled.
 fn time_axis_menu(ui: &mut egui::Ui, unit: TimeUnit, grid: bool, band: bool, pick: &mut dyn FnMut(MenuCmd)) {
     let on = |u: TimeUnit| ItemState { enabled: true, checked: unit == u };
@@ -3374,9 +3374,9 @@ pub fn visor_key_presses(ctx: &egui::Context) -> Vec<(egui::Key, egui::Modifiers
     })
 }
 
-/// MENU 563 (a comment under the pointer), relabelled by the comment's kind:
-/// a moment («визир») or a level line (the `kind` argument of the `kmenu-*` keys);
-/// «Изменить уровень» exists only for a level line.
+/// The comment menu (a comment under the pointer), relabelled by the comment's kind:
+/// a moment (a visor) or a level line (the `kind` argument of the `kmenu-*` keys);
+/// «Змінити рівень» exists only for a level line.
 /// The wheel events of a frame as WM_MOUSEWHEEL deltas in the view's
 /// pixels: a notch (a line) is 120, a page three notches, points as they
 /// come.
@@ -3421,8 +3421,8 @@ fn comment_menu(ui: &mut egui::Ui, c: &crate::app::Comment, i: usize, pick: &mut
     if menu_item(ui, &tr_args("kmenu-delete", &[("kind", kind.into())]), true) {
         pick(MenuCmd::DeleteComment(i));
     }
-    // 33041: checked while the comment is shown, «Скрыть…»
-    // (`kmenu-hide`) then, «Отображать…» (`kmenu-show`) when hidden.
+    // Checked while the comment is shown, «Приховати коментар»
+    // (`kmenu-hide`) then, «Відображати коментар» (`kmenu-show`) when hidden.
     let hide = tr(if c.hidden { "kmenu-show" } else { "kmenu-hide" });
     if menu_check(ui, &hide, ItemState { enabled: true, checked: !c.hidden }) {
         pick(MenuCmd::HideComment(i));
@@ -3434,7 +3434,7 @@ fn comment_menu(ui: &mut egui::Ui, c: &crate::app::Comment, i: usize, pick: &mut
 
 /// An analog channel's plotted / read-out value in the display mode, before any factor:
 /// an instantaneous value is the channel's shown series (the accessor: x·k − dc·k with
-/// «Удалить постоянную», read with the channel's own factor), RMS and first harmonic are
+/// «Видалити постійну складову», read with the channel's own factor), RMS and first harmonic are
 /// sums over those same shown samples.
 pub(crate) fn mode_raw(doc: &crate::app::Doc, i: usize, k: usize) -> f64 {
     match doc.chans[i].mode {
@@ -3472,7 +3472,7 @@ fn mode_disp(doc: &crate::app::Doc, i: usize, k: usize) -> f64 {
 pub(crate) fn analog_unit(doc: &crate::app::Doc, i: usize) -> fvb_core::units::Shown {
     if doc.chans[i].adc_counts {
         // No unit in ADC mode (the stats readout shows the bare
-        // number, #42: not «отсч.»).
+        // number, #42: no counts unit).
         fvb_core::units::Shown::default()
     } else {
         doc.osc.analog[i].shown_unit()
@@ -3488,7 +3488,7 @@ pub(crate) fn lane_stats(
     match lane {
         Lane::Analog(i) => {
             let ch = &doc.osc.analog[*i];
-            // Value at the cursor and Max/Min follow the display mode; СКЗ
+            // Value at the cursor and Max/Min follow the display mode; RMS
             // and A1 are always the one-period RMS and first harmonic.
             let [.., mn, mx] = scaled_minmax(doc, *i);
             let rms = doc.stat_rms(*i, k_main);
@@ -3513,7 +3513,7 @@ pub(crate) fn lane_stats(
             let gain = if corr.is_some() { 1.0 } else { doc.osc.harmonic1_gain };
             if let Some((t, Ok(a))) = doc.pasted_times(*i).map(|(t, p)| (t, &p.pasted.channel)) {
                 // A pasted analog channel (bit 14): its own
-                // samples — the value interpolated at T(В1) − offset, СКЗ /
+                // samples — the value interpolated at T(В1) − offset, RMS /
                 // A1 over its own window at the bracketing own indices,
                 // Max / Min over every finite own sample.
                 let len = a.samples.len();
@@ -3542,7 +3542,7 @@ pub(crate) fn lane_stats(
         Lane::Digital(i) => {
             let d = &doc.osc.digital[*i];
             let val = if doc.dig_on(*i, k_main) { 1.0 } else { 0.0 };
-            // By its place in the vector, unless set (33030).
+            // By its place in the vector, unless set (the plot-colour dialog).
             let color = doc.color_of(*lane);
             (d.id.clone(), Default::default(), color, 1.0, 0.0, 0.0, 0.0, val)
         }
@@ -3803,7 +3803,7 @@ mod menu_tests {
         h.button(Pos2::new(500.0, y), egui::PointerButton::Primary);
         assert!(h.doc().v_shown[0] && h.doc().v1_placed, "placed");
         let (v1, first) = (h.doc().main_cursor, h.doc().first);
-        // Drag from 2 px off the визир to 80 px further right.
+        // Drag from 2 px off the visor to 80 px further right.
         let at = Pos2::new(502.0, y);
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         h.frame(vec![egui::Event::PointerMoved(at), ev(at, true)]);
@@ -3833,7 +3833,7 @@ mod menu_tests {
     /// A drag that starts in the plot and crosses into the stats panel is
     /// a channel drag (the move's own point decides); with a slow
     /// frame the release comes in the frame after the arming move, after
-    /// MFC's 200 ms: a drop («Совмещение невозможно» onto a lane of
+    /// MFC's 200 ms: a drop (`msg-combine-units` onto a lane of
     /// another unit).
     #[test]
     fn a_plot_drag_into_the_stats_panel_drops_after_the_delay() {
@@ -3954,7 +3954,7 @@ mod menu_tests {
         assert!(h.doc().computed[0].group.is_some() && h.doc().computed[0].group == h.doc().chans[1].group, "one lane now");
     }
 
-    /// After «Объединить» and a rate change the record's rate is above the
+    /// After «Об’єднати» and a rate change the record's rate is above the
     /// channels' own: the analog painters visit ⌈W/(25f·R/r)⌉ samples, so a
     /// lane stops short of the plot's right edge, at W·r/R from its left
     /// (the lanes of the demo record end 300 px
@@ -3981,7 +3981,7 @@ mod menu_tests {
     }
 
     /// A pasted analog lane takes part in a lane drag and a drop on one: the
-    /// drop selects the dragged lanes with the target and 33035's enable check
+    /// drop selects the dragged lanes with the target and the combine's enable check
     ///  refuses them with `msg-combine-units`. Digital lanes (file and
     /// pasted) are left out of the drag collector and the
     /// drop's loops: a digital-only selection starts no drag, a drop on a
@@ -4079,7 +4079,7 @@ mod menu_tests {
     }
 
     /// The drop on a diagram pane takes formula channels too (#103): the
-    /// pane's command 35000+i sets the channel's bit for every record;
+    /// pane's drop sets the channel's bit for every record;
     /// the circle diagram only an Ohm / VA channel
     /// that is not pending.
     #[test]
@@ -4287,7 +4287,7 @@ mod menu_tests {
 
     /// #232: the commands that only open a dialog keep the Shift+wheel position while the dialog is up and when it
     /// is cancelled; a confirmed one is the views' refresh and drops it. One run per command: Save As,
-    /// «Загрузка настроек...», the exports and Сохранить on a record with no file of its own.
+    /// «Налаштування з файлу…», the exports and Save on a record with no file of its own.
     #[test]
     fn the_kept_bar_position_waits_for_the_dialog_of_save_as_load_settings_and_the_exports() {
         let dir = std::env::temp_dir().join(format!("fv_kept_bar_{}", std::process::id()));
@@ -4471,7 +4471,7 @@ mod menu_tests {
         assert_eq!(own(true), 0, "an all-NaN lane draws nothing");
     }
 
-    /// #244: the horizontal визиры switched on over a lane none of whose samples is finite (a zero ratio
+    /// #244: the horizontal visors switched on over a lane none of whose samples is finite (a zero ratio
     /// field) read minus infinity off it — the window is DBL_MAX .. -DBL_MAX and the span overflows —, both of
     /// them; the status bar shows «-1.#INF» and the difference «1.#QNAN»; the lines are out of view above the lane,
     /// so the labels «ГВ1» / «ГВ2» sit at its top.
@@ -5090,7 +5090,7 @@ mod menu_tests {
         h.frame(vec![press(Pos2::new(grab.x + 300.0, y), false)]);
     }
 
-    /// «Приблизить по вертикали» (138): the zoomed channel is drawn through
+    /// «Прямокутне збільшення»: the zoomed channel is drawn through
     /// a clip of its own lane, (top + 5)–(top + h), so the part
     /// of the curve outside the window never reaches the neighbours.
     #[test]
@@ -5112,7 +5112,7 @@ mod menu_tests {
         assert!(h.doc().chans.iter().filter(|c| c.window.is_some()).count() == 1);
     }
 
-    /// #47: the ribbon's vertical-визир toggles place В1 / В2 / В3 at ¼ / ½ / ¾ of the plot's visible width
+    /// #47: the ribbon's vertical-visor toggles place В1 / В2 / В3 at ¼ / ½ / ¾ of the plot's visible width
     /// (the view's client without the vertical scroll bar), the quarter a truncated integer division.
     #[test]
     fn the_vizir_toggles_place_at_quarters_of_the_visible_plot_width() {
@@ -5151,7 +5151,7 @@ mod menu_tests {
     }
 
     /// #250: the horizontal zoom's fit scale and the first-sample clamp after a zoom read the
-    /// view's client width, without the vertical scroll bar; so does the enabled state of 32802 / 32803.
+    /// view's client width, without the vertical scroll bar; so does the enabled state of `Command::ZoomX`.
     /// A record cut so the fit scale of the whole width and of the client width are one power of two apart.
     #[test]
     fn the_horizontal_zoom_reads_the_client_width_without_the_vertical_bar() {
@@ -5299,7 +5299,7 @@ mod menu_tests {
         assert!(texts(&h).iter().any(|t| t == "ГВ1"), "an out-of-view ГВ is labelled");
         h.app.active_doc_mut().unwrap().vscroll = 0.0;
         h.app.y_analog = 93.0;
-        // Three close визиры: one merged label.
+        // Three close visors: one merged label.
         let d = h.app.active_doc_mut().unwrap();
         let k = d.first + 40;
         (d.main_cursor, d.aux_cursor, d.v3_cursor) = (k, k + 1, k + 2);
@@ -5331,7 +5331,7 @@ mod menu_tests {
 
     /// Every reading of a channel carries the channel's own factor. A channel whose
     /// primary / secondary flag differs from channel 0's (a pasted one) shows its waveform, its value at
-    /// the cursor, its range and its СКЗ in one factor.
+    /// the cursor, its range and its RMS in one factor.
     #[test]
     fn a_lane_reads_every_value_with_its_own_factor() {
         use fvb_core::signal::rms_at;
@@ -5402,7 +5402,7 @@ mod menu_tests {
         assert!(key_icons(d, Lane::Analog(1)).contains(&"*K"), "stored secondary, shown primary: a zero");
     }
 
-    /// With «Удалить постоянную» an instantaneous value is the accessor's `x·k − dc·k`, not `(x − dc)·k`.
+    /// With «Видалити постійну складову» an instantaneous value is the accessor's `x·k − dc·k`, not `(x − dc)·k`.
     #[test]
     fn an_instantaneous_value_follows_the_accessors_remove_dc_order() {
         let mut h = Harness::new();
@@ -5425,7 +5425,7 @@ mod menu_tests {
         assert!(differs, "the record must tell the two orders apart");
     }
 
-    /// The визир hit test uses trunc(leftW + (s − first)·25·f),
+    /// The visor hit test uses trunc(leftW + (s − first)·25·f),
     /// not the painter's column search: В1 on `first` is drawn at the plot's first column (#425) and grabbed just
     /// right of the stats panel.
     #[test]
@@ -5446,9 +5446,9 @@ mod menu_tests {
         let mut h = Harness::new();
         assert!(h.doc().chans.iter().all(|c| !c.stats.minmax && c.stats.rms && c.stats.a1));
         h.app.dispatch(Command::StatsRow(0));
-        assert!(h.doc().chans.iter().all(|c| c.stats.minmax), "32817 sets Max/Min on all");
+        assert!(h.doc().chans.iter().all(|c| c.stats.minmax), "StatsRow(0) sets Max/Min on all");
         h.app.dispatch(Command::StatsRow(1));
-        assert!(h.doc().chans.iter().all(|c| !c.stats.rms), "all had СКЗ: cleared on all");
+        assert!(h.doc().chans.iter().all(|c| !c.stats.rms), "all had RMS: cleared on all");
         h.app.dispatch(Command::StatsRow(1));
         // RMS was set again: name, RMS, H1, Min and Max.
         let rows = lane_layout(h.doc(), h.app.y_analog);
@@ -5829,7 +5829,7 @@ mod menu_tests {
     /// The first unlocked element's
     /// part sets the cursor (a level line's body N–S, an end W–E) and the
     /// drag; a locked one is selected but neither grabbed nor passed
-    /// through to a визир; a hidden text does not stop a drag.
+    /// through to a visor; a hidden text does not stop a drag.
     #[test]
     fn comment_cursor_codes_lock_and_visir_suppression() {
         use egui::CursorIcon::{ResizeHorizontal, ResizeVertical};
@@ -5863,7 +5863,7 @@ mod menu_tests {
         assert_ne!(h.doc().comments[0].kind, before, "a hidden text does not stop the drag");
     }
 
-    /// 33042's commit: `_wtof` of the text, kept
+    /// The level edit's commit: `_wtof` of the text, kept
     /// only within the channel's range, on the element selected now; the
     /// document marked modified on every commit, not on Esc.
     #[test]
@@ -6403,7 +6403,7 @@ mod menu_tests {
         assert_ne!(heights(&h)[1], before[1], "and the border drag took effect");
     }
 
-    /// The inline rename as «Каналы»'s: a level keeps its channel's old name
+    /// The inline rename as the channels dialog's: a level keeps its channel's old name
     /// (unbound), and a formula takes the new one (issue #7).
     #[test]
     fn an_inline_rename_unbinds_a_level_and_feeds_the_formulas() {
@@ -6853,7 +6853,7 @@ mod menu_tests {
     }
 
     #[test]
-    fn rectangle_zoom_windows_the_lane_and_141_resets_it() {
+    fn rectangle_zoom_windows_the_lane_and_reset_zoom_clears_it() {
         let mut h = Harness::new();
         let r0 = lane_layout(h.doc(), h.app.y_analog)[0].clone();
         let top = 8.0;
@@ -6891,7 +6891,7 @@ mod menu_tests {
         let l = || key(egui::Key::ArrowLeft, egui::Modifiers::NONE);
         h.frame_mod(vec![l(), l(), l()], egui::Modifiers::NONE);
         assert_eq!(h.doc().main_cursor, v1 + 1);
-        // A hidden визир is shown by the key; Alt does nothing.
+        // A hidden visor is shown by the key; Alt does nothing.
         let d = h.app.active_doc_mut().unwrap();
         (d.v_shown[0], d.v1_placed) = (false, false);
         h.frame_mod(vec![key(egui::Key::ArrowLeft, egui::Modifiers::ALT)], egui::Modifiers::ALT);
@@ -7048,7 +7048,7 @@ ASCII
 
     /// The view's menus follow the keyboard as a Win32 popup: ↓ lands on
     /// the first enabled row, Enter picks it; the arrows do not move a
-    /// визир meanwhile.
+    /// visor meanwhile.
     #[test]
     fn view_menus_follow_the_keyboard() {
         let mut h = Harness::new();
@@ -7427,15 +7427,15 @@ ASCII
         assert_eq!(h.app.active_doc().unwrap().main_cursor, main, "the dismissing click is swallowed");
     }
 
-    /// #23: the lane menu's picks that reach the refresh-all (33030's dialog aside) — the flags,
-    /// the value modes, 33033 and 33037 — clear a stale circle / vector flag.
+    /// #23: the lane menu's picks that reach the refresh-all (the plot-colour dialog aside) — the flags,
+    /// the value modes, DiffBand and Split — clear a stale circle / vector flag.
     #[test]
     fn lane_menu_picks_end_in_the_refresh_all() {
         let picks: [(&str, MenuCmd); 4] = [
             ("flag", MenuCmd::Flag(ChanFlag::OnFreq)),
             ("mode", MenuCmd::Mode(ValueMode::Rms)),
-            ("33033", MenuCmd::DiffBand),
-            ("33037", MenuCmd::Split),
+            ("diff band", MenuCmd::DiffBand),
+            ("split", MenuCmd::Split),
         ];
         for (what, cmd) in picks {
             let mut app = App::new();
@@ -7449,7 +7449,7 @@ ASCII
         }
     }
 
-    /// 33035 ends in the refresh-all once it has combined; a refused one does not.
+    /// The combine ends in the refresh-all once it has combined; a refused one does not.
     #[test]
     fn combining_lanes_ends_in_the_refresh_all() {
         let mut app = App::new();
@@ -7472,7 +7472,7 @@ ASCII
         d.selection = std::collections::BTreeSet::from([ChanKey::Analog(0), ChanKey::Analog(1)]);
         d.chans[0].on_circle = true;
         app.run_menu_cmd(0, MenuCmd::Combine);
-        assert!(app.active_doc().unwrap().chans[0].on_circle, "a refused 33035 stops before the refresh");
+        assert!(app.active_doc().unwrap().chans[0].on_circle, "a refused combine stops before the refresh");
     }
 
     /// #23: the view's scroll (`OnScrollBy`) and the lane rename
@@ -7899,7 +7899,7 @@ ASCII
         crate::dpi::set(96);
     }
 
-    /// A визир is grabbed within 3 px at 100 %, in the channel area's scale: 4 px off it is a miss at 100 % and a
+    /// A visor is grabbed within 3 px at 100 %, in the channel area's scale: 4 px off it is a miss at 100 % and a
     /// grab at zoom 2.
     #[test]
     fn the_visor_grab_reach_follows_the_channel_area_scale() {
@@ -8695,7 +8695,7 @@ ASCII
         assert_eq!(heights(&h), before);
     }
 
-    /// The time axis follows the work-area scale: a sample is `25·kz·f` pixels from the next, a визир dragged to a pixel
+    /// The time axis follows the work-area scale: a sample is `25·kz·f` pixels from the next, a visor dragged to a pixel
     /// lands on the sample there, and the ruler keeps its label stride.
     #[test]
     fn the_time_axis_scales_with_the_work_area() {

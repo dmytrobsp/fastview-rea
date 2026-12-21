@@ -1,4 +1,4 @@
-//! «Проводник» — the oscillogram finder (DIALOG 558): a modal dialog that scans a
+//! «Провідник» — the oscillogram finder: a modal dialog that scans a
 //! folder (optionally with subfolders) on a worker thread for `.cfg` and `.cff`
 //! files (`.osc` is not read, #59), lists them with station, block and start time,
 //! filters them live and opens or deletes the selected ones.
@@ -40,7 +40,7 @@ impl Stamp {
         tr_args("finder-long-date", &[("d", self.d.into()), ("month", month.into()), ("y", self.y.into())])
     }
 
-    /// The start of the following day (the inclusive upper bound of По).
+    /// The start of the following day (the inclusive upper bound of «До:»).
     fn next_day(self) -> Stamp {
         let days = month_days(self.y, self.mo);
         let (mut y, mut mo, mut d) = (self.y, self.mo, self.d + 1);
@@ -107,7 +107,7 @@ fn date_picker(ui: &mut egui::Ui, at: egui::Rect, id: &str, st: &mut Stamp) -> b
         p.rect_stroke(at.shrink(0.5), 4.0, egui::Stroke::new(1.0f32, if focused { crate::theme::ACCENT } else { crate::theme::BORDER }));
         let text = st.long_date();
         let t = p.text(Pos2::new(at.left() + 4.0, at.center().y), egui::Align2::LEFT_CENTER, &text, crate::dialogs::dlg_font(), crate::theme::TEXT);
-        // With the focus its day field is selected (e.g. Tab onto «С:»).
+        // With the focus its day field is selected (e.g. Tab onto «З:»).
         if focused {
             // The day leads the date (uk) or follows the month (en): it is the first run of its digits.
             let day = st.d.to_string();
@@ -393,7 +393,7 @@ impl Pick {
     }
 }
 
-/// A node of the folder pane (`CMFCShellTreeCtrl`, control 2167): the
+/// A node of the folder pane (`CMFCShellTreeCtrl`): the
 /// Desktop root, the computer, or a folder.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Node {
@@ -417,7 +417,7 @@ impl Node {
 /// Desktop root, folders only, hidden ones left out
 /// (SHCONTF_FOLDERS alone), children read when a node is
 /// expanded, opened down to the scanned folder at start
-/// (`SelectPath`). Its selection is not the scanned folder: only «Выбрать»
+/// (`SelectPath`). Its selection is not the scanned folder: only «Вибрати»
 /// takes it.
 pub struct FolderTree {
     pub selected: Node,
@@ -581,7 +581,7 @@ impl FolderTree {
         out
     }
 
-    /// «Выбрать»'s folder: the selected node's path (none for the virtual
+    /// «Вибрати»'s folder: the selected node's path (none for the virtual
     /// Desktop / computer nodes — GetItemPath fails there).
     pub fn chosen(&self) -> Option<&Path> {
         match &self.selected {
@@ -617,7 +617,7 @@ type Scan = (Arc<AtomicBool>, mpsc::Receiver<Vec<Found>>, std::thread::JoinHandl
 
 /// The dialog's state.
 pub struct Finder {
-    /// The scanned folder (Path): set only by «Выбрать».
+    /// The scanned folder (Path): set only by «Вибрати».
     pub folder: PathBuf,
     pub tree: FolderTree,
     pub recursive: bool,
@@ -648,7 +648,7 @@ impl Finder {
             station: Pick::from_saved(station),
             block: Pick::from_saved(block),
             // Both pickers start at the members' zero time — 1 January 1970
-            // (with no file found they show «1 января 1970 г.»; a scan
+            // (with no file found they show «1 січня 1970 р.»; a scan
             // that finds files sets the files' earliest / latest, `poll`).
             from: Stamp::EPOCH,
             to: Stamp::EPOCH,
@@ -692,7 +692,7 @@ impl Finder {
 
     /// Collect a finished scan: the date range becomes the files' earliest /
     /// latest times; a saved station / block survives when still listed
-    /// (prefix match), else «Все».
+    /// (prefix match), else «Усі».
     pub fn poll(&mut self) {
         let Some((_, rx, _)) = &self.scanning else { return };
         let Ok(files) = rx.try_recv() else { return };
@@ -704,8 +704,8 @@ impl Finder {
         }
         let (stations, blocks) = (self.stations(), self.blocks());
         // The saved text re-picked by CB_FINDSTRING: a
-        // case-insensitive prefix, searched from after «Все» and wrapping to
-        // it last — an empty text takes the first real entry; no match «Все».
+        // case-insensitive prefix, searched from after «Усі» and wrapping to
+        // it last — an empty text takes the first real entry; no match «Усі».
         for (cur, list) in [(&mut self.station, stations), (&mut self.block, blocks)] {
             // «All» stays; a saved name is looked for (an empty one takes the first entry).
             if let Pick::Name(name) = cur {
@@ -756,7 +756,7 @@ impl Finder {
                 Column::Station => (f.station.clone(), Stamp::default()),
                 Column::Block => (f.block.clone(), Stamp::default()),
                 Column::Date => (String::new(), f.time),
-                // «Время» sorts by the time of day only.
+                // «Час» sorts by the time of day only.
                 Column::Time => (String::new(), Stamp { h: f.time.h, mi: f.time.mi, s: f.time.s, ..Default::default() }),
             }
         };
@@ -772,7 +772,7 @@ impl Finder {
     }
 }
 
-/// The filter a sorted order was made under: station, block, С:, По:.
+/// The filter a sorted order was made under: station, block, «З:», «До:».
 type Filter = (Pick, Pick, Stamp, Stamp);
 
 impl Drop for Finder {
@@ -782,7 +782,7 @@ impl Drop for Finder {
 }
 
 impl App {
-    /// Open the finder (32880), from the settings saved at its last close.
+    /// Open the finder (`Command::ToggleExplorer`), from the settings saved at its last close.
     pub fn open_finder(&mut self) {
         let v = &self.store.view;
         let folder = v.get("FileFinder/Path").map(PathBuf::from).or_else(documents_dir).unwrap_or_else(|| self.explorer_dir.clone());
@@ -792,7 +792,7 @@ impl App {
         self.finder = Some(Finder::new(folder, recursive, station, block));
     }
 
-    /// The finder's «Удалить файлы»: the shell's delete (its dialogs of its own) outside the frame; the
+    /// The finder's «Видалити файли»: the shell's delete (its dialogs of its own) outside the frame; the
     /// list is rescanned once it has finished.
     pub fn finder_delete(&mut self, paths: Vec<PathBuf>, permanent: bool) {
         self.pick(crate::sysdlg::Job::Task(Box::new(move || shell_delete(&paths, permanent))), |app, _, done| {
@@ -821,7 +821,7 @@ impl App {
     }
 
     pub fn finder_window(&mut self, ctx: &egui::Context) {
-        // «Открыть файлы» is the default button: Enter is IDOK,
+        // «Відкрити файли» is the default button: Enter is IDOK,
         // Esc IDCANCEL.
         let keys = self.dialog_keys(ctx);
         let Some(f) = self.finder.as_mut() else { return };
@@ -838,7 +838,7 @@ impl App {
         let mut delete_req: Option<(Vec<PathBuf>, bool)> = None;
         let mut rescan = false;
         let mut open = true;
-        // The template's caption (DIALOG 558), not the menu item's; its
+        // The template's caption, not the menu item's; its
         // 739 × 354 DLU (1109 × 575 px), every control at its rectangle.
         crate::dialogs::dlg(ctx, tr("finder-title"))
             .id(egui::Id::new("fv_finder"))
@@ -852,16 +852,16 @@ impl App {
                 let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(739, 354), egui::Sense::hover());
                 let r = |x, y, w, h| dlu(client, x, y, w, h);
                 win_label_fit(ui, r(12, 36, 174, 8), &tr("finder-choose-folder"), false, true);
-                // The shell tree (2167: lines, buttons, no lines at the
+                // The shell tree (lines, buttons, no lines at the
                 // root), in a flat `border` frame on white.
                 let tree_r = r(8, 57, 177, 243);
                 let rows_t = f.tree.rows();
                 let rows: Vec<TreeRow> = rows_t.iter().map(|(node, depth, open, more)| TreeRow { depth: *depth, label: node.label(), has_children: *more, expanded: *open, selected: f.tree.selected == *node }).collect();
                 // 16 px rows inside the tree's 1 px frame.
                 let top_row = f.tree.take_reveal(((tree_r.shrink(4.0).height() - 2.0) / crate::dialogs::tree_row_h()).floor() as usize);
-                // The tab order is the template's: «Открыть файлы»,
-                // «Закрыть», «Удалить файлы», С:, По:, Станция, Блок,
-                // «Выбрать», the list, the check box, the tree.
+                // The tab order is the template's: «Відкрити файли»,
+                // «Закрити», «Видалити файли», «З:», «До:», «Станція:», «Блок:»,
+                // «Вибрати», the list, the check box, the tree.
                 crate::dialogs::tab_index(ui, 10);
                 let ev = win_tree(ui, tree_r.shrink(4.0), egui::Id::new("finder_tree"), &rows, false, top_row, false, true, &mut |p, cell, k| {
                     let c = cell.center();
@@ -884,11 +884,11 @@ impl App {
                 if let Some(k) = ev.clicked {
                     f.tree.selected = rows_t[k].0.clone();
                 }
-                // «Выбрать»: the tree's folder, rescanned
+                // «Вибрати»: the tree's folder, rescanned
                 // only when it differs (case-sensitively); a virtual node
                 // does nothing.
                 crate::dialogs::tab_index(ui, 7);
-                // The static 1084 (the folder text, WS_GROUP) begins the span of «Выбрать» and the check box: the
+                // The folder text's static (WS_GROUP) begins the span of «Вибрати» and the check box: the
                 // wrap from the check box reaches it and stays.
                 crate::dialogs::group_static(ui, true, true);
                 if win_button(ui, r(12, 306, 40, 13), &tr("finder-select"), false).clicked() {
@@ -903,7 +903,7 @@ impl App {
                     f.recursive = !f.recursive;
                     rescan = true;
                 }
-                // «Папка:» and static 1084 with its static edge ((160)
+                // «Папка:» and the folder text's static with its static edge ((160)
                 // top and left, white bottom and right).
                 win_label_fit(ui, r(195, 12, 36, 11), &tr("finder-folder"), false, true);
                 let pr = r(233, 10, 330, 12);
@@ -931,7 +931,7 @@ impl App {
                 }
                 // A date change refilters.
                 win_label_fit(ui, r(496, 36, 20, 9), &tr("finder-from"), true, true);
-                // One span from «Открыть файлы» to the second combo box (558 template).
+                // One span from «Відкрити файли» to the second combo box (the template).
                 crate::dialogs::group_continue(ui);
                 crate::dialogs::tab_index(ui, 3);
                 date_picker(ui, r(517, 34, 94, 12), "from", &mut f.from);
@@ -939,7 +939,7 @@ impl App {
                 crate::dialogs::group_continue(ui);
                 crate::dialogs::tab_index(ui, 4);
                 date_picker(ui, r(636, 34, 94, 12), "to", &mut f.to);
-                // The list (1082, report, grid lines): a `border` frame, a
+                // The list (report, grid lines): a `border` frame, a
                 // 24 px header with `border` separators 2 px inside each column
                 // and the sort image after its column's text, columns 257,
                 // 256, 85, 85, 85 px, 17 px rows ruled in `sunken` down the
@@ -999,7 +999,7 @@ impl App {
                 }
                 let list_id = egui::Id::new("finder_list");
                 ui.interact(Rect::from_min_max(Pos2::new(inner.left(), inner.top() + hdr_h), inner.max), list_id, egui::Sense::click());
-                // «Выбрать», the list and the check box are one span (558 template).
+                // «Вибрати», the list and the check box are one span (the template).
                 crate::dialogs::group_continue(ui);
                 crate::dialogs::tab_index(ui, 8);
                 crate::dialogs::tab_stop(ui, list_id, crate::dialogs::StopKind::Other);

@@ -755,7 +755,7 @@ mod tests {
     }
 
     /// A view narrower than the old floor (4 name characters + the value and unit columns) at a large display and
-    /// channel-area scale (165 %, item 35 at 200 %): the panel is at most 40 % of it (the plot keeps 60 %), the name
+    /// channel-area scale (165 %, the area at 200 %): the panel is at most 40 % of it (the plot keeps 60 %), the name
     /// is cut first, then the value column, whose full text is the tooltip's.
     #[test]
     fn a_narrow_view_keeps_sixty_percent_for_the_plot() {

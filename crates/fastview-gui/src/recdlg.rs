@@ -1,8 +1,8 @@
-//! Record-level dialogs: «Параметры осциллограммы»
-//! (32861, DIALOG 392), «Установка настроек программы» (129,
-//! DIALOG 510), the record comment editor (32805, DIALOG
-//! 332 in record mode). Also the per-channel primary/secondary switch
-//! (32867 / 32868) and the full recompute those commands trigger.
+//! Record-level dialogs: «Параметри осцилограми»
+//! (`Command::FileParams`), «Налаштування програми» (`Command::Settings`),
+//! the record comment editor (`Command::HdrComment`, the comment dialog
+//! in record mode). Also the per-channel primary/secondary switch
+//! (`Command::SetPrimaryValues`) and the full recompute those commands trigger.
 
 use crate::app::{App, Doc};
 use crate::i18n::{tr, tr_args};
@@ -33,7 +33,7 @@ pub struct DialogState {
 }
 
 /// The code pages a record's names can be read in, as the offer lists them (#321): the two the
-/// «Кодировка» combo has and the program's other two encodings.
+/// «Кодування» combo has and the program's other two encodings.
 pub const OFFER_CODEPAGES: [(Encoding, &str); 4] =
     [(Encoding::Cp866, "866 MS-DOS"), (Encoding::Cp1251, "Windows-1251"), (Encoding::Utf8, "UTF-8"), (Encoding::Koi8r, "KOI8-R")];
 
@@ -88,7 +88,7 @@ impl Default for DialogState {
     }
 }
 
-/// DIALOG 392 edits: the sample-rate combo text and the correction choice.
+/// The record parameters dialog's edits: the sample-rate combo text and the correction choice.
 #[derive(Debug, Clone)]
 pub struct FileParamsDlg {
     pub rate_text: String,
@@ -97,7 +97,7 @@ pub struct FileParamsDlg {
     pub fail: bool,
 }
 
-/// DIALOG 510 edits (applied on OK).
+/// The program settings dialog's edits (applied on OK).
 #[derive(Debug, Clone)]
 pub struct SettingsDlg {
     pub dst_folder: String,
@@ -107,13 +107,13 @@ pub struct SettingsDlg {
     pub language: String,
 }
 
-/// DIALOG 332 in record mode: the `.hdr` text and its code page.
+/// The comment dialog in record mode: the `.hdr` text and its code page.
 #[derive(Debug, Clone)]
 pub struct HdrEdit {
     pub text: String,
 }
 
-/// `Display Encoding` codes of DIALOG 510 (radios 4005–4008):
+/// `Display Encoding` codes of the program settings' encoding radios:
 /// 0 UTF-8 (65001), 1 Windows-1251, 2 IBM866, 3 KOI8-R (20866). No auto.
 pub const ENCODINGS: [(Encoding, &str); 4] =
     [(Encoding::Utf8, "UTF-8"), (Encoding::Cp1251, "Windows-1251"), (Encoding::Cp866, "IBM866"), (Encoding::Koi8r, "KOI8-R")];
@@ -145,7 +145,7 @@ pub fn rate_list(line_freq: f64) -> &'static [u32] {
     }
 }
 
-/// «Длительность»: `"%g с."` of the record duration.
+/// «Тривалість»: the record duration, `%g` (`fileparams-duration-value`).
 pub fn duration_text(osc: &comtrade::Oscillogram) -> String {
     tr_args("fileparams-duration-value", &[("duration", fvb_core::views::fmt_g(osc.duration()).into())])
 }
@@ -159,10 +159,10 @@ pub fn stamp_texts(osc: &comtrade::Oscillogram, utc: bool) -> (String, String) {
     )
 }
 
-/// Code-page combo of DIALOG 392 / 332 (DLGINIT: 0 «866 MS-DOS», 1 «Windows-1251»).
+/// Code-page combo of the record parameters and comment dialogs (0 «866 MS-DOS», 1 «Windows-1251»).
 const CODEPAGES: [(Encoding, &str); 2] = [(Encoding::Cp866, "866 MS-DOS"), (Encoding::Cp1251, "Windows-1251")];
 
-/// DIALOG 392's «Кодировка» entries for a record read in `read`: the two
+/// The «Кодування» entries for a record read in `read`: the two
 /// code pages (866, 1251) and the encoding of a record read in UTF-8 or
 /// KOI8-R as a third, so it shows as current and a switch away can come
 /// back (the names re-decoded from their bytes as read).
@@ -174,8 +174,8 @@ pub fn codepage_items(read: Encoding) -> Vec<(Encoding, &'static str)> {
     v
 }
 
-/// The width in dialog units of «Параметры осциллограммы»' code page and correction combos. The template's 80 is
-/// kept for the first; in Inter (a wide face) «Не корректировать» and the long code page names need more, so both
+/// The width in dialog units of «Параметри осцилограми»' code page and correction combos. The template's 80 is
+/// kept for the first; in Inter (a wide face) the no-correction entry and the long code page names need more, so both
 /// are 120 (the dialog is 347 wide, the combos start at 119 and 121).
 const FILE_PARAMS_COMBO_W: i32 = 120;
 
@@ -241,7 +241,7 @@ pub fn shown_bytes_of(name: &str, read: Encoding, shown: Encoding) -> Vec<u8> {
 
 /// The kept name of one added to a record (a pasted lane, a merged channel):
 /// `bytes` is the name taken to the record's bytes. A name that does not
-/// come back from them is kept as an alias, so it survives «Кодировка» as
+/// come back from them is kept as an alias, so it survives «Кодування» as
 /// typed (#81; kept as bytes only, such letters would turn into «?»).
 /// What "come back" means depends on the record: read in UTF-8 /
 /// KOI8-R, the bytes are the record's own encoding, so the name must decode
@@ -308,12 +308,12 @@ impl Doc {
         Some(NamesOffer { doc: self.serial, choice: self.codepage, rows })
     }
 
-    /// 32867/32868 CMDUI: the radio follows channel 0.
+    /// `Command::SetPrimaryValues`' check rule: the radio follows channel 0.
     pub fn primary_values(&self) -> bool {
         self.chans.first().is_some_and(|c| c.primary)
     }
 
-    /// 32867 / 32868's check: from the first analog channel;
+    /// `Command::SetPrimaryValues`' check: from the first analog channel;
     /// `None` (neither checked) with no analog channel.
     pub fn primary_shown(&self) -> Option<bool> {
         self.chans.first().map(|c| c.primary)
@@ -336,7 +336,7 @@ impl Doc {
     /// as 866), guessed from the names at every open, the `.set`'s
     /// `Oscillogram/Codepage` winning. The guess is made for a
     /// record read in 1251 or 866; one read in UTF-8 or KOI8-R keeps that
-    /// encoding — its real one, which «Кодировка» shows and can pick back
+    /// encoding — its real one, which «Кодування» shows and can pick back
     /// (`codepage_items`; a guess would say ANSI, the names as read, for
     /// Cyrillic names). The `.hdr` text comes from the `.cff`
     /// section or the sibling `.hdr` file.
@@ -369,7 +369,7 @@ impl Doc {
         }
     }
 
-    /// «Кодировка» of DIALOG 392: re-decode the station, the
+    /// The record parameters' «Кодування»: re-decode the station, the
     /// recorder and every channel name in the new code page — from the
     /// bytes as read, so 1251 → 866 → 1251 gives the names back —
     /// into ANSI strings (`comtrade::best_fit_1251`: a
@@ -537,8 +537,8 @@ impl Doc {
                 }
             }
         }
-        // The pages' channel picks only: a combo's `channelName` (536–538,
-        // 543) and an arm's `IA` / `IB` / `IC` (539's `Leg_%d`).
+        // The pages' channel picks only: a combo's `channelName` (the first
+        // four pages) and an arm's `IA` / `IB` / `IC` (the differential page's `Leg_%d`).
         for k in &crate::quick_ui::PAGE_KEYS[..5] {
             let Some(sec) = self.set.tree.sections.get_mut(*k) else { continue };
             for (name, node) in &mut sec.children {
@@ -602,7 +602,7 @@ impl Doc {
     /// or sample-rate change: phasors (keeping the channel
     /// roles), one-period RMS and DC, and the formula channels.
     /// A channel was added or removed: the frequency candidates are rebuilt,
-    /// which turns «Не корректировать» back into the
+    /// which turns «Не коригувати» back into the
     /// first candidate whenever there is one.
     pub fn channels_changed(&mut self) {
         self.recolor();
@@ -646,7 +646,7 @@ impl Doc {
         self.osc.period_of(self.computed.get(j).map_or(0.0, |c| c.own_rate)).max(2)
     }
 
-    /// The full recompute that ends in the definition batch («Параметры файла»; «Объединить»): rows without a
+    /// The full recompute that ends in the definition batch (the record parameters; «Об’єднати»): rows without a
     /// channel become channels; returns the batch's failure, the box to show (#174).
     pub fn recompute_with_batch(&mut self) -> Option<String> {
         self.batch_makes_rows = true;
@@ -668,7 +668,7 @@ impl Doc {
 }
 
 impl App {
-    /// «Кодировка»'s switch: the names re-decoded in `cp`, every reference to them renamed (#7).
+    /// «Кодування»'s switch: the names re-decoded in `cp`, every reference to them renamed (#7).
     /// The offer after a bad-name box applies it the same way (#321).
     pub fn apply_codepage(&mut self, ai: usize, cp: Encoding) {
         let Some(d) = self.docs.get_mut(ai) else { return };
@@ -702,8 +702,8 @@ impl App {
         self.dlg.push_alert(msg);
     }
 
-    /// The offer's end (#321): OK applies the chosen code page as «Кодировка» does and runs the definition list
-    /// again over the new names; Отмена leaves the record as it is. Either way the box does not come back.
+    /// The offer's end (#321): OK applies the chosen code page as «Кодування» does and runs the definition list
+    /// again over the new names; Cancel leaves the record as it is. Either way the box does not come back.
     pub fn finish_names_offer(&mut self, ok: bool) {
         let Some(offer) = self.dlg.names_offers.pop_front() else { return };
         let Some(ai) = self.docs.iter().position(|d| d.serial == offer.doc) else { return };
@@ -774,14 +774,14 @@ impl App {
         }
     }
 
-    /// 32867 / 32868: the primary flag := 1 / 0 on every file channel,
+    /// `Command::SetPrimaryValues`: the primary flag := 1 / 0 on every file channel,
     /// then the full recompute.
     pub fn set_primary_values(&mut self, primary: bool) {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
         for c in self.docs[ai].chans.iter_mut() {
             c.primary = primary;
         }
-        // 32866–32868 run the batch over the definition list too.
+        // The ratios and primary / secondary commands run the batch over the definition list too.
         self.docs[ai].batch_makes_rows = true;
         self.recompute_doc(ai);
     }
@@ -819,13 +819,13 @@ impl App {
         })
     }
 
-    /// 57603 «Сохранить»: greyed for a `.sto` record (its path
+    /// `Command::Save`: greyed for a `.sto` record (its path
     /// lowercased ends in ".sto") and with no document.
     pub fn can_save(&self) -> bool {
         self.active_doc().is_some_and(|d| !d.path.as_ref().is_some_and(|p| p.to_string_lossy().to_lowercase().ends_with(".sto")))
     }
 
-    /// 32800 / 32801 / 32802 / 32803's states: YAnalogSize
+    /// `Command::ZoomY` / `Command::ZoomX` states: YAnalogSize
     /// below 500 / above 70, `f` below 1.0 / above the fit scale; all
     /// greyed with no document.
     pub fn zoom_enabled(&self) -> [bool; 4] {
@@ -850,7 +850,7 @@ impl App {
         if !self.hdr_comment_enabled() {
             return;
         }
-        // 32805: the `.set`'s `Comments/UserData` — not the
+        // `Command::HdrComment`: the `.set`'s `Comments/UserData` — not the
         // `.hdr` text —, the node made if missing (kept on Cancel too).
         if let Some(d) = self.active_doc_mut() {
             let text = d.set.tree.section_mut("Comments").get_str("UserData", "");
@@ -893,7 +893,7 @@ impl App {
         }
     }
 
-    /// DIALOG 392 «Параметры осциллограммы»: «Закрыть» is IDOK and applies
+    /// «Параметри осцилограми»: «Закрити» is IDOK and applies
     /// the sample rate and the correction choice; Esc or the
     /// close box cancel them. The code page applies at once.
     fn file_params_window(&mut self, ctx: &egui::Context) {
@@ -941,8 +941,8 @@ impl App {
                     (13, 217, tr("fileparams-duration"), Some(duration_text(o))),
                 ];
                 // The controls in the template's order, the tab order:
-                // «Закрыть» first (the initial focus), the rate combo no tab
-                // stop, then «Кодировка» and the correction combo.
+                // «Закрити» first (the initial focus), the rate combo no tab
+                // stop, then «Кодування» and the correction combo.
                 apply = crate::dialogs::win_button(ui, dlu(client, 258, 256, 80, 14), &tr("btn-close"), true).clicked();
                 for (x, y, label, value) in rows {
                     win_label_fit(ui, dlu(client, x, y, 96, 9), &label, true, true);
@@ -967,7 +967,7 @@ impl App {
                     cp_pick = Some(items[k].0);
                 }
                 win_label(ui, dlu(client, 12, 123, 96, 17), &tr("fileparams-correction"), true, true);
-                // «Не корректировать», then each frequency candidate by
+                // «Не коригувати», then each frequency candidate by
                 // name; disabled when there is none.
                 let items: Vec<String> = std::iter::once(tr("fileparams-no-correction"))
                     .chain(fvb_core::freqcorr::candidate_names(o))
@@ -979,7 +979,7 @@ impl App {
         if let Some(cp) = cp_pick {
             self.apply_codepage(ai, cp);
         }
-        // «Закрыть» is IDOK: Enter applies, Esc cancels.
+        // «Закрити» is IDOK: Enter applies, Esc cancels.
         let keys = self.dialog_keys(ctx);
         let esc = keys == Some(false);
         let apply = apply || keys == Some(true);
@@ -991,7 +991,7 @@ impl App {
                 return;
             }
             // The views are refreshed (UpdateAllViews) only for a new rate or a new
-            // correction: «Закрыть» with neither keeps the Shift+wheel position (#258).
+            // correction: «Закрити» with neither keeps the Shift+wheel position (#258).
             let mut refreshed = self.docs[ai].osc.rate_r != rate_before;
             // A new correction choice is stored, the document
             // marked modified and every channel recomputed.
@@ -1007,7 +1007,7 @@ impl App {
             if refreshed {
                 self.docs[ai].drop_bar_position();
             }
-            // «Закрыть» ends in the refresh-all.
+            // «Закрити» ends in the refresh-all.
             self.refresh_blocks();
             self.show_file_params = false;
         } else if !open || esc {
@@ -1017,7 +1017,7 @@ impl App {
         }
     }
 
-    /// 392's sample rate on «Закрыть». 0x415 goes through DDX_Text of an
+    /// The sample rate on «Закрити». The field goes through DDX_Text of an
     /// int (scanf "%d") with no DDV, so 0 and negatives are taken. A new
     /// R: the undo snapshot, R stored and the nominal track; then each
     /// channel's recompute, which throws the format error when R div f is 0
@@ -1053,7 +1053,7 @@ impl App {
         Ok(())
     }
 
-    /// DIALOG 510 «Установка настроек программы»: OK stores and persists; the
+    /// «Налаштування програми»: OK stores and persists; the
     /// encoding applies to the next file opened (nothing is re-read).
     fn settings_window(&mut self, ctx: &egui::Context) {
         if !self.show_settings {
@@ -1080,7 +1080,7 @@ impl App {
                 // The template's order is the tab order: OK, Cancel, the
                 // link, «...», then each group's checked radio (an auto radio
                 // button takes WS_TABSTOP while checked: Tab after «...»
-                // lands on «Отображать в UTC»).
+                // lands on «Відображати в UTC»).
                 if win_button(ui, dlu(client, 301, 238, 50, 14), &tr("btn-ok"), true).clicked() {
                     result = Some(true);
                 }
@@ -1108,7 +1108,7 @@ impl App {
                     }
                 }
                 // «...»: the folder browser starts at the current one.
-                // With the folder link before it one span (510 template, no
+                // With the folder link before it one span (the template, no
                 // WS_GROUP); with no link it is a span of its own.
                 if st.dst_folder.is_empty() {
                     crate::dialogs::group_start(ui);
@@ -1132,8 +1132,8 @@ impl App {
                 if win_radio(ui, dlu(client, 23, 120, 110, 10), &tr("settings-local"), !st.utc) {
                     st.utc = false;
                 }
-                // The group box of the encodings ends the span of the two time radios: ↑ from «Отображать в UTC»
-                // and ↓ from «Отображать местное время» stay.
+                // The group box of the encodings ends the span of the two time radios: ↑ from «Відображати в UTC»
+                // and ↓ from «Відображати місцевий час» stay.
                 crate::dialogs::group_static_end(ui);
                 win_group(ui, dlu(client, 7, 148, 405, 83), &tr("settings-group-encoding"));
                 for ((e, l), (y, w)) in ENCODINGS.into_iter().zip([(164, 35), (180, 63), (197, 40), (213, 39)]) {
@@ -1181,7 +1181,7 @@ impl App {
         }
     }
 
-    /// DIALOG 332 in record mode (32805): the code-page combo
+    /// The comment dialog in record mode (`Command::HdrComment`): the code-page combo
     /// re-encodes the text being edited; OK stores text and code
     /// page (modified only when the code page changed).
     fn hdr_comment_window(&mut self, ctx: &egui::Context) {
@@ -1220,8 +1220,8 @@ mod tests {
     use super::*;
     use crate::app::{Command, DEMO_CFG, DEMO_DAT};
 
-    /// The text of the code page and correction combos of «Параметры осциллограммы» fits in the combo, left of its
-    /// drop-down arrow, at 100, 125 and 150 % (in Inter «Не корректировать» was cut at the last letter).
+    /// The text of the code page and correction combos of «Параметри осцилограми» fits in the combo, left of its
+    /// drop-down arrow, at 100, 125 and 150 % (in Inter the no-correction entry was cut at the last letter).
     #[test]
     fn the_file_params_combos_show_their_texts_whole() {
         let ctx = egui::Context::default();
@@ -1274,7 +1274,7 @@ mod tests {
         let d = &app.docs[0];
         assert_eq!((d.osc.rate_r, d.undo.len(), d.set.modified), (0.0, 1, false), "stored and undoable, not modified");
         assert!(d.osc.freq_track.iter().all(|f| f.is_infinite()));
-        // «Закрыть» again: equal to the stored R, it closes.
+        // «Закрити» again: equal to the stored R, it closes.
         app.dlg.alerts.clear();
         assert_eq!(app.apply_file_rate(0, "0"), Ok(()));
         assert!(app.dlg.alerts.is_empty());
@@ -1443,7 +1443,7 @@ mod tests {
         assert_eq!(d.original_name(ChanKey::Analog(0)).as_deref(), Some("U√3 ─"), "its file name exact");
     }
 
-    /// On a UTF-8 / KOI8-R record a pasted lane's name follows «Кодировка»
+    /// On a UTF-8 / KOI8-R record a pasted lane's name follows «Кодування»
     /// as the record's own names do: 1251 its ANSI, 866 its OEM, and the
     /// record's own encoding the name as pasted.
     #[test]
@@ -1557,7 +1557,7 @@ mod tests {
 
     /// #81 on a UTF-8 / KOI8-R record while 866 is shown: a name 866 cannot
     /// hold (і) is kept as typed; one it holds stays plain on a UTF-8 record
-    /// (it follows «Кодировка» as the record's own names do) and, KOI8-R
+    /// (it follows «Кодування» as the record's own names do) and, KOI8-R
     /// lacking the OEM view's letters, is kept as typed on a KOI8-R record.
     #[test]
     fn a_name_pasted_under_866_into_a_utf8_or_koi8r_record() {
@@ -1760,7 +1760,7 @@ mod tests {
         }
     }
 
-    /// A pasted lane renamed before any «Кодировка» keeps its name (its raw
+    /// A pasted lane renamed before any «Кодування» keeps its name (its raw
     /// name is set at the paste); emptied, it shows its name as pasted.
     #[test]
     fn a_pasted_lane_renamed_first_keeps_its_name() {
@@ -1857,7 +1857,7 @@ mod tests {
     }
 
     /// An alias typed equal to the file's name as shown is still an alias
-    /// (the alias field is non-empty): kept as typed across «Кодировка».
+    /// (the alias field is non-empty): kept as typed across «Кодування».
     #[test]
     fn an_alias_equal_to_the_file_name_is_kept() {
         use crate::app::ChanKey;
@@ -1867,7 +1867,7 @@ mod tests {
         d.osc.analog[0].id = "Ток".into();
         d.osc.analog[1].id = "Ток 2".into();
         d.init_set_keys();
-        // «Каналы» renames it away and back to the same text.
+        // The channel dialog renames it away and back to the same text.
         assert_eq!(crate::chandlg::rename(d, ChanKey::Analog(0), "X"), Ok(()));
         assert_eq!(crate::chandlg::rename(d, ChanKey::Analog(0), "Ток"), Ok(()));
         d.set_codepage(Encoding::Cp866);
@@ -1978,10 +1978,10 @@ mod tests {
         }
     }
 
-    /// #7: what named a channel before «Кодировка» names it after — a
+    /// #7: what named a channel before «Кодування» names it after — a
     /// quick-analysis channel's formula keeps computing, a level stays on its
     /// channel, a page's pick and a pair follow (under the old names the next
-    /// «Рассчитать» would fail and the level would no longer draw). A renamed
+    /// «Розрахувати» would fail and the level would no longer draw). A renamed
     /// channel's level simply stays.
     #[test]
     fn references_follow_their_channel_across_a_code_page_switch() {
@@ -2082,7 +2082,7 @@ mod tests {
         assert_eq!(x.samples[10], d.flagged.analog[0].samples[10] * 2.0);
     }
 
-    /// Issue #7: after «Кодировка» «Быстрый анализ» works on the names as
+    /// Issue #7: after «Кодування» «Швидкий аналіз» works on the names as
     /// now shown — formulas look the channels up by their shown name, which
     /// the switch re-decodes in place. A formula on the old names no longer
     /// resolves.
@@ -2139,7 +2139,7 @@ mod tests {
 
     /// A record whose `.cfg` fixed UTF-8 (issue #8): that is its code page
     /// under any program encoding — no guess re-decodes its names, a U+FFFD
-    /// kept —, «Кодировка» lists it as a third entry, current, and a switch
+    /// kept —, «Кодування» lists it as a third entry, current, and a switch
     /// to 866 or 1251 (its bytes read so) comes back to the same names; its
     /// UTF-8 `.hdr` is read as UTF-8 and written back byte for byte, while
     /// `Comments/Codepage` keeps the guess under the program encoding.
@@ -2169,7 +2169,7 @@ mod tests {
         assert!(d.hdr_file_bytes().unwrap().starts_with(b"\xEF\xBB\xBF"));
         let guess = crate::setfile::cp_code(comtrade::detect_codepage(hdr.as_bytes()));
         assert_eq!(d.set.tree.section("Comments").unwrap().get_int("Codepage", -1), guess);
-        // «Кодировка»: the two code pages, then UTF-8 — current.
+        // «Кодування»: the two code pages, then UTF-8 — current.
         let items = codepage_items(d.read_enc);
         assert_eq!(items, [(Encoding::Cp866, "866 MS-DOS"), (Encoding::Cp1251, "Windows-1251"), (Encoding::Utf8, "UTF-8")]);
         assert_eq!(items.iter().position(|(e, _)| *e == d.codepage), Some(2));
@@ -2208,7 +2208,7 @@ mod tests {
         }
     }
 
-    /// On a UTF-8 record the names «Кодировка» shows carry what named the
+    /// On a UTF-8 record the names «Кодування» shows carry what named the
     /// channels along (#7): a formula on «√» follows it to 866's name and
     /// back, a level stays on its channel.
     #[test]
@@ -2236,7 +2236,7 @@ mod tests {
         assert_eq!(formula(&app), "\"Uл√3\"*2");
     }
 
-    /// A channel renamed on a UTF-8 / KOI8-R record before any «Кодировка»
+    /// A channel renamed on a UTF-8 / KOI8-R record before any «Кодування»
     /// switch keeps its name through 866 and back (as on a 1251 record).
     #[test]
     fn a_utf8_record_s_alias_survives_the_first_switch() {
@@ -2324,7 +2324,7 @@ mod tests {
     /// 866 …) is read as ANSI — only 0 means OEM — so a
     /// record read in 1251 / 866 shows its names as read, the combo shows
     /// no entry (`SetCurSel` out of range), and the value is written back
-    /// as it is until «Кодировка» is used.
+    /// as it is until «Кодування» is used.
     #[test]
     fn a_stored_65001_or_20866_is_ansi_and_written_back() {
         let saved = |d: &Doc| {
@@ -2348,7 +2348,7 @@ mod tests {
             assert_eq!(codepage_items(d.read_enc).len(), 2);
             assert_eq!(d.cp_raw, Some(stored));
             assert_eq!(saved(d), stored, "written back as stored");
-            // Using «Кодировка» replaces it by the combo's index.
+            // Using «Кодування» replaces it by the combo's index.
             d.cp_raw = None;
             assert_eq!(saved(d), 1);
             d.set_codepage(Encoding::Cp866);
@@ -2465,8 +2465,8 @@ mod tests {
         assert!(plain.dlg.names_offers.is_empty());
     }
 
-    /// #321: OK applies the code page as «Кодировка» does (names re-decoded), the formulas resolve and the
-    /// box does not come back; the offer waits for the box's OK and Отмена leaves the record.
+    /// #321: OK applies the code page as «Кодування» does (names re-decoded), the formulas resolve and the
+    /// box does not come back; the offer waits for the box's OK and Cancel leaves the record.
     #[test]
     fn the_offer_applies_the_code_page_with_ok() {
         let mut app = mojibake_app();
@@ -2665,7 +2665,7 @@ mod tests {
         assert!(app.dlg.names_offers.is_empty());
     }
 
-    /// #321: «Загрузка настроек...» is a batch too: its box counts as the record's one.
+    /// #321: «Налаштування з файлу…» is a batch too: its box counts as the record's one.
     #[test]
     fn loading_settings_shows_the_bad_name_box_once() {
         let mut app = mojibake_app();

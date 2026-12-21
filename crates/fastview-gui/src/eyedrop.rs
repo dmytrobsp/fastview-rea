@@ -1,4 +1,4 @@
-//! «Выбор...» of the colour dialog: pick a colour off the screen.
+//! «Вибір...» of the colour dialog: pick a colour off the screen.
 //!
 //! The mode works as CMFCColorDialog's pick mode does: the button brings the
 //! dialog to the front, captures the mouse on it and sets the picker cursor,

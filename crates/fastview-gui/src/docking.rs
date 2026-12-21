@@ -254,7 +254,7 @@ pub fn tab_float_grab() -> Vec2 {
 /// distance (SM_CXDRAG / SM_CYDRAG, 4 px at 100 %) from the press along an
 /// axis. The pointer need not leave the pane (it once had to, #90).
 pub const DRAG_PX: f32 = 4.0;
-/// Hovering a strip button this long shows the pane (timer 0xec00).
+/// Hovering a strip button this long shows the pane.
 pub const HOVER_S: f64 = 0.4;
 /// The slid-out pane is checked this often and slides back when the
 /// pointer is outside it and its button.
@@ -354,7 +354,7 @@ pub struct Dockable {
     /// `RectRecentFloat`: where it floats; None until it first
     /// floats — then the create rect at the frame's client top-left.
     pub float_rect: Option<Rect>,
-    /// The create size (500 × 500, Частотная 200 × 200).
+    /// The create size (500 × 500, the frequency diagram 200 × 200).
     pub create: Vec2,
     /// Auto-hide: shown (sliding out) or not, the slide 0…1, the hover
     /// start on its button and the next hide check.
@@ -533,9 +533,9 @@ impl std::ops::IndexMut<PaneId> for Docks {
 }
 
 impl Default for Docks {
-    /// The start-up docking (with no saved workspace): Векторная docked on the right first,
-    /// Круговая attached to it as a tab, Дифференциальная docked on the right
-    /// next (so inside it), Частотная (200 tall) on the bottom last —
+    /// The start-up docking (with no saved workspace): the vector diagram docked on the right first,
+    /// the circle one attached to it as a tab, the differential one docked on the right
+    /// next (so inside it), the frequency one (200 tall) on the bottom last —
     /// spanning only what the two right blocks leave.
     fn default() -> Docks {
         let big = Vec2::splat(500.0);
@@ -555,7 +555,7 @@ impl Docks {
         Docks(PaneId::FIRST.into_iter().zip(d).collect())
     }
 
-    /// One tabbed group of three on the right and Частотная below it — the
+    /// One tabbed group of three on the right and the frequency diagram below it — the
     /// layout the docking tests start from.
     #[cfg(test)]
     pub fn one_group() -> Docks {
@@ -812,8 +812,8 @@ impl Docks {
         (d.spot, d.extent, d.order, d.place, d.out, d.slide) = (r.spot, r.extent, r.order, Place::Docked, false, 0.0);
         d.gen += 1;
         // The floating rest remembers the docked pane as its place: its
-        // redock joins it as a tab (e.g. the floating Векторная's caption
-        // double-click after Круговая docked back puts it in Круговая's tabs).
+        // redock joins it as a tab (e.g. the floating vector diagram's caption
+        // double-click after the circle diagram docked back puts it in the circle diagram's tabs).
         let rest = if m == root { next } else { root };
         if rest != m {
             self[rest].spot = Spot::Tab(m);
@@ -831,7 +831,7 @@ impl Docks {
     }
 
     /// Read back [`Docks::store_all`] — or an older two-unit workspace's units
-    /// (`Group` → Векторная with its tabs, `Freq` → Частотная).
+    /// (`Group` → the vector diagram with its tabs, `Freq` → the frequency diagram).
     pub fn restore_all(&mut self, v: &std::collections::HashMap<String, String>) {
         if v.contains_key("Workspace/Vector/Place") || !v.contains_key("Workspace/Group/Place") {
             for u in self.id_list() {
@@ -983,7 +983,7 @@ mod tests {
         assert_eq!(five_way(host, false).len(), 4, "over the documents: no centre");
         assert_eq!(five_way(host, false)[1].1, Drop::Edge(Edge::Right, false));
 
-        // Частотная beside the group; the group floats: Частотная takes
+        // The frequency diagram beside the group; the group floats: the frequency one takes
         // its column.
         let all = |_: PaneId| true;
         let mut d = Docks::one_group();
@@ -993,7 +993,7 @@ mod tests {
         assert_eq!(d[PaneId::VECTOR].spot, Spot::Beside(PaneId::FREQUENCY, Edge::Top), "a redock goes back above it");
         assert_eq!((d[PaneId::FREQUENCY].extent, d[PaneId::VECTOR].extent), (Some(500.0), Some(200.0)), "the column keeps its width");
         assert_eq!(d.members(PaneId::VECTOR).collect::<Vec<_>>(), [PaneId::VECTOR, PaneId::CIRCLE, PaneId::DIFFERENTIAL], "its tabs went along");
-        // Dropped into Частотная's tabs: its tabs come too.
+        // Dropped into the frequency diagram's tabs: its tabs come too.
         d.drop_on(PaneId::VECTOR, Drop::Tab, Some(PaneId::FREQUENCY), 0.0);
         assert_eq!((d[PaneId::VECTOR].place, d[PaneId::VECTOR].spot), (Place::Docked, Spot::Tab(PaneId::FREQUENCY)));
         assert_eq!(d[PaneId::CIRCLE].spot, Spot::Tab(PaneId::FREQUENCY));
@@ -1159,14 +1159,14 @@ mod tests {
         d.float_tab(PaneId::CIRCLE, PaneId::VECTOR, PaneId::CIRCLE, r);
         assert_eq!((d[PaneId::CIRCLE].place, d[PaneId::CIRCLE].spot, d.host(PaneId::CIRCLE)), (Place::Floating, Spot::Tab(PaneId::VECTOR), PaneId::CIRCLE));
         assert_eq!(d.members(PaneId::VECTOR).collect::<Vec<_>>(), [PaneId::VECTOR, PaneId::DIFFERENTIAL]);
-        // Векторная's own tab: Дифференциальная takes the column and
-        // Частотная below it.
+        // The vector diagram's own tab: the differential diagram takes the column and
+        // the frequency one below it.
         d.float_tab(PaneId::VECTOR, PaneId::VECTOR, PaneId::DIFFERENTIAL, r);
         assert_eq!(d[PaneId::DIFFERENTIAL].spot, Spot::Edge { edge: Edge::Right, outer: true });
         assert_eq!(d[PaneId::FREQUENCY].spot, Spot::Beside(PaneId::DIFFERENTIAL, Edge::Bottom));
         assert_eq!(d[PaneId::CIRCLE].spot, Spot::Tab(PaneId::DIFFERENTIAL), "the floating tab's place follows");
         assert_eq!((d[PaneId::VECTOR].place, d[PaneId::VECTOR].spot), (Place::Floating, Spot::Tab(PaneId::DIFFERENTIAL)));
-        // Redocked (a double-click), Векторная is a tab of that group.
+        // Redocked (a double-click), the vector diagram is a tab of that group.
         d[PaneId::VECTOR].double_click(Pos2::ZERO);
         assert_eq!(d.host(PaneId::VECTOR), PaneId::DIFFERENTIAL);
     }
@@ -1182,7 +1182,7 @@ mod tests {
         assert_eq!(d.parent(PaneId::FREQUENCY, all), Some(PaneId::VECTOR));
         assert_eq!(d.parent(PaneId::VECTOR, all), None);
         assert_eq!(d.parent(PaneId::FREQUENCY, |u| u != PaneId::VECTOR), None, "the group hidden");
-        // Частотная leaves: Дифференциальная goes beside the group.
+        // The frequency diagram leaves: the differential diagram goes beside the group.
         d[PaneId::FREQUENCY].place = Place::Floating;
         d.leave(PaneId::FREQUENCY, all);
         assert_eq!(d[PaneId::DIFFERENTIAL].spot, Spot::Beside(PaneId::VECTOR, Edge::Left));
@@ -1235,8 +1235,8 @@ mod tests {
         crate::dpi::set(96);
     }
 
-    /// The start-up docking: Векторная right first,
-    /// Круговая its tab, Дифференциальная right inside it, Частотная bottom.
+    /// The start-up docking: the vector diagram right first,
+    /// the circle one its tab, the differential one right inside it, the frequency one bottom.
     #[test]
     fn the_start_up_layout() {
         let d = Docks::default();
@@ -1279,8 +1279,8 @@ mod tests {
         d.add(c, Dockable::new(big, Spot::Tab(PaneId::VECTOR)));
         d.remove(c);
         assert_eq!(d, Docks::default());
-        // Heading a floating group (its docked place on the left) with Векторная (and Круговая behind it) tabbed
-        // in: Векторная heads it, floating where it floated, with its docked place and size.
+        // Heading a floating group (its docked place on the left) with the vector diagram (and the circle one
+        // behind it) tabbed in: the vector diagram heads it, floating where it floated, with its docked place and size.
         let mut d = Docks::default();
         let left = Spot::Edge { edge: Edge::Left, outer: true };
         let float = Rect::from_min_size(Pos2::new(123.0, 45.0), Vec2::new(321.0, 234.0));
@@ -1293,7 +1293,7 @@ mod tests {
         let v = d[PaneId::VECTOR];
         assert_eq!((v.spot, v.place, v.float_rect, v.extent, v.order), (left, Place::Floating, Some(float), Some(321.0), -3));
         assert_eq!((d.host(PaneId::CIRCLE), names_c(&d)), (PaneId::VECTOR, false));
-        // Alone on the bottom edge with Частотная beside it: Частотная takes the container.
+        // Alone on the bottom edge with the frequency diagram beside it: that one takes the container.
         let mut d = Docks::default();
         let bottom = Spot::Edge { edge: Edge::Bottom, outer: true };
         d.add(c, Dockable::new(big, bottom));

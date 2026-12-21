@@ -78,7 +78,7 @@ impl FieldKind {
 pub type Hidden = [bool; 7];
 
 const KEY_NEW: &str = "Workspace/StatusBar/HiddenFields";
-/// The key of the older versions: the six panes shared command id 32838, the extended element was 32839.
+/// The key of the older versions: a `32838` in it hid the six panes, a `32839` the extended element.
 const KEY_OLD: &str = "Workspace/StatusBar/Hidden";
 
 /// The hidden kinds as the settings file keeps them.
@@ -331,7 +331,7 @@ mod tests {
         write_hidden(&mut view, &h);
         assert_eq!(view["Workspace/StatusBar/HiddenFields"], "v2 vi hi");
         assert_eq!(read_hidden(&view), Some(h));
-        // An older settings file: one command id for the six panes (32838), 32839 the extended element.
+        // An older settings file: `32838` for the six panes, `32839` the extended element.
         let mut old = HashMap::new();
         old.insert("Workspace/StatusBar/Hidden".to_string(), "32838 32839".to_string());
         assert_eq!(read_hidden(&old), Some([true; 7]));

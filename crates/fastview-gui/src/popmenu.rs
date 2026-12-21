@@ -1,12 +1,12 @@
 //! A Win32-style popup menu with one level of submenus, for the diagram
-//! windows' context menus and their toolbar drop-downs (MENU 387 / 388 / 355
-//! / 351). Each opening gets its own areas (fresh ids per serial, sized to the
+//! windows' context menus and their toolbar drop-downs. Each opening gets
+//! its own areas (fresh ids per serial, sized to the
 //! items) — egui's shared context-menu area remembers its size across
 //! menus.
 
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
-/// How an item shows its state (SetCheck vs SetRadio of the CMDUI handler).
+/// How an item shows its state (a check or a radio mark, by its enable / check rule).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
     None,
@@ -20,9 +20,9 @@ pub enum Mark {
 /// Our drawings of the menu images (16 × 16, blue).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuImage {
-    /// «Показать все»: the eye with a «+».
+    /// «Показати всі»: the eye with a «+».
     EyePlus,
-    /// «Скрыть все»: the eye with a «−».
+    /// «Приховати всі»: the eye with a «−».
     EyeMinus,
 }
 
@@ -73,7 +73,7 @@ pub struct PopMenu {
     pub sub_hot: Option<usize>,
     pub in_sub: bool,
     /// A context menu's pixel pads above and below its rows; a ribbon
-    /// button's menu has none (e.g. «Стиль»).
+    /// button's menu has none (e.g. the scale drop-down's).
     pub pad: bool,
     /// A menu taller than the screen is cut to it and scrolls (as CMFCPopupMenu's scroll mode):
     /// whether it does, and how far it is scrolled.
@@ -517,7 +517,7 @@ fn items<C: Clone>(ui: &mut egui::Ui, entries: &[Entry<C>], open: &mut Option<us
 /// from a button or ribbon element (`anchor` = the button's top; the point is its
 /// bottom) is tried above the BUTTON (its bottom at the button's top); when it fits neither way the rooms
 /// are measured from the button's top (above: top - work top; below: work bottom - top): at least as much
-/// below keeps the menu under the point, cut to the room below (the ribbon's «Стиль» menu in a 150 px
+/// below keeps the menu under the point, cut to the room below (a ribbon button's menu in a 150 px
 /// work area, #290), else it goes to the top of the work area. Horizontally a menu past the right edge
 /// moves to 1 px inside the work area; `constrain` leaves it flush (1 px). The menu is
 /// confined to the window's client (the work area when maximised); a menu taller than that is cut to it
@@ -785,7 +785,7 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
     // submenu, ← back out, Enter picks, Esc leaves a submenu first.
     // The open popup owns these keys (Win32's menu loop): taken from the
     // input, so a dialog the chosen item opens in this pass does not see
-    // the Enter that chose it (e.g. the frequency «Настройки» by keys).
+    // the Enter that chose it (e.g. the frequency «Налаштування» by keys).
     let (up, down, right, left, enter, esc_key, home, end) = ctx.input_mut(|i| {
         let mut k = |key| i.consume_key(egui::Modifiers::NONE, key);
         (k(egui::Key::ArrowUp), k(egui::Key::ArrowDown), k(egui::Key::ArrowRight), k(egui::Key::ArrowLeft), k(egui::Key::Enter), k(egui::Key::Escape), k(egui::Key::Home), k(egui::Key::End))
@@ -900,11 +900,11 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
         if let Some(Entry::Sub { entries: sub, .. }) = entries.get(i) {
             // CMFCPopupMenu: a submenu that would run past the bottom opens
             // upward, its bottom at its item's (e.g. the frequency pane's
-            // «Каналы» near the screen's foot). Its height is last frame's.
+            // «Канали» near the screen's foot). Its height is last frame's.
             let sub_id = area_id(base, menu.serial).with(("sub", i));
             let h = ctx.memory(|m| m.area_rect(sub_id)).map_or(0.0, |r| r.height());
             // Its border a pixel inside the parent's right one and a pixel
-            // above its item (e.g. «Каналы» of the vector pane).
+            // above its item (e.g. «Канали» of the vector pane).
             let y = if at.top() - 1.0 + h > bounds(ctx, at.min).bottom() { at.bottom() + 1.0 - h } else { at.top() - 1.0 };
             let area = egui::Area::new(sub_id)
                 .kind(egui::UiKind::Menu)
@@ -1017,7 +1017,7 @@ mod tests {
     /// A menu opened from a button or ribbon element that fits neither below its point nor above its
     /// button stays under the point, cut to the room below, when the room below the button's top is at least
     /// the room above it; otherwise it goes to the work area's top (only with a parent button; e.g. the
-    /// ribbon's «Стиль» menu in a 150 px work area; #290). The rooms are measured
+    /// ribbon button's menu in a 150 px work area; #290). The rooms are measured
     /// from the button's top, and the menu goes above the button (its bottom at the button's top).
     #[test]
     fn an_anchored_menu_that_fits_neither_way_stays_under_the_point_when_there_is_more_room_below() {

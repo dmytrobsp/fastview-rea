@@ -1,6 +1,6 @@
-//! Review elements of an oscillogram («Рецензирование осциллограммы»): moments,
+//! Review elements of an oscillogram (the review comments): moments,
 //! level lines and areas, each with a text, a lock and a "text hidden" flag.
-//! Placement is a one-shot ribbon tool (155 / 156 / 157), dragging moves the
+//! Placement is a one-shot ribbon tool (`Command::CommentMode`), dragging moves the
 //! grabbed part; [`paint`] draws them and the selected one's info box.
 
 use crate::app::{App, ChanKey};
@@ -11,7 +11,7 @@ use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec
 /// The three kinds (numbered 1 moment, 2 level, 3 area).
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommentKind {
-    /// A moment of time (визир) at a sample.
+    /// A moment of time (a visor) at a sample.
     Moment { pos: usize },
     /// A level line on a channel (placed on analog lanes; a `.set` may put
     /// it on a digital one): a value in its units over a sample range.
@@ -29,9 +29,9 @@ pub enum CommentKind {
 pub struct Comment {
     pub kind: CommentKind,
     pub text: String,
-    /// «Зафиксировать» (33039): a locked element does not move.
+    /// «Зафіксувати …» (`kmenu-lock`): a locked element does not move.
     pub locked: bool,
-    /// «Скрыть комментарий» (33041): the text is hidden, the mark stays.
+    /// «Приховати коментар» (`kmenu-hide`): the text is hidden, the mark stays.
     pub hidden: bool,
 }
 
@@ -126,9 +126,9 @@ impl Comment {
     }
 
     /// The info box text and the level / area label: the text,
-    /// a blank line, then «Уровень: %.2f», «Длительность:» of
-    /// |Δt| or, for a moment, «Время:» with the
-    /// absolute time and «От начала ОСЦ:» — the whole text empty when the
+    /// a blank line, then «Рівень: %.2f», «Тривалість:» of
+    /// |Δt| or, for a moment, «Час:» with the
+    /// absolute time and «Від початку ОСЦ:» — the whole text empty when the
     /// record's start stamp does not parse. `us(k)`: sample k's time in µs
     /// from the first sample; `abs`: [`fvb_core::comtrade::moment_time_text`].
     pub fn info(&self, us: &dyn Fn(usize) -> i64, abs: &dyn Fn(i64) -> Option<String>) -> String {
@@ -157,7 +157,7 @@ pub struct Geo<'a> {
     pub lane: &'a dyn Fn(ChanKey) -> Option<(f32, f32)>,
     /// A level line's place on its channel's lane.
     pub value_y: &'a dyn Fn(ChanKey, f64) -> Option<crate::oscgeom::LevelY>,
-    /// Top of the plot and the bottom of the визир lines.
+    /// Top of the plot and the bottom of the visor lines.
     pub top: f32,
     pub v_bottom: f32,
     /// Sample k's time in µs from the first sample and a moment's absolute
@@ -273,8 +273,8 @@ fn draw(p: &egui::Painter, c: &Comment, sel: bool, geo: &Geo, font: &FontId) -> 
             if !c.hidden {
                 // The info text with its CR / LF turned into
                 // spaces — one line — on an opaque white background,
-                // clipped to (x1 + 5, y + 5)–(x2 − 5, y + 20) (e.g. «уровень
-                // Уровень: 0.30» under the line's left end).
+                // clipped to (x1 + 5, y + 5)–(x2 − 5, y + 20) (e.g. «рівень
+                // Рівень: 0.30» under the line's left end).
                 let label = c.info(geo.us, geo.abs).replace(['\n', '\r'], " ");
                 let clip = Rect::from_min_max(Pos2::new(x1 + zs(5.0), y + zs(5.0)), Pos2::new(x2 - zs(5.0), y + zs(20.0)));
                 let g = p.layout_no_wrap(label, font.clone(), TEXT);
@@ -299,7 +299,7 @@ fn draw(p: &egui::Painter, c: &Comment, sel: bool, geo: &Geo, font: &FontId) -> 
     Some(right_top)
 }
 
-/// State of the comment text dialog (DIALOG 332 in item mode).
+/// State of the comment text dialog (in its item mode).
 #[derive(Debug, Clone)]
 pub struct CommentEdit {
     pub idx: usize,
@@ -307,7 +307,7 @@ pub struct CommentEdit {
 }
 
 impl App {
-    /// «Комментарии к диаграмме»: the element's text; OK sets it.
+    /// «Коментарі до діаграми»: the element's text; OK sets it.
     pub fn comment_window(&mut self, ctx: &egui::Context) {
         let Some(mut ed) = self.comment_edit.take() else { return };
         let mut open = true;

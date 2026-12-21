@@ -1,6 +1,6 @@
-//! «Добавить новую формулу» (DIALOG 359, `AddFormulaDlg`), opened by
-//! «Добавить» of the formula editor (`formula_page`):
-//! the template tree on the left, «Название канала:» and the selected
+//! «Додати нову формулу» (`AddFormulaDlg`), opened by
+//! «Додати» of the formula editor (`formula_page`):
+//! the template tree on the left, «Назва каналу:» and the selected
 //! template's form on the right. Selecting a tree item re-creates the form
 //! with its initial values; a group shows no form and greys OK.
 //! OK checks the name in a fixed sequence (`MSG_BAD_NAME` / `MSG_NAME_TAKEN` of `fvb_core::addformula`, the
@@ -19,7 +19,7 @@ pub type Path = Vec<&'static str>;
 /// The dialog while open.
 #[derive(Debug, Clone)]
 pub struct AddFormulaDlg {
-    /// «Название канала:», the edit control's text.
+    /// «Назва каналу:», the edit control's text.
     pub name: String,
     /// The name member: the last text that passed the DDX rule
     /// (initially the proposed name).
@@ -130,7 +130,7 @@ impl AddFormulaDlg {
 }
 
 impl App {
-    /// «Добавить» of the formula editor: open DIALOG 359 for the active
+    /// «Додати» of the formula editor: open the dialog for the active
     /// record with the proposed name "Канал%i".
     pub fn open_formula_dlg(&mut self) {
         let Some(d) = self.active_doc() else {
@@ -162,8 +162,8 @@ impl App {
         }
         st.item_rects.clear();
         st.form_focus = false;
-        // DIALOG 359 (417 × 310 DLU: 626 × 504 px), centred on its owner,
-        // the «Быстрый анализ» sheet.
+        // The dialog (417 × 310 DLU: 626 × 504 px), centred on its owner,
+        // the «Швидкий аналіз» sheet.
         crate::dialogs::dlg(ctx, tr("formula-add-title"))
             .id(egui::Id::new("fv_add_formula"))
             .owner(egui::Id::new("fv_quick_sheet"))
@@ -175,7 +175,7 @@ impl App {
                 use crate::dialogs::{dlu, win_button_en, win_edit, win_label_fit, win_tree, TreeRow};
                 let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(417, 310), egui::Sense::hover());
                 ui.scope(|ui| {
-                    // The template tree (1039): lines, buttons and lines at
+                    // The template tree: lines, buttons and lines at
                     // the root; every group inserted expanded.
                     let mut flat = Vec::new();
                     tree_rows(af::TREE, &mut Vec::new(), &st, &mut flat);
@@ -197,14 +197,14 @@ impl App {
                         st.select(flat[k].0.clone(), flat[k].2);
                     }
                     win_label_fit(ui, dlu(client, 204, 14, 62, 8), &tr("formula-name-label"), true, true);
-                    // The tree, the name edit, OK and Отмена are one span (359 template).
+                    // The tree, the name edit, OK and Cancel are one span (the template).
                     crate::dialogs::group_continue(ui);
                     win_edit(ui, dlu(client, 272, 12, 131, 12), egui::Id::new("af_name"), &mut st.name, false);
-                    // The selected template's form in the place of control
-                    // 1035 (205, 36, 198 × 243).
+                    // The selected template's form in the form's place
+                    // (205, 36, 198 × 243).
                     // The form is a child dialog without DS_CONTROL: its fields
                     // are not in this dialog's tab order (tree, name, OK,
-                    // Отмена).
+                    // Cancel).
                     let place = dlu(client, 205, 36, 198, 243);
                     if let Some(d) = st.form {
                         crate::dialogs::outside_the_spans(ui, |ui| {
@@ -296,8 +296,8 @@ fn tree_rows(nodes: &[Node], path: &mut Path, st: &AddFormulaDlg, out: &mut Vec<
     }
 }
 
-/// A 16 × 16 glyph per top-level branch (Формула, Анализ сигналов, Токи,
-/// Напряжения, Мощности, Сопротивления, Дифференциальная защита; our own images).
+/// A 16 × 16 glyph per top-level branch («Формула», «Аналіз сигналів», «Струми»,
+/// «Напруги», «Потужності», «Опори», «Диференційний захист»; our own images).
 fn branch_icon(p: &egui::Painter, r: Rect, branch: &str) {
     let (glyph, color) = match branch {
         "ftree-formula" => ("ƒ", egui::Color32::from_rgb(90, 90, 160)),
@@ -464,9 +464,9 @@ fn form_places(dialog: u16) -> Option<&'static [Place]> {
     })
 }
 
-/// A hosted form on its template, from the place of control 1035 (e.g.
-/// DIALOG 400's «Формула:» at 1347, 496): 400 its label at (0, 0) over
-/// the edit at (0, 12) 191 × 12 DLU; 488 «Параметры отсутствуют» at (20,
+/// A hosted form on its template, from the form's place (e.g.
+/// form 400's «Формула:»): 400 its label at (0, 0) over
+/// the edit at (0, 12) 191 × 12 DLU; 488 «Параметри відсутні» at (20,
 /// 20); and 401–461, 490, 491 and 1069 — row k's label at (0, 20 + 20k)
 /// 40 × 8, its control at (45, 18 + 20k) 150 DLU wide. Returns false for
 /// the forms laid out otherwise (their own places; ours in `form_ui`).
@@ -717,8 +717,8 @@ mod tests {
         assert_eq!(d.channels.len(), 6);
     }
 
-    /// Selecting «Токи ▸ Ток 3Io» hosts DIALOG 402; OK appends a row to the
-    /// formula page (no channel until «Рассчитать»).
+    /// Selecting «Струми ▸ Струм 3Io» hosts form 402; OK appends a row to the
+    /// formula page (no channel until «Розрахувати»).
     #[test]
     fn builds_a_template_channel() {
         let mut h = Harness::new();

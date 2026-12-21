@@ -2,8 +2,8 @@
 //! header, the footer, the diagram pages) and page setup.
 //!
 //! A job is a queue of pages: the oscillogram cut into `N` slices (when
-//! «Осциллограмма» is ticked), then one page each for the ticked Частотная,
-//! Векторная, Круговая and Дифференциальная diagrams. The oscillogram is
+//! «Осцилограма» is ticked), then one page each for the ticked frequency,
+//! vector, circle and differential diagrams. The oscillogram is
 //! painted as on screen — the current horizontal window, all visible lanes
 //! stacked from the top — fit to the printable width, with a time ruler at
 //! the bottom of every page; each page gets the header above and the footer
@@ -168,8 +168,8 @@ pub enum PageKind {
     Diagram(PaneId),
 }
 
-/// The pages of a job: the checkboxes are Осциллограмма,
-/// Частотная, Векторная, Круговая, Дифференциальная. A ticked type prints its first diagram, then each of `copies`
+/// The pages of a job: the checkboxes are the oscillogram and the
+/// frequency, vector, circle and differential diagrams. A ticked type prints its first diagram, then each of `copies`
 /// of that type (the shown ones), each on its own page (#156).
 pub fn page_queue(ticks: [bool; 5], osc_pages: usize, copies: &[PaneId]) -> Vec<PageKind> {
     let mut q: Vec<PageKind> = if ticks[0] { (0..osc_pages).map(PageKind::Osc).collect() } else { Vec::new() };
@@ -533,7 +533,7 @@ impl App {
         let tops: Vec<f32> = paged.tops.iter().map(|t| t + dy).collect();
         let ranges: Vec<(f64, f64)> = rows.iter().map(|r| lanes::row_range(doc, r)).collect();
         let vranges: Vec<(f64, f64)> = rows.iter().zip(&ranges).map(|(r, &rg)| lanes::visor_window(doc, r, rg)).collect();
-        // Horizontal визиры: the screen's drawing of them runs in print as
+        // Horizontal visors: the screen's drawing of them runs in print as
         // well (lines and the out-of-view labels).
         let ys = [0, 1].map(|j| {
             let hv = &doc.hviz[j];
@@ -1096,7 +1096,7 @@ pub mod printmath {
         (0..count).filter(|&i| ranges.iter().any(|&(a, b)| (a.min(b) as usize..=a.max(b) as usize).contains(&(i + 1)))).collect()
     }
 
-    /// Why a typed page range is refused (the text the «Сохранить в PDF…» dialog shows).
+    /// Why a typed page range is refused (the text the «Зберегти у PDF…» dialog shows).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum RangeError {
         Empty,
@@ -1209,7 +1209,7 @@ pub mod printmath {
             assert_eq!(page_list(&[(1, 3)], 0), Vec::<usize>::new());
         }
 
-        /// The typed page range (the «Сохранить в PDF…» dialog's): ranges and single pages, either separator, spaces
+        /// The typed page range (the «Зберегти у PDF…» dialog's): ranges and single pages, either separator, spaces
         /// ignored; the empty, malformed, zero, reversed and past-the-end texts refused with their reason.
         #[test]
         fn a_typed_page_range_is_read_or_refused() {

@@ -1,5 +1,5 @@
 //! The modern Windows print window (design of #263, §4.1–4.6): Windows.Graphics.Printing's `PrintManager` for our
-//! plain Win32 frame through `IPrintManagerInterop`, with its live page preview and our five «Диаграмма» ticks as its
+//! plain Win32 frame through `IPrintManagerInterop`, with its live page preview and our five «Діаграма» ticks as its
 //! options; the pages printed as vector through Direct2D (`d2d`) into the print control.
 //!
 //! Threads (U1, measured on Windows): nothing the print system calls arrives on the UI thread. `PrintTaskRequested`,
@@ -97,7 +97,7 @@ pub struct PrintRequest {
     /// «Print at 100 %» as its toggle holds it now.
     pub at_100: AtomicBool,
     pub gens: Mutex<Generations<Job>>,
-    /// «Отмена» of our status window: the pages stop and the document is cancelled.
+    /// «Скасувати» of our status window: the pages stop and the document is cancelled.
     pub cancel: Arc<AtomicBool>,
 }
 
@@ -127,7 +127,7 @@ impl PrintRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PagesEnd {
     Done,
-    /// «Отмена» was pressed: the document is cancelled.
+    /// «Скасувати» was pressed: the document is cancelled.
     Cancelled,
     /// A page could not be made (the document or the program gone, a timeout, a drawing error).
     Failed(String),
@@ -154,7 +154,7 @@ pub fn run_pages(pages: &[usize], cancel: &AtomicBool, mut page: impl FnMut(usiz
 
 impl App {
     /// The document's ticks as a toggle changed them (kept whatever the print's outcome, as the old dialog kept its
-    /// checkboxes on Отмена).
+    /// checkboxes on Cancel).
     pub fn write_print_ticks(&mut self, serial: u64, ticks: [bool; 5]) {
         if let Some(d) = self.docs.iter_mut().find(|d| d.serial == serial) {
             d.print_ticks = ticks;
@@ -329,11 +329,11 @@ mod glue {
     /// How long the closing program waits for `MakeDocument` to cancel its document.
     const CANCEL_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
-    /// The program closes: a document still being made is cancelled as «Отмена» cancels it (the frame is usable while
-    /// the pages are made, so the program can be closed mid-print): the cancel flag set, the document target cancelled,
-    /// the queue's waiting items failed so `MakeDocument` stops at once and closes, and a short wait for it — without
-    /// this the process ends with the job half made and a file printer keeps a PDF cut off where it stopped. Then the
-    /// registration goes (the manager with it).
+    /// The program closes: a document still being made is cancelled as «Скасувати» cancels it (the frame is usable
+    /// while the pages are made, so the program can be closed mid-print): the cancel flag set, the document target
+    /// cancelled, the queue's waiting items failed so `MakeDocument` stops at once and closes, and a short wait for it
+    /// — without this the process ends with the job half made and a file printer keeps a PDF cut off where it stopped.
+    /// Then the registration goes (the manager with it).
     pub fn shutdown() {
         let active = ACTIVE.lock().ok().and_then(|a| a.as_ref().map(|(t, c)| (Shared(t.get().clone()), c.clone())));
         if let Some((t, cancel)) = active {
@@ -368,7 +368,7 @@ mod glue {
 
     /// `PrintTaskRequested` (an MTA worker): the task, its end, its options, its toggles. The task's `Completed` is
     /// registered right after the task is made, before anything else can fail: a task that exists always ends with
-    /// "task done", so «Печать» is never left refused for the session; the options are best effort (a failing one is
+    /// "task done", so «Друк» is never left refused for the session; the options are best effort (a failing one is
     /// traced and the window opens without it).
     fn on_requested(args: Option<&PrintTaskRequestedEventArgs>) -> Result<()> {
         let req = CURRENT.lock().map_err(|_| fail())?.clone().ok_or_else(fail)?;
@@ -656,8 +656,8 @@ mod glue {
 
     /// `MakeDocument` (an MTA worker; it blocks until the document is closed): the device from **its own** options,
     /// the job made again with the request's ticks, the pages of the custom set (Windows prints every page it is
-    /// given, U1) drawn one by one as command lists into the print control. Our status window shows the page; «Отмена»
-    /// stops between pages and cancels the document (the task then completes `Canceled`).
+    /// given, U1) drawn one by one as command lists into the print control. Our status window shows the page;
+    /// «Скасувати» stops between pages and cancels the document (the task then completes `Canceled`).
     fn make_document(req: &Arc<PrintRequest>, options: Option<&IInspectable>, target: &IPrintDocumentPackageTarget) -> Result<()> {
         let _com = Com::mta();
         // Known to `shutdown` while the document is being made.
@@ -786,8 +786,8 @@ mod tests {
         assert_eq!(run_pages(&[0, 1], &cancel, |_, _| { cancel.store(true, Ordering::SeqCst); Err("0x8007003F".into()) }), PagesEnd::Cancelled);
     }
 
-    /// A document that ends late (an old task's MakeDocument returning after «Отмена», while a new print's document is
-    /// being made) does not clear the new one's slot; its own end does.
+    /// A document that ends late (an old task's MakeDocument returning after «Скасувати», while a new print's document
+    /// is being made) does not clear the new one's slot; its own end does.
     #[test]
     fn a_late_document_end_never_clears_a_newer_print() {
         let slot: Mutex<Option<(&str, Arc<AtomicBool>)>> = Mutex::new(None);

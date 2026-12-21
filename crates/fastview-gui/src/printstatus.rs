@@ -2,10 +2,10 @@
 //!
 //! The system print window closes as soon as Print (or the driver's file name) is accepted, and Windows then shows no
 //! progress and no way to cancel while the pages are made (U1). Ours shows a small window meanwhile: the program's name
-//! as its caption, centred over the frame, the document and the page being made (`Стр. n из m`), and «Отмена». It is
+//! as its caption, centred over the frame, the document and the page being made (`Стор. n з m`), and «Скасувати». It is
 //! **non-modal**: the frame stays usable (documents are found by serial while the pages are made), and the window has
 //! no message loop of its own — it lives in the UI thread's loop, opened, updated and closed by items of the print
-//! queue (`printq`). «Отмена» (a click, Enter, Space or Esc on the focused button: winit's loop runs no
+//! queue (`printq`). «Скасувати» (a click, Enter, Space or Esc on the focused button: winit's loop runs no
 //! `IsDialogMessage`, so the button handles the keys itself) sets the job's cancel flag and closes the window; the job
 //! stops between pages and cancels the print system's document.
 //!
@@ -60,7 +60,7 @@ thread_local! {
     static ACTIVATED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// «Отмена»: the job's cancel flag set, the window gone (the job stops at its next page).
+/// «Скасувати»: the job's cancel flag set, the window gone (the job stops at its next page).
 fn cancel() {
     if let Some(flag) = CANCEL.with(|c| c.borrow_mut().take()) {
         flag.store(true, Ordering::SeqCst);
@@ -326,8 +326,8 @@ mod tests {
     }
 
     /// The window (made hidden, never shown): its class, caption, size (the client plus the frame), the document,
-    /// the page line; it leaves its owner enabled (non-modal); «Отмена» sets the job's cancel flag and closes it, and
-    /// later page lines and closes are harmless.
+    /// the page line; it leaves its owner enabled (non-modal); «Скасувати» sets the job's cancel flag and closes it,
+    /// and later page lines and closes are harmless.
     #[test]
     fn the_status_window_shows_the_page_and_cancels_the_job() {
         let frame = owner();
@@ -399,7 +399,7 @@ mod tests {
                     }
                 }
             }
-            assert!(flag.load(Ordering::SeqCst), "key {vk:#x} pressed «Отмена»");
+            assert!(flag.load(Ordering::SeqCst), "key {vk:#x} pressed «Скасувати»");
             assert!(!is_open());
         }
     }

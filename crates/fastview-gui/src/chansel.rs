@@ -1,6 +1,6 @@
 //! Channel selection and the per-channel commands that act on it: clicks on
 //! the stats panel select channels (left or right button, a per-channel
-//! flag) and the channel context menu (MENU 561) and per-channel commands
+//! flag) and the channel context menu (`lanes::channel_menu`) and per-channel commands
 //! apply to the selected channels.
 
 use crate::app::{ChanKey, Doc, ValueMode};
@@ -150,7 +150,7 @@ impl Doc {
         (0..self.chans.len()).map(ChanKey::Analog).chain((0..self.computed.len()).map(ChanKey::Computed))
     }
 
-    /// Dissolve the groups of `keys`: a horizontal визир on a
+    /// Dissolve the groups of `keys`: a horizontal visor on a
     /// member goes back to "never placed" (hidden, value 0, no channel),
     /// then the members are ungrouped.
     pub fn dissolve_groups(&mut self, keys: &[ChanKey]) {
@@ -234,7 +234,7 @@ impl Doc {
     }
 
 
-    /// 32852's targets: the selected analog-kind
+    /// [`ChanFlag::Adc`]'s targets: the selected analog-kind
     /// records — file, formula (bit 13, counted but never set) and pasted
     /// analog lanes (bit 14, which take the mode). Returns (file indices,
     /// pending lanes, formula channels).
@@ -263,14 +263,14 @@ impl Doc {
             ChanFlag::RemoveDc => self.computed[j].remove_dc,
             _ => self.computed[j].on_circle,
         };
-        // 32823 / 32824 count selected digital channels too.
+        // Invert / RemoveDc count selected digital channels too.
         let dig: Vec<bool> = match f {
             ChanFlag::Invert => self.selected_digital().into_iter().map(|i| self.dig(i).invert).collect(),
             ChanFlag::RemoveDc => self.selected_digital().into_iter().map(|i| self.dig(i).remove_dc).collect(),
             _ => Vec::new(),
         };
         let mut st = state_of(self.selected_analog().into_iter().map(|i| self.flag(i, f)).chain(comp.iter().map(|&j| cflag(j))).chain(dig));
-        // CMDUI 32849..32851: enabled while the record has an
+        // The diagram flags' enable rule: enabled while the record has an
         // analog channel and no selected channel is ineligible by unit
         // (vector A / V / «ном» / none, circle Ohm / W / VA / var).
         let unit_ok = |u: &str| match f {
@@ -335,10 +335,10 @@ impl Doc {
         }
     }
 
-    /// 32820..32822's state: the selected channels of every
+    /// The value modes' state: the selected channels of every
     /// kind, no group expansion — enabled with any selection, checked when
     /// every selected channel is in the mode (digital ones carry the bits —
-    /// 0x80 by default, set by 32820–32822 and read by nothing else).
+    /// 0x80 by default, set by the value modes and read by nothing else).
     pub fn mode_state(&self, m: ValueMode) -> ItemState {
         let modes = self.selected_analog()
             .into_iter()
@@ -366,7 +366,7 @@ impl Doc {
         }
     }
 
-    /// 32848 «Скрыть»: hide the selected channels and their groups, dissolve
+    /// «Приховати» (`cmenu-hide`): hide the selected channels and their groups, dissolve
     /// those groups and deselect them.
     pub fn hide_selected(&mut self) {
         let sel: Vec<ChanKey> = self.selected_analog().into_iter().map(ChanKey::Analog).collect();
@@ -382,7 +382,7 @@ impl Doc {
         }
     }
 
-    /// 141 «Вернуть к исходному размеру»: drop the window zoom
+    /// «Повернути до початкового розміру»: drop the window zoom
     /// of the selected analog channels and their groups.
     pub fn reset_zoom_selected(&mut self) {
         self.clear_selected_heights();
@@ -435,7 +435,7 @@ impl Doc {
         }
     }
 
-    /// CMDUI 33035: over the selected visible channels — a
+    /// The enable rule of «Сумістити канали»: over the selected visible channels — a
     /// digital one, an empty unit or a pasted one refuses — at least two,
     /// all with the first one's unit; formula channels take part.
     pub fn can_combine(&self) -> bool {
@@ -463,7 +463,7 @@ impl Doc {
         ok
     }
 
-    /// A channel's rate as 33035 compares it: its own rate when
+    /// A channel's rate as the combine compares it: its own rate when
     /// non-zero, else the record's integer rate.
     fn rate_of(&self, k: ChanKey) -> f64 {
         let own = match k {
@@ -490,14 +490,14 @@ impl Doc {
         crate::oscgeom::lane_ratio(self.osc.int_rate_hz(), own)
     }
 
-    /// 33035's rate test: the directly selected visible analog channels
+    /// The combine's rate test: the directly selected visible analog channels
     /// (formula channels too) have exactly the same rate.
     pub fn combine_rates_match(&self) -> bool {
         let mut rates = self.selected_visible_kind0().into_iter().map(|k| self.rate_of(k));
         rates.next().is_none_or(|first| rates.all(|r| r == first))
     }
 
-    /// 33035 «Совместить каналы»: one new group of the selection (and the
+    /// «Сумістити канали»: one new group of the selection (and the
     /// groups it touches); members lose their vertical zoom and switch to
     /// instantaneous values. `false` when the rates differ (`msg-combine-rates`:
     /// nothing changed, no group dissolved).
@@ -525,19 +525,19 @@ impl Doc {
         true
     }
 
-    /// CMDUI 33037: some selected visible channel is in a group.
+    /// The enable rule of «Роз’єднати канали»: some selected visible channel is in a group.
     pub fn can_split(&self) -> bool {
         self.selected_visible_kind0().iter().any(|&k| self.group_of(k).is_some())
     }
 
-    /// 33037 «Разъединить каналы»: dissolve every group a selected visible
+    /// «Роз’єднати канали»: dissolve every group a selected visible
     /// channel belongs to.
     pub fn split_selected(&mut self) {
         let sel = self.selected_visible_kind0();
         self.dissolve_groups(&sel);
     }
 
-    /// The colour «Цвет канала» starts from: the first selected
+    /// The colour «Колір графіка…» starts from: the first selected
     /// record in vector order, a digital one too. A discrete channel starts from the colour its bar shows (#409:
     /// black unless it has a curve colour), not from the colour table's entry for its place.
     pub fn first_selected_color(&self) -> Option<eframe::egui::Color32> {
@@ -551,7 +551,7 @@ impl Doc {
         })
     }
 
-    /// 33030 OK: every selected record, digital ones too, gets
+    /// The plot-colour dialog's OK: every selected record, digital ones too, gets
     /// the colour as its own (its custom-colour mark set).
     pub fn set_color_selected(&mut self, col: eframe::egui::Color32) {
         for k in self.selection.clone() {
@@ -659,11 +659,11 @@ mod tests {
         assert_eq!(sel, BTreeSet::from([Analog(2)]), "outside: only the clicked row");
     }
 
-    /// 33035 with a formula channel: it joins the group of a
+    /// The combine with a formula channel: it joins the group of a
     /// file channel of the same unit; the curves are drawn in the member
     /// names' byte order; a member name that no longer
     /// resolves dissolves the whole group at the next evaluation.
-    /// With only formula channels selected «Отображать в отсчетах АЦП»
+    /// With only formula channels selected «Відображати у відліках АЦП»
     /// is enabled and unchecked, and a click changes nothing.
     #[test]
     fn the_adc_item_with_only_formula_channels() {
@@ -718,7 +718,7 @@ mod tests {
     }
 
     /// A colour without a custom one follows the record's place;
-    /// 33030 sets custom colours on every selected record, digital too.
+    /// The plot-colour dialog sets custom colours on every selected record, digital too.
     #[test]
     fn colours_follow_the_place_until_set() {
         let mut app = crate::app::App::new();
@@ -745,7 +745,7 @@ mod tests {
         assert_eq!((d.computed[q].color, d.color_of(Digital(0))), (blue, blue));
     }
 
-    /// 32850 ends in the refresh-all, whose circle
+    /// The circle flag ends in the refresh-all, whose circle
     /// sweep keeps only Ohm / VA channels: a W one ticked leaves at once.
     #[test]
     fn the_circle_flag_is_swept_by_the_refresh() {
@@ -768,7 +768,7 @@ mod tests {
         assert_eq!(crate::setfile::ansi_fold(&b("ЄІЇҐЎЈЅЂЃЉЊЌЋЏ")), b("єіїґўјѕђѓљњќћџ"), "every 1251 pair");
     }
 
-    /// CMDUI 32850 / 32851: a selected channel of the wrong
+    /// The vector / circle flags' enable rule: a selected channel of the wrong
     /// unit disables the diagram flag.
     #[test]
     fn diagram_flags_follow_the_unit_rules() {

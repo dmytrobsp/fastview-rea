@@ -1,5 +1,5 @@
-//! «Цвет канала» (33030): a colour dialog laid out as MFC's CMFCColorDialog
-//! (tabs «Обычные» / «Спектр»). The colours of the hexagon are that
+//! The channel colour dialog: a colour dialog laid out as MFC's CMFCColorDialog
+//! (tabs «Звичайні» / «Спектр»). The colours of the hexagon are that
 //! dialog's (sampled); the drawing is ours.
 
 use crate::app::App;
@@ -72,13 +72,13 @@ fn hexagon(l: f32, t: f32, r: f32, b: f32, tip: f32) -> Vec<Pos2> {
 struct ColorState {
     new: Color32,
     spectrum: bool,
-    /// «Выбор...»'s pick mode, while it runs.
+    /// «Вибір...»'s pick mode, while it runs.
     pick: Option<Eyedrop>,
 }
 
 impl App {
-    /// «Цвет канала» (33030): the colour dialog, started from the first
-    /// selected channel's colour (the «Текущий» half of the swatch); OK
+    /// The channel colour dialog, started from the first
+    /// selected channel's colour (the «Поточний» half of the swatch); OK
     /// gives the new colour to every selected channel.
     pub fn color_window(&mut self, ctx: &egui::Context) {
         let key = egui::Id::new("fv_color_state");
@@ -92,7 +92,7 @@ impl App {
             return;
         };
         let mut st: ColorState = ctx.data(|d| d.get_temp(key)).unwrap_or(ColorState { new: current, spectrum: false, pick: None });
-        // «Выбор...»'s pick mode: the mouse is captured; the new
+        // «Вибір...»'s pick mode: the mouse is captured; the new
         // colour follows the screen pixel under the pointer until a click,
         // Enter or Esc, read from this window's own input events.
         if let Some(mut e) = st.pick {
@@ -121,12 +121,12 @@ impl App {
                 ui.allocate_exact_size(ctx.screen_rect().size(), egui::Sense::click_and_drag());
             });
         }
-        // «Выбор...» stays enabled during the pick (the shield stops clicks on it).
+        // «Вибір...» stays enabled during the pick (the shield stops clicks on it).
         let can_pick = self.screen.available();
         let mut open = true;
         let mut done: Option<bool> = None;
         let mut start_pick = false;
-        // The «Цвета» template: 252 × 180 DLU (378 × 293 px).
+        // The «Кольори» template: 252 × 180 DLU (378 × 293 px).
         crate::dialogs::dlg(ctx, tr("color-title")).margin(0.0).collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
             let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(252, 180), egui::Sense::hover());
             // The tab control and the picker's cells grow with the template
@@ -233,16 +233,16 @@ impl App {
                     }
                 }
             }
-            // The right column (template): ОК, Отмена, «Выбор...», «Новый»,
+            // The right column (template): OK, Cancel, «Вибір...», «Новий»,
             // the swatch — the new colour above the current one, in a `line`
-            // frame — and «Текущий».
+            // frame — and «Поточний».
             if win_button(ui, dlu(client, 194, 16, 53, 14), &tr("btn-ok"), true).clicked() {
                 done = Some(true);
             }
             if win_button(ui, dlu(client, 194, 34, 53, 14), &tr("btn-cancel"), false).clicked() {
                 done = Some(false);
             }
-            // «Выбор...» picks a colour off the screen (eyedrop.rs); greyed
+            // «Вибір...» picks a colour off the screen (eyedrop.rs); greyed
             // where the platform has no screen read.
             if win_button_en(ui, dlu(client, 194, 65, 53, 14), &tr("color-pick"), false, can_pick).clicked() {
                 st.pick = Some(Eyedrop::new(st.new));
@@ -277,7 +277,7 @@ impl App {
                         crate::app::ColorTarget::Name => d.set_name_color_selected(st.new),
                     }
                 }
-                // 33030 ends in the refresh-all, whatever the dialog returned.
+                // The dialog ends in the refresh-all, whatever it returned.
                 self.refresh_blocks();
                 self.color_dialog = None;
                 ctx.data_mut(|d| d.remove::<ColorState>(key));
@@ -299,8 +299,8 @@ impl App {
 
 /// «Спектр» (the template's page): the hue × saturation spectrum (2, 14,
 /// 120 × 80 DLU) at full lightness ½, the lightness bar beside it (126, 14,
-/// 18 × 80) and the six fields «Оттенок», «Насыщение», «Яркость»,
-/// «Красный», «Зеленый», «Синий» (0…255) — our drawing of MFC's.
+/// 18 × 80) and the six fields «Відтінок», «Насиченість», «Яскравість»,
+/// «Червоний», «Зелений», «Синій» (0…255) — our drawing of MFC's.
 fn spectrum_page(ui: &mut egui::Ui, p: &egui::Painter, client: Rect, new: &mut Color32) {
     let page = Rect::from_min_size(client.min + Vec2::new(crate::dpi::dx(10.0), crate::dpi::dy(30.0)), Vec2::ZERO);
     let spec = dlu(page, 2, 14, 120, 80);

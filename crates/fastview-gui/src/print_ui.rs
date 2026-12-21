@@ -1,11 +1,11 @@
-//! The print dialogs and the preview: «Печать»
-//! (DIALOG 347 on CPrintDialog: printer, «Параметры страницы», the five
-//! «Диаграмма» checkboxes, «Предварительный просмотр»), page setup (57605,
-//! Orientation and margins, paper greyed) and the print preview
-//! (57609, `AFXPrintPreview`: Печать, Увеличить / Уменьшить, Две страницы,
-//! Следующая / Предыдущая страница, Закрыть).
+//! The print dialogs and the preview: «Друк»
+//! (printer, «Параметри сторінки», the five
+//! «Діаграма» checkboxes, «Попередній перегляд»), page setup (`Command::PageSetup`:
+//! orientation and margins, paper greyed) and the print preview
+//! (`Command::PrintPreview`: «Друк», «Збільшити» / «Зменшити», one / two pages,
+//! next / previous page, «Назад»).
 //!
-//! On Windows «Печать» is the system's print window (`modernprint`, #263) and page setup the system's
+//! On Windows «Друк» is the system's print window (`modernprint`, #263) and page setup the system's
 //! (`pagesetup_win`); our egui print dialog and page setup are Linux's and macOS's.
 
 use crate::app::{App, Command};
@@ -25,7 +25,7 @@ pub struct PrintUi {
     #[cfg(not(windows))]
     pub setup_dlg: Option<SetupDlg>,
     pub preview: Option<Preview>,
-    /// The «Сохранить в PDF…» dialog (every platform).
+    /// The «Зберегти у PDF…» dialog (every platform).
     pub pdf_dlg: Option<SavePdfDlg>,
     /// The last accepted choice of that dialog, kept for the session (not in the settings file): the next save starts
     /// from it.
@@ -55,7 +55,7 @@ pub struct PrintUi {
 /// Work on the program, run after the frame that asked for it.
 type Posted = Box<dyn FnOnce(&mut App) + Send>;
 
-/// The papers «Сохранить в PDF…» offers: name and portrait size in mm.
+/// The papers «Зберегти у PDF…» offers: name and portrait size in mm.
 // not translated: paper names are international (ISO / ANSI sizes), the same in every language.
 pub const PDF_PAPERS: [(&str, (f32, f32)); 7] = [
     ("A4", (210.0, 297.0)),
@@ -73,7 +73,7 @@ pub fn pdf_paper_for(mm: (f32, f32)) -> usize {
     PDF_PAPERS.iter().position(|(_, p)| (p.0 - w).abs() <= 1.5 && (p.1 - h).abs() <= 1.5).unwrap_or(0)
 }
 
-/// What the «Сохранить в PDF…» dialog asks: the paper (index into [`PDF_PAPERS`]) and the pages, all or the typed range.
+/// What the «Зберегти у PDF…» dialog asks: the paper (index into [`PDF_PAPERS`]) and the pages, all or the typed range.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PdfChoice {
     pub paper: usize,
@@ -92,7 +92,7 @@ impl PdfChoice {
     }
 }
 
-/// The «Сохранить в PDF…» dialog while it is up.
+/// The «Зберегти у PDF…» dialog while it is up.
 pub struct SavePdfDlg {
     pub doc: usize,
     pub choice: PdfChoice,
@@ -104,7 +104,7 @@ pub struct SavePdfDlg {
     refocus: bool,
     /// The default printer's paper is still being read (posted, #342): it picks the paper unless the user did first.
     paper_pending: bool,
-    /// The dialog has just opened: its first tab stop (the chosen radio of «Страницы») takes the focus (#341).
+    /// The dialog has just opened: its first tab stop (the chosen radio of «Сторінки») takes the focus (#341).
     focus_first: bool,
 }
 
@@ -128,7 +128,7 @@ pub struct SetupDlg {
     /// The system default printer the dialog starts from (its
     /// RETURNDEFAULT pass); OK makes it the application's.
     pub default: Option<String>,
-    /// The application printer's paper (greyed «Размер»).
+    /// The application printer's paper (greyed «Розмір:»).
     pub paper: spool::Paper,
     /// The four margin edits' texts (left, top, right, bottom); a changed
     /// one is read into `mm`.
@@ -239,7 +239,7 @@ impl Preview {
         if self.two && self.zoom == 0 { 2 } else { 1 }
     }
 
-    /// Whether a command is enabled (the preview's CMDUI).
+    /// Whether a command is enabled (the preview's enable rule).
     pub fn enabled(&self, c: PreviewCmd) -> bool {
         match c {
             PreviewCmd::ZoomIn => self.zoom < 2,
@@ -251,8 +251,8 @@ impl Preview {
         }
     }
 
-    /// The status text (`OnDisplayPageNumber`, 61507 / 61508): «Стр. %u»
-    /// or «Страницы %u-%u» — sent to the message bar, which under the
+    /// The status text (`OnDisplayPageNumber`): «Стор. n»
+    /// or «Сторінки n-m» — sent to the message bar, which under the
     /// ribbon status bar is never shown; kept for the tests.
     #[cfg(test)]
     pub fn page_text(&self) -> String {
@@ -265,7 +265,7 @@ impl Preview {
     }
 }
 
-/// The five «Диаграмма» ticks (our print dialog's checkboxes, the print window's toggles), in the order of
+/// The five «Діаграма» ticks (our print dialog's checkboxes, the print window's toggles), in the order of
 /// `Doc::print_ticks`.
 pub fn tick_labels() -> [String; 5] {
     ["print-tick-oscillogram", "print-tick-frequency", "print-tick-vector", "print-tick-circle", "print-tick-differential"].map(tr)
@@ -293,7 +293,7 @@ impl App {
         }
     }
 
-    /// 57607 Печать (Ctrl+P): the dialog with the view's checkboxes (Linux, macOS).
+    /// `Command::Print` (Ctrl+P): the dialog with the view's checkboxes (Linux, macOS).
     #[cfg(not(windows))]
     pub fn print_open(&mut self) {
         let Some(di) = self.active else { return };
@@ -302,7 +302,7 @@ impl App {
         self.print.dialog = Some(PrintDlg { doc: di, ticks: self.docs[di].print_ticks, at_100: self.print.setup.at_100, printer, details: None });
     }
 
-    /// 57607 Печать (Ctrl+P), Windows: the system's print window for the active document (#263 §4.2), opened from a
+    /// `Command::Print` (Ctrl+P), Windows: the system's print window for the active document (#263 §4.2), opened from a
     /// message posted to the frame (never inside a frame). One print at a time: refused while a window is up or its
     /// pages are being made (Windows would open a second working window), and while another system dialog holds the
     /// frame. Tests never open it (no Windows Runtime): the request is recorded, nothing else.
@@ -346,7 +346,7 @@ impl App {
         }
     }
 
-    /// 57609 Предварительный просмотр: no dialog, the stored checkboxes;
+    /// `Command::PrintPreview`: no dialog, the stored checkboxes;
     /// the pages on the preview printer's paper (MFC's preview DC), A4 without one.
     pub fn print_preview_open(&mut self) {
         let Some(di) = self.active else { return };
@@ -378,7 +378,7 @@ impl App {
         self.print.preview = Some(Preview { tex: vec![None; job.pages.len()], sheets: vec![None; job.pages.len()], job, cur: 0, two, zoom: 0, cmd: None });
     }
 
-    /// 57605 Параметры страницы.
+    /// `Command::PageSetup`.
     ///
     /// A fresh CPageSetupDialog (0x260a) each time: its RETURNDEFAULT pass
     /// takes the SYSTEM DEFAULT printer — not the application's — with the
@@ -388,7 +388,7 @@ impl App {
         crate::pagesetup_win::open(self);
     }
 
-    /// 57605 Параметры страницы (Linux, macOS: ours).
+    /// `Command::PageSetup` (Linux, macOS: ours).
     #[cfg(not(windows))]
     pub fn page_setup_open(&mut self) {
         let s = self.print.setup;
@@ -418,7 +418,7 @@ impl App {
         });
     }
 
-    /// «Сохранить в PDF…»: opens the small dialog (the pages and the paper); its OK goes on to `save_pdf_run`.
+    /// «Зберегти у PDF…»: opens the small dialog (the pages and the paper); its OK goes on to `save_pdf_run`.
     pub fn save_pdf_open(&mut self) {
         let Some(di) = self.active else { return };
         if self.print.pdf_dlg.is_some() || self.print.pdf_busy {
@@ -547,8 +547,8 @@ impl App {
         });
     }
 
-    /// The «Сохранить в PDF…» dialog: «Страницы» (all / a typed range, the total shown), «Бумага», OK / Отмена; Enter
-    /// is OK, Esc Отмена.
+    /// The «Зберегти у PDF…» dialog: «Сторінки» (all / a typed range, the total shown), «Папір», OK / Cancel; Enter
+    /// is OK, Esc Cancel.
     fn save_pdf_ui(&mut self, ctx: &egui::Context) {
         let Some(mut dlg) = self.print.pdf_dlg.take() else { return };
         if dlg.doc >= self.docs.len() {
@@ -687,8 +687,8 @@ impl App {
         let mut open = true;
         crate::dialogs::dlg(ctx, tr("print-title")).margin(0.0).collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
             use crate::dialogs::{dlu, win_button, win_button_en, win_check, win_combo_list, win_group, win_label, win_label_fit};
-            // The 341 × 258 DLU template (512 × 419 px); «Печать в файл»
-            // (1040) is hidden, edit 1154 off the client.
+            // The 341 × 258 DLU template (512 × 419 px); the print-to-file
+            // box is hidden, one edit off the client.
             let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(341, 258), egui::Sense::hover());
             win_group(ui, dlu(client, 8, 4, 323, 97), &tr("print-group-printer"));
             win_label_fit(ui, dlu(client, 16, 20, 36, 8), &tr("print-name"), false, true);
@@ -706,7 +706,7 @@ impl App {
                     win_label(ui, dlu(client, vx, vy, vw, 10), v, false, true);
                 }
             }
-            // «Параметры страницы» has no WS_GROUP: it is in the span of «Свойства...» (347 template; the kinds
+            // «Параметри сторінки» has no WS_GROUP: it is in the span of «Властивості...» (the template; the kinds
             // already join them, this only records the template).
             crate::dialogs::group_continue(ui);
             setup = win_button(ui, dlu(client, 7, 107, 120, 14), &tr("print-page-setup"), false).clicked();
@@ -716,15 +716,15 @@ impl App {
             }
             // The template's order is the tab order: the buttons, then the
             // five check boxes.
-            // «Предварительный просмотр» (after the «Диаграмма» box, WS_GROUP) and
-            // OK begin spans of their own (347 template).
+            // «Попередній перегляд» (after the «Діаграма» box, WS_GROUP) and
+            // OK begin spans of their own (the template).
             crate::dialogs::group_start(ui);
             preview = win_button(ui, dlu(client, 7, 238, 120, 14), &tr("print-preview"), false).clicked();
             crate::dialogs::group_start(ui);
             ok = win_button_en(ui, dlu(client, 189, 238, 67, 14), &tr("btn-ok"), true, !names.is_empty()).clicked();
             cancel = win_button(ui, dlu(client, 262, 238, 67, 14), &tr("btn-cancel"), false).clicked();
             win_group(ui, dlu(client, 8, 125, 322, 108), &tr("print-group-diagram"));
-            // The check boxes continue the span of OK and Отмена (347 template).
+            // The check boxes continue the span of OK and Cancel (the template).
             crate::dialogs::group_continue(ui);
             for ((t, l), (y, w)) in dlg.ticks.iter_mut().zip(tick_labels()).zip([(144, 68), (161, 90), (178, 90), (195, 86), (212, 122)]) {
                 if win_check(ui, dlu(client, 16, y, w, 10), &l, *t) {
@@ -732,10 +732,10 @@ impl App {
                 }
             }
         });
-        // Enter is the default button OK, Esc Отмена; not while Page Setup, owned by this dialog, is up.
+        // Enter is the default button OK, Esc Cancel; not while Page Setup, owned by this dialog, is up.
         let keys = self.dialog_keys(ctx).filter(|_| !self.page_setup_up());
         let (ok, cancel) = (ok || keys == Some(true), cancel || keys == Some(false));
-        // The checkboxes are kept per view, also on Отмена.
+        // The checkboxes are kept per view, also on Cancel.
         self.docs[dlg.doc].print_ticks = dlg.ticks;
         if dlg.at_100 != self.print.setup.at_100 {
             self.set_print_at_100(dlg.at_100);
@@ -743,7 +743,7 @@ impl App {
         if setup {
             self.page_setup_open();
         }
-        // Without a printer nothing is printed (the dialog's OK is greyed; «Сохранить в PDF…» is the way to a file).
+        // Without a printer nothing is printed (the dialog's OK is greyed; «Зберегти у PDF…» is the way to a file).
         let ok = ok && !names.is_empty();
         if let Some(name) = names.get(dlg.printer).filter(|_| ok || preview) {
             self.print.printer = Some(name.clone());
@@ -752,7 +752,7 @@ impl App {
         if ok {
             self.print_run(dlg.doc, names[dlg.printer.min(names.len() - 1)].clone());
         } else if preview {
-            // «Предварительный просмотр»: ends the dialog and
+            // «Попередній перегляд»: ends the dialog and
             // opens the preview with the boxes just ticked.
             self.print_preview_open_for(dlg.doc);
         } else if !closed {
@@ -811,12 +811,12 @@ impl App {
                     }
                 }
             }
-            // No «Справка» button (PSD_SHOWHELP): the program has no help (#56).
+            // No Help button (PSD_SHOWHELP): the program has no help (#56).
             ok = win_button(ui, at(198.0, 358.0, 72.0, 23.0), &tr("btn-ok"), true).clicked();
             cancel = win_button(ui, at(276.0, 358.0, 72.0, 23.0), &tr("btn-cancel"), false).clicked();
         });
         dlg.focus_top = false;
-        // Enter is OK, Esc Отмена (the common dialog's).
+        // Enter is OK, Esc Cancel (the common dialog's).
         let keys = self.dialog_keys(ctx);
         let (ok, cancel) = (ok || keys == Some(true), cancel || keys == Some(false));
         // The paper as the sample page shows it (oriented).
@@ -877,8 +877,8 @@ impl App {
             return;
         }
         let n = pv.job.pages.len().max(1);
-        // Commands come from the ribbon's preview category and MFC's
-        // accelerator table 30997: PgDn next page, PgUp previous, Esc close.
+        // Commands come from the ribbon's preview category and the
+        // preview's keys: PgDn next page, PgUp previous, Esc close.
         if pv.cmd.is_none() {
             pv.cmd = ctx.input(|i| {
                 if i.key_pressed(egui::Key::PageDown) {
@@ -890,9 +890,9 @@ impl App {
                 }
             });
         }
-        // The frame's accelerator table 128 stays live over the preview
-        // (Ctrl+P shows the print dialog over it, Ctrl+S «Сохранить как» and
-        // Ctrl+O «Открыть» their dialogs, the preview staying under them).
+        // The frame's shortcuts stay live over the preview
+        // (Ctrl+P shows the print dialog over it, Ctrl+S «Зберегти як…» and
+        // Ctrl+O «Відкрити…» their dialogs, the preview staying under them).
         // The preview reads all seven of its keys (P, S, O, C, V, Z, Y) from the same events here through
         // `accel_commands` (Ctrl+C
         // and Ctrl+V arrive as `Event::Copy` / `Event::Paste`, not as key
@@ -986,7 +986,7 @@ impl App {
             });
         });
         if print {
-            // The preview's Печать closes it and runs 57607.
+            // The preview's «Друк» closes it and runs `Command::Print`.
             let active = self.active;
             self.active = Some(pv.job.di);
             self.print_open();
@@ -1107,7 +1107,7 @@ mod tests {
         app.dispatch(Command::SavePdf);
         assert_eq!(app.print.pdf_dlg.as_ref().unwrap().choice, PdfChoice { paper: 0, all: true, text: String::new() }, "A4 and all pages to start");
         press(&ctx, &mut app, egui::Key::Escape);
-        assert!(app.print.pdf_dlg.is_none() && !app.sysdlg_busy(), "Отмена: no file dialog");
+        assert!(app.print.pdf_dlg.is_none() && !app.sysdlg_busy(), "Cancel: no file dialog");
         assert_eq!(crate::printout::PAGES_RENDERED.with(|c| c.get()), before, "and no page made");
         assert!(app.print.pdf_choice.is_none(), "a cancel remembers nothing");
         // A bad range refuses OK.
@@ -1156,9 +1156,9 @@ mod tests {
         vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]
     }
 
-    /// A keyboard user's pass through the dialog (#336): Tab from «Все» through the range edit to the paper and OK
-    /// leaves «Все» chosen (only typing picks the range), Enter saves every page; typing «2-3» in the edit picks the
-    /// range and Enter makes two pages; the arrows on the radios choose between «Все» and «Страницы:».
+    /// A keyboard user's pass through the dialog (#336): Tab from «Усі» through the range edit to the paper and OK
+    /// leaves «Усі» chosen (only typing picks the range), Enter saves every page; typing «2-3» in the edit picks the
+    /// range and Enter makes two pages; the arrows on the radios choose between «Усі» and «Сторінки:».
     #[test]
     fn a_tab_through_the_range_edit_keeps_all_pages() {
         let run = |keys: &dyn Fn(&egui::Context, &mut App, &mut f64), remembered: Option<PdfChoice>| -> (App, usize) {
@@ -1198,7 +1198,7 @@ mod tests {
                     for _ in 0..3 {
                         tab(ctx, app, t);
                     }
-                    assert!(app.print.pdf_dlg.as_ref().unwrap().choice.all, "Tab through the edit leaves «Все»");
+                    assert!(app.print.pdf_dlg.as_ref().unwrap().choice.all, "Tab through the edit leaves «Усі»");
                     keyed_pass(ctx, app, t, key_event(egui::Key::Enter));
                 },
                 remembered,
@@ -1248,10 +1248,10 @@ mod tests {
                     keyed_pass(ctx, app, t, vec![]);
                     keyed_pass(ctx, app, t, key_event(egui::Key::ArrowDown));
                     keyed_pass(ctx, app, t, vec![]);
-                    assert!(!app.print.pdf_dlg.as_ref().unwrap().choice.all, "↓ on «Все» chooses «Страницы:»");
+                    assert!(!app.print.pdf_dlg.as_ref().unwrap().choice.all, "↓ on «Усі» chooses «Сторінки:»");
                     keyed_pass(ctx, app, t, key_event(egui::Key::ArrowUp));
                     keyed_pass(ctx, app, t, vec![]);
-                    assert!(app.print.pdf_dlg.as_ref().unwrap().choice.all, "↑ back to «Все»");
+                    assert!(app.print.pdf_dlg.as_ref().unwrap().choice.all, "↑ back to «Усі»");
                 },
                 None,
             );
@@ -1273,7 +1273,7 @@ mod tests {
             keyed_pass(&ctx, &mut app, &mut t, vec![]);
         }
         let first = ctx.memory(|m| m.focused()).expect("the first control takes the focus on opening");
-        // It is the «Все» radio: Alt+↓ on it does nothing (not a step, not a move of the focus), ↓ then chooses «Страницы:».
+        // It is the «Усі» radio: Alt+↓ on it does nothing (not a step, not a move of the focus), ↓ then chooses «Сторінки:».
         let alt_down = || vec![egui::Event::Key { key: egui::Key::ArrowDown, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::ALT }];
         keyed_pass(&ctx, &mut app, &mut t, alt_down());
         keyed_pass(&ctx, &mut app, &mut t, vec![]);
@@ -1281,7 +1281,7 @@ mod tests {
         assert!(app.print.pdf_dlg.as_ref().unwrap().choice.all, "and chooses nothing");
         keyed_pass(&ctx, &mut app, &mut t, key_event(egui::Key::ArrowDown));
         keyed_pass(&ctx, &mut app, &mut t, vec![]);
-        assert!(!app.print.pdf_dlg.as_ref().unwrap().choice.all, "the focus was on «Все»: ↓ chooses «Страницы:»");
+        assert!(!app.print.pdf_dlg.as_ref().unwrap().choice.all, "the focus was on «Усі»: ↓ chooses «Сторінки:»");
         // Tab ×2 (the range edit, the paper list), then the keys that drop the list.
         let opened = |ctx: &egui::Context| ctx.data(|d| d.get_temp::<bool>(egui::Id::new("fv_save_pdf_paper").with("open"))).unwrap_or(false);
         for keys in [
@@ -1593,7 +1593,7 @@ mod tests {
         assert!(preview_fit(Vec2::new(200.0, 900.0), page, 1) < 0.3, "width limits a narrow area");
     }
 
-    /// Whether «Печать» was asked for: our dialog is up (Linux, macOS), the print window's request recorded (Windows:
+    /// Whether «Друк» was asked for: our dialog is up (Linux, macOS), the print window's request recorded (Windows:
     /// tests never open the window).
     fn print_asked(app: &App) -> bool {
         #[cfg(not(windows))]
@@ -1739,7 +1739,7 @@ mod tests {
     }
 
     /// With no printer installed (a CI runner, a machine without one) our print dialog's OK is greyed and Enter prints
-    /// nothing, the dialog stays (Linux, macOS); the preview still opens, on A4 (every platform); «Сохранить в PDF…»
+    /// nothing, the dialog stays (Linux, macOS); the preview still opens, on A4 (every platform); «Зберегти у PDF…»
     /// is the way to a file.
     #[test]
     fn with_no_printer_the_print_dialog_prints_nothing_and_the_preview_is_on_a4() {
@@ -1767,7 +1767,7 @@ mod tests {
         assert!((sheet.0 - 210.0).abs() < 0.01 && (sheet.1 - 297.0).abs() < 0.01, "A4: {sheet:?}");
     }
 
-    /// «Сохранить в PDF…» (#263): one command on every platform; the pages of the document's stored ticks are made
+    /// «Зберегти у PDF…» (#263): one command on every platform; the pages of the document's stored ticks are made
     /// before the save dialog, the file is written when it answers and is a PDF of that many vector pages; a cancelled
     /// dialog writes nothing.
     #[test]
@@ -1860,8 +1860,8 @@ mod tests {
     }
 
     /// The preview lays its sheet out by the page setup's orientation on the printer's portrait paper (no driver
-    /// orientation rules over it any more: «Свойства...» and its stored choice went with the GDI print, #263; print-u8's
-    /// M6), with the paper's hardware margins turned with it.
+    /// orientation rules over it any more: «Властивості...» and its stored choice went with the GDI print, #263;
+    /// print-u8's M6), with the paper's hardware margins turned with it.
     #[test]
     fn the_preview_lays_the_page_setups_orientation_on_the_printers_paper() {
         let mut app = App::new();
@@ -1886,7 +1886,7 @@ mod tests {
     fn dialog_keeps_the_ticks_and_preview_shows_the_job() {
         let mut app = App::new();
         app.dispatch(Command::Demo);
-        assert_eq!(app.docs[0].print_ticks, [true, false, false, false, false], "Осциллограмма on by default");
+        assert_eq!(app.docs[0].print_ticks, [true, false, false, false, false], "«Осцилограма» on by default");
         let ctx = egui::Context::default();
         // Our dialog (Linux, macOS; Windows' ticks are the print window's toggles, `modernprint`).
         #[cfg(not(windows))]
@@ -1908,7 +1908,7 @@ mod tests {
             app.write_print_ticks(serial, [true, false, true, false, false]);
             assert!(app.docs[0].print_ticks[2], "kept per document");
         }
-        // 57609 skips the dialog: the oscillogram pages, then the vector page.
+        // The preview skips the dialog: the oscillogram pages, then the vector page.
         app.dispatch(Command::PrintPreview);
         app.run_posted_now();
         let pv = app.print.preview.as_ref().expect("the preview opens");
@@ -1929,7 +1929,7 @@ mod tests {
     }
 
     /// MFC's preview category drives the preview through queued commands;
-    /// the enable rules and the status text (61507 / 61508) follow it.
+    /// the enable rules and the status text follow it.
     #[test]
     fn preview_category_commands_and_page_text() {
         let mut app = App::new();
@@ -1953,7 +1953,7 @@ mod tests {
         assert_eq!(app.print.preview.as_ref().unwrap().page_text(), tr_args("print-page-one", &[("page", 1.into())]));
         run(&mut app, PreviewCmd::Next);
         assert_eq!(app.print.preview.as_ref().unwrap().cur, 1);
-        // MFC's table 30997: PgUp / PgDn page.
+        // The preview's keys: PgUp / PgDn page.
         let key = |k| egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
         frame(&ctx, &mut app, vec![key(egui::Key::PageUp)]);
         assert_eq!(app.print.preview.as_ref().unwrap().cur, 0, "PgUp");
@@ -1965,7 +1965,7 @@ mod tests {
         assert!(app.print.preview.is_none());
     }
 
-    /// #80: «Печать» is its template's 341 × 258 DLU client in the units of
+    /// #80: «Друк» is its template's 341 × 258 DLU client in the units of
     /// the system DPI's dialog font — 512 × 419, 597 × 516 and 767 × 613 px
     /// (100 / 125 / 150 %) — in the 1 px frame and the caption of that
     /// scale (25 / 31 / 35 px). (Our dialog: Linux, macOS.)
