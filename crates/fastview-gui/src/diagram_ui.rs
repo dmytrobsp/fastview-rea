@@ -289,6 +289,42 @@ fn dline(v: f32) -> f32 {
     }
 }
 
+/// Device pixels a point the screen's pixel-span painters work in: `dpi::device` on screen (egui's fractional scale off
+/// Windows, #383), 1 on paper and where a point is a device pixel.
+fn span_ppp() -> f32 {
+    if print_s().is_some() {
+        1.0
+    } else {
+        crate::dpi::device()
+    }
+}
+
+/// A pixel-span painter's pen of `dline(1)` in its own whole pixels ([`span_ppp`]): `ds(1)` where a point is a device
+/// pixel.
+fn span_pen() -> f32 {
+    let d = span_ppp();
+    if d == 1.0 {
+        ds(1.0)
+    } else {
+        (dline(1.0) * d).round().max(1.0)
+    }
+}
+
+/// A screen coordinate in the pixel-span painters' whole pixels (truncated, as the 1:1 painters take it).
+fn span_px(v: f32) -> i32 {
+    (v * span_ppp()) as i32
+}
+
+/// The pixels of a line from `a` towards `b` (in points) in the span painters' pixels, for [`gdi_pixels`].
+fn span_line(a: Pos2, b: Pos2) -> Vec<(i32, i32)> {
+    line_pixels((span_px(a.x), span_px(a.y)), (span_px(b.x), span_px(b.y)))
+}
+
+/// The pixels of a circle about `c` of radius `r` (in points) in the span painters' pixels, for [`gdi_pixels`].
+fn span_circle(c: Pos2, r: f32) -> Vec<(i32, i32)> {
+    circle_pixels((span_px(c.x), span_px(c.y)), span_px(r))
+}
+
 /// The display scale on screen, 1 on paper (the 400 / 800 px zoom limits and the like).
 fn dk() -> f32 {
     if print_s().is_some() {
@@ -674,8 +710,19 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
         }
         return;
     }
-    // The frame's pen: a square of whole pixels at the display scale (one pixel at 100 % and on paper).
-    let pen = ds(1.0);
+    // The frame's pen: a square of whole pixels at the display scale (one pixel at 100 % and on paper). The spans are
+    // worked in whole device pixels (`span_ppp`: off Windows at egui's fractional scale `d` of them a point, #383): the
+    // rings and the clip scaled by `d`, the runs given back in points, every edge on a device pixel's edge.
+    let d = span_ppp();
+    let scaled: Vec<Vec<[f32; 2]>>;
+    let (rings, clip) = if d == 1.0 {
+        (rings, clip)
+    } else {
+        scaled = rings.iter().map(|r| r.iter().map(|q| [q[0] * d, q[1] * d]).collect()).collect();
+        (&scaled[..], Rect::from_min_max(clip.min * d, clip.max * d))
+    };
+    let back = |r: Rect| if d == 1.0 { r } else { Rect::from_min_max(r.min / d, r.max / d) };
+    let pen = span_pen();
     // The rows the spans are computed on reach past the clip by the pen and a row, so that the first and last rows' synthetic
     // edge (a region cut off by the rows' range, not by its own border) never lands inside the clip.
     let pad = pen.ceil() as i32 + 1;
@@ -689,7 +736,7 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
         for (y, a, b) in dg::region_runs(&spans) {
             let r = Rect::from_min_max(Pos2::new(a as f32, y as f32), Pos2::new(b as f32, y as f32 + 1.0)).intersect(clip);
             if r.is_positive() {
-                mesh.add_colored_rect(r, fc);
+                mesh.add_colored_rect(back(r), fc);
             }
         }
         p.add(egui::Shape::mesh(mesh));
@@ -698,7 +745,7 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
     for (y, a, b) in dg::frame_runs(&spans) {
         let r = Rect::from_min_max(Pos2::new(a as f32, y as f32), Pos2::new(b as f32 + pen - 1.0, y as f32 + pen)).intersect(clip);
         if r.is_positive() {
-            mesh.add_colored_rect(r, frame);
+            mesh.add_colored_rect(back(r), frame);
         }
     }
     p.add(egui::Shape::mesh(mesh));
@@ -785,16 +832,18 @@ fn circle_line(p: &egui::Painter, c: (i32, i32), r: i32, color: Color32, dots: b
     p.extend(egui::Shape::dashed_line(&pts, Stroke::new(1.0f32, color), 3.0, 3.0));
 }
 
-/// `px` lit in `color`: every one, or PS_DOT's three of each six.
+/// `px` lit in `color`: every one, or PS_DOT's three of each six. The pixels are the span painters' own ([`span_px`]):
+/// device pixels off Windows at egui's fractional scale (#383), given back in points.
 fn gdi_pixels(p: &egui::Painter, px: &[(i32, i32)], color: Color32, dots: bool) {
     // At the display scale the pen is `w` pixels (a square, centred as far as whole pixels allow) and the dash `w`
     // times as long (the pattern is of the pen's width).
-    let w = ds(1.0) as usize;
+    let (d, w) = (span_ppp(), span_pen() as usize);
     let off = ((w - 1) / 2) as f32;
     let mut mesh = egui::Mesh::default();
     for (k, &(x, y)) in px.iter().enumerate() {
         if !dots || k % (6 * w) < 3 * w {
-            mesh.add_colored_rect(Rect::from_min_size(Pos2::new(x as f32 - off, y as f32 - off), Vec2::splat(w as f32)), color);
+            let r = Rect::from_min_size(Pos2::new(x as f32 - off, y as f32 - off), Vec2::splat(w as f32));
+            mesh.add_colored_rect(if d == 1.0 { r } else { Rect::from_min_max(r.min / d, r.max / d) }, color);
         }
     }
     p.add(egui::Shape::mesh(mesh));
@@ -2081,7 +2130,7 @@ impl App {
             }
             // GDI's dotted pen (one pixel column, 3 on, 3 off).
             None if crate::scene::vector() => dots_line(&painter, (a.x as i32, a.y as i32), (b.x as i32, b.y as i32), FRAME),
-            None => gdi_dots(&painter, &line_pixels((a.x as i32, a.y as i32), (b.x as i32, b.y as i32)), FRAME),
+            None => gdi_dots(&painter, &span_line(a, b), FRAME),
         };
         for j in (1..=nc).rev() {
             let rr = ((r * s) as usize * j / nc) as f32 / s;
@@ -2092,9 +2141,9 @@ impl App {
                 circle_line(&painter, (c.x as i32, c.y as i32), rr as i32, if j == nc { AXES } else { FRAME }, j != nc);
             } else if j == nc {
                 // Ellipse's box (2070…2523 about 2297 for a 227 px ring).
-                gdi_pixels(&painter, &circle_pixels((c.x as i32, c.y as i32), rr as i32), AXES, false);
+                gdi_pixels(&painter, &span_circle(c, rr), AXES, false);
             } else {
-                gdi_dots(&painter, &circle_pixels((c.x as i32, c.y as i32), rr as i32), FRAME);
+                gdi_dots(&painter, &span_circle(c, rr), FRAME);
             }
         }
         let rhu = |v: f32| crate::oscgeom::round_half_up(f64::from(v)) as f32;
@@ -4622,6 +4671,46 @@ mod tests {
         let shapes = ctx.run(raw, run).shapes;
         let canvas = crate::raster::crisp(|| crate::raster::render(size, 1.0, None, run));
         (shapes, canvas)
+    }
+
+    /// #383: off Windows at egui's fractional scale (1.25 / 1.5 device pixels a point) the plane's regions (fill and
+    /// frame) and the vector diagram's pixel lists (dotted lines, circles) are worked in device pixels: every rectangle's
+    /// corner lies on a device pixel's corner, the frame pen is `round(ppp)` device pixels, and the lists' pixels lie
+    /// on the line / circle given in points. At one pixel a point nothing changes.
+    #[test]
+    fn the_span_painters_work_in_device_pixels_at_a_fractional_scale() {
+        let size = Vec2::new(120.0, 90.0);
+        let clip = Rect::from_min_size(Pos2::new(4.0, 4.0), Vec2::new(100.0, 80.0));
+        let rings = region_rings();
+        let verts = |shapes: &[egui::epaint::ClippedShape]| -> Vec<Pos2> {
+            shapes.iter().flat_map(|s| match &s.shape {
+                egui::Shape::Mesh(m) => m.vertices.iter().map(|v| v.pos).collect::<Vec<_>>(),
+                _ => Vec::new(),
+            }).collect()
+        };
+        let one = verts(&painted(false, size, |p| paint_region(p, &rings, Some(Color32::from_rgba_unmultiplied(1, 2, 3, 128)), Color32::BLACK, clip)).0);
+        let one_dev = crate::dpi::with_device(1.0, || verts(&painted(false, size, |p| paint_region(p, &rings, Some(Color32::from_rgba_unmultiplied(1, 2, 3, 128)), Color32::BLACK, clip)).0));
+        assert_eq!(one, one_dev, "one pixel a point: unchanged");
+        for ppp in [1.25f32, 1.5] {
+            crate::dpi::with_device(ppp, || {
+                let on_grid = |v: f32| (v * ppp - (v * ppp).round()).abs() < 1e-3;
+                let (shapes, _) = painted(false, size, |p| paint_region(p, &rings, Some(Color32::from_rgba_unmultiplied(1, 2, 3, 128)), Color32::BLACK, clip));
+                let v = verts(&shapes);
+                assert!(!v.is_empty() && v.iter().all(|q| on_grid(q.x) && on_grid(q.y)), "ppp {ppp}: a region's corner off the device grid");
+                // The frame's top row: as many device pixels tall as the pen.
+                assert_eq!(span_pen(), ppp.round(), "ppp {ppp}");
+                let (shapes, _) = painted(false, size, |p| {
+                    gdi_dots(p, &span_line(Pos2::new(10.0, 10.0), Pos2::new(90.0, 60.0)), Color32::BLACK);
+                    gdi_pixels(p, &span_circle(Pos2::new(60.0, 45.0), 30.0), Color32::BLACK, false);
+                });
+                let v = verts(&shapes);
+                assert!(!v.is_empty() && v.iter().all(|q| on_grid(q.x) && on_grid(q.y)), "ppp {ppp}: a dot off the device grid");
+                // The circle's and the line's pixels are those of the figures laid out in device pixels.
+                let dev = |v: f32| (v * ppp) as i32;
+                assert_eq!(span_circle(Pos2::new(60.0, 45.0), 30.0), circle_pixels((dev(60.0), dev(45.0)), dev(30.0)), "ppp {ppp}");
+                assert_eq!(span_line(Pos2::new(10.0, 10.0), Pos2::new(90.0, 60.0)), line_pixels((dev(10.0), dev(10.0)), (dev(90.0), dev(60.0))), "ppp {ppp}");
+            });
+        }
     }
 
     /// An L-shaped region with a hole, at whole pixels as the painter gets them.
