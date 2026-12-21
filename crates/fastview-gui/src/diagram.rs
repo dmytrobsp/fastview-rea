@@ -1,7 +1,6 @@
-//! Pure model of the diagram windows (ledger L9, `UI_BEHAVIOUR_SPEC` §6):
-//! the circle / differential plane's zoom-pan state and scale
-//! (`CircleDiagramWnd` `0x438b50`, `0x4393b0`, `0x437ae0`, `0x437b90`,
-//! `0x437ca0`), the characteristic palette, diagram eligibility
+//! Pure model of the diagram windows:
+//! the circle / differential plane's zoom-pan state and scale,
+//! the characteristic palette, diagram eligibility
 //! by unit, the context-menu contents
 //! (MENU 387 / 388 / 355 / 351) and the vector / frequency layout rules.
 //! Painting lives in `diagram_ui.rs`.
@@ -10,7 +9,7 @@ use crate::i18n::tr;
 use crate::popmenu::{Entry, Mark, MenuImage};
 
 /// Grid cell of the circle / differential plane on the screen: `LOGPIXELSX · scale / 5`
-/// (`0x438b50`, scale 1), the system DPI's (#35): 19 px at 96 dpi, 24 at 120, 28 at 144.
+/// (scale 1), the system DPI's (#35): 19 px at 96 dpi, 24 at 120, 28 at 144.
 pub fn cell_px() -> i32 {
     crate::dpi::dpi() as i32 / 5
 }
@@ -24,10 +23,9 @@ pub const ZOOM_RESET_PX: f64 = 800.0;
 pub const ZOOM_MAX: f64 = 1.0e4;
 
 /// A characteristic's colours: operate frame, reset frame, fill and the
-/// grid check box's interior, by `index mod 9` (the 16-byte table at
-/// `0x4c3030`, a copy at `0x4c2f50` for the grid). The index is field
-/// `+0x68`: the characteristic's ordinal among its plane's ones in the
-/// block (the `.fvb` loader's counter, `0x40cbdf` / `0x40cdf3`).
+/// grid check box's interior, by `index mod 9`. The index is the
+/// characteristic's ordinal among its plane's ones in the
+/// block, as the `.fvb` loader counts them.
 pub const CHAR_PALETTE: [[(u8, u8, u8); 4]; 9] = [
     [(1, 37, 255), (88, 112, 253), (25, 245, 253), (210, 253, 255)],
     [(202, 1, 252), (225, 119, 251), (202, 1, 252), (254, 205, 254)],
@@ -45,10 +43,9 @@ pub const CHAR_PALETTE: [[(u8, u8, u8); 4]; 9] = [
 /// overlapping characteristics stack, last → first.
 pub const FILL_ALPHA: u8 = 50;
 
-/// A channel pair of the circle diagram (R | X, `doc+0x884`) or of the
-/// differential diagram (Iдиф | Iторм — `doc+0x878` stores them the other
-/// way round, Iторм at `+0`, and builds its texts from `+4` first, so ours
-/// are in text order): two channel names and the «enabled» byte (`+8`)
+/// A channel pair of the circle diagram (R | X) or of the
+/// differential diagram (Iдиф | Iторм, kept in the order its texts
+/// show them): two channel names and the «enabled» flag
 /// toggled from the Каналы submenu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChanPair {
@@ -75,15 +72,15 @@ impl ChanPair {
 
 // ---- eligibility by unit -------------------------------------------------
 
-/// Vector diagram (CMDUI 32850 in `0x430650`, pane list `0x492a00`): units
-/// "A", "V", «ном» (string 162; a formula's unit is now spelled "nom", the old spelling still counts) or none.
+/// Vector diagram (CMDUI 32850 and the pane's channel list): units
+/// "A", "V", «ном» (a formula's unit is now spelled "nom", the old spelling still counts) or none.
 pub fn vector_unit_ok(unit: &str) -> bool {
     // not translated: the unit spellings a record or formula carries
     ["A", "V"].iter().any(|u| unit.eq_ignore_ascii_case(u)) || matches!(unit.to_lowercase().as_str(), "ном" | "nom") || unit.is_empty()
 }
 
-/// Circle-diagram flag of the oscillogram's channel menu (CMDUI 32851 in
-/// `0x430650`): "Ohm" (string 3060), "W", "VA" or "var".
+/// Circle-diagram flag of the oscillogram's channel menu (CMDUI 32851):
+/// "Ohm", "W", "VA" or "var".
 pub fn circle_flag_unit_ok(unit: &str) -> bool {
     ["Ohm", "W", "VA", "var"].iter().any(|u| unit.eq_ignore_ascii_case(u))
 }
@@ -102,21 +99,21 @@ pub fn is_ohm(unit: &str) -> bool {
 
 // ---- circle / differential plane ----------------------------------------
 
-/// Zoom and pan of a circle / differential window (`+0x4a8` z, `+0x4a0` ox,
-/// `+0x4a4` oy, pans in grid cells; `oy` positive moves the origin down,
+/// Zoom and pan of a circle / differential window (zoom `z`, pans `ox`,
+/// `oy` in grid cells; `oy` positive moves the origin down,
 /// `ox` positive right).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlaneView {
     pub z: f64,
     pub ox: i32,
     pub oy: i32,
-    /// The differential window's one-shot initial pan to the lower left
-    /// (ctor flag `+0x4c0`), done after its first paint.
+    /// The differential window's one-shot initial pan to the lower left,
+    /// done after its first paint.
     pub initial_pending: bool,
-    /// Where a scroll command left each bar's thumb, x then y (#279): the
-    /// handlers `0x437f00` / `0x437ff0` set the thumb to the command's value
+    /// Where a scroll command left each bar's thumb, x then y (#279): a
+    /// scroll command sets the thumb to the command's value
     /// itself while the view pans by whole cells, and only a repaint of the
-    /// bars from the pan (`0x437ca0`: a zoom, a wheel or button pan) puts it
+    /// bars from the pan (a zoom, a wheel or button pan) puts it
     /// back where the pan says.
     pub thumb: [Option<i32>; 2],
     /// The view a zoom rectangle left (#424): its own scale and centre instead of the round ones `z` gives.
@@ -146,8 +143,8 @@ pub struct Fit {
 
 /// The scale of one paint: grid cell, the number of cells from
 /// the centre to the nearer edge, and per scale (`[0]` Ω, `[1]` power) the
-/// units per cell and pixels per unit (`None` when the extent is 0: the
-/// original then divides by zero and draws nothing but the grid).
+/// units per cell and pixels per unit (`None` when the extent is 0: there
+/// is no scale then, and nothing but the grid is drawn).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlaneScale {
     pub cell: i32,
@@ -182,7 +179,7 @@ pub fn plane_scale(w: i32, h: i32, z: f64, max: [f64; 2]) -> PlaneScale {
 
 /// [`plane_scale`] on a device `s` times the screen's (a printout): the
 /// cell is ⌊LOGPIXELSX·s/5⌋ device px with the screen's (system) dpi
-/// (`0x4390cb`–`0x439103`, the differential's `0x44446d`), the halves and
+/// (on the differential plane too), the halves and
 /// the cells counted in device px; `w`, `h` and the pixels per unit in
 /// points.
 pub fn plane_scale_s(w: i32, h: i32, z: f64, max: [f64; 2], s: f32) -> PlaneScale {
@@ -219,16 +216,17 @@ impl Unzoomed {
     }
 }
 
-/// The pan limits of a view at zoom `z` with the scale `sc` of its paint, x then y. Up to z = 1 the original's
+/// The pan limits of a view at zoom `z` with the scale `sc` of its paint, x then y. Up to z = 1 the plain
 /// [`max_pan`]. Past it (diff-pan, 0.9.0) at least that, and as far as the view's frame edge needs to reach the farthest
 /// edge the unzoomed view could show: `⌈m · far − half + ½⌉` with `m` the real magnification, the unzoomed view's units
 /// per cell over this one's (not `z`: a round step can shrink a cell more than the zoom grows, and a rectangle's view
 /// keeps its own scale), the largest over the scales that have one in both views (the circle's two scales take their
 /// round steps apart, and the content of either must come back into view), `half` this frame's whole half cells and
 /// the ½ for the origin's place below a cell. So a
-/// zoomed view reaches at least the unzoomed area on every scale, up to about a cell more on the one that stepped most. The original's `n · z / 2` keeps a zoomed
-/// view's centre among the unzoomed view's centres, and a view pushed to the limit — the differential plane's initial
-/// one — had a far half view a zoomed one could never reach. Without a scale (no extents) the original's.
+/// zoomed view reaches at least the unzoomed area on every scale, up to about a cell more on the one that stepped most.
+/// The plain `n · z / 2` alone would keep a zoomed view's centre among the unzoomed view's centres, and a view pushed
+/// to the limit — the differential plane's initial one — would have a far half view a zoomed one could never reach.
+/// Without a scale (no extents) the plain [`max_pan`].
 pub fn pan_limits(z: f64, spans: (i32, i32), sc: &PlaneScale, unzoomed: Option<Unzoomed>) -> (i32, i32) {
     let base = (max_pan(spans.0, z), max_pan(spans.1, z));
     let ok = |u: f64| u > 0.0 && u.is_finite();
@@ -322,9 +320,9 @@ impl PlaneView {
         self.thumb[usize::from(!x_axis)] = Some(pos);
     }
 
-    /// Zoom ×1.5 (in) or ×0.666… (out, the double `0x4d1650`) about the
+    /// Zoom ×1.5 (in) or ×0.666… (out, as a double) about the
     /// origin, either way only when the gate allows it
-    /// (`0x4379e0`, the differential's `0x443470`): the Ω pixels per unit
+    /// (on both planes): the Ω pixels per unit
     /// at the current zoom (`ppu_at(z)`), scaled by z′ / z, times the
     /// larger characteristic extent stays under 400 px — an empty plane has
     /// no finite scale and refuses both; at `z′ ≤ 1` the pans reset to 0.
@@ -449,7 +447,7 @@ impl PlaneView {
     }
 
     /// The differential window's initial view: the origin pushed to the
-    /// lower left in 2-cell steps (`0x445e00` tail), showing quadrant I.
+    /// lower left in 2-cell steps, showing quadrant I.
     pub fn push_lower_left(&mut self, limit_x: i32, limit_y: i32) {
         while self.pan(false, 2, limit_y) {}
         while self.pan(true, -2, limit_x) {}
@@ -467,7 +465,7 @@ pub fn scroll_range(z: f64) -> Option<(i32, i32)> {
 }
 
 /// Thumb position for a pan: `M/2 − o·M/(2·maxPan)`, rounded — the inverse of [`pan_from_scroll`], so the bar spans
-/// the whole pan range (diff-pan, 0.9.0: the original's `0x437ca0` drops the 2, and its thumb sat at an end for
+/// the whole pan range (diff-pan, 0.9.0: without the 2 the thumb would sit at an end for
 /// every pan past half the limit).
 pub fn scroll_pos(o: i32, limit: i32, m: i32) -> i32 {
     if limit == 0 {
@@ -477,8 +475,8 @@ pub fn scroll_pos(o: i32, limit: i32, m: i32) -> i32 {
     }
 }
 
-/// Pan for a thumb position: `maxPan·(M/2 − pos)·2/M` (`0x437f00` /
-/// `0x437ff0`), rounded to the nearest cell and kept within ±limit (a drag to
+/// Pan for a thumb position: `maxPan·(M/2 − pos)·2/M`,
+/// rounded to the nearest cell and kept within ±limit (a drag to
 /// the end reads M + 1); [`scroll_pos`] is its inverse.
 pub fn pan_from_scroll(pos: i32, limit: i32, m: i32) -> i32 {
     if m == 0 {
@@ -489,7 +487,7 @@ pub fn pan_from_scroll(pos: i32, limit: i32, m: i32) -> i32 {
     }
 }
 
-/// Line / page step of the thumb (±100, `0x437f00`).
+/// Line / page step of the thumb (±100).
 pub fn scroll_step(pos: i32, forward: bool, m: i32) -> i32 {
     if forward {
         if pos + 100 < m {
@@ -552,7 +550,7 @@ pub fn region_runs(spans: &[(i32, f32, f32)]) -> Vec<(i32, i32, i32)> {
 
 /// `FrameRgn(…, 1, 1)` over the region of `spans` (scanline_spans'
 /// rows): the region's pixels (`region_runs`) with any
-/// of its 8 neighbours outside it (VM: a slope's frame doubles at each
+/// of its 8 neighbours outside it (a slope's frame doubles at each
 /// step, a straight edge stays 1 px), as (row, first, end) runs.
 pub fn frame_runs(spans: &[(i32, f32, f32)]) -> Vec<(i32, i32, i32)> {
     use std::collections::BTreeMap;
@@ -648,7 +646,7 @@ pub fn narrow_table_cols(avail: f32, name_full: f32, val_full: f32, name_min: f3
 }
 
 /// The line GDI's `Rectangle` leaves of a frequency bar with no height
-/// (`0x470488`, clone #158, #238): nothing under the screen's 1-pixel pen, a
+/// (#158, #238): nothing under the screen's 1-pixel pen, a
 /// line `s` device pixels thick (the pen's width) under a wider print pen.
 /// `Rectangle` strokes the path from the top to the bottom minus one, so a
 /// box one row tall is the same flat line as one with no height: both
@@ -670,7 +668,7 @@ pub fn is_flat_bar(s: i32, height: i32) -> bool {
 /// else `m` from `origin` — the window's own origin on screen and in the
 /// preview, but the DC's origin on a real print, where the painter gets
 /// R in page coordinates and the start is the page's `m`, left of R
-/// (clone, #191). A row that does not fit overflows to the right only.
+/// (#191). A row that does not fit overflows to the right only.
 pub fn vector_legend_x(left: f32, origin: f32, width: f32, total: f32, m: f32) -> f32 {
     if width > total {
         left + ((width - total) / 2.0).trunc()
@@ -700,7 +698,7 @@ pub fn freq_x_label(hz: f64) -> String {
 
 // ---- context menus --------------------------------------------------------
 
-/// A command of a diagram window, by its original id.
+/// A command of a diagram window; each variant's doc gives its menu command id.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DiagCmd {
     /// 33027 «Создать»: the pair dialog 554.
@@ -763,7 +761,7 @@ fn check(label: impl Into<String>, on: bool, cmd: DiagCmd) -> Entry<DiagCmd> {
 /// The Каналы submenu of MENU 387: Создать, Показать все,
 /// Скрыть все, ─, then each eligible (Ohm / VA) channel inserted at position
 /// `i + 3` and each R | X pair at `nCh + 4 + j` — positions past the end
-/// append, as the original's `InsertMenu` calls do.
+/// append, as `InsertMenu(MF_BYPOSITION)` does.
 pub fn circle_channels_menu(doc_open: bool, chans: &[MenuChan], n_ch: usize, pairs: &[ChanPair]) -> Vec<Entry<DiagCmd>> {
     let mut m = vec![
         Entry::item(tr("diag-create"), doc_open, Mark::None, DiagCmd::CreatePairs),
@@ -816,7 +814,7 @@ pub fn plane_menu(diff: bool, channels: Vec<Entry<DiagCmd>>, show_reset: bool, b
 
 /// The Каналы submenu of MENU 355 / 351: Показать все, Скрыть все, ─ and the
 /// listed channels inserted at position `3 + i`, after the separator
-/// (`0x492a00`, `0x46f2e0`; a skipped channel leaves no hole).
+/// (a skipped channel leaves no hole).
 pub fn simple_channels_menu(chans: &[MenuChan]) -> Vec<Entry<DiagCmd>> {
     let mut m = vec![
         Entry::item(tr("diag-show-all"), true, Mark::Image(MenuImage::EyePlus), DiagCmd::ShowAll(true)),
@@ -905,7 +903,7 @@ fn freq_geom_on((left, top, right, bottom): (i32, i32, i32, i32), s: i32, screen
 }
 
 /// How the frequency panels are placed: one row on screen;
-/// in print the rows / columns search `0x46f8b5`.
+/// in print a search over rows and columns ([`FreqGeom::print_tiling`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FreqTiling {
     pub rows: i32,
@@ -924,7 +922,7 @@ pub struct FreqTiling {
 }
 
 impl FreqGeom {
-    /// A length the original keeps in raw device pixels on paper (not times `s`): `v` on paper, the display scale on screen.
+    /// A length kept in raw device pixels on paper (not times `s`): `v` on paper, the display scale on screen.
     pub fn dev(&self, v: i32) -> i32 {
         if self.screen {
             crate::dpi::s(v as f32) as i32
@@ -981,7 +979,7 @@ impl FreqGeom {
         let (slot, bar) = if s_panel > 0 {
             ((f64::from(s_slot) * pp / f64::from(s_panel)).floor() as i32, (f64::from(s_slot.min(10)) * pp / f64::from(s_panel)).floor() as i32)
         } else {
-            // A hidden pane (the original divides by zero): our guard.
+            // A hidden pane: guarded against a division by zero.
             let sl = (panel_w - 2 * e) / (k as i32 + 1);
             (sl, sl.min(self.px(10)))
         };
@@ -1169,7 +1167,7 @@ mod tests {
     }
 
     #[test]
-    fn scrollbar_mapping_keeps_the_original_factor() {
+    fn scrollbar_mapping_keeps_the_factor_2() {
         assert_eq!(scroll_range(1.0), None);
         let (page, m) = scroll_range(2.0).unwrap();
         assert_eq!((page, m), (5000, 5000));
@@ -1180,8 +1178,8 @@ mod tests {
     }
 
     /// diff-pan (0.9.0 smoke test): the thumb shows every pan within the limit — the whole bar spans −limit…limit
-    /// (the original's thumb sat at an end for any pan past half the limit, so a differential plane pushed to its
-    /// lower left showed a thumb that never moved), and a thumb dragged to a place gives that pan back.
+    /// (a thumb that sat at an end for any pan past half the limit would leave a differential plane pushed to its
+    /// lower left with a thumb that never moved), and a thumb dragged to a place gives that pan back.
     #[test]
     fn the_thumb_spans_the_whole_pan_range() {
         let (_, m) = scroll_range(1.6).unwrap();
@@ -1259,18 +1257,18 @@ mod tests {
             }
         }
         assert!(checked[0] > 50_000 && checked[1] > 30_000, "{checked:?}");
-        // Up to z = 1 (and without a scale) the original's limit.
+        // Up to z = 1 (and without a scale) the plain limit.
         let sc = plane_scale(600, 400, 1.0, [10.0, 0.0]);
         let u = Unzoomed::of(600, 400, (600, 400), [10.0, 0.0], 1.0);
         assert_eq!(pan_limits(1.0, (600, 400), &sc, Some(u)), (max_pan(600, 1.0), max_pan(400, 1.0)));
         assert_eq!(pan_limits(0.5, (600, 400), &sc, Some(u)), (max_pan(600, 0.5), max_pan(400, 0.5)));
         assert_eq!(pan_limits(3.0, (600, 400), &plane_scale(600, 400, 3.0, [0.0; 2]), Some(u)), (max_pan(600, 3.0), max_pan(400, 3.0)));
-        assert_eq!(max_pan(400, 1.0), 11, "the original's limit unchanged");
+        assert_eq!(max_pan(400, 1.0), 11, "the plain limit unchanged");
     }
 
     /// diff-pan review (Important 1): one Ctrl + wheel step of a round view shrinks the cell by its nice scale, here
     /// from 2 to 0.7 for z = 1.5 (×2.86): the limit follows the real magnification, not z, and reaches the unzoomed
-    /// edge; z alone (the original's limit and a limit from z) falls short.
+    /// edge; z alone (the plain limit and a limit from z) falls short.
     #[test]
     fn a_round_step_that_shrinks_the_cell_more_than_z_still_reaches() {
         crate::dpi::set(96);
@@ -1376,7 +1374,7 @@ mod tests {
         assert!(!labels(&v).iter().any(|l| l.contains("радиан")), "32841 removed");
     }
 
-    /// `0x46f5a0` on screen: a 600×200 client, 3 channels, 10 harmonics.
+    /// The frequency geometry on screen: a 600×200 client, 3 channels, 10 harmonics.
     #[test]
     fn frequency_geometry() {
         let g = freq_geom((0, 0, 600, 200), 1, 3, 10, 13).unwrap();

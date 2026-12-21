@@ -10,7 +10,7 @@
 //! stops between pages and cancels the print system's document.
 //!
 //! A native window of our own composition (an empty dialog frame, the texts and the button as child windows), laid out
-//! from our measurement of the original's at 100 % scale less its printer and port rows.
+//! like the classic Windows printing status box at 100 % scale, with only its document and page rows.
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,9 +26,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     IDCANCEL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, WM_CHAR, WM_COMMAND, WM_KEYDOWN, WM_NEXTDLGCTL, WM_SETFONT, WS_CAPTION, WS_CHILD, WS_GROUP, WS_POPUP, WS_TABSTOP, WS_VISIBLE,
 };
 
-/// The layout, in client pixels at 100 % scale: the measured original's (270 wide; the heading centred over it; the
-/// labels right-aligned to end at x = 107, the values from x = 119, rows a little under 20 px apart; a 58 x 20 cancel
-/// button, centred, below the last row) with only its document and page rows.
+/// The layout, in client pixels at 100 % scale: 270 wide; the heading centred over it; the labels right-aligned to end
+/// at x = 107, the values from x = 119, rows a little under 20 px apart; a 58 x 20 cancel button, centred, below the
+/// last row; only the document and page rows.
 const CLIENT: (i32, i32) = (270, 104);
 const HEADING: (i32, i32) = (11, 14);
 const LABEL: (i32, i32) = (10, 97);
@@ -405,9 +405,9 @@ mod tests {
     }
 
     /// #302: the program's process manifest (resource 1, `comctl6.manifest`) asks for the common controls' version 6
-    /// (the system's visual styles), as the original's does, so the status window's button and every native control
-    /// of ours are themed. The test binary has no resources, so the manifest's text and the build's wiring are
-    /// checked here; the look is checked on a clone.
+    /// (the system's visual styles), so the status window's button and every native control of ours are themed. The
+    /// test binary has no resources, so the manifest's text and the build's wiring are checked here; the look is
+    /// checked on Windows.
     #[test]
     fn the_program_manifest_asks_for_the_common_controls_v6() {
         let manifest = include_str!("../comctl6.manifest");

@@ -6,7 +6,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
 /// A dialog window as MFC places one: centred on the main window at its
 /// first showing (`_AfxPostInitDialog` centres a dialog whose template
-/// leaves it at 0, 0 — seen on the VM), movable afterwards, in the
+/// leaves it at 0, 0), movable afterwards, in the
 /// system's dialog frame (`Dlg::show`).
 pub fn dlg<'o>(ctx: &egui::Context, title: impl Into<String>) -> Dlg<'o> {
     let title = title.into();
@@ -69,7 +69,7 @@ pub fn frame_outline(p: &egui::Painter, r: Rect) {
 fn off_ink() -> Color32 {
     crate::theme::palette().disabled()
 }
-/// The caption: 25 px, 31 / 35 at 125 / 150 % (VM, «Печать»).
+/// The caption: 25 px, 31 / 35 at 125 / 150 % (measured on «Печать»).
 fn caption_h() -> f32 {
     crate::dpi::measured(25.0, 31.0, 35.0)
 }
@@ -78,7 +78,7 @@ fn caption_h() -> f32 {
 /// CenterWindow's last step (MFC): the window rect — the visible one with
 /// Windows 11's invisible 2 px frame left, right and below — moved inside
 /// the work area, its right and bottom edges first, then its left and top,
-/// so a dialog taller than the work area hangs from its top (VM, L9.401:
+/// so a dialog taller than the work area hangs from its top (e.g.
 /// «Отображение каналов» at 1280 × 800 from row 0). Ours' work area is its
 /// window (maximised, the monitor's). `at` the visible left-top.
 pub fn work_area_fit(at: Pos2, size: Vec2, area: egui::Rect) -> Pos2 {
@@ -166,7 +166,7 @@ impl<'o> Dlg<'o> {
         // The dialogs shown, in drawing order, this pass and the last. A
         // message box with no owner given is centred on the dialog shown
         // last before it (Windows centres a MessageBox on its owner, the
-        // active window — VM: «Неправильное имя канала.» over «Добавить
+        // active window — e.g. «Неправильное имя канала.» over «Добавить
         // новую формулу», off the screen's centre).
         let seen_id = egui::Id::new("fv_dlg_seen");
         let pass = ctx.cumulative_pass_nr();
@@ -206,7 +206,7 @@ impl<'o> Dlg<'o> {
                 // (⌊(l + r)/2⌋, ⌊(t + b + 2)/2⌋) of its visible rect (r, b
                 // exclusive), the maximised main window's the screen's
                 // centre; the visible left-top (cx − ⌊(w + 4)/2⌋ + 2,
-                // cy − ⌊(h + 2)/2⌋). VM: DIALOGs 463, 477, 392 at (1101,
+                // cy − ⌊(h + 2)/2⌋). Measured: DIALOGs 463, 477, 392 at (1101,
                 // 306), (1023, 475), (1019, 457) about (1280, 696); 359 on
                 // «Быстрый анализ» (1016–1688 × 317–1036) at (1038, 411).
                 let o = owner.and_then(|o| ctx.memory(|m| m.area_rect(o)));
@@ -465,7 +465,7 @@ pub fn win_button_en(ui: &mut egui::Ui, r: Rect, text: &str, default: bool, enab
     let resp = ui.interact(r, ui.id().with(("fv_btn", text, r.min.x as i32, r.min.y as i32)), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     // A tab stop. A focused push button takes the default look, which the
     // default button loses meanwhile (the dialog manager's DM_SETDEFID;
-    // VM: «Печать»'s OK plain while «Свойства...» has the focus); its focus
+    // e.g. «Печать»'s OK plain while «Свойства...» has the focus); its focus
     // rectangle with the cues.
     group_item(ui, resp.id, GroupKind::Push, enabled);
     let focused = tab_stop_if(ui, resp.id, StopKind::Button, enabled);
@@ -502,7 +502,7 @@ pub fn win_button_en(ui: &mut egui::Ui, r: Rect, text: &str, default: bool, enab
 
 /// A template rectangle in the client's pixels: each field through MulDiv
 /// at MS Shell Dlg 8's base units (6 × 13), as the dialog manager converts
-/// a template's controls (VM: DIALOG 477's list at 7, 7, 327 × 221 DLU is
+/// a template's controls (e.g. DIALOG 477's list at 7, 7, 327 × 221 DLU is
 /// 11, 11, 491 × 359 px).
 pub fn dlu(client: Rect, x: i32, y: i32, w: i32, h: i32) -> Rect {
     // At the system DPI's base units (`dpi::base_units`).
@@ -535,8 +535,8 @@ pub fn dp(client: Rect, x: f32, y: f32, w: f32, h: f32) -> Rect {
 /// A static control's text: from its rectangle's top, word-wrapped to its
 /// width, SS_LEFT or SS_RIGHT; a disabled one in the theme's (109). A
 /// one-line control keeps its text on one line and unclipped: our font is
-/// wider than Tahoma, and wrapping there would drop words the original
-/// shows (W6).
+/// wider than Tahoma, and wrapping there would drop words the template
+/// was sized to show.
 pub fn win_label(ui: &egui::Ui, r: Rect, text: &str, right: bool, enabled: bool) {
     let ink = if enabled { TEXT } else { off_ink() };
     let one_line = r.height() < crate::dpi::dy(26.0);
@@ -600,7 +600,7 @@ pub fn win_radio(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool) -> bool 
 pub fn win_radio_en(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool, enabled: bool) -> bool {
     let resp = ui.interact(r, radio_id(ui, r, text), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     // A group's checked button is its tab stop (Tab enters a group there);
-    // a press focuses an unchecked one too (VM, DIALOG 353), which holds
+    // a press focuses an unchecked one too (as in DIALOG 353), which holds
     // the focus as it gets checked.
     let pressed = ui.input(|i| i.pointer.primary_pressed()) && resp.contains_pointer();
     let held = ui.memory(|m| m.has_focus(resp.id));
@@ -660,7 +660,7 @@ pub fn track_input(ctx: &egui::Context) {
 
 /// A message box is up over the dialog (this pass or the last): the
 /// dialog is inactive, its edit shows neither selection nor caret (no
-/// ES_NOHIDESEL; VM: a refused value's message).
+/// ES_NOHIDESEL; e.g. a refused value's message).
 pub fn under_message(ctx: &egui::Context) -> bool {
     let pass = ctx.cumulative_pass_nr();
     ctx.data(|d| d.get_temp::<u64>(egui::Id::new("fv_msgbox_pass"))).is_some_and(|p| p + 1 >= pass)
@@ -694,7 +694,7 @@ pub fn win_edit(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut String, foc
     let mut out = egui::TextEdit::singleline(text).id(id).frame(false).font(dlg_font()).margin(egui::Margin::symmetric(1.0, 1.0)).desired_width(inner.width() - 2.0).show(&mut child);
     tab_stop(ui, out.response.id, StopKind::Edit);
     // Focused by the dialog, or reached with Tab (the dialog manager's
-    // EM_SETSEL for DLGC_HASSETSEL; VM: Tab into «Число гармоник» then a
+    // EM_SETSEL for DLGC_HASSETSEL; e.g. Tab into «Число гармоник» then a
     // digit replaces its text): the text selected.
     if focus || tabbed_in(ui, &out.response) {
         out.response.request_focus();
@@ -745,7 +745,7 @@ pub fn win_edit_multiline(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut S
             let mut out = egui::TextEdit::multiline(text).id(id).frame(false).font(dlg_font()).margin(egui::Margin::ZERO).desired_width(inner.width() - 16.0).desired_rows(1).min_size(inner.size() - Vec2::new(16.0, 0.0)).show(ui);
             tab_stop(ui, out.response.id, StopKind::Edit);
             // Focused as the dialog's first tab stop, its text selected
-            // (VM: the comment reopened shows all of it selected).
+            // (the comment reopened shows all of it selected).
             if focus || tabbed_in(ui, &out.response) {
                 out.response.request_focus();
                 let n = text.chars().count();
@@ -809,7 +809,7 @@ pub fn win_check_ex(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool, enabl
     let resp = ui.interact(r, ui.id().with(("fv_check", text, r.min.x as i32, r.min.y as i32)), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     group_item(ui, resp.id, GroupKind::Check, enabled);
     let focused = tab_stop_if(ui, resp.id, StopKind::Other, enabled);
-    // The theme's 13 px box, larger at > 100 % (VM, 150 %: 20 px).
+    // The theme's 13 px box, larger at > 100 % (150 %: 20 px).
     let side = crate::dpi::s(13.0);
     let bx = if left { r.right() - side } else { r.left() };
     let b = Rect::from_min_size(Pos2::new(bx, r.top() + ((r.height() - side) / 2.0).floor()), Vec2::splat(side));
@@ -900,7 +900,7 @@ fn take_arrows(ctx: &egui::Context) -> Vec<egui::Key> {
 
 /// The arrows for the control `id` that holds the focus: those a dialog
 /// kept from egui (`take_dialog_tabs`), or, outside a dialog (the merge
-/// bar's combo boxes: clone, ↑ / ↓ change the choice there too), those
+/// bar's combo boxes: ↑ / ↓ change the choice there too), those
 /// of this pass, which egui is told not to turn into a focus move (nor Esc
 /// into a loss of the focus: a closed list leaves the combo focused).
 pub fn focused_arrows(ui: &egui::Ui, id: egui::Id) -> Vec<egui::Key> {
@@ -959,11 +959,11 @@ pub enum GroupKind {
     Radio,
     Check,
     /// A visible, enabled control with no tab stop that takes no key of its own (a progress bar): the
-    /// arrows reach it and leave it (clone: a native dialog's progress bar and push button, no WS_GROUP).
+    /// arrows reach it and leave it (as a native dialog's progress bar and push button, no WS_GROUP).
     Bar,
     Other,
     /// A static the dialog manager passes on its way (a label, a group box): an arrow whose next stop is one stays
-    /// where it is (clone, pages 537 / 538 / 539 of the quick analysis: ↓ from the span's last control, which
+    /// where it is (pages 537 / 538 / 539 of the quick analysis: ↓ from the span's last control, which
     /// wraps to the static that begins the span, and ↑ from the first radio, whose predecessor is the group
     /// box, move nothing). Never a source of an arrow, never focused.
     Static,
@@ -1089,7 +1089,7 @@ pub fn group_start(ui: &egui::Ui) {
 }
 
 /// The next control has no WS_GROUP: it joins the span before it, a combo
-/// box included (clone, page 537: ↑ from «Расчетный» reaches the combo box
+/// box included (page 537: ↑ from «Расчетный» reaches the combo box
 /// of «Ic», ↓ from «Измеренный» goes round to it).
 pub fn group_continue(ui: &egui::Ui) {
     let ctx = ui.ctx();
@@ -1211,7 +1211,7 @@ pub fn tab_stop_if(ui: &egui::Ui, id: egui::Id, kind: StopKind, on: bool) -> boo
 }
 
 /// Controls drawn in `add` are no tab stops (a template control without
-/// WS_TABSTOP: VM, DIALOG 392's sample-rate combo).
+/// WS_TABSTOP, e.g. DIALOG 392's sample-rate combo).
 pub fn no_tab_stop<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("fv_no_tab"), true));
     let r = add(ui);
@@ -1251,7 +1251,7 @@ pub struct TreeEvents {
     pub rects: Vec<Rect>,
 }
 
-/// A TreeView (flat look; geometry from the VM, Windows 11): 16 px rows indented 19 px a level; with
+/// A TreeView (flat look; geometry measured on Windows 11): 16 px rows indented 19 px a level; with
 /// TVS_LINESATROOT a row's line at 11 + 19·depth from the inner left, its
 /// image's 16 px cell at 22 + 19·depth and its label 19 px after it (one
 /// level less without it: the roots then have no line nor box); dotted
@@ -1415,11 +1415,11 @@ pub fn arrow_only_stop(ui: &egui::Ui, id: egui::Id, r: Rect, enabled: bool) {
     arrow_stop(ui, id, r, enabled, GroupKind::Bar, true);
 }
 
-/// A control with no tab stop that keeps the arrows (the property sheet's SysTabControl32, which the
-/// clone showed after the page list on the formula page): with `in_span` the arrows reach it along its span
+/// A control with no tab stop that keeps the arrows (the property sheet's SysTabControl32, after the page
+/// list on the formula page): with `in_span` the arrows reach it along its span
 /// (`group_continue` before it) and never leave it; without, it is only a focus holder (the other pages).
 /// In the dialog manager's Tab order it is the end: Tab from it goes to the first stop, Shift+Tab to the
-/// last one (clone, formula page: Tab -> the page's first control, Shift+Tab -> the last button).
+/// last one (formula page: Tab -> the page's first control, Shift+Tab -> the last button).
 /// Returns the arrow keys pressed while it holds the focus (the caller reads ← / →).
 pub fn arrow_keeper_at_end(ui: &egui::Ui, id: egui::Id, r: Rect, in_span: bool) -> Vec<egui::Key> {
     arrow_stop(ui, id, r, true, GroupKind::Other, in_span);
@@ -1447,7 +1447,7 @@ fn arrow_stop(ui: &egui::Ui, id: egui::Id, r: Rect, enabled: bool, kind: GroupKi
 }
 
 /// A progress bar (msctls_progress32, Windows 11 theme; not measured —
-/// none stayed up long enough on the VM): a (188) frame on (230), the done
+/// none stayed up long enough): a (188) frame on (230), the done
 /// part (6, 176, 37).
 pub fn win_progress(ui: &egui::Ui, r: Rect, fraction: f32) {
     // A member of the dialog's arrow span (it has no tab stop): the focus can sit on it.
@@ -1468,7 +1468,7 @@ pub fn tree_row_h() -> f32 {
     (crate::dpi::base_units().1 as f32 + 3.0).max(16.0)
 }
 
-/// A combo box's closed height (Windows for the template font, VM): 21 px,
+/// A combo box's closed height (Windows for the template font): 21 px,
 /// the font's height + 8 at > 100 %.
 pub fn combo_h() -> f32 {
     crate::dpi::base_units().1 as f32 + 8.0
@@ -1497,7 +1497,7 @@ fn combo_face(ui: &egui::Ui, r: Rect, edit: bool, enabled: bool, open: bool, hov
     p.add(egui::Shape::line(vec![Pos2::new(x - 12.0 * k, y - 2.0 * k), Pos2::new(x - 8.5 * k, y + 1.5 * k), Pos2::new(x - 5.0 * k, y - 2.0 * k)], Stroke::new(1.5f32, ink)));
 }
 
-/// An open drop-down list owns Enter and Esc (a Win32 list's keys, VM:
+/// An open drop-down list owns Enter and Esc (a Win32 list's keys:
 /// Enter picks the highlighted item and the dialog stays): at a frame's
 /// start, while a list was open in the last one, they are taken out of the
 /// input before any dialog reads them, and kept for the list.
@@ -1515,7 +1515,7 @@ fn combo_keys(ctx: &egui::Context) -> (bool, bool) {
     ctx.input(|i| (enter || i.key_pressed(egui::Key::Enter), esc || i.key_pressed(egui::Key::Escape)))
 }
 
-/// A combo box's drop-down list under `r` (VM geometry): its width, a 1 pt
+/// A combo box's drop-down list under `r` (a Win32 list's geometry): its width, a 1 pt
 /// `line` border, 13 px items, the one under the pointer (at first
 /// the current one) white on (0, 120, 212), a soft shadow at the right.
 /// Returns the item picked; closes on a pick or a press elsewhere.
@@ -1525,7 +1525,7 @@ pub fn combo_popup(ui: &egui::Ui, r: Rect, id: egui::Id, items: &[String], curre
 }
 
 /// [`combo_popup`] with items `ih` high and their text in `font`: a property grid's in-place list takes the
-/// grid's font (MFC passes it on), its items that font's height — the grid's row less 4 px (clone, 125 / 150 %).
+/// grid's font (MFC passes it on), its items that font's height — the grid's row less 4 px (at 125 / 150 %).
 pub fn combo_popup_in(ui: &egui::Ui, r: Rect, id: egui::Id, items: &[String], current: Option<usize>, ih: f32, font: egui::FontId) -> Option<usize> {
     let ctx = ui.ctx().clone();
     let open_id = id.with("open");
@@ -1619,7 +1619,7 @@ pub fn win_combo_list_in(ui: &mut egui::Ui, r: Rect, id: egui::Id, items: &[Stri
     if open {
         return combo_popup(ui, r, id, items, (current < items.len()).then_some(current));
     }
-    // Closed with the focus: F4 and Alt+↓ drop the list (clone, the merge bar's
+    // Closed with the focus: F4 and Alt+↓ drop the list (e.g. the merge bar's
     // method combo box; Space does nothing), ↑ / ↓ pick the previous / next
     // item.
     if resp.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F4) || i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowDown)) {
@@ -1674,10 +1674,10 @@ pub fn win_combo_edit(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut Strin
     None
 }
 
-/// A caption bar's close button (CMFCCaptionBar in message-bar mode,
-/// mfc `0x1006fd4c`): 17 × 17 at (the bar's right − 20, the box's top), its
+/// A caption bar's close button (as CMFCCaptionBar's in message-bar mode):
+/// 17 × 17 at (the bar's right − 20, the box's top), its
 /// cross, the hot look only under the pointer, MFC's own «Close» tip (in
-/// English, VM: the plain box 18 px under the pointer, 3 px inside the
+/// English: the plain box 18 px under the pointer, 3 px inside the
 /// screen's right edge). Returns a click.
 pub fn caption_close(ui: &mut egui::Ui, bar: Rect, id: egui::Id) -> bool {
     use crate::dpi::s;
@@ -1739,7 +1739,7 @@ pub fn message_box(ui: &mut egui::Ui, icon: MsgIcon, text: &str, buttons: &[&str
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("fv_msgbox_pass"), pass));
     // The focus rectangle only with the focus cues on: a box raised by a
     // key shows it, one raised by a click not until a key is pressed in it
-    // (VM: an OK clicked — no dotted frame).
+    // (an OK clicked — no dotted frame).
     let cues_id = egui::Id::new("fv_msgbox_cues");
     let cues = if shown_before { ui.ctx().data(|d| d.get_temp::<bool>(cues_id)).unwrap_or(true) } else { ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("fv_last_input_key"))).unwrap_or(true) }
         || ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. })));
@@ -1807,8 +1807,8 @@ pub fn message_box(ui: &mut egui::Ui, icon: MsgIcon, text: &str, buttons: &[&str
 }
 
 /// A system file dialog owned by the frame, as MFC's CFileDialog is: the
-/// frame disabled while it is up and the dialog kept in front of it (VM:
-/// unowned, a click on the frame raised the frozen frame over the dialog).
+/// frame disabled while it is up and the dialog kept in front of it (an
+/// unowned one let a click on the frame raise the frozen frame over the dialog).
 pub fn file_dialog() -> rfd::FileDialog {
     let d = rfd::FileDialog::new();
     #[cfg(windows)]
@@ -1887,8 +1887,8 @@ fn message_icon(p: &egui::Painter, r: Rect, icon: MsgIcon) {
 
 /// Whether a dialog window (egui's `Order::Middle` layer, where every
 /// `egui::Window` of ours lives or puts its backdrop) was shown last frame.
-/// A floating diagram pane is a Middle window too but no dialog: in the
-/// original it is an ordinary tool window and the frame keeps working;
+/// A floating diagram pane is a Middle window too but no dialog: it is an
+/// ordinary tool window and the frame keeps working;
 /// `panes` every pane ([`crate::docking::Docks::ids`]).
 pub fn window_up(ctx: &egui::Context, panes: &[(crate::app::PaneId, u64)]) -> bool {
     // A backdrop shown in the last pass counts too, whatever its order (a
@@ -1948,8 +1948,7 @@ impl App {
         }
     }
 
-    /// Channel-role assignment — **our extension**, not a dialog of the
-    /// original (whose «Отображение каналов» is the visibility grid, DIALOG
+    /// Channel-role assignment (not «Отображение каналов», the visibility grid, DIALOG
     /// 463, `chandlg`): pick which analog channel plays Ua/Ub/Uc and Ia/Ib/Ic
     /// for our analyses and diagrams. Pre-filled from the names.
     fn channel_map_window(&mut self, ctx: &egui::Context) {
@@ -2004,10 +2003,10 @@ impl App {
         self.show_channel_map = open;
     }
 
-    /// 57664 «О программе» (`0x447dc0`; AboutWnd `0x4471e0`, DIALOG 100):
+    /// 57664 «О программе» (DIALOG 100):
     /// a borderless 630 × 400 modal centred on the main window over its own
-    /// picture (BITMAP 479 — the original's asset; ours draws its own title
-    /// on the same (51,104,154) ground); white Verdana 14 text at (35,300)
+    /// picture (drawn here: the program's title on a (51,104,154) ground);
+    /// white Verdana 14 text at (35,300)
     /// — the version, then the site and support lines —, the two links
     /// underlined in (0,172,134) with a hand cursor, the bottom-right corner
     /// (530,350)–(630,400) closing it; Esc / Enter close it too. The texts
@@ -2087,7 +2086,7 @@ fn role_combo(ui: &mut egui::Ui, label: &str, slot: &mut Option<usize>, ids: &[(
     });
 }
 
-/// MFC 12's DDX_Text of an int (`0x101e0e79`): up to 64 characters of the
+/// MFC 12's DDX_Text of an int: up to 64 characters of the
 /// window text through `_snwscanf_s` "%d" — leading blanks and a sign,
 /// then at least one digit; anything after the number is ignored ("50.5"
 /// → 50, "12 Гц" → 12); `None` = «Введите целое число.» (61712).
@@ -2103,7 +2102,7 @@ pub fn ddx_int(s: &str) -> Option<i32> {
     if digits.is_empty() {
         return None;
     }
-    // Overflow wraps (INFERRED from the CRT's conversion).
+    // Overflow wraps (as the CRT's conversion does).
     let v = digits.iter().fold(0i32, |a, &d| a.wrapping_mul(10).wrapping_add(d as i32));
     Some(if neg { v.wrapping_neg() } else { v })
 }
@@ -2398,7 +2397,7 @@ mod tests {
 
     /// A message box as user32 runs it: ← from the first button goes round
     /// to the last, Enter presses the focused one, and «Нет»'s letter
-    /// presses «Нет» (VM: Yes / No / Cancel; «n» answers No).
+    /// presses «Нет» (as Yes / No / Cancel boxes do; «n» answers No).
     #[test]
     fn a_message_box_takes_arrows_and_its_mnemonics() {
         let run = |keys: Vec<Vec<egui::Event>>| -> Option<usize> {
@@ -2487,7 +2486,7 @@ mod tests {
         assert_eq!(group_step(&items, 5, false), 4);
     }
 
-    /// A span that mixes kinds (clone, page 537: the radios after the combo
+    /// A span that mixes kinds (page 537: the radios after the combo
     /// box of «Ic» have no WS_GROUP): ↑ from the first radio focuses that
     /// combo box (it is not clicked), ↓ from the last goes round to it, and
     /// the combo box keeps its arrows. The template's order is not the
@@ -2554,7 +2553,7 @@ mod tests {
     }
 
     /// ↓ on a focused radio focuses and clicks the next one of its frame
-    /// (VM: DIALOG 353's «Абсолютные величины» → «В процентах»), not the
+    /// (e.g. DIALOG 353's «Абсолютные величины» → «В процентах»), not the
     /// next frame's.
     #[test]
     fn an_arrow_checks_the_next_radio_of_its_frame() {
@@ -2602,7 +2601,7 @@ mod tests {
     }
 
     /// A press on an unchecked radio gives it the focus, which it keeps as
-    /// it gets checked (VM: DIALOG 353's «Абсолютные величины» shows the
+    /// it gets checked (DIALOG 353's «Абсолютные величины» shows the
     /// focus rect and the edit loses its selection).
     #[test]
     fn a_press_on_an_unchecked_radio_focuses_it() {

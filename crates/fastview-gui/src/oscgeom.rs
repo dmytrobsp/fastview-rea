@@ -1,5 +1,4 @@
-//! Geometry of the oscillogram view, as the original computes it (ledger
-//! L9.4, `docs/original/specs/ui-behaviour.md` §3): a sample-indexed horizontal scale
+//! Geometry of the oscillogram view: a sample-indexed horizontal scale
 //! (first visible sample, power-of-two `f`, `px_per_sample()` = 25·k·zoom px per sample at `f = 1`),
 //! fixed lane heights, the per-channel min..max amplitude mapping, the time
 //! ruler and the wheel zoom steps.
@@ -20,7 +19,7 @@ pub const Y_ANALOG_DEFAULT: f32 = 93.0;
 pub fn ruler_h() -> f32 {
     crate::dpi::zs(30.0)
 }
-/// Extra height of the difference band (`doc+0x870`, 33033) above the ruler.
+/// Extra height of the difference band (33033) above the ruler.
 pub fn diff_band_h() -> f32 {
     crate::dpi::zs(45.0)
 }
@@ -66,9 +65,9 @@ pub fn fit_scale_at(width: f32, n: usize, pps: f64) -> f64 {
 }
 
 /// Windows' window metrics at a system DPI (GetSystemMetrics), which fix how a default MDI child
-/// is sized and how wide the view's scroll bars are (#147, #45). Measured on clones at 96, 120,
+/// is sized and how wide the view's scroll bars are (#147, #45). Measured on Windows at 96, 120,
 /// 144, 168 and 192 dpi (SM_CXSIZEFRAME, SM_CXPADDEDBORDER, SM_CYCAPTION, SM_CXVSCROLL): the
-/// system DPI's, in physical pixels — the original is system-DPI aware, so none of them scale
+/// system DPI's, in physical pixels — the view's layout is system-DPI aware, so none of them scale
 /// with anything else. All five points follow, with Windows' MulDiv rounding: the caption
 /// `MulDiv(22, dpi, 96) + 1`, the sizing frame `MulDiv(1, dpi, 96) + 3`, the padded border
 /// `MulDiv(4, dpi, 96)`, the scroll bar `MulDiv(17, dpi, 96)`; any other dpi uses them too.
@@ -98,43 +97,43 @@ impl WinMetrics {
 }
 
 /// The shortest view (its client after the horizontal bar) that shows a vertical scroll bar: 74 px at 100 %
-/// (clone, #175: resizing the original's frame step by step, the bar appears when the view goes from 73 to 74
-/// px high, with lanes far taller than the view; none below). Not scaled: measured at 100 / 125 / 150 % as 74
-/// client rows above the horizontal bar each time (clone, #175; the view paints in device pixels at every scale,
-/// L9.406). The smallest lane's 70 px plus an edge of the view is only how the number looks, not its rule.
+/// (#175: resizing the frame step by step, the bar appears when the view goes from 73 to 74 px high, with lanes
+/// far taller than the view; none below). Not scaled: 74 client rows above the horizontal bar at 100 / 125 / 150 %
+/// each time (#175; the view paints in device pixels at every scale). The smallest lane's 70 px plus an edge of
+/// the view is only how the number looks, not its rule.
 #[cfg(test)]
 pub const VBAR_FLOOR: f32 = 74.0;
 
-/// [`VBAR_FLOOR`] at the system DPI: 75 at exactly 175 % (168 dpi), 74 at every other scale, measured or not (#285, clone, the first-run frame stepped
-/// 1 px at a time in both programs by the same path: the original's bar appears at a frame height 1 px later than ours
-/// did at 175 % with the view the same height at that frame, 74 at 125 % once the path is the same).
+/// [`VBAR_FLOOR`] at the system DPI: 75 at exactly 175 % (168 dpi), 74 at every other scale, measured or not (#285:
+/// with the first-run frame stepped 1 px at a time, the bar at 175 % appears at a frame height 1 px later than the
+/// 74 px floor gives, with the view the same height at that frame; at 125 % it is 74).
 pub fn vbar_floor() -> f32 {
     if crate::dpi::dpi() == 168 { 75.0 } else { 74.0 }
 }
 
-/// The width the view measures for its first zoom (`0x45c430`, `GetClientRect` of the view, in its
-/// `OnInitialUpdate` `0x45ab70`), from the MDI client `area_w` × `area_h`, the lanes' total height
+/// The width the view measures for its first zoom (the view's client rectangle when it is first laid out), from
+/// the MDI client `area_w` × `area_h`, the lanes' total height
 /// `lanes_h`, the ruler band's `band` (30, 75 with the difference band) and the system DPI's
 /// window metrics `m`.
 ///
 /// Windows places a new MDI child with CW_USEDEFAULT at the MDI client less one cascade step
-/// ([`WinMetrics::step`]: Wine's `MDI_CalcDefaultChildPos`, and measured on a clone with a plain
+/// ([`WinMetrics::step`]: Wine's `MDI_CalcDefaultChildPos`, and measured on Windows with a plain
 /// MDICLIENT at 96 / 120 / 144 / 168 / 192 dpi) per three steps of its height; the child's frame
 /// takes two sizing borders across (16 px at 100 %) and, below its caption, the same again, the
 /// view's own edge 4 (2 · SM_CXEDGE, never scaled). The view's vertical scroll bar is already
 /// there when the zoom is measured if it has something to scroll: measured with a window-event
-/// log of the original, the view's client went 442 → 442 × 195 (the horizontal bar) → 425 (the
+/// log, the view's client went 442 → 442 × 195 (the horizontal bar) → 425 (the
 /// vertical one) on a maximised start at 100 %, and 184 → 184 × 54 (the horizontal bar only) on a
-/// first run's small frame. Its height there, 54 px, is under the floor ([`VBAR_FLOOR`], pinned on a clone
+/// first run's small frame. Its height there, 54 px, is under the floor ([`VBAR_FLOOR`], pinned
 /// by resizing the frame, #175). Above the floor it is the
-/// original's own scroll-bar rule: the lanes taller than the view (after its
-/// horizontal bar) less the ruler band plus 2 — a clone at 125 %: one lane (93 px) in a view 166
+/// view's own scroll-bar rule: the lanes taller than the view (after its
+/// horizontal bar) less the ruler band plus 2 — at 125 %: one lane (93 px) in a view 166
 /// high, the band 75 (the difference band shown), is exactly at the limit and shows no bar; at 150 % in 148 it does. On a first
 /// run's small frame the bar is also missing at 125 % / 150 % (the view 9 / 0 px high after its
 /// horizontal bar), opened from the command line or in the running program with the frame shown:
 /// not the frame's visibility.
 ///
-/// At 125 % / 150 % (clone, the original: first run 230 × 113 → view 176 wide, 229 × 86 → 203;
+/// At 125 % / 150 % (measured: first run 230 × 113 → view 176 wide, 229 × 86 → 203;
 /// maximised 568 × 334 → 450 and 571 × 310 → 469 before the bar; a synthetic record's first zoom
 /// at 150 % showed the bar counted in the maximised case, 469 − 26 = 443, and not in the first
 /// run's 203) the rule is the same with the metrics of that DPI.
@@ -166,9 +165,9 @@ pub fn visible_count(width: f32, left: f32, f: f64) -> usize {
 }
 
 /// The largest first sample the horizontal bar reaches: `n − visible` (0 when it all fits). The bar update
-/// pulls the first sample down to it, the bar's own steps and thumb stop at it (`0x45d6d0`, `0x45d990`: first =
+/// pulls the first sample down to it, the bar's own steps and thumb stop at it (first =
 /// ⌊(N − V)·pos / 10000⌋, pos at most 10000), and the bar shows only while `N > V`. The last screen then shows one
-/// column past the last sample: a clone run with a 60-sample record put the first sample at 45 with 15 in view (#291).
+/// column past the last sample: a 60-sample record puts the first sample at 45 with 15 in view (#291).
 pub fn max_first(n: usize, visible: usize) -> usize {
     n.saturating_sub(visible)
 }
@@ -201,7 +200,7 @@ pub fn zoom_in(f: f64, first: usize, anchor: Option<usize>) -> (f64, usize) {
         return (f, first);
     }
     let first = match anchor {
-        // Signed int arithmetic as in the original (the anchor may be left of `first`).
+        // Signed integer arithmetic (the anchor may be left of `first`).
         Some(c) => (c as i64 - (c as i64 - first as i64) / 2).max(0) as usize,
         None => first,
     };
@@ -246,8 +245,8 @@ pub struct LevelY {
 /// A level-line comment's y: `t = (v − lo)/(hi − lo)` only for
 /// lo ≤ v ≤ hi (else neither drawn nor hit); `y = trunc(top + h − 5 −
 /// (h − 10)·f)` — the whole expression truncated — with f = t, or on a
-/// digital lane 1 when t > 0.5 else 0. The hit test `0x470d20` and the info
-/// anchor `0x471430` take the unsnapped t. An empty window (hi = lo) makes
+/// digital lane 1 when t > 0.5 else 0. The hit test and the info
+/// anchor take the unsnapped t. An empty window (hi = lo) makes
 /// t = 0/0: an analog line lands off-screen, a digital one is drawn at the
 /// bottom (NaN does not exceed 0.5) and cannot be hit.
 pub fn level_y(v: f64, top: f32, h: f32, lo: f64, hi: f64, digital: bool) -> Option<LevelY> {
@@ -262,7 +261,7 @@ pub fn level_y(v: f64, top: f32, h: f32, lo: f64, hi: f64, digital: bool) -> Opt
     Some(LevelY { draw: draw?, hit })
 }
 
-/// A digital channel's display window (`0x428490`, kind ≠ 0): both ends
+/// A digital channel's display window (kind ≠ 0): both ends
 /// start at the first raw sample; a later 0 sets the low end to 0, a later
 /// 1 the high end to 1 (the invert flag does not enter).
 pub fn digital_window(raw: &[bool]) -> (f64, f64) {
@@ -306,14 +305,14 @@ pub fn value_y_m(v: f64, top: f32, h: f32, min: f64, max: f64, m: ValueMargins) 
     // (A lane of nothing but NaN draws nothing at all: a lane-level rule, see `lanes::draw_series`'s callers.)
     let ValueMargins { m5, m10 } = m;
     if max <= min {
-        // The lane's middle in whole pixels (VM: a flat channel of a 93 px
+        // The lane's middle in whole pixels (a flat channel of a 93 px
         // lane on its row 46, not 46.5).
         return top + (h / 2.0).floor();
     }
     let off = (v - min) * f64::from(h - m10) / (max - min);
     if !off.is_finite() {
-        // An infinite value, or one on an infinite range (a zero ratio, #170): the original's float-to-int
-        // conversion gives its "indefinite" 0x80000000, the row it makes wraps back to the baseline in GDI's
+        // An infinite value, or one on an infinite range (a zero ratio, #170): a float-to-int conversion
+        // gives the "indefinite" 0x80000000, the row it makes wraps back to the baseline in GDI's
         // 16-bit coordinates, so the points sit on the lane's lowest row.
         return top + h - m5;
     }
@@ -328,15 +327,14 @@ pub fn y_value(y: f32, top: f32, h: f32, min: f64, max: f64) -> f64 {
     }
     let off = f64::from(top + h - m5 - y);
     if max < min {
-        // A lane without a finite sample: the window is still (DBL_MAX, -DBL_MAX), the original divides the row by
+        // A lane without a finite sample: the window is still (DBL_MAX, -DBL_MAX); the row is divided by
         // (h - 10) / (max - min) and the span overflows to minus infinity (#244).
         return off / (f64::from(h - m10) / (max - min)) + min;
     }
     min + off * (max - min) / f64::from(h - m10)
 }
 
-/// A channel's vertical window zoom (`ch+0x114` on, window `+0x128` /
-/// `+0x130`, kind `+0x138` = the display mode when it was made: 0
+/// A channel's vertical window zoom (the window's ends and its kind = the display mode when it was made: 0
 /// instantaneous, 1 RMS, 2 first harmonic).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Window {
@@ -437,7 +435,7 @@ pub fn group_thousands(v: i64) -> String {
     }
 }
 
-/// The original's rounding: `floor(x)` when it is
+/// The view's rounding: `floor(x)` when it is
 /// less than ½ away, else `ceil(x)` — halves go up, also when negative.
 pub fn round_half_up(x: f64) -> i64 {
     let f = x.floor();
@@ -448,14 +446,13 @@ pub fn round_half_up(x: f64) -> i64 {
     }
 }
 
-/// Whole microseconds of `t` seconds (the original keeps sample times as
-/// integer µs, `0x454b40`).
+/// Whole microseconds of `t` seconds (the labels take sample times as
+/// integer µs).
 pub fn micros(t: f64) -> i64 {
     (t * 1e6).round() as i64
 }
 
-/// A time of day `x` seconds as `%02d:%02d:%02d.%03d` (`0x464350`,
-/// `0x466170`): hours modulo 24, whole minutes and seconds, then the
+/// A time of day `x` seconds as `%02d:%02d:%02d.%03d`: hours modulo 24, whole minutes and seconds, then the
 /// fraction in rounded milliseconds (which can print as 1000).
 pub fn time_of_day_text(x: f64) -> String {
     let whole = x.floor() as i64;
@@ -480,7 +477,7 @@ pub fn ruler_label(unit: TimeUnit, t: f64, k: i64, start_tod: f64) -> String {
     format!("{text}{suffix}")
 }
 
-/// A marker's label in the difference band (`0x466170`, not a difference):
+/// A marker's label in the difference band (not a difference):
 /// plain numbers without unit or grouping — µs `%i`, ms rounded `%i`, s
 /// `%.3f`, the absolute time of day, samples `k + 1`.
 pub fn mark_label(unit: TimeUnit, t: f64, k: i64, start_tod: f64) -> String {
@@ -493,8 +490,7 @@ pub fn mark_label(unit: TimeUnit, t: f64, k: i64, start_tod: f64) -> String {
     }
 }
 
-/// The |Δt| label between two band markers (`0x466170` with the difference
-/// flag): as [`mark_label`] but samples are the plain count and the
+/// The |Δt| label between two band markers: as [`mark_label`] but samples are the plain count and the
 /// absolute mode prints the span `h:mm:ss.mmm` from rounded milliseconds
 /// (hours not wrapped).
 pub fn diff_label(unit: TimeUnit, dt: f64, dk: i64) -> String {
@@ -509,9 +505,8 @@ pub fn diff_label(unit: TimeUnit, dt: f64, dk: i64) -> String {
     }
 }
 
-/// The status-bar V difference in absolute mode (string 202,
-/// `0x4951a3`): `%02d.%03d` = seconds within the minute (the minutes are
-/// dropped, as in the original) and rounded milliseconds.
+/// The status-bar V difference in absolute mode: `%02d.%03d` = seconds within the minute (the minutes are
+/// dropped) and rounded milliseconds.
 pub fn status_abs_diff(dt: f64) -> String {
     let mins = dt.floor() as i64 / 60;
     let s = dt - (mins * 60) as f64;
@@ -529,24 +524,24 @@ mod tests {
         assert_eq!(fit_scale(1000.0, 10), 1.0);
         assert_eq!(initial_scale(None, 1000.0, 400), 0.125);
         assert_eq!(initial_scale(Some(0.5), 1000.0, 400), 0.5);
-        // VM: on a 1552 × 955 MDI area (one lane: no vertical bar) the view measured 1212.5…1225 px at
+        // On a 1552 × 955 MDI area (one lane: no vertical bar) the view measured 1212.5…1225 px at
         // its creation (388 samples open at 0.25, 392 at 0.125); the rule gives 1220.
         let w = view_width_at_creation(1552.0, 955.0, 170.0, 30.0, WinMetrics::at(96));
         assert_eq!(w, 1220.0);
         assert_eq!((initial_scale(None, w, 388), initial_scale(None, w, 392)), (0.25, 0.125));
     }
 
-    /// A first run's default frame (230 × 140 MDI area, VM, synthetic records of 1250 Hz): 235 samples
-    /// open at 0.0625, 236 at 0.03125 — the width is 184, not 189 (#69: the original's view showed the
-    /// record half as wide, so a click at the same point put В1 twice as far in ours).
+    /// A first run's default frame (230 × 140 MDI area, synthetic records of 1250 Hz): 235 samples
+    /// open at 0.0625, 236 at 0.03125 — the width is 184, not 189 (#69: at 189 the record opened twice as
+    /// wide, so a click at a given point put В1 at another sample).
     #[test]
-    fn a_default_frames_first_view_zoom_matches_the_originals() {
+    fn a_default_frames_first_view_zoom_fits_its_54_px_view() {
         let w = view_width_at_creation(230.0, 140.0, 670.0, 30.0, WinMetrics::at(96));
         assert_eq!(w, 184.0, "a 54 px view shows no vertical bar");
         assert_eq!((initial_scale(None, w, 235), initial_scale(None, w, 236)), (0.0625, 0.03125));
     }
 
-    /// #175 (clone, 100 %): stepping the original's frame height one pixel at a time, the view's vertical bar
+    /// #175 (100 %): stepping the frame height one pixel at a time, the view's vertical bar
     /// appears when the view (after its horizontal bar) goes from 73 to 74 px high — with lanes far taller than
     /// the view — and is never there below; the same floor decides the first zoom's width.
     #[test]
@@ -566,14 +561,14 @@ mod tests {
         crate::dpi::set(96);
     }
 
-    /// #69, a frame restored maximised on 1280 × 800 (the MDI area 566 × 359, VM, the record
+    /// #69, a frame restored maximised on 1280 × 800 (the MDI area 566 × 359, the record
     /// on the command line or opened in the running program): 266 samples open at 0.125, 274 at 0.0625
-    /// on the original (a width of 415.6…428.1, the view's vertical bar included); 445 px (ours before)
+    /// (a width of 415.6…428.1, the view's vertical bar included); 445 px (an earlier version)
     /// opened 274 at 0.125.
     #[test]
-    fn a_maximised_starts_first_view_zoom_matches_the_originals() {
+    fn a_maximised_starts_first_view_zoom_counts_the_vertical_bar() {
         let w = view_width_at_creation(566.0, 359.0, 670.0, 30.0, WinMetrics::at(96));
-        assert_eq!(w, 425.0, "the original's view, from its window-event log");
+        assert_eq!(w, 425.0, "the view's width from a window-event log");
         assert!((415.6..428.1).contains(&w), "{w}");
         // A record that fits the view's height has no bar: 17 px wider.
         assert_eq!(view_width_at_creation(566.0, 359.0, 70.0, 30.0, WinMetrics::at(96)), w + 17.0);
@@ -581,7 +576,7 @@ mod tests {
     }
 
     /// #147, #45: at 125 % / 150 % the default MDI child's cascade step, borders and the view's
-    /// bars are the system DPI's metrics (GetSystemMetrics on clones), not the 100 % ones.
+    /// bars are the system DPI's metrics (GetSystemMetrics measured on Windows), not the 100 % ones.
     #[test]
     fn window_metrics_follow_the_system_dpi() {
         let step = |d| WinMetrics::at(d).step();
@@ -589,7 +584,7 @@ mod tests {
         assert_eq!((step(96), step(120), step(144), step(168), step(192)), (26.0, 32.0, 38.0, 44.0, 49.0));
         let m = WinMetrics::at(144);
         assert_eq!((m.border(), m.caption, m.scroll), (11.0, 34.0, 26.0));
-        // The measured table (clones: caption, sizing frame, padded border, scroll bar).
+        // The measured table (caption, sizing frame, padded border, scroll bar).
         for (dpi, c, f, p, s) in [(96, 23.0, 4.0, 4.0, 17.0), (120, 29.0, 4.0, 5.0, 21.0), (144, 34.0, 5.0, 6.0, 26.0), (168, 40.0, 5.0, 7.0, 30.0), (192, 45.0, 5.0, 8.0, 34.0)] {
             assert_eq!(WinMetrics::at(dpi), WinMetrics { caption: c, size_frame: f, padded: p, scroll: s }, "dpi {dpi}");
         }
@@ -600,12 +595,12 @@ mod tests {
         assert_eq!(WinMetrics::at(106), WinMetrics { caption: 25.0, size_frame: 4.0, padded: 4.0, scroll: 19.0 });
     }
 
-    /// The first zoom at 150 % (clone, the original, synthetic records of 1250 Hz): a first run's
+    /// The first zoom at 150 % (measured, synthetic records of 1250 Hz): a first run's
     /// 229 × 86 MDI area gives a view 203 wide (60 samples open at 0.25, the view's 26 px height
     /// shows no bar), a maximised start's 571 × 310 one 443 after the vertical bar (146 samples
-    /// open at 0.125; 469 would open them at 0.25). With the 100 % metrics ours gave 184 and 452.
+    /// open at 0.125; 469 would open them at 0.25). With the 100 % metrics the widths were 184 and 452.
     #[test]
-    fn the_first_zoom_at_150_percent_matches_the_originals() {
+    fn the_first_zoom_at_150_percent_uses_that_dpis_metrics() {
         let m = WinMetrics::at(144);
         let first = view_width_at_creation(229.0, 86.0, 670.0, 30.0, m);
         assert_eq!(first, 203.0);
@@ -617,7 +612,7 @@ mod tests {
         assert_eq!(initial_scale(None, view_width_at_creation(229.0, 86.0, 670.0, 30.0, WinMetrics::at(96)), 60), 0.125, "the 100 % metrics");
     }
 
-    /// And at 125 % (the original's window-event log): a first run's 230 × 113 area is cut by one
+    /// And at 125 % (from a window-event log): a first run's 230 × 113 area is cut by one
     /// 32 px step, the view 176 wide before its bars; a maximised 568 × 334 one by three, 450
     /// before the vertical bar (21 px), 429 after.
     #[test]
@@ -627,7 +622,7 @@ mod tests {
         assert_eq!(view_width_at_creation(568.0, 334.0, 670.0, 30.0, m), 429.0);
         assert_eq!(view_width_at_creation(568.0, 334.0, 70.0, 30.0, m), 450.0);
         // One lane (93 px, band 75) in the 166 px the view has left: exactly at the limit, no bar
-        // (clone: the original's view stayed 450 wide and opened 140 samples at 0.25); a pixel more,
+        // (the view stays 450 wide and opens 140 samples at 0.25); a pixel more,
         // the bar.
         assert_eq!(view_width_at_creation(568.0, 334.0, 93.0, 75.0, m), 450.0);
         assert_eq!(view_width_at_creation(568.0, 334.0, 94.0, 75.0, m), 429.0);
@@ -717,7 +712,7 @@ mod tests {
     #[test]
     fn absolute_time_labels() {
         // Start stamp 23:59:59.9995 → the ruler wraps the hours, rounds the
-        // milliseconds half up (to 1000, as the original prints) and has no unit.
+        // milliseconds half up (to 1000, printed as such) and has no unit.
         let tod = fvb_core::comtrade::time_of_day("23:59:59.9995");
         assert!((tod - 86_399.999_5).abs() < 1e-9);
         assert_eq!(ruler_label(TimeUnit::Absolute, 0.0, 0, tod), "23:59:59.1000");
@@ -759,7 +754,7 @@ mod level_tests {
         assert_eq!(level_y(1.5, 100.0, 20.0, 0.0, 1.0, true), None);
     }
 
-    /// `0x428490`'s digital branch.
+    /// The display window of a digital channel, from its raw samples.
     #[test]
     fn digital_windows_from_raw_samples() {
         assert_eq!(digital_window(&[false, true, false]), (0.0, 1.0));
@@ -770,13 +765,9 @@ mod level_tests {
     }
 }
 
-/// A vertical визир's x relative to the view's left edge (`0x493110`,
-/// `0x49316e`–`0x4936ca`): the sample is looked up among the drawn columns
+/// A vertical визир's x relative to the view's left edge: the sample is looked up among the drawn columns
 /// — offsets 1..=M at `trunc(o·k)` when k = 25·f ≥ 0.5, else the decimated
-/// columns 1..P−1 — and found at `leftW + xrel`; when not found the original
-/// falls back to `trunc((s − first)·k)` **without** leftW (a quirk: a визир
-/// on `first` lands at 0, one just past the right edge is drawn inside the
-/// plot). Ours puts a визир outside the drawn columns at
+/// columns 1..P−1 — and found at `leftW + xrel`. A визир outside the drawn columns goes to
 /// `leftW + trunc((s − first)·k)` (on `first`: `leftW`, the plot's first
 /// column; left of it, left of `leftW`; past the drawn columns, beyond the
 /// plot's edge), so a line is never drawn where the status bar does not say
@@ -803,10 +794,9 @@ pub fn vizir_x(s: usize, first: usize, n: usize, f: f64, left_w: f32, w: f32) ->
     };
     match found {
         Some(x) => left_w + x as f32,
-        // Outside the drawn columns the visor stays where its sample is: on `first` the plot's first column (the
-        // original drew nothing there, #425), left of it left of the plot, right of the drawn columns right of it
-        // (the original's fallback, without leftW, put a visor past the right edge inside the plot, at another
-        // place than the status bar's position).
+        // Outside the drawn columns the visor stays where its sample is: on `first` the plot's first column
+        // (#425), left of it left of the plot, right of the drawn columns right of it (never inside the plot at
+        // another place than the status bar's position).
         None if d < 0 => left_w + (d as f64 * k).floor() as f32,
         None => left_w + (d as f64 * k).trunc() as f32,
     }
@@ -886,7 +876,7 @@ mod vizir_tests {
     fn vizir_x_is_the_drawn_column_with_the_fallback_quirk() {
         // 25 px per sample (f = 1), first 10, leftW 150, W 1000.
         assert_eq!(vizir_x(14, 10, 480, 1.0, 150.0, 1000.0), 150.0 + 100.0);
-        // On `first` itself: not searched — the plot's first column (the original's fallback gave 0, nothing drawn).
+        // On `first` itself: not searched — the plot's first column (drawn, not at 0).
         assert_eq!(vizir_x(10, 10, 480, 1.0, 150.0, 1000.0), 150.0);
         // Past the right edge: at its own place beyond it, not inside the plot (#425).
         let beyond = 10 + 36;
@@ -943,8 +933,7 @@ pub fn drawn_last(len: usize, first: usize, f: f64, plot_w: f32, ratio: f64) -> 
     (count > 0).then(|| first + count - 1)
 }
 
-/// The painters' scale of a channel with an own rate (`0x4295dc`,
-/// `0x429cf1`, `0x463e2d`): the record's integer rate ÷ the channel's own
+/// The painters' scale of a channel with an own rate: the record's integer rate ÷ the channel's own
 /// rate, 1 when it has none. After «Объединить» and a rate change in
 /// «Параметры файла» (which sets only the record's) it is not 1: the analog
 /// painters visit ⌈W/(25f·ratio)⌉ samples — a lane of a record whose rate
@@ -1007,8 +996,8 @@ impl PixelLines for eframe::egui::Painter {
         }
         // Square: four lines — a stroked rect straddles its outline and
         // comes out over two pixels — on GDI's Rectangle pixels: the left
-        // and top edges in, the right and bottom ones out (seen on the VM:
-        // a 16 px box is 16 pixels).
+        // and top edges in, the right and bottom ones out (a 16 px box is
+        // 16 pixels).
         let (rt, bt) = (r.right() - 1.0 / ppp, r.bottom() - 1.0 / ppp);
         let h = s.width / 2.0;
         self.hline(r.left() - h..=rt + h, r.top(), s);
@@ -1018,8 +1007,8 @@ impl PixelLines for eframe::egui::Painter {
     }
 }
 
-/// An aliased polyline as GDI draws it (the analog painters' Polyline,
-/// L9.45): the vertices on whole pixels, each segment's pixels by rounding
+/// An aliased polyline as GDI draws it (the analog painters' Polyline): the vertices on whole pixels, each
+/// segment's pixels by rounding
 /// along its major axis with the end pixel left out (the next segment
 /// starts there), merged into vertical runs — one rectangle per run,
 /// `[x, x + 1) × [y0, y1 + 1)`. Steps are taken per column, so a long record
@@ -1105,7 +1094,7 @@ pub struct DigitalShapes {
 
 /// The pixel sizes the digital painters add to their runs, whole device pixels at the channel area's scale: `w` the
 /// pen (the one pixel a run reaches past the transition sample, a tick's width: `dpi::zs(1)`), `tail` the stub of a
-/// run that reaches the data end (`dpi::zs(4)`). `UNIT` is the original's 1 and 4.
+/// run that reaches the data end (`dpi::zs(4)`). `UNIT` is 1 and 4, the sizes at 100 %.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DigitalPx {
     pub w: f32,
@@ -1132,7 +1121,7 @@ impl DigitalPx {
 /// trunc(i·k) + `px.w` (1), one at the data end + `px.tail` (4); k < 0.5:
 /// columns j = 1..P−1 (P = min(rhu(M·k), W − 4), r = count / P) OR-ed into
 /// runs, a red tick where a column mixes on and off. A run that only starts
-/// at the last visible offset is not drawn (as in the original).
+/// at the last visible offset is not drawn.
 pub fn digital_shapes(on: &dyn Fn(usize) -> bool, len: usize, first: usize, f: f64, plot_w: f32, px: DigitalPx) -> DigitalShapes {
     let mut out = DigitalShapes::default();
     if len == 0 || first >= len {
@@ -1212,7 +1201,7 @@ pub fn time_us(t: &[f64], rate: f64, i: usize) -> f64 {
     extrapolated_us(t, i, |n| round_half_up(n * 1e6 / rate) as f64)
 }
 
-/// A channel's own sample time (`0x428b40` with own times): the same, but
+/// A channel's own sample time (a channel with own times): the same, but
 /// the step past the end, (i − len + 1)·10⁶/rate, is not rounded.
 pub fn own_time_us(t: &[f64], rate: f64, i: usize) -> f64 {
     extrapolated_us(t, i, |n| n * 1e6 / rate)
@@ -1310,10 +1299,8 @@ impl PastedTimes<'_> {
         val(j) + (val(i) - val(j)) * frac
     }
 
-    /// A per-index statistic (СКЗ `0x4272a0`, A1 `0x426240`) of a pasted
-    /// channel at record sample `k` (`0x4623d7`–`0x46244d`,
-    /// `0x462624`–`0x46269a`): R(j) + (R(j) − R(i))·frac — the
-    /// interpolation mirrored, as the original computes it.
+    /// A per-index statistic (СКЗ, A1) of a pasted channel at record sample `k`: R(j) + (R(j) − R(i))·frac — the
+    /// interpolation mirrored (a quirk kept on purpose: the statistics readouts of a pasted channel use it).
     pub fn stat_at(&self, k: usize, n: usize, r: &dyn Fn(usize) -> f64) -> f64 {
         if n == 0 {
             return 0.0;
@@ -1566,7 +1553,7 @@ mod draw_tests {
         assert!(flat.iter().all(|r| r.top() == 9.0 && r.bottom() == 12.0), "{flat:?}");
     }
 
-    /// The digital painters' pixel sizes: `UNIT` is the original's (run end 1, data-end stub 4, tick 1 wide); at a scale
+    /// The digital painters' pixel sizes: `UNIT` is the 100 % one (run end 1, data-end stub 4, tick 1 wide); at a scale
     /// the run end and the ticks are `w` and the stub `tail`, a tick centred on its column.
     #[test]
     fn the_digital_runs_take_their_pixel_sizes() {

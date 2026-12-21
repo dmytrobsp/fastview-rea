@@ -1,8 +1,7 @@
-//! Single instance (`InitInstance` 0x4483f0): a start with a file argument
-//! hands the file to the running instance — the original sends it by
-//! WM_COPYDATA to the stored main-window handle — and exits once it is
-//! accepted; a start without a file runs normally and becomes the instance
-//! later starts hand files to (the newest one stores its handle).
+//! Single instance: a start with a file argument hands the file to the
+//! running instance and exits once it is accepted; a start without a file
+//! runs normally and becomes the instance later starts hand files to (the
+//! newest one stores its handle).
 //!
 //! Portable stand-in for the window handle: the running instance listens on
 //! a loopback port and writes `port token` to a file in the settings folder;

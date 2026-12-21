@@ -1,5 +1,5 @@
-//! #258: which dialog commands drop the Shift+wheel bar position, and when. The original's views refresh
-//! (UpdateAllViews, `0x45ac60`) sets the horizontal bar from the first sample again, so the position the wheel
+//! #258: which dialog commands drop the Shift+wheel bar position, and when. The views' refresh
+//! (UpdateAllViews) sets the horizontal bar from the first sample again, so the position the wheel
 //! left goes exactly where a command's handler reaches it: not when the dialog opens, and — by the
 //! command — at its OK, inside the dialog, always, or never. One test per command; each stands the marker in
 //! `Doc::hscroll_pos` (the lanes' own tests cover how the wheel sets it).
@@ -117,7 +117,7 @@ fn page_setup_keeps_the_position() {
     assert!(h.kept(), "kept after the dialog");
 }
 
-/// «Настройки» (`0x448ec0`, DIALOG 510): the application's settings, no refresh.
+/// «Настройки» (DIALOG 510): the application's settings, no refresh.
 #[test]
 fn settings_keep_the_position() {
     for key in [Key::Escape, Key::Enter] {
@@ -150,7 +150,7 @@ fn comments_keep_the_position() {
     assert!(h.kept(), "OK: kept after the dialog");
 }
 
-/// The extras' «Роли каналов» window has no original and touches no view.
+/// The extras' «Роли каналов» window touches no view.
 #[test]
 fn the_channel_roles_window_keeps_the_position() {
     let mut h = H::new();

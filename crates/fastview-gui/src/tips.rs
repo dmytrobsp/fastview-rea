@@ -20,7 +20,7 @@ pub fn button_tip(ui: &egui::Ui, r: &egui::Response, title: &str, desc: &str) {
 }
 
 /// A toolbar button's tooltip: 18 px under the pointer, kept on the
-/// screen; its title bold or not (VM: the panes' vertical toolbars write
+/// screen; its title bold or not (the panes' vertical toolbars write
 /// it in the regular weight, a dialog's toolbar in bold).
 pub fn pointer_tip(ui: &egui::Ui, r: &egui::Response, img: TipImage, title: &str, desc: &str, bold: bool) {
     pointer_tip_inset(ui, r, img, title, desc, bold, 2.0);
@@ -156,8 +156,8 @@ mod tests {
 
     /// #80: the description wraps at the same width at every scale, the
     /// font growing with the system DPI: it never wraps into fewer lines at a
-    /// larger scale (the original's Tahoma gave 2 / 2 / 3 lines, numbers that went
-    /// with the face).
+    /// larger scale (a line count that changes with the scale, 2 / 2 / 3 lines, would
+    /// depend on the face).
     #[test]
     fn descriptions_wrap_at_the_same_width_at_every_scale() {
         let ctx = egui::Context::default();

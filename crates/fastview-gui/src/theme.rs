@@ -90,7 +90,7 @@ impl Palette {
 /// space, `dst + (src − dst)·a/255`): premultiplied in gamma space, which
 /// egui's blending then reproduces. `Color32::from_rgba_unmultiplied`
 /// premultiplies in linear light instead, which brightens the colour and
-/// clamps where layers overlap (VM: the diagram fills, L9.224).
+/// clamps where layers overlap (the diagram fills).
 pub const fn alpha(r: u8, g: u8, b: u8, a: u8) -> Color32 {
     const fn m(c: u8, a: u8) -> u8 {
         ((c as u32 * a as u32 + 127) / 255) as u8
@@ -237,7 +237,7 @@ mod alpha_tests {
         (c.r() as f32 + dst.0 * k, c.g() as f32 + dst.1 * k, c.b() as f32 + dst.2 * k)
     }
 
-    /// The VM's differential plane: the green, magenta and cyan
+    /// The differential plane as GDI+ paints it: the green, magenta and cyan
     /// fills at 50/255 stacked over white, last → first.
     #[test]
     fn alpha_stacks_as_gdiplus() {

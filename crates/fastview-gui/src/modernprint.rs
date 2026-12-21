@@ -2,7 +2,7 @@
 //! plain Win32 frame through `IPrintManagerInterop`, with its live page preview and our five «Диаграмма» ticks as its
 //! options; the pages printed as vector through Direct2D (`d2d`) into the print control.
 //!
-//! Threads (U1, measured in a clone): nothing the print system calls arrives on the UI thread. `PrintTaskRequested`,
+//! Threads (U1, measured on Windows): nothing the print system calls arrives on the UI thread. `PrintTaskRequested`,
 //! the source handler, `OptionChanged`, `MakeDocument` and the task's events run on MTA workers; our source's
 //! `GetPreviewPageCollection`, `Paginate` and `MakePage` on neutral-apartment threads, and not one at a time (after a
 //! printer change two `Paginate` overlapped and a `MakePage` ran during one). So no callback touches the program: the

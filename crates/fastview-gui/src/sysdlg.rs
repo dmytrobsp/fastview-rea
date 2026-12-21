@@ -170,7 +170,7 @@ pub fn run_queued() {
 
 /// Where the dialog runs. Windows: on the UI thread, but from a message posted to the frame, so
 /// outside winit's handler — a dialog run on a worker thread owned by our window made its keyboard
-/// input crawl (clone, SendKeys into the file name). Tests: a thread. Elsewhere: here.
+/// input crawl (SendKeys into the file name). Tests: a thread. Elsewhere: here.
 fn start(runner: Box<dyn FnOnce() -> Picked + Send>, in_frame_ok: bool) -> Receiver<Picked> {
     let (tx, rx) = channel();
     let _ = in_frame_ok;

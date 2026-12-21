@@ -1,5 +1,4 @@
-//! «Проводник» — the oscillogram finder (FileFinder22Dlg, DIALOG 558; ledger
-//! L9.9, `docs/original/specs/ui-behaviour.md` §7.5): a modal dialog that scans a
+//! «Проводник» — the oscillogram finder (DIALOG 558): a modal dialog that scans a
 //! folder (optionally with subfolders) on a worker thread for `.cfg` and `.cff`
 //! files (`.osc` is not read, #59), lists them with station, block and start time,
 //! filters them live and opens or deletes the selected ones.
@@ -11,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 
-/// A start time (`__time64` in the original), ordered by its fields.
+/// A start time, ordered by its fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Stamp {
     pub y: i32,
@@ -108,7 +107,7 @@ fn date_picker(ui: &mut egui::Ui, at: egui::Rect, id: &str, st: &mut Stamp) -> b
         p.rect_stroke(at.shrink(0.5), 4.0, egui::Stroke::new(1.0f32, if focused { crate::theme::ACCENT } else { crate::theme::BORDER }));
         let text = st.long_date();
         let t = p.text(Pos2::new(at.left() + 4.0, at.center().y), egui::Align2::LEFT_CENTER, &text, crate::dialogs::dlg_font(), crate::theme::TEXT);
-        // With the focus its day field is selected (VM: Tab onto «С:»).
+        // With the focus its day field is selected (e.g. Tab onto «С:»).
         if focused {
             // The day leads the date (uk) or follows the month (en): it is the first run of its digits.
             let day = st.d.to_string();
@@ -301,7 +300,7 @@ pub fn companions(path: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// The shell delete of `0x46d4b0`: one `SHFileOperationW` FO_DELETE over
+/// The finder's shell delete: one `SHFileOperationW` FO_DELETE over
 /// all `paths` (double-NUL list, no owner window), `FOF_ALLOWUNDO` (the
 /// recycle bin) unless `permanent` (Shift held) — the shell shows its own
 /// confirmation, progress and errors. True when it returns 0 (then the
@@ -341,7 +340,7 @@ pub fn shell_delete(paths: &[PathBuf], permanent: bool) -> bool {
     }
 }
 
-/// Sortable columns (the original's header click: ascending, again descending).
+/// Sortable columns (a header click: ascending, again descending).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Column {
     Name,
@@ -414,11 +413,11 @@ impl Node {
     }
 }
 
-/// The folder pane: MFC's shell tree as the original leaves it — one
-/// Desktop root (`0x10132fa6`), folders only, hidden ones left out
-/// (SHCONTF_FOLDERS alone, `0x10132ec6`), children read when a node is
-/// expanded, opened down to the scanned folder at start (`SelectPath`
-/// `0x46b7de`). Its selection is not the scanned folder: only «Выбрать»
+/// The folder pane, as MFC's shell tree with its defaults — one
+/// Desktop root, folders only, hidden ones left out
+/// (SHCONTF_FOLDERS alone), children read when a node is
+/// expanded, opened down to the scanned folder at start
+/// (`SelectPath`). Its selection is not the scanned folder: only «Выбрать»
 /// takes it.
 pub struct FolderTree {
     pub selected: Node,
@@ -482,7 +481,7 @@ fn home_dir() -> Option<PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }
 
-/// The finder's default folder: My Documents (`0x46b0c0`, CSIDL_PERSONAL);
+/// The finder's default folder: My Documents (CSIDL_PERSONAL);
 /// off Windows `~/Documents` when it exists, else the home folder.
 pub fn documents_dir() -> Option<PathBuf> {
     let home = home_dir()?;
@@ -499,7 +498,7 @@ impl FolderTree {
 
     /// Whether a node shows an expand box before it is opened, asked once
     /// (the shell's SFGAO_HASSUBFOLDER, which the file system answers for
-    /// any folder that is not empty, hidden entries counted: VM, «out» with
+    /// any folder that is not empty, hidden entries counted: e.g. «out» with
     /// only records in it and «Contacts» with only its desktop.ini have
     /// one, the empty «WindowsPowerShell» none); the virtual nodes always.
     /// Opened, the box stays only with subfolders.
@@ -535,7 +534,7 @@ impl FolderTree {
             opened.push(at);
             at = next;
         }
-        // `SelectPath` expands the folder it selects too (VM: Documents
+        // `SelectPath` expands the folder it selects too (e.g. Documents
         // opened on its subfolder).
         opened.push(at.clone());
         self.expanded.extend(opened.iter().cloned());
@@ -569,7 +568,7 @@ impl FolderTree {
         while let Some((n, d)) = stack.pop() {
             let open = self.expanded.contains(&n);
             // An unread folder shows its button by the shell's
-            // has-subfolder mark (SFGAO_HASSUBFOLDER: VM, no button on a
+            // has-subfolder mark (SFGAO_HASSUBFOLDER: no button on a
             // folder without subfolders); a read one when it has some.
             let more = if open || self.children.contains_key(&n) { !self.kids(&n).is_empty() } else { self.has_sub(&n) };
             if open {
@@ -618,7 +617,7 @@ type Scan = (Arc<AtomicBool>, mpsc::Receiver<Vec<Found>>, std::thread::JoinHandl
 
 /// The dialog's state.
 pub struct Finder {
-    /// The scanned folder (Path, `dlg+0x98`): set only by «Выбрать».
+    /// The scanned folder (Path): set only by «Выбрать».
     pub folder: PathBuf,
     pub tree: FolderTree,
     pub recursive: bool,
@@ -630,9 +629,9 @@ pub struct Finder {
     pub selected: Vec<usize>,
     pub sort: (Column, bool),
     /// The list's order after a header click, for the filter it was made
-    /// under: the refill (`0x46cb20`, after a scan or a filter change)
+    /// under: the refill (after a scan or a filter change)
     /// lists the matches in scan order and nothing re-sorts them — only a
-    /// header click sorts (`0x46d2e0`, LVM_SORTITEMS).
+    /// header click sorts (LVM_SORTITEMS).
     sorted: Option<(Filter, Vec<usize>)>,
     /// Off Windows: the files awaiting our stand-in for the shell's delete
     /// prompt, and whether Shift was held (permanent).
@@ -649,7 +648,7 @@ impl Finder {
             station: Pick::from_saved(station),
             block: Pick::from_saved(block),
             // Both pickers start at the members' zero time — 1 January 1970
-            // (VM: with no file found they show «1 января 1970 г.»; a scan
+            // (with no file found they show «1 января 1970 г.»; a scan
             // that finds files sets the files' earliest / latest, `poll`).
             from: Stamp::EPOCH,
             to: Stamp::EPOCH,
@@ -904,7 +903,7 @@ impl App {
                     f.recursive = !f.recursive;
                     rescan = true;
                 }
-                // «Папка:» and static 1084 with its static edge (VM: (160)
+                // «Папка:» and static 1084 with its static edge ((160)
                 // top and left, white bottom and right).
                 win_label_fit(ui, r(195, 12, 36, 11), &tr("finder-folder"), false, true);
                 let pr = r(233, 10, 330, 12);
@@ -940,7 +939,7 @@ impl App {
                 crate::dialogs::group_continue(ui);
                 crate::dialogs::tab_index(ui, 4);
                 date_picker(ui, r(636, 34, 94, 12), "to", &mut f.to);
-                // The list (1082, report, grid lines; VM): a `border` frame, a
+                // The list (1082, report, grid lines): a `border` frame, a
                 // 24 px header with `border` separators 2 px inside each column
                 // and the sort image after its column's text, columns 257,
                 // 256, 85, 85, 85 px, 17 px rows ruled in `sunken` down the
@@ -979,12 +978,12 @@ impl App {
                     let p = ui.painter();
                     let t = p.with_clip_rect(h).text(Pos2::new(h.left() + 6.0, h.center().y), egui::Align2::LEFT_CENTER, shown, font, crate::theme::TEXT);
                     if f.sort.0 == col {
-                        // The sort image (the original's own: a pale box
-                        // with a pink triangle) after the text.
+                        // The sort image (ours: a pale box with a
+                        // triangle) after the text.
                         let b = Rect::from_min_size(Pos2::new(t.right() + 13.0, h.center().y - 6.0), Vec2::splat(12.0));
                         p.rect_filled(b, 3.0, crate::theme::SUNKEN);
                         let c = b.center();
-                        // Ascending points down (VM: SortMode 6, Дата ascending).
+                        // Ascending points down (e.g. SortMode 6, Дата ascending).
                         let s = if f.sort.1 { -1.0 } else { 1.0 };
                         p.add(egui::Shape::convex_polygon(vec![c + Vec2::new(-3.0, -1.5 * s), c + Vec2::new(3.0, -1.5 * s), c + Vec2::new(0.0, 1.5 * s)], crate::theme::ACCENT, Stroke::NONE));
                     }
@@ -1021,8 +1020,8 @@ impl App {
                                 p.rect_filled(Rect::from_min_size(row.min, Vec2::new(xs[4].0 + xs[4].1 - inner.left() - 1.0, row_h - 1.0)), 3.0, crate::theme::CHECKED);
                             }
                             let ink = if sel { crate::theme::ACCENT } else { crate::theme::TEXT };
-                            // The file's image (the original's own: ours a
-                            // page, green for an oscillogram description).
+                            // The file's image: a page, green for an
+                            // oscillogram description.
                             let ic = Rect::from_min_size(row.min + Vec2::new(4.0, 0.5 + ((row_h - 17.0) / 2.0).floor()), Vec2::new(12.0, 15.0));
                             p.rect(ic, 1.0, crate::theme::WINDOW, Stroke::new(1.0f32, crate::theme::MUTED));
                             let texts = [x.name.clone(), x.station.clone(), x.block.clone(), x.time.date(), x.time.time()];
@@ -1176,7 +1175,7 @@ mod tests {
         assert_eq!(t.selected, Node::Desktop);
     }
 
-    /// The VM's tree: opened to C:\Users\devuser\Documents (the 18th of
+    /// A tree measured on Windows: opened to C:\Users\devuser\Documents (the 18th of
     /// devuser's 30 folders) with 24 rows shown, devuser's expansion scrolls
     /// it to the top row; Documents is expanded on its subfolder and in view.
     #[test]
@@ -1244,8 +1243,8 @@ mod tests {
     }
 
     /// The list keeps the scan order until a header click sorts it; a
-    /// filter change (a refill) brings the scan order back (`0x46cb20`,
-    /// `0x46d2e0`); `SortMode` is 2 × column + descending.
+    /// filter change (a refill) brings the scan order back; `SortMode` is
+    /// 2 × column + descending.
     #[test]
     fn sorted_only_by_a_header_click() {
         let dir = std::env::temp_dir().join(format!("fv_finder_sort_{}", std::process::id()));

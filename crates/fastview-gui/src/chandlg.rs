@@ -1,6 +1,6 @@
 //! The channel dialogs of the ribbon: «Каналы» (32862, DIALOG 463
 //! «Отображение каналов», `ChannelsDlg`) and «Коэффициенты» (32866, DIALOG
-//! 477 «Коэффициенты трансформации», `CMultiplierDlg`).
+//! 477 «Коэффициенты трансформации», `CoefDlg`).
 
 use crate::app::{App, ChanKey, Doc};
 use crate::i18n::tr;
@@ -14,9 +14,9 @@ use std::collections::BTreeSet;
 /// Columns of the channel grid: 0 the name, 1–5 image columns.
 pub const COLS: usize = 6;
 
-/// Message 397 (the key of its text; show it through `tr`).
+/// The message of a name already taken (the key of its text; show it through `tr`).
 pub const MSG_NAME_TAKEN: &str = "chan-name-taken";
-/// Message 398 (the key of its text; show it through `tr`).
+/// The message of a computed channel's rename (the key of its text; show it through `tr`).
 pub const MSG_NO_RENAME_COMPUTED: &str = "chan-no-rename-computed";
 
 /// State of the open «Каналы» dialog: the in-place rename edit, if any.
@@ -33,12 +33,12 @@ pub struct ChannelsDlg {
 }
 
 /// The channel rows: the analog channels (file channels, then the computed
-/// ones, which the original keeps in the same vector with bit 13), then the
+/// ones, kept in the same record vector with bit 13), then the
 /// discrete channels (kind 1); the pair rows go between them ([`dlg_rows`]).
 pub fn rows(doc: &Doc) -> Vec<ChanKey> {
     // The record's vector: the analog block — a pasted analog
     // channel at its insertion point (before a file channel, or at the
-    // block's end, `doc+0x1d8`, with the formula channels in creation
+    // block's end, with the formula channels in creation
     // order) —, then the digital block with a pasted digital channel at
     // its point (before a digital channel, or the end).
     let comp = |want_digital: bool, at: Option<ChanKey>| {
@@ -78,7 +78,7 @@ pub enum DlgRow {
     Pair(PairRow),
 }
 
-/// Every row in the original's order: the analog channels, one row per
+/// Every row in the dialog's order: the analog channels, one row per
 /// differential pair, one per R/X pair, then the discrete channels.
 pub fn dlg_rows(doc: &Doc) -> Vec<DlgRow> {
     let (dig, chan): (Vec<ChanKey>, Vec<ChanKey>) = rows(doc).into_iter().partition(|&k| digital_row(doc, k));
@@ -90,9 +90,9 @@ pub fn dlg_rows(doc: &Doc) -> Vec<DlgRow> {
         .collect()
 }
 
-/// A pair row's text: the stored first name « | » the second (" | ",
-/// `0x4c65d0`) — for a differential pair Iторм | Iдиф (`doc+0x878`'s order;
-/// ours stores (Iдиф, Iторм), L9.81).
+/// A pair row's text: the stored first name « | » the second (" | ")
+/// — for a differential pair Iторм | Iдиф (the pair is stored as (Iдиф,
+/// Iторм), so the row shows it reversed).
 pub fn pair_name(doc: &Doc, p: PairRow) -> String {
     match p {
         PairRow::Dif(i) => doc.dif_pairs.get(i).map(|q| format!("{} | {}", q.b, q.a)),
@@ -122,8 +122,8 @@ fn set_pair_cell(doc: &mut Doc, p: PairRow, col: usize, v: bool) {
     }
 }
 
-/// A click on a pair's cell flips it (then the diagrams are rebound,
-/// `0x44c090`, and the document marked modified).
+/// A click on a pair's cell flips it (then the diagrams are rebound and the
+/// document marked modified).
 pub fn toggle_pair_cell(doc: &mut Doc, p: PairRow, col: usize) {
     if let Some(v) = pair_cell(doc, p, col) {
         set_pair_cell(doc, p, col, !v);
@@ -147,23 +147,23 @@ fn unit_of(doc: &Doc, key: ChanKey) -> Option<String> {
     }
 }
 
-/// Column 3 (vector, bit 2; `0x434d0a`): an analog channel whose
-/// canonical unit is "A", "V", «ном» (string 162) or empty — the same test
+/// Column 3 (vector, bit 2): an analog channel whose
+/// canonical unit is "A", "V", «ном» or empty — the same test
 /// as the menu's (the click compares case-sensitively, the paint does not;
 /// canonical units make that moot).
 pub fn vector_unit_ok(unit: &str) -> bool {
     crate::diagram::vector_unit_ok(unit)
 }
 
-/// Column 4 (circle, bit 3; `0x434e81`): an analog channel, not pending a
-/// merge, whose unit is Ohm (string 3060), W, VA or var (no-case compare).
+/// Column 4 (circle, bit 3): an analog channel, not pending a
+/// merge, whose unit is Ohm, W, VA or var (no-case compare).
 pub fn circle_unit_ok(unit: &str) -> bool {
     ["Ohm", "W", "VA", "var"].iter().any(|u| unit.eq_ignore_ascii_case(u))
 }
 
-/// The circle window's refresh (`0x436d77`–`0x436e64`, every refresh-all
-/// `0x475420`): a channel on the circle diagram whose canonical unit is
-/// neither "Ohm" (string 3060) nor "VA" (CompareNoCase) leaves it — so a W
+/// The circle window's refresh (at every refresh-all): a channel on the
+/// circle diagram whose canonical unit is
+/// neither "Ohm" nor "VA" (CompareNoCase) leaves it — so a W
 /// or var channel ticked in column 4 keeps the tick only until then.
 pub fn circle_refresh_flags(doc: &mut Doc) {
     for key in rows(doc) {
@@ -191,8 +191,8 @@ pub fn circle_refresh_flags(doc: &mut Doc) {
 }
 
 /// The refresh-all's rule for one channel, (circle, vector): whether it may stay on the circle diagram (its
-/// canonical unit "Ohm" or "VA", `0x436d77`) and on the vector diagram (the vector window's refresh `0x48fda0`
-/// clears every channel failing the vector test, `0x4900cb`). The record's flags ([`circle_refresh_flags`]) and a
+/// canonical unit "Ohm" or "VA") and on the vector diagram (the vector window's refresh clears every channel
+/// failing the vector test). The record's flags ([`circle_refresh_flags`]) and a
 /// copy's own choice (#156) follow the same rule.
 pub fn refresh_keeps(doc: &Doc, key: ChanKey) -> (bool, bool) {
     let unit = unit_of(doc, key);
@@ -213,14 +213,14 @@ pub fn cell(doc: &Doc, key: ChanKey, col: usize) -> Option<bool> {
         (ChanKey::Analog(i), 3) if vector_unit_ok(unit.as_deref().unwrap_or("")) => Some(doc.chans[i].on_vector),
         (ChanKey::Computed(j), 3) if vector_unit_ok(unit.as_deref().unwrap_or("")) => Some(doc.computed[j].on_vector),
         (ChanKey::Analog(i), 4) if circle_unit_ok(unit.as_deref().unwrap_or("")) => Some(doc.chans[i].on_circle),
-        // Not for a channel pending a merge (bit 14; click `0x434e81`, paint).
+        // Not for a channel pending a merge (bit 14; click and paint alike).
         (ChanKey::Computed(j), 4) if circle_unit_ok(unit.as_deref().unwrap_or("")) && !pending(doc, j) => Some(doc.computed[j].on_circle),
         _ => None,
     }
 }
 
 /// Set a cell's flag (only where it applies). Hiding an analog channel also
-/// dissolves its channel group and deselects it (`0x4349c0`, column 1).
+/// dissolves its channel group and deselects it (column 1).
 pub fn set_cell(doc: &mut Doc, key: ChanKey, col: usize, v: bool) {
     if cell(doc, key, col).is_none() {
         return;
@@ -267,7 +267,7 @@ pub fn set_cell(doc: &mut Doc, key: ChanKey, col: usize, v: bool) {
     }
 }
 
-/// A cell click (NM_CLICK `0x4349c0`) flips the flag.
+/// A cell click (NM_CLICK) flips the flag.
 pub fn toggle_cell(doc: &mut Doc, key: ChanKey, col: usize) {
     if let Some(v) = cell(doc, key, col) {
         set_cell(doc, key, col, !v);
@@ -278,9 +278,9 @@ fn pending(doc: &Doc, j: usize) -> bool {
     doc.computed[j].formula == crate::merge_ui::PENDING
 }
 
-/// A header click (HDN_ITEMCLICK `0x435080`): the flag is set everywhere it
+/// A header click (HDN_ITEMCLICK): the flag is set everywhere it
 /// can be when fewer rows have it than the column counts as applicable,
-/// else cleared — with the original's counts, which are not the cells':
+/// else cleared — with the column's own counts, which are not the cells':
 /// column 2 counts every analog row (computed and pending ones included)
 /// and writes the non-pending ones, column 3 counts the flag on any row,
 /// column 4 counts the eligible rows pending or not (and the R/X pairs) but
@@ -371,7 +371,7 @@ fn set_flag(doc: &mut Doc, k: ChanKey, col: usize, v: bool) {
     }
 }
 
-/// Can the name cell be edited? Computed channels answer 398;
+/// Can the name cell be edited? Computed channels answer [`MSG_NO_RENAME_COMPUTED`];
 /// a pasted lane (bit 14) can be renamed.
 pub fn can_rename(doc: &Doc, key: ChanKey) -> Result<(), &'static str> {
     match key {
@@ -380,9 +380,8 @@ pub fn can_rename(doc: &Doc, key: ChanKey) -> Result<(), &'static str> {
     }
 }
 
-/// The text a rename refuses (397): another channel's name as shown or as
-/// in its file (`0x435da9`–`0x435e04`, the lane's `0x465f66`–`0x465faf`:
-/// `0x401bd0` and `0x4292e0` per channel), compared case-sensitively.
+/// The text a rename refuses ([`MSG_NAME_TAKEN`]): another channel's name as shown or as
+/// in its file (both checked per channel, in the dialog and on the lane), compared case-sensitively.
 pub fn name_taken(doc: &Doc, key: ChanKey, name: &str) -> bool {
     rows(doc).into_iter().any(|k| k != key && (row_name(doc, k) == name || doc.original_name(k).is_some_and(|f| f == name)))
 }
@@ -408,7 +407,7 @@ pub fn rename_noted(doc: &mut Doc, key: ChanKey, name: &str) -> Result<Option<(S
 }
 
 /// Commit an in-place rename: unchanged text does nothing; a
-/// name another channel already has is refused with 397.
+/// name another channel already has is refused with [`MSG_NAME_TAKEN`].
 pub fn rename(doc: &mut Doc, key: ChanKey, name: &str) -> Result<(), &'static str> {
     can_rename(doc, key)?;
     if name == row_name(doc, key) {
@@ -424,14 +423,14 @@ pub fn rename(doc: &mut Doc, key: ChanKey, name: &str) -> Result<(), &'static st
     let name = shown.as_str();
     // A level or an area keeps the name it was made on: after a rename it
     // no longer resolves (nor is drawn) and is saved with that name; one
-    // naming the new name now resolves (VM, L9.227 — the original's
-    // painters look the names up among the shown ones each time).
+    // naming the new name now resolves (the painters look the names up
+    // among the shown ones each time).
     let recs: Vec<_> = doc.comments.iter().map(|c| doc.comment_rec(c)).collect();
     match key {
         ChanKey::Analog(i) => doc.osc.analog[i].id = name.to_string(),
         ChanKey::Digital(k) => doc.osc.digital[k].id = name.to_string(),
         // A pasted lane: its pasted channel is renamed along, so the paste
-        // keeps its link (the original finds them by bit 14).
+        // keeps its link (the two are found by bit 14).
         ChanKey::Computed(j) => {
             doc.computed[j].name = name.to_string();
             if let Some(p) = doc.pending_of_mut(j) {
@@ -557,10 +556,10 @@ struct Drag {
     left: bool,
 }
 
-/// The coefficient grid (`CMultiplierDlg`): one row per analog-kind record
+/// The coefficient grid: one row per analog-kind record
 /// but the formula ones (file and pasted analog channels), `%g` texts of
-/// `ch+0xd0` / `ch+0xd8`, an Excel-like selection of value cells (a deliberate
-/// redesign of the original's Shift + double-click rectangle, #214) and an
+/// the primary / secondary ratios, an Excel-like selection of value cells (#214:
+/// a familiar way to pick a block of cells) and an
 /// in-place edit whose text fills every selected cell on commit.
 #[derive(Debug, Clone, Default)]
 pub struct CoefDlg {
@@ -593,9 +592,9 @@ pub struct CoefDlg {
 }
 
 impl CoefDlg {
-    /// OnInitDialog: over the first `doc+0x1d8` records, the
+    /// OnInitDialog: over the analog-kind records, the
     /// formula ones (bit 13) skipped, each inserted at its **vector** index
-    ///  and its cells set there — so a row after a formula
+    /// and its cells set there — so a row after a formula
     /// channel is appended and its cells stay empty.
     pub fn new(doc: &Doc) -> CoefDlg {
         let g = fvb_core::views::fmt_g;
@@ -747,9 +746,8 @@ impl CoefDlg {
     /// Commit the edit: the text goes into the edited cell and
     /// every selected cell whose own text differs from it (the dirty rule per
     /// cell, so a group of mixed values is filled even when the edited cell
-    /// already held the value); any write makes the grid dirty. Unlike the
-    /// original (which clears the selection unless Ctrl is held) the
-    /// selection stays (#214).
+    /// already held the value); any write makes the grid dirty. The
+    /// selection stays (#214), so the same cells can be filled again.
     pub fn commit(&mut self) {
         let Some(((r, c), text)) = self.edit.take() else { return };
         let mut targets = self.sel.clone();
@@ -771,8 +769,8 @@ impl CoefDlg {
     /// marks the document modified on IDOK. Returns the
     /// channels whose coefficients changed.
     ///
-    /// Each record reads the row at its vector index (`0x47b6b7`,
-    /// `0x47b70b`): a row past the list reads "" — 0.
+    /// Each record reads the row at its vector index: a row past the list
+    /// reads "" — 0.
     pub fn apply(&mut self, doc: &mut Doc) -> Option<Vec<ChanKey>> {
         self.commit();
         if !self.dirty {
@@ -842,7 +840,7 @@ fn sine_glyph(p: &egui::Painter, m: Pos2, c: Color32) {
     p.add(egui::Shape::line(pts, Stroke::new(1.3f32, c)));
 }
 
-/// The row's image at x + 5 (`0x433db0`, bitmap 464): a channel 8 (a
+/// The row's image at x + 5 (bitmap 464's places): a channel 8 (a
 /// discrete one 9), a differential pair 4, an R/X pair 3 — our drawings.
 fn row_icon(p: &egui::Painter, r: Rect, image: u8, c: Color32) {
     let at = Rect::from_min_size(Pos2::new(r.left() + 5.0, r.center().y - 8.0), Vec2::splat(16.0));
@@ -913,8 +911,8 @@ impl App {
             .show(ctx, |ui| {
                 let doc = &mut self.docs[ai];
                 // A press outside the rename's edit commits it (its kill
-                // focus, `0x435c80`): a click on another name commits, then
-                // starts that one (VM: IA → «X», then IB's edit).
+                // focus): a click on another name commits, then starts that
+                // one (IA → «X», then IB's edit).
                 if let (Some(er), Some(p)) = (st.rename_rect, ui.input(|i| i.pointer.any_pressed().then(|| crate::lanes::press_pos(i)).flatten())) {
                     if !er.contains(p) {
                         if let Some((k, name)) = st.rename.take() {
@@ -992,8 +990,8 @@ impl App {
                                         cell_mark(ui.painter(), r, pair_cell(doc, pr, c), pal.accent);
                                         if resp.clicked() {
                                             toggle_pair_cell(doc, pr, c);
-                                            // A pair's flag click refreshes the views (`0x44c090` → UpdateAllViews); a
-                                            // cell the pair has no flag in does nothing (`0x43504a`, #258).
+                                            // A pair's flag click refreshes the views (UpdateAllViews); a
+                                            // cell the pair has no flag in does nothing (#258).
                                             if pair_cell(doc, pr, c).is_some() {
                                                 doc.drop_bar_position();
                                             }
@@ -1022,7 +1020,7 @@ impl App {
                                         ui.painter().with_clip_rect(er).text(er.left_center() + Vec2::new(2.0, 0.0), egui::Align2::LEFT_CENTER, text.as_str(), crate::dialogs::dlg_font(), ink);
                                         continue;
                                     }
-                                    // The edit opens with its caret at the start of the text (clone: F2, then typing
+                                    // The edit opens with its caret at the start of the text (F2, then typing
                                     // gives the typed text before the name).
                                     let eid = egui::Id::new(("fv_ch_rename", k));
                                     if egui::TextEdit::load_state(ui.ctx(), eid).is_none() {
@@ -1065,7 +1063,7 @@ impl App {
                                 }
                                 if resp.clicked() {
                                     // A click on a channel's row ends in UpdateAllViews, the name's one
-                                    // (the rename's start, `0x435ac0`) too (#258).
+                                    // (the rename's start) too (#258).
                                     doc.drop_bar_position();
                                     match can_rename(doc, key) {
                                         Ok(()) => st.rename = Some((key, row_name(doc, key))),
@@ -1115,7 +1113,7 @@ impl App {
                 st.tick(now, delay);
                 // An open edit takes Enter (commit into every selected cell)
                 // and Esc (cancel, the selection kept) — the dialog stays
-                // (#214; the original's edit passes them on as IDOK / IDCANCEL).
+                // (#214: a key in the edit does not close the dialog).
                 let (enter, esc) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
                 let mut key_used = false;
                 if st.edit.is_some() && (enter || esc) {
@@ -1127,8 +1125,8 @@ impl App {
                     key_used = true;
                 }
                 // Any press not on the open edit commits it (the dialog's
-                // PreTranslateMessage → `0x47b3d0`; VM: «5» typed, a click
-                // below the rows → the typed text kept in front of the ratio).
+                // PreTranslateMessage: «5» typed, a click below the rows →
+                // the typed text kept in front of the ratio).
                 let pressed = ui.input(|i| i.pointer.primary_pressed().then(|| crate::lanes::press_pos(i)).flatten());
                 if let (Some(er), Some(p)) = (st.edit_rect, pressed) {
                     if st.edit.is_some() && !er.contains(p) {
@@ -1232,7 +1230,7 @@ impl App {
                             if let Some((_, text)) = st.edit.as_mut().filter(|(at, _)| *at == (row, col)) {
                                 // A borderless edit at the cell's left + 3, top
                                 // + 1, bottom − 1, its caret at the start as
-                                // SetWindowText leaves it (VM: a typed «5» lands in front of the old text).
+                                // SetWindowText leaves it (a typed «5» lands in front of the old text).
                                 st.edit_rect = Some(r);
                                 ui.painter().rect_filled(r, 0.0, crate::theme::WINDOW);
                                 let er = Rect::from_min_max(r.min + Vec2::new(3.0, 1.0), r.max - Vec2::new(0.0, 1.0));
@@ -1322,7 +1320,8 @@ impl App {
                     ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(delay + 0.05));
                 }
                 let btn = |x: f32| crate::dialogs::dp(client, x, 380.0, 110.0, 23.0);
-                // No WS_GROUP on the buttons: with the control before them they make one span for the arrows (clone, 477: ↑ from ОК focuses the list).
+                // No WS_GROUP on the buttons: with the control before them they make one span for the arrows
+                // (477: ↑ from ОК focuses the list).
                 crate::dialogs::group_continue(ui);
                 if crate::dialogs::win_button(ui, btn(272.0), &tr("btn-ok"), true).clicked() {
                     result = Some(true);
@@ -1358,7 +1357,7 @@ impl App {
                     self.run_definition_batch();
                 }
             }
-            // `0x42fdb0` recomputes and runs the batch whatever the dialog returned.
+            // The close recomputes and runs the batch whatever the dialog returned.
             None => {
                 self.docs[ai].batch_makes_rows = true;
                 self.recompute_doc(ai);
@@ -1380,7 +1379,7 @@ mod tests {
     }
 
     #[test]
-    fn eligibility_by_unit_as_the_original_reads_it() {
+    fn eligibility_follows_the_canonical_unit() {
         assert!(vector_unit_ok("A") && vector_unit_ok("V") && vector_unit_ok("ном") && vector_unit_ok(""));
         assert!(!vector_unit_ok("kV") && !vector_unit_ok("Ohm"));
         assert!(circle_unit_ok("Ohm") && circle_unit_ok("va") && circle_unit_ok("W") && circle_unit_ok("var"));
@@ -1417,10 +1416,10 @@ mod tests {
         d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Analog(1)), value: 5.0 };
         d.hviz[1] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Analog(2)), value: 5.0 };
         toggle_cell(&mut d, ChanKey::Analog(0), 1);
-        assert!(!d.chans[0].visible && !d.chans[1].visible, "the whole group hides (`0x434b1c`)");
+        assert!(!d.chans[0].visible && !d.chans[1].visible, "the whole group hides");
         assert_eq!((d.chans[0].group, d.chans[1].group), (None, None));
         assert!(d.selection.is_empty());
-        assert_eq!(d.hviz[0], crate::app::HVizir::default(), "a ГВ on a member: never placed (`0x455df0`)");
+        assert_eq!(d.hviz[0], crate::app::HVizir::default(), "a ГВ on a member: never placed");
         assert!(d.hviz[1].shown, "a ГВ on another channel stays");
         toggle_cell(&mut d, ChanKey::Digital(0), 1);
         assert!(!d.digital_visible[0]);
@@ -1430,7 +1429,7 @@ mod tests {
     /// row and writes the non-pending ones — formula channels too;
     /// column 1 hides without dissolving groups.
     #[test]
-    fn header_clicks_use_the_originals_counts() {
+    fn header_clicks_use_the_column_counts() {
         let mut d = demo_doc();
         d.computed.push(crate::app::Computed::new("X".into(), "Ua".into(), vec![], Color32::RED));
         toggle_column(&mut d, 2);
@@ -1736,7 +1735,7 @@ mod ui_tests {
         // Cell (row 0, visible) hides Ua.
         h.click(ch_cell(h.ch_origin(), Some(0), 1));
         assert!(!h.app.docs[0].chans[0].visible);
-        // Name cell → in-place edit; a name Ub already has, Enter → 397.
+        // Name cell → in-place edit; a name Ub already has, Enter → [`MSG_NAME_TAKEN`].
         h.click(ch_cell(h.ch_origin(), Some(0), 0));
         assert!(h.app.dlg.channels.as_ref().unwrap().rename.is_some());
         h.app.dlg.channels.as_mut().unwrap().rename.as_mut().unwrap().1 = "Ub".into();
@@ -1747,7 +1746,7 @@ mod ui_tests {
         assert_eq!(h.app.docs[0].osc.analog[0].id, "Ua");
     }
 
-    /// The rename edit opens with its caret at the start of the text, each time (clone: typing "Pren" in
+    /// The rename edit opens with its caret at the start of the text, each time (typing "Pren" in
     /// the edit of a row named "Ua" gives "PrenUa").
     #[test]
     fn the_rename_edit_opens_with_the_caret_at_the_start() {
@@ -1770,7 +1769,7 @@ mod ui_tests {
     }
 
     /// A click on another name commits the running rename, then starts
-    /// that row's (VM: IA → «X», IB's edit open).
+    /// that row's (IA → «X», IB's edit open).
     #[test]
     fn a_click_on_another_name_commits_the_rename() {
         let mut h = Harness::new();
@@ -2196,7 +2195,7 @@ mod ui_tests {
     }
 
     /// The edit opens with its caret at the start; a press below the rows
-    /// commits it (VM: a «5» typed in front of the old ratio text stays there).
+    /// commits it (a «5» typed in front of the old ratio text stays there).
     #[test]
     fn a_coefficient_edit_types_at_the_start_and_a_press_elsewhere_commits() {
         let mut h = Harness::new();

@@ -412,7 +412,9 @@ fn a_two_page_job_is_vector_pages_whose_text_extracts() {
     for words in ["Назва осцилограми", "Початок запису", crate::printout::report_line().as_str(), "CASTOR"] {
         assert!(text.contains(words), "{words:?} in {text:?}");
     }
-    assert!(!text.to_lowercase().contains("fastview") && !text.contains("Механотрон") && !text.contains("mtrele"), "no maker, no old name: {text:?}");
+    crate::banned_words::assert_guard_alive();
+    let found = crate::banned_words::banned_word_in(&text);
+    assert_eq!(found, None, "no name the project no longer uses: banned word {found:?} in {text:?}");
     // Fonts: embedded, subset (a tag before the name, a fraction of Inter's size).
     let faces: Vec<u32> = pdf.objs.iter().filter(|(_, (d, _))| d.contains("/FontFile2")).map(|(n, _)| *n).collect();
     assert!(!faces.is_empty());

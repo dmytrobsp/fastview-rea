@@ -1,5 +1,5 @@
-//! The program's own settings across runs (the original's registry keys:
-//! `View`, `Settings Parameters`, the workspace, the MRU …), in a
+//! The program's own settings across runs (in sections named like
+//! registry keys: `View`, `Settings Parameters`, the workspace, the MRU …), in a
 //! tab-separated text file in the platform configuration directory. The
 //! circle / differential block state is not here: it is each record's, in
 //! its `.set`.
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Store {
-    /// The original's `View` settings: XScale, YAnalogSize, RulerState, Sells.
+    /// The `View` settings: XScale, YAnalogSize, RulerState, Sells.
     pub view: HashMap<String, String>,
     /// `Settings Parameters`: Dst folder,
     /// UTC for Comtrade2013, Display Encoding.

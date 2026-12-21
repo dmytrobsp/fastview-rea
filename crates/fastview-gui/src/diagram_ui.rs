@@ -1,11 +1,9 @@
-//! The diagram windows painted and driven as the original's (ledger L9,
-//! `UI_BEHAVIOUR_SPEC` §6): the circle / differential plane (`0x43b570`
-//! draw, `0x4393b0` grid, `0x43a4a0` characteristics, `0x43a880` loci,
-//! `0x438210` legend, `0x43bbf0` readout), the vector diagram,
+//! The diagram windows painted and driven: the circle / differential plane
+//! (grid, characteristics, loci, legend, readout), the vector diagram,
 //! the frequency diagram, the vertical pane toolbars 550 / 552 /
 //! 553, the context menus 387 / 388 / 355 / 351, the pair dialog 554 and the
 //! frequency settings dialog 353. Painted with egui's painter: no free pan,
-//! box zoom or egui legend — only the original's (z, ox, oy) model.
+//! box zoom or egui legend — only the plane's own (z, ox, oy) model.
 
 use crate::app::{App, ChanKey, Doc, Pane, PaneId};
 use crate::diaginst::{Shown, VisorChoice};
@@ -78,7 +76,7 @@ struct PlaneDrag {
 }
 
 /// What the last paint of a plane measured, for the toolbar's zoom / pan
-/// commands (which the original also checks against the current layout).
+/// commands (which are checked against the current layout).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlaneGeom {
     pub w: i32,
@@ -90,7 +88,7 @@ pub struct PlaneGeom {
     pub char_max: f64,
     /// The zoom gate's own rectangle: the client
     /// deflated by 8 px left / right and 16 px top / bottom
-    /// (`InflateRect(−8, −16)`, `0x437a2f`–`0x437a37`) — not the painted
+    /// (`InflateRect(−8, −16)`) — not the painted
     /// plane.
     pub gate: (i32, i32),
     /// Where the paint put the plane: `None` on a geometry made up for a command.
@@ -132,7 +130,7 @@ pub struct PairDialog {
     pub b: Option<String>,
     pub sel: Option<usize>,
     /// The list holds the focus: its selection `CHECKED` with `ACCENT` text, else `SUNKEN`
-    /// (LVS_SHOWSELALWAYS; VM: after «Добавить» / «Удалить»).
+    /// (LVS_SHOWSELALWAYS; also after «Добавить» / «Удалить»).
     pub list_focus: bool,
 }
 
@@ -150,16 +148,16 @@ pub struct FreqDialog {
     pub fail: Option<u8>,
     /// The enable state of 1026 / 1027 (the two «Нормализация» radios):
     /// OnInitDialog disables them in absolute mode; every
-    /// click (`0x46f070`, nCode 0) sets them — and the frame 1061, which
+    /// click (nCode 0) sets them — and the frame 1061, which
     /// looks the same either way — from 1023's check.
     pub radios_on: bool,
 }
 
 /// DIALOG 353's exchange on OK: 0x401 (periods) an int in
 /// [1, N div (R div trunc f)], then 0x3fe (harmonics) an int in [1,
-/// trunc(R/f · 0.5) · periods] — N the record's samples, R rec+0x228, f
-/// the network frequency; the first failure is MFC's message and the
-/// dialog stays (AFX_IDP_PARSE_INT / AFX_IDP_PARSE_INT_RANGE).
+/// trunc(R/f · 0.5) · periods] — N the record's samples, R its sample rate, f
+/// the network frequency; the first failure shows its message
+/// (`diag-error-int` / `diag-error-int-range`) and the dialog stays.
 #[cfg(test)]
 pub fn freq_dialog_exchange(periods: &str, harmonics: &str, n: usize, r: f64, f: f64) -> Result<(usize, usize), String> {
     freq_exchange_field(periods, harmonics, n, r, f).map_err(|e| e.1)
@@ -200,7 +198,7 @@ const AXES: Color32 = Color32::from_rgb(150, 150, 150);
 const SCROLL_W: f32 = 16.0;
 
 /// The plane windows' scroll bars at the system DPI: the system metric less the pixel the plane's own edge
-/// takes (SM_CXVSCROLL 17 / 21 / 26 / 30 / 34, the bars on a clone 16 / 20 / 25 px at 100 / 125 / 150 % and one
+/// takes (SM_CXVSCROLL 17 / 21 / 26 / 30 / 34, the bars 16 / 20 / 25 px at 100 / 125 / 150 % and one
 /// less than the metric beyond): not the 100 % width scaled (24 at 150 %).
 pub(crate) fn scroll_w() -> f32 {
     // One rule with the lanes' (MulDiv(17, dpi, 96)): less the plane's own edge pixel.
@@ -234,7 +232,7 @@ thread_local! {
 /// Run `f` with R's place on the canvas, which is then the whole sheet (a
 /// real print of the vector and frequency pages): the painter gets R as its
 /// rect in the page DC and sets no clip, so what it paints past R — the
-/// vector legend, the frequency separators — runs onto the page (clone, #191).
+/// vector legend, the frequency separators — runs onto the page (#191).
 pub fn with_print_rect<R>(r: Option<Rect>, f: impl FnOnce() -> R) -> R {
     let old = PRINT_R.with(|c| c.replace(r));
     let out = f();
@@ -265,15 +263,14 @@ fn print_s() -> Option<f32> {
 }
 
 /// The print look's scale: the painters pick their print pens and the
-/// frequency page layout by s ≠ 1, not by printing (`0x490495`,
-/// `0x439486`, `0x46f63b` test `s == 1`) — a printer under 192 dpi gets
-/// the screen look.
+/// frequency page layout by s ≠ 1, not by printing (each tests
+/// `s == 1`) — a printer under 192 dpi gets the screen look.
 fn print_look() -> Option<f32> {
     print_s().filter(|&s| s != 1.0)
 }
 
 /// A length given at 100 % on the screen, at the display scale (#155): `dpi::s`, whole pixels. On paper it is `v`
-/// itself: the print arms never read the display scale (their sizes are the original's, in points).
+/// itself: the print arms never read the display scale (their sizes are fixed, in points).
 fn ds(v: f32) -> f32 {
     if print_s().is_some() {
         v
@@ -302,7 +299,7 @@ fn dpx(v: f32) -> f32 {
 }
 
 /// The plane's top rows under the pane's splitter strip (1 px hairline + `dpi::s(5)` in `views.rs`): `s(5)` on screen
-/// (`ds(5)`), the original's 5 device pixels on paper.
+/// (`ds(5)`), 5 device pixels on paper.
 fn splitter_rows() -> f32 {
     match print_s() {
         Some(s) => 5.0 / s,
@@ -353,8 +350,8 @@ pub(crate) fn fit_num(v: f64, step: f64) -> String {
 }
 
 /// A channel of the active document as the diagrams list it: analog
-/// channels then computed ones (our computed channels stand for the
-/// original's appended analog channels).
+/// channels then computed ones (the computed channels list as analog
+/// channels appended after the file's).
 struct DChan {
     name: String,
     unit: String,
@@ -368,7 +365,7 @@ struct DChan {
 }
 
 /// The analog-kind records in vector order (a pasted digital channel is
-/// kind 1, past `doc+0x1d8`, L9.188).
+/// kind 1, after the analog ones).
 fn doc_chans(d: &Doc) -> Vec<DChan> {
     d.kind0_order()
         .into_iter()
@@ -473,7 +470,7 @@ struct Locus {
     pts: Vec<[f64; 2]>,
     c1: [f64; 2],
     c2: [f64; 2],
-    /// Gets the cursor "+" marks (not an R/X pair, `0x43a880`).
+    /// Gets the cursor "+" marks (not an R/X pair).
     markers: bool,
     /// A differential pair's units, (Iдиф, Iторм): its table shows each
     /// value in its own channel's unit.
@@ -503,9 +500,9 @@ pub(crate) fn freq_magnitude(samples: &[f64], pos: usize, n: usize, periods: usi
 pub(crate) fn freq_bins(d: &Doc, samples: &[f64], who: Option<ChanKey>, own_rate: f64, pos: usize, periods: usize, k_max: usize) -> Vec<f64> {
     let mine = match who {
         Some(ChanKey::Analog(i)) => fvb_core::freqcorr::of(&d.osc).and_then(|cr| cr.for_chan(i)).map(|c| c.at_rate(own_rate)),
-        // A formula channel is an analog record like the others: `0x426510`
-        // reads the record's selected frequency channel for it too (not its
-        // own `ch+0x50`), unless it is that channel itself.
+        // A formula channel is an analog record like the others: the correction
+        // reads the record's selected frequency channel for it too (not a
+        // frequency channel of its own), unless it is that channel itself.
         Some(ChanKey::Computed(j)) => d.computed_corr(j),
         _ => None,
     };
@@ -513,7 +510,7 @@ pub(crate) fn freq_bins(d: &Doc, samples: &[f64], who: Option<ChanKey>, own_rate
 }
 
 /// The record's frequency correction for pasted lane `j` at its own rate: as
-/// `Doc::reflag_computed` builds it (`0x426510` gates on the record, never on
+/// `Doc::reflag_computed` builds it (gated on the record, never on
 /// the channel's kind; only the selected frequency channel itself is exempt).
 pub(crate) fn pending_corr(d: &Doc, j: usize) -> Option<fvb_core::freqcorr::FreqCorr<'_>> {
     let rate = d.pending_of(j)?.pasted.rate;
@@ -550,7 +547,7 @@ fn diff_scale_range(d: &Doc, between: bool, (k1, k2): (usize, usize)) -> std::op
 }
 
 /// The largest |value| of the enabled differential pairs over `range`
-/// (`0x444391`–`0x44441b`: NaN skipped, 0 past the values).
+/// (NaN skipped, 0 past the values).
 fn diff_scale_max(sh: Shown, range: std::ops::RangeInclusive<usize>) -> f64 {
     let d = sh.d;
     let len = d.osc.sample_count();
@@ -632,8 +629,8 @@ fn plane_loci(sh: Shown, diff: bool, between: bool) -> Vec<Locus> {
         let power = !dg::is_ohm(unit);
         push(c.name.clone(), fvb_core::units::Shown::computed(unit), c.color, power, true, &series);
     }
-    // R/X pairs: instantaneous values (`0x426020`: 0 past the values or
-    // NaN, per coordinate), the Ω scale, the R channel's unit, no marks.
+    // R/X pairs: instantaneous values (as the channel math reads them: 0 past
+    // the values or NaN, per coordinate), the Ω scale, the R channel's unit, no marks.
     for p in sh.rx_pairs().iter().filter(|p| p.on) {
         if let (Some((r, col)), Some((x, _))) = (inst_by_name(d, &p.a), inst_by_name(d, &p.b)) {
             push(p.legend_label(), shown_by_name(d, &p.a), col, false, false, &|k| [inst(&r, k), inst(&x, k)]);
@@ -653,7 +650,7 @@ struct CharDraw {
 }
 
 /// Paint one region: even-odd fill (alpha 50) clipped to the region, then
-/// a 1 px frame (`FrameRgn`): the region's own edge pixels, solid (VM: a
+/// a 1 px frame (`FrameRgn`): the region's own edge pixels, solid (a
 /// shallow edge 1–2 rows of the frame colour, not a thin line).
 fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32>, frame: Color32, clip: Rect) {
     // A vector page (#263): the fill as one even-odd polygon, the edge as closed 1 px lines through the vertices.
@@ -736,7 +733,7 @@ fn dotted(p: &egui::Painter, a: Pos2, b: Pos2, color: Color32, width: f32) {
     p.extend(egui::Shape::dashed_line(&[a, b], stroke(width, color), 2.0, 2.0));
 }
 
-/// GDI's cosmetic PS_DOT over whole pixels (VM: 3 on, 3 off, from the
+/// GDI's cosmetic PS_DOT over whole pixels (3 on, 3 off, from the
 /// figure's first pixel): pixel (x, y) is the square from (x, y).
 fn gdi_dots(p: &egui::Painter, px: &[(i32, i32)], color: Color32) {
     gdi_pixels(p, px, color, true);
@@ -831,8 +828,7 @@ fn circle_pixels(c: (i32, i32), r: i32) -> Vec<(i32, i32)> {
     out
 }
 
-/// A tool button glyph of the pane toolbars (our own line art; the
-/// original's toolbar bitmaps are not redistributed).
+/// A tool button glyph of the pane toolbars (our own line art).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tool {
     Channels,
@@ -1014,7 +1010,7 @@ impl App {
         let mut fire = None;
         // A 24 px strip, flat `window`.
         // At > 100 % its images stretched (`dpi::img`), the buttons and the
-        // strip with them (VM, 150 %: 30 px buttons).
+        // strip with them (150 %: 30 px buttons).
         let side = crate::dpi::img(16.0) + 6.0;
         let bar = egui::SidePanel::right(egui::Id::new(("pane_toolbar", self.insts[pane].uid))).resizable(false).show_separator_line(false).frame(egui::Frame::none()).exact_width(side + 2.0).show_inside(ui, |ui| {
             let r = ui.max_rect();
@@ -1037,7 +1033,7 @@ impl App {
                     ui.painter().px_hline(x, sep.top() + 4.0, stroke(1.0, Color32::WHITE));
                     continue;
                 };
-                // The vector toolbar is enabled with a document (CMDUI 0x48f440).
+                // The vector toolbar is enabled with a document.
                 let enabled = w != Window::Vector || doc;
                 let (rect, resp) = ui.allocate_exact_size(Vec2::splat(side), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
                 let vis = ui.visuals();
@@ -1045,7 +1041,7 @@ impl App {
                 if checked == &Some(true) {
                     crate::ribbon::toolbar_checked(ui.painter(), rect, &crate::theme::palette());
                 } else if resp.hovered() && enabled {
-                    // The ribbon's hot face (VM, the gold gradient).
+                    // The ribbon's hot face (the gold gradient).
                     crate::ribbon::hot_small(ui.painter(), rect, &crate::theme::palette());
                 }
                 let col = if enabled { vis.text_color() } else { vis.weak_text_color() };
@@ -1182,8 +1178,8 @@ impl App {
                 if let Some(sh) = self.shown(pane) {
                     let d = sh.d;
                     let pairs = if diff { sh.dif_pairs().to_vec() } else { sh.rx_pairs().to_vec() };
-                    // Both combos open on their first channel (`0x4216b0`,
-                    // CB_SETCURSEL 0), so «Добавить» is usable at once.
+                    // Both combos open on their first channel
+                    // (CB_SETCURSEL 0), so «Добавить» is usable at once.
                     let first = doc_chans(d).into_iter().next().map(|c| c.name);
                     self.diag.pair_dlg = Some(PairDialog { pane, diff, pairs, a: first.clone(), b: first, sel: None, list_focus: false });
                 }
@@ -1196,8 +1192,8 @@ impl App {
                     Window::Diff => d.dif_pairs.iter_mut().for_each(|p| p.on = on),
                     _ => {
                         // «Показать все» sets the flag on every listed channel
-                        // — the circle's skips one pending a merge (bit 14,
-                        // `0x437150`) —, «Скрыть все» clears it on all.
+                        // — the circle's skips one pending a merge (bit 14) —,
+                        // «Скрыть все» clears it on all.
                         let chans = doc_chans(d);
                         for c in &chans {
                             if !on || listed(w, c) && !(w == Window::Circle && c.pending) {
@@ -1427,7 +1423,7 @@ impl App {
             // Too small to paint, the painter still runs its tail:
             // the differential window's initial
             // push happens on its first paint however small, with this
-            // client's limits (VM, L9.403: a first run at the default frame
+            // client's limits (a first run at the default frame
             // pushes x only).
             if diff && view.initial_pending && print_s().is_none() {
                 let mut rect = client.shrink(ds(6.0));
@@ -1442,8 +1438,8 @@ impl App {
         let cs = self.plane(pane);
         let b = cs.block_idx;
         let mut draws = Vec::new();
-        // The circle splits them by dimension: string 3060
-        // «Ohm» upper-cased (MakeUpper, `0x43897c`), then an exact compare —
+        // The circle splits them by dimension: the unit
+        // «Ohm» upper-cased, then an exact compare —
         // the shipped «OHM» ones go to the Ω extent, any other text
         // (a literal «Ohm» too) to the power one.
         let mut char_ext = [0.0f64; 2];
@@ -1490,8 +1486,7 @@ impl App {
         }
         // Layout: client − 6 px, top + 5 (splitter), bottom − legend (20)
         // or − the readout table when there is room for a 120 px plot (the
-        // 5 and the 120 in device pixels on paper too, `0x43b679` /
-        // `0x43b6b2`).
+        // 5 and the 120 in device pixels on paper too).
         // cy: the "Ay" extent in the pane font —
         // a 13 px cell on screen, ⌊52s/5⌋ device px in print.
         let text_h = match print_s() {
@@ -1548,7 +1543,7 @@ impl App {
             }
         }
         // The frame as four aligned 1 px lines (a stroked rect straddles
-        // its outline and blurs over two pixels; VM: one crisp row). GDI's
+        // its outline and blurs over two pixels; this gives one crisp row). GDI's
         // Rectangle leaves out its right and bottom
         // edges: those lines are a device pixel in.
         let (fr, fb) = (frame.right() - dpx(1.0), frame.bottom() - dpx(1.0));
@@ -1568,12 +1563,12 @@ impl App {
         // A view a zoom rectangle left has a scale that need not be round: its numbers are written to the scale's own
         // precision (`fit_num`), the round views' as `%g` (#424).
         let fitted = view.fit.is_some();
-        // `" R: %g %s%s, %g %s%s"`: the Ω value goes to `0x43d960` with the
-        // unit «Ω», which it never prefixes; the power one with "W"; the
+        // `" R: %g %s%s, %g %s%s"`: the Ω value goes out with the
+        // unit «Ω», which is never prefixed; the power one with "W"; the
         // unit texts are "Ohm" / "W" / "var" as shown.
         // C's `%g` keeps a zero's sign: with no loci (scale 0) the left
-        // edge, −(n·u) − ox·u, is −0 (VM: «R: -0 Ом, -0 Вт» on the left,
-        // «0» on the other three edges, `0x439b3a`–`0x439d7d`).
+        // edge, −(n·u) − ox·u, is −0 («R: -0 Ом, -0 Вт» on the left,
+        // «0» on the other three edges).
         let g_signed = |v: f64, step: f64| {
             if fitted {
                 fit_num(v, step)
@@ -1591,12 +1586,12 @@ impl App {
             // Short: the values alone; the power one keeps its prefixed unit (the prefix can differ between the edges).
             (full, format!(" {}, {} {pb}{}", g_signed(a, sc.upc[0]), g_signed(sb, step), fvb_core::units::localise(ub, &crate::i18n::tr)))
         };
-        // The circle plane's edges in the original's order of operations:
+        // The circle plane's edges, in this order of operations:
         // ±(n·u) − ox·u across, oy·u ± n·u up and down.
         let cedge = |s: usize, sign: f64| sign * (f64::from(nx) * sc.upc[s]) - oc[0] * sc.upc[s];
         let cedge_y = |s: usize, sign: f64| oc[1] * sc.upc[s] + sign * (f64::from(ny) * sc.upc[s]);
-        // The differential plane: strings 163 « Iторм: %g %s%s» (left /
-        // right) and 161 « Iдиф: %g %s%s» (top / bottom), unit string 162
+        // The differential plane: `diag-axis-value` with `diag-axis-restraint` (left /
+        // right) and `diag-axis-diff` (top / bottom), the unit
         // «ном», never prefixed.
         let fmt1 = |axis: &str, a: f64| {
             let value = if fitted { fit_num(a, sc.upc[0]) } else { fvb_core::views::fmt_g(a) };
@@ -1668,7 +1663,7 @@ impl App {
                 EdgeFit::Hidden => {}
             }
         }
-        // Painted in the original's order: right, left, top, bottom, then the scale box and its value.
+        // Painted in this order: right, left, top, bottom, then the scale box and its value.
         for (k, (((full, short), _, align), fit)) in labels.iter().zip(fits).enumerate() {
             match fit {
                 EdgeFit::Full => opaque(place(k, full), *align, full),
@@ -1706,7 +1701,7 @@ impl App {
                     .flatten();
                 let (d_op, d_rs) = fine.as_ref().map_or((&d.op, &d.rs), |g| (&g.operate.shapes, &g.reset.shapes));
                 // Polygon's whole-pixel points: the scaled offsets
-                // truncated (VM: the slopes' pixels as the original's).
+                // truncated (so the slopes fall on the same pixels as GDI's).
                 let rings = |shapes: &[Shape]| -> Vec<Vec<Vec<[f32; 2]>>> {
                     shapes
                         .iter()
@@ -1727,7 +1722,7 @@ impl App {
         // Loci: the channels' polylines, then their "+" at
         // cursor 1 (200, 0, 0) and cursor 2 (0, 0, 200), then the R/X
         // pairs' polylines.
-        // (`0x4457ea` / `0x445831` for the differential plane: the same.)
+        // (The same for the differential plane.)
         let (red, blue) = (Color32::from_rgb(200, 0, 0), Color32::from_rgb(0, 0, 200));
         let ordered = loci.iter().filter(|l| l.markers).map(|l| (l, false)).chain(loci.iter().filter(|l| l.markers).map(|l| (l, true))).chain(loci.iter().filter(|l| !l.markers).map(|l| (l, false)));
         for (l, marks) in ordered {
@@ -1792,16 +1787,16 @@ impl App {
             }
         }
         // Scroll bars.
-        // The pan limits: the original's, and past z = 1 as far as the unzoomed view (no bars, z = 1) could show.
+        // The pan limits: the plain ones, and past z = 1 as far as the unzoomed view (no bars, z = 1) could show.
         let unzoomed = {
             let (r1, p1, _) = layout(full);
             dg::Unzoomed::of(r1.width() as i32, r1.height() as i32, p1, max, ps)
         };
         let lim = dg::pan_limits(view.z, pan, &sc, Some(unzoomed));
         if let Some((page, m)) = sb {
-            // Where the bars meet the window paints its (240) gray square, 16 × 16 at 100 % (clone, #280).
+            // Where the bars meet the window paints its (240) gray square, 16 × 16 at 100 % (#280).
             painter.rect_filled(Rect::from_min_max(client.max, full.max), 0.0, crate::theme::SCROLL_TRACK);
-            // ... and the last pixel of the view's white corner, up and left of it, is the same gray (clone, #312; unmeasured at other scales).
+            // ... and the last pixel of the view's white corner, up and left of it, is the same gray (#312; unmeasured at other scales).
             painter.rect_filled(Rect::from_min_size(client.max - Vec2::splat(1.0), Vec2::splat(1.0)), 0.0, crate::theme::SCROLL_TRACK);
             let hb = Rect::from_min_max(Pos2::new(full.left(), client.bottom()), Pos2::new(client.right(), full.bottom()));
             let vb = Rect::from_min_max(Pos2::new(client.right(), full.top()), Pos2::new(full.right(), client.bottom()));
@@ -1906,7 +1901,7 @@ impl App {
             ui.data_mut(|d| d.insert_temp(drag_id, st));
         }
         // The differential window's initial view, once after its first paint.
-        // The initial push (`0x445e00` tail, `0x44612d`–`0x44619e`) has no
+        // The initial push has no
         // print test: a print consumes it too, after its page is drawn, with
         // the limits from the live window's client.
         let printing = print_s().is_some();
@@ -1944,7 +1939,7 @@ impl App {
         let Some(sh) = self.shown(pane) else { return };
         let d = sh.d;
         let k = sh.k.0;
-        // The table's value cells stay empty until В1 has been placed (VM:
+        // The table's value cells stay empty until В1 has been placed (so
         // a record just opened, also after a quick-analysis run, shows the
         // rows with empty cells; a click, the 32813 toggle or the keys
         // place it and the values stay when it is hidden again).
@@ -2049,7 +2044,7 @@ impl App {
         } else {
             // The legend: one centred row (from x = m when it does not fit).
             let total: f32 = shown.iter().map(|c| measure(&c.0).x + 2.0 * m + sq).sum();
-            // (On a real print the origin is the page's: the DC's, `0x490d4b`.)
+            // (On a real print the origin is the page's: the DC's.)
             let real_print = PRINT_PAGE.with(std::cell::Cell::get).is_some();
             let origin = if real_print { avail.left() } else { full.left() };
             let mut x = dg::vector_legend_x(full.left(), origin, full.width(), total, m);
@@ -2074,7 +2069,7 @@ impl App {
             Some(s) => {
                 painter.line_segment([a, b], dev_pen(s / 3.0, Color32::from_rgb(100, 100, 100)));
             }
-            // GDI's dotted pen (VM: one pixel column, 3 on, 3 off).
+            // GDI's dotted pen (one pixel column, 3 on, 3 off).
             None if crate::scene::vector() => dots_line(&painter, (a.x as i32, a.y as i32), (b.x as i32, b.y as i32), FRAME),
             None => gdi_dots(&painter, &line_pixels((a.x as i32, a.y as i32), (b.x as i32, b.y as i32)), FRAME),
         };
@@ -2086,7 +2081,7 @@ impl App {
             } else if crate::scene::vector() {
                 circle_line(&painter, (c.x as i32, c.y as i32), rr as i32, if j == nc { AXES } else { FRAME }, j != nc);
             } else if j == nc {
-                // Ellipse's box (VM: 2070…2523 about 2297).
+                // Ellipse's box (2070…2523 about 2297 for a 227 px ring).
                 gdi_pixels(&painter, &circle_pixels((c.x as i32, c.y as i32), rr as i32), AXES, false);
             } else {
                 gdi_dots(&painter, &circle_pixels((c.x as i32, c.y as i32), rr as i32), FRAME);
@@ -2098,7 +2093,7 @@ impl App {
             inner(c, Pos2::new(rhu(c.x + r * a.cos()), rhu(c.y + r * a.sin())));
         }
         // 0° up, 180° down, 90° left, −90° right — inside the circle (the
-        // offsets in device pixels on paper too, `0x491bfc`–`0x491c55`).
+        // offsets in device pixels on paper too).
         let lbl = |deg: &str, rad: &str| if radians { rad.to_string() } else { deg.to_string() };
         painter.text(Pos2::new(c.x + dpx(2.0), c.y - r), egui::Align2::LEFT_TOP, lbl("0º", "0"), font(), ink);
         painter.text(Pos2::new(c.x, c.y + r - dpx(2.0)), egui::Align2::LEFT_BOTTOM, lbl("180º", "π"), font(), ink);
@@ -2161,7 +2156,7 @@ impl App {
         // Only the diagram's own flag counts, not the lane's
         // visibility on the oscillogram.
         // Formula channels too, after the file's, in vector order
-        // (`0x46fb1c` walks the whole vector by bit 1, L9.188).
+        // (the whole vector is walked by bit 1).
         struct FreqChan<'a> {
             name: &'a str,
             color: Color32,
@@ -2177,11 +2172,11 @@ impl App {
             .filter(|i| sh.analog(*i))
             .map(|i| FreqChan { name: &d.osc.analog[i].id, color: d.chans[i].color, samples: d.shown_samples(i), file: Some(ChanKey::Analog(i)), own_rate: d.osc.analog[i].own_rate, pend: None })
             .chain(d.computed.iter().enumerate().filter(|(j, _)| sh.computed(*j) && !d.pending_digital(*j)).map(|(j, c)| match d.pending_of(j) {
-                // A pasted analog lane too (`0x46fb1c` tests bit 1 only; clone,
+                // A pasted analog lane too (only bit 1 is tested;
                 // #133): the spectrum at the record's cursor index over the
                 // lane's own samples, its own rate's period.
                 Some(p) => FreqChan { name: &c.name, color: c.color, samples: &c.pending_own, file: None, own_rate: p.pasted.rate, pend: Some(j) },
-                // A formula channel: the record's frequency correction too (`0x426510`, #42).
+                // A formula channel: the record's frequency correction too (#42).
                 None => FreqChan { name: &c.name, color: c.color, samples: &c.samples, file: Some(ChanKey::Computed(j)), own_rate: c.own_rate, pend: None },
             }))
             .collect();
@@ -2229,7 +2224,7 @@ impl App {
             let (row_top, yb) = (g.top + r * tl.row_h, tl.row_bottom(&g, r));
             let samples = ch.samples;
             let n = d.osc.period_of(ch.own_rate).max(2);
-            // The spectrum and the norm sum the samples as `0x426020` returns them (times k, each one).
+            // The spectrum and the norm sum the samples as the channel math reads them (times k, each one).
             let sp: Vec<f64> = match ch.pend {
                 Some(j) => pending_bins(d, j, pos, periods, k_max.max(periods)),
                 None => freq_bins(d, samples, ch.file, ch.own_rate, pos, periods, k_max.max(periods)),
@@ -2260,7 +2255,7 @@ impl App {
                     let bar = Rect::from_min_max(pt(bl, top_dev), pt(bl + tl.bar, bottom_dev));
                     // A bar with no height: GDI's Rectangle draws nothing under a
                     // 1-pixel pen and, under a wider one, a single line of the pen's
-                    // width centred on the edge (the baseline then covers its middle) (`0x470488`; clone, #158).
+                    // width centred on the edge (the baseline then covers its middle) (#158).
                     // A box one row tall is the same line: the path runs to `bottom - 1`, on the top row (#238). Under
                     // the 1-pixel pen (s = 1) it is still a box: GradientFill fills its row and the pen draws it.
                     if dg::is_flat_bar(si, bottom_dev - top_dev) {
@@ -2512,7 +2507,7 @@ impl App {
         }
     }
 
-    /// OK of DIALOG 353: the exchange as read, or the message with the
+    /// OK of DIALOG 353: the fields' values taken, or the message with the
     /// dialog kept.
     pub(crate) fn apply_freq_dialog(&mut self, mut dlg: FreqDialog) {
         let (n, r, f) = self.active_doc().map_or((usize::MAX, 0.0, 50.0), |d| (d.osc.sample_count(), d.osc.rate_r, d.osc.line_freq));
@@ -2530,7 +2525,7 @@ impl App {
     }
 }
 
-/// The legend strip (`0x438210` circle, `0x443b90` differential): below
+/// The legend strip (circle and differential): below
 /// the plot's bottom b (raised by 20m by the caller), a row centred by a
 /// signed halving and never clamped (a wide row overflows both sides); per
 /// item a Rectangle with a black pen of width m in the item's colour from
@@ -2586,7 +2581,7 @@ fn circle_cells(l: &Locus, mode: u8) -> [String; 2] {
         let cell = |v: f64, u: &fvb_core::units::Shown| {
             let (s, unit) = fvb_core::views::si_scaled(v, u, &crate::i18n::tr);
             if v == 0.0 {
-                // VM: «0.0» alone, no unit.
+                // «0.0» alone, no unit.
                 "0.0".to_string()
             } else {
                 format!("{s:.3} {unit}")
@@ -2674,7 +2669,7 @@ fn circle_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, cy: f32, loci: &[L
 }
 
 /// The readout table: the circle diagram's and the
-/// differential diagram's (`0x446460`, rows «Iдиф Iторм», a value column
+/// differential diagram's (rows «Iдиф Iторм», a value column
 /// each) share the layout, [`circle_table`].
 fn readout_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, text_h: f32, loci: &[Locus], mode: u8, diff: bool) {
     // The differential one is on / off with both value columns ruled.
@@ -2685,13 +2680,13 @@ fn readout_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, text_h: f32, loci
 /// the track steps ±100, the thumb drags, and under the pointer the bar shows
 /// its arrows (the lanes' bar, `lanes::scrollbar`) and a right-click opens the
 /// system's scroll-bar menu: «Scroll Here» (the thumb centred on the click),
-/// the ends (the handlers `0x437f00` / `0x437ff0` take SB_TOP / SB_BOTTOM's nPos,
-/// 0, both ways: both go to 0; clone), the pages and lines (±100 as a click on
+/// the ends (SB_TOP / SB_BOTTOM are taken with their nPos,
+/// 0, both ways: both go to 0), the pages and lines (±100 as a click on
 /// the track). Returns a new position.
 fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i32, m: i32, id: impl std::hash::Hash) -> Option<i32> {
     let resp = ui.interact(track, egui::Id::new(id), egui::Sense::click_and_drag());
     let p = ui.painter();
-    // Windows 11's bar as the view's (VM, #187): a (240) track whose arrows
+    // Windows 11's bar as the view's (#187): a (240) track whose arrows
     // are hidden until the pointer is over it (their room kept at both ends),
     // the thumb a 2 px (133) line along the middle, 6 px and rounded under the
     // pointer.
@@ -2702,9 +2697,9 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
     let (lo, len) = (arrow, (full - 2.0 * arrow).max(1.0));
     let thumb_len = (len * page as f32 / 10000.0).max(8.0).min(len);
     let free = (len - thumb_len).max(1.0);
-    // The position runs to M + 1 (clone: a drag to the end reads 7038 of 10000 - 2963); the thumb sits at the end from M on.
+    // The position runs to M + 1 (a drag to the end reads 7038 of 10000 - 2963); the thumb sits at the end from M on.
     let pos = pos.clamp(0, m.max(0) + 1);
-    // The thumb's place is the whole pixel below (clone: ten steps of the original's thumb, whose first BODY rows were
+    // The thumb's place is the whole pixel below (ten steps of a system thumb, whose first BODY rows were
     // 535, 538, 540 ... 554, where rounding gave 536 ... 549; the thumb's own first row, the paler end, is the one
     // above: 534, 537 ...).
     let start = lo + (free * pos.min(m.max(0)) as f32 / m.max(1) as f32).floor();
@@ -2715,8 +2710,8 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
     let w = if hot { 6.0 } else { 2.0 };
     let mid = (thick - w) / 2.0;
     // The thumb is the whole part of its exact length, from the whole pixel of its place, the first and the last of
-    // its rows the rounded ends (clone, #312: rows 534 to 594, 61 of them, where ours drew 535 to 594.9); an idle
-    // thumb's ends are the paler (147) rows.
+    // its rows the rounded ends (#312: rows 534 to 594, 61 of them, where an earlier version drew 535 to 594.9); an
+    // idle thumb's ends are the paler (147) rows.
     let shown = thumb_len.floor();
     let thumb = if horizontal {
         Rect::from_min_size(Pos2::new(track.left() + start, track.top() + mid.floor()), Vec2::new(shown, w))
@@ -2750,7 +2745,7 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
             _ => None,
         };
     }
-    // The thumb drags only when the press began on it (clone: a press on the track pages and is not a drag,
+    // The thumb drags only when the press began on it (a press on the track pages and is not a drag,
     // however the pointer then moves).
     let grab_id = resp.id.with("grab");
     if resp.drag_started() {
@@ -2763,7 +2758,7 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
         return Some(v.clamp(0, m.max(0) + 1));
     }
     // The arrows and the track act on the press (the position ±100) and then repeat while the button is held
-    // (#282; clone: the first repeat 0.4 s after the press, then every 0.0625 s, the system's 0.4 s and 0.05 s
+    // (#282: the first repeat 0.4 s after the press, then every 0.0625 s, the system's 0.4 s and 0.05 s
     // on its 15.6 ms timer; the track stops once the thumb reaches the pointer).
     let rep_id = resp.id.with("repeat");
     let now = ui.input(|i| i.time);
@@ -2800,7 +2795,7 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
         // is off the part a quick look again.
         let wake = |at: f64| std::time::Duration::from_secs_f64((at - now).max(0.001));
         // Only while the pointer is on that arrow, or on the track beyond the thumb: a system bar pauses a held
-        // arrow or track when the pointer slides off it (clone: a pointer moved off the arrow in 0.1 s gave no repeat).
+        // arrow or track when the pointer slides off it (a pointer moved off the arrow in 0.1 s gives no repeat).
         let still = resp.interact_pointer_pos().is_some_and(|q| track.contains(q) && part_at(q) == part);
         if !still {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(15));
@@ -2855,7 +2850,7 @@ fn vector_header_off(painter: &egui::Painter, full: Rect, scales: [f64; 2]) -> f
 
 /// The vector header's text font: on paper the em of Inter for the page font's
 /// cell height ⌊52·s/5⌋: cell / 1.21 (Inter's ascent + descent
-/// over its em, `dpi::inter_line_em`; the original's Arial had 1.1172), in
+/// over its em, `dpi::inter_line_em`; Arial's is 1.1172), in
 /// points here, so a line of text is as high as the cell the header's rows
 /// (`header_cy`) are laid out on. On screen the diagram font.
 fn header_font(print: Option<f32>) -> FontId {
@@ -2866,12 +2861,12 @@ fn header_font(print: Option<f32>) -> FontId {
 }
 
 /// The header's text height cy ("Ay" measured with GetTextExtentPoint32 in
-/// the DC's font, `0x49149c`…`0x49174d`). Read in the binary: the page's font
+/// the DC's font): the page's font
 /// is Arial, weight 400, created with a positive lfHeight (a cell height) of
 /// ⌊52·s/5⌋, and the box's rows are ⌊3·cy/2⌋. The
-/// extent's height is GDI's text height of that font, which the binary does
-/// not hold: the VM gave 61 px at s = 6 (cell 62, rows of 91 px), one under
-/// the cell height, so `⌊52·s/5⌋ − 1` here (INFERRED for other s) in points;
+/// extent's height is GDI's text height of that font, measured on
+/// Windows as 61 px at s = 6 (cell 62, rows of 91 px), one under
+/// the cell height, so `⌊52·s/5⌋ − 1` here (assumed for other s) in points;
 /// on screen the measured height.
 fn header_cy(print: Option<f32>, measured: f32) -> f32 {
     match print {
@@ -3184,7 +3179,7 @@ mod tests {
     }
 
     /// #115: the frequency diagram's painter prints the fundamental bar's label as «100» in «% of the
-    /// fundamental» mode, also where the original's `(v·100)/v` lands one bit under 100 and prints «100.0».
+    /// fundamental» mode, also where a plain `(v·100)/v` lands one bit under 100 and would print «100.0».
     #[test]
     fn the_fundamentals_percent_label_is_painted_100() {
         let mut app = App::new();
@@ -3193,7 +3188,7 @@ mod tests {
         app.insts[PaneId::FREQUENCY].opts.freq_use_rms = false;
         let periods = app.insts[PaneId::FREQUENCY].opts.freq_periods.max(1);
         let k_max = app.insts[PaneId::FREQUENCY].opts.freq_harmonics;
-        // A channel and a cursor position where the original's label would read «100.0».
+        // A channel and a cursor position where a plain `(v·100)/v` label would read «100.0».
         let (i, pos) = {
             let d = app.active_doc().unwrap();
             let n = d.osc.samples_per_cycle().max(2);
@@ -3219,8 +3214,8 @@ mod tests {
     }
 
     /// A pasted analog lane with the pane's bit is drawn on the frequency
-    /// diagram like any other channel (clone, #133: `0x46fb1c` tests bit 1
-    /// and nothing else): its legend entry and its bars.
+    /// diagram like any other channel (#133: only bit 1 is tested): its
+    /// legend entry and its bars.
     #[test]
     fn a_pasted_analog_lane_is_drawn_on_the_frequency_diagram() {
         let mut app = App::new();
@@ -3253,7 +3248,7 @@ mod tests {
     }
 
     /// A pasted lane at its own rate on the frequency diagram takes the
-    /// record's frequency correction at that rate (`0x426510` gates on the
+    /// record's frequency correction at that rate (gated on the
     /// record: one segment, a frequency channel selected, not this one; no
     /// test of the channel's kind) and its own rate's window.
     #[test]
@@ -3348,7 +3343,7 @@ mod tests {
 
     #[test]
     fn the_vector_grid_lies_on_gdis_pixels() {
-        // VM: the 227 px ring about pixel (2297, 802) spans 2070…2523 and
+        // GDI's 227 px ring about pixel (2297, 802) spans 2070…2523 and
         // 575…1028; a spoke starts on the centre and leaves out its end.
         let ring = super::circle_pixels((2297, 802), 227);
         let xs = ring.iter().map(|p| p.0);
@@ -3361,7 +3356,7 @@ mod tests {
 
     #[test]
     fn a_circles_box_leaves_out_its_right_and_bottom_edges() {
-        // VM: «Защита генераторов (с 2025 г.в.)» on an 8-cell plane
+        // «Защита генераторов (с 2025 г.в.)» on an 8-cell plane
         // reads X ±64, an 8 Ом cell: its largest circle's `Ellipse` box
         // reaches 65 on the right, which GDI leaves out of the path.
         let mut h = H::new(PaneId::CIRCLE);
@@ -3375,9 +3370,9 @@ mod tests {
 
     #[test]
     fn the_shipped_ohm_characteristics_take_the_impedance_scale() {
-        // VM: «Защита генераторов» on the circle plane, no loci: the
-        // edges read ±66 Ом and 0 Вт, the circles drawn (`0x4387d0`
-        // upper-cases «Ohm» before its exact compare with «OHM»).
+        // «Защита генераторов» on the circle plane, no loci: the
+        // edges read ±66 Ом and 0 Вт, the circles drawn («Ohm» is
+        // upper-cased before its exact compare with «OHM»).
         let mut h = H::new(PaneId::CIRCLE);
         let b = h.app.plane(PaneId::CIRCLE).library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the block");
         h.app.plane_mut(PaneId::CIRCLE).block_idx = b;
@@ -3885,7 +3880,7 @@ mod tests {
         let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1.0), modifiers: Default::default() };
         h.frame(vec![egui::Event::PointerMoved(at), ev], Default::default());
         h.frame(vec![], Default::default());
-        assert_eq!(h.app.insts[PaneId::CIRCLE].view.oy, 2, "posted on to the plane (`0x436220`)");
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view.oy, 2, "posted on to the plane");
     }
 
     #[test]
@@ -3907,7 +3902,7 @@ mod tests {
     }
 
     #[test]
-    fn right_click_opens_the_original_menus() {
+    fn right_click_opens_the_diagram_menus() {
         let mut h = H::new(PaneId::CIRCLE);
         let at = h.plane_point();
         h.right_click(at);
@@ -4002,7 +3997,7 @@ mod tests {
     /// raised to N and capped at the sample count; points past the values
     /// or non-finite are the origin; R/X pairs get no cursor marks.
     #[test]
-    fn circle_range_and_points_as_read() {
+    fn circle_range_and_points_follow_n_and_the_sample_count() {
         let mut h = H::new(PaneId::CIRCLE);
         let d = h.app.active_doc_mut().unwrap();
         let (len, n) = (d.osc.sample_count(), d.osc.samples_per_cycle());
@@ -4026,8 +4021,8 @@ mod tests {
     }
 
     /// A «P» record shown «Вторичные» is drawn in secondary values on the
-    /// diagrams too: the phasor cache and `0x426020` carry k — and the
-    /// original reads every sample through it before it sums (#60), so the
+    /// diagrams too: the phasor cache and the channel math carry k — and
+    /// every sample is read through it before it is summed (#60), so the
     /// phasor, the RMS, the first harmonic and the spectrum are sums of
     /// `x·k`, not `k` times a sum of `x` (the two differ in the last bits).
     #[test]
@@ -4074,7 +4069,7 @@ mod tests {
         assert_eq!(d.shown_k(0), 1.0, "ADC codes are taken as is");
     }
 
-    /// With «Удалить постоянную» the accessor `0x426020` returns `x·k − dc·k` (negated by «Инвертировать»),
+    /// With «Удалить постоянную» the accessor returns `x·k − dc·k` (negated by «Инвертировать»),
     /// not `(x − dc)·k`: the sums read the former.
     #[test]
     fn remove_dc_follows_the_accessors_order() {
@@ -4127,9 +4122,9 @@ mod tests {
         assert!(!h.app.diag.freq_dlg.as_ref().unwrap().radios_on);
     }
 
-    /// `0x46ee70`'s checks: MFC's int parse, then the two ranges.
+    /// The frequency dialog's checks: an MFC-style int parse, then the two ranges.
     #[test]
-    fn frequency_dialog_exchange_as_read() {
+    fn frequency_dialog_exchange_checks_both_fields() {
         assert_eq!(freq_dialog_exchange(" 3 ", "+30", 1000, 1000.0, 50.0), Ok((3, 30)));
         assert_eq!(freq_dialog_exchange("2.5", "1", 1000, 1000.0, 50.0), Ok((2, 1)), "scanf %d stops at the point");
         assert_eq!(freq_dialog_exchange(".5", "1", 1000, 1000.0, 50.0), Err("Введіть ціле число.".into()));
@@ -4189,7 +4184,7 @@ mod tests {
         assert!((d.osc.analog[1].samples[1] - 1000.0 * raw.analog[1].samples[1]).abs() < 1e-6);
     }
 
-    /// #141 (clone, a zoomed differential plane): the plane windows' scroll bars are 16 / 20 / 25 px at 100 /
+    /// #141 (a zoomed differential plane): the plane windows' scroll bars are 16 / 20 / 25 px at 100 /
     /// 125 / 150 % — the system metric less one (the lanes' are 17 / 21 / 26), not the 100 % width scaled.
     #[test]
     fn the_plane_scroll_bars_follow_the_system_metric() {
@@ -4388,7 +4383,7 @@ mod tests {
         got
     }
 
-    /// #282 (clone: 3 s on a plane's bar, its position logged): an arrow or the track acts at once on the
+    /// #282: an arrow or the track acts at once on the
     /// press, not on the release, and repeats while the button stays down, the first time 0.4 s after the press
     /// and then every 62.5 ms (the system's 50 ms on a 15.6 ms timer).
     #[test]
@@ -4411,7 +4406,7 @@ mod tests {
         }
     }
 
-    /// #314 (clone, the software runner draws about 7 frames a second): a slow frame does not lose the repeats that
+    /// #314 (the software runner draws about 7 frames a second): a slow frame does not lose the repeats that
     /// fell due in it; the position after 1.5 s of a held arrow is the same at 7 frames a second as at 250.
     #[test]
     fn a_held_plane_scroll_bars_arrow_keeps_its_cadence_on_slow_frames() {
@@ -4429,7 +4424,7 @@ mod tests {
     }
 
     /// A stall (one frame of 3 s) takes at most SCROLL_REPEAT_MAX repeats on an arrow, and on the track stops with the
-    /// thumb under the pointer, as a single step does (the original's coalesced timer takes one step after a stall).
+    /// thumb under the pointer, as a single step does (a coalesced system timer takes one step after a stall).
     #[test]
     fn a_long_frame_does_not_run_a_held_plane_scroll_bar_past_its_cap_or_the_pointer() {
         for along in [295.0, 250.0] {
@@ -4479,7 +4474,8 @@ mod tests {
     }
 
     /// #279: the thumb's first row is the pixel below the position's exact place, not the nearest (ten
-    /// steps of the original's thumb on a zoomed plane, its first body rows (the thumb's own first row, the paler end, is one above): 535, 538, 540, 542, 544, 546, 548, 550, 552, 554).
+    /// steps of a system thumb on a zoomed plane, its first body rows (the thumb's own first row, the paler end, is
+    /// one above): 535, 538, 540, 542, 544, 546, 548, 550, 552, 554).
     #[test]
     fn a_plane_scroll_bars_thumb_starts_on_the_whole_pixel_below() {
         for (pos, row) in [(3500, 209.0), (3800, 217.0), (4700, 241.0)] {
@@ -4501,7 +4497,7 @@ mod tests {
     /// #312: a plane bar's thumb, idle or under the pointer, is as many rows as the whole part of its exact
     /// length, the first row the whole pixel below its place and the first and last of them the thumb's rounded
     /// ends (a 241 px bar, 209 between the arrows, a page of 2963 of 7036 + 2963: 61 rows, from 534 to 594 where
-    /// ours drew 535 to 594).
+    /// an earlier version drew 535 to 594).
     #[test]
     fn a_plane_scroll_bars_thumb_is_the_floor_of_its_length_from_the_floor_of_its_place() {
         let track = Rect::from_min_size(Pos2::new(1235.0, 445.0), Vec2::new(16.0, 241.0));
@@ -4564,7 +4560,7 @@ mod tests {
         assert_eq!(down, None, "the popup has the press");
     }
 
-    /// #296 review (clone: the pointer slid off a held arrow before its first repeat: one step only): a held arrow
+    /// #296 review (the pointer slid off a held arrow before its first repeat: one step only): a held arrow
     /// or track repeats only while the pointer is on it.
     #[test]
     fn a_held_plane_scroll_bar_arrow_pauses_when_the_pointer_leaves_it() {
@@ -4579,7 +4575,7 @@ mod tests {
         assert!(!hold(&mut bar, 0.3).is_empty(), "back on it: it goes on");
     }
 
-    /// #296 follow-up (clone: a drag to the end leaves the original's position at 7038 = M + 1 of 10000 - 2963):
+    /// #296 follow-up (a drag to the end leaves the position at 7038 = M + 1 of 10000 - 2963):
     /// a drag past the end reaches M + 1.
     #[test]
     fn dragging_a_plane_scroll_bars_thumb_to_the_end_reaches_m_plus_one() {

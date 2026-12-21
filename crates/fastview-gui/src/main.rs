@@ -1,4 +1,4 @@
-//! CASTOR — COMTRADE Analysis & Synthesis Tool for Oscillogram Records, a cross-platform reconstruction of a Windows viewer for fault records,
+//! CASTOR — COMTRADE Analysis & Synthesis Tool for Oscillogram Records, a cross-platform viewer for fault records,
 //! the relay-protection oscillogram/characteristic analysis tool. Office-2007
 //! ribbon shell, MDI documents and a lane-based oscillogram view. Builds and runs
 //! on Linux, Windows and macOS.
@@ -7,6 +7,8 @@
 
 mod app;
 mod appmenu;
+#[cfg(test)]
+mod banned_words;
 mod chandlg;
 mod colordlg;
 mod chansel;
@@ -81,27 +83,27 @@ use eframe::egui;
 
 /// The frame's minimum tracking size (CMainFrame::OnGetMinMaxInfo
 /// 866 × 500, always, after MFC's base handler) is the window
-/// rect with Windows 11's invisible borders; what shows of it (VM, by a
-/// drag of an edge) is 852 × 493 — ours, with no system frame, as its
-/// client. Physical pixels: the original is system-DPI aware.
+/// rect with Windows 11's invisible borders; what shows of it (measured by a
+/// drag of an edge) is 852 × 493 — CASTOR's window, with no system frame,
+/// has that as its client. Physical pixels: the frame's chrome is laid out at the system DPI.
 #[cfg(test)]
 const MIN_VISIBLE: [f32; 2] = [852.0, 493.0];
 
 /// The frame's minimum client at a system dpi: the minimum tracking rect 866 × 500 (physical pixels at every scale)
 /// less the sizing border (`WinMetrics::border()`: 8 / 9 / 11 / 12 / 13 px at 100 / 125 / 150 / 175 / 200 %) on each
-/// side and below, which is what the original lays its views out in; the caption row is the ribbon's, so none
+/// side and below, which is the area the views are laid out in; the caption row is the ribbon's, so none
 /// above (#176).
 fn min_client_at(dpi: u32) -> [f32; 2] {
     let b = oscgeom::WinMetrics::at(dpi).border();
     [MIN_TRACK_W - 2.0 * b, MIN_TRACK_H - b]
 }
 
-/// What ours' window is larger than the layout inside it (#241): on Windows 11 the DWM's border, 1 / 1 / 2 / 2 / 2 px
+/// How much the window is larger than the layout inside it (#241): on Windows 11 the DWM's border, 1 / 1 / 2 / 2 / 2 px
 /// at 100 / 125 / 150 / 175 / 200 %, covers the outermost ring of a frameless window, so the layout leaves it out at
-/// the left, right and bottom (`winframe::inset_screen`) and the window is that much larger than the original's
-/// client: its visible frame (the client and the border's line at each side and below). With no such ring to leave out
-/// (a Windows before 11, whose DWM was not seen to paint it; a window with the system title bar, `FV_SYSTEM_TITLEBAR`)
-/// the window is the layout, and its minimum is the original's client (850 x 492 at 100 %, not 852 x 493).
+/// the left, right and bottom (`winframe::inset_screen`) and the window is that much larger than the layout's
+/// client: its visible frame (the client and the border's line at each side and below). With no such ring to leave
+/// out (a Windows before 11, whose DWM was not seen to paint it; a window with the system title bar, `FV_SYSTEM_TITLEBAR`)
+/// the window is the layout, and its minimum is that client (850 x 492 at 100 %, not 852 x 493).
 fn frame_extra(dpi: u32) -> [f32; 2] {
     frame_extra_on(dpi, winframe::ring_wanted())
 }
@@ -112,7 +114,7 @@ fn frame_extra_on(dpi: u32, ring: bool) -> [f32; 2] {
     [2.0 * ring, ring]
 }
 
-/// [`min_client_at`] as the smallest window (what the frame's `WM_GETMINMAXINFO` handler of the original gives:
+/// [`min_client_at`] as the smallest window (what a frame's `WM_GETMINMAXINFO` handler gives:
 /// its minimum tracking rect less the invisible border, which is what shows of it).
 fn min_visible_at(dpi: u32) -> [f32; 2] {
     let (c, e) = (min_client_at(dpi), frame_extra(dpi));
@@ -157,8 +159,8 @@ fn status_grip_shapes(right: f32, bottom: f32) -> Vec<egui::Rect> {
 }
 
 /// The resize direction a press at `p` starts, if any: the frameless window's edges (5 px, corners 12 px
-/// along each edge) and, in a normal window, the status bar's size grip box as a south-east corner (the
-/// original's grip resizes: a clone drag from its top dot).
+/// along each edge) and, in a normal window, the status bar's size grip box as a south-east corner (a
+/// drag from the grip's top dot resizes the window).
 fn resize_dir_at(own_caption: bool, grip: Option<egui::Rect>, screen: egui::Rect, p: egui::Pos2) -> Option<egui::viewport::ResizeDirection> {
     use egui::viewport::ResizeDirection as D;
     if grip.is_some_and(|g| g.contains(p)) {
@@ -183,17 +185,15 @@ fn resize_dir_at(own_caption: bool, grip: Option<egui::Rect>, screen: egui::Rect
     }
 }
 
-/// One point is one device pixel at any display scale. The original is
-/// system-DPI aware (its manifest's `dpiAware`), so Windows does not
-/// stretch it, and it paints its views in device pixels: their fonts are
-/// cell heights (Tahoma 15 / 13, `0x404df9`) and their pens 1 px, at
-/// every scale (VM at 125 %: the lanes, rulers, waveforms and diagrams
-/// pixel for pixel as at 100 %). Ours lays out and paints in whole pixels
-/// too (fonts sized in pixels, pixel-snapped strokes, the aliased
+/// One point is one device pixel at any display scale. The views are painted
+/// in device pixels: their fonts are cell heights (Tahoma 15 / 13) and their
+/// pens 1 px at every scale, so at 125 % the lanes, rulers, waveforms and
+/// diagrams are pixel for pixel as at 100 %. CASTOR lays out and paints in
+/// whole pixels (fonts sized in pixels, pixel-snapped strokes, the aliased
 /// polylines): at egui's native fractional scale (1.25, 1.5) its 1 px
 /// strokes came out 1 or 2 px wide and its text resampled (#5, #6).
-/// Windows only: the original's platform (elsewhere egui's native scale
-/// stays, a Retina screen's 2 included).
+/// Windows only (elsewhere egui's native scale stays, a Retina screen's 2
+/// included).
 const DEVICE_PIXELS: bool = cfg!(any(windows, test));
 
 /// The saved window placement the first frame sends again: only where
@@ -384,7 +384,7 @@ fn device_screen_on(device: bool, ctx: &egui::Context, raw: &mut egui::RawInput)
 
 /// Device pixels from the first frame at the system `scale` (each frame
 /// keeps them at the window's monitor's, `App::device_pixels`). No zoom by
-/// Ctrl + / − / 0: the original has none.
+/// Ctrl + / − / 0 (egui's keyboard zoom is off).
 #[cfg(test)]
 fn device_options(ctx: &egui::Context, scale: Option<f32>) {
     device_options_on(DEVICE_PIXELS, ctx, scale);
@@ -399,9 +399,8 @@ fn device_options_on(device: bool, ctx: &egui::Context, scale: Option<f32>) {
 
 /// The window made on a monitor at `native` (not necessarily the
 /// primary one the system scale is): device pixels there from its first
-/// frame. Ours is per-monitor DPI aware, 1:1 on every monitor — the
-/// original, system-DPI aware, is bitmap-stretched by Windows there
-/// (`docs/IMPROVEMENTS.md`).
+/// frame. CASTOR is per-monitor DPI aware, 1:1 on every monitor, so Windows
+/// never bitmap-stretches (blurs) its window there.
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 fn device_window(ctx: &egui::Context, native: f32) {
     device_window_on(DEVICE_PIXELS, ctx, native);
@@ -451,8 +450,8 @@ fn main() -> eframe::Result<()> {
     viewport = viewport.with_decorations(!own_caption);
     // `LoadState` restores the frame's saved window placement; on a first
     // run the frame is CW_USEDEFAULT's: placed by Windows, three quarters of
-    // the work area less its borders (`first_run_client`; clone: the shown
-    // 1906 × 1016 of a 2560 × 1392 work area at 100 %).
+    // the work area less its borders (`first_run_client`; for example
+    // 1906 × 1016 shown of a 2560 × 1392 work area at 100 %).
     let mut placement = None;
     if let Some((r, max)) = window_placement(&persist::Store::load()) {
         viewport = viewport.with_inner_size(r.size()).with_position(r.min).with_maximized(max);
@@ -472,7 +471,7 @@ fn main() -> eframe::Result<()> {
         viewport.position = viewport.position.map(|p| (p.to_vec2() / s).to_pos2());
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
-    // Command line (`InitInstance` 0x4483f0): `-Dst <dir>`, `-Find` (open
+    // Command line: `-Dst <dir>`, `-Find` (open
     // Проводник at start-up) and the file to open.
     let args = startup_args(std::env::args().skip(1));
     // Single instance: a file argument goes to the running instance.
@@ -481,7 +480,7 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
     // No OpenGL 2 / Direct3D 12 (a basic display driver): the software
-    // runner (W4.1c), also forced by `FV_SOFTWARE`.
+    // runner (`softrun`), also forced by `FV_SOFTWARE`.
     #[cfg(windows)]
     let soft = |why: &str| {
         softrun::trace(&format!("software rendering ({why})"));
@@ -519,7 +518,7 @@ fn main() -> eframe::Result<()> {
 }
 
 /// The system DPI / 96 (GetDpiForSystem: the primary monitor's at
-/// sign-in), what a system-DPI-aware process — the original — lays its
+/// sign-in), what a system-DPI-aware process lays its
 /// chrome out for, whichever monitor its window is on and after a live
 /// scale change until the next sign-in.
 #[cfg(windows)]
@@ -532,12 +531,11 @@ fn system_dpi_scale() -> Option<f32> {
     None
 }
 
-/// MFC's chrome at the system DPI (`dpi`), where ours paints in device
+/// MFC's chrome at the system DPI (`dpi`), where CASTOR paints in device
 /// pixels (Windows); elsewhere egui's native scale already grows it all.
-/// Fixed for the process, as the original's: on a monitor at another
-/// scale ours keeps its content 1:1 (`device_window`) and the chrome at
-/// the system DPI — the original's picture without Windows' stretch
-/// (`docs/IMPROVEMENTS.md`).
+/// Fixed for the process: on a monitor at another scale CASTOR keeps its
+/// content 1:1 (`device_window`) and the chrome at the system DPI, with no
+/// bitmap stretch by Windows.
 #[cfg(test)]
 fn chrome_dpi(scale: Option<f32>) {
     chrome_dpi_on(DEVICE_PIXELS, scale);
@@ -567,10 +565,10 @@ fn make_app(ctx: &egui::Context, args: &StartupArgs, inst_dir: Option<&std::path
     start_scaling(DEVICE_PIXELS, ctx, scale, system_dpi_scale());
     // A double-click within Windows' default GetDoubleClickTime, 500 ms
     // (egui's own is 300 ms: a hand's double-click on the coefficient list
-    // was missed on the VM).
+    // was missed).
     // A press released in place is a click however long it was held, as a
-    // Win32 button or menu item takes it (egui's limit is 0.8 s; VM: an
-    // application menu item pressed for 1.5 s acts in the original).
+    // Win32 button or menu item takes it (egui's limit is 0.8 s; an
+    // application menu item pressed for 1.5 s still acts).
     ctx.options_mut(|o| {
         o.input_options.max_double_click_delay = 0.5;
         o.input_options.max_click_duration = f64::INFINITY;
@@ -600,8 +598,8 @@ fn make_app(ctx: &egui::Context, args: &StartupArgs, inst_dir: Option<&std::path
     app
 }
 
-/// Where Windows put the original's frame when it made its panes (the
-/// first CW_USEDEFAULT slot, clone at 100 %, 1280 × 800: the mini-frame of a
+/// Where Windows puts a new frame window (the first CW_USEDEFAULT slot,
+/// measured at 100 %, 1280 × 800: the mini-frame of a
 /// first float lands there, in screen pixels, whatever placement the frame
 /// takes afterwards). Not measured at other scales or screens (#161).
 const DEFAULT_FRAME_ORIGIN: [f32; 2] = [86.0, 78.0];
@@ -616,15 +614,15 @@ fn first_float_corner(saved: Option<(egui::Rect, bool)>) -> egui::Vec2 {
     (egui::Pos2::new(DEFAULT_FRAME_ORIGIN[0], DEFAULT_FRAME_ORIGIN[1]) - origin).max(egui::Vec2::ZERO)
 }
 
-/// A first run's frame on Windows (CW_USEDEFAULT) as the original's frame client
+/// A first run's frame on Windows (CW_USEDEFAULT) as a system-framed window's client
 /// (#147): the window is ¾ of the work area wide and `¾ · height` less a cut high — 21, 25, 29, 34
-/// px at 96, 120, 144, 168 dpi (clone, rects of the original's first-run frame: 960 × 543, 530, 517,
+/// px at 96, 120, 144, 168 dpi (measured first-run frame rects: 960 × 543, 530, 517,
 /// 503 of work areas 1280 × 752, 740, 728, 716); no formula in the metrics fits all four, so the
 /// cut is that table, 4 px per 24 dpi between and beyond —, its client that less its sizing
 /// borders (`WinMetrics::border` on each side, and below; the ribbon draws the caption row, so none
 /// above): 944 × 535 at 100 %, 942 × 521, 938 × 506, 936 × 491. Ours is frameless, so this is what
-/// the egui area takes, and the MDI area derived from it is the original's (230 × 140, 230 × 113,
-/// 229 × 86 on a first run). Physical pixels, as the original (system-DPI aware).
+/// the egui area takes, and the MDI area derived from it is 230 × 140, 230 × 113,
+/// 229 × 86 on a first run. Physical pixels (the chrome is laid out at the system DPI).
 #[cfg_attr(not(windows), allow(dead_code))]
 fn first_run_client(work: [f32; 2], dpi: u32) -> [f32; 2] {
     let m = oscgeom::WinMetrics::at(dpi);
@@ -637,10 +635,10 @@ fn first_run_client(work: [f32; 2], dpi: u32) -> [f32; 2] {
         d if d < 168 => (21.0 + (d as f32 - 96.0) / 6.0).round(),
         d => (34.0 + (d as f32 - 168.0) / 6.0).round(),
     };
-    // The frame is never smaller than its minimum tracking size, 866 × 500 (`OnGetMinMaxInfo` `0x4728a0`; clone at 200 %:
-    // the work area 704 gives 528 − 38 = 490, the window came out 500 high, 960 wide).
+    // The frame is never smaller than its minimum tracking size, 866 × 500 (`OnGetMinMaxInfo`; at 200 %:
+    // the work area 704 gives 528 − 38 = 490, the window comes out 500 high, 960 wide).
     let rect_h = ((work[1] * 0.75).floor() - cut).max(MIN_TRACK_H);
-    // …and never narrower than 866 (a small work area: the clone's clamped frame, 866 × 500).
+    // …and never narrower than 866 (a small work area: the clamped frame, 866 × 500).
     let rect_w = (work[0] * 0.75).floor().max(MIN_TRACK_W);
     [rect_w - 2.0 * m.border(), rect_h - m.border()]
 }
@@ -666,8 +664,7 @@ fn default_frame_size() -> Option<[f32; 2]> {
 }
 
 /// The window's icon (taskbar, Alt+Tab): our logo — the two
-/// chevrons, blue over green — drawn into 48 × 48 RGBA (the original's
-/// icon is its artwork).
+/// chevrons, blue over green — drawn into 48 × 48 RGBA.
 fn app_icon() -> egui::IconData {
     const N: usize = 48;
     egui::IconData { rgba: icon_art::render(N), width: N as u32, height: N as u32 }
@@ -747,7 +744,7 @@ fn app_fonts() -> egui::FontDefinitions {
 }
 
 impl App {
-    /// The tabbed-MDI strip (`EnableMDITabbedGroups` `0x47293b` with
+    /// The tabbed-MDI strip (as MFC's `EnableMDITabbedGroups` with
     /// OneNote tabs, auto colour, the document menu, the close button on the
     /// active tab, tab swap left on): tabs coloured per document, the ▾
     /// document list; a tab dragged over another swaps with it,
@@ -859,7 +856,7 @@ impl App {
             // pale outline at rest, `sunken` on hover, `pressed` while pressed or open, the ribbon's chevron.
             let hit = egui::Rect::from_min_size(egui::pos2(strip.right() - dpi::s(TAB_LIST_W + 4.0), strip.top() + dpi::s(TAB_TOP)), egui::vec2(dpi::s(TAB_LIST_W), dpi::s(TAB_H)));
             // The documents sorted by title, each with a small window
-            // image, none marked; no «Окна...» (VM: MFC adds it to a
+            // image, none marked; no «Окна...» (MFC adds it to a
             // «Window» menu only, which this ribbon has not). A popup
             // at the button's left under it.
             let list_id = ui.id().with("fv_doc_list");
@@ -1109,7 +1106,7 @@ impl App {
     /// 5 px, corners 12 px along each edge; not while maximised.
     fn resize_edges(&mut self, ctx: &egui::Context) {
         use egui::viewport::ResizeDirection as D;
-        // A dialog disables the original's frame: no resizing from its border or its grip while one is up.
+        // A dialog disables the frame: no resizing from its border or its grip while one is up.
         if self.modal_up || ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
             return;
         }
@@ -1128,7 +1125,7 @@ impl App {
         }
     }
 
-    /// The original's status bar has no free-text pane; our own
+    /// The status bar has no free-text pane; CASTOR's own
     /// messages appear as a short-lived toast above the bottom-right corner.
     fn status_toast(&mut self, ctx: &egui::Context) {
         const SHOW_S: f64 = 4.0;
@@ -1155,7 +1152,7 @@ impl App {
     }
 }
 
-/// The original's command line.
+/// The command line's arguments.
 #[derive(Debug, Default, PartialEq)]
 struct StartupArgs {
     dst: Option<std::path::PathBuf>,
@@ -1166,7 +1163,7 @@ struct StartupArgs {
 /// `InitInstance`: `-Dst <file>` is looked for, ignoring case,
 /// only at argv[2] … argv[argc − 2], its value kept
 /// as given (a later one wins); `-Find` is a case-sensitive " -Find " in the
-/// command line after the program name (`0x4487da` — never the first or
+/// command line after the program name (never the first or
 /// the last argument); the file is MFC's: the first argument that does not
 /// start with '-' or '/', only one.
 fn startup_args(args: impl Iterator<Item = String>) -> StartupArgs {
@@ -1227,24 +1224,23 @@ impl eframe::App for App {
 }
 
 impl App {
-    /// The splash: bitmap 462 in a topmost window
-    /// centred in the work area (VM: 630 × 400 at (965, 496) on a 2560 ×
-    /// 1440 screen with a 48 px taskbar), destroyed by its timer after
-    /// 2000 ms. The picture is the original's (W6): ours is drawn.
+    /// The splash: a topmost window centred in the work area (630 × 400
+    /// at (965, 496) on a 2560 × 1440 screen with a 48 px taskbar),
+    /// destroyed by its timer after 2000 ms. Its picture is drawn.
     fn splash(&mut self, ctx: &egui::Context) {
         let Some(until) = self.splash_until else { return };
         if ctx.input(|i| i.time) > until {
             self.splash_until = None;
             return;
         }
-        // The picture is static: one wake, at the end, destroys it (the original's timer). A
+        // The picture is static: one wake, at the end, destroys it (the 2 s timer). A
         // repaint every 100 ms kept the software runner at ~12 frames a second for those 2 s (#33).
         let lead = f64::from(ctx.input(|i| i.predicted_dt));
         ctx.request_repaint_after(std::time::Duration::from_secs_f64((until - ctx.input(|i| i.time) + lead).max(0.0)));
         let size = egui::vec2(630.0, 400.0);
         let monitor = ctx.input(|i| i.viewport().monitor_size).unwrap_or(egui::vec2(1920.0, 1080.0));
         // The work area: the screen less the taskbar (48 px on Windows 11,
-        // INFERRED for other set-ups).
+        // assumed for other set-ups).
         let work = egui::vec2(monitor.x, (monitor.y - if cfg!(windows) { 48.0 } else { 0.0 }).max(size.y));
         let at = ((work - size) / 2.0).max(egui::Vec2::ZERO).to_pos2();
         let builder = egui::ViewportBuilder::default()
@@ -1294,12 +1290,12 @@ impl App {
         self.run_deferred(ctx);
         // A click or a key acts after the frame that drew it (a command is
         // dispatched once its button is drawn): one more frame shows the
-        // state it left (VM: «Анализ» drawn unchecked after its run until
-        // the next input).
+        // state it left (otherwise «Анализ» stays drawn unchecked after its
+        // run until the next input).
         if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::PointerButton { .. } | egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Copy | egui::Event::Paste(_)))) {
             ctx.request_repaint();
         }
-        // Window title «CASTOR - <document>» (the original's `0x45f7d0` pattern) and
+        // Window title «CASTOR - <document>» and
         // files dropped on the window (DragAcceptFiles).
         let title = match self.active_doc() {
             Some(d) => format!("{} - {}", app::APP_TITLE, d.title()),
@@ -1315,7 +1311,7 @@ impl App {
         }
         let handed: Vec<std::path::PathBuf> = self.instance.as_ref().map(|s| s.rx.try_iter().collect()).unwrap_or_default();
         if !handed.is_empty() {
-            // WM_COPYDATA `0x475530`: restored if iconic, then to the front.
+            // A file handed over by a second start: restored if iconic, then to the front.
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
@@ -1335,15 +1331,15 @@ impl App {
         let was_modal = std::mem::replace(&mut self.modal_up, dialogs::window_up(ctx, &panes));
         winframe::set_modal(self.modal_up);
         // A closed dialog gives the activation back to the frame, which
-        // hands the focus to its view (clone: a pane's or a window's focus
-        // is the view's after the dialog; copy asks the focus window).
+        // hands the focus to its view (a pane's or a window's focus is the
+        // view's after the dialog; copy asks the focus window).
         if was_modal && !self.modal_up {
             self.copy_focus = app::CopyFocus::View;
         }
         // An MDI activation — a document picked from the ▾ list, opened or
-        // closed — focuses the activated child's view (clone: a document's
-        // tab, the list's pick, an Open). A system file dialog closed
-        // unanswered leaves the focus where it was (clone: Ctrl+O, Esc).
+        // closed — focuses the activated child's view (a document's tab, the
+        // list's pick, an Open). A system file dialog closed unanswered
+        // leaves the focus where it was (Ctrl+O, Esc).
         let doc = self.active_doc().map(|d| d.serial);
         if doc != self.focus_doc {
             self.copy_focus = app::CopyFocus::View;
@@ -1353,7 +1349,7 @@ impl App {
             dialogs::backdrop(ctx, "fv_modal_backdrop", egui::Order::PanelResizeLine);
             self.keytips.exit();
         } else if !self.keytips_input(ctx) && self.print.preview.is_none() {
-            // Print preview swaps table 128 for MFC's 30997 (`0x102474d9`).
+            // Print preview swaps table 128 for its own table 30997.
             self.handle_keys(ctx);
         }
 
@@ -1374,7 +1370,7 @@ impl App {
         // The frame's client area shows the splitter brush between its bars.
         let strip = theme::SPLITTER;
         egui::TopBottomPanel::top("fv_under_ribbon").exact_height(dpi::s(6.0)).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |_| {});
-        // The merge bar (CMergeBar), shown after a paste — docked under the
+        // The merge bar, shown after a paste — docked under the
         // ribbon, 62 px with its lines, then 8 px of the brush.
         if self.merge.is_some() {
             egui::TopBottomPanel::top("mergebar")
@@ -1396,7 +1392,7 @@ impl App {
 
 
         // The print preview takes the document view's place in its window
-        // (VM: the panes and strips stay).
+        // (the panes and strips stay).
         self.diagram_panes(ctx);
         self.render_tab(ctx);
         self.track_copy_focus(ctx);
@@ -1440,10 +1436,10 @@ impl App {
 /// change each, a release in a pass of its own (the software runner, whose
 /// frames are slow): a window gets
 /// each WM_KEYDOWN / WM_LBUTTONDOWN / …UP on its own, so quick presses each
-/// act and a button change is seen where the pointer was then, as in the
-/// original. egui's per-frame `key_pressed` would see quick presses as one,
+/// act and a button change is seen where the pointer was then, as a Win32
+/// window sees its messages. egui's per-frame `key_pressed` would see quick presses as one,
 /// and a press followed by the first moves of a drag in one frame lands
-/// past a 5 px splitter line (egui tests the latest position; VM). A pass
+/// past a 5 px splitter line (egui tests the latest position). A pass
 /// with a key press carries that press's modifiers; dropped files and
 /// viewport events (a close request) go with the first.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -1461,7 +1457,7 @@ fn one_press_per_pass(mut raw: egui::RawInput) -> Vec<egui::RawInput> {
         // A key's text stays with its press; a release begins a pass of
         // its own, so the moves before it are seen with the button down
         // (egui ends a drag at the start of its release frame: a splitter
-        // stopped short of where it was let go, VM).
+        // stopped short of where it was let go).
         let release = matches!(e, egui::Event::PointerButton { pressed: false, .. });
         let open = passes.last().is_some_and(|p| !p.0.is_empty());
         if (closed && !matches!(e, egui::Event::Text(_))) || (release && open) {
@@ -1560,7 +1556,7 @@ mod tests {
         assert_eq!(passes.iter().map(|p| p.events.len()).collect::<Vec<_>>(), [2, 2, 2], "a key's text with it");
         assert_eq!(passes[2].modifiers, ctrl, "the press's own modifiers");
         // A press, then the drag's first moves: the press alone, where it
-        // was (VM: a splitter's 5 px line).
+        // was (a splitter's 5 px line).
         let at = |y| egui::pos2(10.0, y);
         let btn = |pressed| egui::Event::PointerButton { pos: at(446.0), button: egui::PointerButton::Primary, pressed, modifiers: none };
         let drag = one_press_per_pass(egui::RawInput { events: vec![egui::Event::PointerMoved(at(446.0)), btn(true), egui::Event::PointerMoved(at(461.0)), egui::Event::PointerMoved(at(477.0))], ..Default::default() });
@@ -1665,7 +1661,7 @@ mod window_tests {
     }
 
     /// #5, #6: on a monitor at 125 % or 150 % the window paints in device
-    /// pixels, as the original (system-DPI aware) does — pixel for pixel
+    /// pixels — pixel for pixel
     /// the picture at 100 %: text rasterised at its pixel size on whole
     /// pixels, 1 px lines one pixel wide, waveforms without gaps. Both from
     /// the start (`make_app`'s zoom) and after the window's monitor changes
@@ -1728,7 +1724,7 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// #138 (clone: a drag from the original's grip top dot resizes the window): a press on the grip's box
+    /// #138 (a drag from the grip's top dot resizes the window): a press on the grip's box
     /// resizes south-east, whatever the window's frame; a maximised window has no grip box.
     #[test]
     fn a_press_on_the_size_grip_resizes_south_east() {
@@ -1790,7 +1786,7 @@ mod window_tests {
     }
 
     /// #138 / the final review: a press on a normal (decorated) window's size grip begins a south-east resize;
-    /// while a dialog is up the original's frame is disabled and the press does nothing.
+    /// while a dialog is up the frame is disabled and the press does nothing.
     #[test]
     fn the_size_grip_resizes_only_while_no_dialog_is_up() {
         let resizes = |dialog: bool| {
@@ -1947,11 +1943,11 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// An improvement over the original (`docs/IMPROVEMENTS.md`): a window
+    /// A window
     /// on a monitor whose scale is not the system's (the primary one at
     /// sign-in) paints 1:1 in that monitor's device pixels from its first
-    /// frame, where Windows bitmap-stretches the system-DPI-aware original
-    /// by the ratio of the two scales.
+    /// frame, so Windows never bitmap-stretches it by the ratio of the two
+    /// scales (it would for a system-DPI-aware window).
     #[test]
     fn a_monitor_at_another_scale_than_the_systems_paints_one_to_one() {
         let px = Vec2::new(1100.0, 700.0);
@@ -2097,18 +2093,26 @@ mod window_tests {
         }
     }
 
-    /// What the program shows of itself carries its name and the words it stands for, and nothing of the original's
-    /// maker or of the old name: the constants of the splash screen, and the text actually painted in a frame of the
-    /// whole window and of the «О программе» window, and the window's title.
+    /// What the program shows of itself carries its name and the words it stands for, and none of the words in
+    /// [`banned_words`] (names the project no longer uses): the constants of the splash screen, and the text actually
+    /// painted in a frame of the whole window and of the «О программе» window, and the window's title.
     #[test]
     fn the_shown_names_are_castor_alone() {
-        let banned = ["fastview", "fast view", "механотрон", "mekhanotron", "mechanotron", "нтц", "mtrele"];
+        crate::banned_words::assert_guard_alive();
         let clean = |what: &str, shown: &str| {
-            // The repository's address (the project's own links) is the one place the old name stays.
-            let low = shown.to_lowercase().replace("fastview-rea", "");
-            for b in banned {
-                assert!(!low.contains(b), "{what}: {b:?} in {shown:?}");
+            // The repository's address (the project's own links) is the one place the old name stays: its name, the
+            // path segment after the owner, is left out of the check.
+            const OWNER: &str = "github.com/dmytrobsp/";
+            let mut rest = shown.to_lowercase();
+            let mut low = String::new();
+            while let Some(i) = rest.find(OWNER) {
+                low.push_str(&rest[..i + OWNER.len()]);
+                let tail = &rest[i + OWNER.len()..];
+                rest = tail[tail.find(|c: char| c == '/' || c.is_whitespace()).unwrap_or(tail.len())..].to_string();
             }
+            low.push_str(&rest);
+            let found = crate::banned_words::banned_word_in(&low);
+            assert_eq!(found, None, "{what}: banned word {found:?} in {shown:?}");
         };
         assert_eq!((app::APP_TITLE, app::APP_EXPANSION), ("CASTOR", "COMTRADE Analysis & Synthesis Tool for Oscillogram Records"));
         let splash = [app::APP_TITLE, app::APP_EXPANSION, &app::splash_lines().join(" ")].join(" ");
@@ -2233,7 +2237,7 @@ mod window_tests {
         assert!(w.app.show_about, "the About box opened");
     }
 
-    /// No help UI (#56, the user's decision): «Параметры страницы» shows no «Справка» (the original's PSD_SHOWHELP
+    /// No help UI (#56, the user's decision): «Параметры страницы» shows no «Справка» (a PSD_SHOWHELP
     /// button), and the «?» button is gone (#318). Our page setup is drawn here (Linux, macOS); Windows' is the
     /// system's, without PSD_SHOWHELP.
     #[cfg(not(windows))]
@@ -2365,7 +2369,7 @@ mod window_tests {
         frames_held(&mut app, &ctx, Vec2::new(944.0, 483.0), vec![vec![]; 3], egui::Modifiers::NONE);
         let v = app.insts[PaneId::DIFFERENTIAL].view;
         assert!(!v.initial_pending, "pushed on the small first paint");
-        // 483 px high (the 560 px of the original's first run less the removed parameters bar, #319, and the 6 pt
+        // 483 px high (the 560 px of the first-run layout less the removed parameters bar, #319, and the 6 pt
         // that the 18 pt status bar gives, less the 3 pt of the 23 pt tab strip).
         assert_eq!(v.oy, 0, "no room to push y");
         frames_held(&mut app, &ctx, Vec2::new(1280.0, 760.0), vec![vec![]; 3], egui::Modifiers::NONE);
@@ -2373,7 +2377,7 @@ mod window_tests {
     }
 
     /// A dialog taller than the work area hangs from its top (MFC's
-    /// CenterWindow, VM L9.401: «Отображение каналов» at 1280 × 800).
+    /// CenterWindow: «Отображение каналов» at 1280 × 800).
     #[test]
     fn a_tall_dialog_keeps_its_caption_on_the_screen() {
         let mut app = demo(&[]);
@@ -2387,8 +2391,8 @@ mod window_tests {
         assert_eq!(dialogs::work_area_fit(Pos2::new(1000.0, 600.0), Vec2::new(360.0, 200.0), Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 752.0))), Pos2::new(918.0, 550.0), "right and bottom edges inside first");
     }
 
-    /// A short pane keeps the grid's saved height (VM, L9.399: the
-    /// original's layout `0x4376e0` does not clamp it; only a drag does).
+    /// A short pane keeps the grid's saved height (the layout does not
+    /// clamp it; only a drag does).
     #[test]
     fn a_short_pane_keeps_the_grids_height() {
         let mut app = demo(&[]);
@@ -2403,8 +2407,8 @@ mod window_tests {
 
     /// The grid / plane splitter dragged while the grid is taller than the drag's range allows (a
     /// saved 450 px height in the default frame, a pane of about 370 px) snaps to pane − 150 at the
-    /// first vertical move, not at the press: the original's drag `0x437900` acts only once the
-    /// cursor's y differs from the press's, then clamps to [50, client − 150] (L9.399 residual, #16).
+    /// first vertical move, not at the press: the drag acts only once the
+    /// cursor's y differs from the press's, then clamps to [50, client − 150] (#16).
     #[test]
     fn the_splitter_snaps_into_its_range_at_the_first_move() {
         let mut w = Win::new();
@@ -2432,7 +2436,7 @@ mod window_tests {
     }
 
     /// The ruler labels its ticks out to the plot's edge, past the record's
-    /// end too (VM, L9.398: the first tick past a record's end is labelled).
+    /// end too (the first tick past a record's end is labelled).
     #[test]
     fn the_ruler_labels_ticks_past_the_record_end() {
         let mut app = demo(&[]);
@@ -2458,8 +2462,7 @@ mod window_tests {
         assert!(last > dur, "a label past the record's {dur} ms: {labels:?}");
     }
 
-    /// The start-up docking on a small frame (VM, a clone's 944 px first
-    /// run, L9.394): each block capped at half the documents' area the
+    /// The start-up docking on a small frame (a 944 px first run): each block capped at half the documents' area the
     /// earlier ones leave, then kept as the frame grows or shrinks.
     #[test]
     fn start_up_blocks_take_half_the_area_left_and_keep_it() {
@@ -2482,8 +2485,8 @@ mod window_tests {
         assert!(seen.windows(2).all(|w| w[0] == w[1]), "the blocks keep their sizes: {seen:?}");
     }
 
-    /// The grid's splitter drags (VM: the original's moves with a drag
-    /// from its 5 px band).
+    /// The grid's splitter drags (it moves with a drag from its 5 px
+    /// band).
     #[test]
     fn the_grid_splitter_drags() {
         use egui::PointerButton::Primary;
@@ -2495,7 +2498,7 @@ mod window_tests {
         w.press(Primary, at, at + Vec2::new(0.0, 12.0));
         let g1 = w.app.pane_grid.first().map(|g| g.1).unwrap();
         assert!((g1.bottom() - at.y - 12.0).abs() <= 1.0, "{g0:?} → {g1:?}");
-        // After a click on a pane tab too (VM: ours' splitters stopped
+        // After a click on a pane tab too (the splitters once stopped
         // dragging after one).
         // A quick click: press and release in one (slow) frame.
         let quick = |w: &mut Win, at: Pos2| {
@@ -2556,7 +2559,7 @@ mod window_tests {
         w.key(egui::Key::Enter);
         w.idle(2);
         // Nothing is saved for a keyed-in block: the document stays unmodified
-        // (clone: closed right after, no save prompt) — #24's SelectedBlock.
+        // (closed right after, no save prompt) — #24's SelectedBlock.
         assert!(!w.app.active_doc().unwrap().set.modified);
         let names: Vec<String> = w.app.plane(PaneId::CIRCLE).library.blocks.iter().map(|b| b.name.clone()).collect();
         assert_eq!((w.app.plane(PaneId::CIRCLE).block_idx, w.app.plane(PaneId::CIRCLE).block_text.as_deref()), (0, Some(names[2].as_str())), "the text only");
@@ -2644,8 +2647,8 @@ mod window_tests {
 
     /// PgDn / PgUp in the parameter grid move the selection and the window by
     /// a page, P - 1 rows with P in view; the wheel and the bar reach
-    /// N - P + 2 rows down (clone, a block's grid: PgDn from the top went ten
-    /// rows with eleven in view and scrolled to the range's end, the second
+    /// N - P + 2 rows down (a block's grid: PgDn from the top goes ten
+    /// rows with eleven in view and scrolls to the range's end, the second
     /// PgDn to the last row, PgUp back to the top) (#24).
     #[test]
     fn page_keys_and_the_scroll_range_of_the_grid() {
@@ -2687,7 +2690,7 @@ mod window_tests {
         assert_eq!(state(&w).0, max, "the wheel's end");
     }
 
-    /// The original's dialogs are all modal: while one is up the view
+    /// The dialogs are all modal: while one is up the view
     /// (and the rest of the main window) gets no pointer or key input,
     /// whether the pointer is over the dialog or beside it.
     #[test]
@@ -2809,34 +2812,34 @@ mod window_tests {
         }
     }
 
-    /// #147: a first run's frame client (ours has no frame, so its egui area) is the original's
-    /// at every display scale — ¾ of the work area less the sizing borders, VM clones: the client
+    /// #147: a first run's frame client (CASTOR has no system frame, so its egui area) at every
+    /// display scale — ¾ of the work area less the sizing borders, as measured: the client
     /// 942 × 521 at 125 % (work area 1280 × 740), 938 × 506 at 150 % (1280 × 728), 936 × 491 at 175 %.
     #[test]
-    fn a_first_runs_frame_is_the_originals_client_at_every_scale() {
+    fn a_first_runs_frame_client_is_three_quarters_of_the_work_area_at_every_scale() {
         assert_eq!(first_run_client([1280.0, 752.0], 96), [944.0, 535.0]);
         assert_eq!(first_run_client([1280.0, 740.0], 120), [942.0, 521.0]);
         assert_eq!(first_run_client([1280.0, 728.0], 144), [938.0, 506.0]);
         assert_eq!(first_run_client([1280.0, 716.0], 168), [936.0, 491.0]);
-        // 200 % (clone: the work area 1280 × 704, the window rect 960 × 500): the table's cut would give 490, the
+        // 200 % (the work area 1280 × 704, the window rect 960 × 500): the table's cut would give 490, the
         // minimum tracking height 500 holds; the borders 5 + 8 = 13.
         assert_eq!(first_run_client([1280.0, 704.0], 192), [934.0, 487.0]);
         // A taller work area is cut as before (the rule beyond 168 dpi, 4 px per 24 dpi, is extrapolated: the cut of
-        // 38 at 192 dpi is not measured, the clone's 200 % first run was clamped to the minimum).
+        // 38 at 192 dpi is not measured, the measured 200 % first run was clamped to the minimum).
         assert_eq!(first_run_client([1280.0, 800.0], 192)[1], 600.0 - 38.0 - 13.0);
-        // The MDI area that follows: a quarter of it less 6, rounded up (230, 230, 229 on the VM).
+        // The MDI area that follows: a quarter of it less 6, rounded up (230, 230, 229).
         for (dpi, w) in [(96, 230.0), (120, 230.0), (144, 229.0)] {
             let c = first_run_client([1280.0, 740.0], dpi)[0];
             assert_eq!((c / 4.0 - 6.0).ceil(), w, "dpi {dpi}");
         }
     }
 
-    /// #176 (clone, 200 %): the frame is never smaller than its 866 × 500 minimum tracking rect: a first run on a
+    /// #176 (200 %): the frame is never smaller than its 866 × 500 minimum tracking rect: a first run on a
     /// 704 px work area is 500 high (the ¾ rule gives 490), and the smallest client is the rect less the invisible
     /// border (852 × 493 at 100 %, 840 × 487 at 200 %).
     #[test]
     fn the_first_run_frame_keeps_the_minimum_tracking_size() {
-        // The layout's minimum is the original's client (the rect less its sizing border); ours' window is that and the
+        // The layout's minimum is the frame's client (the rect less its sizing border); the window is that and the
         // DWM border's ring at the left, right and bottom (#241): the visible frame, 852 × 493 at 100 %.
         assert_eq!(min_client_at(96), [850.0, 492.0]);
         assert_eq!(frame_extra_on(96, true), [2.0, 1.0]);
@@ -2848,10 +2851,10 @@ mod window_tests {
         assert_eq!(first_run_client([1280.0, 704.0], 192)[1], 500.0 - 13.0);
         // Where the rule gives more, the rule stands (168 dpi: 537 − 34 = 503).
         assert_eq!(first_run_client([1280.0, 716.0], 168)[1], 503.0 - 12.0);
-        // A small work area: the clamped frame is 866 wide (clone, 168 dpi) …
+        // A small work area: the clamped frame is 866 wide (168 dpi) …
         assert_eq!(first_run_client([1000.0, 566.0], 168), [866.0 - 24.0, 500.0 - 12.0]);
         // … and what the first run gives is never below what the window can be sized to, at any scale: the two
-        // rules were one pixel apart at 200 %, so the window grew the clone's first run to 488 high.
+        // rules were one pixel apart at 200 %, so the window grew the first run to 488 high.
         for dpi in [96, 120, 144, 168, 192] {
             let (min, first) = (min_client_at(dpi), first_run_client([1280.0, 704.0], dpi));
             assert!(first[0] >= min[0] && first[1] >= min[1], "dpi {dpi}: {first:?} against {min:?}");
@@ -2861,10 +2864,11 @@ mod window_tests {
         assert_eq!(small, min_client_at(192), "the clamped first run is exactly the smallest window");
     }
 
-    /// #147, #155: on a first run's frame ours' MDI area at every display scale. This pins OUR layout, not the
-    /// original's (the original no longer binds): the docks' create sizes (500 / 200) and the dividers grow with the
-    /// display, the area keeps 200 pt where the frame is wide enough (the blocks' floor is 100 pt); the widths 230, 253, 303, 354, 404 at 100 / 125 / 150 / 175 / 200 %. The heights, 179 / 152 / 126, were the original's 140 / 113 / 86 plus the room of the parameters bar
-    /// removed in 0.7.3 (#319) and are now set by the 18 pt status bar and the 23 pt tab strip of the CASTOR layout.
+    /// #147, #155: on a first run's frame, the MDI area at every display scale. This pins the CASTOR layout: the docks'
+    /// create sizes (500 / 200) and the dividers grow with the display, the area keeps 200 pt where the frame is wide
+    /// enough (the blocks' floor is 100 pt); the widths 230, 253, 303, 354, 404 at 100 / 125 / 150 / 175 / 200 %. The
+    /// heights, 179 / 152 / 126, are set by the 18 pt status bar and the 23 pt tab strip (the parameters bar is gone
+    /// since 0.7.3, #319).
     #[test]
     fn a_first_runs_mdi_area_follows_the_display_at_every_scale() {
         // (the heights were pinned under the old ribbon; the CASTOR ribbon's height replaces it: the area starts 6 px under it)
@@ -2882,7 +2886,7 @@ mod window_tests {
     }
 
     /// #219, #155 (175 / 200 %, a work area so small that the first run's frame is clamped to 866 x 500): the MDI
-    /// area of OUR layout (the original no longer binds; it was 205 x 90 and 204 x 67 with the unscaled create sizes):
+    /// area of the CASTOR layout (205 x 90 and 204 x 67 with unscaled create sizes):
     /// the blocks docking at their grown create sizes leave the documents at least their 200 pt on the display's scale,
     /// the blocks still to come keeping their floor. Widths 354 and 404 px, the area still has a height.
     #[test]
@@ -2901,7 +2905,7 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// #147, #155: restored maximised after the first run, ours' MDI area (our layout, not the original's: the create
+    /// #147, #155: restored maximised after the first run, the MDI area (the CASTOR layout: the create
     /// sizes and dividers follow the display, the area keeps 200 pt): the widths are 566, 591, 645, 698, 750 at 100 /
     /// 125 / 150 / 175 / 200 %, the heights the work area's less the ribbon and the status bar.
     #[test]
@@ -2963,7 +2967,7 @@ mod window_tests {
     }
 
     /// The document tabs sit in the MDI area: under the ribbon and
-    /// left of the docked diagrams, as the original's frame lays them out.
+    /// left of the docked diagrams.
     #[test]
     fn document_tabs_sit_in_the_mdi_area() {
         use egui::containers::panel::PanelState;
@@ -3232,8 +3236,7 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// Only the left button drags a caption (`0x10086f3a` reads the left
-    /// button): a right-drag floats nothing, shows no move cursor and
+    /// Only the left button drags a caption: a right-drag floats nothing, shows no move cursor and
     /// moves no floating window.
     #[test]
     fn a_right_drag_on_a_caption_does_nothing() {
@@ -3438,9 +3441,8 @@ mod window_tests {
     }
 
     /// A slid-out pane holding the focus stays out with the pointer
-    /// elsewhere (the check returns while its active flag is set,
-    /// `0x10087a4a` / `0x10089d7d`; VM: a click in the slid-out vector
-    /// diagram, the pointer away 4.5 s, still out); a press in the
+    /// elsewhere (the check returns while its active flag is set: a click
+    /// in the slid-out vector diagram, the pointer away 4.5 s, still out); a press in the
     /// oscillogram view takes the focus and it slides back at the next
     /// check.
     #[test]
@@ -3471,8 +3473,8 @@ mod window_tests {
         assert!(!w.app.docks[PaneId::VECTOR].out && w.app.docks[PaneId::VECTOR].slide == 0.0, "the focus gone, it slid back");
     }
 
-    /// A press on the strip button gives the pane the focus (`0x1005f612`;
-    /// VM: clicked out, the pointer over the view 4.5 s, still out); the
+    /// A press on the strip button gives the pane the focus (clicked out,
+    /// the pointer over the view 4.5 s, still out); the
     /// focus leaves a pane that hides — pinned to its edge and back in its
     /// strip it slides back as soon as the pointer is away.
     #[test]
@@ -3535,8 +3537,8 @@ mod window_tests {
         assert_eq!(seen, out_frames, "the pane's background painted on every frame it is out");
     }
 
-    /// A press on a pane's caption gives that pane the focus (`0x10086d23`,
-    /// `0x10086f01`): the slid-out pane's own holds it out; another pane's
+    /// A press on a pane's caption gives that pane the focus: the slid-out
+    /// pane's own holds it out; another pane's
     /// takes the focus, and the slid-out pane slides back.
     #[test]
     fn a_caption_press_gives_its_pane_the_focus() {
@@ -3601,7 +3603,7 @@ mod window_tests {
     }
 
     /// Each edge's auto-hide strip is the frame's outermost row or column
-    /// (#61; VM, maximised): a side strip runs from under the caption row
+    /// (#61; maximised): a side strip runs from under the caption row
     /// to the window's bottom, beside the ribbon, the bars and the status
     /// row (which stop at it); the bottom one is under the status row; the
     /// top one is the first row, the ribbon pushed down by it. A slid-out
@@ -3639,8 +3641,8 @@ mod window_tests {
                 }
             }
             // Out: the pane against its strip, over the whole extent along it,
-            // from below the caption row (not from the window's top, as the
-            // original's: its caption's buttons would lie under the window's).
+            // from below the caption row (not from the window's top: its
+            // caption's buttons would lie under the window's).
             let button = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
             w.run(vec![egui::Event::PointerMoved(button)]);
             w.idle(30);
@@ -3655,7 +3657,7 @@ mod window_tests {
     }
 
     /// The window's own buttons stay whole at the window's edge beside a
-    /// right strip and under a top strip (VM; the review of #61): a click
+    /// right strip and under a top strip (the review of #61): a click
     /// at the right edge in the caption row's top, middle and bottom closes
     /// the window — not clipped by the strip's or the ribbon's panel.
     #[test]
@@ -3762,9 +3764,9 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// An auto-hidden tabbed group has a strip button per visible tab (#62), each as long as its name (#418: the
-    /// original's 24 px stubs of the background tabs hid the copies' numbers), laid out in the tab order from 4 px
-    /// under the caption row (the original's start, behind its glass, cut the first names); hovering one slides the group
+    /// An auto-hidden tabbed group has a strip button per visible tab (#62), each as long as its name (#418: 24 px
+    /// stubs for the background tabs would hide the copies' numbers), laid out in the tab order from 4 px under the
+    /// caption row (a start behind the caption's glass would cut the first names); hovering one slides the group
     /// out with that pane alone, no tab strip, the pane the front one, the buttons where they were.
     #[test]
     fn an_auto_hidden_tabbed_group_has_a_button_per_tab_and_hovering_one_brings_its_pane() {
@@ -3794,7 +3796,7 @@ mod window_tests {
         assert!(buttons.iter().zip(&after).all(|(a, b)| (a.top() - b.top()).abs() < 0.5 && (a.height() - b.height()).abs() < 0.5), "the buttons did not move: {buttons:?} {after:?}");
     }
 
-    /// A divider beside a slid-out pane (#63; VM, `0x10087a4a`): the pointer
+    /// A divider beside a slid-out pane (#63): the pointer
     /// on it counts as inside, a drag on it resizes the pane and the size
     /// stays; a visible dock-bar tooltip of the pane holds it out too.
     #[test]
@@ -3847,8 +3849,7 @@ mod window_tests {
         assert!(!w.app.docks[PaneId::VECTOR].out, "the tooltip gone, it slides back");
     }
 
-    /// The ribbon's pane toggle on an auto-hidden group (#64; VM, the
-    /// original): the ribbon button never checks for it, slid out or not;
+    /// The ribbon's pane toggle on an auto-hidden group (#64): the ribbon button never checks for it, slid out or not;
     /// the toggle shows the pane — in its strip it slides out, out it stays
     /// — and never closes or docks it; the pointer elsewhere, the next hide
     /// check slides it back.
@@ -3936,7 +3937,7 @@ mod window_tests {
     }
 
     /// A strip press gives the pane window the focus, the one focus there
-    /// is (VM: after it → leaves В1 where it was, Copy holds a metafile and
+    /// is (after it → leaves В1 where it was, Copy holds a metafile and
     /// no document; after a press in the view → moves В1): the view's keys
     /// stop, Copy gives the pane's diagram; the pane opens on the press.
     #[test]
@@ -4078,7 +4079,7 @@ mod window_tests {
         assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR), "not the view under it");
     }
 
-    /// The focus leaves a standalone pane that closes (#77; clone: Частотная's
+    /// The focus leaves a standalone pane that closes (#77; Частотная's
     /// «×» with its diagram focused, the frame's view holds the focus): a
     /// focused diagram's, and a focused property grid's (the start-up
     /// layout's Дифференциальная), so the view's arrow keys work again at
@@ -4110,8 +4111,8 @@ mod window_tests {
         assert_ne!(w.view_state(), before, "the arrow key reaches the view");
     }
 
-    /// A pane of a tabbed group that closes keeps the focus it held (clone,
-    /// the start-up layout: the vector diagram focused, its «×» pressed and
+    /// A pane of a tabbed group that closes keeps the focus it held (the
+    /// start-up layout: the vector diagram focused, its «×» pressed and
     /// the ribbon's toggle, the circle tab still there or not: the hidden
     /// pane's window is still the focus window — copy took its diagram's
     /// picture at its last size, and no document): only a pane of its
@@ -4272,8 +4273,8 @@ mod window_tests {
         }
     }
 
-    /// A divider resize of a slid-out pane is the slid state's own (#109; VM,
-    /// the original, a bottom pane): unpinned, the pane docks back at the size it
+    /// A divider resize of a slid-out pane is the slid state's own (#109; a
+    /// bottom pane): unpinned, the pane docks back at the size it
     /// had before it was pinned, and pinned again it slides out at the docked
     /// size (the resize is forgotten) — it only survives hiding and showing from
     /// the strip.
@@ -4339,9 +4340,9 @@ mod window_tests {
     }
 
     /// A slid-out side or top pane starts below the caption row, so its caption's
-    /// pin and close are in reach (#110, the maintainer's decision; the original
-    /// puts the pane's caption under the window's caption glass, where its
-    /// buttons lie under the window's own buttons): a press on each acts, with
+    /// pin and close are in reach (#110, the maintainer's decision; under the
+    /// window's caption glass the pane's buttons would lie under the window's
+    /// own buttons): a press on each acts, with
     /// the window's buttons present.
     #[test]
     fn a_slid_out_pane_lies_below_the_caption_row_with_its_caption_in_reach() {
@@ -4371,7 +4372,7 @@ mod window_tests {
         }
     }
 
-    /// The hide check keeps the original's region (#110): a side or top pane
+    /// The hide check keeps its full region (#110): a side or top pane
     /// is checked from the window's top, so the pointer resting between a top
     /// strip and its pane, or in the caption row above a side pane, keeps it out.
     #[test]
@@ -4395,7 +4396,7 @@ mod window_tests {
         }
     }
 
-    /// #128 (clone, the original): with a top strip as well, a slid-out side
+    /// #128: with a top strip as well, a slid-out side
     /// pane starts at the strip's top, the caption row's bottom, and its hide
     /// region with it: the pointer resting in the caption row above the pane
     /// no longer keeps it out.
@@ -4418,8 +4419,8 @@ mod window_tests {
         assert!(!w.app.docks[PaneId::VECTOR].out, "resting in the caption row above the pane lets it slide in");
     }
 
-    /// The first button of a side strip starts below the caption row, whole (#418; the original's lay 4 px under the
-    /// window's top, behind the caption's glass, #110), and hovering it slides its pane out.
+    /// The first button of a side strip starts below the caption row, whole (#418; 4 px under the window's
+    /// top they would lie behind the caption's glass, #110), and hovering it slides its pane out.
     #[test]
     fn the_first_side_strip_button_lies_below_the_caption_row_and_slides_its_pane_out() {
         use docking::{Edge, Spot};
@@ -4519,7 +4520,7 @@ mod window_tests {
     }
 
     /// The hide check finds the pointer on the strip button by position
-    /// (`0x10087a4a`: PtInRect on the button's rect, whatever window is on
+    /// (PtInRect on the button's rect, whatever window is on
     /// top there): with a window over the button the pane stays out,
     /// though the button no longer has the hover.
     #[test]
@@ -4580,7 +4581,7 @@ mod window_tests {
         }
     }
 
-    /// The pin (mfc120u `0x100871c7`): a plain click slides the group shut
+    /// The pin: a plain click slides the group shut
     /// in 12 steps; with Ctrl every shown group on the same edge goes at
     /// once, no slide, and Ctrl on an auto-hidden one brings them all back.
     #[test]
@@ -4689,7 +4690,7 @@ mod window_tests {
         assert!((moved.min - (fr.min + (to - from))).length() < 2.0, "it moved with the pointer: {fr:?} → {moved:?}");
     }
 
-    /// VM: in the start-up layout the Круговая tab pulled out of the
+    /// In the start-up layout the Круговая tab pulled out of the
     /// Векторная group floats Круговая alone, its frame at the pointer
     /// − (4, 27); Векторная stays docked in front.
     #[test]
@@ -4716,13 +4717,13 @@ mod window_tests {
             let grab = docking::tab_float_grab();
             assert!((at - (to - grab)).length() < 1.0, "{dpi_step} dpi: {at:?} for the grab {grab:?}");
             if dpi_step == 96 {
-                assert!((at - Pos2::new(496.0, 373.0)).length() < 1.0, "100 %: the clone's (4, 27): {at:?}");
+                assert!((at - Pos2::new(496.0, 373.0)).length() < 1.0, "100 %: the measured (4, 27): {at:?}");
             }
         }
         dpi::set(96);
     }
 
-    /// #126 (clone, the original): a slid-out pane is as large across its
+    /// #126: a slid-out pane is as large across its
     /// edge as its window was docked, the 4 px divider outside it — the
     /// bottom Частотная's pane 144 px tall slid out as docked, with no margin
     /// around its window; a tabbed group's pane is the docked size less its
@@ -4763,7 +4764,7 @@ mod window_tests {
         let area = slide_out(&mut w, PaneId::VECTOR);
         assert_eq!(area.width(), docked.width() - docking::GROUP_FRAME_PX - docking::DIVIDER_PX, "the group's pane: {area:?} vs {docked:?}");
         // A group on the bottom edge: its tab strip lies across the extent
-        // (clone: 48 px lower than docked at 100 %).
+        // (48 px lower than docked at 100 %).
         let mut w = Win::new();
         w.app.docks = docking::Docks::default();
         w.app.docks[PaneId::VECTOR].spot = docking::Spot::Edge { edge: docking::Edge::Bottom, outer: true };
@@ -4774,10 +4775,9 @@ mod window_tests {
     }
 
     /// #127: a pane that shares its docking slot with a neighbour docks back
-    /// at the size it had when it was pinned and unpinned (clone: the original
-    /// keeps it to within a few px; ours handed it the neighbour's share, and
-    /// a bottom Частотная beside Дифференциальной grew or shrank by the
-    /// difference of the two). The owner of the slot, Частотная, is the one
+    /// at the size it had when it was pinned and unpinned, to within a few px
+    /// (handing it the neighbour's share made a bottom Частотная beside
+    /// Дифференциальной grow or shrink by the difference of the two). The owner of the slot, Частотная, is the one
     /// whose share the container did not store.
     #[test]
     fn a_pane_sharing_its_slot_docks_back_at_its_size() {
@@ -4893,7 +4893,7 @@ mod window_tests {
     }
 
     /// #143: closing the last visible tab of a slid-out group hides the group
-    /// and the view has the focus (not seen on a clone: the group is gone).
+    /// and the view has the focus (the group is gone).
     #[test]
     fn closing_the_last_tab_of_a_slid_out_group_gives_the_view_the_focus() {
         use app::CopyFocus;
@@ -4914,10 +4914,9 @@ mod window_tests {
         assert_eq!(w.app.copy_focus, CopyFocus::View);
     }
 
-    /// #124 (clone, the original): a double-click on a tab of a docked
-    /// group's strip floats that pane alone, the front one or not (mfc120u's
-    /// tab double-click `0x10068d99` calls the detach `0x10068657` in mode 2
-    /// when the group has more than one tab); a single click floats nothing.
+    /// #124: a double-click on a tab of a docked group's strip floats that
+    /// pane alone, the front one or not (when the group has more than one
+    /// tab); a single click floats nothing.
     #[test]
     fn a_double_click_on_a_tab_floats_that_pane() {
         use docking::Place;
@@ -4940,7 +4939,7 @@ mod window_tests {
         w.run(vec![ev(at, true), ev(at, false)]);
         w.idle(3);
         assert_eq!((w.app.docks[PaneId::CIRCLE].place, w.app.docks[PaneId::VECTOR].place), (Place::Floating, Place::Docked), "the double-clicked tab floats alone");
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(app::PaneId::CIRCLE), "the focus is the floated pane's window (clone)");
+        assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(app::PaneId::CIRCLE), "the focus is the floated pane's window");
         // On the front tab: the group's own pane floats, the next tab takes the group.
         let mut w = Win::new();
         w.idle(2);
@@ -4953,7 +4952,7 @@ mod window_tests {
         assert_eq!(w.app.docks[PaneId::CIRCLE].place, Place::Docked);
     }
 
-    /// #161 (clone, the original): a pane floated for the first time opens with
+    /// #161: a pane floated for the first time opens with
     /// its create rect's corner on the frame's own top-left corner, over the
     /// ribbon — not below it, at the documents' corner — whichever pane and
     /// however it floats (a caption or a tab double-click).
@@ -4975,7 +4974,7 @@ mod window_tests {
         assert!(w.ctx.available_rect().min != screen.min, "the ribbon takes the top: the documents' corner is elsewhere");
         double(&mut w, Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0));
         assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::Floating);
-        assert_eq!(w.app.docks[PaneId::FREQUENCY].float_rect, Some(Rect::from_min_size(screen.min, Vec2::splat(200.0))), "Частотная: the mini-frame's outer size is the create size (clone)");
+        assert_eq!(w.app.docks[PaneId::FREQUENCY].float_rect, Some(Rect::from_min_size(screen.min, Vec2::splat(200.0))), "Частотная: the mini-frame's outer size is the create size");
         let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("the docked group");
         double(&mut w, Pos2::new(pane.left() + 60.0, pane.top() + 8.0));
         assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
@@ -4989,9 +4988,9 @@ mod window_tests {
     }
 
     /// #161: with a saved or maximised placement the frame is not where it was
-    /// made (clone: a first float lands where the default frame stood, about
+    /// made (a first float lands where the default frame stood, about
     /// 86 × 78 px in from the screen's corner, whatever the frame does after);
-    /// ours opens it at that spot seen from its window, or at the corner when
+    /// CASTOR opens it at that spot seen from its window, or at the corner when
     /// that lies outside it.
     #[test]
     fn a_first_float_lands_where_the_default_frame_stood() {
@@ -5015,7 +5014,7 @@ mod window_tests {
         assert_eq!(w.app.docks[PaneId::VECTOR].float_rect.map(|r| r.min), Some(Pos2::new(86.0, 78.0)), "a maximised start");
     }
 
-    /// #162 (clone, the original): a double-click on a tab of a floating
+    /// #162: a double-click on a tab of a floating
     /// group docks that pane alone where the group was last docked — the
     /// right edge in the start-up layout, the left one after the group was
     /// docked there —, the front tab or another; the other panes stay in
@@ -5076,7 +5075,7 @@ mod window_tests {
     }
 
     /// #162: the pane docks back at the group's size and in its place in the
-    /// blocks' order (clone: full height, the width the group had, outermost
+    /// blocks' order (full height, the width the group had, outermost
     /// on the right — outside Дифференциальная's block).
     #[test]
     fn a_pane_docked_back_from_a_floating_group_keeps_the_groups_size_and_order() {
@@ -5109,7 +5108,7 @@ mod window_tests {
         assert!((rc.width() - 437.0).abs() < 8.0, "docked at the group's width: {rc:?}");
         assert!(rc.left() >= rd.right() - 1.0, "outside Дифференциальная's block: {rc:?} {rd:?}");
         assert_eq!(c.spot, Spot::Edge { edge: docking::Edge::Right, outer: true });
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(app::PaneId::CIRCLE), "the focus is the docked pane's window (clone)");
+        assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(app::PaneId::CIRCLE), "the focus is the docked pane's window");
         // The floating rest's caption double-click joins the docked pane as a tab.
         assert_eq!(w.app.docks[PaneId::VECTOR].spot, Spot::Tab(PaneId::CIRCLE));
         let win = w.app.docks[PaneId::VECTOR].float_rect.expect("floating");
@@ -5147,12 +5146,12 @@ mod window_tests {
     }
 
     /// A tab pulled out of a tab strip follows the caption drag's distance rule
-    /// (#111; `0x10068657` reads the metric once, `>=` on either axis — the
-    /// caption's rule `0x10086f3a` is a strict `>` — the distance scaled with
-    /// the display as the caption's, by the maintainer's decision, L9.411) once the pointer has left the strip (the
-    /// original needs that: `0x100690b4` calls the detach only outside the tab
-    /// area; VM: 5 and 8 px up inside the strip float nothing, 14 px up out of it
-    /// floats the pane), with the caption drag's move cursor from the press on.
+    /// (#111; the metric read once, `>=` on either axis — the caption's rule
+    /// is a strict `>` — the distance scaled with the display as the
+    /// caption's, by the maintainer's decision) once the pointer has left the
+    /// strip (the detach happens only outside the tab area: 5 and 8 px up
+    /// inside the strip float nothing, 14 px up out of it floats the pane),
+    /// with the caption drag's move cursor from the press on.
     #[test]
     fn a_tab_pulled_out_follows_the_drag_distance_and_shows_the_move_cursor() {
         use docking::Place;
@@ -5283,7 +5282,7 @@ mod window_tests {
     }
 
     /// A property grid leaves the right-click to its pane: the pane's menu
-    /// opens there (VM: «Floating / Docking / …» over «Тип блока»).
+    /// opens there («Floating / Docking / …» over «Тип блока»).
     #[test]
     fn a_right_click_on_the_property_grid_opens_its_panes_menu() {
         let mut w = Win::new();
@@ -5298,7 +5297,7 @@ mod window_tests {
     }
 
     /// The document strip's ▾ opens the list under it at its left (an MFC
-    /// popup, VM); an entry activates its document and closes the list.
+    /// popup); an entry activates its document and closes the list.
     #[test]
     fn the_document_list_opens_and_activates() {
         use egui::PointerButton::Primary;
@@ -5317,8 +5316,8 @@ mod window_tests {
     }
 
     /// A docked container resizes from its 4 px divider strip only (MFC's
-    /// pane divider, L9.109): a press just outside it, in the view, is the
-    /// view's (VM: 2 px inside the oscillogram a drag is a lane drag).
+    /// pane divider): a press just outside it, in the view, is the
+    /// view's (2 px inside the oscillogram a drag is a lane drag).
     #[test]
     fn a_docked_container_resizes_from_its_strip_only() {
         use egui::PointerButton::Primary;
@@ -5334,7 +5333,7 @@ mod window_tests {
     }
 
     /// Tab into a dialog's edit selects its text, so typing replaces it
-    /// (VM: Tab into «Число гармоник», «0» → 0, not «100»).
+    /// (Tab into «Число гармоник», «0» → 0, not «100»).
     #[test]
     fn tab_into_an_edit_selects_its_text() {
         let mut w = Win::new();
@@ -5348,7 +5347,7 @@ mod window_tests {
     }
 
     /// A popup item chosen with Enter opens its dialog, which does not take
-    /// that Enter as its own OK (VM: the frequency menu's «Настройки»).
+    /// that Enter as its own OK (the frequency menu's «Настройки»).
     #[test]
     fn a_menu_enter_does_not_reach_the_dialog_it_opens() {
         let mut w = Win::new();
@@ -5361,7 +5360,7 @@ mod window_tests {
         assert!(w.app.diag.freq_dlg.is_some(), "the dialog stays open");
     }
 
-    /// The merge bar's close button (message-bar mode, `0x479960`): the bar
+    /// The merge bar's close button (message-bar mode): the bar
     /// goes, and with a pasted channel still pending the paste is undone.
     #[test]
     fn closing_the_merge_bar_undoes_a_pending_paste() {
@@ -5444,8 +5443,8 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// #231: the undo of a lane paste leaves the merge bar up, and so does the redo (the original keeps the bar
-    /// through both; a close of the bar is what hides it).
+    /// #231: the undo of a lane paste leaves the merge bar up, and so does the redo (the bar stays through both; a
+    /// close of the bar is what hides it).
     #[test]
     fn the_merge_bar_stays_through_the_undo_and_redo_of_a_paste() {
         let mut w = Win::new();
@@ -5460,7 +5459,7 @@ mod window_tests {
         w.idle(3);
         assert!(w.app.docs[ai].pending.is_empty(), "the paste is undone");
         assert!(w.app.merge.is_some(), "the merge bar stays through the undo");
-        // «Канал 2» keeps the text of the lane it showed, as the original's combo does.
+        // «Канал 2» keeps the text of the lane it showed.
         assert_eq!(w.app.merge.as_ref().unwrap().last2.as_deref(), Some(pasted.as_str()), "«Канал 2» keeps its lane's name");
         w.app.dispatch(app::Command::Redo);
         w.idle(3);
@@ -5478,7 +5477,7 @@ mod window_tests {
     }
 
     /// #231: the kept merge bar stays over another document and after the last one is closed, its combos as
-    /// they were drawn (the original does not refill them).
+    /// they were drawn (they are not refilled).
     #[test]
     fn the_kept_merge_bar_outlives_the_document_switch_and_close() {
         let mut w = Win::new();
@@ -5505,7 +5504,7 @@ mod window_tests {
         assert_eq!((w.app.merge.as_ref().unwrap().last1.clone(), w.app.merge.as_ref().unwrap().last2.clone()), (l1, l2));
     }
 
-    /// #261 follow-up (clone, two runs, each record shortened by 4 ms = its trigger offset, as after any merge):
+    /// #261 follow-up (two runs, each record shortened by 4 ms = its trigger offset, as after any merge):
     /// «Объединить» pressed over a record with nothing pending runs the whole routine and hides the bar.
     #[test]
     fn the_merge_button_with_nothing_pending_merges_all_the_same() {
@@ -5536,7 +5535,7 @@ mod window_tests {
         assert!(w.app.docs[front].set.modified, "the record is marked");
     }
 
-    /// #261 (clone: a pasted lane pending in one record, a second record opened, the first closed): the merge bar stays
+    /// #261 (a pasted lane pending in one record, a second record opened, the first closed): the merge bar stays
     /// over another document, back on the pasted one it shows its lanes again, and it stays after the pasted-into
     /// document is closed with its paste still pending — its combos as last drawn, never refilled from the other
     /// record. The bar's own close button hides it; with nothing pending in the front document it undoes nothing.
@@ -5581,7 +5580,7 @@ mod window_tests {
         assert_eq!(w.app.docs[0].undo.len(), undo_before, "no undo ran");
     }
 
-    /// The merge bar with no document open (#305; clone: after the pasted-into record closed, the original's
+    /// The merge bar with no document open (#305; after the pasted-into record closed,
     /// «Синхронизация» and «Объединить» stay enabled, as the method combo does, and a click on either does nothing:
     /// the bar stays and nothing is merged).
     #[test]
@@ -6000,7 +5999,7 @@ mod window_tests {
         assert_eq!(w.app.status_hidden, [true; 7], "an old file: the six panes hidden hides every field");
     }
 
-    /// VM: opening «Быстрый анализ» and leaving it with Esc does not mark
+    /// Opening «Быстрый анализ» and leaving it with Esc does not mark
     /// the record modified (no question at the close).
     #[test]
     fn the_quick_sheet_cancelled_leaves_the_record_unmodified() {
@@ -6032,7 +6031,7 @@ mod window_tests {
     }
 
     /// Enter in an open drop-down picks its highlighted item and the
-    /// dialog stays (VM: «Быстрый анализ»' arm combos; Enter used to run
+    /// dialog stays («Быстрый анализ»' arm combos; Enter used to run
     /// the dialog's default button).
     #[test]
     fn enter_in_an_open_drop_down_picks_and_keeps_the_dialog() {
@@ -6085,8 +6084,7 @@ mod window_tests {
         assert!(w.app.diag.freq_dlg.is_none() && w.app.dlg.alerts.is_empty(), "Esc cancels");
     }
 
-    /// The group's panes are units of their own (`0x474e10` creates four
-    /// panes): Круговая's tab pulled out of the strip floats alone and
+    /// The group's panes are units of their own (four panes): Круговая's tab pulled out of the strip floats alone and
     /// docks beside the group on the five-way's left arrow; the
     /// differential tab dropped on its centre joins it — the vector,
     /// circle (behind) and differential planes then show at once.
@@ -6136,7 +6134,7 @@ mod window_tests {
     /// Document tabs (`EnableMDITabbedGroups`, tab swap on): the second
     /// tab dragged over the first swaps with it and is in front; dragged
     /// out of the strip into the view it starts a second, vertical group
-    /// (MFC's default when `OnShowMDITabContextMenu` returns FALSE, L9.263),
+    /// (MFC's default when `OnShowMDITabContextMenu` returns FALSE),
     /// each group showing its own document; a press in the other group's
     /// view activates its document; the tab dragged back onto the first
     /// group's strip joins it and the groups are one again.
@@ -6267,7 +6265,7 @@ mod window_tests {
     }
 
     /// A press on a pane's tab — the front one's too, with either button —
-    /// gives the group's front pane the focus (clone: a grid focused in the
+    /// gives the group's front pane the focus (a grid focused in the
     /// circle pane, the vector tab pressed: the vector pane's window holds
     /// the focus, not the hidden circle pane's grid; #112, #65).
     #[test]
@@ -6304,7 +6302,7 @@ mod window_tests {
     }
 
     /// Every dialog is modal, and the frame it gives the activation back to
-    /// hands the focus to its view (clone: a diagram's pane focused, «Каналы»
+    /// hands the focus to its view (a diagram's pane focused, «Каналы»
     /// opened and closed: the view holds it): a focus held by a pane or by another window is the view's
     /// again once the dialog is gone (#65).
     #[test]
@@ -6327,7 +6325,7 @@ mod window_tests {
         }
     }
 
-    /// The frame's own windows that take the focus (clone: the merge bar's
+    /// The frame's own windows that take the focus (the merge bar's
     /// combo box and buttons, the document tabs' ▾ button — each a window
     /// without an untitled child, so copy puts the view's picture and the
     /// document, while the view's keys go to that window), and the
@@ -6379,7 +6377,7 @@ mod window_tests {
     }
 
     /// The merge bar's method combo box holding the focus takes ↑ / ↓ as a
-    /// combo box does, one choice each (clone: a press on it, then ↓ / ↑
+    /// combo box does, one choice each (a press on it, then ↓ / ↑
     /// change the method; Tab goes nowhere, a bar is no dialog), and the
     /// view's arrow keys stay off (#145).
     #[test]
@@ -6420,7 +6418,7 @@ mod window_tests {
     }
 
     /// A press on the ribbon or the status bar leaves the
-    /// keyboard focus where it was (clone, #186: the merge bar's combo box
+    /// keyboard focus where it was (#186: the merge bar's combo box
     /// keeps it through presses on a ribbon tab and on ribbon buttons, and ↓
     /// then changes the method): egui's focus stays on the bar's control.
     #[test]
@@ -6454,7 +6452,7 @@ mod window_tests {
         assert!(!w.app.merge.as_ref().unwrap().status.is_empty(), "the button kept the focus through the ribbon press");
     }
 
-    /// DIALOG 492's progress bar and «Отмена» are one span (neither has WS_GROUP): on a clone, in a native
+    /// DIALOG 492's progress bar and «Отмена» are one span (neither has WS_GROUP): in a native
     /// dialog of just those two, an arrow from the button moves the focus to the bar and the next arrow back.
     #[test]
     fn the_loading_dialogs_arrows_pass_between_the_bar_and_cancel() {
@@ -6472,8 +6470,8 @@ mod window_tests {
         assert_eq!(focused(&w), cancel, "and back");
     }
 
-    /// A load in flight with the progress dialog up is modal as the original's (DIALOG 492): the frame takes no
-    /// input while it is shown (docs/IMPROVEMENTS.md, "The window never waits for the loader").
+    /// A load in flight with the progress dialog up is modal (DIALOG 492): the frame takes no input while it is
+    /// shown, though the window itself keeps painting (it never waits for the loader).
     #[test]
     fn a_big_load_in_flight_blocks_the_frames_input() {
         let mut w = Win::new();
@@ -6487,8 +6485,8 @@ mod window_tests {
         assert_eq!(w.view_state(), at, "the view takes no key while the load runs");
     }
 
-    /// The quick-analysis sheet's page list is the last member of the last span of a page: on a clone
-    /// (536, 537, the formula page) ↓ from the last control of that span moves the focus to the list and
+    /// The quick-analysis sheet's page list is the last member of the last span of a page: on
+    /// pages 536, 537 and the formula page ↓ from the last control of that span moves the focus to the list and
     /// the next arrow goes round; a lone «Отключить» passes the focus to the list and back (#239). The
     /// list has no tab stop: Tab skips it.
     #[test]
@@ -6570,7 +6568,7 @@ mod window_tests {
     }
 
     /// Pages 538 / 539 / 543 of the quick-analysis sheet: no check, radio or push button shares a span with
-    /// the page list, so the arrows never reach it (clone focus traces: 538's radios go on to the edit /
+    /// the page list, so the arrows never reach it (focus traces: 538's radios go on to the edit /
     /// stay, 539's stay, 543's two radios stay at the ends of their pair; the combos and edits that end
     /// these pages' last spans keep the arrows) (#284).
     #[test]
@@ -6589,7 +6587,7 @@ mod window_tests {
     }
 
     /// The same rule in the program's settings (510: the two time radios have the group box of the encodings after
-    /// them) and the finder (480 / 558: the folder text begins the span of «Выбрать» and the check box) (#308, clone).
+    /// them) and the finder (480 / 558: the folder text begins the span of «Выбрать» and the check box) (#308).
     #[test]
     fn the_arrows_stay_at_a_static_in_the_settings_and_the_finder() {
         use crate::dialogs::{focused_kind, GroupKind};
@@ -6624,7 +6622,7 @@ mod window_tests {
         assert_eq!(focus(&w), check, "finder: ↓ from the check box stays");
     }
 
-    /// Where the dialog manager's arrows stop on pages 537 / 538 / 539 of the quick analysis (#308; clone focus
+    /// Where the dialog manager's arrows stop on pages 537 / 538 / 539 of the quick analysis (#308; focus
     /// traces): a static (the label that begins a span, a group box inside it) is never the target, so ↓ from a
     /// span's last button wraps to its label and stays, and ↑ from a radio whose predecessor is a group box stays.
     #[test]
@@ -6690,7 +6688,7 @@ mod window_tests {
         assert_eq!(focus(&w), last, "537: ↓ from the last radio stays");
         // 537, the labels grey with their combo boxes and the dialog manager skips a disabled one. The 3Uo span
         // begins at «Uc:»: with 3Uo «Измеренный» and 3Io «Расчетный» («Uc:» and both combo boxes disabled) ↓ from
-        // «Измеренный» wraps past them to the first radio (clone, the original does so); with 3Io «Измеренный» it
+        // «Измеренный» wraps past them to the first radio; with 3Io «Измеренный» it
         // reaches the 3Io combo box. The 3Io span ends at the group box «Напряжение 3Uo»: with 3Io «Измеренный»
         // («Ic:» disabled) ↓ from that radio stays.
         let q = crate::quick_ui::page_index(app::AnalysisTab::Zero).unwrap();
@@ -6741,11 +6739,11 @@ mod window_tests {
         assert_ne!(end, first, "539: the walk left the radios");
     }
 
-    /// Page 543's arrow walk as the original's clone trace gave it (#284): from the first stop (the «Ia» combo)
+    /// Page 543's arrow walk as a native dialog's focus trace gives it (#284): from the first stop (the «Ia» combo)
     /// Tab goes to «Ib», «Ic», then the checked radio; ↓ reaches the second radio and stays, ↑ goes back and stays
     /// at the first radio (the box before it is no stop); Tab on goes to the first edit, which keeps ↑ and ↓.
     #[test]
-    fn page_543s_arrow_walk_is_the_originals() {
+    fn page_543s_arrow_walk_follows_the_native_dialog() {
         use crate::dialogs::{focused_kind, GroupKind};
         let mut w = Win::new();
         w.app.dispatch(app::Command::QuickAnalysis);
@@ -6753,8 +6751,8 @@ mod window_tests {
         w.idle(4);
         let at = |w: &Win| w.ctx.memory(|m| m.focused());
         let combo = at(&w);
-        // Ours holds no egui focus until the first key (the original starts on the «Ia» combo); three Tabs end on
-        // the checked radio in both.
+        // No egui focus until the first key (a native dialog starts on the «Ia» combo); three Tabs end on the
+        // checked radio either way.
         assert_eq!(combo, None);
         let mut kinds = Vec::new();
         for _ in 0..3 {
@@ -6787,7 +6785,7 @@ mod window_tests {
     /// The formula page (340): ↓ from the page list reaches the property sheet's tab control, which
     /// keeps the arrows (↑ / ↓ stay) and is the end of the Tab order (Tab -> the page's first control,
     /// Shift+Tab -> the last sheet button), and ← / → on it switch the page with the focus staying on it;
-    /// the other pages have no such control after the list (#273, clone focus traces).
+    /// the other pages have no such control after the list (#273, focus traces).
     #[test]
     fn the_formula_pages_tab_control_follows_the_page_list_in_the_arrow_walk() {
         use crate::dialogs::{focused_kind, GroupKind};
@@ -6943,7 +6941,7 @@ mod window_tests {
     }
 
     /// «Синхронизация» holding the focus (a press let go outside it) is
-    /// pressed by Space and by Enter (clone: the status line fills with
+    /// pressed by Space and by Enter (the status line fills with
     /// neither a click), as the tab list's ▾ button opens its list by both
     /// and takes no arrow (#145).
     #[test]
@@ -6980,7 +6978,7 @@ mod window_tests {
     }
 
     /// «Объединить» holding the focus (a press let go outside it) is not
-    /// pressed by Space nor by Enter, while a click merges (clone, #182: the
+    /// pressed by Space nor by Enter, while a click merges (#182: the
     /// handler and the button's style are the same as «Синхронизация»'s, which
     /// both keys press; the key does nothing on «Объединить»).
     #[test]
@@ -7013,7 +7011,7 @@ mod window_tests {
     }
 
     /// A press on the ▾ of a document group that is not the active one
-    /// (clone, two groups): the button holds the focus and the active
+    /// (two groups): the button holds the focus and the active
     /// document stays (the title does not change); a pick from its list
     /// activates that document, which focuses its view (#148).
     #[test]
@@ -7515,8 +7513,8 @@ mod window_tests {
     }
 
     /// The arrows' spans of the template's WS_GROUPs that mix kinds (the
-    /// original's dialog manager walks a span over every control in it; clone:
-    /// 537, 477). Each dialog family: print (347), the quick-analysis pages
+    /// dialog manager walks a span over every control in it: 537, 477).
+    /// Each dialog family: print (347), the quick-analysis pages
     /// (340, 536, 538, 539, 543), the finder (558), the pair dialog (554) and
     /// the program settings (510) (#25).
     #[test]
@@ -7568,7 +7566,7 @@ mod window_tests {
         let with_push: Vec<_> = spans.iter().filter(|s| s.contains(&Push)).collect();
         assert_eq!(with_push, vec![&vec![Push, Push]], "{spans:?}");
         // The disabled «Отключить» keeps its place in the span: the other one
-        // stands alone and ↑ on it changes nothing (the original's dialog manager).
+        // stands alone and ↑ on it changes nothing (as Windows' dialog manager does).
         let mut w = page(app::AnalysisTab::Zero);
         let q = crate::quick_ui::page_index(app::AnalysisTab::Zero).unwrap();
         w.app.quick[q].zero_u_off = true;
@@ -7721,8 +7719,8 @@ mod window_tests {
         check(&w, "fv_add_formula", &["OOPP"]);
     }
 
-    /// A bar is no dialog (clone: Tab goes nowhere in the original, a push
-    /// button outside a dialog takes no arrow): a frame control holding the
+    /// A bar is no dialog (Tab goes nowhere in it, a push button outside a
+    /// dialog takes no arrow): a frame control holding the
     /// focus keeps Tab and the arrows from walking egui's focus on to another
     /// widget, which Space would then press (#145, review).
     #[test]
@@ -7874,7 +7872,7 @@ mod window_tests {
     }
 
     /// MFC's frame disables its floating windows while a modal dialog is up
-    /// (clone: «Каналы» open, the floating pane's mini-frame reads as
+    /// («Каналы» open, the floating pane's mini-frame reads as
     /// disabled): a press, a double-click or a drag on the floating pane's
     /// caption, or a press on its tab, does nothing until the dialog is gone
     /// (#113).
@@ -7926,7 +7924,7 @@ mod window_tests {
     }
 
     /// A channel drag let go over a floating pane's window that lies over the
-    /// view drops nowhere unless it is on its diagram (clone: the dragged
+    /// view drops nowhere unless it is on its diagram (the dragged
     /// lane released on the mini-frame's caption over another lane of the
     /// same unit: nothing grouped; released beside the window the same drag
     /// groups them): the window under the pointer is the drop target, not
@@ -7988,7 +7986,7 @@ mod window_tests {
     /// A channel drag shows the move-drop cursor over the oscillogram view and
     /// the frequency / vector diagrams, "copy" with Ctrl inside the view's
     /// 11 px auto-scroll band, and "no-drop" everywhere else — the ribbon, the
-    /// bars, a pane's caption (clone, #73).
+    /// bars, a pane's caption (#73).
     #[test]
     fn a_channel_drag_shows_the_drop_cursor_over_its_targets_only() {
         use egui::CursorIcon::{Copy, NoDrop};
@@ -8004,7 +8002,7 @@ mod window_tests {
         };
         let drop = lanes::MOVE_DROP_CURSOR;
         let mid = client.center();
-        // The original's OLE move-drop picture (an arrow with a box,
+        // The OLE-style move-drop picture (an arrow with a box,
         // #157): shown exactly where the move cursor is.
         assert_eq!(lanes::drop_picture(&w.ctx), dragcursor::Drop::None, "no pass yet with the drag over a target");
         assert_eq!(at(&mut w, mid), drop, "over the view");
@@ -8039,7 +8037,7 @@ mod window_tests {
 
     /// The circle's drop target is its window (property grid and diagram), not
     /// the pane's toolbar around it; the differential pane has none; a
-    /// floating window over the view is no part of the view (clone, #73).
+    /// floating window over the view is no part of the view (#73).
     #[test]
     fn the_circle_toolbar_and_the_differential_pane_are_no_drop_targets() {
         use app::Command;
@@ -8090,8 +8088,8 @@ mod window_tests {
 
     /// Channels dragged out of one record and dropped on another record's
     /// view or diagram change nothing and show no message (the maintainer's
-    /// decision, #74: the drag carries only channel numbers; the original
-    /// applied them to the active record), and the cursor there is "no-drop".
+    /// decision, #74: the drag carries only channel numbers, which would
+    /// otherwise apply to the active record), and the cursor there is "no-drop".
     #[test]
     fn a_channel_dropped_on_another_records_view_does_nothing() {
         use egui::PointerButton::Primary;
@@ -8213,7 +8211,7 @@ mod window_tests {
     }
 
     /// The merge bar's button keeps the focus when the merge hides the bar
-    /// (clone: «Объединить» pressed, the bar gone: GetFocus still names the
+    /// («Объединить» pressed, the bar gone: the focus still names the
     /// hidden button): the view's keys stay dead and copy takes the view's
     /// picture and the document (#65).
     #[test]
@@ -8334,7 +8332,7 @@ mod window_tests {
 
     /// Every way the active document changes — the tab list's pick (the ▾
     /// button leaves `Other` until then), opening, closing — focuses the
-    /// activated document's view (clone: MDI activation); a system file dialog
+    /// activated document's view (MDI activation); a system file dialog
     /// closed unanswered does not (#65).
     #[test]
     fn a_new_active_document_gives_the_view_the_focus() {
@@ -8361,7 +8359,7 @@ mod window_tests {
             w.idle(2);
             assert_eq!(w.app.copy_focus, CopyFocus::View, "{before:?}: opened");
             // Nothing else does it. (A system file dialog closed
-            // unanswered leaves the focus where it was, clone; it cannot be
+            // unanswered leaves the focus where it was; it cannot be
             // driven headless, so the rule is not tested here.)
             w.app.copy_focus = before;
             w.idle(3);
@@ -8929,7 +8927,7 @@ mod window_tests {
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "freqdlg") {
             app.diag_cmd(crate::app::PaneId::FREQUENCY, diagram::DiagCmd::FreqSettings, Pos2::ZERO);
         }
-        // `FV_WINDOW_STATE=alert`: message 1086 over the window.
+        // `FV_WINDOW_STATE=alert`: the different-units message over the window.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "alert") {
             app.dlg.push_alert(i18n::tr(lanes::MSG_COMBINE_UNITS));
         }
@@ -9461,8 +9459,8 @@ mod window_tests {
     }
 
     /// #279: a Page Down on a zoomed plane's scroll bar leaves the thumb where the command put it
-    /// (the handlers `0x437f00` / `0x437ff0` set the scroll position to the value itself: 2 px lower in the
-    /// original) although the view, which pans by whole cells, does not move; ours put it back from the pan. (Since
+    /// (the scroll commands set the scroll position to the value itself) although the view, which pans by whole
+    /// cells, does not move; putting it back from the pan left it 2 px higher. (Since
     /// diff-pan the wider pan limits make a page about a cell and a half at this zoom, so the view now pans a cell too;
     /// the painted thumb still stands where the command put it, not where the whole-cell pan would place it.)
     #[test]
@@ -9517,7 +9515,7 @@ mod window_tests {
     }
 
     /// #280: where a zoomed plane's two scroll bars meet, the window paints a (240) gray square, as
-    /// wide and tall as the bars (16 px at 100 %); ours left it white.
+    /// wide and tall as the bars (16 px at 100 %), not white.
     #[test]
     fn the_corner_where_a_planes_scroll_bars_meet_is_gray() {
         let fonts = app_fonts();
@@ -9537,8 +9535,8 @@ mod window_tests {
             let y = c.h - bar / 2;
             let across = (0..c.w).rev().take_while(|&x| c.px[y * c.w + x] == crate::theme::rgb(crate::theme::SCROLL_TRACK)).count();
             assert!(across >= bar, "{dpi_v}: the corner is {bar} px wide, gray {across}");
-            // The notch (#312, clone): the view's white corner, left of the square and above it, lacks its last
-            // pixel, which is bar gray; its neighbours stay white. The original was read at 100 % only: ours keeps one pixel at 150 % too.
+            // The notch (#312): the view's white corner, left of the square and above it, lacks its last pixel, which
+            // is bar gray; its neighbours stay white. One pixel at 150 % too.
             {
                 let (nx, ny) = (c.w - bar - 1, c.h - bar - 1);
                 assert_eq!(c.px[ny * c.w + nx], crate::theme::rgb(crate::theme::SCROLL_TRACK), "the notch");
@@ -9549,8 +9547,8 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// #173 (clone, 125 / 150 %): the circle diagram's property grid takes the MFC global font of the
-    /// property grids: its rows are 17 / 23 / 27 px apart (ours had the system scale of 17: 21 / 26).
+    /// #173 (125 / 150 %): the circle diagram's property grid takes the MFC global font of the
+    /// property grids: its rows are 17 / 23 / 27 px apart (not the system scale of 17: 21 / 26).
     #[test]
     fn the_circle_grid_rows_are_the_property_grid_rows() {
         let fonts = app_fonts();

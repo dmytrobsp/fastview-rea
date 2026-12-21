@@ -1,13 +1,13 @@
 //! Keytips (F10), kept for the File menu and the print preview only (design §2; keytips for the ribbon's other
 //! buttons are a later issue, their letters Latin-only). The state machine follows MFC's `CMFCRibbonBar` keyboard
-//! navigation as the original gets it: the File button «F» opens the application menu, whose items
-//! take Latin letters read from the language files (`keytip-menu-*`; typed keys are Latin whatever the layout,
-//! `0x100add31`) and Print «P» / «W»; a letter runs its row's command as a click does — and ours adds «More» «X» with
+//! navigation: the File button «F» opens the application menu, whose items
+//! take Latin letters read from the language files (`keytip-menu-*`; typed keys are Latin whatever the
+//! layout) and Print «P» / «W»; a letter runs its row's command as a click does — and «More» «X» comes with
 //! its «About» «B» (#318). In the print preview F10 shows the preview's own keytips at once.
 
 use eframe::egui::{Pos2, Rect, Vec2};
 
-/// A keytip level (`SetKeyboardNavigationLevel` `0x100fe087`).
+/// A keytip level (as MFC's `SetKeyboardNavigationLevel` has them).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
     /// The File button (and, in the print preview, the preview's keys at once).
@@ -30,14 +30,14 @@ pub enum Target {
     /// «Дополнительно» «X» (ours) and, once its page shows, its «О программе...» row «B» (#318).
     Extras,
     About,
-    /// Recent document `n` (0-based): «&1»…«&9», «1&0» (`0x1011cb1e`).
+    /// Recent document `n` (0-based): «&1»…«&9», «1&0».
     Recent(usize),
     /// A print-preview button.
     Preview(crate::print_ui::PreviewCmd),
 }
 
 /// The top-left of a keytip box of `size` on its element `r`
-/// (`CMFCRibbonButton::GetKeyTipRect` `0x101033e0`; halves truncate):
+/// (as MFC's `CMFCRibbonButton::GetKeyTipRect`; halves truncate):
 /// the File button's box centred across it on its bottom edge, like the preview's large buttons; the
 /// application menu's rows — large image, text always on the right — end
 /// 4 px right of the 32 px icon and 4 px above the row's bottom, the menu
@@ -65,7 +65,7 @@ pub fn tip_origin(target: Target, r: Rect, size: Vec2) -> Pos2 {
     }
 }
 
-/// The keytip window is moved into the work area (`0x1011bbcb`: left /
+/// The keytip window is moved into the work area (left /
 /// right, then top / bottom).
 pub fn into_screen(b: Rect, screen: Rect) -> Rect {
     let mut d = Vec2::ZERO;
@@ -113,15 +113,15 @@ pub fn tips(level: Level) -> Vec<(String, Target)> {
     let own = |v: Vec<(&str, Target)>| v.into_iter().map(|(k, t)| (k.to_string(), t)).collect();
     match level {
         Level::Tabs => own(vec![("F", Target::AppButton)]),
-        // MFC's preview category (mfc120u's literals «p», «qi», «qo», «x»,
-        // «v», «c»; the one / two pages button shows «2», VM).
+        // MFC's preview category keys «p», «qi», «qo», «x», «v», «c»; the
+        // one / two pages button shows «2».
         Level::Preview => {
             use crate::print_ui::PreviewCmd as P;
             own(vec![("P", Target::Preview(P::Print)), ("QI", Target::Preview(P::ZoomIn)), ("QO", Target::Preview(P::ZoomOut)), ("2", Target::Preview(P::NumPage)), ("X", Target::Preview(P::Next)), ("V", Target::Preview(P::Prev)), ("C", Target::Preview(P::Close))])
         }
         Level::AppMenu => {
             let mut v: Vec<(String, Target)> = APP_KEYS.iter().map(|&(k, t)| (crate::i18n::tr(k), t)).collect();
-            // The recent documents take the digit after their «&» (`GetKeyTipSize` `0x10064ea3`).
+            // The recent documents take the digit after their «&» (as MFC's `GetKeyTipSize` does).
             v.extend(["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].iter().enumerate().map(|(i, k)| (k.to_string(), Target::Recent(i))));
             v
         }
@@ -140,11 +140,10 @@ pub enum Outcome {
     Exit,
 }
 
-/// The keytip state machine (OnSysKeyDown `0x100ff240`, ProcessKey
-/// `0x100fee05`). The ribbon's Alt handling (a tap focuses the ribbon, a
-/// 200 ms hold shows the keytips) never runs: the application's
-/// PreTranslateMessage `0x448e80` discards every WM_SYSKEYDOWN / UP of
-/// VK_MENU first, so only F10 shows them.
+/// The keytip state machine (as MFC's OnSysKeyDown / ProcessKey run it).
+/// The ribbon's Alt handling (a tap focuses the ribbon, a 200 ms hold
+/// shows the keytips) never runs: the application discards every
+/// WM_SYSKEYDOWN / UP of VK_MENU first, so only F10 shows them.
 #[derive(Debug, Clone, Default)]
 pub struct Keytips {
     /// The shown level, if any.
@@ -197,8 +196,7 @@ impl Keytips {
     /// matches activates; the first letter of a longer one narrows, the
     /// next key must be its second; anything else ends keytip mode. `avail`
     /// says whether a target is there (`Some`) and enabled: a disabled
-    /// element's key does nothing and the keytips stay (`OnKey`
-    /// `0x101036b6` returns FALSE, ProcessKey `0x100fef15` stays).
+    /// element's key does nothing and the keytips stay.
     pub fn key(&mut self, c: char, avail: impl Fn(Target) -> Option<bool>) -> Outcome {
         let Some(level) = self.level else { return Outcome::None };
         let c = c.to_uppercase().next().unwrap_or(c);
@@ -240,7 +238,7 @@ impl Keytips {
         Outcome::Activate(t)
     }
 
-    /// The text a keytip shows (upper-cased, `0x1017b177`).
+    /// The text a keytip shows (upper-cased).
     pub fn label(keys: &str) -> String {
         keys.to_uppercase()
     }
@@ -250,7 +248,7 @@ impl Keytips {
 mod tests {
     use super::*;
 
-    /// `0x101033e0` per element, `0x1011bbcb` into the work area.
+    /// Keytip boxes per element type, moved into the work area.
     #[test]
     fn keytip_boxes_sit_per_element_type() {
         let size = Vec2::new(18.0, 17.0);

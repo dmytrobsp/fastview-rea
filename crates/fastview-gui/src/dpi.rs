@@ -1,9 +1,9 @@
 //! The system DPI the MFC-side chrome is laid out for (#12).
 //!
-//! The original is system-DPI aware (its manifest's `dpiAware`): what it
+//! The layout follows a system-DPI-aware Windows program: what it
 //! paints itself — the lanes, their label column and 15 / 13 px fonts,
 //! waveforms, rulers, diagrams — stays in device
-//! pixels at every scale, while MFC's own parts grow with the system DPI:
+//! pixels at every scale, while the MFC-style chrome grows with the system DPI:
 //! the fonts it takes from the system (the 9 pt menu font, the dialogs'
 //! 8 pt one), the images it stretches by `dpi / 96` (the ribbon's,
 //! toolbars', menus'), and the heights it derives from them (the ribbon's
@@ -12,9 +12,8 @@
 //! #6) and scales those parts by this module; at 96 dpi every function
 //! here returns its argument unchanged, so 100 % stays pixel for pixel.
 //!
-//! The scale is the process's, fixed at start-up as the original's system
-//! DPI is (a per-thread value: the UI runs on one thread, each test on its
-//! own).
+//! The scale is the process's, fixed at start-up as a system DPI is (a
+//! per-thread value: the UI runs on one thread, each test on its own).
 
 use std::cell::Cell;
 
@@ -157,7 +156,7 @@ pub fn half(v: f32) -> f32 {
 /// An MFC image side at the system DPI: the ribbon's, toolbars' and
 /// menus' images are stretched by `dpi / 96` (CMFCToolBarImages with
 /// `GetRibbonImageScale`, the 16 / 32 px images 20 / 40 at 125 %, 24 / 48
-/// at 150 % on the VM), to the nearest pixel (MFC rounds the scaled side;
+/// at 150 %), to the nearest pixel (MFC rounds the scaled side;
 /// it only shows at scales between, 154 dpi: 16 px is 26).
 pub fn img(v: f32) -> f32 {
     // MFC sets the ribbon image scale to dpi / 96 and back to 1.0 when it
@@ -210,7 +209,7 @@ fn face_units() -> (f32, f32) {
 }
 
 /// Inter's line height in ems (ascender − descender, 1.21): the em that makes a line of Inter as high as a given
-/// cell height, `cell / inter_line_em()` (print sizes its text by the cell height of the original's page font).
+/// cell height, `cell / inter_line_em()` (print sizes its text by the cell height of the page font).
 pub fn inter_line_em() -> f32 {
     face_units().1
 }
@@ -284,7 +283,7 @@ pub fn dy(px: f32) -> f32 {
     }
 }
 
-/// A length measured on the VM at 100 %, 125 % and 150 % (`a`, `b`, `c`):
+/// A length measured at 100 %, 125 % and 150 % (`a`, `b`, `c`):
 /// exact there, in between and beyond along the nearest two, whole pixels.
 pub fn measured(a: f32, b: f32, c: f32) -> f32 {
     let k = k();

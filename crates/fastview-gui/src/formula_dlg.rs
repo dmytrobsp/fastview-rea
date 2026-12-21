@@ -1,9 +1,9 @@
 //! «Добавить новую формулу» (DIALOG 359, `AddFormulaDlg`), opened by
-//! «Добавить» of the formula editor (`CQAnFormulaEditorPg`, `0x486df0`):
+//! «Добавить» of the formula editor (`formula_page`):
 //! the template tree on the left, «Название канала:» and the selected
 //! template's form on the right. Selecting a tree item re-creates the form
 //! with its initial values; a group shows no form and greys OK.
-//! OK checks the name as the original's sequence does (396 / 473, the
+//! OK checks the name in a fixed sequence (`MSG_BAD_NAME` / `MSG_NAME_TAKEN` of `fvb_core::addformula`, the
 //! dialog stays) and appends the formula the form builds (`fvb_core::addformula::build`) as a computed channel.
 
 use crate::dialogs::MsgIcon;
@@ -21,7 +21,7 @@ pub type Path = Vec<&'static str>;
 pub struct AddFormulaDlg {
     /// «Название канала:», the edit control's text.
     pub name: String,
-    /// The name member `+0x1c4`: the last text that passed the DDX rule
+    /// The name member: the last text that passed the DDX rule
     /// (initially the proposed name).
     pub member: String,
     /// The selected tree item.
@@ -31,21 +31,21 @@ pub struct AddFormulaDlg {
     pub form: Option<u16>,
     /// The form's control texts by id.
     pub values: Values,
-    /// Groups the user folded (the original inserts every group expanded).
+    /// Groups the user folded (every group starts expanded).
     pub collapsed: BTreeSet<Path>,
-    /// Message boxes over the dialog (396 / 473), shown one after another:
-    /// the DDX's 396 is MB_OK, the member check's 396 / 473
+    /// Message boxes over the dialog (bad name / name taken), shown one after another:
+    /// the DDX's bad name is MB_OK, the member check's bad name / name taken
     /// MB_ICONHAND.
     pub alerts: Vec<(&'static str, MsgIcon)>,
-    /// The formula member `+0x1c8`: empty until an OK passes the name check.
+    /// The formula member: empty until an OK passes the name check.
     pub formula: String,
     /// A field of the hosted form had the focus this frame (its Enter / Esc
-    /// go to the form, `0x401c40` / `0x485d10`).
+    /// go to the form).
     pub form_focus: bool,
     /// Items of the channel lists: the record's analog channels, then the
     /// computed channels.
     pub channels: Vec<String>,
-    /// Names OK refuses with 473: every channel of the record and every
+    /// Names OK refuses as taken: every channel of the record and every
     /// computed channel.
     pub taken: Vec<String>,
     pub sample_rate: f64,
@@ -56,7 +56,7 @@ pub struct AddFormulaDlg {
 }
 
 impl AddFormulaDlg {
-    /// The dialog as `0x401c10` opens it: «Формула» selected, its form shown.
+    /// The dialog as it opens: «Формула» selected, its form shown.
     pub fn new(name: String, channels: Vec<String>, taken: Vec<String>, sample_rate: f64, line_freq: f64) -> Self {
         let mut d = AddFormulaDlg {
             member: name.clone(),
@@ -87,10 +87,10 @@ impl AddFormulaDlg {
     }
 
     /// OK, then (name, formula, unit). `UpdateData(TRUE)`
-    /// runs the DDX rule — a failure shows 396 and leaves the member as it
-    /// was — but its result is ignored: the member is checked (`0x4033a0`,
-    /// 396 / 473 stop here), and only then `CDialog::OnOK` runs `UpdateData`
-    /// again, which repeats the 396 and keeps the dialog open.
+    /// runs the DDX rule — a failure shows the bad-name box and leaves the member as it
+    /// was — but its result is ignored: the member is checked (a bad or
+    /// taken name stops here), and only then `CDialog::OnOK` runs `UpdateData`
+    /// again, which repeats the bad-name box and keeps the dialog open.
     pub fn accept(&mut self) -> Option<(String, String)> {
         self.on_ok().then(|| (self.member.clone(), self.formula.clone()))
     }
@@ -142,8 +142,8 @@ impl App {
         let rows: Vec<&str> = self.formula_page.rows.iter().map(|r| r.0.as_str()).collect();
         let analog = d.osc.analog.iter().map(|c| c.id.clone());
         let channels: Vec<String> = analog.clone().chain(computed.iter().map(|s| s.to_string())).collect();
-        // `0x4033a0` refuses (473, Compare) the record's channels and then
-        // the list at `+0x9c`: the page's rows (VM: a second «X1» refused
+        // The member check refuses as taken (Compare) the record's channels and then
+        // the page's rows (a second «X1» is refused
         // while the first is only a row).
         let taken = channels.iter().cloned().chain(d.osc.digital.iter().map(|c| c.id.clone())).chain(rows.iter().map(|r| r.to_string())).collect();
         let name = af::default_name(&rows, &crate::i18n::tr("formula-default-name"));
@@ -157,7 +157,7 @@ impl App {
         let modal = st.alerts.is_empty();
         if !modal {
             // The message box has the focus: no typing reaches the dialog
-            // under it, which keeps its looks (VM: only its caption greys).
+            // under it, which keeps its looks (only its caption greys).
             ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_) | egui::Event::Key { key: egui::Key::Tab, .. })));
         }
         st.item_rects.clear();
@@ -245,8 +245,8 @@ impl App {
         } else if modal {
             // Enter / Esc in the dialog's own controls are its IDOK / IDCANCEL.
             // The form templates lack DS_CONTROL, so in a form field they go
-            // to the form: `0x401c40` runs the parent's OnOK and closes it
-            // with IDOK whatever happened, `0x485d10` closes it with IDCANCEL.
+            // to the form: Enter runs the parent's OnOK and closes the form
+            // with IDOK whatever happened, Esc closes it with IDCANCEL.
             if ctx.input(|i| i.key_pressed(egui::Key::Enter)) && st.form.is_some() {
                 if st.form_focus {
                     let (name, formula) = st.accept_from_form();
@@ -296,9 +296,8 @@ fn tree_rows(nodes: &[Node], path: &mut Path, st: &AddFormulaDlg, out: &mut Vec<
     }
 }
 
-/// A 16 × 16 glyph per top-level branch (the original's image indices 0,
-/// 5, 2, 4, 3, 1, 6 for Формула, Анализ сигналов, Токи, Напряжения,
-/// Мощности, Сопротивления, Дифференциальная защита — the images ours).
+/// A 16 × 16 glyph per top-level branch (Формула, Анализ сигналов, Токи,
+/// Напряжения, Мощности, Сопротивления, Дифференциальная защита; our own images).
 fn branch_icon(p: &egui::Painter, r: Rect, branch: &str) {
     let (glyph, color) = match branch {
         "ftree-formula" => ("ƒ", egui::Color32::from_rgb(90, 90, 160)),
@@ -465,7 +464,7 @@ fn form_places(dialog: u16) -> Option<&'static [Place]> {
     })
 }
 
-/// A hosted form on its template, from the place of control 1035 (VM:
+/// A hosted form on its template, from the place of control 1035 (e.g.
 /// DIALOG 400's «Формула:» at 1347, 496): 400 its label at (0, 0) over
 /// the edit at (0, 12) 191 × 12 DLU; 488 «Параметры отсутствуют» at (20,
 /// 20); and 401–461, 490, 491 and 1069 — row k's label at (0, 20 + 20k)
@@ -735,8 +734,8 @@ mod tests {
         assert!(h.app.active_doc().unwrap().computed.is_empty(), "nothing computed yet");
     }
 
-    /// A name already among the page's rows is taken (`0x4033a0`'s list
-    /// at `+0x9c`; VM: a second «X1» → 473, the dialog stays).
+    /// A name already among the page's rows is taken (a second «X1» →
+    /// the name-taken box, the dialog stays).
     #[test]
     fn a_rows_name_is_taken() {
         let mut h = Harness::new();
@@ -765,9 +764,9 @@ mod tests {
         assert!(h.app.active_doc().unwrap().computed.is_empty());
     }
 
-    /// An empty name or one starting with a digit → 396 twice (DDX, then
+    /// An empty name or one starting with a digit → the bad-name box twice (DDX, then
     /// `CDialog::OnOK`'s second DDX) while the stale member passes; a record
-    /// channel's name → 473; a bad text over a taken member → 396 then 473.
+    /// channel's name → name taken; a bad text over a taken member → bad name then name taken.
     /// The dialog stays every time.
     #[test]
     fn name_is_checked() {

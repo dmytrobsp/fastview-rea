@@ -1,15 +1,14 @@
-//! Review elements of an oscillogram («Рецензирование осциллограммы», ledger
-//! L9.6, `docs/original/specs/ui-behaviour.md` §5): moments, level lines and areas,
-//! each with a text, a lock and a "text hidden" flag. Placement is a one-shot
-//! ribbon tool (155 / 156 / 157, `0x43eb40`), dragging moves the grabbed part,
-//! painting follows `0x43f630` and the info box `0x43df90`.
+//! Review elements of an oscillogram («Рецензирование осциллограммы»): moments,
+//! level lines and areas, each with a text, a lock and a "text hidden" flag.
+//! Placement is a one-shot ribbon tool (155 / 156 / 157), dragging moves the
+//! grabbed part; [`paint`] draws them and the selected one's info box.
 
 use crate::app::{App, ChanKey};
 use crate::i18n::{tr, tr_args};
 use crate::dpi::zs;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2};
 
-/// The three kinds (type() slot 1: 1 moment, 2 level, 3 area).
+/// The three kinds (numbered 1 moment, 2 level, 3 area).
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommentKind {
     /// A moment of time (визир) at a sample.
@@ -21,7 +20,7 @@ pub enum CommentKind {
     Area { chan_from: ChanKey, chan_to: ChanKey, from: usize, to: usize },
     /// A `.set` element naming a channel the record does not have: kept in
     /// its place in the list and written back, never drawn nor hit (the
-    /// reader `0x43fcf0` appends every item; the painters find no channel).
+    /// reader appends every item; the painters find no channel).
     Kept(Box<fvb_core::recset::CommentRec>),
 }
 
@@ -126,7 +125,7 @@ impl Comment {
         }
     }
 
-    /// Slot 9 — the info box text and the level / area label: the text,
+    /// The info box text and the level / area label: the text,
     /// a blank line, then «Уровень: %.2f», «Длительность:» of
     /// |Δt| or, for a moment, «Время:» with the
     /// absolute time and «От начала ОСЦ:» — the whole text empty when the
@@ -212,11 +211,10 @@ pub fn hit(c: &Comment, pos: Pos2, geo: &Geo) -> Option<Part> {
     }
 }
 
-/// A small speech-bubble mark (the original draws a bitmap).
+/// A small speech-bubble mark.
 fn bubble(p: &egui::Painter, at: Pos2, _color: Color32) {
-    // The original's is an image (ImageList_Draw, `0x471263`): a pale
-    // yellow speech bubble, grey rim, three text lines, the tail at the
-    // lower left — ours drawn after it.
+    // A pale yellow speech bubble, grey rim, three text lines, the tail at
+    // the lower left.
     let body = Rect::from_min_size(at, Vec2::new(zs(18.0), zs(13.0)));
     let rim = Color32::from_gray(120);
     p.add(Shape::convex_polygon(
@@ -234,8 +232,8 @@ fn bubble(p: &egui::Painter, at: Pos2, _color: Color32) {
 }
 
 /// Paint every element, then the selected one (`hover`, the element under
-/// the pointer) once more on top with its info box — as `0x43f630` does, so
-/// a selected area's translucent fill is laid twice.
+/// the pointer) once more on top with its info box, so a selected area's
+/// translucent fill is laid twice.
 pub fn paint(p: &egui::Painter, comments: &[Comment], hover: Option<usize>, geo: &Geo) {
     let font = FontId::proportional(crate::dpi::zfont(11.0));
     for (i, c) in comments.iter().enumerate() {
@@ -273,9 +271,9 @@ fn draw(p: &egui::Painter, c: &Comment, sel: bool, geo: &Geo, font: &FontId) -> 
             }
             bubble(p, Pos2::new(x2 + zs(10.0), y - zs(9.0)), col);
             if !c.hidden {
-                // Slot 9's text with its CR / LF turned into
+                // The info text with its CR / LF turned into
                 // spaces — one line — on an opaque white background,
-                // clipped to (x1 + 5, y + 5)–(x2 − 5, y + 20) (VM: «уровень
+                // clipped to (x1 + 5, y + 5)–(x2 − 5, y + 20) (e.g. «уровень
                 // Уровень: 0.30» under the line's left end).
                 let label = c.info(geo.us, geo.abs).replace(['\n', '\r'], " ");
                 let clip = Rect::from_min_max(Pos2::new(x1 + zs(5.0), y + zs(5.0)), Pos2::new(x2 - zs(5.0), y + zs(20.0)));

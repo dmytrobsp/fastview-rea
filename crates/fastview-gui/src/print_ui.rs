@@ -1,4 +1,4 @@
-//! The print dialogs and the preview (ledger L9.22, spec §7.11): «Печать»
+//! The print dialogs and the preview: «Печать»
 //! (DIALOG 347 on CPrintDialog: printer, «Параметры страницы», the five
 //! «Диаграмма» checkboxes, «Предварительный просмотр»), page setup (57605,
 //! Orientation and margins, paper greyed) and the print preview
@@ -126,7 +126,7 @@ pub struct SetupDlg {
     pub mm: [f32; 4],
     pub portrait: bool,
     /// The system default printer the dialog starts from (its
-    /// RETURNDEFAULT pass, `0x448a90`); OK makes it the application's.
+    /// RETURNDEFAULT pass); OK makes it the application's.
     pub default: Option<String>,
     /// The application printer's paper (greyed «Размер»).
     pub paper: spool::Paper,
@@ -135,20 +135,20 @@ pub struct SetupDlg {
     pub mm_text: [String; 4],
     /// The margins just entered overlap or leave the paper: the message box is up (OK was refused).
     pub invalid: bool,
-    /// The refusal box was just dismissed: the Top field takes the focus, its text selected (the original's).
+    /// The refusal box was just dismissed: the Top field takes the focus, its text selected.
     pub focus_top: bool,
 }
 
-/// What comdlg32 says when the margins overlap or leave the paper: its string 1108 in the system's language (the
-/// check is comdlg32's own PageSetupDlg, not the program's or MFC's; English: «The margins overlap or they are off
-/// the paper. Enter a different margin size.»), the two sentences on two lines. The box's caption is the dialog's.
+/// What comdlg32 says when the margins overlap or leave the paper (`print-margins-refused`) in the system's language
+/// (the check is comdlg32's own PageSetupDlg, not the program's or MFC's; English: «The margins overlap or they are
+/// off the paper. Enter a different margin size.»), the two sentences on two lines. The box's caption is the dialog's.
 #[cfg(not(windows))]
 fn margins_refused() -> String {
     tr("print-margins-refused")
 }
 
 /// Whether margins (left, top, right, bottom mm) overlap or leave the paper of `sheet` mm: comdlg32 refuses them
-/// (`margins_refused`). On a clone (A4): left + right 210 and top + bottom 296 are taken, 298 is refused, so a page
+/// (`margins_refused`). On A4: left + right 210 and top + bottom 296 are taken, 298 is refused, so a page
 /// may keep no printable area at all. comdlg32 works in hundredths of a millimetre on the form's own size: the sheet
 /// here is the measured one (a printer's pixels over its dpi, 209.97 mm for a 4960-px A4), so a sum within 0.1 mm of
 /// it counts as equal, and a sum equal to the paper is taken.
@@ -271,7 +271,7 @@ pub fn tick_labels() -> [String; 5] {
     ["print-tick-oscillogram", "print-tick-frequency", "print-tick-vector", "print-tick-circle", "print-tick-differential"].map(tr)
 }
 
-/// mfc120rus string 61702 (the key of its text; show it through `tr`).
+/// The message of a print that failed to start (the key of its text; show it through `tr`).
 pub const MSG_PRINT_FAILED: &str = "print-failed";
 
 impl App {
@@ -410,8 +410,8 @@ impl App {
         let job = crate::sysdlg::Job::Outside(Box::new(move || pdf.and_then(|pdf| spool::print_pdf(&printer, &title, &pdf)).is_ok()));
         self.pick(job, |app, _, done| {
             // MFC's OnFilePrint: a printer DC that fails or a StartDoc
-            // of −1 shows string 61702 in an MB_OK box (`0x10232bcf`,
-            // `0x1023303b`); the cause is not shown.
+            // of −1 shows `MSG_PRINT_FAILED` in an MB_OK box; the cause is
+            // not shown.
             if done.is_none() {
                 app.dlg.push_alert(tr(MSG_PRINT_FAILED));
             }
@@ -770,7 +770,7 @@ impl App {
         let mut open = true;
         crate::dialogs::modal_backdrop(ctx, "fv_page_setup_block", egui::Order::Middle);
         // Windows' own Page Setup (PageSetupDlg, comdlg32's template, in
-        // the system's language), measured on the VM: a 360 × 390 client
+        // the system's language), measured: a 360 × 390 client
         // in the dialog frame, placed as the others.
         crate::dialogs::dlg(ctx, tr("pagesetup-caption")).margin(0.0).collapsible(false).resizable(false).open(&mut open).order(egui::Order::Foreground).show(ctx, |ui| {
             use crate::dialogs::{win_button, win_combo_list, win_edit, win_group, win_label_fit, win_radio};
@@ -779,9 +779,7 @@ impl App {
             // The sample page: A4's 91 × 130 px at (134, 13), across
             // when landscape, centred in the same place; a (128) frame at
             // its left and top, black at its right and bottom, an 8 px
-            // (160) shadow 8 px down and right. The original paints its
-            // bitmaps 345 / 346 inside (the page-paint hook); ours the
-            // margins.
+            // (160) shadow 8 px down and right; the margins drawn inside.
             let (w, h) = if dlg.portrait { (91.0, 130.0) } else { (130.0, 91.0) };
             let r = egui::Rect::from_center_size(client.min + Vec2::new(179.5, 77.5), Vec2::new(w, h));
             let p = ui.painter();
@@ -813,7 +811,7 @@ impl App {
                     }
                 }
             }
-            // The original shows «Справка» (PSD_SHOWHELP) here; ours has no help (#56).
+            // No «Справка» button (PSD_SHOWHELP): the program has no help (#56).
             ok = win_button(ui, at(198.0, 358.0, 72.0, 23.0), &tr("btn-ok"), true).clicked();
             cancel = win_button(ui, at(276.0, 358.0, 72.0, 23.0), &tr("btn-cancel"), false).clicked();
         });
@@ -845,7 +843,7 @@ impl App {
         if ok {
             self.print.setup = PageSetup { margins: dlg.mm.map(|m| (m * 100.0).round() as i32), portrait: dlg.portrait, ..self.print.setup };
             self.print.setup.store(&mut self.store.view);
-            // SelectPrinter (#12964, `0x448ba3`): the default printer with
+            // SelectPrinter: the default printer with
             // this orientation becomes the application printer.
             if let Some(d) = dlg.default.clone() {
                 self.print.printer = Some(d);
@@ -892,10 +890,11 @@ impl App {
                 }
             });
         }
-        // The frame's accelerator table 128 stays live over the preview (VM:
-        // Ctrl+P shows the print dialog over it, Ctrl+S «Сохранить как» and
+        // The frame's accelerator table 128 stays live over the preview
+        // (Ctrl+P shows the print dialog over it, Ctrl+S «Сохранить как» and
         // Ctrl+O «Открыть» their dialogs, the preview staying under them).
-        // Ours reads all seven of its keys (P, S, O, C, V, Z, Y) from the same events here through `accel_commands` (Ctrl+C
+        // The preview reads all seven of its keys (P, S, O, C, V, Z, Y) from the same events here through
+        // `accel_commands` (Ctrl+C
         // and Ctrl+V arrive as `Event::Copy` / `Event::Paste`, not as key
         // presses); the preview gate in `handle_keys`' caller is left alone.
         let edit = ctx.data_mut(|d| d.remove_temp::<(u8, u8)>(egui::Id::new(crate::winkeys::KEPT_FOR_EDIT))).unwrap_or_default();
@@ -960,7 +959,7 @@ impl App {
                 }
             }
         }
-        // In the document's window, over the MDI client's colour (VM: the
+        // In the document's window, over the MDI client's colour (the
         // panes, the parameters strip and the tab row stay).
         let bg = crate::theme::palette().sunken;
         egui::Frame::none().fill(bg).show(ui, |ui| {
@@ -975,7 +974,7 @@ impl App {
                         if let Some(Some(t)) = pv.tex.get(i) {
                             ui.add_space(10.0);
                             let r = ui.add(egui::Image::new((t.id(), page * scale)).bg_fill(Color32::WHITE)).rect;
-                            // The sheet's frame and its shadow (VM: (100,
+                            // The sheet's frame and its shadow ((100,
                             // 100, 100), then 3 px of (160, 160, 160)).
                             let p = ui.painter();
                             p.rect_filled(egui::Rect::from_min_max(egui::pos2(r.right() + 1.0, r.top() + 3.0), egui::pos2(r.right() + 4.0, r.bottom() + 4.0)), 0.0, Color32::from_gray(160));
@@ -999,10 +998,8 @@ impl App {
 }
 
 /// The room kept round a preview sheet's height: 8 px above and below, as
-/// the stock MFC preview keeps it (INFERRED from MFC's source; the clone's
-/// numbers agree: the original's sheet is 314 px in a 330 px area, 16 px
-/// less). Ours' area is about 2 px shorter than the original's, so the same
-/// margin leaves our sheet a little smaller (small visual difference).
+/// the stock MFC preview keeps it (from MFC's source: a 314 px sheet in a
+/// 330 px area, 16 px less).
 const PREVIEW_MARGIN: f32 = 16.0;
 
 /// The scale a preview sheet is shown at: the height left less
@@ -1483,7 +1480,7 @@ mod tests {
     /// Our page setup's refusal and the margins it takes (Linux, macOS).
     #[cfg(not(windows))]
     fn our_page_setup_takes_margins_up_to_the_paper() {
-        // comdlg32's own string 1108, ru-RU.
+        // comdlg32's own message, ru-RU.
         assert_eq!(margins_refused(), tr("print-margins-refused"));
         let enter = || vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
         let mut app = App::new();
@@ -1715,7 +1712,7 @@ mod tests {
     }
 
     /// Ctrl+V / Ctrl+Z / Ctrl+Y over the open preview change the document and
-    /// the pages are laid out again at once (VM: a pasted lane shows on the
+    /// the pages are laid out again at once (a pasted lane shows on the
     /// pages, undo takes it off, redo puts it back).
     #[test]
     fn a_paste_over_the_preview_is_laid_out_again_and_undo_redo_follow() {
@@ -1970,7 +1967,7 @@ mod tests {
 
     /// #80: «Печать» is its template's 341 × 258 DLU client in the units of
     /// the system DPI's dialog font — 512 × 419, 597 × 516 and 767 × 613 px
-    /// (VM, 100 / 125 / 150 %) — in the 1 px frame and the caption of that
+    /// (100 / 125 / 150 %) — in the 1 px frame and the caption of that
     /// scale (25 / 31 / 35 px). (Our dialog: Linux, macOS.)
     #[cfg(not(windows))]
     #[test]

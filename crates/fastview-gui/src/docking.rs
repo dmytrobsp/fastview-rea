@@ -1,6 +1,5 @@
-//! The diagram panes as MFC docking panes (`CDockablePane`, ledger L9.92):
-//! The original creates all four with pane style 0xF — float, close, resize and
-//! auto-hide allowed. Each pane is a dockable unit; a unit
+//! The diagram panes as MFC-style docking panes (`CDockablePane`): all four
+//! may float, close, resize and auto-hide. Each pane is a dockable unit; a unit
 //! docks on a frame edge, beside another (splitting its slot) or as a tab
 //! of another's tabbed group (a caption acts on the whole group, a tab
 //! pulled out of the strip floats that pane alone).
@@ -49,16 +48,16 @@ impl Edge {
     }
 }
 
-/// Where a docked unit sits (smart docking's drops, L9.101).
+/// Where a docked unit sits (smart docking's drops).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Spot {
     /// Its own container on a frame edge — `outer` when an edge marker put
     /// it there (outermost), else the document area's group (innermost).
     Edge { edge: Edge, outer: bool },
     /// Beside that unit, splitting its slot in its container, on that side
-    /// of it (`DockToWindow` `0x100891c3`).
+    /// of it (as MFC's `DockToWindow`).
     Beside(PaneId, Edge),
-    /// A tab of that unit's tabbed group (`AttachToTabWnd` `0x1008a390`).
+    /// A tab of that unit's tabbed group (as MFC's `AttachToTabWnd`).
     Tab(PaneId),
 }
 
@@ -73,7 +72,7 @@ pub enum Drop {
     Tab,
 }
 
-/// The VS2008 smart-docking markers (`0x1013444f`; bitmaps 17117…17126):
+/// The VS2008 smart-docking markers:
 /// side markers 36 × 35 (left / right) and 35 × 36 (top / bottom), the
 /// centre 31 × 30, the five-way group 110 × 110.
 pub const MARKER_LR: Vec2 = Vec2::new(36.0, 35.0);
@@ -106,9 +105,8 @@ fn marker_inset() -> f32 {
     crate::dpi::s(16.0)
 }
 
-/// The four edge markers (`AdjustPos` `0x101347e0`): 16 px in from the
-/// frame client's edges, centred along them; the original allows all four
-/// (`EnableAutoHidePanes(0xF000)`).
+/// The four edge markers: 16 px in from the frame client's edges, centred
+/// along them; all four are allowed.
 pub fn edge_markers(client: Rect) -> [(Rect, Drop); 4] {
     let (cx, cy) = ((client.left() + client.right()) / 2.0, (client.top() + client.bottom()) / 2.0);
     Edge::ALL.map(|e| {
@@ -125,7 +123,7 @@ pub fn edge_markers(client: Rect) -> [(Rect, Drop); 4] {
     })
 }
 
-/// The five-way group centred on `host` (`0x101350f5`, `0x1013598a`):
+/// The five-way group centred on `host`:
 /// side markers at the 110 px square's edges, the centre in its middle.
 /// Over a docked pane the sides dock beside it and the centre tabs into
 /// it; over the document area the sides dock on that
@@ -154,7 +152,7 @@ pub fn five_way(host: Rect, over_pane: bool) -> Vec<(Rect, Drop)> {
 }
 
 /// The marker under the pointer: the centre first, then the sides, then
-/// the edges (`0x10136b50` tests from the centre down).
+/// the edges.
 pub fn hit_marker(markers: &[(Rect, Drop)], p: Pos2) -> Option<Drop> {
     let rank = |d: &Drop| match d {
         Drop::Tab => 0,
@@ -167,10 +165,9 @@ pub fn hit_marker(markers: &[(Rect, Drop)], p: Pos2) -> Option<Drop> {
 }
 
 /// The docked size a drop gives, along the drop's axis
-/// (`CalcExpectedDockedRect` `0x1008c45d`, `DockToFrameWindow`
-/// `0x10088f61`, the split `0x100d35e8`): on a frame edge the floating
-/// size capped at half the area (`AdjustRectToClientArea` `0x1008c750`,
-/// 50 %); beside a pane min(the floating size, half the pane). `size` the
+/// (as MFC's `CalcExpectedDockedRect` and `DockToFrameWindow` size it): on a
+/// frame edge the floating size capped at half the area (the docking
+/// manager's 50 %); beside a pane min(the floating size, half the pane). `size` the
 /// floating pane's, `area` the frame client's or the target pane's.
 pub fn dock_extent(drop: Drop, size: Vec2, area: Rect) -> f32 {
     match drop {
@@ -182,8 +179,7 @@ pub fn dock_extent(drop: Drop, size: Vec2, area: Rect) -> f32 {
     }
 }
 
-/// A block's size when it docks at its create size (`AdjustRectToClientArea`
-/// `0x1008c750`): at least half the documents' area `span` across its edge
+/// A block's size when it docks at its create size: at least half the documents' area `span` across its edge
 /// → that half, rounded down (the docking manager's 50 %).
 pub fn start_extent(size: f32, span: f32) -> f32 {
     let allowed = (span / 2.0).floor();
@@ -240,14 +236,14 @@ impl Place {
     }
 }
 
-/// A docking pane's caption height: 20 px at 100 %, 29 / 33 on the VM at 125 / 150 % (MFC's caption from the system
+/// A docking pane's caption height: 20 px at 100 %, 29 / 33 at 125 / 150 % (MFC's caption from the system
 /// font), between and beyond along the nearest two.
 pub fn pane_caption_h() -> f32 {
     crate::dpi::measured(20.0, 29.0, 33.0)
 }
 
 /// Where the pointer is inside a mini-frame that a pane tab pulled out of its group opens as: the frame's outer
-/// corner is 4 px left of and 27 px above the pane's own (VM, 100 %), the caption's height above the pane's corner
+/// corner is 4 px left of and 27 px above the pane's own (at 100 %), the caption's height above the pane's corner
 /// with the frame's border and title row — so the caption grows the part above it. The mini-frame's own frame is
 /// egui's window frame, which stays at its 7 px (not scaled), so the 4 and the 7 stay raw.
 pub fn tab_float_grab() -> Vec2 {
@@ -256,8 +252,7 @@ pub fn tab_float_grab() -> Vec2 {
 
 /// A caption drag detaches once the pointer is more than the system drag
 /// distance (SM_CXDRAG / SM_CYDRAG, 4 px at 100 %) from the press along an
-/// axis. The original does not ask for the pointer to leave
-/// the pane; ours once did (#90).
+/// axis. The pointer need not leave the pane (it once had to, #90).
 pub const DRAG_PX: f32 = 4.0;
 /// Hovering a strip button this long shows the pane (timer 0xec00).
 pub const HOVER_S: f64 = 0.4;
@@ -266,13 +261,13 @@ pub const HOVER_S: f64 = 0.4;
 pub const CHECK_S: f64 = 0.7;
 /// The slide moves 1/12 of the extent per step.
 pub const SLIDE_STEPS: f32 = 12.0;
-/// The divider beside a slid-out pane (the pane's splitter window, +0x33c
-/// of the pane; VM: the brush between the view and the pane, 4 px).
+/// The divider beside a slid-out pane (the pane's splitter window: the
+/// brush between the view and the pane, 4 px).
 pub const DIVIDER_PX: f32 = 4.0;
 /// The frame a tab control draws around its pane inside a docked group
-/// (VM: 3 px on the side facing the view; a slid-out pane has none).
+/// (3 px on the side facing the view; a slid-out pane has none).
 pub const GROUP_FRAME_PX: f32 = 3.0;
-/// The splitter brush between two panes docked beside each other (VM, 4 px).
+/// The splitter brush between two panes docked beside each other (4 px).
 pub const SLOT_GAP_PX: f32 = 4.0;
 /// The narrowest an auto-hide strip button shrinks to along its strip, at 100 % (#418): as the pane tab row's tabs
 /// shrink to a minimum before tabs drop out, the strip's buttons do.
@@ -354,7 +349,7 @@ pub struct Dockable {
     /// Its block's place in the docking manager's list: blocks
     /// are laid out in ascending order, each spanning the space the
     /// earlier ones left. An outer-edge drop goes before every pane block
-    /// (`AddPane` `0x1008b521`), an inner one after them.
+    /// (as MFC's `AddPane` orders them), an inner one after them.
     pub order: i32,
     /// `RectRecentFloat`: where it floats; None until it first
     /// floats — then the create rect at the frame's client top-left.
@@ -438,10 +433,10 @@ impl Dockable {
         (self.out, self.slide, self.hover_since, self.show_req) = (false, 0.0, None, false);
     }
 
-    /// The ribbon's toggle on an auto-hidden group (`0x10089800`: the pane
-    /// shown with activation): it slides out, to be taken back by the next
-    /// hide check unless the pointer is on it or something holds it (VM:
-    /// toggled in or out, it never closes and the ribbon's button never
+    /// The ribbon's toggle on an auto-hidden group (the pane shown with
+    /// activation): it slides out, to be taken back by the next
+    /// hide check unless the pointer is on it or something holds it
+    /// (toggled in or out, it never closes and the ribbon's button never
     /// checks; a second later it is back in its strip). A group not
     /// auto-hidden is left alone.
     pub fn request_show(&mut self) {
@@ -538,8 +533,7 @@ impl std::ops::IndexMut<PaneId> for Docks {
 }
 
 impl Default for Docks {
-    /// The start-up docking (`0x474e10`, seen running on the VM with no
-    /// saved workspace, L9.165): Векторная docked on the right first,
+    /// The start-up docking (with no saved workspace): Векторная docked on the right first,
     /// Круговая attached to it as a tab, Дифференциальная docked on the right
     /// next (so inside it), Частотная (200 tall) on the bottom last —
     /// spanning only what the two right blocks leave.
@@ -775,7 +769,7 @@ impl Docks {
         }
     }
 
-    /// `CTabbedPane::FloatTab` (`0x1013a259`): tab `m` of `root`'s group
+    /// As MFC's `CTabbedPane::FloatTab`: tab `m` of `root`'s group
     /// floats alone at `rect`, remembering its tab place. The group's own
     /// unit pulled out hands the group — its place, size and the units
     /// beside it — to `next`, another of its tabs.
@@ -806,9 +800,8 @@ impl Docks {
         }
     }
 
-    /// A double-click on tab `m` of the floating group `root` (mfc120u's tab
-    /// double-click `0x10068d99`, the detach `0x10068657` in mode 2; clone,
-    /// #162): that pane docks alone where the group was last docked — the
+    /// A double-click on tab `m` of the floating group `root` (as MFC's tab
+    /// double-click detaches a tab, #162): that pane docks alone where the group was last docked — the
     /// same edge or slot, its size, the group's place in the blocks' order —
     /// and the others stay floating. The group's own unit docking hands the
     /// group to `next`, another of its tabs.
@@ -819,7 +812,7 @@ impl Docks {
         (d.spot, d.extent, d.order, d.place, d.out, d.slide) = (r.spot, r.extent, r.order, Place::Docked, false, 0.0);
         d.gen += 1;
         // The floating rest remembers the docked pane as its place: its
-        // redock joins it as a tab (clone: the floating Векторная's caption
+        // redock joins it as a tab (e.g. the floating Векторная's caption
         // double-click after Круговая docked back puts it in Круговая's tabs).
         let rest = if m == root { next } else { root };
         if rest != m {
@@ -837,7 +830,7 @@ impl Docks {
         }
     }
 
-    /// Read back [`Docks::store_all`] — or an L9.98 workspace's two units
+    /// Read back [`Docks::store_all`] — or an older two-unit workspace's units
     /// (`Group` → Векторная with its tabs, `Freq` → Частотная).
     pub fn restore_all(&mut self, v: &std::collections::HashMap<String, String>) {
         if v.contains_key("Workspace/Vector/Place") || !v.contains_key("Workspace/Group/Place") {
@@ -853,9 +846,8 @@ impl Docks {
     }
 }
 
-/// The Feature Pack's workspace (`CWinAppEx::SaveState` `0x101a9425` when
-/// the main frame closes, `LoadState` `0x101a8eea` when it loads —
-/// `m_bSaveState` is on and the original never clears it): each pane's place
+/// The workspace (saved when the main frame closes and loaded when it
+/// opens, as MFC's `CWinAppEx::SaveState` / `LoadState` do): each pane's place
 /// and recent floating rect under `Workspace/<unit>/…`.
 pub fn store(unit: &str, d: &Dockable, v: &mut std::collections::HashMap<String, String>) {
     let place = match d.place {
@@ -887,7 +879,7 @@ pub fn store(unit: &str, d: &Dockable, v: &mut std::collections::HashMap<String,
 }
 
 /// Read back what [`store`] wrote (an auto-hidden pane comes back slid in);
-/// `legacy` the other unit of an L9.98 workspace's "beside <edge>" / "tab".
+/// `legacy` the other unit of an older two-unit workspace's "beside <edge>" / "tab".
 pub fn restore(unit: &str, d: &mut Dockable, v: &std::collections::HashMap<String, String>, legacy: Option<PaneId>) {
     d.place = match v.get(&format!("Workspace/{unit}/Place")).map(String::as_str) {
         Some("floating") => Place::Floating,
@@ -926,7 +918,7 @@ pub fn restore(unit: &str, d: &mut Dockable, v: &std::collections::HashMap<Strin
         }
         _ => {}
     }
-    // Without an order (an L9.98 workspace): outer blocks first.
+    // Without an order (an older two-unit workspace): outer blocks first.
     d.order = order.unwrap_or(match d.spot {
         Spot::Edge { outer: true, .. } => -1,
         Spot::Edge { outer: false, .. } => 1,
@@ -971,7 +963,7 @@ mod tests {
         Dockable::new(Vec2::new(500.0, 500.0), Spot::Edge { edge: Edge::Right, outer: true })
     }
 
-    /// `0x101347e0` / `0x101350f5`: the markers' places; the hot one.
+    /// The markers' places; the hot one.
     #[test]
     fn smart_dock_markers_and_drops() {
         let client = Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(1000.0, 700.0));
@@ -1158,7 +1150,7 @@ mod tests {
         assert!(!d.out);
     }
 
-    /// `FloatTab` (`0x1013a259`): a tab pulled out floats alone; the
+    /// `FloatTab`: a tab pulled out floats alone; the
     /// group's own unit pulled out hands the group to another tab.
     #[test]
     fn a_tab_pulled_out_floats_alone() {
@@ -1198,7 +1190,7 @@ mod tests {
         assert_eq!((d.parent(PaneId::VECTOR, all), d.parent(PaneId::DIFFERENTIAL, all)), (None, None), "a loop");
     }
 
-    /// An L9.98 workspace (two units) reads into the four.
+    /// An older two-unit workspace reads into the four.
     #[test]
     fn a_two_unit_workspace_reads_into_four() {
         let mut v = std::collections::HashMap::new();
@@ -1256,7 +1248,7 @@ mod tests {
         assert_eq!(d[PaneId::FREQUENCY].create, Vec2::splat(200.0));
     }
 
-    /// Edge drops (`0x1008bc77`, `AddPane` `0x1008b521`): an outer one
+    /// Edge drops: an outer one
     /// goes before every pane block, an inner one after them; a group
     /// taking a container takes its place in the list.
     #[test]
@@ -1344,7 +1336,7 @@ mod tests {
     #[test]
     fn the_floating_grab_follows_the_caption_height() {
         crate::dpi::set(96);
-        assert_eq!(tab_float_grab(), Vec2::new(4.0, 27.0), "100 %: the clone's offset");
+        assert_eq!(tab_float_grab(), Vec2::new(4.0, 27.0), "100 %: the measured offset");
         for dpi in [96, 120, 144, 158] {
             crate::dpi::set(dpi);
             let cap = pane_caption_h();

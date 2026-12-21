@@ -645,7 +645,7 @@ fn spaced_text(painter: egui::Painter, at: egui::Pos2, text: &str, font: &egui::
     }
 }
 
-/// Our emblem (the original's logo bitmaps are its artwork): two chevrons, `color` over green, across `rect`; the
+/// Our emblem: two chevrons, `color` over green, across `rect`; the
 /// title bar's slot shows it until the maintainer's icon arrives.
 pub(crate) fn paint_logo(painter: &egui::Painter, rect: egui::Rect, color: Color32, width: f32) {
     let h = rect.height();
@@ -794,7 +794,7 @@ pub(crate) fn caption_buttons(ui: &mut egui::Ui) {
 // ---------------- keytips ----------------
 
 impl App {
-    /// This frame's keytip keys (`crate::keytips`): F10 (Alt alone never reaches the ribbon, `0x448e80`), then — while
+    /// This frame's keytip keys (`crate::keytips`): F10 (Alt alone never reaches the ribbon), then — while
     /// shown — Esc, Space and typed letters or digits. True when the keytips took the keyboard (no shortcuts then).
     pub fn keytips_input(&mut self, ctx: &egui::Context) -> bool {
         use crate::keytips::{Level, Outcome, Target};

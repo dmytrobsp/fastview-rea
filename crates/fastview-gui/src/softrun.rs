@@ -1,6 +1,6 @@
-//! The software runner (W4.1c): for Windows without OpenGL 2 or a
-//! Direct3D 12 adapter (the VM's basic display driver, where eframe cannot
-//! start), as the original runs on plain GDI. A winit window, egui-winit's
+//! The software runner: for Windows without OpenGL 2 or a Direct3D 12
+//! adapter (a virtual machine's basic display driver, where eframe cannot
+//! start), so the program runs on plain GDI there. A winit window, egui-winit's
 //! input and viewport handling, egui's output rasterised by `raster` and
 //! blitted into the window with GDI. Slower than the GPU path, but the same
 //! frames: chosen by `FV_SOFTWARE=1` or when eframe fails to start.
@@ -105,7 +105,7 @@ impl ApplicationHandler for Soft {
                 }
                 // A Win32 click carries where it happened; egui-winit drops a
                 // button while it has seen no cursor move (a window shown
-                // under a still pointer: VM runs whose pointer was already
+                // under a still pointer: runs whose pointer was already
                 // there missed their clicks). The OS cursor first.
                 if let WindowEvent::MouseInput { device_id, .. } = &event {
                     if let Some(position) = cursor_in(window) {

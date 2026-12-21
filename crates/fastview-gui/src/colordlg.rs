@@ -1,7 +1,6 @@
-//! «Цвет канала» (33030): MFC's colour dialog (CMFCColorDialog, the
-//! «Цвета» template of mfc120rus — tabs «Обычные» / «Спектр»), as the VM
-//! shows it. The colours of the hexagon are the dialog's own (sampled);
-//! the drawing is ours.
+//! «Цвет канала» (33030): a colour dialog laid out as MFC's CMFCColorDialog
+//! (tabs «Обычные» / «Спектр»). The colours of the hexagon are that
+//! dialog's (sampled); the drawing is ours.
 
 use crate::app::App;
 use crate::i18n::tr;
@@ -10,7 +9,7 @@ use crate::eyedrop::{self, Eyedrop, Step};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
 /// The 127 cells of the colour hexagon, row by row from the top (7, 8,
-/// … 13 … 7 cells), as the VM shows them (sampled).
+/// … 13 … 7 cells), as MFC's colour dialog shows them (sampled).
 const HEX_COLORS: [u32; 127] = [
     0x000080, 0x120080, 0x270080, 0x3D0080, 0x560080, 0x6B0080, 0x800080, 0x001280, 0x0000C0, 0x2400C0,
     0x4E00C0, 0x8000C0, 0xA300C0, 0xC000C0, 0x800067, 0x002780, 0x0024C0, 0x0000FF, 0x4600FF, 0x8000FF,
@@ -27,7 +26,7 @@ const HEX_COLORS: [u32; 127] = [
     0x008000, 0x128000, 0x278000, 0x3D8000, 0x568000, 0x6B8000, 0x808000,
 ];
 
-/// The grey section (VM, in the client): a large white and a large black
+/// The grey section (in the client): a large white and a large black
 /// hexagon, and two rows of small greys between them.
 const GREYS_TOP: [u8; 8] = [0xF0, 0xD2, 0xB4, 0x96, 0x78, 0x5A, 0x3C, 0x1E];
 const GREYS_BOTTOM: [u8; 7] = [0xE1, 0xC0, 0xA5, 0x87, 0x69, 0x4B, 0x2D];
@@ -42,8 +41,7 @@ fn rgb(c: u32) -> Color32 {
     Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 
-/// The selected cell's ring (VM: the original's pixels, `#` black, `o`
-/// white).
+/// The selected cell's ring (pixel by pixel, `#` black, `o` white).
 const SEL_RING: [&str; 16] = [
     "......oooo......",
     "....oo####oo....",
@@ -123,8 +121,7 @@ impl App {
                 ui.allocate_exact_size(ctx.screen_rect().size(), egui::Sense::click_and_drag());
             });
         }
-        // «Выбор...» stays enabled during the pick, as the original's (the shield
-        // stops clicks on it).
+        // «Выбор...» stays enabled during the pick (the shield stops clicks on it).
         let can_pick = self.screen.available();
         let mut open = true;
         let mut done: Option<bool> = None;
@@ -214,7 +211,7 @@ impl App {
                     }
                 }
                 // The selected cell's ring as CMFCColorPickerCtrl draws it
-                // (VM pixels, 16 × 16 about the cell's centre: black and
+                // (16 × 16 pixels about the cell's centre: black and
                 // white steps along its outline).
                 // The greys' larger cells keep a three-line outline.
                 if let Some((r, tip)) = hot.filter(|(r, _)| r.width() > 15.0 * fx) {
@@ -499,7 +496,7 @@ mod tests {
     }
 
     /// Enter and Esc end the pick only: the dialog stays open, the capture
-    /// goes back (the original's loop keeps them from the dialog).
+    /// goes back (the pick loop keeps them from the dialog).
     #[test]
     fn enter_and_escape_end_the_pick_and_leave_the_dialog_open() {
         for (k, want) in [(egui::Key::Enter, SEEN), (egui::Key::Escape, START)] {

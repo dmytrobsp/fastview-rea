@@ -1,6 +1,6 @@
-//! «Редактор формул» (DIALOG 340, `CQAnFormulaEditorPg`, ledger L9.56): the
+//! «Редактор формул» (DIALOG 340): the
 //! last page of «Быстрый анализ». It edits a copy of the record's formula
-//! list (ctor `0x485e30`) — but deleting rows, «Удалить все» and «Загрузить»
+//! list (made when the page opens) — but deleting rows, «Удалить все» and «Загрузить»
 //! remove the record's channels at once, and «Отмена» undoes nothing.
 //! «Рассчитать» with this page active applies the list: a
 //! channel with the row's name is updated in place (flags and colour kept),
@@ -17,16 +17,15 @@ pub struct FormulaPage {
     /// (name, formula) rows, the list view's content.
     pub rows: Vec<(String, String)>,
     pub selected: Option<usize>,
-    /// `page+0x2f8`: the list was changed.
+    /// The list was changed.
     pub dirty: bool,
     /// The in-place edit: row, column, text.
     pub edit: Option<(usize, usize, String)>,
-    /// A message box over the sheet (396 / 473, MB_ICONERROR).
+    /// A message box over the sheet (`MSG_BAD_NAME` / `MSG_NAME_TAKEN`, MB_ICONERROR).
     pub alert: Option<&'static str>,
 }
 
-/// String 3165: the `.frm` filter.
-/// The file dialog's name for `.frm` files (the pattern is file syntax).
+/// The `.frm` filter (`formula-filter-frm`): the file dialog's name for `.frm` files (the pattern is file syntax).
 fn frm_filter() -> String {
     tr("formula-filter-frm")
 }
@@ -64,8 +63,8 @@ impl App {
     }
 
     /// The name check of an in-place edit of column 0: a
-    /// leading letter (396), not a channel of the record nor another row
-    /// (473, case-sensitive — so re-confirming a computed channel's own
+    /// leading letter (`MSG_BAD_NAME`), not a channel of the record nor another row
+    /// (`MSG_NAME_TAKEN`, case-sensitive — so re-confirming a computed channel's own
     /// name is refused too).
     fn fp_name_error(&self, row: usize, name: &str) -> Option<&'static str> {
         if !name.chars().next().is_some_and(char::is_alphabetic) {
@@ -207,7 +206,7 @@ impl App {
                 })
                 .collect();
             let batch = [(name.clone(), formula.clone())];
-            // The list's later rows follow this definition (`0x419074`, #30).
+            // The list's later rows follow this definition (#30).
             let tail: Vec<String> = rows[ri + 1..].iter().map(|r| r.0.clone()).collect();
             match d.eval_formulas_before(&existing, &batch, &tail, show_primary) {
                 Ok(mut added) => {
@@ -221,8 +220,8 @@ impl App {
                             d.reflag_computed(i);
                         }
                         None => {
-                            // At the analog-kind block's end (`rec+0x58`,
-                            // `0x42ea36`): after every channel before it.
+                            // At the analog-kind block's end: after every
+                            // channel before it.
                             let place = d.kind0_order().len();
                             let color = crate::app::channel_color(&c.name, "", place);
                             let mut cc = crate::app::Computed::new(c.name, c.formula, Vec::new(), color);
@@ -251,7 +250,7 @@ impl App {
     /// row edits the cell under the pointer, and the seven buttons (never
     /// greyed).
     /// DIALOG 340 «Редактор формул» on its 337 × 257 DLU template from the
-    /// page's origin `o` (VM: the list at 7, 7 — 316 × 203 — in a `border`
+    /// page's origin `o` (the list at 7, 7 — 316 × 203 — in a `border`
     /// frame, a 25 px header with `border` separators 2 px inside
     /// each column, columns 120 and 331 px, 17 px rows ruled in `sunken`
     /// down the whole list; the buttons at 218).
@@ -264,7 +263,7 @@ impl App {
         let p = ui.painter().clone();
         p.rect_filled(list, 0.0, crate::theme::WINDOW);
         crate::dialogs::frame_outline(&p, list);
-        // At > 100 % the rows the font's height + 4 (VM, 125 %: 20 px; the
+        // At > 100 % the rows the font's height + 4 (125 %: 20 px; the
         // header stays 25), the columns in dialog units (140 / 386 px).
         let (hdr_h, row_h) = (25.0, crate::dpi::base_units().1 as f32 + 4.0);
         let (c0, c1) = (crate::dpi::dx(120.0), crate::dpi::dx(331.0));
@@ -290,9 +289,9 @@ impl App {
         let rows_rect = Rect::from_min_max(egui::pos2(inner.left(), inner.top() + hdr_h), inner.max);
         // The list draws its selection only with the focus (no
         // LVS_SHOWSELALWAYS): not under «Добавить новую формулу» or a
-        // message box (VM: «X1» unmarked behind the 473 box).
+        // message box (e.g. «X1» unmarked behind the name-taken box).
         let list_focus = self.formula_dlg.is_none() && !crate::dialogs::under_message(ui.ctx());
-        // A click below the rows clears the selection (a ListView's, VM).
+        // A click below the rows clears the selection (as a ListView's does).
         let blank = ui.interact(rows_rect, ui.id().with("fp_blank"), egui::Sense::click());
         if blank.clicked() {
             self.formula_page.selected = None;

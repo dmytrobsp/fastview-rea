@@ -2,7 +2,7 @@
 //!
 //! On Windows egui-winit 0.29 answers Ctrl+C / Ctrl+Insert with
 //! `Event::Copy`, Ctrl+V / Shift+Insert with `Event::Paste` (only with text
-//! on the OS clipboard) and sends no key event for them. The original's one
+//! on the OS clipboard) and sends no key event for them. The program's one
 //! accelerator table has Ctrl+C and Ctrl+V and no Insert entries, and
 //! its Ctrl+V acts at the key press whatever the clipboard holds.
 //! The main window's subclass (`minsize`) notes those key presses as the
@@ -75,10 +75,10 @@ struct Seen {
 }
 
 /// The pass's raw input corrected by the key presses noted since the last.
-/// A text edit (a Win32 EDIT in the original) pastes on Shift+Insert and
+/// A text edit (as a Win32 EDIT does) pastes on Shift+Insert and
 /// copies on Ctrl+Insert itself: with a widget holding the keyboard focus (as of the
 /// last pass — a text edit, as far as copy and paste go) the events stay for it, and `KEPT_FOR_EDIT` tells the frame's
-/// copy / paste to ignore them; otherwise they are dropped (the original's
+/// copy / paste to ignore them; otherwise they are dropped (the program's
 /// accelerator table has no Insert entries).
 pub fn filter(ctx: &egui::Context, raw: &mut egui::RawInput) {
     let seen = Seen { paste_keys: PASTE_KEYS.swap(0, Ordering::Relaxed), ctrl_inserts: CTRL_INSERTS.swap(0, Ordering::Relaxed), shift_inserts: SHIFT_INSERTS.swap(0, Ordering::Relaxed) };
@@ -130,8 +130,8 @@ mod tests {
     const CI: Seen = Seen { paste_keys: 0, ctrl_inserts: 1, shift_inserts: 0 };
     const SI: Seen = Seen { paste_keys: 0, ctrl_inserts: 0, shift_inserts: 1 };
 
-    /// Insert's copy and paste are dropped for the frame (the original has no
-    /// such entries); a Ctrl+C or Ctrl+V beside them stays (#26).
+    /// Insert's copy and paste are dropped for the frame (its accelerator table
+    /// has no such entries); a Ctrl+C or Ctrl+V beside them stays (#26).
     #[test]
     fn an_inserts_copy_and_paste_are_dropped() {
         let mut r = raw(vec![egui::Event::Copy]);

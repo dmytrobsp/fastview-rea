@@ -1,8 +1,8 @@
 //! «Выбор...» of the colour dialog: pick a colour off the screen.
 //!
-//! The original (CMFCColorDialog's pick mode, `mfc120u` 0x75d64 – 0x75fde;
-//! L9.258, L9.337): the button brings the dialog to the front, captures the
-//! mouse on it and sets the picker cursor, then runs its own message loop.
+//! The mode works as CMFCColorDialog's pick mode does: the button brings the
+//! dialog to the front, captures the mouse on it and sets the picker cursor,
+//! then runs its own message loop.
 //! Each mouse move reads the screen pixel under the pointer (a screen DC,
 //! GetPixel) and makes it the new colour — the swatch and the hexagon's ring
 //! follow the pointer. The left button's release ends the mode keeping the
@@ -33,7 +33,7 @@ pub enum Ev {
 }
 
 /// The mode-ending events among `events`, in order (every other event,
-/// every other key, is ignored: the original's loop drops them).
+/// every other key, is ignored: the pick loop drops them).
 pub fn input_events(events: &[egui::Event]) -> Vec<Ev> {
     use egui::{Event, Key, PointerButton};
     events
@@ -72,8 +72,7 @@ pub trait ScreenSource {
     fn displaced(&self) -> bool {
         false
     }
-    /// Shows the picker's cursor (the system's cross; the original's own
-    /// picker artwork is not reused) wherever the pointer is.
+    /// Shows the picker's cursor (the system's cross) wherever the pointer is.
     fn show_cursor(&mut self) {}
 }
 
@@ -202,7 +201,7 @@ mod win {
     }
 
     /// The popup's class: no background, no painting, the cross as its class
-    /// cursor (MFC's helper window of the pick mode, 0x7602a: its class holds
+    /// cursor (as MFC's helper window of the pick mode, whose class holds
     /// the picker cursor).
     fn register() -> Vec<u16> {
         let name = wide("CastorEyedropShield");
@@ -265,7 +264,7 @@ mod win {
             // program's window only while the pointer is over a window of this
             // thread: the popup, topmost over the whole screen (the taskbar
             // too), makes every press one, and the capture hands it to the
-            // frame — MFC's way (0x75da5 – 0x75ddc).
+            // frame — MFC's way.
             unsafe {
                 let hwnd: HWND = crate::minsize::frame().unwrap_or_else(|| GetActiveWindow());
                 if hwnd.is_null() {

@@ -1,4 +1,4 @@
-//! MDI tab groups (`EnableMDITabbedGroups` with tab swap, L9.263). The
+//! MDI tab groups (as MFC's `EnableMDITabbedGroups` with tab swap). The
 //! frame keeps MFC's `OnShowMDITabContextMenu`, which
 //! returns FALSE, so a document tab let go off its strip takes MFC's
 //! default: into the group under it (appended, activated),
@@ -6,14 +6,14 @@
 //! after it, vertical unless the groups already run horizontally. Over the
 //! last 40 px of a group's right (bottom) edge the drag offers that half
 //! as a new group. An emptied group's room goes to the one
-//! before it (the next, if it was first; `0x100b5848`). A tab that changes
-//! group is a new tab there and takes a new colour (L9.63's pick).
+//! before it (the next, if it was first). A tab that changes
+//! group is a new tab there and takes a new colour (the next auto colour).
 
 use crate::app::App;
 use eframe::egui::{Pos2, Rect};
 
-/// The resize edge every group but the last carries inside its window
-/// (`0x1013d5dd`): a 1 px line, then this much of the face (4 px at 100 %,
+/// The resize edge every group but the last carries inside its window:
+/// a 1 px line, then this much of the face (4 px at 100 %,
 /// scaled with the display); its child area stops short of it.
 pub fn split() -> f32 {
     crate::dpi::s(4.0)
@@ -32,7 +32,7 @@ pub fn short() -> f32 {
 }
 
 /// The hot zone along a group's right (bottom) edge, and the least a group
-/// keeps by its edge (`+0x29b8`, `+0x29b4`: 40 px at 100 %).
+/// keeps by its edge (40 px at 100 %).
 pub fn zone() -> f32 {
     crate::dpi::s(40.0)
 }
@@ -91,8 +91,7 @@ impl App {
 
     /// Document `i` alone in a new group after group `g`, which gives it
     /// the far half of its child area — the window less its edge and 4 px
-    /// of borders (`0x100b56f6` with the area at `+0x2a4`; the 4 px from the
-    /// VM's 1552 → 774) —; then the frame's re-layout.
+    /// of borders (a 1552 px area gives 774) —; then the frame's re-layout.
     pub fn new_group_after(&mut self, i: usize, g: usize, vertical: bool) {
         if self.mdi_widths.is_empty() {
             self.mdi_len = if vertical { self.mdi_area.width() } else { self.mdi_area.height() };
@@ -148,8 +147,8 @@ impl App {
         }
     }
 
-    /// The client area's re-layout along the length `len` (`0x100b3a5b`,
-    /// from its CalcWindowRect: on every layout of the frame): each group
+    /// The client area's re-layout along the length `len` (from the frame's
+    /// CalcWindowRect: on every layout of the frame): each group
     /// but the last takes its share of the groups' total in whole percent,
     /// rounded up, of `len`, truncated; the last the rest; every one at
     /// least 40 px. Nothing else is kept, so a share creeps up to a whole
@@ -198,14 +197,14 @@ impl App {
             at += w;
         }
         // The group's own part stops 2 px short of its window, and the edge
-        // lies over its far border and its child's frame (VM: the view's
+        // lies over its far border and its child's frame (the view's
         // sunken edge ends 6 px in, then the edge's line).
         let v = self.mdi_vertical;
         self.mdi_rects = self.mdi_wins.iter().enumerate().map(|(g, &w)| if g + 1 == n { w } else if v { w.with_max_x(w.right() - short()) } else { w.with_max_y(w.bottom() - short()) }).collect();
     }
 
     /// The edge after group `g` let go `d` px along the axis: only the two
-    /// neighbours change, each keeping 40 px (`0x1013df2f`, `0x100b4ee8`).
+    /// neighbours change, each keeping 40 px.
     pub fn drag_split(&mut self, g: usize, d: f32) {
         if g + 1 < self.mdi_widths.len() {
             let total = self.mdi_widths[g] + self.mdi_widths[g + 1];
@@ -290,7 +289,7 @@ mod tests {
         app.docs.iter().map(|d| (d.serial, d.mdi_group)).collect()
     }
 
-    /// The VM's runs with three documents in a 1552 px area: the third tab
+    /// Three documents in a 1552 px area: the third tab
     /// let go over the view makes a second group (791 | 761); the second
     /// then over its own group's view a group between (403 | 403 | 746);
     /// over the other group's view instead it joins that group, last; an

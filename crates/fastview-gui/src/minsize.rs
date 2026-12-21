@@ -1,5 +1,5 @@
 //! The frame's minimum size on every resize, not only a drag of its edge.
-//! The original's frame passes WM_WINDOWPOSCHANGING to DefWindowProc, which
+//! A Win32 frame passes WM_WINDOWPOSCHANGING to DefWindowProc, which
 //! asks WM_GETMINMAXINFO and grows a smaller size to the
 //! minimum: a SetWindowPos, Snap or a program asking 640 × 500 gets the
 //! minimum. winit answers that message itself and applies its

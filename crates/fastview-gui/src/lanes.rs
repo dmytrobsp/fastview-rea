@@ -1,11 +1,11 @@
-//! The lane-based oscillogram view — the original's primary document window.
+//! The lane-based oscillogram view — the record's primary document window.
 //!
 //! Each analog/computed/digital channel is a horizontal lane with a left header
 //! (`laneheader`: name · value at visor 1 · RMS / H1 / Min / Max rows · toggles) and a waveform. Two
 //! vertical визиры (red main, blue aux) with a shaded selection between them,
-//! a shared time axis, on-waveform comments, and the original's context menus
+//! a shared time axis, on-waveform comments, and the context menus
 //! chosen by click region (MENU 560 axis band, 561 stats panel acting on the
-//! selected channels, 563 on a comment — ledger L9.1). Lanes have a minimum
+//! selected channels, 563 on a comment). Lanes have a minimum
 //! height and the view scrolls vertically when there are many channels.
 
 use crate::app::{App, ChanKey, Command, CommentEdit, Doc, RectZoom, TimeUnit, ValueMode};
@@ -24,20 +24,20 @@ const HSCROLL_H: f32 = 16.0;
 const VSCROLL_W: f32 = 17.0;
 
 /// The view's window scroll bars at the system DPI: SM_CXVSCROLL / SM_CYHSCROLL
-/// grow for a system-DPI-aware window: MulDiv(17, dpi, 96), the metric graph-scaling measured on clones
+/// grow for a system-DPI-aware window: MulDiv(17, dpi, 96), the metric measured on Windows
 /// (17, 21, 26, 30, 34 px at 100, 125, 150, 175, 200 %; `oscgeom::WinMetrics`); what the view paints in them
 /// stays its own.
 pub(crate) fn scroll_w() -> f32 {
     crate::oscgeom::WinMetrics::at(crate::dpi::dpi()).scroll
 }
 
-/// The horizontal bar's band: the system metric less the row below it (clone, #175: the original's bar is 16 / 20 /
-/// 25 rows at 100 / 125 / 150 %, the metric 17 / 21 / 26, ours was one row thicker, so the vertical bar's floor was
-/// reached one frame pixel later). The planes' bars take the pixel the same way (`diagram_ui::scroll_w`).
+/// The horizontal bar's band: the system metric less the row below it (#175: the bar is 16 / 20 / 25 rows at
+/// 100 / 125 / 150 %, the metric 17 / 21 / 26; a band one row thicker reached the vertical bar's floor one frame
+/// pixel later). The planes' bars take the pixel the same way (`diagram_ui::scroll_w`).
 fn scroll_h() -> f32 {
     scroll_w() - 1.0
 }
-/// The V scroll bar's line step (`0x45d6d0`: SB_LINEUP/DOWN = 100 px at 100 %), in the channel area's scale: the lanes
+/// The V scroll bar's line step (SB_LINEUP/DOWN = 100 px at 100 %), in the channel area's scale: the lanes
 /// are as much taller, so a step moves the same share of a lane.
 fn vscroll_line() -> f32 {
     crate::dpi::zs(100.0)
@@ -46,7 +46,7 @@ const COMMENT_COLOR: Color32 = Color32::from_rgb(0x00, 0x80, 0x80);
 
 type Lane = ChanKey;
 
-/// Which context menu the right-click opened (`WM_RBUTTONUP` `0x45efa0`
+/// Which context menu the right-click opened (`WM_RBUTTONUP`
 /// chooses it by the click's region).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaneMenuKind {
@@ -83,7 +83,7 @@ pub enum Hit {
     Plot,
 }
 
-/// Classify `pos` (`0x45dc10` region order: bottom band, stats panel, plot).
+/// Classify `pos` (region order: bottom band, stats panel, plot).
 pub fn hit_test(pos: Pos2, geo: &RowGeo) -> Hit {
     if pos.y >= geo.axis_bottom {
         Hit::Below
@@ -96,7 +96,7 @@ pub fn hit_test(pos: Pos2, geo: &RowGeo) -> Hit {
     }
 }
 
-/// Which визир is being dragged (`view+0xe4` modes 1–3 vertical, 4–5 horizontal).
+/// Which визир is being dragged (drag modes 1–3 vertical, 4–5 horizontal).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VizDrag {
     V(usize),
@@ -125,7 +125,7 @@ impl Row {
 }
 
 /// Which window scroll bars the view `full` shows (horizontal, vertical), at the thread's display and channel-area
-/// scale: each bar only while there is something to scroll, each taking room from the other's test (seen on the VM).
+/// scale: each bar only while there is something to scroll, each taking room from the other's test.
 /// Without the horizontal bar: if the record fits, that layout stands. The one rule of the screen and of the print
 /// plan, which asks it at 100 % (`printout::osc_plan_100`).
 pub(crate) fn view_bars(full: Rect, content_h: f32, band: f32, n: usize, left_w: f32, f: f64) -> (bool, bool) {
@@ -222,7 +222,7 @@ impl OscView<'_> {
     }
 
     /// A ruler / band label's time and sample: relative to the trigger
-    /// sample (`doc+0x214`; 0 for COMTRADE) — the tick's µs is
+    /// sample (0 for COMTRADE) — the tick's µs is
     /// t(k) − t(trigger) for every unit, so
     /// «Абсолютное время» is the start's time of day plus it (a quirk with
     /// a trigger sample, which no record we open has now, #59); samples print k − trigger + 1.
@@ -279,29 +279,27 @@ impl OscView<'_> {
             Lane::Computed(j) if doc.pending_digital(*j) => self.pasted_digital(pp, *j, top, r.selected(doc)),
             _ => {
                 // A window-zoomed channel is drawn through a clip region of
-                // its lane, (0, top + 5)–(W, top + h) (`0x4295a5`,
-                // `0x429cb6`): values outside the window are cut, never
+                // its lane, (0, top + 5)–(W, top + h): values outside the window are cut, never
                 // clamped. Unzoomed channels need none.
                 let zoomed = |m: ChanKey| matches!(m, Lane::Analog(i) if doc.chans.get(i).is_some_and(|c| c.window.is_some()));
                 let lane_clip = pp.with_clip_rect(pp.clip_rect().intersect(Rect::from_min_max(Pos2::new(left, top + crate::dpi::zs(5.0)), Pos2::new(plot_right, top + h))));
                 let painter_for = |m: Option<ChanKey>| if m.is_some_and(zoomed) { &lane_clip } else { pp };
                 // The curves of the file and formula lanes are cut by the lane's own region only for
                 // a window-zoomed channel; any other goes to the view's client, so the first sample's mark shows
-                // whole at the plot's left edge, over the label column (clone, #245). The right edge is the
+                // whole at the plot's left edge, over the label column (#245). The right edge is the
                 // client's own, as here.
                 let series_painter = |m: Option<ChanKey>| if m.is_some_and(zoomed) { &lane_clip } else { lp };
                 // A group's curves in member-set order; the
                 // first draws the zero line.
                 let order = doc.group_paint_order(&r.members);
-                // (A lane of nothing but NaN, a 0 / 0 ratio, or on an infinite range draws none: clone, #170.)
+                // (A lane of nothing but NaN, a 0 / 0 ratio, or on an infinite range draws none: #170.)
                 let only_nan = order.iter().all(|m| matches!(m, Lane::Analog(i) if doc.shown_samples(*i).iter().all(|v| v.is_nan())));
                 if lo <= 0.0 && 0.0 <= hi && !only_nan && lo.is_finite() && hi.is_finite() {
                     let zy = g::value_y(0.0, top, h, lo, hi);
                     let w = g::line_w();
                     painter_for(order.first().copied()).px_hline(left..=plot_right, g::px_at(zy, w), Stroke::new(w, Color32::from_rgb(200, 200, 200)));
                 }
-                // Offsets 0..min(⌈W/(k·R/r)⌉, len − first) (`0x4295fc`,
-                // `0x429d24`), R the record's integer rate and r the lane's
+                // Offsets 0..min(⌈W/(k·R/r)⌉, len − first), R the record's integer rate and r the lane's
                 // own rate, if it has one.
                 let last_of = |m: ChanKey| g::drawn_last(n, first, f, plot_right - left, doc.lane_ratio(m)).unwrap_or(first.saturating_sub(1));
                 for &m in &order {
@@ -309,19 +307,18 @@ impl OscView<'_> {
                     match m {
                         Lane::Analog(i) => {
                             let c = doc.chans[i].color;
-                            // A lane of nothing but NaN (a 0 / 0 ratio) shows nothing: clone-measured (the binary's range
-                            // read at `0x42955a` does not say why).
+                            // A lane of nothing but NaN (a 0 / 0 ratio) shows nothing, not even sample marks.
                             if !doc.shown_samples(i).iter().all(|v| v.is_nan()) {
                                 let finite = doc.shown_samples(i).iter().any(|v| v.is_finite());
                                 draw_series(series_painter(Some(m)), (first, last), &|k| mode_disp(doc, i, k), &x_of, top, h, (lo, hi), c, f, finite);
                             }
                         }
-                        // A pasted lane's curve goes through the same painter as a file lane's (`0x429490` clips by the lane's
-                        // region only for a window-zoomed channel): a sample at, or left of, the divider shows over the label
-                        // column as the clone showed (#259).
+                        // A pasted lane's curve goes through the same painter as a file lane's (clipped by the lane's
+                        // region only for a window-zoomed channel): a sample at, or left of, the divider shows over the
+                        // label column (#259).
                         Lane::Computed(j) if doc.pending_of(j).is_some() => self.pasted_analog(lp, j, top, h, (lo, hi), doc.computed[j].color),
                         Lane::Computed(j) => {
-                            // The display cache (`0x429490` reads ch+0x2c).
+                            // The display cache.
                             let c = &doc.computed[j];
                             draw_series(series_painter(None), (first, last.min(c.samples.len().saturating_sub(1))), &|k| c.shown(k), &x_of, top, h, (lo, hi), c.color, f, true);
                         }
@@ -338,7 +335,7 @@ impl OscView<'_> {
         self.doc.pasted_times(j)
     }
 
-    /// A pasted analog channel (`0x429490`, bit 14): icon 0 at (leftW + 2,
+    /// A pasted analog channel (bit 14): icon 0 at (leftW + 2,
     /// top + h − 21) first, then its own samples k..min(N, ⌈W/(25f·R/r)⌉ + k)
     /// at their times (`PastedTimes::xs`), marks above 4 px per sample.
     fn pasted_analog(&self, pp: &egui::Painter, j: usize, top: f32, h: f32, range: (f64, f64), color: Color32) {
@@ -364,7 +361,7 @@ impl OscView<'_> {
         }
     }
 
-    /// A pasted digital channel (`0x42a0f0`, bit 14): the runs of its own
+    /// A pasted digital channel (bit 14): the runs of its own
     /// samples at their times (`pasted_digital_runs`, no column OR-ing) as
     /// solid bars, then icon 1 at (leftW − 3, top + h − 19).
     fn pasted_digital(&self, pp: &egui::Painter, j: usize, top: f32, selected: bool) {
@@ -391,8 +388,8 @@ impl OscView<'_> {
         if selected && !self.print { crate::theme::ACCENT } else { name }
     }
 
-    /// The time ruler (`0x464350`, flat: design §3.4) with its bottom at `bottom`: a white
-    /// rectangle `height` high (30, or 75 over the difference band — VM)
+    /// The time ruler (flat: design §3.4) with its bottom at `bottom`: a white
+    /// rectangle `height` high (30, or 75 over the difference band)
     /// with a `line` top line across, ticks every `tick_pitch()` (25 px at 100 %, times the work-area scale) from 30 px up,
     /// labels every 4th tick (100 px at 100 %) in Roboto Mono 10; in absolute mode the start date under the stats
     /// panel.
@@ -509,7 +506,7 @@ impl OscView<'_> {
 
     /// The vertical визиры from `top` to `v_bottom`, 1 px, no
     /// shading between В1 and В2; `labels` = the В1/В2/В3 badges at the top.
-    /// A vertical визир's x on screen (`0x493110`, with its fallback quirk).
+    /// A vertical визир's x on screen ([`g::vizir_x`]).
     pub fn vizir_x(&self, k: usize) -> f32 {
         self.x0 + g::vizir_x(k, self.first, self.n, self.f, self.left - self.x0, self.right - self.x0)
     }
@@ -520,7 +517,7 @@ impl OscView<'_> {
     /// merged (`g::vizir_labels`), each on an opaque white text cell.
     pub fn vizirs(&self, painter: &egui::Painter, top: f32, v_bottom: f32, labels: bool) {
         // The trigger moment: a dotted line when the record
-        // has one (the original's `.osc` with pre-trigger blocks; none we open, #59).
+        // has one (an `.osc` with pre-trigger blocks; none we open, #59).
         let trig = self.doc.osc.trigger_sample;
         if trig != 0 {
             let x = self.vizir_x(trig);
@@ -622,7 +619,7 @@ pub fn paint_hvizirs(painter: &egui::Painter, (x0, left, right): (f32, f32, f32)
 
 /// The window a horizontal визир's value is read from: the lane's range, except for a
 /// lane none of whose samples is finite (a zero ratio field): the min / max loop never moved off its start, DBL_MAX
-/// and -DBL_MAX, so a value read off such a lane is minus infinity (the span overflows, clone, #244).
+/// and -DBL_MAX, so a value read off such a lane is minus infinity (the span overflows, #244).
 pub(crate) fn visor_window(doc: &crate::app::Doc, r: &Row, range: (f64, f64)) -> (f64, f64) {
     let finite = |k: &ChanKey| match k {
         Lane::Analog(i) => doc.shown_samples(*i).iter().any(|v| v.is_finite()),
@@ -637,8 +634,8 @@ pub(crate) fn visor_window(doc: &crate::app::Doc, r: &Row, range: (f64, f64)) ->
 }
 
 /// A horizontal визир's row: the lane's, from its value. An infinite value (read off a lane without a finite sample)
-/// is the float-to-int conversion's indefinite integer in the original, a row far above the view: `y <= top`, so the
-/// label is at the top and the line out of sight (clone, #244).
+/// is placed as a float-to-int conversion's indefinite integer would put it, a row far above the view: `y <= top`, so
+/// the label is at the top and the line out of sight (#244).
 pub(crate) fn hviz_y(v: f64, top: f32, h: f32, lo: f64, hi: f64) -> f32 {
     if v.is_finite() {
         g::value_y(v, top, h, lo, hi)
@@ -664,7 +661,7 @@ pub(crate) fn key_icons(doc: &crate::app::Doc, k: ChanKey) -> Vec<&'static str> 
         // ratio's.
         Lane::Computed(j) if !doc.pending_digital(j) => {
             let c = &doc.computed[j];
-            // A pasted lane read ×k in its copied mode (VM: «*K» on a
+            // A pasted lane read ×k in its copied mode («*K» on a
             // pasted channel with a ratio, shown secondary).
             let scaled = c.formula == crate::merge_ui::PENDING && doc.pending.iter().find(|p| p.lane == c.seq).is_some_and(|p| p.ratio_icon());
             [(c.remove_dc, "DC"), (c.invert, "−"), (scaled, "*K"), (c.mode == ValueMode::Rms, "~"), (c.mode == ValueMode::FirstHarmonic, "1"), (c.adc_counts, "#")]
@@ -677,17 +674,17 @@ pub(crate) fn key_icons(doc: &crate::app::Doc, k: ChanKey) -> Vec<&'static str> 
 }
 
 /// The first sample after a page of the view's horizontal scroll bar
-/// (Shift+wheel, `0x45d990`) and the bar's position then. The bar runs
+/// (Shift+wheel) and the bar's position then. The bar runs
 /// 0…10000 (its range is 0…10000 + a page); a page is ⌊V·10000 / N⌋ (V the
 /// samples shown, N the record's), the first sample ⌊(N − V)·pos / 10000⌋,
 /// never past the last screen. The position is the bar's own
 /// (`GetScrollPos`): the scroll-bar update sets it to
 /// ⌊first·10000 / (N − V)⌋ + 1, and runs from the zoom / lane-height handler
-/// (`0x45c4f0`, every Ctrl and Alt wheel step), WM_SIZE and the view's refresh
+/// (every Ctrl and Alt wheel step), WM_SIZE and the view's refresh
 /// after every UpdateAllViews; the wheel sets the sum or
 /// difference it computed and leaves it (as the bar's own WM_HSCROLL handler does), so a notch back
 /// starts from where the notch before left the bar, not from a position read
-/// off the first sample again. `kept` is that position while none of those ran (ours drops it on
+/// off the first sample again. `kept` is that position while none of those ran (it is dropped on
 /// a Ctrl / Alt wheel step, a change of the view's height or of what it shows, and on every command).
 /// The bar clamps a position to 0…10001.
 pub(crate) fn hscroll_page(first: usize, n: usize, visible: usize, up: bool, kept: Option<usize>) -> (usize, usize) {
@@ -724,7 +721,7 @@ fn chan_icons(doc: &crate::app::Doc, i: usize) -> Vec<&'static str> {
         (c.window.is_some(), "↕"),
         (c.remove_dc, "DC"),
         (c.invert, "−"),
-        // The coefficient's «*K» (the ratio applied, `0x462b15`).
+        // The coefficient's «*K» (the ratio applied).
         (scaled, "*K"),
         (c.mode == ValueMode::Rms, "~"),
         (c.mode == ValueMode::FirstHarmonic, "1"),
@@ -762,7 +759,7 @@ pub(crate) fn sample_marks_shown(f: f64) -> bool {
 /// At a larger scale the same ring on `m = zs(4)` pixels with a pen of
 /// `zs(1)`: the pixels whose centre lies within `m / 2` of the middle are the
 /// ring, those within `m / 2 − pen` of it its white inside (at 100 % exactly
-/// the twelve pixels of the original).
+/// the twelve pixels of GDI's ring).
 fn sample_mark(p: &egui::Painter, q: Pos2, color: Color32) {
     let (m, pen) = (mark_size(), g::line_w());
     // A vector page (#263): the ring as a circle, white inside, a pen-wide stroke. egui strokes a circle OUTSIDE its
@@ -775,7 +772,7 @@ fn sample_mark(p: &egui::Painter, q: Pos2, color: Color32) {
     }
     // Whole pixels, unfeathered, the point rounded as the line's (`oscgeom::aliased_runs`). The line's pen of `pen`
     // pixels starts ⌊(pen − 1) / 2⌋ before the rounded point, so its middle is at `round(q) − ⌊(pen − 1) / 2⌋ + pen / 2`:
-    // the box is centred there (at 100 %: `round(q) − 2`, the original's).
+    // the box is centred there (at 100 %: `round(q) − 2`, as GDI's Ellipse above).
     let lead = ((pen - 1.0) / 2.0).floor();
     let (x, y) = ((q.x.round() - lead + pen / 2.0 - m / 2.0).floor(), (q.y.round() - lead + pen / 2.0 - m / 2.0).floor());
     let n = m as i32;
@@ -842,13 +839,13 @@ pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
             take(a);
             take(b);
         }
-        // A pasted channel's own samples (its `+0xa8` / `+0xb0`).
+        // A pasted channel's own samples.
         Lane::Computed(i) => match doc.pending_of(i).map(|p| &p.pasted.channel) {
             Some(Ok(_)) => doc.computed[i].own_series().iter().for_each(|&v| take(v)),
             Some(Err(_)) => return (0.0, 1.0),
-            // A formula lane's range counts the finite samples only: the original's min / max loop takes a value
+            // A formula lane's range counts the finite samples only: the min / max loop takes a value
             // strictly between -DBL_MAX and DBL_MAX, so an infinite or NaN sample is
-            // out of it and a lane of none has the flat range (clone, #243).
+            // out of it and a lane of none has the flat range (#243).
             None => doc.computed[i].shown_series().iter().filter(|v| v.is_finite()).for_each(|&v| take(v)),
         },
         Lane::Digital(_) => return (0.0, 1.0),
@@ -873,7 +870,7 @@ fn level_range(doc: &crate::app::Doc, y_analog: f32, chan: crate::app::ChanKey) 
     }
 }
 
-/// A group member's own range (`0x42b640` over its `+0xa8` / `+0xb0`): a
+/// A group member's own range (over its own samples): a
 /// file channel's [`chan_range`], a computed one's displayed series.
 fn member_range(doc: &crate::app::Doc, k: ChanKey) -> (f64, f64) {
     match k {
@@ -897,7 +894,7 @@ pub fn chan_range(doc: &crate::app::Doc, i: usize) -> (f64, f64) {
     let [mut lo, mut hi, mn, mx] = scaled_minmax(doc, i);
     // A lane of nothing but infinite or NaN samples (a zero ratio field, #170): the infinite extremes are the range,
     // so the trace sits on the baseline (`value_y`), not on the middle a flat range gives. With any finite sample the
-    // range is theirs (the min / max loop `0x42888d` leaves the others out; clone, #243).
+    // range is theirs (the min / max loop leaves the others out; #243).
     if lo > hi && (mn.is_infinite() || mx.is_infinite()) {
         (lo, hi) = (mn, mx);
     }
@@ -921,7 +918,7 @@ pub(crate) fn gradient(p: &egui::Painter, rect: Rect, top: Color32, bottom: Colo
 }
 
 /// The paste mark of a pending lane (image list 489, 30×18: icon 0 a
-/// large ◀|•|▶, icon 1 a small ◀|▶, magenta) — our own drawing of it.
+/// large ◀|•|▶, icon 1 a small ◀|▶, magenta), drawn in code.
 fn paste_icon(p: &egui::Painter, at: Pos2, large: bool) {
     let c = Color32::from_rgb(230, 20, 140);
     // The 30 x 18 picture at 100 %, every coordinate in the channel area's scale.
@@ -941,7 +938,7 @@ fn paste_icon(p: &egui::Painter, at: Pos2, large: bool) {
 }
 
 /// The fill of a digital lane's "1" runs: the channel's own colour
-/// (`ch+0x110`, the brush at `0x42a18d`) — (255, 255, 100) from every
+/// — (255, 255, 100) from every
 /// channel constructor; the name text keeps the
 /// table colour by place.
 fn polyline_runs(samples: &[(Pos2, bool)], through_nonfinite: bool) -> Vec<Vec<Pos2>> {
@@ -1068,7 +1065,7 @@ pub fn level_place(doc: &crate::app::Doc, (rows, tops, ranges): (&[Row], &[f32],
     g::level_y(v, tops[li], rows[li].h, lo, hi, digital)
 }
 
-/// An analog-kind channel (`ch+0x5c` == 0): the record's analog channels,
+/// An analog-kind channel: the record's analog channels,
 /// formula channels and pasted analog ones — not a digital or pasted
 /// digital one.
 fn analog_kind(doc: &crate::app::Doc, k: Lane) -> bool {
@@ -1079,7 +1076,7 @@ fn analog_kind(doc: &crate::app::Doc, k: Lane) -> bool {
     }
 }
 
-/// The lane a level line is placed on (`0x43eb40`: a visible analog-kind
+/// The lane a level line is placed on (a visible analog-kind
 /// lane) and the value under `y`.
 fn level_lane_at(doc: &crate::app::Doc, y: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -> Option<(Lane, f64)> {
     let li = geo.tops.iter().zip(geo.rows).position(|(&t, r)| y >= t && y < t + r.h)?;
@@ -1110,17 +1107,17 @@ fn analog_at(y: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -> Option<(usize, f64)
 }
 
 /// The arrows a Windows 11 scroll bar shows while the pointer is over it (no
-/// box; the thumb's gray (133); L9.438, #227): in each end of the bar `rect`,
+/// box; the thumb's gray (133); #227): in each end of the bar `rect`,
 /// six px long and eight wide, a flat tip 1.4 px across, the sides opening to
 /// the full width in 4.4 px and straight on to the base. Rows and columns as
-/// measured on a clone, the lanes' 17 px bar and the planes' 16 px bars at
+/// measured on Windows 11, the lanes' 17 px bar and the planes' 16 px bars at
 /// 100 %: the glyph is centred on the bar's `⌊thickness / 2⌋`, its tip end 6
 /// (vertical bar) or 5 px (horizontal) from the start, and from the end 6 px
 /// (a horizontal bar, an even vertical one) or 5 (an odd vertical one); at
 /// other system scales it grows with the dpi, unmeasured. `hidden_end` is the
 /// room the bar has beyond its painted end, under the frame: the oscillogram's
 /// vertical bar, 16 px wide, shows 5 rows below its arrow where it has 6 at the
-/// top (clone, #280; a 17 px bar was the first guess of that).
+/// top (#280; a 17 px bar was the first guess of that).
 pub(crate) fn paint_hot_arrows(p: &egui::Painter, rect: Rect, horizontal: bool, enabled: bool, hidden_end: f32) {
     let glyph = if enabled { crate::theme::SCROLL_THUMB } else { crate::theme::SCROLL_OFF };
     let k = crate::dpi::dpi() as f32 / 96.0;
@@ -1172,8 +1169,8 @@ pub(crate) fn scroll_menu_names(horizontal: bool) -> [String; 7] {
     keys.map(tr)
 }
 
-/// The system's own context menu of a window scroll bar (seen on the VM:
-/// «Scroll Here», …, in the system's language), opened by a right-click on the
+/// The system's own context menu of a window scroll bar
+/// («Scroll Here», …, in the system's language), opened by a right-click on the
 /// bar `rect` (the response `r`) at the pointer, with `names` in its order. The
 /// caller applies the item it returns to its own bar.
 pub(crate) fn scroll_menu(ui: &mut egui::Ui, id: egui::Id, r: &egui::Response, rect: Rect, horizontal: bool, names: [String; 7]) -> ScrollMenu {
@@ -1208,8 +1205,8 @@ pub(crate) fn scroll_menu(ui: &mut egui::Ui, id: egui::Id, r: &egui::Response, r
 }
 
 /// The window bars lay their thumb out on whole pixels: the first row (column) the floor of its place and the thumb two
-/// over the floor of the proportional length, the shown line being that floor (clone, #312: SYN_A's vertical thumb 127
-/// rows for 127.9; the horizontal one 64 columns, 22 to 85, ours' fractional end had straddled two columns). The
+/// over the floor of the proportional length, the shown line being that floor (#312: SYN_A's vertical thumb 127
+/// rows for 127.9; the horizontal one 64 columns, 22 to 85, where a fractional end had straddled two columns). The
 /// planes' bars have their own code (diagram_ui).
 fn own_floor(v: f32) -> f32 {
     v.floor()
@@ -1219,16 +1216,16 @@ fn own_thumb(v: f32) -> f32 {
     v.floor() + 2.0
 }
 
-/// A held scroll-bar arrow or track: the first repeat comes this long after the press, as measured in the
-/// original (clones, the planes' bars, #282: 404 and 409 ms after the press that already stepped; the
+/// A held scroll-bar arrow or track: the first repeat comes this long after the press, as a Windows scroll bar
+/// repeats (#282: measured 404 and 409 ms after the press that already stepped on the planes' bars; the
 /// oscillogram's: 424 ms) ...
 pub(crate) const SCROLL_REPEAT_FIRST: f64 = 0.4;
 /// ... and the next ones this far apart: the system's 50 ms on its 15.6 ms timer comes out as four ticks,
 /// 62.5 ms (the planes' bars: 25 repeats in 1568 ms; the oscillogram's: 59 and 74 ms).
 pub(crate) const SCROLL_REPEAT_EVERY: f64 = 0.0625;
 /// A slow frame takes the repeats that fell due in it, at most this many (0.25 s' worth: the software runner's 7
-/// frames a second lose none, a stall of seconds does not run the view to its end; the original's coalesced timer
-/// takes one step after a stall).
+/// frames a second lose none, a stall of seconds does not run the view to its end; a coalesced system timer
+/// would take one step after a stall).
 pub(crate) const SCROLL_REPEAT_MAX: u32 = 4;
 
 /// The repeats due at `now` for a deadline `next` (kept on the 62.5 ms grid) and the deadline after them.
@@ -1237,7 +1234,7 @@ pub(crate) fn repeats_due(now: f64, next: f64) -> (u32, f64) {
     (due.min(SCROLL_REPEAT_MAX), next + f64::from(due) * SCROLL_REPEAT_EVERY)
 }
 
-/// A window scroll bar (the view's own `SB_HORZ` / `SB_VERT`, `0x45d4a0`)
+/// A window scroll bar (the view's own `SB_HORZ` / `SB_VERT`)
 /// over `[0, max]` with a page of `page`: arrow buttons step by `line`, the
 /// track by one page, the thumb drags. Shown disabled (no thumb, inert) when
 /// there is nothing to scroll (`SIF_DISABLENOSCROLL`). Returns the new value.
@@ -1249,8 +1246,8 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
     // Windows 11's bar: a BTNFACE track; idle, the arrows hidden (their
     // room kept) and the thumb a 2 px (133, 133, 133) line along the
     // middle, 1 px in from its ends; under the pointer, the arrows (no box)
-    // and a 6 px rounded thumb along the middle (VM: rows 1148–1153 of the
-    // view's 1143–1158 bar, the pointer on its thumb, track or arrow).
+    // and a 6 px rounded thumb along the middle (rows 1148–1153 of a
+    // 1143–1158 bar, the pointer on its thumb, track or arrow).
     p.rect_filled(rect, 0.0, crate::theme::SCROLL_TRACK);
     let hot = ui.rect_contains_pointer(rect);
     let len = if horizontal { rect.width() } else { rect.height() };
@@ -1296,7 +1293,7 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
             } else {
                 Rect::from_min_max(Pos2::new((c.x - 1.0).round(), thumb.top() + 1.0), Pos2::new((c.x - 1.0).round() + 2.0, thumb.bottom() - 1.0))
             };
-            // The idle thumb's two end rows are paler (147; clone, #312: the oscillogram's thumb's first and last
+            // The idle thumb's two end rows are paler (147; #312: the oscillogram's thumb's first and last
             // rows read 147 where the body is 133).
             let (end_a, end_b) = if horizontal {
                 (Rect::from_min_size(line.min, Vec2::new(1.0, line.height())), Rect::from_min_size(Pos2::new(line.right() - 1.0, line.top()), Vec2::new(1.0, line.height())))
@@ -1313,8 +1310,8 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
     let r = ui.interact(rect, id, Sense::click_and_drag());
     let along_of = |p: Pos2| if horizontal { p.x - rect.left() } else { p.y - rect.top() };
     // The system's own context menu of a window scroll bar. Its commands reach the
-    // view's handlers: WM_HSCROLL `0x45d6d0` ignores SB_LEFT / SB_RIGHT;
-    // WM_VSCROLL `0x45d870` takes nPos for SB_TOP and
+    // view's scroll handling: the horizontal bar ignores SB_LEFT / SB_RIGHT;
+    // the vertical one takes nPos for SB_TOP and
     // SB_BOTTOM too — 0, so both go to the top; the page items
     // step as the arrows.
     let menu = scroll_menu(ui, id, &r, rect, horizontal, scroll_menu_names(horizontal));
@@ -1476,19 +1473,18 @@ enum Act {
 }
 
 /// The drag payload of the stats panel: every selected
-/// analog-kind channel of the active document (`ch+0x100` set; the collector
-/// `0x45edc4` loops to `doc+0x1d8`, which counts file analog, formula and
-/// pasted analog records only) — pasted lanes included, digital ones never
+/// analog-kind channel of the active document (the collector walks the
+/// file analog, formula and pasted analog records only) — pasted lanes included, digital ones never
 /// (#102).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChanDrag {
     pub chans: Vec<usize>,
     /// The formula channels among them, pasted (pending) lanes too
-    /// (analog-kind records of the same vector, `0x4415b0` walks them all).
+    /// (analog-kind records of the same list, the drop walks them all).
     pub computed: Vec<usize>,
     /// The record the drag started in (its serial): the payload carries
     /// channel numbers only, so a drop on another record's view or pane
-    /// must not apply them there (#74, an improvement).
+    /// must not apply them there (#74).
     pub doc: u64,
 }
 
@@ -1505,10 +1501,10 @@ impl ChanDrag {
     }
 }
 
-/// What a drop target shows for a move drop. The original shows OLE's
+/// What a drop target shows for a move drop. The intended shape is OLE's
 /// move-drop cursor (an arrow with a small box); egui's cursor set has
 /// no such shape, the plain arrow is the nearest here — on Windows the main
-/// window draws the original's one instead (`dragcursor`, #157).
+/// window draws that cursor instead (`dragcursor`, #157).
 pub const MOVE_DROP_CURSOR: egui::CursorIcon = egui::CursorIcon::Default;
 
 /// Which OLE picture the last pass showed for a channel drag (move over a
@@ -1566,10 +1562,10 @@ fn drag_inset() -> f32 {
 }
 const DRAG_SCROLL_S: f64 = 0.05;
 
-/// Message 1086 (the key of its text; show it through `tr`).
+/// The refusal of «Combine channels» with channels of different units (the key of its text; show it through `tr`).
 pub const MSG_COMBINE_UNITS: &str = "msg-combine-units";
 
-/// Message 239 (error icon), «Combine channels» with channels of different rates (the key of its text).
+/// The refusal (error icon) of «Combine channels» with channels of different rates (the key of its text).
 pub const MSG_COMBINE_RATES: &str = "msg-combine-rates";
 
 /// A command chosen in one of the context menus.
@@ -1636,7 +1632,7 @@ impl App {
         self.view_left = left_w;
         let content_h: f32 = rows.iter().map(|r| r.h).sum();
         // Each window scroll bar only while there is something to scroll
-        // (seen on the VM: with the whole record and every lane in view
+        // (with the whole record and every lane in view
         // neither is shown); each takes room from the other's test.
         // Without the H bar: if the record fits, that layout stands.
         let (hbar_on, vbar) = view_bars(full, content_h, band, n, left_w, f);
@@ -1793,7 +1789,7 @@ impl App {
         let pointer_now = hover.filter(|p| client.contains(*p));
         let idle = self.vizir_drag.is_none() && self.comment_drag.is_none() && self.merge_drag.is_none() && !matches!(self.rect_zoom, RectZoom::Dragging { .. });
         // A popup menu is modal: the view gets no mouse moves under it, so
-        // the element stays picked through the menu and after it (VM: the
+        // the element stays picked through the menu and after it (the
         // level stays selected for «Изменить уровень»).
         let hot = match pointer_now.filter(|p| idle && !menu_busy && p.x >= left && self.view_pointer != Some(*p)) {
             Some(p) => {
@@ -1810,13 +1806,13 @@ impl App {
         if let Some((i, _)) = self.level_edit.as_ref().filter(|_| level_own) {
             if let Some(crate::comments::CommentKind::Level { chan, value, from, .. }) = doc.comments.get(*i).map(|c| &c.kind) {
                 if let Some(y) = level_y(*chan, *value).map(|l| l.draw) {
-                    // `0x45ce40` after `0x440530`: left max(x(from), leftW),
+                    // The level edit's box: left max(x(from), leftW),
                     // top y + 3 (scaled), 25 × the width of "A", 1.2 × the text height.
                     let (aw, th) = ui.fonts(|fo| {
                         let g = fo.layout_no_wrap("A".into(), comment_font(), Color32::BLACK);
                         (g.size().x, g.size().y)
                     });
-                    // The view's scroll is not added (VM: in a scrolled view
+                    // The view's scroll is not added (in a scrolled view
                     // the edit sits that far below the line).
                     level_rect = Some(Rect::from_min_size(Pos2::new(x_of(*from as f64).max(left), y - vscroll + crate::dpi::zs(3.0)), Vec2::new(25.0 * aw, (1.2 * th).trunc())));
                 }
@@ -1845,15 +1841,15 @@ impl App {
         if vbar {
             ui.painter().rect_filled(Rect::from_min_max(Pos2::new(plot_right, client.bottom()), full.max), 0.0, Color32::from_gray(236));
             // The bar's room is the system metric wide, 17 px at 100 %, but the bar the view paints in it is one
-            // less, starting a column right of the plot: the first column stays the view's white (clone, #280).
+            // less, starting a column right of the plot: the first column stays the view's white (#280).
             let vrect = Rect::from_min_max(Pos2::new(plot_right + 1.0, client.top()), Pos2::new(client.right(), client.bottom()));
-            // `SetScrollInfo` of `0x45d4a0`: the range is the content (Σ lanes) and the page the client less the band
-            // plus 2 (clone: SYN_A, bar 330 rows, range 558, page 240; at 268 rows page 178: the client is the bar
+            // The bar's scroll info: the range is the content (Σ lanes) and the page the client less the band
+            // plus 2 (SYN_A, bar 330 rows, range 558, page 240; at 268 rows page 178: the client is the bar
             // less a system bar's width). The thumb's position is the offset itself (it reaches range - page + 1,
             // past the offset's own limit `vmin`), its length track * page / (range + 1).
             let page = (client.height() - scroll_w() + 2.0 - band).max(0.0);
             let range = (content_h - page + 1.0).max(0.0);
-            // WM_VSCROLL `0x45d870`: a page is a line, 100 px.
+            // WM_VSCROLL: a page is a line, 100 px.
             let bar_value = doc.vbar_pos.filter(|(_, at)| *at == vscroll).map_or(-vscroll, |(p, _)| p);
             if let Some(v) = scrollbar(ui, vrect, false, bar_value, range, page, vscroll_line(), vscroll_line(), 1.0) {
                 actions.push(Act::SetVBar(v));
@@ -1863,7 +1859,7 @@ impl App {
         // ---- input ----
         let geo = RowGeo { left, axis_top: plot_bottom, axis_bottom: ruler_bottom, tops: &tops, rows: &rows };
         let (shift, ctrl, alt) = ui.input(|i| (i.modifiers.shift, i.modifiers.command || i.modifiers.ctrl, i.modifiers.alt));
-        // Hit tests (`0x495800`, on integer pixels): a визир at
+        // Hit tests (on integer pixels): a визир at
         // trunc(leftW + (s − first)·25·f) — not the painter's column search —
         // within |Δ| < 3; a ГВ at its drawn y, likewise.
         let x_rel_left = left - client.left();
@@ -1994,8 +1990,7 @@ impl App {
                             actions.push(Act::Drag(VizDrag::H(h_hit(pos.y).unwrap())));
                         } else if let Some(part) = part_at(pos).filter(|_| pressed_l) {
                             // An unlocked element's part under the pointer: drag
-                            // the selected element (`0x43efa0` moves `+0x854`,
-                            // whatever the text flag); before a pending lane.
+                            // the selected element (whatever the text flag); before a pending lane.
                             if let Some(ci) = hot {
                                 actions.push(Act::CommentDrag(ci, part));
                             }
@@ -2005,7 +2000,7 @@ impl App {
                         } else if doc.comment_mode != 0 && (!pressed_l || hot.is_some()) {
                             // A tool is armed: any other press does nothing.
                         } else if doc.comment_mode != 0 {
-                            // Placement tools (`0x43eb40`, LMB, nothing selected):
+                            // Placement tools (LMB, nothing selected):
                             // a moment in one click; a level line on an analog
                             // lane and an area on any lane are dragged out from
                             // the press.
@@ -2046,7 +2041,7 @@ impl App {
         if let (RectZoom::Dragging { chan, x, y0, .. }, Some(pos), true) = (self.rect_zoom, ui.input(|i| i.pointer.interact_pos()), own) {
             if let Some(li) = rows.iter().position(|r| r.has(Lane::Analog(chan))) {
                 let (top, h) = (tops[li], rows[li].h);
-                // The end stays on the lane (`0x45ec4e`: top..top + h − 1).
+                // The end stays on the lane (top..top + h − 1).
                 let y1 = pos.y.clamp(top, top + h - 1.0);
                 if ui.input(|i| i.pointer.primary_down()) {
                     actions.push(Act::RectZoom(RectZoom::Dragging { chan, x, y0, y1 }));
@@ -2178,9 +2173,7 @@ impl App {
         } else if moved && !ctrl && !menu_busy && self.rename_edit.is_none() && resp.is_pointer_button_down_on() && self.lane_resize.is_none() && self.panel_resize.is_none() && border_press.is_none() && edge_press.is_none() {
             let mode0 = self.vizir_drag.is_none() && self.comment_drag.is_none() && self.merge_drag.is_none() && !matches!(self.rect_zoom, RectZoom::Dragging { .. });
             if let (Some(o), Some(p)) = (origin, now) {
-                // Every selected analog-kind record goes (`0x45edc4`, bound
-                // `doc+0x1d8`), pasted analog lanes too; digital ones lie
-                // past the bound.
+                // Every selected analog-kind record goes, pasted analog lanes too; digital ones never.
                 let sel: Vec<ChanKey> = doc
                     .selected_analog()
                     .into_iter()
@@ -2193,15 +2186,15 @@ impl App {
                 }
             }
         }
-        // Drag auto-scroll during the channel drag only (COleDropTarget::
-        // OnDragScroll, mfc120u `0x102172dd`; the view has no timer of its
+        // Drag auto-scroll during the channel drag only (as COleDropTarget::
+        // OnDragScroll does; the view has no timer of its
         // own): inside the client but within 11 px of an edge, a code of a
         // horizontal (left / right) and a vertical (top / bottom) line
         // part; a new code restarts the 50 ms delay, a step comes once
         // strictly more than it has passed, then every 50 ms. The view's
-        // OnScroll `0x468e40` drops the horizontal part and scrolls up only
-        // for a vertical line-up — everything else down (`0x468f00`,
-        // WM_VSCROLL, 100 px): the side bands scroll down.
+        // scroll drops the horizontal part and scrolls up only
+        // for a vertical line-up — everything else down (WM_VSCROLL, 100 px):
+        // the side bands scroll down.
         let code = now.filter(|p| client.contains(*p) && egui::DragAndDrop::has_payload_of_type::<ChanDrag>(&ctx)).and_then(|p| {
             let inset = drag_inset();
             let h = if p.x < client.left() + inset { 0u8 } else if p.x >= client.right() - inset { 1 } else { 0xff };
@@ -2224,11 +2217,11 @@ impl App {
             }
             None => self.drag_scroll = None,
         }
-        // Drop on a lane (`0x4415b0`, kind 1): x is ignored; the analog-kind
-        // lane under y (the search stops at `doc+0x1d8`: a digital lane is
+        // Drop on a lane (kind 1): x is ignored; the analog-kind
+        // lane under y (a digital lane is
         // no target and nothing happens), unless it is one of the dragged
         // channels, joins them; a pasted one is refused by 33035's enable
-        // check: message 1086.
+        // check: `msg-combine-units`.
         // The window under the pointer takes the drop, not the lane under
         // it: a floating or slid-out pane's window over the view (its
         // caption, tab strip, toolbar; a diagram of it takes the drop as a
@@ -2301,7 +2294,7 @@ impl App {
                     let (f, pos) = hscroll_page(first_w.max(0) as usize, n, visible, up, hpos_w);
                     first_w = (f as i64).clamp(0, hmax as i64);
                     hpos_w = Some(pos);
-                    // A clone run reads the bar's position from this trace (FV_SOFTLOG).
+                    // A test run on Windows reads the bar's position from this trace (FV_SOFTLOG).
                     #[cfg(windows)]
                     crate::softrun::trace(&format!("hscroll up={up} first={first_w} pos={pos} visible={visible} n={n}"));
                     actions.push(Act::SetFirst(first_w as usize));
@@ -2312,14 +2305,14 @@ impl App {
                 }
             }
         }
-        // Keys (`0x45f490`, the view's WM_KEYDOWN — so in the main window only
+        // Keys (the view's WM_KEYDOWN — so in the main window only
         // while the view has the focus, and never with Alt, a WM_SYSKEYDOWN):
         // ←/→ move В1 (Ctrl: В2) a sample, ↑/↓ move ГВ1 (Ctrl: ГВ2) a pixel;
-        // the setter shows the визир. Ours caps → at N − 1 (the
-        // original at N, `0x45f52f`, a sample past the data).
+        // the setter shows the визир. → stops at N − 1, the last sample
+        // (not N, a sample past the data).
         // An outside diagram window with the focus hands its presses here, taken in its pass earlier in this frame
         // (#156, decision 8): the active record's view takes them as its own. A docked diagram with the focus takes
-        // none (as the original).
+        // none.
         let outside_keys = if self.view_in_front { std::mem::take(&mut self.outside.visor_keys) } else { Vec::new() };
         let view_keys = self.copy_focus == crate::app::CopyFocus::View && !ui.ctx().wants_keyboard_input();
         let popup_up = self.pane_menu.is_some() || self.diag.menu.is_some();
@@ -2384,7 +2377,7 @@ impl App {
                 }
             }
         }
-        // Cursor shapes (WM_SETCURSOR `0x45f660`, anywhere on the view): the
+        // Cursor shapes (WM_SETCURSOR, anywhere on the view): the
         // hand for a merge drag or a pending lane wins; then the визир /
         // comment resize cursors; then the rectangle-zoom arrow.
         if self.lane_resize.is_some() || hover.is_some_and(|p| client.contains(p) && border_of(p).is_some()) {
@@ -2509,7 +2502,7 @@ impl App {
                         if let Some(c) = d.comments.get_mut(i) {
                             c.normalise();
                         }
-                        // The element stays the selected one (VM: a level
+                        // The element stays the selected one (a level
                         // just drawn keeps its 3 px line and its info box
                         // with the pointer still).
                         d.comment_hot = Some(i);
@@ -2584,14 +2577,14 @@ impl App {
                 Act::Hot(h) => d.comment_hot = h,
                 Act::DropCombine(chans, target) => {
                     // The dragged channels and the target are selected (other
-                    // selections stay), then 33035 or message 1086.
+                    // selections stay), then 33035 or `msg-combine-units`.
                     d.selection.extend(chans.iter().chain([&target]).copied());
                     if d.can_combine() {
                         if d.combine_selected() {
                             // 33035 reaches the refresh-all.
                             self.refresh_blocks();
                         } else {
-                            // VM: after the box (and a repaint) the target stays selected beside the dragged lane.
+                            // After the box (and a repaint) the target stays selected beside the dragged lane.
                             self.dlg.push_alert_icon(tr(MSG_COMBINE_RATES), crate::dialogs::MsgIcon::Error);
                         }
                     } else {
@@ -2616,9 +2609,8 @@ impl App {
                 d.vbar_pos = None;
             }
         }
-        // The view's OnScrollBy ends in the refresh-all, as does its mouse routine
-        // `0x45dc10` once a click has selected a channel and a mouse-move branch after `0x45a820`
-        // (`0x45ec2a`: case 6 of the drag-mode switch, the pasted lanes' drag in time, `0x45a820`).
+        // The view's scroll ends in the refresh-all, as does a click that has selected a channel and
+        // the pasted lanes' drag in time (drag mode 6).
         if self.docs.get(ai).map(|d| d.vscroll) != v_before || self.docs.get(ai).map(|d| d.selection.clone()) != sel_before || paste_dragged {
             self.refresh_blocks();
         }
@@ -2644,10 +2636,10 @@ impl App {
 
     /// The inline channel-rename edit over the name badge:
     /// Enter commits and Esc cancels; a left, right or middle
-    /// press anywhere in the view outside the edit commits (the view's
-    /// PreTranslateMessage `0x466100`) — losing the focus otherwise (the
-    /// ribbon, another window) leaves it open (`0x470ac0` does nothing); a
-    /// name in use is refused with message 397.
+    /// press anywhere in the view outside the edit commits (as the view's
+    /// PreTranslateMessage would) — losing the focus otherwise (the
+    /// ribbon, another window) leaves it open; a
+    /// name in use is refused with [`crate::chandlg::MSG_NAME_TAKEN`].
     fn rename_ui(&mut self, ui: &mut egui::Ui, ai: usize, at: Option<Rect>) {
         let Some((i, mut text)) = self.rename_edit.take() else { return };
         self.rename_seen = ui.ctx().cumulative_pass_nr();
@@ -2735,14 +2727,14 @@ impl App {
     /// The end of an inline rename: Esc (`commit` false) or the commit.
     fn finish_rename(&mut self, ai: usize, i: usize, text: &str, commit: bool) {
         if !commit {
-            // Esc reaches the common tail of `0x465df0`: the refresh, no modified mark.
+            // Esc reaches the rename's common tail: the refresh, no modified mark.
             self.refresh_blocks();
             return;
         }
         // The text as typed (no trim) is the alias,
         // refused when another channel has it as its name or its
-        // file's (case-sensitive) with message box 397 (MB_OK,
-        // `0x4660ab`); an empty one shows the file's name again;
+        // file's (case-sensitive) with the `chan-name-taken` box
+        // (MB_OK); an empty one shows the file's name again;
         // the document is marked modified
         // either way.
         let d = &mut self.docs[ai];
@@ -2763,7 +2755,7 @@ impl App {
             self.rename_channel(ai, &old, &new);
         }
         self.docs[ai].set.modified = true;
-        // The rename `0x465df0` ends in the refresh-all.
+        // The rename ends in the refresh-all.
         self.refresh_blocks();
     }
 
@@ -2774,7 +2766,7 @@ impl App {
     }
 
     /// «Изменить уровень» (33042): an edit over the level line pre-filled
-    /// with `%.2f`. The commit (the level branch of `0x465df0` → `0x4404b0`)
+    /// with `%.2f`. The commit (the level branch of the inline edit's commit)
     /// on Enter or a press elsewhere: `_wtof` of the text, stored only if the
     /// element selected NOW is a level whose channel resolves and the value
     /// lies within the channel's whole-record [min, max] — else dropped —;
@@ -2805,7 +2797,7 @@ impl App {
             let field = Rect::from_min_max(r.min + Vec2::new(crate::dpi::zs(2.0), 0.0), r.max - Vec2::new(crate::dpi::zs(2.0), w));
             let r = egui::TextEdit::singleline(&mut text).frame(false).font(comment_font()).text_color(Color32::BLACK).margin(egui::Margin::ZERO).desired_width(field.width()).show(&mut ui.new_child(egui::UiBuilder::new().max_rect(field))).response;
             r.request_focus();
-            // As the rename edit, at the key-up (clone, 33042: Enter held, the edit
+            // As the rename edit, at the key-up (33042: Enter held, the edit
             // stays; let go, it commits; Esc likewise).
             if edit_key_at_release(ui, egui::Id::new(("fv_level_edit_keys", i)), egui::Key::Escape, true) {
                 done = Some(false);
@@ -2906,7 +2898,7 @@ impl App {
         // The open submenu belongs to the menu: a press in it is not a press outside (only this menu's submenu: a
         // closed menu's rect is never read).
         let rect = sub_rect(ctx, menu.serial).map_or(menu_rect, |s| menu_rect.union(s));
-        // ↑ / ↓ over the rows, the disabled ones too (wrapping; VM: a
+        // ↑ / ↓ over the rows, the disabled ones too (wrapping; a
         // grey bar on a greyed row); Enter picks an enabled one on the
         // next pass. A submenu's keys are a Win32 popup's, as `popmenu`'s
         // (#426): → or Enter on its item goes in with its first row hot,
@@ -3001,7 +2993,7 @@ impl App {
     }
 
     pub(crate) fn run_menu_cmd(&mut self, ai: usize, cmd: MenuCmd) {
-        // The picks whose handlers end in the refresh-all `0x475420`: the flags and value modes (the same
+        // The picks whose handlers end in the refresh-all: the flags and value modes (the same
         // commands as the ribbon's, which `dispatch` refreshes), 33037 and 33033; 33035
         // too, once it has combined (below). «Цвет канала» refreshes when its dialog is accepted.
         let refresh = matches!(cmd, MenuCmd::Flag(_) | MenuCmd::Mode(_) | MenuCmd::Split | MenuCmd::DiffBand);
@@ -3130,7 +3122,7 @@ fn menu_row_keys(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enabled: bo
 }
 
 /// A row with its image in the menu's column (MENU 561's items carry the
-/// toolbar images; ours are our glyphs).
+/// toolbar's glyphs).
 fn menu_row_icon(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enabled: bool, mark: Option<&str>, icon: Option<crate::popmenu::RowIcon>) -> bool {
     menu_row_resp(ui, label, keys, enabled, mark, icon).0
 }
@@ -3175,7 +3167,7 @@ fn menu_radio(ui: &mut egui::Ui, label: &str, st: ItemState) -> bool {
 
 /// MENU 561 (stats panel), in resource order; every item acts on the
 /// selected channels. Diagram flags are radio-styled (SetRadio), the rest
-/// check-styled (SetCheck), as the original's CMDUI handlers do.
+/// check-styled (SetCheck), as Win32 menus mark them.
 fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags: &[Vec<DiagRow>; 3], pick: &mut dyn FnMut(MenuCmd)) {
     for (i, (label, f)) in [
         (tr("cmenu-on-freq"), ChanFlag::OnFreq),
@@ -3341,7 +3333,7 @@ fn diagram_submenu(ui: &mut egui::Ui, label: &str, which: usize, enabled: bool, 
 }
 
 /// MENU 560 (time-axis band): the RulerState radios, Сетка and 33033
-/// «Разница между визирами» (checked while the band is shown, `0x4557b0`);
+/// «Разница между визирами» (checked while the band is shown);
 /// all always enabled.
 fn time_axis_menu(ui: &mut egui::Ui, unit: TimeUnit, grid: bool, band: bool, pick: &mut dyn FnMut(MenuCmd)) {
     let on = |u: TimeUnit| ItemState { enabled: true, checked: unit == u };
@@ -3382,9 +3374,9 @@ pub fn visor_key_presses(ctx: &egui::Context) -> Vec<(egui::Key, egui::Modifiers
     })
 }
 
-/// MENU 563 (a comment under the pointer), relabelled by the comment's kind
-/// as `0x45efa0` does: a moment («визир», strings 206/229/236) or a level
-/// line (207/237/238); «Изменить уровень» exists only for a level line.
+/// MENU 563 (a comment under the pointer), relabelled by the comment's kind:
+/// a moment («визир») or a level line (the `kind` argument of the `kmenu-*` keys);
+/// «Изменить уровень» exists only for a level line.
 /// The wheel events of a frame as WM_MOUSEWHEEL deltas in the view's
 /// pixels: a notch (a line) is 120, a page three notches, points as they
 /// come.
@@ -3393,8 +3385,8 @@ pub fn wheel_deltas(events: &[egui::Event]) -> Vec<f32> {
     for e in events {
         let egui::Event::MouseWheel { unit, delta, .. } = e else { continue };
         let d = delta.x + delta.y;
-        // egui-winit merges a frame's notches into one event (VM: two
-        // notches in a slow frame came as 2.0 lines): whole lines are
+        // egui-winit merges a frame's notches into one event (two
+        // notches in a slow frame come as 2.0 lines): whole lines are
         // split back into their WM_MOUSEWHEELs.
         let whole = d.abs().round();
         if *unit == egui::MouseWheelUnit::Line && whole >= 1.0 && (d.abs() - whole).abs() < 1e-3 {
@@ -3430,7 +3422,7 @@ fn comment_menu(ui: &mut egui::Ui, c: &crate::app::Comment, i: usize, pick: &mut
         pick(MenuCmd::DeleteComment(i));
     }
     // 33041: checked while the comment is shown, «Скрыть…»
-    // (str 203) then, «Отображать…» (204) when hidden.
+    // (`kmenu-hide`) then, «Отображать…» (`kmenu-show`) when hidden.
     let hide = tr(if c.hidden { "kmenu-show" } else { "kmenu-hide" });
     if menu_check(ui, &hide, ItemState { enabled: true, checked: !c.hidden }) {
         pick(MenuCmd::HideComment(i));
@@ -3441,8 +3433,8 @@ fn comment_menu(ui: &mut egui::Ui, c: &crate::app::Comment, i: usize, pick: &mut
 }
 
 /// An analog channel's plotted / read-out value in the display mode, before any factor:
-/// an instantaneous value is the channel's shown series (the accessor `0x426020`: x·k − dc·k with
-/// «Удалить постоянную», read with the channel's own factor `ch+0xf0`), RMS and first harmonic are
+/// an instantaneous value is the channel's shown series (the accessor: x·k − dc·k with
+/// «Удалить постоянную», read with the channel's own factor), RMS and first harmonic are
 /// sums over those same shown samples.
 pub(crate) fn mode_raw(doc: &crate::app::Doc, i: usize, k: usize) -> f64 {
     match doc.chans[i].mode {
@@ -3479,8 +3471,8 @@ fn mode_disp(doc: &crate::app::Doc, i: usize, k: usize) -> f64 {
 
 pub(crate) fn analog_unit(doc: &crate::app::Doc, i: usize) -> fvb_core::units::Shown {
     if doc.chans[i].adc_counts {
-        // No unit in ADC mode (`0x414c30`; the stats readout shows the bare
-        // number — a clone run, #42: ours had «отсч.»).
+        // No unit in ADC mode (the stats readout shows the bare
+        // number, #42: not «отсч.»).
         fvb_core::units::Shown::default()
     } else {
         doc.osc.analog[i].shown_unit()
@@ -3520,7 +3512,7 @@ pub(crate) fn lane_stats(
             // The uncorrected A1 carries the record's harmonic-1 gain.
             let gain = if corr.is_some() { 1.0 } else { doc.osc.harmonic1_gain };
             if let Some((t, Ok(a))) = doc.pasted_times(*i).map(|(t, p)| (t, &p.pasted.channel)) {
-                // A pasted analog channel (`0x461440` with bit 14): its own
+                // A pasted analog channel (bit 14): its own
                 // samples — the value interpolated at T(В1) − offset, СКЗ /
                 // A1 over its own window at the bracketing own indices,
                 // Max / Min over every finite own sample.
@@ -3543,7 +3535,7 @@ pub(crate) fn lane_stats(
             let rms = fvb_core::freqcorr::rms_at(corr, fvb_core::freqcorr::OTHER, &c.samples, k_main, n_own, 1);
             let a1 = fvb_core::freqcorr::fundamental_at(corr, fvb_core::freqcorr::OTHER, &c.samples, k_main, n_own) * gain;
             // A NaN sample reads 0 through the accessor: the header shows «0 В» for an all-NaN
-            // formula lane (clone, #243).
+            // formula lane (#243).
             let val = Some(series(k_main)).filter(|v| !v.is_nan()).unwrap_or(0.0);
             (c.name.clone(), fvb_core::units::Shown::computed(&c.unit), c.color, mx, mn, rms, a1, val)
         }
@@ -3568,7 +3560,7 @@ fn edit_keys_disarm(ui: &egui::Ui, id: egui::Id) {
 
 /// An inline edit's Enter and Esc act when the key is let go, not when it
 /// goes down (the rename edit commits on Enter and cancels on Esc at
-/// WM_KEYUP, `0x470ae0`, L9.106; a press while the edit listens arms the
+/// WM_KEYUP; a press while the edit listens arms the
 /// key). `id` names the edit's state.
 fn edit_key_at_release(ui: &egui::Ui, id: egui::Id, key: egui::Key, listening: bool) -> bool {
     let armed_id = id.with(("fv_key_armed", key));
@@ -3710,7 +3702,7 @@ mod menu_tests {
             let lanes: f32 = lane_layout(app.active_doc().unwrap(), app.y_analog).iter().map(|r| r.h).sum();
             assert!(lanes > full.height() + 200.0, "the lanes are far taller than the view");
             let bar = client.right() < full.right();
-            // The horizontal bar's band is the original's 16 rows (the demo record scrolls), so a frame's height
+            // The horizontal bar's band is 16 rows (the demo record scrolls), so a frame's height
             // ends in a client 74 high one frame pixel sooner than with the metric's 17.
             assert_eq!(full.bottom() - client.bottom(), HSCROLL_H, "screen {screen_h}");
             seen.insert(client.height().round() as i32, bar);
@@ -3839,9 +3831,9 @@ mod menu_tests {
     }
 
     /// A drag that starts in the plot and crosses into the stats panel is
-    /// a channel drag (L9.61: the move's own point decides); with a slow
+    /// a channel drag (the move's own point decides); with a slow
     /// frame the release comes in the frame after the arming move, after
-    /// MFC's 200 ms: a drop (VM: «Совмещение невозможно» onto a lane of
+    /// MFC's 200 ms: a drop («Совмещение невозможно» onto a lane of
     /// another unit).
     #[test]
     fn a_plot_drag_into_the_stats_panel_drops_after_the_delay() {
@@ -3883,15 +3875,15 @@ mod menu_tests {
             _ => unreachable!(),
         };
         drag_rows(&mut h, 0, other);
-        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_UNITS).as_str()), "different units: message 1086");
+        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_UNITS).as_str()), "different units: msg-combine-units");
         assert!(h.doc().chans[c0].group.is_none() && h.doc().chans[co].group.is_none());
         h.app.dlg.alerts.clear();
         h.app.active_doc_mut().unwrap().selection.clear();
-        // Another own rate on the dragged channel: message 239 (error
+        // Another own rate on the dragged channel: `msg-combine-rates` (error
         // icon), nothing changed (#57).
         h.app.active_doc_mut().unwrap().osc.analog[c0].own_rate = 1234.0;
         drag_rows(&mut h, 0, same);
-        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_RATES).as_str()), "different rates: message 239");
+        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_RATES).as_str()), "different rates: msg-combine-rates");
         assert!(h.doc().chans[c0].group.is_none() && h.doc().chans[cs].group.is_none());
         h.app.dlg.alerts.clear();
         h.app.active_doc_mut().unwrap().osc.analog[c0].own_rate = 0.0;
@@ -3903,7 +3895,7 @@ mod menu_tests {
     }
 
     /// A lane dragged and released on a slid-out pane's window over the view
-    /// drops nowhere, as on a floating one (clone: the pane out, the release
+    /// drops nowhere, as on a floating one (the pane out, the release
     /// on its caption over another lane of the unit: nothing grouped).
     #[test]
     fn a_channel_dropped_on_a_slid_out_pane_over_the_view_drops_nowhere() {
@@ -3940,7 +3932,7 @@ mod menu_tests {
 
     /// The drop works for formula channels too (#57): a formula added after
     /// the rate changed has no own rate while the merged lane has one, so the
-    /// drop shows message 239 and changes nothing; with agreeing rates it groups.
+    /// drop shows `msg-combine-rates` and changes nothing; with agreeing rates it groups.
     #[test]
     fn dragging_a_formula_lane_onto_a_merged_lane() {
         let mut h = Harness::new();
@@ -3951,9 +3943,9 @@ mod menu_tests {
         let rate = h.doc().osc.int_rate_hz();
         h.app.active_doc_mut().unwrap().osc.analog[1].own_rate = rate * 2.0;
         drag_rows(&mut h, from, to);
-        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_RATES).as_str()), "message 239");
+        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_RATES).as_str()), "msg-combine-rates");
         assert!(h.doc().computed[0].group.is_none() && h.doc().chans[1].group.is_none());
-        assert!(h.doc().selection.contains(&Lane::Analog(1)) && h.doc().selection.contains(&Lane::Computed(0)), "both stay selected after a refused drop (VM)");
+        assert!(h.doc().selection.contains(&Lane::Analog(1)) && h.doc().selection.contains(&Lane::Computed(0)), "both stay selected after a refused drop");
         h.app.dlg.alerts.clear();
         h.app.active_doc_mut().unwrap().osc.analog[1].own_rate = 0.0;
         h.app.active_doc_mut().unwrap().selection.clear();
@@ -3965,7 +3957,7 @@ mod menu_tests {
     /// After «Объединить» and a rate change the record's rate is above the
     /// channels' own: the analog painters visit ⌈W/(25f·R/r)⌉ samples, so a
     /// lane stops short of the plot's right edge, at W·r/R from its left
-    /// (VM, the original and ours: the lanes of the demo record end 300 px
+    /// (the lanes of the demo record end 300 px
     /// into a 370 px plot after 2000 → 2450 Hz) — #100.
     #[test]
     fn merged_lanes_stop_short_of_the_right_edge_after_a_rate_rise() {
@@ -3990,8 +3982,8 @@ mod menu_tests {
 
     /// A pasted analog lane takes part in a lane drag and a drop on one: the
     /// drop selects the dragged lanes with the target and 33035's enable check
-    ///  refuses them with message 1086. Digital lanes (file and
-    /// pasted) lie past `doc+0x1d8`, the bound of the drag collector and the
+    ///  refuses them with `msg-combine-units`. Digital lanes (file and
+    /// pasted) are left out of the drag collector and the
     /// drop's loops: a digital-only selection starts no drag, a drop on a
     /// digital lane does nothing, and with a digital lane also selected the
     /// enable check (it walks the whole list) refuses (#102).
@@ -4010,13 +4002,13 @@ mod menu_tests {
         // The pasted lane dragged onto a file lane.
         h.app.active_doc_mut().unwrap().selection = [pk].into_iter().collect();
         drag_rows(&mut h, pend, file);
-        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_UNITS).as_str()), "message 1086");
+        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_UNITS).as_str()), "msg-combine-units");
         assert!(h.doc().selection.contains(&pk) && h.doc().selection.contains(&fk), "the drop selected both");
         h.app.dlg.alerts.clear();
         // A file lane dragged onto the pasted one.
         h.app.active_doc_mut().unwrap().selection = [fk].into_iter().collect();
         drag_rows(&mut h, file, pend);
-        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_UNITS).as_str()), "a drop on a pasted lane: message 1086");
+        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_UNITS).as_str()), "a drop on a pasted lane: msg-combine-units");
         h.app.dlg.alerts.clear();
         // A digital lane dragged: no drag starts, nothing happens.
         let dig = rows.iter().position(|r| matches!(r.key, Lane::Digital(_))).expect("a digital lane");
@@ -4043,7 +4035,7 @@ mod menu_tests {
         }
         h.frame(vec![ev(pb, false)]);
         h.frame(vec![]);
-        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_UNITS).as_str()), "message 1086 through the enable check");
+        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_UNITS).as_str()), "msg-combine-units through the enable check");
         h.app.dlg.alerts.clear();
         // A pasted digital lane: the same, and it never reaches a pane.
         let mut h = Harness::new();
@@ -4191,9 +4183,9 @@ mod menu_tests {
         assert_eq!(h.doc().vscroll, v + 30.0, "raw pixels");
     }
 
-    /// Shift+wheel one notch back returns to the first notch's sample (clone,
-    /// #196: the original read the bar's own position, left where the notch before
-    /// set it, ⌊first·10000/(N−V)⌋ + 1 only after a zoom or other update; the
+    /// Shift+wheel one notch back returns to the first notch's sample (#196: the
+    /// wheel reads the bar's own position, left where the notch before
+    /// set it, ⌊first·10000/(N−V)⌋ + 1 only after a zoom or other update; a
     /// position read off the first sample again landed samples before it), and a
     /// zoom in between makes the bar start again from the first sample.
     #[test]
@@ -4214,11 +4206,11 @@ mod menu_tests {
         assert_eq!(h.doc().first, one, "one notch back lands on the first notch's sample");
     }
 
-    /// The kept bar position is dropped where the original runs the bar update: an Alt
+    /// The kept bar position is dropped where the bar update runs: an Alt
     /// (lane height) or Ctrl wheel step, any command (the views' refresh) — the notch back then starts
     /// from ⌊first·10000/(N−V)⌋ + 1 (review of #196).
     #[test]
-    fn the_kept_bar_position_is_dropped_where_the_original_updates_the_bar() {
+    fn the_kept_bar_position_is_dropped_where_the_bar_update_runs() {
         for how in ["alt", "ctrl", "command"] {
             let mut h = Harness::new();
             let at = Pos2::new(600.0, h.row(0).y);
@@ -4378,7 +4370,7 @@ mod menu_tests {
     }
 
     /// #243: a formula lane with finite and non-finite samples (a division by a channel's zeros) is ranged by
-    /// its finite samples (the original's min / max loop keeps a value strictly inside ±DBL_MAX, `0x42888d`), the
+    /// its finite samples (the min / max loop keeps a value strictly inside ±DBL_MAX), the
     /// others sit on the baseline row, and one Polyline runs through every point, the baseline ones included.
     #[test]
     fn a_formula_lane_with_non_finite_samples_is_ranged_by_its_finite_ones() {
@@ -4423,7 +4415,7 @@ mod menu_tests {
             _ => false,
         });
         assert!(line, "the Polyline through the NaN points");
-        // The header's value reads the NaN as 0 (clone: «0 В»), not as no number.
+        // The header's value reads the NaN as 0 («0 В»), not as no number.
         let (.., val) = lane_stats(h.doc(), &Lane::Computed(0), 3);
         assert_eq!(val, 0.0);
         assert!(fvb_core::views::stats_value_text(val, "V", &crate::i18n::tr).is_some());
@@ -4454,7 +4446,7 @@ mod menu_tests {
         assert_eq!(chan_range(h.doc(), 0), (f64::NEG_INFINITY, f64::INFINITY), "none finite: the infinite extremes");
     }
 
-    /// #243 (clone, #170): a file lane whose samples are all NaN (a 0 / 0 ratio) draws nothing, marks included; the
+    /// #243 (#170): a file lane whose samples are all NaN (a 0 / 0 ratio) draws nothing, marks included; the
     /// same lane with finite samples does.
     #[test]
     fn an_all_nan_file_lane_draws_nothing() {
@@ -4552,8 +4544,7 @@ mod menu_tests {
 
     /// #259: a pasted analog lane shifted in time so that a sample lies on the divider draws that sample's mark whole,
     /// its two columns over the label column — the lane painter of a file lane paints both kinds alike
-    /// (clone: a pasted lane dragged left until a sample lay on the divider showed that mark's left half over the label
-    /// column in the original, nothing of it in ours).
+    /// (before #259 the pasted lane's mark at the divider was cut at the plot's left edge).
     #[test]
     fn a_pasted_lanes_mark_at_the_divider_is_not_clipped_at_the_plots_left_edge() {
         let mut h = Harness::new();
@@ -4592,8 +4583,8 @@ mod menu_tests {
         }
     }
 
-    /// With the whole record in view there is no horizontal bar (seen on
-    /// the VM, L9.196): nothing is painted along the bottom.
+    /// With the whole record in view there is no horizontal bar: nothing is
+    /// painted along the bottom.
     #[test]
     fn no_horizontal_bar_while_the_record_fits() {
         let mut h = Harness::new();
@@ -4695,11 +4686,11 @@ mod menu_tests {
         assert_eq!(glyphs.iter().map(|g| g.bottom()).fold(f32::MIN, f32::max), bar.bottom() - 5.0);
     }
 
-    /// #296 (clone, SYN_A at 1280 x 800: range 558, page 240, the thumb 127 rows of a 298-row track): the vertical
+    /// #296 (SYN_A at 1280 x 800: range 558, page 240, the thumb 127 rows of a 298-row track): the vertical
     /// bar's thumb is track * page / (range + 1) long, the page being the client less the band and a system bar's
-    /// width plus 2 and the range the lanes' heights; ours had page = client less the band, a thumb 8 rows long.
+    /// width plus 2 and the range the lanes' heights; with page = client less the band the thumb was 8 rows long.
     #[test]
-    fn the_vertical_scroll_bars_thumb_is_sized_as_the_original_sets_its_page() {
+    fn the_vertical_scroll_bars_thumb_is_sized_by_its_page() {
         let mut h = Harness::new();
         h.app.y_analog = 400.0;
         h.frame(vec![]);
@@ -4772,8 +4763,8 @@ mod menu_tests {
     }
 
     /// A held arrow of a window bar, with frames only when the bar asks for one (as the app runs while nothing else
-    /// moves): the repeats come at an even 62.5 ms, as the system's timer gives the original, not alternately 50 and
-    /// 100 ms as a fixed 50 ms repaint gave ours.
+    /// moves): the repeats come at an even 62.5 ms, as the system's timer gives them, not alternately 50 and
+    /// 100 ms as a fixed 50 ms repaint gave.
     #[test]
     fn a_held_window_bars_arrow_repeats_at_an_even_rhythm_when_only_the_bar_asks_for_frames() {
         let ctx = egui::Context::default();
@@ -4814,7 +4805,7 @@ mod menu_tests {
     }
 
     /// A held arrow whose pointer slides off it and back after a while takes one step on its return, as the system's
-    /// timer gives the original: the repeats that fell due while the pointer was off are not made up.
+    /// timer gives it: the repeats that fell due while the pointer was off are not made up.
     #[test]
     fn a_held_arrow_takes_one_step_when_the_pointer_comes_back() {
         let ctx = egui::Context::default();
@@ -4922,7 +4913,7 @@ mod menu_tests {
     }
 
     /// #312: a horizontal window bar's thumb is on whole columns, its length the whole part of the exact one
-    /// (the oscillogram's: columns 22 to 85, ours' end straddled two columns).
+    /// (the oscillogram's: columns 22 to 85, where a fractional end had straddled two columns).
     #[test]
     fn a_horizontal_window_bars_thumb_is_on_whole_columns() {
         let ctx = egui::Context::default();
@@ -4949,8 +4940,8 @@ mod menu_tests {
         assert_eq!(r - l, 61.0, "268 * 300 / 1300 = 61.8: 61 columns");
     }
 
-    /// #296 review: the vertical bar keeps the position its command set (`0x45d870` calls SetScrollPos with the
-    /// command's value, then clamps the offset): scrolled to the end the thumb meets the down arrow though the offset
+    /// #296 review: the vertical bar keeps the position its command set (SetScrollPos with the
+    /// command's value, then the offset clamped): scrolled to the end the thumb meets the down arrow though the offset
     /// stops short of the range, and a step back starts from the range's end.
     #[test]
     fn the_vertical_scroll_bars_thumb_reaches_the_end_and_steps_back_from_it() {
@@ -5199,8 +5190,8 @@ mod menu_tests {
     }
 
     /// #291: the horizontal bar's last first sample is `N − V`, one past what the
-    /// view held to before: a clone run on a 60-sample record (four zoom steps in, four Shift+wheel notches) left the
-    /// original with the first sample at 45 and 15 samples in view (N - V), the bar's position 10001.
+    /// view held to before: a 60-sample record (four zoom steps in, four Shift+wheel notches) ends with the
+    /// first sample at 45 and 15 samples in view (N - V), the bar's position 10001.
     #[test]
     fn shift_wheel_after_a_zoom_reaches_the_bars_last_first_sample() {
         let mut h = cut_harness(60);
@@ -5217,7 +5208,7 @@ mod menu_tests {
         assert!(v > 0 && v < n, "a record wider than the view: {v} of {n}");
         assert_eq!(h.doc().first, n - v, "the last notch stops at N - V, the bar's end");
         assert_eq!(first, n - v);
-        // The bar's position is at its end (10000, or the 10001 a sum landing on it keeps, as the original's does).
+        // The bar's position is at its end (10000, or the 10001 a sum landing on it keeps).
         assert!(pos >= 10000, "the thumb is at the end: {pos}");
         // The bar's range shows (N > V) and its thumb is at the end.
         assert!(g::max_first(n, v) > 0);
@@ -5226,7 +5217,7 @@ mod menu_tests {
     /// #291: a zoom-in has no clamp of its own; the bar update that ends every zoom step lowers the first sample to
     /// `N − V` and no further. A zoom-out clamps to `N − T − 1` first (`T = V + 1`, the whole columns of the new scale).
     #[test]
-    fn the_zoom_clamps_are_the_originals() {
+    fn a_zoom_in_has_no_clamp_and_a_zoom_out_clamps_to_n_minus_t_minus_1() {
         use crate::oscgeom as g;
         let n = 400;
         let mut h = cut_harness(n);
@@ -5289,7 +5280,7 @@ mod menu_tests {
     /// top), close В labels merged into one, an off-screen В label clamped
     /// onto the plot's edge.
     #[test]
-    fn vizir_labels_follow_the_original() {
+    fn vizir_labels_clamp_and_merge() {
         let texts = |h: &Harness| -> Vec<String> {
             h.shapes.iter().filter_map(|c| if let Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect()
         };
@@ -5338,7 +5329,7 @@ mod menu_tests {
         assert!(lo3 >= 0.0, "an RMS series is never negative: {lo3}");
     }
 
-    /// `ch+0xf0`: every reading of a channel carries the channel's own factor. A channel whose
+    /// Every reading of a channel carries the channel's own factor. A channel whose
     /// primary / secondary flag differs from channel 0's (a pasted one) shows its waveform, its value at
     /// the cursor, its range and its СКЗ in one factor.
     #[test]
@@ -5387,10 +5378,10 @@ mod menu_tests {
         let d = h.app.active_doc_mut().unwrap();
         d.osc.analog[1].is_primary = true;
         d.chans[1].primary = false;
-        // primary == secondary != 1: the factor is 1, the original still shows the icon.
+        // primary == secondary != 1: the factor is 1, the icon still shows.
         (d.osc.analog[1].primary, d.osc.analog[1].secondary) = (7.5, 7.5);
         assert!(key_icons(d, Lane::Analog(1)).contains(&"*K"), "equal values other than 1");
-        // A zero value: the factor guard gave 1, the original shows the icon.
+        // A zero value: the factor guard gave 1, the icon shows.
         (d.osc.analog[1].primary, d.osc.analog[1].secondary) = (1234.0, 0.0);
         assert!(key_icons(d, Lane::Analog(1)).contains(&"*K"), "a zero secondary");
         (d.osc.analog[1].primary, d.osc.analog[1].secondary) = (0.0, 1.0);
@@ -5876,7 +5867,7 @@ mod menu_tests {
     /// only within the channel's range, on the element selected now; the
     /// document marked modified on every commit, not on Esc.
     #[test]
-    fn the_level_edit_commits_as_the_original() {
+    fn the_level_edit_commits_within_the_range_on_the_selected_level() {
         use crate::comments::{Comment, CommentKind};
         let key = |k| egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
         let mut h = Harness::new();
@@ -5993,10 +5984,10 @@ mod menu_tests {
     }
 
     /// The inline rename takes the text as typed, refuses a
-    /// name another channel has with message box 397, and marks the record
+    /// name another channel has with the `chan-name-taken` box, and marks the record
     /// modified on every commit.
     #[test]
-    fn inline_rename_commits_as_typed_or_refuses_with_397() {
+    fn inline_rename_commits_as_typed_or_refuses_a_taken_name() {
         let enter = || egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
         let enter_up = || egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() };
         let mut h = Harness::new();
@@ -6035,7 +6026,7 @@ mod menu_tests {
         h.frame(vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() }]);
         assert_eq!(h.doc().osc.analog[0].id, "Ia 3", "committed by the press");
         commit(&mut h, "");
-        assert_eq!(h.doc().osc.analog[0].id, own, "an empty alias shows the file's name (VM)");
+        assert_eq!(h.doc().osc.analog[0].id, own, "an empty alias shows the file's name");
         // Another channel's file name is refused too, though it shows
         // another name now.
         h.app.dlg.alerts.clear();
@@ -6413,7 +6404,7 @@ mod menu_tests {
     }
 
     /// The inline rename as «Каналы»'s: a level keeps its channel's old name
-    /// (unbound, L9.227), and a formula takes the new one (issue #7).
+    /// (unbound), and a formula takes the new one (issue #7).
     #[test]
     fn an_inline_rename_unbinds_a_level_and_feeds_the_formulas() {
         use crate::comments::{Comment, CommentKind};
@@ -6839,7 +6830,7 @@ mod menu_tests {
             }
             ref k => panic!("{k:?}"),
         }
-        assert_eq!(h.doc().comment_hot, Some(1), "the level just drawn stays selected (VM)");
+        assert_eq!(h.doc().comment_hot, Some(1), "the level just drawn stays selected");
         assert_eq!(h.doc().comment_mode, 0);
 
         h.app.dispatch(Command::CommentMode(3));
@@ -6893,7 +6884,7 @@ mod menu_tests {
         assert_eq!(h.doc().main_cursor, v1 + 1);
         h.frame_mod(vec![key(egui::Key::ArrowLeft, egui::Modifiers::CTRL)], egui::Modifiers::CTRL);
         assert_eq!(h.doc().aux_cursor, v2 - 1);
-        // Quick presses landing in one frame each move (VM: three → +3).
+        // Quick presses landing in one frame each move (three → +3).
         let r = || key(egui::Key::ArrowRight, egui::Modifiers::NONE);
         h.frame_mod(vec![r(), r(), r()], egui::Modifiers::NONE);
         assert_eq!(h.doc().main_cursor, v1 + 4);
@@ -6912,7 +6903,7 @@ mod menu_tests {
         h.app.copy_focus = crate::app::CopyFocus::Diagram(crate::app::PaneId::VECTOR);
         h.frame_mod(vec![key(egui::Key::ArrowRight, egui::Modifiers::NONE)], egui::Modifiers::NONE);
         assert_eq!(h.doc().main_cursor, v1, "not the view's key");
-        // ↑ on a ГВ never placed puts it at the view's top (`0x4944a0` → −1,
+        // ↑ on a ГВ never placed puts it at the view's top (−1,
         // clamped to 0): on the top lane, shown.
         h.app.copy_focus = crate::app::CopyFocus::View;
         h.app.active_doc_mut().unwrap().hviz[0] = crate::app::HVizir::default();
@@ -7412,7 +7403,7 @@ ASCII
     }
 
     /// A quick click: press and release in one frame (egui then clears its
-    /// press origin; VM: the harness's clicks on the software runner).
+    /// press origin; the test harness's clicks on the software runner come so).
     #[test]
     fn a_quick_click_on_the_plot_still_acts() {
         let mut h = Harness::new();
@@ -7436,7 +7427,7 @@ ASCII
         assert_eq!(h.app.active_doc().unwrap().main_cursor, main, "the dismissing click is swallowed");
     }
 
-    /// #23: the lane menu's picks that reach the refresh-all in the original (33030's dialog aside) — the flags,
+    /// #23: the lane menu's picks that reach the refresh-all (33030's dialog aside) — the flags,
     /// the value modes, 33033 and 33037 — clear a stale circle / vector flag.
     #[test]
     fn lane_menu_picks_end_in_the_refresh_all() {
@@ -7484,7 +7475,7 @@ ASCII
         assert!(app.active_doc().unwrap().chans[0].on_circle, "a refused 33035 stops before the refresh");
     }
 
-    /// #23: the view's scroll (`OnScrollBy` `0x468f00` → `0x468f3d`) and the lane rename
+    /// #23: the view's scroll (`OnScrollBy`) and the lane rename
     /// end in the refresh-all, which clears a stale circle / vector flag.
     #[test]
     fn scrolling_and_renaming_end_in_the_refresh_all() {
@@ -7542,7 +7533,7 @@ ASCII
         assert!(crate::app::stale_flags::swept(&h.app), "click");
     }
 
-    /// #23: dragging a pending pasted lane in time (the view's mouse-move case 6, `0x45ec2a`) ends in the
+    /// #23: dragging a pending pasted lane in time (the view's drag mode 6) ends in the
     /// refresh-all: a stale flag is swept.
     #[test]
     fn dragging_a_pasted_lane_in_time_refreshes() {
@@ -8047,7 +8038,7 @@ ASCII
                 let at = f64::from(m) / g::px_per_sample();
                 assert_eq!(mark_size(), m);
                 assert!(!sample_marks_shown(at * 0.999), "{dpi} dpi, zoom {zoom}: not below {m} px a sample");
-                assert_eq!(sample_marks_shown(0.16), m < 4.0, "the original's threshold: f > 0.16 at 100 %");
+                assert_eq!(sample_marks_shown(0.16), m < 4.0, "the 100 % threshold: f > 0.16");
                 assert!(sample_marks_shown(at * 1.001), "{dpi} dpi, zoom {zoom}: above {m} px a sample");
                 // The ring: an m x m box whose ink is symmetric left-right and top-bottom, white inside, never touching
                 // the box's corners.
@@ -8086,7 +8077,8 @@ ASCII
     }
 
     /// The ring is centred on the widened pen: the rows of a flat line lie at the middle of the ring's box (and the
-    /// columns likewise, by the same formula), at the scales where m and the pen share a parity (150 % and 200 %).
+    /// columns likewise, by the same formula), at the scales where m and the pen are both even or both odd (150 % and
+    /// 200 %).
     #[test]
     fn a_sample_mark_is_centred_on_the_widened_pen() {
         let colour = Color32::from_rgb(10, 120, 200);

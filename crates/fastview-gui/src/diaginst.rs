@@ -78,12 +78,11 @@ pub struct DiagramInst {
     pub opts: DiagOpts,
     /// The circle / differential plane's zoom and pan.
     pub view: PlaneView,
-    /// What the plane's last paint measured, for the toolbar's zoom / pan commands (which the original also checks
-    /// against the current layout).
+    /// What the plane's last paint measured, for the toolbar's zoom / pan commands (which check against the current
+    /// layout).
     pub geom: Option<PlaneGeom>,
-    /// The pane's toolbar as last drawn: a wheel over a plane's reaches the plane (the pane's window procedure
-    /// `0x436220` posts every WM_MOUSEWHEEL on to its diagram window; the toolbar has no wheel handler, so Windows
-    /// hands its wheel to the pane).
+    /// The pane's toolbar as last drawn: a wheel over a plane's reaches the plane (the pane passes every wheel turn on
+    /// to its diagram; the toolbar has no wheel handling of its own, so its wheel goes to the pane).
     pub toolbar: Option<Rect>,
     /// The world rectangle the plane showed last frame; open polypoints are closed against it
     /// (`fvb_core::geom::evaluate_in_view`).
@@ -103,7 +102,7 @@ pub struct DiagramInst {
 impl DiagramInst {
     /// A diagram of type `kind` as the program starts it, the characteristics from every loaded library `full`.
     pub fn new(kind: Pane, full: &Library) -> DiagramInst {
-        // The differential window pans to the lower left once after its first paint (ctor flag `+0x4c0`).
+        // The differential window pans to the lower left once after its first paint (a flag set when it is made).
         let view = PlaneView { initial_pending: kind == Pane::Differential, ..Default::default() };
         let chars = match kind {
             Pane::Circle => Some(PlaneChars::new(full, Dimension::Ohm)),
@@ -131,7 +130,7 @@ pub enum VisorChoice {
 
 impl VisorChoice {
     /// The positions read in record `d` as (cursor 1, cursor 2), and whether cursor 1 has been placed (the vector
-    /// table's values wait for В1 to be placed once, VM; a fixed visor shows).
+    /// table's values wait for В1 to be placed once; a fixed visor shows).
     pub fn cursors(self, d: &Doc) -> ((usize, usize), bool) {
         let at = |k: u8| [d.main_cursor, d.aux_cursor, d.v3_cursor][usize::from(k)];
         let shown = |k: u8| d.v_shown.get(usize::from(k)).copied().unwrap_or(false);
@@ -285,8 +284,7 @@ pub struct PlaneChars {
     pub block_text: Option<String>,
     pub chars: HashMap<(usize, usize), CharState>,
     pub selected_char: Option<usize>,
-    /// The record (its serial) the block's values were last loaded from (`this+0x98` of the circle / differential
-    /// window).
+    /// The record (its serial) the block's values were last loaded from.
     pub bound: Option<u64>,
 }
 
@@ -315,7 +313,7 @@ impl PlaneChars {
         self.recompute()
     }
 
-    /// Re-evaluate the whole selected block, as the original does after any settings change:
+    /// Re-evaluate the whole selected block, as is done after any settings change:
     /// characteristics in order, stopping at the first failing formula — the rest keep their previous figures. The
     /// failure's text back.
     pub fn recompute(&mut self) -> Result<(), String> {
@@ -356,8 +354,8 @@ impl PlaneChars {
         Some((block.id.clone(), chars))
     }
 
-    /// The diagram's refresh from record `d` (`0x436b30` / `0x442a10`, slot 90 — on a record's activation, 32860,
-    /// …): the block by the record's `SelectedBlock` (`find_block`; empty or unknown: «Нет»), its values loaded from
+    /// The diagram's refresh from record `d` (on a record's activation, 32860, …): the block by the record's
+    /// `SelectedBlock` (`find_block`; empty or unknown: «Нет»), its values loaded from
     /// the record only when `d` is not the record they were last loaded from. A failing evaluation's text back.
     pub fn refresh(&mut self, d: &Doc) -> Result<(), String> {
         let sec = d.set.tree.section(self.key());
