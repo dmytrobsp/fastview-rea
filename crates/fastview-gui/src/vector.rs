@@ -1173,11 +1173,11 @@ mod tests {
         let rec = Recorder::of(&scene);
         let text: String = rec.runs().map(|r| r.text.as_str()).collect();
         for words in ["Назва осцилограми", "Початок запису", crate::printout::report_line().as_str(), "CASTOR"] {
-            assert!(text.contains(words), "{words:?} in {text:?}");
+            assert!(text.contains(words), "{words:?} in {}", crate::banned_words::masked(&text));
         }
         crate::banned_words::assert_guard_alive();
         let found = crate::banned_words::banned_word_in(&text);
-        assert_eq!(found, None, "no name the project no longer uses: banned word {found:?} in {text:?}");
+        assert_eq!(found, None, "no name the project no longer uses: banned word {found:?} in {}", crate::banned_words::masked(&text));
         assert!(rec.runs().any(|r| r.face.name == "inter-semibold" && r.text.starts_with("Назва осцилограми")));
         let mut checked = 0;
         for (clip, run) in rec.clipped_runs() {

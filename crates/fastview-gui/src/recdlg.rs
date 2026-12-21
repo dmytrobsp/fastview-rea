@@ -1028,7 +1028,7 @@ impl App {
     /// the caret back in the field (the int parse).
     pub fn apply_file_rate(&mut self, ai: usize, text: &str) -> Result<(), bool> {
         let Some(rate) = crate::dialogs::ddx_int(text) else {
-            // AFX_IDP_PARSE_INT.
+            // Not an integer: the int-parse message.
             self.dlg.push_alert(tr("diag-error-int"));
             return Err(true);
         };

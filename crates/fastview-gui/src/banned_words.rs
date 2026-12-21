@@ -25,9 +25,32 @@ fn mentions_in(list: &[(usize, u64)], text: &str) -> bool {
 }
 
 /// The first banned word `text` holds (any case, inside other words too), as its index in the list; `None` when the
-/// text is clean. The index, not the word, so that a failing test does not print it either.
+/// text is clean. The index, not the word, so that a failing test does not print it either (with [`masked`]).
 pub fn banned_word_in(text: &str) -> Option<usize> {
     BANNED.iter().position(|e| mentions_in(std::slice::from_ref(e), text))
+}
+
+/// `text` lowercased, every character of each banned word in it replaced by `*`: what a failing guard prints, so the
+/// message shows where the word is without spelling it.
+pub fn masked(text: &str) -> String {
+    let chars: Vec<char> = text.to_lowercase().chars().collect();
+    let mut hide = vec![false; chars.len()];
+    for &(n, h) in &BANNED {
+        for (i, w) in chars.windows(n).enumerate() {
+            if fnv(&w.iter().collect::<String>()) == h {
+                hide[i..i + n].iter_mut().for_each(|x| *x = true);
+            }
+        }
+    }
+    chars.iter().zip(&hide).map(|(&c, &m)| if m { '*' } else { c }).collect()
+}
+
+/// The number of banned words.
+pub const COUNT: usize = BANNED.len();
+
+/// Banned word `i` itself, for a test that builds a text holding it (never for a message).
+pub fn word(i: usize) -> String {
+    unshift(SHIFTED[i])
 }
 
 /// The banned words, each written with every character one code point above the real one (so the file does not hold
@@ -47,8 +70,8 @@ fn unshift(s: &str) -> String {
 }
 
 /// Asserts that the guard is alive (each guard test calls it first): a harmless text passes, every entry catches its
-/// own word in upper case glued to another word, and only that entry does (with it dropped from the list, the word
-/// passes).
+/// own word in upper case glued to another word, [`masked`] hides it, and only that entry catches it (with it dropped
+/// from the list, the word passes).
 pub fn assert_guard_alive() {
     assert_eq!(banned_word_in("CASTOR — COMTRADE Analysis & Synthesis Tool for Oscillogram Records"), None);
     assert!(!BANNED.iter().any(|&(n, h)| n == 6 && h == fnv("castor")));
@@ -58,6 +81,8 @@ pub fn assert_guard_alive() {
         assert_eq!(fnv(&word), BANNED[i].1, "entry {i}");
         let text = format!("CASTOR {}record", word.to_uppercase());
         assert_eq!(banned_word_in(&text), Some(i), "entry {i}");
+        let shown = masked(&text);
+        assert!(shown.starts_with("castor ") && shown.ends_with("record") && !shown.contains(&word), "entry {i} is masked");
         let mut without = BANNED.to_vec();
         without.remove(i);
         assert!(!mentions_in(&without, &text), "entry {i} is the only one that catches its word");

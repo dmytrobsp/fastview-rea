@@ -1158,7 +1158,7 @@ impl App {
         self.docs.get(ai)?.path.clone().filter(|p| save_kind(p).is_some())
     }
 
-    /// `Command::Save` (`DoFileSave`) onto the document's own file; false
+    /// `Command::Save` onto the document's own file; false
     /// when it has none (that asks for one: [`App::save_doc_then`]).
     pub fn save_active(&mut self) -> bool {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return false };
@@ -1481,7 +1481,7 @@ impl App {
         }
     }
 
-    /// MFC's question (`AFX_IDP_ASK_TO_SAVE`, Yes / No / Cancel).
+    /// The save question (`prompt-save-changes`, Yes / No / Cancel).
     pub fn save_prompt_window(&mut self, ctx: &egui::Context) {
         let Some(p) = self.setfile.prompt else { return };
         let Some(d) = self.docs.get(p.doc) else {

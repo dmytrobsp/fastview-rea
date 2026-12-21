@@ -4950,7 +4950,7 @@ mod tests {
         raw
     }
 
-    /// #23: the quick analysis (137) ends in the diagrams' refresh-all, which clears a circle /
+    /// #23: the quick analysis (`Command::QuickAnalysis`) ends in the diagrams' refresh-all, which clears a circle /
     /// vector flag the unit no longer allows.
     #[test]
     fn quick_analysis_ends_in_the_refresh_all() {

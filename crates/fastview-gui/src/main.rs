@@ -2099,20 +2099,40 @@ mod window_tests {
     #[test]
     fn the_shown_names_are_castor_alone() {
         crate::banned_words::assert_guard_alive();
-        let clean = |what: &str, shown: &str| {
-            // The repository's address (the project's own links) is the one place the old name stays: its name, the
-            // path segment after the owner, is left out of the check.
+        // The repository's address (the project's own links) is the one place the old name stays: its name, the
+        // path segment after the owner, is left out of the check. The segment ends at the first character a
+        // repository name cannot hold, so a word glued after it (by a comma, a bracket, …) is still checked.
+        let without_links = |shown: &str| {
             const OWNER: &str = "github.com/dmytrobsp/";
             let mut rest = shown.to_lowercase();
             let mut low = String::new();
             while let Some(i) = rest.find(OWNER) {
                 low.push_str(&rest[..i + OWNER.len()]);
                 let tail = &rest[i + OWNER.len()..];
-                rest = tail[tail.find(|c: char| c == '/' || c.is_whitespace()).unwrap_or(tail.len())..].to_string();
+                let end = tail.find(|c: char| !(c.is_ascii_alphanumeric() || "_.-".contains(c))).unwrap_or(tail.len());
+                rest = tail[end..].to_string();
             }
             low.push_str(&rest);
-            let found = crate::banned_words::banned_word_in(&low);
-            assert_eq!(found, None, "{what}: banned word {found:?} in {shown:?}");
+            low
+        };
+        for i in 0..crate::banned_words::COUNT {
+            let word = crate::banned_words::word(i).to_uppercase();
+            let link = "https://github.com/dmytrobsp/repo-name";
+            for glue in [",", ")", "]", "(", "[", ";"] {
+                let found = crate::banned_words::banned_word_in(&without_links(&format!("({link}{glue}{word} more")));
+                assert_eq!(found, Some(i), "entry {i} glued with {glue:?} after the link");
+            }
+            let found = crate::banned_words::banned_word_in(&without_links(&format!("{link}/{word}")));
+            assert_eq!(found, Some(i), "entry {i} after the link's name");
+            if word.chars().all(|c| c.is_ascii_alphanumeric()) {
+                // Inside the name itself the word is the link's, and left alone.
+                let found = crate::banned_words::banned_word_in(&without_links(&format!("({link}{word}/issues)")));
+                assert_eq!(found, None, "entry {i} inside the name");
+            }
+        }
+        let clean = |what: &str, shown: &str| {
+            let found = crate::banned_words::banned_word_in(&without_links(shown));
+            assert_eq!(found, None, "{what}: banned word {found:?} in {}", crate::banned_words::masked(shown));
         };
         assert_eq!((app::APP_TITLE, app::APP_EXPANSION), ("CASTOR", "COMTRADE Analysis & Synthesis Tool for Oscillogram Records"));
         let splash = [app::APP_TITLE, app::APP_EXPANSION, &app::splash_lines().join(" ")].join(" ");
@@ -2145,7 +2165,8 @@ mod window_tests {
         let about = texts(&painted(&mut app));
         clean("about", &about.join("\n"));
         for want in ["CASTOR", "Перегляд і аналіз осцилограм COMTRADE", "COMTRADE Analysis & Synthesis Tool\nfor Oscillogram Records"] {
-            assert!(about.iter().any(|t| t == want), "{want:?} drawn in {about:?}");
+            assert!(about.iter().any(|t| t == want), "{want:?} drawn in {}", crate::banned_words::masked(&about.join("
+")));
         }
     }
 
@@ -6740,12 +6761,12 @@ mod window_tests {
         assert_ne!(end, first, "differential: the walk left the radios");
     }
 
-    /// The phase-impedance page's arrow walk as a native dialog's focus trace gives it (#284): from the first stop
+    /// The phase-impedance page's arrow walk as Windows' dialog manager walks it (#284): from the first stop
     /// (the «Ia» combo) Tab goes to «Ib», «Ic», then the checked radio; ↓ reaches the second radio and stays, ↑ goes
     /// back and stays at the first radio (the box before it is no stop); Tab on goes to the first edit, which keeps ↑
     /// and ↓.
     #[test]
-    fn the_phase_impedance_pages_arrow_walk_follows_the_native_dialog() {
+    fn the_phase_impedance_pages_arrow_walk_stops_at_the_ends() {
         use crate::dialogs::{focused_kind, GroupKind};
         let mut w = Win::new();
         w.app.dispatch(app::Command::QuickAnalysis);
@@ -6753,7 +6774,7 @@ mod window_tests {
         w.idle(4);
         let at = |w: &Win| w.ctx.memory(|m| m.focused());
         let combo = at(&w);
-        // No egui focus until the first key (a native dialog starts on the «Ia» combo); three Tabs end on the
+        // No egui focus until the first key (Windows' dialog manager would start on the «Ia» combo); three Tabs end on the
         // checked radio either way.
         assert_eq!(combo, None);
         let mut kinds = Vec::new();

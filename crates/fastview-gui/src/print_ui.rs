@@ -251,7 +251,7 @@ impl Preview {
         }
     }
 
-    /// The status text (`OnDisplayPageNumber`): «Стор. n»
+    /// The status text: «Стор. n»
     /// or «Сторінки n-m» — sent to the message bar, which under the
     /// ribbon status bar is never shown; kept for the tests.
     #[cfg(test)]

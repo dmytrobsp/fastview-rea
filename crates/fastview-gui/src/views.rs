@@ -445,7 +445,7 @@ impl App {
                 let next = self.tab_order.iter().copied().find(|&q| q != p && v.mask.contains(&q)).unwrap_or(v.unit);
                 let rect = self.outside_first_rect(v.unit, p).unwrap_or_else(|| self.docks[p].float_at(Self::float_origin(ui.ctx())));
                 self.docks.float_tab(p, v.unit, next, rect);
-                // Clone (FOCUS): the keyboard focus is the floated pane's own
+                // The keyboard focus is the floated pane's own
                 // window, in its mini-frame, whichever tab it was.
                 self.copy_focus = crate::app::CopyFocus::Pane(p);
             } else if self.docks[v.unit].place.floats() && self.dock_drag.is_none() {
@@ -453,7 +453,7 @@ impl App {
                 // alone where the group was last docked (#162).
                 let next = self.tab_order.iter().copied().find(|&q| q != p && v.mask.contains(&q)).unwrap_or(v.unit);
                 self.docks.dock_tab_back(p, v.unit, next);
-                // Clone (FOCUS): the keyboard focus is the docked pane's own
+                // The keyboard focus is the docked pane's own
                 // window.
                 self.copy_focus = crate::app::CopyFocus::Pane(p);
             }
