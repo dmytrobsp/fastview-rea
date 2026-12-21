@@ -461,9 +461,10 @@ impl Doc {
         a.chain(c).chain((0..self.osc.digital.len()).map(ChanKey::Digital)).map(|k| (k, self.key_name(k))).collect()
     }
 
-    /// The channels the change since `before` ([`Doc::comment_keys`]) renamed in place, by index as the diagrams'
-    /// choices are carried ([`App::carry_restored_names`]): for each kind of channel whose list kept its length, the
-    /// old name of each channel whose name is another now, with its key.
+    /// The channels the change since `before` ([`Doc::comment_keys`]) renamed in place, by place (the channel's key),
+    /// as the diagrams' choices are carried ([`App::carry_restored_names`]): for each kind of channel whose list kept
+    /// its length, the old name of each channel whose name is another now, with its key. A swap of two names counts as
+    /// two renames; the old names are then matched to channels by key, never by name.
     pub(crate) fn renamed_since(&self, before: &[(ChanKey, String)]) -> Vec<(String, ChanKey)> {
         let now = self.comment_keys();
         let kind = |k: &ChanKey| std::mem::discriminant(k);

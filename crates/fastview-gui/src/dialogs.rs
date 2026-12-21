@@ -2086,7 +2086,7 @@ fn role_combo(ui: &mut egui::Ui, label: &str, slot: &mut Option<usize>, ids: &[(
 /// reads them — leading blanks and a sign,
 /// then at least one digit; anything after the number is ignored ("50.5"
 /// → 50, "12 Гц" → 12); `None` = «Введіть ціле число.» (`diag-error-int`).
-pub fn ddx_int(s: &str) -> Option<i32> {
+pub fn parse_int_field(s: &str) -> Option<i32> {
     let s: String = s.chars().take(63).collect();
     let t = s.trim_start();
     let (neg, rest) = match t.as_bytes().first() {
@@ -2104,15 +2104,15 @@ pub fn ddx_int(s: &str) -> Option<i32> {
 }
 
 #[cfg(test)]
-mod ddx_tests {
+mod int_field_tests {
     #[test]
-    fn ddx_int_as_scanf() {
-        use super::ddx_int;
-        assert_eq!(ddx_int(" 50.5"), Some(50));
-        assert_eq!(ddx_int("12 Гц"), Some(12));
-        assert_eq!(ddx_int("-7x"), Some(-7));
-        assert_eq!(ddx_int("0x10"), Some(0));
-        assert_eq!((ddx_int(""), ddx_int("-"), ddx_int("abc")), (None, None, None));
+    fn int_field_reads_leading_number() {
+        use super::parse_int_field;
+        assert_eq!(parse_int_field(" 50.5"), Some(50));
+        assert_eq!(parse_int_field("12 Гц"), Some(12));
+        assert_eq!(parse_int_field("-7x"), Some(-7));
+        assert_eq!(parse_int_field("0x10"), Some(0));
+        assert_eq!((parse_int_field(""), parse_int_field("-"), parse_int_field("abc")), (None, None, None));
     }
 }
 

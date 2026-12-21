@@ -347,7 +347,9 @@ mod tests {
         answer.send(None).unwrap();
         poll_until(&mut app, &ctx, "the dialog ends", |a| !a.sysdlg_busy());
         assert_eq!(app.docs.len(), n);
-        assert!(!app.status.starts_with("Экспортировано"));
+        let done = crate::i18n::tr_args("status-exported", &[("path", String::new().into())]);
+        let word = done.split_whitespace().next().unwrap();
+        assert!(!app.status.contains(word), "a cancelled export reports nothing: {}", app.status);
     }
 
     /// «Так» to the save question of a record with no file asks for one; the window closes only once

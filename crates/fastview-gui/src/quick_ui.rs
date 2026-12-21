@@ -510,7 +510,7 @@ impl App {
         } else if enabled && !editing && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             cancel = true;
         } else if enabled && !editing && ok_now && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
-            // IDOK, the sheet's default button «Розрахувати».
+            // the sheet's default button «Розрахувати».
             calc = true;
         }
         if calc {

@@ -893,7 +893,7 @@ impl App {
         }
     }
 
-    /// «Параметри осцилограми»: «Закрити» is IDOK and applies
+    /// «Параметри осцилограми»: «Закрити» is the default button and applies
     /// the sample rate and the correction choice; Esc or the
     /// close box cancel them. The code page applies at once.
     fn file_params_window(&mut self, ctx: &egui::Context) {
@@ -979,7 +979,7 @@ impl App {
         if let Some(cp) = cp_pick {
             self.apply_codepage(ai, cp);
         }
-        // «Закрити» is IDOK: Enter applies, Esc cancels.
+        // «Закрити» is the default button: Enter applies, Esc cancels.
         let keys = self.dialog_keys(ctx);
         let esc = keys == Some(false);
         let apply = apply || keys == Some(true);
@@ -1027,7 +1027,7 @@ impl App {
     /// `Err(refocus)`: the dialog stays (the field was refused); `true` puts
     /// the caret back in the field (the int parse).
     pub fn apply_file_rate(&mut self, ai: usize, text: &str) -> Result<(), bool> {
-        let Some(rate) = crate::dialogs::ddx_int(text) else {
+        let Some(rate) = crate::dialogs::parse_int_field(text) else {
             // Not an integer: the int-parse message.
             self.dlg.push_alert(tr("diag-error-int"));
             return Err(true);
@@ -1227,7 +1227,7 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app_fonts());
         let _ = ctx.run(Default::default(), |_| {});
-        let mut items: Vec<String> = vec!["Не корректировать".into()];
+        let mut items: Vec<String> = vec![tr("fileparams-no-correction")];
         items.extend(ENCODINGS.iter().map(|(_, l)| l.to_string()));
         for d in [96, 120, 144] {
             crate::dpi::set(d);

@@ -178,9 +178,9 @@ pub fn area_id(base: &str, serial: u64) -> egui::Id {
 
 // The pop-up menus in the flat look (design `2026-12-09-castor-layout` §4, §3.6): white, a 1 pt `line` border,
 // radius 6, the hot row on `sunken`, a checked item's mark in `accent`, separators in `line`, ink in `text`.
-const MFC_GROUND: Color32 = crate::theme::WINDOW;
-const MFC_RULE: Color32 = crate::theme::LINE;
-const MFC_TEXT: Color32 = crate::theme::TEXT;
+const MENU_GROUND: Color32 = crate::theme::WINDOW;
+const MENU_RULE: Color32 = crate::theme::LINE;
+const MENU_TEXT: Color32 = crate::theme::TEXT;
 /// The icon ink of an enabled row.
 const ROW_ICON: Color32 = crate::theme::ICON;
 /// The image column's width: the 16 px image + 8, stretched at > 100 %.
@@ -195,19 +195,19 @@ pub fn row_pitch() -> f32 {
 }
 
 /// A popup menu's frame and image column around `add` (the rows).
-pub fn mfc_frame<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    mfc_frame_with(ui, true, true, add)
+pub fn menu_frame<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    menu_frame_with(ui, true, true, add)
 }
 
-/// [`mfc_frame`] (the image column is no longer drawn: `_column` stays for the callers; a menu of large
+/// [`menu_frame`] (the image column is no longer drawn: `_column` stays for the callers; a menu of large
 /// images and descriptions has none), and with a context menu's pixel
 /// clear above and below its rows (`pad`) or without, as a ribbon
 /// panel menu has it (e.g. the status bar's and the QAT's).
-pub fn mfc_frame_with<R>(ui: &mut egui::Ui, _column: bool, pad: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+pub fn menu_frame_with<R>(ui: &mut egui::Ui, _column: bool, pad: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     // White, a 1 pt `line` border round the rows, radius 6 (egui's stroke on the frame's edge).
     let frame = egui::Frame::none()
-        .fill(MFC_GROUND)
-        .stroke(Stroke::new(1.0f32, MFC_RULE))
+        .fill(MENU_GROUND)
+        .stroke(Stroke::new(1.0f32, MENU_RULE))
         .rounding(crate::dpi::s(crate::theme::RADIUS))
         .inner_margin(egui::Margin::same(crate::dpi::s(4.0)));
     frame
@@ -235,7 +235,7 @@ pub fn title_band(ui: &mut egui::Ui, title: &str) {
     use crate::oscgeom::PixelLines;
     // The menu at least as wide as its title.
     let size = crate::dpi::font(12.0);
-    let tw = ui.fonts(|f| crate::lanes::bold_font(f, size).map(|b| f.layout_no_wrap(title.to_string(), b, MFC_TEXT).size().x)).unwrap_or(0.0);
+    let tw = ui.fonts(|f| crate::lanes::bold_font(f, size).map(|b| f.layout_no_wrap(title.to_string(), b, MENU_TEXT).size().x)).unwrap_or(0.0);
     ui.set_min_width(tw + 12.0);
     let bh = crate::dpi::s(17.0);
     let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, bh + 2.0), egui::Sense::hover());
@@ -243,7 +243,7 @@ pub fn title_band(ui: &mut egui::Ui, title: &str) {
     let band = Rect::from_x_y_ranges(w, r.top()..=r.top() + bh);
     ui.painter().rect_filled(band, 0.0, crate::theme::SUNKEN);
     crate::lanes::bold_text(ui.painter(), Pos2::new(band.left() + 5.0, band.top() + 2.0), title, egui::FontId::proportional(size), crate::theme::MUTED);
-    ui.painter().px_hline(w, band.bottom(), Stroke::new(1.0f32, MFC_RULE));
+    ui.painter().px_hline(w, band.bottom(), Stroke::new(1.0f32, MENU_RULE));
 }
 
 /// A large item: its 32 px image, a bold title and the description under
@@ -253,7 +253,7 @@ pub fn large_item(ui: &mut egui::Ui, label: &str, desc: &str, enabled: bool, ico
     let side = img(32.0);
     let font = egui::FontId::proportional(crate::dpi::font(12.0));
     let wrap = ui.max_rect().width() - side - 21.0;
-    let gal = ui.painter().layout(desc.to_string(), font.clone(), MFC_TEXT, wrap);
+    let gal = ui.painter().layout(desc.to_string(), font.clone(), MENU_TEXT, wrap);
     let h = (s(22.0) + gal.size().y + 6.0).max(side + 16.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(1.0, h), egui::Sense::hover());
     let row = Rect::from_x_y_ranges(ui.max_rect().x_range(), rect.y_range());
@@ -262,7 +262,7 @@ pub fn large_item(ui: &mut egui::Ui, label: &str, desc: &str, enabled: bool, ico
         hot_bar(ui.painter(), row);
     }
     icon(ui.painter(), Rect::from_min_size(Pos2::new(row.left() + 6.0, row.top() + 3.0), Vec2::splat(side)), if enabled { ROW_ICON } else { crate::theme::palette().disabled() });
-    let ink = if enabled { MFC_TEXT } else { crate::theme::palette().disabled() };
+    let ink = if enabled { MENU_TEXT } else { crate::theme::palette().disabled() };
     crate::lanes::bold_text(ui.painter(), Pos2::new(row.left() + side + 11.0, row.top() + 4.0), label, font, ink);
     ui.painter().galley(Pos2::new(row.left() + side + 11.0, row.top() + s(20.0)), gal, ink);
     resp
@@ -278,7 +278,7 @@ pub fn separator(ui: &mut egui::Ui) {
     let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, 7.0), egui::Sense::hover());
     let w = ui.max_rect();
     let x = (w.left() + col_w() + 5.0)..=w.right();
-    ui.painter().px_hline(x, r.top() + 3.0, Stroke::new(1.0f32, MFC_RULE));
+    ui.painter().px_hline(x, r.top() + 3.0, Stroke::new(1.0f32, MENU_RULE));
 }
 
 /// A ribbon panel menu's separator: 4 px with the item spacing — the
@@ -288,7 +288,7 @@ pub fn panel_separator(ui: &mut egui::Ui) {
     let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, 3.0), egui::Sense::hover());
     let w = ui.max_rect();
     let x = (w.left() + col_w() + 5.0)..=w.right();
-    ui.painter().px_hline(x, r.top(), Stroke::new(1.0f32, MFC_RULE));
+    ui.painter().px_hline(x, r.top(), Stroke::new(1.0f32, MENU_RULE));
 }
 
 /// The hot item's bar: a `sunken` fill, radius 4, inset 2 px from the menu's edges.
@@ -313,7 +313,7 @@ pub fn menu_style(style: &mut egui::Style) {
     style.visuals.widgets.hovered.bg_stroke = Stroke::NONE;
     style.visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
     style.visuals.widgets.inactive.bg_stroke = Stroke::NONE;
-    style.visuals.override_text_color = Some(MFC_TEXT);
+    style.visuals.override_text_color = Some(MENU_TEXT);
 }
 
 /// A menu row as Win32 draws it: a check-mark column (a tick for a
@@ -359,7 +359,7 @@ pub fn mark_item_icon(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enable
     } else if !enabled && hot {
         grey_bar(ui.painter(), bar);
     }
-    let col = if enabled { MFC_TEXT } else { crate::theme::palette().disabled() };
+    let col = if enabled { MENU_TEXT } else { crate::theme::palette().disabled() };
     let bx = Rect::from_min_size(Pos2::new(row.left() + 2.0, rect.top() + 1.0), Vec2::splat(pitch - 2.0));
     if let Some(m) = mark {
         // A checked item: its mark (or image) in a `checked` box with an `accent` outline; the mark in `accent`.
@@ -859,7 +859,7 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
     let mut sub_rect = None;
     let pad = menu.pad;
     let frame_ui = |ui: &mut egui::Ui, f: &mut dyn FnMut(&mut egui::Ui)| {
-        mfc_frame_with(ui, true, pad, |ui| {
+        menu_frame_with(ui, true, pad, |ui| {
             f(ui);
             // Unpadded, the last row's 22 px bar still ends the menu.
             if !pad {
@@ -1161,7 +1161,7 @@ mod tests {
             let mut r = Rect::NOTHING;
             let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), time: Some(t), events, ..Default::default() }, |ctx| {
                 let a = egui::Area::new(id).fixed_pos(Pos2::new(100.0, 0.0)).constrain(true).show(ctx, |ui| {
-                    mfc_frame(ui, |ui| {
+                    menu_frame(ui, |ui| {
                         cut_to_screen(ui, id, Pos2::new(100.0, 0.0), None, |ui| {
                             for n in 0..50 {
                                 mark_item_hot(ui, &format!("row {n}"), true, None, false);

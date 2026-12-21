@@ -910,7 +910,7 @@ impl App {
                     activate = hot.and_then(|h| order.get(h).copied());
                 }
                 let area = egui::Area::new(list_id.with(serial)).kind(egui::UiKind::Menu).order(egui::Order::Foreground).fixed_pos(hit.left_bottom() - egui::vec2(0.0, 1.0)).constrain_to(crate::popmenu::bounds(ui.ctx(), hit.left_bottom())).show(ui.ctx(), |ui| {
-                    crate::popmenu::mfc_frame(ui, |ui| {
+                    crate::popmenu::menu_frame(ui, |ui| {
                         crate::popmenu::cut_to_screen(ui, list_id.with(serial), hit.left_bottom(), Some(hit.top()), |ui| {
                             for (k, i) in order.iter().copied().enumerate() {
                                 if crate::popmenu::mark_item_icon(ui, &self.docs[i].title(), None, true, None, hot == Some(k), Some(&window)).clicked() {
@@ -1054,7 +1054,7 @@ impl App {
         let pos = crate::popmenu::menu_pos(ctx, id, at, None);
         let mut toggle = None;
         let area = egui::Area::new(id).kind(egui::UiKind::Menu).order(egui::Order::Foreground).fixed_pos(pos).constrain_to(crate::popmenu::bounds(ctx, at)).show(ctx, |ui| {
-            crate::popmenu::mfc_frame_with(ui, true, false, |ui| {
+            crate::popmenu::menu_frame_with(ui, true, false, |ui| {
                 crate::popmenu::title_band(ui, &i18n::tr("status-config-title"));
                 crate::popmenu::cut_to_screen(ui, id, at, None, |ui| {
                     for kind in crate::statusbar::FieldKind::ALL {
@@ -6043,7 +6043,7 @@ mod window_tests {
         let mut w = Win::new();
         let ai = w.app.active.unwrap();
         w.app.docs[ai].selection = [app::ChanKey::Analog(0)].into_iter().collect();
-        w.app.dlg.push_alert_icon("Сообщение.", dialogs::MsgIcon::Exclamation);
+        w.app.dlg.push_alert_icon("Повідомлення.", dialogs::MsgIcon::Exclamation);
         w.idle(2);
         w.run(vec![egui::Event::Copy]);
         w.idle(1);
@@ -9064,7 +9064,7 @@ mod window_tests {
         // `ratealert`: «Параметри осцилограми» with a refused rate's box over it.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "ratealert") {
             app.dispatch(C::FileParams);
-            app.dlg.push_alert("Введите целое число.");
+            app.dlg.push_alert("Введіть ціле число.");
         }
         // `FV_WINDOW_STATE=windows`: «Вікна» over two documents; `twodocs`:
         // the two documents alone (the tabs' ▾ list).
