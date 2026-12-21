@@ -1606,6 +1606,12 @@ pub(crate) enum MenuCmd {
     EditLevel(usize),
 }
 
+/// Does the pointer `p` hover a lane's name row? On the name's own text; and, when the name was cut to nothing (its
+/// rectangle is empty), anywhere along the row's height from the panel's left edge `x0` to its right edge `x1` (#386).
+fn on_name_row(name_rect: Rect, p: Pos2, x0: f32, x1: f32) -> bool {
+    name_rect.contains(p) || (name_rect.width() <= 0.0 && p.x >= x0 && p.x < x1 && p.y >= name_rect.top() && p.y < name_rect.bottom())
+}
+
 impl App {
     /// Is a pointer drag begun in a record's view under way (a grip, a visor, a comment, the zoom rectangle, a
     /// pasted lane in time, the channel drag's arming)?
@@ -1727,7 +1733,7 @@ impl App {
             let unit_w = std::cell::OnceCell::new();
             let unit_w = || *unit_w.get_or_init(|| if is_discrete(doc, r) { 0 } else { crate::laneheader::lane_unit_chars(doc, r, doc.main_cursor) });
             // A name cut to nothing has no text to hover: its whole row in the panel takes the tooltip (#386).
-            let on_name = |p: Pos2| name_rect.contains(p) || (name_rect.width() <= 0.0 && p.x >= client.left() && p.x < left && p.y >= name_rect.top() && p.y < name_rect.bottom());
+            let on_name = |p: Pos2| on_name_row(name_rect, p, client.left(), left);
             if !menu_busy && hover.is_some_and(|p| on_name(p) && p.y >= top && p.y < top + h) {
                 // A cut name: the full text in a tooltip (the name's own rectangle is the shown, cut text).
                 let name = lane_stats(doc, lane, doc.main_cursor).0;
@@ -7745,11 +7751,25 @@ ASCII
             let shapes = frame(&mut app, vec![egui::Event::PointerMoved(at)]);
             assert!(texts(&shapes).contains(&name), "x {x}: the full name {name:?} is in a tooltip: {:?}", texts(&shapes));
         }
-        // Below the name row: no name tooltip.
-        let off = Pos2::new(8.0 + panel / 2.0, 8.0 + m.top + m.row * 1.5);
+        // Just below it (one pixel past the name row's bottom, in the same lane, over the name column).
+        let off = Pos2::new(8.0 + m.pad_x + 1.0, 8.0 + m.top + m.row + 1.0);
         frame(&mut app, vec![egui::Event::PointerMoved(off)]);
         let shapes = frame(&mut app, vec![egui::Event::PointerMoved(off)]);
         assert!(!texts(&shapes).contains(&name), "no name tooltip off the name row");
+    }
+
+    /// #386: the row-wide hover of an empty name stops at the row's bottom edge and the panel's edges.
+    #[test]
+    fn the_empty_names_hover_row_is_exactly_the_name_row() {
+        let empty = Rect::from_min_size(Pos2::new(12.0, 15.0), Vec2::new(0.0, 18.0));
+        assert!(on_name_row(empty, Pos2::new(40.0, 15.0), 8.0, 282.0));
+        assert!(on_name_row(empty, Pos2::new(40.0, 32.9), 8.0, 282.0));
+        assert!(!on_name_row(empty, Pos2::new(40.0, 33.0), 8.0, 282.0), "the row's bottom edge");
+        assert!(!on_name_row(empty, Pos2::new(40.0, 14.9), 8.0, 282.0), "above the row");
+        assert!(!on_name_row(empty, Pos2::new(7.9, 20.0), 8.0, 282.0), "left of the panel");
+        assert!(!on_name_row(empty, Pos2::new(282.0, 20.0), 8.0, 282.0), "right of the panel");
+        let text = Rect::from_min_size(Pos2::new(12.0, 15.0), Vec2::new(18.0, 18.0));
+        assert!(!on_name_row(text, Pos2::new(100.0, 20.0), 8.0, 282.0), "a name with text keeps its own rectangle");
     }
 
     // ---- vector mode (#263, design U3) ----

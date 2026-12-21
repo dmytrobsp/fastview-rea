@@ -6249,6 +6249,58 @@ mod window_tests {
         assert_eq!(w.app.active, Some(other), "without a drag the right-click switches");
     }
 
+    /// #401: with two tab groups each oscillogram bar has its own menu: a right-click on the other group's bar closes the
+    /// first group's menu and opens its own, never two at once and never one on the wrong record.
+    #[test]
+    fn two_tab_groups_keep_their_scroll_bar_menus_apart() {
+        use egui::PointerButton::Secondary;
+        let mut w = Win::new();
+        w.app.dispatch(app::Command::Demo);
+        w.idle(2);
+        w.app.new_group_after(1, 0, true);
+        w.idle(3);
+        assert_eq!(w.app.group_count(), 2);
+        // Zoom each group's record in, so its horizontal bar shows; remember where the bars are.
+        let mut bars = Vec::new();
+        for g in 0..2 {
+            w.app.active = w.app.group_front(g);
+            w.app.touch_front();
+            w.idle(2);
+            let (full, client) = w.app.view_rects.expect("the group's view");
+            w.held = egui::Modifiers::CTRL;
+            for _ in 0..3 {
+                w.wheel(client.center());
+            }
+            w.held = egui::Modifiers::NONE;
+            w.idle(2);
+            let (full, client2) = w.app.view_rects.map_or((full, client), |r| r);
+            bars.push(Pos2::new(client2.center().x, (client2.bottom() + full.bottom()) / 2.0));
+        }
+        let names = lanes::scroll_menu_names(true);
+        let shown = |w: &mut Win, events: Vec<egui::Event>| -> usize {
+            let t = w.ctx.input(|i| i.time) + 0.05;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), events, ..Default::default() };
+            let app = &mut w.app;
+            let out = w.ctx.run(raw, |ctx| app.frame_ui(ctx));
+            let text: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
+            text.iter().filter(|t| **t == names[0]).count()
+        };
+        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: Secondary, pressed, modifiers: Default::default() };
+        for (first, second) in [(0usize, 1usize), (1, 0)] {
+            let (a, b) = (bars[first], bars[second]);
+            w.run(vec![egui::Event::PointerMoved(a)]);
+            w.run(vec![ev(a, true)]);
+            w.run(vec![ev(a, false)]);
+            assert_eq!(shown(&mut w, vec![]), 1, "group {first}: its menu is open");
+            w.run(vec![egui::Event::PointerMoved(b)]);
+            w.run(vec![ev(b, true)]);
+            w.run(vec![ev(b, false)]);
+            assert_eq!(shown(&mut w, vec![]), 1, "group {second}: one menu only, after the other group's");
+            w.run(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+            assert_eq!(shown(&mut w, vec![]), 0, "Escape closes it");
+        }
+    }
+
     /// A tab dragged along its strip over another swaps with
     /// it (the dragged one in front).
     #[test]
