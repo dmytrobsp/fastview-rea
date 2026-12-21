@@ -40,7 +40,7 @@ Run `tools/gates.sh` as its own command, never chained with a commit.
 
 The Rust toolchain is pinned in `rust-toolchain.toml` (local builds and CI use it; rustup installs it on first use);
 bump it on purpose: change `channel` in that one file, run `tools/gates.sh`, and let CI confirm on the platforms it
-checks (Linux and Windows; macOS returns with #444).
+checks (Linux, Windows and macOS).
 
 ## Hard rules
 
