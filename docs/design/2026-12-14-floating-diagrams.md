@@ -156,7 +156,11 @@ window of its own, and several diagrams of each type at once (#156, filed 2026-1
   - `WM_NCLBUTTONDBLCLK` on the caption means dock back, instead of maximising;
   - `WM_ENTERSIZEMOVE` / `WM_MOVING` / `WM_EXITSIZEMOVE` drive the drag back;
   - `WM_CLOSE` (✕, Alt+F4) means hide or remove (decision 4);
-  - `WM_NCACTIVATE` keeps the main caption active (decision 5).
+  - `WM_NCACTIVATE` keeps the main caption active (decision 5; replaced by #423: the main caption goes inactive);
+  - `WM_SETCURSOR` with HTERROR and a button down (a press while disabled): the dialog comes forward (decision 10,
+    #433);
+  - `WM_NCLBUTTONDOWN` on the title bar: the drag runs without Windows' snap while the main window touches a screen
+    edge (#432).
 
   The events feed the state machine, so the state machine is unit-tested headless.
 - **Keys (decision 8).** The program's key handling (`handle_keys` and the shortcut table) runs in the child's pass on
@@ -173,8 +177,10 @@ window of its own, and several diagrams of each type at once (#156, filed 2026-1
 - **Dialogs and the rest (decision 10).**
   - While any modal dialog of ours is up, outside windows are disabled (`EnableWindow(FALSE)`) and stay where they are.
     A press on a disabled outside window brings the dialog forward (the main window's last active popup: a system
-    dialog it owns, or the main window with our dialog in it): activated when another window is in front, its title
-    bar flashed when it already is (#433).
+    dialog it owns, or the main window with our dialog in it): restored if the main window is minimised and activated
+    when another window is in front; when it already is in front, a system dialog's title bar flashes and our
+    dialog's caption goes grey and back four times, 70 ms each (the main window's title bar is our own, so the
+    system's flash would not show there) (#433).
   - System dialogs (open, save, print, folder) are always owned by the main window, never by an active outside window.
 - **Window creation failure.** The first creation for a group is guarded. The spike finds a way to detect a failed
   window without egui's panic (for example, create through a probe pass). If no safe guard exists, outside windows

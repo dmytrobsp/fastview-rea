@@ -41,6 +41,9 @@ pub enum Ev {
     /// Its title bar dragged onto a marker over the main window: the group docks by that drop on that docked group
     /// (beside it, into it) or on a frame edge.
     Dock(Drop, Option<PaneId>),
+    /// Pressed while disabled with our own dialog up and CASTOR already in front (#433): the dialog's caption calls
+    /// for attention ([`crate::dialogs::call_attention`]).
+    Attention,
 }
 
 impl Ev {
@@ -95,23 +98,26 @@ pub struct Reaction {
 /// How the dialog that disabled the outside windows comes forward on a click on one of them (#433), as Windows
 /// brings forward the dialog of a disabled window that owns it: `foreground` the dialog's window (the main window's
 /// last active popup: a system dialog it owns, or the main window itself with a dialog of ours in it) already has
-/// the foreground, the main window is `minimised` or not. Not in front (or minimised): it is restored and activated;
-/// in front: its title bar flashes.
+/// the foreground, the main window is `minimised` or not, the dialog is `ours` (drawn in the main window) or a system
+/// one. Not in front (or minimised): it is restored and activated; in front: a system dialog's title bar flashes,
+/// our dialog's caption calls for attention (the main window has no system title bar to flash).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Forward {
     Activate,
     Flash,
+    Attention,
 }
 
-pub fn dialog_forward(foreground: bool, minimised: bool) -> Forward {
-    if foreground && !minimised {
-        Forward::Flash
-    } else {
-        Forward::Activate
+pub fn dialog_forward(foreground: bool, minimised: bool, ours: bool) -> Forward {
+    match (foreground && !minimised, ours) {
+        (false, _) => Forward::Activate,
+        (true, false) => Forward::Flash,
+        (true, true) => Forward::Attention,
     }
 }
 
-/// The flash of [`Forward::Flash`]: how many times the title bar flashes, and how fast (ms per flash).
+/// The flash of [`Forward::Flash`] and of our dialog's [`Forward::Attention`]: how many times the title bar
+/// flashes, and how fast (ms per flash).
 pub const FLASH: (u32, u32) = (4, 70);
 
 /// The outside window's title bar, white whatever the Windows theme (#423): DWM's attributes set on it, by number
@@ -1028,6 +1034,11 @@ impl App {
         evs.extend(win::take_events().into_iter().filter_map(|(t, ev)| self.outside.head_of(t).map(|h| (h, ev))));
         for (head, ev) in evs {
             win::log(&format!("event {head:?} {ev:?} modal={}", self.modal_up));
+            // The only event meant for while a dialog is up (#433).
+            if ev == Ev::Attention {
+                crate::dialogs::call_attention(ctx);
+                continue;
+            }
             if self.modal_up || !self.docks.ids().any(|u| u == head) || self.docks[head].place != Place::Outside {
                 continue;
             }
@@ -1052,6 +1063,7 @@ impl App {
                     }
                     ctx.request_repaint();
                 }
+                Ev::Attention => {}
             }
         }
     }
@@ -1983,7 +1995,8 @@ mod win {
 
     /// A press on outside window `hwnd` while it is disabled (#433): the dialog up in the main window comes forward
     /// ([`super::dialog_forward`]) — the main window's last active popup (a system dialog it owns, else the main
-    /// window with our dialog in it), restored if minimised and activated, or flashed when it is already in front.
+    /// window with our dialog in it), restored if minimised and activated; already in front, a system dialog's title
+    /// bar flashes and our dialog's caption calls for attention (in the main window's next pass).
     fn dialog_forward(hwnd: HWND) {
         let main = main();
         // SAFETY: plain queries of our own windows.
@@ -1996,7 +2009,7 @@ mod win {
             let popup = wm::GetLastActivePopup(main);
             let popup = if popup.is_null() { main } else { popup };
             let minimised = wm::IsIconic(main) != 0;
-            match super::dialog_forward(wm::GetForegroundWindow() == popup, minimised) {
+            match super::dialog_forward(wm::GetForegroundWindow() == popup, minimised, popup == main) {
                 super::Forward::Activate => {
                     if minimised {
                         wm::ShowWindow(main, wm::SW_RESTORE);
@@ -2010,6 +2023,12 @@ mod win {
                     let fi = wm::FLASHWINFO { cbSize: std::mem::size_of::<wm::FLASHWINFO>() as u32, hwnd: popup, dwFlags: wm::FLASHW_CAPTION, uCount: count, dwTimeout: ms };
                     wm::FlashWindowEx(&fi);
                     log(&format!("dialog forward: {} flashed", describe(popup as isize)));
+                }
+                super::Forward::Attention => {
+                    raise_main();
+                    EVENTS.with(|e| e.borrow_mut().push((hwnd as isize, Ev::Attention)));
+                    repaint_main();
+                    log(&format!("dialog forward: {} our dialog calls for attention", describe(popup as isize)));
                 }
             }
         }
@@ -2584,7 +2603,7 @@ mod tests {
     #[test]
     fn a_press_on_a_disabled_outside_window_brings_the_dialog_forward() {
         let set_cursor = |hit: i16, mouse: u16| react(msg::WM_SETCURSOR, 0, ((mouse as u32) << 16 | hit as u16 as u32) as isize, false);
-        for mouse in [0x0201, 0x0204, 0x0207, 0x020B, 0x00A1, 0x00A4] {
+        for mouse in [0x0201, 0x0204, 0x0207, 0x020B, 0x00A1, 0x00A4, 0x00A7, 0x00AB] {
             assert_eq!(set_cursor(msg::HTERROR, mouse), Reaction { forward: true, ..Reaction::default() }, "{mouse:#06X} on the disabled window");
         }
         assert_eq!(set_cursor(msg::HTERROR, 0x0200), Reaction::default(), "the pointer moving over it");
@@ -2593,10 +2612,15 @@ mod tests {
         assert_eq!(set_cursor(msg::HTCAPTION as i16, 0x0201), Reaction::default(), "on an enabled window's title bar");
         // The dialog: activated when another window is in front (or the main window is minimised), flashed when it
         // already is in front.
-        assert_eq!(dialog_forward(false, false), Forward::Activate);
-        assert_eq!(dialog_forward(true, false), Forward::Flash);
-        assert_eq!(dialog_forward(true, true), Forward::Activate, "minimised: restored");
-        assert_eq!(dialog_forward(false, true), Forward::Activate);
+        for ours in [false, true] {
+            assert_eq!(dialog_forward(false, false, ours), Forward::Activate);
+            assert_eq!(dialog_forward(true, true, ours), Forward::Activate, "minimised: restored");
+            assert_eq!(dialog_forward(false, true, ours), Forward::Activate);
+        }
+        // In front: a system dialog's title bar flashes; our dialog (drawn in the main window, whose title bar is
+        // our own) calls for attention in its caption.
+        assert_eq!(dialog_forward(true, false, false), Forward::Flash);
+        assert_eq!(dialog_forward(true, false, true), Forward::Attention);
     }
 
     /// #423: an outside window is a full window — its own taskbar button with the program's icon, minimise and
@@ -2686,6 +2710,25 @@ mod tests {
         assert!(!w.app.modal_up);
         assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "nothing replayed after the dialog");
         assert!(w.app.panes.visible(shown));
+    }
+
+    /// #433: a press on a disabled outside window with our dialog up and in front makes the dialog's caption call for
+    /// attention in the main window's next pass, though every other event of an outside window waits while a dialog
+    /// is up.
+    #[test]
+    fn our_dialog_calls_for_attention_from_a_press_on_a_disabled_outside_window() {
+        let mut w = W::new(true, false);
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.color_dialog = Some(egui::Color32::RED);
+        w.idle(2);
+        assert!(w.app.modal_up);
+        let key = crate::dialogs::attention_key();
+        assert_eq!(w.ctx.data(|d| d.get_temp::<f64>(key)), None);
+        w.app.outside.push(PaneId::VECTOR, Ev::Attention);
+        w.idle(1);
+        let since = w.ctx.data(|d| d.get_temp::<f64>(key)).expect("attention asked");
+        assert!(since > 0.0 && crate::dialogs::attention_dim(w.ctx.input(|i| i.time) - since).is_some(), "under way");
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "nothing else done");
     }
 
     /// Decision 19: an outside window is never stored; the workspace keeps the place it docks back to.
