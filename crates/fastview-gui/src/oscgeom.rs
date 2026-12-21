@@ -39,6 +39,19 @@ pub fn line_w() -> f32 {
     crate::dpi::zline(1.0)
 }
 
+/// A fill's rectangle on whole device pixels ([`crate::dpi::device`]): off Windows at egui's fractional scale every
+/// edge rounded to the nearest device pixel's edge, so a filled run is as crisp as at one pixel a point (#383); where a
+/// point is a device pixel (Windows, paper) `r` itself.
+pub fn device_rect(r: eframe::egui::Rect) -> eframe::egui::Rect {
+    let d = crate::dpi::device();
+    if d == 1.0 {
+        r
+    } else {
+        let snap = |v: f32| (v * d).round() / d;
+        eframe::egui::Rect::from_min_max(eframe::egui::pos2(snap(r.min.x), snap(r.min.y)), eframe::egui::pos2(snap(r.max.x), snap(r.max.y)))
+    }
+}
+
 /// The y (or x) to hand `px_hline` / `px_vline` so that a line `w` wide covers the pixel rows `y.floor() ..` (for
 /// `w == 1` the coordinate itself, as before the scaling): the line is centred on its coordinate.
 pub fn px_at(y: f32, w: f32) -> f32 {

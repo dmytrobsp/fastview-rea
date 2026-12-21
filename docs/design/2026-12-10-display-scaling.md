@@ -211,5 +211,7 @@ The revised design was approved («Затверджую, починай»).
 - 2026-12-21, milestone 0.10.0 (#383), **closing the unit-D deviation above**: where egui's points are not device pixels
   (off Windows at 125 % / 150 %, a Retina 2×) the line widths of the channel area and of the diagrams are rounded to whole
   device pixels by egui's `pixels_per_point` (`dpi::zline` / `dpi::line`: one device pixel at 125 %, two at 150 %, as on
-  Windows), and the curves' aliased runs are computed in device pixels, so every edge lies on a device pixel's edge. On
+  Windows), and the curves' aliased runs, the sample marks, the plane's characteristic fills and frames and the
+  vector diagram's dotted lines and circles are worked in device pixels and the discrete bars snapped to them, so every
+  edge lies on a device pixel's edge. On
   Windows (one pixel a point) and on paper nothing changes.
