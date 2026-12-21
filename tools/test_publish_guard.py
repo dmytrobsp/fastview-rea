@@ -387,6 +387,16 @@ class History(unittest.TestCase):
             pg.check_staged(problems)
         self.assertTrue(any("cannot be read here" in p for p in problems), problems)
 
+    def test_a_staged_gitlink_is_skipped_not_reported_as_unreadable(self):
+        git(self.repo, "update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",sub")
+        problems = []
+        pg.check_staged(problems)
+        self.assertEqual([p for p in problems if "sub" in p], [])
+
+    def test_a_comment_string_keeps_its_blanks(self):
+        git(self.repo, "config", "core.commentString", "# ")
+        self.assertEqual(pg.comment_chars(), ("# ",))
+
     def test_the_commit_msg_hook_mode(self):
         msg = self.repo / "MSG"
         cases = [(f"Subject\n\n{PREFIX} text\n", 1), (f"Subject\n# {PROGRAM} in a comment\n", 0),

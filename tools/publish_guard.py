@@ -263,6 +263,12 @@ def git_out(*args):
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
+def git_line(*args):
+    """git's output without its final newline only (blanks inside or at the ends of a value are kept), or ""."""
+    r = subprocess.run(["git", *args], capture_output=True, encoding="utf-8", errors="surrogateescape")
+    return r.stdout.rstrip("\r\n") if r.returncode == 0 else ""
+
+
 def names_base(tip, start=None):
     """The commit the names rule diffs TIP against. The cut: NAMES_SINCE when TIP descends from it, otherwise their
     merge base (a branch made from an older commit: only its own changes count). START's merge base with TIP when it
@@ -299,7 +305,7 @@ def comment_chars():
     """The prefixes git's comment lines may start with, a tuple: core.commentString (git 2.45 and later, any string;
     it wins over core.commentChar), else core.commentChar (`#` by default). With `auto`, git picks one character
     of these, so any of them."""
-    c = git_out("config", "core.commentString") or git_out("config", "core.commentChar")
+    c = git_line("config", "core.commentString") or git_line("config", "core.commentChar")
     return tuple("#;@!$%^&|:") if c == "auto" else (c or "#",)
 
 
@@ -315,11 +321,21 @@ def check_message(text, where, problems, comments=None):
             problems.append(f"{where}: a dropped name in the commit message, line {n}")
 
 
+def staged_is_gitlink(path):
+    """Whether the staged PATH is a gitlink (mode 160000, a submodule)."""
+    try:
+        return git("ls-files", "--stage", "-z", "--", path).startswith("160000 ")
+    except (UnicodeError, ValueError, OSError, subprocess.CalledProcessError):
+        return False
+
+
 def check_staged(problems):
     e = git("config", "user.email").strip()
     if not email_ok(e):
         problems.append("git config user.email is not an approved address for this repository")
     for line in git("diff", "--cached", "--name-only", "--diff-filter=AMR", "-z").split("\0"):
+        if line and staged_is_gitlink(line):
+            continue  # a submodule's commit id: there is no content in this repository to check
         if line:
             try:
                 size = int(git("cat-file", "-s", f":{line}").strip())
