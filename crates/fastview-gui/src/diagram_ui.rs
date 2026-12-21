@@ -2028,9 +2028,9 @@ impl App {
             let y1 = lay.b + shown.len() as f32 * h;
             painter.px_hline(x0..=x1, lay.b, grid);
             let names: Vec<String> = shown.iter().map(|c| c.0.clone()).collect();
-            let (names, name_size) = fit_column(&painter, &names, name_w - lead - pad, cy);
-            let mag_col = fit_column(&painter, &cells.iter().map(|c| c[0].trim().to_string()).collect::<Vec<_>>(), val_w - 2.0 * pad, cy);
-            let ang_col = fit_column(&painter, &cells.iter().map(|c| c[1].trim().to_string()).collect::<Vec<_>>(), val_w - 2.0 * pad, cy);
+            let (names, name_size) = fit_column(&painter, &names, name_w - lead - pad);
+            let mag_col = fit_column(&painter, &cells.iter().map(|c| c[0].trim().to_string()).collect::<Vec<_>>(), val_w - 2.0 * pad);
+            let ang_col = fit_column(&painter, &cells.iter().map(|c| c[1].trim().to_string()).collect::<Vec<_>>(), val_w - 2.0 * pad);
             for (row, c) in shown.iter().enumerate() {
                 let y = lay.b + row as f32 * h;
                 painter.px_hline(x0..=x1, y + h, grid);
@@ -2553,7 +2553,7 @@ fn legend(p: &egui::Painter, ui: &egui::Ui, rect: Rect, loci: &[Locus]) {
 /// A column of texts in cells `room` wide (#445): all at one size, the smallest any of them needs (down to the
 /// fitted texts' floor), and a text that still does not fit cut with an ellipsis at that size. Returns the texts and
 /// the size.
-fn fit_column(p: &egui::Painter, texts: &[String], room: f32, _cy: f32) -> (Vec<String>, f32) {
+fn fit_column(p: &egui::Painter, texts: &[String], room: f32) -> (Vec<String>, f32) {
     let family = font().family;
     let size = font().size;
     let measure = |t: &str, s: f32| p.layout_no_wrap(t.to_string(), FontId::new(s, family.clone()), Color32::WHITE).size().x;
@@ -2606,16 +2606,17 @@ fn circle_cells(l: &Locus, mode: u8) -> [String; 2] {
     }
 }
 
-/// The circle diagram's readout table (`0x43bbf0`), in units of the
-/// print multiplier m: no header; the name column the widest name + 30 +
-/// ⌊4cy/5⌋, two value columns of the width of "-0.0000000" + 24 (both
-/// reserved in mode 1 too); centred when it fits, else 6 from the left; top
-/// at the plot's bottom; rows ⌊3cy/2⌋ with the swatch a Rectangle (black
-/// pen, the colour's fill) from (⌊cy/3⌋, ⌊cy/3⌋) to (⌊cy/3⌋ + cy − 1,
-/// ⌊3cy/2⌋ − ⌊cy/3⌋), the name at ⌊cy/2⌋ + cy, values 6 into their column,
-/// text ⌊cy/4⌋ down; rules at the top, under every row, at both edges,
-/// after the name column and (mode 2) between the values, pen (150, 150,
-/// 150) 1 px on screen, (100, 100, 100) ⌊m/2⌋ in print. No rows: nothing.
+/// The circle diagram's readout table, in units of the print multiplier m: no header; at full width the name column
+/// the widest name + 30 + ⌊4cy/5⌋ and two value columns of the width of "-0.0000000" + 24 (both reserved in mode 1
+/// too). When that is wider than the pane less 6m at each side, [`dg::narrow_table_cols`] narrows the columns
+/// continuously to fill that room: the value columns first, down to the widest cell text (a mode 1 text spans both
+/// columns) and the angle «-0.00º» plus 2 × 3m of padding, then the names, down to `lead + 3cy` (`lead` the swatch
+/// and its gap); texts that still do not fit are drawn at one smaller size per column and then cut with «…»
+/// ([`fit_column`]). The table is centred in the pane and the values are centred in their cells at every width. Top
+/// at the plot's bottom; rows ⌊3cy/2⌋ with the swatch a Rectangle (black pen, the colour's fill) from (⌊cy/3⌋,
+/// ⌊cy/3⌋) to (⌊cy/3⌋ + cy − 1, ⌊3cy/2⌋ − ⌊cy/3⌋), the name at ⌊cy/2⌋ + cy, text ⌊cy/4⌋ down; rules at the top, under
+/// every row, at both edges, after the name column and (mode 2) between the values, pen (150, 150, 150) 1 px on
+/// screen, (100, 100, 100) ⌊m/2⌋ in print. No rows: nothing.
 fn circle_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, cy: f32, loci: &[Locus], mode: u8) {
     if loci.is_empty() {
         return;
@@ -2641,9 +2642,9 @@ fn circle_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, cy: f32, loci: &[L
     };
     let third = (cy / 3.0).floor();
     let px = dpx(1.0);
-    let (names, name_size) = fit_column(p, &loci.iter().map(|l| l.name.clone()).collect::<Vec<_>>(), name_col - lead - pad, cy);
+    let (names, name_size) = fit_column(p, &loci.iter().map(|l| l.name.clone()).collect::<Vec<_>>(), name_col - lead - pad);
     // The value columns: mode 2 one each, mode 1 the first cell across both.
-    let cols: Vec<(Vec<String>, f32)> = (0..2).map(|c| fit_column(p, &cells.iter().map(|r| r[c].trim().to_string()).collect::<Vec<_>>(), spans * val_col - 2.0 * pad, cy)).collect();
+    let cols: Vec<(Vec<String>, f32)> = (0..2).map(|c| fit_column(p, &cells.iter().map(|r| r[c].trim().to_string()).collect::<Vec<_>>(), spans * val_col - 2.0 * pad)).collect();
     for (ri, l) in loci.iter().enumerate() {
         let y = top + row_h * ri as f32;
         let sw = Rect::from_min_max(Pos2::new(left + third, y + third), Pos2::new(left + third + cy - ds(1.0), y + row_h - third));
@@ -3164,8 +3165,8 @@ mod tests {
             });
             out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect()
         };
-        // The row's angle cell, «%8.2fº» (the axis labels have no blanks).
-        let value = |t: &Vec<String>| t.iter().any(|s| s.starts_with(' ') && s.ends_with('º'));
+        // The row's angle cell, «%.2fº» centred in its cell (the axis labels, «90º», have no decimals).
+        let value = |t: &Vec<String>| t.iter().any(|s| s.ends_with('º') && s.contains('.'));
         let t = texts(&mut app);
         assert!(t.iter().any(|s| s == "Ia") && !value(&t), "{t:?}");
         let d = app.active_doc_mut().unwrap();
@@ -4790,10 +4791,6 @@ mod tests {
                             h = (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
                         }
                     }
-                    if let Some(dir) = std::env::var_os("FV_PAGE_DUMP") {
-                        let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
-                        std::fs::write(std::path::Path::new(&dir).join(format!("{rich}_{dpi}_{sheet}_{i}.png")), crate::util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
-                    }
                     out.push((dpi, sheet, preview, i, h));
                 }
             }
@@ -4833,24 +4830,24 @@ mod tests {
     const GOLDEN_RICH: &[(u32, u32, bool, usize, u64)] = &[
     (96, 96, false, 1, 4468952163419122464),
     (96, 96, false, 2, 3422094879517752064),
-    (96, 96, false, 3, 16263357240746724945),
-    (96, 96, false, 4, 4847068739844635174),
+    (96, 96, false, 3, 414518558691629137),
+    (96, 96, false, 4, 4949979727902058378),
     (96, 192, false, 1, 8832186698478733362),
     (96, 192, false, 2, 14703064189859268549),
-    (96, 192, false, 3, 13698544639607580540),
-    (96, 192, false, 4, 12372767981174544998),
+    (96, 192, false, 3, 11178490647370052034),
+    (96, 192, false, 4, 1977017589514496226),
     (96, 300, false, 1, 9952439852995747245),
-    (96, 300, false, 2, 17926350776523037380),
-    (96, 300, false, 3, 12937348460022397463),
-    (96, 300, false, 4, 15177676506890385645),
+    (96, 300, false, 2, 3259681560426736126),
+    (96, 300, false, 3, 16405474996926587483),
+    (96, 300, false, 4, 9270370342290499635),
     (96, 600, false, 1, 4183400853925918808),
-    (96, 600, false, 2, 9141442160211798078),
-    (96, 600, false, 3, 18017590910706191550),
-    (96, 600, false, 4, 12003758571098894186),
+    (96, 600, false, 2, 14996351523674776401),
+    (96, 600, false, 3, 15181586421665311498),
+    (96, 600, false, 4, 16334221566575265544),
     (158, 400, false, 1, 4562990704254325330),
     (158, 400, false, 2, 7217384213455932607),
-    (158, 400, false, 3, 9140357932878411883),
-    (158, 400, false, 4, 12154631100604107805),
+    (158, 400, false, 3, 4569232787436042225),
+    (158, 400, false, 4, 13138606449490565817),
     ];
 
     const GOLDEN_PAGES: &[(u32, u32, bool, usize, u64)] = &[
@@ -4863,7 +4860,7 @@ mod tests {
     (96, 150, false, 3, 15176202087960519957),
     (96, 150, false, 4, 1181439644249389048),
     (96, 300, false, 1, 6027757247220426794),
-    (96, 300, false, 2, 12626450585897244658),
+    (96, 300, false, 2, 13603460489670233203),
     (96, 300, false, 3, 9977956597857596794),
     (96, 300, false, 4, 13120135967502545371),
     (120, 110, true, 1, 6249004196838408498),
