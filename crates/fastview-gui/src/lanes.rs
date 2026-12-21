@@ -8711,6 +8711,25 @@ ASCII
         assert_eq!((h.app.panel_w, h.doc().chans[1].height), (None, one));
     }
 
+    /// #405 (review): a horizontal visor on a channel renamed after the last record step stays on that channel through
+    /// the undo that takes the name back and the redo that gives it again (was: "never placed").
+    #[test]
+    fn a_horizontal_visor_follows_its_channel_across_a_rename_and_an_undo() {
+        let mut h = Harness::new();
+        h.app.snapshot_undo();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let d = h.app.active_doc_mut().unwrap();
+        d.osc.analog[2].id = "Renamed".into();
+        let visor = crate::app::HVizir { shown: true, chan: Some(ChanKey::Analog(2)), value: 1.0 };
+        d.hviz[0] = visor;
+        h.app.undo();
+        h.frame(vec![]);
+        assert_eq!(h.doc().hviz[0], visor, "the undo took the name back, the visor stays on channel 2");
+        h.app.redo();
+        h.frame(vec![]);
+        assert_eq!((h.doc().osc.analog[2].id.as_str(), h.doc().hviz[0]), ("Renamed", visor));
+    }
+
     /// #414 (review): a level comment on a channel renamed after the last record step stays on that channel through the
     /// undo that takes the name back and the redo that gives it again (was: dropped, its name found no channel).
     #[test]

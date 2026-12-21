@@ -409,17 +409,24 @@ impl Doc {
     /// [`Doc::hviz_names`], taken before): a key that still names the channel stays (so a duplicate name never moves
     /// it), else the channel is found by name; one that is gone — or a key that never resolved — is "never placed".
     /// `computed_only`: record channels do not change, only their keys are left alone.
-    pub(crate) fn rebind_hviz(&mut self, names: [Option<String>; 2], computed_only: bool) {
+    /// `renamed` ([`Doc::renamed_since`]): a name no channel has any more finds the channel that had it before by its
+    /// place, as for the comments ([`Doc::rebind_comments`]).
+    pub(crate) fn rebind_hviz(&mut self, names: [Option<String>; 2], computed_only: bool, renamed: &[(String, ChanKey)]) {
         for (j, n) in names.into_iter().enumerate() {
             let Some(k) = self.hviz[j].chan else { continue };
             if computed_only && !matches!(k, ChanKey::Computed(_)) {
                 continue;
             }
-            match self.rebound(k, n) {
+            match self.rebound_renamed(k, &n, renamed) {
                 Some(k) => self.hviz[j].chan = Some(k),
                 None => self.hviz[j] = crate::app::HVizir::default(),
             }
         }
+    }
+
+    /// [`Doc::rebound`], else the channel `renamed` gives the name `n` by its place.
+    fn rebound_renamed(&self, k: ChanKey, n: &Option<String>, renamed: &[(String, ChanKey)]) -> Option<ChanKey> {
+        self.rebound(k, n.clone()).or_else(|| renamed.iter().find(|(r, _)| Some(r) == n.as_ref()).map(|(_, k)| *k))
     }
 
     /// Where a channel key named `n` before the channel lists changed is now: the same key while it still names that
@@ -492,7 +499,7 @@ impl Doc {
     /// The comment `c` with its channel key(s) found again by `names` ([`Doc::rebound`]), else through `renamed`;
     /// `None` when a channel is gone.
     fn rebound_comment(&self, c: &Comment, [a, b]: &[Option<String>; 2], renamed: &[(String, ChanKey)]) -> Option<Comment> {
-        let find = |k: ChanKey, n: &Option<String>| self.rebound(k, n.clone()).or_else(|| renamed.iter().find(|(r, _)| Some(r) == n.as_ref()).map(|(_, k)| *k));
+        let find = |k: ChanKey, n: &Option<String>| self.rebound_renamed(k, n, renamed);
         let mut c = c.clone();
         match &mut c.kind {
             CommentKind::Level { chan, .. } => *chan = find(*chan, a)?,
@@ -574,7 +581,7 @@ impl Doc {
                 Some(c)
             })
             .collect();
-        self.rebind_hviz(hnames, true);
+        self.rebind_hviz(hnames, true, &[]);
         self.comment_hot = None;
         true
     }

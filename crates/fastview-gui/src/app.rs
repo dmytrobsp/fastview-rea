@@ -3586,11 +3586,11 @@ impl App {
         d.loose_defs = s.loose_defs;
         d.def_order = s.def_order;
         d.put_lane_view_state(&view);
-        // The channel lists were swapped: a horizontal visor goes back to its channel by name, or is "never placed";
-        // a level / area comment goes back to its channel(s) by name, else to the channel at its old place when the
-        // restore only renamed that one (a rename is no undo step), or is dropped.
-        d.rebind_hviz(hviz_names, false);
+        // The channel lists were swapped: a horizontal visor goes back to its channel by name, else to the channel at
+        // its old place when the restore only renamed that one (a rename is no undo step), or is "never placed"; a
+        // level / area comment the same way, or is dropped.
         let renamed = d.renamed_since(&keys_before);
+        d.rebind_hviz(hviz_names, false, &renamed);
         let dropped = d.rebind_comments(comment_names, &renamed);
         d.put_back_comments(back);
         d.sel_anchor = None;
