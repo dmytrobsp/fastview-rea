@@ -4736,13 +4736,15 @@ mod tests {
         }
     }
 
-    /// Every diagram page as printed (the integer print scale `s`, the screen's system dpi read on purpose): its
-    /// pixels' hash per (system dpi, sheet dpi, preview, page). Made on the milestone tip before the display scaling
-    /// (#155): the screen arm's `ds` never reaches a page (golden table below; `FV_GOLDEN=1` prints it).
+    /// Every diagram page as printed (the integer print scale `s`): its pixels' hash per (system dpi, sheet dpi,
+    /// preview, page). Made on the milestone tip before the display scaling (#155): the screen arm's `ds` never reaches
+    /// a page (golden table below; `FV_GOLDEN=1` prints it). The panes are as wide as the system dpi makes them on
+    /// screen. Since #370 a page does not depend on the system dpi: every page at 120 / 158 / 192 dpi is its 96 dpi
+    /// twin ([`assert_twins`]).
     ///
     /// `rich`: three channels are flagged on every diagram, a Rx and a differential pair are drawn, the readout tables
     /// are on, so the loci, legends, tables, phasors, bars and swatches are all printed; the sheets give the print
-    /// scale s = 1, 2, 3, 6 (96 / 192 / 300 / 600 dpi at a 96 dpi system) and s = 2 at 158 dpi (400).
+    /// scale s = 1, 2, 3, 6 (96 / 192 / 300 / 600 dpi) and, at a 158 dpi system, s = 3 (300).
     fn page_hashes(rich: bool) -> Vec<(u32, u32, bool, usize, u64)> {
         use crate::printout::{Device, PageKind, PageSetup};
         let fonts = crate::app_fonts();
@@ -4767,11 +4769,12 @@ mod tests {
             }
             app.view_width = 1700.0;
             app.view_rects = None;
-            app.pane_canvas.push((PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0))));
-            app.pane_canvas.push((PaneId::FREQUENCY, Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 360.0))));
+            let k = crate::dpi::k();
+            app.pane_canvas.push((PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0) * k)));
+            app.pane_canvas.push((PaneId::FREQUENCY, Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 360.0) * k)));
             let setup = PageSetup::default();
             let sheets: &[(u32, bool)] = if rich {
-                if dpi == 96 { &[(96, false), (192, false), (300, false), (600, false)] } else { &[(400, false)] }
+                if dpi == 96 { &[(96, false), (192, false), (300, false), (600, false)] } else { &[(300, false)] }
             } else if dpi <= 120 { &[(110, true), (150, false), (300, false)] } else { &[(110, true), (150, false)] };
             for &(sheet, preview) in sheets {
                 let job = app.print_job(0, Device::sheet(&setup, sheet as f32), setup);
@@ -4797,7 +4800,7 @@ mod tests {
     /// (The vector pages, the second, changed in 0.9.0: with no channel the values table's lone top rule is gone. The
     /// circle and differential pages at 300 dpi changed in diff-pan by one grey level on a few dozen text pixels: the edge
     /// labels and the scale's value are laid out to be measured before they are painted; their texts and places are
-    /// unchanged.)
+    /// unchanged. In 0.10.0, #370, the pages at 120 / 158 / 192 dpi were re-made: each is now its 96 dpi twin.)
     #[test]
     fn the_printed_diagram_pages_are_unchanged() {
         let got = page_hashes(false);
@@ -4807,10 +4810,22 @@ mod tests {
             }
         }
         assert_eq!(got, GOLDEN_PAGES);
+        assert_twins(&got);
+    }
+
+    /// #370: every page printed at another system dpi is the same as at 96 dpi (same sheet, preview and page).
+    fn assert_twins(got: &[(u32, u32, bool, usize, u64)]) {
+        let mut twins = 0;
+        for &(dpi, sheet, preview, i, h) in got.iter().filter(|g| g.0 != 96) {
+            let base = got.iter().find(|g| (g.0, g.1, g.2, g.3) == (96, sheet, preview, i)).expect("a 96 dpi twin");
+            assert_eq!(h, base.4, "page {i} on a {sheet} dpi sheet (preview {preview}) at {dpi} dpi differs from 96 dpi");
+            twins += 1;
+        }
+        assert!(twins > 0);
     }
 
     /// The pages with every diagram filled (see `page_hashes`), made on the milestone tip d1703e4 (the circle and
-    /// differential pages at 192 to 600 dpi re-made in diff-pan: one grey level on a few dozen text pixels, as above).
+    /// differential pages at 192 to 600 dpi re-made in diff-pan: one grey level on a few dozen text pixels, as above; in 0.10.0, #370, the 158 dpi rows moved to a 300 dpi sheet, the 96 dpi twins).
     #[test]
     fn the_printed_diagram_pages_with_content_are_unchanged() {
         let got = page_hashes(true);
@@ -4820,6 +4835,7 @@ mod tests {
             }
         }
         assert_eq!(got, GOLDEN_RICH);
+        assert_twins(&got);
     }
 
     const GOLDEN_RICH: &[(u32, u32, bool, usize, u64)] = &[
@@ -4839,10 +4855,10 @@ mod tests {
     (96, 600, false, 2, 14996351523674776401),
     (96, 600, false, 3, 15181586421665311498),
     (96, 600, false, 4, 16334221566575265544),
-    (158, 400, false, 1, 4562990704254325330),
-    (158, 400, false, 2, 7217384213455932607),
-    (158, 400, false, 3, 4569232787436042225),
-    (158, 400, false, 4, 13138606449490565817),
+    (158, 300, false, 1, 9952439852995747245),
+    (158, 300, false, 2, 3259681560426736126),
+    (158, 300, false, 3, 16405474996926587483),
+    (158, 300, false, 4, 9270370342290499635),
     ];
 
     const GOLDEN_PAGES: &[(u32, u32, bool, usize, u64)] = &[
@@ -4860,32 +4876,32 @@ mod tests {
     (96, 300, false, 4, 13120135967502545371),
     (120, 110, true, 1, 6249004196838408498),
     (120, 110, true, 2, 11535502309521546083),
-    (120, 110, true, 3, 4488659102842508771),
-    (120, 110, true, 4, 4396609721068465491),
+    (120, 110, true, 3, 8651213763621141187),
+    (120, 110, true, 4, 17211578997050649264),
     (120, 150, false, 1, 2090805391101425069),
     (120, 150, false, 2, 17357797001796820817),
-    (120, 150, false, 3, 12350175739584465911),
-    (120, 150, false, 4, 6556104952280707857),
+    (120, 150, false, 3, 15176202087960519957),
+    (120, 150, false, 4, 1181439644249389048),
     (120, 300, false, 1, 6027757247220426794),
-    (120, 300, false, 2, 9123301725521719791),
-    (120, 300, false, 3, 15986242613335429866),
-    (120, 300, false, 4, 5698552642939438380),
+    (120, 300, false, 2, 13603460489670233203),
+    (120, 300, false, 3, 9977956597857596794),
+    (120, 300, false, 4, 13120135967502545371),
     (158, 110, true, 1, 6249004196838408498),
     (158, 110, true, 2, 11535502309521546083),
-    (158, 110, true, 3, 17389733271138544078),
-    (158, 110, true, 4, 16483149312819585738),
+    (158, 110, true, 3, 8651213763621141187),
+    (158, 110, true, 4, 17211578997050649264),
     (158, 150, false, 1, 2090805391101425069),
     (158, 150, false, 2, 17357797001796820817),
-    (158, 150, false, 3, 16026478079681349114),
-    (158, 150, false, 4, 11713874556046134036),
+    (158, 150, false, 3, 15176202087960519957),
+    (158, 150, false, 4, 1181439644249389048),
     (192, 110, true, 1, 6249004196838408498),
     (192, 110, true, 2, 11535502309521546083),
-    (192, 110, true, 3, 1936962708224591041),
-    (192, 110, true, 4, 835544910969424254),
+    (192, 110, true, 3, 8651213763621141187),
+    (192, 110, true, 4, 17211578997050649264),
     (192, 150, false, 1, 2090805391101425069),
     (192, 150, false, 2, 17357797001796820817),
-    (192, 150, false, 3, 10468534494347102623),
-    (192, 150, false, 4, 16875072632034385326),
+    (192, 150, false, 3, 15176202087960519957),
+    (192, 150, false, 4, 1181439644249389048),
     ];
 
     /// A region whose rings are all degenerate has no fill to send: no empty polygon on the page.

@@ -204,3 +204,7 @@ The revised design was approved («Затверджую, починай»).
   settings): when on, the page is printed as before this decision (item 35 = 100 %, the automatic panel width, the
   lanes' heights without their per-lane factors — the view's vertical and time scales stay — and 25 px per sample). The diagram pages are not affected (item 35 does not
   scale them).
+- 2026-12-21, milestone 0.10.0 (#370), **replacing the non-goal about diagram printing**: the diagram pages do not depend
+  on the display scale either. Their scale is ⌊printer dpi / 96⌋ and they are painted at display scale 100 % (the
+  plane's cell is 96 · s / 5 printer pixels at every display scale); at scale 1 the circle and differential pages'
+  splitter strip is as wide as the live pane at 100 %. A page printed at 100 % is unchanged.
