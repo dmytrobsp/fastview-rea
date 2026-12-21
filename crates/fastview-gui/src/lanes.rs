@@ -1438,6 +1438,8 @@ enum Act {
     SetH(usize, ChanKey, f64),
     Drag(VizDrag),
     EndDrag,
+    /// A drag whose record was closed ends at the release without being applied to any record.
+    DropGoneDrag,
     SetFirst(usize),
     /// The horizontal bar's position as the wheel left it: the first sample, the samples shown and the record's with it.
     SetHPos(Option<(usize, usize, usize, usize, i64)>),
@@ -1953,7 +1955,12 @@ impl App {
             actions.push(Act::PanelEnd);
         }
         // The same for the other pointer drags: only the view of the document that started one follows it.
-        let own = self.drag_doc.is_none_or(|s| s == doc.serial || gone(s));
+        let own = self.drag_doc.is_none_or(|s| s == doc.serial);
+        // A drag whose record was closed is never applied (not to the record this view shows either): it ends at the
+        // release.
+        if self.drag_doc.is_some_and(gone) && !primary_down && (self.vizir_drag.is_some() || self.comment_drag.is_some() || self.merge_drag.is_some() || matches!(self.rect_zoom, RectZoom::Dragging { .. })) {
+            actions.push(Act::DropGoneDrag);
+        }
         if let Some(lr) = self.lane_resize.as_ref().filter(|lr| lr.doc == doc.serial) {
             match ui.input(|i| i.pointer.interact_pos()).filter(|_| primary_down) {
                 // Nothing changes until the pointer has moved past the slack (a click is no drag).
@@ -2171,7 +2178,7 @@ impl App {
             let p = &i.pointer;
             (p.primary_down(), p.secondary_down(), p.press_origin(), p.latest_pos(), p.primary_released(), i.time, p.delta() != Vec2::ZERO, i.key_pressed(egui::Key::Escape))
         });
-        if self.stats_drag_arm.is_some() && !own {
+        if self.stats_drag_arm.is_some() && !(own || self.drag_doc.is_some_and(gone)) {
             // Armed in another tab group's view: that view's.
         } else if !l_down || r_down || esc || egui::DragAndDrop::has_any_payload(&ctx) {
             // A release that comes after the 200 ms with the button held
@@ -2465,6 +2472,13 @@ impl App {
                     self.drag_doc = Some(d.serial);
                 }
                 Act::EndDrag => self.vizir_drag = None,
+                Act::DropGoneDrag => {
+                    self.vizir_drag = None;
+                    self.comment_drag = None;
+                    self.merge_drag = None;
+                    self.rect_zoom = RectZoom::Off;
+                    self.drag_doc = None;
+                }
                 Act::SetFirst(v) => d.first = v.min(hmax_c),
                 Act::SetHPos(k) => d.hscroll_pos = k,
                 Act::SetVScroll(v) => {
@@ -7648,8 +7662,9 @@ ASCII
         assert!(!shown(&h), "and the first one's does not come back");
     }
 
-    /// #396: a drag whose document is gone (closed mid-drag) ends at the release, not before: the view of another
-    /// record does not take it up, and nothing is left waiting.
+    /// #396: a drag whose document is gone (closed mid-drag) ends at the release, not before, and is never applied: the
+    /// record that stays open is unchanged by the zoom rectangle, visor, comment and pasted-lane drags, and nothing is
+    /// left waiting.
     #[test]
     fn a_drag_whose_document_was_closed_ends_at_the_release() {
         crate::dpi::set(96);
@@ -7659,19 +7674,33 @@ ASCII
         let at = Pos2::new(600.0, h.row(0).y);
         let press = egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() };
         let release = egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() };
+        h.app.active_doc_mut().unwrap().comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Moment { pos: 30 }));
+        let y0 = h.row(0).y;
+        let state = |h: &Harness| {
+            let d = h.doc();
+            format!("{:?} {} {} {:?} {:?} {:?} {} {:?}", d.chans.iter().map(|c| c.window).collect::<Vec<_>>(), d.main_cursor, d.aux_cursor, d.v_shown, d.hviz, d.comments.iter().map(|c| format!("{:?}", c.kind)).collect::<Vec<_>>(), d.merge_offset, d.comment_hot)
+        };
         let drag_state = |h: &mut Harness| {
             h.app.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone });
             h.app.panel_resize = Some(crate::lanesize::PanelResize { start_x: 0.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone });
-            h.app.rect_zoom = RectZoom::Dragging { chan: 0, x: 10.0, y0: 10.0, y1: 20.0 };
+            h.app.rect_zoom = RectZoom::Dragging { chan: 0, x: 400.0, y0: y0 - 20.0, y1: y0 + 20.0 };
+            h.app.vizir_drag = Some(VizDrag::V(0));
+            h.app.comment_drag = Some((0, 0));
+            h.app.merge_drag = Some((at.x, 0.0));
             h.app.drag_doc = Some(gone);
         };
         // Held: the drag waits (no other view ends it while the button is down).
         h.frame(vec![egui::Event::PointerMoved(at), press]);
+        let before = state(&h);
         drag_state(&mut h);
         h.frame(vec![egui::Event::PointerMoved(at + Vec2::new(0.0, 4.0))]);
         assert!(h.app.lane_resize.is_some() && h.app.panel_resize.is_some(), "held: still under way");
+        h.frame(vec![egui::Event::PointerMoved(at + Vec2::new(60.0, 4.0))]);
+        assert_eq!(state(&h), before, "held: nothing applied to the open record");
         h.frame(vec![release]);
         h.frame(vec![]);
+        assert_eq!(state(&h), before, "released: the closed record's drags are not applied to the open one");
+        assert!(h.app.vizir_drag.is_none() && h.app.comment_drag.is_none() && h.app.merge_drag.is_none(), "every drag ended");
         assert!(h.app.lane_resize.is_none(), "the lane grip ended at the release");
         assert!(h.app.panel_resize.is_none(), "the panel grip ended at the release");
         assert_eq!(h.app.rect_zoom, RectZoom::Off, "the zoom rectangle ended at the release");
