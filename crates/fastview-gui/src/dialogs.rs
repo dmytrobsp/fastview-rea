@@ -85,7 +85,7 @@ pub fn attention_dim(elapsed: f64) -> Option<bool> {
     if !(0.0..f64::from(2 * n) * step).contains(&elapsed) {
         return None;
     }
-    Some((elapsed / step) as u32 % 2 == 0)
+    Some(((elapsed / step) as u32).is_multiple_of(2))
 }
 
 /// The caption is grey now for the attention; while it lasts, the next pass is asked for at the next change.
