@@ -360,4 +360,6 @@ go; unit 6 last.
   whether a drag snaps when the drag starts. So while the main window touches a screen edge (maximised, or its
   client's left, right or top edge within 150 px, grown with its scale, of its monitor's), an outside window's
   title bar drag runs without Windows' snap: its maximise box is taken away at the press (it greys out during the
-  drag) and given back when the move loop returns. Otherwise the drag snaps as before; Win+arrows always snap.
+  drag) and given back when the move loop returns. Otherwise the drag snaps as before; Win+arrows always snap. On
+  several monitors, the main window's own monitor edges decide (each client edge against the monitor at that edge),
+  for drags on any monitor.

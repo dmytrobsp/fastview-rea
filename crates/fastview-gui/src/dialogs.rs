@@ -2197,12 +2197,15 @@ mod combo_tests {
         }
         assert_eq!(caption(0.5, false).0, TEXT, "active without the call");
         assert_eq!(caption(1.0, true).0, off_ink(), "grey at once");
-        let (ink, delay) = caption(1.03, false);
-        assert_eq!(ink, off_ink());
-        assert!(delay.is_some_and(|d| d <= std::time::Duration::from_millis(41)), "the next turn asked for: {delay:?}");
+        assert_eq!(caption(1.03, false).0, off_ink());
         assert_eq!(caption(1.1, false).0, TEXT);
-        assert_eq!(caption(1.15, false).0, off_ink());
-        assert_eq!(caption(1.6, false).0, TEXT, "over");
+        // The next turn is asked for by the attention itself (the call's own repaint is used up by now).
+        let (ink, delay) = caption(1.15, false);
+        assert_eq!(ink, off_ink());
+        assert!(delay.is_some_and(|d| d > std::time::Duration::ZERO && d <= std::time::Duration::from_millis(60)), "the next turn asked for: {delay:?}");
+        let (ink, delay) = caption(1.6, false);
+        assert_eq!(ink, TEXT, "over");
+        assert_eq!(delay, Some(std::time::Duration::MAX), "over: nothing more asked for");
     }
 
     /// A dialog moves by its caption only: a drag on the caption moves it

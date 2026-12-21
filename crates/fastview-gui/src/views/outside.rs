@@ -474,15 +474,17 @@ pub const SNAP_MARGIN: f32 = 150.0;
 /// Whether Windows' snap is left out of an outside window's drag starting now (#432): while the main window touches
 /// a screen edge its edge markers lie in Windows' snap zone, and both previews would show at once. The main window
 /// touches one when it is maximised, or when its client (`client`, screen pixels) has its left, right or top edge
-/// within [`SNAP_MARGIN`] × `scale` of the same edge of its monitor (`monitor`, screen pixels; the foot has no snap
-/// zone). A minimised main window shows no markers: snap stays. Windows decides whether a drag snaps when the move
-/// loop starts, so this holds for the whole drag; Win+arrows snap as always.
-pub fn snap_off(client: egui::Rect, monitor: egui::Rect, maximised: bool, minimised: bool, scale: f32) -> bool {
+/// within [`SNAP_MARGIN`] × `scale` of the same edge of the monitor at that edge (`monitor_at` the middle of the
+/// edge: a main window across two monitors is judged at each edge by the monitor there; screen pixels; the foot has
+/// no snap zone). A minimised main window shows no markers: snap stays. Windows decides whether a drag snaps when
+/// the move loop starts, so this holds for the whole drag, on whichever monitor it goes; Win+arrows snap as always.
+pub fn snap_off(client: egui::Rect, monitor_at: impl Fn(egui::Pos2) -> egui::Rect, maximised: bool, minimised: bool, scale: f32) -> bool {
     if minimised {
         return false;
     }
     let m = SNAP_MARGIN * scale;
-    maximised || (client.left() - monitor.left()).abs() < m || (monitor.right() - client.right()).abs() < m || (client.top() - monitor.top()).abs() < m
+    let (left, right, top) = (monitor_at(client.left_center()), monitor_at(client.right_center()), monitor_at(client.center_top()));
+    maximised || (client.left() - left.left()).abs() < m || (right.right() - client.right()).abs() < m || (client.top() - top.top()).abs() < m
 }
 
 /// A caption drag (or a tab pulled out) whose pointer `p` (main window's points) has left the main window's client
@@ -2036,7 +2038,7 @@ mod win {
 
     /// [`super::snap_off`] for the main window as it is now (its client and monitor in screen pixels, its scale).
     fn snap_off_now() -> bool {
-        use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+        use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
         let main = main();
         if main.is_null() {
             return false;
@@ -2047,13 +2049,18 @@ mod win {
             wm::GetClientRect(main, &mut c);
             let o = origin();
             let client = egui::Rect::from_min_size(o, egui::vec2((c.right - c.left) as f32, (c.bottom - c.top) as f32));
-            let mut mi: MONITORINFO = std::mem::zeroed();
-            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-            if GetMonitorInfoW(MonitorFromWindow(main, MONITOR_DEFAULTTONEAREST), &mut mi) == 0 {
-                return false;
-            }
+            // The monitor at a point of an edge (the nearest one); none known: nothing counts as near.
+            let monitor_at = |p: egui::Pos2| {
+                let mut mi: MONITORINFO = std::mem::zeroed();
+                mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                let at = windows_sys::Win32::Foundation::POINT { x: p.x.round() as i32, y: p.y.round() as i32 };
+                if GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mut mi) == 0 {
+                    return egui::Rect::EVERYTHING;
+                }
+                rect_of(&mi.rcMonitor)
+            };
             let scale = windows_sys::Win32::UI::HiDpi::GetDpiForWindow(main).max(96) as f32 / 96.0;
-            super::snap_off(client, rect_of(&mi.rcMonitor), wm::IsZoomed(main) != 0, wm::IsIconic(main) != 0, scale)
+            super::snap_off(client, monitor_at, wm::IsZoomed(main) != 0, wm::IsIconic(main) != 0, scale)
         }
     }
 
@@ -2572,29 +2579,39 @@ mod tests {
     #[test]
     fn windows_snap_is_off_for_a_drag_while_the_main_window_touches_a_screen_edge() {
         let mon = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1920.0, 1080.0));
+        let one = |_: Pos2| mon;
         let at = |l: f32, t: f32, r: f32, b: f32| Rect::from_min_max(Pos2::new(l, t), Pos2::new(r, b));
         let away = at(300.0, 200.0, 1500.0, 900.0);
-        assert!(snap_off(at(0.0, 23.0, 1920.0, 1032.0), mon, true, false, 1.0), "maximised");
+        assert!(snap_off(at(0.0, 23.0, 1920.0, 1032.0), one, true, false, 1.0), "maximised");
         // Maximised counts as touching whatever the geometry says (here beside wide taskbars on three sides).
         let framed = at(200.0, 160.0, 1720.0, 1040.0);
-        assert!(!snap_off(framed, mon, false, false, 1.0));
-        assert!(snap_off(framed, mon, true, false, 1.0), "maximised");
-        assert!(!snap_off(away, mon, false, false, 1.0), "away from the edges: Windows' snap as always");
-        assert!(snap_off(at(8.0, 200.0, 1000.0, 900.0), mon, false, false, 1.0), "flush left");
-        assert!(snap_off(at(800.0, 200.0, 1912.0, 900.0), mon, false, false, 1.0), "flush right");
-        assert!(snap_off(at(300.0, 31.0, 1500.0, 900.0), mon, false, false, 1.0), "at the top");
-        assert!(snap_off(at(-40.0, 200.0, 1000.0, 900.0), mon, false, false, 1.0), "a little beyond the left edge");
-        assert!(!snap_off(at(-700.0, 200.0, 1000.0, 900.0), mon, false, false, 1.0), "far beyond it: its marker is off the screen");
-        assert!(!snap_off(at(300.0, 200.0, 1500.0, 1040.0), mon, false, false, 1.0), "only its foot near the taskbar");
-        assert!(!snap_off(at(0.0, 0.0, 1920.0, 1032.0), mon, true, true, 1.0), "minimised: no markers");
+        assert!(!snap_off(framed, one, false, false, 1.0));
+        assert!(snap_off(framed, one, true, false, 1.0), "maximised");
+        assert!(!snap_off(away, one, false, false, 1.0), "away from the edges: Windows' snap as always");
+        assert!(snap_off(at(8.0, 200.0, 1000.0, 900.0), one, false, false, 1.0), "flush left");
+        assert!(snap_off(at(800.0, 200.0, 1912.0, 900.0), one, false, false, 1.0), "flush right");
+        assert!(snap_off(at(300.0, 31.0, 1500.0, 900.0), one, false, false, 1.0), "at the top");
+        assert!(snap_off(at(-40.0, 200.0, 1000.0, 900.0), one, false, false, 1.0), "a little beyond the left edge");
+        assert!(!snap_off(at(-700.0, 200.0, 1000.0, 900.0), one, false, false, 1.0), "far beyond it: its marker is off the screen");
+        assert!(!snap_off(at(300.0, 200.0, 1500.0, 1040.0), one, false, false, 1.0), "only its foot near the taskbar");
+        assert!(!snap_off(at(0.0, 0.0, 1920.0, 1032.0), one, true, true, 1.0), "minimised: no markers");
         // The margin grows with the main window's scale: 200 px in is outside it at 100 %, inside it at 150 %.
         let in200 = at(200.0, 200.0, 1500.0, 900.0);
-        assert!(!snap_off(in200, mon, false, false, 1.0));
-        assert!(snap_off(in200, mon, false, false, 1.5));
+        assert!(!snap_off(in200, one, false, false, 1.0));
+        assert!(snap_off(in200, one, false, false, 1.5));
         // A second monitor to the right: its own edges count.
         let mon2 = Rect::from_min_max(Pos2::new(1920.0, 0.0), Pos2::new(3840.0, 1080.0));
-        assert!(snap_off(at(1930.0, 300.0, 3000.0, 900.0), mon2, false, false, 1.0));
-        assert!(!snap_off(at(2300.0, 300.0, 3400.0, 900.0), mon2, false, false, 1.0));
+        let one2 = |_: Pos2| mon2;
+        assert!(snap_off(at(1930.0, 300.0, 3000.0, 900.0), one2, false, false, 1.0));
+        assert!(!snap_off(at(2300.0, 300.0, 3400.0, 900.0), one2, false, false, 1.0));
+        // A main window across two monitors (a narrow second one to the right): each edge is judged by the monitor
+        // at it — its right edge near the second monitor's right edge counts, though most of it is on the first.
+        let narrow = Rect::from_min_max(Pos2::new(1920.0, 0.0), Pos2::new(2880.0, 1080.0));
+        let two = |p: Pos2| if p.x < 1920.0 { mon } else { narrow };
+        let across = at(500.0, 300.0, 2850.0, 900.0);
+        assert!(snap_off(across, two, false, false, 1.0), "the right edge, on the second monitor");
+        assert!(!snap_off(across, one, false, false, 1.0), "judged by the first monitor alone it would not count");
+        assert!(!snap_off(at(500.0, 300.0, 2600.0, 900.0), two, false, false, 1.0), "away from both monitors' edges");
     }
 
     /// #433: a button pressed on a disabled outside window (the system's WM_SETCURSOR with HTERROR and a button-down
