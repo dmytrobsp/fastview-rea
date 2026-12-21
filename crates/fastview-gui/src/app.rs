@@ -953,6 +953,10 @@ pub struct Doc {
     /// sample); `None` until the view first lays out (initial = stored
     /// `View/XScale`, else twice the fit scale at 25 px a sample).
     pub xscale: Option<f64>,
+    /// The channel panel's width as the mouse set it, at 100 % (`View/PanelWidth` of this document's settings, read
+    /// with them; [`Doc::set_panel_w`] writes it back); `None`: the content's width. Each tab group draws and drags its
+    /// own document's width (#456).
+    pub panel_w: Option<f32>,
     /// Vertical scroll offset of the lanes (≤ 0).
     pub vscroll: f32,
     /// Where the vertical bar's last command put its position and the offset that left (a command sets the position to
@@ -1120,6 +1124,7 @@ impl Doc {
             first: 0,
             hscroll_pos: None,
             xscale: None,
+            panel_w: None,
             vscroll: 0.0,
             vbar_pos: None,
             diff_band: true,
@@ -2076,9 +2081,6 @@ pub struct App {
     pub vizir_drag: Option<crate::lanes::VizDrag>,
     /// Analog lane height `View/YAnalogSize` (global, persisted).
     pub y_analog: f32,
-    /// The channel panel's width as the mouse set it, at 100 % (`View/PanelWidth`, per document like the other `View`
-    /// keys); `None`: the content's width.
-    pub panel_w: Option<f32>,
     /// A lane-height drag and a panel-width drag under way (`lanesize`).
     pub lane_resize: Option<crate::lanesize::LaneResize>,
     pub panel_resize: Option<crate::lanesize::PanelResize>,
@@ -2476,7 +2478,6 @@ impl App {
             level_edit: None,
             vizir_drag: None,
             y_analog: crate::oscgeom::Y_ANALOG_DEFAULT,
-            panel_w: None,
             lane_resize: None,
             panel_resize: None,
             last_grip: None,
@@ -3672,7 +3673,7 @@ impl App {
             UndoStep::View(v) => {
                 match &v {
                     crate::lanesize::ViewStep::Lanes { before, after } => d.put_lane_view_state(if back { before } else { after }),
-                    crate::lanesize::ViewStep::Panel { before, after } => self.panel_w = if back { *before } else { *after },
+                    crate::lanesize::ViewStep::Panel { before, after } => d.set_panel_w(if back { *before } else { *after }),
                 }
                 UndoStep::View(v)
             }

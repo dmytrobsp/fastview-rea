@@ -70,8 +70,6 @@ pub struct ViewSnap {
     pub y_analog: i32,
     pub ruler: i32,
     pub grid: bool,
-    /// `View/PanelWidth` (ours): the channel panel's width at 100 %, set by dragging its edge; absent = automatic.
-    pub panel_w: Option<i32>,
 }
 
 /// `Codepage`: the loader stores its guess — 1
@@ -180,6 +178,15 @@ fn read_view_extras(sec: &SetNode) -> (Option<f32>, Option<egui::Color32>, Optio
     (height, name, order)
 }
 
+/// `View/PanelWidth` (ours): the channel panel's width at 100 %, a whole number, set by dragging the panel's edge;
+/// absent = automatic.
+const KEY_PANEL_WIDTH: &str = "PanelWidth";
+
+/// The panel width a document's settings hold ([`KEY_PANEL_WIDTH`]).
+fn stored_panel_w(t: &SetTree) -> Option<i32> {
+    t.section("View").and_then(|s| s.attrs.get(KEY_PANEL_WIDTH)).map(|w| recset::wtoi(w)).filter(|w| *w > 0)
+}
+
 /// Formula channels (the calculation manager holds only these;
 /// merged and pending channels carry no formula).
 pub(crate) fn is_formula(c: &crate::app::Computed) -> bool {
@@ -254,6 +261,23 @@ pub fn save_target(p: std::path::PathBuf, exts: &[&str], chosen: Option<usize>) 
 }
 
 impl Doc {
+    /// Set the channel panel's width (`None`: automatic) and write it into the document's settings as a whole number;
+    /// the document is marked modified when the stored number changes.
+    pub fn set_panel_w(&mut self, w: Option<f32>) {
+        self.panel_w = w;
+        let now = w.map(|w| w.round() as i32);
+        if now != stored_panel_w(&self.set.tree) {
+            let v = self.set.tree.section_mut("View");
+            match now {
+                Some(w) => v.set_int(KEY_PANEL_WIDTH, w),
+                None => {
+                    v.attrs.remove(KEY_PANEL_WIDTH);
+                }
+            }
+            self.set.modified = true;
+        }
+    }
+
     /// The section key of file channel `i` (analog, then digital).
     pub(crate) fn file_key(&self, i: usize) -> String {
         if let Some(k) = self.set.keys.get(i) {
@@ -922,6 +946,7 @@ impl Doc {
         // Oscillogram: the rate, then the formula channels are dropped, then
         // the stored code page wins over the guess.
         let osc = d.set.tree.section("Oscillogram").cloned().unwrap_or_default();
+        d.panel_w = stored_panel_w(&d.set.tree).map(|w| w as f32);
         // Into the record's sample rate only: nothing retimed, the
         // frequency track not rebuilt.
         d.osc.rate_r = f64::from(osc.get_int("DiscretisationFrequensy", d.osc.rate_r as i32));
@@ -1339,7 +1364,6 @@ impl App {
             y_analog: self.y_analog.round() as i32,
             ruler: i32::from(crate::persist::ruler_state(self.time_unit)),
             grid: self.show_grid,
-            panel_w: self.panel_w.map(|w| w.round() as i32),
         }
     }
 
@@ -1365,7 +1389,6 @@ impl App {
         self.y_analog = s.y_analog as f32;
         self.time_unit = crate::persist::time_unit(s.ruler.clamp(0, 255) as u8).unwrap_or(TimeUnit::Milli);
         self.show_grid = s.grid;
-        self.panel_w = s.panel_w.map(|w| w as f32);
     }
 
     fn read_view_snap(d: &Doc) -> ViewSnap {
@@ -1379,7 +1402,6 @@ impl App {
             y_analog: v.y_analog,
             ruler: v.ruler_state,
             grid: v.sells,
-            panel_w: t.section("View").and_then(|s| s.attrs.get("PanelWidth")).map(|w| recset::wtoi(w)).filter(|w| *w > 0),
         }
     }
 
@@ -1418,14 +1440,6 @@ impl App {
                     }
                     if now.grid != old.grid {
                         v.set_bool("Sells", now.grid);
-                    }
-                    if now.panel_w != old.panel_w {
-                        match now.panel_w {
-                            Some(w) => v.set_int("PanelWidth", w),
-                            None => {
-                                v.attrs.remove("PanelWidth");
-                            }
-                        }
                     }
                     self.docs[ai].set.modified = true;
                     self.setfile.sync = Some((ai, now));
@@ -2610,19 +2624,20 @@ mod tests {
         let mut app = App::new();
         let di = open(&mut app, &cfg);
         app.track_settings();
-        assert_eq!(app.panel_w, None, "a record without the key has the automatic width");
-        app.panel_w = Some(333.0);
-        app.track_settings();
+        assert_eq!(app.docs[di].panel_w, None, "a record without the key has the automatic width");
+        app.docs[di].set_panel_w(Some(333.2));
         assert!(app.docs[di].set.modified, "the width marks the document");
         assert!(app.save_active());
         let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
         assert!(text.contains("PanelWidth=\"333\""), "{text}");
+        // A change below the stored whole number leaves the document unmodified.
+        app.docs[di].set_panel_w(Some(333.4));
+        assert!(!app.docs[di].set.modified, "the same stored width");
         let mut back = App::new();
-        let _ = open(&mut back, &cfg);
-        back.track_settings();
-        assert_eq!(back.panel_w, Some(333.0));
-        back.panel_w = None;
-        back.track_settings();
+        let bi = open(&mut back, &cfg);
+        assert_eq!(back.docs[bi].panel_w, Some(333.0), "read with the record's settings, before any activation");
+        back.docs[bi].set_panel_w(None);
+        assert!(back.docs[bi].set.modified);
         assert!(back.save_active());
         let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
         assert!(!text.contains("PanelWidth"), "{text}");

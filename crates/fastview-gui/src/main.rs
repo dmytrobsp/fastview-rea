@@ -7235,12 +7235,12 @@ mod window_tests {
             assert!(dragged.0.is_some() && dragged.0 == dragged.1, "{case}: both selected lanes took the height");
             let edge = Pos2::new(client.left() + w.app.view_left - 1.0, client.top() + 20.0);
             w.press(Primary, edge, edge + Vec2::new(40.0, 0.0));
-            let panel = w.app.panel_w;
+            let panel = w.app.docs[a].panel_w;
             assert!(panel.is_some(), "{case}: the panel was dragged");
             assert_eq!((w.app.docs[a].undo.len(), w.app.docs[o].undo.len()), (2, 0), "{case}: two steps, in the active document");
             w.held = egui::Modifiers::CTRL;
             w.key(egui::Key::Z);
-            assert_eq!(w.app.panel_w, None, "{case}: the panel's width undone");
+            assert_eq!(w.app.docs[a].panel_w, None, "{case}: the panel's width undone");
             w.key(egui::Key::Z);
             assert_eq!((w.app.docs[a].chans[0].height, w.app.docs[a].chans[1].height), (None, None), "{case}: the heights undone");
             w.key(egui::Key::Y);
@@ -7248,9 +7248,58 @@ mod window_tests {
             w.held = egui::Modifiers::NONE;
             w.idle(2);
             assert_eq!(w.app.active, Some(a), "{case}");
-            assert_eq!(((w.app.docs[a].chans[0].height, w.app.docs[a].chans[1].height), w.app.panel_w), (dragged, panel), "{case}: redone");
+            assert_eq!(((w.app.docs[a].chans[0].height, w.app.docs[a].chans[1].height), w.app.docs[a].panel_w), (dragged, panel), "{case}: redone");
             let other = &w.app.docs[o];
             assert!(other.chans.iter().all(|c| c.height.is_none()) && other.undo.is_empty() && other.redo.is_empty(), "{case}: the other document is untouched");
+        }
+    }
+
+    /// #456: two tab groups, the demo record in each: the panel width is each document's own. A drag of the panel's
+    /// edge in the active group widens its document's panel; the other group still draws its own (automatic) width, a
+    /// drag at that edge widens the other document's panel only, and each group keeps drawing its own document's
+    /// width whichever is active (the active group above and below). (Before, every group drew the active document's
+    /// width, so the other group's edge was not where its panel ended and a drag there started from the active
+    /// document's width.)
+    #[test]
+    fn each_tab_group_draws_and_drags_its_own_documents_panel_width() {
+        use egui::PointerButton::Primary;
+        for active_left in [false, true] {
+            let case = format!("active above {active_left}");
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Demo);
+            w.idle(2);
+            // One group above the other: each view is wide enough for a wider panel than the automatic one.
+            w.app.new_group_after(1, 0, false);
+            w.idle(3);
+            assert_eq!(w.app.group_count(), 2, "{case}");
+            let a = w.app.docs.iter().position(|d| d.mdi_group == usize::from(!active_left)).unwrap();
+            let o = 1 - a;
+            let mut client = [egui::Rect::NOTHING; 2];
+            let mut auto = [0.0; 2];
+            for i in [o, a] {
+                w.app.active = Some(i);
+                w.app.touch_front();
+                w.idle(3);
+                client[i] = w.app.view_rects.expect("the active group's view").1;
+                auto[i] = w.app.view_left;
+            }
+            let stored = |w: &Win, i: usize| w.app.docs[i].set.tree.section("View").and_then(|s| s.attrs.get("PanelWidth").cloned());
+            let edge = |i: usize, left: f32| Pos2::new(client[i].left() + left - 1.0, client[i].top() + 20.0);
+            w.press(Primary, edge(a, auto[a]), edge(a, auto[a]) + Vec2::new(40.0, 0.0));
+            assert_eq!(w.app.active, Some(a), "{case}");
+            assert_eq!(w.app.view_left, auto[a] + 40.0, "{case}: the active group's panel widened");
+            assert_eq!((stored(&w, a), stored(&w, o)), (Some(format!("{}", auto[a] + 40.0)), None), "{case}: in its own document only");
+            // The other group's edge is where its own (automatic) panel ends.
+            w.press(Primary, edge(o, auto[o]), edge(o, auto[o]) + Vec2::new(20.0, 0.0));
+            assert_eq!(w.app.active, Some(o), "{case}: the press activated the other group");
+            assert_eq!(w.app.view_left, auto[o] + 20.0, "{case}: the other group's panel widened from its own width");
+            assert_eq!((stored(&w, a), stored(&w, o)), (Some(format!("{}", auto[a] + 40.0)), Some(format!("{}", auto[o] + 20.0))), "{case}: each document keeps its own");
+            assert_eq!((w.app.docs[a].undo.len(), w.app.docs[o].undo.len()), (1, 1), "{case}: one undo step in each document");
+            // Back to the first group: its edge is at its own width again, and a drag there starts from it.
+            w.press(Primary, edge(a, auto[a] + 40.0), edge(a, auto[a] + 40.0) + Vec2::new(5.0, 0.0));
+            assert_eq!(w.app.active, Some(a), "{case}");
+            assert_eq!(w.app.view_left, auto[a] + 45.0, "{case}: the first group's edge was at its own width");
+            assert_eq!(stored(&w, o), Some(format!("{}", auto[o] + 20.0)), "{case}: the other document's width stays");
         }
     }
 

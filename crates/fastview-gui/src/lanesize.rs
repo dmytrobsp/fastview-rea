@@ -4,7 +4,7 @@
 //!   a drag change the lane's height factor live; with several lanes selected and the dragged one among them every
 //!   selected lane takes the same height; a group is one lane; a double click on the border gives the default height
 //!   back.
-//! - **Panel width**: a press on the panel's right edge and a drag change `View/PanelWidth` (100 % units) for all
+//! - **Panel width**: a press on the panel's right edge and a drag change `View/PanelWidth` (100 % units, the document's own) for all
 //!   lanes; a double click gives the automatic width back.
 //! - **Lane order**: the channels dragged by the header (as to combine them) and dropped near a lane border (not on a
 //!   lane's middle, which combines) move there; the insertion line shows where. The order is kept as a place number
@@ -68,7 +68,7 @@ pub struct PanelResize {
     pub press: Pos2,
     /// The document pressed in, as [`LaneResize::doc`].
     pub doc: u64,
-    /// The panel's width (`App::panel_w`) at the press: the release makes the drag one undo step from it (#394).
+    /// The panel's width (`Doc::panel_w`) at the press: the release makes the drag one undo step from it (#394).
     pub before: Option<f32>,
 }
 
@@ -184,7 +184,7 @@ pub struct LaneViewState {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ViewStep {
     Lanes { before: LaneViewState, after: LaneViewState },
-    /// The channel panel's width (`App::panel_w`).
+    /// The channel panel's width (`Doc::panel_w`).
     Panel { before: Option<f32>, after: Option<f32> },
 }
 
