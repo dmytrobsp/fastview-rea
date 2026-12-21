@@ -192,14 +192,26 @@ impl App {
         };
     }
 
-    /// Each frame: open the folder a command asked for (the template's).
+    /// Each frame: open the folder a command asked for (the template's). A test never starts the file manager (nothing
+    /// may appear on the screen): the request is kept in [`FOLDERS_OPENED`] for it to read.
     pub fn open_requested_folder(&mut self) {
         if let Some(dir) = self.open_folder.take() {
-            // The file manager, not the browser that `open_url` hands a file:// address to.
-            let (program, args) = folder_command(&dir);
-            let _ = std::process::Command::new(program).args(args).spawn();
+            #[cfg(test)]
+            FOLDERS_OPENED.with(|f| f.borrow_mut().push(dir));
+            #[cfg(not(test))]
+            {
+                // The file manager, not the browser that `open_url` hands a file:// address to.
+                let (program, args) = folder_command(&dir);
+                let _ = std::process::Command::new(program).args(args).spawn();
+            }
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The folders [`App::open_requested_folder`] was asked to open on this test thread (a test starts no file manager).
+    pub static FOLDERS_OPENED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(test)]
@@ -308,7 +320,11 @@ mod tests {
         assert!(langs.join("template").join("en.ftl").is_file());
         assert_eq!(app.open_folder.as_deref(), Some(langs.as_path()));
         assert_eq!(app.status, tr_args("language-template-written", &[("path", langs.display().to_string().into())]));
-        app.open_folder = None;
+        // The frame's opening: in a test only recorded, no file manager on the screen.
+        FOLDERS_OPENED.with(|f| f.borrow_mut().clear());
+        app.open_requested_folder();
+        assert!(app.open_folder.is_none());
+        assert_eq!(FOLDERS_OPENED.with(|f| f.borrow().clone()), vec![langs.clone()]);
         std::fs::write(dir.join("blocked"), "").unwrap();
         app.write_language_template_in(Some(dir.join("blocked")));
         assert!(app.open_folder.is_none());
