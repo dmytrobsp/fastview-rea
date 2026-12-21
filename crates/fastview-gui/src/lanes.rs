@@ -1186,6 +1186,16 @@ pub(crate) fn scroll_menu(ui: &mut egui::Ui, id: egui::Id, r: &egui::Response, r
     let Some((mut menu, at_click)) = ui.data(|d| d.get_temp::<(crate::popmenu::PopMenu, f32)>(menu_id)) else {
         return ScrollMenu { open: false, chosen: None };
     };
+    // A bar not drawn in the pass before this one (its record was behind another, or the bar was off) lost its menu:
+    // it does not come back with the record (#401).
+    let pass = ui.ctx().cumulative_pass_nr();
+    let seen_id = id.with("menu_seen");
+    let last = ui.data(|d| d.get_temp::<u64>(seen_id));
+    ui.data_mut(|d| d.insert_temp(seen_id, pass));
+    if last.is_some_and(|l| pass > l + 1) && menu.opened != Some(pass) {
+        ui.data_mut(|d| d.remove::<(crate::popmenu::PopMenu, f32)>(menu_id));
+        return ScrollMenu { open: false, chosen: None };
+    }
     use crate::popmenu::{Entry, Mark};
     let mut entries = Vec::new();
     for (k, name) in names.into_iter().enumerate() {
@@ -1194,7 +1204,7 @@ pub(crate) fn scroll_menu(ui: &mut egui::Ui, id: egui::Id, r: &egui::Response, r
         }
         entries.push(Entry::item(name, true, Mark::None, k));
     }
-    let out = crate::popmenu::show(ui.ctx(), "fv_scroll_menu", &mut menu, &entries);
+    let out = crate::popmenu::show(ui.ctx(), &format!("fv_scroll_menu{:x}", id.value()), &mut menu, &entries);
     if out.close {
         ui.data_mut(|d| d.remove::<(crate::popmenu::PopMenu, f32)>(menu_id));
     } else {
@@ -1428,6 +1438,8 @@ enum Act {
     SetH(usize, ChanKey, f64),
     Drag(VizDrag),
     EndDrag,
+    /// A drag whose record was closed ends at the release without being applied to any record.
+    DropGoneDrag,
     SetFirst(usize),
     /// The horizontal bar's position as the wheel left it: the first sample, the samples shown and the record's with it.
     SetHPos(Option<(usize, usize, usize, usize, i64)>),
@@ -1594,7 +1606,25 @@ pub(crate) enum MenuCmd {
     EditLevel(usize),
 }
 
+/// Does the pointer `p` hover a lane's name row? On the name's own text; and, when the name was cut to nothing (its
+/// rectangle is empty), anywhere along the row's height from the panel's left edge `x0` to its right edge `x1` (#386).
+fn on_name_row(name_rect: Rect, p: Pos2, x0: f32, x1: f32) -> bool {
+    name_rect.contains(p) || (name_rect.width() <= 0.0 && p.x >= x0 && p.x < x1 && p.y >= name_rect.top() && p.y < name_rect.bottom())
+}
+
 impl App {
+    /// Is a pointer drag begun in a record's view under way (a grip, a visor, a comment, the zoom rectangle, a
+    /// pasted lane in time, the channel drag's arming)?
+    pub fn view_drag_under_way(&self) -> bool {
+        self.lane_resize.is_some()
+            || self.panel_resize.is_some()
+            || self.vizir_drag.is_some()
+            || self.comment_drag.is_some()
+            || self.merge_drag.is_some()
+            || self.stats_drag_arm.is_some()
+            || matches!(self.rect_zoom, RectZoom::Dragging { .. })
+    }
+
     pub fn lanes_ui(&mut self, ui: &mut egui::Ui) {
         // No document: the MDI client's bare ground (`view_oscillogram`).
         let Some(ai) = self.active else { return };
@@ -1702,7 +1732,9 @@ impl App {
             // The hovered lane's unit column, worked out at most once (one `lane_stats` per member) for the tips below.
             let unit_w = std::cell::OnceCell::new();
             let unit_w = || *unit_w.get_or_init(|| if is_discrete(doc, r) { 0 } else { crate::laneheader::lane_unit_chars(doc, r, doc.main_cursor) });
-            if !menu_busy && hover.is_some_and(|p| name_rect.contains(p) && p.y >= top && p.y < top + h) {
+            // A name cut to nothing has no text to hover: its whole row in the panel takes the tooltip (#386).
+            let on_name = |p: Pos2| on_name_row(name_rect, p, client.left(), left);
+            if !menu_busy && hover.is_some_and(|p| on_name(p) && p.y >= top && p.y < top + h) {
                 // A cut name: the full text in a tooltip (the name's own rectangle is the shown, cut text).
                 let name = lane_stats(doc, lane, doc.main_cursor).0;
                 if crate::laneheader::shown_name(ui.ctx(), doc, *lane, is_discrete(doc, r), &name, left_w, unit_w(), doc.main_cursor).1 {
@@ -1833,7 +1865,8 @@ impl App {
         let hmax = g::max_first(n, visible);
         if hbar_on {
             let hbar = Rect::from_min_max(Pos2::new(full.left(), client.bottom()), Pos2::new(plot_right, full.bottom()));
-            if let Some(v) = scrollbar(ui, hbar, true, first as f32, hmax as f32, visible as f32, visible as f32, visible as f32, 0.0) {
+            // Keyed by the record, not the group's view: the bar's menu state is per document (#401).
+            if let Some(v) = ui.push_id(doc.serial, |ui| scrollbar(ui, hbar, true, first as f32, hmax as f32, visible as f32, visible as f32, visible as f32, 0.0)).inner {
                 actions.push(Act::SetFirst(v.round().max(0.0) as usize));
             }
         }
@@ -1850,7 +1883,7 @@ impl App {
             let range = (content_h - page + 1.0).max(0.0);
             // A page (a click on the bar's track) is a line, 100 px.
             let bar_value = doc.vbar_pos.filter(|(_, at)| *at == vscroll).map_or(-vscroll, |(p, _)| p);
-            if let Some(v) = scrollbar(ui, vrect, false, bar_value, range, page, vscroll_line(), vscroll_line(), 1.0) {
+            if let Some(v) = ui.push_id(doc.serial, |ui| scrollbar(ui, vrect, false, bar_value, range, page, vscroll_line(), vscroll_line(), 1.0)).inner {
                 actions.push(Act::SetVBar(v));
             }
         }
@@ -1928,7 +1961,12 @@ impl App {
             actions.push(Act::PanelEnd);
         }
         // The same for the other pointer drags: only the view of the document that started one follows it.
-        let own = self.drag_doc.is_none_or(|s| s == doc.serial || gone(s));
+        let own = self.drag_doc.is_none_or(|s| s == doc.serial);
+        // A drag whose record was closed is never applied (not to the record this view shows either): it ends at the
+        // release.
+        if self.drag_doc.is_some_and(gone) && !primary_down && (self.vizir_drag.is_some() || self.comment_drag.is_some() || self.merge_drag.is_some() || matches!(self.rect_zoom, RectZoom::Dragging { .. })) {
+            actions.push(Act::DropGoneDrag);
+        }
         if let Some(lr) = self.lane_resize.as_ref().filter(|lr| lr.doc == doc.serial) {
             match ui.input(|i| i.pointer.interact_pos()).filter(|_| primary_down) {
                 // Nothing changes until the pointer has moved past the slack (a click is no drag).
@@ -2146,7 +2184,7 @@ impl App {
             let p = &i.pointer;
             (p.primary_down(), p.secondary_down(), p.press_origin(), p.latest_pos(), p.primary_released(), i.time, p.delta() != Vec2::ZERO, i.key_pressed(egui::Key::Escape))
         });
-        if self.stats_drag_arm.is_some() && !own {
+        if self.stats_drag_arm.is_some() && !(own || self.drag_doc.is_some_and(gone)) {
             // Armed in another tab group's view: that view's.
         } else if !l_down || r_down || esc || egui::DragAndDrop::has_any_payload(&ctx) {
             // A release that comes after the 200 ms with the button held
@@ -2440,6 +2478,13 @@ impl App {
                     self.drag_doc = Some(d.serial);
                 }
                 Act::EndDrag => self.vizir_drag = None,
+                Act::DropGoneDrag => {
+                    self.vizir_drag = None;
+                    self.comment_drag = None;
+                    self.merge_drag = None;
+                    self.rect_zoom = RectZoom::Off;
+                    self.drag_doc = None;
+                }
                 Act::SetFirst(v) => d.first = v.min(hmax_c),
                 Act::SetHPos(k) => d.hscroll_pos = k,
                 Act::SetVScroll(v) => {
@@ -7582,6 +7627,149 @@ ASCII
             let names = scroll_menu_names(horizontal);
             assert_eq!(shown, names, "horizontal {horizontal}");
         }
+    }
+
+    /// #401: the oscillogram scroll bar's menu belongs to its document: switched to the group's other record with
+    /// the menu open, the other record's bar shows none, and the first one's does not come back on the way back.
+    #[test]
+    fn the_scroll_bar_menu_stays_with_its_document() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        h.app.dispatch(Command::Demo);
+        assert_eq!(h.app.docs.len(), 2);
+        let at = Pos2::new(600.0, SCREEN.y - 8.0 - HSCROLL_H / 2.0);
+        for doc in [0usize, 1] {
+            h.app.active = Some(doc);
+            h.frame(vec![]);
+            for _ in 0..3 {
+                h.wheel(at, 1.0, egui::Modifiers::CTRL);
+            }
+        }
+        h.app.active = Some(0);
+        h.frame(vec![]);
+        let shown = |h: &Harness| {
+            let names = scroll_menu_names(true);
+            let text: Vec<String> = h.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
+            names.iter().all(|n| text.contains(n))
+        };
+        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+        h.frame(vec![egui::Event::PointerMoved(at)]);
+        h.frame(vec![ev(true)]);
+        h.frame(vec![ev(false)]);
+        h.frame(vec![]);
+        assert!(shown(&h), "the menu is open on the first record");
+        h.app.active = Some(1);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert!(!shown(&h), "the other record's bar has no menu");
+        h.app.active = Some(0);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert!(!shown(&h), "and the first one's does not come back");
+    }
+
+    /// #396: a drag whose document is gone (closed mid-drag) ends at the release, not before, and is never applied: the
+    /// record that stays open is unchanged by the zoom rectangle, visor, comment and pasted-lane drags, and nothing is
+    /// left waiting.
+    #[test]
+    fn a_drag_whose_document_was_closed_ends_at_the_release() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let gone = 987_654_321u64;
+        assert!(h.app.docs.iter().all(|d| d.serial != gone));
+        let at = Pos2::new(600.0, h.row(0).y);
+        let press = egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() };
+        let release = egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() };
+        h.app.active_doc_mut().unwrap().comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Moment { pos: 30 }));
+        let y0 = h.row(0).y;
+        let state = |h: &Harness| {
+            let d = h.doc();
+            format!("{:?} {} {} {:?} {:?} {:?} {} {:?}", d.chans.iter().map(|c| c.window).collect::<Vec<_>>(), d.main_cursor, d.aux_cursor, d.v_shown, d.hviz, d.comments.iter().map(|c| format!("{:?}", c.kind)).collect::<Vec<_>>(), d.merge_offset, d.comment_hot)
+        };
+        let drag_state = |h: &mut Harness| {
+            h.app.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone });
+            h.app.panel_resize = Some(crate::lanesize::PanelResize { start_x: 0.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone });
+            h.app.rect_zoom = RectZoom::Dragging { chan: 0, x: 400.0, y0: y0 - 20.0, y1: y0 + 20.0 };
+            h.app.vizir_drag = Some(VizDrag::V(0));
+            h.app.comment_drag = Some((0, 0));
+            h.app.merge_drag = Some((at.x, 0.0));
+            h.app.drag_doc = Some(gone);
+        };
+        // Held: the drag waits (no other view ends it while the button is down).
+        h.frame(vec![egui::Event::PointerMoved(at), press]);
+        let before = state(&h);
+        drag_state(&mut h);
+        h.frame(vec![egui::Event::PointerMoved(at + Vec2::new(0.0, 4.0))]);
+        assert!(h.app.lane_resize.is_some() && h.app.panel_resize.is_some(), "held: still under way");
+        h.frame(vec![egui::Event::PointerMoved(at + Vec2::new(60.0, 4.0))]);
+        assert_eq!(state(&h), before, "held: nothing applied to the open record");
+        h.frame(vec![release]);
+        h.frame(vec![]);
+        assert_eq!(state(&h), before, "released: the closed record's drags are not applied to the open one");
+        assert!(h.app.vizir_drag.is_none() && h.app.comment_drag.is_none() && h.app.merge_drag.is_none(), "every drag ended");
+        assert!(h.app.lane_resize.is_none(), "the lane grip ended at the release");
+        assert!(h.app.panel_resize.is_none(), "the panel grip ended at the release");
+        assert_eq!(h.app.rect_zoom, RectZoom::Off, "the zoom rectangle ended at the release");
+        assert!(!h.app.view_drag_under_way());
+    }
+
+    /// #386: a view so narrow that the name is cut to nothing still gives the full name as a tooltip over the name
+    /// row (there is no text left to hover).
+    #[test]
+    fn a_name_cut_to_nothing_has_its_tooltip_over_its_row() {
+        crate::dpi::set(96);
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let screen = Vec2::new(150.0, 600.0);
+        let mut t = 0.0;
+        let mut frame = |app: &mut App, events: Vec<egui::Event>| {
+            t += 0.05;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)), time: Some(t), events, ..Default::default() };
+            ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.lanes_ui(ui));
+            })
+            .shapes
+        };
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![]);
+        let d = app.active_doc().unwrap();
+        let rows = lane_layout(d, app.y_analog);
+        let name = lane_stats(d, &rows[0].key, d.main_cursor).0;
+        let unit_w = crate::laneheader::lane_unit_chars(d, &rows[0], d.main_cursor);
+        let panel = crate::laneheader::panel_width_set(d, app.view_width, app.panel_w);
+        let shown = crate::laneheader::shown_name(&ctx, d, rows[0].key, false, &name, panel, unit_w, d.main_cursor);
+        assert!(shown.0.is_empty() && shown.1, "the name is cut to nothing in a {panel} px panel: {shown:?}");
+        let m = crate::laneheader::metrics();
+        let texts = |shapes: &[egui::epaint::ClippedShape]| -> Vec<String> { shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect() };
+        // Anywhere along the name row inside the panel, not only at the (empty) name's own spot.
+        for x in [2.0, m.pad_x + 4.0, panel / 2.0, panel - 3.0] {
+            let at = Pos2::new(8.0 + x, 8.0 + m.top + m.row / 2.0);
+            frame(&mut app, vec![egui::Event::PointerMoved(Pos2::new(140.0, 580.0))]);
+            frame(&mut app, vec![egui::Event::PointerMoved(at)]);
+            let shapes = frame(&mut app, vec![egui::Event::PointerMoved(at)]);
+            assert!(texts(&shapes).contains(&name), "x {x}: the full name {name:?} is in a tooltip: {:?}", texts(&shapes));
+        }
+        // Just below it (one pixel past the name row's bottom, in the same lane, over the name column).
+        let off = Pos2::new(8.0 + m.pad_x + 1.0, 8.0 + m.top + m.row + 1.0);
+        frame(&mut app, vec![egui::Event::PointerMoved(off)]);
+        let shapes = frame(&mut app, vec![egui::Event::PointerMoved(off)]);
+        assert!(!texts(&shapes).contains(&name), "no name tooltip off the name row");
+    }
+
+    /// #386: the row-wide hover of an empty name stops at the row's bottom edge and the panel's edges.
+    #[test]
+    fn the_empty_names_hover_row_is_exactly_the_name_row() {
+        let empty = Rect::from_min_size(Pos2::new(12.0, 15.0), Vec2::new(0.0, 18.0));
+        assert!(on_name_row(empty, Pos2::new(40.0, 15.0), 8.0, 282.0));
+        assert!(on_name_row(empty, Pos2::new(40.0, 32.9), 8.0, 282.0));
+        assert!(!on_name_row(empty, Pos2::new(40.0, 33.0), 8.0, 282.0), "the row's bottom edge");
+        assert!(!on_name_row(empty, Pos2::new(40.0, 14.9), 8.0, 282.0), "above the row");
+        assert!(!on_name_row(empty, Pos2::new(7.9, 20.0), 8.0, 282.0), "left of the panel");
+        assert!(!on_name_row(empty, Pos2::new(282.0, 20.0), 8.0, 282.0), "right of the panel");
+        let text = Rect::from_min_size(Pos2::new(12.0, 15.0), Vec2::new(18.0, 18.0));
+        assert!(!on_name_row(text, Pos2::new(100.0, 20.0), 8.0, 282.0), "a name with text keeps its own rectangle");
     }
 
     // ---- vector mode (#263, design U3) ----
