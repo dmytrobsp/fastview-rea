@@ -838,7 +838,10 @@ impl App {
                 }
                 // A press (or a drag) brings the tab to the front; so does a
                 // right-click.
-                if (resp.clicked() || resp.drag_started() || resp.secondary_clicked()) && close.is_none() {
+                // Not mid-drag: a drag in the view, the left button still held, stays with its view (as a mouse
+                // capture would hold it); a tab switched now would leave the drag waiting in a hidden record (#396).
+                let view_drag = self.view_drag_under_way() && ui.input(|i| i.pointer.primary_down());
+                if (resp.clicked() || resp.drag_started() || (resp.secondary_clicked() && !view_drag)) && close.is_none() {
                     activate = Some(i);
                 }
                 if resp.dragged() {
@@ -6211,6 +6214,39 @@ mod window_tests {
         w.press(Secondary, at, at);
         assert_eq!(w.app.active, Some(other));
         assert!(!w.ctx.memory(|m| m.any_popup_open()), "no menu");
+    }
+
+    /// #396: a right-click on the group's other tab while a left-button drag runs in the view does not switch the
+    /// tab (the drag would be left waiting in a hidden record); with no drag it still does.
+    #[test]
+    fn a_right_click_on_a_tab_mid_drag_leaves_the_drag_in_its_view() {
+        use egui::PointerButton::{Primary, Secondary};
+        let mut w = Win { ctx: egui::Context::default(), app: demo(&[app::Command::Demo]), held: egui::Modifiers::NONE };
+        w.idle(3);
+        let first = w.app.active.unwrap();
+        let other = 1 - first;
+        let tab = w.app.doc_tab_rects[other].center();
+        let (_, client) = w.app.view_rects.expect("the view was drawn");
+        let d = &w.app.docs[first];
+        let rows = lanes::lane_layout(d, w.app.y_analog);
+        let pps = oscgeom::px_per_sample() * d.xscale.unwrap();
+        let plot = Pos2::new(client.left() + w.app.view_left + (60.0 * pps).trunc() as f32 + 3.0, client.top() + rows[0].h / 2.0);
+        w.app.rect_zoom = app::RectZoom::Armed;
+        let ev = |button, pos, pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+        w.run(vec![egui::Event::PointerMoved(plot)]);
+        w.run(vec![ev(Primary, plot, true)]);
+        w.run(vec![egui::Event::PointerMoved(plot + Vec2::new(10.0, 10.0))]);
+        assert!(matches!(w.app.rect_zoom, app::RectZoom::Dragging { .. }), "a zoom-rectangle drag is under way");
+        w.run(vec![egui::Event::PointerMoved(tab)]);
+        w.run(vec![ev(Secondary, tab, true)]);
+        w.run(vec![ev(Secondary, tab, false)]);
+        w.idle(2);
+        assert_eq!(w.app.active, Some(first), "the right-click did not switch the tab mid-drag");
+        w.run(vec![ev(Primary, tab, false)]);
+        w.idle(2);
+        assert_eq!(w.app.rect_zoom, app::RectZoom::Off, "the release ended the drag");
+        w.press(Secondary, tab, tab);
+        assert_eq!(w.app.active, Some(other), "without a drag the right-click switches");
     }
 
     /// A tab dragged along its strip over another swaps with

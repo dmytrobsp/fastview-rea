@@ -1605,6 +1605,18 @@ pub(crate) enum MenuCmd {
 }
 
 impl App {
+    /// Is a pointer drag begun in a record's view under way (a grip, a visor, a comment, the zoom rectangle, a
+    /// pasted lane in time, the channel drag's arming)?
+    pub fn view_drag_under_way(&self) -> bool {
+        self.lane_resize.is_some()
+            || self.panel_resize.is_some()
+            || self.vizir_drag.is_some()
+            || self.comment_drag.is_some()
+            || self.merge_drag.is_some()
+            || self.stats_drag_arm.is_some()
+            || matches!(self.rect_zoom, RectZoom::Dragging { .. })
+    }
+
     pub fn lanes_ui(&mut self, ui: &mut egui::Ui) {
         // No document: the MDI client's bare ground (`view_oscillogram`).
         let Some(ai) = self.active else { return };
@@ -7632,6 +7644,36 @@ ASCII
         h.frame(vec![]);
         h.frame(vec![]);
         assert!(!shown(&h), "and the first one's does not come back");
+    }
+
+    /// #396: a drag whose document is gone (closed mid-drag) ends at the release, not before: the view of another
+    /// record does not take it up, and nothing is left waiting.
+    #[test]
+    fn a_drag_whose_document_was_closed_ends_at_the_release() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let gone = 987_654_321u64;
+        assert!(h.app.docs.iter().all(|d| d.serial != gone));
+        let at = Pos2::new(600.0, h.row(0).y);
+        let press = egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() };
+        let release = egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() };
+        let drag_state = |h: &mut Harness| {
+            h.app.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone });
+            h.app.panel_resize = Some(crate::lanesize::PanelResize { start_x: 0.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone });
+            h.app.rect_zoom = RectZoom::Dragging { chan: 0, x: 10.0, y0: 10.0, y1: 20.0 };
+            h.app.drag_doc = Some(gone);
+        };
+        // Held: the drag waits (no other view ends it while the button is down).
+        h.frame(vec![egui::Event::PointerMoved(at), press]);
+        drag_state(&mut h);
+        h.frame(vec![egui::Event::PointerMoved(at + Vec2::new(0.0, 4.0))]);
+        assert!(h.app.lane_resize.is_some() && h.app.panel_resize.is_some(), "held: still under way");
+        h.frame(vec![release]);
+        h.frame(vec![]);
+        assert!(h.app.lane_resize.is_none(), "the lane grip ended at the release");
+        assert!(h.app.panel_resize.is_none(), "the panel grip ended at the release");
+        assert_eq!(h.app.rect_zoom, RectZoom::Off, "the zoom rectangle ended at the release");
+        assert!(!h.app.view_drag_under_way());
     }
 
     // ---- vector mode (#263, design U3) ----
