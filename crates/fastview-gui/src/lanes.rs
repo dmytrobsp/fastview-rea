@@ -1025,7 +1025,7 @@ fn draw_series(
         let mut mesh = egui::Mesh::default();
         let pen = g::line_w();
         for line in polyline_runs(&samples, through_nonfinite) {
-            for r in g::aliased_runs(&line, pen) {
+            for r in g::aliased_runs_at(&line, pen, crate::dpi::device()) {
                 mesh.add_colored_rect(r, color);
             }
         }
@@ -8208,6 +8208,45 @@ ASCII
             });
         }
         crate::dpi::set(96);
+    }
+
+    /// #383: off Windows at egui's fractional scale the frame's thin lines and the curves are whole device pixels wide
+    /// and on whole device pixels: at 1.25 / 1.5 pixels a point (CASTOR's own scale 100 % there) every horizontal
+    /// line in the theme's line colour is `round(ppp)` pixels wide centred on a pixel row's centre (odd) or edge (even),
+    /// and every corner of the curves' meshes lies on a device pixel's corner.
+    #[test]
+    fn the_thin_lines_and_curves_are_whole_device_pixels_at_a_fractional_scale() {
+        crate::dpi::set(96);
+        for ppp in [1.25f32, 1.5] {
+            crate::dpi::with_device(ppp, || {
+                let mut h = Harness::new();
+                h.ctx.set_pixels_per_point(ppp);
+                h.frame(vec![]);
+                h.frame(vec![]);
+                let on_grid = |v: f32| (v * ppp - (v * ppp).round()).abs() < 1e-3;
+                let line = crate::theme::LINE;
+                let mut lines = 0;
+                let mut corners = 0;
+                for s in &h.shapes {
+                    match &s.shape {
+                        Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(line) && points[0].y == points[1].y => {
+                            let w = stroke.width * ppp;
+                            assert!((w - ppp.round()).abs() < 1e-3, "ppp {ppp}: a line {w} device pixels wide");
+                            assert!(on_grid(points[0].y - stroke.width / 2.0), "ppp {ppp}: a line at {} is off the device grid", points[0].y);
+                            lines += 1;
+                        }
+                        Shape::Mesh(m) => {
+                            for v in &m.vertices {
+                                assert!(on_grid(v.pos.x) && on_grid(v.pos.y), "ppp {ppp}: a curve corner at {:?} is off the device grid", v.pos);
+                                corners += 1;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                assert!(lines > 0 && corners > 0, "ppp {ppp}: {lines} lines, {corners} corners");
+            });
+        }
     }
 
     // ---- the curves, the marks and the discrete bars at the display and channel-area scale (design §2, unit D) ----

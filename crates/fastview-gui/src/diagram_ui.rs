@@ -279,6 +279,16 @@ fn ds(v: f32) -> f32 {
     }
 }
 
+/// A line width given at 100 % on the screen, at the display scale in whole device pixels (`dpi::line`: on Windows
+/// `dpi::s`; off Windows at egui's fractional scale whole device pixels too, #383). On paper it is `v` itself.
+fn dline(v: f32) -> f32 {
+    if print_s().is_some() {
+        v
+    } else {
+        crate::dpi::line(v)
+    }
+}
+
 /// The display scale on screen, 1 on paper (the 400 / 800 px zoom limits and the like).
 fn dk() -> f32 {
     if print_s().is_some() {
@@ -311,7 +321,7 @@ fn splitter_rows() -> f32 {
 /// points: a print pen, or on screen the 100 % pen at the display scale.
 fn dev_pen(dev: f32, c: Color32) -> Stroke {
     let s = print_s().unwrap_or(1.0);
-    stroke(ds(dev.floor().max(1.0)) / s, c)
+    stroke(dline(dev.floor().max(1.0)) / s, c)
 }
 
 fn rgb((r, g, b): (u8, u8, u8)) -> Color32 {
@@ -1530,7 +1540,7 @@ impl App {
         // (50,50,50) and axes black ⌊2s/3⌋.
         let (gs, fs, axs) = match print_look() {
             Some(s) => (dev_pen(s / 2.0, AXES), dev_pen(2.0 * s / 3.0, Color32::from_rgb(50, 50, 50)), dev_pen(2.0 * s / 3.0, Color32::BLACK)),
-            None => (stroke(ds(1.0), GRID), stroke(ds(1.0), FRAME), stroke(ds(1.0), AXES)),
+            None => (stroke(dline(1.0), GRID), stroke(dline(1.0), FRAME), stroke(dline(1.0), AXES)),
         };
         for k in 0..ny {
             for y in [c.y + k as f32 * cell, c.y - k as f32 * cell] {
@@ -1730,7 +1740,7 @@ impl App {
             let mut run: Vec<Pos2> = Vec::new();
             let flush = |run: &mut Vec<Pos2>| {
                 if run.len() >= 2 {
-                    clip.add(egui::Shape::line(std::mem::take(run), stroke(ds(1.0), l.color)));
+                    clip.add(egui::Shape::line(std::mem::take(run), stroke(dline(1.0), l.color)));
                 }
                 run.clear();
             };
@@ -1867,7 +1877,7 @@ impl App {
                 st.active |= start.distance(now) > click_dist;
                 let zr = Rect::from_two_pos(plot.clamp(start), plot.clamp(now));
                 if st.active && !st.cancelled && down.0 {
-                    painter.with_clip_rect(plot).rect(zr, 0.0, crate::theme::alpha(crate::theme::ACCENT.r(), crate::theme::ACCENT.g(), crate::theme::ACCENT.b(), 40), stroke(ds(1.0), crate::theme::ACCENT));
+                    painter.with_clip_rect(plot).rect(zr, 0.0, crate::theme::alpha(crate::theme::ACCENT.r(), crate::theme::ACCENT.g(), crate::theme::ACCENT.b(), 40), stroke(dline(1.0), crate::theme::ACCENT));
                 }
                 if released && st.active && !st.cancelled {
                     let pc = zr.center() - c;
@@ -1992,7 +2002,7 @@ impl App {
         };
         let grid = match ps {
             Some(s) => dev_pen(s / 2.0, Color32::from_rgb(100, 100, 100)),
-            None => stroke(ds(1.0), Color32::from_rgb(150, 150, 150)),
+            None => stroke(dline(1.0), Color32::from_rgb(150, 150, 150)),
         };
         // The table's columns: names, magnitudes, angles. The values are centred in their cells; a table wider than
         // the window's room (the window less a margin each side) gives its value columns up to what the values need,
@@ -2205,7 +2215,7 @@ impl App {
             let x0 = tl.swatch_x(&g, c, width(&name, font()));
             let sw = Rect::from_min_max(pt(x0, yb + g.dev(3)), pt(x0 + g.px(10), yb + g.dev(3) + g.px(10)));
             painter.rect_filled(sw, 0.0, ch.color);
-            painter.px_rect_stroke(sw.shrink(ds(1.0) / 2.0), 0.0, Stroke::new(ds(1.0), Color32::BLACK));
+            painter.px_rect_stroke(sw.shrink(dline(1.0) / 2.0), 0.0, Stroke::new(dline(1.0), Color32::BLACK));
             painter.text(pt(x0 + g.px(16), yb), egui::Align2::LEFT_TOP, name, font(), ink);
             if tl.rows > 1 {
                 continue;
@@ -2275,7 +2285,7 @@ impl App {
                     mesh.add_triangle(0, 1, 2);
                     mesh.add_triangle(0, 2, 3);
                     painter.add(egui::Shape::mesh(mesh));
-                    painter.px_rect_stroke(bar.shrink(ds(1.0) / 2.0), 0.0, Stroke::new(ds(1.0), color));
+                    painter.px_rect_stroke(bar.shrink(dline(1.0) / 2.0), 0.0, Stroke::new(dline(1.0), color));
                     }
                 }
                 // The fundamental's own bar reads 100 (an improvement, #60); `use_rms` has its own norm.
@@ -2299,7 +2309,7 @@ impl App {
         // when the rows do not divide H.
         let axis = match print_look() {
             Some(s) => dev_pen(s / 2.0, Color32::from_rgb(50, 50, 50)),
-            None => stroke(ds(1.0), AXES),
+            None => stroke(dline(1.0), AXES),
         };
         for c in 0..chans.len() as i32 {
             let x = g.left + g.px(9) + c * tl.panel_w;
@@ -2538,7 +2548,7 @@ fn legend(p: &egui::Painter, ui: &egui::Ui, rect: Rect, loci: &[Locus]) {
     let mut x = rect.left() + ((rect.width() - total) / 2.0).trunc();
     for (g, col) in gals {
         let sq = Rect::from_min_size(Pos2::new(x, rect.bottom() + dpx(3.0)), Vec2::splat(ds(10.0)));
-        p.rect(sq, 0.0, col, stroke(ds(1.0), Color32::BLACK));
+        p.rect(sq, 0.0, col, stroke(dline(1.0), Color32::BLACK));
         let wdt = g.size().x;
         p.galley(Pos2::new(x + ds(16.0), rect.bottom()), g, TEXT);
         x += wdt + ds(22.0);
@@ -2633,7 +2643,7 @@ fn circle_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, cy: f32, loci: &[L
     let row_h = (1.5 * cy).floor();
     let rule = match print_s() {
         Some(s) => stroke((s / 2.0).floor() / s, Color32::from_gray(100)),
-        None => stroke(ds(1.0), Color32::from_gray(150)),
+        None => stroke(dline(1.0), Color32::from_gray(150)),
     };
     let third = (cy / 3.0).floor();
     let px = dpx(1.0);
@@ -2897,7 +2907,7 @@ fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) {
     let top = full.top() + ten;
     let pen = match print_s() {
         Some(s) => dev_pen(s / 2.0, Color32::from_rgb(100, 100, 100)),
-        None => stroke(ds(1.0), Color32::from_rgb(150, 150, 150)),
+        None => stroke(dline(1.0), Color32::from_rgb(150, 150, 150)),
     };
     let rect = Rect::from_min_max(Pos2::new(x0, top), Pos2::new(x0 + l + w + m, top + 2.0 * h));
     painter.rect_filled(rect, 0.0, Color32::from_rgb(254, 250, 220));

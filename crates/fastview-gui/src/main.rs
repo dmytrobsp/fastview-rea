@@ -1320,6 +1320,8 @@ impl App {
         }
         theme::apply(ctx);
         self.ppp = ctx.pixels_per_point();
+        // Line widths round to whole device pixels: off Windows egui's points may be 1.25 or 1.5 device pixels (#383).
+        dpi::set_device(if DEVICE_PIXELS { 1.0 } else { self.ppp });
         // Every dialog is modal: while one is up, a backdrop between the
         // panels and the windows takes the pointer, and no shortcuts run.
         // A frame control holding the keyboard focus (the merge bar's combo box and buttons, the tab

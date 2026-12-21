@@ -208,3 +208,8 @@ The revised design was approved («Затверджую, починай»).
   on the display scale either. Their scale is ⌊printer dpi / 96⌋ and they are painted at display scale 100 % (the
   plane's cell is 96 · s / 5 printer pixels at every display scale); at scale 1 the circle and differential pages'
   splitter strip is as wide as the live pane at 100 %. A page printed at 100 % is unchanged.
+- 2026-12-21, milestone 0.10.0 (#383), **closing the unit-D deviation above**: where egui's points are not device pixels
+  (off Windows at 125 % / 150 %, a Retina 2×) the line widths of the channel area and of the diagrams are rounded to whole
+  device pixels by egui's `pixels_per_point` (`dpi::zline` / `dpi::line`: one device pixel at 125 %, two at 150 %, as on
+  Windows), and the curves' aliased runs are computed in device pixels, so every edge lies on a device pixel's edge. On
+  Windows (one pixel a point) and on paper nothing changes.
