@@ -60,6 +60,7 @@ pub mod msg {
     pub const WM_THEMECHANGED: u32 = 0x031A;
     pub const WM_NCDESTROY: u32 = 0x0082;
     pub const WM_NCLBUTTONDBLCLK: u32 = 0x00A3;
+    pub const WM_NCLBUTTONDOWN: u32 = 0x00A1;
     pub const WM_SETCURSOR: u32 = 0x0020;
     /// `WM_NCLBUTTONDBLCLK`'s hit-test code for the title bar.
     pub const HTCAPTION: usize = 2;
@@ -86,6 +87,9 @@ pub struct Reaction {
     /// A button pressed on the window while it is disabled (a dialog is up, decision 10): the dialog comes forward
     /// ([`dialog_forward`], #433). The window's own handling still runs (the system's beep).
     pub forward: bool,
+    /// The primary button pressed on the title bar of a window that is not maximised: the system's move loop may
+    /// start, and Windows' snap is left out of it while the main window touches a screen edge ([`snap_off`], #432).
+    pub title_press: bool,
 }
 
 /// How the dialog that disabled the outside windows comes forward on a click on one of them (#433), as Windows
@@ -122,6 +126,9 @@ pub fn react(m: u32, wparam: usize, lparam: isize, zoomed: bool) -> Reaction {
     match m {
         // A press on the disabled window (#433): the system's hit test says HTERROR, the mouse message a button down.
         msg::WM_SETCURSOR if lparam as u16 as i16 == msg::HTERROR && msg::BUTTON_DOWNS.contains(&((lparam as usize >> 16) as u16)) => Reaction { forward: true, ..Reaction::default() },
+        // A press on the title bar starts the system's move loop (#432); a maximised window's is the system's own
+        // (a drag restores it).
+        msg::WM_NCLBUTTONDOWN if wparam == msg::HTCAPTION && !zoomed => Reaction { title_press: true, ..Reaction::default() },
         // A maximised window's title bar double click is the system's: it restores the window (#423).
         msg::WM_NCLBUTTONDBLCLK if wparam == msg::HTCAPTION && !zoomed => Reaction { event: Some(Ev::DockBack), swallow: true, ..Reaction::default() },
         // The ✕, Alt+F4 and the system menu's Close all arrive as WM_CLOSE.
@@ -451,6 +458,26 @@ pub fn visible_rect(outer: Option<egui::Rect>, client: Option<egui::Rect>) -> Op
 /// How long the button must have seemed up (or the capture or the focus lost) before a drag ends without its
 /// release: the release itself may still be on its way to the main window.
 pub const DRAG_LOST_S: f64 = 0.25;
+
+/// How far from a monitor's left, right or top edge (pixels at 100 %, grown with the main window's display scale) the
+/// main window's client edge counts as touching it (#432): Windows 11 shows its edge snap preview once the pointer is
+/// within about 72 px of the edge and keeps it until the pointer is back beyond about 120 px (measured on a clone,
+/// Windows 11 24H2 at 100 %); the edge markers lie up to 44 px inside the client. 150 px leaves a margin over both.
+pub const SNAP_MARGIN: f32 = 150.0;
+
+/// Whether Windows' snap is left out of an outside window's drag starting now (#432): while the main window touches
+/// a screen edge its edge markers lie in Windows' snap zone, and both previews would show at once. The main window
+/// touches one when it is maximised, or when its client (`client`, screen pixels) has its left, right or top edge
+/// within [`SNAP_MARGIN`] × `scale` of the same edge of its monitor (`monitor`, screen pixels; the foot has no snap
+/// zone). A minimised main window shows no markers: snap stays. Windows decides whether a drag snaps when the move
+/// loop starts, so this holds for the whole drag; Win+arrows snap as always.
+pub fn snap_off(client: egui::Rect, monitor: egui::Rect, maximised: bool, minimised: bool, scale: f32) -> bool {
+    if minimised {
+        return false;
+    }
+    let m = SNAP_MARGIN * scale;
+    maximised || (client.left() - monitor.left()).abs() < m || (monitor.right() - client.right()).abs() < m || (client.top() - monitor.top()).abs() < m
+}
 
 /// A caption drag (or a tab pulled out) whose pointer `p` (main window's points) has left the main window's client
 /// `screen` goes outside — never from a maximised main window, which a drag cannot leave (decision 21).
@@ -1988,6 +2015,61 @@ mod win {
         }
     }
 
+    /// [`super::snap_off`] for the main window as it is now (its client and monitor in screen pixels, its scale).
+    fn snap_off_now() -> bool {
+        use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+        let main = main();
+        if main.is_null() {
+            return false;
+        }
+        // SAFETY: plain queries of our own main window into locals.
+        unsafe {
+            let mut c = windows_sys::Win32::Foundation::RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            wm::GetClientRect(main, &mut c);
+            let o = origin();
+            let client = egui::Rect::from_min_size(o, egui::vec2((c.right - c.left) as f32, (c.bottom - c.top) as f32));
+            let mut mi: MONITORINFO = std::mem::zeroed();
+            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(MonitorFromWindow(main, MONITOR_DEFAULTTONEAREST), &mut mi) == 0 {
+                return false;
+            }
+            let scale = windows_sys::Win32::UI::HiDpi::GetDpiForWindow(main).max(96) as f32 / 96.0;
+            super::snap_off(client, rect_of(&mi.rcMonitor), wm::IsZoomed(main) != 0, wm::IsIconic(main) != 0, scale)
+        }
+    }
+
+    /// Gives an outside window its maximise box back when dropped: after the move loop, however it ended (a drop,
+    /// Esc, a loop that never started), or never if the window went meanwhile.
+    struct MaxBoxBack(HWND);
+
+    impl Drop for MaxBoxBack {
+        fn drop(&mut self) {
+            // SAFETY: a style bit of our own window, if it still exists.
+            unsafe {
+                if wm::IsWindow(self.0) != 0 {
+                    let st = wm::GetWindowLongW(self.0, wm::GWL_STYLE) as u32;
+                    wm::SetWindowLongW(self.0, wm::GWL_STYLE, (st | wm::WS_MAXIMIZEBOX) as i32);
+                }
+            }
+        }
+    }
+
+    /// The title bar press `m` of outside window `hwnd` handled with its maximise box taken away (#432): Windows
+    /// starts the move loop without its snap (the box greys out meanwhile); the box comes back when the loop returns.
+    fn without_snap(hwnd: HWND, m: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        // SAFETY: a style bit of our own window; the press handled as it came (the move loop runs inside).
+        unsafe {
+            let st = wm::GetWindowLongW(hwnd, wm::GWL_STYLE) as u32;
+            if st & wm::WS_MAXIMIZEBOX == 0 {
+                return DefSubclassProc(hwnd, m, wparam, lparam);
+            }
+            log("a drag without Windows' snap: the main window touches a screen edge");
+            wm::SetWindowLongW(hwnd, wm::GWL_STYLE, (st & !wm::WS_MAXIMIZEBOX) as i32);
+            let _back = MaxBoxBack(hwnd);
+            DefSubclassProc(hwnd, m, wparam, lparam)
+        }
+    }
+
     unsafe extern "system" fn proc_(hwnd: HWND, m: u32, wparam: WPARAM, lparam: LPARAM, id: usize, _data: usize) -> LRESULT {
         match m {
             wm::WM_ENTERSIZEMOVE => move_loop(hwnd, super::MoveMsg::Enter(window_rect(hwnd))),
@@ -2015,6 +2097,9 @@ mod win {
         }
         if r.swallow {
             return 0;
+        }
+        if r.title_press && snap_off_now() {
+            return without_snap(hwnd, m, wparam, lparam);
         }
         if r.unhook {
             // A window gone during its own move loop takes its markers down.
@@ -2451,10 +2536,46 @@ mod tests {
         }
         assert!(react(msg::WM_NCDESTROY, 0, 0, false).unhook);
         assert_eq!(react(0x0200, 0, 0, false), Reaction::default(), "a mouse move");
+        // #432: a press on a restored window's title bar may start the move loop; a maximised window's, or one
+        // elsewhere on the frame, does not concern us.
+        assert_eq!(react(msg::WM_NCLBUTTONDOWN, msg::HTCAPTION, 0, false), Reaction { title_press: true, ..Reaction::default() });
+        assert_eq!(react(msg::WM_NCLBUTTONDOWN, msg::HTCAPTION, 0, true), Reaction::default(), "maximised");
+        assert_eq!(react(msg::WM_NCLBUTTONDOWN, 10, 0, false), Reaction::default(), "the left sizing border");
         // #423: a theme or settings change makes the title bar light again, after the window's own handling.
         for m in [msg::WM_SETTINGCHANGE, msg::WM_THEMECHANGED] {
             assert_eq!(react(m, 0, 0, false), Reaction { restyle: true, ..Reaction::default() });
         }
+    }
+
+    /// #432: Windows' snap is left out of an outside window's drag while the main window touches a screen edge
+    /// (maximised, or its client's left, right or top edge within the margin of its monitor's, grown with the scale),
+    /// and kept otherwise: the main window away from the edges, only its foot near the taskbar, or minimised.
+    #[test]
+    fn windows_snap_is_off_for_a_drag_while_the_main_window_touches_a_screen_edge() {
+        let mon = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1920.0, 1080.0));
+        let at = |l: f32, t: f32, r: f32, b: f32| Rect::from_min_max(Pos2::new(l, t), Pos2::new(r, b));
+        let away = at(300.0, 200.0, 1500.0, 900.0);
+        assert!(snap_off(at(0.0, 23.0, 1920.0, 1032.0), mon, true, false, 1.0), "maximised");
+        // Maximised counts as touching whatever the geometry says (here beside wide taskbars on three sides).
+        let framed = at(200.0, 160.0, 1720.0, 1040.0);
+        assert!(!snap_off(framed, mon, false, false, 1.0));
+        assert!(snap_off(framed, mon, true, false, 1.0), "maximised");
+        assert!(!snap_off(away, mon, false, false, 1.0), "away from the edges: Windows' snap as always");
+        assert!(snap_off(at(8.0, 200.0, 1000.0, 900.0), mon, false, false, 1.0), "flush left");
+        assert!(snap_off(at(800.0, 200.0, 1912.0, 900.0), mon, false, false, 1.0), "flush right");
+        assert!(snap_off(at(300.0, 31.0, 1500.0, 900.0), mon, false, false, 1.0), "at the top");
+        assert!(snap_off(at(-40.0, 200.0, 1000.0, 900.0), mon, false, false, 1.0), "a little beyond the left edge");
+        assert!(!snap_off(at(-700.0, 200.0, 1000.0, 900.0), mon, false, false, 1.0), "far beyond it: its marker is off the screen");
+        assert!(!snap_off(at(300.0, 200.0, 1500.0, 1040.0), mon, false, false, 1.0), "only its foot near the taskbar");
+        assert!(!snap_off(at(0.0, 0.0, 1920.0, 1032.0), mon, true, true, 1.0), "minimised: no markers");
+        // The margin grows with the main window's scale: 200 px in is outside it at 100 %, inside it at 150 %.
+        let in200 = at(200.0, 200.0, 1500.0, 900.0);
+        assert!(!snap_off(in200, mon, false, false, 1.0));
+        assert!(snap_off(in200, mon, false, false, 1.5));
+        // A second monitor to the right: its own edges count.
+        let mon2 = Rect::from_min_max(Pos2::new(1920.0, 0.0), Pos2::new(3840.0, 1080.0));
+        assert!(snap_off(at(1930.0, 300.0, 3000.0, 900.0), mon2, false, false, 1.0));
+        assert!(!snap_off(at(2300.0, 300.0, 3400.0, 900.0), mon2, false, false, 1.0));
     }
 
     /// #433: a button pressed on a disabled outside window (the system's WM_SETCURSOR with HTERROR and a button-down

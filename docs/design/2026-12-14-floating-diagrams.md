@@ -348,3 +348,10 @@ go; unit 6 last.
 - **The visor keys in an outside window (decision 8, as built in the final fixes):** while an outside diagram window has
   the focus, the visor keys act on the active record's view as if the view had the focus. A docked diagram with the
   focus does not take them.
+- **Windows' snap and the edge markers (#432, the maintainer's choice, 2026-12-21):** Windows 11 shows its edge
+  snap preview once the pointer is within about 72 px of a screen edge (measured at 100 %), so the edge markers of a
+  main window that touches a screen edge lie in that zone and both previews would show at once. Windows decides
+  whether a drag snaps when the drag starts. So while the main window touches a screen edge (maximised, or its
+  client's left, right or top edge within 150 px, grown with its scale, of its monitor's), an outside window's
+  title bar drag runs without Windows' snap: its maximise box is taken away at the press (it greys out during the
+  drag) and given back when the move loop returns. Otherwise the drag snaps as before; Win+arrows always snap.
