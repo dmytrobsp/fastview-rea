@@ -1186,6 +1186,16 @@ pub(crate) fn scroll_menu(ui: &mut egui::Ui, id: egui::Id, r: &egui::Response, r
     let Some((mut menu, at_click)) = ui.data(|d| d.get_temp::<(crate::popmenu::PopMenu, f32)>(menu_id)) else {
         return ScrollMenu { open: false, chosen: None };
     };
+    // A bar not drawn in the pass before this one (its record was behind another, or the bar was off) lost its menu:
+    // it does not come back with the record (#401).
+    let pass = ui.ctx().cumulative_pass_nr();
+    let seen_id = id.with("menu_seen");
+    let last = ui.data(|d| d.get_temp::<u64>(seen_id));
+    ui.data_mut(|d| d.insert_temp(seen_id, pass));
+    if last.is_some_and(|l| pass > l + 1) && menu.opened != Some(pass) {
+        ui.data_mut(|d| d.remove::<(crate::popmenu::PopMenu, f32)>(menu_id));
+        return ScrollMenu { open: false, chosen: None };
+    }
     use crate::popmenu::{Entry, Mark};
     let mut entries = Vec::new();
     for (k, name) in names.into_iter().enumerate() {
@@ -1194,7 +1204,7 @@ pub(crate) fn scroll_menu(ui: &mut egui::Ui, id: egui::Id, r: &egui::Response, r
         }
         entries.push(Entry::item(name, true, Mark::None, k));
     }
-    let out = crate::popmenu::show(ui.ctx(), "fv_scroll_menu", &mut menu, &entries);
+    let out = crate::popmenu::show(ui.ctx(), &format!("fv_scroll_menu{:x}", id.value()), &mut menu, &entries);
     if out.close {
         ui.data_mut(|d| d.remove::<(crate::popmenu::PopMenu, f32)>(menu_id));
     } else {
@@ -1833,7 +1843,8 @@ impl App {
         let hmax = g::max_first(n, visible);
         if hbar_on {
             let hbar = Rect::from_min_max(Pos2::new(full.left(), client.bottom()), Pos2::new(plot_right, full.bottom()));
-            if let Some(v) = scrollbar(ui, hbar, true, first as f32, hmax as f32, visible as f32, visible as f32, visible as f32, 0.0) {
+            // Keyed by the record, not the group's view: the bar's menu state is per document (#401).
+            if let Some(v) = ui.push_id(doc.serial, |ui| scrollbar(ui, hbar, true, first as f32, hmax as f32, visible as f32, visible as f32, visible as f32, 0.0)).inner {
                 actions.push(Act::SetFirst(v.round().max(0.0) as usize));
             }
         }
@@ -1850,7 +1861,7 @@ impl App {
             let range = (content_h - page + 1.0).max(0.0);
             // A page (a click on the bar's track) is a line, 100 px.
             let bar_value = doc.vbar_pos.filter(|(_, at)| *at == vscroll).map_or(-vscroll, |(p, _)| p);
-            if let Some(v) = scrollbar(ui, vrect, false, bar_value, range, page, vscroll_line(), vscroll_line(), 1.0) {
+            if let Some(v) = ui.push_id(doc.serial, |ui| scrollbar(ui, vrect, false, bar_value, range, page, vscroll_line(), vscroll_line(), 1.0)).inner {
                 actions.push(Act::SetVBar(v));
             }
         }
@@ -7582,6 +7593,45 @@ ASCII
             let names = scroll_menu_names(horizontal);
             assert_eq!(shown, names, "horizontal {horizontal}");
         }
+    }
+
+    /// #401: the oscillogram scroll bar's menu belongs to its document: switched to the group's other record with
+    /// the menu open, the other record's bar shows none, and the first one's does not come back on the way back.
+    #[test]
+    fn the_scroll_bar_menu_stays_with_its_document() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        h.app.dispatch(Command::Demo);
+        assert_eq!(h.app.docs.len(), 2);
+        let at = Pos2::new(600.0, SCREEN.y - 8.0 - HSCROLL_H / 2.0);
+        for doc in [0usize, 1] {
+            h.app.active = Some(doc);
+            h.frame(vec![]);
+            for _ in 0..3 {
+                h.wheel(at, 1.0, egui::Modifiers::CTRL);
+            }
+        }
+        h.app.active = Some(0);
+        h.frame(vec![]);
+        let shown = |h: &Harness| {
+            let names = scroll_menu_names(true);
+            let text: Vec<String> = h.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
+            names.iter().all(|n| text.contains(n))
+        };
+        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+        h.frame(vec![egui::Event::PointerMoved(at)]);
+        h.frame(vec![ev(true)]);
+        h.frame(vec![ev(false)]);
+        h.frame(vec![]);
+        assert!(shown(&h), "the menu is open on the first record");
+        h.app.active = Some(1);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert!(!shown(&h), "the other record's bar has no menu");
+        h.app.active = Some(0);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert!(!shown(&h), "and the first one's does not come back");
     }
 
     // ---- vector mode (#263, design U3) ----
