@@ -359,12 +359,23 @@ mod tests {
         assert!(i18n::available_languages().iter().any(|(c, n)| c == "de" && n == "Deutsch"), "the new file is offered");
         assert!(app.status.is_empty(), "no problems: {}", app.status);
         assert!(app.set_interface_language("de"));
+        // The bundled library's names in the user language (its English ones), the «none» entry included.
+        let names = |app: &App| app.full_library.blocks.iter().map(|b| b.name.clone()).collect::<Vec<_>>();
+        let none = |app: &App| app.plane(PaneId::CIRCLE).library.blocks[0].name.clone();
+        let en_names = names(&app);
+        assert!(en_names.iter().all(|n| !n.chars().any(|c| ('\u{400}'..='\u{4ff}').contains(&c))), "no Cyrillic: {en_names:?}");
+        assert_eq!(none(&app), "None");
         std::fs::remove_file(&de).unwrap();
         std::fs::write(dir.join("xx.ftl"), "language-name = { \n").unwrap();
         app.show_settings = false;
         app.dispatch(crate::app::Command::Settings);
         assert_eq!(i18n::language(), "uk", "the deleted language falls back to the default");
         assert!(app.status.contains("xx.ftl"), "the broken file is reported: {}", app.status);
+        // The library's names followed the language back to Ukrainian, as a fresh app's are.
+        let uk_names = names(&App::new());
+        assert_ne!(uk_names, en_names);
+        assert_eq!(names(&app), uk_names, "the bundled library renamed on the reload");
+        assert_eq!(none(&app), "Немає");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
