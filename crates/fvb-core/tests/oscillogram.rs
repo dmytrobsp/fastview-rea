@@ -234,11 +234,13 @@ fn cfg_encoding_decoders() {
         cfg.extend_from_slice(&bytes);
         cfg.extend_from_slice(cfg_tail.as_bytes());
         // decode_text_enc is private; exercise it through a temp file + load_with.
-        let dir = std::env::temp_dir().join(format!("fvtest_{:?}", enc));
+        // A folder of this process's own, so concurrent test runs never share the files.
+        let dir = std::env::temp_dir().join(format!("fvtest_{:?}_{}", enc, std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("x.cfg"), &cfg).unwrap();
         std::fs::write(dir.join("x.dat"), dat).unwrap();
-        let rec = comtrade::load_with(dir.join("x.cfg"), enc).expect("load");
-        assert_eq!(rec.analog[0].id, "фаза", "encoding {:?}", enc);
+        let rec = comtrade::load_with(dir.join("x.cfg"), enc);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(rec.expect("load").analog[0].id, "фаза", "encoding {:?}", enc);
     }
 }
