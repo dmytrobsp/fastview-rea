@@ -165,7 +165,7 @@ pub fn freq_dialog_exchange(periods: &str, harmonics: &str, n: usize, r: f64, f:
 
 /// [`freq_dialog_exchange`] with the failing field (0 periods, 1 harmonics).
 pub fn freq_exchange_field(periods: &str, harmonics: &str, n: usize, r: f64, f: f64) -> Result<(usize, usize), (u8, String)> {
-    let int = |s: &str| crate::dialogs::ddx_int(s).ok_or_else(|| tr("diag-error-int"));
+    let int = |s: &str| crate::dialogs::parse_int_field(s).ok_or_else(|| tr("diag-error-int"));
     let range = |v: i32, max: i64| {
         if v < 1 || i64::from(v) > max {
             Err(tr_args("diag-error-int-range", &[("max", max.into())]))
@@ -2428,7 +2428,7 @@ impl App {
     }
 
     /// OK of the pair dialog: the callers copy the list into the record and mark it modified
-    /// on every IDOK; a copy's dialog sets the copy's own list, nothing marked (#156).
+    /// on every OK; a copy's dialog sets the copy's own list, nothing marked (#156).
     pub(crate) fn apply_pair_dialog(&mut self, dlg: PairDialog) {
         if dlg.pane.n != 0 {
             if let Some(c) = self.choice_mut(dlg.pane) {

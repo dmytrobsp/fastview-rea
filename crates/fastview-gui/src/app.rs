@@ -685,10 +685,9 @@ fn parse_file(path: &std::path::Path, enc: Encoding, prog: Option<&fvb_core::com
     let lower = path.to_string_lossy().to_lowercase();
     if lower.ends_with(".sto") {
         // A Configurator-MT record: the name re-built with a
-        // lowercase ".sto", opened, its header read by the
-        // converter (OscillHelper.dll — ⛔, no sample) — never a `.cfg`
-        // beside it. Reading such files is not supported: the open fails
-        // with `error-read-file` for that path.
+        // lowercase ".sto", never a `.cfg` beside it. Reading such files
+        // is not supported: the open fails with `error-read-file` for
+        // that path.
         let sto = path.with_extension("sto");
         return Err(fvb_core::comtrade::ComtradeError::Plain(tr_args("error-read-file", &[("path", sto.display().to_string().into())])));
     }
@@ -3651,8 +3650,8 @@ impl App {
     }
 
     /// Takes the top step of the active document's undo (`back`) or redo history, puts it in, and moves it to the other.
-    /// Nothing happens while a lane or panel grip is pressed: the drag's step is the change from the press to the
-    /// release, which a step put in between would join.
+    /// Nothing happens, in any document, while a lane or panel grip is pressed: the drag's step is the change from the
+    /// press to the release, which a step put in between would join.
     fn step_history(&mut self, back: bool) {
         if self.lane_resize.is_some() || self.panel_resize.is_some() {
             return;
@@ -5492,7 +5491,7 @@ mod tests {
         assert!(app.dlg.coef.is_none(), "Enter closed the dialog");
         assert!(!app.docs[ai].set.modified, "a clean OK is a Cancel: no modified mark");
         assert_eq!(computed_names(&app), ["X", "L1"], "the batch still runs");
-        // Edited (dirty), OK is IDOK: modified, changed values or not.
+        // Edited (dirty), OK: modified, changed values or not.
         let mut app = kept_row_app();
         app.docs[ai].set.modified = false;
         app.dispatch(Command::Coefficients);

@@ -2944,7 +2944,7 @@ impl App {
             .fixed_pos(crate::popmenu::menu_pos(ctx, menu_id, menu.pos, None))
             .constrain_to(crate::popmenu::bounds(ctx, menu.pos))
             .show(ctx, |ui| {
-                crate::popmenu::mfc_frame(ui, |ui| {
+                crate::popmenu::menu_frame(ui, |ui| {
                     crate::popmenu::cut_to_screen(ui, menu_id, menu.pos, None, |ui| {
                         let mut pick = |c: MenuCmd| chosen = Some(c);
                         match menu.kind {
@@ -3380,7 +3380,7 @@ fn diagram_submenu(ui: &mut egui::Ui, label: &str, which: usize, enabled: bool, 
         .fixed_pos(at)
         .constrain_to(crate::popmenu::bounds(&ctx, at))
         .show(&ctx, |ui| {
-            crate::popmenu::mfc_frame(ui, |ui| {
+            crate::popmenu::menu_frame(ui, |ui| {
                 for (i, r) in rows.iter().enumerate() {
                     // The submenu's rows: hot and picked by its own keys, not counted among the menu's.
                     let hot = k.in_sub && k.sub_hot == Some(i);

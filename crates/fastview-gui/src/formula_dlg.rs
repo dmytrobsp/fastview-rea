@@ -22,7 +22,7 @@ pub struct AddFormulaDlg {
     /// «Назва каналу:», the edit control's text.
     pub name: String,
     /// The name member: the last text that passed the name rule
-    /// ([`af::ddx_name_ok`]; initially the proposed name).
+    /// ([`af::name_first_char_ok`]; initially the proposed name).
     pub member: String,
     /// The selected tree item.
     pub selected: Path,
@@ -108,8 +108,8 @@ impl AddFormulaDlg {
     fn on_ok(&mut self) -> bool {
         let Some(form) = self.form else { return false };
         let taken: Vec<&str> = self.taken.iter().map(String::as_str).collect();
-        let ddx_ok = af::ddx_name_ok(&self.name);
-        if ddx_ok {
+        let first_ok = af::name_first_char_ok(&self.name);
+        if first_ok {
             self.member = self.name.clone();
         } else {
             self.alerts.push((af::MSG_BAD_NAME, MsgIcon::Exclamation));
@@ -120,7 +120,7 @@ impl AddFormulaDlg {
         }
         let Some(f) = af::build(form, &self.values, &crate::i18n::tr) else { return false };
         self.formula = f;
-        if !ddx_ok {
+        if !first_ok {
             self.alerts.push((af::MSG_BAD_NAME, MsgIcon::Exclamation));
             return false;
         }
