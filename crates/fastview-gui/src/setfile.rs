@@ -447,15 +447,38 @@ impl Doc {
             .collect()
     }
 
+    /// Every channel's key and displayed name, for [`Doc::renamed_since`] after the channel lists changed.
+    pub(crate) fn comment_keys(&self) -> Vec<(ChanKey, String)> {
+        let a = (0..self.osc.analog.len().min(self.chans.len())).map(ChanKey::Analog);
+        let c = (0..self.computed.len()).map(ChanKey::Computed);
+        a.chain(c).chain((0..self.osc.digital.len()).map(ChanKey::Digital)).map(|k| (k, self.key_name(k))).collect()
+    }
+
+    /// The channels the change since `before` ([`Doc::comment_keys`]) renamed in place, by index as the diagrams'
+    /// choices are carried ([`App::carry_restored_names`]): for each kind of channel whose list kept its length, the
+    /// old name of each channel whose name is another now, with its key.
+    pub(crate) fn renamed_since(&self, before: &[(ChanKey, String)]) -> Vec<(String, ChanKey)> {
+        let now = self.comment_keys();
+        let kind = |k: &ChanKey| std::mem::discriminant(k);
+        let count = |v: &[(ChanKey, String)], k: &ChanKey| v.iter().filter(|(x, _)| kind(x) == kind(k)).count();
+        before
+            .iter()
+            .filter(|(k, _)| count(before, k) == count(&now, k))
+            .filter_map(|(k, old)| now.iter().find(|(x, _)| x == k).filter(|(_, n)| n != old).map(|_| (old.clone(), *k)))
+            .collect()
+    }
+
     /// Puts each level / area comment back on its channel(s) after the channel lists changed (`names` from
     /// [`Doc::comment_names`], taken before), as [`Doc::rebind_hviz`] does; one whose channel is gone is dropped (a
     /// comment must name a channel) and returned as it was, for [`Doc::put_back_comments`] when the channel comes back
     /// (an undo / redo keeps them in the step it leaves, #414). A moment stays.
-    pub(crate) fn rebind_comments(&mut self, names: Vec<[Option<String>; 2]>) -> Vec<DroppedComment> {
+    /// `renamed` ([`Doc::renamed_since`]): a name no channel has any more finds the channel that had it before by its
+    /// place, so a comment follows its channel across a rename that the restore took back or did again.
+    pub(crate) fn rebind_comments(&mut self, names: Vec<[Option<String>; 2]>, renamed: &[(String, ChanKey)]) -> Vec<DroppedComment> {
         let comments = std::mem::take(&mut self.comments);
         let mut dropped = Vec::new();
         for (at, (c, names)) in comments.into_iter().zip(names).enumerate() {
-            match self.rebound_comment(&c, &names) {
+            match self.rebound_comment(&c, &names, renamed) {
                 Some(kept) => self.comments.push(kept),
                 None => dropped.push(DroppedComment { at, comment: c, names }),
             }
@@ -466,14 +489,16 @@ impl Doc {
         dropped
     }
 
-    /// The comment `c` with its channel key(s) found again by `names` ([`Doc::rebound`]); `None` when a channel is gone.
-    fn rebound_comment(&self, c: &Comment, [a, b]: &[Option<String>; 2]) -> Option<Comment> {
+    /// The comment `c` with its channel key(s) found again by `names` ([`Doc::rebound`]), else through `renamed`;
+    /// `None` when a channel is gone.
+    fn rebound_comment(&self, c: &Comment, [a, b]: &[Option<String>; 2], renamed: &[(String, ChanKey)]) -> Option<Comment> {
+        let find = |k: ChanKey, n: &Option<String>| self.rebound(k, n.clone()).or_else(|| renamed.iter().find(|(r, _)| Some(r) == n.as_ref()).map(|(_, k)| *k));
         let mut c = c.clone();
         match &mut c.kind {
-            CommentKind::Level { chan, .. } => *chan = self.rebound(*chan, a.clone())?,
+            CommentKind::Level { chan, .. } => *chan = find(*chan, a)?,
             CommentKind::Area { chan_from, chan_to, .. } => {
-                *chan_from = self.rebound(*chan_from, a.clone())?;
-                *chan_to = self.rebound(*chan_to, b.clone())?;
+                *chan_from = find(*chan_from, a)?;
+                *chan_to = find(*chan_to, b)?;
             }
             CommentKind::Moment { .. } | CommentKind::Kept(_) => {}
         }
@@ -486,7 +511,7 @@ impl Doc {
         back.sort_by_key(|b| b.at);
         let mut any = false;
         for b in back {
-            if let Some(c) = self.rebound_comment(&b.comment, &b.names) {
+            if let Some(c) = self.rebound_comment(&b.comment, &b.names, &[]) {
                 self.comments.insert(b.at.min(self.comments.len()), c);
                 any = true;
             }

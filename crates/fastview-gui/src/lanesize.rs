@@ -171,7 +171,9 @@ pub struct LaneViewState {
     ids: Vec<String>,
     /// Each file channel's height factor and place; `None`: the state does not touch the channel.
     chans: Vec<Option<(Option<f32>, Option<i32>)>>,
-    /// The formula channels' (by name).
+    /// The formula channels' (by name). Formula channels are added and deleted outside the history, so a place in the
+    /// list may name another formula by the time a step is undone; a name never does. A formula renamed between a lane
+    /// step and its undo is not found: that lane keeps its height and place.
     computed: Vec<(String, Option<f32>, Option<i32>)>,
 }
 
@@ -482,6 +484,79 @@ mod tests {
         app.dispatch(Command::ZoomY(true));
         assert!(app.y_analog > y);
         assert_eq!((app.active_doc().unwrap().undo.len(), app.active_doc().unwrap().redo.len()), (1, 0), "the global height is no step");
+    }
+
+    /// #394 (review): a new step clears the redo history in both mixes — a lane step after an undone record step, a
+    /// record step after an undone lane step — and the redo then does nothing.
+    #[test]
+    fn a_new_step_clears_the_redo_history_whatever_its_kind() {
+        let mut app = app3();
+        app.snapshot_undo();
+        app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        app.dispatch(Command::Undo);
+        assert_eq!((app.active_doc().unwrap().computed.len(), app.active_doc().unwrap().redo.len()), (0, 1));
+        app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();
+        app.dispatch(Command::ZoomY(true));
+        let zoomed = app.active_doc().unwrap().chans[0].height;
+        assert!(zoomed.is_some());
+        assert!(app.active_doc().unwrap().redo.is_empty(), "the lane step cleared the redo of the record step");
+        app.dispatch(Command::Redo);
+        assert_eq!((app.active_doc().unwrap().computed.len(), app.active_doc().unwrap().chans[0].height), (0, zoomed), "nothing to redo");
+        app.dispatch(Command::Undo);
+        assert_eq!((app.active_doc().unwrap().chans[0].height, app.active_doc().unwrap().redo.len()), (None, 1));
+        app.snapshot_undo();
+        assert!(app.active_doc().unwrap().redo.is_empty(), "the record step cleared the redo of the lane step");
+        app.dispatch(Command::Redo);
+        assert_eq!(app.active_doc().unwrap().chans[0].height, None, "nothing to redo");
+    }
+
+    /// #394 (review): a formula lane in a lane step goes back and forth with it, and an undo of a step on a file lane
+    /// leaves a formula lane changed since outside the history alone.
+    #[test]
+    fn a_lane_step_carries_formula_lanes_and_leaves_the_others() {
+        let mut app = app3();
+        app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ua*3".into())]).unwrap();
+        let serial = app.active_doc().unwrap().serial;
+        let y = app.y_analog;
+        app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Computed(0)]], 150.0, y));
+        let x = app.active_doc().unwrap().computed[0].height;
+        assert!(x.is_some());
+        app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Analog(0)]], 140.0, y));
+        app.active_doc_mut().unwrap().computed[1].height = Some(1.5);
+        let formula = |app: &App| app.active_doc().unwrap().computed.iter().map(|c| c.height).collect::<Vec<_>>();
+        app.dispatch(Command::Undo);
+        assert_eq!((app.active_doc().unwrap().chans[0].height, formula(&app)), (None, vec![x, Some(1.5)]), "Y keeps its height");
+        app.dispatch(Command::Undo);
+        assert_eq!(formula(&app), vec![None, Some(1.5)], "X's step is undone, Y stays");
+        app.dispatch(Command::Redo);
+        assert_eq!(formula(&app), vec![x, Some(1.5)]);
+    }
+
+    /// #394 (review): «Повернути до початкового розміру» (the ribbon's and the lane menu's) is one undo step for the
+    /// lane heights it clears; the window zoom it drops stays outside the history.
+    #[test]
+    fn the_reset_zoom_is_one_undo_step_for_the_lane_heights() {
+        for menu in [false, true] {
+            let mut app = app3();
+            let d = app.active_doc_mut().unwrap();
+            d.chans[0].height = Some(1.4);
+            d.chans[1].height = Some(0.8);
+            d.chans[0].window = Some(crate::oscgeom::Window { lo: -1.0, hi: 1.0, kind: 0 });
+            d.selection = [ChanKey::Analog(0), ChanKey::Analog(1)].into();
+            if menu {
+                app.run_menu_cmd(0, crate::lanes::MenuCmd::ResetZoom);
+            } else {
+                app.dispatch(Command::ResetZoom);
+            }
+            let d = app.active_doc().unwrap();
+            assert_eq!((d.chans[0].height, d.chans[1].height, d.chans[0].window.is_none(), d.undo.len()), (None, None, true, 1), "menu {menu}");
+            app.dispatch(Command::Undo);
+            let d = app.active_doc().unwrap();
+            assert_eq!((d.chans[0].height, d.chans[1].height), (Some(1.4), Some(0.8)), "menu {menu}");
+            assert!(d.chans[0].window.is_none(), "menu {menu}: the window zoom is not in the history");
+            app.dispatch(Command::Redo);
+            assert_eq!((app.active_doc().unwrap().chans[0].height, app.active_doc().unwrap().chans[1].height), (None, None), "menu {menu}");
+        }
     }
 
     /// #394: a lane step keeps only the lanes it changed; nothing changed, no step.

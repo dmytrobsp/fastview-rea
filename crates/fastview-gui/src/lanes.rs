@@ -3080,7 +3080,10 @@ impl App {
                         d.set_mode_selected(m);
                         self.run_definition_batch();
                     }
-                    MenuCmd::ResetZoom => d.reset_zoom_selected(),
+                    MenuCmd::ResetZoom => {
+                        let serial = d.serial;
+                        self.lane_step(serial, |d| d.reset_zoom_selected());
+                    }
                     MenuCmd::Combine => {
                         let enabled = d.can_combine();
                         if d.combine_selected() {
@@ -8674,6 +8677,62 @@ ASCII
         assert_eq!(analog_keys(&h), before);
         h.app.redo();
         assert_eq!(analog_keys(&h), moved);
+    }
+
+    /// #394 (review): Undo / Redo do nothing while a grip is pressed: the drag's step is the change from its press to its
+    /// release, and a step undone in between would join it.
+    #[test]
+    fn undo_and_redo_wait_for_a_grip_drag_to_end() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let serial = h.doc().serial;
+        let y = h.app.y_analog;
+        h.app.lane_step(serial, |d| d.set_lane_heights(&[vec![Lane::Analog(1)]], 140.0, y));
+        let one = h.doc().chans[1].height;
+        h.frame(vec![]);
+        let from = Pos2::new(60.0, border_y(&h, 0) - 1.0);
+        hold(&mut h, from, from + Vec2::new(0.0, 30.0));
+        h.app.dispatch(Command::Undo);
+        assert_eq!((h.doc().chans[1].height, h.doc().undo.len()), (one, 1), "no undo during the height drag");
+        release(&mut h, from + Vec2::new(0.0, 30.0));
+        let zero = h.doc().chans[0].height;
+        assert!(zero.is_some() && h.doc().undo.len() == 2);
+        h.app.undo();
+        assert_eq!((h.doc().chans[0].height, h.doc().chans[1].height), (None, one), "the drag's step holds lane 0 only");
+        // The panel edge the same way, with a redo pending.
+        let edge = Pos2::new(8.0 + h.app.view_left - 1.0, 120.0);
+        idle(&mut h, 0.5);
+        hold(&mut h, edge, edge + Vec2::new(40.0, 0.0));
+        h.app.dispatch(Command::Redo);
+        assert_eq!(h.doc().chans[0].height, None, "no redo during the panel drag");
+        release(&mut h, edge + Vec2::new(40.0, 0.0));
+        assert!(h.app.panel_w.is_some() && h.doc().redo.is_empty());
+        h.app.undo();
+        assert_eq!((h.app.panel_w, h.doc().chans[1].height), (None, one));
+    }
+
+    /// #414 (review): a level comment on a channel renamed after the last record step stays on that channel through the
+    /// undo that takes the name back and the redo that gives it again (was: dropped, its name found no channel).
+    #[test]
+    fn a_comment_follows_its_channel_across_a_rename_and_an_undo() {
+        use crate::comments::{Comment, CommentKind};
+        let mut h = Harness::new();
+        h.app.snapshot_undo();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let old = h.doc().osc.analog[2].id.clone();
+        let d = h.app.active_doc_mut().unwrap();
+        d.osc.analog[2].id = "Renamed".into();
+        d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(2), value: 0.5, from: 1, to: 2 }));
+        d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(2), chan_to: ChanKey::Analog(0), from: 3, to: 4 }));
+        let all = d.comments.clone();
+        h.app.undo();
+        h.frame(vec![]);
+        assert_eq!(h.doc().osc.analog[2].id, old, "the undo took the name back");
+        assert_eq!(h.doc().comments, all, "both comments stay on channel 2");
+        h.app.redo();
+        h.frame(vec![]);
+        assert_eq!(h.doc().osc.analog[2].id, "Renamed");
+        assert_eq!(h.doc().comments, all);
     }
 
     /// #394: an undo of a lane step gives back only the lanes that step changed: a height set outside the history

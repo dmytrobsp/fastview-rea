@@ -2925,8 +2925,9 @@ impl App {
                 }
             }
             Command::ResetZoom => {
-                if let Some(d) = self.active_doc_mut() {
-                    d.reset_zoom_selected();
+                // The lane heights it clears are one undo step (#394); the window zoom stays outside the history.
+                if let Some(serial) = self.active_doc().map(|d| d.serial) {
+                    self.lane_step(serial, |d| d.reset_zoom_selected());
                 }
             }
             Command::CommentMode(k) => {
@@ -3573,6 +3574,7 @@ impl App {
         let view = d.lane_view_state();
         let hviz_names = d.hviz_names();
         let comment_names = d.comment_names();
+        let keys_before = d.comment_keys();
         d.osc = s.osc;
         d.chans = s.chans;
         d.computed = s.computed;
@@ -3585,9 +3587,11 @@ impl App {
         d.def_order = s.def_order;
         d.put_lane_view_state(&view);
         // The channel lists were swapped: a horizontal visor goes back to its channel by name, or is "never placed";
-        // a level / area comment goes back to its channel(s) by name, or is dropped.
+        // a level / area comment goes back to its channel(s) by name, else to the channel at its old place when the
+        // restore only renamed that one (a rename is no undo step), or is dropped.
         d.rebind_hviz(hviz_names, false);
-        let dropped = d.rebind_comments(comment_names);
+        let renamed = d.renamed_since(&keys_before);
+        let dropped = d.rebind_comments(comment_names, &renamed);
         d.put_back_comments(back);
         d.sel_anchor = None;
         let last = d.osc.time.len().saturating_sub(1);
@@ -3647,7 +3651,12 @@ impl App {
     }
 
     /// Takes the top step of the active document's undo (`back`) or redo history, puts it in, and moves it to the other.
+    /// Nothing happens while a lane or panel grip is pressed: the drag's step is the change from the press to the
+    /// release, which a step put in between would join.
     fn step_history(&mut self, back: bool) {
+        if self.lane_resize.is_some() || self.panel_resize.is_some() {
+            return;
+        }
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
         let d = &mut self.docs[ai];
         let Some(step) = (if back { d.undo.pop() } else { d.redo.pop() }) else { return };
