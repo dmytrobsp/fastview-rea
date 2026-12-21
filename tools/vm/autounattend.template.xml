@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Unattended install of the CASTOR test VM: Windows 11 Enterprise Evaluation, en-US UI, ru-RU system
-     locale and Format (the original narrows names through the ANSI code page), local admin `tbuser` signed in
+     locale and Format (a non-English system: a Cyrillic ANSI code page, the decimal comma), local admin `tbuser` signed in
      automatically, no network. @@PASSWORD@@ is filled in by hyperv-base.ps1. -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
   <settings pass="windowsPE">
@@ -41,7 +41,7 @@
       <UserData>
         <AcceptEula>true</AcceptEula>
         <FullName>tbuser</FullName>
-        <Organization>fastview-rea</Organization>
+        <Organization>castor</Organization>
       </UserData>
     </component>
   </settings>
