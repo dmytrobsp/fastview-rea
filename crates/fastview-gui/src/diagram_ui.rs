@@ -229,6 +229,24 @@ thread_local! {
     static PIXEL: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
 }
 
+thread_local! {
+    /// While a diagram page prints: the live panes' rectangles at 100 % (the page reads its pane's size at the
+    /// layout's scale, #370); `None` on screen, where `pane_canvas` holds them.
+    static PRINT_PANES: std::cell::RefCell<Option<Vec<(PaneId, Rect)>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f` with the live panes' rectangles at 100 % for a printed page, restored on any exit (a panic too).
+pub fn with_print_panes<R>(panes: Vec<(PaneId, Rect)>, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Vec<(PaneId, Rect)>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PRINT_PANES.with(|c| *c.borrow_mut() = self.0.take());
+        }
+    }
+    let _restore = Restore(PRINT_PANES.with(|c| c.borrow_mut().replace(panes)));
+    f()
+}
+
 /// Run `f` with R's place on the canvas, which is then the whole sheet (a
 /// real print of the vector and frequency pages): the painter gets R as its
 /// rect in the page DC and sets no clip, so what it paints past R — the
@@ -719,7 +737,8 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
         (rings, clip)
     } else {
         scaled = rings.iter().map(|r| r.iter().map(|q| [q[0] * d, q[1] * d]).collect()).collect();
-        (&scaled[..], Rect::from_min_max(clip.min * d, clip.max * d))
+        // The clip on whole device pixels too, so a region's outermost row is a whole pixel.
+        (&scaled[..], Rect::from_min_max((clip.min * d).round(), (clip.max * d).round()))
     };
     let back = |r: Rect| if d == 1.0 { r } else { Rect::from_min_max(r.min / d, r.max / d) };
     let pen = span_pen();
@@ -2253,7 +2272,8 @@ impl App {
         let rot_font = font();
         let corr = fvb_core::freqcorr::of(&d.osc);
         // In print the panels tile the page by the screen pane's aspect.
-        let screen = self.pane_canvas.iter().find(|(p, _)| *p == pane).map_or((0, 0), |(_, r)| (r.width() as i32, r.height() as i32));
+        let live = PRINT_PANES.with(|c| c.borrow().as_ref().map(|v| v.iter().find(|(p, _)| *p == pane).map(|x| x.1))).unwrap_or_else(|| self.pane_canvas.iter().find(|(p, _)| *p == pane).map(|x| x.1));
+        let screen = live.map_or((0, 0), |r| (r.width() as i32, r.height() as i32));
         let tl = if print_look().is_some() { g.print_tiling(chans.len(), k_max, screen) } else { g.screen_tiling(chans.len()) };
         // Pass 1: swatch and name under each panel's row; the x labels
         // (with several rows their rects are inverted: none).

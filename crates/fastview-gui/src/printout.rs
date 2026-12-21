@@ -674,13 +674,9 @@ impl App {
                 let s = diagram_scale(job.attrib_dpi);
                 // The live panes the page reads (the frequency page tiles by its pane's size, the circle's strip is as
                 // wide as its pane) at 100 %, as the page is laid out: their screen sizes over the display scale.
+                // Kept aside for the page (`with_print_panes`, restored on any exit, a panic too), the live list untouched.
                 let k_screen = crate::dpi::k();
-                let live_panes = self.pane_canvas.clone();
-                if k_screen != 1.0 {
-                    for (_, r) in &mut self.pane_canvas {
-                        *r = Rect::from_min_size(r.min / k_screen, (r.size() / k_screen).round());
-                    }
-                }
+                let panes_100: Vec<(PaneId, Rect)> = self.pane_canvas.iter().map(|&(p, r)| (p, if k_screen == 1.0 { r } else { Rect::from_min_size(r.min / k_screen, (r.size() / k_screen).round()) })).collect();
                 let to_printer = job.attrib_dpi / dev.dpi;
                 let page = (!preview).then(|| rdev.min.to_vec2() * to_printer / s);
                 let size_r = Vec2::new(rw as f32, rh as f32) * to_printer / s;
@@ -697,12 +693,14 @@ impl App {
                     let whole = Vec2::new(dev.w as f32, dev.h as f32) * to_printer / s;
                     let r = Rect::from_min_size(Pos2::new(o.x, o.y), size_r);
                     // GDI's pens: none under a device pixel, unfeathered.
-                    crate::dpi::with_dpi_zoom(96, 1.0, || {
+                    let panes = panes_100.clone();
+                    crate::dpi::with_dpi_zoom(96, 1.0, || crate::diagram_ui::with_print_panes(panes, || {
                         crate::diagram_ui::with_print_scale(Some(s), page, || crate::diagram_ui::with_print_rect(Some(r), || crate::diagram_ui::with_pixel(1.0 / kd, || raster::crisp(|| self.capture_diagram(fonts, job.di, pane, whole, kd)))))
-                    })
+                    }))
                 } else {
                     // GDI's pens: none under a device pixel, unfeathered.
-                    let mut l = crate::dpi::with_dpi_zoom(96, 1.0, || crate::diagram_ui::with_print_scale(Some(s), page, || crate::diagram_ui::with_pixel(1.0 / kd, || raster::crisp(|| self.capture_diagram(fonts, job.di, pane, size_r, kd)))));
+                    let panes = panes_100.clone();
+                    let mut l = crate::dpi::with_dpi_zoom(96, 1.0, || crate::diagram_ui::with_print_panes(panes, || crate::diagram_ui::with_print_scale(Some(s), page, || crate::diagram_ui::with_pixel(1.0 / kd, || raster::crisp(|| self.capture_diagram(fonts, job.di, pane, size_r, kd))))));
                     l.offset = rdev.min.to_vec2();
                     l.clip = Some(rdev);
                     l
@@ -712,12 +710,11 @@ impl App {
                 // At s = 1 the circle / differential page also carries the pane's 5 px splitter strip at the page's
                 // (0, 0), as wide as the live window at 100 % (a solid brush: `theme::SPLITTER`).
                 if s == 1.0 && matches!(pane.kind, Pane::Circle | Pane::Differential) {
-                    let live = self.pane_canvas.iter().find(|(p, _)| *p == pane).map_or(0.0, |(_, r)| r.width());
+                    let live = panes_100.iter().find(|(p, _)| *p == pane).map_or(0.0, |(_, r)| r.width());
                     let (r, g, b, _) = crate::theme::SPLITTER.to_tuple();
                     let w = ((live / to_printer) as usize).clamp(1, size.0.max(1));
                     scene.layers.push(scene::flat(flat.as_ref(), size, vec![egui::Shape::rect_filled(Rect::from_min_size(Pos2::ZERO, Vec2::new(w as f32, 5.0)), 0.0, Color32::from_rgb(r, g, b))]));
                 }
-                self.pane_canvas = live_panes;
             }
         }
         if target == Target::Vector {
@@ -2271,8 +2268,8 @@ mod dump {
                     legacy_frame(&mut canvas, rdev);
                 }
                 PageKind::Diagram(pane) => {
-                    // The painter at the integer scale ⌊printer dpi /
-                    // screen dpi⌋ into all of R, with its print branches.
+                    // The painter at the integer scale ⌊printer dpi / 96⌋ into
+                    // all of R, with its print branches.
                     // The preview takes the printer's scale too (its attribute DC
                     // is the printer): the page laid out as on paper, then shown
                     // at the preview's resolution.

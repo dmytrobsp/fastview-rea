@@ -71,8 +71,6 @@ fn off_ink() -> Color32 {
 fn caption_h() -> f32 {
     crate::dpi::measured(25.0, 31.0, 35.0)
 }
-/// The controls' font: the templates' MS Shell Dlg 8 (the 8 pt dialog font, 11 px, here Inter);
-/// the caption is the system's 9 pt (12 px).
 /// The most height a dialog's client may take for the whole dialog to fit the work area (ours: the main window,
 /// maximised on its monitor's work area, `ctx.screen_rect()`): the area's height less the caption, the 1 pt border
 /// above and below, the client's `margin` above and below and the invisible 2 px frame below ([`work_area_fit`]). A
@@ -106,6 +104,8 @@ pub fn work_area_fit(at: Pos2, size: Vec2, area: egui::Rect) -> Pos2 {
     Pos2::new(x + 2.0, y)
 }
 
+/// The controls' font: the templates' MS Shell Dlg 8 (the 8 pt dialog font, 11 px, here Inter); the caption is the
+/// system's 9 pt (12 px).
 pub fn dlg_font() -> egui::FontId {
     // MS Shell Dlg 8 at the system DPI (13 / 16 px at 125 / 150 %).
     egui::FontId::proportional(crate::dpi::dlg_font(11.0))
@@ -399,7 +399,15 @@ impl<'o> Dlg<'o> {
                     let last: Option<Vec2> = ui.ctx().data(|d| d.get_temp(size_key));
                     let over = last.map_or([false; 2], |l| [l.x > room.x + 0.5, l.y > room.y + 0.5]);
                     if over[0] || over[1] {
-                        let out = egui::ScrollArea::new(over).id_salt("fv_dlg_fit").max_width(room.x).max_height(room.y).auto_shrink([true, true]).show(ui, add_contents);
+                        let out = egui::ScrollArea::new(over).id_salt("fv_dlg_fit").max_width(room.x).max_height(room.y).auto_shrink([true, true]).show(ui, |ui| {
+                            let r = add_contents(ui);
+                            // A control Tab or Shift+Tab gave the focus this pass is scrolled into view.
+                            let tabbed = ui.ctx().data(|d| d.get_temp::<(egui::Id, u64)>(egui::Id::new("fv_tabbed_to"))).filter(|(_, p)| *p == ui.ctx().cumulative_pass_nr()).map(|t| t.0);
+                            if let Some(rect) = tabbed.and_then(|t| ui.ctx().read_response(t)).map(|r| r.rect) {
+                                ui.scroll_to_rect(rect, None);
+                            }
+                            r
+                        });
                         ui.ctx().data_mut(|d| d.insert_temp(size_key, out.content_size));
                         out.inner
                     } else {

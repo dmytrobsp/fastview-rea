@@ -2093,7 +2093,13 @@ mod window_tests {
             ("save as PDF", |a| a.dispatch(C::SavePdf)),
             ("about", |a| a.dispatch(C::About)),
             ("quick analysis", |a| a.dispatch(C::QuickAnalysis)),
-            ("finder", |a| a.open_finder()),
+            // The finder on an empty folder of its own (not the user's documents: it scans its folder).
+            ("finder", |a| {
+                let dir = std::env::temp_dir().join("castor-dlg-fit-finder");
+                let _ = std::fs::create_dir_all(&dir);
+                a.store.view.insert("FileFinder/Path".into(), dir.to_string_lossy().into_owned());
+                a.open_finder();
+            }),
             ("add formula", |a| a.open_formula_dlg()),
             ("windows", |a| a.open_windows_dialog()),
             ("colour", |a| a.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30))),
@@ -2131,6 +2137,31 @@ mod window_tests {
         }
         dpi::set(96);
         assert!(bad.is_empty(), "outside the work area: {bad:#?}");
+    }
+
+    /// #460 review: in a dialog that scrolls (the ratios at 165 % on a 728 px work area), Tab and Shift+Tab scroll the
+    /// control they focus into view: from the first stop Shift+Tab reaches the last one at the client's bottom, which
+    /// then lies inside the window; Tab back to the first brings the top into view again.
+    #[test]
+    fn tab_scrolls_the_focused_control_into_a_scrolled_dialog() {
+        dpi::set(158);
+        let mut app = demo(&[app::Command::Coefficients]);
+        let ctx = egui::Context::default();
+        let size = Vec2::new(1366.0, 728.0);
+        frames(&mut app, &ctx, size, vec![vec![]; 6]);
+        let win = || ctx.memory(|m| m.area_rect(egui::Id::new(i18n::tr("ratios-title")))).expect("the ratios dialog is shown");
+        assert!(win().height() >= size.y - 4.0, "the dialog scrolls (it fills the work area's height): {:?}", win());
+        let tab = |shift: bool| vec![egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE } }];
+        let focused = || ctx.memory(|m| m.focused()).and_then(|f| ctx.read_response(f)).map(|r| r.rect).expect("a control has the focus");
+        let mut tops = Vec::new();
+        for shift in [true, false] {
+            frames(&mut app, &ctx, size, vec![tab(shift), vec![], vec![], vec![]]);
+            let (r, w) = (focused(), win());
+            assert!(w.contains_rect(r), "shift {shift}: the focused control {r:?} lies outside the window {w:?}");
+            tops.push(r.top());
+        }
+        assert!(tops[0] > tops[1], "Shift+Tab went to a lower control than Tab: {tops:?}");
+        dpi::set(96);
     }
 
     /// The dialogs draw in the language chosen (#348): the channel display, the ratios, the record parameters and the
