@@ -482,3 +482,6 @@ vertical separators between the ribbon's groups, as drawn (§1).
   colour bar) after «Ж К П»: each channel's swatch; a click opens the colour dialog for that one channel. Colour
   changes become undoable: the name colour and the curve colour, from the menu and from the dialog, one undo step each
   and none when nothing changes. A `.set` `NameFormat` that is not a whole number 0–7 reads as plain.
+- 2026-12-21, the maintainer (#453, review): a channel's name colour and name format go with it through
+  copy-for-merge (the clipboard document's `name_color` and `name_format` keys, only while set; a format that is not
+  0–7 reads as plain), onto the pasted lane, and from the pending lane into the merged channel by «Об’єднати».
