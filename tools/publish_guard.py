@@ -90,6 +90,9 @@ OWN_COMPOUNDS = {
     "9c227c19605bbef22b63d2c732065449e5d095d168f9bf4d86c52c7d505ca4c8",  # the GUI crate (Rust identifier)
     "428eb1e53feaf988d4885fc399e4df04d3134bc8982a168c4486dfda5d0a9ce7",  # the Hyper-V harness's root folder
 }
+# The patch format diff_items reads, whatever the user's diff settings say (diff.noprefix, diff.mnemonicPrefix,
+# diff.external, textconv filters): as CI sees it.
+PATCH = ("--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/")
 LETTERS = re.compile(r"[^\W\d_]+")
 COMPOUND_TAIL = re.compile(r"([-_])([^\W\d_]+)")
 SPLIT_TAIL = re.compile(r"([-_ ])([^\W\d_]+)")
@@ -283,7 +286,7 @@ def check_names_since(tip, start, where, problems):
     base = names_base(tip, start)
     if base is None:
         return
-    check_names(git("diff", "--no-color", "-M", "-U0", base, tip), where, problems,
+    check_names(git("diff", *PATCH, "-M", "-U0", base, tip), where, problems,
                 paths=git("diff", "--name-only", "-z", "-M", "--diff-filter=ACR", base, tip))
     cut_time = int(git("show", "-s", "--format=%ct", NAMES_SINCE).strip())
     for entry in git("log", "--format=%H%x00%ct%x00%B%x01", f"{base}..{tip}").split("\x01"):
@@ -320,7 +323,7 @@ def check_staged(problems):
             size = int(git("cat-file", "-s", f":{line}").strip())
             check_path(line, size, "staged", problems)
     # -M whatever diff.renames says: a renamed file announces its new path, and its old lines are not added lines.
-    diff = git("diff", "--cached", "--no-color", "-M", "-U0")
+    diff = git("diff", "--cached", *PATCH, "-M", "-U0")
     check_added_lines(diff, "staged", problems)
     check_names(diff, "staged", problems,
                 paths=git("diff", "--cached", "--name-only", "-z", "-M", "--diff-filter=ACR"))
@@ -344,7 +347,7 @@ def check_commits(rev_args, problems):
                 blob, path = fields[3], parts[1]
                 size = int(git("cat-file", "-s", blob).strip()) if set(blob) != {"0"} else None
                 check_path(path, size, short, problems)
-        check_added_lines(git("show", "--no-color", "--format=", "-U0", c), short, problems)
+        check_added_lines(git("show", *PATCH, "--format=", "-U0", c), short, problems)
 
 
 def main():

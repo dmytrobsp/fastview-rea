@@ -308,6 +308,26 @@ class History(unittest.TestCase):
         git(self.repo, "merge", "-q", "--no-edit", "--allow-unrelated-histories", "side")
         self.assertEqual(self.names_since(), [])
 
+    def test_user_diff_settings_do_not_hide_added_lines(self):
+        u4 = "undefined" + "4"
+        for n, (key, value) in enumerate([("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"),
+                                          ("diff.external", "false")]):
+            with self.subTest(setting=key):
+                git(self.repo, "config", key, value)
+                f = f"s{n}.md"
+                self.write(f, f"{PROGRAM_CASED}\n{u4} x;\n")
+                git(self.repo, "add", f)
+                problems = []
+                pg.check_staged(problems)
+                self.assertIn(f"staged: a dropped name in {f} line 1", problems)
+                self.assertTrue(any(f"decompiler pseudocode in {f}" in p for p in problems), problems)
+                self.commit(f"setting {n}")
+                self.assertIn(f"t: a dropped name in {f} line 1", self.names_since())
+                problems = []
+                pg.check_commits(["-1", "HEAD"], problems)
+                self.assertTrue(any(f"decompiler pseudocode in {f}" in p for p in problems), problems)
+                git(self.repo, "config", "--unset", key)
+
     def test_binary_and_empty_files_at_named_paths(self):
         (self.repo / f"{PROGRAM}.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00")
         (self.repo / f"{PROGRAM_CASED}.txt").write_bytes(b"")
