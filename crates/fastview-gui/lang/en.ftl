@@ -660,6 +660,12 @@ chan-col-italic = I
 
 chan-col-underline = U
 
+# Header of the channel display window's name-colour column: one letter over a colour bar.
+chan-col-name-color = A
+
+# Tooltip of that header.
+chan-col-name-color-tip = Name colour
+
 ratios-title = Transformation ratios
 
 ratios-col-channel = Channel

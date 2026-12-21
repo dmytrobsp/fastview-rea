@@ -478,3 +478,7 @@ vertical separators between the ribbon's groups, as drawn (§1).
   plain), and a change is an undo step.
 - 2026-12-21, the maintainer (#454): the border between channel lanes is a darker solid line (`lane_border`,
   `#7D848E`) on screen and on paper, so it is not mistaken for a lane's zero line, which stays as it was (`#C8C8C8`).
+- 2026-12-21, the maintainer (#453, round 2): the «Канали» dialog also gets a name-colour column («А» / "A" over a
+  colour bar) after «Ж К П»: each channel's swatch; a click opens the colour dialog for that one channel. Colour
+  changes become undoable: the name colour and the curve colour, from the menu and from the dialog, one undo step each
+  and none when nothing changes. A `.set` `NameFormat` that is not a whole number 0–7 reads as plain.

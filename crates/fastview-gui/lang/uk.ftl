@@ -661,6 +661,12 @@ chan-col-italic = К
 
 chan-col-underline = П
 
+# Header of the channel display window's name-colour column: one letter over a colour bar.
+chan-col-name-color = А
+
+# Tooltip of that header.
+chan-col-name-color-tip = Колір назви
+
 ratios-title = Коефіцієнти трансформації
 
 ratios-col-channel = Канал

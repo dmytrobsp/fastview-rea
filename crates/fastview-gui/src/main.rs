@@ -1665,7 +1665,7 @@ mod window_tests {
 
     /// The dumps' mix of name formats (#453): the demo's channels in turn plain, bold, italic, underlined, bold italic,
     /// bold underlined, all three; the discrete ones bold and italic underlined; one name coloured; and two formula
-    /// lanes whose zero lines lie on a lane border (Ua², all ≥ 0; −Ub², all ≤ 0), for #454's darker border.
+    /// lanes, Ua² (all ≥ 0: its zero line lies next to its lane's bottom border, for #454's darker border) and −Ub².
     fn mixed_name_formats(app: &mut App) {
         let _ = app.append_computed(&[("Ua2".into(), "Ua*Ua".into()), ("Ub2".into(), "0-Ub*Ub".into())]);
         let st = |bold, italic, underline| app::NameStyle { bold, italic, underline };
@@ -9267,7 +9267,7 @@ mod window_tests {
     /// `FV_WINDOW_ZOOM`, `FV_WINDOW_SIZE` device pixels, in the state `FV_LANES_STATE`: `plain` (default), `resize` (a lane's
     /// bottom border dragged down, the button held), `panel` (the panel's right edge dragged right, held), `drop` (a
     /// channel dragged near the border between two lanes: the insertion line) or `formats` (names in a mix of formats,
-    /// two lanes with their zero lines on a border).
+    /// a lane whose zero line lies next to its border).
     #[test]
     fn lanes_dump() {
         let Ok(path) = std::env::var("FV_LANES_DUMP") else { return };
@@ -9280,7 +9280,7 @@ mod window_tests {
         }
         let size = std::env::var("FV_WINDOW_SIZE").ok().and_then(|s| s.split_once(',').map(|(x, y)| Vec2::new(x.trim().parse().unwrap_or(1280.0), y.trim().parse().unwrap_or(720.0)))).unwrap_or(Vec2::new(1280.0, 720.0));
         let state = std::env::var("FV_LANES_STATE").unwrap_or_default();
-        // `formats`: the names in a mix of formats and two lanes with their zero lines on a lane border (#453, #454).
+        // `formats`: the names in a mix of formats and a lane whose zero line lies next to its border (#453, #454).
         if state == "formats" {
             mixed_name_formats(&mut app);
         }

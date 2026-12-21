@@ -11,8 +11,12 @@ use std::collections::BTreeSet;
 // The channel display dialog («Відображення каналів»)
 // ---------------------------------------------------------------------------
 
-/// Columns of the channel grid: 0 the name, 1–5 image columns, 6–8 the name's format (bold, italic, underline; #453).
-pub const COLS: usize = 9;
+/// Columns of the channel grid: 0 the name, 1–5 image columns, 6–8 the name's format (bold, italic, underline; #453),
+/// 9 the name's colour.
+pub const COLS: usize = 10;
+
+/// The name-colour column: a swatch of each channel's name colour; a click opens the colour dialog for that channel.
+pub const NAME_COLOR_COL: usize = 9;
 
 /// The name-format part a column switches (6 bold, 7 italic, 8 underline).
 pub fn format_part(col: usize) -> Option<NamePart> {
@@ -884,6 +888,21 @@ fn format_glyph(p: &egui::Painter, r: Rect, part: NamePart, c: Color32) {
     crate::laneheader::text_underlined(p, r.center(), egui::Align2::CENTER_CENTER, &tr(key), font, c, style.underline);
 }
 
+/// The header of the name-colour column: its letter («А» / "A") over a bar in the accent colour, as a text-colour
+/// button shows it.
+fn name_color_glyph(p: &egui::Painter, r: Rect, c: Color32) {
+    let size = crate::dialogs::dlg_font().size * 1.15;
+    let t = p.text(r.center() - Vec2::new(0.0, 2.0), egui::Align2::CENTER_CENTER, tr("chan-col-name-color"), egui::FontId::proportional(size), c);
+    p.rect_filled(Rect::from_min_size(Pos2::new(r.center().x - 6.0, t.bottom()), Vec2::new(12.0, 3.0)), 0.0, c);
+}
+
+/// A channel's name-colour cell: a 13 px swatch where the check boxes stand, in a `line` frame.
+fn color_mark(p: &egui::Painter, r: Rect, col: Color32) {
+    let b = Rect::from_min_size(r.min + Vec2::new(9.0, 2.0), Vec2::splat(13.0));
+    p.rect_filled(b, 3.0, col);
+    p.rect_stroke(b.shrink(0.5), 3.0, Stroke::new(1.0f32, crate::theme::LINE));
+}
+
 /// A small sine wave, 14 px wide (our drawing of a waveform image).
 fn sine_glyph(p: &egui::Painter, m: Pos2, c: Color32) {
     let pts: Vec<Pos2> = (0..=14).map(|k| m + Vec2::new(k as f32 - 7.0, -4.5 * (k as f32 / 14.0 * std::f32::consts::TAU).sin())).collect();
@@ -953,6 +972,8 @@ impl App {
         let mut alert: Option<&'static str> = None;
         // The renames committed in this pass, (old, new): what names the channel on the diagrams follows them.
         let mut renamed: Vec<(String, String)> = Vec::new();
+        // A name-colour cell clicked: its channel and the colour the dialog starts from.
+        let mut pick_colour: Option<(ChanKey, Color32)> = None;
         crate::dialogs::dlg(ctx, tr("chan-title")).tool().margin(0.0)
             .collapsible(false)
             .resizable(false)
@@ -973,14 +994,15 @@ impl App {
                         st.rename_rect = None;
                     }
                 }
-                // The list fills the 301 × 463 DLU client (452 × 752 px):
+                // The list fills the 323 × 463 DLU client (485 × 752 px):
                 // a 24 px header, 17 px rows ruled in `sunken` across the whole
                 // list down to its bottom, the name column 172 px, the
-                // five image columns and the three name-format columns 32 px.
+                // five image columns, the three name-format columns and the
+                // name-colour column 32 px.
                 // At > 100 % the client in dialog units of the larger font,
                 // the rows and header from its height (the base unit's + 4
                 // and + 11), the columns with the client's width.
-                let (list, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(301, 463), Sense::hover());
+                let (list, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(323, 463), Sense::hover());
                 ui.painter().rect_filled(list, 0.0, crate::theme::WINDOW);
                 crate::dialogs::frame_outline(ui.painter(), list);
                 let by = crate::dpi::base_units().1 as f32;
@@ -1013,6 +1035,9 @@ impl App {
                     } else if let Some(part) = format_part(c) {
                         format_glyph(p, r, part, pal.accent);
                         resp = resp.on_hover_text(tr(crate::lanes::name_part_key(part)));
+                    } else if c == NAME_COLOR_COL {
+                        name_color_glyph(p, r, pal.accent);
+                        resp = resp.on_hover_text(tr("chan-col-name-color-tip"));
                     } else {
                         header_glyph(p, r, c, pal.accent);
                     }
@@ -1020,7 +1045,7 @@ impl App {
                         // A format column's header: one undo step for the whole column.
                         undoable(doc, |doc| toggle_column(doc, c));
                         doc.drop_bar_position();
-                    } else if c > 0 && resp.clicked() {
+                    } else if c > 0 && c != NAME_COLOR_COL && resp.clicked() {
                         toggle_column(doc, c);
                         // Every header click refreshes the views, even when nothing applies (#258).
                         doc.drop_bar_position();
@@ -1126,6 +1151,12 @@ impl App {
                                         Err(m) => alert = Some(m),
                                     }
                                 }
+                            } else if c == NAME_COLOR_COL {
+                                let resp = ui.interact(r, ui.id().with(("fv_ch_cell", key, c)), Sense::click());
+                                color_mark(ui.painter(), r, doc.name_color_of(key));
+                                if resp.clicked() {
+                                    pick_colour = Some((key, doc.name_color_of(key)));
+                                }
                             } else {
                                 let resp = ui.interact(r, ui.id().with(("fv_ch_cell", key, c)), Sense::click());
                                 cell_mark(ui.painter(), r, cell(doc, key, c), pal.accent);
@@ -1146,6 +1177,11 @@ impl App {
             });
         for (old, new) in renamed {
             self.rename_channel(ai, &old, &new);
+        }
+        // The colour dialog for that one channel's name; its OK is one undo step (as the menu's).
+        if let Some((k, col)) = pick_colour {
+            self.color_target = crate::app::ColorTarget::NameOf(k);
+            self.color_dialog = Some(col);
         }
         if let Some(m) = alert {
             self.dlg.push_alert(tr(m));
@@ -1823,6 +1859,40 @@ mod ui_tests {
         // The dialog's cells show the state.
         h.frame(vec![]);
         assert_eq!(cell(&h.app.docs[0], ChanKey::Digital(0), 8), Some(true));
+    }
+
+    /// Round 2 (the maintainer): the name-colour column (9) shows each channel's name colour; a click opens the colour
+    /// dialog on that channel's colour, and its OK recolours that one name only (whatever is selected), one undo
+    /// step; a header click opens nothing.
+    #[test]
+    fn the_name_colour_cell_recolours_its_own_channel_with_undo() {
+        let mut h = Harness::new();
+        h.app.dispatch(Command::ChannelsDialog);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let own = Color32::from_rgb(10, 20, 30);
+        h.app.docs[0].chans[1].name_color = Some(own);
+        h.app.docs[0].selection = [ChanKey::Analog(0), ChanKey::Digital(0)].into_iter().collect();
+        let undo0 = h.app.docs[0].undo.len();
+        h.click(ch_cell(h.ch_origin(), None, NAME_COLOR_COL));
+        assert!(h.app.color_dialog.is_none(), "the header opens nothing");
+        h.click(ch_cell(h.ch_origin(), Some(1), NAME_COLOR_COL));
+        assert_eq!((h.app.color_dialog, h.app.color_target), (Some(own), crate::app::ColorTarget::NameOf(ChanKey::Analog(1))), "the dialog on Ub's own colour");
+        let new = Color32::from_rgb(200, 0, 100);
+        h.app.color_dialog = Some(new);
+        let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        let app = &mut h.app;
+        let _ = egui::Context::default().run(egui::RawInput { events: vec![enter], ..Default::default() }, |ctx| app.color_window(ctx));
+        assert!(h.app.color_dialog.is_none(), "accepted");
+        let d = &h.app.docs[0];
+        assert_eq!(d.name_color_of(ChanKey::Analog(1)), new);
+        assert_eq!((d.name_color_of(ChanKey::Analog(0)), d.name_color_of(ChanKey::Digital(0))), (crate::app::NAME_COLOR, crate::app::NAME_COLOR), "the selected channels keep theirs");
+        assert_eq!(d.undo.len(), undo0 + 1, "one step");
+        h.app.dispatch(Command::Undo);
+        assert_eq!(h.app.docs[0].name_color_of(ChanKey::Analog(1)), own, "undone");
+        h.app.dispatch(Command::Redo);
+        assert_eq!(h.app.docs[0].name_color_of(ChanKey::Analog(1)), new, "redone");
+        assert_eq!(cell(&h.app.docs[0], ChanKey::Analog(1), NAME_COLOR_COL), None, "not a check cell");
     }
 
     #[test]

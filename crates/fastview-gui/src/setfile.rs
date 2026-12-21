@@ -186,7 +186,8 @@ fn write_view_extras(sec: &mut SetNode, height: Option<f32>, name: Option<egui::
 fn read_view_extras(sec: &SetNode) -> (Option<f32>, Option<egui::Color32>, NameStyle, Option<i32>) {
     let height = sec.attrs.contains_key(KEY_LANE_HEIGHT).then(|| sec.get_dbl(KEY_LANE_HEIGHT, 0.0) as f32).filter(|h| h.is_finite() && *h > 0.0).map(|h| h.clamp(0.08, 12.0));
     let name = sec.attrs.contains_key(KEY_NAME_COLOR).then(|| from_colorref(sec.get_int(KEY_NAME_COLOR, 0) as u32));
-    let style = NameStyle::from_bits(sec.get_int(KEY_NAME_FORMAT, 0));
+    // A whole number 0–7 only; anything else (a hand-edited or damaged file: −1, 8, 3.5, text) reads as plain.
+    let style = sec.attrs.get(KEY_NAME_FORMAT).and_then(|v| v.trim().parse::<i32>().ok()).filter(|b| (0..=7).contains(b)).map(NameStyle::from_bits).unwrap_or_default();
     let order = sec.attrs.contains_key(KEY_LANE_ORDER).then(|| sec.get_int(KEY_LANE_ORDER, 0)).filter(|o| *o >= 0);
     (height, name, style, order)
 }
@@ -2570,6 +2571,12 @@ mod tests {
         let d = &old.docs[oi];
         assert!(d.chans.iter().all(|c| c.name_style == NameStyle::default()) && d.computed.iter().all(|c| c.name_style == NameStyle::default()));
         assert!((0..d.osc.digital.len()).all(|k| d.dig(k).name_style == NameStyle::default()));
+        // Review minor 1: a value that is not a whole number 0–7 reads as plain (not masked to its low bits).
+        let mut sec = SetNode::default();
+        for (v, want) in [("5", bi_u), ("0", NameStyle::default()), ("-1", NameStyle::default()), ("8", NameStyle::default()), ("9", NameStyle::default()), ("3.5", NameStyle::default()), ("x", NameStyle::default())] {
+            sec.attrs.insert("NameFormat".into(), v.into());
+            assert_eq!(read_view_extras(&sec).2, want, "NameFormat={v}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

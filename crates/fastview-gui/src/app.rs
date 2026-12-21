@@ -364,12 +364,14 @@ pub struct ChanView {
     pub name_style: NameStyle,
 }
 
-/// What the colour dialog's OK changes on the selected channels.
+/// What the colour dialog's OK changes: the selected channels' curve or name colour (the channel menu), or one
+/// channel's name colour (the «Канали» dialog's name-colour cell).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ColorTarget {
     #[default]
     Curve,
     Name,
+    NameOf(ChanKey),
 }
 
 /// The default colour of a channel's name (the `text` token of the CASTOR palette, `#1B1F24`).

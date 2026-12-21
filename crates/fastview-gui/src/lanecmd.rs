@@ -353,24 +353,40 @@ impl Doc {
     /// The colour dialog's OK for the names: every selected channel, digital ones too.
     pub fn set_name_color_selected(&mut self, col: Color32) {
         for k in self.selection.clone() {
-            match k {
-                ChanKey::Analog(i) => {
-                    if let Some(c) = self.chans.get_mut(i) {
-                        c.name_color = Some(col);
-                    }
+            self.set_name_color_of(k, col);
+        }
+    }
+
+    /// One channel's name colour (the «Канали» dialog's name-colour cell; the menu's OK for each selected channel). A
+    /// name in the default colour that is given that same colour keeps having none of its own (no change).
+    pub fn set_name_color_of(&mut self, k: ChanKey, col: Color32) {
+        if self.name_color_of(k) == col {
+            return;
+        }
+        match k {
+            ChanKey::Analog(i) => {
+                if let Some(c) = self.chans.get_mut(i) {
+                    c.name_color = Some(col);
                 }
-                ChanKey::Computed(j) => {
-                    if let Some(c) = self.computed.get_mut(j) {
-                        c.name_color = Some(col);
-                    }
+            }
+            ChanKey::Computed(j) => {
+                if let Some(c) = self.computed.get_mut(j) {
+                    c.name_color = Some(col);
                 }
-                ChanKey::Digital(i) => {
-                    if i < self.osc.digital.len() {
-                        self.dig_mut(i).name_color = Some(col);
-                    }
+            }
+            ChanKey::Digital(i) => {
+                if i < self.osc.digital.len() {
+                    self.dig_mut(i).name_color = Some(col);
                 }
             }
         }
+    }
+
+    /// Every colour the colour dialog can change, as shown, to tell whether an OK changed anything (one undo step if
+    /// it did): each channel's curve colour (a discrete one's bar too) and its name colour. An OK that gives a channel
+    /// the colour it already shows changes nothing seen and is no step.
+    pub fn colour_state(&self) -> Vec<(Color32, Color32, Color32)> {
+        crate::chandlg::rows(self).into_iter().map(|k| (self.color_of(k), self.bar_color_of(k), self.name_color_of(k))).collect()
     }
 }
 
@@ -917,6 +933,37 @@ mod tests {
         assert_eq!(d.name_color_of(ChanKey::Analog(1)), names[0], "OK applied the dialog's colour to the second channel");
         assert_eq!(d.name_color_of(ChanKey::Analog(0)), names[0]);
         assert_eq!((d.chans[0].color, d.chans[1].color), (curves[0], curves[1]), "the curves are untouched");
+    }
+
+    /// Round 2 (the maintainer): a colour change is one undo step — the name colour and the curve colour, both from the
+    /// menu's dialog; undo and redo take it back and again; an OK that changes nothing is no step.
+    #[test]
+    fn colour_changes_are_one_undo_step_each() {
+        use crate::lanes::MenuCmd;
+        let (mut app, names, curves) = two_selected();
+        let new = Color32::from_rgb(1, 200, 3);
+        for name in [true, false] {
+            let cmd = || if name { MenuCmd::NameColor } else { MenuCmd::Color };
+            let both = |d: &Doc| if name { [d.name_color_of(ChanKey::Analog(0)), d.name_color_of(ChanKey::Analog(1))] } else { [d.chans[0].color, d.chans[1].color] };
+            let n = doc(&app).undo.len();
+            app.run_menu_cmd(0, cmd());
+            app.color_dialog = Some(new);
+            let ctx = egui::Context::default();
+            let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
+            assert_eq!(both(doc(&app)), [new, new], "applied (name {name})");
+            assert_eq!(doc(&app).undo.len(), n + 1, "one step for both channels (name {name})");
+            app.dispatch(Command::Undo);
+            assert_eq!(both(doc(&app)), if name { names } else { curves }, "undone (name {name})");
+            app.dispatch(Command::Redo);
+            assert_eq!(both(doc(&app)), [new, new], "redone (name {name})");
+            // The same colour again: nothing changes, no step.
+            let n = doc(&app).undo.len();
+            app.run_menu_cmd(0, cmd());
+            assert_eq!(app.color_dialog, Some(new));
+            let ctx = egui::Context::default();
+            let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
+            assert_eq!(doc(&app).undo.len(), n, "no change, no step (name {name})");
+        }
     }
 
     #[test]
