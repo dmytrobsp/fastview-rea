@@ -630,6 +630,23 @@ pub fn vector_layout((left, top, right, bottom): (f32, f32, f32, f32), (m, ten):
     VectorLayout { b, table, r, cx: (left + w / 2.0).floor(), cy: (top + (y - r).min((b - top) / 2.0 + m + cy)).floor() }
 }
 
+/// The values table's column widths (#445): `avail` the room between the table's margins, `name_full` / `val_full` the
+/// natural widths of the name column and of one value column (two of them), `name_min` the name column's least width,
+/// `val_need` the widest value text of a row plus its two paddings. A table that fits keeps its natural widths. A
+/// wider one fills `avail`: the value columns give up only what is needed, down to `val_need`, and only then the name
+/// column is cut (to `name_min`); if even that does not fit the values give way too and their texts are cut. The
+/// widths follow `avail` continuously. Returns `(name, value)`.
+pub fn narrow_table_cols(avail: f32, name_full: f32, val_full: f32, name_min: f32, val_need: f32) -> (f32, f32) {
+    if name_full + 2.0 * val_full <= avail {
+        return (name_full, val_full);
+    }
+    // They give up only what is needed to fit: the table fills `avail` and grows continuously from the natural one.
+    let val = val_full.min(val_need.max((avail - name_full) / 2.0));
+    let name = (avail - 2.0 * val).clamp(name_min.min(name_full), name_full);
+    // Not even the name's least width fits beside the values: the values give way.
+    (name, val.min(((avail - name) / 2.0).max(0.0)))
+}
+
 /// The line GDI's `Rectangle` leaves of a frequency bar with no height
 /// (`0x470488`, clone #158, #238): nothing under the screen's 1-pixel pen, a
 /// line `s` device pixels thick (the pen's width) under a wider print pen.

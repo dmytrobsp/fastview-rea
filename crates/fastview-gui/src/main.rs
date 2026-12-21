@@ -9247,6 +9247,60 @@ mod window_tests {
         std::fs::write(path, util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
     }
 
+    /// `FV_TABLE_DUMP=<file.png>`: a diagram pane alone with its values table (#445): `FV_TABLE_PANE=vector` (default) or
+    /// `circle` (the polar readout), the demo record's first three channels shown, В1 placed, `FV_WINDOW_SIZE` device
+    /// pixels at `FV_WINDOW_NATIVE`, language `FV_WINDOW_LANG`.
+    #[test]
+    fn diagram_table_dump() {
+        let Ok(path) = std::env::var("FV_TABLE_DUMP") else { return };
+        let native = std::env::var("FV_WINDOW_NATIVE").ok().and_then(|s| s.parse::<f32>().ok());
+        chrome_dpi(native);
+        let _lang = i18n::isolate();
+        if let Ok(code) = std::env::var("FV_WINDOW_LANG") {
+            assert!(i18n::set_language(&code), "unknown language {code}");
+        }
+        let circle = std::env::var("FV_TABLE_PANE").is_ok_and(|p| p == "circle");
+        let pane = if circle { PaneId::CIRCLE } else { PaneId::VECTOR };
+        let mut app = demo(&[app::Command::ActivatePane(pane), app::Command::ToggleVizir(0)]);
+        app.insts[PaneId::VECTOR].opts.vec_show_values = true;
+        app.insts[PaneId::CIRCLE].opts.circle_readout = 2;
+        for c in app.active_doc_mut().unwrap().chans.iter_mut().take(3) {
+            c.on_vector = true;
+            c.on_circle = true;
+        }
+        // `FV_TABLE_REAL=1`: long channel names and values of real length (volts, milliamps, angles like -156.34 degrees).
+        if std::env::var_os("FV_TABLE_REAL").is_some() {
+            let names = ["Напруга фази A шини 110 кВ", "Напруга фази B шини 110 кВ", "Напруга фази C шини 110 кВ (резерв)", "Струм фази A лінії Л-110 до підстанції", "Струм фази B лінії Л-110", "Струм фази C лінії Л-110"];
+            let vals = [(57.73, 119.60), (60.17, -156.34), (62.74, -0.47), (0.12345, -36.87), (0.14892, 83.13), (0.17345, -156.34)];
+            let d = app.active_doc_mut().unwrap();
+            for (i, (mag, deg)) in vals.into_iter().enumerate() {
+                d.osc.analog[i].id = names[i].to_string();
+                d.osc.analog[i].unit = if i < 3 { "V" } else { "A" }.to_string();
+                let z = num_complex::Complex64::from_polar(mag, f64::to_radians(deg));
+                d.analysis.phasors[i].iter_mut().for_each(|p| *p = z);
+                d.chans[i].on_vector = true;
+            }
+        }
+        let size = std::env::var("FV_WINDOW_SIZE").ok().and_then(|s| s.split_once(',').map(|(x, y)| Vec2::new(x.trim().parse().unwrap_or(450.0), y.trim().parse().unwrap_or(700.0)))).unwrap_or(Vec2::new(450.0, 700.0));
+        let fonts = app_fonts();
+        let paint = |ctx: &egui::Context| {
+            egui::CentralPanel::default().frame(egui::Frame::none().fill(egui::Color32::WHITE)).show(ctx, |ui| {
+                if circle {
+                    app.plane_ui(ui, PaneId::CIRCLE);
+                } else {
+                    app.vector_ui(ui, PaneId::VECTOR);
+                }
+            });
+        };
+        let passes: Vec<Vec<egui::Event>> = vec![vec![], vec![], vec![]];
+        let c = match native {
+            Some(native) => raster::render_native(size, native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), passes, paint),
+            None => raster::render_input(size, 1.0, Some(&fonts), passes, paint),
+        };
+        let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        std::fs::write(path, util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+    }
+
     /// #424: dumps of a circle plane whose characteristic circle crosses the grid edge (clipped to the grid) and of the zoom
     /// rectangle being drawn, at 100 % and 165 %. Writes `<FV_DIAG_ZOOM_DUMP>/circle-<state>-<pct>.png`; does nothing unset.
     #[test]
