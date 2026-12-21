@@ -409,17 +409,24 @@ impl Doc {
     /// [`Doc::hviz_names`], taken before): a key that still names the channel stays (so a duplicate name never moves
     /// it), else the channel is found by name; one that is gone — or a key that never resolved — is "never placed".
     /// `computed_only`: record channels do not change, only their keys are left alone.
-    pub(crate) fn rebind_hviz(&mut self, names: [Option<String>; 2], computed_only: bool) {
+    /// `renamed` ([`Doc::renamed_since`]): a name no channel has any more finds the channel that had it before by its
+    /// place, as for the comments ([`Doc::rebind_comments`]).
+    pub(crate) fn rebind_hviz(&mut self, names: [Option<String>; 2], computed_only: bool, renamed: &[(String, ChanKey)]) {
         for (j, n) in names.into_iter().enumerate() {
             let Some(k) = self.hviz[j].chan else { continue };
             if computed_only && !matches!(k, ChanKey::Computed(_)) {
                 continue;
             }
-            match self.rebound(k, n) {
+            match self.rebound_renamed(k, &n, renamed) {
                 Some(k) => self.hviz[j].chan = Some(k),
                 None => self.hviz[j] = crate::app::HVizir::default(),
             }
         }
+    }
+
+    /// [`Doc::rebound`], else the channel `renamed` gives the name `n` by its place.
+    fn rebound_renamed(&self, k: ChanKey, n: &Option<String>, renamed: &[(String, ChanKey)]) -> Option<ChanKey> {
+        self.rebound(k, n.clone()).or_else(|| renamed.iter().find(|(r, _)| Some(r) == n.as_ref()).map(|(_, k)| *k))
     }
 
     /// Where a channel key named `n` before the channel lists changed is now: the same key while it still names that
@@ -447,28 +454,76 @@ impl Doc {
             .collect()
     }
 
+    /// Every channel's key and displayed name, for [`Doc::renamed_since`] after the channel lists changed.
+    pub(crate) fn comment_keys(&self) -> Vec<(ChanKey, String)> {
+        let a = (0..self.osc.analog.len().min(self.chans.len())).map(ChanKey::Analog);
+        let c = (0..self.computed.len()).map(ChanKey::Computed);
+        a.chain(c).chain((0..self.osc.digital.len()).map(ChanKey::Digital)).map(|k| (k, self.key_name(k))).collect()
+    }
+
+    /// The channels the change since `before` ([`Doc::comment_keys`]) renamed in place, by index as the diagrams'
+    /// choices are carried ([`App::carry_restored_names`]): for each kind of channel whose list kept its length, the
+    /// old name of each channel whose name is another now, with its key.
+    pub(crate) fn renamed_since(&self, before: &[(ChanKey, String)]) -> Vec<(String, ChanKey)> {
+        let now = self.comment_keys();
+        let kind = |k: &ChanKey| std::mem::discriminant(k);
+        let count = |v: &[(ChanKey, String)], k: &ChanKey| v.iter().filter(|(x, _)| kind(x) == kind(k)).count();
+        before
+            .iter()
+            .filter(|(k, _)| count(before, k) == count(&now, k))
+            .filter_map(|(k, old)| now.iter().find(|(x, _)| x == k).filter(|(_, n)| n != old).map(|_| (old.clone(), *k)))
+            .collect()
+    }
+
     /// Puts each level / area comment back on its channel(s) after the channel lists changed (`names` from
     /// [`Doc::comment_names`], taken before), as [`Doc::rebind_hviz`] does; one whose channel is gone is dropped (a
-    /// comment must name a channel). A moment stays.
-    pub(crate) fn rebind_comments(&mut self, names: Vec<[Option<String>; 2]>) {
-        let before = self.comments.len();
+    /// comment must name a channel) and returned as it was, for [`Doc::put_back_comments`] when the channel comes back
+    /// (an undo / redo keeps them in the step it leaves, #414). A moment stays.
+    /// `renamed` ([`Doc::renamed_since`]): a name no channel has any more finds the channel that had it before by its
+    /// place, so a comment follows its channel across a rename that the restore took back or did again.
+    pub(crate) fn rebind_comments(&mut self, names: Vec<[Option<String>; 2]>, renamed: &[(String, ChanKey)]) -> Vec<DroppedComment> {
         let comments = std::mem::take(&mut self.comments);
-        self.comments = comments
-            .into_iter()
-            .zip(names)
-            .filter_map(|(mut c, [a, b])| {
-                match &mut c.kind {
-                    CommentKind::Level { chan, .. } => *chan = self.rebound(*chan, a)?,
-                    CommentKind::Area { chan_from, chan_to, .. } => {
-                        *chan_from = self.rebound(*chan_from, a)?;
-                        *chan_to = self.rebound(*chan_to, b)?;
-                    }
-                    CommentKind::Moment { .. } | CommentKind::Kept(_) => {}
-                }
-                Some(c)
-            })
-            .collect();
-        if self.comments.len() != before {
+        let mut dropped = Vec::new();
+        for (at, (c, names)) in comments.into_iter().zip(names).enumerate() {
+            match self.rebound_comment(&c, &names, renamed) {
+                Some(kept) => self.comments.push(kept),
+                None => dropped.push(DroppedComment { at, comment: c, names }),
+            }
+        }
+        if !dropped.is_empty() {
+            self.comment_hot = None;
+        }
+        dropped
+    }
+
+    /// The comment `c` with its channel key(s) found again by `names` ([`Doc::rebound`]), else through `renamed`;
+    /// `None` when a channel is gone.
+    fn rebound_comment(&self, c: &Comment, [a, b]: &[Option<String>; 2], renamed: &[(String, ChanKey)]) -> Option<Comment> {
+        let find = |k: ChanKey, n: &Option<String>| self.rebound_renamed(k, n, renamed);
+        let mut c = c.clone();
+        match &mut c.kind {
+            CommentKind::Level { chan, .. } => *chan = find(*chan, a)?,
+            CommentKind::Area { chan_from, chan_to, .. } => {
+                *chan_from = find(*chan_from, a)?;
+                *chan_to = find(*chan_to, b)?;
+            }
+            CommentKind::Moment { .. } | CommentKind::Kept(_) => {}
+        }
+        Some(c)
+    }
+
+    /// The comments an undo / redo dropped with their channel, given back when a later undo / redo brings the channel
+    /// back (#414): each one whose channel(s) the names find again returns to its place in the list, as it was.
+    pub(crate) fn put_back_comments(&mut self, mut back: Vec<DroppedComment>) {
+        back.sort_by_key(|b| b.at);
+        let mut any = false;
+        for b in back {
+            if let Some(c) = self.rebound_comment(&b.comment, &b.names, &[]) {
+                self.comments.insert(b.at.min(self.comments.len()), c);
+                any = true;
+            }
+        }
+        if any {
             self.comment_hot = None;
         }
     }
@@ -526,7 +581,7 @@ impl Doc {
                 Some(c)
             })
             .collect();
-        self.rebind_hviz(hnames, true);
+        self.rebind_hviz(hnames, true, &[]);
         self.comment_hot = None;
         true
     }
@@ -1512,6 +1567,15 @@ impl App {
             self.answer_save_prompt(ctx, a);
         }
     }
+}
+
+/// A level / area comment an undo / redo dropped because its channel went (#414): its place in the list, the comment
+/// as it was, and the names of its channel(s) then, by which it is put back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DroppedComment {
+    at: usize,
+    comment: Comment,
+    names: [Option<String>; 2],
 }
 
 #[cfg(test)]

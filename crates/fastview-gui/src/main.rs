@@ -7201,6 +7201,59 @@ mod window_tests {
         }
     }
 
+    /// #394: two tab groups, the demo record in each, the active group on the left and on the right: a lane-height
+    /// drag and a panel-width drag in the active group are undo steps of the active document only; Ctrl+Z / Ctrl+Y
+    /// take them back and do them again, and the other document's lanes and history stay as they were.
+    #[test]
+    fn grip_drags_are_undo_steps_of_their_own_groups_document() {
+        use app::ChanKey;
+        use egui::PointerButton::Primary;
+        for active_left in [false, true] {
+            let case = format!("active left {active_left}");
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Demo);
+            w.idle(2);
+            w.app.new_group_after(1, 0, true);
+            w.idle(3);
+            assert_eq!(w.app.group_count(), 2, "{case}");
+            let a = if active_left { w.app.docs.iter().position(|d| d.mdi_group == 0) } else { w.app.docs.iter().position(|d| d.mdi_group == 1) }.unwrap();
+            let o = 1 - a;
+            w.app.active = Some(a);
+            w.app.touch_front();
+            for (i, d) in w.app.docs.iter_mut().enumerate() {
+                d.selection.clear();
+                if i == a {
+                    d.selection = [ChanKey::Analog(0), ChanKey::Analog(1)].into_iter().collect();
+                }
+            }
+            w.idle(3);
+            let (_, client) = w.app.view_rects.expect("the active group's view");
+            let rows = lanes::lane_layout(&w.app.docs[a], w.app.y_analog);
+            let at = Pos2::new(client.left() + 50.0, client.top() + rows[0].h - 1.0);
+            w.press(Primary, at, at + Vec2::new(0.0, 30.0));
+            let dragged = (w.app.docs[a].chans[0].height, w.app.docs[a].chans[1].height);
+            assert!(dragged.0.is_some() && dragged.0 == dragged.1, "{case}: both selected lanes took the height");
+            let edge = Pos2::new(client.left() + w.app.view_left - 1.0, client.top() + 20.0);
+            w.press(Primary, edge, edge + Vec2::new(40.0, 0.0));
+            let panel = w.app.panel_w;
+            assert!(panel.is_some(), "{case}: the panel was dragged");
+            assert_eq!((w.app.docs[a].undo.len(), w.app.docs[o].undo.len()), (2, 0), "{case}: two steps, in the active document");
+            w.held = egui::Modifiers::CTRL;
+            w.key(egui::Key::Z);
+            assert_eq!(w.app.panel_w, None, "{case}: the panel's width undone");
+            w.key(egui::Key::Z);
+            assert_eq!((w.app.docs[a].chans[0].height, w.app.docs[a].chans[1].height), (None, None), "{case}: the heights undone");
+            w.key(egui::Key::Y);
+            w.key(egui::Key::Y);
+            w.held = egui::Modifiers::NONE;
+            w.idle(2);
+            assert_eq!(w.app.active, Some(a), "{case}");
+            assert_eq!(((w.app.docs[a].chans[0].height, w.app.docs[a].chans[1].height), w.app.panel_w), (dragged, panel), "{case}: redone");
+            let other = &w.app.docs[o];
+            assert!(other.chans.iter().all(|c| c.height.is_none()) && other.undo.is_empty() && other.redo.is_empty(), "{case}: the other document is untouched");
+        }
+    }
+
     /// An inline rename belongs to the view of the document it was opened in: with two tab groups (the demo record in
     /// each, the active group on the left and on the right) the text is typed once and only the active record's channel
     /// is renamed; the other record is untouched and not marked modified.

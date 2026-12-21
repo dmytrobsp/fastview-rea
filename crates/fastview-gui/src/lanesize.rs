@@ -9,6 +9,8 @@
 //! - **Lane order**: the channels dragged by the header (as to combine them) and dropped near a lane border (not on a
 //!   lane's middle, which combines) move there; the insertion line shows where. The order is kept as a place number
 //!   per channel (`LaneOrder`, saved in `.set`); a record whose channels have none keeps its own order.
+//! - **Undo** (#394): each finished height drag, double-click reset, lane move and vertical zoom step on the selected
+//!   lanes, and each finished panel-width drag or reset, is one step of the document's undo history ([`ViewStep`]).
 //!
 //! The geometry is plain functions of the lane rectangles so that the painting, the hit tests and the tests read the
 //! same numbers; every length is the design's at 100 %, taken through `dpi::zs`.
@@ -51,6 +53,8 @@ pub struct LaneResize {
     /// The document pressed in (`Doc::serial`): with several tab groups every group's view is drawn each frame, and
     /// only the view of this document follows the drag.
     pub doc: u64,
+    /// The lanes' heights and places at the press: the release makes the drag one undo step from them (#394).
+    pub before: LaneViewState,
 }
 
 /// A panel-width drag under way: the pointer's x and the panel's width (px) at the press.
@@ -64,6 +68,8 @@ pub struct PanelResize {
     pub press: Pos2,
     /// The document pressed in, as [`LaneResize::doc`].
     pub doc: u64,
+    /// The panel's width (`App::panel_w`) at the press: the release makes the drag one undo step from it (#394).
+    pub before: Option<f32>,
 }
 
 /// The last grip click (a press and release in place): where it was and what it would have resized, kept for the
@@ -157,11 +163,50 @@ pub fn insertion_y(rows: &[Row], tops: &[f32], slot: usize) -> f32 {
     if slot < rows.len() { tops[slot] } else { tops.last().copied().unwrap_or(0.0) + rows.last().map_or(0.0, |r| r.h) }
 }
 
-/// The per-lane view state an undo leaves alone (see [`Doc::lane_view_state`]).
-pub(crate) struct LaneViewState {
+/// The lanes' heights and places (see [`Doc::lane_view_state`]): what an undo of a record step leaves alone, and,
+/// cut down to the lanes a change touched, both sides of a lane step ([`ViewStep::Lanes`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LaneViewState {
+    /// The file channels' ids, by which the state finds its channels again after a merge.
     ids: Vec<String>,
-    chans: Vec<(Option<f32>, Option<i32>)>,
+    /// Each file channel's height factor and place; `None`: the state does not touch the channel.
+    chans: Vec<Option<(Option<f32>, Option<i32>)>>,
+    /// The formula channels' (by name). Formula channels are added and deleted outside the history, so a place in the
+    /// list may name another formula by the time a step is undone; a name never does. A formula renamed between a lane
+    /// step and its undo is not found: that lane keeps its height and place.
     computed: Vec<(String, Option<f32>, Option<i32>)>,
+}
+
+/// A finished change of the view that is one undo step (#394): a lane-height drag or reset (every lane it acted on
+/// together), a lane move, a vertical zoom step on the selected lanes; a panel-width drag or reset. It holds only what
+/// the change touched, as it was before and after, so undoing it leaves alone every other lane and every change made
+/// outside the history.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ViewStep {
+    Lanes { before: LaneViewState, after: LaneViewState },
+    /// The channel panel's width (`App::panel_w`).
+    Panel { before: Option<f32>, after: Option<f32> },
+}
+
+impl ViewStep {
+    /// The lane step from `before` to `after` (both of the same document, taken around one change), cut down to the
+    /// lanes whose height or place changed; `None` when none did.
+    pub(crate) fn lanes(before: LaneViewState, after: LaneViewState) -> Option<ViewStep> {
+        if before.ids != after.ids || before.chans.len() != after.chans.len() {
+            return None;
+        }
+        let changed: Vec<bool> = before.chans.iter().zip(&after.chans).map(|(a, b)| a != b).collect();
+        let cut = |s: &LaneViewState| s.chans.iter().zip(&changed).map(|(c, &ch)| c.filter(|_| ch)).collect::<Vec<_>>();
+        let computed_changed = |c: &(String, Option<f32>, Option<i32>), other: &LaneViewState| other.computed.iter().find(|o| o.0 == c.0).is_some_and(|o| o != c);
+        let b = LaneViewState { ids: before.ids.clone(), chans: cut(&before), computed: before.computed.iter().filter(|c| computed_changed(c, &after)).cloned().collect() };
+        let a = LaneViewState { ids: after.ids.clone(), chans: cut(&after), computed: after.computed.iter().filter(|c| computed_changed(c, &before)).cloned().collect() };
+        (changed.contains(&true) || !a.computed.is_empty()).then_some(ViewStep::Lanes { before: b, after: a })
+    }
+
+    /// The panel step, `None` when the width did not change.
+    pub(crate) fn panel(before: Option<f32>, after: Option<f32>) -> Option<ViewStep> {
+        (before != after).then_some(ViewStep::Panel { before, after })
+    }
 }
 
 impl Doc {
@@ -291,12 +336,13 @@ impl Doc {
         true
     }
 
-    /// What an undo restore must not take back: the lanes' heights and places are view state outside the undo history,
-    /// so they are read before the snapshot is put in and given again after it (computed channels by name).
+    /// Every lane's height and place. An undo of a record step must not take them back (they change by lane steps
+    /// only), so they are read before the snapshot is put in and given again after it (computed channels by name); a
+    /// lane step keeps this state, cut down, from before and after its change ([`ViewStep::lanes`]).
     pub(crate) fn lane_view_state(&self) -> LaneViewState {
         LaneViewState {
             ids: self.osc.analog.iter().map(|a| a.id.clone()).collect(),
-            chans: self.chans.iter().map(|c| (c.height, c.order)).collect(),
+            chans: self.chans.iter().map(|c| Some((c.height, c.order))).collect(),
             computed: self.computed.iter().map(|c| (c.name.clone(), c.height, c.order)).collect(),
         }
     }
@@ -305,20 +351,22 @@ impl Doc {
     /// merge's) a channel is the one at the same index: its id may have changed since the snapshot (a rename is no
     /// undo step), its index has not. A merge changes the length: then a channel is known by its id, while the ids are
     /// unique in both lists, and takes its own state wherever it now stands; a channel the saved state does not know
-    /// keeps the snapshot's own, as do all of them when ids repeat.
+    /// (or does not touch) keeps what it has, as do all of them when ids repeat.
     pub(crate) fn put_lane_view_state(&mut self, s: &LaneViewState) {
         let ids: Vec<&str> = self.osc.analog.iter().map(|a| a.id.as_str()).collect();
         let unique = |v: &[&str]| v.iter().collect::<std::collections::HashSet<_>>().len() == v.len();
         let saved: Vec<&str> = s.ids.iter().map(String::as_str).collect();
         if ids.len() == saved.len() {
-            for (c, &(h, o)) in self.chans.iter_mut().zip(&s.chans) {
-                (c.height, c.order) = (h, o);
+            for (c, &v) in self.chans.iter_mut().zip(&s.chans) {
+                if let Some((h, o)) = v {
+                    (c.height, c.order) = (h, o);
+                }
             }
         } else if unique(&ids) && unique(&saved) {
             let at: std::collections::HashMap<&str, usize> = saved.iter().enumerate().map(|(k, &id)| (id, k)).collect();
             for (c, id) in self.chans.iter_mut().zip(&ids) {
-                if let Some(&k) = at.get(id) {
-                    (c.height, c.order) = s.chans[k];
+                if let Some((h, o)) = at.get(id).and_then(|&k| s.chans[k]) {
+                    (c.height, c.order) = (h, o);
                 }
             }
         }
@@ -411,6 +459,118 @@ mod tests {
             assert_eq!(dragged_panel_width(274.0 * k, 5000.0, 2000.0), (800.0 / k).floor());
         });
         crate::dpi::set(96);
+    }
+
+    /// #394: a vertical zoom step on the selected lanes is one undo step for all of them; with no lane selected it
+    /// changes the global height and makes none.
+    #[test]
+    fn a_zoom_step_on_the_selected_lanes_is_one_undo_step() {
+        let mut app = app3();
+        let d = app.active_doc_mut().unwrap();
+        d.chans[1].height = Some(1.2);
+        d.selection = [ChanKey::Analog(0), ChanKey::Analog(1)].into();
+        let factors = |app: &App| app.active_doc().unwrap().chans.iter().map(|c| c.height).collect::<Vec<_>>();
+        let before = factors(&app);
+        app.dispatch(Command::ZoomY(true));
+        let zoomed = factors(&app);
+        assert!(zoomed[0].is_some() && zoomed[1] > before[1] && zoomed[2..] == before[2..]);
+        assert_eq!(app.active_doc().unwrap().undo.len(), 1);
+        app.dispatch(Command::Undo);
+        assert_eq!(factors(&app), before);
+        app.dispatch(Command::Redo);
+        assert_eq!(factors(&app), zoomed);
+        app.active_doc_mut().unwrap().selection.clear();
+        let y = app.y_analog;
+        app.dispatch(Command::ZoomY(true));
+        assert!(app.y_analog > y);
+        assert_eq!((app.active_doc().unwrap().undo.len(), app.active_doc().unwrap().redo.len()), (1, 0), "the global height is no step");
+    }
+
+    /// #394 (review): a new step clears the redo history in both mixes — a lane step after an undone record step, a
+    /// record step after an undone lane step — and the redo then does nothing.
+    #[test]
+    fn a_new_step_clears_the_redo_history_whatever_its_kind() {
+        let mut app = app3();
+        app.snapshot_undo();
+        app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        app.dispatch(Command::Undo);
+        assert_eq!((app.active_doc().unwrap().computed.len(), app.active_doc().unwrap().redo.len()), (0, 1));
+        app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();
+        app.dispatch(Command::ZoomY(true));
+        let zoomed = app.active_doc().unwrap().chans[0].height;
+        assert!(zoomed.is_some());
+        assert!(app.active_doc().unwrap().redo.is_empty(), "the lane step cleared the redo of the record step");
+        app.dispatch(Command::Redo);
+        assert_eq!((app.active_doc().unwrap().computed.len(), app.active_doc().unwrap().chans[0].height), (0, zoomed), "nothing to redo");
+        app.dispatch(Command::Undo);
+        assert_eq!((app.active_doc().unwrap().chans[0].height, app.active_doc().unwrap().redo.len()), (None, 1));
+        app.snapshot_undo();
+        assert!(app.active_doc().unwrap().redo.is_empty(), "the record step cleared the redo of the lane step");
+        app.dispatch(Command::Redo);
+        assert_eq!(app.active_doc().unwrap().chans[0].height, None, "nothing to redo");
+    }
+
+    /// #394 (review): a formula lane in a lane step goes back and forth with it, and an undo of a step on a file lane
+    /// leaves a formula lane changed since outside the history alone.
+    #[test]
+    fn a_lane_step_carries_formula_lanes_and_leaves_the_others() {
+        let mut app = app3();
+        app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ua*3".into())]).unwrap();
+        let serial = app.active_doc().unwrap().serial;
+        let y = app.y_analog;
+        app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Computed(0)]], 150.0, y));
+        let x = app.active_doc().unwrap().computed[0].height;
+        assert!(x.is_some());
+        app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Analog(0)]], 140.0, y));
+        app.active_doc_mut().unwrap().computed[1].height = Some(1.5);
+        let formula = |app: &App| app.active_doc().unwrap().computed.iter().map(|c| c.height).collect::<Vec<_>>();
+        app.dispatch(Command::Undo);
+        assert_eq!((app.active_doc().unwrap().chans[0].height, formula(&app)), (None, vec![x, Some(1.5)]), "Y keeps its height");
+        app.dispatch(Command::Undo);
+        assert_eq!(formula(&app), vec![None, Some(1.5)], "X's step is undone, Y stays");
+        app.dispatch(Command::Redo);
+        assert_eq!(formula(&app), vec![x, Some(1.5)]);
+    }
+
+    /// #394 (review): «Повернути до початкового розміру» (the ribbon's and the lane menu's) is one undo step for the
+    /// lane heights it clears; the window zoom it drops stays outside the history.
+    #[test]
+    fn the_reset_zoom_is_one_undo_step_for_the_lane_heights() {
+        for menu in [false, true] {
+            let mut app = app3();
+            let d = app.active_doc_mut().unwrap();
+            d.chans[0].height = Some(1.4);
+            d.chans[1].height = Some(0.8);
+            d.chans[0].window = Some(crate::oscgeom::Window { lo: -1.0, hi: 1.0, kind: 0 });
+            d.selection = [ChanKey::Analog(0), ChanKey::Analog(1)].into();
+            if menu {
+                app.run_menu_cmd(0, crate::lanes::MenuCmd::ResetZoom);
+            } else {
+                app.dispatch(Command::ResetZoom);
+            }
+            let d = app.active_doc().unwrap();
+            assert_eq!((d.chans[0].height, d.chans[1].height, d.chans[0].window.is_none(), d.undo.len()), (None, None, true, 1), "menu {menu}");
+            app.dispatch(Command::Undo);
+            let d = app.active_doc().unwrap();
+            assert_eq!((d.chans[0].height, d.chans[1].height), (Some(1.4), Some(0.8)), "menu {menu}");
+            assert!(d.chans[0].window.is_none(), "menu {menu}: the window zoom is not in the history");
+            app.dispatch(Command::Redo);
+            assert_eq!((app.active_doc().unwrap().chans[0].height, app.active_doc().unwrap().chans[1].height), (None, None), "menu {menu}");
+        }
+    }
+
+    /// #394: a lane step keeps only the lanes it changed; nothing changed, no step.
+    #[test]
+    fn a_lane_step_holds_only_the_changed_lanes() {
+        let mut app = app3();
+        let d = app.active_doc_mut().unwrap();
+        let s0 = d.lane_view_state();
+        assert_eq!(ViewStep::lanes(s0.clone(), d.lane_view_state()), None);
+        d.chans[2].height = Some(2.0);
+        let Some(ViewStep::Lanes { before, after }) = ViewStep::lanes(s0, d.lane_view_state()) else { panic!("a step") };
+        assert_eq!(after.chans.iter().filter(|c| c.is_some()).count(), 1);
+        assert_eq!((before.chans[2], after.chans[2]), (Some((None, None)), Some((Some(2.0), None))));
+        assert_eq!(ViewStep::panel(Some(300.0), Some(300.0)), None);
     }
 
     #[test]

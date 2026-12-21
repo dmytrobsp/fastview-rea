@@ -1937,9 +1937,9 @@ impl App {
         if let Some((p, li)) = border_press {
             let r = &rows[li];
             let min_h = (crate::laneheader::lane_need(doc, r) / crate::dpi::kz()).ceil();
-            actions.push(Act::LaneResizeStart(crate::lanesize::LaneResize { lanes: doc.resize_targets(&r.members), start_y: p.y, start_h: r.h, min_h, engaged: false, shift, ctrl, press: p, doc: doc.serial }));
+            actions.push(Act::LaneResizeStart(crate::lanesize::LaneResize { lanes: doc.resize_targets(&r.members), start_y: p.y, start_h: r.h, min_h, engaged: false, shift, ctrl, press: p, doc: doc.serial, before: doc.lane_view_state() }));
         } else if let Some(p) = edge_press {
-            actions.push(Act::PanelStart(crate::lanesize::PanelResize { start_x: p.x, start_w: left_w, engaged: false, shift, ctrl, press: p, doc: doc.serial }));
+            actions.push(Act::PanelStart(crate::lanesize::PanelResize { start_x: p.x, start_w: left_w, engaged: false, shift, ctrl, press: p, doc: doc.serial, before: self.panel_w }));
         }
         // The kept grip click pairs only with a double click within egui's double-click delay of its release, in this
         // document; a press in this view after that (or in another document's view) forgets it. Only this view's own
@@ -2571,7 +2571,10 @@ impl App {
                 }
                 Act::LaneMarker(members, t) => self.lane_marker(&members, t),
                 Act::MoveLanes(keys, slot) => {
-                    d.move_lanes(&keys, slot);
+                    let serial = d.serial;
+                    self.lane_step(serial, |d| {
+                        d.move_lanes(&keys, slot);
+                    });
                 }
                 Act::LaneResizeStart(r) => self.lane_resize = Some(r),
                 Act::LaneHeight(lanes, h) => {
@@ -2602,9 +2605,18 @@ impl App {
                         }
                     }
                 }
-                Act::LaneResizeEnd => self.lane_resize = None,
+                // A drag (not a still click) is one undo step, every lane it resized together (#394).
+                Act::LaneResizeEnd => {
+                    if let Some(r) = self.lane_resize.take().filter(|r| r.engaged) {
+                        let step = self.docs.iter().find(|d| d.serial == r.doc).and_then(|d| crate::lanesize::ViewStep::lanes(r.before, d.lane_view_state()));
+                        self.push_view_step(r.doc, step);
+                    }
+                }
                 Act::ForgetGrip => self.last_grip = None,
-                Act::LaneReset(lanes) => d.reset_lane_heights(&lanes),
+                Act::LaneReset(lanes) => {
+                    let serial = d.serial;
+                    self.lane_step(serial, |d| d.reset_lane_heights(&lanes));
+                }
                 Act::PanelStart(p) => self.panel_resize = Some(p),
                 Act::PanelWidth(w) => {
                     self.panel_w = Some(w);
@@ -2613,8 +2625,16 @@ impl App {
                         r.engaged = true;
                     }
                 }
-                Act::PanelEnd => self.panel_resize = None,
-                Act::PanelReset => self.panel_w = None,
+                Act::PanelEnd => {
+                    if let Some(r) = self.panel_resize.take().filter(|r| r.engaged) {
+                        self.push_view_step(r.doc, crate::lanesize::ViewStep::panel(r.before, self.panel_w));
+                    }
+                }
+                Act::PanelReset => {
+                    let serial = d.serial;
+                    let before = self.panel_w.take();
+                    self.push_view_step(serial, crate::lanesize::ViewStep::panel(before, None));
+                }
                 Act::ClearSelection => d.selection.clear(),
                 Act::Hot(h) => d.comment_hot = h,
                 Act::DropCombine(chans, target) => {
@@ -3105,7 +3125,10 @@ impl App {
                         d.set_mode_selected(m);
                         self.run_definition_batch();
                     }
-                    MenuCmd::ResetZoom => d.reset_zoom_selected(),
+                    MenuCmd::ResetZoom => {
+                        let serial = d.serial;
+                        self.lane_step(serial, |d| d.reset_zoom_selected());
+                    }
                     MenuCmd::Combine => {
                         let enabled = d.can_combine();
                         if d.combine_selected() {
@@ -6799,6 +6822,34 @@ mod menu_tests {
         assert!(!h.doc().settings_print().is_empty());
     }
 
+    /// #414: a level / area comment an undo dropped with its formula channel comes back, as it was and in its place,
+    /// when the redo brings the channel back; again on a second undo / redo.
+    #[test]
+    fn redo_brings_back_the_comments_an_undo_dropped_with_their_channel() {
+        use crate::comments::{Comment, CommentKind};
+        let mut h = Harness::new();
+        h.app.append_computed(&[("Y".into(), "Ua*3".into())]).unwrap();
+        h.app.snapshot_undo();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let d = h.app.active_doc_mut().unwrap();
+        let mut level = Comment::new(CommentKind::Level { chan: ChanKey::Computed(1), value: 0.5, from: 1, to: 2 });
+        level.text = "on X".into();
+        d.comments.push(level);
+        d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(0), value: 0.5, from: 5, to: 6 }));
+        d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(0), chan_to: ChanKey::Computed(1), from: 3, to: 4 }));
+        d.comments.push(Comment::new(CommentKind::Moment { pos: 7 }));
+        let all = d.comments.clone();
+        for round in 0..2 {
+            h.app.undo();
+            h.frame(vec![]);
+            assert!(matches!(h.doc().comments[..], [Comment { kind: CommentKind::Level { chan: ChanKey::Computed(0), .. }, .. }, Comment { kind: CommentKind::Moment { .. }, .. }]), "round {round}: {:?}", h.doc().comments);
+            h.app.redo();
+            h.frame(vec![]);
+            assert_eq!(h.doc().comments, all, "round {round}: back as they were");
+            assert!(!h.doc().settings_print().is_empty());
+        }
+    }
+
     /// #405: a formula deletion leaves the visors on record channels alone, also where two record channels share a
     /// name (the by-name lookup finds the first).
     #[test]
@@ -7687,8 +7738,8 @@ ASCII
             format!("{:?} {} {} {:?} {:?} {:?} {} {:?}", d.chans.iter().map(|c| c.window).collect::<Vec<_>>(), d.main_cursor, d.aux_cursor, d.v_shown, d.hviz, d.comments.iter().map(|c| format!("{:?}", c.kind)).collect::<Vec<_>>(), d.merge_offset, d.comment_hot)
         };
         let drag_state = |h: &mut Harness| {
-            h.app.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone });
-            h.app.panel_resize = Some(crate::lanesize::PanelResize { start_x: 0.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone });
+            h.app.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone, before: h.doc().lane_view_state() });
+            h.app.panel_resize = Some(crate::lanesize::PanelResize { start_x: 0.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone, before: None });
             h.app.rect_zoom = RectZoom::Dragging { chan: 0, x: 400.0, y0: y0 - 20.0, y1: y0 + 20.0 };
             h.app.vizir_drag = Some(VizDrag::V(0));
             h.app.comment_drag = Some((0, 0));
@@ -7709,6 +7760,7 @@ ASCII
         assert!(h.app.vizir_drag.is_none() && h.app.comment_drag.is_none() && h.app.merge_drag.is_none(), "every drag ended");
         assert!(h.app.lane_resize.is_none(), "the lane grip ended at the release");
         assert!(h.app.panel_resize.is_none(), "the panel grip ended at the release");
+        assert!(h.doc().undo.is_empty(), "the closed record's grip drags left no undo step in the open one");
         assert_eq!(h.app.rect_zoom, RectZoom::Off, "the zoom rectangle ended at the release");
         assert!(!h.app.view_drag_under_way());
     }
@@ -8703,6 +8755,216 @@ ASCII
         hold(&mut h, from, from + Vec2::new(40.0, 0.0));
         release(&mut h, from + Vec2::new(40.0, 0.0));
         assert_eq!(h.app.panel_w, None, "the visor was grabbed, not the edge");
+    }
+
+    // ---- #394: the grips' changes are undo steps ----
+
+    fn factors(h: &Harness) -> Vec<(Option<f32>, Option<i32>)> {
+        h.doc().chans.iter().map(|c| (c.height, c.order)).collect()
+    }
+
+    /// #394: a height drag on one of several selected lanes is one undo step for all of them; undo gives every lane its
+    /// factor back, redo the dragged one; a still click makes no step.
+    #[test]
+    fn a_height_drag_is_one_undo_step_for_every_selected_lane() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        {
+            let d = h.app.active_doc_mut().unwrap();
+            d.chans[0].height = Some(1.3);
+            d.chans[1].height = Some(0.9);
+            d.selection = [Lane::Analog(0), Lane::Analog(1)].into_iter().collect();
+        }
+        h.frame(vec![]);
+        let before = factors(&h);
+        let from = Pos2::new(60.0, border_y(&h, 0) - 1.0);
+        hold(&mut h, from, from + Vec2::new(0.0, 30.0));
+        release(&mut h, from + Vec2::new(0.0, 30.0));
+        let dragged = factors(&h);
+        assert!(dragged[0].0.is_some_and(|f| f > 1.3) && dragged[1].0 == dragged[0].0, "both selected lanes took the height");
+        assert_eq!(h.doc().undo.len(), 1, "one step for the whole drag and both lanes");
+        h.app.undo();
+        assert_eq!(factors(&h), before);
+        h.app.redo();
+        assert_eq!(factors(&h), dragged);
+        // A still click on the border is no step.
+        let at = Pos2::new(60.0, border_y(&h, 0) - 1.0);
+        h.button(at, egui::PointerButton::Primary);
+        assert_eq!((h.doc().undo.len(), h.doc().redo.len()), (1, 0));
+    }
+
+    /// #394: a double click on a border (the selected lanes back to the global height) is one undo step.
+    #[test]
+    fn a_double_click_reset_of_the_lane_heights_is_one_undo_step() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        {
+            let d = h.app.active_doc_mut().unwrap();
+            d.chans[0].height = Some(1.3);
+            d.chans[1].height = Some(0.9);
+            d.selection = [Lane::Analog(0), Lane::Analog(1)].into_iter().collect();
+        }
+        h.frame(vec![]);
+        let before = factors(&h);
+        let at = Pos2::new(60.0, border_y(&h, 0) - 1.0);
+        h.button(at, egui::PointerButton::Primary);
+        h.button(at, egui::PointerButton::Primary);
+        assert_eq!((h.doc().chans[0].height, h.doc().chans[1].height), (None, None));
+        assert_eq!(h.doc().undo.len(), 1);
+        h.app.undo();
+        assert_eq!(factors(&h), before);
+        h.app.redo();
+        assert_eq!((h.doc().chans[0].height, h.doc().chans[1].height), (None, None));
+    }
+
+    /// #394: a panel-width drag and the double click that resets the width are one undo step each.
+    #[test]
+    fn the_panel_width_drag_and_reset_are_undo_steps() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let auto = h.app.view_left;
+        let edge = |h: &Harness| Pos2::new(8.0 + h.app.view_left - 1.0, 120.0);
+        let from = edge(&h);
+        hold(&mut h, from, from + Vec2::new(60.0, 0.0));
+        release(&mut h, from + Vec2::new(60.0, 0.0));
+        assert_eq!(h.app.panel_w, Some(auto + 60.0));
+        assert_eq!(h.doc().undo.len(), 1, "one step for the whole drag");
+        idle(&mut h, 0.5);
+        let at = edge(&h);
+        h.button(at, egui::PointerButton::Primary);
+        h.button(at, egui::PointerButton::Primary);
+        assert_eq!((h.app.panel_w, h.doc().undo.len()), (None, 2));
+        h.app.undo();
+        assert_eq!(h.app.panel_w, Some(auto + 60.0));
+        h.app.undo();
+        assert_eq!(h.app.panel_w, None);
+        h.frame(vec![]);
+        assert_eq!(h.app.view_left, auto);
+        h.app.redo();
+        assert_eq!(h.app.panel_w, Some(auto + 60.0));
+        h.app.redo();
+        assert_eq!(h.app.panel_w, None);
+        assert!(h.doc().redo.is_empty());
+    }
+
+    /// #394: a lane dragged to another place is one undo step; undo puts the lanes back in their order, redo moves it
+    /// again.
+    #[test]
+    fn a_lane_move_is_one_undo_step() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let before = analog_keys(&h);
+        let tops: Vec<f32> = (0..before.len()).map(|li| border_y(&h, li) - lane_layout(h.doc(), h.app.y_analog)[li].h).collect();
+        let target = Pos2::new(60.0, tops[2] + 4.0);
+        drag_row_to(&mut h, 0, target);
+        h.frame(vec![ev_button(target, false)]);
+        h.frame(vec![]);
+        let moved = analog_keys(&h);
+        assert_ne!(moved, before);
+        assert_eq!(h.doc().undo.len(), 1);
+        h.app.undo();
+        assert_eq!(analog_keys(&h), before);
+        h.app.redo();
+        assert_eq!(analog_keys(&h), moved);
+    }
+
+    /// #394 (review): Undo / Redo do nothing while a grip is pressed: the drag's step is the change from its press to its
+    /// release, and a step undone in between would join it.
+    #[test]
+    fn undo_and_redo_wait_for_a_grip_drag_to_end() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let serial = h.doc().serial;
+        let y = h.app.y_analog;
+        h.app.lane_step(serial, |d| d.set_lane_heights(&[vec![Lane::Analog(1)]], 140.0, y));
+        let one = h.doc().chans[1].height;
+        h.frame(vec![]);
+        let from = Pos2::new(60.0, border_y(&h, 0) - 1.0);
+        hold(&mut h, from, from + Vec2::new(0.0, 30.0));
+        h.app.dispatch(Command::Undo);
+        assert_eq!((h.doc().chans[1].height, h.doc().undo.len()), (one, 1), "no undo during the height drag");
+        release(&mut h, from + Vec2::new(0.0, 30.0));
+        let zero = h.doc().chans[0].height;
+        assert!(zero.is_some() && h.doc().undo.len() == 2);
+        h.app.undo();
+        assert_eq!((h.doc().chans[0].height, h.doc().chans[1].height), (None, one), "the drag's step holds lane 0 only");
+        // The panel edge the same way, with a redo pending.
+        let edge = Pos2::new(8.0 + h.app.view_left - 1.0, 120.0);
+        idle(&mut h, 0.5);
+        hold(&mut h, edge, edge + Vec2::new(40.0, 0.0));
+        h.app.dispatch(Command::Redo);
+        assert_eq!(h.doc().chans[0].height, None, "no redo during the panel drag");
+        release(&mut h, edge + Vec2::new(40.0, 0.0));
+        assert!(h.app.panel_w.is_some() && h.doc().redo.is_empty());
+        h.app.undo();
+        assert_eq!((h.app.panel_w, h.doc().chans[1].height), (None, one));
+    }
+
+    /// #405 (review): a horizontal visor on a channel renamed after the last record step stays on that channel through
+    /// the undo that takes the name back and the redo that gives it again (was: "never placed").
+    #[test]
+    fn a_horizontal_visor_follows_its_channel_across_a_rename_and_an_undo() {
+        let mut h = Harness::new();
+        h.app.snapshot_undo();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let d = h.app.active_doc_mut().unwrap();
+        d.osc.analog[2].id = "Renamed".into();
+        let visor = crate::app::HVizir { shown: true, chan: Some(ChanKey::Analog(2)), value: 1.0 };
+        d.hviz[0] = visor;
+        h.app.undo();
+        h.frame(vec![]);
+        assert_eq!(h.doc().hviz[0], visor, "the undo took the name back, the visor stays on channel 2");
+        h.app.redo();
+        h.frame(vec![]);
+        assert_eq!((h.doc().osc.analog[2].id.as_str(), h.doc().hviz[0]), ("Renamed", visor));
+    }
+
+    /// #414 (review): a level comment on a channel renamed after the last record step stays on that channel through the
+    /// undo that takes the name back and the redo that gives it again (was: dropped, its name found no channel).
+    #[test]
+    fn a_comment_follows_its_channel_across_a_rename_and_an_undo() {
+        use crate::comments::{Comment, CommentKind};
+        let mut h = Harness::new();
+        h.app.snapshot_undo();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let old = h.doc().osc.analog[2].id.clone();
+        let d = h.app.active_doc_mut().unwrap();
+        d.osc.analog[2].id = "Renamed".into();
+        d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(2), value: 0.5, from: 1, to: 2 }));
+        d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(2), chan_to: ChanKey::Analog(0), from: 3, to: 4 }));
+        let all = d.comments.clone();
+        h.app.undo();
+        h.frame(vec![]);
+        assert_eq!(h.doc().osc.analog[2].id, old, "the undo took the name back");
+        assert_eq!(h.doc().comments, all, "both comments stay on channel 2");
+        h.app.redo();
+        h.frame(vec![]);
+        assert_eq!(h.doc().osc.analog[2].id, "Renamed");
+        assert_eq!(h.doc().comments, all);
+    }
+
+    /// #394: an undo of a lane step gives back only the lanes that step changed: a height set outside the history
+    /// since (here directly, as a `.set` load does) stays, and an undo of a record step leaves the lanes alone.
+    #[test]
+    fn a_lane_steps_undo_touches_only_its_own_lanes() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let from = Pos2::new(60.0, border_y(&h, 0) - 1.0);
+        hold(&mut h, from, from + Vec2::new(0.0, 30.0));
+        release(&mut h, from + Vec2::new(0.0, 30.0));
+        let dragged = h.doc().chans[0].height;
+        assert!(dragged.is_some());
+        h.app.snapshot_undo();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        h.app.active_doc_mut().unwrap().chans[2].height = Some(1.5);
+        h.app.undo();
+        assert!(h.doc().computed.is_empty(), "the record step is undone");
+        assert_eq!((h.doc().chans[0].height, h.doc().chans[2].height), (dragged, Some(1.5)), "the lanes keep their heights");
+        h.app.undo();
+        assert_eq!((h.doc().chans[0].height, h.doc().chans[2].height), (None, Some(1.5)), "the drag is undone, the other lane stays");
+        h.app.redo();
+        h.app.redo();
+        assert_eq!((h.doc().chans[0].height, h.doc().chans[2].height, h.doc().computed.len()), (dragged, Some(1.5), 1));
     }
 
     /// Press on stats row `from` (selecting its lane), move to `to` and release there.
