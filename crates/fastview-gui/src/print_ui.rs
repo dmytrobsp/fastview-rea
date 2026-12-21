@@ -125,8 +125,8 @@ pub struct SetupDlg {
     /// Left, top, right, bottom in mm.
     pub mm: [f32; 4],
     pub portrait: bool,
-    /// The system default printer the dialog starts from (its
-    /// RETURNDEFAULT pass); OK makes it the application's.
+    /// The system default printer the dialog starts from; OK makes it
+    /// the application's.
     pub default: Option<String>,
     /// The application printer's paper (greyed «Розмір:»).
     pub paper: spool::Paper,
@@ -140,7 +140,7 @@ pub struct SetupDlg {
 }
 
 /// What comdlg32 says when the margins overlap or leave the paper (`print-margins-refused`) in the system's language
-/// (the check is comdlg32's own PageSetupDlg, not the program's or MFC's; English: «The margins overlap or they are
+/// (the check is comdlg32's own PageSetupDlg, not ours; English: «The margins overlap or they are
 /// off the paper. Enter a different margin size.»), the two sentences on two lines. The box's caption is the dialog's.
 #[cfg(not(windows))]
 fn margins_refused() -> String {
@@ -183,7 +183,7 @@ fn mm_text(v: f32) -> String {
     }
 }
 
-/// A command of MFC's print-preview ribbon category (`0xE300`–`0xE306`).
+/// A command of the print preview's ribbon category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewCmd {
     Print,
@@ -322,8 +322,8 @@ impl App {
     }
 
     /// The print window's opening answered (Windows): a window that could not be had (the print manager, DirectWrite's
-    /// in-memory fonts or the toggle option missing: Windows older than 10 1703) is MFC's failure box, and Print is
-    /// free again. A window that opened ends with its task (`print_task_done`).
+    /// in-memory fonts or the toggle option missing: Windows older than 10 1703) shows the print-failed box
+    /// ([`MSG_PRINT_FAILED`]), and Print is free again. A window that opened ends with its task (`print_task_done`).
     #[cfg(windows)]
     pub fn print_window_opened(&mut self, shown: bool) {
         if !shown {
@@ -347,7 +347,7 @@ impl App {
     }
 
     /// `Command::PrintPreview`: no dialog, the stored checkboxes;
-    /// the pages on the preview printer's paper (MFC's preview DC), A4 without one.
+    /// the pages on the preview printer's paper, A4 without one.
     pub fn print_preview_open(&mut self) {
         let Some(di) = self.active else { return };
         self.print_preview_open_for(di);
@@ -380,9 +380,9 @@ impl App {
 
     /// `Command::PageSetup`.
     ///
-    /// A fresh CPageSetupDialog (0x260a) each time: its RETURNDEFAULT pass
-    /// takes the SYSTEM DEFAULT printer — not the application's — with the
-    /// stored orientation written into its DEVMODE.
+    /// A fresh page setup dialog each time, on the SYSTEM DEFAULT printer —
+    /// not the application's — with the stored orientation written into its
+    /// DEVMODE.
     #[cfg(windows)]
     pub fn page_setup_open(&mut self) {
         crate::pagesetup_win::open(self);
@@ -409,9 +409,8 @@ impl App {
         let pdf = self.job_pdf(&fonts, &job);
         let job = crate::sysdlg::Job::Outside(Box::new(move || pdf.and_then(|pdf| spool::print_pdf(&printer, &title, &pdf)).is_ok()));
         self.pick(job, |app, _, done| {
-            // MFC's OnFilePrint: a printer DC that fails or a StartDoc
-            // of −1 shows `MSG_PRINT_FAILED` in an MB_OK box; the cause is
-            // not shown.
+            // A print that fails shows `MSG_PRINT_FAILED` in an OK box; the
+            // cause is not shown.
             if done.is_none() {
                 app.dlg.push_alert(tr(MSG_PRINT_FAILED));
             }
@@ -965,7 +964,7 @@ impl App {
         egui::Frame::none().fill(bg).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             egui::ScrollArea::both().show(ui, |ui| {
-                // The pages centred in the grey area (stock MFC preview).
+                // The pages centred in the grey area.
                 let total = Vec2::new((page.x * scale + 10.0) * shown.len() as f32 + 10.0, page.y * scale + PREVIEW_MARGIN);
                 ui.add_space(((avail.y - total.y) / 2.0).max(0.0) + PREVIEW_MARGIN / 2.0);
                 ui.horizontal(|ui| {
@@ -997,9 +996,8 @@ impl App {
     }
 }
 
-/// The room kept round a preview sheet's height: 8 px above and below, as
-/// the stock MFC preview keeps it (from MFC's source: a 314 px sheet in a
-/// 330 px area, 16 px less).
+/// The room kept round a preview sheet's height: 8 px above and below (a
+/// 314 px sheet in a 330 px area, 16 px less).
 const PREVIEW_MARGIN: f32 = 16.0;
 
 /// The scale a preview sheet is shown at: the height left less
@@ -1811,8 +1809,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The CUPS print (Linux, macOS) runs from the job's turn, not inside the frame that asks for it; a failure is
-    /// MFC's box.
+    /// The CUPS print (Linux, macOS) runs from the job's turn, not inside the frame that asks for it; a failure shows
+    /// the print-failed box.
     #[cfg(not(windows))]
     #[test]
     fn a_real_print_runs_outside_the_frame_and_a_failure_shows_its_box() {
@@ -1928,7 +1926,7 @@ mod tests {
         assert!(app.page_setup_is_up());
     }
 
-    /// MFC's preview category drives the preview through queued commands;
+    /// The ribbon's preview category drives the preview through queued commands;
     /// the enable rules and the status text follow it.
     #[test]
     fn preview_category_commands_and_page_text() {
@@ -1988,8 +1986,8 @@ mod tests {
 
     /// Windows (#263 §4.2): Ctrl+P records one print window's request (tests never open the window); a second Print,
     /// also the preview's, is refused while it is up or its pages are being made, and while another system dialog
-    /// holds the frame; the task's end frees Print, a failure shows MFC's box, a stale request's end changes nothing;
-    /// a window that could not be had is the box too.
+    /// holds the frame; the task's end frees Print, a failure shows the print-failed box, a stale request's end changes
+    /// nothing; a window that could not be had is the box too.
     #[cfg(windows)]
     #[test]
     fn the_print_window_is_one_at_a_time_and_its_end_frees_print() {

@@ -1,6 +1,5 @@
-//! MFC's «Вікна» dialog (as `CMFCWindowsManagerDialog` lays it out): its list,
-//! its selection, its button states and their handlers. MFC adds its Windows...
-//! item to a «Window» menu only, and the tabs' ▾ list shows none — so nothing
+//! The «Вікна» dialog: its list, its selection, its button states and their
+//! handlers. No menu item opens it, and the tabs' ▾ list shows none — so nothing
 //! in the program opens it; it is kept for the render harness.
 
 use crate::app::App;
@@ -60,8 +59,8 @@ fn click(dlg: &mut WindowsDlg, rows: &[u64], at: u64, ctrl: bool, shift: bool) {
 }
 
 impl App {
-    // Not reachable from the program's UI (MFC adds its Windows... item to a
-    // «Window» menu only); kept for the render harness.
+    // Not reachable from the program's UI (no menu item opens it); kept for
+    // the render harness.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn open_windows_dialog(&mut self) {
         let mut dlg = WindowsDlg::default();
@@ -107,7 +106,7 @@ impl App {
 
     pub fn windows_dialog(&mut self, ctx: &egui::Context) {
         let Some(mut dlg) = self.windows_dlg.take() else { return };
-        // WM_CLOSE to each selected window, the last row
+        // A close request to each selected window, the last row
         // first; each runs its own save question, «Скасувати» keeps that one
         // and the next follows.
         if self.setfile.prompt.is_none() && !self.sysdlg_busy() {

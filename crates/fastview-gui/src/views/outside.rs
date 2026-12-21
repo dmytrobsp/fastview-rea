@@ -145,7 +145,7 @@ impl DropScene {
         }
     }
 
-    /// The drop preview (as MFC's `CalcExpectedDockedRect`) of `d` for a group of floating size `fsize`: along a
+    /// The drop preview (where the group would dock) of `d` for a group of floating size `fsize`: along a
     /// frame edge (outer) or the document area (inner) as thick as the floating window, beside a pane min(that,
     /// half the pane), into a pane the pane less a tab strip, and the tab (40 px, 10 px in).
     pub fn preview(&self, d: Drop, host: Option<egui::Rect>, fsize: egui::Vec2) -> Vec<egui::Rect> {
@@ -170,8 +170,8 @@ impl DropScene {
     }
 }
 
-/// The drop decision: the marker under the pointer `p` ([`crate::docking::hit_marker`]), none with Ctrl held (the
-/// move handler returns at once, as MFC's `OnMoveMiniFrame`: the window just moves).
+/// The drop decision: the marker under the pointer `p` ([`crate::docking::hit_marker`]), none with Ctrl held (then
+/// nothing docks: the window just moves).
 pub fn drop_at(markers: &[(egui::Rect, Drop)], p: egui::Pos2, ctrl: bool) -> Option<Drop> {
     if ctrl {
         None
@@ -2362,7 +2362,7 @@ mod tests {
         assert_eq!(react(msg::WM_NCLBUTTONDBLCLK, 1, false), Reaction::default(), "not on the title bar");
         let r = react(msg::WM_CLOSE, 0, false);
         assert_eq!((r.event, r.swallow), (Some(Ev::Close), true));
-        // WM_NCACTIVATE (0x0086), either way: nothing of ours, the main window is not told.
+        // The title bar's activation message (0x0086), either way: nothing of ours, the main window is not told.
         for w in [0, 1] {
             assert_eq!(react(0x0086, w, false), Reaction::default(), "the activation is the window's own");
         }

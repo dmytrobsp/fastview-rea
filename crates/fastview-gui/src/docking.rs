@@ -1,4 +1,4 @@
-//! The diagram panes as MFC-style docking panes (`CDockablePane`): all four
+//! The diagram panes as docking panes: all four
 //! may float, close, resize and auto-hide. Each pane is a dockable unit; a unit
 //! docks on a frame edge, beside another (splitting its slot) or as a tab
 //! of another's tabbed group (a caption acts on the whole group, a tab
@@ -55,9 +55,9 @@ pub enum Spot {
     /// it there (outermost), else the document area's group (innermost).
     Edge { edge: Edge, outer: bool },
     /// Beside that unit, splitting its slot in its container, on that side
-    /// of it (as MFC's `DockToWindow`).
+    /// of it.
     Beside(PaneId, Edge),
-    /// A tab of that unit's tabbed group (as MFC's `AttachToTabWnd`).
+    /// A tab of that unit's tabbed group.
     Tab(PaneId),
 }
 
@@ -164,10 +164,9 @@ pub fn hit_marker(markers: &[(Rect, Drop)], p: Pos2) -> Option<Drop> {
     hit.first().map(|(_, d)| *d)
 }
 
-/// The docked size a drop gives, along the drop's axis
-/// (as MFC's `CalcExpectedDockedRect` and `DockToFrameWindow` size it): on a
-/// frame edge the floating size capped at half the area (the docking
-/// manager's 50 %); beside a pane min(the floating size, half the pane). `size` the
+/// The docked size a drop gives, along the drop's axis (the drop preview and
+/// the dock itself both take it): on a frame edge the floating size capped at
+/// half the area; beside a pane min(the floating size, half the pane). `size` the
 /// floating pane's, `area` the frame client's or the target pane's.
 pub fn dock_extent(drop: Drop, size: Vec2, area: Rect) -> f32 {
     match drop {
@@ -180,7 +179,7 @@ pub fn dock_extent(drop: Drop, size: Vec2, area: Rect) -> f32 {
 }
 
 /// A block's size when it docks at its create size: at least half the documents' area `span` across its edge
-/// → that half, rounded down (the docking manager's 50 %).
+/// → that half, rounded down.
 pub fn start_extent(size: f32, span: f32) -> f32 {
     let allowed = (span / 2.0).floor();
     if size >= allowed {
@@ -236,7 +235,7 @@ impl Place {
     }
 }
 
-/// A docking pane's caption height: 20 px at 100 %, 29 / 33 at 125 / 150 % (MFC's caption from the system
+/// A docking pane's caption height: 20 px at 100 %, 29 / 33 at 125 / 150 % (it grows with the system
 /// font), between and beyond along the nearest two.
 pub fn pane_caption_h() -> f32 {
     crate::dpi::measured(20.0, 29.0, 33.0)
@@ -251,7 +250,7 @@ pub fn tab_float_grab() -> Vec2 {
 }
 
 /// A caption drag detaches once the pointer is more than the system drag
-/// distance (SM_CXDRAG / SM_CYDRAG, 4 px at 100 %) from the press along an
+/// distance (4 px at 100 %) from the press along an
 /// axis. The pointer need not leave the pane (it once had to, #90).
 pub const DRAG_PX: f32 = 4.0;
 /// Hovering a strip button this long shows the pane.
@@ -346,10 +345,10 @@ pub struct Dockable {
     /// (a new panel takes the new size).
     pub extent: Option<f32>,
     pub gen: u32,
-    /// Its block's place in the docking manager's list: blocks
+    /// Its block's place in the docked blocks' order: blocks
     /// are laid out in ascending order, each spanning the space the
-    /// earlier ones left. An outer-edge drop goes before every pane block
-    /// (as MFC's `AddPane` orders them), an inner one after them.
+    /// earlier ones left. An outer-edge drop goes before every pane block,
+    /// an inner one after them.
     pub order: i32,
     /// `RectRecentFloat`: where it floats; None until it first
     /// floats — then the create rect at the frame's client top-left.
@@ -720,8 +719,8 @@ impl Docks {
     /// The group `u` leaves its slot (floats or is pinned off). When it is
     /// its container's own, a group beside it (`shown` first) takes the
     /// container, keeping its size, and `u` keeps the mirrored place beside
-    /// that one, so a redock rebuilds the same container (MFC's recent dock
-    /// info); groups beside a split slot go to the slot's parent. Its tabs
+    /// that one, so a redock rebuilds the same container; groups beside a
+    /// split slot go to the slot's parent. Its tabs
     /// go along (the tabbed pane moves whole).
     #[cfg(test)]
     pub fn leave(&mut self, u: PaneId, shown: impl Fn(PaneId) -> bool) {
@@ -769,7 +768,7 @@ impl Docks {
         }
     }
 
-    /// As MFC's `CTabbedPane::FloatTab`: tab `m` of `root`'s group
+    /// Tab `m` of `root`'s group
     /// floats alone at `rect`, remembering its tab place. The group's own
     /// unit pulled out hands the group — its place, size and the units
     /// beside it — to `next`, another of its tabs.
@@ -800,8 +799,8 @@ impl Docks {
         }
     }
 
-    /// A double-click on tab `m` of the floating group `root` (as MFC's tab
-    /// double-click detaches a tab, #162): that pane docks alone where the group was last docked — the
+    /// A double-click on tab `m` of the floating group `root` detaches that tab (#162): the pane docks alone
+    /// where the group was last docked — the
     /// same edge or slot, its size, the group's place in the blocks' order —
     /// and the others stay floating. The group's own unit docking hands the
     /// group to `next`, another of its tabs.
@@ -847,7 +846,7 @@ impl Docks {
 }
 
 /// The workspace (saved when the main frame closes and loaded when it
-/// opens, as MFC's `CWinAppEx::SaveState` / `LoadState` do): each pane's place
+/// opens): each pane's place
 /// and recent floating rect under `Workspace/<unit>/…`.
 pub fn store(unit: &str, d: &Dockable, v: &mut std::collections::HashMap<String, String>) {
     let place = match d.place {

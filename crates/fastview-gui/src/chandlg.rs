@@ -267,7 +267,7 @@ pub fn set_cell(doc: &mut Doc, key: ChanKey, col: usize, v: bool) {
     }
 }
 
-/// A cell click (NM_CLICK) flips the flag.
+/// A click on a cell flips the flag.
 pub fn toggle_cell(doc: &mut Doc, key: ChanKey, col: usize) {
     if let Some(v) = cell(doc, key, col) {
         set_cell(doc, key, col, !v);
@@ -592,7 +592,7 @@ pub struct CoefDlg {
 }
 
 impl CoefDlg {
-    /// OnInitDialog: over the analog-kind records, the
+    /// The dialog's rows at opening: over the analog-kind records, the
     /// formula ones (bit 13) skipped, each inserted at its **vector** index
     /// and its cells set there — so a row after a formula
     /// channel is appended and its cells stay empty.
@@ -764,9 +764,9 @@ impl CoefDlg {
         self.edit = None;
     }
 
-    /// OK: nothing dirty → OnCancel (`None`); otherwise every
-    /// cell is read with `_wtof` and the changed values stored — the caller
-    /// marks the document modified on IDOK. Returns the
+    /// OK: nothing dirty → the dialog ends as if cancelled (`None`); otherwise
+    /// every cell is read with [`wtof`] and the changed values stored — the
+    /// caller then marks the document modified. Returns the
     /// channels whose coefficients changed.
     ///
     /// Each record reads the row at its vector index: a row past the list
@@ -892,9 +892,8 @@ impl App {
         let Some(mut st) = self.dlg.channels.take() else { return };
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
         let pal = crate::theme::palette();
-        // The template holds only the list: no OK button. Enter is IDOK, whose
-        // handler only commits a running rename; Esc is MFC's
-        // OnCancel and closes the dialog, a running rename dropped.
+        // The dialog holds only the list: no OK button. Enter only commits a
+        // running rename; Esc closes the dialog, a running rename dropped.
         let esc = self.dialog_keys(ctx) == Some(false);
         if st.refused && self.dlg.alerts.is_empty() {
             st.refused = false;
@@ -966,7 +965,7 @@ impl App {
                     }
                     if c > 0 && resp.clicked() {
                         toggle_column(doc, c);
-                        // Every header click ends in UpdateAllViews, even when nothing applies (#258).
+                        // Every header click refreshes the views, even when nothing applies (#258).
                         doc.drop_bar_position();
                     }
                 }
@@ -990,7 +989,7 @@ impl App {
                                         cell_mark(ui.painter(), r, pair_cell(doc, pr, c), pal.accent);
                                         if resp.clicked() {
                                             toggle_pair_cell(doc, pr, c);
-                                            // A pair's flag click refreshes the views (UpdateAllViews); a
+                                            // A pair's flag click refreshes the views; a
                                             // cell the pair has no flag in does nothing (#258).
                                             if pair_cell(doc, pr, c).is_some() {
                                                 doc.drop_bar_position();
@@ -1034,7 +1033,7 @@ impl App {
                                         st.rename = None;
                                     } else if te.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                                         let name = text.clone();
-                                        // A committed rename ends in UpdateAllViews, refused or not (#258).
+                                        // A committed rename refreshes the views, refused or not (#258).
                                         doc.drop_bar_position();
                                         match rename_noted(doc, k, &name) {
                                             Ok(r) => {
@@ -1062,7 +1061,7 @@ impl App {
                                     p.text(Pos2::new(name.right() + 5.0, at.y), egui::Align2::LEFT_CENTER, format!("({orig})"), crate::dialogs::dlg_font(), GREY);
                                 }
                                 if resp.clicked() {
-                                    // A click on a channel's row ends in UpdateAllViews, the name's one
+                                    // A click on a channel's row refreshes the views, the name's one
                                     // (the rename's start) too (#258).
                                     doc.drop_bar_position();
                                     match can_rename(doc, key) {
@@ -1124,9 +1123,8 @@ impl App {
                     }
                     key_used = true;
                 }
-                // Any press not on the open edit commits it (the dialog's
-                // PreTranslateMessage: «5» typed, a click below the rows →
-                // the typed text kept in front of the ratio).
+                // Any press not on the open edit commits it: «5» typed, a click
+                // below the rows → the typed text kept in front of the ratio.
                 let pressed = ui.input(|i| i.pointer.primary_pressed().then(|| crate::lanes::press_pos(i)).flatten());
                 if let (Some(er), Some(p)) = (st.edit_rect, pressed) {
                     if st.edit.is_some() && !er.contains(p) {
@@ -1334,9 +1332,9 @@ impl App {
                     result = ui.input(|i| if i.key_pressed(egui::Key::Enter) { Some(true) } else if i.key_pressed(egui::Key::Escape) { Some(false) } else { None });
                 }
             });
-        // OK with nothing edited ends as OnCancel: `apply` gives
-        // None, the same IDCANCEL as Cancel, Esc and the caption's close
-        // box (the dialog has no close handler of its own).
+        // OK with nothing edited ends as a cancel: `apply` gives
+        // None, the same result as Cancel, Esc and the caption's close
+        // box (the dialog has no close handling of its own).
         let ok = match result {
             Some(true) => st.apply(&mut self.docs[ai]),
             Some(false) => None,
@@ -1348,7 +1346,7 @@ impl App {
         };
         match ok {
             Some(changed) => {
-                // IDOK marks the document modified, changed or not.
+                // An applied OK marks the document modified, changed or not.
                 self.docs[ai].set.modified = true;
                 if !changed.is_empty() {
                     self.docs[ai].batch_makes_rows = true;
@@ -1363,7 +1361,7 @@ impl App {
                 self.recompute_doc(ai);
             }
         }
-        // ... and ends in UpdateAllViews and the bar update, also on Cancel: the bar's
+        // ... and refreshes the views and the bar, also on Cancel: the bar's
         // position goes now, not when the dialog opened (#258).
         self.docs[ai].drop_bar_position();
     }
@@ -1575,7 +1573,7 @@ mod tests {
         // An edit that keeps the text is no change either.
         g.double_click((1, 1));
         g.commit();
-        assert!(g.apply(&mut d).is_none(), "nothing dirty: OnCancel");
+        assert!(g.apply(&mut d).is_none(), "nothing dirty: ends as a cancel");
     }
 }
 

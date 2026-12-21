@@ -46,7 +46,7 @@ const COMMENT_COLOR: Color32 = Color32::from_rgb(0x00, 0x80, 0x80);
 
 type Lane = ChanKey;
 
-/// Which context menu the right-click opened (`WM_RBUTTONUP`
+/// Which context menu the right-click opened (the button's release
 /// chooses it by the click's region).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaneMenuKind {
@@ -677,12 +677,11 @@ pub(crate) fn key_icons(doc: &crate::app::Doc, k: ChanKey) -> Vec<&'static str> 
 /// (Shift+wheel) and the bar's position then. The bar runs
 /// 0…10000 (its range is 0…10000 + a page); a page is ⌊V·10000 / N⌋ (V the
 /// samples shown, N the record's), the first sample ⌊(N − V)·pos / 10000⌋,
-/// never past the last screen. The position is the bar's own
-/// (`GetScrollPos`): the scroll-bar update sets it to
-/// ⌊first·10000 / (N − V)⌋ + 1, and runs from the zoom / lane-height handler
-/// (every Ctrl and Alt wheel step), WM_SIZE and the view's refresh
-/// after every UpdateAllViews; the wheel sets the sum or
-/// difference it computed and leaves it (as the bar's own WM_HSCROLL handler does), so a notch back
+/// never past the last screen. The position is the bar's own: the
+/// scroll-bar update sets it to ⌊first·10000 / (N − V)⌋ + 1, and runs on
+/// a zoom / lane-height change (every Ctrl and Alt wheel step), a resize
+/// of the view and the view's refresh after every command; the wheel sets the sum or
+/// difference it computed and leaves it, so a notch back
 /// starts from where the notch before left the bar, not from a position read
 /// off the first sample again. `kept` is that position while none of those ran (it is dropped on
 /// a Ctrl / Alt wheel step, a change of the view's height or of what it shows, and on every command).
@@ -1551,10 +1550,10 @@ impl App {
     }
 }
 
-/// MFC's drag delay (`DD_DEFDRAGDELAY`, ms → s).
+/// How long the button is held before a drag starts without a move, in s (200 ms, Windows' default drag delay).
 const DRAG_DELAY: f64 = 0.2;
-/// MFC's drag-scroll inset (DD_DEFSCROLLINSET) and its delay / interval
-/// (DD_DEFSCROLLDELAY / DD_DEFSCROLLINTERVAL, 50 ms).
+/// The width of the auto-scroll band along the view's edges during a channel drag (Windows' default drag-scroll
+/// inset); a step there comes after a 50 ms delay, then every 50 ms.
 const DRAG_INSET: f32 = 11.0;
 /// [`DRAG_INSET`] in the channel area's scale (the band along the view's edges grows with it).
 fn drag_inset() -> f32 {
@@ -1849,7 +1848,7 @@ impl App {
             // past the offset's own limit `vmin`), its length track * page / (range + 1).
             let page = (client.height() - scroll_w() + 2.0 - band).max(0.0);
             let range = (content_h - page + 1.0).max(0.0);
-            // WM_VSCROLL: a page is a line, 100 px.
+            // A page (a click on the bar's track) is a line, 100 px.
             let bar_value = doc.vbar_pos.filter(|(_, at)| *at == vscroll).map_or(-vscroll, |(p, _)| p);
             if let Some(v) = scrollbar(ui, vrect, false, bar_value, range, page, vscroll_line(), vscroll_line(), 1.0) {
                 actions.push(Act::SetVBar(v));
@@ -2137,8 +2136,7 @@ impl App {
         }
         // Stats-panel drag: a pointer move over the panel with
         // LMB held, no Ctrl / RMB, no drag mode and selected file analog
-        // channels calls DoDragDrop, whose wait loop (MFC's
-        // `COleDropSource::OnBeginDrag`) starts the drag once the pointer
+        // channels arms a drag, which starts once the pointer
         // leaves the 2 px rectangle around where it was, or after 200 ms with
         // the button held; a release, another press or Esc cancels it (a
         // later move arms it again). The payload is taken at the move.
@@ -2186,14 +2184,13 @@ impl App {
                 }
             }
         }
-        // Drag auto-scroll during the channel drag only (as COleDropTarget::
-        // OnDragScroll does; the view has no timer of its
-        // own): inside the client but within 11 px of an edge, a code of a
+        // Drag auto-scroll during the channel drag only (the view has no
+        // timer of its own): inside the client but within 11 px of an edge, a code of a
         // horizontal (left / right) and a vertical (top / bottom) line
         // part; a new code restarts the 50 ms delay, a step comes once
         // strictly more than it has passed, then every 50 ms. The view's
         // scroll drops the horizontal part and scrolls up only
-        // for a vertical line-up — everything else down (WM_VSCROLL, 100 px):
+        // for a vertical line-up — everything else down (a line, 100 px):
         // the side bands scroll down.
         let code = now.filter(|p| client.contains(*p) && egui::DragAndDrop::has_payload_of_type::<ChanDrag>(&ctx)).and_then(|p| {
             let inset = drag_inset();
@@ -2259,20 +2256,20 @@ impl App {
         }
         // The cursor over the view (#73): the move-drop one over the view
         // window of the record the drag began in, "copy" with Ctrl inside
-        // the auto-scroll band (MFC's OnDragScroll), "no-drop" over another
+        // the auto-scroll band, "no-drop" over another
         // record's view and under a window lying over it.
         if let (Some(_), Some(drag)) = (now.filter(|p| resp.rect.contains(*p) && !over_float(*p)), egui::DragAndDrop::payload::<ChanDrag>(&ctx)) {
             self.drag_cursor = Some(if drag.doc != serial {
                 egui::CursorIcon::NoDrop
             } else if ctrl && code.is_some() {
-                // MFC's OnDragScroll answers "link" for Ctrl+Shift, which
+                // Ctrl+Shift in the band would ask for a link, which
                 // the drag does not allow: no-drop.
                 if shift { egui::CursorIcon::NoDrop } else { egui::CursorIcon::Copy }
             } else {
                 MOVE_DROP_CURSOR
             });
         }
-        // Wheel, per WM_MOUSEWHEEL (one per wheel event): Alt
+        // Wheel, per step ([`wheel_deltas`]: one a notch): Alt
         // = lane height, exactly Ctrl (no button held) = time zoom, exactly
         // Shift = a page of the horizontal scroll bar sideways — one step
         // each, whatever the delta —, else the lanes scroll by the raw delta
@@ -3377,7 +3374,7 @@ pub fn visor_key_presses(ctx: &egui::Context) -> Vec<(egui::Key, egui::Modifiers
 /// The comment menu (a comment under the pointer), relabelled by the comment's kind:
 /// a moment (a visor) or a level line (the `kind` argument of the `kmenu-*` keys);
 /// «Змінити рівень» exists only for a level line.
-/// The wheel events of a frame as WM_MOUSEWHEEL deltas in the view's
+/// The wheel events of a frame as single wheel steps in the view's
 /// pixels: a notch (a line) is 120, a page three notches, points as they
 /// come.
 pub fn wheel_deltas(events: &[egui::Event]) -> Vec<f32> {
@@ -3387,7 +3384,7 @@ pub fn wheel_deltas(events: &[egui::Event]) -> Vec<f32> {
         let d = delta.x + delta.y;
         // egui-winit merges a frame's notches into one event (two
         // notches in a slow frame come as 2.0 lines): whole lines are
-        // split back into their WM_MOUSEWHEELs.
+        // split back into one step a notch.
         let whole = d.abs().round();
         if *unit == egui::MouseWheelUnit::Line && whole >= 1.0 && (d.abs() - whole).abs() < 1e-3 {
             out.extend(std::iter::repeat_n(d.signum() * g::WHEEL_NOTCH_PX, whole as usize));
@@ -3833,7 +3830,7 @@ mod menu_tests {
     /// A drag that starts in the plot and crosses into the stats panel is
     /// a channel drag (the move's own point decides); with a slow
     /// frame the release comes in the frame after the arming move, after
-    /// MFC's 200 ms: a drop (`msg-combine-units` onto a lane of
+    /// the 200 ms drag delay: a drop (`msg-combine-units` onto a lane of
     /// another unit).
     #[test]
     fn a_plot_drag_into_the_stats_panel_drops_after_the_delay() {
@@ -4165,7 +4162,7 @@ mod menu_tests {
         let first = h.doc().first;
         h.wheel(at, -1.0, egui::Modifiers::SHIFT);
         assert!(h.doc().first > first, "Shift+wheel scrolls right");
-        // One step per WM_MOUSEWHEEL: two notches in one frame zoom twice;
+        // One step a notch: two notches in one frame zoom twice;
         // a touchpad's 30 points scroll the lanes 30 px, not a notch.
         let f = h.doc().xscale.unwrap();
         let notch = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, -1.0), modifiers: egui::Modifiers::CTRL };
@@ -5935,8 +5932,8 @@ mod menu_tests {
         h.frame(vec![ev(top, false)]);
     }
 
-    /// MFC's OnBeginDrag after the stats panel's DoDragDrop:
-    /// the drag starts once the pointer leaves [x − 2, x + 2) around where
+    /// The stats panel's drag
+    /// starts once the pointer leaves [x − 2, x + 2) around where
     /// the first move was, or after 200 ms held; a release first cancels.
     #[test]
     fn a_stats_drag_starts_after_2_px_or_200_ms() {
@@ -7475,7 +7472,7 @@ ASCII
         assert!(app.active_doc().unwrap().chans[0].on_circle, "a refused combine stops before the refresh");
     }
 
-    /// #23: the view's scroll (`OnScrollBy`) and the lane rename
+    /// #23: the view's scroll and the lane rename
     /// end in the refresh-all, which clears a stale circle / vector flag.
     #[test]
     fn scrolling_and_renaming_end_in_the_refresh_all() {

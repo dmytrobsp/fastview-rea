@@ -1,20 +1,20 @@
 //! Keytips (F10), kept for the File menu and the print preview only (design §2; keytips for the ribbon's other
-//! buttons are a later issue, their letters Latin-only). The state machine follows MFC's `CMFCRibbonBar` keyboard
-//! navigation: the File button «F» opens the application menu, whose items
+//! buttons are a later issue, their letters Latin-only). In the state machine (`Keytips`)
+//! the File button «F» opens the application menu, whose items
 //! take Latin letters read from the language files (`keytip-menu-*`; typed keys are Latin whatever the
 //! layout) and Print «P» / «W»; a letter runs its row's command as a click does — and «More» «X» comes with
 //! its «About» «B» (#318). In the print preview F10 shows the preview's own keytips at once.
 
 use eframe::egui::{Pos2, Rect, Vec2};
 
-/// A keytip level (as MFC's `SetKeyboardNavigationLevel` has them).
+/// A keytip level: whose keytips are shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
     /// The File button (and, in the print preview, the preview's keys at once).
     Tabs,
     /// Inside the open application menu.
     AppMenu,
-    /// Inside MFC's print-preview category (its tab's «P»).
+    /// The print preview's buttons (shown at once by F10 there).
     Preview,
 }
 
@@ -36,8 +36,7 @@ pub enum Target {
     Preview(crate::print_ui::PreviewCmd),
 }
 
-/// The top-left of a keytip box of `size` on its element `r`
-/// (as MFC's `CMFCRibbonButton::GetKeyTipRect`; halves truncate):
+/// The top-left of a keytip box of `size` on its element `r` (halves truncate):
 /// the File button's box centred across it on its bottom edge, like the preview's large buttons; the
 /// application menu's rows — large image, text always on the right — end
 /// 4 px right of the 32 px icon and 4 px above the row's bottom, the menu
@@ -113,7 +112,7 @@ pub fn tips(level: Level) -> Vec<(String, Target)> {
     let own = |v: Vec<(&str, Target)>| v.into_iter().map(|(k, t)| (k.to_string(), t)).collect();
     match level {
         Level::Tabs => own(vec![("F", Target::AppButton)]),
-        // MFC's preview category keys «p», «qi», «qo», «x», «v», «c»; the
+        // The preview's keys «p», «qi», «qo», «x», «v», «c»; the
         // one / two pages button shows «2».
         Level::Preview => {
             use crate::print_ui::PreviewCmd as P;
@@ -121,7 +120,7 @@ pub fn tips(level: Level) -> Vec<(String, Target)> {
         }
         Level::AppMenu => {
             let mut v: Vec<(String, Target)> = APP_KEYS.iter().map(|&(k, t)| (crate::i18n::tr(k), t)).collect();
-            // The recent documents take the digit after their «&» (as MFC's `GetKeyTipSize` does).
+            // The recent documents take the digit after their «&» (1…9, then 0 for the tenth).
             v.extend(["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].iter().enumerate().map(|(i, k)| (k.to_string(), Target::Recent(i))));
             v
         }
@@ -140,10 +139,9 @@ pub enum Outcome {
     Exit,
 }
 
-/// The keytip state machine (as MFC's OnSysKeyDown / ProcessKey run it).
-/// The ribbon's Alt handling (a tap focuses the ribbon, a 200 ms hold
-/// shows the keytips) never runs: the application discards every
-/// WM_SYSKEYDOWN / UP of VK_MENU first, so only F10 shows them.
+/// The keytip state machine: F10 shows the first level, a typed key
+/// activates its element or narrows a two-key keytip, Esc steps back.
+/// Alt alone never shows them (neither a tap nor a hold): only F10 does.
 #[derive(Debug, Clone, Default)]
 pub struct Keytips {
     /// The shown level, if any.

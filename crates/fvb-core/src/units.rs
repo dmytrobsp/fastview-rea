@@ -109,7 +109,7 @@ pub fn normalize(raw: &str) -> Unit {
 }
 
 /// The unit as the interface shows it (the texts follow the interface language): "DEG" → «°», then each Latin spelling
-/// replaced in this order wherever it occurs (`CString::Replace`), then "Ohm" → «Ω» (a no-op by then).
+/// replaced in this order wherever it occurs, then "Ohm" → «Ω» (a no-op by then).
 /// Applied to recognised units only (an unrecognised unit is left as it is). `tr` makes the texts (keys `unit-*`, `prefix-*`);
 /// the canonical unit itself stays Latin.
 pub fn localise(unit: &str, tr: crate::Tr) -> String {

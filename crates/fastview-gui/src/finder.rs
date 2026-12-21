@@ -30,10 +30,10 @@ impl Stamp {
         format!("{:02}:{:02}:{:02}", self.h, self.mi, self.s)
     }
 
-    /// 1 January 1970, a zero CTime's date.
+    /// 1 January 1970, the date of a zero time stamp.
     pub const EPOCH: Stamp = Stamp { y: 1970, mo: 1, d: 1, h: 0, mi: 0, s: 0 };
 
-    /// The long date as the date pickers show it (DTS_LONGDATEFORMAT, no custom format), in the interface language:
+    /// The long date as the date pickers show it (the system's long date format), in the interface language:
     /// «23 жовтня 2026 р.» / "October 23, 2026".
     pub fn long_date(self) -> String {
         let month = tr(&format!("finder-month-gen-{}", self.mo.clamp(1, 12)));
@@ -393,7 +393,7 @@ impl Pick {
     }
 }
 
-/// A node of the folder pane (`CMFCShellTreeCtrl`): the
+/// A node of the folder pane: the
 /// Desktop root, the computer, or a folder.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Node {
@@ -413,11 +413,9 @@ impl Node {
     }
 }
 
-/// The folder pane, as MFC's shell tree with its defaults — one
-/// Desktop root, folders only, hidden ones left out
-/// (SHCONTF_FOLDERS alone), children read when a node is
-/// expanded, opened down to the scanned folder at start
-/// (`SelectPath`). Its selection is not the scanned folder: only «Вибрати»
+/// The folder pane: one Desktop root, folders only, hidden ones left
+/// out, children read when a node is expanded, opened down to the
+/// scanned folder at start. Its selection is not the scanned folder: only «Вибрати»
 /// takes it.
 pub struct FolderTree {
     pub selected: Node,
@@ -654,7 +652,7 @@ impl Finder {
             to: Stamp::EPOCH,
             files: Vec::new(),
             selected: Vec::new(),
-            // OnInitDialog's Sort(6) — Дата ascending — runs before the scan
+            // The opening sort — Дата ascending — runs before the scan
             // fills the list, so it sorts nothing but sets the arrow.
             sort: (Column::Date, false),
             sorted: None,
@@ -1031,8 +1029,8 @@ impl App {
                                 let at = Pos2::new(cx + if k == 0 { 18.0 } else { 6.0 }, row.top() + ((row_h - 1.0) / 2.0).floor());
                                 p.with_clip_rect(cell).text(at, egui::Align2::LEFT_CENTER, t, dlg_font(), ink);
                             }
-                            // NM_DBLCLK: with a selection, OnOK —
-                            // every selected file opens (the first click of
+                            // A double click with a selection acts as the open
+                            // button — every selected file opens (the first click of
                             // the double-click has set the selection).
                             if resp.double_clicked() {
                                 if !f.selected.contains(&i) {
@@ -1072,7 +1070,7 @@ impl App {
                         f.confirm_delete = Some((paths, permanent));
                     }
                 }
-                // OnOK: stop the scan, open every selected file, close —
+                // The open button: stop the scan, open every selected file, close —
                 // with nothing selected it only closes.
                 crate::dialogs::tab_index(ui, 0);
                 if win_button(ui, r(552, 306, 83, 14), &tr("finder-open"), true).clicked() {

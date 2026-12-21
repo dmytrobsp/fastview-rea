@@ -33,7 +33,7 @@ pub fn bundled_library(lang: &str) -> Library {
     fvb_core::load_fvb_bytes(bundled_library_bytes(lang)).unwrap_or_else(|e| panic!("bundled library failed to parse: {e}"))
 }
 
-/// Loads every `*.fvb` in the executable's directory (by file name, the order `FindFirstFile` gives on NTFS) into
+/// Loads every `*.fvb` in the executable's directory (by file name, the order an NTFS directory lists them in) into
 /// one list, and falls back to the bundled copy of the shipped library (the version of the interface language
 /// `lang`) when none is there; the flag tells that it was the bundled one.
 pub fn load_libraries(lang: &str) -> (Library, String, bool) {
@@ -125,8 +125,7 @@ pub enum Pane {
     Frequency,
 }
 
-/// The application title: the main window's
-/// and every message box's caption (`AfxMessageBox` uses `m_pszAppName`).
+/// The application title: the caption of the main window and of every message box.
 pub const APP_TITLE: &str = "CASTOR";
 
 /// The program's name spelled out (shown in «Про програму» and on the splash screen).
@@ -143,8 +142,8 @@ pub fn about_lines() -> [String; 3] {
     [tr("about-line-1"), "COMTRADE Analysis & Synthesis Tool".into(), "for Oscillogram Records".into()]
 }
 
-/// The tab auto colours of MFC's `CMFCBaseTabCtrl` (more than 256 colours
-/// on screen), in order.
+/// The colours document tabs take automatically (a screen of more than 256
+/// colours), in order.
 pub const TAB_COLORS: [(u8, u8, u8); 16] = [
     (197, 212, 242),
     (255, 220, 120),
@@ -655,7 +654,7 @@ pub fn find_block(lib: &Library, name: &str) -> Option<usize> {
     })
 }
 
-/// AfxComparePath: the same file (both paths made absolute where they
+/// Whether two paths name the same file (both made absolute where they
 /// exist; case ignored where the file system ignores it).
 pub fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
     let full = |p: &std::path::Path| {
@@ -883,8 +882,8 @@ pub struct Doc {
     pub osc: Oscillogram,
     pub analysis: Analysis,
     pub name: String,
-    /// Source file path (for re-opening with a different encoding) — MFC's
-    /// path, which a Save As moves.
+    /// Source file path (for re-opening with a different encoding) — the
+    /// document's path, which a Save As moves.
     pub path: Option<std::path::PathBuf>,
     /// The path the record was opened from: the save's
     /// same-file test compares with it, case-sensitively, and nothing ever
@@ -1054,9 +1053,9 @@ impl Doc {
         self.hscroll_pos = None;
     }
 
-    /// The document title the tab, the caption and «Вікна» show: MFC's
-    /// SetPathName → AfxGetFileTitle, the file name with its extension
-    /// («QRS_7316.cfg»); a document without a file, its name.
+    /// The document title the tab, the caption and «Вікна» show: its path's
+    /// file name with the extension («QRS_7316.cfg»); a document without a
+    /// file, its name.
     pub fn title(&self) -> String {
         self.path.as_ref().and_then(|p| p.file_name()).map_or_else(|| self.name.clone(), |n| n.to_string_lossy().into_owned())
     }
@@ -1972,7 +1971,7 @@ pub struct App {
     /// its rect), and the slid-out auto-hide areas.
     pub docks: crate::docking::Docks,
     pub dock_drag: Option<(PaneId, egui::Vec2)>,
-    /// MFC's pane menu open on a caption: the unit, the
+    /// The pane menu open on a caption: the unit, the
     /// pane shown in it, another shown tab of its group, the popup.
     pub pane_menu: Option<(PaneId, PaneId, Option<PaneId>, crate::popmenu::PopMenu)>,
     /// The frame client (the edge markers' rect) and each docked group's
@@ -2081,8 +2080,9 @@ pub struct App {
     /// The egui frame in which the owner's view last ran the rename / level edit (see `settle_orphan_edits`).
     pub rename_seen: u64,
     pub level_seen: u64,
-    /// A stats-panel drag waiting to start (MFC's OnBeginDrag loop): where
-    /// the pointer was, when, and the channels.
+    /// A stats-panel drag waiting to start (on a move past the slack, or once
+    /// the button is held past the drag delay): where the pointer was, when,
+    /// and the channels.
     pub stats_drag_arm: Option<(egui::Pos2, f64, Vec<ChanKey>)>,
     /// A channel drag in the view's 11 px scroll inset: its scroll code
     /// (vertical part high, horizontal low) and when the delay last
@@ -2128,9 +2128,9 @@ pub struct App {
     /// for: a change is an MDI activation, which focuses its view.
     pub focus_doc: Option<u64>,
     /// The pointer over the view's client area at the last frame it was
-    /// there: a change counts as a mouse move (WM_MOUSEMOVE).
+    /// there: a change counts as a mouse move.
     pub view_pointer: Option<egui::Pos2>,
-    /// MFC's process-wide auto-colour state of the tabs.
+    /// The tabs' auto-colour state, one for the whole program.
     pub tab_auto: TabAuto,
     /// The MDI tab groups' widths left to right, the 4 px splitters
     /// between them not counted (`crate::mdi`); fewer than two: one group.
@@ -2158,7 +2158,7 @@ pub struct App {
     pub drag_cursor: Option<egui::CursorIcon>,
     /// The counter behind `Doc::front_stamp`.
     pub front_counter: u64,
-    /// «Вікна» (MFC's windows dialog), when open.
+    /// The «Вікна» dialog (the list of open documents), when open.
     pub windows_dlg: Option<crate::windows_dlg::WindowsDlg>,
     /// The serial of the next document.
     pub next_serial: u64,
@@ -2577,7 +2577,7 @@ impl App {
     pub fn add_doc(&mut self, mut doc: Doc) {
         doc.serial = self.next_serial;
         self.next_serial += 1;
-        // Into the active tab group (MFC adds a new child to it).
+        // Into the active document's tab group.
         doc.mdi_group = self.active_doc().map_or(0, |d| d.mdi_group);
         // An open says nothing (no status line, no message).
         self.docs.push(doc.into());
@@ -2682,9 +2682,9 @@ impl App {
         self.panes.set(p, false);
         if was_front {
             // A pane of a tabbed group (a tab control's window) that hides
-            // keeps the focus window it was (GetFocus still returns the
-            // hidden pane, copy takes its diagram); one with a control
-            // bar of its own hands the focus to the view. A slid-out group
+            // keeps the focus (the hidden pane still holds it, copy takes
+            // its diagram); a pane alone in its own window hands the focus
+            // to the view. A slid-out group
             // whose front pane is closed by its caption «×» (the one path
             // that closes it, #143) stays out with the next tab in
             // front, and the focus the press gave is on the group's window
@@ -2724,7 +2724,7 @@ impl App {
         // open a dialog or a chooser (Open, Print, its preview, Save without a file of its own, Save As, «Налаштування з файлу…», the exports)
         // leave the bar alone until the dialog is answered (#232): a confirmed one drops the position in its
         // own continuation ([`Doc::drop_bar_position`]), a cancelled one never does. The same for the other dialog
-        // commands (#258): each drops it where its handler reaches UpdateAllViews, which is
+        // commands (#258): each drops it where its handler reaches the views' refresh, which is
         // in the dialog's continuation or inside the dialog, not at the command — «Параметри сторінки»,
         // «Налаштування», «Коментарі» and our extras never reach it; «Швидкий аналіз»
         //  reaches it when the sheet is accepted; «Параметри файлу» when the rate or the correction
@@ -2817,14 +2817,14 @@ impl App {
                     self.analysis_tab = AnalysisTab::Formula;
                     self.quick_open = true;
                     self.quick_shown = [false; 6];
-                    // New pages on every DoModal: defaults, then the `.set`.
+                    // New pages at every opening: defaults, then the `.set`.
                     self.quick = Default::default();
                     self.formula_page_open();
                     self.quick_defaults();
                     self.quick_show_page();
                 }
             }
-            // `ShowPane(!visible, FALSE, FALSE)`: a re-shown
+            // A pane shown or hidden: a re-shown
             // tab comes to the front only when no other tab of its group
             // shows; hiding the front tab brings the nearest visible one on
             // its right in the strip, else on its left.
@@ -2974,10 +2974,9 @@ impl App {
         ]
     }
 
-    /// Dispatch any Ctrl-shortcut pressed this frame. TranslateAccelerator
-    /// matches Ctrl alone (no Shift / Alt, the entries are VIRTKEY|CONTROL)
-    /// and MFC drops an accelerator whose command is disabled (CN_UPDATE_
-    /// COMMAND_UI first). egui-winit turns Ctrl+C into `Event::Copy` and
+    /// Dispatch any Ctrl-shortcut pressed this frame. A shortcut matches Ctrl
+    /// alone (no Shift / Alt), and one whose command is disabled does nothing
+    /// (`shortcut_enabled` is asked first). egui-winit turns Ctrl+C into `Event::Copy` and
     /// Ctrl+V into `Event::Paste` — the latter only while the OS clipboard
     /// holds text —, with no key event; Ctrl+V's key-up still comes, so a
     /// paste no `Event::Paste` announced fires there.
@@ -3004,9 +3003,9 @@ impl App {
     pub fn accel_commands(&mut self, events: &[egui::Event], edit: (u8, u8), plain: bool) -> Vec<Command> {
         let mut cmds = Vec::new();
         let (mut edit_copies, mut edit_pastes) = edit;
-        // No MDI keys: TranslateMDISysAccel (Ctrl+F4 / Ctrl+F6 /
-        // Ctrl+Tab) acts through a child's system menu, which the
-        // tabbed MDI children have not — Ctrl+Tab and Ctrl+F4 do
+        // No MDI keys: Windows' MDI keys (Ctrl+F4 / Ctrl+F6 / Ctrl+Tab)
+        // act through a child window's system menu, which the tabbed
+        // documents have not — Ctrl+Tab and Ctrl+F4 do
         // nothing with two documents open.
         // Each key by the modifiers it came with: in a slow frame Ctrl
         // may be up again by the frame's end (the software runner).
@@ -3335,15 +3334,13 @@ impl App {
     /// (the loading dialog); the progress dialog shows only for large
     /// files and Cancel abandons the open.
     pub fn load_comtrade_path(&mut self, path: &std::path::Path) {
-        // MFC opens by AfxFullPath (GetFullPathName): the record's path is
-        // the full one in backslashes (a report's record line
-        // for a record opened as C:/… shows it so).
+        // The record's path is made absolute, in backslashes (a report's
+        // record line for a record opened as C:/… shows it so).
         let full = if cfg!(windows) { std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()) } else { path.to_path_buf() };
         let path = full.as_path();
-        // MFC's OpenDocumentFile (the stock document manager — CDocManagerEx
-        // overrides only the file dialog): a file already open just brings
-        // its document forward (AfxComparePath, case-insensitive), for the
-        // dialog, the MRU, a drop and the hand-over alike.
+        // A file already open just brings its document forward
+        // (`same_file`, case-insensitive on Windows), for the dialog, the
+        // MRU, a drop and the hand-over alike.
         let same = |p: &std::path::Path| same_file(p, path);
         if let Some(i) = self.docs.iter().position(|d| d.path.as_deref().is_some_and(same)) {
             self.active = Some(i);
@@ -3911,12 +3908,12 @@ mod tests {
         assert!(fvb_core::freqcorr::of(&d.osc).is_none());
     }
 
-    /// MFC's tab auto colours with both counters at 0: the first tab is the
+    /// The tab auto colours with both counters at 0: the first tab is the
     /// yellow (index 1), the next ones step on; a tab
     /// opened after a close takes its position's colour unless the last
     /// one given or its neighbour has it.
     #[test]
-    fn tab_auto_colours_follow_mfc() {
+    fn tab_auto_colours_step_on_and_fill_freed_positions() {
         let mut t = TabAuto::default();
         assert_eq!([t.assign(0, None), t.assign(1, Some(1)), t.assign(2, Some(2))], [1, 2, 3]);
         assert_eq!(TAB_COLORS[1], (255, 220, 120));
@@ -5408,8 +5405,8 @@ mod tests {
         assert!(app.dlg.alerts.is_empty());
     }
 
-    /// The ratios dialog's OK with nothing edited: the OK ends
-    /// as OnCancel when its dirty flag is clear, so the command sees no IDOK and
+    /// The ratios dialog's OK with nothing edited: the OK closes the dialog
+    /// as a Cancel when its dirty flag is clear, so the command sees no OK and
     /// sets no modified mark; its common tail still recomputes and
     /// runs the batch.
     #[test]
@@ -5443,9 +5440,8 @@ mod tests {
     }
 
     /// The ratios dialog closed by its caption's close box: the dialog has no
-    /// close handler of its own (its message map holds only WM_DRAWITEM), so
-    /// the box is IDCANCEL and the command recomputes and runs the batch,
-    /// as on Cancel / Esc.
+    /// close handler of its own, so the box is a Cancel and the command
+    /// recomputes and runs the batch, as on Cancel / Esc.
     #[test]
     fn coefficients_close_box_is_a_cancel() {
         let mut app = kept_row_app();

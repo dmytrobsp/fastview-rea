@@ -1,14 +1,13 @@
 //! «Додати нову формулу» — the formula dialog (`AddFormulaDlg`, opened by «Додати» of the formula-editor page).
 //! A tree of templates on the left; selecting an
-//! item replaces the child form
-//! (`FormulaWnd`) hosted in the placeholder with the dialog named by the
-//! item's lParam — a group (lParam 0) shows no form and disables OK. On OK
+//! item replaces the form shown in the placeholder with the one named by the
+//! item's dialog id — a group shows no form and disables OK. On OK
 //! the channel name is checked and
 //! the form's fields are turned into one formula string.
 //!
 //! Everything here is pure: the tree, the forms (labels and control ids, as
-//! in the dialog templates), the field kinds and defaults the form's
-//! `OnInitDialog` sets, the argument rules
+//! in the dialog templates), the field kinds and the defaults a form opens
+//! with, the argument rules
 //! and the formula templates.
 
 use std::collections::BTreeMap;
@@ -187,7 +186,7 @@ use Node::{Group, Leaf};
 const P_Q_S_PHASE: &[Node] = &[Leaf("ftree-active-p", 413), Leaf("ftree-reactive-q", 415), Leaf("ftree-apparent-s", 414)];
 
 /// The tree as it is inserted (labels from our message keys;
-/// every group is inserted expanded, TVIS_EXPANDED).
+/// every group is inserted expanded).
 pub const TREE: &[Node] = &[
     Leaf("ftree-formula", FREE_FORMULA),
     Group(
@@ -608,13 +607,13 @@ impl NameError {
     }
 }
 
-/// The DDX rule of the name control: an empty text or one
-/// starting with a digit fails (the bad-name message, then `CDataExchange::Fail`).
+/// The first rule of the name control: an empty text or one
+/// starting with a digit fails (the bad-name message; the typed name is not taken).
 pub fn ddx_name_ok(text: &str) -> bool {
     !text.chars().next().is_none_or(|c| c.is_ascii_digit())
 }
 
-/// The OK-time name check: the DDX rule (empty or a leading
+/// The OK-time name check: the first rule (empty or a leading
 /// digit → `Bad`), then the name rule (leading non-letter → `Bad`; equal, case
 /// sensitively, to a record channel or another formula → `Taken`).
 pub fn check_name(name: &str, taken: &[&str]) -> Result<(), NameError> {

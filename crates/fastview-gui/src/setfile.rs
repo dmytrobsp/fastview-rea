@@ -30,7 +30,7 @@ pub struct DocSet {
     /// The settings as last saved / loaded / seen (see `App::track_settings`).
     pub print: String,
     /// Section keys of the file channels (analog, then digital): the file's
-    /// name bytes read in the ANSI code page (`CStringW`).
+    /// name bytes read in the ANSI code page.
     pub keys: Vec<String>,
 }
 
@@ -186,7 +186,7 @@ pub(crate) fn is_formula(c: &crate::app::Computed) -> bool {
     c.formula != crate::merge_ui::PENDING
 }
 
-/// The commands whose handlers call `SetModifiedFlag` even when the state
+/// The commands that mark the document modified even when the state
 /// ends up as it was (toggles, the zoom commands, `Command::LoadSettings`).
 /// Everything else that changes saved state is caught by the change
 /// detector.
@@ -202,8 +202,8 @@ pub fn marks_modified(cmd: &Command) -> bool {
     )
 }
 
-/// `SaveModified`: a `.sto` record closes without a question;
-/// otherwise MFC asks when the document is modified.
+/// Whether closing asks to save: a `.sto` record closes without a question;
+/// any other document asks when it is modified.
 pub fn needs_save_prompt(d: &Doc) -> bool {
     let sto = d.path.as_ref().is_some_and(|p| p.to_string_lossy().to_lowercase().ends_with(".sto"));
     d.set.modified && !sto
@@ -214,8 +214,8 @@ fn cff_refusal(_: comtrade::CffRevisionError) -> String {
     crate::i18n::tr(comtrade::CffRevisionError::KEY)
 }
 
-/// The format `OnSaveDocument` dispatches on (last four characters
-/// lowercased); anything else is refused.
+/// The format a save writes, by the target's last four characters
+/// (lowercased); anything else is refused.
 fn save_kind(p: &std::path::Path) -> Option<&'static str> {
     let s = p.to_string_lossy().to_lowercase();
     [".cfg", ".cff"].into_iter().find(|e| s.ends_with(e))
@@ -1105,7 +1105,7 @@ impl App {
         }
     }
 
-    /// `OnSaveDocument`: write the record when the target is not
+    /// Save document `di` to `target`: write the record when the target is not
     /// the document's own file, then its `.set`; clear the modified flag.
     pub fn save_doc_to(&mut self, di: usize, target: &std::path::Path) -> Result<(), String> {
         let d = self.docs.get(di).ok_or_else(|| crate::i18n::tr("status-no-record-save"))?;
@@ -1196,7 +1196,7 @@ impl App {
         }
     }
 
-    /// `Command::SaveAs`: the file dialog, then `OnSaveDocument`.
+    /// `Command::SaveAs`: the file dialog, then the save to the chosen file.
     pub fn save_active_as(&mut self) {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else {
             self.status = crate::i18n::tr("status-no-record-save");
@@ -1401,7 +1401,7 @@ impl App {
         self.setfile.watched = Some((serial, self.docs[ai].generation()));
     }
 
-    /// «Закрити» / the tab's ✕ (`OnCloseDocument` after `SaveModified`).
+    /// «Закрити» / the tab's ✕: the save question when it is needed, else the document closes at once.
     pub fn request_close(&mut self, i: usize) {
         if self.docs.get(i).is_some_and(|d| needs_save_prompt(d)) {
             self.setfile.prompt = Some(SavePrompt { doc: i, exit: false });
@@ -1411,7 +1411,7 @@ impl App {
     }
 
     /// The window's close button: one question per modified document
-    /// (`SaveAllModified`); «Скасувати» keeps the program open.
+    /// in turn; «Скасувати» keeps the program open.
     pub fn handle_exit_request(&mut self, ctx: &egui::Context) {
         // The restored rect, kept while the frame is maximised.
         if let Some(r) = ctx.input(|i| {
@@ -1624,7 +1624,7 @@ mod tests {
         std::fs::write(target, bytes).expect("written");
     }
 
-    /// MFC's OpenDocumentFile: a file already open is brought forward, not
+    /// Opening a file already open brings its document forward; it is not
     /// loaded again.
     #[test]
     fn opening_an_open_file_activates_it() {

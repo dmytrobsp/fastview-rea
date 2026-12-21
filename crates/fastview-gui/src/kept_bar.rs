@@ -1,6 +1,6 @@
-//! #258: which dialog commands drop the Shift+wheel bar position, and when. The views' refresh
-//! (UpdateAllViews) sets the horizontal bar from the first sample again, so the position the wheel
-//! left goes exactly where a command's handler reaches it: not when the dialog opens, and — by the
+//! #258: which dialog commands drop the Shift+wheel bar position, and when. The views' refresh sets the
+//! horizontal bar from the first sample again, so the position the wheel left goes exactly where a
+//! command refreshes the views: not when the dialog opens, and — by the
 //! command — at its OK, inside the dialog, always, or never. One test per command; each stands the marker in
 //! `Doc::hscroll_pos` (the lanes' own tests cover how the wheel sets it).
 
@@ -161,7 +161,7 @@ fn the_channel_roles_window_keeps_the_position() {
     assert!(h.kept());
 }
 
-/// «Швидкий аналіз»: UpdateAllViews only when the sheet is accepted.
+/// «Швидкий аналіз»: the views are refreshed only when the sheet is accepted.
 #[test]
 fn quick_analysis_drops_the_position_only_when_accepted() {
     let mut h = H::new();
@@ -211,7 +211,7 @@ fn file_parameters_drop_the_position_with_a_change() {
     assert!(!h.kept(), "a new correction: dropped");
 }
 
-/// «Коефіцієнти трансформації»: the handler's tail (recompute, UpdateAllViews, the bar update) runs whatever the
+/// «Коефіцієнти трансформації»: the dialog's close (recompute, the views' and the bar's refresh) runs whatever the
 /// dialog returned.
 #[test]
 fn coefficients_drop_the_position_when_the_dialog_closes() {

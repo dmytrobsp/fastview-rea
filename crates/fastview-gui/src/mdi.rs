@@ -1,7 +1,6 @@
-//! MDI tab groups (as MFC's `EnableMDITabbedGroups` with tab swap). The
-//! frame keeps MFC's `OnShowMDITabContextMenu`, which
-//! returns FALSE, so a document tab let go off its strip takes MFC's
-//! default: into the group under it (appended, activated),
+//! MDI tab groups; a document tab dragged along its strip swaps places with
+//! the tabs it passes. A document tab let go off its strip goes, with no menu
+//! asking where: into the group under it (appended, activated),
 //! or — over its own group, with another tab left there — into a new group
 //! after it, vertical unless the groups already run horizontally. Over the
 //! last 40 px of a group's right (bottom) edge the drag offers that half

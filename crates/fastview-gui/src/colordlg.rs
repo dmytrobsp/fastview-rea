@@ -1,6 +1,5 @@
-//! The channel colour dialog: a colour dialog laid out as MFC's CMFCColorDialog
-//! (tabs «Звичайні» / «Спектр»). The colours of the hexagon are that
-//! dialog's (sampled); the drawing is ours.
+//! The channel colour dialog: two tabs, «Звичайні» (a hexagon of fixed colour cells) and «Спектр». The
+//! hexagon's colours are sampled values; the drawing is ours.
 
 use crate::app::App;
 use crate::i18n::tr;
@@ -9,7 +8,7 @@ use crate::eyedrop::{self, Eyedrop, Step};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
 /// The 127 cells of the colour hexagon, row by row from the top (7, 8,
-/// … 13 … 7 cells), as MFC's colour dialog shows them (sampled).
+/// … 13 … 7 cells), fixed colours (sampled).
 const HEX_COLORS: [u32; 127] = [
     0x000080, 0x120080, 0x270080, 0x3D0080, 0x560080, 0x6B0080, 0x800080, 0x001280, 0x0000C0, 0x2400C0,
     0x4E00C0, 0x8000C0, 0xA300C0, 0xC000C0, 0x800067, 0x002780, 0x0024C0, 0x0000FF, 0x4600FF, 0x8000FF,
@@ -210,8 +209,7 @@ impl App {
                         st.new = col;
                     }
                 }
-                // The selected cell's ring as CMFCColorPickerCtrl draws it
-                // (16 × 16 pixels about the cell's centre: black and
+                // The selected cell's ring (16 × 16 pixels about the cell's centre: black and
                 // white steps along its outline).
                 // The greys' larger cells keep a three-line outline.
                 if let Some((r, tip)) = hot.filter(|(r, _)| r.width() > 15.0 * fx) {
@@ -300,7 +298,7 @@ impl App {
 /// «Спектр» (the template's page): the hue × saturation spectrum (2, 14,
 /// 120 × 80 DLU) at full lightness ½, the lightness bar beside it (126, 14,
 /// 18 × 80) and the six fields «Відтінок», «Насиченість», «Яскравість»,
-/// «Червоний», «Зелений», «Синій» (0…255) — our drawing of MFC's.
+/// «Червоний», «Зелений», «Синій» (0…255).
 fn spectrum_page(ui: &mut egui::Ui, p: &egui::Painter, client: Rect, new: &mut Color32) {
     let page = Rect::from_min_size(client.min + Vec2::new(crate::dpi::dx(10.0), crate::dpi::dy(30.0)), Vec2::ZERO);
     let spec = dlu(page, 2, 14, 120, 80);

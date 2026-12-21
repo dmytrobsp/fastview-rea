@@ -21,7 +21,7 @@ pub struct DialogState {
     pub hdr_edit: Option<HdrEdit>,
     pub channels: Option<crate::chandlg::ChannelsDlg>,
     pub coef: Option<crate::chandlg::CoefDlg>,
-    /// Message boxes (MB_OK, like AfxMessageBox) waiting for OK, shown one
+    /// Message boxes (MB_OK) waiting for OK, shown one
     /// after another in the order the modal boxes and the posted errors
     /// come.
     pub alerts: std::collections::VecDeque<(String, crate::dialogs::MsgIcon)>,
@@ -54,8 +54,8 @@ pub struct NamesOffer {
 }
 
 impl DialogState {
-    /// Queue an MB_OK box with the exclamation icon (MFC's default for a
-    /// box with no icon).
+    /// Queue an MB_OK box with the exclamation icon (the icon a box gets when
+    /// its caller names none).
     pub fn push_alert(&mut self, msg: impl Into<String>) {
         self.push_alert_icon(msg, crate::dialogs::MsgIcon::Exclamation);
     }
@@ -93,7 +93,7 @@ impl Default for DialogState {
 pub struct FileParamsDlg {
     pub rate_text: String,
     pub correction: usize,
-    /// A refused rate: the field takes the focus again (CDataExchange::Fail).
+    /// A refused rate: the field takes the focus again.
     pub fail: bool,
 }
 
@@ -932,7 +932,7 @@ impl App {
                     (12, 30, tr("fileparams-analog"), Some(o.analog.len().to_string())),
                     (12, 48, tr("fileparams-digital"), Some(o.digital.len().to_string())),
                     (12, 66, tr("fileparams-samples"), Some(o.sample_count().to_string())),
-                    // DDX_Text of a double shows `%.*g` at 15 digits.
+                    // A double field shows `%.*g` at 15 digits.
                     (12, 84, tr("fileparams-line-freq"), Some(fvb_core::views::fmt_gp(o.line_freq, 15))),
                     (13, 145, tr("fileparams-station"), Some(o.station.clone())),
                     (13, 162, tr("fileparams-device"), Some(o.device.clone())),
@@ -990,7 +990,7 @@ impl App {
                 self.dlg.file_params = Some(st);
                 return;
             }
-            // The views are refreshed (UpdateAllViews) only for a new rate or a new
+            // The views are refreshed only for a new rate or a new
             // correction: «Закрити» with neither keeps the Shift+wheel position (#258).
             let mut refreshed = self.docs[ai].osc.rate_r != rate_before;
             // A new correction choice is stored, the document
@@ -1017,14 +1017,14 @@ impl App {
         }
     }
 
-    /// The sample rate on «Закрити». The field goes through DDX_Text of an
-    /// int (scanf "%d") with no DDV, so 0 and negatives are taken. A new
+    /// The sample rate on «Закрити». The field is read as an
+    /// int (scanf "%d") with no range check, so 0 and negatives are taken. A new
     /// R: the undo snapshot, R stored and the nominal track; then each
     /// channel's recompute, which throws the format error when R div f is 0
     /// — after the snapshot and the store, before anything
     /// else: no recompute or modified mark. Otherwise the full
     /// recompute and the modified mark.
-    /// `Err(refocus)`: the dialog stays (UpdateData failed); `true` puts
+    /// `Err(refocus)`: the dialog stays (the field was refused); `true` puts
     /// the caret back in the field (the int parse).
     pub fn apply_file_rate(&mut self, ai: usize, text: &str) -> Result<(), bool> {
         let Some(rate) = crate::dialogs::ddx_int(text) else {
@@ -1089,7 +1089,7 @@ impl App {
                 }
                 win_label_fit(ui, dlu(client, 7, 16, 405, 8), &tr("settings-dst-folder"), false, true);
                 win_group(ui, dlu(client, 7, 28, 405, 30), "");
-                // The folder as an MFC link: its text and URL,
+                // The folder as a link: its text and URL,
                 // disabled — and empty — while no folder is set; a click
                 // opens the folder.
                 let link = dlu(client, 16, 38, 386, 15);

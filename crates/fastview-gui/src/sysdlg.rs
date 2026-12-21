@@ -1,6 +1,6 @@
 //! System dialogs (file open / save / folder) outside the egui frame (#190).
 //!
-//! winit 0.30's WM_PAINT handler re-requests a paint after every paint while
+//! winit 0.30's paint handler (Windows) re-requests a paint after every paint while
 //! it is inside a handler. A system dialog opened from our frame runs a modal
 //! loop inside that handler: the loop never goes idle, the UI thread spins
 //! repainting under the dialog (and a dialog that shows itself on idle never
@@ -137,7 +137,7 @@ fn save_typed(filters: &[(String, String)], dir: Option<String>, name: &str, own
     }
 }
 
-/// The window MFC's `CenterWindow` puts a dialog in: the dialog's rectangle (of the size it has) centred over `owner`,
+/// Where a dialog is centred: the dialog's rectangle (of the size it has) centred over `owner`,
 /// kept on `work` (the monitor's work area). Our printing status window is placed so.
 #[cfg(any(windows, test))]
 pub fn centred_over(owner: (i32, i32, i32, i32), dialog: (i32, i32), work: (i32, i32, i32, i32)) -> (i32, i32) {

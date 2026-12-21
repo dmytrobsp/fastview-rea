@@ -46,7 +46,7 @@ pub enum Combine {
 }
 
 impl Combine {
-    /// Exact, case-sensitive compares (`CString::Compare`).
+    /// Exact, case-sensitive compares.
     pub fn parse(s: Option<&str>) -> Combine {
         match s {
             Some("and") => Combine::And,

@@ -12,8 +12,7 @@ pub enum Mark {
     None,
     Check(bool),
     Radio(bool),
-    /// An item's image in the column (the toolbar image of its command, as
-    /// CMFCPopupMenu shows it).
+    /// An item's image in the column (the toolbar image of its command).
     Image(MenuImage),
 }
 
@@ -75,11 +74,11 @@ pub struct PopMenu {
     /// A context menu's pixel pads above and below its rows; a ribbon
     /// button's menu has none (e.g. the scale drop-down's).
     pub pad: bool,
-    /// A menu taller than the screen is cut to it and scrolls (as CMFCPopupMenu's scroll mode):
+    /// A menu taller than the screen is cut to it and scrolls:
     /// whether it does, and how far it is scrolled.
     pub tall: bool,
     pub scroll: f32,
-    /// Opened from a button or a ribbon element (a parent button in MFC's layout): a menu that fits neither
+    /// Opened from a button or a ribbon element (it has a parent button): a menu that fits neither
     /// below nor above its point compares the room on both sides ([`menu_place`]). Context menus do not.
     pub anchor_top: Option<f32>,
     /// The pass (its window's `cumulative_pass_nr`) whose click opened it, where the opener says
@@ -343,8 +342,8 @@ pub fn mark_item_icon(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enable
     let pitch = row_pitch();
     let side = crate::dpi::img(16.0);
     let font = egui::TextStyle::Button.resolve(ui.style());
-    // «&» marks the mnemonic: shown underlined (CMFCPopupMenu draws it
-    // always, e.g. the pane menu opened by the mouse).
+    // «&» marks the mnemonic: shown underlined always, in a menu opened
+    // by the mouse too (e.g. the pane menu).
     let (label, ul) = split_mnemonic(label);
     let label = label.as_str();
     let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), Color32::PLACEHOLDER);
@@ -445,8 +444,8 @@ pub fn glyph(mark: Mark) -> Option<&'static str> {
     }
 }
 
-/// MFC copies a menu into its popup dropping a separator that comes first,
-/// follows another one or comes last.
+/// Which separators show: one that comes first, follows another one or
+/// comes last is left out.
 pub fn shown_seps<C>(entries: &[Entry<C>]) -> Vec<bool> {
     let mut prev_sep = true;
     entries
@@ -510,7 +509,7 @@ fn items<C: Clone>(ui: &mut egui::Ui, entries: &[Entry<C>], open: &mut Option<us
     chosen
 }
 
-/// Where a popup menu of `size` opens for the point `at` on `screen` (CMFCPopupMenu's layout, measured at
+/// Where a popup menu of `size` opens for the point `at` on `screen` (checked at
 /// 125 % and with a work area shrunk by an appbar): at the point when
 /// it fits below it. A context menu (`anchor` None: no parent button) then goes upward from the point, its
 /// bottom edge at the point, clamped to the work area's top (the lane menu near the foot). A menu opened
@@ -545,8 +544,8 @@ pub fn menu_place(at: Pos2, size: Vec2, screen: Rect, anchor: Option<f32>) -> (P
 }
 
 /// Where a popup menu at `at` may be: the window's client as far as the work area of the monitor
-/// at the menu's point reaches (CMFCPopupMenu's layout takes that monitor, MonitorFromPoint then
-/// GetMonitorInfoW; ours cannot leave the window, #209), in
+/// at the menu's point reaches (the monitor whose area holds the point; a menu cannot leave the window,
+/// #209), in
 /// points; the screen elsewhere.
 pub fn bounds(ctx: &egui::Context, #[cfg_attr(not(windows), allow(unused_variables))] at: Pos2) -> Rect {
     let screen = ctx.screen_rect();
@@ -898,7 +897,7 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
     let mut rects = vec![root.response.rect];
     if let (Some(i), Some(at)) = (open, sub_rect) {
         if let Some(Entry::Sub { entries: sub, .. }) = entries.get(i) {
-            // CMFCPopupMenu: a submenu that would run past the bottom opens
+            // A submenu that would run past the bottom opens
             // upward, its bottom at its item's (e.g. the frequency pane's
             // «Канали» near the screen's foot). Its height is last frame's.
             let sub_id = area_id(base, menu.serial).with(("sub", i));
@@ -946,7 +945,7 @@ mod tests {
     }
 
     #[test]
-    fn separators_as_mfc_copies_them() {
+    fn leading_doubled_and_trailing_separators_are_hidden() {
         let i = |n: u8| Entry::item(n.to_string(), true, Mark::None, n);
         let e = vec![Entry::Sep, i(1), Entry::Sep, Entry::Sep, i(2), Entry::Sep];
         assert_eq!(shown_seps(&e), vec![false, true, true, false, true, false]);
@@ -956,7 +955,7 @@ mod tests {
         assert_eq!((glyph(Mark::Check(false)), glyph(Mark::Radio(true))), (None, Some("•")));
     }
 
-    /// A popup's keys (as CMFCPopupMenu's): ↓ / ↑ stop on every item, a
+    /// A popup's keys: ↓ / ↑ stop on every item, a
     /// disabled one too (Enter there picks nothing), separators skipped; →
     /// opens a submenu on its first item, Esc leaves the submenu only,
     /// Enter picks.

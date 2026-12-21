@@ -460,7 +460,7 @@ impl App {
     }
 
     /// Page `idx` of the print window's `job` for the print control (#263 §4.3): its vector scene, the document found
-    /// by `serial` (`None`: gone); a job with nothing ticked is one white sheet (as MFC prints one).
+    /// by `serial` (`None`: gone); a job with nothing ticked prints one white sheet.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn window_scene(&mut self, serial: u64, job: &Job, idx: usize) -> Option<Scene> {
         let di = self.docs.iter().position(|d| d.serial == serial)?;
@@ -606,8 +606,7 @@ impl App {
     }
 
     /// The job's pages as one vector PDF (design of #263, §2.5): each page's scene on the vector target walked into the
-    /// writer and dropped, so only one page's shapes live at a time. A job with nothing ticked is one empty sheet (as MFC
-    /// prints one).
+    /// writer and dropped, so only one page's shapes live at a time. A job with nothing ticked is one empty sheet.
     #[cfg_attr(windows, allow(dead_code))]
     pub fn job_pdf(&mut self, fonts: &egui::FontDefinitions, job: &Job) -> Result<Vec<u8>, String> {
         let all: Vec<usize> = (0..job.pages.len()).collect();
@@ -845,8 +844,8 @@ impl App {
         let appeared = now.iter().any(|l| !self.fg_prev.contains(l));
         self.fg_prev = now;
         let Some(owner) = self.key_owner else { return };
-        // Called after the dialogs of this frame are drawn. A modal dialog takes the keyboard (DoModal;
-        // the view gets it back on close): the frame control behind it lets go of it, whatever opened the
+        // Called after the dialogs of this frame are drawn. A modal dialog takes the keyboard (the
+        // view gets it back on close): the frame control behind it lets go of it, whatever opened the
         // dialog.
         // The frame control's own list (the merge combos', the ▾'s) is not a menu of the ribbon's.
         let own_list = self.doc_list_open || ["merge_method", "merge_ch1", "merge_ch2"].iter().any(|n| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(*n).with("open"))).unwrap_or(false));

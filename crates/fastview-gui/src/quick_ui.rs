@@ -539,7 +539,7 @@ impl App {
         }
     }
 
-    /// Every created page saves (OnOK / OnCancel);
+    /// Every created page saves (on «Розрахувати» and on «Скасувати» alike);
     /// the record is not marked modified. The first page is created by
     /// then whatever was shown (the `.set` gets «SymmetricItemsPage»,
     /// after the pages used, with the sheet never on it).
@@ -570,7 +570,7 @@ impl App {
         }
         self.quick_save_pages();
         self.quick_open = false;
-        // `Command::QuickAnalysis` ends in UpdateAllViews and the refresh-all when the sheet is accepted: the
+        // `Command::QuickAnalysis` ends in the views' refresh and the refresh-all when the sheet is accepted: the
         // views' refresh sets the horizontal bar from the first sample again (#258).
         if let Some(d) = self.active_doc_mut() {
             d.drop_bar_position();

@@ -15,7 +15,7 @@ pub enum Icon {
     Invert,
     RemoveDc,
     Params,
-    /// Print preview (our drawings for MFC's preview category).
+    /// Print preview (our drawings for the preview's ribbon category).
     ZoomIn,
     ZoomOut,
     Pages,

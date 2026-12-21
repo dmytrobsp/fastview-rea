@@ -815,7 +815,7 @@ impl App {
         if pressed {
             self.keytips.exit();
         }
-        // A letter with Alt held is a system key: MFC passes it on and never fires a keytip.
+        // A letter with Alt held is a system key: it goes on to the window and never fires a keytip.
         if was && self.keytips.shown() && !f10 && !mods.alt {
             for key in keys {
                 let out = match key {

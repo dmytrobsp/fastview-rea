@@ -1292,7 +1292,7 @@ mod tests {
         assert_eq!(app.merge.as_ref().unwrap().ch1, Some(ChanKey::Analog(0)));
     }
 
-    /// Paste does not reach SetModifiedFlag; «Об’єднати» does.
+    /// Paste does not mark the document modified; «Об’єднати» does.
     #[test]
     fn paste_leaves_the_document_unmodified() {
         let mut app = demo_app();

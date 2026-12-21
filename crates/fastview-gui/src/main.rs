@@ -81,8 +81,7 @@ mod winkeys;
 use app::App;
 use eframe::egui;
 
-/// The frame's minimum tracking size (CMainFrame::OnGetMinMaxInfo
-/// 866 × 500, always, after MFC's base handler) is the window
+/// The frame's minimum tracking size (866 × 500 at every scale) is the window
 /// rect with Windows 11's invisible borders; what shows of it (measured by a
 /// drag of an edge) is 852 × 493 — CASTOR's window, with no system frame,
 /// has that as its client. Physical pixels: the frame's chrome is laid out at the system DPI.
@@ -114,8 +113,8 @@ fn frame_extra_on(dpi: u32, ring: bool) -> [f32; 2] {
     [2.0 * ring, ring]
 }
 
-/// [`min_client_at`] as the smallest window (what a frame's `WM_GETMINMAXINFO` handler gives:
-/// its minimum tracking rect less the invisible border, which is what shows of it).
+/// [`min_client_at`] as the smallest window (a system-framed window's minimum tracking rect less
+/// its invisible border, which is what shows of it).
 fn min_visible_at(dpi: u32) -> [f32; 2] {
     let (c, e) = (min_client_at(dpi), frame_extra(dpi));
     [c[0] + e[0], c[1] + e[1]]
@@ -448,8 +447,8 @@ fn main() -> eframe::Result<()> {
         .with_icon(app_icon())
         .with_drag_and_drop(true);
     viewport = viewport.with_decorations(!own_caption);
-    // `LoadState` restores the frame's saved window placement; on a first
-    // run the frame is CW_USEDEFAULT's: placed by Windows, three quarters of
+    // The frame takes its saved window placement; on a first run it has
+    // Windows' default for a new window: placed by Windows, three quarters of
     // the work area less its borders (`first_run_client`; for example
     // 1906 × 1016 shown of a 2560 × 1392 work area at 100 %).
     let mut placement = None;
@@ -531,7 +530,7 @@ fn system_dpi_scale() -> Option<f32> {
     None
 }
 
-/// MFC's chrome at the system DPI (`dpi`), where CASTOR paints in device
+/// The window chrome at the system DPI (`dpi`), where CASTOR paints in device
 /// pixels (Windows); elsewhere egui's native scale already grows it all.
 /// Fixed for the process: on a monitor at another scale CASTOR keeps its
 /// content 1:1 (`device_window`) and the chrome at the system DPI, with no
@@ -563,7 +562,7 @@ fn make_app(ctx: &egui::Context, args: &StartupArgs, inst_dir: Option<&std::path
     ctx.set_fonts(fonts.clone());
     views::set_float_corner(ctx, first_float_corner(window_placement(&persist::Store::load())));
     start_scaling(DEVICE_PIXELS, ctx, scale, system_dpi_scale());
-    // A double-click within Windows' default GetDoubleClickTime, 500 ms
+    // A double-click within Windows' default double-click time, 500 ms
     // (egui's own is 300 ms: a hand's double-click on the coefficient list
     // was missed).
     // A press released in place is a click however long it was held, as a
@@ -598,7 +597,7 @@ fn make_app(ctx: &egui::Context, args: &StartupArgs, inst_dir: Option<&std::path
     app
 }
 
-/// Where Windows puts a new frame window (the first CW_USEDEFAULT slot,
+/// Where Windows puts a new frame window (the first default position,
 /// measured at 100 %, 1280 × 800: the mini-frame of a
 /// first float lands there, in screen pixels, whatever placement the frame
 /// takes afterwards). Not measured at other scales or screens (#161).
@@ -614,7 +613,7 @@ fn first_float_corner(saved: Option<(egui::Rect, bool)>) -> egui::Vec2 {
     (egui::Pos2::new(DEFAULT_FRAME_ORIGIN[0], DEFAULT_FRAME_ORIGIN[1]) - origin).max(egui::Vec2::ZERO)
 }
 
-/// A first run's frame on Windows (CW_USEDEFAULT) as a system-framed window's client
+/// A first run's frame on Windows (Windows' default size) as a system-framed window's client
 /// (#147): the window is ¾ of the work area wide and `¾ · height` less a cut high — 21, 25, 29, 34
 /// px at 96, 120, 144, 168 dpi (measured first-run frame rects: 960 × 543, 530, 517,
 /// 503 of work areas 1280 × 752, 740, 728, 716); no formula in the metrics fits all four, so the
@@ -635,7 +634,7 @@ fn first_run_client(work: [f32; 2], dpi: u32) -> [f32; 2] {
         d if d < 168 => (21.0 + (d as f32 - 96.0) / 6.0).round(),
         d => (34.0 + (d as f32 - 168.0) / 6.0).round(),
     };
-    // The frame is never smaller than its minimum tracking size, 866 × 500 (`OnGetMinMaxInfo`; at 200 %:
+    // The frame is never smaller than its minimum tracking size, 866 × 500 (at 200 %:
     // the work area 704 gives 528 − 38 = 490, the window comes out 500 high, 960 wide).
     let rect_h = ((work[1] * 0.75).floor() - cut).max(MIN_TRACK_H);
     // …and never narrower than 866 (a small work area: the clamped frame, 866 × 500).
@@ -744,10 +743,8 @@ fn app_fonts() -> egui::FontDefinitions {
 }
 
 impl App {
-    /// The tabbed-MDI strip (as MFC's `EnableMDITabbedGroups` with
-    /// OneNote tabs, auto colour, the document menu, the close button on the
-    /// active tab, tab swap left on): tabs coloured per document, the ▾
-    /// document list; a tab dragged over another swaps with it,
+    /// The tabbed-MDI strip: tabs coloured per document, the close button
+    /// on the active tab, the ▾ document list; a tab dragged over another swaps with it,
     /// off the strip it goes to a group (`crate::mdi`).
     /// Group `g`'s tabs, its front document taken as `self.active`. The front tab of the group that holds the
     /// active record (`group_active`) is `checked` with an `accent` outline; the front tab of another group is a
@@ -856,8 +853,8 @@ impl App {
             // pale outline at rest, `sunken` on hover, `pressed` while pressed or open, the ribbon's chevron.
             let hit = egui::Rect::from_min_size(egui::pos2(strip.right() - dpi::s(TAB_LIST_W + 4.0), strip.top() + dpi::s(TAB_TOP)), egui::vec2(dpi::s(TAB_LIST_W), dpi::s(TAB_H)));
             // The documents sorted by title, each with a small window
-            // image, none marked; no "Windows..." item (MFC adds it to a
-            // «Window» menu only, which this ribbon has not). A popup
+            // image, none marked; no "Windows..." item (it belongs in a
+            // «Window» menu, which this ribbon has not). A popup
             // at the button's left under it.
             let list_id = ui.id().with("fv_doc_list");
             let btn = ui.interact(hit, list_id.with("btn"), egui::Sense::click());
@@ -875,7 +872,7 @@ impl App {
                 ui.memory_mut(|m| m.set_focus_lock_filter(btn.id, egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true }));
             }
             let mut open: Option<u64> = ui.data(|d| d.get_temp(list_id));
-            // The list is an MFC popup menu: with it open the arrows walk it and Enter
+            // The list is a popup menu: with it open the arrows walk it and Enter
             // picks the row (an Enter is no click on the button then).
             let hot_id = list_id.with("hot");
             let mut hot: Option<usize> = ui.data(|d| d.get_temp(hot_id));
@@ -1160,11 +1157,11 @@ struct StartupArgs {
     files: Vec<std::path::PathBuf>,
 }
 
-/// `InitInstance`: `-Dst <file>` is looked for, ignoring case,
+/// The command line at start-up: `-Dst <file>` is looked for, ignoring case,
 /// only at argv[2] … argv[argc − 2], its value kept
 /// as given (a later one wins); `-Find` is a case-sensitive " -Find " in the
 /// command line after the program name (never the first or
-/// the last argument); the file is MFC's: the first argument that does not
+/// the last argument); the file is the first argument that does not
 /// start with '-' or '/', only one.
 fn startup_args(args: impl Iterator<Item = String>) -> StartupArgs {
     let args: Vec<String> = args.collect();
@@ -1296,7 +1293,7 @@ impl App {
             ctx.request_repaint();
         }
         // Window title «CASTOR - <document>» and
-        // files dropped on the window (DragAcceptFiles).
+        // files dropped on the window.
         let title = match self.active_doc() {
             Some(d) => format!("{} - {}", app::APP_TITLE, d.title()),
             None => app::APP_TITLE.to_string(),
@@ -1434,10 +1431,10 @@ impl App {
 
 /// A frame's input as passes of at most one key press or mouse-button
 /// change each, a release in a pass of its own (the software runner, whose
-/// frames are slow): a window gets
-/// each WM_KEYDOWN / WM_LBUTTONDOWN / …UP on its own, so quick presses each
-/// act and a button change is seen where the pointer was then, as a Win32
-/// window sees its messages. egui's per-frame `key_pressed` would see quick presses as one,
+/// frames are slow): a Windows window gets
+/// each key press and each button press or release as a message of its own,
+/// so quick presses each act and a button change is seen where the pointer
+/// was then. egui's per-frame `key_pressed` would see quick presses as one,
 /// and a press followed by the first moves of a drag in one frame lands
 /// past a 5 px splitter line (egui tests the latest position). A pass
 /// with a key press carries that press's modifiers; dropped files and
@@ -1907,7 +1904,7 @@ mod window_tests {
     /// point), the chrome staying at the system DPI (fixed for the
     /// process: the ribbon's bottom line, a normal window's, on row 145 / 180 / 212), and
     /// stays there: a further frame paints the same picture. Headless this
-    /// is the egui side only: the real WM_DPICHANGED resize and a
+    /// is the egui side only: the resize Windows makes on the change and a
     /// monitor's own rendering need hardware.
     #[test]
     fn a_live_monitor_change_settles_to_device_pixels_and_the_system_chrome() {
@@ -2258,9 +2255,9 @@ mod window_tests {
         assert!(w.app.show_about, "the About box opened");
     }
 
-    /// No help UI (#56, the user's decision): «Параметри сторінки» shows no Help button (PSD_SHOWHELP),
-    /// and the «?» button is gone (#318). Our page setup is drawn here (Linux, macOS); Windows' is the
-    /// system's, without PSD_SHOWHELP.
+    /// No help UI (#56, the user's decision): «Параметри сторінки» shows no Help button, and the «?»
+    /// button is gone (#318). Our page setup is drawn here (Linux, macOS); Windows' is the system's,
+    /// asked for without its Help button.
     #[cfg(not(windows))]
     #[test]
     fn there_is_no_help_ui() {
@@ -2397,8 +2394,8 @@ mod window_tests {
         assert_eq!((app.insts[PaneId::DIFFERENTIAL].view.ox, app.insts[PaneId::DIFFERENTIAL].view.oy), (v.ox, v.oy), "kept after the frame grows");
     }
 
-    /// A dialog taller than the work area hangs from its top (MFC's
-    /// CenterWindow: «Відображення каналів» at 1280 × 800).
+    /// A dialog taller than the work area hangs from its top
+    /// («Відображення каналів» at 1280 × 800).
     #[test]
     fn a_tall_dialog_keeps_its_caption_on_the_screen() {
         let mut app = demo(&[]);
@@ -2600,7 +2597,7 @@ mod window_tests {
         assert_eq!((w.app.plane(PaneId::CIRCLE).block_idx, w.app.plane(PaneId::CIRCLE).block_text.as_deref()), (0, Some(names[3].as_str())), "↓ from the shown text");
     }
 
-    /// The grid's keys (CMFCPropertyGridCtrl): ↓ from a group selects its
+    /// The property grid's keys: ↓ from a group selects its
     /// first parameter, a typed character opens its edit with that
     /// character, Esc puts the text back; ← closes the group, so ↓ goes to
     /// the next group.
@@ -2636,8 +2633,8 @@ mod window_tests {
         assert_eq!(w.app.plane(PaneId::CIRCLE).selected_char, Some(1), "the closed group's parameters are skipped");
     }
 
-    /// A row selected by a key comes into view (CMFCPropertyGridCtrl's
-    /// EnsureVisible; the grid's rows scroll by whole rows): End on a grid
+    /// A row selected by a key comes into view (the grid's rows scroll by
+    /// whole rows): End on a grid
     /// taller than its window scrolls to the last row, Home back (#24).
     #[test]
     fn a_key_selected_grid_row_scrolls_into_view() {
@@ -2782,7 +2779,7 @@ mod window_tests {
         }
     }
 
-    /// The «Файл» menu is MFC's main panel, 490 px wide, not the
+    /// The «Файл» menu is the application menu's panel, 490 px wide, not the
     /// window's width; hovering «Друк» puts its sub-items in the right
     /// column.
     #[test]
@@ -4541,7 +4538,7 @@ mod window_tests {
     }
 
     /// The hide check finds the pointer on the strip button by position
-    /// (PtInRect on the button's rect, whatever window is on
+    /// (in the button's rect, whatever window is on
     /// top there): with a window over the button the pane stays out,
     /// though the button no longer has the hover.
     #[test]
@@ -5276,7 +5273,7 @@ mod window_tests {
         assert_eq!((w.app.docs.len(), w.app.active), (2, Some(1)), "nothing moves or closes");
     }
 
-    /// MFC's pane menu on a caption right-click: «Плаваюче»
+    /// The pane menu on a caption right-click: «Плаваюче»
     /// floats the pane, «Закріплене» docks it back; «У вкладці» is greyed.
     #[test]
     fn the_pane_menu_floats_and_docks() {
@@ -5317,8 +5314,8 @@ mod window_tests {
         assert_eq!(menu.pos, at, "at the pointer");
     }
 
-    /// The document strip's ▾ opens the list under it at its left (an MFC
-    /// popup); an entry activates its document and closes the list.
+    /// The document strip's ▾ opens the list under it at its left (a popup
+    /// menu); an entry activates its document and closes the list.
     #[test]
     fn the_document_list_opens_and_activates() {
         use egui::PointerButton::Primary;
@@ -5336,8 +5333,8 @@ mod window_tests {
         assert_eq!(w.app.active, Some(0), "the first document by title");
     }
 
-    /// A docked container resizes from its 4 px divider strip only (MFC's
-    /// pane divider): a press just outside it, in the view, is the
+    /// A docked container resizes from its 4 px divider strip only: a press
+    /// just outside it, in the view, is the
     /// view's (2 px inside the oscillogram a drag is a lane drag).
     #[test]
     fn a_docked_container_resizes_from_its_strip_only() {
@@ -6089,7 +6086,7 @@ mod window_tests {
         assert!(w.app.pane_canvas.iter().any(|(p, _)| *p == app::PaneId::CIRCLE), "in front");
     }
 
-    /// IsDialogMessage: Enter is the default button, Esc cancels; Enter on a
+    /// Windows' dialog keys: Enter is the default button, Esc cancels; Enter on a
     /// message box over the dialog closes only the box.
     #[test]
     fn dialogs_take_enter_and_escape() {
@@ -6152,10 +6149,10 @@ mod window_tests {
         assert!(drawn(&w, app::PaneId::CIRCLE));
     }
 
-    /// Document tabs (`EnableMDITabbedGroups`, tab swap on): the second
+    /// Document tabs (tabbed groups, tab swap on): the second
     /// tab dragged over the first swaps with it and is in front; dragged
     /// out of the strip into the view it starts a second, vertical group
-    /// (MFC's default when `OnShowMDITabContextMenu` returns FALSE),
+    /// (no menu asks which way: a new group goes beside the first),
     /// each group showing its own document; a press in the other group's
     /// view activates its document; the tab dragged back onto the first
     /// group's strip joins it and the groups are one again.
@@ -6203,8 +6200,7 @@ mod window_tests {
         assert_eq!(w.app.docs[w.app.active.unwrap()].serial, before[1]);
     }
 
-    /// A right-click on a document tab activates it and shows no menu (the
-    /// frame's OnContextMenu, MFC's OnShowMDITabContextMenu).
+    /// A right-click on a document tab activates it and shows no menu.
     #[test]
     fn a_right_click_on_a_document_tab_activates_it() {
         use egui::PointerButton::Secondary;
@@ -7799,7 +7795,7 @@ mod window_tests {
         assert_eq!(w.ctx.memory(|m| m.focused()), focus, "Tab on ▾");
     }
 
-    /// The ▾ list is an MFC popup menu: opened by Space, the arrows walk it
+    /// The ▾ list is a popup menu: opened by Space, the arrows walk it
     /// and Enter picks the row, which comes forward (#145, review).
     #[test]
     fn the_tab_lists_popup_is_walked_by_the_arrows() {
@@ -7894,7 +7890,7 @@ mod window_tests {
         assert!(!w.app.panes.visible(PaneId::VECTOR), "the dialog gone, the caption button works");
     }
 
-    /// MFC's frame disables its floating windows while a modal dialog is up
+    /// The frame disables its floating windows while a modal dialog is up
     /// (the channel dialog open, the floating pane's mini-frame reads as
     /// disabled): a press, a double-click or a drag on the floating pane's
     /// caption, or a press on its tab, does nothing until the dialog is gone
@@ -8047,7 +8043,7 @@ mod window_tests {
         assert_eq!(at(&mut w, band), Copy, "Ctrl in the band");
         assert_eq!(lanes::drop_picture(&w.ctx), dragcursor::Drop::Copy, "copy has the copy picture");
         w.held = egui::Modifiers::NONE;
-        // Ctrl+Shift in the band: MFC answers "link", the drag allows none.
+        // Ctrl+Shift in the band asks for a link, which the drag does not allow: no drop.
         w.held = egui::Modifiers { ctrl: true, shift: true, command: true, ..Default::default() };
         assert_eq!(at(&mut w, band), NoDrop, "Ctrl+Shift in the band");
         w.held = egui::Modifiers::NONE;
@@ -9570,8 +9566,8 @@ mod window_tests {
         dpi::set(96);
     }
 
-    /// #173 (125 / 150 %): the circle diagram's property grid takes the MFC global font of the
-    /// property grids: its rows are 17 / 23 / 27 px apart (not the system scale of 17: 21 / 26).
+    /// #173 (125 / 150 %): the circle diagram's property grid takes the font all the property
+    /// grids share: its rows are 17 / 23 / 27 px apart (not the system scale of 17: 21 / 26).
     #[test]
     fn the_circle_grid_rows_are_the_property_grid_rows() {
         let fonts = app_fonts();

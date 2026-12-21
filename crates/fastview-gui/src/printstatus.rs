@@ -6,7 +6,7 @@
 //! **non-modal**: the frame stays usable (documents are found by serial while the pages are made), and the window has
 //! no message loop of its own — it lives in the UI thread's loop, opened, updated and closed by items of the print
 //! queue (`printq`). «Скасувати» (a click, Enter, Space or Esc on the focused button: winit's loop runs no
-//! `IsDialogMessage`, so the button handles the keys itself) sets the job's cancel flag and closes the window; the job
+//! dialog manager, so the button handles the keys itself) sets the job's cancel flag and closes the window; the job
 //! stops between pages and cancels the print system's document.
 //!
 //! A native window of our own composition (an empty dialog frame, the texts and the button as child windows), laid out
@@ -77,8 +77,8 @@ unsafe extern "system" fn dlg_proc(_: HWND, msg: u32, w: WPARAM, _: LPARAM) -> i
     0
 }
 
-/// The button's keys: Enter and Esc press it (Space it handles itself). Without the dialog manager (winit's loop runs
-/// no `IsDialogMessage`) a push button takes neither.
+/// The button's keys: Enter and Esc press it (Space it handles itself). Without the dialog manager (winit's loop does
+/// not pass the keys through it) a push button takes neither.
 unsafe extern "system" fn button_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _id: usize, _data: usize) -> LRESULT {
     let enter_or_esc = w == VK_RETURN as usize || w == VK_ESCAPE as usize || w == 0x0D || w == 0x1B;
     if msg == WM_KEYDOWN && (w == VK_RETURN as usize || w == VK_ESCAPE as usize) {
@@ -142,7 +142,7 @@ fn open_with(owner: isize, doc: &str, flag: Arc<AtomicBool>, show: bool) {
         }
         let button = child("BUTTON", &crate::i18n::tr("btn-cancel"), BS_PUSHBUTTON as u32 | WS_TABSTOP, IDCANCEL, BUTTON);
         SetWindowSubclass(button, Some(button_proc), 1, 0);
-        // The cancel button has the focus, as in MFC's printing dialog: Enter, Space and Esc press it.
+        // The cancel button has the focus: Enter, Space and Esc press it.
         SendMessageW(hwnd, WM_NEXTDLGCTL, button as usize, 1);
         // The outer size of the client.
         let mut r = RECT { left: 0, top: 0, right: scale_x(CLIENT.0), bottom: scale_y(CLIENT.1) };
@@ -211,7 +211,7 @@ fn ours(w: HWND) -> bool {
     pid == unsafe { GetCurrentProcessId() }
 }
 
-/// CenterWindow over the owner: the window's middle on the owner's, kept on the monitor's work area.
+/// Centred over the owner: the window's middle on the owner's, kept on the monitor's work area.
 fn centre(hwnd: isize, owner: isize) {
     if owner == 0 {
         return;

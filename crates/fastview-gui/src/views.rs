@@ -15,8 +15,8 @@ pub fn set_float_corner(ctx: &egui::Context, corner: egui::Vec2) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_float_corner"), corner));
 }
 
-/// The property grids' row pitch: 17 / 23 / 27 px at 100 / 125 / 150 % (CMFCPropertyGridCtrl's
-/// row height is its font's height + 4; the grid's font is taller than the dialogs' base unit says).
+/// The property grids' row pitch: 17 / 23 / 27 px at 100 / 125 / 150 % (a row is its font's height + 4; the grid's
+/// font is taller than the dialogs' base unit says).
 fn grid_row_h() -> f32 {
     crate::dpi::measured(17.0, 23.0, 27.0)
 }
@@ -51,8 +51,8 @@ impl App {
         self.dock_rects.clear();
         let shown = self.groups_shown();
         let mut roots: Vec<DockView> = views.iter().filter(|v| self.docks[v.unit].place == Place::Docked && self.docks.parent(v.unit, |u| shown.contains(&u)).is_none()).cloned().collect();
-        // In the docking manager's list order: each block spans the space
-        // the earlier ones left (as MFC's `AdjustDockingLayout`).
+        // In the docked blocks' order: each block spans the space
+        // the earlier ones left.
         roots.sort_by_key(|v| self.docks[v.unit].order);
         let across = |e: crate::docking::Edge| matches!(e, crate::docking::Edge::Left | crate::docking::Edge::Right);
         for (k, r) in roots.iter().enumerate() {
@@ -124,7 +124,7 @@ impl App {
 
     /// Where a first float opens: the frame's corner plus the offset
     /// [`set_float_corner`] left (the mini-frame's corner is on the
-    /// spot MFC took at the pane's creation, in screen coordinates — the
+    /// spot taken at the pane's creation, in screen coordinates — the
     /// frame's corner when the frame was shown where Windows first put it,
     /// the default frame's spot when a saved or maximised placement moved it
     /// afterwards, #161).
@@ -136,10 +136,10 @@ impl App {
     /// close hides the shown pane, the pin toggles auto-hide, a
     /// double-click floats / redocks, a drag detaches a docked group (or
     /// moves a floating one).
-    /// MFC's pane menu (`pane-menu-floating`, `-docked`, `-tabbed`, `-autohide`,
+    /// The pane menu (`pane-menu-floating`, `-docked`, `-tabbed`, `-autohide`,
     /// `-hide`): «Плаваюче» (greyed auto-hidden), «Закріплене»
-    /// (greyed auto-hidden), «У вкладці» (always greyed: CanBeTabbedDocument
-    /// is never set), «Автоматично ховати» (greyed floating), «Сховати»
+    /// (greyed auto-hidden), «У вкладці» (always greyed: no pane becomes
+    /// a document tab), «Автоматично ховати» (greyed floating), «Сховати»
     /// (greyed auto-hidden); the checks follow the place.
     fn pane_menu_frame(&mut self, ctx: &egui::Context) {
         use crate::docking::Place;
@@ -160,7 +160,7 @@ impl App {
         let place = self.docks[unit].place;
         let ah = place == Place::AutoHide;
         let entries = vec![
-            // MFC's texts, each with its mnemonic.
+            // Each text with its mnemonic.
             Entry::item(tr("pane-menu-floating"), !ah, Mark::Check(place.floats()), Cmd::Float),
             Entry::item(tr("pane-menu-docked"), !ah, Mark::Check(place == Place::Docked), Cmd::Dock),
             Entry::item(tr("pane-menu-tabbed"), false, Mark::None, Cmd::Tab),
@@ -197,7 +197,7 @@ impl App {
     }
 
     /// What every way of auto-hiding a docked group does first (the caption
-    /// pin, Ctrl + pin, the pane menu's «Автоматично ховати»; MFC has one
+    /// pin, Ctrl + pin, the pane menu's «Автоматично ховати»; all are one
     /// toggle): the slid-out pane's window is as large as its docked one
     /// (#126): a lone pane (the bottom frequency diagram, the right
     /// differential one) the same size, its divider outside it, over the
@@ -570,11 +570,10 @@ impl App {
     }
 
     /// A tab dragged out of a group's strip: at the system drag distance
-    /// (SM_CXDRAG / SM_CYDRAG, 4 px on either axis, `>=`; grown with the
+    /// (4 px on either axis, `>=`; grown with the
     /// display scale as the caption's) and outside the strip (the detach is
     /// tried only with the pointer off the tab area), the pane floats alone
-    /// (as MFC's `CTabbedPane::FloatTab`) under
-    /// the pointer (the group's own pane hands the group to the next tab);
+    /// under the pointer (the group's own pane hands the group to the next tab);
     /// the drag then goes on as a floating caption drag (the markers). The
     /// mini-frame comes up at the create size with the pane's own corner
     /// under the pointer: its outer corner 4 px left of and 27 px above
@@ -624,8 +623,7 @@ impl App {
             None => natural,
         };
         // Docked at its create size (no saved one), a block is capped once
-        // at half the documents' area the earlier blocks leave
-        // (as MFC's `DockToFrameWindow` / `AdjustRectToClientArea`), then
+        // at half the documents' area the earlier blocks leave, then
         // keeps that size however the frame changes.
         if hd.extent.is_none() {
             let avail = ctx.available_rect();
@@ -774,9 +772,9 @@ impl App {
                 if !self.modal_up {
                     resized = float_edges(ui, unit, r, min_outer);
                 }
-                // MFC's frame disables its floating windows while a modal
-                // dialog is up (the channel dialog open, the mini-frame reads
-                // as disabled): a widget over the whole window, the last
+                // The floating windows are disabled while a modal dialog is
+                // up (the channel dialog open, the mini-frame reads as
+                // disabled): a widget over the whole window, the last
                 // of its layer, takes every click and drag (an egui
                 // disabled window would fade).
                 if self.modal_up {
@@ -976,7 +974,7 @@ impl App {
                     if seen && fitted.cut {
                         crate::tips::pointer_tip(ui, &r, crate::tips::TipImage::None, "", &title, false);
                     }
-                    // The strip acts on the press (WM_LBUTTONDOWN).
+                    // The strip acts on the press, not the release.
                     let pressed = r.hovered() && ui.input(|i| i.pointer.primary_pressed());
                     if r.hovered() || pressed {
                         hit.on = true;
@@ -1227,8 +1225,8 @@ impl App {
             let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect));
             body(self, &mut inner);
             ui.expand_to_include_rect(rect);
-            // MFC's frame, which a modal dialog disables, is the pane's
-            // parent: a widget over the whole pane, the last of its layer,
+            // A modal dialog disables the slid-out pane as it does the
+            // frame: a widget over the whole pane, the last of its layer,
             // takes every click and drag while the dialog is up (as the
             // floating window's).
             if modal {
@@ -1292,12 +1290,11 @@ impl App {
         let scene = self.drop_scene(ctx, Some(unit));
         let markers = scene.markers(pos);
         let host = pos.and_then(|p| scene.target_at(p));
-        // With Ctrl held nothing docks: the move handler returns at once
-        // (as MFC's `OnMoveMiniFrame`), no expected rect,
-        // no drop — the window just moves.
+        // With Ctrl held nothing docks: no markers are hot, no drop
+        // preview, no drop — the window just moves.
         let ctrl = ctx.input(|i| i.modifiers.ctrl);
         let hot = pos.and_then(|p| outside::drop_at(&markers, p, ctrl));
-        // The drop preview (as MFC's `CalcExpectedDockedRect`).
+        // The drop preview: where the group would dock, at the size it would take.
         let fsize = self.docks[unit].float_rect.map_or(self.docks[unit].create_size(), |r| r.size());
         let preview = hot.map(|d| scene.preview(d, host.map(|h| h.1), fsize)).unwrap_or_default();
         if self.docks[unit].place == Place::Outside {
@@ -1444,9 +1441,8 @@ impl App {
             }
         }
         self.touch_front();
-        // A press in another group activates its document first (MFC's
-        // mouse activation), and the view takes the click as well (the
-        // visor moves).
+        // A press in another group activates its document first, and the
+        // view takes the click as well (the visor moves).
         let press = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
         // Not on a group's ▾ button: that press activates nothing (the
         // title stays, the button holds the focus).
@@ -1589,7 +1585,7 @@ impl App {
     /// Circle / differential pane: the block and settings grid above the
     /// plot behind a splitter (200 px, 50 px .. height − 150).
     /// Returns where the property grid was right-clicked: the grid leaves
-    /// WM_CONTEXTMENU to its pane, which shows its own menu.
+    /// the right-click to its pane, which shows its own menu.
     fn char_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) -> Option<egui::Pos2> {
         let h = ui.available_height();
         // `Properties Height` of «Circle Diagram» / «Diff Diagram»
@@ -1637,7 +1633,7 @@ impl App {
                 // (the rows and the scroll bar at the system DPI: `dpi`)
                 let (row, bar_w) = (grid_row_h(), crate::dpi::s(17.0));
                 let page = (inner.height() / row).floor() * row;
-                // The window scroll bar's range as MFC sets it (with
+                // The window scroll bar's range (with
                 // P rows in view and N in all, the wheel and the bar reach
                 // N - P + 2 rows down, a page of P - 2 sizing the thumb);
                 // it is there when the rows overflow the window.
@@ -1653,7 +1649,7 @@ impl App {
                         off -= dy.signum() * 3.0 * row;
                     }
                 }
-                // A row selected by a key comes into view (EnsureVisible).
+                // A row selected by a key comes into view, the scroll moved as little as possible.
                 if let Some(j) = ui.data_mut(|d| d.remove_temp::<usize>(ui_grid_ensure_id(ukey))) {
                     off = ensure_row_visible(off, page, row, j);
                 }
@@ -1715,8 +1711,8 @@ impl App {
         grid_menu
     }
 
-    /// The block property grid (`BlockPropertyGrid`, an MFC property grid
-    /// with no header, text (40, 40, 40), the name column half the width):
+    /// The block property grid (a property grid with no header, text
+    /// (40, 40, 40), the name column half the width):
     /// «Тип блоку» (`pane-block-type`) choosing the block,
     /// then one group per characteristic — its row carries, at the right, a
     /// 12 × 12 box framed in the characteristic's colour with a tick while
@@ -1730,7 +1726,7 @@ impl App {
         // cell filled `CHECKED` with the focus, `SUNKEN` without.
         let w = ui.available_width();
         let name_w = (w / 2.0).floor();
-        // The rows follow the grid's font, the MFC global font of the
+        // The rows follow the grid's font, the one font of all the
         // property grids: 17 / 23 / 27 px at 100 / 125 / 150 %
         // (#173; the dialogs' base units would give 21 / 26).
         let row_h = grid_row_h();
@@ -1927,10 +1923,9 @@ impl App {
                     let mut cell = ui.new_child(egui::UiBuilder::new().max_rect(vr));
                     let resp = cell.add_sized(vr.size(), egui::TextEdit::singleline(text).frame(false).text_color(TEXT).font(font).margin(margin));
                     order.push((key, GridRow::Param(resp.id, *ci, pi)));
-                    // The stock in-place edit of a property grid:
-                    // Esc restores the text, a commit (Enter, focus lost)
-                    // reaches OnPropertyChanged only when the
-                    // text changed.
+                    // The grid's in-place edit: Esc restores the text, a
+                    // commit (Enter, focus lost) re-evaluates the block only
+                    // when the text changed.
                     let before_id = resp.id.with("fv_grid_before");
                     if resp.clicked() || resp.gained_focus() {
                         select.set(Some(key));
@@ -1957,7 +1952,7 @@ impl App {
                 }
             }
         }
-        // CMFCPropertyGridCtrl's keys while it has the focus and no edit is
+        // The grid's keys while it has the focus and no edit is
         // open: ↑ / ↓ / Home / End move the selection;
         // on a group Enter toggles it, + / → open and − / ← close it; on a
         // parameter F4 or Enter opens its edit, a typed character opens it
@@ -2020,8 +2015,8 @@ impl App {
             };
             if let Some(j) = to {
                 select.set(Some(order[j].0));
-                // MFC scrolls a key-selected row into view (EnsureVisible):
-                // the grid's scroll reads the row's place.
+                // A key-selected row is scrolled into view
+                // ([`ensure_row_visible`]): the grid's scroll reads the row's place.
                 ui.data_mut(|d| d.insert_temp(ui_grid_ensure_id(ukey), j));
                 // As a click on the group's row does.
                 if let GridRow::Group(.., ci) = order[j].1 {
@@ -2044,7 +2039,7 @@ impl App {
                             ui.memory_mut(|m| m.request_focus(edit));
                         }
                     }
-                    // F4 on «Тип блоку» does nothing (MFC drops the list
+                    // F4 on «Тип блоку» does nothing (the list drops
                     // only from an open in-place edit).
                     _ => {}
                 }
@@ -2140,8 +2135,8 @@ pub(crate) fn renumber_ui_state(ctx: &egui::Context, before: &[PaneId], gone: Pa
 }
 
 /// The scroll offset that shows grid row `j` (`row` px each) in a window of
-/// `page` px, moved as little as possible (CMFCPropertyGridCtrl's
-/// EnsureVisible): up to the row's top, or down to its bottom.
+/// `page` px, moved as little as possible: up to the row's top, or down to
+/// its bottom.
 fn ensure_row_visible(off: f32, page: f32, row: f32, j: usize) -> f32 {
     let (top, bottom) = (j as f32 * row, (j as f32 + 1.0) * row);
     if top < off {
@@ -2372,7 +2367,7 @@ pub(crate) fn pane_title(p: Pane) -> String {
 
 /// What a caption did this frame.
 /// A docking container: the panes sit 2 px inside it, against the
-/// splitters (MFC's docking bars), not egui's 8 px panel margin; a group
+/// splitters (the docking bars), not egui's 8 px panel margin; a group
 /// beside another inside the container adds none.
 /// A diagram window's border: 1 px of `line` on the sides asked for — top, left, right, bottom.
 fn window_border(ui: &egui::Ui, r: egui::Rect, [top, left, right, bottom]: [bool; 4]) {
@@ -2401,7 +2396,7 @@ fn grip_size(ctx: &egui::Context, id: egui::Id, default: f32, range: std::ops::R
 }
 
 /// A docked panel's 4 px divider strip — on the inner side of the panel
-/// on `edge` of its slot — as its only resize grip: MFC's pane divider is
+/// on `edge` of its slot — as its only resize grip: the pane's divider is
 /// that strip; egui's own grab reaches 5 px past the edge, into
 /// the neighbour (a press 2 px inside the oscillogram view starts a
 /// lane drag, not a resize). Call first in the panel;
@@ -2513,7 +2508,7 @@ struct CaptionAct {
 /// 1 px drawings 11 / 26 px from the right edge.
 fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pinned: Option<bool>) -> CaptionAct {
     use crate::dpi::s;
-    // 29 / 33 px at 125 % / 150 % (MFC's caption from the system
+    // 29 / 33 px at 125 % / 150 % (the caption grows with the system
     // font), its font, inset and buttons grown with it.
     let h = crate::docking::pane_caption_h();
     let mut act = CaptionAct::default();
@@ -2523,8 +2518,8 @@ fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pin
     ui.spacing_mut().item_spacing.y = 0.0;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::hover());
     let resp = ui.interact(rect, ui.id().with("fv_pane_caption"), egui::Sense::click_and_drag());
-    // A double-click: two clicks on the caption within the system double-click time (Windows' default 500 ms;
-    // WM_LBUTTONDBLCLK on the caption), with no click elsewhere between them (#423).
+    // A double-click: two clicks on the caption within the system double-click time (Windows' default 500 ms),
+    // with no click elsewhere between them (#423).
     act.double = double_on(ui, ui.id().with("fv_pane_caption_last"), resp.clicked().then_some(())).is_some();
     // The buttons (the close at 11 px from the right edge, the pin at 26)
     // never start a drag: a press that began on one is no caption press.
@@ -2560,7 +2555,7 @@ fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pin
     let d = crate::dpi::half(3.5);
     ui.painter().line_segment([c + egui::vec2(-d, -d), c + egui::vec2(d, d)], st);
     ui.painter().line_segment([c + egui::vec2(-d, d), c + egui::vec2(d, -d)], st);
-    // MFC's plain tips under the pointer («Close» / «Auto Hide»).
+    // Plain tips under the pointer («Close» / «Auto Hide»).
     crate::tips::pointer_tip(ui, &close, crate::tips::TipImage::None, "", &tr("pane-tip-close"), false);
     act.close = close.clicked();
     if let Some(auto_hide) = pinned {
@@ -2644,7 +2639,7 @@ enum GridRow {
 
 /// The drag feedback (a tab dragged off its strip, a group edge dragged): CASTOR's flat style, a thin `accent`
 /// outline (`outline`: the drop target) or a solid `accent` bar (not `outline`: the edge being moved), on top of
-/// everything (the MFC dithered black pattern is gone).
+/// everything (no dithered black pattern).
 pub fn drag_outline(ctx: &egui::Context, r: egui::Rect, outline: bool) {
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("fv_drag_outline")));
     let accent = crate::theme::palette().accent;

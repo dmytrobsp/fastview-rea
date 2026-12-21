@@ -21,8 +21,8 @@ pub type Path = Vec<&'static str>;
 pub struct AddFormulaDlg {
     /// «Назва каналу:», the edit control's text.
     pub name: String,
-    /// The name member: the last text that passed the DDX rule
-    /// (initially the proposed name).
+    /// The name member: the last text that passed the name rule
+    /// ([`af::ddx_name_ok`]; initially the proposed name).
     pub member: String,
     /// The selected tree item.
     pub selected: Path,
@@ -34,8 +34,8 @@ pub struct AddFormulaDlg {
     /// Groups the user folded (every group starts expanded).
     pub collapsed: BTreeSet<Path>,
     /// Message boxes over the dialog (bad name / name taken), shown one after another:
-    /// the DDX's bad name is MB_OK, the member check's bad name / name taken
-    /// MB_ICONHAND.
+    /// the name rule's bad name with the exclamation icon, the member check's bad name /
+    /// name taken with the error icon.
     pub alerts: Vec<(&'static str, MsgIcon)>,
     /// The formula member: empty until an OK passes the name check.
     pub formula: String,
@@ -86,17 +86,16 @@ impl AddFormulaDlg {
         self.values = form.map_or_else(Values::new, |d| af::initial_values(d, &self.channels, self.sample_rate, self.line_freq));
     }
 
-    /// OK, then (name, formula, unit). `UpdateData(TRUE)`
-    /// runs the DDX rule — a failure shows the bad-name box and leaves the member as it
-    /// was — but its result is ignored: the member is checked (a bad or
-    /// taken name stops here), and only then `CDialog::OnOK` runs `UpdateData`
-    /// again, which repeats the bad-name box and keeps the dialog open.
+    /// OK, then (name, formula, unit). The name rule runs first — a failure shows the
+    /// bad-name box and leaves the member as it was — but does not stop OK: the member is
+    /// checked (a bad or taken name stops here), the formula built, and only then a failed
+    /// name rule repeats the bad-name box and keeps the dialog open.
     pub fn accept(&mut self) -> Option<(String, String)> {
         self.on_ok().then(|| (self.member.clone(), self.formula.clone()))
     }
 
-    /// Enter / OK in the hosted form: the parent's OnOK, then
-    /// EndDialog(IDOK) whatever it did — the caller appends a row from the
+    /// Enter / OK in the hosted form: OK's checks, then the dialog
+    /// ends whatever they did — the caller appends a row from the
     /// two members as they stand (a refused name: the member and the
     /// formula of the last OK that got that far, empty at first).
     pub fn accept_from_form(&mut self) -> (String, String) {
@@ -104,8 +103,8 @@ impl AddFormulaDlg {
         (self.member.clone(), self.formula.clone())
     }
 
-    /// True when `CDialog::OnOK` ends the dialog. The formula
-    /// is built once the member passes, before the second DDX.
+    /// True when OK ends the dialog. The formula is built once
+    /// the member passes, before the name rule's repeated box.
     fn on_ok(&mut self) -> bool {
         let Some(form) = self.form else { return false };
         let taken: Vec<&str> = self.taken.iter().map(String::as_str).collect();
@@ -202,7 +201,7 @@ impl App {
                     win_edit(ui, dlu(client, 272, 12, 131, 12), egui::Id::new("af_name"), &mut st.name, false);
                     // The selected template's form in the form's place
                     // (205, 36, 198 × 243).
-                    // The form is a child dialog without DS_CONTROL: its fields
+                    // The form is a child dialog of its own: its fields
                     // are not in this dialog's tab order (tree, name, OK,
                     // Cancel).
                     let place = dlu(client, 205, 36, 198, 243);
@@ -243,10 +242,9 @@ impl App {
                 st.alerts.remove(0);
             }
         } else if modal {
-            // Enter / Esc in the dialog's own controls are its IDOK / IDCANCEL.
-            // The form templates lack DS_CONTROL, so in a form field they go
-            // to the form: Enter runs the parent's OnOK and closes the form
-            // with IDOK whatever happened, Esc closes it with IDCANCEL.
+            // Enter / Esc in the dialog's own controls are its OK / Cancel.
+            // In a field of the hosted form Enter runs OK's checks and closes
+            // the dialog whatever happened, a row added; Esc cancels.
             if ctx.input(|i| i.key_pressed(egui::Key::Enter)) && st.form.is_some() {
                 if st.form_focus {
                     let (name, formula) = st.accept_from_form();
@@ -764,8 +762,8 @@ mod tests {
         assert!(h.app.active_doc().unwrap().computed.is_empty());
     }
 
-    /// An empty name or one starting with a digit → the bad-name box twice (DDX, then
-    /// `CDialog::OnOK`'s second DDX) while the stale member passes; a record
+    /// An empty name or one starting with a digit → the bad-name box twice (the name rule,
+    /// then its repeat at OK's end) while the stale member passes; a record
     /// channel's name → name taken; a bad text over a taken member → bad name then name taken.
     /// The dialog stays every time.
     #[test]
@@ -796,8 +794,8 @@ mod tests {
         assert!(h.app.active_doc().unwrap().computed.is_empty());
     }
 
-    /// Enter in a form field: the parent's OnOK, then the
-    /// dialog ends with IDOK anyway — a taken name leaves the formula
+    /// Enter in a form field: OK's checks, then the
+    /// dialog ends anyway — a taken name leaves the formula
     /// member empty, a bad name keeps the proposal and builds the formula.
     #[test]
     fn enter_in_the_form_always_closes() {

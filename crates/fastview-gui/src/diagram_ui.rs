@@ -130,7 +130,7 @@ pub struct PairDialog {
     pub b: Option<String>,
     pub sel: Option<usize>,
     /// The list holds the focus: its selection `CHECKED` with `ACCENT` text, else `SUNKEN`
-    /// (LVS_SHOWSELALWAYS; also after «Додати» / «Видалити»).
+    /// (the selection stays shown without the focus; also after «Додати» / «Видалити»).
     pub list_focus: bool,
 }
 
@@ -147,8 +147,8 @@ pub struct FreqDialog {
     /// The field a refused OK left the focus in (0 periods, 1 harmonics).
     pub fail: Option<u8>,
     /// The enable state of the two «Нормалізація» radios:
-    /// OnInitDialog disables them in absolute mode; every
-    /// click (nCode 0) sets them — and their group frame, which
+    /// the dialog opens with them disabled in absolute mode; every
+    /// click sets them — and their group frame, which
     /// looks the same either way — from the percent radio's check.
     pub radios_on: bool,
 }
@@ -217,7 +217,7 @@ thread_local! {
     /// While a diagram page prints: the integer scale
     /// `s = ⌊LOGPIXELSY(printer) / LOGPIXELSY(screen)⌋`; `None` on screen.
     static PRINT_S: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
-    /// On a real print (`m_bPrinting`; not the preview's memory DC): the
+    /// On a real print (not the preview's memory DC): the
     /// page origin relative to the diagram rect, in points.
     static PRINT_PAGE: std::cell::Cell<Option<Vec2>> = const { std::cell::Cell::new(None) };
     /// R's place on the whole-sheet canvas on a real print of the vector /
@@ -1015,7 +1015,7 @@ impl App {
         let bar = egui::SidePanel::right(egui::Id::new(("pane_toolbar", self.insts[pane].uid))).resizable(false).show_separator_line(false).frame(egui::Frame::none()).exact_width(side + 2.0).show_inside(ui, |ui| {
             let r = ui.max_rect();
             ui.painter().rect_filled(r, 0.0, crate::theme::WINDOW);
-            // CMFCToolBar's vertical layout: 22 px buttons touching,
+            // The vertical toolbar's layout: 22 px buttons touching,
             // 8 px separators — a `line` row 3 px down with a white one under it, 14 px long from 6 px in.
             ui.add_space(1.0);
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -1037,7 +1037,7 @@ impl App {
                 let enabled = w != Window::Vector || doc;
                 let (rect, resp) = ui.allocate_exact_size(Vec2::splat(side), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
                 let vis = ui.visuals();
-                // Checked: CMFCToolBar's checked face.
+                // Checked: the toolbar's checked face.
                 if checked == &Some(true) {
                     crate::ribbon::toolbar_checked(ui.painter(), rect, &crate::theme::palette());
                 } else if resp.hovered() && enabled {
@@ -1807,8 +1807,8 @@ impl App {
                 view.scroll_to(false, pos, lim.1, m);
             }
         }
-        // Wheel: one step per WM_MOUSEWHEEL; wParam is
-        // exactly MK_CONTROL / MK_SHIFT only with no mouse button held.
+        // Wheel: one step per wheel notch; Ctrl / Shift count
+        // only with no mouse button held.
         let over_bar = ui.ctx().pointer_hover_pos().is_some_and(|p| {
             self.insts[pane].toolbar.is_some_and(|r| r.contains(p)) && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
         });
@@ -4122,7 +4122,7 @@ mod tests {
         assert!(!h.app.diag.freq_dlg.as_ref().unwrap().radios_on);
     }
 
-    /// The frequency dialog's checks: an MFC-style int parse, then the two ranges.
+    /// The frequency dialog's checks: a scanf-style int parse, then the two ranges.
     #[test]
     fn frequency_dialog_exchange_checks_both_fields() {
         assert_eq!(freq_dialog_exchange(" 3 ", "+30", 1000, 1000.0, 50.0), Ok((3, 30)));

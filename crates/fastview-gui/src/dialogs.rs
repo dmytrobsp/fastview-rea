@@ -4,10 +4,8 @@ use crate::app::App;
 use crate::i18n::{tr, tr_args};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
-/// A dialog window as MFC places one: centred on the main window at its
-/// first showing (`_AfxPostInitDialog` centres a dialog whose template
-/// leaves it at 0, 0), movable afterwards, in the
-/// system's dialog frame (`Dlg::show`).
+/// A dialog window: centred on the main window at its first showing,
+/// movable afterwards, in the system's dialog frame (`Dlg::show`).
 pub fn dlg<'o>(ctx: &egui::Context, title: impl Into<String>) -> Dlg<'o> {
     let title = title.into();
     Dlg {
@@ -75,7 +73,7 @@ fn caption_h() -> f32 {
 }
 /// The controls' font: the templates' MS Shell Dlg 8 (the 8 pt dialog font, 11 px, here Inter);
 /// the caption is the system's 9 pt (12 px).
-/// CenterWindow's last step (MFC): the window rect — the visible one with
+/// The centring's last step: the window rect — the visible one with
 /// Windows 11's invisible 2 px frame left, right and below — moved inside
 /// the work area, its right and bottom edges first, then its left and top,
 /// so a dialog taller than the work area hangs from its top (e.g.
@@ -129,7 +127,7 @@ impl<'o> Dlg<'o> {
         self.win = self.win.interactable(on);
         self
     }
-    /// An offset from the CenterWindow place (a window that grows after
+    /// An offset from the centred place (a window that grows after
     /// it was centred keeps its left-top).
     pub fn nudge(mut self, d: Vec2) -> Self {
         self.nudge = d;
@@ -183,7 +181,7 @@ impl<'o> Dlg<'o> {
         if owner.is_none() && is_msg(ctx, id) {
             owner = prev_shown.iter().rev().find(|&&d| d != id && !is_msg(ctx, d)).copied();
         }
-        // CenterWindow at every opening (each DoModal creates the dialog
+        // Centred at every opening (a dialog opened again is placed
         // anew), from the window's measured size — for its first frames
         // after it appears (egui's own pivot placement rounds half-way
         // positions by the size it had a frame before); movable after.
@@ -200,7 +198,7 @@ impl<'o> Dlg<'o> {
             // egui keeps the pivot's position: once placed, the left-top.
             win = win.pivot(egui::Align2::LEFT_TOP);
             if !settled {
-                // CenterWindow centres the window rect on its owner's, both
+                // The window rect is centred on its owner's, both
                 // holding Windows 11's invisible 2 px frame left, right and
                 // below the visible one: the owner's centre is
                 // (⌊(l + r)/2⌋, ⌊(t + b + 2)/2⌋) of its visible rect (r, b
@@ -238,12 +236,12 @@ impl<'o> Dlg<'o> {
             ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_dlg_owner").with(o), frame));
         }
         let owns_shown = ctx.data(|d| d.get_temp::<u64>(egui::Id::new("fv_dlg_owner").with(id))).is_some_and(|p| p + 1 >= frame);
-        // The dialog manager's keyboard (IsDialogMessage). The controls
+        // The keyboard as Windows' dialog manager handles it. The controls
         // register their tab stops as they are drawn (`tab_stop`); the
         // ring of the last pass is the dialog's tab order. With no control
         // focused the first stop holds the focus (as the dialog's initial
         // focus). The focus cues start as the last input left them and
-        // show from the first Tab or Alt (WM_CHANGEUISTATE).
+        // show from the first Tab or Alt.
         let fresh = prev.is_none_or(|(last, _, _)| last + 1 != frame);
         let ring_key = id.with("fv_tab_ring");
         let ring: Vec<(egui::Id, StopKind)> = ctx.data_mut(|d| {
@@ -464,7 +462,7 @@ pub fn win_button(ui: &mut egui::Ui, r: Rect, text: &str, default: bool) -> egui
 pub fn win_button_en(ui: &mut egui::Ui, r: Rect, text: &str, default: bool, enabled: bool) -> egui::Response {
     let resp = ui.interact(r, ui.id().with(("fv_btn", text, r.min.x as i32, r.min.y as i32)), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     // A tab stop. A focused push button takes the default look, which the
-    // default button loses meanwhile (the dialog manager's DM_SETDEFID;
+    // default button loses meanwhile (as in a Windows dialog;
     // e.g. the print dialog's OK plain while «Властивості...» has the focus); its focus
     // rectangle with the cues.
     group_item(ui, resp.id, GroupKind::Push, enabled);
@@ -642,8 +640,7 @@ fn keyboard_free_click(ui: &egui::Ui, resp: &egui::Response) -> bool {
 
 /// Whether the last input was the keyboard's (a key, or a copy / paste
 /// egui-winit made of one) rather than a button press: a window opened
-/// after it starts with its focus cues shown (WM_CHANGEUISTATE's
-/// UIS_INITIALIZE), after a click hidden. Called at the start of a pass.
+/// after it starts with its focus cues shown, after a click hidden. Called at the start of a pass.
 pub fn track_input(ctx: &egui::Context) {
     let id = egui::Id::new("fv_last_input_key");
     let last = ctx.input(|i| {
@@ -1169,8 +1166,8 @@ pub fn tab_stop(ui: &egui::Ui, id: egui::Id, kind: StopKind) -> bool {
     // keep the arrows.
     group_item(ui, id, GroupKind::Other, true);
     let ctx = ui.ctx();
-    // A press on it gives it the focus (a Win32 control takes the focus at
-    // its WM_LBUTTONDOWN; egui gives none but to its text edits).
+    // A press on it gives it the focus (a Windows control takes the focus
+    // when the button goes down; egui gives none but to its text edits).
     if kind != StopKind::Edit && ctx.input(|i| i.pointer.primary_pressed()) && ctx.read_response(id).is_some_and(|r| r.contains_pointer()) {
         ctx.memory_mut(|m| m.request_focus(id));
     }
@@ -1220,7 +1217,7 @@ pub fn no_tab_stop<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -
 }
 
 /// Controls drawn in `add` are in none of the dialog's spans (a hosted child
-/// dialog without DS_CONTROL: the add-formula dialog's form).
+/// dialog with a keyboard of its own: the add-formula dialog's form).
 pub fn outside_the_spans<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("fv_no_span"), true));
     let r = add(ui);
@@ -1525,7 +1522,7 @@ pub fn combo_popup(ui: &egui::Ui, r: Rect, id: egui::Id, items: &[String], curre
 }
 
 /// [`combo_popup`] with items `ih` high and their text in `font`: a property grid's in-place list takes the
-/// grid's font (MFC passes it on), its items that font's height — the grid's row less 4 px (at 125 / 150 %).
+/// grid's font, its items that font's height — the grid's row less 4 px (at 125 / 150 %).
 pub fn combo_popup_in(ui: &egui::Ui, r: Rect, id: egui::Id, items: &[String], current: Option<usize>, ih: f32, font: egui::FontId) -> Option<usize> {
     let ctx = ui.ctx().clone();
     let open_id = id.with("open");
@@ -1674,11 +1671,10 @@ pub fn win_combo_edit(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut Strin
     None
 }
 
-/// A caption bar's close button (as CMFCCaptionBar's in message-bar mode):
-/// 17 × 17 at (the bar's right − 20, the box's top), its
-/// cross, the hot look only under the pointer, MFC's own «Close» tip (in
-/// English: the plain box 18 px under the pointer, 3 px inside the
-/// screen's right edge). Returns a click.
+/// A caption bar's close button: 17 × 17 at (the bar's right − 20, the
+/// box's top), its cross, the hot look only under the pointer, a «Close»
+/// tip (the plain box 18 px under the pointer, 3 px inside the screen's
+/// right edge). Returns a click.
 pub fn caption_close(ui: &mut egui::Ui, bar: Rect, id: egui::Id) -> bool {
     use crate::dpi::s;
     let r = Rect::from_min_size(Pos2::new(bar.right() - s(20.0), bar.top()), Vec2::splat(s(17.0)));
@@ -1712,9 +1708,9 @@ pub fn backdrop(ctx: &egui::Context, id: &str, order: egui::Order) {
     });
 }
 
-/// The icon of a message box: `AfxMessageBox` adds the exclamation to
-/// MB_OK / MB_OKCANCEL and the question to MB_YESNO(CANCEL) when the call
-/// gives none; MB_ICONHAND (0x10) is the error mark.
+/// The icon of a message box: the exclamation by default (an OK or OK /
+/// Cancel box), the question for a Yes / No (/ Cancel) box, the error mark
+/// where a box asks for it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MsgIcon {
     #[default]
@@ -1794,8 +1790,8 @@ pub fn message_box(ui: &mut egui::Ui, icon: MsgIcon, text: &str, buttons: &[&str
         }
         ids.push(resp.id);
     }
-    // The default (first) button holds the focus from the start
-    // (MessageBox's own SetFocus), so the arrows find it.
+    // The default (first) button holds the focus from the start, as in
+    // Windows' message box, so the arrows find it.
     let at = ids.iter().position(|id| ui.memory(|m| m.has_focus(*id)));
     if at.is_none() && pressed.is_none() {
         // The control it takes the focus from is its owner's to restore.
@@ -1806,7 +1802,7 @@ pub fn message_box(ui: &mut egui::Ui, icon: MsgIcon, text: &str, buttons: &[&str
     pressed
 }
 
-/// A system file dialog owned by the frame, as MFC's CFileDialog is: the
+/// A system file dialog owned by the frame: the
 /// frame disabled while it is up and the dialog kept in front of it (an
 /// unowned one let a click on the frame raise the frozen frame over the dialog).
 pub fn file_dialog() -> rfd::FileDialog {
@@ -2086,8 +2082,8 @@ fn role_combo(ui: &mut egui::Ui, label: &str, slot: &mut Option<usize>, ids: &[(
     });
 }
 
-/// MFC 12's DDX_Text of an int: up to 64 characters of the
-/// window text through `_snwscanf_s` "%d" — leading blanks and a sign,
+/// An integer field's value: its first 63 characters read as C's `%d`
+/// reads them — leading blanks and a sign,
 /// then at least one digit; anything after the number is ignored ("50.5"
 /// → 50, "12 Гц" → 12); `None` = «Введіть ціле число.» (`diag-error-int`).
 pub fn ddx_int(s: &str) -> Option<i32> {

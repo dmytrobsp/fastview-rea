@@ -581,7 +581,7 @@ pub struct CffSections {
     pub set: Option<String>,
 }
 
-/// Find `needle` in `hay` at or after `from` (MFC `CString::Find`).
+/// Find `needle` in `hay` at or after `from`.
 fn find_from(hay: &str, needle: &str, from: usize) -> Option<usize> {
     hay.get(from..).and_then(|h| h.find(needle)).map(|i| i + from)
 }
