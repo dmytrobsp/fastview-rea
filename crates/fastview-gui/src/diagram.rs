@@ -195,7 +195,11 @@ pub fn plane_scale_s(w: i32, h: i32, z: f64, max: [f64; 2], s: f32) -> PlaneScal
 /// The scale a plane's zoom follows (#431), given each scale's extent or units per cell (Ω, power): the Ω one (0)
 /// while the plane has it, else the power one (1) — a circle plane that shows only power loci and characteristics.
 pub fn zoom_scale(v: [f64; 2]) -> usize {
-    usize::from(!(v[0] > 0.0))
+    if v[0] > 0.0 {
+        0
+    } else {
+        1
+    }
 }
 
 /// The pan limit of one axis: `round((span / cell) · z / 2)`
