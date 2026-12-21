@@ -312,8 +312,8 @@ impl App {
     }
 }
 
-/// A recent file's label (MFC's `CRecentFileList::GetDisplayName`): just its name when it lies in the current folder,
-/// else its path through `AbbreviateName` to 30 characters.
+/// A recent file's label: just its name when it lies in the current folder,
+/// else its path shortened by [`abbreviate_name`] to 30 characters.
 pub(crate) fn mru_display(path: &std::path::Path, cwd: Option<&std::path::Path>) -> String {
     let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     if path.parent().is_some_and(|p| cwd.is_some_and(|c| p == c)) {
@@ -324,7 +324,7 @@ pub(crate) fn mru_display(path: &std::path::Path, cwd: Option<&std::path::Path>)
     abbreviate_name(&full, 30)
 }
 
-/// MFC's `AbbreviateName(path, cchMax, TRUE)`: the whole path when it fits; else the root and its first folder,
+/// A path shortened to `max` characters: the whole path when it fits; else the root and its first folder,
 /// «\...», and the shortest tail of folders and the name that fits; the bare name when not even
 /// «root\first\...\name» does.
 fn abbreviate_name(full: &str, max: usize) -> String {
@@ -370,9 +370,9 @@ fn abbreviate_name(full: &str, max: usize) -> String {
 mod tests {
     use super::abbreviate_name;
 
-    /// MFC's `AbbreviateName` at 30 characters (the recent list shows «C:\Users\...\name.cfg» for a deep path).
+    /// Paths shortened to 30 characters (the recent list shows «C:\Users\...\name.cfg» for a deep path).
     #[test]
-    fn recent_names_abbreviate_as_mfc() {
+    fn recent_names_abbreviate_to_30_characters() {
         assert_eq!(abbreviate_name("C:\\Users\\devuser\\fv-test\\records\\QRS_7316.cfg", 30), "C:\\Users\\...\\QRS_7316.cfg");
         assert_eq!(abbreviate_name("C:\\data\\a.cfg", 30), "C:\\data\\a.cfg");
         assert_eq!(abbreviate_name("C:\\Users\\devuser\\records\\x.cfg", 30), "C:\\Users\\devuser\\records\\x.cfg", "30: fits whole");

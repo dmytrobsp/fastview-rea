@@ -1,10 +1,10 @@
 //! System dialogs (file open / save / folder) outside the egui frame (#190).
 //!
-//! winit 0.30's WM_PAINT handler re-requests a paint after every paint while
+//! winit 0.30's paint handler (Windows) re-requests a paint after every paint while
 //! it is inside a handler. A system dialog opened from our frame runs a modal
 //! loop inside that handler: the loop never goes idle, the UI thread spins
 //! repainting under the dialog (and a dialog that shows itself on idle never
-//! appears — «Свойства...», 0.7.0). So a dialog is run from a message posted to
+//! appears — the print dialog's «Властивості...», 0.7.0). So a dialog is run from a message posted to
 //! the frame, after the frame has returned (on Windows), owned by our active window;
 //! the caller leaves a continuation that [`App::poll_sysdlg`] runs, in a later
 //! frame, with the choice. Where the platform has no such trouble (not Windows)
@@ -137,7 +137,7 @@ fn save_typed(filters: &[(String, String)], dir: Option<String>, name: &str, own
     }
 }
 
-/// The window MFC's `CenterWindow` puts a dialog in: the dialog's rectangle (of the size it has) centred over `owner`,
+/// Where a dialog is centred: the dialog's rectangle (of the size it has) centred over `owner`,
 /// kept on `work` (the monitor's work area). Our printing status window is placed so.
 #[cfg(any(windows, test))]
 pub fn centred_over(owner: (i32, i32, i32, i32), dialog: (i32, i32), work: (i32, i32, i32, i32)) -> (i32, i32) {
@@ -170,7 +170,7 @@ pub fn run_queued() {
 
 /// Where the dialog runs. Windows: on the UI thread, but from a message posted to the frame, so
 /// outside winit's handler — a dialog run on a worker thread owned by our window made its keyboard
-/// input crawl (clone, SendKeys into the file name). Tests: a thread. Elsewhere: here.
+/// input crawl (SendKeys into the file name). Tests: a thread. Elsewhere: here.
 fn start(runner: Box<dyn FnOnce() -> Picked + Send>, in_frame_ok: bool) -> Receiver<Picked> {
     let (tx, rx) = channel();
     let _ = in_frame_ok;
@@ -350,7 +350,7 @@ mod tests {
         assert!(!app.status.starts_with("Экспортировано"));
     }
 
-    /// «Да» to the save question of a record with no file asks for one; the window closes only once
+    /// «Так» to the save question of a record with no file asks for one; the window closes only once
     /// the dialog has answered with a file, and not at all when it is cancelled.
     #[test]
     fn closing_after_a_save_as_waits_for_the_dialog() {
@@ -380,7 +380,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// «Закрыть окна» with «Да» on a record that needs Save As: the frame painted while the dialog is
+    /// «Закрити вікна» with «Так» on a record that needs Save As: the frame painted while the dialog is
     /// up must not go on closing the next selected window, and the answer closes the record the
     /// question was about (by serial), not whatever the index now names.
     #[test]

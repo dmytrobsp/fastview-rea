@@ -145,9 +145,9 @@ impl DropScene {
         }
     }
 
-    /// The drop preview (`CalcExpectedDockedRect` `0x1008c45d`) of `d` for a group of floating size `fsize`: along a
+    /// The drop preview (where the group would dock) of `d` for a group of floating size `fsize`: along a
     /// frame edge (outer) or the document area (inner) as thick as the floating window, beside a pane min(that,
-    /// half the pane), into a pane the pane less a tab strip, and the tab (`0x100962d3`: 40 px, 10 px in).
+    /// half the pane), into a pane the pane less a tab strip, and the tab (40 px, 10 px in).
     pub fn preview(&self, d: Drop, host: Option<egui::Rect>, fsize: egui::Vec2) -> Vec<egui::Rect> {
         use crate::docking::Edge;
         let along = |r: egui::Rect, e: Edge, x: f32| match e {
@@ -170,8 +170,8 @@ impl DropScene {
     }
 }
 
-/// The drop decision: the marker under the pointer `p` ([`crate::docking::hit_marker`]), none with Ctrl held (the
-/// move handler returns at once, `OnMoveMiniFrame` `0x1008c860`: the window just moves).
+/// The drop decision: the marker under the pointer `p` ([`crate::docking::hit_marker`]), none with Ctrl held (then
+/// nothing docks: the window just moves).
 pub fn drop_at(markers: &[(egui::Rect, Drop)], p: egui::Pos2, ctrl: bool) -> Option<Drop> {
     if ctrl {
         None
@@ -220,7 +220,7 @@ impl MoveLoop {
 }
 
 /// What one of the markers' own windows shows (#156: over the main window an outside window is dragged above it, so
-/// its markers are small topmost windows that never take the activation, as the original's are windows; not owned,
+/// its markers are small topmost windows of their own that never take the activation; not owned,
 /// #423: owned by the main window they brought it up over the dragged window).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Look {
@@ -2362,7 +2362,7 @@ mod tests {
         assert_eq!(react(msg::WM_NCLBUTTONDBLCLK, 1, false), Reaction::default(), "not on the title bar");
         let r = react(msg::WM_CLOSE, 0, false);
         assert_eq!((r.event, r.swallow), (Some(Ev::Close), true));
-        // WM_NCACTIVATE (0x0086), either way: nothing of ours, the main window is not told.
+        // The title bar's activation message (0x0086), either way: nothing of ours, the main window is not told.
         for w in [0, 1] {
             assert_eq!(react(0x0086, w, false), Reaction::default(), "the activation is the window's own");
         }
@@ -2578,7 +2578,7 @@ mod tests {
     }
 
     /// The visor keys from an outside window stop at a property grid with the focus there; a docked diagram with the
-    /// focus takes none (as the original: the view's WM_KEYDOWN only).
+    /// focus takes none (the view's own key handling only).
     #[test]
     fn a_focused_grid_outside_or_a_docked_diagram_takes_no_visor_key() {
         let none = egui::Modifiers::NONE;

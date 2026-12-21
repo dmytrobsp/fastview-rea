@@ -365,7 +365,7 @@ mod tests {
 
     /// The bundled library follows the language: the block names switch with it, no index moves (the selected block
     /// stays selected), the «none» entry too; a block saved under one language is found under the other, and the
-    /// ids of the original's files (and a prefixed old name) still find theirs.
+    /// ids older settings files carry (and a prefixed old name) still find theirs.
     #[test]
     fn the_library_follows_the_language_and_saved_blocks_cross_it() {
         use crate::app::{find_block, App, NO_BLOCK};

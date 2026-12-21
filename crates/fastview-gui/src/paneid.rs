@@ -22,7 +22,7 @@ impl PaneId {
     pub const CIRCLE: PaneId = PaneId::first(Pane::Circle);
     pub const DIFFERENTIAL: PaneId = PaneId::first(Pane::Differential);
     pub const FREQUENCY: PaneId = PaneId::first(Pane::Frequency);
-    /// The four first diagrams, in the docking manager's order of creation (`0x474e10`).
+    /// The four first diagrams, in the docking manager's order of creation.
     pub const FIRST: [PaneId; 4] = [PaneId::VECTOR, PaneId::CIRCLE, PaneId::DIFFERENTIAL, PaneId::FREQUENCY];
 
     /// The first diagram of type `kind`.

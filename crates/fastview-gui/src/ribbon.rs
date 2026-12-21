@@ -645,7 +645,7 @@ fn spaced_text(painter: egui::Painter, at: egui::Pos2, text: &str, font: &egui::
     }
 }
 
-/// Our emblem (the original's logo bitmaps are its artwork): two chevrons, `color` over green, across `rect`; the
+/// Our emblem: two chevrons, `color` over green, across `rect`; the
 /// title bar's slot shows it until the maintainer's icon arrives.
 pub(crate) fn paint_logo(painter: &egui::Painter, rect: egui::Rect, color: Color32, width: f32) {
     let h = rect.height();
@@ -791,10 +791,10 @@ pub(crate) fn caption_buttons(ui: &mut egui::Ui) {
     }
 }
 
-// ---------------- keytips (L9.90) ----------------
+// ---------------- keytips ----------------
 
 impl App {
-    /// This frame's keytip keys (`crate::keytips`): F10 (Alt alone never reaches the ribbon, `0x448e80`), then — while
+    /// This frame's keytip keys (`crate::keytips`): F10 (Alt alone never reaches the ribbon), then — while
     /// shown — Esc, Space and typed letters or digits. True when the keytips took the keyboard (no shortcuts then).
     pub fn keytips_input(&mut self, ctx: &egui::Context) -> bool {
         use crate::keytips::{Level, Outcome, Target};
@@ -815,7 +815,7 @@ impl App {
         if pressed {
             self.keytips.exit();
         }
-        // A letter with Alt held is a system key: MFC passes it on and never fires a keytip (`0x100ff240`).
+        // A letter with Alt held is a system key: it goes on to the window and never fires a keytip.
         if was && self.keytips.shown() && !f10 && !mods.alt {
             for key in keys {
                 let out = match key {
@@ -893,7 +893,7 @@ impl App {
     }
 
     /// Draw the shown level's keytips on their elements: the keys upper-cased in a box the size of the larger of them
-    /// and «O» plus 10 × 2 (`0x10064ea3`), placed per element (`keytips::tip_origin`) and kept on the screen; flat in
+    /// and «O» plus 10 × 2, placed per element (`keytips::tip_origin`) and kept on the screen; flat in
     /// the tooltip's tokens (white, a `line` border), a disabled element's at 40 %.
     pub fn keytips_paint(&self, ctx: &egui::Context) {
         let Some(level) = self.keytips.level else { return };
@@ -1826,7 +1826,7 @@ mod tests {
             assert_eq!(b.view, crate::diagram::PlaneView { initial_pending: kind == Pane::Differential, ..Default::default() }, "{kind:?}: default view");
             assert_eq!(b.visor, crate::diaginst::VisorChoice::Follow, "{kind:?}");
             assert_ne!(a.opts, b.opts, "{kind:?}: the first was changed");
-            assert_eq!(b.chars.as_ref().map(|c| (c.block_idx, c.chars.len(), c.selected_char)), a.chars.as_ref().map(|_| (0, 0, None)), "{kind:?}: «Нет» and no state");
+            assert_eq!(b.chars.as_ref().map(|c| (c.block_idx, c.chars.len(), c.selected_char)), a.chars.as_ref().map(|_| (0, 0, None)), "{kind:?}: «Немає» and no state");
             let shown = app.shown(copy).unwrap();
             let d = app.active_doc().unwrap();
             assert!(d.chans.len() > 1);

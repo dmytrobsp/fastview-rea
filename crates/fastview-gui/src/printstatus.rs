@@ -2,15 +2,15 @@
 //!
 //! The system print window closes as soon as Print (or the driver's file name) is accepted, and Windows then shows no
 //! progress and no way to cancel while the pages are made (U1). Ours shows a small window meanwhile: the program's name
-//! as its caption, centred over the frame, the document and the page being made (`Стр. n из m`), and «Отмена». It is
+//! as its caption, centred over the frame, the document and the page being made (`Стор. n з m`), and «Скасувати». It is
 //! **non-modal**: the frame stays usable (documents are found by serial while the pages are made), and the window has
 //! no message loop of its own — it lives in the UI thread's loop, opened, updated and closed by items of the print
-//! queue (`printq`). «Отмена» (a click, Enter, Space or Esc on the focused button: winit's loop runs no
-//! `IsDialogMessage`, so the button handles the keys itself) sets the job's cancel flag and closes the window; the job
+//! queue (`printq`). «Скасувати» (a click, Enter, Space or Esc on the focused button: winit's loop runs no
+//! dialog manager, so the button handles the keys itself) sets the job's cancel flag and closes the window; the job
 //! stops between pages and cancels the print system's document.
 //!
 //! A native window of our own composition (an empty dialog frame, the texts and the button as child windows), laid out
-//! from our measurement of the original's at 100 % scale (clone) less its printer and port rows.
+//! like the classic Windows printing status box at 100 % scale, with only its document and page rows.
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,9 +26,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     IDCANCEL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, WM_CHAR, WM_COMMAND, WM_KEYDOWN, WM_NEXTDLGCTL, WM_SETFONT, WS_CAPTION, WS_CHILD, WS_GROUP, WS_POPUP, WS_TABSTOP, WS_VISIBLE,
 };
 
-/// The layout, in client pixels at 100 % scale: the measured original's (270 wide; the heading centred over it; the
-/// labels right-aligned to end at x = 107, the values from x = 119, rows a little under 20 px apart; a 58 x 20 cancel
-/// button, centred, below the last row) with only its document and page rows.
+/// The layout, in client pixels at 100 % scale: 270 wide; the heading centred over it; the labels right-aligned to end
+/// at x = 107, the values from x = 119, rows a little under 20 px apart; a 58 x 20 cancel button, centred, below the
+/// last row; only the document and page rows.
 const CLIENT: (i32, i32) = (270, 104);
 const HEADING: (i32, i32) = (11, 14);
 const LABEL: (i32, i32) = (10, 97);
@@ -60,7 +60,7 @@ thread_local! {
     static ACTIVATED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// «Отмена»: the job's cancel flag set, the window gone (the job stops at its next page).
+/// «Скасувати»: the job's cancel flag set, the window gone (the job stops at its next page).
 fn cancel() {
     if let Some(flag) = CANCEL.with(|c| c.borrow_mut().take()) {
         flag.store(true, Ordering::SeqCst);
@@ -77,8 +77,8 @@ unsafe extern "system" fn dlg_proc(_: HWND, msg: u32, w: WPARAM, _: LPARAM) -> i
     0
 }
 
-/// The button's keys: Enter and Esc press it (Space it handles itself). Without the dialog manager (winit's loop runs
-/// no `IsDialogMessage`) a push button takes neither.
+/// The button's keys: Enter and Esc press it (Space it handles itself). Without the dialog manager (winit's loop does
+/// not pass the keys through it) a push button takes neither.
 unsafe extern "system" fn button_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _id: usize, _data: usize) -> LRESULT {
     let enter_or_esc = w == VK_RETURN as usize || w == VK_ESCAPE as usize || w == 0x0D || w == 0x1B;
     if msg == WM_KEYDOWN && (w == VK_RETURN as usize || w == VK_ESCAPE as usize) {
@@ -142,7 +142,7 @@ fn open_with(owner: isize, doc: &str, flag: Arc<AtomicBool>, show: bool) {
         }
         let button = child("BUTTON", &crate::i18n::tr("btn-cancel"), BS_PUSHBUTTON as u32 | WS_TABSTOP, IDCANCEL, BUTTON);
         SetWindowSubclass(button, Some(button_proc), 1, 0);
-        // The cancel button has the focus, as in MFC's printing dialog: Enter, Space and Esc press it.
+        // The cancel button has the focus: Enter, Space and Esc press it.
         SendMessageW(hwnd, WM_NEXTDLGCTL, button as usize, 1);
         // The outer size of the client.
         let mut r = RECT { left: 0, top: 0, right: scale_x(CLIENT.0), bottom: scale_y(CLIENT.1) };
@@ -211,7 +211,7 @@ fn ours(w: HWND) -> bool {
     pid == unsafe { GetCurrentProcessId() }
 }
 
-/// CenterWindow over the owner: the window's middle on the owner's, kept on the monitor's work area.
+/// Centred over the owner: the window's middle on the owner's, kept on the monitor's work area.
 fn centre(hwnd: isize, owner: isize) {
     if owner == 0 {
         return;
@@ -326,8 +326,8 @@ mod tests {
     }
 
     /// The window (made hidden, never shown): its class, caption, size (the client plus the frame), the document,
-    /// the page line; it leaves its owner enabled (non-modal); «Отмена» sets the job's cancel flag and closes it, and
-    /// later page lines and closes are harmless.
+    /// the page line; it leaves its owner enabled (non-modal); «Скасувати» sets the job's cancel flag and closes it,
+    /// and later page lines and closes are harmless.
     #[test]
     fn the_status_window_shows_the_page_and_cancels_the_job() {
         let frame = owner();
@@ -399,15 +399,15 @@ mod tests {
                     }
                 }
             }
-            assert!(flag.load(Ordering::SeqCst), "key {vk:#x} pressed «Отмена»");
+            assert!(flag.load(Ordering::SeqCst), "key {vk:#x} pressed «Скасувати»");
             assert!(!is_open());
         }
     }
 
     /// #302: the program's process manifest (resource 1, `comctl6.manifest`) asks for the common controls' version 6
-    /// (the system's visual styles), as the original's does, so the status window's button and every native control
-    /// of ours are themed. The test binary has no resources, so the manifest's text and the build's wiring are
-    /// checked here; the look is checked on a clone.
+    /// (the system's visual styles), so the status window's button and every native control of ours are themed. The
+    /// test binary has no resources, so the manifest's text and the build's wiring are checked here; the look is
+    /// checked on Windows.
     #[test]
     fn the_program_manifest_asks_for_the_common_controls_v6() {
         let manifest = include_str!("../comctl6.manifest");

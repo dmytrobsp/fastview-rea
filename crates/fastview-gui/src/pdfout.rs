@@ -1,7 +1,7 @@
 //! The PDF back end of the vector printing (design of #263, §2.5): a [`Sink`] that draws a walked page with krilla into
 //! a vector PDF — paths, fills with alpha, even-odd regions, clips, gradients, images, and the text as glyph runs in
 //! **our own** font bytes (embedded and subset by krilla, with a ToUnicode map so the text extracts). It makes
-//! «Сохранить в PDF…» on every platform and the job the CUPS `lp` gets.
+//! «Зберегти у PDF…» on every platform and the job the CUPS `lp` gets.
 //!
 //! One [`Writer`] makes one document: `page(&scene)` per page (the scene is walked at once and may be dropped) and
 //! `finish()` for the bytes. A page is the sheet's size in points; the scene's printable area sits on it at the

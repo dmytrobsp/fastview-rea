@@ -1,5 +1,5 @@
-//! Headless rendering of egui painting to pixels, for printing (ledger
-//! L9.22): a fresh `egui::Context` runs the paint closure at a chosen
+//! Headless rendering of egui painting to pixels, for printing: a fresh
+//! `egui::Context` runs the paint closure at a chosen
 //! pixels-per-point, the output is tessellated by egui itself and the
 //! triangle meshes are rasterised on the CPU (premultiplied colours blended
 //! in gamma space, as egui's GPU back ends do; bilinear texture sampling).

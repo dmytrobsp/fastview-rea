@@ -209,7 +209,7 @@ fn a_utf8_cff_reads_as_utf8() {
 /// fields too, not a 1251 / UTF-8 mix — with the BOM it came with, so it
 /// reads back as it was under the 1251 default (a BOM-less 1999 file would
 /// not); `.cff` sections and markers likewise. Names switched to a
-/// single-byte code page («Кодировка») go out as before: that page for
+/// single-byte code page go out as before: that page for
 /// the names, 1251 for the rest.
 #[test]
 fn a_utf8_record_saves_and_reads_back_as_utf8() {

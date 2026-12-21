@@ -1,7 +1,5 @@
-//! «Цвет канала» (33030): MFC's colour dialog (CMFCColorDialog, the
-//! «Цвета» template of mfc120rus — tabs «Обычные» / «Спектр»), as the VM
-//! shows it. The colours of the hexagon are the dialog's own (sampled);
-//! the drawing is ours.
+//! The channel colour dialog: two tabs, «Звичайні» (a hexagon of fixed colour cells) and «Спектр». The
+//! hexagon's colours are sampled values; the drawing is ours.
 
 use crate::app::App;
 use crate::i18n::tr;
@@ -10,7 +8,7 @@ use crate::eyedrop::{self, Eyedrop, Step};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
 /// The 127 cells of the colour hexagon, row by row from the top (7, 8,
-/// … 13 … 7 cells), as the VM shows them (sampled).
+/// … 13 … 7 cells), fixed colours (sampled).
 const HEX_COLORS: [u32; 127] = [
     0x000080, 0x120080, 0x270080, 0x3D0080, 0x560080, 0x6B0080, 0x800080, 0x001280, 0x0000C0, 0x2400C0,
     0x4E00C0, 0x8000C0, 0xA300C0, 0xC000C0, 0x800067, 0x002780, 0x0024C0, 0x0000FF, 0x4600FF, 0x8000FF,
@@ -27,7 +25,7 @@ const HEX_COLORS: [u32; 127] = [
     0x008000, 0x128000, 0x278000, 0x3D8000, 0x568000, 0x6B8000, 0x808000,
 ];
 
-/// The grey section (VM, in the client): a large white and a large black
+/// The grey section (in the client): a large white and a large black
 /// hexagon, and two rows of small greys between them.
 const GREYS_TOP: [u8; 8] = [0xF0, 0xD2, 0xB4, 0x96, 0x78, 0x5A, 0x3C, 0x1E];
 const GREYS_BOTTOM: [u8; 7] = [0xE1, 0xC0, 0xA5, 0x87, 0x69, 0x4B, 0x2D];
@@ -42,8 +40,7 @@ fn rgb(c: u32) -> Color32 {
     Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 
-/// The selected cell's ring (VM: the original's pixels, `#` black, `o`
-/// white).
+/// The selected cell's ring (pixel by pixel, `#` black, `o` white).
 const SEL_RING: [&str; 16] = [
     "......oooo......",
     "....oo####oo....",
@@ -74,13 +71,13 @@ fn hexagon(l: f32, t: f32, r: f32, b: f32, tip: f32) -> Vec<Pos2> {
 struct ColorState {
     new: Color32,
     spectrum: bool,
-    /// «Выбор...»'s pick mode, while it runs.
+    /// «Вибір...»'s pick mode, while it runs.
     pick: Option<Eyedrop>,
 }
 
 impl App {
-    /// «Цвет канала» (33030): the colour dialog, started from the first
-    /// selected channel's colour (the «Текущий» half of the swatch); OK
+    /// The channel colour dialog, started from the first
+    /// selected channel's colour (the «Поточний» half of the swatch); OK
     /// gives the new colour to every selected channel.
     pub fn color_window(&mut self, ctx: &egui::Context) {
         let key = egui::Id::new("fv_color_state");
@@ -94,7 +91,7 @@ impl App {
             return;
         };
         let mut st: ColorState = ctx.data(|d| d.get_temp(key)).unwrap_or(ColorState { new: current, spectrum: false, pick: None });
-        // «Выбор...»'s pick mode (L9.258): the mouse is captured; the new
+        // «Вибір...»'s pick mode: the mouse is captured; the new
         // colour follows the screen pixel under the pointer until a click,
         // Enter or Esc, read from this window's own input events.
         if let Some(mut e) = st.pick {
@@ -123,13 +120,12 @@ impl App {
                 ui.allocate_exact_size(ctx.screen_rect().size(), egui::Sense::click_and_drag());
             });
         }
-        // «Выбор...» stays enabled during the pick, as the original's (the shield
-        // stops clicks on it).
+        // «Вибір...» stays enabled during the pick (the shield stops clicks on it).
         let can_pick = self.screen.available();
         let mut open = true;
         let mut done: Option<bool> = None;
         let mut start_pick = false;
-        // The «Цвета» template: 252 × 180 DLU (378 × 293 px).
+        // The «Кольори» template: 252 × 180 DLU (378 × 293 px).
         crate::dialogs::dlg(ctx, tr("color-title")).margin(0.0).collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
             let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(252, 180), egui::Sense::hover());
             // The tab control and the picker's cells grow with the template
@@ -163,7 +159,7 @@ impl App {
             if st.spectrum {
                 spectrum_page(ui, &p, client, &mut st.new);
             } else {
-                // The hexagon (VM): 13 × 15 px cells 14 px apart in rows
+                // The hexagon: 13 × 15 px cells 14 px apart in rows
                 // 12 px apart, centred at (143.5, 144.5); the cell of the new
                 // colour outlined.
                 let mut k = 0;
@@ -192,7 +188,7 @@ impl App {
                     }
                 }
                 // The greys: the large white and black hexagons, the two rows
-                // of small ones between them (VM).
+                // of small ones between them.
                 let mut greys: Vec<(Rect, f32, Color32)> = vec![
                     (Rect::from_min_max(at(13.0, 244.0), at(54.0, 283.0)), 10.0 * fy, Color32::WHITE),
                     (Rect::from_min_max(at(232.0, 244.0), at(273.0, 283.0)), 10.0 * fy, Color32::BLACK),
@@ -213,8 +209,7 @@ impl App {
                         st.new = col;
                     }
                 }
-                // The selected cell's ring as CMFCColorPickerCtrl draws it
-                // (VM pixels, 16 × 16 about the cell's centre: black and
+                // The selected cell's ring (16 × 16 pixels about the cell's centre: black and
                 // white steps along its outline).
                 // The greys' larger cells keep a three-line outline.
                 if let Some((r, tip)) = hot.filter(|(r, _)| r.width() > 15.0 * fx) {
@@ -236,16 +231,16 @@ impl App {
                     }
                 }
             }
-            // The right column (template): ОК, Отмена, «Выбор...», «Новый»,
+            // The right column (template): OK, Cancel, «Вибір...», «Новий»,
             // the swatch — the new colour above the current one, in a `line`
-            // frame — and «Текущий».
+            // frame — and «Поточний».
             if win_button(ui, dlu(client, 194, 16, 53, 14), &tr("btn-ok"), true).clicked() {
                 done = Some(true);
             }
             if win_button(ui, dlu(client, 194, 34, 53, 14), &tr("btn-cancel"), false).clicked() {
                 done = Some(false);
             }
-            // «Выбор...» picks a colour off the screen (eyedrop.rs); greyed
+            // «Вибір...» picks a colour off the screen (eyedrop.rs); greyed
             // where the platform has no screen read.
             if win_button_en(ui, dlu(client, 194, 65, 53, 14), &tr("color-pick"), false, can_pick).clicked() {
                 st.pick = Some(Eyedrop::new(st.new));
@@ -280,7 +275,7 @@ impl App {
                         crate::app::ColorTarget::Name => d.set_name_color_selected(st.new),
                     }
                 }
-                // 33030 ends in the refresh-all (`0x465879`), whatever the dialog returned.
+                // The dialog ends in the refresh-all, whatever it returned.
                 self.refresh_blocks();
                 self.color_dialog = None;
                 ctx.data_mut(|d| d.remove::<ColorState>(key));
@@ -302,8 +297,8 @@ impl App {
 
 /// «Спектр» (the template's page): the hue × saturation spectrum (2, 14,
 /// 120 × 80 DLU) at full lightness ½, the lightness bar beside it (126, 14,
-/// 18 × 80) and the six fields «Оттенок», «Насыщение», «Яркость»,
-/// «Красный», «Зеленый», «Синий» (0…255) — our drawing of MFC's.
+/// 18 × 80) and the six fields «Відтінок», «Насиченість», «Яскравість»,
+/// «Червоний», «Зелений», «Синій» (0…255).
 fn spectrum_page(ui: &mut egui::Ui, p: &egui::Painter, client: Rect, new: &mut Color32) {
     let page = Rect::from_min_size(client.min + Vec2::new(crate::dpi::dx(10.0), crate::dpi::dy(30.0)), Vec2::ZERO);
     let spec = dlu(page, 2, 14, 120, 80);
@@ -499,7 +494,7 @@ mod tests {
     }
 
     /// Enter and Esc end the pick only: the dialog stays open, the capture
-    /// goes back (the original's loop keeps them from the dialog).
+    /// goes back (the pick loop keeps them from the dialog).
     #[test]
     fn enter_and_escape_end_the_pick_and_leave_the_dialog_open() {
         for (k, want) in [(egui::Key::Enter, SEEN), (egui::Key::Escape, START)] {

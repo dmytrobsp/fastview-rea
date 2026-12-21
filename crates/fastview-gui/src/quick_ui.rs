@@ -1,4 +1,4 @@
-//! The quick-analysis property sheet (`CQAnPropSheet`): one form per tab whose
+//! The quick-analysis property sheet: one form per tab whose
 //! OK button generates computed channels (`fvb_core::quick`).
 
 use crate::app::{AnalysisTab, App};
@@ -23,9 +23,9 @@ pub struct QuickForms {
     pub uc: String,
     pub uab: String,
     pub ubc: String,
-    /// Zero sequence (537): 1 calculated, 2 measured (current); 1 from
+    /// Zero sequence: 1 calculated, 2 measured (current); 1 from
     /// Ua,Ub,Uc, 2 from Uни,Uик, 3 measured (voltage); each group's own
-    /// «Отключить».
+    /// «Відключити».
     pub zero_i: u8,
     pub zero_u: u8,
     pub zero_i_off: bool,
@@ -48,34 +48,34 @@ pub struct QuickForms {
     pub f0: String,
     pub fm: String,
     pub dif_phases: usize,
-    /// «Количество плеч» (2…24).
+    /// «Кількість плечей» (2…24).
     pub dif_arms: usize,
-    /// The page's 24 arm slots (`0x47fb40`): lowering the count keeps the
+    /// The page's 24 arm slots: lowering the count keeps the
     /// slots past it.
     pub arms: Vec<ArmForm>,
-    /// «Приведение плеч», page-wide (radios 2080–2083 are never stored per
-    /// arm, `0x482ca0`): 0 CoeffPriv, 1 CoeffTT, 2 CoeffPowerPriv, 3
+    /// «Приведення плечей», page-wide (its four radios are never stored per
+    /// arm): 0 CoeffPriv, 1 CoeffTT, 2 CoeffPowerPriv, 3
     /// CoeffAmpPriv — the one the page's radios set.
     pub dif_reduction: u8,
     /// Further radios checked by a `.set` with more than one method key
-    /// (the load checks each independently, `0x4844a0`); cleared by a click.
+    /// (the load checks each independently); cleared by a click.
     pub dif_also: Vec<u8>,
-    /// «Учет группы соединений», page-wide: 0 none, 1 GrsPosl, 2
+    /// «Врахування групи з'єднань», page-wide: 0 none, 1 GrsPosl, 2
     /// GrsTriangle.
     pub dif_group: u8,
-    /// 0 sum (полусумма модулей), 1 arms 1–2, 2 maximum.
+    /// 0 half-sum of the magnitudes, 1 arms 1–2, 2 maximum.
     pub braking: u8,
     pub k_torm: String,
-    /// 539's «Текущее плечо» (0-based).
+    /// The differential page's «Поточне плече» (0-based).
     pub cur_arm: usize,
 }
 
 #[derive(Debug, Clone)]
 pub struct ArmForm {
     pub currents: [String; 3],
-    /// Each reduction block's own edits: «По мощности:» Kтт / Sном / Uном,
-    /// «По номинальному току:» Kтт / Iном, «По коэффициенту приведения:»
-    /// Kприв, «По коэффициенту трансформации ТТ:» Kтт / Kттбаз.
+    /// Each reduction block's own edits: «За потужністю:» Kтс / Sном / Uном,
+    /// «За номінальним струмом:» Kтс / Iном, «За коефіцієнтом приведення:»
+    /// Kпр, «За коефіцієнтом трансформації ТС:» Kтс / Kтс.баз.
     pub pw_ktt: String,
     pub snom: String,
     pub unom: String,
@@ -84,14 +84,14 @@ pub struct ArmForm {
     pub kpriv: String,
     pub tt_ktt: String,
     pub tt_base: String,
-    /// The «Группа:» combos of «По последовательностям» (2127, `+0x4f0`)
-    /// and «Цифровой треугольник» (2129, `+0x550`): two numbers per arm.
+    /// The «Група:» combos of «За послідовностями»
+    /// and «Цифровий трикутник»: two numbers per arm.
     pub seq_group: String,
     pub tri_group: String,
     pub remove_i0: bool,
 }
 
-/// The number of arm slots of page 539.
+/// The number of arm slots of the differential page.
 pub const ARM_SLOTS: usize = 24;
 
 impl Default for ArmForm {
@@ -137,8 +137,8 @@ impl Default for QuickForms {
             u3o: s(),
             uni: s(),
             uik: s(),
-            // `0x411f40`: Iтр «0.25», R / X «1.», K0 / Ф0 / Rm / Xm / Km / Фm
-            // «0.» (`0x412688`–`0x4126e2`).
+            // The edits' initial texts: Iтр «0.25», R / X «1.», K0 / Ф0 / Rm /
+            // Xm / Km / Фm «0.».
             itr: "0.25".into(),
             i0_parallel: s(),
             per_unit: true,
@@ -168,32 +168,32 @@ impl Default for QuickForms {
 
 
 
-/// A combo's channel counts as chosen (not empty, not «нет канала»).
+/// A combo's channel counts as chosen (not empty, not «Канал відсутній»).
 fn chosen(s: &str) -> bool {
     !s.is_empty() && s != Sentinel::NoChannel.value()
 }
 
 impl QuickForms {
-    /// 539's checked reduction methods in the generation's order (cast 0,
-    /// TT 1, power 2, nominal current 3 — `0x47ff60`).
+    /// The differential page's checked reduction methods in the generation's order (cast 0,
+    /// TT 1, power 2, nominal current 3).
     pub fn dif_methods(&self) -> Vec<u8> {
         (0..4).filter(|m| *m == self.dif_reduction || self.dif_also.contains(m)).collect()
     }
 
     /// The method whose edit block is enabled: the enablers run per checked
-    /// radio in the order power, nominal current, cast, TT (`0x4844a0`), so
+    /// radio in the order power, nominal current, cast, TT, so
     /// the last checked one in that order.
     pub fn dif_edit_method(&self) -> u8 {
         let m = self.dif_methods();
         [2, 3, 0, 1].into_iter().rev().find(|x| m.contains(x)).unwrap_or(self.dif_reduction)
     }
 
-    /// Whether «Рассчитать» is enabled on `tab` (the page's check, slot
-    /// 0x1d0): 536 `0x48d5a0` — each group not switched off needs its
-    /// combos (Ib unless calculated; Ua–Uc or Uab / Ubc by the radio); 538
-    /// `0x488550` — Iтр, the currents and the voltages; 543 `0x48b360` — the
+    /// Whether «Розрахувати» is enabled on `tab` (the page's own check): symmetric —
+    /// each group not switched off needs its
+    /// combos (Ib unless calculated; Ua–Uc or Uab / Ubc by the radio); phase-phase
+    /// — Iтр, the currents and the voltages; phase — the
     /// combos, Iтр, the active group's edits and, with a parallel line,
-    /// its matching edits; 537 `0x48a1f0` — each
+    /// its matching edits; zero — each
     /// live group the combos of its radio (Ia–Ic or 3Io; Ua–Uc, Uни / Uик or
     /// 3Uo). Other pages: always.
     pub fn ok_enabled(&self, tab: AnalysisTab) -> bool {
@@ -205,7 +205,7 @@ impl QuickForms {
         };
         match tab {
             AnalysisTab::Symmetric => (self.currents_off || currents) && (self.voltages_off || voltages),
-            // An edit counts by its text's length: blanks fill it (`0x48b360`).
+            // An edit counts by its text's length: blanks fill it.
             AnalysisTab::PhasePhase => !self.itr.is_empty() && currents && voltages,
             AnalysisTab::Phase => {
                 let filled = |v: &[&String]| v.iter().all(|s| !s.is_empty());
@@ -230,7 +230,7 @@ impl QuickForms {
         }
     }
 
-    /// 543's «3Ion:» is a channel, not «Не учитывать» (string 3299).
+    /// The phase page's «3Ion:» is a channel, not «Не враховувати» (`Sentinel::NotCounted`).
     fn parallel_used(&self) -> bool {
         chosen(&self.i0_parallel) && self.i0_parallel != Sentinel::NotCounted.value()
     }
@@ -287,7 +287,7 @@ impl QuickForms {
             }
             AnalysisTab::Differential => {
                 // The methods are the page's radios, the values each
-                // arm's own (`0x47ff60`).
+                // arm's own.
                 let methods = self.dif_methods();
                 let arms: Vec<Arm> = self.arms[..self.dif_arms]
                     .iter()
@@ -329,9 +329,9 @@ impl App {
     pub(crate) fn quick_defaults(&mut self) {
         let Some(d) = self.active_doc() else { return };
         // Every combo is preselected by its channel's name, ignoring case
-        // (`0x411c70`, CB_FINDSTRINGEXACT): Ia… Uc, Uab / Ubc, 3I0 / 3U0;
-        // a name the record lacks shows «Канал отсутствует» at the top
-        // (3Ion «Не учитывать»); Uни / Uик take the first channel.
+        // (CB_FINDSTRINGEXACT): Ia… Uc, Uab / Ubc, 3I0 / 3U0;
+        // a name the record lacks shows «Канал відсутній» at the top
+        // (3Ion «Не враховувати»); Uни / Uик take the first channel.
         let all: Vec<String> = d.quick_names();
         let found = |want: &str| all.iter().find(|n| n.to_lowercase() == want).cloned();
         let named = |want: &str| found(want).unwrap_or_else(|| Sentinel::NoChannel.value().to_string());
@@ -359,12 +359,12 @@ impl App {
         }
     }
 
-    /// «Быстрый анализ» (CQAnPropSheet `0x48b970`, a `CMFCPropertySheet`
-    /// with the Outlook-bar look, 150 px): modal, caption string 159, the
-    /// six pages in a left-hand bar (our glyphs — bitmap 549 is the
-    /// original's), opened on «Редактор формул»; only «Рассчитать» (OK,
-    /// string 164) and «Отмена» (3328). «Рассчитать» generates from the
-    /// active page alone (`0x48c0e0`); «Отмена» generates nothing.
+    /// «Швидкий аналіз» (a property sheet with an Outlook-style page bar,
+    /// 150 px): modal, caption `quick-title`, the six pages in a left-hand
+    /// bar (drawn glyphs, [`page_glyph`]), opened on «Редактор формул»; only
+    /// «Розрахувати» (OK, `quick-calc`) and «Скасувати» (`quick-cancel`).
+    /// «Розрахувати» generates from the active page alone; «Скасувати» generates
+    /// nothing.
     pub fn quick_sheet_window(&mut self, ctx: &egui::Context) {
         if !self.quick_open {
             return;
@@ -376,10 +376,10 @@ impl App {
         let (mut calc, mut cancel, mut open, mut ok_now) = (false, false, true, false);
         let editing = self.formula_page.edit.is_some();
         let enabled = self.formula_dlg.is_none() && self.formula_page.alert.is_none();
-        // VM: a 670 × 692 client whose left-top is where a sheet 144 px
+        // A 670 × 692 client whose left-top is where a sheet 144 px
         // narrower and 38 px taller would be centred (the Outlook bar is
-        // added after; READ the place, INFERRED the cause): (1016, 317).
-        // At > 100 % (VM, 125 %) the Outlook bar keeps its 148 px and its
+        // added after the centring): (1016, 317).
+        // At > 100 % (125 %, say) the Outlook bar keeps its 148 px and its
         // 26 px images, its titles grow with the font (80 px for a
         // two-line item); the page and the buttons are the sheet's dialog
         // units (the page 604 px wide).
@@ -401,7 +401,7 @@ impl App {
                 let at = |x: f32, y: f32, w: f32, h: f32| egui::Rect::from_min_size(client.min + egui::vec2(x, y), egui::vec2(w, h));
                 ui.add_enabled_ui(enabled, |ui| {
                     // The Outlook bar, flat: (1, 1) 148 × 657 on `sunken` in a `border` frame; each page a 26 px
-                    // image (our glyphs) 7 px below the item's top, its title centred under it in `text`, 13 px
+                    // image (drawn glyphs) 7 px below the item's top, its title centred under it in `text`, 13 px
                     // lines; items 42 px + the lines; no mark on the selected one.
                     let bar = at(1.0, 1.0, 148.0, page_h - 1.0);
                     let p = ui.painter().clone();
@@ -414,7 +414,7 @@ impl App {
                         let (title, glyph) = (tr(key), page_glyph(tab));
                         let g = ui.fonts(|f| f.layout_job(bar_title(f, &title, ink, inner.width())));
                         let lines = g.rows.len().max(1) as f32;
-                        // (the line pitch 13 px, 19 / 23 at 125 / 150 %: VM,
+                        // (the line pitch 13 px, 19 / 23 at 125 / 150 %;
                         // the items 88 px apart at 150 %)
                         let item = egui::Rect::from_min_size(egui::pos2(inner.left(), y), egui::vec2(inner.width(), 42.0 + crate::dpi::measured(13.0, 19.0, 23.0) * lines));
                         let icon = egui::Rect::from_center_size(egui::pos2(inner.center().x, y + 7.0 + 13.0), egui::vec2(26.0, 26.0));
@@ -428,7 +428,7 @@ impl App {
                         p.rect_filled(icon, 4.0, crate::theme::WINDOW);
                         p.rect_stroke(icon.shrink(0.5), 4.0, egui::Stroke::new(1.0f32, if selected { crate::theme::ACCENT } else { crate::theme::LINE }));
                         p.text(icon.center(), egui::Align2::CENTER_CENTER, &glyph, egui::FontId::proportional(9.0), if selected { crate::theme::ACCENT } else { ink });
-                        // Cut at the bar's edges (VM, 150 %: «Дифференциальны»).
+                        // Cut at the bar's edges (a long word at 150 %).
                         p.with_clip_rect(p.clip_rect().intersect(inner)).galley(egui::pos2(inner.center().x, icon.bottom() + 8.0), g, ink);
                         if ui.interact(item, ui.id().with(("fv_quick_page", key)), egui::Sense::click()).clicked() && self.analysis_tab != tab {
                             if self.analysis_tab == AnalysisTab::Formula {
@@ -444,8 +444,8 @@ impl App {
                     p.rect_filled(page, 0.0, crate::theme::WINDOW);
                     p.vline(page.left() + 0.5, page.y_range(), egui::Stroke::new(1.0f32, crate::theme::BORDER));
                     p.hline(page.x_range(), page.bottom() - 0.5, egui::Stroke::new(1.0f32, crate::theme::BORDER));
-                    // A page's template from (154, −1) in the client (VM:
-                    // DIALOG 340's list at 7, 7 DLU lands at 1182, 353).
+                    // A page's template from (154, −1) in the client
+                    // (the formula page's list at 7, 7 DLU lands at 1182, 353).
                     let origin = client.min + egui::vec2(150.0 + dx(4.0), -1.0);
                     if self.analysis_tab == AnalysisTab::Formula {
                         self.formula_page_ui(ui, origin);
@@ -454,11 +454,11 @@ impl App {
                     }
                     // The page list (the Outlook bar) is the last window of the sheet's page area with no
                     // WS_GROUP of its own: it ends the last span of the page, so ↓ from the last control of
-                    // that span reaches it and ↑ from it goes back (clone, 536 / 537 / 340; it has no tab stop,
+                    // that span reaches it and ↑ from it goes back (symmetric / zero / formula; it has no tab stop,
                     // and a press on it gives it no focus).
                     crate::dialogs::group_continue(ui);
                     crate::dialogs::arrow_only_stop(ui, ui.id().with("fv_quick_bar"), bar, true);
-                    // The sheet's own tab control (SysTabControl32, behind the pages). Traced on a clone: on the formula
+                    // The sheet's own tab control (SysTabControl32, behind the pages). On the formula
                     // page it follows the list in that span (↓ from the list reaches it; on the other pages the walk
                     // does not), keeps ↑ / ↓, is the end of the Tab order (Tab -> the first control, Shift+Tab -> the
                     // last button), and ← / → on it switch to the previous / next page with the focus staying on it.
@@ -501,7 +501,7 @@ impl App {
                 .resizable(false)
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
-                    // `0x486a9d` / `0x486bd3`: MB_ICONHAND.
+                    // An error box (MB_ICONHAND).
                     close = crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Error, &crate::i18n::tr(msg), &["OK"]).is_some();
                 });
             if close || ctx.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape)) {
@@ -510,7 +510,7 @@ impl App {
         } else if enabled && !editing && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             cancel = true;
         } else if enabled && !editing && ok_now && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
-            // IDOK, the sheet's default button «Рассчитать».
+            // IDOK, the sheet's default button «Розрахувати».
             calc = true;
         }
         if calc {
@@ -524,7 +524,7 @@ impl App {
     }
 
     /// A page shown for the first time is created: its `.set` category is
-    /// got-or-created (`0x48dc80`) and loaded into it (`0x48b690`).
+    /// got-or-created and loaded into it.
     pub fn quick_show_page(&mut self) {
         let k = page_index(self.analysis_tab).unwrap_or(5);
         if self.quick_shown[k] {
@@ -539,9 +539,9 @@ impl App {
         }
     }
 
-    /// Every created page saves (OnOK `0x48b710` / OnCancel `0x48b770`);
+    /// Every created page saves (on «Розрахувати» and on «Скасувати» alike);
     /// the record is not marked modified. The first page is created by
-    /// then whatever was shown (VM: the `.set` gets «SymmetricItemsPage»,
+    /// then whatever was shown (the `.set` gets «SymmetricItemsPage»,
     /// after the pages used, with the sheet never on it).
     fn quick_save_pages(&mut self) {
         if !self.quick_shown[0] {
@@ -556,7 +556,7 @@ impl App {
         }
     }
 
-    /// «Рассчитать» (`0x48b710` → `0x48c0e0`): the active page's channels —
+    /// «Розрахувати»: the active page's channels —
     /// on the formula editor its kill-active, then its list applied — then
     /// every created page saves and the sheet closes.
     pub fn quick_calc(&mut self) {
@@ -570,7 +570,7 @@ impl App {
         }
         self.quick_save_pages();
         self.quick_open = false;
-        // The command (137, `0x4543a0`) ends in UpdateAllViews and the refresh-all when the sheet is accepted: the
+        // `Command::QuickAnalysis` ends in the views' refresh and the refresh-all when the sheet is accepted: the
         // views' refresh sets the horizontal bar from the first sample again (#258).
         if let Some(d) = self.active_doc_mut() {
             d.drop_bar_position();
@@ -599,7 +599,7 @@ impl App {
 }
 
 /// A property page's controls at its template's dialog units from the
-/// page's origin (VM: (154, −1) in the sheet's client).
+/// page's origin ((154, −1) in the sheet's client).
 struct Pg {
     o: egui::Rect,
 }
@@ -614,8 +614,8 @@ impl Pg {
     fn group(&self, ui: &egui::Ui, (x, y, w, h): (i32, i32, i32, i32), title: &str) {
         crate::dialogs::win_group(ui, self.r(x, y, w, h), title);
     }
-    /// A channel list: the placeholder at the top while it is the value
-    /// (`0x411c70`), then the record's channels.
+    /// A channel list: the placeholder at the top while it is the value,
+    /// then the record's channels.
     fn combo(&self, ui: &mut egui::Ui, (x, y, w, h): (i32, i32, i32, i32), id: &str, value: &mut String, names: &[String], enabled: bool) {
         let mut items = Vec::new();
         if Sentinel::from_value(value).is_some() {
@@ -645,12 +645,12 @@ impl Pg {
     }
 }
 
-/// Pages 536 «Симметричные составляющие» and (`interphase`) 538
-/// «Междуфазные сопротивления» on their templates: «Токи» (Ia / Ib / Ic,
-/// «Рассчитать Ib по Ia и Iс *» greying Ib `0x487d70`; 538: «Iтр, А:») and
-/// «Напряжения» (Фазные / Линейные radios enabling Ua–Uc or Uab / Ubc
-/// `0x487de0`); on 536 each group's «Отключить» (BS_LEFTTEXT) greys its
-/// block and the other group's check (`0x48c870`, `0x48cb60`).
+/// Pages «Симетричні складові» and (`interphase`)
+/// «Міжфазні опори» on their templates: «Струми» (Ia / Ib / Ic,
+/// «Розрахувати Ib за Ia та Ic *» greying Ib; the latter: «Iтр, А:») and
+/// «Напруги» (phase / line radios enabling Ua–Uc or Uab / Ubc);
+/// on the former each group's «Відключити» (BS_LEFTTEXT) greys its
+/// block and the other group's check.
 fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String], interphase: bool) {
     let (i_off, u_off) = if interphase { (false, false) } else { (f.currents_off, f.voltages_off) };
     let line = f.line_voltages;
@@ -659,17 +659,17 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
         for (k, (ly, cy)) in [(22, 18), (41, 39), (62, 60)].into_iter().enumerate() {
             pg.label(ui, (12, ly, 24, 8), ["Ia:", "Ib:", "Ic:"][k], true, k != 1 || !f.calc_ib);
             let v = match k { 0 => &mut f.ia, 1 => &mut f.ib, _ => &mut f.ic };
-            // The template's tab order (538): Ia–Ic, the check box, the
+            // The template's tab order (phase-phase): Ia–Ic, the check box, the
             // checked radio, Ua–Uc, «Iтр», Uab, Ubc.
             crate::dialogs::tab_index(ui, k as u32);
             if k == 2 {
                 // «Ic:» (WS_GROUP) begins the span of the combo box and the check box: ↓ from the check box
-                // wraps to it and stays (clone).
+                // wraps to it and stays.
                 crate::dialogs::group_static(ui, true, true);
             }
             pg.combo(ui, (42, cy, 150, 54), ["q_ia", "q_ib", "q_ic"][k], v, names, k != 1 || !f.calc_ib);
         }
-        // No WS_GROUP: the check box is in the span of «Ic» (538 template).
+        // No WS_GROUP: the check box is in the span of «Ic» (phase-phase template).
         crate::dialogs::group_continue(ui);
         crate::dialogs::tab_index(ui, 3);
         pg.check(ui, (204, 42, 102, 10), &tr("quick-calc-ib"), &mut f.calc_ib, true, false);
@@ -680,7 +680,7 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
         pg.label(ui, (204, 88, 102, 8), &tr("quick-itr-note"), false, true);
         pg.label(ui, (24, 108, 162, 8), &tr("quick-isolated-note"), false, true);
         pg.group(ui, (6, 138, 307, 109), &tr("quick-voltages"));
-        // The span starts at the label «* - только…» (WS_GROUP), with the group box «Напряжения» (no WS_GROUP) inside it
+        // The span starts at the label «* - лише…» (WS_GROUP), with the group box «Напруги» (no WS_GROUP) inside it
         // before the radio: ↑ stays.
         crate::dialogs::tab_index(ui, 4);
         crate::dialogs::group_static(ui, true, true);
@@ -694,7 +694,7 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
         for (k, (ly, cy)) in [(170, 168), (190, 188), (210, 208)].into_iter().enumerate() {
             pg.label(ui, (12, ly, 18, 8), ["Ua:", "Ub:", "Uc:"][k], true, !line);
             let v = match k { 0 => &mut f.ua, 1 => &mut f.ub, _ => &mut f.uc };
-            // The voltage radios, these combo boxes and «Iтр» are one span (538 template).
+            // The voltage radios, these combo boxes and «Iтр» are one span (phase-phase template).
             crate::dialogs::group_continue(ui);
             crate::dialogs::tab_index(ui, 5 + k as u32);
             pg.combo(ui, (36, cy, 120, 54), ["q_u0", "q_u1", "q_u2"][k], v, names, !line);
@@ -707,8 +707,8 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
         pg.combo(ui, (189, 188, 120, 54), "q_ubc", &mut f.ubc, names, line);
         return;
     }
-    // The template's tab order (536; VM): Ia–Ic, the check box, the
-    // checked radio, Ua–Uc, Uab, Ubc, then the two «Отключить».
+    // The template's tab order (symmetric): Ia–Ic, the check box, the
+    // checked radio, Ua–Uc, Uab, Ubc, then the two «Відключити».
     pg.group(ui, (6, 7, 306, 113), &tr("quick-currents"));
     crate::dialogs::tab_index(ui, 11);
     pg.check(ui, (225, 11, 86, 10), &tr("quick-off"), &mut f.currents_off, !u_off, true);
@@ -717,24 +717,24 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
         let v = match k { 0 => &mut f.ia, 1 => &mut f.ib, _ => &mut f.ic };
         crate::dialogs::tab_index(ui, k as u32);
         if k == 2 {
-            // «Ic:» begins the span of the combo box and the check box (clone: ↓ from the check box stays).
+            // «Ic:» begins the span of the combo box and the check box (↓ from the check box stays).
             crate::dialogs::group_static(ui, true, !i_off);
         }
         pg.combo(ui, (42, cy, 150, 54), ["q_ia", "q_ib", "q_ic"][k], v, names, !i_off && (k != 1 || !f.calc_ib));
     }
-    // No WS_GROUP: the check box is in the span of «Ic» (536 template).
+    // No WS_GROUP: the check box is in the span of «Ic» (symmetric template).
     crate::dialogs::group_continue(ui);
     crate::dialogs::tab_index(ui, 3);
     pg.check(ui, (204, 54, 102, 10), &tr("quick-calc-ib"), &mut f.calc_ib, !i_off, false);
     pg.label(ui, (27, 102, 162, 8), &tr("quick-isolated-note"), false, !i_off);
     pg.group(ui, (6, 126, 307, 108), &tr("quick-voltages"));
-    // The second «Отключить» has no WS_GROUP either: the two are one span (536 template, as 537's).
+    // The second «Відключити» has no WS_GROUP either: the two are one span (symmetric template, as zero's).
     crate::dialogs::group_continue(ui);
     crate::dialogs::tab_index(ui, 12);
     pg.check(ui, (200, 131, 112, 8), &tr("quick-off"), &mut f.voltages_off, !i_off, true);
     crate::dialogs::tab_index(ui, 4);
-    // The span starts at the label «* - только…» (WS_GROUP), with the group box «Напряжения» (no WS_GROUP) inside it
-    // before the first radio: ↑ stays (clone).
+    // The span starts at the label «* - лише…» (WS_GROUP), with the group box «Напруги» (no WS_GROUP) inside it
+    // before the first radio: ↑ stays.
     crate::dialogs::group_static(ui, true, true);
     if pg.radio(ui, (47, 150, 85, 10), &tr("quick-phase-voltages"), !line, !u_off) {
         f.line_voltages = false;
@@ -757,23 +757,22 @@ fn symmetric_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[Strin
     pg.combo(ui, (185, 187, 120, 54), "q_ubc", &mut f.ubc, names, !u_off && line);
 }
 
-/// Page 537 «Нулевая последовательность» on its template: «Ток 3Io»
-/// (Расчетный → Ia–Ic, Измеренный → «3Io:», `0x488f50`) and «Напряжение
-/// 3Uo» (из Ua, Ub, Uc / из Uни, Uик / Измеренный, each enabling its own
-/// combos, `0x4890b0`); the «Отключить» pair as on 536 (`0x489270`,
-/// `0x489510`).
+/// Page «Нульова послідовність» on its template: «Струм 3Io»
+/// (calculated → Ia–Ic, measured → «3Io:») and «Напруга
+/// 3Uo» (from Ua, Ub, Uc / from Uни, Uик / measured, each enabling its own
+/// combos); the «Відключити» pair as on the symmetric page.
 fn zero_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
     let (i_off, u_off) = (f.zero_i_off, f.zero_u_off);
-    // The template's tab order (537): Ia–Ic, the checked 3Io radio, Ua–Uc,
-    // the checked 3Uo radio, 3Io, Uни, Uик, 3Uo, the two «Отключить».
+    // The template's tab order (zero): Ia–Ic, the checked 3Io radio, Ua–Uc,
+    // the checked 3Uo radio, 3Io, Uни, Uик, 3Uo, the two «Відключити».
     pg.group(ui, (6, 12, 319, 113), &tr("quick-zero-i-group"));
-    // The two «Отключить» are a span of their own (a hidden WS_GROUP static
-    // before them in the 537 template); a disabled one stays in it.
+    // The two «Відключити» are a span of their own (a hidden WS_GROUP static
+    // before them in the zero template); a disabled one stays in it.
     crate::dialogs::group_start(ui);
     crate::dialogs::tab_index(ui, 12);
     pg.check(ui, (238, 17, 86, 10), &tr("quick-off"), &mut f.zero_i_off, !u_off, true);
     // The radios have no WS_GROUP: with the combo box of «Ic» they make one
-    // span for the arrows (clone: ↑ from «Расчетный» reaches that combo).
+    // span for the arrows (↑ from «Розрахований» reaches that combo).
     crate::dialogs::group_continue(ui);
     crate::dialogs::tab_index(ui, 3);
     if pg.radio(ui, (72, 36, 80, 10), &tr("quick-calculated"), f.zero_i != 2, !i_off) {
@@ -790,7 +789,7 @@ fn zero_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
         crate::dialogs::tab_index(ui, k as u32);
         if k == 2 {
             // «Ic:» begins the span that ends with the radios and more: ↓ from its last control wraps to the
-            // label and stays (clone).
+            // label and stays.
             crate::dialogs::group_static(ui, true, !i_off && calc);
         }
         pg.combo(ui, (36, cy, 132, 54), ["q_zia", "q_zib", "q_zic"][k], v, names, !i_off && calc);
@@ -801,13 +800,13 @@ fn zero_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
     crate::dialogs::group_continue(ui);
     crate::dialogs::tab_index(ui, 8);
     pg.combo(ui, (198, 55, 120, 54), "q_z3io", &mut f.i3o, names, !i_off && !calc);
-    // The group box «Напряжение 3Uo» (no WS_GROUP) ends the span of «Ic:», the 3Io radios: ↓ from «Измеренный» stays
-    // even where the label is disabled (clone).
+    // The group box «Напруга 3Uo» (no WS_GROUP) ends the span of «Ic:», the 3Io radios: ↓ from «Виміряний» stays
+    // even where the label is disabled.
     crate::dialogs::tab_index(ui, 3);
     crate::dialogs::group_static(ui, false, true);
     pg.group(ui, (6, 132, 318, 138), &tr("quick-zero-u-group"));
     crate::dialogs::tab_index(ui, 13);
-    // «Отключить» ×2 are one span (537 template).
+    // «Відключити» ×2 are one span (zero template).
     crate::dialogs::group_continue(ui);
     pg.check(ui, (244, 137, 78, 8), &tr("quick-off"), &mut f.zero_u_off, !i_off, true);
     for (m, (r, text)) in [((54, 156, 107, 10), &tr("quick-u0-from-phase")), ((198, 156, 102, 10), &tr("quick-u0-from-delta")), ((198, 228, 72, 10), &tr("quick-measured-voltage"))].into_iter().enumerate() {
@@ -830,7 +829,7 @@ fn zero_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
         }
         if k == 2 {
             // «Uc:» (WS_GROUP) begins the span of its combo box, the three 3Uo radios and the 3Io combo box: with
-            // the combo boxes disabled, ↓ from the last radio wraps to the label and stays (clone).
+            // the combo boxes disabled, ↓ from the last radio wraps to the label and stays.
             crate::dialogs::group_static(ui, true, !u_off && m == 1);
         }
         pg.combo(ui, (36, cy, 132, 54), ["q_zua", "q_zub", "q_zuc"][k], v, names, !u_off && m == 1);
@@ -846,11 +845,11 @@ fn zero_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
     pg.combo(ui, (198, 246, 122, 54), "q_z3uo", &mut f.u3o, names, !u_off && m == 3);
 }
 
-/// Page 543 «Фазные сопротивления» on its template: «Токи» (Ia–Ic, «Iтр,
-/// А:»), «Ток 3Io*» (По удельным параметрам → X1 / R1 / X0 / R0; По
-/// коэффициентам компенсации → K0 / Ф0, `0x48a910`), «Ток 3Io параллельной
-/// линии» («3Ion:» with «Не учитывать» first; its edits — Xm / Rm or Km /
-/// Фm by the radio — only with a channel, `0x48ab80`) and «Напряжения»
+/// Page «Фазні опори» on its template: «Струми» (Ia–Ic, «Iтр,
+/// А:»), «Струм 3Io*» (per-unit parameters → X1 / R1 / X0 / R0;
+/// compensation factors → K0 / Ф0), «Струм 3Io паралельної
+/// лінії» («3Ion:» with «Не враховувати» first; its edits — Xm / Rm or Km /
+/// Фm by the radio — only with a channel) and «Напруги»
 /// (Ua–Uc).
 fn phase_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
     pg.group(ui, (7, 7, 315, 89), &tr("quick-currents"));
@@ -864,7 +863,7 @@ fn phase_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) 
         }
         pg.combo(ui, (42, cy, 126, 54), ["q_pia", "q_pib", "q_pic"][k], v, names, true);
     }
-    // The template's tab order (543): Ia–Ic, the checked radio, R0, R1,
+    // The template's tab order (phase): Ia–Ic, the checked radio, R0, R1,
     // X0, X1, K0, Ф0, 3Ion, Rm, Xm, Km, Фm, Ua–Uc, then «Iтр».
     pg.label(ui, (12, 80, 24, 8), &tr("quick-itr"), true, true);
     crate::dialogs::tab_index(ui, 18);
@@ -875,7 +874,7 @@ fn phase_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) 
     // No WS_GROUP: the radios join the span of «Ic»'s combo box.
     crate::dialogs::group_continue(ui);
     crate::dialogs::tab_index(ui, 3);
-    // The group box «Ток 3Io*» before the first radio: ↑ stays (clone).
+    // The group box «Струм 3Io*» before the first radio: ↑ stays.
     crate::dialogs::group_static(ui, false, true);
     if pg.radio(ui, (24, 123, 165, 10), &tr("quick-per-unit"), f.per_unit, true) {
         f.per_unit = true;
@@ -932,20 +931,20 @@ fn phase_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) 
     }
 }
 
-/// Page 539 «Дифференциальные токи» on its template (its controls given
+/// Page «Диференційні струми» on its template (its controls given
 /// the template's tab places): arm and phase
-/// counts; per arm (kept per arm) «Приведение плеч» (its radio enables
-/// only its edit block, `0x4835b0`…) and «Учет группы соединений» (3 phases
-/// only, `0x482c10`: По последовательностям → «Группа» 0…11 + «Удалить
-/// I0», Цифровой треугольник → {0, 1, 11}, Не учитывать → 0…11 greyed,
-/// `0x483ab0`); «<<» / «Текущее плечо:» / «>>» (greyed at the ends,
-/// `0x4831b0`); the arm's group «Плечо %d» (string 198); «Расчет тока
-/// торможения» — «Полуразность токов» only with 2 arms (else forced to
-/// «Полусумма», `0x482b60`), «Kторм:» {1, 0.5} for Полусумма or Полуразность
-/// with 2 arms (`0x483da0`).
+/// counts; per arm (kept per arm) «Приведення плечей» (its radio enables
+/// only its edit block) and «Врахування групи з'єднань» (3 phases
+/// only: by sequences → «Група» 0…11 + «Видалити
+/// I0», digital delta → {0, 1, 11}, none → 0…11 greyed);
+/// «<<» / «Поточне плече:» / «>>» (greyed at the ends); the arm's group
+/// «Плече N» (`quick-arm`); «Розрахунок гальмівного
+/// струму» — «Піврізниця струмів» only with 2 arms (else forced to
+/// the half-sum), «Kгальм:» {1, 0.5} for the half-sum or half-difference
+/// with 2 arms.
 fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[String]) {
     pg.label(ui, (12, 12, 90, 8), &tr("quick-arms-count"), true, true);
-    // A changed count keeps every slot (`0x482b60` → `0x482a40`).
+    // A changed count keeps every slot.
     let arms: Vec<String> = (2..=ARM_SLOTS).map(|k| k.to_string()).collect();
     crate::dialogs::tab_index(ui, 0);
     if let Some(k) = pg.choice(ui, (108, 10, 42, 30), "q_dif_n", &arms, f.dif_arms.saturating_sub(2), true) {
@@ -968,11 +967,11 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
     let checked = f.dif_methods();
     for (m, r, text) in [(2u8, (18, 45, 60, 10), &tr("quick-by-power")), (3, (18, 58, 93, 10), &tr("quick-by-rated-current")), (0, (150, 45, 119, 10), &tr("quick-by-reduction-ratio")), (1, (150, 58, 141, 10), &tr("quick-by-ct-ratio"))] {
         // The radios have no WS_GROUP, nor has the box drawn before them: they join
-        // the span of «Ic» (539 template).
+        // the span of «Ic» (differential template).
         crate::dialogs::group_continue(ui);
         crate::dialogs::tab_index(ui, 6 + m as u32);
         if m == 0 {
-            // The first radio in the template's order: the group box «Приведение плеч» before it, ↑ stays.
+            // The first radio in the template's order: the group box «Приведення плечей» before it, ↑ stays.
             crate::dialogs::group_static(ui, false, true);
         }
         if pg.radio(ui, r, text, checked.contains(&m), true) {
@@ -1015,7 +1014,7 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
             crate::dialogs::tab_index(ui, 3 + k as u32);
             if k == 2 {
                 // «Ic:» begins the span of the combo box, the reduction radios and «<<» / «>>»: the wrap from
-                // the last of them reaches the label and stays (clone).
+                // the last of them reaches the label and stays.
                 crate::dialogs::group_static(ui, true, three);
             }
             pg.combo(ui, (45, cy, 150, 54), ["q_dia", "q_dib", "q_dic"][k], v, names, k == 0 || three);
@@ -1049,8 +1048,8 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
     pg.label(ui, (13, 327, 36, 8), &tr("quick-i-rated"), true, r == 3);
     crate::dialogs::tab_index(ui, 19);
     pg.edit(ui, (49, 325, 90, 12), "q_inom", &mut arm.inom, r == 3);
-    // Two «Группа:» combos at one place (2127 / 2129), one per method; with
-    // one phase the sequence combo shows, whatever the radio (`0x483ab0`).
+    // Two «Група:» combos at one place, one per method; with
+    // one phase the sequence combo shows, whatever the radio.
     let (groups, value): (&[&str], &mut String) = if three && grp == 2 {
         (&["0", "1", "11"], &mut arm.tri_group)
     } else {
@@ -1077,21 +1076,21 @@ fn differential_page(ui: &mut egui::Ui, pg: &Pg, f: &mut QuickForms, names: &[St
     pg.label(ui, (125, 363, 48, 8), &tr("quick-k-restraint"), true, kt);
     let kts = ["1".to_string(), "0.5".to_string()];
     let kcur = kts.iter().position(|k| *k == f.k_torm).unwrap_or(0);
-    // The «Kторм» combo box has no WS_GROUP: it ends the span of the three radios before it (539 template).
+    // The «Kгальм» combo box has no WS_GROUP: it ends the span of the three radios before it (differential template).
     crate::dialogs::group_continue(ui);
     crate::dialogs::tab_index(ui, 23);
-    // The group box «Расчет тока торможения» lies between the last «Учет группы» radio and this combo box.
+    // The group box «Розрахунок гальмівного струму» lies between the last «Врахування групи» radio and this combo box.
     crate::dialogs::group_static(ui, false, true);
     if let Some(k) = pg.choice(ui, (185, 362, 42, 30), "q_dif_kt", &kts, kcur, kt) {
         f.k_torm = kts[k].clone();
     }
 }
 
-/// The `.set` category of each page (`0x48b690` → vslot 0x1dc), in
+/// The `.set` category of each page, in
 /// [`page_index`] order, then the formula editor's.
 pub const PAGE_KEYS: [&str; 6] = ["SymmetricItemsPage", "NullSequencePage", "InterPhaseResistPage", "PhaseResistPage", "DiffCurrentsPage", "FormulaEditorPage"];
 
-/// Combo load (`0x414780`): a non-empty stored text that the list has
+/// Combo load: a non-empty stored text that the list has
 /// (case-insensitively) selects the first item STARTING with it (the
 /// combo's prefix search); anything else leaves the selection.
 fn load_text(stored: Option<&String>, items: &[String], slot: &mut String) {
@@ -1112,13 +1111,13 @@ fn load_chan(sec: &mut SetNode, key: &str, items: &[String], slot: &mut String) 
     load_text(stored.as_ref(), items, slot);
 }
 
-/// A sentinel is saved as one fixed spelling, the original's text, whatever the interface language (a saved file never
-/// depends on it).
+/// A sentinel is saved as one fixed spelling (`addformula::file_label`, the Russian text older `.set` files carry),
+/// whatever the interface language (a saved file never depends on it).
 fn save_chan(sec: &mut SetNode, key: &str, slot: &str) {
     sec.child_mut(key).set_str("channelName", &fvb_core::addformula::file_label(slot));
 }
 
-/// A saved text back to a list value: a sentinel written in the file spelling (the original's, older files) or as a
+/// A saved text back to a list value: a sentinel written in the file spelling (as older files have it) or as a
 /// label of any language an earlier build wrote becomes its token; a channel name stays.
 fn stored_value(t: &str) -> String {
     let all = [Sentinel::NotCounted, Sentinel::NotUsed, Sentinel::NoChannel];
@@ -1127,7 +1126,7 @@ fn stored_value(t: &str) -> String {
         .map_or_else(|| t.to_string(), |s| s.value().to_string())
 }
 
-/// An edit (`0x4149f0`): only a non-empty stored text is applied.
+/// An edit: only a non-empty stored text is applied.
 fn load_edit(sec: &SetNode, key: &str, slot: &mut String) {
     if let Some(v) = sec.attrs.get(key).filter(|v| !v.is_empty()) {
         slot.clone_from(v);
@@ -1149,9 +1148,8 @@ fn chan_slots(f: &mut QuickForms) -> [&mut String; 8] {
     [&mut f.ia, &mut f.ib, &mut f.ic, &mut f.ua, &mut f.ub, &mut f.uc, &mut f.uab, &mut f.ubc]
 }
 
-/// Page `i`'s load from its `.set` category (vslot 0x1d4: 536 `0x48ce30`,
-/// 537 `0x4897f0`, 538 `0x487f50`, 543 `0x48ac90`, 539 `0x4841c0`), with
-/// the forced radio defaults when none is stored.
+/// Page `i`'s load from its `.set` category, with the forced radio
+/// defaults when none is stored.
 pub fn load_page(i: usize, f: &mut QuickForms, sec: &mut SetNode, items: &[String]) {
     match i {
         0 | 2 => {
@@ -1218,7 +1216,7 @@ pub fn load_page(i: usize, f: &mut QuickForms, sec: &mut SetNode, items: &[Strin
     }
 }
 
-/// Page `i`'s save (vslot 0x1d8, on «Рассчитать» and «Отмена» alike; the
+/// Page `i`'s save (on «Розрахувати» and «Скасувати» alike; the
 /// record is not marked modified): every key, `""` for an empty combo.
 pub fn save_page(i: usize, f: &QuickForms, sec: &mut SetNode) {
     let chans = [&f.ia, &f.ib, &f.ic, &f.ua, &f.ub, &f.uc, &f.uab, &f.ubc];
@@ -1269,8 +1267,8 @@ pub fn save_page(i: usize, f: &QuickForms, sec: &mut SetNode) {
 }
 
 /// An arm's edits in a `Leg_%d` node, by the controls the keys name
-/// (DIALOG 539: R0 Kприв, R1 Kттбаз, R2 Kтт (ТТ), R3 Kтт (мощность), R4 Kтт
-/// (ном. ток), R5 Sном, R6 Iном, X0 Uном).
+/// (R0 Kпр, R1 Kтс.баз, R2 Kтс (CT ratio), R3 Kтс (power), R4 Kтс
+/// (rated current), R5 Sном, R6 Iном, X0 Uном).
 fn leg_edits(a: &mut ArmForm) -> [(&'static str, &mut String); 8] {
     [
         ("R0", &mut a.kpriv),
@@ -1293,23 +1291,23 @@ fn load_radio(sec: &mut SetNode, keys: &[(&str, u8)]) -> u8 {
     keys.iter().find(|(k, _)| load_check(sec, k) == Some(true)).map_or(keys[0].1, |&(_, v)| v)
 }
 
-/// An arm slot as the page's load fills all 24 (`0x4857a0`) from the
-/// controls' initial state: the edits «1.» (`0x411f40`), groups «0», «Удалить
+/// An arm slot as the page's load fills all 24 from the
+/// controls' initial state: the edits «1.», groups «0», «Видалити
 /// I0» on, the current combos preselected by name, case-insensitively
-/// («Ia», «Ib», «Ic», `0x411c70`).
+/// («Ia», «Ib», «Ic»).
 fn initial_arm(items: &[String]) -> ArmForm {
     let named = |want: &str| items.iter().find(|n| n.to_lowercase() == want).cloned().unwrap_or_default();
     ArmForm { currents: [named("ia"), named("ib"), named("ic")], ..Default::default() }
 }
 
-/// 539 (`0x4841c0`): the three option groups (`legOption`,
-/// `groupConnOption`, `brakeCurrOption`; none set → «По мощности», «Не
-/// учитывать»), the counts and Kторм as item texts, every slot set to the
+/// The differential page: the three option groups (`legOption`,
+/// `groupConnOption`, `brakeCurrOption`; none set → «За потужністю», «Не
+/// враховувати»), the counts and Kгальм as item texts, every slot set to the
 /// initial arm, then each `Leg_%d` over its own slot — a missing value
 /// keeps the initial one; the last arm is the one shown.
 fn load_diff(f: &mut QuickForms, sec: &mut SetNode, items: &[String]) {
-    // Each stored key checks its radio on its own (`0x4844a0`); none
-    // checked → «По мощности».
+    // Each stored key checks its radio on its own; none
+    // checked → «За потужністю».
     let opt = sec.child_mut("legOption");
     let on: Vec<u8> = REDUCTION_KEYS.iter().filter(|(k, _)| load_check(opt, k) == Some(true)).map(|&(_, v)| v).collect();
     f.dif_reduction = on.first().copied().unwrap_or(REDUCTION_KEYS[0].1);
@@ -1347,7 +1345,7 @@ fn load_diff(f: &mut QuickForms, sec: &mut SetNode, items: &[String]) {
     f.cur_arm = f.dif_arms - 1;
 }
 
-/// 539's save (`0x484330`): the page's options, the counts, then every
+/// The differential page's save: the page's options, the counts, then every
 /// arm's `Leg_%d` with both group numbers (higher `Leg_` nodes of a former,
 /// larger count stay).
 fn save_diff(f: &QuickForms, sec: &mut SetNode) {
@@ -1381,8 +1379,8 @@ fn save_diff(f: &QuickForms, sec: &mut SetNode) {
     }
 }
 
-/// The form of a generator page: each page keeps its own fields, as the
-/// original's pages do (their own controls and `.set` categories).
+/// The form of a generator page: each page keeps its own fields (its own
+/// controls and `.set` category).
 pub fn page_index(tab: AnalysisTab) -> Option<usize> {
     match tab {
         AnalysisTab::Symmetric => Some(0),
@@ -1394,7 +1392,7 @@ pub fn page_index(tab: AnalysisTab) -> Option<usize> {
     }
 }
 
-/// The sheet's pages in the original's order (AddPage ×6, `0x48b970`): the tab and the key of the page's title.
+/// The sheet's pages in their order (AddPage ×6): the tab and the key of the page's title.
 const PAGES: [(AnalysisTab, &str); 6] = [
     (AnalysisTab::Symmetric, "quick-page-symmetric"),
     (AnalysisTab::Zero, "quick-page-zero"),
@@ -1404,7 +1402,7 @@ const PAGES: [(AnalysisTab, &str); 6] = [
     (AnalysisTab::Formula, "quick-page-formula"),
 ];
 
-/// A page's glyph on its Outlook-bar icon (ours: the original's bitmap 549 is not used).
+/// A page's glyph on its Outlook-bar icon (drawn as text; no bitmap).
 fn page_glyph(tab: AnalysisTab) -> String {
     match tab {
         AnalysisTab::Symmetric => "I₁ I₂".into(),
@@ -1421,12 +1419,11 @@ fn page_titles() -> Vec<String> {
     PAGES.iter().map(|(_, key)| tr(key)).collect()
 }
 
-/// An Outlook-bar page title: Inter at 12 px (the original's bar used Segoe UI 9 pt), centred, wrapped 4 px in from
-/// each side; in Inter all the titles but the short last one take two lines («Дифференциальные токи», «Фазные
-/// сопротивления»).
+/// An Outlook-bar page title: Inter at 12 px, centred, wrapped 4 px in from
+/// each side; in Inter a title wider than that takes two lines.
 fn bar_title(fonts: &egui::epaint::Fonts, title: &str, ink: egui::Color32, width: f32) -> egui::text::LayoutJob {
-    // DrawText breaks between words only, so a word wider than the bar (in Inter at 150 %, «последовательность» and
-    // «Дифференциальные») would be cut at both sides. The bar's titles shrink together, to the one size at which
+    // DrawText breaks between words only, so a word wider than the bar (in Inter at 150 %, the longest ones) would
+    // be cut at both sides. The bar's titles shrink together, to the one size at which
     // the longest word of any of them fits 2 px in from each side (the sizes no longer differ from title to title).
     let mut font = egui::FontId::proportional(crate::dpi::font(12.0));
     let longest = |font: &egui::FontId, title: &str| title.split(' ').map(|w| fonts.layout_no_wrap(w.to_string(), font.clone(), ink).size().x).fold(0.0, f32::max);
@@ -1506,8 +1503,7 @@ mod tests {
         crate::dpi::set(96);
     }
 
-    /// The Outlook bar's titles break between words only, in Inter (a pixel-parity check of the original's Tahoma
-    /// breaks went with the face change): never more than three lines.
+    /// The Outlook bar's titles break between words only, in Inter: never more than three lines.
     #[test]
     fn outlook_titles_wrap_between_words_in_inter() {
         let _iso = crate::i18n::isolate();
@@ -1529,7 +1525,7 @@ mod tests {
         crate::dpi::set(96);
     }
 
-    /// VM: closing the sheet opened on the formula editor writes
+    /// Closing the sheet opened on the formula editor writes
     /// «SymmetricItemsPage» too (the sheet's first page is created).
     #[test]
     fn closing_the_sheet_creates_its_first_page() {
@@ -1543,7 +1539,7 @@ mod tests {
         assert!(sec.child("IA").is_some() && sec.attrs.contains_key("phaseVoltState"));
     }
 
-    /// The `.set` contract of 536: channel combos as `<IA channelName=…>`
+    /// The `.set` contract of the symmetric page: channel combos as `<IA channelName=…>`
     /// children, checks as `%i`; a stored name loads only when the list has
     /// it, and then selects the first item starting with it.
     #[test]
@@ -1569,8 +1565,8 @@ mod tests {
         assert_eq!(f.ua, "Ua");
     }
 
-    /// 539: each `Leg_%d` over its own slot — a missing leg keeps the
-    /// initial arm (`0x4857a0`); the edits by their control's key; the
+    /// The differential page: each `Leg_%d` over its own slot — a missing leg keeps the
+    /// initial arm; the edits by their control's key; the
     /// methods page-wide, two group numbers per arm; the last arm shown.
     #[test]
     fn differential_page_legs_load_over_initial_arms() {
@@ -1586,7 +1582,7 @@ mod tests {
         let mut sec = SetNode::default();
         save_page(4, &f, &mut sec);
         let leg0 = sec.child("Leg_0").unwrap();
-        assert_eq!(leg0.attrs["R0"], "2.5", "R0 = Kприв");
+        assert_eq!(leg0.attrs["R0"], "2.5", "R0 = Kпр");
         assert_eq!((leg0.attrs["seqGroup"].as_str(), leg0.attrs["triangleGroup"].as_str()), ("5", "11"));
         assert_eq!(sec.attrs["legCount"], "2");
         assert!(sec.child("Leg_2").is_none());
@@ -1598,11 +1594,11 @@ mod tests {
         assert_eq!(g.arms[2].currents, ["IA".to_string(), "ib".into(), String::new()], "Leg_2 missing: the initial arm");
         assert_eq!(g.arms[2].kpriv, "1.");
         assert_eq!((g.arms[0].kpriv.as_str(), g.arms[0].seq_group.as_str(), g.arms[0].tri_group.as_str()), ("2.5", "5", "11"));
-        assert_eq!((g.braking, g.dif_group, g.dif_reduction), (2, 2, 2), "no reduction key: «По мощности»");
+        assert_eq!((g.braking, g.dif_group, g.dif_reduction), (2, 2, 2), "no reduction key: «За потужністю»");
     }
 
     /// A saved file never depends on the interface language: a sentinel is written in one fixed spelling (the
-    /// original's), and a set saved in one language loads the same in the other.
+    /// Russian text older files carry), and a set saved in one language loads the same in the other.
     #[test]
     fn a_saved_sentinel_is_the_same_in_every_language() {
         let _g = crate::i18n::isolate();
@@ -1613,7 +1609,7 @@ mod tests {
         save_page(3, &f, &mut uk_set);
         assert!(crate::i18n::set_language("en"));
         save_page(3, &f, &mut en_set);
-        assert_eq!(uk_set.child("3I0n").unwrap().attrs["channelName"], "Не учитывать", "the original's spelling");
+        assert_eq!(uk_set.child("3I0n").unwrap().attrs["channelName"], "Не учитывать", "the file spelling");
         assert_eq!(uk_set.child("3I0n").unwrap().attrs, en_set.child("3I0n").unwrap().attrs, "the same file in both languages");
         for lang in ["en", "uk"] {
             assert!(crate::i18n::set_language(lang));
@@ -1667,9 +1663,9 @@ mod tests {
         assert!(g.channels.iter().all(|(n, t)| !n.contains('\u{1}') && !t.contains('\u{1}')), "{:?}", g.channels);
     }
 
-    /// A `.set` with two method keys (`0x4844a0`): both radios checked,
+    /// A `.set` with two method keys: both radios checked,
     /// the last enabler's block (power, nominal, cast, TT order) editable,
-    /// both reductions emitted in the generation's order (`0x47ff60`).
+    /// both reductions emitted in the generation's order.
     #[test]
     fn two_stored_methods_both_reduce() {
         let mut sec = SetNode::default();
@@ -1690,8 +1686,8 @@ mod tests {
         assert_eq!((o.attrs["byPowerState"].as_str(), o.attrs["byCastCoeffState"].as_str(), o.attrs["byTransCoeffState"].as_str()), ("1", "1", "0"));
     }
 
-    /// 539's generation: the page's methods for every arm, each arm's own
-    /// values and the group number of the chosen method (`0x47ff60`).
+    /// The differential page's generation: the page's methods for every arm, each arm's own
+    /// values and the group number of the chosen method.
     #[test]
     fn differential_methods_are_page_wide() {
         let mut f = QuickForms { dif_reduction: 0, dif_group: 2, ..Default::default() };
@@ -1712,10 +1708,10 @@ mod tests {
         assert!(!all.contains("GrsPosl"), "{all}");
     }
 
-    /// The pages' per-combo test `0x48b8b0` reads the combo's text and compares it with string 191 («Канал
-    /// отсутствует») exactly (case-sensitive `CString::Compare`): only that text is unchosen; «Не учитывать» and any
-    /// other channel name count as chosen. (An empty text cannot occur: a loaded record has an analog channel,
-    /// `0x450bc1`, so no combo is empty; ours treats it as unchosen all the same.) #193
+    /// The pages' per-combo test reads the combo's text and compares it with `Sentinel::NoChannel` («Канал
+    /// відсутній») exactly (case-sensitive): only that text is unchosen; «Не враховувати» and any other channel
+    /// name count as chosen. (An empty text cannot occur: a loaded record has an analog channel, so no combo is
+    /// empty; it is treated as unchosen all the same.) #193
     #[test]
     fn only_the_no_channel_text_is_unchosen() {
         assert!(!chosen(Sentinel::NoChannel.value()));
@@ -1724,12 +1720,12 @@ mod tests {
         assert!(chosen("Ia"));
     }
 
-    /// «Рассчитать» greying of 536 / 538 (`0x48d5a0`, `0x488550`).
+    /// «Розрахувати» greying of the symmetric and phase-phase pages.
     #[test]
     fn calculate_needs_the_pages_channels() {
         let mut f = QuickForms::default();
         assert!(!f.ok_enabled(AnalysisTab::Symmetric), "no channels chosen");
-        assert!(f.ok_enabled(AnalysisTab::Differential), "539 has no check");
+        assert!(f.ok_enabled(AnalysisTab::Differential), "the differential page has no check");
         for (slot, v) in [(&mut f.ia, "Ia"), (&mut f.ic, "Ic"), (&mut f.ua, "Ua"), (&mut f.ub, "Ub"), (&mut f.uc, "Uc")] {
             *slot = v.into();
         }
@@ -1740,12 +1736,12 @@ mod tests {
         assert!(!f.ok_enabled(AnalysisTab::Symmetric), "line voltages not chosen");
         f.voltages_off = true;
         assert!(f.ok_enabled(AnalysisTab::Symmetric), "voltages switched off");
-        assert!(!f.ok_enabled(AnalysisTab::PhasePhase), "538 has no «Отключить»");
+        assert!(!f.ok_enabled(AnalysisTab::PhasePhase), "the phase-phase page has no «Відключити»");
         f.line_voltages = false;
         assert!(f.ok_enabled(AnalysisTab::PhasePhase));
         f.itr.clear();
         assert!(!f.ok_enabled(AnalysisTab::PhasePhase), "Iтр empty");
-        // 537 (`0x48a1f0`): the radio's combos of each live group.
+        // Zero: the radio's combos of each live group.
         let mut z = QuickForms::default();
         for (slot, v) in [(&mut z.ia, "Ia"), (&mut z.ib, "Ib"), (&mut z.ic, "Ic"), (&mut z.ua, "Ua"), (&mut z.ub, "Ub"), (&mut z.uc, "Uc")] {
             *slot = v.into();
@@ -1758,7 +1754,7 @@ mod tests {
         assert!(!z.ok_enabled(AnalysisTab::Zero), "3Uo not chosen");
         z.u3o = "3U0".into();
         assert!(z.ok_enabled(AnalysisTab::Zero));
-        // 543 (`0x48b360`): the active group's edits; a parallel line's own.
+        // Phase: the active group's edits; a parallel line's own.
         assert!(z.ok_enabled(AnalysisTab::Phase), "defaults fill every edit");
         z.x1.clear();
         assert!(!z.ok_enabled(AnalysisTab::Phase));

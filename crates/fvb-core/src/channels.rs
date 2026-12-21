@@ -52,7 +52,7 @@ impl OscChannels {
     }
 
     /// [`OscChannels::new_with`] over analog values the caller already read through the instantaneous accessor
-    /// (`shown[i]` is channel `i` as it returns it: x·k − dc·k, negated for «Инвертировать»,
+    /// (`shown[i]` is channel `i` as it returns it: x·k − dc·k, negated for «Інвертувати»,
     /// #105). Without them the stored values are multiplied by k here, which is `(x − dc)·k` once the
     /// DC is removed and differs from the accessor's order in the last bits.
     pub fn new_shown(osc: &Oscillogram, shown: Option<&[&[f64]]>, extra: &[crate::quick::ComputedChannel], show_primary: bool, corr: Option<FreqCorr<'_>>) -> OscChannels {
@@ -244,7 +244,7 @@ impl Channels for OscChannels {
 /// the instantaneous accessor (and for an ADC code, which both return as is). It reads the channel's converted series
 /// (the stored samples times `k`) and, when primary values are shown
 /// (`show_primary`), multiplies it by secondary / primary (the division is not guarded); then, as the accessor
-/// does, subtracts `dc·k` with «Удалить постоянную» and negates with «Инвертировать». So it
+/// does, subtracts `dc·k` with «Видалити постійну складову» and negates with «Інвертувати». So it
 /// equals the accessor except for primary-stored data shown as primary values, where it is secondary / primary
 /// times the accessor (the formula `coeffpriv:(Ch,1)+Ch` reads the second `Ch` as the secondary value
 /// while primary values are shown, and as the shown value otherwise).

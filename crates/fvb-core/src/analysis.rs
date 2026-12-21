@@ -1,6 +1,6 @@
 //! High-level analysis of a loaded oscillogram: detect the three-phase voltage
 //! and current channels, compute their phasors, symmetric components and the
-//! impedance loci used by the "Быстрый анализ" tabs and the impedance-plane
+//! impedance loci used by the «Швидкий аналіз» tabs and the impedance-plane
 //! overlay.
 
 use crate::comtrade::Oscillogram;
@@ -47,7 +47,7 @@ pub struct Analysis {
     /// Channel indices assigned to current phases (A,B,C).
     pub i_abc: [Option<usize>; 3],
     /// Compute `Ib = −(Ia + Ic)` instead of reading a channel (isolated-neutral
-    /// networks — «Рассчитать Ib по Ia и Iс»).
+    /// networks — «Розрахувати Ib за Ia та Ic»).
     pub calc_ib: bool,
     pub n: usize,
 }
@@ -105,7 +105,7 @@ impl Analysis {
         }
     }
 
-    /// Current phasor for phase B, honouring the «Рассчитать Ib по Ia и Iс» option.
+    /// Current phasor for phase B, honouring the «Розрахувати Ib за Ia та Ic» option.
     fn ib(&self, k: usize) -> Complex64 {
         if self.calc_ib {
             -(self.ph(self.i_abc[0], k) + self.ph(self.i_abc[2], k))

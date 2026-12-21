@@ -20,7 +20,7 @@ pub enum HideKind {
 
 /// The lanes a hide button hid and, for -A / -D, the visibility of its lanes right after the press: the next press
 /// shows exactly the remembered lanes while the visibility is still as the press left it, and every lane of the
-/// kind once something else (the channels dialog, «Скрыть», a formula) changed it.
+/// kind once something else (the channels dialog, «Приховати», a formula) changed it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct HideMemo {
     analog: Option<Remembered>,
@@ -165,8 +165,8 @@ impl Doc {
         self.set_memo(kind, None);
     }
 
-    /// Hide (`true`) or show every lane (`false`) of a button's kind; the old «Показать / Скрыть дискретные» buttons call
-    /// it with a fixed direction (as before: «Показать» shows all, however they were hidden).
+    /// Hide (`true`) or show every lane (`false`) of a button's kind; the old show / hide discrete buttons call
+    /// it with a fixed direction (as before: show shows all, however they were hidden).
     pub fn hide_set(&mut self, kind: HideKind, hide: bool) {
         if kind == HideKind::Unchanged {
             return self.hide_unchanged_set(hide);
@@ -182,7 +182,7 @@ impl Doc {
             let after = self.visibility_of(kind);
             self.set_memo(kind, Some(Remembered { hid, after }));
         } else {
-            // «Показать …»: every lane of the kind, whatever hid it.
+            // Show: every lane of the kind, whatever hid it.
             for k in self.lanes_of(kind) {
                 self.set_lane_visible(k, true);
             }

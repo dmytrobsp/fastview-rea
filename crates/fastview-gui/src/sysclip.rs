@@ -1,11 +1,11 @@
-//! The clipboard that carries «CASTOR Clipboard Data»
-//! (ledger L9.20). On Windows it is the system clipboard under that
-//! registered format (`0x404f5e`, UTF-16 text with a trailing NUL, no other
+//! The clipboard that carries «CASTOR Clipboard Data».
+//! On Windows it is the system clipboard under that
+//! registered format (UTF-16 text with a trailing NUL, no other
 //! format); elsewhere a file in our settings folder stands in for it, so two
 //! instances on one machine can still merge. Tests use the in-memory kind.
 //! Copy also puts a picture (`CF_ENHMETAFILE`, a raster of the view or of
 //! the focused diagram) first; elsewhere the picture goes to the system
-//! clipboard as an image (our extension — the original is Windows-only).
+//! clipboard as an image.
 
 use crate::raster::Canvas;
 use std::cell::RefCell;
@@ -42,7 +42,7 @@ impl SysClip {
     }
 
     /// Empty the clipboard, then set the picture and the text, either of
-    /// which may be absent (`0x45be28`: CF_ENHMETAFILE first, then the XML).
+    /// which may be absent (CF_ENHMETAFILE first, then the XML).
     pub fn put(&self, text: Option<&str>, picture: Option<&Canvas>) -> bool {
         match self {
             SysClip::Memory(m) => {
@@ -82,7 +82,7 @@ impl SysClip {
         }
     }
 
-    /// `IsClipboardFormatAvailable` (Paste CMDUI `0x45bf60`).
+    /// `IsClipboardFormatAvailable` (Paste's enabled state).
     pub fn available(&self) -> bool {
         match self {
             SysClip::Memory(m) => m.borrow().0.is_some(),
@@ -151,8 +151,7 @@ mod win {
 
     /// An enhanced metafile holding the picture as one bitmap record at
     /// (0, 0) — `CreateEnhMetaFileW(NULL, NULL, NULL, NULL)` (screen
-    /// reference, frame from the content) and one BitBlt from a memory DC,
-    /// as the original.
+    /// reference, frame from the content) and one BitBlt from a memory DC.
     ///
     /// # Safety
     /// Calls GDI; the returned handle is owned by the caller.
@@ -170,7 +169,7 @@ mod win {
         info.bmiHeader.biBitCount = 32;
         info.bmiHeader.biCompression = BI_RGB;
         // The picture drawn into a screen-compatible memory DC, then one
-        // BitBlt of it into the metafile (EMR_BITBLT, as `0x45be28`'s).
+        // BitBlt of it into the metafile (EMR_BITBLT).
         let (w, h) = (c.w as i32, c.h as i32);
         let screen = GetDC(std::ptr::null_mut());
         let mem = CreateCompatibleDC(screen);
@@ -258,12 +257,12 @@ mod windows_tests {
         assert!(clip.put(Some("<channels/>"), Some(&picture)), "put");
         // SAFETY: a plain query of the clipboard's formats.
         assert!(unsafe { IsClipboardFormatAvailable(14) } != 0, "CF_ENHMETAFILE present");
-        // Windows synthesises CF_METAFILEPICT (3) from the EMF, as it does for the original's copy.
+        // Windows synthesises CF_METAFILEPICT (3) from the EMF.
         assert!(unsafe { IsClipboardFormatAvailable(3) } != 0, "CF_METAFILEPICT synthesised");
         assert!(clip.available(), "the registered format is present");
         assert_eq!(clip.get().as_deref(), Some("<channels/>"));
         // The metafile's records: header, one EMR_BITBLT (76), EOF — no
-        // EMR_STRETCHDIBITS (81) — as the original's (`0x45be28`).
+        // EMR_STRETCHDIBITS (81).
         let kinds = unsafe {
             use windows_sys::Win32::Graphics::Gdi::GetEnhMetaFileBits;
             use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};

@@ -25,7 +25,7 @@ fn missing_expression_fails_at_evaluation_not_load() {
     assert_eq!(err.text(&|k| format!("<{k}>")), ": <formula-error-syntax>");
 }
 
-/// Value compares are exact and case-sensitive (`CString::Compare`).
+/// Value compares are exact and case-sensitive.
 #[test]
 fn attribute_values_are_case_sensitive() {
     let l = lib(

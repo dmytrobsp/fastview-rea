@@ -1,9 +1,8 @@
-//! «Объединение» in the GUI (ledger L9.15, `docs/original/specs/ui-behaviour.md`
-//! §7.8, §4): 57634 copies the selected channels with their own time base,
-//! 57637 pastes them as *pending* channels (bit 14) shown at the merge offset,
-//! the merge bar (CMergeBar, 70 px) synchronises them by start time, fault
+//! The merge in the GUI: `Command::Copy` copies the selected channels with their own time base,
+//! `Command::Paste` pastes them as *pending* channels (bit 14) shown at the merge offset,
+//! the merge bar (70 px) synchronises them by start time, fault
 //! component or pre-fault mode, a pending lane can be dragged in time, and
-//! «Объединить» resamples everything onto one grid.
+//! «Об’єднати» resamples everything onto one grid.
 
 use crate::app::{App, ChanKey, ChanView, Computed, CopyFocus, Doc, ValueMode};
 use eframe::egui;
@@ -17,14 +16,14 @@ pub struct ClipChan {
     pub pasted: Pasted,
     pub color: egui::Color32,
     pub start: Option<f64>,
-    /// The copied channel's display mode (`primary_mode`, `ch+0x89`): the
-    /// pasted lane reads its values ×k as the channel did (VM: a copied
+    /// The copied channel's display mode (`primary_mode`): the
+    /// pasted lane reads its values ×k as the channel did (a copied
     /// channel with a ratio, primary values shown secondary, pastes at the
     /// shown value, not multiplied by the ratio).
     pub primary_mode: bool,
     /// Its lane's `Computed::seq` once pasted (0 on the clipboard): the
-    /// link between the two, as the original's lane is the channel itself
-    /// (bit 14) — not its name, which «Кодировка» or a rename may make
+    /// link between the two, the lane standing for the pending channel
+    /// (bit 14) — not its name, which «Кодування» or a rename may make
     /// another lane's too.
     pub lane: u64,
 }
@@ -38,7 +37,7 @@ impl ClipChan {
         }
     }
 
-    /// The lane's «*K» icon: the channel's flags and stored values as `0x462b22` tests them.
+    /// The lane's «*K» icon: the channel's flags and stored values as [`crate::lanes::ratio_icon`] tests them.
     pub fn ratio_icon(&self) -> bool {
         match &self.pasted.channel {
             Ok(a) => crate::lanes::ratio_icon(a, self.primary_mode),
@@ -57,16 +56,16 @@ impl ClipChan {
 /// The merge bar's state.
 #[derive(Debug, Clone, Default)]
 pub struct MergeBar {
-    /// 1088: 0 by start time, 1 by the fault component, 2 by the pre-fault mode.
+    /// The method combo: 0 by start time, 1 by the fault component, 2 by the pre-fault mode.
     pub method: u8,
-    /// 1089: a base analog-kind channel (file or formula, `0x479ff0`);
-    /// 1090: a pending analog channel.
+    /// «Канал 1»: a base analog-kind channel (file or formula);
+    /// «Канал 2»: a pending analog channel.
     pub ch1: Option<ChanKey>,
     pub ch2: Option<usize>,
     pub status: String,
     /// The close button as last drawn.
     pub close: Option<egui::Rect>,
-    /// What «Канал 2» last showed: after an undo of the paste the combo keeps its text (clone, #231).
+    /// What «Канал 2» last showed: after an undo of the paste the combo keeps its text (#231).
     pub last2: Option<String>,
     /// The same for «Канал 1».
     pub last1: Option<String>,
@@ -81,24 +80,24 @@ fn from_colorref(v: u32) -> egui::Color32 {
     egui::Color32::from_rgb(v as u8, (v >> 8) as u8, (v >> 16) as u8)
 }
 
-/// The clipboard document of the selected file channels (`0x430af0`,
-/// per channel `0x427f20`).
+/// The clipboard document of the selected file channels (one entry per
+/// channel).
 pub fn clip_record(d: &Doc) -> ClipRecord {
     let s = &d.osc.stamps;
     let n = d.osc.time.len();
-    // `duration_milli_sec` holds microseconds, `%g` (seen on the VM: a
+    // `duration_milli_sec` holds microseconds, `%g` (a
     // record of several seconds writes its duration in exponent form).
     let dur_ms = fvb_core::views::fmt_g((duration(&d.osc.time) * 1e6).round());
     let mut rec = ClipRecord {
         rate: d.osc.rate_r,
         time_multiplier: 1.0,
         times_us: d.osc.time.iter().map(|t| (t * 1e6).round() as i64).collect(),
-        // `0x430bc4`: the record's track, 0 past its end.
+        // The record's track, 0 past its end.
         net_frequency: (0..n).map(|i| d.osc.freq_track.get(i).copied().unwrap_or(0.0)).collect(),
         num_values: fvb_core::views::fmt_g(n as f64),
         station_id: d.osc.station.clone(),
         block_id: d.osc.device.clone(),
-        // The document's title, its extension kept (seen on the VM).
+        // The document's title, its extension kept.
         title: d.title(),
         hdr_file: d.hdr_text(),
         start_time: format!("{}, {}", s.start_date, s.start_time),
@@ -118,7 +117,7 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
                 let (a, v) = (&d.osc.analog[i], &d.chans[i]);
                 rec.channels.push(ClipChannel {
                     dimension: a.unit.clone(),
-                    // `desc2` / `desc3` ← ph / ccbm (`0x427ff4`, `0x428026`).
+                    // `desc2` / `desc3` ← ph / ccbm.
                     desc2: a.phase.clone(),
                     desc3: a.ccbm.clone(),
                     primary_values: a.is_primary,
@@ -129,7 +128,7 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
                     secondary_value: a.secondary,
                     file_primary_value: a.primary,
                     file_secondary_value: a.secondary,
-                    // `ch+0x140` / `ch+0x144` (L9.200): only a set colour.
+                    // Only a set colour.
                     color: v.custom_color.then(|| colorref(v.color)),
                     data: a.samples.clone(),
                     ..common(&a.id)
@@ -152,7 +151,7 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
     rec
 }
 
-/// The pasted channels of a clipboard document (`0x424cb0`): times
+/// The pasted channels of a clipboard document: times
 /// relative to the first, in seconds; past the `times` array (the
 /// `num_values` quirk) a channel's samples continue at 1/rate (inferred).
 fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
@@ -176,7 +175,7 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
                 Ok(fvb_core::comtrade::AnalogChannel {
                     index: 0,
                     id: c.name.clone(),
-                    // ph / ccbm from `desc2` / `desc3` (`0x424f8b`–`0x424fe1`).
+                    // ph / ccbm from `desc2` / `desc3`.
                     phase: c.desc2.clone(),
                     ccbm: c.desc3.clone(),
                     // The clip's values are already in base units.
@@ -189,13 +188,13 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
                     skew: 0.0,
                     primary: c.primary_value,
                     secondary: c.secondary_value,
-                    // Written back as `%g` (VM: a pasted channel saved with
+                    // Written back as `%g` (a pasted channel saved with
                     // short ratio tokens, unlike the record's own padded ones).
                     primary_tok: fvb_core::views::fmt_g(c.primary_value),
                     secondary_tok: fvb_core::views::fmt_g(c.secondary_value),
                     is_primary: c.primary_values,
                     samples: c.data.clone(),
-                    // `0x45ad02` → `0x424cb0` (`0x425002`): net_frequency to ch+0x50.
+                    // The clip's net_frequency becomes the channel's own frequency track.
                     own_freq: net_freq.clone(),
                     own_freq_gen: fvb_core::comtrade::next_freq_gen(),
                     own_rate: 0.0,
@@ -207,8 +206,8 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
 }
 
 /// Is a pasted channel still waiting to be merged (flag bit 14)? Our paste
-/// adds such channels as computed channels marked «объединение», so they stay
-/// pending until «Объединить»; while one is, another paste is refused.
+/// adds such channels as computed channels marked `PENDING`, so they stay
+/// pending until «Об’єднати»; while one is, another paste is refused.
 pub fn has_pending_paste(d: &Doc) -> bool {
     d.computed.iter().any(|c| c.formula == PENDING)
 }
@@ -253,12 +252,12 @@ impl Doc {
         }
     }
 
-    /// The analog-kind records in the original's vector order (L9.188):
+    /// The analog-kind records in the record vector's order:
     /// file channels with a pasted analog lane in front of the one it was
     /// pasted before, then the computed channels in creation order with a
     /// lane pasted before a formula channel in front of it; a lane pasted
     /// with no analog-kind channel selected goes with them at the block's
-    /// end (`doc+0x1d8`, `0x45ad77`–`0x45add1`).
+    /// end.
     pub fn kind0_order(&self) -> Vec<ChanKey> {
         let n = self.osc.analog.len();
         let analog_lane = |j: usize| !self.pending_digital(j);
@@ -298,7 +297,7 @@ impl Doc {
         v
     }
 
-    /// «Канал 1»'s entries (`0x479ff0`): every analog-kind record but the
+    /// «Канал 1»'s entries: every analog-kind record but the
     /// pending ones, in vector order.
     pub fn base_channels(&self) -> Vec<ChanKey> {
         self.kind0_order().into_iter().filter(|&k| !matches!(k, ChanKey::Computed(j) if self.computed[j].formula == PENDING)).collect()
@@ -348,7 +347,7 @@ impl Doc {
     }
 
     /// Move the channels appended after `nb` analog / `nd` digital ones to
-    /// their insertion points `at_a` / `at_d` (`0x42e5c0`), shifting every
+    /// their insertion points `at_a` / `at_d`, shifting every
     /// stored channel index at or after them.
     pub fn move_appended(&mut self, at_a: usize, nb: usize, at_d: usize, nd: usize) {
         self.move_appended_keys(at_a, nb, at_d, nd);
@@ -401,19 +400,19 @@ impl Doc {
 pub const PENDING: &str = "\u{1}merge-pending";
 
 impl App {
-    /// 57634 (`0x45be28` → `0x430af0`): the selected file channels, analog
+    /// `Command::Copy`: the selected file channels, analog
     /// then discrete, with the record's times, rate and header, as the
     /// clipboard document on the system clipboard, after a picture of the
-    /// view (`0x405160`). With a diagram pane focused only that diagram's
-    /// picture lands (the original sets the document after its diagram copy
-    /// has closed the clipboard, so the document is lost); with a property
+    /// view. With a diagram pane focused only that diagram's
+    /// picture lands (the document is not added: the diagram copy has
+    /// already closed the clipboard); with a property
     /// grid focused there is no picture, only the document.
     pub fn copy_channels_for_merge(&mut self) {
         if self.active_doc().is_none() {
             return;
         }
         // A pane window focused (its caption or strip button pressed): its
-        // diagram's picture only, as for a press in it (VM: Copy then holds
+        // diagram's picture only, as for a press in it (Copy then holds
         // a metafile and no document).
         let focus = match self.copy_focus {
             CopyFocus::Pane(u) => self.panes.front(self.docks.members(self.docks.host(u))).map_or(CopyFocus::View, CopyFocus::Diagram),
@@ -425,7 +424,7 @@ impl App {
         };
         if let CopyFocus::Diagram(pane) = focus {
             let picture = self.diagram_picture(pane);
-            // The original says nothing on success (no status line).
+            // Nothing is said on success (no status line).
             if !self.clip.put(None, picture.as_ref()) {
                 self.status = crate::i18n::tr("merge-clip-failed");
             }
@@ -443,11 +442,11 @@ impl App {
         }
     }
 
-    /// 57637 (`0x45ad02`): read the clipboard document, undo snapshot,
+    /// `Command::Paste`: read the clipboard document, undo snapshot,
     /// deselect all, add the channels as pending lanes that
     /// come in selected, each named with « (вст.)» after its own name
-    /// (string 3024, `0x424cb0`; VM) and, while that is taken, "(2)",
-    /// "(3)"… without a space (`0x45b120`),
+    /// (`merge-pasted-name`) and, while that is taken, "(2)",
+    /// "(3)"… without a space,
     /// rewrite the record comment as the merged-record summary and show the
     /// merge bar.
     pub fn paste_channels_for_merge(&mut self) {
@@ -461,7 +460,7 @@ impl App {
         let rev = self.docs[ai].osc.rev_year;
         let clip = clip_chans(&rec, rev);
         let d: &mut Doc = &mut self.docs[ai];
-        // Insertion points, taken before deselecting (`0x45ad77`–`0x45ae64`):
+        // Insertion points, taken before deselecting:
         // the first selected analog-kind record in vector order — a formula
         // channel too — / digital channel, else the end of its block.
         let at_analog = d.kind0_order().into_iter().find(|k| d.selection.contains(k));
@@ -496,8 +495,8 @@ impl App {
             }
             lane.before = if c.pasted.channel.is_ok() { at_analog } else { Some(at_digital) };
             c.lane = lane.seq;
-            // Its raw name (`+0x64`) is the name as shown now, in the record's
-            // code page (VM: pasted while the record shows 866, it reads back
+            // Its raw name is the name as shown now, in the record's
+            // code page (pasted while the record shows 866, it reads back
             // in 1251 as its 866 bytes do — «(вст.)» → «(ўбв.)»); a record
             // read in UTF-8 / KOI8-R keeps it as bytes the way it reads its
             // own (`recdlg::shown_bytes_of`).
@@ -520,13 +519,13 @@ impl App {
         d.hdr_pasted = true;
         d.merge_offset = 0.0;
         d.refresh_pending();
-        // The new channels' caches (`0x4254b9`), flags 0x40e1.
+        // The new channels' caches, flags 0x40e1.
         for j in 0..d.computed.len() {
             if d.computed[j].formula == PENDING {
                 d.reflag_computed(j);
             }
         }
-        // The bar's fill (`0x479ff0`): both channel combos refilled and set
+        // The bar's fill: both channel combos refilled and set
         // to their first entry; the method and the status text untouched.
         let ch1 = d.base_channels().first().copied();
         let ch2 = d.pending.iter().position(|p| p.pasted.channel.is_ok());
@@ -534,7 +533,7 @@ impl App {
         self.merge = Some(MergeBar { ch1, ch2, ..kept });
     }
 
-    /// 1091 «Синхронизация» (`0x47bb90`) by the chosen method; the result
+    /// «Синхронізація» by the chosen method; the result
     /// text goes to the bar.
     fn synchronise(&mut self) {
         let Some(ai) = self.active else { return };
@@ -562,17 +561,17 @@ impl App {
                 let Ok(a2) = &p.pasted.channel else { return };
                 let t0 = d.osc.time.first().copied().unwrap_or(0.0);
                 let t1: Vec<f64> = d.osc.time.iter().map(|t| t - t0).collect();
-                // Samples per period and the cursor in the pasted channel
-                // (`0x47bd43` / `0x47c555`): a pasted channel by its own
-                // rate ÷ 50, the record's by R div trunc(f).
-                // R = rec+0x228 (L9.142).
+                // Samples per period and the cursor in the pasted channel:
+                // a pasted channel by its own
+                // rate ÷ 50, the record's by R div trunc(f), R the record's
+                // integer rate.
                 let rate = d.osc.int_rate_hz();
                 let n1 = merge::period_samples(0.0, rate, d.osc.line_freq);
                 let n2 = merge::period_samples(p.pasted.rate, rate, d.osc.line_freq);
-                // Under the frequency correction both read corrected values
-                // (L9.126): the pasted channel at its own rate, the base
+                // Under the frequency correction both read corrected values:
+                // the pasted channel at its own rate, the base
                 // frequency at its own index. A formula channel reads its
-                // flagged values (`0x47a1b0` → `0x42edf0` by display name).
+                // flagged values (found by display name).
                 let corr = fvb_core::freqcorr::of(&d.osc);
                 let (x1, corr1) = match c1 {
                     ChanKey::Computed(j) => (&d.computed[j].samples[..], d.computed_corr(j).map(|c| fvb_core::freqcorr::FreqCorr { chan: fvb_core::freqcorr::OTHER, ..c })),
@@ -580,7 +579,7 @@ impl App {
                 };
                 let s1 = SyncChan { times: &t1, x: x1, n: n1, corr: corr1 };
                 let corr2 = corr.map(|c| fvb_core::freqcorr::FreqCorr { chan: fvb_core::freqcorr::OTHER, fs: if p.pasted.rate > 0.0 { p.pasted.rate } else { c.fs }, ..c });
-                // The pasted channel through the accessor `0x426020` (no
+                // The pasted channel through the value accessor (no
                 // bit-14 branch: its own samples, DC and invert applied —
                 // the lane's `pending_own`), not the clip's raw values.
                 let own = d.computed.iter().find(|c| c.formula == PENDING && c.seq == p.lane).map(|c| &c.pending_own).filter(|v| !v.is_empty());
@@ -603,8 +602,8 @@ impl App {
                 self.docs[ai].set_merge_offset(offset);
                 crate::i18n::tr(msg.key())
             }
-            // By start time the failure is a box (219, MB_ICONHAND,
-            // `0x47d915`) and the bar's text stays.
+            // By start time the failure is a box (`SyncMsg::NoOverlap`, MB_ICONHAND) and the
+            // bar's text stays.
             Err(SyncMsg::NoOverlap) if bar.method == 0 => {
                 self.dlg.push_alert_icon(crate::i18n::tr(SyncMsg::NoOverlap.key()), crate::dialogs::MsgIcon::Error);
                 return;
@@ -616,24 +615,24 @@ impl App {
         }
     }
 
-    /// 1092 «Объединить» (`0x47d990`): the record and the pending channels
+    /// «Об’єднати»: the record and the pending channels
     /// resampled onto one grid. The undo snapshot is taken after the
-    /// resampling but before the record's rate is set (`0x47e834`), so the
-    /// first Отмена only reverts the rate and a second one the paste. Визиры,
+    /// resampling but before the record's rate is set, so the
+    /// first undo only reverts the rate and a second one the paste. Visors,
     /// comments and the view keep their sample indices; then the modified
     /// mark and the bar hidden.
     pub(crate) fn merge_records(&mut self) {
         let Some(ai) = self.active else { return };
         let d: &mut Doc = &mut self.docs[ai];
-        // «Объединить» with nothing pending runs the whole routine (0x47d990 leaves early only for a record with no
-        // channels): the time grid is rebuilt (the record shortens as after any merge), the batch runs,
-        // the record is marked and the bar is hidden (clone, two runs, #261).
+        // «Об’єднати» with nothing pending runs the whole routine (it leaves early only for a record with
+        // no channels): the time grid is rebuilt (the record shortens as after any merge), the batch runs,
+        // the record is marked and the bar is hidden (#261).
         if d.osc.analog.is_empty() && d.osc.digital.is_empty() {
             return;
         }
-        // Pending channels are read through the accessor too (`0x47e3fb`,
-        // `0x47e6a9`): their flags baked in (k = 1), and kept on the merged
-        // channels below — applied a second time, as in the original.
+        // Pending channels are read through the accessor too: their flags
+        // baked in (k = 1), and kept on the merged channels below — so they
+        // apply a second time (kept so on purpose).
         let lane_of = |p: &ClipChan| d.computed.iter().find(|c| c.formula == PENDING && c.seq == p.lane);
         let pasted: Vec<Pasted> = d
             .pending
@@ -668,7 +667,7 @@ impl App {
         struct Pend {
             flags: Option<(bool, bool, ValueMode)>,
             color: Option<(egui::Color32, bool)>,
-            // The pasted channels' display modes (`primary_mode`, `ch+0x89`).
+            // The pasted channels' display modes (`primary_mode`).
             mode: bool,
             /// Pasted at the block's end or before a formula channel.
             after: Option<(Option<String>, u64)>,
@@ -676,7 +675,7 @@ impl App {
             /// The lane's name as read (its bytes, its alias flag).
             raw: Option<crate::app::RawName>,
             /// The lane's frequency / vector / circle bits (#133): the merged
-            /// channel is the lane's channel and keeps them (clone).
+            /// channel is the lane's channel and keeps them.
             bits: Option<[bool; 3]>,
             /// The lane's place in the computed list (its `ChanKey::Computed`).
             lane: Option<usize>,
@@ -707,15 +706,15 @@ impl App {
             let (a, dg): (Vec<&ClipChan>, Vec<&ClipChan>) = d.pending.iter().partition(|p| p.pasted.channel.is_ok());
             (a.into_iter().map(pend).collect(), dg.into_iter().map(pend).collect())
         };
-        // Every channel is resampled as the accessor reads it (`0x426020`:
+        // Every channel is resampled as the accessor reads it (the
         // ADC code, minus the DC, inverted, ×k, NaN as 0), then divided by
-        // k (`0x47e598`): the flags' transforms are baked into the data
-        // while the flags stay set. Ours' flagged series has the DC and
+        // k: the flags' transforms are baked into the data
+        // while the flags stay set. The flagged series has the DC and
         // the invert but not ×k, so a value comes back as it is; only an
         // ADC-mode code (which the accessor does not scale) ends ÷k. (A
-        // plain ÷k multiplied a channel shown secondary by its ratio —
-        // VM: after a merge such a channel came out multiplied, the shown
-        // value in the original.)
+        // plain ÷k would multiply a channel shown secondary by its ratio:
+        // after a merge such a channel must come out at the value it
+        // showed.)
         let unscale = |i: usize, v: f64| {
             let k = crate::app::display_k(&d.osc.analog[i], d.chans[i].primary);
             if !v.is_finite() {
@@ -730,7 +729,7 @@ impl App {
         for (i, a) in src.analog.iter_mut().enumerate() {
             a.samples = d.flagged.analog[i].samples.iter().map(|&v| unscale(i, v)).collect();
         }
-        // Digital channels are picked through the accessor too (`0x47e6a9`):
+        // Digital channels are picked through the accessor too:
         // an inverted one is baked in, its flag stays.
         for (i, dch) in src.digital.iter_mut().enumerate() {
             if d.dig(i).invert {
@@ -747,8 +746,8 @@ impl App {
             })
             .collect();
         let dig_pads: Vec<bool> = (0..d.osc.digital.len()).map(|i| d.dig(i).invert).collect();
-        // The formula channels present count in R with their own rates
-        // (`0x47db30`), else the record's.
+        // The formula channels present count in R with their own rates,
+        // else the record's.
         let formula_rates: Vec<f64> = d.computed.iter().filter(|c| c.formula != PENDING).map(|c| c.own_rate).collect();
         let merged = merge::merge_with(&src, &pasted, d.merge_offset, &pads, &dig_pads, &formula_rates);
         let old_rate = d.osc.sample_rate;
@@ -762,7 +761,7 @@ impl App {
         };
         let (at_a, at_d) = (anchor(false).unwrap_or(nb).min(nb), anchor(true).unwrap_or(nd).min(nd));
         d.osc = merged;
-        // The formula channels present get the merged rate too (`0x47d990`).
+        // The formula channels present get the merged rate too.
         for c in d.computed.iter_mut().filter(|c| c.formula != PENDING) {
             c.own_rate = d.osc.sample_rate;
         }
@@ -806,8 +805,8 @@ impl App {
                 }
             }
         }
-        // A selected pending lane stays selected as its merged channel (VM:
-        // a pasted channel still highlighted after «Объединить»); the
+        // A selected pending lane stays selected as its merged channel (a
+        // pasted channel still highlighted after «Об’єднати»); the
         // formula channels' keys follow their new places.
         let mut kept = 0;
         let new_at: Vec<Option<usize>> = d
@@ -890,7 +889,7 @@ impl App {
             self.push_batch_alert(ai, m);
         }
         self.merge = None;
-        // MessageBeep(MB_OK) when done (`0x47e910`).
+        // MessageBeep(MB_OK) when done.
         #[cfg(windows)]
         // SAFETY: a plain user32 call with a constant argument.
         unsafe {
@@ -898,8 +897,8 @@ impl App {
         }
     }
 
-    /// The merge bar (CMergeBar, 70 px): method, the two channels,
-    /// «Синхронизация», «Объединить», the status text. Hiding it while
+    /// The merge bar (70 px): method, the two channels,
+    /// «Синхронізація», «Об’єднати», the status text. Hiding it while
     /// channels are pending undoes the paste.
     pub fn merge_bar_ui(&mut self, ui: &mut egui::Ui) {
         let doc_ai = self.active.filter(|&a| a < self.docs.len());
@@ -911,19 +910,19 @@ impl App {
         let Some(mut bar) = self.merge.clone() else { return };
         // The pasted lanes of the active document, if it has any: the combos show them live. Otherwise (the paste
         // undone, another document in front, the pasted-into one closed, none open) the bar stays as it was drawn,
-        // its combos not refilled: the original's bar ignores which document is open and what it holds (clone, #231
+        // its combos not refilled: the bar does not follow which document is open and what it holds (#231
         // and #261: after the paste's undo, with a paste still pending over another document and after the pasted-into
         // document closed). Only its close button and a merge hide it.
         let live = doc_ai.filter(|&a| !self.docs[a].pending.is_empty());
         let (mut sync, mut join) = (false, false);
-        // CMergeBar's fixed layout (`0x479aa0`, `0x479db0`, `0x479e80`): the
-        // method combo 1088 at (110, 10), 170 wide, the channel combos 1089 /
-        // 1090 at (350, 10) / (510, 10), 90 wide; «Синхронизация» (3455)
-        // and «Объединить» (3319), 100 × 23 at W − 220 / W − 110, y 9, W the
+        // The bar's fixed layout: the
+        // method combo at (110, 10), 170 wide, the channel combos
+        // at (350, 10) / (510, 10), 90 wide; «Синхронізація» (`merge-sync`)
+        // and «Об’єднати» (`merge-join`), 100 × 23 at W − 220 / W − 110, y 9, W the
         // width less 20; the labels on the top line of the bar less (15, 14)
         // at x 15 / 290 / 450, the status line at its bottom. A close
         // button (message-bar mode): hiding the bar undoes the paste while
-        // a pasted channel is pending (`0x479960`, 57643). The layout is in
+        // a pasted channel is pending. The layout is in
         // the bar window's coordinates, 4 px above and below the box.
         let r = ui.max_rect().expand2(egui::vec2(0.0, crate::dpi::s(4.0)));
         // The bar's controls in the 9 pt UI font (12 px). At > 100 % the
@@ -938,7 +937,7 @@ impl App {
         let at = |x: f32, y: f32, w: f32, h: f32| egui::Rect::from_min_size(r.min + egui::vec2(s(x), s(y)), egui::vec2(s(w), s(h)));
         let font = egui::FontId::proportional(size);
         let ink = ui.visuals().text_color();
-        // Win32 drop-down lists (VM: the text clipped at the button, no
+        // Win32 drop-down lists (the text clipped at the button, no
         // ellipsis) and push buttons.
         use crate::dialogs::{win_button, win_combo_list_in};
         let methods: Vec<String> = ["merge-method-start", "merge-method-fault", "merge-method-prefault"].iter().map(|k| crate::i18n::tr(k)).collect();
@@ -984,7 +983,7 @@ impl App {
         if on {
             self.focus_other.extend([at(350.0, 10.0, 90.0, 21.0), at(510.0, 10.0, 90.0, 21.0)]);
         }
-        // A bar is no dialog (clone: Tab goes nowhere, a push button takes no
+        // A bar is no dialog (Tab goes nowhere, a push button takes no
         // arrow): a button holding the focus keeps egui from walking it away.
         let lock = |ui: &egui::Ui, b: &egui::Response| {
             if b.has_focus() {
@@ -996,11 +995,10 @@ impl App {
         sync = b.clicked() || sync;
         let b = win_button(ui, at_w(110.0, 9.0, 100.0, 23.0), &crate::i18n::tr("merge-join"), false);
         lock(ui, &b);
-        // Space and Enter on it do nothing (clone, #182): only a click merges. (A later move of the
-        // pointer off the button after a key press merges in the original, unexplained: not modelled.)
+        // Space and Enter on it do nothing (#182): only a click merges.
         join = (b.clicked() && ui.input(|i| i.pointer.any_click())) || join;
         let text = r.shrink2(egui::vec2(s(15.0), s(14.0)));
-        // Each static cut at the control after it (VM, 150 %: «Синхрониза»
+        // Each static cut at the control after it (at 150 %: «Синхроніза»
         // under the larger font).
         for (x, end, t) in [(15.0, 110.0, crate::i18n::tr("merge-sync")), (290.0, 350.0, crate::i18n::tr("merge-channel-1")), (450.0, 510.0, crate::i18n::tr("merge-channel-2"))] {
             let (x, end) = (s(x), s(end));
@@ -1022,7 +1020,7 @@ impl App {
         self.merge_bar_buttons(sync, join);
     }
 
-    /// The bar's «Синхронизация» (1091, `0x449930`) and «Объединить» (1092, `0x449960`): both end in the
+    /// The bar's «Синхронізація» and «Об’єднати»: both end in the
     /// refresh-all whatever the merge did.
     pub(crate) fn merge_bar_buttons(&mut self, sync: bool, join: bool) {
         if sync {
@@ -1080,7 +1078,7 @@ mod tests {
     }
 
     /// #405 (re-review P4): a level / area comment on a pasted lane follows it to the merged record channel it becomes
-    /// at «Объединить» — an analog lane to its analog channel, a digital one to its digital channel, an area across a
+    /// at «Об’єднати» — an analog lane to its analog channel, a digital one to its digital channel, an area across a
     /// record channel and a pasted lane keeps both ends (was: dropped; before that a key past the computed list, a
     /// panic on the next `.set` save).
     #[test]
@@ -1158,7 +1156,7 @@ mod tests {
         assert!(fields.iter().all(|f| f.kind != crate::statusbar::FieldKind::H(0)));
     }
 
-    /// Pending lanes keep their kind (`0x429380` dispatches on `+0x5c`): a
+    /// Pending lanes keep their kind (the lane painter dispatches on it): a
     /// pasted digital channel is a 20 px digital row; the analog one's
     /// range is its own samples'.
     #[test]
@@ -1175,7 +1173,7 @@ mod tests {
         let Ok(a) = &d.pending_of(match lane(false).key { ChanKey::Computed(j) => j, _ => unreachable!() }).unwrap().pasted.channel else { unreachable!() };
         let own = a.samples.iter().copied().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(v), h.max(v)));
         assert_eq!(crate::lanes::row_range(d, lane(false)), own);
-        // The analog one carries its own phasor cache (`0x490120`'s
+        // The analog one carries its own phasor cache (the vector diagram's
         // source), the digital one none.
         let cj = |digital: bool| match lane(digital).key { ChanKey::Computed(j) => &d.computed[j], _ => unreachable!() };
         assert_eq!(cj(false).pending_phasors.len(), a.samples.len());
@@ -1183,7 +1181,7 @@ mod tests {
         assert!(cj(true).pending_phasors.is_empty());
     }
 
-    /// The paste's analog point (`0x45ad77`–`0x45add1`): a selected formula
+    /// The paste's analog point: a selected formula
     /// channel is one — the lane goes in front of it; with nothing
     /// selected after the formula channels.
     #[test]
@@ -1207,7 +1205,7 @@ mod tests {
         assert!(at(ChanKey::Computed(j)) + 1 == at(ChanKey::Computed(0)));
     }
 
-    /// «Коэффициенты трансформации» (`0x47ac80`, `0x47b610`): pasted
+    /// «Коефіцієнти трансформації»: pasted
     /// analog lanes are rows, formula channels are not; a row placed after
     /// a formula channel is appended with empty cells (its vector index is
     /// past the list) and an OK with an edit reads "" for it — k = 0.
@@ -1236,7 +1234,7 @@ mod tests {
         assert_eq!((a.primary, a.secondary), (0.0, 0.0));
     }
 
-    /// «Объединить» moves no record (`0x47d990`): a channel pasted with
+    /// «Об’єднати» moves no record: a channel pasted with
     /// nothing selected stays after the formula channels once merged; one
     /// pasted before a formula channel stays in front of it.
     #[test]
@@ -1261,7 +1259,7 @@ mod tests {
         }
     }
 
-    /// A pasted lane can be renamed in «Каналы» (`0x435ac0`); the paste
+    /// A pasted lane can be renamed in the channel dialog; the paste
     /// keeps its channel and the merge takes the new name.
     #[test]
     fn a_pending_lane_can_be_renamed() {
@@ -1277,7 +1275,7 @@ mod tests {
         assert!(app.active_doc().unwrap().osc.analog.iter().any(|c| c.id == "Новый"));
     }
 
-    /// «Канал 1» (`0x479ff0`): file and formula channels, not pending ones.
+    /// «Канал 1»: file and formula channels, not pending ones.
     #[test]
     fn base_channel_combo_takes_formula_channels() {
         let mut app = demo_app();
@@ -1294,7 +1292,7 @@ mod tests {
         assert_eq!(app.merge.as_ref().unwrap().ch1, Some(ChanKey::Analog(0)));
     }
 
-    /// Paste (57637, `0x45ad02`) does not reach SetModifiedFlag; «Объединить» does (L9.19).
+    /// Paste does not mark the document modified; «Об’єднати» does.
     #[test]
     fn paste_leaves_the_document_unmodified() {
         let mut app = demo_app();
@@ -1319,7 +1317,7 @@ mod tests {
         let d = app.active_doc().unwrap();
         assert_eq!(d.pending.len(), 1);
         let id0 = d.osc.analog[0].id.clone();
-        assert!(d.computed.iter().any(|c| c.formula == PENDING && c.name == format!("{id0} (вст.)")), "« (вст.)» after the name (VM)");
+        assert!(d.computed.iter().any(|c| c.formula == PENDING && c.name == format!("{id0} (вст.)")), "« (вст.)» after the name");
 
         assert!(has_pending_paste(d), "another paste is blocked");
         assert!(app.merge.is_some(), "the merge bar shows");
@@ -1339,7 +1337,7 @@ mod tests {
     }
 
     /// A pasted lane dropped on the frequency and the vector pane keeps
-    /// those bits on the channel «Объединить» makes of it (clone, #133: the
+    /// those bits on the channel «Об’єднати» makes of it (#133: the
     /// merged channel is still drawn on both panes); the circle's never.
     #[test]
     fn a_merged_channel_keeps_its_pasted_lanes_pane_bits() {
@@ -1365,7 +1363,7 @@ mod tests {
         assert_eq!(d.chans.iter().filter(|c| c.on_freq || c.on_vector || c.on_circle).count(), 1, "no other channel gained a bit");
     }
 
-    /// A pasted channel is read in its copied display mode (VM: primary
+    /// A pasted channel is read in its copied display mode (primary
     /// values with a ratio, shown secondary, paste as the source shows them); the
     /// merge writes the file values back.
     #[test]
@@ -1388,20 +1386,20 @@ mod tests {
         let d = app.active_doc().unwrap();
         let merged = d.osc.analog.iter().find(|a| a.id.ends_with("(вст.)")).expect("the merged channel");
         assert!(merged.samples.iter().zip(&src).all(|(m, s)| (m - s).abs() < 1e-6 * s.abs().max(1.0)), "the file values merged");
-        // The copied channel itself stays shown secondary (VM).
+        // The copied channel itself stays shown secondary.
         let i = d.osc.analog.iter().position(|a| !a.id.ends_with("(вст.)") && a.primary == 2380.0).expect("the source");
         let a = &d.osc.analog[i];
         assert_eq!((a.is_primary, a.primary, a.secondary, d.chans[i].primary), (true, 2380.0, 1.0, false), "the source's ratio and mode kept");
         assert!(a.samples.iter().zip(&src).all(|(m, s)| (m - s).abs() < 1e-6 * s.abs().max(1.0)), "the source's file values kept: {} vs {}", a.samples[5], src[5]);
         // The merged channel, now first, keeps the copied mode: the
-        // document stays secondary (VM).
+        // document stays secondary.
         assert!(!d.primary_values(), "the document's mode is its first channel's");
     }
 
-    /// 32852 skips bit 13 only (`0x430340`, `0x430650`): a pasted analog lane
-    /// takes «Отображать в отсчетах АЦП» and then reads its ADC codes; a
+    /// The ADC toggle (`ChanFlag::Adc`) skips bit 13 only: a pasted analog lane
+    /// takes «Відображати у відліках АЦП» and then reads its ADC codes; a
     /// formula channel selected with it is counted but never set, so the
-    /// item is unchecked and a click sets (#42, L9.197).
+    /// item is unchecked and a click sets (#42).
     #[test]
     fn adc_applies_to_pending_lanes() {
         use crate::chansel::ChanFlag;
@@ -1419,17 +1417,17 @@ mod tests {
         let codes: Vec<f64> = d.osc.analog[0].samples.iter().map(|&v| d.osc.analog[0].adc_code(v)).collect();
         assert_eq!(d.computed[j].pending_own, codes, "the lane reads the codes");
         // The readout shows the bare code: no unit in ADC mode, for a pasted
-        // lane and a file channel alike (a clone run; ours had «отсч.»).
+        // lane and a file channel alike (no counts unit).
         let (_, unit, ..) = crate::lanes::lane_stats(d, &ChanKey::Computed(j), 10);
         assert_eq!(unit.text(&crate::i18n::tr), "");
         d.chans[0].adc_counts = true;
         let (_, unit, ..) = crate::lanes::lane_stats(d, &ChanKey::Analog(0), 10);
         assert_eq!(unit.text(&crate::i18n::tr), "");
         d.chans[0].adc_counts = false;
-        // The lane's status icon (`0x462c32`, bit 12 on any analog-kind record).
+        // The lane's status icon (bit 12 on any analog-kind record).
         assert!(crate::lanes::key_icons(d, ChanKey::Computed(j)).contains(&"#"));
         // The unit the eligibility tests read is none in ADC mode: a unit the
-        // vector diagram refuses no longer does (`0x414c30`).
+        // vector diagram refuses no longer does.
         d.computed[j].unit = "Xx".into();
         assert!(d.flag_state(ChanFlag::OnVector).enabled, "ADC mode: no unit to refuse");
         d.computed[j].adc_counts = false;
@@ -1447,7 +1445,7 @@ mod tests {
     }
 
     /// A pasted lane's «*K» tests the copied channel's stored ratio values with its mode, as a lane's
-    /// does (`0x462b22`): equal values other than 1 show it, both 1 do not.
+    /// does: equal values other than 1 show it, both 1 do not.
     #[test]
     fn a_pasted_lanes_ratio_icon_tests_the_stored_values() {
         let mut app = demo_app();
@@ -1471,7 +1469,7 @@ mod tests {
         assert!(!crate::lanes::key_icons(d, ChanKey::Computed(j)).contains(&"*K"), "both 1");
     }
 
-    /// A pending lane's flags (L9.111's residual; `0x428490` with bit 14):
+    /// A pending lane's flags (the recompute's bit-14 branch):
     /// invert / DC over its own samples, shown before the merge; the merge
     /// reads it through the accessor (baked) and the merged channel keeps
     /// the flag — so it shows un-inverted again.
@@ -1501,7 +1499,7 @@ mod tests {
         assert!(dot < 0.0, "the data baked inverted");
     }
 
-    /// «Каналы» lists rows in the record's vector order (L9.188): a pasted
+    /// The channel dialog lists rows in the record's vector order: a pasted
     /// digital channel among the digital rows, after the pair rows; it is
     /// no analog record for the diagrams' lists.
     #[test]
@@ -1522,8 +1520,8 @@ mod tests {
         assert!(!crate::chandlg::rows(d).iter().take(d.osc.analog.len()).any(|&k| k == ChanKey::Computed(j)));
     }
 
-    /// «Синхронизация» by start time with records that do not overlap:
-    /// message 219 in a box with the stop icon (`0x47d915`), the bar's text
+    /// «Синхронізація» by start time with records that do not overlap:
+    /// `SyncMsg::NoOverlap` in a box with the stop icon, the bar's text
     /// unchanged; a second box queues behind it.
     #[test]
     fn no_overlap_is_a_box_and_boxes_queue() {
@@ -1541,7 +1539,7 @@ mod tests {
         assert_eq!(app.dlg.alerts.len(), 2, "queued, not overwritten");
     }
 
-    /// «Синхронизация» by a component with a «Канал 1» / «Канал 2» left from
+    /// «Синхронізація» by a component with a «Канал 1» / «Канал 2» left from
     /// another document: the choice counts as none (#303), no panic.
     #[test]
     fn a_stale_channel_choice_counts_as_none() {
@@ -1577,7 +1575,7 @@ mod tests {
     }
 
     /// A file that does not load: "<file> - <message>" in an MB_OK box
-    /// (the posted exception, `0x475680` → `0x4756e0`).
+    /// (the posted error).
     #[test]
     fn a_failed_open_is_reported_in_a_box() {
         let dir = std::env::temp_dir().join(format!("fv_badopen_{}", std::process::id()));
@@ -1597,7 +1595,7 @@ mod tests {
         let _ = std::fs::remove_dir(&dir);
         assert!(app.docs.is_empty());
         let (msg, icon) = app.dlg.alerts.front().expect("a box");
-        // "<message> - <file>" (`0x42dfe0`).
+        // "<message> - <file>".
         assert!(msg.ends_with(&format!(" - {}", path.display())), "{msg}");
         assert_eq!(*icon, crate::dialogs::MsgIcon::Exclamation);
     }
@@ -1613,8 +1611,8 @@ mod tests {
         app.active_doc_mut().unwrap().main_cursor = 123;
         app.merge_records();
         let d = app.active_doc().unwrap();
-        assert!(d.set.modified, "«Объединить» marks the document modified");
-        assert_eq!(d.main_cursor, 123, "визиры keep their sample index");
+        assert!(d.set.modified, "«Об’єднати» marks the document modified");
+        assert_eq!(d.main_cursor, 123, "visors keep their sample index");
         assert_eq!(d.undo.len(), 2);
         assert_eq!(d.undo[1].osc.sample_rate, rate0, "the snapshot carries the old rate");
         assert_eq!(d.undo[1].osc.analog.len(), n0 + 1, "… and the resampled channels");
@@ -1622,10 +1620,10 @@ mod tests {
         app.active_doc_mut().unwrap().comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Moment { pos: 5 }));
         app.undo();
         let d = app.active_doc().unwrap();
-        assert_eq!((d.osc.analog.len(), d.chans.len()), (n0 + 1, n0 + 1), "first Отмена: still merged");
+        assert_eq!((d.osc.analog.len(), d.chans.len()), (n0 + 1, n0 + 1), "first undo: still merged");
         app.undo();
         let d = app.active_doc().unwrap();
-        assert_eq!((d.osc.analog.len(), d.chans.len()), (n0, n0), "second Отмена: before the paste");
+        assert_eq!((d.osc.analog.len(), d.chans.len()), (n0, n0), "second undo: before the paste");
         assert!(d.pending.is_empty() && d.undo.is_empty() && d.redo.len() == 2);
         assert_eq!(d.comments.len(), 1, "comments are not part of the record");
         // Another document has its own (empty) history.
@@ -1789,7 +1787,7 @@ mod tests {
         assert!(!has_pending_paste(d));
     }
 
-    /// #23: the merge bar's buttons 1091 / 1092 (`0x449930`, `0x449960`) end in the refresh-all.
+    /// #23: the merge bar's buttons «Синхронізація» / «Об’єднати» end in the refresh-all.
     #[test]
     fn the_merge_bars_buttons_end_in_the_refresh_all() {
         for (sync, join) in [(true, false), (false, true)] {
@@ -1842,7 +1840,7 @@ ASCII
         fvb_core::comtrade::parse(&cfg, dat.as_bytes()).unwrap()
     }
 
-    /// #322: after «Объединить» of records at different rates every merged channel carries a frequency vector with a
+    /// #322: after «Об’єднати» of records at different rates every merged channel carries a frequency vector with a
     /// value per sample. The frame's change watch (`track_settings`) renders the settings of the document each frame;
     /// it must not write those vectors out (it did: ~80 ms a frame on a four-second record, for as long as the
     /// window was open), yet a change of a vector must still be seen.

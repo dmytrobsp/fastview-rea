@@ -86,7 +86,7 @@ pub struct AnalogChannel {
     /// assigned. The per-frame change watch of the settings stands it in for the vector's text (#322).
     pub own_freq_gen: u64,
     /// The channel's own sample rate: 0 for a channel of the
-    /// file; «Объединить» gives every channel present the merged
+    /// file; «Об’єднати» gives every channel present the merged
     /// rate R. The rate dialog and the settings load leave it alone.
     pub own_rate: f64,
 }
@@ -133,7 +133,7 @@ pub struct DigitalChannel {
     pub normal: i32,
     pub samples: Vec<bool>,
     /// The channel's own sample rate, as an analog channel's:
-    /// 0 for a file's channel, R after «Объединить».
+    /// 0 for a file's channel, R after «Об’єднати».
     pub own_rate: f64,
 }
 
@@ -179,7 +179,7 @@ pub struct Oscillogram {
     /// block for `.osc` (not read any more, #59), 0 for COMTRADE and after a `.cfg` /
     /// `.cff` Save-As.
     pub trigger_sample: usize,
-    /// «Частота для коррекции расчётных значений»: 0 none,
+    /// «Частота для корекції розрахункових значень»: 0 none,
     /// k the k-th entry of [`crate::freqcorr::candidate_names`].
     pub freq_sel: i32,
     /// Frequency candidates that are not file channels (formula and pasted
@@ -281,7 +281,7 @@ impl Oscillogram {
     }
 }
 
-/// Loading progress shared with the «Загрузка» dialog: the
+/// Loading progress shared with the loading dialog: the
 /// document's position, total and cancel flag,
 /// plain 32-bit counters.
 #[derive(Debug, Default)]
@@ -352,7 +352,7 @@ pub fn load_with(path: impl AsRef<Path>, enc: Encoding) -> Result<Oscillogram, C
     load_progress(path, enc, None)
 }
 
-/// [`load_with`] reporting to the «Загрузка» dialog; a cancel stops the
+/// [`load_with`] reporting to the loading dialog; a cancel stops the
 /// readers at their next poll (the result is then to be discarded).
 pub fn load_progress(path: impl AsRef<Path>, enc: Encoding, prog: Option<&Progress>) -> Result<Oscillogram, ComtradeError> {
     let path = path.as_ref();
@@ -581,7 +581,7 @@ pub struct CffSections {
     pub set: Option<String>,
 }
 
-/// Find `needle` in `hay` at or after `from` (MFC `CString::Find`).
+/// Find `needle` in `hay` at or after `from`.
 fn find_from(hay: &str, needle: &str, from: usize) -> Option<usize> {
     hay.get(from..).and_then(|h| h.find(needle)).map(|i| i + from)
 }
@@ -697,7 +697,7 @@ fn to_cp1251(text: &str) -> Vec<u8> {
         .collect()
 }
 
-/// Error 187 of the `.cff` writer.
+/// The `.cff` writer's revision error.
 #[derive(Debug, thiserror::Error)]
 #[error("the .cff format can only store records of the COMTRADE 2013 standard and newer")]
 pub struct CffRevisionError;
@@ -792,8 +792,8 @@ impl Oscillogram {
     }
 
     /// Rebuild [`Oscillogram::freq_track`] over the current samples
-    /// (after a load, a rate change in «Параметры
-    /// осциллограммы», «Объединить»).
+    /// (after a load, a rate change in «Параметри
+    /// осцилограми», «Об’єднати»).
     pub fn rebuild_freq_track(&mut self) {
         self.freq_track = nominal_track(&self.rate_segs, self.time.len(), self.rate_r, self.line_freq, &self.freq_track);
     }
@@ -1246,7 +1246,7 @@ pub fn stamp_date_text(date: &str, rev_year: i32) -> Option<String> {
     stamp_date(date, rev_year).map(|(y, m, d)| format!("{d:02}/{m:02}/{y:04}"))
 }
 
-/// The «Время:» value of a moment comment, `dt_us` after the
+/// The «Час:» value of a moment comment, `dt_us` after the
 /// first sample. The start date (as [`stamp_date_text`], "" when it does
 /// not parse) + " " + the raw start time is cut at its first `.`; the left
 /// part is parsed as an OLE date (`VarDateFromStr`, user locale — taken as
@@ -1334,7 +1334,7 @@ fn wtof(s: &str) -> f64 {
 /// is shown. Otherwise `d/m/y` and `h:m:s.frac` are parsed (failure → raw
 /// form) and printed `dd.mm.YYYY, HH:MM:SS.` + the fraction as an integer
 /// (`_itow`: its leading zeros are lost) + « (UTC)» or
-/// the local-time mark in the interface language (`tr("record-local-time")`, «Местное время» in Russian).
+/// the local-time mark in the interface language (`tr("record-local-time")`, «Місцевий час» in Ukrainian).
 /// Local time adds the `local_code` offset — `+h`,
 /// `-h`, `+hhmm` written `±<h>h<m>` — to the stamp, unless the code is "0"
 /// or has no single sign.
@@ -1370,7 +1370,7 @@ pub fn format_stamp(date: &str, time: &str, rev_year: i32, local_code: &str, utc
 }
 
 impl Oscillogram {
-    /// «Параметры осциллограммы»' new rate: only
+    /// «Параметри осцилограми»' new rate: only
     /// the integer rate and the nominal track built from it —
     /// the time axis, the rate segments and the first rate stay, so the
     /// ruler does not move; the windows' N follows R.

@@ -20,15 +20,15 @@ pub fn button_tip(ui: &egui::Ui, r: &egui::Response, title: &str, desc: &str) {
 }
 
 /// A toolbar button's tooltip: 18 px under the pointer, kept on the
-/// screen; its title bold or not (VM: the panes' vertical toolbars write
+/// screen; its title bold or not (the panes' vertical toolbars write
 /// it in the regular weight, a dialog's toolbar in bold).
 pub fn pointer_tip(ui: &egui::Ui, r: &egui::Response, img: TipImage, title: &str, desc: &str, bold: bool) {
     pointer_tip_inset(ui, r, img, title, desc, bold, 2.0);
 }
 
 /// [`pointer_tip`] kept `inset` px inside the screen's right edge: a
-/// tooltip the system places (VM) stops 8 px short,
-/// where CMFCToolBar's own placement leaves 2.
+/// tooltip the system places stops 8 px short,
+/// a toolbar button's tip only 2.
 pub fn pointer_tip_inset(ui: &egui::Ui, r: &egui::Response, img: TipImage, title: &str, desc: &str, bold: bool, inset: f32) {
     let at = ui.ctx().pointer_hover_pos().unwrap_or(r.rect.left_bottom()) + Vec2::new(0.0, crate::dpi::s(18.0));
     tip(ui, r, at, img, title, desc, bold, inset);
@@ -62,7 +62,7 @@ fn tip(ui: &egui::Ui, r: &egui::Response, at: Pos2, img: TipImage, title: &str, 
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
         return;
     }
-    // The visible tip's owner, for the auto-hide check (`0x10087a4a`).
+    // The visible tip's owner, for the auto-hide check.
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_tip_anchor"), (r.rect, pass)));
     paint(ctx, at, img, title, desc, bold_title, inset);
 }
@@ -156,8 +156,8 @@ mod tests {
 
     /// #80: the description wraps at the same width at every scale, the
     /// font growing with the system DPI: it never wraps into fewer lines at a
-    /// larger scale (the original's Tahoma gave 2 / 2 / 3 lines, numbers that went
-    /// with the face).
+    /// larger scale (a line count that changes with the scale, 2 / 2 / 3 lines, would
+    /// depend on the face).
     #[test]
     fn descriptions_wrap_at_the_same_width_at_every_scale() {
         let ctx = egui::Context::default();

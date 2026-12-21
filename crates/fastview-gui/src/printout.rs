@@ -1,12 +1,9 @@
-//! Printing (ledger L9.22, spec §7.11, backlog 36), from `OnPreparePrinting`
-//! `0x4053f0`, `OnBeginPrinting` `0x4054b0`, `OnPrint` `0x4057e0` →
-//! `0x405820`, the oscillogram slice `0x405970`, the header `0x405c20`, the
-//! footer `0x406590`, the diagram print `0x441fe0` and page setup
-//! `0x448a90`.
+//! Printing: the print job and its pages (the oscillogram slices, the
+//! header, the footer, the diagram pages) and page setup.
 //!
 //! A job is a queue of pages: the oscillogram cut into `N` slices (when
-//! «Осциллограмма» is ticked), then one page each for the ticked Частотная,
-//! Векторная, Круговая and Дифференциальная diagrams. The oscillogram is
+//! «Осцилограма» is ticked), then one page each for the ticked frequency,
+//! vector, circle and differential diagrams. The oscillogram is
 //! painted as on screen — the current horizontal window, all visible lanes
 //! stacked from the top — fit to the printable width, with a time ruler at
 //! the bottom of every page; each page gets the header above and the footer
@@ -21,17 +18,16 @@ use crate::raster::{self, Canvas, RasterParts};
 use crate::scene::{self, Layer, Scene, Target};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 
-/// Screen resolution the original's sizes are in: LOGPIXELSX / LOGPIXELSY of the screen DC, the
-/// system dpi (96 off Windows; #35: `0x4054fa`, `0x4059f2`, `0x406637`, the diagram page scale
-/// `0x441fe0`).
+/// Screen resolution the print sizes are in: LOGPIXELSX / LOGPIXELSY of the screen DC, the
+/// system dpi (96 off Windows; #35: the oscillogram, header, footer and diagram page scales).
 pub fn screen_dpi() -> f32 {
     crate::dpi::dpi() as f32
 }
 /// The sheet (paper selection is disabled in page setup: PSD_DISABLEPAPER).
 pub const A4_MM: (f32, f32) = (210.0, 297.0);
 
-/// «Print Parameters» (`LoadCustomState` `0x448c00` / `SaveCustomState`
-/// `0x448da0`): margins in 0.01 mm (default 2000 = 20 mm) and the
+/// «Print Parameters» (as `LoadCustomState` / `SaveCustomState` keep
+/// them): margins in 0.01 mm (default 2000 = 20 mm) and the
 /// orientation (1 portrait, 2 landscape).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PageSetup {
@@ -84,7 +80,7 @@ impl PageSetup {
 
     /// Portrait hardware margins (l, t, r, b) as the oriented page sees
     /// them: landscape turns the sheet a quarter counter-clockwise, its
-    /// left the portrait bottom (INFERRED: GDI's landscape PHYSICALOFFSET).
+    /// left the portrait bottom (GDI's landscape PHYSICALOFFSET).
     pub fn oriented_margins(&self, [l, t, r, b]: [f32; 4]) -> [f32; 4] {
         if self.portrait {
             [l, t, r, b]
@@ -136,7 +132,7 @@ impl Device {
         Device { w, h, dpi, sheet_mm: sheet, offset: (l, t) }
     }
 
-    /// The margin rectangle R in device pixels (`0x405820`: margins in
+    /// The margin rectangle R in device pixels (margins in
     /// 0.01 mm inside the printable area).
     pub fn margin_rect(&self, s: &PageSetup) -> Rect {
         let px = |hmm: i32| hmm as f32 / 100.0 / 25.4 * self.dpi;
@@ -158,7 +154,7 @@ impl Device {
     }
 }
 
-/// The diagram pages' scale (`0x441fe0`): ⌊LOGPIXELSY(printer) /
+/// The diagram pages' scale: ⌊LOGPIXELSY(printer) /
 /// LOGPIXELSY(screen)⌋, an integer — 6 at 600 dpi, 1 at 150 dpi.
 pub fn diagram_scale(dpi: f32) -> f32 {
     (dpi / screen_dpi()).floor().max(1.0)
@@ -172,8 +168,8 @@ pub enum PageKind {
     Diagram(PaneId),
 }
 
-/// The pages of a job (`0x4054b0`): the checkboxes are Осциллограмма,
-/// Частотная, Векторная, Круговая, Дифференциальная. A ticked type prints its first diagram, then each of `copies`
+/// The pages of a job: the checkboxes are the oscillogram and the
+/// frequency, vector, circle and differential diagrams. A ticked type prints its first diagram, then each of `copies`
 /// of that type (the shown ones), each on its own page (#156).
 pub fn page_queue(ticks: [bool; 5], osc_pages: usize, copies: &[PaneId]) -> Vec<PageKind> {
     let mut q: Vec<PageKind> = if ticks[0] { (0..osc_pages).map(PageKind::Osc).collect() } else { Vec::new() };
@@ -186,7 +182,7 @@ pub fn page_queue(ticks: [bool; 5], osc_pages: usize, copies: &[PaneId]) -> Vec<
     q
 }
 
-/// The oscillogram's page count (`0x4600b0`): visible lanes packed into
+/// The oscillogram's page count: visible lanes packed into
 /// pages of `p` client px, each keeping `band` (30, or 75 with the
 /// difference band) for its ruler; a lane that reaches the band starts the
 /// next page.
@@ -202,7 +198,7 @@ pub fn osc_page_count(heights: &[f32], band: f32, p: f32) -> usize {
     pages
 }
 
-/// Lane positions on the stacked print image (`0x45fbe0` / `0x462ff0`).
+/// Lane positions on the stacked print image.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Paged {
     /// Top of each lane's waveform and stats; a lane that would reach the
@@ -274,14 +270,14 @@ pub struct Job {
     pub di: usize,
     pub dev: Device,
     /// The resolution the diagram pages take their scale from — the
-    /// printer's (`m_hAttribDC`, `0x442012`), also in the preview.
+    /// printer's (`m_hAttribDC`), also in the preview.
     pub attrib_dpi: f32,
     pub setup: PageSetup,
     pub pages: Vec<PageKind>,
     pub plan: OscPlan,
 }
 
-/// The header's record name (`0x405c20`): the path after its last
+/// The header's record name: the path after its last
 /// separator with exactly four characters cut off the end (the extension
 /// with its dot, whatever its length); empty without a path.
 pub fn header_name(path: Option<&std::path::Path>) -> String {
@@ -290,7 +286,7 @@ pub fn header_name(path: Option<&std::path::Path>) -> String {
     chars[..chars.len().saturating_sub(4)].iter().collect()
 }
 
-/// The footer line (the strings 145–147 of the header and footer are the `print-header-*` keys): the program's own
+/// The footer line (the header's texts are the `print-header-*` keys): the program's own
 /// name, nothing else, in the interface language.
 pub(crate) fn report_line() -> String {
     tr("print-footer")
@@ -333,8 +329,8 @@ pub const PREVIEW_DPI: f32 = 110.0;
 #[cfg_attr(not(windows), allow(dead_code))]
 const MINIATURE_DPI: f32 = PREVIEW_DPI;
 
-/// The header/footer font: Inter, an em of 10 px so a line (1.21 em) is about the 12 px cell the original's Arial
-/// had (`T` below is the line pitch).
+/// The header/footer font: Inter, an em of 10 px so a line (1.21 em) is about a 12 px cell (`T` below is the line
+/// pitch).
 const DECOR_FONT: FontId = FontId::proportional(10.0);
 /// The header/footer line pitch `T` (≈ the cell height of that font).
 const T: f32 = 12.0;
@@ -352,7 +348,7 @@ thread_local! {
 }
 
 impl App {
-    /// The oscillogram plan of document `di` for a device (`0x4054b0`).
+    /// The oscillogram plan of document `di` for a device.
     pub fn osc_plan(&self, di: usize, dev: &Device, setup: &PageSetup) -> OscPlan {
         // A page is laid out at the display scale 100 %, whatever the screen's, and at the screen's channel-area scale,
         // panel width and lane heights unless «Print at 100 %» is on (#395).
@@ -464,7 +460,7 @@ impl App {
     }
 
     /// Page `idx` of the print window's `job` for the print control (#263 §4.3): its vector scene, the document found
-    /// by `serial` (`None`: gone); a job with nothing ticked is one white sheet (as MFC prints one).
+    /// by `serial` (`None`: gone); a job with nothing ticked prints one white sheet.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn window_scene(&mut self, serial: u64, job: &Job, idx: usize) -> Option<Scene> {
         let di = self.docs.iter().position(|d| d.serial == serial)?;
@@ -477,8 +473,8 @@ impl App {
         Some(self.page_scene(&fonts, &j, idx.min(j.pages.len() - 1), false, Target::Vector))
     }
 
-    /// Paint oscillogram slice `slice` of the stacked print image (`0x405970`
-    /// with `Draw` in print mode) on a `client_w` × `page_h` screen (or the band of it from `y_off` down).
+    /// Paint oscillogram slice `slice` of the stacked print image (the view's
+    /// `Draw` in print mode) on a `client_w` × `page_h` screen (or the band of it from `y_off` down).
     fn paint_osc_slice(&self, ctx: &egui::Context, di: usize, plan: &OscPlan, slice: usize, y_off: f32) {
         crate::dpi::with_dpi_zoom(96, plan.zoom, || self.paint_osc_slice_100(ctx, di, plan, slice, y_off))
     }
@@ -495,8 +491,8 @@ impl App {
         let f = doc.xscale.unwrap_or(1.0);
         let (x0, right) = (0.0, plan.client_w);
         let left = x0 + left_w;
-        // The first sample as the view holds it, no clamp of its own (`0x405970` reads none; the bar keeps it in range
-        // on screen). It can lie past the print width's last screenful when the print's client width differs.
+        // The first sample as the view holds it, no clamp of its own (the bar keeps it in range on screen). It can lie
+        // past the print width's last screenful when the print's client width differs.
         let first = doc.first.min(n.saturating_sub(1));
         let band = g::ruler_h() + if doc.diff_band { g::diff_band_h() } else { 0.0 };
         cap_lanes(&mut rows, band, plan.page_h);
@@ -537,8 +533,8 @@ impl App {
         let tops: Vec<f32> = paged.tops.iter().map(|t| t + dy).collect();
         let ranges: Vec<(f64, f64)> = rows.iter().map(|r| lanes::row_range(doc, r)).collect();
         let vranges: Vec<(f64, f64)> = rows.iter().zip(&ranges).map(|(r, &rg)| lanes::visor_window(doc, r, rg)).collect();
-        // Horizontal визиры: the screen Draw `0x45f950` calls `0x493110` in
-        // print as well (lines and the out-of-view labels).
+        // Horizontal visors: the screen's drawing of them runs in print as
+        // well (lines and the out-of-view labels).
         let ys = [0, 1].map(|j| {
             let hv = &doc.hviz[j];
             let y = hv.chan.filter(|_| !hv.value.is_nan()).and_then(|ch| rows.iter().position(|r| r.has(ch))).map(|li| lanes::hviz_y(doc.hviz[j].value, tops[li], rows[li].h, vranges[li].0, vranges[li].1));
@@ -563,7 +559,7 @@ impl App {
         crate::comments::paint(&pp, &doc.comments, doc.comment_hot, &cgeo);
     }
 
-    /// The header (`0x405c20`) and footer (`0x406590`) of page `idx` of the
+    /// The header and footer of page `idx` of the
     /// job, painted around the margin rectangle `r` (screen px).
     fn paint_decor(&self, ctx: &egui::Context, job: &Job, r: Rect, idx: usize) {
         let d = &self.docs[job.di];
@@ -579,10 +575,9 @@ impl App {
         let t = &d.osc.time;
         let dur = t.last().copied().unwrap_or(0.0) - t.first().copied().unwrap_or(0.0);
         let s = &d.osc.stamps;
-        // Three single-line DrawTexts, each clipped to its own 0.9T rect. The original measures T on the first
-        // printed page and in its preview from the printer DC's stock font (the «A» before it selects its Arial,
-        // `0x405ce1`); the print window has no printer DC to measure, so ours keeps the fixed pitch on every page
-        // (IMPROVEMENTS.md).
+        // Three single-line DrawTexts, each clipped to its own 0.9T rect. T is a fixed pitch on every page: the
+        // print window has no printer DC to measure a font on, and a fixed pitch keeps the print and its preview
+        // the same.
         let line = |i: f32| p.with_clip_rect(Rect::from_min_max(Pos2::new(x, logo_top + i * 0.9 * T), Pos2::new(r.right(), logo_top + (i + 1.0) * 0.9 * T)));
         lanes::bold_text(&line(0.0), Pos2::new(x, logo_top), &tr_args("print-header-name", &[("name", stem.as_str().into())]), DECOR_FONT, black);
         let line2 = tr_args("print-header-times", &[("date", s.start_date.as_str().into()), ("time", s.start_time.as_str().into()), ("duration", fvb_core::views::fmt_g(dur).into())]);
@@ -593,7 +588,7 @@ impl App {
         // right), then
         // the report line centred.
         if count > 1 {
-            // At R's right edge (VM).
+            // At R's right edge.
             p.text(Pos2::new(r.right(), r.bottom() + T), Align2::RIGHT_TOP, cur.to_string(), DECOR_FONT, black);
         }
         let width = |s: &str| ctx.fonts(|f| f.layout_no_wrap(s.to_string(), DECOR_FONT, black).size().x);
@@ -611,8 +606,7 @@ impl App {
     }
 
     /// The job's pages as one vector PDF (design of #263, §2.5): each page's scene on the vector target walked into the
-    /// writer and dropped, so only one page's shapes live at a time. A job with nothing ticked is one empty sheet (as MFC
-    /// prints one).
+    /// writer and dropped, so only one page's shapes live at a time. A job with nothing ticked is one empty sheet.
     #[cfg_attr(windows, allow(dead_code))]
     pub fn job_pdf(&mut self, fonts: &egui::FontDefinitions, job: &Job) -> Result<Vec<u8>, String> {
         let all: Vec<usize> = (0..job.pages.len()).collect();
@@ -657,13 +651,12 @@ impl App {
         let decor = |app: &App| raster::capture(page_scr, k, 1.0, fonts, |ctx| app.paint_decor(ctx, job, r_scr, idx));
         let (rw, rh) = (rdev.width().max(1.0) as usize, rdev.height().max(1.0) as usize);
         match job.pages[idx] {
-            // A margin rectangle with no width or height has no slice (the original's bitmap of R is empty).
+            // A margin rectangle with no width or height has no slice (an empty R holds no picture).
             PageKind::Osc(_) if rdev.width() < 1.0 || rdev.height() < 1.0 => scene.layers.push(decor(self)),
             PageKind::Osc(slice) => {
                 scene.layers.push(decor(self));
                 scene.layers.push(scene::flat(flat.as_ref(), size, vec![egui::Shape::rect_filled(Rect::from_min_size(rdev.min, Vec2::new(rw as f32, rh as f32)), 0.0, Color32::WHITE)]));
-                // The slice at `ppp` px a point. (The original's real print draws it into a memory bitmap of about 136
-                // px an inch stretched onto R, `0x405970`; ours prints it as vector, IMPROVEMENTS.md.)
+                // The slice at `ppp` px a point, printed as vector (sharp at any printer resolution).
                 let ppp = rw as f32 / plan.client_w;
                 let size_pt = Vec2::new(plan.client_w, plan.page_h);
                 // Shrunk below a pixel a point (the preview): drawn at about a pixel a point and shrunk keeping ink.
@@ -678,7 +671,7 @@ impl App {
                 scene.layers.push(scene::flat(flat.as_ref(), size, frame_shapes(rdev, size)));
             }
             PageKind::Diagram(pane) => {
-                // `0x441fe0`: the painter at the integer scale ⌊printer dpi /
+                // The painter at the integer scale ⌊printer dpi /
                 // screen dpi⌋ into all of R, with its print branches.
                 // The preview takes the printer's scale too (its attribute DC
                 // is the printer): the page laid out as on paper, then shown
@@ -689,11 +682,10 @@ impl App {
                 let size_r = Vec2::new(rw as f32, rh as f32) * to_printer / s;
                 let kd = s / to_printer;
                 // The vector and frequency pages paint into the page DC with no
-                // clip (nothing in `0x441fe0`, `0x490360` or `0x46f5a0` sets
-                // one): on a real print what runs past R — the vector legend
-                // that does not fit (it starts at the page's own 6s, `0x490d4b`)
-                // or the frequency separators — lands on the sheet (clone,
-                // #191). So the layer is the whole sheet with R at `o`.
+                // clip (their painters set none): on a real print what runs past
+                // R — the vector legend that does not fit (it starts at the
+                // page's own 6s) or the frequency separators — lands on the
+                // sheet (#191). So the layer is the whole sheet with R at `o`.
                 let sheet = page.filter(|_| matches!(pane.kind, Pane::Vector | Pane::Frequency));
                 // The diagram is painted before the header and footer: the decor stays over it outside R (it paints
                 // nothing inside), R is the diagram's.
@@ -714,7 +706,7 @@ impl App {
                 // At s = 1 the circle / differential painter's screen branch
                 // also paints its 5 px splitter strip after RestoreDC: a
                 // PatBlt at the DC's (0, 0), as wide as the live window
-                // (`0x438110`, a solid brush: `theme::SPLITTER`).
+                // (a solid brush: `theme::SPLITTER`).
                 if s == 1.0 && matches!(pane.kind, Pane::Circle | Pane::Differential) {
                     let live = self.pane_canvas.iter().find(|(p, _)| *p == pane).map_or(0.0, |(_, r)| r.width());
                     let (r, g, b, _) = crate::theme::SPLITTER.to_tuple();
@@ -745,11 +737,11 @@ impl App {
         Some(self.preview_canvas(&fonts, &job, 0, true, [want[0].max(1), want[1].max(1)]))
     }
 
-    /// A diagram page (`0x441fe0`): the pane's own painter into R, at the
+    /// A diagram page: the pane's own painter into R, at the
     /// printer/screen scale.
-    /// Copy's picture of the oscillogram view (`0x405160`): the screen
+    /// Copy's picture of the oscillogram view: the screen
     /// painter over the view's client rect (no scroll bars, no popups) at
-    /// the screen's resolution — what the original blits into its EMF.
+    /// the screen's resolution — what Copy blits into its EMF.
     pub fn view_picture(&mut self) -> Option<Canvas> {
         let (full, client) = self.view_rects?;
         let fonts = self.print.fonts.clone();
@@ -763,7 +755,7 @@ impl App {
         Some(crop(&img, (client.width() * ppp).round() as usize, (client.height() * ppp).round() as usize))
     }
 
-    /// Copy's picture of a diagram (`0x441e60`): its window (the canvas,
+    /// Copy's picture of a diagram: its window (the canvas,
     /// no toolbar or property grid) as last drawn, at the screen's
     /// resolution.
     pub fn diagram_picture(&mut self, pane: PaneId) -> Option<Canvas> {
@@ -806,7 +798,7 @@ impl App {
         // press on the merge bar's combo box or buttons or the tab list's
         // button gives that window the focus (no untitled child: copy takes
         // the view's picture and the document); on a document's tab, the
-        // view's (clone).
+        // view's.
         if slid.is_none() && !popup && on_float.is_none() {
             if self.focus_other.iter().any(|r| r.contains(p)) {
                 self.copy_focus = CopyFocus::Other;
@@ -840,7 +832,7 @@ impl App {
     }
 
     /// A press on the ribbon or the status bar takes no
-    /// focus in the original (clone, #186): a frame control that held the
+    /// focus (#186): a frame control that held the
     /// keyboard (the merge bar's combo or buttons, the ▾) keeps it, so its keys
     /// still reach it; egui drops the focus of a widget at any press elsewhere.
     pub fn keep_key_focus(&mut self, ctx: &egui::Context) {
@@ -852,8 +844,8 @@ impl App {
         let appeared = now.iter().any(|l| !self.fg_prev.contains(l));
         self.fg_prev = now;
         let Some(owner) = self.key_owner else { return };
-        // Called after the dialogs of this frame are drawn. A modal dialog takes the keyboard (DoModal;
-        // the view gets it back on close): the frame control behind it lets go of it, whatever opened the
+        // Called after the dialogs of this frame are drawn. A modal dialog takes the keyboard (the
+        // view gets it back on close): the frame control behind it lets go of it, whatever opened the
         // dialog.
         // The frame control's own list (the merge combos', the ▾'s) is not a menu of the ribbon's.
         let own_list = self.doc_list_open || ["merge_method", "merge_ch1", "merge_ch2"].iter().any(|n| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(*n).with("open"))).unwrap_or(false));
@@ -913,7 +905,7 @@ fn crop(c: &Canvas, w: usize, h: usize) -> Canvas {
     out
 }
 
-/// The 1-device-px black frame around R (`0x405970`, Rectangle with the null brush) on a page of `size` px, as shapes
+/// The 1-device-px black frame around R (GDI's Rectangle with the null brush) on a page of `size` px, as shapes
 /// in device px: four filled rectangles one pixel thick (a stroked rectangle came out a pixel off the one GDI draws
 /// in a test, so the edges are placed as pixels).
 fn frame_shapes(r: Rect, size: (usize, usize)) -> Vec<egui::Shape> {
@@ -1103,7 +1095,7 @@ pub mod printmath {
         (0..count).filter(|&i| ranges.iter().any(|&(a, b)| (a.min(b) as usize..=a.max(b) as usize).contains(&(i + 1)))).collect()
     }
 
-    /// Why a typed page range is refused (the text the «Сохранить в PDF…» dialog shows).
+    /// Why a typed page range is refused (the text the «Зберегти у PDF…» dialog shows).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum RangeError {
         Empty,
@@ -1216,7 +1208,7 @@ pub mod printmath {
             assert_eq!(page_list(&[(1, 3)], 0), Vec::<usize>::new());
         }
 
-        /// The typed page range (the «Сохранить в PDF…» dialog's): ranges and single pages, either separator, spaces
+        /// The typed page range (the «Зберегти у PDF…» dialog's): ranges and single pages, either separator, spaces
         /// ignored; the empty, malformed, zero, reversed and past-the-end texts refused with their reason.
         #[test]
         fn a_typed_page_range_is_read_or_refused() {
@@ -1512,7 +1504,7 @@ mod tests {
         assert_eq!(dev.margin_rect(&PageSetup::default()), Rect::from_min_max(Pos2::new(76.0, 76.0), Pos2::new(718.0, 1047.0)));
     }
 
-    /// `0x438110`: a circle page printed at s = 1 carries the live
+    /// A circle page printed at s = 1 carries the live
     /// window's 5 px splitter strip at the page origin; at s ≥ 2 none.
     #[test]
     fn a_circle_page_at_scale_one_carries_the_splitter_strip() {
@@ -1565,8 +1557,8 @@ mod tests {
         (c, [colour.r(), colour.g(), colour.b()], diagram_scale(job.attrib_dpi) as usize)
     }
 
-    /// #158 (clone): a frequency bar with no height (a bin of 1e-11 of the largest) prints as one line of
-    /// the pen's width centred on its edge (the original: GDI's `Rectangle` at `0x470488`), not as the
+    /// #158: a frequency bar with no height (a bin of 1e-11 of the largest) prints as one line of
+    /// the pen's width centred on its edge (as GDI's `Rectangle` draws it), not as the
     /// outline's edges inside the box (all of it above the baseline).
     #[test]
     fn a_frequency_bar_with_no_height_prints_one_pen_wide_line() {
@@ -1586,17 +1578,17 @@ mod tests {
         let (lo, hi) = (*tall.first().expect("the fundamental's bar"), *tall.last().unwrap());
         let thin: Vec<usize> = (0..c.w).filter(|&x| x < lo || x > hi).map(|x| runs[x]).filter(|&r| r > 0).collect();
         assert!(!thin.is_empty(), "the flat bars are drawn");
-        // The pen is `s` wide, centred on the bar's edge, and the baseline (`s / 2` wide) covers its middle (the
-        // original on a clone at 600 dpi: two rows of colour above the baseline, three of baseline, one below, #238;
+        // The pen is `s` wide, centred on the bar's edge, and the baseline (`s / 2` wide) covers its middle (GDI
+        // at 600 dpi: two rows of colour above the baseline, three of baseline, one below, #238;
         // with this test's page offset, one above and two below: never more than `s / 2` in one run).
         assert!(thin.iter().all(|&r| r <= s / 2), "a flat bar is the pen's width centred on its edge, the baseline over its middle: {:?}", thin.iter().max());
     }
 
-    /// #238 (clone): on a real print the frequency page tiles by the live pane's aspect, and a bar with no height
+    /// #238: on a real print the frequency page tiles by the live pane's aspect, and a bar with no height
     /// then comes out one row tall. GDI's `Rectangle` strokes the path from `top` to `bottom - 1`, so that box is
-    /// the same flat line, centred on its top row: the pen's `s` rows, the baseline over the middle (clone, 600 dpi:
-    /// two rows of colour above the baseline, three of baseline, one below; ours had drawn the outline of the box,
-    /// twelve rows). Every non-background row counts, not only the exact colour.
+    /// the same flat line, centred on its top row: the pen's `s` rows, the baseline over the middle (GDI at 600 dpi:
+    /// two rows of colour above the baseline, three of baseline, one below; an earlier version drew the outline of
+    /// the box, twelve rows). Every non-background row counts, not only the exact colour.
     #[test]
     fn a_frequency_bar_one_row_tall_prints_the_same_pen_wide_line() {
         let (c, want, s) = tiny_harmonics_page_in(600.0, Some((568.0, 130.0)));
@@ -1626,7 +1618,7 @@ mod tests {
             let rows: Vec<usize> = (lo..=hi).collect();
             assert_eq!(ink.len(), s, "every non-background row is one of the pen's {s}, column {x}");
             assert_eq!(rows.len(), s, "a flat bar's colour and baseline cover the pen's {s} rows, column {x}: {lo}..{hi}");
-            // The baseline (s / 2 rows) sits in the pen's middle: two rows of colour above it, one below (clone).
+            // The baseline (s / 2 rows) sits in the pen's middle: two rows of colour above it, one below.
             assert_eq!((base[0] - lo, hi - base[base.len() - 1]), (2, 1), "colour above and below the baseline, column {x}");
             checked += 1;
         }
@@ -1634,7 +1626,7 @@ mod tests {
     }
 
     /// #158 on the screen (s = 1: a printer under 192 dpi, the 1-pixel pen): a bar with no height draws
-    /// nothing in the original; the channel's colour is only in the tall bar and the legend's swatch.
+    /// nothing; the channel's colour is only in the tall bar and the legend's swatch.
     #[test]
     fn a_frequency_bar_with_no_height_draws_nothing_at_scale_one() {
         let (c, want, s) = tiny_harmonics_page(150.0);
@@ -1676,8 +1668,8 @@ mod tests {
         blobs
     }
 
-    /// #191 (clone): on a real print a vector legend that does not fit starts at the page's `6·s`, left of R
-    /// (the painter gets R in page coordinates: `0x490d4b`); in the preview, whose bitmap starts at R, and
+    /// #191: on a real print a vector legend that does not fit starts at the page's `6·s`, left of R
+    /// (the painter gets R in page coordinates); in the preview, whose bitmap starts at R, and
     /// when it fits (centred in R) the start is R's.
     #[test]
     fn the_vector_legend_that_does_not_fit_starts_at_the_pages_origin_in_a_print() {
@@ -1718,9 +1710,9 @@ mod tests {
         assert!((x as i64 - (r.min.x as i64 + 6 * s as i64)).abs() <= 2, "the preview starts at R + 6·s: {x}");
     }
 
-    /// #191 (clone): the vector page's painter sets no clip, so on a real print the legend that does not fit
+    /// #191: the vector page's painter sets no clip, so on a real print the legend that does not fit
     /// runs past R onto the sheet; the preview's bitmap is R, which cuts it. The table's start, when it does not
-    /// fit, is R's left + m on paper too (`0x4908d1`–`0x490a1b` add the rect's left).
+    /// fit, is R's left + m on paper too (the painter adds the rect's left).
     #[test]
     fn nothing_clips_the_vector_page_to_r_on_a_real_print() {
         let mut app = App::new();
@@ -1861,9 +1853,9 @@ mod hviz_tests {
     use super::*;
     use crate::app::Command;
 
-    /// A shown ГВ prints on its lane (`0x45f950` → `0x493110` in print too).
+    /// A shown ГВ prints on its lane (the screen's drawing runs in print too).
     /// #304: the printed slice starts at the view's first sample as it is; no clamp to the last screenful the print
-    /// width allows (the original's print path has none). A first sample past that screenful prints from there.
+    /// width allows. A first sample past that screenful prints from there.
     #[test]
     fn the_printed_slice_starts_at_the_views_first_sample_unclamped() {
         let page = |from_end: usize| {
@@ -2072,7 +2064,7 @@ mod dump {
         assert!(plain == page(true), "the page is the same with the panel width set and a drag under way");
     }
 
-    /// #257: the oscillogram's print plan scales by the view's client width (`GetClientRect`, `0x4054b0` / `0x405970`),
+    /// #257: the oscillogram's print plan scales by the view's client width (`GetClientRect`),
     /// which leaves out the vertical scroll bar, not by the whole view's width.
     #[test]
     fn the_print_plan_reads_the_client_width_without_the_vertical_bar() {
@@ -2155,7 +2147,7 @@ mod dump {
     }
 
     /// #35: the page scale and the printed ratio divide by the system dpi, the screen DC's
-    /// LOGPIXELSX / Y (`0x441fe0`, `0x4054fa`): at 125 % (120 dpi) a 600 dpi printer gives scale 5
+    /// LOGPIXELSX / Y: at 125 % (120 dpi) a 600 dpi printer gives scale 5
     /// and a plane cell of 120 printer pixels, a 192 dpi one scale 1 (the screen look); the
     /// oscillogram page does not follow it (`Device::k` is printer dpi / 96).
     #[test]
@@ -2256,7 +2248,7 @@ mod dump {
             let mut canvas = raster::render(page_scr, k, Some(fonts), |ctx| this.paint_decor(ctx, job, r_scr, idx));
             let (rw, rh) = (rdev.width().max(1.0) as usize, rdev.height().max(1.0) as usize);
             match job.pages[idx] {
-                // A margin rectangle with no width or height has no slice (the original's bitmap of R is empty).
+                // A margin rectangle with no width or height has no slice (an empty R holds no picture).
                 PageKind::Osc(_) if rdev.width() < 1.0 || rdev.height() < 1.0 => {}
                 PageKind::Osc(slice) => {
                     let ppp = rw as f32 / plan.client_w;
@@ -2275,7 +2267,7 @@ mod dump {
                     legacy_frame(&mut canvas, rdev);
                 }
                 PageKind::Diagram(pane) => {
-                    // `0x441fe0`: the painter at the integer scale ⌊printer dpi /
+                    // The painter at the integer scale ⌊printer dpi /
                     // screen dpi⌋ into all of R, with its print branches.
                     // The preview takes the printer's scale too (its attribute DC
                     // is the printer): the page laid out as on paper, then shown
@@ -2286,11 +2278,10 @@ mod dump {
                     let size = Vec2::new(rw as f32, rh as f32) * to_printer / s;
                     let kd = s / to_printer;
                     // The vector and frequency pages paint into the page DC with no
-                    // clip (nothing in `0x441fe0`, `0x490360` or `0x46f5a0` sets
-                    // one): on a real print what runs past R — the vector legend
-                    // that does not fit (it starts at the page's own 6s, `0x490d4b`)
-                    // or the frequency separators — lands on the sheet (clone,
-                    // #191). So the page image is the whole sheet with R at `o`.
+                    // clip (their painters set none): on a real print what runs past
+                    // R — the vector legend that does not fit (it starts at the
+                    // page's own 6s) or the frequency separators — lands on the
+                    // sheet (#191). So the page image is the whole sheet with R at `o`.
                     let sheet = page.filter(|_| matches!(pane.kind, Pane::Vector | Pane::Frequency));
                     if let Some(o) = sheet {
                         let whole = Vec2::new(dev.w as f32, dev.h as f32) * to_printer / s;
@@ -2316,7 +2307,7 @@ mod dump {
                     // At s = 1 the circle / differential painter's screen branch
                     // also paints its 5 px splitter strip after RestoreDC: a
                     // PatBlt at the DC's (0, 0), as wide as the live window
-                    // (`0x438110`, a solid brush: `theme::SPLITTER`).
+                    // (a solid brush: `theme::SPLITTER`).
                     if s == 1.0 && matches!(pane.kind, Pane::Circle | Pane::Differential) {
                         let live = self.pane_canvas.iter().find(|(p, _)| *p == pane).map_or(0.0, |(_, r)| r.width());
                         let (r, g, b, _) = crate::theme::SPLITTER.to_tuple();
@@ -2493,7 +2484,7 @@ mod dump {
         assert!(app.page_scene(&fonts, &job, 0, false, Target::Raster).fonts.is_empty());
     }
 
-    /// A margin rectangle with no width or height has no slice, white R or frame (the original's bitmap of R is empty).
+    /// A margin rectangle with no width or height has no slice, white R or frame (an empty R holds no picture).
     #[test]
     fn a_page_with_an_empty_margin_rectangle_is_the_decor_alone() {
         let fonts = egui::FontDefinitions::default();

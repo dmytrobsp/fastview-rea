@@ -1,8 +1,8 @@
-//! The channel drag's move-drop cursor. The original's drag is an OLE one and
-//! its drop targets answer "move": OLE shows its own cursor for that, an
-//! arrow with a small box under it (clone: the cursor over the view
-//! and the diagrams during a drag is a system-made one, not a stock IDC_
-//! shape; over the ribbon it is the stock "no" one). winit's cursor set has
+//! The channel drag's move-drop cursor. A Windows OLE drag whose drop targets
+//! answer "move" shows OLE's own cursor for that, an arrow with a small box
+//! under it (over the view and the diagrams during a drag it is a system-made
+//! one, not a stock IDC_ shape; over the ribbon it is the stock "no" one), and
+//! the channel drag shows the same. winit's cursor set has
 //! no such shape, so on Windows the main window's WM_SETCURSOR is answered
 //! with a cursor made here while a move drop is shown (#157); elsewhere the
 //! plain arrow stays the nearest.

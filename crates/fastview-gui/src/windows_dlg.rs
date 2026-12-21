@@ -1,10 +1,6 @@
-//! MFC's «Окна» dialog (`CMFCWindowsManagerDialog`, template 16927 of
-//! mfc120rus): the main frame calls `EnableWindowsDialog(131, 132
-//! «&Окна...», always, no help)` (`0x47296b`), but MFC adds that item to a
-//! «Window» menu only, and the tabs' ▾ list shows none (VM, L9.220) — so
-//! nothing opens it; kept as read, rendered by the harness. Read in the carved mfc120u (L9.64): OnInitDialog
-//! `0x101aa7c7`, the list fill `0x101aaafc`, the selection `0x101aaa4e`, the
-//! button states `0x101aa897` and the handlers of its message map.
+//! The «Вікна» dialog: its list, its selection, its button states and their
+//! handlers. No menu item opens it, and the tabs' ▾ list shows none — so nothing
+//! in the program opens it; it is kept for the render harness.
 
 use crate::app::App;
 use crate::i18n::tr;
@@ -17,13 +13,13 @@ use std::collections::BTreeSet;
 pub struct WindowsDlg {
     pub sel: BTreeSet<u64>,
     anchor: Option<u64>,
-    /// «Закрыть окна» under way: the windows still to close, in order.
+    /// «Закрити вікна» under way: the windows still to close, in order.
     pub closing: Vec<u64>,
     /// Refill and reselect once the closing is done.
     pub(crate) refresh: bool,
 }
 
-/// The enabled buttons for `n` selected windows (`0x101aa897`); every
+/// The enabled buttons for `n` selected windows; every
 /// window of ours can be closed and saved.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Buttons {
@@ -63,8 +59,8 @@ fn click(dlg: &mut WindowsDlg, rows: &[u64], at: u64, ctrl: bool, shift: bool) {
 }
 
 impl App {
-    // Not reachable from the original's UI (VM, L9.220: MFC adds «Окна...»
-    // to a «Window» menu only); kept for the render harness.
+    // Not reachable from the program's UI (no menu item opens it); kept for
+    // the render harness.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn open_windows_dialog(&mut self) {
         let mut dlg = WindowsDlg::default();
@@ -72,12 +68,12 @@ impl App {
         self.windows_dlg = Some(dlg);
     }
 
-    /// `0x101aaa4e`: everything deselected, then the active window.
+    /// Everything deselected, then the active window.
     fn select_active_window(&self, dlg: &mut WindowsDlg) {
         dlg.sel = self.active.and_then(|a| self.docs.get(a)).map(|d| d.serial).into_iter().collect();
     }
 
-    /// `0x101aa5aa`: the documents of `serials` saved one after another; then the list is
+    /// The documents of `serials` saved one after another; then the list is
     /// refilled and the active one selected.
     fn save_serials_then(&mut self, ctx: &egui::Context, mut serials: Vec<u64>) {
         while !serials.is_empty() {
@@ -110,8 +106,8 @@ impl App {
 
     pub fn windows_dialog(&mut self, ctx: &egui::Context) {
         let Some(mut dlg) = self.windows_dlg.take() else { return };
-        // `0x101aa666`: WM_CLOSE to each selected window, the last row
-        // first; each runs its own save question, «Отмена» keeps that one
+        // A close request to each selected window, the last row
+        // first; each runs its own save question, «Скасувати» keeps that one
         // and the next follows.
         if self.setfile.prompt.is_none() && !self.sysdlg_busy() {
             while !dlg.closing.is_empty() {
@@ -171,7 +167,7 @@ impl App {
                                     if r.clicked() {
                                         click(&mut dlg, &order, *s, ctrl, shift);
                                     }
-                                    // LBN_DBLCLK → Активировать.
+                                    // LBN_DBLCLK → «Активувати».
                                     if r.double_clicked() {
                                         dlg.sel = [*s].into();
                                         activate = true;
@@ -187,7 +183,7 @@ impl App {
                         done |= button(ui, true, &tr("btn-ok"));
                         save |= button(ui, b.save, &tr("windows-save"));
                         close |= button(ui, b.close, &tr("windows-close"));
-                        // The MDI arrangements: kept enabled as read, but our
+                        // The MDI arrangements: kept enabled, but our
                         // tabbed view has nothing to arrange.
                         button(ui, b.arrange, &tr("windows-cascade"));
                         button(ui, b.arrange, &tr("windows-horizontal"));
@@ -196,14 +192,14 @@ impl App {
                     });
                 });
             });
-        // Активировать is the default button.
+        // «Активувати» is the default button.
         if ctx.input(|i| i.key_pressed(egui::Key::Enter)) && b.activate && self.setfile.prompt.is_none() {
             activate = true;
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && self.setfile.prompt.is_none() {
             open = false;
         }
-        // `0x101aa495`: the one selected window becomes active, the dialog
+        // The one selected window becomes active, the dialog
         // ends (IDOK).
         if activate && dlg.sel.len() == 1 {
             if let Some(i) = dlg.sel.first().and_then(|&s| self.doc_by_serial(s)) {
@@ -211,7 +207,7 @@ impl App {
             }
             return;
         }
-        // `0x101aa5aa`: each selected window's document saved, in list
+        // Each selected window's document saved, in list
         // order; then the list is refilled and the active one selected.
         if save {
             // Each one saved in turn (a Save As waits for its dialog,
@@ -239,7 +235,7 @@ mod tests {
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.windows_dialog(ctx));
     }
 
-    /// «Закрыть окна» closes the selected windows one by one (a modified
+    /// «Закрити вікна» closes the selected windows one by one (a modified
     /// one asks first and waits for the answer), then the active one is
     /// selected; opening selects the active window.
     #[test]

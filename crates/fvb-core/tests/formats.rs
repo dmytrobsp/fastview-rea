@@ -67,7 +67,7 @@ fn ascii_data_writes_minus_zero_as_zero() {
     assert!(text.starts_with("1,0, 0, -71, 71, 0, -1, 1, 0\r\n"));
 }
 
-/// Only COMTRADE'13+ records can be written as `.cff` (error 187).
+/// Only COMTRADE'13+ records can be written as `.cff`.
 #[test]
 fn cff_needs_revision_2013() {
     let osc = demo();
@@ -121,7 +121,7 @@ fn temp_record(tag: &str, cfg: &str, dat: &[u8]) -> std::path::PathBuf {
     dir.join("rec.cfg")
 }
 
-/// The «Загрузка» counters (the loading dialog): total
+/// The loading dialog's counters: total
 /// 5·S; ASCII position = bytes consumed (the parse fills 20 %), BINARY
 /// `T − remaining` (100 % already), binary32 no total (0 % throughout);
 /// then ⌊T/(N·C)⌋ per sample of every analog channel, added by the build of the document's derived arrays

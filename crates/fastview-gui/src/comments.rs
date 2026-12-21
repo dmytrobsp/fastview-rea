@@ -1,18 +1,17 @@
-//! Review elements of an oscillogram («Рецензирование осциллограммы», ledger
-//! L9.6, `docs/original/specs/ui-behaviour.md` §5): moments, level lines and areas,
-//! each with a text, a lock and a "text hidden" flag. Placement is a one-shot
-//! ribbon tool (155 / 156 / 157, `0x43eb40`), dragging moves the grabbed part
-//! (`0x43efa0`), painting follows `0x43f630` and the info box `0x43df90`.
+//! Review elements of an oscillogram (the review comments): moments,
+//! level lines and areas, each with a text, a lock and a "text hidden" flag.
+//! Placement is a one-shot ribbon tool (`Command::CommentMode`), dragging moves the
+//! grabbed part; [`paint`] draws them and the selected one's info box.
 
 use crate::app::{App, ChanKey};
 use crate::i18n::{tr, tr_args};
 use crate::dpi::zs;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2};
 
-/// The three kinds (type() slot 1: 1 moment, 2 level, 3 area).
+/// The three kinds (numbered 1 moment, 2 level, 3 area).
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommentKind {
-    /// A moment of time (визир) at a sample.
+    /// A moment of time (a visor) at a sample.
     Moment { pos: usize },
     /// A level line on a channel (placed on analog lanes; a `.set` may put
     /// it on a digital one): a value in its units over a sample range.
@@ -21,7 +20,7 @@ pub enum CommentKind {
     Area { chan_from: ChanKey, chan_to: ChanKey, from: usize, to: usize },
     /// A `.set` element naming a channel the record does not have: kept in
     /// its place in the list and written back, never drawn nor hit (the
-    /// reader `0x43fcf0` appends every item; the painters find no channel).
+    /// reader appends every item; the painters find no channel).
     Kept(Box<fvb_core::recset::CommentRec>),
 }
 
@@ -30,13 +29,13 @@ pub enum CommentKind {
 pub struct Comment {
     pub kind: CommentKind,
     pub text: String,
-    /// «Зафиксировать» (33039): a locked element does not move.
+    /// «Зафіксувати …» (`kmenu-lock`): a locked element does not move.
     pub locked: bool,
-    /// «Скрыть комментарий» (33041): the text is hidden, the mark stays.
+    /// «Приховати коментар» (`kmenu-hide`): the text is hidden, the mark stays.
     pub hidden: bool,
 }
 
-/// Drag parts (`doc+0x85c`): 1 the "to" end while creating, 2 the moment /
+/// Drag parts: 1 the "to" end while creating, 2 the moment /
 /// left end / left edge, 3 the right end / right edge, 4 a level line's body;
 /// 0 = hit but nothing to drag (an area's top or bottom edge).
 pub type Part = u8;
@@ -80,7 +79,7 @@ impl Comment {
         }
     }
 
-    /// Release after creating (`0x43ef50`): `from ≤ to`.
+    /// Release after creating: `from ≤ to`.
     pub fn normalise(&mut self) {
         match &mut self.kind {
             CommentKind::Level { from, to, .. } | CommentKind::Area { from, to, .. } if *from > *to => std::mem::swap(from, to),
@@ -88,8 +87,8 @@ impl Comment {
         }
     }
 
-    /// Move part `part` to `sample` / the lane under the pointer
-    /// (`0x43efa0`). `lane` is the lane under the pointer and, when it is
+    /// Move part `part` to `sample` / the lane under the pointer.
+    /// `lane` is the lane under the pointer and, when it is
     /// the level line's own channel, the value there.
     pub fn drag(&mut self, part: Part, sample: usize, lane: Option<(ChanKey, Option<f64>)>) {
         if self.locked && part != 1 {
@@ -101,8 +100,8 @@ impl Comment {
                 1 | 3 => *to = sample,
                 2 => *from = sample,
                 // The body moves onto the analog-kind lane under the pointer
-                // (a value is given only there), taking its value there
-                // (`0x43f46e`, `0x4716d0`); over a digital lane or none
+                // (a value is given only there), taking its value there;
+                // over a digital lane or none
                 // nothing changes.
                 4 => {
                     if let Some((k, Some(v))) = lane {
@@ -126,10 +125,10 @@ impl Comment {
         }
     }
 
-    /// Slot 9 — the info box text and the level / area label: the text,
-    /// a blank line, then «Уровень: %.2f» (`0x470f30`), «Длительность:» of
-    /// |Δt| (`0x403fa0`) or, for a moment (`0x47a4e0`), «Время:» with the
-    /// absolute time and «От начала ОСЦ:» — the whole text empty when the
+    /// The info box text and the level / area label: the text,
+    /// a blank line, then «Рівень: %.2f», «Тривалість:» of
+    /// |Δt| or, for a moment, «Час:» with the
+    /// absolute time and «Від початку ОСЦ:» — the whole text empty when the
     /// record's start stamp does not parse. `us(k)`: sample k's time in µs
     /// from the first sample; `abs`: [`fvb_core::comtrade::moment_time_text`].
     pub fn info(&self, us: &dyn Fn(usize) -> i64, abs: &dyn Fn(i64) -> Option<String>) -> String {
@@ -158,7 +157,7 @@ pub struct Geo<'a> {
     pub lane: &'a dyn Fn(ChanKey) -> Option<(f32, f32)>,
     /// A level line's place on its channel's lane.
     pub value_y: &'a dyn Fn(ChanKey, f64) -> Option<crate::oscgeom::LevelY>,
-    /// Top of the plot and the bottom of the визир lines.
+    /// Top of the plot and the bottom of the visor lines.
     pub top: f32,
     pub v_bottom: f32,
     /// Sample k's time in µs from the first sample and a moment's absolute
@@ -212,11 +211,10 @@ pub fn hit(c: &Comment, pos: Pos2, geo: &Geo) -> Option<Part> {
     }
 }
 
-/// A small speech-bubble mark (the original draws a bitmap).
+/// A small speech-bubble mark.
 fn bubble(p: &egui::Painter, at: Pos2, _color: Color32) {
-    // The original's is an image (ImageList_Draw, `0x471263`): a pale
-    // yellow speech bubble, grey rim, three text lines, the tail at the
-    // lower left (VM) — ours drawn after it.
+    // A pale yellow speech bubble, grey rim, three text lines, the tail at
+    // the lower left.
     let body = Rect::from_min_size(at, Vec2::new(zs(18.0), zs(13.0)));
     let rim = Color32::from_gray(120);
     p.add(Shape::convex_polygon(
@@ -234,8 +232,8 @@ fn bubble(p: &egui::Painter, at: Pos2, _color: Color32) {
 }
 
 /// Paint every element, then the selected one (`hover`, the element under
-/// the pointer) once more on top with its info box — as `0x43f630` does, so
-/// a selected area's translucent fill is laid twice.
+/// the pointer) once more on top with its info box, so a selected area's
+/// translucent fill is laid twice.
 pub fn paint(p: &egui::Painter, comments: &[Comment], hover: Option<usize>, geo: &Geo) {
     let font = FontId::proportional(crate::dpi::zfont(11.0));
     for (i, c) in comments.iter().enumerate() {
@@ -267,16 +265,16 @@ fn draw(p: &egui::Painter, c: &Comment, sel: bool, geo: &Geo, font: &FontId) -> 
             let y = ly.draw;
             let (x1, x2) = ((geo.x_of)(from.min(to) as f64), (geo.x_of)(from.max(to) as f64));
             p.hline(x1..=x2, y, Stroke::new(zs(3.0), col));
-            // The ends: dots about 10 px across (VM).
+            // The ends: dots about 10 px across.
             for x in [x1, x2] {
                 p.circle(Pos2::new(x, y), zs(4.0), Color32::from_rgb(255, 0, 0), Stroke::new(crate::oscgeom::line_w(), col));
             }
             bubble(p, Pos2::new(x2 + zs(10.0), y - zs(9.0)), col);
             if !c.hidden {
-                // `0x471020`: slot 9's text with its CR / LF turned into
+                // The info text with its CR / LF turned into
                 // spaces — one line — on an opaque white background,
-                // clipped to (x1 + 5, y + 5)–(x2 − 5, y + 20) (VM: «уровень
-                // Уровень: 0.30» under the line's left end).
+                // clipped to (x1 + 5, y + 5)–(x2 − 5, y + 20) (e.g. «рівень
+                // Рівень: 0.30» under the line's left end).
                 let label = c.info(geo.us, geo.abs).replace(['\n', '\r'], " ");
                 let clip = Rect::from_min_max(Pos2::new(x1 + zs(5.0), y + zs(5.0)), Pos2::new(x2 - zs(5.0), y + zs(20.0)));
                 let g = p.layout_no_wrap(label, font.clone(), TEXT);
@@ -285,7 +283,7 @@ fn draw(p: &egui::Painter, c: &Comment, sel: bool, geo: &Geo, font: &FontId) -> 
                 pc.rect_filled(Rect::from_min_size(at, g.size()), 0.0, Color32::WHITE);
                 pc.galley(at, g, TEXT);
             }
-            // The info box hangs at the unsnapped y (`0x471430`).
+            // The info box hangs at the unsnapped y.
             Pos2::new(x2 + zs(3.0), ly.hit?)
         }
         CommentKind::Area { chan_from, chan_to, from, to } => {
@@ -301,7 +299,7 @@ fn draw(p: &egui::Painter, c: &Comment, sel: bool, geo: &Geo, font: &FontId) -> 
     Some(right_top)
 }
 
-/// State of the comment text dialog (DIALOG 332 in item mode).
+/// State of the comment text dialog (in its item mode).
 #[derive(Debug, Clone)]
 pub struct CommentEdit {
     pub idx: usize,
@@ -309,7 +307,7 @@ pub struct CommentEdit {
 }
 
 impl App {
-    /// «Комментарии к диаграмме»: the element's text; OK sets it.
+    /// «Коментарі до діаграми»: the element's text; OK sets it.
     pub fn comment_window(&mut self, ctx: &egui::Context) {
         let Some(mut ed) = self.comment_edit.take() else { return };
         let mut open = true;
@@ -323,7 +321,7 @@ impl App {
                 done = crate::dialogs::comment_dialog_body(ui, egui::Id::new("fv_comment_text"), &mut ed.text);
             });
         match done {
-            // `0x43f4f0`: the text set and the document modified on every OK.
+            // The text set and the document modified on every OK.
             Some(true) => {
                 if let Some(d) = self.active_doc_mut() {
                     if let Some(c) = d.comments.get_mut(ed.idx) {

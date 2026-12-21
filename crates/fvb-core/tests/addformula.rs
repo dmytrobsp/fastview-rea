@@ -1,4 +1,4 @@
-//! The formula dialog's templates (DIALOG 359, `fvb_core::addformula`): every
+//! The formula dialog's templates (`fvb_core::addformula`): every
 //! leaf's formula, built from its form's initial state, evaluates on a real
 //! record as a computed channel.
 
