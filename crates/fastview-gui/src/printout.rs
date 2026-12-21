@@ -504,7 +504,7 @@ impl App {
         painter.rect_filled(image, 0.0, Color32::WHITE);
         // Flat white like the screen: no alternating background, no selected highlight.
         for (li, r) in rows.iter().enumerate() {
-            lp.hline(x0..=right, dy + paged.tops[li] + r.h - 1.0, Stroke::new(1.0f32, crate::theme::LINE));
+            lp.hline(x0..=right, dy + paged.tops[li] + r.h - 1.0, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
         }
         let grid_bottom = dy + total - g::ruler_h();
         if self.show_grid {
@@ -1760,6 +1760,10 @@ mod tests {
         app.dispatch(Command::Demo);
         app.docs[0].chans[0].invert = true;
         app.docs[0].chans[0].name_color = Some(Color32::from_rgb(9, 8, 7));
+        // Names in several formats (#453): the picture shows them on paper.
+        app.docs[0].chans[1].name_style = crate::app::NameStyle { bold: true, italic: false, underline: true };
+        app.docs[0].chans[2].name_style = crate::app::NameStyle { bold: false, italic: true, underline: false };
+        app.docs[0].chans[3].name_style = crate::app::NameStyle { bold: true, italic: true, underline: true };
         app.docs[0].selection = [crate::app::ChanKey::Analog(0), crate::app::ChanKey::Digital(0)].into_iter().collect();
         let setup = PageSetup::default();
         let dev = Device::sheet(&setup, 96.0);
@@ -2871,10 +2875,12 @@ mod dump {
             let pic = app.view_picture().expect("the view was drawn");
             let h0 = lanes::lane_layout(&app.docs[0], app.y_analog)[0].h;
             crate::dpi::set_zoom(1.0);
-            // Plot column well right of the panel: the LINE-coloured rows are the lane separators.
+            // Plot column well right of the panel: the LANE_BORDER-coloured rows are the lane separators.
             let x = pic.w - 40;
-            let line = crate::theme::LINE;
-            let rows: Vec<usize> = (0..pic.h).filter(|&y| pic.px[y * pic.w + x] == [line.r(), line.g(), line.b()]).collect();
+            let line = crate::theme::LANE_BORDER;
+            // The raster rounds a non-grey colour by one step at times (125 / 126 for 0x7D).
+            let near = |p: [u8; 3]| p.iter().zip([line.r(), line.g(), line.b()]).all(|(&a, b)| a.abs_diff(b) <= 1);
+            let rows: Vec<usize> = (0..pic.h).filter(|&y| near(pic.px[y * pic.w + x])).collect();
             (rows, h0)
         };
         let (a, h_a) = sep_rows(1.0);
@@ -3007,9 +3013,9 @@ mod dump {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app_fonts());
         let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, 0, 0.0));
-        // The lane separators (full-width LINE hairlines) of the whole stacked image, top to bottom.
+        // The lane separators (full-width LANE_BORDER hairlines) of the whole stacked image, top to bottom.
         let mut seps: Vec<f32> = out.shapes.iter().filter_map(|s| match &s.shape {
-            egui::Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::LINE) && points[0].y == points[1].y && points[0].x == 0.0 && points[1].x == plan.client_w => Some(points[0].y),
+            egui::Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::LANE_BORDER) && points[0].y == points[1].y && points[0].x == 0.0 && points[1].x == plan.client_w => Some(points[0].y),
             _ => None,
         }).collect();
         seps.dedup();

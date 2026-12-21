@@ -2,7 +2,7 @@
 //! каналів», `ChannelsDlg`) and `Command::Coefficients` («Коефіцієнти
 //! трансформації», `CoefDlg`).
 
-use crate::app::{App, ChanKey, Doc};
+use crate::app::{App, ChanKey, Doc, NamePart};
 use crate::i18n::tr;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use std::collections::BTreeSet;
@@ -11,8 +11,13 @@ use std::collections::BTreeSet;
 // The channel display dialog («Відображення каналів»)
 // ---------------------------------------------------------------------------
 
-/// Columns of the channel grid: 0 the name, 1–5 image columns.
-pub const COLS: usize = 6;
+/// Columns of the channel grid: 0 the name, 1–5 image columns, 6–8 the name's format (bold, italic, underline; #453).
+pub const COLS: usize = 9;
+
+/// The name-format part a column switches (6 bold, 7 italic, 8 underline).
+pub fn format_part(col: usize) -> Option<NamePart> {
+    col.checked_sub(6).and_then(|i| NamePart::ALL.get(i)).copied()
+}
 
 /// The message of a name already taken (the key of its text; show it through `tr`).
 pub const MSG_NAME_TAKEN: &str = "chan-name-taken";
@@ -215,6 +220,8 @@ pub fn cell(doc: &Doc, key: ChanKey, col: usize) -> Option<bool> {
         (ChanKey::Analog(i), 4) if circle_unit_ok(unit.as_deref().unwrap_or("")) => Some(doc.chans[i].on_circle),
         // Not for a channel pending a merge (bit 14; click and paint alike).
         (ChanKey::Computed(j), 4) if circle_unit_ok(unit.as_deref().unwrap_or("")) && !pending(doc, j) => Some(doc.computed[j].on_circle),
+        // The name's format: every channel row.
+        (_, 6..=8) => format_part(col).map(|p| doc.name_style_of(key).get(p)),
         _ => None,
     }
 }
@@ -263,6 +270,11 @@ pub fn set_cell(doc: &mut Doc, key: ChanKey, col: usize, v: bool) {
         (ChanKey::Computed(j), 3) => doc.computed[j].on_vector = v,
         (ChanKey::Analog(i), 4) => doc.chans[i].on_circle = v,
         (ChanKey::Computed(j), 4) => doc.computed[j].on_circle = v,
+        (_, 6..=8) => {
+            if let Some(p) = format_part(col) {
+                doc.set_name_part(key, p, v);
+            }
+        }
         _ => {}
     }
 }
@@ -271,6 +283,18 @@ pub fn set_cell(doc: &mut Doc, key: ChanKey, col: usize, v: bool) {
 pub fn toggle_cell(doc: &mut Doc, key: ChanKey, col: usize) {
     if let Some(v) = cell(doc, key, col) {
         set_cell(doc, key, col, !v);
+    }
+}
+
+/// Run a change of the names' format as one undo step: the record before it goes on the undo stack when the change
+/// changed any channel's format (#453).
+pub fn undoable(doc: &mut Doc, change: impl FnOnce(&mut Doc)) {
+    let before = App::snapshot_of_doc(doc);
+    let styles = |d: &Doc| rows(d).into_iter().map(|k| d.name_style_of(k)).collect::<Vec<_>>();
+    let was = styles(doc);
+    change(doc);
+    if styles(doc) != was {
+        App::push_undo(doc, before);
     }
 }
 
@@ -286,9 +310,19 @@ fn pending(doc: &Doc, j: usize) -> bool {
 /// column 4 counts the eligible rows pending or not (and the R/X pairs) but
 /// writes the non-pending ones; column 5 is the differential pairs alone.
 /// No group is dissolved; the document is marked and the diagrams
-/// refreshed even when nothing applies.
+/// refreshed even when nothing applies. Columns 6–8 (the name's format) set
+/// the part on every channel row unless all have it, then clear it.
 pub fn toggle_column(doc: &mut Doc, col: usize) {
     let keys = rows(doc);
+    // The name's format on every channel row: on unless every row has it (no diagram flag is touched).
+    if let Some(p) = format_part(col) {
+        let v = !keys.iter().all(|&k| doc.name_style_of(k).get(p));
+        for &k in &keys {
+            doc.set_name_part(k, p, v);
+        }
+        doc.set.modified = true;
+        return;
+    }
     let analog: Vec<ChanKey> = keys.iter().copied().filter(|&k| !digital_row(doc, k)).collect();
     let unit_ok = |doc: &Doc, k: ChanKey, f: fn(&str) -> bool| unit_of(doc, k).is_some_and(|u| f(&u));
     match col {
@@ -834,6 +868,22 @@ fn header_glyph(p: &egui::Painter, r: Rect, col: usize, c: Color32) {
     }
 }
 
+/// The header of a name-format column: its letter («Ж» / «К» / «П», "B" / "I" / "U") in the face that format gives a
+/// channel name (Roboto Mono Bold, Italic; the regular one underlined).
+fn format_glyph(p: &egui::Painter, r: Rect, part: NamePart, c: Color32) {
+    let mut style = crate::app::NameStyle::default();
+    style.set(part, true);
+    let key = match part {
+        NamePart::Bold => "chan-col-bold",
+        NamePart::Italic => "chan-col-italic",
+        NamePart::Underline => "chan-col-underline",
+    };
+    let size = crate::dialogs::dlg_font().size * 1.15;
+    let family = crate::laneheader::name_family(style);
+    let font = if p.ctx().fonts(|f| f.families().contains(&family)) { egui::FontId::new(size, family) } else { egui::FontId::monospace(size) };
+    crate::laneheader::text_underlined(p, r.center(), egui::Align2::CENTER_CENTER, &tr(key), font, c, style.underline);
+}
+
 /// A small sine wave, 14 px wide (our drawing of a waveform image).
 fn sine_glyph(p: &egui::Painter, m: Pos2, c: Color32) {
     let pts: Vec<Pos2> = (0..=14).map(|k| m + Vec2::new(k as f32 - 7.0, -4.5 * (k as f32 / 14.0 * std::f32::consts::TAU).sin())).collect();
@@ -923,14 +973,14 @@ impl App {
                         st.rename_rect = None;
                     }
                 }
-                // The list fills the 237 × 463 DLU client (356 × 752 px):
+                // The list fills the 301 × 463 DLU client (452 × 752 px):
                 // a 24 px header, 17 px rows ruled in `sunken` across the whole
-                // list down to its bottom, the name column 172 px and the
-                // five image columns 32 px.
+                // list down to its bottom, the name column 172 px, the
+                // five image columns and the three name-format columns 32 px.
                 // At > 100 % the client in dialog units of the larger font,
                 // the rows and header from its height (the base unit's + 4
                 // and + 11), the columns with the client's width.
-                let (list, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(237, 463), Sense::hover());
+                let (list, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(301, 463), Sense::hover());
                 ui.painter().rect_filled(list, 0.0, crate::theme::WINDOW);
                 crate::dialogs::frame_outline(ui.painter(), list);
                 let by = crate::dpi::base_units().1 as f32;
@@ -955,15 +1005,22 @@ impl App {
                 st.origin = Some(hr.min);
                 for c in 0..COLS {
                     let r = Rect::from_min_size(hr.min + Vec2::new(col_x(c), 0.0), Vec2::new(col_w(c), hr.height()));
-                    let resp = ui.interact(r, ui.id().with(("fv_ch_hdr", c)), Sense::click());
+                    let mut resp = ui.interact(r, ui.id().with(("fv_ch_hdr", c)), Sense::click());
                     let p = ui.painter();
                     p.vline(r.right() - 1.5, r.y_range(), Stroke::new(1.0f32, crate::theme::BORDER));
                     if c == 0 {
                         p.text(r.left_center() + Vec2::new(5.0, 0.0), egui::Align2::LEFT_CENTER, tr("chan-col-channels"), crate::dialogs::dlg_font(), ink);
+                    } else if let Some(part) = format_part(c) {
+                        format_glyph(p, r, part, pal.accent);
+                        resp = resp.on_hover_text(tr(crate::lanes::name_part_key(part)));
                     } else {
                         header_glyph(p, r, c, pal.accent);
                     }
-                    if c > 0 && resp.clicked() {
+                    if format_part(c).is_some() && resp.clicked() {
+                        // A format column's header: one undo step for the whole column.
+                        undoable(doc, |doc| toggle_column(doc, c));
+                        doc.drop_bar_position();
+                    } else if c > 0 && resp.clicked() {
                         toggle_column(doc, c);
                         // Every header click refreshes the views, even when nothing applies (#258).
                         doc.drop_bar_position();
@@ -1072,7 +1129,11 @@ impl App {
                             } else {
                                 let resp = ui.interact(r, ui.id().with(("fv_ch_cell", key, c)), Sense::click());
                                 cell_mark(ui.painter(), r, cell(doc, key, c), pal.accent);
-                                if resp.clicked() {
+                                if resp.clicked() && format_part(c).is_some() {
+                                    // A name-format cell: an undo step of its own.
+                                    undoable(doc, |doc| toggle_cell(doc, key, c));
+                                    doc.drop_bar_position();
+                                } else if resp.clicked() {
                                     toggle_cell(doc, key, c);
                                     circle_refresh_flags(doc);
                                     doc.drop_bar_position();
@@ -1717,6 +1778,51 @@ mod ui_tests {
             Some(r) => 24.0 + 17.0 * r as f32 + 8.0,
         };
         o + Vec2::new(x, y)
+    }
+
+    /// #453: the three name-format columns (6 bold, 7 italic, 8 underline) after the image columns: a cell toggles
+    /// its channel's part (a discrete one's too) and is one undo step; a header click sets the part on every channel
+    /// (off once all have it), one undo step for the column; a pair row has no format cell.
+    #[test]
+    fn the_name_format_columns_toggle_cells_and_columns_with_undo() {
+        use crate::app::NameStyle;
+        let mut h = Harness::new();
+        h.app.dispatch(Command::ChannelsDialog);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let d = &h.app.docs[0];
+        let grid = dlg_rows(d);
+        let dig_row = grid.iter().position(|r| matches!(r, DlgRow::Chan(ChanKey::Digital(0)))).expect("a discrete row");
+        assert!(grid.iter().all(|&r| match r {
+            DlgRow::Chan(k) => (6..=8).all(|c| cell(d, k, c) == Some(false)),
+            DlgRow::Pair(p) => (6..=8).all(|c| pair_cell(d, p, c).is_none()),
+        }), "every channel plain");
+        let undo0 = d.undo.len();
+        h.click(ch_cell(h.ch_origin(), Some(0), 6));
+        h.click(ch_cell(h.ch_origin(), Some(dig_row), 8));
+        let d = &h.app.docs[0];
+        assert_eq!(d.name_style_of(ChanKey::Analog(0)), NameStyle { bold: true, italic: false, underline: false });
+        assert_eq!(d.name_style_of(ChanKey::Digital(0)), NameStyle { bold: false, italic: false, underline: true });
+        assert_eq!(d.name_style_of(ChanKey::Analog(1)), NameStyle::default());
+        assert_eq!(d.undo.len(), undo0 + 2, "a step per click");
+        // The italic header: on for every channel, one step; again: off for all.
+        h.click(ch_cell(h.ch_origin(), None, 7));
+        let d = &h.app.docs[0];
+        assert!(rows(d).iter().all(|&k| d.name_style_of(k).italic));
+        assert_eq!(d.undo.len(), undo0 + 3);
+        h.click(ch_cell(h.ch_origin(), None, 7));
+        assert!(rows(&h.app.docs[0]).iter().all(|&k| !h.app.docs[0].name_style_of(k).italic));
+        h.app.dispatch(Command::Undo);
+        assert!(rows(&h.app.docs[0]).iter().all(|&k| h.app.docs[0].name_style_of(k).italic), "the column's clear undone");
+        h.app.dispatch(Command::Undo);
+        h.app.dispatch(Command::Undo);
+        let d = &h.app.docs[0];
+        assert_eq!((d.name_style_of(ChanKey::Analog(0)), d.name_style_of(ChanKey::Digital(0))), (NameStyle { bold: true, italic: false, underline: false }, NameStyle::default()));
+        h.app.dispatch(Command::Redo);
+        assert!(h.app.docs[0].name_style_of(ChanKey::Digital(0)).underline, "redone");
+        // The dialog's cells show the state.
+        h.frame(vec![]);
+        assert_eq!(cell(&h.app.docs[0], ChanKey::Digital(0), 8), Some(true));
     }
 
     #[test]

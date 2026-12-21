@@ -677,14 +677,15 @@ fn window_placement(st: &persist::Store) -> Option<(egui::Rect, bool)> {
 }
 
 /// The bundled faces (`assets/fonts/README.md`: sources, versions, licences, what each lacks): Inter for the
-/// interface (Regular, and SemiBold as the family "bold"), Roboto Mono for the monospace text (Regular, Italic, and
-/// Bold as the family "mono-bold": the channel names),
+/// interface (Regular, and SemiBold as the family "bold"), Roboto Mono for the monospace text (Regular; Italic, Bold
+/// and Bold Italic as the families "mono-italic", "mono-bold" and "mono-bold-italic": a channel name's format, #453),
 /// DejaVu Sans as the last fallback for the symbols neither has (maths signs, box drawing, a few arrows).
 const INTER: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
 const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf");
 const ROBOTO_MONO: &[u8] = include_bytes!("../../../assets/fonts/RobotoMono-Regular.ttf");
 const ROBOTO_MONO_ITALIC: &[u8] = include_bytes!("../../../assets/fonts/RobotoMono-Italic.ttf");
 const ROBOTO_MONO_BOLD: &[u8] = include_bytes!("../../../assets/fonts/RobotoMono-Bold.ttf");
+const ROBOTO_MONO_BOLD_ITALIC: &[u8] = include_bytes!("../../../assets/fonts/RobotoMono-BoldItalic.ttf");
 const DEJAVU: &[u8] = include_bytes!("../../../assets/fonts/DejaVuSans.ttf");
 
 /// A font whose size is its em, as GDI's: egui scales a face by its `hhea` ascent − descent and rounds that height to
@@ -717,13 +718,28 @@ fn em_sized(bytes: &[u8]) -> egui::FontData {
     d
 }
 
+/// Where a channel name's underline goes (#453), from the face itself: (how far under egui's baseline of the row, how
+/// thick), in ems. egui's baseline is the em-sized copy's ([`em_sized`]); the glyphs are drawn lower by the copy's
+/// shift, and the face's own underline lies its `post` underline position under that (Roboto Mono: 0.25 + 0.07 em
+/// under, 0.05 em thick). Read once from the regular face: the four Roboto Mono faces share the metrics.
+pub fn name_underline() -> (f32, f32) {
+    static AT: std::sync::OnceLock<(f32, f32)> = std::sync::OnceLock::new();
+    *AT.get_or_init(|| {
+        let shift = em_sized(ROBOTO_MONO).tweak.y_offset_factor;
+        let face = ttf_parser::Face::parse(ROBOTO_MONO, 0).expect("the bundled face parses");
+        let upem = f32::from(face.units_per_em());
+        let u = face.underline_metrics().unwrap_or(ttf_parser::LineMetrics { position: -150, thickness: 100 });
+        (shift - f32::from(u.position) / upem, f32::from(u.thickness) / upem)
+    })
+}
+
 /// The window's fonts, every bundled face em-sized (`em_sized`): Inter then DejaVu Sans for the proportional family,
 /// Roboto Mono, Inter, DejaVu Sans for the monospace one (Roboto Mono has no subscript digits, arrows or triangles),
 /// Inter SemiBold first for the family "bold", Roboto Mono Italic first for "mono-italic", Roboto Mono Bold first for
-/// "mono-bold" (the channel names in the headers).
+/// "mono-bold", Roboto Mono Bold Italic first for "mono-bold-italic" (the formats of the channel names in the headers).
 fn app_fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
-    for (name, bytes) in [("inter", INTER), ("inter-semibold", INTER_SEMIBOLD), ("roboto-mono", ROBOTO_MONO), ("roboto-mono-italic", ROBOTO_MONO_ITALIC), ("roboto-mono-bold", ROBOTO_MONO_BOLD)] {
+    for (name, bytes) in [("inter", INTER), ("inter-semibold", INTER_SEMIBOLD), ("roboto-mono", ROBOTO_MONO), ("roboto-mono-italic", ROBOTO_MONO_ITALIC), ("roboto-mono-bold", ROBOTO_MONO_BOLD), ("roboto-mono-bold-italic", ROBOTO_MONO_BOLD_ITALIC)] {
         fonts.font_data.insert(name.to_owned(), em_sized(bytes));
     }
     fonts.font_data.insert("dejavu".to_owned(), egui::FontData::from_static(DEJAVU));
@@ -739,6 +755,7 @@ fn app_fonts() -> egui::FontDefinitions {
     put(egui::FontFamily::Name("bold".into()), &["inter-semibold", "inter", "dejavu"]);
     put(egui::FontFamily::Name("mono-italic".into()), &["roboto-mono-italic", "inter", "dejavu"]);
     put(egui::FontFamily::Name("mono-bold".into()), &["roboto-mono-bold", "inter", "dejavu"]);
+    put(egui::FontFamily::Name("mono-bold-italic".into()), &["roboto-mono-bold-italic", "inter", "dejavu"]);
     fonts
 }
 
@@ -1644,6 +1661,28 @@ mod window_tests {
             }
         }
         exercise(app, &ctx, Vec2::new(1320.0, 860.0));
+    }
+
+    /// The dumps' mix of name formats (#453): the demo's channels in turn plain, bold, italic, underlined, bold italic,
+    /// bold underlined, all three; the discrete ones bold and italic underlined; one name coloured; and two formula
+    /// lanes whose zero lines lie on a lane border (Ua², all ≥ 0; −Ub², all ≤ 0), for #454's darker border.
+    fn mixed_name_formats(app: &mut App) {
+        let _ = app.append_computed(&[("Ua2".into(), "Ua*Ua".into()), ("Ub2".into(), "0-Ub*Ub".into())]);
+        let st = |bold, italic, underline| app::NameStyle { bold, italic, underline };
+        let mix = [st(false, false, false), st(true, false, false), st(false, true, false), st(false, false, true), st(true, true, false), st(true, false, true), st(true, true, true)];
+        let Some(d) = app.active_doc_mut() else { return };
+        for (i, c) in d.chans.iter_mut().enumerate() {
+            c.name_style = mix[i % mix.len()];
+        }
+        if let Some(c) = d.chans.get_mut(1) {
+            c.name_color = Some(egui::Color32::from_rgb(0xB0, 0x20, 0x20));
+        }
+        if let Some(c) = d.computed.get_mut(0) {
+            c.name_style = st(true, false, true);
+        }
+        for k in 0..d.osc.digital.len() {
+            d.dig_mut(k).name_style = if k % 2 == 0 { st(true, false, false) } else { st(false, true, true) };
+        }
     }
 
     fn demo(cmds: &[app::Command]) -> App {
@@ -8821,6 +8860,24 @@ mod window_tests {
                 }
             }
         }
+        // `FV_WINDOW_FORMATS=1`: the channels' names in a mix of formats (`mixed_name_formats`).
+        if std::env::var_os("FV_WINDOW_FORMATS").is_some() {
+            mixed_name_formats(&mut app);
+        }
+        // `namesub`: the channel menu on three selected channels (two analog, one discrete) at (`FV_WINDOW_MENU=x,y`):
+        // hover its «Назва» item (`FV_WINDOW_HOVER`) for the format toggles.
+        if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "namesub") {
+            let at = pos("FV_WINDOW_MENU").unwrap_or(Pos2::new(300.0, 300.0));
+            if let Some(d) = app.active_doc_mut() {
+                d.selection = [app::ChanKey::Analog(0), app::ChanKey::Analog(1), app::ChanKey::Digital(0)].into_iter().collect();
+                d.chans[0].name_style.bold = true;
+                d.chans[1].name_style.bold = true;
+                d.dig_mut(0).name_style = app::NameStyle { bold: true, italic: false, underline: true };
+            }
+            let doc = app.active_doc().map_or(0, |d| d.serial);
+            app.lane_menu_serial += 1;
+            app.lane_menu = Some(lanes::LaneMenu { serial: app.lane_menu_serial, doc, pos: at, kind: lanes::LaneMenuKind::Channels });
+        }
         // `colordlg`: the colour dialog on the first channel's colour.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "colordlg") {
             app.color_dialog = app.active_doc().and_then(|d| crate::chandlg::rows(d).into_iter().next().map(|k| d.color_of(k)));
@@ -9208,8 +9265,9 @@ mod window_tests {
 
     /// `FV_LANES_DUMP=<file.png>`: the channel area alone (demo record, own fonts) at `FV_WINDOW_NATIVE` and
     /// `FV_WINDOW_ZOOM`, `FV_WINDOW_SIZE` device pixels, in the state `FV_LANES_STATE`: `plain` (default), `resize` (a lane's
-    /// bottom border dragged down, the button held), `panel` (the panel's right edge dragged right, held) or `drop` (a
-    /// channel dragged near the border between two lanes: the insertion line).
+    /// bottom border dragged down, the button held), `panel` (the panel's right edge dragged right, held), `drop` (a
+    /// channel dragged near the border between two lanes: the insertion line) or `formats` (names in a mix of formats,
+    /// two lanes with their zero lines on a border).
     #[test]
     fn lanes_dump() {
         let Ok(path) = std::env::var("FV_LANES_DUMP") else { return };
@@ -9222,6 +9280,10 @@ mod window_tests {
         }
         let size = std::env::var("FV_WINDOW_SIZE").ok().and_then(|s| s.split_once(',').map(|(x, y)| Vec2::new(x.trim().parse().unwrap_or(1280.0), y.trim().parse().unwrap_or(720.0)))).unwrap_or(Vec2::new(1280.0, 720.0));
         let state = std::env::var("FV_LANES_STATE").unwrap_or_default();
+        // `formats`: the names in a mix of formats and two lanes with their zero lines on a lane border (#453, #454).
+        if state == "formats" {
+            mixed_name_formats(&mut app);
+        }
         // `hviz`: a formula channel under the first record channel, ГВ1 on the formula lane and ГВ2 on the record one.
         if state == "hviz" {
             app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
