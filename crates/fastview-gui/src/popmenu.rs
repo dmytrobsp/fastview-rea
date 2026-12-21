@@ -543,14 +543,16 @@ pub fn menu_place(at: Pos2, size: Vec2, screen: Rect, anchor: Option<f32>) -> (P
     }
 }
 
-/// Where a popup menu at `at` may be: the window's client as far as the work area of the monitor
-/// at the menu's point reaches (the monitor whose area holds the point; a menu cannot leave the window,
-/// #209), in
+/// Where a popup menu at `at` may be: the client of the window it opens in (the main window, or an
+/// outside diagram window, #436) as far as the work area of the monitor at the menu's point reaches
+/// (the monitor whose area holds the point; a menu cannot leave the window, #209), in that window's
 /// points; the screen elsewhere.
 pub fn bounds(ctx: &egui::Context, #[cfg_attr(not(windows), allow(unused_variables))] at: Pos2) -> Rect {
     let screen = ctx.screen_rect();
     #[cfg(windows)]
-    if let Some(w) = work_in_client(ctx.pixels_per_point(), at) {
+    let window = menu_window(ctx.viewport_id(), crate::minsize::frame().map(|h| h as isize), crate::views::outside::viewport_window);
+    #[cfg(windows)]
+    if let Some(w) = window.and_then(|h| work_in_client(h, ctx.pixels_per_point(), at)) {
         let r = screen.intersect(w);
         if r.width() > 50.0 && r.height() > 50.0 {
             return r;
@@ -570,12 +572,36 @@ pub fn work_at(monitors: &[(Rect, Rect)], p: Pos2) -> Option<Rect> {
     monitors.iter().min_by(|a, b| dist(&a.0).total_cmp(&dist(&b.0))).map(|m| m.1)
 }
 
-/// The work area of the monitor at the client point `at` of our frame, in the frame's client points.
+/// The window a popup menu drawn in viewport `vp` lies in: the main window (`main`) for the main
+/// viewport, an outside diagram window (`outside` finds it by its viewport) for its own (#436); none
+/// for a viewport without a known window (its client alone then bounds the menu).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn menu_window(vp: egui::ViewportId, main: Option<isize>, outside: impl FnOnce(egui::ViewportId) -> Option<isize>) -> Option<isize> {
+    if vp == egui::ViewportId::ROOT {
+        main
+    } else {
+        outside(vp)
+    }
+}
+
+/// The work area at the client point `at` of a window whose client corner is at `origin` (screen
+/// pixels) and which draws at `ppp` pixels per point, among `monitors` (monitor rect, work rect;
+/// screen pixels; [`work_at`]), in that window's client points.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn work_in_points(monitors: &[(Rect, Rect)], origin: Pos2, ppp: f32, at: Pos2) -> Option<Rect> {
+    let k = 1.0 / ppp;
+    let pt = |r: &Rect| Rect::from_min_max(((r.min - origin) * k).to_pos2(), ((r.max - origin) * k).to_pos2());
+    let mons: Vec<(Rect, Rect)> = monitors.iter().map(|(m, w)| (pt(m), pt(w))).collect();
+    work_at(&mons, at)
+}
+
+/// The work area of the monitor at the client point `at` of window `hwnd` (ours), in its client
+/// points at `ppp`.
 #[cfg(windows)]
-fn work_in_client(ppp: f32, at: Pos2) -> Option<Rect> {
-    use windows_sys::Win32::Foundation::{LPARAM, POINT, RECT};
+fn work_in_client(hwnd: isize, ppp: f32, at: Pos2) -> Option<Rect> {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
-    let hwnd = crate::minsize::frame()?;
+    let hwnd = hwnd as HWND;
     let mut origin = POINT { x: 0, y: 0 };
     unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> i32 {
         // SAFETY: `data` is the Vec below, alive for the enumeration.
@@ -595,10 +621,9 @@ fn work_in_client(ppp: f32, at: Pos2) -> Option<Rect> {
         }
         EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(each), &mut found as *mut _ as LPARAM);
     }
-    let k = 1.0 / ppp;
-    let rect = |r: &RECT| Rect::from_min_max(Pos2::new((r.left - origin.x) as f32 * k, (r.top - origin.y) as f32 * k), Pos2::new((r.right - origin.x) as f32 * k, (r.bottom - origin.y) as f32 * k));
+    let rect = |r: &RECT| Rect::from_min_max(Pos2::new(r.left as f32, r.top as f32), Pos2::new(r.right as f32, r.bottom as f32));
     let mons: Vec<(Rect, Rect)> = found.iter().map(|(m, w)| (rect(m), rect(w))).collect();
-    work_at(&mons, at)
+    work_in_points(&mons, Pos2::new(origin.x as f32, origin.y as f32), ppp, at)
 }
 
 /// [`menu_origin`] for the area `id`, whose height is last pass's (an area's first pass is a hidden
@@ -1264,6 +1289,33 @@ mod tests {
         assert_eq!(work_at(&ms, Pos2::new(2500.0, 300.0)), Some(m2.1));
         assert_eq!(work_at(&ms, Pos2::new(3300.0, 900.0)), Some(m2.1), "nearest");
         assert_eq!(work_at(&[], Pos2::ZERO), None);
+    }
+
+    /// #436: a menu is kept inside the work area of the monitor the window it opens in is on, in that
+    /// window's points: the main window on a 100 % monitor, an outside diagram window on a second one
+    /// at 150 % — each maps the monitors from its own client corner at its own scale.
+    #[test]
+    fn a_menu_takes_the_work_area_of_its_own_windows_monitor_at_its_scale() {
+        // Monitor 1: 1920 × 1080 at 100 %, the taskbar 40 px; monitor 2 to its right: 2880 × 1620 at 150 %,
+        // the taskbar 72 px (pixels).
+        let m1 = (Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1920.0, 1080.0)), Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1920.0, 1040.0)));
+        let m2 = (Rect::from_min_max(Pos2::new(1920.0, 0.0), Pos2::new(4800.0, 1620.0)), Rect::from_min_max(Pos2::new(1920.0, 0.0), Pos2::new(4800.0, 1548.0)));
+        let ms = [m1, m2];
+        // The main window's client at (100, 50) on monitor 1, at 1.0.
+        assert_eq!(work_in_points(&ms, Pos2::new(100.0, 50.0), 1.0, Pos2::new(300.0, 900.0)), Some(Rect::from_min_max(Pos2::new(-100.0, -50.0), Pos2::new(1820.0, 990.0))));
+        // An outside window's client at (2400, 1200) on monitor 2, at 1.5: a menu near its foot is kept above
+        // that monitor's taskbar, 232 points below the window's corner ((1548 - 1200) / 1.5).
+        let outside = work_in_points(&ms, Pos2::new(2400.0, 1200.0), 1.5, Pos2::new(50.0, 200.0));
+        assert_eq!(outside, Some(Rect::from_min_max(Pos2::new(-320.0, -800.0), Pos2::new(1600.0, 232.0))));
+        // Read from the main window's corner and scale instead, it would be monitor 1's area, far off.
+        assert_ne!(work_in_points(&ms, Pos2::new(100.0, 50.0), 1.0, Pos2::new(50.0, 200.0)), outside);
+        // The window: the main one for the main viewport, an outside diagram window for its own viewport (never
+        // the main one), none for a viewport whose window is not known.
+        let vp = crate::views::outside::viewport_id(7);
+        let known = |v: egui::ViewportId| (v == vp).then_some(0x2222);
+        assert_eq!(menu_window(egui::ViewportId::ROOT, Some(0x1111), known), Some(0x1111));
+        assert_eq!(menu_window(vp, Some(0x1111), known), Some(0x2222));
+        assert_eq!(menu_window(crate::views::outside::viewport_id(8), Some(0x1111), known), None);
     }
 
     /// The arrow's timer: a row per 80 ms, the remainder carried.

@@ -63,6 +63,41 @@ pub fn frame_outline(p: &egui::Painter, r: Rect) {
     outline(p, r, 0.0, BORDER);
 }
 
+/// A dialog of ours calling for attention (#433: a press on a disabled outside diagram window while it is up and
+/// CASTOR is in front): its caption alternates between inactive (grey) and active, as Windows flashes a system
+/// dialog's title bar — [`crate::views::outside::FLASH`]: 4 times 70 ms grey, each followed by 70 ms active.
+pub fn attention_key() -> egui::Id {
+    egui::Id::new("fv_dlg_attention")
+}
+
+/// The attention starts now (the main window's pass).
+pub fn call_attention(ctx: &egui::Context) {
+    let now = ctx.input(|i| i.time);
+    ctx.data_mut(|d| d.insert_temp(attention_key(), now));
+    ctx.request_repaint();
+}
+
+/// `elapsed` seconds into the attention: the caption grey (`Some(true)`), active (`Some(false)`), or the attention
+/// over (`None`).
+pub fn attention_dim(elapsed: f64) -> Option<bool> {
+    let (n, ms) = crate::views::outside::FLASH;
+    let step = f64::from(ms) / 1000.0;
+    if !(0.0..f64::from(2 * n) * step).contains(&elapsed) {
+        return None;
+    }
+    Some(((elapsed / step) as u32).is_multiple_of(2))
+}
+
+/// The caption is grey now for the attention; while it lasts, the next pass is asked for at the next change.
+fn attention_now(ctx: &egui::Context) -> bool {
+    let Some(since) = ctx.data(|d| d.get_temp::<f64>(attention_key())) else { return false };
+    let elapsed = ctx.input(|i| i.time) - since;
+    let Some(dim) = attention_dim(elapsed) else { return false };
+    let step = f64::from(crate::views::outside::FLASH.1) / 1000.0;
+    ctx.request_repaint_after(std::time::Duration::from_secs_f64((step - elapsed % step).max(0.005)));
+    dim
+}
+
 /// The ink of a disabled label or glyph (`text` at 40 %).
 fn off_ink() -> Color32 {
     crate::theme::palette().disabled()
@@ -385,7 +420,7 @@ impl<'o> Dlg<'o> {
             // dialog it owns: the caption's text and ✕ grey.
             let holds_msg = ui.ctx().data(|d| d.get_temp::<u64>(egui::Id::new("fv_msgbox_pass"))) != msg_before;
             ui.ctx().data_mut(|d| d.insert_temp(id.with("fv_is_msg"), holds_msg));
-            let inactive = owns_shown || (under_message(ui.ctx()) && !holds_msg);
+            let inactive = owns_shown || (under_message(ui.ctx()) && !holds_msg) || attention_now(ui.ctx());
             let full = ui.min_rect();
             let cap = Rect::from_min_max(Pos2::new(full.left(), cap.top()), Pos2::new(full.right(), cap.bottom()));
             let p = ui.painter();
@@ -2119,6 +2154,59 @@ mod ddx_tests {
 #[cfg(test)]
 mod combo_tests {
     use super::*;
+
+    /// #433: a dialog calling for attention draws its caption grey and active by turns, 70 ms each, four times
+    /// grey, then stays active; nothing changes without the call.
+    #[test]
+    fn a_dialog_calling_for_attention_greys_its_caption_by_turns() {
+        assert_eq!(attention_dim(0.0), Some(true));
+        assert_eq!(attention_dim(0.069), Some(true));
+        assert_eq!(attention_dim(0.071), Some(false));
+        assert_eq!(attention_dim(0.141), Some(true));
+        assert_eq!(attention_dim(0.535), Some(false), "the fourth active turn");
+        assert_eq!(attention_dim(0.561), None, "over after 4 × 2 × 70 ms");
+        assert_eq!(attention_dim(-0.01), None);
+        let ctx = egui::Context::default();
+        let caption = |t: f64, call: bool| {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), ..Default::default() };
+            let out = ctx.run(raw, |ctx| {
+                if call {
+                    call_attention(ctx);
+                }
+                dlg(ctx, "Тест").margin(0.0).show(ctx, |ui| {
+                    ui.allocate_exact_size(Vec2::new(200.0, 100.0), egui::Sense::hover());
+                });
+            });
+            let ink = out.shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Text(s) if s.galley.text() == "Тест" => s.galley.job.sections.first().map(|x| x.format.color),
+                _ => None,
+            });
+            (ink.expect("the caption's title"), out.viewport_output.get(&egui::ViewportId::ROOT).map(|v| v.repaint_delay))
+        };
+        // (egui's first passes of a new window size it unseen.)
+        let warm = |k: u32| {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(0.1 * f64::from(k)), ..Default::default() };
+            let _ = ctx.run(raw, |ctx| {
+                dlg(ctx, "Тест").margin(0.0).show(ctx, |ui| {
+                    ui.allocate_exact_size(Vec2::new(200.0, 100.0), egui::Sense::hover());
+                });
+            });
+        };
+        for k in 0..3 {
+            warm(k);
+        }
+        assert_eq!(caption(0.5, false).0, TEXT, "active without the call");
+        assert_eq!(caption(1.0, true).0, off_ink(), "grey at once");
+        assert_eq!(caption(1.03, false).0, off_ink());
+        assert_eq!(caption(1.1, false).0, TEXT);
+        // The next turn is asked for by the attention itself (the call's own repaint is used up by now).
+        let (ink, delay) = caption(1.15, false);
+        assert_eq!(ink, off_ink());
+        assert!(delay.is_some_and(|d| d > std::time::Duration::ZERO && d <= std::time::Duration::from_millis(60)), "the next turn asked for: {delay:?}");
+        let (ink, delay) = caption(1.6, false);
+        assert_eq!(ink, TEXT, "over");
+        assert_eq!(delay, Some(std::time::Duration::MAX), "over: nothing more asked for");
+    }
 
     /// A dialog moves by its caption only: a drag on the caption moves it
     /// by the drag, a press and drag on its body does not.
