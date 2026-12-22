@@ -6,4 +6,9 @@ disallowed-methods = [
     { path = "std::process::Command::status", reason = "start programs through crate::shell (tests must not start any)" },
     { path = "std::process::Command::output", reason = "start programs through crate::shell (tests must not start any)" },
     { path = "egui::Context::open_url", reason = "open addresses through crate::shell::open_url (tests must not open any)" },
+    # The same doors opened another way. Each exists on one platform only, so the path may not resolve on the others.
+    { path = "std::os::unix::process::CommandExt::exec", reason = "start programs through crate::shell (tests must not start any)", allow-invalid = true },
+    { path = "windows_sys::Win32::UI::Shell::ShellExecuteW", reason = "open things through crate::shell (tests must not open any)", allow-invalid = true },
+    { path = "windows_sys::Win32::UI::Shell::ShellExecuteExW", reason = "open things through crate::shell (tests must not open any)", allow-invalid = true },
+    { path = "windows_sys::Win32::System::Threading::CreateProcessW", reason = "start programs through crate::shell (tests must not start any)", allow-invalid = true },
 ]

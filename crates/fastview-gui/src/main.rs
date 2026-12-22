@@ -5876,6 +5876,35 @@ mod window_tests {
         assert_ne!(i18n::tr("settings-title"), "Settings");
     }
 
+    /// The Settings dialog's archive folder link opens the folder itself in the file manager (`shell::open_folder`, no
+    /// `file://` address); in a test the request is only recorded.
+    #[test]
+    fn the_archive_folder_link_opens_the_folder() {
+        use egui::PointerButton::Primary;
+        let _l = i18n::isolate();
+        let folder = r"D:\Records #2\arch";
+        let mut w = Win::new();
+        w.app.persist = false;
+        w.app.dlg.dst_folder = folder.into();
+        w.app.dispatch(app::Command::Settings);
+        w.idle(3);
+        shell::clear();
+        let t = w.ctx.input(|i| i.time) + 0.05;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), ..Default::default() };
+        let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
+        let at = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == folder => Some(t.visual_bounding_rect().center()),
+                _ => None,
+            })
+            .expect("the folder link is painted");
+        w.press(Primary, at, at);
+        assert_eq!(shell::opened(), [folder.to_string()], "the folder, not an address");
+        shell::clear();
+    }
+
     /// The Settings dialog lists the languages by their own names with the bilingual label; OK applies the chosen one
     /// at once (no restart) and Cancel does not.
     #[test]
@@ -7271,7 +7300,15 @@ mod window_tests {
     /// The same for an address egui itself was asked to open in a frame.
     #[test]
     fn the_template_command_in_a_test_touches_neither_the_user_folder_nor_the_screen() {
+        /// Removes the test process's settings folder when the test ends, a panic included (only this test writes there).
+        struct RemoveBase;
+        impl Drop for RemoveBase {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(instance::test_base());
+            }
+        }
         let _g = i18n::isolate();
+        let _clean = RemoveBase;
         shell::clear();
         let mut w = Win::new();
         w.app.dispatch(app::Command::LangTemplate);

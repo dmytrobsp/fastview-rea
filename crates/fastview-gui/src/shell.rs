@@ -1,6 +1,6 @@
-//! The one place the program starts another program or opens an address: a folder in the file manager, a web or
-//! `file://` address in the system's handler. `clippy.toml` forbids `Command::spawn` / `status` / `output` and
-//! `egui::Context::open_url` everywhere else.
+//! The one place the program starts another program or opens an address: a folder in the file manager, a web address
+//! in the system's handler. `clippy.toml` forbids `Command::spawn` / `status` / `output` / `exec`, `ShellExecuteW` /
+//! `ShellExecuteExW`, `CreateProcessW` and `egui::Context::open_url` everywhere else.
 //!
 //! **In a test nothing starts**: nothing may appear on the screen of the machine the tests run on. The request is
 //! recorded on the calling thread instead ([`opened`]), so a test can see what would have been opened. (A test once
@@ -34,21 +34,33 @@ pub fn open_folder(dir: &Path) {
     }
 }
 
-/// Open `url` (`https://…`, `file:///…`) in the system's handler: `ShellExecuteW` "open" on Windows, `open` /
-/// `xdg-open` elsewhere.
+/// Open a web address (`https://…`) in the system's handler: `ShellExecuteW` "open" on Windows, on a short-lived
+/// thread of its own with COM initialised as the shell asks (a slow handler never holds up the window), `open` /
+/// `xdg-open` elsewhere. A folder goes through [`open_folder`], not a `file://` address.
 pub fn open_url(url: &str) {
     #[cfg(test)]
     record(url.to_owned());
     #[cfg(all(not(test), windows))]
     {
-        use windows_sys::Win32::UI::Shell::ShellExecuteW;
-        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-        let (verb, target) = (wide("open"), wide(url));
-        // SAFETY: null-terminated UTF-16 strings that outlive the call; no owner window, no parameters, no folder.
-        unsafe {
-            ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), target.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL);
-        }
+        let url = url.to_owned();
+        std::thread::spawn(move || {
+            use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+            use windows_sys::Win32::UI::Shell::ShellExecuteW;
+            use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+            let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+            let (verb, target) = (wide("open"), wide(&url));
+            // SAFETY: COM is initialised on this thread for the call and released after it (only when it succeeded);
+            // the strings are null-terminated UTF-16 that outlive the call; no owner window, parameters or folder.
+            unsafe {
+                let com = CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32);
+                // The one ShellExecute of the program (see the module's note).
+                #[allow(clippy::disallowed_methods)]
+                ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), target.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL);
+                if com >= 0 {
+                    CoUninitialize();
+                }
+            }
+        });
     }
     #[cfg(all(not(test), not(windows)))]
     {
