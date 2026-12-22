@@ -1332,6 +1332,8 @@ impl App {
         }
         theme::apply(ctx);
         self.ppp = ctx.pixels_per_point();
+        // Line widths round to whole device pixels: off Windows egui's points may be 1.25 or 1.5 device pixels (#383).
+        dpi::set_device(if DEVICE_PIXELS { 1.0 } else { self.ppp });
         // Every dialog is modal: while one is up, a backdrop between the
         // panels and the windows takes the pointer, and no shortcuts run.
         // A frame control holding the keyboard focus (the merge bar's combo box and buttons, the tab
@@ -2075,6 +2077,78 @@ mod window_tests {
         frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
         frames(&mut app, &ctx, size, vec![key(egui::Key::A), vec![], vec![]]);
         assert!(!app.show_about);
+    }
+
+    /// #460: every dialog fits the work area at every display scale. Each dialog opened on a 1366 px wide screen 768 px
+    /// high (and its 728 px work area above a task bar) at 100 / 125 / 150 / 165 % lies inside it, its caption and ✕
+    /// too; a client taller than the room scrolls (`FV_DLG_FIT=1` prints each dialog's window).
+    #[test]
+    fn every_dialog_fits_the_work_area_at_every_scale() {
+        use crate::diagram::DiagCmd;
+        use app::Command as C;
+        type Open = fn(&mut App);
+        let dialogs: &[(&str, Open)] = &[
+            ("diagram comment", |a| a.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() })),
+            ("channels", |a| a.dispatch(C::ChannelsDialog)),
+            ("header comment text", |a| a.dlg.hdr_edit = Some(crate::recdlg::HdrEdit { text: "x".into() })),
+            ("names encoding", |a| {
+                let doc = a.docs[0].serial;
+                a.dlg.names_offers.push_back(crate::recdlg::NamesOffer { doc, choice: fvb_core::comtrade::Encoding::Cp1251, rows: vec![(fvb_core::comtrade::Encoding::Cp1251, "cp1251", "Ua".into())] });
+            }),
+            ("ratios", |a| a.dispatch(C::Coefficients)),
+            ("settings", |a| a.dispatch(C::Settings)),
+            ("record parameters", |a| a.dispatch(C::FileParams)),
+            ("channel map", |a| a.dispatch(C::ChannelMap)),
+            // Ours off Windows (on Windows the system's windows, which open nothing here).
+            ("print", |a| a.dispatch(C::Print)),
+            ("page setup", |a| a.dispatch(C::PageSetup)),
+            ("save as PDF", |a| a.dispatch(C::SavePdf)),
+            ("about", |a| a.dispatch(C::About)),
+            ("quick analysis", |a| a.dispatch(C::QuickAnalysis)),
+            // The finder on an empty folder of its own (not the user's documents: it scans its folder).
+            ("finder", |a| {
+                let dir = std::env::temp_dir().join("castor-dlg-fit-finder");
+                let _ = std::fs::create_dir_all(&dir);
+                a.store.view.insert("FileFinder/Path".into(), dir.to_string_lossy().into_owned());
+                a.open_finder();
+            }),
+            ("add formula", |a| a.open_formula_dlg()),
+            ("windows", |a| a.open_windows_dialog()),
+            ("colour", |a| a.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30))),
+            ("frequency settings", |a| a.diag_cmd(PaneId::FREQUENCY, DiagCmd::FreqSettings, Pos2::ZERO)),
+            ("pair", |a| {
+                let names: Vec<String> = a.docs[0].osc.analog.iter().map(|c| c.id.clone()).collect();
+                a.diag.pair_dlg = Some(crate::diagram_ui::PairDialog { pane: PaneId::DIFFERENTIAL, diff: true, pairs: Vec::new(), a: Some(names[0].clone()), b: Some(names[1].clone()), sel: None, list_focus: false });
+            }),
+        ];
+        let show = std::env::var_os("FV_DLG_FIT").is_some();
+        let mut bad = Vec::new();
+        for &(name, open) in dialogs {
+            for dpi in [96u32, 120, 144, 158] {
+                for h in [768.0f32, 728.0] {
+                    dpi::set(dpi);
+                    let mut app = demo(&[]);
+                    open(&mut app);
+                    let ctx = egui::Context::default();
+                    let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1366.0, h));
+                    frames(&mut app, &ctx, screen.size(), vec![vec![]; 8]);
+                    let mut seen: Vec<egui::Id> = ctx.data(|d| d.get_temp::<(u64, Vec<egui::Id>, Vec<egui::Id>)>(egui::Id::new("fv_dlg_seen"))).map(|v| v.1).unwrap_or_default();
+                    // «Про програму» is a fixed 630 × 400 card of its own.
+                    seen.push(egui::Id::new("fv_about"));
+                    let wins: Vec<Rect> = seen.iter().filter_map(|&id| ctx.memory(|m| m.area_rect(id))).collect();
+                    if show {
+                        eprintln!("{name}: {dpi} dpi, {h} px: {wins:?}");
+                    }
+                    for w in wins {
+                        if !screen.expand(0.5).contains_rect(w) {
+                            bad.push(format!("{name} at {dpi} dpi, {h} px: {w:?}"));
+                        }
+                    }
+                }
+            }
+        }
+        dpi::set(96);
+        assert!(bad.is_empty(), "outside the work area: {bad:#?}");
     }
 
     /// The dialogs draw in the language chosen (#348): the channel display, the ratios, the record parameters and the
