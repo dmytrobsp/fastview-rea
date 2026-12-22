@@ -2081,15 +2081,12 @@ mod window_tests {
         assert!(!app.show_about);
     }
 
-    /// #460: every dialog fits the work area at every display scale. Each dialog opened on a 1366 px wide screen 768 px
-    /// high (and its 728 px work area above a task bar) at 100 / 125 / 150 / 165 % lies inside it, its caption and ✕
-    /// too; a client taller than the room scrolls (`FV_DLG_FIT=1` prints each dialog's window).
-    #[test]
-    fn every_dialog_fits_the_work_area_at_every_scale() {
+    /// A way to open each of the program's dialogs on the demo record, by name.
+    fn every_dialog() -> Vec<(&'static str, fn(&mut App))> {
         use crate::diagram::DiagCmd;
         use app::Command as C;
         type Open = fn(&mut App);
-        let dialogs: &[(&str, Open)] = &[
+        let dialogs: Vec<(&str, Open)> = vec![
             ("diagram comment", |a| a.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() })),
             ("channels", |a| a.dispatch(C::ChannelsDialog)),
             ("header comment text", |a| a.dlg.hdr_edit = Some(crate::recdlg::HdrEdit { text: "x".into() })),
@@ -2123,9 +2120,18 @@ mod window_tests {
                 a.diag.pair_dlg = Some(crate::diagram_ui::PairDialog { pane: PaneId::DIFFERENTIAL, diff: true, pairs: Vec::new(), a: Some(names[0].clone()), b: Some(names[1].clone()), sel: None, list_focus: false });
             }),
         ];
+        dialogs
+    }
+
+    /// #460: every dialog fits the work area at every display scale. Each dialog opened on a 1366 px wide screen 768 px
+    /// high (and its 728 px work area above a task bar) at 100 / 125 / 150 / 165 % lies inside it, its caption and ✕
+    /// too; a client taller than the room scrolls (`FV_DLG_FIT=1` prints each dialog's window).
+    #[test]
+    fn every_dialog_fits_the_work_area_at_every_scale() {
+        let dialogs = every_dialog();
         let show = std::env::var_os("FV_DLG_FIT").is_some();
         let mut bad = Vec::new();
-        for &(name, open) in dialogs {
+        for &(name, open) in &dialogs {
             for dpi in [96u32, 120, 144, 158] {
                 for h in [768.0f32, 728.0] {
                     dpi::set(dpi);
@@ -2153,56 +2159,89 @@ mod window_tests {
         assert!(bad.is_empty(), "outside the work area: {bad:#?}");
     }
 
-    /// #460: in a dialog whose client scrolls (the record parameters and the program settings at 165 % on a 728 px
-    /// work area, the settings on a 560 px one too), Tab and Shift+Tab keep the focus on the control they move to and
-    /// bring it into the dialog's view: round the ring both ways, in every pass after the key a control has the focus,
-    /// and once the scroll has landed the focused control lies inside the dialog below its caption. Controls that lay
-    /// below the view before their key are reached, and on 560 px, after the client is wheeled to its end, ones above
-    /// it.
+    /// #460: in every dialog whose client scrolls at 165 % on a 728 px and a 560 px work area (the record parameters,
+    /// the program settings, the ratios, quick analysis, the frequency settings, the pair dialog, the two comment
+    /// texts; save as PDF first scrolls on 400 px and is taken there too), Tab and Shift+Tab give the focus to the stop they move to, which keeps it, and bring it into the
+    /// dialog's view: round the ring both ways (forward after the client is wheeled to its end), in every pass after
+    /// the key the focus is that stop's, and once the scroll has landed the stop lies inside the dialog below its
+    /// caption (a stop taller than the view, from its top). Stops below and above the view are reached. (The finder and the add-formula dialog are left out: their
+    /// folder / function tree keeps a focus of its own, which egui's focus does not hold.)
     #[test]
     fn tab_keeps_the_focus_and_brings_it_into_a_scrolled_dialogs_view() {
         dpi::set(158);
-        for (name, cmd, h, above_too) in [("record parameters", app::Command::FileParams, 728.0, false), ("settings", app::Command::Settings, 728.0, false), ("settings", app::Command::Settings, 560.0, true)] {
-            let name = format!("{name} at {h} px");
-            let mut app = demo(&[cmd]);
-            let ctx = egui::Context::default();
-            let size = Vec2::new(1366.0, h);
-            frames(&mut app, &ctx, size, vec![vec![]; 8]);
-            let win = || {
-                let seen: Vec<egui::Id> = ctx.data(|d| d.get_temp::<(u64, Vec<egui::Id>, Vec<egui::Id>)>(egui::Id::new("fv_dlg_seen"))).map(|v| v.1).unwrap_or_default();
-                let r = seen.iter().find_map(|&id| ctx.memory(|m| m.area_rect(id))).unwrap_or_else(|| panic!("{name}: the dialog is shown"));
-                Rect::from_min_max(Pos2::new(r.left(), r.top() + dialogs::caption_h()), r.max)
-            };
-            assert!(win().height() >= size.y - 4.0 - dialogs::caption_h(), "{name}: the dialog fills the work area's height (its client scrolls): {:?}", win());
-            let tab = |shift: bool| vec![egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE } }];
-            let (mut below, mut above) = (0, 0);
-            for shift in [true, false] {
-                if !shift {
-                    // The client wheeled to its end first: Tab then reaches controls above the view too.
-                    let at = Pos2::new(win().left() + 6.0, win().center().y);
-                    let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, -10.0), modifiers: egui::Modifiers::NONE };
-                    frames(&mut app, &ctx, size, vec![vec![egui::Event::PointerMoved(at), wheel], vec![], vec![], vec![egui::Event::PointerGone], vec![]]);
+        let tab = |shift: bool| vec![egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE } }];
+        let (mut below, mut above) = (0, 0);
+        let mut scrolled: Vec<String> = Vec::new();
+        for h in [728.0f32, 560.0, 400.0] {
+            for (name, open) in every_dialog() {
+                // 400 px only for the dialog that first scrolls there (save as PDF), to keep the test short.
+                if matches!(name, "finder" | "add formula") || (h < 500.0 && name != "save as PDF") {
+                    continue;
                 }
-                for step in 0..30 {
-                    // Between passes `read_response` reports the pass before the last: after the key's pass it gives the
-                    // place the control had before the key; after the fourth pass, its place once scrolled.
-                    for (k, events) in [tab(shift), vec![], vec![], vec![]].into_iter().enumerate() {
-                        frames(&mut app, &ctx, size, vec![events]);
-                        let at = format!("{name}, shift {shift}, step {step}, pass {k}");
-                        let f = ctx.memory(|m| m.focused()).unwrap_or_else(|| panic!("{at}: no control has the focus"));
-                        let r = ctx.read_response(f).map(|r| r.rect).unwrap_or_else(|| panic!("{at}: the focused control is not drawn"));
-                        let w = win().expand(0.5);
-                        if k == 0 {
-                            below += usize::from(r.bottom() > w.bottom());
-                            above += usize::from(r.top() < w.top());
-                        } else if k == 3 {
-                            assert!(w.contains_rect(r), "{at}: the focused control {r:?} lies outside the dialog's view {w:?}");
+                let name = format!("{name} at {h} px");
+                let mut app = demo(&[]);
+                open(&mut app);
+                let ctx = egui::Context::default();
+                let size = Vec2::new(1366.0, h);
+                frames(&mut app, &ctx, size, vec![vec![]; 8]);
+                // The tallest dialog shown, below its caption.
+                let win = || {
+                    let seen: Vec<egui::Id> = ctx.data(|d| d.get_temp::<(u64, Vec<egui::Id>, Vec<egui::Id>)>(egui::Id::new("fv_dlg_seen"))).map(|v| v.1).unwrap_or_default();
+                    let r = seen.iter().filter_map(|&id| ctx.memory(|m| m.area_rect(id))).max_by(|a, b| a.height().total_cmp(&b.height()))?;
+                    Some(Rect::from_min_max(Pos2::new(r.left(), r.top() + dialogs::caption_h()), r.max))
+                };
+                // Only a dialog that fills the work area's height scrolls (the system's print windows draw nothing here),
+                // and only one with tab stops is Tabbed (the channel list has none: its rows scroll in the list).
+                if win().is_none_or(|w| w.height() < size.y - 8.0 - dialogs::caption_h()) {
+                    continue;
+                }
+                let before = ctx.data(|d| d.get_temp::<(egui::Id, u64)>(egui::Id::new("fv_tabbed_to")));
+                frames(&mut app, &ctx, size, vec![tab(false), vec![]]);
+                if ctx.data(|d| d.get_temp::<(egui::Id, u64)>(egui::Id::new("fv_tabbed_to"))) == before {
+                    continue;
+                }
+                scrolled.push(name.clone());
+                for shift in [true, false] {
+                    if !shift {
+                        let w = win().unwrap();
+                        let at = Pos2::new(w.left() + 6.0, w.center().y);
+                        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, -10.0), modifiers: egui::Modifiers::NONE };
+                        frames(&mut app, &ctx, size, vec![vec![egui::Event::PointerMoved(at), wheel], vec![], vec![], vec![egui::Event::PointerGone], vec![]]);
+                    }
+                    for step in 0..30 {
+                        // Between passes `read_response` reports the pass before the last: after the key's pass it gives the
+                        // place the stop had before the key; after the fourth pass, its place once scrolled.
+                        let mut target = None;
+                        for (k, events) in [tab(shift), vec![], vec![], vec![]].into_iter().enumerate() {
+                            frames(&mut app, &ctx, size, vec![events]);
+                            let at = format!("{name}, shift {shift}, step {step}, pass {k}");
+                            if k == 0 {
+                                let pass = ctx.cumulative_pass_nr();
+                                target = ctx.data(|d| d.get_temp::<(egui::Id, u64)>(egui::Id::new("fv_tabbed_to"))).filter(|t| t.1 + 1 == pass).map(|t| t.0);
+                            }
+                            let to = target.unwrap_or_else(|| panic!("{at}: Tab moved to no stop"));
+                            assert_eq!(ctx.memory(|m| m.focused()), Some(to), "{at}: the stop Tab moved to has the focus");
+                            let r = ctx.read_response(to).map(|r| r.rect).unwrap_or_else(|| panic!("{at}: the stop is not drawn"));
+                            let w = win().unwrap().expand(0.5);
+                            if k == 0 {
+                                below += usize::from(r.bottom() > w.bottom());
+                                above += usize::from(r.top() < w.top());
+                            } else if k == 3 {
+                                // A stop taller than the view (a long multi-line edit) shows from its top.
+                                let shown = if r.height() > w.height() { (w.top()..=w.top() + 8.0).contains(&r.top()) } else { w.contains_rect(r) };
+                                assert!(shown, "{at}: the focused stop {r:?} lies outside the dialog's view {w:?}");
+                            }
                         }
                     }
                 }
             }
-            assert!(below > 0 && (above > 0 || !above_too), "{name}: Tab reached controls outside the view ({below} below, {above} above)");
         }
+        for want in ["record parameters", "settings", "quick analysis", "frequency settings", "pair"] {
+            assert!(scrolled.contains(&format!("{want} at 560 px")), "{want} scrolls at 560 px and was Tabbed: {scrolled:?}");
+        }
+        assert!(scrolled.contains(&"save as PDF at 400 px".to_string()), "save as PDF scrolls at 400 px and was Tabbed: {scrolled:?}");
+        assert!(scrolled.contains(&"record parameters at 728 px".to_string()), "{scrolled:?}");
+        assert!(below > 0 && above > 0, "Tab reached stops below and above the view ({below} below, {above} above)");
         dpi::set(96);
     }
 

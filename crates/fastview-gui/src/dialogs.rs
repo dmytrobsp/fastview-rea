@@ -362,6 +362,7 @@ impl<'o> Dlg<'o> {
                 }
                 ctx.memory_mut(|m| m.request_focus(next));
                 ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_tabbed_to"), (next, frame)));
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new(KEY_FOCUS_MOVED), (next, frame)));
                 cues = true;
             }
             // The arrows along the focused control's group.
@@ -371,6 +372,7 @@ impl<'o> Dlg<'o> {
                     at = group_step(&items, at, matches!(key, egui::Key::ArrowLeft | egui::Key::ArrowUp));
                     let (to, kind, ..) = items[at];
                     ctx.memory_mut(|m| m.request_focus(to));
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new(KEY_FOCUS_MOVED), (to, frame)));
                     if kind == GroupKind::Radio {
                         ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_arrow_click"), (to, frame)));
                     }
@@ -436,13 +438,15 @@ impl<'o> Dlg<'o> {
                     if over[0] || over[1] {
                         let out = egui::ScrollArea::new(over).id_salt("fv_dlg_fit").max_width(room.x).max_height(room.y).auto_shrink([true, true]).show(ui, |ui| {
                             let r = add_contents(ui);
-                            // The control Tab or Shift+Tab focused this pass scrolls into view, at once (no animation).
-                            // Its id does not depend on the scroll ([`place_id`]), so it keeps the focus as it moves. The
-                            // area's clip reaches past its view by the clip margin: the target is widened by as much, so
-                            // the control comes wholly inside the view.
-                            let tabbed = ui.ctx().data(|d| d.get_temp::<(egui::Id, u64)>(egui::Id::new("fv_tabbed_to"))).filter(|(_, p)| *p == ui.ctx().cumulative_pass_nr()).map(|t| t.0);
-                            if let Some(rect) = tabbed.and_then(|t| ui.ctx().read_response(t)).map(|r| r.rect) {
-                                ui.scroll_to_rect_animation(rect.expand(ui.visuals().clip_rect_margin), None, egui::style::ScrollAnimation::none());
+                            // The control the keyboard focused this pass (Tab, Shift+Tab, an arrow along a group) scrolls
+                            // into view, at once (no animation). Its id does not depend on the scroll ([`place_id`]), so
+                            // it keeps the focus as it moves. The area's clip reaches past its view by the clip margin:
+                            // the target is widened by as much, so the control comes wholly inside the view. A control
+                            // taller than the view (a long multi-line edit) shows from its top.
+                            let moved = ui.ctx().data(|d| d.get_temp::<(egui::Id, u64)>(egui::Id::new(KEY_FOCUS_MOVED))).filter(|(_, p)| *p == ui.ctx().cumulative_pass_nr()).map(|t| t.0);
+                            if let Some(rect) = moved.and_then(|t| ui.ctx().read_response(t)).map(|r| r.rect.expand(ui.visuals().clip_rect_margin)) {
+                                let align = (rect.height() > ui.clip_rect().height()).then_some(egui::Align::TOP);
+                                ui.scroll_to_rect_animation(rect, align, egui::style::ScrollAnimation::none());
                             }
                             r
                         });
@@ -663,6 +667,10 @@ pub fn win_group(ui: &egui::Ui, r: Rect, title: &str) {
 pub fn radio_id(ui: &egui::Ui, r: Rect, text: &str) -> egui::Id {
     place_id(ui, "fv_radio", text, r)
 }
+
+/// The control the dialog's keyboard (Tab, Shift+Tab, an arrow along a group) gave the focus, and the pass: a dialog
+/// whose client scrolls brings it into view (#460).
+const KEY_FOCUS_MOVED: &str = "fv_key_focus_moved";
 
 /// A control's id from its kind, its text and its place: the place within its `ui` (from the ui's own top-left), not
 /// on the screen, so the id — and with it the focus — stays while the dialog moves or its client scrolls (#460).
@@ -2731,6 +2739,62 @@ mod tests {
         pass(key(egui::Key::ArrowDown));
         pass(vec![]);
         assert_eq!(checked.get(), [0, 0], "round to the first");
+    }
+
+    /// #460: in a dialog whose client scrolls (a frame of ten radios 60 px apart, 700 px tall, on a 300 px screen), ↓
+    /// and ↑ along the frame give the next radio the focus, which it keeps, and bring it wholly into the view.
+    #[test]
+    fn an_arrow_brings_the_radio_it_focuses_into_a_scrolled_dialogs_view() {
+        let ctx = egui::Context::default();
+        let checked = std::cell::Cell::new(0usize);
+        // Each pass: the radios' ids and places, and the view (the scroll area's clip less its margin).
+        let seen = std::cell::RefCell::new((Vec::<(egui::Id, Rect)>::new(), Rect::NOTHING));
+        let mut t = 0.0;
+        let mut pass = |events: Vec<egui::Event>| {
+            t += 0.05;
+            let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 300.0))), time: Some(t), events, ..Default::default() };
+            take_dialog_tabs(&ctx, &mut raw);
+            let _ = ctx.run(raw, |ctx| {
+                dlg(ctx, "t").show(ctx, |ui| {
+                    let (client, _) = ui.allocate_exact_size(Vec2::new(300.0, 700.0), egui::Sense::hover());
+                    win_group(ui, Rect::from_min_size(client.min, Vec2::new(200.0, 660.0)), "G");
+                    let mut radios = Vec::new();
+                    for k in 0..10 {
+                        let r = Rect::from_min_size(client.min + Vec2::new(10.0, 30.0 + 60.0 * k as f32), Vec2::new(150.0, 18.0));
+                        radios.push((radio_id(ui, r, &format!("{k}")), r));
+                        if win_radio_en(ui, r, &format!("{k}"), checked.get() == k, true) {
+                            checked.set(k);
+                        }
+                    }
+                    *seen.borrow_mut() = (radios, ui.clip_rect().shrink(ui.visuals().clip_rect_margin));
+                });
+            });
+        };
+        for _ in 0..4 {
+            pass(vec![]);
+        }
+        let first = seen.borrow().0[0].1.center();
+        let button = |pressed| egui::Event::PointerButton { pos: first, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        pass(vec![egui::Event::PointerMoved(first), button(true)]);
+        pass(vec![button(false), egui::Event::PointerGone]);
+        pass(vec![]);
+        let (radios, view) = seen.borrow().clone();
+        assert_eq!(ctx.memory(|m| m.focused()), Some(radios[0].0), "the press focused the first radio");
+        assert!(radios.iter().any(|r| !view.contains_rect(r.1)), "the frame reaches past the view: {view:?}");
+        let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }];
+        let steps: Vec<(egui::Key, usize)> = (1..10).map(|k| (egui::Key::ArrowDown, k)).chain((0..9).rev().map(|k| (egui::Key::ArrowUp, k))).collect();
+        for (arrow, k) in steps {
+            pass(key(arrow));
+            for p in 0..2 {
+                pass(vec![]);
+                let (radios, view) = seen.borrow().clone();
+                assert_eq!(ctx.memory(|m| m.focused()), Some(radios[k].0), "{arrow:?} to radio {k}, pass {p}: it has the focus");
+                if p == 1 {
+                    assert!(view.expand(0.5).contains_rect(radios[k].1), "{arrow:?} to radio {k}: {:?} lies outside the view {view:?}", radios[k].1);
+                }
+            }
+            assert_eq!(checked.get(), k, "the arrow checked radio {k}");
+        }
     }
 
     /// A press on an unchecked radio gives it the focus, which it keeps as
