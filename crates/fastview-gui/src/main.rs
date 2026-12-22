@@ -1337,8 +1337,10 @@ impl App {
         // Every dialog is modal: while one is up, a backdrop between the
         // panels and the windows takes the pointer, and no shortcuts run.
         // A frame control holding the keyboard focus (the merge bar's combo box and buttons, the tab
-        // list's ▾): a press on the ribbon or the status bar leaves it there (#186).
-        self.key_owner = ctx.memory(|m| m.focused()).filter(|f| ctx.read_response(*f).is_some_and(|r| self.focus_other.iter().any(|q| q.contains(r.rect.center()))));
+        // list's ▾): a press on the ribbon or the status bar leaves it there (#186). Only a control of the frame itself
+        // (the background layer): a dialog's control that lies over such a control (a scrolled dialog over the ▾) is no
+        // frame control, and would lose the focus to the modal rule below (#460).
+        self.key_owner = ctx.memory(|m| m.focused()).filter(|f| ctx.read_response(*f).is_some_and(|r| r.layer_id.order == egui::Order::Background && self.focus_other.iter().any(|q| q.contains(r.rect.center()))));
         self.keep_focus_rects.clear();
         self.focus_other.clear();
         let panes = self.pane_keys();
@@ -2149,6 +2151,59 @@ mod window_tests {
         }
         dpi::set(96);
         assert!(bad.is_empty(), "outside the work area: {bad:#?}");
+    }
+
+    /// #460: in a dialog whose client scrolls (the record parameters and the program settings at 165 % on a 728 px
+    /// work area, the settings on a 560 px one too), Tab and Shift+Tab keep the focus on the control they move to and
+    /// bring it into the dialog's view: round the ring both ways, in every pass after the key a control has the focus,
+    /// and once the scroll has landed the focused control lies inside the dialog below its caption. Controls that lay
+    /// below the view before their key are reached, and on 560 px, after the client is wheeled to its end, ones above
+    /// it.
+    #[test]
+    fn tab_keeps_the_focus_and_brings_it_into_a_scrolled_dialogs_view() {
+        dpi::set(158);
+        for (name, cmd, h, above_too) in [("record parameters", app::Command::FileParams, 728.0, false), ("settings", app::Command::Settings, 728.0, false), ("settings", app::Command::Settings, 560.0, true)] {
+            let name = format!("{name} at {h} px");
+            let mut app = demo(&[cmd]);
+            let ctx = egui::Context::default();
+            let size = Vec2::new(1366.0, h);
+            frames(&mut app, &ctx, size, vec![vec![]; 8]);
+            let win = || {
+                let seen: Vec<egui::Id> = ctx.data(|d| d.get_temp::<(u64, Vec<egui::Id>, Vec<egui::Id>)>(egui::Id::new("fv_dlg_seen"))).map(|v| v.1).unwrap_or_default();
+                let r = seen.iter().find_map(|&id| ctx.memory(|m| m.area_rect(id))).unwrap_or_else(|| panic!("{name}: the dialog is shown"));
+                Rect::from_min_max(Pos2::new(r.left(), r.top() + dialogs::caption_h()), r.max)
+            };
+            assert!(win().height() >= size.y - 4.0 - dialogs::caption_h(), "{name}: the dialog fills the work area's height (its client scrolls): {:?}", win());
+            let tab = |shift: bool| vec![egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE } }];
+            let (mut below, mut above) = (0, 0);
+            for shift in [true, false] {
+                if !shift {
+                    // The client wheeled to its end first: Tab then reaches controls above the view too.
+                    let at = Pos2::new(win().left() + 6.0, win().center().y);
+                    let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, -10.0), modifiers: egui::Modifiers::NONE };
+                    frames(&mut app, &ctx, size, vec![vec![egui::Event::PointerMoved(at), wheel], vec![], vec![], vec![egui::Event::PointerGone], vec![]]);
+                }
+                for step in 0..30 {
+                    // Between passes `read_response` reports the pass before the last: after the key's pass it gives the
+                    // place the control had before the key; after the fourth pass, its place once scrolled.
+                    for (k, events) in [tab(shift), vec![], vec![], vec![]].into_iter().enumerate() {
+                        frames(&mut app, &ctx, size, vec![events]);
+                        let at = format!("{name}, shift {shift}, step {step}, pass {k}");
+                        let f = ctx.memory(|m| m.focused()).unwrap_or_else(|| panic!("{at}: no control has the focus"));
+                        let r = ctx.read_response(f).map(|r| r.rect).unwrap_or_else(|| panic!("{at}: the focused control is not drawn"));
+                        let w = win().expand(0.5);
+                        if k == 0 {
+                            below += usize::from(r.bottom() > w.bottom());
+                            above += usize::from(r.top() < w.top());
+                        } else if k == 3 {
+                            assert!(w.contains_rect(r), "{at}: the focused control {r:?} lies outside the dialog's view {w:?}");
+                        }
+                    }
+                }
+            }
+            assert!(below > 0 && (above > 0 || !above_too), "{name}: Tab reached controls outside the view ({below} below, {above} above)");
+        }
+        dpi::set(96);
     }
 
     /// The dialogs draw in the language chosen (#348): the channel display, the ratios, the record parameters and the

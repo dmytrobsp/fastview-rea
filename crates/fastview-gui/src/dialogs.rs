@@ -103,7 +103,7 @@ fn off_ink() -> Color32 {
     crate::theme::palette().disabled()
 }
 /// The caption: 25 px, 31 / 35 at 125 / 150 % (measured on the print dialog).
-fn caption_h() -> f32 {
+pub(crate) fn caption_h() -> f32 {
     crate::dpi::measured(25.0, 31.0, 35.0)
 }
 /// The most height a dialog's client may take for the whole dialog to fit the work area (ours: the main window,
@@ -434,7 +434,18 @@ impl<'o> Dlg<'o> {
                     let last: Option<Vec2> = ui.ctx().data(|d| d.get_temp(size_key));
                     let over = last.map_or([false; 2], |l| [l.x > room.x + 0.5, l.y > room.y + 0.5]);
                     if over[0] || over[1] {
-                        let out = egui::ScrollArea::new(over).id_salt("fv_dlg_fit").max_width(room.x).max_height(room.y).auto_shrink([true, true]).show(ui, add_contents);
+                        let out = egui::ScrollArea::new(over).id_salt("fv_dlg_fit").max_width(room.x).max_height(room.y).auto_shrink([true, true]).show(ui, |ui| {
+                            let r = add_contents(ui);
+                            // The control Tab or Shift+Tab focused this pass scrolls into view, at once (no animation).
+                            // Its id does not depend on the scroll ([`place_id`]), so it keeps the focus as it moves. The
+                            // area's clip reaches past its view by the clip margin: the target is widened by as much, so
+                            // the control comes wholly inside the view.
+                            let tabbed = ui.ctx().data(|d| d.get_temp::<(egui::Id, u64)>(egui::Id::new("fv_tabbed_to"))).filter(|(_, p)| *p == ui.ctx().cumulative_pass_nr()).map(|t| t.0);
+                            if let Some(rect) = tabbed.and_then(|t| ui.ctx().read_response(t)).map(|r| r.rect) {
+                                ui.scroll_to_rect_animation(rect.expand(ui.visuals().clip_rect_margin), None, egui::style::ScrollAnimation::none());
+                            }
+                            r
+                        });
                         ui.ctx().data_mut(|d| d.insert_temp(size_key, out.content_size));
                         out.inner
                     } else {
@@ -526,7 +537,7 @@ pub fn win_button(ui: &mut egui::Ui, r: Rect, text: &str, default: bool) -> egui
 /// `win_button`, disabled: a paler face and grey text, deaf to clicks
 /// (the disabled look approximated).
 pub fn win_button_en(ui: &mut egui::Ui, r: Rect, text: &str, default: bool, enabled: bool) -> egui::Response {
-    let resp = ui.interact(r, ui.id().with(("fv_btn", text, r.min.x as i32, r.min.y as i32)), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    let resp = ui.interact(r, place_id(ui, "fv_btn", text, r), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     // A tab stop. A focused push button takes the default look, which the
     // default button loses meanwhile (as in a Windows dialog;
     // e.g. the print dialog's OK plain while «Властивості...» has the focus); its focus
@@ -650,7 +661,14 @@ pub fn win_group(ui: &egui::Ui, r: Rect, title: &str) {
 
 /// The id of the radio button `text` at `r` ([`win_radio`]), for a dialog that gives it the focus.
 pub fn radio_id(ui: &egui::Ui, r: Rect, text: &str) -> egui::Id {
-    ui.id().with(("fv_radio", text, r.min.x as i32, r.min.y as i32))
+    place_id(ui, "fv_radio", text, r)
+}
+
+/// A control's id from its kind, its text and its place: the place within its `ui` (from the ui's own top-left), not
+/// on the screen, so the id — and with it the focus — stays while the dialog moves or its client scrolls (#460).
+fn place_id(ui: &egui::Ui, kind: &str, text: &str, r: Rect) -> egui::Id {
+    let at = r.min - ui.max_rect().min;
+    ui.id().with((kind, text, at.x.round() as i32, at.y.round() as i32))
 }
 
 /// An auto radio button at its template rectangle (flat look): a 13 pt disc centred in the row — checked an `accent`
@@ -869,7 +887,7 @@ pub fn win_check(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool) -> bool 
 /// BS_LEFTTEXT (`left`), the box at the control's right end and the text
 /// right-aligned before it.
 pub fn win_check_ex(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool, enabled: bool, left: bool) -> bool {
-    let resp = ui.interact(r, ui.id().with(("fv_check", text, r.min.x as i32, r.min.y as i32)), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    let resp = ui.interact(r, place_id(ui, "fv_check", text, r), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     group_item(ui, resp.id, GroupKind::Check, enabled);
     let focused = tab_stop_if(ui, resp.id, StopKind::Other, enabled);
     // The theme's 13 px box, larger at > 100 % (150 %: 20 px).
@@ -1514,7 +1532,7 @@ fn arrow_stop(ui: &egui::Ui, id: egui::Id, r: Rect, enabled: bool, kind: GroupKi
 /// part (6, 176, 37).
 pub fn win_progress(ui: &egui::Ui, r: Rect, fraction: f32) {
     // A member of the dialog's arrow span (it has no tab stop): the focus can sit on it.
-    arrow_only_stop(ui, ui.id().with(("fv_progress", r.min.x as i32, r.min.y as i32)), r, true);
+    arrow_only_stop(ui, place_id(ui, "fv_progress", "", r), r, true);
     let p = ui.painter();
     let rd = (r.height() / 2.0).min(crate::dpi::s(4.0));
     p.rect_filled(r, rd, SUNKEN);
