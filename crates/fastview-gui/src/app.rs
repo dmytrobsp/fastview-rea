@@ -1878,7 +1878,7 @@ pub struct DigFlags {
 pub enum UndoStep {
     /// A change of the record ([`DocSnapshot`]).
     Record(Box<DocSnapshot>),
-    /// A change of the lanes' heights or places or of the panel's width (#394).
+    /// A change of the lanes' heights or places, of the document's lane height or of the panel's width (#394).
     View(crate::lanesize::ViewStep),
 }
 
@@ -3033,15 +3033,17 @@ impl App {
             }
             Command::ZoomY(grow) => {
                 // Selected lanes change their own height factor (one undo step for all of them, #394); with none
-                // selected the active document's `View/YAnalogSize` changes.
+                // selected the active document's `View/YAnalogSize` changes, its own undo step.
                 match self.active_doc().map(|d| (d.serial, d.y_analog, d.selected_lanes().is_empty())) {
                     Some((serial, _, false)) => self.lane_step(serial, |d| {
                         d.zoom_selected_lanes(grow);
                     }),
-                    Some((_, y, true)) => {
+                    Some((serial, y, true)) => {
+                        let to = crate::oscgeom::lane_zoom(y, grow);
                         if let Some(d) = self.active_doc_mut() {
-                            d.set_y_analog(crate::oscgeom::lane_zoom(y, grow));
+                            d.set_y_analog(to);
                         }
+                        self.push_view_step(serial, crate::lanesize::ViewStep::height(y, to));
                     }
                     None => {}
                 }
@@ -3711,7 +3713,8 @@ impl App {
     /// is restored. No modified mark or recompute of formulas.
     /// A rename is no undo step, but the snapshot holds the names: one restored across a rename takes it back (or
     /// does it again), and what named the channel on the diagrams follows ([`App::carry_restored_names`]).
-    /// A lane step gives its lanes their heights and places from before it, a panel step the panel its width (#394).
+    /// A lane step gives its lanes their heights and places from before it, a panel step the panel its width, a height
+    /// step the document its lane height (#394).
     pub fn undo(&mut self) {
         self.step_history(true);
     }
@@ -3744,6 +3747,7 @@ impl App {
                 match &v {
                     crate::lanesize::ViewStep::Lanes { before, after } => d.put_lane_view_state(if back { before } else { after }),
                     crate::lanesize::ViewStep::Panel { before, after } => d.set_panel_w(if back { *before } else { *after }),
+                    crate::lanesize::ViewStep::Height { before, after } => d.set_y_analog(if back { *before } else { *after }),
                 }
                 UndoStep::View(v)
             }

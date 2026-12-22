@@ -7834,6 +7834,60 @@ mod window_tests {
         }
     }
 
+    /// #394 (final review): with two tab groups, a document zoom is an undo step of its own document. The active
+    /// document's first lane border is dragged (a lane step), the selection is cleared and the ribbon's vertical zoom-in
+    /// pressed; two Alt+wheel notches over the other group's view zoom that document (two steps, one a notch). Ctrl+Z
+    /// takes back the active document's zoom and keeps its drag, Ctrl+Y applies the zoom again; the other document
+    /// keeps its zoom until it is active and undoes its own steps.
+    #[test]
+    fn a_document_zoom_is_an_undo_step_of_its_own_document() {
+        use egui::PointerButton::Primary;
+        for active_left in [false, true] {
+            let case = format!("active left {active_left}");
+            let (mut w, a, o, client) = two_groups_other_tall(active_left);
+            let lane_h = |w: &Win, i: usize| lanes::lane_layout(&w.app.docs[i])[0].h;
+            let at = Pos2::new(client[a].left() + 50.0, client[a].top() + lane_h(&w, a) - 1.0);
+            w.press(Primary, at, at + Vec2::new(0.0, 30.0));
+            assert_eq!(w.app.active, Some(a), "{case}");
+            let dragged = w.app.docs[a].chans[0].height;
+            assert!(dragged.is_some() && w.app.docs[a].undo.len() == 1, "{case}: the drag is one step");
+            w.app.docs[a].selection.clear();
+            let ya = w.app.docs[a].y_analog;
+            w.app.dispatch(app::Command::ZoomY(true));
+            let up = crate::oscgeom::lane_zoom(ya, true);
+            // Two Alt+wheel notches over the other group's view, which is not active.
+            let over = Pos2::new(client[o].right() - 60.0, client[o].top() + 40.0);
+            let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1.0), modifiers: egui::Modifiers::ALT };
+            w.held = egui::Modifiers::ALT;
+            w.run(vec![egui::Event::PointerMoved(over), wheel.clone(), wheel]);
+            w.held = egui::Modifiers::NONE;
+            w.idle(2);
+            assert_eq!(w.app.active, Some(a), "{case}: the wheel activates nothing");
+            let o1 = crate::oscgeom::lane_zoom(300.0, true);
+            let o2 = crate::oscgeom::lane_zoom(o1, true);
+            let state = |w: &Win, i: usize| (w.app.docs[i].y_analog, w.app.docs[i].undo.len(), w.app.docs[i].redo.len());
+            assert_eq!((state(&w, a), state(&w, o)), ((up, 2, 0), (o2, 2, 0)), "{case}: each document has its own steps");
+            let ctrl = |w: &mut Win, k: egui::Key| {
+                w.held = egui::Modifiers::CTRL;
+                w.key(k);
+                w.held = egui::Modifiers::NONE;
+            };
+            ctrl(&mut w, egui::Key::Z);
+            assert_eq!((state(&w, a), w.app.docs[a].chans[0].height), ((ya, 1, 1), dragged), "{case}: the zoom is undone, the drag stays");
+            assert_eq!(state(&w, o), (o2, 2, 0), "{case}: the other document keeps its zoom");
+            ctrl(&mut w, egui::Key::Y);
+            assert_eq!((state(&w, a), w.app.docs[a].chans[0].height), ((up, 2, 0), dragged), "{case}: the zoom again");
+            w.app.active = Some(o);
+            w.app.touch_front();
+            w.idle(2);
+            ctrl(&mut w, egui::Key::Z);
+            assert_eq!(state(&w, o), (o1, 1, 1), "{case}: one notch undone");
+            ctrl(&mut w, egui::Key::Z);
+            assert_eq!(state(&w, o), (300.0, 0, 2), "{case}: both");
+            assert_eq!((state(&w, a), w.app.docs[a].chans[0].height), ((up, 2, 0), dragged), "{case}: the first document is untouched");
+        }
+    }
+
     /// #464: the time-axis menu opened in a group's view ticks its own document's unit and grid: «Відліки» and no
     /// «Сітка» in the other document's view, «Мілісекунди» and «Сітка» in the first one's.
     #[test]
