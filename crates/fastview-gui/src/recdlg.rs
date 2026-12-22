@@ -154,8 +154,8 @@ pub fn duration_text(osc: &comtrade::Oscillogram) -> String {
 pub fn stamp_texts(osc: &comtrade::Oscillogram, utc: bool) -> (String, String) {
     let s = &osc.stamps;
     (
-        comtrade::format_stamp(&s.start_date, &s.start_time, osc.rev_year, &s.local_code, utc, &crate::i18n::tr),
-        comtrade::format_stamp(&s.trigger_date, &s.trigger_time, osc.rev_year, &s.local_code, utc, &crate::i18n::tr),
+        comtrade::format_stamp(&s.start_date, &s.start_time, osc.rev_year, &s.time_code, &s.local_code, utc, &crate::i18n::tr),
+        comtrade::format_stamp(&s.trigger_date, &s.trigger_time, osc.rev_year, &s.time_code, &s.local_code, utc, &crate::i18n::tr),
     )
 }
 

@@ -1,0 +1,415 @@
+//! The rules of the COMTRADE 2013 revision (IEEE C37.111-2013 / IEC 60255-24:2013) that touch reading and writing,
+//! one synthetic record per rule, and the 1999 / 1991 behaviour next to them (docs/comtrade.md lists the rules).
+//! Every channel here has a = 0.5, b = 1: a raw value x reads as 0.5·x + 1.
+
+use fvb_core::comtrade::{self, parse, parse_cff, write, write_cff, CffSections, ComtradeError, Encoding, Oscillogram, Rules};
+
+/// The `.cfg` of a record with `na` analog and `nd` digital channels; `rates` is the nrates line and the
+/// samp,endsamp lines, `tail` what follows the data-file type line.
+fn cfg(rev: &str, na: usize, nd: usize, rates: &str, ft: &str, tail: &str) -> String {
+    let mut s = format!("Station,Device,{rev}\r\n{},{na}A,{nd}D\r\n", na + nd);
+    for i in 1..=na {
+        s.push_str(&format!("{i},A{i},,,V,0.5,1,0,-32767,32767,1,1,S\r\n"));
+    }
+    for i in 1..=nd {
+        s.push_str(&format!("{i},D{i},,,0\r\n"));
+    }
+    s.push_str(&format!("50\r\n{rates}01/02/2024,10:20:30.000000\r\n01/02/2024,10:20:30.001000\r\n{ft}\r\n{tail}"));
+    s
+}
+
+/// One rate of 1000 Hz for `n` samples.
+fn one_rate(n: usize) -> String {
+    format!("1\r\n1000,{n}\r\n")
+}
+
+/// The value a raw sample reads as.
+fn v(x: f64) -> f64 {
+    0.5 * x + 1.0
+}
+
+/// A binary data file: per row the sample number (from `first`), the time stamp, the raw values in `ft`'s type,
+/// the digital words.
+fn binary(ft: &str, first: u32, rows: &[(u32, Vec<f64>, Vec<bool>)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (k, (ts, vals, dig)) in rows.iter().enumerate() {
+        out.extend((first + k as u32).to_le_bytes());
+        out.extend(ts.to_le_bytes());
+        for &x in vals {
+            match ft.to_ascii_uppercase().as_str() {
+                "BINARY" => out.extend((x as i16).to_le_bytes()),
+                "BINARY32" => out.extend((x as i32).to_le_bytes()),
+                "FLOAT32" => out.extend((x as f32).to_le_bytes()),
+                other => panic!("{other}"),
+            }
+        }
+        for w in 0..dig.len().div_ceil(16) {
+            let word = (0..16).filter(|b| dig.get(w * 16 + b).copied().unwrap_or(false)).fold(0u16, |acc, b| acc | 1 << b);
+            out.extend(word.to_le_bytes());
+        }
+    }
+    out
+}
+
+fn samples(rec: &Oscillogram, ch: usize) -> Vec<f64> {
+    rec.analog[ch].samples.clone()
+}
+
+/// The `.cfg` line ending (`\r\n`) and the trailer of a 2013 record: timemult, time codes, time quality.
+const TAIL_2013: &str = "1\r\n0,0\r\n0,0\r\n";
+
+// ---- The data-file types ------------------------------------------------------------------------------------------
+
+/// ASCII, BINARY, BINARY32 and FLOAT32 are read in any letter case (C37.111-2013, the data-file type field).
+#[test]
+fn every_data_file_type_in_any_letter_case() {
+    let rows = vec![(0u32, vec![10.0, -20.0], vec![true]), (1000, vec![-30.0, 40.0], vec![false])];
+    for ft in ["BINARY", "binary", "Binary", "BINARY32", "binary32", "Binary32", "FLOAT32", "float32", "Float32"] {
+        let rec = parse(&cfg("2013", 2, 1, &one_rate(2), ft, TAIL_2013), &binary(ft, 1, &rows)).unwrap_or_else(|e| panic!("{ft}: {e}"));
+        assert_eq!((samples(&rec, 0), samples(&rec, 1)), (vec![v(10.0), v(-30.0)], vec![v(-20.0), v(40.0)]), "{ft}");
+        assert_eq!(rec.digital[0].samples, [true, false], "{ft}");
+        assert_eq!(rec.format, ft, "the line as read");
+    }
+    for ft in ["ASCII", "ascii", "Ascii"] {
+        let rec = parse(&cfg("2013", 2, 1, &one_rate(2), ft, TAIL_2013), b"1,0,10,-20,1\r\n2,1000,-30,40,0\r\n").unwrap();
+        assert_eq!(samples(&rec, 1), [v(-20.0), v(40.0)], "{ft}");
+    }
+    // An unknown type is still refused.
+    assert!(matches!(parse(&cfg("2013", 2, 1, &one_rate(2), "FLOAT64", TAIL_2013), b""), Err(ComtradeError::Format)));
+}
+
+/// FLOAT32: 4-byte IEEE 754 values, little-endian, after the 4-byte sample number and time stamp; 17 digital
+/// channels take two 16-bit words, the first channel in the lowest bit.
+#[test]
+fn float32_layout_and_digital_words() {
+    let dig = |k: usize| (0..17).map(|i| (i + k).is_multiple_of(3)).collect::<Vec<bool>>();
+    let rows = vec![(0, vec![1.25, -3.5e10], dig(0)), (1000, vec![-0.0625, 6.0e-3], dig(1)), (2000, vec![1.0e30, -7.0], dig(2))];
+    let data = binary("FLOAT32", 1, &rows);
+    assert_eq!(data.len(), 3 * (4 + 4 + 2 * 4 + 2 * 2));
+    let rec = parse(&cfg("2013", 2, 17, &one_rate(3), "FLOAT32", TAIL_2013), &data).unwrap();
+    for (k, (_, vals, d)) in rows.iter().enumerate() {
+        assert_eq!(rec.analog[0].samples[k], v(f64::from(vals[0] as f32)));
+        assert_eq!(rec.analog[1].samples[k], v(f64::from(vals[1] as f32)));
+        assert_eq!(rec.digital.iter().map(|c| c.samples[k]).collect::<Vec<_>>(), *d, "row {k}");
+    }
+}
+
+/// BINARY32: 4-byte two's-complement values (beyond the int16 range).
+#[test]
+fn binary32_layout() {
+    let rows = vec![(0, vec![70000.0], vec![]), (1000, vec![-2_000_000_000.0], vec![]), (2000, vec![123.0], vec![])];
+    let rec = parse(&cfg("2013", 1, 0, &one_rate(3), "BINARY32", TAIL_2013), &binary("BINARY32", 1, &rows)).unwrap();
+    assert_eq!(samples(&rec, 0), [v(70000.0), v(-2e9), v(123.0)]);
+}
+
+// ---- Missing data -------------------------------------------------------------------------------------------------
+
+/// The missing-data markers (BINARY −32768, BINARY32 −2³¹, FLOAT32 the most negative float) hold the channel's
+/// previous value, `b` for a first sample — at 2013 and 1999. At 1991 −32768 is an ordinary value.
+#[test]
+fn binary_missing_markers_hold_the_previous_value() {
+    for (ft, marker) in [("BINARY", -32768.0), ("BINARY32", f64::from(i32::MIN)), ("FLOAT32", f64::from(-f32::MAX))] {
+        let rows = vec![(0, vec![marker], vec![]), (1000, vec![8.0], vec![]), (2000, vec![marker], vec![]), (3000, vec![12.0], vec![])];
+        for rev in ["2013", "1999"] {
+            let rec = parse(&cfg(rev, 1, 0, &one_rate(4), ft, "1\r\n"), &binary(ft, 1, &rows)).unwrap();
+            assert_eq!(samples(&rec, 0), [1.0, v(8.0), v(8.0), v(12.0)], "{ft} {rev}");
+        }
+    }
+    let rows = vec![(0, vec![-32768.0], vec![]), (1000, vec![8.0], vec![])];
+    let rec = parse(&cfg("", 1, 0, &one_rate(2), "BINARY", ""), &binary("BINARY", 1, &rows)).unwrap();
+    assert_eq!(rec.rev_year, 1991);
+    assert_eq!(samples(&rec, 0), [v(-32768.0), v(8.0)], "1991: no marker");
+    // A FLOAT32 NaN is missing too.
+    let rows = vec![(0, vec![2.0], vec![]), (1000, vec![f64::NAN], vec![])];
+    let rec = parse(&cfg("2013", 1, 0, &one_rate(2), "FLOAT32", TAIL_2013), &binary("FLOAT32", 1, &rows)).unwrap();
+    assert_eq!(samples(&rec, 0), [v(2.0), v(2.0)]);
+}
+
+/// ASCII: 99999 or an empty field is a missing value (held); at 2013 a row is one line, so a short row's absent
+/// fields are missing and the next line stays its own row. 1999 keeps its field order (99999 held), 1991 reads 99999.
+#[test]
+fn ascii_missing_values() {
+    let dat = b"1,0,99999,4\r\n2,1000,,99999\r\n3,2000,6\r\n4,3000,8,10\r\n";
+    let rec = parse(&cfg("2013", 2, 0, &one_rate(4), "ASCII", TAIL_2013), dat).unwrap();
+    assert_eq!(samples(&rec, 0), [1.0, 1.0, v(6.0), v(8.0)]);
+    assert_eq!(samples(&rec, 1), [v(4.0), v(4.0), v(4.0), v(10.0)]);
+    assert_eq!(rec.time, [0.0, 0.001, 0.002, 0.003]);
+    let dat = b"1,0,99999,4\r\n2,1000,6,99999\r\n";
+    let rec = parse(&cfg("1999", 2, 0, &one_rate(2), "ASCII", "1\r\n"), dat).unwrap();
+    assert_eq!((samples(&rec, 0), samples(&rec, 1)), (vec![1.0, v(6.0)], vec![v(4.0), v(4.0)]));
+    let rec = parse(&cfg("1991", 2, 0, &one_rate(2), "ASCII", ""), dat).unwrap();
+    assert_eq!(samples(&rec, 0), [v(99999.0), v(6.0)], "1991: an ordinary value");
+}
+
+/// What the signal functions see of a held sample: the value itself (the RMS of a held run is that of a constant).
+#[test]
+fn a_held_sample_is_an_ordinary_value_downstream() {
+    let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..40).map(|k| (k * 1000, vec![if (10..20).contains(&k) { -32768.0 } else { 4.0 }], vec![])).collect();
+    let rec = parse(&cfg("2013", 1, 0, &one_rate(40), "BINARY", TAIL_2013), &binary("BINARY", 1, &rows)).unwrap();
+    assert!(rec.analog[0].samples.iter().all(|&x| x == v(4.0)), "{:?}", rec.analog[0].samples);
+    assert!(rec.analog[0].samples.iter().all(|x| x.is_finite()));
+}
+
+// ---- The time axis ------------------------------------------------------------------------------------------------
+
+/// Several rates: each sample is 1 / rate after the one before it, at the rate of its own section — at 2013 and
+/// 1999, ASCII and binary alike (the stamps in the file are not used). 1991 keeps its uniform k / R.
+#[test]
+fn the_time_axis_follows_the_rate_sections() {
+    let rates = "2\r\n1000,2\r\n500,4\r\n";
+    let want = [0.0, 0.001, 0.003, 0.005];
+    let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..4).map(|k| (k * 7, vec![k as f64], vec![])).collect();
+    let ascii = b"1,0,0\r\n2,7,1\r\n3,14,2\r\n4,21,3\r\n";
+    for rev in ["2013", "1999"] {
+        assert_eq!(parse(&cfg(rev, 1, 0, rates, "BINARY", "1\r\n"), &binary("BINARY", 1, &rows)).unwrap().time, want, "{rev} binary");
+        assert_eq!(parse(&cfg(rev, 1, 0, rates, "ASCII", "1\r\n"), ascii).unwrap().time, want, "{rev} ascii");
+    }
+    let old = parse(&cfg("1991", 1, 0, rates, "ASCII", ""), ascii).unwrap();
+    assert_eq!(old.time, [0.0, 0.000007, 0.000014, 0.000021], "1991 ASCII: the stamps");
+    // Rows past the last section go on at its rate.
+    assert_eq!(comtrade::rate_times(&[(1000.0, 2), (500.0, 3)], 5), [0.0, 0.001, 0.003, 0.005, 0.007]);
+}
+
+/// The time multiplier scales the time-stamp column only: a record timed by its rates ignores it.
+#[test]
+fn timemult_applies_to_the_stamps_only() {
+    let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..3).map(|k| (k * 250, vec![1.0], vec![])).collect();
+    for rev in ["2013", "1999"] {
+        let rec = parse(&cfg(rev, 1, 0, &one_rate(3), "BINARY", "4\r\n"), &binary("BINARY", 1, &rows)).unwrap();
+        assert_eq!(rec.time, [0.0, 0.001, 0.002], "{rev}: by the rate");
+        // nrates = 0, samp = 0: the stamps × timemult.
+        let rec = parse(&cfg(rev, 1, 0, "0\r\n0,3\r\n", "BINARY", "4\r\n"), &binary("BINARY", 1, &rows)).unwrap();
+        assert_eq!(rec.time, [0.0, 0.001, 0.002], "{rev}: 250 × 4 µs");
+    }
+    let rec = parse(&cfg("1991", 1, 0, &one_rate(3), "BINARY", "4\r\n"), &binary("BINARY", 1, &rows)).unwrap();
+    assert_eq!(rec.time, [0.0, 0.004, 0.008], "1991 keeps k / R × the multiplier");
+}
+
+/// nrates = 0 and samp = 0: the stamps are the time axis (ASCII and binary), read unsigned (a stamp above 2³¹ µs is
+/// not negative), a missing stamp (0xFFFFFFFF, an empty ASCII field) taking the previous time.
+#[test]
+fn stamps_only_records() {
+    let big = 3_000_000_000u32;
+    let rows = vec![(big, vec![1.0], vec![]), (u32::MAX, vec![2.0], vec![]), (big + 2000, vec![3.0], vec![])];
+    let rec = parse(&cfg("2013", 1, 0, "0\r\n0,3\r\n", "BINARY", TAIL_2013), &binary("BINARY", 1, &rows)).unwrap();
+    assert_eq!(rec.time, [3000.0, 3000.0, 3000.002]);
+    let rec = parse(&cfg("2013", 1, 0, "0\r\n0,3\r\n", "ASCII", TAIL_2013), b"1,0,5\r\n2,,6\r\n3,2500,7\r\n").unwrap();
+    assert_eq!(rec.time, [0.0, 0.0, 0.0025]);
+    assert_eq!(rec.rate_r, 0.0, "R from the second sample: none yet (it has the first's time)");
+    // A stamp in nanosecond units: timemult 0.001.
+    let rec = parse(&cfg("2013", 1, 0, "0\r\n0,2\r\n", "ASCII", "0.001\r\n0,0\r\n0,0\r\n"), b"1,0,5\r\n2,250000,6\r\n").unwrap();
+    assert_eq!(rec.time, [0.0, 0.00025]);
+}
+
+/// A line frequency of 0 (a DC or simulated record) opens with the default window, not one of 2⁶⁴ − 1 samples.
+#[test]
+fn a_zero_line_frequency() {
+    let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..30).map(|k| (k * 10_000, vec![k as f64], vec![])).collect();
+    let text = cfg("2013", 1, 0, "1\r\n100,30\r\n", "float32", TAIL_2013).replace("\r\n50\r\n", "\r\n0.000000\r\n");
+    let rec = parse(&text, &binary("FLOAT32", 1, &rows)).unwrap();
+    assert_eq!((rec.line_freq, rec.time[1], rec.sample_count()), (0.0, 0.01, 30));
+    assert_eq!(rec.samples_per_cycle(), 20);
+}
+
+// ---- The .cfg lines -----------------------------------------------------------------------------------------------
+
+/// Dates are day/month/year from 1999 (a second field over 12 swaps the two), month/day/year in 1991.
+#[test]
+fn the_date_order() {
+    assert_eq!(comtrade::stamp_date_text("01/02/2024", 2013).as_deref(), Some("01/02/2024"));
+    assert_eq!(comtrade::stamp_date_text("01/02/2024", 1999).as_deref(), Some("01/02/2024"));
+    assert_eq!(comtrade::stamp_date_text("01/02/2024", 1991).as_deref(), Some("02/01/2024"));
+    assert_eq!(comtrade::stamp_date_text("12/25/2024", 1999).as_deref(), Some("25/12/2024"), "the swap fallback");
+    assert!(Rules::of(1999).day_first);
+}
+
+/// The lines after the data-file type are positional at 2013: an empty timemult is 1, an empty time-code line
+/// keeps the time-quality line in its place; both lines are kept and written back.
+#[test]
+fn the_2013_tail_lines() {
+    let rec = parse(&cfg("2013", 1, 0, &one_rate(1), "ASCII", "\r\n,\r\nB,3\r\n"), b"1,0,5\r\n").unwrap();
+    assert_eq!(rec.time_mult, 1.0);
+    assert_eq!((rec.stamps.time_code.as_str(), rec.stamps.tmq_code.as_str(), rec.stamps.leapsec.as_str()), ("", "B", "3"));
+    let rec = parse(&cfg("2013", 1, 0, &one_rate(1), "ASCII", "1\r\n-5h30,+1\r\nA,1\r\n"), b"1,0,5\r\n").unwrap();
+    let (c, _) = write(&rec, Encoding::Cp1251);
+    assert!(String::from_utf8(c).unwrap().ends_with("ASCII\r\n1\r\n-5h30,+1\r\nA,1\r\n"));
+}
+
+/// Empty date / time fields are allowed (non-critical): the record opens, its stamps empty.
+#[test]
+fn empty_time_stamps() {
+    let text = cfg("2013", 1, 0, &one_rate(2), "ASCII", TAIL_2013).replace("01/02/2024,10:20:30.000000\r\n01/02/2024,10:20:30.001000", ",\r\n,");
+    let rec = parse(&text, b"1,0,5\r\n2,1000,6\r\n").unwrap();
+    assert_eq!((rec.stamps.start_date.as_str(), rec.stamps.trigger_time.as_str()), ("", ""));
+    assert_eq!(comtrade::raw_stamp(&rec.stamps.start_date, &rec.stamps.start_time, rec.rev_year), ", ");
+    assert_eq!(rec.time, [0.0, 0.001]);
+}
+
+/// The analog line's optional fields: exponent notation, a lower-case PS, empty ph / ccbm; the digital line's ph,
+/// ccbm and y.
+#[test]
+fn analog_and_digital_line_fields() {
+    let text = cfg("2013", 1, 1, &one_rate(1), "ASCII", TAIL_2013)
+        .replace("1,A1,,,V,0.5,1,0,-32767,32767,1,1,S", "1,A1,B,Line 1,kV,5E-1,1.0E0,12.5,-3.4028235E38,3.4028235E38,110000,100,p")
+        .replace("1,D1,,,0", "1,D1,A,Breaker,1");
+    let rec = parse(&text, b"1,0,4,1\r\n").unwrap();
+    let a = &rec.analog[0];
+    assert_eq!((a.phase.as_str(), a.ccbm.as_str(), a.a, a.b, a.skew, a.primary, a.secondary, a.is_primary), ("B", "Line 1", 0.5, 1.0, 12.5, 110000.0, 100.0, true));
+    assert_eq!(a.samples, [1000.0 * 0.5 * 4.0 + 1.0], "kV folds the unit multiplier into a");
+    assert_eq!((rec.digital[0].phase.as_str(), rec.digital[0].normal), ("A", 1));
+}
+
+// ---- Binary record size and numbering -----------------------------------------------------------------------------
+
+/// At 2013 the sample numbers need not start at 1: a BINARY32 record numbered from 1001 opens (older reading refused
+/// it), and a BINARY record keeps its standard size.
+#[test]
+fn sample_numbers_from_any_start() {
+    let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..5).map(|k| (k * 1000, vec![k as f64], vec![k % 2 == 0])).collect();
+    for ft in ["BINARY", "BINARY32", "FLOAT32"] {
+        let rec = parse(&cfg("2013", 1, 1, &one_rate(5), ft, TAIL_2013), &binary(ft, 1001, &rows)).unwrap_or_else(|e| panic!("{ft}: {e}"));
+        assert_eq!(samples(&rec, 0), [v(0.0), v(1.0), v(2.0), v(3.0), v(4.0)], "{ft}");
+    }
+    // 1999 keeps its check: BINARY32 not numbered 1, 2, 3 is refused.
+    assert!(matches!(parse(&cfg("1999", 1, 1, &one_rate(5), "BINARY32", "1\r\n"), &binary("BINARY32", 1001, &rows)), Err(ComtradeError::Format)));
+}
+
+/// Older builds of ours wrote a revision-2013 BINARY record with 4-byte values: such a file still opens.
+#[test]
+fn an_older_builds_wide_binary_2013_record_opens() {
+    let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..6).map(|k| (k * 1000, vec![k as f64 * 100.0, -(k as f64)], vec![k == 2])).collect();
+    let wide = binary("BINARY32", 1, &rows);
+    let rec = parse(&cfg("2013", 2, 1, &one_rate(6), "BINARY", TAIL_2013), &wide).unwrap();
+    assert_eq!(samples(&rec, 0), (0..6).map(|k| v(k as f64 * 100.0)).collect::<Vec<_>>());
+    assert_eq!(rec.digital[0].samples, [false, false, true, false, false, false]);
+}
+
+// ---- Writing ------------------------------------------------------------------------------------------------------
+
+/// A record of the given type at 2013, values exact in every type.
+fn record(ft: &str) -> Oscillogram {
+    let rows: Vec<(u32, Vec<f64>, Vec<bool>)> =
+        (0..24).map(|k| (k * 1000, vec![(k as f64 * 37.0) % 101.0 - 50.0, -(k as f64) * 3.0], (0..18).map(|i| (i + k as usize).is_multiple_of(4)).collect())).collect();
+    let tail = "1\r\n+2,+2\r\n1,0\r\n";
+    if ft.eq_ignore_ascii_case("ASCII") {
+        let mut text = String::new();
+        for (k, (ts, vals, dig)) in rows.iter().enumerate() {
+            text.push_str(&format!("{},{ts},{},{}", k + 1, vals[0], vals[1]));
+            for d in dig {
+                text.push_str(if *d { ",1" } else { ",0" });
+            }
+            text.push_str("\r\n");
+        }
+        parse(&cfg("2013", 2, 18, &one_rate(24), ft, tail), text.as_bytes()).unwrap()
+    } else {
+        parse(&cfg("2013", 2, 18, &one_rate(24), ft, tail), &binary(ft, 1, &rows)).unwrap()
+    }
+}
+
+fn same(a: &Oscillogram, b: &Oscillogram, what: &str) {
+    assert_eq!(a.format, b.format, "{what}");
+    assert_eq!(a.time, b.time, "{what}");
+    assert_eq!(a.stamps, b.stamps, "{what}");
+    for (x, y) in a.analog.iter().zip(&b.analog) {
+        assert_eq!(x.samples, y.samples, "{what} {}", x.id);
+    }
+    for (x, y) in a.digital.iter().zip(&b.digital) {
+        assert_eq!(x.samples, y.samples, "{what} {}", x.id);
+    }
+}
+
+/// Every type at 2013 written as `.cfg` / `.dat` and as `.cff` reads back the same; BINARY is written with int16
+/// values (older builds wrote 4-byte ones at 2013).
+#[test]
+fn every_type_round_trips_at_2013() {
+    for ft in ["ASCII", "BINARY", "BINARY32", "FLOAT32", "float32"] {
+        let rec = record(ft);
+        let (c, d) = write(&rec, Encoding::Cp1251);
+        let back = parse(&comtrade::decode_bytes(&c, Encoding::Cp1251), &d).unwrap();
+        same(&rec, &back, ft);
+        let width = match ft.to_ascii_uppercase().as_str() {
+            "BINARY" => Some(2),
+            "ASCII" => None,
+            _ => Some(4),
+        };
+        if let Some(w) = width {
+            assert_eq!(d.len(), 24 * (8 + 2 * w + 2 * 2), "{ft}: the record size");
+        }
+        let file = write_cff(&rec, &CffSections { inf: Some("i\r\n".into()), hdr: Some("h\r\n".into()), set: None }, Encoding::Cp1251).unwrap();
+        let header = match width {
+            None => "--- file type: DAT ASCII ---\r\n".to_string(),
+            Some(_) => format!("--- file type: DAT {}: {} ---\r\n", ft.to_ascii_uppercase(), d.len()),
+        };
+        assert!(file.windows(header.len()).any(|w| w == header.as_bytes()), "{ft}: {header}");
+        let (back, secs) = parse_cff(&file, Encoding::Cp1251).unwrap();
+        same(&rec, &back, &format!("{ft} .cff"));
+        assert_eq!((secs.inf.as_deref(), secs.hdr.as_deref()), (Some("i\r\n"), Some("h\r\n")));
+    }
+}
+
+/// BINARY32 at 1999 is written with int32 values (it used to get int16 ones, which did not read back).
+#[test]
+fn binary32_round_trips_at_1999() {
+    let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..5).map(|k| (k * 1000, vec![70000.0 * k as f64], vec![])).collect();
+    let rec = parse(&cfg("1999", 1, 0, &one_rate(5), "binary32", "1\r\n"), &binary("BINARY32", 1, &rows)).unwrap();
+    let (c, d) = write(&rec, Encoding::Cp1251);
+    assert_eq!(d.len(), 5 * 12);
+    same(&rec, &parse(&comtrade::decode_bytes(&c, Encoding::Cp1251), &d).unwrap(), "1999 binary32");
+}
+
+/// The writer never lands on a missing-data marker where the revision has them: values below the range stop one
+/// step short; the binary time stamp is unsigned and short of 0xFFFFFFFF.
+#[test]
+fn the_writer_avoids_the_markers() {
+    for (ft, lowest) in [("BINARY", -32767i64), ("BINARY32", -2147483647)] {
+        let mut rec = record(ft);
+        rec.analog[0].samples[0] = v(-1e12);
+        let (_, d) = write(&rec, Encoding::Cp1251);
+        let got = if ft == "BINARY" { i64::from(i16::from_le_bytes([d[8], d[9]])) } else { i64::from(i32::from_le_bytes([d[8], d[9], d[10], d[11]])) };
+        assert_eq!(got, lowest, "{ft}");
+    }
+    let mut rec = record("FLOAT32");
+    rec.analog[0].samples[0] = v(-1e39);
+    let (_, d) = write(&rec, Encoding::Cp1251);
+    let x = f32::from_le_bytes([d[8], d[9], d[10], d[11]]);
+    assert!(x > -f32::MAX && x < -3.0e38, "{x}");
+    let mut rec = record("BINARY");
+    rec.time[1] = 5000.0;
+    let (_, d) = write(&rec, Encoding::Cp1251);
+    let row = 8 + 2 * 2 + 2 * 2;
+    assert_eq!(u32::from_le_bytes([d[row + 4], d[row + 5], d[row + 6], d[row + 7]]), u32::MAX - 1);
+}
+
+// ---- .cff ---------------------------------------------------------------------------------------------------------
+
+/// A `.cff` as the standard lays it out: sections CFG, INF, HDR, DAT, headers in any letter case, LF line ends, a
+/// FLOAT32 DAT section whose header names its type and byte count.
+#[test]
+fn a_cff_of_each_layout() {
+    let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..3).map(|k| (k * 1000, vec![k as f64 + 0.5], vec![k == 1])).collect();
+    for (ft, eol) in [("FLOAT32", "\r\n"), ("BINARY32", "\n"), ("BINARY", "\r\n")] {
+        let data = binary(ft, 1, &rows);
+        let text = cfg("2013", 1, 1, &one_rate(3), ft, TAIL_2013).replace("\r\n", eol);
+        let head = format!("--- File type: CFG ---{eol}{text}--- file type: INF ---{eol}[x]{eol}--- FILE TYPE: HDR ---{eol}note{eol}--- file type: DAT {ft}: {} ---{eol}", data.len());
+        let file = [head.into_bytes(), data].concat();
+        let (rec, secs) = parse_cff(&file, Encoding::Cp1251).unwrap_or_else(|e| panic!("{ft}: {e}"));
+        let want: Vec<f64> = if ft == "FLOAT32" { vec![v(0.5), v(1.5), v(2.5)] } else { vec![v(0.0), v(1.0), v(2.0)] };
+        assert_eq!(samples(&rec, 0), want, "{ft}");
+        assert_eq!(rec.digital[0].samples, [false, true, false]);
+        assert_eq!((secs.inf, secs.hdr), (Some(format!("[x]{eol}")), Some(format!("note{eol}"))), "{ft}");
+    }
+    // DAT ASCII without a byte count: the rows to the end of the file.
+    let file = format!("--- file type: CFG ---\r\n{}--- file type: DAT ASCII ---\r\n1,0,4,1\r\n2,1000,6,0\r\n", cfg("2013", 1, 1, &one_rate(2), "ASCII", TAIL_2013));
+    assert_eq!(samples(&parse_cff(file.as_bytes(), Encoding::Cp1251).unwrap().0, 0), [v(4.0), v(6.0)]);
+}
+
+// ---- The switches -------------------------------------------------------------------------------------------------
+
+/// Which revision follows which rule.
+#[test]
+fn the_rules_by_revision() {
+    let r = |y| Rules::of(y);
+    assert!(!r(1991).missing && !r(1991).time && !r(1991).day_first);
+    assert!(r(1999).missing && r(1999).time && r(1999).day_first && !r(1999).ascii_rows && !r(1999).record_size && !r(1999).tail_lines);
+    assert!(r(2013).missing && r(2013).time && r(2013).day_first && r(2013).ascii_rows && r(2013).record_size && r(2013).tail_lines);
+}
