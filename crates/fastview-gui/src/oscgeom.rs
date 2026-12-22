@@ -33,9 +33,23 @@ pub fn wheel_px(delta: f32) -> f32 {
 
 /// The width of a thin line of the channel area (a zero line, a grid line, a separator, a visor, a comment's
 /// hairline, a marker's outline): whole device pixels, 1 / 2 / 2 / 2 / 2 at 100 / 150 / 165 / 175 / 200 % and 3 from
-/// 250 % (design §1: `zs(1)`).
+/// 250 % (design §1: `zs(1)`); where egui's points are not device pixels (off Windows at 125 %, 150 %) whole device
+/// pixels all the same ([`crate::dpi::zline`], #383).
 pub fn line_w() -> f32 {
-    crate::dpi::zs(1.0)
+    crate::dpi::zline(1.0)
+}
+
+/// A fill's rectangle on whole device pixels ([`crate::dpi::device`]): off Windows at egui's fractional scale every
+/// edge rounded to the nearest device pixel's edge, so a filled run is as crisp as at one pixel a point (#383); where a
+/// point is a device pixel (Windows, paper) `r` itself.
+pub fn device_rect(r: eframe::egui::Rect) -> eframe::egui::Rect {
+    let d = crate::dpi::device();
+    if d == 1.0 {
+        r
+    } else {
+        let snap = |v: f32| (v * d).round() / d;
+        eframe::egui::Rect::from_min_max(eframe::egui::pos2(snap(r.min.x), snap(r.min.y)), eframe::egui::pos2(snap(r.max.x), snap(r.max.y)))
+    }
 }
 
 /// The y (or x) to hand `px_hline` / `px_vline` so that a line `w` wide covers the pixel rows `y.floor() ..` (for
@@ -1018,7 +1032,29 @@ impl PixelLines for eframe::egui::Painter {
 /// widens every run to `[x, x + w) × [y0, y1 + w)`, moved by `−⌊(w − 1) / 2⌋` on both axes so the pen is centred on
 /// the pixel the 1 px line covered. The same mesh of rectangles at every width (the runs of neighbouring columns
 /// overlap), so the cost does not grow with it; `w = 1` is today's line.
+#[cfg(test)]
 pub fn aliased_runs(pts: &[eframe::egui::Pos2], w: f32) -> Vec<eframe::egui::Rect> {
+    aliased_runs_at(pts, w, 1.0)
+}
+
+/// [`aliased_runs`] on a screen of `ppp` device pixels a point (egui's fractional scale off Windows, #383): the vertices
+/// on whole device pixels, the runs one device pixel wide and the pen `w` points rounded to whole device pixels, all
+/// given back in points — every edge on a device pixel's edge, as crisp as at one pixel a point. `ppp == 1` is
+/// [`aliased_runs`] itself.
+pub fn aliased_runs_at(pts: &[eframe::egui::Pos2], w: f32, ppp: f32) -> Vec<eframe::egui::Rect> {
+    if ppp == 1.0 {
+        return device_runs(pts, w);
+    }
+    let dev: Vec<eframe::egui::Pos2> = pts.iter().map(|p| eframe::egui::pos2(p.x * ppp, p.y * ppp)).collect();
+    let mut runs = device_runs(&dev, (w * ppp).round().max(1.0));
+    for r in &mut runs {
+        *r = eframe::egui::Rect::from_min_max(r.min / ppp, r.max / ppp);
+    }
+    runs
+}
+
+/// [`aliased_runs`] in pixels: the vertices, the runs and the pen `w` all in the same whole pixels.
+fn device_runs(pts: &[eframe::egui::Pos2], w: f32) -> Vec<eframe::egui::Rect> {
     use eframe::egui::{pos2, Rect};
     let mut runs = unit_runs(pts);
     let w = w.max(1.0).round();
@@ -1107,12 +1143,14 @@ impl DigitalPx {
 
     /// The sizes at the current display and channel-area scale.
     pub fn now() -> Self {
-        DigitalPx { w: crate::dpi::zs(1.0), tail: crate::dpi::zs(4.0) }
+        DigitalPx { w: crate::dpi::zline(1.0), tail: crate::dpi::zs(4.0) }
     }
 
-    /// A tick of width `w` centred on its column `x` (the pen's offset of `aliased_runs`).
+    /// A tick of width `w` centred on its column `x` (the pen's offset of `aliased_runs`), counted in device pixels
+    /// ([`crate::dpi::device`]: a pen under a point wide off Windows is one device pixel, not moved).
     pub fn tick_left(&self, x: f32) -> f32 {
-        x - ((self.w - 1.0) / 2.0).floor()
+        let d = crate::dpi::device();
+        x - ((self.w * d - 1.0) / 2.0).floor().max(0.0) / d
     }
 }
 
@@ -1551,6 +1589,32 @@ mod draw_tests {
         // A horizontal stretch: w rows, centred on the line's pixel row.
         let flat = aliased_runs(&[Pos2::new(0.0, 10.0), Pos2::new(4.0, 10.0)], 3.0);
         assert!(flat.iter().all(|r| r.top() == 9.0 && r.bottom() == 12.0), "{flat:?}");
+    }
+
+    /// #383: off Windows at egui's fractional scale (1.25 / 1.5 device pixels a point) the curve's runs lie on whole
+    /// device pixels: every edge times `ppp` is whole, the pen is `round(w · ppp)` device pixels, and the runs are those of
+    /// the line drawn in device pixels. At one pixel a point they are [`aliased_runs`] itself.
+    #[test]
+    fn the_aliased_runs_lie_on_whole_device_pixels_at_a_fractional_scale() {
+        let pts: Vec<Pos2> = (0..60).map(|i| Pos2::new(3.0 + i as f32 * 1.7, 30.0 + 25.0 * (i as f32 * 0.9).sin())).collect();
+        assert_eq!(aliased_runs_at(&pts, 2.0, 1.0), aliased_runs(&pts, 2.0));
+        for ppp in [1.25f32, 1.5, 2.0] {
+            for w in [1.0f32 / ppp, 1.0, 2.0] {
+                let runs = aliased_runs_at(&pts, w, ppp);
+                let dev: Vec<Pos2> = pts.iter().map(|p| Pos2::new(p.x * ppp, p.y * ppp)).collect();
+                let want = aliased_runs(&dev, (w * ppp).round().max(1.0));
+                assert_eq!(runs.len(), want.len(), "ppp {ppp}, w {w}");
+                for (r, d) in runs.iter().zip(&want) {
+                    let e = [r.left(), r.top(), r.right(), r.bottom()].map(|v| v * ppp);
+                    assert!(e.iter().all(|v| (v - v.round()).abs() < 1e-3), "ppp {ppp}, w {w}: {r:?} is off the device grid");
+                    assert_eq!(e.map(f32::round), [d.left(), d.top(), d.right(), d.bottom()], "ppp {ppp}, w {w}");
+                }
+            }
+        }
+        // A pen of under a point (one device pixel at 1.25) is not moved off its column.
+        crate::dpi::with_device(1.25, || assert_eq!(DigitalPx { w: 0.8, tail: 4.0 }.tick_left(10.0), 10.0));
+        crate::dpi::with_device(1.5, || assert_eq!(DigitalPx { w: 2.0 / 1.5, tail: 4.0 }.tick_left(10.0), 10.0));
+        crate::dpi::with_device(1.25, || assert_eq!(DigitalPx { w: 2.4, tail: 4.0 }.tick_left(10.0), 10.0 - 0.8));
     }
 
     /// The digital painters' pixel sizes: `UNIT` is the 100 % one (run end 1, data-end stub 4, tick 1 wide); at a scale

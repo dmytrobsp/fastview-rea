@@ -230,6 +230,24 @@ thread_local! {
     static PIXEL: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
 }
 
+thread_local! {
+    /// While a diagram page prints: the live panes' rectangles at 100 % (the page reads its pane's size at the
+    /// layout's scale, #370); `None` on screen, where `pane_canvas` holds them.
+    static PRINT_PANES: std::cell::RefCell<Option<Vec<(PaneId, Rect)>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f` with the live panes' rectangles at 100 % for a printed page, restored on any exit (a panic too).
+pub fn with_print_panes<R>(panes: Vec<(PaneId, Rect)>, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Vec<(PaneId, Rect)>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PRINT_PANES.with(|c| *c.borrow_mut() = self.0.take());
+        }
+    }
+    let _restore = Restore(PRINT_PANES.with(|c| c.borrow_mut().replace(panes)));
+    f()
+}
+
 /// Run `f` with R's place on the canvas, which is then the whole sheet (a
 /// real print of the vector and frequency pages): the painter gets R as its
 /// rect in the page DC and sets no clip, so what it paints past R — the
@@ -280,6 +298,52 @@ fn ds(v: f32) -> f32 {
     }
 }
 
+/// A line width given at 100 % on the screen, at the display scale in whole device pixels (`dpi::line`: on Windows
+/// `dpi::s`; off Windows at egui's fractional scale whole device pixels too, #383). On paper it is `v` itself.
+fn dline(v: f32) -> f32 {
+    if print_s().is_some() {
+        v
+    } else {
+        crate::dpi::line(v)
+    }
+}
+
+/// Device pixels a point the screen's pixel-span painters work in: `dpi::device` on screen (egui's fractional scale off
+/// Windows, #383), 1 on paper and where a point is a device pixel.
+fn span_ppp() -> f32 {
+    if print_s().is_some() {
+        1.0
+    } else {
+        crate::dpi::device()
+    }
+}
+
+/// A pixel-span painter's pen of `dline(1)` in its own whole pixels ([`span_ppp`]): `ds(1)` where a point is a device
+/// pixel.
+fn span_pen() -> f32 {
+    let d = span_ppp();
+    if d == 1.0 {
+        ds(1.0)
+    } else {
+        (dline(1.0) * d).round().max(1.0)
+    }
+}
+
+/// A screen coordinate in the pixel-span painters' whole pixels (truncated, as the 1:1 painters take it).
+fn span_px(v: f32) -> i32 {
+    (v * span_ppp()) as i32
+}
+
+/// The pixels of a line from `a` towards `b` (in points) in the span painters' pixels, for [`gdi_pixels`].
+fn span_line(a: Pos2, b: Pos2) -> Vec<(i32, i32)> {
+    line_pixels((span_px(a.x), span_px(a.y)), (span_px(b.x), span_px(b.y)))
+}
+
+/// The pixels of a circle about `c` of radius `r` (in points) in the span painters' pixels, for [`gdi_pixels`].
+fn span_circle(c: Pos2, r: f32) -> Vec<(i32, i32)> {
+    circle_pixels((span_px(c.x), span_px(c.y)), span_px(r))
+}
+
 /// The display scale on screen, 1 on paper (the 400 / 800 px zoom limits and the like).
 fn dk() -> f32 {
     if print_s().is_some() {
@@ -312,7 +376,7 @@ fn splitter_rows() -> f32 {
 /// points: a print pen, or on screen the 100 % pen at the display scale.
 fn dev_pen(dev: f32, c: Color32) -> Stroke {
     let s = print_s().unwrap_or(1.0);
-    stroke(ds(dev.floor().max(1.0)) / s, c)
+    stroke(dline(dev.floor().max(1.0)) / s, c)
 }
 
 fn rgb((r, g, b): (u8, u8, u8)) -> Color32 {
@@ -665,8 +729,20 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
         }
         return;
     }
-    // The frame's pen: a square of whole pixels at the display scale (one pixel at 100 % and on paper).
-    let pen = ds(1.0);
+    // The frame's pen: a square of whole pixels at the display scale (one pixel at 100 % and on paper). The spans are
+    // worked in whole device pixels (`span_ppp`: off Windows at egui's fractional scale `d` of them a point, #383): the
+    // rings and the clip scaled by `d`, the runs given back in points, every edge on a device pixel's edge.
+    let d = span_ppp();
+    let scaled: Vec<Vec<[f32; 2]>>;
+    let (rings, clip) = if d == 1.0 {
+        (rings, clip)
+    } else {
+        scaled = rings.iter().map(|r| r.iter().map(|q| [q[0] * d, q[1] * d]).collect()).collect();
+        // The clip on whole device pixels too, so a region's outermost row is a whole pixel.
+        (&scaled[..], Rect::from_min_max((clip.min * d).round(), (clip.max * d).round()))
+    };
+    let back = |r: Rect| if d == 1.0 { r } else { Rect::from_min_max(r.min / d, r.max / d) };
+    let pen = span_pen();
     // The rows the spans are computed on reach past the clip by the pen and a row, so that the first and last rows' synthetic
     // edge (a region cut off by the rows' range, not by its own border) never lands inside the clip.
     let pad = pen.ceil() as i32 + 1;
@@ -680,7 +756,7 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
         for (y, a, b) in dg::region_runs(&spans) {
             let r = Rect::from_min_max(Pos2::new(a as f32, y as f32), Pos2::new(b as f32, y as f32 + 1.0)).intersect(clip);
             if r.is_positive() {
-                mesh.add_colored_rect(r, fc);
+                mesh.add_colored_rect(back(r), fc);
             }
         }
         p.add(egui::Shape::mesh(mesh));
@@ -689,7 +765,7 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
     for (y, a, b) in dg::frame_runs(&spans) {
         let r = Rect::from_min_max(Pos2::new(a as f32, y as f32), Pos2::new(b as f32 + pen - 1.0, y as f32 + pen)).intersect(clip);
         if r.is_positive() {
-            mesh.add_colored_rect(r, frame);
+            mesh.add_colored_rect(back(r), frame);
         }
     }
     p.add(egui::Shape::mesh(mesh));
@@ -776,16 +852,18 @@ fn circle_line(p: &egui::Painter, c: (i32, i32), r: i32, color: Color32, dots: b
     p.extend(egui::Shape::dashed_line(&pts, Stroke::new(1.0f32, color), 3.0, 3.0));
 }
 
-/// `px` lit in `color`: every one, or PS_DOT's three of each six.
+/// `px` lit in `color`: every one, or PS_DOT's three of each six. The pixels are the span painters' own ([`span_px`]):
+/// device pixels off Windows at egui's fractional scale (#383), given back in points.
 fn gdi_pixels(p: &egui::Painter, px: &[(i32, i32)], color: Color32, dots: bool) {
     // At the display scale the pen is `w` pixels (a square, centred as far as whole pixels allow) and the dash `w`
     // times as long (the pattern is of the pen's width).
-    let w = ds(1.0) as usize;
+    let (d, w) = (span_ppp(), span_pen() as usize);
     let off = ((w - 1) / 2) as f32;
     let mut mesh = egui::Mesh::default();
     for (k, &(x, y)) in px.iter().enumerate() {
         if !dots || k % (6 * w) < 3 * w {
-            mesh.add_colored_rect(Rect::from_min_size(Pos2::new(x as f32 - off, y as f32 - off), Vec2::splat(w as f32)), color);
+            let r = Rect::from_min_size(Pos2::new(x as f32 - off, y as f32 - off), Vec2::splat(w as f32));
+            mesh.add_colored_rect(if d == 1.0 { r } else { Rect::from_min_max(r.min / d, r.max / d) }, color);
         }
     }
     p.add(egui::Shape::mesh(mesh));
@@ -1531,7 +1609,7 @@ impl App {
         // (50,50,50) and axes black ⌊2s/3⌋.
         let (gs, fs, axs) = match print_look() {
             Some(s) => (dev_pen(s / 2.0, AXES), dev_pen(2.0 * s / 3.0, Color32::from_rgb(50, 50, 50)), dev_pen(2.0 * s / 3.0, Color32::BLACK)),
-            None => (stroke(ds(1.0), GRID), stroke(ds(1.0), FRAME), stroke(ds(1.0), AXES)),
+            None => (stroke(dline(1.0), GRID), stroke(dline(1.0), FRAME), stroke(dline(1.0), AXES)),
         };
         for k in 0..ny {
             for y in [c.y + k as f32 * cell, c.y - k as f32 * cell] {
@@ -1731,7 +1809,7 @@ impl App {
             let mut run: Vec<Pos2> = Vec::new();
             let flush = |run: &mut Vec<Pos2>| {
                 if run.len() >= 2 {
-                    clip.add(egui::Shape::line(std::mem::take(run), stroke(ds(1.0), l.color)));
+                    clip.add(egui::Shape::line(std::mem::take(run), stroke(dline(1.0), l.color)));
                 }
                 run.clear();
             };
@@ -1868,7 +1946,7 @@ impl App {
                 st.active |= start.distance(now) > click_dist;
                 let zr = Rect::from_two_pos(plot.clamp(start), plot.clamp(now));
                 if st.active && !st.cancelled && down.0 {
-                    painter.with_clip_rect(plot).rect(zr, 0.0, crate::theme::alpha(crate::theme::ACCENT.r(), crate::theme::ACCENT.g(), crate::theme::ACCENT.b(), 40), stroke(ds(1.0), crate::theme::ACCENT));
+                    painter.with_clip_rect(plot).rect(zr, 0.0, crate::theme::alpha(crate::theme::ACCENT.r(), crate::theme::ACCENT.g(), crate::theme::ACCENT.b(), 40), stroke(dline(1.0), crate::theme::ACCENT));
                 }
                 if released && st.active && !st.cancelled {
                     let pc = zr.center() - c;
@@ -1993,7 +2071,7 @@ impl App {
         };
         let grid = match ps {
             Some(s) => dev_pen(s / 2.0, Color32::from_rgb(100, 100, 100)),
-            None => stroke(ds(1.0), Color32::from_rgb(150, 150, 150)),
+            None => stroke(dline(1.0), Color32::from_rgb(150, 150, 150)),
         };
         // The table's columns: names, magnitudes, angles. The values are centred in their cells; a table wider than
         // the window's room (the window less a margin each side) gives its value columns up to what the values need,
@@ -2072,7 +2150,7 @@ impl App {
             }
             // GDI's dotted pen (one pixel column, 3 on, 3 off).
             None if crate::scene::vector() => dots_line(&painter, (a.x as i32, a.y as i32), (b.x as i32, b.y as i32), FRAME),
-            None => gdi_dots(&painter, &line_pixels((a.x as i32, a.y as i32), (b.x as i32, b.y as i32)), FRAME),
+            None => gdi_dots(&painter, &span_line(a, b), FRAME),
         };
         for j in (1..=nc).rev() {
             let rr = ((r * s) as usize * j / nc) as f32 / s;
@@ -2083,9 +2161,9 @@ impl App {
                 circle_line(&painter, (c.x as i32, c.y as i32), rr as i32, if j == nc { AXES } else { FRAME }, j != nc);
             } else if j == nc {
                 // Ellipse's box (2070…2523 about 2297 for a 227 px ring).
-                gdi_pixels(&painter, &circle_pixels((c.x as i32, c.y as i32), rr as i32), AXES, false);
+                gdi_pixels(&painter, &span_circle(c, rr), AXES, false);
             } else {
-                gdi_dots(&painter, &circle_pixels((c.x as i32, c.y as i32), rr as i32), FRAME);
+                gdi_dots(&painter, &span_circle(c, rr), FRAME);
             }
         }
         let rhu = |v: f32| crate::oscgeom::round_half_up(f64::from(v)) as f32;
@@ -2195,7 +2273,8 @@ impl App {
         let rot_font = font();
         let corr = fvb_core::freqcorr::of(&d.osc);
         // In print the panels tile the page by the screen pane's aspect.
-        let screen = self.pane_canvas.iter().find(|(p, _)| *p == pane).map_or((0, 0), |(_, r)| (r.width() as i32, r.height() as i32));
+        let live = PRINT_PANES.with(|c| c.borrow().as_ref().map(|v| v.iter().find(|(p, _)| *p == pane).map(|x| x.1))).unwrap_or_else(|| self.pane_canvas.iter().find(|(p, _)| *p == pane).map(|x| x.1));
+        let screen = live.map_or((0, 0), |r| (r.width() as i32, r.height() as i32));
         let tl = if print_look().is_some() { g.print_tiling(chans.len(), k_max, screen) } else { g.screen_tiling(chans.len()) };
         // Pass 1: swatch and name under each panel's row; the x labels
         // (with several rows their rects are inverted: none).
@@ -2206,7 +2285,7 @@ impl App {
             let x0 = tl.swatch_x(&g, c, width(&name, font()));
             let sw = Rect::from_min_max(pt(x0, yb + g.dev(3)), pt(x0 + g.px(10), yb + g.dev(3) + g.px(10)));
             painter.rect_filled(sw, 0.0, ch.color);
-            painter.px_rect_stroke(sw.shrink(ds(1.0) / 2.0), 0.0, Stroke::new(ds(1.0), Color32::BLACK));
+            painter.px_rect_stroke(sw.shrink(dline(1.0) / 2.0), 0.0, Stroke::new(dline(1.0), Color32::BLACK));
             painter.text(pt(x0 + g.px(16), yb), egui::Align2::LEFT_TOP, name, font(), ink);
             if tl.rows > 1 {
                 continue;
@@ -2276,7 +2355,7 @@ impl App {
                     mesh.add_triangle(0, 1, 2);
                     mesh.add_triangle(0, 2, 3);
                     painter.add(egui::Shape::mesh(mesh));
-                    painter.px_rect_stroke(bar.shrink(ds(1.0) / 2.0), 0.0, Stroke::new(ds(1.0), color));
+                    painter.px_rect_stroke(bar.shrink(dline(1.0) / 2.0), 0.0, Stroke::new(dline(1.0), color));
                     }
                 }
                 // The fundamental's own bar reads 100 (an improvement, #60); `use_rms` has its own norm.
@@ -2300,7 +2379,7 @@ impl App {
         // when the rows do not divide H.
         let axis = match print_look() {
             Some(s) => dev_pen(s / 2.0, Color32::from_rgb(50, 50, 50)),
-            None => stroke(ds(1.0), AXES),
+            None => stroke(dline(1.0), AXES),
         };
         for c in 0..chans.len() as i32 {
             let x = g.left + g.px(9) + c * tl.panel_w;
@@ -2539,7 +2618,7 @@ fn legend(p: &egui::Painter, ui: &egui::Ui, rect: Rect, loci: &[Locus]) {
     let mut x = rect.left() + ((rect.width() - total) / 2.0).trunc();
     for (g, col) in gals {
         let sq = Rect::from_min_size(Pos2::new(x, rect.bottom() + dpx(3.0)), Vec2::splat(ds(10.0)));
-        p.rect(sq, 0.0, col, stroke(ds(1.0), Color32::BLACK));
+        p.rect(sq, 0.0, col, stroke(dline(1.0), Color32::BLACK));
         let wdt = g.size().x;
         p.galley(Pos2::new(x + ds(16.0), rect.bottom()), g, TEXT);
         x += wdt + ds(22.0);
@@ -2634,7 +2713,7 @@ fn circle_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, cy: f32, loci: &[L
     let row_h = (1.5 * cy).floor();
     let rule = match print_s() {
         Some(s) => stroke((s / 2.0).floor() / s, Color32::from_gray(100)),
-        None => stroke(ds(1.0), Color32::from_gray(150)),
+        None => stroke(dline(1.0), Color32::from_gray(150)),
     };
     let third = (cy / 3.0).floor();
     let px = dpx(1.0);
@@ -2898,7 +2977,7 @@ fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) {
     let top = full.top() + ten;
     let pen = match print_s() {
         Some(s) => dev_pen(s / 2.0, Color32::from_rgb(100, 100, 100)),
-        None => stroke(ds(1.0), Color32::from_rgb(150, 150, 150)),
+        None => stroke(dline(1.0), Color32::from_rgb(150, 150, 150)),
     };
     let rect = Rect::from_min_max(Pos2::new(x0, top), Pos2::new(x0 + l + w + m, top + 2.0 * h));
     painter.rect_filled(rect, 0.0, Color32::from_rgb(254, 250, 220));
@@ -4641,6 +4720,46 @@ mod tests {
         (shapes, canvas)
     }
 
+    /// #383: off Windows at egui's fractional scale (1.25 / 1.5 device pixels a point) the plane's regions (fill and
+    /// frame) and the vector diagram's pixel lists (dotted lines, circles) are worked in device pixels: every rectangle's
+    /// corner lies on a device pixel's corner, the frame pen is `round(ppp)` device pixels, and the lists' pixels lie
+    /// on the line / circle given in points. At one pixel a point nothing changes.
+    #[test]
+    fn the_span_painters_work_in_device_pixels_at_a_fractional_scale() {
+        let size = Vec2::new(120.0, 90.0);
+        let clip = Rect::from_min_size(Pos2::new(4.0, 4.0), Vec2::new(100.0, 80.0));
+        let rings = region_rings();
+        let verts = |shapes: &[egui::epaint::ClippedShape]| -> Vec<Pos2> {
+            shapes.iter().flat_map(|s| match &s.shape {
+                egui::Shape::Mesh(m) => m.vertices.iter().map(|v| v.pos).collect::<Vec<_>>(),
+                _ => Vec::new(),
+            }).collect()
+        };
+        let one = verts(&painted(false, size, |p| paint_region(p, &rings, Some(Color32::from_rgba_unmultiplied(1, 2, 3, 128)), Color32::BLACK, clip)).0);
+        let one_dev = crate::dpi::with_device(1.0, || verts(&painted(false, size, |p| paint_region(p, &rings, Some(Color32::from_rgba_unmultiplied(1, 2, 3, 128)), Color32::BLACK, clip)).0));
+        assert_eq!(one, one_dev, "one pixel a point: unchanged");
+        for ppp in [1.25f32, 1.5] {
+            crate::dpi::with_device(ppp, || {
+                let on_grid = |v: f32| (v * ppp - (v * ppp).round()).abs() < 1e-3;
+                let (shapes, _) = painted(false, size, |p| paint_region(p, &rings, Some(Color32::from_rgba_unmultiplied(1, 2, 3, 128)), Color32::BLACK, clip));
+                let v = verts(&shapes);
+                assert!(!v.is_empty() && v.iter().all(|q| on_grid(q.x) && on_grid(q.y)), "ppp {ppp}: a region's corner off the device grid");
+                // The frame's top row: as many device pixels tall as the pen.
+                assert_eq!(span_pen(), ppp.round(), "ppp {ppp}");
+                let (shapes, _) = painted(false, size, |p| {
+                    gdi_dots(p, &span_line(Pos2::new(10.0, 10.0), Pos2::new(90.0, 60.0)), Color32::BLACK);
+                    gdi_pixels(p, &span_circle(Pos2::new(60.0, 45.0), 30.0), Color32::BLACK, false);
+                });
+                let v = verts(&shapes);
+                assert!(!v.is_empty() && v.iter().all(|q| on_grid(q.x) && on_grid(q.y)), "ppp {ppp}: a dot off the device grid");
+                // The circle's and the line's pixels are those of the figures laid out in device pixels.
+                let dev = |v: f32| (v * ppp) as i32;
+                assert_eq!(span_circle(Pos2::new(60.0, 45.0), 30.0), circle_pixels((dev(60.0), dev(45.0)), dev(30.0)), "ppp {ppp}");
+                assert_eq!(span_line(Pos2::new(10.0, 10.0), Pos2::new(90.0, 60.0)), line_pixels((dev(10.0), dev(10.0)), (dev(90.0), dev(60.0))), "ppp {ppp}");
+            });
+        }
+    }
+
     /// An L-shaped region with a hole, at whole pixels as the painter gets them.
     fn region_rings() -> Vec<Vec<[f32; 2]>> {
         vec![
@@ -4763,13 +4882,15 @@ mod tests {
         }
     }
 
-    /// Every diagram page as printed (the integer print scale `s`, the screen's system dpi read on purpose): its
-    /// pixels' hash per (system dpi, sheet dpi, preview, page). Made on the milestone tip before the display scaling
-    /// (#155): the screen arm's `ds` never reaches a page (golden table below; `FV_GOLDEN=1` prints it).
+    /// Every diagram page as printed (the integer print scale `s`): its pixels' hash per (system dpi, sheet dpi,
+    /// preview, page). Made on the milestone tip before the display scaling (#155): the screen arm's `ds` never reaches
+    /// a page (golden table below; `FV_GOLDEN=1` prints it). The panes are as wide as the system dpi makes them on
+    /// screen. Since #370 a page does not depend on the system dpi: every page at 120 / 158 / 192 dpi is its 96 dpi
+    /// twin ([`assert_twins`]).
     ///
     /// `rich`: three channels are flagged on every diagram, a Rx and a differential pair are drawn, the readout tables
     /// are on, so the loci, legends, tables, phasors, bars and swatches are all printed; the sheets give the print
-    /// scale s = 1, 2, 3, 6 (96 / 192 / 300 / 600 dpi at a 96 dpi system) and s = 2 at 158 dpi (400).
+    /// scale s = 1, 2, 3, 4, 6 (96 / 192 / 300 / 400 / 600 dpi) and, at a 158 dpi system, s = 3 and 4 (300, 400).
     fn page_hashes(rich: bool) -> Vec<(u32, u32, bool, usize, u64)> {
         use crate::printout::{Device, PageKind, PageSetup};
         let fonts = crate::app_fonts();
@@ -4794,11 +4915,12 @@ mod tests {
             }
             app.view_width = 1700.0;
             app.view_rects = None;
-            app.pane_canvas.push((PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0))));
-            app.pane_canvas.push((PaneId::FREQUENCY, Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 360.0))));
+            let k = crate::dpi::k();
+            app.pane_canvas.push((PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0) * k)));
+            app.pane_canvas.push((PaneId::FREQUENCY, Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 360.0) * k)));
             let setup = PageSetup::default();
             let sheets: &[(u32, bool)] = if rich {
-                if dpi == 96 { &[(96, false), (192, false), (300, false), (600, false)] } else { &[(400, false)] }
+                if dpi == 96 { &[(96, false), (192, false), (300, false), (400, false), (600, false)] } else { &[(300, false), (400, false)] }
             } else if dpi <= 120 { &[(110, true), (150, false), (300, false)] } else { &[(110, true), (150, false)] };
             for &(sheet, preview) in sheets {
                 let job = app.print_job(0, Device::sheet(&setup, sheet as f32), setup);
@@ -4824,7 +4946,7 @@ mod tests {
     /// (The vector pages, the second, changed in 0.9.0: with no channel the values table's lone top rule is gone. The
     /// circle and differential pages at 300 dpi changed in diff-pan by one grey level on a few dozen text pixels: the edge
     /// labels and the scale's value are laid out to be measured before they are painted; their texts and places are
-    /// unchanged.)
+    /// unchanged. In 0.10.0, #370, the pages at 120 / 158 / 192 dpi were re-made: each is now its 96 dpi twin.)
     #[test]
     fn the_printed_diagram_pages_are_unchanged() {
         let got = page_hashes(false);
@@ -4834,10 +4956,22 @@ mod tests {
             }
         }
         assert_eq!(got, GOLDEN_PAGES);
+        assert_twins(&got);
+    }
+
+    /// #370: every page printed at another system dpi is the same as at 96 dpi (same sheet, preview and page).
+    fn assert_twins(got: &[(u32, u32, bool, usize, u64)]) {
+        let mut twins = 0;
+        for &(dpi, sheet, preview, i, h) in got.iter().filter(|g| g.0 != 96) {
+            let base = got.iter().find(|g| (g.0, g.1, g.2, g.3) == (96, sheet, preview, i)).expect("a 96 dpi twin");
+            assert_eq!(h, base.4, "page {i} on a {sheet} dpi sheet (preview {preview}) at {dpi} dpi differs from 96 dpi");
+            twins += 1;
+        }
+        assert!(twins > 0);
     }
 
     /// The pages with every diagram filled (see `page_hashes`), made on the milestone tip d1703e4 (the circle and
-    /// differential pages at 192 to 600 dpi re-made in diff-pan: one grey level on a few dozen text pixels, as above).
+    /// differential pages at 192 to 600 dpi re-made in diff-pan: one grey level on a few dozen text pixels, as above; in 0.10.0, #370, the 158 dpi rows moved to 300 and 400 dpi sheets, with 96 dpi twins).
     #[test]
     fn the_printed_diagram_pages_with_content_are_unchanged() {
         let got = page_hashes(true);
@@ -4847,6 +4981,7 @@ mod tests {
             }
         }
         assert_eq!(got, GOLDEN_RICH);
+        assert_twins(&got);
     }
 
     const GOLDEN_RICH: &[(u32, u32, bool, usize, u64)] = &[
@@ -4862,14 +4997,22 @@ mod tests {
     (96, 300, false, 2, 3259681560426736126),
     (96, 300, false, 3, 16405474996926587483),
     (96, 300, false, 4, 9270370342290499635),
+    (96, 400, false, 1, 14915696534482854219),
+    (96, 400, false, 2, 4294652543260630893),
+    (96, 400, false, 3, 4131672681872197395),
+    (96, 400, false, 4, 5657440919747850154),
     (96, 600, false, 1, 4183400853925918808),
     (96, 600, false, 2, 14996351523674776401),
     (96, 600, false, 3, 15181586421665311498),
     (96, 600, false, 4, 16334221566575265544),
-    (158, 400, false, 1, 4562990704254325330),
-    (158, 400, false, 2, 7217384213455932607),
-    (158, 400, false, 3, 4569232787436042225),
-    (158, 400, false, 4, 13138606449490565817),
+    (158, 300, false, 1, 9952439852995747245),
+    (158, 300, false, 2, 3259681560426736126),
+    (158, 300, false, 3, 16405474996926587483),
+    (158, 300, false, 4, 9270370342290499635),
+    (158, 400, false, 1, 14915696534482854219),
+    (158, 400, false, 2, 4294652543260630893),
+    (158, 400, false, 3, 4131672681872197395),
+    (158, 400, false, 4, 5657440919747850154),
     ];
 
     const GOLDEN_PAGES: &[(u32, u32, bool, usize, u64)] = &[
@@ -4887,32 +5030,32 @@ mod tests {
     (96, 300, false, 4, 13120135967502545371),
     (120, 110, true, 1, 6249004196838408498),
     (120, 110, true, 2, 11535502309521546083),
-    (120, 110, true, 3, 4488659102842508771),
-    (120, 110, true, 4, 4396609721068465491),
+    (120, 110, true, 3, 8651213763621141187),
+    (120, 110, true, 4, 17211578997050649264),
     (120, 150, false, 1, 2090805391101425069),
     (120, 150, false, 2, 17357797001796820817),
-    (120, 150, false, 3, 12350175739584465911),
-    (120, 150, false, 4, 6556104952280707857),
+    (120, 150, false, 3, 15176202087960519957),
+    (120, 150, false, 4, 1181439644249389048),
     (120, 300, false, 1, 6027757247220426794),
-    (120, 300, false, 2, 9123301725521719791),
-    (120, 300, false, 3, 15986242613335429866),
-    (120, 300, false, 4, 5698552642939438380),
+    (120, 300, false, 2, 13603460489670233203),
+    (120, 300, false, 3, 9977956597857596794),
+    (120, 300, false, 4, 13120135967502545371),
     (158, 110, true, 1, 6249004196838408498),
     (158, 110, true, 2, 11535502309521546083),
-    (158, 110, true, 3, 17389733271138544078),
-    (158, 110, true, 4, 16483149312819585738),
+    (158, 110, true, 3, 8651213763621141187),
+    (158, 110, true, 4, 17211578997050649264),
     (158, 150, false, 1, 2090805391101425069),
     (158, 150, false, 2, 17357797001796820817),
-    (158, 150, false, 3, 16026478079681349114),
-    (158, 150, false, 4, 11713874556046134036),
+    (158, 150, false, 3, 15176202087960519957),
+    (158, 150, false, 4, 1181439644249389048),
     (192, 110, true, 1, 6249004196838408498),
     (192, 110, true, 2, 11535502309521546083),
-    (192, 110, true, 3, 1936962708224591041),
-    (192, 110, true, 4, 835544910969424254),
+    (192, 110, true, 3, 8651213763621141187),
+    (192, 110, true, 4, 17211578997050649264),
     (192, 150, false, 1, 2090805391101425069),
     (192, 150, false, 2, 17357797001796820817),
-    (192, 150, false, 3, 10468534494347102623),
-    (192, 150, false, 4, 16875072632034385326),
+    (192, 150, false, 3, 15176202087960519957),
+    (192, 150, false, 4, 1181439644249389048),
     ];
 
     /// A region whose rings are all degenerate has no fill to send: no empty polygon on the page.
