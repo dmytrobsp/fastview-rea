@@ -19,7 +19,7 @@ or does not parse, the record is read as 1991. Revisions 2001 to 2012 read as 19
 | ASCII data: a row is one line, an empty field is missing | no | no | yes |
 | Binary sample numbers from any start | no | no | yes |
 | `timemult`, `time_code,local_code`, `tmq_code,leapsec` by position | no | no | yes |
-| Data-file time stamps in ns when the `.cfg` stamps have nine fractional digits | no | no | yes |
+| Data-file time stamps in ns when the `.cfg` start stamp has more than six fractional digits | no | no | yes |
 
 ## The `.cfg`
 
@@ -59,9 +59,11 @@ or does not parse, the record is read as 1991. Revisions 2001 to 2012 read as 19
 
 ### ASCII
 
-Each row is `n,timestamp,A1…Ak,D1…Dm`. Numbers may be written in exponent notation. At 2013 a row is one line, and
-fields missing at the end of a short row are missing values. Up to 1999 the fields are taken in order wherever the
-line ends fall. A blank line, or a trailing ^Z, is not a row.
+Each row is `n,timestamp,A1…Ak,D1…Dm`. Numbers may be written in exponent notation; a number past the range of
+a double (`1e400`) is a missing value at every revision. At 2013 a row is one line, and fields missing at the end of
+a short row are missing values; a line without its stamp is no row, and the rows stop where they would hold more
+than four samples per byte of the data (a full row takes two bytes a field). Up to 1999 the fields are taken in
+order wherever the line ends fall. A blank line, or a trailing ^Z, is not a row.
 
 ### Binary
 
@@ -77,24 +79,27 @@ All numbers are little-endian. Each record is:
 The record size follows from the channel counts. At 2013 the sample numbers may start anywhere. If they do not run
 on at the standard size but do at a size an older writer used, that size is taken. There are two such sizes:
 4-byte values under `BINARY` (older builds of CASTOR wrote revision-2013 records so), and a digital part packed into
-bytes; under `BINARY32`, 2-byte values (older builds wrote those at revisions other than 2013). Up to 1999 the sample numbers of the first records must read 1, 2, 3, 4, and the digital part falls back to
-bytes when they do not; at 1999 a `BINARY32` record numbered otherwise is refused.
+bytes; under `BINARY32`, 2-byte values (older builds wrote those at revisions other than 2013). Up to 1999 the
+sample numbers of the first records must read 1, 2, 3, 4, and the digital part falls back to bytes when they do
+not. A `BINARY32` record numbered otherwise is refused, except at 1999 when it is numbered at 2-byte values (older
+builds wrote 1999 `BINARY32` records so).
 
 ### Missing data (from 1999)
 
 A missing analog sample holds the channel's previous value, and a missing first sample becomes `b`. Holding the
 value keeps the plot, the cursors and every signal function (RMS, phasors, harmonics, the formula language) working
 with ordinary numbers; a held run reads as a constant. Each channel also keeps which samples were missing, and a
-save writes the revision's marker back for them, so a record saved and read again has the same missing samples. A
-merge («Об’єднати») resamples every channel onto a new grid and drops these marks there: the held values stay, as
-ordinary samples. A formula channel has no marks (its values are computed from the held ones). The markers are:
+save writes the revision's marker back for them, so a record saved and read again has the same missing samples
+(an ASCII one as `99999`, the marker the 1999 and 2013 revisions give ASCII data; an empty field reads as missing
+too). A merge («Об’єднати») resamples every channel onto a new grid and drops these marks there: the held values
+stay, as ordinary samples. A formula channel has no marks (its values are computed from the held ones). The markers are:
 
 | Type | Missing sample |
 |---|---|
 | ASCII | `99999`, or an empty field |
 | BINARY | −32768 (0x8000) |
 | BINARY32 | −2147483648 (0x80000000) |
-| FLOAT32 | the most negative float (−3.4028235·10³⁸, 0xFF7FFFFF); NaN and ±infinity are missing at every revision |
+| FLOAT32 | the most negative float (−3.4028235·10³⁸, 0xFF7FFFFF); NaN and ±inf: at every revision |
 | binary time stamp | 0xFFFFFFFF; the sample takes the previous sample's time |
 | ASCII time stamp | an empty field; the same |
 
@@ -114,20 +119,28 @@ The sample count comes from the data file, not from the `.cfg`: an `endsamp` bey
 for samples that are not there, and a channel count beyond the `.cfg`'s lines is refused.
 
 In 1991 an ASCII row's time is its stamp × the multiplier. A binary record's time is k / R × the multiplier, where
-R is the record's integer rate (the mean of several rates, snapped to a standard rate).
+R is the record's integer rate (the mean of several rates, snapped to a standard rate). With a line frequency of 0,
+R is the rate itself, rounded to a whole number (1234.5 Hz gives 1234).
 
 ## Writing
 
 - The `.cfg` is written with CR LF line ends. It has the revision as read and the analog, digital, rate and stamp
   lines; from 1999 it also has primary / secondary / PS and `timemult`, and at 2013 the `time_code,local_code` and
   `tmq_code,leapsec` lines as read.
+- The rate sections are written only where they give the record's times (to 1 µs). Otherwise — a merged record
+  whose grid is not the file's sections, or a record timed by its stamps — the `.cfg` has `0` / `0,n` and the
+  time stamps carry the times. «Об’єднати» gives the merged record one section of its own grid.
 - The time stamps are written in the record's unit (µs, or ns for a nanosecond 2013 record) divided by
-  `timemult`, ASCII and binary alike, so a record timed by its stamps reads back at the same times.
+  `timemult`, ASCII and binary alike (a record without a revision field has no `timemult` line, and its stamps are
+  not divided). A binary stamp that would pass 32 bits raises `timemult` by a whole factor, so the last one fits.
 - The data file has the record's type at every revision: ASCII rows of whole ADC codes; BINARY int16, BINARY32
   int32 and FLOAT32 float values. From 1999 a sample read as missing is written as the type's marker (ASCII
   `99999`), and any other value never lands on a marker: it stops one step short (−32767, −2147483647, the float
-  next to the most negative one). The binary time stamp is then unsigned and stops short of 0xFFFFFFFF.
-- Every type at 2013 reads back as it was written, as `.cfg` / `.dat` and as `.cff`.
+  next to the most negative one; an ASCII 99999 is written 99998). FLOAT32 values stay within ±f32::MAX (never
+  ±inf). The binary time stamp is then unsigned and stops short of 0xFFFFFFFF.
+- Every type at 1999 and 2013 reads back with the same times, the same missing samples and the same values, as
+  `.cfg` / `.dat` and as `.cff` — the values as the file type holds them: whole ADC codes for ASCII, BINARY and
+  BINARY32 (saturated at the type's range), single precision for FLOAT32.
 
 ## `.cff` (2013)
 

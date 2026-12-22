@@ -560,25 +560,47 @@ fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kind: DataForm
         }
     }
     cfg.push_str(&format!("{}\r\n", fmt_g(osc.line_freq)));
-    cfg.push_str(&format!("{}\r\n", osc.rate_segs.len()));
-    for (rate, end) in &osc.rate_segs {
-        cfg.push_str(&format!("{},{}\r\n", fmt_g(*rate), end));
+    // Where the reader times a record by its rate sections ([`Rules::time`]),
+    // they are written only when they give the record's own times (to 1 µs);
+    // otherwise (a merged grid, stamps only) `0` / `0,n` and the time stamps
+    // carry the time axis.
+    let by_sections = !rules.time
+        || (!osc.rate_segs.is_empty()
+            && osc.rate_segs.iter().all(|&(rate, _)| rate > 0.0)
+            && rate_times(&osc.rate_segs, n).iter().zip(&osc.time).all(|(a, b)| (a - b).abs() <= 1.000_001e-6));
+    if by_sections {
+        cfg.push_str(&format!("{}\r\n", osc.rate_segs.len()));
+        for (rate, end) in &osc.rate_segs {
+            cfg.push_str(&format!("{},{}\r\n", fmt_g(*rate), end));
+        }
+    } else {
+        cfg.push_str(&format!("0\r\n0,{n}\r\n"));
     }
+    // A sample's time stamp: its time in the file's unit (µs, or ns at a
+    // nanosecond 2013 record), divided by the time multiplier — ASCII and
+    // binary alike, so it reads back as the same time. A file without a
+    // revision has no multiplier line: 1. Binary stamps past 32 bits raise the
+    // multiplier by a whole factor, so the last one fits.
+    let per_s = osc.stamp_per_second();
+    let mut mult = if rev && osc.time_mult != 0.0 { osc.time_mult } else { 1.0 };
+    if rev && rules.time && kind != DataFormat::Ascii && mult > 0.0 {
+        let last = osc.time.iter().fold(0.0f64, |m, &t| m.max(round_fv(t * per_s)));
+        let factor = (last / mult / f64::from(u32::MAX - 1)).ceil();
+        if factor > 1.0 {
+            mult *= factor;
+        }
+    }
+    let stamp = |k: usize| round_fv(round_fv(osc.time.get(k).copied().unwrap_or(0.0) * per_s) / mult);
     let st = &osc.stamps;
     cfg.push_str(&format!("{},{}\r\n{},{}\r\n", st.start_date, st.start_time, st.trigger_date, st.trigger_time));
     cfg.push_str(&format!("{}\r\n", osc.format));
     if rev {
-        cfg.push_str(&format!("{}\r\n", fmt_g(osc.time_mult)));
+        // The multiplier as read, or as raised for the stamps.
+        cfg.push_str(&format!("{}\r\n", fmt_g(if mult != osc.time_mult && osc.time_mult != 0.0 { mult } else { osc.time_mult })));
     }
     if rev && rules.tail_lines {
         cfg.push_str(&format!("{},{}\r\n{},{}\r\n", st.time_code, st.local_code, st.tmq_code, st.leapsec));
     }
-    // A sample's time stamp: its time in the file's unit (µs, or ns at a
-    // nanosecond 2013 record), divided by the time multiplier — ASCII and
-    // binary alike, so it reads back as the same time.
-    let per_s = osc.stamp_per_second();
-    let mult = if osc.time_mult != 0.0 { osc.time_mult } else { 1.0 };
-    let stamp = |k: usize| round_fv(round_fv(osc.time.get(k).copied().unwrap_or(0.0) * per_s) / mult);
     // A sample read as missing goes back as the revision's marker.
     let gone = |ch: &AnalogChannel, k: usize| rules.missing && ch.missing.get(k) == Some(&true);
     let mut dat = Vec::new();
@@ -591,8 +613,11 @@ fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kind: DataForm
                     text.push_str(", 99999");
                     continue;
                 }
-                // An integer: a value rounding to −0 is written «0».
-                text.push_str(&format!(", {}", ch.samples.get(k).map_or(0.0, |&v| raw(ch, v)) + 0.0));
+                // An integer: a value rounding to −0 is written «0»; where
+                // 99999 is the missing marker, a value of 99999 is written 99998.
+                let v = ch.samples.get(k).map_or(0.0, |&v| raw(ch, v)) + 0.0;
+                let v = if rules.missing && v == 99999.0 { 99998.0 } else { v };
+                text.push_str(&format!(", {v}"));
             }
             for ch in &osc.digital {
                 text.push_str(if ch.samples.get(k).copied().unwrap_or(false) { ", 1" } else { ", 0" });
@@ -626,8 +651,11 @@ fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kind: DataForm
                 }
                 match kind {
                     DataFormat::Float32 => {
-                        let x = ch.samples.get(k).map_or(0.0, |&v| (v - ch.b) / (ch.unit_mult * ch.a)) as f32;
-                        let x = if rules.missing && x <= -f32::MAX { f32::from_bits(0xFF7F_FFFE) } else { x };
+                        // Finite at both ends (a cast past f32::MAX would be
+                        // ±inf); where −f32::MAX is the marker, one step short of it.
+                        let lowest = if rules.missing { f32::from_bits(0xFF7F_FFFE) } else { -f32::MAX };
+                        let x = ch.samples.get(k).map_or(0.0, |&v| (v - ch.b) / (ch.unit_mult * ch.a));
+                        let x = if x.is_nan() { 0.0 } else { x.clamp(f64::from(lowest), f64::from(f32::MAX)) as f32 };
                         dat.extend_from_slice(&x.to_le_bytes());
                     }
                     DataFormat::Int32 => {
@@ -1047,7 +1075,7 @@ pub fn cfg_utf8(bytes: &[u8], cff: bool) -> Option<String> {
     let text = std::str::from_utf8(bytes).ok().filter(|t| !t.is_ascii())?;
     // The revision is the third field of the `.cfg`'s first line (in a
     // `.cff`, the line after the CFG marker).
-    let cfg = if cff { &text[text.find("--- file type: CFG")?..] } else { text };
+    let cfg = if cff { &text[text.to_ascii_lowercase().find("--- file type: cfg")?..] } else { text };
     let mut lines = cfg.lines().filter(|l| !l.trim().is_empty());
     if cff {
         lines.next();
@@ -1775,7 +1803,9 @@ fn int_field(f: &[u8]) -> i32 {
 fn ascii_value(f: &[u8], rules: Rules) -> Option<f64> {
     let x = c_atof(f);
     let empty = f.iter().all(|c| matches!(c, 9 | 32));
-    (!(rules.missing && (empty || x == 99999.0))).then_some(x)
+    // A number past the f64 range (`1e400`) is no value: missing at every
+    // revision, as a FLOAT32 ±inf is.
+    (!(rules.missing && (empty || x == 99999.0)) && x.is_finite()).then_some(x)
 }
 
 /// An ASCII time-stamp field: with the standard's time rule its number
@@ -1908,6 +1938,15 @@ fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog: Option<&P
                 }
                 let line = line.strip_suffix(b"\r").unwrap_or(line);
                 let f: Vec<&[u8]> = line.split(|&c| c == b',').collect();
+                // A row has at least its sample number and stamp; and the
+                // samples (absent fields are missing ones) stay within four
+                // per byte of the data — a full row takes two bytes a field.
+                if f.len() < 2 {
+                    continue;
+                }
+                if (stamps.len() + 1) * (na + nd) > 4 * dat.len() + na + nd {
+                    break;
+                }
                 let get = |i: usize| f.get(i).copied().unwrap_or(b"");
                 stamps.push(ascii_stamp(get(1), rules));
                 for (i, ch) in rec.analog.iter_mut().enumerate() {
@@ -2008,11 +2047,18 @@ fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog: Option<&P
                         (if numbered(first) == Some(false) { packed } else { first }, fmt)
                     }
                     DataFormat::Int32 => {
-                        // BINARY32 has no fallback: the check failing is [`ComtradeError::Format`].
+                        // BINARY32: the check failing is [`ComtradeError::Format`],
+                        // unless the records are numbered at int16 values (older
+                        // builds wrote BINARY32 records so before revision 2013).
                         if numbered(size_of(4)) == Some(false) {
-                            return Err(ComtradeError::Format);
+                            if Rules::of(rec.rev_year).missing && numbered(size_of(2)) == Some(true) {
+                                (size_of(2), DataFormat::Int16)
+                            } else {
+                                return Err(ComtradeError::Format);
+                            }
+                        } else {
+                            (size_of(4), fmt)
                         }
-                        (size_of(4), fmt)
                     }
                     _ => (size_of(4), fmt),
                 }

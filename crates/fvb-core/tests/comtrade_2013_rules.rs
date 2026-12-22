@@ -373,11 +373,27 @@ fn the_writer_avoids_the_markers() {
     let (_, d) = write(&rec, Encoding::Cp1251);
     let x = f32::from_le_bytes([d[8], d[9], d[10], d[11]]);
     assert!(x > -f32::MAX && x < -3.0e38, "{x}");
+    // FLOAT32 above f32::MAX: f32::MAX, not +inf (which would read as missing).
+    rec.analog[0].samples[0] = v(1e39);
+    let (c, d) = write(&rec, Encoding::Cp1251);
+    assert_eq!(f32::from_le_bytes([d[8], d[9], d[10], d[11]]), f32::MAX);
+    let back = parse(&comtrade::decode_bytes(&c, Encoding::Cp1251), &d).unwrap();
+    assert!(back.analog[0].missing.is_empty() && back.analog[0].samples[0] == v(f64::from(f32::MAX)));
+    // ASCII: a value of 99999 is written 99998, so it does not read back as missing.
+    let mut rec = record("ASCII");
+    rec.analog[0].samples[0] = v(99999.0);
+    let (c, d) = write(&rec, Encoding::Cp1251);
+    assert!(String::from_utf8(d.clone()).unwrap().starts_with("1,0, 99998,"));
+    let back = parse(&comtrade::decode_bytes(&c, Encoding::Cp1251), &d).unwrap();
+    assert!(back.analog[0].missing.is_empty() && back.analog[0].samples[0] == v(99998.0));
+    // A binary stamp past 32 bits raises the multiplier (×2 here): stamps 2.5·10⁹ × 2 µs, read back the same.
     let mut rec = record("BINARY");
     rec.time[1] = 5000.0;
-    let (_, d) = write(&rec, Encoding::Cp1251);
+    let (c, d) = write(&rec, Encoding::Cp1251);
     let row = 8 + 2 * 2 + 2 * 2;
-    assert_eq!(u32::from_le_bytes([d[row + 4], d[row + 5], d[row + 6], d[row + 7]]), u32::MAX - 1);
+    assert_eq!(u32::from_le_bytes([d[row + 4], d[row + 5], d[row + 6], d[row + 7]]), 2_500_000_000);
+    let back = parse(&comtrade::decode_bytes(&c, Encoding::Cp1251), &d).unwrap();
+    assert_eq!((back.time_mult, back.time[1]), (2.0, 5000.0));
 }
 
 // ---- .cff ---------------------------------------------------------------------------------------------------------
@@ -673,4 +689,126 @@ fn revision_1991_is_unchanged() {
     assert_eq!(comtrade::stamp_date_text("01/02/2024", 1991).as_deref(), Some("02/01/2024"));
     assert!(matches!(parse(&cfg("1991", 1, 0, &one_rate(4), "BINARY32", ""), &binary("BINARY32", 7, &rows)), Err(ComtradeError::Format)));
     assert_eq!(rec.stamps.time_code, "");
+}
+
+// ---- Round 3: merged records, the writer's time-axis guard, edge values -------------------------------------------
+
+/// Saved and read back: the same sample count and times (to 1 µs).
+fn same_times(rec: &Oscillogram, what: &str) {
+    let (c, d) = write(rec, Encoding::Cp1251);
+    let back = parse(&comtrade::decode_bytes(&c, Encoding::Cp1251), &d).unwrap();
+    assert_eq!(back.sample_count(), rec.sample_count(), "{what}");
+    for (k, (a, b)) in rec.time.iter().zip(&back.time).enumerate() {
+        assert!((a - b).abs() <= 1.000_001e-6, "{what}: t[{k}] {a} read back {b}");
+    }
+}
+
+/// A merged record saved at 1999 / 2013 reads back on its own time axis: a base merged with a faster pasted channel,
+/// and a two-rate base merged alone (ASCII and BINARY). The merge gives the record one section, its grid's.
+#[test]
+fn a_merged_record_saves_and_reads_back_on_its_time_axis() {
+    for (rev, tail) in [("1999", "1\r\n"), ("2013", TAIL_2013)] {
+        for ft in ["ASCII", "BINARY"] {
+            // (a) 1000 Hz, 100 samples, and a pasted 2000 Hz channel.
+            let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..100).map(|k| (k * 1000, vec![(k % 17) as f64], vec![])).collect();
+            let dat = if ft == "ASCII" { rows.iter().enumerate().map(|(k, (ts, v, _))| format!("{},{ts},{}\r\n", k + 1, v[0])).collect::<String>().into_bytes() } else { binary(ft, 1, &rows) };
+            let base = parse(&cfg(rev, 1, 0, &one_rate(100), ft, tail), &dat).unwrap();
+            let mut ch = base.analog[0].clone();
+            ch.samples = (0..200).map(|k| (k % 9) as f64).collect();
+            let pasted = [fvb_core::merge::Pasted { channel: Ok(ch), times: (0..200).map(|k| k as f64 / 2000.0).collect(), rate: 2000.0, pad: 0.0 }];
+            let m = fvb_core::merge::merge(&base, &pasted, 0.0, &[0.0], &[]);
+            assert_eq!(m.rate_segs.len(), 1, "one section");
+            same_times(&m, &format!("{rev} {ft} pasted"));
+            // (b) two rates (4000 Hz to sample 1000, 1000 Hz to 3000), merged alone.
+            let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..3000).map(|k| (k * 7, vec![(k % 23) as f64], vec![])).collect();
+            let dat = if ft == "ASCII" { rows.iter().enumerate().map(|(k, (ts, v, _))| format!("{},{ts},{}\r\n", k + 1, v[0])).collect::<String>().into_bytes() } else { binary(ft, 1, &rows) };
+            let base = parse(&cfg(rev, 1, 0, "2\r\n4000,1000\r\n1000,3000\r\n", ft, tail), &dat).unwrap();
+            same_times(&base, &format!("{rev} {ft} two rates, as read"));
+            let m = fvb_core::merge::merge(&base, &[], 0.0, &[0.0], &[]);
+            same_times(&m, &format!("{rev} {ft} two rates, merged"));
+        }
+    }
+}
+
+/// The writer's guard: rate sections that do not give the record's times are not written; `0` / `0,n` and the
+/// stamps (in the record's unit and timemult) carry the time axis instead.
+#[test]
+fn the_writer_writes_stamps_when_the_sections_do_not_fit() {
+    let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..5).map(|k| (k * 1000, vec![k as f64], vec![])).collect();
+    for ft in ["ASCII", "BINARY"] {
+        let dat = if ft == "ASCII" { b"1,0,0\r\n2,1,1\r\n3,2,2\r\n4,3,3\r\n5,4,4\r\n".to_vec() } else { binary(ft, 1, &rows) };
+        let mut rec = parse(&cfg("2013", 1, 0, &one_rate(5), ft, "2\r\n0,0\r\n0,0\r\n"), &dat).unwrap();
+        assert_eq!(rec.time, [0.0, 0.001, 0.002, 0.003, 0.004], "{ft}: by the rate");
+        let (c, _) = write(&rec, Encoding::Cp1251);
+        assert!(String::from_utf8(c).unwrap().contains("\r\n1\r\n1000,5\r\n"), "{ft}: the sections fit, kept");
+        rec.time = vec![0.0, 0.003, 0.004, 0.0105, 0.02];
+        let (c, _) = write(&rec, Encoding::Cp1251);
+        assert!(String::from_utf8(c).unwrap().contains("\r\n0\r\n0,5\r\n"), "{ft}: stamps only");
+        same_times(&rec, ft);
+    }
+}
+
+/// A record without a revision field writes no timemult line: its ASCII stamps go out × 1.
+#[test]
+fn a_record_without_a_revision_keeps_its_times() {
+    let text = cfg("", 1, 0, "0\r\n0,3\r\n", "ASCII", "2\r\n");
+    let rec = parse(&text, b"1,0,5\r\n2,500,6\r\n3,1000,7\r\n").unwrap();
+    assert_eq!((rec.rev_text.as_str(), rec.time.clone()), ("", vec![0.0, 0.001, 0.002]));
+    same_times(&rec, "no revision");
+}
+
+/// A BOM-less UTF-8 `.cff` whose CFG header is not in upper case is UTF-8 too.
+#[test]
+fn a_utf8_cff_with_a_lower_case_header() {
+    let text = cfg("2013", 1, 0, &one_rate(1), "ASCII", TAIL_2013).replacen("Station", "Підстанція", 1);
+    let file = format!("--- File type: CFG ---\r\n{text}--- file type: DAT ASCII ---\r\n1,0,5\r\n");
+    let (rec, _) = parse_cff(file.as_bytes(), Encoding::Cp1251).unwrap();
+    assert_eq!((rec.station.as_str(), rec.text_enc), ("Підстанція", Some(Encoding::Utf8)));
+}
+
+/// At 2013 a short ASCII row cannot multiply memory: a line without its stamp is no row, and the samples stay within
+/// four per byte of the data (200 channels, 100 000 short lines).
+#[test]
+fn short_ascii_rows_stay_bounded() {
+    let started = std::time::Instant::now();
+    let text = cfg("2013", 200, 0, &one_rate(100_000), "ASCII", TAIL_2013);
+    let rec = parse(&text, &b"1\n".repeat(100_000)).unwrap();
+    assert_eq!(rec.sample_count(), 0, "no stamp: no row");
+    let dat = b"1,0\n".repeat(100_000);
+    let rec = parse(&text, &dat).unwrap();
+    assert!(rec.sample_count() * 200 <= 4 * dat.len() + 200, "{} rows", rec.sample_count());
+    assert!(rec.sample_count() > 1000);
+    assert!(started.elapsed() < std::time::Duration::from_secs(3), "{:?}", started.elapsed());
+}
+
+/// An ASCII value past the f64 range (`1e400`) is missing, held, at every revision; `nan` / `inf` read 0 as before.
+#[test]
+fn non_finite_ascii_values_are_missing() {
+    for (rev, tail) in [("2013", TAIL_2013), ("1999", "1\r\n"), ("1991", "")] {
+        let rec = parse(&cfg(rev, 1, 0, &one_rate(3), "ASCII", tail), b"1,0,4\r\n2,1000,1e400\r\n3,2000,-1e400\r\n").unwrap();
+        assert_eq!(samples(&rec, 0), [v(4.0), v(4.0), v(4.0)], "{rev}");
+    }
+}
+
+/// 1999 BINARY32 records older builds wrote with int16 values read (numbered 1, 2, 3 at the int16 size).
+#[test]
+fn an_older_builds_1999_binary32_record_with_int16_values_reads() {
+    let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..6).map(|k| (k * 1000, vec![k as f64 * 5.0 - 9.0], vec![k == 2])).collect();
+    let rec = parse(&cfg("1999", 1, 1, &one_rate(6), "binary32", "1\r\n"), &binary("BINARY", 1, &rows)).unwrap();
+    assert_eq!(samples(&rec, 0), (0..6).map(|k| v(k as f64 * 5.0 - 9.0)).collect::<Vec<_>>());
+    assert!(rec.digital[0].samples[2]);
+}
+
+/// A nanosecond record of 5 s saved as BINARY: the stamps would pass 32 bits, so the multiplier is raised (×2), and
+/// the record reads back at the same times.
+#[test]
+fn a_five_second_nanosecond_record_round_trips() {
+    let ns = |text: String| text.replace("10:20:30.000000\r\n", "10:20:30.000000000\r\n");
+    let text = ns(cfg("2013", 1, 0, "0\r\n0,3\r\n", "ASCII", TAIL_2013));
+    let mut rec = parse(&text, b"1,0,1\r\n2,2500000000,2\r\n3,5000000000,3\r\n").unwrap();
+    assert_eq!(rec.time, [0.0, 2.5, 5.0]);
+    rec.format = "BINARY".into();
+    let (c, d) = write(&rec, Encoding::Cp1251);
+    let back = parse(&comtrade::decode_bytes(&c, Encoding::Cp1251), &d).unwrap();
+    assert_eq!((back.time_mult, back.time.clone()), (2.0, vec![0.0, 2.5, 5.0]));
 }
