@@ -16,9 +16,10 @@ pub const ICON: Color32 = Color32::from_rgb(0x3B, 0x43, 0x50);
 pub const LINE: Color32 = Color32::from_rgb(0xB3, 0xB3, 0xB3);
 /// The pale outline of a button, a drop-down and the slider at rest.
 pub const BORDER: Color32 = Color32::from_rgb(0xD5, 0xDA, 0xE1);
-/// The border between two channel lanes (#454): a darker solid line than a lane's [`ZERO_LINE`], so the two are not
-/// mistaken for each other.
-pub const LANE_BORDER: Color32 = Color32::from_rgb(0x7D, 0x84, 0x8E);
+/// The border between two channel lanes and the divider between the channel panel and the plot (#454): the palette's
+/// strongest colour, the text colour (there is one light palette, no dark theme), so a border is never mistaken for a
+/// lane's light [`ZERO_LINE`] and the divider stands apart from the grey [`GRID`] lines.
+pub const LANE_BORDER: Color32 = TEXT;
 /// A lane's zero line: light, under the curves.
 pub const ZERO_LINE: Color32 = Color32::from_rgb(200, 200, 200);
 /// The plot grid.

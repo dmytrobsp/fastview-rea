@@ -489,3 +489,7 @@ vertical separators between the ribbon's groups, as drawn (§1).
   cross — the grid and the panel divider — on screen and on paper (the zero lines, curves, headers and visors stay
   over it). In the «Канали» dialog every mark (check box, greyed box, name-colour swatch) has one size, 13 px at 100 %
   scaled with the dialog, centred in its cell.
+- 2026-12-22, the maintainer (#454 round 4): the lane border and the panel / plot divider are black — one token,
+  `lane_border` = the `text` colour (there is no dark theme) — on screen and on paper; the grid stays grey (`grid`) and
+  the zero line light grey. The border lies over the grid lines; the divider has the border's colour, so the short
+  border pieces over it are gone.

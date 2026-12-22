@@ -510,9 +510,9 @@ impl App {
                 painter.vline(x, dy..=grid_bottom, Stroke::new(1.0f32, crate::theme::GRID));
             }
         }
-        painter.vline(left, dy..=grid_bottom, Stroke::new(1.0f32, crate::theme::LINE));
-        // The lane borders after the grid and the divider: the darker border lies over the grey vertical lines (#454),
-        // as on the screen.
+        painter.vline(left, dy..=grid_bottom, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
+        // The lane borders after the grid: the black border lies over the grey grid lines (#454), as on the screen; the
+        // divider is the borders' colour.
         for (li, r) in rows.iter().enumerate() {
             lp.hline(x0..=right, dy + paged.tops[li] + r.h - 1.0, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
         }
@@ -529,11 +529,7 @@ impl App {
         if doc.diff_band {
             ov.band(&painter, ruler_top, right, self.show_grid);
         }
-        painter.vline(left, dy..=ruler_top, Stroke::new(1.0f32, crate::theme::LINE));
-        // The border's few points over the divider where they cross (#454), as on the screen.
-        for (li, r) in rows.iter().enumerate() {
-            lp.hline(left - 2.0..=left + 2.0, dy + paged.tops[li] + r.h - 1.0, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
-        }
+        painter.vline(left, dy..=ruler_top, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
         let v_bottom = if doc.diff_band { ruler_top - crate::dpi::zs(25.0) } else { ruler_top };
         ov.vizirs(&painter, dy, v_bottom, true);
         let tops: Vec<f32> = paged.tops.iter().map(|t| t + dy).collect();
@@ -2896,28 +2892,32 @@ mod dump {
         assert_eq!(b[0] as f32, h_b - 2.0, "the picture shows the doubled lane with a 2 px separator");
     }
 
-    /// Round 3 (#454): where a lane border crosses a vertical grid line or the panel divider, the pixel is the border's
-    /// colour, on screen (the view's picture) and on paper (the printed page's raster): the border lies on top.
+    /// Round 3 / 4 (#454): where a lane border crosses a grey grid line, the pixel is the border's colour on screen (the
+    /// view's picture): the border lies on top; the divider is the border's colour too, so its crossing is that colour
+    /// whatever the order. On paper the paint order is checked.
     #[test]
     fn the_lane_border_is_on_top_where_it_crosses_the_grid() {
         let near = |p: [u8; 3], c: Color32| p.iter().zip([c.r(), c.g(), c.b()]).all(|(&a, b)| a.abs_diff(b) <= 1);
         let check = |w: usize, h: usize, px: &dyn Fn(usize, usize) -> [u8; 3], what: &str| {
-            // The border rows, found in a column of the plot clear of the grid; then every crossing along them.
-            let probe = (0..w).rev().find(|&x| (0..h).all(|y| !near(px(x, y), crate::theme::GRID))).expect("a column without grid");
-            let rows: Vec<usize> = (1..h - 1).filter(|&y| near(px(probe, y), crate::theme::LANE_BORDER)).collect();
+            // The border rows: rows in the border's colour across most of the picture (a discrete bar and the text share
+            // the colour but not the width); then every crossing along them.
+            let rows: Vec<usize> = (1..h - 1).filter(|&y| (0..w).filter(|&x| near(px(x, y), crate::theme::LANE_BORDER)).count() * 10 >= w * 9).collect();
             assert!(!rows.is_empty(), "{what}: borders found");
             let mut crossings = 0;
             for &y in &rows {
                 for x in 0..w {
                     // A vertical grey line through this row: grey above and below the border.
                     let grey = |c: Color32| near(px(x, y - 1), c) || near(px(x, y + 1), c);
-                    if grey(crate::theme::GRID) || grey(crate::theme::LINE) {
+                    if grey(crate::theme::GRID) || grey(crate::theme::LANE_BORDER) {
                         crossings += 1;
                         assert!(near(px(x, y), crate::theme::LANE_BORDER), "{what}: the border's colour at the crossing ({x}, {y}): {:?}", px(x, y));
                     }
                 }
             }
-            assert!(crossings >= rows.len() * 2, "{what}: crossings checked: {crossings}");
+            assert!(crossings >= rows.len() * 2, "{what}: crossings checked (the grid's and the divider's): {crossings}");
+            // The divider is the border's colour, not grey: a column of it runs down between the borders.
+            let y0 = rows[0] + 3;
+            assert!((0..w).any(|x| near(px(x, y0), crate::theme::LANE_BORDER) && near(px(x, y0 + 1), crate::theme::LANE_BORDER)), "{what}: the divider in the border's colour");
         };
         for (dpi, zoom) in [(96, 1.0), (158, 1.0)] {
             let mut app = drawn(dpi, zoom, Vec2::new(1200.0, 900.0));
@@ -2926,8 +2926,7 @@ mod dump {
             crate::dpi::set_zoom(1.0);
         }
         // On paper the border lies between pixel rows at most zooms (a blend, not one colour): the paint order is
-        // checked instead — every border after every grid line and the divider, a piece over the divider after its
-        // second pass.
+        // checked instead — every border after every grid line; the divider in the border's colour (both passes).
         crate::dpi::set(96);
         let mut app = App::new();
         app.dispatch(Command::Demo);
@@ -2942,12 +2941,11 @@ mod dump {
             out.shapes.iter().enumerate().filter_map(|(i, s)| match &s.shape { egui::Shape::LineSegment { points, stroke } => [crate::theme::GRID, crate::theme::LINE, crate::theme::LANE_BORDER].into_iter().find(|&c| stroke.color == solid(c)).filter(|&c| pred(points, c)).map(|_| i), _ => None }).collect()
         };
         let grid = idx(&|p, c| c == crate::theme::GRID && p[0].x == p[1].x && p[0].y.min(p[1].y) <= 0.5);
-        let divider = idx(&|p, c| c == crate::theme::LINE && p[0].x == p[1].x && p[0].y.min(p[1].y) <= 0.5);
+        let divider = idx(&|p, c| c == crate::theme::LANE_BORDER && p[0].x == p[1].x && p[0].y.min(p[1].y) <= 0.5);
+        let grey_divider = idx(&|p, c| c == crate::theme::LINE && p[0].x == p[1].x && p[0].y.min(p[1].y) <= 0.5);
         let long = idx(&|p, c| c == crate::theme::LANE_BORDER && p[0].y == p[1].y && p[1].x - p[0].x > 100.0);
-        let short = idx(&|p, c| c == crate::theme::LANE_BORDER && p[0].y == p[1].y && p[1].x - p[0].x <= 100.0);
-        assert!(!grid.is_empty() && divider.len() >= 2 && !long.is_empty() && short.len() == long.len(), "{} {} {} {}", grid.len(), divider.len(), long.len(), short.len());
-        assert!(long[0] > *grid.last().unwrap() && long[0] > divider[0], "paper: the borders after the grid and the divider");
-        assert!(short[0] > *divider.last().unwrap(), "paper: the pieces after the divider's second pass");
+        assert!(!grid.is_empty() && divider.len() == 2 && grey_divider.is_empty() && !long.is_empty(), "{} {} {} {}", grid.len(), divider.len(), grey_divider.len(), long.len());
+        assert!(long[0] > *grid.last().unwrap(), "paper: the borders after the grid");
     }
 
     /// The first page of the drawn view `app` as a printed channel page at `setup` (the plan and the shapes), and the
