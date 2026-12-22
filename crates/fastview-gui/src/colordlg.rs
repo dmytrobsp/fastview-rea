@@ -276,6 +276,7 @@ impl App {
                     match target {
                         crate::app::ColorTarget::Curve => d.set_color_selected(st.new),
                         crate::app::ColorTarget::Name => d.set_name_color_selected(st.new),
+                        crate::app::ColorTarget::CurveOf(k) => d.set_color_of(k, st.new),
                         crate::app::ColorTarget::NameOf(k) => d.set_name_color_of(k, st.new),
                     }
                     if d.colour_state() != was {

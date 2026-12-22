@@ -666,6 +666,16 @@ chan-col-name-color = A
 # Tooltip of that header.
 chan-col-name-color-tip = Name colour
 
+# Tooltip of the header of the channel display window's curve-colour column (a curve over a colour bar).
+chan-col-curve-color-tip = Plot colour
+
+# The toggle above the channel display window's column headers (an "Aa" icon before it): shows or hides the
+# formatting columns.
+chan-formatting = Formatting
+
+# Tooltip of that toggle.
+chan-formatting-tip = Show or hide the formatting columns: B I U, plot colour, name colour
+
 ratios-title = Transformation ratios
 
 ratios-col-channel = Channel
