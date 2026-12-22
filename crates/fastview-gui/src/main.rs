@@ -511,6 +511,8 @@ fn main() -> eframe::Result<()> {
     if let Err(e) = &r {
         eprintln!("castor: {e}");
         let exe = std::env::current_exe().map_err(|e| eframe::Error::AppCreation(e.into()))?;
+        // `main` only (no test reaches it): the program starts itself again with the software renderer.
+        #[allow(clippy::disallowed_methods)]
         let status = std::process::Command::new(exe).args(std::env::args_os().skip(1)).env("FV_SOFTWARE", "1").status();
         return status.map(|_| ()).map_err(|e| eframe::Error::AppCreation(e.into()));
     }
@@ -7284,6 +7286,8 @@ mod window_tests {
         let ctx = w.ctx.clone();
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), ..Default::default() };
         let out = ctx.run(raw, |ctx| {
+            // The forbidden call on purpose: what the end of the frame does with it is the point.
+            #[allow(clippy::disallowed_methods)]
             ctx.open_url(egui::OpenUrl::new_tab("https://example.org/"));
             w.app.frame_ui(ctx);
         });

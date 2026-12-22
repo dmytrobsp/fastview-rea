@@ -70,7 +70,9 @@ checks (Linux, Windows and macOS).
   ([windows-testing.md](docs/agents/windows-testing.md)), never the shared Windows VM. Never shut down, restart or
   revert a shared box.
 - **Nothing on the maintainer's screen**: no screenshots of the real desktop, no windows popping up on it. Look at
-  ours through the headless window dump, or in a clone.
+  ours through the headless window dump, or in a clone. The program starts other programs and opens addresses only
+  through `crate::shell` (a test records the request instead; `clippy.toml` forbids the direct calls), and a test's
+  settings folder is its own temporary one, never the user's.
 - **Judged on its merits.** A change does what its issue and the maintainer's answers ask, behaves sensibly and is
   pinned by tests; small deviations from a design or mock-up (a pixel, a font width) are noted, not chased. A
   limitation the maintainer accepts is recorded in [KNOWN-LIMITS.md](docs/KNOWN-LIMITS.md) and its issue closed with
