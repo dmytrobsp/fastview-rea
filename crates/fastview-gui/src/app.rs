@@ -360,18 +360,71 @@ pub struct ChanView {
     pub order: Option<i32>,
     /// The colour of the channel's name in its header (`None`: [`NAME_COLOR`]).
     pub name_color: Option<egui::Color32>,
+    /// The format of the channel's name in its header (default plain).
+    pub name_style: NameStyle,
 }
 
-/// What the colour dialog's OK changes on the selected channels.
+/// What the colour dialog's OK changes: the selected channels' curve or name colour (the channel menu), or one
+/// channel's name colour (the «Канали» dialog's name-colour cell).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ColorTarget {
     #[default]
     Curve,
     Name,
+    NameOf(ChanKey),
 }
 
 /// The default colour of a channel's name (the `text` token of the CASTOR palette, `#1B1F24`).
 pub const NAME_COLOR: egui::Color32 = egui::Color32::from_rgb(0x1B, 0x1F, 0x24);
+
+/// The format of a channel's name where the channel area shows it (its header, a discrete row, the printed page):
+/// bold, italic, underlined, any of them together; the default is plain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NameStyle {
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+}
+
+/// One part of a [`NameStyle`]: what a toggle of the «Назва» submenu or a format column of «Канали» switches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NamePart {
+    Bold,
+    Italic,
+    Underline,
+}
+
+impl NamePart {
+    pub const ALL: [NamePart; 3] = [NamePart::Bold, NamePart::Italic, NamePart::Underline];
+}
+
+impl NameStyle {
+    pub fn get(self, part: NamePart) -> bool {
+        match part {
+            NamePart::Bold => self.bold,
+            NamePart::Italic => self.italic,
+            NamePart::Underline => self.underline,
+        }
+    }
+
+    pub fn set(&mut self, part: NamePart, on: bool) {
+        match part {
+            NamePart::Bold => self.bold = on,
+            NamePart::Italic => self.italic = on,
+            NamePart::Underline => self.underline = on,
+        }
+    }
+
+    /// The style as the `.set` keeps it: bit 0 bold, bit 1 italic, bit 2 underline (0 is plain).
+    pub fn bits(self) -> i32 {
+        i32::from(self.bold) | i32::from(self.italic) << 1 | i32::from(self.underline) << 2
+    }
+
+    /// [`NameStyle::bits`] back; other bits are ignored.
+    pub fn from_bits(b: i32) -> NameStyle {
+        NameStyle { bold: b & 1 != 0, italic: b & 2 != 0, underline: b & 4 != 0 }
+    }
+}
 
 /// Stats-panel rows of a channel (channel flag bits 4 Max/Min, 6 RMS, 5 A1):
 /// drawn only when set; `Command::StatsRow` toggles them on every analog
@@ -415,6 +468,7 @@ impl ChanView {
             height: None,
             order: None,
             name_color: None,
+            name_style: NameStyle::default(),
         }
     }
 }
@@ -492,6 +546,8 @@ pub struct Computed {
     pub order: Option<i32>,
     /// As [`ChanView::name_color`].
     pub name_color: Option<egui::Color32>,
+    /// As [`ChanView::name_style`].
+    pub name_style: NameStyle,
 }
 
 static NEXT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -545,6 +601,7 @@ impl Computed {
             height: None,
             order: None,
             name_color: None,
+            name_style: NameStyle::default(),
         }
     }
 
@@ -1802,6 +1859,8 @@ pub struct DigFlags {
     pub color: Option<egui::Color32>,
     /// The colour of the channel's name (`None`: [`NAME_COLOR`]); its bar has [`DigFlags::color`].
     pub name_color: Option<egui::Color32>,
+    /// The format of the channel's name (default plain).
+    pub name_style: NameStyle,
 }
 
 /// One entry of a document's undo / redo history.

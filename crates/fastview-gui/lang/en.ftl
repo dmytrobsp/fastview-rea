@@ -652,6 +652,20 @@ chan-title = Channel display
 # Header of the first column of the channel display window.
 chan-col-channels = Channels
 
+# Headers of the channel display window's name-format columns: one letter each, drawn bold / italic / underlined
+# (the tooltip is the toggle's full name, cmenu-name-bold / -italic / -underline).
+chan-col-bold = B
+
+chan-col-italic = I
+
+chan-col-underline = U
+
+# Header of the channel display window's name-colour column: one letter over a colour bar.
+chan-col-name-color = A
+
+# Tooltip of that header.
+chan-col-name-color-tip = Name colour
+
 ratios-title = Transformation ratios
 
 ratios-col-channel = Channel
@@ -827,6 +841,15 @@ cmenu-paste-merge = Paste channels to merge records
 cmenu-combine = Combine channels
 
 cmenu-split = Separate channels
+
+# The channel menu's submenu: the format of the selected channels' names (three toggles).
+cmenu-name = Name
+
+cmenu-name-bold = Bold
+
+cmenu-name-italic = Italic
+
+cmenu-name-underline = Underline
 
 cmenu-name-color = Name colour…
 

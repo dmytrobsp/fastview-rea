@@ -653,6 +653,20 @@ chan-title = Відображення каналів
 # Header of the first column of the channel display window.
 chan-col-channels = Канали
 
+# Headers of the channel display window's name-format columns: one letter each, drawn bold / italic / underlined
+# (the tooltip is the toggle's full name, cmenu-name-bold / -italic / -underline).
+chan-col-bold = Ж
+
+chan-col-italic = К
+
+chan-col-underline = П
+
+# Header of the channel display window's name-colour column: one letter over a colour bar.
+chan-col-name-color = А
+
+# Tooltip of that header.
+chan-col-name-color-tip = Колір назви
+
 ratios-title = Коефіцієнти трансформації
 
 ratios-col-channel = Канал
@@ -828,6 +842,15 @@ cmenu-paste-merge = Вставити канали для об’єднання �
 cmenu-combine = Сумістити канали
 
 cmenu-split = Роз’єднати канали
+
+# The channel menu's submenu: the format of the selected channels' names (three toggles).
+cmenu-name = Назва
+
+cmenu-name-bold = Жирний
+
+cmenu-name-italic = Курсив
+
+cmenu-name-underline = Підкреслений
 
 cmenu-name-color = Колір назви…
 
