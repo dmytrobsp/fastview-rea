@@ -1,9 +1,9 @@
 //! The lane commands the new ribbon calls (design `docs/design/2026-12-09-castor-layout.md` §2.1, §3.1, §3.2):
 //! -A / -D / -C (hide or show the analog lanes, the discrete ones, the lanes that never change), the per-lane height
-//! factors the vertical zoom buttons set on the selected lanes, the colour of a channel's name, and the one place the
-//! discrete row's height comes from. No drawing here.
+//! factors the vertical zoom buttons set on the selected lanes, the colour and the format of a channel's name, and the
+//! one place the discrete row's height comes from. No drawing here.
 
-use crate::app::{App, ChanKey, Command, Doc, NAME_COLOR};
+use crate::app::{App, ChanKey, Command, Doc, NamePart, NameStyle, NAME_COLOR};
 use crate::chansel::ItemState;
 use eframe::egui::Color32;
 
@@ -355,23 +355,99 @@ impl Doc {
     /// The colour dialog's OK for the names: every selected channel, digital ones too.
     pub fn set_name_color_selected(&mut self, col: Color32) {
         for k in self.selection.clone() {
-            match k {
-                ChanKey::Analog(i) => {
-                    if let Some(c) = self.chans.get_mut(i) {
-                        c.name_color = Some(col);
-                    }
-                }
-                ChanKey::Computed(j) => {
-                    if let Some(c) = self.computed.get_mut(j) {
-                        c.name_color = Some(col);
-                    }
-                }
-                ChanKey::Digital(i) => {
-                    if i < self.osc.digital.len() {
-                        self.dig_mut(i).name_color = Some(col);
-                    }
+            self.set_name_color_of(k, col);
+        }
+    }
+
+    /// One channel's name colour (the «Канали» dialog's name-colour cell; the menu's OK for each selected channel). A
+    /// name in the default colour that is given that same colour keeps having none of its own (no change).
+    pub fn set_name_color_of(&mut self, k: ChanKey, col: Color32) {
+        if self.name_color_of(k) == col {
+            return;
+        }
+        match k {
+            ChanKey::Analog(i) => {
+                if let Some(c) = self.chans.get_mut(i) {
+                    c.name_color = Some(col);
                 }
             }
+            ChanKey::Computed(j) => {
+                if let Some(c) = self.computed.get_mut(j) {
+                    c.name_color = Some(col);
+                }
+            }
+            ChanKey::Digital(i) => {
+                if i < self.osc.digital.len() {
+                    self.dig_mut(i).name_color = Some(col);
+                }
+            }
+        }
+    }
+
+    /// Every colour the colour dialog can change, as shown, to tell whether an OK changed anything (one undo step if
+    /// it did): each channel's curve colour (a discrete one's bar too) and its name colour. An OK that gives a channel
+    /// the colour it already shows changes nothing seen and is no step.
+    pub fn colour_state(&self) -> Vec<(Color32, Color32, Color32)> {
+        crate::chandlg::rows(self).into_iter().map(|k| (self.color_of(k), self.bar_color_of(k), self.name_color_of(k))).collect()
+    }
+}
+
+impl Doc {
+    // ---- the format of a name (#453) ----
+
+    /// The format a channel's name is drawn in (plain unless set).
+    pub fn name_style_of(&self, k: ChanKey) -> NameStyle {
+        match k {
+            ChanKey::Analog(i) => self.chans.get(i).map(|c| c.name_style),
+            ChanKey::Computed(j) => self.computed.get(j).map(|c| c.name_style),
+            ChanKey::Digital(i) => (i < self.osc.digital.len()).then(|| self.dig(i).name_style),
+        }
+        .unwrap_or_default()
+    }
+
+    /// Set one part of a channel's name format; whether it changed.
+    pub fn set_name_part(&mut self, k: ChanKey, part: NamePart, on: bool) -> bool {
+        let style = match k {
+            ChanKey::Analog(i) => self.chans.get_mut(i).map(|c| &mut c.name_style),
+            ChanKey::Computed(j) => self.computed.get_mut(j).map(|c| &mut c.name_style),
+            ChanKey::Digital(i) => (i < self.osc.digital.len()).then(|| &mut self.dig_mut(i).name_style),
+        };
+        match style {
+            Some(s) if s.get(part) != on => {
+                s.set(part, on);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A toggle of the «Назва» submenu over the selection: enabled with a channel selected, checked when every
+    /// selected channel's name has the part.
+    pub fn name_part_state(&self, part: NamePart) -> ItemState {
+        let n = self.selection.len();
+        ItemState { enabled: n > 0, checked: n > 0 && self.selection.iter().all(|&k| self.name_style_of(k).get(part)) }
+    }
+
+    /// The toggle's click: the part goes off on every selected channel when all of them have it, else on on all of
+    /// them. Whether anything changed.
+    pub fn toggle_name_part_selected(&mut self, part: NamePart) -> bool {
+        let on = !self.name_part_state(part).checked;
+        let mut changed = false;
+        for k in self.selection.clone() {
+            changed |= self.set_name_part(k, part, on);
+        }
+        changed
+    }
+}
+
+impl App {
+    /// «Назва» → bold / italic / underline on record `ai`'s selected channels: one undo step when something changes
+    /// (a format change can be undone and redone; the `.set` change marks the record modified).
+    pub fn toggle_name_part(&mut self, ai: usize, part: NamePart) {
+        let Some(d) = self.docs.get_mut(ai) else { return };
+        let before = App::snapshot_of_doc(d);
+        if d.toggle_name_part_selected(part) {
+            App::push_undo(d, before);
         }
     }
 }
@@ -767,6 +843,63 @@ mod tests {
         assert_eq!(d.chans[0].color, crate::app::default_channel_color(&d.osc.analog[0], 0), "the curve colour is untouched");
     }
 
+    /// #453: a name is plain by default; a toggle of «Назва» acts on every selected channel (digital and formula ones
+    /// too): on for all of them while one lacks it, off once all have it; the others keep theirs.
+    #[test]
+    fn name_format_defaults_plain_and_toggles_on_every_selected_channel() {
+        let mut app = demo();
+        assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
+        let d = app.active_doc_mut().unwrap();
+        let keys = [ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Computed(0), ChanKey::Digital(0)];
+        assert!(keys.iter().all(|&k| d.name_style_of(k) == NameStyle::default()), "plain by default");
+        assert!(!d.name_part_state(NamePart::Bold).enabled, "nothing selected: the toggles are off");
+        d.selection.clear();
+        d.selection.insert(ChanKey::Analog(1));
+        assert!(d.toggle_name_part_selected(NamePart::Bold));
+        d.selection.extend([ChanKey::Analog(0), ChanKey::Computed(0), ChanKey::Digital(0)]);
+        assert_eq!(d.name_part_state(NamePart::Bold), ItemState { enabled: true, checked: false }, "mixed: not checked");
+        assert!(d.toggle_name_part_selected(NamePart::Bold), "mixed: on for all");
+        assert!(keys.iter().all(|&k| d.name_style_of(k).bold));
+        assert!(d.name_part_state(NamePart::Bold).checked);
+        assert!(d.toggle_name_part_selected(NamePart::Italic) && d.toggle_name_part_selected(NamePart::Underline));
+        assert!(keys.iter().all(|&k| d.name_style_of(k) == NameStyle { bold: true, italic: true, underline: true }));
+        assert!(d.toggle_name_part_selected(NamePart::Bold), "all have it: off for all");
+        assert!(keys.iter().all(|&k| d.name_style_of(k) == NameStyle { bold: false, italic: true, underline: true }));
+        assert_eq!(d.name_style_of(ChanKey::Analog(2)), NameStyle::default(), "an unselected channel keeps its own");
+        assert_eq!(d.name_color_of(ChanKey::Analog(0)), NAME_COLOR, "the colour is untouched");
+        assert_eq!(NameStyle::from_bits(NameStyle { bold: true, italic: false, underline: true }.bits()), NameStyle { bold: true, italic: false, underline: true });
+        assert_eq!((NameStyle::default().bits(), NameStyle { bold: true, italic: true, underline: true }.bits()), (0, 7));
+    }
+
+    /// #453: the menu's toggle is one undo step over all the selected channels; undo and redo take it back and again;
+    /// a click that changes nothing is no step; the record is marked modified (the `.set` changed).
+    #[test]
+    fn the_name_format_menu_toggle_is_undoable() {
+        let mut app = demo();
+        app.docs[0].set.modified = false;
+        app.track_settings();
+        let d = app.active_doc_mut().unwrap();
+        d.selection.extend([ChanKey::Analog(0), ChanKey::Digital(0)]);
+        let undo0 = d.undo.len();
+        app.run_menu_cmd(0, crate::lanes::MenuCmd::NameFormat(NamePart::Italic));
+        let d = doc(&app);
+        assert!(d.name_style_of(ChanKey::Analog(0)).italic && d.name_style_of(ChanKey::Digital(0)).italic);
+        assert_eq!(d.undo.len(), undo0 + 1, "one step for both channels");
+        app.track_settings();
+        assert!(doc(&app).set.modified, "the format change marks the record modified");
+        app.dispatch(Command::Undo);
+        let d = doc(&app);
+        assert!(!d.name_style_of(ChanKey::Analog(0)).italic && !d.name_style_of(ChanKey::Digital(0)).italic, "undone");
+        app.dispatch(Command::Redo);
+        let d = doc(&app);
+        assert!(d.name_style_of(ChanKey::Analog(0)).italic && d.name_style_of(ChanKey::Digital(0)).italic, "redone");
+        // No selection: nothing changes, no step.
+        app.active_doc_mut().unwrap().selection.clear();
+        let n = doc(&app).undo.len();
+        app.run_menu_cmd(0, crate::lanes::MenuCmd::NameFormat(NamePart::Bold));
+        assert_eq!(doc(&app).undo.len(), n);
+    }
+
     fn enter_key() -> egui::RawInput {
         let mut raw = egui::RawInput::default();
         raw.events.push(egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
@@ -826,6 +959,37 @@ mod tests {
         assert_eq!(d.name_color_of(ChanKey::Analog(1)), names[0], "OK applied the dialog's colour to the second channel");
         assert_eq!(d.name_color_of(ChanKey::Analog(0)), names[0]);
         assert_eq!((d.chans[0].color, d.chans[1].color), (curves[0], curves[1]), "the curves are untouched");
+    }
+
+    /// Round 2 (the maintainer): a colour change is one undo step — the name colour and the curve colour, both from the
+    /// menu's dialog; undo and redo take it back and again; an OK that changes nothing is no step.
+    #[test]
+    fn colour_changes_are_one_undo_step_each() {
+        use crate::lanes::MenuCmd;
+        let (mut app, names, curves) = two_selected();
+        let new = Color32::from_rgb(1, 200, 3);
+        for name in [true, false] {
+            let cmd = || if name { MenuCmd::NameColor } else { MenuCmd::Color };
+            let both = |d: &Doc| if name { [d.name_color_of(ChanKey::Analog(0)), d.name_color_of(ChanKey::Analog(1))] } else { [d.chans[0].color, d.chans[1].color] };
+            let n = doc(&app).undo.len();
+            app.run_menu_cmd(0, cmd());
+            app.color_dialog = Some(new);
+            let ctx = egui::Context::default();
+            let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
+            assert_eq!(both(doc(&app)), [new, new], "applied (name {name})");
+            assert_eq!(doc(&app).undo.len(), n + 1, "one step for both channels (name {name})");
+            app.dispatch(Command::Undo);
+            assert_eq!(both(doc(&app)), if name { names } else { curves }, "undone (name {name})");
+            app.dispatch(Command::Redo);
+            assert_eq!(both(doc(&app)), [new, new], "redone (name {name})");
+            // The same colour again: nothing changes, no step.
+            let n = doc(&app).undo.len();
+            app.run_menu_cmd(0, cmd());
+            assert_eq!(app.color_dialog, Some(new));
+            let ctx = egui::Context::default();
+            let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
+            assert_eq!(doc(&app).undo.len(), n, "no change, no step (name {name})");
+        }
     }
 
     #[test]

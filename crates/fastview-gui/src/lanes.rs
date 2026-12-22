@@ -299,7 +299,7 @@ impl OscView<'_> {
                 if lo <= 0.0 && 0.0 <= hi && !only_nan && lo.is_finite() && hi.is_finite() {
                     let zy = g::value_y(0.0, top, h, lo, hi);
                     let w = g::line_w();
-                    painter_for(order.first().copied()).px_hline(left..=plot_right, g::px_at(zy, w), Stroke::new(w, Color32::from_rgb(200, 200, 200)));
+                    painter_for(order.first().copied()).px_hline(left..=plot_right, g::px_at(zy, w), Stroke::new(w, crate::theme::ZERO_LINE));
                 }
                 // Offsets 0..min(⌈W/(k·R/r)⌉, len − first), R the record's integer rate and r the lane's
                 // own rate, if it has one.
@@ -1601,6 +1601,8 @@ pub(crate) enum MenuCmd {
     Color,
     /// «Колір назви…»: the same dialog for the name's colour.
     NameColor,
+    /// «Назва» → «Жирний» / «Курсив» / «Підкреслений»: one part of the selected channels' name format (#453).
+    NameFormat(crate::app::NamePart),
     /// «Прямокутне збільшення» and «Лінія рівня»: the commands of the same names.
     Cmd(Command),
     TimeUnit(TimeUnit),
@@ -1717,14 +1719,20 @@ impl App {
             if r.selected(doc) {
                 lp.rect_filled(Rect::from_min_size(Pos2::new(client.left(), tops[li]), Vec2::new(left_w, r.h)), 0.0, crate::theme::CHECKED);
             }
-            lp.px_hline(client.left()..=plot_right, g::px_at(tops[li] + r.h - lw, lw), Stroke::new(lw, crate::theme::LINE));
         }
         if show_grid {
             for x in g::grid_xs(left, plot_right) {
                 painter.px_vline(g::px_at(x, lw), client.top()..=grid_bottom, Stroke::new(lw, crate::theme::GRID));
             }
         }
-        painter.px_vline(g::px_at(left, lw), client.top()..=grid_bottom, Stroke::new(lw, crate::theme::LINE));
+        painter.px_vline(g::px_at(left, lw), client.top()..=grid_bottom, Stroke::new(lw, crate::theme::LANE_BORDER));
+        // The lane borders after the grid, so the black border lies over the grey grid lines where they cross (#454);
+        // the divider is the borders' colour, so their crossings need no order. The zero lines, curves, headers and
+        // visors come later, over the border, as before.
+        let border_y = |li: usize, r: &Row| g::px_at(tops[li] + r.h - lw, lw);
+        for (li, r) in rows.iter().enumerate() {
+            lp.px_hline(client.left()..=plot_right, border_y(li, r), Stroke::new(lw, crate::theme::LANE_BORDER));
+        }
 
         // ---- stats panel and waveforms ----
         // Every analog lane's name rectangle: a rename opened by this frame's input (a double click) needs its lane's.
@@ -1785,7 +1793,7 @@ impl App {
         }
         // The ruler's last step: the stats / plot separator
         // again, down through the band to the ruler.
-        painter.px_vline(g::px_at(left, lw), client.top()..=ruler_top, Stroke::new(lw, crate::theme::LINE));
+        painter.px_vline(g::px_at(left, lw), client.top()..=ruler_top, Stroke::new(lw, crate::theme::LANE_BORDER));
 
         // ---- visors: no shading between В1 and В2 ----
         let v_bottom = if doc.diff_band { ruler_top - crate::dpi::zs(25.0) } else { ruler_top };
@@ -3111,6 +3119,7 @@ impl App {
                 self.color_target = crate::app::ColorTarget::Name;
                 self.color_dialog = self.docs.get(ai).map(|d| d.first_selected_name_color().unwrap_or(crate::app::NAME_COLOR));
             }
+            MenuCmd::NameFormat(part) => self.toggle_name_part(ai, part),
             MenuCmd::Cmd(c) => self.dispatch(c),
             MenuCmd::EditComment(i) => self.open_comment_editor(ai, i),
             MenuCmd::EditLevel(i) => {
@@ -3253,7 +3262,11 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
     {
         // With several diagrams of the type the item is a submenu listing each (#426).
         if diags[i].len() > 1 {
-            diagram_submenu(ui, &label, i, doc.flag_state(f).enabled, &diags[i], f, pick);
+            let rows: Vec<(String, ItemState)> = diags[i].iter().map(|r| (r.name.clone(), r.st)).collect();
+            submenu(ui, &label, i, doc.flag_state(f).enabled, &rows, &mut |row| pick(match diags[i][row].pane {
+                p if p.n == 0 => MenuCmd::Flag(f),
+                p => MenuCmd::CopyFlag(p),
+            }));
         } else if menu_radio(ui, &label, doc.flag_state(f)) {
             pick(MenuCmd::Flag(f));
         }
@@ -3310,6 +3323,10 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
         pick(MenuCmd::Split);
     }
     crate::popmenu::separator(ui);
+    // The name's format: three toggles over the selected channels (#453), beside its colour.
+    let parts = crate::app::NamePart::ALL;
+    let rows: Vec<(String, ItemState)> = parts.iter().map(|&p| (tr(name_part_key(p)), doc.name_part_state(p))).collect();
+    submenu(ui, &tr("cmenu-name"), NAME_SUBMENU, !doc.selection.is_empty(), &rows, &mut |row| pick(MenuCmd::NameFormat(parts[row])));
     if menu_item(ui, &tr("cmenu-name-color"), true) {
         pick(MenuCmd::NameColor);
     }
@@ -3345,10 +3362,23 @@ pub(crate) fn menu_rect_id() -> egui::Id {
     egui::Id::new("fv_lane_menu_rect")
 }
 
-/// An item with a submenu arrow: the diagrams of one type, each a check item. It opens under the pointer, a click,
-/// or → / Enter on it (its first row hot, [`MenuKeys::in_sub`]) and stays while the pointer is on it or on the
-/// submenu or the keys are in it; diagram №1 is the record's own flag.
-fn diagram_submenu(ui: &mut egui::Ui, label: &str, which: usize, enabled: bool, rows: &[DiagRow], f: ChanFlag, pick: &mut dyn FnMut(MenuCmd)) {
+/// The channel menu's submenu «Назва» among its submenus (0–2 are the diagram types').
+const NAME_SUBMENU: usize = 3;
+
+/// A toggle's text in «Назва».
+pub(crate) fn name_part_key(p: crate::app::NamePart) -> &'static str {
+    match p {
+        crate::app::NamePart::Bold => "cmenu-name-bold",
+        crate::app::NamePart::Italic => "cmenu-name-italic",
+        crate::app::NamePart::Underline => "cmenu-name-underline",
+    }
+}
+
+/// An item with a submenu arrow and its rows, each a check item: the diagrams of one type (diagram №1 is the record's
+/// own flag), or the name's format toggles. It opens under the pointer, a click, or → / Enter on it (its first row
+/// hot, [`MenuKeys::in_sub`]) and stays while the pointer is on it or on the submenu or the keys are in it; a row
+/// picked calls `on_pick` with its index.
+fn submenu(ui: &mut egui::Ui, label: &str, which: usize, enabled: bool, rows: &[(String, ItemState)], on_pick: &mut dyn FnMut(usize)) {
     let ctx = ui.ctx().clone();
     let k0: MenuKeys = ctx.data(|d| d.get_temp(menu_keys_id())).unwrap_or_default();
     let serial = k0.serial;
@@ -3390,12 +3420,12 @@ fn diagram_submenu(ui: &mut egui::Ui, label: &str, which: usize, enabled: bool, 
         .constrain_to(crate::popmenu::bounds(&ctx, at))
         .show(&ctx, |ui| {
             crate::popmenu::menu_frame(ui, |ui| {
-                for (i, r) in rows.iter().enumerate() {
+                for (i, (name, st)) in rows.iter().enumerate() {
                     // The submenu's rows: hot and picked by its own keys, not counted among the menu's.
                     let hot = k.in_sub && k.sub_hot == Some(i);
-                    let resp = crate::popmenu::mark_item_icon(ui, &r.name, None, r.st.enabled, r.st.checked.then_some("✓"), hot, None);
-                    if resp.clicked() || (hot && k.sub_activate && r.st.enabled) {
-                        pick(if r.pane.n == 0 { MenuCmd::Flag(f) } else { MenuCmd::CopyFlag(r.pane) });
+                    let resp = crate::popmenu::mark_item_icon(ui, name, None, st.enabled, st.checked.then_some("✓"), hot, None);
+                    if resp.clicked() || (hot && k.sub_activate && st.enabled) {
+                        on_pick(i);
                     }
                 }
             });
@@ -7286,6 +7316,56 @@ ASCII
         }
     }
 
+    /// #453: «Назва» is a submenu of three toggles just before «Колір назви…»; a pick acts on every selected channel
+    /// (a discrete one too), checks the row while all of them have it, and is one undo step; a second pick clears it.
+    #[test]
+    fn the_name_submenu_formats_every_selected_channel() {
+        for lang in ["uk", "en"] {
+            let _g = crate::i18n::isolate();
+            assert!(crate::i18n::set_language(lang));
+            let mut h = Harness::new();
+            let li = open_channel_menu(&mut h);
+            let i = selected(&h);
+            let others = [ChanKey::Analog(if i == 0 { 1 } else { 0 }), ChanKey::Digital(0)];
+            h.app.active_doc_mut().unwrap().selection.extend(others);
+            h.frame(vec![]);
+            let parent = text_at(&h, &tr("cmenu-name")).unwrap_or_else(|| panic!("{lang}: the item"));
+            let colour = text_at(&h, &tr("cmenu-name-color")).expect("the colour item");
+            assert!(parent.y < colour.y, "{lang}: before the name colour");
+            assert!(text_at(&h, &tr("cmenu-name-bold")).is_none(), "{lang}: closed");
+            for _ in 0..3 {
+                h.frame(vec![egui::Event::PointerMoved(parent)]);
+            }
+            let bold = text_at(&h, &tr("cmenu-name-bold")).unwrap_or_else(|| panic!("{lang}: listed"));
+            let (it, un) = (text_at(&h, &tr("cmenu-name-italic")).unwrap(), text_at(&h, &tr("cmenu-name-underline")).unwrap());
+            assert!(bold.y < it.y && it.y < un.y, "{lang}: bold, italic, underline");
+            let undo0 = h.doc().undo.len();
+            h.frame(vec![egui::Event::PointerMoved(bold)]);
+            h.button(bold, egui::PointerButton::Primary);
+            assert!(h.app.lane_menu.is_none(), "{lang}: picked and closed");
+            let keys = [ChanKey::Analog(i), others[0], others[1]];
+            assert!(keys.iter().all(|&k| h.doc().name_style_of(k).bold), "{lang}: every selected channel");
+            assert_eq!(h.doc().undo.len(), undo0 + 1, "{lang}: one step");
+            // Open again (the selection kept): the row is checked; a pick clears it on all.
+            let at = h.row(li);
+            h.button(at, egui::PointerButton::Secondary);
+            h.app.active_doc_mut().unwrap().selection.extend(others);
+            h.frame(vec![]);
+            let parent = text_at(&h, &tr("cmenu-name")).unwrap();
+            for _ in 0..3 {
+                h.frame(vec![egui::Event::PointerMoved(parent)]);
+            }
+            let bold = text_at(&h, &tr("cmenu-name-bold")).unwrap();
+            let checks: Vec<Pos2> = h.shapes.iter().filter_map(|c| if let Shape::Text(t) = &c.shape { (t.galley.text() == "✓").then_some(t.pos) } else { None }).collect();
+            assert!(checks.iter().any(|p| (p.y - bold.y).abs() < 12.0), "{lang}: bold checked");
+            h.frame(vec![egui::Event::PointerMoved(bold)]);
+            h.button(bold, egui::PointerButton::Primary);
+            assert!(keys.iter().all(|&k| !h.doc().name_style_of(k).bold), "{lang}: cleared on all");
+            h.app.dispatch(Command::Undo);
+            assert!(keys.iter().all(|&k| h.doc().name_style_of(k).bold), "{lang}: the clear undone");
+        }
+    }
+
     /// #426: with one diagram of the type the item stays one item (no list, the record's flag).
     #[test]
     fn one_diagram_keeps_the_show_on_item_single() {
@@ -8194,6 +8274,61 @@ ASCII
         }
     }
 
+    /// #454 (round 4, the maintainer): the border under every lane and the panel / plot divider share one colour,
+    /// `LANE_BORDER`, which is the palette's text colour (black; there is no dark theme); the grid stays grey and the
+    /// zero line keeps its light grey. The border runs across the panel and the plot, the divider down the lanes.
+    #[test]
+    fn the_lane_border_is_darker_than_the_zero_line() {
+        assert_eq!(crate::theme::LANE_BORDER, crate::theme::TEXT, "the text colour");
+        assert!(crate::theme::LANE_BORDER.r().max(crate::theme::LANE_BORDER.g()).max(crate::theme::LANE_BORDER.b()) < 0x30, "black");
+        assert_eq!(crate::theme::ZERO_LINE, Color32::from_rgb(200, 200, 200), "the zero line is unchanged");
+        assert_eq!(crate::theme::GRID, Color32::from_rgb(0xD8, 0xD8, 0xD8), "the grid stays grey");
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        h.frame(vec![]);
+        // Every lane's border is drawn (the view clips the ones out of sight); the client starts at the panel's 8 px margin.
+        let (n, client_left) = (lane_layout(h.doc()).len(), 8.0);
+        let lines = |c: Color32| -> Vec<(f32, f32, f32)> {
+            h.shapes.iter().filter_map(|s| match &s.shape {
+                Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(c) && points[0].y == points[1].y => Some((points[0].x, points[1].x, points[0].y)),
+                _ => None,
+            }).collect()
+        };
+        let all = lines(crate::theme::LANE_BORDER);
+        let borders: Vec<_> = all.iter().copied().filter(|&(a, b, _)| b - a > 100.0).collect();
+        assert_eq!(borders.len(), n, "one border per lane: {borders:?}");
+        assert!(borders.iter().all(|&(a, b, _)| a <= client_left + 0.5 && b > 600.0), "across the panel and the plot: {borders:?}");
+        assert_eq!(all.len(), n, "nothing else horizontal in the border's colour: {all:?}");
+        assert!(!lines(crate::theme::ZERO_LINE).is_empty(), "the zero lines stay in their own colour");
+        // The divider: both of its passes in the border's colour, none left grey.
+        let vlines = |c: Color32| h.shapes.iter().filter(|s| matches!(&s.shape, Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(c) && points[0].x == points[1].x && points[0].y.min(points[1].y) <= 8.5)).count();
+        assert_eq!(vlines(crate::theme::LANE_BORDER), 2, "the divider, twice");
+        assert_eq!(vlines(crate::theme::LINE), 0, "no grey divider");
+    }
+
+    /// Round 3 / 4 (the maintainer, #454): the lane border is painted over the grey grid lines where they cross: every
+    /// border comes after every grid line in the paint order (the divider is the border's colour, so their crossings
+    /// need no order). The zero lines, the curves and the visors keep coming after the borders.
+    #[test]
+    fn the_lane_border_lies_over_the_vertical_grid_lines() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        h.app.active_doc_mut().unwrap().show_grid = true;
+        h.frame(vec![]);
+        let solid = |c: Color32| eframe::epaint::ColorMode::Solid(c);
+        let at = |pred: &dyn Fn(&Shape) -> bool| -> Vec<usize> { h.shapes.iter().enumerate().filter(|(_, s)| pred(&s.shape)).map(|(i, _)| i).collect() };
+        // The vertical lines through the lanes (from the client's top; the difference band has grid lines of its own).
+        let vline = |c: Color32| move |s: &Shape| matches!(s, Shape::LineSegment { points, stroke } if stroke.color == solid(c) && points[0].x == points[1].x && points[0].y.min(points[1].y) <= 8.5);
+        let hline = |c: Color32, long: bool| move |s: &Shape| matches!(s, Shape::LineSegment { points, stroke } if stroke.color == solid(c) && points[0].y == points[1].y && ((points[1].x - points[0].x) > 100.0) == long);
+        let grid = at(&vline(crate::theme::GRID));
+        let divider = at(&vline(crate::theme::LANE_BORDER));
+        let long = at(&hline(crate::theme::LANE_BORDER, true));
+        let zero = at(&hline(crate::theme::ZERO_LINE, true));
+        assert!(!grid.is_empty() && divider.len() == 2 && !long.is_empty() && !zero.is_empty());
+        assert!(long[0] > *grid.last().unwrap(), "the borders after the grid");
+        assert!(zero[0] > *long.last().unwrap(), "the zero lines still over the borders"); 
+    }
+
     /// The frame's line widths are whole device pixels at every scale (`zs(1)`): the lane separators, the zero line
     /// and the ruler's ticks are drawn that wide.
     #[test]
@@ -8204,12 +8339,12 @@ ASCII
                 assert_eq!(g::line_w(), w, "{dpi} dpi, zoom {zoom}");
                 let mut h = Harness::new();
                 h.frame(vec![]);
-                let line = crate::theme::LINE;
+                let lines = [crate::theme::LINE, crate::theme::LANE_BORDER, crate::theme::ZERO_LINE].map(eframe::epaint::ColorMode::Solid);
                 let widths: Vec<f32> = h
                     .shapes
                     .iter()
                     .filter_map(|s| match &s.shape {
-                        Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(line) && points[0].y == points[1].y => Some(stroke.width),
+                        Shape::LineSegment { points, stroke } if lines.contains(&stroke.color) && points[0].y == points[1].y => Some(stroke.width),
                         _ => None,
                     })
                     .collect();
@@ -8233,12 +8368,13 @@ ASCII
                 h.frame(vec![]);
                 h.frame(vec![]);
                 let on_grid = |v: f32| (v * ppp - (v * ppp).round()).abs() < 1e-3;
-                let line = crate::theme::LINE;
+                // The chrome's grey lines and the lane borders (black since #454).
+                let line = [crate::theme::LINE, crate::theme::LANE_BORDER].map(eframe::epaint::ColorMode::Solid);
                 let mut lines = 0;
                 let mut corners = 0;
                 for s in &h.shapes {
                     match &s.shape {
-                        Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(line) && points[0].y == points[1].y => {
+                        Shape::LineSegment { points, stroke } if line.contains(&stroke.color) && points[0].y == points[1].y => {
                             let w = stroke.width * ppp;
                             assert!((w - ppp.round()).abs() < 1e-3, "ppp {ppp}: a line {w} device pixels wide");
                             assert!(on_grid(points[0].y - stroke.width / 2.0), "ppp {ppp}: a line at {} is off the device grid", points[0].y);

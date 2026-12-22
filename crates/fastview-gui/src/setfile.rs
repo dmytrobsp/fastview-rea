@@ -16,7 +16,7 @@
 //! change or on close: closing a modified document asks the «save changes»
 //! question, and so does leaving the program, once per modified document.
 
-use crate::app::{App, ChanKey, Command, Doc, PaneId, TimeUnit, ValueMode};
+use crate::app::{App, ChanKey, Command, Doc, NameStyle, PaneId, TimeUnit, ValueMode};
 use crate::comments::{Comment, CommentKind};
 use eframe::egui;
 use fvb_core::comtrade::{self, Encoding};
@@ -139,16 +139,19 @@ fn from_colorref(v: u32) -> egui::Color32 {
     egui::Color32::from_rgb(v as u8, (v >> 8) as u8, (v >> 16) as u8)
 }
 
-/// Two keys of CASTOR's own beside the older channel keys: a lane's height factor (`LaneHeight`, a number) and the
-/// colour of its name (`NameColor`, a COLORREF as `%i`), each present only while set. A file without them reads as
-/// the defaults.
+/// Keys of CASTOR's own beside the older channel keys: a lane's height factor (`LaneHeight`, a number), the colour of
+/// its name (`NameColor`, a COLORREF as `%i`) and the format of its name (`NameFormat`, `%i`: bit 0 bold, bit 1
+/// italic, bit 2 underline; [`crate::app::NameStyle::bits`]), each present only while set (a plain name writes no
+/// `NameFormat`). A file without them reads as the defaults: the lane follows the global height, the name is in the
+/// default colour and plain.
 const KEY_LANE_HEIGHT: &str = "LaneHeight";
 const KEY_NAME_COLOR: &str = "NameColor";
+const KEY_NAME_FORMAT: &str = "NameFormat";
 /// A lane's place in the order the mouse gave the analog-kind lanes (`LaneOrder`, a whole number; the lanes sort by it,
 /// the ones without it after the ones that have it).
 const KEY_LANE_ORDER: &str = "LaneOrder";
 
-fn write_view_extras(sec: &mut SetNode, height: Option<f32>, name: Option<egui::Color32>, order: Option<i32>) {
+fn write_view_extras(sec: &mut SetNode, height: Option<f32>, name: Option<egui::Color32>, style: NameStyle, order: Option<i32>) {
     match order {
         Some(o) => sec.set_int(KEY_LANE_ORDER, o),
         None => {
@@ -167,13 +170,22 @@ fn write_view_extras(sec: &mut SetNode, height: Option<f32>, name: Option<egui::
             sec.attrs.remove(KEY_NAME_COLOR);
         }
     }
+    match style.bits() {
+        0 => {
+            sec.attrs.remove(KEY_NAME_FORMAT);
+        }
+        b => sec.set_int(KEY_NAME_FORMAT, b),
+    }
 }
 
-fn read_view_extras(sec: &SetNode) -> (Option<f32>, Option<egui::Color32>, Option<i32>) {
+/// The view keys of a channel's section: (height factor, name colour, name format, lane order).
+fn read_view_extras(sec: &SetNode) -> (Option<f32>, Option<egui::Color32>, NameStyle, Option<i32>) {
     let height = sec.attrs.contains_key(KEY_LANE_HEIGHT).then(|| sec.get_dbl(KEY_LANE_HEIGHT, 0.0) as f32).filter(|h| h.is_finite() && *h > 0.0).map(|h| h.clamp(0.08, 12.0));
     let name = sec.attrs.contains_key(KEY_NAME_COLOR).then(|| from_colorref(sec.get_int(KEY_NAME_COLOR, 0) as u32));
+    // A whole number 0–7 only; anything else (a hand-edited or damaged file: −1, 8, 3.5, text) reads as plain.
+    let style = sec.attrs.get(KEY_NAME_FORMAT).and_then(|v| v.trim().parse::<i32>().ok()).filter(|b| (0..=7).contains(b)).map(NameStyle::from_bits).unwrap_or_default();
     let order = sec.attrs.contains_key(KEY_LANE_ORDER).then(|| sec.get_int(KEY_LANE_ORDER, 0)).filter(|o| *o >= 0);
-    (height, name, order)
+    (height, name, style, order)
 }
 
 /// `View/PanelWidth` (ours): the channel panel's width at 100 %, a whole number, set by dragging the panel's edge;
@@ -763,7 +775,7 @@ impl Doc {
                 custom_color: self.chans[i].custom_color.then(|| colorref(self.chans[i].color)),
             };
             recset::write_channel(t.section_mut(&key), &rec);
-            write_view_extras(t.section_mut(&key), self.chans[i].height, self.chans[i].name_color, self.chans[i].order);
+            write_view_extras(t.section_mut(&key), self.chans[i].height, self.chans[i].name_color, self.chans[i].name_style, self.chans[i].order);
             if print {
                 recset::write_net_freq_stand_in(t.section_mut(&key), &a.own_freq, a.own_freq_gen);
             } else {
@@ -783,7 +795,7 @@ impl Doc {
                 custom_color: self.dig(k).color.map(colorref),
             };
             recset::write_channel(t.section_mut(&key), &rec);
-            write_view_extras(t.section_mut(&key), None, self.dig(k).name_color, None);
+            write_view_extras(t.section_mut(&key), None, self.dig(k).name_color, self.dig(k).name_style, None);
         }
         for (j, c) in self.computed.iter().enumerate() {
             if print && !is_formula(c) {
@@ -832,7 +844,7 @@ impl Doc {
                 custom_color: c.custom_color.then(|| colorref(c.color)),
             };
             recset::write_channel(t.section_mut(&key), &rec);
-            write_view_extras(t.section_mut(&key), c.height, c.name_color, c.order);
+            write_view_extras(t.section_mut(&key), c.height, c.name_color, c.name_style, c.order);
             if let Some(Ok(a)) = pending.then(|| self.pending_of(j).map(|p| &p.pasted.channel)).flatten() {
                 if print {
                     recset::write_net_freq_stand_in(t.section_mut(&key), &a.own_freq, a.own_freq_gen);
@@ -1032,7 +1044,7 @@ impl Doc {
                 if let Some(c) = r.custom_color {
                     (d.chans[i].color, d.chans[i].custom_color) = (from_colorref(c), true);
                 }
-                (d.chans[i].height, d.chans[i].name_color, d.chans[i].order) = read_view_extras(&sec);
+                (d.chans[i].height, d.chans[i].name_color, d.chans[i].name_style, d.chans[i].order) = read_view_extras(&sec);
             } else {
                 let k = i - na;
                 let cur = ChannelRec {
@@ -1044,7 +1056,7 @@ impl Doc {
                 };
                 let r = recset::read_channel(&sec, &cur);
                 d.digital_visible[k] = r.show_flags & flag::VISIBLE != 0;
-                *d.dig_mut(k) = crate::app::DigFlags { invert: r.show_flags & flag::INVERT != 0, remove_dc: r.show_flags & flag::REMOVE_DC != 0, mode: mode_of(r.show_flags), color: r.custom_color.map(from_colorref), name_color: read_view_extras(&sec).1 };
+                *d.dig_mut(k) = crate::app::DigFlags { invert: r.show_flags & flag::INVERT != 0, remove_dc: r.show_flags & flag::REMOVE_DC != 0, mode: mode_of(r.show_flags), color: r.custom_color.map(from_colorref), name_color: read_view_extras(&sec).1, name_style: read_view_extras(&sec).2 };
                 if !r.alias.is_empty() {
                     d.osc.digital[k].id = r.alias;
                     d.mark_alias(ChanKey::Digital(k), true);
@@ -1119,7 +1131,7 @@ impl Doc {
             if let Some(v) = r.custom_color {
                 (c.color, c.custom_color) = (from_colorref(v), true);
             }
-            (c.height, c.name_color, c.order) = read_view_extras(&sec);
+            (c.height, c.name_color, c.name_style, c.order) = read_view_extras(&sec);
             // A non-empty AliasName becomes the shown name (the same for a formula
             // channel as for a file one; #256), the definition's name kept as its key. Nothing refuses a
             // name another channel has: the reader compares only with the empty string.
@@ -2590,6 +2602,65 @@ mod tests {
         let mut old = App::new();
         let oi = open(&mut old, &cfg);
         assert!(old.docs[oi].chans.iter().all(|c| c.height.is_none() && c.name_color.is_none()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #453: a name's format is saved per channel in the `.set` as `NameFormat` (bits: 1 bold, 2 italic, 4 underline),
+    /// beside `NameColor`, only while the name is not plain; a reopen restores it on analog, discrete and formula
+    /// channels; a file without the key (an older one) opens plain; a plain name drops the key again.
+    #[test]
+    fn name_formats_survive_save_and_reopen_and_an_older_set_opens_plain() {
+        use crate::app::NameStyle;
+        let dir = temp_dir("name_format");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        let di = open(&mut app, &cfg);
+        assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
+        app.track_settings();
+        let bi_u = NameStyle { bold: true, italic: false, underline: true };
+        let it = NameStyle { bold: false, italic: true, underline: false };
+        let all = NameStyle { bold: true, italic: true, underline: true };
+        {
+            let d = &mut app.docs[di];
+            assert!(d.chans.iter().all(|c| c.name_style == NameStyle::default()) && d.dig(0).name_style == NameStyle::default());
+            d.chans[1].name_style = bi_u;
+            d.dig_mut(0).name_style = it;
+            d.computed[0].name_style = all;
+        }
+        app.track_settings();
+        assert!(app.docs[di].set.modified, "a name format marks the document");
+        assert!(app.save_active());
+        let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
+        assert_eq!(text.matches("NameFormat=").count(), 3, "only the channels that have one: {text}");
+        assert!(text.contains("NameFormat=\"5\"") && text.contains("NameFormat=\"2\"") && text.contains("NameFormat=\"7\""), "{text}");
+        let mut back = App::new();
+        let bi = open(&mut back, &cfg);
+        let d = &back.docs[bi];
+        assert_eq!((d.chans[1].name_style, d.dig(0).name_style), (bi_u, it));
+        assert_eq!(d.computed.iter().find(|c| c.name == "X").map(|c| c.name_style), Some(all));
+        assert!(d.chans[0].name_style == NameStyle::default() && d.chans[2].name_style == NameStyle::default());
+        // Plain again: the keys go; an older file (no key) opens plain.
+        {
+            let d = &mut back.docs[bi];
+            d.chans[1].name_style = NameStyle::default();
+            d.dig_mut(0).name_style = NameStyle::default();
+            d.computed.iter_mut().for_each(|c| c.name_style = NameStyle::default());
+        }
+        back.track_settings();
+        assert!(back.save_active());
+        let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
+        assert!(!text.contains("NameFormat"), "{text}");
+        let mut old = App::new();
+        let oi = open(&mut old, &cfg);
+        let d = &old.docs[oi];
+        assert!(d.chans.iter().all(|c| c.name_style == NameStyle::default()) && d.computed.iter().all(|c| c.name_style == NameStyle::default()));
+        assert!((0..d.osc.digital.len()).all(|k| d.dig(k).name_style == NameStyle::default()));
+        // Review minor 1: a value that is not a whole number 0–7 reads as plain (not masked to its low bits).
+        let mut sec = SetNode::default();
+        for (v, want) in [("5", bi_u), ("0", NameStyle::default()), ("-1", NameStyle::default()), ("8", NameStyle::default()), ("9", NameStyle::default()), ("3.5", NameStyle::default()), ("x", NameStyle::default())] {
+            sec.attrs.insert("NameFormat".into(), v.into());
+            assert_eq!(read_view_extras(&sec).2, want, "NameFormat={v}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

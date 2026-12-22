@@ -62,6 +62,11 @@ pub struct ClipChannel {
     pub normal_state: i32,
     /// `color_custom` when `custom_color_set` is true (a COLORREF, 0x00BBGGRR).
     pub color: Option<u32>,
+    /// `name_color`: the colour of the channel's name (a COLORREF), only while it has one of its own.
+    pub name_color: Option<u32>,
+    /// `name_format`: the name's format (1 bold, 2 italic, 4 underline), only while not plain; a value that is not a
+    /// whole number 0–7 reads as plain.
+    pub name_format: i32,
     pub record_start_date: String,
     pub record_start_time: String,
     pub duration_ms: String,
@@ -137,6 +142,12 @@ impl ClipRecord {
             n.set("values_count", &c.data.len().to_string());
             n.set("custom_color_set", flag(c.color.is_some()));
             n.set("color_custom", &c.color.unwrap_or(0).to_string());
+            if let Some(col) = c.name_color {
+                n.set("name_color", &col.to_string());
+            }
+            if c.name_format != 0 {
+                n.set("name_format", &c.name_format.to_string());
+            }
             n.set("record_start_date", &c.record_start_date);
             n.set("record_start_time", &c.record_start_time);
             n.set("duration_milli_sec", &c.duration_ms);
@@ -204,6 +215,8 @@ impl ClipRecord {
                 file_secondary_value: wtof(&g("file_secondary_value")),
                 normal_state: wtoi(&g("normal_state")) as i32,
                 color: (g("custom_color_set") == "true").then(|| wtoi(&g("color_custom")) as u32),
+                name_color: c.attrs.contains_key("name_color").then(|| wtoi(&g("name_color")) as u32),
+                name_format: g("name_format").trim().parse::<i32>().ok().filter(|b| (0..=7).contains(b)).unwrap_or(0),
                 record_start_date: g("record_start_date"),
                 record_start_time: g("record_start_time"),
                 duration_ms: g("duration_milli_sec"),
@@ -290,6 +303,22 @@ mod tests {
         let t = r.to_text();
         assert!(!t.contains("\r\r"), "{t:?}");
         assert_eq!(ClipRecord::parse(&t).unwrap().hdr_file, "line 1\r\nline 2\r\n");
+    }
+
+    /// A channel's name colour and name format go through the clipboard text (only while set); a document without
+    /// them, or with a format that is not 0–7, reads as no colour of its own and plain.
+    #[test]
+    fn the_name_colour_and_format_round_trip() {
+        let mut r = sample();
+        assert!(!r.to_text().contains("name_color") && !r.to_text().contains("name_format"), "absent while unset");
+        r.channels[0].name_color = Some(0x00_30_20_10);
+        r.channels[0].name_format = 5;
+        let back = ClipRecord::parse(&r.to_text()).unwrap();
+        assert_eq!((back.channels[0].name_color, back.channels[0].name_format), (Some(0x00_30_20_10), 5));
+        for bad in ["-1", "8", "3.5", "x"] {
+            let t = r.to_text().replace("name_format=\"5\"", &format!("name_format=\"{bad}\""));
+            assert_eq!(ClipRecord::parse(&t).unwrap().channels[0].name_format, 0, "{bad}");
+        }
     }
 
     #[test]
