@@ -4890,7 +4890,7 @@ mod tests {
     ///
     /// `rich`: three channels are flagged on every diagram, a Rx and a differential pair are drawn, the readout tables
     /// are on, so the loci, legends, tables, phasors, bars and swatches are all printed; the sheets give the print
-    /// scale s = 1, 2, 3, 6 (96 / 192 / 300 / 600 dpi) and, at a 158 dpi system, s = 3 (300).
+    /// scale s = 1, 2, 3, 4, 6 (96 / 192 / 300 / 400 / 600 dpi) and, at a 158 dpi system, s = 3 and 4 (300, 400).
     fn page_hashes(rich: bool) -> Vec<(u32, u32, bool, usize, u64)> {
         use crate::printout::{Device, PageKind, PageSetup};
         let fonts = crate::app_fonts();
@@ -4920,7 +4920,7 @@ mod tests {
             app.pane_canvas.push((PaneId::FREQUENCY, Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 360.0) * k)));
             let setup = PageSetup::default();
             let sheets: &[(u32, bool)] = if rich {
-                if dpi == 96 { &[(96, false), (192, false), (300, false), (600, false)] } else { &[(300, false)] }
+                if dpi == 96 { &[(96, false), (192, false), (300, false), (400, false), (600, false)] } else { &[(300, false), (400, false)] }
             } else if dpi <= 120 { &[(110, true), (150, false), (300, false)] } else { &[(110, true), (150, false)] };
             for &(sheet, preview) in sheets {
                 let job = app.print_job(0, Device::sheet(&setup, sheet as f32), setup);
@@ -4971,7 +4971,7 @@ mod tests {
     }
 
     /// The pages with every diagram filled (see `page_hashes`), made on the milestone tip d1703e4 (the circle and
-    /// differential pages at 192 to 600 dpi re-made in diff-pan: one grey level on a few dozen text pixels, as above; in 0.10.0, #370, the 158 dpi rows moved to a 300 dpi sheet, the 96 dpi twins).
+    /// differential pages at 192 to 600 dpi re-made in diff-pan: one grey level on a few dozen text pixels, as above; in 0.10.0, #370, the 158 dpi rows moved to 300 and 400 dpi sheets, with 96 dpi twins).
     #[test]
     fn the_printed_diagram_pages_with_content_are_unchanged() {
         let got = page_hashes(true);
@@ -4997,6 +4997,10 @@ mod tests {
     (96, 300, false, 2, 3259681560426736126),
     (96, 300, false, 3, 16405474996926587483),
     (96, 300, false, 4, 9270370342290499635),
+    (96, 400, false, 1, 14915696534482854219),
+    (96, 400, false, 2, 4294652543260630893),
+    (96, 400, false, 3, 4131672681872197395),
+    (96, 400, false, 4, 5657440919747850154),
     (96, 600, false, 1, 4183400853925918808),
     (96, 600, false, 2, 14996351523674776401),
     (96, 600, false, 3, 15181586421665311498),
@@ -5005,6 +5009,10 @@ mod tests {
     (158, 300, false, 2, 3259681560426736126),
     (158, 300, false, 3, 16405474996926587483),
     (158, 300, false, 4, 9270370342290499635),
+    (158, 400, false, 1, 14915696534482854219),
+    (158, 400, false, 2, 4294652543260630893),
+    (158, 400, false, 3, 4131672681872197395),
+    (158, 400, false, 4, 5657440919747850154),
     ];
 
     const GOLDEN_PAGES: &[(u32, u32, bool, usize, u64)] = &[
