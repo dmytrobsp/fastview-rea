@@ -1104,7 +1104,7 @@ impl App {
                         ui.painter().hline(t.x_range(), t.bottom() - 0.5, egui::Stroke::new(1.0f32, egui::Color32::from_rgb(0, 0, 255)));
                     }
                     if resp.clicked() {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(format!("file:///{}", st.dst_folder.replace('\\', "/"))));
+                        crate::shell::open_url(&format!("file:///{}", st.dst_folder.replace('\\', "/")));
                     }
                 }
                 // «...»: the folder browser starts at the current one.

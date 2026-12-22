@@ -15,7 +15,7 @@
 //! * **A reload** ([`App::reload_user_languages`], #387): opening the settings reads the files again, so a translator
 //!   sees an edit without a restart and the dialog offers a file added since; problems are reported as at start.
 //! * **The template** ([`App::write_language_template`]) writes `languages/template/en.ftl` into the settings folder
-//!   and opens the folder.
+//!   and opens the folder ([`crate::shell`]).
 
 use crate::app::App;
 use crate::i18n::{self, tr, tr_args, Arg, LangIssue};
@@ -94,18 +94,6 @@ pub fn init_for_run(store: &crate::persist::Store) -> Option<String> {
 pub fn ensure_template(languages: &std::path::Path) -> bool {
     let file = languages.join("template").join("en.ftl");
     !file.exists() && i18n::write_template(&file).is_ok()
-}
-
-/// The program and arguments that show `dir` in the platform's file manager (Explorer, Finder, the desktop's opener).
-pub fn folder_command(dir: &std::path::Path) -> (&'static str, Vec<std::ffi::OsString>) {
-    let program = if cfg!(windows) {
-        "explorer.exe"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    (program, vec![dir.as_os_str().to_owned()])
 }
 
 /// `Settings Parameters/Language`: the language the user chose (absent: follow the operating system).
@@ -192,26 +180,13 @@ impl App {
         };
     }
 
-    /// Each frame: open the folder a command asked for (the template's). A test never starts the file manager (nothing
-    /// may appear on the screen): the request is kept in [`FOLDERS_OPENED`] for it to read.
+    /// Each frame: open the folder a command asked for (the template's) in the file manager ([`crate::shell`]; a test
+    /// only records it).
     pub fn open_requested_folder(&mut self) {
         if let Some(dir) = self.open_folder.take() {
-            #[cfg(test)]
-            FOLDERS_OPENED.with(|f| f.borrow_mut().push(dir));
-            #[cfg(not(test))]
-            {
-                // The file manager, not the browser that `open_url` hands a file:// address to.
-                let (program, args) = folder_command(&dir);
-                let _ = std::process::Command::new(program).args(args).spawn();
-            }
+            crate::shell::open_folder(&dir);
         }
     }
-}
-
-#[cfg(test)]
-thread_local! {
-    /// The folders [`App::open_requested_folder`] was asked to open on this test thread (a test starts no file manager).
-    pub static FOLDERS_OPENED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(test)]
@@ -300,13 +275,6 @@ mod tests {
     }
 
     /// The folder opens in the platform's file manager (the browser would show a directory listing).
-    #[test]
-    fn the_folder_opens_in_the_file_manager() {
-        let (program, args) = folder_command(std::path::Path::new("some dir"));
-        assert_eq!(program, if cfg!(windows) { "explorer.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
-        assert_eq!(args, [std::ffi::OsString::from("some dir")], "the path as one argument, not an address");
-    }
-
     /// The command writes the template into the folder it is given, asks for the folder to be opened and says so in the
     /// language of the moment; a place that cannot be written gives the failure line.
     #[test]
@@ -321,10 +289,10 @@ mod tests {
         assert_eq!(app.open_folder.as_deref(), Some(langs.as_path()));
         assert_eq!(app.status, tr_args("language-template-written", &[("path", langs.display().to_string().into())]));
         // The frame's opening: in a test only recorded, no file manager on the screen.
-        FOLDERS_OPENED.with(|f| f.borrow_mut().clear());
+        crate::shell::clear();
         app.open_requested_folder();
         assert!(app.open_folder.is_none());
-        assert_eq!(FOLDERS_OPENED.with(|f| f.borrow().clone()), vec![langs.clone()]);
+        assert_eq!(crate::shell::opened(), [langs.display().to_string()]);
         std::fs::write(dir.join("blocked"), "").unwrap();
         app.write_language_template_in(Some(dir.join("blocked")));
         assert!(app.open_folder.is_none());

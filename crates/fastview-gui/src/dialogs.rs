@@ -2044,7 +2044,7 @@ impl App {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
                     if resp.clicked() {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                        crate::shell::open_url(url);
                     }
                 };
                 link(1.0, &tr("about-site"), "github.com/dmytrobsp/fastview-rea", SITE);

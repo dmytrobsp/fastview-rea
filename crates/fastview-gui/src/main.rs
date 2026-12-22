@@ -68,6 +68,7 @@ mod setfile;
 mod softrun;
 mod spool;
 mod statusbar;
+mod shell;
 mod sysdlg;
 mod theme;
 mod tips;
@@ -1276,6 +1277,14 @@ impl App {
         self.finish_drag_cursor(ctx);
         // A system dialog asked for this frame runs right after it: the outside windows are disabled first (#156).
         self.outside_sync_enabled();
+        // A test build hands no address to the platform: an `open_url` egui itself was asked for (a future hyperlink)
+        // goes to the shell's record (our own addresses go through `shell` from the start).
+        #[cfg(test)]
+        ctx.output_mut(|o| {
+            if let Some(u) = o.open_url.take() {
+                shell::record(u.url);
+            }
+        });
     }
 
     fn frame_ui_inner(&mut self, ctx: &egui::Context) {
@@ -7253,6 +7262,34 @@ mod window_tests {
             let other = &w.app.docs[o];
             assert!(other.chans.iter().all(|c| c.height.is_none()) && other.undo.is_empty() && other.redo.is_empty(), "{case}: the other document is untouched");
         }
+    }
+
+    /// The language-template command in a test, as a test once ran it: the template lands in the test process's own
+    /// settings folder (never the user's), and the folder is only recorded as opened (no file manager on the screen).
+    /// The same for an address egui itself was asked to open in a frame.
+    #[test]
+    fn the_template_command_in_a_test_touches_neither_the_user_folder_nor_the_screen() {
+        let _g = i18n::isolate();
+        shell::clear();
+        let mut w = Win::new();
+        w.app.dispatch(app::Command::LangTemplate);
+        w.idle(3);
+        let base = instance::test_base();
+        let langs = instance::default_dir().expect("the settings folder").join("languages");
+        assert!(langs.starts_with(&base), "the test's own folder: {}", langs.display());
+        assert!(langs.join("template").join("en.ftl").is_file(), "the template written there");
+        assert_eq!(shell::opened(), [langs.display().to_string()], "the folder only recorded");
+        assert!(w.app.open_folder.is_none());
+        // egui's own `open_url` is moved to the record at the end of the frame, not handed to the platform.
+        let ctx = w.ctx.clone();
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), ..Default::default() };
+        let out = ctx.run(raw, |ctx| {
+            ctx.open_url(egui::OpenUrl::new_tab("https://example.org/"));
+            w.app.frame_ui(ctx);
+        });
+        assert_eq!(shell::opened().last().map(String::as_str), Some("https://example.org/"));
+        assert!(out.platform_output.open_url.is_none(), "nothing for the platform to open");
+        shell::clear();
     }
 
     /// #456: two tab groups, the demo record in each: the panel width is each document's own. A drag of the panel's
