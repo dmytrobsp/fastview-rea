@@ -223,8 +223,8 @@ fn loading_progress_follows_the_dialog_counters() {
     assert_eq!(p.percent(), 0, "(42 949 673·100) mod 2³² = 4");
 }
 
-/// The `.cfg` / `.dat` writer's layout (checked byte for byte against
-/// reference output on three records): CR LF, `%g` coefficients, min / max from the
+/// The `.cfg` / `.dat` writer's layout: CR LF, coefficients in full (the shortest text that reads back the same,
+/// `0.031846127` kept, whole numbers whole), min / max from the
 /// data, primary / secondary tokens as read, the discrete line with its
 /// normal state, ", " in the data rows, no time-code line.
 #[test]
@@ -237,7 +237,7 @@ fn cfg_dat_writer_layout() {
     let c = comtrade::decode_bytes(&c, Encoding::Cp1251);
     assert_eq!(
         c,
-        "St,Dev,1999\r\n2,1A,1D\r\n1,Ia,A,,кА,0.0318461,0,0,-20000,10000,2380.000000,1.000000,P\r\n1,D1,,,1\r\n50\r\n1\r\n1000,3\r\n\
+        "St,Dev,1999\r\n2,1A,1D\r\n1,Ia,A,,кА,0.031846127,0,0,-20000,10000,2380.000000,1.000000,P\r\n1,D1,,,1\r\n50\r\n1\r\n1000,3\r\n\
          01/01/2024,00:00:00.000000\r\n01/01/2024,00:00:00.001000\r\nASCII\r\n1\r\n"
     );
     assert_eq!(String::from_utf8(d).unwrap(), "1,0, 10, 1\r\n2,1000, -20, 0\r\n3,2000, 5, 1\r\n");

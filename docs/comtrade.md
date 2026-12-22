@@ -130,9 +130,10 @@ R is the rate itself, rounded to a whole number (1234.5 Hz gives 1234).
   `tmq_code,leapsec` lines as read.
 - The rate sections are written only where they give the record's times (to 1 µs). Otherwise — a merged record
   whose grid is not the file's sections, or a record timed by its stamps — the `.cfg` has `0` / `0,n` and the
-  time stamps carry the times. «Об’єднати» gives the merged record one section of its own grid. The rates and
-  `timemult` are written in full: the shortest text that reads back as the same number (a whole number stays
-  whole), so the file's sections are the record's.
+  time stamps carry the times. «Об’єднати» gives the merged record one section of its own grid. Every number of
+  the `.cfg` — a, b, skew, primary / secondary, the line frequency, the rates, `timemult` — is written in full: the
+  shortest text that reads back as the same number (a whole number stays whole). A ratio keeps its spelling as read
+  while it still holds; an edited one goes out as its value.
 - The time stamps are written in the record's unit (µs, or ns for a nanosecond 2013 record) divided by
   `timemult`, ASCII and binary alike (a record without a revision field has no `timemult` line, and its stamps are
   not divided; a `timemult` of 0 is written as 1). A binary stamp that would pass 32 bits raises `timemult` by a

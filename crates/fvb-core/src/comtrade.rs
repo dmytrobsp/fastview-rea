@@ -517,15 +517,15 @@ fn written_format(osc: &Oscillogram) -> DataFormat {
 
 /// The shortest `%g` text (6 to 17 significant digits) that reads back as
 /// `v` exactly: a whole number stays whole («1000»), 3333.3333 is not cut to
-/// 3333.33. The rates and the time multiplier are written so, so the file's
-/// time axis is the record's.
+/// 3333.33. Every number of the `.cfg` is written so (a, b, skew, the ratios,
+/// the line frequency, the rates, the time multiplier), so a saved record
+/// reads back with the same fields, values and time axis.
 fn fmt_exact(v: f64) -> String {
     (6..=17).map(|p| crate::views::fmt_gp(v, p)).find(|t| c_atof(t.as_bytes()) == v).unwrap_or_else(|| crate::views::fmt_gp(v, 17))
 }
 
 /// The writer with the data's kind chosen.
 fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kind: DataFormat) -> (Vec<u8>, Vec<u8>) {
-    use crate::views::fmt_g;
     let rules = Rules::of(osc.rev_year);
     // Names are wrapped in \u{1} … \u{2} and encoded on their own below.
     let nm = |s: &str| format!("\u{1}{s}\u{2}");
@@ -551,10 +551,13 @@ fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kind: DataForm
         let ext = |v: f64| if ch.samples.is_empty() { 0.0 } else { round_fv((v - ch.b) / ch.a) };
         cfg.push_str(&format!(
             "{},{},{},{},{},{},{},{},{},{}",
-            nums.analog.get(i).copied().unwrap_or(i + 1), nm(&ch.id), ch.phase, ch.ccbm, ch.file_unit(), fmt_g(ch.a), fmt_g(ch.b), fmt_g(ch.skew), ext(lo), ext(hi),
+            nums.analog.get(i).copied().unwrap_or(i + 1), nm(&ch.id), ch.phase, ch.ccbm, ch.file_unit(), fmt_exact(ch.a), fmt_exact(ch.b), fmt_exact(ch.skew), ext(lo), ext(hi),
         ));
         if rev {
-            let tok = |t: &str, v: f64| if t.is_empty() { format!("{v:.6}") } else { t.to_string() };
+            // The token as read while it still reads as the value (its own
+            // spelling kept); else the value in full (an edited or a pasted
+            // channel's ratio).
+            let tok = |t: &str, v: f64| if !t.is_empty() && c_atof(t.as_bytes()) == v { t.to_string() } else { fmt_exact(v) };
             cfg.push_str(&format!(",{},{},{}", tok(&ch.primary_tok, ch.primary), tok(&ch.secondary_tok, ch.secondary), if ch.is_primary { "P" } else { "S" }));
         }
         cfg.push_str("\r\n");
@@ -567,7 +570,7 @@ fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kind: DataForm
             cfg.push_str(&format!("{},{},{}\r\n", no, nm(&ch.id), ch.normal));
         }
     }
-    cfg.push_str(&format!("{}\r\n", fmt_g(osc.line_freq)));
+    cfg.push_str(&format!("{}\r\n", fmt_exact(osc.line_freq)));
     // Where the reader times a record by its rate sections ([`Rules::time`]),
     // they are written only when they give the record's own times (to 1 µs);
     // otherwise (a merged grid, stamps only) `0` / `0,n` and the time stamps

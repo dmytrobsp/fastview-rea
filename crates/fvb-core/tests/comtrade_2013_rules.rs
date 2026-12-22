@@ -862,3 +862,32 @@ fn a_five_second_nanosecond_record_round_trips() {
     let back = parse(&comtrade::decode_bytes(&c, Encoding::Cp1251), &d).unwrap();
     assert_eq!((back.time_mult, back.time.clone()), (2.0, vec![0.0, 2.5, 5.0]));
 }
+
+/// Every numeric `.cfg` field goes back in full (the shortest text that reads back the same; whole numbers stay
+/// whole): a, b, skew, the line frequency, primary / secondary (as read while they still hold, else the value — an
+/// edited ratio), so the record reads back with the same fields and the same sample values (1999 / 2013, ASCII /
+/// BINARY).
+#[test]
+fn every_cfg_number_goes_back_in_full() {
+    for (rev, tail) in [("1999", "1\r\n"), ("2013", TAIL_2013)] {
+        for ft in ["ASCII", "BINARY"] {
+            let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..6).map(|k| (k * 1000, vec![k as f64 * 37.0 - 90.0], vec![])).collect();
+            let dat = if ft == "ASCII" { rows.iter().enumerate().map(|(k, (ts, v, _))| format!("{},{ts},{}\r\n", k + 1, v[0])).collect::<String>().into_bytes() } else { binary(ft, 1, &rows) };
+            let text = cfg(rev, 1, 0, &one_rate(6), ft, tail)
+                .replace("1,A1,,,V,0.5,1,0,-32767,32767,1,1,S", "1,A1,,,V,0.1138916015625,-0.000123456789,12.3456789,-32767,32767,110000.25,100.000000,P")
+                .replace("\r\n50\r\n", "\r\n49.98765432\r\n");
+            let mut rec = parse(&text, &dat).unwrap();
+            let (c, d) = write(&rec, Encoding::Cp1251);
+            let c = comtrade::decode_bytes(&c, Encoding::Cp1251);
+            assert!(c.contains(",V,0.1138916015625,-0.000123456789,12.3456789,") && c.contains(",110000.25,100.000000,P\r\n") && c.contains("\r\n49.98765432\r\n"), "{rev} {ft}: {c}");
+            let back = parse(&c, &d).unwrap();
+            let (a, b) = (&rec.analog[0], &back.analog[0]);
+            assert_eq!((a.a, a.b, a.skew, a.primary, a.secondary, rec.line_freq), (b.a, b.b, b.skew, b.primary, b.secondary, back.line_freq), "{rev} {ft}");
+            assert_eq!(a.samples, b.samples, "{rev} {ft}: the values");
+            // An edited ratio (its token as read no longer holds) goes out as the value, in full.
+            rec.analog[0].primary = 220000.125;
+            let (c, _) = write(&rec, Encoding::Cp1251);
+            assert!(String::from_utf8(c).unwrap().contains(",220000.125,100.000000,P\r\n"), "{rev} {ft}");
+        }
+    }
+}
