@@ -2975,6 +2975,16 @@ mod dump {
         let long = idx(&|p, c| c == crate::theme::LANE_BORDER && p[0].y == p[1].y && p[1].x - p[0].x > 100.0);
         assert!(!grid.is_empty() && divider.len() == 2 && grey_divider.is_empty() && !long.is_empty(), "{} {} {} {}", grid.len(), divider.len(), grey_divider.len(), long.len());
         assert!(long[0] > *grid.last().unwrap(), "paper: the borders after the grid");
+        // Every full-width horizontal separator on paper is black, the ruler's top line (and the band's edges) included.
+        for band in [false, true] {
+            app.active_doc_mut().unwrap().diff_band = band;
+            let job = app.print_job(0, Device::sheet(&setup, 96.0), setup);
+            let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &job.plan, 0, 0.0));
+            let full = |c: Color32| out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::LineSegment { points, stroke } if stroke.color == solid(c) && points[0].y == points[1].y && points[1].x - points[0].x > 100.0)).count();
+            let lanes = lanes::lane_layout_with(&app.docs[0], true).len();
+            assert_eq!(full(crate::theme::LINE), 0, "paper, band {band}: no full-width line is left grey");
+            assert_eq!(full(crate::theme::LANE_BORDER), lanes + 1 + usize::from(band), "paper, band {band}: the borders, the ruler's top line and the band's");
+        }
     }
 
     /// The first page of the drawn view `app` as a printed channel page at `setup` (the plan and the shapes), and the

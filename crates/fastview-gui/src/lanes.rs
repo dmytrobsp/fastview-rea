@@ -392,7 +392,7 @@ impl OscView<'_> {
 
     /// The time ruler (flat: design §3.4) with its bottom at `bottom`: a white
     /// rectangle `height` high (30, or 75 over the difference band)
-    /// with a `line` top line across, ticks every `tick_pitch()` (25 px at 100 %, times the work-area scale) from 30 px up,
+    /// with a `LANE_BORDER` top line across, ticks every `tick_pitch()` (25 px at 100 %, times the work-area scale) from 30 px up,
     /// labels every 4th tick (100 px at 100 %) in Roboto Mono 10; in absolute mode the start date under the stats
     /// panel.
     pub fn ruler(&self, painter: &egui::Painter, bottom: f32, client_right: f32, height: f32) {
@@ -401,7 +401,11 @@ impl OscView<'_> {
         let rect_top = bottom - height;
         painter.rect_filled(Rect::from_min_max(Pos2::new(self.x0, rect_top), Pos2::new(client_right, bottom)), 0.0, crate::theme::WINDOW);
         let w = g::line_w();
-        painter.px_hline(self.x0..=client_right, g::px_at(rect_top, w), Stroke::new(w, crate::theme::LINE));
+        // Over the difference band the band draws this line itself, after its grid, so the black line lies over the grey
+        // grid lines where they cross.
+        if height <= g::ruler_h() {
+            painter.px_hline(self.x0..=client_right, g::px_at(rect_top, w), Stroke::new(w, crate::theme::LANE_BORDER));
+        }
         let (text_col, font) = (crate::theme::TEXT, ruler_font());
         let start_tod = fvb_core::comtrade::time_of_day(&doc.osc.stamps.start_time);
         if self.unit == TimeUnit::Absolute {
@@ -431,7 +435,7 @@ impl OscView<'_> {
     }
 
     /// The difference band above a ruler whose top is
-    /// `ruler_top`, on the ruler's white: a (100) line across at its top,
+    /// `ruler_top`, on the ruler's white: a `LANE_BORDER` line across at its top,
     /// the (230) grid on through it, marker labels and Δt dimension lines.
     pub fn band(&self, painter: &egui::Painter, ruler_top: f32, client_right: f32, grid: bool) {
         let (doc, left, plot_right) = (self.doc, self.left, self.right);
@@ -439,12 +443,15 @@ impl OscView<'_> {
         let start_tod = fvb_core::comtrade::time_of_day(&doc.osc.stamps.start_time);
         let band_top = ruler_top - g::diff_band_h();
         let lw = g::line_w();
-        painter.px_hline(self.x0..=client_right, g::px_at(ruler_top, lw), Stroke::new(lw, crate::theme::LINE));
         if grid {
             for x in g::grid_xs(left, plot_right) {
                 painter.px_vline(g::px_at(x, lw), band_top..=ruler_top, Stroke::new(lw, crate::theme::GRID));
             }
         }
+        // After the grid: the black lines (the band's top, which is the ruler's top line over a band, and its bottom) lie
+        // over the grey grid lines where they cross, as the lane borders do.
+        painter.px_hline(self.x0..=client_right, g::px_at(band_top, lw), Stroke::new(lw, crate::theme::LANE_BORDER));
+        painter.px_hline(self.x0..=client_right, g::px_at(ruler_top, lw), Stroke::new(lw, crate::theme::LANE_BORDER));
         // Positions: leftW + trunc((s − first)·25·f).
         let bx = |k: usize| left + ((k as f64 - self.first as f64) * g::px_per_sample() * self.f).trunc() as f32;
         // Labels: В1 В2 В3 first, then the comment moments by sample; one is
@@ -8288,22 +8295,33 @@ ASCII
         h.frame(vec![]);
         // Every lane's border is drawn (the view clips the ones out of sight); the client starts at the panel's 8 px margin.
         let (n, client_left) = (lane_layout(h.doc()).len(), 8.0);
-        let lines = |c: Color32| -> Vec<(f32, f32, f32)> {
+        let lines = |h: &Harness, c: Color32| -> Vec<(f32, f32, f32)> {
             h.shapes.iter().filter_map(|s| match &s.shape {
                 Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(c) && points[0].y == points[1].y => Some((points[0].x, points[1].x, points[0].y)),
                 _ => None,
             }).collect()
         };
-        let all = lines(crate::theme::LANE_BORDER);
+        let all = lines(&h, crate::theme::LANE_BORDER);
         let borders: Vec<_> = all.iter().copied().filter(|&(a, b, _)| b - a > 100.0).collect();
-        assert_eq!(borders.len(), n, "one border per lane: {borders:?}");
+        assert_eq!(borders.len(), n + 2, "one border per lane, the band's top and the ruler's top: {borders:?}");
         assert!(borders.iter().all(|&(a, b, _)| a <= client_left + 0.5 && b > 600.0), "across the panel and the plot: {borders:?}");
-        assert_eq!(all.len(), n, "nothing else horizontal in the border's colour: {all:?}");
-        assert!(!lines(crate::theme::ZERO_LINE).is_empty(), "the zero lines stay in their own colour");
+        // The ruler's top line is the last full-width separator and is black too (#454, round 5).
+        // (The demo record shows the difference band: its edge is the second.)
+        assert_eq!(all.len(), n + 2, "the lane borders, the band's top and the ruler's top, nothing else horizontal in the border's colour: {all:?}");
+        let ruler_line = all.iter().map(|&(_, _, y)| y).fold(f32::MIN, f32::max);
+        assert!(h.shapes.iter().any(|s| matches!(&s.shape, Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::LANE_BORDER) && points[0].y == ruler_line && points[1].x - points[0].x > 100.0)), "the ruler's line");
+        assert!(lines(&h, crate::theme::LINE).iter().all(|&(a, b, _)| b - a <= 100.0), "no full-width horizontal line is left grey: {:?}", lines(&h, crate::theme::LINE));
+        assert!(!lines(&h, crate::theme::ZERO_LINE).is_empty(), "the zero lines stay in their own colour");
         // The divider: both of its passes in the border's colour, none left grey.
         let vlines = |c: Color32| h.shapes.iter().filter(|s| matches!(&s.shape, Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(c) && points[0].x == points[1].x && points[0].y.min(points[1].y) <= 8.5)).count();
         assert_eq!(vlines(crate::theme::LANE_BORDER), 2, "the divider, twice");
         assert_eq!(vlines(crate::theme::LINE), 0, "no grey divider");
+        // Without the difference band only the ruler's top line is added to the lane borders.
+        h.app.active_doc_mut().unwrap().diff_band = false;
+        h.frame(vec![]);
+        let plain = lines(&h, crate::theme::LANE_BORDER);
+        assert_eq!(plain.len(), n + 1, "the lane borders and the ruler's top: {plain:?}");
+        assert!(lines(&h, crate::theme::LINE).iter().all(|&(a, b, _)| b - a <= 100.0), "no grey full-width line without the band");
     }
 
     /// Round 3 / 4 (the maintainer, #454): the lane border is painted over the grey grid lines where they cross: every
@@ -8322,7 +8340,9 @@ ASCII
         let hline = |c: Color32, long: bool| move |s: &Shape| matches!(s, Shape::LineSegment { points, stroke } if stroke.color == solid(c) && points[0].y == points[1].y && ((points[1].x - points[0].x) > 100.0) == long);
         let grid = at(&vline(crate::theme::GRID));
         let divider = at(&vline(crate::theme::LANE_BORDER));
-        let long = at(&hline(crate::theme::LANE_BORDER, true));
+        // The lane borders: the last two long lines are the band's top and the ruler's top, which come after the lanes.
+        let all_long = at(&hline(crate::theme::LANE_BORDER, true));
+        let long = all_long[..all_long.len() - 2].to_vec();
         let zero = at(&hline(crate::theme::ZERO_LINE, true));
         assert!(!grid.is_empty() && divider.len() == 2 && !long.is_empty() && !zero.is_empty());
         assert!(long[0] > *grid.last().unwrap(), "the borders after the grid");
