@@ -265,9 +265,10 @@ impl Doc {
         }
     }
 
-    /// The height an analog lane has before the stat rows' minimum is applied: the global `y_analog`, or the lane's
-    /// own factor of it.
-    pub fn lane_base_h(&self, owner: ChanKey, y_analog: f32) -> f32 {
+    /// The height an analog lane has before the stat rows' minimum is applied: the document's height (`y_analog`,
+    /// `View/YAnalogSize`), or the lane's own factor of it.
+    pub fn lane_base_h(&self, owner: ChanKey) -> f32 {
+        let y_analog = self.y_analog;
         match self.height_factor(owner) {
             Some(f) => (y_analog * f).round().clamp(LANE_H_MIN, LANE_H_MAX),
             None => y_analog,
@@ -276,7 +277,7 @@ impl Doc {
 
     /// The selected analog lanes (visible, not pending): each as its members, the owner first.
     pub fn selected_lanes(&self) -> Vec<Vec<ChanKey>> {
-        crate::lanes::lane_layout(self, 0.0)
+        crate::lanes::lane_layout(self)
             .into_iter()
             .filter(|r| matches!(r.key, ChanKey::Analog(_)) || matches!(r.key, ChanKey::Computed(j) if !self.pending_digital(j)))
             .filter(|r| r.members.iter().any(|m| self.selection.contains(m)))
@@ -284,15 +285,16 @@ impl Doc {
             .collect()
     }
 
-    /// 33 / 36 on the selected lanes: each lane's height ×1.3 / ÷1.3 within the limits the global height has. Returns
-    /// whether a lane was selected (`false`: the caller changes the global height).
-    pub fn zoom_selected_lanes(&mut self, grow: bool, y_analog: f32) -> bool {
+    /// 33 / 36 on the selected lanes: each lane's height ×1.3 / ÷1.3 within the limits the document's height has.
+    /// Returns whether a lane was selected (`false`: the caller changes the document's height).
+    pub fn zoom_selected_lanes(&mut self, grow: bool) -> bool {
         let lanes = self.selected_lanes();
         if lanes.is_empty() {
             return false;
         }
+        let y_analog = self.y_analog;
         for members in lanes {
-            let h = self.lane_base_h(members[0], y_analog);
+            let h = self.lane_base_h(members[0]);
             let new = crate::oscgeom::lane_zoom(h, grow);
             if new != h {
                 let f = (y_analog > 0.0).then(|| new / y_analog).filter(|f| (f - 1.0).abs() > 1e-6);
@@ -304,17 +306,17 @@ impl Doc {
         true
     }
 
-    /// Can a vertical zoom step act on the selected lanes? `None`: no lane is selected, the global height decides.
-    pub fn zoom_selected_enabled(&self, y_analog: f32) -> Option<[bool; 2]> {
+    /// Can a vertical zoom step act on the selected lanes? `None`: no lane is selected, the document's height decides.
+    pub fn zoom_selected_enabled(&self) -> Option<[bool; 2]> {
         let lanes = self.selected_lanes();
         if lanes.is_empty() {
             return None;
         }
-        let hs: Vec<i32> = lanes.iter().map(|m| self.lane_base_h(m[0], y_analog).round() as i32).collect();
+        let hs: Vec<i32> = lanes.iter().map(|m| self.lane_base_h(m[0]).round() as i32).collect();
         Some([hs.iter().any(|&h| h < 500), hs.iter().any(|&h| h > 70)])
     }
 
-    /// «Повернути до початкового розміру»'s share: the selected lanes (and their groups) follow the global height again.
+    /// «Повернути до початкового розміру»'s share: the selected lanes (and their groups) follow the document's height (`YAnalogSize`) again.
     pub fn clear_selected_heights(&mut self) {
         let sel: Vec<ChanKey> = self.selection.iter().copied().filter(|k| !matches!(k, ChanKey::Digital(_))).collect();
         for k in self.with_groups(&sel) {
@@ -514,8 +516,8 @@ impl App {
     }
 }
 
-/// The range the vertical zoom steps can reach from the global height (55 after ÷1.3 from 71, 650 after ×1.3 from
-/// 499): a lane's own height stays inside it whatever factor and global height meet.
+/// The range the vertical zoom steps can reach from the document's height (`YAnalogSize`; 55 after ÷1.3 from 71, 650 after ×1.3 from
+/// 499): a lane's own height stays inside it whatever factor and document height meet.
 pub const LANE_H_MIN: f32 = 55.0;
 pub const LANE_H_MAX: f32 = 650.0;
 
@@ -730,47 +732,47 @@ mod tests {
     }
 
     fn lane_h(app: &App, i: usize) -> f32 {
-        let rows = crate::lanes::lane_layout(doc(app), app.y_analog);
+        let rows = crate::lanes::lane_layout(doc(app));
         rows.iter().find(|r| r.key == ChanKey::Analog(i)).unwrap().h
     }
 
     #[test]
     fn zoom_y_with_a_selection_scales_only_the_selected_lanes() {
         let mut app = demo();
-        let y = app.y_analog;
+        let y = doc(&app).y_analog;
         let before: Vec<f32> = (0..4).map(|i| lane_h(&app, i)).collect();
         app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(1));
         app.dispatch(Command::ZoomY(true));
-        assert_eq!(app.y_analog, y, "the global height stays");
+        assert_eq!(doc(&app).y_analog, y, "the document's height stays");
         assert_eq!(lane_h(&app, 1), crate::oscgeom::lane_zoom(y, true));
         for i in [0, 2, 3] {
             assert_eq!(lane_h(&app, i), before[i]);
         }
         app.dispatch(Command::ZoomY(false));
-        assert_eq!(lane_h(&app, 1), before[1], "back to the global height");
+        assert_eq!(lane_h(&app, 1), before[1], "back to the document's height");
         assert_eq!(doc(&app).height_factor(ChanKey::Analog(1)), None, "a factor of 1 is dropped");
     }
 
     #[test]
-    fn zoom_y_without_a_selection_changes_the_global_height_and_keeps_factors() {
+    fn zoom_y_without_a_selection_changes_the_documents_height_and_keeps_factors() {
         let mut app = demo();
         app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(1));
         app.dispatch(Command::ZoomY(true));
         let f = doc(&app).height_factor(ChanKey::Analog(1)).unwrap();
         app.active_doc_mut().unwrap().selection.clear();
-        let y = app.y_analog;
+        let y = doc(&app).y_analog;
         app.dispatch(Command::ZoomY(true));
-        assert_eq!(app.y_analog, crate::oscgeom::lane_zoom(y, true));
+        assert_eq!(doc(&app).y_analog, crate::oscgeom::lane_zoom(y, true));
         assert_eq!(doc(&app).height_factor(ChanKey::Analog(1)), Some(f));
     }
 
     #[test]
-    fn a_selected_digital_lane_alone_leaves_the_global_rule() {
+    fn a_selected_digital_lane_alone_leaves_the_documents_height_rule() {
         let mut app = demo();
-        let y = app.y_analog;
+        let y = doc(&app).y_analog;
         app.active_doc_mut().unwrap().selection.insert(ChanKey::Digital(0));
         app.dispatch(Command::ZoomY(true));
-        assert_eq!(app.y_analog, crate::oscgeom::lane_zoom(y, true));
+        assert_eq!(doc(&app).y_analog, crate::oscgeom::lane_zoom(y, true));
     }
 
     #[test]
@@ -788,7 +790,7 @@ mod tests {
         for _ in 0..30 {
             app.dispatch(Command::ZoomY(false));
         }
-        let low = doc(&app).lane_base_h(ChanKey::Analog(1), app.y_analog);
+        let low = doc(&app).lane_base_h(ChanKey::Analog(1));
         assert!((55.0..=70.0).contains(&low), "{low}");
         assert!(!app.is_enabled(&Command::ZoomY(false)));
     }
@@ -920,6 +922,30 @@ mod tests {
         (app, names, curves)
     }
 
+    /// #464: the time-axis menu's unit and grid are its document's own: a pick writes `View/RulerState` and
+    /// `View/Sells` into that document's settings and marks it (a pick of the ticked unit too); the other document keeps
+    /// its own values, settings and clean state.
+    #[test]
+    fn the_time_axis_menu_sets_its_own_documents_unit_and_grid() {
+        use crate::app::TimeUnit;
+        use crate::lanes::MenuCmd;
+        let mut app = demo();
+        app.dispatch(Command::Demo);
+        assert_eq!(app.docs.len(), 2);
+        let view = |app: &App, i: usize| {
+            let (d, v) = (&app.docs[i], fvb_core::recset::read_view(app.docs[i].set.tree.section("View")));
+            (d.time_unit, d.show_grid, v.ruler_state, v.sells, d.set.modified)
+        };
+        assert_eq!((view(&app, 0), view(&app, 1)), ((TimeUnit::Milli, true, 1, true, false), (TimeUnit::Milli, true, 1, true, false)));
+        app.run_menu_cmd(0, MenuCmd::TimeUnit(TimeUnit::Samples));
+        app.run_menu_cmd(0, MenuCmd::Grid);
+        assert_eq!(view(&app, 0), (TimeUnit::Samples, false, 4, false, true));
+        assert_eq!(view(&app, 1), (TimeUnit::Milli, true, 1, true, false), "the other document keeps its own");
+        app.run_menu_cmd(1, MenuCmd::TimeUnit(TimeUnit::Milli));
+        assert_eq!(view(&app, 1), (TimeUnit::Milli, true, 1, true, true), "the ticked unit writes and marks too");
+        assert_eq!(view(&app, 0), (TimeUnit::Samples, false, 4, false, true));
+    }
+
     #[test]
     fn the_name_colour_menu_entry_recolours_the_name_and_not_the_curve() {
         let (mut app, names, curves) = two_selected();
@@ -1030,7 +1056,7 @@ mod tests {
         assert_eq!(digital_row_h(), 71.0, "scaled with the chrome (150 %)");
         crate::dpi::set(96);
         let app = demo();
-        let rows = crate::lanes::lane_layout(doc(&app), app.y_analog);
+        let rows = crate::lanes::lane_layout(doc(&app));
         assert!(rows.iter().filter(|r| matches!(r.key, ChanKey::Digital(_))).all(|r| r.h == digital_row_h()));
         // No other user reads the constants.
         for (name, src) in [("lanes.rs", include_str!("lanes.rs")), ("printout.rs", include_str!("printout.rs")), ("main.rs", include_str!("main.rs")), ("merge_ui.rs", include_str!("merge_ui.rs")), ("app.rs", include_str!("app.rs"))] {
@@ -1056,10 +1082,12 @@ mod tests {
         let mut app = demo();
         let d = app.active_doc_mut().unwrap();
         d.chans[1].height = Some(10.8);
-        assert_eq!(d.lane_base_h(ChanKey::Analog(1), 592.0), LANE_H_MAX, "factor times a large global height");
+        d.y_analog = 592.0;
+        assert_eq!(d.lane_base_h(ChanKey::Analog(1)), LANE_H_MAX, "factor times a large document height");
+        assert_eq!(d.lane_base_h(ChanKey::Analog(0)), 592.0, "a lane without a factor follows the document's height");
         d.chans[1].height = Some(0.01);
-        assert_eq!(d.lane_base_h(ChanKey::Analog(1), 100.0), LANE_H_MIN);
-        assert_eq!(d.lane_base_h(ChanKey::Analog(0), 592.0), 592.0, "a lane without a factor follows the global height");
+        d.y_analog = 100.0;
+        assert_eq!(d.lane_base_h(ChanKey::Analog(1)), LANE_H_MIN);
     }
 
     #[test]

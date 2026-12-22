@@ -103,7 +103,7 @@ fn off_ink() -> Color32 {
     crate::theme::palette().disabled()
 }
 /// The caption: 25 px, 31 / 35 at 125 / 150 % (measured on the print dialog).
-fn caption_h() -> f32 {
+pub(crate) fn caption_h() -> f32 {
     crate::dpi::measured(25.0, 31.0, 35.0)
 }
 /// The most height a dialog's client may take for the whole dialog to fit the work area (ours: the main window,
@@ -368,6 +368,7 @@ impl<'o> Dlg<'o> {
                 }
                 ctx.memory_mut(|m| m.request_focus(next));
                 ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_tabbed_to"), (next, frame)));
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new(KEY_FOCUS_MOVED), (next, frame)));
                 cues = true;
             }
             // The arrows along the focused control's group.
@@ -377,6 +378,7 @@ impl<'o> Dlg<'o> {
                     at = group_step(&items, at, matches!(key, egui::Key::ArrowLeft | egui::Key::ArrowUp));
                     let (to, kind, ..) = items[at];
                     ctx.memory_mut(|m| m.request_focus(to));
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new(KEY_FOCUS_MOVED), (to, frame)));
                     if kind == GroupKind::Radio {
                         ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_arrow_click"), (to, frame)));
                     }
@@ -440,7 +442,20 @@ impl<'o> Dlg<'o> {
                     let last: Option<Vec2> = ui.ctx().data(|d| d.get_temp(size_key));
                     let over = last.map_or([false; 2], |l| [l.x > room.x + 0.5, l.y > room.y + 0.5]);
                     if over[0] || over[1] {
-                        let out = egui::ScrollArea::new(over).id_salt("fv_dlg_fit").max_width(room.x).max_height(room.y).auto_shrink([true, true]).show(ui, add_contents);
+                        let out = egui::ScrollArea::new(over).id_salt("fv_dlg_fit").max_width(room.x).max_height(room.y).auto_shrink([true, true]).show(ui, |ui| {
+                            let r = add_contents(ui);
+                            // The control the keyboard focused this pass (Tab, Shift+Tab, an arrow along a group) scrolls
+                            // into view, at once (no animation). Its id does not depend on the scroll ([`place_id`]), so
+                            // it keeps the focus as it moves. The area's clip reaches past its view by the clip margin:
+                            // the target is widened by as much, so the control comes wholly inside the view. A control
+                            // taller than the view (a long multi-line edit) shows from its top.
+                            let moved = ui.ctx().data(|d| d.get_temp::<(egui::Id, u64)>(egui::Id::new(KEY_FOCUS_MOVED))).filter(|(_, p)| *p == ui.ctx().cumulative_pass_nr()).map(|t| t.0);
+                            if let Some(rect) = moved.and_then(|t| ui.ctx().read_response(t)).map(|r| r.rect.expand(ui.visuals().clip_rect_margin)) {
+                                let align = (rect.height() > ui.clip_rect().height()).then_some(egui::Align::TOP);
+                                ui.scroll_to_rect_animation(rect, align, egui::style::ScrollAnimation::none());
+                            }
+                            r
+                        });
                         ui.ctx().data_mut(|d| d.insert_temp(size_key, out.content_size));
                         out.inner
                     } else {
@@ -532,7 +547,7 @@ pub fn win_button(ui: &mut egui::Ui, r: Rect, text: &str, default: bool) -> egui
 /// `win_button`, disabled: a paler face and grey text, deaf to clicks
 /// (the disabled look approximated).
 pub fn win_button_en(ui: &mut egui::Ui, r: Rect, text: &str, default: bool, enabled: bool) -> egui::Response {
-    let resp = ui.interact(r, ui.id().with(("fv_btn", text, r.min.x as i32, r.min.y as i32)), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    let resp = ui.interact(r, place_id(ui, "fv_btn", text, r), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     // A tab stop. A focused push button takes the default look, which the
     // default button loses meanwhile (as in a Windows dialog;
     // e.g. the print dialog's OK plain while «Властивості...» has the focus); its focus
@@ -656,7 +671,18 @@ pub fn win_group(ui: &egui::Ui, r: Rect, title: &str) {
 
 /// The id of the radio button `text` at `r` ([`win_radio`]), for a dialog that gives it the focus.
 pub fn radio_id(ui: &egui::Ui, r: Rect, text: &str) -> egui::Id {
-    ui.id().with(("fv_radio", text, r.min.x as i32, r.min.y as i32))
+    place_id(ui, "fv_radio", text, r)
+}
+
+/// The control the dialog's keyboard (Tab, Shift+Tab, an arrow along a group) gave the focus, and the pass: a dialog
+/// whose client scrolls brings it into view (#460).
+const KEY_FOCUS_MOVED: &str = "fv_key_focus_moved";
+
+/// A control's id from its kind, its text and its place: the place within its `ui` (from the ui's own top-left), not
+/// on the screen, so the id — and with it the focus — stays while the dialog moves or its client scrolls (#460).
+fn place_id(ui: &egui::Ui, kind: &str, text: &str, r: Rect) -> egui::Id {
+    let at = r.min - ui.max_rect().min;
+    ui.id().with((kind, text, at.x.round() as i32, at.y.round() as i32))
 }
 
 /// An auto radio button at its template rectangle (flat look): a 13 pt disc centred in the row — checked an `accent`
@@ -875,7 +901,7 @@ pub fn win_check(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool) -> bool 
 /// BS_LEFTTEXT (`left`), the box at the control's right end and the text
 /// right-aligned before it.
 pub fn win_check_ex(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool, enabled: bool, left: bool) -> bool {
-    let resp = ui.interact(r, ui.id().with(("fv_check", text, r.min.x as i32, r.min.y as i32)), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    let resp = ui.interact(r, place_id(ui, "fv_check", text, r), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     group_item(ui, resp.id, GroupKind::Check, enabled);
     let focused = tab_stop_if(ui, resp.id, StopKind::Other, enabled);
     // The theme's 13 px box, larger at > 100 % (150 %: 20 px).
@@ -1520,7 +1546,7 @@ fn arrow_stop(ui: &egui::Ui, id: egui::Id, r: Rect, enabled: bool, kind: GroupKi
 /// part (6, 176, 37).
 pub fn win_progress(ui: &egui::Ui, r: Rect, fraction: f32) {
     // A member of the dialog's arrow span (it has no tab stop): the focus can sit on it.
-    arrow_only_stop(ui, ui.id().with(("fv_progress", r.min.x as i32, r.min.y as i32)), r, true);
+    arrow_only_stop(ui, place_id(ui, "fv_progress", "", r), r, true);
     let p = ui.painter();
     let rd = (r.height() / 2.0).min(crate::dpi::s(4.0));
     p.rect_filled(r, rd, SUNKEN);
@@ -2719,6 +2745,62 @@ mod tests {
         pass(key(egui::Key::ArrowDown));
         pass(vec![]);
         assert_eq!(checked.get(), [0, 0], "round to the first");
+    }
+
+    /// #460: in a dialog whose client scrolls (a frame of ten radios 60 px apart, 700 px tall, on a 300 px screen), ↓
+    /// and ↑ along the frame give the next radio the focus, which it keeps, and bring it wholly into the view.
+    #[test]
+    fn an_arrow_brings_the_radio_it_focuses_into_a_scrolled_dialogs_view() {
+        let ctx = egui::Context::default();
+        let checked = std::cell::Cell::new(0usize);
+        // Each pass: the radios' ids and places, and the view (the scroll area's clip less its margin).
+        let seen = std::cell::RefCell::new((Vec::<(egui::Id, Rect)>::new(), Rect::NOTHING));
+        let mut t = 0.0;
+        let mut pass = |events: Vec<egui::Event>| {
+            t += 0.05;
+            let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 300.0))), time: Some(t), events, ..Default::default() };
+            take_dialog_tabs(&ctx, &mut raw);
+            let _ = ctx.run(raw, |ctx| {
+                dlg(ctx, "t").show(ctx, |ui| {
+                    let (client, _) = ui.allocate_exact_size(Vec2::new(300.0, 700.0), egui::Sense::hover());
+                    win_group(ui, Rect::from_min_size(client.min, Vec2::new(200.0, 660.0)), "G");
+                    let mut radios = Vec::new();
+                    for k in 0..10 {
+                        let r = Rect::from_min_size(client.min + Vec2::new(10.0, 30.0 + 60.0 * k as f32), Vec2::new(150.0, 18.0));
+                        radios.push((radio_id(ui, r, &format!("{k}")), r));
+                        if win_radio_en(ui, r, &format!("{k}"), checked.get() == k, true) {
+                            checked.set(k);
+                        }
+                    }
+                    *seen.borrow_mut() = (radios, ui.clip_rect().shrink(ui.visuals().clip_rect_margin));
+                });
+            });
+        };
+        for _ in 0..4 {
+            pass(vec![]);
+        }
+        let first = seen.borrow().0[0].1.center();
+        let button = |pressed| egui::Event::PointerButton { pos: first, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        pass(vec![egui::Event::PointerMoved(first), button(true)]);
+        pass(vec![button(false), egui::Event::PointerGone]);
+        pass(vec![]);
+        let (radios, view) = seen.borrow().clone();
+        assert_eq!(ctx.memory(|m| m.focused()), Some(radios[0].0), "the press focused the first radio");
+        assert!(radios.iter().any(|r| !view.contains_rect(r.1)), "the frame reaches past the view: {view:?}");
+        let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }];
+        let steps: Vec<(egui::Key, usize)> = (1..10).map(|k| (egui::Key::ArrowDown, k)).chain((0..9).rev().map(|k| (egui::Key::ArrowUp, k))).collect();
+        for (arrow, k) in steps {
+            pass(key(arrow));
+            for p in 0..2 {
+                pass(vec![]);
+                let (radios, view) = seen.borrow().clone();
+                assert_eq!(ctx.memory(|m| m.focused()), Some(radios[k].0), "{arrow:?} to radio {k}, pass {p}: it has the focus");
+                if p == 1 {
+                    assert!(view.expand(0.5).contains_rect(radios[k].1), "{arrow:?} to radio {k}: {:?} lies outside the view {view:?}", radios[k].1);
+                }
+            }
+            assert_eq!(checked.get(), k, "the arrow checked radio {k}");
+        }
     }
 
     /// A press on an unchecked radio gives it the focus, which it keeps as
