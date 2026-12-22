@@ -19,6 +19,7 @@ records are kept.
 | `crates/fastview-gui` | the egui application (`castor`; the crate keeps its early name until the repository is renamed): views, ribbon, panes, dialogs, printing, the software runner |
 | [docs/PROGRESS.md](docs/PROGRESS.md) | where the project stands now: latest release, the milestone in flight, next topics |
 | [docs/KNOWN-LIMITS.md](docs/KNOWN-LIMITS.md) | what CASTOR does not do, or does only in part, and why |
+| [docs/comtrade.md](docs/comtrade.md) | the COMTRADE rules CASTOR reads and writes by, revision by revision |
 | [docs/milestones/](docs/milestones/README.md) | each milestone's plan and committed ledger |
 | [docs/design/](docs/design/README.md) | designs of large issues, approved before they are built |
 | `docs/agents/` | for agents: [workflow.md](docs/agents/workflow.md), [review.md](docs/agents/review.md), [windows-testing.md](docs/agents/windows-testing.md) |

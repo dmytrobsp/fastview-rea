@@ -1739,6 +1739,54 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #465: a COMTRADE 2013 record opened through the program keeps the samples its file marks as missing, and «Зберегти
+    /// як» (`.cfg` and `.cff`) writes the markers back; a record of digital channels only opens and saves the same way.
+    #[test]
+    fn missing_samples_and_digital_only_records_through_open_and_save_as() {
+        let dir = temp_dir("c2013");
+        let head = |na: usize, nd: usize| {
+            let mut s = format!("S,D,2013\r\n{},{na}A,{nd}D\r\n", na + nd);
+            for i in 1..=na {
+                s.push_str(&format!("{i},A{i},A,,V,0.5,1,0,-32767,32767,1,1,S\r\n"));
+            }
+            for i in 1..=nd {
+                s.push_str(&format!("{i},D{i},,,0\r\n"));
+            }
+            s + "50\r\n1\r\n1000,40\r\n01/02/2024,10:20:30.000000\r\n01/02/2024,10:20:30.001000\r\nBINARY\r\n1\r\n0,0\r\n0,0\r\n"
+        };
+        for (name, na, nd) in [("miss", 2usize, 1usize), ("dig", 0, 2)] {
+            let mut dat = Vec::new();
+            for k in 0..40u32 {
+                dat.extend((k + 1).to_le_bytes());
+                dat.extend((k * 1000).to_le_bytes());
+                for c in 0..na as u32 {
+                    let v: i16 = if (k + c) % 7 == 3 { i16::MIN } else { (k * 10 + c) as i16 };
+                    dat.extend(v.to_le_bytes());
+                }
+                dat.extend(((k % 3) as u16).to_le_bytes());
+            }
+            let cfg = dir.join(format!("{name}.cfg"));
+            std::fs::write(&cfg, head(na, nd)).unwrap();
+            std::fs::write(dir.join(format!("{name}.dat")), &dat).unwrap();
+            let mut app = App::new();
+            app.persist = false;
+            let di = open(&mut app, &cfg);
+            let osc = app.docs[di].osc.clone();
+            assert_eq!((osc.analog.len(), osc.digital.len(), osc.sample_count()), (na, nd, 40), "{name}");
+            for ext in ["cfg", "cff"] {
+                let out = dir.join(format!("{name}_out.{ext}"));
+                app.save_doc_to(di, &out).unwrap();
+                let back = comtrade::load(&out).unwrap();
+                for (a, b) in osc.analog.iter().zip(&back.analog) {
+                    assert!(a.missing.iter().filter(|&&m| m).count() > 4, "{name}: marked on reading");
+                    assert_eq!((&a.missing, &a.samples), (&b.missing, &b.samples), "{name}.{ext}");
+                }
+                assert_eq!(back.digital[nd - 1].samples, osc.digital[nd - 1].samples, "{name}.{ext}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The same-file test uses the path the record
     /// was opened from, which a Save As never updates — saving onto the
     /// opened file writes only its `.set`, but after a Save As every save

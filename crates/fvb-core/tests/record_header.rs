@@ -48,42 +48,66 @@ fn rev_2013_reads_time_code_line_and_writer_keeps_stamps() {
     let rec = comtrade::parse(&cfg, DAT).unwrap();
     assert_eq!(rec.stamps.time_code, "+3h30");
     assert_eq!(rec.stamps.local_code, "+3h30");
+    assert_eq!((rec.stamps.tmq_code.as_str(), rec.stamps.leapsec.as_str()), ("0", "0"));
     let (c, d) = comtrade::write(&rec, comtrade::Encoding::Cp1251);
     let c = comtrade::decode_bytes(&c, comtrade::Encoding::Cp1251);
     assert!(c.contains("01/01/2024,00:00:00.030000\r\n"));
-    // The writer keeps the revision as read but never writes the time-code
-    // line.
+    // The writer keeps the revision as read and, at 2013, writes the
+    // time-code and time-quality lines back as read.
     assert!(c.lines().next().unwrap().ends_with(",2013"));
-    assert!(!c.contains("+3h30"));
+    assert!(c.ends_with("ASCII\r\n1\r\n+3h30,+3h30\r\n0,0\r\n"), "{c}");
     let back = comtrade::parse(&c, &d).unwrap();
-    assert_eq!((back.stamps.start_time.as_str(), back.stamps.time_code.as_str()), (rec.stamps.start_time.as_str(), ""));
+    assert_eq!(back.stamps, rec.stamps);
+}
+
+/// Revision 1999 has no time-code lines: none are written.
+#[test]
+fn rev_1999_writes_no_time_code_line() {
+    let rec = comtrade::parse(CFG, DAT).unwrap();
+    let (c, _) = comtrade::write(&rec, comtrade::Encoding::Cp1251);
+    let c = comtrade::decode_bytes(&c, comtrade::Encoding::Cp1251);
+    assert!(c.ends_with("ASCII\r\n1\r\n"), "{c}");
 }
 
 #[test]
 fn raw_form_without_local_code() {
-    // Pre-2013: first field = month; 1999 "01/02/2024" is 2 January.
-    assert_eq!(format_stamp("01/02/2024", "10:20:30.5", 1999, "", true, &tr), "02/01/2024, 10:20:30.5");
+    // 1991: first field = month; "01/02/2024" is 2 January.
+    assert_eq!(format_stamp("01/02/2024", "10:20:30.5", 1991, "", "", true, &tr), "02/01/2024, 10:20:30.5");
+    // From 1999 the first field is the day (IEEE C37.111-1999): 1 February.
+    assert_eq!(format_stamp("01/02/2024", "10:20:30.5", 1999, "", "", true, &tr), "01/02/2024, 10:20:30.5");
     // A "month" over 12 swaps; a two-digit year gets +2000.
-    assert_eq!(raw_stamp("25/12/24", "t", 1999), "25/12/2024, t");
+    assert_eq!(raw_stamp("25/12/24", "t", 1991), "25/12/2024, t");
+    assert_eq!(raw_stamp("12/25/24", "t", 1999), "25/12/2024, t");
     // Unparsable date → empty date part.
     assert_eq!(raw_stamp("x", "t", 1999), ", t");
 }
 
+/// The 2013 stamps are in the zone of `time_code`: UTC is the stamp less
+/// it, local time UTC plus `local_code`; the fraction is shown as written.
 #[test]
 fn formatted_2013_stamp_utc_and_local() {
-    // 2013: first field = day.
-    let s = format_stamp("31/12/2023", "23:30:00.012500", 2013, "+3h30", true, &tr);
-    // _itow of the fraction drops its leading zero.
-    assert_eq!(s, "31.12.2023, 23:30:00.12500 (UTC)");
-    let l = format_stamp("31/12/2023", "23:30:00.012500", 2013, "+3h30", false, &tr);
-    assert_eq!(l, "01.01.2024, 03:00:00.12500 (Місцевий час)");
-    let m = format_stamp("01/01/2024", "01:00:00.0", 2013, "-5", false, &tr);
-    assert_eq!(m, "31.12.2023, 20:00:00.0 (Місцевий час)");
-    // "0" or an unsigned code: no offset, still the local suffix.
-    assert_eq!(format_stamp("01/01/2024", "01:00:00.0", 2013, "0", false, &tr), "01.01.2024, 01:00:00.0 (Місцевий час)");
-    assert_eq!(format_stamp("01/01/2024", "01:00:00.0", 2013, "3", false, &tr), "01.01.2024, 01:00:00.0 (Місцевий час)");
+    let f = |tc: &str, lc: &str, utc: bool| format_stamp("31/12/2023", "23:30:00.012500", 2013, tc, lc, utc, &tr);
+    // Stamps in UTC (time code 0), site at +3h30.
+    assert_eq!(f("0", "+3h30", true), "31.12.2023, 23:30:00.012500 (UTC)");
+    assert_eq!(f("0", "+3h30", false), "01.01.2024, 03:00:00.012500 (Місцевий час)");
+    // Stamps in the site's own zone (+3h30): UTC is 3h30 earlier, local time is the stamp.
+    assert_eq!(f("+3h30", "+3h30", true), "31.12.2023, 20:00:00.012500 (UTC)");
+    assert_eq!(f("+3h30", "+3h30", false), "31.12.2023, 23:30:00.012500 (Місцевий час)");
+    // Stamps at −5, site at +2: UTC 04:30 on the next day, local 06:30.
+    assert_eq!(f("-5", "+2", true), "01.01.2024, 04:30:00.012500 (UTC)");
+    assert_eq!(f("-5", "+2", false), "01.01.2024, 06:30:00.012500 (Місцевий час)");
+    // An unknown time code (x, empty) counts as UTC; an unknown local code leaves the stamps' own zone.
+    assert_eq!(f("x", "+3h30", false), "01.01.2024, 03:00:00.012500 (Місцевий час)");
+    assert_eq!(f("-5", "x", false), "31.12.2023, 23:30:00.012500 (Місцевий час)");
+    assert_eq!(format_stamp("01/01/2024", "01:00:00.0", 2013, "", "3", false, &tr), "01.01.2024, 01:00:00.0 (Місцевий час)");
+    // Nanoseconds and leading zeros kept.
+    assert_eq!(format_stamp("01/01/2024", "01:00:00.000000050", 2013, "0", "0", true, &tr), "01.01.2024, 01:00:00.000000050 (UTC)");
     // Time without a fraction → raw form.
-    assert_eq!(format_stamp("01/01/2024", "01:00:00", 2013, "+3", true, &tr), "01/01/2024, 01:00:00");
+    assert_eq!(format_stamp("01/01/2024", "01:00:00", 2013, "0", "+3", true, &tr), "01/01/2024, 01:00:00");
+    assert_eq!(comtrade::zone_offset("-7h15"), Some(-(7 * 3600 + 15 * 60)));
+    assert_eq!(comtrade::zone_offset("+10"), Some(36000));
+    assert_eq!(comtrade::zone_offset(" 0 "), Some(0));
+    assert_eq!(comtrade::zone_offset("x"), None);
 }
 
 #[test]

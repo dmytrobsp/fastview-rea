@@ -454,8 +454,10 @@ pub fn merge_with(base: &Oscillogram, pasted: &[Pasted], offset: f64, base_pads:
     let mut out = base.clone();
     out.time = grid.iter().map(|&t| us(t)).collect();
     out.sample_rate = r;
-    // The base's segments stay; R as an integer,
+    // One section, the merged grid's own (rate r, `count` samples): a save
+    // writes it and a reader times the record by it (#465); R as an integer,
     // then the track over the grid.
+    out.rate_segs = vec![(r, count)];
     out.rate_r = f64::from(crate::comtrade::round_fv(r) as i32);
     out.rebuild_freq_track();
     let (na, nd) = (base.analog.len(), base.digital.len());
@@ -503,6 +505,12 @@ pub fn merge_with(base: &Oscillogram, pasted: &[Pasted], offset: f64, base_pads:
                 out.digital.push(c);
             }
         }
+    }
+    // Every channel is resampled onto the merged grid: a sample read as
+    // missing has no place there any more (its held value stays, as an
+    // ordinary sample).
+    for a in out.analog.iter_mut() {
+        a.missing.clear();
     }
     out
 }
@@ -645,12 +653,12 @@ mod tests {
         assert_eq!(b[0], 0.0, "the padding");
         assert!(b[1] < 0.0, "the fit runs across the zeros into the values");
         assert!((b[4] - 5.0).abs() < 1e-9, "the pasted values from 3.5 ms");
-        // The base's segment stays; the nominal track over a longer grid
-        // reaches its `end` and stops: 0 after it.
+        // The merged record has one section, its grid's (#465): the nominal
+        // track covers the whole grid (it used to stop at the base's `end`).
         let m = merge(&base, &pasted, 0.05, &[0.0], &[]);
-        assert_eq!(m.rate_segs, base.rate_segs);
+        assert_eq!(m.rate_segs, [(1000.0, m.time.len())]);
         assert!(m.time.len() > 101);
-        assert_eq!((m.freq_track[100], m.freq_track[101], m.freq_track.len()), (50.0, 0.0, m.time.len()));
+        assert_eq!((m.freq_track[100], m.freq_track[101], m.freq_track.len()), (50.0, 50.0, m.time.len()));
         // Every merged analog channel gets its own frequency at the fit's
         // source sample: its own vector, else the base record's track.
         let mut own = pasted[0].clone();

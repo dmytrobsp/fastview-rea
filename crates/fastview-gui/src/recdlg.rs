@@ -154,8 +154,8 @@ pub fn duration_text(osc: &comtrade::Oscillogram) -> String {
 pub fn stamp_texts(osc: &comtrade::Oscillogram, utc: bool) -> (String, String) {
     let s = &osc.stamps;
     (
-        comtrade::format_stamp(&s.start_date, &s.start_time, osc.rev_year, &s.local_code, utc, &crate::i18n::tr),
-        comtrade::format_stamp(&s.trigger_date, &s.trigger_time, osc.rev_year, &s.local_code, utc, &crate::i18n::tr),
+        comtrade::format_stamp(&s.start_date, &s.start_time, osc.rev_year, &s.time_code, &s.local_code, utc, &crate::i18n::tr),
+        comtrade::format_stamp(&s.trigger_date, &s.trigger_time, osc.rev_year, &s.time_code, &s.local_code, utc, &crate::i18n::tr),
     )
 }
 
@@ -1275,7 +1275,8 @@ mod tests {
         assert_eq!(app.dlg.alert(), Some(crate::i18n::tr("error-bad-file-format").as_str()));
         let d = &app.docs[0];
         assert_eq!((d.osc.rate_r, d.undo.len(), d.set.modified), (0.0, 1, false), "stored and undoable, not modified");
-        assert!(d.osc.freq_track.iter().all(|f| f.is_infinite()));
+        // No integer rate: the nominal track is the line frequency, not ±inf (#465).
+        assert!(d.osc.freq_track.iter().all(|&f| f == d.osc.line_freq));
         // «Закрити» again: equal to the stored R, it closes.
         app.dlg.alerts.clear();
         assert_eq!(app.apply_file_rate(0, "0"), Ok(()));
