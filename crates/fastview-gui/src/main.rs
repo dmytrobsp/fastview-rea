@@ -2120,12 +2120,14 @@ mod window_tests {
         assert!(!app.show_about);
     }
 
+    /// How a test opens a dialog on the demo record.
+    type OpenDialog = fn(&mut App);
+
     /// A way to open each of the program's dialogs on the demo record, by name.
-    fn every_dialog() -> Vec<(&'static str, fn(&mut App))> {
+    fn every_dialog() -> Vec<(&'static str, OpenDialog)> {
         use crate::diagram::DiagCmd;
         use app::Command as C;
-        type Open = fn(&mut App);
-        let dialogs: Vec<(&str, Open)> = vec![
+        let dialogs: Vec<(&str, OpenDialog)> = vec![
             ("diagram comment", |a| a.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() })),
             ("channels", |a| a.dispatch(C::ChannelsDialog)),
             ("header comment text", |a| a.dlg.hdr_edit = Some(crate::recdlg::HdrEdit { text: "x".into() })),
