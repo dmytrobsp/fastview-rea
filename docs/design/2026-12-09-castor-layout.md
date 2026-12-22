@@ -485,3 +485,7 @@ vertical separators between the ribbon's groups, as drawn (§1).
 - 2026-12-21, the maintainer (#453, review): a channel's name colour and name format go with it through
   copy-for-merge (the clipboard document's `name_color` and `name_format` keys, only while set; a format that is not
   0–7 reads as plain), onto the pasted lane, and from the pending lane into the merged channel by «Об’єднати».
+- 2026-12-22, the maintainer (#454, #453 round 3): the lane border is painted over the grey vertical lines where they
+  cross — the grid and the panel divider — on screen and on paper (the zero lines, curves, headers and visors stay
+  over it). In the «Канали» dialog every mark (check box, greyed box, name-colour swatch) has one size, 13 px at 100 %
+  scaled with the dialog, centred in its cell.

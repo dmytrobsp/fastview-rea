@@ -34,6 +34,8 @@ pub struct ChannelsDlg {
     pub rename: Option<(ChanKey, String)>,
     /// The rename edit's rect at the last frame: a press outside commits.
     pub rename_rect: Option<Rect>,
+    /// Every mark drawn in the last frame: (its cell without the grid lines, the mark's box) — tests read it.
+    pub marks: Vec<(Rect, Rect)>,
     /// The rename was refused: its edit shows the text under the message
     /// box and goes once the box is closed.
     pub refused: bool,
@@ -896,11 +898,29 @@ fn name_color_glyph(p: &egui::Painter, r: Rect, c: Color32) {
     p.rect_filled(Rect::from_min_size(Pos2::new(r.center().x - 6.0, t.bottom()), Vec2::new(12.0, 3.0)), 0.0, c);
 }
 
-/// A channel's name-colour cell: a 13 px swatch where the check boxes stand, in a `line` frame.
-fn color_mark(p: &egui::Painter, r: Rect, col: Color32) {
-    let b = Rect::from_min_size(r.min + Vec2::new(9.0, 2.0), Vec2::splat(13.0));
-    p.rect_filled(b, 3.0, col);
-    p.rect_stroke(b.shrink(0.5), 3.0, Stroke::new(1.0f32, crate::theme::LINE));
+/// The inside of a grid cell: the cell less its right and bottom grid lines.
+fn cell_inside(r: Rect) -> Rect {
+    Rect::from_min_max(r.min, r.max - Vec2::splat(1.0))
+}
+
+/// The box of a cell's mark (a check box or a colour swatch): one size for every cell, 13 px at 100 % and scaled as
+/// the dialog's columns are (`dpi::dx`), never taller than the row allows; centred in the cell's inside, on whole
+/// pixels.
+pub fn mark_rect(r: Rect) -> Rect {
+    let inside = cell_inside(r);
+    let side = crate::dpi::dx(13.0).min(inside.height() - 2.0).max(1.0).round();
+    let min = (inside.center() - Vec2::splat(side / 2.0)).round();
+    Rect::from_min_size(min, Vec2::splat(side))
+}
+
+/// A channel's name-colour cell: a swatch where the check boxes stand ([`mark_rect`]), in a `line` frame. Returns
+/// its box.
+fn color_mark(p: &egui::Painter, r: Rect, col: Color32) -> Rect {
+    let b = mark_rect(r);
+    let k = b.width() / 13.0;
+    p.rect_filled(b, 3.0 * k, col);
+    p.rect_stroke(b.shrink(0.5), 3.0 * k, Stroke::new(1.0f32, crate::theme::LINE));
+    b
 }
 
 /// A small sine wave, 14 px wide (our drawing of a waveform image).
@@ -925,22 +945,24 @@ fn row_icon(p: &egui::Painter, r: Rect, image: u8, c: Color32) {
     }
 }
 
-/// A cell's check box as the list shows it: 13 px at (+9, +2) in the
-/// cell, drawn as `win_check_ex` does: checked an `accent` box with a white tick,
-/// unchecked white in a `line` frame. Not applicable: the box `sunken` in a `border` frame.
-fn cell_mark(p: &egui::Painter, r: Rect, v: Option<bool>, _accent: Color32) {
-    let b = Rect::from_min_size(r.min + Vec2::new(9.0, 2.0), Vec2::splat(13.0));
+/// A cell's check box as the list shows it, in [`mark_rect`] (one size, centred, at every scale), drawn as
+/// `win_check_ex` does: checked an `accent` box with a white tick, unchecked white in a `line` frame. Not applicable:
+/// the box `sunken` in a `border` frame. The tick scales with the box. Returns the box.
+fn cell_mark(p: &egui::Painter, r: Rect, v: Option<bool>, _accent: Color32) -> Rect {
+    let b = mark_rect(r);
+    let k = b.width() / 13.0;
     let (fill, frame) = match v {
         None => (crate::theme::SUNKEN, crate::theme::BORDER),
         Some(true) => (crate::theme::ACCENT, crate::theme::ACCENT),
         Some(false) => (crate::theme::WINDOW, crate::theme::LINE),
     };
-    p.rect_filled(b, 3.0, fill);
-    p.rect_stroke(b.shrink(0.5), 3.0, Stroke::new(1.0f32, frame));
+    p.rect_filled(b, 3.0 * k, fill);
+    p.rect_stroke(b.shrink(0.5), 3.0 * k, Stroke::new(1.0f32, frame));
     if v == Some(true) {
         let o = b.min;
-        p.add(egui::Shape::line(vec![o + Vec2::new(3.0, 6.5), o + Vec2::new(5.5, 9.0), o + Vec2::new(10.0, 4.0)], Stroke::new(1.5f32, Color32::WHITE)));
+        p.add(egui::Shape::line(vec![o + Vec2::new(3.0, 6.5) * k, o + Vec2::new(5.5, 9.0) * k, o + Vec2::new(10.0, 4.0) * k], Stroke::new(1.5f32 * k, Color32::WHITE)));
     }
+    b
 }
 
 impl App {
@@ -1025,6 +1047,7 @@ impl App {
                 // right edge.
                 let hr = Rect::from_min_size(list.min, Vec2::new(list.width(), hdr_h));
                 st.origin = Some(hr.min);
+                st.marks.clear();
                 for c in 0..COLS {
                     let r = Rect::from_min_size(hr.min + Vec2::new(col_x(c), 0.0), Vec2::new(col_w(c), hr.height()));
                     let mut resp = ui.interact(r, ui.id().with(("fv_ch_hdr", c)), Sense::click());
@@ -1068,7 +1091,8 @@ impl App {
                                         p.text(r.left_center() + Vec2::new(26.0, 0.0), egui::Align2::LEFT_CENTER, pair_name(doc, pr), crate::dialogs::dlg_font(), ink);
                                     } else {
                                         let resp = ui.interact(r, ui.id().with(("fv_ch_pair", pr, c)), Sense::click());
-                                        cell_mark(ui.painter(), r, pair_cell(doc, pr, c), pal.accent);
+                                        let b = cell_mark(ui.painter(), r, pair_cell(doc, pr, c), pal.accent);
+                                        st.marks.push((cell_inside(r), b));
                                         if resp.clicked() {
                                             toggle_pair_cell(doc, pr, c);
                                             // A pair's flag click refreshes the views; a
@@ -1153,13 +1177,15 @@ impl App {
                                 }
                             } else if c == NAME_COLOR_COL {
                                 let resp = ui.interact(r, ui.id().with(("fv_ch_cell", key, c)), Sense::click());
-                                color_mark(ui.painter(), r, doc.name_color_of(key));
+                                let b = color_mark(ui.painter(), r, doc.name_color_of(key));
+                                st.marks.push((cell_inside(r), b));
                                 if resp.clicked() {
                                     pick_colour = Some((key, doc.name_color_of(key)));
                                 }
                             } else {
                                 let resp = ui.interact(r, ui.id().with(("fv_ch_cell", key, c)), Sense::click());
-                                cell_mark(ui.painter(), r, cell(doc, key, c), pal.accent);
+                                let b = cell_mark(ui.painter(), r, cell(doc, key, c), pal.accent);
+                                st.marks.push((cell_inside(r), b));
                                 if resp.clicked() && format_part(c).is_some() {
                                     // A name-format cell: an undo step of its own.
                                     undoable(doc, |doc| toggle_cell(doc, key, c));
@@ -1893,6 +1919,36 @@ mod ui_tests {
         h.app.dispatch(Command::Redo);
         assert_eq!(h.app.docs[0].name_color_of(ChanKey::Analog(1)), new, "redone");
         assert_eq!(cell(&h.app.docs[0], ChanKey::Analog(1), NAME_COLOR_COL), None, "not a check cell");
+    }
+
+    /// Round 3 (the maintainer): every mark of the «Канали» grid — the check boxes of the diagram columns, of «Ж К П»,
+    /// the greyed ones, and the name-colour swatches — has one size and sits centred in its cell (within half a pixel,
+    /// both ways), at 100 % and at 165 % (the boxes as the painters returned them).
+    #[test]
+    fn every_mark_is_one_size_and_centred_in_its_cell() {
+        for dpi in [96, 158] {
+            crate::dpi::set(dpi);
+            let mut h = Harness::new();
+            h.app.docs[0].chans[0].name_style.bold = true;
+            h.app.docs[0].chans[1].name_style.underline = true;
+            h.app.dispatch(Command::ChannelsDialog);
+            h.frame(vec![]);
+            h.frame(vec![]);
+            let marks = h.app.dlg.channels.as_ref().unwrap().marks.clone();
+            let rows = dlg_rows(&h.app.docs[0]).len();
+            assert_eq!(marks.len(), rows * (COLS - 1), "{dpi} dpi: a mark in every cell but the names");
+            let side = marks[0].1.size();
+            assert!(side.x == side.y && side.x >= crate::dpi::dx(13.0).min(marks[0].0.height() - 2.0).round() - 0.01, "{dpi} dpi: {side:?}");
+            if dpi == 158 {
+                assert!(side.x > 13.0, "scaled with the dialog: {side:?}");
+            }
+            for (cell, b) in &marks {
+                assert_eq!(b.size(), side, "{dpi} dpi: one size");
+                let d = b.center() - cell.center();
+                assert!(d.x.abs() <= 0.5 && d.y.abs() <= 0.5, "{dpi} dpi: centred: {b:?} in {cell:?}");
+            }
+        }
+        crate::dpi::set(96);
     }
 
     #[test]

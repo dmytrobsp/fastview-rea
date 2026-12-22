@@ -1677,7 +1677,6 @@ impl App {
             if r.selected(doc) {
                 lp.rect_filled(Rect::from_min_size(Pos2::new(client.left(), tops[li]), Vec2::new(left_w, r.h)), 0.0, crate::theme::CHECKED);
             }
-            lp.px_hline(client.left()..=plot_right, g::px_at(tops[li] + r.h - lw, lw), Stroke::new(lw, crate::theme::LANE_BORDER));
         }
         if show_grid {
             for x in g::grid_xs(left, plot_right) {
@@ -1685,6 +1684,12 @@ impl App {
             }
         }
         painter.px_vline(g::px_at(left, lw), client.top()..=grid_bottom, Stroke::new(lw, crate::theme::LINE));
+        // The lane borders after the grid and the panel divider, so the darker border lies over the grey vertical
+        // lines where they cross (#454); the zero lines, curves, headers and visors come later, over it, as before.
+        let border_y = |li: usize, r: &Row| g::px_at(tops[li] + r.h - lw, lw);
+        for (li, r) in rows.iter().enumerate() {
+            lp.px_hline(client.left()..=plot_right, border_y(li, r), Stroke::new(lw, crate::theme::LANE_BORDER));
+        }
 
         // ---- stats panel and waveforms ----
         // Every analog lane's name rectangle: a rename opened by this frame's input (a double click) needs its lane's.
@@ -1744,6 +1749,10 @@ impl App {
         // The ruler's last step: the stats / plot separator
         // again, down through the band to the ruler.
         painter.px_vline(g::px_at(left, lw), client.top()..=ruler_top, Stroke::new(lw, crate::theme::LINE));
+        // Where it crosses a lane border, the border stays on top (#454): the border's few pixels over the divider.
+        for (li, r) in rows.iter().enumerate() {
+            lp.px_hline(left - 2.0 * lw..=left + 2.0 * lw, border_y(li, r), Stroke::new(lw, crate::theme::LANE_BORDER));
+        }
 
         // ---- visors: no shading between В1 and В2 ----
         let v_bottom = if doc.diff_band { ruler_top - crate::dpi::zs(25.0) } else { ruler_top };
@@ -8039,10 +8048,37 @@ ASCII
                 _ => None,
             }).collect()
         };
-        let borders = lines(crate::theme::LANE_BORDER);
+        let all = lines(crate::theme::LANE_BORDER);
+        let borders: Vec<_> = all.iter().copied().filter(|&(a, b, _)| b - a > 100.0).collect();
         assert_eq!(borders.len(), n, "one border per lane: {borders:?}");
         assert!(borders.iter().all(|&(a, b, _)| a <= client_left + 0.5 && b > 600.0), "across the panel and the plot: {borders:?}");
+        assert_eq!(all.len(), 2 * n, "and one short piece over the panel divider per lane: {all:?}");
         assert!(!lines(crate::theme::ZERO_LINE).is_empty(), "the zero lines stay in their own colour");
+    }
+
+    /// Round 3 (the maintainer, #454): the lane border is painted over the grey vertical lines — the grid and the
+    /// panel divider — where they cross, not under them: every full border comes after every grid line and the
+    /// divider in the paint order, and a short piece of each border is painted again after the divider's second pass.
+    /// The zero lines, the curves and the visors keep coming after the borders.
+    #[test]
+    fn the_lane_border_lies_over_the_vertical_grid_lines() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        h.app.show_grid = true;
+        h.frame(vec![]);
+        let solid = |c: Color32| eframe::epaint::ColorMode::Solid(c);
+        let at = |pred: &dyn Fn(&Shape) -> bool| -> Vec<usize> { h.shapes.iter().enumerate().filter(|(_, s)| pred(&s.shape)).map(|(i, _)| i).collect() };
+        // The vertical lines through the lanes (from the client's top; the difference band has grid lines of its own).
+        let vline = |c: Color32| move |s: &Shape| matches!(s, Shape::LineSegment { points, stroke } if stroke.color == solid(c) && points[0].x == points[1].x && points[0].y.min(points[1].y) <= 8.5);
+        let hline = |c: Color32, long: bool| move |s: &Shape| matches!(s, Shape::LineSegment { points, stroke } if stroke.color == solid(c) && points[0].y == points[1].y && ((points[1].x - points[0].x) > 100.0) == long);
+        let grid = at(&vline(crate::theme::GRID));
+        let divider = at(&vline(crate::theme::LINE));
+        let (long, short) = (at(&hline(crate::theme::LANE_BORDER, true)), at(&hline(crate::theme::LANE_BORDER, false)));
+        let zero = at(&hline(crate::theme::ZERO_LINE, true));
+        assert!(!grid.is_empty() && divider.len() >= 2 && !long.is_empty() && !short.is_empty() && !zero.is_empty());
+        assert!(long[0] > *grid.last().unwrap() && long[0] > divider[0], "the borders after the grid and the divider");
+        assert!(short[0] > *divider.last().unwrap(), "the pieces after the divider's second pass");
+        assert!(zero[0] > *long.last().unwrap(), "the zero lines still over the borders");
     }
 
     /// The frame's line widths are whole device pixels at every scale (`zs(1)`): the lane separators, the zero line
