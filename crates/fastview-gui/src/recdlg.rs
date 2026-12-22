@@ -713,7 +713,7 @@ impl App {
         self.apply_codepage(ai, offer.choice);
         let show_primary = self.docs[ai].primary_values();
         if let Err(e) = self.docs[ai].run_batch(show_primary) {
-            self.push_batch_alert(ai, e.text(&crate::i18n::tr));
+            self.push_batch_alert(ai, e.text(&crate::i18n::tr_with));
         }
     }
 
@@ -893,7 +893,7 @@ impl App {
         }
     }
 
-    /// «Параметри осцилограми»: «Закрити» is IDOK and applies
+    /// «Параметри осцилограми»: «Закрити» is the default button and applies
     /// the sample rate and the correction choice; Esc or the
     /// close box cancel them. The code page applies at once.
     fn file_params_window(&mut self, ctx: &egui::Context) {
@@ -979,7 +979,7 @@ impl App {
         if let Some(cp) = cp_pick {
             self.apply_codepage(ai, cp);
         }
-        // «Закрити» is IDOK: Enter applies, Esc cancels.
+        // «Закрити» is the default button: Enter applies, Esc cancels.
         let keys = self.dialog_keys(ctx);
         let esc = keys == Some(false);
         let apply = apply || keys == Some(true);
@@ -1027,7 +1027,7 @@ impl App {
     /// `Err(refocus)`: the dialog stays (the field was refused); `true` puts
     /// the caret back in the field (the int parse).
     pub fn apply_file_rate(&mut self, ai: usize, text: &str) -> Result<(), bool> {
-        let Some(rate) = crate::dialogs::ddx_int(text) else {
+        let Some(rate) = crate::dialogs::parse_int_field(text) else {
             // Not an integer: the int-parse message.
             self.dlg.push_alert(tr("diag-error-int"));
             return Err(true);
@@ -1104,7 +1104,9 @@ impl App {
                         ui.painter().hline(t.x_range(), t.bottom() - 0.5, egui::Stroke::new(1.0f32, egui::Color32::from_rgb(0, 0, 255)));
                     }
                     if resp.clicked() {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(format!("file:///{}", st.dst_folder.replace('\\', "/"))));
+                        // The folder itself in the file manager: no `file://` address to encode (`#`, `%`), and a
+                        // spawned process, so an offline share cannot freeze the window.
+                        crate::shell::open_folder(std::path::Path::new(&st.dst_folder));
                     }
                 }
                 // «...»: the folder browser starts at the current one.
@@ -1227,7 +1229,7 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app_fonts());
         let _ = ctx.run(Default::default(), |_| {});
-        let mut items: Vec<String> = vec!["Не корректировать".into()];
+        let mut items: Vec<String> = vec![tr("fileparams-no-correction")];
         items.extend(ENCODINGS.iter().map(|(_, l)| l.to_string()));
         for d in [96, 120, 144] {
             crate::dpi::set(d);
@@ -2645,7 +2647,7 @@ mod tests {
         app.add_doc(mojibake_doc());
         for ai in 0..2 {
             if let Err(e) = app.docs[ai].run_batch(false) {
-                app.push_batch_alert(ai, e.text(&crate::i18n::tr));
+                app.push_batch_alert(ai, e.text(&crate::i18n::tr_with));
             }
         }
         assert_eq!(app.dlg.alerts.len(), 2, "a box each");

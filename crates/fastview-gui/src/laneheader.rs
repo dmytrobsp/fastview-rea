@@ -1055,6 +1055,39 @@ mod tests {
 "));
     }
 
+    /// #371: a stat label longer than any shipped one (a user language) is fitted to the panel's actual width: cut with
+    /// "…" so it never reaches the number (its full text is the tooltip's).
+    #[test]
+    fn a_long_user_stat_label_is_cut_to_the_actual_name_column() {
+        use std::sync::Arc;
+        let _g = crate::i18n::isolate();
+        let src = "lane-stat-rms = Root mean square value of the signal:
+lane-stat-h1 = H1:
+lane-stat-min = Min:
+lane-stat-max = Max:
+";
+        let res = fluent_bundle::FluentResource::try_new(src.to_owned()).expect("the user file parses");
+        crate::i18n::write(|l| l.set_user(vec![("xx".to_owned(), Arc::new(res))]));
+        assert!(crate::i18n::set_language("xx"));
+        crate::dpi::set(96);
+        let ctx = fonts_ctx();
+        let m = metrics();
+        let mut cut_seen = false;
+        for panel in (80..=700).step_by(4) {
+            let cols = Cols::new(&ctx, panel as f32, 8);
+            let fit = stat_fit(&ctx, &cols, Stat::Rms);
+            let label_right = m.pad_x + mono_w(&ctx, &fit.label, fit.size);
+            assert!(fit.label.is_empty() || label_right + m.gap <= cols.number_left(fit.room) + EPS, "panel {panel}: {fit:?} reaches the number");
+            cut_seen |= fit.label_cut;
+            if !fit.label_cut {
+                assert_eq!(fit.label, tr("lane-stat-rms"), "panel {panel}: whole when nothing is cut");
+            }
+        }
+        assert!(cut_seen, "the narrow panels cut the long label");
+        // Even the widest panel cuts it by the registered slot: the tooltip then has the full text.
+        assert!(stat_fit(&ctx, &Cols::new(&ctx, 700.0, 8), Stat::Rms).label_cut, "the slot cuts a label longer than the registered width");
+    }
+
     /// A name is cut with "…" to its measured width (never past it), not at all when it fits, and is empty when not
     /// even "…" fits.
     #[test]

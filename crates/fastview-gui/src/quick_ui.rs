@@ -317,7 +317,7 @@ impl QuickForms {
                     2 => Braking::Max,
                     _ => Braking::Sum { k: self.k_torm.clone() },
                 };
-                quick::differential(self.dif_phases, &arms, &group, &braking, taken, &crate::i18n::tr)
+                quick::differential(self.dif_phases, &arms, &group, &braking, taken, &crate::i18n::tr_with)
             }
             AnalysisTab::Formula => quick::Generated::default(),
         }
@@ -510,7 +510,7 @@ impl App {
         } else if enabled && !editing && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             cancel = true;
         } else if enabled && !editing && ok_now && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
-            // IDOK, the sheet's default button «Розрахувати».
+            // the sheet's default button «Розрахувати».
             calc = true;
         }
         if calc {

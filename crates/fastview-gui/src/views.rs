@@ -921,15 +921,41 @@ impl App {
                     win.wheeled = false;
                 }
                 let mut lens = crate::docking::strip_lens(&natural[gi][first..first + cap], share);
-                // The wheel (or a swipe, x when y is 0) over this group's buttons moves the window a button a line.
+                // The button `len` long at `at` along the strip, on its outer side.
+                let place = |at: f32, len: f32| match edge {
+                    Edge::Left => egui::Rect::from_min_size(egui::pos2(strip.left(), strip.top() + at), egui::vec2(across - crate::dpi::s(2.0), len)),
+                    Edge::Right => egui::Rect::from_min_size(egui::pos2(strip.left() + crate::dpi::s(2.0), strip.top() + at), egui::vec2(across - crate::dpi::s(2.0), len)),
+                    Edge::Top => egui::Rect::from_min_size(egui::pos2(strip.left() + at, strip.top()), egui::vec2(len, across - crate::dpi::s(2.0))),
+                    Edge::Bottom => egui::Rect::from_min_size(egui::pos2(strip.left() + at, strip.top() + crate::dpi::s(2.0)), egui::vec2(len, across - crate::dpi::s(2.0))),
+                };
+                // The wheel (or a swipe, x when y is 0) over this group's buttons, or over a mark at either end, moves the
+                // window a button a line; a click on a mark moves it one button towards the hidden ones (#420).
+                let margin = crate::dpi::s(4.0);
                 if cap < titles.len() {
                     let span = lens.iter().sum::<f32>();
-                    let start = at;
+                    let start = at - margin;
+                    let span = span + 2.0 * margin;
                     let group = if vertical {
                         egui::Rect::from_min_size(egui::pos2(strip.left(), strip.top() + start), egui::vec2(strip.width(), span))
                     } else {
                         egui::Rect::from_min_size(egui::pos2(strip.left() + start, strip.top()), egui::vec2(span, strip.height()))
                     };
+                    // The marks' own hit areas: the margin before the first button and after the last, never on a button.
+                    let mut click = 0isize;
+                    if first > 0 && ui.interact(place(at - margin, margin), id.with((v.unit, "before")), egui::Sense::click()).clicked() {
+                        click = -1;
+                    }
+                    if first + cap < titles.len() && ui.interact(place(at + span - 2.0 * margin, margin), id.with((v.unit, "after")), egui::Sense::click()).clicked() {
+                        click = 1;
+                    }
+                    if click != 0 {
+                        let moved = (first as isize + click).clamp(0, (titles.len() - cap) as isize) as usize;
+                        if moved != first {
+                            first = moved;
+                            win.wheeled = true;
+                            lens = crate::docking::strip_lens(&natural[gi][first..first + cap], share);
+                        }
+                    }
                     if ui.rect_contains_pointer(group) {
                         let d = ui.input(|i| if i.raw_scroll_delta.y != 0.0 { i.raw_scroll_delta.y } else { i.raw_scroll_delta.x });
                         win.acc += d;
@@ -949,15 +975,21 @@ impl App {
                     }
                 }
                 ui.ctx().data_mut(|d| d.insert_temp(state, StripWindow { first, first_pane: titles[first], front: v.front, cap, n: titles.len(), wheeled: win.wheeled, acc: win.acc }));
+                // A windowed strip marks each end that has buttons beyond it (#420): a small triangle in the margin
+                // before the first button / after the last, pointing the way they lie.
+                let mark_depth = crate::dpi::s(2.5);
+                let mark_at = |along: f32, toward_start: bool| strip_more_mark(place(along, 0.0).center(), vertical, toward_start, mark_depth, crate::dpi::s(7.0));
+                if first > 0 {
+                    let tri = mark_at(at - crate::dpi::s(2.25), true);
+                    hit.before = Some(tri);
+                    if seen {
+                        paint.add(egui::Shape::convex_polygon(tri.to_vec(), crate::theme::TEXT, egui::Stroke::NONE));
+                    }
+                }
                 for (&t, &len) in titles[first..first + cap].iter().zip(&lens) {
                     let title = pane_name(t);
                     let is_front = t == v.front;
-                    let rect = match edge {
-                        Edge::Left => egui::Rect::from_min_size(egui::pos2(strip.left(), strip.top() + at), egui::vec2(across - crate::dpi::s(2.0), len)),
-                        Edge::Right => egui::Rect::from_min_size(egui::pos2(strip.left() + crate::dpi::s(2.0), strip.top() + at), egui::vec2(across - crate::dpi::s(2.0), len)),
-                        Edge::Top => egui::Rect::from_min_size(egui::pos2(strip.left() + at, strip.top()), egui::vec2(len, across - crate::dpi::s(2.0))),
-                        Edge::Bottom => egui::Rect::from_min_size(egui::pos2(strip.left() + at, strip.top() + crate::dpi::s(2.0)), egui::vec2(len, across - crate::dpi::s(2.0))),
-                    };
+                    let rect = place(at, len);
                     let fitted = fit_pane_name(ui.ctx(), t, font_px, len - 2.0 * pad);
                     at += len;
                     // A button is hovered where it lies, inside the panel; the window's own buttons, above the strip,
@@ -984,6 +1016,13 @@ impl App {
                     hit.buttons.push(vis);
                     hit.rects.push(rect);
                     hit.panes.push(t);
+                }
+                if first + cap < titles.len() {
+                    let tri = mark_at(at + crate::dpi::s(2.25), false);
+                    hit.after = Some(tri);
+                    if seen {
+                        paint.add(egui::Shape::convex_polygon(tri.to_vec(), crate::theme::TEXT, egui::Stroke::NONE));
+                    }
                 }
                 hits.push((v.unit, hit));
                 // A group's buttons are set apart from the next group's.
@@ -2162,6 +2201,18 @@ pub struct StripHit {
     pub panes: Vec<PaneId>,
     /// The buttons as laid out, not clipped to the panel (for the fit checks).
     pub rects: Vec<egui::Rect>,
+    /// The triangles marking buttons hidden before the window's first one and after its last (#420).
+    pub before: Option<[egui::Pos2; 3]>,
+    pub after: Option<[egui::Pos2; 3]>,
+}
+
+/// The triangle marking hidden strip buttons: centred at `c`, `depth` long along the strip and `breadth` across it,
+/// its tip towards the start of the strip (`toward_start`) or its end.
+fn strip_more_mark(c: egui::Pos2, vertical: bool, toward_start: bool, depth: f32, breadth: f32) -> [egui::Pos2; 3] {
+    let (d, b) = (depth / 2.0, breadth / 2.0);
+    let sign = if toward_start { -1.0 } else { 1.0 };
+    let at = |along: f32, across: f32| if vertical { egui::pos2(c.x + across, c.y + along) } else { egui::pos2(c.x + along, c.y + across) };
+    [at(sign * d, 0.0), at(-sign * d, -b), at(-sign * d, b)]
 }
 
 /// A group as it shows: its own unit, its visible tabs, the
@@ -2812,6 +2863,90 @@ mod pane_tests {
                         }
                     }
                 }
+            }
+        }
+        crate::dpi::set(96);
+    }
+
+    /// #420: a windowed strip marks each end that has hidden buttons beyond it with a small triangle in the margin
+    /// (not overlapping a button, inside the strip's window); one that fits, or the end the window already reaches,
+    /// has none.
+    #[test]
+    fn a_windowed_strip_marks_the_ends_that_have_hidden_buttons() {
+        use crate::docking::Edge;
+        for dpi in [96u32, 158] {
+            crate::dpi::set(dpi);
+            for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
+                for (copies, front) in [(1usize, 0usize), (8, 0), (8, 4), (8, 8)] {
+                    let size = 600.0;
+                    let (app, _ctx, _, host, members) = strip_run(edge, copies, front, size);
+                    let hit = &app.strip_hits[host];
+                    let tag = format!("{dpi} dpi {edge:?} {copies} copies, front {front}");
+                    let first = members.iter().position(|m| *m == hit.panes[0]).unwrap();
+                    let last = first + hit.panes.len();
+                    assert_eq!(hit.before.is_some(), first > 0, "{tag}: a mark before: {:?}", hit.panes);
+                    assert_eq!(hit.after.is_some(), last < members.len(), "{tag}: a mark after: {:?}", hit.panes);
+                    if copies == 1 {
+                        assert!(hit.before.is_none() && hit.after.is_none(), "{tag}: a strip that fits has none");
+                    }
+                    let along = |p: egui::Pos2| if edge.vertical() { p.y } else { p.x };
+                    for (mark, toward_start) in [(hit.before, true), (hit.after, false)] {
+                        let Some(tri) = mark else { continue };
+                        let (lo, hi) = tri.iter().map(|p| along(*p)).fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(v), h.max(v)));
+                        assert!(lo >= -0.5 && hi <= size + 0.5, "{tag}: inside the strip");
+                        for r in &hit.rects {
+                            let (a, b) = if edge.vertical() { (r.top(), r.bottom()) } else { (r.left(), r.right()) };
+                            let gap = crate::dpi::s(1.0) - 0.01;
+                            assert!(hi <= a - gap || lo >= b + gap, "{tag}: the mark {tri:?} touches a button {r:?}: a clear gap of a point is kept");
+                        }
+                        // The mark lies on the side its buttons lie.
+                        let (a0, a1) = (along(hit.rects[0].min), along(hit.rects.last().unwrap().max));
+                        assert!(if toward_start { hi <= a0 + 0.01 } else { lo >= a1 - 0.01 }, "{tag}: on the side of the hidden buttons");
+                    }
+                }
+            }
+        }
+        crate::dpi::set(96);
+    }
+
+    /// #420: a click on a mark, or the wheel over it, steps the window one button towards the hidden ones; a click
+    /// beside a mark on a button is still that button's, and a mark takes no press for the strip.
+    #[test]
+    fn a_strip_mark_steps_the_window_and_takes_no_button_click() {
+        use crate::docking::Edge;
+        for dpi in [96u32, 158] {
+            crate::dpi::set(dpi);
+            for edge in [Edge::Left, Edge::Right, Edge::Bottom] {
+                let (mut app, ctx, _, host, members) = strip_run(edge, 8, 0, 600.0);
+                let tag = format!("{dpi} dpi {edge:?}");
+                let first = |app: &App| members.iter().position(|m| *m == app.strip_hits[host].panes[0]).unwrap();
+                let centre = |t: [egui::Pos2; 3]| egui::pos2((t[0].x + t[1].x + t[2].x) / 3.0, (t[0].y + t[1].y + t[2].y) / 3.0);
+                let click = |app: &mut App, at: egui::Pos2| {
+                    let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                    strip_frame(app, &ctx, 600.0, vec![egui::Event::PointerMoved(at)]);
+                    strip_frame(app, &ctx, 600.0, vec![ev(true)]);
+                    let pressed = app.strip_hits[host].pressed || app.strip_hits[host].on;
+                    strip_frame(app, &ctx, 600.0, vec![ev(false)]);
+                    strip_frame(app, &ctx, 600.0, vec![]);
+                    pressed
+                };
+                assert_eq!(first(&app), 0, "{tag}");
+                let after = centre(app.strip_hits[host].after.expect("a mark after"));
+                assert!(!click(&mut app, after), "{tag}: the mark is no button");
+                assert_eq!(first(&app), 1, "{tag}: a click on the mark after steps one button on");
+                let before = centre(app.strip_hits[host].before.expect("a mark before"));
+                assert!(!click(&mut app, before), "{tag}: the mark is no button");
+                assert_eq!(first(&app), 0, "{tag}: a click on the mark before steps back");
+                // The wheel over a mark.
+                let after = centre(app.strip_hits[host].after.unwrap());
+                let line = ctx.options(|o| o.line_scroll_speed);
+                strip_frame(&mut app, &ctx, 600.0, vec![egui::Event::PointerMoved(after)]);
+                strip_frame(&mut app, &ctx, 600.0, vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -line), modifiers: Default::default() }]);
+                strip_frame(&mut app, &ctx, 600.0, vec![]);
+                assert_eq!(first(&app), 1, "{tag}: the wheel over the mark steps");
+                // A button beside the marks is still a button: its press is the strip's.
+                let button = app.strip_hits[host].buttons[0].center();
+                assert!(click(&mut app, button), "{tag}: a press on a button still reaches the strip");
             }
         }
         crate::dpi::set(96);

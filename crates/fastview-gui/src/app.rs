@@ -742,10 +742,9 @@ fn parse_file(path: &std::path::Path, enc: Encoding, prog: Option<&fvb_core::com
     let lower = path.to_string_lossy().to_lowercase();
     if lower.ends_with(".sto") {
         // A Configurator-MT record: the name re-built with a
-        // lowercase ".sto", opened, its header read by the
-        // converter (OscillHelper.dll — ⛔, no sample) — never a `.cfg`
-        // beside it. Reading such files is not supported: the open fails
-        // with `error-read-file` for that path.
+        // lowercase ".sto", never a `.cfg` beside it. Reading such files
+        // is not supported: the open fails with `error-read-file` for
+        // that path.
         let sto = path.with_extension("sto");
         return Err(fvb_core::comtrade::ComtradeError::Plain(tr_args("error-read-file", &[("path", sto.display().to_string().into())])));
     }
@@ -1010,6 +1009,10 @@ pub struct Doc {
     /// sample); `None` until the view first lays out (initial = stored
     /// `View/XScale`, else twice the fit scale at 25 px a sample).
     pub xscale: Option<f64>,
+    /// The channel panel's width as the mouse set it, at 100 % (`View/PanelWidth` of this document's settings, read
+    /// with them; [`Doc::set_panel_w`] writes it back); `None`: the content's width. Each tab group draws and drags its
+    /// own document's width (#456).
+    pub panel_w: Option<f32>,
     /// Vertical scroll offset of the lanes (≤ 0).
     pub vscroll: f32,
     /// Where the vertical bar's last command put its position and the offset that left (a command sets the position to
@@ -1083,8 +1086,8 @@ pub struct Doc {
     /// The record settings tree and the modified flag (`setfile`).
     pub set: crate::setfile::DocSet,
     /// This document's history (undo / redo stacks, no depth limit).
-    pub undo: Vec<DocSnapshot>,
-    pub redo: Vec<DocSnapshot>,
+    pub undo: Vec<UndoStep>,
+    pub redo: Vec<UndoStep>,
     /// The print dialog's checkboxes: oscillogram,
     /// frequency, vector, circle, differential; kept per document,
     /// also on Cancel, not persisted.
@@ -1177,6 +1180,7 @@ impl Doc {
             first: 0,
             hscroll_pos: None,
             xscale: None,
+            panel_w: None,
             vscroll: 0.0,
             vbar_pos: None,
             diff_band: true,
@@ -1286,7 +1290,7 @@ impl Doc {
         // no batch stays silent.
         if let Err(e) = self.evaluate_formula_list_before(show_primary, &[], create, false) {
             if create {
-                self.batch_error = Some(e.text(&crate::i18n::tr));
+                self.batch_error = Some(e.text(&crate::i18n::tr_with));
             }
         }
     }
@@ -1859,10 +1863,31 @@ pub struct DigFlags {
     pub name_style: NameStyle,
 }
 
-/// An undo/redo entry: the record's data model — the channels with their samples, flags,
+/// One entry of a document's undo / redo history.
+#[derive(Clone)]
+pub enum UndoStep {
+    /// A change of the record ([`DocSnapshot`]).
+    Record(Box<DocSnapshot>),
+    /// A change of the lanes' heights or places or of the panel's width (#394).
+    View(crate::lanesize::ViewStep),
+}
+
+impl UndoStep {
+    /// The record step's snapshot.
+    #[cfg(test)]
+    pub fn record(&self) -> Option<&DocSnapshot> {
+        match self {
+            UndoStep::Record(s) => Some(s),
+            UndoStep::View(_) => None,
+        }
+    }
+}
+
+/// A record step of the undo / redo history: the record's data model — the channels with their samples, flags,
 /// selection and pending state, the computed channels, times, rate and
-/// header. Visors, comments, the merge offset and the
-/// modified flag live outside it and are never restored.
+/// header. The lanes' heights and places are the lane steps' ([`UndoStep::View`]); visors, comments, the merge
+/// offset and the modified flag live outside it and are never restored, but a level / area comment that the
+/// restore of another step dropped with its channel comes back with this one (#414).
 #[derive(Clone)]
 pub struct DocSnapshot {
     pub osc: Oscillogram,
@@ -1878,6 +1903,9 @@ pub struct DocSnapshot {
     /// The formula editor's definitions without a channel and the list's row order (#31).
     pub loose_defs: Vec<(String, String)>,
     pub def_order: Vec<String>,
+    /// The level / area comments dropped when the record left this state (their channels went), put back when it
+    /// returns to it.
+    pub dropped: Vec<crate::setfile::DroppedComment>,
 }
 
 /// An entry of the definition list: a formula channel, or a row without a channel yet.
@@ -2013,6 +2041,9 @@ pub struct App {
     pub library_bundled: bool,
     /// A folder a command asked to open (the language template's); opened by the next frame.
     pub open_folder: Option<std::path::PathBuf>,
+    /// The folders of the user's language files (`langs::user_language_dirs`, set by `main`), read again when the
+    /// settings open (#387); `None`: nothing is reloaded (a test's app).
+    pub lang_dirs: Option<Vec<std::path::PathBuf>>,
     /// Each diagram's own state: its view, options, characteristics and a copy's channels (#156).
     pub insts: PaneMap<crate::diaginst::DiagramInst>,
     /// The diagram windows' menus and dialogs.
@@ -2111,9 +2142,6 @@ pub struct App {
     pub vizir_drag: Option<crate::lanes::VizDrag>,
     /// Analog lane height `View/YAnalogSize` (global, persisted).
     pub y_analog: f32,
-    /// The channel panel's width as the mouse set it, at 100 % (`View/PanelWidth`, per document like the other `View`
-    /// keys); `None`: the content's width.
-    pub panel_w: Option<f32>,
     /// A lane-height drag and a panel-width drag under way (`lanesize`).
     pub lane_resize: Option<crate::lanesize::LaneResize>,
     pub panel_resize: Option<crate::lanesize::PanelResize>,
@@ -2359,7 +2387,7 @@ impl Doc {
         let new_names = fvb_core::quick::batch_names(&d.osc, d.computed.iter().flat_map(|c| [c.name.as_str(), c.def_name()]).chain(d.loose_defs.iter().map(|l| l.0.as_str())), batch);
         let before = (d.computed.len(), d.loose_defs.clone());
         if let Err(e) = d.try_reevaluate_formulas_before(show_primary, &new_names) {
-            return Err(e.text(&crate::i18n::tr));
+            return Err(e.text(&crate::i18n::tr_with));
         }
         let existing: Vec<_> = d.computed.iter().map(Computed::as_core).collect();
         match d.eval_formulas(&existing, batch, show_primary) {
@@ -2383,7 +2411,7 @@ impl Doc {
                     d.loose_defs = before.1;
                     d.channels_changed();
                 }
-                Err(e.text(&crate::i18n::tr))
+                Err(e.text(&crate::i18n::tr_with))
             }
         }
     }
@@ -2461,6 +2489,7 @@ impl App {
             source_name,
             library_bundled,
             open_folder: None,
+            lang_dirs: None,
             insts,
             diag: Default::default(),
             docs: Vec::new(),
@@ -2511,7 +2540,6 @@ impl App {
             level_edit: None,
             vizir_drag: None,
             y_analog: crate::oscgeom::Y_ANALOG_DEFAULT,
-            panel_w: None,
             lane_resize: None,
             panel_resize: None,
             last_grip: None,
@@ -2849,7 +2877,10 @@ impl App {
             Command::FileParams => self.show_file_params = true,
             Command::ChannelMap => self.show_channel_map = true,
             Command::About => self.show_about = true,
-            Command::Settings => self.show_settings = true,
+            Command::Settings => {
+                self.reload_user_languages();
+                self.show_settings = true;
+            }
             Command::LangTemplate => self.write_language_template(),
             Command::Archive => self.archive_record(),
             Command::ToggleExplorer => self.open_finder(),
@@ -2960,8 +2991,9 @@ impl App {
                 }
             }
             Command::ResetZoom => {
-                if let Some(d) = self.active_doc_mut() {
-                    d.reset_zoom_selected();
+                // The lane heights it clears are one undo step (#394); the window zoom stays outside the history.
+                if let Some(serial) = self.active_doc().map(|d| d.serial) {
+                    self.lane_step(serial, |d| d.reset_zoom_selected());
                 }
             }
             Command::CommentMode(k) => {
@@ -2997,13 +3029,13 @@ impl App {
                 self.persist_view();
             }
             Command::ZoomY(grow) => {
-                // Selected lanes change their own height factor; with none selected `View/YAnalogSize` changes and follows
-                // through `track_settings`.
+                // Selected lanes change their own height factor (one undo step for all of them, #394); with none
+                // selected `View/YAnalogSize` changes and follows through `track_settings`.
                 let y = self.y_analog;
-                if self.active_doc().is_some_and(|d| !d.selected_lanes().is_empty()) {
-                    if let Some(d) = self.active_doc_mut() {
+                if let Some(serial) = self.active_doc().filter(|d| !d.selected_lanes().is_empty()).map(|d| d.serial) {
+                    self.lane_step(serial, |d| {
                         d.zoom_selected_lanes(grow, y);
-                    }
+                    });
                 } else {
                     self.y_analog = crate::oscgeom::lane_zoom(y, grow);
                 }
@@ -3171,7 +3203,7 @@ impl App {
         let show_primary = self.docs[ai].primary_values();
         // A failing batch is a box with the error's text (the batch posts it; its callers ignore the result, #174).
         if let Err(e) = self.docs[ai].run_batch(show_primary) {
-            self.push_batch_alert(ai, e.text(&crate::i18n::tr));
+            self.push_batch_alert(ai, e.text(&crate::i18n::tr_with));
         }
     }
 
@@ -3594,17 +3626,21 @@ impl App {
             name_raw: d.name_raw.clone(),
             loose_defs: d.loose_defs.clone(),
             def_order: d.def_order.clone(),
+            dropped: Vec::new(),
         }
     }
 
     /// Assign a snapshot over the live record. The derived caches (flagged
     /// values, RMS, phasors, pending lanes) are rebuilt from the restored
-    /// record.
-    fn restore(d: &mut Doc, s: DocSnapshot) {
-        // The lanes' heights and places are view state outside the undo history: an undo does not take them back.
+    /// record. Returns the level / area comments the restore dropped with their channels, for the step it leaves; the
+    /// ones the snapshot kept come back.
+    fn restore(d: &mut Doc, mut s: DocSnapshot) -> Vec<crate::setfile::DroppedComment> {
+        // The lanes' heights and places change by lane steps only: a record step does not take them back.
+        let back = std::mem::take(&mut s.dropped);
         let view = d.lane_view_state();
         let hviz_names = d.hviz_names();
         let comment_names = d.comment_names();
+        let keys_before = d.comment_keys();
         d.osc = s.osc;
         d.chans = s.chans;
         d.computed = s.computed;
@@ -3616,10 +3652,13 @@ impl App {
         d.loose_defs = s.loose_defs;
         d.def_order = s.def_order;
         d.put_lane_view_state(&view);
-        // The channel lists were swapped: a horizontal visor goes back to its channel by name, or is "never placed";
-        // a level / area comment goes back to its channel(s) by name, or is dropped.
-        d.rebind_hviz(hviz_names, false);
-        d.rebind_comments(comment_names);
+        // The channel lists were swapped: a horizontal visor goes back to its channel by name, else to the channel at
+        // its old place when the restore only renamed that one (a rename is no undo step), or is "never placed"; a
+        // level / area comment the same way, or is dropped.
+        let renamed = d.renamed_since(&keys_before);
+        d.rebind_hviz(hviz_names, false, &renamed);
+        let dropped = d.rebind_comments(comment_names, &renamed);
+        d.put_back_comments(back);
         d.sel_anchor = None;
         let last = d.osc.time.len().saturating_sub(1);
         for k in [&mut d.main_cursor, &mut d.aux_cursor, &mut d.v3_cursor, &mut d.first] {
@@ -3627,12 +3666,32 @@ impl App {
         }
         d.recompute_signals();
         d.refresh_pending();
+        dropped
     }
 
     /// Push the document's record, clearing its redo history.
     pub fn push_undo(d: &mut Doc, snap: DocSnapshot) {
-        d.undo.push(snap);
+        d.undo.push(UndoStep::Record(Box::new(snap)));
         d.redo.clear();
+    }
+
+    /// Push a finished view change of the document with `serial` (#394), clearing its redo history; `None` (nothing
+    /// changed) pushes nothing.
+    pub fn push_view_step(&mut self, serial: u64, step: Option<crate::lanesize::ViewStep>) {
+        if let (Some(step), Some(d)) = (step, self.docs.iter_mut().find(|d| d.serial == serial)) {
+            d.undo.push(UndoStep::View(step));
+            d.redo.clear();
+        }
+    }
+
+    /// Runs `change` on the document with `serial` and pushes the lane step it made, if it changed a lane's height or
+    /// place (#394).
+    pub fn lane_step(&mut self, serial: u64, change: impl FnOnce(&mut Doc)) {
+        let Some(d) = self.docs.iter_mut().find(|d| d.serial == serial) else { return };
+        let before = d.lane_view_state();
+        change(d);
+        let step = crate::lanesize::ViewStep::lanes(before, d.lane_view_state());
+        self.push_view_step(serial, step);
     }
 
     /// Record the active document's state for undo, clearing its redo stack.
@@ -3647,29 +3706,45 @@ impl App {
     /// is restored. No modified mark or recompute of formulas.
     /// A rename is no undo step, but the snapshot holds the names: one restored across a rename takes it back (or
     /// does it again), and what named the channel on the diagrams follows ([`App::carry_restored_names`]).
+    /// A lane step gives its lanes their heights and places from before it, a panel step the panel its width (#394).
     pub fn undo(&mut self) {
-        let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
-        let d = &mut self.docs[ai];
-        let Some(snap) = d.undo.pop() else { return };
-        let cur = Self::snapshot_of_doc(d);
-        d.redo.push(cur);
-        let before = d.chan_names();
-        Self::restore(d, snap);
-        let after = d.chan_names();
-        self.carry_restored_names(ai, before, after);
+        self.step_history(true);
     }
 
     /// Redo, the mirror of [`App::undo`].
     pub fn redo(&mut self) {
+        self.step_history(false);
+    }
+
+    /// Takes the top step of the active document's undo (`back`) or redo history, puts it in, and moves it to the other.
+    /// Nothing happens, in any document, while a lane or panel grip is pressed: the drag's step is the change from the
+    /// press to the release, which a step put in between would join.
+    fn step_history(&mut self, back: bool) {
+        if self.lane_resize.is_some() || self.panel_resize.is_some() {
+            return;
+        }
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
         let d = &mut self.docs[ai];
-        let Some(snap) = d.redo.pop() else { return };
-        let cur = Self::snapshot_of_doc(d);
-        d.undo.push(cur);
-        let before = d.chan_names();
-        Self::restore(d, snap);
-        let after = d.chan_names();
-        self.carry_restored_names(ai, before, after);
+        let Some(step) = (if back { d.undo.pop() } else { d.redo.pop() }) else { return };
+        let other = match step {
+            UndoStep::Record(snap) => {
+                let mut cur = Self::snapshot_of_doc(d);
+                let before = d.chan_names();
+                cur.dropped = Self::restore(d, *snap);
+                let after = d.chan_names();
+                self.carry_restored_names(ai, before, after);
+                UndoStep::Record(Box::new(cur))
+            }
+            UndoStep::View(v) => {
+                match &v {
+                    crate::lanesize::ViewStep::Lanes { before, after } => d.put_lane_view_state(if back { before } else { after }),
+                    crate::lanesize::ViewStep::Panel { before, after } => d.set_panel_w(if back { *before } else { *after }),
+                }
+                UndoStep::View(v)
+            }
+        };
+        let d = &mut self.docs[ai];
+        if back { d.redo.push(other) } else { d.undo.push(other) }
     }
 
     /// Append computed channels to the active record, evaluated in order in
@@ -4989,7 +5064,7 @@ mod tests {
         let name = app.plane(PaneId::CIRCLE).library.blocks[app.plane(PaneId::CIRCLE).block_idx].characteristics[0].parameters[0].name.clone();
         app.plane_mut(PaneId::CIRCLE).chars.get_mut(&key).unwrap().settings.insert(name, "1+".into());
         app.recompute_block(PaneId::CIRCLE);
-        assert_eq!(app.dlg.alert(), Some(format!("1+: {}", crate::i18n::tr("formula-error-syntax")).as_str()), "an MB_OK box");
+        assert_eq!(app.dlg.alert(), Some("1+: Синтаксична помилка у формулі"), "an MB_OK box");
         assert_eq!(app.plane(PaneId::CIRCLE).chars[&key].figs, before);
     }
 
@@ -5196,13 +5271,13 @@ mod tests {
         app.formula_page.rows[0].1 = "y + 1".into();
         app.formula_page.dirty = true;
         app.fp_apply();
-        assert_eq!(app.dlg.alert(), Some(format!("X: 'y' -  {}", crate::i18n::tr("formula-error-not-defined")).as_str()), "a later row, though a channel Y exists");
+        assert_eq!(app.dlg.alert(), Some("X: 'y' -  не визначено"), "a later row, though a channel Y exists");
         assert_eq!(app.active_doc().unwrap().computed[0].formula, "Ua*2");
         app.dlg.alerts.clear();
         app.formula_page.rows[0].1 = "Ua*3".into();
         app.formula_page.rows[1].1 = "x + y".into();
         app.fp_apply();
-        assert_eq!(app.dlg.alert(), Some(format!("Y: 'y' -  {}", crate::i18n::tr("formula-error-not-defined")).as_str()), "its own name");
+        assert_eq!(app.dlg.alert(), Some("Y: 'y' -  не визначено"), "its own name");
         app.dlg.alerts.clear();
         app.formula_page.rows[1].1 = "x + 1".into();
         app.fp_apply();
@@ -5279,7 +5354,7 @@ mod tests {
         app.fp_kill_active();
         app.quick_open = false;
         app.apply_quick(&g);
-        assert_eq!(app.dlg.alert(), Some(format!("X: 'y' -  {}", crate::i18n::tr("formula-error-not-defined")).as_str()));
+        assert_eq!(app.dlg.alert(), Some("X: 'y' -  не визначено"));
         // A row without a channel above a channel naming it works too.
         app.dlg.alerts.clear();
         let mut app = demo_app();
@@ -5483,7 +5558,7 @@ mod tests {
         assert!(app.dlg.coef.is_none(), "Enter closed the dialog");
         assert!(!app.docs[ai].set.modified, "a clean OK is a Cancel: no modified mark");
         assert_eq!(computed_names(&app), ["X", "L1"], "the batch still runs");
-        // Edited (dirty), OK is IDOK: modified, changed values or not.
+        // Edited (dirty), OK: modified, changed values or not.
         let mut app = kept_row_app();
         app.docs[ai].set.modified = false;
         app.dispatch(Command::Coefficients);

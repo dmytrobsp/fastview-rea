@@ -1186,6 +1186,16 @@ pub(crate) fn scroll_menu(ui: &mut egui::Ui, id: egui::Id, r: &egui::Response, r
     let Some((mut menu, at_click)) = ui.data(|d| d.get_temp::<(crate::popmenu::PopMenu, f32)>(menu_id)) else {
         return ScrollMenu { open: false, chosen: None };
     };
+    // A bar not drawn in the pass before this one (its record was behind another, or the bar was off) lost its menu:
+    // it does not come back with the record (#401).
+    let pass = ui.ctx().cumulative_pass_nr();
+    let seen_id = id.with("menu_seen");
+    let last = ui.data(|d| d.get_temp::<u64>(seen_id));
+    ui.data_mut(|d| d.insert_temp(seen_id, pass));
+    if last.is_some_and(|l| pass > l + 1) && menu.opened != Some(pass) {
+        ui.data_mut(|d| d.remove::<(crate::popmenu::PopMenu, f32)>(menu_id));
+        return ScrollMenu { open: false, chosen: None };
+    }
     use crate::popmenu::{Entry, Mark};
     let mut entries = Vec::new();
     for (k, name) in names.into_iter().enumerate() {
@@ -1194,7 +1204,7 @@ pub(crate) fn scroll_menu(ui: &mut egui::Ui, id: egui::Id, r: &egui::Response, r
         }
         entries.push(Entry::item(name, true, Mark::None, k));
     }
-    let out = crate::popmenu::show(ui.ctx(), "fv_scroll_menu", &mut menu, &entries);
+    let out = crate::popmenu::show(ui.ctx(), &format!("fv_scroll_menu{:x}", id.value()), &mut menu, &entries);
     if out.close {
         ui.data_mut(|d| d.remove::<(crate::popmenu::PopMenu, f32)>(menu_id));
     } else {
@@ -1428,6 +1438,8 @@ enum Act {
     SetH(usize, ChanKey, f64),
     Drag(VizDrag),
     EndDrag,
+    /// A drag whose record was closed ends at the release without being applied to any record.
+    DropGoneDrag,
     SetFirst(usize),
     /// The horizontal bar's position as the wheel left it: the first sample, the samples shown and the record's with it.
     SetHPos(Option<(usize, usize, usize, usize, i64)>),
@@ -1596,13 +1608,35 @@ pub(crate) enum MenuCmd {
     EditLevel(usize),
 }
 
+/// Does the pointer `p` hover a lane's name row? On the name's own text; and, when the name was cut to nothing (its
+/// rectangle is empty), anywhere along the row's height from the panel's left edge `x0` to its right edge `x1` (#386).
+fn on_name_row(name_rect: Rect, p: Pos2, x0: f32, x1: f32) -> bool {
+    name_rect.contains(p) || (name_rect.width() <= 0.0 && p.x >= x0 && p.x < x1 && p.y >= name_rect.top() && p.y < name_rect.bottom())
+}
+
 impl App {
+    /// Is a pointer drag begun in a record's view under way (a grip, a visor, a comment, the zoom rectangle, a
+    /// pasted lane in time, the channel drag's arming)?
+    pub fn view_drag_under_way(&self) -> bool {
+        self.lane_resize.is_some()
+            || self.panel_resize.is_some()
+            || self.vizir_drag.is_some()
+            || self.comment_drag.is_some()
+            || self.merge_drag.is_some()
+            || self.stats_drag_arm.is_some()
+            || matches!(self.rect_zoom, RectZoom::Dragging { .. })
+    }
+
     pub fn lanes_ui(&mut self, ui: &mut egui::Ui) {
         // No document: the MDI client's bare ground (`view_oscillogram`).
         let Some(ai) = self.active else { return };
         let (time_unit, show_grid, y_analog) = (self.time_unit, self.show_grid, self.y_analog);
         let full = ui.available_rect_before_wrap();
-        let resp = ui.allocate_rect(full, Sense::click_and_drag());
+        // The view's id is its document's, not the next automatic one: the groups are drawn with the active one last, so
+        // an automatic id changes when a press in another group activates it, and that press would find the view
+        // without a hover of the frame before (a grip there would not take it, #456).
+        ui.advance_cursor_after_rect(full);
+        let resp = ui.interact(full, egui::Id::new(("fv_lanes_view", self.docs[ai].serial)), Sense::click_and_drag());
         self.view_width = full.width();
         {
             let pref = self.xscale_pref;
@@ -1629,7 +1663,7 @@ impl App {
         // ---- layout ----
         let band = g::ruler_h() + if doc.diff_band { g::diff_band_h() } else { 0.0 };
         let rows = lane_layout(doc, y_analog);
-        let left_w = crate::laneheader::panel_width_set(doc, full.width(), self.panel_w);
+        let left_w = crate::laneheader::panel_width_set(doc, full.width(), doc.panel_w);
         self.view_left = left_w;
         let content_h: f32 = rows.iter().map(|r| r.h).sum();
         // Each window scroll bar only while there is something to scroll
@@ -1709,7 +1743,9 @@ impl App {
             // The hovered lane's unit column, worked out at most once (one `lane_stats` per member) for the tips below.
             let unit_w = std::cell::OnceCell::new();
             let unit_w = || *unit_w.get_or_init(|| if is_discrete(doc, r) { 0 } else { crate::laneheader::lane_unit_chars(doc, r, doc.main_cursor) });
-            if !menu_busy && hover.is_some_and(|p| name_rect.contains(p) && p.y >= top && p.y < top + h) {
+            // A name cut to nothing has no text to hover: its whole row in the panel takes the tooltip (#386).
+            let on_name = |p: Pos2| on_name_row(name_rect, p, client.left(), left);
+            if !menu_busy && hover.is_some_and(|p| on_name(p) && p.y >= top && p.y < top + h) {
                 // A cut name: the full text in a tooltip (the name's own rectangle is the shown, cut text).
                 let name = lane_stats(doc, lane, doc.main_cursor).0;
                 if crate::laneheader::shown_name(ui.ctx(), doc, *lane, is_discrete(doc, r), &name, left_w, unit_w(), doc.main_cursor).1 {
@@ -1844,7 +1880,8 @@ impl App {
         let hmax = g::max_first(n, visible);
         if hbar_on {
             let hbar = Rect::from_min_max(Pos2::new(full.left(), client.bottom()), Pos2::new(plot_right, full.bottom()));
-            if let Some(v) = scrollbar(ui, hbar, true, first as f32, hmax as f32, visible as f32, visible as f32, visible as f32, 0.0) {
+            // Keyed by the record, not the group's view: the bar's menu state is per document (#401).
+            if let Some(v) = ui.push_id(doc.serial, |ui| scrollbar(ui, hbar, true, first as f32, hmax as f32, visible as f32, visible as f32, visible as f32, 0.0)).inner {
                 actions.push(Act::SetFirst(v.round().max(0.0) as usize));
             }
         }
@@ -1861,7 +1898,7 @@ impl App {
             let range = (content_h - page + 1.0).max(0.0);
             // A page (a click on the bar's track) is a line, 100 px.
             let bar_value = doc.vbar_pos.filter(|(_, at)| *at == vscroll).map_or(-vscroll, |(p, _)| p);
-            if let Some(v) = scrollbar(ui, vrect, false, bar_value, range, page, vscroll_line(), vscroll_line(), 1.0) {
+            if let Some(v) = ui.push_id(doc.serial, |ui| scrollbar(ui, vrect, false, bar_value, range, page, vscroll_line(), vscroll_line(), 1.0)).inner {
                 actions.push(Act::SetVBar(v));
             }
         }
@@ -1915,9 +1952,9 @@ impl App {
         if let Some((p, li)) = border_press {
             let r = &rows[li];
             let min_h = (crate::laneheader::lane_need(doc, r) / crate::dpi::kz()).ceil();
-            actions.push(Act::LaneResizeStart(crate::lanesize::LaneResize { lanes: doc.resize_targets(&r.members), start_y: p.y, start_h: r.h, min_h, engaged: false, shift, ctrl, press: p, doc: doc.serial }));
+            actions.push(Act::LaneResizeStart(crate::lanesize::LaneResize { lanes: doc.resize_targets(&r.members), start_y: p.y, start_h: r.h, min_h, engaged: false, shift, ctrl, press: p, doc: doc.serial, before: doc.lane_view_state() }));
         } else if let Some(p) = edge_press {
-            actions.push(Act::PanelStart(crate::lanesize::PanelResize { start_x: p.x, start_w: left_w, engaged: false, shift, ctrl, press: p, doc: doc.serial }));
+            actions.push(Act::PanelStart(crate::lanesize::PanelResize { start_x: p.x, start_w: left_w, engaged: false, shift, ctrl, press: p, doc: doc.serial, before: doc.panel_w }));
         }
         // The kept grip click pairs only with a double click within egui's double-click delay of its release, in this
         // document; a press in this view after that (or in another document's view) forgets it. Only this view's own
@@ -1939,7 +1976,12 @@ impl App {
             actions.push(Act::PanelEnd);
         }
         // The same for the other pointer drags: only the view of the document that started one follows it.
-        let own = self.drag_doc.is_none_or(|s| s == doc.serial || gone(s));
+        let own = self.drag_doc.is_none_or(|s| s == doc.serial);
+        // A drag whose record was closed is never applied (not to the record this view shows either): it ends at the
+        // release.
+        if self.drag_doc.is_some_and(gone) && !primary_down && (self.vizir_drag.is_some() || self.comment_drag.is_some() || self.merge_drag.is_some() || matches!(self.rect_zoom, RectZoom::Dragging { .. })) {
+            actions.push(Act::DropGoneDrag);
+        }
         if let Some(lr) = self.lane_resize.as_ref().filter(|lr| lr.doc == doc.serial) {
             match ui.input(|i| i.pointer.interact_pos()).filter(|_| primary_down) {
                 // Nothing changes until the pointer has moved past the slack (a click is no drag).
@@ -2157,7 +2199,7 @@ impl App {
             let p = &i.pointer;
             (p.primary_down(), p.secondary_down(), p.press_origin(), p.latest_pos(), p.primary_released(), i.time, p.delta() != Vec2::ZERO, i.key_pressed(egui::Key::Escape))
         });
-        if self.stats_drag_arm.is_some() && !own {
+        if self.stats_drag_arm.is_some() && !(own || self.drag_doc.is_some_and(gone)) {
             // Armed in another tab group's view: that view's.
         } else if !l_down || r_down || esc || egui::DragAndDrop::has_any_payload(&ctx) {
             // A release that comes after the 200 ms with the button held
@@ -2451,6 +2493,13 @@ impl App {
                     self.drag_doc = Some(d.serial);
                 }
                 Act::EndDrag => self.vizir_drag = None,
+                Act::DropGoneDrag => {
+                    self.vizir_drag = None;
+                    self.comment_drag = None;
+                    self.merge_drag = None;
+                    self.rect_zoom = RectZoom::Off;
+                    self.drag_doc = None;
+                }
                 Act::SetFirst(v) => d.first = v.min(hmax_c),
                 Act::SetHPos(k) => d.hscroll_pos = k,
                 Act::SetVScroll(v) => {
@@ -2537,7 +2586,10 @@ impl App {
                 }
                 Act::LaneMarker(members, t) => self.lane_marker(&members, t),
                 Act::MoveLanes(keys, slot) => {
-                    d.move_lanes(&keys, slot);
+                    let serial = d.serial;
+                    self.lane_step(serial, |d| {
+                        d.move_lanes(&keys, slot);
+                    });
                 }
                 Act::LaneResizeStart(r) => self.lane_resize = Some(r),
                 Act::LaneHeight(lanes, h) => {
@@ -2568,19 +2620,38 @@ impl App {
                         }
                     }
                 }
-                Act::LaneResizeEnd => self.lane_resize = None,
+                // A drag (not a still click) is one undo step, every lane it resized together (#394).
+                Act::LaneResizeEnd => {
+                    if let Some(r) = self.lane_resize.take().filter(|r| r.engaged) {
+                        let step = self.docs.iter().find(|d| d.serial == r.doc).and_then(|d| crate::lanesize::ViewStep::lanes(r.before, d.lane_view_state()));
+                        self.push_view_step(r.doc, step);
+                    }
+                }
                 Act::ForgetGrip => self.last_grip = None,
-                Act::LaneReset(lanes) => d.reset_lane_heights(&lanes),
+                Act::LaneReset(lanes) => {
+                    let serial = d.serial;
+                    self.lane_step(serial, |d| d.reset_lane_heights(&lanes));
+                }
                 Act::PanelStart(p) => self.panel_resize = Some(p),
                 Act::PanelWidth(w) => {
-                    self.panel_w = Some(w);
+                    // The drag acts only in its own document's view: this document.
+                    d.set_panel_w(Some(w));
                     self.last_grip = None;
                     if let Some(r) = &mut self.panel_resize {
                         r.engaged = true;
                     }
                 }
-                Act::PanelEnd => self.panel_resize = None,
-                Act::PanelReset => self.panel_w = None,
+                Act::PanelEnd => {
+                    if let Some(r) = self.panel_resize.take().filter(|r| r.engaged) {
+                        let after = self.docs.iter().find(|d| d.serial == r.doc).and_then(|d| d.panel_w);
+                        self.push_view_step(r.doc, crate::lanesize::ViewStep::panel(r.before, after));
+                    }
+                }
+                Act::PanelReset => {
+                    let (serial, before) = (d.serial, d.panel_w);
+                    d.set_panel_w(None);
+                    self.push_view_step(serial, crate::lanesize::ViewStep::panel(before, None));
+                }
                 Act::ClearSelection => d.selection.clear(),
                 Act::Hot(h) => d.comment_hot = h,
                 Act::DropCombine(chans, target) => {
@@ -2890,7 +2961,7 @@ impl App {
             .fixed_pos(crate::popmenu::menu_pos(ctx, menu_id, menu.pos, None))
             .constrain_to(crate::popmenu::bounds(ctx, menu.pos))
             .show(ctx, |ui| {
-                crate::popmenu::mfc_frame(ui, |ui| {
+                crate::popmenu::menu_frame(ui, |ui| {
                     crate::popmenu::cut_to_screen(ui, menu_id, menu.pos, None, |ui| {
                         let mut pick = |c: MenuCmd| chosen = Some(c);
                         match menu.kind {
@@ -3072,7 +3143,10 @@ impl App {
                         d.set_mode_selected(m);
                         self.run_definition_batch();
                     }
-                    MenuCmd::ResetZoom => d.reset_zoom_selected(),
+                    MenuCmd::ResetZoom => {
+                        let serial = d.serial;
+                        self.lane_step(serial, |d| d.reset_zoom_selected());
+                    }
                     MenuCmd::Combine => {
                         let enabled = d.can_combine();
                         if d.combine_selected() {
@@ -3345,7 +3419,7 @@ fn submenu(ui: &mut egui::Ui, label: &str, which: usize, enabled: bool, rows: &[
         .fixed_pos(at)
         .constrain_to(crate::popmenu::bounds(&ctx, at))
         .show(&ctx, |ui| {
-            crate::popmenu::mfc_frame(ui, |ui| {
+            crate::popmenu::menu_frame(ui, |ui| {
                 for (i, (name, st)) in rows.iter().enumerate() {
                     // The submenu's rows: hot and picked by its own keys, not counted among the menu's.
                     let hot = k.in_sub && k.sub_hot == Some(i);
@@ -6300,7 +6374,7 @@ mod menu_tests {
     fn a_press_in_the_rename_field_over_the_panel_edge_starts_no_panel_drag() {
         crate::dpi::set(96);
         let mut h = Harness::new();
-        h.app.panel_w = Some(crate::lanesize::PANEL_DRAG_MIN);
+        h.app.active_doc_mut().unwrap().panel_w = Some(crate::lanesize::PANEL_DRAG_MIN);
         h.frame(vec![]);
         h.frame(vec![]);
         h.app.rename_edit = Some((0, h.doc().osc.analog[0].id.clone()));
@@ -6785,6 +6859,34 @@ mod menu_tests {
         h.frame(vec![]);
         assert_eq!((level(&h), area(&h)), (ChanKey::Computed(0), (ChanKey::Analog(2), ChanKey::Computed(0))), "on Y again");
         assert!(!h.doc().settings_print().is_empty());
+    }
+
+    /// #414: a level / area comment an undo dropped with its formula channel comes back, as it was and in its place,
+    /// when the redo brings the channel back; again on a second undo / redo.
+    #[test]
+    fn redo_brings_back_the_comments_an_undo_dropped_with_their_channel() {
+        use crate::comments::{Comment, CommentKind};
+        let mut h = Harness::new();
+        h.app.append_computed(&[("Y".into(), "Ua*3".into())]).unwrap();
+        h.app.snapshot_undo();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let d = h.app.active_doc_mut().unwrap();
+        let mut level = Comment::new(CommentKind::Level { chan: ChanKey::Computed(1), value: 0.5, from: 1, to: 2 });
+        level.text = "on X".into();
+        d.comments.push(level);
+        d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(0), value: 0.5, from: 5, to: 6 }));
+        d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(0), chan_to: ChanKey::Computed(1), from: 3, to: 4 }));
+        d.comments.push(Comment::new(CommentKind::Moment { pos: 7 }));
+        let all = d.comments.clone();
+        for round in 0..2 {
+            h.app.undo();
+            h.frame(vec![]);
+            assert!(matches!(h.doc().comments[..], [Comment { kind: CommentKind::Level { chan: ChanKey::Computed(0), .. }, .. }, Comment { kind: CommentKind::Moment { .. }, .. }]), "round {round}: {:?}", h.doc().comments);
+            h.app.redo();
+            h.frame(vec![]);
+            assert_eq!(h.doc().comments, all, "round {round}: back as they were");
+            assert!(!h.doc().settings_print().is_empty());
+        }
     }
 
     /// #405: a formula deletion leaves the visors on record channels alone, also where two record channels share a
@@ -7667,6 +7769,150 @@ ASCII
         }
     }
 
+    /// #401: the oscillogram scroll bar's menu belongs to its document: switched to the group's other record with
+    /// the menu open, the other record's bar shows none, and the first one's does not come back on the way back.
+    #[test]
+    fn the_scroll_bar_menu_stays_with_its_document() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        h.app.dispatch(Command::Demo);
+        assert_eq!(h.app.docs.len(), 2);
+        let at = Pos2::new(600.0, SCREEN.y - 8.0 - HSCROLL_H / 2.0);
+        for doc in [0usize, 1] {
+            h.app.active = Some(doc);
+            h.frame(vec![]);
+            for _ in 0..3 {
+                h.wheel(at, 1.0, egui::Modifiers::CTRL);
+            }
+        }
+        h.app.active = Some(0);
+        h.frame(vec![]);
+        let shown = |h: &Harness| {
+            let names = scroll_menu_names(true);
+            let text: Vec<String> = h.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
+            names.iter().all(|n| text.contains(n))
+        };
+        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+        h.frame(vec![egui::Event::PointerMoved(at)]);
+        h.frame(vec![ev(true)]);
+        h.frame(vec![ev(false)]);
+        h.frame(vec![]);
+        assert!(shown(&h), "the menu is open on the first record");
+        h.app.active = Some(1);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert!(!shown(&h), "the other record's bar has no menu");
+        h.app.active = Some(0);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert!(!shown(&h), "and the first one's does not come back");
+    }
+
+    /// #396: a drag whose document is gone (closed mid-drag) ends at the release, not before, and is never applied: the
+    /// record that stays open is unchanged by the zoom rectangle, visor, comment and pasted-lane drags, and nothing is
+    /// left waiting.
+    #[test]
+    fn a_drag_whose_document_was_closed_ends_at_the_release() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let gone = 987_654_321u64;
+        assert!(h.app.docs.iter().all(|d| d.serial != gone));
+        let at = Pos2::new(600.0, h.row(0).y);
+        let press = egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() };
+        let release = egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() };
+        h.app.active_doc_mut().unwrap().comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Moment { pos: 30 }));
+        let y0 = h.row(0).y;
+        let state = |h: &Harness| {
+            let d = h.doc();
+            format!("{:?} {} {} {:?} {:?} {:?} {} {:?}", d.chans.iter().map(|c| c.window).collect::<Vec<_>>(), d.main_cursor, d.aux_cursor, d.v_shown, d.hviz, d.comments.iter().map(|c| format!("{:?}", c.kind)).collect::<Vec<_>>(), d.merge_offset, d.comment_hot)
+        };
+        let drag_state = |h: &mut Harness| {
+            h.app.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone, before: h.doc().lane_view_state() });
+            h.app.panel_resize = Some(crate::lanesize::PanelResize { start_x: 0.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone, before: None });
+            h.app.rect_zoom = RectZoom::Dragging { chan: 0, x: 400.0, y0: y0 - 20.0, y1: y0 + 20.0 };
+            h.app.vizir_drag = Some(VizDrag::V(0));
+            h.app.comment_drag = Some((0, 0));
+            h.app.merge_drag = Some((at.x, 0.0));
+            h.app.drag_doc = Some(gone);
+        };
+        // Held: the drag waits (no other view ends it while the button is down).
+        h.frame(vec![egui::Event::PointerMoved(at), press]);
+        let before = state(&h);
+        drag_state(&mut h);
+        h.frame(vec![egui::Event::PointerMoved(at + Vec2::new(0.0, 4.0))]);
+        assert!(h.app.lane_resize.is_some() && h.app.panel_resize.is_some(), "held: still under way");
+        h.frame(vec![egui::Event::PointerMoved(at + Vec2::new(60.0, 4.0))]);
+        assert_eq!(state(&h), before, "held: nothing applied to the open record");
+        h.frame(vec![release]);
+        h.frame(vec![]);
+        assert_eq!(state(&h), before, "released: the closed record's drags are not applied to the open one");
+        assert!(h.app.vizir_drag.is_none() && h.app.comment_drag.is_none() && h.app.merge_drag.is_none(), "every drag ended");
+        assert!(h.app.lane_resize.is_none(), "the lane grip ended at the release");
+        assert!(h.app.panel_resize.is_none(), "the panel grip ended at the release");
+        assert!(h.doc().undo.is_empty(), "the closed record's grip drags left no undo step in the open one");
+        assert_eq!(h.app.rect_zoom, RectZoom::Off, "the zoom rectangle ended at the release");
+        assert!(!h.app.view_drag_under_way());
+    }
+
+    /// #386: a view so narrow that the name is cut to nothing still gives the full name as a tooltip over the name
+    /// row (there is no text left to hover).
+    #[test]
+    fn a_name_cut_to_nothing_has_its_tooltip_over_its_row() {
+        crate::dpi::set(96);
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let screen = Vec2::new(150.0, 600.0);
+        let mut t = 0.0;
+        let mut frame = |app: &mut App, events: Vec<egui::Event>| {
+            t += 0.05;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)), time: Some(t), events, ..Default::default() };
+            ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.lanes_ui(ui));
+            })
+            .shapes
+        };
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![]);
+        let d = app.active_doc().unwrap();
+        let rows = lane_layout(d, app.y_analog);
+        let name = lane_stats(d, &rows[0].key, d.main_cursor).0;
+        let unit_w = crate::laneheader::lane_unit_chars(d, &rows[0], d.main_cursor);
+        let panel = crate::laneheader::panel_width_set(d, app.view_width, d.panel_w);
+        let shown = crate::laneheader::shown_name(&ctx, d, rows[0].key, false, &name, panel, unit_w, d.main_cursor);
+        assert!(shown.0.is_empty() && shown.1, "the name is cut to nothing in a {panel} px panel: {shown:?}");
+        let m = crate::laneheader::metrics();
+        let texts = |shapes: &[egui::epaint::ClippedShape]| -> Vec<String> { shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect() };
+        // Anywhere along the name row inside the panel, not only at the (empty) name's own spot.
+        for x in [2.0, m.pad_x + 4.0, panel / 2.0, panel - 3.0] {
+            let at = Pos2::new(8.0 + x, 8.0 + m.top + m.row / 2.0);
+            frame(&mut app, vec![egui::Event::PointerMoved(Pos2::new(140.0, 580.0))]);
+            frame(&mut app, vec![egui::Event::PointerMoved(at)]);
+            let shapes = frame(&mut app, vec![egui::Event::PointerMoved(at)]);
+            assert!(texts(&shapes).contains(&name), "x {x}: the full name {name:?} is in a tooltip: {:?}", texts(&shapes));
+        }
+        // Just below it (one pixel past the name row's bottom, in the same lane, over the name column).
+        let off = Pos2::new(8.0 + m.pad_x + 1.0, 8.0 + m.top + m.row + 1.0);
+        frame(&mut app, vec![egui::Event::PointerMoved(off)]);
+        let shapes = frame(&mut app, vec![egui::Event::PointerMoved(off)]);
+        assert!(!texts(&shapes).contains(&name), "no name tooltip off the name row");
+    }
+
+    /// #386: the row-wide hover of an empty name stops at the row's bottom edge and the panel's edges.
+    #[test]
+    fn the_empty_names_hover_row_is_exactly_the_name_row() {
+        let empty = Rect::from_min_size(Pos2::new(12.0, 15.0), Vec2::new(0.0, 18.0));
+        assert!(on_name_row(empty, Pos2::new(40.0, 15.0), 8.0, 282.0));
+        assert!(on_name_row(empty, Pos2::new(40.0, 32.9), 8.0, 282.0));
+        assert!(!on_name_row(empty, Pos2::new(40.0, 33.0), 8.0, 282.0), "the row's bottom edge");
+        assert!(!on_name_row(empty, Pos2::new(40.0, 14.9), 8.0, 282.0), "above the row");
+        assert!(!on_name_row(empty, Pos2::new(7.9, 20.0), 8.0, 282.0), "left of the panel");
+        assert!(!on_name_row(empty, Pos2::new(282.0, 20.0), 8.0, 282.0), "right of the panel");
+        let text = Rect::from_min_size(Pos2::new(12.0, 15.0), Vec2::new(18.0, 18.0));
+        assert!(!on_name_row(text, Pos2::new(100.0, 20.0), 8.0, 282.0), "a name with text keeps its own rectangle");
+    }
+
     // ---- vector mode (#263, design U3) ----
 
     /// What `draw_series` / `sample_mark` paint, as egui's shapes, on a bare context at `ppp` pixels a point.
@@ -8503,12 +8749,12 @@ ASCII
         for dx in [-1.0f32, 0.0] {
             let mut h = Harness::new();
             let auto = h.app.view_left;
-            h.app.panel_w = Some(auto + 40.0);
+            h.app.active_doc_mut().unwrap().panel_w = Some(auto + 40.0);
             h.frame(vec![]);
             let at = Pos2::new(8.0 + h.app.view_left + dx, 120.0);
             h.button(at, egui::PointerButton::Primary);
             h.button(at, egui::PointerButton::Primary);
-            assert_eq!(h.app.panel_w, None, "dx {dx}");
+            assert_eq!(h.doc().panel_w, None, "dx {dx}");
             assert!(!h.doc().v_shown[0], "dx {dx}");
         }
     }
@@ -8616,7 +8862,7 @@ ASCII
         hold(&mut h, from, from + Vec2::new(60.0, 0.0));
         assert_eq!(h.app.view_left, auto + 60.0, "live");
         release(&mut h, from + Vec2::new(60.0, 0.0));
-        assert_eq!(h.app.panel_w, Some(auto + 60.0));
+        assert_eq!(h.doc().panel_w, Some(auto + 60.0));
         // The cap: 40 % of the view.
         let from = Pos2::new(edge(&h) - 1.0, 120.0);
         hold(&mut h, from, from + Vec2::new(4000.0, 0.0));
@@ -8627,12 +8873,12 @@ ASCII
         let from = Pos2::new(edge(&h) - 1.0, 120.0);
         hold(&mut h, from, from + Vec2::new(-4000.0, 0.0));
         release(&mut h, from + Vec2::new(-4000.0, 0.0));
-        assert_eq!(h.app.panel_w, Some(crate::lanesize::PANEL_DRAG_MIN));
+        assert_eq!(h.doc().panel_w, Some(crate::lanesize::PANEL_DRAG_MIN));
         // A double click on the edge: automatic again.
         let at = Pos2::new(edge(&h) - 1.0, 120.0);
         h.button(at, egui::PointerButton::Primary);
         h.button(at, egui::PointerButton::Primary);
-        assert_eq!(h.app.panel_w, None);
+        assert_eq!(h.doc().panel_w, None);
         assert_eq!(h.app.view_left, auto);
     }
 
@@ -8650,7 +8896,217 @@ ASCII
         let from = Pos2::new(left, 120.0);
         hold(&mut h, from, from + Vec2::new(40.0, 0.0));
         release(&mut h, from + Vec2::new(40.0, 0.0));
-        assert_eq!(h.app.panel_w, None, "the visor was grabbed, not the edge");
+        assert_eq!(h.doc().panel_w, None, "the visor was grabbed, not the edge");
+    }
+
+    // ---- #394: the grips' changes are undo steps ----
+
+    fn factors(h: &Harness) -> Vec<(Option<f32>, Option<i32>)> {
+        h.doc().chans.iter().map(|c| (c.height, c.order)).collect()
+    }
+
+    /// #394: a height drag on one of several selected lanes is one undo step for all of them; undo gives every lane its
+    /// factor back, redo the dragged one; a still click makes no step.
+    #[test]
+    fn a_height_drag_is_one_undo_step_for_every_selected_lane() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        {
+            let d = h.app.active_doc_mut().unwrap();
+            d.chans[0].height = Some(1.3);
+            d.chans[1].height = Some(0.9);
+            d.selection = [Lane::Analog(0), Lane::Analog(1)].into_iter().collect();
+        }
+        h.frame(vec![]);
+        let before = factors(&h);
+        let from = Pos2::new(60.0, border_y(&h, 0) - 1.0);
+        hold(&mut h, from, from + Vec2::new(0.0, 30.0));
+        release(&mut h, from + Vec2::new(0.0, 30.0));
+        let dragged = factors(&h);
+        assert!(dragged[0].0.is_some_and(|f| f > 1.3) && dragged[1].0 == dragged[0].0, "both selected lanes took the height");
+        assert_eq!(h.doc().undo.len(), 1, "one step for the whole drag and both lanes");
+        h.app.undo();
+        assert_eq!(factors(&h), before);
+        h.app.redo();
+        assert_eq!(factors(&h), dragged);
+        // A still click on the border is no step.
+        let at = Pos2::new(60.0, border_y(&h, 0) - 1.0);
+        h.button(at, egui::PointerButton::Primary);
+        assert_eq!((h.doc().undo.len(), h.doc().redo.len()), (1, 0));
+    }
+
+    /// #394: a double click on a border (the selected lanes back to the global height) is one undo step.
+    #[test]
+    fn a_double_click_reset_of_the_lane_heights_is_one_undo_step() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        {
+            let d = h.app.active_doc_mut().unwrap();
+            d.chans[0].height = Some(1.3);
+            d.chans[1].height = Some(0.9);
+            d.selection = [Lane::Analog(0), Lane::Analog(1)].into_iter().collect();
+        }
+        h.frame(vec![]);
+        let before = factors(&h);
+        let at = Pos2::new(60.0, border_y(&h, 0) - 1.0);
+        h.button(at, egui::PointerButton::Primary);
+        h.button(at, egui::PointerButton::Primary);
+        assert_eq!((h.doc().chans[0].height, h.doc().chans[1].height), (None, None));
+        assert_eq!(h.doc().undo.len(), 1);
+        h.app.undo();
+        assert_eq!(factors(&h), before);
+        h.app.redo();
+        assert_eq!((h.doc().chans[0].height, h.doc().chans[1].height), (None, None));
+    }
+
+    /// #394: a panel-width drag and the double click that resets the width are one undo step each.
+    #[test]
+    fn the_panel_width_drag_and_reset_are_undo_steps() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let auto = h.app.view_left;
+        let edge = |h: &Harness| Pos2::new(8.0 + h.app.view_left - 1.0, 120.0);
+        let from = edge(&h);
+        hold(&mut h, from, from + Vec2::new(60.0, 0.0));
+        release(&mut h, from + Vec2::new(60.0, 0.0));
+        assert_eq!(h.doc().panel_w, Some(auto + 60.0));
+        assert_eq!(h.doc().undo.len(), 1, "one step for the whole drag");
+        idle(&mut h, 0.5);
+        let at = edge(&h);
+        h.button(at, egui::PointerButton::Primary);
+        h.button(at, egui::PointerButton::Primary);
+        assert_eq!((h.doc().panel_w, h.doc().undo.len()), (None, 2));
+        h.app.undo();
+        assert_eq!(h.doc().panel_w, Some(auto + 60.0));
+        h.app.undo();
+        assert_eq!(h.doc().panel_w, None);
+        h.frame(vec![]);
+        assert_eq!(h.app.view_left, auto);
+        h.app.redo();
+        assert_eq!(h.doc().panel_w, Some(auto + 60.0));
+        h.app.redo();
+        assert_eq!(h.doc().panel_w, None);
+        assert!(h.doc().redo.is_empty());
+    }
+
+    /// #394: a lane dragged to another place is one undo step; undo puts the lanes back in their order, redo moves it
+    /// again.
+    #[test]
+    fn a_lane_move_is_one_undo_step() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let before = analog_keys(&h);
+        let tops: Vec<f32> = (0..before.len()).map(|li| border_y(&h, li) - lane_layout(h.doc(), h.app.y_analog)[li].h).collect();
+        let target = Pos2::new(60.0, tops[2] + 4.0);
+        drag_row_to(&mut h, 0, target);
+        h.frame(vec![ev_button(target, false)]);
+        h.frame(vec![]);
+        let moved = analog_keys(&h);
+        assert_ne!(moved, before);
+        assert_eq!(h.doc().undo.len(), 1);
+        h.app.undo();
+        assert_eq!(analog_keys(&h), before);
+        h.app.redo();
+        assert_eq!(analog_keys(&h), moved);
+    }
+
+    /// #394 (review): Undo / Redo do nothing while a grip is pressed: the drag's step is the change from its press to its
+    /// release, and a step undone in between would join it.
+    #[test]
+    fn undo_and_redo_wait_for_a_grip_drag_to_end() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let serial = h.doc().serial;
+        let y = h.app.y_analog;
+        h.app.lane_step(serial, |d| d.set_lane_heights(&[vec![Lane::Analog(1)]], 140.0, y));
+        let one = h.doc().chans[1].height;
+        h.frame(vec![]);
+        let from = Pos2::new(60.0, border_y(&h, 0) - 1.0);
+        hold(&mut h, from, from + Vec2::new(0.0, 30.0));
+        h.app.dispatch(Command::Undo);
+        assert_eq!((h.doc().chans[1].height, h.doc().undo.len()), (one, 1), "no undo during the height drag");
+        release(&mut h, from + Vec2::new(0.0, 30.0));
+        let zero = h.doc().chans[0].height;
+        assert!(zero.is_some() && h.doc().undo.len() == 2);
+        h.app.undo();
+        assert_eq!((h.doc().chans[0].height, h.doc().chans[1].height), (None, one), "the drag's step holds lane 0 only");
+        // The panel edge the same way, with a redo pending.
+        let edge = Pos2::new(8.0 + h.app.view_left - 1.0, 120.0);
+        idle(&mut h, 0.5);
+        hold(&mut h, edge, edge + Vec2::new(40.0, 0.0));
+        h.app.dispatch(Command::Redo);
+        assert_eq!(h.doc().chans[0].height, None, "no redo during the panel drag");
+        release(&mut h, edge + Vec2::new(40.0, 0.0));
+        assert!(h.doc().panel_w.is_some() && h.doc().redo.is_empty());
+        h.app.undo();
+        assert_eq!((h.doc().panel_w, h.doc().chans[1].height), (None, one));
+    }
+
+    /// #405 (review): a horizontal visor on a channel renamed after the last record step stays on that channel through
+    /// the undo that takes the name back and the redo that gives it again (was: "never placed").
+    #[test]
+    fn a_horizontal_visor_follows_its_channel_across_a_rename_and_an_undo() {
+        let mut h = Harness::new();
+        h.app.snapshot_undo();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let d = h.app.active_doc_mut().unwrap();
+        d.osc.analog[2].id = "Renamed".into();
+        let visor = crate::app::HVizir { shown: true, chan: Some(ChanKey::Analog(2)), value: 1.0 };
+        d.hviz[0] = visor;
+        h.app.undo();
+        h.frame(vec![]);
+        assert_eq!(h.doc().hviz[0], visor, "the undo took the name back, the visor stays on channel 2");
+        h.app.redo();
+        h.frame(vec![]);
+        assert_eq!((h.doc().osc.analog[2].id.as_str(), h.doc().hviz[0]), ("Renamed", visor));
+    }
+
+    /// #414 (review): a level comment on a channel renamed after the last record step stays on that channel through the
+    /// undo that takes the name back and the redo that gives it again (was: dropped, its name found no channel).
+    #[test]
+    fn a_comment_follows_its_channel_across_a_rename_and_an_undo() {
+        use crate::comments::{Comment, CommentKind};
+        let mut h = Harness::new();
+        h.app.snapshot_undo();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let old = h.doc().osc.analog[2].id.clone();
+        let d = h.app.active_doc_mut().unwrap();
+        d.osc.analog[2].id = "Renamed".into();
+        d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(2), value: 0.5, from: 1, to: 2 }));
+        d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(2), chan_to: ChanKey::Analog(0), from: 3, to: 4 }));
+        let all = d.comments.clone();
+        h.app.undo();
+        h.frame(vec![]);
+        assert_eq!(h.doc().osc.analog[2].id, old, "the undo took the name back");
+        assert_eq!(h.doc().comments, all, "both comments stay on channel 2");
+        h.app.redo();
+        h.frame(vec![]);
+        assert_eq!(h.doc().osc.analog[2].id, "Renamed");
+        assert_eq!(h.doc().comments, all);
+    }
+
+    /// #394: an undo of a lane step gives back only the lanes that step changed: a height set outside the history
+    /// since (here directly, as a `.set` load does) stays, and an undo of a record step leaves the lanes alone.
+    #[test]
+    fn a_lane_steps_undo_touches_only_its_own_lanes() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let from = Pos2::new(60.0, border_y(&h, 0) - 1.0);
+        hold(&mut h, from, from + Vec2::new(0.0, 30.0));
+        release(&mut h, from + Vec2::new(0.0, 30.0));
+        let dragged = h.doc().chans[0].height;
+        assert!(dragged.is_some());
+        h.app.snapshot_undo();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        h.app.active_doc_mut().unwrap().chans[2].height = Some(1.5);
+        h.app.undo();
+        assert!(h.doc().computed.is_empty(), "the record step is undone");
+        assert_eq!((h.doc().chans[0].height, h.doc().chans[2].height), (dragged, Some(1.5)), "the lanes keep their heights");
+        h.app.undo();
+        assert_eq!((h.doc().chans[0].height, h.doc().chans[2].height), (None, Some(1.5)), "the drag is undone, the other lane stays");
+        h.app.redo();
+        h.app.redo();
+        assert_eq!((h.doc().chans[0].height, h.doc().chans[2].height, h.doc().computed.len()), (dragged, Some(1.5), 1));
     }
 
     /// Press on stats row `from` (selecting its lane), move to `to` and release there.
@@ -8788,7 +9244,7 @@ ASCII
         // The panel's edge: the automatic width stays; the header press selects the lane at that height.
         let at = Pos2::new(8.0 + h.app.view_left - 1.0, h.row(1).y);
         click(&mut h, at);
-        assert_eq!(h.app.panel_w, None);
+        assert_eq!(h.doc().panel_w, None);
         assert_eq!(h.doc().selection, [Lane::Analog(1)].into_iter().collect());
         assert!(!h.doc().set.modified && heights(&h) == before);
         // A still click on the border in the plot does nothing: the resize cursor was showing, so no visor is placed.
@@ -9078,7 +9534,7 @@ ASCII
         for dx in [-1.0f32, 0.0] {
             let mut h = Harness::new();
             let auto = h.app.view_left;
-            h.app.panel_w = Some(auto + 40.0);
+            h.app.active_doc_mut().unwrap().panel_w = Some(auto + 40.0);
             h.frame(vec![]);
             let at = Pos2::new(8.0 + h.app.view_left + dx, 120.0);
             h.frame(vec![egui::Event::PointerMoved(at), ev_button(at, true)]);
@@ -9091,7 +9547,7 @@ ASCII
             }
             h.frame(vec![]);
             h.button(at, egui::PointerButton::Primary);
-            assert_eq!(h.app.panel_w, None, "dx {dx}");
+            assert_eq!(h.doc().panel_w, None, "dx {dx}");
         }
     }
 

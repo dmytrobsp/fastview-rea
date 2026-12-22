@@ -352,7 +352,7 @@ impl App {
     pub fn osc_plan(&self, di: usize, dev: &Device, setup: &PageSetup) -> OscPlan {
         // A page is laid out at the display scale 100 %, whatever the screen's, and at the screen's channel-area scale,
         // panel width and lane heights unless «Print at 100 %» is on (#395).
-        let (zoom, panel_w, lane_factors) = if setup.at_100 { (1.0, None, false) } else { (self.area_zoom, self.panel_w, true) };
+        let (zoom, panel_w, lane_factors) = if setup.at_100 { (1.0, None, false) } else { (self.area_zoom, self.docs[di].panel_w, true) };
         crate::dpi::with_dpi_zoom(96, zoom, || self.osc_plan_100(di, dev, setup, OscPlan { client_w: 0.0, page_h: 0.0, pages: 0, zoom, panel_w, lane_factors }))
     }
 
@@ -2058,9 +2058,9 @@ mod dump {
             let mut app = App::new();
             app.dispatch(Command::Demo);
             if drag {
-                app.panel_w = Some(crate::lanesize::PANEL_DRAG_MIN);
-                app.panel_resize = Some(crate::lanesize::PanelResize { start_x: 10.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: 1 });
-                app.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![vec![crate::app::ChanKey::Analog(0)]], start_y: 5.0, start_h: 90.0, min_h: 58.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: 1 });
+                app.docs[0].panel_w = Some(crate::lanesize::PANEL_DRAG_MIN);
+                app.panel_resize = Some(crate::lanesize::PanelResize { start_x: 10.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: 1, before: None });
+                app.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![vec![crate::app::ChanKey::Analog(0)]], start_y: 5.0, start_h: 90.0, min_h: 58.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: 1, before: app.docs[0].lane_view_state() });
             }
             let setup = PageSetup { at_100: true, ..PageSetup::default() };
             let job = app.print_job(0, Device::sheet(&setup, 96.0), setup);
@@ -3007,7 +3007,7 @@ mod dump {
         let on = PageSetup { at_100: true, ..PageSetup::default() };
         let at = |panel: Option<f32>, factor: Option<f32>, setup: PageSetup| {
             let mut app = drawn_at(96, 1.0, screen, Some(1.0));
-            app.panel_w = panel;
+            app.docs[0].panel_w = panel;
             app.docs[0].set_height_factor(crate::app::ChanKey::Analog(0), factor);
             osc_page(&app, setup)
         };

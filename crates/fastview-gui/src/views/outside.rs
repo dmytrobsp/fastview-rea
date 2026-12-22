@@ -41,6 +41,9 @@ pub enum Ev {
     /// Its title bar dragged onto a marker over the main window: the group docks by that drop on that docked group
     /// (beside it, into it) or on a frame edge.
     Dock(Drop, Option<PaneId>),
+    /// Pressed while disabled with our own dialog up and CASTOR already in front (#433): the dialog's caption calls
+    /// for attention ([`crate::dialogs::call_attention`]).
+    Attention,
 }
 
 impl Ev {
@@ -60,8 +63,15 @@ pub mod msg {
     pub const WM_THEMECHANGED: u32 = 0x031A;
     pub const WM_NCDESTROY: u32 = 0x0082;
     pub const WM_NCLBUTTONDBLCLK: u32 = 0x00A3;
+    pub const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+    pub const WM_SETCURSOR: u32 = 0x0020;
     /// `WM_NCLBUTTONDBLCLK`'s hit-test code for the title bar.
     pub const HTCAPTION: usize = 2;
+    /// `WM_SETCURSOR`'s hit-test code (lParam's low word) over a disabled window.
+    pub const HTERROR: i16 = -2;
+    /// The mouse messages (`WM_SETCURSOR`'s lParam high word) of a button going down: left, right, middle and X, in
+    /// the client and on the frame.
+    pub const BUTTON_DOWNS: [u16; 8] = [0x0201, 0x0204, 0x0207, 0x020B, 0x00A1, 0x00A4, 0x00A7, 0x00AB];
 }
 
 /// What the subclass does with a message of an outside window.
@@ -77,18 +87,54 @@ pub struct Reaction {
     /// The system's theme or settings changed (winit gives the window the theme's title bar again): the title bar
     /// is made light again after the window's own handling ([`TITLE_BAR`]).
     pub restyle: bool,
+    /// A button pressed on the window while it is disabled (a dialog is up, decision 10): the dialog comes forward
+    /// ([`dialog_forward`], #433). The window's own handling still runs (the system's beep).
+    pub forward: bool,
+    /// The primary button pressed on the title bar of a window that is not maximised: the system's move loop may
+    /// start, and Windows' snap is left out of it while the main window touches a screen edge ([`snap_off`], #432).
+    pub title_press: bool,
 }
+
+/// How the dialog that disabled the outside windows comes forward on a click on one of them (#433), as Windows
+/// brings forward the dialog of a disabled window that owns it: `foreground` the dialog's window (the main window's
+/// last active popup: a system dialog it owns, or the main window itself with a dialog of ours in it) already has
+/// the foreground, the main window is `minimised` or not, the dialog is `ours` (drawn in the main window) or a system
+/// one. Not in front (or minimised): it is restored and activated; in front: a system dialog's title bar flashes,
+/// our dialog's caption calls for attention (the main window has no system title bar to flash).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forward {
+    Activate,
+    Flash,
+    Attention,
+}
+
+pub fn dialog_forward(foreground: bool, minimised: bool, ours: bool) -> Forward {
+    match (foreground && !minimised, ours) {
+        (false, _) => Forward::Activate,
+        (true, false) => Forward::Flash,
+        (true, true) => Forward::Attention,
+    }
+}
+
+/// The flash of [`Forward::Flash`] and of our dialog's [`Forward::Attention`]: how many times the title bar
+/// flashes, and how fast (ms per flash).
+pub const FLASH: (u32, u32) = (4, 70);
 
 /// The outside window's title bar, white whatever the Windows theme (#423): DWM's attributes set on it, by number
 /// and value — DWMWA_USE_IMMERSIVE_DARK_MODE off (Windows 10 20H1 on) and DWMWA_CAPTION_COLOR white (Windows 11; a
 /// COLORREF). A system without one refuses it, harmlessly.
 pub const TITLE_BAR: [(u32, u32); 2] = [(20, 0), (35, 0x00FF_FFFF)];
 
-/// The subclass's reading of message `m` with `wparam`, the window being maximised (`zoomed`) or not. The
-/// activation is not passed on: the main window's caption is drawn inactive while an outside window has the focus,
-/// as Windows draws it (#423, replacing decision 5).
-pub fn react(m: u32, wparam: usize, zoomed: bool) -> Reaction {
+/// The subclass's reading of message `m` with `wparam` and `lparam`, the window being maximised (`zoomed`) or not.
+/// The activation is not passed on: the main window's caption is drawn inactive while an outside window has the
+/// focus, as Windows draws it (#423, replacing decision 5).
+pub fn react(m: u32, wparam: usize, lparam: isize, zoomed: bool) -> Reaction {
     match m {
+        // A press on the disabled window (#433): the system's hit test says HTERROR, the mouse message a button down.
+        msg::WM_SETCURSOR if lparam as u16 as i16 == msg::HTERROR && msg::BUTTON_DOWNS.contains(&((lparam as usize >> 16) as u16)) => Reaction { forward: true, ..Reaction::default() },
+        // A press on the title bar starts the system's move loop (#432); a maximised window's is the system's own
+        // (a drag restores it).
+        msg::WM_NCLBUTTONDOWN if wparam == msg::HTCAPTION && !zoomed => Reaction { title_press: true, ..Reaction::default() },
         // A maximised window's title bar double click is the system's: it restores the window (#423).
         msg::WM_NCLBUTTONDBLCLK if wparam == msg::HTCAPTION && !zoomed => Reaction { event: Some(Ev::DockBack), swallow: true, ..Reaction::default() },
         // The ✕, Alt+F4 and the system menu's Close all arrive as WM_CLOSE.
@@ -418,6 +464,28 @@ pub fn visible_rect(outer: Option<egui::Rect>, client: Option<egui::Rect>) -> Op
 /// How long the button must have seemed up (or the capture or the focus lost) before a drag ends without its
 /// release: the release itself may still be on its way to the main window.
 pub const DRAG_LOST_S: f64 = 0.25;
+
+/// How far from a monitor's left, right or top edge (pixels at 100 %, grown with the main window's display scale) the
+/// main window's client edge counts as touching it (#432): Windows 11 shows its edge snap preview once the pointer is
+/// within about 72 px of the edge and keeps it until the pointer is back beyond about 120 px (measured on a clone,
+/// Windows 11 24H2 at 100 %); the edge markers lie up to 44 px inside the client. 150 px leaves a margin over both.
+pub const SNAP_MARGIN: f32 = 150.0;
+
+/// Whether Windows' snap is left out of an outside window's drag starting now (#432): while the main window touches
+/// a screen edge its edge markers lie in Windows' snap zone, and both previews would show at once. The main window
+/// touches one when it is maximised, or when its client (`client`, screen pixels) has its left, right or top edge
+/// within [`SNAP_MARGIN`] × `scale` of the same edge of the monitor at that edge (`monitor_at` the middle of the
+/// edge: a main window across two monitors is judged at each edge by the monitor there; screen pixels; the foot has
+/// no snap zone). A minimised main window shows no markers: snap stays. Windows decides whether a drag snaps when
+/// the move loop starts, so this holds for the whole drag, on whichever monitor it goes; Win+arrows snap as always.
+pub fn snap_off(client: egui::Rect, monitor_at: impl Fn(egui::Pos2) -> egui::Rect, maximised: bool, minimised: bool, scale: f32) -> bool {
+    if minimised {
+        return false;
+    }
+    let m = SNAP_MARGIN * scale;
+    let (left, right, top) = (monitor_at(client.left_center()), monitor_at(client.right_center()), monitor_at(client.center_top()));
+    maximised || (client.left() - left.left()).abs() < m || (right.right() - client.right()).abs() < m || (client.top() - top.top()).abs() < m
+}
 
 /// A caption drag (or a tab pulled out) whose pointer `p` (main window's points) has left the main window's client
 /// `screen` goes outside — never from a maximised main window, which a drag cannot leave (decision 21).
@@ -968,6 +1036,11 @@ impl App {
         evs.extend(win::take_events().into_iter().filter_map(|(t, ev)| self.outside.head_of(t).map(|h| (h, ev))));
         for (head, ev) in evs {
             win::log(&format!("event {head:?} {ev:?} modal={}", self.modal_up));
+            // The only event meant for while a dialog is up (#433).
+            if ev == Ev::Attention {
+                crate::dialogs::call_attention(ctx);
+                continue;
+            }
             if self.modal_up || !self.docks.ids().any(|u| u == head) || self.docks[head].place != Place::Outside {
                 continue;
             }
@@ -992,6 +1065,7 @@ impl App {
                     }
                     ctx.request_repaint();
                 }
+                Ev::Attention => {}
             }
         }
     }
@@ -1346,6 +1420,12 @@ pub fn dialog_owner(active: isize) -> isize {
     win::dialog_owner(active)
 }
 
+/// The outside window that viewport `vp` draws (its handle), if it is one (a popup menu's work area, #436).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn viewport_window(vp: egui::ViewportId) -> Option<isize> {
+    win::viewport_window(vp)
+}
+
 #[cfg(windows)]
 mod win {
     //! The Win32 side: finding an outside window (a full window, not owned by the main one, #423), its title bar,
@@ -1589,6 +1669,10 @@ mod win {
         } else {
             active
         }
+    }
+
+    pub fn viewport_window(vp: egui::ViewportId) -> Option<isize> {
+        WINS.with(|w| w.borrow().iter().find(|(t, _)| super::viewport_id(*t) == vp).map(|(_, h)| *h))
     }
 
     pub fn take_events() -> Vec<(u64, Ev)> {
@@ -1911,6 +1995,107 @@ mod win {
         repaint_main();
     }
 
+    /// A press on outside window `hwnd` while it is disabled (#433): the dialog up in the main window comes forward
+    /// ([`super::dialog_forward`]) — the main window's last active popup (a system dialog it owns, else the main
+    /// window with our dialog in it), restored if minimised and activated; already in front, a system dialog's title
+    /// bar flashes and our dialog's caption calls for attention (in the main window's next pass).
+    fn dialog_forward(hwnd: HWND) {
+        let main = main();
+        // SAFETY: plain queries of our own windows.
+        if main.is_null() || unsafe { IsWindowEnabled(hwnd) } != 0 {
+            return;
+        }
+        // SAFETY: our own main window and the popup it owns (or itself); its show state, its place and the
+        // activation change, as a click on a disabled owner changes them.
+        unsafe {
+            let popup = wm::GetLastActivePopup(main);
+            let popup = if popup.is_null() { main } else { popup };
+            let minimised = wm::IsIconic(main) != 0;
+            match super::dialog_forward(wm::GetForegroundWindow() == popup, minimised, popup == main) {
+                super::Forward::Activate => {
+                    if minimised {
+                        wm::ShowWindow(main, wm::SW_RESTORE);
+                    }
+                    let ok = wm::SetForegroundWindow(popup) != 0;
+                    log(&format!("dialog forward: {} activated: {ok}", describe(popup as isize)));
+                }
+                super::Forward::Flash => {
+                    raise_main();
+                    let (count, ms) = super::FLASH;
+                    let fi = wm::FLASHWINFO { cbSize: std::mem::size_of::<wm::FLASHWINFO>() as u32, hwnd: popup, dwFlags: wm::FLASHW_CAPTION, uCount: count, dwTimeout: ms };
+                    wm::FlashWindowEx(&fi);
+                    log(&format!("dialog forward: {} flashed", describe(popup as isize)));
+                }
+                super::Forward::Attention => {
+                    raise_main();
+                    EVENTS.with(|e| e.borrow_mut().push((hwnd as isize, Ev::Attention)));
+                    repaint_main();
+                    log(&format!("dialog forward: {} our dialog calls for attention", describe(popup as isize)));
+                }
+            }
+        }
+    }
+
+    /// [`super::snap_off`] for the main window as it is now (its client and monitor in screen pixels, its scale).
+    fn snap_off_now() -> bool {
+        use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+        let main = main();
+        if main.is_null() {
+            return false;
+        }
+        // SAFETY: plain queries of our own main window into locals.
+        unsafe {
+            let mut c = windows_sys::Win32::Foundation::RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            wm::GetClientRect(main, &mut c);
+            let o = origin();
+            let client = egui::Rect::from_min_size(o, egui::vec2((c.right - c.left) as f32, (c.bottom - c.top) as f32));
+            // The monitor at a point of an edge (the nearest one); none known: nothing counts as near.
+            let monitor_at = |p: egui::Pos2| {
+                let mut mi: MONITORINFO = std::mem::zeroed();
+                mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                let at = windows_sys::Win32::Foundation::POINT { x: p.x.round() as i32, y: p.y.round() as i32 };
+                if GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mut mi) == 0 {
+                    return egui::Rect::EVERYTHING;
+                }
+                rect_of(&mi.rcMonitor)
+            };
+            let scale = windows_sys::Win32::UI::HiDpi::GetDpiForWindow(main).max(96) as f32 / 96.0;
+            super::snap_off(client, monitor_at, wm::IsZoomed(main) != 0, wm::IsIconic(main) != 0, scale)
+        }
+    }
+
+    /// Gives an outside window its maximise box back when dropped: after the move loop, however it ended (a drop,
+    /// Esc, a loop that never started), or never if the window went meanwhile.
+    struct MaxBoxBack(HWND);
+
+    impl Drop for MaxBoxBack {
+        fn drop(&mut self) {
+            // SAFETY: a style bit of our own window, if it still exists.
+            unsafe {
+                if wm::IsWindow(self.0) != 0 {
+                    let st = wm::GetWindowLongW(self.0, wm::GWL_STYLE) as u32;
+                    wm::SetWindowLongW(self.0, wm::GWL_STYLE, (st | wm::WS_MAXIMIZEBOX) as i32);
+                }
+            }
+        }
+    }
+
+    /// The title bar press `m` of outside window `hwnd` handled with its maximise box taken away (#432): Windows
+    /// starts the move loop without its snap (the box greys out meanwhile); the box comes back when the loop returns.
+    fn without_snap(hwnd: HWND, m: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        // SAFETY: a style bit of our own window; the press handled as it came (the move loop runs inside).
+        unsafe {
+            let st = wm::GetWindowLongW(hwnd, wm::GWL_STYLE) as u32;
+            if st & wm::WS_MAXIMIZEBOX == 0 {
+                return DefSubclassProc(hwnd, m, wparam, lparam);
+            }
+            log("a drag without Windows' snap: the main window touches a screen edge");
+            wm::SetWindowLongW(hwnd, wm::GWL_STYLE, (st & !wm::WS_MAXIMIZEBOX) as i32);
+            let _back = MaxBoxBack(hwnd);
+            DefSubclassProc(hwnd, m, wparam, lparam)
+        }
+    }
+
     unsafe extern "system" fn proc_(hwnd: HWND, m: u32, wparam: WPARAM, lparam: LPARAM, id: usize, _data: usize) -> LRESULT {
         match m {
             wm::WM_ENTERSIZEMOVE => move_loop(hwnd, super::MoveMsg::Enter(window_rect(hwnd))),
@@ -1928,13 +2113,19 @@ mod win {
             }
         }
         // SAFETY: a plain query of this window.
-        let r = react(m, wparam, unsafe { wm::IsZoomed(hwnd) } != 0);
+        let r = react(m, wparam, lparam, unsafe { wm::IsZoomed(hwnd) } != 0);
+        if r.forward {
+            dialog_forward(hwnd);
+        }
         if let Some(ev) = r.event {
             EVENTS.with(|e| e.borrow_mut().push((hwnd as isize, ev)));
             repaint_main();
         }
         if r.swallow {
             return 0;
+        }
+        if r.title_press && snap_off_now() {
+            return without_snap(hwnd, m, wparam, lparam);
         }
         if r.unhook {
             // A window gone during its own move loop takes its markers down.
@@ -2194,6 +2385,9 @@ mod win {
     pub fn dialog_owner(active: isize) -> isize {
         active
     }
+    pub fn viewport_window(_: egui::ViewportId) -> Option<isize> {
+        None
+    }
     pub fn take_events() -> Vec<(u64, Ev)> {
         Vec::new()
     }
@@ -2356,22 +2550,94 @@ mod tests {
     /// the window's own (#423: the main window's caption goes inactive, as Windows draws it).
     #[test]
     fn the_window_messages_the_program_reads() {
-        let r = react(msg::WM_NCLBUTTONDBLCLK, msg::HTCAPTION, false);
+        let r = react(msg::WM_NCLBUTTONDBLCLK, msg::HTCAPTION, 0, false);
         assert_eq!((r.event, r.swallow), (Some(Ev::DockBack), true));
-        assert_eq!(react(msg::WM_NCLBUTTONDBLCLK, msg::HTCAPTION, true), Reaction::default(), "maximised: the system restores it");
-        assert_eq!(react(msg::WM_NCLBUTTONDBLCLK, 1, false), Reaction::default(), "not on the title bar");
-        let r = react(msg::WM_CLOSE, 0, false);
+        assert_eq!(react(msg::WM_NCLBUTTONDBLCLK, msg::HTCAPTION, 0, true), Reaction::default(), "maximised: the system restores it");
+        assert_eq!(react(msg::WM_NCLBUTTONDBLCLK, 1, 0, false), Reaction::default(), "not on the title bar");
+        let r = react(msg::WM_CLOSE, 0, 0, false);
         assert_eq!((r.event, r.swallow), (Some(Ev::Close), true));
         // The title bar's activation message (0x0086), either way: nothing of ours, the main window is not told.
         for w in [0, 1] {
-            assert_eq!(react(0x0086, w, false), Reaction::default(), "the activation is the window's own");
+            assert_eq!(react(0x0086, w, 0, false), Reaction::default(), "the activation is the window's own");
         }
-        assert!(react(msg::WM_NCDESTROY, 0, false).unhook);
-        assert_eq!(react(0x0200, 0, false), Reaction::default(), "a mouse move");
+        assert!(react(msg::WM_NCDESTROY, 0, 0, false).unhook);
+        assert_eq!(react(0x0200, 0, 0, false), Reaction::default(), "a mouse move");
+        // #432: a press on a restored window's title bar may start the move loop; a maximised window's, or one
+        // elsewhere on the frame, does not concern us.
+        assert_eq!(react(msg::WM_NCLBUTTONDOWN, msg::HTCAPTION, 0, false), Reaction { title_press: true, ..Reaction::default() });
+        assert_eq!(react(msg::WM_NCLBUTTONDOWN, msg::HTCAPTION, 0, true), Reaction::default(), "maximised");
+        assert_eq!(react(msg::WM_NCLBUTTONDOWN, 10, 0, false), Reaction::default(), "the left sizing border");
         // #423: a theme or settings change makes the title bar light again, after the window's own handling.
         for m in [msg::WM_SETTINGCHANGE, msg::WM_THEMECHANGED] {
-            assert_eq!(react(m, 0, false), Reaction { restyle: true, ..Reaction::default() });
+            assert_eq!(react(m, 0, 0, false), Reaction { restyle: true, ..Reaction::default() });
         }
+    }
+
+    /// #432: Windows' snap is left out of an outside window's drag while the main window touches a screen edge
+    /// (maximised, or its client's left, right or top edge within the margin of its monitor's, grown with the scale),
+    /// and kept otherwise: the main window away from the edges, only its foot near the taskbar, or minimised.
+    #[test]
+    fn windows_snap_is_off_for_a_drag_while_the_main_window_touches_a_screen_edge() {
+        let mon = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1920.0, 1080.0));
+        let one = |_: Pos2| mon;
+        let at = |l: f32, t: f32, r: f32, b: f32| Rect::from_min_max(Pos2::new(l, t), Pos2::new(r, b));
+        let away = at(300.0, 200.0, 1500.0, 900.0);
+        assert!(snap_off(at(0.0, 23.0, 1920.0, 1032.0), one, true, false, 1.0), "maximised");
+        // Maximised counts as touching whatever the geometry says (here beside wide taskbars on three sides).
+        let framed = at(200.0, 160.0, 1720.0, 1040.0);
+        assert!(!snap_off(framed, one, false, false, 1.0));
+        assert!(snap_off(framed, one, true, false, 1.0), "maximised");
+        assert!(!snap_off(away, one, false, false, 1.0), "away from the edges: Windows' snap as always");
+        assert!(snap_off(at(8.0, 200.0, 1000.0, 900.0), one, false, false, 1.0), "flush left");
+        assert!(snap_off(at(800.0, 200.0, 1912.0, 900.0), one, false, false, 1.0), "flush right");
+        assert!(snap_off(at(300.0, 31.0, 1500.0, 900.0), one, false, false, 1.0), "at the top");
+        assert!(snap_off(at(-40.0, 200.0, 1000.0, 900.0), one, false, false, 1.0), "a little beyond the left edge");
+        assert!(!snap_off(at(-700.0, 200.0, 1000.0, 900.0), one, false, false, 1.0), "far beyond it: its marker is off the screen");
+        assert!(!snap_off(at(300.0, 200.0, 1500.0, 1040.0), one, false, false, 1.0), "only its foot near the taskbar");
+        assert!(!snap_off(at(0.0, 0.0, 1920.0, 1032.0), one, true, true, 1.0), "minimised: no markers");
+        // The margin grows with the main window's scale: 200 px in is outside it at 100 %, inside it at 150 %.
+        let in200 = at(200.0, 200.0, 1500.0, 900.0);
+        assert!(!snap_off(in200, one, false, false, 1.0));
+        assert!(snap_off(in200, one, false, false, 1.5));
+        // A second monitor to the right: its own edges count.
+        let mon2 = Rect::from_min_max(Pos2::new(1920.0, 0.0), Pos2::new(3840.0, 1080.0));
+        let one2 = |_: Pos2| mon2;
+        assert!(snap_off(at(1930.0, 300.0, 3000.0, 900.0), one2, false, false, 1.0));
+        assert!(!snap_off(at(2300.0, 300.0, 3400.0, 900.0), one2, false, false, 1.0));
+        // A main window across two monitors (a narrow second one to the right): each edge is judged by the monitor
+        // at it — its right edge near the second monitor's right edge counts, though most of it is on the first.
+        let narrow = Rect::from_min_max(Pos2::new(1920.0, 0.0), Pos2::new(2880.0, 1080.0));
+        let two = |p: Pos2| if p.x < 1920.0 { mon } else { narrow };
+        let across = at(500.0, 300.0, 2850.0, 900.0);
+        assert!(snap_off(across, two, false, false, 1.0), "the right edge, on the second monitor");
+        assert!(!snap_off(across, one, false, false, 1.0), "judged by the first monitor alone it would not count");
+        assert!(!snap_off(at(500.0, 300.0, 2600.0, 900.0), two, false, false, 1.0), "away from both monitors' edges");
+    }
+
+    /// #433: a button pressed on a disabled outside window (the system's WM_SETCURSOR with HTERROR and a button-down
+    /// message) brings the dialog forward, the window's own handling still running; the pointer merely over it, or
+    /// a press on an enabled window, does nothing of the kind.
+    #[test]
+    fn a_press_on_a_disabled_outside_window_brings_the_dialog_forward() {
+        let set_cursor = |hit: i16, mouse: u16| react(msg::WM_SETCURSOR, 0, ((mouse as u32) << 16 | hit as u16 as u32) as isize, false);
+        for mouse in [0x0201, 0x0204, 0x0207, 0x020B, 0x00A1, 0x00A4, 0x00A7, 0x00AB] {
+            assert_eq!(set_cursor(msg::HTERROR, mouse), Reaction { forward: true, ..Reaction::default() }, "{mouse:#06X} on the disabled window");
+        }
+        assert_eq!(set_cursor(msg::HTERROR, 0x0200), Reaction::default(), "the pointer moving over it");
+        assert_eq!(set_cursor(msg::HTERROR, 0x0202), Reaction::default(), "a button going up");
+        assert_eq!(set_cursor(1, 0x0201), Reaction::default(), "a press in an enabled window's client");
+        assert_eq!(set_cursor(msg::HTCAPTION as i16, 0x0201), Reaction::default(), "on an enabled window's title bar");
+        // The dialog: activated when another window is in front (or the main window is minimised), flashed when it
+        // already is in front.
+        for ours in [false, true] {
+            assert_eq!(dialog_forward(false, false, ours), Forward::Activate);
+            assert_eq!(dialog_forward(true, true, ours), Forward::Activate, "minimised: restored");
+            assert_eq!(dialog_forward(false, true, ours), Forward::Activate);
+        }
+        // In front: a system dialog's title bar flashes; our dialog (drawn in the main window, whose title bar is
+        // our own) calls for attention in its caption.
+        assert_eq!(dialog_forward(true, false, false), Forward::Flash);
+        assert_eq!(dialog_forward(true, false, true), Forward::Attention);
     }
 
     /// #423: an outside window is a full window — its own taskbar button with the program's icon, minimise and
@@ -2461,6 +2727,25 @@ mod tests {
         assert!(!w.app.modal_up);
         assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "nothing replayed after the dialog");
         assert!(w.app.panes.visible(shown));
+    }
+
+    /// #433: a press on a disabled outside window with our dialog up and in front makes the dialog's caption call for
+    /// attention in the main window's next pass, though every other event of an outside window waits while a dialog
+    /// is up.
+    #[test]
+    fn our_dialog_calls_for_attention_from_a_press_on_a_disabled_outside_window() {
+        let mut w = W::new(true, false);
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.color_dialog = Some(egui::Color32::RED);
+        w.idle(2);
+        assert!(w.app.modal_up);
+        let key = crate::dialogs::attention_key();
+        assert_eq!(w.ctx.data(|d| d.get_temp::<f64>(key)), None);
+        w.app.outside.push(PaneId::VECTOR, Ev::Attention);
+        w.idle(1);
+        let since = w.ctx.data(|d| d.get_temp::<f64>(key)).expect("attention asked");
+        assert!(since > 0.0 && crate::dialogs::attention_dim(w.ctx.input(|i| i.time) - since).is_some(), "under way");
+        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "nothing else done");
     }
 
     /// Decision 19: an outside window is never stored; the workspace keeps the place it docks back to.

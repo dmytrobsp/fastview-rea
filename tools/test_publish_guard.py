@@ -357,6 +357,46 @@ class History(unittest.TestCase):
                 with mock.patch.object(sys, "argv", ["pg", "--message", str(msg)]), mock.patch("sys.stderr"):
                     self.assertEqual(pg.main(), code)
 
+    def test_the_hook_honours_core_comment_string_and_auto(self):
+        msg = self.repo / "MSG"
+        for key, value, text, code in [
+                ("core.commentString", "//", f"Subject\n// {PROGRAM} in a comment\n", 0),
+                ("core.commentString", "//", f"Subject\n; {PROGRAM} kept by git\n", 1),
+                ("core.commentChar", "auto", f"Subject\n; {PROGRAM} in a comment\n", 0),
+                ("core.commentChar", "auto", f"Subject\n$ {PROGRAM} in a comment\n", 0),
+                ("core.commentChar", "auto", f"Subject\nx {PROGRAM} kept by git\n", 1)]:
+            with self.subTest(key=key, value=value, text=text.encode("unicode_escape")):
+                for k in ("core.commentString", "core.commentChar"):
+                    subprocess.run(["git", "-C", str(self.repo), "config", "--unset-all", k], capture_output=True)
+                git(self.repo, "config", key, value)
+                msg.write_text(text, encoding="utf-8")
+                with mock.patch.object(sys, "argv", ["pg", "--message", str(msg)]), mock.patch("sys.stderr"):
+                    self.assertEqual(pg.main(), code)
+
+    def test_a_staged_path_that_cannot_be_sized_fails_closed(self):
+        self.write("ok.md", "clean\n")
+        git(self.repo, "add", "ok.md")
+        real = pg.git
+
+        def broken(*args):
+            if args[:2] == ("cat-file", "-s"):
+                raise UnicodeEncodeError("utf-8", "x", 0, 1, "surrogates not allowed")
+            return real(*args)
+        problems = []
+        with mock.patch.object(pg, "git", broken):
+            pg.check_staged(problems)
+        self.assertTrue(any("cannot be read here" in p for p in problems), problems)
+
+    def test_a_staged_gitlink_is_skipped_not_reported_as_unreadable(self):
+        git(self.repo, "update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",sub")
+        problems = []
+        pg.check_staged(problems)
+        self.assertEqual([p for p in problems if "sub" in p], [])
+
+    def test_a_comment_string_keeps_its_blanks(self):
+        git(self.repo, "config", "core.commentString", "# ")
+        self.assertEqual(pg.comment_chars(), ("# ",))
+
     def test_the_commit_msg_hook_mode(self):
         msg = self.repo / "MSG"
         cases = [(f"Subject\n\n{PREFIX} text\n", 1), (f"Subject\n# {PROGRAM} in a comment\n", 0),

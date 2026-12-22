@@ -68,6 +68,7 @@ mod setfile;
 mod softrun;
 mod spool;
 mod statusbar;
+mod shell;
 mod sysdlg;
 mod theme;
 mod tips;
@@ -510,6 +511,8 @@ fn main() -> eframe::Result<()> {
     if let Err(e) = &r {
         eprintln!("castor: {e}");
         let exe = std::env::current_exe().map_err(|e| eframe::Error::AppCreation(e.into()))?;
+        // `main` only (no test reaches it): the program starts itself again with the software renderer.
+        #[allow(clippy::disallowed_methods)]
         let status = std::process::Command::new(exe).args(std::env::args_os().skip(1)).env("FV_SOFTWARE", "1").status();
         return status.map(|_| ()).map_err(|e| eframe::Error::AppCreation(e.into()));
     }
@@ -576,6 +579,7 @@ fn make_app(ctx: &egui::Context, args: &StartupArgs, inst_dir: Option<&std::path
     // the system's language).
     let lang_report = langs::init_for_run(&persist::Store::load());
     let mut app = App::new().with_persistence();
+    app.lang_dirs = Some(langs::user_language_dirs());
     if let Some(m) = lang_report {
         app.status = m;
     }
@@ -855,7 +859,10 @@ impl App {
                 }
                 // A press (or a drag) brings the tab to the front; so does a
                 // right-click.
-                if (resp.clicked() || resp.drag_started() || resp.secondary_clicked()) && close.is_none() {
+                // Not mid-drag: a drag in the view, the left button still held, stays with its view (as a mouse
+                // capture would hold it); a tab switched now would leave the drag waiting in a hidden record (#396).
+                let view_drag = self.view_drag_under_way() && ui.input(|i| i.pointer.primary_down());
+                if (resp.clicked() || resp.drag_started() || (resp.secondary_clicked() && !view_drag)) && close.is_none() {
                     activate = Some(i);
                 }
                 if resp.dragged() {
@@ -924,7 +931,7 @@ impl App {
                     activate = hot.and_then(|h| order.get(h).copied());
                 }
                 let area = egui::Area::new(list_id.with(serial)).kind(egui::UiKind::Menu).order(egui::Order::Foreground).fixed_pos(hit.left_bottom() - egui::vec2(0.0, 1.0)).constrain_to(crate::popmenu::bounds(ui.ctx(), hit.left_bottom())).show(ui.ctx(), |ui| {
-                    crate::popmenu::mfc_frame(ui, |ui| {
+                    crate::popmenu::menu_frame(ui, |ui| {
                         crate::popmenu::cut_to_screen(ui, list_id.with(serial), hit.left_bottom(), Some(hit.top()), |ui| {
                             for (k, i) in order.iter().copied().enumerate() {
                                 if crate::popmenu::mark_item_icon(ui, &self.docs[i].title(), None, true, None, hot == Some(k), Some(&window)).clicked() {
@@ -1068,7 +1075,7 @@ impl App {
         let pos = crate::popmenu::menu_pos(ctx, id, at, None);
         let mut toggle = None;
         let area = egui::Area::new(id).kind(egui::UiKind::Menu).order(egui::Order::Foreground).fixed_pos(pos).constrain_to(crate::popmenu::bounds(ctx, at)).show(ctx, |ui| {
-            crate::popmenu::mfc_frame_with(ui, true, false, |ui| {
+            crate::popmenu::menu_frame_with(ui, true, false, |ui| {
                 crate::popmenu::title_band(ui, &i18n::tr("status-config-title"));
                 crate::popmenu::cut_to_screen(ui, id, at, None, |ui| {
                     for kind in crate::statusbar::FieldKind::ALL {
@@ -1289,6 +1296,14 @@ impl App {
         self.finish_drag_cursor(ctx);
         // A system dialog asked for this frame runs right after it: the outside windows are disabled first (#156).
         self.outside_sync_enabled();
+        // A test build hands no address to the platform: an `open_url` egui itself was asked for (a future hyperlink)
+        // goes to the shell's record (our own addresses go through `shell` from the start).
+        #[cfg(test)]
+        ctx.output_mut(|o| {
+            if let Some(u) = o.open_url.take() {
+                shell::record(u.url);
+            }
+        });
     }
 
     fn frame_ui_inner(&mut self, ctx: &egui::Context) {
@@ -5900,6 +5915,35 @@ mod window_tests {
         assert_ne!(i18n::tr("settings-title"), "Settings");
     }
 
+    /// The Settings dialog's archive folder link opens the folder itself in the file manager (`shell::open_folder`, no
+    /// `file://` address); in a test the request is only recorded.
+    #[test]
+    fn the_archive_folder_link_opens_the_folder() {
+        use egui::PointerButton::Primary;
+        let _l = i18n::isolate();
+        let folder = r"D:\Records #2\arch";
+        let mut w = Win::new();
+        w.app.persist = false;
+        w.app.dlg.dst_folder = folder.into();
+        w.app.dispatch(app::Command::Settings);
+        w.idle(3);
+        shell::clear();
+        let t = w.ctx.input(|i| i.time) + 0.05;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), ..Default::default() };
+        let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
+        let at = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == folder => Some(t.visual_bounding_rect().center()),
+                _ => None,
+            })
+            .expect("the folder link is painted");
+        w.press(Primary, at, at);
+        assert_eq!(shell::opened(), [folder.to_string()], "the folder, not an address");
+        shell::clear();
+    }
+
     /// The Settings dialog lists the languages by their own names with the bilingual label; OK applies the chosen one
     /// at once (no restart) and Cancel does not.
     #[test]
@@ -6079,7 +6123,7 @@ mod window_tests {
         let mut w = Win::new();
         let ai = w.app.active.unwrap();
         w.app.docs[ai].selection = [app::ChanKey::Analog(0)].into_iter().collect();
-        w.app.dlg.push_alert_icon("Сообщение.", dialogs::MsgIcon::Exclamation);
+        w.app.dlg.push_alert_icon("Повідомлення.", dialogs::MsgIcon::Exclamation);
         w.idle(2);
         w.run(vec![egui::Event::Copy]);
         w.idle(1);
@@ -6250,6 +6294,91 @@ mod window_tests {
         w.press(Secondary, at, at);
         assert_eq!(w.app.active, Some(other));
         assert!(!w.ctx.memory(|m| m.any_popup_open()), "no menu");
+    }
+
+    /// #396: a right-click on the group's other tab while a left-button drag runs in the view does not switch the
+    /// tab (the drag would be left waiting in a hidden record); with no drag it still does.
+    #[test]
+    fn a_right_click_on_a_tab_mid_drag_leaves_the_drag_in_its_view() {
+        use egui::PointerButton::{Primary, Secondary};
+        let mut w = Win { ctx: egui::Context::default(), app: demo(&[app::Command::Demo]), held: egui::Modifiers::NONE };
+        w.idle(3);
+        let first = w.app.active.unwrap();
+        let other = 1 - first;
+        let tab = w.app.doc_tab_rects[other].center();
+        let (_, client) = w.app.view_rects.expect("the view was drawn");
+        let d = &w.app.docs[first];
+        let rows = lanes::lane_layout(d, w.app.y_analog);
+        let pps = oscgeom::px_per_sample() * d.xscale.unwrap();
+        let plot = Pos2::new(client.left() + w.app.view_left + (60.0 * pps).trunc() as f32 + 3.0, client.top() + rows[0].h / 2.0);
+        w.app.rect_zoom = app::RectZoom::Armed;
+        let ev = |button, pos, pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+        w.run(vec![egui::Event::PointerMoved(plot)]);
+        w.run(vec![ev(Primary, plot, true)]);
+        w.run(vec![egui::Event::PointerMoved(plot + Vec2::new(10.0, 10.0))]);
+        assert!(matches!(w.app.rect_zoom, app::RectZoom::Dragging { .. }), "a zoom-rectangle drag is under way");
+        w.run(vec![egui::Event::PointerMoved(tab)]);
+        w.run(vec![ev(Secondary, tab, true)]);
+        w.run(vec![ev(Secondary, tab, false)]);
+        w.idle(2);
+        assert_eq!(w.app.active, Some(first), "the right-click did not switch the tab mid-drag");
+        w.run(vec![ev(Primary, tab, false)]);
+        w.idle(2);
+        assert_eq!(w.app.rect_zoom, app::RectZoom::Off, "the release ended the drag");
+        w.press(Secondary, tab, tab);
+        assert_eq!(w.app.active, Some(other), "without a drag the right-click switches");
+    }
+
+    /// #401: with two tab groups each oscillogram bar has its own menu: a right-click on the other group's bar closes the
+    /// first group's menu and opens its own, never two at once and never one on the wrong record.
+    #[test]
+    fn two_tab_groups_keep_their_scroll_bar_menus_apart() {
+        use egui::PointerButton::Secondary;
+        let mut w = Win::new();
+        w.app.dispatch(app::Command::Demo);
+        w.idle(2);
+        w.app.new_group_after(1, 0, true);
+        w.idle(3);
+        assert_eq!(w.app.group_count(), 2);
+        // Zoom each group's record in, so its horizontal bar shows; remember where the bars are.
+        let mut bars = Vec::new();
+        for g in 0..2 {
+            w.app.active = w.app.group_front(g);
+            w.app.touch_front();
+            w.idle(2);
+            let (full, client) = w.app.view_rects.expect("the group's view");
+            w.held = egui::Modifiers::CTRL;
+            for _ in 0..3 {
+                w.wheel(client.center());
+            }
+            w.held = egui::Modifiers::NONE;
+            w.idle(2);
+            let (full, client2) = w.app.view_rects.unwrap_or((full, client));
+            bars.push(Pos2::new(client2.center().x, (client2.bottom() + full.bottom()) / 2.0));
+        }
+        let names = lanes::scroll_menu_names(true);
+        let shown = |w: &mut Win, events: Vec<egui::Event>| -> usize {
+            let t = w.ctx.input(|i| i.time) + 0.05;
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), events, ..Default::default() };
+            let app = &mut w.app;
+            let out = w.ctx.run(raw, |ctx| app.frame_ui(ctx));
+            let text: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
+            text.iter().filter(|t| **t == names[0]).count()
+        };
+        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: Secondary, pressed, modifiers: Default::default() };
+        for (first, second) in [(0usize, 1usize), (1, 0)] {
+            let (a, b) = (bars[first], bars[second]);
+            w.run(vec![egui::Event::PointerMoved(a)]);
+            w.run(vec![ev(a, true)]);
+            w.run(vec![ev(a, false)]);
+            assert_eq!(shown(&mut w, vec![]), 1, "group {first}: its menu is open");
+            w.run(vec![egui::Event::PointerMoved(b)]);
+            w.run(vec![ev(b, true)]);
+            w.run(vec![ev(b, false)]);
+            assert_eq!(shown(&mut w, vec![]), 1, "group {second}: one menu only, after the other group's");
+            w.run(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+            assert_eq!(shown(&mut w, vec![]), 0, "Escape closes it");
+        }
     }
 
     /// A tab dragged along its strip over another swaps with
@@ -7149,6 +7278,146 @@ mod window_tests {
                     assert!(da.chans[0].height.is_some_and(|f| f > 1.3) && da.chans[1].height == da.chans[0].height, "{case}: the active document's selected lanes took the dragged height");
                 }
             }
+        }
+    }
+
+    /// #394: two tab groups, the demo record in each, the active group on the left and on the right: a lane-height
+    /// drag and a panel-width drag in the active group are undo steps of the active document only; Ctrl+Z / Ctrl+Y
+    /// take them back and do them again, and the other document's lanes and history stay as they were.
+    #[test]
+    fn grip_drags_are_undo_steps_of_their_own_groups_document() {
+        use app::ChanKey;
+        use egui::PointerButton::Primary;
+        for active_left in [false, true] {
+            let case = format!("active left {active_left}");
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Demo);
+            w.idle(2);
+            w.app.new_group_after(1, 0, true);
+            w.idle(3);
+            assert_eq!(w.app.group_count(), 2, "{case}");
+            let a = if active_left { w.app.docs.iter().position(|d| d.mdi_group == 0) } else { w.app.docs.iter().position(|d| d.mdi_group == 1) }.unwrap();
+            let o = 1 - a;
+            w.app.active = Some(a);
+            w.app.touch_front();
+            for (i, d) in w.app.docs.iter_mut().enumerate() {
+                d.selection.clear();
+                if i == a {
+                    d.selection = [ChanKey::Analog(0), ChanKey::Analog(1)].into_iter().collect();
+                }
+            }
+            w.idle(3);
+            let (_, client) = w.app.view_rects.expect("the active group's view");
+            let rows = lanes::lane_layout(&w.app.docs[a], w.app.y_analog);
+            let at = Pos2::new(client.left() + 50.0, client.top() + rows[0].h - 1.0);
+            w.press(Primary, at, at + Vec2::new(0.0, 30.0));
+            let dragged = (w.app.docs[a].chans[0].height, w.app.docs[a].chans[1].height);
+            assert!(dragged.0.is_some() && dragged.0 == dragged.1, "{case}: both selected lanes took the height");
+            let edge = Pos2::new(client.left() + w.app.view_left - 1.0, client.top() + 20.0);
+            w.press(Primary, edge, edge + Vec2::new(40.0, 0.0));
+            let panel = w.app.docs[a].panel_w;
+            assert!(panel.is_some(), "{case}: the panel was dragged");
+            assert_eq!((w.app.docs[a].undo.len(), w.app.docs[o].undo.len()), (2, 0), "{case}: two steps, in the active document");
+            w.held = egui::Modifiers::CTRL;
+            w.key(egui::Key::Z);
+            assert_eq!(w.app.docs[a].panel_w, None, "{case}: the panel's width undone");
+            w.key(egui::Key::Z);
+            assert_eq!((w.app.docs[a].chans[0].height, w.app.docs[a].chans[1].height), (None, None), "{case}: the heights undone");
+            w.key(egui::Key::Y);
+            w.key(egui::Key::Y);
+            w.held = egui::Modifiers::NONE;
+            w.idle(2);
+            assert_eq!(w.app.active, Some(a), "{case}");
+            assert_eq!(((w.app.docs[a].chans[0].height, w.app.docs[a].chans[1].height), w.app.docs[a].panel_w), (dragged, panel), "{case}: redone");
+            let other = &w.app.docs[o];
+            assert!(other.chans.iter().all(|c| c.height.is_none()) && other.undo.is_empty() && other.redo.is_empty(), "{case}: the other document is untouched");
+        }
+    }
+
+    /// The language-template command in a test, as a test once ran it: the template lands in the test process's own
+    /// settings folder (never the user's), and the folder is only recorded as opened (no file manager on the screen).
+    /// The same for an address egui itself was asked to open in a frame.
+    #[test]
+    fn the_template_command_in_a_test_touches_neither_the_user_folder_nor_the_screen() {
+        /// Removes the test process's settings folder when the test ends, a panic included (only this test writes there).
+        struct RemoveBase;
+        impl Drop for RemoveBase {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(instance::test_base());
+            }
+        }
+        let _g = i18n::isolate();
+        let _clean = RemoveBase;
+        shell::clear();
+        let mut w = Win::new();
+        w.app.dispatch(app::Command::LangTemplate);
+        w.idle(3);
+        let base = instance::test_base();
+        let langs = instance::default_dir().expect("the settings folder").join("languages");
+        assert!(langs.starts_with(&base), "the test's own folder: {}", langs.display());
+        assert!(langs.join("template").join("en.ftl").is_file(), "the template written there");
+        assert_eq!(shell::opened(), [langs.display().to_string()], "the folder only recorded");
+        assert!(w.app.open_folder.is_none());
+        // egui's own `open_url` is moved to the record at the end of the frame, not handed to the platform.
+        let ctx = w.ctx.clone();
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), ..Default::default() };
+        let out = ctx.run(raw, |ctx| {
+            // The forbidden call on purpose: what the end of the frame does with it is the point.
+            #[allow(clippy::disallowed_methods)]
+            ctx.open_url(egui::OpenUrl::new_tab("https://example.org/"));
+            w.app.frame_ui(ctx);
+        });
+        assert_eq!(shell::opened().last().map(String::as_str), Some("https://example.org/"));
+        assert!(out.platform_output.open_url.is_none(), "nothing for the platform to open");
+        shell::clear();
+    }
+
+    /// #456: two tab groups, the demo record in each: the panel width is each document's own. A drag of the panel's
+    /// edge in the active group widens its document's panel; the other group still draws its own (automatic) width, a
+    /// drag at that edge widens the other document's panel only, and each group keeps drawing its own document's
+    /// width whichever is active (the active group above and below). (Before, every group drew the active document's
+    /// width, so the other group's edge was not where its panel ended and a drag there started from the active
+    /// document's width.)
+    #[test]
+    fn each_tab_group_draws_and_drags_its_own_documents_panel_width() {
+        use egui::PointerButton::Primary;
+        for active_left in [false, true] {
+            let case = format!("active above {active_left}");
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Demo);
+            w.idle(2);
+            // One group above the other: each view is wide enough for a wider panel than the automatic one.
+            w.app.new_group_after(1, 0, false);
+            w.idle(3);
+            assert_eq!(w.app.group_count(), 2, "{case}");
+            let a = w.app.docs.iter().position(|d| d.mdi_group == usize::from(!active_left)).unwrap();
+            let o = 1 - a;
+            let mut client = [egui::Rect::NOTHING; 2];
+            let mut auto = [0.0; 2];
+            for i in [o, a] {
+                w.app.active = Some(i);
+                w.app.touch_front();
+                w.idle(3);
+                client[i] = w.app.view_rects.expect("the active group's view").1;
+                auto[i] = w.app.view_left;
+            }
+            let stored = |w: &Win, i: usize| w.app.docs[i].set.tree.section("View").and_then(|s| s.attrs.get("PanelWidth").cloned());
+            let edge = |i: usize, left: f32| Pos2::new(client[i].left() + left - 1.0, client[i].top() + 20.0);
+            w.press(Primary, edge(a, auto[a]), edge(a, auto[a]) + Vec2::new(40.0, 0.0));
+            assert_eq!(w.app.active, Some(a), "{case}");
+            assert_eq!(w.app.view_left, auto[a] + 40.0, "{case}: the active group's panel widened");
+            assert_eq!((stored(&w, a), stored(&w, o)), (Some(format!("{}", auto[a] + 40.0)), None), "{case}: in its own document only");
+            // The other group's edge is where its own (automatic) panel ends.
+            w.press(Primary, edge(o, auto[o]), edge(o, auto[o]) + Vec2::new(20.0, 0.0));
+            assert_eq!(w.app.active, Some(o), "{case}: the press activated the other group");
+            assert_eq!(w.app.view_left, auto[o] + 20.0, "{case}: the other group's panel widened from its own width");
+            assert_eq!((stored(&w, a), stored(&w, o)), (Some(format!("{}", auto[a] + 40.0)), Some(format!("{}", auto[o] + 20.0))), "{case}: each document keeps its own");
+            assert_eq!((w.app.docs[a].undo.len(), w.app.docs[o].undo.len()), (1, 1), "{case}: one undo step in each document");
+            // Back to the first group: its edge is at its own width again, and a drag there starts from it.
+            w.press(Primary, edge(a, auto[a] + 40.0), edge(a, auto[a] + 40.0) + Vec2::new(5.0, 0.0));
+            assert_eq!(w.app.active, Some(a), "{case}");
+            assert_eq!(w.app.view_left, auto[a] + 45.0, "{case}: the first group's edge was at its own width");
+            assert_eq!(stored(&w, o), Some(format!("{}", auto[o] + 20.0)), "{case}: the other document's width stays");
         }
     }
 
@@ -8980,7 +9249,7 @@ mod window_tests {
         // `ratealert`: «Параметри осцилограми» with a refused rate's box over it.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "ratealert") {
             app.dispatch(C::FileParams);
-            app.dlg.push_alert("Введите целое число.");
+            app.dlg.push_alert("Введіть ціле число.");
         }
         // `FV_WINDOW_STATE=windows`: «Вікна» over two documents; `twodocs`:
         // the two documents alone (the tabs' ▾ list).

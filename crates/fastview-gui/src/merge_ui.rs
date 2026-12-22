@@ -522,7 +522,7 @@ impl App {
         let own_hdr = d.hdr_text();
         let own = HeaderSide { title: &d.title(), station: &d.osc.station, block: &d.osc.device, start: &own_start, comment: &own_hdr };
         let other = HeaderSide { title: &rec.title, station: &rec.station_id, block: &rec.block_id, start: &rec.start_time, comment: &rec.hdr_file };
-        d.hdr = Some(merged_header(&own, &other, &crate::i18n::tr));
+        d.hdr = Some(merged_header(&own, &other, &crate::i18n::tr_with));
         d.hdr_cp = crate::setfile::cp_of(1);
         d.hdr_pasted = true;
         d.merge_offset = 0.0;
@@ -1669,8 +1669,8 @@ mod tests {
         assert!(d.set.modified, "«Об’єднати» marks the document modified");
         assert_eq!(d.main_cursor, 123, "visors keep their sample index");
         assert_eq!(d.undo.len(), 2);
-        assert_eq!(d.undo[1].osc.sample_rate, rate0, "the snapshot carries the old rate");
-        assert_eq!(d.undo[1].osc.analog.len(), n0 + 1, "… and the resampled channels");
+        assert_eq!(d.undo[1].record().unwrap().osc.sample_rate, rate0, "the snapshot carries the old rate");
+        assert_eq!(d.undo[1].record().unwrap().osc.analog.len(), n0 + 1, "… and the resampled channels");
         // A comment made after the paste survives every undo.
         app.active_doc_mut().unwrap().comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Moment { pos: 5 }));
         app.undo();
@@ -1763,6 +1763,89 @@ mod tests {
         let redone = state(&app);
         assert_eq!(without_new(&redone, &old_ids), without_new(&merged, &old_ids), "and across the redo");
         assert_eq!(redone.1, merged.1, "the lanes are in the order they were merged in");
+    }
+
+    /// #394: lane steps on both sides of a merge: each undo / redo gives back the heights and places of its own step,
+    /// the step made before the merge by index while the list has its length again, the one made after it on the
+    /// merged list.
+    #[test]
+    fn lane_steps_undo_and_redo_across_a_merge() {
+        let mut app = demo_app();
+        let y = app.y_analog;
+        let n0 = app.active_doc().unwrap().osc.analog.len();
+        let serial = app.active_doc().unwrap().serial;
+        let id4 = app.active_doc().unwrap().osc.analog[4].id.clone();
+        app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Analog(4)]], 150.0, y));
+        let first = app.active_doc().unwrap().chans[4].height;
+        assert!(first.is_some());
+        app.active_doc_mut().unwrap().selection = [ChanKey::Analog(2)].into();
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        app.merge_records();
+        let at = |app: &App| app.active_doc().unwrap().osc.analog.iter().position(|a| a.id == id4).unwrap();
+        let k = at(&app);
+        assert_eq!((app.active_doc().unwrap().osc.analog.len(), k), (n0 + 1, 5), "merged before channel 2");
+        assert_eq!(app.active_doc().unwrap().chans[k].height, first);
+        let order = |app: &App| crate::lanes::lane_layout(app.active_doc().unwrap(), 93.0).into_iter().map(|r| r.key).collect::<Vec<_>>();
+        let merged_order = order(&app);
+        app.lane_step(serial, |d| {
+            d.set_lane_heights(&[vec![ChanKey::Analog(k)]], 120.0, y);
+            assert!(d.move_lanes(&[ChanKey::Analog(k)], 0));
+        });
+        let second = (app.active_doc().unwrap().chans[k].height, order(&app));
+        assert_eq!(app.active_doc().unwrap().undo.len(), 4, "a lane step, the paste, the merge, a lane step");
+        app.undo();
+        assert_eq!((app.active_doc().unwrap().chans[k].height, order(&app)), (first, merged_order.clone()), "the second lane step is undone");
+        app.undo();
+        app.undo();
+        assert_eq!(app.active_doc().unwrap().osc.analog.len(), n0, "before the paste");
+        assert_eq!(app.active_doc().unwrap().chans[4].height, first, "the first step's height stays across the merge's undo");
+        app.undo();
+        assert_eq!(app.active_doc().unwrap().chans[4].height, None, "the first lane step is undone");
+        app.redo();
+        assert_eq!(app.active_doc().unwrap().chans[4].height, first);
+        app.redo();
+        app.redo();
+        assert_eq!((app.active_doc().unwrap().osc.analog.len(), at(&app)), (n0 + 1, k));
+        assert_eq!((app.active_doc().unwrap().chans[k].height, order(&app)), (first, merged_order));
+        app.redo();
+        assert_eq!((app.active_doc().unwrap().chans[k].height, order(&app)), second);
+        assert!(app.active_doc().unwrap().redo.is_empty());
+    }
+
+    /// #414: a level comment on a pasted channel is dropped by the undo of the paste and comes back with the redo; on
+    /// the merged channel it is dropped by the undo back before the paste and comes back with the redo of the merge.
+    #[test]
+    fn a_comment_on_a_pasted_channel_comes_back_with_the_redo_of_the_paste_and_the_merge() {
+        use crate::comments::{Comment, CommentKind};
+        let mut app = demo_app();
+        app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        let j = app.active_doc().unwrap().computed.iter().position(|c| c.formula == PENDING).unwrap();
+        {
+            let d = app.active_doc_mut().unwrap();
+            d.comments.push(Comment::new(CommentKind::Moment { pos: 3 }));
+            let mut c = Comment::new(CommentKind::Level { chan: ChanKey::Computed(j), value: 1.5, from: 10, to: 20 });
+            c.text = "pasted".into();
+            d.comments.push(c);
+        }
+        let pasted = app.active_doc().unwrap().comments.clone();
+        app.undo();
+        assert_eq!(app.active_doc().unwrap().comments.len(), 1, "the paste is undone, its channel's comment dropped");
+        app.redo();
+        assert_eq!(app.active_doc().unwrap().comments, pasted, "back with the pasted channel");
+        app.merge_records();
+        let merged = app.active_doc().unwrap().comments.clone();
+        assert!(matches!(merged[1].kind, CommentKind::Level { chan: ChanKey::Analog(_), .. }), "on the merged channel: {merged:?}");
+        app.undo();
+        app.undo();
+        let d = app.active_doc().unwrap();
+        assert!(d.computed.iter().all(|c| c.formula != PENDING) && d.comments.len() == 1, "before the paste: {:?}", d.comments);
+        app.redo();
+        app.redo();
+        assert_eq!(app.active_doc().unwrap().comments, merged, "back on the merged channel");
+        assert!(!app.active_doc().unwrap().settings_print().is_empty());
     }
 
     /// An undo that crosses a rename (not an undo step of its own) keeps every lane's height and place: the file

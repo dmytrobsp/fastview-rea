@@ -221,7 +221,10 @@ pub fn print_pdf(printer: &str, title: &str, pdf: &[u8]) -> Result<(), String> {
     imp::print_pdf(printer, title, pdf)
 }
 
+// CUPS's `lpstat`, `lpoptions` and `lp` run here (Linux / macOS): printer queries and the print job, asked for by the
+// print window, never a window of their own; not through `crate::shell`, which opens things for the user to see.
 #[cfg(not(windows))]
+#[allow(clippy::disallowed_methods)]
 mod imp {
     use super::*;
     use std::process::Command;

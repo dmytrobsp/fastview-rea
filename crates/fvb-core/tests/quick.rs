@@ -97,16 +97,38 @@ fn phase_impedances_use_k0() {
 
 /// The words of the generated names (the keys' texts); these are the Russian ones, so the tests pin the
 /// names' structure.
-fn tr(key: &str) -> String {
+fn tr(key: &str, args: &[(&str, fvb_core::TrArg)]) -> String {
+    let arg = |name: &str| args.iter().find(|(k, _)| *k == name).map_or_else(|| panic!("{key}: no `{name}`"), |(_, v)| v.to_string());
     match key {
-        "quick-name-arm" => "плечо",
-        "quick-name-reduced" => "прив.",
-        "quick-name-turned" => "пов.",
-        "quick-name-diff" => "диф.",
-        "quick-name-restraint" => "торм.",
+        "quick-channel-reduced" => format!("I{} плечо {} прив.", arg("phase"), arg("arm")),
+        "quick-channel-turned" => format!("I{} плечо {} прив. пов.", arg("phase"), arg("arm")),
+        "quick-channel-diff" => format!("I{} диф.", arg("phase")),
+        "quick-channel-restraint" => format!("I{} торм.", arg("phase")),
         other => panic!("unexpected key {other}"),
     }
-    .to_string()
+}
+
+/// #375: each name is one message with its parts as parameters, so a language may order them (here the arm number
+/// first and the phase last); the formulas name the channels as the language made them.
+#[test]
+fn differential_names_take_the_languages_order() {
+    let tr = |key: &str, args: &[(&str, fvb_core::TrArg)]| {
+        let arg = |name: &str| args.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string()).unwrap_or_default();
+        assert!(args.iter().all(|(k, v)| *k != "arm" || matches!(v, fvb_core::TrArg::Num(_))), "the arm's number is a number");
+        match key {
+            "quick-channel-reduced" => format!("{}-arm scaled I{}", arg("arm"), arg("phase")),
+            "quick-channel-turned" => format!("{}-arm rotated I{}", arg("arm"), arg("phase")),
+            "quick-channel-diff" => format!("diff I{}", arg("phase")),
+            "quick-channel-restraint" => format!("rest I{}", arg("phase")),
+            other => panic!("unexpected key {other}"),
+        }
+    };
+    let arms = [Arm { currents: vec!["Ia".into(), "Ib".into(), "Ic".into()], reductions: vec![Reduction::Priv { k: "1".into() }], group: "11".into(), remove_i0: false }];
+    let g = differential(3, &arms, &GroupComp::Posl, &Braking::Max, &taken(), &tr);
+    assert_eq!(names(&g)[..4], ["1-arm scaled Ia", "1-arm scaled Ib", "1-arm scaled Ic", "1-arm rotated Ia"]);
+    assert_eq!(g.dif_pairs[2], ("diff Ic".into(), "rest Ic".into()));
+    assert!(g.channels[3].1.contains(r#""1-arm scaled Ia""#), "{}", g.channels[3].1);
+    assert_eq!(evaluates(&g).len(), 12);
 }
 
 #[test]

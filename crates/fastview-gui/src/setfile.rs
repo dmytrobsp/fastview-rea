@@ -70,8 +70,6 @@ pub struct ViewSnap {
     pub y_analog: i32,
     pub ruler: i32,
     pub grid: bool,
-    /// `View/PanelWidth` (ours): the channel panel's width at 100 %, set by dragging its edge; absent = automatic.
-    pub panel_w: Option<i32>,
 }
 
 /// `Codepage`: the loader stores its guess — 1
@@ -192,6 +190,15 @@ fn read_view_extras(sec: &SetNode) -> (Option<f32>, Option<egui::Color32>, NameS
     (height, name, style, order)
 }
 
+/// `View/PanelWidth` (ours): the channel panel's width at 100 %, a whole number, set by dragging the panel's edge;
+/// absent = automatic.
+const KEY_PANEL_WIDTH: &str = "PanelWidth";
+
+/// The panel width a document's settings hold ([`KEY_PANEL_WIDTH`]).
+fn stored_panel_w(t: &SetTree) -> Option<i32> {
+    t.section("View").and_then(|s| s.attrs.get(KEY_PANEL_WIDTH)).map(|w| recset::wtoi(w)).filter(|w| *w > 0)
+}
+
 /// Formula channels (the calculation manager holds only these;
 /// merged and pending channels carry no formula).
 pub(crate) fn is_formula(c: &crate::app::Computed) -> bool {
@@ -266,6 +273,23 @@ pub fn save_target(p: std::path::PathBuf, exts: &[&str], chosen: Option<usize>) 
 }
 
 impl Doc {
+    /// Set the channel panel's width (`None`: automatic) and write it into the document's settings as a whole number;
+    /// the document is marked modified when the stored number changes.
+    pub fn set_panel_w(&mut self, w: Option<f32>) {
+        self.panel_w = w;
+        let now = w.map(|w| w.round() as i32);
+        if now != stored_panel_w(&self.set.tree) {
+            let v = self.set.tree.section_mut("View");
+            match now {
+                Some(w) => v.set_int(KEY_PANEL_WIDTH, w),
+                None => {
+                    v.attrs.remove(KEY_PANEL_WIDTH);
+                }
+            }
+            self.set.modified = true;
+        }
+    }
+
     /// The section key of file channel `i` (analog, then digital).
     pub(crate) fn file_key(&self, i: usize) -> String {
         if let Some(k) = self.set.keys.get(i) {
@@ -421,17 +445,24 @@ impl Doc {
     /// [`Doc::hviz_names`], taken before): a key that still names the channel stays (so a duplicate name never moves
     /// it), else the channel is found by name; one that is gone — or a key that never resolved — is "never placed".
     /// `computed_only`: record channels do not change, only their keys are left alone.
-    pub(crate) fn rebind_hviz(&mut self, names: [Option<String>; 2], computed_only: bool) {
+    /// `renamed` ([`Doc::renamed_since`]): a name no channel has any more finds the channel that had it before by its
+    /// place, as for the comments ([`Doc::rebind_comments`]).
+    pub(crate) fn rebind_hviz(&mut self, names: [Option<String>; 2], computed_only: bool, renamed: &[(String, ChanKey)]) {
         for (j, n) in names.into_iter().enumerate() {
             let Some(k) = self.hviz[j].chan else { continue };
             if computed_only && !matches!(k, ChanKey::Computed(_)) {
                 continue;
             }
-            match self.rebound(k, n) {
+            match self.rebound_renamed(k, &n, renamed) {
                 Some(k) => self.hviz[j].chan = Some(k),
                 None => self.hviz[j] = crate::app::HVizir::default(),
             }
         }
+    }
+
+    /// [`Doc::rebound`], else the channel `renamed` gives the name `n` by its place.
+    fn rebound_renamed(&self, k: ChanKey, n: &Option<String>, renamed: &[(String, ChanKey)]) -> Option<ChanKey> {
+        self.rebound(k, n.clone()).or_else(|| renamed.iter().find(|(r, _)| Some(r) == n.as_ref()).map(|(_, k)| *k))
     }
 
     /// Where a channel key named `n` before the channel lists changed is now: the same key while it still names that
@@ -459,28 +490,77 @@ impl Doc {
             .collect()
     }
 
+    /// Every channel's key and displayed name, for [`Doc::renamed_since`] after the channel lists changed.
+    pub(crate) fn comment_keys(&self) -> Vec<(ChanKey, String)> {
+        let a = (0..self.osc.analog.len().min(self.chans.len())).map(ChanKey::Analog);
+        let c = (0..self.computed.len()).map(ChanKey::Computed);
+        a.chain(c).chain((0..self.osc.digital.len()).map(ChanKey::Digital)).map(|k| (k, self.key_name(k))).collect()
+    }
+
+    /// The channels the change since `before` ([`Doc::comment_keys`]) renamed in place, by place (the channel's key),
+    /// as the diagrams' choices are carried ([`App::carry_restored_names`]): for each kind of channel whose list kept
+    /// its length, the old name of each channel whose name is another now, with its key. A swap of two names counts as
+    /// two renames; the old names are then matched to channels by key, never by name.
+    pub(crate) fn renamed_since(&self, before: &[(ChanKey, String)]) -> Vec<(String, ChanKey)> {
+        let now = self.comment_keys();
+        let kind = |k: &ChanKey| std::mem::discriminant(k);
+        let count = |v: &[(ChanKey, String)], k: &ChanKey| v.iter().filter(|(x, _)| kind(x) == kind(k)).count();
+        before
+            .iter()
+            .filter(|(k, _)| count(before, k) == count(&now, k))
+            .filter_map(|(k, old)| now.iter().find(|(x, _)| x == k).filter(|(_, n)| n != old).map(|_| (old.clone(), *k)))
+            .collect()
+    }
+
     /// Puts each level / area comment back on its channel(s) after the channel lists changed (`names` from
     /// [`Doc::comment_names`], taken before), as [`Doc::rebind_hviz`] does; one whose channel is gone is dropped (a
-    /// comment must name a channel). A moment stays.
-    pub(crate) fn rebind_comments(&mut self, names: Vec<[Option<String>; 2]>) {
-        let before = self.comments.len();
+    /// comment must name a channel) and returned as it was, for [`Doc::put_back_comments`] when the channel comes back
+    /// (an undo / redo keeps them in the step it leaves, #414). A moment stays.
+    /// `renamed` ([`Doc::renamed_since`]): a name no channel has any more finds the channel that had it before by its
+    /// place, so a comment follows its channel across a rename that the restore took back or did again.
+    pub(crate) fn rebind_comments(&mut self, names: Vec<[Option<String>; 2]>, renamed: &[(String, ChanKey)]) -> Vec<DroppedComment> {
         let comments = std::mem::take(&mut self.comments);
-        self.comments = comments
-            .into_iter()
-            .zip(names)
-            .filter_map(|(mut c, [a, b])| {
-                match &mut c.kind {
-                    CommentKind::Level { chan, .. } => *chan = self.rebound(*chan, a)?,
-                    CommentKind::Area { chan_from, chan_to, .. } => {
-                        *chan_from = self.rebound(*chan_from, a)?;
-                        *chan_to = self.rebound(*chan_to, b)?;
-                    }
-                    CommentKind::Moment { .. } | CommentKind::Kept(_) => {}
-                }
-                Some(c)
-            })
-            .collect();
-        if self.comments.len() != before {
+        let mut dropped = Vec::new();
+        for (at, (c, names)) in comments.into_iter().zip(names).enumerate() {
+            match self.rebound_comment(&c, &names, renamed) {
+                Some(kept) => self.comments.push(kept),
+                None => dropped.push(DroppedComment { at, comment: c, names }),
+            }
+        }
+        if !dropped.is_empty() {
+            self.comment_hot = None;
+        }
+        dropped
+    }
+
+    /// The comment `c` with its channel key(s) found again by `names` ([`Doc::rebound`]), else through `renamed`;
+    /// `None` when a channel is gone.
+    fn rebound_comment(&self, c: &Comment, [a, b]: &[Option<String>; 2], renamed: &[(String, ChanKey)]) -> Option<Comment> {
+        let find = |k: ChanKey, n: &Option<String>| self.rebound_renamed(k, n, renamed);
+        let mut c = c.clone();
+        match &mut c.kind {
+            CommentKind::Level { chan, .. } => *chan = find(*chan, a)?,
+            CommentKind::Area { chan_from, chan_to, .. } => {
+                *chan_from = find(*chan_from, a)?;
+                *chan_to = find(*chan_to, b)?;
+            }
+            CommentKind::Moment { .. } | CommentKind::Kept(_) => {}
+        }
+        Some(c)
+    }
+
+    /// The comments an undo / redo dropped with their channel, given back when a later undo / redo brings the channel
+    /// back (#414): each one whose channel(s) the names find again returns to its place in the list, as it was.
+    pub(crate) fn put_back_comments(&mut self, mut back: Vec<DroppedComment>) {
+        back.sort_by_key(|b| b.at);
+        let mut any = false;
+        for b in back {
+            if let Some(c) = self.rebound_comment(&b.comment, &b.names, &[]) {
+                self.comments.insert(b.at.min(self.comments.len()), c);
+                any = true;
+            }
+        }
+        if any {
             self.comment_hot = None;
         }
     }
@@ -538,7 +618,7 @@ impl Doc {
                 Some(c)
             })
             .collect();
-        self.rebind_hviz(hnames, true);
+        self.rebind_hviz(hnames, true, &[]);
         self.comment_hot = None;
         true
     }
@@ -879,6 +959,7 @@ impl Doc {
         // Oscillogram: the rate, then the formula channels are dropped, then
         // the stored code page wins over the guess.
         let osc = d.set.tree.section("Oscillogram").cloned().unwrap_or_default();
+        d.panel_w = stored_panel_w(&d.set.tree).map(|w| w as f32);
         // Into the record's sample rate only: nothing retimed, the
         // frequency track not rebuilt.
         d.osc.rate_r = f64::from(osc.get_int("DiscretisationFrequensy", d.osc.rate_r as i32));
@@ -995,7 +1076,7 @@ impl Doc {
             }
             let show_primary = d.primary_values();
             if let Err(e) = d.run_batch(show_primary) {
-                alerts.push(e.text(&crate::i18n::tr));
+                alerts.push(e.text(&crate::i18n::tr_with));
             }
         }
         // The section reader ends in the per-channel recompute, which adds the step
@@ -1296,7 +1377,6 @@ impl App {
             y_analog: self.y_analog.round() as i32,
             ruler: i32::from(crate::persist::ruler_state(self.time_unit)),
             grid: self.show_grid,
-            panel_w: self.panel_w.map(|w| w.round() as i32),
         }
     }
 
@@ -1322,7 +1402,6 @@ impl App {
         self.y_analog = s.y_analog as f32;
         self.time_unit = crate::persist::time_unit(s.ruler.clamp(0, 255) as u8).unwrap_or(TimeUnit::Milli);
         self.show_grid = s.grid;
-        self.panel_w = s.panel_w.map(|w| w as f32);
     }
 
     fn read_view_snap(d: &Doc) -> ViewSnap {
@@ -1336,7 +1415,6 @@ impl App {
             y_analog: v.y_analog,
             ruler: v.ruler_state,
             grid: v.sells,
-            panel_w: t.section("View").and_then(|s| s.attrs.get("PanelWidth")).map(|w| recset::wtoi(w)).filter(|w| *w > 0),
         }
     }
 
@@ -1375,14 +1453,6 @@ impl App {
                     }
                     if now.grid != old.grid {
                         v.set_bool("Sells", now.grid);
-                    }
-                    if now.panel_w != old.panel_w {
-                        match now.panel_w {
-                            Some(w) => v.set_int("PanelWidth", w),
-                            None => {
-                                v.attrs.remove("PanelWidth");
-                            }
-                        }
                     }
                     self.docs[ai].set.modified = true;
                     self.setfile.sync = Some((ai, now));
@@ -1524,6 +1594,15 @@ impl App {
             self.answer_save_prompt(ctx, a);
         }
     }
+}
+
+/// A level / area comment an undo / redo dropped because its channel went (#414): its place in the list, the comment
+/// as it was, and the names of its channel(s) then, by which it is put back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DroppedComment {
+    at: usize,
+    comment: Comment,
+    names: [Option<String>; 2],
 }
 
 #[cfg(test)]
@@ -1948,7 +2027,7 @@ mod tests {
         let sec = t.section(&d.computed[j].name).expect("the lane's section");
         assert_eq!((sec.get_str("PrimaryMul", ""), sec.get_str("SecondaryMul", "")), ("1234.000000".to_string(), "5.000000".to_string()));
         let hdr = d.hdr.clone().unwrap();
-        assert_eq!(hdr.matches(format!("{}: rec.cfg\r\n", crate::i18n::tr("merge-header-name")).as_str()).count(), 2, "{hdr}");
+        assert_eq!(hdr.matches("Ім'я осцилограми: rec.cfg\r\n").count(), 2, "{hdr}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2617,19 +2696,20 @@ mod tests {
         let mut app = App::new();
         let di = open(&mut app, &cfg);
         app.track_settings();
-        assert_eq!(app.panel_w, None, "a record without the key has the automatic width");
-        app.panel_w = Some(333.0);
-        app.track_settings();
+        assert_eq!(app.docs[di].panel_w, None, "a record without the key has the automatic width");
+        app.docs[di].set_panel_w(Some(333.2));
         assert!(app.docs[di].set.modified, "the width marks the document");
         assert!(app.save_active());
         let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
         assert!(text.contains("PanelWidth=\"333\""), "{text}");
+        // A change below the stored whole number leaves the document unmodified.
+        app.docs[di].set_panel_w(Some(333.4));
+        assert!(!app.docs[di].set.modified, "the same stored width");
         let mut back = App::new();
-        let _ = open(&mut back, &cfg);
-        back.track_settings();
-        assert_eq!(back.panel_w, Some(333.0));
-        back.panel_w = None;
-        back.track_settings();
+        let bi = open(&mut back, &cfg);
+        assert_eq!(back.docs[bi].panel_w, Some(333.0), "read with the record's settings, before any activation");
+        back.docs[bi].set_panel_w(None);
+        assert!(back.docs[bi].set.modified);
         assert!(back.save_active());
         let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
         assert!(!text.contains("PanelWidth"), "{text}");

@@ -819,8 +819,8 @@ impl App {
     }
 
     pub fn finder_window(&mut self, ctx: &egui::Context) {
-        // «Відкрити файли» is the default button: Enter is IDOK,
-        // Esc IDCANCEL.
+        // «Відкрити файли» is the default button: Enter presses it,
+        // Esc cancels.
         let keys = self.dialog_keys(ctx);
         let Some(f) = self.finder.as_mut() else { return };
         let keys = keys.filter(|_| f.confirm_delete.is_none());

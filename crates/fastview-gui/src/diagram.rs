@@ -192,6 +192,16 @@ pub fn plane_scale_s(w: i32, h: i32, z: f64, max: [f64; 2], s: f32) -> PlaneScal
     PlaneScale { cell, cells, upc, ppu, cell_pt, half_cells: ((wd / 2) / cell, (hd / 2) / cell) }
 }
 
+/// The scale a plane's zoom follows (#431), given each scale's extent or units per cell (Ω, power): the Ω one (0)
+/// while the plane has it, else the power one (1) — a circle plane that shows only power loci and characteristics.
+pub fn zoom_scale(v: [f64; 2]) -> usize {
+    if v[0] > 0.0 {
+        0
+    } else {
+        1
+    }
+}
+
 /// The pan limit of one axis: `round((span / cell) · z / 2)`
 /// with the plot rect's width (x) or height (y). A zoomed view may pan
 /// further, over the unzoomed view's area ([`pan_limits`]).
@@ -322,8 +332,8 @@ impl PlaneView {
 
     /// Zoom ×1.5 (in) or ×0.666… (out, as a double) about the
     /// origin, either way only when the gate allows it
-    /// (on both planes): the Ω pixels per unit
-    /// at the current zoom (`ppu_at(z)`), scaled by z′ / z, times the
+    /// (on both planes): the pixels per unit of the zoom's scale ([`zoom_scale`]: Ω, or power on a plane without an Ω
+    /// scale) at the current zoom (`ppu_at(z)`), scaled by z′ / z, times the
     /// larger characteristic extent stays under 400 px — an empty plane has
     /// no finite scale and refuses both; at `z′ ≤ 1` the pans reset to 0.
     ///
@@ -384,9 +394,11 @@ impl PlaneView {
     /// rectangle's centre becomes the plot's centre exactly (whole-cell pans and the rest below a cell). The wheel's
     /// 400 px gate does not apply (the plot is clipped to the grid); the zoom stops at [`ZOOM_MAX`]; `z` grows by the
     /// factor, or further when the pan limits it sets must reach the new pans. Refused, and the view left as it was,
-    /// when the rectangle is empty, the plane has no Ω scale (as the wheel), or the zoom cannot grow.
+    /// when the rectangle is empty, the plane has no finite scale to zoom (as the wheel: the Ω one, or the power one on
+    /// a plane without an Ω scale, [`zoom_scale`]), or the zoom cannot grow.
     pub fn zoom_to_rect(&mut self, centre: [f32; 2], size: [f32; 2], cell: f32, upc: [f64; 2], after: impl Fn(bool) -> ([f32; 2], (i32, i32))) -> bool {
-        if !(size[0] > 0.0 && size[1] > 0.0 && cell > 0.0 && upc[0] > 0.0 && upc[0].is_finite()) {
+        let zs = upc[zoom_scale(upc)];
+        if !(size[0] > 0.0 && size[1] > 0.0 && cell > 0.0 && zs > 0.0 && zs.is_finite()) {
             return false;
         }
         let o = self.origin_cells();
@@ -586,7 +598,7 @@ pub fn frame_runs(spans: &[(i32, f32, f32)]) -> Vec<(i32, i32, i32)> {
 // ---- vector and frequency layout ------------------------------------------
 
 /// Does the plane's zoom snap back to 1? The larger
-/// characteristic extent × the Ω pixels per unit over 800 — an Ω scale
+/// characteristic extent × the pixels per unit of the zoom's scale ([`zoom_scale`]) over 800 — a scale
 /// with no extent is +∞ (a positive extent resets, none gives NaN: no).
 ///
 /// The 800 px limit is scaled by `k` (the display scale on screen, 1 on paper).
@@ -1436,10 +1448,21 @@ mod tests {
     #[test]
     fn zoom_to_rect_refuses_an_empty_rectangle_and_a_plane_without_a_scale() {
         let cell = cell_px() as f32;
-        for (size, upc) in [([0.0, 20.0], [1.0, 1.0]), ([600.0, 400.0], [1.0, 1.0]), ([100.0, 100.0], [0.0, 1.0]), ([100.0, 100.0], [f64::INFINITY, 1.0])] {
+        for (size, upc) in [([0.0, 20.0], [1.0, 1.0]), ([600.0, 400.0], [1.0, 1.0]), ([100.0, 100.0], [0.0, 0.0]), ([100.0, 100.0], [0.0, f64::INFINITY]), ([100.0, 100.0], [f64::INFINITY, 1.0])] {
             let mut v = PlaneView::default();
             assert!(!v.zoom_to_rect([0.0, 0.0], size, cell, upc, grid600) && v == PlaneView::default(), "{size:?} {upc:?}");
         }
+    }
+
+    /// #431: a plane with only the power scale zooms to a rectangle on it; the power scale is divided by the factor.
+    #[test]
+    fn zoom_to_rect_zooms_a_plane_with_only_the_power_scale() {
+        let cell = cell_px() as f32;
+        let mut v = PlaneView::default();
+        assert!(v.zoom_to_rect([0.0, 0.0], [300.0, 100.0], cell, [0.0, 7.0], grid600));
+        let f = v.fit.expect("a rectangle's view");
+        assert!(v.z > 1.0 && f.upc[0] == 0.0 && f.upc[1] > 0.0 && f.upc[1] < 7.0, "{v:?}");
+        assert_eq!((zoom_scale([5.0, 7.0]), zoom_scale([0.0, 7.0]), zoom_scale([0.0, 0.0])), (0, 1, 1));
     }
 
     /// A rectangle at the grid's edge, deep in a zoomed view: the new pans may lie past the old zoom's limits, so z grows
