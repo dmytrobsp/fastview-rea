@@ -2558,6 +2558,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #469: a curve colour set in the «Канали» dialog's curve-colour cell (its colour dialog's OK for that one
+    /// channel) is saved and read back as the menu's: an analog channel's own colour, a discrete channel's bar colour.
+    #[test]
+    fn a_curve_colour_from_the_channels_dialog_survives_save_and_reopen() {
+        let dir = temp_dir("cell_color");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        let di = open(&mut app, &cfg);
+        let (red, blue) = (egui::Color32::from_rgb(200, 10, 20), egui::Color32::from_rgb(10, 60, 200));
+        // Another channel selected: the cell's OK leaves it.
+        app.docs[di].selection = [ChanKey::Analog(0)].into_iter().collect();
+        for (k, col) in [(ChanKey::Analog(1), red), (ChanKey::Digital(0), blue)] {
+            app.color_target = crate::app::ColorTarget::CurveOf(k);
+            app.color_dialog = Some(col);
+            let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+            let _ = egui::Context::default().run(egui::RawInput { events: vec![enter], ..Default::default() }, |ctx| app.color_window(ctx));
+        }
+        assert!(!app.docs[di].chans[0].custom_color, "the selected channel keeps its automatic colour");
+        app.track_settings();
+        assert!(app.save_active());
+        let mut back = App::new();
+        let bi = open(&mut back, &cfg);
+        assert_eq!((back.docs[bi].chans[1].color, back.docs[bi].chans[1].custom_color), (red, true));
+        assert_eq!(back.docs[bi].bar_color_of(ChanKey::Digital(0)), blue);
+        assert!(!back.docs[bi].chans[0].custom_color);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn lane_heights_and_name_colours_survive_save_and_reopen_and_old_files_read_unchanged() {
         let dir = temp_dir("lanes_extra");

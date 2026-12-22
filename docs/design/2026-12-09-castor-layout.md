@@ -493,3 +493,15 @@ vertical separators between the ribbon's groups, as drawn (§1).
   `lane_border` = the `text` colour (there is no dark theme) — on screen and on paper; the grid stays grey (`grid`) and
   the zero line light grey. The border lies over the grid lines; the divider has the border's colour, so the short
   border pieces over it are gone.
+- 2026-12-22, the maintainer (#469): the «Канали» dialog gets a curve-colour column between «Ж К П» and the name
+  colour (its header a curve over the same colour bar as the name colour's «А»): each channel's swatch shows the
+  colour its curve is drawn in, the automatic one included (a discrete channel's bar colour); a click opens the colour
+  dialog for that one channel, the selection untouched, and its OK sets the colour exactly as «Колір графіка…» does
+  (the same field and custom mark, the bar colour of a discrete channel), one undo step, none when the colour stays;
+  `.set` and clipboard unchanged. A strip above the column headers holds a toggle «Форматування» ("Aa" and the text)
+  at its right edge that shows or hides «Ж К П», the curve colour and the name colour together; it looks pressed while
+  they are shown, is a Tab stop (Space / Enter toggle it), and the dialog's width follows the columns shown, its right
+  edge kept so the toggle stays under the pointer (a window that grows past the work area's left edge moves back
+  inside). Shown the first time; then as last left, kept in the program's settings (`ChannelsDialog/Formatting`, saved
+  at once), never in the `.set`. An OK on the colour a channel already shows — from the cell or the menu — changes
+  nothing: an automatic colour stays automatic, no undo step.

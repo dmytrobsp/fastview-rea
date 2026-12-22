@@ -139,6 +139,12 @@ pub fn work_area_fit(at: Pos2, size: Vec2, area: egui::Rect) -> Pos2 {
     Pos2::new(x + 2.0, y)
 }
 
+/// Move the dialog titled `title` so its window's left-top lands at `at` from the next frame on, as a drag of its
+/// caption does (kept until the dialog is opened anew).
+pub fn move_dialog(ctx: &egui::Context, title: &str, at: Pos2) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(title).with("fv_dlg_moved"), at));
+}
+
 /// The controls' font: the templates' MS Shell Dlg 8 (the 8 pt dialog font, 11 px, here Inter); the caption is the
 /// system's 9 pt (12 px).
 pub fn dlg_font() -> egui::FontId {

@@ -12,11 +12,33 @@ use std::collections::BTreeSet;
 // ---------------------------------------------------------------------------
 
 /// Columns of the channel grid: 0 the name, 1–5 image columns, 6–8 the name's format (bold, italic, underline; #453),
-/// 9 the name's colour.
-pub const COLS: usize = 10;
+/// 9 the curve's colour, 10 the name's colour (#469).
+pub const COLS: usize = 11;
+
+/// The first formatting column: «Ж К П», the curve colour and the name colour, from here to the last column, are the
+/// columns the «Форматування» toggle shows or hides (#469).
+pub const FORMAT_COLS: usize = 6;
+
+/// The curve-colour column: a swatch of the colour each channel's curve is drawn in (a discrete channel's bar
+/// colour); a click opens the colour dialog for that channel (#469).
+pub const CURVE_COLOR_COL: usize = 9;
 
 /// The name-colour column: a swatch of each channel's name colour; a click opens the colour dialog for that channel.
-pub const NAME_COLOR_COL: usize = 9;
+pub const NAME_COLOR_COL: usize = 10;
+
+/// A colour column: its cells are swatches, not check boxes; its header does nothing.
+pub fn color_col(col: usize) -> bool {
+    col == CURVE_COLOR_COL || col == NAME_COLOR_COL
+}
+
+/// The number of columns the grid shows: all of them with the formatting columns shown, else the name and the
+/// diagram columns.
+pub fn shown_cols(formatting: bool) -> usize {
+    if formatting { COLS } else { FORMAT_COLS }
+}
+
+/// The program setting that keeps whether the formatting columns are shown ("1", the default when missing, or "0").
+pub const FORMATTING_KEY: &str = "ChannelsDialog/Formatting";
 
 /// The name-format part a column switches (6 bold, 7 italic, 8 underline).
 pub fn format_part(col: usize) -> Option<NamePart> {
@@ -43,6 +65,12 @@ pub struct ChannelsDlg {
     pub origin: Option<Pos2>,
     /// The list's height at the last frame (for tests).
     pub list_h: Option<f32>,
+    /// The formatting columns are shown (the «Форматування» toggle pressed; #469). Read from the program's settings
+    /// when the dialog opens.
+    pub formatting: bool,
+    /// The toggle's rect and id at the last frame (for tests).
+    pub toggle_rect: Option<Rect>,
+    pub toggle_id: Option<egui::Id>,
 }
 
 /// The channel rows: the analog channels (file channels, then the computed
@@ -895,9 +923,25 @@ fn format_glyph(p: &egui::Painter, r: Rect, part: NamePart, c: Color32) {
 /// The header of the name-colour column: its letter («А» / "A") over a bar in the accent colour, as a text-colour
 /// button shows it.
 fn name_color_glyph(p: &egui::Painter, r: Rect, c: Color32) {
-    let size = crate::dialogs::dlg_font().size * 1.15;
-    let t = p.text(r.center() - Vec2::new(0.0, 2.0), egui::Align2::CENTER_CENTER, tr("chan-col-name-color"), egui::FontId::proportional(size), c);
+    let t = p.text(r.center() - Vec2::new(0.0, 2.0), egui::Align2::CENTER_CENTER, tr("chan-col-name-color"), color_glyph_font(), c);
     p.rect_filled(Rect::from_min_size(Pos2::new(r.center().x - 6.0, t.bottom()), Vec2::new(12.0, 3.0)), 0.0, c);
+}
+
+/// The font of the name-colour header's letter.
+fn color_glyph_font() -> egui::FontId {
+    egui::FontId::proportional(crate::dialogs::dlg_font().size * 1.15)
+}
+
+/// The header of the curve-colour column: a stroke of a curve (a sine's period, 12 px) over the same colour bar as the
+/// name colour's, at the same height — the bar says "colour", the curve says "of the curve" where the other has the
+/// letter.
+fn curve_color_glyph(p: &egui::Painter, r: Rect, c: Color32) {
+    let h = p.layout_no_wrap(tr("chan-col-name-color"), color_glyph_font(), c).size().y;
+    let bar_y = r.center().y - 2.0 + h / 2.0;
+    let m = Pos2::new(r.center().x, bar_y - 6.5);
+    let pts: Vec<Pos2> = (0..=12).map(|k| m + Vec2::new(k as f32 - 6.0, -3.5 * (k as f32 / 12.0 * std::f32::consts::TAU).sin())).collect();
+    p.add(egui::Shape::line(pts, Stroke::new(1.5f32, c)));
+    p.rect_filled(Rect::from_min_size(Pos2::new(r.center().x - 6.0, bar_y), Vec2::new(12.0, 3.0)), 0.0, c);
 }
 
 /// The inside of a grid cell: the cell less its right and bottom grid lines.
@@ -967,10 +1011,80 @@ fn cell_mark(p: &egui::Painter, r: Rect, v: Option<bool>, _accent: Color32) -> R
     b
 }
 
+/// The height of the strip above the column headers that holds the «Форматування» toggle (28 px at 100 %).
+fn strip_h() -> f32 {
+    crate::dpi::base_units().1 as f32 + 15.0
+}
+
+/// The «Aa» icon's width and the toggle's paddings, scaled as the dialog's columns are.
+fn toggle_metrics() -> (f32, f32, f32) {
+    (crate::dpi::dx(18.0), crate::dpi::dx(8.0), crate::dpi::dx(6.0))
+}
+
+/// The toggle's rect: at the strip's right edge, as wide as its icon and text need, 3 px inside the strip top and
+/// bottom and 4 px from the right.
+fn toggle_rect(ui: &egui::Ui, strip: Rect) -> Rect {
+    let (icon_w, pad, gap) = toggle_metrics();
+    let text_w = ui.painter().layout_no_wrap(tr("chan-formatting"), crate::dialogs::dlg_font(), crate::theme::TEXT).size().x;
+    let w = (pad + icon_w + gap + text_w + pad).ceil();
+    let inset = crate::dpi::dx(4.0).round();
+    Rect::from_min_max(Pos2::new(strip.right() - inset - w, strip.top() + 3.0), Pos2::new(strip.right() - inset, strip.bottom() - 3.0))
+}
+
+/// The «Форматування» toggle (#469): a flat button with an «Aa» icon and its text; pressed (`checked` with an
+/// `accent` outline) while the formatting columns are shown, `sunken` under the pointer, `pressed` while held. A tab
+/// stop of the dialog: Space, or Enter (the dialog turns it into Space on a focused button), toggles it. Returns the
+/// toggle's click.
+fn format_toggle(ui: &mut egui::Ui, r: Rect, on: bool) -> (bool, egui::Id) {
+    let resp = ui.interact(r, ui.id().with("fv_ch_formatting"), Sense::click()).on_hover_text(tr("chan-formatting-tip"));
+    let focused = crate::dialogs::tab_stop(ui, resp.id, crate::dialogs::StopKind::Button);
+    let (fill, edge) = match (resp.is_pointer_button_down_on(), resp.hovered(), on) {
+        (true, _, _) => (crate::theme::PRESSED, if on { crate::theme::ACCENT } else { crate::theme::BORDER }),
+        (false, _, true) => (crate::theme::CHECKED, crate::theme::ACCENT),
+        (false, true, false) => (crate::theme::SUNKEN, crate::theme::BORDER),
+        (false, false, false) => (crate::theme::WINDOW, crate::theme::BORDER),
+    };
+    let radius = crate::dpi::s(crate::theme::RADIUS);
+    let p = ui.painter();
+    p.rect_filled(r, radius, fill);
+    p.rect_stroke(r.shrink(0.5), radius, Stroke::new(1.0f32, edge));
+    let (icon_w, pad, gap) = toggle_metrics();
+    let ink = if on { crate::theme::ACCENT } else { crate::theme::TEXT };
+    // «Aa»: a capital and a small letter in the bold face, their baselines together.
+    let font = crate::dialogs::dlg_font();
+    let big = p.ctx().fonts(|f| crate::lanes::bold_font(f, font.size * 1.2)).unwrap_or_else(|| egui::FontId::proportional(font.size * 1.2));
+    let small = egui::FontId::new(font.size * 0.95, big.family.clone());
+    let cap = big.size * 0.73;
+    let ga = p.layout_no_wrap("A".into(), big, ink);
+    let gb = p.layout_no_wrap("a".into(), small, ink);
+    // A galley's baseline (its first glyph's).
+    let base = |g: &std::sync::Arc<egui::Galley>| g.rows.first().and_then(|row| row.glyphs.first()).map_or(g.size().y, |gl| gl.pos.y);
+    let x0 = (r.left() + pad + (icon_w - ga.size().x - gb.size().x) / 2.0).round();
+    // The capital's height centred on the button.
+    let y = (r.center().y + cap / 2.0).round();
+    let (wa, ba, bb) = (ga.size().x, base(&ga), base(&gb));
+    p.galley(Pos2::new(x0, y - ba), ga, ink);
+    p.galley(Pos2::new(x0 + wa, y - bb), gb, ink);
+    let t = p.text(Pos2::new(r.left() + pad + icon_w + gap, r.center().y), egui::Align2::LEFT_CENTER, tr("chan-formatting"), font, crate::theme::TEXT);
+    if focused && crate::dialogs::cues(ui) {
+        crate::dialogs::focus_rect(ui.painter(), t.expand2(Vec2::new(2.0, 1.0)));
+    }
+    (resp.clicked_by(egui::PointerButton::Primary) || (resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Space))), resp.id)
+}
+
 impl App {
     pub fn open_channels_dialog(&mut self) {
         if self.active_doc().is_some() {
-            self.dlg.channels = Some(ChannelsDlg::default());
+            let formatting = self.store.view.get(FORMATTING_KEY).is_none_or(|v| v != "0");
+            self.dlg.channels = Some(ChannelsDlg { formatting, ..ChannelsDlg::default() });
+        }
+    }
+
+    /// The «Форматування» toggle's state kept in the program's settings: the dialog opens with it next time (#469).
+    fn keep_channels_formatting(&mut self, on: bool) {
+        self.store.view.insert(FORMATTING_KEY.into(), u8::from(on).to_string());
+        if self.persist {
+            self.store.save();
         }
     }
 
@@ -996,8 +1110,11 @@ impl App {
         let mut alert: Option<&'static str> = None;
         // The renames committed in this pass, (old, new): what names the channel on the diagrams follows them.
         let mut renamed: Vec<(String, String)> = Vec::new();
-        // A name-colour cell clicked: its channel and the colour the dialog starts from.
-        let mut pick_colour: Option<(ChanKey, Color32)> = None;
+        // A colour cell clicked: what the colour dialog changes and the colour it starts from.
+        let mut pick_colour: Option<(crate::app::ColorTarget, Color32)> = None;
+        // The «Форматування» toggle pressed, and the width of the columns it shows or hides.
+        let mut toggled = false;
+        let mut fmt_w = 0.0;
         crate::dialogs::dlg(ctx, tr("chan-title")).tool().margin(0.0)
             .collapsible(false)
             .resizable(false)
@@ -1018,31 +1135,42 @@ impl App {
                         st.rename_rect = None;
                     }
                 }
-                // The list fills the 323 × 463 DLU client (485 × 752 px):
-                // a 24 px header, 17 px rows ruled in `sunken` across the whole
-                // list down to its bottom, the name column 172 px, the
-                // five image columns, the three name-format columns and the
-                // name-colour column 32 px.
-                // At > 100 % the client in dialog units of the larger font,
-                // the rows and header from its height (the base unit's + 4
-                // and + 11), the columns with the client's width.
+                // Under a strip that holds the «Форматування» toggle at its right edge (#469), the list: 463 DLU
+                // high (752 px at 100 %), a 24 px header, 17 px rows ruled in `sunken` across the whole list down to
+                // its bottom, the name column 172 px, the five image columns, then — while the toggle is pressed —
+                // the three name-format columns, the curve-colour and the name-colour column, 32 px each. The list is
+                // as wide as the columns shown and a scroll bar's room after them: the dialog's width follows them.
+                // At > 100 % the list in dialog units of the larger font, the rows and header from its height (the
+                // base unit's + 4 and + 11), the columns with the dialog units' width.
                 // On a work area too low for it (a 768 px screen, a large display scale) the list gives up height so the
                 // whole dialog fits, its caption and close button too; its rows scroll (#460). It keeps the header and
                 // a few rows however low the area.
                 let by = crate::dpi::base_units().1 as f32;
                 let (name_w, row_h, hdr_h) = (crate::dpi::dx(172.0), by + 4.0, by + 11.0);
-                let full = crate::dialogs::dlu_size(323, 463);
-                let room = crate::dialogs::client_room(ui.ctx(), Vec2::ZERO).floor().max(hdr_h + 3.0 * row_h);
-                let (list, _) = ui.allocate_exact_size(Vec2::new(full.x, full.y.min(room)), Sense::hover());
-                st.list_h = Some(list.height());
-                ui.painter().rect_filled(list, 0.0, crate::theme::WINDOW);
-                crate::dialogs::frame_outline(ui.painter(), list);
                 let img_w = crate::dpi::dx(32.0);
+                let ncols = shown_cols(st.formatting);
                 let col_x = |c: usize| if c == 0 { 0.0 } else { name_w + img_w * (c - 1) as f32 };
                 let col_w = |c: usize| if c == 0 { name_w } else { img_w };
+                let width = col_x(ncols) + crate::dpi::dx(17.0);
+                let full_h = crate::dialogs::dlu_size(323, 463).y;
+                let strip_h = strip_h();
+                let room = (crate::dialogs::client_room(ui.ctx(), Vec2::ZERO).floor() - strip_h).max(hdr_h + 3.0 * row_h);
+                let (client, _) = ui.allocate_exact_size(Vec2::new(width, strip_h + full_h.min(room)), Sense::hover());
+                let strip = Rect::from_min_size(client.min, Vec2::new(width, strip_h));
+                let list = Rect::from_min_max(Pos2::new(client.left(), strip.bottom()), client.max);
+                st.list_h = Some(list.height());
+                let tr_rect = toggle_rect(ui, strip);
+                st.toggle_rect = Some(tr_rect);
+                let (clicked, id) = format_toggle(ui, tr_rect, st.formatting);
+                toggled = clicked;
+                st.toggle_id = Some(id);
+                // The formatting columns' width: the window's change when they are shown or hidden.
+                fmt_w = col_x(COLS) - col_x(FORMAT_COLS);
+                ui.painter().rect_filled(list, 0.0, crate::theme::WINDOW);
+                crate::dialogs::frame_outline(ui.painter(), list);
                 let grid = Stroke::new(1.0f32, crate::theme::SUNKEN);
                 let ink = crate::theme::TEXT;
-                for c in 0..COLS {
+                for c in 0..ncols {
                     let x = list.left() + col_x(c) + col_w(c) - 0.5;
                     ui.painter().vline(x, list.top() + hdr_h..=list.bottom(), grid);
                 }
@@ -1056,7 +1184,7 @@ impl App {
                 let hr = Rect::from_min_size(list.min, Vec2::new(list.width(), hdr_h));
                 st.origin = Some(hr.min);
                 st.marks.clear();
-                for c in 0..COLS {
+                for c in 0..ncols {
                     let r = Rect::from_min_size(hr.min + Vec2::new(col_x(c), 0.0), Vec2::new(col_w(c), hr.height()));
                     let mut resp = ui.interact(r, ui.id().with(("fv_ch_hdr", c)), Sense::click());
                     let p = ui.painter();
@@ -1069,6 +1197,9 @@ impl App {
                     } else if c == NAME_COLOR_COL {
                         name_color_glyph(p, r, pal.accent);
                         resp = resp.on_hover_text(tr("chan-col-name-color-tip"));
+                    } else if c == CURVE_COLOR_COL {
+                        curve_color_glyph(p, r, pal.accent);
+                        resp = resp.on_hover_text(tr("chan-col-curve-color-tip"));
                     } else {
                         header_glyph(p, r, c, pal.accent);
                     }
@@ -1076,7 +1207,7 @@ impl App {
                         // A format column's header: one undo step for the whole column.
                         undoable(doc, |doc| toggle_column(doc, c));
                         doc.drop_bar_position();
-                    } else if c > 0 && c != NAME_COLOR_COL && resp.clicked() {
+                    } else if c > 0 && !color_col(c) && resp.clicked() {
                         toggle_column(doc, c);
                         // Every header click refreshes the views, even when nothing applies (#258).
                         doc.drop_bar_position();
@@ -1091,7 +1222,7 @@ impl App {
                             DlgRow::Chan(k) => k,
                             DlgRow::Pair(pr) => {
                                 let (rr, _) = ui.allocate_exact_size(Vec2::new(list.width(), row_h), Sense::hover());
-                                for c in 0..COLS {
+                                for c in 0..ncols {
                                     let r = Rect::from_min_size(rr.min + Vec2::new(col_x(c), 0.0), Vec2::new(col_w(c), row_h));
                                     if c == 0 {
                                         let p = ui.painter().with_clip_rect(r);
@@ -1117,7 +1248,7 @@ impl App {
                             }
                         };
                         let (rr, _) = ui.allocate_exact_size(Vec2::new(list.width(), row_h), Sense::hover());
-                        for c in 0..COLS {
+                        for c in 0..ncols {
                             let r = Rect::from_min_size(rr.min + Vec2::new(col_x(c), 0.0), Vec2::new(col_w(c), row_h));
                             if c == 0 {
                                 if let Some((k, text)) = st.rename.as_mut().filter(|(k, _)| *k == key) {
@@ -1183,12 +1314,18 @@ impl App {
                                         Err(m) => alert = Some(m),
                                     }
                                 }
-                            } else if c == NAME_COLOR_COL {
+                            } else if color_col(c) {
+                                // A colour cell: the curve's colour (a discrete channel's bar) or the name's.
+                                let (target, col) = if c == CURVE_COLOR_COL {
+                                    (crate::app::ColorTarget::CurveOf(key), doc.curve_color_of(key))
+                                } else {
+                                    (crate::app::ColorTarget::NameOf(key), doc.name_color_of(key))
+                                };
                                 let resp = ui.interact(r, ui.id().with(("fv_ch_cell", key, c)), Sense::click());
-                                let b = color_mark(ui.painter(), r, doc.name_color_of(key));
+                                let b = color_mark(ui.painter(), r, col);
                                 st.marks.push((cell_inside(r), b));
                                 if resp.clicked() {
-                                    pick_colour = Some((key, doc.name_color_of(key)));
+                                    pick_colour = Some((target, col));
                                 }
                             } else {
                                 let resp = ui.interact(r, ui.id().with(("fv_ch_cell", key, c)), Sense::click());
@@ -1212,10 +1349,24 @@ impl App {
         for (old, new) in renamed {
             self.rename_channel(ai, &old, &new);
         }
-        // The colour dialog for that one channel's name; its OK is one undo step (as the menu's).
-        if let Some((k, col)) = pick_colour {
-            self.color_target = crate::app::ColorTarget::NameOf(k);
+        // The colour dialog for that one channel's curve or name; its OK is one undo step (as the menu's), none when
+        // the colour stays.
+        if let Some((target, col)) = pick_colour {
+            self.color_target = target;
             self.color_dialog = Some(col);
+        }
+        if toggled {
+            st.formatting = !st.formatting;
+            self.keep_channels_formatting(st.formatting);
+            // The window keeps its right edge, so the toggle stays under the pointer: its left edge moves by the
+            // columns' width. A window that grows past the work area's left edge is moved back inside, as at its
+            // opening (`dialogs::work_area_fit`).
+            let title = tr("chan-title");
+            if let Some(win) = ctx.memory(|m| m.area_rect(egui::Id::new(&title))) {
+                let size = Vec2::new(win.width() + if st.formatting { fmt_w } else { -fmt_w }, win.height());
+                let at = crate::dialogs::work_area_fit(Pos2::new(win.right() - size.x, win.top()), size, ctx.screen_rect());
+                crate::dialogs::move_dialog(ctx, &title, at);
+            }
         }
         if let Some(m) = alert {
             self.dlg.push_alert(tr(m));
@@ -1698,11 +1849,13 @@ mod tests {
 
     /// The dialog's window rect after it settled on a `screen` (the work area) at `dpi`, the list's height, and whether
     /// the dialog's client fitted its room (no generic scroll of the whole client, `dialogs::client_room`).
-    fn channels_dialog_on(dpi: u32, screen: Vec2) -> (Rect, f32, bool) {
+    fn channels_dialog_on(dpi: u32, screen: Vec2, formatting: bool) -> (Rect, f32, bool) {
         crate::dpi::set(dpi);
         let mut app = App::new();
         app.dispatch(crate::app::Command::Demo);
+        app.store.view.insert(FORMATTING_KEY.into(), u8::from(formatting).to_string());
         app.open_channels_dialog();
+        assert_eq!(app.dlg.channels.as_ref().map(|s| s.formatting), Some(formatting));
         let ctx = egui::Context::default();
         for k in 0..6 {
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)), time: Some(0.05 * f64::from(k)), ..Default::default() };
@@ -1719,27 +1872,44 @@ mod tests {
     /// #460: the dialog fits the work area at every display scale — on a 768 px high screen (and its work area above
     /// a 40 px task bar) at 100 / 125 / 150 / 165 % the whole window, its caption's close button too, lies inside;
     /// the list gives up the height (its rows scroll). With room enough the list keeps its 463 dialog units.
+    /// #469: with the formatting columns shown and hidden alike; the window is as wide as the columns it shows (and a
+    /// scroll bar's room), so hiding them narrows it by their five columns.
     #[test]
     fn the_channels_dialog_fits_the_work_area_at_every_scale() {
         for dpi in [96, 120, 144, 158] {
             for h in [768.0, 728.0] {
-                let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1366.0, h));
-                let (win, list, fits) = channels_dialog_on(dpi, screen.size());
-                assert!(screen.contains_rect(win), "{dpi} dpi, {h} px: the dialog {win:?} lies outside the work area");
+                let mut widths = Vec::new();
+                for formatting in [true, false] {
+                    let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1366.0, h));
+                    let (win, list, fits) = channels_dialog_on(dpi, screen.size(), formatting);
+                    let at = format!("{dpi} dpi, {h} px, formatting {formatting}");
+                    assert!(screen.contains_rect(win), "{at}: the dialog {win:?} lies outside the work area");
+                    crate::dpi::set(dpi);
+                    let full = crate::dialogs::dlu_size(323, 463).y;
+                    let cols = crate::dpi::dx(172.0) + crate::dpi::dx(32.0) * (shown_cols(formatting) - 1) as f32;
+                    let bar = crate::dpi::dx(17.0);
+                    crate::dpi::set(96);
+                    // The full list (752 px at 100 %) never fits these areas: the list itself gives way, its client
+                    // fits the room (the dialog does not scroll as a whole, its column header stays), and the window
+                    // takes the work area's height less a pixel or two.
+                    assert!(list < full, "{at}: the list keeps its template's {full} px");
+                    assert!(fits, "{at}: the whole client scrolls instead of the list");
+                    assert!(win.height() >= h - 4.0, "{at}: the list gave up more than it had to: {win:?}");
+                    // The window: the columns shown, the scroll bar's room and its 1 pt border both sides.
+                    assert!((win.width() - (cols + bar + 2.0)).abs() <= 1.0, "{at}: {win:?} for {cols} px of columns");
+                    widths.push(win.width());
+                }
                 crate::dpi::set(dpi);
-                let full = crate::dialogs::dlu_size(323, 463).y;
+                let five = 5.0 * crate::dpi::dx(32.0);
                 crate::dpi::set(96);
-                // The full list (752 px at 100 %) never fits these areas: the list itself gives way, its client fits
-                // the room (the dialog does not scroll as a whole, its column header stays), and the window takes the
-                // work area's height less a pixel or two.
-                assert!(list < full, "{dpi} dpi, {h} px: the list keeps its template's {full} px");
-                assert!(fits, "{dpi} dpi, {h} px: the whole client scrolls instead of the list");
-                assert!(win.height() >= h - 4.0, "{dpi} dpi, {h} px: the list gave up more than it had to: {win:?}");
+                assert!((widths[0] - widths[1] - five).abs() <= 1.0, "{dpi} dpi, {h} px: hiding narrows by the five columns: {widths:?}");
             }
-            let (_, list, _) = channels_dialog_on(dpi, Vec2::new(2560.0, 1600.0));
-            crate::dpi::set(dpi);
-            assert_eq!(list, crate::dialogs::dlu_size(323, 463).y, "{dpi} dpi: room enough");
-            crate::dpi::set(96);
+            for formatting in [true, false] {
+                let (_, list, _) = channels_dialog_on(dpi, Vec2::new(2560.0, 1600.0), formatting);
+                crate::dpi::set(dpi);
+                assert_eq!(list, crate::dialogs::dlu_size(323, 463).y, "{dpi} dpi, formatting {formatting}: room enough");
+                crate::dpi::set(96);
+            }
         }
     }
 
@@ -1765,29 +1935,34 @@ mod ui_tests {
         ctx: egui::Context,
         app: App,
         t: f64,
+        /// The shapes of the last frame.
+        shapes: Vec<egui::epaint::ClippedShape>,
     }
 
     impl Harness {
         fn new() -> Harness {
             let mut app = App::new();
             app.dispatch(Command::Demo);
-            Harness { ctx: egui::Context::default(), app, t: 0.0 }
+            Harness { ctx: egui::Context::default(), app, t: 0.0, shapes: Vec::new() }
         }
 
         fn frame_mod(&mut self, events: Vec<egui::Event>, modifiers: egui::Modifiers) {
             self.t += 0.05;
-            let raw = egui::RawInput {
+            let mut raw = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0))),
                 time: Some(self.t),
                 events,
                 modifiers,
                 ..Default::default()
             };
+            // The dialogs' Tab, as the application hands it to them.
+            crate::dialogs::take_dialog_tabs(&self.ctx, &mut raw);
             let app = &mut self.app;
-            let _ = self.ctx.run(raw, |ctx| {
+            let out = self.ctx.run(raw, |ctx| {
                 app.channels_window(ctx);
                 app.coef_window(ctx);
             });
+            self.shapes = out.shapes;
         }
 
         fn frame(&mut self, events: Vec<egui::Event>) {
@@ -1976,22 +2151,320 @@ mod ui_tests {
         assert_eq!(cell(&h.app.docs[0], ChanKey::Analog(1), NAME_COLOR_COL), None, "not a check cell");
     }
 
+    /// The colour dialog's OK on `col` (Enter), as the dialog the cell opened shows it.
+    fn colour_ok(h: &mut Harness, col: Color32) {
+        h.app.color_dialog = Some(col);
+        let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        let app = &mut h.app;
+        let _ = egui::Context::default().run(egui::RawInput { events: vec![enter], ..Default::default() }, |ctx| app.color_window(ctx));
+        assert!(h.app.color_dialog.is_none(), "accepted");
+    }
+
+    /// #469: the curve-colour column (9, before the name colour's) shows the colour each curve is drawn in — the
+    /// automatic one too, a discrete channel's bar colour —; a click opens the colour dialog on that colour for that one
+    /// channel (the selection untouched), and its OK sets it as the channel menu's «Колір графіка…» does (the same
+    /// field and custom mark; a discrete channel's bar; a formula channel's own), one undo step each, none when the
+    /// colour stays; a header click opens nothing.
+    #[test]
+    fn the_curve_colour_cell_recolours_its_own_channel_with_undo() {
+        let mut h = Harness::new();
+        h.app.docs[0].computed.push(crate::app::Computed::new("X".into(), "Ua".into(), vec![], Color32::RED));
+        h.app.dispatch(Command::ChannelsDialog);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let d = &h.app.docs[0];
+        let grid = dlg_rows(d);
+        let row_of = |k: ChanKey| grid.iter().position(|&r| r == DlgRow::Chan(k)).expect("a row");
+        let (ub, trip, x) = (row_of(ChanKey::Analog(1)), row_of(ChanKey::Digital(0)), row_of(ChanKey::Computed(0)));
+        let auto = d.chans[1].color;
+        assert!(!d.chans[1].custom_color, "Ub's colour is the automatic one");
+        h.app.docs[0].selection = [ChanKey::Analog(0), ChanKey::Digital(0)].into_iter().collect();
+        let undo0 = h.app.docs[0].undo.len();
+        assert_eq!(CURVE_COLOR_COL + 1, NAME_COLOR_COL, "the curve colour before the name colour");
+        h.app.docs[0].set.modified = false;
+        h.click(ch_cell(h.ch_origin(), None, CURVE_COLOR_COL));
+        assert!(h.app.color_dialog.is_none(), "the header opens nothing");
+        assert_eq!((h.app.docs[0].undo.len(), h.app.docs[0].set.modified), (undo0, false), "and changes nothing");
+        // An analog channel: the dialog on its automatic colour; the OK as the menu's.
+        h.click(ch_cell(h.ch_origin(), Some(ub), CURVE_COLOR_COL));
+        assert_eq!((h.app.color_dialog, h.app.color_target), (Some(auto), crate::app::ColorTarget::CurveOf(ChanKey::Analog(1))), "the dialog on Ub's curve colour");
+        let new = Color32::from_rgb(200, 0, 100);
+        // The same record recoloured through the channel menu's OK.
+        let mut menu_app = Harness::new().app;
+        let menu = &mut menu_app.docs[0];
+        menu.selection = [ChanKey::Analog(1)].into_iter().collect();
+        menu.set_color_selected(new);
+        colour_ok(&mut h, new);
+        let d = &h.app.docs[0];
+        assert_eq!((d.chans[1].color, d.chans[1].custom_color), (new, true), "its colour, its own");
+        assert_eq!((d.chans[1].color, d.chans[1].custom_color), (menu.chans[1].color, menu.chans[1].custom_color), "as the menu sets it");
+        assert_eq!(d.selection, [ChanKey::Analog(0), ChanKey::Digital(0)].into_iter().collect(), "the selection untouched");
+        assert_eq!((d.curve_color_of(ChanKey::Analog(0)), d.dig(0).color), (menu.curve_color_of(ChanKey::Analog(0)), None), "the selected channels keep theirs");
+        assert_eq!(d.undo.len(), undo0 + 1, "one step");
+        // The cell shows the new colour.
+        h.frame(vec![]);
+        let swatch = h.app.dlg.channels.as_ref().unwrap().marks.iter().map(|m| m.1).find(|b| b.contains(ch_cell(h.ch_origin(), Some(ub), CURVE_COLOR_COL))).expect("Ub's swatch");
+        assert!(h.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.rect == swatch && r.fill == new)), "the swatch in the new colour");
+        // The same colour again: no step.
+        h.click(ch_cell(h.ch_origin(), Some(ub), CURVE_COLOR_COL));
+        assert_eq!(h.app.color_dialog, Some(new));
+        colour_ok(&mut h, new);
+        assert_eq!(h.app.docs[0].undo.len(), undo0 + 1, "no step for the same colour");
+        // A discrete channel: its bar colour (black until it has one), then the bar recoloured.
+        h.click(ch_cell(h.ch_origin(), Some(trip), CURVE_COLOR_COL));
+        assert_eq!((h.app.color_dialog, h.app.color_target), (Some(crate::app::NAME_COLOR), crate::app::ColorTarget::CurveOf(ChanKey::Digital(0))), "the dialog on the bar's colour");
+        let blue = Color32::from_rgb(10, 60, 200);
+        colour_ok(&mut h, blue);
+        assert_eq!((h.app.docs[0].dig(0).color, h.app.docs[0].bar_color_of(ChanKey::Digital(0))), (Some(blue), blue), "the bar's colour");
+        assert_eq!(h.app.docs[0].undo.len(), undo0 + 2);
+        // A formula channel: its own colour.
+        h.click(ch_cell(h.ch_origin(), Some(x), CURVE_COLOR_COL));
+        assert_eq!((h.app.color_dialog, h.app.color_target), (Some(Color32::RED), crate::app::ColorTarget::CurveOf(ChanKey::Computed(0))));
+        let green = Color32::from_rgb(0, 150, 0);
+        colour_ok(&mut h, green);
+        assert_eq!((h.app.docs[0].computed[0].color, h.app.docs[0].computed[0].custom_color), (green, true));
+        assert_eq!(h.app.docs[0].undo.len(), undo0 + 3);
+        // Each change undoes on its own.
+        h.app.dispatch(Command::Undo);
+        assert_eq!(h.app.docs[0].computed[0].color, Color32::RED, "the formula channel's undone");
+        h.app.dispatch(Command::Undo);
+        assert_eq!(h.app.docs[0].dig(0).color, None, "the bar's undone");
+        h.app.dispatch(Command::Undo);
+        assert_eq!((h.app.docs[0].chans[1].color, h.app.docs[0].chans[1].custom_color), (auto, false), "Ub's undone");
+        h.app.dispatch(Command::Redo);
+        assert_eq!(h.app.docs[0].chans[1].color, new, "redone");
+        assert_eq!(cell(&h.app.docs[0], ChanKey::Analog(1), CURVE_COLOR_COL), None, "not a check cell");
+    }
+
+    /// The fills of the shapes drawn exactly over `r`.
+    fn fills_at(h: &Harness, r: Rect) -> Vec<Color32> {
+        h.shapes.iter().filter_map(|c| match &c.shape {
+            egui::Shape::Rect(s) if s.rect == r => Some(s.fill),
+            _ => None,
+        }).filter(|f| *f != Color32::TRANSPARENT).collect()
+    }
+
+    /// #469: the «Форматування» toggle on the strip above the headers shows (pressed: `checked`) or hides (not
+    /// pressed) the formatting columns «Ж К П», the curve colour and the name colour together; shown the first time,
+    /// then as last left — the state kept in the program's settings (not the record's `.set`); a Tab stop that Space
+    /// and Enter toggle.
+    #[test]
+    fn the_formatting_toggle_shows_and_hides_the_formatting_columns() {
+        let mut h = Harness::new();
+        assert!(!h.app.store.view.contains_key(FORMATTING_KEY), "no setting yet");
+        h.app.dispatch(Command::ChannelsDialog);
+        for _ in 0..3 {
+            h.frame(vec![]);
+        }
+        let st = h.app.dlg.channels.as_ref().unwrap();
+        assert!(st.formatting, "shown the first time");
+        let rows = dlg_rows(&h.app.docs[0]).len();
+        assert_eq!(st.marks.len(), rows * (COLS - 1), "every column");
+        let toggle = st.toggle_rect.expect("the toggle drawn");
+        let origin = h.ch_origin();
+        assert!(toggle.bottom() <= origin.y, "on the strip above the headers: {toggle:?}, headers at {origin:?}");
+        let client: Vec2 = h.ctx.data(|d| d.get_temp(egui::Id::new(tr("chan-title")).with("fv_dlg_client_size"))).unwrap();
+        assert!((toggle.right() - (origin.x + client.x)).abs() <= 6.0, "at the strip's right edge");
+        assert!(fills_at(&h, toggle).contains(&crate::theme::CHECKED), "pressed while shown");
+        let set_before = h.app.docs[0].set.tree.clone();
+        let modified = h.app.docs[0].set.modified;
+        // A click hides them: fewer marks, a narrower dialog, the setting kept.
+        h.click(toggle.center());
+        for _ in 0..3 {
+            h.frame(vec![]);
+        }
+        let st = h.app.dlg.channels.as_ref().unwrap();
+        assert!(!st.formatting);
+        assert_eq!(st.marks.len(), rows * (FORMAT_COLS - 1), "the diagram columns only");
+        assert_eq!(h.app.store.view.get(FORMATTING_KEY).map(String::as_str), Some("0"));
+        let narrow: Vec2 = h.ctx.data(|d| d.get_temp(egui::Id::new(tr("chan-title")).with("fv_dlg_client_size"))).unwrap();
+        assert!((client.x - narrow.x - 5.0 * 32.0).abs() <= 0.5, "the width follows the columns: {client:?} → {narrow:?}");
+        let toggle = h.app.dlg.channels.as_ref().unwrap().toggle_rect.unwrap();
+        let fills = fills_at(&h, toggle);
+        assert!(!fills.contains(&crate::theme::CHECKED) && !fills.is_empty(), "not pressed while hidden: {fills:?}");
+        assert_eq!((&h.app.docs[0].set.tree, h.app.docs[0].set.modified), (&set_before, modified), "nothing in the record");
+        // Closed and opened again: as it was left.
+        h.app.dlg.channels = None;
+        h.frame(vec![]);
+        h.app.dispatch(Command::ChannelsDialog);
+        for _ in 0..3 {
+            h.frame(vec![]);
+        }
+        assert!(!h.app.dlg.channels.as_ref().unwrap().formatting, "opens hidden");
+        // The keyboard: Tab to the toggle, Space shows them, Enter hides them again.
+        h.key(egui::Key::Tab);
+        let id = h.ctx.memory(|m| m.focused());
+        assert_eq!(id, h.app.dlg.channels.as_ref().unwrap().toggle_id, "the toggle takes the focus");
+        h.key(egui::Key::Space);
+        assert!(h.app.dlg.channels.as_ref().unwrap().formatting, "Space");
+        assert_eq!(h.app.store.view.get(FORMATTING_KEY).map(String::as_str), Some("1"));
+        h.key(egui::Key::Enter);
+        assert!(!h.app.dlg.channels.as_ref().unwrap().formatting, "Enter");
+        assert!(h.app.dlg.channels.is_some(), "Enter leaves the dialog open");
+        assert_eq!(h.ctx.memory(|m| m.focused()), id, "the focus stays on the toggle");
+    }
+
+    /// #469 review, Minor 1: a click on the toggle saves the program's settings at once (a crash after it keeps the
+    /// state); frames without a click save nothing.
+    #[test]
+    fn the_formatting_toggle_saves_the_settings_at_once() {
+        let mut h = Harness::new();
+        h.app.persist = true;
+        h.app.dispatch(Command::ChannelsDialog);
+        for _ in 0..3 {
+            h.frame(vec![]);
+        }
+        let saves = || crate::persist::SAVES.with(std::cell::Cell::get);
+        let before = saves();
+        for _ in 0..3 {
+            h.frame(vec![]);
+        }
+        assert_eq!(saves(), before, "nothing saved without a click");
+        let toggle = h.app.dlg.channels.as_ref().unwrap().toggle_rect.unwrap();
+        h.click(toggle.center());
+        assert!(!h.app.dlg.channels.as_ref().unwrap().formatting);
+        assert_eq!(saves(), before + 1, "saved once, at the click");
+        assert_eq!(h.app.store.view.get(FORMATTING_KEY).map(String::as_str), Some("0"));
+    }
+
+    /// #469 review, Minor 5: the window keeps its right edge when the columns are shown or hidden, so the toggle stays
+    /// under the pointer — two clicks at one place hide the columns, then show them again (100 % and 165 %).
+    #[test]
+    fn the_formatting_toggle_stays_under_the_pointer() {
+        for dpi in [96, 158] {
+            crate::dpi::set(dpi);
+            let mut h = Harness::new();
+            h.app.dispatch(Command::ChannelsDialog);
+            for _ in 0..3 {
+                h.frame(vec![]);
+            }
+            let win = |h: &Harness| h.ctx.memory(|m| m.area_rect(egui::Id::new(tr("chan-title")))).expect("the dialog");
+            let at = h.app.dlg.channels.as_ref().unwrap().toggle_rect.unwrap().center();
+            let right = win(&h).right();
+            for shown in [false, true] {
+                h.click(at);
+                let st = h.app.dlg.channels.as_ref().unwrap();
+                assert_eq!(st.formatting, shown, "{dpi} dpi: the click at {at:?} hit the toggle");
+                assert!(st.toggle_rect.unwrap().contains(at), "{dpi} dpi: the toggle {:?} still under {at:?}", st.toggle_rect);
+                assert!((win(&h).right() - right).abs() <= 0.5, "{dpi} dpi: the right edge kept: {:?}", win(&h));
+            }
+        }
+        crate::dpi::set(96);
+    }
+
+    /// #469 re-review 2, Minor B: with the columns hidden and the window against the work area's left edge, showing
+    /// them would push it past that edge: it is moved back inside, against the edge (as at its opening,
+    /// `dialogs::work_area_fit`), and its right edge goes right by the columns instead of staying (100 % and 165 %).
+    #[test]
+    fn showing_the_columns_at_the_left_edge_keeps_the_window_inside() {
+        for dpi in [96, 158] {
+            crate::dpi::set(dpi);
+            let mut h = Harness::new();
+            h.app.dispatch(Command::ChannelsDialog);
+            h.app.dlg.channels.as_mut().unwrap().formatting = false;
+            for _ in 0..3 {
+                h.frame(vec![]);
+            }
+            let win = |h: &Harness| h.ctx.memory(|m| m.area_rect(egui::Id::new(tr("chan-title")))).expect("the dialog");
+            let screen = h.ctx.screen_rect();
+            // Against the left edge: the visible window 2 px in (Windows 11's invisible frame), where `work_area_fit`
+            // puts a window that reaches the edge.
+            let top = win(&h).top();
+            crate::dialogs::move_dialog(&h.ctx, &tr("chan-title"), Pos2::new(screen.left() + 2.0, top));
+            for _ in 0..3 {
+                h.frame(vec![]);
+            }
+            let narrow = win(&h);
+            assert_eq!(narrow.left(), screen.left() + 2.0, "{dpi} dpi: at the left edge");
+            h.click(h.app.dlg.channels.as_ref().unwrap().toggle_rect.unwrap().center());
+            assert!(h.app.dlg.channels.as_ref().unwrap().formatting, "{dpi} dpi: shown");
+            let w = win(&h);
+            let five = 5.0 * crate::dpi::dx(32.0);
+            assert!(screen.contains_rect(w), "{dpi} dpi: inside the work area: {w:?}");
+            assert_eq!(w.left(), screen.left() + 2.0, "{dpi} dpi: against the left edge: {w:?}");
+            assert!((w.right() - narrow.right() - five).abs() <= 0.5, "{dpi} dpi: the right edge went right by the columns: {w:?} (was {narrow:?})");
+        }
+        crate::dpi::set(96);
+    }
+
+    /// #469 review, Minor 3: an OK on the colour a channel already shows changes nothing — from the «Канали» cell and
+    /// from the channel menu alike, for an analog channel's automatic colour, a discrete channel's black bar, a
+    /// formula channel's colour and a pasted discrete channel's black bar (re-review 2, Minor A): no custom mark (the automatic colour keeps following the channel's place), nothing
+    /// for the `.set`, no undo step.
+    #[test]
+    fn an_ok_on_the_colour_shown_changes_nothing() {
+        // Every kind is checked, and every kind that changed is reported: one failing kind does not hide the others.
+        let mut failures: Vec<String> = Vec::new();
+        for via_menu in [false, true] {
+            let mut h = Harness::new();
+            h.app.docs[0].computed.push(crate::app::Computed::new("X".into(), "Ua".into(), vec![], Color32::RED));
+            h.app.docs[0].computed[0].custom_color = false;
+            // A pasted discrete channel pending its merge (a computed record of the discrete kind), black.
+            h.app.docs[0].selection = [ChanKey::Digital(0)].into_iter().collect();
+            h.app.copy_channels_for_merge();
+            h.app.paste_channels_for_merge();
+            let d = &h.app.docs[0];
+            let pend = (0..d.computed.len()).find(|&j| d.pending_digital(j)).expect("a pasted discrete lane");
+            assert_eq!(d.bar_color_of(ChanKey::Computed(pend)), crate::app::NAME_COLOR, "its bar black");
+            h.app.dispatch(Command::ChannelsDialog);
+            h.frame(vec![]);
+            h.frame(vec![]);
+            let grid = dlg_rows(&h.app.docs[0]);
+            // Every colour field the `.set` and the clipboard carry.
+            let fields = |d: &Doc| {
+                (
+                    d.chans.iter().map(|c| (c.color, c.custom_color)).collect::<Vec<_>>(),
+                    (0..d.osc.digital.len()).map(|i| d.dig(i).color).collect::<Vec<_>>(),
+                    d.computed.iter().map(|c| (c.color, c.custom_color)).collect::<Vec<_>>(),
+                )
+            };
+            for k in [ChanKey::Analog(1), ChanKey::Digital(0), ChanKey::Computed(0), ChanKey::Computed(pend)] {
+                let at = format!("{k:?}, menu {via_menu}");
+                let shown = h.app.docs[0].curve_color_of(k);
+                let (was, undo0) = (fields(&h.app.docs[0]), h.app.docs[0].undo.len());
+                if via_menu {
+                    h.app.docs[0].selection = [k].into_iter().collect();
+                    h.app.color_target = crate::app::ColorTarget::Curve;
+                    h.app.color_dialog = h.app.docs[0].first_selected_color();
+                } else {
+                    let row = grid.iter().position(|&r| r == DlgRow::Chan(k)).expect("a row");
+                    h.click(ch_cell(h.ch_origin(), Some(row), CURVE_COLOR_COL));
+                }
+                if h.app.color_dialog != Some(shown) {
+                    failures.push(format!("{at}: the dialog on {:?}, not on the colour shown {shown:?}", h.app.color_dialog));
+                }
+                colour_ok(&mut h, shown);
+                let d = &h.app.docs[0];
+                if fields(d) != was {
+                    failures.push(format!("{at}: a colour field changed"));
+                }
+                if d.undo.len() != undo0 {
+                    failures.push(format!("{at}: an undo step"));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
     /// Round 3 (the maintainer): every mark of the «Канали» grid — the check boxes of the diagram columns, of «Ж К П»,
     /// the greyed ones, and the name-colour swatches — has one size and sits centred in its cell (within half a pixel,
     /// both ways), at 100 % and at 165 % (the boxes as the painters returned them).
+    /// #469: the curve-colour swatches too, with the formatting columns shown and hidden.
     #[test]
     fn every_mark_is_one_size_and_centred_in_its_cell() {
-        for dpi in [96, 158] {
+        for (dpi, formatting) in [(96, true), (96, false), (158, true), (158, false)] {
             crate::dpi::set(dpi);
             let mut h = Harness::new();
             h.app.docs[0].chans[0].name_style.bold = true;
             h.app.docs[0].chans[1].name_style.underline = true;
+            h.app.docs[0].chans[2].color = Color32::from_rgb(10, 20, 30);
             h.app.dispatch(Command::ChannelsDialog);
+            h.app.dlg.channels.as_mut().unwrap().formatting = formatting;
             h.frame(vec![]);
             h.frame(vec![]);
             let marks = h.app.dlg.channels.as_ref().unwrap().marks.clone();
             let rows = dlg_rows(&h.app.docs[0]).len();
-            assert_eq!(marks.len(), rows * (COLS - 1), "{dpi} dpi: a mark in every cell but the names");
+            assert_eq!(marks.len(), rows * (shown_cols(formatting) - 1), "{dpi} dpi, formatting {formatting}: a mark in every cell but the names");
             let side = marks[0].1.size();
             assert!(side.x == side.y && side.x >= crate::dpi::dx(13.0).min(marks[0].0.height() - 2.0).round() - 0.01, "{dpi} dpi: {side:?}");
             if dpi == 158 {
