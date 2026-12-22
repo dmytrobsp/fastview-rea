@@ -580,4 +580,37 @@ mod tests {
         assert!(t.contains("formula-message-not-defined = { $owner }: '{ $ident }' -  is not defined"), "{t}");
         assert!(t.contains("{ $value } the line's value"), "{t}");
     }
+
+    /// Every key of the shipped languages is read by the program: as a literal in its source or the engine's, or
+    /// under a prefix the code builds keys from at run time. A key nobody reads is a string a translator translates and nobody sees.
+    #[test]
+    fn every_shipped_key_is_read_by_the_program() {
+        // Keys built at run time: the finder's month and weekday names, the ribbon's tips and their previews.
+        const BUILT: [&str; 3] = ["finder-month-", "finder-weekday-", "tip-"];
+        fn sources(dir: &std::path::Path, out: &mut String) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    sources(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push_str(&std::fs::read_to_string(&p).unwrap());
+                }
+            }
+        }
+        // The program's own source and the engine's, which names its messages' keys.
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut src = String::new();
+        for dir in [here.join("src"), here.join("../fvb-core/src")] {
+            sources(&dir, &mut src);
+        }
+        let mut unread = Vec::new();
+        for (code, text) in [("en", EN), ("uk", UK)] {
+            for key in text.lines().filter_map(|l| l.split_once(" =").map(|(k, _)| k)).filter(|k| !k.is_empty() && !k.starts_with([' ', '#'])) {
+                if !src.contains(&format!("\"{key}\"")) && !BUILT.iter().any(|b| key.starts_with(b)) {
+                    unread.push(format!("{code}: {key}"));
+                }
+            }
+        }
+        assert!(unread.is_empty(), "keys no code reads: {unread:?}");
+    }
 }
