@@ -2531,8 +2531,8 @@ mod window_tests {
         let ctx = egui::Context::default();
         frames_held(&mut app, &ctx, Vec2::new(1280.0, 752.0), vec![vec![]; 6], egui::Modifiers::NONE);
         let list = app.dlg.channels.as_ref().and_then(|s| s.origin).expect("the dialog drawn");
-        // Its caption (25 px) and the 1 px frame above the list.
-        assert_eq!(list.y, 26.0, "the window from row 0");
+        // Its caption (25 px), the 1 px frame and the 28 px strip of the «Форматування» toggle above the headers.
+        assert_eq!(list.y, 26.0 + 28.0, "the window from row 0");
         assert_eq!(dialogs::work_area_fit(Pos2::new(500.0, -13.0), Vec2::new(360.0, 780.0), Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 752.0))), Pos2::new(500.0, 0.0));
         assert_eq!(dialogs::work_area_fit(Pos2::new(1000.0, 600.0), Vec2::new(360.0, 200.0), Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 752.0))), Pos2::new(918.0, 550.0), "right and bottom edges inside first");
     }
