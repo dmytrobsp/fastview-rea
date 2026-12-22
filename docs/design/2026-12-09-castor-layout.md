@@ -341,7 +341,7 @@ maintainer's glyphs on the same grid). `Mini` and `paint_mini` move from `ribbon
   `ApplicationLook`; the window-dump state `skin<k>`.
 - Stays: every command; docking panes; MDI groups; dialogs (restyled); printing (fonts and header change); keyboard
   shortcuts; keytips for the File menu and the preview.
-- New persisted keys: language; per-lane height factors and name colours (in `.set`); `status_hidden` is migrated to
+- New persisted keys: language; per-lane height factors, name colours and name formats (in `.set`); `status_hidden` is migrated to
   the new field set.
 
 ## 9. Verification
@@ -467,3 +467,29 @@ vertical separators between the ribbon's groups, as drawn (§1).
 - 2026-12-14 / 15 (#409, the controller's reading of the maintainer's 2026-12-09 decision that the name colour and the
   curve colour are set separately): a discrete channel's bar is drawn in its curve colour (black by default), not in
   the name colour (§3.2 "in the name colour" changes accordingly); the name colour colours the name only.
+- 2026-12-21, the maintainer (#453): a channel's name can be bold, italic and underlined, any of them together, beside
+  its name colour; names are plain by default (the 2026-12-11 bold face is no longer the default). The channel menu
+  gets a submenu «Назва» with the three toggles, acting on every selected channel (on for all while one lacks it, off
+  once all have it); the «Канали» dialog gets three columns «Ж» / «К» / «П» ("B" / "I" / "U") after the image columns,
+  a cell per channel and a header click for all of them. The faces are Roboto Mono Bold, Italic and Bold Italic
+  (bundled); the underline is a drawn line at the face's own underline position. The format shows wherever the name
+  colour does (the header, the discrete row, the printed page), is saved per channel in the `.set` as `NameFormat`
+  (a whole number: 1 bold, 2 italic, 4 underline; written only while the name is not plain; a file without it opens
+  plain), and a change is an undo step.
+- 2026-12-21, the maintainer (#454): the border between channel lanes is a darker solid line (`lane_border`,
+  `#7D848E`) on screen and on paper, so it is not mistaken for a lane's zero line, which stays as it was (`#C8C8C8`).
+- 2026-12-21, the maintainer (#453, round 2): the «Канали» dialog also gets a name-colour column («А» / "A" over a
+  colour bar) after «Ж К П»: each channel's swatch; a click opens the colour dialog for that one channel. Colour
+  changes become undoable: the name colour and the curve colour, from the menu and from the dialog, one undo step each
+  and none when nothing changes. A `.set` `NameFormat` that is not a whole number 0–7 reads as plain.
+- 2026-12-21, the maintainer (#453, review): a channel's name colour and name format go with it through
+  copy-for-merge (the clipboard document's `name_color` and `name_format` keys, only while set; a format that is not
+  0–7 reads as plain), onto the pasted lane, and from the pending lane into the merged channel by «Об’єднати».
+- 2026-12-22, the maintainer (#454, #453 round 3): the lane border is painted over the grey vertical lines where they
+  cross — the grid and the panel divider — on screen and on paper (the zero lines, curves, headers and visors stay
+  over it). In the «Канали» dialog every mark (check box, greyed box, name-colour swatch) has one size, 13 px at 100 %
+  scaled with the dialog, centred in its cell.
+- 2026-12-22, the maintainer (#454 round 4): the lane border and the panel / plot divider are black — one token,
+  `lane_border` = the `text` colour (there is no dark theme) — on screen and on paper; the grid stays grey (`grid`) and
+  the zero line light grey. The border lies over the grid lines; the divider has the border's colour, so the short
+  border pieces over it are gone.

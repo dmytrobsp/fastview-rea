@@ -499,9 +499,6 @@ impl App {
         let pp = painter.with_clip_rect(Rect::from_min_max(Pos2::new(left, dy), Pos2::new(right, dy + total)));
         painter.rect_filled(image, 0.0, Color32::WHITE);
         // Flat white like the screen: no alternating background, no selected highlight.
-        for (li, r) in rows.iter().enumerate() {
-            lp.hline(x0..=right, dy + paged.tops[li] + r.h - 1.0, Stroke::new(1.0f32, crate::theme::LINE));
-        }
         let grid_bottom = dy + total - g::ruler_h();
         if self.show_grid {
             // On the labelled major ticks, as on the screen.
@@ -509,7 +506,12 @@ impl App {
                 painter.vline(x, dy..=grid_bottom, Stroke::new(1.0f32, crate::theme::GRID));
             }
         }
-        painter.vline(left, dy..=grid_bottom, Stroke::new(1.0f32, crate::theme::LINE));
+        painter.vline(left, dy..=grid_bottom, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
+        // The lane borders after the grid: the black border lies over the grey grid lines (#454), as on the screen; the
+        // divider is the borders' colour.
+        for (li, r) in rows.iter().enumerate() {
+            lp.hline(x0..=right, dy + paged.tops[li] + r.h - 1.0, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
+        }
         let ov = OscView { doc, unit: self.time_unit, f, first, n, left, right, x0, print: true, hover: None };
         for (li, r) in rows.iter().enumerate() {
             if let Some(bottom) = paged.ruler_before[li] {
@@ -523,7 +525,7 @@ impl App {
         if doc.diff_band {
             ov.band(&painter, ruler_top, right, self.show_grid);
         }
-        painter.vline(left, dy..=ruler_top, Stroke::new(1.0f32, crate::theme::LINE));
+        painter.vline(left, dy..=ruler_top, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
         let v_bottom = if doc.diff_band { ruler_top - crate::dpi::zs(25.0) } else { ruler_top };
         ov.vizirs(&painter, dy, v_bottom, true);
         let tops: Vec<f32> = paged.tops.iter().map(|t| t + dy).collect();
@@ -1762,6 +1764,10 @@ mod tests {
         app.dispatch(Command::Demo);
         app.docs[0].chans[0].invert = true;
         app.docs[0].chans[0].name_color = Some(Color32::from_rgb(9, 8, 7));
+        // Names in several formats (#453): the picture shows them on paper.
+        app.docs[0].chans[1].name_style = crate::app::NameStyle { bold: true, italic: false, underline: true };
+        app.docs[0].chans[2].name_style = crate::app::NameStyle { bold: false, italic: true, underline: false };
+        app.docs[0].chans[3].name_style = crate::app::NameStyle { bold: true, italic: true, underline: true };
         app.docs[0].selection = [crate::app::ChanKey::Analog(0), crate::app::ChanKey::Digital(0)].into_iter().collect();
         let setup = PageSetup::default();
         let dev = Device::sheet(&setup, 96.0);
@@ -2872,10 +2878,12 @@ mod dump {
             let pic = app.view_picture().expect("the view was drawn");
             let h0 = lanes::lane_layout(&app.docs[0], app.y_analog)[0].h;
             crate::dpi::set_zoom(1.0);
-            // Plot column well right of the panel: the LINE-coloured rows are the lane separators.
+            // Plot column well right of the panel: the LANE_BORDER-coloured rows are the lane separators.
             let x = pic.w - 40;
-            let line = crate::theme::LINE;
-            let rows: Vec<usize> = (0..pic.h).filter(|&y| pic.px[y * pic.w + x] == [line.r(), line.g(), line.b()]).collect();
+            let line = crate::theme::LANE_BORDER;
+            // The raster rounds a non-grey colour by one step at times (125 / 126 for 0x7D).
+            let near = |p: [u8; 3]| p.iter().zip([line.r(), line.g(), line.b()]).all(|(&a, b)| a.abs_diff(b) <= 1);
+            let rows: Vec<usize> = (0..pic.h).filter(|&y| near(pic.px[y * pic.w + x])).collect();
             (rows, h0)
         };
         let (a, h_a) = sep_rows(1.0);
@@ -2883,6 +2891,62 @@ mod dump {
         assert_eq!(a[0] as f32, h_a - 1.0, "the first separator ends the first lane");
         assert_eq!(h_b, 2.0 * h_a, "the lanes are twice as tall");
         assert_eq!(b[0] as f32, h_b - 2.0, "the picture shows the doubled lane with a 2 px separator");
+    }
+
+    /// Round 3 / 4 (#454): where a lane border crosses a grey grid line, the pixel is the border's colour on screen (the
+    /// view's picture): the border lies on top; the divider is the border's colour too, so its crossing is that colour
+    /// whatever the order. On paper the paint order is checked.
+    #[test]
+    fn the_lane_border_is_on_top_where_it_crosses_the_grid() {
+        let near = |p: [u8; 3], c: Color32| p.iter().zip([c.r(), c.g(), c.b()]).all(|(&a, b)| a.abs_diff(b) <= 1);
+        let check = |w: usize, h: usize, px: &dyn Fn(usize, usize) -> [u8; 3], what: &str| {
+            // The border rows: rows in the border's colour across most of the picture (a discrete bar and the text share
+            // the colour but not the width); then every crossing along them.
+            let rows: Vec<usize> = (1..h - 1).filter(|&y| (0..w).filter(|&x| near(px(x, y), crate::theme::LANE_BORDER)).count() * 10 >= w * 9).collect();
+            assert!(!rows.is_empty(), "{what}: borders found");
+            let mut crossings = 0;
+            for &y in &rows {
+                for x in 0..w {
+                    // A vertical grey line through this row: grey above and below the border.
+                    let grey = |c: Color32| near(px(x, y - 1), c) || near(px(x, y + 1), c);
+                    if grey(crate::theme::GRID) || grey(crate::theme::LANE_BORDER) {
+                        crossings += 1;
+                        assert!(near(px(x, y), crate::theme::LANE_BORDER), "{what}: the border's colour at the crossing ({x}, {y}): {:?}", px(x, y));
+                    }
+                }
+            }
+            assert!(crossings >= rows.len() * 2, "{what}: crossings checked (the grid's and the divider's): {crossings}");
+            // The divider is the border's colour, not grey: a column of it runs down between the borders.
+            let y0 = rows[0] + 3;
+            assert!((0..w).any(|x| near(px(x, y0), crate::theme::LANE_BORDER) && near(px(x, y0 + 1), crate::theme::LANE_BORDER)), "{what}: the divider in the border's colour");
+        };
+        for (dpi, zoom) in [(96, 1.0), (158, 1.0)] {
+            let mut app = drawn(dpi, zoom, Vec2::new(1200.0, 900.0));
+            let pic = app.view_picture().expect("the view was drawn");
+            check(pic.w, pic.h, &|x, y| pic.px[y * pic.w + x], &format!("screen at {dpi} dpi"));
+            crate::dpi::set_zoom(1.0);
+        }
+        // On paper the border lies between pixel rows at most zooms (a blend, not one colour): the paint order is
+        // checked instead — every border after every grid line; the divider in the border's colour (both passes).
+        crate::dpi::set(96);
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        app.show_grid = true;
+        let setup = PageSetup::default();
+        let job = app.print_job(0, Device::sheet(&setup, 96.0), setup);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &job.plan, 0, 0.0));
+        let solid = eframe::epaint::ColorMode::Solid;
+        let idx = |pred: &dyn Fn(&[Pos2; 2], Color32) -> bool| -> Vec<usize> {
+            out.shapes.iter().enumerate().filter_map(|(i, s)| match &s.shape { egui::Shape::LineSegment { points, stroke } => [crate::theme::GRID, crate::theme::LINE, crate::theme::LANE_BORDER].into_iter().find(|&c| stroke.color == solid(c)).filter(|&c| pred(points, c)).map(|_| i), _ => None }).collect()
+        };
+        let grid = idx(&|p, c| c == crate::theme::GRID && p[0].x == p[1].x && p[0].y.min(p[1].y) <= 0.5);
+        let divider = idx(&|p, c| c == crate::theme::LANE_BORDER && p[0].x == p[1].x && p[0].y.min(p[1].y) <= 0.5);
+        let grey_divider = idx(&|p, c| c == crate::theme::LINE && p[0].x == p[1].x && p[0].y.min(p[1].y) <= 0.5);
+        let long = idx(&|p, c| c == crate::theme::LANE_BORDER && p[0].y == p[1].y && p[1].x - p[0].x > 100.0);
+        assert!(!grid.is_empty() && divider.len() == 2 && grey_divider.is_empty() && !long.is_empty(), "{} {} {} {}", grid.len(), divider.len(), grey_divider.len(), long.len());
+        assert!(long[0] > *grid.last().unwrap(), "paper: the borders after the grid");
     }
 
     /// The first page of the drawn view `app` as a printed channel page at `setup` (the plan and the shapes), and the
@@ -3008,9 +3072,9 @@ mod dump {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app_fonts());
         let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, 0, 0.0));
-        // The lane separators (full-width LINE hairlines) of the whole stacked image, top to bottom.
+        // The lane separators (full-width LANE_BORDER hairlines) of the whole stacked image, top to bottom.
         let mut seps: Vec<f32> = out.shapes.iter().filter_map(|s| match &s.shape {
-            egui::Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::LINE) && points[0].y == points[1].y && points[0].x == 0.0 && points[1].x == plan.client_w => Some(points[0].y),
+            egui::Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::LANE_BORDER) && points[0].y == points[1].y && points[0].x == 0.0 && points[1].x == plan.client_w => Some(points[0].y),
             _ => None,
         }).collect();
         seps.dedup();

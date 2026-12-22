@@ -142,7 +142,7 @@ How the work is organised — milestones, issues, the rules for agents — is in
 
 CASTOR's code is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
 
-The program embeds Inter (Regular, SemiBold) and Roboto Mono (Regular, Italic), both under the SIL Open Font
+The program embeds Inter (Regular, SemiBold) and Roboto Mono (Regular, Italic, Bold, Bold Italic), both under the SIL Open Font
 License 1.1 ([assets/fonts/LICENSE-inter.txt](assets/fonts/LICENSE-inter.txt),
 [assets/fonts/LICENSE-robotomono.txt](assets/fonts/LICENSE-robotomono.txt)), and DejaVu Sans for the symbols they lack
 ([assets/fonts/LICENSE-dejavu.txt](assets/fonts/LICENSE-dejavu.txt)); sources and versions are in

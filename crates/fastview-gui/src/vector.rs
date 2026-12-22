@@ -1148,6 +1148,33 @@ mod tests {
         assert!(pts.iter().all(|p| Rect::from_min_max(Pos2::new(15.0, 15.0), Pos2::new(45.0, 30.0)).expand(1e-3).contains(*p)));
     }
 
+    /// #453: on paper (the vector target: PDF and the printer) a channel's name is drawn in its format's face — plain
+    /// Roboto Mono by default, Bold Italic when set — and an underlined name has its line in the name's colour.
+    #[test]
+    fn formatted_channel_names_reach_the_page_in_their_faces() {
+        use crate::app::{App, ChanKey, NameStyle};
+        use crate::printout::{Device, PageSetup};
+        use crate::scene::Target;
+        let fonts = crate::app_fonts();
+        let mut app = App::new();
+        app.dispatch(crate::app::Command::Demo);
+        let col = egui::Color32::from_rgb(9, 8, 7);
+        let d = &mut app.docs[0];
+        d.chans[0].name_style = NameStyle { bold: true, italic: true, underline: true };
+        d.chans[0].name_color = Some(col);
+        let (first, second) = (d.osc.analog[0].id.clone(), d.osc.analog[1].id.clone());
+        assert_eq!(d.name_style_of(ChanKey::Analog(1)), NameStyle::default());
+        let setup = PageSetup::default();
+        let job = app.print_job(0, Device::sheet(&setup, 300.0), setup);
+        let scene = app.page_scene(&fonts, &job, 0, true, Target::Vector);
+        let rec = Recorder::of(&scene);
+        let face_of = |name: &str| rec.runs().find(|r| r.text.starts_with(name)).map(|r| r.face.name.clone());
+        assert_eq!(face_of(&first).as_deref(), Some("roboto-mono-bold-italic"), "the formatted name");
+        assert_eq!(face_of(&second).as_deref(), Some("roboto-mono"), "a plain name");
+        let underline = scene.layers.iter().flat_map(|l| l.shapes.iter()).any(|s| matches!(&s.shape, egui::Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(col) && points[0].y == points[1].y));
+        assert!(underline, "the underline is a line in the name's colour");
+    }
+
     /// The header of a real page on the vector target: its lines are glyph runs whose text spells them, in the
     /// em-sized Inter (the name line in its bold), and each run's outline boxes land on the raster target's ink of
     /// the same page within a pixel (the page at 300 dpi, the header's 10.5 pt at about 4.2 px a point).

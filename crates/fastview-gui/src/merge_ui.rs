@@ -26,6 +26,9 @@ pub struct ClipChan {
     /// (bit 14) — not its name, which «Кодування» or a rename may make
     /// another lane's too.
     pub lane: u64,
+    /// The copied channel's name colour (its own, if it had one) and name format: the pasted lane shows them.
+    pub name_color: Option<egui::Color32>,
+    pub name_style: crate::app::NameStyle,
 }
 
 impl ClipChan {
@@ -130,6 +133,8 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
                     file_secondary_value: a.secondary,
                     // Only a set colour.
                     color: v.custom_color.then(|| colorref(v.color)),
+                    name_color: v.name_color.map(colorref),
+                    name_format: v.name_style.bits(),
                     data: a.samples.clone(),
                     ..common(&a.id)
                 });
@@ -141,6 +146,8 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
                     desc2: x.phase.clone(),
                     // The curve colour (the bar's, #409): only a set one, like an analog channel's.
                     color: d.dig(i).color.map(colorref),
+                    name_color: d.dig(i).name_color.map(colorref),
+                    name_format: d.dig(i).name_style.bits(),
                     data: x.samples.iter().map(|&b| f64::from(u8::from(b))).collect(),
                     ..common(&x.id)
                 });
@@ -201,7 +208,7 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
                     missing: Vec::new(),
                 })
             };
-            ClipChan { pasted: Pasted { channel, times, rate: rec.rate, pad: 0.0 }, color: c.color.map_or(egui::Color32::TRANSPARENT, from_colorref), start, primary_mode: c.primary_mode, lane: 0 }
+            ClipChan { pasted: Pasted { channel, times, rate: rec.rate, pad: 0.0 }, color: c.color.map_or(egui::Color32::TRANSPARENT, from_colorref), start, primary_mode: c.primary_mode, lane: 0, name_color: c.name_color.map(from_colorref), name_style: crate::app::NameStyle::from_bits(c.name_format) }
         })
         .collect()
 }
@@ -489,8 +496,9 @@ impl App {
                 c.color
             };
             let mut lane = Computed::new(name, PENDING.into(), Vec::new(), color);
-            // A colour the clipboard carries stays the lane's own.
+            // A colour the clipboard carries stays the lane's own; so do its name's colour and format.
             lane.custom_color = c.color != egui::Color32::TRANSPARENT;
+            (lane.name_color, lane.name_style) = (c.name_color, c.name_style);
             if let Ok(a) = &c.pasted.channel {
                 lane.unit = a.unit.clone();
             }
@@ -680,6 +688,8 @@ impl App {
             bits: Option<[bool; 3]>,
             /// The lane's place in the computed list (its `ChanKey::Computed`).
             lane: Option<usize>,
+            /// The lane's name colour and format: the merged channel keeps them.
+            name: Option<(Option<egui::Color32>, crate::app::NameStyle)>,
         }
         let pend = |p: &ClipChan| {
             let j = d.computed.iter().position(|c| c.formula == PENDING && c.seq == p.lane);
@@ -701,6 +711,7 @@ impl App {
                 raw: c.and_then(|c| c.name_raw.clone()),
                 bits: c.map(|c| [c.on_freq, c.on_vector, c.on_circle]),
                 lane: j,
+                name: c.map(|c| (c.name_color, c.name_style)),
             }
         };
         let (pend_a, pend_d): (Vec<Pend>, Vec<Pend>) = {
@@ -778,6 +789,9 @@ impl App {
             if let Some([freq, vector, circle]) = p.bits {
                 (v.on_freq, v.on_vector, v.on_circle) = (freq, vector, circle);
             }
+            if let Some((col, style)) = p.name {
+                (v.name_color, v.name_style) = (col, style);
+            }
             // Pasted at the block's end or before a formula channel: the
             // merged channel stays there, among the formula channels.
             v.merged_after = p.after.clone();
@@ -786,7 +800,8 @@ impl App {
         d.digital_visible.resize(d.osc.digital.len(), true);
         for (i, p) in (nd..d.osc.digital.len()).zip(&pend_d) {
             if let Some((invert, remove_dc, mode)) = p.flags {
-                *d.dig_mut(i) = crate::app::DigFlags { invert, remove_dc, mode, color: None, name_color: None };
+                let (name_color, name_style) = p.name.unwrap_or_default();
+                *d.dig_mut(i) = crate::app::DigFlags { invert, remove_dc, mode, color: None, name_color, name_style };
             }
         }
         d.move_appended(at_a, nb, at_d, nd);
@@ -1498,6 +1513,46 @@ mod tests {
         let m = d.chans.iter().position(|c| c.invert).expect("the merged channel keeps the flag");
         let dot: f64 = d.osc.analog[m].samples.iter().zip(&raw0).map(|(a, b)| a * b).sum();
         assert!(dot < 0.0, "the data baked inverted");
+    }
+
+    /// Review of #453, Minor 2: a copied channel's name colour and name format go through the clipboard onto the
+    /// pasted lane (analog and discrete), and a pending lane's own (as changed after the paste) into the merged
+    /// channel by «Об’єднати».
+    #[test]
+    fn the_name_colour_and_format_go_through_copy_paste_and_the_merge() {
+        use crate::app::NameStyle;
+        let mut app = demo_app();
+        let (col, dcol) = (egui::Color32::from_rgb(10, 20, 30), egui::Color32::from_rgb(70, 80, 90));
+        let (bi, it_u) = (NameStyle { bold: true, italic: true, underline: false }, NameStyle { bold: false, italic: true, underline: true });
+        let d = app.active_doc_mut().unwrap();
+        d.chans[0].name_color = Some(col);
+        d.chans[0].name_style = bi;
+        d.dig_mut(0).name_color = Some(dcol);
+        d.dig_mut(0).name_style = it_u;
+        d.selection = [ChanKey::Analog(0), ChanKey::Digital(0)].into_iter().collect();
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        let d = app.active_doc().unwrap();
+        let ja = (0..d.computed.len()).find(|&j| d.computed[j].formula == PENDING && !d.pending_digital(j)).expect("a pasted analog lane");
+        let jd = (0..d.computed.len()).find(|&j| d.pending_digital(j)).expect("a pasted discrete lane");
+        assert_eq!((d.computed[ja].name_color, d.computed[ja].name_style), (Some(col), bi), "the analog lane");
+        assert_eq!((d.computed[jd].name_color, d.computed[jd].name_style), (Some(dcol), it_u), "the discrete lane");
+        // Changed on the pending lane: the merge keeps the lane's own.
+        let under = NameStyle { bold: false, italic: false, underline: true };
+        app.active_doc_mut().unwrap().computed[ja].name_style = under;
+        let d = app.active_doc().unwrap();
+        let (ida, idd, src) = (d.computed[ja].name.clone(), d.computed[jd].name.clone(), d.osc.analog[0].id.clone());
+        let (na, nd) = (d.osc.analog.len(), d.osc.digital.len());
+        app.merge_records();
+        let d = app.active_doc().unwrap();
+        assert_eq!((d.osc.analog.len(), d.osc.digital.len()), (na + 1, nd + 1));
+        let a = d.osc.analog.iter().position(|x| x.id == ida).expect("the merged analog channel");
+        let k = d.osc.digital.iter().position(|x| x.id == idd).expect("the merged discrete channel");
+        assert_eq!((d.chans[a].name_color, d.chans[a].name_style), (Some(col), under), "the merged analog channel");
+        assert_eq!((d.dig(k).name_color, d.dig(k).name_style), (Some(dcol), it_u), "the merged discrete channel");
+        let s0 = d.osc.analog.iter().position(|x| x.id == src).expect("the source channel");
+        assert_ne!(s0, a);
+        assert_eq!((d.chans[s0].name_color, d.chans[s0].name_style), (Some(col), bi), "the source keeps its own");
     }
 
     /// The channel dialog lists rows in the record's vector order: a pasted
