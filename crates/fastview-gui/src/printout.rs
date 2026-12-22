@@ -357,7 +357,7 @@ impl App {
         let rmar = dev.margin_rect(setup);
         let k = dev.k();
         let band = g::ruler_h() + if d.diff_band { g::diff_band_h() } else { 0.0 };
-        let mut rows = lanes::lane_layout_with(d, self.y_analog, scale.lane_factors);
+        let mut rows = lanes::lane_layout_with(d, scale.lane_factors);
         // The view's client width, the vertical bar left out (`GetClientRect`, as #47 / #250 on screen): the bar the view
         // would have at 100 %. The whole layout of the screen (both bars, the panel, the visible samples) is asked again
         // here at display scale 100 % (`with_dpi_zoom`) from the view's full rectangle alone, so neither bar the screen shows, at its display
@@ -481,7 +481,7 @@ impl App {
         // `y_off`: the band's top within the slice, when the slice is drawn in bands.
         let dy = -(slice as f32) * plan.page_h - y_off;
         let total = plan.pages as f32 * plan.page_h;
-        let mut rows: Vec<Row> = lanes::lane_layout_with(doc, self.y_analog, plan.lane_factors);
+        let mut rows: Vec<Row> = lanes::lane_layout_with(doc, plan.lane_factors);
         let left_w = crate::laneheader::panel_width_set(doc, plan.client_w, plan.panel_w);
         let n = doc.osc.sample_count();
         let f = doc.xscale.unwrap_or(1.0);
@@ -500,7 +500,7 @@ impl App {
         painter.rect_filled(image, 0.0, Color32::WHITE);
         // Flat white like the screen: no alternating background, no selected highlight.
         let grid_bottom = dy + total - g::ruler_h();
-        if self.show_grid {
+        if doc.show_grid {
             // On the labelled major ticks, as on the screen.
             for x in g::grid_xs(left, right) {
                 painter.vline(x, dy..=grid_bottom, Stroke::new(1.0f32, crate::theme::GRID));
@@ -512,7 +512,7 @@ impl App {
         for (li, r) in rows.iter().enumerate() {
             lp.hline(x0..=right, dy + paged.tops[li] + r.h - 1.0, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
         }
-        let ov = OscView { doc, unit: self.time_unit, f, first, n, left, right, x0, print: true, hover: None };
+        let ov = OscView { doc, unit: doc.time_unit, f, first, n, left, right, x0, print: true, hover: None };
         for (li, r) in rows.iter().enumerate() {
             if let Some(bottom) = paged.ruler_before[li] {
                 ov.ruler(&painter, dy + bottom, right, g::ruler_h());
@@ -523,7 +523,7 @@ impl App {
         ov.ruler(&painter, dy + total, right, g::ruler_h() + if doc.diff_band { g::diff_band_h() } else { 0.0 });
         let ruler_top = dy + total - g::ruler_h();
         if doc.diff_band {
-            ov.band(&painter, ruler_top, right, self.show_grid);
+            ov.band(&painter, ruler_top, right, doc.show_grid);
         }
         painter.vline(left, dy..=ruler_top, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
         let v_bottom = if doc.diff_band { ruler_top - crate::dpi::zs(25.0) } else { ruler_top };
@@ -2011,6 +2011,34 @@ mod dump {
         assert_eq!(diff, 0, "the whole sheet (header and footer too) is the same at DPI 96 and 158: {diff} pixels differ");
     }
 
+    /// #464: a printed record has its own document's lane height, time unit and grid, whichever document is active:
+    /// the demo twice, the second with taller lanes, its ruler in samples and no grid, the first active.
+    #[test]
+    fn a_printed_record_has_its_own_documents_lane_height_unit_and_grid() {
+        crate::dpi::set(96);
+        let mut app = App::new();
+        app.dispatch(Command::Demo);
+        app.dispatch(Command::Demo);
+        app.docs[1].set_y_analog(300.0);
+        app.docs[1].set_ruler(crate::app::TimeUnit::Samples, false);
+        app.active = Some(0);
+        let setup = PageSetup::default();
+        let ms = format!(" {}", crate::i18n::tr("unit-ms"));
+        let printed = |app: &App, di: usize| {
+            let job = app.print_job(di, Device::sheet(&setup, 96.0), setup);
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::app_fonts());
+            let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, di, &job.plan, 0, 0.0));
+            let grid = out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::GRID)));
+            let in_ms = out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().ends_with(&ms)));
+            (job.plan.pages, grid, in_ms)
+        };
+        let (first, second) = (printed(&app, 0), printed(&app, 1));
+        assert_eq!((first.1, first.2), (true, true), "the active document: its grid, in ms");
+        assert_eq!((second.1, second.2), (false, false), "the other document: no grid, in samples");
+        assert!(second.0 > first.0, "the other document's taller lanes take more pages: {first:?} {second:?}");
+    }
+
     /// The printed plot's grid stands on the ruler's labelled major ticks, as on the screen (no GRID-coloured vertical
     /// line anywhere else).
     #[test]
@@ -2020,7 +2048,7 @@ mod dump {
         for width in [None, Some(500.0f32)] {
             let mut app = App::new();
             app.dispatch(Command::Demo);
-            app.show_grid = true;
+            app.active_doc_mut().unwrap().show_grid = true;
             if let Some(w) = width {
                 app.view_width = w;
                 // The demo's lanes are taller than the view: the view shows its vertical bar.
@@ -2733,7 +2761,7 @@ mod dump {
         if xscale.is_some() {
             app.docs[0].xscale = xscale;
         }
-        app.show_grid = true;
+        app.active_doc_mut().unwrap().show_grid = true;
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app_fonts());
         for k in 0..3 {
@@ -2754,7 +2782,7 @@ mod dump {
         let screen = {
             crate::dpi::set(96);
             let probe = drawn(96, 1.0, Vec2::new(1200.0, 2000.0));
-            let rows = lanes::lane_layout(&probe.docs[0], probe.y_analog);
+            let rows = lanes::lane_layout(&probe.docs[0]);
             let band = g::ruler_h() + g::diff_band_h();
             Vec2::new(1200.0, rows.iter().map(|r| r.h).sum::<f32>() + band + 2.0 + 16.0 + 16.0 + 30.0)
         };
@@ -2843,7 +2871,7 @@ mod dump {
             let screen = {
                 crate::dpi::set(96);
                 let probe = drawn_at(96, 1.0, Vec2::new(1200.0, 2000.0), Some(1.0));
-                let rows = lanes::lane_layout(&probe.docs[0], probe.y_analog);
+                let rows = lanes::lane_layout(&probe.docs[0]);
                 let band = g::ruler_h() + g::diff_band_h();
                 Vec2::new(1200.0, rows.iter().map(|r| r.h).sum::<f32>() + band + 2.0 + extra + 16.0)
             };
@@ -2876,7 +2904,7 @@ mod dump {
         let sep_rows = |zoom: f32| {
             let mut app = drawn(96, zoom, Vec2::new(1200.0, 900.0));
             let pic = app.view_picture().expect("the view was drawn");
-            let h0 = lanes::lane_layout(&app.docs[0], app.y_analog)[0].h;
+            let h0 = lanes::lane_layout(&app.docs[0])[0].h;
             crate::dpi::set_zoom(1.0);
             // Plot column well right of the panel: the LANE_BORDER-coloured rows are the lane separators.
             let x = pic.w - 40;
@@ -2931,7 +2959,7 @@ mod dump {
         crate::dpi::set(96);
         let mut app = App::new();
         app.dispatch(Command::Demo);
-        app.show_grid = true;
+        app.active_doc_mut().unwrap().show_grid = true;
         let setup = PageSetup::default();
         let job = app.print_job(0, Device::sheet(&setup, 96.0), setup);
         let ctx = egui::Context::default();
@@ -3066,7 +3094,7 @@ mod dump {
         let dev = Device::sheet(&off, 110.0);
         let plan = app.osc_plan(0, &dev, &off);
         let band = crate::dpi::with_dpi_zoom(96, plan.zoom, || g::ruler_h() + if app.docs[0].diff_band { g::diff_band_h() } else { 0.0 });
-        let tall = crate::dpi::with_dpi_zoom(96, plan.zoom, || lanes::lane_layout_with(&app.docs[0], app.y_analog, true)[0].h);
+        let tall = crate::dpi::with_dpi_zoom(96, plan.zoom, || lanes::lane_layout_with(&app.docs[0], true)[0].h);
         let cap = plan.page_h - band - 1.0;
         assert!(tall > cap, "the lane is taller than a page: {tall} against {cap}");
         let ctx = egui::Context::default();
@@ -3080,7 +3108,7 @@ mod dump {
         seps.dedup();
         let total = plan.pages as f32 * plan.page_h;
         let (paged, hs) = {
-            let mut rows = crate::dpi::with_dpi_zoom(96, plan.zoom, || lanes::lane_layout_with(&app.docs[0], app.y_analog, true));
+            let mut rows = crate::dpi::with_dpi_zoom(96, plan.zoom, || lanes::lane_layout_with(&app.docs[0], true));
             cap_lanes(&mut rows, band, plan.page_h);
             let hs: Vec<f32> = rows.iter().map(|r| r.h).collect();
             (paged_tops(&hs, band, plan.page_h), hs)
@@ -3156,7 +3184,7 @@ mod dump {
         let screen = {
             crate::dpi::set(96);
             let probe = drawn_at(96, 2.0, Vec2::new(1200.0, 2000.0), Some(1.0));
-            let rows = lanes::lane_layout(&probe.docs[0], probe.y_analog);
+            let rows = lanes::lane_layout(&probe.docs[0]);
             let band = g::ruler_h() + g::diff_band_h();
             Vec2::new(1200.0, rows.iter().map(|r| r.h).sum::<f32>() + band + 2.0 + 20.0 + 16.0)
         };

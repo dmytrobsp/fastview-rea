@@ -142,7 +142,7 @@ impl App {
         // Whole µs; ms rounded half up.
         let us = |dt: f64| (dt * 1e6).round();
         let unit = |key: &str| crate::i18n::tr(key);
-        let time = |dt: f64, k: i64, diff: bool| match self.time_unit {
+        let time = |dt: f64, k: i64, diff: bool| match d.time_unit {
             TimeUnit::Micro => format!("{} {}", us(dt) as i64, unit("status-unit-us")),
             TimeUnit::Milli => format!("{} {}", (us(dt) / 1000.0 + 0.5).floor() as i64, unit("status-unit-ms")),
             TimeUnit::Sec => format!("{dt:.3} {}", unit("status-unit-s")),
@@ -151,7 +151,7 @@ impl App {
             TimeUnit::Samples => format!("{k}"),
         };
         // A start time with no ':' gives no time of day: the shown vertical fields keep their label only.
-        let no_tod = self.time_unit == TimeUnit::Absolute && !d.osc.stamps.start_time.contains(':');
+        let no_tod = d.time_unit == TimeUnit::Absolute && !d.osc.stamps.start_time.contains(':');
         let cursors = [d.main_cursor, d.aux_cursor, d.v3_cursor];
         let shown: Vec<usize> = (0..3).filter(|&k| d.v_shown[k]).collect();
         for &k in &shown {
@@ -212,12 +212,31 @@ mod tests {
         let mut app = App::new();
         let osc = fvb_core::comtrade::parse(crate::app::DEMO_CFG, crate::app::DEMO_DAT).unwrap();
         app.add_doc(Doc::new(osc, "demo".into()));
-        app.time_unit = TimeUnit::Milli;
+        app.active_doc_mut().unwrap().time_unit = TimeUnit::Milli;
         app
     }
 
     fn kinds(app: &App) -> Vec<FieldKind> {
         app.cursor_status().unwrap().iter().map(|f| f.kind).collect()
+    }
+
+    /// #464: the time fields are in the active document's own unit: two documents, the second in samples.
+    #[test]
+    fn the_time_fields_follow_the_active_documents_own_unit() {
+        let _l = crate::i18n::isolate();
+        crate::i18n::set_language("en");
+        let mut a = app();
+        let osc = fvb_core::comtrade::parse(crate::app::DEMO_CFG, crate::app::DEMO_DAT).unwrap();
+        a.add_doc(Doc::new(osc, "second".into()));
+        a.docs[1].time_unit = TimeUnit::Samples;
+        for d in &mut a.docs {
+            (d.main_cursor, d.v_shown) = (20, [true, false, false]);
+        }
+        for (i, in_ms) in [(0, true), (1, false)] {
+            a.active = Some(i);
+            let v = a.cursor_status().unwrap().into_iter().find(|f| f.kind == FieldKind::V(0)).unwrap().value;
+            assert_eq!((v.ends_with(" ms"), v.parse::<i64>().is_ok()), (in_ms, !in_ms), "document {i} active: {v}");
+        }
     }
 
     fn show(app: &mut App, v: [bool; 3], h: [bool; 2]) {
@@ -268,21 +287,21 @@ mod tests {
         let f = by(&a, FieldKind::V(0));
         assert_eq!((f.label.as_str(), f.value.as_str()), ("Vert. visor 1:", "0 ms"));
         assert_eq!(by(&a, FieldKind::V(2)).label, "Vert. visor 3:");
-        a.time_unit = TimeUnit::Samples;
+        a.active_doc_mut().unwrap().time_unit = TimeUnit::Samples;
         assert_eq!(by(&a, FieldKind::V(0)).value, "1");
         assert_eq!(by(&a, FieldKind::V(1)).value, "11");
         assert_eq!(by(&a, FieldKind::V(2)).value, "26");
         assert_eq!(by(&a, FieldKind::VInterval).value, "10", "visor 2 and visor 1, not visor 3");
-        a.time_unit = TimeUnit::Micro;
+        a.active_doc_mut().unwrap().time_unit = TimeUnit::Micro;
         let (t1, t2) = (a.active_doc().unwrap().osc.time[20], a.active_doc().unwrap().osc.time[30]);
         assert_eq!(by(&a, FieldKind::VInterval).value, format!("{} µs", ((t2 - t1).abs() * 1e6).round() as i64));
         // Visor 1 hidden: the interval is between 2 and 3.
         a.active_doc_mut().unwrap().v_shown = [false, true, true];
-        a.time_unit = TimeUnit::Samples;
+        a.active_doc_mut().unwrap().time_unit = TimeUnit::Samples;
         assert_eq!(by(&a, FieldKind::VInterval).value, "15");
         // Ukrainian unit and label.
         crate::i18n::set_language("uk");
-        a.time_unit = TimeUnit::Milli;
+        a.active_doc_mut().unwrap().time_unit = TimeUnit::Milli;
         assert!(by(&a, FieldKind::V(1)).label.starts_with("Верт. візор 2"));
         assert!(by(&a, FieldKind::V(1)).value.ends_with(" мс"));
     }
@@ -309,7 +328,7 @@ mod tests {
     fn absolute_time() {
         let _l = crate::i18n::isolate();
         let mut a = app();
-        a.time_unit = TimeUnit::Absolute;
+        a.active_doc_mut().unwrap().time_unit = TimeUnit::Absolute;
         let d = a.active_doc_mut().unwrap();
         d.osc.stamps.start_time = "12:59:59.500000".into();
         let dt = d.osc.time[10] - d.osc.time[0];
