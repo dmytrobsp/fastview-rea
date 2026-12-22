@@ -2352,23 +2352,75 @@ mod ui_tests {
         crate::dpi::set(96);
     }
 
+    /// #469 re-review 2, Minor B: with the columns hidden and the window against the work area's left edge, showing
+    /// them would push it past that edge: it is moved back inside, against the edge (as at its opening,
+    /// `dialogs::work_area_fit`), and its right edge goes right by the columns instead of staying (100 % and 165 %).
+    #[test]
+    fn showing_the_columns_at_the_left_edge_keeps_the_window_inside() {
+        for dpi in [96, 158] {
+            crate::dpi::set(dpi);
+            let mut h = Harness::new();
+            h.app.dispatch(Command::ChannelsDialog);
+            h.app.dlg.channels.as_mut().unwrap().formatting = false;
+            for _ in 0..3 {
+                h.frame(vec![]);
+            }
+            let win = |h: &Harness| h.ctx.memory(|m| m.area_rect(egui::Id::new(tr("chan-title")))).expect("the dialog");
+            let screen = h.ctx.screen_rect();
+            // Against the left edge: the visible window 2 px in (Windows 11's invisible frame), where `work_area_fit`
+            // puts a window that reaches the edge.
+            let top = win(&h).top();
+            crate::dialogs::move_dialog(&h.ctx, &tr("chan-title"), Pos2::new(screen.left() + 2.0, top));
+            for _ in 0..3 {
+                h.frame(vec![]);
+            }
+            let narrow = win(&h);
+            assert_eq!(narrow.left(), screen.left() + 2.0, "{dpi} dpi: at the left edge");
+            h.click(h.app.dlg.channels.as_ref().unwrap().toggle_rect.unwrap().center());
+            assert!(h.app.dlg.channels.as_ref().unwrap().formatting, "{dpi} dpi: shown");
+            let w = win(&h);
+            let five = 5.0 * crate::dpi::dx(32.0);
+            assert!(screen.contains_rect(w), "{dpi} dpi: inside the work area: {w:?}");
+            assert_eq!(w.left(), screen.left() + 2.0, "{dpi} dpi: against the left edge: {w:?}");
+            assert!((w.right() - narrow.right() - five).abs() <= 0.5, "{dpi} dpi: the right edge went right by the columns: {w:?} (was {narrow:?})");
+        }
+        crate::dpi::set(96);
+    }
+
     /// #469 review, Minor 3: an OK on the colour a channel already shows changes nothing — from the «Канали» cell and
-    /// from the channel menu alike, for an analog channel's automatic colour, a discrete channel's black bar and a
-    /// formula channel's colour: no custom mark (the automatic colour keeps following the channel's place), nothing
+    /// from the channel menu alike, for an analog channel's automatic colour, a discrete channel's black bar, a
+    /// formula channel's colour and a pasted discrete channel's black bar (re-review 2, Minor A): no custom mark (the automatic colour keeps following the channel's place), nothing
     /// for the `.set`, no undo step.
     #[test]
     fn an_ok_on_the_colour_shown_changes_nothing() {
+        // Every kind is checked, and every kind that changed is reported: one failing kind does not hide the others.
+        let mut failures: Vec<String> = Vec::new();
         for via_menu in [false, true] {
             let mut h = Harness::new();
             h.app.docs[0].computed.push(crate::app::Computed::new("X".into(), "Ua".into(), vec![], Color32::RED));
             h.app.docs[0].computed[0].custom_color = false;
+            // A pasted discrete channel pending its merge (a computed record of the discrete kind), black.
+            h.app.docs[0].selection = [ChanKey::Digital(0)].into_iter().collect();
+            h.app.copy_channels_for_merge();
+            h.app.paste_channels_for_merge();
+            let d = &h.app.docs[0];
+            let pend = (0..d.computed.len()).find(|&j| d.pending_digital(j)).expect("a pasted discrete lane");
+            assert_eq!(d.bar_color_of(ChanKey::Computed(pend)), crate::app::NAME_COLOR, "its bar black");
             h.app.dispatch(Command::ChannelsDialog);
             h.frame(vec![]);
             h.frame(vec![]);
             let grid = dlg_rows(&h.app.docs[0]);
-            for k in [ChanKey::Analog(1), ChanKey::Digital(0), ChanKey::Computed(0)] {
+            // Every colour field the `.set` and the clipboard carry.
+            let fields = |d: &Doc| {
+                (
+                    d.chans.iter().map(|c| (c.color, c.custom_color)).collect::<Vec<_>>(),
+                    (0..d.osc.digital.len()).map(|i| d.dig(i).color).collect::<Vec<_>>(),
+                    d.computed.iter().map(|c| (c.color, c.custom_color)).collect::<Vec<_>>(),
+                )
+            };
+            for k in [ChanKey::Analog(1), ChanKey::Digital(0), ChanKey::Computed(0), ChanKey::Computed(pend)] {
+                let at = format!("{k:?}, menu {via_menu}");
                 let shown = h.app.docs[0].curve_color_of(k);
-                let fields = |d: &Doc| (d.chans[1].color, d.chans[1].custom_color, d.dig(0).color, d.computed[0].color, d.computed[0].custom_color);
                 let (was, undo0) = (fields(&h.app.docs[0]), h.app.docs[0].undo.len());
                 if via_menu {
                     h.app.docs[0].selection = [k].into_iter().collect();
@@ -2378,14 +2430,20 @@ mod ui_tests {
                     let row = grid.iter().position(|&r| r == DlgRow::Chan(k)).expect("a row");
                     h.click(ch_cell(h.ch_origin(), Some(row), CURVE_COLOR_COL));
                 }
-                assert_eq!(h.app.color_dialog, Some(shown), "{k:?}: the dialog on the colour shown");
+                if h.app.color_dialog != Some(shown) {
+                    failures.push(format!("{at}: the dialog on {:?}, not on the colour shown {shown:?}", h.app.color_dialog));
+                }
                 colour_ok(&mut h, shown);
                 let d = &h.app.docs[0];
-                assert_eq!(fields(d), was, "{k:?}, menu {via_menu}: nothing changed");
-                assert_eq!(d.undo.len(), undo0, "{k:?}, menu {via_menu}: no undo step");
+                if fields(d) != was {
+                    failures.push(format!("{at}: a colour field changed"));
+                }
+                if d.undo.len() != undo0 {
+                    failures.push(format!("{at}: an undo step"));
+                }
             }
-            assert!(!h.app.docs[0].chans[1].custom_color && h.app.docs[0].dig(0).color.is_none() && !h.app.docs[0].computed[0].custom_color);
         }
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 
     /// Round 3 (the maintainer): every mark of the «Канали» grid — the check boxes of the diagram columns, of «Ж К П»,
