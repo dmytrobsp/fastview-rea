@@ -96,6 +96,46 @@ fn wrap_width() -> f32 {
     crate::dpi::measured(210.0, 221.0, 221.0)
 }
 
+/// A plain (one-line) tip's text and frame: the frame is sized from the width of the whole text, which is drawn
+/// on one line, never from the word-wrapped lines. A text wider than the screen less `inset` and the padding is
+/// shortened in the middle with an ellipsis (the start, the drive and folders, and the end, the file name, stay).
+struct PlainLayout {
+    text: String,
+    frame: Vec2,
+}
+
+fn plain_layout(ctx: &egui::Context, desc: &str, font: &egui::FontId, text_x: f32, screen_w: f32, inset: f32) -> PlainLayout {
+    use crate::dpi::s;
+    let width = |t: &str| ctx.fonts(|f| f.layout_no_wrap(t.to_owned(), font.clone(), Color32::BLACK).size().x);
+    // The frame rounds its width, so keep a pixel to spare.
+    let max_w = (screen_w - inset - text_x - s(10.0) - 1.0).max(0.0);
+    let mut text = desc.to_owned();
+    if width(&text) > max_w {
+        let chars: Vec<char> = desc.chars().collect();
+        let cut = |keep: usize| -> String {
+            let head = keep - keep / 2;
+            let tail = keep / 2;
+            let mut t: String = chars[..head].iter().collect();
+            t.push('\u{2026}');
+            t.extend(chars[chars.len() - tail..].iter());
+            t
+        };
+        // The most characters kept that still fit.
+        let (mut lo, mut hi) = (0usize, chars.len());
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if width(&cut(mid)) <= max_w {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        text = cut(lo);
+    }
+    let text_w = width(&text);
+    PlainLayout { text, frame: Vec2::new((text_x + text_w + s(10.0)).round(), s(24.0)) }
+}
+
 fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, bold_title: bool, inset: f32) {
     use crate::dpi::s;
     let p = crate::theme::palette();
@@ -111,9 +151,13 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
         TipImage::None => s(10.0),
     };
     let title_font = if bold_title { &bold_font } else { &font };
-    let text_w = lines.iter().map(|l| width(l, &font)).chain(std::iter::once(if plain { 0.0 } else { width(title, title_font) })).fold(0.0, f32::max);
-    let size = if plain { Vec2::new((text_x + text_w + s(10.0)).round(), s(24.0)) } else { Vec2::new((text_x + text_w + s(12.0)).round(), s(14.0) + s(18.0) + pitch * lines.len() as f32) };
     let screen = ctx.screen_rect();
+    let plain_tip = plain.then(|| plain_layout(ctx, desc, &font, text_x, screen.width(), inset));
+    let text_w = lines.iter().map(|l| width(l, &font)).chain(std::iter::once(if plain { 0.0 } else { width(title, title_font) })).fold(0.0, f32::max);
+    let size = match &plain_tip {
+        Some(l) => l.frame,
+        None => Vec2::new((text_x + text_w + s(12.0)).round(), s(14.0) + s(18.0) + pitch * lines.len() as f32),
+    };
     // Kept `inset` px inside the screen's right edge.
     let at = Pos2::new(at.x.min(screen.right() - inset - size.x).max(screen.left()), at.y).round();
     egui::Area::new(egui::Id::new("fv_rtip_area")).order(egui::Order::Tooltip).fixed_pos(at).interactable(false).show(ctx, |ui| {
@@ -124,8 +168,8 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
             // (the toolbar's 22 px cell, the glyph 4 px in)
             crate::diagram_ui::paint_tool(painter, Rect::from_min_size(r.min + Vec2::new(s(5.0), s(2.0)), Vec2::splat(s(22.0))), t, p.icon);
         }
-        if plain {
-            painter.text(egui::pos2(r.left() + text_x, r.center().y), egui::Align2::LEFT_CENTER, desc, font.clone(), p.text);
+        if let Some(l) = &plain_tip {
+            painter.text(egui::pos2(r.left() + text_x, r.center().y), egui::Align2::LEFT_CENTER, &l.text, font.clone(), p.text);
             return;
         }
         painter.text(r.min + Vec2::new(text_x, s(8.0)), egui::Align2::LEFT_TOP, title, title_font.clone(), p.text);
@@ -174,5 +218,76 @@ mod tests {
             prev = got.len();
         }
         crate::dpi::set(96);
+    }
+
+    fn ctx_with_fonts() -> egui::Context {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let _ = ctx.run(Default::default(), |_| {});
+        ctx
+    }
+
+    /// The painted text's rect (left at `text_x`, the width it measures) lies inside the frame with the padding.
+    fn assert_text_inside_frame(ctx: &egui::Context, l: &PlainLayout, font: &egui::FontId, text_x: f32) {
+        let drawn = ctx.fonts(|f| f.layout_no_wrap(l.text.clone(), font.clone(), Color32::BLACK).size().x);
+        let pad = crate::dpi::s(10.0);
+        assert!(text_x + drawn + pad <= l.frame.x, "{:?}: text right {} + pad {} > frame {}", l.text, text_x + drawn, pad, l.frame.x);
+        assert!(l.frame.x - (text_x + drawn) < pad + 1.0, "{:?}: the frame is wider than the text and padding", l.text);
+        assert_eq!(l.frame.y, crate::dpi::s(24.0));
+    }
+
+    /// #473: a recent document's path with spaces is drawn on one line, so the frame holds all of it
+    /// (10 px of padding each side, scaled) at 100 % and at 165 %.
+    #[test]
+    fn plain_tip_frame_holds_a_path_with_spaces() {
+        let ctx = ctx_with_fonts();
+        let path = r"C:\Records\New folder (2)\station one feeder 12\record name with spaces.cfg";
+        for dpi in [96, 158] {
+            crate::dpi::with_dpi(dpi, || {
+                let font = egui::FontId::proportional(crate::dpi::font(12.0));
+                let text_x = crate::dpi::s(10.0);
+                let l = plain_layout(&ctx, path, &font, text_x, 4000.0, 2.0);
+                assert_eq!(l.text, path, "{dpi}");
+                assert_text_inside_frame(&ctx, &l, &font, text_x);
+            });
+        }
+    }
+
+    /// #473: a cut menu label of several words gets a frame that holds the whole label.
+    #[test]
+    fn plain_tip_frame_holds_a_cut_menu_label() {
+        let ctx = ctx_with_fonts();
+        let label = "Save the current record under another name";
+        for dpi in [96, 158] {
+            crate::dpi::with_dpi(dpi, || {
+                let font = egui::FontId::proportional(crate::dpi::font(12.0));
+                let text_x = crate::dpi::s(10.0);
+                let l = plain_layout(&ctx, label, &font, text_x, 4000.0, 2.0);
+                assert_eq!(l.text, label);
+                assert_text_inside_frame(&ctx, &l, &font, text_x);
+            });
+        }
+    }
+
+    /// #473: a path wider than the screen is shortened in the middle (start and file name kept), and the frame
+    /// and the text stay inside the screen less the inset.
+    #[test]
+    fn plain_tip_wider_than_the_screen_is_shortened_in_the_middle() {
+        let ctx = ctx_with_fonts();
+        let path = r"D:\Archive of records\Region north\Substation 110 kV long name\Feeder 7 line protection\2026 December\event 0042 final copy.cfg";
+        for (dpi, screen_w) in [(96, 400.0f32), (158, 640.0)] {
+            crate::dpi::with_dpi(dpi, || {
+                let font = egui::FontId::proportional(crate::dpi::font(12.0));
+                let text_x = crate::dpi::s(10.0);
+                let l = plain_layout(&ctx, path, &font, text_x, screen_w, 2.0);
+                assert!(l.text.contains('\u{2026}'), "{}", l.text);
+                assert!(l.text.starts_with(r"D:\Archive"), "{}", l.text);
+                assert!(l.text.ends_with("final copy.cfg"), "{}", l.text);
+                assert!(l.frame.x + 2.0 <= screen_w, "{dpi}: frame {} on a screen {screen_w}", l.frame.x);
+                assert_text_inside_frame(&ctx, &l, &font, text_x);
+                // Not cut to nothing: most of the room is used.
+                assert!(l.frame.x > screen_w * 0.8, "{}: frame {}", l.text, l.frame.x);
+            });
+        }
     }
 }
