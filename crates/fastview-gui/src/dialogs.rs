@@ -106,13 +106,24 @@ fn off_ink() -> Color32 {
 fn caption_h() -> f32 {
     crate::dpi::measured(25.0, 31.0, 35.0)
 }
-/// The controls' font: the templates' MS Shell Dlg 8 (the 8 pt dialog font, 11 px, here Inter);
-/// the caption is the system's 9 pt (12 px).
+/// The most height a dialog's client may take for the whole dialog to fit the work area (ours: the main window,
+/// maximised on its monitor's work area, `ctx.screen_rect()`): the area's height less the caption, the 1 pt border
+/// above and below, the client's `margin` above and below and the invisible 2 px frame below ([`work_area_fit`]). A
+/// dialog whose client can give up height (a list that scrolls) takes at most this (#460).
+pub fn client_room(ctx: &egui::Context, margin: Vec2) -> f32 {
+    ctx.screen_rect().height() - caption_h() - 2.0 - 2.0 * margin.y - 2.0
+}
+
+/// The most width a dialog's client may take for the whole dialog to fit the work area: its width less the 1 pt border
+/// left and right, the client's `margin` both sides and the invisible 2 px frame left and right ([`work_area_fit`]).
+pub fn client_room_w(ctx: &egui::Context, margin: Vec2) -> f32 {
+    ctx.screen_rect().width() - 2.0 - 2.0 * margin.x - 4.0
+}
+
 /// The centring's last step: the window rect — the visible one with
 /// Windows 11's invisible 2 px frame left, right and below — moved inside
 /// the work area, its right and bottom edges first, then its left and top,
-/// so a dialog taller than the work area hangs from its top (e.g.
-/// «Відображення каналів» at 1280 × 800 from row 0). Ours' work area is its
+/// so a dialog taller than the work area hangs from its top. Ours' work area is its
 /// window (maximised, the monitor's). `at` the visible left-top.
 pub fn work_area_fit(at: Pos2, size: Vec2, area: egui::Rect) -> Pos2 {
     let (w, h) = (size.x + 4.0, size.y + 2.0);
@@ -128,6 +139,8 @@ pub fn work_area_fit(at: Pos2, size: Vec2, area: egui::Rect) -> Pos2 {
     Pos2::new(x + 2.0, y)
 }
 
+/// The controls' font: the templates' MS Shell Dlg 8 (the 8 pt dialog font, 11 px, here Inter); the caption is the
+/// system's 9 pt (12 px).
 pub fn dlg_font() -> egui::FontId {
     // MS Shell Dlg 8 at the system DPI (13 / 16 px at 125 / 150 %).
     egui::FontId::proportional(crate::dpi::dlg_font(11.0))
@@ -412,7 +425,25 @@ impl<'o> Dlg<'o> {
                     for st in [egui::TextStyle::Body, egui::TextStyle::Button] {
                         ui.style_mut().text_styles.insert(st, dlg_font());
                     }
-                    add_contents(ui)
+                    // A client taller or wider than the work area leaves (a large display scale, a 768 px screen)
+                    // scrolls inside the room there is, so the whole dialog — its caption, its ✕ and, by scrolling,
+                    // every control — stays within the work area (#460). Decided by the client's own size at the last
+                    // frame; a client that fits is laid out as it always was.
+                    let room = Vec2::new(client_room_w(ui.ctx(), margin), client_room(ui.ctx(), margin)).floor();
+                    let size_key = id.with("fv_dlg_client_size");
+                    let last: Option<Vec2> = ui.ctx().data(|d| d.get_temp(size_key));
+                    let over = last.map_or([false; 2], |l| [l.x > room.x + 0.5, l.y > room.y + 0.5]);
+                    if over[0] || over[1] {
+                        let out = egui::ScrollArea::new(over).id_salt("fv_dlg_fit").max_width(room.x).max_height(room.y).auto_shrink([true, true]).show(ui, add_contents);
+                        ui.ctx().data_mut(|d| d.insert_temp(size_key, out.content_size));
+                        out.inner
+                    } else {
+                        let at = ui.min_rect().min;
+                        let r = add_contents(ui);
+                        let size = ui.min_rect().max - at;
+                        ui.ctx().data_mut(|d| d.insert_temp(size_key, size));
+                        r
+                    }
                 })
                 .inner;
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("fv_cur_dlg"), outer_dlg));

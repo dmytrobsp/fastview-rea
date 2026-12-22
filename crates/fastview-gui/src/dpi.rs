@@ -21,6 +21,9 @@ thread_local! {
     static DPI: Cell<u32> = const { Cell::new(96) };
     /// The channel area's own scale (ribbon item 35), a factor on top of the display scale: 1.0 = 100 %.
     static ZOOM: Cell<f32> = const { Cell::new(1.0) };
+    /// Device pixels per point of the screen painted on: egui's own scale off Windows (1.25, 1.5 at a fractional
+    /// display scale, a Retina screen's 2); 1.0 on Windows, where a point is a device pixel, and on a printed page.
+    static DEVICE: Cell<f32> = const { Cell::new(1.0) };
 }
 
 /// Lay the chrome out for `dpi` (96 = 100 %).
@@ -50,11 +53,72 @@ pub fn with_dpi_zoom<R>(dpi: u32, area_zoom: f32, f: impl FnOnce() -> R) -> R {
             set_zoom(self.0);
         }
     }
+    struct RestoreDevice(f32);
+    impl Drop for RestoreDevice {
+        fn drop(&mut self) {
+            set_device(self.0);
+        }
+    }
     let _restore = Restore(self::dpi());
     let _restore_zoom = RestoreZoom(zoom());
+    let _restore_device = RestoreDevice(device());
     set(dpi);
     set_zoom(area_zoom);
+    // A page is laid out in its own points, whatever screen the program runs on.
+    set_device(1.0);
     f()
+}
+
+/// Device pixels per point of the screen painted on ([`set_device`]): 1.0 on Windows and on paper.
+pub fn device() -> f32 {
+    DEVICE.with(|d| d.get())
+}
+
+/// Mirror the screen's device pixels per point into this thread, each frame (off Windows egui's `pixels_per_point`; on
+/// Windows 1.0). Line widths round to whole device pixels by it ([`zline`], [`line`]; #383).
+pub fn set_device(ppp: f32) {
+    DEVICE.with(|d| d.set(if ppp.is_finite() && ppp > 0.0 { ppp } else { 1.0 }));
+}
+
+/// Run `f` with `ppp` device pixels per point on this thread, then restore the previous value (tests).
+#[cfg(test)]
+pub fn with_device<R>(ppp: f32, f: impl FnOnce() -> R) -> R {
+    struct Restore(f32);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            set_device(self.0);
+        }
+    }
+    let _restore = Restore(device());
+    set_device(ppp);
+    f()
+}
+
+/// `v` points to whole device pixels ([`device`]), at least one: a line width that covers whole pixels.
+fn whole_device_px(v: f32, f: f32) -> f32 {
+    let d = device();
+    (v * f * d).round().max(1.0) / d
+}
+
+/// A line width of the channel area given at 100 %: [`zs`] where a point is a device pixel; elsewhere (egui's
+/// fractional scale off Windows) the width at the work-area scale rounded to whole device pixels, in points, so a
+/// one-pixel pen is one device pixel at 125 % and two at 150 % as on Windows (#383).
+pub fn zline(v: f32) -> f32 {
+    if device() == 1.0 {
+        zs(v)
+    } else {
+        whole_device_px(v, kz())
+    }
+}
+
+/// A line width given at 100 % at the display scale (the diagrams'): [`s`] where a point is a device pixel, else whole
+/// device pixels as [`zline`].
+pub fn line(v: f32) -> f32 {
+    if device() == 1.0 {
+        s(v)
+    } else {
+        whole_device_px(v, k())
+    }
 }
 
 /// The channel-area scale (ribbon item 35) as a factor, 1.0 = 100 %.
@@ -398,6 +462,27 @@ mod tests {
         assert_eq!(dlg_font(11.0), mul_div(8, 104, 72) as f32);
         set(106);
         assert_eq!(img(16.0), 18.0);
+        set(96);
+    }
+
+    /// #383: line widths are whole device pixels where egui's points are not (off Windows at 125 / 150 %, a Retina 2×):
+    /// one pixel at 125 %, two at 150 % and 200 %, as on Windows; the channel area's with its own scale on top. On
+    /// Windows (one pixel a point) they are `zs` / `s` themselves, and a printed page (`with_dpi_zoom`) is in its own
+    /// points whatever the screen.
+    #[test]
+    fn line_widths_are_whole_device_pixels_at_a_fractional_scale() {
+        set(96);
+        for (ppp, one) in [(1.0f32, 1.0f32), (1.25, 1.0), (1.5, 2.0), (1.75, 2.0), (2.0, 2.0), (2.5, 3.0)] {
+            with_device(ppp, || {
+                assert_eq!((zline(1.0) * ppp, line(1.0) * ppp), (one, one), "ppp {ppp}");
+                assert_eq!(zline(3.0) * ppp, (3.0 * ppp).round(), "ppp {ppp}");
+                with_zoom(1.5, || assert_eq!(zline(1.0) * ppp, (1.5 * ppp).round(), "ppp {ppp}, zoom 1.5"));
+                with_dpi_zoom(96, 1.0, || assert_eq!((device(), zline(1.0), line(1.0)), (1.0, 1.0, 1.0), "a page at ppp {ppp}"));
+                assert_eq!(device(), ppp, "restored after the page");
+            });
+        }
+        set(144);
+        assert_eq!((zline(1.0), line(1.0)), (zs(1.0), s(1.0)), "one pixel a point: the display scale's widths");
         set(96);
     }
 }

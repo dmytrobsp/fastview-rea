@@ -18,11 +18,6 @@ use crate::raster::{self, Canvas, RasterParts};
 use crate::scene::{self, Layer, Scene, Target};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 
-/// Screen resolution the print sizes are in: LOGPIXELSX / LOGPIXELSY of the screen DC, the
-/// system dpi (96 off Windows; #35: the oscillogram, header, footer and diagram page scales).
-pub fn screen_dpi() -> f32 {
-    crate::dpi::dpi() as f32
-}
 /// The sheet (paper selection is disabled in page setup: PSD_DISABLEPAPER).
 pub const A4_MM: (f32, f32) = (210.0, 297.0);
 
@@ -154,10 +149,11 @@ impl Device {
     }
 }
 
-/// The diagram pages' scale: ⌊LOGPIXELSY(printer) /
-/// LOGPIXELSY(screen)⌋, an integer — 6 at 600 dpi, 1 at 150 dpi.
+/// The diagram pages' scale: printer pixels per layout pixel of a page laid out at 100 % (96 dpi), to a whole number —
+/// 6 at 600 dpi, 1 at 150 dpi. Like the channel pages, a diagram page does not depend on the screen's display scale, so
+/// the same page prints the same at 100 % and 165 % (#370).
 pub fn diagram_scale(dpi: f32) -> f32 {
-    (dpi / screen_dpi()).floor().max(1.0)
+    (dpi / 96.0).floor().max(1.0)
 }
 
 /// What one page shows.
@@ -671,12 +667,16 @@ impl App {
                 scene.layers.push(scene::flat(flat.as_ref(), size, frame_shapes(rdev, size)));
             }
             PageKind::Diagram(pane) => {
-                // The painter at the integer scale ⌊printer dpi /
-                // screen dpi⌋ into all of R, with its print branches.
-                // The preview takes the printer's scale too (its attribute DC
-                // is the printer): the page laid out as on paper, then shown
-                // at the preview's resolution.
+                // The painter at the integer scale ⌊printer dpi / 96⌋ into all of R, with its print branches, laid out at
+                // display scale 100 % whatever the screen's (#370: `with_dpi_zoom`, as the channel pages; the diagrams
+                // never take the channel-area scale). The preview takes the printer's scale too: the page laid out as
+                // on paper, then shown at the preview's resolution.
                 let s = diagram_scale(job.attrib_dpi);
+                // The live panes the page reads (the frequency page tiles by its pane's size, the circle's strip is as
+                // wide as its pane) at 100 %, as the page is laid out: their screen sizes over the display scale.
+                // Kept aside for the page (`with_print_panes`, restored on any exit, a panic too), the live list untouched.
+                let k_screen = crate::dpi::k();
+                let panes_100: Vec<(PaneId, Rect)> = self.pane_canvas.iter().map(|&(p, r)| (p, if k_screen == 1.0 { r } else { Rect::from_min_size(r.min / k_screen, (r.size() / k_screen).round()) })).collect();
                 let to_printer = job.attrib_dpi / dev.dpi;
                 let page = (!preview).then(|| rdev.min.to_vec2() * to_printer / s);
                 let size_r = Vec2::new(rw as f32, rh as f32) * to_printer / s;
@@ -693,22 +693,24 @@ impl App {
                     let whole = Vec2::new(dev.w as f32, dev.h as f32) * to_printer / s;
                     let r = Rect::from_min_size(Pos2::new(o.x, o.y), size_r);
                     // GDI's pens: none under a device pixel, unfeathered.
-                    crate::diagram_ui::with_print_scale(Some(s), page, || crate::diagram_ui::with_print_rect(Some(r), || crate::diagram_ui::with_pixel(1.0 / kd, || raster::crisp(|| self.capture_diagram(fonts, job.di, pane, whole, kd)))))
+                    let panes = panes_100.clone();
+                    crate::dpi::with_dpi_zoom(96, 1.0, || crate::diagram_ui::with_print_panes(panes, || {
+                        crate::diagram_ui::with_print_scale(Some(s), page, || crate::diagram_ui::with_print_rect(Some(r), || crate::diagram_ui::with_pixel(1.0 / kd, || raster::crisp(|| self.capture_diagram(fonts, job.di, pane, whole, kd)))))
+                    }))
                 } else {
                     // GDI's pens: none under a device pixel, unfeathered.
-                    let mut l = crate::diagram_ui::with_print_scale(Some(s), page, || crate::diagram_ui::with_pixel(1.0 / kd, || raster::crisp(|| self.capture_diagram(fonts, job.di, pane, size_r, kd))));
+                    let panes = panes_100.clone();
+                    let mut l = crate::dpi::with_dpi_zoom(96, 1.0, || crate::diagram_ui::with_print_panes(panes, || crate::diagram_ui::with_print_scale(Some(s), page, || crate::diagram_ui::with_pixel(1.0 / kd, || raster::crisp(|| self.capture_diagram(fonts, job.di, pane, size_r, kd))))));
                     l.offset = rdev.min.to_vec2();
                     l.clip = Some(rdev);
                     l
                 };
                 scene.layers.push(layer);
                 scene.layers.push(decor(self));
-                // At s = 1 the circle / differential painter's screen branch
-                // also paints its 5 px splitter strip after RestoreDC: a
-                // PatBlt at the DC's (0, 0), as wide as the live window
-                // (a solid brush: `theme::SPLITTER`).
+                // At s = 1 the circle / differential page also carries the pane's 5 px splitter strip at the page's
+                // (0, 0), as wide as the live window at 100 % (a solid brush: `theme::SPLITTER`).
                 if s == 1.0 && matches!(pane.kind, Pane::Circle | Pane::Differential) {
-                    let live = self.pane_canvas.iter().find(|(p, _)| *p == pane).map_or(0.0, |(_, r)| r.width());
+                    let live = panes_100.iter().find(|(p, _)| *p == pane).map_or(0.0, |(_, r)| r.width());
                     let (r, g, b, _) = crate::theme::SPLITTER.to_tuple();
                     let w = ((live / to_printer) as usize).clamp(1, size.0.max(1));
                     scene.layers.push(scene::flat(flat.as_ref(), size, vec![egui::Shape::rect_filled(Rect::from_min_size(Pos2::ZERO, Vec2::new(w as f32, 5.0)), 0.0, Color32::from_rgb(r, g, b))]));
@@ -2174,20 +2176,19 @@ mod dump {
         assert_eq!(crate::diagram::vector_circles(150.0 * diagram_scale(600.0)), 10);
     }
 
-    /// #35: the page scale and the printed ratio divide by the system dpi, the screen DC's
-    /// LOGPIXELSX / Y: at 125 % (120 dpi) a 600 dpi printer gives scale 5
-    /// and a plane cell of 120 printer pixels, a 192 dpi one scale 1 (the screen look); the
-    /// oscillogram page does not follow it (`Device::k` is printer dpi / 96).
+    /// The diagram scale does not divide by the system dpi (#370): at 125 % a 600 dpi printer gives scale 6 and, the page
+    /// laid out at 100 %, a plane cell of 115 printer pixels, as at 100 %; a 192 dpi one scale 2. The oscillogram page
+    /// does not follow the system dpi either (`Device::k` is printer dpi / 96).
     #[test]
-    fn the_diagram_scale_divides_by_the_system_dpi() {
-        crate::dpi::set(120);
-        assert_eq!([192.0, 300.0, 600.0].map(diagram_scale), [1.0, 2.0, 5.0]);
-        assert_eq!(crate::diagram::plane_scale_s(400, 300, 1.0, [30.0, 0.0], diagram_scale(600.0)).cell, 120);
-        // The page layout (header, footer, oscillogram) does not follow the system dpi; the diagram scale does.
-        assert_eq!(Device::paper((210.0, 297.0), 600.0).k(), 6.25);
+    fn the_diagram_scale_does_not_follow_the_system_dpi() {
+        for dpi in [96, 120, 158] {
+            crate::dpi::set(dpi);
+            assert_eq!([150.0, 192.0, 300.0, 600.0].map(diagram_scale), [1.0, 2.0, 3.0, 6.0], "{dpi} dpi");
+            let cell = crate::dpi::with_dpi_zoom(96, 1.0, || crate::diagram::plane_scale_s(400, 300, 1.0, [30.0, 0.0], diagram_scale(600.0)).cell);
+            assert_eq!(cell, 115, "{dpi} dpi");
+            assert_eq!(Device::paper((210.0, 297.0), 600.0).k(), 6.25);
+        }
         crate::dpi::set(96);
-        assert_eq!(diagram_scale(600.0), 6.0);
-        assert_eq!(Device::paper((210.0, 297.0), 600.0).k(), 6.25);
     }
 
     /// `FV_PRINT_DUMP=<file.pdf> cargo test print_dump` renders the demo job.
@@ -2295,8 +2296,8 @@ mod dump {
                     legacy_frame(&mut canvas, rdev);
                 }
                 PageKind::Diagram(pane) => {
-                    // The painter at the integer scale ⌊printer dpi /
-                    // screen dpi⌋ into all of R, with its print branches.
+                    // The painter at the integer scale ⌊printer dpi / 96⌋ into
+                    // all of R, with its print branches.
                     // The preview takes the printer's scale too (its attribute DC
                     // is the printer): the page laid out as on paper, then shown
                     // at the preview's resolution.
@@ -3079,6 +3080,37 @@ mod dump {
         let on = page(&mut app, true);
         for (i, (a, b)) in off.iter().zip(&on).enumerate() {
             assert_eq!(differing(a, b), 0, "diagram page {i}");
+        }
+    }
+
+    /// #370: a diagram page does not depend on the display scale. Each of the four diagram pages, with its pane shown on
+    /// screen as wide as the screen's scale makes it, prints the same at 100 %, 125 % and 165 % on a printer that gives
+    /// scale 1 (110 dpi: the circle's splitter strip too) and one that gives scale 2 (200 dpi).
+    #[test]
+    fn a_diagram_page_is_identical_at_every_display_scale() {
+        let fonts = crate::app_fonts();
+        let pages = |dpi: u32, printer: f32| {
+            let mut app = drawn_at(dpi, 1.0, Vec2::new(1200.0, 900.0), Some(1.0));
+            app.docs[0].print_ticks = [false, true, true, true, true];
+            // The panes as the screen lays them out: 100 % lengths at the display scale.
+            let k = dpi as f32 / 96.0;
+            for pane in [PaneId::FREQUENCY, PaneId::VECTOR, PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
+                app.pane_canvas.push((pane, Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0) * k)));
+            }
+            let setup = PageSetup::default();
+            let job = app.print_job(0, Device::sheet(&setup, printer), setup);
+            assert_eq!(job.pages.len(), 4, "the four diagrams");
+            let out: Vec<Canvas> = (0..4).map(|i| app.render_page(&fonts, &job, i, false)).collect();
+            crate::dpi::set(96);
+            out
+        };
+        for printer in [110.0, 200.0] {
+            let base = pages(96, printer);
+            for dpi in [120, 158] {
+                for (i, (a, b)) in base.iter().zip(&pages(dpi, printer)).enumerate() {
+                    assert_eq!(differing(a, b), 0, "diagram page {i} at {dpi} dpi on a {printer} dpi printer");
+                }
+            }
         }
     }
 
