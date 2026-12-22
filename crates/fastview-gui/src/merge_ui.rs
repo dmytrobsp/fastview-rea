@@ -198,6 +198,7 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
                     own_freq: net_freq.clone(),
                     own_freq_gen: fvb_core::comtrade::next_freq_gen(),
                     own_rate: 0.0,
+                    missing: Vec::new(),
                 })
             };
             ClipChan { pasted: Pasted { channel, times, rate: rec.rate, pad: 0.0 }, color: c.color.map_or(egui::Color32::TRANSPARENT, from_colorref), start, primary_mode: c.primary_mode, lane: 0 }

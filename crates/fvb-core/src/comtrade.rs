@@ -90,6 +90,11 @@ pub struct AnalogChannel {
     /// file; «Об’єднати» gives every channel present the merged
     /// rate R. The rate dialog and the settings load leave it alone.
     pub own_rate: f64,
+    /// Per sample, `true` where the file had the missing-data marker
+    /// ([`Rules::missing`]): `samples` holds the previous value there (what
+    /// is shown and analysed), and a save writes the marker back. Empty when
+    /// no sample is missing. A merge resamples every channel and clears it.
+    pub missing: Vec<bool>,
 }
 
 impl AnalogChannel {
@@ -551,12 +556,18 @@ fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kind: DataForm
         cfg.push_str(&format!("{},{}\r\n{},{}\r\n", st.time_code, st.local_code, st.tmq_code, st.leapsec));
     }
     let us = |k: usize| round_fv(osc.time.get(k).copied().unwrap_or(0.0) * 1e6);
+    // A sample read as missing goes back as the revision's marker.
+    let gone = |ch: &AnalogChannel, k: usize| rules.missing && ch.missing.get(k) == Some(&true);
     let mut dat = Vec::new();
     if kind == DataFormat::Ascii {
         let mut text = String::new();
         for k in 0..n {
             text.push_str(&format!("{},{}", k + 1, us(k)));
             for ch in &osc.analog {
+                if gone(ch, k) {
+                    text.push_str(", 99999");
+                    continue;
+                }
                 // An integer: a value rounding to −0 is written «0».
                 text.push_str(&format!(", {}", ch.samples.get(k).map_or(0.0, |&v| raw(ch, v)) + 0.0));
             }
@@ -583,6 +594,14 @@ fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kind: DataForm
                 dat.extend_from_slice(&(stamp as i32).to_le_bytes());
             }
             for ch in &osc.analog {
+                if gone(ch, k) {
+                    match kind {
+                        DataFormat::Float32 => dat.extend_from_slice(&(-f32::MAX).to_le_bytes()),
+                        DataFormat::Int32 => dat.extend_from_slice(&i32::MIN.to_le_bytes()),
+                        _ => dat.extend_from_slice(&i16::MIN.to_le_bytes()),
+                    }
+                    continue;
+                }
                 match kind {
                     DataFormat::Float32 => {
                         let x = ch.samples.get(k).map_or(0.0, |&v| (v - ch.b) / (ch.unit_mult * ch.a)) as f32;
@@ -751,13 +770,14 @@ pub fn parse_cff_progress(bytes: &[u8], enc: Encoding, prog: Option<&Progress>) 
     Ok((rec, sections))
 }
 
-/// The `.cfg` loader's check after the data: no analog
-/// channel, or none of the first one's samples read — an empty data file,
-/// or a load cancelled before its first line or record (the readers poll
+/// The `.cfg` loader's check after the data: no channel at all, or none of
+/// the first channel's samples read (the first analog channel, else the first
+/// digital one: a record of digital channels only is valid) — an empty data
+/// file, or a load cancelled before its first line or record (the readers poll
 /// the cancel before each, the `.cff` split never) — is [`ComtradeError::FormatAt`].
-/// (The first analog channel is taken; the channel flag that could skip one is not modelled.)
 fn check_samples(rec: &Oscillogram, detail: impl FnOnce() -> String) -> Result<(), ComtradeError> {
-    if rec.analog.first().is_none_or(|a| a.samples.is_empty()) {
+    let first = rec.analog.first().map(|a| a.samples.len()).or_else(|| rec.digital.first().map(|d| d.samples.len()));
+    if first.is_none_or(|n| n == 0) {
         return Err(ComtradeError::FormatAt(detail()));
     }
     Ok(())
@@ -846,6 +866,12 @@ pub(crate) fn round_fv(x: f64) -> f64 {
 /// The integer rate without the snap: round(R/f)·round(f), both truncated to
 /// integers.
 pub fn int_rate(fs: f64, fnom: f64) -> f64 {
+    // No line period (a line frequency of 0: a DC or simulated record): the
+    // rate itself, whole — never 0, which would leave the record without a
+    // rate and its nominal track 0 / 0.
+    if round_fv(fnom) == 0.0 {
+        return f64::from(round_fv(fs) as i32);
+    }
     ((round_fv(fs / fnom) as i32).wrapping_mul(round_fv(fnom) as i32)) as f64
 }
 
@@ -865,7 +891,9 @@ pub fn nominal_track(segs: &[(f64, usize)], n: usize, r: f64, f: f64, old: &[f64
     let mut k = 0;
     for (i, slot) in v.iter_mut().enumerate() {
         let Some(&(rate, end)) = segs.get(k) else { break };
-        *slot = rate / x * f;
+        // No integer rate (a rate below half the line frequency): the line
+        // frequency itself, not ±inf or NaN.
+        *slot = if x == 0.0 { f } else { rate / x * f };
         if end == i {
             k += 1;
             if k == segs.len() {
@@ -981,20 +1009,15 @@ fn decode_text_enc(bytes: &[u8], enc: Encoding) -> String {
 }
 
 /// A `.cfg` (or a whole `.cff`, `cff`) that fixes its own encoding as
-/// UTF-8, decoded; `None` leaves it to the program encoding. Every other `.cfg` token
-/// goes through the program encoding (UTF-8 / 1251 / 866 / KOI8-R by `Display Encoding`, default 1251) and
-/// no BOM is known, so a UTF-8 export (C37.111-2013 prescribes UTF-8) would show
-/// mojibake and its BOM («п»ї», «?» under UTF-8) before the station unless
-/// the user switched the program to UTF-8. Such a file is read as
-/// UTF-8 whatever the setting, so it never shows mojibake: a file starting with the UTF-8 BOM (stripped), or one of
-/// revision 2013 that is valid UTF-8 with at least one multi-byte character
-/// and nothing but Latin, Greek, Cyrillic, general punctuation, letterlike
-/// symbols, arrows, mathematical operators (−, √, ∆, ∠) and U+FFFD
-/// (Cyrillic in 1251 / KOI8-R practically never is valid UTF-8; a short
-/// 866 word may be, as a CJK or other far character, which the check
-/// refuses). A sequence that is not UTF-8 after a BOM reads U+FFFD; a
-/// U+FFFD written by the exporter (a name cut mid-character) stays as it
-/// is, so a save writes it back.
+/// UTF-8, decoded; `None` leaves it to the program encoding (UTF-8 / 1251 /
+/// 866 / KOI8-R by `Display Encoding`, default 1251). Revision 2013 prescribes
+/// UTF-8, so such a file is read as UTF-8 whatever the setting: a file starting
+/// with the UTF-8 BOM (stripped), or one of revision 2013 or later that is
+/// valid UTF-8 with at least one multi-byte character, in any script (CJK
+/// too). Cyrillic in 1251 / KOI8-R practically never is valid UTF-8; a short
+/// 866 word may be, and at 2013 reads as UTF-8. A sequence that is not UTF-8
+/// after a BOM reads U+FFFD; a U+FFFD written by the exporter (a name cut
+/// mid-character) stays as it is, so a save writes it back.
 pub fn cfg_utf8(bytes: &[u8], cff: bool) -> Option<String> {
     if let Some(rest) = bytes.strip_prefix(b"\xEF\xBB\xBF") {
         return Some(String::from_utf8_lossy(rest).into_owned());
@@ -1008,8 +1031,7 @@ pub fn cfg_utf8(bytes: &[u8], cff: bool) -> Option<String> {
         lines.next();
     }
     let rev = lines.next()?.split(',').nth(2)?.trim().parse::<i32>().ok()?;
-    let plausible = |c: char| c < '\u{0530}' || ('\u{2000}'..='\u{22FF}').contains(&c) || c == '\u{FFFD}';
-    (rev == 2013 && text.chars().all(plausible)).then(|| text.to_string())
+    (rev >= 2013).then(|| text.to_string())
 }
 
 /// Decode bytes with an encoding (the public face of the loader's decoder).
@@ -1596,6 +1618,7 @@ fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), ComtradeError> {
             own_freq: Vec::new(),
             own_freq_gen: 0,
             own_rate: 0.0,
+            missing: Vec::new(),
         });
     }
 
@@ -2020,6 +2043,9 @@ fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog: Option<&P
     }
     let rows = rec.analog.first().map_or(stamps.len(), |c| c.samples.len());
     stamps.truncate(rows);
+    for ch in rec.analog.iter_mut().filter(|c| !c.missing.is_empty()) {
+        ch.missing.resize(ch.samples.len(), false);
+    }
     let mult = rec.time_mult;
     rec.time = if rules.time {
         if !rec.rate_segs.is_empty() && rec.rate_segs.iter().all(|&(rate, _)| rate > 0.0) {
@@ -2070,11 +2096,16 @@ fn trim_blanks(f: &[u8]) -> &[u8] {
 }
 
 /// An analog sample from its raw value: `unit · a · raw + b`; a missing one
-/// (`None`) holds the channel's previous value, `b` for its first.
+/// (`None`) holds the channel's previous value, `b` for its first, and is
+/// marked in [`AnalogChannel::missing`] (grown only once a sample is missing).
 fn push_sample(ch: &mut AnalogChannel, raw: Option<f64>) {
     let v = match raw {
         Some(x) => ch.unit_mult * ch.a * x + ch.b,
-        None => ch.samples.last().copied().unwrap_or(ch.b),
+        None => {
+            ch.missing.resize(ch.samples.len(), false);
+            ch.missing.push(true);
+            ch.samples.last().copied().unwrap_or(ch.b)
+        }
     };
     ch.samples.push(v);
 }

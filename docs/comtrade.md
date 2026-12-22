@@ -22,14 +22,19 @@ or does not parse, the record is read as 1991. Revisions 2001 to 2012 read as 19
 
 ## The `.cfg`
 
-- **Line 2**, `TT,##A,##D`. The letters A and D may be in either case.
+- **Line 2**, `TT,##A,##D`. The letters A and D may be in either case. A record may have digital channels only
+  (`##A` = 0): it opens with its digital lanes, and has no analog lane, no analysis window and no frequency
+  estimate. A record with no channel at all, or no samples, is refused with "invalid file format".
 - **Analog lines**, `An,ch_id,ph,ccbm,uu,a,b,skew,min,max,primary,secondary,PS`. A numeric field is read by its
   leading number, so exponent notation works (`5E-1`). PS (`P` or `S`) may be in either case. A 1991 line has
   only the first ten fields; primary and secondary then default to 1 and PS to S. A sample's value is
   `a · x + b`, where an SI prefix of the unit (`kV`) multiplies `a`. `min` and `max` are not used when reading.
   `skew` is kept and written back, but the samples are not shifted by it.
 - **Digital lines**, `Dn,ch_id,ph,ccbm,y` (1991: `Dn,ch_id,y`). The normal state `y` is kept and written back.
-- **`lf`**, the line frequency.
+- **`lf`**, the line frequency. It may be 0 (a DC or simulated record). The record's integer rate is then its
+  sample rate itself, the nominal frequency track is 0 throughout (never NaN), and the analysis window has the
+  default length of 20 samples. (In general, a rate below half the line frequency gives a nominal track equal to the
+  line frequency rather than an infinite value.)
 - **`nrates`**, then a `samp,endsamp` line per rate. `endsamp` is the number of the section's last sample, counted
   from 1. With `nrates = 0` one `0,endsamp` line follows, and the time-stamp column is the time axis.
 - **The two time stamps** (first sample, trigger) are `date,time`, kept as written. From 1999 the date is
@@ -78,7 +83,10 @@ bytes when they do not; at 1999 a `BINARY32` record numbered otherwise is refuse
 
 A missing analog sample holds the channel's previous value, and a missing first sample becomes `b`. Holding the
 value keeps the plot, the cursors and every signal function (RMS, phasors, harmonics, the formula language) working
-with ordinary numbers; a held run reads as a constant. The markers are:
+with ordinary numbers; a held run reads as a constant. Each channel also keeps which samples were missing, and a
+save writes the revision's marker back for them, so a record saved and read again has the same missing samples. A
+merge («Об’єднати») resamples every channel onto a new grid and drops these marks there: the held values stay, as
+ordinary samples. A formula channel has no marks (its values are computed from the held ones). The markers are:
 
 | Type | Missing sample |
 |---|---|
@@ -108,9 +116,9 @@ R is the record's integer rate (the mean of several rates, snapped to a standard
   lines; from 1999 it also has primary / secondary / PS and `timemult`, and at 2013 the `time_code,local_code` and
   `tmq_code,leapsec` lines as read.
 - The data file has the record's type at every revision: ASCII rows of whole ADC codes; BINARY int16, BINARY32
-  int32 and FLOAT32 float values. From 1999 a value never lands on a missing-data marker: it stops one step short
-  (−32767, −2147483647, the float next to the most negative one). The binary time stamp is then unsigned and
-  stops short of 0xFFFFFFFF.
+  int32 and FLOAT32 float values. From 1999 a sample read as missing is written as the type's marker (ASCII
+  `99999`), and any other value never lands on a marker: it stops one step short (−32767, −2147483647, the float
+  next to the most negative one). The binary time stamp is then unsigned and stops short of 0xFFFFFFFF.
 - Every type at 2013 reads back as it was written, as `.cfg` / `.dat` and as `.cff`.
 
 ## `.cff` (2013)
@@ -132,22 +140,23 @@ A `.cff` is one file with sections in this order:
   record whose type line says `ASCII`) still reads.
 - **Writing.** Only records of revision 2013 or later can be written as `.cff`. CASTOR writes CFG, then the INF and
   HDR sections that came with the record, then its own SET section (the record's settings), then the DAT section in
-  the record's type.
+  the record's type. An ASCII DAT section is written without a byte count (`--- file type: DAT ASCII ---`).
 
 ## Text
 
-The `.cfg` (and a `.cff`'s text) is UTF-8 when it starts with a byte order mark. A BOM-less revision-2013 file is
-UTF-8 when it is valid UTF-8 and every character is in Latin, Greek, Cyrillic, general punctuation, letter-like
-symbols, arrows or mathematical operators. Otherwise the program's encoding setting decides (Windows-1251 by
-default, or 866, KOI8-R, UTF-8). A record read as UTF-8 is written back all in UTF-8, with the BOM it came with.
+The `.cfg` (and a `.cff`'s text) is UTF-8 when it starts with a byte order mark. A BOM-less file of revision 2013
+or later is UTF-8 when it is valid UTF-8 with at least one multi-byte character, in any script (CJK too): the
+revision prescribes UTF-8. Otherwise — an older revision, or bytes that are not valid UTF-8 (a 1251 file) — the
+program's encoding setting decides (Windows-1251 by default, or 866, KOI8-R, UTF-8). A short 866 word can happen to
+be valid UTF-8, and at 2013 then reads as UTF-8. A record read as UTF-8 is written back all in UTF-8, with the BOM
+it came with.
 
 ## What is not supported
 
-- A record with no analog channel does not open (it is refused with "invalid file format").
-- A channel's `skew` is kept but the samples are not shifted by it.
-- A BOM-less revision-2013 `.cfg` whose names use characters outside the set above (CJK, for example) is read in
-  the program's encoding, which can show those names garbled; a BOM fixes it.
-- `tmq_code` and `leapsec` are kept but not shown or used.
+- A channel's `skew` is kept but the samples are not shifted by it
+  ([#467](https://github.com/dmytrobsp/fastview-rea/issues/467)).
+- `tmq_code` and `leapsec` are kept but not shown or used
+  ([#468](https://github.com/dmytrobsp/fastview-rea/issues/468)).
 
 ## The standard
 

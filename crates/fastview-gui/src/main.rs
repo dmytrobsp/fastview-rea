@@ -2038,6 +2038,76 @@ mod window_tests {
         }
     }
 
+    /// COMTRADE records of unusual shapes (#465) through every view, diagram, dialog and the print preview, at every
+    /// window size, without a panic: digital channels only (no analog lane, no analysis window, no frequency), a line
+    /// frequency of 0 (rated, and stamps only), and samples read as missing.
+    #[test]
+    fn unusual_comtrade_records_go_through_every_view() {
+        use app::{Command as C, Pane};
+        let cfg = |na: usize, nd: usize, lf: &str, rates: &str| {
+            let mut s = format!("S,D,2013\r\n{},{na}A,{nd}D\r\n", na + nd);
+            for i in 1..=na {
+                s.push_str(&format!("{i},A{i},A,,V,0.5,1,0,-32767,32767,1,1,S\r\n"));
+            }
+            for i in 1..=nd {
+                s.push_str(&format!("{i},D{i},,,0\r\n"));
+            }
+            s + &format!("{lf}\r\n{rates}01/02/2024,10:20:30.000000\r\n01/02/2024,10:20:30.001000\r\nASCII\r\n1\r\n0,0\r\n0,0\r\n")
+        };
+        let rows = |na: usize, nd: usize, missing: bool| -> Vec<u8> {
+            (0..200)
+                .flat_map(|k: usize| {
+                    let mut r = format!("{},{}", k + 1, k * 1000);
+                    for c in 0..na {
+                        let v = if missing && (40..60).contains(&k) { 99999.0 } else { (k as f64 * 0.3 + c as f64).sin() * 1000.0 };
+                        r.push_str(&format!(",{v:.0}"));
+                    }
+                    for c in 0..nd {
+                        r.push_str(if (k / 20 + c).is_multiple_of(2) { ",1" } else { ",0" });
+                    }
+                    (r + "\r\n").into_bytes()
+                })
+                .collect()
+        };
+        let records = [
+            ("digital only", cfg(0, 3, "50", "1\r\n1000,200\r\n"), rows(0, 3, false)),
+            ("lf 0", cfg(3, 1, "0", "1\r\n1000,200\r\n"), rows(3, 1, false)),
+            ("lf 0, stamps only", cfg(3, 1, "0", "0\r\n0,200\r\n"), rows(3, 1, false)),
+            ("lf 0, digital only", cfg(0, 2, "0", "1\r\n1000,200\r\n"), rows(0, 2, false)),
+            ("missing", cfg(3, 1, "50", "1\r\n1000,200\r\n"), rows(3, 1, true)),
+        ];
+        let cmds: Vec<Vec<C>> = vec![
+            vec![],
+            vec![C::QuickAnalysis],
+            vec![C::TogglePane(Pane::Vector), C::TogglePane(Pane::Circle), C::TogglePane(Pane::Differential), C::TogglePane(Pane::Frequency)],
+            vec![C::ActivatePane(PaneId::CIRCLE)],
+            vec![C::ActivatePane(PaneId::DIFFERENTIAL)],
+            vec![C::ActivatePane(PaneId::FREQUENCY)],
+            vec![C::PrintPreview],
+            vec![C::ZoomX(true), C::ZoomX(true), C::ZoomY(true), C::ResetZoom],
+            vec![C::StatsRow(0), C::StatsRow(1), C::StatsRow(2), C::ToggleVizir(0), C::ToggleVizir(1)],
+            vec![C::ChannelsDialog],
+            vec![C::Coefficients],
+            vec![C::FileParams],
+            vec![C::ChannelMap],
+            vec![C::SetPrimaryValues(true)],
+        ];
+        for (what, c, d) in &records {
+            let rec = fvb_core::comtrade::parse(c, d).unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert!(rec.freq_track.iter().all(|f| f.is_finite()), "{what}: the nominal track");
+            for list in &cmds {
+                let mut app = App::new();
+                app.add_doc(app::Doc::new(rec.clone(), "rec.cfg".into()));
+                for cmd in list {
+                    app.dispatch(cmd.clone());
+                }
+                sweep(&mut app);
+                let doc = app.active_doc_mut().expect("the record is open");
+                assert!(doc.osc.freq_track.iter().all(|f| f.is_finite()), "{what} {list:?}");
+            }
+        }
+    }
+
     /// Keytips: F10 shows them, «F» opens the application menu and
     /// descends into it, Esc closes it and backs out, Esc again leaves.
     #[test]

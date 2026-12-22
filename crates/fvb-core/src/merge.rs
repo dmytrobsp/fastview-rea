@@ -504,6 +504,12 @@ pub fn merge_with(base: &Oscillogram, pasted: &[Pasted], offset: f64, base_pads:
             }
         }
     }
+    // Every channel is resampled onto the merged grid: a sample read as
+    // missing has no place there any more (its held value stays, as an
+    // ordinary sample).
+    for a in out.analog.iter_mut() {
+        a.missing.clear();
+    }
     out
 }
 

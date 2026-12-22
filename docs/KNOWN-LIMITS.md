@@ -10,9 +10,10 @@ Work still planned is an open issue, not a line here.
   devices; no sample record is available to build and verify a reader against. Such a file fails to open like any
   unreadable record. ([#49](https://github.com/dmytrobsp/fastview-rea/issues/49),
   [#59](https://github.com/dmytrobsp/fastview-rea/issues/59))
-- **COMTRADE: a few rules of the 2013 revision are only partly followed.** A record with no analog channel does not
-  open, a channel's `skew` is not applied, and the time-quality fields are kept but not used; the list is in
-  [docs/comtrade.md](comtrade.md#what-is-not-supported). ([#465](https://github.com/dmytrobsp/fastview-rea/issues/465))
+- **COMTRADE: two fields of the 2013 revision are kept but not used.** A channel's `skew` is not applied to its
+  samples ([#467](https://github.com/dmytrobsp/fastview-rea/issues/467)), and the time-quality fields `tmq_code` /
+  `leapsec` are not shown ([#468](https://github.com/dmytrobsp/fastview-rea/issues/468)); the rules CASTOR follows are
+  in [docs/comtrade.md](comtrade.md).
 - **No fault location.** CASTOR has no fault-location analysis (the maintainer's decision of 2026-12-02); a `.set`
   file that carries such settings opens normally, and the section is kept unchanged when the file is saved again.
   ([#324](https://github.com/dmytrobsp/fastview-rea/issues/324))

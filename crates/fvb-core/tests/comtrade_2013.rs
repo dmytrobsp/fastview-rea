@@ -101,11 +101,11 @@ fn a_bom_cfg_reads_as_utf8_whatever_the_program_encoding() {
     assert_eq!((rec.station.as_str(), rec.text_enc), ("Підстанція Тест", Some(Encoding::Utf8)));
 }
 
-/// Without a BOM a revision-2013 `.cfg` that is valid UTF-8 (with a
-/// multi-byte character) is UTF-8 too; an older revision, bytes that are
-/// not UTF-8 (a 1251 file), or valid UTF-8 that only an accident makes so
-/// (a short 866 word reads as a CJK character) stay with the program
-/// encoding as before.
+/// Without a BOM a `.cfg` of revision 2013 or later that is valid UTF-8 (with a
+/// multi-byte character) is UTF-8 too, whatever its script (the revision
+/// prescribes UTF-8); an older revision or bytes that are not UTF-8 (a 1251
+/// file) stay with the program encoding. A short 866 word that happens to be
+/// valid UTF-8 is read as UTF-8 at 2013 — the price of taking every script.
 #[test]
 fn a_bomless_2013_cfg_in_utf8_is_utf8_others_keep_the_program_encoding() {
     let rec = load("plain2013", cfg("2013").as_bytes());
@@ -124,10 +124,15 @@ fn a_bomless_2013_cfg_in_utf8_is_utf8_others_keep_the_program_encoding() {
     assert_eq!(fit, "v-aA∆−", "∆ and − have no fit: «?» once narrowed");
     // Plain ASCII fixes nothing either.
     assert_eq!(comtrade::cfg_utf8(b"S,D,2013\r\n", false), None);
-    // «фаз» in 866 is valid UTF-8 (one CJK character): not taken.
+    // «фаз» in 866 is valid UTF-8 (one CJK character): taken at 2013, not at 1999.
     let cp866 = comtrade::encode_text("фаз,D,2013\r\n", Encoding::Cp866);
     assert!(std::str::from_utf8(&cp866).is_ok());
-    assert_eq!(comtrade::cfg_utf8(&cp866, false), None);
+    assert!(comtrade::cfg_utf8(&cp866, false).is_some());
+    assert_eq!(comtrade::cfg_utf8(&comtrade::encode_text("фаз,D,1999\r\n", Encoding::Cp866), false), None);
+    // CJK names at 2013 (and a later revision) without a BOM: UTF-8.
+    let rec = load("cjk2013", cfg("2013").replacen("Струм фази А", "电流 A相", 1).replacen("Підстанція Тест", "变电站", 1).as_bytes());
+    assert_eq!((rec.station.as_str(), rec.analog[0].id.as_str(), rec.text_enc), ("变电站", "电流 A相", Some(Encoding::Utf8)));
+    assert!(comtrade::cfg_utf8("站,D,2016\r\n".as_bytes(), false).is_some());
     assert_eq!(comtrade::cfg_utf8("фаз,D,2013\r\n".as_bytes(), false).as_deref(), Some("фаз,D,2013\r\n"));
 }
 
@@ -244,11 +249,11 @@ fn a_utf8_record_saves_and_reads_back_as_utf8() {
         assert_eq!(back.text_bom, bom);
     }
     // A BOM-less record that gained a far character (a renamed channel):
-    // written with a BOM, as the BOM-less rule would not take it back.
+    // still BOM-less, as the BOM-less rule takes any script at 2013.
     let mut rec = load("rtfar", cyr("2013").as_bytes());
     rec.analog[0].id = "U ⚡ Ia".into();
     let (c, _) = comtrade::write(&rec, Encoding::Utf8);
-    assert!(c.starts_with(b"\xEF\xBB\xBF"));
+    assert!(!c.starts_with(b"\xEF\xBB\xBF"));
     let back = load("rtfarb", &c);
     same(&rec, &back);
     // `.cff`: the HDR section's Cyrillic in UTF-8 too.

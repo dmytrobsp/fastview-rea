@@ -1275,7 +1275,8 @@ mod tests {
         assert_eq!(app.dlg.alert(), Some(crate::i18n::tr("error-bad-file-format").as_str()));
         let d = &app.docs[0];
         assert_eq!((d.osc.rate_r, d.undo.len(), d.set.modified), (0.0, 1, false), "stored and undoable, not modified");
-        assert!(d.osc.freq_track.iter().all(|f| f.is_infinite()));
+        // No integer rate: the nominal track is the line frequency, not ±inf (#465).
+        assert!(d.osc.freq_track.iter().all(|&f| f == d.osc.line_freq));
         // «Закрити» again: equal to the stored R, it closes.
         app.dlg.alerts.clear();
         assert_eq!(app.apply_file_rate(0, "0"), Ok(()));
